@@ -40,7 +40,8 @@ pub enum Trap {
     TZero,
     /// A named register is past the end of the register file or park flags.
     TReg,
-    /// A named register is parked (or, for a wake, not parked).
+    /// A named register is parked (or, for a wake, not in the park state
+    /// the wake needs: flag 1 for `WAKE`, 2 for `WAKEZ`).
     TPark,
     /// A data address is past the end of data memory.
     TMem,
@@ -83,6 +84,13 @@ impl fmt::Display for Trap {
     }
 }
 
+/// Park flag of a live register.
+pub const LIVE: u32 = 0;
+/// Park flag of a register parked at the peak by `PARK` (woken by `WAKE`).
+pub const PEAK: u32 = 1;
+/// Park flag of a register parked as NullZero by `PARKZ` (woken by `WAKEZ`).
+pub const NULL_ZERO: u32 = 2;
+
 /// The machine state. Field for field the spec's `Mach`, except that the
 /// output log is kept in emission order (the spec conses each new word onto
 /// the front of its list).
@@ -96,8 +104,8 @@ pub struct Machine {
     pub dir: Dir,
     /// Register file. Index 0 is stored but r0 always reads 0.
     pub regs: Vec<u32>,
-    /// Park flags, one word per register: exactly 1 = parked, exactly 0 =
-    /// not parked; any other value fails both checks.
+    /// Park flags, one word per register: [`LIVE`], [`PEAK`] (`PARK`) or
+    /// [`NULL_ZERO`] (`PARKZ`); any other value fails every check.
     pub park: Vec<u32>,
     /// Data memory.
     pub mem: Vec<u32>,
@@ -148,10 +156,11 @@ impl Machine {
         self.park.get(r.index()).copied().unwrap_or(0)
     }
 
-    /// `park_set`: set the park flag of `r` to exactly 1 or 0.
-    pub fn set_park(&mut self, r: Reg, parked: bool) {
+    /// `setpk`: set the park flag of `r` to `v`; past the end changes
+    /// nothing (the spec's `set`).
+    pub fn set_park(&mut self, r: Reg, v: u32) {
         if let Some(x) = self.park.get_mut(r.index()) {
-            *x = u32::from(parked);
+            *x = v;
         }
     }
 
@@ -160,14 +169,14 @@ impl Machine {
         r.index() < self.regs.len() && r.index() < self.park.len()
     }
 
-    /// `parked`: the flag is exactly 1.
-    pub fn parked(&self, r: Reg) -> bool {
-        self.park_flag(r) == 1
+    /// `parked`: the flag is exactly `v` ([`PEAK`] or [`NULL_ZERO`]).
+    pub fn parked(&self, r: Reg, v: u32) -> bool {
+        self.park_flag(r) == v
     }
 
-    /// `unparked`: the flag is exactly 0.
+    /// `unparked`: the flag is exactly [`LIVE`].
     pub fn unparked(&self, r: Reg) -> bool {
-        self.park_flag(r) == 0
+        self.park_flag(r) == LIVE
     }
 
     /// `addr_ok`: the address in register `a` is inside data memory.

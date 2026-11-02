@@ -1,4 +1,4 @@
-# Recant PISA-T v0: proofs of the laws in LAWS.bend.
+# Recant PISA-T v0.1: proofs of the laws in LAWS.bend.
 
 import Base
 import ./isa.bend as I
@@ -1110,6 +1110,99 @@ def de_IOut(+s: Word(5n)) -> {I.decode_raw(I.encode(I.IOut{s})) == I.IOut{s} : I
 def de_IIllegal() -> {I.decode_raw(I.encode(I.IIllegal{})) == I.IIllegal{} : I.Instr}:
   {==}
 
+def de_IRotl(+d: Word(5n), +sh: Word(5n)) -> {I.decode_raw(I.encode(I.IRotl{d, sh})) == I.IRotl{d, sh} : I.Instr}:
+  match d:
+    case WCon{d_b0, d_1}:
+      match d_1:
+        case WCon{d_b1, d_2}:
+          match d_2:
+            case WCon{d_b2, d_3}:
+              match d_3:
+                case WCon{d_b3, d_4}:
+                  match d_4:
+                    case WCon{d_b4, d_5}:
+                      match d_5:
+                        case WNil{}:
+                          match sh:
+                            case WCon{sh_b0, sh_1}:
+                              match sh_1:
+                                case WCon{sh_b1, sh_2}:
+                                  match sh_2:
+                                    case WCon{sh_b2, sh_3}:
+                                      match sh_3:
+                                        case WCon{sh_b3, sh_4}:
+                                          match sh_4:
+                                            case WCon{sh_b4, sh_5}:
+                                              match sh_5:
+                                                case WNil{}:
+                                                  {==}
+
+def de_IRotr(+d: Word(5n), +sh: Word(5n)) -> {I.decode_raw(I.encode(I.IRotr{d, sh})) == I.IRotr{d, sh} : I.Instr}:
+  match d:
+    case WCon{d_b0, d_1}:
+      match d_1:
+        case WCon{d_b1, d_2}:
+          match d_2:
+            case WCon{d_b2, d_3}:
+              match d_3:
+                case WCon{d_b3, d_4}:
+                  match d_4:
+                    case WCon{d_b4, d_5}:
+                      match d_5:
+                        case WNil{}:
+                          match sh:
+                            case WCon{sh_b0, sh_1}:
+                              match sh_1:
+                                case WCon{sh_b1, sh_2}:
+                                  match sh_2:
+                                    case WCon{sh_b2, sh_3}:
+                                      match sh_3:
+                                        case WCon{sh_b3, sh_4}:
+                                          match sh_4:
+                                            case WCon{sh_b4, sh_5}:
+                                              match sh_5:
+                                                case WNil{}:
+                                                  {==}
+
+def de_ISltux(+d: Word(5n), +a: Word(5n), +b: Word(5n)) -> {I.decode_raw(I.encode(I.ISltux{d, a, b})) == I.ISltux{d, a, b} : I.Instr}:
+  match d:
+    case WCon{d_b0, d_1}:
+      match d_1:
+        case WCon{d_b1, d_2}:
+          match d_2:
+            case WCon{d_b2, d_3}:
+              match d_3:
+                case WCon{d_b3, d_4}:
+                  match d_4:
+                    case WCon{d_b4, d_5}:
+                      match d_5:
+                        case WNil{}:
+                          match a:
+                            case WCon{a_b0, a_1}:
+                              match a_1:
+                                case WCon{a_b1, a_2}:
+                                  match a_2:
+                                    case WCon{a_b2, a_3}:
+                                      match a_3:
+                                        case WCon{a_b3, a_4}:
+                                          match a_4:
+                                            case WCon{a_b4, a_5}:
+                                              match a_5:
+                                                case WNil{}:
+                                                  match b:
+                                                    case WCon{b_b0, b_1}:
+                                                      match b_1:
+                                                        case WCon{b_b1, b_2}:
+                                                          match b_2:
+                                                            case WCon{b_b2, b_3}:
+                                                              match b_3:
+                                                                case WCon{b_b3, b_4}:
+                                                                  match b_4:
+                                                                    case WCon{b_b4, b_5}:
+                                                                      match b_5:
+                                                                        case WNil{}:
+                                                                          {==}
+
 def raw_enc(+i: I.Instr) -> {I.decode_raw(I.encode(i)) == i : I.Instr}:
   match i:
     case I.IHalt{}:
@@ -1172,6 +1265,12 @@ def raw_enc(+i: I.Instr) -> {I.decode_raw(I.encode(i)) == i : I.Instr}:
       de_IIn(d)
     case I.IOut{s}:
       de_IOut(s)
+    case I.IRotl{d, sh}:
+      de_IRotl(d, sh)
+    case I.IRotr{d, sh}:
+      de_IRotr(d, sh)
+    case I.ISltux{d, a, b}:
+      de_ISltux(d, a, b)
     case I.IIllegal{}:
       de_IIllegal()
 
@@ -1285,6 +1384,15 @@ def Laws.horizon_bwd(i, m, h):
       {==}
     case I.IOut{s}:
       {==}
+    case I.IRotl{d, sh}:
+      %h : BD(_, {I.bwd(I.IRotl{d, sh}, m) == I.Stop{I.THorizon{}, m} : I.Res}, Unit)
+      Unit{}
+    case I.IRotr{d, sh}:
+      %h : BD(_, {I.bwd(I.IRotr{d, sh}, m) == I.Stop{I.THorizon{}, m} : I.Res}, Unit)
+      Unit{}
+    case I.ISltux{d, a, b}:
+      %h : BD(_, {I.bwd(I.ISltux{d, a, b}, m) == I.Stop{I.THorizon{}, m} : I.Res}, Unit)
+      Unit{}
     case I.IIllegal{}:
       %h : BD(_, {I.bwd(I.IIllegal{}, m) == I.Stop{I.THorizon{}, m} : I.Res}, Unit)
       Unit{}
@@ -1947,6 +2055,85 @@ def undo_neg(+m: I.Mach, +d: Word(5n), +ex: {I.rexists(m, d) == True{} : Bool}, 
       {Word.sub(32n, Word.zero(32n), _) == I.reg(m, d) : Word(32n)}
     neg_neg(I.reg(m, d)))
 
+# Rotations: rotating right undoes rotating left, and back
+# --------------------------------------------------------
+
+def snoc_init_last(+n: Nat, +w: Word(1n+n)) -> {I.wsnoc(n, I.winit(n, w), I.wlast(n, w)) == w : Word(1n+n)}:
+  match n:
+    case 0n:
+      match w:
+        case WCon{b, t}:
+          match t:
+            case WNil{}:
+              {==}
+    case 1n+p:
+      match w:
+        case WCon{b, t}:
+          Equal.cong(Word(1n+p), Word(2n+p), x => WCon{b, x}, I.wsnoc(p, I.winit(p, t), I.wlast(p, t)), t, snoc_init_last(p, t))
+
+def last_snoc(+n: Nat, +t: Word(n), +b: Bool) -> {I.wlast(n, I.wsnoc(n, t, b)) == b : Bool}:
+  match n:
+    case 0n:
+      match t:
+        case WNil{}:
+          {==}
+    case 1n+p:
+      match t:
+        case WCon{h, r}:
+          last_snoc(p, r, b)
+
+def init_snoc(+n: Nat, +t: Word(n), +b: Bool) -> {I.winit(n, I.wsnoc(n, t, b)) == t : Word(n)}:
+  match n:
+    case 0n:
+      match t:
+        case WNil{}:
+          {==}
+    case 1n+p:
+      match t:
+        case WCon{h, r}:
+          Equal.cong(Word(p), Word(1n+p), x => WCon{h, x}, I.winit(p, I.wsnoc(p, r, b)), r, init_snoc(p, r, b))
+
+def rotr1_rotl1(+w: Word(32n)) -> {I.rotr1(I.rotl1(w)) == w : Word(32n)}:
+  snoc_init_last(31n, w)
+
+def rotl1_rotr1(+w: Word(32n)) -> {I.rotl1(I.rotr1(w)) == w : Word(32n)}:
+  match w:
+    case WCon{b, t}:
+      %Equal.sym(Bool, I.wlast(31n, I.wsnoc(31n, t, b)), b, last_snoc(31n, t, b)) : {WCon{_, I.winit(31n, I.wsnoc(31n, t, b))} == WCon{b, t} : Word(32n)}
+      %Equal.sym(Word(31n), I.winit(31n, I.wsnoc(31n, t, b)), t, init_snoc(31n, t, b)) : {WCon{b, _} == WCon{b, t} : Word(32n)}
+      {==}
+
+def rotr_rotl(+k: Nat, +w: Word(32n)) -> {I.rotrk(k, I.rotlk(k, w)) == w : Word(32n)}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      %Equal.sym(Word(32n), I.rotr1(I.rotl1(I.rotlk(p, w))), I.rotlk(p, w), rotr1_rotl1(I.rotlk(p, w))) : {I.rotrk(p, _) == w : Word(32n)}
+      rotr_rotl(p, w)
+
+def rotl_rotr(+k: Nat, +w: Word(32n)) -> {I.rotlk(k, I.rotrk(k, w)) == w : Word(32n)}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      %Equal.sym(Word(32n), I.rotlk(p, I.rotrk(p, I.rotr1(w))), I.rotr1(w), rotl_rotr(p, I.rotr1(w))) : {I.rotl1(_) == w : Word(32n)}
+      rotl1_rotr1(w)
+
+# ROTR undoes ROTL on a register, and ROTL undoes ROTR
+def undo_rl(+m: I.Mach, +d: Word(5n), +k: Nat, +ex: {I.rexists(m, d) == True{} : Bool}, +nz: {I.zero_reg(d) == False{} : Bool}) ->
+  {I.setreg(I.setreg(m, d, I.rotlk(k, I.reg(m, d))), d, I.rotrk(k, I.reg(I.setreg(m, d, I.rotlk(k, I.reg(m, d))), d))) == m : I.Mach}:
+  undo(m, d, I.rotlk(k, I.reg(m, d)), I.rotrk(k, I.reg(I.setreg(m, d, I.rotlk(k, I.reg(m, d))), d)), nz,
+    %Equal.sym(Word(32n), I.reg(I.setreg(m, d, I.rotlk(k, I.reg(m, d))), d), I.rotlk(k, I.reg(m, d)), reg_setreg(m, d, I.rotlk(k, I.reg(m, d)), ex, nz)) :
+      {I.rotrk(k, _) == I.reg(m, d) : Word(32n)}
+    rotr_rotl(k, I.reg(m, d)))
+
+def undo_lr(+m: I.Mach, +d: Word(5n), +k: Nat, +ex: {I.rexists(m, d) == True{} : Bool}, +nz: {I.zero_reg(d) == False{} : Bool}) ->
+  {I.setreg(I.setreg(m, d, I.rotrk(k, I.reg(m, d))), d, I.rotlk(k, I.reg(I.setreg(m, d, I.rotrk(k, I.reg(m, d))), d))) == m : I.Mach}:
+  undo(m, d, I.rotrk(k, I.reg(m, d)), I.rotlk(k, I.reg(I.setreg(m, d, I.rotrk(k, I.reg(m, d))), d)), nz,
+    %Equal.sym(Word(32n), I.reg(I.setreg(m, d, I.rotrk(k, I.reg(m, d))), d), I.rotrk(k, I.reg(m, d)), reg_setreg(m, d, I.rotrk(k, I.reg(m, d)), ex, nz)) :
+      {I.rotlk(k, _) == I.reg(m, d) : Word(32n)}
+    rotl_rotr(k, I.reg(m, d)))
+
 def rex_setreg(+m: I.Mach, +r: Word(5n), +v: Word(32n), +b: Word(5n)) -> {I.rexists(I.setreg(m, r, v), b) == I.rexists(m, b) : Bool}:
   match m:
     case I.Mach{pc, br, dir, regs, pk, mem, prog, inp, out}:
@@ -2104,6 +2291,12 @@ def ev_bin_and(+m: I.Mach, +d: Word(5n), +x: Word(32n), +a: Word(5n), +b: Word(5
   %Equal.sym(Word(32n), I.reg(I.setreg(m, d, x), b), I.reg(m, b), reg_setreg_other(m, d, b, x, neb)) : {Word.and(32n, I.reg(m, a), _) == Word.and(32n, I.reg(m, a), I.reg(m, b)) : Word(32n)}
   {==}
 
+def ev_bin_ltu(+m: I.Mach, +d: Word(5n), +x: Word(32n), +a: Word(5n), +b: Word(5n), +nea: {I.rsame(d, a) == False{} : Bool}, +neb: {I.rsame(d, b) == False{} : Bool}) ->
+  {I.ltu(I.reg(I.setreg(m, d, x), a), I.reg(I.setreg(m, d, x), b)) == I.ltu(I.reg(m, a), I.reg(m, b)) : Word(32n)}:
+  %Equal.sym(Word(32n), I.reg(I.setreg(m, d, x), a), I.reg(m, a), reg_setreg_other(m, d, a, x, nea)) : {I.ltu(_, I.reg(I.setreg(m, d, x), b)) == I.ltu(I.reg(m, a), I.reg(m, b)) : Word(32n)}
+  %Equal.sym(Word(32n), I.reg(I.setreg(m, d, x), b), I.reg(m, b), reg_setreg_other(m, d, b, x, neb)) : {I.ltu(I.reg(m, a), _) == I.ltu(I.reg(m, a), I.reg(m, b)) : Word(32n)}
+  {==}
+
 def ev_bin_or(+m: I.Mach, +d: Word(5n), +x: Word(32n), +a: Word(5n), +b: Word(5n), +nea: {I.rsame(d, a) == False{} : Bool}, +neb: {I.rsame(d, b) == False{} : Bool}) ->
   {Word.or(32n, I.reg(I.setreg(m, d, x), a), I.reg(I.setreg(m, d, x), b)) == Word.or(32n, I.reg(m, a), I.reg(m, b)) : Word(32n)}:
   %Equal.sym(Word(32n), I.reg(I.setreg(m, d, x), a), I.reg(m, a), reg_setreg_other(m, d, a, x, nea)) : {Word.or(32n, _, I.reg(I.setreg(m, d, x), b)) == Word.or(32n, I.reg(m, a), I.reg(m, b)) : Word(32n)}
@@ -2182,6 +2375,12 @@ def f0_ap(+i: I.Instr, +m: I.Mach) -> {f0(I.apply(i, m)) == f0(m) : F0}:
       {==}
     case I.IOut{s}:
       {==}
+    case I.IRotl{d, sh}:
+      f0_setreg(m, d, I.rotlk(I.rn(sh), I.reg(m, d)))
+    case I.IRotr{d, sh}:
+      f0_setreg(m, d, I.rotrk(I.rn(sh), I.reg(m, d)))
+    case I.ISltux{d, a, b}:
+      f0_setreg(m, d, Word.xor(32n, I.reg(m, d), I.ltu(I.reg(m, a), I.reg(m, b))))
     case I.IIllegal{}:
       {==}
 
@@ -2247,6 +2446,12 @@ def pk_ap(+i: I.Instr, +m: I.Mach) -> {pkof(I.apply(i, m)) == pkof(m) : I.WList}
       {==}
     case I.IOut{s}:
       {==}
+    case I.IRotl{d, sh}:
+      pk_setreg(m, d, I.rotlk(I.rn(sh), I.reg(m, d)))
+    case I.IRotr{d, sh}:
+      pk_setreg(m, d, I.rotrk(I.rn(sh), I.reg(m, d)))
+    case I.ISltux{d, a, b}:
+      pk_setreg(m, d, Word.xor(32n, I.reg(m, d), I.ltu(I.reg(m, a), I.reg(m, b))))
     case I.IIllegal{}:
       {==}
 
@@ -2312,6 +2517,12 @@ def br_ap(+i: I.Instr, +m: I.Mach) -> {I.brof(I.apply(i, m)) == I.brof(m) : Word
       {==}
     case I.IOut{s}:
       {==}
+    case I.IRotl{d, sh}:
+      brof_setreg(m, d, I.rotlk(I.rn(sh), I.reg(m, d)))
+    case I.IRotr{d, sh}:
+      brof_setreg(m, d, I.rotrk(I.rn(sh), I.reg(m, d)))
+    case I.ISltux{d, a, b}:
+      brof_setreg(m, d, Word.xor(32n, I.reg(m, d), I.ltu(I.reg(m, a), I.reg(m, b))))
     case I.IIllegal{}:
       {==}
 
@@ -2408,6 +2619,24 @@ def ui_IMxor(+d: Word(5n), +a: Word(5n), +m: I.Mach, +ex: {I.all_exist(m, I.oper
 
 # Branches
 # --------
+
+def gi_IRotl(+d: Word(5n), +sh: Word(5n), +m: I.Mach, +h: {I.guard(I.IRotl{d, sh}, m) == I.Ok{} : I.Chk}) -> {I.guard(I.IRotl{d, sh}, I.apply(I.IRotl{d, sh}, m)) == I.Ok{} : I.Chk}:
+  Equal.trans(I.Chk, I.guard(I.IRotl{d, sh}, I.apply(I.IRotl{d, sh}, m)), I.guard(I.IRotl{d, sh}, m), I.Ok{}, g1_xfer(I.apply(I.IRotl{d, sh}, m), m, d, False{}, I.Ok{}, br_ap(I.IRotl{d, sh}, m)), h)
+
+def ui_IRotl(+d: Word(5n), +sh: Word(5n), +m: I.Mach, +ex: {I.all_exist(m, I.operands(I.IRotl{d, sh})) == True{} : Bool}, +h: {I.guard(I.IRotl{d, sh}, m) == I.Ok{} : I.Chk}) -> {I.unapply(I.IRotl{d, sh}, I.apply(I.IRotl{d, sh}, m)) == m : I.Mach}:
+  undo_rl(m, d, I.rn(sh), and_true_l(I.rexists(m, d), I.all_exist(m, I.RNil{}), ex), g1_d(m, d, False{}, I.Ok{}, h))
+
+def gi_IRotr(+d: Word(5n), +sh: Word(5n), +m: I.Mach, +h: {I.guard(I.IRotr{d, sh}, m) == I.Ok{} : I.Chk}) -> {I.guard(I.IRotr{d, sh}, I.apply(I.IRotr{d, sh}, m)) == I.Ok{} : I.Chk}:
+  Equal.trans(I.Chk, I.guard(I.IRotr{d, sh}, I.apply(I.IRotr{d, sh}, m)), I.guard(I.IRotr{d, sh}, m), I.Ok{}, g1_xfer(I.apply(I.IRotr{d, sh}, m), m, d, False{}, I.Ok{}, br_ap(I.IRotr{d, sh}, m)), h)
+
+def ui_IRotr(+d: Word(5n), +sh: Word(5n), +m: I.Mach, +ex: {I.all_exist(m, I.operands(I.IRotr{d, sh})) == True{} : Bool}, +h: {I.guard(I.IRotr{d, sh}, m) == I.Ok{} : I.Chk}) -> {I.unapply(I.IRotr{d, sh}, I.apply(I.IRotr{d, sh}, m)) == m : I.Mach}:
+  undo_lr(m, d, I.rn(sh), and_true_l(I.rexists(m, d), I.all_exist(m, I.RNil{}), ex), g1_d(m, d, False{}, I.Ok{}, h))
+
+def gi_ISltux(+d: Word(5n), +a: Word(5n), +b: Word(5n), +m: I.Mach, +h: {I.guard(I.ISltux{d, a, b}, m) == I.Ok{} : I.Chk}) -> {I.guard(I.ISltux{d, a, b}, I.apply(I.ISltux{d, a, b}, m)) == I.Ok{} : I.Chk}:
+  Equal.trans(I.Chk, I.guard(I.ISltux{d, a, b}, I.apply(I.ISltux{d, a, b}, m)), I.guard(I.ISltux{d, a, b}, m), I.Ok{}, g1_xfer(I.apply(I.ISltux{d, a, b}, m), m, d, Bool.or(I.rsame(d, a), I.rsame(d, b)), I.Ok{}, br_ap(I.ISltux{d, a, b}, m)), h)
+
+def ui_ISltux(+d: Word(5n), +a: Word(5n), +b: Word(5n), +m: I.Mach, +ex: {I.all_exist(m, I.operands(I.ISltux{d, a, b})) == True{} : Bool}, +h: {I.guard(I.ISltux{d, a, b}, m) == I.Ok{} : I.Chk}) -> {I.unapply(I.ISltux{d, a, b}, I.apply(I.ISltux{d, a, b}, m)) == m : I.Mach}:
+  undo_xor(m, d, I.ltu(I.reg(m, a), I.reg(m, b)), I.ltu(I.reg(I.setreg(m, d, Word.xor(32n, I.reg(m, d), I.ltu(I.reg(m, a), I.reg(m, b)))), a), I.reg(I.setreg(m, d, Word.xor(32n, I.reg(m, d), I.ltu(I.reg(m, a), I.reg(m, b)))), b)), and_true_l(I.rexists(m, d), I.all_exist(m, I.RCons{a, I.RCons{b, I.RNil{}}}), ex), g1_d(m, d, Bool.or(I.rsame(d, a), I.rsame(d, b)), I.Ok{}, h), ev_bin_ltu(m, d, Word.xor(32n, I.reg(m, d), I.ltu(I.reg(m, a), I.reg(m, b))), a, b, or_false_l(I.rsame(d, a), I.rsame(d, b), g1_alias(m, d, Bool.or(I.rsame(d, a), I.rsame(d, b)), I.Ok{}, h)), or_false_r(I.rsame(d, a), I.rsame(d, b), g1_alias(m, d, Bool.or(I.rsame(d, a), I.rsame(d, b)), I.Ok{}, h))))
 
 def bz_ok(+m: I.Mach, +h2: {I.isz(I.brof(m)) == True{} : Bool}) -> {I.brz(m, I.Run{m}) == I.Run{m} : I.Res}:
   %Equal.sym(Bool, I.isz(I.brof(m)), True{}, h2) : {I.chk(_, I.TCome{}, m, I.Run{m}) == I.Run{m} : I.Res}
@@ -2591,10 +2820,10 @@ def setpk_get(+m: I.Mach, +d: Word(5n)) -> {I.setpk(m, d, I.get(pkof(m), I.rn(d)
     case I.Mach{pc, br, dir, regs, pk, mem, prog, inp, out}:
       Equal.cong(I.WList, I.Mach, x => I.Mach{pc, br, dir, regs, x, mem, prog, inp, out}, I.set(pk, I.rn(d), I.get(pk, I.rn(d))), pk, set_get(pk, I.rn(d)))
 
-def parked_setpk(+m: I.Mach, +d: Word(5n), +v: Word(32n), +ex: {I.rexists(m, d) == True{} : Bool}) -> {I.parked(I.setpk(m, d, v), d) == I.weq(32n, v, I.lit(1)) : Bool}:
+def parked_setpk(+m: I.Mach, +d: Word(5n), +v: Word(32n), +w: Word(32n), +ex: {I.rexists(m, d) == True{} : Bool}) -> {I.parked(I.setpk(m, d, v), d, w) == I.weq(32n, v, w) : Bool}:
   match m:
     case I.Mach{pc, br, dir, regs, pk, mem, prog, inp, out}:
-      Equal.cong(Word(32n), Bool, x => I.weq(32n, x, I.lit(1)), I.get(I.set(pk, I.rn(d), v), I.rn(d)), v, get_set(pk, I.rn(d), v, and_true_r(I.lt(I.rn(d), I.len(regs)), I.lt(I.rn(d), I.len(pk)), ex)))
+      Equal.cong(Word(32n), Bool, x => I.weq(32n, x, w), I.get(I.set(pk, I.rn(d), v), I.rn(d)), v, get_set(pk, I.rn(d), v, and_true_r(I.lt(I.rn(d), I.len(regs)), I.lt(I.rn(d), I.len(pk)), ex)))
 
 def unparked_setpk(+m: I.Mach, +d: Word(5n), +v: Word(32n), +ex: {I.rexists(m, d) == True{} : Bool}) -> {I.unparked(I.setpk(m, d, v), d) == Bool.not(I.nonzero(32n, v)) : Bool}:
   match m:
@@ -2606,10 +2835,10 @@ def unp_zero(+m: I.Mach, +d: Word(5n), +u: {I.unparked(m, d) == True{} : Bool}) 
     case I.Mach{pc, br, dir, regs, pk, mem, prog, inp, out}:
       nz_false(32n, I.get(pk, I.rn(d)), not_true(I.nonzero(32n, I.get(pk, I.rn(d))), u))
 
-def pk_one(+m: I.Mach, +d: Word(5n), +p: {I.parked(m, d) == True{} : Bool}) -> {I.get(pkof(m), I.rn(d)) == I.lit(1) : Word(32n)}:
+def pk_is(+m: I.Mach, +d: Word(5n), +v: Word(32n), +p: {I.parked(m, d, v) == True{} : Bool}) -> {I.get(pkof(m), I.rn(d)) == v : Word(32n)}:
   match m:
     case I.Mach{pc, br, dir, regs, pk, mem, prog, inp, out}:
-      weq_sound(32n, I.get(pk, I.rn(d)), I.lit(1), p)
+      weq_sound(32n, I.get(pk, I.rn(d)), v, p)
 
 # set the flag of d to v, then back to its old value w
 def pk_back(+m: I.Mach, +d: Word(5n), +v: Word(32n), +w: Word(32n), +e: {I.get(pkof(m), I.rn(d)) == w : Word(32n)}) -> {I.setpk(I.setpk(m, d, v), d, w) == m : I.Mach}:
@@ -2627,38 +2856,38 @@ def bp_wk(+m: I.Mach, +d: Word(5n), +i: I.Instr, +nb: {I.bwakes(i) == False{} : 
 
 def park_back(+m: I.Mach, +d: Word(5n), +hb: {I.isz(I.brof(m)) == True{} : Bool}, +nz: {I.zero_reg(d) == False{} : Bool}, +ex: {I.rexists(m, d) == True{} : Bool}, +unp: {I.unparked(m, d) == True{} : Bool}) ->
   {I.bwd(I.IPark{d}, I.setpk(m, d, I.lit(1))) == I.Run{m} : I.Res}:
-  %Equal.sym(Word(32n), I.brof(I.setpk(m, d, I.lit(1))), I.brof(m), brof_setpk(m, d, I.lit(1))) : {I.chk(I.isz(_), I.TCome{}, I.setpk(m, d, I.lit(1)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, I.lit(1)), I.chk(I.parked(I.setpk(m, d, I.lit(1)), d), I.TPark{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))}))) == I.Run{m} : I.Res}
-  %Equal.sym(Bool, I.isz(I.brof(m)), True{}, hb) : {I.chk(_, I.TCome{}, I.setpk(m, d, I.lit(1)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, I.lit(1)), I.chk(I.parked(I.setpk(m, d, I.lit(1)), d), I.TPark{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))}))) == I.Run{m} : I.Res}
-  %Equal.sym(Bool, I.zero_reg(d), False{}, nz) : {I.chk(Bool.not(_), I.TZero{}, I.setpk(m, d, I.lit(1)), I.chk(I.parked(I.setpk(m, d, I.lit(1)), d), I.TPark{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))})) == I.Run{m} : I.Res}
-  %Equal.sym(Bool, I.parked(I.setpk(m, d, I.lit(1)), d), I.weq(32n, I.lit(1), I.lit(1)), parked_setpk(m, d, I.lit(1), ex)) : {I.chk(_, I.TPark{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))}) == I.Run{m} : I.Res}
+  %Equal.sym(Word(32n), I.brof(I.setpk(m, d, I.lit(1))), I.brof(m), brof_setpk(m, d, I.lit(1))) : {I.chk(I.isz(_), I.TCome{}, I.setpk(m, d, I.lit(1)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, I.lit(1)), I.chk(I.parked(I.setpk(m, d, I.lit(1)), d, I.lit(1)), I.TPark{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))}))) == I.Run{m} : I.Res}
+  %Equal.sym(Bool, I.isz(I.brof(m)), True{}, hb) : {I.chk(_, I.TCome{}, I.setpk(m, d, I.lit(1)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, I.lit(1)), I.chk(I.parked(I.setpk(m, d, I.lit(1)), d, I.lit(1)), I.TPark{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))}))) == I.Run{m} : I.Res}
+  %Equal.sym(Bool, I.zero_reg(d), False{}, nz) : {I.chk(Bool.not(_), I.TZero{}, I.setpk(m, d, I.lit(1)), I.chk(I.parked(I.setpk(m, d, I.lit(1)), d, I.lit(1)), I.TPark{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))})) == I.Run{m} : I.Res}
+  %Equal.sym(Bool, I.parked(I.setpk(m, d, I.lit(1)), d, I.lit(1)), I.weq(32n, I.lit(1), I.lit(1)), parked_setpk(m, d, I.lit(1), I.lit(1), ex)) : {I.chk(_, I.TPark{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))}) == I.Run{m} : I.Res}
   Equal.cong(I.Mach, I.Res, x => I.Run{x}, I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n)), m, pk_back(m, d, I.lit(1), Word.zero(32n), unp_zero(m, d, unp)))
 
-def wake_back(+m: I.Mach, +d: Word(5n), +hb: {I.isz(I.brof(m)) == True{} : Bool}, +nz: {I.zero_reg(d) == False{} : Bool}, +pp: {I.parked(m, d) == True{} : Bool}) ->
+def wake_back(+m: I.Mach, +d: Word(5n), +hb: {I.isz(I.brof(m)) == True{} : Bool}, +nz: {I.zero_reg(d) == False{} : Bool}, +pp: {I.parked(m, d, I.lit(1)) == True{} : Bool}) ->
   {I.bwd(I.IWake{d}, I.setpk(m, d, Word.zero(32n))) == I.Run{m} : I.Res}:
   %Equal.sym(Word(32n), I.brof(I.setpk(m, d, Word.zero(32n))), I.brof(m), brof_setpk(m, d, Word.zero(32n))) : {I.chk(I.isz(_), I.TCome{}, I.setpk(m, d, Word.zero(32n)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(1))})) == I.Run{m} : I.Res}
   %Equal.sym(Bool, I.isz(I.brof(m)), True{}, hb) : {I.chk(_, I.TCome{}, I.setpk(m, d, Word.zero(32n)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(1))})) == I.Run{m} : I.Res}
   %Equal.sym(Bool, I.zero_reg(d), False{}, nz) : {I.chk(Bool.not(_), I.TZero{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(1))}) == I.Run{m} : I.Res}
-  Equal.cong(I.Mach, I.Res, x => I.Run{x}, I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(1)), m, pk_back(m, d, Word.zero(32n), I.lit(1), pk_one(m, d, pp)))
+  Equal.cong(I.Mach, I.Res, x => I.Run{x}, I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(1)), m, pk_back(m, d, Word.zero(32n), I.lit(1), pk_is(m, d, I.lit(1), pp)))
 
 def parkz_back(+m: I.Mach, +d: Word(5n), +hb: {I.isz(I.brof(m)) == True{} : Bool}, +nz: {I.zero_reg(d) == False{} : Bool}, +hz: {I.isz(I.reg(m, d)) == True{} : Bool},
   +ex: {I.rexists(m, d) == True{} : Bool}, +unp: {I.unparked(m, d) == True{} : Bool}) ->
-  {I.bwd(I.IParkz{d}, I.setpk(m, d, I.lit(1))) == I.Run{m} : I.Res}:
-  %Equal.sym(Word(32n), I.brof(I.setpk(m, d, I.lit(1))), I.brof(m), brof_setpk(m, d, I.lit(1))) : {I.chk(I.isz(_), I.TCome{}, I.setpk(m, d, I.lit(1)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, I.lit(1)), I.chk(I.parked(I.setpk(m, d, I.lit(1)), d), I.TPark{}, I.setpk(m, d, I.lit(1)), I.chk(I.isz(I.reg(I.setpk(m, d, I.lit(1)), d)), I.TNull{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))})))) == I.Run{m} : I.Res}
-  %Equal.sym(Bool, I.isz(I.brof(m)), True{}, hb) : {I.chk(_, I.TCome{}, I.setpk(m, d, I.lit(1)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, I.lit(1)), I.chk(I.parked(I.setpk(m, d, I.lit(1)), d), I.TPark{}, I.setpk(m, d, I.lit(1)), I.chk(I.isz(I.reg(I.setpk(m, d, I.lit(1)), d)), I.TNull{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))})))) == I.Run{m} : I.Res}
-  %Equal.sym(Bool, I.zero_reg(d), False{}, nz) : {I.chk(Bool.not(_), I.TZero{}, I.setpk(m, d, I.lit(1)), I.chk(I.parked(I.setpk(m, d, I.lit(1)), d), I.TPark{}, I.setpk(m, d, I.lit(1)), I.chk(I.isz(I.reg(I.setpk(m, d, I.lit(1)), d)), I.TNull{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))}))) == I.Run{m} : I.Res}
-  %Equal.sym(Bool, I.parked(I.setpk(m, d, I.lit(1)), d), I.weq(32n, I.lit(1), I.lit(1)), parked_setpk(m, d, I.lit(1), ex)) : {I.chk(_, I.TPark{}, I.setpk(m, d, I.lit(1)), I.chk(I.isz(I.reg(I.setpk(m, d, I.lit(1)), d)), I.TNull{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))})) == I.Run{m} : I.Res}
-  %Equal.sym(Word(32n), I.reg(I.setpk(m, d, I.lit(1)), d), I.reg(m, d), reg_setpk(m, d, I.lit(1), d)) : {I.chk(I.isz(_), I.TNull{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))}) == I.Run{m} : I.Res}
-  %Equal.sym(Bool, I.isz(I.reg(m, d)), True{}, hz) : {I.chk(_, I.TNull{}, I.setpk(m, d, I.lit(1)), I.Run{I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n))}) == I.Run{m} : I.Res}
-  Equal.cong(I.Mach, I.Res, x => I.Run{x}, I.setpk(I.setpk(m, d, I.lit(1)), d, Word.zero(32n)), m, pk_back(m, d, I.lit(1), Word.zero(32n), unp_zero(m, d, unp)))
+  {I.bwd(I.IParkz{d}, I.setpk(m, d, I.lit(2))) == I.Run{m} : I.Res}:
+  %Equal.sym(Word(32n), I.brof(I.setpk(m, d, I.lit(2))), I.brof(m), brof_setpk(m, d, I.lit(2))) : {I.chk(I.isz(_), I.TCome{}, I.setpk(m, d, I.lit(2)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, I.lit(2)), I.chk(I.parked(I.setpk(m, d, I.lit(2)), d, I.lit(2)), I.TPark{}, I.setpk(m, d, I.lit(2)), I.chk(I.isz(I.reg(I.setpk(m, d, I.lit(2)), d)), I.TNull{}, I.setpk(m, d, I.lit(2)), I.Run{I.setpk(I.setpk(m, d, I.lit(2)), d, Word.zero(32n))})))) == I.Run{m} : I.Res}
+  %Equal.sym(Bool, I.isz(I.brof(m)), True{}, hb) : {I.chk(_, I.TCome{}, I.setpk(m, d, I.lit(2)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, I.lit(2)), I.chk(I.parked(I.setpk(m, d, I.lit(2)), d, I.lit(2)), I.TPark{}, I.setpk(m, d, I.lit(2)), I.chk(I.isz(I.reg(I.setpk(m, d, I.lit(2)), d)), I.TNull{}, I.setpk(m, d, I.lit(2)), I.Run{I.setpk(I.setpk(m, d, I.lit(2)), d, Word.zero(32n))})))) == I.Run{m} : I.Res}
+  %Equal.sym(Bool, I.zero_reg(d), False{}, nz) : {I.chk(Bool.not(_), I.TZero{}, I.setpk(m, d, I.lit(2)), I.chk(I.parked(I.setpk(m, d, I.lit(2)), d, I.lit(2)), I.TPark{}, I.setpk(m, d, I.lit(2)), I.chk(I.isz(I.reg(I.setpk(m, d, I.lit(2)), d)), I.TNull{}, I.setpk(m, d, I.lit(2)), I.Run{I.setpk(I.setpk(m, d, I.lit(2)), d, Word.zero(32n))}))) == I.Run{m} : I.Res}
+  %Equal.sym(Bool, I.parked(I.setpk(m, d, I.lit(2)), d, I.lit(2)), I.weq(32n, I.lit(2), I.lit(2)), parked_setpk(m, d, I.lit(2), I.lit(2), ex)) : {I.chk(_, I.TPark{}, I.setpk(m, d, I.lit(2)), I.chk(I.isz(I.reg(I.setpk(m, d, I.lit(2)), d)), I.TNull{}, I.setpk(m, d, I.lit(2)), I.Run{I.setpk(I.setpk(m, d, I.lit(2)), d, Word.zero(32n))})) == I.Run{m} : I.Res}
+  %Equal.sym(Word(32n), I.reg(I.setpk(m, d, I.lit(2)), d), I.reg(m, d), reg_setpk(m, d, I.lit(2), d)) : {I.chk(I.isz(_), I.TNull{}, I.setpk(m, d, I.lit(2)), I.Run{I.setpk(I.setpk(m, d, I.lit(2)), d, Word.zero(32n))}) == I.Run{m} : I.Res}
+  %Equal.sym(Bool, I.isz(I.reg(m, d)), True{}, hz) : {I.chk(_, I.TNull{}, I.setpk(m, d, I.lit(2)), I.Run{I.setpk(I.setpk(m, d, I.lit(2)), d, Word.zero(32n))}) == I.Run{m} : I.Res}
+  Equal.cong(I.Mach, I.Res, x => I.Run{x}, I.setpk(I.setpk(m, d, I.lit(2)), d, Word.zero(32n)), m, pk_back(m, d, I.lit(2), Word.zero(32n), unp_zero(m, d, unp)))
 
-def wakez_back(+m: I.Mach, +d: Word(5n), +hb: {I.isz(I.brof(m)) == True{} : Bool}, +nz: {I.zero_reg(d) == False{} : Bool}, +pp: {I.parked(m, d) == True{} : Bool}, +hz: {I.isz(I.reg(m, d)) == True{} : Bool}) ->
+def wakez_back(+m: I.Mach, +d: Word(5n), +hb: {I.isz(I.brof(m)) == True{} : Bool}, +nz: {I.zero_reg(d) == False{} : Bool}, +pp: {I.parked(m, d, I.lit(2)) == True{} : Bool}, +hz: {I.isz(I.reg(m, d)) == True{} : Bool}) ->
   {I.bwd(I.IWakez{d}, I.setpk(m, d, Word.zero(32n))) == I.Run{m} : I.Res}:
-  %Equal.sym(Word(32n), I.brof(I.setpk(m, d, Word.zero(32n))), I.brof(m), brof_setpk(m, d, Word.zero(32n))) : {I.chk(I.isz(_), I.TCome{}, I.setpk(m, d, Word.zero(32n)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, Word.zero(32n)), I.chk(I.isz(I.reg(I.setpk(m, d, Word.zero(32n)), d)), I.TNull{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(1))}))) == I.Run{m} : I.Res}
-  %Equal.sym(Bool, I.isz(I.brof(m)), True{}, hb) : {I.chk(_, I.TCome{}, I.setpk(m, d, Word.zero(32n)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, Word.zero(32n)), I.chk(I.isz(I.reg(I.setpk(m, d, Word.zero(32n)), d)), I.TNull{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(1))}))) == I.Run{m} : I.Res}
-  %Equal.sym(Bool, I.zero_reg(d), False{}, nz) : {I.chk(Bool.not(_), I.TZero{}, I.setpk(m, d, Word.zero(32n)), I.chk(I.isz(I.reg(I.setpk(m, d, Word.zero(32n)), d)), I.TNull{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(1))})) == I.Run{m} : I.Res}
-  %Equal.sym(Word(32n), I.reg(I.setpk(m, d, Word.zero(32n)), d), I.reg(m, d), reg_setpk(m, d, Word.zero(32n), d)) : {I.chk(I.isz(_), I.TNull{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(1))}) == I.Run{m} : I.Res}
-  %Equal.sym(Bool, I.isz(I.reg(m, d)), True{}, hz) : {I.chk(_, I.TNull{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(1))}) == I.Run{m} : I.Res}
-  Equal.cong(I.Mach, I.Res, x => I.Run{x}, I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(1)), m, pk_back(m, d, Word.zero(32n), I.lit(1), pk_one(m, d, pp)))
+  %Equal.sym(Word(32n), I.brof(I.setpk(m, d, Word.zero(32n))), I.brof(m), brof_setpk(m, d, Word.zero(32n))) : {I.chk(I.isz(_), I.TCome{}, I.setpk(m, d, Word.zero(32n)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, Word.zero(32n)), I.chk(I.isz(I.reg(I.setpk(m, d, Word.zero(32n)), d)), I.TNull{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(2))}))) == I.Run{m} : I.Res}
+  %Equal.sym(Bool, I.isz(I.brof(m)), True{}, hb) : {I.chk(_, I.TCome{}, I.setpk(m, d, Word.zero(32n)), I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, I.setpk(m, d, Word.zero(32n)), I.chk(I.isz(I.reg(I.setpk(m, d, Word.zero(32n)), d)), I.TNull{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(2))}))) == I.Run{m} : I.Res}
+  %Equal.sym(Bool, I.zero_reg(d), False{}, nz) : {I.chk(Bool.not(_), I.TZero{}, I.setpk(m, d, Word.zero(32n)), I.chk(I.isz(I.reg(I.setpk(m, d, Word.zero(32n)), d)), I.TNull{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(2))})) == I.Run{m} : I.Res}
+  %Equal.sym(Word(32n), I.reg(I.setpk(m, d, Word.zero(32n)), d), I.reg(m, d), reg_setpk(m, d, Word.zero(32n), d)) : {I.chk(I.isz(_), I.TNull{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(2))}) == I.Run{m} : I.Res}
+  %Equal.sym(Bool, I.isz(I.reg(m, d)), True{}, hz) : {I.chk(_, I.TNull{}, I.setpk(m, d, Word.zero(32n)), I.Run{I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(2))}) == I.Run{m} : I.Res}
+  Equal.cong(I.Mach, I.Res, x => I.Run{x}, I.setpk(I.setpk(m, d, Word.zero(32n)), d, I.lit(2)), m, pk_back(m, d, Word.zero(32n), I.lit(2), pk_is(m, d, I.lit(2), pp)))
 
 def fb_IPark(+m: I.Mach, +d: Word(5n), +ef: {I.fetch(m) == I.IPark{d} : I.Instr}, +e: {I.pc_ok(m, I.pcof(m)) == True{} : Bool},
   +e2: {I.all_exist(m, I.operands(I.IPark{d})) == True{} : Bool}, +e3: {I.park_ok(m, I.IPark{d}) == True{} : Bool}) ->
@@ -2670,25 +2899,25 @@ def fb_IPark(+m: I.Mach, +d: Word(5n), +ef: {I.fetch(m) == I.IPark{d} : I.Instr}
 def fb_IWake(+m: I.Mach, +d: Word(5n), +ef: {I.fetch(m) == I.IWake{d} : I.Instr}, +e: {I.pc_ok(m, I.pcof(m)) == True{} : Bool},
   +e2: {I.all_exist(m, I.operands(I.IWake{d})) == True{} : Bool}, +e3: {I.park_ok(m, I.IWake{d}) == True{} : Bool}) ->
   {Laws.bres(I.advance(I.fwd(I.IWake{d}, m))) == Laws.restored(I.advance(I.fwd(I.IWake{d}, m)), m) : I.Res}:
-  chk_fb(I.isz(I.brof(m)), I.TCome{}, m, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.parked(m, d), I.TPark{}, m, I.Run{I.setpk(m, d, Word.zero(32n))})),
-    h1 => chk_fb(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.parked(m, d), I.TPark{}, m, I.Run{I.setpk(m, d, Word.zero(32n))}),
-      h2 => chk_fb(I.parked(m, d), I.TPark{}, m, I.Run{I.setpk(m, d, Word.zero(32n))},
+  chk_fb(I.isz(I.brof(m)), I.TCome{}, m, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.parked(m, d, I.lit(1)), I.TPark{}, m, I.Run{I.setpk(m, d, Word.zero(32n))})),
+    h1 => chk_fb(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.parked(m, d, I.lit(1)), I.TPark{}, m, I.Run{I.setpk(m, d, Word.zero(32n))}),
+      h2 => chk_fb(I.parked(m, d, I.lit(1)), I.TPark{}, m, I.Run{I.setpk(m, d, Word.zero(32n))},
         h3 => back_ok(I.IWake{d}, m, I.setpk(m, d, Word.zero(32n)), f0_setpk(m, d, Word.zero(32n)), ef, e, e2, bp_wk(m, d, I.IWake{d}, {==}, {==}, and_true_l(I.rexists(m, d), True{}, e2)), wake_back(m, d, h1, not_true(I.zero_reg(d), h2), h3)))))
 
 def fb_IParkz(+m: I.Mach, +d: Word(5n), +ef: {I.fetch(m) == I.IParkz{d} : I.Instr}, +e: {I.pc_ok(m, I.pcof(m)) == True{} : Bool},
   +e2: {I.all_exist(m, I.operands(I.IParkz{d})) == True{} : Bool}, +e3: {I.park_ok(m, I.IParkz{d}) == True{} : Bool}) ->
   {Laws.bres(I.advance(I.fwd(I.IParkz{d}, m))) == Laws.restored(I.advance(I.fwd(I.IParkz{d}, m)), m) : I.Res}:
-  chk_fb(I.isz(I.brof(m)), I.TCome{}, m, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, I.lit(1))})),
-    h1 => chk_fb(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, I.lit(1))}),
-      h2 => chk_fb(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, I.lit(1))},
-        h3 => back_ok(I.IParkz{d}, m, I.setpk(m, d, I.lit(1)), f0_setpk(m, d, I.lit(1)), ef, e, e2, {==}, parkz_back(m, d, h1, not_true(I.zero_reg(d), h2), h3, and_true_l(I.rexists(m, d), True{}, e2), and_true_l(I.unparked(m, d), True{}, e3))))))
+  chk_fb(I.isz(I.brof(m)), I.TCome{}, m, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, I.lit(2))})),
+    h1 => chk_fb(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, I.lit(2))}),
+      h2 => chk_fb(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, I.lit(2))},
+        h3 => back_ok(I.IParkz{d}, m, I.setpk(m, d, I.lit(2)), f0_setpk(m, d, I.lit(2)), ef, e, e2, {==}, parkz_back(m, d, h1, not_true(I.zero_reg(d), h2), h3, and_true_l(I.rexists(m, d), True{}, e2), and_true_l(I.unparked(m, d), True{}, e3))))))
 
 def fb_IWakez(+m: I.Mach, +d: Word(5n), +ef: {I.fetch(m) == I.IWakez{d} : I.Instr}, +e: {I.pc_ok(m, I.pcof(m)) == True{} : Bool},
   +e2: {I.all_exist(m, I.operands(I.IWakez{d})) == True{} : Bool}, +e3: {I.park_ok(m, I.IWakez{d}) == True{} : Bool}) ->
   {Laws.bres(I.advance(I.fwd(I.IWakez{d}, m))) == Laws.restored(I.advance(I.fwd(I.IWakez{d}, m)), m) : I.Res}:
-  chk_fb(I.isz(I.brof(m)), I.TCome{}, m, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.parked(m, d), I.TPark{}, m, I.chk(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, Word.zero(32n))}))),
-    h1 => chk_fb(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.parked(m, d), I.TPark{}, m, I.chk(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, Word.zero(32n))})),
-      h2 => chk_fb(I.parked(m, d), I.TPark{}, m, I.chk(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, Word.zero(32n))}),
+  chk_fb(I.isz(I.brof(m)), I.TCome{}, m, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.parked(m, d, I.lit(2)), I.TPark{}, m, I.chk(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, Word.zero(32n))}))),
+    h1 => chk_fb(Bool.not(I.zero_reg(d)), I.TZero{}, m, I.chk(I.parked(m, d, I.lit(2)), I.TPark{}, m, I.chk(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, Word.zero(32n))})),
+      h2 => chk_fb(I.parked(m, d, I.lit(2)), I.TPark{}, m, I.chk(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, Word.zero(32n))}),
         h3 => chk_fb(I.isz(I.reg(m, d)), I.TNull{}, m, I.Run{I.setpk(m, d, Word.zero(32n))},
           h4 => back_ok(I.IWakez{d}, m, I.setpk(m, d, Word.zero(32n)), f0_setpk(m, d, Word.zero(32n)), ef, e, e2, bp_wk(m, d, I.IWakez{d}, {==}, {==}, and_true_l(I.rexists(m, d), True{}, e2)), wakez_back(m, d, h1, not_true(I.zero_reg(d), h2), h3, h4))))))
 
@@ -2763,6 +2992,12 @@ def fb4(+m: I.Mach, +i: I.Instr, +ef: {I.fetch(m) == i : I.Instr}, +e: {I.pc_ok(
     case I.IOut{s}:
       %h : BD(_, Unit, {Laws.bres(I.advance(I.fwd(I.IOut{s}, m))) == Laws.restored(I.advance(I.fwd(I.IOut{s}, m)), m) : I.Res})
       Unit{}
+    case I.IRotl{d, sh}:
+      plain_fb(I.IRotl{d, sh}, m, I.guard(I.IRotl{d, sh}, m), {==}, ef, e, e2, e3, {==}, {==}, f0_ap(I.IRotl{d, sh}, m), pk_ap(I.IRotl{d, sh}, m), {==}, hh => gi_IRotl(d, sh, m, hh), hh => ui_IRotl(d, sh, m, e2, hh))
+    case I.IRotr{d, sh}:
+      plain_fb(I.IRotr{d, sh}, m, I.guard(I.IRotr{d, sh}, m), {==}, ef, e, e2, e3, {==}, {==}, f0_ap(I.IRotr{d, sh}, m), pk_ap(I.IRotr{d, sh}, m), {==}, hh => gi_IRotr(d, sh, m, hh), hh => ui_IRotr(d, sh, m, e2, hh))
+    case I.ISltux{d, a, b}:
+      plain_fb(I.ISltux{d, a, b}, m, I.guard(I.ISltux{d, a, b}, m), {==}, ef, e, e2, e3, {==}, {==}, f0_ap(I.ISltux{d, a, b}, m), pk_ap(I.ISltux{d, a, b}, m), {==}, hh => gi_ISltux(d, a, b, m, hh), hh => ui_ISltux(d, a, b, m, e2, hh))
     case I.IIllegal{}:
       {==}
 
@@ -2926,6 +3161,12 @@ def f0_unap(+i: I.Instr, +m: I.Mach) -> {f0(I.unapply(i, m)) == f0(m) : F0}:
       {==}
     case I.IOut{s}:
       {==}
+    case I.IRotl{d, sh}:
+      f0_ap(I.IRotr{d, sh}, m)
+    case I.IRotr{d, sh}:
+      f0_ap(I.IRotl{d, sh}, m)
+    case I.ISltux{d, a, b}:
+      f0_ap(I.ISltux{d, a, b}, m)
     case I.IIllegal{}:
       {==}
 
@@ -2991,6 +3232,12 @@ def pk_unap(+i: I.Instr, +m: I.Mach) -> {pkof(I.unapply(i, m)) == pkof(m) : I.WL
       {==}
     case I.IOut{s}:
       {==}
+    case I.IRotl{d, sh}:
+      pk_ap(I.IRotr{d, sh}, m)
+    case I.IRotr{d, sh}:
+      pk_ap(I.IRotl{d, sh}, m)
+    case I.ISltux{d, a, b}:
+      pk_ap(I.ISltux{d, a, b}, m)
     case I.IIllegal{}:
       {==}
 
@@ -3056,6 +3303,12 @@ def br_unap(+i: I.Instr, +m: I.Mach) -> {I.brof(I.unapply(i, m)) == I.brof(m) : 
       {==}
     case I.IOut{s}:
       {==}
+    case I.IRotl{d, sh}:
+      br_ap(I.IRotr{d, sh}, m)
+    case I.IRotr{d, sh}:
+      br_ap(I.IRotl{d, sh}, m)
+    case I.ISltux{d, a, b}:
+      br_ap(I.ISltux{d, a, b}, m)
     case I.IIllegal{}:
       {==}
 
@@ -3082,6 +3335,18 @@ def gj_IMac(+d: Word(5n), +a: Word(5n), +b: Word(5n), +m: I.Mach, +h: {I.guard(I
 
 def uj_IMac(+d: Word(5n), +a: Word(5n), +b: Word(5n), +m: I.Mach, +ex: {I.all_exist(m, I.operands(I.IMac{d, a, b})) == True{} : Bool}, +h: {I.guard(I.IMac{d, a, b}, m) == I.Ok{} : I.Chk}) -> {I.apply(I.IMac{d, a, b}, I.unapply(I.IMac{d, a, b}, m)) == m : I.Mach}:
   undo_sub(m, d, Word.mul(32n, I.reg(m, a), I.reg(m, b)), Word.mul(32n, I.reg(I.setreg(m, d, Word.sub(32n, I.reg(m, d), Word.mul(32n, I.reg(m, a), I.reg(m, b)))), a), I.reg(I.setreg(m, d, Word.sub(32n, I.reg(m, d), Word.mul(32n, I.reg(m, a), I.reg(m, b)))), b)), and_true_l(I.rexists(m, d), I.all_exist(m, I.RCons{a, I.RCons{b, I.RNil{}}}), ex), g1_d(m, d, Bool.or(I.rsame(d, a), I.rsame(d, b)), I.Ok{}, h), ev_bin_mul(m, d, Word.sub(32n, I.reg(m, d), Word.mul(32n, I.reg(m, a), I.reg(m, b))), a, b, or_false_l(I.rsame(d, a), I.rsame(d, b), g1_alias(m, d, Bool.or(I.rsame(d, a), I.rsame(d, b)), I.Ok{}, h)), or_false_r(I.rsame(d, a), I.rsame(d, b), g1_alias(m, d, Bool.or(I.rsame(d, a), I.rsame(d, b)), I.Ok{}, h))))
+
+def gj_IRotl(+d: Word(5n), +sh: Word(5n), +m: I.Mach, +h: {I.guard(I.IRotl{d, sh}, m) == I.Ok{} : I.Chk}) -> {I.guard(I.IRotl{d, sh}, I.unapply(I.IRotl{d, sh}, m)) == I.Ok{} : I.Chk}:
+  Equal.trans(I.Chk, I.guard(I.IRotl{d, sh}, I.unapply(I.IRotl{d, sh}, m)), I.guard(I.IRotl{d, sh}, m), I.Ok{}, g1_xfer(I.unapply(I.IRotl{d, sh}, m), m, d, False{}, I.Ok{}, br_unap(I.IRotl{d, sh}, m)), h)
+
+def uj_IRotl(+d: Word(5n), +sh: Word(5n), +m: I.Mach, +ex: {I.all_exist(m, I.operands(I.IRotl{d, sh})) == True{} : Bool}, +h: {I.guard(I.IRotl{d, sh}, m) == I.Ok{} : I.Chk}) -> {I.apply(I.IRotl{d, sh}, I.unapply(I.IRotl{d, sh}, m)) == m : I.Mach}:
+  undo_lr(m, d, I.rn(sh), and_true_l(I.rexists(m, d), I.all_exist(m, I.RNil{}), ex), g1_d(m, d, False{}, I.Ok{}, h))
+
+def gj_IRotr(+d: Word(5n), +sh: Word(5n), +m: I.Mach, +h: {I.guard(I.IRotr{d, sh}, m) == I.Ok{} : I.Chk}) -> {I.guard(I.IRotr{d, sh}, I.unapply(I.IRotr{d, sh}, m)) == I.Ok{} : I.Chk}:
+  Equal.trans(I.Chk, I.guard(I.IRotr{d, sh}, I.unapply(I.IRotr{d, sh}, m)), I.guard(I.IRotr{d, sh}, m), I.Ok{}, g1_xfer(I.unapply(I.IRotr{d, sh}, m), m, d, False{}, I.Ok{}, br_unap(I.IRotr{d, sh}, m)), h)
+
+def uj_IRotr(+d: Word(5n), +sh: Word(5n), +m: I.Mach, +ex: {I.all_exist(m, I.operands(I.IRotr{d, sh})) == True{} : Bool}, +h: {I.guard(I.IRotr{d, sh}, m) == I.Ok{} : I.Chk}) -> {I.apply(I.IRotr{d, sh}, I.unapply(I.IRotr{d, sh}, m)) == m : I.Mach}:
+  undo_rl(m, d, I.rn(sh), and_true_l(I.rexists(m, d), I.all_exist(m, I.RNil{}), ex), g1_d(m, d, False{}, I.Ok{}, h))
 
 def tr_IBnz(+m1: I.Mach, +s: Word(5n), +off: Word(16n), +ec: {I.nonzero(32n, I.reg(m1, s)) == True{} : Bool}, +h: {I.wsame(I.brof(m1), I.sext16(off)) == True{} : Bool}) ->
   {I.fwd(I.IBnz{s, off}, I.setbr(m1, Word.zero(32n))) == I.Run{m1} : I.Res}:
@@ -3196,9 +3461,9 @@ def bf_ISwapbr(+m: I.Mach, +m1: I.Mach, +d: Word(5n), +ef: {I.fetch(m1) == I.ISw
 def bf_IPark(+m: I.Mach, +m1: I.Mach, +d: Word(5n), +ef: {I.fetch(m1) == I.IPark{d} : I.Instr}, +e: {I.pc_ok(m1, I.pcof(m1)) == True{} : Bool},
   +e2: {I.all_exist(m1, I.operands(I.IPark{d})) == True{} : Bool}, +e3: {I.bpark_ok(m1, I.IPark{d}) == True{} : Bool}, +em: {I.setpc(m1, Word.add(32n, I.pcof(m1), I.delta(I.brof(m1)))) == m : I.Mach}) ->
   {Laws.fres(I.bwd(I.IPark{d}, m1)) == Laws.restored(I.bwd(I.IPark{d}, m1), m) : I.Res}:
-  chk_bf(I.isz(I.brof(m1)), I.TCome{}, m1, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.parked(m1, d), I.TPark{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))})), m,
-    h1 => chk_bf(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.parked(m1, d), I.TPark{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))}), m,
-      h2 => chk_bf(I.parked(m1, d), I.TPark{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))}, m,
+  chk_bf(I.isz(I.brof(m1)), I.TCome{}, m1, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.parked(m1, d, I.lit(1)), I.TPark{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))})), m,
+    h1 => chk_bf(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.parked(m1, d, I.lit(1)), I.TPark{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))}), m,
+      h2 => chk_bf(I.parked(m1, d, I.lit(1)), I.TPark{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))}, m,
         h3 => fwd_ok(I.IPark{d}, m, m1, I.setpk(m1, d, Word.zero(32n)), f0_setpk(m1, d, Word.zero(32n)), ef, e, e2, pok_wk(m1, d, I.IPark{d}, {==}, {==}, and_true_l(I.rexists(m1, d), True{}, e2)), wake_back(m1, d, h1, not_true(I.zero_reg(d), h2), h3), em))))
 
 def bf_IWake(+m: I.Mach, +m1: I.Mach, +d: Word(5n), +ef: {I.fetch(m1) == I.IWake{d} : I.Instr}, +e: {I.pc_ok(m1, I.pcof(m1)) == True{} : Bool},
@@ -3211,19 +3476,19 @@ def bf_IWake(+m: I.Mach, +m1: I.Mach, +d: Word(5n), +ef: {I.fetch(m1) == I.IWake
 def bf_IParkz(+m: I.Mach, +m1: I.Mach, +d: Word(5n), +ef: {I.fetch(m1) == I.IParkz{d} : I.Instr}, +e: {I.pc_ok(m1, I.pcof(m1)) == True{} : Bool},
   +e2: {I.all_exist(m1, I.operands(I.IParkz{d})) == True{} : Bool}, +e3: {I.bpark_ok(m1, I.IParkz{d}) == True{} : Bool}, +em: {I.setpc(m1, Word.add(32n, I.pcof(m1), I.delta(I.brof(m1)))) == m : I.Mach}) ->
   {Laws.fres(I.bwd(I.IParkz{d}, m1)) == Laws.restored(I.bwd(I.IParkz{d}, m1), m) : I.Res}:
-  chk_bf(I.isz(I.brof(m1)), I.TCome{}, m1, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.parked(m1, d), I.TPark{}, m1, I.chk(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))}))), m,
-    h1 => chk_bf(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.parked(m1, d), I.TPark{}, m1, I.chk(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))})), m,
-      h2 => chk_bf(I.parked(m1, d), I.TPark{}, m1, I.chk(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))}), m,
+  chk_bf(I.isz(I.brof(m1)), I.TCome{}, m1, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.parked(m1, d, I.lit(2)), I.TPark{}, m1, I.chk(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))}))), m,
+    h1 => chk_bf(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.parked(m1, d, I.lit(2)), I.TPark{}, m1, I.chk(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))})), m,
+      h2 => chk_bf(I.parked(m1, d, I.lit(2)), I.TPark{}, m1, I.chk(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))}), m,
         h3 => chk_bf(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, Word.zero(32n))}, m,
           h4 => fwd_ok(I.IParkz{d}, m, m1, I.setpk(m1, d, Word.zero(32n)), f0_setpk(m1, d, Word.zero(32n)), ef, e, e2, pok_wk(m1, d, I.IParkz{d}, {==}, {==}, and_true_l(I.rexists(m1, d), True{}, e2)), wakez_back(m1, d, h1, not_true(I.zero_reg(d), h2), h3, h4), em)))))
 
 def bf_IWakez(+m: I.Mach, +m1: I.Mach, +d: Word(5n), +ef: {I.fetch(m1) == I.IWakez{d} : I.Instr}, +e: {I.pc_ok(m1, I.pcof(m1)) == True{} : Bool},
   +e2: {I.all_exist(m1, I.operands(I.IWakez{d})) == True{} : Bool}, +e3: {I.bpark_ok(m1, I.IWakez{d}) == True{} : Bool}, +em: {I.setpc(m1, Word.add(32n, I.pcof(m1), I.delta(I.brof(m1)))) == m : I.Mach}) ->
   {Laws.fres(I.bwd(I.IWakez{d}, m1)) == Laws.restored(I.bwd(I.IWakez{d}, m1), m) : I.Res}:
-  chk_bf(I.isz(I.brof(m1)), I.TCome{}, m1, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, I.lit(1))})), m,
-    h1 => chk_bf(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, I.lit(1))}), m,
-      h2 => chk_bf(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, I.lit(1))}, m,
-        h3 => fwd_ok(I.IWakez{d}, m, m1, I.setpk(m1, d, I.lit(1)), f0_setpk(m1, d, I.lit(1)), ef, e, e2, {==}, parkz_back(m1, d, h1, not_true(I.zero_reg(d), h2), h3, and_true_l(I.rexists(m1, d), True{}, e2), and_true_l(I.unparked(m1, d), True{}, e3)), em))))
+  chk_bf(I.isz(I.brof(m1)), I.TCome{}, m1, I.chk(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, I.lit(2))})), m,
+    h1 => chk_bf(Bool.not(I.zero_reg(d)), I.TZero{}, m1, I.chk(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, I.lit(2))}), m,
+      h2 => chk_bf(I.isz(I.reg(m1, d)), I.TNull{}, m1, I.Run{I.setpk(m1, d, I.lit(2))}, m,
+        h3 => fwd_ok(I.IWakez{d}, m, m1, I.setpk(m1, d, I.lit(2)), f0_setpk(m1, d, I.lit(2)), ef, e, e2, {==}, parkz_back(m1, d, h1, not_true(I.zero_reg(d), h2), h3, and_true_l(I.rexists(m1, d), True{}, e2), and_true_l(I.unparked(m1, d), True{}, e3)), em))))
 
 def bf4(+m: I.Mach, +m1: I.Mach, +i: I.Instr, +ef: {I.fetch(m1) == i : I.Instr}, +e: {I.pc_ok(m1, I.pcof(m1)) == True{} : Bool},
   +e2: {I.all_exist(m1, I.operands(i)) == True{} : Bool}, +e3: {I.bpark_ok(m1, i) == True{} : Bool}, +em: {I.setpc(m1, Word.add(32n, I.pcof(m1), I.delta(I.brof(m1)))) == m : I.Mach}) ->
@@ -3289,6 +3554,12 @@ def bf4(+m: I.Mach, +m1: I.Mach, +i: I.Instr, +ef: {I.fetch(m1) == i : I.Instr},
       {==}
     case I.IOut{s}:
       {==}
+    case I.IRotl{d, sh}:
+      plain_bf(I.IRotl{d, sh}, m, m1, I.guard(I.IRotl{d, sh}, m1), {==}, ef, e, e2, e3, {==}, {==}, f0_unap(I.IRotl{d, sh}, m1), pk_unap(I.IRotl{d, sh}, m1), {==}, hh => gj_IRotl(d, sh, m1, hh), hh => uj_IRotl(d, sh, m1, e2, hh), em)
+    case I.IRotr{d, sh}:
+      plain_bf(I.IRotr{d, sh}, m, m1, I.guard(I.IRotr{d, sh}, m1), {==}, ef, e, e2, e3, {==}, {==}, f0_unap(I.IRotr{d, sh}, m1), pk_unap(I.IRotr{d, sh}, m1), {==}, hh => gj_IRotr(d, sh, m1, hh), hh => uj_IRotr(d, sh, m1, e2, hh), em)
+    case I.ISltux{d, a, b}:
+      plain_bf(I.ISltux{d, a, b}, m, m1, I.guard(I.ISltux{d, a, b}, m1), {==}, ef, e, e2, e3, {==}, {==}, f0_unap(I.ISltux{d, a, b}, m1), pk_unap(I.ISltux{d, a, b}, m1), {==}, hh => gi_ISltux(d, a, b, m1, hh), hh => ui_ISltux(d, a, b, m1, e2, hh), em)
     case I.IIllegal{}:
       {==}
 

@@ -1,6 +1,6 @@
-# PISA-T instruction set (v0)
+# PISA-T instruction set (v0.1)
 
-This directory is the normative definition of PISA-T, the reversible machine interface of the Recant-Core (issue #28). The definition is executable: `isa.bend` is both the specification and a reference machine. The core semantics (`spec/core`) compiles to it; the emulator (#29) and the backend (#30) implement it.
+This directory is the normative definition of PISA-T, the reversible machine interface of the Recant-Core (issue #28). v0.1 (#91) makes the two park states disjoint and adds `ROTL`, `ROTR` and `SLTUX` (opcodes 30–32). The definition is executable: `isa.bend` is both the specification and a reference machine. The core semantics (`spec/core`) compiles to it; the emulator (#29) and the backend (#30) implement it.
 
 | File | Role | Who writes it |
 |---|---|---|
@@ -15,7 +15,7 @@ This directory is the normative definition of PISA-T, the reversible machine int
 - **Registers** r0–r31. r0 always reads 0; an instruction that would write, swap or exchange r0 traps (`TZero`).
 - **PC** (instruction index), **BR** (branch register, two's complement), **DIR** (direction).
 - **Memories** (Harvard): program memory (encoded instruction words) and data memory, both indexed by a 32-bit address. An address past the end traps (`TPc`, `TMem`), so the physical size is a parameter of the machine, not of the ISA.
-- **Park flags**, one per register: exactly 1 = parked, 0 = not parked. Any other value fails both checks, so a flag always returns to its exact value.
+- **Park flags**, one per register: 0 = live, 1 = parked at the peak (`PARK`/`WAKE`), 2 = NullZero (`PARKZ`/`WAKEZ`, the register is 0). The two pairs are disjoint: `WAKE` needs flag 1 and `WAKEZ` needs flag 2, so a cross-mode wake (`WAKE` on a NullZero register, `WAKEZ` on a peak-parked one) traps (`TPark`). Any other flag value fails every check, so a flag always returns to its exact value.
 - **Input stream** and **output log** for the I/O horizons.
 
 ## Steps [R-STEP]
@@ -29,7 +29,7 @@ This directory is the normative definition of PISA-T, the reversible machine int
 
 **Stops.** A step that stops, in either direction, returns the machine as it was before the step. So after a backward run stops at a horizon, the host can set DIR = 0 and resume forward: the horizon instruction then runs once, not twice.
 
-Every instruction first checks that each register it names exists (`TReg`), then that none is parked (`TPark`). Two exceptions skip the park test: forward `WAKE`/`WAKEZ` and backward `PARK`/`PARKZ` (whose backward forms wake). Those check that the register is parked inside the instruction, after its `TCome` and `TZero` checks, so `WAKE` with BR ≠ 0 stops with `TCome`. Backward `WAKE`/`WAKEZ` (which park) require it unparked.
+Every instruction first checks that each register it names exists (`TReg`), then that none is parked (flag exactly 0; else `TPark`). Two exceptions skip the park test: forward `WAKE`/`WAKEZ` and backward `PARK`/`PARKZ` (whose backward forms wake). Those check the register's park state inside the instruction, after its `TCome` and `TZero` checks (flag 1 for `WAKE` and backward `PARK`, flag 2 for `WAKEZ` and backward `PARKZ`; any other value stops with `TPark`), so `WAKE` with BR ≠ 0 stops with `TCome`. Backward `WAKE`/`WAKEZ` (which park) require it unparked (flag 0).
 
 ## Instructions
 
@@ -60,14 +60,21 @@ Every instruction first checks that each register it names exists (`TReg`), then
 | 20 | `BRA off26` | BR := off | come-from | | `TCome` |
 | 21 | `CBRA off26` | come-from: requires BR = off, then BR := 0 | branch | | `TCome` |
 | 22 | `SWAPBR rd` | exchange BR and rd | same | | |
-| 23 | `PARK rd` | park rd | `WAKE rd` | | |
-| 24 | `WAKE rd` | wake rd (must be parked) | `PARK rd` | | `TPark` |
-| 25 | `PARKZ rd` | park rd (must be 0) | `WAKEZ rd` | | `TNull` |
-| 26 | `WAKEZ rd` | wake rd (must be parked and 0) | `PARKZ rd` | | `TPark`, `TNull` |
+| 23 | `PARK rd` | park rd at the peak: flag 0 → 1 | `WAKE rd` | | |
+| 24 | `WAKE rd` | wake rd: flag 1 → 0 | `PARK rd` | | `TPark` |
+| 25 | `PARKZ rd` | park rd as NullZero: flag 0 → 2 (rd must be 0) | `WAKEZ rd` | | `TNull` |
+| 26 | `WAKEZ rd` | wake rd: flag 2 → 0 (rd must be 0) | `PARKZ rd` | | `TPark`, `TNull` |
 | 27 | `BURN rd` | rd := 0 (priced erasure) | horizon | | |
 | 28 | `IN_EXCH rd` | rd := next input (rd must be 0) | horizon | | `TNull`, `TIn` |
 | 29 | `OUT_COMMIT rs` | append rs to the output log | horizon | | |
-| 30–63 | | illegal (`TDecode`) | | | |
+| 30 | `ROTL rd, sh` | rd := rotl(rd, sh) | `ROTR rd, sh` | | |
+| 31 | `ROTR rd, sh` | rd := rotr(rd, sh) | `ROTL rd, sh` | | |
+| 32 | `SLTUX rd, ra, rb` | rd ^= (ra <ᵤ rb ? 1 : 0) | same | rd ∉ {ra, rb} | |
+| 33–63 | | illegal (`TDecode`) | | | |
+
+**Rotations.** `ROTL` moves bit i to bit (i + sh) mod 32 and `ROTR` moves it back, in place, with no ancilla: a constant rotation is a wire permutation. sh = 0 is allowed and is the identity (it still checks BR, r0 and the park flag). They cover the constant rotations of ChaCha20 and SHA-256 that `SLLX`/`SRLX` could only build out of place.
+
+**Unsigned compare.** `SLTUX` computes the unsigned `<` of core.bend's `ELt`. After `ADD ra, rb` (ra := ra + rb mod 2³²), the carry out is (ra <ᵤ rb), so `SLTUX rc, ra, rb` with rc = 0 gives it for multi-word addition.
 
 **Write targets** (rd, both registers of `SWAP`, and ra, rb of `CSWAP`) must not be r0. A come-from is the backward form of its branch and the branch is the backward form of its come-from, so a branch pair retraces exactly in both directions.
 
@@ -96,6 +103,8 @@ Every instruction first checks that each register it names exists (`TReg`), then
 | `CSWAP` | rc | ra | rb | bits 0–10 = 0 |
 | `EXCH`, `MXOR` | rd | ra | 0 | bits 0–10 = 0 |
 | `SLLX`, `SRLX` | rd | ra | 0 | sh in 6–10, bits 0–5 = 0 |
+| `ROTL`, `ROTR` | rd | 0 | 0 | sh in 6–10, bits 0–5 = 0 |
+| `SLTUX` | rd | ra | rb | bits 0–10 = 0 |
 | `ADDI`, `XORI` | rd | 0 | | imm16 |
 | `BNZ`, `CBNZ`, `BGTZ`, `CBGTZ` | rs | 0 | | off16 |
 | `BRA`, `CBRA` | | | | off26 |
@@ -131,7 +140,7 @@ The procedure is entered only by a jump: the code before c must not fall through
          ADDI r30, -1
 ```
 
-## Laws proven for every machine state (123)
+## Laws proven for every machine state (131)
 
 | Law | Statement |
 |---|---|
@@ -140,15 +149,15 @@ The procedure is entered only by a jump: the code before c must not fall through
 | **`horizon_bwd`** | A backward step onto a horizon stops with `THorizon`. |
 | **`decode_encode`** | Decoding an encoded instruction gives it back, for every instruction and every field value (the canonical check passes on every encoding). |
 | **Examples** (`example_runs`, `example_back`, `example_call_runs`, `example_call_back`, `example_nest_runs`, `example_nest_back`) | A come-from loop that sums 5..1 (21 steps), a program that calls one procedure from two sites through `SWAPBR` (19 steps), and a nested call that saves its link on the stack (23 steps) run forward to the stated state and backward to the start. |
-| **Definition laws** (`*_def`, 113, in `DEFS.bend`) | The equations of every definition of `isa.bend`, one per case, generated by `crates/recant-lawgen` and proven by evaluation in `DEFS_PROOF.bend` (which `PROOF.bend` imports, so the check covers them). A stale law fails the check (and `scripts/generate/all.sh --check`), and regenerating makes it pass, so the definition laws are a reviewed record: a change to an instruction, a check, the encoding or a step shows up as a diff of `DEFS.bend` that a reviewer reads. `LAWS.bend` imports `DEFS.bend`, so the definition laws cannot drop out of the check without an edit of the owner's file. |
+| **Definition laws** (`*_def`, 121, in `DEFS.bend`) | The equations of every definition of `isa.bend`, one per case, generated by `crates/recant-lawgen` and proven by evaluation in `DEFS_PROOF.bend` (which `PROOF.bend` imports, so the check covers them). A stale law fails the check (and `scripts/generate/all.sh --check`), and regenerating makes it pass, so the definition laws are a reviewed record: a change to an instruction, a check, the encoding or a step shows up as a diff of `DEFS.bend` that a reviewer reads. `LAWS.bend` imports `DEFS.bend`, so the definition laws cannot drop out of the check without an edit of the owner's file. |
 
-The proof of the two step laws splits on the instruction. The 15 plain instructions (ALU, swaps, memory) share one guard in both directions and an effect with its undo (`guard`, `apply`, `unapply`), so their proofs are a generic lemma plus four small facts per opcode. For branches and park instructions, the backward body of each opcode is the forward body of its partner, so the same lemmas serve both directions.
+The proof of the two step laws splits on the instruction. The 18 plain instructions (ALU, rotations, compare, swaps, memory) share one guard in both directions and an effect with its undo (`guard`, `apply`, `unapply`), so their proofs are a generic lemma plus four small facts per opcode. For branches and park instructions, the backward body of each opcode is the forward body of its partner, so the same lemmas serve both directions.
 
 ## Checking
 
 ```bash
-scripts/laws/check.sh            # fast check (about 1.5 s for spec/isa)
-scripts/laws/check.sh --verdict  # also checks with Bend's Lean-proven kernel (about 12 s)
+scripts/laws/check.sh            # fast check (about 1 s for spec/isa)
+scripts/laws/check.sh --verdict  # also checks with Bend's Lean-proven kernel (about 9 s)
 scripts/generate/all.sh          # regenerate DEFS.bend and DEFS_PROOF.bend after editing isa.bend
 scripts/generate/all.sh --check  # fail if they are stale
 ```
@@ -156,5 +165,4 @@ scripts/generate/all.sh --check  # fail if they are stale
 ## Deferred to v1
 
 - An in-program direction flip (`REV`/`RBRA`). In v0, DIR is set by the host, and uncall compiles to inverted code.
-- Rotations (the shift-accumulate instructions cover their uses).
 - Cost annotations for the energy model (#24, #36).

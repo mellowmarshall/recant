@@ -1,4 +1,4 @@
-; PARK rd: park rd (its flag becomes exactly 1). Backward, PARK wakes.
+; PARK rd: park rd at the peak (its flag becomes exactly 1). Backward, PARK wakes.
 .expect run THalt 3
 .expect reg r1 9
 .expect park r1 1

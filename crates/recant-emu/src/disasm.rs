@@ -34,12 +34,14 @@ impl fmt::Display for Instr {
             | Instr::Out { s: d } => write!(f, "{n} {d}"),
             Instr::Addi { d, imm } => write!(f, "{n} {d}, {}", imm as i16),
             Instr::Xori { d, imm } => write!(f, "{n} {d}, {imm}"),
-            Instr::Andx { d, a, b } | Instr::Orx { d, a, b } | Instr::Mac { d, a, b } => {
-                write!(f, "{n} {d}, {a}, {b}")
-            }
+            Instr::Andx { d, a, b }
+            | Instr::Orx { d, a, b }
+            | Instr::Mac { d, a, b }
+            | Instr::Sltux { d, a, b } => write!(f, "{n} {d}, {a}, {b}"),
             Instr::Sllx { d, a, sh } | Instr::Srlx { d, a, sh } => {
                 write!(f, "{n} {d}, {a}, {}", sh.index())
             }
+            Instr::Rotl { d, sh } | Instr::Rotr { d, sh } => write!(f, "{n} {d}, {}", sh.index()),
             Instr::Swap { a, b } => write!(f, "{n} {a}, {b}"),
             Instr::Cswap { c, a, b } => write!(f, "{n} {c}, {a}, {b}"),
             Instr::Exch { d, a } | Instr::Mxor { d, a } => write!(f, "{n} {d}, [{a}]"),

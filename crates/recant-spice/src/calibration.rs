@@ -40,6 +40,10 @@ pub const LVT_TT: [Shift<'static>; 2] = [
     },
 ];
 
+/// The [`LVT_TT`] shifts as `(nmos, pmos)`, volts: the values #14 carries
+/// unchanged to every flavor and corner (see the module notes).
+pub const LVT_TT_PAIR: (f64, f64) = (LVT_TT[0].dvtshift, LVT_TT[1].dvtshift);
+
 /// Apply `shifts` to a converted model library; `None` if a model is missing.
 pub fn apply(lib: &str, shifts: &[Shift<'_>]) -> Option<String> {
     shifts.iter().try_fold(lib.to_string(), |acc, s| {

@@ -139,11 +139,7 @@ fn is_word(s: &str) -> bool {
 /// an existing assignment or appending one. Returns `None` if the model is
 /// missing.
 pub fn set_param(lib: &str, model: &str, key: &str, value: &str) -> Option<String> {
-    let head = format!(".model {model} ");
-    let start = lib.find(&head)?;
-    let end = lib[start + head.len()..]
-        .find("\n.model ")
-        .map_or(lib.len(), |i| start + head.len() + i + 1);
+    let (start, end) = card_span(lib, model)?;
     let card = &lib[start..end];
     let needle = format!("{key}=");
     let new_card = match card
@@ -167,4 +163,25 @@ pub fn set_param(lib: &str, model: &str, key: &str, value: &str) -> Option<Strin
         None => format!("{}+ {key}={value}\n", card),
     };
     Some(format!("{}{}{}", &lib[..start], new_card, &lib[end..]))
+}
+
+/// The byte range of the card of `model` in a converted library.
+fn card_span(lib: &str, model: &str) -> Option<(usize, usize)> {
+    let head = format!(".model {model} ");
+    let start = lib.find(&head)?;
+    let end = lib[start + head.len()..]
+        .find("\n.model ")
+        .map_or(lib.len(), |i| start + head.len() + i + 1);
+    Some((start, end))
+}
+
+/// The numeric value of `key` in the card of `model` in a converted library,
+/// or `None` if the model or the assignment is missing or not a number.
+pub fn param(lib: &str, model: &str, key: &str) -> Option<f64> {
+    let (start, end) = card_span(lib, model)?;
+    let needle = format!("{key}=");
+    lib[start..end]
+        .lines()
+        .find_map(|l| l.trim_start_matches("+ ").strip_prefix(&needle))
+        .and_then(|v| v.trim().parse().ok())
 }

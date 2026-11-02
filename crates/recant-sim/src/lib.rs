@@ -9,7 +9,9 @@
 //! are for one full power-clock cycle of one node swinging `0 → Vdd → 0`.
 
 pub mod advantage;
+pub mod ballast;
 pub mod park;
 pub mod ramp;
 pub mod tank;
 pub mod thermal;
+pub mod waveform;

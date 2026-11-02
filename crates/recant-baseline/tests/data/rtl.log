@@ -1,0 +1,5 @@
+DONE results=2 cycles=23081 fetches=3187 retired=3135
+RESULT 0 cbf43926
+RESULT 1 414fa339
+WINDOW start_ps=16000 end_ps=46177001
+/data/Dev/recant/scratch/baseline/run/sim/tb.v:67: $finish called at 46177001 (1ps)

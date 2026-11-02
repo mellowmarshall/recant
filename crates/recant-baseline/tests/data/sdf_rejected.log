@@ -1,0 +1,4 @@
+Error: Could not find net. Did you run iverilog with '-ginterconnect'?
+SDF ERROR: t.sdf:6: Could not find intermodpath!
+SDF ERROR: final.sdf:31953: Invalid/malformed delay type
+SDF ERROR: final.sdf: Too many errors: syntax error

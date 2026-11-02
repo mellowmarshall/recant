@@ -1,0 +1,76 @@
+Cell type report:                       Count       Area
+  Fill cell                             15936    1729.81
+  Tap cell                                644      18.78
+  Tie cell                                  1       0.04
+  Clock buffer                            184      61.75
+  Timing Repair Buffer                    254      25.37
+  Inverter                                558      24.80
+  Clock inverter                           29       3.32
+  Sequential cell                        1953     569.86
+  Multi-Input combinational cell         9275     920.39
+  Total                                 28834    3354.13
+
+Cell instance report:
+  AND2x2_ASAP7_75t_R                      328      28.69
+  AND3x1_ASAP7_75t_R                      403      35.25
+  AND4x1_ASAP7_75t_R                       55       5.61
+  AND5x1_ASAP7_75t_R                       23       2.68
+  AO211x2_ASAP7_75t_R                       1       0.23
+  AO21x1_ASAP7_75t_R                     2820     246.69
+  AO21x2_ASAP7_75t_R                        1       0.10
+  AO221x1_ASAP7_75t_R                      71      10.35
+  AO222x2_ASAP7_75t_R                       6       1.05
+  AO22x1_ASAP7_75t_R                       39       5.12
+  AO32x1_ASAP7_75t_R                      151      17.61
+  AO33x2_ASAP7_75t_R                        4       0.58
+  AOI211x1_ASAP7_75t_R                     12       2.10
+  AOI21x1_ASAP7_75t_R                     176      20.53
+  AOI221x1_ASAP7_75t_R                      1       0.20
+  AOI22x1_ASAP7_75t_R                       9       1.31
+  BUFx10_ASAP7_75t_R                       22       4.49
+  BUFx16f_ASAP7_75t_R                       9       2.89
+  BUFx24_ASAP7_75t_R                      120      52.49
+  BUFx2_ASAP7_75t_R                        21       1.53
+  BUFx3_ASAP7_75t_R                       216      18.90
+  BUFx4f_ASAP7_75t_R                       16       1.87
+  BUFx6f_ASAP7_75t_R                       34       4.96
+  CKINVDCx12_ASAP7_75t_R                    1       0.38
+  CKINVDCx5p33_ASAP7_75t_R                  1       0.32
+  CKINVDCx6p67_ASAP7_75t_R                  1       0.35
+  DECAPx10_ASAP7_75t_R                   2589     830.45
+  DECAPx1_ASAP7_75t_R                    1588      92.61
+  DECAPx2_ASAP7_75t_R                    1798     157.29
+  DECAPx4_ASAP7_75t_R                    1209     176.27
+  DECAPx6_ASAP7_75t_R                    1586     323.73
+  DFFHQNx1_ASAP7_75t_R                   1938     565.12
+  DFFHQNx2_ASAP7_75t_R                      5       1.53
+  DFFHQNx3_ASAP7_75t_R                     10       3.21
+  FILLER_ASAP7_75t_R                     3085      89.96
+  FILLERxp5_ASAP7_75t_R                  4081      59.50
+  INVx1_ASAP7_75t_R                       547      23.93
+  INVx2_ASAP7_75t_R                         2       0.12
+  INVx3_ASAP7_75t_R                        18       1.31
+  INVx4_ASAP7_75t_R                         7       0.61
+  INVx5_ASAP7_75t_R                         6       0.61
+  INVx6_ASAP7_75t_R                         3       0.35
+  INVx8_ASAP7_75t_R                         1       0.15
+  MAJx2_ASAP7_75t_R                       114      14.96
+  NAND2x1_ASAP7_75t_R                     270      23.62
+  NAND3x1_ASAP7_75t_R                      27       4.33
+  NOR2x1_ASAP7_75t_R                     1300     113.72
+  NOR3x1_ASAP7_75t_R                        2       0.32
+  OA211x2_ASAP7_75t_R                     345      40.24
+  OA21x2_ASAP7_75t_R                     1334     136.15
+  OA222x2_ASAP7_75t_R                      92      16.10
+  OA22x2_ASAP7_75t_R                        6       0.87
+  OA31x2_ASAP7_75t_R                        2       0.44
+  OA33x2_ASAP7_75t_R                        1       0.15
+  OAI21x1_ASAP7_75t_R                     421      49.11
+  OAI22x1_ASAP7_75t_R                     116      16.91
+  OR2x2_ASAP7_75t_R                       306      26.77
+  OR3x1_ASAP7_75t_R                       484      42.34
+  OR4x1_ASAP7_75t_R                        12       1.22
+  TAPCELL_ASAP7_75t_R                     644      18.78
+  TIELOx1_ASAP7_75t_R                       1       0.04
+  XNOR2x2_ASAP7_75t_R                     287      46.03
+  XOR2x2_ASAP7_75t_R                       56       8.98

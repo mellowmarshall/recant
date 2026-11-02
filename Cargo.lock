@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "recant-baseline"
+version = "0.1.0"
+dependencies = [
+ "recant-workloads",
+]
+
+[[package]]
 name = "recant-emu"
 version = "0.1.0"
 

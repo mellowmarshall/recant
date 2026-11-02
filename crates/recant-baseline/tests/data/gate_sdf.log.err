@@ -1,0 +1,1315 @@
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 10
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 10
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 11
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 11
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 12
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 12
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 13
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 13
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 14
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 14
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 15
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 15
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 16
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 16
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 17
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 17
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 18
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 18
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 19
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 19
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 1
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 20
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 20
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 21
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 21
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 22
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 22
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 23
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 23
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 23
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 24
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 24
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 24
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 25
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 25
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 25
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 26
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 26
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 26
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 27
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 27
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 27
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 28
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 28
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 28
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 29
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 29
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 29
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 2
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 30
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 30
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 30
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 31
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 31
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 31
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 3
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 4
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 5
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 6
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 7
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 8
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 8
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 9
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = mem_rdata, port1_has_index = 1, port1_bit_index = 9
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = pcpi_rs2, port2_has_index = 1, port2_bit_index = 1
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = D, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A3, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = pcpi_rs2, port2_has_index = 1, port2_bit_index = 4
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A2, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = pcpi_rs2, port2_has_index = 1, port2_bit_index = 6
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A1, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = B, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = A, port2_has_index = 0, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = C, port2_has_index = 0, port2_bit_index = 0
+Error: Could not find net. Did you run iverilog with '-ginterconnect'?
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 1
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 2
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 3
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 4
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 5
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 6
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 7
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 8
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 9
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 10
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 11
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 12
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 13
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 14
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 15
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 16
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 17
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 18
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 19
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 20
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 21
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 22
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 23
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 24
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 25
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 26
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 27
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 28
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 29
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 30
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = eoi, port2_has_index = 1, port2_bit_index = 31
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = mem_la_addr, port2_has_index = 1, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = mem_la_addr, port2_has_index = 1, port2_bit_index = 1
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = mem_addr, port2_has_index = 1, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = L, port1_has_index = 0, port1_bit_index = 0
+	port2 = mem_addr, port2_has_index = 1, port2_bit_index = 1
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = pcpi_rs2, port2_has_index = 1, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = mem_la_wdata, port2_has_index = 1, port2_bit_index = 0
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = pcpi_rs2, port2_has_index = 1, port2_bit_index = 3
+VPI error: Could not insert intermodpath!
+	port1 = Y, port1_has_index = 0, port1_bit_index = 0
+	port2 = mem_la_wdata, port2_has_index = 1, port2_bit_index = 3

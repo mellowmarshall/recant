@@ -10,8 +10,12 @@
 
 pub mod advantage;
 pub mod ballast;
+pub mod delivery;
+pub mod harmonic;
 pub mod park;
+pub mod presets;
 pub mod ramp;
+pub mod retune;
 pub mod tank;
 pub mod thermal;
 pub mod waveform;

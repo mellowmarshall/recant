@@ -49,5 +49,7 @@ pub fn droop_window(droop: impl Fn(f64) -> f64, limit: f64) -> Option<f64> {
 
 /// Mean-square slope of the flat-top wave relative to the sinusoid with the
 /// same peak-to-peak swing: `45/32`. The flat-top wave's resistive ramp loss
-/// is this much larger (#2 §5).
+/// is this much larger, and so is the tank loss when the tank's Q comes from
+/// series resistance (both scale with the mean-square current `C·dV/dt`)
+/// (#2 §5).
 pub const FLAT_TOP_SLOPE_RATIO: f64 = 45.0 / 32.0;

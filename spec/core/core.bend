@@ -398,13 +398,14 @@ def exit(expect: Bool, +d: Exp, +r: Outcome) -> Outcome:
     case RStop{w}:
       RStop{w}
 
-# [R-IF] the entry condition's value b picks the branch result
-def ifsel(b: Bool, d: Exp, +rt: Outcome, +rf: Outcome) -> Outcome:
+# [R-IF] the entry condition's value b picks the branch, and only that
+# branch runs: rt and rf run the then-branch and the else-branch on a store
+def ifsel(b: Bool, d: Exp, +s: Store, rt: Store -> Outcome, rf: Store -> Outcome) -> Outcome:
   match b:
     case True{}:
-      exit(True{}, d, rt)
+      exit(True{}, d, rt(s))
     case False{}:
-      exit(False{}, d, rf)
+      exit(False{}, d, rf(s))
 
 # [R-LOOP] a loop's entry assertion a may read only existing variables
 # [R-CHK] and must have the value `first` (true on entry, false on each
@@ -419,17 +420,18 @@ def pass(ok: Bool, +r: Outcome) -> Outcome:
 def entry(+s: Store, +a: Exp, first: Bool, +r: Outcome) -> Outcome:
   chk(vars_in(len(s), a), pass(beq(truth(eval(a, s)), first), r))
 
-# [R-LOOP] after the body: the exit condition c may read only existing
-# variables [R-CHK]; if it holds the loop ends, otherwise the loop goes on
-# with rc
-def csel(b: Bool, y: Store, +rc: Outcome) -> Outcome:
+# [R-LOOP] after the body gave r1: the exit condition c may read only
+# existing variables [R-CHK]; if it holds the loop ends, otherwise the loop
+# goes on from the body's store y with rc(y). lb takes the body result r1 as
+# an argument, so the body runs once per iteration.
+def csel(b: Bool, y: Store, rc: Store -> Outcome) -> Outcome:
   match b:
     case True{}:
       ROk{y}
     case False{}:
-      rc
+      rc(y)
 
-def lb(+c: Exp, +r1: Outcome, +rc: Outcome) -> Outcome:
+def lb(+c: Exp, +r1: Outcome, rc: Store -> Outcome) -> Outcome:
   match r1:
     case ROk{y}:
       chk(vars_in(len(y), c), csel(truth(eval(c, y)), y, rc))
@@ -440,11 +442,10 @@ def lb(+c: Exp, +r1: Outcome, +rc: Outcome) -> Outcome:
 # it; first is True except on a loop's return to its top. A stopped state
 # stays stopped. The parts of a sequence and of an if share the fuel and the
 # budget; a called body and a loop's bodies b and r run with one unit of fuel
-# less and a budget equal to that fuel. The loop clause builds its
-# continuation on each iteration and evaluates the body twice (once for the
-# exit test, once before r); the result is the same as evaluating it once,
-# because exec is pure and total; only the reference interpreter's speed
-# suffers.
+# less and a budget equal to that fuel. Each statement runs at most once per
+# visit: an if runs only the branch its condition picks (ifsel), and a loop
+# runs its body once per iteration (lb takes the body result and a
+# continuation from the body's store).
 def exec(+ps: Procs, +k: Nat, +c: Stmt, +it: Nat, first: Bool, +st: Outcome) -> Outcome:
   match k:
     case 0n:
@@ -466,7 +467,7 @@ def exec(+ps: Procs, +k: Nat, +c: Stmt, +it: Nat, first: Bool, +st: Outcome) -> 
         case SIf{c, t, f, d}:
           match st:
             case ROk{s}:
-              chk(vars_in(len(s), c), ifsel(truth(eval(c, s)), d, exec(ps, 1n+j, t, it, True{}, ROk{s}), exec(ps, 1n+j, f, it, True{}, ROk{s})))
+              chk(vars_in(len(s), c), ifsel(truth(eval(c, s)), d, s, x => exec(ps, 1n+j, t, it, True{}, ROk{x}), x => exec(ps, 1n+j, f, it, True{}, ROk{x})))
             case RStop{w}:
               RStop{w}
         # [R-CALL] a call of a missing procedure stops [R-CHK]
@@ -490,14 +491,14 @@ def exec(+ps: Procs, +k: Nat, +c: Stmt, +it: Nat, first: Bool, +st: Outcome) -> 
             case 0n:
               match st:
                 case ROk{s}:
-                  entry(s, a, first, lb(c, exec(ps, j, b, j, True{}, ROk{s}), RStop{SFuel{}}))
+                  entry(s, a, first, lb(c, exec(ps, j, b, j, True{}, ROk{s}), y => RStop{SFuel{}}))
                 case RStop{w}:
                   RStop{w}
             case 1n+i:
               match st:
                 case ROk{s}:
                   entry(s, a, first, lb(c, exec(ps, j, b, j, True{}, ROk{s}),
-                    exec(ps, 1n+j, SLoop{a, b, r, c}, i, False{}, exec(ps, j, r, j, True{}, exec(ps, j, b, j, True{}, ROk{s})))))
+                    y => exec(ps, 1n+j, SLoop{a, b, r, c}, i, False{}, exec(ps, j, r, j, True{}, ROk{y}))))
                 case RStop{w}:
                   RStop{w}
 

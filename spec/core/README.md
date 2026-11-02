@@ -53,7 +53,7 @@ The words the laws use (`restored`, `olen`, `nocheck`, `out_of_fuel`, `LenOk`, `
 
 Lemmas proven on the way, for words of **every** width: `(a + b) − b = a` and `(a − b) + b = a` through the carry chain, and `(a ⊕ b) ⊕ b = a`.
 
-**Note on `if` and loops:** `exec` evaluates both branches and keeps the one the condition picks (`ifsel`), and the loop clause builds its continuation on every iteration and evaluates the body twice, because Bend accepts only structural self-recursion. The result is the same as the direct evaluation, because `exec` is pure and total; only the reference interpreter's speed suffers.
+**Note on `if` and loops:** each statement runs once per visit (#92). Bend accepts only structural self-recursion and no `match` on a computed value inside `exec`, so `exec` passes the work that depends on a computed value to a helper as a function of the store: `ifsel` gets one function for each branch and calls only the one the condition picks, and `lb` gets the loop body's result and a continuation from the body's store, which it calls only when the loop goes on. So in Bend's lazy interpreter the cost of a run is linear in the statements it runs. A strict evaluator such as Bend's JavaScript output (`bend -o`) is also linear, with one exception: `chk` and `entry` take their result as a value, so after a failed check or entry assertion a strict evaluator still runs the loop on until its budget or its exit condition (the result is the same stop). This exception was there before #92 as well. Before #92, `exec` passed both branch results to `ifsel` and evaluated a loop body twice per iteration, which cost exponential time in the nesting depth.
 
 ## Checking
 

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+# The baseline firmware is a member so the workspace checks see it; it builds
+# for the host as well as for riscv32im-unknown-none-elf (its src/main.rs).
+members = ["crates/*", "crates/recant-baseline/firmware"]
 
 [workspace.package]
 edition = "2024"
@@ -14,3 +16,13 @@ missing_docs = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+
+# The bare-metal firmware build (crates/recant-baseline/firmware), used by
+# recant-baseline's flow with `--target riscv32im-unknown-none-elf`.
+[profile.firmware]
+inherits = "release"
+opt-level = 2
+debug = false
+panic = "abort"
+codegen-units = 1
+lto = true

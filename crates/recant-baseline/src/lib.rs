@@ -11,8 +11,10 @@
 //!
 //! - [`design`]: the core configuration, libraries and targets.
 //! - [`tools`]: where the tools are and how to run them.
-//! - [`workload`]: inputs, golden results and the firmware build;
-//!   [`elf`] turns the firmware into a memory image.
+//! - [`inputs`], [`memory_map`]: the workload inputs and the ports and
+//!   memory size, shared with the firmware;
+//!   [`workload`]: golden results and the firmware build; [`elf`] turns
+//!   the firmware into a memory image.
 //! - [`synth`], [`pnr`], [`sim`]: the yosys script, the OpenROAD scripts
 //!   and the testbench, written at run time; [`sdf`] adapts the SDF for
 //!   Icarus.
@@ -23,6 +25,10 @@ pub mod design;
 pub mod elf;
 pub mod energy;
 pub mod flow;
+#[path = "../firmware/src/inputs.rs"]
+pub mod inputs;
+#[path = "../firmware/src/memory_map.rs"]
+pub mod memory_map;
 pub mod pnr;
 pub mod reports;
 pub mod sdf;

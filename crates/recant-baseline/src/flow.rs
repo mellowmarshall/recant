@@ -15,7 +15,7 @@
 //! includes glitches) and with zero delays (functional activity only).
 
 use crate::tools::Tools;
-use crate::{design, pnr, sdf, sim, synth, workload};
+use crate::{design, memory_map, pnr, sdf, sim, synth, workload};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -173,13 +173,16 @@ impl Flow {
     ) -> Command {
         let mut c = self.tools.iverilog();
         c.args(["-g2012", "-o", vvp]).args(extra);
-        let words = (design::MEMORY_BYTES / 4).to_string();
+        let words = (memory_map::MEMORY_BYTES / 4).to_string();
         let image = format!("\"{}\"", self.dir("fw/crc32.hex").display());
         let in_delay = (design::IO_DELAY * f64::from(design::PERIOD_PS)).round();
         let base = [
             format!("PERIOD={}", design::PERIOD_PS),
             format!("IN_DELAY={in_delay}"),
             format!("WORDS={words}"),
+            format!("RESULT=32'h{:08x}", memory_map::RESULT),
+            format!("RESULT_WORDS={}", memory_map::RESULT_WORDS),
+            format!("DONE=32'h{:08x}", memory_map::DONE),
             format!("IMAGE={image}"),
         ];
         for d in base.iter().chain(defines) {

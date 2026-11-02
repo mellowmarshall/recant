@@ -68,6 +68,3 @@ pub const UTILIZATION: u32 = 45;
 pub const PLACE_DENSITY: f64 = 0.60;
 /// Input and output delays, as a fraction of the period.
 pub const IO_DELAY: f64 = 0.2;
-
-/// The testbench memory: 16 KiB from address 0 (the firmware's `link.x`).
-pub const MEMORY_BYTES: usize = 16 * 1024;

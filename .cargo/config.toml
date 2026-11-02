@@ -1,0 +1,5 @@
+# The baseline firmware's link script (crates/recant-baseline/firmware,
+# #101/#107). Only builds for this target use it; rustc, and so the linker,
+# runs in the workspace root, so the path is from there.
+[target.riscv32im-unknown-none-elf]
+rustflags = ["-C", "link-arg=-Tcrates/recant-baseline/firmware/link.x"]

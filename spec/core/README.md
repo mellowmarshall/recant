@@ -1,55 +1,64 @@
-# Recant core semantics (v0a)
+# Recant core semantics (v0b)
 
 This directory is the normative definition of the Recant core language (issue #7) and the machine-checked proof of its built-in laws (issue #56). The definition is executable: `core.bend` is both the specification and a reference interpreter.
 
 | File | Role | Who writes it |
 |---|---|---|
-| `core.bend` | Syntax and semantics of the core: expressions, statements, the store, execution, inversion. | Language designers |
+| `core.bend` | Syntax and semantics of the core: expressions, statements, the store, procedures, execution, inversion. | Language designers |
 | `LAWS.bend` | The laws every core program satisfies, stated on `core.bend`. | The owner. Agents do not change it. |
 | `PROOF.bend` | Proofs of every law in `LAWS.bend`, for all programs. | Agents |
 
-## The v0a core
+## The v0b core
 
 - **Values.** 32-bit words (`Word(32n)`, a list of 32 bits, least significant bit first). Arithmetic is modular, bit-exact and the same on every machine (law L9). A word is "true" when it is not zero.
-- **Store.** One word per variable; variable `i` is position `i`. A well-formed program only names variables that exist (rule R-BND), so it never reads or writes past the end of the store.
-- **Expressions** (rule R-EXP; read-only, evaluation never changes the store): literals, variables, `+`, `-`, `^`, `&`, `|`, logical not, `==` and unsigned `<` (the last three give 1 or 0).
+- **Store.** One word per variable; variable `i` is position `i`.
+- **Expressions** (rule R-EXP; read-only, evaluation never changes the store): literals, variables, `+`, `-`, `^`, `&`, `|`, logical not, `==` and unsigned `<` (the last three give 1 or 0). A read of a variable that does not exist gives 0 inside `eval`, but every statement that reads checks first (rule R-CHK) and stops if a read is out of range; the static check `wf` (rule R-BND) rejects such reads.
 - **Statements:**
 
 | Statement | Core form | Rule | Meaning | Inverse |
 |---|---|---|---|---|
 | `skip` | `SSkip` | R-SKIP | no change | `skip` |
-| `x += e`, `x -= e`, `x ^= e` | `SUpd{op, x, e}` | R-UPD | update `x` in place with the value of `e`, read before the update | the same update with the inverse operator (`+=` ↔ `-=`, `^=` ↔ `^=`) |
+| `x += e`, `x -= e`, `x ^= e` | `SUpd{op, x, e}` | R-UPD, R-CHK | if `x` does not occur in `e`, `x` exists and `e` reads only existing variables, update `x` in place with the value of `e` (read before the update); otherwise stop with `SCheck` | the same update with the inverse operator |
 | `a; b` | `SSeq{a, b}` | R-SEQ | run `a`, then `b` | `inv(b); inv(a)` |
-| `if c then t else f fi d` | `SIf{c, t, f, d}` | R-IF, R-IF-EXIT | the entry condition `c` picks a branch; the exit assertion `d` must be true after `t` and false after `f`, otherwise the statement **traps** | `if d then inv(t) else inv(f) fi c` |
-| `x <=> y` | derived: `x ^= y; y ^= x; x ^= y` | R-SWAP | exchange `x` and `y` (well-formed when `x` ≠ `y`) | itself |
+| `if c then t else f fi d` | `SIf{c, t, f, d}` | R-IF, R-IF-EXIT | the entry condition `c` picks a branch; `c` and `d` must read only existing variables (otherwise `SCheck`); the exit assertion `d` must be true after `t` and false after `f`, otherwise stop with `SAssert` | `if d then inv(t) else inv(f) fi c` |
+| `call p`, `uncall p` | `SCall{p}`, `SUncall{p}` | R-CALL, R-UNCALL | run procedure `p`'s body, or its inverse, with one unit of fuel less; a missing procedure stops with `SCheck` | `uncall p`, `call p` |
+| `x <=> y` | derived: `x ^= y; y ^= x; x ^= y` | R-SWAP | exchange `x` and `y` (well-formed when `x` ≠ `y`); law `swap_def` | itself |
 
-- **Well-formedness** (rule R-WF): `WF(n, c)` for a store of `n` variables requires, in every update `x op= e`, that `x` does not occur in `e` (R-UPD-WF: `x += x` would destroy information) and that every variable named is below `n` (R-BND). `WF` is a type: a value of `WF(n, c)` is the evidence.
-- **Traps** (rule R-TRAP, law L3): a failed exit assertion gives the defined state `RTrap`. A trapped state stays trapped.
+- **Run-time checks** (rule R-CHK): an update stops if its variable occurs in its own expression or does not exist; any read of a missing variable (in an update, an entry condition or an exit assertion) stops; a call of a missing procedure stops. All of these stop with `SCheck`. The aliasing check matches the PISA-T decode stage, which traps on aliasing (#3). Because of these checks, **law L1 needs no well-formedness premise**.
+- **Static well-formedness** (rule R-WF): `wf(n, np, c)` is a Boolean check for a store of `n` variables and `np` procedures: every update passes its run-time check, every expression reads only existing variables, and every call names an existing procedure. `wf_procs(n, np, ps)` checks every procedure body. Law L3 (`no_check_stop`) shows that `wf` code never stops with `SCheck`.
+- **Fuel.** `exec(ps, k, c, st)` takes a procedure table and a fuel count `k` that bounds the **call depth**: with no fuel a running state stops (`RStop{SFuel}`), sub-statements share the fuel, and a call gives its body one unit less. Bend accepts only definitions that terminate, and fuel makes "the run finished" something the laws can talk about. Law `fuel_mono` shows that more fuel never changes a run that did not run out of fuel. Hardware has no fuel.
+- **Stops** (rule R-TRAP): a run stops with `RStop{SCheck}` (a failed run-time check, a static error that `wf` rules out), `RStop{SAssert}` (a failed exit assertion) or `RStop{SFuel}` (no fuel). A stopped state stays stopped with the same reason.
 
-**Rule IDs** (for checker diagnostics, #11 and #34): R-EXP, R-SKIP, R-UPD, R-UPD-WF, R-BND, R-WF, R-SEQ, R-IF, R-IF-EXIT, R-TRAP, R-INV, R-SWAP. Each appears as a `[R-...]` tag at its definition in `core.bend`.
+**Rule IDs** (for checker diagnostics, #11 and #34): R-EXP, R-SKIP, R-UPD, R-CHK, R-BND, R-WF, R-SEQ, R-IF, R-IF-EXIT, R-CALL, R-UNCALL, R-TRAP, R-INV, R-SWAP. Each appears as a `[R-...]` tag at its definition in `core.bend`.
 
-## Laws proven for every program
+## Laws proven for every program (53)
+
+The words the laws use (`restored`, `olen`, `nocheck`, `out_of_fuel`, `LenOk`, `Straight`) are defined in `LAWS.bend`, not in `core.bend`. The laws also use helpers that `core.bend` defines (`eval`, `truth`, `vars_in`, `lt`, `lookup`, ...). The definition laws pin the equations of each of these helpers, and the step laws pin every case of `exec`, so a change to `core.bend` that changes what a law says fails a law.
 
 | Law | Statement | Proof |
 |---|---|---|
-| **L1 Reversibility** (`reversible`) | For every well-formed `c` and every state `st`: `exec(inv(c), exec(c, st)) == restored(exec(c, st), st)`. If `c` succeeded, its inverse gives back `st`; if `c` trapped, the state stays trapped. | `Laws.reversible` |
-| **L3 Progress** (`progress`) | Straight-line code (no `if … fi`) never traps on a state that is not trapped. | `Laws.progress` |
-| **Step laws** (`skip_step`, `upd_step`, `seq_step`, `if_step_true`, `if_step_false`) | What each construct does, including that an `if` whose branch succeeds and whose exit assertion matches **succeeds**. They pin the semantics: a `core.bend` that traps on every `if` or ignores updates fails them. | `Laws.*_step` |
+| **L1 Reversibility** (`reversible`) | For **every** statement `c`, procedure table, fuel and state `st`: `exec(inv(c), exec(c, st)) == restored(exec(c, st), st)`. If `c` finished, its inverse gives back `st`; if `c` stopped, the state stays stopped with the same reason. No well-formedness premise. | `Laws.reversible` |
+| **L3 No check stop** (`no_check_stop`) | A `wf` statement, with a `wf_procs` procedure table, on a store of `n` variables never stops with `SCheck`, at any fuel. It can still stop on an exit assertion or on fuel. | `Laws.no_check_stop` |
+| **L3 Progress** (`progress`) | Straight-line `wf` code, run with fuel on a store of `n` variables, never stops, and the store keeps its `n` variables. | `Laws.progress` |
+| **Fuel monotonicity** (`fuel_mono`) | If a run did not run out of fuel, one more unit of fuel gives the same result. | `Laws.fuel_mono` |
+| **Step laws** (`stop_kept`, `fuel_out`, `skip_step`, `upd_step`, `upd_trap`, `upd_ok_alias`, `upd_ok_lit`, `seq_step`, `if_step_true`, `if_step_false`, `if_assert_fail_true`, `if_assert_fail_false`, `if_stop_true`, `if_stop_false`, `if_check`, `if_exit_check_true`, `if_exit_check_false`, `call_step`, `call_missing`, `uncall_step`, `uncall_missing`) | What each construct does, one law for each case of `exec`: a checked update updates; a failed check stops with `SCheck`; `x op= x` fails its check and `x op= literal` passes it on an existing `x`; an `if` whose condition or exit assertion reads a missing variable stops with `SCheck`; an `if` with a matching exit assertion succeeds, with a wrong one stops with `SAssert`, and with a stopped branch passes the stop on (each for both branches); a missing procedure stops with `SCheck`. | `Laws.*` |
+| **Definition laws** (`lit_def`, `swap_def`, `example_def`, `truth_def`, `b2w_def`, `lt_def`, `same_def`, `get_def`, `len_def`, `apply_def`, `op_inv_def`, `upd_def`, `eval_def`, `occurs_def`, `vars_in_def`, `upd_ok_def`, `plen_def`, `lookup_def`, `wf_def`, `wf_procs_def`, `inv_def`) | The defining equations of each helper the other laws use, one per case, plus the derived swap and the example program. With the step laws they fix the whole of `exec`: a `core.bend` that traps too much, checks too little, picks the wrong branch or procedure, or computes a wrong operator fails a law. | `Laws.*_def` |
+| **Example** (`example_wf`, `example_runs`) | The example program in `core.bend` is `wf` and runs `[5, 7]` to `[8, 12]`. | `Laws.example_wf`, `Laws.example_runs` |
 | **Update effect and frame** (`upd_effect`, `upd_frame`) | An update of an existing variable applies its operator to that variable and leaves every other variable unchanged. | `Laws.upd_effect`, `Laws.upd_frame` |
-| **Length kept** (`length_kept`) | A successful run keeps the number of variables, so a program well-formed for `n` variables stays in range. | `Laws.length_kept` |
-| **Inverse** (`inv_inv`, `wf_inv`) | `inv(inv(c)) == c`, and the inverse of a well-formed statement is well-formed (needed for `uncall`). | `Laws.inv_inv`, `Laws.wf_inv` |
-| **L3 No undefined behavior** | Every statement on every state gives a defined result: a new state or `RTrap`. | By construction: `exec` is total, and Bend's checker proves it terminates. |
-| **L9 Hardware fidelity** | Words are fixed-width, modular and bit-exact. | By construction (`Word(32n)`). |
+| **Length kept** (`length_kept`) | A finished run keeps the number of variables. | `Laws.length_kept` |
+| **Inverse** (`inv_inv`, `wf_inv`) | `inv(inv(c)) == c`, and the inverse of a well-formed statement is well-formed. | `Laws.inv_inv`, `Laws.wf_inv` |
+| **L3 No undefined behavior** | Every statement on every state gives a defined result: a new state or a stop. | By construction: `exec` is total, and Bend's checker proves it terminates. |
+| **L9 Hardware fidelity** | Words are fixed-width, modular and bit-exact. | The width by construction (`Word(32n)`); the operators by `eval_def` and `apply_def`, which tie each one to Bend's `Word` arithmetic. |
 
 Lemmas proven on the way, for words of **every** width: `(a + b) − b = a` and `(a − b) + b = a` through the carry chain, and `(a ⊕ b) ⊕ b = a`.
 
-**Note on `if`:** `exec` evaluates both branches and keeps the one the condition picks (`ifsel`), because Bend accepts only structural self-recursion. The result is the same as running only the chosen branch, because `exec` is pure and total. The reference interpreter therefore does exponential work in nesting depth; the Rust interpreter (#10) runs only the chosen branch, and is tested against this definition.
+**Note on `if`:** `exec` evaluates both branches and keeps the one the condition picks (`ifsel`), because Bend accepts only structural self-recursion. The result is the same as running only the chosen branch, because `exec` is pure and total.
 
 ## Checking
 
 ```bash
-scripts/laws/check.sh            # fast check (about 0.15 s); add --bend PATH without bend on PATH
-scripts/laws/check.sh --verdict  # also checks with Bend's Lean-proven kernel (about 0.2 s)
+scripts/laws/check.sh            # fast check (about 0.3 s); add --bend PATH without bend on PATH
+scripts/laws/check.sh --verdict  # also checks with Bend's Lean-proven kernel (about 0.5 s)
 ```
 
 It needs [Bend 2](https://github.com/bendlang/bend) and bun, and Lean 4.34.0 for `--verdict`. Ship CI does not run it yet: the CI hosts have no bun (owner question on #1).
@@ -58,7 +67,6 @@ It needs [Bend 2](https://github.com/bendlang/bend) and bun, and Lean 4.34.0 for
 
 ## Next steps (#7)
 
-1. Loops: `from a do s1 loop s2 until c`, with entry and exit assertions.
-2. Procedures: `call` / `uncall`.
-3. The cost semantics (law L5) and the linear charge rules (law L2) on this core.
-4. A Rust implementation of the same semantics (the R-MIR interpreter, #10), tested against this definition.
+1. Loops (`from a do b loop r until c`): the design and the open proof blocker are recorded on #65. Loop bodies run with constant fuel and iterations use a separate budget, so a loop and its inverse give corresponding iterations the same fuel.
+2. The cost semantics (law L5) and the linear charge rules (law L2) on this core.
+3. A Rust implementation of the same semantics (the R-MIR interpreter, #10), tested against this definition.

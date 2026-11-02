@@ -1,0 +1,207 @@
+//! Checked programs: the `.expect` directives and the round-trip check.
+//!
+//! A program's *run* goes from its initial machine in its initial direction
+//! until a step stops. Its *back* run flips the direction at that stop and
+//! runs until a step stops again. The check verifies that:
+//!
+//! - every stopping step leaves the machine exactly as it was;
+//! - after `j` back steps the machine equals the run's machine `j` steps
+//!   before its stop (all registers, BR, PC, park flags, memories, input and
+//!   output), so a back run of as many steps as the run ends on the initial
+//!   machine;
+//! - each `.expect` holds:
+//!
+//! | Directive | Holds when |
+//! |---|---|
+//! | `.expect run TRAP N` | the run stops with `TRAP` after `N` steps |
+//! | `.expect back TRAP N` | the back run stops with `TRAP` after `N` steps |
+//! | `.expect reg rN V` | at the run's stop, register N is V |
+//! | `.expect mem A V` | at the run's stop, data word A is V |
+//! | `.expect park rN V` | at the run's stop, the park flag of N is V |
+//! | `.expect pc E`, `.expect br V` | at the run's stop, PC is E (a label is its index), BR is V |
+//! | `.expect out V ...` | at the run's stop, the output log is exactly V ... |
+
+use std::collections::BTreeSet;
+
+use crate::asm::Program;
+use crate::asm_operand::{Labels, count, eval, field, reg};
+use crate::encoding::decode;
+use crate::isa::Reg;
+use crate::machine::{Dir, Machine, Trap};
+use crate::step::step;
+
+/// One `.expect` directive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Expect {
+    /// The run stops with this trap after this many steps.
+    Run(Trap, u64),
+    /// The back run stops with this trap after this many steps.
+    Back(Trap, u64),
+    /// A register value at the run's stop.
+    Reg(Reg, u32),
+    /// A data word (address, value) at the run's stop.
+    Mem(usize, u32),
+    /// A park flag at the run's stop.
+    Park(Reg, u32),
+    /// The PC at the run's stop.
+    Pc(u32),
+    /// BR at the run's stop.
+    Br(u32),
+    /// The output log at the run's stop.
+    Out(Vec<u32>),
+}
+
+/// Parse the operands of `.expect`.
+pub fn parse_expect(args: &str, labels: &Labels) -> Result<Expect, String> {
+    let (kind, rest) = args
+        .trim()
+        .split_once(char::is_whitespace)
+        .unwrap_or((args.trim(), ""));
+    let toks: Vec<&str> = rest
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let w = |s: &str| field(eval(s, labels)?, 32, "value");
+    let two = || match toks.as_slice() {
+        [a, b] => Ok((*a, *b)),
+        _ => Err(format!("`.expect {kind}` needs two operands")),
+    };
+    let stop = || -> Result<(Trap, u64), String> {
+        let (t, n) = two()?;
+        let trap = Trap::from_name(t).ok_or_else(|| format!("unknown trap `{t}`"))?;
+        Ok((trap, count(eval(n, labels)?, "step count")? as u64))
+    };
+    Ok(match kind {
+        "run" => stop().map(|(t, n)| Expect::Run(t, n))?,
+        "back" => stop().map(|(t, n)| Expect::Back(t, n))?,
+        "reg" => two().and_then(|(r, v)| Ok(Expect::Reg(reg(r)?, w(v)?)))?,
+        "park" => two().and_then(|(r, v)| Ok(Expect::Park(reg(r)?, w(v)?)))?,
+        "mem" => {
+            two().and_then(|(a, v)| Ok(Expect::Mem(count(eval(a, labels)?, "address")?, w(v)?)))?
+        }
+        "pc" => Expect::Pc(w(rest)?),
+        "br" => Expect::Br(w(rest)?),
+        "out" => Expect::Out(toks.iter().map(|t| w(t)).collect::<Result<_, _>>()?),
+        _ => return Err(format!("unknown expectation `{kind}`")),
+    })
+}
+
+/// What a checked program did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    /// The run's stop and its number of steps.
+    pub run: (Trap, u64),
+    /// The back run's stop and its number of steps.
+    pub back: (Trap, u64),
+    /// Opcodes of the instructions that completed a step, in either run.
+    pub executed: BTreeSet<u32>,
+    /// The machine where the back run stopped.
+    pub end: Machine,
+}
+
+/// Step until a stop, at most `limit` steps; check that the stopping step
+/// left the machine unchanged. Calls `each` with the step number and the
+/// machine after every completed step.
+fn run_to_stop(
+    m: &mut Machine,
+    limit: u64,
+    executed: &mut BTreeSet<u32>,
+    mut each: impl FnMut(u64, &Machine) -> Result<(), String>,
+) -> Result<(Trap, u64), String> {
+    for n in 0..=limit {
+        let before = m.clone();
+        match step(m) {
+            Err(t) if *m == before => return Ok((t, n)),
+            Err(t) => {
+                return Err(format!(
+                    "step {} stopped with {t} but changed the machine",
+                    n + 1
+                ));
+            }
+            Ok(()) => {
+                let at = match m.dir {
+                    Dir::Forward => before.pc,
+                    Dir::Backward => m.pc,
+                };
+                let w = m.prog[at as usize];
+                executed.insert(decode(w).opcode());
+                each(n + 1, m)?;
+            }
+        }
+    }
+    Err(format!("no stop within {limit} steps"))
+}
+
+/// Check one expectation against the machine at the run's stop.
+fn holds(e: &Expect, m: &Machine) -> Result<(), String> {
+    let (what, got, want) = match e {
+        Expect::Run(..) | Expect::Back(..) => return Ok(()),
+        Expect::Reg(r, v) => (format!("{r}"), m.reg(*r), *v),
+        Expect::Park(r, v) => (format!("park {r}"), m.park_flag(*r), *v),
+        Expect::Mem(a, v) => (format!("mem[{a}]"), m.mem.get(*a).copied().unwrap_or(0), *v),
+        Expect::Pc(v) => ("pc".into(), m.pc, *v),
+        Expect::Br(v) => ("br".into(), m.br, *v),
+        Expect::Out(v) if m.output == *v => return Ok(()),
+        Expect::Out(v) => return Err(format!("output {:?}, expected {v:?}", m.output)),
+    };
+    if got == want {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what} = {got} ({:#x}), expected {want} ({want:#x})",
+            got
+        ))
+    }
+}
+
+/// Run a program, back-run it, and check every expectation (see module
+/// docs). `limit` bounds each run.
+pub fn check(p: &Program, limit: u64) -> Result<Report, String> {
+    let mut executed = BTreeSet::new();
+    let mut traj = vec![p.machine.clone()];
+    let mut m = p.machine.clone();
+    let run = run_to_stop(&mut m, limit, &mut executed, |_, m| {
+        traj.push(m.clone());
+        Ok(())
+    })
+    .map_err(|e| format!("run: {e}"))?;
+    for e in &p.expects {
+        holds(e, &m).map_err(|e| format!("at the run's stop: {e}"))?;
+    }
+    let dir = m.dir.flip();
+    let mut b = m.with_dir(dir);
+    let n = run.1 as usize;
+    let back = run_to_stop(&mut b, limit, &mut executed, |j, x| {
+        match n.checked_sub(j as usize) {
+            Some(k) if *x != traj[k].with_dir(dir) => Err(format!(
+                "back step {j} gives {x:?}, but the run had {:?} there",
+                traj[k]
+            )),
+            _ => Ok(()),
+        }
+    })
+    .map_err(|e| format!("back: {e}"))?;
+    for e in &p.expects {
+        match *e {
+            Expect::Run(t, k) if (t, k) != run => {
+                return Err(format!(
+                    "run stopped with {} after {} steps, expected {t} after {k}",
+                    run.0, run.1
+                ));
+            }
+            Expect::Back(t, k) if (t, k) != back => {
+                return Err(format!(
+                    "back run stopped with {} after {} steps, expected {t} after {k}",
+                    back.0, back.1
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(Report {
+        run,
+        back,
+        executed,
+        end: b,
+    })
+}

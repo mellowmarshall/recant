@@ -1,0 +1,20 @@
+//! PISA-T functional emulator (issue #29): the golden reference for the
+//! Recant-Core model and the compiler backend.
+//!
+//! The normative definition is `spec/isa/isa.bend`; this crate follows it
+//! definition for definition: [`isa`] (instructions), [`encoding`]
+//! (`encode`, canonical `decode`), [`machine`] (state and traps), [`step`]
+//! (`fstep`, `bstep`, `run`). [`asm`] and [`disasm`] read and write the
+//! README's assembly syntax, [`trace`] prints one line per step, and
+//! [`check`] runs a program forward and back against its `.expect`
+//! directives.
+
+pub mod asm;
+pub mod asm_operand;
+pub mod check;
+pub mod disasm;
+pub mod encoding;
+pub mod isa;
+pub mod machine;
+pub mod step;
+pub mod trace;

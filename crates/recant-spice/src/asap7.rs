@@ -1,0 +1,212 @@
+//! The ASAP7 INVx1 check for one device flavor and corner, on the tools
+//! layout of `scripts/spice/setup.sh`.
+
+use std::path::{Path, PathBuf};
+
+use crate::calibration::{self, Shift};
+use crate::compare::{self, LeakageCompare, Point};
+use crate::deck::{Conditions, Dut, Tools};
+use crate::{card, liberty, pex};
+
+/// An ASAP7 threshold-voltage flavor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flavor {
+    /// Super-low Vt.
+    Slvt,
+    /// Low Vt.
+    Lvt,
+    /// Regular Vt.
+    Rvt,
+    /// The SRAM device.
+    Sram,
+}
+
+impl Flavor {
+    /// All flavors.
+    pub const ALL: [Flavor; 4] = [Flavor::Slvt, Flavor::Lvt, Flavor::Rvt, Flavor::Sram];
+
+    /// The Liberty name part (`SLVT`, `LVT`, `RVT`, `SRAM`).
+    pub fn lib(self) -> &'static str {
+        match self {
+            Flavor::Slvt => "SLVT",
+            Flavor::Lvt => "LVT",
+            Flavor::Rvt => "RVT",
+            Flavor::Sram => "SRAM",
+        }
+    }
+
+    /// The cell and netlist suffix (`SL`, `L`, `R`, `SRAM`).
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Flavor::Slvt => "SL",
+            Flavor::Lvt => "L",
+            Flavor::Rvt => "R",
+            Flavor::Sram => "SRAM",
+        }
+    }
+
+    /// The NMOS and PMOS model names.
+    pub fn models(self) -> (String, String) {
+        let m = self.lib().to_ascii_lowercase();
+        (format!("nmos_{m}"), format!("pmos_{m}"))
+    }
+}
+
+/// One flavor at one corner: the converted cards, the Liberty cell and
+/// conditions, and the PEX cell, ready to simulate.
+#[derive(Debug, Clone)]
+pub struct Case {
+    tools_dir: PathBuf,
+    flavor: Flavor,
+    corner: String,
+    cards: String,
+    cell: liberty::Cell,
+    rise: liberty::Waveform,
+    fall: liberty::Waveform,
+    /// The library's conditions.
+    pub conditions: Conditions,
+    dut: Dut,
+}
+
+/// The tools directory: `RECANT_TOOLS`, or `/data/Dev/recant-tools`.
+pub fn tools_dir() -> PathBuf {
+    std::env::var_os("RECANT_TOOLS")
+        .map_or_else(|| PathBuf::from("/data/Dev/recant-tools"), PathBuf::from)
+}
+
+fn read(p: PathBuf) -> Result<String, String> {
+    std::fs::read_to_string(&p)
+        .map_err(|e| format!("{}: {e} (run scripts/spice/setup.sh)", p.display()))
+}
+
+/// The converted cards of `corner` (`TT`, `FF` or `SS`).
+pub fn cards(t: &Path, corner: &str) -> Result<String, String> {
+    let valid = card::declared_params(&read(t.join("src/va/bsimcmg_parameters.include"))?);
+    Ok(card::convert(
+        &valid,
+        &read(t.join(format!("src/asap7-models/7nm_{corner}_160803.pm")))?,
+    )
+    .lib)
+}
+
+impl Case {
+    /// Load `flavor` at `corner` (`TT`, `FF` or `SS`) from tools directory `t`.
+    pub fn load(t: &Path, flavor: Flavor, corner: &str) -> Result<Case, String> {
+        let lib = read(t.join(format!(
+            "asap7-lib/asap7sc7p5t_INVBUF_{}_{corner}_nldm_220122.lib",
+            flavor.lib()
+        )))?;
+        let name = format!("INVx1_ASAP7_75t_{}", flavor.suffix());
+        let cell = liberty::cell(&lib, &name).ok_or(format!("no {name} in the Liberty file"))?;
+        let waveform = |n: &Option<String>| {
+            n.as_deref()
+                .and_then(|n| liberty::driver_waveform(&lib, n))
+                .ok_or(format!("no driver waveform {n:?} for {name}"))
+        };
+        let (rise, fall) = (waveform(&cell.driver_rise)?, waveform(&cell.driver_fall)?);
+        let netlist = pex::extract(
+            &read(t.join(format!("asap7-lib/pex_{}.sp", flavor.suffix())))?,
+            &name,
+        )
+        .ok_or(format!("no {name} in the PEX netlist"))?;
+        Ok(Case {
+            tools_dir: t.to_path_buf(),
+            flavor,
+            corner: corner.to_string(),
+            cards: cards(t, corner)?,
+            cell,
+            rise,
+            fall,
+            conditions: compare::conditions(&lib)?,
+            dut: Dut {
+                netlist,
+                name,
+                ports: ["0", "vdd", "a", "y"].map(String::from).to_vec(),
+            },
+        })
+    }
+
+    /// Run `f` with tools whose cards have `dvtshift` values `(nmos, pmos)`;
+    /// the card file is unique to this process, case and shift, and is
+    /// removed afterwards.
+    fn with_tools<T>(
+        &self,
+        shift: (f64, f64),
+        f: impl FnOnce(&Tools) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let (nm, pm) = self.flavor.models();
+        let shifts = [
+            Shift {
+                model: &nm,
+                dvtshift: shift.0,
+            },
+            Shift {
+                model: &pm,
+                dvtshift: shift.1,
+            },
+        ];
+        let lib =
+            calibration::apply(&self.cards, &shifts).ok_or("models missing from the cards")?;
+        let path = std::env::temp_dir().join(format!(
+            "recant-spice-{}-{}-{}-{:e}-{:e}.lib",
+            std::process::id(),
+            self.flavor.lib(),
+            self.corner,
+            shift.0,
+            shift.1
+        ));
+        std::fs::write(&path, lib).map_err(|e| e.to_string())?;
+        let tools = Tools {
+            ngspice: self.tools_dir.join("prefix/usr/bin/ngspice"),
+            lib_dir: self.tools_dir.join("prefix/usr/share/ngspice"),
+            osdi: self.tools_dir.join("src/va/bsimcmg.osdi"),
+            models: path.clone(),
+        };
+        let out = f(&tools);
+        let _ = std::fs::remove_file(&path);
+        out
+    }
+
+    /// Leakage with `dvtshift` values `(nmos, pmos)`.
+    pub fn leakage(&self, shift: (f64, f64)) -> Result<LeakageCompare, String> {
+        self.with_tools(shift, |t| {
+            compare::leakage(t, &self.dut, &self.conditions, &self.cell)
+        })
+    }
+
+    /// The delay-table points `(i, j)` for `i` and `j` in `range`, with
+    /// `dvtshift` values `(nmos, pmos)`.
+    pub fn points(
+        &self,
+        shift: (f64, f64),
+        range: std::ops::RangeInclusive<usize>,
+    ) -> Result<Vec<Point>, String> {
+        self.with_tools(shift, |t| {
+            let mut out = Vec::new();
+            for i in range.clone() {
+                for j in range.clone() {
+                    out.push(compare::delay_point(
+                        t,
+                        &self.dut,
+                        &self.conditions,
+                        &self.cell,
+                        (&self.rise, &self.fall),
+                        i,
+                        j,
+                    )?);
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// The shifts that fit this case's own Liberty leakage (see
+    /// [`calibration::fit`]).
+    pub fn fit(&self) -> Result<(f64, f64), String> {
+        let target = self.leakage((0.0, 0.0))?;
+        calibration::fit((target.lib_in_low, target.lib_in_high), 0.002, |dn, dp| {
+            let l = self.leakage((dn, dp))?;
+            Ok((l.sim_in_low, l.sim_in_high))
+        })
+    }
+}

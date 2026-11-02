@@ -4,7 +4,13 @@
   ],
   "apps": {},
   "roles": {},
-  "env": {},
+  "env": {
+    "RECANT_TOOLS": {
+      "why": "read in crates/recant-spice/src/asap7.rs (tools_dir) and scripts/spice/setup.sh: where the ASAP7 SPICE tools live (default /data/Dev/recant-tools)",
+      "apps": [],
+      "tooling": true
+    }
+  },
   "stores": {},
   "permissions": {},
   "providers": {}

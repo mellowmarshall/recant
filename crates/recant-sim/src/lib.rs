@@ -14,6 +14,7 @@ pub mod delivery;
 pub mod harmonic;
 pub mod park;
 pub mod presets;
+pub mod presets_asap7;
 pub mod ramp;
 pub mod retune;
 pub mod tank;

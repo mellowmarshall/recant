@@ -1,0 +1,76 @@
+//! The committed definition laws of the PISA-T specification are the
+//! generator's output for the committed specification (real files of the
+//! repo, not fixtures).
+
+const ISA: &str = include_str!("../../../spec/isa/isa.bend");
+const DEFS: &str = include_str!("../../../spec/isa/DEFS.bend");
+const DEFS_PROOF: &str = include_str!("../../../spec/isa/DEFS_PROOF.bend");
+
+#[test]
+fn isa_definition_laws_are_fresh() {
+    let g = recant_lawgen::generate(ISA, "I", "Defs", &["main"]).expect("isa.bend generates");
+    assert!(
+        DEFS.ends_with(&g.laws),
+        "spec/isa/DEFS.bend is stale: run scripts/generate/all.sh"
+    );
+    assert!(
+        DEFS_PROOF.ends_with(&g.proofs),
+        "spec/isa/DEFS_PROOF.bend is stale: run scripts/generate/all.sh"
+    );
+    // one law per definition except `main`
+    let defs = ISA
+        .lines()
+        .filter(|l| l.starts_with("def ") && !l.starts_with("def main("))
+        .count();
+    assert_eq!(g.count, defs);
+    assert_eq!(DEFS.matches("\nlaw ").count(), defs);
+}
+
+/// Every case of a match tree becomes one equation: `nonzero` has two cases,
+/// with the Word pattern fields typed from the matched size.
+#[test]
+fn match_cases_become_equations() {
+    let g = recant_lawgen::generate(ISA, "I", "Defs", &["main"]).expect("isa.bend generates");
+    let i = g.laws.find("law nonzero_def:").expect("nonzero law");
+    let law = &g.laws[i..g.laws[i..].find("\n\n").map_or(g.laws.len(), |j| i + j)];
+    assert!(law.contains("for +t_1: Word(p_1)"));
+    assert!(law.contains("{I.nonzero(0n, WNil{}) == False{} : Bool}"));
+    assert!(law.contains(
+        "{I.nonzero(1n+p_1, WCon{b_1, t_1}) == Bool.or(b_1, I.nonzero(p_1, t_1)) : Bool}"
+    ));
+}
+
+/// The generator refuses, instead of writing a broken or empty law: a
+/// comment inside a body, and a pattern field that shadows a parameter
+/// (which would merge two variables into a law that proves but pins
+/// nothing). Each case edits one real definition of isa.bend.
+#[test]
+fn unsupported_syntax_is_an_error() {
+    let commented = ISA.replacen(
+        "    case WNil0{}:\n      0n\n",
+        "    case WNil0{}:\n      # zero\n      0n\n",
+        1,
+    );
+    assert_ne!(
+        commented, ISA,
+        "the len definition is where the test expects it"
+    );
+    let e =
+        recant_lawgen::generate(&commented, "I", "Defs", &["main"]).expect_err("comment in a body");
+    assert!(
+        e.starts_with("len: comments inside a definition body"),
+        "{e}"
+    );
+    // get(s, i): rename the field t of WCons{h, t} to i, the parameter
+    let shadowed = ISA.replacen("    case WCons{h, t}:\n      match i:\n        case 0n:\n          h\n        case 1n+p:\n          get(t, p)",
+        "    case WCons{h, i}:\n      match i:\n        case 0n:\n          h\n        case 1n+p:\n          get(i, p)", 1);
+    assert_ne!(
+        shadowed, ISA,
+        "the get definition is where the test expects it"
+    );
+    let e = recant_lawgen::generate(&shadowed, "I", "Defs", &["main"]).expect_err("shadowing");
+    assert!(
+        e.starts_with("get: the pattern field i shadows a name in scope"),
+        "{e}"
+    );
+}

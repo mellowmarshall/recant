@@ -1,0 +1,14 @@
+// The inverse of chacha_quarter_round.rc, written out: core.bend's
+// inv(qround()), which reverses the order and swaps += with -= and rotl=
+// with rotr= (^= is its own inverse). It uses -= and rotr=. On the output
+// of the quarter round it gives back the RFC 8439 section 2.1.1 input.
+//
+// run: [0xea2a92f4, 0xcb1cf8ce, 0x4581472e, 0x5881c4bb] -> [0x11111111, 0x01020304, 0x9b8d6f43, 0x01234567]
+
+a b c d
+
+procedure main
+  b rotr= 7; b ^= c; c -= d;
+  d rotr= 8; d ^= a; a -= b;
+  b rotr= 12; b ^= c; c -= d;
+  d rotr= 16; d ^= a; a -= b

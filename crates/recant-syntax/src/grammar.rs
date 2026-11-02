@@ -1,0 +1,526 @@
+// GENERATED from spec/lang/grammar.ebnf by crates/recant-syntax (recant-grammar); do not edit
+//! The Recant grammar as data, generated from `spec/lang/grammar.ebnf`: one [`Rule`]
+//! per production with its body, the terminals of the syntactic productions
+//! ([`TERMINALS`]) and a constant naming each of them.
+
+use crate::engine::{Node, Special};
+
+/// A production of the grammar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Rule {
+    /// `program`
+    Program,
+    /// `variable declaration`
+    VariableDeclaration,
+    /// `procedure`
+    Procedure,
+    /// `statements`
+    Statements,
+    /// `semicolon`
+    Semicolon,
+    /// `statement`
+    Statement,
+    /// `skip statement`
+    SkipStatement,
+    /// `update`
+    Update,
+    /// `update operator`
+    UpdateOperator,
+    /// `add assign`
+    AddAssign,
+    /// `subtract assign`
+    SubtractAssign,
+    /// `xor assign`
+    XorAssign,
+    /// `rotate left assign`
+    RotateLeftAssign,
+    /// `rotate right assign`
+    RotateRightAssign,
+    /// `swap`
+    Swap,
+    /// `swap operator`
+    SwapOperator,
+    /// `if statement`
+    IfStatement,
+    /// `call statement`
+    CallStatement,
+    /// `uncall statement`
+    UncallStatement,
+    /// `loop statement`
+    LoopStatement,
+    /// `expression`
+    Expression,
+    /// `comparison operator`
+    ComparisonOperator,
+    /// `equal`
+    Equal,
+    /// `less`
+    Less,
+    /// `bit or`
+    BitOr,
+    /// `or`
+    Or,
+    /// `bit xor`
+    BitXor,
+    /// `xor`
+    Xor,
+    /// `bit and`
+    BitAnd,
+    /// `and`
+    And,
+    /// `shift`
+    Shift,
+    /// `shift operator`
+    ShiftOperator,
+    /// `shift left`
+    ShiftLeft,
+    /// `shift right`
+    ShiftRight,
+    /// `sum`
+    Sum,
+    /// `sum operator`
+    SumOperator,
+    /// `plus`
+    Plus,
+    /// `minus`
+    Minus,
+    /// `product`
+    Product,
+    /// `times`
+    Times,
+    /// `unary`
+    Unary,
+    /// `not`
+    Not,
+    /// `primary`
+    Primary,
+    /// `left parenthesis`
+    LeftParenthesis,
+    /// `right parenthesis`
+    RightParenthesis,
+    /// `layout`
+    Layout,
+    /// `white space`
+    WhiteSpace,
+    /// `comment`
+    Comment,
+    /// `identifier`
+    Identifier,
+    /// `name`
+    Name,
+    /// `number`
+    Number,
+    /// `hex literal`
+    HexLiteral,
+    /// `decimal literal`
+    DecimalLiteral,
+    /// `hex digit`
+    HexDigit,
+    /// `digit`
+    Digit,
+    /// `letter`
+    Letter,
+}
+
+impl Rule {
+    /// Every production, in the order of the grammar file.
+    pub const ALL: [Rule; 56] = [
+        Rule::Program,
+        Rule::VariableDeclaration,
+        Rule::Procedure,
+        Rule::Statements,
+        Rule::Semicolon,
+        Rule::Statement,
+        Rule::SkipStatement,
+        Rule::Update,
+        Rule::UpdateOperator,
+        Rule::AddAssign,
+        Rule::SubtractAssign,
+        Rule::XorAssign,
+        Rule::RotateLeftAssign,
+        Rule::RotateRightAssign,
+        Rule::Swap,
+        Rule::SwapOperator,
+        Rule::IfStatement,
+        Rule::CallStatement,
+        Rule::UncallStatement,
+        Rule::LoopStatement,
+        Rule::Expression,
+        Rule::ComparisonOperator,
+        Rule::Equal,
+        Rule::Less,
+        Rule::BitOr,
+        Rule::Or,
+        Rule::BitXor,
+        Rule::Xor,
+        Rule::BitAnd,
+        Rule::And,
+        Rule::Shift,
+        Rule::ShiftOperator,
+        Rule::ShiftLeft,
+        Rule::ShiftRight,
+        Rule::Sum,
+        Rule::SumOperator,
+        Rule::Plus,
+        Rule::Minus,
+        Rule::Product,
+        Rule::Times,
+        Rule::Unary,
+        Rule::Not,
+        Rule::Primary,
+        Rule::LeftParenthesis,
+        Rule::RightParenthesis,
+        Rule::Layout,
+        Rule::WhiteSpace,
+        Rule::Comment,
+        Rule::Identifier,
+        Rule::Name,
+        Rule::Number,
+        Rule::HexLiteral,
+        Rule::DecimalLiteral,
+        Rule::HexDigit,
+        Rule::Digit,
+        Rule::Letter,
+    ];
+
+    /// The production's name in the grammar file.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Rule::Program => "program",
+            Rule::VariableDeclaration => "variable declaration",
+            Rule::Procedure => "procedure",
+            Rule::Statements => "statements",
+            Rule::Semicolon => "semicolon",
+            Rule::Statement => "statement",
+            Rule::SkipStatement => "skip statement",
+            Rule::Update => "update",
+            Rule::UpdateOperator => "update operator",
+            Rule::AddAssign => "add assign",
+            Rule::SubtractAssign => "subtract assign",
+            Rule::XorAssign => "xor assign",
+            Rule::RotateLeftAssign => "rotate left assign",
+            Rule::RotateRightAssign => "rotate right assign",
+            Rule::Swap => "swap",
+            Rule::SwapOperator => "swap operator",
+            Rule::IfStatement => "if statement",
+            Rule::CallStatement => "call statement",
+            Rule::UncallStatement => "uncall statement",
+            Rule::LoopStatement => "loop statement",
+            Rule::Expression => "expression",
+            Rule::ComparisonOperator => "comparison operator",
+            Rule::Equal => "equal",
+            Rule::Less => "less",
+            Rule::BitOr => "bit or",
+            Rule::Or => "or",
+            Rule::BitXor => "bit xor",
+            Rule::Xor => "xor",
+            Rule::BitAnd => "bit and",
+            Rule::And => "and",
+            Rule::Shift => "shift",
+            Rule::ShiftOperator => "shift operator",
+            Rule::ShiftLeft => "shift left",
+            Rule::ShiftRight => "shift right",
+            Rule::Sum => "sum",
+            Rule::SumOperator => "sum operator",
+            Rule::Plus => "plus",
+            Rule::Minus => "minus",
+            Rule::Product => "product",
+            Rule::Times => "times",
+            Rule::Unary => "unary",
+            Rule::Not => "not",
+            Rule::Primary => "primary",
+            Rule::LeftParenthesis => "left parenthesis",
+            Rule::RightParenthesis => "right parenthesis",
+            Rule::Layout => "layout",
+            Rule::WhiteSpace => "white space",
+            Rule::Comment => "comment",
+            Rule::Identifier => "identifier",
+            Rule::Name => "name",
+            Rule::Number => "number",
+            Rule::HexLiteral => "hex literal",
+            Rule::DecimalLiteral => "decimal literal",
+            Rule::HexDigit => "hex digit",
+            Rule::Digit => "digit",
+            Rule::Letter => "letter",
+        }
+    }
+
+    /// The production's body.
+    pub fn body(self) -> &'static Node {
+        match self {
+            Rule::Program => &BODY_PROGRAM,
+            Rule::VariableDeclaration => &BODY_VARIABLE_DECLARATION,
+            Rule::Procedure => &BODY_PROCEDURE,
+            Rule::Statements => &BODY_STATEMENTS,
+            Rule::Semicolon => &BODY_SEMICOLON,
+            Rule::Statement => &BODY_STATEMENT,
+            Rule::SkipStatement => &BODY_SKIP_STATEMENT,
+            Rule::Update => &BODY_UPDATE,
+            Rule::UpdateOperator => &BODY_UPDATE_OPERATOR,
+            Rule::AddAssign => &BODY_ADD_ASSIGN,
+            Rule::SubtractAssign => &BODY_SUBTRACT_ASSIGN,
+            Rule::XorAssign => &BODY_XOR_ASSIGN,
+            Rule::RotateLeftAssign => &BODY_ROTATE_LEFT_ASSIGN,
+            Rule::RotateRightAssign => &BODY_ROTATE_RIGHT_ASSIGN,
+            Rule::Swap => &BODY_SWAP,
+            Rule::SwapOperator => &BODY_SWAP_OPERATOR,
+            Rule::IfStatement => &BODY_IF_STATEMENT,
+            Rule::CallStatement => &BODY_CALL_STATEMENT,
+            Rule::UncallStatement => &BODY_UNCALL_STATEMENT,
+            Rule::LoopStatement => &BODY_LOOP_STATEMENT,
+            Rule::Expression => &BODY_EXPRESSION,
+            Rule::ComparisonOperator => &BODY_COMPARISON_OPERATOR,
+            Rule::Equal => &BODY_EQUAL,
+            Rule::Less => &BODY_LESS,
+            Rule::BitOr => &BODY_BIT_OR,
+            Rule::Or => &BODY_OR,
+            Rule::BitXor => &BODY_BIT_XOR,
+            Rule::Xor => &BODY_XOR,
+            Rule::BitAnd => &BODY_BIT_AND,
+            Rule::And => &BODY_AND,
+            Rule::Shift => &BODY_SHIFT,
+            Rule::ShiftOperator => &BODY_SHIFT_OPERATOR,
+            Rule::ShiftLeft => &BODY_SHIFT_LEFT,
+            Rule::ShiftRight => &BODY_SHIFT_RIGHT,
+            Rule::Sum => &BODY_SUM,
+            Rule::SumOperator => &BODY_SUM_OPERATOR,
+            Rule::Plus => &BODY_PLUS,
+            Rule::Minus => &BODY_MINUS,
+            Rule::Product => &BODY_PRODUCT,
+            Rule::Times => &BODY_TIMES,
+            Rule::Unary => &BODY_UNARY,
+            Rule::Not => &BODY_NOT,
+            Rule::Primary => &BODY_PRIMARY,
+            Rule::LeftParenthesis => &BODY_LEFT_PARENTHESIS,
+            Rule::RightParenthesis => &BODY_RIGHT_PARENTHESIS,
+            Rule::Layout => &BODY_LAYOUT,
+            Rule::WhiteSpace => &BODY_WHITE_SPACE,
+            Rule::Comment => &BODY_COMMENT,
+            Rule::Identifier => &BODY_IDENTIFIER,
+            Rule::Name => &BODY_NAME,
+            Rule::Number => &BODY_NUMBER,
+            Rule::HexLiteral => &BODY_HEX_LITERAL,
+            Rule::DecimalLiteral => &BODY_DECIMAL_LITERAL,
+            Rule::HexDigit => &BODY_HEX_DIGIT,
+            Rule::Digit => &BODY_DIGIT,
+            Rule::Letter => &BODY_LETTER,
+        }
+    }
+
+    /// The terminal that is the whole body of the production, if one is.
+    pub const fn terminal(self) -> Option<&'static str> {
+        match self {
+            Rule::Semicolon => Some(";"),
+            Rule::SkipStatement => Some("skip"),
+            Rule::AddAssign => Some("+="),
+            Rule::SubtractAssign => Some("-="),
+            Rule::XorAssign => Some("^="),
+            Rule::RotateLeftAssign => Some("rotl="),
+            Rule::RotateRightAssign => Some("rotr="),
+            Rule::SwapOperator => Some("<=>"),
+            Rule::Equal => Some("=="),
+            Rule::Less => Some("<"),
+            Rule::Or => Some("|"),
+            Rule::Xor => Some("^"),
+            Rule::And => Some("&"),
+            Rule::ShiftLeft => Some("<<"),
+            Rule::ShiftRight => Some(">>"),
+            Rule::Plus => Some("+"),
+            Rule::Minus => Some("-"),
+            Rule::Times => Some("*"),
+            Rule::Not => Some("!"),
+            Rule::LeftParenthesis => Some("("),
+            Rule::RightParenthesis => Some(")"),
+            _ => None,
+        }
+    }
+}
+
+static BODY_PROGRAM: Node = Node::Seq(&[Node::Rep(&Node::Ref(Rule::VariableDeclaration)), Node::Ref(Rule::Procedure), Node::Rep(&Node::Ref(Rule::Procedure))]);
+static BODY_VARIABLE_DECLARATION: Node = Node::Ref(Rule::Identifier);
+static BODY_PROCEDURE: Node = Node::Seq(&[Node::Term("procedure"), Node::Ref(Rule::Identifier), Node::Ref(Rule::Statements)]);
+static BODY_STATEMENTS: Node = Node::Seq(&[Node::Ref(Rule::Statement), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Semicolon), Node::Ref(Rule::Statement)]))]);
+static BODY_SEMICOLON: Node = Node::Term(";");
+static BODY_STATEMENT: Node = Node::Alt(&[Node::Ref(Rule::SkipStatement), Node::Ref(Rule::Update), Node::Ref(Rule::Swap), Node::Ref(Rule::IfStatement), Node::Ref(Rule::CallStatement), Node::Ref(Rule::UncallStatement), Node::Ref(Rule::LoopStatement)]);
+static BODY_SKIP_STATEMENT: Node = Node::Term("skip");
+static BODY_UPDATE: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::UpdateOperator), Node::Ref(Rule::Expression)]);
+static BODY_UPDATE_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::AddAssign), Node::Ref(Rule::SubtractAssign), Node::Ref(Rule::XorAssign), Node::Ref(Rule::RotateLeftAssign), Node::Ref(Rule::RotateRightAssign)]);
+static BODY_ADD_ASSIGN: Node = Node::Term("+=");
+static BODY_SUBTRACT_ASSIGN: Node = Node::Term("-=");
+static BODY_XOR_ASSIGN: Node = Node::Term("^=");
+static BODY_ROTATE_LEFT_ASSIGN: Node = Node::Term("rotl=");
+static BODY_ROTATE_RIGHT_ASSIGN: Node = Node::Term("rotr=");
+static BODY_SWAP: Node = Node::Seq(&[Node::Ref(Rule::Identifier), Node::Ref(Rule::SwapOperator), Node::Ref(Rule::Identifier)]);
+static BODY_SWAP_OPERATOR: Node = Node::Term("<=>");
+static BODY_IF_STATEMENT: Node = Node::Seq(&[Node::Term("if"), Node::Ref(Rule::Expression), Node::Term("then"), Node::Ref(Rule::Statements), Node::Term("else"), Node::Ref(Rule::Statements), Node::Term("fi"), Node::Ref(Rule::Expression)]);
+static BODY_CALL_STATEMENT: Node = Node::Seq(&[Node::Term("call"), Node::Ref(Rule::Identifier)]);
+static BODY_UNCALL_STATEMENT: Node = Node::Seq(&[Node::Term("uncall"), Node::Ref(Rule::Identifier)]);
+static BODY_LOOP_STATEMENT: Node = Node::Seq(&[Node::Term("from"), Node::Ref(Rule::Expression), Node::Term("do"), Node::Ref(Rule::Statements), Node::Term("loop"), Node::Ref(Rule::Statements), Node::Term("until"), Node::Ref(Rule::Expression)]);
+static BODY_EXPRESSION: Node = Node::Seq(&[Node::Ref(Rule::BitOr), Node::Opt(&Node::Seq(&[Node::Ref(Rule::ComparisonOperator), Node::Ref(Rule::BitOr)]))]);
+static BODY_COMPARISON_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Equal), Node::Ref(Rule::Less)]);
+static BODY_EQUAL: Node = Node::Term("==");
+static BODY_LESS: Node = Node::Term("<");
+static BODY_BIT_OR: Node = Node::Seq(&[Node::Ref(Rule::BitXor), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Or), Node::Ref(Rule::BitXor)]))]);
+static BODY_OR: Node = Node::Term("|");
+static BODY_BIT_XOR: Node = Node::Seq(&[Node::Ref(Rule::BitAnd), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Xor), Node::Ref(Rule::BitAnd)]))]);
+static BODY_XOR: Node = Node::Term("^");
+static BODY_BIT_AND: Node = Node::Seq(&[Node::Ref(Rule::Shift), Node::Rep(&Node::Seq(&[Node::Ref(Rule::And), Node::Ref(Rule::Shift)]))]);
+static BODY_AND: Node = Node::Term("&");
+static BODY_SHIFT: Node = Node::Seq(&[Node::Ref(Rule::Sum), Node::Rep(&Node::Seq(&[Node::Ref(Rule::ShiftOperator), Node::Ref(Rule::Number)]))]);
+static BODY_SHIFT_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::ShiftLeft), Node::Ref(Rule::ShiftRight)]);
+static BODY_SHIFT_LEFT: Node = Node::Term("<<");
+static BODY_SHIFT_RIGHT: Node = Node::Term(">>");
+static BODY_SUM: Node = Node::Seq(&[Node::Ref(Rule::Product), Node::Rep(&Node::Seq(&[Node::Ref(Rule::SumOperator), Node::Ref(Rule::Product)]))]);
+static BODY_SUM_OPERATOR: Node = Node::Alt(&[Node::Ref(Rule::Plus), Node::Ref(Rule::Minus)]);
+static BODY_PLUS: Node = Node::Term("+");
+static BODY_MINUS: Node = Node::Term("-");
+static BODY_PRODUCT: Node = Node::Seq(&[Node::Ref(Rule::Unary), Node::Rep(&Node::Seq(&[Node::Ref(Rule::Times), Node::Ref(Rule::Unary)]))]);
+static BODY_TIMES: Node = Node::Term("*");
+static BODY_UNARY: Node = Node::Alt(&[Node::Seq(&[Node::Ref(Rule::Not), Node::Ref(Rule::Unary)]), Node::Ref(Rule::Primary)]);
+static BODY_NOT: Node = Node::Term("!");
+static BODY_PRIMARY: Node = Node::Alt(&[Node::Ref(Rule::Number), Node::Ref(Rule::Identifier), Node::Seq(&[Node::Ref(Rule::LeftParenthesis), Node::Ref(Rule::Expression), Node::Ref(Rule::RightParenthesis)])]);
+static BODY_LEFT_PARENTHESIS: Node = Node::Term("(");
+static BODY_RIGHT_PARENTHESIS: Node = Node::Term(")");
+static BODY_LAYOUT: Node = Node::Rep(&Node::Alt(&[Node::Ref(Rule::WhiteSpace), Node::Ref(Rule::Comment)]));
+static BODY_WHITE_SPACE: Node = Node::Alt(&[Node::Term(" "), Node::Special(Special::Tab), Node::Special(Special::LineFeed), Node::Special(Special::CarriageReturn)]);
+static BODY_COMMENT: Node = Node::Seq(&[Node::Term("//"), Node::Rep(&Node::Special(Special::AnyExceptLineEnd))]);
+static BODY_IDENTIFIER: Node = Node::Except(&Node::Ref(Rule::Name), &Node::Special(Special::Keyword));
+static BODY_NAME: Node = Node::Seq(&[Node::Alt(&[Node::Ref(Rule::Letter), Node::Term("_")]), Node::Rep(&Node::Alt(&[Node::Ref(Rule::Letter), Node::Ref(Rule::Digit), Node::Term("_")]))]);
+static BODY_NUMBER: Node = Node::Alt(&[Node::Ref(Rule::HexLiteral), Node::Ref(Rule::DecimalLiteral)]);
+static BODY_HEX_LITERAL: Node = Node::Seq(&[Node::Term("0"), Node::Alt(&[Node::Term("x"), Node::Term("X")]), Node::Ref(Rule::HexDigit), Node::Rep(&Node::Ref(Rule::HexDigit))]);
+static BODY_DECIMAL_LITERAL: Node = Node::Seq(&[Node::Ref(Rule::Digit), Node::Rep(&Node::Ref(Rule::Digit))]);
+static BODY_HEX_DIGIT: Node = Node::Alt(&[Node::Ref(Rule::Digit), Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F")]);
+static BODY_DIGIT: Node = Node::Alt(&[Node::Term("0"), Node::Term("1"), Node::Term("2"), Node::Term("3"), Node::Term("4"), Node::Term("5"), Node::Term("6"), Node::Term("7"), Node::Term("8"), Node::Term("9")]);
+static BODY_LETTER: Node = Node::Alt(&[Node::Term("a"), Node::Term("b"), Node::Term("c"), Node::Term("d"), Node::Term("e"), Node::Term("f"), Node::Term("g"), Node::Term("h"), Node::Term("i"), Node::Term("j"), Node::Term("k"), Node::Term("l"), Node::Term("m"), Node::Term("n"), Node::Term("o"), Node::Term("p"), Node::Term("q"), Node::Term("r"), Node::Term("s"), Node::Term("t"), Node::Term("u"), Node::Term("v"), Node::Term("w"), Node::Term("x"), Node::Term("y"), Node::Term("z"), Node::Term("A"), Node::Term("B"), Node::Term("C"), Node::Term("D"), Node::Term("E"), Node::Term("F"), Node::Term("G"), Node::Term("H"), Node::Term("I"), Node::Term("J"), Node::Term("K"), Node::Term("L"), Node::Term("M"), Node::Term("N"), Node::Term("O"), Node::Term("P"), Node::Term("Q"), Node::Term("R"), Node::Term("S"), Node::Term("T"), Node::Term("U"), Node::Term("V"), Node::Term("W"), Node::Term("X"), Node::Term("Y"), Node::Term("Z")]);
+
+/// The terminals of the syntactic productions, longest first.
+pub static TERMINALS: [&str; 32] = [
+    "procedure",
+    "uncall",
+    "rotl=",
+    "rotr=",
+    "until",
+    "call",
+    "else",
+    "from",
+    "loop",
+    "skip",
+    "then",
+    "<=>",
+    "+=",
+    "-=",
+    "<<",
+    "==",
+    ">>",
+    "^=",
+    "do",
+    "fi",
+    "if",
+    "!",
+    "&",
+    "(",
+    ")",
+    "*",
+    "+",
+    "-",
+    ";",
+    "<",
+    "^",
+    "|",
+];
+
+/// The terminal `!`.
+pub const NOT: &str = "!";
+
+/// The terminal `&`.
+pub const AND: &str = "&";
+
+/// The terminal `(`.
+pub const LEFT_PARENTHESIS: &str = "(";
+
+/// The terminal `)`.
+pub const RIGHT_PARENTHESIS: &str = ")";
+
+/// The terminal `*`.
+pub const TIMES: &str = "*";
+
+/// The terminal `+`.
+pub const PLUS: &str = "+";
+
+/// The terminal `+=`.
+pub const ADD_ASSIGN: &str = "+=";
+
+/// The terminal `-`.
+pub const MINUS: &str = "-";
+
+/// The terminal `-=`.
+pub const SUBTRACT_ASSIGN: &str = "-=";
+
+/// The terminal `;`.
+pub const SEMICOLON: &str = ";";
+
+/// The terminal `<`.
+pub const LESS: &str = "<";
+
+/// The terminal `<<`.
+pub const SHIFT_LEFT: &str = "<<";
+
+/// The terminal `<=>`.
+pub const SWAP_OPERATOR: &str = "<=>";
+
+/// The terminal `==`.
+pub const EQUAL: &str = "==";
+
+/// The terminal `>>`.
+pub const SHIFT_RIGHT: &str = ">>";
+
+/// The terminal `^`.
+pub const XOR: &str = "^";
+
+/// The terminal `^=`.
+pub const XOR_ASSIGN: &str = "^=";
+
+/// The terminal `call`.
+pub const KW_CALL: &str = "call";
+
+/// The terminal `do`.
+pub const KW_DO: &str = "do";
+
+/// The terminal `else`.
+pub const KW_ELSE: &str = "else";
+
+/// The terminal `fi`.
+pub const KW_FI: &str = "fi";
+
+/// The terminal `from`.
+pub const KW_FROM: &str = "from";
+
+/// The terminal `if`.
+pub const KW_IF: &str = "if";
+
+/// The terminal `loop`.
+pub const KW_LOOP: &str = "loop";
+
+/// The terminal `procedure`.
+pub const KW_PROCEDURE: &str = "procedure";
+
+/// The terminal `rotl=`.
+pub const ROTATE_LEFT_ASSIGN: &str = "rotl=";
+
+/// The terminal `rotr=`.
+pub const ROTATE_RIGHT_ASSIGN: &str = "rotr=";
+
+/// The terminal `skip`.
+pub const SKIP_STATEMENT: &str = "skip";
+
+/// The terminal `then`.
+pub const KW_THEN: &str = "then";
+
+/// The terminal `uncall`.
+pub const KW_UNCALL: &str = "uncall";
+
+/// The terminal `until`.
+pub const KW_UNTIL: &str = "until";
+
+/// The terminal `|`.
+pub const OR: &str = "|";

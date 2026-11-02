@@ -1,0 +1,174 @@
+# Recant language reference, v0 slice 1
+
+This directory is the reference for the Recant surface syntax (issue #110, part of #8). Slice 1 covers exactly the constructs that the core semantics (`spec/core/core.bend`, v0d) defines. Each construct maps to one core form, so the meaning of a program is the meaning core.bend gives to its core term, and every law of `spec/core/LAWS.bend` applies to it.
+
+| File | Role |
+|---|---|
+| `grammar.ebnf` | The grammar. It is the one authored source of the syntax: the recognizer runs tables generated from it. |
+| `README.md` | This reference: meaning, core mapping, well-formedness and PISA-T lowering of each construct. |
+| `examples/*.rc` | Example programs: at least one for each construct, and the example programs of core.bend. |
+
+The recognizer is `crates/recant-syntax` (see [Recognizer](#recognizer)).
+
+## Program structure
+
+```
+x0 x1                  // the variables of the store, in order
+
+procedure p            // a procedure: a name and a body
+  x0 += x1;
+  if x0 == 12 then x1 += 1 else x1 ^= 2 fi x0 == 12
+
+procedure main         // the program
+  call p;
+  x0 <=> x1
+```
+
+A program is a list of variable names, then one or more procedures (`program` in the grammar).
+
+- **Variables.** The names before the first `procedure` are the variables of the store, in order: the i-th name is core variable `i` (`EVar{i}`, and the `x` of `SUpd{op, x, e}`). The store has exactly these variables (`n` in `wf(n, np, c)`). Every variable is a 32-bit word. A declaration has no initial value: the start store is the input of the run, as in core.bend, where `exec` takes the state.
+- **Procedures.** `procedure name body`. The body is one or more statements separated by `;`. It ends where the next `procedure` starts, or at the end of the file.
+- **`main`.** The procedure named `main` is the program: its body is the `Stmt` that runs. Every other procedure is an entry of the core procedure table `Procs`, in declaration order: the i-th procedure that is not `main` is core procedure `i` (`SCall{i}`). `main` is not in the table, so `call main` is an error.
+- **Sequences.** A body `s1; s2; ...; sn` is the core term `SSeq{s1, SSeq{s2, ... sn}}` (nested to the right; one statement is the statement itself). Law L1 does not depend on how a sequence is grouped.
+
+## Lexical rules
+
+The lexical productions of `grammar.ebnf` read characters; the syntactic productions read tokens.
+
+- **Layout.** Spaces, tabs, line feeds and carriage returns separate tokens. A comment starts with `//` and runs to the end of the line. There are no block comments.
+- **Longest token.** At each point the lexer takes the longest token that matches: a terminal of the grammar, an identifier or a number. So `rotl=` is one token, `x0<=>x1` is `x0`, `<=>`, `x1`, and `iffy` is an identifier.
+- **Identifiers.** A letter or `_`, then letters, digits and `_` (ASCII only; case matters). A keyword is not an identifier.
+- **Keywords.** `procedure`, `skip`, `if`, `then`, `else`, `fi`, `call`, `uncall`, `from`, `do`, `loop`, `until`. The word parts of `rotl=` and `rotr=` are not keywords: `rotl` alone is an identifier. But by the longest-token rule `rotl==` is `rotl=` then `=`, so `x ^= rotl==1` (with a variable `rotl`) is an error at `rotl=`; write `rotl == 1`.
+- **Symbols.** `+=`, `-=`, `^=`, `rotl=`, `rotr=`, `<=>`, `==`, `<`, `<<`, `>>`, `+`, `-`, `*`, `&`, `|`, `^`, `!`, `(`, `)`, `;`.
+- (The keyword and symbol lists are checked against the terminals of `grammar.ebnf` by `tests/readme.rs`.)
+- **Lines.** A line ends at a line feed, a carriage return and line feed, or a lone carriage return (for the positions in diagnostics).
+- **Numbers.** Decimal (`12`) or hexadecimal (`0xff`, `0XFF`; digits in either case). A number is a 32-bit word (core `Word(32n)`, written `lit(v)`), so its value must be below 2^32. A number that runs into a letter, a digit or `_` (`12ab`, `0x`, `0xfg`) is a bad literal. There are no negative literals: write `x -= 1`, not `x += -1`.
+
+## Statements
+
+`x`, `y` are variables, `e`, `c`, `d`, `a` expressions, `t`, `f`, `b`, `r` bodies (one or more statements), `p` a procedure name. "Index" is the position of a name as above. The well-formedness rules are core.bend's `wf(n, np, c)` (rule R-WF), with `n` the number of variables and `np` the number of procedures in the table. A program that passes them never stops with `SCheck` (law L3, `no_check_stop`).
+
+| Syntax | Meaning | Core form | Well-formed when | PISA-T v0.1 |
+|---|---|---|---|---|
+| `skip` | No change. | `SSkip{}` | always | no instruction |
+| `x += e` | Add the value of `e` to `x` (mod 2^32). `e` is read before the update. | `SUpd{OAdd{}, x, e}` | `x` declared (`lt(x, n)`); every variable of `e` declared (`vars_in(n, e)`); `x` not in `e` (`occurs(x, e)` false, R-CHK) | `ADD x, y` (`e` = `y`); `ADDI x, k` (`e` a literal that fits a sign-extended imm16); `MAC x, y, z` (`e` = `y * z`). Other `e`: computed into a zero temporary, applied, uncomputed |
+| `x -= e` | Subtract the value of `e` from `x`. | `SUpd{OSub{}, x, e}` | as `+=` | `SUB x, y`; `ADDI x, -k`; `x -= y * z` is `NEG x; MAC x, y, z; NEG x` |
+| `x ^= e` | Exclusive-or the value of `e` into `x`. | `SUpd{OXor{}, x, e}` | as `+=` | `XOR x, y`; `XORI x, k` (`k` < 2^16); `ANDX x, y, z` (`y & z`); `ORX x, y, z` (`y \| z`); `SLLX x, y, k`, `SRLX x, y, k` (`y << k`, `y >> k`, `k` < 32; nothing for `k` ≥ 32); `SLTUX x, y, z` (`y < z`) |
+| `x rotl= e` | Rotate `x` left by the low 5 bits of `e` (R-ROT). | `SUpd{ORotl{}, x, e}` | as `+=` | `ROTL x, k mod 32` (`e` a literal `k`); an amount from a variable is about 35 instructions (core README) |
+| `x rotr= e` | Rotate `x` right by the low 5 bits of `e`. | `SUpd{ORotr{}, x, e}` | as `+=` | `ROTR x, k mod 32` |
+| `x <=> y` | Exchange `x` and `y` (R-SWAP). | `swap(x, y)`, the derived form `SSeq{SUpd{OXor{}, x, EVar{y}}, SSeq{SUpd{OXor{}, y, EVar{x}}, SUpd{OXor{}, x, EVar{y}}}}` | `x`, `y` declared; `x` ≠ `y` (else `x ^= x` fails R-CHK) | `SWAP x, y` |
+| `if c then t else f fi d` | The entry condition `c` picks a branch; after it the exit assertion `d` must be true after `t` and false after `f`, else the run stops with `SAssert` (R-IF, R-IF-EXIT). | `SIf{c, t, f, d}` | every variable of `c` and `d` declared; `t`, `f` well-formed | paired branches: a `BNZ` on `c` (computed into a zero temporary) and, at the join, a `CBNZ` come-from on `d`, so the backward run takes the same branch. The exact sequence belongs to the backend (#30) |
+| `call p` | Run procedure `p` (R-CALL). | `SCall{i}`, `i` the index of `p` | `p` is a procedure other than `main` (`lt(i, np)`) | the `SWAPBR r31` calling convention (ISA README, R-CALL) |
+| `uncall p` | Run the inverse of `p` (R-UNCALL): `inv` of its body. | `SUncall{i}` | as `call` | statically inverted code of `p` (ISA README: uncall in v0) |
+| `from a do b loop r until c` | The entry assertion `a` must be true on entry and false on each return to the top, else `SAssert`; `b` runs; if `c` is then true the loop ends, else `r` runs and the loop returns to the top (R-LOOP, R-LOOP-ENTRY). | `SLoop{a, b, r, c}` | every variable of `a` and `c` declared; `b`, `r` well-formed | one layout: the top is a come-from `CBNZ` on `!a` (computed into a zero temporary): control falls through on entry, when `a` is true, and arrives by a jump on a return, when `a` is false; after `b`, a `BNZ` on `!c` jumps to `r`, which ends with the jump back to the top. The backward run enters at `c` and leaves at `a`. The exact sequence belongs to the backend (#30) |
+
+Field correspondence: in `if c then t else f fi d` and `from a do b loop r until c` the letters are the field names of `SIf{c, t, f, d}` and `SLoop{a, b, r, c}` in core.bend, in the same order.
+
+**Inverses.** The inverse of a program is core.bend's `inv` of its term (R-INV): `+=` and `-=` swap, `rotl=` and `rotr=` swap, `^=` is its own inverse, `<=>` undoes itself (`inv(swap(x, y))` is the same three exclusive-ors grouped the other way), a body runs in reverse order, `if c then t else f fi d` becomes `if d then inv(t) else inv(f) fi c`, `call` and `uncall` swap, and `from a do b loop r until c` becomes `from c do inv(b) loop inv(r) until a`. Slice 1 has no syntax that writes an inverse; `uncall` runs one. `examples/chacha_quarter_round_inverse.rc` is the inverse of the quarter round written out by hand.
+
+**Fuel.** Fuel and the iteration budget are parameters of core.bend's `exec`, not of the language. Hardware has no fuel. Recursion is allowed (`examples/fibonacci.rc`).
+
+## Expressions
+
+Expressions are core `Exp` and are read-only (R-EXP). There are exactly the core operators; slice 1 adds none. A word is true when it is not zero; `!`, `==` and `<` give 1 or 0.
+
+**Precedence**, loosest first: `==` `<` · `|` · `^` · `&` · `<<` `>>` · `+` `-` · `*` · `!`
+
+(This line is checked against the expression levels of `grammar.ebnf` by `tests/readme.rs`.)
+
+| Syntax | Core form | Meaning |
+|---|---|---|
+| `12`, `0xff` | `ELit{lit(v)}` | a 32-bit literal |
+| `x` | `EVar{i}` | the variable with index `i` |
+| `( e )` | `e` | grouping |
+| `!e` | `ENot{e}` | logical not: 1 if `e` is 0, else 0 |
+| `e1 * e2` | `EMul{e1, e2}` | the low 32 bits of the product (R-MUL) |
+| `e1 + e2`, `e1 - e2` | `EAdd`, `ESub` | modular sum and difference |
+| `e << k`, `e >> k` | `EShl{e, k}`, `EShr{e, k}` | shift by the constant `k`, a number (R-SHIFT); `>>` is logical; `k` ≥ 32 gives 0 |
+| `e1 & e2` | `EAnd` | bitwise and |
+| `e1 ^ e2` | `EXor` | bitwise exclusive or |
+| `e1 \| e2` | `EOr` | bitwise or |
+| `e1 == e2`, `e1 < e2` | `EEq`, `ELt` | equality and **unsigned** less-than |
+
+The binary operators other than `==` and `<` group to the left: `a - b - c` is `ESub{ESub{a, b}, c}` and `x >> 3 << 3` is `EShl{EShr{x, 3n}, 3n}`. A comparison does not chain: `a == b == c` is a syntax error; write `(a == b) == c`. The right operand of a shift is a number, not an expression. There is no `>`, `<=`, `!=`, signed comparison, unary minus, division or `~`: core has none of them (write `y < x` for `x > y`, and `!(x == y)` for `x != y`).
+
+## Diagnostics
+
+A diagnostic is `LINE:COLUMN: CODE: MESSAGE` (columns count characters, from 1). A syntax error names every terminal or token class that could come at the furthest point the parse reached, and the token found there; at the end of input it points just after the last token. A lexical error is reported only when the tokens before it parse; otherwise the earlier syntax error is reported.
+
+| Code | Cause | Core rule |
+|---|---|---|
+| `bad-character` | a character that starts no token | |
+| `bad-literal` | a number of 2^32 or more, or a number that runs into a name character | `Word(32n)` |
+| `syntax` | the tokens do not match the grammar (a missing `fi`, a missing exit assertion, ...) | |
+| `too-deep` | the program nests more than 1000 grammar productions deep (a pair of parentheses takes 9, an `if` or a `from` 3, a `!` 1; so about 105 nested parentheses or 325 nested `if`s fit), or an expression chains more than 1000 operators; so no pass can overflow the stack | |
+| `duplicate` | a variable declared twice, or two procedures with one name | |
+| `no-main` | no procedure named `main` | |
+| `undeclared` | a variable that is not declared | R-BND (`vars_in`, `lt(x, n)`) |
+| `self-update` | `x op= e` with `x` in `e` | R-CHK (`occurs`) |
+| `self-swap` | `x <=> x` | R-SWAP, R-CHK |
+| `unknown-procedure` | `call p` or `uncall p` with no procedure `p` in the table (also `main`) | R-WF (`lt(p, np)`) |
+
+## Recognizer
+
+`crates/recant-syntax` is a lexer and parser for exactly this grammar, with the static check above, a printer and a lowering to core.bend terms.
+
+- **One source.** `scripts/generate/all.sh` runs `recant-grammar`, which reads `grammar.ebnf`, checks it (every name is defined once and used, every terminal of the syntactic productions has a name, every production is lexical or syntactic but not both, no left recursion, no alternative that matches the empty input before another, no literal alternative that hides a later one, special sequences only where the engine reads them) and writes `crates/recant-syntax/src/grammar.rs`: each production as data, the terminal table, and a constant for each terminal. A grammar engine runs those productions over characters (the lexer) and tokens (the parser). The keywords, symbols, productions and expression levels come from the generated tables; no Rust table restates them. `scripts/generate/all.sh --check` and the crate's tests fail if `grammar.rs` is stale.
+- **Grammar facts still in Rust.** Some rules about how to read the grammar are in the code, because EBNF cannot state them:
+  - the roles of the productions `program` (the start), `identifier` and `number` (the token classes) and `layout` (skipped before each token) (`tablegen.rs`, and `Rule::Identifier`, `Rule::Number` in the lexer and parser);
+  - the longest-token rule, and the bad-literal rule (a number followed by a `name`) (`lexer.rs`);
+  - the radix of each literal production: `hex literal` is base 16, `decimal literal` base 10 (`lexer.rs`);
+  - the role of each statement production and of its parts (which expression is the condition, which body the then-branch): this is the core mapping, not syntax (`parse.rs`);
+  - left grouping of the binary operators: `{ op, x }` in EBNF does not say how to group, so the parser folds each level to the left (`parse.rs`);
+  - the depth limit (`engine.rs`, `MAX_DEPTH`).
+- **Tests.** Every example parses and passes the check; the printed form of each example parses to the same tree; the lowering of the core.bend examples equals core.bend's own terms (`procs`, `prog`, `lprocs`, `lprog`, `dprocs`, `dprog`, `sprog`); malformed programs (each one mistake in a real example) give the expected code, position and message; deep and long programs give `too-deep` or succeed, and never crash; edited grammars that the generator must refuse are refused; the keyword, symbol and precedence lists of this README agree with the grammar. The stated results of the examples are checked on the real core semantics by `tests/bend.rs` (ignored by default, because it needs Bend 2; run `cargo test -p recant-syntax --test bend -- --ignored`).
+- **Known limits.** A UTF-8 byte order mark is a `bad-character` (the grammar does not allow it). The generator does not find every alternative that hides a later one: it finds the literal and empty cases, not one hidden through repetition (`decimal literal | hex literal` would read `0` from `0x1f`).
+- **Use.**
+
+```bash
+cargo run -p recant-syntax -- spec/lang/examples/*.rc             # parse and check
+cargo run -p recant-syntax -- --print spec/lang/examples/fibonacci.rc  # print back
+cargo run -p recant-syntax -- --core spec/lang/examples/call_swap.rc   # core.bend terms
+```
+
+## Examples
+
+Each example states its results in `// run: START -> RESULT` lines (with `with fuel N` or `with budget N` when the run needs more than core.bend's defaults, fuel 4 and budget 0). Those lines are the one place the results are written. `tests/bend.rs` runs each one in Bend 2 with core.bend's `exec` on the example's lowered terms, and checks the result and that the inverse run after it gives back the start. For the core.bend examples, the results are the ones core.bend states.
+
+| File | Constructs |
+|---|---|
+| `call_swap.rc` | `+=`, `^=`, `if`, `call`, `<=>` (core.bend `procs`, `prog`) |
+| `sum_loop.rc` | `from ... until`, `skip`, `call` (core.bend `lprocs`, `lprog`) |
+| `dot_product.rc` | `x += y * z` (MAC), `uncall` (core.bend `dprocs`, `dprog`) |
+| `chacha_quarter_round.rc` | `+=`, `^=`, `rotl=` (core.bend `qround`) |
+| `chacha_quarter_round_inverse.rc` | `-=`, `^=`, `rotr=` |
+| `shift_rotate.rc` | `<<`, `>>`, `rotl=` (core.bend `sprog`) |
+| `expressions.rc` | every expression operator, hex and decimal literals |
+| `fibonacci.rc` | recursion, `if` with an exit assertion that differs from the entry condition, `-=`, `<=>`, a run that stops for lack of fuel |
+
+`chacha_quarter_round.rc` writes the twelve steps as one sequence; core.bend groups them in four `qstep` calls, so its term is grouped differently but runs the same.
+
+## Open design points
+
+The owner did not decide these points. The choices below follow Janus and the spelling that `spec/core/README.md` already uses; the owner can change any of them.
+
+1. **Surface spelling.** Janus forms (`if ... then ... else ... fi`, `from ... do ... loop ... until`, `call`/`uncall`, `<=>`, `procedure`), because `spec/core/README.md` already writes the core in them. #3 sketches a brace form (`if x > 0 { ... } fi y > 0`) and Rust-like `fn`; slice 1 does not use it.
+2. **Declarations.** Janus-style bare names before the first procedure, with no keyword, no type and no initial value. The start store is the run's input.
+3. **The program.** The procedure named `main`; it is not in the procedure table and cannot be called. The other procedures are numbered in declaration order.
+4. **Separators.** `;` separates statements (as the core README writes `a; b`); a trailing `;` is a syntax error. Janus juxtaposes statements without a separator.
+5. **No optional parts.** `else` and the `loop` part are required (write `skip`); Janus lets a program leave them out. There is no auto-asserted `if` without `fi` (#3 §3.4) and no `for` loop.
+6. **Precedence.** Rust-like: `&` binds tighter than `^`, `^` tighter than `|`, and all three tighter than `==` and `<`, which do not chain. C puts `==` above `&`.
+7. **Operator spellings.** `!` for core's logical not (Janus), `rotl=`/`rotr=` for the rotations (core README) rather than #3's `rotl(x, k)` intrinsic. `rotl` and `rotr` are not reserved words (so `rotl==` needs a space, see Lexical rules).
+8. **Shift amounts.** A number literal below 2^32 (core allows any `Nat`; every amount from 32 on gives 0).
+9. **Literals.** Decimal and hexadecimal only; no binary, no digit separators, no negative literals, no character literals.
+10. **Names.** ASCII identifiers. Variables and procedures have separate name spaces, so a variable and a procedure may share a name.
+11. **Swap lowering.** `x <=> y` lowers to core.bend's derived `swap(x, y)` (three exclusive-ors) and to the single PISA-T `SWAP`.
+12. **Grammar notation.** ISO 14977 EBNF with a PEG reading (ordered alternatives, greedy repetition), special sequences for control characters and one (`? keyword ?`) for the reserved words. The recognizer runs the generated tables; the reading rules EBNF cannot state are listed under Recognizer.
+
+**Deferred** (not in slice 1, because the core does not define them yet):
+
+- Types beyond 32-bit words (`i8` ... `u64`, `bool`, fixed point), structs, arrays and slices. They wait for the data memory of the #93 proposal (`spec/core/PROPOSED_LAWS.md` part B: `EXCH`, `MXOR`, `x <=> m[e]`).
+- Borrow rules and the 4-state charge lifecycle (#11).
+- Symmetric `fn` entry points (`cant f(...)`, `recant f(...)`) and procedure parameters.
+- I/O horizons (`IN_EXCH`, `OUT_COMMIT`), `burn` and the park annotations. They wait for #93 part B, because `burn` changes law L1.
+- Law and proof syntax in source (#33).

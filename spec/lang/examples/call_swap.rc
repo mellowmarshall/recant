@@ -1,0 +1,24 @@
+// The call example of spec/core/core.bend: procs() and prog().
+//
+// Procedure p is core procedure 0; main is prog(). p adds x1 to x0; on the
+// start below x0 becomes 12, so the entry condition x0 == 12 holds, x1 += 1
+// runs, and the exit assertion x0 == 12 is true, as the then-branch needs;
+// then the swap exchanges the two (core.bend laws example_wf and
+// example_runs). The inverse of main, x0 <=> x1; uncall p, gives back the
+// start.
+//
+// run: [5, 7] -> [8, 12]
+
+x0 x1
+
+procedure p
+  x0 += x1;
+  if x0 == 12 then
+    x1 += 1
+  else
+    x1 ^= 2
+  fi x0 == 12
+
+procedure main
+  call p;
+  x0 <=> x1

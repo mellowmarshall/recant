@@ -1,0 +1,26 @@
+// The loop example of spec/core/core.bend: lprocs() and lprog().
+//
+// core.bend's table lprocs has procedure 0 = skip and procedure 1 =
+// x1 += x0, so this file declares unused first, to keep the indices.
+// main sums 1..x2 into x1, and its inverse gives back the start (laws
+// example_loop_wf, example_loop_runs and example_loop_back, which run it
+// with budget 8). The entry assertion x0 == 0 is true on entry and false
+// on each return to the top; the loop ends when x0 == x2.
+//
+// run: [0, 0, 5] -> [5, 15, 5] with budget 8
+
+x0 x1 x2
+
+procedure unused
+  skip
+
+procedure add
+  x1 += x0
+
+procedure main
+  from x0 == 0 do
+    x0 += 1;
+    call add
+  loop
+    skip
+  until x0 == x2

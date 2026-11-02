@@ -6,6 +6,7 @@ __pycache__/
 .venv/
 dist/
 build/
+target/
 *.html
 
 # Plans and working docs stay untracked

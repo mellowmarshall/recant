@@ -36,6 +36,61 @@
             "python"
           ],
           "config": []
+        },
+        {
+          "name": "clippy",
+          "class": "lint",
+          "run": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+          "languages": [
+            "rust"
+          ],
+          "config": [
+            "Cargo.toml",
+            "rust-toolchain.toml"
+          ]
+        },
+        {
+          "name": "cargo-check",
+          "class": "typecheck",
+          "run": "cargo check --workspace --all-targets --locked",
+          "languages": [
+            "rust"
+          ],
+          "config": [
+            "Cargo.toml",
+            "rust-toolchain.toml"
+          ]
+        },
+        {
+          "name": "rust-deadcode",
+          "class": "deadcode",
+          "run": "cargo clippy --workspace --all-targets --locked -- -D dead_code -D unused",
+          "languages": [
+            "rust"
+          ],
+          "config": [
+            "Cargo.toml"
+          ]
+        },
+        {
+          "name": "rustfmt",
+          "class": "format",
+          "run": "cargo fmt --all --check",
+          "languages": [
+            "rust"
+          ],
+          "config": [
+            "rust-toolchain.toml"
+          ]
+        },
+        {
+          "name": "cargo-audit",
+          "class": "deps",
+          "run": "cargo audit --deny warnings",
+          "languages": [],
+          "config": [
+            "Cargo.lock"
+          ]
         }
       ]
     },

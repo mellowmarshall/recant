@@ -5,7 +5,7 @@
 #
 #   ship-steps.sh body BODYFILE   refuse a body with no Closes #N, and a
 #                                 branch whose PR already merged
-#   ship-steps.sh ci              playbook check --ship (the repo has no CI entry of its own yet)
+#   ship-steps.sh ci              cargo fmt check, cargo test, then playbook check --ship
 #   ship-steps.sh merge PR        squash-merge the gated head: 0 merged,
 #                                 75 the base moved, 76 transient
 set -u
@@ -22,6 +22,8 @@ body() { # BODYFILE
 }
 
 ci() {
+  cargo fmt --all --check || return $?
+  cargo test --workspace --locked || return $?
   playbook check --ship
 }
 

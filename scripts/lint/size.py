@@ -5,12 +5,14 @@ Prints {"<file>": <code lines>} for every tracked source file.
   py     a line counts when a token other than a comment, newline or string-only
          statement (docstring) sits on it.
   shell  non-blank lines that are not `#` comments.
+  rust   non-blank lines outside `//` line comments and `/* */` block comments.
 """
 
 from __future__ import annotations
 
 import io
 import json
+import re
 import subprocess
 import sys
 import tokenize
@@ -34,7 +36,65 @@ def shell_lines(text: str) -> int:
     return sum(1 for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#"))
 
 
-COUNTERS = {".py": python_lines, ".sh": shell_lines, ".bash": shell_lines}
+def rust_lines(text: str) -> int:
+    """Rust code lines: string, raw-string and char literals are code, so `//` or `/*` inside them is not a comment."""
+    count, depth, i, n = 0, 0, 0, len(text)
+    line_has_code = False
+    in_str, raw_hashes = False, -1  # raw_hashes >= 0 while inside r#"..."#
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            count += line_has_code
+            line_has_code = False
+            i += 1
+            continue
+        if in_str:
+            line_has_code = True
+            if raw_hashes >= 0:
+                end = '"' + "#" * raw_hashes
+                if text.startswith(end, i):
+                    in_str, raw_hashes, i = False, -1, i + len(end)
+                    continue
+            elif c == "\\":
+                i += 2
+                continue
+            elif c == '"':
+                in_str = False
+            i += 1
+            continue
+        if depth:
+            if text.startswith("/*", i):
+                depth, i = depth + 1, i + 2
+            elif text.startswith("*/", i):
+                depth, i = depth - 1, i + 2
+            else:
+                i += 1
+            continue
+        if text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if text.startswith("/*", i):
+            depth, i = 1, i + 2
+            continue
+        raw = re.match(r'b?r(#*)"', text[i:]) if c in "rb" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")) else None
+        if raw:
+            in_str, raw_hashes, line_has_code, i = True, len(raw.group(1)), True, i + raw.end()
+            continue
+        if c == '"':
+            in_str, line_has_code, i = True, True, i + 1
+            continue
+        char = re.match(r"'(\\.[^']*|[^'\\])'", text[i:]) if c == "'" else None
+        if char:
+            line_has_code, i = True, i + char.end()
+            continue
+        if not c.isspace():
+            line_has_code = True
+        i += 1
+    return count + line_has_code
+
+
+COUNTERS = {".py": python_lines, ".sh": shell_lines, ".bash": shell_lines, ".rs": rust_lines}
 
 
 def main() -> int:

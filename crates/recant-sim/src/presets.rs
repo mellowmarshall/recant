@@ -5,6 +5,8 @@
 //! doc says so; a value with neither a source nor an estimate in #2 is
 //! `None`, to come from a foundry PDK (under NDA) or our own SPICE runs.
 
+use crate::presets_asap7 as liberty;
+
 /// The process-node numbers the model uses.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NodePreset {
@@ -35,27 +37,33 @@ pub struct NodePreset {
 
 /// ASAP7 (7 nm predictive PDK), LVT, TT corner, 25 °C.
 ///
-/// - `vdd_nominal_v`: 0.7 V, `nom_voltage` of the ASAP7 7.5-track TT Liberty.
-/// - `vdd_sweep_v`: 0.4–0.7 V, the Phase 2 sweep of #2 §4.4.
+/// The Liberty values are generated from
+/// `crates/recant-spice/tests/data/invx1_lvt_tt.lib` (an extract of
+/// `asap7sc7p5t_INVBUF_LVT_TT_nldm_220122.lib`) into [`crate::presets_asap7`].
+///
+/// - `vdd_nominal_v`: `nom_voltage` of the ASAP7 7.5-track TT Liberty.
+/// - `vdd_sweep_v`: 0.4 V up to nominal, the Phase 2 sweep of #2 §4.4.
 /// - `tau_stage_s`: 15–30 ps, a pre-SPICE ESTIMATE (#2 §4.4).
 /// - `park_node_f`, `switch_overlap_f`: 1.0 fF and 0.15 fF, a pre-SPICE
 ///   ESTIMATE (#2 §4.2).
-/// - `inverter_input_f`: 0.643178 fF, pin A capacitance of
-///   `INVx1_ASAP7_75t_L` in `asap7sc7p5t_INVBUF_LVT_TT_nldm_220122.lib`.
-/// - `inverter_off_a`: 520.424 pW / 0.7 V = 743.5 pA, the `(!A * Y)` VDD
-///   leakage of the same cell (matched by the calibrated SPICE model, #14).
+/// - `inverter_input_f`: pin A capacitance of `INVx1_ASAP7_75t_L`.
+/// - `inverter_off_a`: the `(!A * Y)` VDD leakage power of the same cell
+///   divided by the nominal supply (matched by the calibrated SPICE model,
+///   #14).
 pub const ASAP7: NodePreset = NodePreset {
     name: "ASAP7 LVT TT 25 °C",
-    vdd_nominal_v: 0.7,
-    vdd_sweep_v: (0.4, 0.7),
+    vdd_nominal_v: liberty::NOM_VOLTAGE_V,
+    vdd_sweep_v: (0.4, liberty::NOM_VOLTAGE_V),
     tau_stage_s: Some((15e-12, 30e-12)),
     park_node_f: Some(1.0e-15),
     switch_overlap_f: Some(0.15e-15),
-    inverter_input_f: Some(0.643178e-15),
-    inverter_off_a: Some(520.424e-12 / 0.7),
+    inverter_input_f: Some(liberty::INVX1_INPUT_F),
+    inverter_off_a: Some(liberty::INVX1_LEAKAGE_W / liberty::NOM_VOLTAGE_V),
     nmos_ion_ioff_per_m: None,
 };
 
+// The sweep must run upward from its floor to the generated nominal supply.
+const _: () = assert!(ASAP7.vdd_sweep_v.0 < ASAP7.vdd_sweep_v.1);
 /// The 16/12 nm FinFET class (TSMC 16FF/16FFC/12FFC, GlobalFoundries
 /// 14LPP/12LP), from public data only (#13 research, 2026-11-02).
 ///

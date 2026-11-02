@@ -16,6 +16,8 @@
 //! - [`calibration`]: the fitted threshold shifts that align the cards with
 //!   the Liberty leakage.
 //! - [`compare`]: compare simulated delays and leakage with the Liberty data.
+//! - [`presets`]: generate the ASAP7 node-preset values of `recant-sim`
+//!   from the Liberty file (binary `recant-presets`).
 
 pub mod asap7;
 pub mod calibration;
@@ -25,3 +27,4 @@ pub mod deck;
 pub mod liberty;
 pub mod ngspice;
 pub mod pex;
+pub mod presets;

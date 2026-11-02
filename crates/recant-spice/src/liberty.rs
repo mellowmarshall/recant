@@ -54,11 +54,24 @@ pub struct Cell {
 pub type Waveform = Table;
 
 /// The value of a simple attribute `name : value;` in `lib`, unquoted.
+/// The name must start a statement, so `capacitance` does not match
+/// `rise_capacitance`.
 pub fn attribute<'a>(lib: &'a str, name: &str) -> Option<&'a str> {
     let key = format!("{name} :");
-    let i = lib.find(&key)? + key.len();
-    let end = lib[i..].find(';')? + i;
-    Some(lib[i..end].trim().trim_matches('"'))
+    let mut from = 0;
+    loop {
+        let at = from + lib[from..].find(&key)?;
+        let starts = lib[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| c.is_whitespace() || c == '{' || c == ';');
+        if starts {
+            let i = at + key.len();
+            let end = lib[i..].find(';')? + i;
+            return Some(lib[i..end].trim().trim_matches('"'));
+        }
+        from = at + key.len();
+    }
 }
 
 /// Read `cell (NAME)` from a Liberty file, or `None` if it or one of its
@@ -75,6 +88,15 @@ pub fn cell(lib: &str, name: &str) -> Option<Cell> {
         driver_rise: attribute(body, "driver_waveform_rise").map(str::to_string),
         driver_fall: attribute(body, "driver_waveform_fall").map(str::to_string),
     })
+}
+
+/// The `capacitance` of input `pin` of `cell (NAME)`, as written (library
+/// capacitance unit), or `None` if the cell, the pin or the value is missing.
+pub fn pin_capacitance<'a>(lib: &'a str, name: &str, pin: &str) -> Option<&'a str> {
+    let start = lib.find(&format!("cell ({name})"))?;
+    let body = group_body(lib, start)?;
+    let at = body.find(&format!("pin ({pin})"))?;
+    attribute(group_body(body, at)?, "capacitance")
 }
 
 /// The library-level `normalized_driver_waveform` named `name`.

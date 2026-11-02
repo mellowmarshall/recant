@@ -1,0 +1,70 @@
+//! Every program in spec/lang/examples parses, passes the static check, and
+//! prints back to source that parses to the same tree.
+
+use recant_syntax::{parse, parse_checked, print::print};
+use std::path::PathBuf;
+
+fn examples() -> Vec<(String, String)> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/examples");
+    let mut out: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .expect("spec/lang/examples exists")
+        .map(|e| e.expect("directory entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rc"))
+        .map(|p| {
+            let name = p
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (
+                name,
+                std::fs::read_to_string(&p).expect("example is readable"),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn every_example_parses_and_checks() {
+    let all = examples();
+    assert!(all.len() >= 8, "the examples are there: {}", all.len());
+    for (name, src) in &all {
+        if let Err(ds) = parse_checked(src) {
+            let msgs: Vec<String> = ds.iter().map(ToString::to_string).collect();
+            panic!("{name}: {}", msgs.join("; "));
+        }
+    }
+}
+
+#[test]
+fn every_example_round_trips() {
+    for (name, src) in examples() {
+        let tree = parse(&src).unwrap_or_else(|d| panic!("{name}: {d}"));
+        let text = print(&tree);
+        let again = parse(&text).unwrap_or_else(|d| panic!("{name} printed:\n{text}\n{d}"));
+        assert_eq!(
+            tree, again,
+            "{name}: the printed program parses to a different tree:\n{text}"
+        );
+        assert_eq!(print(&again), text, "{name}: printing is not stable");
+    }
+}
+
+/// Each statement form and each operator occurs in some example.
+#[test]
+fn every_construct_has_an_example() {
+    let all: String = examples().into_iter().map(|(_, s)| s).collect();
+    let code: String = all
+        .lines()
+        .map(|l| l.split("//").next().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for t in recant_syntax::grammar::TERMINALS {
+        assert!(code.contains(t), "no example uses {t:?}");
+    }
+    assert!(
+        code.contains("0x") && code.contains("0X"),
+        "hex literals in both cases"
+    );
+}

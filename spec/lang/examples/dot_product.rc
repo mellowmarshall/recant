@@ -1,0 +1,20 @@
+// The MAC example of spec/core/core.bend: dprocs() and dprog().
+//
+// dot computes the dot product of (x0, x1, x2) and (x3, x4, x5) into the
+// accumulator x6 with three multiply-accumulates (PISA-T MAC each). main
+// computes it, copies it to x7 and uncomputes it, so x6 is clean again
+// (1*4 + 2*5 + 3*6 = 32 below); its inverse gives back the start.
+//
+// run: [1, 2, 3, 4, 5, 6, 0, 0] -> [1, 2, 3, 4, 5, 6, 0, 32]
+
+x0 x1 x2 x3 x4 x5 x6 x7
+
+procedure dot
+  x6 += x0 * x3;
+  x6 += x1 * x4;
+  x6 += x2 * x5
+
+procedure main
+  call dot;
+  x7 ^= x6;
+  uncall dot

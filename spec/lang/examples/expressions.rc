@@ -1,0 +1,23 @@
+// Every operator of the core expressions (core.bend Exp), with the
+// precedence of the grammar, from tightest to loosest:
+//   !   *   + -   << >>   &   ^   |   == <
+// Hex and decimal literals are 32-bit words; arithmetic is modulo 2^32.
+// main computes, from x and y:
+//   t0 = (x & 0xff) | (y << 4)
+//   t1 = x - (y * 2)
+//   t2 = !(x == y)
+//   t3 = x < y (unsigned)
+//   t4 = 0 - ((x + y) ^ 0x0f0f0f0f)
+//   t5 = ((x >> 3) << 3) == (x & 0xfffffff8)
+//
+// run: [0x12345678, 0x9abcdef0, 0, 0, 0, 0, 0, 0] -> [0x12345678, 0x9abcdef0, 0xabcdef78, 0xdcba9898, 1, 1, 0x5c01c599, 1]
+
+x y t0 t1 t2 t3 t4 t5
+
+procedure main
+  t0 ^= x & 0xff | y << 4;
+  t1 += x - y * 2;
+  t2 ^= !(x == y);
+  t3 ^= x < y;
+  t4 -= (x + y) ^ 0X0F0F0F0F;
+  t5 ^= x >> 3 << 3 == x & 0xfffffff8

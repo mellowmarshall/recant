@@ -4,7 +4,7 @@
 #   scripts/generate/all.sh          regenerate every generated file
 #   scripts/generate/all.sh --check  write nothing; fail if any is stale
 #
-# emits: [spec/isa/DEFS.bend, spec/isa/DEFS_PROOF.bend, crates/recant-sim/src/presets_asap7.rs, crates/recant-baseline/firmware/link.x]
+# emits: [spec/isa/DEFS.bend, spec/isa/DEFS_PROOF.bend, crates/recant-sim/src/presets_asap7.rs, crates/recant-baseline/firmware/link.x, crates/recant-syntax/src/grammar.rs]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # run every generator, so --check reports every stale file
@@ -12,4 +12,5 @@ status=0
 cargo run --quiet --locked -p recant-lawgen -- spec/isa/isa.bend spec/isa/DEFS.bend spec/isa/DEFS_PROOF.bend "$@" || status=1
 cargo run --quiet --locked -p recant-spice --bin recant-presets -- crates/recant-spice/tests/data/invx1_lvt_tt.lib crates/recant-sim/src/presets_asap7.rs "$@" || status=1
 cargo run --quiet --locked -p recant-baseline --bin recant-link-script -- crates/recant-baseline/firmware/link.x "$@" || status=1
+cargo run --quiet --locked -p recant-syntax --bin recant-grammar -- spec/lang/grammar.ebnf crates/recant-syntax/src/grammar.rs "$@" || status=1
 exit "$status"

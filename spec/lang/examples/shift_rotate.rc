@@ -1,0 +1,15 @@
+// The shift example of spec/core/core.bend: sprog().
+//
+// x1 ^= x0 << 7; x1 ^= x0 >> 25 (PISA-T SLLX, SRLX) builds rotl(x0, 7) out
+// of place in x1, and x2 ^= x0; x2 rotl= 7 (XOR, ROTL) builds it in place
+// in x2, so the two agree.
+//
+// run: [0x80000001, 0, 0] -> [0x80000001, 0xc0, 0xc0]
+
+x0 x1 x2
+
+procedure main
+  x1 ^= x0 << 7;
+  x1 ^= x0 >> 25;
+  x2 ^= x0;
+  x2 rotl= 7

@@ -1,0 +1,188 @@
+(* Recant v0 surface grammar, slice 1 (issue #110).
+
+   This file is the one authored source of the Recant syntax. The recognizer
+   in crates/recant-syntax does not restate it: scripts/generate/all.sh
+   compiles this file into crates/recant-syntax/src/grammar.rs (the
+   productions as data, the terminal table and the names of the terminals),
+   and the recognizer runs those tables. The reference is README.md.
+
+   Notation: ISO/IEC 14977 EBNF, with the reading made precise as follows.
+   - "a , b" is concatenation, "a | b" alternation, "[ a ]" an option,
+     "{ a }" a repetition (zero or more), "( a )" a group, "a - b" an
+     exception (a match of a whose text b does not also match), '"..."' a
+     terminal and "(* ... *)" a comment. Production names may contain
+     spaces. No other ISO forms are used.
+   - Alternatives are tried in the order written and the first that matches
+     wins; an option or a repetition takes as much as it can (a PEG reading
+     of the same notation). The generator refuses a grammar it cannot run
+     safely this way; README.md (Recognizer, "One source") lists its
+     checks.
+   - Special sequences name characters or sets that EBNF cannot spell:
+       ? tab ?, ? line feed ?, ? carriage return ?   one control character
+       ? any character except a line end ?          one character that
+                                                    is no line feed and
+                                                    no carriage return
+       ? keyword ?   any terminal of the syntactic productions
+   - Two levels. The syntactic productions are those reached from
+     "program" without entering "identifier" or "number"; they read tokens.
+     The lexical productions are those reached from "identifier", "number"
+     and "layout"; they read characters. The lexer skips "layout" before
+     each token and takes the longest token that matches at that point: a
+     terminal of the syntactic productions, an identifier or a number. So
+     "rotl=" is one token, and "iffy" is an identifier, not "if" then "fy".
+     It also means that "rotl==" is "rotl=" then "=" (no token), so a
+     variable named rotl needs a space before "==".
+     A number that runs straight into a letter, a digit or "_" ("12ab",
+     "0x", "0xfg") is a bad literal, not two tokens.
+*)
+
+(* ---------------------------------------------------------------- *)
+(* Programs                                                          *)
+(* ---------------------------------------------------------------- *)
+
+(* The variables of the store, in order (variable i of the core store is
+   the i-th name), then the procedures. The procedure named "main" is the
+   program; the others form the procedure table, in order. *)
+program = { variable declaration }, procedure, { procedure } ;
+
+variable declaration = identifier ;
+
+procedure = "procedure", identifier, statements ;
+
+(* A body is one or more statements separated by semicolons. *)
+statements = statement, { semicolon, statement } ;
+
+semicolon = ";" ;
+
+(* ---------------------------------------------------------------- *)
+(* Statements                                                        *)
+(* ---------------------------------------------------------------- *)
+
+statement = skip statement
+          | update
+          | swap
+          | if statement
+          | call statement
+          | uncall statement
+          | loop statement ;
+
+skip statement = "skip" ;
+
+(* x op= e: core SUpd{op, x, e} *)
+update = identifier, update operator, expression ;
+
+update operator = add assign | subtract assign | xor assign
+                | rotate left assign | rotate right assign ;
+
+add assign = "+=" ;
+subtract assign = "-=" ;
+xor assign = "^=" ;
+rotate left assign = "rotl=" ;
+rotate right assign = "rotr=" ;
+
+(* x <=> y: core swap(x, y), the derived form x ^= y; y ^= x; x ^= y *)
+swap = identifier, swap operator, identifier ;
+
+swap operator = "<=>" ;
+
+(* if c then t else f fi d: core SIf{c, t, f, d} *)
+if statement = "if", expression, "then", statements,
+               "else", statements, "fi", expression ;
+
+(* call p, uncall p: core SCall{p}, SUncall{p} *)
+call statement = "call", identifier ;
+
+uncall statement = "uncall", identifier ;
+
+(* from a do b loop r until c: core SLoop{a, b, r, c} *)
+loop statement = "from", expression, "do", statements,
+                 "loop", statements, "until", expression ;
+
+(* ---------------------------------------------------------------- *)
+(* Expressions (core Exp), loosest binding first                     *)
+(* ---------------------------------------------------------------- *)
+
+(* A comparison does not chain: "a == b == c" is a syntax error. *)
+expression = bit or, [ comparison operator, bit or ] ;
+
+comparison operator = equal | less ;
+
+equal = "==" ;
+less = "<" ;
+
+bit or = bit xor, { or, bit xor } ;
+
+or = "|" ;
+
+bit xor = bit and, { xor, bit and } ;
+
+xor = "^" ;
+
+bit and = shift, { and, shift } ;
+
+and = "&" ;
+
+(* The shift amount is a constant (core EShl{a, k}, EShr{a, k}). *)
+shift = sum, { shift operator, number } ;
+
+shift operator = shift left | shift right ;
+
+shift left = "<<" ;
+shift right = ">>" ;
+
+sum = product, { sum operator, product } ;
+
+sum operator = plus | minus ;
+
+plus = "+" ;
+minus = "-" ;
+
+product = unary, { times, unary } ;
+
+times = "*" ;
+
+unary = not, unary
+      | primary ;
+
+not = "!" ;
+
+primary = number
+        | identifier
+        | left parenthesis, expression, right parenthesis ;
+
+left parenthesis = "(" ;
+right parenthesis = ")" ;
+
+(* ---------------------------------------------------------------- *)
+(* Lexical productions                                               *)
+(* ---------------------------------------------------------------- *)
+
+layout = { white space | comment } ;
+
+white space = " " | ? tab ? | ? line feed ? | ? carriage return ? ;
+
+comment = "//", { ? any character except a line end ? } ;
+
+identifier = name - ? keyword ? ;
+
+name = ( letter | "_" ), { letter | digit | "_" } ;
+
+(* A number is a 32-bit word: its value must be below 2^32. *)
+number = hex literal | decimal literal ;
+
+hex literal = "0", ( "x" | "X" ), hex digit, { hex digit } ;
+
+decimal literal = digit, { digit } ;
+
+hex digit = digit
+          | "a" | "b" | "c" | "d" | "e" | "f"
+          | "A" | "B" | "C" | "D" | "E" | "F" ;
+
+digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+
+letter = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k"
+       | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v"
+       | "w" | "x" | "y" | "z"
+       | "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K"
+       | "L" | "M" | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V"
+       | "W" | "X" | "Y" | "Z" ;

@@ -1,0 +1,127 @@
+//! The printer: writes a program back as source that parses to the same
+//! tree. Every terminal comes from the grammar tables, and an operand is
+//! parenthesized only where the grammar's operator levels
+//! ([`crate::levels`]) need it, so the printed program nests no deeper than
+//! the tree.
+
+use crate::ast::{Expr, Program, Spelled, Stmt};
+use crate::grammar::{
+    KW_CALL, KW_DO, KW_ELSE, KW_FI, KW_FROM, KW_IF, KW_LOOP, KW_PROCEDURE, KW_THEN, KW_UNCALL,
+    KW_UNTIL, LEFT_PARENTHESIS, NOT, RIGHT_PARENTHESIS, SEMICOLON, SKIP_STATEMENT, SWAP_OPERATOR,
+};
+use crate::levels::{Level, levels};
+use std::sync::OnceLock;
+
+/// The source text of `p`.
+pub fn print(p: &Program) -> String {
+    let mut o = String::new();
+    if !p.vars.is_empty() {
+        let names: Vec<&str> = p.vars.iter().map(|v| v.text.as_str()).collect();
+        o += &names.join(" ");
+        o += "\n";
+    }
+    for q in &p.procs {
+        o += &format!("\n{KW_PROCEDURE} {}\n", q.name.text);
+        stmts(&q.body, 1, &mut o);
+        o += "\n";
+    }
+    o
+}
+
+fn stmts(body: &[Stmt], depth: usize, o: &mut String) {
+    for (i, s) in body.iter().enumerate() {
+        if i > 0 {
+            *o += SEMICOLON;
+            *o += "\n";
+        }
+        stmt(s, depth, o);
+    }
+}
+
+fn line(depth: usize, o: &mut String, text: &str) {
+    *o += &"  ".repeat(depth);
+    *o += text;
+}
+
+fn stmt(s: &Stmt, depth: usize, o: &mut String) {
+    let block = |head: String, a: &[Stmt], mid: &str, b: &[Stmt], tail: String, o: &mut String| {
+        line(depth, o, &head);
+        *o += "\n";
+        stmts(a, depth + 1, o);
+        *o += "\n";
+        line(depth, o, mid);
+        *o += "\n";
+        stmts(b, depth + 1, o);
+        *o += "\n";
+        line(depth, o, &tail);
+    };
+    match s {
+        Stmt::Skip => line(depth, o, SKIP_STATEMENT),
+        Stmt::Update { op, x, e } => {
+            line(depth, o, &format!("{} {} {}", x.text, op.text(), expr(e)))
+        }
+        Stmt::Swap(x, y) => line(depth, o, &format!("{} {SWAP_OPERATOR} {}", x.text, y.text)),
+        Stmt::If { c, t, f, d } => block(
+            format!("{KW_IF} {} {KW_THEN}", expr(c)),
+            t,
+            KW_ELSE,
+            f,
+            format!("{KW_FI} {}", expr(d)),
+            o,
+        ),
+        Stmt::Call(p) => line(depth, o, &format!("{KW_CALL} {}", p.text)),
+        Stmt::Uncall(p) => line(depth, o, &format!("{KW_UNCALL} {}", p.text)),
+        Stmt::Loop { a, b, r, c } => block(
+            format!("{KW_FROM} {} {KW_DO}", expr(a)),
+            b,
+            KW_LOOP,
+            r,
+            format!("{KW_UNTIL} {}", expr(c)),
+            o,
+        ),
+    }
+}
+
+fn table() -> &'static [Level] {
+    static LEVELS: OnceLock<Vec<Level>> = OnceLock::new();
+    LEVELS.get_or_init(levels)
+}
+
+/// The level of `e` (an index into [`table`], loosest first), or `None`
+/// for an atom.
+fn level(e: &Expr) -> Option<usize> {
+    let op = match e {
+        Expr::Lit(_) | Expr::Var(_) => return None,
+        Expr::Bin(op, ..) => op.text(),
+        Expr::Shift(op, ..) => op.text(),
+        Expr::Not(_) => return table().iter().position(|l| l.prefix),
+    };
+    table()
+        .iter()
+        .position(|l| !l.prefix && l.ops.contains(&op))
+}
+
+/// `e` as an operand that may stand at its place only if `fits(level)`.
+fn operand(e: &Expr, fits: impl Fn(usize) -> bool) -> String {
+    match level(e) {
+        Some(l) if !fits(l) => format!("{LEFT_PARENTHESIS}{}{RIGHT_PARENTHESIS}", expr(e)),
+        _ => expr(e),
+    }
+}
+
+/// The text of `e`.
+fn expr(e: &Expr) -> String {
+    let here = level(e).unwrap_or(usize::MAX);
+    let chains = table().get(here).is_some_and(|l| l.chains);
+    // a left operand may be at this level when the level chains (left
+    // grouping); a right operand must bind tighter
+    let left = |l: usize| l > here || (l == here && chains);
+    let right = |l: usize| l > here;
+    match e {
+        Expr::Lit(v) => v.to_string(),
+        Expr::Var(x) => x.text.clone(),
+        Expr::Bin(op, a, b) => format!("{} {} {}", operand(a, left), op.text(), operand(b, right)),
+        Expr::Not(a) => format!("{NOT}{}", operand(a, |l| l >= here)),
+        Expr::Shift(op, a, k) => format!("{} {} {k}", operand(a, left), op.text()),
+    }
+}

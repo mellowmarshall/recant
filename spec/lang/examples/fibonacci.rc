@@ -1,0 +1,28 @@
+// A recursive procedure with an if whose exit assertion is not its entry
+// condition (the Janus Fibonacci program, in Recant v0 syntax).
+//
+// fib with n = k leaves (x1, x2) = (F(k+1), F(k+2)) of the Fibonacci
+// numbers F(1) = F(2) = 1 and sets n to 0. The then-branch runs only at
+// n == 0 and leaves x1 == x2 (1 and 1); every else-branch leaves x1 < x2,
+// so the exit assertion x1 == x2 tells the two apart, and the inverse can
+// take the right branch back. n = 4 needs five nested calls, so fuel 6;
+// with fuel 5 the run stops for lack of fuel.
+//
+// run: [0, 0, 4] -> [5, 8, 0] with fuel 6
+// run: [0, 0, 4] -> stop SFuel with fuel 5
+
+x1 x2 n
+
+procedure fib
+  if n == 0 then
+    x1 += 1;
+    x2 += 1
+  else
+    n -= 1;
+    call fib;
+    x1 += x2;
+    x1 <=> x2
+  fi x1 == x2
+
+procedure main
+  call fib

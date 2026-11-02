@@ -1,0 +1,11 @@
+[package]
+name = "recant-sim"
+description = "Analytic energy model for adiabatic (S2LAL) logic with a resonant power clock"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

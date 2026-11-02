@@ -1,8 +1,4 @@
 {
-  "bypass": {
-    "size": "Owner-approved (2026-11-01, #58): compiler and simulator research needs large cohesive modules (parsers, checkers, interpreters); review enforces structure instead of the 500-line ratchet.",
-    "optimization": "Owner-approved (2026-11-01, #58): the section's route, query and latency budgets are for web services; recant is a compiler and simulator with no routes, database or runtime service."
-  },
   "contracts": {
     "size": {
       "command": "python3 scripts/lint/size.py"

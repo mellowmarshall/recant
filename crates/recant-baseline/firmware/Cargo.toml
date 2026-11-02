@@ -1,0 +1,28 @@
+# Bare-metal RV32IM firmware for the PicoRV32 baseline (#101). Its own
+# workspace: it builds only for riscv32im-unknown-none-elf, so it stays out
+# of the host workspace (crates/*), whose checks build for the host.
+[package]
+name = "recant-baseline-firmware"
+description = "CRC-32 workload of recant-workloads, built for bare-metal RV32IM"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "crc32"
+path = "src/main.rs"
+test = false
+bench = false
+
+[profile.release]
+opt-level = 2
+debug = false
+panic = "abort"
+codegen-units = 1
+lto = true
+
+[profile.dev]
+panic = "abort"
+
+[workspace]

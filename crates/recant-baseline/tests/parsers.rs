@@ -1,0 +1,187 @@
+//! The parsers on recorded outputs of a real flow run (tests/data): the
+//! firmware ELF and its `llvm-objcopy` image, yosys `stat`, the OpenROAD
+//! P&R log and reports, OpenSTA `report_power`, the Icarus simulation logs,
+//! the head of an Icarus VCD (cut at a time stamp) and part of the OpenRCX
+//! SPEF (four nets and their name-map entries).
+
+use recant_baseline::elf::{self, ElfError};
+use recant_baseline::reports::{self, Power, Slack};
+use recant_baseline::sim::{self, SimRun};
+use recant_baseline::{spef, vcd, workload};
+
+const ELF: &[u8] = include_bytes!("data/crc32.elf");
+
+#[test]
+fn elf_image_matches_objcopy() {
+    let image = elf::memory_image(ELF, 16 * 1024).unwrap();
+    let ours = elf::readmemh(&image);
+    let objcopy = include_str!("data/crc32_objcopy.hex");
+    // objcopy writes the loaded bytes only; the rest of the memory is zero
+    assert!(ours.starts_with(objcopy));
+    assert!(ours[objcopy.len()..].lines().all(|l| l == "00000000"));
+    assert_eq!(ours.lines().count(), 4096);
+}
+
+#[test]
+fn elf_errors() {
+    assert_eq!(
+        elf::memory_image(ELF, 512),
+        Err(ElfError::TooLarge {
+            end: 760,
+            memory: 512
+        })
+    );
+    assert_eq!(
+        elf::memory_image(&ELF[..60], 16 * 1024),
+        Err(ElfError::Truncated)
+    );
+    let mut x86 = ELF.to_vec();
+    x86[18] = 62;
+    assert_eq!(elf::memory_image(&x86, 16 * 1024), Err(ElfError::NotRv32));
+}
+
+#[test]
+fn yosys_stat() {
+    assert_eq!(
+        reports::yosys_stat(include_str!("data/synth_stat.txt")).unwrap(),
+        (11867, 1520.15454)
+    );
+}
+
+#[test]
+fn pnr_reports() {
+    let s = Slack::parse(include_str!("data/slack.rpt")).unwrap();
+    assert_eq!(
+        s,
+        Slack {
+            setup: 744.432,
+            hold: 46.863,
+            tns: 0.0
+        }
+    );
+    assert!(s.met());
+    assert_eq!(
+        reports::design_area(include_str!("data/area.rpt")).unwrap(),
+        (1624.0, 48.0)
+    );
+    let cells = reports::cell_usage(include_str!("data/cells.rpt")).unwrap();
+    assert_eq!(
+        cells.first().unwrap(),
+        &("Fill cell".to_string(), 15936, 1729.81)
+    );
+    assert!(cells.contains(&("Sequential cell".to_string(), 1953, 569.86)));
+    assert!(cells.contains(&("Clock buffer".to_string(), 184, 61.75)));
+    assert_eq!(
+        cells.last().unwrap(),
+        &("Total".to_string(), 28834, 3354.13)
+    );
+    // the counts above Total add up to it
+    let sum: u64 = cells[..cells.len() - 1].iter().map(|c| c.1).sum();
+    assert_eq!(sum, 28834);
+    assert_eq!(
+        reports::drc_violations(include_str!("data/pnr.log")).unwrap(),
+        0
+    );
+}
+
+#[test]
+fn power_report_reconciles() {
+    let p = Power::parse(include_str!("data/power_sdf.rpt")).unwrap();
+    assert_eq!(p.groups.len(), 5);
+    assert_eq!(p.total.total, 2.577561e-03);
+    assert_eq!(p.group("Clock").unwrap().switching, 4.332982e-04);
+    assert!(p.reconcile_error() < 1e-5, "{}", p.reconcile_error());
+}
+
+#[test]
+fn simulation_logs() {
+    let golden = workload::golden();
+    let rtl = SimRun::parse(include_str!("data/rtl.log")).unwrap();
+    assert_eq!((rtl.cycles, rtl.fetches, rtl.retired), (23081, 3187, 3135));
+    assert_eq!(rtl.results, golden);
+    assert_eq!(rtl.window_ps, (16000, 46177001));
+    let log = include_str!("data/gate_sdf.log");
+    let gate = SimRun::parse(log).unwrap();
+    assert_eq!((gate.cycles, gate.fetches, gate.retired), (23081, 3187, 0));
+    assert_eq!(gate.results, golden);
+    let msgs = sim::sdf_messages(log);
+    assert!(
+        msgs.contains(&("SDF ERROR: Could not find intermodpath!".to_string(), 439)),
+        "{msgs:?}"
+    );
+    assert!(!msgs.iter().any(|(m, _)| m.contains("malformed")));
+    assert!(SimRun::parse("ERROR timeout\n").is_err());
+}
+
+#[test]
+fn vcd_toggles() {
+    let t = vcd::count(include_str!("data/rtl_head.vcd").as_bytes(), &["tb", "dut"]).unwrap();
+    assert_eq!(t.timescale_s, 1e-12);
+    assert_eq!(t.time, (16000, 59000));
+    // the clock port toggles at every half period after the dump starts
+    assert_eq!((t.clock_nets, t.clock_toggles), (1, 43));
+    assert!(t.data_nets > 1000 && t.data_toggles > 0, "{t:?}");
+    // a generate block of the core alone has fewer nets
+    let mul = vcd::count(
+        include_str!("data/rtl_head.vcd").as_bytes(),
+        &["tb", "dut", "genblk1"],
+    );
+    assert!(mul.is_ok_and(|m| m.data_nets < t.data_nets));
+}
+
+#[test]
+fn spef_summary() {
+    let p = spef::summarize(include_str!("data/final_part.spef")).unwrap();
+    assert_eq!((p.data.nets, p.data.loads), (3, 34));
+    assert_eq!((p.clock.nets, p.clock.loads), (1, 4));
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-20;
+    assert!(close(
+        p.data.wire_cap,
+        (0.00312598 + 0.00675959 + 0.000143326) * 1e-12
+    ));
+    assert!(close(p.clock.wire_cap, 0.00819956e-12));
+}
+
+#[test]
+fn sdf_message_allowlist() {
+    // accepted: the timed run of this flow (stdout and stderr), whose SDF
+    // has 31878 INTERCONNECT entries; its one "Could not find net" is the
+    // 439th interconnect miss (a tie cell driving the eoi port)
+    let log = [
+        include_str!("data/gate_sdf.log"),
+        include_str!("data/gate_sdf.log.err"),
+    ]
+    .concat();
+    let msgs = sim::sdf_messages(&log);
+    let net = "Error: Could not find net. Did you run iverilog with '-ginterconnect'?";
+    assert_eq!(
+        msgs,
+        [
+            ("SDF ERROR: Chosen value not defined.".to_string(), 2),
+            ("SDF ERROR: Could not find intermodpath!".to_string(), 439),
+            ("VPI error: Could not insert intermodpath!".to_string(), 438),
+            (net.to_string(), 1),
+        ]
+    );
+    assert_eq!(sim::sdf_rejects(&msgs, 31878), Vec::<String>::new());
+    // with fewer interconnects the same misses exceed 2 %
+    assert_eq!(sim::sdf_rejects(&msgs, 20000).len(), 2);
+    // rejected: lines Icarus printed in earlier runs of this flow, a
+    // one-interconnect SDF elaborated without -ginterconnect and an SDF
+    // with COND entries
+    let bad = sim::sdf_messages(include_str!("data/sdf_rejected.log"));
+    assert_eq!(bad.len(), 4, "{bad:?}");
+    let rejects = sim::sdf_rejects(&bad, 1);
+    assert_eq!(rejects.len(), 3, "{rejects:?}");
+    assert!(rejects.iter().any(|r| r.contains("intermodpath")));
+    assert!(rejects.iter().any(|r| r.contains("malformed")));
+    assert!(rejects.iter().any(|r| r.contains("syntax error")));
+    // a "Could not find net" that explains no interconnect miss is stray
+    let stray = sim::sdf_messages(&format!("{net}\n"));
+    assert_eq!(sim::sdf_rejects(&stray, 31878).len(), 1);
+}
+
+#[test]
+fn cts_dummy_loads() {
+    assert_eq!(reports::cts_dummy_loads(include_str!("data/pnr.log")), 97);
+}

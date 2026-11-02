@@ -39,3 +39,19 @@ pub fn max_capacitance_variation(q: f64, injection_ratio: f64) -> f64 {
 pub fn delivery_path_q_limit(frequency_hz: f64, series_resistance_ohm: f64, load_f: f64) -> f64 {
     1.0 / (2.0 * PI * frequency_hz * series_resistance_ohm * load_f)
 }
+
+/// Loaded quality factor of a piezoelectric resonator (motional capacitance
+/// `C_m`, shunt `C_0`, unloaded `Q_m`) driving a load `C_L` through series
+/// resistance `R_s` (#2 §4.5):
+/// `1/Q_eff = 1/(Q_m·C_m/(C_m + C_0 + C_L)) + ω·R_s·C_L`.
+pub fn piezo_loaded_q(
+    q_m: f64,
+    motional_f: f64,
+    shunt_f: f64,
+    load_f: f64,
+    frequency_hz: f64,
+    series_resistance_ohm: f64,
+) -> f64 {
+    let diluted = q_m * motional_f / (motional_f + shunt_f + load_f);
+    1.0 / (1.0 / diluted + 2.0 * PI * frequency_hz * series_resistance_ohm * load_f)
+}

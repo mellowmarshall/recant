@@ -1,9 +1,9 @@
 //! Node presets: the device and wiring numbers the model takes from a process
 //! node, each with its source. All UNCALIBRATED for the adiabatic circuits
 //! until the SPICE gate (#23): the Liberty-derived values describe standard
-//! CMOS cells, and the stage time constant is a pre-SPICE estimate. A value
-//! that is not public is `None`; it has to come from a foundry PDK (under
-//! NDA) or from our own SPICE runs, not from a guess.
+//! CMOS cells. Some values are the pre-SPICE estimates of #2, and each one's
+//! doc says so; a value with neither a source nor an estimate in #2 is
+//! `None`, to come from a foundry PDK (under NDA) or our own SPICE runs.
 
 /// The process-node numbers the model uses.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,7 +27,9 @@ pub struct NodePreset {
     /// (the NMOS off), amperes.
     pub inverter_off_a: Option<f64>,
     /// Saturation current and off current of the standard-Vt NMOS per metre
-    /// of device width (A/m), and the supply they were measured at (V).
+    /// of width as published (A/m; the normalization, footprint or effective
+    /// fin width, is the source's, which may differ by 2–3× for FinFETs), and
+    /// the supply they were measured at (V).
     pub nmos_ion_ioff_per_m: Option<(f64, f64, f64)>,
 }
 
@@ -35,9 +37,9 @@ pub struct NodePreset {
 ///
 /// - `vdd_nominal_v`: 0.7 V, `nom_voltage` of the ASAP7 7.5-track TT Liberty.
 /// - `vdd_sweep_v`: 0.4–0.7 V, the Phase 2 sweep of #2 §4.4.
-/// - `tau_stage_s`: 15–30 ps, the pre-SPICE estimate of #2 §4.4.
-/// - `park_node_f`, `switch_overlap_f`: 1.0 fF and 0.15 fF, the pre-SPICE
-///   estimate of #2 §4.2.
+/// - `tau_stage_s`: 15–30 ps, a pre-SPICE ESTIMATE (#2 §4.4).
+/// - `park_node_f`, `switch_overlap_f`: 1.0 fF and 0.15 fF, a pre-SPICE
+///   ESTIMATE (#2 §4.2).
 /// - `inverter_input_f`: 0.643178 fF, pin A capacitance of
 ///   `INVx1_ASAP7_75t_L` in `asap7sc7p5t_INVBUF_LVT_TT_nldm_220122.lib`.
 /// - `inverter_off_a`: 520.424 pW / 0.7 V = 743.5 pA, the `(!A * Y)` VDD
@@ -61,9 +63,11 @@ pub const ASAP7: NodePreset = NodePreset {
 ///   Product Brief", Rev 1A, 2018, recommended operating conditions,
 ///   0.72–0.88 V); GlobalFoundries 14LPP (product brief PB14LPP-1.3, 2018)
 ///   and 12LP (CMC Microsystems; Europractice) also 0.8 V nominal.
-/// - `vdd_sweep_v`: 0.4–0.8 V, the #2 §4.4 sweep policy (0.4 V up to nominal).
+/// - `vdd_sweep_v`: 0.4–0.8 V, our choice: the ASAP7 sweep floor of #2 §4.4
+///   up to this node's nominal supply.
 /// - `nmos_ion_ioff_per_m`: 520 µA/µm and 30 pA/µm at 0.75 V, TSMC 16FF SVt
-///   NMOS, measured (S.-Y. Wu et al., "A 16nm FinFET CMOS technology for
+///   NMOS, measured; the abstract does not state the width normalization
+///   (S.-Y. Wu et al., "A 16nm FinFET CMOS technology for
 ///   mobile SoC and computing applications", IEDM 2013, paper 9.1).
 /// - Not public, so `None`: per-flavour thresholds, gate and overlap
 ///   capacitance, stage time constant (no measured FO4 or wire RC is

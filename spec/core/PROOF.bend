@@ -122,6 +122,71 @@ def xor_cancel(n: Nat, a: Word(n), +b: Word(n)) -> {Word.xor(n, Word.xor(n, a, b
           Equal.cong(Word(p), Word(1n+p), w => WCon{True{}, w},
             Word.xor(p, Word.xor(p, at, bt), bt), at, xor_cancel(p, at, bt))
 
+# Rotations: rotating right undoes rotating left, and back (the proofs of
+# spec/isa/PROOF.bend, on core.bend's copy of the definitions)
+# --------------------------------------------------------------------------
+
+def snoc_init_last(+n: Nat, +w: Word(1n+n)) -> {C.wsnoc(n, C.winit(n, w), C.wlast(n, w)) == w : Word(1n+n)}:
+  match n:
+    case 0n:
+      match w:
+        case WCon{b, t}:
+          match t:
+            case WNil{}:
+              {==}
+    case 1n+p:
+      match w:
+        case WCon{b, t}:
+          Equal.cong(Word(1n+p), Word(2n+p), x => WCon{b, x}, C.wsnoc(p, C.winit(p, t), C.wlast(p, t)), t, snoc_init_last(p, t))
+
+def last_snoc(+n: Nat, +t: Word(n), +b: Bool) -> {C.wlast(n, C.wsnoc(n, t, b)) == b : Bool}:
+  match n:
+    case 0n:
+      match t:
+        case WNil{}:
+          {==}
+    case 1n+p:
+      match t:
+        case WCon{h, r}:
+          last_snoc(p, r, b)
+
+def init_snoc(+n: Nat, +t: Word(n), +b: Bool) -> {C.winit(n, C.wsnoc(n, t, b)) == t : Word(n)}:
+  match n:
+    case 0n:
+      match t:
+        case WNil{}:
+          {==}
+    case 1n+p:
+      match t:
+        case WCon{h, r}:
+          Equal.cong(Word(p), Word(1n+p), x => WCon{h, x}, C.winit(p, C.wsnoc(p, r, b)), r, init_snoc(p, r, b))
+
+def rotr1_rotl1(+w: Word(32n)) -> {C.rotr1(C.rotl1(w)) == w : Word(32n)}:
+  snoc_init_last(31n, w)
+
+def rotl1_rotr1(+w: Word(32n)) -> {C.rotl1(C.rotr1(w)) == w : Word(32n)}:
+  match w:
+    case WCon{b, t}:
+      %Equal.sym(Bool, C.wlast(31n, C.wsnoc(31n, t, b)), b, last_snoc(31n, t, b)) : {WCon{_, C.winit(31n, C.wsnoc(31n, t, b))} == WCon{b, t} : Word(32n)}
+      %Equal.sym(Word(31n), C.winit(31n, C.wsnoc(31n, t, b)), t, init_snoc(31n, t, b)) : {WCon{b, _} == WCon{b, t} : Word(32n)}
+      {==}
+
+def rotr_rotl(+k: Nat, +w: Word(32n)) -> {C.rotrk(k, C.rotlk(k, w)) == w : Word(32n)}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      %Equal.sym(Word(32n), C.rotr1(C.rotl1(C.rotlk(p, w))), C.rotlk(p, w), rotr1_rotl1(C.rotlk(p, w))) : {C.rotrk(p, _) == w : Word(32n)}
+      rotr_rotl(p, w)
+
+def rotl_rotr(+k: Nat, +w: Word(32n)) -> {C.rotlk(k, C.rotrk(k, w)) == w : Word(32n)}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      %Equal.sym(Word(32n), C.rotlk(p, C.rotrk(p, C.rotr1(w))), C.rotr1(w), rotl_rotr(p, C.rotr1(w))) : {C.rotl1(_) == w : Word(32n)}
+      rotl1_rotr1(w)
+
 # Bool lemmas
 # -----------
 
@@ -204,6 +269,10 @@ def apply_cancel(op: C.Op, h: Word(32n), +k: Word(32n)) ->
       sub_add_go(32n, h, k, True{})
     case C.OXor{}:
       xor_cancel(32n, h, k)
+    case C.ORotl{}:
+      rotr_rotl(C.amt(k), h)
+    case C.ORotr{}:
+      rotl_rotr(C.amt(k), h)
 
 def upd_cancel(+op: C.Op, s: C.Store, x: Nat, +k: Word(32n)) ->
   {C.upd(C.op_inv(op), C.upd(op, s, x, k), x, k) == s : C.Store}:
@@ -301,6 +370,20 @@ def eval_upd(+op: C.Op, +e: C.Exp, +s: C.Store, +x: Nat, +k: Word(32n), +no: {C.
       %eval_upd(op, a, s, x, k, or_false_l(C.occurs(x, a), C.occurs(x, b), no)) :
         {C.b2w(Cmp.is_lt(Word.cmp(32n, C.eval(a, C.upd(op, s, x, k)), C.eval(b, C.upd(op, s, x, k))))) == C.b2w(Cmp.is_lt(Word.cmp(32n, _, C.eval(b, C.upd(op, s, x, k))))) : Word(32n)}
       {==}
+    case C.EMul{a, b}:
+      %eval_upd(op, b, s, x, k, or_false_r(C.occurs(x, a), C.occurs(x, b), no)) :
+        {Word.mul(32n, C.eval(a, C.upd(op, s, x, k)), C.eval(b, C.upd(op, s, x, k))) == Word.mul(32n, C.eval(a, s), _) : Word(32n)}
+      %eval_upd(op, a, s, x, k, or_false_l(C.occurs(x, a), C.occurs(x, b), no)) :
+        {Word.mul(32n, C.eval(a, C.upd(op, s, x, k)), C.eval(b, C.upd(op, s, x, k))) == Word.mul(32n, _, C.eval(b, C.upd(op, s, x, k))) : Word(32n)}
+      {==}
+    case C.EShl{a, sh}:
+      %eval_upd(op, a, s, x, k, no) :
+        {C.shlk(sh, C.eval(a, C.upd(op, s, x, k))) == C.shlk(sh, _) : Word(32n)}
+      {==}
+    case C.EShr{a, sh}:
+      %eval_upd(op, a, s, x, k, no) :
+        {C.shrk(sh, C.eval(a, C.upd(op, s, x, k))) == C.shrk(sh, _) : Word(32n)}
+      {==}
 
 # the run-time check of an update does not change when the store is updated
 def upd_ok_upd(+x: Nat, +e: C.Exp, +op: C.Op, +s: C.Store, +y: Nat, +k: Word(32n)) ->
@@ -370,6 +453,10 @@ def op_inv_inv(op: C.Op) -> {C.op_inv(C.op_inv(op)) == op : C.Op}:
     case C.OSub{}:
       {==}
     case C.OXor{}:
+      {==}
+    case C.ORotl{}:
+      {==}
+    case C.ORotr{}:
       {==}
 
 def inv_inv_lem(+c: C.Stmt) -> {C.inv(C.inv(c)) == c : C.Stmt}:

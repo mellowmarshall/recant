@@ -15,15 +15,23 @@
 //! banks); the compression kernels [`inflate`] and [`deflate`] (RFC 1951,
 //! with the [`lz77`] match finder and [`huffman`] code construction) and
 //! their containers [`gzip`] (RFC 1952) and [`zlib`] (RFC 1950, with
-//! [`adler32`]); and the control kernel [`pid`] (fixed-point PID with
-//! anti-windup, and f64).
+//! [`adler32`]); the control kernel [`pid`] (fixed-point PID with
+//! anti-windup, and f64); the navigation kernel [`ekf`] (f64 extended
+//! Kalman filter with the Joseph-form update, on the small dense
+//! [`matrix`] routines) with its range-bearing model [`ekf_nav`]; and the
+//! TinyML kernels [`quant`] (TFLite INT8 affine quantization and the
+//! gemmlowp fixed-point requantization), [`qgemm`] (INT8 GEMM), [`qconv`]
+//! (INT8 conv2d, direct and im2col, and max pooling) and the fixed INT8
+//! CNN [`qcnn`].
 //!
-//! The integer DSP and control kernels are the bit-exact golden models: each
-//! module states its number format, rounding and overflow rule. Their f64
-//! counterparts are oracles for tests only. The DEFLATE encoder is
-//! deterministic: its module docs fix the match search, block splitting,
-//! block-type choice and Huffman construction, so its output bytes are part
-//! of the model too.
+//! The integer DSP, control and INT8 kernels are the bit-exact golden
+//! models: each module states its number format, rounding and overflow
+//! rule. Their f64 counterparts are oracles for tests only. The EKF is an
+//! f64 model compared with tolerances: its module docs fix the operation
+//! order, but its results depend on the platform's `atan2` and `hypot`.
+//! The DEFLATE encoder is deterministic: its module docs fix the match
+//! search, block splitting, block-type choice and Huffman construction, so
+//! its output bytes are part of the model too.
 
 pub mod adler32;
 pub mod aead;
@@ -31,6 +39,8 @@ pub mod aes128;
 pub mod chacha20;
 pub mod crc32;
 pub mod deflate;
+pub mod ekf;
+pub mod ekf_nav;
 pub mod fft;
 pub mod fir;
 pub mod gzip;
@@ -38,8 +48,13 @@ pub mod huffman;
 pub mod iir;
 pub mod inflate;
 pub mod lz77;
+pub mod matrix;
 pub mod pid;
 pub mod poly1305;
+pub mod qcnn;
+pub mod qconv;
+pub mod qgemm;
+pub mod quant;
 pub mod sha256;
 pub mod wavelet;
 pub mod x25519;

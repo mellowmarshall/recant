@@ -443,9 +443,9 @@ def if_true_ok(+ps: C.Procs, +j: Nat, +it: Nat, +c: C.Exp, +d: C.Exp, +t: C.Stmt
       match bd:
         case True{}:
           %Equal.sym(Bool, C.vars_in(C.len(s1), d), True{}, eqvd) :
-            {C.chk(_, C.ifsel(C.truth(C.eval(d, s1)), c, C.exec(ps, 1n+j, C.inv(t), it, True{}, C.ROk{s1}), C.exec(ps, 1n+j, C.inv(f), it, True{}, C.ROk{s1}))) == C.ROk{s} : C.Outcome}
+            {C.chk(_, C.ifsel(C.truth(C.eval(d, s1)), c, s1, xs => C.exec(ps, 1n+j, C.inv(t), it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, C.inv(f), it, True{}, C.ROk{xs}))) == C.ROk{s} : C.Outcome}
           %Equal.sym(Bool, C.truth(C.eval(d, s1)), True{}, eqd) :
-            {C.chk(True{}, C.ifsel(_, c, C.exec(ps, 1n+j, C.inv(t), it, True{}, C.ROk{s1}), C.exec(ps, 1n+j, C.inv(f), it, True{}, C.ROk{s1}))) == C.ROk{s} : C.Outcome}
+            {C.chk(True{}, C.ifsel(_, c, s1, xs => C.exec(ps, 1n+j, C.inv(t), it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, C.inv(f), it, True{}, C.ROk{xs}))) == C.ROk{s} : C.Outcome}
           %Equal.sym(C.Outcome, C.exec(ps, 1n+j, C.inv(t), it, True{}, C.ROk{s1}), C.ROk{s}, ih) :
             {C.exit(True{}, c, _) == C.ROk{s} : C.Outcome}
           %Equal.sym(Bool, C.vars_in(C.len(s), c), True{}, eqvc) :
@@ -470,9 +470,9 @@ def if_false_ok(+ps: C.Procs, +j: Nat, +it: Nat, +c: C.Exp, +d: C.Exp, +t: C.Stm
       match bd:
         case False{}:
           %Equal.sym(Bool, C.vars_in(C.len(s1), d), True{}, eqvd) :
-            {C.chk(_, C.ifsel(C.truth(C.eval(d, s1)), c, C.exec(ps, 1n+j, C.inv(t), it, True{}, C.ROk{s1}), C.exec(ps, 1n+j, C.inv(f), it, True{}, C.ROk{s1}))) == C.ROk{s} : C.Outcome}
+            {C.chk(_, C.ifsel(C.truth(C.eval(d, s1)), c, s1, xs => C.exec(ps, 1n+j, C.inv(t), it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, C.inv(f), it, True{}, C.ROk{xs}))) == C.ROk{s} : C.Outcome}
           %Equal.sym(Bool, C.truth(C.eval(d, s1)), False{}, eqd) :
-            {C.chk(True{}, C.ifsel(_, c, C.exec(ps, 1n+j, C.inv(t), it, True{}, C.ROk{s1}), C.exec(ps, 1n+j, C.inv(f), it, True{}, C.ROk{s1}))) == C.ROk{s} : C.Outcome}
+            {C.chk(True{}, C.ifsel(_, c, s1, xs => C.exec(ps, 1n+j, C.inv(t), it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, C.inv(f), it, True{}, C.ROk{xs}))) == C.ROk{s} : C.Outcome}
           %Equal.sym(C.Outcome, C.exec(ps, 1n+j, C.inv(f), it, True{}, C.ROk{s1}), C.ROk{s}, ih) :
             {C.exit(False{}, c, _) == C.ROk{s} : C.Outcome}
           %Equal.sym(Bool, C.vars_in(C.len(s), c), True{}, eqvc) :
@@ -505,30 +505,31 @@ def if_branch_false(+ps: C.Procs, +j: Nat, +it: Nat, +c: C.Exp, +d: C.Exp, +t: C
     case C.RStop{w}:
       {==}
 
-def if_case(+ps: C.Procs, +j: Nat, +it: Nat, +c: C.Exp, +d: C.Exp, +t: C.Stmt, +f: C.Stmt, +s: C.Store, bc: Bool, +r1: C.Outcome, +r2: C.Outcome,
+def if_case(+ps: C.Procs, +j: Nat, +it: Nat, +c: C.Exp, +d: C.Exp, +t: C.Stmt, +f: C.Stmt, +s: C.Store, bc: Bool,
   +eqvc: {C.vars_in(C.len(s), c) == True{} : Bool},
   +eqc: {C.truth(C.eval(c, s)) == bc : Bool},
-  +iht: {C.exec(ps, 1n+j, C.inv(t), it, True{}, r1) == Laws.restored(r1, C.ROk{s}) : C.Outcome},
-  +ihf: {C.exec(ps, 1n+j, C.inv(f), it, True{}, r2) == Laws.restored(r2, C.ROk{s}) : C.Outcome}) ->
-  {C.exec(ps, 1n+j, C.SIf{d, C.inv(t), C.inv(f), c}, it, True{}, C.ifsel(bc, d, r1, r2)) == Laws.restored(C.ifsel(bc, d, r1, r2), C.ROk{s}) : C.Outcome}:
+  +iht: {C.exec(ps, 1n+j, C.inv(t), it, True{}, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s})) == Laws.restored(C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.ROk{s}) : C.Outcome},
+  +ihf: {C.exec(ps, 1n+j, C.inv(f), it, True{}, C.exec(ps, 1n+j, f, it, True{}, C.ROk{s})) == Laws.restored(C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), C.ROk{s}) : C.Outcome}) ->
+  {C.exec(ps, 1n+j, C.SIf{d, C.inv(t), C.inv(f), c}, it, True{}, C.ifsel(bc, d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs})))
+    == Laws.restored(C.ifsel(bc, d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs})), C.ROk{s}) : C.Outcome}:
   match bc:
     case True{}:
-      if_branch_true(ps, j, it, c, d, t, f, s, r1, eqvc, eqc, iht)
+      if_branch_true(ps, j, it, c, d, t, f, s, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), eqvc, eqc, iht)
     case False{}:
-      if_branch_false(ps, j, it, c, d, t, f, s, r2, eqvc, eqc, ihf)
+      if_branch_false(ps, j, it, c, d, t, f, s, C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), eqvc, eqc, ihf)
 
 # vc is the entry condition's read check on s
 def if_entry(+ps: C.Procs, +j: Nat, +it: Nat, +c: C.Exp, +d: C.Exp, +t: C.Stmt, +f: C.Stmt, +s: C.Store, vc: Bool,
   +eqvc: {C.vars_in(C.len(s), c) == vc : Bool},
   +iht: {C.exec(ps, 1n+j, C.inv(t), it, True{}, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s})) == Laws.restored(C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.ROk{s}) : C.Outcome},
   +ihf: {C.exec(ps, 1n+j, C.inv(f), it, True{}, C.exec(ps, 1n+j, f, it, True{}, C.ROk{s})) == Laws.restored(C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), C.ROk{s}) : C.Outcome}) ->
-  {C.exec(ps, 1n+j, C.SIf{d, C.inv(t), C.inv(f), c}, it, True{}, C.chk(vc, C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))))
-    == Laws.restored(C.chk(vc, C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))), C.ROk{s}) : C.Outcome}:
+  {C.exec(ps, 1n+j, C.SIf{d, C.inv(t), C.inv(f), c}, it, True{}, C.chk(vc, C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))))
+    == Laws.restored(C.chk(vc, C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))), C.ROk{s}) : C.Outcome}:
   match vc:
     case False{}:
       {==}
     case True{}:
-      if_case(ps, j, it, c, d, t, f, s, C.truth(C.eval(c, s)), C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), eqvc, {==}, iht, ihf)
+      if_case(ps, j, it, c, d, t, f, s, C.truth(C.eval(c, s)), eqvc, {==}, iht, ihf)
 
 # Call lemmas for L1
 # ------------------
@@ -669,24 +670,24 @@ def entry_x(+s: C.Store, +a: C.Exp, +f: Bool, +x: C.Outcome, +y: C.Store, +eq: {
 def loop_va(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, i: Nat, +fl: Bool, +s: C.Store, +y: C.Store, +eq: {C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, fl, C.ROk{s}) == C.ROk{y} : C.Outcome}) -> {C.vars_in(C.len(s), a) == True{} : Bool}:
   match i:
     case 0n:
-      entry_va(s, a, fl, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}), y, eq)
+      entry_va(s, a, fl, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}), y, eq)
     case 1n+q:
-      entry_va(s, a, fl, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, q, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))), y, eq)
+      entry_va(s, a, fl, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, q, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))), y, eq)
 
 def loop_ha(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, i: Nat, +fl: Bool, +s: C.Store, +y: C.Store, +eq: {C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, fl, C.ROk{s}) == C.ROk{y} : C.Outcome}) -> {C.beq(C.truth(C.eval(a, s)), fl) == True{} : Bool}:
   match i:
     case 0n:
-      entry_ha(s, a, fl, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}), y, eq)
+      entry_ha(s, a, fl, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}), y, eq)
     case 1n+q:
-      entry_ha(s, a, fl, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, q, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))), y, eq)
+      entry_ha(s, a, fl, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, q, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))), y, eq)
 
 # the inverse loop after its body gave x, with budget N
 def hstep(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, N: Nat, +x: C.Store) -> C.Outcome:
   match N:
     case 0n:
-      C.lb(a, C.ROk{x}, C.RStop{C.SFuel{}})
+      C.lb(a, C.ROk{x}, ys => C.RStop{C.SFuel{}})
     case 1n+q:
-      C.lb(a, C.ROk{x}, C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, q, False{}, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{x})))
+      C.lb(a, C.ROk{x}, ys => C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, q, False{}, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{ys})))
 
 # the iterations a loop run from o leaves unused in a budget of it
 def slk2(b: Bool, full: Nat, rest: Nat) -> Nat:
@@ -719,11 +720,11 @@ def g_h(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, N: 
   match N:
     case 0n:
       %Equal.sym(C.Outcome, C.exec(ps, j, C.inv(b), j, True{}, C.ROk{y0}), C.ROk{x}, eqb) :
-        {C.entry(y0, c, fl, C.lb(a, _, C.RStop{C.SFuel{}})) == C.entry(y0, c, fl, hstep(ps, j, a, b, r, c, 0n, x)) : C.Outcome}
+        {C.entry(y0, c, fl, C.lb(a, _, ys => C.RStop{C.SFuel{}})) == C.entry(y0, c, fl, hstep(ps, j, a, b, r, c, 0n, x)) : C.Outcome}
       {==}
     case 1n+q:
       %Equal.sym(C.Outcome, C.exec(ps, j, C.inv(b), j, True{}, C.ROk{y0}), C.ROk{x}, eqb) :
-        {C.entry(y0, c, fl, C.lb(a, _, C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, q, False{}, C.exec(ps, j, C.inv(r), j, True{}, _)))) == C.entry(y0, c, fl, hstep(ps, j, a, b, r, c, 1n+q, x)) : C.Outcome}
+        {C.entry(y0, c, fl, C.lb(a, _, ys => C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, q, False{}, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{ys})))) == C.entry(y0, c, fl, hstep(ps, j, a, b, r, c, 1n+q, x)) : C.Outcome}
       {==}
 
 def hstep_done(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, N: Nat, +x: C.Store, +va: {C.vars_in(C.len(x), a) == True{} : Bool}, +ha: {C.truth(C.eval(a, x)) == True{} : Bool}) ->
@@ -731,15 +732,15 @@ def hstep_done(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.E
   match N:
     case 0n:
       %Equal.sym(Bool, C.vars_in(C.len(x), a), True{}, va) :
-        {C.chk(_, C.csel(C.truth(C.eval(a, x)), x, C.RStop{C.SFuel{}})) == C.ROk{x} : C.Outcome}
+        {C.chk(_, C.csel(C.truth(C.eval(a, x)), x, ys => C.RStop{C.SFuel{}})) == C.ROk{x} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(a, x)), True{}, ha) :
-        {C.chk(True{}, C.csel(_, x, C.RStop{C.SFuel{}})) == C.ROk{x} : C.Outcome}
+        {C.chk(True{}, C.csel(_, x, ys => C.RStop{C.SFuel{}})) == C.ROk{x} : C.Outcome}
       {==}
     case 1n+q:
       %Equal.sym(Bool, C.vars_in(C.len(x), a), True{}, va) :
-        {C.chk(_, C.csel(C.truth(C.eval(a, x)), x, C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, q, False{}, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{x})))) == C.ROk{x} : C.Outcome}
+        {C.chk(_, C.csel(C.truth(C.eval(a, x)), x, ys => C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, q, False{}, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{ys})))) == C.ROk{x} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(a, x)), True{}, ha) :
-        {C.chk(True{}, C.csel(_, x, C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, q, False{}, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{x})))) == C.ROk{x} : C.Outcome}
+        {C.chk(True{}, C.csel(_, x, ys => C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, q, False{}, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{ys})))) == C.ROk{x} : C.Outcome}
       {==}
 
 # the loop ended after the body gave y0: the inverse loop from y0 runs the
@@ -759,7 +760,7 @@ def lp_done(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp,
 
 def lp_last(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, N: Nat, +y0: C.Store, +y: C.Store, +s: C.Store, bc: Bool,
   +hc: {C.truth(C.eval(c, y0)) == bc : Bool}, +vc: {C.vars_in(C.len(y0), c) == True{} : Bool},
-  +cs: {C.csel(bc, y0, C.RStop{C.SFuel{}}) == C.ROk{y} : C.Outcome}, +ihb: {C.exec(ps, j, C.inv(b), j, True{}, C.ROk{y0}) == C.ROk{s} : C.Outcome}) ->
+  +cs: {C.csel(bc, y0, ys => C.RStop{C.SFuel{}}) == C.ROk{y} : C.Outcome}, +ihb: {C.exec(ps, j, C.inv(b), j, True{}, C.ROk{y0}) == C.ROk{s} : C.Outcome}) ->
   {C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, N, True{}, C.ROk{y}) == hstep(ps, j, a, b, r, c, N, s) : C.Outcome}:
   match bc:
     case True{}:
@@ -770,18 +771,18 @@ def lp_last(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp,
 # the lemma for a budget of 0
 def lp0(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, +f: Bool, +s: C.Store, +y: C.Store, +J: Nat, +o: C.Outcome,
   +ihb: {C.exec(ps, j, C.inv(b), j, True{}, o) == Laws.restored(o, C.ROk{s}) : C.Outcome},
-  +eq: {C.entry(s, a, f, C.lb(c, o, C.RStop{C.SFuel{}})) == C.ROk{y} : C.Outcome}) ->
+  +eq: {C.entry(s, a, f, C.lb(c, o, ys => C.RStop{C.SFuel{}})) == C.ROk{y} : C.Outcome}) ->
   {C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, 0n), True{}, C.ROk{y}) == hstep(ps, j, a, b, r, c, Nat.add(J, 0n), s) : C.Outcome}:
   match o:
     case C.ROk{y0}:
       lp_last(ps, j, a, b, r, c, Nat.add(J, 0n), y0, y, s, C.truth(C.eval(c, y0)), {==},
-        chk_b(C.vars_in(C.len(y0), c), C.csel(C.truth(C.eval(c, y0)), y0, C.RStop{C.SFuel{}}), y,
-          entry_x(s, a, f, C.lb(c, C.ROk{y0}, C.RStop{C.SFuel{}}), y, eq)),
-        chk_r(C.vars_in(C.len(y0), c), C.csel(C.truth(C.eval(c, y0)), y0, C.RStop{C.SFuel{}}), y,
-          entry_x(s, a, f, C.lb(c, C.ROk{y0}, C.RStop{C.SFuel{}}), y, eq)),
+        chk_b(C.vars_in(C.len(y0), c), C.csel(C.truth(C.eval(c, y0)), y0, ys => C.RStop{C.SFuel{}}), y,
+          entry_x(s, a, f, C.lb(c, C.ROk{y0}, ys => C.RStop{C.SFuel{}}), y, eq)),
+        chk_r(C.vars_in(C.len(y0), c), C.csel(C.truth(C.eval(c, y0)), y0, ys => C.RStop{C.SFuel{}}), y,
+          entry_x(s, a, f, C.lb(c, C.ROk{y0}, ys => C.RStop{C.SFuel{}}), y, eq)),
         ihb)
     case C.RStop{w}:
-      stop_ok({C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, 0n), True{}, C.ROk{y}) == hstep(ps, j, a, b, r, c, Nat.add(J, 0n), s) : C.Outcome}, w, y, entry_x(s, a, f, C.lb(c, C.RStop{w}, C.RStop{C.SFuel{}}), y, eq))
+      stop_ok({C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, 0n), True{}, C.ROk{y}) == hstep(ps, j, a, b, r, c, Nat.add(J, 0n), s) : C.Outcome}, w, y, entry_x(s, a, f, C.lb(c, C.RStop{w}, ys => C.RStop{C.SFuel{}}), y, eq))
 
 # a budget of 1+i, the body gave y0, the exit condition failed and r gave o2
 def lp1c(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, +i: Nat, +s: C.Store, +y: C.Store, +J: Nat, +y0: C.Store, +o2: C.Outcome,
@@ -798,9 +799,9 @@ def lp1c(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, +i
       %Equal.sym(C.Outcome, C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, 1n+Nat.add(J, i), True{}, C.ROk{y}), hstep(ps, j, a, b, r, c, 1n+Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), s1), ihrec(s1, cs)) :
         {_ == hstep(ps, j, a, b, r, c, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), s) : C.Outcome}
       %Equal.sym(Bool, C.vars_in(C.len(s1), a), True{}, loop_va(ps, j, a, b, r, c, i, False{}, s1, y, cs)) :
-        {C.chk(_, C.csel(C.truth(C.eval(a, s1)), s1, C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), False{}, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{s1})))) == hstep(ps, j, a, b, r, c, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), s) : C.Outcome}
+        {C.chk(_, C.csel(C.truth(C.eval(a, s1)), s1, ys => C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), False{}, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{ys})))) == hstep(ps, j, a, b, r, c, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), s) : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(a, s1)), False{}, beq_eq(C.truth(C.eval(a, s1)), False{}, loop_ha(ps, j, a, b, r, c, i, False{}, s1, y, cs))) :
-        {C.chk(True{}, C.csel(_, s1, C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), False{}, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{s1})))) == hstep(ps, j, a, b, r, c, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), s) : C.Outcome}
+        {C.chk(True{}, C.csel(_, s1, ys => C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), False{}, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{ys})))) == hstep(ps, j, a, b, r, c, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), s) : C.Outcome}
       %Equal.sym(C.Outcome, C.exec(ps, j, C.inv(r), j, True{}, C.ROk{s1}), C.ROk{y0}, ihr0) :
         {C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), False{}, _) == hstep(ps, j, a, b, r, c, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), s) : C.Outcome}
       %Equal.sym(C.Outcome, C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), False{}, C.ROk{y0}), C.entry(y0, c, False{}, hstep(ps, j, a, b, r, c, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), s)), g_h(ps, j, a, b, r, c, Nat.add(J, slack(ps, j, b, r, c, i, C.ROk{s1})), False{}, y0, s, ihb)) :
@@ -820,7 +821,7 @@ def lp1b(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, +i
   +ihb: {C.exec(ps, j, C.inv(b), j, True{}, C.ROk{y0}) == C.ROk{s} : C.Outcome},
   +ihr0: {C.exec(ps, j, C.inv(r), j, True{}, C.exec(ps, j, r, j, True{}, C.ROk{y0})) == Laws.restored(C.exec(ps, j, r, j, True{}, C.ROk{y0}), C.ROk{y0}) : C.Outcome},
   ihrec: @s1:C.Store -> @h:{C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.ROk{s1}) == C.ROk{y} : C.Outcome} -> {C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(1n+J, i), True{}, C.ROk{y}) == hstep(ps, j, a, b, r, c, Nat.add(1n+J, slack(ps, j, b, r, c, i, C.ROk{s1})), s1) : C.Outcome},
-  +cs: {C.csel(bc, y0, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y0}))) == C.ROk{y} : C.Outcome}) ->
+  +cs: {C.csel(bc, y0, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))) == C.ROk{y} : C.Outcome}) ->
   {C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, 1n+i), True{}, C.ROk{y}) == hstep(ps, j, a, b, r, c, Nat.add(J, slk2(bc, 1n+i, slack(ps, j, b, r, c, i, C.exec(ps, j, r, j, True{}, C.ROk{y0})))), s) : C.Outcome}:
   match bc:
     case True{}:
@@ -833,19 +834,19 @@ def lp1(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, +i:
   +ihb: {C.exec(ps, j, C.inv(b), j, True{}, o) == Laws.restored(o, C.ROk{s}) : C.Outcome},
   ihr: @o2:C.Outcome -> {C.exec(ps, j, C.inv(r), j, True{}, C.exec(ps, j, r, j, True{}, o2)) == Laws.restored(C.exec(ps, j, r, j, True{}, o2), o2) : C.Outcome},
   ihrec: @s1:C.Store -> @h:{C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.ROk{s1}) == C.ROk{y} : C.Outcome} -> {C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(1n+J, i), True{}, C.ROk{y}) == hstep(ps, j, a, b, r, c, Nat.add(1n+J, slack(ps, j, b, r, c, i, C.ROk{s1})), s1) : C.Outcome},
-  +eq: {C.entry(s, a, f, C.lb(c, o, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, o)))) == C.ROk{y} : C.Outcome}) ->
+  +eq: {C.entry(s, a, f, C.lb(c, o, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})))) == C.ROk{y} : C.Outcome}) ->
   {C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, 1n+i), True{}, C.ROk{y}) == hstep(ps, j, a, b, r, c, Nat.add(J, slk(o, c, 1n+i, slack(ps, j, b, r, c, i, C.exec(ps, j, r, j, True{}, o)))), s) : C.Outcome}:
   match o:
     case C.ROk{y0}:
       lp1b(ps, j, a, b, r, c, i, s, y, J, y0, C.truth(C.eval(c, y0)), {==},
-        chk_b(C.vars_in(C.len(y0), c), C.csel(C.truth(C.eval(c, y0)), y0, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y0}))), y,
-          entry_x(s, a, f, C.lb(c, C.ROk{y0}, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y0}))), y, eq)),
+        chk_b(C.vars_in(C.len(y0), c), C.csel(C.truth(C.eval(c, y0)), y0, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))), y,
+          entry_x(s, a, f, C.lb(c, C.ROk{y0}, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))), y, eq)),
         ihb, ihr(C.ROk{y0}), ihrec,
-        chk_r(C.vars_in(C.len(y0), c), C.csel(C.truth(C.eval(c, y0)), y0, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y0}))), y,
-          entry_x(s, a, f, C.lb(c, C.ROk{y0}, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y0}))), y, eq)))
+        chk_r(C.vars_in(C.len(y0), c), C.csel(C.truth(C.eval(c, y0)), y0, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))), y,
+          entry_x(s, a, f, C.lb(c, C.ROk{y0}, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))), y, eq)))
     case C.RStop{w}:
       stop_ok({C.exec(ps, 1n+j, C.SLoop{c, C.inv(b), C.inv(r), a}, Nat.add(J, 1n+i), True{}, C.ROk{y}) == hstep(ps, j, a, b, r, c, Nat.add(J, slk(C.RStop{w}, c, 1n+i, slack(ps, j, b, r, c, i, C.exec(ps, j, r, j, True{}, C.RStop{w})))), s) : C.Outcome}, w, y,
-        entry_x(s, a, f, C.lb(c, C.RStop{w}, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.RStop{w}))), y, eq))
+        entry_x(s, a, f, C.lb(c, C.RStop{w}, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))), y, eq))
 
 # L1 for a loop from a running state, given the lemma for every end state y
 def l1_loop(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +c: C.Exp, +it: Nat, +s0: C.Store, +r1: C.Outcome, +eqo: {C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, it, True{}, C.ROk{s0}) == r1 : C.Outcome},
@@ -1163,24 +1164,25 @@ def nc_exit(+n: Nat, expect: Bool, +d: C.Exp, +r: C.Outcome, +vd: {C.vars_in(n, 
     case C.RStop{w}:
       h
 
-def nc_ifsel(+n: Nat, bc: Bool, +d: C.Exp, +rt: C.Outcome, +rf: C.Outcome, +vd: {C.vars_in(n, d) == True{} : Bool},
-  +ht: {Laws.nocheck(n, rt) == True{} : Bool}, +hf: {Laws.nocheck(n, rf) == True{} : Bool}) ->
-  {Laws.nocheck(n, C.ifsel(bc, d, rt, rf)) == True{} : Bool}:
+# rt and rf run the two branches; ht and hf are their results from s
+def nc_ifsel(+n: Nat, bc: Bool, +d: C.Exp, +s: C.Store, rt: C.Store -> C.Outcome, rf: C.Store -> C.Outcome, +vd: {C.vars_in(n, d) == True{} : Bool},
+  +ht: {Laws.nocheck(n, rt(s)) == True{} : Bool}, +hf: {Laws.nocheck(n, rf(s)) == True{} : Bool}) ->
+  {Laws.nocheck(n, C.ifsel(bc, d, s, rt, rf)) == True{} : Bool}:
   match bc:
     case True{}:
-      nc_exit(n, True{}, d, rt, vd, ht)
+      nc_exit(n, True{}, d, rt(s), vd, ht)
     case False{}:
-      nc_exit(n, False{}, d, rf, vd, hf)
+      nc_exit(n, False{}, d, rf(s), vd, hf)
 
-def nc_if(+n: Nat, +c: C.Exp, +d: C.Exp, +s: C.Store, +rt: C.Outcome, +rf: C.Outcome,
+def nc_if(+n: Nat, +c: C.Exp, +d: C.Exp, +s: C.Store, rt: C.Store -> C.Outcome, rf: C.Store -> C.Outcome,
   +ok: {C.same(C.len(s), n) == True{} : Bool},
   +vc: {C.vars_in(n, c) == True{} : Bool}, +vd: {C.vars_in(n, d) == True{} : Bool},
-  +ht: {Laws.nocheck(n, rt) == True{} : Bool}, +hf: {Laws.nocheck(n, rf) == True{} : Bool}) ->
-  {Laws.nocheck(n, C.chk(C.vars_in(C.len(s), c), C.ifsel(C.truth(C.eval(c, s)), d, rt, rf))) == True{} : Bool}:
-  %Equal.sym(Nat, C.len(s), n, same_eq(C.len(s), n, ok)) : {Laws.nocheck(n, C.chk(C.vars_in(_, c), C.ifsel(C.truth(C.eval(c, s)), d, rt, rf))) == True{} : Bool}
+  +ht: {Laws.nocheck(n, rt(s)) == True{} : Bool}, +hf: {Laws.nocheck(n, rf(s)) == True{} : Bool}) ->
+  {Laws.nocheck(n, C.chk(C.vars_in(C.len(s), c), C.ifsel(C.truth(C.eval(c, s)), d, s, rt, rf))) == True{} : Bool}:
+  %Equal.sym(Nat, C.len(s), n, same_eq(C.len(s), n, ok)) : {Laws.nocheck(n, C.chk(C.vars_in(_, c), C.ifsel(C.truth(C.eval(c, s)), d, s, rt, rf))) == True{} : Bool}
   %Equal.sym(Bool, C.vars_in(n, c), True{}, vc) :
-    {Laws.nocheck(n, C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, rt, rf))) == True{} : Bool}
-  nc_ifsel(n, C.truth(C.eval(c, s)), d, rt, rf, vd, ht, hf)
+    {Laws.nocheck(n, C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, s, rt, rf))) == True{} : Bool}
+  nc_ifsel(n, C.truth(C.eval(c, s)), d, s, rt, rf, vd, ht, hf)
 
 def nc_call(+n: Nat, +r: C.Outcome, b: Bool, +eq: {b == True{} : Bool}, +h: {Laws.nocheck(n, r) == True{} : Bool}) ->
   {Laws.nocheck(n, C.chk(b, r)) == True{} : Bool}:
@@ -1208,17 +1210,19 @@ def nc_entry(+n: Nat, +s: C.Store, +a: C.Exp, +first: Bool, +x: C.Outcome, +ok: 
     {Laws.nocheck(n, C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), x))) == True{} : Bool}
   nc_pass(n, C.beq(C.truth(C.eval(a, s)), first), x, hx)
 
-def nc_csel(-n: Nat, bc: Bool, +y0: C.Store, +k: C.Outcome, +h0: {C.same(C.len(y0), n) == True{} : Bool},
-  +hk: {Laws.nocheck(n, k) == True{} : Bool}) ->
+# k is the loop's continuation; hk gives its result from every store with n
+# variables
+def nc_csel(-n: Nat, bc: Bool, +y0: C.Store, k: C.Store -> C.Outcome, +h0: {C.same(C.len(y0), n) == True{} : Bool},
+  hk: @y:C.Store -> @h:{C.same(C.len(y), n) == True{} : Bool} -> {Laws.nocheck(n, k(y)) == True{} : Bool}) ->
   {Laws.nocheck(n, C.csel(bc, y0, k)) == True{} : Bool}:
   match bc:
     case True{}:
       h0
     case False{}:
-      hk
+      hk(y0, h0)
 
-def nc_lb(+n: Nat, +d: C.Exp, +o: C.Outcome, +k: C.Outcome, +vd: {C.vars_in(n, d) == True{} : Bool},
-  +ho: {Laws.nocheck(n, o) == True{} : Bool}, +hk: {Laws.nocheck(n, k) == True{} : Bool}) ->
+def nc_lb(+n: Nat, +d: C.Exp, +o: C.Outcome, k: C.Store -> C.Outcome, +vd: {C.vars_in(n, d) == True{} : Bool},
+  +ho: {Laws.nocheck(n, o) == True{} : Bool}, hk: @y:C.Store -> @h:{C.same(C.len(y), n) == True{} : Bool} -> {Laws.nocheck(n, k(y)) == True{} : Bool}) ->
   {Laws.nocheck(n, C.lb(d, o, k)) == True{} : Bool}:
   match o:
     case C.ROk{y0}:
@@ -1254,7 +1258,7 @@ def Laws.no_check_stop(n, ps, k, c, it, first, st, w, wp, ok):
         case C.SIf{c, t, f, d}:
           match st:
             case C.ROk{s}:
-              nc_if(n, c, d, s, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), ok,
+              nc_if(n, c, d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}), ok,
                 and_true_l(C.vars_in(n, c), C.vars_in(n, d), and_true_l(Bool.and(C.vars_in(n, c), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), t), C.wf(n, C.plen(ps), f)), w)),
                 and_true_r(C.vars_in(n, c), C.vars_in(n, d), and_true_l(Bool.and(C.vars_in(n, c), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), t), C.wf(n, C.plen(ps), f)), w)),
                 Laws.no_check_stop(n, ps, 1n+j, t, it, True{}, C.ROk{s},
@@ -1283,8 +1287,8 @@ def Laws.no_check_stop(n, ps, k, c, it, first, st, w, wp, ok):
             case 0n:
               match st:
                 case C.ROk{s}:
-                  nc_entry(n, s, a, first, C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}), ok, and_true_l(C.vars_in(n, a), C.vars_in(n, d), and_true_l(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)),
-                    nc_lb(n, d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}, and_true_r(C.vars_in(n, a), C.vars_in(n, d), and_true_l(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)), Laws.no_check_stop(n, ps, j, b, j, True{}, C.ROk{s}, and_true_l(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r), and_true_r(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)), wp, ok), {==}))
+                  nc_entry(n, s, a, first, C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}), ok, and_true_l(C.vars_in(n, a), C.vars_in(n, d), and_true_l(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)),
+                    nc_lb(n, d, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}, and_true_r(C.vars_in(n, a), C.vars_in(n, d), and_true_l(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)), Laws.no_check_stop(n, ps, j, b, j, True{}, C.ROk{s}, and_true_l(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r), and_true_r(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)), wp, ok), y => h => {==}))
                 case C.RStop{why}:
                   %Equal.sym(C.Outcome, C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, 0n, first, C.RStop{why}), C.RStop{why}, stop_stays(ps, 1n+j, C.SLoop{a, b, r, d}, 0n, first, why)) :
                     {Laws.nocheck(n, _) == True{} : Bool}
@@ -1292,8 +1296,9 @@ def Laws.no_check_stop(n, ps, k, c, it, first, st, w, wp, ok):
             case 1n+i:
               match st:
                 case C.ROk{s}:
-                  nc_entry(n, s, a, first, C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))), ok, and_true_l(C.vars_in(n, a), C.vars_in(n, d), and_true_l(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)),
-                    nc_lb(n, d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))), and_true_r(C.vars_in(n, a), C.vars_in(n, d), and_true_l(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)), Laws.no_check_stop(n, ps, j, b, j, True{}, C.ROk{s}, and_true_l(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r), and_true_r(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)), wp, ok), Laws.no_check_stop(n, ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})), w, wp, Laws.no_check_stop(n, ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}), and_true_r(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r), and_true_r(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)), wp, Laws.no_check_stop(n, ps, j, b, j, True{}, C.ROk{s}, and_true_l(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r), and_true_r(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)), wp, ok)))))
+                  nc_entry(n, s, a, first, C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))), ok, and_true_l(C.vars_in(n, a), C.vars_in(n, d), and_true_l(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)),
+                    nc_lb(n, d, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})), and_true_r(C.vars_in(n, a), C.vars_in(n, d), and_true_l(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)), Laws.no_check_stop(n, ps, j, b, j, True{}, C.ROk{s}, and_true_l(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r), and_true_r(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)), wp, ok),
+                      +y => h => Laws.no_check_stop(n, ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y}), w, wp, Laws.no_check_stop(n, ps, j, r, j, True{}, C.ROk{y}, and_true_r(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r), and_true_r(Bool.and(C.vars_in(n, a), C.vars_in(n, d)), Bool.and(C.wf(n, C.plen(ps), b), C.wf(n, C.plen(ps), r)), w)), wp, h))))
                 case C.RStop{why}:
                   %Equal.sym(C.Outcome, C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, 1n+i, first, C.RStop{why}), C.RStop{why}, stop_stays(ps, 1n+j, C.SLoop{a, b, r, d}, 1n+i, first, why)) :
                     {Laws.nocheck(n, _) == True{} : Bool}
@@ -1351,7 +1356,7 @@ def fuel_prefix(+ps: C.Procs, +k: Nat, +b: C.Stmt, +it: Nat, +first: Bool, +r: C
           %stop_stays(ps, k, b, it, first, C.SFuel{}) : {Laws.out_of_fuel(_) == False{} : Bool}
           h
 
-def lb_prefix(+d: C.Exp, +o: C.Outcome, +k: C.Outcome, +h: {Laws.out_of_fuel(C.lb(d, o, k)) == False{} : Bool}) -> {Laws.out_of_fuel(o) == False{} : Bool}:
+def lb_prefix(+d: C.Exp, +o: C.Outcome, -k: C.Store -> C.Outcome, +h: {Laws.out_of_fuel(C.lb(d, o, k)) == False{} : Bool}) -> {Laws.out_of_fuel(o) == False{} : Bool}:
   match o:
     case C.ROk{y}:
       {==}
@@ -1366,7 +1371,7 @@ def oof_move(+x: C.Outcome, +y: C.Outcome, +eq: {x == y : C.Outcome}, +h: {Laws.
   %Equal.sym(C.Outcome, x, y, eq) : {Laws.out_of_fuel(_) == False{} : Bool}
   h
 
-def mono_chk(v: Bool, +x1: C.Outcome, +x2: C.Outcome, +nf: {Laws.out_of_fuel(C.chk(v, x2)) == False{} : Bool},
+def mono_chk(v: Bool, -x1: C.Outcome, -x2: C.Outcome, +nf: {Laws.out_of_fuel(C.chk(v, x2)) == False{} : Bool},
   ih: @h:{Laws.out_of_fuel(x2) == False{} : Bool} -> {x1 == x2 : C.Outcome}) -> {C.chk(v, x1) == C.chk(v, x2) : C.Outcome}:
   match v:
     case True{}:
@@ -1374,7 +1379,7 @@ def mono_chk(v: Bool, +x1: C.Outcome, +x2: C.Outcome, +nf: {Laws.out_of_fuel(C.c
     case False{}:
       {==}
 
-def mono_pass(v: Bool, +x1: C.Outcome, +x2: C.Outcome, +nf: {Laws.out_of_fuel(C.pass(v, x2)) == False{} : Bool},
+def mono_pass(v: Bool, -x1: C.Outcome, -x2: C.Outcome, +nf: {Laws.out_of_fuel(C.pass(v, x2)) == False{} : Bool},
   ih: @h:{Laws.out_of_fuel(x2) == False{} : Bool} -> {x1 == x2 : C.Outcome}) -> {C.pass(v, x1) == C.pass(v, x2) : C.Outcome}:
   match v:
     case True{}:
@@ -1382,16 +1387,17 @@ def mono_pass(v: Bool, +x1: C.Outcome, +x2: C.Outcome, +nf: {Laws.out_of_fuel(C.
     case False{}:
       {==}
 
-def mono_csel(v: Bool, +y0: C.Store, +k1: C.Outcome, +k2: C.Outcome, +nf: {Laws.out_of_fuel(C.csel(v, y0, k2)) == False{} : Bool},
-  hk: @h:{Laws.out_of_fuel(k2) == False{} : Bool} -> {k1 == k2 : C.Outcome}) -> {C.csel(v, y0, k1) == C.csel(v, y0, k2) : C.Outcome}:
+# k1 and k2 are a loop's two continuations; hk compares them on every store
+def mono_csel(v: Bool, +y0: C.Store, -k1: C.Store -> C.Outcome, -k2: C.Store -> C.Outcome, +nf: {Laws.out_of_fuel(C.csel(v, y0, k2)) == False{} : Bool},
+  hk: @y:C.Store -> @h:{Laws.out_of_fuel(k2(y)) == False{} : Bool} -> {k1(y) == k2(y) : C.Outcome}) -> {C.csel(v, y0, k1) == C.csel(v, y0, k2) : C.Outcome}:
   match v:
     case True{}:
       {==}
     case False{}:
-      hk(nf)
+      hk(y0, nf)
 
-def mono_lb2(+d: C.Exp, +o: C.Outcome, +k1: C.Outcome, +k2: C.Outcome, +nf: {Laws.out_of_fuel(C.lb(d, o, k2)) == False{} : Bool},
-  hk: @h:{Laws.out_of_fuel(k2) == False{} : Bool} -> {k1 == k2 : C.Outcome}) -> {C.lb(d, o, k1) == C.lb(d, o, k2) : C.Outcome}:
+def mono_lb2(+d: C.Exp, +o: C.Outcome, -k1: C.Store -> C.Outcome, -k2: C.Store -> C.Outcome, +nf: {Laws.out_of_fuel(C.lb(d, o, k2)) == False{} : Bool},
+  hk: @y:C.Store -> @h:{Laws.out_of_fuel(k2(y)) == False{} : Bool} -> {k1(y) == k2(y) : C.Outcome}) -> {C.lb(d, o, k1) == C.lb(d, o, k2) : C.Outcome}:
   match o:
     case C.ROk{y0}:
       mono_chk(C.vars_in(C.len(y0), d), C.csel(C.truth(C.eval(d, y0)), y0, k1), C.csel(C.truth(C.eval(d, y0)), y0, k2), nf,
@@ -1399,14 +1405,14 @@ def mono_lb2(+d: C.Exp, +o: C.Outcome, +k1: C.Outcome, +k2: C.Outcome, +nf: {Law
     case C.RStop{w}:
       {==}
 
-def mono_lb(+d: C.Exp, +o1: C.Outcome, +o2: C.Outcome, +k1: C.Outcome, +k2: C.Outcome, +nf: {Laws.out_of_fuel(C.lb(d, o2, k2)) == False{} : Bool},
-  ho: @h:{Laws.out_of_fuel(o2) == False{} : Bool} -> {o1 == o2 : C.Outcome}, hk: @h:{Laws.out_of_fuel(k2) == False{} : Bool} -> {k1 == k2 : C.Outcome}) -> {C.lb(d, o1, k1) == C.lb(d, o2, k2) : C.Outcome}:
+def mono_lb(+d: C.Exp, +o1: C.Outcome, +o2: C.Outcome, -k1: C.Store -> C.Outcome, -k2: C.Store -> C.Outcome, +nf: {Laws.out_of_fuel(C.lb(d, o2, k2)) == False{} : Bool},
+  ho: @h:{Laws.out_of_fuel(o2) == False{} : Bool} -> {o1 == o2 : C.Outcome}, hk: @y:C.Store -> @h:{Laws.out_of_fuel(k2(y)) == False{} : Bool} -> {k1(y) == k2(y) : C.Outcome}) -> {C.lb(d, o1, k1) == C.lb(d, o2, k2) : C.Outcome}:
   %Equal.sym(C.Outcome, o1, o2, ho(lb_prefix(d, o2, k2, nf))) : {C.lb(d, _, k1) == C.lb(d, o2, k2) : C.Outcome}
   mono_lb2(d, o2, k1, k2, nf, hk)
 
-def mono_entry(+s: C.Store, +a: C.Exp, +first: Bool, +d: C.Exp, +o1: C.Outcome, +o2: C.Outcome, +k1: C.Outcome, +k2: C.Outcome,
+def mono_entry(+s: C.Store, +a: C.Exp, +first: Bool, +d: C.Exp, +o1: C.Outcome, +o2: C.Outcome, -k1: C.Store -> C.Outcome, -k2: C.Store -> C.Outcome,
   +nf: {Laws.out_of_fuel(C.entry(s, a, first, C.lb(d, o2, k2))) == False{} : Bool},
-  ho: @h:{Laws.out_of_fuel(o2) == False{} : Bool} -> {o1 == o2 : C.Outcome}, hk: @h:{Laws.out_of_fuel(k2) == False{} : Bool} -> {k1 == k2 : C.Outcome}) ->
+  ho: @h:{Laws.out_of_fuel(o2) == False{} : Bool} -> {o1 == o2 : C.Outcome}, hk: @y:C.Store -> @h:{Laws.out_of_fuel(k2(y)) == False{} : Bool} -> {k1(y) == k2(y) : C.Outcome}) ->
   {C.entry(s, a, first, C.lb(d, o1, k1)) == C.entry(s, a, first, C.lb(d, o2, k2)) : C.Outcome}:
   mono_chk(C.vars_in(C.len(s), a), C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(d, o1, k1)), C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(d, o2, k2)), nf,
     +h => mono_pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(d, o1, k1), C.lb(d, o2, k2), h,
@@ -1421,16 +1427,14 @@ def body_mono(+ps: C.Procs, +j: Nat, +b: C.Stmt, +o: C.Outcome,
   Equal.trans(C.Outcome, C.exec(ps, 1n+j, b, 1n+j, True{}, o), C.exec(ps, 1n+j, b, j, True{}, o), C.exec(ps, j, b, j, True{}, o),
     bm(oof_move(C.exec(ps, 1n+j, b, j, True{}, o), C.exec(ps, j, b, j, True{}, o), fm, h)), fm)
 
-# a loop's return to its top, with one more unit of fuel
-def k_mono(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +d: C.Exp, +i: Nat, +s: C.Store,
-  +eqb: {C.exec(ps, 1n+j, b, 1n+j, True{}, C.ROk{s}) == C.exec(ps, j, b, j, True{}, C.ROk{s}) : C.Outcome},
-  +eqr: {C.exec(ps, 1n+j, r, 1n+j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})) == C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})) : C.Outcome},
-  +eqk: {C.exec(ps, 2n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))) : C.Outcome}) ->
-  {C.exec(ps, 2n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, 1n+j, r, 1n+j, True{}, C.exec(ps, 1n+j, b, 1n+j, True{}, C.ROk{s}))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))) : C.Outcome}:
-  %Equal.sym(C.Outcome, C.exec(ps, 1n+j, b, 1n+j, True{}, C.ROk{s}), C.exec(ps, j, b, j, True{}, C.ROk{s}), eqb) :
-    {C.exec(ps, 2n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, 1n+j, r, 1n+j, True{}, _)) == C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))) : C.Outcome}
-  %Equal.sym(C.Outcome, C.exec(ps, 1n+j, r, 1n+j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})), C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})), eqr) :
-    {C.exec(ps, 2n+j, C.SLoop{a, b, r, d}, i, False{}, _) == C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))) : C.Outcome}
+# a loop's return to its top from the body's store y, with one more unit of
+# fuel
+def k_mono(+ps: C.Procs, +j: Nat, +a: C.Exp, +b: C.Stmt, +r: C.Stmt, +d: C.Exp, +i: Nat, +y: C.Store,
+  +eqr: {C.exec(ps, 1n+j, r, 1n+j, True{}, C.ROk{y}) == C.exec(ps, j, r, j, True{}, C.ROk{y}) : C.Outcome},
+  +eqk: {C.exec(ps, 2n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) == C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}) ->
+  {C.exec(ps, 2n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, 1n+j, r, 1n+j, True{}, C.ROk{y})) == C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}:
+  %Equal.sym(C.Outcome, C.exec(ps, 1n+j, r, 1n+j, True{}, C.ROk{y}), C.exec(ps, j, r, j, True{}, C.ROk{y}), eqr) :
+    {C.exec(ps, 2n+j, C.SLoop{a, b, r, d}, i, False{}, _) == C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
   eqk
 
 def exit_fuel(expect: Bool, +d: C.Exp, +r: C.Outcome, +h: {Laws.out_of_fuel(C.exit(expect, d, r)) == False{} : Bool}) ->
@@ -1441,23 +1445,23 @@ def exit_fuel(expect: Bool, +d: C.Exp, +r: C.Outcome, +h: {Laws.out_of_fuel(C.ex
     case C.RStop{w}:
       h
 
-# vc and bc are the entry check and condition; r1, r2 the branches at the
-# lower fuel and q1, q2 at the higher
-def if_mono(vc: Bool, bc: Bool, +d: C.Exp, +q1: C.Outcome, +q2: C.Outcome, +r1: C.Outcome, +r2: C.Outcome,
-  +nf: {Laws.out_of_fuel(C.chk(vc, C.ifsel(bc, d, r1, r2))) == False{} : Bool},
-  iht: @h:{Laws.out_of_fuel(r1) == False{} : Bool} -> {q1 == r1 : C.Outcome},
-  ihf: @h:{Laws.out_of_fuel(r2) == False{} : Bool} -> {q2 == r2 : C.Outcome}) ->
-  {C.chk(vc, C.ifsel(bc, d, q1, q2)) == C.chk(vc, C.ifsel(bc, d, r1, r2)) : C.Outcome}:
+# vc and bc are the entry check and condition; r1, r2 run the branches at
+# the lower fuel and q1, q2 at the higher
+def if_mono(vc: Bool, bc: Bool, +d: C.Exp, +s: C.Store, -q1: C.Store -> C.Outcome, -q2: C.Store -> C.Outcome, r1: C.Store -> C.Outcome, r2: C.Store -> C.Outcome,
+  +nf: {Laws.out_of_fuel(C.chk(vc, C.ifsel(bc, d, s, r1, r2))) == False{} : Bool},
+  iht: @h:{Laws.out_of_fuel(r1(s)) == False{} : Bool} -> {q1(s) == r1(s) : C.Outcome},
+  ihf: @h:{Laws.out_of_fuel(r2(s)) == False{} : Bool} -> {q2(s) == r2(s) : C.Outcome}) ->
+  {C.chk(vc, C.ifsel(bc, d, s, q1, q2)) == C.chk(vc, C.ifsel(bc, d, s, r1, r2)) : C.Outcome}:
   match vc:
     case False{}:
       {==}
     case True{}:
       match bc:
         case True{}:
-          %Equal.sym(C.Outcome, q1, r1, iht(exit_fuel(True{}, d, r1, nf))) : {C.exit(True{}, d, _) == C.exit(True{}, d, r1) : C.Outcome}
+          %Equal.sym(C.Outcome, q1(s), r1(s), iht(exit_fuel(True{}, d, r1(s), nf))) : {C.exit(True{}, d, _) == C.exit(True{}, d, r1(s)) : C.Outcome}
           {==}
         case False{}:
-          %Equal.sym(C.Outcome, q2, r2, ihf(exit_fuel(False{}, d, r2, nf))) : {C.exit(False{}, d, _) == C.exit(False{}, d, r2) : C.Outcome}
+          %Equal.sym(C.Outcome, q2(s), r2(s), ihf(exit_fuel(False{}, d, r2(s), nf))) : {C.exit(False{}, d, _) == C.exit(False{}, d, r2(s)) : C.Outcome}
           {==}
 
 def call_mono(b: Bool, +q: C.Outcome, +r: C.Outcome,
@@ -1491,9 +1495,9 @@ def Laws.budget_mono(ps, k, c, it, first, st, nf):
         case C.SIf{c, t, f, d}:
           match st:
             case C.ROk{s}:
-              if_mono(C.vars_in(C.len(s), c), C.truth(C.eval(c, s)), d,
-                C.exec(ps, 1n+j, t, 1n+it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, 1n+it, True{}, C.ROk{s}),
-                C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), nf,
+              if_mono(C.vars_in(C.len(s), c), C.truth(C.eval(c, s)), d, s,
+                xs => C.exec(ps, 1n+j, t, 1n+it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, 1n+it, True{}, C.ROk{xs}),
+                xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}), nf,
                 +h => Laws.budget_mono(ps, 1n+j, t, it, True{}, C.ROk{s}, h), +h => Laws.budget_mono(ps, 1n+j, f, it, True{}, C.ROk{s}, h))
             case C.RStop{w}:
               {==}
@@ -1514,15 +1518,15 @@ def Laws.budget_mono(ps, k, c, it, first, st, nf):
             case 0n:
               match st:
                 case C.ROk{s}:
-                  mono_entry(s, a, first, d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, 0n, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))), C.RStop{C.SFuel{}}, nf,
-                    h => {==}, +h => fuel_absurd({C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, 0n, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))) == C.RStop{C.SFuel{}} : C.Outcome}, h))
+                  mono_entry(s, a, first, d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, 0n, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})), ys => C.RStop{C.SFuel{}}, nf,
+                    h => {==}, +y => +h => fuel_absurd({C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, 0n, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) == C.RStop{C.SFuel{}} : C.Outcome}, h))
                 case C.RStop{w}:
                   {==}
             case 1n+i:
               match st:
                 case C.ROk{s}:
-                  mono_entry(s, a, first, d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, 1n+i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))), C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))), nf,
-                    h => {==}, +h => Laws.budget_mono(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})), h))
+                  mono_entry(s, a, first, d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, 1n+i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})), nf,
+                    h => {==}, +y => +h => Laws.budget_mono(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y}), h))
                 case C.RStop{w}:
                   {==}
 
@@ -1552,9 +1556,9 @@ def Laws.fuel_mono(ps, k, c, it, first, st, nf):
         case C.SIf{c, t, f, d}:
           match st:
             case C.ROk{s}:
-              if_mono(C.vars_in(C.len(s), c), C.truth(C.eval(c, s)), d,
-                C.exec(ps, 2n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 2n+j, f, it, True{}, C.ROk{s}),
-                C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), nf,
+              if_mono(C.vars_in(C.len(s), c), C.truth(C.eval(c, s)), d, s,
+                xs => C.exec(ps, 2n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 2n+j, f, it, True{}, C.ROk{xs}),
+                xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}), nf,
                 +h => Laws.fuel_mono(ps, 1n+j, t, it, True{}, C.ROk{s}, h), +h => Laws.fuel_mono(ps, 1n+j, f, it, True{}, C.ROk{s}, h))
             case C.RStop{w}:
               {==}
@@ -1577,19 +1581,18 @@ def Laws.fuel_mono(ps, k, c, it, first, st, nf):
             case 0n:
               match st:
                 case C.ROk{s}:
-                  mono_entry(s, a, first, d, C.exec(ps, 1n+j, b, 1n+j, True{}, C.ROk{s}), C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}, C.RStop{C.SFuel{}}, nf,
-                    +h => body_mono(ps, j, b, C.ROk{s}, Laws.fuel_mono(ps, j, b, j, True{}, C.ROk{s}, h), h, +h2 => Laws.budget_mono(ps, 1n+j, b, j, True{}, C.ROk{s}, h2)), h => {==})
+                  mono_entry(s, a, first, d, C.exec(ps, 1n+j, b, 1n+j, True{}, C.ROk{s}), C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}, ys => C.RStop{C.SFuel{}}, nf,
+                    +h => body_mono(ps, j, b, C.ROk{s}, Laws.fuel_mono(ps, j, b, j, True{}, C.ROk{s}, h), h, +h2 => Laws.budget_mono(ps, 1n+j, b, j, True{}, C.ROk{s}, h2)), y => h => {==})
                 case C.RStop{w}:
                   {==}
             case 1n+i:
               match st:
                 case C.ROk{s}:
-                  mono_entry(s, a, first, d, C.exec(ps, 1n+j, b, 1n+j, True{}, C.ROk{s}), C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 2n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, 1n+j, r, 1n+j, True{}, C.exec(ps, 1n+j, b, 1n+j, True{}, C.ROk{s}))), C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))), nf,
+                  mono_entry(s, a, first, d, C.exec(ps, 1n+j, b, 1n+j, True{}, C.ROk{s}), C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 2n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, 1n+j, r, 1n+j, True{}, C.ROk{ys})), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})), nf,
                     +h => body_mono(ps, j, b, C.ROk{s}, Laws.fuel_mono(ps, j, b, j, True{}, C.ROk{s}, h), h, +h2 => Laws.budget_mono(ps, 1n+j, b, j, True{}, C.ROk{s}, h2)),
-                    +h => k_mono(ps, j, a, b, r, d, i, s,
-                      body_mono(ps, j, b, C.ROk{s}, Laws.fuel_mono(ps, j, b, j, True{}, C.ROk{s}, fuel_prefix(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}), fuel_prefix(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})), h))), fuel_prefix(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}), fuel_prefix(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})), h)), +h2 => Laws.budget_mono(ps, 1n+j, b, j, True{}, C.ROk{s}, h2)),
-                      body_mono(ps, j, r, C.exec(ps, j, b, j, True{}, C.ROk{s}), Laws.fuel_mono(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}), fuel_prefix(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})), h)), fuel_prefix(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})), h), +h2 => Laws.budget_mono(ps, 1n+j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}), h2)),
-                      Laws.fuel_mono(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})), h)))
+                    +y => +h => k_mono(ps, j, a, b, r, d, i, y,
+                      body_mono(ps, j, r, C.ROk{y}, Laws.fuel_mono(ps, j, r, j, True{}, C.ROk{y}, fuel_prefix(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y}), h)), fuel_prefix(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y}), h), +h2 => Laws.budget_mono(ps, 1n+j, r, j, True{}, C.ROk{y}, h2)),
+                      Laws.fuel_mono(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y}), h)))
                 case C.RStop{w}:
                   {==}
 
@@ -1628,9 +1631,9 @@ def Laws.seq_step(ps, j, it, a, b, st):
 
 def Laws.if_step_true(ps, j, it, c, t, f, d, s, s1, vc, hc, ht, vd, hd):
   %Equal.sym(Bool, C.vars_in(C.len(s), c), True{}, vc) :
-    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.ROk{s1} : C.Outcome}
+    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.ROk{s1} : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(c, s)), True{}, hc) :
-    {C.chk(True{}, C.ifsel(_, d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.ROk{s1} : C.Outcome}
+    {C.chk(True{}, C.ifsel(_, d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.ROk{s1} : C.Outcome}
   %Equal.sym(C.Outcome, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.ROk{s1}, ht) :
     {C.exit(True{}, d, _) == C.ROk{s1} : C.Outcome}
   %Equal.sym(Bool, C.vars_in(C.len(s1), d), True{}, vd) :
@@ -1641,9 +1644,9 @@ def Laws.if_step_true(ps, j, it, c, t, f, d, s, s1, vc, hc, ht, vd, hd):
 
 def Laws.if_step_false(ps, j, it, c, t, f, d, s, s1, vc, hc, hf, vd, hd):
   %Equal.sym(Bool, C.vars_in(C.len(s), c), True{}, vc) :
-    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.ROk{s1} : C.Outcome}
+    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.ROk{s1} : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(c, s)), False{}, hc) :
-    {C.chk(True{}, C.ifsel(_, d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.ROk{s1} : C.Outcome}
+    {C.chk(True{}, C.ifsel(_, d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.ROk{s1} : C.Outcome}
   %Equal.sym(C.Outcome, C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), C.ROk{s1}, hf) :
     {C.exit(False{}, d, _) == C.ROk{s1} : C.Outcome}
   %Equal.sym(Bool, C.vars_in(C.len(s1), d), True{}, vd) :
@@ -1654,9 +1657,9 @@ def Laws.if_step_false(ps, j, it, c, t, f, d, s, s1, vc, hc, hf, vd, hd):
 
 def Laws.if_assert_fail_true(ps, j, it, c, t, f, d, s, s1, vc, hc, ht, vd, hd):
   %Equal.sym(Bool, C.vars_in(C.len(s), c), True{}, vc) :
-    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{C.SAssert{}} : C.Outcome}
+    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{C.SAssert{}} : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(c, s)), True{}, hc) :
-    {C.chk(True{}, C.ifsel(_, d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{C.SAssert{}} : C.Outcome}
+    {C.chk(True{}, C.ifsel(_, d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{C.SAssert{}} : C.Outcome}
   %Equal.sym(C.Outcome, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.ROk{s1}, ht) :
     {C.exit(True{}, d, _) == C.RStop{C.SAssert{}} : C.Outcome}
   %Equal.sym(Bool, C.vars_in(C.len(s1), d), True{}, vd) :
@@ -1667,18 +1670,18 @@ def Laws.if_assert_fail_true(ps, j, it, c, t, f, d, s, s1, vc, hc, ht, vd, hd):
 
 def Laws.if_stop_true(ps, j, it, c, t, f, d, s, w, vc, hc, ht):
   %Equal.sym(Bool, C.vars_in(C.len(s), c), True{}, vc) :
-    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{w} : C.Outcome}
+    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{w} : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(c, s)), True{}, hc) :
-    {C.chk(True{}, C.ifsel(_, d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{w} : C.Outcome}
+    {C.chk(True{}, C.ifsel(_, d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{w} : C.Outcome}
   %Equal.sym(C.Outcome, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.RStop{w}, ht) :
     {C.exit(True{}, d, _) == C.RStop{w} : C.Outcome}
   {==}
 
 def Laws.if_assert_fail_false(ps, j, it, c, t, f, d, s, s1, vc, hc, hf, vd, hd):
   %Equal.sym(Bool, C.vars_in(C.len(s), c), True{}, vc) :
-    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{C.SAssert{}} : C.Outcome}
+    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{C.SAssert{}} : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(c, s)), False{}, hc) :
-    {C.chk(True{}, C.ifsel(_, d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{C.SAssert{}} : C.Outcome}
+    {C.chk(True{}, C.ifsel(_, d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{C.SAssert{}} : C.Outcome}
   %Equal.sym(C.Outcome, C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), C.ROk{s1}, hf) :
     {C.exit(False{}, d, _) == C.RStop{C.SAssert{}} : C.Outcome}
   %Equal.sym(Bool, C.vars_in(C.len(s1), d), True{}, vd) :
@@ -1689,23 +1692,23 @@ def Laws.if_assert_fail_false(ps, j, it, c, t, f, d, s, s1, vc, hc, hf, vd, hd):
 
 def Laws.if_stop_false(ps, j, it, c, t, f, d, s, w, vc, hc, hf):
   %Equal.sym(Bool, C.vars_in(C.len(s), c), True{}, vc) :
-    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{w} : C.Outcome}
+    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{w} : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(c, s)), False{}, hc) :
-    {C.chk(True{}, C.ifsel(_, d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{w} : C.Outcome}
+    {C.chk(True{}, C.ifsel(_, d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{w} : C.Outcome}
   %Equal.sym(C.Outcome, C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), C.RStop{w}, hf) :
     {C.exit(False{}, d, _) == C.RStop{w} : C.Outcome}
   {==}
 
 def Laws.if_check(ps, j, it, c, t, f, d, s, vc):
   %Equal.sym(Bool, C.vars_in(C.len(s), c), False{}, vc) :
-    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{C.SCheck{}} : C.Outcome}
+    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{C.SCheck{}} : C.Outcome}
   {==}
 
 def Laws.if_exit_check_true(ps, j, it, c, t, f, d, s, s1, vc, hc, ht, vd):
   %Equal.sym(Bool, C.vars_in(C.len(s), c), True{}, vc) :
-    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{C.SCheck{}} : C.Outcome}
+    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{C.SCheck{}} : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(c, s)), True{}, hc) :
-    {C.chk(True{}, C.ifsel(_, d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{C.SCheck{}} : C.Outcome}
+    {C.chk(True{}, C.ifsel(_, d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{C.SCheck{}} : C.Outcome}
   %Equal.sym(C.Outcome, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.ROk{s1}, ht) :
     {C.exit(True{}, d, _) == C.RStop{C.SCheck{}} : C.Outcome}
   %Equal.sym(Bool, C.vars_in(C.len(s1), d), False{}, vd) :
@@ -1714,9 +1717,9 @@ def Laws.if_exit_check_true(ps, j, it, c, t, f, d, s, s1, vc, hc, ht, vd):
 
 def Laws.if_exit_check_false(ps, j, it, c, t, f, d, s, s1, vc, hc, hf, vd):
   %Equal.sym(Bool, C.vars_in(C.len(s), c), True{}, vc) :
-    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{C.SCheck{}} : C.Outcome}
+    {C.chk(_, C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{C.SCheck{}} : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(c, s)), False{}, hc) :
-    {C.chk(True{}, C.ifsel(_, d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}))) == C.RStop{C.SCheck{}} : C.Outcome}
+    {C.chk(True{}, C.ifsel(_, d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}))) == C.RStop{C.SCheck{}} : C.Outcome}
   %Equal.sym(C.Outcome, C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), C.ROk{s1}, hf) :
     {C.exit(False{}, d, _) == C.RStop{C.SCheck{}} : C.Outcome}
   %Equal.sym(Bool, C.vars_in(C.len(s1), d), False{}, vd) :
@@ -1812,141 +1815,141 @@ def Laws.loop_check_entry(ps, j, a, b, r, c, it, first, s, va):
   match it:
     case 0n:
       %Equal.sym(Bool, C.vars_in(C.len(s), a), False{}, va) :
-        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{C.SCheck{}} : C.Outcome}
       {==}
     case 1n+i:
       %Equal.sym(Bool, C.vars_in(C.len(s), a), False{}, va) :
-        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.RStop{C.SCheck{}} : C.Outcome}
       {==}
 
 def Laws.loop_assert_entry(ps, j, a, b, r, c, it, first, s, va, ha):
   match it:
     case 0n:
       %Equal.sym(Bool, C.vars_in(C.len(s), a), True{}, va) :
-        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{C.SAssert{}} : C.Outcome}
+        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{C.SAssert{}} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(a, s)), Bool.not(first), ha) :
-        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{C.SAssert{}} : C.Outcome}
+        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{C.SAssert{}} : C.Outcome}
       %Equal.sym(Bool, C.beq(Bool.not(first), first), False{}, beq_not(first)) :
-        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{C.SAssert{}} : C.Outcome}
+        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{C.SAssert{}} : C.Outcome}
       {==}
     case 1n+i:
       %Equal.sym(Bool, C.vars_in(C.len(s), a), True{}, va) :
-        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.RStop{C.SAssert{}} : C.Outcome}
+        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.RStop{C.SAssert{}} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(a, s)), Bool.not(first), ha) :
-        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.RStop{C.SAssert{}} : C.Outcome}
+        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.RStop{C.SAssert{}} : C.Outcome}
       %Equal.sym(Bool, C.beq(Bool.not(first), first), False{}, beq_not(first)) :
-        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.RStop{C.SAssert{}} : C.Outcome}
+        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.RStop{C.SAssert{}} : C.Outcome}
       {==}
 
 def Laws.loop_body_stop(ps, j, a, b, r, c, it, first, s, va, ha, w, hb):
   match it:
     case 0n:
       %Equal.sym(Bool, C.vars_in(C.len(s), a), True{}, va) :
-        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{w} : C.Outcome}
+        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{w} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(a, s)), first, ha) :
-        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{w} : C.Outcome}
+        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{w} : C.Outcome}
       %Equal.sym(Bool, C.beq(first, first), True{}, beq_refl(first)) :
-        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{w} : C.Outcome}
+        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{w} : C.Outcome}
       %Equal.sym(C.Outcome, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{w}, hb) :
-        {C.lb(c, _, C.RStop{C.SFuel{}}) == C.RStop{w} : C.Outcome}
+        {C.lb(c, _, ys => C.RStop{C.SFuel{}}) == C.RStop{w} : C.Outcome}
       {==}
     case 1n+i:
       %Equal.sym(Bool, C.vars_in(C.len(s), a), True{}, va) :
-        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.RStop{w} : C.Outcome}
+        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.RStop{w} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(a, s)), first, ha) :
-        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.RStop{w} : C.Outcome}
+        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.RStop{w} : C.Outcome}
       %Equal.sym(Bool, C.beq(first, first), True{}, beq_refl(first)) :
-        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.RStop{w} : C.Outcome}
+        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.RStop{w} : C.Outcome}
       %Equal.sym(C.Outcome, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{w}, hb) :
-        {C.lb(c, _, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, _))) == C.RStop{w} : C.Outcome}
+        {C.lb(c, _, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))) == C.RStop{w} : C.Outcome}
       {==}
 
 def Laws.loop_check_exit(ps, j, a, b, r, c, it, first, s, y, va, ha, hb, vc):
   match it:
     case 0n:
       %Equal.sym(Bool, C.vars_in(C.len(s), a), True{}, va) :
-        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{C.SCheck{}} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(a, s)), first, ha) :
-        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{C.SCheck{}} : C.Outcome}
       %Equal.sym(Bool, C.beq(first, first), True{}, beq_refl(first)) :
-        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{C.SCheck{}} : C.Outcome}
       %Equal.sym(C.Outcome, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.ROk{y}, hb) :
-        {C.lb(c, _, C.RStop{C.SFuel{}}) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.lb(c, _, ys => C.RStop{C.SFuel{}}) == C.RStop{C.SCheck{}} : C.Outcome}
       %Equal.sym(Bool, C.vars_in(C.len(y), c), False{}, vc) :
-        {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, C.RStop{C.SFuel{}})) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, ys => C.RStop{C.SFuel{}})) == C.RStop{C.SCheck{}} : C.Outcome}
       {==}
     case 1n+i:
       %Equal.sym(Bool, C.vars_in(C.len(s), a), True{}, va) :
-        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.RStop{C.SCheck{}} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(a, s)), first, ha) :
-        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.RStop{C.SCheck{}} : C.Outcome}
       %Equal.sym(Bool, C.beq(first, first), True{}, beq_refl(first)) :
-        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.RStop{C.SCheck{}} : C.Outcome}
       %Equal.sym(C.Outcome, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.ROk{y}, hb) :
-        {C.lb(c, _, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, _))) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.lb(c, _, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))) == C.RStop{C.SCheck{}} : C.Outcome}
       %Equal.sym(Bool, C.vars_in(C.len(y), c), False{}, vc) :
-        {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})))) == C.RStop{C.SCheck{}} : C.Outcome}
+        {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})))) == C.RStop{C.SCheck{}} : C.Outcome}
       {==}
 
 def Laws.loop_done(ps, j, a, b, r, c, it, first, s, y, va, ha, hb, vc, hc):
   match it:
     case 0n:
       %Equal.sym(Bool, C.vars_in(C.len(s), a), True{}, va) :
-        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.ROk{y} : C.Outcome}
+        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.ROk{y} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(a, s)), first, ha) :
-        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.ROk{y} : C.Outcome}
+        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.ROk{y} : C.Outcome}
       %Equal.sym(Bool, C.beq(first, first), True{}, beq_refl(first)) :
-        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.ROk{y} : C.Outcome}
+        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.ROk{y} : C.Outcome}
       %Equal.sym(C.Outcome, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.ROk{y}, hb) :
-        {C.lb(c, _, C.RStop{C.SFuel{}}) == C.ROk{y} : C.Outcome}
+        {C.lb(c, _, ys => C.RStop{C.SFuel{}}) == C.ROk{y} : C.Outcome}
       %Equal.sym(Bool, C.vars_in(C.len(y), c), True{}, vc) :
-        {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, C.RStop{C.SFuel{}})) == C.ROk{y} : C.Outcome}
+        {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, ys => C.RStop{C.SFuel{}})) == C.ROk{y} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(c, y)), True{}, hc) :
-        {C.chk(True{}, C.csel(_, y, C.RStop{C.SFuel{}})) == C.ROk{y} : C.Outcome}
+        {C.chk(True{}, C.csel(_, y, ys => C.RStop{C.SFuel{}})) == C.ROk{y} : C.Outcome}
       {==}
     case 1n+i:
       %Equal.sym(Bool, C.vars_in(C.len(s), a), True{}, va) :
-        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.ROk{y} : C.Outcome}
+        {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.ROk{y} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(a, s)), first, ha) :
-        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.ROk{y} : C.Outcome}
+        {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.ROk{y} : C.Outcome}
       %Equal.sym(Bool, C.beq(first, first), True{}, beq_refl(first)) :
-        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.ROk{y} : C.Outcome}
+        {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.ROk{y} : C.Outcome}
       %Equal.sym(C.Outcome, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.ROk{y}, hb) :
-        {C.lb(c, _, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, _))) == C.ROk{y} : C.Outcome}
+        {C.lb(c, _, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))) == C.ROk{y} : C.Outcome}
       %Equal.sym(Bool, C.vars_in(C.len(y), c), True{}, vc) :
-        {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})))) == C.ROk{y} : C.Outcome}
+        {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})))) == C.ROk{y} : C.Outcome}
       %Equal.sym(Bool, C.truth(C.eval(c, y)), True{}, hc) :
-        {C.chk(True{}, C.csel(_, y, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})))) == C.ROk{y} : C.Outcome}
+        {C.chk(True{}, C.csel(_, y, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})))) == C.ROk{y} : C.Outcome}
       {==}
 
 def Laws.loop_out(ps, j, a, b, r, c, first, s, y, va, ha, hb, vc, hc):
   %Equal.sym(Bool, C.vars_in(C.len(s), a), True{}, va) :
-    {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{C.SFuel{}} : C.Outcome}
+    {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{C.SFuel{}} : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(a, s)), first, ha) :
-    {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{C.SFuel{}} : C.Outcome}
+    {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{C.SFuel{}} : C.Outcome}
   %Equal.sym(Bool, C.beq(first, first), True{}, beq_refl(first)) :
-    {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}))) == C.RStop{C.SFuel{}} : C.Outcome}
+    {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}))) == C.RStop{C.SFuel{}} : C.Outcome}
   %Equal.sym(C.Outcome, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.ROk{y}, hb) :
-    {C.lb(c, _, C.RStop{C.SFuel{}}) == C.RStop{C.SFuel{}} : C.Outcome}
+    {C.lb(c, _, ys => C.RStop{C.SFuel{}}) == C.RStop{C.SFuel{}} : C.Outcome}
   %Equal.sym(Bool, C.vars_in(C.len(y), c), True{}, vc) :
-    {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, C.RStop{C.SFuel{}})) == C.RStop{C.SFuel{}} : C.Outcome}
+    {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, ys => C.RStop{C.SFuel{}})) == C.RStop{C.SFuel{}} : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(c, y)), False{}, hc) :
-    {C.chk(True{}, C.csel(_, y, C.RStop{C.SFuel{}})) == C.RStop{C.SFuel{}} : C.Outcome}
+    {C.chk(True{}, C.csel(_, y, ys => C.RStop{C.SFuel{}})) == C.RStop{C.SFuel{}} : C.Outcome}
   {==}
 
 def Laws.loop_again(ps, j, a, b, r, c, first, s, i, y, va, ha, hb, vc, hc):
   %Equal.sym(Bool, C.vars_in(C.len(s), a), True{}, va) :
-    {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
+    {C.chk(_, C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(a, s)), first, ha) :
-    {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
+    {C.chk(True{}, C.pass(C.beq(_, first), C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
   %Equal.sym(Bool, C.beq(first, first), True{}, beq_refl(first)) :
-    {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
+    {C.chk(True{}, C.pass(_, C.lb(c, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
   %Equal.sym(C.Outcome, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.ROk{y}, hb) :
-    {C.lb(c, _, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, _))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
+    {C.lb(c, _, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
   %Equal.sym(Bool, C.vars_in(C.len(y), c), True{}, vc) :
-    {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
+    {C.chk(_, C.csel(C.truth(C.eval(c, y)), y, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
   %Equal.sym(Bool, C.truth(C.eval(c, y)), False{}, hc) :
-    {C.chk(True{}, C.csel(_, y, C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
+    {C.chk(True{}, C.csel(_, y, ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})))) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
   {==}
 
 def Laws.example_loop_wf():
@@ -2008,7 +2011,7 @@ def Laws.upd_frame(op, s, x, y, k, ne):
 # Length
 # ------
 
-def chk_len(b: Bool, +r: C.Outcome, +l: Nat, +h: {Laws.olen(r, l) == l : Nat}) -> {Laws.olen(C.chk(b, r), l) == l : Nat}:
+def chk_len(b: Bool, -r: C.Outcome, +l: Nat, +h: {Laws.olen(r, l) == l : Nat}) -> {Laws.olen(C.chk(b, r), l) == l : Nat}:
   match b:
     case True{}:
       h
@@ -2031,14 +2034,14 @@ def exit_len(+expect: Bool, +d: C.Exp, +r: C.Outcome, +l: Nat, +h: {Laws.olen(r,
     case C.RStop{w}:
       {==}
 
-def if_len(bc: Bool, +d: C.Exp, +rt: C.Outcome, +rf: C.Outcome, +l: Nat,
-  +ht: {Laws.olen(rt, l) == l : Nat}, +hf: {Laws.olen(rf, l) == l : Nat}) ->
-  {Laws.olen(C.ifsel(bc, d, rt, rf), l) == l : Nat}:
+def if_len(bc: Bool, +d: C.Exp, +s: C.Store, rt: C.Store -> C.Outcome, rf: C.Store -> C.Outcome, +l: Nat,
+  +ht: {Laws.olen(rt(s), l) == l : Nat}, +hf: {Laws.olen(rf(s), l) == l : Nat}) ->
+  {Laws.olen(C.ifsel(bc, d, s, rt, rf), l) == l : Nat}:
   match bc:
     case True{}:
-      exit_len(True{}, d, rt, l, ht)
+      exit_len(True{}, d, rt(s), l, ht)
     case False{}:
-      exit_len(False{}, d, rf, l, hf)
+      exit_len(False{}, d, rf(s), l, hf)
 
 def upsel_len(b: Bool, +op: C.Op, +s: C.Store, +x: Nat, +e: C.Exp) ->
   {Laws.olen(C.upsel(b, op, s, x, e), C.len(s)) == C.len(s) : Nat}:
@@ -2068,15 +2071,19 @@ def pass_len(ok: Bool, +x: C.Outcome, +l: Nat, +h: {Laws.olen(x, l) == l : Nat})
     case False{}:
       {==}
 
-def csel_len(bc: Bool, +y0: C.Store, +k: C.Outcome, +l: Nat, +h0: {C.len(y0) == l : Nat}, +hk: {Laws.olen(k, l) == l : Nat}) ->
+# k is the loop's continuation; hk gives its length on every store of l
+# variables
+def csel_len(bc: Bool, +y0: C.Store, -k: C.Store -> C.Outcome, +l: Nat, +h0: {C.len(y0) == l : Nat},
+  hk: @y:C.Store -> @h:{C.len(y) == l : Nat} -> {Laws.olen(k(y), l) == l : Nat}) ->
   {Laws.olen(C.csel(bc, y0, k), l) == l : Nat}:
   match bc:
     case True{}:
       h0
     case False{}:
-      hk
+      hk(y0, h0)
 
-def lb_len(+d: C.Exp, +o: C.Outcome, +k: C.Outcome, +l: Nat, +ho: {Laws.olen(o, l) == l : Nat}, +hk: {Laws.olen(k, l) == l : Nat}) ->
+def lb_len(+d: C.Exp, +o: C.Outcome, -k: C.Store -> C.Outcome, +l: Nat, +ho: {Laws.olen(o, l) == l : Nat},
+  hk: @y:C.Store -> @h:{C.len(y) == l : Nat} -> {Laws.olen(k(y), l) == l : Nat}) ->
   {Laws.olen(C.lb(d, o, k), l) == l : Nat}:
   match o:
     case C.ROk{y0}:
@@ -2112,8 +2119,8 @@ def Laws.length_kept(ps, k, c, it, first, st):
         case C.SIf{c, t, f, d}:
           match st:
             case C.ROk{s}:
-              chk_len(C.vars_in(C.len(s), c), C.ifsel(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s})), C.len(s),
-                if_len(C.truth(C.eval(c, s)), d, C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}), C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}), C.len(s),
+              chk_len(C.vars_in(C.len(s), c), C.ifsel(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs})), C.len(s),
+                if_len(C.truth(C.eval(c, s)), d, s, xs => C.exec(ps, 1n+j, t, it, True{}, C.ROk{xs}), xs => C.exec(ps, 1n+j, f, it, True{}, C.ROk{xs}), C.len(s),
                   Laws.length_kept(ps, 1n+j, t, it, True{}, C.ROk{s}), Laws.length_kept(ps, 1n+j, f, it, True{}, C.ROk{s})))
             case C.RStop{w}:
               {==}
@@ -2134,16 +2141,17 @@ def Laws.length_kept(ps, k, c, it, first, st):
             case 0n:
               match st:
                 case C.ROk{s}:
-                  chk_len(C.vars_in(C.len(s), a), C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}})), C.len(s),
-                    pass_len(C.beq(C.truth(C.eval(a, s)), first), C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}), C.len(s),
-                      lb_len(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.RStop{C.SFuel{}}, C.len(s), Laws.length_kept(ps, j, b, j, True{}, C.ROk{s}), {==})))
+                  chk_len(C.vars_in(C.len(s), a), C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}})), C.len(s),
+                    pass_len(C.beq(C.truth(C.eval(a, s)), first), C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}), C.len(s),
+                      lb_len(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.RStop{C.SFuel{}}, C.len(s), Laws.length_kept(ps, j, b, j, True{}, C.ROk{s}), y => h => {==})))
                 case C.RStop{w}:
                   {==}
             case 1n+i:
               match st:
                 case C.ROk{s}:
-                  chk_len(C.vars_in(C.len(s), a), C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))))), C.len(s),
-                    pass_len(C.beq(C.truth(C.eval(a, s)), first), C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})))), C.len(s),
-                      lb_len(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))), C.len(s), Laws.length_kept(ps, j, b, j, True{}, C.ROk{s}), seq_len(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})), C.len(s), Laws.length_kept(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}))), seq_len(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s}), C.len(s), Laws.length_kept(ps, j, r, j, True{}, C.exec(ps, j, b, j, True{}, C.ROk{s})), Laws.length_kept(ps, j, b, j, True{}, C.ROk{s}))))))
+                  chk_len(C.vars_in(C.len(s), a), C.pass(C.beq(C.truth(C.eval(a, s)), first), C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})))), C.len(s),
+                    pass_len(C.beq(C.truth(C.eval(a, s)), first), C.lb(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys}))), C.len(s),
+                      lb_len(d, C.exec(ps, j, b, j, True{}, C.ROk{s}), ys => C.exec(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{ys})), C.len(s), Laws.length_kept(ps, j, b, j, True{}, C.ROk{s}),
+                        +y => +h => seq_len(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y}), C.len(s), Laws.length_kept(ps, 1n+j, C.SLoop{a, b, r, d}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})), seq_len(ps, j, r, j, True{}, C.ROk{y}, C.len(s), Laws.length_kept(ps, j, r, j, True{}, C.ROk{y}), h)))))
                 case C.RStop{w}:
                   {==}

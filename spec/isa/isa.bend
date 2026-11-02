@@ -1,4 +1,5 @@
-# Recant PISA-T instruction set, v0 (issue #28): an executable definition.
+# Recant PISA-T instruction set, v0.1 (issues #28, #91): an executable
+# definition.
 #
 # PISA-T is the reversible machine interface of the Recant-Core (#2, #3):
 # the core semantics (spec/core) compiles to it, the emulator (#29) and the
@@ -14,8 +15,9 @@
 # - Harvard memories: program (encoded instruction words) and data, both
 #   lists indexed by a 32-bit address; an address past the end traps (TPc,
 #   TMem), so the physical size is the list length.
-# - park flags (one word per register: 1 = parked, 0 = not; any other value
-#   fails both checks), the input stream and the output log.
+# - park flags (one word per register: 0 = live, 1 = parked at the peak
+#   by PARK, 2 = NullZero by PARKZ; any other value fails every check), the
+#   input stream and the output log.
 #
 # Step [R-STEP]. Forward: execute the instruction at PC, then
 # PC := PC + delta(BR). Backward: PC := PC - delta(BR), then execute the
@@ -149,6 +151,76 @@ def shrk(+k: Nat, +w: Word(32n)) -> Word(32n):
     case 1n+p:
       shrk(p, Word.shr(32n, w))
 
+# the most significant bit of a (1 + n)-bit word, and the word without it
+def wlast(+n: Nat, +w: Word(1n+n)) -> Bool:
+  match n:
+    case 0n:
+      match w:
+        case WCon{b, t}:
+          b
+    case 1n+p:
+      match w:
+        case WCon{b, t}:
+          wlast(p, t)
+
+def winit(+n: Nat, +w: Word(1n+n)) -> Word(n):
+  match n:
+    case 0n:
+      WNil{}
+    case 1n+p:
+      match w:
+        case WCon{b, t}:
+          WCon{b, winit(p, t)}
+
+# w with bit b added as the new most significant bit
+def wsnoc(+n: Nat, +w: Word(n), +b: Bool) -> Word(1n+n):
+  match n:
+    case 0n:
+      match w:
+        case WNil{}:
+          WCon{b, WNil{}}
+    case 1n+p:
+      match w:
+        case WCon{h, t}:
+          WCon{h, wsnoc(p, t, b)}
+
+# [R-ROT] rotate left / right by one bit: left moves bit i to bit i + 1 and
+# bit 31 to bit 0; right is its inverse
+def rotl1(+w: Word(32n)) -> Word(32n):
+  WCon{wlast(31n, w), winit(31n, w)}
+
+def rotr1(+w: Word(32n)) -> Word(32n):
+  match w:
+    case WCon{b, t}:
+      wsnoc(31n, t, b)
+
+# rotate left / right by k bits (k = 0 is the identity)
+def rotlk(+k: Nat, +w: Word(32n)) -> Word(32n):
+  match k:
+    case 0n:
+      w
+    case 1n+p:
+      rotl1(rotlk(p, w))
+
+def rotrk(+k: Nat, +w: Word(32n)) -> Word(32n):
+  match k:
+    case 0n:
+      w
+    case 1n+p:
+      rotrk(p, rotr1(w))
+
+# 1 if b, else 0
+def b2w(+b: Bool) -> Word(32n):
+  match b:
+    case True{}:
+      lit(1)
+    case False{}:
+      Word.zero(32n)
+
+# [R-LTU] unsigned a < b as a word (1 or 0), as core.bend's ELt
+def ltu(+a: Word(32n), +b: Word(32n)) -> Word(32n):
+  b2w(Cmp.is_lt(Word.cmp(32n, a, b)))
+
 # Nat order and identity
 def lt(+x: Nat, +n: Nat) -> Bool:
   match x n:
@@ -249,6 +321,9 @@ type Instr is Data:
   IBurn{d: Word(5n)}
   IIn{d: Word(5n)}
   IOut{s: Word(5n)}
+  IRotl{d: Word(5n), sh: Word(5n)}
+  IRotr{d: Word(5n), sh: Word(5n)}
+  ISltux{d: Word(5n), a: Word(5n), b: Word(5n)}
   IIllegal{}
 
 # Machine state
@@ -357,10 +432,11 @@ def rexists(+m: Mach, +r: Word(5n)) -> Bool:
     case Mach{pc, br, dir, regs, pk, mem, prog, inp, out}:
       Bool.and(lt(rn(r), len(regs)), lt(rn(r), len(pk)))
 
-def parked(+m: Mach, +r: Word(5n)) -> Bool:
+# is the park flag of r exactly v? (1: parked at the peak, 2: NullZero)
+def parked(+m: Mach, +r: Word(5n), +v: Word(32n)) -> Bool:
   match m:
     case Mach{pc, br, dir, regs, pk, mem, prog, inp, out}:
-      weq(32n, get(pk, rn(r)), lit(1))
+      weq(32n, get(pk, rn(r)), v)
 
 def unparked(+m: Mach, +r: Word(5n)) -> Bool:
   match m:
@@ -380,7 +456,8 @@ def wsame(+a: Word(32n), +b: Word(32n)) -> Bool:
   weq(32n, a, b)
 
 # The registers an instruction names, each of which must exist [TReg]
-# and, except for WAKE and WAKEZ, must not be parked [TPark].
+# and, except for WAKE and WAKEZ, must not be parked (flag exactly 0)
+# [TPark].
 type Regs is Data:
   RNil{}
   RCons{r: Word(5n), rest: Regs}
@@ -447,6 +524,12 @@ def operands(+i: Instr) -> Regs:
       RCons{d, RNil{}}
     case IOut{s}:
       RCons{s, RNil{}}
+    case IRotl{d, sh}:
+      RCons{d, RNil{}}
+    case IRotr{d, sh}:
+      RCons{d, RNil{}}
+    case ISltux{d, a, b}:
+      RCons{d, RCons{a, RCons{b, RNil{}}}}
     case IIllegal{}:
       RNil{}
 
@@ -528,6 +611,12 @@ def wakes(+i: Instr) -> Bool:
       False{}
     case IOut{s}:
       False{}
+    case IRotl{d, sh}:
+      False{}
+    case IRotr{d, sh}:
+      False{}
+    case ISltux{d, a, b}:
+      False{}
     case IIllegal{}:
       False{}
 
@@ -595,13 +684,6 @@ def come_from(+taken: Bool, +off: Word(32n), +m: Mach) -> Res:
     case False{}:
       brz(m, Run{m})
 
-def park_set(+m: Mach, +d: Word(5n), +flag: Bool) -> Mach:
-  match flag:
-    case True{}:
-      setpk(m, d, lit(1))
-    case False{}:
-      setpk(m, d, Word.zero(32n))
-
 def take_input(+m: Mach, +d: Word(5n)) -> Res:
   match m:
     case Mach{pc, br, dir, regs, pk, mem, prog, inp, out}:
@@ -616,8 +698,9 @@ def emit(+m: Mach, +v: Word(32n)) -> Mach:
     case Mach{pc, br, dir, regs, pk, mem, prog, inp, out}:
       Mach{pc, br, dir, regs, pk, mem, prog, inp, WCons{v, out}}
 
-# Plain instructions (ALU, swaps, memory) check the same conditions in
-# both directions; their backward effect undoes their forward effect.
+# Plain instructions (ALU, rotations, compare, swaps, memory) check the
+# same conditions in both directions; their backward effect undoes their
+# forward effect.
 type Chk is Data:
   Ok{}
   Bad{why: Why}
@@ -672,6 +755,12 @@ def guard(+i: Instr, +m: Mach) -> Chk:
       g1(m, d, rsame(d, a), first(addr_ok(m, a), TMem{}, Ok{}))
     case IMxor{d, a}:
       g1(m, d, rsame(d, a), first(addr_ok(m, a), TMem{}, Ok{}))
+    case IRotl{d, sh}:
+      g1(m, d, False{}, Ok{})
+    case IRotr{d, sh}:
+      g1(m, d, False{}, Ok{})
+    case ISltux{d, a, b}:
+      g1(m, d, Bool.or(rsame(d, a), rsame(d, b)), Ok{})
     case IHalt{}:
       Ok{}
     case IBnz{s, off}:
@@ -738,6 +827,12 @@ def apply(+i: Instr, +m: Mach) -> Mach:
       exch(m, d, a)
     case IMxor{d, a}:
       xorv(m, d, mget(m, Word.to_nat(32n, reg(m, a))))
+    case IRotl{d, sh}:
+      setreg(m, d, rotlk(rn(sh), reg(m, d)))
+    case IRotr{d, sh}:
+      setreg(m, d, rotrk(rn(sh), reg(m, d)))
+    case ISltux{d, a, b}:
+      xorv(m, d, ltu(reg(m, a), reg(m, b)))
     case IHalt{}:
       m
     case IBnz{s, off}:
@@ -804,6 +899,12 @@ def unapply(+i: Instr, +m: Mach) -> Mach:
       apply(IExch{d, a}, m)
     case IMxor{d, a}:
       apply(IMxor{d, a}, m)
+    case IRotl{d, sh}:
+      apply(IRotr{d, sh}, m)
+    case IRotr{d, sh}:
+      apply(IRotl{d, sh}, m)
+    case ISltux{d, a, b}:
+      apply(ISltux{d, a, b}, m)
     case IHalt{}:
       m
     case IBnz{s, off}:
@@ -878,6 +979,12 @@ def fwd(+i: Instr, +m: Mach) -> Res:
       plain(IExch{d, a}, m)
     case IMxor{d, a}:
       plain(IMxor{d, a}, m)
+    case IRotl{d, sh}:
+      plain(IRotl{d, sh}, m)
+    case IRotr{d, sh}:
+      plain(IRotr{d, sh}, m)
+    case ISltux{d, a, b}:
+      plain(ISltux{d, a, b}, m)
     case IBnz{s, off}:
       br_from(nonzero(32n, reg(m, s)), sext16(off), m)
     case ICbnz{s, off}:
@@ -893,13 +1000,13 @@ def fwd(+i: Instr, +m: Mach) -> Res:
     case ISwapbr{d}:
       dst(m, d, Run{setbr(setreg(m, d, brof(m)), reg(m, d))})
     case IPark{d}:
-      brz(m, dst(m, d, Run{park_set(m, d, True{})}))
+      brz(m, dst(m, d, Run{setpk(m, d, lit(1))}))
     case IWake{d}:
-      brz(m, dst(m, d, chk(parked(m, d), TPark{}, m, Run{park_set(m, d, False{})})))
+      brz(m, dst(m, d, chk(parked(m, d, lit(1)), TPark{}, m, Run{setpk(m, d, Word.zero(32n))})))
     case IParkz{d}:
-      brz(m, dst(m, d, chk(isz(reg(m, d)), TNull{}, m, Run{park_set(m, d, True{})})))
+      brz(m, dst(m, d, chk(isz(reg(m, d)), TNull{}, m, Run{setpk(m, d, lit(2))})))
     case IWakez{d}:
-      brz(m, dst(m, d, chk(parked(m, d), TPark{}, m, chk(isz(reg(m, d)), TNull{}, m, Run{park_set(m, d, False{})}))))
+      brz(m, dst(m, d, chk(parked(m, d, lit(2)), TPark{}, m, chk(isz(reg(m, d)), TNull{}, m, Run{setpk(m, d, Word.zero(32n))}))))
     case IBurn{d}:
       brz(m, dst(m, d, Run{setreg(m, d, Word.zero(32n))}))
     case IIn{d}:
@@ -947,6 +1054,12 @@ def bwd(+i: Instr, +m: Mach) -> Res:
       unplain(IExch{d, a}, m)
     case IMxor{d, a}:
       unplain(IMxor{d, a}, m)
+    case IRotl{d, sh}:
+      unplain(IRotl{d, sh}, m)
+    case IRotr{d, sh}:
+      unplain(IRotr{d, sh}, m)
+    case ISltux{d, a, b}:
+      unplain(ISltux{d, a, b}, m)
     case IBnz{s, off}:
       come_from(nonzero(32n, reg(m, s)), sext16(off), m)
     case ICbnz{s, off}:
@@ -962,13 +1075,13 @@ def bwd(+i: Instr, +m: Mach) -> Res:
     case ISwapbr{d}:
       dst(m, d, Run{setbr(setreg(m, d, brof(m)), reg(m, d))})
     case IPark{d}:
-      brz(m, dst(m, d, chk(parked(m, d), TPark{}, m, Run{park_set(m, d, False{})})))
+      brz(m, dst(m, d, chk(parked(m, d, lit(1)), TPark{}, m, Run{setpk(m, d, Word.zero(32n))})))
     case IWake{d}:
-      brz(m, dst(m, d, Run{park_set(m, d, True{})}))
+      brz(m, dst(m, d, Run{setpk(m, d, lit(1))}))
     case IParkz{d}:
-      brz(m, dst(m, d, chk(parked(m, d), TPark{}, m, chk(isz(reg(m, d)), TNull{}, m, Run{park_set(m, d, False{})}))))
+      brz(m, dst(m, d, chk(parked(m, d, lit(2)), TPark{}, m, chk(isz(reg(m, d)), TNull{}, m, Run{setpk(m, d, Word.zero(32n))}))))
     case IWakez{d}:
-      brz(m, dst(m, d, chk(isz(reg(m, d)), TNull{}, m, Run{park_set(m, d, True{})})))
+      brz(m, dst(m, d, chk(isz(reg(m, d)), TNull{}, m, Run{setpk(m, d, lit(2))})))
     case IBurn{d}:
       Stop{THorizon{}, m}
     case IIn{d}:
@@ -1042,6 +1155,12 @@ def bwakes(+i: Instr) -> Bool:
       False{}
     case IOut{s}:
       False{}
+    case IRotl{d, sh}:
+      False{}
+    case IRotr{d, sh}:
+      False{}
+    case ISltux{d, a, b}:
+      False{}
     case IIllegal{}:
       False{}
 
@@ -1053,6 +1172,9 @@ def bopchk(+m: Mach, +i: Instr, +r: Res) -> Res:
 
 # Encoding [R-ENC]
 # ----------------
+#
+# ROTL/ROTR (30, 31): d in 21..25, shift amount in 6..10, every other field
+# bit 0. SLTUX (32): d, a, b as ANDX. Opcodes 33..63 are illegal.
 #
 # 32 bits, least significant first: fields, then the 6-bit opcode in bits
 # 26..31. Register fields: d in 21..25 (also the s of branches and
@@ -1144,6 +1266,12 @@ def encode(+i: Instr) -> Word(32n):
       enc(28, f3(d, z(5n), z(5n)))
     case IOut{s}:
       enc(29, f3(s, z(5n), z(5n)))
+    case IRotl{d, sh}:
+      enc(30, fsh(d, z(5n), sh))
+    case IRotr{d, sh}:
+      enc(31, fsh(d, z(5n), sh))
+    case ISltux{d, a, b}:
+      enc(32, f3(d, a, b))
     case IIllegal{}:
       enc(63, z(26n))
 
@@ -1285,7 +1413,19 @@ def dec(+k: Nat, +f: Word(26n)) -> Instr:
                                                                                                                         case 0n:
                                                                                                                           IOut{fd(f)}
                                                                                                                         case 1n+k30:
-                                                                                                                          IIllegal{}
+                                                                                                                          match k30:
+                                                                                                                            case 0n:
+                                                                                                                              IRotl{fd(f), fshamt(f)}
+                                                                                                                            case 1n+k31:
+                                                                                                                              match k31:
+                                                                                                                                case 0n:
+                                                                                                                                  IRotr{fd(f), fshamt(f)}
+                                                                                                                                case 1n+k32:
+                                                                                                                                  match k32:
+                                                                                                                                    case 0n:
+                                                                                                                                      ISltux{fd(f), fa(f), fb(f)}
+                                                                                                                                    case 1n+k33:
+                                                                                                                                      IIllegal{}
 
 # the instruction an opcode and its fields name, before the canonical check
 def decode_raw(+w: Word(32n)) -> Instr:

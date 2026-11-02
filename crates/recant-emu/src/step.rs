@@ -9,7 +9,7 @@
 
 use crate::encoding::decode;
 use crate::isa::{Instr, Reg, sext16, zext16};
-use crate::machine::{Dir, Machine, Res, Trap};
+use crate::machine::{Dir, LIVE, Machine, NULL_ZERO, PEAK, Res, Trap};
 
 /// Fail with `why` unless `ok`.
 fn chk(ok: bool, why: Trap) -> Result<(), Trap> {
@@ -48,10 +48,15 @@ fn g1(m: &Machine, d: Reg, alias: bool) -> Result<(), Trap> {
 fn guard(i: Instr, m: &Machine) -> Result<(), Trap> {
     match i {
         Instr::Add { d, s } | Instr::Sub { d, s } | Instr::Xor { d, s } => g1(m, d, d == s),
-        Instr::Neg { d } | Instr::Addi { d, .. } | Instr::Xori { d, .. } => g1(m, d, false),
-        Instr::Andx { d, a, b } | Instr::Orx { d, a, b } | Instr::Mac { d, a, b } => {
-            g1(m, d, d == a || d == b)
-        }
+        Instr::Neg { d }
+        | Instr::Addi { d, .. }
+        | Instr::Xori { d, .. }
+        | Instr::Rotl { d, .. }
+        | Instr::Rotr { d, .. } => g1(m, d, false),
+        Instr::Andx { d, a, b }
+        | Instr::Orx { d, a, b }
+        | Instr::Mac { d, a, b }
+        | Instr::Sltux { d, a, b } => g1(m, d, d == a || d == b),
         Instr::Sllx { d, a, .. } | Instr::Srlx { d, a, .. } => g1(m, d, d == a),
         Instr::Swap { a, b } => {
             g1(m, a, a == b)?;
@@ -77,7 +82,8 @@ fn swap_regs(m: &mut Machine, a: Reg, b: Reg) {
 }
 
 /// `apply` (`back = false`) and `unapply` (`back = true`): the effect of a
-/// plain instruction and its undo. Only ADD, SUB, ADDI and MAC differ.
+/// plain instruction and its undo. Only ADD, SUB, ADDI and MAC (add or
+/// subtract) and ROTL and ROTR (rotate left or right) differ.
 fn effect(i: Instr, m: &mut Machine, back: bool) {
     let acc = |m: &mut Machine, d: Reg, v: u32, sub: bool| {
         let x = m.reg(d);
@@ -106,6 +112,9 @@ fn effect(i: Instr, m: &mut Machine, back: bool) {
         Instr::Orx { d, a, b } => xor(m, d, m.reg(a) | m.reg(b)),
         Instr::Sllx { d, a, sh } => xor(m, d, m.reg(a) << sh.bits()),
         Instr::Srlx { d, a, sh } => xor(m, d, m.reg(a) >> sh.bits()),
+        Instr::Rotl { d, sh } => rot(m, d, sh, back),
+        Instr::Rotr { d, sh } => rot(m, d, sh, !back),
+        Instr::Sltux { d, a, b } => xor(m, d, u32::from(m.reg(a) < m.reg(b))),
         Instr::Swap { a, b } => swap_regs(m, a, b),
         Instr::Cswap { c, a, b } => {
             if m.reg(c) != 0 {
@@ -121,6 +130,21 @@ fn effect(i: Instr, m: &mut Machine, back: bool) {
         Instr::Mxor { d, a } => xor(m, d, m.mem[m.reg(a) as usize]),
         _ => {}
     }
+}
+
+/// `rotlk` (`right = false`) or `rotrk` (`right = true`) of `rd` by `sh`
+/// bits, in place; `sh = 0` is the identity.
+fn rot(m: &mut Machine, d: Reg, sh: Reg, right: bool) {
+    let x = m.reg(d);
+    let k = sh.bits();
+    m.set_reg(
+        d,
+        if right {
+            x.rotate_right(k)
+        } else {
+            x.rotate_left(k)
+        },
+    );
 }
 
 /// `plain` / `unplain`
@@ -160,28 +184,36 @@ fn swapbr(m: &mut Machine, d: Reg) -> Result<(), Trap> {
     Ok(())
 }
 
-/// Park `d` (`PARK` forward, `WAKE` backward); with `zero`, `d` must be 0
-/// (`PARKZ` forward, `WAKEZ` backward).
+/// The park flag a park sets and a wake requires: [`NULL_ZERO`] for
+/// `PARKZ`/`WAKEZ` (`zero`), [`PEAK`] for `PARK`/`WAKE`.
+fn park_state(zero: bool) -> u32 {
+    if zero { NULL_ZERO } else { PEAK }
+}
+
+/// Park `d`, flag 0 -> 1 (`PARK` forward, `WAKE` backward); with `zero`,
+/// `d` must be 0 and the flag becomes 2 (`PARKZ` forward, `WAKEZ`
+/// backward). The operand check has required the flag to be 0.
 fn park(m: &mut Machine, d: Reg, zero: bool) -> Result<(), Trap> {
     brz(m)?;
     dst(d)?;
     if zero {
         chk(m.reg(d) == 0, Trap::TNull)?;
     }
-    m.set_park(d, true);
+    m.set_park(d, park_state(zero));
     Ok(())
 }
 
-/// Wake `d`, which must be parked (`WAKE` forward, `PARK` backward); with
-/// `zero`, `d` must be 0 (`WAKEZ` forward, `PARKZ` backward).
+/// Wake `d`, flag 1 -> 0 (`WAKE` forward, `PARK` backward); with `zero`,
+/// flag 2 -> 0 and `d` must be 0 (`WAKEZ` forward, `PARKZ` backward). Any
+/// other flag, including the other park state, stops with `TPark`.
 fn wake(m: &mut Machine, d: Reg, zero: bool) -> Result<(), Trap> {
     brz(m)?;
     dst(d)?;
-    chk(m.parked(d), Trap::TPark)?;
+    chk(m.parked(d, park_state(zero)), Trap::TPark)?;
     if zero {
         chk(m.reg(d) == 0, Trap::TNull)?;
     }
-    m.set_park(d, false);
+    m.set_park(d, LIVE);
     Ok(())
 }
 

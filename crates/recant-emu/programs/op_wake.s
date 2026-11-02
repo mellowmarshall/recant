@@ -1,4 +1,4 @@
-; WAKE rd: wake a parked rd (its flag becomes exactly 0); then it can be
+; WAKE rd: wake rd parked at the peak (flag 1 -> 0); then it can be
 ; read again. Backward, WAKE parks.
 .reg r1, 4
 .park r1, 1

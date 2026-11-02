@@ -35,7 +35,7 @@ fn programs() -> Vec<(String, Program, Report)> {
 #[test]
 fn every_program_states_and_meets_its_stops() {
     let all = programs();
-    assert!(all.len() >= 30 + 12 + 3, "only {} programs", all.len());
+    assert!(all.len() >= 33 + 12 + 3, "only {} programs", all.len());
     for (name, p, _) in &all {
         let has = |f: fn(&Expect) -> bool| p.expects.iter().any(f);
         assert!(
@@ -83,7 +83,7 @@ fn one_program_per_opcode_runs_forward_and_back() {
 fn programs_execute_every_opcode() {
     let all = programs();
     let done: BTreeSet<u32> = all.iter().flat_map(|(.., r)| r.executed.clone()).collect();
-    let want: BTreeSet<u32> = (1..30).collect();
+    let want: BTreeSet<u32> = (1..33).collect();
     assert_eq!(done, want);
     assert!(all.iter().any(|(.., r)| r.run.0 == Trap::THalt));
 }

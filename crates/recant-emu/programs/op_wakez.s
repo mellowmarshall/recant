@@ -1,6 +1,6 @@
-; WAKEZ rd: wake a parked rd that is 0. Backward, WAKEZ parks it (and
-; checks it is 0).
-.park r3, 1
+; WAKEZ rd: wake a NullZero rd (flag 2 -> 0) that is 0. Backward, WAKEZ
+; parks it as NullZero (and checks it is 0).
+.park r3, 2
 .expect run THalt 2
 .expect park r3 0
 .expect reg r3 2

@@ -1,4 +1,4 @@
-//! The PISA-T v0 instructions (`type Instr` of `spec/isa/isa.bend`).
+//! The PISA-T v0.1 instructions (`type Instr` of `spec/isa/isa.bend`).
 //!
 //! Field widths are those of the spec: a register field is 5 bits, an
 //! immediate or short offset 16 bits, a long offset 26 bits. [`Reg`] and
@@ -115,13 +115,13 @@ pub enum Instr {
     Cbra { off: Off26 },
     /// Opcode 22: exchange `BR` and `rd`.
     Swapbr { d: Reg },
-    /// Opcode 23: park `rd`.
+    /// Opcode 23: park `rd` at the peak (flag 0 -> 1).
     Park { d: Reg },
-    /// Opcode 24: wake `rd` (must be parked).
+    /// Opcode 24: wake `rd` (flag 1 -> 0).
     Wake { d: Reg },
-    /// Opcode 25: park `rd` (must be 0).
+    /// Opcode 25: park `rd` as NullZero (flag 0 -> 2; `rd` must be 0).
     Parkz { d: Reg },
-    /// Opcode 26: wake `rd` (must be parked and 0).
+    /// Opcode 26: wake `rd` (flag 2 -> 0; `rd` must be 0).
     Wakez { d: Reg },
     /// Opcode 27: `rd := 0`; a horizon.
     Burn { d: Reg },
@@ -129,7 +129,13 @@ pub enum Instr {
     In { d: Reg },
     /// Opcode 29: append `rs` to the output log; a horizon.
     Out { s: Reg },
-    /// Opcodes 30..=63 and every non-canonical word: stops with `TDecode`.
+    /// Opcode 30: `rd := rotl(rd, sh)`.
+    Rotl { d: Reg, sh: Reg },
+    /// Opcode 31: `rd := rotr(rd, sh)`.
+    Rotr { d: Reg, sh: Reg },
+    /// Opcode 32: `rd ^= (ra <u rb) ? 1 : 0` (unsigned compare).
+    Sltux { d: Reg, a: Reg, b: Reg },
+    /// Opcodes 33..=63 and every non-canonical word: stops with `TDecode`.
     Illegal,
 }
 
@@ -167,6 +173,9 @@ impl Instr {
             Instr::Burn { .. } => 27,
             Instr::In { .. } => 28,
             Instr::Out { .. } => 29,
+            Instr::Rotl { .. } => 30,
+            Instr::Rotr { .. } => 31,
+            Instr::Sltux { .. } => 32,
             Instr::Illegal => 63,
         }
     }
@@ -181,14 +190,16 @@ impl Instr {
 
     /// `operands`: the registers the instruction names, each of which must
     /// exist (`TReg`) and, except as [`Instr::wakes`] says, be unparked
-    /// (`TPark`). The shift amount of `SLLX`/`SRLX` is not a register.
+    /// (`TPark`). The shift amount of `SLLX`/`SRLX`/`ROTL`/`ROTR` is not a
+    /// register.
     pub fn operands(self) -> Vec<Reg> {
         match self {
             Instr::Halt | Instr::Bra { .. } | Instr::Cbra { .. } | Instr::Illegal => vec![],
             Instr::Add { d, s } | Instr::Sub { d, s } | Instr::Xor { d, s } => vec![d, s],
-            Instr::Andx { d, a, b } | Instr::Orx { d, a, b } | Instr::Mac { d, a, b } => {
-                vec![d, a, b]
-            }
+            Instr::Andx { d, a, b }
+            | Instr::Orx { d, a, b }
+            | Instr::Mac { d, a, b }
+            | Instr::Sltux { d, a, b } => vec![d, a, b],
             Instr::Sllx { d, a, .. } | Instr::Srlx { d, a, .. } => vec![d, a],
             Instr::Swap { a, b } => vec![a, b],
             Instr::Cswap { c, a, b } => vec![c, a, b],
@@ -207,7 +218,9 @@ impl Instr {
             | Instr::Parkz { d }
             | Instr::Wakez { d }
             | Instr::Burn { d }
-            | Instr::In { d } => vec![d],
+            | Instr::In { d }
+            | Instr::Rotl { d, .. }
+            | Instr::Rotr { d, .. } => vec![d],
         }
     }
 
@@ -233,8 +246,8 @@ impl Instr {
     }
 }
 
-/// Mnemonics indexed by opcode 0..=29.
-pub const MNEMONICS: [&str; 30] = [
+/// Mnemonics indexed by opcode 0..=32.
+pub const MNEMONICS: [&str; 33] = [
     "HALT",
     "ADD",
     "SUB",
@@ -265,4 +278,7 @@ pub const MNEMONICS: [&str; 30] = [
     "BURN",
     "IN_EXCH",
     "OUT_COMMIT",
+    "ROTL",
+    "ROTR",
+    "SLTUX",
 ];

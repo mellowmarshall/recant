@@ -99,13 +99,16 @@ pub struct Report {
     pub end: Machine,
 }
 
-/// Step until a stop, at most `limit` steps; check that the stopping step
-/// left the machine unchanged. Calls `each` with the step number and the
-/// machine after every completed step.
+/// Step with `step` until a stop, at most `limit` steps; check that the
+/// stopping step left the machine unchanged. Calls `each` with the step
+/// number and the machine after every completed step. A step that claims
+/// to have run an instruction past the end of program memory is a fault:
+/// the spec stops such a step with `TPc`.
 fn run_to_stop(
     m: &mut Machine,
     limit: u64,
     executed: &mut BTreeSet<u32>,
+    step: impl Fn(&mut Machine) -> Result<(), Trap>,
     mut each: impl FnMut(u64, &Machine) -> Result<(), String>,
 ) -> Result<(Trap, u64), String> {
     for n in 0..=limit {
@@ -123,7 +126,9 @@ fn run_to_stop(
                     Dir::Forward => before.pc,
                     Dir::Backward => m.pc,
                 };
-                let w = m.prog[at as usize];
+                let Some(&w) = m.prog.get(at as usize) else {
+                    return Err(format!("step {} ran past the program end", n + 1));
+                };
                 executed.insert(decode(w).opcode());
                 each(n + 1, m)?;
             }
@@ -160,7 +165,7 @@ pub fn check(p: &Program, limit: u64) -> Result<Report, String> {
     let mut executed = BTreeSet::new();
     let mut traj = vec![p.machine.clone()];
     let mut m = p.machine.clone();
-    let run = run_to_stop(&mut m, limit, &mut executed, |_, m| {
+    let run = run_to_stop(&mut m, limit, &mut executed, step, |_, m| {
         traj.push(m.clone());
         Ok(())
     })
@@ -171,7 +176,7 @@ pub fn check(p: &Program, limit: u64) -> Result<Report, String> {
     let dir = m.dir.flip();
     let mut b = m.with_dir(dir);
     let n = run.1 as usize;
-    let back = run_to_stop(&mut b, limit, &mut executed, |j, x| {
+    let back = run_to_stop(&mut b, limit, &mut executed, step, |j, x| {
         match n.checked_sub(j as usize) {
             Some(k) if *x != traj[k].with_dir(dir) => Err(format!(
                 "back step {j} gives {x:?}, but the run had {:?} there",
@@ -204,4 +209,27 @@ pub fn check(p: &Program, limit: u64) -> Result<Report, String> {
         executed,
         end: b,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A step that reports success for an instruction past the end of
+    /// program memory is reported as a fault, not a panic on the fetch.
+    #[test]
+    fn a_step_past_the_program_end_stops_with_tpc() {
+        let mut m = Machine::new(vec![0], 4, 0);
+        m.pc = 7;
+        let start = m.clone();
+        let mut executed = BTreeSet::new();
+        let jump = |m: &mut Machine| {
+            m.pc = m.pc.wrapping_add(1);
+            Ok(())
+        };
+        let r = run_to_stop(&mut m, 10, &mut executed, jump, |_, _| Ok(()));
+        assert_eq!(r, Err("step 1 ran past the program end".to_string()));
+        assert_ne!(m, start);
+        assert!(executed.is_empty());
+    }
 }

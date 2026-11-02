@@ -11,6 +11,8 @@
 use std::path::PathBuf;
 
 use recant_emu::asm::assemble;
+use recant_emu::encoding::encode;
+use recant_emu::isa::{Instr, Reg};
 use recant_emu::machine::{Dir, Machine, Res, Trap};
 use recant_emu::step::{run, step};
 
@@ -106,5 +108,54 @@ fn assembled_examples_boot_like_the_spec() {
             .join(file);
         let p = assemble(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(p.machine, boot(prog, Dir::Forward, 0, [0; 3]), "{file}");
+    }
+}
+
+/// The v0.1 instructions as the Bend 2 reference evaluates them:
+/// `encode(IRotl{r(1), r(5)})`, `encode(IRotr{r(31), r(31)})` and
+/// `encode(ISltux{r(3), r(4), r(5)})`; `rotlk(8, lit(0x12345678))`,
+/// `rotrk(31, lit(0x80000000))` and `ltu(lit(1), lit(0xffffffff))`.
+#[test]
+fn v01_words_and_values_are_the_spec_values() {
+    let r = |n| Reg::new(n).unwrap();
+    assert_eq!(encode(Instr::Rotl { d: r(1), sh: r(5) }), 2015363392);
+    assert_eq!(
+        encode(Instr::Rotr {
+            d: r(31),
+            sh: r(31)
+        }),
+        2145388480
+    );
+    assert_eq!(
+        encode(Instr::Sltux {
+            d: r(3),
+            a: r(4),
+            b: r(5)
+        }),
+        2154047488
+    );
+    // one forward step of each; r1 starts at `x` (ROTL, ROTR) or 0 (SLTUX)
+    for (i, x, (a, b), want) in [
+        (
+            Instr::Rotl { d: r(1), sh: r(8) },
+            0x1234_5678,
+            (0, 0),
+            878082066,
+        ),
+        (Instr::Rotr { d: r(1), sh: r(31) }, 0x8000_0000, (0, 0), 1),
+        (
+            Instr::Sltux {
+                d: r(1),
+                a: r(2),
+                b: r(3),
+            },
+            0,
+            (1, 0xffff_ffff),
+            1,
+        ),
+    ] {
+        let mut m = boot(&[encode(i), 0], Dir::Forward, 0, [x, a, b]);
+        assert_eq!(step(&mut m), Ok(()), "{i:?}");
+        assert_eq!(m.regs[1], want, "{i:?}");
     }
 }

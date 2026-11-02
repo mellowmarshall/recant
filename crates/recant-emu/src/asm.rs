@@ -10,7 +10,8 @@
 //! branch (`BNZ`, `BGTZ`, `BRA`) takes `label - here`, its target; a
 //! come-from (`CBNZ`, `CBGTZ`, `CBRA`) takes `here - label`, where the label
 //! names the branch it comes from. Both give the offset the pair shares.
-//! Any other expression is the raw offset. Either way the offset must fit
+//! Any other expression is the raw offset; a sign before a lone label
+//! (`+label`, `-label`) is an error, as it would silently be absolute. Either way the offset must fit
 //! its signed field (off16: -32768..=32767; off26: -2^25..=2^25-1).
 //!
 //! Directives set up the machine (applied after the whole file is read):
@@ -23,7 +24,7 @@
 //! | `.data A, v, ...` | data words from address A |
 //! | `.input v, ...` | append to the input stream |
 //! | `.reg rN, v` | initial register value |
-//! | `.park rN, v` | initial park flag (any word, not only 0 or 1) |
+//! | `.park rN, v` | initial park flag (any word: 0 live, 1 peak, 2 NullZero, others fail every check) |
 //! | `.pc e`, `.br e` | initial PC (a label is its index) and BR |
 //! | `.dir fwd` / `.dir bwd` | initial direction (default forward) |
 //! | `.word e` | a raw program word |
@@ -94,7 +95,18 @@ fn arity(args: &str, n: usize) -> Result<Vec<&str>, String> {
 }
 
 /// A branch or come-from offset: a lone label is relative (see module docs).
+/// A sign before a lone label (`+label`, `-label`) is an error: it would
+/// read as the absolute index, not the relative offset `label` gives.
 fn offset(s: &str, here: u32, come: bool, bits: u32, labels: &Labels) -> Result<u32, String> {
+    let bare = s
+        .trim()
+        .trim_start_matches(|c: char| c == '+' || c == '-' || c.is_whitespace());
+    if bare.len() < s.trim().len() && labels.contains_key(bare) {
+        return Err(format!(
+            "offset `{}`: a sign before a lone label is not allowed (`{bare}` alone is the relative offset; write `0 - {bare}` or `0 + {bare}` for its index)",
+            s.trim()
+        ));
+    }
     let v = match labels.get(s.trim()) {
         Some(&l) if come => i64::from(here) - i64::from(l),
         Some(&l) => i64::from(l) - i64::from(here),
@@ -156,13 +168,14 @@ fn instr(op: &str, args: &str, here: u32, labels: &Labels) -> Result<Instr, Stri
                 Instr::Xori { d, imm }
             }
         }
-        "ANDX" | "ORX" | "MAC" | "CSWAP" => {
+        "ANDX" | "ORX" | "MAC" | "SLTUX" | "CSWAP" => {
             let o = arity(args, 3)?;
             let (x, a, b) = (r(o[0])?, r(o[1])?, r(o[2])?);
             match op {
                 "ANDX" => Instr::Andx { d: x, a, b },
                 "ORX" => Instr::Orx { d: x, a, b },
                 "MAC" => Instr::Mac { d: x, a, b },
+                "SLTUX" => Instr::Sltux { d: x, a, b },
                 _ => Instr::Cswap { c: x, a, b },
             }
         }
@@ -173,6 +186,15 @@ fn instr(op: &str, args: &str, here: u32, labels: &Labels) -> Result<Instr, Stri
                 Instr::Sllx { d, a, sh }
             } else {
                 Instr::Srlx { d, a, sh }
+            }
+        }
+        "ROTL" | "ROTR" => {
+            let o = arity(args, 2)?;
+            let (d, sh) = (r(o[0])?, shamt(eval(o[1], labels)?)?);
+            if op == "ROTL" {
+                Instr::Rotl { d, sh }
+            } else {
+                Instr::Rotr { d, sh }
             }
         }
         "BNZ" | "CBNZ" | "BGTZ" | "CBGTZ" => {

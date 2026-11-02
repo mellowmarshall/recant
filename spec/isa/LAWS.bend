@@ -97,6 +97,13 @@ def horizon(i: I.Instr) -> Bool:
       False{}
     case I.IWakez{d}:
       False{}
+    # v0.1 cases added with owner authorization (#91); no law statement changed.
+    case I.IRotl{d, sh}:
+      False{}
+    case I.IRotr{d, sh}:
+      False{}
+    case I.ISltux{d, a, b}:
+      False{}
     case I.IIllegal{}:
       False{}
 

@@ -1,5 +1,6 @@
 //! Operand syntax of the assembler: registers, memory operands, numbers,
-//! labels and `+`/`-` expressions, and the range of each field.
+//! labels and `+`/`-` expressions with unary signs, and the range of each
+//! field.
 
 use std::collections::BTreeMap;
 
@@ -35,62 +36,76 @@ pub fn mem(s: &str) -> Result<Reg, String> {
         .and_then(reg)
 }
 
-/// A number: decimal, `0x` hexadecimal or `0b` binary, optionally negative.
-fn number(s: &str) -> Option<i64> {
-    let (neg, t) = match s.strip_prefix('-') {
-        Some(t) => (true, t),
-        None => (false, s),
-    };
+/// A number: decimal, `0x` hexadecimal or `0b` binary, with optional `_`
+/// separators. Its sign is part of the term (see [`eval`]).
+fn number(t: &str) -> Option<i64> {
     let t = t.replace('_', "");
-    let v = if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-        i64::from_str_radix(h, 16).ok()?
+    if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        i64::from_str_radix(h, 16).ok()
     } else if let Some(b) = t.strip_prefix("0b").or_else(|| t.strip_prefix("0B")) {
-        i64::from_str_radix(b, 2).ok()?
+        i64::from_str_radix(b, 2).ok()
     } else if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) {
-        t.parse::<i64>().ok()?
+        t.parse::<i64>().ok()
     } else {
-        return None;
-    };
-    Some(if neg { -v } else { v })
+        None
+    }
 }
 
-/// An expression: terms (numbers or labels, a label standing for its
-/// program index) joined by `+` and `-`. A leading `-` negates the first
-/// term.
+/// An expression:
+///
+/// ```text
+/// expr := term (("+" | "-") term)*
+/// term := ("+" | "-")* atom
+/// atom := number | label
+/// ```
+///
+/// Whitespace may stand between any two symbols. Each unary `-` negates its
+/// term and a unary `+` does nothing, so `label + -4`, `+4`, `-label`,
+/// `label - -4` and `- -4` are expressions. A label stands for its program
+/// index; a number is as [`number`] reads it. An atom made only of digits
+/// and `_` (for example `_1` or `1_000`) reads as a number, never as a
+/// label, even where `_1` would be a valid label name.
 pub fn eval(s: &str, labels: &Labels) -> Result<i64, String> {
     let s = s.trim();
     if s.is_empty() {
         return Err("missing operand".into());
     }
     let mut total: i64 = 0;
-    let mut sign: i64 = 1;
-    let mut term = String::new();
-    let flush = |term: &mut String, sign: i64, total: &mut i64| -> Result<(), String> {
-        let t = term.trim();
-        let v = number(t)
-            .or_else(|| labels.get(t).map(|&i| i64::from(i)))
+    let mut rest = s;
+    while !rest.is_empty() {
+        // The signs before a term: the binary operator (none before the
+        // first term) and any unary signs, which multiply.
+        let mut sign: i64 = 1;
+        loop {
+            rest = rest.trim_start();
+            if let Some(r) = rest.strip_prefix('-') {
+                sign = -sign;
+                rest = r;
+            } else if let Some(r) = rest.strip_prefix('+') {
+                rest = r;
+            } else {
+                break;
+            }
+        }
+        let end = rest.find(['+', '-']).unwrap_or(rest.len());
+        let atom = rest[..end].trim();
+        if atom.is_empty() {
+            return Err(format!("missing number or label in `{s}`"));
+        }
+        let v = number(atom)
+            .or_else(|| labels.get(atom).map(|&i| i64::from(i)))
             .ok_or_else(|| {
-                if is_ident(t) {
-                    format!("unknown label `{t}`")
+                if is_ident(atom) {
+                    format!("unknown label `{atom}`")
                 } else {
-                    format!("bad number or label `{t}` in `{s}`")
+                    format!("bad number or label `{atom}` in `{s}`")
                 }
             })?;
-        *total = total
+        total = total
             .checked_add(sign * v)
             .ok_or_else(|| format!("`{s}` overflows"))?;
-        term.clear();
-        Ok(())
-    };
-    for (k, c) in s.char_indices() {
-        if (c == '+' || c == '-') && k > 0 && !term.trim().is_empty() {
-            flush(&mut term, sign, &mut total)?;
-            sign = if c == '-' { -1 } else { 1 };
-        } else {
-            term.push(c);
-        }
+        rest = &rest[end..];
     }
-    flush(&mut term, sign, &mut total)?;
     Ok(total)
 }
 

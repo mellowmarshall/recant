@@ -50,6 +50,10 @@ fn samples() -> Vec<(Instr, u32)> {
             v.push((Instr::Bgtz { s: d, off: imm }, F1 | IMM));
             v.push((Instr::Cbgtz { s: d, off: imm }, F1 | IMM));
         }
+        for &sh in &REGS {
+            v.push((Instr::Rotl { d, sh: r(sh) }, F1 | SH));
+            v.push((Instr::Rotr { d, sh: r(sh) }, F1 | SH));
+        }
         for &a in &REGS {
             let a = r(a);
             v.push((Instr::Add { d, s: a }, F1 | F2));
@@ -63,6 +67,7 @@ fn samples() -> Vec<(Instr, u32)> {
                 v.push((Instr::Andx { d, a, b }, F1 | F2 | F3));
                 v.push((Instr::Orx { d, a, b }, F1 | F2 | F3));
                 v.push((Instr::Mac { d, a, b }, F1 | F2 | F3));
+                v.push((Instr::Sltux { d, a, b }, F1 | F2 | F3));
                 v.push((Instr::Cswap { c: d, a, b }, F1 | F2 | F3));
                 v.push((Instr::Sllx { d, a, sh: b }, F1 | F2 | SH));
                 v.push((Instr::Srlx { d, a, sh: b }, F1 | F2 | SH));
@@ -90,7 +95,7 @@ fn samples() -> Vec<(Instr, u32)> {
 fn decode_encode_round_trips_every_opcode_and_extreme() {
     let s = samples();
     let ops: std::collections::BTreeSet<u32> = s.iter().map(|(i, _)| i.opcode()).collect();
-    assert_eq!(ops, (0..30).collect());
+    assert_eq!(ops, (0..33).collect());
     for (i, _) in s {
         let w = encode(i);
         assert_eq!(w >> 26, i.opcode(), "{i:?}");
@@ -143,6 +148,25 @@ fn field_positions_follow_the_readme_table() {
         x(21, 0x0123_4567)
     );
     assert_eq!(encode(Instr::Out { s: r(6) }), x(29, 6 << 21));
+    assert_eq!(
+        encode(Instr::Rotl { d: r(1), sh: r(5) }),
+        x(30, (1 << 21) | (5 << 6))
+    );
+    assert_eq!(
+        encode(Instr::Rotr {
+            d: r(31),
+            sh: r(31)
+        }),
+        x(31, (31 << 21) | (31 << 6))
+    );
+    assert_eq!(
+        encode(Instr::Sltux {
+            d: r(3),
+            a: r(4),
+            b: r(5)
+        }),
+        x(32, (3 << 21) | (4 << 16) | (5 << 11))
+    );
     assert_eq!(encode(Instr::Illegal), 63 << 26);
 }
 
@@ -164,10 +188,10 @@ fn every_reserved_bit_makes_the_word_illegal() {
     }
 }
 
-/// Opcodes 30..=63 are illegal with any fields.
+/// Opcodes 33..=63 are illegal with any fields.
 #[test]
-fn opcodes_30_to_63_are_illegal() {
-    for op in 30..64u32 {
+fn opcodes_33_to_63_are_illegal() {
+    for op in 33..64u32 {
         for f in [0, 1, 0x0020_0000, 0x03ff_ffff, 0x0155_5555] {
             assert_eq!(decode((op << 26) | f), Instr::Illegal, "op {op} f {f:#x}");
         }
@@ -179,7 +203,7 @@ fn opcodes_30_to_63_are_illegal() {
 #[test]
 fn disassembly_assembles_back() {
     let mut ws: Vec<u32> = samples().into_iter().map(|(i, _)| encode(i)).collect();
-    ws.extend([0x0441_0001, 0x7800_0000, 0xffff_ffff, 63 << 26]);
+    ws.extend([0x0441_0001, 0x7800_0000, 0x8400_0000, 0xffff_ffff, 63 << 26]);
     let src: String = ws.iter().map(|&w| word_text(w) + "\n").collect();
     let p = assemble(&src).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(p.machine.prog, ws);

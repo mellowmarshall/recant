@@ -1,4 +1,4 @@
-//! The PISA-T v0 encoding [R-ENC]: `encode`, `decode_raw` and the canonical
+//! The PISA-T v0.1 encoding [R-ENC]: `encode`, `decode_raw` and the canonical
 //! `decode` of `spec/isa/isa.bend`.
 //!
 //! A word is 32 bits with the opcode in bits 26..=31. Register fields: d (F1)
@@ -48,6 +48,8 @@ pub fn encode(i: Instr) -> u32 {
         Instr::Addi { d, imm } | Instr::Xori { d, imm } => fi(d, imm),
         Instr::Andx { d, a, b } | Instr::Orx { d, a, b } | Instr::Mac { d, a, b } => f3(d, a, b),
         Instr::Sllx { d, a, sh } | Instr::Srlx { d, a, sh } => fsh(d, a, sh),
+        Instr::Rotl { d, sh } | Instr::Rotr { d, sh } => fsh(d, z, sh),
+        Instr::Sltux { d, a, b } => f3(d, a, b),
         Instr::Swap { a, b } => f3(a, b, z),
         Instr::Cswap { c, a, b } => f3(c, a, b),
         Instr::Exch { d, a } | Instr::Mxor { d, a } => f3(d, a, z),
@@ -61,7 +63,7 @@ pub fn encode(i: Instr) -> u32 {
 }
 
 /// `decode_raw`: the instruction an opcode and its fields name, before the
-/// canonical check. Opcodes 30..=63 are illegal.
+/// canonical check. Opcodes 33..=63 are illegal.
 pub fn decode_raw(w: u32) -> Instr {
     let f = w & 0x03ff_ffff;
     let d = Reg::from_bits(f >> 21);
@@ -101,6 +103,9 @@ pub fn decode_raw(w: u32) -> Instr {
         27 => Instr::Burn { d },
         28 => Instr::In { d },
         29 => Instr::Out { s: d },
+        30 => Instr::Rotl { d, sh },
+        31 => Instr::Rotr { d, sh },
+        32 => Instr::Sltux { d, a, b },
         _ => Instr::Illegal,
     }
 }

@@ -116,6 +116,73 @@ law shrk_def:
   {I.shrk(0n, w_0) == w_0 : Word(32n)} &
     {I.shrk(1n+p_1, w_1) == I.shrk(p_1, Word.shr(32n, w_1)) : Word(32n)}
 
+# [def] wlast
+law wlast_def:
+  for +b_0: Bool
+  for +t_0: Word(0n)
+  for +p_1: Nat
+  for +b_1: Bool
+  for +t_1: Word(1n+p_1)
+  {I.wlast(0n, WCon{b_0, t_0}) == b_0 : Bool} &
+    {I.wlast(1n+p_1, WCon{b_1, t_1}) == I.wlast(p_1, t_1) : Bool}
+
+# [def] winit
+law winit_def:
+  for +w_0: Word(1n+0n)
+  for +p_1: Nat
+  for +b_1: Bool
+  for +t_1: Word(1n+p_1)
+  {I.winit(0n, w_0) == WNil{} : Word(0n)} &
+    {I.winit(1n+p_1, WCon{b_1, t_1}) == WCon{b_1, I.winit(p_1, t_1)} : Word(1n+p_1)}
+
+# [def] wsnoc
+law wsnoc_def:
+  for +b_0: Bool
+  for +b_1: Bool
+  for +p_1: Nat
+  for +h_1: Bool
+  for +t_1: Word(p_1)
+  {I.wsnoc(0n, WNil{}, b_0) == WCon{b_0, WNil{}} : Word(1n+0n)} &
+    {I.wsnoc(1n+p_1, WCon{h_1, t_1}, b_1) == WCon{h_1, I.wsnoc(p_1, t_1, b_1)} : Word(1n+1n+p_1)}
+
+# [def] rotl1
+law rotl1_def:
+  for +w: Word(32n)
+  {I.rotl1(w) == WCon{I.wlast(31n, w), I.winit(31n, w)} : Word(32n)}
+
+# [def] rotr1
+law rotr1_def:
+  for +b: Bool
+  for +t: Word(31n)
+  {I.rotr1(WCon{b, t}) == I.wsnoc(31n, t, b) : Word(32n)}
+
+# [def] rotlk
+law rotlk_def:
+  for +w_0: Word(32n)
+  for +w_1: Word(32n)
+  for +p_1: Nat
+  {I.rotlk(0n, w_0) == w_0 : Word(32n)} &
+    {I.rotlk(1n+p_1, w_1) == I.rotl1(I.rotlk(p_1, w_1)) : Word(32n)}
+
+# [def] rotrk
+law rotrk_def:
+  for +w_0: Word(32n)
+  for +w_1: Word(32n)
+  for +p_1: Nat
+  {I.rotrk(0n, w_0) == w_0 : Word(32n)} &
+    {I.rotrk(1n+p_1, w_1) == I.rotrk(p_1, I.rotr1(w_1)) : Word(32n)}
+
+# [def] b2w
+law b2w_def:
+  {I.b2w(True{}) == I.lit(1) : Word(32n)} &
+    {I.b2w(False{}) == Word.zero(32n) : Word(32n)}
+
+# [def] ltu
+law ltu_def:
+  for +a: Word(32n)
+  for +b: Word(32n)
+  {I.ltu(a, b) == I.b2w(Cmp.is_lt(Word.cmp(32n, a, b))) : Word(32n)}
+
 # [def] lt
 law lt_def:
   for +q_1: Nat
@@ -371,6 +438,7 @@ law rexists_def:
 # [def] parked
 law parked_def:
   for +r: Word(5n)
+  for +v: Word(32n)
   for +pc: Word(32n)
   for +br: Word(32n)
   for +dir: Bool
@@ -380,7 +448,7 @@ law parked_def:
   for +prog: I.WList
   for +inp: I.WList
   for +out: I.WList
-  {I.parked(I.Mach{pc, br, dir, regs, pk, mem, prog, inp, out}, r) == I.weq(32n, I.get(pk, I.rn(r)), I.lit(1)) : Bool}
+  {I.parked(I.Mach{pc, br, dir, regs, pk, mem, prog, inp, out}, r, v) == I.weq(32n, I.get(pk, I.rn(r)), v) : Bool}
 
 # [def] unparked
 law unparked_def:
@@ -473,6 +541,13 @@ law operands_def:
   for +d_27: Word(5n)
   for +d_28: Word(5n)
   for +s_29: Word(5n)
+  for +d_30: Word(5n)
+  for +sh_30: Word(5n)
+  for +d_31: Word(5n)
+  for +sh_31: Word(5n)
+  for +d_32: Word(5n)
+  for +a_32: Word(5n)
+  for +b_32: Word(5n)
   {I.operands(I.IHalt{}) == I.RNil{} : I.Regs} &
     {I.operands(I.IAdd{d_1, s_1}) == I.RCons{d_1, I.RCons{s_1, I.RNil{}}} : I.Regs} &
     {I.operands(I.ISub{d_2, s_2}) == I.RCons{d_2, I.RCons{s_2, I.RNil{}}} : I.Regs} &
@@ -503,6 +578,9 @@ law operands_def:
     {I.operands(I.IBurn{d_27}) == I.RCons{d_27, I.RNil{}} : I.Regs} &
     {I.operands(I.IIn{d_28}) == I.RCons{d_28, I.RNil{}} : I.Regs} &
     {I.operands(I.IOut{s_29}) == I.RCons{s_29, I.RNil{}} : I.Regs} &
+    {I.operands(I.IRotl{d_30, sh_30}) == I.RCons{d_30, I.RNil{}} : I.Regs} &
+    {I.operands(I.IRotr{d_31, sh_31}) == I.RCons{d_31, I.RNil{}} : I.Regs} &
+    {I.operands(I.ISltux{d_32, a_32, b_32}) == I.RCons{d_32, I.RCons{a_32, I.RCons{b_32, I.RNil{}}}} : I.Regs} &
     {I.operands(I.IIllegal{}) == I.RNil{} : I.Regs}
 
 # [def] all_exist
@@ -578,6 +656,13 @@ law wakes_def:
   for +d_27: Word(5n)
   for +d_28: Word(5n)
   for +s_29: Word(5n)
+  for +d_30: Word(5n)
+  for +sh_30: Word(5n)
+  for +d_31: Word(5n)
+  for +sh_31: Word(5n)
+  for +d_32: Word(5n)
+  for +a_32: Word(5n)
+  for +b_32: Word(5n)
   {I.wakes(I.IWake{d_0}) == True{} : Bool} &
     {I.wakes(I.IWakez{d_1}) == True{} : Bool} &
     {I.wakes(I.IHalt{}) == False{} : Bool} &
@@ -608,6 +693,9 @@ law wakes_def:
     {I.wakes(I.IBurn{d_27}) == False{} : Bool} &
     {I.wakes(I.IIn{d_28}) == False{} : Bool} &
     {I.wakes(I.IOut{s_29}) == False{} : Bool} &
+    {I.wakes(I.IRotl{d_30, sh_30}) == False{} : Bool} &
+    {I.wakes(I.IRotr{d_31, sh_31}) == False{} : Bool} &
+    {I.wakes(I.ISltux{d_32, a_32, b_32}) == False{} : Bool} &
     {I.wakes(I.IIllegal{}) == False{} : Bool}
 
 # [def] park_ok
@@ -710,15 +798,6 @@ law come_from_def:
   for +m_1: I.Mach
   {I.come_from(True{}, off_0, m_0) == I.chk(I.wsame(I.brof(m_0), off_0), I.TCome{}, m_0, I.Run{I.setbr(m_0, Word.zero(32n))}) : I.Res} &
     {I.come_from(False{}, off_1, m_1) == I.brz(m_1, I.Run{m_1}) : I.Res}
-
-# [def] park_set
-law park_set_def:
-  for +m_0: I.Mach
-  for +d_0: Word(5n)
-  for +m_1: I.Mach
-  for +d_1: Word(5n)
-  {I.park_set(m_0, d_0, True{}) == I.setpk(m_0, d_0, I.lit(1)) : I.Mach} &
-    {I.park_set(m_1, d_1, False{}) == I.setpk(m_1, d_1, Word.zero(32n)) : I.Mach}
 
 # [def] take_input
 law take_input_def:
@@ -839,28 +918,32 @@ law guard_def:
   for +d_14: Word(5n)
   for +a_14: Word(5n)
   for +m_15: I.Mach
+  for +d_15: Word(5n)
+  for +sh_15: Word(5n)
   for +m_16: I.Mach
-  for +s_16: Word(5n)
-  for +off_16: Word(16n)
+  for +d_16: Word(5n)
+  for +sh_16: Word(5n)
   for +m_17: I.Mach
-  for +s_17: Word(5n)
-  for +off_17: Word(16n)
+  for +d_17: Word(5n)
+  for +a_17: Word(5n)
+  for +b_17: Word(5n)
   for +m_18: I.Mach
-  for +s_18: Word(5n)
-  for +off_18: Word(16n)
   for +m_19: I.Mach
   for +s_19: Word(5n)
   for +off_19: Word(16n)
   for +m_20: I.Mach
-  for +off_20: Word(26n)
+  for +s_20: Word(5n)
+  for +off_20: Word(16n)
   for +m_21: I.Mach
-  for +off_21: Word(26n)
+  for +s_21: Word(5n)
+  for +off_21: Word(16n)
   for +m_22: I.Mach
-  for +d_22: Word(5n)
+  for +s_22: Word(5n)
+  for +off_22: Word(16n)
   for +m_23: I.Mach
-  for +d_23: Word(5n)
+  for +off_23: Word(26n)
   for +m_24: I.Mach
-  for +d_24: Word(5n)
+  for +off_24: Word(26n)
   for +m_25: I.Mach
   for +d_25: Word(5n)
   for +m_26: I.Mach
@@ -870,8 +953,14 @@ law guard_def:
   for +m_28: I.Mach
   for +d_28: Word(5n)
   for +m_29: I.Mach
-  for +s_29: Word(5n)
+  for +d_29: Word(5n)
   for +m_30: I.Mach
+  for +d_30: Word(5n)
+  for +m_31: I.Mach
+  for +d_31: Word(5n)
+  for +m_32: I.Mach
+  for +s_32: Word(5n)
+  for +m_33: I.Mach
   {I.guard(I.IAdd{d_0, s_0}, m_0) == I.g1(m_0, d_0, I.rsame(d_0, s_0), I.Ok{}) : I.Chk} &
     {I.guard(I.ISub{d_1, s_1}, m_1) == I.g1(m_1, d_1, I.rsame(d_1, s_1), I.Ok{}) : I.Chk} &
     {I.guard(I.IXor{d_2, s_2}, m_2) == I.g1(m_2, d_2, I.rsame(d_2, s_2), I.Ok{}) : I.Chk} &
@@ -887,22 +976,25 @@ law guard_def:
     {I.guard(I.ICswap{c_12, a_12, b_12}, m_12) == I.g1(m_12, a_12, Bool.or(I.rsame(a_12, b_12), Bool.or(I.rsame(c_12, a_12), I.rsame(c_12, b_12))), I.first(Bool.not(I.zero_reg(b_12)), I.TZero{}, I.Ok{})) : I.Chk} &
     {I.guard(I.IExch{d_13, a_13}, m_13) == I.g1(m_13, d_13, I.rsame(d_13, a_13), I.first(I.addr_ok(m_13, a_13), I.TMem{}, I.Ok{})) : I.Chk} &
     {I.guard(I.IMxor{d_14, a_14}, m_14) == I.g1(m_14, d_14, I.rsame(d_14, a_14), I.first(I.addr_ok(m_14, a_14), I.TMem{}, I.Ok{})) : I.Chk} &
-    {I.guard(I.IHalt{}, m_15) == I.Ok{} : I.Chk} &
-    {I.guard(I.IBnz{s_16, off_16}, m_16) == I.Ok{} : I.Chk} &
-    {I.guard(I.ICbnz{s_17, off_17}, m_17) == I.Ok{} : I.Chk} &
-    {I.guard(I.IBgtz{s_18, off_18}, m_18) == I.Ok{} : I.Chk} &
-    {I.guard(I.ICbgtz{s_19, off_19}, m_19) == I.Ok{} : I.Chk} &
-    {I.guard(I.IBra{off_20}, m_20) == I.Ok{} : I.Chk} &
-    {I.guard(I.ICbra{off_21}, m_21) == I.Ok{} : I.Chk} &
-    {I.guard(I.ISwapbr{d_22}, m_22) == I.Ok{} : I.Chk} &
-    {I.guard(I.IPark{d_23}, m_23) == I.Ok{} : I.Chk} &
-    {I.guard(I.IWake{d_24}, m_24) == I.Ok{} : I.Chk} &
-    {I.guard(I.IParkz{d_25}, m_25) == I.Ok{} : I.Chk} &
-    {I.guard(I.IWakez{d_26}, m_26) == I.Ok{} : I.Chk} &
-    {I.guard(I.IBurn{d_27}, m_27) == I.Ok{} : I.Chk} &
-    {I.guard(I.IIn{d_28}, m_28) == I.Ok{} : I.Chk} &
-    {I.guard(I.IOut{s_29}, m_29) == I.Ok{} : I.Chk} &
-    {I.guard(I.IIllegal{}, m_30) == I.Ok{} : I.Chk}
+    {I.guard(I.IRotl{d_15, sh_15}, m_15) == I.g1(m_15, d_15, False{}, I.Ok{}) : I.Chk} &
+    {I.guard(I.IRotr{d_16, sh_16}, m_16) == I.g1(m_16, d_16, False{}, I.Ok{}) : I.Chk} &
+    {I.guard(I.ISltux{d_17, a_17, b_17}, m_17) == I.g1(m_17, d_17, Bool.or(I.rsame(d_17, a_17), I.rsame(d_17, b_17)), I.Ok{}) : I.Chk} &
+    {I.guard(I.IHalt{}, m_18) == I.Ok{} : I.Chk} &
+    {I.guard(I.IBnz{s_19, off_19}, m_19) == I.Ok{} : I.Chk} &
+    {I.guard(I.ICbnz{s_20, off_20}, m_20) == I.Ok{} : I.Chk} &
+    {I.guard(I.IBgtz{s_21, off_21}, m_21) == I.Ok{} : I.Chk} &
+    {I.guard(I.ICbgtz{s_22, off_22}, m_22) == I.Ok{} : I.Chk} &
+    {I.guard(I.IBra{off_23}, m_23) == I.Ok{} : I.Chk} &
+    {I.guard(I.ICbra{off_24}, m_24) == I.Ok{} : I.Chk} &
+    {I.guard(I.ISwapbr{d_25}, m_25) == I.Ok{} : I.Chk} &
+    {I.guard(I.IPark{d_26}, m_26) == I.Ok{} : I.Chk} &
+    {I.guard(I.IWake{d_27}, m_27) == I.Ok{} : I.Chk} &
+    {I.guard(I.IParkz{d_28}, m_28) == I.Ok{} : I.Chk} &
+    {I.guard(I.IWakez{d_29}, m_29) == I.Ok{} : I.Chk} &
+    {I.guard(I.IBurn{d_30}, m_30) == I.Ok{} : I.Chk} &
+    {I.guard(I.IIn{d_31}, m_31) == I.Ok{} : I.Chk} &
+    {I.guard(I.IOut{s_32}, m_32) == I.Ok{} : I.Chk} &
+    {I.guard(I.IIllegal{}, m_33) == I.Ok{} : I.Chk}
 
 # [def] apply
 law apply_def:
@@ -957,28 +1049,32 @@ law apply_def:
   for +d_14: Word(5n)
   for +a_14: Word(5n)
   for +m_15: I.Mach
+  for +d_15: Word(5n)
+  for +sh_15: Word(5n)
   for +m_16: I.Mach
-  for +s_16: Word(5n)
-  for +off_16: Word(16n)
+  for +d_16: Word(5n)
+  for +sh_16: Word(5n)
   for +m_17: I.Mach
-  for +s_17: Word(5n)
-  for +off_17: Word(16n)
+  for +d_17: Word(5n)
+  for +a_17: Word(5n)
+  for +b_17: Word(5n)
   for +m_18: I.Mach
-  for +s_18: Word(5n)
-  for +off_18: Word(16n)
   for +m_19: I.Mach
   for +s_19: Word(5n)
   for +off_19: Word(16n)
   for +m_20: I.Mach
-  for +off_20: Word(26n)
+  for +s_20: Word(5n)
+  for +off_20: Word(16n)
   for +m_21: I.Mach
-  for +off_21: Word(26n)
+  for +s_21: Word(5n)
+  for +off_21: Word(16n)
   for +m_22: I.Mach
-  for +d_22: Word(5n)
+  for +s_22: Word(5n)
+  for +off_22: Word(16n)
   for +m_23: I.Mach
-  for +d_23: Word(5n)
+  for +off_23: Word(26n)
   for +m_24: I.Mach
-  for +d_24: Word(5n)
+  for +off_24: Word(26n)
   for +m_25: I.Mach
   for +d_25: Word(5n)
   for +m_26: I.Mach
@@ -988,8 +1084,14 @@ law apply_def:
   for +m_28: I.Mach
   for +d_28: Word(5n)
   for +m_29: I.Mach
-  for +s_29: Word(5n)
+  for +d_29: Word(5n)
   for +m_30: I.Mach
+  for +d_30: Word(5n)
+  for +m_31: I.Mach
+  for +d_31: Word(5n)
+  for +m_32: I.Mach
+  for +s_32: Word(5n)
+  for +m_33: I.Mach
   {I.apply(I.IAdd{d_0, s_0}, m_0) == I.addv(m_0, d_0, I.reg(m_0, s_0)) : I.Mach} &
     {I.apply(I.ISub{d_1, s_1}, m_1) == I.subv(m_1, d_1, I.reg(m_1, s_1)) : I.Mach} &
     {I.apply(I.IXor{d_2, s_2}, m_2) == I.xorv(m_2, d_2, I.reg(m_2, s_2)) : I.Mach} &
@@ -1005,22 +1107,25 @@ law apply_def:
     {I.apply(I.ICswap{c_12, a_12, b_12}, m_12) == I.cswap_sel(I.nonzero(32n, I.reg(m_12, c_12)), m_12, a_12, b_12) : I.Mach} &
     {I.apply(I.IExch{d_13, a_13}, m_13) == I.exch(m_13, d_13, a_13) : I.Mach} &
     {I.apply(I.IMxor{d_14, a_14}, m_14) == I.xorv(m_14, d_14, I.mget(m_14, Word.to_nat(32n, I.reg(m_14, a_14)))) : I.Mach} &
-    {I.apply(I.IHalt{}, m_15) == m_15 : I.Mach} &
-    {I.apply(I.IBnz{s_16, off_16}, m_16) == m_16 : I.Mach} &
-    {I.apply(I.ICbnz{s_17, off_17}, m_17) == m_17 : I.Mach} &
-    {I.apply(I.IBgtz{s_18, off_18}, m_18) == m_18 : I.Mach} &
-    {I.apply(I.ICbgtz{s_19, off_19}, m_19) == m_19 : I.Mach} &
-    {I.apply(I.IBra{off_20}, m_20) == m_20 : I.Mach} &
-    {I.apply(I.ICbra{off_21}, m_21) == m_21 : I.Mach} &
-    {I.apply(I.ISwapbr{d_22}, m_22) == m_22 : I.Mach} &
-    {I.apply(I.IPark{d_23}, m_23) == m_23 : I.Mach} &
-    {I.apply(I.IWake{d_24}, m_24) == m_24 : I.Mach} &
-    {I.apply(I.IParkz{d_25}, m_25) == m_25 : I.Mach} &
-    {I.apply(I.IWakez{d_26}, m_26) == m_26 : I.Mach} &
-    {I.apply(I.IBurn{d_27}, m_27) == m_27 : I.Mach} &
-    {I.apply(I.IIn{d_28}, m_28) == m_28 : I.Mach} &
-    {I.apply(I.IOut{s_29}, m_29) == m_29 : I.Mach} &
-    {I.apply(I.IIllegal{}, m_30) == m_30 : I.Mach}
+    {I.apply(I.IRotl{d_15, sh_15}, m_15) == I.setreg(m_15, d_15, I.rotlk(I.rn(sh_15), I.reg(m_15, d_15))) : I.Mach} &
+    {I.apply(I.IRotr{d_16, sh_16}, m_16) == I.setreg(m_16, d_16, I.rotrk(I.rn(sh_16), I.reg(m_16, d_16))) : I.Mach} &
+    {I.apply(I.ISltux{d_17, a_17, b_17}, m_17) == I.xorv(m_17, d_17, I.ltu(I.reg(m_17, a_17), I.reg(m_17, b_17))) : I.Mach} &
+    {I.apply(I.IHalt{}, m_18) == m_18 : I.Mach} &
+    {I.apply(I.IBnz{s_19, off_19}, m_19) == m_19 : I.Mach} &
+    {I.apply(I.ICbnz{s_20, off_20}, m_20) == m_20 : I.Mach} &
+    {I.apply(I.IBgtz{s_21, off_21}, m_21) == m_21 : I.Mach} &
+    {I.apply(I.ICbgtz{s_22, off_22}, m_22) == m_22 : I.Mach} &
+    {I.apply(I.IBra{off_23}, m_23) == m_23 : I.Mach} &
+    {I.apply(I.ICbra{off_24}, m_24) == m_24 : I.Mach} &
+    {I.apply(I.ISwapbr{d_25}, m_25) == m_25 : I.Mach} &
+    {I.apply(I.IPark{d_26}, m_26) == m_26 : I.Mach} &
+    {I.apply(I.IWake{d_27}, m_27) == m_27 : I.Mach} &
+    {I.apply(I.IParkz{d_28}, m_28) == m_28 : I.Mach} &
+    {I.apply(I.IWakez{d_29}, m_29) == m_29 : I.Mach} &
+    {I.apply(I.IBurn{d_30}, m_30) == m_30 : I.Mach} &
+    {I.apply(I.IIn{d_31}, m_31) == m_31 : I.Mach} &
+    {I.apply(I.IOut{s_32}, m_32) == m_32 : I.Mach} &
+    {I.apply(I.IIllegal{}, m_33) == m_33 : I.Mach}
 
 # [def] unapply
 law unapply_def:
@@ -1075,28 +1180,32 @@ law unapply_def:
   for +d_14: Word(5n)
   for +a_14: Word(5n)
   for +m_15: I.Mach
+  for +d_15: Word(5n)
+  for +sh_15: Word(5n)
   for +m_16: I.Mach
-  for +s_16: Word(5n)
-  for +off_16: Word(16n)
+  for +d_16: Word(5n)
+  for +sh_16: Word(5n)
   for +m_17: I.Mach
-  for +s_17: Word(5n)
-  for +off_17: Word(16n)
+  for +d_17: Word(5n)
+  for +a_17: Word(5n)
+  for +b_17: Word(5n)
   for +m_18: I.Mach
-  for +s_18: Word(5n)
-  for +off_18: Word(16n)
   for +m_19: I.Mach
   for +s_19: Word(5n)
   for +off_19: Word(16n)
   for +m_20: I.Mach
-  for +off_20: Word(26n)
+  for +s_20: Word(5n)
+  for +off_20: Word(16n)
   for +m_21: I.Mach
-  for +off_21: Word(26n)
+  for +s_21: Word(5n)
+  for +off_21: Word(16n)
   for +m_22: I.Mach
-  for +d_22: Word(5n)
+  for +s_22: Word(5n)
+  for +off_22: Word(16n)
   for +m_23: I.Mach
-  for +d_23: Word(5n)
+  for +off_23: Word(26n)
   for +m_24: I.Mach
-  for +d_24: Word(5n)
+  for +off_24: Word(26n)
   for +m_25: I.Mach
   for +d_25: Word(5n)
   for +m_26: I.Mach
@@ -1106,8 +1215,14 @@ law unapply_def:
   for +m_28: I.Mach
   for +d_28: Word(5n)
   for +m_29: I.Mach
-  for +s_29: Word(5n)
+  for +d_29: Word(5n)
   for +m_30: I.Mach
+  for +d_30: Word(5n)
+  for +m_31: I.Mach
+  for +d_31: Word(5n)
+  for +m_32: I.Mach
+  for +s_32: Word(5n)
+  for +m_33: I.Mach
   {I.unapply(I.IAdd{d_0, s_0}, m_0) == I.subv(m_0, d_0, I.reg(m_0, s_0)) : I.Mach} &
     {I.unapply(I.ISub{d_1, s_1}, m_1) == I.addv(m_1, d_1, I.reg(m_1, s_1)) : I.Mach} &
     {I.unapply(I.IAddi{d_2, imm_2}, m_2) == I.subv(m_2, d_2, I.sext16(imm_2)) : I.Mach} &
@@ -1123,22 +1238,25 @@ law unapply_def:
     {I.unapply(I.ICswap{c_12, a_12, b_12}, m_12) == I.apply(I.ICswap{c_12, a_12, b_12}, m_12) : I.Mach} &
     {I.unapply(I.IExch{d_13, a_13}, m_13) == I.apply(I.IExch{d_13, a_13}, m_13) : I.Mach} &
     {I.unapply(I.IMxor{d_14, a_14}, m_14) == I.apply(I.IMxor{d_14, a_14}, m_14) : I.Mach} &
-    {I.unapply(I.IHalt{}, m_15) == m_15 : I.Mach} &
-    {I.unapply(I.IBnz{s_16, off_16}, m_16) == m_16 : I.Mach} &
-    {I.unapply(I.ICbnz{s_17, off_17}, m_17) == m_17 : I.Mach} &
-    {I.unapply(I.IBgtz{s_18, off_18}, m_18) == m_18 : I.Mach} &
-    {I.unapply(I.ICbgtz{s_19, off_19}, m_19) == m_19 : I.Mach} &
-    {I.unapply(I.IBra{off_20}, m_20) == m_20 : I.Mach} &
-    {I.unapply(I.ICbra{off_21}, m_21) == m_21 : I.Mach} &
-    {I.unapply(I.ISwapbr{d_22}, m_22) == m_22 : I.Mach} &
-    {I.unapply(I.IPark{d_23}, m_23) == m_23 : I.Mach} &
-    {I.unapply(I.IWake{d_24}, m_24) == m_24 : I.Mach} &
-    {I.unapply(I.IParkz{d_25}, m_25) == m_25 : I.Mach} &
-    {I.unapply(I.IWakez{d_26}, m_26) == m_26 : I.Mach} &
-    {I.unapply(I.IBurn{d_27}, m_27) == m_27 : I.Mach} &
-    {I.unapply(I.IIn{d_28}, m_28) == m_28 : I.Mach} &
-    {I.unapply(I.IOut{s_29}, m_29) == m_29 : I.Mach} &
-    {I.unapply(I.IIllegal{}, m_30) == m_30 : I.Mach}
+    {I.unapply(I.IRotl{d_15, sh_15}, m_15) == I.apply(I.IRotr{d_15, sh_15}, m_15) : I.Mach} &
+    {I.unapply(I.IRotr{d_16, sh_16}, m_16) == I.apply(I.IRotl{d_16, sh_16}, m_16) : I.Mach} &
+    {I.unapply(I.ISltux{d_17, a_17, b_17}, m_17) == I.apply(I.ISltux{d_17, a_17, b_17}, m_17) : I.Mach} &
+    {I.unapply(I.IHalt{}, m_18) == m_18 : I.Mach} &
+    {I.unapply(I.IBnz{s_19, off_19}, m_19) == m_19 : I.Mach} &
+    {I.unapply(I.ICbnz{s_20, off_20}, m_20) == m_20 : I.Mach} &
+    {I.unapply(I.IBgtz{s_21, off_21}, m_21) == m_21 : I.Mach} &
+    {I.unapply(I.ICbgtz{s_22, off_22}, m_22) == m_22 : I.Mach} &
+    {I.unapply(I.IBra{off_23}, m_23) == m_23 : I.Mach} &
+    {I.unapply(I.ICbra{off_24}, m_24) == m_24 : I.Mach} &
+    {I.unapply(I.ISwapbr{d_25}, m_25) == m_25 : I.Mach} &
+    {I.unapply(I.IPark{d_26}, m_26) == m_26 : I.Mach} &
+    {I.unapply(I.IWake{d_27}, m_27) == m_27 : I.Mach} &
+    {I.unapply(I.IParkz{d_28}, m_28) == m_28 : I.Mach} &
+    {I.unapply(I.IWakez{d_29}, m_29) == m_29 : I.Mach} &
+    {I.unapply(I.IBurn{d_30}, m_30) == m_30 : I.Mach} &
+    {I.unapply(I.IIn{d_31}, m_31) == m_31 : I.Mach} &
+    {I.unapply(I.IOut{s_32}, m_32) == m_32 : I.Mach} &
+    {I.unapply(I.IIllegal{}, m_33) == m_33 : I.Mach}
 
 # [def] plain
 law plain_def:
@@ -1206,27 +1324,31 @@ law fwd_def:
   for +d_15: Word(5n)
   for +a_15: Word(5n)
   for +m_16: I.Mach
-  for +s_16: Word(5n)
-  for +off_16: Word(16n)
+  for +d_16: Word(5n)
+  for +sh_16: Word(5n)
   for +m_17: I.Mach
-  for +s_17: Word(5n)
-  for +off_17: Word(16n)
+  for +d_17: Word(5n)
+  for +sh_17: Word(5n)
   for +m_18: I.Mach
-  for +s_18: Word(5n)
-  for +off_18: Word(16n)
+  for +d_18: Word(5n)
+  for +a_18: Word(5n)
+  for +b_18: Word(5n)
   for +m_19: I.Mach
   for +s_19: Word(5n)
   for +off_19: Word(16n)
   for +m_20: I.Mach
-  for +off_20: Word(26n)
+  for +s_20: Word(5n)
+  for +off_20: Word(16n)
   for +m_21: I.Mach
-  for +off_21: Word(26n)
+  for +s_21: Word(5n)
+  for +off_21: Word(16n)
   for +m_22: I.Mach
-  for +d_22: Word(5n)
+  for +s_22: Word(5n)
+  for +off_22: Word(16n)
   for +m_23: I.Mach
-  for +d_23: Word(5n)
+  for +off_23: Word(26n)
   for +m_24: I.Mach
-  for +d_24: Word(5n)
+  for +off_24: Word(26n)
   for +m_25: I.Mach
   for +d_25: Word(5n)
   for +m_26: I.Mach
@@ -1236,8 +1358,14 @@ law fwd_def:
   for +m_28: I.Mach
   for +d_28: Word(5n)
   for +m_29: I.Mach
-  for +s_29: Word(5n)
+  for +d_29: Word(5n)
   for +m_30: I.Mach
+  for +d_30: Word(5n)
+  for +m_31: I.Mach
+  for +d_31: Word(5n)
+  for +m_32: I.Mach
+  for +s_32: Word(5n)
+  for +m_33: I.Mach
   {I.fwd(I.IHalt{}, m_0) == I.Stop{I.THalt{}, m_0} : I.Res} &
     {I.fwd(I.IAdd{d_1, s_1}, m_1) == I.plain(I.IAdd{d_1, s_1}, m_1) : I.Res} &
     {I.fwd(I.ISub{d_2, s_2}, m_2) == I.plain(I.ISub{d_2, s_2}, m_2) : I.Res} &
@@ -1254,21 +1382,24 @@ law fwd_def:
     {I.fwd(I.ICswap{c_13, a_13, b_13}, m_13) == I.plain(I.ICswap{c_13, a_13, b_13}, m_13) : I.Res} &
     {I.fwd(I.IExch{d_14, a_14}, m_14) == I.plain(I.IExch{d_14, a_14}, m_14) : I.Res} &
     {I.fwd(I.IMxor{d_15, a_15}, m_15) == I.plain(I.IMxor{d_15, a_15}, m_15) : I.Res} &
-    {I.fwd(I.IBnz{s_16, off_16}, m_16) == I.br_from(I.nonzero(32n, I.reg(m_16, s_16)), I.sext16(off_16), m_16) : I.Res} &
-    {I.fwd(I.ICbnz{s_17, off_17}, m_17) == I.come_from(I.nonzero(32n, I.reg(m_17, s_17)), I.sext16(off_17), m_17) : I.Res} &
-    {I.fwd(I.IBgtz{s_18, off_18}, m_18) == I.br_from(I.gtz(I.reg(m_18, s_18)), I.sext16(off_18), m_18) : I.Res} &
-    {I.fwd(I.ICbgtz{s_19, off_19}, m_19) == I.come_from(I.gtz(I.reg(m_19, s_19)), I.sext16(off_19), m_19) : I.Res} &
-    {I.fwd(I.IBra{off_20}, m_20) == I.br_from(True{}, I.sext26(off_20), m_20) : I.Res} &
-    {I.fwd(I.ICbra{off_21}, m_21) == I.come_from(True{}, I.sext26(off_21), m_21) : I.Res} &
-    {I.fwd(I.ISwapbr{d_22}, m_22) == I.dst(m_22, d_22, I.Run{I.setbr(I.setreg(m_22, d_22, I.brof(m_22)), I.reg(m_22, d_22))}) : I.Res} &
-    {I.fwd(I.IPark{d_23}, m_23) == I.brz(m_23, I.dst(m_23, d_23, I.Run{I.park_set(m_23, d_23, True{})})) : I.Res} &
-    {I.fwd(I.IWake{d_24}, m_24) == I.brz(m_24, I.dst(m_24, d_24, I.chk(I.parked(m_24, d_24), I.TPark{}, m_24, I.Run{I.park_set(m_24, d_24, False{})}))) : I.Res} &
-    {I.fwd(I.IParkz{d_25}, m_25) == I.brz(m_25, I.dst(m_25, d_25, I.chk(I.isz(I.reg(m_25, d_25)), I.TNull{}, m_25, I.Run{I.park_set(m_25, d_25, True{})}))) : I.Res} &
-    {I.fwd(I.IWakez{d_26}, m_26) == I.brz(m_26, I.dst(m_26, d_26, I.chk(I.parked(m_26, d_26), I.TPark{}, m_26, I.chk(I.isz(I.reg(m_26, d_26)), I.TNull{}, m_26, I.Run{I.park_set(m_26, d_26, False{})})))) : I.Res} &
-    {I.fwd(I.IBurn{d_27}, m_27) == I.brz(m_27, I.dst(m_27, d_27, I.Run{I.setreg(m_27, d_27, Word.zero(32n))})) : I.Res} &
-    {I.fwd(I.IIn{d_28}, m_28) == I.brz(m_28, I.dst(m_28, d_28, I.chk(I.isz(I.reg(m_28, d_28)), I.TNull{}, m_28, I.take_input(m_28, d_28)))) : I.Res} &
-    {I.fwd(I.IOut{s_29}, m_29) == I.brz(m_29, I.Run{I.emit(m_29, I.reg(m_29, s_29))}) : I.Res} &
-    {I.fwd(I.IIllegal{}, m_30) == I.Stop{I.TDecode{}, m_30} : I.Res}
+    {I.fwd(I.IRotl{d_16, sh_16}, m_16) == I.plain(I.IRotl{d_16, sh_16}, m_16) : I.Res} &
+    {I.fwd(I.IRotr{d_17, sh_17}, m_17) == I.plain(I.IRotr{d_17, sh_17}, m_17) : I.Res} &
+    {I.fwd(I.ISltux{d_18, a_18, b_18}, m_18) == I.plain(I.ISltux{d_18, a_18, b_18}, m_18) : I.Res} &
+    {I.fwd(I.IBnz{s_19, off_19}, m_19) == I.br_from(I.nonzero(32n, I.reg(m_19, s_19)), I.sext16(off_19), m_19) : I.Res} &
+    {I.fwd(I.ICbnz{s_20, off_20}, m_20) == I.come_from(I.nonzero(32n, I.reg(m_20, s_20)), I.sext16(off_20), m_20) : I.Res} &
+    {I.fwd(I.IBgtz{s_21, off_21}, m_21) == I.br_from(I.gtz(I.reg(m_21, s_21)), I.sext16(off_21), m_21) : I.Res} &
+    {I.fwd(I.ICbgtz{s_22, off_22}, m_22) == I.come_from(I.gtz(I.reg(m_22, s_22)), I.sext16(off_22), m_22) : I.Res} &
+    {I.fwd(I.IBra{off_23}, m_23) == I.br_from(True{}, I.sext26(off_23), m_23) : I.Res} &
+    {I.fwd(I.ICbra{off_24}, m_24) == I.come_from(True{}, I.sext26(off_24), m_24) : I.Res} &
+    {I.fwd(I.ISwapbr{d_25}, m_25) == I.dst(m_25, d_25, I.Run{I.setbr(I.setreg(m_25, d_25, I.brof(m_25)), I.reg(m_25, d_25))}) : I.Res} &
+    {I.fwd(I.IPark{d_26}, m_26) == I.brz(m_26, I.dst(m_26, d_26, I.Run{I.setpk(m_26, d_26, I.lit(1))})) : I.Res} &
+    {I.fwd(I.IWake{d_27}, m_27) == I.brz(m_27, I.dst(m_27, d_27, I.chk(I.parked(m_27, d_27, I.lit(1)), I.TPark{}, m_27, I.Run{I.setpk(m_27, d_27, Word.zero(32n))}))) : I.Res} &
+    {I.fwd(I.IParkz{d_28}, m_28) == I.brz(m_28, I.dst(m_28, d_28, I.chk(I.isz(I.reg(m_28, d_28)), I.TNull{}, m_28, I.Run{I.setpk(m_28, d_28, I.lit(2))}))) : I.Res} &
+    {I.fwd(I.IWakez{d_29}, m_29) == I.brz(m_29, I.dst(m_29, d_29, I.chk(I.parked(m_29, d_29, I.lit(2)), I.TPark{}, m_29, I.chk(I.isz(I.reg(m_29, d_29)), I.TNull{}, m_29, I.Run{I.setpk(m_29, d_29, Word.zero(32n))})))) : I.Res} &
+    {I.fwd(I.IBurn{d_30}, m_30) == I.brz(m_30, I.dst(m_30, d_30, I.Run{I.setreg(m_30, d_30, Word.zero(32n))})) : I.Res} &
+    {I.fwd(I.IIn{d_31}, m_31) == I.brz(m_31, I.dst(m_31, d_31, I.chk(I.isz(I.reg(m_31, d_31)), I.TNull{}, m_31, I.take_input(m_31, d_31)))) : I.Res} &
+    {I.fwd(I.IOut{s_32}, m_32) == I.brz(m_32, I.Run{I.emit(m_32, I.reg(m_32, s_32))}) : I.Res} &
+    {I.fwd(I.IIllegal{}, m_33) == I.Stop{I.TDecode{}, m_33} : I.Res}
 
 # [def] bwd
 law bwd_def:
@@ -1324,27 +1455,31 @@ law bwd_def:
   for +d_15: Word(5n)
   for +a_15: Word(5n)
   for +m_16: I.Mach
-  for +s_16: Word(5n)
-  for +off_16: Word(16n)
+  for +d_16: Word(5n)
+  for +sh_16: Word(5n)
   for +m_17: I.Mach
-  for +s_17: Word(5n)
-  for +off_17: Word(16n)
+  for +d_17: Word(5n)
+  for +sh_17: Word(5n)
   for +m_18: I.Mach
-  for +s_18: Word(5n)
-  for +off_18: Word(16n)
+  for +d_18: Word(5n)
+  for +a_18: Word(5n)
+  for +b_18: Word(5n)
   for +m_19: I.Mach
   for +s_19: Word(5n)
   for +off_19: Word(16n)
   for +m_20: I.Mach
-  for +off_20: Word(26n)
+  for +s_20: Word(5n)
+  for +off_20: Word(16n)
   for +m_21: I.Mach
-  for +off_21: Word(26n)
+  for +s_21: Word(5n)
+  for +off_21: Word(16n)
   for +m_22: I.Mach
-  for +d_22: Word(5n)
+  for +s_22: Word(5n)
+  for +off_22: Word(16n)
   for +m_23: I.Mach
-  for +d_23: Word(5n)
+  for +off_23: Word(26n)
   for +m_24: I.Mach
-  for +d_24: Word(5n)
+  for +off_24: Word(26n)
   for +m_25: I.Mach
   for +d_25: Word(5n)
   for +m_26: I.Mach
@@ -1354,8 +1489,14 @@ law bwd_def:
   for +m_28: I.Mach
   for +d_28: Word(5n)
   for +m_29: I.Mach
-  for +s_29: Word(5n)
+  for +d_29: Word(5n)
   for +m_30: I.Mach
+  for +d_30: Word(5n)
+  for +m_31: I.Mach
+  for +d_31: Word(5n)
+  for +m_32: I.Mach
+  for +s_32: Word(5n)
+  for +m_33: I.Mach
   {I.bwd(I.IHalt{}, m_0) == I.Stop{I.THalt{}, m_0} : I.Res} &
     {I.bwd(I.IAdd{d_1, s_1}, m_1) == I.unplain(I.IAdd{d_1, s_1}, m_1) : I.Res} &
     {I.bwd(I.ISub{d_2, s_2}, m_2) == I.unplain(I.ISub{d_2, s_2}, m_2) : I.Res} &
@@ -1372,21 +1513,24 @@ law bwd_def:
     {I.bwd(I.ICswap{c_13, a_13, b_13}, m_13) == I.unplain(I.ICswap{c_13, a_13, b_13}, m_13) : I.Res} &
     {I.bwd(I.IExch{d_14, a_14}, m_14) == I.unplain(I.IExch{d_14, a_14}, m_14) : I.Res} &
     {I.bwd(I.IMxor{d_15, a_15}, m_15) == I.unplain(I.IMxor{d_15, a_15}, m_15) : I.Res} &
-    {I.bwd(I.IBnz{s_16, off_16}, m_16) == I.come_from(I.nonzero(32n, I.reg(m_16, s_16)), I.sext16(off_16), m_16) : I.Res} &
-    {I.bwd(I.ICbnz{s_17, off_17}, m_17) == I.br_from(I.nonzero(32n, I.reg(m_17, s_17)), I.sext16(off_17), m_17) : I.Res} &
-    {I.bwd(I.IBgtz{s_18, off_18}, m_18) == I.come_from(I.gtz(I.reg(m_18, s_18)), I.sext16(off_18), m_18) : I.Res} &
-    {I.bwd(I.ICbgtz{s_19, off_19}, m_19) == I.br_from(I.gtz(I.reg(m_19, s_19)), I.sext16(off_19), m_19) : I.Res} &
-    {I.bwd(I.IBra{off_20}, m_20) == I.come_from(True{}, I.sext26(off_20), m_20) : I.Res} &
-    {I.bwd(I.ICbra{off_21}, m_21) == I.br_from(True{}, I.sext26(off_21), m_21) : I.Res} &
-    {I.bwd(I.ISwapbr{d_22}, m_22) == I.dst(m_22, d_22, I.Run{I.setbr(I.setreg(m_22, d_22, I.brof(m_22)), I.reg(m_22, d_22))}) : I.Res} &
-    {I.bwd(I.IPark{d_23}, m_23) == I.brz(m_23, I.dst(m_23, d_23, I.chk(I.parked(m_23, d_23), I.TPark{}, m_23, I.Run{I.park_set(m_23, d_23, False{})}))) : I.Res} &
-    {I.bwd(I.IWake{d_24}, m_24) == I.brz(m_24, I.dst(m_24, d_24, I.Run{I.park_set(m_24, d_24, True{})})) : I.Res} &
-    {I.bwd(I.IParkz{d_25}, m_25) == I.brz(m_25, I.dst(m_25, d_25, I.chk(I.parked(m_25, d_25), I.TPark{}, m_25, I.chk(I.isz(I.reg(m_25, d_25)), I.TNull{}, m_25, I.Run{I.park_set(m_25, d_25, False{})})))) : I.Res} &
-    {I.bwd(I.IWakez{d_26}, m_26) == I.brz(m_26, I.dst(m_26, d_26, I.chk(I.isz(I.reg(m_26, d_26)), I.TNull{}, m_26, I.Run{I.park_set(m_26, d_26, True{})}))) : I.Res} &
-    {I.bwd(I.IBurn{d_27}, m_27) == I.Stop{I.THorizon{}, m_27} : I.Res} &
-    {I.bwd(I.IIn{d_28}, m_28) == I.Stop{I.THorizon{}, m_28} : I.Res} &
-    {I.bwd(I.IOut{s_29}, m_29) == I.Stop{I.THorizon{}, m_29} : I.Res} &
-    {I.bwd(I.IIllegal{}, m_30) == I.Stop{I.TDecode{}, m_30} : I.Res}
+    {I.bwd(I.IRotl{d_16, sh_16}, m_16) == I.unplain(I.IRotl{d_16, sh_16}, m_16) : I.Res} &
+    {I.bwd(I.IRotr{d_17, sh_17}, m_17) == I.unplain(I.IRotr{d_17, sh_17}, m_17) : I.Res} &
+    {I.bwd(I.ISltux{d_18, a_18, b_18}, m_18) == I.unplain(I.ISltux{d_18, a_18, b_18}, m_18) : I.Res} &
+    {I.bwd(I.IBnz{s_19, off_19}, m_19) == I.come_from(I.nonzero(32n, I.reg(m_19, s_19)), I.sext16(off_19), m_19) : I.Res} &
+    {I.bwd(I.ICbnz{s_20, off_20}, m_20) == I.br_from(I.nonzero(32n, I.reg(m_20, s_20)), I.sext16(off_20), m_20) : I.Res} &
+    {I.bwd(I.IBgtz{s_21, off_21}, m_21) == I.come_from(I.gtz(I.reg(m_21, s_21)), I.sext16(off_21), m_21) : I.Res} &
+    {I.bwd(I.ICbgtz{s_22, off_22}, m_22) == I.br_from(I.gtz(I.reg(m_22, s_22)), I.sext16(off_22), m_22) : I.Res} &
+    {I.bwd(I.IBra{off_23}, m_23) == I.come_from(True{}, I.sext26(off_23), m_23) : I.Res} &
+    {I.bwd(I.ICbra{off_24}, m_24) == I.br_from(True{}, I.sext26(off_24), m_24) : I.Res} &
+    {I.bwd(I.ISwapbr{d_25}, m_25) == I.dst(m_25, d_25, I.Run{I.setbr(I.setreg(m_25, d_25, I.brof(m_25)), I.reg(m_25, d_25))}) : I.Res} &
+    {I.bwd(I.IPark{d_26}, m_26) == I.brz(m_26, I.dst(m_26, d_26, I.chk(I.parked(m_26, d_26, I.lit(1)), I.TPark{}, m_26, I.Run{I.setpk(m_26, d_26, Word.zero(32n))}))) : I.Res} &
+    {I.bwd(I.IWake{d_27}, m_27) == I.brz(m_27, I.dst(m_27, d_27, I.Run{I.setpk(m_27, d_27, I.lit(1))})) : I.Res} &
+    {I.bwd(I.IParkz{d_28}, m_28) == I.brz(m_28, I.dst(m_28, d_28, I.chk(I.parked(m_28, d_28, I.lit(2)), I.TPark{}, m_28, I.chk(I.isz(I.reg(m_28, d_28)), I.TNull{}, m_28, I.Run{I.setpk(m_28, d_28, Word.zero(32n))})))) : I.Res} &
+    {I.bwd(I.IWakez{d_29}, m_29) == I.brz(m_29, I.dst(m_29, d_29, I.chk(I.isz(I.reg(m_29, d_29)), I.TNull{}, m_29, I.Run{I.setpk(m_29, d_29, I.lit(2))}))) : I.Res} &
+    {I.bwd(I.IBurn{d_30}, m_30) == I.Stop{I.THorizon{}, m_30} : I.Res} &
+    {I.bwd(I.IIn{d_31}, m_31) == I.Stop{I.THorizon{}, m_31} : I.Res} &
+    {I.bwd(I.IOut{s_32}, m_32) == I.Stop{I.THorizon{}, m_32} : I.Res} &
+    {I.bwd(I.IIllegal{}, m_33) == I.Stop{I.TDecode{}, m_33} : I.Res}
 
 # [def] bwakes
 law bwakes_def:
@@ -1443,6 +1587,13 @@ law bwakes_def:
   for +d_27: Word(5n)
   for +d_28: Word(5n)
   for +s_29: Word(5n)
+  for +d_30: Word(5n)
+  for +sh_30: Word(5n)
+  for +d_31: Word(5n)
+  for +sh_31: Word(5n)
+  for +d_32: Word(5n)
+  for +a_32: Word(5n)
+  for +b_32: Word(5n)
   {I.bwakes(I.IPark{d_0}) == True{} : Bool} &
     {I.bwakes(I.IParkz{d_1}) == True{} : Bool} &
     {I.bwakes(I.IHalt{}) == False{} : Bool} &
@@ -1473,6 +1624,9 @@ law bwakes_def:
     {I.bwakes(I.IBurn{d_27}) == False{} : Bool} &
     {I.bwakes(I.IIn{d_28}) == False{} : Bool} &
     {I.bwakes(I.IOut{s_29}) == False{} : Bool} &
+    {I.bwakes(I.IRotl{d_30, sh_30}) == False{} : Bool} &
+    {I.bwakes(I.IRotr{d_31, sh_31}) == False{} : Bool} &
+    {I.bwakes(I.ISltux{d_32, a_32, b_32}) == False{} : Bool} &
     {I.bwakes(I.IIllegal{}) == False{} : Bool}
 
 # [def] bpark_ok
@@ -1579,6 +1733,13 @@ law encode_def:
   for +d_27: Word(5n)
   for +d_28: Word(5n)
   for +s_29: Word(5n)
+  for +d_30: Word(5n)
+  for +sh_30: Word(5n)
+  for +d_31: Word(5n)
+  for +sh_31: Word(5n)
+  for +d_32: Word(5n)
+  for +a_32: Word(5n)
+  for +b_32: Word(5n)
   {I.encode(I.IHalt{}) == I.enc(0, I.z(26n)) : Word(32n)} &
     {I.encode(I.IAdd{d_1, s_1}) == I.enc(1, I.f3(d_1, s_1, I.z(5n))) : Word(32n)} &
     {I.encode(I.ISub{d_2, s_2}) == I.enc(2, I.f3(d_2, s_2, I.z(5n))) : Word(32n)} &
@@ -1609,6 +1770,9 @@ law encode_def:
     {I.encode(I.IBurn{d_27}) == I.enc(27, I.f3(d_27, I.z(5n), I.z(5n))) : Word(32n)} &
     {I.encode(I.IIn{d_28}) == I.enc(28, I.f3(d_28, I.z(5n), I.z(5n))) : Word(32n)} &
     {I.encode(I.IOut{s_29}) == I.enc(29, I.f3(s_29, I.z(5n), I.z(5n))) : Word(32n)} &
+    {I.encode(I.IRotl{d_30, sh_30}) == I.enc(30, I.fsh(d_30, I.z(5n), sh_30)) : Word(32n)} &
+    {I.encode(I.IRotr{d_31, sh_31}) == I.enc(31, I.fsh(d_31, I.z(5n), sh_31)) : Word(32n)} &
+    {I.encode(I.ISltux{d_32, a_32, b_32}) == I.enc(32, I.f3(d_32, a_32, b_32)) : Word(32n)} &
     {I.encode(I.IIllegal{}) == I.enc(63, I.z(26n)) : Word(32n)}
 
 # [def] fd
@@ -1669,7 +1833,10 @@ law dec_def:
   for +f_28: Word(26n)
   for +f_29: Word(26n)
   for +f_30: Word(26n)
-  for +k30_30: Nat
+  for +f_31: Word(26n)
+  for +f_32: Word(26n)
+  for +f_33: Word(26n)
+  for +k33_33: Nat
   {I.dec(0n, f_0) == I.IHalt{} : I.Instr} &
     {I.dec(1n, f_1) == I.IAdd{I.fd(f_1), I.fa(f_1)} : I.Instr} &
     {I.dec(2n, f_2) == I.ISub{I.fd(f_2), I.fa(f_2)} : I.Instr} &
@@ -1700,7 +1867,10 @@ law dec_def:
     {I.dec(27n, f_27) == I.IBurn{I.fd(f_27)} : I.Instr} &
     {I.dec(28n, f_28) == I.IIn{I.fd(f_28)} : I.Instr} &
     {I.dec(29n, f_29) == I.IOut{I.fd(f_29)} : I.Instr} &
-    {I.dec(30n+k30_30, f_30) == I.IIllegal{} : I.Instr}
+    {I.dec(30n, f_30) == I.IRotl{I.fd(f_30), I.fshamt(f_30)} : I.Instr} &
+    {I.dec(31n, f_31) == I.IRotr{I.fd(f_31), I.fshamt(f_31)} : I.Instr} &
+    {I.dec(32n, f_32) == I.ISltux{I.fd(f_32), I.fa(f_32), I.fb(f_32)} : I.Instr} &
+    {I.dec(33n+k33_33, f_33) == I.IIllegal{} : I.Instr}
 
 # [def] decode_raw
 law decode_raw_def:

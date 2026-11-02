@@ -1,0 +1,63 @@
+{
+  "version": 2,
+  "measurements": {
+    "step_timing": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "round_trips": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "query_shape": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "read_amplification": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "fetch_utilization": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "plan_stability": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "payload": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "caching": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "search": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "write_coalescing": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "connection_hold": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "cancellation": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "transaction_scope": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "memory_churn": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "complexity": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "bundle_size": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "external_timeouts": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "tail_latency": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    },
+    "render_bounds": {
+      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+    }
+  },
+  "subjects": {}
+}

@@ -1,0 +1,58 @@
+{
+  "contracts": {
+    "size": {
+      "command": "python3 scripts/lint/size.py"
+    },
+    "tools": {
+      "steps": [
+        {
+          "name": "shellcheck",
+          "class": "lint",
+          "run": "scripts/lint/shell.sh",
+          "languages": [
+            "shell"
+          ],
+          "config": [
+            ".shellcheckrc"
+          ]
+        },
+        {
+          "name": "deadcode",
+          "class": "deadcode",
+          "run": "python3 scripts/lint/deadcode.py",
+          "languages": [
+            "python",
+            "shell"
+          ],
+          "config": [
+            "scripts/lint/deadcode.ignore"
+          ]
+        },
+        {
+          "name": "pyflakes",
+          "class": "lint",
+          "run": "uv --no-config tool run ruff@0.15.12 check --no-cache --select F,E9 .",
+          "languages": [
+            "python"
+          ],
+          "config": []
+        }
+      ]
+    },
+    "fleet": {
+      "file": "fleet-shape.json"
+    },
+    "generations": {
+      "command": null
+    },
+    "intent": {
+      "contracts": {
+        "fleet": "fleet-shape.json"
+      }
+    },
+    "optimization": {
+      "file": "config/contracts/optimization-budgets.json",
+      "receipts": "config/contracts/optimization-receipts.json"
+    }
+  }
+}

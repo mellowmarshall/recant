@@ -1,0 +1,11 @@
+{
+  "why": [
+    "The fleet shape (PLAYBOOK \u00a76): what the repo runs, where, and the env names each reads. Written by playbook init from the code as it was; every app is on the planned provider until it has a host."
+  ],
+  "apps": {},
+  "roles": {},
+  "env": {},
+  "stores": {},
+  "permissions": {},
+  "providers": {}
+}

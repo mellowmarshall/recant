@@ -1,0 +1,2 @@
+# Names a framework calls by convention, which no file of this repo names (scripts/lint/deadcode.py).
+# One per line: PATH-GLOB NAME-GLOB  # why

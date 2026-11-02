@@ -1,0 +1,3 @@
+# recant's shell lint config (scripts/lint/shell.sh).
+#   SC2016  single-quoted $ passed on purpose to another shell or to python
+disable=SC2016

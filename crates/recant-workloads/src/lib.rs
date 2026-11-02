@@ -18,7 +18,11 @@
 //! [`adler32`]); the control kernel [`pid`] (fixed-point PID with
 //! anti-windup, and f64); the navigation kernel [`ekf`] (f64 extended
 //! Kalman filter with the Joseph-form update, on the small dense
-//! [`matrix`] routines) with its range-bearing model [`ekf_nav`]; and the
+//! [`matrix`] routines) with its range-bearing model [`ekf_nav`], and its
+//! fixed-point counterpart [`ekf_q16`] (Q16.16 state, Q32.32 covariance,
+//! a range-only fallback within 1 m of the beacon) for the integer Recant-Core
+//! (on [`q16`] scalars, [`qmatrix`] matrices and [`cordic`] atan2 and
+//! hypot); and the
 //! TinyML kernels [`quant`] (TFLite INT8 affine quantization and the
 //! gemmlowp fixed-point requantization), [`qgemm`] (INT8 GEMM), [`qconv`]
 //! (INT8 conv2d, direct and im2col, and max pooling) and the fixed INT8
@@ -26,9 +30,12 @@
 //!
 //! The integer DSP, control and INT8 kernels are the bit-exact golden
 //! models: each module states its number format, rounding and overflow
-//! rule. Their f64 counterparts are oracles for tests only. The EKF is an
-//! f64 model compared with tolerances: its module docs fix the operation
-//! order, but its results depend on the platform's `atan2` and `hypot`.
+//! rule. Their f64 counterparts are oracles for tests only. The f64 EKF is
+//! compared with tolerances: its module docs fix the operation order, but
+//! its results depend on the platform's `atan2` and `hypot`. The
+//! fixed-point EKF is bit-exact: one rounding rule, overflow as an error, CORDIC
+//! instead of the platform's functions, and the f64 filter's operation
+//! order, so the f64 EKF is its oracle step by step.
 //! The DEFLATE encoder is deterministic: its module docs fix the match
 //! search, block splitting, block-type choice and Huffman construction, so
 //! its output bytes are part of the model too.
@@ -37,10 +44,12 @@ pub mod adler32;
 pub mod aead;
 pub mod aes128;
 pub mod chacha20;
+pub mod cordic;
 pub mod crc32;
 pub mod deflate;
 pub mod ekf;
 pub mod ekf_nav;
+pub mod ekf_q16;
 pub mod fft;
 pub mod fir;
 pub mod gzip;
@@ -51,9 +60,11 @@ pub mod lz77;
 pub mod matrix;
 pub mod pid;
 pub mod poly1305;
+pub mod q16;
 pub mod qcnn;
 pub mod qconv;
 pub mod qgemm;
+pub mod qmatrix;
 pub mod quant;
 pub mod sha256;
 pub mod wavelet;

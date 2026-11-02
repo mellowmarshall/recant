@@ -1055,9 +1055,11 @@ def bopchk(+m: Mach, +i: Instr, +r: Res) -> Res:
 # ----------------
 #
 # 32 bits, least significant first: fields, then the 6-bit opcode in bits
-# 26..31. Register fields: d in 21..25, a (or s) in 16..20, b in 11..15,
+# 26..31. Register fields: d in 21..25 (also the s of branches and
+# OUT_COMMIT), a in 16..20 (also the s of ADD, SUB, XOR), b in 11..15,
 # shift amount in 6..10, imm16/off16 in 0..15, off26 in 0..25. Unused
-# bits are reserved, written as 0 and ignored by v0 decoding.
+# bits are reserved and written as 0; a word with a reserved bit set is not
+# canonical and decodes as illegal (see `decode`).
 
 def op(+k: U32) -> Word(6n):
   wlo(6n, 26n, lit(k))
@@ -1452,7 +1454,9 @@ def regs123(+a: Word(32n), +b: Word(32n), +c: Word(32n)) -> WList:
 #            EXCH r31, [r30]   ; slot = link, r31 = 0
 #            ...               ; the inner call, as above
 #            EXCH r31, [r30]   ; r31 = link, slot = 0
-#            ADDI r30, -1 Example: main calls `r2 += r1` twice with r1 = 3, so
+#            ADDI r30, -1
+
+# Example: main calls `r2 += r1` twice with r1 = 3, so
 # r2 = 6. 19 forward steps reach the HALT at 7; 19 backward steps from
 # there give back the start.
 #

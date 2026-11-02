@@ -29,7 +29,7 @@ This directory is the normative definition of PISA-T, the reversible machine int
 
 **Stops.** A step that stops, in either direction, returns the machine as it was before the step. So after a backward run stops at a horizon, the host can set DIR = 0 and resume forward: the horizon instruction then runs once, not twice.
 
-Every instruction checks, before its own checks, that each register it names exists (`TReg`) and is not parked (`TPark`; `WAKE`/`WAKEZ` require it parked).
+Every instruction first checks that each register it names exists (`TReg`), then that none is parked (`TPark`). Two exceptions skip the park test: forward `WAKE`/`WAKEZ` and backward `PARK`/`PARKZ` (whose backward forms wake). Those check that the register is parked inside the instruction, after its `TCome` and `TZero` checks, so `WAKE` with BR ≠ 0 stops with `TCome`. Backward `WAKE`/`WAKEZ` (which park) require it unparked.
 
 ## Instructions
 

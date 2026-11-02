@@ -1,13 +1,14 @@
 //! The simulation testbench and its output.
 //!
 //! One testbench serves the RTL run and the gate-level runs. It holds the
-//! core with a 16 KiB memory (one-cycle reads and writes), loads the
+//! core with its memory (`WORDS` words, one-cycle reads and writes), loads the
 //! firmware image, releases reset on a falling edge and counts cycles from
 //! there. The memory drives the core's inputs `IN_DELAY` ps after the
 //! clock edge (the SDC input delay), as the timing analysis assumed; at
 //! the edge itself they would race the clock tree of the timed netlist.
-//! A store to `0x1000_0000 + 4 i` records result `i`; a store to
-//! `0x1000_0010` ends the run. The VCD holds the core's nets and the pins
+//! A store to `RESULT + 4 i` records result `i` (`i < RESULT_WORDS`); a
+//! store to `DONE` ends the run. The flow defines `WORDS`, `RESULT`,
+//! `RESULT_WORDS` and `DONE` from [`crate::memory_map`]. The VCD holds the core's nets and the pins
 //! of its cells (depth 2): OpenSTA's `read_vcd` annotates pins by name.
 //! Defines select the variant:
 //!
@@ -27,6 +28,7 @@ pub const TESTBENCH: &str = r#"`timescale 1ps/1ps
 module tb;
   localparam integer PERIOD = `PERIOD;
   localparam integer WORDS = `WORDS;
+  localparam integer RESULT_WORDS = `RESULT_WORDS;
   reg clk = 1'b0;
   reg resetn = 1'b0;
   always #(PERIOD/2) clk = ~clk;
@@ -60,7 +62,7 @@ module tb;
 `endif
 
   reg [31:0] mem [0:WORDS-1];
-  reg [31:0] result [0:3];
+  reg [31:0] result [0:RESULT_WORDS-1];
   integer cycles = 0, fetches = 0, retired = 0, start_ps = 0, i;
   reg running = 1'b0;
 
@@ -81,13 +83,13 @@ module tb;
         if (mem_wstrb[1]) mem[mem_addr >> 2][15: 8] <= mem_wdata[15: 8];
         if (mem_wstrb[2]) mem[mem_addr >> 2][23:16] <= mem_wdata[23:16];
         if (mem_wstrb[3]) mem[mem_addr >> 2][31:24] <= mem_wdata[31:24];
-      end else if (mem_wstrb == 4'hf && mem_addr >= 32'h1000_0000 && mem_addr < 32'h1000_0010) begin
-        result[(mem_addr >> 2) & 3] <= mem_wdata;
-      end else if (mem_wstrb == 4'hf && mem_addr == 32'h1000_0010) begin
+      end else if (mem_wstrb == 4'hf && mem_addr >= `RESULT && mem_addr < `RESULT + 4*RESULT_WORDS) begin
+        result[(mem_addr - `RESULT) >> 2] <= mem_wdata;
+      end else if (mem_wstrb == 4'hf && mem_addr == `DONE) begin
         running <= 1'b0;
         #1; // the counters' updates of this edge are done
         $display("DONE results=%0d cycles=%0d fetches=%0d retired=%0d", mem_wdata, cycles, fetches, retired);
-        for (i = 0; i < mem_wdata && i < 4; i = i + 1) $display("RESULT %0d %08x", i, result[i]);
+        for (i = 0; i < mem_wdata && i < RESULT_WORDS; i = i + 1) $display("RESULT %0d %08x", i, result[i]);
         $display("WINDOW start_ps=%0d end_ps=%0d", start_ps, $time);
         $finish;
       end else begin

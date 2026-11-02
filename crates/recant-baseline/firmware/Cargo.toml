@@ -1,12 +1,17 @@
-# Bare-metal RV32IM firmware for the PicoRV32 baseline (#101). Its own
-# workspace: it builds only for riscv32im-unknown-none-elf, so it stays out
-# of the host workspace (crates/*), whose checks build for the host.
+# Bare-metal RV32IM firmware for the PicoRV32 baseline (#101). A member of
+# the root workspace (#107): on the host it builds as a plain program that
+# prints the CRCs, so the workspace checks compile and lint it without the
+# RISC-V target; recant-baseline's flow builds it with
+# `--target riscv32im-unknown-none-elf --profile firmware`, linked with
+# link.x through the root .cargo/config.toml.
 [package]
 name = "recant-baseline-firmware"
 description = "CRC-32 workload of recant-workloads, built for bare-metal RV32IM"
 version = "0.1.0"
-edition = "2024"
-license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 publish = false
 
 [[bin]]
@@ -15,14 +20,12 @@ path = "src/main.rs"
 test = false
 bench = false
 
-[profile.release]
-opt-level = 2
-debug = false
-panic = "abort"
-codegen-units = 1
-lto = true
+# A copy of the root Cargo.toml's [workspace.lints] (unsafe_code deny, not
+# forbid); change the two together. The RV32 module allows its MMIO store
+# and exported entry.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
 
-[profile.dev]
-panic = "abort"
-
-[workspace]
+[lints.clippy]
+all = { level = "warn", priority = -1 }

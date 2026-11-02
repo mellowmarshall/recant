@@ -10,7 +10,7 @@ use crate::energy::{HandEstimate, Run};
 use crate::flow::{Flow, GATE_RUNS};
 use crate::reports::{self, Power, Slack};
 use crate::sim::SimRun;
-use crate::{design, pnr, spef, vcd, workload};
+use crate::{design, inputs, pnr, spef, vcd, workload};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -239,7 +239,7 @@ impl Summary {
         let _ = writeln!(
             s,
             "\nGolden: {golden:08x?} (recant_workloads::crc32::checksum of {:?}).",
-            workload::INPUTS.map(|i| String::from_utf8_lossy(i).into_owned())
+            inputs::INPUTS.map(|i| String::from_utf8_lossy(i).into_owned())
         );
         let _ = writeln!(s, "SDF adapted for Icarus: {}.", self.sdf_edits);
         for (msg, n) in &self.sdf_errors {

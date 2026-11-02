@@ -7,13 +7,13 @@
 use recant_baseline::elf::{self, ElfError};
 use recant_baseline::reports::{self, Power, Slack};
 use recant_baseline::sim::{self, SimRun};
-use recant_baseline::{spef, vcd, workload};
+use recant_baseline::{memory_map, spef, vcd, workload};
 
 const ELF: &[u8] = include_bytes!("data/crc32.elf");
 
 #[test]
 fn elf_image_matches_objcopy() {
-    let image = elf::memory_image(ELF, 16 * 1024).unwrap();
+    let image = elf::memory_image(ELF, memory_map::MEMORY_BYTES).unwrap();
     let ours = elf::readmemh(&image);
     let objcopy = include_str!("data/crc32_objcopy.hex");
     // objcopy writes the loaded bytes only; the rest of the memory is zero
@@ -32,12 +32,15 @@ fn elf_errors() {
         })
     );
     assert_eq!(
-        elf::memory_image(&ELF[..60], 16 * 1024),
+        elf::memory_image(&ELF[..60], memory_map::MEMORY_BYTES),
         Err(ElfError::Truncated)
     );
     let mut x86 = ELF.to_vec();
     x86[18] = 62;
-    assert_eq!(elf::memory_image(&x86, 16 * 1024), Err(ElfError::NotRv32));
+    assert_eq!(
+        elf::memory_image(&x86, memory_map::MEMORY_BYTES),
+        Err(ElfError::NotRv32)
+    );
 }
 
 #[test]

@@ -7,5 +7,9 @@ name = "recant-sim"
 version = "0.1.0"
 
 [[package]]
+name = "recant-spice"
+version = "0.1.0"
+
+[[package]]
 name = "recant-workloads"
 version = "0.1.0"

@@ -409,14 +409,17 @@ fn delivery_path_matches_rlc_decay() {
     let path = [
         Segment {
             ohm: 0.1,
+            henry: 0.0,
             parallel: 1,
         },
         Segment {
             ohm: 0.02,
+            henry: 0.0,
             parallel: 40,
         },
         Segment {
             ohm: 0.05,
+            henry: 0.0,
             parallel: 400,
         },
     ];
@@ -425,6 +428,7 @@ fn delivery_path_matches_rlc_decay() {
     assert!(
         series_resistance_ohm(&[Segment {
             ohm: 1.0,
+            henry: 0.0,
             parallel: 0
         }])
         .is_none()

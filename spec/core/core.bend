@@ -5,25 +5,34 @@
 # properties every core program has (the built-in laws of #56); PROOF.bend
 # proves them, once, for all programs.
 #
-# v0b covers: skip, x += e, x -= e, x ^= e (one statement form, SUpd),
-# sequencing, if ... fi with an exit assertion, and procedure call / uncall.
-# Loops (from ... until) follow in a later step of #7. Bit order: a Word's
-# head is its least significant bit.
+# v0c covers: skip, x += e, x -= e, x ^= e (one statement form, SUpd),
+# sequencing, if ... fi with an exit assertion, procedure call / uncall, and
+# loops (from ... do ... loop ... until). Bit order: a Word's head is its
+# least significant bit.
 #
 # Two mechanisms come from Bend's rule that every definition terminates:
-# - Fuel. exec takes a fuel count k that bounds the CALL DEPTH: with no fuel
-#   left every statement stops (RStop{SFuel}), and a call runs its body with
-#   one unit less; straight-line code of any length runs on one unit. Hardware
-#   has no fuel: a program that recurses deeper than any bound just uses more
-#   stack. Fuel only makes "the run finished" a statement the laws can use.
+# - Fuel. exec takes a fuel count k and an iteration budget it. Fuel bounds
+#   the nesting depth of calls and loops, and also serves as the iteration
+#   budget of every loop inside a call or a loop body; it bounds how many
+#   times a top-level loop (one not inside a call or loop body) returns to
+#   its top. With no fuel left every statement stops (RStop{SFuel}); a call,
+#   and a loop's two bodies b and r, run with one unit of fuel less and an
+#   iteration budget equal to that fuel; a loop with no budget left that must
+#   return to its top stops with SFuel. Loop bodies always get the same fuel
+#   and budget, so a loop and its inverse run corresponding
+#   iterations with the same fuel (otherwise reversibility would fail for
+#   loops whose bodies call procedures). Hardware has no fuel: a program that
+#   needs more simply runs longer. Fuel only makes "the run finished" a
+#   statement the laws can use.
 # - Run-time checks [R-CHK]. An update x op= e stops with SCheck if x occurs
 #   in e, x is not a variable of the store, or e reads a variable that does
-#   not exist; so does an if whose condition or exit assertion reads a
+#   not exist; so does an if or a loop whose condition or assertion reads a
 #   missing variable, and a call of a missing procedure. This matches the
 #   PISA-T decode stage, which traps on aliasing (#3). So law L1 holds for
 #   every statement, and the static check wf proves SCheck never happens
 #   (law no_check_stop). A failed exit assertion is a different stop,
-#   SAssert: a legitimate run-time event, not a static error.
+#   SAssert: a legitimate run-time event, not a static error. So is a loop
+#   whose entry assertion has the wrong value.
 
 import Base
 
@@ -51,7 +60,10 @@ type Op is Data:
 # branch, and the exit assertion d must be true after t and false after f;
 # otherwise the statement stops with SAssert (laws if_assert_fail_true and
 # if_assert_fail_false). SCall{p} runs procedure p; SUncall{p} runs its
-# inverse.
+# inverse. SLoop{a, b, r, c} is `from a do b loop r until c`: the entry
+# assertion a must be true on entry and false on every return to the top
+# (otherwise SAssert); b runs; if c is then true the loop ends, otherwise r
+# runs and the loop returns to the top.
 type Stmt is Data:
   SSkip{}
   SUpd{op: Op, x: Nat, e: Exp}
@@ -59,6 +71,7 @@ type Stmt is Data:
   SIf{c: Exp, t: Stmt, f: Stmt, d: Exp}
   SCall{p: Nat}
   SUncall{p: Nat}
+  SLoop{a: Exp, b: Stmt, r: Stmt, c: Exp}
 
 # The store: one 32-bit word per variable, variable i at position i.
 type Store is Data:
@@ -66,7 +79,8 @@ type Store is Data:
   StCon{head: Word(32n), tail: Store}
 
 # Why a run stopped: a failed run-time check [R-CHK] (a static error that wf
-# rules out), a failed exit assertion [R-IF-EXIT], or no fuel left.
+# rules out), a failed if exit assertion [R-IF-EXIT] or loop entry assertion
+# [R-LOOP-ENTRY], or no fuel or iteration budget left.
 type Stop is Data:
   SCheck{}
   SAssert{}
@@ -299,6 +313,8 @@ def wf(+n: Nat, +np: Nat, +c: Stmt) -> Bool:
       lt(p, np)
     case SUncall{p}:
       lt(p, np)
+    case SLoop{a, b, r, c}:
+      Bool.and(Bool.and(vars_in(n, a), vars_in(n, c)), Bool.and(wf(n, np, b), wf(n, np, r)))
 
 # [R-WF] Static well-formedness of a procedure table: every body is wf.
 def wf_procs(+n: Nat, +np: Nat, ps: Procs) -> Bool:
@@ -338,6 +354,8 @@ def inv(c: Stmt) -> Stmt:
       SUncall{p}
     case SUncall{p}:
       SCall{p}
+    case SLoop{a, b, r, c}:
+      SLoop{c, inv(b), inv(r), a}
 
 # no fuel left: an ok state stops
 def halt(st: Outcome) -> Outcome:
@@ -388,9 +406,46 @@ def ifsel(b: Bool, d: Exp, +rt: Outcome, +rf: Outcome) -> Outcome:
     case False{}:
       exit(False{}, d, rf)
 
-# [R-TRAP] Run statement c with procedures ps and fuel k. A stopped state
-# stays stopped. Sub-statements share the fuel; a call uses one unit.
-def exec(+ps: Procs, +k: Nat, +c: Stmt, +st: Outcome) -> Outcome:
+# [R-LOOP] a loop's entry assertion a may read only existing variables
+# [R-CHK] and must have the value `first` (true on entry, false on each
+# return to the top) [R-LOOP-ENTRY]
+def pass(ok: Bool, +r: Outcome) -> Outcome:
+  match ok:
+    case True{}:
+      r
+    case False{}:
+      RStop{SAssert{}}
+
+def entry(+s: Store, +a: Exp, first: Bool, +r: Outcome) -> Outcome:
+  chk(vars_in(len(s), a), pass(beq(truth(eval(a, s)), first), r))
+
+# [R-LOOP] after the body: the exit condition c may read only existing
+# variables [R-CHK]; if it holds the loop ends, otherwise the loop goes on
+# with rc
+def csel(b: Bool, y: Store, +rc: Outcome) -> Outcome:
+  match b:
+    case True{}:
+      ROk{y}
+    case False{}:
+      rc
+
+def lb(+c: Exp, +r1: Outcome, +rc: Outcome) -> Outcome:
+  match r1:
+    case ROk{y}:
+      chk(vars_in(len(y), c), csel(truth(eval(c, y)), y, rc))
+    case RStop{w}:
+      RStop{w}
+
+# [R-TRAP] Run statement c with procedures ps, fuel k and iteration budget
+# it; first is True except on a loop's return to its top. A stopped state
+# stays stopped. The parts of a sequence and of an if share the fuel and the
+# budget; a called body and a loop's bodies b and r run with one unit of fuel
+# less and a budget equal to that fuel. The loop clause builds its
+# continuation on each iteration and evaluates the body twice (once for the
+# exit test, once before r); the result is the same as evaluating it once,
+# because exec is pure and total; only the reference interpreter's speed
+# suffers.
+def exec(+ps: Procs, +k: Nat, +c: Stmt, +it: Nat, first: Bool, +st: Outcome) -> Outcome:
   match k:
     case 0n:
       halt(st)
@@ -407,27 +462,44 @@ def exec(+ps: Procs, +k: Nat, +c: Stmt, +st: Outcome) -> Outcome:
               RStop{w}
         # [R-SEQ]
         case SSeq{a, b}:
-          exec(ps, 1n+j, b, exec(ps, 1n+j, a, st))
+          exec(ps, 1n+j, b, it, True{}, exec(ps, 1n+j, a, it, True{}, st))
         case SIf{c, t, f, d}:
           match st:
             case ROk{s}:
-              chk(vars_in(len(s), c), ifsel(truth(eval(c, s)), d, exec(ps, 1n+j, t, ROk{s}), exec(ps, 1n+j, f, ROk{s})))
+              chk(vars_in(len(s), c), ifsel(truth(eval(c, s)), d, exec(ps, 1n+j, t, it, True{}, ROk{s}), exec(ps, 1n+j, f, it, True{}, ROk{s})))
             case RStop{w}:
               RStop{w}
         # [R-CALL] a call of a missing procedure stops [R-CHK]
         case SCall{p}:
           match st:
             case ROk{s}:
-              chk(lt(p, plen(ps)), exec(ps, j, lookup(ps, p), ROk{s}))
+              chk(lt(p, plen(ps)), exec(ps, j, lookup(ps, p), j, True{}, ROk{s}))
             case RStop{w}:
               RStop{w}
         # [R-UNCALL]
         case SUncall{p}:
           match st:
             case ROk{s}:
-              chk(lt(p, plen(ps)), exec(ps, j, inv(lookup(ps, p)), ROk{s}))
+              chk(lt(p, plen(ps)), exec(ps, j, inv(lookup(ps, p)), j, True{}, ROk{s}))
             case RStop{w}:
               RStop{w}
+        # [R-LOOP] the body runs; at the end of the budget a loop that must
+        # return to its top stops with SFuel
+        case SLoop{a, b, r, c}:
+          match it:
+            case 0n:
+              match st:
+                case ROk{s}:
+                  entry(s, a, first, lb(c, exec(ps, j, b, j, True{}, ROk{s}), RStop{SFuel{}}))
+                case RStop{w}:
+                  RStop{w}
+            case 1n+i:
+              match st:
+                case ROk{s}:
+                  entry(s, a, first, lb(c, exec(ps, j, b, j, True{}, ROk{s}),
+                    exec(ps, 1n+j, SLoop{a, b, r, c}, i, False{}, exec(ps, j, r, j, True{}, exec(ps, j, b, j, True{}, ROk{s})))))
+                case RStop{w}:
+                  RStop{w}
 
 # [R-SWAP] x <=> y is a derived form: x ^= y; y ^= x; x ^= y (well-formed
 # when x and y differ), so it inherits every law of the core.
@@ -449,6 +521,21 @@ def prog() -> Stmt:
 def start() -> Outcome:
   ROk{StCon{lit(5), StCon{lit(7), StNil{}}}}
 
-def main() -> Outcome & Outcome:
-  (exec(procs(), 4n, prog(), start()),
-   exec(procs(), 4n, inv(prog()), exec(procs(), 4n, prog(), start())))
+# Loop example: procedure 1 of lprocs is `x1 += x0`. The program `from x0
+# == 0 do x0 += 1; call 1 loop skip until x0 == x2` on [0, 0, 5] sums 1..5:
+# it gives [5, 15, 5], and its inverse gives back [0, 0, 5].
+def lprocs() -> Procs:
+  PCon{SSkip{}, PCon{SUpd{OAdd{}, 1n, EVar{0n}}, PNil{}}}
+
+def lprog() -> Stmt:
+  SLoop{EEq{EVar{0n}, ELit{lit(0)}}, SSeq{SUpd{OAdd{}, 0n, ELit{lit(1)}}, SCall{1n}}, SSkip{},
+    EEq{EVar{0n}, EVar{2n}}}
+
+def lstart() -> Outcome:
+  ROk{StCon{lit(0), StCon{lit(0), StCon{lit(5), StNil{}}}}}
+
+def main() -> (Outcome & Outcome) & (Outcome & Outcome):
+  ((exec(procs(), 4n, prog(), 0n, True{}, start()),
+    exec(procs(), 4n, inv(prog()), 0n, True{}, exec(procs(), 4n, prog(), 0n, True{}, start()))),
+   (exec(lprocs(), 4n, lprog(), 8n, True{}, lstart()),
+    exec(lprocs(), 4n, inv(lprog()), 8n, True{}, exec(lprocs(), 4n, lprog(), 8n, True{}, lstart()))))

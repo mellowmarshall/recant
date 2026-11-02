@@ -65,8 +65,8 @@ def out_of_fuel(r: C.Outcome) -> Bool:
         case C.SFuel{}:
           True{}
 
-# Straight-line code: no conditionals or calls, so no assertion can fail and
-# no fuel is used up.
+# Straight-line code: no conditionals, calls or loops, so no assertion can
+# fail and no fuel is used up.
 def Straight(c: C.Stmt) -> Type:
   match c:
     case C.SSkip{}:
@@ -81,21 +81,25 @@ def Straight(c: C.Stmt) -> Type:
       Empty
     case C.SUncall{p}:
       Empty
+    case C.SLoop{a, b, r, c}:
+      Empty
 
 # Main laws
 # ---------
 
-# L1 Reversibility: for EVERY statement c (no well-formedness premise: the
-# run-time checks of core.bend make every statement reversible), every
-# procedure table, every fuel and every state, running c and then its
+# L1 Reversibility: for EVERY statement c, loops included (no well-formedness
+# premise: the run-time checks of core.bend make every statement
+# reversible), every procedure table, every fuel, every iteration budget and
+# every state, running c and then its
 # inverse gives back the starting state if c finished, and the same stop if
 # c stopped.
 law reversible:
   for +ps: C.Procs
   for +k: Nat
   for +c: C.Stmt
+  for +it: Nat
   for +st: C.Outcome
-  {C.exec(ps, k, C.inv(c), C.exec(ps, k, c, st)) == restored(C.exec(ps, k, c, st), st) : C.Outcome}
+  {C.exec(ps, k, C.inv(c), it, True{}, C.exec(ps, k, c, it, True{}, st)) == restored(C.exec(ps, k, c, it, True{}, st), st) : C.Outcome}
 
 # L3 No check stop: a well-formed statement on a well-formed procedure table,
 # run on a store of n variables, never fails a run-time check, with any fuel;
@@ -106,11 +110,13 @@ law no_check_stop:
   for +ps: C.Procs
   for +k: Nat
   for +c: C.Stmt
+  for +it: Nat
+  for +first: Bool
   for +st: C.Outcome
   for +w: {C.wf(n, C.plen(ps), c) == True{} : Bool}
   for +wp: {C.wf_procs(n, C.plen(ps), ps) == True{} : Bool}
   for +ok: {nocheck(n, st) == True{} : Bool}
-  {nocheck(n, C.exec(ps, k, c, st)) == True{} : Bool}
+  {nocheck(n, C.exec(ps, k, c, it, first, st)) == True{} : Bool}
 
 # L3 Progress: well-formed straight-line code, run with fuel on a store of n
 # variables, never stops, and the store keeps its n variables.
@@ -120,21 +126,38 @@ law progress:
   for +ps: C.Procs
   for +j: Nat
   for +c: C.Stmt
+  for +it: Nat
   for +st: C.Outcome
   for +w: {C.wf(n, np, c) == True{} : Bool}
   for  sl: Straight(c)
   for  ok: LenOk(n, st)
-  LenOk(n, C.exec(ps, 1n+j, c, st))
+  LenOk(n, C.exec(ps, 1n+j, c, it, True{}, st))
 
 # More fuel never changes a run that did not run out of fuel: fuel bounds the
-# call depth, and hardware has no such bound.
+# nesting depth of calls and loops and the budget of loops inside them, and
+# hardware has no such bound.
 law fuel_mono:
   for +ps: C.Procs
   for +k: Nat
   for +c: C.Stmt
+  for +it: Nat
+  for +first: Bool
   for +st: C.Outcome
-  for +nf: {out_of_fuel(C.exec(ps, k, c, st)) == False{} : Bool}
-  {C.exec(ps, 1n+k, c, st) == C.exec(ps, k, c, st) : C.Outcome}
+  for +nf: {out_of_fuel(C.exec(ps, k, c, it, first, st)) == False{} : Bool}
+  {C.exec(ps, 1n+k, c, it, first, st) == C.exec(ps, k, c, it, first, st) : C.Outcome}
+
+# More iteration budget never changes a run that did not run out of fuel:
+# the budget bounds how often a top-level loop (not inside a call or a loop
+# body) returns to its top, nothing else.
+law budget_mono:
+  for +ps: C.Procs
+  for +k: Nat
+  for +c: C.Stmt
+  for +it: Nat
+  for +first: Bool
+  for +st: C.Outcome
+  for +nf: {out_of_fuel(C.exec(ps, k, c, it, first, st)) == False{} : Bool}
+  {C.exec(ps, k, c, 1n+it, first, st) == C.exec(ps, k, c, it, first, st) : C.Outcome}
 
 # Step laws: what each construct does. They pin the semantics, so that no
 # change to core.bend can satisfy the laws above by doing nothing or stopping.
@@ -145,44 +168,51 @@ law stop_kept:
   for +ps: C.Procs
   for +k: Nat
   for +c: C.Stmt
+  for +it: Nat
+  for +first: Bool
   for +w: C.Stop
-  {C.exec(ps, k, c, C.RStop{w}) == C.RStop{w} : C.Outcome}
+  {C.exec(ps, k, c, it, first, C.RStop{w}) == C.RStop{w} : C.Outcome}
 
 # with no fuel, a running state stops
 law fuel_out:
   for +ps: C.Procs
   for +c: C.Stmt
+  for +it: Nat
+  for +first: Bool
   for +s: C.Store
-  {C.exec(ps, 0n, c, C.ROk{s}) == C.RStop{C.SFuel{}} : C.Outcome}
+  {C.exec(ps, 0n, c, it, first, C.ROk{s}) == C.RStop{C.SFuel{}} : C.Outcome}
 
 # [R-SKIP]
 law skip_step:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +st: C.Outcome
-  {C.exec(ps, 1n+j, C.SSkip{}, st) == st : C.Outcome}
+  {C.exec(ps, 1n+j, C.SSkip{}, it, True{}, st) == st : C.Outcome}
 
 # [R-UPD] an update whose run-time check passes updates the variable
 law upd_step:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +op: C.Op
   for +x: Nat
   for +e: C.Exp
   for +s: C.Store
   for +h: {C.upd_ok(x, e, s) == True{} : Bool}
-  {C.exec(ps, 1n+j, C.SUpd{op, x, e}, C.ROk{s}) == C.ROk{C.upd(op, s, x, C.eval(e, s))} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SUpd{op, x, e}, it, True{}, C.ROk{s}) == C.ROk{C.upd(op, s, x, C.eval(e, s))} : C.Outcome}
 
 # [R-CHK] an update whose run-time check fails stops with SCheck
 law upd_trap:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +op: C.Op
   for +x: Nat
   for +e: C.Exp
   for +s: C.Store
   for +h: {C.upd_ok(x, e, s) == False{} : Bool}
-  {C.exec(ps, 1n+j, C.SUpd{op, x, e}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SUpd{op, x, e}, it, True{}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
 
 # [R-CHK] the update check, pinned on its primitive cases: an update of x
 # from x itself always fails ...
@@ -202,10 +232,11 @@ law upd_ok_lit:
 law seq_step:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +a: C.Stmt
   for +b: C.Stmt
   for +st: C.Outcome
-  {C.exec(ps, 1n+j, C.SSeq{a, b}, st) == C.exec(ps, 1n+j, b, C.exec(ps, 1n+j, a, st)) : C.Outcome}
+  {C.exec(ps, 1n+j, C.SSeq{a, b}, it, True{}, st) == C.exec(ps, 1n+j, b, it, True{}, C.exec(ps, 1n+j, a, it, True{}, st)) : C.Outcome}
 
 # [R-IF] then-branch: the condition reads existing variables and is true, the
 # branch succeeds with s1, and the exit assertion reads existing variables and
@@ -213,6 +244,7 @@ law seq_step:
 law if_step_true:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +c: C.Exp
   for +t: C.Stmt
   for +f: C.Stmt
@@ -221,15 +253,16 @@ law if_step_true:
   for +s1: C.Store
   for +vc: {C.vars_in(C.len(s), c) == True{} : Bool}
   for +hc: {C.truth(C.eval(c, s)) == True{} : Bool}
-  for +ht: {C.exec(ps, 1n+j, t, C.ROk{s}) == C.ROk{s1} : C.Outcome}
+  for +ht: {C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}) == C.ROk{s1} : C.Outcome}
   for +vd: {C.vars_in(C.len(s1), d) == True{} : Bool}
   for +hd: {C.truth(C.eval(d, s1)) == True{} : Bool}
-  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, C.ROk{s}) == C.ROk{s1} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, it, True{}, C.ROk{s}) == C.ROk{s1} : C.Outcome}
 
 # [R-IF] else-branch, symmetric.
 law if_step_false:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +c: C.Exp
   for +t: C.Stmt
   for +f: C.Stmt
@@ -238,15 +271,16 @@ law if_step_false:
   for +s1: C.Store
   for +vc: {C.vars_in(C.len(s), c) == True{} : Bool}
   for +hc: {C.truth(C.eval(c, s)) == False{} : Bool}
-  for +hf: {C.exec(ps, 1n+j, f, C.ROk{s}) == C.ROk{s1} : C.Outcome}
+  for +hf: {C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}) == C.ROk{s1} : C.Outcome}
   for +vd: {C.vars_in(C.len(s1), d) == True{} : Bool}
   for +hd: {C.truth(C.eval(d, s1)) == False{} : Bool}
-  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, C.ROk{s}) == C.ROk{s1} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, it, True{}, C.ROk{s}) == C.ROk{s1} : C.Outcome}
 
 # [R-IF-EXIT] the exit assertion failing after the then-branch stops with SAssert
 law if_assert_fail_true:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +c: C.Exp
   for +t: C.Stmt
   for +f: C.Stmt
@@ -255,15 +289,16 @@ law if_assert_fail_true:
   for +s1: C.Store
   for +vc: {C.vars_in(C.len(s), c) == True{} : Bool}
   for +hc: {C.truth(C.eval(c, s)) == True{} : Bool}
-  for +ht: {C.exec(ps, 1n+j, t, C.ROk{s}) == C.ROk{s1} : C.Outcome}
+  for +ht: {C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}) == C.ROk{s1} : C.Outcome}
   for +vd: {C.vars_in(C.len(s1), d) == True{} : Bool}
   for +hd: {C.truth(C.eval(d, s1)) == False{} : Bool}
-  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, C.ROk{s}) == C.RStop{C.SAssert{}} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, it, True{}, C.ROk{s}) == C.RStop{C.SAssert{}} : C.Outcome}
 
 # [R-IF] a branch that stops makes the statement stop with the same reason
 law if_stop_true:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +c: C.Exp
   for +t: C.Stmt
   for +f: C.Stmt
@@ -272,13 +307,14 @@ law if_stop_true:
   for +w: C.Stop
   for +vc: {C.vars_in(C.len(s), c) == True{} : Bool}
   for +hc: {C.truth(C.eval(c, s)) == True{} : Bool}
-  for +ht: {C.exec(ps, 1n+j, t, C.ROk{s}) == C.RStop{w} : C.Outcome}
-  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, C.ROk{s}) == C.RStop{w} : C.Outcome}
+  for +ht: {C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}) == C.RStop{w} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, it, True{}, C.ROk{s}) == C.RStop{w} : C.Outcome}
 
 # [R-IF-EXIT] ... and after the else-branch, where d must be false.
 law if_assert_fail_false:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +c: C.Exp
   for +t: C.Stmt
   for +f: C.Stmt
@@ -287,15 +323,16 @@ law if_assert_fail_false:
   for +s1: C.Store
   for +vc: {C.vars_in(C.len(s), c) == True{} : Bool}
   for +hc: {C.truth(C.eval(c, s)) == False{} : Bool}
-  for +hf: {C.exec(ps, 1n+j, f, C.ROk{s}) == C.ROk{s1} : C.Outcome}
+  for +hf: {C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}) == C.ROk{s1} : C.Outcome}
   for +vd: {C.vars_in(C.len(s1), d) == True{} : Bool}
   for +hd: {C.truth(C.eval(d, s1)) == True{} : Bool}
-  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, C.ROk{s}) == C.RStop{C.SAssert{}} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, it, True{}, C.ROk{s}) == C.RStop{C.SAssert{}} : C.Outcome}
 
 # [R-IF] ... the same for the else-branch.
 law if_stop_false:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +c: C.Exp
   for +t: C.Stmt
   for +f: C.Stmt
@@ -304,26 +341,28 @@ law if_stop_false:
   for +w: C.Stop
   for +vc: {C.vars_in(C.len(s), c) == True{} : Bool}
   for +hc: {C.truth(C.eval(c, s)) == False{} : Bool}
-  for +hf: {C.exec(ps, 1n+j, f, C.ROk{s}) == C.RStop{w} : C.Outcome}
-  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, C.ROk{s}) == C.RStop{w} : C.Outcome}
+  for +hf: {C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}) == C.RStop{w} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, it, True{}, C.ROk{s}) == C.RStop{w} : C.Outcome}
 
 # [R-CHK] an entry condition that reads a missing variable stops with SCheck
 law if_check:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +c: C.Exp
   for +t: C.Stmt
   for +f: C.Stmt
   for +d: C.Exp
   for +s: C.Store
   for +vc: {C.vars_in(C.len(s), c) == False{} : Bool}
-  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, it, True{}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
 
 # [R-CHK] an exit assertion that reads a missing variable stops with SCheck,
 # after either branch
 law if_exit_check_true:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +c: C.Exp
   for +t: C.Stmt
   for +f: C.Stmt
@@ -332,13 +371,14 @@ law if_exit_check_true:
   for +s1: C.Store
   for +vc: {C.vars_in(C.len(s), c) == True{} : Bool}
   for +hc: {C.truth(C.eval(c, s)) == True{} : Bool}
-  for +ht: {C.exec(ps, 1n+j, t, C.ROk{s}) == C.ROk{s1} : C.Outcome}
+  for +ht: {C.exec(ps, 1n+j, t, it, True{}, C.ROk{s}) == C.ROk{s1} : C.Outcome}
   for +vd: {C.vars_in(C.len(s1), d) == False{} : Bool}
-  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, it, True{}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
 
 law if_exit_check_false:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +c: C.Exp
   for +t: C.Stmt
   for +f: C.Stmt
@@ -347,46 +387,173 @@ law if_exit_check_false:
   for +s1: C.Store
   for +vc: {C.vars_in(C.len(s), c) == True{} : Bool}
   for +hc: {C.truth(C.eval(c, s)) == False{} : Bool}
-  for +hf: {C.exec(ps, 1n+j, f, C.ROk{s}) == C.ROk{s1} : C.Outcome}
+  for +hf: {C.exec(ps, 1n+j, f, it, True{}, C.ROk{s}) == C.ROk{s1} : C.Outcome}
   for +vd: {C.vars_in(C.len(s1), d) == False{} : Bool}
-  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SIf{c, t, f, d}, it, True{}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
 
 # [R-CALL] a call of an existing procedure runs its body with one unit of
 # fuel less ...
 law call_step:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +p: Nat
   for +s: C.Store
   for +h: {C.lt(p, C.plen(ps)) == True{} : Bool}
-  {C.exec(ps, 1n+j, C.SCall{p}, C.ROk{s}) == C.exec(ps, j, C.lookup(ps, p), C.ROk{s}) : C.Outcome}
+  {C.exec(ps, 1n+j, C.SCall{p}, it, True{}, C.ROk{s}) == C.exec(ps, j, C.lookup(ps, p), j, True{}, C.ROk{s}) : C.Outcome}
 
 # ... a call of a missing procedure stops with SCheck ...
 law call_missing:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +p: Nat
   for +s: C.Store
   for +h: {C.lt(p, C.plen(ps)) == False{} : Bool}
-  {C.exec(ps, 1n+j, C.SCall{p}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SCall{p}, it, True{}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
 
 # [R-UNCALL] ... and an uncall runs the inverse of the body.
 law uncall_step:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +p: Nat
   for +s: C.Store
   for +h: {C.lt(p, C.plen(ps)) == True{} : Bool}
-  {C.exec(ps, 1n+j, C.SUncall{p}, C.ROk{s}) == C.exec(ps, j, C.inv(C.lookup(ps, p)), C.ROk{s}) : C.Outcome}
+  {C.exec(ps, 1n+j, C.SUncall{p}, it, True{}, C.ROk{s}) == C.exec(ps, j, C.inv(C.lookup(ps, p)), j, True{}, C.ROk{s}) : C.Outcome}
 
 # ... an uncall of a missing procedure stops with SCheck.
 law uncall_missing:
   for +ps: C.Procs
   for +j: Nat
+  for +it: Nat
   for +p: Nat
   for +s: C.Store
   for +h: {C.lt(p, C.plen(ps)) == False{} : Bool}
-  {C.exec(ps, 1n+j, C.SUncall{p}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SUncall{p}, it, True{}, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
+
+# [R-LOOP] Loop step laws: one for each case of a loop, with first True on
+# entry and False on a return to the top. Together they fix a loop's run.
+
+# [R-CHK] an entry assertion that reads a missing variable stops with SCheck
+law loop_check_entry:
+  for +ps: C.Procs
+  for +j: Nat
+  for +a: C.Exp
+  for +b: C.Stmt
+  for +r: C.Stmt
+  for +c: C.Exp
+  for +it: Nat
+  for +first: Bool
+  for +s: C.Store
+  for +va: {C.vars_in(C.len(s), a) == False{} : Bool}
+  {C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, it, first, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
+
+# [R-LOOP-ENTRY] an entry assertion with the wrong value stops with SAssert
+law loop_assert_entry:
+  for +ps: C.Procs
+  for +j: Nat
+  for +a: C.Exp
+  for +b: C.Stmt
+  for +r: C.Stmt
+  for +c: C.Exp
+  for +it: Nat
+  for +first: Bool
+  for +s: C.Store
+  for +va: {C.vars_in(C.len(s), a) == True{} : Bool}
+  for +ha: {C.truth(C.eval(a, s)) == Bool.not(first) : Bool}
+  {C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, it, first, C.ROk{s}) == C.RStop{C.SAssert{}} : C.Outcome}
+
+# a body that stops makes the loop stop with the same reason
+law loop_body_stop:
+  for +ps: C.Procs
+  for +j: Nat
+  for +a: C.Exp
+  for +b: C.Stmt
+  for +r: C.Stmt
+  for +c: C.Exp
+  for +it: Nat
+  for +first: Bool
+  for +s: C.Store
+  for +va: {C.vars_in(C.len(s), a) == True{} : Bool}
+  for +ha: {C.truth(C.eval(a, s)) == first : Bool}
+  for +w: C.Stop
+  for +hb: {C.exec(ps, j, b, j, True{}, C.ROk{s}) == C.RStop{w} : C.Outcome}
+  {C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, it, first, C.ROk{s}) == C.RStop{w} : C.Outcome}
+
+# [R-CHK] an exit condition that reads a missing variable stops with SCheck
+law loop_check_exit:
+  for +ps: C.Procs
+  for +j: Nat
+  for +a: C.Exp
+  for +b: C.Stmt
+  for +r: C.Stmt
+  for +c: C.Exp
+  for +it: Nat
+  for +first: Bool
+  for +s: C.Store
+  for +y: C.Store
+  for +va: {C.vars_in(C.len(s), a) == True{} : Bool}
+  for +ha: {C.truth(C.eval(a, s)) == first : Bool}
+  for +hb: {C.exec(ps, j, b, j, True{}, C.ROk{s}) == C.ROk{y} : C.Outcome}
+  for +vc: {C.vars_in(C.len(y), c) == False{} : Bool}
+  {C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, it, first, C.ROk{s}) == C.RStop{C.SCheck{}} : C.Outcome}
+
+# the loop ends when the exit condition holds after the body
+law loop_done:
+  for +ps: C.Procs
+  for +j: Nat
+  for +a: C.Exp
+  for +b: C.Stmt
+  for +r: C.Stmt
+  for +c: C.Exp
+  for +it: Nat
+  for +first: Bool
+  for +s: C.Store
+  for +y: C.Store
+  for +va: {C.vars_in(C.len(s), a) == True{} : Bool}
+  for +ha: {C.truth(C.eval(a, s)) == first : Bool}
+  for +hb: {C.exec(ps, j, b, j, True{}, C.ROk{s}) == C.ROk{y} : C.Outcome}
+  for +vc: {C.vars_in(C.len(y), c) == True{} : Bool}
+  for +hc: {C.truth(C.eval(c, y)) == True{} : Bool}
+  {C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, it, first, C.ROk{s}) == C.ROk{y} : C.Outcome}
+
+# a loop that must return to its top with no budget left stops with SFuel
+law loop_out:
+  for +ps: C.Procs
+  for +j: Nat
+  for +a: C.Exp
+  for +b: C.Stmt
+  for +r: C.Stmt
+  for +c: C.Exp
+  for +first: Bool
+  for +s: C.Store
+  for +y: C.Store
+  for +va: {C.vars_in(C.len(s), a) == True{} : Bool}
+  for +ha: {C.truth(C.eval(a, s)) == first : Bool}
+  for +hb: {C.exec(ps, j, b, j, True{}, C.ROk{s}) == C.ROk{y} : C.Outcome}
+  for +vc: {C.vars_in(C.len(y), c) == True{} : Bool}
+  for +hc: {C.truth(C.eval(c, y)) == False{} : Bool}
+  {C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, 0n, first, C.ROk{s}) == C.RStop{C.SFuel{}} : C.Outcome}
+
+# otherwise r runs and the loop returns to its top with one unit of budget less
+law loop_again:
+  for +ps: C.Procs
+  for +j: Nat
+  for +a: C.Exp
+  for +b: C.Stmt
+  for +r: C.Stmt
+  for +c: C.Exp
+  for +first: Bool
+  for +s: C.Store
+  for +i: Nat
+  for +y: C.Store
+  for +va: {C.vars_in(C.len(s), a) == True{} : Bool}
+  for +ha: {C.truth(C.eval(a, s)) == first : Bool}
+  for +hb: {C.exec(ps, j, b, j, True{}, C.ROk{s}) == C.ROk{y} : C.Outcome}
+  for +vc: {C.vars_in(C.len(y), c) == True{} : Bool}
+  for +hc: {C.truth(C.eval(c, y)) == False{} : Bool}
+  {C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, 1n+i, first, C.ROk{s}) == C.exec(ps, 1n+j, C.SLoop{a, b, r, c}, i, False{}, C.exec(ps, j, r, j, True{}, C.ROk{y})) : C.Outcome}
 
 # An end-to-end check, proven by running the example in core.bend: the
 # example is well-formed for 2 variables and 1 procedure, and `call 0;
@@ -395,7 +562,19 @@ law example_wf:
   {C.wf(2n, 1n, C.prog()) == True{} : Bool}
 
 law example_runs:
-  {C.exec(C.procs(), 4n, C.prog(), C.start()) == C.ROk{C.StCon{C.lit(8), C.StCon{C.lit(12), C.StNil{}}}} : C.Outcome}
+  {C.exec(C.procs(), 4n, C.prog(), 0n, True{}, C.start()) == C.ROk{C.StCon{C.lit(8), C.StCon{C.lit(12), C.StNil{}}}} : C.Outcome}
+
+# The loop example in core.bend: a loop whose body calls a procedure is
+# well-formed for 3 variables and 2 procedures, sums 1..5 on [0, 0, 5] to
+# [5, 15, 5], and its inverse gives back [0, 0, 5].
+law example_loop_wf:
+  {Bool.and(C.wf(3n, 2n, C.lprog()), C.wf_procs(3n, 2n, C.lprocs())) == True{} : Bool}
+
+law example_loop_runs:
+  {C.exec(C.lprocs(), 4n, C.lprog(), 8n, True{}, C.lstart()) == C.ROk{C.StCon{C.lit(5), C.StCon{C.lit(15), C.StCon{C.lit(5), C.StNil{}}}}} : C.Outcome}
+
+law example_loop_back:
+  {C.exec(C.lprocs(), 4n, C.inv(C.lprog()), 8n, True{}, C.ROk{C.StCon{C.lit(5), C.StCon{C.lit(15), C.StCon{C.lit(5), C.StNil{}}}}}) == C.lstart() : C.Outcome}
 
 # Definition laws
 # ---------------
@@ -404,7 +583,8 @@ law example_runs:
 # eval, vars_in, lt, lookup, ...). Each law below gives a helper's defining
 # equations, one per case, so that a change to a helper in core.bend fails a
 # law instead of silently changing what the laws above say. Together with the
-# step laws, they fix every case of exec.
+# step laws, they fix every case of exec that a run with first = True
+# reaches (exec passes first = False only to a loop).
 
 # [R-EXP] A word is true when one of its bits is set.
 law truth_def:
@@ -434,6 +614,11 @@ law example_def:
   {C.procs() == C.PCon{C.SSeq{C.SUpd{C.OAdd{}, 0n, C.EVar{1n}}, C.SIf{C.EEq{C.EVar{0n}, C.ELit{C.lit(12)}}, C.SUpd{C.OAdd{}, 1n, C.ELit{C.lit(1)}}, C.SUpd{C.OXor{}, 1n, C.ELit{C.lit(2)}}, C.EEq{C.EVar{0n}, C.ELit{C.lit(12)}}}}, C.PNil{}} : C.Procs} &
     {C.prog() == C.SSeq{C.SCall{0n}, C.swap(0n, 1n)} : C.Stmt} &
     {C.start() == C.ROk{C.StCon{C.lit(5), C.StCon{C.lit(7), C.StNil{}}}} : C.Outcome}
+
+law example_loop_def:
+  {C.lprocs() == C.PCon{C.SSkip{}, C.PCon{C.SUpd{C.OAdd{}, 1n, C.EVar{0n}}, C.PNil{}}} : C.Procs} &
+    {C.lprog() == C.SLoop{C.EEq{C.EVar{0n}, C.ELit{C.lit(0)}}, C.SSeq{C.SUpd{C.OAdd{}, 0n, C.ELit{C.lit(1)}}, C.SCall{1n}}, C.SSkip{}, C.EEq{C.EVar{0n}, C.EVar{2n}}} : C.Stmt} &
+    {C.lstart() == C.ROk{C.StCon{C.lit(0), C.StCon{C.lit(0), C.StCon{C.lit(5), C.StNil{}}}}} : C.Outcome}
 
 # [R-EXP] True is the word 1 and false is the word 0.
 law b2w_def:
@@ -596,7 +781,8 @@ law wf_def:
     {C.wf(n, np, C.SSeq{a, b}) == Bool.and(C.wf(n, np, a), C.wf(n, np, b)) : Bool} &
     {C.wf(n, np, C.SIf{c, a, b, d}) == Bool.and(Bool.and(C.vars_in(n, c), C.vars_in(n, d)), Bool.and(C.wf(n, np, a), C.wf(n, np, b))) : Bool} &
     {C.wf(n, np, C.SCall{p}) == C.lt(p, np) : Bool} &
-    {C.wf(n, np, C.SUncall{p}) == C.lt(p, np) : Bool}
+    {C.wf(n, np, C.SUncall{p}) == C.lt(p, np) : Bool} &
+    {C.wf(n, np, C.SLoop{c, a, b, d}) == Bool.and(Bool.and(C.vars_in(n, c), C.vars_in(n, d)), Bool.and(C.wf(n, np, a), C.wf(n, np, b))) : Bool}
 
 # [R-WF] Every procedure body is wf.
 law wf_procs_def:
@@ -607,7 +793,8 @@ law wf_procs_def:
   {C.wf_procs(n, np, C.PNil{}) == True{} : Bool} &
     {C.wf_procs(n, np, C.PCon{h, t}) == Bool.and(C.wf(n, np, h), C.wf_procs(n, np, t)) : Bool}
 
-# [R-INV] The syntactic inverse.
+# [R-INV] The syntactic inverse; a loop's inverse swaps its entry assertion
+# and exit condition.
 law inv_def:
   for +op: C.Op
   for +x: Nat
@@ -622,7 +809,8 @@ law inv_def:
     {C.inv(C.SSeq{a, b}) == C.SSeq{C.inv(b), C.inv(a)} : C.Stmt} &
     {C.inv(C.SIf{c, a, b, d}) == C.SIf{d, C.inv(a), C.inv(b), c} : C.Stmt} &
     {C.inv(C.SCall{p}) == C.SUncall{p} : C.Stmt} &
-    {C.inv(C.SUncall{p}) == C.SCall{p} : C.Stmt}
+    {C.inv(C.SUncall{p}) == C.SCall{p} : C.Stmt} &
+    {C.inv(C.SLoop{c, a, b, d}) == C.SLoop{d, C.inv(a), C.inv(b), c} : C.Stmt}
 
 # Store laws
 # ----------
@@ -652,8 +840,10 @@ law length_kept:
   for +ps: C.Procs
   for +k: Nat
   for +c: C.Stmt
+  for +it: Nat
+  for +first: Bool
   for +st: C.Outcome
-  {olen(C.exec(ps, k, c, st), olen(st, 0n)) == olen(st, 0n) : Nat}
+  {olen(C.exec(ps, k, c, it, first, st), olen(st, 0n)) == olen(st, 0n) : Nat}
 
 # Inverse laws
 # ------------

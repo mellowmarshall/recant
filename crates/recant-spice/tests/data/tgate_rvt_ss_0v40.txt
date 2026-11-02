@@ -1,0 +1,127 @@
+* Recorded output (stdout, then stderr) of ngspice 45.2 (-b -n) for
+* recant_spice::tgate::deck: RVT devices (L = 20 nm, 1 fin) on the converted
+* 7nm_SS_160803.pm cards with the #14 dvtshift (NMOS -16.1 mV, PMOS -6.2 mV),
+* 100 C, Vdd 0.4 V, V_in step 0.05 V, dv 5 mV, chains 1-3; 2026-11-02.
+* Unedited below this header.
+
+Note: No compatibility mode selected!
+
+
+Circuit: * transmission gate r_on sweep, vdd 0.4 v
+
+Doing analysis at TEMP = 100.000000 and TNOM = 27.000000
+
+Using SPARSE 1.3 as Direct Linear Solver
+
+No. of Data Rows : 9
+                   * transmission gate r_on sweep, vdd 0.4 v
+                   DC transfer characteristic  Mon Nov  2 07:56:57  2026
+--------------------------------------------------------------------------------
+Index   v-sweep         g_t1            gb_t1           f_t2p1          
+--------------------------------------------------------------------------------
+0	0.000000e+00	5.530433e-05	5.530433e-05	4.957529e-01	
+1	5.000000e-02	3.651065e-05	3.651065e-05	4.934364e-01	
+2	1.000000e-01	1.915036e-05	1.915036e-05	4.899326e-01	
+3	1.500000e-01	7.845789e-06	7.845789e-06	4.890605e-01	
+4	2.000000e-01	5.036199e-06	5.036198e-06	5.032058e-01	
+5	2.500000e-01	8.803359e-06	8.803357e-06	5.085858e-01	
+6	3.000000e-01	1.632010e-05	1.632010e-05	5.064854e-01	
+7	3.500000e-01	2.551280e-05	2.551280e-05	5.046202e-01	
+8	4.000000e-01	3.523988e-05	3.523988e-05	5.034201e-01	
+
+                   * transmission gate r_on sweep, vdd 0.4 v
+                   DC transfer characteristic  Mon Nov  2 07:56:57  2026
+--------------------------------------------------------------------------------
+Index   v-sweep         f_t2m1          g_t2            gb_t2           
+--------------------------------------------------------------------------------
+0	0.000000e+00	5.040757e-01	2.765286e-05	2.765286e-05	
+1	5.000000e-02	5.062755e-01	1.825548e-05	1.825548e-05	
+2	1.000000e-01	5.096939e-01	9.575102e-06	9.575101e-06	
+3	1.500000e-01	5.113736e-01	3.922894e-06	3.922894e-06	
+4	2.000000e-01	4.983857e-01	2.518285e-06	2.518283e-06	
+5	2.500000e-01	4.913407e-01	4.402025e-06	4.402023e-06	
+6	3.000000e-01	4.932880e-01	8.160424e-06	8.160423e-06	
+7	3.500000e-01	4.952270e-01	1.275674e-05	1.275674e-05	
+8	4.000000e-01	4.964825e-01	1.762025e-05	1.762025e-05	
+
+                   * transmission gate r_on sweep, vdd 0.4 v
+                   DC transfer characteristic  Mon Nov  2 07:56:57  2026
+--------------------------------------------------------------------------------
+Index   v-sweep         f_t3p1          f_t3p2          f_t3m1          
+--------------------------------------------------------------------------------
+0	0.000000e+00	6.628685e-01	3.295811e-01	6.702681e-01	
+1	5.000000e-02	6.607834e-01	3.275472e-01	6.722002e-01	
+2	1.000000e-01	6.576182e-01	3.244815e-01	6.751919e-01	
+3	1.500000e-01	6.568741e-01	3.236771e-01	6.766918e-01	
+4	2.000000e-01	6.695791e-01	3.361136e-01	6.653150e-01	
+5	2.500000e-01	6.742324e-01	3.410257e-01	6.589112e-01	
+6	3.000000e-01	6.723853e-01	3.391405e-01	6.606556e-01	
+7	3.500000e-01	6.707477e-01	3.374628e-01	6.623999e-01	
+8	4.000000e-01	6.696912e-01	3.363857e-01	6.635270e-01	
+
+                   * transmission gate r_on sweep, vdd 0.4 v
+                   DC transfer characteristic  Mon Nov  2 07:56:57  2026
+--------------------------------------------------------------------------------
+Index   v-sweep         f_t3m2          g_t3            gb_t3           
+--------------------------------------------------------------------------------
+0	0.000000e+00	3.369775e-01	1.843533e-05	1.843532e-05	
+1	5.000000e-02	3.389569e-01	1.217034e-05	1.217034e-05	
+2	1.000000e-01	3.420443e-01	6.383390e-06	6.383389e-06	
+3	1.500000e-01	3.435295e-01	2.615260e-06	2.615259e-06	
+4	2.000000e-01	3.318206e-01	1.678873e-06	1.678870e-06	
+5	2.500000e-01	3.257003e-01	2.934713e-06	2.934709e-06	
+6	3.000000e-01	3.274161e-01	5.440313e-06	5.440310e-06	
+7	3.500000e-01	3.291180e-01	8.504519e-06	8.504514e-06	
+8	4.000000e-01	3.302231e-01	1.174686e-05	1.174685e-05	
+
+                   * transmission gate r_on sweep, vdd 0.4 v
+                   DC transfer characteristic  Mon Nov  2 07:56:57  2026
+--------------------------------------------------------------------------------
+Index   v-sweep         g_n             gb_n            g_p             
+--------------------------------------------------------------------------------
+0	0.000000e+00	5.529421e-05	5.529421e-05	1.012286e-08	
+1	5.000000e-02	3.646423e-05	3.646423e-05	4.642728e-08	
+2	1.000000e-01	1.894226e-05	1.894226e-05	2.080976e-07	
+3	1.500000e-01	6.965013e-06	6.965013e-06	8.807758e-07	
+4	2.000000e-01	1.868708e-06	1.868708e-06	3.167490e-06	
+5	2.500000e-01	4.319707e-07	4.319707e-07	8.371388e-06	
+6	3.000000e-01	9.564638e-08	9.564634e-08	1.622445e-05	
+7	3.500000e-01	2.096453e-08	2.096446e-08	2.549184e-05	
+8	4.000000e-01	4.584915e-09	4.584811e-09	3.523529e-05	
+
+                   * transmission gate r_on sweep, vdd 0.4 v
+                   DC transfer characteristic  Mon Nov  2 07:56:57  2026
+--------------------------------------------------------------------------------
+Index   v-sweep         gb_p            g_h             gb_h            
+--------------------------------------------------------------------------------
+0	0.000000e+00	1.012277e-08	5.530754e-05	5.530754e-05	
+1	5.000000e-02	4.642715e-08	3.650945e-05	3.650945e-05	
+2	1.000000e-01	2.080974e-07	1.914240e-05	1.914240e-05	
+3	1.500000e-01	8.807754e-07	7.834555e-06	7.834555e-06	
+4	2.000000e-01	3.167489e-06	5.028322e-06	5.028321e-06	
+5	2.500000e-01	8.371387e-06	8.799456e-06	8.799455e-06	
+6	3.000000e-01	1.622445e-05	1.631886e-05	1.631886e-05	
+7	3.500000e-01	2.549183e-05	2.551287e-05	2.551287e-05	
+8	4.000000e-01	3.523529e-05	3.524053e-05	3.524053e-05	
+Note: Simulation executed from .control section 
+Error opening code model "/usr/lib/x86_64-linux-gnu/ngspice/spice2poly.cm"
+: /usr/lib/x86_64-linux-gnu/ngspice/spice2poly.cm: cannot open shared object file: No such file or directory
+Error: Library /usr/lib/x86_64-linux-gnu/ngspice/spice2poly.cm couldn't be loaded!
+Error opening code model "/usr/lib/x86_64-linux-gnu/ngspice/analog.cm"
+: /usr/lib/x86_64-linux-gnu/ngspice/analog.cm: cannot open shared object file: No such file or directory
+Error: Library /usr/lib/x86_64-linux-gnu/ngspice/analog.cm couldn't be loaded!
+Error opening code model "/usr/lib/x86_64-linux-gnu/ngspice/digital.cm"
+: /usr/lib/x86_64-linux-gnu/ngspice/digital.cm: cannot open shared object file: No such file or directory
+Error: Library /usr/lib/x86_64-linux-gnu/ngspice/digital.cm couldn't be loaded!
+Error opening code model "/usr/lib/x86_64-linux-gnu/ngspice/xtradev.cm"
+: /usr/lib/x86_64-linux-gnu/ngspice/xtradev.cm: cannot open shared object file: No such file or directory
+Error: Library /usr/lib/x86_64-linux-gnu/ngspice/xtradev.cm couldn't be loaded!
+Error opening code model "/usr/lib/x86_64-linux-gnu/ngspice/xtraevt.cm"
+: /usr/lib/x86_64-linux-gnu/ngspice/xtraevt.cm: cannot open shared object file: No such file or directory
+Error: Library /usr/lib/x86_64-linux-gnu/ngspice/xtraevt.cm couldn't be loaded!
+Error opening code model "/usr/lib/x86_64-linux-gnu/ngspice/table.cm"
+: /usr/lib/x86_64-linux-gnu/ngspice/table.cm: cannot open shared object file: No such file or directory
+Error: Library /usr/lib/x86_64-linux-gnu/ngspice/table.cm couldn't be loaded!
+Error opening code model "/usr/lib/x86_64-linux-gnu/ngspice/tlines.cm"
+: /usr/lib/x86_64-linux-gnu/ngspice/tlines.cm: cannot open shared object file: No such file or directory
+Error: Library /usr/lib/x86_64-linux-gnu/ngspice/tlines.cm couldn't be loaded!

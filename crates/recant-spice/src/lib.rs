@@ -16,6 +16,11 @@
 //! - [`calibration`]: the fitted threshold shifts that align the cards with
 //!   the Liberty leakage.
 //! - [`compare`]: compare simulated delays and leakage with the Liberty data.
+//! - [`devices`]: bare device instances with the cells' parameters, and the
+//!   bare-device inverter that cross-checks them against the INVx1 leakage.
+//! - [`tgate`]: transmission-gate on-resistance decks and their checks
+//!   (issue #86); [`tgate_sweep`] runs them over supply, flavor and corner
+//!   (binary `recant-tgate`); [`threshold`] measures the devices' |Vt|.
 //! - [`presets`]: generate the ASAP7 node-preset values of `recant-sim`
 //!   from the Liberty file (binary `recant-presets`).
 
@@ -24,7 +29,11 @@ pub mod calibration;
 pub mod card;
 pub mod compare;
 pub mod deck;
+pub mod devices;
 pub mod liberty;
 pub mod ngspice;
 pub mod pex;
 pub mod presets;
+pub mod tgate;
+pub mod tgate_sweep;
+pub mod threshold;

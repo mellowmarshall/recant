@@ -2,6 +2,7 @@
 //! layout of `scripts/spice/setup.sh`.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::calibration::{self, Shift};
 use crate::compare::{self, LeakageCompare, Point};
@@ -68,6 +69,22 @@ pub struct Case {
     dut: Dut,
 }
 
+static CARDS_SEQ: AtomicUsize = AtomicUsize::new(0);
+
+/// Simulator tools whose model card file is a temporary, calibrated copy;
+/// dropping this removes the file.
+#[derive(Debug)]
+pub struct CalibratedTools {
+    /// The tools; `tools.models` is the temporary card file.
+    pub tools: Tools,
+}
+
+impl Drop for CalibratedTools {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.tools.models);
+    }
+}
+
 /// The tools directory: `RECANT_TOOLS`, or `/data/Dev/recant-tools`.
 pub fn tools_dir() -> PathBuf {
     std::env::var_os("RECANT_TOOLS")
@@ -126,14 +143,10 @@ impl Case {
         })
     }
 
-    /// Run `f` with tools whose cards have `dvtshift` values `(nmos, pmos)`;
-    /// the card file is unique to this process, case and shift, and is
-    /// removed afterwards.
-    fn with_tools<T>(
-        &self,
-        shift: (f64, f64),
-        f: impl FnOnce(&Tools) -> Result<T, String>,
-    ) -> Result<T, String> {
+    /// The tools with this case's cards, `dvtshift` values `(nmos, pmos)`
+    /// applied to the flavor's two models. The card file is unique to this
+    /// process and call, and is removed when the result is dropped.
+    pub fn tools(&self, shift: (f64, f64)) -> Result<CalibratedTools, String> {
         let (nm, pm) = self.flavor.models();
         let shifts = [
             Shift {
@@ -148,23 +161,36 @@ impl Case {
         let lib =
             calibration::apply(&self.cards, &shifts).ok_or("models missing from the cards")?;
         let path = std::env::temp_dir().join(format!(
-            "recant-spice-{}-{}-{}-{:e}-{:e}.lib",
+            "recant-spice-{}-{}-{}-{}-{:e}-{:e}.lib",
             std::process::id(),
+            CARDS_SEQ.fetch_add(1, Ordering::Relaxed),
             self.flavor.lib(),
             self.corner,
             shift.0,
             shift.1
         ));
         std::fs::write(&path, lib).map_err(|e| e.to_string())?;
-        let tools = Tools {
-            ngspice: self.tools_dir.join("prefix/usr/bin/ngspice"),
-            lib_dir: self.tools_dir.join("prefix/usr/share/ngspice"),
-            osdi: self.tools_dir.join("src/va/bsimcmg.osdi"),
-            models: path.clone(),
-        };
-        let out = f(&tools);
-        let _ = std::fs::remove_file(&path);
-        out
+        Ok(CalibratedTools {
+            tools: Tools {
+                ngspice: self.tools_dir.join("prefix/usr/bin/ngspice"),
+                lib_dir: self.tools_dir.join("prefix/usr/share/ngspice"),
+                osdi: self.tools_dir.join("src/va/bsimcmg.osdi"),
+                models: path,
+            },
+        })
+    }
+
+    fn with_tools<T>(
+        &self,
+        shift: (f64, f64),
+        f: impl FnOnce(&Tools) -> Result<T, String>,
+    ) -> Result<T, String> {
+        f(&self.tools(shift)?.tools)
+    }
+
+    /// The converted PEX netlist of the INVx1 cell (see [`pex::extract`]).
+    pub fn extract(&self) -> &str {
+        &self.dut.netlist
     }
 
     /// Leakage with `dvtshift` values `(nmos, pmos)`.

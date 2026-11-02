@@ -1,0 +1,157 @@
+# PISA-T instruction set (v0)
+
+This directory is the normative definition of PISA-T, the reversible machine interface of the Recant-Core (issue #28). The definition is executable: `isa.bend` is both the specification and a reference machine. The core semantics (`spec/core`) compiles to it; the emulator (#29) and the backend (#30) implement it.
+
+| File | Role | Who writes it |
+|---|---|---|
+| `isa.bend` | Machine state, instructions, forward and backward semantics, traps, encoding, steps. | Language and hardware designers |
+| `LAWS.bend` | The laws of the instruction set, stated on `isa.bend`. | The owner. Agents do not change it. |
+| `PROOF.bend` | Proofs of every law in `LAWS.bend`, for every machine state. | Agents |
+
+## Machine
+
+- **Words.** W = 32 bits, two's-complement arithmetic modulo 2³², least significant bit first.
+- **Registers** r0–r31. r0 always reads 0; an instruction that would write, swap or exchange r0 traps (`TZero`).
+- **PC** (instruction index), **BR** (branch register, two's complement), **DIR** (direction).
+- **Memories** (Harvard): program memory (encoded instruction words) and data memory, both indexed by a 32-bit address. An address past the end traps (`TPc`, `TMem`), so the physical size is a parameter of the machine, not of the ISA.
+- **Park flags**, one per register: exactly 1 = parked, 0 = not parked. Any other value fails both checks, so a flag always returns to its exact value.
+- **Input stream** and **output log** for the I/O horizons.
+
+## Steps [R-STEP]
+
+| Direction | Step |
+|---|---|
+| forward (DIR = 0) | execute the instruction at PC, then PC := PC + Δ(BR) |
+| backward (DIR = 1) | PC := PC − Δ(BR), then execute the backward form of the instruction at PC |
+
+Δ(BR) = BR if BR ≠ 0, else 1 (#3 §3.1). A taken branch sets BR to its offset, so the next PC is its target; the come-from instruction at the target clears BR. Every instruction except a come-from, `SWAPBR`, `HALT` and the illegal opcodes requires BR = 0 (`TCome`). So a jump that lands anywhere else traps, except on `SWAPBR` (which accepts any BR: the calling convention relies on this, and a wrong jump onto a procedure entry is not caught) and on `HALT` or an illegal opcode (which stop with `THalt` or `TDecode`).
+
+**Stops.** A step that stops, in either direction, returns the machine as it was before the step. So after a backward run stops at a horizon, the host can set DIR = 0 and resume forward: the horizon instruction then runs once, not twice.
+
+Every instruction checks, before its own checks, that each register it names exists (`TReg`) and is not parked (`TPark`; `WAKE`/`WAKEZ` require it parked).
+
+## Instructions
+
+`rd`, `ra`, `rb`, `rc`, `rs`: register fields. `imm16`: sign-extended for `ADDI`, zero-extended for `XORI`. `off16`/`off26`: sign-extended offsets. "Distinct" lists the operand pairs that must differ (`TAlias`).
+
+| Op | Assembly | Forward | Backward | Distinct | Other traps |
+|---|---|---|---|---|---|
+| 0 | `HALT` | stop (`THalt`) | stop | | |
+| 1 | `ADD rd, rs` | rd += rs | rd −= rs | rd, rs | |
+| 2 | `SUB rd, rs` | rd −= rs | rd += rs | rd, rs | |
+| 3 | `XOR rd, rs` | rd ^= rs | same | rd, rs | |
+| 4 | `NEG rd` | rd := −rd | same | | |
+| 5 | `ADDI rd, imm16` | rd += sext(imm) | rd −= sext(imm) | | |
+| 6 | `XORI rd, imm16` | rd ^= zext(imm) | same | | |
+| 7 | `ANDX rd, ra, rb` | rd ^= ra & rb | same | rd ∉ {ra, rb} | |
+| 8 | `ORX rd, ra, rb` | rd ^= ra \| rb | same | rd ∉ {ra, rb} | |
+| 9 | `MAC rd, ra, rb` | rd += ra · rb (low 32 bits) | rd −= ra · rb | rd ∉ {ra, rb} | |
+| 10 | `SLLX rd, ra, sh` | rd ^= ra << sh | same | rd, ra | |
+| 11 | `SRLX rd, ra, sh` | rd ^= ra >> sh (logical) | same | rd, ra | |
+| 12 | `SWAP ra, rb` | exchange ra, rb | same | ra, rb | |
+| 13 | `CSWAP rc, ra, rb` | if rc ≠ 0: exchange ra, rb (Fredkin) | same | ra, rb; rc ∉ {ra, rb} | |
+| 14 | `EXCH rd, [ra]` | exchange rd and mem[ra] | same | rd, ra | `TMem` |
+| 15 | `MXOR rd, [ra]` | rd ^= mem[ra] | same | rd, ra | `TMem` |
+| 16 | `BNZ rs, off16` | if rs ≠ 0: BR := off | come-from of `CBNZ` | | `TCome` |
+| 17 | `CBNZ rs, off16` | come-from: rs ≠ 0 requires BR = off, then BR := 0; rs = 0 requires BR = 0 | branch of `BNZ` | | `TCome` |
+| 18 | `BGTZ rs, off16` | if rs > 0 (signed): BR := off | come-from | | `TCome` |
+| 19 | `CBGTZ rs, off16` | come-from for rs > 0 | branch | | `TCome` |
+| 20 | `BRA off26` | BR := off | come-from | | `TCome` |
+| 21 | `CBRA off26` | come-from: requires BR = off, then BR := 0 | branch | | `TCome` |
+| 22 | `SWAPBR rd` | exchange BR and rd | same | | |
+| 23 | `PARK rd` | park rd | `WAKE rd` | | |
+| 24 | `WAKE rd` | wake rd (must be parked) | `PARK rd` | | `TPark` |
+| 25 | `PARKZ rd` | park rd (must be 0) | `WAKEZ rd` | | `TNull` |
+| 26 | `WAKEZ rd` | wake rd (must be parked and 0) | `PARKZ rd` | | `TPark`, `TNull` |
+| 27 | `BURN rd` | rd := 0 (priced erasure) | horizon | | |
+| 28 | `IN_EXCH rd` | rd := next input (rd must be 0) | horizon | | `TNull`, `TIn` |
+| 29 | `OUT_COMMIT rs` | append rs to the output log | horizon | | |
+| 30–63 | | illegal (`TDecode`) | | | |
+
+**Write targets** (rd, both registers of `SWAP`, and ra, rb of `CSWAP`) must not be r0. A come-from is the backward form of its branch and the branch is the backward form of its come-from, so a branch pair retraces exactly in both directions.
+
+**Horizons** (`BURN`, `IN_EXCH`, `OUT_COMMIT`) run forward only: a backward step onto one stops with `THorizon`, so a program reverses up to its last horizon and no further. They are the I/O epoch boundaries and the priced erasure of #3.
+
+## Encoding [R-ENC]
+
+32 bits, least significant first. The opcode is in bits 26–31. Field positions:
+
+| Field | Bits |
+|---|---|
+| F1 | 21–25 |
+| F2 | 16–20 |
+| F3 | 11–15 |
+| sh | 6–10 |
+| imm16 / off16 | 0–15 |
+| off26 | 0–25 |
+
+| Opcodes | F1 | F2 | F3 | Other fields |
+|---|---|---|---|---|
+| `ADD`, `SUB`, `XOR` | rd | rs | 0 | bits 0–10 = 0 |
+| `NEG`, `SWAPBR`, `PARK`, `WAKE`, `PARKZ`, `WAKEZ`, `BURN`, `IN_EXCH` | rd | 0 | 0 | bits 0–10 = 0 |
+| `OUT_COMMIT` | rs | 0 | 0 | bits 0–10 = 0 |
+| `ANDX`, `ORX`, `MAC` | rd | ra | rb | bits 0–10 = 0 |
+| `SWAP` | ra | rb | 0 | bits 0–10 = 0 |
+| `CSWAP` | rc | ra | rb | bits 0–10 = 0 |
+| `EXCH`, `MXOR` | rd | ra | 0 | bits 0–10 = 0 |
+| `SLLX`, `SRLX` | rd | ra | 0 | sh in 6–10, bits 0–5 = 0 |
+| `ADDI`, `XORI` | rd | 0 | | imm16 |
+| `BNZ`, `CBNZ`, `BGTZ`, `CBGTZ` | rs | 0 | | off16 |
+| `BRA`, `CBRA` | | | | off26 |
+| `HALT` | | | | bits 0–25 = 0 |
+
+Every bit not named is reserved and must be 0: a word decodes only if it is the canonical encoding of its instruction (re-encoding the decoded instruction gives the word back); any other word decodes as illegal (`TDecode`). This keeps the reserved bits free for v1.
+
+## Calling convention [R-CALL]
+
+r31 is the link register and is 0 between calls. A call site p jumps to the procedure entry c with `SWAPBR`; the procedure saves the offset at entry and jumps back to p on exit e; the call site's `SWAPBR` runs a second time and stops the return jump:
+
+```
+caller:  ADDI r31, c − p     ; offset to the entry
+     p:  SWAPBR r31          ; call: BR = c − p, r31 = 0
+         ADDI r31, e − p     ; after the return: r31 = 0 again
+callee:
+     c:  SWAPBR r31          ; entry: BR = 0, r31 = c − p
+         ...                 ; body (must not change r31)
+         ADDI r31, e − c     ; r31 = e − p
+         NEG  r31            ; r31 = p − e
+     e:  SWAPBR r31          ; return: BR = p − e, r31 = 0
+```
+
+The procedure is entered only by a jump: the code before c must not fall through into it. The same procedure can be called from any number of sites. Each offset `ADDI` reaches ±32 K instructions. Uncall (running a procedure backward) is compiled as statically inverted code in v0.
+
+**Nested calls and recursion.** r30 is the stack pointer, and the stack slots above it are 0. A body that calls saves its link in the next slot, which leaves r31 at 0 for the inner call, and takes it back afterwards:
+
+```
+         ADDI r30, 1         ; next slot (it holds 0)
+         EXCH r31, [r30]     ; slot = link, r31 = 0
+         ...                 ; the inner call, as above
+         EXCH r31, [r30]     ; r31 = link, slot = 0
+         ADDI r30, -1
+```
+
+## Laws proven for every machine state (123)
+
+| Law | Statement |
+|---|---|
+| **`fwd_then_bwd`** | For every machine state whose next instruction is not a horizon, a forward step followed by a backward step gives back the state; a stopped forward step stays stopped. No premise on the state: the run-time checks make every instruction reversible. |
+| **`bwd_then_fwd`** | For every machine state, a backward step followed by a forward step gives back the state. |
+| **`horizon_bwd`** | A backward step onto a horizon stops with `THorizon`. |
+| **`decode_encode`** | Decoding an encoded instruction gives it back, for every instruction and every field value (the canonical check passes on every encoding). |
+| **Examples** (`example_runs`, `example_back`, `example_call_runs`, `example_call_back`, `example_nest_runs`, `example_nest_back`) | A come-from loop that sums 5..1 (21 steps), a program that calls one procedure from two sites through `SWAPBR` (19 steps), and a nested call that saves its link on the stack (23 steps) run forward to the stated state and backward to the start. |
+| **Definition laws** (`*_def`, 113) | The equations of every definition of `isa.bend`, one per case. A change to `isa.bend` that changes an instruction, a check, the encoding or a step fails a law, so `LAWS.bend` fixes the whole instruction set. |
+
+The proof of the two step laws splits on the instruction. The 15 plain instructions (ALU, swaps, memory) share one guard in both directions and an effect with its undo (`guard`, `apply`, `unapply`), so their proofs are a generic lemma plus four small facts per opcode. For branches and park instructions, the backward body of each opcode is the forward body of its partner, so the same lemmas serve both directions.
+
+## Checking
+
+```bash
+scripts/laws/check.sh            # fast check (about 1.5 s for spec/isa)
+scripts/laws/check.sh --verdict  # also checks with Bend's Lean-proven kernel (about 9 s)
+```
+
+## Deferred to v1
+
+- An in-program direction flip (`REV`/`RBRA`). In v0, DIR is set by the host, and uncall compiles to inverted code.
+- Rotations (the shift-accumulate instructions cover their uses).
+- Cost annotations for the energy model (#24, #36).

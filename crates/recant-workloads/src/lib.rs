@@ -8,12 +8,25 @@
 //!
 //! Kernels: [`crc32`], [`sha256`], [`aes128`], [`chacha20`], and the
 //! authenticator and key-agreement kernels [`poly1305`], [`aead`]
-//! (ChaCha20-Poly1305) and [`x25519`].
+//! (ChaCha20-Poly1305) and [`x25519`]; the sensor DSP kernels [`fft`]
+//! (radix-2 FFT/IFFT, Q15 and f64), [`fir`] (Q15 FIR), [`iir`] (Q14 biquad
+//! cascade), [`xcorr`] (cross-correlation, direct and via the FFT, with the
+//! peak lag) and [`wavelet`] (Haar and D4, integer lifting and f64 filter
+//! banks).
+//!
+//! The integer DSP kernels are the bit-exact golden models: each module
+//! states its number format, rounding and overflow rule. Their f64
+//! counterparts are oracles for tests only.
 
 pub mod aead;
 pub mod aes128;
 pub mod chacha20;
 pub mod crc32;
+pub mod fft;
+pub mod fir;
+pub mod iir;
 pub mod poly1305;
 pub mod sha256;
+pub mod wavelet;
 pub mod x25519;
+pub mod xcorr;

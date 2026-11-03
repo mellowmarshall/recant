@@ -279,10 +279,13 @@ fn premises(query: &str) -> &str {
 }
 
 /// Decide `cert`: its abstract form first when it has products (`sat`
-/// then `unsat` there proves the claim, once the exact premises alone are
-/// `sat` too), then the exact query; when the claim fails, run the exact
-/// query again for the counterexample. An abstract `timeout` or `unknown`
-/// falls through to the exact query.
+/// then `unsat` for each claim there proves the claim, once the exact
+/// premises alone are `sat` too), then the exact query; when a claim
+/// fails, run the exact query again up to it for the counterexample. An
+/// abstract `timeout` or `unknown` falls through to the exact query. A
+/// query that checks its claims one by one ([`each_check`]) runs the exact
+/// query first, and its abstract form only when the exact one is
+/// undecided.
 pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
     let want = proved_answers(&cert.query);
     let mut secs = 0.0;

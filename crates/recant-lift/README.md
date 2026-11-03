@@ -140,7 +140,8 @@ output word, `qr_a` … `qr_d`, since a four-word return is memory in the
 ABI), the CRC-32 bit step and byte step, and `qr_rounds_a`, the quarter
 round `n` times (a loop with a run-time trip count). The `ops_*` functions
 are real Rust written to reach every operator family and both loop-exit
-polarities; the `refused_*` functions are real Rust outside the subset (a
+polarities (`ops_join_loop` has a loop after a branch's join, so some
+ancillas hold a word on one arm's path only at its top); the `refused_*` functions are real Rust outside the subset (a
 load, a call, a float, the `i64` doubling high multiply, a CRC loop, a
 loop that reads a state word after updating it).
 

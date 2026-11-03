@@ -20,7 +20,12 @@
 //!
 //! **Out is the copy's alone.** No other instruction, expression or
 //! condition of `main` reads or writes the word of `out`, so neither half
-//! depends on it (checked here, on the R-MIR).
+//! depends on it (checked here, on the R-MIR). A link passes one value per
+//! store variable, and each block's tail must pass every variable's
+//! current value in that variable's own place: R-MIR's checks (`wf`) do
+//! not ask for this, and a tail that passes them in another order moves a
+//! word from one variable to another (`out`'s into an ancilla) without an
+//! instruction.
 
 use recant_mir::ir::{Block, Expr, Instr, Label, Link, Proc, Value};
 use std::collections::{HashMap, HashSet};
@@ -76,6 +81,11 @@ fn reads(e: &Expr, vs: &HashSet<Value>) -> bool {
 pub fn split(main: &Proc, out: usize) -> Result<Halves, String> {
     let mut copy = None;
     for (k, b) in main.blocks.iter().enumerate() {
+        if b.tail.values() != current(b, b.body.len()) {
+            return Err(format!(
+                "block {k}'s tail does not pass each variable's word in its own place"
+            ));
+        }
         // every value that is `out`'s word somewhere in the block
         let outs: HashSet<Value> = (0..=b.body.len())
             .filter_map(|n| current(b, n).get(out).copied())

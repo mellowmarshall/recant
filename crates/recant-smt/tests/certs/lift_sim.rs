@@ -4,8 +4,9 @@
 //! at each loop's top (`Lifted::headers`). Each is built twice with the
 //! same text (no solver), then proved, kept and checked again. Near
 //! misses: a wrong stated relation (two state words swapped, an ancilla
-//! not yet computed said to hold a value, a branch fact flipped) is
-//! refuted. Needs Z3 for
+//! not yet computed said to hold a value, an arm's word said to be 0, a
+//! branch fact flipped) is
+//! refuted, and a program whose links move `out`'s word is refused. Needs Z3 for
 //! the proofs (scripts/smt/setup.sh).
 
 use crate::proofs::prove_all;
@@ -14,7 +15,7 @@ use recant_lift::Lifted;
 use recant_lift::relation::Holds;
 use recant_lift_kernels as k;
 use recant_mir::interp::run;
-use recant_mir::ir::Dir;
+use recant_mir::ir::{Dir, Link};
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::llvm_ir;
 use recant_smt::model::Val;
@@ -30,6 +31,7 @@ fn native(path: &str, a: &[u32]) -> Option<u32> {
         "kernels::qr_rounds_a" => Some(k::qr_rounds_a(a[0], a[1], a[2], a[3], a[4])),
         "kernels::ops_loop" => Some(k::ops_loop(a[0], a[1], a[2])),
         "kernels::ops_loops" => Some(k::ops_loops(a[0], a[1], a[2])),
+        "kernels::ops_join_loop" => Some(k::ops_join_loop(a[0], a[1], a[2])),
         _ => None,
     }
 }
@@ -130,8 +132,9 @@ fn refuted(l: &Lifted, f: &llvm_ir::Func, what: &str, wrong: &dyn Fn(&mut Lifted
 
 /// Wrong relations at real loop tops are refuted: two state words of
 /// `ops_loop` swapped, an ancilla of `qr_rounds_a` that the loop's top has
-/// not computed yet said to hold a value, a branch fact of `ops_loops`
-/// flipped.
+/// not computed yet said to hold a value, a word of `ops_join_loop` that
+/// depends on the arm of the branch before the loop said to be 0, a branch
+/// fact of `ops_loops` flipped.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn wrong_lift_relations_are_refuted() {
@@ -157,10 +160,73 @@ fn wrong_lift_relations_are_refuted() {
             h.holds[at] = Holds::Value("xtraiter".to_string());
         },
     );
+    let (l, f) = function("kernels::ops_join_loop");
+    refuted(&l, &f, "ops_join_loop, an arm's word said to be 0", &|b| {
+        let h = &mut b.headers[0];
+        let at = h
+            .holds
+            .iter()
+            .position(|x| *x == Holds::Any)
+            .expect("a word that depends on the arm");
+        h.holds[at] = Holds::Zero;
+    });
     let (l, f) = function("kernels::ops_loops");
     refuted(&l, &f, "ops_loops, a branch fact flipped", &|b| {
         let h = &mut b.headers[0];
         let last = h.facts.len() - 1;
         h.facts[last].1 = !h.facts[last].1;
     });
+}
+
+/// Swap places `i` and `j` of the words `link` passes.
+fn swap_words(link: &mut Link, i: usize, j: usize) {
+    match link {
+        Link::Ends(v) | Link::Jump(_, v) => v.swap(i, j),
+        Link::Fork(f) => f.values.swap(i, j),
+    }
+}
+
+/// A lifted program whose links move `out`'s word into an ancilla, with
+/// no instruction (review mutant M-P): the `begin` block's tail and the
+/// `end` block's tail pass `out` and an ancilla that every loop top states
+/// as 0 in each other's places. Each loop kernel's is refused (the cut
+/// checks that a tail passes each variable's word in its own place), and
+/// the interpreter shows it wrong: the result ends in the ancilla, `out`
+/// is 0.
+#[test]
+fn a_link_that_moves_out_is_refused() {
+    for path in [
+        "kernels::qr_rounds_a",
+        "kernels::ops_loop",
+        "kernels::ops_loops",
+    ] {
+        let (l, f) = function(path);
+        let o = l.out();
+        let a = ((o + 1)..l.module.vars.len())
+            .find(|a| l.headers.iter().all(|h| h.holds[*a] == Holds::Zero))
+            .expect("an ancilla 0 at every loop top");
+        let mut bad = l.clone();
+        let main = &mut bad.module.main;
+        let ends = |head: bool| {
+            main.blocks
+                .iter()
+                .position(|b| matches!(if head { &b.head } else { &b.tail }, Link::Ends(_)))
+                .expect("begin and end")
+        };
+        let (begin, end) = (ends(true), ends(false));
+        swap_words(&mut main.blocks[begin].tail, o, a);
+        swap_words(&mut main.blocks[end].tail, o, a);
+        let e = sim_lift::lift(&f, &bad, path).expect_err("the moved word is refused");
+        let n = l.inputs.len();
+        let ch = bad.checked().expect("still well-formed R-MIR");
+        let mut start = l.store(&words(n, 9));
+        start[n - 1] &= 0x1f;
+        let end = run(&ch, Dir::Forward, recant_lift::FUEL, BUDGET, &start).expect("runs");
+        let want = native(path, &start[..n]).expect("a loop kernel");
+        println!(
+            "refused: {path}, out moved to {}: {e}; the interpreter ends with out {:x}, the ancilla {:x}, native {want:x}",
+            l.module.vars[a], end[o], end[a]
+        );
+        assert_eq!((end[o], end[a]), (0, want), "{path}");
+    }
 }

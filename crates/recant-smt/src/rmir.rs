@@ -120,8 +120,6 @@ pub fn encode(
     e.proc(p, dir, start.to_vec())
 }
 
-/// The encoder's state: the module, the script, the procedures being
-/// inlined.
 /// The run of a segment of a procedure ([`segment`]).
 #[derive(Clone, Debug)]
 pub struct Segment {
@@ -198,6 +196,8 @@ pub fn segment(
     })
 }
 
+/// The encoder's state: the module, the script, the procedures being
+/// inlined.
 struct Enc<'a> {
     m: &'a Module,
     s: &'a mut Script,

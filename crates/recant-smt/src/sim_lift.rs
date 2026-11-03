@@ -192,14 +192,20 @@ impl Query<'_> {
     }
 
     /// A parameter's value: free bits, never poison, in its range.
-    fn param(&mut self, s: &mut Script, tag: &str, i: usize) -> V {
+    fn param(&mut self, s: &mut Script, tag: &str, i: usize) -> Result<V, LiftError> {
         let p = &self.f.params[i];
+        if !p.noundef {
+            return Err(LiftError::Refused(format!(
+                "parameter %{} is not noundef",
+                p.name
+            )));
+        }
         let x = self.declare(s, format!("{tag}p{i}"), Sort::Bv(p.width));
         if let Some(r) = p.range {
             self.pre
                 .push((format!("pre_{tag}range_p{i}"), within(&x, p.width, r)));
         }
-        value(&x, "false", p.width)
+        Ok(value(&x, "false", p.width))
     }
 
     /// The segment from the compute half's `begin` (`top` none) or from the
@@ -214,7 +220,7 @@ impl Query<'_> {
             None => {
                 let mut words = Vec::new();
                 for i in 0..self.f.params.len() {
-                    let v = self.param(s, &tag, i);
+                    let v = self.param(s, &tag, i)?;
                     words.push(zext(32 - v.w, &v.bits));
                     env.insert(self.f.params[i].name.clone(), v);
                 }
@@ -240,7 +246,7 @@ impl Query<'_> {
                     .collect();
                 for (k, n) in names.into_iter().enumerate() {
                     let v = match self.f.params.iter().position(|p| &p.name == n) {
-                        Some(i) => self.param(s, &tag, i),
+                        Some(i) => self.param(s, &tag, i)?,
                         None => {
                             let w = self
                                 .width(n)

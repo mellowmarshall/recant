@@ -42,13 +42,28 @@
 //!   [`clockgen_sweep`] runs the experiments (results in
 //!   [`clockgen_results`]) and [`clockgen_report`] writes them (binary
 //!   `recant-clockgen`).
+//!   The flying-inductor cell itself is [`clockgen_cell`].
+//! - [`breakeven`]: the break-even map of S2LAL plus its power clock
+//!   against CMOS over ramp time, supply, inductor Q and gate drive (issue
+//!   #130), with the resonant gate drive of [`breakeven_gate`]; run by
+//!   [`breakeven_sweep`] (follow-up runs in [`breakeven_followup`]),
+//!   written by [`breakeven_report`] and
+//!   [`breakeven_verdict`] (binary
+//!   `recant-clockgen --breakeven`).
 //! - [`presets`]: generate the ASAP7 node-preset values of `recant-sim`
 //!   from the Liberty file (binary `recant-presets`).
 
 pub mod asap7;
+pub mod breakeven;
+pub mod breakeven_followup;
+pub mod breakeven_gate;
+pub mod breakeven_report;
+pub mod breakeven_sweep;
+pub mod breakeven_verdict;
 pub mod calibration;
 pub mod card;
 pub mod clockgen;
+pub mod clockgen_cell;
 pub mod clockgen_drive;
 pub mod clockgen_measure;
 pub mod clockgen_report;

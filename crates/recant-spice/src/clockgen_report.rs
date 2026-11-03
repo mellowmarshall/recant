@@ -290,8 +290,9 @@ fn exp5(out: &mut String, r: &Results) {
             run,
             reltol,
         } = d;
-        let gr = clockgen_results::gate_real(run, &r.chains, Timing::new(VDD, RAMP).cycle())
-            .unwrap_or(f64::NAN);
+        let gr =
+            clockgen_results::gate_real(&run.pulses, &r.chains, Timing::new(VDD, RAMP).cycle())
+                .unwrap_or(f64::NAN);
         let n = point.buffers;
         let tot = outcome.per_op() + run.loss(gr) / n;
         let _ = writeln!(

@@ -32,6 +32,7 @@
 
 use std::f64::consts::PI;
 
+use crate::clockgen_cell::{self, Drive, MAIN, Place};
 use crate::clocks::{TICKS, Timing};
 use crate::devices::Pair;
 
@@ -65,9 +66,14 @@ pub struct Net {
     pub tanks: Vec<(String, f64)>,
     /// The phase `p` of the pair.
     pub phase: usize,
-    /// Whether it is the flying inductor (with the sense source `Vil` and
-    /// the node `cgx` between the inductor and the transfer gate).
+    /// Whether it is the flying inductor (the cell of
+    /// [`crate::clockgen_cell`] with prefix [`MAIN`]: its inductor current
+    /// and the node between the inductor and the transfer gate are
+    /// written).
     pub inductor: bool,
+    /// Further vectors a run writes (e.g. of a resonant gate drive in the
+    /// deck).
+    pub extra: Vec<String>,
 }
 
 impl Net {
@@ -236,7 +242,9 @@ pub fn gate_pwl(on: &[(f64, f64)], edge: f64, v_on: f64, v_off: f64) -> String {
     format!("PWL({})", text.join(" "))
 }
 
-fn gate(text: &mut String, gates: &mut Vec<Gate>, g: Gate, vdd: f64, edge: f64) {
+/// Add the PWL source of `g` (levels 0 and `vdd`, edges of `edge`) to
+/// `text` and `g` to `gates`.
+pub fn gate(text: &mut String, gates: &mut Vec<Gate>, g: Gate, vdd: f64, edge: f64) {
     let (on, off) = if g.pmos { (0.0, vdd) } else { (vdd, 0.0) };
     *text += &format!(
         "{} {} 0 {}\n",
@@ -247,11 +255,20 @@ fn gate(text: &mut String, gates: &mut Vec<Gate>, g: Gate, vdd: f64, edge: f64) 
     gates.push(g);
 }
 
-/// Add the device `name` (`pmos`, `fins`) with drain, gate and source `dgs`.
-fn device(text: &mut String, pair: &Pair, name: &str, pmos: bool, fins: u32, dgs: [&str; 3]) {
+/// Add the device `name` (`pmos`, `fins`) with drain, gate and source `dgs`
+/// (a PMOS body at `supply`, an NMOS body at ground).
+pub fn device(
+    text: &mut String,
+    pair: &Pair,
+    supply: &str,
+    name: &str,
+    pmos: bool,
+    fins: u32,
+    dgs: [&str; 3],
+) {
     let [d, g, s] = dgs;
     let (dev, body) = if pmos {
-        (&pair.pmos, GDD)
+        (&pair.pmos, supply)
     } else {
         (&pair.nmos, "0")
     };
@@ -278,59 +295,17 @@ impl Generator {
         let mut tanks = Vec::new();
         match *self {
             Generator::Inductor(g) => {
-                text += &format!(
-                    "Lcg {a} cgl {:e}\nRcgl cgl cgr {:e}\nVil cgr cgx 0\n",
-                    g.l(t.ramp),
-                    g.r(t.ramp)
-                );
-                device(
-                    &mut text,
-                    pair,
-                    "cgtn",
-                    false,
-                    g.fins_t,
-                    ["cgx", "cggtn", b],
-                );
-                device(&mut text, pair, "cgtp", true, g.fins_t, ["cgx", "cggtp", b]);
-                let on: Vec<(f64, f64)> = {
-                    let mut v: Vec<(f64, f64)> =
-                        rise.iter().chain(&fall).map(|&s| (s, s + g.t_on)).collect();
-                    v.sort_by(|x, y| x.0.total_cmp(&y.0));
-                    v
+                let at = Place {
+                    prefix: MAIN,
+                    supply: GDD,
+                    half: t.ramp,
+                    hold: g.t_on,
+                    drive: Drive::Pwl,
                 };
-                for (src, node, pmos) in [("Vgtn", "cggtn", false), ("Vgtp", "cggtp", true)] {
-                    let g = Gate {
-                        source: src.into(),
-                        node: node.into(),
-                        fins: g.fins_t,
-                        pmos,
-                        on: on.clone(),
-                    };
-                    gate(&mut text, &mut gates, g, t.vdd, edge);
-                }
-                for (rail, up, down, hi) in [(a, &rise, &fall, false), (b, &fall, &rise, true)] {
-                    let [low, high] = holds(up, down, hi, g.t_on, edge, end);
-                    for (lvl, on, pmos) in [(0, low, false), (1, high, true)] {
-                        let node = format!("cgg{rail}{lvl}");
-                        let s = if pmos { GDD } else { "0" };
-                        device(
-                            &mut text,
-                            pair,
-                            &format!("cgc{rail}{lvl}"),
-                            pmos,
-                            g.fins_c,
-                            [rail, &node, s],
-                        );
-                        let g = Gate {
-                            source: format!("V{node}"),
-                            node,
-                            fins: g.fins_c,
-                            pmos,
-                            on,
-                        };
-                        gate(&mut text, &mut gates, g, t.vdd, edge);
-                    }
-                }
+                let (cell, g) =
+                    clockgen_cell::cell(&g, pair, &at, [a, b], &rise, &fall, end, edge, t.vdd);
+                text += &cell;
+                gates = g;
             }
             Generator::Stepwise(g) => {
                 let n = g.steps;
@@ -369,6 +344,7 @@ impl Generator {
                             device(
                                 &mut text,
                                 pair,
+                                GDD,
                                 &format!("cgs{rail}{lvl}{}", if pmos { "p" } else { "n" }),
                                 pmos,
                                 g.fins,
@@ -394,6 +370,7 @@ impl Generator {
             tanks,
             phase: p,
             inductor,
+            extra: Vec::new(),
         }
     }
 }

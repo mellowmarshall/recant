@@ -5,11 +5,15 @@
 //! current; the rest of the supply's net is the clamps' refill and
 //! leakage). The definitions are in [`crate::clockgen_run`].
 
-use crate::clockgen::{GDD, Generator, Inductor, Net};
+use crate::clockgen::{GDD, Gate, Generator, Inductor, Net};
+use crate::clockgen_cell::{MAIN, sense, x_node};
 use crate::clockgen_wave;
 use crate::clocks::Timing;
 use crate::energy::{self, Table};
 use crate::s2lal_tran::{col, source_flow};
+
+/// One gate's pulses: its fins, whether it is a PMOS, pulses per cycle.
+pub type Pulse = (u32, bool, f64);
 
 /// The fixed numbers of [`GenRun::numbers`] before the gates'.
 const FIXED: usize = 12;
@@ -48,7 +52,7 @@ pub struct GenRun {
     /// `NaN` otherwise), joules per cycle.
     pub switch_loss: f64,
     /// Per gate: fins, PMOS, pulses per cycle.
-    pub pulses: Vec<(u32, bool, f64)>,
+    pub pulses: Vec<Pulse>,
 }
 
 impl GenRun {
@@ -111,13 +115,33 @@ impl GenRun {
 }
 
 /// The first zero of `i` after `from` and before `to`.
-fn first_zero(time: &[f64], i: &[f64], from: f64, to: f64) -> Option<f64> {
+pub fn first_zero(time: &[f64], i: &[f64], from: f64, to: f64) -> Option<f64> {
     let lo = time.partition_point(|&x| x < from).max(1);
     let hi = time.partition_point(|&x| x <= to);
     (lo..hi).find_map(|k| {
         let (a, b) = (i[k - 1], i[k]);
         ((a < 0.0) != (b < 0.0)).then(|| time[k - 1] + (time[k] - time[k - 1]) * a / (a - b))
     })
+}
+
+/// The gate sources `gates` over `[t0, t1]` (whole periods of `cycles`):
+/// their net energy per cycle and, per gate, its fins, whether it is a
+/// PMOS, and its pulses per cycle (turn-ons in the window).
+pub fn gate_flows(
+    tab: &Table,
+    gates: &[Gate],
+    t0: f64,
+    t1: f64,
+    cycles: f64,
+) -> Result<(f64, Vec<Pulse>), String> {
+    let mut net = 0.0;
+    let mut pulses = Vec::new();
+    for g in gates {
+        net += source_flow(tab, &g.source, &g.node, t0, t1)?.net() / cycles;
+        let n = g.on.iter().filter(|(s, _)| *s >= t0 && *s < t1).count() as f64;
+        pulses.push((g.fins, g.pmos, n / cycles));
+    }
+    Ok((net, pulses))
 }
 
 /// Measure a generator run over `[t0, t1]` (whole periods); `ind` is the
@@ -135,13 +159,7 @@ pub fn measure(
     let cycles = ((t1 - t0) / t.cycle()).round();
     let time = col(tab, "time")?;
     let supply = source_flow(tab, "vgdd", GDD, t0, t1)?.net() / cycles;
-    let mut gate_ideal = 0.0;
-    let mut pulses = Vec::new();
-    for g in &net.gates {
-        gate_ideal += source_flow(tab, &g.source, &g.node, t0, t1)?.net() / cycles;
-        let n = g.on.iter().filter(|(s, _)| *s >= t0 && *s < t1).count() as f64;
-        pulses.push((g.fins, g.pmos, n / cycles));
-    }
+    let (gate_ideal, pulses) = gate_flows(tab, &net.gates, t0, t1, cycles)?;
     let mut tanks = 0.0;
     for (node, c) in &net.tanks {
         let v = col(tab, &format!("v({node})"))?;
@@ -191,7 +209,7 @@ pub fn measure(
             v.iter().sum::<f64>() / v.len() as f64
         }
     };
-    let i_zero = match tab.get("i(vil)") {
+    let i_zero = match tab.get(&sense(MAIN)) {
         Some(i) => {
             let z: Vec<f64> = starts
                 .iter()
@@ -208,9 +226,9 @@ pub fn measure(
         None => f64::NAN,
     };
     let (mut r_loss, mut switch_loss) = (f64::NAN, f64::NAN);
-    if let (Some(g), Some(i)) = (ind, tab.get("i(vil)")) {
+    if let (Some(g), Some(i)) = (ind, tab.get(&sense(MAIN))) {
         r_loss = g.r(t.ramp) * energy::integrate(time, i, i, 1.0, t0, t1).net() / cycles;
-        let vx = col(tab, "v(cgx)")?;
+        let vx = col(tab, &format!("v({})", x_node(MAIN)))?;
         let drop: Vec<f64> = vx.iter().zip(vb).map(|(x, y)| x - y).collect();
         switch_loss = energy::integrate(time, &drop, i, 1.0, t0, t1).net() / cycles;
     }

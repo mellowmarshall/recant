@@ -39,13 +39,14 @@
 use std::time::Duration;
 
 use crate::clockgen::{GDD, Generator, Inductor, Net};
+use crate::clockgen_cell::{MAIN, sense, x_node};
 use crate::clockgen_drive::{self, CHAIN_PULSE};
 use crate::clockgen_measure::{GenRun, inductor, measure};
 use crate::clockgen_wave::{self, Recorded};
 use crate::clocks::{self, Timing};
 use crate::deck::Tools;
 use crate::devices::Pair;
-use crate::energy;
+use crate::energy::{self, Table};
 use crate::ngspice;
 use crate::s2lal::Cell;
 use crate::s2lal_bench::{self, Outcome, Setup};
@@ -67,6 +68,16 @@ pub const TANK_RUNS: usize = 6;
 /// (2026-11-03); a run past the limit is retried like one that stops with
 /// "timestep too small".
 pub const GEN_WALL: Duration = Duration::from_secs(120);
+
+/// The ramp [`GEN_WALL`] was set for, seconds.
+pub const WALL_RAMP: f64 = 1e-9;
+
+/// The wall-time limit of one generator run at `t`: [`GEN_WALL`], scaled
+/// with the ramp above [`WALL_RAMP`] (the run's simulated time and its
+/// steps of at most [`GEN_TMAX`] grow with it; issue #130).
+pub fn wall(t: &Timing) -> Duration {
+    GEN_WALL.mul_f64((t.ramp / WALL_RAMP).max(1.0))
+}
 
 /// Whether a run failed in a way a looser `reltol` may avoid.
 fn stalled(err: &str) -> bool {
@@ -175,8 +186,9 @@ fn vectors(net: &Net, [a, b]: [&str; 2]) -> Vec<String> {
     }
     v.extend(net.tanks.iter().map(|(n, _)| format!("v({n})")));
     if net.inductor {
-        v.extend(["i(vil)", "v(cgx)"].map(String::from));
+        v.extend([sense(MAIN), format!("v({})", x_node(MAIN))]);
     }
+    v.extend(net.extra.iter().cloned());
     v
 }
 
@@ -255,49 +267,9 @@ fn standalone_once(
     if let Some(v) = ic {
         net.set_tank_ic(v)?;
     }
-    let body = |reltol: f64| {
-        format!(
-            ".options reltol={reltol:e}\n{}Vla {a} cla 0\nCla cla 0 {c_load:e}\nVlb {b} clb 0\nClb clb 0 {c_load:e}\n.nodeset v({a})=0 v({b})={}\n",
-            net.text, t.vdd
-        )
-    };
+    let (r, tab) = on_load(sim, t, &net, c_load, inductor(generator))?;
     let tstop = n as f64 * t.cycle();
-    let mut v = vectors(&net, [a, b]);
-    v.extend(["i(vla)", "i(vlb)"].map(String::from));
-    let run = |reltol| {
-        let title = "power-clock generator";
-        ngspice::with_wall_limit(GEN_WALL, || {
-            transient(
-                sim.tools,
-                title,
-                sim.temp,
-                t.vdd,
-                &body(reltol),
-                tstop,
-                GEN_TMAX,
-                &v,
-            )
-        })
-    };
-    let tab = match run(GEN_RELTOL) {
-        Err(e) if stalled(&e) => run(GEN_RELTOL_RETRY)?,
-        r => r?,
-    };
-    let (t0, t1) = ((n - WINDOW) as f64 * t.cycle(), tstop);
-    let mut r = measure(&tab, t, &net, [a, b], t0, t1, inductor(generator))?;
     let time = col(&tab, "time")?;
-    for (node, sense) in [(a, "i(vla)"), (b, "i(vlb)")] {
-        let f = energy::integrate(
-            time,
-            col(&tab, &format!("v({node})"))?,
-            col(&tab, sense)?,
-            1.0,
-            t0,
-            t1,
-        );
-        r.circulated += f.delivered / WINDOW as f64;
-        r.load_net += f.net() / WINDOW as f64;
-    }
     let rec = Recorded::from_run(
         t,
         PHASE,
@@ -320,6 +292,68 @@ fn standalone_once(
         start: Start { rec, tanks },
     };
     Ok((st, ends))
+}
+
+/// Run the netlist `net` of a generator on the rails `φ̂_1`/`φ̌_1` (built
+/// for [`CYCLES`] periods of `t`) on a linear load of `c_load` per rail
+/// (see the module notes; [`GEN_RELTOL`], on a stall [`GEN_RELTOL_RETRY`],
+/// each run limited to [`wall`]): the measurement over the last [`WINDOW`]
+/// periods (`ind`: the flying inductor, whose `t_on` marks where the
+/// clamps take the rails back) and the waveforms.
+pub fn on_load(
+    sim: &Sim,
+    t: &Timing,
+    net: &Net,
+    c_load: f64,
+    ind: Option<&Inductor>,
+) -> Result<(GenRun, Table), String> {
+    let rails = [clocks::hat(PHASE), clocks::cup(PHASE)];
+    let [a, b] = [rails[0].as_str(), rails[1].as_str()];
+    let n = CYCLES;
+    let body = |reltol: f64| {
+        format!(
+            ".options reltol={reltol:e}\n{}Vla {a} cla 0\nCla cla 0 {c_load:e}\nVlb {b} clb 0\nClb clb 0 {c_load:e}\n.nodeset v({a})=0 v({b})={}\n",
+            net.text, t.vdd
+        )
+    };
+    let tstop = n as f64 * t.cycle();
+    let mut v = vectors(net, [a, b]);
+    v.extend(["i(vla)", "i(vlb)"].map(String::from));
+    let run = |reltol| {
+        let title = "power-clock generator";
+        ngspice::with_wall_limit(wall(t), || {
+            transient(
+                sim.tools,
+                title,
+                sim.temp,
+                t.vdd,
+                &body(reltol),
+                tstop,
+                GEN_TMAX,
+                &v,
+            )
+        })
+    };
+    let tab = match run(GEN_RELTOL) {
+        Err(e) if stalled(&e) => run(GEN_RELTOL_RETRY)?,
+        r => r?,
+    };
+    let (t0, t1) = ((n - WINDOW) as f64 * t.cycle(), tstop);
+    let mut r = measure(&tab, t, net, [a, b], t0, t1, ind)?;
+    let time = col(&tab, "time")?;
+    for (node, sense) in [(a, "i(vla)"), (b, "i(vlb)")] {
+        let f = energy::integrate(
+            time,
+            col(&tab, &format!("v({node})"))?,
+            col(&tab, sense)?,
+            1.0,
+            t0,
+            t1,
+        );
+        r.circulated += f.delivered / WINDOW as f64;
+        r.load_net += f.net() / WINDOW as f64;
+    }
+    Ok((r, tab))
 }
 
 /// Calibrate the transfer time of `g` on the load `c_load` (see the module
@@ -378,7 +412,7 @@ pub fn replica(ph: &str, g: &str, cells: f64) -> String {
 /// cell's outcome and
 /// the generator's measurement (`circulated`, `load_net` for all `cells`),
 /// and the `reltol` it needed: the header's (`None`), or on "timestep too
-/// small" or a stall past [`GEN_WALL`], [`GEN_RELTOL`], then
+/// small" or a stall past [`wall`], [`GEN_RELTOL`], then
 /// [`GEN_RELTOL_RETRY`].
 pub fn bench(
     tools: &Tools,
@@ -415,7 +449,7 @@ pub fn bench(
         if let Some(x) = reltol {
             e.text = format!(".options reltol={x:e}\n{}", e.text);
         }
-        let r = ngspice::with_wall_limit(GEN_WALL, || {
+        let r = ngspice::with_wall_limit(wall(t), || {
             s2lal_bench::run_deck_with(tools, s, cell, t, &e, &v)
         });
         match r {

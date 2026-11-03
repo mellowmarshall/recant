@@ -34,6 +34,27 @@ pub struct Code {
     pub sites: Vec<u32>,
 }
 
+impl Code {
+    /// Where the code's certificate starts: the start of its `begin`
+    /// block (index 0 for `main`, after the entry `SWAPBR` for a
+    /// procedure).
+    pub fn begin_start(&self) -> Option<u32> {
+        let begin = self
+            .proc
+            .blocks
+            .iter()
+            .position(|b| matches!(b.head, Link::Ends(_)))?;
+        self.starts.get(begin).copied()
+    }
+
+    /// A procedure's entry minus its exit, `c - e`: at the exit, r31 holds
+    /// `(c - e) - L` for the link `L` it had after the entry (R-CALL).
+    /// None for `main`.
+    pub fn back(&self) -> Option<u32> {
+        self.entry.map(|c| c.wrapping_sub(self.exit))
+    }
+}
+
 /// The relation of a backend simulation certificate.
 #[derive(Clone, Debug)]
 pub struct Relation {

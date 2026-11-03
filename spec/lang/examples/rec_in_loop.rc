@@ -1,0 +1,32 @@
+// A recursive call inside a loop (review of #144): the backend's code for
+// it keeps a procedure's loop, its call and its saved link together, and
+// the loop's counter k is a store variable, shared by every level. With
+// d = 1 the loop runs k = 1..n and adds each k to a; the call inside it
+// meets d = 0 and does nothing. With d = 2 the inner call's loop starts
+// with k = 1, so its entry assertion k == 0 is false: SAssert. The loop
+// returns to its top n - 1 times, within r's budget (its fuel, 3).
+//
+// run: [0, 0, 3, 0] -> [0, 0, 3, 0]
+// run: [1, 0, 3, 0] -> [1, 0, 3, 6]
+// run: [2, 0, 3, 0] -> stop SAssert
+
+d k n a
+
+procedure r
+  if d == 0 then
+    skip
+  else
+    from k == 0 do
+      k += 1;
+      a += k;
+      d -= 1;
+      call r;
+      d += 1
+    loop
+      skip
+    until k == n;
+    k -= n
+  fi d == 0
+
+procedure main
+  call r

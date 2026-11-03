@@ -254,8 +254,8 @@ impl<'a> ProcCode<'a> {
         match head {
             Link::Ends(_) if self.target == Target::Main => {
                 // the stack starts past the frame (regs)
-                if self.layout.frame() > 0 {
-                    let f = self.layout.frame();
+                if self.layout.stack_start() > 0 {
+                    let f = self.layout.stack_start();
                     line(&mut self.out, None, &format!("ADDI {sp}, {f}"));
                 }
             }
@@ -298,8 +298,8 @@ impl<'a> ProcCode<'a> {
         let (cond, lk, sp) = (self.layout.cond(), link(), stack());
         match tail {
             Link::Ends(_) if self.target == Target::Main => {
-                if self.layout.frame() > 0 {
-                    let f = self.layout.frame();
+                if self.layout.stack_start() > 0 {
+                    let f = self.layout.stack_start();
                     line(&mut self.out, None, &format!("ADDI {sp}, -{f}"));
                 }
                 line(&mut self.out, Some(&Target::Main.exit()), "HALT");

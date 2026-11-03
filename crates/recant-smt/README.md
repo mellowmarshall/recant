@@ -278,24 +278,36 @@ word at or below the base (the callers'), or an absolute address above
 the frame (which may meet the stack), is refused. A stack word past the
 memory is a `TMem` stop under the condition base + k ≥ memory size.
 The claim takes it as a full stack only for k ≤ `regs::LINK_WORDS` (the
-backend's one statement of an activation's stack words).
+backend's one statement of an activation's stack words). Each call site
+fixes the callee's base: at a call of `main`, r30 must be
+`Layout::stack_start` (the backend's one statement of where the stack
+starts, past the frame); at a call of a procedure, r30 must be its own
+base + `LINK_WORDS`.
+
+**Stack capacity.** So the activation of the d-th nested call of a
+procedure that calls keeps its link at `stack_start` + d × `LINK_WORDS`,
+and a procedure that does not call takes no stack word. The claim allows
+a `TMem` stop only where that word is past the memory, in the activation
+itself or in a callee at any depth (a callee's own certificate allows it
+on the same terms). With `LINK_WORDS` = 1 and `regs::DATA_WORDS` words
+above the stack start, a run stops with `TMem` only when it needs more
+than `DATA_WORDS` − 1 nested active calls of procedures that call. The
+certificate does not bound the depth an R-MIR run needs.
 
 **Fuel, budget and nontermination.** Each claim is about runs that end
 (or stop with `SAssert`); a run that runs out of fuel or budget, or never
 ends, is outside it. This agrees with the interpreter:
 
-- `backend-sim`: the R-MIR side has no fuel or budget. A run that ends or
-  stops with `SAssert` with some fuel and budget does the same without
-  them (fuel and budget only add `SFuel` stops). So: when the
-  interpreter's run ends, the PISA-T run halts with the same store; when
-  it stops with `SAssert`, the PISA-T run stops with `TCome`. A segment
-  whose callee does not end claims nothing. PISA-T has no fuel; a run
-  that fills the stack stops with `TMem` (the backend README's one bound).
-  The claim allows that stop only at an activation's own link word, at
-  most `regs::LINK_WORDS` above its base, or inside a callee. So a
-  backend whose frames waste the stack, or always trap, is not
-  certified: it is refuted, or its premises are unsatisfiable when no
-  stack base fits.
+- `backend-sim` is partial correctness. The R-MIR side has no fuel or
+  budget: a run that ends or stops with `SAssert` with some fuel and
+  budget does the same without them (fuel and budget only add `SFuel`
+  stops). So: when the interpreter's run ends, the PISA-T run halts with
+  the same store, or stops with `TMem` as above; when the interpreter's
+  run stops with `SAssert`, the PISA-T run stops with `TCome`, or with
+  that `TMem`. A segment whose callee does not end claims nothing. When
+  the interpreter's run does not end with any fuel, the certificate says
+  nothing about the PISA-T run: not that it stops, nor what it does. It
+  never shows by itself that a PISA-T run ends.
 - `invert-sim`: when the forward run ends with fuel `f` and budget `b`,
   the inverse run from its end ends with `f` and `b` too. The solver
   proves the words and labels. Fuel and budget follow from the structure,

@@ -18,7 +18,8 @@
 //! `e` must hold the end words, r30 back at the base, every stack word
 //! above it 0, and `(c - e) - L` in r31 (R-CALL). Each call site assumes
 //! this of the callee ([`crate::sim_call`]), and checks the callee's entry
-//! relation; so the claim holds at every depth, by induction over the
+//! relation (the base: `main`'s `Layout::stack_start`, or the caller's
+//! base plus `regs::LINK_WORDS`); so the claim holds at every depth, by induction over the
 //! run.
 //!
 //! **What it claims of stops.** An R-MIR run that ends, or stops with
@@ -28,6 +29,8 @@
 //! neither. A run that fills the stack stops with `TMem` (the backend
 //! README's one bound); the claim allows it only at an activation's own
 //! link word, at most `regs::LINK_WORDS` above its base, or in a callee.
+//! This is partial correctness: of a PISA-T run whose R-MIR run does not
+//! end, nothing is claimed.
 
 use crate::backend_cert::{BackendError, image};
 use crate::cert::{Certificate, Claim, two_checks};
@@ -49,7 +52,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The claim of [`backend`].
 macro_rules! backend_sim_claim {
     () => {
-        "For every code of the program and every block b of its R-MIR: from the machine at b's start holding b's entry words in the variables' homes (BR 0, r30, r31 and the stack as the code's entry leaves them, every other register and data word 0), the PISA-T run reaches the start of the block the R-MIR run goes to, related to its words, or the code's end (main: HALT, clean, the end words in the homes; a procedure: its return SWAPBR with r30 back, the stack 0 and (c - e) - L in r31); it stops with TCome on a CBNZ on the condition register where the R-MIR run stops with SAssert; or it fills the stack (TMem at an activation's own link word, at most LINK_WORDS above its base, or in a callee). A procedure starts after its entry SWAPBR with any link L in r31 and any stack base at least the frame in r30; every call site meets the callee's entry relation and assumes its exit relation."
+        "For every code of the program and every block b of its R-MIR: from the machine at b's start holding b's entry words in the variables' homes (BR 0, r30, r31 and the stack as the code's entry leaves them, every other register and data word 0), the PISA-T run reaches the start of the block the R-MIR run goes to, related to its words, or the code's end (main: HALT, clean, the end words in the homes; a procedure: its return SWAPBR with r30 back, the stack 0 and (c - e) - L in r31); it stops with TCome on a CBNZ on the condition register where the R-MIR run stops with SAssert; or it fills the stack (TMem at an activation's own link word, at most LINK_WORDS above its base, or in a callee). A procedure starts after its entry SWAPBR with any link L in r31 and any stack base at least the frame in r30; every call site meets the callee's entry relation (its base is main's stack start, or the caller's base plus LINK_WORDS) and assumes its exit relation."
     };
 }
 
@@ -73,20 +76,18 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
         img: image(p)?,
         rel,
         frame: p.layout.frame(),
+        start: p.layout.stack_start(),
         cond: p.layout.cond().bits(),
         callees: rel
             .codes
             .iter()
             .filter_map(|c| {
-                let entry = c.entry?;
-                Some((
-                    entry + 1,
-                    Callee {
-                        target: c.target,
-                        entry,
-                        exit: c.exit,
-                    },
-                ))
+                let callee = Callee {
+                    target: c.target,
+                    back: c.back()?,
+                    exit: c.exit,
+                };
+                Some((c.begin_start()?, callee))
             })
             .collect(),
         blocks: Blocks::default(),
@@ -130,6 +131,8 @@ struct Query<'r> {
     img: Image<'r>,
     rel: &'r Relation,
     frame: u32,
+    /// `main`'s stack pointer at its calls (`Layout::stack_start`).
+    start: u32,
     cond: u32,
     callees: BTreeMap<u32, Callee>,
     blocks: Blocks,
@@ -255,6 +258,7 @@ impl Query<'_> {
             calls: &cut.calls,
             homes: &self.rel.homes,
             frame: self.frame,
+            start: self.start,
             mem: self.img.mem,
             notes: Vec::new(),
             obligations: Vec::new(),
@@ -318,7 +322,7 @@ impl Query<'_> {
                 Goes::End(ws) => {
                     match (self.arrived(w, &ends, code.exit), &entry.stack, &entry.link) {
                         (Some(m), Some(st), Val::T(l)) => {
-                            let back = code.entry.unwrap_or(0).wrapping_sub(code.exit);
+                            let back = code.back().unwrap_or(0);
                             let exit = Frame {
                                 sp: Val::C(0),
                                 link: Val::T(app("bvsub", &[&lit(32, u64::from(back)), l])),

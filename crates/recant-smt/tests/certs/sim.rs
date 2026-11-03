@@ -216,6 +216,55 @@ fn wrong_backend_relations_are_refuted() {
     }
 }
 
+/// `p` with `main`'s stack pointer moved `up` words further than the
+/// backend's stack start, between `main`'s first and last instruction
+/// (review mutant R1): the program still computes, but every call starts
+/// near the stack's top.
+fn moved_stack(p: &recant_backend::Compiled, up: u16) -> recant_backend::Compiled {
+    let mut asm = String::new();
+    for line in p.asm.lines() {
+        if line.starts_with(&format!("{}:", recant_backend::Target::Main.exit())) {
+            asm += &format!("    ADDI r30, -{up}\n");
+        }
+        asm += line;
+        asm += "\n";
+        if line == "; main (main)" {
+            asm += &format!("    ADDI r30, {up}\n");
+        }
+    }
+    let program = recant_emu::asm::assemble(&asm).expect("assembles");
+    recant_backend::Compiled {
+        asm,
+        program,
+        layout: p.layout,
+    }
+}
+
+/// A program whose `main` starts the stack near its top is refuted, not
+/// excused by the full stack: `fibonacci.rc main` with r30 moved 4095
+/// words up. The emulator confirms that it stops with `TMem`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_main_that_starts_the_stack_near_its_top_is_refuted() {
+    let all = compiled();
+    let b = program(&all, "fibonacci.rc main");
+    let c = wf::check(&b.module).expect("checked");
+    let up = (recant_backend::regs::DATA_WORDS - 1) as u16;
+    let wrong = moved_stack(&b.compiled, up);
+    let cert = backend(&c, &wrong, "fibonacci.rc main, the stack moved up").expect("built");
+    let cex = refuted(&cert);
+    let start = &b.starts[0];
+    let emu = wrong.run(wrong.load(start, EmuDir::Forward), LIMIT);
+    println!(
+        "near miss refuted: main's stack moved up: {} inputs; recant-emu from {start:?}: {emu:x?}",
+        cex.len()
+    );
+    assert!(
+        matches!(emu, Emu::Trap(recant_emu::machine::Trap::TMem, _)),
+        "{emu:?}"
+    );
+}
+
 /// `p` with every label mapped to itself.
 fn same_labels(p: &Proc) -> HashMap<Label, Label> {
     p.blocks

@@ -20,7 +20,7 @@ use crate::pisa_word::{Bin, Cond, Val, Words};
 use crate::rmir_block::Called;
 use crate::smtlib::{and, app, eq, lit, not};
 use recant_backend::Target;
-use recant_backend::regs::{Home, link, stack};
+use recant_backend::regs::{Home, LINK_WORDS, link, stack};
 use recant_emu::isa::Reg;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,8 +29,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) struct Callee {
     /// Which code.
     pub(crate) target: Target,
-    /// The index of its entry `SWAPBR`.
-    pub(crate) entry: u32,
+    /// Its entry minus its exit ([`crate::sim_relation::Code::back`]).
+    pub(crate) back: u32,
     /// The index of its return `SWAPBR`.
     pub(crate) exit: u32,
 }
@@ -69,6 +69,8 @@ pub(crate) struct Segment<'a> {
     pub(crate) homes: &'a [Home],
     /// The frame's last data word: the stack lies above it.
     pub(crate) frame: u32,
+    /// `main`'s stack pointer at its calls: the first call's base.
+    pub(crate) start: u32,
     /// The data memory's size.
     pub(crate) mem: usize,
     /// The notes of the replaced calls' stops, by [`Replaced::Note`].
@@ -144,7 +146,8 @@ impl Segment<'_> {
         for (_, v) in m.mem.iter().filter(|(a, _)| !home_word(**a)) {
             pre.push(eq(&v.term(), &zero));
         }
-        // the callee's base: r30's word, at least the frame, in memory
+        // the callee's base: `main`'s stack start, or the caller's base
+        // plus its own link words; at least the frame, in memory
         let Val::C(k) = m.reg(sp) else {
             return Err(refuse(
                 "a call with a stack pointer that is a term".to_string(),
@@ -152,8 +155,11 @@ impl Segment<'_> {
         };
         let mut post_stack = None;
         match &m.stack {
-            None => pre.push(bool_term(self.frame <= k && (k as usize) < self.mem)),
+            None => pre.push(bool_term(
+                k == self.start && self.frame <= k && (k as usize) < self.mem,
+            )),
             Some(st) => {
+                pre.push(bool_term(k == LINK_WORDS));
                 let base = app("bvadd", &[&st.base, &lit(32, u64::from(k))]);
                 pre.push(app("bvule", &[&lit(32, u64::from(self.frame)), &base]));
                 pre.push(app("bvult", &[&base, &lit(32, self.mem as u64)]));
@@ -172,8 +178,7 @@ impl Segment<'_> {
         out.calls.clone_from(&m.calls);
         out.stack = post_stack;
         out.regs[sp as usize] = Val::C(k);
-        let back = callee.entry.wrapping_sub(callee.exit);
-        out.regs[lk as usize] = w.bin(Bin::Sub, &Val::C(back), &m.reg(lk));
+        out.regs[lk as usize] = w.bin(Bin::Sub, &Val::C(callee.back), &m.reg(lk));
         for (h, r) in self.homes.iter().zip(&call.called.results) {
             let v = Val::T(r.clone());
             match h {

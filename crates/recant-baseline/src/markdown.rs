@@ -7,7 +7,7 @@ use crate::energy::{HandEstimate, Run};
 use crate::netlist::Gate;
 use crate::sim::SimRun;
 use crate::summary::{DesignSummary, Summary, WorkloadRuns};
-use crate::{design::ICG_MIN_FLOPS, inputs, suite, workload};
+use crate::{design::ICG_MIN_FLOPS, suite, workload};
 use std::fmt::Write as _;
 
 /// The share of the total in the Clock group (clock buffers, inverters and
@@ -32,6 +32,7 @@ impl Summary {
         self.comparison(&mut s);
         self.implementation(&mut s);
         self.simulation(&mut s);
+        self.model_sections(&mut s);
         for d in &self.designs {
             gate_section(&mut s, d);
         }
@@ -116,7 +117,14 @@ impl Summary {
         }
         let _ = writeln!(
             s,
-            "- The workloads are short (cycle counts below); energy per instruction depends on each one's instruction mix."
+            "- The workloads range from {} to {} RTL cycles (\"Every workload\" below); energy per instruction depends on each one's instruction mix. Only those of at most {} cycles were simulated at gate level.",
+            self.rtl.iter().map(|(_, r)| r.cycles).min().unwrap_or(0),
+            self.rtl.iter().map(|(_, r)| r.cycles).max().unwrap_or(0),
+            crate::mix::GATE_MAX_CYCLES,
+        );
+        let _ = writeln!(
+            s,
+            "- The modeled figures come from the instruction-level model fitted to the measured workloads. Its held-out error is a statistic of the measured workloads, not a bound on the modeled ones; a modeled workload whose class shares lie outside the measured range is marked EXTRAPOLATED. No α_CMOS is given for them: only a gate-level run gives switching activity."
         );
         let _ = writeln!(
             s,
@@ -268,11 +276,11 @@ impl Summary {
                 };
                 let _ = writeln!(
                     s,
-                    "| {} | {name} | {} | {} | {retired} | {:08x?} | {ok} |",
+                    "| {} | {name} | {} | {} | {retired} | {} words | {ok} |",
                     suite::NAMES[*w],
                     r.cycles,
                     r.fetches,
-                    r.results
+                    r.results.len()
                 );
             };
             row(s, "RTL", rtl, rtl.retired.to_string());
@@ -287,13 +295,8 @@ impl Summary {
         }
         let _ = writeln!(
             s,
-            "\nGolden: the workload suite (firmware/src/suite.rs) run on the host over the recant-workloads crate. Inputs: CRC-32 and Adler-32 of {:?} and {:?}; PID: Q16.16 gains {:?}, setpoint steps {:?}, plant shift {}, {} samples, two Q15 outputs per word.",
-            inputs::CRC32.map(|i| String::from_utf8_lossy(i).into_owned()),
-            inputs::ADLER32.map(|i| String::from_utf8_lossy(i).into_owned()),
-            inputs::PID_GAINS_Q16,
-            inputs::PID_SETPOINTS,
-            inputs::PID_PLANT_SHIFT,
-            inputs::PID_SAMPLES,
+            "\nGolden: the workload suite (firmware/src/suite.rs) run on the host over the recant-workloads crate; each workload's inputs are documented with it in firmware/src/suite/. Gate-level rows exist for the workloads short enough for gate-level simulation (at most {} cycles in RTL); the others are modeled (\"Instruction-level model\").",
+            crate::mix::GATE_MAX_CYCLES
         );
         for d in &self.designs {
             for wr in &d.runs {

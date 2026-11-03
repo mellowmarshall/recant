@@ -6,7 +6,7 @@
 # link.x through the root .cargo/config.toml.
 [package]
 name = "recant-baseline-firmware"
-description = "The recant-workloads suite (CRC-32, Adler-32, PID), built for bare-metal RV32IM"
+description = "The recant-workloads suite, built for bare-metal RV32IM"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -14,10 +14,14 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[dependencies]
+# the golden kernels themselves, without `std` (#135)
+recant-workloads = { path = "../../recant-workloads", default-features = false }
+
 [[bin]]
 name = "workloads"
 path = "src/main.rs"
-test = false
+# its unit tests (heap.rs) run on the host
 bench = false
 
 # A copy of the root Cargo.toml's [workspace.lints] (unsafe_code deny, not

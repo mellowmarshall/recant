@@ -31,6 +31,9 @@
 //! - Length and distance symbols: the symbol with the largest base not above
 //!   the value, so length 258 is symbol 285 (not 284 with extra 31).
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::huffman::{canonical_codes, limited_lengths};
 use crate::inflate::{
     BlockKind, CODE_LENGTH_ORDER, DIST_BASE, DIST_EXTRA, FIXED_DIST_BITS, LENGTH_BASE,
@@ -196,7 +199,7 @@ fn rle(lengths: &[u8]) -> Vec<(u8, u32)> {
                 r -= k;
             }
         }
-        out.extend(std::iter::repeat_n((v, 0), r));
+        out.extend(core::iter::repeat_n((v, 0), r));
     }
     out
 }

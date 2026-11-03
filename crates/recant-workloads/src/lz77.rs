@@ -29,6 +29,9 @@
 //! literal d[p] is emitted and the decision repeats at p + 1. Any match of
 //! length ≥ 3 is used, however far back it is.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::inflate::WINDOW;
 
 /// The shortest match DEFLATE can code.

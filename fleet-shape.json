@@ -5,6 +5,11 @@
   "apps": {},
   "roles": {},
   "env": {
+    "OUT_DIR": {
+      "why": "read in crates/recant-workloads/build.rs, which writes the Q15 FFT twiddle table there, and in crates/recant-workloads/src/fft.rs, which includes it with env!(\"OUT_DIR\") (#135): cargo's output directory for build scripts, set by cargo, not by the fleet",
+      "apps": [],
+      "tooling": true
+    },
     "RECANT_TOOLS": {
       "why": "read in crates/recant-spice/src/asap7.rs (tools_dir) and scripts/spice/setup.sh: where the ASAP7 SPICE tools live (default /data/Dev/recant-tools)",
       "apps": [],

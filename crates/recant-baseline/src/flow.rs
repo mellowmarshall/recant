@@ -8,9 +8,9 @@
 //! | `firmware` | cargo (riscv32im) | once | `fw/image.hex` |
 //! | `synth` | yosys | per D | `D/synth/synth.v` |
 //! | `pnr` | OpenROAD | per D | `D/pnr/final.{odb,v,spef,sdc,sdf}`, reports |
-//! | `rtl` | Icarus | per W | `rtl/W/rtl.log` (retired instructions) |
-//! | `gate` | Icarus | per D and W | `D/W/gate_sdf.{log,vcd}`, `D/W/gate_zero.{log,vcd}` |
-//! | `power` | OpenROAD (OpenSTA) | per D and W | `D/W/power/{sdf,zero}/power.rpt` |
+//! | `rtl` | Icarus | per W | `rtl/W/rtl.log` (retired instructions by key) |
+//! | `gate` | Icarus | per D and short W | `D/W/gate_sdf.{log,vcd}`, `D/W/gate_zero.{log,vcd}` |
+//! | `power` | OpenROAD (OpenSTA) | per D and short W | `D/W/power/{sdf,zero}/power.rpt` |
 //!
 //! One firmware image holds every workload; the testbench tells it which
 //! one to run (`+workload=N`), so each simulation is compiled once (`rtl/`,
@@ -18,11 +18,13 @@
 //! design option. Gate-level simulation runs twice on each post-route
 //! netlist: with the post-route SDF delays (the activity used for the
 //! energy numbers, which includes glitches) and with zero delays
-//! (functional activity only).
+//! (functional activity only). Only the short workloads run at gate level:
+//! those whose RTL run took at most [`mix::GATE_MAX_CYCLES`] cycles
+//! ([`Flow::gate_workloads`]); the others are modeled ([`crate::model`]).
 
 use crate::design::{self, Gating};
 use crate::tools::Tools;
-use crate::{memory_map, pnr, sdf, sim, suite, synth, workload};
+use crate::{memory_map, mix, pnr, sdf, sim, suite, synth, workload};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -140,18 +142,41 @@ impl Flow {
                 .and_then(|()| each_design(&|g| self.synth(g))),
             "pnr" => each_design(&|g| self.pnr(g)),
             "rtl" => self.rtl(),
-            "gate" => each_design(&|g| {
-                GATE_RUNS
-                    .iter()
-                    .try_for_each(|&(n, with_sdf)| self.gate(g, n, with_sdf))
-            }),
-            "power" => each_design(&|g| {
-                self.workloads
-                    .iter()
-                    .try_for_each(|&w| GATE_RUNS.iter().try_for_each(|&(n, _)| self.power(g, w, n)))
-            }),
+            "gate" => {
+                let short = self.gate_workloads()?;
+                each_design(&|g| {
+                    GATE_RUNS
+                        .iter()
+                        .try_for_each(|&(n, with_sdf)| self.gate(g, n, with_sdf, &short))
+                })
+            }
+            "power" => {
+                let short = self.gate_workloads()?;
+                each_design(&|g| {
+                    short.iter().try_for_each(|&w| {
+                        GATE_RUNS.iter().try_for_each(|&(n, _)| self.power(g, w, n))
+                    })
+                })
+            }
             s => Err(format!("unknown step {s:?}; steps: {}", STEPS.join(" "))),
         }
+    }
+
+    /// The workloads of this run that are short enough for gate-level
+    /// simulation: those whose RTL run (the `rtl` step's log) took at most
+    /// [`mix::GATE_MAX_CYCLES`] cycles.
+    pub fn gate_workloads(&self) -> Result<Vec<usize>, String> {
+        let mut out = Vec::new();
+        for &w in &self.workloads {
+            let log = self.rtl_log(w);
+            let text = std::fs::read_to_string(&log)
+                .map_err(|e| format!("{}: {e} (run the rtl step first)", log.display()))?;
+            let r = sim::SimRun::parse(&text).map_err(|e| format!("{}: {e}", log.display()))?;
+            if mix::gate_level(r.cycles) {
+                out.push(w);
+            }
+        }
+        Ok(out)
     }
 
     fn firmware(&self) -> Result<(), String> {
@@ -220,7 +245,7 @@ impl Flow {
     /// Write the testbench into `dir` (created).
     fn testbench(&self, dir: &Path) -> Result<PathBuf, String> {
         let dir = mkdir(dir)?;
-        write(&dir.join("tb.v"), sim::TESTBENCH)?;
+        write(&dir.join("tb.v"), &sim::testbench())?;
         Ok(dir)
     }
 
@@ -246,6 +271,7 @@ impl Flow {
             format!("DONE=32'h{:08x}", memory_map::DONE),
             format!("SELECT=32'h{:08x}", memory_map::SELECT),
             format!("IMAGE={image}"),
+            format!("MAX_CYCLES={}", mix::SIM_MAX_CYCLES),
         ];
         for d in base.iter().chain(defines) {
             c.arg(format!("-D{d}"));
@@ -254,18 +280,18 @@ impl Flow {
         c
     }
 
-    /// Compile in `dir`, then run the compiled `vvp` once per workload,
-    /// each in `run_dir(w)` with its output in `log` there.
+    /// Compile in `dir`, then run the compiled `vvp` once per workload of
+    /// `workloads`, each in `run_dir(w)` with its output in `log` there.
     fn simulate(
         &self,
         dir: &Path,
         compile: Command,
         vvp: &str,
-        run_dir: &dyn Fn(usize) -> PathBuf,
+        (workloads, run_dir): (&[usize], &dyn Fn(usize) -> PathBuf),
         log: &str,
     ) -> Result<(), String> {
         run(compile, &dir.join(format!("{vvp}.iverilog.log")))?;
-        for &w in &self.workloads {
+        for &w in workloads {
             let out = mkdir(&run_dir(w))?;
             let mut c = self.tools.vvp();
             c.arg("-n")
@@ -291,7 +317,7 @@ impl Flow {
         ];
         let c = self.iverilog(&dir, "rtl.vvp", &defines, &[self.tools.picorv32()], &[]);
         let rtl_dir = |w| self.dir("rtl").join(suite::NAMES[w]);
-        self.simulate(&dir, c, "rtl.vvp", &rtl_dir, "rtl.log")
+        self.simulate(&dir, c, "rtl.vvp", (&self.workloads, &rtl_dir), "rtl.log")
     }
 
     /// The cell models with a 1 ps time precision (they declare 10 ps,
@@ -312,7 +338,7 @@ impl Flow {
         Ok(out)
     }
 
-    fn gate(&self, g: Gating, name: &str, with_sdf: bool) -> Result<(), String> {
+    fn gate(&self, g: Gating, name: &str, with_sdf: bool, short: &[usize]) -> Result<(), String> {
         let dir = self.testbench(&self.design_dir(g, "gate"))?;
         let pnr = self.design_dir(g, "pnr");
         let mut sources = vec![pnr.join(pnr::files::NETLIST)];
@@ -331,7 +357,13 @@ impl Flow {
         let vvp = format!("gate_{name}.vvp");
         let c = self.iverilog(&dir, &vvp, &defines, &sources, &extra);
         let run_dir = |w| self.run_dir(g, w);
-        self.simulate(&dir, c, &vvp, &run_dir, &format!("gate_{name}.log"))
+        self.simulate(
+            &dir,
+            c,
+            &vvp,
+            (short, &run_dir),
+            &format!("gate_{name}.log"),
+        )
     }
 
     fn power(&self, g: Gating, w: usize, name: &str) -> Result<(), String> {

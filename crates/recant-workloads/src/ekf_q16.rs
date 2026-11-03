@@ -96,10 +96,17 @@
 //!   ([`q16`](crate::q16)). Range: within 0.51 LSB.
 //! - The covariance path rounds each entry to 2.3·10⁻¹⁰ once per product.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::cordic::vector;
+#[cfg(feature = "std")]
 use crate::ekf::Model;
+#[cfg(feature = "std")]
 use crate::ekf_nav::RangeBearingCv;
-use crate::q16::{Q16Error, add, from_f64, narrow, round_div, sub, wrap_angle};
+#[cfg(feature = "std")]
+use crate::q16::from_f64;
+use crate::q16::{Q16Error, add, narrow, round_div, sub, wrap_angle};
 use crate::qmatrix::{Fmt, QMat};
 
 /// The smallest range for a bearing update: 1 m (Q16.16).
@@ -131,6 +138,7 @@ struct Rows {
 }
 
 impl RangeBearingQ16 {
+    #[cfg(feature = "std")]
     /// The model with the constants of `m` rounded to their formats.
     pub fn from_f64(m: &RangeBearingCv) -> Result<Self, Q16Error> {
         Ok(Self {

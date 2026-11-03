@@ -24,6 +24,9 @@
 //! column with forward substitution L·Y = B then back substitution Lᵀ·X = Y.
 //! No inverse is ever formed.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 /// A dense row-major f64 matrix.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mat {

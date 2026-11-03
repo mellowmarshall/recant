@@ -39,6 +39,18 @@
 //! The DEFLATE encoder is deterministic: its module docs fix the match
 //! search, block splitting, block-type choice and Huffman construction, so
 //! its output bytes are part of the model too.
+//!
+//! The crate is `no_std` with `alloc`, so the bare-metal baseline (#22,
+//! #135) runs these very kernels. The default `std` feature adds what needs
+//! the platform's floating-point functions (`cos`, `sqrt`, `hypot`, …):
+//! the f64 oracles (`ekf`, `ekf_nav`, `matrix`, the f64 FFT and D4
+//! filter banks) and the conversions of f64 model constants to fixed point.
+//! The Q15 FFT's twiddle table is evaluated on the host by the build script.
+#![no_std]
+
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 pub mod adler32;
 pub mod aead;
@@ -47,7 +59,9 @@ pub mod chacha20;
 pub mod cordic;
 pub mod crc32;
 pub mod deflate;
+#[cfg(feature = "std")]
 pub mod ekf;
+#[cfg(feature = "std")]
 pub mod ekf_nav;
 pub mod ekf_q16;
 pub mod fft;
@@ -57,6 +71,7 @@ pub mod huffman;
 pub mod iir;
 pub mod inflate;
 pub mod lz77;
+#[cfg(feature = "std")]
 pub mod matrix;
 pub mod pid;
 pub mod poly1305;

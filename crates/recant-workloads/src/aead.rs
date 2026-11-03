@@ -1,6 +1,8 @@
 //! AEAD_CHACHA20_POLY1305 (RFC 8439 §2.8): ChaCha20 encryption with a
 //! Poly1305 tag over the additional data and the ciphertext.
 
+use alloc::vec::Vec;
+
 use crate::{chacha20, poly1305};
 
 /// The Poly1305 input of the construction (RFC 8439 §2.8): the AAD, zero

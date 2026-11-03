@@ -52,6 +52,8 @@
 //! Integer range: inputs must satisfy |x| ≤ 2^24. Then s1, d1 and s2 are
 //! below 2^27 in magnitude and every product fits an `i64`.
 
+use alloc::vec::Vec;
+
 /// Q16 √3 for the integer D4 lifting.
 pub const K3: i64 = 113_512;
 /// Q16 √3/4 for the integer D4 lifting.
@@ -171,6 +173,7 @@ pub fn haar_inverse_f64(a: &[f64], d: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+#[cfg(feature = "std")]
 /// The D4 low-pass filter h0..h3 = ((1+√3), (3+√3), (3−√3), (1−√3))/(4√2).
 pub fn d4_lowpass() -> [f64; 4] {
     let s3 = 3f64.sqrt();
@@ -183,12 +186,14 @@ pub fn d4_lowpass() -> [f64; 4] {
     ]
 }
 
+#[cfg(feature = "std")]
 /// The D4 high-pass filter g[k] = (−1)^k · h[3 − k].
 pub fn d4_highpass() -> [f64; 4] {
     let h = d4_lowpass();
     [h[3], -h[2], h[1], -h[0]]
 }
 
+#[cfg(feature = "std")]
 /// f64 D4 filter-bank analysis with periodic boundary: (approximation,
 /// detail), module docs.
 pub fn d4_forward_f64(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
@@ -205,6 +210,7 @@ pub fn d4_forward_f64(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
         .unzip()
 }
 
+#[cfg(feature = "std")]
 /// f64 D4 filter-bank synthesis, the transpose (= inverse) of
 /// [`d4_forward_f64`].
 pub fn d4_inverse_f64(a: &[f64], d: &[f64]) -> Vec<f64> {
@@ -212,7 +218,7 @@ pub fn d4_inverse_f64(a: &[f64], d: &[f64]) -> Vec<f64> {
     let n = 2 * a.len();
     check_len(n, 4);
     let (h, g) = (d4_lowpass(), d4_highpass());
-    let mut x = vec![0.0; n];
+    let mut x = alloc::vec![0.0; n];
     for i in 0..n / 2 {
         for k in 0..4 {
             x[(2 * i + k) % n] += h[k] * a[i] + g[k] * d[i];

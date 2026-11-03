@@ -1,7 +1,6 @@
 //! The workloads: their golden results from recant-workloads, and the
 //! firmware build (crates/recant-baseline/firmware). Which kernel runs on
-//! which inputs is [`crate::suite`] over [`crate::inputs`], the files the
-//! firmware also includes.
+//! which inputs is [`crate::suite`], the files the firmware also includes.
 
 use crate::{elf, memory_map, suite};
 use std::path::{Path, PathBuf};
@@ -84,7 +83,10 @@ pub fn link_script() -> String {
     format!(
         r#"/* GENERATED from crates/recant-baseline/firmware/src/memory_map.rs by crates/recant-baseline (recant-link-script); do not edit */
 /* {kib} KiB of RAM at address 0, PicoRV32's PROGADDR_RESET. The testbench
-   memory is the same size; the stack starts at its top. */
+   memory is the same size and starts zeroed, and it loads the image in
+   place, so .data needs no startup copy and .bss no clearing. The heap
+   runs from the end of the image to {stack_kib} KiB below the top, where
+   the stack starts. */
 MEMORY {{ RAM : ORIGIN = 0x00000000, LENGTH = {bytes} }}
 ENTRY(_start)
 SECTIONS {{
@@ -94,17 +96,20 @@ SECTIONS {{
   .bss (NOLOAD) : {{ *(.bss .bss.*) *(.sbss .sbss.*) }} > RAM
   /DISCARD/ : {{ *(.comment) *(.eh_frame*) *(.riscv.attributes) }}
   _stack_top = ORIGIN(RAM) + LENGTH(RAM);
+  _heap_start = ALIGN(16);
 }}
-ASSERT(SIZEOF(.data) == 0 && SIZEOF(.bss) == 0, "the firmware has no startup copy for .data/.bss")
+ASSERT(_heap_start <= _stack_top - {stack}, "the image overlaps the stack")
 "#,
-        kib = bytes / 1024
+        kib = bytes / 1024,
+        stack = memory_map::STACK_BYTES,
+        stack_kib = memory_map::STACK_BYTES / 1024,
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inputs;
+    use crate::suite::{checksum, control};
 
     #[test]
     fn golden_values_are_the_kernels_on_the_inputs() {
@@ -112,8 +117,8 @@ mod tests {
         // recant-workloads' tests; here the suite must be the kernels
         // applied to the inputs, in order
         use recant_workloads::{adler32, crc32};
-        let crc: Vec<u32> = inputs::CRC32.iter().map(|i| crc32::checksum(i)).collect();
-        let adler: Vec<u32> = inputs::ADLER32
+        let crc: Vec<u32> = checksum::CRC32.iter().map(|i| crc32::checksum(i)).collect();
+        let adler: Vec<u32> = checksum::ADLER32
             .iter()
             .map(|i| adler32::checksum(i))
             .collect();
@@ -124,7 +129,7 @@ mod tests {
     #[test]
     fn pid_golden_starts_as_worked_by_hand() {
         let words = golden(index("pid").unwrap());
-        assert_eq!(words.len(), inputs::PID_SAMPLES / 2);
+        assert_eq!(words.len(), control::PID_SAMPLES / 2);
         let u: Vec<i16> = words
             .iter()
             .flat_map(|w| [*w as u16 as i16, (*w >> 16) as u16 as i16])

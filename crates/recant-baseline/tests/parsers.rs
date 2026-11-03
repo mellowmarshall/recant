@@ -6,7 +6,9 @@
 //! the clock-gated design's yosys `stat` and slack report, the RTL log of
 //! the PID workload, and the cells of the post-route clock-gated netlist on
 //! the clock paths of two flops, one gated and one not, copied verbatim;
-//! and cargo's JSON messages of the firmware build.
+//! and cargo's JSON messages of the firmware build. From the slice 3 run
+//! (#135): the RTL logs of the Poly1305 and CRC-32 workloads with their
+//! instruction histograms.
 
 use recant_baseline::elf::{self, ElfError};
 use recant_baseline::netlist::ClockTree;
@@ -30,7 +32,7 @@ fn elf_image_matches_objcopy() {
     // objcopy writes the loaded bytes only; the rest of the memory is zero
     assert!(ours.starts_with(objcopy));
     assert!(ours[objcopy.len()..].lines().all(|l| l == "00000000"));
-    assert_eq!(ours.lines().count(), 4096);
+    assert_eq!(ours.lines().count(), memory_map::MEMORY_BYTES / 4);
 }
 
 #[test]
@@ -270,5 +272,44 @@ fn cargo_executable() {
     assert!(
         exes[0].ends_with("riscv32im-unknown-none-elf/firmware/workloads"),
         "{exes:?}"
+    );
+}
+
+#[test]
+fn rtl_instruction_mix() {
+    // two RTL logs of the slice 3 run (#135), with the instruction histogram
+    use recant_baseline::mix::{Class, Mix};
+    let poly = SimRun::parse(include_str!("data/rtl_poly1305.log")).unwrap();
+    // the RFC 8439 §2.5.2 tag a8061dc1305136c6c22b8baf0c0127a9, as
+    // little-endian words
+    assert_eq!(
+        poly.results,
+        [0xc11d06a8, 0xc6365130, 0xaf8b2bc2, 0xa927010c]
+    );
+    for (log, r) in [
+        ("poly1305", poly),
+        (
+            "crc32",
+            SimRun::parse(include_str!("data/rtl_crc32_mix.log")).unwrap(),
+        ),
+    ] {
+        let m = Mix::of(&r.insns);
+        assert_eq!(m.total(), r.retired, "{log}");
+        assert_eq!(m.get(Class::Other), 0, "{log}");
+        assert!(m.get(Class::Mul) > 0 || log == "crc32", "{log}: {m:?}");
+        // the fetches of the run's start and end, beyond one per retired
+        // instruction and one per taken branch
+        assert_eq!(
+            r.fetches - r.retired - m.extra_fetches(),
+            recant_baseline::mix::START_END_FETCHES,
+            "{log}"
+        );
+    }
+    // a gate-level log has no histogram
+    assert!(
+        SimRun::parse(include_str!("data/gate_sdf.log"))
+            .unwrap()
+            .insns
+            .is_empty()
     );
 }

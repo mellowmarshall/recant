@@ -19,6 +19,9 @@
 //! [`compress_with_header`] writes any [`Header`], including the optional
 //! fields.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::deflate;
 use crate::inflate;
 use crate::lz77::Params;

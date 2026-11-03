@@ -50,6 +50,18 @@
           ]
         },
         {
+          "name": "clippy-no-std",
+          "class": "lint",
+          "run": "cargo clippy -p recant-workloads --no-default-features --lib --locked -- -D warnings",
+          "languages": [
+            "rust"
+          ],
+          "config": [
+            "Cargo.toml",
+            "rust-toolchain.toml"
+          ]
+        },
+        {
           "name": "cargo-check",
           "class": "typecheck",
           "run": "cargo check --workspace --all-targets --locked",

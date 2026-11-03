@@ -17,7 +17,13 @@
 //! - `PARAMS`: the core's parameter override (the RTL run; the netlist
 //!   has them built in);
 //! - `RISCV_FORMAL`: count retired instructions from PicoRV32's `rvfi_valid`
-//!   (RTL only: the formal port is not synthesized);
+//!   (RTL only: the formal port is not synthesized), and histogram them by
+//!   [`crate::mix::key`] (the key's fields come from [`crate::mix`]): the
+//!   opcode, `funct3`, instruction bits 30 and 25, and whether the next PC
+//!   is other than PC + 4 (`rvfi_pc_wdata`);
+//!   printed as `INSN key count` lines (the testbench knows no instruction
+//!   class: [`crate::mix`] classifies the keys);
+//! - `MAX_CYCLES`: the run fails after this many cycles;
 //! - `VCD`: dump to this file (relative to the run's directory), from
 //!   reset release to the end;
 //! - `SDF`: annotate the netlist with this SDF file.
@@ -26,8 +32,11 @@
 //! branch, so the retired count comes from the RTL run; the gate-level run
 //! must then match the RTL run cycle for cycle and fetch for fetch.
 
-/// The testbench source.
-pub const TESTBENCH: &str = r#"`timescale 1ps/1ps
+use crate::mix;
+
+/// The testbench source, with the instruction key's width, expression and
+/// count still to fill in ([`testbench`]).
+const TESTBENCH: &str = r#"`timescale 1ps/1ps
 module tb;
   localparam integer PERIOD = `PERIOD;
   localparam integer WORDS = `WORDS;
@@ -44,6 +53,13 @@ module tb;
   reg  [31:0] mem_rdata = 32'b0;
 `ifdef RISCV_FORMAL
   wire rvfi_valid;
+  wire [31:0] rvfi_insn, rvfi_pc_rdata, rvfi_pc_wdata;
+  // crate::mix::key: instruction fields and whether it did not fall
+  // through to PC + 4
+  wire [@KEY_BITS@-1:0] insn_key = @KEY_EXPR@;
+  integer insn_count [0:@KEY_COUNT@-1];
+  integer k;
+  initial for (k = 0; k < @KEY_COUNT@; k = k + 1) insn_count[k] = 0;
 `endif
 
   picorv32 `PARAMS dut (
@@ -56,7 +72,8 @@ module tb;
     .pcpi_wr(1'b0), .pcpi_rd(32'b0), .pcpi_wait(1'b0), .pcpi_ready(1'b0),
     .irq(32'b0), .eoi(eoi)
 `ifdef RISCV_FORMAL
-    , .rvfi_valid(rvfi_valid)
+    , .rvfi_valid(rvfi_valid), .rvfi_insn(rvfi_insn), .rvfi_pc_rdata(rvfi_pc_rdata),
+    .rvfi_pc_wdata(rvfi_pc_wdata)
 `endif
   );
 
@@ -100,6 +117,9 @@ module tb;
         #1; // the counters' updates of this edge are done
         $display("DONE workload=%0d results=%0d cycles=%0d fetches=%0d retired=%0d", workload, mem_wdata, cycles, fetches, retired);
         for (i = 0; i < mem_wdata && i < RESULT_WORDS; i = i + 1) $display("RESULT %0d %08x", i, result[i]);
+`ifdef RISCV_FORMAL
+        for (i = 0; i < @KEY_COUNT@; i = i + 1) if (insn_count[i] != 0) $display("INSN %0d %0d", i, insn_count[i]);
+`endif
         $display("WINDOW start_ps=%0d end_ps=%0d", start_ps, $time);
         $finish;
       end else begin
@@ -113,7 +133,10 @@ module tb;
     end
   end
 `ifdef RISCV_FORMAL
-  always @(posedge clk) if (rvfi_valid) retired <= retired + 1;
+  always @(posedge clk) if (rvfi_valid) begin
+    retired <= retired + 1;
+    insn_count[insn_key] <= insn_count[insn_key] + 1;
+  end
 `endif
 
   initial begin
@@ -126,12 +149,24 @@ module tb;
     $dumpfile(`VCD);
     $dumpvars(2, dut);
 `endif
-    #(PERIOD * 200000);
-    $display("ERROR timeout");
+    repeat (`MAX_CYCLES) @(posedge clk);
+    $display("ERROR timeout after %0d cycles", `MAX_CYCLES);
     $finish;
   end
 endmodule
 "#;
+
+/// The testbench source: [`TESTBENCH`] with the instruction key of
+/// [`crate::mix`] ([`mix::KEY_FIELDS`]) filled in.
+pub fn testbench() -> String {
+    TESTBENCH
+        .replace("@KEY_BITS@", &mix::KEY_BITS.to_string())
+        .replace(
+            "@KEY_EXPR@",
+            &mix::key_verilog("rvfi_insn", "rvfi_pc_wdata != rvfi_pc_rdata + 32'd4"),
+        )
+        .replace("@KEY_COUNT@", &(1u32 << mix::KEY_BITS).to_string())
+}
 
 /// What one simulation run reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +184,9 @@ pub struct SimRun {
     pub results: Vec<u32>,
     /// The measured window, in ps: reset release and the done store.
     pub window_ps: (u64, u64),
+    /// The retired instructions by [`crate::mix::key`], ascending; empty
+    /// when not counted (gate-level runs).
+    pub insns: Vec<(u16, u64)>,
 }
 
 fn field(line: &str, key: &str) -> Option<u64> {
@@ -183,6 +221,16 @@ impl SimRun {
         if results.len() as u64 != get(done, "results")? {
             return Err(format!("{} RESULT lines for {done:?}", results.len()));
         }
+        let mut insns = Vec::new();
+        for l in log.lines().filter_map(|l| l.strip_prefix("INSN ")) {
+            let bad = || format!("bad INSN line {l:?}");
+            let (key, n) = l.split_once(' ').ok_or_else(bad)?;
+            insns.push((
+                key.parse().map_err(|_| bad())?,
+                n.parse().map_err(|_| bad())?,
+            ));
+        }
+        insns.sort_unstable();
         Ok(SimRun {
             workload: field(done, "workload"),
             cycles: get(done, "cycles")?,
@@ -190,6 +238,7 @@ impl SimRun {
             retired: get(done, "retired")?,
             results,
             window_ps: (get(window, "start_ps")?, get(window, "end_ps")?),
+            insns,
         })
     }
 }

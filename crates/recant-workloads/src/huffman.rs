@@ -26,6 +26,9 @@
 //! symbols are added until two are used, and every used symbol gets length 1.
 //! With exactly two used symbols both get length 1 by package-merge too.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 /// Code lengths for `freqs` limited to `limit` bits (module docs). `freqs`
 /// must have at least two entries and at most 2^limit used symbols.
 pub fn limited_lengths(freqs: &[u32], limit: u8) -> Vec<u8> {

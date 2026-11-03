@@ -57,6 +57,8 @@
 //! - [`Ekf::update`] returns `None` and leaves the state unchanged when the
 //!   Cholesky factorization of S fails (S not positive definite in f64).
 
+use alloc::vec::Vec;
+
 use crate::matrix::Mat;
 
 /// A process and measurement model for the [`Ekf`].

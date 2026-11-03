@@ -66,8 +66,9 @@ pub fn quantize_multiplier(real: f64) -> (i32, i32) {
     let (q, mut shift) = frexp(real);
     // q·2^31 rounded half away from zero (TFLite's `std::round`), without
     // `std`: 0.5 ≤ |q| < 1, so |x| is in [2^30, 2^31), where the spacing of
-    // f64 values is 2^−22 or 2^−21; x ± 0.5 is then exact, and the cast
-    // truncates toward zero, which rounds x half away from zero.
+    // f64 values is 2^−22. x ± 0.5 is exact unless it reaches 2^31 in
+    // magnitude, where it can round to ±2^31, the correct result there; the
+    // cast truncates toward zero, which rounds x half away from zero.
     let x = q * 2_147_483_648.0;
     let mut q_fixed = (x + 0.5f64.copysign(x)) as i64;
     assert!(q_fixed <= 1 << 31);

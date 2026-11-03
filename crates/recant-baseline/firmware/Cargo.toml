@@ -21,7 +21,7 @@ recant-workloads = { path = "../../recant-workloads", default-features = false }
 [[bin]]
 name = "workloads"
 path = "src/main.rs"
-test = false
+# its unit tests (heap.rs) run on the host
 bench = false
 
 # A copy of the root Cargo.toml's [workspace.lints] (unsafe_code deny, not

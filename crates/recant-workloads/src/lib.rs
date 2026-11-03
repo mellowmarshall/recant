@@ -43,7 +43,7 @@
 //! The crate is `no_std` with `alloc`, so the bare-metal baseline (#22,
 //! #135) runs these very kernels. The default `std` feature adds what needs
 //! the platform's floating-point functions (`cos`, `sqrt`, `hypot`, …):
-//! the f64 oracles ([`ekf`], [`ekf_nav`], [`matrix`], the f64 FFT and D4
+//! the f64 oracles (`ekf`, `ekf_nav`, `matrix`, the f64 FFT and D4
 //! filter banks) and the conversions of f64 model constants to fixed point.
 //! The Q15 FFT's twiddle table is evaluated on the host by the build script.
 #![no_std]

@@ -19,6 +19,11 @@
 /// half an hour and 10 GB.
 pub const GATE_MAX_CYCLES: u64 = 300_000;
 
+/// Whether a workload whose RTL run took `cycles` runs at gate level.
+pub fn gate_level(cycles: u64) -> bool {
+    cycles <= GATE_MAX_CYCLES
+}
+
 /// The cycle limit of every simulation: the longest modeled workload
 /// must finish within it in RTL.
 pub const SIM_MAX_CYCLES: u64 = 400_000_000;
@@ -82,20 +87,63 @@ impl Class {
     }
 }
 
+/// The instruction bit ranges of a key, (high, low), from key bit 0 up:
+/// the major opcode, `funct3`, bit 25 and bit 30. The redirect bit is
+/// above them. The one definition: [`key`] and [`classify`] read it, and
+/// so does the testbench, whose Verilog key expression and histogram size
+/// [`crate::sim::testbench`] writes from it ([`key_verilog`]).
+pub const KEY_FIELDS: [(u32, u32); 4] = [(6, 2), (14, 12), (25, 25), (30, 30)];
+
+/// The key's bits: the fields, then the redirect bit.
+pub const KEY_BITS: u32 = {
+    let mut n = 1;
+    let mut i = 0;
+    while i < KEY_FIELDS.len() {
+        n += KEY_FIELDS[i].0 - KEY_FIELDS[i].1 + 1;
+        i += 1;
+    }
+    n
+};
+
 /// The key of instruction word `insn` whose next PC was other than PC + 4
-/// when `redirected` (the testbench computes the same bits in Verilog).
+/// when `redirected`.
 pub fn key(insn: u32, redirected: bool) -> u16 {
-    let bits = |hi: u32, lo: u32| (insn >> lo) & ((1 << (hi - lo + 1)) - 1);
-    (bits(6, 2) | bits(14, 12) << 5 | bits(25, 25) << 8 | bits(30, 30) << 9) as u16
-        | u16::from(redirected) << 10
+    let mut k = 0;
+    let mut at = 0;
+    for (hi, lo) in KEY_FIELDS {
+        k |= ((insn >> lo) & ((1 << (hi - lo + 1)) - 1)) << at;
+        at += hi - lo + 1;
+    }
+    (k | u32::from(redirected) << at) as u16
+}
+
+/// The key as a Verilog concatenation of the instruction `insn` and the
+/// redirect condition `redirected` (most significant first).
+pub fn key_verilog(insn: &str, redirected: &str) -> String {
+    let mut parts = vec![redirected.to_string()];
+    for &(hi, lo) in KEY_FIELDS.iter().rev() {
+        parts.push(if hi == lo {
+            format!("{insn}[{hi}]")
+        } else {
+            format!("{insn}[{hi}:{lo}]")
+        });
+    }
+    format!("{{{}}}", parts.join(", "))
+}
+
+/// Field `i` of [`KEY_FIELDS`] of a key.
+fn field(key: u16, i: usize) -> u16 {
+    let at: u32 = KEY_FIELDS[..i].iter().map(|(h, l)| h - l + 1).sum();
+    let (hi, lo) = KEY_FIELDS[i];
+    (key >> at) & ((1 << (hi - lo + 1)) - 1)
 }
 
 /// The class of an instruction key ([`key`]).
 pub fn classify(key: u16) -> Class {
-    let opcode = key & 0x1f;
-    let funct3 = (key >> 5) & 7;
-    let m_ext = key & 1 << 8 != 0;
-    let redirected = key & 1 << 10 != 0;
+    let opcode = field(key, 0);
+    let funct3 = field(key, 1);
+    let m_ext = field(key, 2) != 0;
+    let redirected = key >> (KEY_BITS - 1) & 1 != 0;
     let shift = funct3 == 0b001 || funct3 == 0b101;
     match opcode {
         // LOAD, STORE
@@ -204,6 +252,18 @@ mod tests {
         }
         assert_eq!(classify(key(0x00b5_0463, true)), BranchTaken);
         assert_eq!(classify(key(0x0100_00ef, true)), Jump);
+    }
+
+    #[test]
+    fn key_layout() {
+        // the layout of the module docs, bit by bit
+        assert_eq!(KEY_BITS, 11);
+        assert_eq!(key(0x7f, false), 0x1f);
+        assert_eq!(key(7 << 12, false), 7 << 5);
+        assert_eq!(key(1 << 25, false), 1 << 8);
+        assert_eq!(key(1 << 30, false), 1 << 9);
+        assert_eq!(key(0, true), 1 << 10);
+        assert_eq!(key_verilog("i", "r"), "{r, i[30], i[25], i[14:12], i[6:2]}");
     }
 
     #[test]

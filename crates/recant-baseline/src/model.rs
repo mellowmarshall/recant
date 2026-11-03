@@ -20,8 +20,9 @@
 //!   predicted by the fit to all the others, and that held-out error is
 //!   the error reported; nothing is tuned to it.
 //!
-//! A class no run of the fit uses (`other`) gets no coefficient; a modeled
-//! workload that uses it cannot be predicted.
+//! `other` instructions get no term: a modeled workload that retires any
+//! cannot be predicted. A class that no measured run uses gets no energy
+//! from the fit; a modeled workload that uses one is flagged ([`unseen`]).
 
 use crate::mix::{CLASSES, Class, Mix};
 
@@ -111,6 +112,26 @@ impl Fit {
                 .sum()
         })
     }
+}
+
+/// The terms a run uses that no run in `samples` uses: the fit has no
+/// data on them (non-negative least squares leaves them at 0), so a
+/// prediction for this run is outside what the held-out error covers.
+pub fn unseen(samples: &[Sample], mix: &Mix, cycles: u64) -> Vec<&'static str> {
+    let used = |f: &[f64]| f.iter().map(|&x| x > 0.0).collect::<Vec<_>>();
+    let mut seen = vec![false; terms().len()];
+    for s in samples {
+        for (a, b) in seen.iter_mut().zip(used(&features(&s.mix, s.cycles))) {
+            *a |= b;
+        }
+    }
+    terms()
+        .into_iter()
+        .zip(used(&features(mix, cycles)))
+        .zip(seen)
+        .filter(|&((_, here), there)| here && !there)
+        .map(|((t, _), _)| t)
+        .collect()
 }
 
 /// One held-out prediction: the workload, its measured energy and the

@@ -172,7 +172,7 @@ impl Flow {
             let text = std::fs::read_to_string(&log)
                 .map_err(|e| format!("{}: {e} (run the rtl step first)", log.display()))?;
             let r = sim::SimRun::parse(&text).map_err(|e| format!("{}: {e}", log.display()))?;
-            if r.cycles <= mix::GATE_MAX_CYCLES {
+            if mix::gate_level(r.cycles) {
                 out.push(w);
             }
         }
@@ -245,7 +245,7 @@ impl Flow {
     /// Write the testbench into `dir` (created).
     fn testbench(&self, dir: &Path) -> Result<PathBuf, String> {
         let dir = mkdir(dir)?;
-        write(&dir.join("tb.v"), sim::TESTBENCH)?;
+        write(&dir.join("tb.v"), &sim::testbench())?;
         Ok(dir)
     }
 

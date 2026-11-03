@@ -12,8 +12,9 @@ use recant_workloads::{fir as fir_k, wavelet, xcorr as xc};
 /// Samples of the FFT, FIR, IIR and wavelet signals.
 pub const LEN: usize = 64;
 
-/// The test signal: a sawtooth of period 23 and a triangle of period 64,
-/// in Q15 at about half scale.
+/// The test signal: the sum of an irregular step sequence of period 23
+/// (levels n·37 mod 23) and a triangle of period 64, in Q15, with peaks at
+/// about a third of full scale.
 pub const SIGNAL: [i16; LEN] = {
     let mut x = [0i16; LEN];
     let mut n = 0;

@@ -171,7 +171,7 @@ impl DesignSummary {
         let clock = ClockTree::trace(&read(&pnr_dir.join(pnr::files::NETLIST))?)?;
         let is_clock = |n: &str| clock.is_clock(n);
         let mut runs = Vec::new();
-        for (w, rtl) in rtl.iter().filter(|(_, r)| r.cycles <= mix::GATE_MAX_CYCLES) {
+        for (w, rtl) in rtl.iter().filter(|(_, r)| mix::gate_level(r.cycles)) {
             let dir = flow.run_dir(g, *w);
             let mut gate = Vec::new();
             for (name, _) in GATE_RUNS {

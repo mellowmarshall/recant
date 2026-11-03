@@ -21,8 +21,6 @@
 //! cannot exist in a `std` host program.
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 
-extern crate alloc;
-
 // the host build uses `std`'s allocator
 #[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
 mod heap;

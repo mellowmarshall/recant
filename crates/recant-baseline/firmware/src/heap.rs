@@ -98,3 +98,80 @@ unsafe impl GlobalAlloc for Bump {
         to
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Bump;
+    use core::alloc::{GlobalAlloc, Layout};
+    use core::cell::UnsafeCell;
+
+    /// A heap of 256 bytes, 16-aligned, for the allocator under test.
+    #[repr(align(16))]
+    struct Arena(UnsafeCell<[u8; 256]>);
+    // SAFETY: the tests share it, each with its own allocator; only
+    // `an_earlier_block_is_copied_when_it_grows` writes to it, the others
+    // compare addresses
+    unsafe impl Sync for Arena {}
+    static ARENA: Arena = Arena(UnsafeCell::new([0; 256]));
+
+    fn start() -> usize {
+        ARENA.0.get() as usize
+    }
+
+    fn heap() -> Bump {
+        Bump::new(start, start() + 256)
+    }
+
+    fn layout(size: usize, align: usize) -> Layout {
+        Layout::from_size_align(size, align).unwrap()
+    }
+
+    #[test]
+    fn blocks_are_aligned_disjoint_and_bounded() {
+        let h = heap();
+        // SAFETY: nonzero sizes; only addresses are compared
+        unsafe {
+            let a = h.alloc(layout(3, 1)) as usize;
+            let b = h.alloc(layout(8, 8)) as usize;
+            assert_eq!(a, start());
+            // 3 bytes rounded up to the next multiple of 8
+            assert_eq!(b, start() + 8);
+            assert!(h.alloc(layout(256, 1)).is_null(), "the heap is full");
+            // what fits still fits after a failed request
+            assert_eq!(h.alloc(layout(240, 1)) as usize, start() + 16);
+        }
+    }
+
+    #[test]
+    fn the_last_block_grows_shrinks_and_frees_in_place() {
+        let h = heap();
+        // SAFETY: each pointer is a live block of the given layout
+        unsafe {
+            let a = h.alloc(layout(16, 4));
+            let grown = h.realloc(a, layout(16, 4), 64);
+            assert_eq!(grown, a, "grown in place");
+            let b = h.alloc(layout(4, 4)) as usize;
+            assert_eq!(b, a as usize + 64);
+            h.dealloc(b as *mut u8, layout(4, 4));
+            assert_eq!(h.alloc(layout(4, 4)) as usize, b, "freed and reused");
+        }
+    }
+
+    #[test]
+    fn an_earlier_block_is_copied_when_it_grows() {
+        let h = heap();
+        // SAFETY: each pointer is a live block of the given layout, and
+        // the arena is written only through them
+        unsafe {
+            let a = h.alloc(layout(4, 4));
+            a.copy_from_nonoverlapping([1u8, 2, 3, 4].as_ptr(), 4);
+            let b = h.alloc(layout(4, 4));
+            let moved = h.realloc(a, layout(4, 4), 8);
+            assert_eq!(moved as usize, b as usize + 4, "after the last block");
+            let mut got = [0u8; 4];
+            got.as_mut_ptr().copy_from_nonoverlapping(moved, 4);
+            assert_eq!(got, [1, 2, 3, 4]);
+            assert!(h.realloc(b, layout(4, 4), 1024).is_null(), "too large");
+        }
+    }
+}

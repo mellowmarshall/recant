@@ -35,6 +35,16 @@ pub fn samples(s: &Summary, d: &DesignSummary) -> Vec<Sample> {
         .collect()
 }
 
+/// A model fitted to a design's runs, with its held-out errors.
+struct Fitted {
+    samples: Vec<Sample>,
+    fit: Fit,
+    held: Vec<HeldOut>,
+    /// The mean and largest absolute held-out relative error.
+    mean: f64,
+    max: f64,
+}
+
 impl Summary {
     /// The model's sections, or a line saying why there is none.
     pub(crate) fn model_sections(&self, s: &mut String) {
@@ -62,19 +72,19 @@ impl Summary {
         for (t, c) in model::terms().iter().zip(&fit.coef) {
             let _ = writeln!(s, "| {t} | {:.3} |", c * 1e12);
         }
-        self.suite_table(s, d, &fit, &held, (mean, max));
+        let m = Fitted {
+            samples,
+            fit,
+            held,
+            mean,
+            max,
+        };
+        self.suite_table(s, d, &m);
         self.mix_table(s);
     }
 
     /// Every workload: measured at gate level or modeled.
-    fn suite_table(
-        &self,
-        s: &mut String,
-        d: &DesignSummary,
-        fit: &Fit,
-        held: &[HeldOut],
-        (mean, max): (f64, f64),
-    ) {
+    fn suite_table(&self, s: &mut String, d: &DesignSummary, m: &Fitted) {
         let _ = writeln!(
             s,
             "\n## Every workload ({})\n\n| workload | figure | cycles | retired | CPI | energy/run (nJ) | energy/instr (pJ) | α_CMOS | held-out error |\n|---|---|---|---|---|---|---|---|---|",
@@ -88,7 +98,8 @@ impl Summary {
                 .and_then(|r| r.get("sdf"));
             let (label, energy, alpha, err) = match measured {
                 Some(r) => {
-                    let e = held
+                    let e = m
+                        .held
                         .iter()
                         .find(|h| h.workload == *w)
                         .map_or("-".into(), |h| format!("{:+.1} %", h.error() * 100.0));
@@ -99,16 +110,21 @@ impl Summary {
                         e,
                     )
                 }
-                None => (
-                    "modeled",
-                    fit.predict(&Mix::of(&rtl.insns), rtl.cycles),
-                    "-".into(),
-                    format!(
+                None => {
+                    let mix = Mix::of(&rtl.insns);
+                    let mut e = format!(
                         "model: mean {:.1} %, max {:.1} %",
-                        mean * 100.0,
-                        max * 100.0
-                    ),
-                ),
+                        m.mean * 100.0,
+                        m.max * 100.0
+                    );
+                    let unseen = model::unseen(&m.samples, &mix, rtl.cycles);
+                    if !unseen.is_empty() {
+                        e.push_str(&format!(
+                            "; EXTRAPOLATED: uses {unseen:?}, which no measured run does"
+                        ));
+                    }
+                    ("modeled", m.fit.predict(&mix, rtl.cycles), "-".into(), e)
+                }
             };
             let (run, instr) = energy.map_or(("no model".into(), "-".into()), |e| {
                 (

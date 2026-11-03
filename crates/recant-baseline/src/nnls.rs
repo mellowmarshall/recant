@@ -62,8 +62,9 @@ pub fn solve(a: &[Vec<f64>], b: &[f64]) -> Result<Vec<f64>, String> {
     let n = a.first().map_or(0, Vec::len);
     let mut x = vec![0.0; n];
     let mut passive = vec![false; n];
-    // each outer step adds a column; the inner steps only drop columns,
-    // so this bounds a correct run with room to spare
+    // each outer step adds a column and each inner step drops at least
+    // one; Lawson and Hanson prove the method finite, but this cap is a
+    // choice, not their bound: a run that needs more steps is an error
     for _ in 0..3 * n + 3 {
         let residual: Vec<f64> = a
             .iter()
@@ -80,7 +81,10 @@ pub fn solve(a: &[Vec<f64>], b: &[f64]) -> Result<Vec<f64>, String> {
             return Ok(x);
         };
         passive[j] = true;
-        loop {
+        for step in 0.. {
+            if step > n {
+                return Err("non-negative least squares did not converge".into());
+            }
             let cols: Vec<usize> = (0..n).filter(|&c| passive[c]).collect();
             let z = least_squares(a, b, &cols)?;
             if z.iter().all(|&v| v > 0.0) {
@@ -92,12 +96,14 @@ pub fn solve(a: &[Vec<f64>], b: &[f64]) -> Result<Vec<f64>, String> {
             }
             // step from x toward z as far as x stays non-negative, and
             // drop the columns that reach 0
+            // (a column with x = z = 0 limits nothing; it is dropped)
             let alpha = cols
                 .iter()
                 .zip(&z)
-                .filter(|&(_, &v)| v <= 0.0)
+                .filter(|&(&c, &v)| v <= 0.0 && x[c] - v > 0.0)
                 .map(|(&c, &v)| x[c] / (x[c] - v))
                 .fold(f64::INFINITY, f64::min);
+            let alpha = if alpha.is_finite() { alpha } else { 0.0 };
             for (&c, &v) in cols.iter().zip(&z) {
                 x[c] += alpha * (v - x[c]);
                 if x[c] <= TOL {
@@ -127,10 +133,9 @@ mod tests {
 
     #[test]
     fn negative_optimum_is_clamped() {
-        // minimize (x + y − 1)² + (x − 2)² + y²... with b chosen so the
-        // unconstrained optimum has y < 0: rows [1, 1], [1, 0], [0, 1] and
-        // b = (1, 2, −1) give (x, y) = (2, −1) exactly; with y ≥ 0 the
-        // optimum is y = 0, x = the mean of 1 and 2 = 1.5 (worked by hand:
+        // minimize (x + y − 1)² + (x − 2)² + (y + 1)²: the unconstrained
+        // optimum (x, y) = (2, −1) is exact; with y ≥ 0 the optimum is
+        // y = 0 and x = 1.5, the mean of 1 and 2 (worked by hand:
         // d/dx [(x − 1)² + (x − 2)²] = 0)
         let a = vec![vec![1.0, 1.0], vec![1.0, 0.0], vec![0.0, 1.0]];
         let x = solve(&a, &[1.0, 2.0, -1.0]).unwrap();

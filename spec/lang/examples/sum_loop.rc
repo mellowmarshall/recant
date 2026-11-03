@@ -5,9 +5,13 @@
 // main sums 1..x2 into x1, and its inverse gives back the start (laws
 // example_loop_wf, example_loop_runs and example_loop_back, which run it
 // with budget 8). The entry assertion x0 == 0 is true on entry and false
-// on each return to the top; the loop ends when x0 == x2.
+// on each return to the top; the loop ends when x0 == x2. Summing 1..5
+// returns to the top 4 times, so budget 4 is enough and budget 3 stops
+// with SFuel.
 //
 // run: [0, 0, 5] -> [5, 15, 5] with budget 8
+// run: [0, 0, 5] -> [5, 15, 5] with budget 4
+// run: [0, 0, 5] -> stop SFuel with budget 3
 
 x0 x1 x2
 

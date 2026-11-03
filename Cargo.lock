@@ -22,6 +22,13 @@ name = "recant-lawgen"
 version = "0.1.0"
 
 [[package]]
+name = "recant-mir"
+version = "0.1.0"
+dependencies = [
+ "recant-syntax",
+]
+
+[[package]]
 name = "recant-sim"
 version = "0.1.0"
 

@@ -1,0 +1,88 @@
+//! The stated results of a program: its `// run: START -> RESULT [with fuel
+//! N] [with budget N]` lines (spec/lang/README.md, Examples). Those lines are
+//! the one place an example's results are written; every test that checks
+//! them (on core.bend, on R-MIR) reads them with [`runs`].
+//!
+//! RESULT is a store or `stop REASON` (a core.bend `Stop` name). Fuel and
+//! budget default to core.bend's `there_back` values, [`DEFAULT_FUEL`] and
+//! [`DEFAULT_BUDGET`].
+
+/// The fuel of a run line without `with fuel N` (core.bend `there_back`).
+pub const DEFAULT_FUEL: u32 = 4;
+/// The iteration budget of a run line without `with budget N`.
+pub const DEFAULT_BUDGET: u32 = 0;
+
+/// The result of a run: a store, or a stop with core.bend's name for its
+/// reason (`SCheck`, `SAssert`, `SFuel`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The run finished with this store.
+    Ok(Vec<u32>),
+    /// The run stopped for this reason.
+    Stop(String),
+}
+
+/// One run line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    /// The start store.
+    pub start: Vec<u32>,
+    /// The stated result.
+    pub want: Outcome,
+    /// The fuel.
+    pub fuel: u32,
+    /// The iteration budget.
+    pub budget: u32,
+}
+
+/// A 32-bit word, decimal or `0x` hexadecimal.
+pub fn word(s: &str) -> Result<u32, String> {
+    let s = s.trim();
+    let v = match s.strip_prefix("0x").or(s.strip_prefix("0X")) {
+        Some(h) => u32::from_str_radix(h, 16),
+        None => s.parse(),
+    };
+    v.map_err(|e| format!("{s:?} is not a word: {e}"))
+}
+
+/// A store, `[w0, w1, ...]`.
+pub fn store(s: &str) -> Result<Vec<u32>, String> {
+    let inner = s.trim().trim_start_matches('[').trim_end_matches(']');
+    inner
+        .split(',')
+        .filter(|w| !w.trim().is_empty())
+        .map(word)
+        .collect()
+}
+
+/// The run lines of a program's source, in order.
+pub fn runs(src: &str) -> Result<Vec<Run>, String> {
+    let mut out = Vec::new();
+    for line in src.lines().filter_map(|l| l.strip_prefix("// run:")) {
+        let (start, rest) = line
+            .split_once("->")
+            .ok_or_else(|| format!("{line:?}: want `START -> RESULT`"))?;
+        let mut parts = rest.split(" with ");
+        let result = parts.next().unwrap_or_default().trim();
+        let (mut fuel, mut budget) = (DEFAULT_FUEL, DEFAULT_BUDGET);
+        for opt in parts {
+            let n = |n: &str| n.trim().parse().map_err(|e| format!("{opt:?}: {e}"));
+            match opt.trim().split_once(' ') {
+                Some(("fuel", v)) => fuel = n(v)?,
+                Some(("budget", v)) => budget = n(v)?,
+                _ => return Err(format!("unknown run option {opt:?}")),
+            }
+        }
+        let want = match result.strip_prefix("stop ") {
+            Some(why) => Outcome::Stop(why.trim().to_string()),
+            None => Outcome::Ok(store(result)?),
+        };
+        out.push(Run {
+            start: store(start)?,
+            want,
+            fuel,
+            budget,
+        });
+    }
+    Ok(out)
+}

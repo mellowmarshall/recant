@@ -1,0 +1,158 @@
+# R-MIR: the Recant reversible IR, slice 1
+
+R-MIR (issue #113, part of #10) is the intermediate form between the Recant
+syntax (`crates/recant-syntax`) and every later pass and backend. Slice 1
+covers exactly the v0 constructs of `spec/core/core.bend` and
+`spec/lang/README.md` slice 1. This file is the crate's documentation (the
+crate root includes it).
+
+| Module | Role |
+|---|---|
+| `ir` | The data structures |
+| `lower` | Lowering from the recant-syntax AST |
+| `wf`, `regions` | The well-formedness check |
+| `charge` | Value lifetimes and charge states (live, clean) |
+| `invert` | The inverse of an instruction, a block, a procedure, a program |
+| `eval`, `interp` | The interpreter, forward and backward, with core.bend's semantics |
+| `print`, `parse` | The textual form, and its reader |
+
+## The form
+
+R-MIR is a reversible SSA form after Mogensen's RSSA ("RSSA: A Reversible
+SSA Form", PSI 2015, LNCS 9609). As in RSSA:
+
+- **Blocks** have an *entry point* (the head) and an *exit point* (the
+  tail). A head is `begin(values)` (the procedure's entry), `L(values) <-`
+  (an unconditional entry from label `L`), or `L1 L2 (values) <- if|loop c`
+  (a conditional entry: control came from `L1` exactly when the assertion
+  `c` is true). A tail is `end(values)`, `-> L(values)`, or
+  `if|loop c -> L1 L2 (values)` (a conditional jump: to `L1` when `c` is
+  true, else to `L2`). Each label occurs in exactly one tail and one head.
+- **Values** are defined once and consumed once. A head defines its
+  values, a tail consumes them. An update `x' := x op e` consumes `x` and
+  defines `x'`; `e` only reads values, and must not read `x`. A swap
+  `(a', b') := swap(a, b)` and a call `results := call p(args)` consume and
+  define in the same way.
+- **Inversion is local.** The inverse of a block swaps its head and tail
+  and runs the inverted instructions in reverse order; an instruction's
+  inverse swaps the values it consumes and defines, and inverts its operator
+  (`+=` and `-=`, `rotl=` and `rotr=`; `^=` and swap are their own inverses)
+  or its call direction (`call` and `uncall`). No other step is needed: a
+  conditional entry becomes a conditional jump on the same condition, and
+  the reverse.
+
+Recant's paired conditions are RSSA's conditional entries and exits:
+
+| Core | Forward R-MIR | Inverse (the same links, head and tail swapped) |
+|---|---|---|
+| `if c then t else f fi d` | `if c -> Lt Lf` before the arms; join `Lt' Lf' <- if d` | `if d -> Lt' Lf'`; join `Lt Lf <- if c` |
+| `from a do b loop r until c` | top `Lin Lback <- loop a`; `b`; `loop c -> Lout Lr`; `r` runs from `Lr` and ends `-> Lback` | top `Lout Lr <- loop c`; `inv b`; `loop a -> Lin Lback`; `inv r` from `Lback` to `-> Lr` |
+
+The loop top's assertion is core.bend's `first` flag: true exactly when
+control came from the entry label, false on each return by the back edge.
+The inverse column is core.bend's `inv`: `if d then inv(t) else inv(f) fi c`
+and `from c do inv(b) loop inv(r) until a`.
+
+Differences from RSSA, chosen for Recant:
+
+1. **The store is the state.** Every link, call argument list and result
+   list passes one value per store variable, in store order, as core.bend's
+   procedures take the whole store. A value therefore lives inside one
+   block, which makes lifetimes explicit and local (`charge`).
+2. **Structured regions.** A fork is tagged `if` or `loop`, and the check
+   (`regions`) requires the control flow of structured `if`s and loops.
+   RSSA does not need this to be reversible; Recant needs it for core.bend's
+   fuel and loop budget, which count loop nesting and loop iterations.
+3. **Expressions are trees** over values and literals, as core `Exp`.
+   RSSA's operands are simple; splitting an expression into steps needs
+   clean temporaries, which is a backend matter (#30).
+4. **One value list per fork.** Both labels of a fork pass the same values;
+   RSSA writes a list for each label.
+
+## Well-formedness
+
+`wf::check` accepts a module when every procedure has one `begin` and one
+`end`; each label has one jump and one landing, and no fork links straight
+to a fork; every link and call passes one value per store variable and
+every call names a procedure of the table; each value is defined once
+(SSA); in each block each value is consumed exactly once and every tail
+passes exactly the live values; expressions read live values only, and no
+update reads its own source; and the control flow is structured: the two
+arms of an `if` fork meet at one join, each on its own label; a loop is
+`top; b; exit; r; back` with exactly one exit; every block is reached.
+Then every cycle passes a loop exit on its false label, which spends one
+unit of iteration budget, so every run ends. The interpreter runs only checked modules (`wf::Checked`).
+
+## Charge
+
+Slice 1 has two charge states. A value is *live* from its definition to its
+one consumer, and *clean* after it: its word moved into the consumer's
+result. `charge::Lifetime` gives each value's block, definition and last
+use. Park, null-zero and burn wait for #93.
+
+## Semantics
+
+`interp::run` runs `main` forward, or backward (the inverse program, as
+core.bend's `exec` on `inv(main)` with the same procedure table), with fuel
+`k` and iteration budget `it`, on 32-bit words. It gives what core.bend's
+`exec(ps, k, c, it, True, ROk{store})` gives, stops included (the module
+documentation of `interp` lists the rules and the order of stops). A
+backward run meets each block's tail as its head and runs the inverted
+instructions in reverse order, so backward running and running the inverse
+program are one definition (`invert`).
+
+## Tests
+
+- `tests/programs.rs`: every `// run:` line of `spec/lang/examples` (read
+  with `recant_syntax::runs`, the one source of the results) runs forward to
+  its result and, when it finishes, backward to its start; the inverse of
+  the inverse is the original; the inverse of a lowered module is checked;
+  the printed form reads back to the same module; every value is live,
+  then clean. The same properties hold on 400 generated programs
+  (`tests/support/mod.rs`, a deterministic generator), where backward
+  running also equals running the inverse program. Deep recursion stops
+  with `SFuel` at fuel 200000 without exhausting the stack.
+- `tests/malformed.rs`: lowered examples with one mistake each (a value
+  defined twice, consumed twice or never, an update that reads its own
+  source, a link of the wrong width, a call of a missing procedure, label
+  errors, a fork linked to a fork, a back edge from outside a loop's return
+  part, `if` arms crossed, a loop with no exit or two, an unreached block):
+  the check names each one.
+- `tests/differential.rs` (ignored by default: it needs Bend 2): 2000
+  generated programs and the examples run on R-MIR and on core.bend's `exec`
+  in Bend (`recant_syntax::corebend`), forward, backward after forward, and
+  backward from another store; the outcomes, stop reasons included, must be
+  equal. Run it with
+  `cargo test -p recant-mir --test differential -- --ignored --nocapture`.
+
+## Open design points
+
+The owner did not decide these. The choices below can be reversed.
+
+1. **RSSA, structured.** R-MIR is RSSA with `if`/`loop` tags on forks and a
+   structure check, rather than a structured IR with nested regions. The
+   tags cost nothing in RSSA's local inversion, and a backend (#30) can lay
+   out the blocks as PISA-T's paired `BNZ`/`CBNZ` branches directly.
+2. **Whole-store links.** Every link passes all store variables. A later
+   slice with procedure parameters can pass fewer.
+3. **Swap is an instruction**, not three exclusive-ors (core.bend's derived
+   form): it is PISA-T's `SWAP`. The two give the same words.
+4. **A store of the wrong width** stops with `SCheck` at once. core.bend
+   stops with `SCheck` only at the first read or write of a missing
+   variable; R-MIR fixes the width per module.
+5. **The spec note.** The form is documented here; a `spec/mir` note can
+   take this text when other crates use R-MIR.
+6. **The RSSA source.** Mogensen's paper is closed access (Springer; no open
+   copy was found). The form follows its published description (entry and
+   exit points with conditions, single assignment, single use, local
+   inversion, call and uncall) and the Janus-to-RSSA literature.
+7. **The Bend driver is library code.** `recant_syntax::runs` and
+   `recant_syntax::corebend` moved out of recant-syntax's `tests/bend.rs`,
+   so both crates' real-tool tests share the run-line reader, the Bend
+   location rule and the outcome reader. `corebend` starts processes and
+   names a host path; a feature or a test-support crate could hide it.
+8. **Semantic mutations need Bend.** The tests that run without Bend kill
+   mutations that break reversibility or the stated results; mutations that
+   change fuel or budget rules consistently in both directions are killed by
+   the differential test only. A recorded table of core.bend outcomes would
+   let ordinary test runs kill them too.

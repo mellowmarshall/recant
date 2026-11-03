@@ -1,0 +1,14 @@
+[package]
+name = "recant-mir"
+description = "R-MIR: Recant's reversible SSA intermediate form (after Mogensen's RSSA), the lowering from the v0 syntax, inversion, a well-formedness checker and a forward/backward interpreter with core.bend's semantics"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+recant-syntax = { path = "../recant-syntax" }
+
+[lints]
+workspace = true

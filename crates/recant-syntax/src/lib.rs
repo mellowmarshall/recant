@@ -13,10 +13,13 @@
 //!
 //! [`check`] is core.bend's static well-formedness `wf` on the named
 //! program, [`print`](mod@print) writes a program back as source, and [`lower`] writes
-//! it as core.bend terms.
+//! it as core.bend terms. [`runs`] reads a program's stated results (its
+//! `// run:` lines) and [`corebend`] runs lowered programs on core.bend's
+//! `exec` in Bend 2, for the real-tool tests.
 
 pub mod ast;
 pub mod check;
+pub mod corebend;
 pub mod diag;
 pub mod ebnf;
 pub mod engine;
@@ -29,6 +32,7 @@ pub mod lower;
 pub mod parse;
 pub mod pegcheck;
 pub mod print;
+pub mod runs;
 
 pub use parse::parse;
 

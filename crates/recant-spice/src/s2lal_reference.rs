@@ -62,6 +62,10 @@ pub fn rc(tools: &Tools, vdd: f64, r: f64, c: f64, ramp: f64) -> Result<(Flow, f
     Ok((f, energy::rc_ramp_loss(c, vdd, tau, ramp)))
 }
 
+/// The activity of random data (output `0 → 1` transitions per operation)
+/// of the conventional baseline "CMOS FO1, α = ¼".
+pub const RANDOM_ALPHA: f64 = 0.25;
+
 /// One conventional inverter run.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cmos {

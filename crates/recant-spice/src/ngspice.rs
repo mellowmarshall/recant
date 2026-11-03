@@ -1,10 +1,13 @@
 //! Run an ngspice deck in batch mode and read the values it prints.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 static SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -68,9 +71,75 @@ impl Drop for Slot<'_> {
 
 static NGSPICE: Limit = Limit::new(MAX_PARALLEL);
 
+thread_local! {
+    static WALL: Cell<Option<Duration>> = const { Cell::new(None) };
+}
+
+/// The marker of the error [`run`] returns when a run passes the limit of
+/// [`with_wall_limit`].
+pub const TIMED_OUT: &str = "ngspice passed its wall-time limit";
+
+/// Run `f` with every [`run`] on this thread stopped (and failing with
+/// [`TIMED_OUT`]) after `limit` of wall time. ngspice can stall without an
+/// error on a deck that usually takes seconds (seen on stepwise power-clock
+/// decks, issue #105); outside this scope runs have no limit. The limit is
+/// per thread: runs on threads that `f` spawns have none.
+pub fn with_wall_limit<R>(limit: Duration, f: impl FnOnce() -> R) -> R {
+    // restores the previous limit also if `f` panics
+    struct Restore(Option<Duration>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WALL.with(|w| w.set(self.0));
+        }
+    }
+    let _restore = Restore(WALL.with(|w| w.replace(Some(limit))));
+    f()
+}
+
+/// Wait for `child` (its pipes read on their own threads), killing it after
+/// `limit`: its exit status (`None` if killed) and output.
+fn wait(
+    mut child: std::process::Child,
+    limit: Option<Duration>,
+) -> std::io::Result<(Option<std::process::ExitStatus>, String)> {
+    let pipe = |r: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            if let Some(mut r) = r {
+                let _ = r.read_to_end(&mut b);
+            }
+            b
+        })
+    };
+    let out = pipe(child.stdout.take().map(|p| Box::new(p) as _));
+    let err = pipe(child.stderr.take().map(|p| Box::new(p) as _));
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s),
+            Ok(None) => {}
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e);
+            }
+        }
+        if limit.is_some_and(|l| start.elapsed() > l) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut text = String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
+    text.push_str(&String::from_utf8_lossy(&err.join().unwrap_or_default()));
+    Ok((status, text))
+}
+
 /// Run `deck` with `ngspice -b -n` (no initialization files from the host or
 /// the home directory; `lib_dir` is `SPICE_LIB_DIR`) and return its standard
-/// output and error. Fails if ngspice exits with an error status.
+/// output and error. Fails if ngspice exits with an error status, or passes
+/// the limit of [`with_wall_limit`].
 pub fn run(ngspice: &Path, lib_dir: &Path, deck: &str) -> std::io::Result<String> {
     let path = std::env::temp_dir().join(format!(
         "recant-spice-{}-{}.cir",
@@ -79,21 +148,38 @@ pub fn run(ngspice: &Path, lib_dir: &Path, deck: &str) -> std::io::Result<String
     ));
     std::fs::write(&path, deck)?;
     let slot = NGSPICE.acquire();
+    let limit = WALL.with(Cell::get);
     let out = Command::new(ngspice)
         .args(["-b", "-n"])
         .arg(&path)
         .env("SPICE_LIB_DIR", lib_dir)
-        .output();
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|c| match limit {
+            // without a limit, no polling
+            None => c.wait_with_output().map(|o| {
+                let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
+                text.push_str(&String::from_utf8_lossy(&o.stderr));
+                (Some(o.status), text)
+            }),
+            Some(_) => wait(c, limit),
+        });
     drop(slot);
     let _ = std::fs::remove_file(&path);
-    let out = out?;
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
-    if !out.status.success() {
-        return Err(std::io::Error::other(format!(
-            "ngspice exited with {}:\n{text}",
-            out.status
-        )));
+    let (status, text) = out?;
+    match status {
+        None => {
+            return Err(std::io::Error::other(format!(
+                "{TIMED_OUT} ({limit:?}):\n{text}"
+            )));
+        }
+        Some(s) if !s.success() => {
+            return Err(std::io::Error::other(format!(
+                "ngspice exited with {s}:\n{text}"
+            )));
+        }
+        Some(_) => {}
     }
     Ok(text)
 }
@@ -206,6 +292,37 @@ mod tests {
             PEAK.load(Ordering::SeqCst)
         );
         assert!(PEAK.load(Ordering::SeqCst) >= 1);
+    }
+
+    /// A process past its limit is killed and reported as such; one within
+    /// it returns its status and output.
+    #[test]
+    fn wait_kills_after_the_limit() {
+        let start = Instant::now();
+        let c = Command::new("sleep")
+            .arg("5")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("sleep");
+        let (status, _) = wait(c, Some(Duration::from_millis(100))).expect("wait");
+        assert!(status.is_none() && start.elapsed() < Duration::from_secs(4));
+        let c = Command::new("echo")
+            .arg("hi")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("echo");
+        let (status, text) = wait(c, Some(Duration::from_secs(5))).expect("wait");
+        assert!(status.is_some_and(|s| s.success()) && text == "hi\n");
+        assert_eq!(
+            with_wall_limit(Duration::from_secs(1), || WALL.with(Cell::get)),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(WALL.with(Cell::get), None);
+        let p =
+            std::panic::catch_unwind(|| with_wall_limit(Duration::from_secs(1), || panic!("x")));
+        assert!(p.is_err() && WALL.with(Cell::get).is_none());
     }
 
     /// Deterministic: with every slot held, no further slot is free; one

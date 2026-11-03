@@ -7,8 +7,21 @@ use std::fmt::Write as _;
 use crate::clocks::TICKS;
 use crate::s2lal::Cell;
 use crate::s2lal_load::Fanout;
+use crate::s2lal_reference::RANDOM_ALPHA;
 use crate::s2lal_report::{aj, outputs, ps};
 use crate::s2lal_sweep::{FLAVORS, PHASE_RAMPS, Results};
+
+/// The supply efficiency below which a cell of `e` per operation, whose
+/// clocks deliver `d`, plus its supply's loss `(1 − η) d` uses more than
+/// `cmos`: `1 − (cmos − e) / d`.
+pub fn eta_break_even(e: f64, d: f64, cmos: f64) -> f64 {
+    1.0 - (cmos - e) / d
+}
+
+/// The supply efficiency at which its loss adds `rise · e`: `1 − rise e / d`.
+pub fn eta_rise(e: f64, d: f64, rise: f64) -> f64 {
+    1.0 - rise * e / d
+}
 
 /// The clock-supply efficiency section.
 pub fn supply(out: &mut String, r: &Results) {
@@ -28,7 +41,7 @@ supply near η(+10%), about 99.7%; a supply losing 3% of the circulated energy a
         if c <= e {
             "never (E > CMOS)".to_string()
         } else {
-            format!("{:.4}", 1.0 - (c - e) / d)
+            format!("{:.4}", eta_break_even(e, d, c))
         }
     };
     for cell in Cell::ALL {
@@ -42,7 +55,7 @@ supply near η(+10%), about 99.7%; a supply losing 3% of the circulated energy a
                 let (d, e) = (o.clocks().delivered / n, o.per_op());
                 let pl = r.cmos_leak_of(f, 0.7).unwrap_or(f64::NAN);
                 let cm = r.cmos_at(f, 0.7, ramp, 2).expect("cmos").at_activity(
-                    0.25,
+                    RANDOM_ALPHA,
                     p.timing.cycle(),
                     pl,
                 );
@@ -55,8 +68,8 @@ supply near η(+10%), about 99.7%; a supply losing 3% of the circulated energy a
                     ps(ramp),
                     aj(d),
                     aj(e),
-                    1.0 - 0.1 * e / d,
-                    1.0 - e / d,
+                    eta_rise(e, d, 0.1),
+                    eta_rise(e, d, 1.0),
                     aj(cm),
                     be(cm, e, d),
                     be(cm, e / k, d / k)

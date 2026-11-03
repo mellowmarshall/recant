@@ -35,6 +35,12 @@ pub enum Claim {
     Invert,
     /// The lifted program equals its LLVM function.
     Lift,
+    /// The compiled PISA-T program equals its R-MIR function
+    /// ([`crate::backend_cert::backend`]).
+    Backend,
+    /// The compiled program run backward gives back its start
+    /// ([`crate::backend_cert::backend_back`]).
+    BackendBack,
 }
 
 impl Claim {
@@ -42,6 +48,8 @@ impl Claim {
         match self {
             Claim::Invert => "invert",
             Claim::Lift => "lift",
+            Claim::Backend => "backend",
+            Claim::BackendBack => "backend-back",
         }
     }
 }
@@ -113,7 +121,7 @@ fn implies(a: &str, b: &str) -> String {
 /// The premises, `(check-sat)`, `(reset)`, then the whole query and
 /// `(check-sat)`. The reset keeps each check a fresh, non-incremental
 /// solve (Z3's incremental mode is several times slower on these).
-fn two_checks(premises: &Script, query: &Script) -> String {
+pub(crate) fn two_checks(premises: &Script, query: &Script) -> String {
     format!(
         "{}(check-sat)\n(reset)\n{}(check-sat)\n",
         premises.text(),

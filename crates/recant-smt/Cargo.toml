@@ -1,6 +1,6 @@
 [package]
 name = "recant-smt"
-description = "SMT certificates, slice 1: QF_BV encodings of loop-free R-MIR and of rustc's scalar LLVM IR, and Z3-checked certificates for the inverter and the LLVM-IR lifter"
+description = "SMT certificates: QF_BV encodings of loop-free R-MIR, of rustc's scalar LLVM IR and of PISA-T runs, and Z3-checked certificates for the inverter, the LLVM-IR lifter and the backend"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+recant-backend = { path = "../recant-backend" }
+recant-emu = { path = "../recant-emu" }
 recant-mir = { path = "../recant-mir" }
 
 [dev-dependencies]

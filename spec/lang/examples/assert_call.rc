@@ -1,0 +1,26 @@
+// An if whose exit assertion can be false, with a nested call in one arm
+// (core.bend R-IF, R-CALL). The then-arm runs `call step`, and step calls
+// inc, so step saves its link on the stack. The exit assertion x1 == 1 must
+// be true exactly after the then-arm: so the run ends from x0 = 0 only when
+// x1 starts at 0, and from x0 != 0 only when x1 does not start at -1.
+// Otherwise it stops with SAssert.
+//
+// run: [0, 0] -> [0, 1]
+// run: [1, 7] -> [1, 9]
+// run: [0, 5] -> stop SAssert
+// run: [1, 0xffffffff] -> stop SAssert
+
+x0 x1
+
+procedure inc
+  x1 += 1
+
+procedure step
+  call inc
+
+procedure main
+  if x0 == 0 then
+    call step
+  else
+    x1 += 2
+  fi x1 == 1

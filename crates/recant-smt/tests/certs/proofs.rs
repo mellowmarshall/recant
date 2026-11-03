@@ -19,9 +19,14 @@ use recant_smt::model::Val;
 use recant_smt::rmir::{EncodeError, Target, encode};
 use recant_smt::smtlib::{Script, Sort, and, eq, not};
 
+/// What the real programs do on a counterexample, for the failure message.
+pub type Confirm<'a> = &'a dyn Fn(&Certificate, &[(String, Val)]) -> String;
+
 /// Prove every certificate, keep it, check the kept file again; print a
-/// line per certificate and a summary; gives how many were proved.
-fn prove_all(test: &str, certs: &[Certificate]) -> usize {
+/// line per certificate and a summary; gives how many were proved. A
+/// refuted one fails with its counterexample and what `confirm` says the
+/// real programs do on it.
+pub fn prove_all(test: &str, certs: &[Certificate], confirm: Confirm) -> usize {
     let z3 = z3();
     let dir = cert_dir(test);
     let (mut total, mut largest) = (0.0, (0, String::new()));
@@ -29,7 +34,11 @@ fn prove_all(test: &str, certs: &[Certificate]) -> usize {
         let v = cert::prove(&z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
         match &v.outcome {
             Outcome::Proved => {}
-            Outcome::Refuted(cex) => panic!("{}: refuted; counterexample {cex:x?}", c.name),
+            Outcome::Refuted(cex) => panic!(
+                "{}: refuted; counterexample {cex:x?}\n{}",
+                c.name,
+                confirm(c, cex)
+            ),
             Outcome::Vacuous => panic!("{}: the premises contradict each other", c.name),
             Outcome::Unknown(why) => panic!("{}: undecided ({why})", c.name),
         }
@@ -88,10 +97,10 @@ fn invert_certificates_on_the_real_programs() {
     for r in &refused {
         println!("invert: not encoded: {r}");
     }
-    let n = prove_all("invert", &certs);
+    let n = prove_all("invert", &certs, &|_, _| String::new());
     assert_eq!(
         (n, refused.len()),
-        (27, 10),
+        (30, 10),
         "invert certificates, refusals"
     );
 }
@@ -114,7 +123,7 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
     for r in &refused {
         println!("lift: not encoded: {r}");
     }
-    let n = prove_all("lift", &certs);
+    let n = prove_all("lift", &certs, &|_, _| String::new());
     assert_eq!((n, refused.len()), (17, 3), "lift certificates, refusals");
 }
 
@@ -156,7 +165,7 @@ fn lift_preconditions_exclude_no_valid_input() {
 }
 
 /// The word of a counterexample value.
-fn word(cex: &[(String, Val)], i: usize) -> u32 {
+pub fn word(cex: &[(String, Val)], i: usize) -> u32 {
     match cex[i].1 {
         Val::Bv(b) => b as u32,
         Val::Bool(_) => panic!("a word"),

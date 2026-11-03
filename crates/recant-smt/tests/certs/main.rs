@@ -2,7 +2,10 @@
 //! run the solver are `#[ignore]`: run them with `--ignored` once
 //! scripts/smt/setup.sh has fetched Z3.
 
+mod backend;
+mod constant;
 mod encoder;
+mod pisa;
 mod proofs;
 mod refused;
 mod support;

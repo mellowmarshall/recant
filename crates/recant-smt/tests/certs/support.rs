@@ -144,3 +144,122 @@ pub fn cert_dir(test: &str) -> PathBuf {
     std::fs::create_dir_all(&dir).expect("certificate directory");
     dir
 }
+
+/// A program slice 1's R-MIR encoder takes, compiled by the backend: an
+/// example procedure as `main`, or a lifted function.
+pub struct Built {
+    /// What it is.
+    pub name: String,
+    /// The R-MIR module (the procedure as `main`).
+    pub module: Module,
+    /// The backend's program.
+    pub compiled: recant_backend::Compiled,
+    /// Start stores: the run lines' (for an example's `main`), then
+    /// deterministic words.
+    pub starts: Vec<Vec<u32>>,
+}
+
+/// Does slice 1's encoder take `main` of `c` (no loop, no recursion)?
+fn encodes(c: &Checked) -> bool {
+    let mut s = recant_smt::smtlib::Script::new();
+    let x: Vec<String> = (0..c.module().vars.len())
+        .map(|i| s.declare(&format!("x{i}"), recant_smt::smtlib::Sort::Bv(32)))
+        .collect();
+    recant_smt::rmir::encode(&mut s, c, Target::Main, recant_mir::ir::Dir::Forward, &x).is_ok()
+}
+
+/// The hard step limit of every emulator run.
+pub const LIMIT: u64 = 2_000_000;
+
+/// Every procedure of the examples (the table, then `main`) that the
+/// backend compiles, as `main`, loops and recursion included; with the run
+/// lines' starts (for `main`) and deterministic words.
+pub fn compiled_examples() -> Vec<Built> {
+    let mut out = Vec::new();
+    for ex in examples() {
+        let c = recant_mir::wf::check(&ex.module).expect("checked");
+        let n = ex.module.vars.len();
+        for (name, target) in targets(&c) {
+            let module = as_main(&ex.module, target);
+            let Ok(compiled) =
+                recant_backend::compile(&recant_mir::wf::check(&module).expect("checked"))
+            else {
+                continue;
+            };
+            let mut starts: Vec<Vec<u32>> = match target {
+                Target::Main => ex.runs.iter().map(|r| r.start.clone()).collect(),
+                Target::Proc(_) => Vec::new(),
+            };
+            starts.extend(
+                words(8 * n + 1, 23)
+                    .chunks_exact(n)
+                    .take(8)
+                    .map(<[u32]>::to_vec),
+            );
+            out.push(Built {
+                name: format!("{} {name}", ex.file),
+                module: module.clone(),
+                compiled,
+                starts,
+            });
+        }
+    }
+    out
+}
+
+/// Every program slice 1's encoder takes, compiled: every procedure of the
+/// examples (the table, then `main`) and every lifted function; and the
+/// ones the backend refuses, with its error.
+pub fn built() -> (Vec<Built>, Vec<(String, recant_backend::Error)>) {
+    let (mut out, mut refused) = (Vec::new(), Vec::new());
+    let mut add = |name: String, module: Module, starts: Vec<Vec<u32>>| {
+        let c = recant_mir::wf::check(&module).expect("checked");
+        if !encodes(&c) {
+            return;
+        }
+        match recant_backend::compile(&c) {
+            Ok(compiled) => out.push(Built {
+                name,
+                module: module.clone(),
+                compiled,
+                starts,
+            }),
+            Err(e) => refused.push((name, e)),
+        }
+    };
+    for ex in examples() {
+        let c = recant_mir::wf::check(&ex.module).expect("checked");
+        let n = ex.module.vars.len();
+        for (name, target) in targets(&c) {
+            let mut starts: Vec<Vec<u32>> = match target {
+                Target::Main => ex.runs.iter().map(|r| r.start.clone()).collect(),
+                Target::Proc(_) => Vec::new(),
+            };
+            starts.extend(
+                words(8 * n + 1, 5)
+                    .chunks_exact(n)
+                    .take(8)
+                    .map(<[u32]>::to_vec),
+            );
+            add(
+                format!("{} {name}", ex.file),
+                as_main(&ex.module, target),
+                starts,
+            );
+        }
+    }
+    for (sym, l) in lifted() {
+        let n = l.inputs.len();
+        let starts = words(8 * n + 1, 13)
+            .chunks_exact(n)
+            .take(8)
+            .map(|a| l.store(a))
+            .collect();
+        add(
+            format!("lifted {}", demangled(&sym)),
+            l.module.clone(),
+            starts,
+        );
+    }
+    (out, refused)
+}

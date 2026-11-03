@@ -1,9 +1,11 @@
-# recant-smt: SMT certificates, slice 1
+# recant-smt: SMT certificates, slices 1 and 2
 
-recant-smt (issue #137, part of #12) proves with an SMT solver that two
-real transformations keep the meaning of real programs: the R-MIR
-inverter (`recant_mir::invert`) and the LLVM-IR lifter (`crates/recant-lift`).
-This file is the crate's documentation (the crate root includes it).
+recant-smt (issues #137 and #139, part of #12) proves with an SMT solver
+that three real transformations keep the meaning of real programs: the
+R-MIR inverter (`recant_mir::invert`), the LLVM-IR lifter
+(`crates/recant-lift`) and the backend (`crates/recant-backend`, R-MIR to
+PISA-T). This file is the crate's documentation (the crate root includes
+it).
 
 | Module | Role |
 |---|---|
@@ -11,7 +13,10 @@ This file is the crate's documentation (the crate root includes it).
 | `rmir`, `rmir_word` | The encoding of loop-free R-MIR, calls inlined; its words and operators |
 | `llvm_ir`, `llvm_line` | A reader of rustc's scalar LLVM IR, apart from the lifter's |
 | `llvm_bv`, `llvm_ops` | The meaning of that IR, poison and undefined behaviour included |
+| `pisa`, `pisa_step`, `pisa_word` | The encoding of PISA-T v0.1 runs: paths, one instruction, words |
+| `pisa_decode` | The PISA-T encoding, read from `spec/isa/isa.bend` |
 | `cert` | The certificates: build, prove, keep, recheck |
+| `backend_cert` | The backend certificates |
 | `solver` | The pinned Z3 binary, run with time and memory limits |
 | `model` | Reading the solver's answers and models |
 
@@ -83,6 +88,51 @@ value zero-extended in a 32-bit word and ignores the flags.
   equal to this reading refines the function.
 - A cycle in the control flow (a loop) is refused, as in R-MIR.
 
+## The PISA-T encoding (`pisa`)
+
+The backend certificates compare a compiled program with its R-MIR source,
+so the PISA-T side shares no code with `recant-emu` or `recant-backend`.
+
+- **Decoding.** The program is the backend's assembled words. They are
+  decoded with the encoding read from the spec at run time
+  (`pisa_decode`): `spec/isa/isa.bend`'s `encode` gives each
+  constructor's opcode number and field helper, and the helpers' `wcat`
+  bodies give the bit positions. The opcode table is written once, in the
+  spec. A word that is not the canonical encoding of its constructor is
+  `IIllegal`, as the spec's `decode` has it.
+- **Meaning.** Each instruction's forward and backward step is read from
+  `isa.bend` (`guard`, `apply`, `unapply`, `fwd`, `bwd`, `br_from`,
+  `come_from`), with the checks in the spec's order (`TCome`, `TZero`,
+  `TAlias`, `TMem`) and a stop leaving the machine as before the step.
+- **Paths.** A run is a set of paths: each a machine under a guard. PC
+  and BR are known numbers; registers and data words are constants or
+  terms. A branch on a term splits a path; a come-from's check is a
+  condition. Paths at the same PC with the same BR and the same calls in
+  progress are joined, their words merged with `ite`, so an `if` costs two
+  paths up to its join. The earliest path runs first (the call sites in
+  progress, then the PC; backward, the highest PC first), so the arms of a
+  branch meet. The order only decides which paths meet; the encoding is
+  exact either way.
+- **Constants fold.** The words the control flow reads (BR, the link
+  register r31, the stack pointer r30, the immediates) stay constants, so
+  the `SWAPBR` calling convention (R-CALL) runs with known offsets. A
+  `SWAPBR` of a term is refused.
+- **The stack** is the data memory: a map from constant addresses to
+  words, the rest 0. This is exact, not a bound: the backend's r30 starts at
+  0 and changes only by `ADDI` immediates, so every address is a constant,
+  checked against the memory size (`TMem`). A data address that depends on
+  the start store is refused (SMT arrays would be needed there; the
+  backend never makes one).
+- **Not modelled**, refused when a run reaches one: the park instructions
+  and the horizons (the backend emits neither). The park flags are 0 and
+  stay 0, and the 32 registers exist, so `TReg` and `TPark` cannot
+  happen. A run of more than `pisa::MAX_STEPS` steps or `pisa::MAX_PATHS`
+  paths at once is refused.
+- **Products.** `MAC` is `(mul32 a b)`, so the product abstraction below
+  applies. A `MAC` by a word known to be 0 or 1 (`SLTUX` into a zero
+  register) is the choice `ite(flag, other, 0)`, as the R-MIR encoding
+  writes a product by a compare.
+
 ## Certificates (`cert`)
 
 A certificate is an SMT-LIB2 query with two `(check-sat)`s: the premises
@@ -103,6 +153,21 @@ largest query.
   inputs unchanged, every ancilla 0 and, unless the result is poison, the
   LLVM result in `out` (`lift_differs`). The parameter and result widths
   must be the lifted program's.
+
+- **`backend`** and **`backend-back`**, for each program the backend
+  compiles from a procedure that the R-MIR encoder takes. Their claims are
+  stated once, in the documentation of `backend_cert::backend` and
+  `backend_cert::backend_back` (the same text heads each query): the
+  forward run equals the R-MIR run (the end store at `main`'s `HALT`,
+  everything else 0; a false assertion is a `TCome` on a `CBNZ` on the
+  condition register), and the backward run from every forward stop gives
+  back the start machine. The end and the assertion are read as
+  `recant_backend::exec` reads them: `main`'s `HALT` is the index
+  `Compiled::load` starts a backward run at, and the condition register is
+  `regs::Layout::cond`.
+
+The interface of the backend claims, the register of each variable, comes
+from `recant_backend::regs::var`, so it is written once.
 
 `cert::prove` asks the solver twice at most. Every product is `(mulW a b)`, a
 function the script defines as `bvmul`; the abstract form declares these
@@ -139,6 +204,39 @@ test passes), not in the repository.
   that lifts encodes, or is refused for a loop exactly when its LLVM IR
   has a control-flow cycle. Each lift query has the same text when built
   twice (no hash order leaks into it).
+- `pisa` (the first test needs no solver): the decoder read from the spec
+  against `recant_emu::encoding::decode`, constructor and fields, on every
+  word of every compiled program and on 64 words of every opcode, as
+  they are (reserved bits set) and as the emulator encodes them again; all
+  34 constructors occur. The PISA-T encoding against `recant-emu` on
+  every compiled program, forward from index 0 and backward from
+  `main_halt`, on the run lines' starts and deterministic words. The
+  solver's values of the encoded run (why and where it stops, BR, every
+  register and every data word) must be the emulator's. Each start runs
+  again with one register other than the variables set (in turn the
+  condition register, r31, r30, a temporary): the real loop-free programs
+  never fail an assertion from a clean start except `assert_call.rc`
+  (written for this), and these starts reach more `TCome` stops in both
+  directions.
+- `constant` (no solver): the PISA-T encoding against `recant-emu` from
+  constant machines, on every example procedure the backend compiles,
+  loops and recursion included (a run from a constant machine has one
+  path, so the encoding runs it exactly). The stop, PC, BR, all registers
+  and the whole data memory must be the emulator's. Each start runs as the
+  backend loads it, and with r30 two words below the end of the data
+  memory, with r31 set, and with BR set, so the stack (`EXCH` with data on
+  it, `TMem`) and wrong jumps (`TPc`) are reached. A run the emulator does
+  not stop within 20,000 steps is not compared.
+- `backend`: every program slice 1's R-MIR encoder takes is compiled, or
+  refused by the backend for registers only (no spilling, its open design
+  point 1), and its queries have the same text when built twice (no
+  solver); the `backend` and `backend-back` certificates of every compiled
+  one, proved, kept and rechecked. `assert_call.rc main` can fail its
+  assertion, so its `backend` certificate uses the `SAssert` half of the
+  claim. A refuted one fails with what the
+  emulator and the interpreter do on the counterexample. Negative control:
+  the compiled ChaCha quarter round against the R-MIR of its inverse is
+  refuted, and the emulator and the interpreter confirm it.
 - `encoder`: the R-MIR encoding against `recant_mir::interp` on every
   encodable procedure of the examples and of the lifted fixture, forward
   and backward, on the run lines' starts and deterministic words (whether
@@ -154,7 +252,7 @@ test passes), not in the repository.
   inverse, are refuted, and the interpreter and native execution confirm
   each counterexample.
 
-**Mutation check.** A wrong rewrite in the real inverter or lifter makes
+**Mutation check.** A wrong rewrite in the real inverter, lifter or backend makes
 its certificate fail with a counterexample. This is shown by mutant runs
 (patch the pass, run the `proofs` test, revert), recorded on the issue,
 not by a fault hook in the passes: a hook in production code to make them
@@ -171,8 +269,19 @@ wrong on purpose would be test-only code in a real pass.
    invariants (core.bend's loop laws), are a later slice; so the loop
    kernels (`qr_rounds_a`, `ops_loop`, `ops_loops`) and the loop examples
    have no certificate yet.
-3. **Per-pass certificates** for the other passes (`lower`, the backend)
-   wait for those passes to have a form the encoder reads on both sides.
+3. **Per-pass certificates** for `lower` wait for it to have a form the
+   encoder reads on both sides.
 4. **Product abstraction** works when both sides multiply the same words;
    a pass that rewrites products (strength reduction) would need the exact
    query, with its multiplier circuits.
+5. **Programs the backend refuses.** Six lifted functions that the R-MIR
+   encoder takes do not compile (too many variables or temporaries for the
+   registers; the backend does not spill), so they have no backend
+   certificate. Spilling would put them in data memory, which the encoding
+   models exactly at constant addresses.
+6. **The backward run as a function.** `backend-back` states that the
+   backward run undoes the forward run. With `backend` and the `invert`
+   certificate it gives that the backward run from the end machine of a
+   forward run that ends equals the R-MIR backward run. From any other
+   clean machine at `main_halt`, the backward run is not certified: that
+   would be a third certificate, with the backward R-MIR run.

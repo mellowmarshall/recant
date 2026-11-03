@@ -7,8 +7,8 @@
 //! from the [`Layout`]:
 //!
 //! - **Direct.** When every variable the code names lives in a register
-//!   and temporary j fits in r(first + j) ≤ r29, each name maps to its
-//!   register. In a registers-only layout this is the only way; code that
+//!   and temporary j fits in r(first + j) ([`Layout::temp_regs`]: up to
+//!   r29, or r28 in a spilled layout), each name maps to its register. In a registers-only layout this is the only way; code that
 //!   does not fit is [`Error::TooManyTemporaries`].
 //! - **Spilled.** Otherwise (a spilled layout only), the temporaries and
 //!   the variables that live in the frame share the pool. A name gets a

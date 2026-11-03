@@ -19,7 +19,7 @@
 //! min(n, [`MAX_RESIDENT`]) variables stay in r1 ..= rk, the condition
 //! register is r(k + 1), r(k + 2) ..= r28 are the pool that
 //! [`crate::spill::assign`] gives temporaries and loaded variables, and
-//! r29 is the address register of the spill moves. The rest of the store
+//! r29 is the address register of the spill moves (and nothing else). The rest of the store
 //! lives in the frame, data words 1 ..= n − k (variable i in word
 //! i − k + 1); the temporary slots follow it. `main` moves the stack
 //! pointer past the frame at its start (`ADDI r30, F`) and back before its
@@ -145,10 +145,15 @@ impl Layout {
         self.resident as u32 + 2
     }
 
-    /// The registers from the first temporary to [`LAST_FREE`]: the
-    /// temporaries that fit without spilling.
+    /// The temporaries that fit without spilling: the registers from the
+    /// first temporary to [`LAST_FREE`], or to r28 in a spilled layout
+    /// (r29 is only ever the address register there).
     pub fn temp_regs(self) -> u32 {
-        (LAST_FREE + 1).saturating_sub(self.first_temp())
+        let last = match self.spilled {
+            true => LAST_FREE - 1,
+            false => LAST_FREE,
+        };
+        (last + 1).saturating_sub(self.first_temp())
     }
 
     /// The pool of a spilled layout, in order.

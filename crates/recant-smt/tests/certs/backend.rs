@@ -8,7 +8,7 @@
 //! the counterexample. Needs Z3 for the proofs (scripts/smt/setup.sh).
 
 use crate::proofs::{prove_all, word};
-use crate::support::{Built, LIMIT, built, compiled_lifted, examples, z3};
+use crate::support::{Built, LIMIT, SPILLED_LIFTED, built, compiled_lifted, examples, z3};
 use recant_backend::exec::Outcome as Emu;
 use recant_backend::regs::Home;
 use recant_emu::isa::Reg;
@@ -126,7 +126,7 @@ fn every_program_slice_1_accepts_is_compiled_and_encoded() {
 /// [`FUEL`] ends on the emulator with the same store and every other
 /// register and data word 0, and the emulator's backward run from that end
 /// gives the start back, as R-MIR's does; at least two starts of each
-/// finish. Eight of them need the spilled layout.
+/// finish. [`SPILLED_LIFTED`] of them need the spilled layout.
 #[test]
 fn every_lifted_function_runs_on_the_emulator_as_on_the_interpreter() {
     let all = compiled_lifted();
@@ -155,7 +155,7 @@ fn every_lifted_function_runs_on_the_emulator_as_on_the_interpreter() {
         "emulator: {} lifted functions ({spilled} spilled), {finished} starts finish both ways, {stopped} stop in R-MIR at fuel {FUEL}",
         all.len()
     );
-    assert!(spilled >= 8, "{spilled} spilled");
+    assert_eq!(spilled, SPILLED_LIFTED, "spilled lifted functions");
 }
 
 #[test]

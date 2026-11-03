@@ -146,7 +146,10 @@ pub fn compile(c: &Checked) -> Result<Compiled, Error> {
     }
     let first = emit(m, Layout::spilled(n, 0)?)?;
     let l = Layout::spilled(n, first.slots)?;
-    finish(l, emit(m, l)?)
+    let second = emit(m, l)?;
+    // the slots' addresses do not change the code, so neither its slots
+    assert_eq!(second.slots, first.slots, "the frame changed the code");
+    finish(l, second)
 }
 
 /// The emitted code of every target, in the order they are found from

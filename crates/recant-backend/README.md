@@ -68,8 +68,10 @@ position, the condition register, a temporary by its depth), and
 condition's code) its PISA-T registers:
 
 - **Direct**, when every variable it names is in a register and its
-  temporaries fit up to r29: each name gets the register slice 1 gave it.
-  So code that compiled before spilling gives the same instructions.
+  temporaries fit (`regs::Layout::temp_regs`: up to r29 in a
+  registers-only layout, up to r28 in a spilled one, where r29 is only the
+  address register): each name gets the register slice 1 gave it. So code
+  that compiled before spilling gives the same instructions.
 - **Spilled**, else: the temporaries and the frame's variables share the
   pool. A name gets a pool register when an operation needs it. When the
   pool is full, the name whose next use is furthest goes out first (the
@@ -82,8 +84,7 @@ condition's code) its PISA-T registers:
 Selection has two modes (`select::Mode`). `Uncompute` is slice 1's: each
 temporary is uncomputed right after its use, so at most the expression's
 depth is live, but the code doubles with each level of nesting; it is
-capped at the temporaries the registers from the first temporary to r29
-hold. When that fails, a spilled layout uses `Keep`: every temporary is
+capped at the temporaries that fit (`regs::Layout::temp_regs`). When that fails, a spilled layout uses `Keep`: every temporary is
 kept to the end of the code, then every operation that wrote a temporary
 runs inverted, in reverse order. Each node is then computed once and
 uncomputed once, and the temporaries past the pool go to the slots. The
@@ -226,6 +227,10 @@ counts; they bound them rather than restate them.
   variables in front, so every variable they use lives in the frame (200
   programs, two stores each, both directions; loops, calls, recursion and
   `uncall`); the unused ones hold nonzero words that must come back.
+- `spec/lang/examples/spill_call.rc`: thirty variables across nested
+  calls, so main's callee saves its link on the stack above the frame; its
+  run lines hold on the emulator like every example's, and it has backend
+  certificates (crates/recant-smt).
 - `tests/limits.rs`: 28 variables stay in registers, 29 spill and run as
   in R-MIR both ways; `regs::MAX_VARS` variables compile and run with the
   last in the frame's last word, one more is `TooManyVariables`; two
@@ -252,7 +257,9 @@ The owner did not decide these. The choices below can be reversed.
    moves the stack pointer past the frame even when no procedure calls;
    `Keep` mode is used only when `Uncompute` does not fit. Each is a cost
    choice, not a correctness one; the tests and certificates hold for any
-   of them.
+   of them. Of the certified programs, only `spill_call.rc main` spills
+   and calls, so only it covers the frame against the stack with a
+   certificate (recant-smt README, open point 5).
 2. **Layout.** R-MIR block order, so the loop exit is a `BNZ` on `c` to the
    code after the loop and `r` follows the exit; `spec/lang/README.md`
    sketches a `BNZ` on `!c` to `r`. Both are come-from pairs; the

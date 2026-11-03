@@ -1,6 +1,6 @@
 //! The PISA-T encoding against recant-emu from constant machines, without
 //! the solver: every example procedure the backend compiles and every
-//! lifted function (the backend spills eight of them), loops and
+//! lifted function (the backend spills [`SPILLED_LIFTED`] of them), loops and
 //! recursion included (slice 1's R-MIR encoder refuses those, but a run
 //! from a constant machine has a single path, so the PISA-T encoding runs
 //! it exactly). Every word stays a constant, so the stop is compared word
@@ -10,7 +10,7 @@
 //! `TMem`), with the link r31 set (a call jumps to a wrong place), and
 //! with BR set; forward from index 0 and backward from `main_halt`.
 
-use crate::support::{Built, compiled_examples, compiled_lifted};
+use crate::support::{Built, SPILLED_LIFTED, compiled_examples, compiled_lifted};
 use recant_emu::machine::{Dir as EmuDir, Machine, Res};
 use recant_emu::step::run as emu_run;
 use recant_mir::ir::Dir;
@@ -84,13 +84,14 @@ fn compare(b: &Built, dir: Dir, m0: &Machine, seen: &mut Seen) {
 
 #[test]
 fn pisa_encoding_agrees_with_the_emulator_from_constant_machines() {
-    let mut all = compiled_examples();
-    all.extend(compiled_lifted());
-    let spilled = all
+    let lifted = compiled_lifted();
+    let spilled = lifted
         .iter()
         .filter(|b| b.compiled.layout.is_spilled())
         .count();
-    assert!(spilled >= 8, "{spilled} spilled programs");
+    assert_eq!(spilled, SPILLED_LIFTED, "spilled lifted functions");
+    let mut all = compiled_examples();
+    all.extend(lifted);
     let mut seen = Seen::default();
     let mut runs = 0;
     for b in &all {

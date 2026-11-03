@@ -236,7 +236,8 @@ test passes), not in the repository.
   directions.
 - `constant` (no solver): the PISA-T encoding against `recant-emu` from
   constant machines, on every example procedure the backend compiles and
-  every lifted function (eight of them spilled), loops and recursion
+  every lifted function (`SPILLED_LIFTED` of them spilled, in
+  `tests/certs/support.rs`), loops and recursion
   included (a run from a constant machine has one
   path, so the encoding runs it exactly). The stop, PC, BR, all registers
   and the whole data memory must be the emulator's. Each start runs as the
@@ -254,6 +255,13 @@ test passes), not in the repository.
   emulator and the interpreter do on the counterexample. Negative control:
   the compiled ChaCha quarter round against the R-MIR of its inverse is
   refuted, and the emulator and the interpreter confirm it.
+- `words`: the folding of the PISA-T word encoding against plain terms.
+  Each case builds a word through `pisa_word::Words` from symbolic inputs
+  and the same word as a plain term, one operation per step. Every rule
+  folds (no solver), and Z3 proves every folded word equal to its plain
+  term; so do the near misses (operands swapped, `a − b` against `b − a`,
+  the outer `NEG` dropped, another constant or rotation amount), whether
+  they fold or not.
 - `encoder`: the R-MIR encoding against `recant_mir::interp` on every
   encodable procedure of the examples and of the lifted fixture, forward
   and backward, on the run lines' starts and deterministic words (whether
@@ -293,7 +301,16 @@ wrong on purpose would be test-only code in a real pass.
    query, with its multiplier circuits.
 5. **Spilled programs.** Since #141 the backend spills, so every program
    the R-MIR encoder takes has both backend certificates. The frame is data
-   memory at constant addresses, which the encoding models exactly.
+   memory at constant addresses, which the encoding models exactly. Only
+   one certified spilled program calls: `spill_call.rc main` (main calls
+   step, which saves its link on the stack above the frame). It is the one
+   certificate that covers the frame against the stack: with `main`'s
+   stack pointer one word short, the link shares v29's word, and the
+   encoder refuses the program (a `SWAPBR` of a word that depends on the
+   start store) rather than refuting its claim. The lifted functions do not
+   call. The generated programs with spilled variables
+   (`recant-backend/tests/emulator.rs`) check calls and recursion on the
+   emulator only.
 6. **The backward run as a function.** `backend-back` states that the
    backward run undoes the forward run. With `backend` and the `invert`
    certificate it gives that the backward run from the end machine of a

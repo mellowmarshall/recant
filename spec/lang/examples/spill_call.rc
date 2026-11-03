@@ -1,0 +1,23 @@
+// Thirty variables, more than fit in registers, across calls (backend
+// slice 2, #141). The backend keeps v0..v20 in registers and v21..v29 in
+// its frame in data memory. main calls step and step calls inc, so step
+// saves its link on the stack, which the backend places above the frame;
+// inc changes v29, the frame's last word.
+//
+// run: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] -> [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+// run: [1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 4, 5, 6] -> [5, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 6, 1, 0xb]
+// run: [0xffffffff, 1, 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xf0f0f0f, 0, 1] -> [0, 1, 0x80000000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x70f0f0f1, 0, 0, 0, 0, 0xf0f0f10, 0xffffffff, 0xf0f0f0f1]
+
+v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 v16 v17 v18 v19 v20 v21 v22 v23 v24 v25 v26 v27 v28 v29
+
+procedure inc
+  v29 += v28 ^ v27
+
+procedure step
+  v28 <=> v0;
+  call inc;
+  v27 += v1
+
+procedure main
+  call step;
+  v22 ^= v29 + v2

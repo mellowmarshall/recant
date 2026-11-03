@@ -15,8 +15,8 @@
 //!   of `P = α C V² f`.
 //!
 //! Both are given for the data nets, which leave out the clock network
-//! (the `clk` port and the nets clock-tree synthesis creates, whose names
-//! start with `clknet_`), and for all nets.
+//! (the nets [`crate::netlist::ClockTree`] finds: the `clk` port, the
+//! clock-tree nets and the gated clocks), and for all nets.
 //!
 //! The file is read as a stream, line by line: a timed gate-level VCD of
 //! this flow is about 1 GB.
@@ -35,6 +35,9 @@ pub struct Toggles {
     pub clock_nets: u64,
     /// Toggles of the clock-network nets.
     pub clock_toggles: u64,
+    /// Toggles of each clock-network net, by every name it has in the
+    /// scope ([`crate::netlist::canonical`]).
+    pub clock_by_net: HashMap<String, u64>,
     /// First and last time stamp, in the file's time unit.
     pub time: (u64, u64),
     /// The file's time unit in seconds.
@@ -64,11 +67,6 @@ impl Toggles {
     }
 }
 
-fn is_clock(name: &str) -> bool {
-    let name = name.trim_start_matches('\\');
-    name == "clk" || name.starts_with("clknet_")
-}
-
 fn timescale(spec: &str) -> Result<f64, String> {
     let unit_at = spec
         .find(|c: char| c.is_ascii_alphabetic())
@@ -91,6 +89,7 @@ fn timescale(spec: &str) -> Result<f64, String> {
 /// One counted net group (a VCD identifier code).
 struct Var {
     clock: bool,
+    names: Vec<String>,
     value: Vec<u8>,
     toggles: u64,
 }
@@ -143,8 +142,12 @@ impl<R: BufRead> Words<R> {
 
 /// Count the toggles of the nets declared in `scope` (for example
 /// `["tb", "dut"]`) of a VCD stream; the supply nets `VDD` and `VSS` are
-/// left out.
-pub fn count<R: BufRead>(reader: R, scope: &[&str]) -> Result<Toggles, String> {
+/// left out, and a net whose name `is_clock` accepts is a clock net.
+pub fn count<R: BufRead>(
+    reader: R,
+    scope: &[&str],
+    is_clock: &dyn Fn(&str) -> bool,
+) -> Result<Toggles, String> {
     let mut words = Words {
         reader,
         line: String::new(),
@@ -180,10 +183,14 @@ pub fn count<R: BufRead>(reader: R, scope: &[&str]) -> Result<Toggles, String> {
                 if net && path == scope && !matches!(name.as_str(), "VDD" | "VSS") {
                     let v = vars.entry(id.clone()).or_insert(Var {
                         clock: false,
+                        names: Vec::new(),
                         value: vec![b'x'; width],
                         toggles: 0,
                     });
-                    v.clock |= is_clock(name);
+                    if is_clock(name) {
+                        v.clock = true;
+                        v.names.push(crate::netlist::canonical(name));
+                    }
                 }
             }
             "$enddefinitions" => {
@@ -241,6 +248,9 @@ pub fn count<R: BufRead>(reader: R, scope: &[&str]) -> Result<Toggles, String> {
         };
         *nets += v.value.len() as u64;
         *toggles += v.toggles;
+        for n in &v.names {
+            out.clock_by_net.insert(n.clone(), v.toggles);
+        }
     }
     Ok(out)
 }

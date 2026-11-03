@@ -1,0 +1,19 @@
+DONE workload=2 results=16 cycles=18291 fetches=3350 retired=3187
+RESULT 0 25002000
+RESULT 1 2f352a68
+RESULT 2 37353378
+RESULT 3 3d413a75
+RESULT 4 419b3fa0
+RESULT 5 448c433c
+RESULT 6 46574592
+RESULT 7 473d46e4
+RESULT 8 0ff8176d
+RESULT 9 006807c9
+RESULT 10 f3d7f9c4
+RESULT 11 ea03ee99
+RESULT 12 e2a1e60a
+RESULT 13 dd5bdfc1
+RESULT 14 d9d5db65
+RESULT 15 d7b9d89f
+WINDOW start_ps=16000 end_ps=36597001
+/data/Dev/recant/scratch/baseline/slice2-head/rtl/tb.v:75: $finish called at 36597001 (1ps)

@@ -8,6 +8,19 @@ use std::process::Command;
 /// The OSS CAD Suite release that provides yosys and Icarus Verilog.
 pub const OSS_CAD_SUITE: &str = "oss-cad-suite-20261101";
 
+/// OpenROAD's thread count: a share of a shared desktop, not all of it.
+pub const OPENROAD_THREADS: &str = "4";
+
+/// The lowest scheduling priority: every tool runs under `nice -n 19`.
+const NICE: &str = "19";
+
+/// `program` under `nice -n` [`NICE`].
+fn niced(program: PathBuf) -> Command {
+    let mut c = Command::new("nice");
+    c.args(["-n", NICE]).arg(program);
+    c
+}
+
 /// The tools and inputs of the baseline flow.
 #[derive(Clone, Debug)]
 pub struct Tools {
@@ -32,34 +45,41 @@ impl Tools {
 
     /// yosys, from the OSS CAD Suite.
     pub fn yosys(&self) -> Command {
-        Command::new(self.cad_bin("yosys"))
+        niced(self.cad_bin("yosys"))
     }
 
     /// The Icarus Verilog compiler, from the OSS CAD Suite.
     pub fn iverilog(&self) -> Command {
-        Command::new(self.cad_bin("iverilog"))
+        niced(self.cad_bin("iverilog"))
     }
 
     /// The Icarus Verilog runtime, from the OSS CAD Suite.
     pub fn vvp(&self) -> Command {
-        Command::new(self.cad_bin("vvp"))
+        niced(self.cad_bin("vvp"))
     }
 
     /// OpenROAD (the Ubuntu 24.04 package, unpacked), with the libraries
-    /// it needs from the unpacked dependency packages; no GUI.
+    /// it needs from the unpacked dependency packages; no GUI;
+    /// [`OPENROAD_THREADS`] threads.
     pub fn openroad(&self) -> Command {
         let p = self.root.join("prefix");
         let libs = [
             p.join("or-deps/usr/lib/x86_64-linux-gnu"),
             p.join("openroad/opt/or-tools/lib"),
         ];
-        let mut c = Command::new(p.join("openroad/usr/bin/openroad"));
+        let mut c = niced(p.join("openroad/usr/bin/openroad"));
         c.env(
             "LD_LIBRARY_PATH",
             std::env::join_paths(libs).expect("paths have no separator"),
         )
         .env("QT_QPA_PLATFORM", "offscreen")
-        .args(["-no_init", "-no_splash", "-threads", "max", "-exit"]);
+        .args([
+            "-no_init",
+            "-no_splash",
+            "-threads",
+            OPENROAD_THREADS,
+            "-exit",
+        ]);
         c
     }
 

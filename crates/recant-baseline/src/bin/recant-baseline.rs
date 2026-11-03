@@ -1,8 +1,12 @@
-//! Run the Baseline A flow and print its energy table.
+//! Run the Baseline A flow and print its energy tables.
 //!
 //! ```text
-//! recant-baseline [--work DIR] run [STEP...]   run the steps (default: all), then report
-//! recant-baseline [--work DIR] report          read the outputs, check them, print the table
+//! recant-baseline [OPTIONS] run [STEP...]   run the steps (default: all), then report
+//! recant-baseline [OPTIONS] report          read the outputs, check them, print the tables
+//!
+//! OPTIONS: --work DIR        the work directory
+//!          --design NAME     only this design option (design::DESIGNS)
+//!          --workload NAME   only this workload (suite::NAMES)
 //! ```
 //!
 //! The work directory defaults to `/data/Dev/recant/scratch/baseline/run`;
@@ -10,17 +14,18 @@
 //! report is also written to `summary.md` in the work directory. The exit
 //! status is non-zero when a step fails or a check fails.
 
+use recant_baseline::design::Gating;
 use recant_baseline::flow::{Flow, STEPS};
 use recant_baseline::summary::Summary;
 use recant_baseline::tools::Tools;
+use recant_baseline::workload;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn report(flow: &Flow) -> Result<bool, String> {
     let s = Summary::read(flow)?;
-    let md = s.markdown();
     let failures = s.failures();
-    let mut text = md.clone();
+    let mut text = s.markdown();
     if !failures.is_empty() {
         text.push_str("\n## Failed checks\n\n");
         for f in &failures {
@@ -32,35 +37,55 @@ fn report(flow: &Flow) -> Result<bool, String> {
     Ok(failures.is_empty())
 }
 
-fn main() -> ExitCode {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let mut work = PathBuf::from("/data/Dev/recant/scratch/baseline/run");
-    if args.first().map(String::as_str) == Some("--work") && args.len() > 1 {
-        work = PathBuf::from(args.remove(1));
-        args.remove(0);
-    }
-    let flow = Flow {
-        tools: Tools::from_env(),
-        work,
-    };
-    let result = match args.first().map(String::as_str) {
-        Some("run") => {
-            let steps: Vec<&str> = if args.len() > 1 {
-                args[1..].iter().map(String::as_str).collect()
-            } else {
-                STEPS.to_vec()
-            };
-            steps
-                .iter()
-                .try_for_each(|s| {
-                    eprintln!("== {s}");
-                    flow.step(s)
-                })
-                .and_then(|()| report(&flow))
+/// Read the options; the remaining arguments are the command.
+fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
+    let mut flow = Flow::all(
+        Tools::from_env(),
+        PathBuf::from("/data/Dev/recant/scratch/baseline/run"),
+    );
+    while args.first().is_some_and(|a| a.starts_with("--")) {
+        let opt = args.remove(0);
+        let value = (!args.is_empty())
+            .then(|| args.remove(0))
+            .ok_or(format!("{opt} needs a value"))?;
+        match opt.as_str() {
+            "--work" => flow.work = PathBuf::from(value),
+            "--design" => {
+                flow.designs =
+                    vec![Gating::from_name(&value).ok_or(format!("no design {value:?}"))?];
+            }
+            "--workload" => {
+                flow.workloads =
+                    vec![workload::index(&value).ok_or(format!("no workload {value:?}"))?];
+            }
+            _ => return Err(format!("unknown option {opt}")),
         }
-        Some("report") => report(&flow),
-        _ => Err("usage: recant-baseline [--work DIR] run [STEP...] | report".into()),
-    };
+    }
+    Ok((flow, args))
+}
+
+fn main() -> ExitCode {
+    let usage = "usage: recant-baseline [--work DIR] [--design NAME] [--workload NAME] run [STEP...] | report";
+    let result = parse(std::env::args().skip(1).collect()).and_then(|(flow, args)| {
+        match args.first().map(String::as_str) {
+            Some("run") => {
+                let steps: Vec<&str> = if args.len() > 1 {
+                    args[1..].iter().map(String::as_str).collect()
+                } else {
+                    STEPS.to_vec()
+                };
+                steps
+                    .iter()
+                    .try_for_each(|s| {
+                        eprintln!("== {s}");
+                        flow.step(s)
+                    })
+                    .and_then(|()| report(&flow))
+            }
+            Some("report") => report(&flow),
+            _ => Err(usage.into()),
+        }
+    });
     match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,

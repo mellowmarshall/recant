@@ -6,17 +6,20 @@
 //! there. The memory drives the core's inputs `IN_DELAY` ps after the
 //! clock edge (the SDC input delay), as the timing analysis assumed; at
 //! the edge itself they would race the clock tree of the timed netlist.
-//! A store to `RESULT + 4 i` records result `i` (`i < RESULT_WORDS`); a
+//! A load from `SELECT` returns the workload index given as the run's
+//! `+workload=N` argument, so one compiled simulation runs every workload;
+//! a store to `RESULT + 4 i` records result `i` (`i < RESULT_WORDS`); a
 //! store to `DONE` ends the run. The flow defines `WORDS`, `RESULT`,
-//! `RESULT_WORDS` and `DONE` from [`crate::memory_map`]. The VCD holds the core's nets and the pins
-//! of its cells (depth 2): OpenSTA's `read_vcd` annotates pins by name.
-//! Defines select the variant:
+//! `RESULT_WORDS`, `DONE` and `SELECT` from [`crate::memory_map`]. The VCD
+//! holds the core's nets and the pins of its cells (depth 2): OpenSTA's
+//! `read_vcd` annotates pins by name. Defines select the variant:
 //!
 //! - `PARAMS`: the core's parameter override (the RTL run; the netlist
 //!   has them built in);
 //! - `RISCV_FORMAL`: count retired instructions from PicoRV32's `rvfi_valid`
 //!   (RTL only: the formal port is not synthesized);
-//! - `VCD`: dump to this file, from reset release to the end;
+//! - `VCD`: dump to this file (relative to the run's directory), from
+//!   reset release to the end;
 //! - `SDF`: annotate the netlist with this SDF file.
 //!
 //! The core fetches one instruction more than it retires for each taken
@@ -64,11 +67,16 @@ module tb;
   reg [31:0] mem [0:WORDS-1];
   reg [31:0] result [0:RESULT_WORDS-1];
   integer cycles = 0, fetches = 0, retired = 0, start_ps = 0, i;
+  integer workload = -1;
   reg running = 1'b0;
 
   initial begin
     for (i = 0; i < WORDS; i = i + 1) mem[i] = 32'b0;
     $readmemh(`IMAGE, mem);
+    if (!$value$plusargs("workload=%d", workload)) begin
+      $display("ERROR no +workload=N argument");
+      $finish;
+    end
   end
 
   always @(posedge clk) begin
@@ -85,10 +93,12 @@ module tb;
         if (mem_wstrb[3]) mem[mem_addr >> 2][31:24] <= mem_wdata[31:24];
       end else if (mem_wstrb == 4'hf && mem_addr >= `RESULT && mem_addr < `RESULT + 4*RESULT_WORDS) begin
         result[(mem_addr - `RESULT) >> 2] <= mem_wdata;
+      end else if (mem_wstrb == 4'h0 && mem_addr == `SELECT) begin
+        mem_rdata <= #(`IN_DELAY) workload;
       end else if (mem_wstrb == 4'hf && mem_addr == `DONE) begin
         running <= 1'b0;
         #1; // the counters' updates of this edge are done
-        $display("DONE results=%0d cycles=%0d fetches=%0d retired=%0d", mem_wdata, cycles, fetches, retired);
+        $display("DONE workload=%0d results=%0d cycles=%0d fetches=%0d retired=%0d", workload, mem_wdata, cycles, fetches, retired);
         for (i = 0; i < mem_wdata && i < RESULT_WORDS; i = i + 1) $display("RESULT %0d %08x", i, result[i]);
         $display("WINDOW start_ps=%0d end_ps=%0d", start_ps, $time);
         $finish;
@@ -126,6 +136,9 @@ endmodule
 /// What one simulation run reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimRun {
+    /// The workload index the run selected; `None` in logs of slice 1,
+    /// which ran one workload.
+    pub workload: Option<u64>,
     /// Clock cycles from reset release to the done store, inclusive.
     pub cycles: u64,
     /// Instruction fetches the memory served.
@@ -171,6 +184,7 @@ impl SimRun {
             return Err(format!("{} RESULT lines for {done:?}", results.len()));
         }
         Ok(SimRun {
+            workload: field(done, "workload"),
             cycles: get(done, "cycles")?,
             fetches: get(done, "fetches")?,
             retired: get(done, "retired")?,

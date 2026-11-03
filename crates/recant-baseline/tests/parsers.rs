@@ -2,14 +2,25 @@
 //! firmware ELF and its `llvm-objcopy` image, yosys `stat`, the OpenROAD
 //! P&R log and reports, OpenSTA `report_power`, the Icarus simulation logs,
 //! the head of an Icarus VCD (cut at a time stamp) and part of the OpenRCX
-//! SPEF (four nets and their name-map entries).
+//! SPEF (four nets and their name-map entries). From the slice 2 run (#109):
+//! the clock-gated design's yosys `stat` and slack report, the RTL log of
+//! the PID workload, and the cells of the post-route clock-gated netlist on
+//! the clock paths of two flops, one gated and one not, copied verbatim;
+//! and cargo's JSON messages of the firmware build.
 
 use recant_baseline::elf::{self, ElfError};
+use recant_baseline::netlist::ClockTree;
 use recant_baseline::reports::{self, Power, Slack};
 use recant_baseline::sim::{self, SimRun};
 use recant_baseline::{memory_map, spef, vcd, workload};
 
 const ELF: &[u8] = include_bytes!("data/crc32.elf");
+
+/// The clock network of the slice 1 run the VCD and SPEF excerpts come
+/// from: the clock port and the clock-tree nets (that run had no gates).
+fn slice1_clock(name: &str) -> bool {
+    name == "clk" || name.starts_with("clknet_")
+}
 
 #[test]
 fn elf_image_matches_objcopy() {
@@ -98,7 +109,7 @@ fn power_report_reconciles() {
 
 #[test]
 fn simulation_logs() {
-    let golden = workload::golden();
+    let golden = workload::golden(workload::index("crc32").unwrap());
     let rtl = SimRun::parse(include_str!("data/rtl.log")).unwrap();
     assert_eq!((rtl.cycles, rtl.fetches, rtl.retired), (23081, 3187, 3135));
     assert_eq!(rtl.results, golden);
@@ -118,23 +129,30 @@ fn simulation_logs() {
 
 #[test]
 fn vcd_toggles() {
-    let t = vcd::count(include_str!("data/rtl_head.vcd").as_bytes(), &["tb", "dut"]).unwrap();
+    let t = vcd::count(
+        include_str!("data/rtl_head.vcd").as_bytes(),
+        &["tb", "dut"],
+        &slice1_clock,
+    )
+    .unwrap();
     assert_eq!(t.timescale_s, 1e-12);
     assert_eq!(t.time, (16000, 59000));
     // the clock port toggles at every half period after the dump starts
     assert_eq!((t.clock_nets, t.clock_toggles), (1, 43));
+    assert_eq!(t.clock_by_net["clk"], 43);
     assert!(t.data_nets > 1000 && t.data_toggles > 0, "{t:?}");
     // a generate block of the core alone has fewer nets
     let mul = vcd::count(
         include_str!("data/rtl_head.vcd").as_bytes(),
         &["tb", "dut", "genblk1"],
+        &slice1_clock,
     );
     assert!(mul.is_ok_and(|m| m.data_nets < t.data_nets));
 }
 
 #[test]
 fn spef_summary() {
-    let p = spef::summarize(include_str!("data/final_part.spef")).unwrap();
+    let p = spef::summarize(include_str!("data/final_part.spef"), &slice1_clock).unwrap();
     assert_eq!((p.data.nets, p.data.loads), (3, 34));
     assert_eq!((p.clock.nets, p.clock.loads), (1, 4));
     let close = |a: f64, b: f64| (a - b).abs() < 1e-20;
@@ -187,4 +205,70 @@ fn sdf_message_allowlist() {
 #[test]
 fn cts_dummy_loads() {
     assert_eq!(reports::cts_dummy_loads(include_str!("data/pnr.log")), 97);
+}
+
+#[test]
+fn gated_design_reports() {
+    let (cells, area) = reports::yosys_stat(include_str!("data/synth_stat_gated.txt")).unwrap();
+    assert_eq!((cells, area), (9340, 1294.60194));
+    assert!(include_str!("data/synth_stat_gated.txt").contains("45    11.81   ICGx1_ASAP7_75t_R"));
+    let s = Slack::parse(include_str!("data/slack_gated.rpt")).unwrap();
+    assert_eq!((s.setup, s.hold, s.tns), (727.956, 37.198, 0.0));
+    assert!(s.met());
+}
+
+#[test]
+fn gated_clock_trace() {
+    let t = ClockTree::trace(include_str!("data/gated_clock_part.v")).unwrap();
+    assert_eq!((t.flops, t.gated_flops, t.gates), (2, 1, 1));
+    assert_eq!(t.per_gate.len(), 1);
+    assert_eq!(
+        (t.per_gate[0].name.as_str(), t.per_gate[0].gclk.as_str()),
+        ("_16178_", "_08872_")
+    );
+    assert_eq!(t.per_gate[0].flops, 1);
+    // the excerpt holds only clock-path cells
+    assert!(t.off_path.is_empty());
+    // the gated clock and its subtree, the delay buffers CTS put on the
+    // ungated branch, and the root: none of these follow one name pattern
+    for n in [
+        "clk",
+        "_08872_",
+        "clknet_0__08872_",
+        "clknet_2_0__leaf__08872_",
+        "delaynet_2_clk",
+        "clk_regs",
+        "clknet_leaf_7_clk_regs",
+    ] {
+        assert!(t.is_clock(n), "{n}");
+    }
+    assert_eq!(t.nets.len(), 16);
+    assert!(!t.is_clock("_00402_") && !t.is_clock("trace_valid"));
+}
+
+#[test]
+fn pid_rtl_log() {
+    let pid = workload::index("pid").unwrap();
+    let r = SimRun::parse(include_str!("data/rtl_pid.log")).unwrap();
+    assert_eq!(r.workload, Some(pid as u64));
+    assert_eq!((r.cycles, r.fetches, r.retired), (18291, 3350, 3187));
+    assert_eq!(r.results, workload::golden(pid));
+    // a slice 1 log has no workload field
+    assert_eq!(
+        SimRun::parse(include_str!("data/rtl.log"))
+            .unwrap()
+            .workload,
+        None
+    );
+}
+
+#[test]
+fn cargo_executable() {
+    // the JSON messages of the firmware build (`--message-format=json`)
+    let exes = workload::executables(include_str!("data/cargo_artifacts.json"));
+    assert_eq!(exes.len(), 1);
+    assert!(
+        exes[0].ends_with("riscv32im-unknown-none-elf/firmware/workloads"),
+        "{exes:?}"
+    );
 }

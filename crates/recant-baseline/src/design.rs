@@ -1,5 +1,7 @@
-//! The design point of Baseline A slice 1: the core's configuration, the
-//! ASAP7 library selection and the physical-design targets.
+//! The design points of Baseline A: the core's configuration, the ASAP7
+//! library selection and the physical-design targets, and the two clocking
+//! options of slice 2 (#109), ungated and clock-gated, both measured from
+//! the same flow.
 
 /// The clock period: 2000 ps (500 MHz).
 pub const PERIOD_PS: u32 = 2000;
@@ -34,14 +36,63 @@ pub const LIBS: [&str; 5] = [
 
 /// The cells ORFS keeps out of ASAP7 designs (its `DONT_USE_CELLS`), plus
 /// the x4 flop, the only one with a Q output, which yosys's `dfflibmap`
-/// would otherwise choose for every flop.
+/// would otherwise choose for every flop. The clock-gated design allows
+/// the integrated clock-gating cells ([`ICG_CELLS`]).
 pub const DONT_USE: [&str; 5] = [
     "*x1p*_ASAP7*",
     "*xp*_ASAP7*",
     "SDF*",
-    "ICG*",
+    ICG_CELLS,
     "DFFHQx4_ASAP7_75t_R",
 ];
+
+/// The ASAP7 integrated clock-gating cells (ICGx1, x2, ... : a latch on
+/// the enable while the clock is low, ANDed with the clock;
+/// `latch_posedge_precontrol` in the Liberty file).
+pub const ICG_CELLS: &str = "ICG*";
+
+/// The smallest group of flops (same clock, same enable) that gets its
+/// own clock gate; smaller groups keep their enable multiplexers. A
+/// choice, not a measured optimum: an ICG's clock pin toggles every cycle
+/// like a flop's, so gating one or two flops saves little.
+pub const ICG_MIN_FLOPS: u32 = 4;
+
+/// How the flops are clocked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gating {
+    /// Every flop on the free-running clock; enables are multiplexers.
+    Ungated,
+    /// yosys `clockgate`: each group of at least [`ICG_MIN_FLOPS`] flops
+    /// with the same enable gets an ICG cell, chosen from the flop Liberty
+    /// file, and loses its enable multiplexer.
+    Gated,
+}
+
+/// The design options, in report order.
+pub const DESIGNS: [Gating; 2] = [Gating::Ungated, Gating::Gated];
+
+impl Gating {
+    /// The option's name (its work directory).
+    pub fn name(self) -> &'static str {
+        match self {
+            Gating::Ungated => "ungated",
+            Gating::Gated => "gated",
+        }
+    }
+
+    /// The option named `name`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        DESIGNS.into_iter().find(|g| g.name() == name)
+    }
+
+    /// The dont-use list: [`DONT_USE`], without [`ICG_CELLS`] when gated.
+    pub fn dont_use(self) -> Vec<&'static str> {
+        DONT_USE
+            .into_iter()
+            .filter(|&c| self == Gating::Ungated || c != ICG_CELLS)
+            .collect()
+    }
+}
 
 /// Tie, buffer, tap and filler cells (the ORFS ASAP7 RVT choices).
 pub const TIE_HI: &str = "TIEHIx1_ASAP7_75t_R";

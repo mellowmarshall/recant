@@ -1,21 +1,28 @@
 //! The flow steps, each a tool run in its own directory under the work
-//! directory (default `/data/Dev/recant/scratch/baseline/run`):
+//! directory (default `/data/Dev/recant/scratch/baseline/run`). `D` is a
+//! design option ([`design::DESIGNS`]: `ungated`, `gated`), `W` a workload
+//! ([`suite::NAMES`]):
 //!
-//! | step | tool | output |
-//! |---|---|---|
-//! | `firmware` | cargo (riscv32im) | `fw/crc32.hex` |
-//! | `synth` | yosys | `synth/synth.v` |
-//! | `pnr` | OpenROAD | `pnr/final.{odb,v,spef,sdc,sdf}`, reports |
-//! | `rtl` | Icarus | `sim/rtl.log` (retired instructions) |
-//! | `gate` | Icarus | `sim/gate_sdf.{log,vcd}`, `sim/gate_zero.{log,vcd}` |
-//! | `power` | OpenROAD (OpenSTA) | `power/{sdf,zero}/power.rpt` |
+//! | step | tool | runs | output |
+//! |---|---|---|---|
+//! | `firmware` | cargo (riscv32im) | once | `fw/image.hex` |
+//! | `synth` | yosys | per D | `D/synth/synth.v` |
+//! | `pnr` | OpenROAD | per D | `D/pnr/final.{odb,v,spef,sdc,sdf}`, reports |
+//! | `rtl` | Icarus | per W | `rtl/W/rtl.log` (retired instructions) |
+//! | `gate` | Icarus | per D and W | `D/W/gate_sdf.{log,vcd}`, `D/W/gate_zero.{log,vcd}` |
+//! | `power` | OpenROAD (OpenSTA) | per D and W | `D/W/power/{sdf,zero}/power.rpt` |
 //!
-//! Gate-level simulation runs twice on the post-route netlist: with the
-//! post-route SDF delays (the activity used for the energy numbers, which
-//! includes glitches) and with zero delays (functional activity only).
+//! One firmware image holds every workload; the testbench tells it which
+//! one to run (`+workload=N`), so each simulation is compiled once (`rtl/`,
+//! `D/gate/`) and run per workload. The RTL run does not depend on the
+//! design option. Gate-level simulation runs twice on each post-route
+//! netlist: with the post-route SDF delays (the activity used for the
+//! energy numbers, which includes glitches) and with zero delays
+//! (functional activity only).
 
+use crate::design::{self, Gating};
 use crate::tools::Tools;
-use crate::{design, memory_map, pnr, sdf, sim, synth, workload};
+use crate::{memory_map, pnr, sdf, sim, suite, synth, workload};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -26,13 +33,17 @@ pub const STEPS: [&str; 6] = ["firmware", "synth", "pnr", "rtl", "gate", "power"
 /// are annotated.
 pub const GATE_RUNS: [(&str, bool); 2] = [("sdf", true), ("zero", false)];
 
-/// Paths of one flow run.
+/// Paths and scope of one flow run.
 #[derive(Clone, Debug)]
 pub struct Flow {
     /// The tools.
     pub tools: Tools,
     /// The work directory.
     pub work: PathBuf,
+    /// The design options to run, as [`design::DESIGNS`].
+    pub designs: Vec<Gating>,
+    /// The workloads to run: indices of [`suite::NAMES`].
+    pub workloads: Vec<usize>,
 }
 
 /// The file a step's standard error goes to: `log` with `.err` appended.
@@ -48,17 +59,19 @@ fn run(mut c: Command, log: &Path) -> Result<(), String> {
     let create = |p: &Path| std::fs::File::create(p).map_err(|e| format!("{}: {e}", p.display()));
     let out = create(log)?;
     let err = create(&err_log(log))?;
+    // the tool, not the `nice` that wraps it
+    let tool = c
+        .get_args()
+        .find(|a| a.to_string_lossy().contains('/'))
+        .unwrap_or(c.get_program())
+        .to_owned();
     let status = c
         .stdout(out)
         .stderr(err)
         .status()
-        .map_err(|e| format!("{:?}: {e}", c.get_program()))?;
+        .map_err(|e| format!("{tool:?}: {e}"))?;
     if !status.success() {
-        return Err(format!(
-            "{:?} failed ({status}); see {}",
-            c.get_program(),
-            log.display()
-        ));
+        return Err(format!("{tool:?} failed ({status}); see {}", log.display()));
     }
     Ok(())
 }
@@ -73,9 +86,39 @@ fn mkdir(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Flow {
+    /// Every design option and workload, in `work`.
+    pub fn all(tools: Tools, work: PathBuf) -> Self {
+        Flow {
+            tools,
+            work,
+            designs: design::DESIGNS.to_vec(),
+            workloads: (0..suite::NAMES.len()).collect(),
+        }
+    }
+
     /// Directory `name` of the work directory.
     pub fn dir(&self, name: &str) -> PathBuf {
         self.work.join(name)
+    }
+
+    /// Directory `name` of design option `g`.
+    pub fn design_dir(&self, g: Gating, name: &str) -> PathBuf {
+        self.work.join(g.name()).join(name)
+    }
+
+    /// The directory of workload `w`'s gate-level runs on design `g`.
+    pub fn run_dir(&self, g: Gating, w: usize) -> PathBuf {
+        self.work.join(g.name()).join(suite::NAMES[w])
+    }
+
+    /// The log of workload `w`'s RTL run.
+    pub fn rtl_log(&self, w: usize) -> PathBuf {
+        self.dir("rtl").join(suite::NAMES[w]).join("rtl.log")
+    }
+
+    /// The firmware memory image.
+    pub fn image(&self) -> PathBuf {
+        self.dir("fw").join("image.hex")
     }
 
     /// The unpacked Liberty files (TT, RVT); the last one is the flop library.
@@ -86,22 +129,34 @@ impl Flow {
             .collect()
     }
 
-    /// Run one step.
+    /// Run one step over its scope.
     pub fn step(&self, name: &str) -> Result<(), String> {
+        let each_design =
+            |f: &dyn Fn(Gating) -> Result<(), String>| self.designs.iter().try_for_each(|&g| f(g));
         match name {
             "firmware" => self.firmware(),
-            "synth" => self.synth(),
-            "pnr" => self.pnr(),
+            "synth" => self
+                .unpack_libs()
+                .and_then(|()| each_design(&|g| self.synth(g))),
+            "pnr" => each_design(&|g| self.pnr(g)),
             "rtl" => self.rtl(),
-            "gate" => GATE_RUNS.iter().try_for_each(|&(n, sdf)| self.gate(n, sdf)),
-            "power" => GATE_RUNS.iter().try_for_each(|&(n, _)| self.power(n)),
+            "gate" => each_design(&|g| {
+                GATE_RUNS
+                    .iter()
+                    .try_for_each(|&(n, with_sdf)| self.gate(g, n, with_sdf))
+            }),
+            "power" => each_design(&|g| {
+                self.workloads
+                    .iter()
+                    .try_for_each(|&w| GATE_RUNS.iter().try_for_each(|&(n, _)| self.power(g, w, n)))
+            }),
             s => Err(format!("unknown step {s:?}; steps: {}", STEPS.join(" "))),
         }
     }
 
     fn firmware(&self) -> Result<(), String> {
         let fw = mkdir(&self.dir("fw"))?;
-        workload::build(&fw.join("target"), &fw.join("crc32.hex")).map(|_| ())
+        workload::build(&fw.join("target"), &self.image()).map(|_| ())
     }
 
     fn unpack_libs(&self) -> Result<(), String> {
@@ -123,12 +178,12 @@ impl Flow {
         Ok(())
     }
 
-    fn synth(&self) -> Result<(), String> {
-        self.unpack_libs()?;
-        let dir = mkdir(&self.dir("synth"))?;
+    fn synth(&self, g: Gating) -> Result<(), String> {
+        let dir = mkdir(&self.design_dir(g, "synth"))?;
         let libs = self.libs();
         let refs: Vec<&Path> = libs.iter().map(PathBuf::as_path).collect();
         let script = synth::script(
+            g,
             &self.tools.picorv32(),
             &refs,
             refs[refs.len() - 1],
@@ -144,21 +199,27 @@ impl Flow {
         run(c, &dir.join("yosys.out"))
     }
 
-    fn pnr(&self) -> Result<(), String> {
-        let dir = mkdir(&self.dir("pnr"))?;
+    fn pnr(&self, g: Gating) -> Result<(), String> {
+        let dir = mkdir(&self.design_dir(g, "pnr"))?;
         let libs = self.libs();
         let refs: Vec<&Path> = libs.iter().map(PathBuf::as_path).collect();
         write(
             &dir.join("pnr.tcl"),
-            &pnr::script(&self.tools.platform(), &refs, &self.dir("synth/synth.v")),
+            &pnr::script(
+                g,
+                &self.tools.platform(),
+                &refs,
+                &self.design_dir(g, "synth").join("synth.v"),
+            ),
         )?;
         let mut c = self.tools.openroad();
         c.arg("pnr.tcl").current_dir(&dir);
         run(c, &dir.join(pnr::files::LOG))
     }
 
-    fn testbench(&self) -> Result<PathBuf, String> {
-        let dir = mkdir(&self.dir("sim"))?;
+    /// Write the testbench into `dir` (created).
+    fn testbench(&self, dir: &Path) -> Result<PathBuf, String> {
+        let dir = mkdir(dir)?;
         write(&dir.join("tb.v"), sim::TESTBENCH)?;
         Ok(dir)
     }
@@ -174,7 +235,7 @@ impl Flow {
         let mut c = self.tools.iverilog();
         c.args(["-g2012", "-o", vvp]).args(extra);
         let words = (memory_map::MEMORY_BYTES / 4).to_string();
-        let image = format!("\"{}\"", self.dir("fw/crc32.hex").display());
+        let image = format!("\"{}\"", self.image().display());
         let in_delay = (design::IO_DELAY * f64::from(design::PERIOD_PS)).round();
         let base = [
             format!("PERIOD={}", design::PERIOD_PS),
@@ -183,6 +244,7 @@ impl Flow {
             format!("RESULT=32'h{:08x}", memory_map::RESULT),
             format!("RESULT_WORDS={}", memory_map::RESULT_WORDS),
             format!("DONE=32'h{:08x}", memory_map::DONE),
+            format!("SELECT=32'h{:08x}", memory_map::SELECT),
             format!("IMAGE={image}"),
         ];
         for d in base.iter().chain(defines) {
@@ -192,17 +254,33 @@ impl Flow {
         c
     }
 
-    fn simulate(&self, dir: &Path, compile: Command, vvp: &str, log: &str) -> Result<(), String> {
+    /// Compile in `dir`, then run the compiled `vvp` once per workload,
+    /// each in `run_dir(w)` with its output in `log` there.
+    fn simulate(
+        &self,
+        dir: &Path,
+        compile: Command,
+        vvp: &str,
+        run_dir: &dyn Fn(usize) -> PathBuf,
+        log: &str,
+    ) -> Result<(), String> {
         run(compile, &dir.join(format!("{vvp}.iverilog.log")))?;
-        let mut c = self.tools.vvp();
-        c.arg("-n").arg(vvp).current_dir(dir);
-        run(c, &dir.join(log))?;
-        let text = std::fs::read_to_string(dir.join(log)).map_err(|e| e.to_string())?;
-        sim::SimRun::parse(&text).map(|_| ())
+        for &w in &self.workloads {
+            let out = mkdir(&run_dir(w))?;
+            let mut c = self.tools.vvp();
+            c.arg("-n")
+                .arg(dir.join(vvp))
+                .arg(format!("+workload={w}"))
+                .current_dir(&out);
+            run(c, &out.join(log))?;
+            let text = std::fs::read_to_string(out.join(log)).map_err(|e| e.to_string())?;
+            sim::SimRun::parse(&text).map_err(|e| format!("{}: {e}", out.join(log).display()))?;
+        }
+        Ok(())
     }
 
     fn rtl(&self) -> Result<(), String> {
-        let dir = self.testbench()?;
+        let dir = self.testbench(&self.dir("rtl"))?;
         let params: Vec<String> = design::CORE_PARAMS
             .iter()
             .map(|(k, v)| format!(".{k}({v})"))
@@ -212,7 +290,8 @@ impl Flow {
             "RISCV_FORMAL".to_string(),
         ];
         let c = self.iverilog(&dir, "rtl.vvp", &defines, &[self.tools.picorv32()], &[]);
-        self.simulate(&dir, c, "rtl.vvp", "rtl.log")
+        let rtl_dir = |w| self.dir("rtl").join(suite::NAMES[w]);
+        self.simulate(&dir, c, "rtl.vvp", &rtl_dir, "rtl.log")
     }
 
     /// The cell models with a 1 ps time precision (they declare 10 ps,
@@ -233,9 +312,9 @@ impl Flow {
         Ok(out)
     }
 
-    fn gate(&self, name: &str, with_sdf: bool) -> Result<(), String> {
-        let dir = self.testbench()?;
-        let pnr = self.dir("pnr");
+    fn gate(&self, g: Gating, name: &str, with_sdf: bool) -> Result<(), String> {
+        let dir = self.testbench(&self.design_dir(g, "gate"))?;
+        let pnr = self.design_dir(g, "pnr");
         let mut sources = vec![pnr.join(pnr::files::NETLIST)];
         sources.extend(self.cell_models(&dir)?);
         let mut defines = vec!["PARAMS=".to_string(), format!("VCD=\"gate_{name}.vcd\"")];
@@ -244,24 +323,26 @@ impl Flow {
             let text =
                 std::fs::read_to_string(pnr.join(pnr::files::SDF)).map_err(|e| e.to_string())?;
             let (icarus, edits) = sdf::for_icarus(&text);
-            write(&dir.join("final_icarus.sdf"), &icarus)?;
-            write(&dir.join("final_icarus.sdf.edits"), &format!("{edits:?}\n"))?;
-            defines.push("SDF=\"final_icarus.sdf\"".to_string());
+            write(&dir.join(sdf::ICARUS), &icarus)?;
+            write(&dir.join(sdf::EDITS), &format!("{edits:?}\n"))?;
+            defines.push(format!("SDF=\"{}\"", dir.join(sdf::ICARUS).display()));
             extra.extend(["-gspecify", "-ginterconnect"]);
         }
         let vvp = format!("gate_{name}.vvp");
         let c = self.iverilog(&dir, &vvp, &defines, &sources, &extra);
-        self.simulate(&dir, c, &vvp, &format!("gate_{name}.log"))
+        let run_dir = |w| self.run_dir(g, w);
+        self.simulate(&dir, c, &vvp, &run_dir, &format!("gate_{name}.log"))
     }
 
-    fn power(&self, name: &str) -> Result<(), String> {
-        let dir = mkdir(&self.dir("power").join(name))?;
+    fn power(&self, g: Gating, w: usize, name: &str) -> Result<(), String> {
+        let run_dir = self.run_dir(g, w);
+        let dir = mkdir(&run_dir.join("power").join(name))?;
         let libs = self.libs();
         let refs: Vec<&Path> = libs.iter().map(PathBuf::as_path).collect();
-        let vcd = self.dir("sim").join(format!("gate_{name}.vcd"));
+        let vcd = run_dir.join(format!("gate_{name}.vcd"));
         write(
             &dir.join("power.tcl"),
-            &pnr::power_script(&self.dir("pnr"), &refs, &vcd, &dir),
+            &pnr::power_script(&self.design_dir(g, "pnr"), &refs, &vcd, &dir),
         )?;
         let mut c = self.tools.openroad();
         c.arg("power.tcl").current_dir(&dir);

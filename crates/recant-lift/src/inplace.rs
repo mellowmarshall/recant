@@ -1,0 +1,209 @@
+//! Loops: a block that jumps to itself becomes
+//! `from k == 0 do k += 1; U loop skip until c`, where `k` is a fresh
+//! iteration counter (zero on entry, at least 1 on every return, so the
+//! entry assertion holds exactly on entry), `U` updates the loop's state
+//! in place and `c` is the exit condition. The loop's phis are its state:
+//! each gets one ancilla, set on the entry edge and then changed only by
+//! reversible updates. No per-iteration history is kept, so the loop costs
+//! no garbage; the price is the restriction below.
+//!
+//! The body is read in order. An instruction is an *update* of state
+//! variable `x` when it is a 32-bit `add`, `xor` (either operand), `sub`
+//! (first operand) or a rotation `fshl`/`fshr(u, u, n)` of a value `u`
+//! that `x` holds now and that nothing after the instruction reads (no
+//! later instruction of the body, no phi, no terminator, no other block):
+//! it becomes `x += e`, `x ^= e`, `x -= e`, `x rotl= n` or `x rotr= n`, with
+//! `e` the other operand, which must not read `x`. Any other instruction is
+//! *pure*: it has no variable, and each reader inlines its expression.
+//! Every read checks that the variable it reads still holds the value it
+//! wants (a value is current until its variable is next updated); at the
+//! end of the body each state variable must hold its phi's value for the
+//! back edge. A body that fails any check is [`Error::NotInPlace`], never a
+//! wrong lift.
+
+use crate::cfg::Use;
+use crate::error::Error;
+use crate::llvm::{Bin, Intrinsic, Op, Operand, Term};
+use crate::ops::{self, Arg};
+use crate::walk::{Bind, Role, Walk, stmt, update};
+use recant_syntax::ast::{BinOp, Stmt, StmtKind, UpdateOp};
+use std::collections::HashMap;
+
+/// Where a value of a loop body lives.
+pub(crate) enum Loc {
+    /// In this state variable, until the variable is updated again.
+    Version(String),
+    /// Nowhere: instruction `i` of the body, inlined at each read.
+    Pure(usize),
+}
+
+/// A loop's state: during the walk of its body, then its final state for
+/// the reads after the loop.
+pub(crate) struct LoopCtx {
+    /// The loop's block.
+    block: usize,
+    /// The value each state variable holds now.
+    cur: HashMap<String, String>,
+    /// Where each value of the body (phis included) lives.
+    pub(crate) loc: HashMap<String, Loc>,
+}
+
+impl Walk<'_> {
+    /// Read value `n` of the loop `c`.
+    pub(crate) fn read_loop(&self, n: &str, c: &LoopCtx) -> Result<Arg, Error> {
+        let blk = &self.f.blocks[c.block];
+        match c.loc.get(n) {
+            Some(Loc::Version(x)) if c.cur.get(x).is_some_and(|v| v == n) => Ok(Arg {
+                e: ops::var(x),
+                k: None,
+            }),
+            Some(Loc::Version(x)) => Err(self.not_in_place(
+                blk.term_line,
+                format!("`%{n}` is read after `{x}`, which held it, was updated"),
+            )),
+            Some(Loc::Pure(i)) => Ok(Arg {
+                e: self.expr(&blk.insts[*i], Some(c))?,
+                k: None,
+            }),
+            None => Err(Error::Internal(format!(
+                "`%{n}` is not a value of the loop"
+            ))),
+        }
+    }
+
+    pub(crate) fn not_in_place(&self, line: usize, msg: String) -> Error {
+        Error::NotInPlace {
+            func: self.f.name.clone(),
+            line,
+            msg,
+        }
+    }
+
+    /// The loop statement of self-looping block `b`, and the block it
+    /// exits to.
+    pub(crate) fn lift_loop(&mut self, b: usize) -> Result<(Stmt, usize), Error> {
+        let f = self.f;
+        let blk = &f.blocks[b];
+        let k = self.var_for(&format!("k.{}", blk.label), Role::Counter);
+        let mut ctx = LoopCtx {
+            block: b,
+            cur: HashMap::new(),
+            loc: HashMap::new(),
+        };
+        for p in &blk.phis {
+            let x = self.var_for(&p.name, Role::Carried);
+            self.mutable.insert(x.clone());
+            ctx.cur.insert(x.clone(), p.name.clone());
+            ctx.loc.insert(p.name.clone(), Loc::Version(x));
+        }
+        let mut body = vec![update(UpdateOp::Add, &k, ops::lit(1))];
+        for (i, inst) in blk.insts.iter().enumerate() {
+            match self.chain(b, i, &ctx)? {
+                Some((x, op, e)) => {
+                    body.push(update(op, &x, e));
+                    ctx.cur.insert(x.clone(), inst.name.clone());
+                    ctx.loc.insert(inst.name.clone(), Loc::Version(x));
+                }
+                None => {
+                    ctx.loc.insert(inst.name.clone(), Loc::Pure(i));
+                }
+            }
+        }
+        for p in &blk.phis {
+            let back = p.incoming.iter().find(|(_, l)| *l == blk.label);
+            let x = &self.var_of_phi(&ctx, &p.name);
+            let ok = match back {
+                Some((Operand::Local(n), _)) => ctx.cur.get(x) == Some(n),
+                _ => false,
+            };
+            if !ok {
+                return Err(self.not_in_place(
+                    p.line,
+                    format!(
+                        "the next value of `%{}` is not an in-place update of it",
+                        p.name
+                    ),
+                ));
+            }
+        }
+        let Term::CondBr(c, t, e) = &blk.term else {
+            return Err(self.refuse(format!("loop `%{}` has no exit", blk.label)));
+        };
+        let (t, e) = (self.cfg.index[t], self.cfg.index[e]);
+        let cond = self.read(c, Some(&ctx))?.e;
+        let (until, exit) = match (t == b, e == b) {
+            (false, true) => (cond, t),
+            (true, false) => (ops::not(cond), e),
+            _ => return Err(self.refuse(format!("loop `%{}` has no exit", blk.label))),
+        };
+        let s = stmt(StmtKind::Loop {
+            a: ops::bin(BinOp::Eq, ops::var(&k), ops::lit(0)),
+            b: body,
+            r: Vec::new(),
+            c: until,
+        });
+        let names: Vec<String> = ctx.loc.keys().cloned().collect();
+        self.loops.push(ctx);
+        for n in names {
+            self.env.insert(n, Bind::Loop(self.loops.len() - 1));
+        }
+        Ok((s, exit))
+    }
+
+    fn var_of_phi(&self, ctx: &LoopCtx, phi: &str) -> String {
+        match ctx.loc.get(phi) {
+            Some(Loc::Version(x)) => x.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// Instruction `i` of loop block `b` as an in-place update: the state
+    /// variable, the operator and the operand expression; `None` if it is
+    /// pure.
+    fn chain(
+        &self,
+        b: usize,
+        i: usize,
+        ctx: &LoopCtx,
+    ) -> Result<Option<(String, UpdateOp, recant_syntax::ast::Expr)>, Error> {
+        let inst = &self.f.blocks[b].insts[i];
+        if inst.width != 32 {
+            return Ok(None);
+        }
+        let cands: Vec<(&Operand, &Operand, UpdateOp)> = match &inst.op {
+            Op::Bin(Bin::Add, x, y) => vec![(x, y, UpdateOp::Add), (y, x, UpdateOp::Add)],
+            Op::Bin(Bin::Xor, x, y) => vec![(x, y, UpdateOp::Xor), (y, x, UpdateOp::Xor)],
+            Op::Bin(Bin::Sub, x, y) => vec![(x, y, UpdateOp::Sub)],
+            Op::Intrinsic(Intrinsic::Fshl, a) if a[0] == a[1] => {
+                vec![(&a[0], &a[2], UpdateOp::Rotl)]
+            }
+            Op::Intrinsic(Intrinsic::Fshr, a) if a[0] == a[1] => {
+                vec![(&a[0], &a[2], UpdateOp::Rotr)]
+            }
+            _ => Vec::new(),
+        };
+        for (u, e, op) in cands {
+            let Operand::Local(u) = u else { continue };
+            let Some(Loc::Version(x)) = ctx.loc.get(u) else {
+                continue;
+            };
+            if ctx.cur.get(x) != Some(u) || !self.dies_at(u, b, i) {
+                continue;
+            }
+            let e = self.read(e, Some(ctx))?.e;
+            if ops::reads(&e, x) {
+                continue;
+            }
+            return Ok(Some((x.clone(), op, e)));
+        }
+        Ok(None)
+    }
+
+    /// Is instruction `i` of block `b` the last reader of `u`?
+    fn dies_at(&self, u: &str, b: usize, i: usize) -> bool {
+        self.cfg.uses.get(u).is_none_or(|us| {
+            us.iter()
+                .all(|x| matches!(*x, Use::Inst(bb, j) if bb == b && j <= i))
+        })
+    }
+}

@@ -1,0 +1,119 @@
+//! The bits of LLVM's integer operators on `w`-bit vectors, and the
+//! conditions under which their flags make them poison (LLVM Language
+//! Reference, "Binary Operations", "icmp", the bit-manipulation and
+//! min/max intrinsics). `crate::llvm_bv` adds operand poison.
+
+use crate::smtlib::{app, eq, extract, ite, lit, mul, not, or, sext, zext};
+
+/// `a op b` with `flags`: the bits, and when the flags or the shift
+/// amount make the result poison.
+pub(crate) fn bin(
+    op: &str,
+    flags: &[String],
+    a: &str,
+    b: &str,
+    w: u32,
+) -> Result<(String, String), String> {
+    let has = |f: &str| flags.iter().any(|x| x == f);
+    let op_w = |f: &str, n: u32, x: &str, y: &str| match f {
+        "mul" => mul(n, x, y),
+        _ => app(f, &[x, y]),
+    };
+    let wide = |ext: fn(u32, &str) -> String, k: u32, f: &str| {
+        // the operator on operands widened by k bits, against the narrow
+        // result widened the same way
+        let full = op_w(f, w + k, &ext(k, a), &ext(k, b));
+        let narrow = ext(k, &op_w(f, w, a, b));
+        not(&eq(&full, &narrow))
+    };
+    let over = lit(w, u64::from(w));
+    let oversized = app("bvuge", &[b, &over]);
+    let mut fail = Vec::new();
+    let bits = match op {
+        "add" | "sub" | "mul" => {
+            let f = match op {
+                "add" => "bvadd",
+                "sub" => "bvsub",
+                _ => "mul",
+            };
+            // one extra bit holds any carry of add and sub; mul needs w
+            let k = if op == "mul" { w } else { 1 };
+            if has("nuw") {
+                fail.push(match op {
+                    "sub" => app("bvult", &[a, b]),
+                    _ => wide(zext, k, f),
+                });
+            }
+            if has("nsw") {
+                fail.push(wide(sext, k, f));
+            }
+            op_w(f, w, a, b)
+        }
+        "and" | "or" | "xor" => {
+            if has("disjoint") {
+                fail.push(not(&eq(&app("bvand", &[a, b]), &lit(w, 0))));
+            }
+            app(&format!("bv{op}"), &[a, b])
+        }
+        "shl" => {
+            let r = app("bvshl", &[a, b]);
+            fail.push(oversized);
+            if has("nuw") {
+                fail.push(not(&eq(&app("bvlshr", &[&r, b]), a)));
+            }
+            if has("nsw") {
+                fail.push(not(&eq(&app("bvashr", &[&r, b]), a)));
+            }
+            r
+        }
+        "lshr" | "ashr" => {
+            let r = app(&format!("bv{op}"), &[a, b]);
+            fail.push(oversized);
+            if has("exact") {
+                fail.push(not(&eq(&app("bvshl", &[&r, b]), a)));
+            }
+            r
+        }
+        _ => return Err(format!("operator `{op}`")),
+    };
+    Ok((bits, or(&fail)))
+}
+
+/// The `Bool` of `icmp pred a, b`.
+pub(crate) fn icmp(pred: &str, a: &str, b: &str) -> Result<String, String> {
+    Ok(match pred {
+        "eq" => eq(a, b),
+        "ne" => not(&eq(a, b)),
+        "ugt" | "uge" | "ult" | "ule" | "sgt" | "sge" | "slt" | "sle" => {
+            app(&format!("bv{pred}"), &[a, b])
+        }
+        _ => return Err(format!("predicate `{pred}`")),
+    })
+}
+
+/// The bits of `llvm.<name>.iw(args)`.
+pub(crate) fn intrinsic(name: &str, args: &[&str], w: u32) -> Result<String, String> {
+    let pick = |cmp: &str, a: &str, b: &str| ite(&app(cmp, &[a, b]), a, b);
+    Ok(match (name, args) {
+        ("umin", [a, b]) => pick("bvule", a, b),
+        ("umax", [a, b]) => pick("bvuge", a, b),
+        ("smin", [a, b]) => pick("bvsle", a, b),
+        ("smax", [a, b]) => pick("bvsge", a, b),
+        // the funnel shifts: a:b shifted by c modulo w, then the high
+        // (fshl) or low (fshr) w bits
+        ("fshl" | "fshr", [a, b, c]) => {
+            let s = zext(w, &app("bvurem", &[c, &lit(w, u64::from(w))]));
+            let ab = app("concat", &[a, b]);
+            match name {
+                "fshl" => extract(2 * w - 1, w, &app("bvshl", &[&ab, &s])),
+                _ => extract(w - 1, 0, &app("bvlshr", &[&ab, &s])),
+            }
+        }
+        _ => {
+            return Err(format!(
+                "intrinsic llvm.{name} with {} arguments",
+                args.len()
+            ));
+        }
+    })
+}

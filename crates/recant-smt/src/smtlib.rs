@@ -1,0 +1,208 @@
+//! SMT-LIB2 text: a [`Script`] of declarations, definitions and
+//! assertions in the logic `QF_BV`, and the bit-vector terms the encoders
+//! build. A term is its SMT-LIB2 text; every definition gets a fresh name,
+//! so a query grows linearly with the program however often a value is
+//! read.
+//!
+//! **Products.** Every multiplication is `(mulW a b)`, a function each
+//! script defines as `bvmul` ([`MUL_WIDTHS`]). [`abstract_products`]
+//! turns the definitions into declarations of uninterpreted functions
+//! (`QF_UFBV`): the solver then knows of a product only that equal
+//! operands give equal products. Every model of the exact query is a model
+//! of the abstract one, so an `unsat` of the abstract query proves the
+//! exact claim; it spares the solver the multiplier circuits when both
+//! sides of a claim multiply the same words.
+
+use std::fmt::Write;
+
+/// A sort of the logic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    /// `Bool`.
+    Bool,
+    /// `(_ BitVec w)`.
+    Bv(u32),
+}
+
+impl Sort {
+    fn text(self) -> String {
+        match self {
+            Sort::Bool => "Bool".to_string(),
+            Sort::Bv(w) => format!("(_ BitVec {w})"),
+        }
+    }
+}
+
+/// An SMT-LIB2 script under construction.
+#[derive(Clone, Debug)]
+pub struct Script {
+    text: String,
+    next: usize,
+}
+
+impl Default for Script {
+    fn default() -> Self {
+        Script::new()
+    }
+}
+
+impl Script {
+    /// An empty `QF_BV` script.
+    pub fn new() -> Self {
+        let mut text = format!("{EXACT_LOGIC}\n");
+        for w in MUL_WIDTHS {
+            text.push_str(&mul_exact(w));
+            text.push('\n');
+        }
+        Script { text, next: 0 }
+    }
+
+    /// A `;` comment line (newlines in `c` become separate comment lines).
+    pub fn comment(&mut self, c: &str) {
+        for line in c.lines() {
+            let _ = writeln!(self.text, "; {line}");
+        }
+    }
+
+    /// Declare the constant `name` of sort `sort`; gives `name`.
+    pub fn declare(&mut self, name: &str, sort: Sort) -> String {
+        let _ = writeln!(self.text, "(declare-const {name} {})", sort.text());
+        name.to_string()
+    }
+
+    /// Define a fresh constant `<prefix><n>` equal to `term`; gives its
+    /// name.
+    pub fn define(&mut self, prefix: &str, sort: Sort, term: &str) -> String {
+        let name = format!("{prefix}{}", self.next);
+        self.next += 1;
+        let _ = writeln!(self.text, "(define-fun {name} () {} {term})", sort.text());
+        name
+    }
+
+    /// Assert `term`.
+    pub fn assert(&mut self, term: &str) {
+        let _ = writeln!(self.text, "(assert {term})");
+    }
+
+    /// Assert `term` under the name `name`, so the query says what it is.
+    pub fn assert_named(&mut self, name: &str, term: &str) {
+        let _ = writeln!(self.text, "(assert (! {term} :named {name}))");
+    }
+
+    /// Append raw SMT-LIB2 commands.
+    pub fn raw(&mut self, commands: &str) {
+        self.text.push_str(commands);
+        if !commands.ends_with('\n') {
+            self.text.push('\n');
+        }
+    }
+
+    /// The script so far.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// The logic line of an exact query.
+const EXACT_LOGIC: &str = "(set-logic QF_BV)";
+
+/// The widths of the product functions every script defines.
+pub const MUL_WIDTHS: [u32; 6] = [1, 2, 8, 16, 32, 64];
+
+/// The product function of width `w` defined as `bvmul`.
+fn mul_exact(w: u32) -> String {
+    format!(
+        "(define-fun mul{w} ((a (_ BitVec {w})) (b (_ BitVec {w}))) (_ BitVec {w}) (bvmul a b))"
+    )
+}
+
+/// The product of two `w`-bit terms (`w` one of [`MUL_WIDTHS`]).
+pub fn mul(w: u32, a: &str, b: &str) -> String {
+    debug_assert!(MUL_WIDTHS.contains(&w), "a product of width {w}");
+    format!("(mul{w} {a} {b})")
+}
+
+/// `query` with the products uninterpreted (the module documentation),
+/// or `None` when it has no product.
+pub fn abstract_products(query: &str) -> Option<String> {
+    if !query.contains("(mul") {
+        return None;
+    }
+    let mut q = query.replacen(EXACT_LOGIC, "(set-logic QF_UFBV)", 1);
+    for w in MUL_WIDTHS {
+        let decl = format!("(declare-fun mul{w} ((_ BitVec {w}) (_ BitVec {w})) (_ BitVec {w}))");
+        q = q.replacen(&mul_exact(w), &decl, 1);
+    }
+    Some(q)
+}
+
+/// The `w`-bit literal of the low `w` bits of `v`.
+pub fn lit(w: u32, v: u64) -> String {
+    let v = if w >= 64 { v } else { v & ((1u64 << w) - 1) };
+    format!("(_ bv{v} {w})")
+}
+
+/// `(op a b ...)`.
+pub fn app(op: &str, args: &[&str]) -> String {
+    let mut s = format!("({op}");
+    for a in args {
+        s.push(' ');
+        s.push_str(a);
+    }
+    s.push(')');
+    s
+}
+
+/// `(ite c a b)`.
+pub fn ite(c: &str, a: &str, b: &str) -> String {
+    app("ite", &[c, a, b])
+}
+
+/// The conjunction of `ts` (`true` when empty).
+pub fn and(ts: &[String]) -> String {
+    match ts {
+        [] => "true".to_string(),
+        [t] => t.clone(),
+        _ => app("and", &ts.iter().map(String::as_str).collect::<Vec<_>>()),
+    }
+}
+
+/// The disjunction of `ts` (`false` when empty).
+pub fn or(ts: &[String]) -> String {
+    match ts {
+        [] => "false".to_string(),
+        [t] => t.clone(),
+        _ => app("or", &ts.iter().map(String::as_str).collect::<Vec<_>>()),
+    }
+}
+
+/// `(not t)`.
+pub fn not(t: &str) -> String {
+    app("not", &[t])
+}
+
+/// `(= a b)`.
+pub fn eq(a: &str, b: &str) -> String {
+    app("=", &[a, b])
+}
+
+/// `a` widened by `k` zero bits.
+pub fn zext(k: u32, a: &str) -> String {
+    match k {
+        0 => a.to_string(),
+        _ => format!("((_ zero_extend {k}) {a})"),
+    }
+}
+
+/// `a` widened by `k` copies of its sign bit.
+pub fn sext(k: u32, a: &str) -> String {
+    match k {
+        0 => a.to_string(),
+        _ => format!("((_ sign_extend {k}) {a})"),
+    }
+}
+
+/// Bits `hi` down to `lo` of `a`.
+pub fn extract(hi: u32, lo: u32, a: &str) -> String {
+    format!("((_ extract {hi} {lo}) {a})")
+}

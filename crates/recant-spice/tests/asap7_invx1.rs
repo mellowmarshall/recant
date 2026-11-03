@@ -2,7 +2,7 @@
 //! 111, against the ASAP7 Liberty characterization (issue #14).
 //!
 //! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
-//! default `/data/Dev/recant-tools`). Run with
+//! default in `config/tools-dir`). Run with
 //! `cargo test --release -p recant-spice --test asap7_invx1 -- --ignored --nocapture`.
 
 use recant_spice::asap7::{self, Case, Flavor};

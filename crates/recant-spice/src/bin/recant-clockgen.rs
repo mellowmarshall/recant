@@ -16,8 +16,8 @@
 //! (`recant_spice::breakeven_sweep`, cached like the first form) and writes
 //! `recant_spice::breakeven_report`; `--breakeven-point` runs one of its
 //! points (in memory) and prints it.
-//! Needs the tools of `scripts/spice/setup.sh` (`RECANT_TOOLS`, default
-//! `/data/Dev/recant-tools`).
+//! Needs the tools of `scripts/spice/setup.sh` (`RECANT_TOOLS`, default in
+//! `config/tools-dir`).
 
 use std::path::PathBuf;
 use std::process::ExitCode;

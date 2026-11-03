@@ -28,7 +28,7 @@
 
 use crate::llvm_ir::{Arg, Func, Ins, Kind, Range, Term};
 use crate::smtlib::{Script, Sort, and, app, eq, extract, ite, lit, not, or, sext, zext};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// A value: its bits and its poison flag.
 #[derive(Clone, Debug)]
@@ -43,6 +43,8 @@ struct V {
 pub enum LlvmError {
     /// Its control flow has a cycle (a loop).
     Loop(String),
+    /// A block is not reachable from the entry.
+    Unreachable(String),
     /// Anything else outside the reading.
     Refused(String),
 }
@@ -56,7 +58,9 @@ impl From<String> for LlvmError {
 impl std::fmt::Display for LlvmError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            LlvmError::Loop(m) | LlvmError::Refused(m) => f.write_str(m),
+            LlvmError::Loop(m) | LlvmError::Unreachable(m) | LlvmError::Refused(m) => {
+                f.write_str(m)
+            }
         }
     }
 }
@@ -92,7 +96,8 @@ pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmErr
     }
     let order = order(f)?;
     // the guard of each edge (from, to)
-    let mut edges: HashMap<(&str, &str), String> = HashMap::new();
+    // ordered, so the query text is the same on every run
+    let mut edges: BTreeMap<(&str, &str), String> = BTreeMap::new();
     let mut rets: Vec<(String, V)> = Vec::new();
     for &b in &order {
         let blk = &f.blocks[b];
@@ -198,6 +203,19 @@ fn order(f: &Func) -> Result<Vec<usize>, LlvmError> {
             })
             .collect()
     };
+    let mut seen = vec![false; f.blocks.len()];
+    let mut stack = vec![0usize];
+    while let Some(b) = stack.pop() {
+        if !std::mem::replace(&mut seen[b], true) {
+            stack.extend(succs(b)?);
+        }
+    }
+    if let Some(b) = seen.iter().position(|r| !r) {
+        return Err(LlvmError::Unreachable(format!(
+            "@{}: block %{} is not reachable from the entry",
+            f.name, f.blocks[b].label
+        )));
+    }
     let mut indeg = vec![0usize; f.blocks.len()];
     for b in 0..f.blocks.len() {
         for t in succs(b)? {

@@ -5,7 +5,7 @@
 //! one ngspice run at a time, and writes a
 //! markdown report to OUT.md, or to standard output. With `--curves` it also
 //! writes every R_on(V_in) curve as CSV. Needs the tools of
-//! `scripts/spice/setup.sh` (`RECANT_TOOLS`, default `/data/Dev/recant-tools`).
+//! `scripts/spice/setup.sh` (`RECANT_TOOLS`, default in `config/tools-dir`).
 
 use std::fmt::Write as _;
 use std::process::ExitCode;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetch the Baseline A tools for crates/recant-baseline (#101).
 #
-# Everything goes to RECANT_TOOLS (default /data/Dev/recant-tools), outside
+# Everything goes to RECANT_TOOLS (default in config/tools-dir), outside
 # the repository. Every download is pinned (release, package version or git
 # commit) and checked against its SHA-256 (git checkouts: commit and tree
 # hash). No root needed.
@@ -20,7 +20,7 @@
 # Usage: scripts/baseline/setup.sh
 set -euo pipefail
 
-T=${RECANT_TOOLS:-/data/Dev/recant-tools}
+T=${RECANT_TOOLS:-$(cat "$(dirname "${BASH_SOURCE[0]}")/../../config/tools-dir")}
 mkdir -p "$T"/dl/baseline "$T"/prefix "$T"/src/asap7-verilog
 
 CAD=oss-cad-suite-20261101

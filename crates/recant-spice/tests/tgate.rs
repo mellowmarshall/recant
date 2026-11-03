@@ -1,7 +1,7 @@
 //! Transmission-gate on-resistance on the calibrated ASAP7 cards (issue #86).
 //!
 //! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
-//! default `/data/Dev/recant-tools`). Run with
+//! default in `config/tools-dir`). Run with
 //! `cargo test --release -p recant-spice --test tgate -- --ignored --nocapture`.
 
 use recant_spice::asap7::{self, Flavor};

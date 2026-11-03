@@ -132,3 +132,20 @@ fn lifted_loops_are_refused_where_the_llvm_control_flow_has_a_cycle() {
         "{looped} loops, {straight} loop-free"
     );
 }
+
+/// A certificate's text does not depend on hash order: building each lift
+/// query twice gives the same text (every map has its own random seed).
+#[test]
+fn lift_queries_are_the_same_on_every_build() {
+    let mut built = 0;
+    for (sym, l) in lifted() {
+        let f = llvm_ir::read(ir::ir(), &sym).expect("read");
+        let c = l.checked().expect("checked");
+        let make = || recant_smt::cert::lift(&f, &c, &l.inputs, (l.out(), l.out_width), &sym);
+        if let (Ok(a), Ok(b)) = (make(), make()) {
+            assert_eq!(a.query, b.query, "{}", demangled(&sym));
+            built += 1;
+        }
+    }
+    assert_eq!(built, 17, "loop-free lifted functions");
+}

@@ -1,6 +1,8 @@
 # The pinned Z3 release for crates/recant-smt (#137), the one source of the
-# version: scripts/smt/setup.sh downloads it, and crates/recant-smt reads
-# this file (include_str!) to find the binary under RECANT_TOOLS.
+# version and the hashes: scripts/smt/setup.sh downloads and checks it, and
+# crates/recant-smt reads this file (include_str!) to find and check the
+# binary under RECANT_TOOLS.
 version 5.3.3
 glibc 2.39
 sha256 d56f60b06f432f33de5810f7f1a384a339131f361e2d54d08ea83eea14326880
+binary_sha256 fcd0ca765d1c0b4eac776f442ec0f10294b9a6416be91fad4e52fa19012c8d01

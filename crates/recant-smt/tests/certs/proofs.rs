@@ -89,7 +89,11 @@ fn invert_certificates_on_the_real_programs() {
         println!("invert: not encoded: {r}");
     }
     let n = prove_all("invert", &certs);
-    assert!(n >= 20, "{n} invert certificates");
+    assert_eq!(
+        (n, refused.len()),
+        (27, 10),
+        "invert certificates, refusals"
+    );
 }
 
 #[test]
@@ -101,7 +105,7 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
         let what = demangled(&sym);
         let f = llvm_ir::read(ir::ir(), &sym).unwrap_or_else(|e| panic!("{what}: {e}"));
         let c = l.checked().expect("checked");
-        match cert::lift(&f, &c, &l.inputs, l.out_width, &what) {
+        match cert::lift(&f, &c, &l.inputs, (l.out(), l.out_width), &what) {
             Ok(cert) => certs.push(cert),
             Err(LiftError::Loop(e)) => refused.push(format!("{what}: {e}")),
             Err(e) => panic!("{what}: {e}"),
@@ -111,12 +115,14 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
         println!("lift: not encoded: {r}");
     }
     let n = prove_all("lift", &certs);
-    assert!(n >= 10, "{n} lift certificates");
+    assert_eq!((n, refused.len()), (17, 3), "lift certificates, refusals");
 }
 
 /// The preconditions are no loophole on the real functions: every one but
-/// the parameter ranges follows from the ranges, so no input that rustc's
-/// caller may pass is left out of a lift certificate.
+/// the parameter ranges follows from the ranges, and the result is never
+/// poison under them (rustc marks results `noundef`), so no input that
+/// rustc's caller may pass is left out of a lift certificate, and the
+/// poison waiver of `out` never applies.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn lift_preconditions_exclude_no_valid_input() {
@@ -137,7 +143,8 @@ fn lift_preconditions_exclude_no_valid_input() {
             s.assert_named(n, t);
         }
         s.raw("(check-sat)");
-        let rest: Vec<String> = rest.iter().map(|(_, t)| t.clone()).collect();
+        let mut rest: Vec<String> = rest.iter().map(|(_, t)| t.clone()).collect();
+        rest.push(not(&r.ret_poison));
         s.assert(&not(&and(&rest)));
         s.raw("(check-sat)");
         let ans = z3.run(s.text()).expect("z3");
@@ -145,7 +152,7 @@ fn lift_preconditions_exclude_no_valid_input() {
         assert_eq!(got, ["sat", "unsat"], "{}: {rest:?}", demangled(&sym));
         checked += 1;
     }
-    assert!(checked >= 10, "{checked} functions");
+    assert_eq!(checked, 17, "loop-free lifted functions");
 }
 
 /// The word of a counterexample value.
@@ -168,7 +175,8 @@ fn a_wrong_lift_claim_is_refuted_with_a_real_counterexample() {
     let ((qa, _), (_, lb)) = (find("kernels::qr_a"), find("kernels::qr_b"));
     let f = llvm_ir::read(ir::ir(), qa).expect("read");
     let c = lb.checked().expect("checked");
-    let wrong = cert::lift(&f, &c, &lb.inputs, lb.out_width, "qr_a as qr_b").expect("built");
+    let wrong =
+        cert::lift(&f, &c, &lb.inputs, (lb.out(), lb.out_width), "qr_a as qr_b").expect("built");
     let Outcome::Refuted(cex) = cert::prove(&z3(), &wrong).expect("decided").outcome else {
         panic!("the wrong claim is not refuted");
     };

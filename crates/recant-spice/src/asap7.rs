@@ -85,10 +85,14 @@ impl Drop for CalibratedTools {
     }
 }
 
-/// The tools directory: `RECANT_TOOLS`, or `/data/Dev/recant-tools`.
+/// The default tools directory, from `config/tools-dir` (the one source
+/// the setup scripts read too).
+const DEFAULT_TOOLS: &str = include_str!("../../../config/tools-dir");
+
+/// The tools directory: `RECANT_TOOLS`, or the default in `config/tools-dir`.
 pub fn tools_dir() -> PathBuf {
     std::env::var_os("RECANT_TOOLS")
-        .map_or_else(|| PathBuf::from("/data/Dev/recant-tools"), PathBuf::from)
+        .map_or_else(|| PathBuf::from(DEFAULT_TOOLS.trim()), PathBuf::from)
 }
 
 fn read(p: PathBuf) -> Result<String, String> {

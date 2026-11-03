@@ -18,11 +18,13 @@ This file is the crate's documentation (the crate root includes it).
 ## The solver
 
 Z3, a release binary pinned in `scripts/smt/z3.pin` (version, glibc
-build, SHA-256 of the zip). `scripts/smt/setup.sh` downloads it to
-`$RECANT_TOOLS/z3-<version>/bin/z3` (default `/data/Dev/recant-tools`),
-outside the repository, and writes the version line and the SHA-256 to
-`$RECANT_TOOLS/smt-versions.txt`. The crate reads the pin file too, so the
-version is written once. Each query runs under `nice -n 19` with Z3's
+build, SHA-256 of the zip and of the unpacked binary). `scripts/smt/setup.sh` downloads it to
+`$RECANT_TOOLS/z3-<version>/bin/z3` (default in `config/tools-dir`),
+outside the repository, checks a binary already there, and writes the
+version line and the SHA-256s to `$RECANT_TOOLS/smt-versions.txt`. The
+crate reads the pin file too, so the version is written once:
+`solver::Z3::from_env` checks the binary's SHA-256 and `--version` line
+against it before any query runs, and rejects any other binary. Each query runs under `nice -n 19` with Z3's
 hard time limit `-T:` and memory limit `-memory:` (`solver::TIMEOUT_SECS`,
 `solver::MEMORY_MB`). The queries are SMT-LIB2
 text on Z3's standard input; there is no Z3 library binding.
@@ -108,8 +110,11 @@ functions uninterpreted (`QF_UFBV`), so the solver knows only that equal
 operands give equal products. Every model of the exact query is a model of
 the abstract one, so an abstract `unsat` proves the claim, without the
 multiplier circuits (the exact `lift` query of `ops_signed` reaches the
-time limit; its abstract form is proved). Otherwise the exact query decides; on `sat` it is run again
-with `(get-value)` on the inputs, for the counterexample.
+time limit; its abstract form is proved). The abstract premises are
+weaker than the exact ones, so after an abstract proof the exact premises
+alone must still be `sat`. Otherwise (the abstract claim fails, or the
+solver gives `unknown` or `timeout`) the exact query decides; on `sat` it
+is run again with `(get-value)` on the inputs, for the counterexample.
 `cert::write` keeps the query that got `sat, unsat` and ends it with the
 line `; answers of z3 <version>: sat, unsat`; `cert::recheck` runs a kept
 file again and requires the same answers.
@@ -132,7 +137,8 @@ test passes), not in the repository.
   is refused for a loop or for recursion exactly when its source syntax
   has a `from` loop or a cycle of calls; every function of the fixture
   that lifts encodes, or is refused for a loop exactly when its LLVM IR
-  has a control-flow cycle.
+  has a control-flow cycle. Each lift query has the same text when built
+  twice (no hash order leaks into it).
 - `encoder`: the R-MIR encoding against `recant_mir::interp` on every
   encodable procedure of the examples and of the lifted fixture, forward
   and backward, on the run lines' starts and deterministic words (whether
@@ -142,8 +148,8 @@ test passes), not in the repository.
   examples and of every lifted function, and the `lift` certificate of
   every lifted function whose IR is loop-free; each proved, kept and
   rechecked, with its time and size printed. The preconditions exclude no
-  input: every `pre_*` but the ranges follows from the ranges, on every
-  lifted function. Negative controls on the same real code: the LLVM
+  input: every `pre_*` but the ranges follows from the ranges, and the
+  result is never poison under them, on every lifted function. Negative controls on the same real code: the LLVM
   `qr_a` against the lifted `qr_b`, and the quarter round as its own
   inverse, are refuted, and the interpreter and native execution confirm
   each counterexample.

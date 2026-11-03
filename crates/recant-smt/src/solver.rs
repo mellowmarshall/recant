@@ -1,19 +1,27 @@
 //! The solver: the pinned Z3 release binary, driven with SMT-LIB2 on its
 //! standard input. The release is pinned in `scripts/smt/z3.pin`, the one
-//! source of the version (`scripts/smt/setup.sh` downloads it); the binary
-//! lives under `RECANT_TOOLS` (default `/data/Dev/recant-tools`), outside
-//! the repository, at `z3-<version>/bin/z3`.
+//! source of the version and of the SHA-256 of the zip and of the unpacked
+//! binary (`scripts/smt/setup.sh` downloads and checks it); the binary
+//! lives under `RECANT_TOOLS` (default in `config/tools-dir`), outside the
+//! repository, at `z3-<version>/bin/z3`. [`Z3::from_env`] checks the
+//! binary's SHA-256 and its `--version` line against the pin, so every
+//! answer comes from the pinned solver.
 //!
 //! Every query runs under `nice -n 19` with Z3's own hard limits: at most
 //! [`TIMEOUT_SECS`] seconds (`-T:`) and [`MEMORY_MB`] MB (`-memory:`).
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::Instant;
 
-/// The pin file: `version`, `glibc` and `sha256` lines.
+/// The pin file: `version`, `glibc`, `sha256` and `binary_sha256` lines.
 const PIN: &str = include_str!("../../../scripts/smt/z3.pin");
+
+/// The default tools directory, from `config/tools-dir` (the one source
+/// the setup scripts read too).
+const DEFAULT_TOOLS: &str = include_str!("../../../config/tools-dir");
 
 /// The hard time limit of one query, in seconds (Z3 `-T:`).
 pub const TIMEOUT_SECS: u32 = 60;
@@ -21,13 +29,18 @@ pub const TIMEOUT_SECS: u32 = 60;
 /// The memory limit of one query, in MB (Z3 `-memory:`).
 pub const MEMORY_MB: u32 = 1024;
 
-/// The pinned Z3 version.
-pub fn version() -> &'static str {
+/// The value of the pin file's line `key`.
+fn pinned(key: &str) -> &'static str {
     PIN.lines()
-        .filter_map(|l| l.strip_prefix("version "))
+        .filter_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
         .map(str::trim)
         .next()
-        .expect("scripts/smt/z3.pin names a version")
+        .unwrap_or_else(|| panic!("scripts/smt/z3.pin has a `{key}` line"))
+}
+
+/// The pinned Z3 version.
+pub fn version() -> &'static str {
+    pinned("version")
 }
 
 /// What the solver printed for one query.
@@ -39,29 +52,65 @@ pub struct Answer {
     pub secs: f64,
 }
 
-/// The Z3 binary.
+/// The pinned Z3 binary, checked.
 #[derive(Clone, Debug)]
 pub struct Z3 {
     bin: PathBuf,
 }
 
+/// Check that `bin` is the pinned binary: its SHA-256 and its version line.
+fn verify(bin: &Path) -> Result<(), String> {
+    let missing = || format!("{} is missing (run scripts/smt/setup.sh)", bin.display());
+    if !bin.is_file() {
+        return Err(missing());
+    }
+    let out = Command::new("sha256sum")
+        .arg(bin)
+        .output()
+        .map_err(|e| format!("sha256sum: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let sum = text.split_whitespace().next().unwrap_or_default();
+    if !out.status.success() || sum != pinned("binary_sha256") {
+        return Err(format!(
+            "{} has SHA-256 {sum}, not the pinned {} (run scripts/smt/setup.sh)",
+            bin.display(),
+            pinned("binary_sha256")
+        ));
+    }
+    let out = Command::new(bin)
+        .arg("--version")
+        .output()
+        .map_err(|e| format!("{}: {e}", bin.display()))?;
+    let line = String::from_utf8_lossy(&out.stdout);
+    let want = format!("Z3 version {} ", version());
+    match out.status.success() && line.starts_with(&want) {
+        true => Ok(()),
+        false => Err(format!(
+            "{} says `{}`, not `{want}`",
+            bin.display(),
+            line.trim()
+        )),
+    }
+}
+
 impl Z3 {
-    /// The pinned binary under `RECANT_TOOLS` (default
-    /// `/data/Dev/recant-tools`); an error if it is not there.
+    /// The pinned binary under `RECANT_TOOLS` (default in
+    /// `config/tools-dir`), checked once per process; an error if it is
+    /// missing or not the pinned one.
     pub fn from_env() -> Result<Z3, String> {
-        let root = std::env::var_os("RECANT_TOOLS")
-            .map_or_else(|| PathBuf::from("/data/Dev/recant-tools"), PathBuf::from);
-        let bin = root.join(format!("z3-{}", version())).join("bin/z3");
-        match bin.is_file() {
-            true => Ok(Z3 { bin }),
-            false => Err(format!(
-                "{} is missing (run scripts/smt/setup.sh)",
-                bin.display()
-            )),
-        }
+        static CHECKED: OnceLock<Result<Z3, String>> = OnceLock::new();
+        CHECKED
+            .get_or_init(|| {
+                let root = std::env::var_os("RECANT_TOOLS")
+                    .map_or_else(|| PathBuf::from(DEFAULT_TOOLS.trim()), PathBuf::from);
+                let bin = root.join(format!("z3-{}", version())).join("bin/z3");
+                verify(&bin).map(|()| Z3 { bin })
+            })
+            .clone()
     }
 
-    /// Run `script` with the limits; an error when Z3 reports one.
+    /// Run `script` with the limits; an error when Z3 reports one or does
+    /// not exit cleanly (a `timeout` answer is an answer, not an error).
     pub fn run(&self, script: &str) -> Result<Answer, String> {
         let start = Instant::now();
         let mut child = Command::new("nice")
@@ -76,18 +125,20 @@ impl Z3 {
             .spawn()
             .map_err(|e| format!("{}: {e}", self.bin.display()))?;
         let mut stdin = child.stdin.take().ok_or("no stdin")?;
-        stdin
-            .write_all(script.as_bytes())
-            .map_err(|e| format!("writing the query: {e}"))?;
-        drop(stdin);
+        let query = script.to_string();
+        // write from a thread, so a solver that answers before it has read
+        // the whole query never blocks on a full output pipe
+        let writer = std::thread::spawn(move || stdin.write_all(query.as_bytes()));
         let out = child
             .wait_with_output()
             .map_err(|e| format!("waiting for z3: {e}"))?;
+        let written = writer.join().map_err(|_| "the writer thread panicked")?;
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&out.stderr);
-        if stdout.contains("(error") || !stderr.trim().is_empty() {
-            return Err(format!("z3 reports an error:\n{stdout}{stderr}"));
+        if !out.status.success() || stdout.contains("(error") || !stderr.trim().is_empty() {
+            return Err(format!("z3 fails ({}):\n{stdout}{stderr}", out.status));
         }
+        written.map_err(|e| format!("writing the query: {e}"))?;
         Ok(Answer {
             stdout,
             secs: start.elapsed().as_secs_f64(),

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetch and build the ASAP7 SPICE toolchain for crates/recant-spice (#14).
 #
-# Everything goes to RECANT_TOOLS (default /data/Dev/recant-tools), outside
+# Everything goes to RECANT_TOOLS (default in config/tools-dir), outside
 # the repository. Every download is pinned (release, package version or git
 # commit) and checked against its SHA-256. No root needed.
 #
@@ -15,7 +15,7 @@
 # Usage: scripts/spice/setup.sh
 set -euo pipefail
 
-T=${RECANT_TOOLS:-/data/Dev/recant-tools}
+T=${RECANT_TOOLS:-$(cat "$(dirname "${BASH_SOURCE[0]}")/../../config/tools-dir")}
 mkdir -p "$T"/dl "$T"/prefix/openvaf "$T"/src/va "$T"/src/asap7-models "$T"/asap7-lib
 
 VA=https://raw.githubusercontent.com/dwarning/VA-Models/6099b4e12e6f66ff530f59b8d01fb909094be85a/code/bsimcmg/vacode

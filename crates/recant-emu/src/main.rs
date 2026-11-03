@@ -6,17 +6,20 @@ use recant_emu::asm::assemble;
 use recant_emu::check::check;
 use recant_emu::disasm::disassemble;
 use recant_emu::machine::Dir;
-use recant_emu::step::step;
+use recant_emu::step::{DEFAULT_STEPS, step};
 use recant_emu::trace;
 
-const USAGE: &str =
-    "usage: recant-emu [--trace] [--backward] [--steps N] [--check | --disasm] FILE.s
+fn usage() -> String {
+    format!(
+        "usage: recant-emu [--trace] [--backward] [--steps N] [--check | --disasm] FILE.s
 
   --trace      print one line per step
   --backward   start in the backward direction (overrides .dir)
-  --steps N    stop after at most N steps (default 1000000)
+  --steps N    stop after at most N steps (default {DEFAULT_STEPS})
   --check      run, back-run, and check the file's .expect directives
-  --disasm     print the assembled program and exit";
+  --disasm     print the assembled program and exit"
+    )
+}
 
 /// Command-line options.
 struct Opts {
@@ -32,7 +35,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         trace: false,
         backward: false,
-        steps: 1_000_000,
+        steps: DEFAULT_STEPS,
         check: false,
         disasm: false,
         file: String::new(),
@@ -106,11 +109,11 @@ fn main() -> ExitCode {
     let o = match parse(&args) {
         Ok(o) => o,
         Err(e) if e.is_empty() => {
-            println!("{USAGE}");
+            println!("{}", usage());
             return ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("recant-emu: {e}\n{USAGE}");
+            eprintln!("recant-emu: {e}\n{}", usage());
             return ExitCode::FAILURE;
         }
     };

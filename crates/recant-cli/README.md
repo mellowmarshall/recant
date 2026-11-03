@@ -1,0 +1,97 @@
+# recant-cli: the `recant` compiler driver
+
+The binary `recant` (issue #125) ties the stage crates together. It only
+calls them; every rule, table and message is in its stage crate:
+
+| Stage | Crate | Call |
+|---|---|---|
+| Parse and check, diagnostics | `crates/recant-syntax` | `parse`, `parse_checked`, `render::human_all`, `render::json_all` |
+| Lower to R-MIR, its form, its text | `crates/recant-mir` | `lower::lower`, `wf::check`, `print::print` |
+| Run on R-MIR | `crates/recant-mir` | `interp::run` (core.bend's `exec`: fuel, budget, stops) |
+| Compile to PISA-T | `crates/recant-backend` | `compile` |
+| Run on the emulator | `crates/recant-backend`, `crates/recant-emu` | `Compiled::load`, `Compiled::run` (a hard step limit) |
+| Run lines, words, stores | `crates/recant-syntax` | `runs::store`, `runs::word`, `runs::Outcome`, `runs::DEFAULT_FUEL`, `runs::DEFAULT_BUDGET` |
+
+This file is the crate's documentation (the library root includes it;
+`src/main.rs` only calls `recant_cli::main_with`). `recant --help` prints
+the synopsis, the flags with their defaults and the exit codes
+(`src/exit.rs` is their one table; the tests read the codes from it).
+
+## Commands
+
+- `recant check FILE.rc [--json]`: parse and check. Diagnostics go to
+  stderr as `FILE:LINE:COL: ID NAME: MESSAGE`, with the codes of
+  `spec/lang/DIAGNOSTICS.md`. With `--json`, stdout gets exactly
+  `recant_syntax::render::json_all` of the diagnostics (`[]` for a clean
+  file) and stderr nothing.
+- `recant mir FILE.rc`: print the R-MIR of the program (`recant_mir::print`).
+- `recant build FILE.rc [-o OUT.s]`: the PISA-T v0.1 assembly of the
+  program, on stdout or in `OUT.s`; `recant-emu` assembles and runs it.
+- `recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
+  [--fuel N] [--budget N] [--steps N]`: run `main` and print one line, the
+  RESULT of a `// run:` line (`recant_syntax::runs::Outcome`): the final
+  store `[w0, w1, ...]` in decimal, or `stop REASON`. `--backward` runs the
+  inverse program, so from a run's final store it gives the start store.
+
+## The two engines
+
+- `--engine mir` (the default) runs the R-MIR interpreter with core.bend's
+  fuel and iteration budget (`--fuel`, `--budget`, default core.bend's
+  `there_back` values, as a run line without `with`). It prints the store,
+  or `stop SAssert`, `stop SFuel` or `stop SCheck`.
+- `--engine emu` compiles the program and runs it on the emulator from
+  program index 0 (forward) or from `main_halt` (backward), for at most
+  `--steps` steps. PISA-T has no fuel and no budget, so `--fuel` and
+  `--budget` are usage errors here, and `--steps` is one for `mir`. The
+  outcome reads as `recant-backend` documents it (its README, Stops): a
+  finished run prints the store; a false assertion (`TCome` on the
+  condition register) prints `stop SAssert`; any other trap prints
+  `trap TRAP` (`TMem`: the call stack passed the data memory); a finish
+  with a register, BR or memory word not 0 prints `unclean STORE` (a
+  compiler bug, with the exit code of an R-MIR that is not well formed); no stop within the limit prints `limit N`. A run that
+  stops with `SFuel` on R-MIR has, on the emulator, the outcome of the
+  same run with more fuel.
+
+`--store` must give one word per variable (decimal or `0x` hex, as in run
+lines); without it the store is all 0. `--fuel`, `--budget` and `--steps`
+are words too. After `--` every argument is a file; `-` is a file named
+`-`. `build -o` refuses to write over its input.
+
+Diagnostics go to stderr as `FILE:LINE:COL: ID NAME: MESSAGE`, as
+`recant check` writes them. Usage errors, compile errors, file errors and
+trap positions go to stderr as `recant: ...`. A closed stdout is a file
+error; a closed stderr loses the message, never the exit code.
+
+## Tests
+
+`tests/cli/` is one test binary that runs the real `recant`
+(`CARGO_BIN_EXE_recant`), with its temporary files in
+`CARGO_TARGET_TMPDIR`:
+
+- `examples.rs`: every `// run:` line of `spec/lang/examples`, read with
+  `recant_syntax::runs` (the one source of the results). Both engines give
+  the stated result forward; a finished line also runs backward from its
+  result to its start on both, and with no fuel stops with `SFuel`;
+  backward from each line's start the two engines agree. A line that stops with `SFuel` gives on the
+  emulator what R-MIR gives with more fuel and budget. `build` output
+  assembles in `recant-emu`, `-o` writes the same text, and `mir` prints
+  `recant_mir::print` of the lowered program.
+- `diagnostics.rs`: `check --json` prints exactly the library's JSON for
+  real examples with mistakes that give every code of
+  `recant_syntax::diag::CODES`, and for the clean examples; the human form
+  and the exit codes; `mir`, `build` and `run` stop at diagnostics.
+- `usage.rs`: usage errors, the help text and the exit-code table.
+
+## Open design points
+
+The owner did not decide these. The choices below can be reversed.
+
+1. **Exit codes** are one per kind of outcome (`src/exit.rs`), not the
+   0/1/2 of `recant-syntax` and `recant-emu`.
+2. **Engine-only flags are errors** for the other engine, rather than being
+   ignored.
+3. **A store of the wrong width** is a usage error before the run, rather
+   than R-MIR's `SCheck` (the emulator would read it silently).
+4. **The emulator's default step limit** is `recant_emu::step::DEFAULT_STEPS`,
+   shared with the `recant-emu` command line; `--steps` is a word, so at
+   most 2^32 - 1.

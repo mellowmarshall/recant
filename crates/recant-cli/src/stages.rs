@@ -1,0 +1,158 @@
+//! The stages a command goes through, each one a call of its crate: read
+//! the file, parse and check it (recant-syntax), lower it to R-MIR and
+//! check the form (recant-mir), compile it (recant-backend), and run it on
+//! the R-MIR interpreter or on the emulator. A stage that fails says why on
+//! stderr and gives the [`Exit`] of the command.
+
+use crate::args::{Engine, HINT, RunOpts};
+use crate::exit::Exit;
+use recant_backend::exec::Outcome as Emu;
+use recant_backend::{Compiled, compile};
+use recant_emu::machine::Dir as EmuDir;
+use recant_emu::trace::step_pc;
+use recant_mir::interp::{Stop, run as interp};
+use recant_mir::ir::{Dir, Module};
+use recant_mir::{lower::lower, wf};
+use recant_syntax::diag::Diagnostic;
+use recant_syntax::render::human_all;
+use recant_syntax::runs::Outcome;
+
+/// Say `msg` on stderr as `recant: MSG`, and fail with `exit`.
+pub fn fail(exit: Exit, msg: impl std::fmt::Display) -> Exit {
+    warn!("recant: {msg}");
+    exit
+}
+
+/// The source of `file`.
+pub fn read(file: &str) -> Result<String, Exit> {
+    std::fs::read_to_string(file).map_err(|e| fail(Exit::Io, format!("{file}: {e}")))
+}
+
+/// Print `ds` for people on stderr, each line `FILE:LINE:COL: ...`.
+pub fn report(file: &str, ds: &[Diagnostic], src: &str) {
+    for line in human_all(ds, src).lines() {
+        warn!("{file}:{line}");
+    }
+}
+
+/// The checked program of `src`, lowered to R-MIR.
+pub fn module(file: &str, src: &str) -> Result<Module, Exit> {
+    let ds = match recant_syntax::parse(src) {
+        Ok(p) => match lower(&p) {
+            Ok(m) => return Ok(m),
+            Err(ds) => ds,
+        },
+        Err(ds) => ds,
+    };
+    report(file, &ds, src);
+    Err(Exit::Diagnostics)
+}
+
+/// Run `f` on the checked form of `m`; a lowered module that is not well
+/// formed is a compiler bug.
+pub fn checked<T>(m: &Module, f: impl FnOnce(&wf::Checked) -> Result<T, Exit>) -> Result<T, Exit> {
+    match wf::check(m) {
+        Ok(c) => f(&c),
+        Err(es) => {
+            for e in &es {
+                warn!("recant: R-MIR: {e}");
+            }
+            Err(fail(
+                Exit::Internal,
+                "the lowered R-MIR is not well formed (a compiler bug)",
+            ))
+        }
+    }
+}
+
+/// The PISA-T program of `c`.
+pub fn build(c: &wf::Checked) -> Result<Compiled, Exit> {
+    compile(c).map_err(|e| fail(Exit::Compile, e))
+}
+
+/// The start store of a run: the given one, which must have one word per
+/// variable, or all 0.
+fn start(m: &Module, o: &RunOpts) -> Result<Vec<u32>, Exit> {
+    let n = m.vars.len();
+    match &o.store {
+        None => Ok(vec![0; n]),
+        Some(s) if s.len() == n => Ok(s.clone()),
+        Some(s) => Err(fail(
+            Exit::Usage,
+            format!(
+                "--store has {} words; the program has {n} variables ({}) {HINT}",
+                s.len(),
+                m.vars.join(" ")
+            ),
+        )),
+    }
+}
+
+/// Write `text` to stdout; a closed or failing stdout is [`Exit::Io`].
+pub fn say(text: &str) -> Result<(), Exit> {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    o.write_all(text.as_bytes())
+        .and_then(|()| o.flush())
+        .map_err(|e| fail(Exit::Io, format!("stdout: {e}")))
+}
+
+/// Run `main` of `m` as `o` says. Print the result on stdout as a run
+/// line's RESULT (or, on the emulator, the trap, `unclean STORE` or the
+/// step limit); the exit says how the run ended.
+pub fn run(m: &Module, o: &RunOpts) -> Result<Exit, Exit> {
+    let store = start(m, o)?;
+    let (line, exit) = checked(m, |c| match o.engine {
+        Engine::Mir => {
+            let dir = [Dir::Forward, Dir::Backward][usize::from(o.backward)];
+            Ok(result(interp(c, dir, o.fuel, o.budget, &store)))
+        }
+        Engine::Emu => {
+            let b = build(c)?;
+            let dir = [EmuDir::Forward, EmuDir::Backward][usize::from(o.backward)];
+            Ok(emulated(&b, b.run(b.load(&store, dir), o.steps), o.steps))
+        }
+    })?;
+    say(&format!("{line}\n"))?;
+    Ok(exit)
+}
+
+/// An R-MIR result as a run line writes it, and its exit.
+fn result(r: Result<Vec<u32>, Stop>) -> (String, Exit) {
+    match r {
+        Ok(ws) => (Outcome::Ok(ws).to_string(), Exit::Ok),
+        Err(why) => (
+            Outcome::Stop(why.name().to_string()).to_string(),
+            Exit::Stop,
+        ),
+    }
+}
+
+/// An emulator outcome as the driver prints it (recant-backend README,
+/// Stops), and its exit; where it stopped goes to stderr.
+fn emulated(b: &Compiled, out: Emu, steps: u64) -> (String, Exit) {
+    match out {
+        Emu::Done(ws) => result(Ok(ws)),
+        Emu::Assert(at) => {
+            warn!(
+                "recant: TCome at program index {}: an assertion is false (recant-backend README, Stops)",
+                step_pc(&at)
+            );
+            result(Err(Stop::Assert))
+        }
+        Emu::Trap(t, at) => {
+            warn!("recant: {t} at program index {}", step_pc(&at));
+            (format!("trap {t}"), Exit::Trap)
+        }
+        Emu::Unclean(at) => {
+            warn!(
+                "recant: the run finished with a register, BR or a data word not 0 (a compiler bug)"
+            );
+            (
+                format!("unclean {}", Outcome::Ok(b.store(&at))),
+                Exit::Internal,
+            )
+        }
+        Emu::Limit => (format!("limit {steps}"), Exit::Limit),
+    }
+}

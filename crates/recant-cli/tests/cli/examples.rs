@@ -1,0 +1,161 @@
+//! Every `// run:` line of spec/lang/examples through `recant run`, on
+//! R-MIR and on the emulator, forward and backward; `mir` and `build` give
+//! the stage crates' text, and the built assembly assembles.
+
+use crate::support::{Temp, csv, examples, recant};
+use recant_backend::compile;
+use recant_cli::exit::Exit;
+use recant_emu::asm::assemble;
+use recant_mir::interp::Stop;
+use recant_mir::{lower::lower, print::print, wf};
+use recant_syntax::runs::{Outcome, outcome};
+use std::path::Path;
+
+/// Fuel and budget for running again a line that stops with `SFuel`: on
+/// the emulator (no fuel) it has the outcome of the run with more fuel.
+const GENEROUS: u32 = 64;
+
+/// `recant run FILE --store START` with `flags`: the printed outcome, and
+/// the exit code that goes with it.
+fn run(file: &Path, start: &[u32], flags: &[&str]) -> Outcome {
+    let store = csv(start);
+    let mut args = vec!["run", file.to_str().expect("UTF-8 path"), "--store", &store];
+    args.extend(flags);
+    let r = recant(&args);
+    let got = outcome(&r.out).unwrap_or_else(|e| panic!("{args:?}: {e}: {r:?}"));
+    let code = match got {
+        Outcome::Ok(_) => Exit::Ok,
+        Outcome::Stop(_) => Exit::Stop,
+    };
+    assert_eq!(r.code, code, "{args:?}: {r:?}");
+    assert_eq!(r.out.lines().count(), 1, "{args:?}: one line: {r:?}");
+    got
+}
+
+#[test]
+fn every_run_line_holds_on_both_engines_forward_and_backward() {
+    let (mut lines, mut finished, mut fuel, mut stops) = (0, 0, 0, 0);
+    let emu = ["--engine", "emu"];
+    for ex in examples() {
+        for r in &ex.runs {
+            let name = format!("{} {:?}", ex.file, r.start);
+            let (f, b) = (r.fuel.to_string(), r.budget.to_string());
+            let mir = ["--fuel", f.as_str(), "--budget", b.as_str()];
+            assert_eq!(run(&ex.path, &r.start, &mir), r.want, "{name}: mir");
+            // the emulator has no fuel: a line that stops with SFuel has
+            // the outcome of the same run with more fuel
+            let on_emu = match &r.want {
+                Outcome::Stop(why) if why == Stop::Fuel.name() => {
+                    fuel += 1;
+                    let more = generous(&ex.path, &r.start, &[]);
+                    assert_ne!(
+                        more, r.want,
+                        "{name}: still SFuel at fuel and budget {GENEROUS}"
+                    );
+                    more
+                }
+                want => want.clone(),
+            };
+            assert_eq!(run(&ex.path, &r.start, &emu), on_emu, "{name}: emu");
+            lines += 1;
+            let Outcome::Ok(end) = &r.want else {
+                stops += 1;
+                continue;
+            };
+            // backward from the result gives the start, on both engines
+            let back = Outcome::Ok(r.start.clone());
+            let mir_back = [&mir[..], &["--backward"]].concat();
+            assert_eq!(run(&ex.path, end, &mir_back), back, "{name}: mir back");
+            let emu_back = [&emu[..], &["--backward"]].concat();
+            assert_eq!(run(&ex.path, end, &emu_back), back, "{name}: emu back");
+            // with no fuel the inverse program stops at once
+            let none = run(&ex.path, end, &["--backward", "--fuel", "0"]);
+            assert_eq!(none, Outcome::Stop(Stop::Fuel.name().into()), "{name}");
+            finished += 1;
+        }
+    }
+    eprintln!("{lines} run lines: {finished} finished, {stops} stops ({fuel} SFuel)");
+    assert!(
+        finished > 0 && stops > fuel && fuel > 0,
+        "every kind of line is there"
+    );
+}
+
+/// R-MIR at [`GENEROUS`] fuel and budget, with `flags`.
+fn generous(file: &Path, start: &[u32], flags: &[&str]) -> Outcome {
+    let g = GENEROUS.to_string();
+    run(
+        file,
+        start,
+        &[&["--fuel", &g, "--budget", &g], flags].concat(),
+    )
+}
+
+/// Backward from each line's start store (no stated result): where R-MIR
+/// finishes or stops with `SAssert` at generous fuel, the emulator gives
+/// the same (recant-backend README, Stops); some of these runs stop.
+#[test]
+fn backward_from_every_start_the_engines_agree() {
+    let (mut agreed, mut stops) = (0, 0);
+    for ex in examples() {
+        for r in &ex.runs {
+            let mir = generous(&ex.path, &r.start, &["--backward"]);
+            if mir == Outcome::Stop(Stop::Fuel.name().into()) {
+                continue;
+            }
+            let emu = run(&ex.path, &r.start, &["--backward", "--engine", "emu"]);
+            assert_eq!(emu, mir, "{} {:?} backward", ex.file, r.start);
+            agreed += 1;
+            stops += usize::from(matches!(mir, Outcome::Stop(_)));
+        }
+    }
+    assert!(agreed > 0 && stops > 0, "{agreed} agree, {stops} stop");
+}
+
+#[test]
+fn mir_and_build_print_the_stage_crates_text() {
+    for ex in examples() {
+        let p = ex.path.to_str().expect("UTF-8 path");
+        let prog = recant_syntax::parse(&ex.src).expect("the example parses");
+        let m = lower(&prog).expect("the example checks");
+        let mir = recant(&["mir", p]);
+        assert_eq!((mir.code, mir.err.as_str()), (Exit::Ok, ""), "{}", ex.file);
+        assert_eq!(mir.out, print(&m), "{}", ex.file);
+        let built = recant(&["build", p]);
+        assert_eq!(
+            (built.code, built.err.as_str()),
+            (Exit::Ok, ""),
+            "{}",
+            ex.file
+        );
+        let c = wf::check(&m).expect("the lowered example is well formed");
+        let asm = compile(&c).expect("the example compiles").asm;
+        assert_eq!(built.out, asm, "{}", ex.file);
+        let a = assemble(&built.out).unwrap_or_else(|e| panic!("{}: {e}", ex.file));
+        assert!(a.labels.contains_key("main_halt"), "{}", ex.file);
+        let out = Temp::new(&format!("build-{}.s", ex.file));
+        let to = recant(&["build", p, "-o", out.path().to_str().expect("UTF-8")]);
+        assert_eq!(
+            (to.code, to.out.as_str(), to.err.as_str()),
+            (Exit::Ok, "", "")
+        );
+        let written = std::fs::read_to_string(out.path()).expect("-o writes the file");
+        assert_eq!(written, built.out, "{}: -o", ex.file);
+    }
+}
+
+/// Without `--store` the store is all 0, and the defaults are the run
+/// lines' (a line without `with` runs at the same fuel and budget).
+#[test]
+fn defaults_are_a_zero_store_and_the_run_line_defaults() {
+    use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL};
+    for ex in examples() {
+        let p = ex.path.to_str().expect("UTF-8 path");
+        let prog = recant_syntax::parse(&ex.src).expect("the example parses");
+        let zeros = vec![0; prog.vars.len()];
+        let (f, b) = (DEFAULT_FUEL.to_string(), DEFAULT_BUDGET.to_string());
+        let stated = run(&ex.path, &zeros, &["--fuel", &f, "--budget", &b]);
+        let bare = recant(&["run", p]);
+        assert_eq!(outcome(&bare.out), Ok(stated), "{}: {bare:?}", ex.file);
+    }
+}

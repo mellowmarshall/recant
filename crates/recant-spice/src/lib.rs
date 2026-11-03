@@ -21,19 +21,48 @@
 //! - [`tgate`]: transmission-gate on-resistance decks and their checks
 //!   (issue #86); [`tgate_sweep`] runs them over supply, flavor and corner
 //!   (binary `recant-tgate`); [`threshold`] measures the devices' |Vt|.
+//! - [`clocks`]: ideal 8-phase S2LAL power clocks and adiabatic data
+//!   drivers as PWL sources (issue #88).
+//! - [`s2lal`]: the S2LAL quad-rail cells (design note from the paper),
+//!   built from the dual-rail networks of [`s2lal_gates`]; [`s2lal_bench`]
+//!   runs them through [`s2lal_tran`] and measures energy per operation
+//!   with [`energy`], with the
+//!   loads of [`s2lal_load`] and the waveform checks of [`s2lal_checks`];
+//!   [`s2lal_static`] checks the fully static rules on the switch graph;
+//!   [`s2lal_leakage`] measures leakage at DC; [`s2lal_reference`] holds
+//!   the RC check and the conventional inverter; [`s2lal_sweep`] runs the
+//!   energy-vs-ramp sweep (resumable through [`s2lal_cache`]; fits in
+//!   [`s2lal_fit`]) and
+//!   [`s2lal_report`] (with [`s2lal_report_clocks`]) writes it (binary `recant-s2lal`).
 //! - [`presets`]: generate the ASAP7 node-preset values of `recant-sim`
 //!   from the Liberty file (binary `recant-presets`).
 
 pub mod asap7;
 pub mod calibration;
 pub mod card;
+pub mod clocks;
 pub mod compare;
 pub mod deck;
 pub mod devices;
+pub mod energy;
 pub mod liberty;
 pub mod ngspice;
 pub mod pex;
 pub mod presets;
+pub mod s2lal;
+pub mod s2lal_bench;
+pub mod s2lal_cache;
+pub mod s2lal_checks;
+pub mod s2lal_fit;
+pub mod s2lal_gates;
+pub mod s2lal_leakage;
+pub mod s2lal_load;
+pub mod s2lal_reference;
+pub mod s2lal_report;
+pub mod s2lal_report_clocks;
+pub mod s2lal_static;
+pub mod s2lal_sweep;
+pub mod s2lal_tran;
 pub mod tgate;
 pub mod tgate_sweep;
 pub mod threshold;

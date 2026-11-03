@@ -1,0 +1,99 @@
+//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|meter|null]`
+//!
+//! Runs the S2LAL slice-1 checks and the energy-vs-ramp sweep of issue #88
+//! (see `recant_spice::s2lal_sweep`), one ngspice run at a time, and writes
+//! the markdown report of `recant_spice::s2lal_report` to OUT.md. With
+//! CACHE.tsv, finished runs are kept there and a stopped sweep resumes
+//! (delete the file after changing the code). `--point`
+//! runs one cell and prints its result. Needs the tools of
+//! `scripts/spice/setup.sh` (`RECANT_TOOLS`, default
+//! `/data/Dev/recant-tools`). Exits 1 if a check fails.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use recant_spice::asap7::{self, Flavor};
+use recant_spice::clocks::{Shape, Timing};
+use recant_spice::s2lal::Cell;
+use recant_spice::s2lal_cache::Cache;
+use recant_spice::s2lal_load::Fanout;
+use recant_spice::s2lal_report;
+use recant_spice::s2lal_sweep::{self, Bench};
+
+const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|meter|null]";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let r = match args.first().map(String::as_str) {
+        Some("--point") if args.len() >= 5 => point(&args[1..]),
+        Some(p) if !p.starts_with('-') && args.len() <= 2 => report(p, args.get(1)),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match r {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn point(a: &[String]) -> Result<bool, String> {
+    let cell = Cell::ALL
+        .into_iter()
+        .find(|c| c.name() == a[0])
+        .ok_or(format!("unknown cell {}", a[0]))?;
+    let flavor = Flavor::ALL
+        .into_iter()
+        .find(|f| f.lib().eq_ignore_ascii_case(&a[1]))
+        .ok_or(format!("unknown flavor {}", a[1]))?;
+    let num = |s: &str| s.parse::<f64>().map_err(|e| format!("{s}: {e}"));
+    let opt = |k: &str| a[4..].iter().any(|x| x == k);
+    let mut t = Timing::new(num(&a[2])?, num(&a[3])?);
+    if opt("sine") {
+        t = t.with_shape(Shape::FlatTopSine);
+    }
+    let l = if opt("own") {
+        Fanout::Own
+    } else {
+        Fanout::Buffer
+    };
+    let b = Bench::load(&asap7::tools_dir(), flavor)?;
+    let start = std::time::Instant::now();
+    let o = b.run(cell, &t, l, opt("meter"), opt("null"))?;
+    let c = o.clocks();
+    println!(
+        "{} {} {} {} V ramp {:e} s: {:.4} aJ/op (clocks {:.4e} / {:.4e} J, data net {:.3e}, supply net {:.3e}), \
+swing {:.4} ({}), track {:?}, devices {:?}, loads {:.3e}, {} points, {:.1} s",
+        cell.name(),
+        a[1],
+        l.name(),
+        t.vdd,
+        t.ramp,
+        o.per_op() * 1e18,
+        c.delivered,
+        c.returned,
+        o.data.net(),
+        o.supply.net(),
+        o.swing_error,
+        o.worst,
+        o.track,
+        o.devices,
+        o.loads,
+        o.points,
+        start.elapsed().as_secs_f64()
+    );
+    Ok(o.functional() && o.tracks())
+}
+
+fn report(path: &str, cache: Option<&String>) -> Result<bool, String> {
+    let mut c = Cache::open(cache.map(PathBuf::from))?;
+    eprintln!("{} cached results", c.len());
+    let r = s2lal_sweep::run_all(&asap7::tools_dir(), &mut c, |line| eprintln!("{line}"))?;
+    std::fs::write(path, s2lal_report::render(&r)).map_err(|e| format!("{path}: {e}"))?;
+    Ok(s2lal_report::checks_pass(&r) && s2lal_report::functional_pass(&r))
+}

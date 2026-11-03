@@ -5,7 +5,7 @@
 //! placement, CTS, hold and setup repair, global and detailed routing,
 //! fillers, RC extraction with OpenRCX).
 
-use crate::design;
+use crate::design::{self, Gating};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -73,8 +73,10 @@ fn timing_reports(s: &mut String) {
     report(s, files::SKEW, "report_clock_skew -digits 3");
 }
 
-/// The place-and-route script; run it in the P&R directory.
-pub fn script(platform: &Path, libs: &[&Path], netlist: &Path) -> String {
+/// The place-and-route script; run it in the P&R directory. Clock-tree
+/// synthesis builds the tree through the clock gates of the gated design
+/// (each gated clock gets its own subtree).
+pub fn script(gating: Gating, platform: &Path, libs: &[&Path], netlist: &Path) -> String {
     let p = platform.display();
     let period = design::PERIOD_PS;
     let io = design::IO_DELAY * f64::from(period);
@@ -90,13 +92,17 @@ pub fn script(platform: &Path, libs: &[&Path], netlist: &Path) -> String {
         netlist.display(),
         design::TOP
     );
-    let _ = writeln!(s, "create_clock -name clk -period {period} [get_ports clk]");
+    let clk = crate::netlist::CLOCK_PORT;
     let _ = writeln!(
         s,
-        "set_input_delay {io} -clock clk [delete_from_list [all_inputs] [get_ports clk]]"
+        "create_clock -name clk -period {period} [get_ports {clk}]"
+    );
+    let _ = writeln!(
+        s,
+        "set_input_delay {io} -clock clk [delete_from_list [all_inputs] [get_ports {clk}]]"
     );
     let _ = writeln!(s, "set_output_delay {io} -clock clk [all_outputs]");
-    let _ = writeln!(s, "set_dont_use {{{}}}", design::DONT_USE.join(" "));
+    let _ = writeln!(s, "set_dont_use {{{}}}", gating.dont_use().join(" "));
     let _ = writeln!(s, "source {p}/setRC.tcl");
     let _ = writeln!(
         s,

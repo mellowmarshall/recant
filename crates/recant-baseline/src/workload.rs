@@ -1,16 +1,23 @@
-//! The CRC-32 workload: its golden results from recant-workloads, and the
-//! firmware build (crates/recant-baseline/firmware). The inputs are
-//! [`crate::inputs`], the file the firmware also includes.
+//! The workloads: their golden results from recant-workloads, and the
+//! firmware build (crates/recant-baseline/firmware). Which kernel runs on
+//! which inputs is [`crate::suite`] over [`crate::inputs`], the files the
+//! firmware also includes.
 
-use crate::inputs::INPUTS;
-use crate::{elf, memory_map};
-use recant_workloads::crc32;
+use crate::{elf, memory_map, suite};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The golden results: `recant_workloads::crc32::checksum` of each input.
-pub fn golden() -> Vec<u32> {
-    INPUTS.iter().map(|i| crc32::checksum(i)).collect()
+/// The golden results of workload `index` ([`suite::NAMES`]): the suite
+/// run on the host with the recant-workloads crate's kernels.
+pub fn golden(index: usize) -> Vec<u32> {
+    let mut out = Vec::new();
+    suite::run(index, |w| out.push(w));
+    out
+}
+
+/// The index of the workload named `name`.
+pub fn index(name: &str) -> Option<usize> {
+    suite::NAMES.iter().position(|&n| n == name)
 }
 
 /// The firmware crate's directory.
@@ -23,9 +30,10 @@ pub const TARGET: &str = "riscv32im-unknown-none-elf";
 
 /// Build the firmware (`firmware` profile of the root workspace, for
 /// [`TARGET`]) into `target`, and write its memory image as `$readmemh`
-/// text to `hex`. Returns the ELF's path.
+/// text to `hex`. Returns the ELF's path, as cargo reports it (the
+/// firmware crate's one binary).
 pub fn build(target: &Path, hex: &Path) -> Result<PathBuf, String> {
-    let status = Command::new("cargo")
+    let out = Command::new("cargo")
         .args([
             "build",
             "--locked",
@@ -33,21 +41,39 @@ pub fn build(target: &Path, hex: &Path) -> Result<PathBuf, String> {
             "firmware",
             "--target",
             TARGET,
+            "--message-format=json-render-diagnostics",
         ])
         .arg("--manifest-path")
         .arg(firmware_dir().join("Cargo.toml"))
         .current_dir(firmware_dir())
         .env("CARGO_TARGET_DIR", target)
-        .status()
+        .stderr(std::process::Stdio::inherit())
+        .output()
         .map_err(|e| format!("cargo: {e}"))?;
-    if !status.success() {
-        return Err(format!("firmware build failed: {status}"));
+    if !out.status.success() {
+        return Err(format!("firmware build failed: {}", out.status));
     }
-    let elf_path = target.join(TARGET).join("firmware/crc32");
+    let elf_path = executables(&String::from_utf8_lossy(&out.stdout))
+        .pop()
+        .ok_or("the firmware build reported no executable")?;
     let bytes = std::fs::read(&elf_path).map_err(|e| format!("{}: {e}", elf_path.display()))?;
     let image = elf::memory_image(&bytes, memory_map::MEMORY_BYTES).map_err(|e| e.to_string())?;
     std::fs::write(hex, elf::readmemh(&image)).map_err(|e| format!("{}: {e}", hex.display()))?;
     Ok(elf_path)
+}
+
+/// The `"executable"` paths of cargo's JSON messages (`null` for
+/// artifacts that are not executables); cargo escapes no character of a
+/// plain path.
+pub fn executables(messages: &str) -> Vec<PathBuf> {
+    const KEY: &str = "\"executable\":\"";
+    messages
+        .lines()
+        .filter_map(|l| {
+            let rest = &l[l.find(KEY)? + KEY.len()..];
+            Some(PathBuf::from(&rest[..rest.find('"')?]))
+        })
+        .collect()
 }
 
 /// The firmware's link script, `firmware/link.x`: generated from
@@ -78,10 +104,48 @@ ASSERT(SIZEOF(.data) == 0 && SIZEOF(.bss) == 0, "the firmware has no startup cop
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inputs;
 
     #[test]
-    fn golden_values_are_the_published_ones() {
-        // zlib.crc32 of the same strings (standard_vectors.rs)
-        assert_eq!(golden(), [0xCBF4_3926, 0x414F_A339]);
+    fn golden_values_are_the_kernels_on_the_inputs() {
+        // the published values themselves are checked once, in
+        // recant-workloads' tests; here the suite must be the kernels
+        // applied to the inputs, in order
+        use recant_workloads::{adler32, crc32};
+        let crc: Vec<u32> = inputs::CRC32.iter().map(|i| crc32::checksum(i)).collect();
+        let adler: Vec<u32> = inputs::ADLER32
+            .iter()
+            .map(|i| adler32::checksum(i))
+            .collect();
+        assert_eq!(golden(index("crc32").unwrap()), crc);
+        assert_eq!(golden(index("adler32").unwrap()), adler);
+    }
+
+    #[test]
+    fn pid_golden_starts_as_worked_by_hand() {
+        let words = golden(index("pid").unwrap());
+        assert_eq!(words.len(), inputs::PID_SAMPLES / 2);
+        let u: Vec<i16> = words
+            .iter()
+            .flat_map(|w| [*w as u16 as i16, (*w >> 16) as u16 as i16])
+            .collect();
+        // u[0] = Kp e = 0.5 * 16384 (no integral yet, no derivative on the
+        // first sample); u[1]: e = 16384 - 1024 (y[1] = 8192 / 8),
+        // 0.5 e + I (0.125 * 16384) - 0.25 * 1024 = 9472
+        assert_eq!(&u[..2], &[8192, 9472]);
+        // after the step down at sample 16 the output goes negative
+        assert!(u[16..].iter().any(|&v| v < 0), "{u:?}");
+        assert!(golden(suite::NAMES.len()).is_empty());
+    }
+
+    #[test]
+    fn results_fit_the_testbench() {
+        for (w, name) in suite::NAMES.iter().enumerate() {
+            let n = golden(w).len();
+            assert!(
+                n > 0 && n <= memory_map::RESULT_WORDS,
+                "{name}: {n} results"
+            );
+        }
     }
 }

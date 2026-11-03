@@ -12,6 +12,11 @@
 
 use std::collections::HashSet;
 
+/// The adapted SDF's file name in the gate-level simulation directory.
+pub const ICARUS: &str = "final_icarus.sdf";
+/// The file that records the adaptation's [`Edits`], next to [`ICARUS`].
+pub const EDITS: &str = "final_icarus.sdf.edits";
+
 /// What [`for_icarus`] changed.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Edits {

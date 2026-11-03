@@ -1,0 +1,58 @@
+
+21. Printing statistics.
+
+=== picorv32 ===
+
+        +----------Local Count, excluding submodules.
+        |        +-Local Area, excluding submodules.
+        |        | 
+     9060        - wires
+     9442        - wire bits
+      154        - public wires
+      536        - public wire bits
+       27        - ports
+      409        - port bits
+     9340 1.29E+03 cells
+      332   29.043   AND2x2_ASAP7_75t_R
+      323   28.256   AND3x1_ASAP7_75t_R
+       57    5.817   AND4x1_ASAP7_75t_R
+       28    3.266   AND5x1_ASAP7_75t_R
+     1473  128.858   AO21x1_ASAP7_75t_R
+       47    6.853   AO221x1_ASAP7_75t_R
+        4      0.7   AO222x2_ASAP7_75t_R
+       39    5.118   AO22x1_ASAP7_75t_R
+        1    0.233   AO31x2_ASAP7_75t_R
+      147   17.146   AO32x1_ASAP7_75t_R
+        2    0.292   AO33x2_ASAP7_75t_R
+       11    1.925   AOI211x1_ASAP7_75t_R
+      220   25.661   AOI21x1_ASAP7_75t_R
+        1    0.204   AOI221x1_ASAP7_75t_R
+        8    1.166   AOI22x1_ASAP7_75t_R
+       80    5.832   BUFx2_ASAP7_75t_R
+     1953  569.495   DFFHQNx1_ASAP7_75t_R
+       45    11.81   ICGx1_ASAP7_75t_R
+      587   25.675   INVx1_ASAP7_75t_R
+      140   18.371   MAJx2_ASAP7_75t_R
+      327   28.606   NAND2x1_ASAP7_75t_R
+       17    2.726   NAND3x1_ASAP7_75t_R
+      275   24.057   NOR2x1_ASAP7_75t_R
+        1     0.16   NOR3x1_ASAP7_75t_R
+      276   32.193   OA211x2_ASAP7_75t_R
+     1417  144.619   OA21x2_ASAP7_75t_R
+       22    3.849   OA222x2_ASAP7_75t_R
+       26    3.791   OA22x2_ASAP7_75t_R
+        4    0.875   OA31x2_ASAP7_75t_R
+        4    0.583   OA33x2_ASAP7_75t_R
+      316   36.858   OAI21x1_ASAP7_75t_R
+       73   10.643   OAI22x1_ASAP7_75t_R
+      349   30.531   OR2x2_ASAP7_75t_R
+      376   32.892   OR3x1_ASAP7_75t_R
+       15    1.531   OR4x1_ASAP7_75t_R
+        2    0.233   OR5x1_ASAP7_75t_R
+        1    0.044   TIELOx1_ASAP7_75t_R
+      283   45.388   XNOR2x2_ASAP7_75t_R
+       58    9.302   XOR2x2_ASAP7_75t_R
+
+   Chip area for module '\picorv32': 1294.601940
+     of which used for sequential elements: 569.494800 (43.99%)
+

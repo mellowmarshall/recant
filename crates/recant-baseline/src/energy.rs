@@ -20,7 +20,9 @@
 //!
 //! It is informational, not a check: it leaves out leakage (0.1 % here)
 //! and the internal energy of the clock buffers (about a quarter of the
-//! total in this design), so it comes out below the report.
+//! total in the ungated design), so it comes out below the report. It
+//! assumes every flop is clocked every cycle, so it is made for the
+//! ungated design only.
 
 use crate::design;
 use crate::reports::Power;

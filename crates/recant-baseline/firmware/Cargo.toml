@@ -1,12 +1,12 @@
-# Bare-metal RV32IM firmware for the PicoRV32 baseline (#101). A member of
+# Bare-metal RV32IM firmware for the PicoRV32 baseline (#101, #109). A member of
 # the root workspace (#107): on the host it builds as a plain program that
-# prints the CRCs, so the workspace checks compile and lint it without the
+# prints the results, so the workspace checks compile and lint it without the
 # RISC-V target; recant-baseline's flow builds it with
 # `--target riscv32im-unknown-none-elf --profile firmware`, linked with
 # link.x through the root .cargo/config.toml.
 [package]
 name = "recant-baseline-firmware"
-description = "CRC-32 workload of recant-workloads, built for bare-metal RV32IM"
+description = "The recant-workloads suite (CRC-32, Adler-32, PID), built for bare-metal RV32IM"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ repository.workspace = true
 publish = false
 
 [[bin]]
-name = "crc32"
+name = "workloads"
 path = "src/main.rs"
 test = false
 bench = false

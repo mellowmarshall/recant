@@ -15,7 +15,7 @@ pub struct NetSet {
     pub loads: u64,
 }
 
-/// The data nets and the clock-network nets (`clk`, `clknet_*`).
+/// The data nets and the clock-network nets.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Parasitics {
     /// Data nets.
@@ -38,8 +38,9 @@ fn cap_unit(spec: &str) -> Result<f64, String> {
     Ok(n * unit)
 }
 
-/// Summarize a SPEF text.
-pub fn summarize(spef: &str) -> Result<Parasitics, String> {
+/// Summarize a SPEF text; a net whose name `is_clock` accepts is a
+/// clock-network net.
+pub fn summarize(spef: &str, is_clock: &dyn Fn(&str) -> bool) -> Result<Parasitics, String> {
     let mut names: HashMap<&str, &str> = HashMap::new();
     let mut unit = None;
     let mut out = Parasitics::default();
@@ -57,15 +58,11 @@ pub fn summarize(spef: &str) -> Result<Parasitics, String> {
                     .next()
                     .and_then(|s| s.parse().ok())
                     .ok_or(format!("bad line {line:?}"))?;
-                let is_clock = name == "clk" || name.starts_with("clknet_");
-                let set = if is_clock {
-                    &mut out.clock
-                } else {
-                    &mut out.data
-                };
+                let clock = is_clock(name);
+                let set = if clock { &mut out.clock } else { &mut out.data };
                 set.nets += 1;
                 set.wire_cap += cap * unit.ok_or("*D_NET before *C_UNIT")?;
-                current = Some(is_clock);
+                current = Some(clock);
                 in_conn = false;
             }
             "*CONN" => in_conn = true,

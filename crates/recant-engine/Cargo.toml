@@ -1,0 +1,19 @@
+[package]
+name = "recant-engine"
+description = "Functional model of the adiabatic engine array (#127): reversible PEs, mesh links, static configuration, controller interface, and real workload kernels mapped onto it"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+recant-sim = { path = "../recant-sim" }
+recant-spice = { path = "../recant-spice" }
+recant-workloads = { path = "../recant-workloads" }
+
+[dev-dependencies]
+recant-emu = { path = "../recant-emu" }
+
+[lints]
+workspace = true

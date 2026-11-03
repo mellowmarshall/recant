@@ -37,6 +37,16 @@ name = "recant-emu"
 version = "0.1.0"
 
 [[package]]
+name = "recant-engine"
+version = "0.1.0"
+dependencies = [
+ "recant-emu",
+ "recant-sim",
+ "recant-spice",
+ "recant-workloads",
+]
+
+[[package]]
 name = "recant-lawgen"
 version = "0.1.0"
 

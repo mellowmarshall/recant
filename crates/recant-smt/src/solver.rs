@@ -19,7 +19,7 @@ const PIN: &str = include_str!("../../../scripts/smt/z3.pin");
 pub const TIMEOUT_SECS: u32 = 60;
 
 /// The memory limit of one query, in MB (Z3 `-memory:`).
-pub const MEMORY_MB: u32 = 2048;
+pub const MEMORY_MB: u32 = 1024;
 
 /// The pinned Z3 version.
 pub fn version() -> &'static str {

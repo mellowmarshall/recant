@@ -8,7 +8,7 @@
 use crate::support::{demangled, examples, ir, lifted, targets};
 use recant_mir::ir::Dir;
 use recant_mir::wf;
-use recant_smt::llvm_bv;
+use recant_smt::llvm_bv::{self, LlvmError};
 use recant_smt::llvm_ir;
 use recant_smt::rmir::{EncodeError, encode};
 use recant_smt::smtlib::{Script, Sort};
@@ -112,7 +112,7 @@ fn lifted_loops_are_refused_where_the_llvm_control_flow_has_a_cycle() {
         let f = llvm_ir::read(ir::ir(), &sym).unwrap_or_else(|e| panic!("{what}: {e}"));
         let cyclic = match llvm_bv::encode(&mut Script::new(), &f, "p") {
             Ok(_) => false,
-            Err(e) if e.contains("cycle") || e.contains("a loop") => true,
+            Err(LlvmError::Loop(_)) => true,
             Err(e) => panic!("{what}: the LLVM reading fails: {e}"),
         };
         let c = l.checked().expect("checked");

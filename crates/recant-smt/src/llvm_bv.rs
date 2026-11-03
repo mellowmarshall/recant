@@ -12,11 +12,12 @@
 //! poison when its condition or the chosen operand is.
 //!
 //! **Undefined behaviour.** A branch on poison and an `llvm.assume` that
-//! is false or poison. These, a result that is poison and parameters
-//! outside their `range`, are the [`Reading::pre`] preconditions: on any
-//! input that breaks one, LLVM lets the function do anything, so a lifted
-//! program may give any word there. Each is a named assertion of the
-//! query, never hidden.
+//! is false or poison. These, and parameters outside their `range`, are
+//! the [`Reading::pre`] preconditions: on any input that breaks one, LLVM
+//! lets the function do anything, so a lifted program may give any word
+//! there. Each is a named assertion of the query, never hidden. A poison
+//! result is not undefined behaviour: [`Reading::ret_poison`] waives only
+//! the result word, which any word refines.
 //!
 //! **Choices.** `undef` reads as 0, and `freeze` of poison gives the bits
 //! its operand computes ignoring poison (wrapped arithmetic, 0 for an
@@ -37,6 +38,29 @@ struct V {
     w: u32,
 }
 
+/// Why a function is not read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LlvmError {
+    /// Its control flow has a cycle (a loop).
+    Loop(String),
+    /// Anything else outside the reading.
+    Refused(String),
+}
+
+impl From<String> for LlvmError {
+    fn from(m: String) -> Self {
+        LlvmError::Refused(m)
+    }
+}
+
+impl std::fmt::Display for LlvmError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LlvmError::Loop(m) | LlvmError::Refused(m) => f.write_str(m),
+        }
+    }
+}
+
 /// The encoded function.
 #[derive(Clone, Debug)]
 pub struct Reading {
@@ -44,18 +68,20 @@ pub struct Reading {
     pub params: Vec<String>,
     /// The result's bits, of width [`Func::ret_width`].
     pub ret: String,
+    /// A `Bool` term: the result is poison, so any word refines it.
+    pub ret_poison: String,
     /// The preconditions: each a name and a `Bool` term.
     pub pre: Vec<(String, String)>,
 }
 
 /// Encode `f`, declaring its parameters as `<prefix>0`, `<prefix>1`, ...
-pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, String> {
+pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmError> {
     let mut env: HashMap<String, V> = HashMap::new();
     let mut pre = Vec::new();
     let mut params = Vec::new();
     for (i, p) in f.params.iter().enumerate() {
         if !p.noundef {
-            return Err(format!("parameter %{} is not noundef", p.name));
+            return Err(format!("parameter %{} is not noundef", p.name).into());
         }
         let x = s.declare(&format!("{prefix}{i}"), Sort::Bv(p.width));
         if let Some(r) = p.range {
@@ -139,13 +165,18 @@ pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, String>
         poison = or(&[poison, not(&within(&bits, f.ret_width, r))]);
     }
     let ret = s.define("ret", Sort::Bv(f.ret_width), &bits);
-    pre.push(("pre_result_not_poison".to_string(), not(&poison)));
-    Ok(Reading { params, ret, pre })
+    let ret_poison = s.define("ret_poison", Sort::Bool, &poison);
+    Ok(Reading {
+        params,
+        ret,
+        ret_poison,
+        pre,
+    })
 }
 
 /// The blocks in an order where every edge goes forward; an error on a
 /// cycle (a loop).
-fn order(f: &Func) -> Result<Vec<usize>, String> {
+fn order(f: &Func) -> Result<Vec<usize>, LlvmError> {
     let index: HashMap<&str, usize> = f
         .blocks
         .iter()
@@ -175,7 +206,10 @@ fn order(f: &Func) -> Result<Vec<usize>, String> {
     }
     let (mut ready, mut out) = (vec![0usize], Vec::new());
     if indeg[0] != 0 {
-        return Err("the entry block has predecessors (a loop)".to_string());
+        return Err(LlvmError::Loop(format!(
+            "@{}: the entry block has predecessors (a loop)",
+            f.name
+        )));
     }
     while let Some(b) = ready.pop() {
         out.push(b);
@@ -188,10 +222,10 @@ fn order(f: &Func) -> Result<Vec<usize>, String> {
     }
     match out.len() == f.blocks.len() {
         true => Ok(out),
-        false => Err(format!(
+        false => Err(LlvmError::Loop(format!(
             "@{} has a cycle (a loop): slice 1 encodes loop-free code only",
             f.name
-        )),
+        ))),
     }
 }
 

@@ -2,13 +2,22 @@
 //! from the kept files: `invert` for every procedure of the examples and
 //! every lifted function that the encoder takes, `lift` for every lifted
 //! function whose IR is loop-free. Each prints its table (the solver times
-//! and the query sizes). Needs Z3 (scripts/smt/setup.sh).
+//! and the query sizes). Negative controls show that a wrong claim on the
+//! same real programs is refuted, with a counterexample that the
+//! interpreter and native execution confirm. Needs Z3
+//! (scripts/smt/setup.sh).
 
 use crate::support::{cert_dir, demangled, examples, ir, lifted, targets, z3};
+use recant_lift_kernels as k;
+use recant_mir::interp::run;
+use recant_mir::ir::Dir;
 use recant_mir::wf;
-use recant_smt::cert::{self, Certificate, Outcome};
+use recant_smt::cert::{self, Certificate, Claim, LiftError, Outcome};
+use recant_smt::llvm_bv;
 use recant_smt::llvm_ir;
-use recant_smt::rmir::{EncodeError, Target};
+use recant_smt::model::Val;
+use recant_smt::rmir::{EncodeError, Target, encode};
+use recant_smt::smtlib::{Script, Sort, and, eq, not};
 
 /// Prove every certificate, keep it, check the kept file again; print a
 /// line per certificate and a summary; gives how many were proved.
@@ -28,7 +37,7 @@ fn prove_all(test: &str, certs: &[Certificate]) -> usize {
         let again = cert::recheck(&z3, &path).unwrap_or_else(|e| panic!("{e}"));
         let form = if v.abstracted { "abstract" } else { "exact" };
         println!(
-            "{test}: {:<44} unsat ({form:<8}) in {:>6.3} s (recheck {:>6.3} s), {:>7} bytes",
+            "{test}: {:<44} proved ({form:<8}) in {:>6.3} s (recheck {:>6.3} s), {:>7} bytes",
             c.name,
             v.secs,
             again,
@@ -40,12 +49,12 @@ fn prove_all(test: &str, certs: &[Certificate]) -> usize {
         }
     }
     println!(
-        "{test}: {} certificates proved and rechecked, {total:.3} s in all; largest query {} ({} bytes); kept in {}",
+        "{test}: {} certificates proved and rechecked, {total:.3} s in all; largest query {} ({} bytes)",
         certs.len(),
         largest.1,
         largest.0,
-        dir.display()
     );
+    std::fs::remove_dir_all(&dir).ok();
     certs.len()
 }
 
@@ -92,9 +101,9 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
         let what = demangled(&sym);
         let f = llvm_ir::read(ir::ir(), &sym).unwrap_or_else(|e| panic!("{what}: {e}"));
         let c = l.checked().expect("checked");
-        match cert::lift(&f, &c, &l.inputs, &what) {
+        match cert::lift(&f, &c, &l.inputs, l.out_width, &what) {
             Ok(cert) => certs.push(cert),
-            Err(e) if e.contains("loop") => refused.push(format!("{what}: {e}")),
+            Err(LiftError::Loop(e)) => refused.push(format!("{what}: {e}")),
             Err(e) => panic!("{what}: {e}"),
         }
     }
@@ -103,4 +112,113 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
     }
     let n = prove_all("lift", &certs);
     assert!(n >= 10, "{n} lift certificates");
+}
+
+/// The preconditions are no loophole on the real functions: every one but
+/// the parameter ranges follows from the ranges, so no input that rustc's
+/// caller may pass is left out of a lift certificate.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn lift_preconditions_exclude_no_valid_input() {
+    let z3 = z3();
+    let mut checked = 0;
+    for sym in llvm_ir::defines(ir::ir()) {
+        if recant_lift::lift(ir::ir(), &sym).is_err() {
+            continue;
+        }
+        let f = llvm_ir::read(ir::ir(), &sym).expect("read");
+        let mut s = Script::new();
+        let Ok(r) = llvm_bv::encode(&mut s, &f, "p") else {
+            continue;
+        };
+        let (ranges, rest): (Vec<_>, Vec<_>) =
+            r.pre.iter().partition(|(n, _)| n.starts_with("pre_range_"));
+        for (n, t) in &ranges {
+            s.assert_named(n, t);
+        }
+        s.raw("(check-sat)");
+        let rest: Vec<String> = rest.iter().map(|(_, t)| t.clone()).collect();
+        s.assert(&not(&and(&rest)));
+        s.raw("(check-sat)");
+        let ans = z3.run(s.text()).expect("z3");
+        let got: Vec<&str> = ans.stdout.split_whitespace().collect();
+        assert_eq!(got, ["sat", "unsat"], "{}: {rest:?}", demangled(&sym));
+        checked += 1;
+    }
+    assert!(checked >= 10, "{checked} functions");
+}
+
+/// The word of a counterexample value.
+fn word(cex: &[(String, Val)], i: usize) -> u32 {
+    match cex[i].1 {
+        Val::Bv(b) => b as u32,
+        Val::Bool(_) => panic!("a word"),
+    }
+}
+
+/// A wrong lift claim on real code: the LLVM `qr_a` against the lifted
+/// `qr_b` (the same signature). It is refuted, and on the counterexample
+/// the lifted `qr_b`, run by the interpreter, gives native `qr_b`, not
+/// native `qr_a`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_wrong_lift_claim_is_refuted_with_a_real_counterexample() {
+    let all = lifted();
+    let find = |p: &str| all.iter().find(|(s, _)| demangled(s) == p).expect(p);
+    let ((qa, _), (_, lb)) = (find("kernels::qr_a"), find("kernels::qr_b"));
+    let f = llvm_ir::read(ir::ir(), qa).expect("read");
+    let c = lb.checked().expect("checked");
+    let wrong = cert::lift(&f, &c, &lb.inputs, lb.out_width, "qr_a as qr_b").expect("built");
+    let Outcome::Refuted(cex) = cert::prove(&z3(), &wrong).expect("decided").outcome else {
+        panic!("the wrong claim is not refuted");
+    };
+    let a: Vec<u32> = (0..4).map(|i| word(&cex, i)).collect();
+    let end = run(&c, Dir::Forward, recant_lift::FUEL, 0, &lb.store(&a)).expect("runs");
+    let (na, nb) = (
+        k::qr_a(a[0], a[1], a[2], a[3]),
+        k::qr_b(a[0], a[1], a[2], a[3]),
+    );
+    println!(
+        "refuted: qr_a as qr_b at {a:x?}: lifted qr_b gives {:x}, native qr_a {na:x}",
+        end[lb.out()]
+    );
+    assert_eq!(end[lb.out()], nb);
+    assert_ne!(nb, na);
+}
+
+/// A wrong invert claim on real code: the ChaCha quarter round run twice
+/// forward does not give its start back. It is refuted, and the
+/// interpreter confirms the counterexample.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_wrong_invert_claim_is_refuted_with_a_real_counterexample() {
+    let ex = examples()
+        .into_iter()
+        .find(|e| e.file == "chacha_quarter_round.rc")
+        .expect("the example");
+    let c = wf::check(&ex.module).expect("checked");
+    let mut s = Script::new();
+    let x: Vec<String> = (0..ex.module.vars.len())
+        .map(|i| s.declare(&format!("x{i}"), Sort::Bv(32)))
+        .collect();
+    let one = encode(&mut s, &c, Target::Main, Dir::Forward, &x).expect("encoded");
+    let two = encode(&mut s, &c, Target::Main, Dir::Forward, &one.store).expect("encoded");
+    s.raw("(check-sat)");
+    let same: Vec<String> = two.store.iter().zip(&x).map(|(a, b)| eq(a, b)).collect();
+    s.assert(&not(&and(&same)));
+    s.raw("(check-sat)");
+    let wrong = Certificate {
+        claim: Claim::Invert,
+        name: "the quarter round as its own inverse".to_string(),
+        query: s.text().to_string(),
+        inputs: x,
+    };
+    let Outcome::Refuted(cex) = cert::prove(&z3(), &wrong).expect("decided").outcome else {
+        panic!("the wrong claim is not refuted");
+    };
+    let start: Vec<u32> = (0..cex.len()).map(|i| word(&cex, i)).collect();
+    let mid = run(&c, Dir::Forward, 4, 0, &start).expect("runs");
+    let end = run(&c, Dir::Forward, 4, 0, &mid).expect("runs");
+    println!("refuted: twice forward from {start:x?} ends at {end:x?}");
+    assert_ne!(end, start);
 }

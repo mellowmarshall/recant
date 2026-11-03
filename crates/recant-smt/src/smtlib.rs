@@ -128,10 +128,10 @@ pub fn abstract_products(query: &str) -> Option<String> {
     if !query.contains("(mul") {
         return None;
     }
-    let mut q = query.replacen(EXACT_LOGIC, "(set-logic QF_UFBV)", 1);
+    let mut q = query.replace(EXACT_LOGIC, "(set-logic QF_UFBV)");
     for w in MUL_WIDTHS {
         let decl = format!("(declare-fun mul{w} ((_ BitVec {w}) (_ BitVec {w})) (_ BitVec {w}))");
-        q = q.replacen(&mul_exact(w), &decl, 1);
+        q = q.replace(&mul_exact(w), &decl);
     }
     Some(q)
 }

@@ -8,9 +8,9 @@ This file is the crate's documentation (the crate root includes it).
 | Module | Role |
 |---|---|
 | `smtlib` | SMT-LIB2 text: scripts and bit-vector terms (`QF_BV`) |
-| `rmir` | The encoding of loop-free R-MIR, calls inlined |
-| `llvm_ir` | A reader of rustc's scalar LLVM IR, apart from the lifter's |
-| `llvm_bv` | The meaning of that IR, poison and undefined behaviour included |
+| `rmir`, `rmir_word` | The encoding of loop-free R-MIR, calls inlined; its words and operators |
+| `llvm_ir`, `llvm_line` | A reader of rustc's scalar LLVM IR, apart from the lifter's |
+| `llvm_bv`, `llvm_ops` | The meaning of that IR, poison and undefined behaviour included |
 | `cert` | The certificates: build, prove, keep, recheck |
 | `solver` | The pinned Z3 binary, run with time and memory limits |
 | `model` | Reading the solver's answers and models |
@@ -66,12 +66,14 @@ value zero-extended in a 32-bit word and ignores the flags.
   outside a `range` attribute. `select` is poison when its condition or
   the chosen operand is.
 - **Preconditions.** A branch on poison and a false or poison
-  `llvm.assume` are undefined behaviour; a poison result may be refined to
-  any word; a parameter outside its `range` breaks the caller's promise.
-  On such inputs LLVM allows any result, so the lifted program may give
-  any word there. Each condition is a named assertion `pre_*` in the
-  query: `pre_branch_<n>`, `pre_assume_<n>`, `pre_result_not_poison`,
-  `pre_range_p<i>`. Nothing else is assumed. Parameters must be
+  `llvm.assume` are undefined behaviour, and a parameter outside its
+  `range` breaks the caller's promise. On such inputs LLVM allows any
+  behaviour, so the lifted program may do anything there. Each condition
+  is a named assertion `pre_*` in the query: `pre_branch_<n>`,
+  `pre_assume_<n>`, `pre_range_p<i>`. Nothing else is assumed. A poison
+  result is not undefined behaviour: it waives only the `out` word (any
+  word refines poison), never the end of the run, the inputs or the
+  ancillas. Parameters must be
   `noundef` (rustc marks every integer parameter so); others are refused.
 - **Refinement choices.** `undef` reads as 0, and `freeze` of poison gives
   the bits its operand computes with poison ignored (wrapped arithmetic,
@@ -81,21 +83,26 @@ value zero-extended in a 32-bit word and ignores the flags.
 
 ## Certificates (`cert`)
 
-A certificate is an SMT-LIB2 query whose `unsat` proves a claim.
+A certificate is an SMT-LIB2 query with two `(check-sat)`s: the premises
+alone, which must be `sat` (else the claim would hold vacuously,
+`Outcome::Vacuous`), then, after a `(reset)`, the premises with the
+negated claim, whose `unsat` proves the claim. The reset makes each check
+a fresh solve: Z3's incremental mode was about four times slower on the
+largest query.
 
-- **`invert`**, for each procedure (the table and `main`): with the start
-  store `x` free, the forward run ends (`forward_ends`) and the inverse's
-  run from the forward end does not end with `x` (`inverse_fails`).
+- **`invert`**, for each procedure (the table and `main`), with the store
+  `x` free: if the forward run from `x` ends, the inverse run from its end
+  ends with `x`; and if the inverse run from `x` ends, the forward run
+  from its end ends with `x` (`inverse_fails` negates both). The premise
+  is that both first runs can end (`both_runs_can_end`).
 - **`lift`**, for each lifted function: the start store is the lifter's
   (the LLVM parameters zero-extended, `out` and every ancilla 0), the
   `pre_*` preconditions hold, and the forward run does not end with the
-  LLVM result in `out`, the inputs unchanged and every ancilla 0
-  (`lift_differs`). The parameter and result widths are checked against
-  the lifted program's.
+  inputs unchanged, every ancilla 0 and, unless the result is poison, the
+  LLVM result in `out` (`lift_differs`). The parameter and result widths
+  must be the lifted program's.
 
-`cert::prove` first checks that the premises without the negated claim are
-`sat` (else the certificate would hold vacuously, `Outcome::Vacuous`).
-It then asks the solver twice at most. Every product is `(mulW a b)`, a
+`cert::prove` asks the solver twice at most. Every product is `(mulW a b)`, a
 function the script defines as `bvmul`; the abstract form declares these
 functions uninterpreted (`QF_UFBV`), so the solver knows only that equal
 operands give equal products. Every model of the exact query is a model of
@@ -103,16 +110,16 @@ the abstract one, so an abstract `unsat` proves the claim, without the
 multiplier circuits (the exact `lift` query of `ops_signed` reaches the
 time limit; its abstract form is proved). Otherwise the exact query decides; on `sat` it is run again
 with `(get-value)` on the inputs, for the counterexample.
-`cert::write` keeps the query that got `unsat` and ends it with the line
-`; answer of z3 <version>: unsat`; `cert::recheck` runs a kept file again
-and requires `unsat` again.
+`cert::write` keeps the query that got `sat, unsat` and ends it with the
+line `; answers of z3 <version>: sat, unsat`; `cert::recheck` runs a kept
+file again and requires the same answers.
 
 **Made at test time, never committed.** The certificates come from the
 examples and from the IR that the toolchain's rustc emits for
 `crates/recant-lift-kernels` when the tests run (the lifter's own command,
 `crates/recant-lift/tests/support/ir.rs`), so they are kept in cargo's
-temporary directory for the tests (`target/tmp/certs-*`), not in the
-repository.
+temporary directory for the tests (`target/tmp/certs-*`, removed when the
+test passes), not in the repository.
 
 ## Tests
 
@@ -130,12 +137,16 @@ repository.
   encodable procedure of the examples and of the lifted fixture, forward
   and backward, on the run lines' starts and deterministic words (whether
   the run ends, and the end store); the LLVM encoding against native
-  execution of `qr_a`, `qr_d`, `crc32_byte`, `ops_signed`, `ops_narrow`
-  and `ops_minmax`.
+  execution of six fixture functions of every width.
 - `proofs`: the `invert` certificate of every encodable procedure of the
   examples and of every lifted function, and the `lift` certificate of
   every lifted function whose IR is loop-free; each proved, kept and
-  rechecked, with its time and size printed.
+  rechecked, with its time and size printed. The preconditions exclude no
+  input: every `pre_*` but the ranges follows from the ranges, on every
+  lifted function. Negative controls on the same real code: the LLVM
+  `qr_a` against the lifted `qr_b`, and the quarter round as its own
+  inverse, are refuted, and the interpreter and native execution confirm
+  each counterexample.
 
 **Mutation check.** A wrong rewrite in the real inverter or lifter makes
 its certificate fail with a counterexample. This is shown by mutant runs
@@ -145,12 +156,17 @@ wrong on purpose would be test-only code in a real pass.
 
 ## Open design points
 
-1. **Loops and recursion** are refused. Bounded unrolling, or loop
+1. **LLVM rules without a real program.** The readings of `llvm.assume`,
+   `freeze`, `undef` and `poison` operands, `samesign`, `exact`,
+   `trunc nuw/nsw`, `range` on parameters and intrinsic arguments, and
+   several `ret`s were checked against the LLVM Language Reference by
+   hand; no loop-free lifted function of the fixture uses them yet.
+2. **Loops and recursion** are refused. Bounded unrolling, or loop
    invariants (core.bend's loop laws), are a later slice; so the loop
    kernels (`qr_rounds_a`, `ops_loop`, `ops_loops`) and the loop examples
    have no certificate yet.
-2. **Per-pass certificates** for the other passes (`lower`, the backend)
+3. **Per-pass certificates** for the other passes (`lower`, the backend)
    wait for those passes to have a form the encoder reads on both sides.
-3. **Product abstraction** works when both sides multiply the same words;
+4. **Product abstraction** works when both sides multiply the same words;
    a pass that rewrites products (strength reduction) would need the exact
    query, with its multiplier circuits.

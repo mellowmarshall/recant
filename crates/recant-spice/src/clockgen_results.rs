@@ -4,7 +4,7 @@
 //! the report needs (the flatness spec and the real gate drive energy).
 
 use crate::clockgen::Generator;
-use crate::clockgen_measure::GenRun;
+use crate::clockgen_measure::{GenRun, Pulse};
 use crate::clockgen_run::Chain;
 use crate::clockgen_wave::Perturb;
 use crate::clocks::TICKS;
@@ -199,10 +199,11 @@ pub fn spec(e0: f64, pts: &[(f64, f64)], rise: f64) -> Option<f64> {
     None
 }
 
-/// The real gate drive energy per cycle of `run` with the chains `ch`.
-pub fn gate_real(run: &GenRun, ch: &[(u32, bool, Chain)], cycle: f64) -> Result<f64, String> {
+/// The real gate drive energy per cycle of the gates `pulses` (fins, PMOS,
+/// pulses per cycle, as [`GenRun::pulses`]) with the chains `ch`.
+pub fn gate_real(pulses: &[Pulse], ch: &[(u32, bool, Chain)], cycle: f64) -> Result<f64, String> {
     let mut e = 0.0;
-    for &(fins, pmos, n) in &run.pulses {
+    for &(fins, pmos, n) in pulses {
         let c = ch
             .iter()
             .find(|c| c.0 == fins && c.1 == pmos)
@@ -256,7 +257,10 @@ mod tests {
             pulses: vec![(300, false, 2.0), (300, true, 1.0)],
         };
         let ch = [(300, false, c), (300, true, c)];
-        assert_eq!(gate_real(&run, &ch, 2.0).unwrap(), 4.0 + 1.0 + 2.0 + 1.0);
-        assert!(gate_real(&run, &ch[..1], 2.0).is_err());
+        assert_eq!(
+            gate_real(&run.pulses, &ch, 2.0).unwrap(),
+            4.0 + 1.0 + 2.0 + 1.0
+        );
+        assert!(gate_real(&run.pulses, &ch[..1], 2.0).is_err());
     }
 }

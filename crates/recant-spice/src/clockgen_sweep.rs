@@ -235,7 +235,7 @@ pub fn run_all(tools_dir: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Resul
                 (g, GenRun::from_numbers(&x)?)
             }
         };
-        let gate_real = gate_real(&run, &r.chains, t.cycle())?;
+        let gate_real = gate_real(&run.pulses, &r.chains, t.cycle())?;
         let p = GenPoint {
             generator,
             load,

@@ -1,0 +1,212 @@
+# recant-backend: R-MIR to PISA-T v0.1, slice 1
+
+The first code generator of Recant (issue #115, part of #30). It compiles a
+checked R-MIR module (`crates/recant-mir`) to PISA-T v0.1 assembly text
+(`spec/isa/README.md`) that `recant_emu::asm` accepts, and runs it on the
+emulator. Slice 1 covers the v0 constructs: updates with every operator,
+swap, `if`/`fi`, `from`/`until` loops, `call`, `uncall` and procedures.
+This file is the crate's documentation (the crate root includes it).
+
+| Module | Role |
+|---|---|
+| `regs` | Register allocation |
+| `select` | Instruction selection for updates and expressions |
+| `op` | Straight-line operations and their static inverses |
+| `flow` | Block layout, branch/come-from pairs, calls |
+| `exec` | Running a compiled program on the emulator, and its outcome |
+
+## Register allocation
+
+The `regs` module documentation gives the register roles: the store
+variables in r1..rn for the whole program, then the condition register,
+then the expression temporaries up to r29, and r30, r31 for the calling
+convention. Every link of R-MIR passes the whole store in store order, so
+at each block boundary variable i is in r(i + 1); an SSA value lives in the
+register of its store position, an update keeps the register, a swap is one
+`SWAP` of the two registers.
+
+There is no spilling. A module with more variables than
+`regs::Layout::new` accepts (`Error::TooManyVariables`) or an expression or
+condition that needs more temporaries than are left
+(`Error::TooManyTemporaries`) does not compile. Nor does a well-formed
+module whose link or call passes the store in another order than the
+registers hold it (`Error::OutOfOrder`; the lowering and the inversion
+never make one), or a program so long that a call, return or branch offset
+does not fit its field (`Error::TooFar`; `compile` assembles the program
+and checks every offset).
+
+Every register but the variables is 0 between the statements: a temporary
+is computed into a zero register, used, and uncomputed by the inverse of
+its code (`op::inverse`); the condition register is cleared right after
+the come-from that reads it; r30, r31 and the stack are 0 again after each
+call. The tests check this at every `HALT` and at every return to the
+start.
+
+## Instruction selection
+
+The table in `select` gives every case. In short, following the PISA-T
+column of `spec/lang/README.md`: `ADD`/`SUB` for a variable operand,
+`ADDI` for a literal that fits, `MAC` for `x += y * z` and `NEG; MAC; NEG`
+for `x -= y * z`, `XOR`/`XORI`, `ANDX`/`ORX`/`SLLX`/`SRLX`/`SLTUX` for
+`x ^= y & z`, `y | z`, `y << k`, `y >> k`, `y < z`, `ROTL`/`ROTR` for a
+literal amount. Sums, differences and exclusive-ors are split into their
+parts with no temporary. `!a` is `a <ᵤ 1` (`SLTUX` with a temporary 1),
+`a == b` is `!(a ^ b)`, `!!a` and `!(a == b)` are `0 <ᵤ u` (`SLTUX` from
+r0). A rotation by a variable amount is the per-bit sequence of
+`spec/core/README.md` (nine instructions per amount bit, with a
+`BNZ`/`CBNZ` pair around `ROTL x, 2^i`). A 32-bit literal that does not fit
+an immediate is built in place: `ROTL x, 16; XORI x, hi; ROTR x, 16; XORI
+x, lo`.
+
+## Control flow
+
+The `flow` module documentation states the scheme; in short:
+
+- The blocks of a procedure are laid out in R-MIR order (the `begin` block
+  first). A label whose landing block comes right after its jumping block
+  falls through and has no instruction; every other label is a branch
+  (`BNZ` or `BRA`) and a come-from (`CBRA` or `CBNZ`) that share the
+  offset.
+- A conditional jump (`if` entry condition, loop exit condition) computes
+  `X` (the condition, or its negation when the true label falls through)
+  into the condition register and branches with `BNZ`. Both landings clear
+  the register with the inverse of `X`'s code.
+- A conditional entry (`if` exit assertion, loop entry assertion) is a
+  `CBNZ` on the condition register, which both predecessors compute
+  before they transfer: `X` is nonzero exactly when control comes by the
+  label that jumps. When neither predecessor falls through, a `CBRA` stub
+  before the `CBNZ` takes the second one.
+
+For the lowered constructs this gives:
+
+| Construct | Code |
+|---|---|
+| `if c then t else f fi d` | `X := !c; BNZ X → else`; then-arm: `X := !c` cleared (it is 0), …, `X := d; BRA → join`; else-arm: `CBRA; X := !c` cleared, …, `X := d` (falls through); join: `CBNZ X; X := d` cleared |
+| `from a do b loop r until c` | `X := !a` (falls into the top); top: `CBNZ X` (a jump comes from the back edge), `X := !a` cleared; `b`; `X := c; BNZ X → after`; `r`: `X := c` cleared (it is 0), …, `X := !a; BRA → top`; after: `CBRA; X := c` cleared |
+
+The loop top is the `CBNZ` on `!a` of `spec/lang/README.md`; the exit is a
+`BNZ` on `c` to the code after the loop, with `r` laid out after the exit.
+
+## Calls and uncall
+
+`main` starts at program index 0 and ends with the `HALT` labelled
+`main_halt`. Each procedure the program can reach is emitted after it, in
+the direction it is reached: `pI` runs procedure I forward, `pI_inv` runs
+the statically inverted code (`recant_mir::invert::proc`, core.bend's
+`inv`: the block order reversed, each block's head and tail swapped, `+=`
+and `-=`, `rotl=` and `rotr=`, `call` and `uncall` exchanged). So
+`uncall p` is a call of `p_inv`, and `uncall p` inside `p_inv` is a call of
+`p`. No procedure is entered by falling through: `main` ends with `HALT`
+and every procedure ends with its return `SWAPBR`.
+
+A call site is exactly R-CALL's: `ADDI r31, entry - site; site: SWAPBR
+r31; ADDI r31, exit - site`. The entry is `SWAPBR r31`, the exit `ADDI r31,
+exit - entry; NEG r31; exit: SWAPBR r31`. A procedure that calls saves its
+link in the next stack slot after its entry (`ADDI r30, 1; EXCH r31,
+[r30]`) and takes it back before its exit (`EXCH r31, [r30]; ADDI r30,
+-1`), so recursion works; `main` is never called and needs no slot. The
+data memory has `regs::DATA_WORDS` words; a recursion deeper than that
+stops with `TMem`.
+
+## Stops: fuel, budget and assertions
+
+PISA-T has no fuel and no iteration budget. A compiled program is
+core.bend's `exec` with unbounded fuel and budget:
+
+- **Finished runs.** A run that finishes in R-MIR (and core.bend) with
+  some fuel and budget finishes on the emulator with the same store: the
+  emulator takes the same path, and fuel and budget only ever stop a run.
+  The one bound is the stack: a run that needs more than
+  `regs::DATA_WORDS` − 1 active calls of procedures that call at once
+  stops with `TMem` (word 0 is never used).
+  Forward it stops with `THalt` at `main_halt`; backward from `main_halt`
+  it stops with `TPc` at program index 0 (`exec::Outcome::Done`). Every
+  other register, BR and the data memory are 0 at both.
+- **`SAssert`.** A false `if` exit assertion or loop entry assertion stops
+  the emulator with `TCome` (`exec::Outcome::Assert`), at the same point of
+  the run, with the machine as before the step. Forward, the trap is on
+  the conditional entry's `CBNZ` on the condition register (a nonzero `X`
+  with BR = 0, or a zero `X` with BR set). Backward, it is on the `BNZ` of
+  the conditional jump that the inverse program has as its entry (the
+  recomputed `X` does not match BR). From the trap, the emulator runs back
+  to the start.
+- **`SFuel`.** A run that stops for lack of fuel or budget has the outcome
+  of the same run with more fuel: it finishes or stops with `SAssert` as
+  above, or never ends (a loop that never exits runs into the host's step
+  limit; a recursion that never ends stops with `TMem` when the stack
+  passes the data memory).
+- **`SCheck`** cannot happen on a checked module (core law L3).
+
+## Tests
+
+Every emulator run has a hard step limit. The tests print the outcome
+counts; they bound them rather than restate them.
+
+- `tests/emulator.rs`, examples: every `// run:` line of
+  `spec/lang/examples` (read with `recant_syntax::runs`, the one source of
+  the results). R-MIR gives the stated outcome. A line that finishes runs
+  on the emulator forward to `HALT` with the stated store, then backward
+  from `main_halt` to the start, and `recant_emu::check` checks that the
+  back run retraces the run step for step to the exact start machine. A
+  line that stops with `SAssert` stops the emulator with
+  `Outcome::Assert`, and the back run from the trap retraces to the start.
+  A line that stops with `SFuel` is compared as R-MIR runs it at fuel and
+  budget 64. The compiled examples also show the stated selection (`MAC`,
+  `NEG; MAC; NEG`, `ROTL`, `SLTUX`, the loop top's `CBNZ`, the inverted
+  procedure of `uncall`).
+- `tests/emulator.rs`, generated programs: the deterministic generator of
+  `recant-mir`'s tests (`crates/recant-mir/tests/support/mod.rs`, included
+  by path, so there is one generator), 500 programs with two stores each.
+  R-MIR runs each store forward and backward at the case's fuel and budget
+  plus 12, and a run that stops with `SFuel` again at 64. Each finished
+  R-MIR run and each `SAssert` must match the emulator, forward from index
+  0 or backward from `main_halt`, as for the examples (same store and back
+  to the start; or `Outcome::Assert` and a step-for-step retrace). Each
+  program is compiled twice: as lowered, and with the blocks of every
+  procedure shuffled (R-MIR block order is layout only), which exercises
+  the `BNZ` + `BRA` tails and the `CBRA` stubs.
+- `tests/emulator.rs`: literals at the edges of `ADDI` and `XORI`, in
+  updates and in uncomputed temporaries, and shifts by 31 and 32; a rotation by a variable amount
+  for amounts that set no bit, each bit, all bits and higher bits; both
+  directions.
+- `tests/limits.rs`: the most variables that fit compile and run, one more
+  does not; two temporaries with one register left is
+  `TooManyTemporaries`, from an update and from an `if` condition, and
+  with one variable fewer the update runs and agrees with R-MIR;
+  out-of-order `end` links and call arguments are `OutOfOrder`; a call or
+  return offset and a forward `BNZ` of exactly 32767 and a backward `BNZ`
+  of exactly -32768 compile and run, one instruction more is `TooFar`; the stack holds exactly
+  `DATA_WORDS` − 1 calls (one deeper is `TMem`, where R-MIR finishes);
+  every straight-line operation followed by its static inverse gives the
+  registers back on the emulator; only an assertion's `TCome` reads as
+  `Outcome::Assert`.
+
+## Open design points
+
+The owner did not decide these. The choices below can be reversed.
+
+1. **No spilling.** Variables stay in registers; more variables than fit
+   or too many live temporaries is an error. Spilling with `EXCH` to data
+   memory is cheap to add once programs need it.
+2. **Layout.** R-MIR block order, so the loop exit is a `BNZ` on `c` to the
+   code after the loop and `r` follows the exit; `spec/lang/README.md`
+   sketches a `BNZ` on `!c` to `r`. Both are come-from pairs; the
+   instruction counts differ by the `!`.
+3. **Symmetric checks.** Both landings of a conditional jump uncompute `X`,
+   even the one where it is already 0, so a backward run checks the
+   inverse program's assertions with the same `TCome` as a forward run
+   (two to a dozen extra instructions per conditional jump).
+4. **Link save per procedure.** A procedure that contains a call saves its
+   link once, at entry, not around each call site.
+5. **Inverted code per direction.** A procedure reached in both directions
+   is emitted twice (`pI`, `pI_inv`); the emulator's backward run of `main`
+   runs the forward code backward instead, as PISA-T allows.
+6. **Out-of-order links** are an error rather than a register permutation.
+7. **Data memory size.** `regs::DATA_WORDS` words of stack; the program
+   text sets it with `.mem`. A recursion deeper than that differs from
+   R-MIR (`TMem`), as any finite machine must.
+8. **The generator by path.** The random tests include recant-mir's test
+   generator by its path instead of moving it to a shared crate.
+9. **Program length.** Offsets are checked, not lengthened: a program
+   longer than about 32 K instructions between a call site and its callee
+   is `Error::TooFar` instead of a long-jump sequence.

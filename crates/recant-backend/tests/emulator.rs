@@ -1,0 +1,300 @@
+//! Compiled programs on the emulator against R-MIR (crate README, Tests):
+//! every run line of spec/lang/examples, and generated programs from
+//! recant-mir's generator. Every emulator run has a hard step limit.
+
+#[path = "../../recant-mir/tests/support/mod.rs"]
+mod support;
+
+use recant_backend::exec::Outcome;
+use recant_backend::{Compiled, compile};
+use recant_emu::check::check;
+use recant_emu::machine::{Dir as EmuDir, Trap};
+use recant_mir::interp::{Stop, run};
+use recant_mir::ir::{Dir, Module, Proc};
+use recant_mir::{lower::lower, wf};
+use recant_syntax::runs::Outcome as Want;
+use support::{examples, outcome, programs};
+
+/// The hard step limit of every emulator run.
+const LIMIT: u64 = 2_000_000;
+/// Fuel and budget for running again a run that stops with `SFuel`.
+const GENEROUS: u32 = 64;
+
+fn module(name: &str, src: &str) -> Module {
+    let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d}"));
+    lower(&p).unwrap_or_else(|ds| panic!("{name}: {ds:?}"))
+}
+
+fn build(name: &str, m: &Module) -> Compiled {
+    let checked = wf::check(m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    compile(&checked).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// The emulator's direction for an R-MIR direction.
+fn emu(dir: Dir) -> EmuDir {
+    match dir {
+        Dir::Forward => EmuDir::Forward,
+        Dir::Backward => EmuDir::Backward,
+    }
+}
+
+/// Running compiled programs in the tests.
+trait Runs {
+    fn go(&self, store: &[u32], dir: EmuDir) -> Outcome;
+    fn there_and_back(&self, name: &str, from: &[u32], to: &[u32], dir: EmuDir);
+    fn retraces(&self, name: &str, store: &[u32], dir: EmuDir, trap: Trap);
+    fn agrees(&self, name: &str, store: &[u32], dir: Dir, mir: &Result<Vec<u32>, Stop>);
+}
+
+impl Runs for Compiled {
+    /// Run `main` on `store` in direction `dir` (forward from index 0,
+    /// backward from `main_halt`).
+    fn go(&self, store: &[u32], dir: EmuDir) -> Outcome {
+        self.run(self.load(store, dir), LIMIT)
+    }
+
+    /// A finished run in direction `dir` from `from` to `to`, then the run
+    /// in the other direction from `to` back to `from`.
+    fn there_and_back(&self, name: &str, from: &[u32], to: &[u32], dir: EmuDir) {
+        assert_eq!(
+            self.go(from, dir),
+            Outcome::Done(to.to_vec()),
+            "{name}: {dir:?} from {from:?}\n{}",
+            self.asm
+        );
+        assert_eq!(
+            self.go(to, dir.flip()),
+            Outcome::Done(from.to_vec()),
+            "{name}: back from {to:?}\n{}",
+            self.asm
+        );
+    }
+
+    /// recant_emu's check: the run from `store` in direction `dir` stops
+    /// with `trap`, and its back run retraces it step for step to the
+    /// exact start machine (then stops at the start: `TPc` before index 0,
+    /// or `THalt` on `main_halt`).
+    fn retraces(&self, name: &str, store: &[u32], dir: EmuDir, trap: Trap) {
+        let mut p = self.program.clone();
+        p.machine = self.load(store, dir);
+        let r = check(&p, LIMIT).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(r.run.0, trap, "{name}: the run's stop");
+        let at_start = match dir {
+            EmuDir::Forward => Trap::TPc,
+            EmuDir::Backward => Trap::THalt,
+        };
+        assert_eq!(r.back, (at_start, r.run.1), "{name}: back to the start");
+        assert_eq!(r.end, p.machine.with_dir(dir.flip()), "{name}: start");
+    }
+
+    /// The emulator agrees with the R-MIR run `mir` from `store` in
+    /// direction `dir`: the same store, then back to the start; or an
+    /// assertion stop, from which the run retraces to the start.
+    fn agrees(&self, name: &str, store: &[u32], dir: Dir, mir: &Result<Vec<u32>, Stop>) {
+        let d = emu(dir);
+        match mir {
+            Ok(end) => {
+                self.there_and_back(name, store, end, d);
+                self.retraces(name, store, d, [Trap::THalt, Trap::TPc][dir as usize]);
+            }
+            Err(Stop::Assert) => {
+                let got = self.go(store, d);
+                assert!(matches!(got, Outcome::Assert(_)), "{name}: {got:?}");
+                self.retraces(name, store, d, Trap::TCome);
+            }
+            Err(why) => panic!("{name}: R-MIR stops with {why}"),
+        }
+    }
+}
+
+#[test]
+fn every_example_run_line_holds_on_the_emulator() {
+    let (mut finished, mut asserts, mut fuel) = (0, 0, 0);
+    for ex in examples() {
+        let m = module(&ex.file, &ex.src);
+        let b = build(&ex.file, &m);
+        let c = wf::check(&m).expect("checked");
+        for r in &ex.runs {
+            let name = format!("{} {:?}", ex.file, r.start);
+            let mir = run(&c, Dir::Forward, r.fuel, r.budget, &r.start);
+            assert_eq!(outcome(mir.clone()), r.want, "{name}: R-MIR");
+            // a run that stops for lack of fuel has the outcome of the same
+            // run with more fuel
+            let mir = match &r.want {
+                Want::Stop(why) if why == Stop::Fuel.name() => {
+                    fuel += 1;
+                    run(&c, Dir::Forward, GENEROUS, GENEROUS, &r.start)
+                }
+                _ => mir,
+            };
+            match &mir {
+                Ok(_) => finished += 1,
+                Err(Stop::Assert) => asserts += 1,
+                Err(why) => panic!("{name}: {why} at fuel {GENEROUS}"),
+            }
+            b.agrees(&name, &r.start, Dir::Forward, &mir);
+        }
+    }
+    // 14 finished lines (3 of them SFuel lines that finish with more
+    // fuel), 3 SAssert lines (one an SFuel line)
+    assert_eq!((finished, asserts, fuel), (14, 3, 4));
+}
+
+/// The selection the spec/lang README states shows in the compiled
+/// examples: MAC, the inverted procedure for `uncall`, the rotation, the
+/// unsigned compare, and the loop top's `CBNZ`.
+#[test]
+fn the_examples_use_the_stated_instructions() {
+    let asm = |file: &str| {
+        let ex = examples().into_iter().find(|e| e.file == file).expect(file);
+        build(file, &module(file, &ex.src)).asm
+    };
+    let dot = asm("dot_product.rc");
+    assert!(dot.contains("MAC r7, r1, r4"), "{dot}");
+    assert!(dot.contains("p0_inv_entry: SWAPBR r31"), "{dot}");
+    assert!(
+        dot.contains("NEG r7\n    MAC r7, r1, r4\n    NEG r7"),
+        "{dot}"
+    );
+    let qr = asm("chacha_quarter_round.rc");
+    assert!(
+        qr.contains("ROTL r4, 16") && qr.contains("ROTL r2, 7"),
+        "{qr}"
+    );
+    let ex = asm("expressions.rc");
+    assert!(ex.contains("SLTUX r6, r1, r2"), "{ex}");
+    let sum = asm("sum_loop.rc");
+    assert!(sum.contains(": CBNZ r4, "), "{sum}");
+}
+
+/// The same module with the blocks of every procedure in another order
+/// (R-MIR block order is layout only): a deterministic shuffle, so labels
+/// that fall through in the lowered order need a `BRA`/`CBRA` pair, and a
+/// conditional entry that neither predecessor falls into gets its `CBRA`
+/// stub.
+fn shuffled(m: &Module, seed: u64) -> Module {
+    let mut x = seed | 1;
+    let mut shuffle = |p: &mut Proc| {
+        for k in (1..p.blocks.len()).rev() {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            p.blocks.swap(k, (x % (k as u64 + 1)) as usize);
+        }
+    };
+    let mut out = m.clone();
+    out.procs.iter_mut().for_each(&mut shuffle);
+    shuffle(&mut out.main);
+    out
+}
+
+/// R-MIR and the emulator on generated programs, as laid out by the
+/// lowering and shuffled.
+#[test]
+fn generated_programs_agree_with_r_mir() {
+    // [finished, SAssert, SFuel] for forward and backward runs
+    let mut seen = [[0usize; 3]; 2];
+    // the SFuel runs again at fuel and budget GENEROUS
+    let mut more = [0usize; 3];
+    let (mut stubs, mut bras) = (0, 0);
+    for (i, case) in programs(0x5eed_0115, 500).iter().enumerate() {
+        let name = format!("program {i}:\n{}", case.src);
+        let m = module(&name, &case.src);
+        let c = wf::check(&m).expect("checked");
+        let mixed = shuffled(&m, i as u64 + 1);
+        let built = [build(&name, &m), build(&name, &mixed)];
+        let asm = &built[1].asm;
+        let pairs = |x: &str, y: &str| {
+            let next = asm.lines().zip(asm.lines().skip(1));
+            next.filter(|(a, b)| a.contains(x) && b.contains(y)).count()
+        };
+        stubs += pairs(": CBRA ", ": CBNZ ");
+        bras += pairs(": BNZ ", ": BRA ");
+        let (fuel, budget) = (case.fuel + 12, case.budget + 12);
+        for s in [&case.start, &case.other] {
+            for dir in [Dir::Forward, Dir::Backward] {
+                let mut mir = run(&c, dir, fuel, budget, s);
+                seen[dir as usize][stop_index(&mir)] += 1;
+                if mir == Err(Stop::Fuel) {
+                    // the same run with more fuel, which may finish
+                    mir = run(&c, dir, GENEROUS, GENEROUS, s);
+                    more[stop_index(&mir)] += 1;
+                }
+                if mir != Err(Stop::Fuel) {
+                    built.iter().for_each(|b| b.agrees(&name, s, dir, &mir));
+                }
+            }
+        }
+    }
+    eprintln!(
+        "[finished, SAssert, SFuel] forward, backward: {seen:?}; SFuel runs at fuel {GENEROUS}: {more:?}; {bras} BNZ+BRA tails, {stubs} CBRA stubs"
+    );
+    for counts in seen {
+        assert!(counts[0] > 300 && counts[1] > 100, "{seen:?}");
+    }
+    assert!(more[0] + more[1] > 0, "{more:?}");
+    assert!(bras > 50 && stubs > 50, "{bras} {stubs}");
+}
+
+/// 0 for a finished run, 1 for `SAssert`, 2 for `SFuel` or `SCheck`.
+fn stop_index(r: &Result<Vec<u32>, Stop>) -> usize {
+    match r {
+        Ok(_) => 0,
+        Err(Stop::Assert) => 1,
+        Err(_) => 2,
+    }
+}
+
+/// Literals at the edges of the immediates (`ADDI` ±32767, `XORI` below
+/// 2^16, and the values just past them), in updates and inside
+/// temporaries that are uncomputed, and shifts by 31 and 32, forward and
+/// backward.
+#[test]
+fn immediate_edges_agree_with_r_mir() {
+    let src = "x y z
+procedure main
+  x += 32767; x += 0xffff8001; x += 0xffff8000; x -= 32767; x -= 32768;
+  x ^= 0xffff; x ^= 0x10000; x ^= 0xffffffff;
+  z ^= y + 0xffff8000; z ^= y - 32768; z ^= y + 32767; z ^= y - 0xffff8001;
+  z += (y ^ 0x8000) * (y + 0x12345678);
+  x ^= y << 31; z ^= y >> 31; x ^= y << 32; z ^= y >> 32
+";
+    let m = module("edges", src);
+    let b = build("edges", &m);
+    let c = wf::check(&m).expect("checked");
+    for s in [
+        [0, 0, 0],
+        [5, 0x8000, 7],
+        [0xffff_ffff, 0x7fff_ffff, 1],
+        [3, 0x8000_0001, 9],
+    ] {
+        for dir in [Dir::Forward, Dir::Backward] {
+            let end = run(&c, dir, 4, 0, &s);
+            assert!(end.is_ok(), "edges: {end:?}");
+            b.agrees("edges", &s, dir, &end);
+        }
+    }
+}
+
+/// A rotation by a variable amount (nine instructions per amount bit, a
+/// `BNZ`/`CBNZ` pair around each `ROTL x, 2^i`), for amounts that set no
+/// bit, each bit, every bit, and bits above the low five.
+#[test]
+fn rotation_by_a_variable_agrees_with_r_mir() {
+    let src = "x k y\nprocedure main\n  x rotl= k;\n  y rotr= k + x\n";
+    let m = module("rotation", src);
+    let b = build("rotation", &m);
+    for (i, sh) in [1u32, 2, 4, 8, 16].iter().enumerate() {
+        let skip = format!("BNZ r6, 2\n    ROTL r1, {sh}\n    CBNZ r6, 2");
+        assert!(b.asm.contains(&skip), "bit {i}:\n{}", b.asm);
+    }
+    let c = wf::check(&m).expect("checked");
+    for k in [0, 1, 2, 4, 8, 16, 31, 32, 37, 0xffff_ffff] {
+        let s = [0x8000_0001, k, 0x1234_5678];
+        for dir in [Dir::Forward, Dir::Backward] {
+            let end = run(&c, dir, 4, 0, &s);
+            assert!(end.is_ok(), "rotation: {end:?}");
+            b.agrees("rotation", &s, dir, &end);
+        }
+    }
+}

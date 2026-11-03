@@ -148,6 +148,7 @@ Each example states its results in `// run: START -> RESULT` lines (with `with f
 | `loop_stops.rc` | a loop's stops: `SAssert` on a return to the top, and the entry assertion checked before the body's fuel |
 | `nested_loops.rc` | a loop inside a loop: the outer loop gets the run's budget, the inner loop its body's fuel |
 | `called_loop.rc` | a loop inside a called procedure: its budget is the callee's fuel, not the run's budget |
+| `assert_call.rc` | an `if` whose exit assertion can be false (`SAssert`), with a `call` in one arm |
 
 `chacha_quarter_round.rc` writes the twelve steps as one sequence; core.bend groups them in four `qstep` calls, so its term is grouped differently but runs the same.
 

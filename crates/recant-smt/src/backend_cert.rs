@@ -60,14 +60,17 @@ macro_rules! backend_back_claim {
 }
 
 /// The image of a compiled program. Its machine must be the one the
-/// encoding models: 32 registers and park flags, the flags and the data
-/// memory 0, PC 0, BR 0, forward.
+/// encoding models: 32 registers and park flags, the registers, the flags
+/// and the data memory 0, no input or output, PC 0, BR 0, forward.
 pub fn image(p: &Compiled) -> Result<Image<'_>, BackendError> {
     let m = &p.program.machine;
     let modelled = m.regs.len() == 32
         && m.park.len() == 32
+        && m.regs.iter().all(|r| *r == 0)
         && m.park.iter().all(|f| *f == 0)
         && m.mem.iter().all(|w| *w == 0)
+        && m.input.is_empty()
+        && m.output.is_empty()
         && (m.pc, m.br, m.dir) == (0, 0, EmuDir::Forward);
     match modelled {
         true => Ok(Image {
@@ -75,7 +78,7 @@ pub fn image(p: &Compiled) -> Result<Image<'_>, BackendError> {
             mem: m.mem.len(),
         }),
         false => Err(BackendError::Mismatch(
-            "the program's machine is not the one the encoding models (32 registers, park flags and data 0, PC 0, BR 0, forward)".to_string(),
+            "the program's machine is not the one the encoding models (32 registers, registers, park flags and data 0, no input or output, PC 0, BR 0, forward)".to_string(),
         )),
     }
 }

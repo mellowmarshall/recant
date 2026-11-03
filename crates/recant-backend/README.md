@@ -1,46 +1,99 @@
-# recant-backend: R-MIR to PISA-T v0.1, slice 1
+# recant-backend: R-MIR to PISA-T v0.1, slices 1 and 2
 
-The first code generator of Recant (issue #115, part of #30). It compiles a
+The first code generator of Recant (issues #115 and #141, part of #30). It compiles a
 checked R-MIR module (`crates/recant-mir`) to PISA-T v0.1 assembly text
 (`spec/isa/README.md`) that `recant_emu::asm` accepts, and runs it on the
 emulator. Slice 1 covers the v0 constructs: updates with every operator,
 swap, `if`/`fi`, `from`/`until` loops, `call`, `uncall` and procedures.
+Slice 2 spills what does not fit in registers to data memory.
 This file is the crate's documentation (the crate root includes it).
 
 | Module | Role |
 |---|---|
-| `regs` | Register allocation |
+| `regs` | The register and frame layout (where each variable lives) |
 | `select` | Instruction selection for updates and expressions |
+| `spill` | Register assignment of straight-line code, with reversible spilling |
 | `op` | Straight-line operations and their static inverses |
 | `flow` | Block layout, branch/come-from pairs, calls |
 | `exec` | Running a compiled program on the emulator, and its outcome |
 
 ## Register allocation
 
-The `regs` module documentation gives the register roles: the store
-variables in r1..rn for the whole program, then the condition register,
-then the expression temporaries up to r29, and r30, r31 for the calling
-convention. Every link of R-MIR passes the whole store in store order, so
-at each block boundary variable i is in r(i + 1); an SSA value lives in the
-register of its store position, an update keeps the register, a swap is one
-`SWAP` of the two registers.
+The `regs` module documentation gives the layout, the one place that says
+where each variable lives (`regs::Layout::home`): the emulator runs
+(`exec`) and the backend certificates of recant-smt read it from there.
+Every link of R-MIR passes the whole store in store order, so at each
+block boundary each variable is in its home; an SSA value lives in the home
+of its store position, an update keeps it, a swap is one `SWAP`.
 
-There is no spilling. A module with more variables than
-`regs::Layout::new` accepts (`Error::TooManyVariables`) or an expression or
-condition that needs more temporaries than are left
-(`Error::TooManyTemporaries`) does not compile. Nor does a well-formed
-module whose link or call passes the store in another order than the
-registers hold it (`Error::OutOfOrder`; the lowering and the inversion
-never make one), or a program so long that a call, return or branch offset
-does not fit its field (`Error::TooFar`; `compile` assembles the program
-and checks every offset).
+- **Registers only** (`regs::Layout::registers`), slice 1's layout: the
+  store variables in r1..rn for the whole program, then the condition
+  register, then the expression temporaries up to r29, and r30, r31 for
+  the calling convention. `compile` uses it when the variables and every
+  statement's temporaries fit.
+- **Spilled** (`regs::Layout::spilled`), else: the first
+  `regs::MAX_RESIDENT` (21) variables in r1..r21, the condition register
+  r22, the pool r23..r28, and r29 the address register (fewer variables:
+  the same roles from r(n + 1)). The other variables live in the frame,
+  data words 1 ..= n − 21, in store order; the temporary slots follow.
+  `main` starts with `ADDI r30, F` and ends with `ADDI r30, -F` before its
+  `HALT` (F the frame's words), so the stack lies above the frame and holds
+  as many calls as without one. The data memory is `regs::DATA_WORDS` + F
+  words.
 
-Every register but the variables is 0 between the statements: a temporary
-is computed into a zero register, used, and uncomputed by the inverse of
-its code (`op::inverse`); the condition register is cleared right after
-the come-from that reads it; r30, r31 and the stack are 0 again after each
-call. The tests check this at every `HALT` and at every return to the
-start.
+The choice is deterministic: store order decides which variables stay in
+registers, and the frame is laid out once, from the layout. A module with
+more than `regs::MAX_VARS` variables (`Error::TooManyVariables`), or whose
+frame passes `regs::MAX_FRAME` words (`ADDI r30, F` is a signed 16-bit
+immediate; `Error::TooManyTemporaries`) does not compile. Nor does a
+well-formed module whose link or call passes the store in another order
+than the homes hold it (`Error::OutOfOrder`; the lowering and the
+inversion never make one), or a program so long that a call, return or
+branch offset does not fit its field (`Error::TooFar`; `compile` assembles
+the program and checks every offset).
+
+Every register but the variables' and every data word but the frame's
+variable words is 0 between the statements: a temporary is computed into
+a zero register, used, and uncomputed by the inverse of its code
+(`op::inverse`); a spilled value is back in its word and a temporary slot
+is 0 again; the condition register is cleared right after the come-from
+that reads it; r30, r31 and the stack are 0 again after each call. The
+tests check this at every `HALT` and at every return to the start.
+
+## Spilling
+
+Selection names registers with `spill::V` (a variable by its store
+position, the condition register, a temporary by its depth), and
+`spill::assign` gives each piece of straight-line code (a statement, or a
+condition's code) its PISA-T registers:
+
+- **Direct**, when every variable it names is in a register and its
+  temporaries fit (`regs::Layout::temp_regs`: up to r29 in a
+  registers-only layout, up to r28 in a spilled one, where r29 is only the
+  address register): each name gets the register slice 1 gave it. So code
+  that compiled before spilling gives the same instructions.
+- **Spilled**, else: the temporaries and the frame's variables share the
+  pool. A name gets a pool register when an operation needs it. When the
+  pool is full, the name whose next use is furthest goes out first (the
+  lowest register on a tie): a variable to its frame word, a temporary to
+  the lowest free slot. A variable goes back to its word after its last
+  use. Every move is one `EXCH r, [r29]` between a register and a word, one
+  of which is 0: nothing is copied or lost. r29 steps between addresses
+  with `XORI r29, a ^ b` and is 0 again at the end of the code.
+
+Selection has two modes (`select::Mode`). `Uncompute` is slice 1's: each
+temporary is uncomputed right after its use, so at most the expression's
+depth is live, but the code doubles with each level of nesting; it is
+capped at the temporaries that fit (`regs::Layout::temp_regs`). When that fails, a spilled layout uses `Keep`: every temporary is
+kept to the end of the code, then every operation that wrote a temporary
+runs inverted, in reverse order. Each node is then computed once and
+uncomputed once, and the temporaries past the pool go to the slots. The
+lifted `ops_funnel`, `ops_unsigned` and `ops_signed` nest 34 to 36 deep,
+which `Uncompute` would make 2^34 times longer.
+
+`compile` first tries the registers-only layout. When the variables or a
+statement's temporaries do not fit, it emits the spilled layout once to
+count the temporary slots, then again with the frame that holds them.
 
 ## Instruction selection
 
@@ -121,7 +174,8 @@ core.bend's `exec` with unbounded fuel and budget:
   stops with `TMem` (word 0 is never used).
   Forward it stops with `THalt` at `main_halt`; backward from `main_halt`
   it stops with `TPc` at program index 0 (`exec::Outcome::Done`). Every
-  other register, BR and the data memory are 0 at both.
+  other register, BR and every data word but the frame's variable words
+  are 0 at both.
 - **`SAssert`.** A false `if` exit assertion or loop entry assertion stops
   the emulator with `TCome` (`exec::Outcome::Assert`), at the same point of
   the run, with the machine as before the step. Forward, the trap is on
@@ -169,10 +223,22 @@ counts; they bound them rather than restate them.
   updates and in uncomputed temporaries, and shifts by 31 and 32; a rotation by a variable amount
   for amounts that set no bit, each bit, all bits and higher bits; both
   directions.
-- `tests/limits.rs`: the most variables that fit compile and run, one more
-  does not; two temporaries with one register left is
-  `TooManyTemporaries`, from an update and from an `if` condition, and
-  with one variable fewer the update runs and agrees with R-MIR;
+- `tests/emulator.rs`: the generated programs again with 30 unused
+  variables in front, so every variable they use lives in the frame (200
+  programs, two stores each, both directions; loops, calls, recursion and
+  `uncall`); the unused ones hold nonzero words that must come back.
+- `spec/lang/examples/spill_call.rc`: thirty variables across nested
+  calls, so main's callee saves its link on the stack above the frame; its
+  run lines hold on the emulator like every example's, and it has backend
+  certificates (crates/recant-smt).
+- `tests/limits.rs`: 28 variables stay in registers, 29 spill and run as
+  in R-MIR both ways; `regs::MAX_VARS` variables compile and run with the
+  last in the frame's last word, one more is `TooManyVariables`; two
+  temporaries with one register left spill, from an update and from an
+  `if` condition, and with one variable fewer the code is not spilled; an
+  expression 40 deep in a recursive procedure, called and uncalled, with
+  its variables in the frame, runs as in R-MIR both ways and the stack
+  still holds 4095 calls above the frame;
   out-of-order `end` links and call arguments are `OutOfOrder`; a call or
   return offset and a forward `BNZ` of exactly 32767 and a backward `BNZ`
   of exactly -32768 compile and run, one instruction more is `TooFar`; the stack holds exactly
@@ -185,9 +251,15 @@ counts; they bound them rather than restate them.
 
 The owner did not decide these. The choices below can be reversed.
 
-1. **No spilling.** Variables stay in registers; more variables than fit
-   or too many live temporaries is an error. Spilling with `EXCH` to data
-   memory is cheap to add once programs need it.
+1. **Spilling.** Which variables stay in registers is store order, not
+   use counts; the pool is at least `regs::POOL` (6) registers; the address
+   register goes back to 0 after each statement, not across them; `main`
+   moves the stack pointer past the frame even when no procedure calls;
+   `Keep` mode is used only when `Uncompute` does not fit. Each is a cost
+   choice, not a correctness one; the tests and certificates hold for any
+   of them. Of the certified programs, only `spill_call.rc main` spills
+   and calls, so only it covers the frame against the stack with a
+   certificate (recant-smt README, open point 5).
 2. **Layout.** R-MIR block order, so the loop exit is a `BNZ` on `c` to the
    code after the loop and `r` follows the exit; `spec/lang/README.md`
    sketches a `BNZ` on `!c` to `r`. Both are come-from pairs; the

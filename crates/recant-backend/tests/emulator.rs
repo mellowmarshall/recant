@@ -137,7 +137,7 @@ fn every_example_run_line_holds_on_the_emulator() {
     }
     // 16 finished lines (3 of them SFuel lines that finish with more
     // fuel), 5 SAssert lines (one an SFuel line)
-    assert_eq!((finished, asserts, fuel), (16, 5, 4));
+    assert_eq!((finished, asserts, fuel), (19, 5, 4));
 }
 
 /// The selection the spec/lang README states shows in the compiled
@@ -234,6 +234,46 @@ fn generated_programs_agree_with_r_mir() {
     }
     assert!(more[0] + more[1] > 0, "{more:?}");
     assert!(bras > 50 && stubs > 50, "{bras} {stubs}");
+}
+
+/// The generated programs again with 30 variables in front of the
+/// generator's, so every variable the program uses lives in the frame of
+/// the spilled layout (moved in and out with `EXCH`), and the unused ones
+/// hold words that must come back unchanged: R-MIR and the emulator agree
+/// as in [`generated_programs_agree_with_r_mir`], loops, calls, recursion
+/// and `uncall` included.
+#[test]
+fn generated_programs_with_spilled_variables_agree_with_r_mir() {
+    let pad: Vec<String> = (0..30).map(|i| format!("w{i}")).collect();
+    let front: Vec<u32> = (0..30)
+        .map(|i| 0x9e37_79b9u32.wrapping_mul(i + 1))
+        .collect();
+    let (mut runs, mut moves) = (0, 0);
+    for (i, case) in programs(0x5eed_0141, 200).iter().enumerate() {
+        let src = format!("{} {}", pad.join(" "), case.src);
+        let name = format!("padded program {i}:\n{src}");
+        let m = module(&name, &src);
+        let c = wf::check(&m).expect("checked");
+        let b = build(&name, &m);
+        assert!(b.layout.is_spilled(), "{name}");
+        moves += b.asm.matches("EXCH").count();
+        let (fuel, budget) = (case.fuel + 12, case.budget + 12);
+        for s in [&case.start, &case.other] {
+            let store: Vec<u32> = front.iter().chain(s.iter()).copied().collect();
+            for dir in [Dir::Forward, Dir::Backward] {
+                let mut mir = run(&c, dir, fuel, budget, &store);
+                if mir == Err(Stop::Fuel) {
+                    mir = run(&c, dir, GENEROUS, GENEROUS, &store);
+                }
+                if mir != Err(Stop::Fuel) {
+                    b.agrees(&name, &store, dir, &mir);
+                    runs += 1;
+                }
+            }
+        }
+    }
+    eprintln!("padded programs: {runs} runs agree, {moves} EXCH in all");
+    assert!(runs > 600 && moves > 1000, "{runs} {moves}");
 }
 
 /// 0 for a finished run, 1 for `SAssert`, 2 for `SFuel` or `SCheck`.

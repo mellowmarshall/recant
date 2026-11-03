@@ -33,8 +33,9 @@
 //! each label has at most one of the two.
 
 use crate::op::{Op, inverse};
-use crate::regs::{Layout, Temps, link, stack, var};
-use crate::select::Sel;
+use crate::regs::{Layout, link, stack};
+use crate::select::{Mode, Sel};
+use crate::spill::{V, assign};
 use crate::{Error, Target};
 use recant_mir::ir::{Block, Expr, Fork, Instr, Label, Link, Proc, Value};
 use std::collections::HashMap;
@@ -56,6 +57,8 @@ pub struct Emitted {
     /// The label pairs `(a, b)` of every `ADDI r31, a - b` (call and return
     /// offsets), whose distance must fit a signed 16-bit immediate.
     pub links: Vec<(String, String)>,
+    /// The temporary slots its code uses ([`crate::spill::Assigned`]).
+    pub slots: u32,
 }
 
 /// The code of one procedure.
@@ -66,7 +69,8 @@ pub struct ProcCode<'a> {
     src: HashMap<Label, usize>,
     dst: HashMap<Label, usize>,
     layout: Layout,
-    temps: Temps,
+    /// The temporary slots used so far.
+    temp_slots: u32,
     calls: bool,
     sites: usize,
     out: String,
@@ -116,7 +120,7 @@ impl<'a> ProcCode<'a> {
             src,
             dst,
             layout,
-            temps: layout.temps(),
+            temp_slots: 0,
             calls,
             sites: 0,
             out: String::new(),
@@ -134,6 +138,7 @@ impl<'a> ProcCode<'a> {
         Ok(Emitted {
             text: c.out,
             links: c.links,
+            slots: c.temp_slots,
         })
     }
 
@@ -178,17 +183,51 @@ impl<'a> ProcCode<'a> {
 
     /// The code that computes `X` (the condition of `f`, negated as `plan`
     /// says) into the condition register, reading `f`'s values from their
-    /// variable registers.
+    /// variables' homes.
     fn cond_code(&mut self, f: &Fork, plan: &Plan) -> Result<Vec<Op>, Error> {
         let x = match plan.negate {
             true => Expr::Not(Box::new(f.cond.clone())),
             false => f.cond.clone(),
         };
         let vals = f.values.clone();
-        let reg = move |v: Value| var(vals.iter().position(|w| *w == v).unwrap_or(0));
-        let mut s = Sel::new(&mut self.temps, &reg);
-        s.xor_into(self.layout.cond(), &x)?;
-        Ok(s.out)
+        let reg = move |v: Value| V::Var(vals.iter().position(|w| *w == v).unwrap_or(0));
+        self.select(&reg, |s| s.xor_into(V::Cond, &x))
+    }
+
+    /// The code `sel` selects, on PISA-T registers: in
+    /// [`Mode::Uncompute`] with as many temporaries as fit without spilling
+    /// ([`Layout::temp_regs`]); when that fails, in [`Mode::Keep`]
+    /// in a spilled layout (crate::select).
+    fn select(
+        &mut self,
+        reg: &dyn Fn(Value) -> V,
+        sel: impl Fn(&mut Sel),
+    ) -> Result<Vec<Op>, Error> {
+        let cap = self.layout.temp_regs();
+        let mut modes = vec![Mode::Uncompute { cap }];
+        if self.layout.is_spilled() {
+            modes.push(Mode::Keep);
+        }
+        let mut need = 0;
+        for mode in modes {
+            let mut s = Sel::new(reg, mode);
+            sel(&mut s);
+            match s.finish() {
+                Ok(code) => return self.assign(&code),
+                Err(n) => need = n,
+            }
+        }
+        Err(Error::TooManyTemporaries {
+            vars: self.layout.vars(),
+            need,
+        })
+    }
+
+    /// `code` on PISA-T registers ([`crate::spill::assign`]).
+    fn assign(&mut self, code: &[Op<V>]) -> Result<Vec<Op>, Error> {
+        let a = assign(code, self.layout)?;
+        self.temp_slots = self.temp_slots.max(a.slots);
+        Ok(a.ops)
     }
 
     fn ops(&mut self, ops: &[Op]) {
@@ -216,7 +255,13 @@ impl<'a> ProcCode<'a> {
         self.slots = head.values().to_vec();
         let (cond, lk, sp) = (self.layout.cond(), link(), stack());
         match head {
-            Link::Ends(_) if self.target == Target::Main => {}
+            Link::Ends(_) if self.target == Target::Main => {
+                // the stack starts past the frame (regs)
+                if self.layout.frame() > 0 {
+                    let f = self.layout.frame();
+                    line(&mut self.out, None, &format!("ADDI {sp}, {f}"));
+                }
+            }
             Link::Ends(_) => {
                 let entry = format!("{}_entry", self.prefix);
                 line(&mut self.out, Some(&entry), &format!("SWAPBR {lk}"));
@@ -256,6 +301,10 @@ impl<'a> ProcCode<'a> {
         let (cond, lk, sp) = (self.layout.cond(), link(), stack());
         match tail {
             Link::Ends(_) if self.target == Target::Main => {
+                if self.layout.frame() > 0 {
+                    let f = self.layout.frame();
+                    line(&mut self.out, None, &format!("ADDI {sp}, -{f}"));
+                }
                 line(&mut self.out, Some("main_halt"), "HALT");
             }
             Link::Ends(_) => {
@@ -303,16 +352,15 @@ impl<'a> ProcCode<'a> {
             Instr::Update { op, dst, src, e } => {
                 let k = self.reg(*src);
                 let slots = self.slots.clone();
-                let reg = move |v: Value| var(slots.iter().position(|w| *w == v).unwrap_or(0));
-                let mut s = Sel::new(&mut self.temps, &reg);
-                s.update(*op, var(k), e)?;
-                let code = s.out;
+                let reg = move |v: Value| V::Var(slots.iter().position(|w| *w == v).unwrap_or(0));
+                let code = self.select(&reg, |s| s.update(*op, V::Var(k), e))?;
                 self.ops(&code);
                 self.slots[k] = *dst;
             }
             Instr::Swap { dst, src } => {
                 let (a, b) = (self.reg(src.0), self.reg(src.1));
-                self.ops(&[Op::Swap(var(a), var(b))]);
+                let code = self.assign(&[Op::Swap(V::Var(a), V::Var(b))])?;
+                self.ops(&code);
                 self.slots[a] = dst.0;
                 self.slots[b] = dst.1;
             }

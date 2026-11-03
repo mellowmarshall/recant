@@ -8,9 +8,10 @@
 //! the counterexample. Needs Z3 for the proofs (scripts/smt/setup.sh).
 
 use crate::proofs::{prove_all, word};
-use crate::support::{Built, LIMIT, built, examples, z3};
-use recant_backend::Error;
+use crate::support::{Built, LIMIT, SPILLED_LIFTED, built, compiled_lifted, examples, z3};
 use recant_backend::exec::Outcome as Emu;
+use recant_backend::regs::Home;
+use recant_emu::isa::Reg;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp::run;
 use recant_mir::invert;
@@ -57,7 +58,7 @@ fn confirm(all: &[Built], c: &Certificate, cex: &[(String, Val)]) -> String {
 }
 
 /// An emulator outcome, short: the store, and every other register and
-/// data word that is not 0.
+/// data word that is not 0 (the frame's variable words included).
 fn shown(p: &recant_backend::Compiled, o: &Emu) -> String {
     let m = match o {
         Emu::Done(store) => return format!("Done({store:x?})"),
@@ -82,9 +83,13 @@ fn shown(p: &recant_backend::Compiled, o: &Emu) -> String {
         m.pc,
         m.br,
         p.store(m),
-        nonzero(&m.regs[p.vars + 1..])
+        nonzero(&m.regs)
             .iter()
-            .map(|(r, w)| format!("r{} = {w:#x}", r + p.vars + 1))
+            .filter(|(r, _)| {
+                (0..p.layout.vars())
+                    .all(|i| p.layout.home(i) != Home::Reg(Reg::from_bits(*r as u32)))
+            })
+            .map(|(r, w)| format!("r{r} = {w:#x}"))
             .collect::<Vec<_>>()
             .join(", "),
         nonzero(&m.mem)
@@ -95,22 +100,15 @@ fn shown(p: &recant_backend::Compiled, o: &Emu) -> String {
     )
 }
 
-/// Every program slice 1 accepts encodes on both sides, without the
-/// solver; each query has the same text when built twice.
+/// Every program slice 1 accepts compiles and encodes on both sides,
+/// without the solver; each query has the same text when built twice.
 #[test]
 fn every_program_slice_1_accepts_is_compiled_and_encoded() {
     let (all, refused) = built();
     for (name, e) in &refused {
         println!("backend: not compiled: {name}: {e}");
-        // the backend does not spill (its README, open design point 1)
-        assert!(
-            matches!(
-                e,
-                Error::TooManyVariables { .. } | Error::TooManyTemporaries { .. }
-            ),
-            "{name}: {e}"
-        );
     }
+    assert!(refused.is_empty(), "the backend spills: nothing is refused");
     let (a, b) = (certificates(&all), certificates(&all));
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{} {:?}", x.name, x.claim);
@@ -121,6 +119,43 @@ fn every_program_slice_1_accepts_is_compiled_and_encoded() {
         refused.len()
     );
     assert!(all.len() >= 20, "{} programs", all.len());
+}
+
+/// Every lifted function, loops included, on recant-emu against the
+/// interpreter: each start whose R-MIR run finishes at fuel and budget
+/// [`FUEL`] ends on the emulator with the same store and every other
+/// register and data word 0, and the emulator's backward run from that end
+/// gives the start back, as R-MIR's does; at least two starts of each
+/// finish. [`SPILLED_LIFTED`] of them need the spilled layout.
+#[test]
+fn every_lifted_function_runs_on_the_emulator_as_on_the_interpreter() {
+    let all = compiled_lifted();
+    let (mut spilled, mut finished, mut stopped) = (0, 0, 0);
+    for b in &all {
+        let c = wf::check(&b.module).expect("checked");
+        let p = &b.compiled;
+        spilled += usize::from(p.layout.is_spilled());
+        let mut both_ways = 0;
+        for st in &b.starts {
+            let Ok(end) = run(&c, Dir::Forward, FUEL, FUEL, st) else {
+                stopped += 1;
+                continue;
+            };
+            assert_eq!(run(&c, Dir::Backward, FUEL, FUEL, &end).as_ref(), Ok(st));
+            let fwd = p.run(p.load(st, EmuDir::Forward), LIMIT);
+            assert_eq!(fwd, Emu::Done(end.clone()), "{} from {st:x?}", b.name);
+            let back = p.run(p.load(&end, EmuDir::Backward), LIMIT);
+            assert_eq!(back, Emu::Done(st.clone()), "{} back from {end:x?}", b.name);
+            both_ways += 1;
+        }
+        assert!(both_ways >= 2, "{}: {both_ways} starts finish", b.name);
+        finished += both_ways;
+    }
+    println!(
+        "emulator: {} lifted functions ({spilled} spilled), {finished} starts finish both ways, {stopped} stop in R-MIR at fuel {FUEL}",
+        all.len()
+    );
+    assert_eq!(spilled, SPILLED_LIFTED, "spilled lifted functions");
 }
 
 #[test]

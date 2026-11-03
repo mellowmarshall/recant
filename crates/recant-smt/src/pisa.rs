@@ -22,13 +22,15 @@
 //! from its own index (`spec/isa/README.md`, R-CALL). This order only
 //! decides which paths meet; the encoding is exact whichever way they do.
 //!
-//! **The stack** is the data memory: a map from constant addresses to
-//! words, every address not in it holding 0 (a run starts with data memory
-//! 0). It is exact, not
-//! a bound: the backend's stack pointer r30 starts at 0 and changes only by
-//! `ADDI` immediates, so every address is a constant, checked against the
-//! memory size (`TMem`) as the spec does; a run that would read or write a
-//! data address depending on the start store is refused. The park flags
+//! **The data memory** (the stack, and the frame of a backend that
+//! spills) is a map from constant addresses to words, every address not in
+//! it holding 0 (the start machine's map holds the frame's variable words).
+//! It is exact, not a bound: the backend's stack pointer r30 starts at 0
+//! and changes only by `ADDI` immediates, and in a spilled layout the
+//! address register of its spill moves, r29, starts at 0 and changes only
+//! by `XORI` immediates, so every address is a constant, checked against the memory size (`TMem`) as the spec
+//! does; a run that would read or write a data address depending on the
+//! start store is refused. The park flags
 //! are 0 and stay 0 (no modelled instruction changes them), and the 32
 //! registers all exist, so `TReg` and `TPark` cannot happen.
 //!

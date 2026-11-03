@@ -10,8 +10,20 @@
 //! one) carries the `Bool` that it is 1, so a `MAC` by it is the choice
 //! `ite(flag, other, 0)`, as the R-MIR encoding writes a product by a
 //! compare (crate `rmir_word`): the same word without a multiplier.
+//!
+//! **Undone steps fold.** The same term is defined once, and a step that
+//! undoes an earlier one gives back the earlier word itself: (x + y) − y =
+//! x, (x − y) + y = x, (x ^ y) ^ y = x, −(−x) = x, a rotation back, and the
+//! `NEG; MAC; NEG` inverse of `MAC`, −(x + p) + p = −x, and run backward,
+//! −(x − p) − p = −x. Each is an identity
+//! of words mod 2^32, so the terms mean what they did; but a register that
+//! code uncomputes is the constant 0 again, not a term equal to 0, so a
+//! compare later computed into it keeps its flag. And `v <ᵤ 1` is written
+//! `v = 0`, or `a = k` when `v` is `a ^ k`: the `==` of the source as the
+//! R-MIR encoding writes it.
 
 use crate::smtlib::{Script, Sort, app, eq, ite, lit, mul, not};
+use std::collections::HashMap;
 
 /// A word of the machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +95,15 @@ pub enum Bin {
 pub struct Words<'s> {
     /// The script.
     pub s: &'s mut Script,
-    flags: std::collections::HashMap<String, String>,
+    flags: HashMap<String, String>,
+    /// The name of each defined term.
+    named: HashMap<String, String>,
+    /// The steps that undo a defined word: (`'+'`, `'-'`, `'^'`, `'n'` for
+    /// `NEG`, `'l'` or `'r'` for a rotation; the word; the operand) to the
+    /// word before the step.
+    undo: HashMap<(char, String, String), Val>,
+    /// The operands of each word defined as an exclusive-or.
+    xors: HashMap<String, (Val, Val)>,
 }
 
 impl<'s> Words<'s> {
@@ -92,11 +112,88 @@ impl<'s> Words<'s> {
         Words {
             s,
             flags: Default::default(),
+            named: Default::default(),
+            undo: Default::default(),
+            xors: Default::default(),
         }
     }
 
     fn def(&mut self, term: &str) -> Val {
-        Val::T(self.s.define("p", Sort::Bv(32), term))
+        if let Some(n) = self.named.get(term) {
+            return Val::T(n.clone());
+        }
+        let n = self.s.define("p", Sort::Bv(32), term);
+        self.named.insert(term.to_string(), n.clone());
+        Val::T(n)
+    }
+
+    /// The word before the step `(op, w, y)`, when `w` is the word an
+    /// earlier step it undoes made.
+    fn undone(&self, op: char, w: &Val, y: &Val) -> Option<Val> {
+        self.undo.get(&(op, w.term(), y.term())).cloned()
+    }
+
+    /// Remember that the step `(op, w, y)` gives back `x`.
+    fn remember(&mut self, op: char, w: &Val, y: &Val, x: &Val) {
+        if let Val::T(_) = w {
+            self.undo.insert((op, w.term(), y.term()), x.clone());
+        }
+    }
+
+    /// `a op b`, as the step that undoes an earlier one when it is one
+    /// (module doc).
+    pub fn bin(&mut self, op: Bin, a: &Val, b: &Val) -> Val {
+        for (x, y) in [(a, b), (b, a)] {
+            let back = match op {
+                Bin::Add => self.undone('+', x, y),
+                Bin::Sub if x == a => self.undone('-', x, y),
+                Bin::Xor => self.undone('^', x, y),
+                _ => None,
+            };
+            if let Some(v) = back {
+                return v;
+            }
+            // -(v + y) + y = -v (the inverse of MAC) and -(v - y) - y = -v
+            // (the same, run backward)
+            let undo = match op {
+                Bin::Add => '-',
+                Bin::Sub if x == a => '+',
+                _ => continue,
+            };
+            let minus = self
+                .undone('n', x, &Val::C(0))
+                .and_then(|w| self.undone(undo, &w, y));
+            if let Some(v) = minus {
+                return self.neg(&v);
+            }
+        }
+        let w = self.fold(op, a, b);
+        match op {
+            Bin::Add => {
+                self.remember('-', &w, b, a);
+                self.remember('-', &w, a, b);
+            }
+            Bin::Sub => self.remember('+', &w, b, a),
+            Bin::Xor => {
+                self.remember('^', &w, b, a);
+                self.remember('^', &w, a, b);
+                if let Val::T(n) = &w {
+                    self.xors.insert(n.clone(), (a.clone(), b.clone()));
+                }
+            }
+            _ => {}
+        }
+        w
+    }
+
+    /// `v <ᵤ 1` as `v = 0`, and as `a = k` when `v` is `a ^ k` for a
+    /// constant `k` (`SLTUX` from the `==` of `spec/lang`, written as the
+    /// R-MIR encoding writes it).
+    fn below_one(&self, v: &Val) -> String {
+        match self.xors.get(&v.term()) {
+            Some((a, Val::C(k))) | Some((Val::C(k), a)) => eq(&a.term(), &lit(32, u64::from(*k))),
+            _ => eq(&v.term(), &lit(32, 0)),
+        }
     }
 
     /// A fresh `Bool` name for `term` (a known condition stays known).
@@ -117,8 +214,8 @@ impl<'s> Words<'s> {
         }
     }
 
-    /// `a op b`.
-    pub fn bin(&mut self, op: Bin, a: &Val, b: &Val) -> Val {
+    /// `a op b`, constants folded.
+    fn fold(&mut self, op: Bin, a: &Val, b: &Val) -> Val {
         use Val::C;
         match (op, a, b) {
             (Bin::Add, C(x), C(y)) => C(x.wrapping_add(*y)),
@@ -138,7 +235,10 @@ impl<'s> Words<'s> {
                 _ => self.def(&mul(32, &x.term(), &y.term())),
             },
             (Bin::Ltu, x, y) => {
-                let c = app("bvult", &[&x.term(), &y.term()]);
+                let c = match y {
+                    C(1) => self.below_one(x),
+                    _ => app("bvult", &[&x.term(), &y.term()]),
+                };
                 let w = self.def(&ite(&c, &lit(32, 1), &lit(32, 0)));
                 if let Val::T(n) = &w {
                     self.flags.insert(n.clone(), c);
@@ -174,10 +274,15 @@ impl<'s> Words<'s> {
 
     /// `-v` mod 2^32.
     pub fn neg(&mut self, v: &Val) -> Val {
-        match v {
+        if let Some(x) = self.undone('n', v, &Val::C(0)) {
+            return x;
+        }
+        let w = match v {
             Val::C(x) => Val::C(x.wrapping_neg()),
             Val::T(t) => self.def(&app("bvneg", &[t])),
-        }
+        };
+        self.remember('n', &w, &Val::C(0), v);
+        w
     }
 
     /// `v << k` (`left`) or `v >> k` (logical), `k` < 32 (`shlk`, `shrk`).
@@ -193,6 +298,16 @@ impl<'s> Words<'s> {
 
     /// `v` rotated left (`left`) or right by `k` < 32 (`rotlk`, `rotrk`).
     pub fn rotate(&mut self, v: &Val, left: bool, k: u32) -> Val {
+        let (this, back) = if left { ('l', 'r') } else { ('r', 'l') };
+        if let Some(x) = self.undone(this, v, &Val::C(k)) {
+            return x;
+        }
+        let w = self.rotated(v, left, k);
+        self.remember(back, &w, &Val::C(k), v);
+        w
+    }
+
+    fn rotated(&mut self, v: &Val, left: bool, k: u32) -> Val {
         match (v, left) {
             (_, _) if k == 0 => v.clone(),
             (Val::C(x), true) => Val::C(x.rotate_left(k)),

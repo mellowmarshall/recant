@@ -2,9 +2,10 @@
 //! its R-MIR source, through the PISA-T encoding ([`crate::pisa`]). The
 //! program is the backend's own output, its assembled words; the claim's
 //! interface is the backend's convention (crate README of recant-backend):
-//! store variable i in register `recant_backend::regs::var(i)`, every other
-//! register, BR and the data memory 0 at the start and at the end; the end
-//! of a forward run is `main`'s `HALT` (the index `Compiled::load` starts a
+//! store variable i in its home `Compiled::layout.home(i)` (a register, or a
+//! data word of the frame when the backend spills), every other register,
+//! BR and every other data word 0 at the start and at the end; the end of a
+//! forward run is `main`'s `HALT` (the index `Compiled::load` starts a
 //! backward run at) and a false assertion is a `TCome` on a `CBNZ` on the
 //! condition register (`regs::Layout::cond`), as `recant_backend::exec`
 //! reads them. Each claim is stated once, in [`backend`] and
@@ -16,7 +17,8 @@ use crate::pisa_word::{Val, Words};
 use crate::rmir::{self, EncodeError, Target};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
 use recant_backend::Compiled;
-use recant_backend::regs::{Layout, var};
+use recant_backend::regs::Home;
+use recant_emu::isa::Reg;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
@@ -48,14 +50,14 @@ impl std::error::Error for BackendError {}
 /// The claim of [`backend`].
 macro_rules! backend_claim {
     () => {
-        "For every store x, the PISA-T program run forward from the machine holding x (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variable registers and every other register and data word 0, when the R-MIR run ends; and stops with TCome on a CBNZ on the condition register (a false assertion) when the R-MIR run stops with SAssert."
+        "For every store x, the PISA-T program run forward from the machine holding x in the variables' homes (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes and every other register and data word 0, when the R-MIR run ends; and stops with TCome on a CBNZ on the condition register (a false assertion) when the R-MIR run stops with SAssert."
     };
 }
 
 /// The claim of [`backend_back`].
 macro_rules! backend_back_claim {
     () => {
-        "For every store x, the PISA-T program run backward from wherever its forward run from x stops ends at the start (TPc before index 0) with the exact start machine: PC 0, BR 0, x in the variable registers, every other register and data word 0."
+        "For every store x, the PISA-T program run backward from wherever its forward run from x stops ends at the start (TPc before index 0) with the exact start machine: PC 0, BR 0, x in the variables' homes, every other register and data word 0."
     };
 }
 
@@ -85,40 +87,60 @@ pub fn image(p: &Compiled) -> Result<Image<'_>, BackendError> {
 
 /// The index of `main`'s `HALT`: where the backend starts a backward run.
 fn halt(p: &Compiled) -> u32 {
-    p.load(&vec![0; p.vars], EmuDir::Backward).pc
+    p.load(&vec![0; p.layout.vars()], EmuDir::Backward).pc
 }
 
 /// The condition register, whose `CBNZ` checks an assertion.
-fn cond(p: &Compiled) -> Result<u32, BackendError> {
-    Layout::new(p.vars)
-        .map(|l| l.cond().bits())
-        .map_err(|e| BackendError::Mismatch(e.to_string()))
+fn cond(p: &Compiled) -> u32 {
+    p.layout.cond().bits()
 }
 
-/// The register of each store variable.
-fn var_regs(p: &Compiled) -> Vec<usize> {
-    (0..p.vars).map(|i| var(i).index()).collect()
+/// The home of each store variable.
+fn homes(p: &Compiled) -> Vec<Home> {
+    (0..p.layout.vars()).map(|i| p.layout.home(i)).collect()
 }
 
-/// The machine at `pc` holding `store` in the variable registers, every
-/// other register as the program's machine starts it.
+/// The machine at `pc` holding `store` in the variables' homes, every
+/// other register as the program's machine starts it, every other data
+/// word 0.
 pub fn load(p: &Compiled, store: &[Val], pc: u32) -> Mach {
-    let mut regs: Vec<Val> = p.program.machine.regs.iter().map(|r| Val::C(*r)).collect();
-    for (r, v) in var_regs(p).into_iter().zip(store) {
-        regs[r] = v.clone();
+    let regs: Vec<Val> = p.program.machine.regs.iter().map(|r| Val::C(*r)).collect();
+    let mut m = Mach::new(pc, regs);
+    for (h, v) in homes(p).into_iter().zip(store) {
+        match h {
+            Home::Reg(r) => m.regs[r.index()] = v.clone(),
+            Home::Word(a) => _ = m.mem.insert(a, v.clone()),
+        }
     }
-    Mach::new(pc, regs)
+    m
 }
 
-/// `the merged machine is clean`: every register but the variables 0, and
-/// every changed data word 0.
+/// The term of the merged machine's home `h`.
+fn at_home(m: &Merged, h: Home) -> String {
+    match h {
+        Home::Reg(r) => m.regs[r.index()].clone(),
+        Home::Word(a) => m.mem.get(&a).cloned().unwrap_or_else(|| lit(32, 0)),
+    }
+}
+
+/// `the merged machine is clean`: every register and every changed data
+/// word but the variables' homes 0.
 fn clean(p: &Compiled, m: &Merged) -> Vec<String> {
-    let vars = var_regs(p);
+    let homes = homes(p);
     let zero = lit(32, 0);
     let regs = (0..32)
-        .filter(|r| !vars.contains(r))
+        .filter(|r| {
+            !homes
+                .iter()
+                .any(|h| *h == Home::Reg(Reg::from_bits(*r as u32)))
+        })
         .map(|r| eq(&m.regs[r], &zero));
-    regs.chain(m.mem.values().map(|w| eq(w, &zero))).collect()
+    let words = m
+        .mem
+        .iter()
+        .filter(|(a, _)| !homes.contains(&Home::Word(**a)))
+        .map(|(_, w)| eq(w, &zero));
+    regs.chain(words).collect()
 }
 
 /// The forward run of `p` from the store `x`.
@@ -148,11 +170,11 @@ fn halted<'a>(p: &Compiled, stops: &'a [Stop]) -> Vec<&'a Stop> {
 #[doc = backend_claim!()]
 /// The premise, which must be `sat`, is that the R-MIR run can end.
 pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
-    if c.module().vars.len() != p.vars {
+    if c.module().vars.len() != p.layout.vars() {
         return Err(BackendError::Mismatch(format!(
             "{name}: {} variables in R-MIR, {} in the program",
             c.module().vars.len(),
-            p.vars
+            p.layout.vars()
         )));
     }
     let mut s = Script::new();
@@ -160,12 +182,12 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
         "recant-smt backend certificate: {name}\nclaim: {}\nthe first check-sat (the R-MIR run can end) must be sat, the second unsat",
         backend_claim!()
     ));
-    let x = declare(&mut s, p.vars);
+    let x = declare(&mut s, p.layout.vars());
     let r = rmir::encode(&mut s, c, Target::Main, Dir::Forward, &x).map_err(BackendError::Rmir)?;
     let mut w = Words::new(&mut s);
     let stops = forward(&mut w, p, &x)?;
     let done = halted(p, &stops);
-    let cond = cond(p)?;
+    let cond = cond(p);
     let asserts: Vec<String> = stops
         .iter()
         .filter(|t| t.why == Why::TCome && t.instr.name == "ICbnz")
@@ -175,10 +197,10 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     let m = pisa::merged(&mut w, &done);
     let mut ends = vec![m.any.clone()];
     ends.extend(
-        var_regs(p)
-            .iter()
+        homes(p)
+            .into_iter()
             .zip(&r.store)
-            .map(|(reg, v)| eq(&m.regs[*reg], v)),
+            .map(|(h, v)| eq(&at_home(&m, h), v)),
     );
     ends.extend(clean(p, &m));
     let claim = and(&[
@@ -205,7 +227,7 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
         "recant-smt backend-back certificate: {name}\nclaim: {}\nthe first check-sat (the forward run can halt) must be sat, the second unsat",
         backend_back_claim!()
     ));
-    let x = declare(&mut s, p.vars);
+    let x = declare(&mut s, p.layout.vars());
     let mut w = Words::new(&mut s);
     let fwd = forward(&mut w, p, &x)?;
     let starts = fwd.iter().map(|t| (t.guard.clone(), t.m.clone())).collect();
@@ -218,10 +240,10 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
     let m = pisa::merged(&mut w, &done);
     let mut claim = vec![m.any.clone()];
     claim.extend(
-        var_regs(p)
-            .iter()
+        homes(p)
+            .into_iter()
             .zip(&x)
-            .map(|(reg, v)| eq(&m.regs[*reg], v)),
+            .map(|(h, v)| eq(&at_home(&m, h), v)),
     );
     claim.extend(clean(p, &m));
     let mut premises = s.clone();

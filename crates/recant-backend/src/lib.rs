@@ -5,28 +5,34 @@ pub mod flow;
 pub mod op;
 pub mod regs;
 pub mod select;
+pub mod spill;
 
 use recant_emu::asm::{Program, assemble};
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Module, Proc};
 use recant_mir::wf::Checked;
-use regs::{DATA_WORDS, LAST_FREE, Layout};
+use regs::{Layout, MAX_VARS};
 use std::fmt;
 
 /// Why a module does not compile.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// More store variables than fit in registers ([`regs::Layout::new`]).
+    /// More store variables than fit in registers and the frame
+    /// ([`regs::MAX_VARS`]).
     TooManyVariables {
         /// The number of variables.
         vars: usize,
     },
-    /// An expression needs more temporaries than the registers left after
-    /// the variables and the condition register.
+    /// The temporaries do not fit: in a registers-only layout, an
+    /// expression needs more than the registers left after the variables
+    /// and the condition register (then `compile` spills); in a spilled
+    /// layout, the frame's variable words and temporary slots pass
+    /// [`regs::MAX_FRAME`].
     TooManyTemporaries {
         /// The number of variables.
         vars: usize,
-        /// The temporaries live at once at the point that failed.
+        /// The temporaries (registers-only) or temporary slots (spilled)
+        /// the code needs.
         need: u32,
     },
     /// A link or call passes the store in another order than the variable
@@ -50,13 +56,11 @@ impl fmt::Display for Error {
         match self {
             Error::TooManyVariables { vars } => write!(
                 f,
-                "{vars} variables: at most {} fit in registers",
-                LAST_FREE - 1
+                "{vars} variables: at most {MAX_VARS} fit in registers and the frame"
             ),
             Error::TooManyTemporaries { vars, need } => write!(
                 f,
-                "with {vars} variables, an expression needs {need} temporaries at once, more than registers r{}..r{LAST_FREE}",
-                vars + 2
+                "with {vars} variables, the code needs {need} temporaries (registers-only) or temporary slots (spilled), more than fit"
             ),
             Error::OutOfOrder { proc } => write!(
                 f,
@@ -109,8 +113,8 @@ pub struct Compiled {
     pub asm: String,
     /// The assembled program.
     pub program: Program,
-    /// The number of store variables (in r1..rn).
-    pub vars: usize,
+    /// Where the store variables live ([`regs`]).
+    pub layout: Layout,
 }
 
 /// The procedures `code` calls, each with its direction.
@@ -126,42 +130,69 @@ fn callees(code: &Proc) -> impl Iterator<Item = Target> + '_ {
 
 /// Compile a checked module: `main` first (it starts at program index 0
 /// and ends at the `HALT` labelled `main_halt`), then every procedure and
-/// inverted procedure it can reach, each entered only by a call.
+/// inverted procedure it can reach, each entered only by a call. The
+/// registers-only layout when everything fits, else the spilled layout
+/// ([`regs`]): its code is emitted once to count the temporary slots, then
+/// again with the frame that holds them.
 pub fn compile(c: &Checked) -> Result<Compiled, Error> {
     let m = c.module();
-    let layout = Layout::new(m.vars.len())?;
-    // the targets in the order they are found, from main
+    let n = m.vars.len();
+    if let Ok(l) = Layout::registers(n) {
+        match emit(m, l) {
+            Err(Error::TooManyTemporaries { .. }) => {}
+            Err(e) => return Err(e),
+            Ok(e) => return finish(l, e),
+        }
+    }
+    let first = emit(m, Layout::spilled(n, 0)?)?;
+    let l = Layout::spilled(n, first.slots)?;
+    let second = emit(m, l)?;
+    // the slots' addresses do not change the code, so neither its slots
+    assert_eq!(second.slots, first.slots, "the frame changed the code");
+    finish(l, second)
+}
+
+/// The emitted code of every target, in the order they are found from
+/// `main`.
+fn emit(m: &Module, layout: Layout) -> Result<flow::Emitted, Error> {
     let mut found = vec![Target::Main];
-    let mut body = String::new();
-    let mut links = Vec::new();
+    let mut all = flow::Emitted {
+        text: String::new(),
+        links: Vec::new(),
+        slots: 0,
+    };
     let mut k = 0;
     while let Some(&t) = found.get(k) {
         k += 1;
         let Some(code) = t.code(m) else {
             continue;
         };
-        body += &format!("; {} ({})\n", t.prefix(), code.name);
+        all.text += &format!("; {} ({})\n", t.prefix(), code.name);
         let e = flow::ProcCode::emit(&code, t, layout)?;
-        body += &e.text;
-        links.extend(e.links);
+        all.text += &e.text;
+        all.links.extend(e.links);
+        all.slots = all.slots.max(e.slots);
         for c in callees(&code) {
             if !found.contains(&c) {
                 found.push(c);
             }
         }
     }
-    let n = m.vars.len();
+    Ok(all)
+}
+
+/// Assemble the emitted code under its header, and check the offsets.
+fn finish(layout: Layout, e: flow::Emitted) -> Result<Compiled, Error> {
     let header = format!(
-        "; R-MIR compiled by recant-backend: variables in r1..r{n}, condition register r{}, temporaries r{}..r{LAST_FREE}, r30 stack pointer, r31 link\n.mem {DATA_WORDS}\n",
-        n + 1,
-        n + 2
+        "; R-MIR compiled by recant-backend: {layout}\n.mem {}\n",
+        layout.mem_words()
     );
-    let asm = header + &body;
+    let asm = header + &e.text;
     let too_far = |msg: String| Error::TooFar { msg };
     // the assembler checks the branch offsets; an ADDI immediate it takes
     // up to 65535, so check the link offsets here
     let program = assemble(&asm).map_err(|e| too_far(e.to_string()))?;
-    for (to, from) in links {
+    for (to, from) in e.links {
         let at = |l: &str| program.labels.get(l).map(|&i| i64::from(i));
         let (Some(a), Some(b)) = (at(&to), at(&from)) else {
             return Err(too_far(format!("no label {to} or {from}")));
@@ -173,6 +204,6 @@ pub fn compile(c: &Checked) -> Result<Compiled, Error> {
     Ok(Compiled {
         asm,
         program,
-        vars: n,
+        layout,
     })
 }

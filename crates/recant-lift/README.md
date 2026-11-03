@@ -164,8 +164,9 @@ The owner did not decide these. The choices below can be reversed.
    ancilla, even where the value could be inlined into its readers'
    expressions (as loop bodies do) or computed in place. Inlining and
    in-place updates would cut ancillas, at the cost of larger
-   expressions; the backend's registers (about 28 variables) already bound
-   `crc32_byte`, with 54 ancillas, out of the emulator path.
+   expressions; the backend spills what does not fit in registers (about
+   28 variables) to data memory, so `crc32_byte`, with 54 ancillas, costs
+   `EXCH` moves on the emulator path.
 3. **Loops in place only.** A loop whose update is not reversible in place
    needs per-iteration history (Bennett per iteration), which needs memory
    (a stack); R-MIR slice 1 has a fixed store. Such loops are refused.

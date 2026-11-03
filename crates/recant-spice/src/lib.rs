@@ -34,12 +34,28 @@
 //!   energy-vs-ramp sweep (resumable through [`s2lal_cache`]; fits in
 //!   [`s2lal_fit`]) and
 //!   [`s2lal_report`] (with [`s2lal_report_clocks`]) writes it (binary `recant-s2lal`).
+//! - [`clockgen`]: power-clock generators for one complementary clock pair
+//!   (issue #105): the flying-inductor cell and the stepwise driver, with
+//!   the gate-driver chain of [`clockgen_drive`]; [`clockgen_run`] runs them
+//!   (measured by [`clockgen_measure`]) on linear loads or driving the S2LAL
+//!   buffer; [`clockgen_wave`] shapes, perturbs and records clock waveforms;
+//!   [`clockgen_sweep`] runs the experiments (results in
+//!   [`clockgen_results`]) and [`clockgen_report`] writes them (binary
+//!   `recant-clockgen`).
 //! - [`presets`]: generate the ASAP7 node-preset values of `recant-sim`
 //!   from the Liberty file (binary `recant-presets`).
 
 pub mod asap7;
 pub mod calibration;
 pub mod card;
+pub mod clockgen;
+pub mod clockgen_drive;
+pub mod clockgen_measure;
+pub mod clockgen_report;
+pub mod clockgen_results;
+pub mod clockgen_run;
+pub mod clockgen_sweep;
+pub mod clockgen_wave;
 pub mod clocks;
 pub mod compare;
 pub mod deck;

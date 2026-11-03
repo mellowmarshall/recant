@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 use crate::clocks::{self, Shape, TICKS, Timing};
 use crate::deck::Tools;
 use crate::devices::Pair;
-use crate::energy::{self, Flow};
+use crate::energy::{self, Flow, Table};
 use crate::s2lal::{self, Cell, Inputs};
 use crate::s2lal_checks;
 use crate::s2lal_gates::{Netlist, Rails, TERMINALS};
@@ -164,17 +164,43 @@ pub struct Deck {
     pub pattern: Vec<Inputs>,
     /// The load of every output rail, farads.
     pub loads: BTreeMap<String, f64>,
+    /// Whether [`run_deck`] checks the clock rails at the ideal levels at
+    /// their peaks and troughs ([`s2lal_checks::rails`]): true for this
+    /// timing's ideal sources ([`deck`]); [`deck_with`] leaves it false, and
+    /// a caller sets it for clocks that keep those levels (e.g. half-cosine
+    /// ramps; issue #105).
+    pub ideal_clocks: bool,
 }
 
 /// The bench deck for `cell` (see the module notes); `null` adds a null
 /// cycle after each combination.
 pub fn deck(s: &Setup, cell: Cell, t: &Timing, meter: bool, null: bool) -> Deck {
+    let cycles = 2 * s2lal::pattern(cell, null).len();
+    let mut d = deck_with(s, cell, t, meter, null, &t.knots(cycles), &|i, x| {
+        t.hat_at(i, x)
+    });
+    d.ideal_clocks = true;
+    d
+}
+
+/// [`deck`] with the clocks `wave(i, t)` (`φ̂_i` at `t`, volts) written at
+/// the PWL times `knots` in place of the ideal ones, and the data drivers
+/// built from them ([`Timing::data_with`]); the settle points stay at the
+/// corners of `t` (issue #105). [`Deck::ideal_clocks`] is false.
+pub fn deck_with(
+    s: &Setup,
+    cell: Cell,
+    t: &Timing,
+    meter: bool,
+    null: bool,
+    knots: &[f64],
+    wave: &dyn Fn(usize, f64) -> f64,
+) -> Deck {
     let pat = s2lal::pattern(cell, null);
     let cycles = 2 * pat.len();
-    let knots = t.knots(cycles);
-    let mut out = clocks::sources(t, cycles);
+    let mut out = clocks::sources(knots, wave);
     if t.shape == Shape::Trapezoid {
-        out += &clocks::settle_source(&knots);
+        out += &clocks::settle_source(&t.knots(cycles));
     }
     for inp in cell.inputs() {
         for l in 0..2u8 {
@@ -182,9 +208,9 @@ pub fn deck(s: &Setup, cell: Cell, t: &Timing, meter: bool, null: bool) -> Deck 
             let active: Vec<bool> = (0..cycles)
                 .map(|c| s2lal::input_active(&pat[c % pat.len()], inp.value, l))
                 .collect();
-            let hat = |x: f64| t.data_hat(inp.phase, &active, x);
-            out += &format!("V{} {} 0 {}\n", r.hat, r.hat, clocks::pwl(&knots, hat));
-            let cup = clocks::pwl(&knots, |x| t.vdd - hat(x));
+            let hat = |x: f64| t.data_with(inp.phase, &active, x, wave);
+            out += &format!("V{} {} 0 {}\n", r.hat, r.hat, clocks::pwl(knots, hat));
+            let cup = clocks::pwl(knots, |x| t.vdd - hat(x));
             out += &format!("V{} {} 0 {cup}\n", r.cup, r.cup);
         }
     }
@@ -210,6 +236,7 @@ pub fn deck(s: &Setup, cell: Cell, t: &Timing, meter: bool, null: bool) -> Deck 
         netlist: n,
         pattern: pat,
         loads,
+        ideal_clocks: false,
     }
 }
 
@@ -274,6 +301,19 @@ pub fn run_deck(
     t: &Timing,
     d: &Deck,
 ) -> Result<Outcome, String> {
+    run_deck_with(tools, s, cell, t, d, &[]).map(|r| r.0)
+}
+
+/// [`run_deck`] that also writes the vectors `extra` (e.g. of a clock
+/// generator added to the deck, issue #105) and returns the waveforms.
+pub fn run_deck_with(
+    tools: &Tools,
+    s: &Setup,
+    cell: Cell,
+    t: &Timing,
+    d: &Deck,
+    extra: &[String],
+) -> Result<(Outcome, Table), String> {
     let n = &d.netlist;
     let meter = n.metered();
     if t.shape == Shape::Trapezoid {
@@ -291,9 +331,11 @@ pub fn run_deck(
         &d.text,
         tstop,
         tmax(t),
-        &vectors(cell, n),
+        &[vectors(cell, n), extra.to_vec()].concat(),
     )?;
-    s2lal_checks::rails(&tab, t, cycles)?;
+    if d.ideal_clocks {
+        s2lal_checks::rails(&tab, t, cycles)?;
+    }
     let (t0, t1) = (ops as f64 * t.cycle(), tstop);
     let phases = (0..TICKS)
         .map(|i| {
@@ -341,7 +383,8 @@ pub fn run_deck(
     };
     let (swing_error, worst) = s2lal_checks::swing(&tab, cell, t, &d.pattern, cycles)?;
     let track = s2lal_checks::track(&tab, cell, t, &d.pattern, cycles)?;
-    Ok(Outcome {
+    let points = time.len();
+    let o = Outcome {
         ops,
         phases,
         data,
@@ -352,8 +395,9 @@ pub fn run_deck(
         devices,
         loads,
         transistors: n.transistors(),
-        points: time.len(),
-    })
+        points,
+    };
+    Ok((o, tab))
 }
 
 #[cfg(test)]

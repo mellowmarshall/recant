@@ -145,8 +145,9 @@ impl Timing {
     }
 
     /// One data pulse (cycle 0) on the active-high rail of an input to a cell
-    /// activated on phase `a`: see the module notes. Zero outside the pulse.
-    fn pulse(&self, a: usize, t: f64) -> f64 {
+    /// activated on phase `a`, built from the clocks `wave(i, t)` (`φ̂_i` at
+    /// `t`): see the module notes. Zero outside the pulse.
+    fn pulse(&self, a: usize, t: f64, wave: &dyn Fn(usize, f64) -> f64) -> f64 {
         let (lead, trail) = (a + TICKS - 1, a + 1);
         let p1 = self.peak(a) - self.tick();
         let p2 = p1 + 2.0 * self.tick();
@@ -154,22 +155,35 @@ impl Timing {
         if t < p1 - half || t > p2 + half {
             0.0
         } else if t < p1 {
-            self.hat_at(lead, t)
+            wave(lead, t)
         } else if t <= p2 {
-            self.hat_at(lead, t).max(self.hat_at(trail, t))
+            wave(lead, t).max(wave(trail, t))
         } else {
-            self.hat_at(trail, t)
+            wave(trail, t)
         }
     }
 
     /// The active-high rail of an input to a cell activated on phase `a`
     /// (`1 ≤ a`), active in the cycles `c` where `active[c]`, volts.
     pub fn data_hat(&self, a: usize, active: &[bool], t: f64) -> f64 {
+        self.data_with(a, active, t, &|i, x| self.hat_at(i, x))
+    }
+
+    /// [`Timing::data_hat`] with the clocks `wave(i, t)` in place of
+    /// [`Timing::hat_at`] (issue #105: shaped or generated clocks; the
+    /// pulse windows stay those of this timing).
+    pub fn data_with(
+        &self,
+        a: usize,
+        active: &[bool],
+        t: f64,
+        wave: &dyn Fn(usize, f64) -> f64,
+    ) -> f64 {
         active
             .iter()
             .enumerate()
             .filter(|(_, on)| **on)
-            .map(|(c, _)| self.pulse(a, t - c as f64 * self.cycle()))
+            .map(|(c, _)| self.pulse(a, t - c as f64 * self.cycle(), wave))
             .fold(0.0, f64::max)
     }
 
@@ -249,11 +263,12 @@ pub fn settle_source(corners: &[f64]) -> String {
     format!("Vknots kn 0 {}\nRknots kn 0 1e9\n", pwl(&k, |_| 0.0))
 }
 
-/// The 8 clock sources `Vph<i> ph<i> 0 PWL(...)` for `cycles` periods.
-pub fn sources(t: &Timing, cycles: usize) -> String {
-    let k = t.knots(cycles);
+/// The 8 clock sources `Vph<i> ph<i> 0 PWL(...)` of the clocks `wave(i, t)`
+/// at the times `knots` (for the ideal clocks of `t` over `cycles` periods:
+/// `t.knots(cycles)` and [`Timing::hat_at`]).
+pub fn sources(knots: &[f64], wave: &dyn Fn(usize, f64) -> f64) -> String {
     (0..TICKS)
-        .map(|i| format!("V{} {} 0 {}\n", hat(i), hat(i), pwl(&k, |x| t.hat_at(i, x))))
+        .map(|i| format!("V{} {} 0 {}\n", hat(i), hat(i), pwl(knots, |x| wave(i, x))))
         .collect()
 }
 
@@ -336,7 +351,7 @@ mod tests {
         let k = t.knots(1);
         assert_eq!(k.len(), 2 * TICKS + 1);
         assert!(close(*k.last().unwrap(), t.cycle()));
-        let s = sources(&t, 1);
+        let s = sources(&t.knots(1), &|i, x| t.hat_at(i, x));
         assert_eq!(s.lines().count(), TICKS);
         assert!(
             s.starts_with("Vph0 ph0 0 PWL(0.000000e0 0.000000000e0 1.000000e-11 7.000000000e-1 ")

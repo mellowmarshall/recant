@@ -11,7 +11,7 @@ use crate::s2lal::Cell;
 use crate::s2lal_bench::{STEPS_PER_RAMP, SWING_TOL, TRACK_TOL};
 use crate::s2lal_fit::{self, FIT_MIN_RAMP, SLOPE_MIN_RAMP};
 use crate::s2lal_load::{BUFFER_GATES, Fanout};
-use crate::s2lal_reference::CMOS_EDGE;
+use crate::s2lal_reference::{CMOS_EDGE, RANDOM_ALPHA};
 use crate::s2lal_report_clocks;
 use crate::s2lal_sweep::{
     CONS_TOL, FLAVORS, FUNCTIONAL_RAMP, RAMPS, RC, RC_TOL, Results, SWEEP_VDDS, VDDS,
@@ -281,7 +281,7 @@ analytic α = 1 value. A quad-rail S2LAL output has four loaded rails, two of wh
                     "{row} {} | {} | {} | {} | {} |",
                     aj(c1.per_cycle),
                     aj(c3.per_cycle),
-                    aj(c1.at_activity(0.25, cyc, pl)),
+                    aj(c1.at_activity(RANDOM_ALPHA, cyc, pl)),
                     aj(2.0 * cap * vdd * vdd),
                     aj(3.0 * cap * vdd * vdd)
                 );
@@ -349,16 +349,17 @@ the efficiency a real supply needs is in the clock-supply section below.\n\n\
                 let mark = if e10.functional() { "" } else { "*" };
                 let cyc0 = Timing::new(vdd, RAMPS[0]).cycle();
                 let c3 = r.cmos_at(f, vdd, RAMPS[0], 3).expect("cmos").per_cycle;
-                let c1 = r
-                    .cmos_at(f, vdd, RAMPS[0], 2)
-                    .expect("cmos")
-                    .at_activity(0.25, cyc0, pl);
+                let c1 = r.cmos_at(f, vdd, RAMPS[0], 2).expect("cmos").at_activity(
+                    RANDOM_ALPHA,
+                    cyc0,
+                    pl,
+                );
                 let fit = s2lal_fit::fit(&fr, &fe, lk.power);
                 let body = match fit {
                     Some(fit) => {
                         let (mt, me) = fit.measured_min;
                         let cm = r.cmos_at(f, vdd, mt, 2).expect("cmos").at_activity(
-                            0.25,
+                            RANDOM_ALPHA,
                             Timing::new(vdd, mt).cycle(),
                             pl,
                         );

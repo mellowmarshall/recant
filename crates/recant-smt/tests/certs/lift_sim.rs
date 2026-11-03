@@ -6,7 +6,8 @@
 //! misses: a wrong stated relation (two state words swapped, an ancilla
 //! not yet computed said to hold a value, an arm's word said to be 0, a
 //! branch fact flipped) is
-//! refuted, and a program whose links move `out`'s word is refused. Needs Z3 for
+//! refuted, and a program whose links move `out`'s word, or one that is
+//! not well-formed R-MIR, is refused. Needs Z3 for
 //! the proofs (scripts/smt/setup.sh).
 
 use crate::proofs::prove_all;
@@ -15,7 +16,7 @@ use recant_lift::Lifted;
 use recant_lift::relation::Holds;
 use recant_lift_kernels as k;
 use recant_mir::interp::run;
-use recant_mir::ir::{Dir, Link};
+use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link};
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::llvm_ir;
 use recant_smt::model::Val;
@@ -24,6 +25,14 @@ use recant_smt::sim_lift;
 /// The iteration budget of an interpreter run here: enough for the loop
 /// counts of [`confirm`]'s starts.
 const BUDGET: u32 = 1 << 12;
+
+/// The loop kernels, which [`native`] runs.
+const LOOP_KERNELS: [&str; LIFTED_LOOPS] = [
+    "kernels::qr_rounds_a",
+    "kernels::ops_loop",
+    "kernels::ops_loops",
+    "kernels::ops_join_loop",
+];
 
 /// The native result of the loop kernel `path` on `a`.
 fn native(path: &str, a: &[u32]) -> Option<u32> {
@@ -195,11 +204,7 @@ fn swap_words(link: &mut Link, i: usize, j: usize) {
 /// is 0.
 #[test]
 fn a_link_that_moves_out_is_refused() {
-    for path in [
-        "kernels::qr_rounds_a",
-        "kernels::ops_loop",
-        "kernels::ops_loops",
-    ] {
+    for path in LOOP_KERNELS {
         let (l, f) = function(path);
         let o = l.out();
         let a = ((o + 1)..l.module.vars.len())
@@ -217,6 +222,7 @@ fn a_link_that_moves_out_is_refused() {
         swap_words(&mut main.blocks[begin].tail, o, a);
         swap_words(&mut main.blocks[end].tail, o, a);
         let e = sim_lift::lift(&f, &bad, path).expect_err("the moved word is refused");
+        assert!(e.to_string().contains("in its own place"), "{path}: {e}");
         let n = l.inputs.len();
         let ch = bad.checked().expect("still well-formed R-MIR");
         let mut start = l.store(&words(n, 9));
@@ -228,5 +234,37 @@ fn a_link_that_moves_out_is_refused() {
             l.module.vars[a], end[o], end[a]
         );
         assert_eq!((end[o], end[a]), (0, want), "{path}");
+    }
+}
+
+/// A lifted module that R-MIR's checks refuse is refused (re-review
+/// mutant W1): the first update of each loop kernel's `begin` block reads
+/// its own source (`x ^= e ^ (x & 0)`, the same word), so the interpreter
+/// cannot run it, and the claim, which excludes `SAssert` only, would rest
+/// on core law L3 for a module it does not hold for.
+#[test]
+fn a_module_that_is_not_well_formed_is_refused() {
+    for path in LOOP_KERNELS {
+        let (l, f) = function(path);
+        let mut bad = l.clone();
+        let main = &mut bad.module.main;
+        let begin = main
+            .blocks
+            .iter()
+            .position(|b| matches!(b.head, Link::Ends(_)))
+            .expect("a begin block");
+        let Some(Instr::Update { src, e, .. }) = main.blocks[begin].body.first_mut() else {
+            panic!("{path}: the begin block starts with an update");
+        };
+        let zero = Expr::Bin(
+            BinOp::And,
+            Box::new(Expr::Val(*src)),
+            Box::new(Expr::Lit(0)),
+        );
+        *e = Expr::Bin(BinOp::Xor, Box::new(e.clone()), Box::new(zero));
+        assert!(bad.checked().is_err(), "{path}: R-MIR's checks refuse it");
+        let err = sim_lift::lift(&f, &bad, path).expect_err("refused");
+        println!("refused: {path}, an update that reads its own source: {err}");
+        assert!(err.to_string().contains("not well-formed"), "{path}: {err}");
     }
 }

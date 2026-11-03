@@ -65,6 +65,10 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
             f.ret_width, l.inputs, l.out_width
         )));
     }
+    // the claim excludes `SAssert` only: `SCheck` cannot happen on a
+    // checked module (core law L3)
+    l.checked()
+        .map_err(|e| refused(format!("the lifted module is not well-formed: {e:?}")))?;
     let halves = split(&l.module.main, l.out()).map_err(refused)?;
     let mut s = Script::new();
     s.comment(&format!(

@@ -391,8 +391,9 @@ ends, is outside it. This agrees with the interpreter:
   instruction, and without it) and the uncompute half `inv(C)`, and checks
   that no other instruction, expression or condition reads or writes the
   word of `out`, and that every tail passes each variable's word in its
-  own place (R-MIR's `wf` does not check that; a tail that passes them in
-  another order moves a word between variables with no instruction).
+  own place. It first requires the module to pass R-MIR's checks (`wf`),
+  which do not ask for the places: a tail that passes the words in
+  another order moves a word between variables with no instruction.
   - **The relation is the lifter's** (`recant_lift::relation`,
     `Lifted::headers`): at the top of each loop it emits, what each store
     variable holds, as the LLVM function's values: an LLVM value (a
@@ -536,7 +537,10 @@ ends, is outside it. This agrees with the interpreter:
   `ops_join_loop` that depends on the arm before the loop said to be 0, a
   branch fact of `ops_loops` flipped. A lifted program whose links move
   `out`'s word into an ancilla (review mutant M-P; the interpreter shows
-  it wrong) must be refused, for each loop kernel.
+  it wrong) must be refused, for each loop kernel, and so must a lifted
+  module that R-MIR's checks refuse (an update that reads its own
+  source): the claim excludes only `SAssert`, which core law L3 allows
+  for a checked module only.
 - `encoder`: the R-MIR encoding against `recant_mir::interp` on every
   encodable procedure of the examples and of the lifted fixture, forward
   and backward, on the run lines' starts and deterministic words (whether

@@ -1,0 +1,238 @@
+//! The command line, read by hand (no argument-parsing dependency, as
+//! recant-emu's CLI): one command, one file, and the command's flags. A flag
+//! of another command, a flag given twice, or a second file is a usage
+//! error. After `--` every argument is a file; `-` is a file named `-`.
+
+use recant_emu::step::DEFAULT_STEPS;
+use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
+use std::path::Path;
+
+/// What a usage error message ends with.
+pub const HINT: &str = "(`recant --help` prints the usage)";
+
+/// The synopsis and flags (`exit::help` adds the exit codes).
+pub fn usage() -> String {
+    format!(
+        "usage:
+  recant check FILE.rc [--json]
+  recant mir FILE.rc
+  recant build FILE.rc [-o OUT.s]
+  recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
+                     [--fuel N] [--budget N] [--steps N]
+  recant --help
+
+  After `--` every argument is a file; `-` is a file named `-`.
+
+  check      parse and check; diagnostics to stderr as FILE:LINE:COL: ID NAME: MESSAGE
+  --json     instead, the diagnostics as recant-syntax's JSON array on stdout ([] when clean)
+  mir        print the program's R-MIR
+  build      print the PISA-T assembly, or write it to OUT.s with -o
+  run        run main and print the result as a run line writes it: the final store
+             [w0, w1, ...], or `stop REASON`; on the emulator also `trap TRAP`,
+             `unclean [w0, ...]` or `limit N`
+  --store    the start store, one word (decimal or 0x hex) per variable (default all 0)
+  --backward run the inverse program (from a final store back to the start)
+  --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
+  --fuel N   mir only: core.bend fuel (default {DEFAULT_FUEL})
+  --budget N mir only: core.bend iteration budget (default {DEFAULT_BUDGET})
+  --steps N  emu only: the emulator's step limit, a word (default {DEFAULT_STEPS})
+"
+    )
+}
+
+/// Which engine runs the program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    /// The R-MIR interpreter (core.bend's `exec`, with fuel and budget).
+    Mir,
+    /// The compiled program on the emulator (no fuel, a step limit).
+    Emu,
+}
+
+/// How to run a program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunOpts {
+    /// The start store; `None` is all 0.
+    pub store: Option<Vec<u32>>,
+    /// Run the inverse program.
+    pub backward: bool,
+    /// The engine.
+    pub engine: Engine,
+    /// The fuel (R-MIR).
+    pub fuel: u32,
+    /// The iteration budget (R-MIR).
+    pub budget: u32,
+    /// The step limit (emulator).
+    pub steps: u64,
+}
+
+/// A command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Cmd {
+    /// `check FILE [--json]`.
+    Check {
+        /// The file.
+        file: String,
+        /// Diagnostics as JSON on stdout.
+        json: bool,
+    },
+    /// `mir FILE`.
+    Mir {
+        /// The file.
+        file: String,
+    },
+    /// `build FILE [-o OUT]`.
+    Build {
+        /// The file.
+        file: String,
+        /// The output file; `None` is stdout.
+        out: Option<String>,
+    },
+    /// `run FILE ...`.
+    Run {
+        /// The file.
+        file: String,
+        /// The options.
+        opts: RunOpts,
+    },
+}
+
+/// The flags each command takes; those that take a value end in `=`.
+fn flags(cmd: &str) -> &'static [&'static str] {
+    match cmd {
+        "check" => &["--json"],
+        "mir" => &[],
+        "build" => &["-o="],
+        _ => &[
+            "--store=",
+            "--backward",
+            "--engine=",
+            "--fuel=",
+            "--budget=",
+            "--steps=",
+        ],
+    }
+}
+
+/// Read the arguments (without the program name); `None` asks for the
+/// help.
+pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
+    let Some((cmd, rest)) = args.split_first() else {
+        return Err("no command".into());
+    };
+    let cmd = cmd.as_str();
+    match cmd {
+        "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
+        "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
+        "check" | "mir" | "build" | "run" => {}
+        _ => return Err(format!("unknown command `{cmd}`")),
+    }
+    let mut file = None;
+    let mut seen: Vec<(&str, Option<&str>)> = Vec::new();
+    let mut files_only = false;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let a = a.as_str();
+        if a == "--" && !files_only {
+            files_only = true;
+            continue;
+        }
+        if files_only || !a.starts_with('-') || a == "-" {
+            if file.replace(a).is_some() {
+                return Err(format!("a second file `{a}`"));
+            }
+            continue;
+        }
+        let takes = flags(cmd).iter().find_map(|f| match f.strip_suffix('=') {
+            Some(f) if f == a => Some(true),
+            None if *f == a => Some(false),
+            _ => None,
+        });
+        let value = match takes {
+            None => return Err(format!("`{cmd}` takes no flag `{a}`")),
+            Some(true) => Some(
+                it.next()
+                    .map(String::as_str)
+                    .ok_or_else(|| format!("`{a}` needs a value"))?,
+            ),
+            Some(false) => None,
+        };
+        if seen.iter().any(|(f, _)| *f == a) {
+            return Err(format!("`{a}` is given twice"));
+        }
+        seen.push((a, value));
+    }
+    let file = file.ok_or("no input file")?.to_string();
+    let get = |f: &str| seen.iter().find(|(g, _)| *g == f).map(|(_, v)| *v);
+    let val = |f: &str| get(f).flatten();
+    if let Some(out) = val("-o") {
+        let same = |a: &str, b: &str| {
+            a == b
+                || std::fs::canonicalize(a)
+                    .ok()
+                    .is_some_and(|p| Some(p) == std::fs::canonicalize(b).ok())
+        };
+        if same(out, &file) || Path::new(out) == Path::new(&file) {
+            return Err(format!("`-o {out}` would overwrite the input"));
+        }
+    }
+    Ok(Some(match cmd {
+        "check" => Cmd::Check {
+            file,
+            json: get("--json").is_some(),
+        },
+        "mir" => Cmd::Mir { file },
+        "build" => Cmd::Build {
+            file,
+            out: val("-o").map(String::from),
+        },
+        _ => Cmd::Run {
+            file,
+            opts: run_opts(&val, get("--backward").is_some())?,
+        },
+    }))
+}
+
+/// The options of `run` from its flag values.
+fn run_opts<'a>(val: &impl Fn(&str) -> Option<&'a str>, backward: bool) -> Result<RunOpts, String> {
+    let engine = match val("--engine") {
+        None | Some("mir") => Engine::Mir,
+        Some("emu") => Engine::Emu,
+        Some(e) => return Err(format!("unknown engine `{e}`: mir or emu")),
+    };
+    let only = |f: &str, e: Engine, why: &str| match val(f) {
+        Some(_) if engine != e => Err(format!("`{f}` is for --engine {why}")),
+        _ => Ok(()),
+    };
+    only(
+        "--fuel",
+        Engine::Mir,
+        "mir: PISA-T has no fuel (recant-backend README, Stops)",
+    )?;
+    only(
+        "--budget",
+        Engine::Mir,
+        "mir: PISA-T has no iteration budget",
+    )?;
+    only(
+        "--steps",
+        Engine::Emu,
+        "emu: the R-MIR interpreter is bounded by fuel",
+    )?;
+    let num = |f: &str, d: u32| val(f).map_or(Ok(d), |v| word(v).map_err(|e| format!("{f}: {e}")));
+    // a step count is a word, as fuel and budget are (decimal or 0x hex)
+    let steps = match val("--steps") {
+        None => DEFAULT_STEPS,
+        Some(v) => u64::from(word(v).map_err(|e| format!("--steps: {e}"))?),
+    };
+    Ok(RunOpts {
+        store: val("--store")
+            .map(|s| store(s).map_err(|e| format!("--store: {e}")))
+            .transpose()?,
+        backward,
+        engine,
+        fuel: num("--fuel", DEFAULT_FUEL)?,
+        budget: num("--budget", DEFAULT_BUDGET)?,
+        steps,
+    })
+}

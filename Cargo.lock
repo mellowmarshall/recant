@@ -23,6 +23,16 @@ name = "recant-baseline-firmware"
 version = "0.1.0"
 
 [[package]]
+name = "recant-cli"
+version = "0.1.0"
+dependencies = [
+ "recant-backend",
+ "recant-emu",
+ "recant-mir",
+ "recant-syntax",
+]
+
+[[package]]
 name = "recant-emu"
 version = "0.1.0"
 

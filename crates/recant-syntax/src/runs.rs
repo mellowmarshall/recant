@@ -22,6 +22,32 @@ pub enum Outcome {
     Stop(String),
 }
 
+/// The RESULT syntax of a run line: the store as `[w0, w1, ...]` (in
+/// decimal), or `stop REASON`. [`outcome`] reads it back.
+impl std::fmt::Display for Outcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Outcome::Ok(ws) => {
+                let ws: Vec<String> = ws.iter().map(u32::to_string).collect();
+                write!(f, "[{}]", ws.join(", "))
+            }
+            Outcome::Stop(why) => write!(f, "{STOP}{why}"),
+        }
+    }
+}
+
+/// The prefix of a stop result.
+const STOP: &str = "stop ";
+
+/// A run line's RESULT: a store or `stop REASON`.
+pub fn outcome(result: &str) -> Result<Outcome, String> {
+    let result = result.trim();
+    Ok(match result.strip_prefix(STOP) {
+        Some(why) => Outcome::Stop(why.trim().to_string()),
+        None => Outcome::Ok(store(result)?),
+    })
+}
+
 /// One run line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
@@ -63,7 +89,7 @@ pub fn runs(src: &str) -> Result<Vec<Run>, String> {
             .split_once("->")
             .ok_or_else(|| format!("{line:?}: want `START -> RESULT`"))?;
         let mut parts = rest.split(" with ");
-        let result = parts.next().unwrap_or_default().trim();
+        let result = parts.next().unwrap_or_default();
         let (mut fuel, mut budget) = (DEFAULT_FUEL, DEFAULT_BUDGET);
         for opt in parts {
             let n = |n: &str| n.trim().parse().map_err(|e| format!("{opt:?}: {e}"));
@@ -73,10 +99,7 @@ pub fn runs(src: &str) -> Result<Vec<Run>, String> {
                 _ => return Err(format!("unknown run option {opt:?}")),
             }
         }
-        let want = match result.strip_prefix("stop ") {
-            Some(why) => Outcome::Stop(why.trim().to_string()),
-            None => Outcome::Ok(store(result)?),
-        };
+        let want = outcome(result)?;
         out.push(Run {
             start: store(start)?,
             want,

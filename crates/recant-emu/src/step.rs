@@ -322,6 +322,10 @@ pub fn step(m: &mut Machine) -> Result<(), Trap> {
     }
 }
 
+/// The step limit of a run when its caller gives none (the `recant-emu`
+/// and `recant run --engine emu` command lines).
+pub const DEFAULT_STEPS: u64 = 1_000_000;
+
 /// `run`: at most `n` steps; a stopped machine stays stopped.
 pub fn run(n: u64, r: Res) -> Res {
     let mut m = match r {

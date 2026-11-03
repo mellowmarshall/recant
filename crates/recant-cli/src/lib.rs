@@ -1,0 +1,72 @@
+#![doc = include_str!("../README.md")]
+
+/// `eprintln!` that cannot panic: a closed or full stderr loses the line.
+macro_rules! warn {
+    ($($t:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($t)*);
+    }};
+}
+
+pub mod args;
+pub mod exit;
+pub mod stages;
+
+use args::{Cmd, HINT};
+use exit::Exit;
+use recant_syntax::render::json_all;
+use std::ffi::OsString;
+
+/// Run `recant` with `args` (without the program name) and say how it
+/// ended. An argument that is not UTF-8 is a usage error.
+pub fn main_with(args: Vec<OsString>) -> Exit {
+    let args: Result<Vec<String>, OsString> = args.into_iter().map(OsString::into_string).collect();
+    let parsed = match args {
+        Ok(args) => args::parse(&args),
+        Err(a) => Err(format!("the argument {a:?} is not UTF-8")),
+    };
+    match parsed {
+        Ok(None) => {
+            let help = format!("{}\n{}", args::usage(), exit::help());
+            stages::say(&help).err().unwrap_or(Exit::Ok)
+        }
+        Ok(Some(cmd)) => command(cmd).unwrap_or_else(|e| e),
+        Err(e) => stages::fail(Exit::Usage, format!("{e} {HINT}")),
+    }
+}
+
+/// Run one command; `Err` is a failed stage, already reported.
+fn command(cmd: Cmd) -> Result<Exit, Exit> {
+    match cmd {
+        Cmd::Check { file, json } => {
+            let src = stages::read(&file)?;
+            let ds = recant_syntax::parse_checked(&src).err().unwrap_or_default();
+            if json {
+                stages::say(&format!("{}\n", json_all(&ds, &src)))?;
+            } else {
+                stages::report(&file, &ds, &src);
+            }
+            Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())])
+        }
+        Cmd::Mir { file } => {
+            let m = stages::module(&file, &stages::read(&file)?)?;
+            stages::checked(&m, |_| Ok(()))?;
+            stages::say(&recant_mir::print::print(&m))?;
+            Ok(Exit::Ok)
+        }
+        Cmd::Build { file, out } => {
+            let m = stages::module(&file, &stages::read(&file)?)?;
+            let asm = stages::checked(&m, stages::build)?.asm;
+            match out {
+                None => stages::say(&asm)?,
+                Some(o) => std::fs::write(&o, asm)
+                    .map_err(|e| stages::fail(Exit::Io, format!("{o}: {e}")))?,
+            }
+            Ok(Exit::Ok)
+        }
+        Cmd::Run { file, opts } => {
+            let m = stages::module(&file, &stages::read(&file)?)?;
+            stages::run(&m, &opts)
+        }
+    }
+}

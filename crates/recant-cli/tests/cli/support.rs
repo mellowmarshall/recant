@@ -1,0 +1,126 @@
+//! What the binary's tests share: running `recant`, the examples with
+//! their run lines, and files of their own for edited programs.
+
+use recant_cli::exit::{EXITS, Exit};
+use recant_syntax::runs::{Run, runs};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// What a run of the binary gave.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Ran {
+    /// The exit code, read with the one table.
+    pub code: Exit,
+    /// Standard output.
+    pub out: String,
+    /// Standard error.
+    pub err: String,
+}
+
+/// The exit of a process exit code; a code that is not in the table (a
+/// panic's 101, a signal) fails the test.
+fn exit(code: Option<i32>) -> Exit {
+    EXITS
+        .iter()
+        .map(|(e, _)| *e)
+        .find(|e| Some(*e as i32) == code)
+        .unwrap_or_else(|| panic!("exit code {code:?} is not in the table"))
+}
+
+/// Run `recant` with `args`.
+pub fn recant<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Ran {
+    let o = Command::new(env!("CARGO_BIN_EXE_recant"))
+        .args(args)
+        .output()
+        .expect("the binary runs");
+    let text = |b: Vec<u8>| String::from_utf8(b).expect("UTF-8");
+    Ran {
+        code: exit(o.status.code()),
+        out: text(o.stdout),
+        err: text(o.stderr),
+    }
+}
+
+/// spec/lang/examples.
+pub fn examples_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/examples")
+}
+
+/// An example of spec/lang/examples.
+pub struct Example {
+    /// Its path.
+    pub path: PathBuf,
+    /// Its file name.
+    pub file: String,
+    /// Its source.
+    pub src: String,
+    /// Its run lines (`recant_syntax::runs`).
+    pub runs: Vec<Run>,
+}
+
+/// Every example, sorted by file name.
+pub fn examples() -> Vec<Example> {
+    let mut out: Vec<Example> = std::fs::read_dir(examples_dir())
+        .expect("spec/lang/examples exists")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rc"))
+        .map(|path| {
+            let file = path
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let src = std::fs::read_to_string(&path).expect("readable");
+            let runs = runs(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
+            Example {
+                path,
+                file,
+                src,
+                runs,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.file.cmp(&b.file));
+    assert!(!out.is_empty(), "the examples are there");
+    out
+}
+
+/// The source of example `name`.
+pub fn example(name: &str) -> String {
+    std::fs::read_to_string(examples_dir().join(name)).expect("example is readable")
+}
+
+/// A file of this test's own in the test target's temporary directory, removed when
+/// dropped: the process id and `tag` make its name unique.
+pub struct Temp(pub PathBuf);
+
+impl Temp {
+    /// A new name; nothing is written.
+    pub fn new(tag: &str) -> Temp {
+        let name = format!("recant-cli-{}-{tag}", std::process::id());
+        Temp(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name))
+    }
+
+    /// A file holding `src`.
+    pub fn with(tag: &str, src: &str) -> Temp {
+        let t = Temp::new(tag);
+        std::fs::write(&t.0, src).expect("temporary file");
+        t
+    }
+
+    /// Its path.
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A store as `--store` takes it.
+pub fn csv(ws: &[u32]) -> String {
+    let ws: Vec<String> = ws.iter().map(u32::to_string).collect();
+    ws.join(",")
+}

@@ -39,6 +39,7 @@
 //! refused: loop-free code ends well within both.
 
 use crate::pisa_decode::{Decoded, decode};
+use crate::pisa_hook::{At, Ends, Hook, Replaced, Whole};
 use crate::pisa_step::{Effect, exec};
 use crate::pisa_word::{Cond, Val, Words};
 use crate::smtlib::{and, or};
@@ -76,6 +77,25 @@ pub struct Mach {
     pub mem: BTreeMap<u32, Val>,
     /// The call sites in progress, outermost first.
     pub calls: Vec<u32>,
+    /// The stack above a free base, when r30 is relative to it.
+    pub stack: Option<Stack>,
+}
+
+/// The stack of a procedure proved for every call depth: the stack
+/// pointer `reg` holds the offset from a free base (a `(_ BitVec 32)`
+/// term), and the data words at base + k are `words[k]` (the rest 0). The
+/// absolute data words stay in [`Mach::mem`], up to `frame`, which lies
+/// below the base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stack {
+    /// The stack pointer register.
+    pub reg: u32,
+    /// The base.
+    pub base: String,
+    /// The highest absolute data address the code may use.
+    pub frame: u32,
+    /// The words at base + k that may differ from 0, by k.
+    pub words: BTreeMap<u32, Val>,
 }
 
 impl Mach {
@@ -87,6 +107,7 @@ impl Mach {
             regs,
             mem: BTreeMap::new(),
             calls: Vec::new(),
+            stack: None,
         }
     }
 
@@ -202,10 +223,11 @@ impl fmt::Display for PisaError {
 
 impl std::error::Error for PisaError {}
 
-/// A path: a guard and a machine.
+/// A path: a guard and a machine, and whether it has not stepped yet.
 #[derive(Clone, Debug)]
 struct Path {
     guard: String,
+    fresh: bool,
     m: Mach,
 }
 
@@ -231,15 +253,39 @@ fn position(m: &Mach, dir: Dir) -> Vec<u32> {
 /// word that differs (the control words stay constants).
 fn joinable(a: &Mach, b: &Mach) -> bool {
     let differ = |x: &Val, y: &Val| matches!((x, y), (Val::C(p), Val::C(q)) if p != q);
+    let words = |x: &BTreeMap<u32, Val>, y: &BTreeMap<u32, Val>| {
+        let at = |m: &BTreeMap<u32, Val>, k| m.get(k).cloned().unwrap_or(Val::C(0));
+        !x.keys()
+            .chain(y.keys())
+            .any(|k| differ(&at(x, k), &at(y, k)))
+    };
+    let stacks = match (&a.stack, &b.stack) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            (&x.base, x.reg, x.frame) == (&y.base, y.reg, y.frame) && words(&x.words, &y.words)
+        }
+        _ => false,
+    };
     a.pc == b.pc
         && a.br == b.br
         && a.calls == b.calls
+        && stacks
         && !a.regs.iter().zip(&b.regs).any(|(x, y)| differ(x, y))
-        && !a
-            .mem
-            .keys()
-            .chain(b.mem.keys())
-            .any(|k| differ(&a.word(*k), &b.word(*k)))
+        && words(&a.mem, &b.mem)
+}
+
+/// The words of two maps merged on `g` (`a`'s where it holds).
+fn merge_words(
+    w: &mut Words,
+    g: &str,
+    a: &BTreeMap<u32, Val>,
+    b: &BTreeMap<u32, Val>,
+) -> BTreeMap<u32, Val> {
+    let at = |m: &BTreeMap<u32, Val>, k| m.get(&k).cloned().unwrap_or(Val::C(0));
+    let keys: Vec<u32> = a.keys().chain(b.keys()).copied().collect();
+    keys.into_iter()
+        .map(|k| (k, w.merge(g, &at(a, k), &at(b, k))))
+        .collect()
 }
 
 fn join(w: &mut Words, a: Path, b: Path) -> Path {
@@ -249,15 +295,24 @@ fn join(w: &mut Words, a: Path, b: Path) -> Path {
             .zip(&b.m.regs)
             .map(|(x, y)| w.merge(&a.guard, x, y))
             .collect();
-    let keys: Vec<u32> = a.m.mem.keys().chain(b.m.mem.keys()).copied().collect();
-    let mem = keys
-        .into_iter()
-        .map(|k| (k, w.merge(&a.guard, &a.m.word(k), &b.m.word(k))))
-        .collect();
+    let mem = merge_words(w, &a.guard, &a.m.mem, &b.m.mem);
+    let stack = match (&a.m.stack, &b.m.stack) {
+        (Some(x), Some(y)) => Some(Stack {
+            words: merge_words(w, &a.guard, &x.words, &y.words),
+            ..x.clone()
+        }),
+        _ => None,
+    };
     let guard = w.guard(&Cond::S(or(&[a.guard, b.guard]))).term();
     Path {
         guard,
-        m: Mach { regs, mem, ..a.m },
+        fresh: a.fresh && b.fresh,
+        m: Mach {
+            regs,
+            mem,
+            stack,
+            ..a.m
+        },
     }
 }
 
@@ -269,8 +324,19 @@ pub fn run(
     dir: Dir,
     starts: Vec<(String, Mach)>,
 ) -> Result<Vec<Stop>, PisaError> {
+    Ok(run_hooked(w, img, dir, starts, &mut Whole)?.stops)
+}
+
+/// [`run`], with `hook` asked before every step of every path.
+pub fn run_hooked(
+    w: &mut Words,
+    img: Image,
+    dir: Dir,
+    starts: Vec<(String, Mach)>,
+    hook: &mut dyn Hook,
+) -> Result<Ends, PisaError> {
     let mut paths: Vec<Path> = Vec::new();
-    let mut stops = Vec::new();
+    let mut ends = Ends::default();
     let mut steps = 0;
     if let Some((_, m)) = starts.iter().find(|(_, m)| m.regs.len() != 32) {
         return Err(PisaError::Unsupported {
@@ -279,7 +345,8 @@ pub fn run(
         });
     }
     for (guard, m) in starts {
-        add(w, &mut paths, Path { guard, m });
+        let fresh = true;
+        add(w, &mut paths, Path { guard, fresh, m });
     }
     while !paths.is_empty() {
         steps += 1;
@@ -302,6 +369,44 @@ pub fn run(
             .unwrap_or(0);
         let p = paths.swap_remove(first);
         let at = p.m.next(dir);
+        let mut here = p.m.clone();
+        here.pc = at;
+        match hook.at(w, &p.guard, &here, p.fresh)? {
+            At::Step => {}
+            At::Cut => {
+                ends.cuts.push(Stop {
+                    guard: p.guard,
+                    why: Why::TPc,
+                    instr: Decoded {
+                        name: "IIllegal",
+                        fields: Vec::new(),
+                    },
+                    m: here,
+                });
+                continue;
+            }
+            At::Replace(outcomes) => {
+                for (c, r) in outcomes {
+                    let Some(guard) = within(w, &p.guard, c) else {
+                        continue;
+                    };
+                    match r {
+                        Replaced::Run(m) => add(
+                            w,
+                            &mut paths,
+                            Path {
+                                guard,
+                                fresh: false,
+                                m,
+                            },
+                        ),
+                        Replaced::Note(n) => ends.notes.push((guard, n)),
+                    }
+                }
+                continue;
+            }
+        }
+        let stops = &mut ends.stops;
         let Some(word) = img.prog.get(at as usize) else {
             stops.push(Stop {
                 guard: p.guard,
@@ -317,13 +422,9 @@ pub fn run(
         let i = decode(*word).map_err(PisaError::Spec)?;
         // the machine at the instruction; a stop gives back the PC before
         let before = p.m.pc;
-        let mut here = p.m;
-        here.pc = at;
         for (c, e) in exec(w, &here, &i, dir, img.mem)? {
-            let guard = match c {
-                Cond::K(false) => continue,
-                Cond::K(true) => p.guard.clone(),
-                Cond::S(t) => w.guard(&Cond::S(and(&[p.guard.clone(), t]))).term(),
+            let Some(guard) = within(w, &p.guard, c) else {
+                continue;
             };
             match e {
                 Effect::Stop(why) => stops.push(Stop {
@@ -349,12 +450,30 @@ pub fn run(
                     if dir == Dir::Forward {
                         m.pc = at.wrapping_add(if m.br == 0 { 1 } else { m.br });
                     }
-                    add(w, &mut paths, Path { guard, m });
+                    add(
+                        w,
+                        &mut paths,
+                        Path {
+                            guard,
+                            fresh: false,
+                            m,
+                        },
+                    );
                 }
             }
         }
     }
-    Ok(stops)
+    Ok(ends)
+}
+
+/// The guard of an outcome under condition `c` of a path with `guard`
+/// (none when `c` is false).
+fn within(w: &mut Words, guard: &str, c: Cond) -> Option<String> {
+    match c {
+        Cond::K(false) => None,
+        Cond::K(true) => Some(guard.to_string()),
+        Cond::S(t) => Some(w.guard(&Cond::S(and(&[guard.to_string(), t]))).term()),
+    }
 }
 
 /// Add `p` to the paths, joined with one it can join.
@@ -365,62 +484,5 @@ fn add(w: &mut Words, paths: &mut Vec<Path>, p: Path) {
             paths.push(join(w, q, p));
         }
         None => paths.push(p),
-    }
-}
-
-/// The machine of a set of stopped paths, as terms: each word is the one of
-/// the path whose guard holds (they exclude each other), the last path's
-/// where none does.
-#[derive(Clone, Debug)]
-pub struct Merged {
-    /// The `Bool` that one of the paths is taken.
-    pub any: String,
-    /// The PC.
-    pub pc: String,
-    /// BR.
-    pub br: String,
-    /// The reason, as its [`Why::code`] in 8 bits.
-    pub why: String,
-    /// r0..r31.
-    pub regs: Vec<String>,
-    /// Every data word any path changed, by address.
-    pub mem: BTreeMap<u32, String>,
-}
-
-/// Merge `stops` (at least one) into one machine.
-pub fn merged(w: &mut Words, stops: &[&Stop]) -> Merged {
-    let pick = |w: &mut Words, f: &dyn Fn(&Stop) -> Val| {
-        let mut it = stops.iter().rev();
-        let mut acc = it.next().map_or(Val::C(0), |s| f(s));
-        for s in it {
-            acc = w.merge(&s.guard, &f(s), &acc);
-        }
-        acc.term()
-    };
-    let byte = |v: u32| crate::smtlib::lit(8, u64::from(v));
-    let mut why = stops.last().map_or(byte(0), |s| byte(s.why.code()));
-    for s in stops.iter().rev().skip(1) {
-        why = crate::smtlib::ite(&s.guard, &byte(s.why.code()), &why);
-    }
-    let regs = (0..32u32)
-        .map(|r| pick(w, &|s: &Stop| s.m.reg(r)))
-        .collect();
-    let keys: Vec<u32> = stops.iter().flat_map(|s| s.m.mem.keys().copied()).collect();
-    let mem = keys
-        .into_iter()
-        .map(|k| (k, pick(w, &|s: &Stop| s.m.word(k))))
-        .collect();
-    Merged {
-        any: w
-            .guard(&Cond::S(or(&stops
-                .iter()
-                .map(|s| s.guard.clone())
-                .collect::<Vec<_>>())))
-            .term(),
-        pc: pick(w, &|s: &Stop| Val::C(s.m.pc)),
-        br: pick(w, &|s: &Stop| Val::C(s.m.br)),
-        why,
-        regs,
-        mem,
     }
 }

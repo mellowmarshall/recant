@@ -96,14 +96,9 @@ impl<'a> ProcCode<'a> {
             .iter()
             .position(|b| matches!(b.head, Link::Ends(_)))
             .unwrap_or(0);
-        let mut blocks = vec![&p.blocks[begin]];
-        blocks.extend(
-            p.blocks
-                .iter()
-                .enumerate()
-                .filter(|(k, _)| *k != begin)
-                .map(|(_, b)| b),
-        );
+        let mut order = vec![begin];
+        order.extend((0..p.blocks.len()).filter(|k| *k != begin));
+        let blocks: Vec<&Block> = order.iter().map(|k| &p.blocks[*k]).collect();
         let (mut src, mut dst) = (HashMap::new(), HashMap::new());
         for (k, b) in blocks.iter().enumerate() {
             src.extend(b.tail.labels().iter().map(|l| (*l, k)));
@@ -127,9 +122,11 @@ impl<'a> ProcCode<'a> {
             links: Vec::new(),
             slots: Vec::new(),
         };
-        for k in 0..c.blocks.len() {
+        for (k, at) in order.iter().enumerate() {
             let b = c.blocks[k];
             c.head(&b.head)?;
+            // where the block's own code starts (cut points, crate README)
+            _ = writeln!(c.out, "{}:", target.body(*at));
             for i in &b.body {
                 c.instr(i)?;
             }
@@ -263,7 +260,7 @@ impl<'a> ProcCode<'a> {
                 }
             }
             Link::Ends(_) => {
-                let entry = format!("{}_entry", self.prefix);
+                let entry = self.target.entry();
                 line(&mut self.out, Some(&entry), &format!("SWAPBR {lk}"));
                 if self.calls {
                     line(&mut self.out, None, &format!("ADDI {sp}, 1"));
@@ -305,21 +302,17 @@ impl<'a> ProcCode<'a> {
                     let f = self.layout.frame();
                     line(&mut self.out, None, &format!("ADDI {sp}, -{f}"));
                 }
-                line(&mut self.out, Some("main_halt"), "HALT");
+                line(&mut self.out, Some(&Target::Main.exit()), "HALT");
             }
             Link::Ends(_) => {
                 if self.calls {
                     line(&mut self.out, None, &format!("EXCH {lk}, [{sp}]"));
                     line(&mut self.out, None, &format!("ADDI {sp}, -1"));
                 }
-                let p = self.prefix.clone();
-                self.link_offset(format!("{p}_exit"), format!("{p}_entry"));
+                let (entry, exit) = (self.target.entry(), self.target.exit());
+                self.link_offset(exit.clone(), entry);
                 line(&mut self.out, None, &format!("NEG {lk}"));
-                line(
-                    &mut self.out,
-                    Some(&format!("{p}_exit")),
-                    &format!("SWAPBR {lk}"),
-                );
+                line(&mut self.out, Some(&exit), &format!("SWAPBR {lk}"));
             }
             Link::Jump(l, _) => {
                 if let Link::Fork(g) = &self.blocks[self.dst[l]].head {
@@ -372,12 +365,12 @@ impl<'a> ProcCode<'a> {
             } => {
                 self.in_order(args)?;
                 let lk = link();
-                let callee = Target::Proc(*proc, *dir).prefix();
-                let site = format!("{}_c{}", self.prefix, self.sites);
+                let callee = Target::Proc(*proc, *dir);
+                let site = self.target.site(self.sites);
                 self.sites += 1;
-                self.link_offset(format!("{callee}_entry"), site.clone());
+                self.link_offset(callee.entry(), site.clone());
                 line(&mut self.out, Some(&site), &format!("SWAPBR {lk}"));
-                self.link_offset(format!("{callee}_exit"), site);
+                self.link_offset(callee.exit(), site);
                 self.slots.clone_from(results);
             }
         }

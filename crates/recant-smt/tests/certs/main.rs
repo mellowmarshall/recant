@@ -8,5 +8,6 @@ mod encoder;
 mod pisa;
 mod proofs;
 mod refused;
+mod sim;
 mod support;
 mod words;

@@ -41,6 +41,12 @@ pub enum Claim {
     /// The compiled program run backward gives back its start
     /// ([`crate::backend_cert::backend_back`]).
     BackendBack,
+    /// [`Claim::Invert`] by simulation, loops and recursion included
+    /// ([`crate::sim_invert::invert`]).
+    InvertSim,
+    /// [`Claim::Backend`] by simulation, loops and recursion included
+    /// ([`crate::sim_backend::backend`]).
+    BackendSim,
 }
 
 impl Claim {
@@ -50,6 +56,8 @@ impl Claim {
             Claim::Lift => "lift",
             Claim::Backend => "backend",
             Claim::BackendBack => "backend-back",
+            Claim::InvertSim => "invert-sim",
+            Claim::BackendSim => "backend-sim",
         }
     }
 }

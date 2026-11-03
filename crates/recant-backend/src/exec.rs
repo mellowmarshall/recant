@@ -1,8 +1,8 @@
 //! Running a compiled program on the recant-emu emulator, with a hard step
 //! limit, and reading the outcome in R-MIR terms (crate README, Stops).
 
-use crate::Compiled;
 use crate::regs::Home;
+use crate::{Compiled, Target};
 use recant_emu::encoding::decode;
 use recant_emu::isa::{Instr, Reg};
 use recant_emu::machine::{Dir, Machine, Res, Trap};
@@ -51,7 +51,7 @@ impl Compiled {
         m.dir = dir;
         m.pc = match dir {
             Dir::Forward => 0,
-            Dir::Backward => p.labels.get("main_halt").copied().unwrap_or(0),
+            Dir::Backward => p.labels.get(&Target::Main.exit()).copied().unwrap_or(0),
         };
         m
     }
@@ -88,7 +88,7 @@ impl Compiled {
 
     /// Run `m` for at most `limit` steps and read the outcome.
     pub fn run(&self, m: Machine, limit: u64) -> Outcome {
-        let halt = self.program.labels.get("main_halt").copied();
+        let halt = self.program.labels.get(&Target::Main.exit()).copied();
         let (trap, m) = match emu_run(limit, Res::Run(m)) {
             Res::Run(_) => return Outcome::Limit,
             Res::Stop(t, m) => (t, m),

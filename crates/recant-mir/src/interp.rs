@@ -1,0 +1,335 @@
+//! The R-MIR interpreter: runs a checked module forward or backward on
+//! 32-bit words with exactly core.bend's `exec` semantics, fuel, iteration
+//! budget and stops included. A backward run meets each block's tail as its
+//! head and runs the inverted instructions in reverse order
+//! ([`crate::invert`]), so it is the forward run of the inverse program.
+//!
+//! **Fuel and budget** (core.bend `exec`). A procedure runs with fuel `k`;
+//! with `k` = 0 it stops with `SFuel` at once. Inside it, code nested in `d`
+//! loops runs with fuel `k - d`: a loop's body and return part run with one
+//! unit less than the loop. A call made with fuel `f` runs the callee with
+//! fuel and budget `f - 1`. A loop entered with fuel `f` gets the budget of
+//! its context: `main`'s budget for a loop of `main` outside every loop,
+//! otherwise `f` (core.bend gives a callee's body and a loop's bodies a
+//! budget equal to their fuel). Each loop entry gets a fresh frame with that
+//! budget.
+//!
+//! **Order of stops** (core.bend evaluates in this order, and a stopped
+//! state stays stopped):
+//! - a loop's top: its assertion (`SCheck` on a read of a value that is not
+//!   live, `SAssert` unless it is true exactly on entry), then, on entry, no
+//!   fuel for the body is `SFuel`;
+//! - a loop's exit: when the condition is false, no budget left is `SFuel`
+//!   before the return part runs; otherwise one unit of budget is spent;
+//! - an `if`: the condition picks the arm; at the join the assertion must be
+//!   true exactly after the true arm (`SAssert`);
+//! - a call: a missing procedure is `SCheck`, then the callee's fuel.
+//!
+//! The run-time checks (`SCheck`: an update whose expression reads its own
+//! source, a read or consumption of a value that is not live, a call of a
+//! missing procedure, a store of the wrong width) cannot fail on a checked
+//! module (core law L3, `no_check_stop`); they keep the interpreter total.
+//!
+//! Calls do not nest Rust calls: the activations are an explicit stack, so
+//! any fuel runs without exhausting the thread's stack.
+
+use crate::eval::{apply, eval};
+use crate::invert;
+use crate::ir::{Dir, Expr, Instr, Label, Link, Proc, Region, Value};
+use crate::wf::{Checked, ProcInfo};
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::fmt;
+
+/// Why a run stopped (core.bend `Stop`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// A failed run-time check (R-CHK).
+    Check,
+    /// A failed `if` exit assertion or loop entry assertion.
+    Assert,
+    /// No fuel, or no iteration budget for a loop that must return to its
+    /// top.
+    Fuel,
+}
+
+impl Stop {
+    /// core.bend's name for the reason.
+    pub fn name(self) -> &'static str {
+        match self {
+            Stop::Check => "SCheck",
+            Stop::Assert => "SAssert",
+            Stop::Fuel => "SFuel",
+        }
+    }
+}
+
+impl fmt::Display for Stop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Run `main` of `c` in direction `dir` (backward runs the inverse program,
+/// core.bend `exec(ps, fuel, inv(main), budget, True, ROk{store})`).
+pub fn run(c: &Checked, dir: Dir, fuel: u32, budget: u32, store: &[u32]) -> Result<Vec<u32>, Stop> {
+    if store.len() != c.module.vars.len() {
+        return Err(Stop::Check);
+    }
+    let main = Act::start(&c.module.main, &c.main, dir, fuel, budget, store.to_vec())?;
+    let mut stack = vec![main];
+    loop {
+        let Some(act) = stack.last_mut() else {
+            return Err(Stop::Check);
+        };
+        match act.step(c)? {
+            Step::Call(callee) => {
+                // Each call runs its callee with one unit of fuel less, so the
+                // depth can never pass the starting fuel. Past it, fuel
+                // accounting is broken: fail at once, never grow without bound.
+                assert!(
+                    stack.len() <= fuel as usize,
+                    "activation depth {} passes the starting fuel {fuel}: fuel accounting is broken",
+                    stack.len() + 1
+                );
+                stack.push(callee)
+            }
+            Step::Return(ws) => {
+                stack.pop();
+                match stack.last_mut() {
+                    Some(caller) => {
+                        let results = std::mem::take(&mut caller.waiting);
+                        caller.put_all(&results, ws)?;
+                    }
+                    None => return Ok(ws),
+                }
+            }
+        }
+    }
+}
+
+/// What an activation asks of the run.
+enum Step<'c, 'm> {
+    /// Run this callee, then give its words to the caller's waiting values.
+    Call(Act<'c, 'm>),
+    /// The activation ended with these words.
+    Return(Vec<u32>),
+}
+
+/// A loop the run is in.
+struct Frame {
+    /// The budget it was entered with.
+    budget: u32,
+    /// The budget left.
+    left: u32,
+    /// How often it returned to its top.
+    returns: u32,
+}
+
+/// One activation of a procedure.
+struct Act<'c, 'm> {
+    p: &'m Proc,
+    info: &'c ProcInfo,
+    dir: Dir,
+    fuel: u32,
+    /// The budget for a loop outside every loop.
+    budget: u32,
+    /// The words of the live values.
+    env: HashMap<Value, u32>,
+    /// The loops the run is in, innermost last.
+    loops: Vec<Frame>,
+    /// The block the run is in, and the next instruction in run order.
+    block: usize,
+    pc: usize,
+    /// The values a pending call's results go to.
+    waiting: Vec<Value>,
+}
+
+impl<'c, 'm> Act<'c, 'm> {
+    /// Start `p` with fuel `fuel` (none: `SFuel` at once), entering its
+    /// first block in direction `dir`.
+    fn start(
+        p: &'m Proc,
+        info: &'c ProcInfo,
+        dir: Dir,
+        fuel: u32,
+        budget: u32,
+        args: Vec<u32>,
+    ) -> Result<Self, Stop> {
+        if fuel == 0 {
+            return Err(Stop::Fuel);
+        }
+        let block = match dir {
+            Dir::Forward => info.begin,
+            Dir::Backward => info.end,
+        };
+        let mut a = Act {
+            p,
+            info,
+            dir,
+            fuel,
+            budget,
+            env: HashMap::new(),
+            loops: Vec::new(),
+            block,
+            pc: 0,
+            waiting: Vec::new(),
+        };
+        a.enter(None, args)?;
+        Ok(a)
+    }
+
+    /// The fuel of the code the run is at.
+    fn here(&self) -> u32 {
+        self.fuel.saturating_sub(self.loops.len() as u32)
+    }
+
+    fn take(&mut self, v: Value) -> Result<u32, Stop> {
+        self.env.remove(&v).ok_or(Stop::Check)
+    }
+
+    fn put(&mut self, v: Value, w: u32) -> Result<(), Stop> {
+        match self.env.insert(v, w) {
+            None => Ok(()),
+            Some(_) => Err(Stop::Check),
+        }
+    }
+
+    fn truth(&self, e: &Expr) -> Result<bool, Stop> {
+        let w = eval(e, &|v| self.env.get(&v).copied()).ok_or(Stop::Check)?;
+        Ok(w != 0)
+    }
+
+    fn take_all(&mut self, vs: &[Value]) -> Result<Vec<u32>, Stop> {
+        vs.iter().map(|v| self.take(*v)).collect()
+    }
+
+    fn put_all(&mut self, vs: &[Value], ws: Vec<u32>) -> Result<(), Stop> {
+        if vs.len() != ws.len() {
+            return Err(Stop::Check);
+        }
+        vs.iter().zip(ws).try_for_each(|(v, w)| self.put(*v, w))
+    }
+
+    /// Enter the current block at its head by label `via` (none for the
+    /// procedure's start) with the words `ws`.
+    fn enter(&mut self, via: Option<Label>, ws: Vec<u32>) -> Result<(), Stop> {
+        let (head, _) = invert::oriented(&self.p.blocks[self.block], self.dir);
+        self.pc = 0;
+        self.put_all(head.values(), ws)?;
+        let Link::Fork(f) = head else {
+            return Ok(());
+        };
+        let first = via == Some(f.labels[0]);
+        if self.truth(&f.cond)? != first {
+            return Err(Stop::Assert);
+        }
+        if f.region != Region::Loop {
+            return Ok(());
+        }
+        if first {
+            let budget = match self.loops.is_empty() {
+                true => self.budget,
+                false => self.here(),
+            };
+            self.loops.push(Frame {
+                budget,
+                left: budget,
+                returns: 0,
+            });
+            if self.here() == 0 {
+                return Err(Stop::Fuel);
+            }
+        } else if let Some(l) = self.loops.last_mut() {
+            // Each return to the top spent one unit of the loop's budget, so
+            // the returns can never pass it. Past it, budget accounting is
+            // broken: fail at once, never loop without bound.
+            l.returns += 1;
+            assert!(
+                l.returns <= l.budget,
+                "loop return {} passes the loop's budget {}: budget accounting is broken",
+                l.returns,
+                l.budget
+            );
+        }
+        Ok(())
+    }
+
+    /// Run on to the next call or to the end of the procedure.
+    fn step(&mut self, c: &'c Checked<'m>) -> Result<Step<'c, 'm>, Stop> {
+        loop {
+            let block = &self.p.blocks[self.block];
+            let k = self.pc;
+            if k < block.body.len() {
+                self.pc += 1;
+                let i = match self.dir {
+                    Dir::Forward => Cow::Borrowed(&block.body[k]),
+                    Dir::Backward => {
+                        Cow::Owned(invert::instr(&block.body[block.body.len() - 1 - k]))
+                    }
+                };
+                if let Some(callee) = self.instr(c, &i)? {
+                    return Ok(Step::Call(callee));
+                }
+                continue;
+            }
+            let (_, tail) = invert::oriented(block, self.dir);
+            let label = match tail {
+                Link::Ends(vs) => return self.take_all(vs).map(Step::Return),
+                Link::Jump(l, _) => *l,
+                Link::Fork(f) => {
+                    let cond = self.truth(&f.cond)?;
+                    if f.region == Region::Loop {
+                        match (cond, self.loops.last_mut()) {
+                            (true, _) => drop(self.loops.pop()),
+                            (false, Some(Frame { left: 0, .. }) | None) => return Err(Stop::Fuel),
+                            (false, Some(l)) => l.left -= 1,
+                        }
+                    }
+                    f.labels[usize::from(!cond)]
+                }
+            };
+            let ws = self.take_all(tail.values())?;
+            let next = match self.dir {
+                Dir::Forward => self.info.heads.get(&label),
+                Dir::Backward => self.info.tails.get(&label),
+            };
+            self.block = *next.ok_or(Stop::Check)?;
+            self.enter(Some(label), ws)?;
+        }
+    }
+
+    /// Run an instruction; a call gives the callee's activation.
+    fn instr(&mut self, c: &'c Checked<'m>, i: &Instr) -> Result<Option<Act<'c, 'm>>, Stop> {
+        match i {
+            Instr::Update { op, dst, src, e } => {
+                if e.reads(*src) {
+                    return Err(Stop::Check);
+                }
+                let k = eval(e, &|v| self.env.get(&v).copied()).ok_or(Stop::Check)?;
+                let h = self.take(*src)?;
+                self.put(*dst, apply(*op, h, k))?;
+            }
+            Instr::Swap { dst, src } => {
+                let (a, b) = (self.take(src.0)?, self.take(src.1)?);
+                self.put(dst.0, b)?;
+                self.put(dst.1, a)?;
+            }
+            Instr::Call {
+                dir,
+                proc,
+                args,
+                results,
+            } => {
+                let (Some(p), Some(info)) = (c.module.procs.get(*proc), c.procs.get(*proc)) else {
+                    return Err(Stop::Check);
+                };
+                let ws = self.take_all(args)?;
+                let fuel = self.here().saturating_sub(1);
+                self.waiting.clone_from(results);
+                return Act::start(p, info, *dir, fuel, fuel, ws).map(Some);
+            }
+        }
+        Ok(None)
+    }
+}

@@ -1,0 +1,20 @@
+// A loop inside a called procedure (core.bend R-CALL and the fuel rules of
+// exec): a callee runs with one unit of fuel less than its caller and gets
+// that fuel as its iteration budget, not the run's budget. With the
+// default fuel 4 and budget 0, count runs at fuel 3, so its loop may
+// return to its top 3 times; counting to 3 needs 2 returns and finishes,
+// although main's own budget is 0.
+//
+// run: [0, 3] -> [3, 3]
+
+i n
+
+procedure count
+  from i == 0 do
+    i += 1
+  loop
+    skip
+  until i == n
+
+procedure main
+  call count

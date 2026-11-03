@@ -1,0 +1,232 @@
+//! What the R-MIR tests share: the examples with their run lines, a
+//! deterministic generator of well-formed programs, and the conversion of
+//! an interpreter result to a run-line outcome.
+
+use recant_mir::interp::Stop;
+use recant_syntax::runs::{Outcome, Run, runs};
+use std::path::PathBuf;
+
+/// An example of spec/lang/examples.
+pub struct Example {
+    /// The file name.
+    pub file: String,
+    /// Its source.
+    pub src: String,
+    /// Its run lines.
+    pub runs: Vec<Run>,
+}
+
+/// Every example, sorted by file name.
+pub fn examples() -> Vec<Example> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/examples");
+    let mut out: Vec<Example> = std::fs::read_dir(&dir)
+        .expect("spec/lang/examples exists")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rc"))
+        .map(|p| {
+            let file = p
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let src = std::fs::read_to_string(&p).expect("readable");
+            let runs = runs(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
+            Example { file, src, runs }
+        })
+        .collect();
+    out.sort_by(|a, b| a.file.cmp(&b.file));
+    assert!(out.len() >= 8, "the examples are there: {}", out.len());
+    out
+}
+
+/// An interpreter result as a run-line outcome.
+pub fn outcome(r: Result<Vec<u32>, Stop>) -> Outcome {
+    match r {
+        Ok(s) => Outcome::Ok(s),
+        Err(why) => Outcome::Stop(why.name().to_string()),
+    }
+}
+
+/// A generated program with the runs to make of it.
+pub struct Case {
+    /// The program, in Recant syntax.
+    pub src: String,
+    /// The fuel.
+    pub fuel: u32,
+    /// The iteration budget.
+    pub budget: u32,
+    /// The store for the forward run.
+    pub start: Vec<u32>,
+    /// Another store, for a backward run.
+    pub other: Vec<u32>,
+}
+
+/// splitmix64: a small deterministic generator.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// A number in `0..n`.
+    fn below(&mut self, n: u32) -> u32 {
+        (self.next() % u64::from(n.max(1))) as u32
+    }
+
+    fn chance(&mut self, percent: u32) -> bool {
+        self.below(100) < percent
+    }
+
+    /// A word: mostly small, so conditions and assertions are often true.
+    fn word(&mut self) -> u32 {
+        if self.chance(80) {
+            self.below(5)
+        } else {
+            self.next() as u32
+        }
+    }
+}
+
+/// The program generator.
+struct Gen {
+    rng: Rng,
+    vars: usize,
+    procs: usize,
+}
+
+impl Gen {
+    fn var(&mut self) -> String {
+        format!("v{}", self.rng.below(self.vars as u32))
+    }
+
+    /// An expression that does not read variable `avoid`.
+    fn expr(&mut self, avoid: Option<&str>, depth: u32) -> String {
+        if depth == 0 || self.rng.chance(40) {
+            let v = self.var();
+            return match self.rng.chance(50) || avoid == Some(v.as_str()) {
+                true => self.rng.word().to_string(),
+                false => v,
+            };
+        }
+        let a = self.expr(avoid, depth - 1);
+        match self.rng.below(11) {
+            8 => format!("!{a}"),
+            9 => format!("({a} << {})", self.rng.below(40)),
+            10 => format!("({a} >> {})", self.rng.below(40)),
+            k => {
+                let op = ["+", "-", "^", "&", "|", "==", "<", "*"][k as usize];
+                format!("({a} {op} {})", self.expr(avoid, depth - 1))
+            }
+        }
+    }
+
+    /// A condition or assertion: often a comparison with a small number.
+    fn cond(&mut self) -> String {
+        if self.rng.chance(70) {
+            let op = if self.rng.chance(70) { "==" } else { "<" };
+            format!("{} {op} {}", self.var(), self.rng.below(4))
+        } else {
+            self.expr(None, 2)
+        }
+    }
+
+    fn body(&mut self, depth: u32) -> String {
+        let n = 1 + self.rng.below(3);
+        let stmts: Vec<String> = (0..n).map(|_| self.stmt(depth)).collect();
+        stmts.join(";\n")
+    }
+
+    fn stmt(&mut self, depth: u32) -> String {
+        let nested = depth < 3;
+        match self.rng.below(100) {
+            0..=39 => {
+                let x = self.var();
+                let op = ["+=", "-=", "^=", "rotl=", "rotr="][self.rng.below(5) as usize];
+                format!("{x} {op} {}", self.expr(Some(&x), 2))
+            }
+            40..=49 if self.vars > 1 => {
+                let x = self.rng.below(self.vars as u32);
+                let y = (x + 1 + self.rng.below(self.vars as u32 - 1)) % self.vars as u32;
+                format!("v{x} <=> v{y}")
+            }
+            50..=64 if nested => {
+                let c = self.cond();
+                let d = if self.rng.chance(50) {
+                    c.clone()
+                } else {
+                    self.cond()
+                };
+                let (t, f) = (self.body(depth + 1), self.body(depth + 1));
+                format!("if {c} then\n{t}\nelse\n{f}\nfi {d}")
+            }
+            65..=79 if nested => {
+                let (b, r) = (self.body(depth + 1), self.body(depth + 1));
+                if self.rng.chance(60) {
+                    // a counting loop, which often runs a few times, then
+                    // the counter's reset, so an enclosing loop or a second
+                    // call can run it again
+                    let c = self.var();
+                    let k = 1 + self.rng.below(5);
+                    format!(
+                        "from {c} == 0 do\n{c} += 1;\n{b}\nloop\n{r}\nuntil {c} == {k};\n{c} -= {k}"
+                    )
+                } else {
+                    let (a, c) = (self.cond(), self.cond());
+                    format!("from {a} do\n{b}\nloop\n{r}\nuntil {c}")
+                }
+            }
+            80..=94 if self.procs > 0 => {
+                let word = if self.rng.chance(60) {
+                    "call"
+                } else {
+                    "uncall"
+                };
+                format!("{word} p{}", self.rng.below(self.procs as u32))
+            }
+            _ => String::from("skip"),
+        }
+    }
+
+    fn program(&mut self) -> String {
+        let names: Vec<String> = (0..self.vars).map(|i| format!("v{i}")).collect();
+        let mut src = names.join(" ") + "\n";
+        for p in 0..self.procs {
+            src += &format!("\nprocedure p{p}\n{}\n", self.body(1));
+        }
+        src + &format!("\nprocedure main\n{}\n", self.body(0))
+    }
+
+    fn store(&mut self) -> Vec<u32> {
+        (0..self.vars).map(|_| self.rng.word()).collect()
+    }
+}
+
+/// `count` generated programs from `seed`: 2 to 4 variables, up to 3
+/// procedures (which may call each other and themselves), nested `if`s and
+/// loops, fuel 0 to 5 and budget 0 to 4, so every stop occurs.
+pub fn programs(seed: u64, count: usize) -> Vec<Case> {
+    let mut rng = Rng(seed);
+    (0..count)
+        .map(|_| {
+            let vars = 2 + rng.below(3) as usize;
+            let procs = rng.below(4) as usize;
+            let mut g = Gen {
+                rng: Rng(rng.next()),
+                vars,
+                procs,
+            };
+            let src = g.program();
+            Case {
+                src,
+                fuel: g.rng.below(6),
+                budget: g.rng.below(5),
+                start: g.store(),
+                other: g.store(),
+            }
+        })
+        .collect()
+}

@@ -138,13 +138,16 @@ Each example states its results in `// run: START -> RESULT` lines (with `with f
 | File | Constructs |
 |---|---|
 | `call_swap.rc` | `+=`, `^=`, `if`, `call`, `<=>` (core.bend `procs`, `prog`) |
-| `sum_loop.rc` | `from ... until`, `skip`, `call` (core.bend `lprocs`, `lprog`) |
+| `sum_loop.rc` | `from ... until`, `skip`, `call` (core.bend `lprocs`, `lprog`); the iteration budget it needs |
 | `dot_product.rc` | `x += y * z` (MAC), `uncall` (core.bend `dprocs`, `dprog`) |
 | `chacha_quarter_round.rc` | `+=`, `^=`, `rotl=` (core.bend `qround`) |
 | `chacha_quarter_round_inverse.rc` | `-=`, `^=`, `rotr=` |
 | `shift_rotate.rc` | `<<`, `>>`, `rotl=` (core.bend `sprog`) |
 | `expressions.rc` | every expression operator, hex and decimal literals |
 | `fibonacci.rc` | recursion, `if` with an exit assertion that differs from the entry condition, `-=`, `<=>`, a run that stops for lack of fuel |
+| `loop_stops.rc` | a loop's stops: `SAssert` on a return to the top, and the entry assertion checked before the body's fuel |
+| `nested_loops.rc` | a loop inside a loop: the outer loop gets the run's budget, the inner loop its body's fuel |
+| `called_loop.rc` | a loop inside a called procedure: its budget is the callee's fuel, not the run's budget |
 
 `chacha_quarter_round.rc` writes the twelve steps as one sequence; core.bend groups them in four `qstep` calls, so its term is grouped differently but runs the same.
 

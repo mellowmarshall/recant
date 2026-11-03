@@ -1,0 +1,172 @@
+//! R-MIR on real programs: the examples of spec/lang/examples with their
+//! stated results, and generated well-formed programs.
+//!
+//! - Every `// run:` line runs forward to its stated result, and when the
+//!   run finishes, backward from the result to the start, bit for bit.
+//! - Backward running is running the inverse program.
+//! - The inverse of the inverse is the original, and the inverse of a
+//!   lowered module is checked.
+//! - The printed form reads back to the same module and prints the same.
+//! - Every value is live from its definition to its one consumer, then
+//!   clean.
+
+mod support;
+
+use recant_mir::charge::{Charge, Pos};
+use recant_mir::interp::{Stop, run};
+use recant_mir::ir::{Dir, Module};
+use recant_mir::{invert, lower::lower, parse::parse, print::print, wf};
+use recant_syntax::runs::Outcome;
+use support::{examples, outcome, programs};
+
+fn module(name: &str, src: &str) -> Module {
+    let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d}"));
+    lower(&p).unwrap_or_else(|ds| panic!("{name}: {ds:?}"))
+}
+
+/// The properties of the form that hold for every program.
+fn form_holds(name: &str, m: &Module) {
+    let c = wf::check(m).unwrap_or_else(|e| panic!("{name}: {e:?}\n{}", print(m)));
+    let inv = invert::module(m);
+    assert_eq!(&invert::module(&inv), m, "{name}: inv(inv(m)) == m");
+    for p in m.procs.iter().chain([&m.main]) {
+        assert_eq!(
+            &invert::proc(&invert::proc(p)),
+            p,
+            "{name}: inv(inv({}))",
+            p.name
+        );
+    }
+    let mut both = m.clone();
+    both.procs = m.procs.iter().map(invert::proc).collect();
+    for x in [&inv, &both] {
+        if let Err(e) = wf::check(x) {
+            panic!(
+                "{name}: the inverse is not well formed: {e:?}\n{}",
+                print(x)
+            );
+        }
+    }
+    let text = print(m);
+    let back = parse(&text).unwrap_or_else(|e| panic!("{name}: {e}\n{text}"));
+    assert_eq!(&back, m, "{name}: the printed form reads back:\n{text}");
+    assert_eq!(print(&back), text, "{name}: printing is stable");
+    for (p, info) in c.procs() {
+        assert_eq!(
+            info.lifetimes.len(),
+            info.values,
+            "{name}: every value of {} has a lifetime",
+            p.name
+        );
+        for (v, l) in &info.lifetimes {
+            assert!(
+                l.def < l.last_use,
+                "{name}: %{} is used after its definition",
+                v.0
+            );
+            assert_eq!(l.charge(l.block, l.def), Some(Charge::Live));
+            assert_eq!(l.charge(l.block, l.last_use), Some(Charge::Clean));
+            assert_eq!(l.charge(l.block, Pos::Tail), Some(Charge::Clean));
+        }
+    }
+}
+
+#[test]
+fn every_example_runs_to_its_stated_result_and_back() {
+    let mut count = 0;
+    for ex in examples() {
+        let m = module(&ex.file, &ex.src);
+        form_holds(&ex.file, &m);
+        let c = wf::check(&m).expect("checked");
+        for r in &ex.runs {
+            let fwd = run(&c, Dir::Forward, r.fuel, r.budget, &r.start);
+            assert_eq!(
+                outcome(fwd.clone()),
+                r.want,
+                "{}: forward from {:?}",
+                ex.file,
+                r.start
+            );
+            if let Ok(end) = fwd {
+                let back = run(&c, Dir::Backward, r.fuel, r.budget, &end);
+                assert_eq!(
+                    back,
+                    Ok(r.start.clone()),
+                    "{}: backward to the start",
+                    ex.file
+                );
+            }
+            count += 1;
+        }
+    }
+    assert!(count >= 17, "every example states a result: {count}");
+}
+
+/// The fibonacci example stops for lack of fuel at fuel 5 (its run line);
+/// with fuel 0 even a program that does nothing stops (core.bend `halt`).
+#[test]
+fn no_fuel_stops_at_once() {
+    let m = module("skip", "x\nprocedure main\n  skip\n");
+    let c = wf::check(&m).expect("checked");
+    for dir in [Dir::Forward, Dir::Backward] {
+        assert_eq!(run(&c, dir, 0, 0, &[7]), Err(Stop::Fuel));
+        assert_eq!(run(&c, dir, 1, 0, &[7]), Ok(vec![7]));
+    }
+    assert_eq!(run(&c, Dir::Forward, 1, 0, &[7, 8]), Err(Stop::Check));
+    assert!(examples().iter().any(|e| {
+        e.runs
+            .iter()
+            .any(|r| r.want == Outcome::Stop("SFuel".into()))
+    }));
+}
+
+/// Deep recursion stops for lack of fuel at any fuel: the interpreter's
+/// activations are not Rust calls.
+#[test]
+fn deep_recursion_stops_without_overflow() {
+    let m = module(
+        "recursion",
+        "x\nprocedure p\n  x += 1;\n  call p\nprocedure main\n  call p\n",
+    );
+    let c = wf::check(&m).expect("checked");
+    for dir in [Dir::Forward, Dir::Backward] {
+        assert_eq!(run(&c, dir, 200_000, 0, &[0]), Err(Stop::Fuel));
+    }
+}
+
+#[test]
+fn generated_programs_keep_the_laws() {
+    let mut stops = [0usize; 3];
+    for (i, case) in programs(0x5eed_0113, 400).iter().enumerate() {
+        let name = format!("program {i}:\n{}", case.src);
+        let m = module(&name, &case.src);
+        form_holds(&name, &m);
+        let c = wf::check(&m).expect("checked");
+        let inv = invert::module(&m);
+        let ci = wf::check(&inv).expect("checked");
+        for s in [&case.start, &case.other] {
+            let (f, b) = (case.fuel, case.budget);
+            let fwd = run(&c, Dir::Forward, f, b, s);
+            // L1: the inverse after a finished run gives back the start
+            if let Ok(end) = &fwd {
+                assert_eq!(run(&c, Dir::Backward, f, b, end), Ok(s.clone()), "{name}");
+            }
+            // the backward run is the forward run of the inverse, both ways
+            assert_eq!(
+                run(&c, Dir::Backward, f, b, s),
+                run(&ci, Dir::Forward, f, b, s),
+                "{name}"
+            );
+            assert_eq!(fwd, run(&ci, Dir::Backward, f, b, s), "{name}");
+            if let Err(why) = fwd {
+                stops[why as usize] += 1;
+            }
+        }
+    }
+    // a checked program never stops on a run-time check (core law L3)
+    assert_eq!(stops[Stop::Check as usize], 0);
+    assert!(
+        stops[Stop::Assert as usize] > 50 && stops[Stop::Fuel as usize] > 50,
+        "{stops:?}"
+    );
+}

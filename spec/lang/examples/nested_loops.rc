@@ -1,0 +1,26 @@
+// A loop inside a loop (core.bend R-LOOP and the fuel rules of exec):
+// a loop of main outside every loop gets the run's iteration budget; a
+// loop inside a loop body gets the body's fuel as its budget. With the
+// default fuel 4 the inner loop runs at fuel 3, so it may return to its
+// top 3 times: n = 4 needs 3 returns and finishes even with budget 1 (the
+// outer loop returns once), n = 5 needs 4 and stops for lack of budget
+// even with budget 9. j -= n resets the inner counter, so the inner loop
+// can start again on the next outer iteration.
+//
+// run: [0, 0, 4] -> [2, 0, 4] with budget 1
+// run: [0, 0, 5] -> stop SFuel with budget 9
+
+i j n
+
+procedure main
+  from i == 0 do
+    i += 1;
+    from j == 0 do
+      j += 1
+    loop
+      skip
+    until j == n;
+    j -= n
+  loop
+    skip
+  until i == 2

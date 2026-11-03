@@ -1,0 +1,101 @@
+//! Source spans and positions. A [`Span`] is a range of byte offsets into the
+//! source; [`Lines`] is the one place a line and column are derived from an
+//! offset, for the human and JSON renderings of diagnostics.
+
+use std::fmt;
+
+/// The bytes `start..end` of the source (`start == end` is a point, as the
+/// end of the input is).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Span {
+    /// The first byte.
+    pub start: usize,
+    /// One past the last byte.
+    pub end: usize,
+}
+
+impl Span {
+    /// The span `start..end`.
+    pub const fn new(start: usize, end: usize) -> Self {
+        Span { start, end }
+    }
+
+    /// The empty span at `at`.
+    pub const fn point(at: usize) -> Self {
+        Span { start: at, end: at }
+    }
+
+    /// The span from the start of `self` to the end of `other`.
+    pub const fn to(self, other: Span) -> Self {
+        Span {
+            start: self.start,
+            end: other.end,
+        }
+    }
+}
+
+impl fmt::Display for Span {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}..{}", self.start, self.end)
+    }
+}
+
+/// A line and column: both count from 1, and columns count characters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Pos {
+    /// The line.
+    pub line: u32,
+    /// The column.
+    pub col: u32,
+}
+
+impl fmt::Display for Pos {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}", self.line, self.col)
+    }
+}
+
+/// The line starts of a source. A line ends at a line feed, at a carriage
+/// return and line feed, or at a lone carriage return.
+#[derive(Clone, Debug)]
+pub struct Lines<'a> {
+    src: &'a str,
+    /// The byte offset of the first character of each line.
+    starts: Vec<usize>,
+}
+
+impl<'a> Lines<'a> {
+    /// Index the lines of `src`.
+    pub fn new(src: &'a str) -> Self {
+        let bytes = src.as_bytes();
+        let mut starts = vec![0];
+        for (k, &b) in bytes.iter().enumerate() {
+            let breaks = b == b'\n' || (b == b'\r' && bytes.get(k + 1) != Some(&b'\n'));
+            if breaks {
+                starts.push(k + 1);
+            }
+        }
+        Lines { src, starts }
+    }
+
+    /// The line and column of byte offset `at` (clamped to the source, and
+    /// down to the start of the character it falls in).
+    pub fn pos(&self, at: usize) -> Pos {
+        let mut at = at.min(self.src.len());
+        while !self.src.is_char_boundary(at) {
+            at -= 1;
+        }
+        let line = self.starts.partition_point(|&s| s <= at).max(1);
+        let start = self.starts[line - 1];
+        let col = self.src[start..at].chars().count() + 1;
+        Pos {
+            line: u32::try_from(line).unwrap_or(u32::MAX),
+            col: u32::try_from(col).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// The text of `span` (empty if it is not a span of this source).
+    pub fn text(&self, span: Span) -> &'a str {
+        self.src.get(span.start..span.end).unwrap_or_default()
+    }
+}

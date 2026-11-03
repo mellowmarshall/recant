@@ -7,7 +7,7 @@ use recant_syntax::{lower::lower, parse};
 /// examples/expressions.rc.
 fn term(stmt: &str) -> String {
     let src = format!("x y t0 t1 t2 t3 t4 t5\n\nprocedure main\n  {stmt}\n");
-    let p = parse(&src).unwrap_or_else(|d| panic!("{stmt}: {d}"));
+    let p = parse(&src).unwrap_or_else(|d| panic!("{stmt}: {d:?}"));
     lower(&p).unwrap_or_else(|ds| panic!("{stmt}: {ds:?}")).prog
 }
 

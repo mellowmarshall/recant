@@ -2,10 +2,16 @@
 //! Before each token it skips `layout`; then it takes the longest token
 //! that matches: a terminal of the syntactic productions, an `identifier`
 //! or a `number` (grammar.ebnf, header).
+//!
+//! A lexical error does not stop it: the bad text becomes one
+//! [`Kind::Error`] token (a run of characters that start no token, or a
+//! bad number with the name characters it runs into), its diagnostic is
+//! recorded, and lexing goes on after it.
 
-use crate::diag::{Code, Diagnostic, Pos};
+use crate::diag::{Code, Diagnostic};
 use crate::engine::{self, Special, Stream};
 use crate::grammar::{Rule, TERMINALS};
+use crate::span::Span;
 
 /// What a token is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +22,10 @@ pub enum Kind {
     Identifier,
     /// A `number`, with its value.
     Number(u32),
+    /// Text with a lexical error. The parser reads it as a token of any
+    /// class (an identifier or a number), so the error does not also give
+    /// a syntax error.
+    Error,
 }
 
 /// One token.
@@ -25,8 +35,8 @@ pub struct Token {
     pub kind: Kind,
     /// Its text.
     pub text: String,
-    /// Where it starts.
-    pub pos: Pos,
+    /// Its bytes in the source.
+    pub span: Span,
 }
 
 struct Chars<'a>(&'a [char]);
@@ -83,97 +93,137 @@ fn value(chars: &[char], n: &engine::Cst) -> Option<u32> {
         })
 }
 
-/// The tokens of a source, up to the first lexical error if there is one.
+/// The tokens of a source and its lexical errors.
 #[derive(Clone, Debug)]
 pub struct Lexed {
-    /// The tokens before the error, or all of them.
+    /// The tokens, an [`Kind::Error`] token for each lexical error.
     pub tokens: Vec<Token>,
-    /// The first lexical error.
-    pub error: Option<Diagnostic>,
-    /// The position just after the last token (where "the end of input"
-    /// is reported).
-    pub end: Pos,
+    /// The lexical errors, in order.
+    pub errors: Vec<Diagnostic>,
+    /// The byte just after the last token (where "the end of input" is
+    /// reported).
+    pub end: usize,
 }
 
-/// Split `src` into tokens. A line ends at a line feed, at a carriage
-/// return and line feed, or at a lone carriage return.
-pub fn lex(src: &str) -> Lexed {
-    let chars: Vec<char> = src.chars().collect();
-    let input = Chars(&chars);
-    let mut line_of = Vec::with_capacity(chars.len() + 1);
-    let (mut line, mut col) = (1u32, 1u32);
-    for (k, &c) in chars.iter().enumerate() {
-        line_of.push(Pos { line, col });
-        let breaks = c == '\n' || (c == '\r' && chars.get(k + 1) != Some(&'\n'));
-        (line, col) = if breaks {
-            (line + 1, 1)
-        } else {
-            (line, col + 1)
-        };
-    }
-    line_of.push(Pos { line, col });
-    let mut out = Lexed {
-        tokens: Vec::new(),
-        error: None,
-        end: Pos { line: 1, col: 1 },
-    };
-    let mut i = 0;
-    loop {
-        i = engine::run(&input, Rule::Layout, i).map_or(i, |c| c.end);
-        if i == chars.len() {
-            return out;
-        }
-        let pos = line_of[i];
-        let fail = |code, msg: String| Some(Diagnostic::new(pos, code, msg));
+/// What starts at one character.
+enum Next {
+    /// A token of this kind, up to this character.
+    Token(Kind, usize),
+    /// A lexical error up to this character.
+    Bad(Code, usize, String),
+}
+
+struct Lexer<'a> {
+    chars: &'a [char],
+    input: Chars<'a>,
+}
+
+impl Lexer<'_> {
+    /// The token that starts at character `i`, which is no layout and not
+    /// the end.
+    fn next(&self, i: usize) -> Next {
+        let chars = self.chars;
         // the longest terminal (whatever the order of TERMINALS)
+        let input = &self.input;
         let term = TERMINALS
             .iter()
             .filter_map(|t| input.terminal(i, t))
             .max()
             .unwrap_or(i);
-        let ident = engine::run(&input, Rule::Identifier, i).map_or(i, |c| c.end);
-        let number = engine::run(&input, Rule::Number, i).ok();
+        let ident = engine::run(input, Rule::Identifier, i).map_or(i, |c| c.end);
+        let number = engine::run(input, Rule::Number, i).ok();
         let num_end = number.as_ref().map_or(i, |c| c.end);
         let end = term.max(ident).max(num_end);
         let text: String = chars[i..end].iter().collect();
-        let kind = if end == i {
-            out.error = fail(
+        if end == i {
+            return Next::Bad(
                 Code::BadCharacter,
+                i + 1,
                 format!("no token starts with {:?}", chars[i]),
             );
-            return out;
-        } else if let Some(n) = number.filter(|_| end == num_end && end > term) {
-            let tail = engine::run(&input, Rule::Name, end).map_or(end, |c| c.end);
-            let whole: String = chars[i..tail].iter().collect();
+        }
+        if let Some(n) = number.filter(|_| end == num_end && end > term) {
+            let tail = engine::run(input, Rule::Name, end).map_or(end, |c| c.end);
             if tail > end {
-                out.error = fail(
-                    Code::BadLiteral,
-                    format!(
-                        "bad literal `{whole}`: a number runs into `{}`",
-                        &whole[text.len()..]
-                    ),
+                let whole: String = chars[i..tail].iter().collect();
+                let msg = format!(
+                    "bad literal `{whole}`: a number runs into `{}`",
+                    &whole[text.len()..]
                 );
-                return out;
+                return Next::Bad(Code::BadLiteral, tail, msg);
             }
-            match value(&chars, &n) {
-                Some(v) => Kind::Number(v),
-                None => {
-                    out.error = fail(
-                        Code::BadLiteral,
-                        format!(
-                            "bad literal `{text}`: a word is 32 bits, so a number must be below 2^32"
-                        ),
-                    );
-                    return out;
-                }
-            }
-        } else if end == ident && end > term {
-            Kind::Identifier
-        } else {
-            Kind::Terminal
+            return match value(chars, &n) {
+                Some(v) => Next::Token(Kind::Number(v), end),
+                None => Next::Bad(
+                    Code::BadLiteral,
+                    end,
+                    format!(
+                        "bad literal `{text}`: a word is 32 bits, so a number must be below 2^32"
+                    ),
+                ),
+            };
+        }
+        let kind = match end == ident && end > term {
+            true => Kind::Identifier,
+            false => Kind::Terminal,
         };
-        out.tokens.push(Token { kind, text, pos });
-        out.end = line_of[end];
+        Next::Token(kind, end)
+    }
+
+    /// Whether character `i` starts no token (and no layout).
+    fn stray(&self, i: usize) -> bool {
+        i < self.chars.len()
+            && self.layout(i) == i
+            && matches!(self.next(i), Next::Bad(Code::BadCharacter, ..))
+    }
+
+    /// The end of the layout at `i`.
+    fn layout(&self, i: usize) -> usize {
+        engine::run(&self.input, Rule::Layout, i).map_or(i, |c| c.end)
+    }
+}
+
+/// Split `src` into tokens.
+pub fn lex(src: &str) -> Lexed {
+    let chars: Vec<char> = src.chars().collect();
+    // the byte offset of each character, and of the end
+    let mut offset: Vec<usize> = src.char_indices().map(|(b, _)| b).collect();
+    offset.push(src.len());
+    let lx = Lexer {
+        chars: &chars,
+        input: Chars(&chars),
+    };
+    let mut out = Lexed {
+        tokens: Vec::new(),
+        errors: Vec::new(),
+        end: 0,
+    };
+    let mut i = 0;
+    loop {
+        i = lx.layout(i);
+        if i == chars.len() {
+            break;
+        }
+        let (kind, end) = match lx.next(i) {
+            Next::Token(kind, end) => (kind, end),
+            Next::Bad(code, mut end, message) => {
+                // a run of characters that start no token is one error
+                while code == Code::BadCharacter && lx.stray(end) {
+                    end += 1;
+                }
+                let span = Span::new(offset[i], offset[end]);
+                out.errors.push(Diagnostic::new(code, span, message));
+                (Kind::Error, end)
+            }
+        };
+        let span = Span::new(offset[i], offset[end]);
+        out.tokens.push(Token {
+            kind,
+            text: chars[i..end].iter().collect(),
+            span,
+        });
+        out.end = span.end;
         i = end;
     }
+    out
 }

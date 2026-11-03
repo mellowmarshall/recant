@@ -4,7 +4,7 @@
 //! ([`crate::levels`]) need it, so the printed program nests no deeper than
 //! the tree.
 
-use crate::ast::{Expr, Program, Spelled, Stmt};
+use crate::ast::{Expr, ExprKind, Program, Spelled, Stmt, StmtKind};
 use crate::grammar::{
     KW_CALL, KW_DO, KW_ELSE, KW_FI, KW_FROM, KW_IF, KW_LOOP, KW_PROCEDURE, KW_THEN, KW_UNCALL,
     KW_UNTIL, LEFT_PARENTHESIS, NOT, RIGHT_PARENTHESIS, SEMICOLON, SKIP_STATEMENT, SWAP_OPERATOR,
@@ -55,13 +55,13 @@ fn stmt(s: &Stmt, depth: usize, o: &mut String) {
         *o += "\n";
         line(depth, o, &tail);
     };
-    match s {
-        Stmt::Skip => line(depth, o, SKIP_STATEMENT),
-        Stmt::Update { op, x, e } => {
+    match &s.kind {
+        StmtKind::Skip => line(depth, o, SKIP_STATEMENT),
+        StmtKind::Update { op, x, e } => {
             line(depth, o, &format!("{} {} {}", x.text, op.text(), expr(e)))
         }
-        Stmt::Swap(x, y) => line(depth, o, &format!("{} {SWAP_OPERATOR} {}", x.text, y.text)),
-        Stmt::If { c, t, f, d } => block(
+        StmtKind::Swap(x, y) => line(depth, o, &format!("{} {SWAP_OPERATOR} {}", x.text, y.text)),
+        StmtKind::If { c, t, f, d } => block(
             format!("{KW_IF} {} {KW_THEN}", expr(c)),
             t,
             KW_ELSE,
@@ -69,9 +69,9 @@ fn stmt(s: &Stmt, depth: usize, o: &mut String) {
             format!("{KW_FI} {}", expr(d)),
             o,
         ),
-        Stmt::Call(p) => line(depth, o, &format!("{KW_CALL} {}", p.text)),
-        Stmt::Uncall(p) => line(depth, o, &format!("{KW_UNCALL} {}", p.text)),
-        Stmt::Loop { a, b, r, c } => block(
+        StmtKind::Call(p) => line(depth, o, &format!("{KW_CALL} {}", p.text)),
+        StmtKind::Uncall(p) => line(depth, o, &format!("{KW_UNCALL} {}", p.text)),
+        StmtKind::Loop { a, b, r, c } => block(
             format!("{KW_FROM} {} {KW_DO}", expr(a)),
             b,
             KW_LOOP,
@@ -90,11 +90,11 @@ fn table() -> &'static [Level] {
 /// The level of `e` (an index into [`table`], loosest first), or `None`
 /// for an atom.
 fn level(e: &Expr) -> Option<usize> {
-    let op = match e {
-        Expr::Lit(_) | Expr::Var(_) => return None,
-        Expr::Bin(op, ..) => op.text(),
-        Expr::Shift(op, ..) => op.text(),
-        Expr::Not(_) => return table().iter().position(|l| l.prefix),
+    let op = match &e.kind {
+        ExprKind::Lit(_) | ExprKind::Var(_) => return None,
+        ExprKind::Bin(op, ..) => op.text(),
+        ExprKind::Shift(op, ..) => op.text(),
+        ExprKind::Not(_) => return table().iter().position(|l| l.prefix),
     };
     table()
         .iter()
@@ -117,11 +117,13 @@ fn expr(e: &Expr) -> String {
     // grouping); a right operand must bind tighter
     let left = |l: usize| l > here || (l == here && chains);
     let right = |l: usize| l > here;
-    match e {
-        Expr::Lit(v) => v.to_string(),
-        Expr::Var(x) => x.text.clone(),
-        Expr::Bin(op, a, b) => format!("{} {} {}", operand(a, left), op.text(), operand(b, right)),
-        Expr::Not(a) => format!("{NOT}{}", operand(a, |l| l >= here)),
-        Expr::Shift(op, a, k) => format!("{} {} {k}", operand(a, left), op.text()),
+    match &e.kind {
+        ExprKind::Lit(v) => v.to_string(),
+        ExprKind::Var(x) => x.text.clone(),
+        ExprKind::Bin(op, a, b) => {
+            format!("{} {} {}", operand(a, left), op.text(), operand(b, right))
+        }
+        ExprKind::Not(a) => format!("{NOT}{}", operand(a, |l| l >= here)),
+        ExprKind::Shift(op, a, k) => format!("{} {} {k}", operand(a, left), op.text()),
     }
 }

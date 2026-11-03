@@ -1,5 +1,7 @@
 //! Every program in spec/lang/examples parses, passes the static check, and
-//! prints back to source that parses to the same tree.
+//! prints back to source that parses to the same tree. Trees are compared
+//! through their span-free view (`Program::unspanned`): the printed program
+//! has another layout, so other spans.
 
 use recant_syntax::{parse, parse_checked, print::print};
 use std::path::PathBuf;
@@ -40,11 +42,12 @@ fn every_example_parses_and_checks() {
 #[test]
 fn every_example_round_trips() {
     for (name, src) in examples() {
-        let tree = parse(&src).unwrap_or_else(|d| panic!("{name}: {d}"));
+        let tree = parse(&src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
         let text = print(&tree);
-        let again = parse(&text).unwrap_or_else(|d| panic!("{name} printed:\n{text}\n{d}"));
+        let again = parse(&text).unwrap_or_else(|d| panic!("{name} printed:\n{text}\n{d:?}"));
         assert_eq!(
-            tree, again,
+            tree.unspanned(),
+            again.unspanned(),
             "{name}: the printed program parses to a different tree:\n{text}"
         );
         assert_eq!(print(&again), text, "{name}: printing is not stable");

@@ -6,7 +6,7 @@
 //! (one statement is itself), names become indices in declaration order,
 //! and `x <=> y` is core.bend's derived form `swap(x, y)`.
 
-use crate::ast::{BinOp, Expr, Program, ShiftOp, Stmt, UpdateOp};
+use crate::ast::{BinOp, Expr, ExprKind, Program, ShiftOp, Stmt, StmtKind, UpdateOp};
 use crate::check::{MAIN, Scope, check};
 use crate::diag::Diagnostic;
 
@@ -65,9 +65,9 @@ impl Terms<'_, '_> {
     }
 
     fn stmt(&self, s: &Stmt) -> String {
-        match s {
-            Stmt::Skip => String::from("SSkip{}"),
-            Stmt::Update { op, x, e } => {
+        match &s.kind {
+            StmtKind::Skip => String::from("SSkip{}"),
+            StmtKind::Update { op, x, e } => {
                 let op = match op {
                     UpdateOp::Add => "OAdd",
                     UpdateOp::Sub => "OSub",
@@ -77,17 +77,17 @@ impl Terms<'_, '_> {
                 };
                 format!("SUpd{{{op}{{}}, {}, {}}}", self.var(&x.text), self.expr(e))
             }
-            Stmt::Swap(x, y) => format!("swap({}, {})", self.var(&x.text), self.var(&y.text)),
-            Stmt::If { c, t, f, d } => format!(
+            StmtKind::Swap(x, y) => format!("swap({}, {})", self.var(&x.text), self.var(&y.text)),
+            StmtKind::If { c, t, f, d } => format!(
                 "SIf{{{}, {}, {}, {}}}",
                 self.expr(c),
                 self.seq(t),
                 self.seq(f),
                 self.expr(d)
             ),
-            Stmt::Call(p) => format!("SCall{{{}}}", self.proc(&p.text)),
-            Stmt::Uncall(p) => format!("SUncall{{{}}}", self.proc(&p.text)),
-            Stmt::Loop { a, b, r, c } => format!(
+            StmtKind::Call(p) => format!("SCall{{{}}}", self.proc(&p.text)),
+            StmtKind::Uncall(p) => format!("SUncall{{{}}}", self.proc(&p.text)),
+            StmtKind::Loop { a, b, r, c } => format!(
                 "SLoop{{{}, {}, {}, {}}}",
                 self.expr(a),
                 self.seq(b),
@@ -102,10 +102,10 @@ impl Terms<'_, '_> {
     }
 
     fn expr(&self, e: &Expr) -> String {
-        match e {
-            Expr::Lit(v) => format!("ELit{{lit({v})}}"),
-            Expr::Var(x) => format!("EVar{{{}}}", self.var(&x.text)),
-            Expr::Bin(op, a, b) => {
+        match &e.kind {
+            ExprKind::Lit(v) => format!("ELit{{lit({v})}}"),
+            ExprKind::Var(x) => format!("EVar{{{}}}", self.var(&x.text)),
+            ExprKind::Bin(op, a, b) => {
                 let c = match op {
                     BinOp::Add => "EAdd",
                     BinOp::Sub => "ESub",
@@ -118,8 +118,8 @@ impl Terms<'_, '_> {
                 };
                 format!("{c}{{{}, {}}}", self.expr(a), self.expr(b))
             }
-            Expr::Not(a) => format!("ENot{{{}}}", self.expr(a)),
-            Expr::Shift(op, a, k) => {
+            ExprKind::Not(a) => format!("ENot{{{}}}", self.expr(a)),
+            ExprKind::Shift(op, a, k) => {
                 let c = match op {
                     ShiftOp::Left => "EShl",
                     ShiftOp::Right => "EShr",

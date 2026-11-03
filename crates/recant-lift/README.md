@@ -1,0 +1,185 @@
+# recant-lift: the LLVM-IR lifter, slice 1
+
+recant-lift (issue #132, part of #51) takes the LLVM IR that rustc emits
+(`rustc --emit=llvm-ir`, no other LLVM tool) for scalar, memory-free
+functions and lifts it to reversible R-MIR (`crates/recant-mir`). The
+lifted program computes the function's result into an output variable and
+cleans every other variable it used, so it runs forward and backward on
+R-MIR's interpreter. This file is the crate's documentation (the crate root
+includes it).
+
+| Module | Role |
+|---|---|
+| `llvm` | The IR subset: functions, blocks, phis, instructions, terminators |
+| `parse` | The reader for rustc's IR text; it refuses anything outside the subset |
+| `cfg` | Self-loops, immediate post-dominators, the users of each value |
+| `ops` | Each instruction as an R-MIR expression on 32-bit words |
+| `walk` | The structuring walk: the compute half, Bennett style |
+| `inplace` | Loops as reversible in-place updates |
+| `embed` | The store, compute–copy–uncompute, the lowering to R-MIR, the costs |
+| `error` | Why a function does not lift |
+
+`lift(ir, name)` finds `name` (a symbol, or a Rust path such as
+`kernels::qr_a`, matched against the legacy and v0 manglings), reads it,
+lifts it and lowers the result with `recant_mir::lower` (recant-syntax's
+check, then R-MIR's own `wf` check). It returns the core syntax tree, the
+R-MIR module, the store layout and the costs.
+
+## The subset
+
+- Types `i1`, `i8`, `i16`, `i32`. A value of width `w` is held in a 32-bit
+  word, zero-extended; each operator that can carry past bit `w - 1` is
+  masked (`ops` gives every rule). The inputs must be zero-extended too:
+  `Lifted::store` cuts them; a caller that loads the store itself (the
+  backend, `recant_mir::interp::run`) must do the same.
+- `add sub mul xor and or shl lshr ashr` (shifts by constants and by
+  run-time amounts), `icmp` (all ten predicates), `select`, `zext sext
+  trunc freeze`, `phi`, `br`, `ret`; the intrinsics `llvm.fshl`/`fshr`
+  (rotations and funnel shifts), `llvm.umin/umax/smin/smax`;
+  `llvm.assume` is a hint and `#dbg_` records describe the code; both
+  are dropped. Flags (`nuw nsw exact disjoint
+  nneg samesign`) only add poison cases and are ignored; `poison` and
+  `undef` operands read as 0.
+- Anything else is `Error::Unsupported` naming the construct and its line:
+  `load`, `store`, `alloca`, `getelementptr`, any other call, any float
+  instruction or type, `i64` and wider, `ptr`, `switch`, `invoke`,
+  `unreachable`.
+
+## The reversible embedding
+
+The store is the inputs, then `out`, then the ancillas; all start at 0 but
+the inputs. The program is
+
+```text
+C;  out ^= r;  inv(C)
+```
+
+where `C` is the compute half, `r` the returned value and `inv(C)` the
+statements of `C` inverted (core.bend's `inv`: `+=` and `-=`, `rotl=` and
+`rotr=` swapped, `^=` its own inverse, the `if` condition and assertion
+swapped, a loop's entry assertion and exit condition swapped) in reverse
+order. `inv(C)` returns every ancilla to 0, so a forward run maps
+`(x, 0, 0)` to `(x, f(x), 0)` with no garbage, and a backward run maps
+`(x, y, 0)` to `(x, y ^ f(x), 0)`; from the forward run's end it gives the
+start back.
+
+**Straight-line code (Bennett).** Each SSA value gets a fresh ancilla
+`t`, computed once by `t ^= e` from its operands (an expression tree of
+`ops`) and never written again until `inv(C)` clears it with the same
+step. Nothing is overwritten, so every step is reversible however lossy
+the operator.
+
+**Branches and phis.** A conditional branch becomes
+`if c then T else F fi c`. The condition is a value no arm changes (an
+input or a Bennett ancilla; anything else is first copied into a `Cond`
+ancilla), so it is also the exit assertion: it is true after the join
+exactly when the true arm ran, and stays held until `inv(C)` uncomputes
+it. Each arm runs to the branch's immediate post-dominator (the join). A
+phi gets its own ancilla, and each edge into its block copies the
+incoming value for that edge (`p ^= v`) at the end of the arm that takes
+the edge, so the phi is written once on every path. A block that two arms
+reach before the join (rustc's unrolled-loop epilogue) is emitted in each
+(tail duplication, capped at 16 block emissions per block of the
+function, in total); its ancillas are
+shared, and only one copy runs.
+
+**Loops (in place).** A block that jumps to itself is a loop:
+
+```text
+from k == 0 do k += 1; U loop skip until c
+```
+
+`k` is a fresh counter: 0 on entry, at least 1 on every return, so the
+entry assertion holds exactly on entry; `inv(C)` counts it back to 0, where
+the inverse loop's exit condition `k == 0` stops it. `c` is the exit
+condition, read at the end of the body; in the inverse loop it is the entry
+assertion, true at the state the forward loop exited in and false at every
+earlier iteration's end. The loop's phis are its state, one ancilla each,
+set on the entry edge and then changed only by `U`: the body's 32-bit
+`add`, `xor`, `sub` and rotations of a state value that nothing later
+reads, as `x += e`, `x ^= e`, `x -= e`, `x rotl= n`. Other body values are
+pure and inlined into their readers. Every read checks that its variable
+still holds the value it wants, and at the end each state variable must
+hold its phi's back-edge value; anything else is `Error::NotInPlace`, not
+a wrong lift. The choice is greedy (the first operand that qualifies), so
+a loop that is reversible but needs a temporary, such as one that reads a
+state word after the step that updates it, is refused too. No per-iteration history is kept: a loop costs its state,
+its counter, and no garbage. A loop that drops information each iteration
+(the CRC shift) is refused.
+
+**Costs.** `Stats` gives, per function: the IR instructions; the ancillas
+(nothing is uncomputed before the copy, so every ancilla may hold a word
+there: the count is also the peak), the loop state and counters among
+them; the updates of the compute and uncompute halves (equal: the
+uncompute overhead is one step per compute step, plus the copy); and the
+R-MIR instructions. The `stats` test prints them for every kernel.
+
+## The fixture
+
+`crates/recant-lift-kernels` compiles the workloads' own sources
+(`#[path]` to `recant-workloads/src/{chacha20,crc32,quant}.rs`) and wraps
+them as scalar `pub fn`s: the ChaCha20 quarter round (one wrapper per
+output word, `qr_a` … `qr_d`, since a four-word return is memory in the
+ABI), the CRC-32 bit step and byte step, and `qr_rounds_a`, the quarter
+round `n` times (a loop with a run-time trip count). The `ops_*` functions
+are real Rust written to reach every operator family and both loop-exit
+polarities; the `refused_*` functions are real Rust outside the subset (a
+load, a call, a float, the `i64` doubling high multiply, a CRC loop, a
+loop that reads a state word after updating it).
+
+The tests make the IR at run time with the toolchain's rustc (the command
+is in `tests/support/ir.rs`); no IR is committed. They compile at
+`opt-level=1`, the lowest level at which the kernels are memory-free
+(SROA has removed the tuples and the inlined callees' stack slots); it
+keeps the loops loops (unrolled, with an epilogue), so the lifter sees
+real branches, phis and loops. A coverage test reads the IR and checks
+that it still holds every operator family and both loop-exit polarities,
+so a toolchain whose optimizer folds one away fails loudly.
+
+## Tests
+
+- `tests/kernels.rs`: every kernel and `ops_*` function, on edge words
+  and deterministic splitmix64 inputs: the forward run ends with the
+  native function's result in `out`, the inputs unchanged and every
+  ancilla 0, and the backward run from that end gives the start back.
+  Also the RFC 8439 §2.1.1 quarter-round vector, the CRC-32 check value of
+  "123456789" through the lifted byte step, the backward run from another
+  output word (`y ^ f(x)`), the loop's iteration budget, the costs, the
+  coverage of the fixture's IR (every operator family, the narrow widths,
+  both loop-exit polarities), the same lift from IR with debug info, and
+  the lifted quarter round on recant-backend and the recant-emu emulator,
+  forward and backward.
+- `tests/refused.rs`: each `refused_*` function gives the error that names
+  its construct.
+
+## Open design points
+
+The owner did not decide these. The choices below can be reversed.
+
+1. **Through the core syntax.** The lifter builds a recant-syntax program
+   and lowers it with `recant_mir::lower`, so R-MIR's lowering, structure
+   and checks are reused, not restated. A direct R-MIR builder would let
+   later slices pass fewer values per link.
+2. **Bennett for every value.** Each SSA value outside loops gets an
+   ancilla, even where the value could be inlined into its readers'
+   expressions (as loop bodies do) or computed in place. Inlining and
+   in-place updates would cut ancillas, at the cost of larger
+   expressions; the backend's registers (about 28 variables) already bound
+   `crc32_byte`, with 54 ancillas, out of the emulator path.
+3. **Loops in place only.** A loop whose update is not reversible in place
+   needs per-iteration history (Bennett per iteration), which needs memory
+   (a stack); R-MIR slice 1 has a fixed store. Such loops are refused.
+   Loops of more than one block are refused too.
+4. **No i64.** The integer PID step keeps an `i64` integrator in `&mut
+   self` and works in `i64`: it is neither memory-free nor 32-bit, so it is
+   not lifted. Two-word values (add with carry, a 32×32→64 multiply from
+   16-bit limbs) are a later slice.
+5. **Poison reads as 0.** `poison`/`undef` operands, and shifts by an
+   amount of the width or more, give 0. Any value refines poison, so this
+   is sound for code without undefined behaviour.
+6. **The phi of a loop exit.** Values of a loop read after it are read
+   from the loop's final state; a value overwritten before the loop ended
+   is `NotInPlace`.
+7. **One output.** A function returns one word, so the four-word quarter
+   round has four wrappers; multi-word results (an `sret` buffer) need
+   memory.

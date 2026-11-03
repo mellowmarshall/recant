@@ -1,0 +1,225 @@
+//! The meaning of each instruction of the subset as a read-only R-MIR
+//! expression (core `Exp`: `+ - * ^ & | == <`, logical not, constant
+//! shifts) on 32-bit words. A value of width `w` is held zero-extended, so
+//! every expression here gives a word below `2^w`: the operators that can
+//! carry past bit `w - 1` are masked.
+//!
+//! - `add`, `sub`, `mul`, `shl`: the word operator, masked to `w`.
+//! - `ashr` by `k`: the logical shift, or the sign word `0 - (a >> (w-1))`
+//!   shifted left by `w - k`, masked.
+//! - a shift or funnel shift by a variable amount `n`: the sum (an `|` of
+//!   disjoint words) over every amount `k < w` of `(n == k) * shift_k`.
+//!   An amount of `w` or more is poison in LLVM; the sum gives 0.
+//! - `icmp`: `==`, `<` and `!`, with the operands swapped for `>` and `≤`;
+//!   a signed compare flips both sign bits first (`a ^ 2^(w-1)`).
+//! - `select c, a, b`: `b ^ (c * (a ^ b))`, with `c` 0 or 1.
+//! - `zext`, `freeze`: the operand. `trunc`: masked. `sext` from `v`:
+//!   `((a ^ s) - s)` masked to `w`, `s = 2^(v-1)`.
+//! - `llvm.fshl(a, b, k)`: `(a << k) | (b >> (w - k))`, masked; `fshr`
+//!   the mirror; `umin`/`umax`/`smin`/`smax`: a select on a compare.
+
+use crate::llvm::{Bin, Intrinsic, Pred};
+use recant_syntax::ast::{BinOp, Expr, ExprKind, Name, ShiftOp};
+use recant_syntax::span::Span;
+
+/// The mask of width `w`: `2^w - 1`.
+pub fn mask(w: u32) -> u32 {
+    if w >= 32 { u32::MAX } else { (1 << w) - 1 }
+}
+
+/// A literal.
+pub fn lit(v: u32) -> Expr {
+    mk(ExprKind::Lit(v))
+}
+
+/// A read of variable `name`.
+pub fn var(name: &str) -> Expr {
+    mk(ExprKind::Var(Name {
+        text: name.to_string(),
+        span: Span::default(),
+    }))
+}
+
+/// `a op b`.
+pub fn bin(op: BinOp, a: Expr, b: Expr) -> Expr {
+    mk(ExprKind::Bin(op, Box::new(a), Box::new(b)))
+}
+
+/// `!a`.
+pub fn not(a: Expr) -> Expr {
+    mk(ExprKind::Not(Box::new(a)))
+}
+
+fn shift(op: ShiftOp, a: Expr, k: u32) -> Expr {
+    mk(ExprKind::Shift(op, Box::new(a), k))
+}
+
+fn mk(kind: ExprKind) -> Expr {
+    Expr {
+        kind,
+        span: Span::default(),
+    }
+}
+
+/// `e` masked to width `w` (no mask at 32).
+fn fit(e: Expr, w: u32) -> Expr {
+    if w >= 32 {
+        e
+    } else {
+        bin(BinOp::And, e, lit(mask(w)))
+    }
+}
+
+/// An operand: its expression, and its value when it is a constant.
+#[derive(Clone, Debug)]
+pub struct Arg {
+    /// The expression that reads it.
+    pub e: Expr,
+    /// Its value, for a constant.
+    pub k: Option<u32>,
+}
+
+/// `f(k)` for the amount `amt`: at once for a constant, otherwise the sum
+/// over every `k < w` of `(amt & (w - 1) == k) * f(k)` when `wrap`, or of
+/// `(amt == k) * f(k)` when not.
+fn by_amount(w: u32, amt: &Arg, wrap: bool, f: impl Fn(u32) -> Expr) -> Expr {
+    if let Some(k) = amt.k {
+        return f(if wrap { k % w } else { k });
+    }
+    let n = match wrap {
+        true => bin(BinOp::And, amt.e.clone(), lit(w - 1)),
+        false => amt.e.clone(),
+    };
+    (0..w)
+        .map(|k| bin(BinOp::Mul, bin(BinOp::Eq, n.clone(), lit(k)), f(k)))
+        .reduce(|x, y| bin(BinOp::Or, x, y))
+        .unwrap_or_else(|| lit(0))
+}
+
+fn ashr(a: &Expr, w: u32, k: u32) -> Expr {
+    match k {
+        0 => a.clone(),
+        k if k >= w => lit(0),
+        k => {
+            let sign = bin(BinOp::Sub, lit(0), shift(ShiftOp::Right, a.clone(), w - 1));
+            let fill = shift(ShiftOp::Left, sign, w - k);
+            fit(bin(BinOp::Or, shift(ShiftOp::Right, a.clone(), k), fill), w)
+        }
+    }
+}
+
+/// `a op b` at width `w`.
+pub fn binary(op: Bin, w: u32, a: &Arg, b: &Arg) -> Expr {
+    let word = |o| fit(bin(o, a.e.clone(), b.e.clone()), w);
+    match op {
+        Bin::Add => word(BinOp::Add),
+        Bin::Sub => word(BinOp::Sub),
+        Bin::Mul => word(BinOp::Mul),
+        Bin::Xor => bin(BinOp::Xor, a.e.clone(), b.e.clone()),
+        Bin::And => bin(BinOp::And, a.e.clone(), b.e.clone()),
+        Bin::Or => bin(BinOp::Or, a.e.clone(), b.e.clone()),
+        Bin::Shl => by_amount(w, b, false, |k| match k {
+            k if k >= w => lit(0),
+            k => fit(shift(ShiftOp::Left, a.e.clone(), k), w),
+        }),
+        Bin::Lshr => by_amount(w, b, false, |k| match k {
+            k if k >= w => lit(0),
+            k => shift(ShiftOp::Right, a.e.clone(), k),
+        }),
+        Bin::Ashr => by_amount(w, b, false, |k| ashr(&a.e, w, k)),
+    }
+}
+
+/// `icmp p a, b` on operands of width `w`: 1 or 0.
+pub fn icmp(p: Pred, w: u32, a: &Arg, b: &Arg) -> Expr {
+    let signed = matches!(p, Pred::Sgt | Pred::Sge | Pred::Slt | Pred::Sle);
+    let flip = |e: &Expr| match signed {
+        true => bin(BinOp::Xor, e.clone(), lit(1 << (w - 1))),
+        false => e.clone(),
+    };
+    let (x, y) = (flip(&a.e), flip(&b.e));
+    match p {
+        Pred::Eq => bin(BinOp::Eq, x, y),
+        Pred::Ne => not(bin(BinOp::Eq, x, y)),
+        Pred::Ult | Pred::Slt => bin(BinOp::Lt, x, y),
+        Pred::Ugt | Pred::Sgt => bin(BinOp::Lt, y, x),
+        Pred::Ule | Pred::Sle => not(bin(BinOp::Lt, y, x)),
+        Pred::Uge | Pred::Sge => not(bin(BinOp::Lt, x, y)),
+    }
+}
+
+/// `select c, a, b`.
+pub fn select(c: Expr, a: Expr, b: Expr) -> Expr {
+    let diff = bin(BinOp::Xor, a, b.clone());
+    bin(BinOp::Xor, b, bin(BinOp::Mul, c, diff))
+}
+
+/// `sext` from width `from` to width `to`.
+pub fn sext(a: Expr, from: u32, to: u32) -> Expr {
+    if from >= to {
+        return a;
+    }
+    let s = 1 << (from - 1);
+    fit(bin(BinOp::Sub, bin(BinOp::Xor, a, lit(s)), lit(s)), to)
+}
+
+/// `trunc` to width `to`.
+pub fn trunc(a: Expr, to: u32) -> Expr {
+    fit(a, to)
+}
+
+/// An intrinsic call at width `w`.
+pub fn intrinsic(f: Intrinsic, w: u32, args: &[Arg]) -> Expr {
+    let [a, b, rest @ ..] = args else {
+        return lit(0);
+    };
+    let pick = |p: Pred| select(icmp(p, w, a, b), a.e.clone(), b.e.clone());
+    match (f, rest) {
+        (Intrinsic::Fshl, [n]) => by_amount(w, n, true, |k| match k {
+            0 => a.e.clone(),
+            k => fit(
+                bin(
+                    BinOp::Or,
+                    shift(ShiftOp::Left, a.e.clone(), k),
+                    shift(ShiftOp::Right, b.e.clone(), w - k),
+                ),
+                w,
+            ),
+        }),
+        (Intrinsic::Fshr, [n]) => by_amount(w, n, true, |k| match k {
+            0 => b.e.clone(),
+            k => fit(
+                bin(
+                    BinOp::Or,
+                    shift(ShiftOp::Left, a.e.clone(), w - k),
+                    shift(ShiftOp::Right, b.e.clone(), k),
+                ),
+                w,
+            ),
+        }),
+        (Intrinsic::Umin, _) => pick(Pred::Ult),
+        (Intrinsic::Umax, _) => pick(Pred::Ugt),
+        (Intrinsic::Smin, _) => pick(Pred::Slt),
+        (Intrinsic::Smax, _) => pick(Pred::Sgt),
+        _ => lit(0),
+    }
+}
+
+/// The number of nodes of `e`.
+pub fn size(e: &Expr) -> usize {
+    match &e.kind {
+        ExprKind::Lit(_) | ExprKind::Var(_) => 1,
+        ExprKind::Bin(_, a, b) => 1 + size(a) + size(b),
+        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => 1 + size(a),
+    }
+}
+
+/// Does `e` read variable `x`?
+pub fn reads(e: &Expr, x: &str) -> bool {
+    match &e.kind {
+        ExprKind::Lit(_) => false,
+        ExprKind::Var(n) => n.text == x,
+        ExprKind::Bin(_, a, b) => reads(a, x) || reads(b, x),
+        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => reads(a, x),
+    }
+}

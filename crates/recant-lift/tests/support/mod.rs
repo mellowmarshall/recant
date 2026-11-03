@@ -1,0 +1,67 @@
+//! The fixture's IR (`ir`), and the runs of a lifted program on the R-MIR
+//! interpreter.
+
+pub mod ir;
+
+use recant_lift::{FUEL, Lifted};
+use recant_mir::interp::{Stop, run};
+use recant_mir::ir::Dir;
+
+/// Lift `name` from the fixture's IR.
+pub fn lifted(name: &str) -> Lifted {
+    recant_lift::lift(ir::ir(), name).unwrap_or_else(|e| panic!("{name} does not lift: {e}"))
+}
+
+/// Run `l` in direction `dir` from `store`, with iteration budget `budget`.
+pub fn exec(l: &Lifted, dir: Dir, store: &[u32], budget: u32) -> Result<Vec<u32>, Stop> {
+    let c = l.checked().expect("a checked module");
+    run(&c, dir, FUEL, budget, store)
+}
+
+/// Edge words: zero, one, the sign boundary, all ones and their
+/// neighbours.
+pub const EDGES: [u32; 9] = [
+    0,
+    1,
+    2,
+    0x7fff_ffff,
+    0x8000_0000,
+    0x8000_0001,
+    0xffff_fffe,
+    0xffff_ffff,
+    0xdead_beef,
+];
+
+/// `n` deterministic words (splitmix64 from `seed`), after the edge words.
+pub fn words(n: usize, seed: u64) -> Vec<u32> {
+    let mut s = seed;
+    let mut out = EDGES.to_vec();
+    while out.len() < n {
+        s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        out.push((z ^ (z >> 31)) as u32);
+    }
+    out
+}
+
+/// Check `l` on `args`: the forward run ends with the output `want`, the
+/// inputs unchanged and every ancilla zero; the backward run from that end
+/// gives the start back.
+pub fn check(l: &Lifted, what: &str, args: &[u32], want: u32, budget: u32) {
+    let start = l.store(args);
+    let end = exec(l, Dir::Forward, &start, budget)
+        .unwrap_or_else(|s| panic!("{what}{args:x?}: forward stopped with {s}"));
+    let mut expect = start.clone();
+    expect[l.out()] = want;
+    assert_eq!(
+        end,
+        expect,
+        "{what}{args:x?}: forward end (output at {})",
+        l.out()
+    );
+    let back = exec(l, Dir::Backward, &end, budget)
+        .unwrap_or_else(|s| panic!("{what}{args:x?}: backward stopped with {s}"));
+    assert_eq!(back, start, "{what}{args:x?}: backward end");
+}

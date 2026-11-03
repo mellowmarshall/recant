@@ -51,6 +51,21 @@ name = "recant-lawgen"
 version = "0.1.0"
 
 [[package]]
+name = "recant-lift"
+version = "0.1.0"
+dependencies = [
+ "recant-backend",
+ "recant-emu",
+ "recant-lift-kernels",
+ "recant-mir",
+ "recant-syntax",
+]
+
+[[package]]
+name = "recant-lift-kernels"
+version = "0.1.0"
+
+[[package]]
 name = "recant-mir"
 version = "0.1.0"
 dependencies = [

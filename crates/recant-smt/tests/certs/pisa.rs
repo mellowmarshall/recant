@@ -7,7 +7,7 @@
 //! (scripts/smt/setup.sh).
 
 use crate::support::{Built, LIMIT, built, words, z3};
-use recant_backend::regs::var;
+use recant_backend::regs::Home;
 use recant_emu::encoding;
 use recant_emu::machine::{Dir as EmuDir, Res};
 use recant_emu::step::run as emu_run;
@@ -94,11 +94,11 @@ fn agree(
         Dir::Backward => EmuDir::Backward,
     };
     let mut s = Script::new();
-    let x: Vec<String> = (0..p.vars)
+    let x: Vec<String> = (0..p.layout.vars())
         .map(|i| s.declare(&format!("x{i}"), Sort::Bv(32)))
         .collect();
     let mut w = Words::new(&mut s);
-    let pc0 = p.load(&vec![0; p.vars], emu_dir).pc;
+    let pc0 = p.load(&vec![0; p.layout.vars()], emu_dir).pc;
     let store: Vec<Val> = x.iter().map(|n| Val::T(n.clone())).collect();
     let mut start = load(p, &store, pc0);
     let at = |st: &[u32]| {
@@ -179,8 +179,11 @@ fn pisa_encoding_agrees_with_the_emulator() {
     let (all, _) = built();
     let mut seen = BTreeMap::new();
     for b in &all {
+        let l = b.compiled.layout;
         let others: Vec<usize> = (1..32)
-            .filter(|r| (0..b.compiled.vars).all(|i| var(i).index() != *r))
+            .filter(|r| {
+                (0..l.vars()).all(|i| !matches!(l.home(i), Home::Reg(h) if h.index() == *r))
+            })
             .collect();
         let consts = words(b.starts.len(), 19);
         for dir in [Dir::Forward, Dir::Backward] {

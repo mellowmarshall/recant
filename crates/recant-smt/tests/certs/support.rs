@@ -207,6 +207,40 @@ pub fn compiled_examples() -> Vec<Built> {
     out
 }
 
+/// Every function of the fixture that lifts, compiled by the backend
+/// (loops included), with deterministic start words, then two starts of
+/// small words (so a loop counted by an input runs a few times).
+pub fn compiled_lifted() -> Vec<Built> {
+    lifted()
+        .into_iter()
+        .map(|(sym, l)| {
+            let name = format!("lifted {}", demangled(&sym));
+            let c = l.checked().unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            let compiled = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let n = l.inputs.len() as u32;
+            let mut starts = lifted_starts(&l);
+            starts.push(l.store(&vec![1; n as usize]));
+            starts.push(l.store(&(2..n + 2).collect::<Vec<u32>>()));
+            Built {
+                starts,
+                name,
+                module: l.module.clone(),
+                compiled,
+            }
+        })
+        .collect()
+}
+
+/// Deterministic start stores of a lifted function.
+fn lifted_starts(l: &Lifted) -> Vec<Vec<u32>> {
+    let n = l.inputs.len();
+    words(8 * n + 1, 13)
+        .chunks_exact(n)
+        .take(8)
+        .map(|a| l.store(a))
+        .collect()
+}
+
 /// Every program slice 1's encoder takes, compiled: every procedure of the
 /// examples (the table, then `main`) and every lifted function; and the
 /// ones the backend refuses, with its error.
@@ -249,12 +283,7 @@ pub fn built() -> (Vec<Built>, Vec<(String, recant_backend::Error)>) {
         }
     }
     for (sym, l) in lifted() {
-        let n = l.inputs.len();
-        let starts = words(8 * n + 1, 13)
-            .chunks_exact(n)
-            .take(8)
-            .map(|a| l.store(a))
-            .collect();
+        let starts = lifted_starts(&l);
         add(
             format!("lifted {}", demangled(&sym)),
             l.module.clone(),

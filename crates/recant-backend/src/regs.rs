@@ -1,5 +1,10 @@
-//! Register allocation. Every store variable lives in one register for the
-//! whole program; there is no spilling.
+//! The register and frame layout: the one place that says where each store
+//! variable lives and which registers have fixed roles. The backend, its
+//! emulator runs ([`crate::exec`]) and the backend certificates of
+//! recant-smt all read it from here.
+//!
+//! **Registers only** ([`Layout::registers`]), when the variables and every
+//! statement's temporaries fit:
 //!
 //! | Register | Role |
 //! |---|---|
@@ -10,13 +15,26 @@
 //! | r30 | the stack pointer (PISA-T calling convention) |
 //! | r31 | the link register (PISA-T calling convention) |
 //!
-//! Every register except the variables is 0 between instructions of the
-//! source program: a temporary is uncomputed before the code of its
-//! statement ends, the condition register right after the come-from that
-//! reads it, and r30, r31 and the stack return to 0 after each call.
+//! **Spilled** ([`Layout::spilled`]), when they do not: the first k =
+//! min(n, [`MAX_RESIDENT`]) variables stay in r1 ..= rk, the condition
+//! register is r(k + 1), r(k + 2) ..= r28 are the pool that
+//! [`crate::spill::assign`] gives temporaries and loaded variables, and
+//! r29 is the address register of the spill moves. The rest of the store
+//! lives in the frame, data words 1 ..= n − k (variable i in word
+//! i − k + 1); the temporary slots follow it. `main` moves the stack
+//! pointer past the frame at its start (`ADDI r30, F`) and back before its
+//! `HALT`, so the stack is above the frame and as deep as without one.
+//!
+//! Every register except the variables' is 0 between instructions of the
+//! source program, and so is every data word but the frame's variable
+//! words: a temporary is uncomputed before the code of its statement ends,
+//! a spilled value is back in its word and a temporary slot is 0 again, the
+//! condition register is cleared right after the come-from that reads it,
+//! and r30, r31 and the stack return to 0 after each call.
 
 use crate::Error;
 use recant_emu::isa::Reg;
+use std::fmt;
 
 /// The stack pointer, r30.
 pub fn stack() -> Reg {
@@ -31,29 +49,71 @@ pub fn link() -> Reg {
 /// The last register the variables, the condition register and the
 /// temporaries may use.
 pub const LAST_FREE: u32 = 29;
-/// The data words of a compiled program: the call stack (one word per
-/// active call of a procedure that calls; word 0 is never used). A deeper
-/// recursion stops with `TMem`.
+/// The data words of the call stack (one word per active call of a
+/// procedure that calls; the stack's word 0 is never used). A deeper
+/// recursion stops with `TMem`. A spilled layout's frame comes below it.
 pub const DATA_WORDS: usize = 4096;
+/// The fewest pool registers of a spilled layout.
+pub const POOL: u32 = 6;
+/// The most variables a spilled layout keeps in registers.
+pub const MAX_RESIDENT: usize = (LAST_FREE - 2 - POOL) as usize;
+/// The most frame words: `main`'s `ADDI r30, F` takes a signed 16-bit
+/// immediate.
+pub const MAX_FRAME: u32 = i16::MAX as u32;
+/// The most store variables that compile.
+pub const MAX_VARS: usize = MAX_RESIDENT + MAX_FRAME as usize;
 
-/// The register of store variable `i` (0-based).
-pub fn var(i: usize) -> Reg {
-    Reg::from_bits(i as u32 + 1)
+/// Where a store variable lives between statements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Home {
+    /// In a register.
+    Reg(Reg),
+    /// In a data word of the frame.
+    Word(u32),
 }
 
-/// The register layout of a module with `vars` store variables.
-#[derive(Clone, Copy, Debug)]
+/// The layout of a module with `vars` store variables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     vars: usize,
+    /// The variables in registers, r1 ..= r`resident`.
+    resident: usize,
+    /// A spilled layout (it has a pool, r29 is the address register).
+    spilled: bool,
+    /// The temporary slots after the frame's variable words.
+    slots: u32,
 }
 
 impl Layout {
-    /// The layout for `vars` variables: the variables and the condition
-    /// register must fit in r1..[`LAST_FREE`] (then no temporary is left).
-    pub fn new(vars: usize) -> Result<Layout, Error> {
+    /// The registers-only layout for `vars` variables: the variables and
+    /// the condition register must fit in r1..[`LAST_FREE`].
+    pub fn registers(vars: usize) -> Result<Layout, Error> {
         match vars < LAST_FREE as usize {
-            true => Ok(Layout { vars }),
+            true => Ok(Layout {
+                vars,
+                resident: vars,
+                spilled: false,
+                slots: 0,
+            }),
             false => Err(Error::TooManyVariables { vars }),
+        }
+    }
+
+    /// The spilled layout for `vars` variables with `slots` temporary
+    /// slots; at most [`MAX_VARS`] variables and [`MAX_FRAME`] frame words.
+    pub fn spilled(vars: usize, slots: u32) -> Result<Layout, Error> {
+        if vars > MAX_VARS {
+            return Err(Error::TooManyVariables { vars });
+        }
+        let l = Layout {
+            vars,
+            resident: vars.min(MAX_RESIDENT),
+            spilled: true,
+            slots,
+        };
+        match l.frame() <= MAX_FRAME {
+            true => Ok(l),
+            false => Err(Error::TooManyTemporaries { vars, need: slots }),
         }
     }
 
@@ -62,45 +122,84 @@ impl Layout {
         self.vars
     }
 
+    /// Is this a spilled layout?
+    pub fn is_spilled(self) -> bool {
+        self.spilled
+    }
+
+    /// Where variable `i` (0-based) lives.
+    pub fn home(self, i: usize) -> Home {
+        match i < self.resident {
+            true => Home::Reg(Reg::from_bits(i as u32 + 1)),
+            false => Home::Word((i - self.resident) as u32 + 1),
+        }
+    }
+
     /// The condition register.
     pub fn cond(self) -> Reg {
-        var(self.vars)
+        Reg::from_bits(self.resident as u32 + 1)
     }
 
-    /// A fresh temporary stack.
-    pub fn temps(self) -> Temps {
-        Temps {
-            vars: self.vars,
-            first: self.vars as u32 + 2,
-            used: 0,
-        }
+    /// The first temporary register (the first of the pool).
+    pub fn first_temp(self) -> u32 {
+        self.resident as u32 + 2
+    }
+
+    /// The pool of a spilled layout, in order.
+    pub fn pool(self) -> Vec<Reg> {
+        (self.first_temp()..LAST_FREE).map(Reg::from_bits).collect()
+    }
+
+    /// The address register of a spilled layout's moves.
+    pub fn addr(self) -> Reg {
+        Reg::from_bits(LAST_FREE)
+    }
+
+    /// The data word of temporary slot `k`.
+    pub fn slot(self, k: u32) -> u32 {
+        (self.vars - self.resident) as u32 + 1 + k
+    }
+
+    /// The frame's words (0 for a registers-only layout).
+    pub fn frame(self) -> u32 {
+        (self.vars - self.resident) as u32 + self.slots
+    }
+
+    /// The data memory's words: the frame (after the unused word 0) below
+    /// the stack.
+    pub fn mem_words(self) -> usize {
+        DATA_WORDS + self.frame() as usize
     }
 }
 
-/// The expression temporaries, allocated and freed as a stack.
-#[derive(Debug)]
-pub struct Temps {
-    vars: usize,
-    first: u32,
-    used: u32,
-}
-
-impl Temps {
-    /// The next free temporary (it holds 0).
-    pub fn alloc(&mut self) -> Result<Reg, Error> {
-        let n = self.first + self.used;
-        if n > LAST_FREE {
-            return Err(Error::TooManyTemporaries {
-                vars: self.vars,
-                need: self.used + 1,
-            });
+/// The asm header's description of the layout.
+impl fmt::Display for Layout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (k, c) = (self.resident, self.cond().bits());
+        if !self.spilled {
+            return write!(
+                f,
+                "variables in r1..r{k}, condition register r{c}, temporaries r{}..r{LAST_FREE}, r30 stack pointer, r31 link",
+                c + 1
+            );
         }
-        self.used += 1;
-        Ok(Reg::from_bits(n))
-    }
-
-    /// Free the last temporary allocated (it holds 0 again).
-    pub fn free(&mut self) {
-        self.used = self.used.saturating_sub(1);
+        let (n, words) = (self.vars, (self.vars - k) as u32);
+        let mut parts = vec![format!("variables 0..{k} in r1..r{k}")];
+        if words > 0 {
+            parts.push(format!("variables {k}..{n} in data words 1..={words}"));
+        }
+        if self.slots > 0 {
+            parts.push(format!(
+                "temporary slots in data words {}..={}",
+                self.slot(0),
+                self.frame()
+            ));
+        }
+        parts.push(format!(
+            "condition register r{c}, pool r{}..r{}, address register r{LAST_FREE}, r30 stack pointer (past the frame in main), r31 link",
+            c + 1,
+            LAST_FREE - 1
+        ));
+        f.write_str(&parts.join(", "))
     }
 }

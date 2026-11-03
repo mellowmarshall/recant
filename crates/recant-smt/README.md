@@ -166,8 +166,24 @@ largest query.
   `Compiled::load` starts a backward run at, and the condition register is
   `regs::Layout::cond`.
 
-The interface of the backend claims, the register of each variable, comes
-from `recant_backend::regs::var`, so it is written once.
+The interface of the backend claims, the home of each variable (a register,
+or a data word of the frame when the backend spills), comes from
+`recant_backend::regs::Layout::home`, through `Compiled::layout`, so it is
+written once. The start machine holds the store in the homes; the end must
+hold the end store there, and every other register and data word (the
+temporary slots included) must be 0.
+
+The PISA-T word encoding folds steps that undo earlier ones
+(`pisa_word`): the same term is defined once, and (x + y) − y, (x ^ y) ^ y,
+−(−x), a rotation back and the `NEG; MAC; NEG` inverse of `MAC` give back
+the earlier word. These are identities mod 2^32, so the terms keep their
+meaning. A register that code uncomputes is then the constant 0 again, so
+a compare computed into it later keeps its 0-or-1 flag, and a product by
+it stays a choice (`ite`), as on the R-MIR side. `v <ᵤ 1` is written
+`v = 0`, or `a = k` when `v` is `a ^ k`: the source's `==`, as the R-MIR
+encoding writes it. Without these, the spilled programs' leftover terms
+turned the products of `ops_funnel` into real multiplications, and its
+query timed out.
 
 `cert::prove` asks the solver twice at most. Every product is `(mulW a b)`, a
 function the script defines as `bvmul`; the abstract form declares these
@@ -219,18 +235,19 @@ test passes), not in the repository.
   (written for this), and these starts reach more `TCome` stops in both
   directions.
 - `constant` (no solver): the PISA-T encoding against `recant-emu` from
-  constant machines, on every example procedure the backend compiles,
-  loops and recursion included (a run from a constant machine has one
+  constant machines, on every example procedure the backend compiles and
+  every lifted function (eight of them spilled), loops and recursion
+  included (a run from a constant machine has one
   path, so the encoding runs it exactly). The stop, PC, BR, all registers
   and the whole data memory must be the emulator's. Each start runs as the
   backend loads it, and with r30 two words below the end of the data
   memory, with r31 set, and with BR set, so the stack (`EXCH` with data on
   it, `TMem`) and wrong jumps (`TPc`) are reached. A run the emulator does
   not stop within 20,000 steps is not compared.
-- `backend`: every program slice 1's R-MIR encoder takes is compiled, or
-  refused by the backend for registers only (no spilling, its open design
-  point 1), and its queries have the same text when built twice (no
-  solver); the `backend` and `backend-back` certificates of every compiled
+- `backend`: every program slice 1's R-MIR encoder takes is compiled (the
+  backend refuses none), and its queries have the same text when built
+  twice (no solver); every lifted function, loops included, runs on
+  `recant-emu` as on the interpreter, both ways (no solver); the `backend` and `backend-back` certificates of every compiled
   one, proved, kept and rechecked. `assert_call.rc main` can fail its
   assertion, so its `backend` certificate uses the `SAssert` half of the
   claim. A refuted one fails with what the
@@ -274,11 +291,9 @@ wrong on purpose would be test-only code in a real pass.
 4. **Product abstraction** works when both sides multiply the same words;
    a pass that rewrites products (strength reduction) would need the exact
    query, with its multiplier circuits.
-5. **Programs the backend refuses.** Six lifted functions that the R-MIR
-   encoder takes do not compile (too many variables or temporaries for the
-   registers; the backend does not spill), so they have no backend
-   certificate. Spilling would put them in data memory, which the encoding
-   models exactly at constant addresses.
+5. **Spilled programs.** Since #141 the backend spills, so every program
+   the R-MIR encoder takes has both backend certificates. The frame is data
+   memory at constant addresses, which the encoding models exactly.
 6. **The backward run as a function.** `backend-back` states that the
    backward run undoes the forward run. With `backend` and the `invert`
    certificate it gives that the backward run from the end machine of a

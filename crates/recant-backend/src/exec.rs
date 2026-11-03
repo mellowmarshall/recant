@@ -2,22 +2,23 @@
 //! limit, and reading the outcome in R-MIR terms (crate README, Stops).
 
 use crate::Compiled;
-use crate::regs::var;
+use crate::regs::Home;
 use recant_emu::encoding::decode;
-use recant_emu::isa::Instr;
+use recant_emu::isa::{Instr, Reg};
 use recant_emu::machine::{Dir, Machine, Res, Trap};
 use recant_emu::step::run as emu_run;
 use recant_emu::trace::step_pc;
+use std::collections::HashSet;
 
 /// How an emulator run of a compiled program ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// It finished with this store, and every other register, BR and the
-    /// data memory are 0: forward at `main`'s `HALT` (`THalt`), backward
+    /// It finished with this store, and every other register, BR and every
+    /// data word but the frame's variable words are 0: forward at `main`'s `HALT` (`THalt`), backward
     /// at program index 0 (`TPc` on the step before it).
     Done(Vec<u32>),
     /// It finished as [`Outcome::Done`] but left a register other than the
-    /// variables, BR or a data word nonzero: a compiler bug.
+    /// variables' homes, BR or a data word nonzero: a compiler bug.
     Unclean(Machine),
     /// It stopped with `TCome` on a `CBNZ` on the condition register
     /// (forward) or on a `BNZ` on it (backward): an `if` exit assertion or
@@ -35,13 +36,17 @@ pub enum Outcome {
 
 impl Compiled {
     /// The machine that runs `main` in direction `dir` on `store`: forward
-    /// from program index 0, backward from `main`'s `HALT`. Every register
-    /// but the variables is 0.
+    /// from program index 0, backward from `main`'s `HALT`. The store is
+    /// in its homes (a register, or a frame word); every other register and
+    /// data word is 0.
     pub fn load(&self, store: &[u32], dir: Dir) -> Machine {
         let p = &self.program;
         let mut m = p.machine.clone();
-        for (i, w) in store.iter().enumerate().take(self.vars) {
-            m.set_reg(var(i), *w);
+        for (i, w) in store.iter().enumerate().take(self.layout.vars()) {
+            match self.layout.home(i) {
+                Home::Reg(r) => m.set_reg(r, *w),
+                Home::Word(a) => m.mem[a as usize] = *w,
+            }
         }
         m.dir = dir;
         m.pc = match dir {
@@ -51,16 +56,34 @@ impl Compiled {
         m
     }
 
-    /// The store the variable registers of `m` hold.
+    /// The store the variables' homes in `m` hold.
     pub fn store(&self, m: &Machine) -> Vec<u32> {
-        (0..self.vars).map(|i| m.reg(var(i))).collect()
+        (0..self.layout.vars())
+            .map(|i| match self.layout.home(i) {
+                Home::Reg(r) => m.reg(r),
+                Home::Word(a) => m.mem.get(a as usize).copied().unwrap_or(0),
+            })
+            .collect()
     }
 
-    /// Is every register other than the variables 0, and BR and the data
-    /// memory?
+    /// Is every register and data word other than the variables' homes 0,
+    /// and BR?
     pub fn clean(&self, m: &Machine) -> bool {
-        let others = (self.vars + 1..m.regs.len()).all(|i| m.regs[i] == 0);
-        others && m.br == 0 && m.mem.iter().all(|w| *w == 0)
+        let homes: HashSet<Home> = (0..self.layout.vars())
+            .map(|i| self.layout.home(i))
+            .collect();
+        let regs = m
+            .regs
+            .iter()
+            .enumerate()
+            .skip(1)
+            .all(|(r, w)| *w == 0 || homes.contains(&Home::Reg(Reg::from_bits(r as u32))));
+        let words = m
+            .mem
+            .iter()
+            .enumerate()
+            .all(|(a, w)| *w == 0 || homes.contains(&Home::Word(a as u32)));
+        regs && words && m.br == 0
     }
 
     /// Run `m` for at most `limit` steps and read the outcome.
@@ -76,7 +99,7 @@ impl Compiled {
             _ => false,
         };
         let at = m.prog.get(step_pc(&m) as usize).map(|w| decode(*w));
-        let cond = var(self.vars);
+        let cond = self.layout.cond();
         let check = match (m.dir, at) {
             (Dir::Forward, Some(Instr::Cbnz { s, .. })) => s == cond,
             (Dir::Backward, Some(Instr::Bnz { s, .. })) => s == cond,

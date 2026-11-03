@@ -22,47 +22,145 @@ fn program(n: usize, body: &str) -> String {
     format!("{}\nprocedure main\n  {body}\n", vars.join(" "))
 }
 
-/// 28 variables fit (r1..r28, condition register r29); 29 do not.
+/// Run `c` (compiled from `checked`) from `start` forward, and from the
+/// end backward, and compare both with R-MIR.
+fn agrees_both_ways(checked: &wf::Checked, c: &Compiled, start: &[u32]) {
+    let end = run(checked, Dir::Forward, 64, 64, start).unwrap_or_else(|e| panic!("{e}"));
+    let fwd = c.run(c.load(start, EmuDir::Forward), 1_000_000);
+    assert_eq!(fwd, Outcome::Done(end.clone()), "forward from {start:x?}");
+    let back = run(checked, Dir::Backward, 64, 64, &end);
+    assert_eq!(back.as_deref(), Ok(start), "R-MIR back");
+    let bwd = c.run(c.load(&end, EmuDir::Backward), 1_000_000);
+    assert_eq!(bwd, Outcome::Done(start.to_vec()), "backward from {end:x?}");
+}
+
+/// Is variable `i` in a frame word of `c`?
+fn in_frame(c: &Compiled, i: usize) -> bool {
+    matches!(c.layout.home(i), regs::Home::Word(_))
+}
+
+/// 28 variables fit in registers (r1..r28, condition register r29); with
+/// 29 the last ones live in the frame, and the program runs as in R-MIR.
 #[test]
-fn at_most_28_variables_fit() {
+fn variables_past_28_live_in_the_frame() {
     let ok = module(&program(28, "v27 += v0"));
     let c = compile(&wf::check(&ok).expect("checked")).expect("28 fit");
+    assert!(!c.layout.is_spilled() && !in_frame(&c, 27));
     let mut start = vec![0; 28];
     (start[0], start[27]) = (5, 7);
     let mut end = start.clone();
     end[27] = 12;
     let m = c.load(&start, EmuDir::Forward);
     assert_eq!(c.run(m, 1000), Outcome::Done(end));
-    let big = module(&program(29, "v28 += v0"));
-    let err = compile(&wf::check(&big).expect("checked")).unwrap_err();
-    assert_eq!(err, Error::TooManyVariables { vars: 29 });
+    let big = module(&program(29, "v28 += v0; v27 ^= v28 + v1; v28 <=> v0"));
+    let checked = wf::check(&big).expect("checked");
+    let c = compile(&checked).expect("29 compile");
+    assert!(c.layout.is_spilled() && in_frame(&c, 28) && !in_frame(&c, 0));
+    let start: Vec<u32> = (0..29).map(|i| 0x0101_0101 * i + 3).collect();
+    agrees_both_ways(&checked, &c, &start);
 }
 
-/// `(v1 + v2) * (v3 + v4)` holds two temporaries at once: with 27
-/// variables only r29 is left for them; with 26 the program runs and
-/// agrees with R-MIR.
+/// `MAX_VARS` variables compile (the last in the frame's last word, at the
+/// end of `XORI`'s and `ADDI`'s reach) and run as in R-MIR; one more is
+/// `TooManyVariables`.
 #[test]
-fn temporaries_past_r29_are_an_error() {
+fn at_most_max_vars_compile() {
+    let n = regs::MAX_VARS;
+    let body = format!("v{} += v0 * v{}; v0 <=> v{}", n - 1, n - 2, n - 1);
+    let m = module(&program(n, &body));
+    let checked = wf::check(&m).expect("checked");
+    let c = compile(&checked).expect("MAX_VARS compile");
+    assert!(in_frame(&c, n - 1));
+    let mut start = vec![0; n];
+    (start[0], start[n - 2], start[n - 1]) = (6, 7, 1);
+    agrees_both_ways(&checked, &c, &start);
+    let big = module(&program(n + 1, "v0 += 1"));
+    let err = compile(&wf::check(&big).expect("checked")).unwrap_err();
+    assert_eq!(err, Error::TooManyVariables { vars: n + 1 });
+}
+
+/// `(v1 + v2) * (v3 + v4)` holds two temporaries at once: with 26
+/// variables r28 and r29 hold them; with 27 only r29 is left, so the
+/// program spills, and runs as in R-MIR, as an update and as an `if`
+/// condition.
+#[test]
+fn temporaries_past_r29_spill() {
     let body = "v0 += (v1 + v2) * (v3 + v4)";
-    let m = module(&program(27, body));
-    let err = compile(&wf::check(&m).expect("checked")).unwrap_err();
-    assert_eq!(err, Error::TooManyTemporaries { vars: 27, need: 2 });
     let m = module(&program(26, body));
     let checked = wf::check(&m).expect("checked");
     let c = compile(&checked).expect("26 variables leave r28 and r29");
+    assert!(!c.layout.is_spilled());
     let start: Vec<u32> = (0..26).map(|i| 3 * i + 1).collect();
-    let want = run(&checked, Dir::Forward, 4, 0, &start);
-    let want = want.unwrap_or_else(|e| panic!("{e}"));
-    let m = c.load(&start, EmuDir::Forward);
-    assert_eq!(c.run(m, 1000), Outcome::Done(want));
-    // the same expression as an if condition
+    agrees_both_ways(&checked, &c, &start);
     let cond = "if (v1 + v2) * (v3 + v4) == 0 then v0 += 1 else skip fi v0 == 1";
-    let m = module(&program(27, cond));
-    let err = compile(&wf::check(&m).expect("checked")).unwrap_err();
-    assert!(
-        matches!(err, Error::TooManyTemporaries { vars: 27, .. }),
-        "{err}"
+    for body in [body, cond] {
+        let m = module(&program(27, body));
+        let checked = wf::check(&m).expect("checked");
+        let c = compile(&checked).expect("spills");
+        assert!(c.layout.is_spilled(), "{body}");
+        for k in [0, 1, 0xffff_fffe] {
+            let mut start: Vec<u32> = (0..27u32).map(|i| (3 * i).wrapping_add(k)).collect();
+            start[0] = 0;
+            agrees_both_ways(&checked, &c, &start);
+        }
+    }
+}
+
+/// An expression nested 40 deep (more temporaries than any registers
+/// hold, so they are kept to the end of the statement and spilled to the
+/// frame's temporary slots), in a recursive procedure that is called and
+/// uncalled, with variables in the frame: as in R-MIR both ways, and the
+/// stack still holds its 4095 calls above the frame.
+#[test]
+fn deep_expressions_spill_their_temporaries() {
+    let mut e = "x".to_string();
+    for k in 0..40 {
+        e = match k % 4 {
+            0 => format!("(({e} | y) & (z + {k}))"),
+            1 => format!("(({e} ^ z) * (y | {k}))"),
+            2 => format!("(({e} << 3) | (y < {k}))"),
+            _ => format!("(({e} - y) & !(z == {k}))"),
+        };
+    }
+    let pad: Vec<String> = (0..24).map(|i| format!("w{i}")).collect();
+    let src = format!(
+        "{} n x y z acc
+procedure p
+  acc ^= {e};
+  if n == 0 then acc += 1 else n -= 1; call p; n += 1 fi n == 0
+procedure main
+  call p;
+  y rotl= acc;
+  uncall p
+",
+        pad.join(" ")
     );
+    let m = module(&src);
+    let checked = wf::check(&m).expect("checked");
+    let c = compile(&checked).expect("compiles");
+    assert!(c.layout.is_spilled() && in_frame(&c, 24) && in_frame(&c, 28));
+    assert!(c.asm.contains("temporary slots"), "{}", &c.asm[..300]);
+    for (n, x, y, z) in [
+        (0, 1, 2, 3),
+        (3, 0xdead_beef, 7, 0x8000_0000),
+        (9, 5, 0, 0xffff_ffff),
+    ] {
+        let mut start = vec![0; 29];
+        start[24..28].copy_from_slice(&[n, x, y, z]);
+        agrees_both_ways(&checked, &c, &start);
+    }
+    // the stack: depth 4094 finishes, 4095 stops with TMem
+    for n in [4094, 4095] {
+        let mut start = vec![0; 29];
+        start[24] = n;
+        let want = run(&checked, Dir::Forward, 10_000, 0, &start);
+        assert!(want.is_ok(), "R-MIR finishes at depth {n}");
+        match c.run(c.load(&start, EmuDir::Forward), 50_000_000) {
+            Outcome::Done(s) if n == 4094 => assert_eq!(Ok(s), want),
+            Outcome::Trap(Trap::TMem, _) if n == 4095 => {}
+            got => panic!("depth {n}: {:?}", std::mem::discriminant(&got)),
+        }
+    }
 }
 
 /// A well-formed module whose end, or a call's arguments, pass the store

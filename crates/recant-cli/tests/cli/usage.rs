@@ -3,7 +3,7 @@
 
 use crate::support::{Temp, examples_dir, recant};
 use recant_backend::Error;
-use recant_backend::regs::LAST_FREE;
+use recant_backend::regs::MAX_VARS;
 use recant_cli::exit::{Exit, help};
 
 fn sum_loop() -> String {
@@ -102,11 +102,11 @@ fn traps_and_the_step_limit() {
     }
 }
 
-/// A program with one variable more than fit in registers checks, prints
-/// its R-MIR and runs on R-MIR, but does not compile.
+/// A program with one variable more than fit in registers and the frame
+/// checks, prints its R-MIR and runs on R-MIR, but does not compile.
 #[test]
 fn a_program_that_does_not_compile() {
-    let vars = LAST_FREE as usize;
+    let vars = MAX_VARS + 1;
     let names: Vec<String> = (0..vars).map(|i| format!("v{i}")).collect();
     let src = format!("{}\nprocedure main\n  v0 += 1\n", names.join(" "));
     let f = Temp::with("wide.rc", &src);

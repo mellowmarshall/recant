@@ -1,0 +1,19 @@
+[package]
+name = "recant-smt"
+description = "SMT certificates, slice 1: QF_BV encodings of loop-free R-MIR and of rustc's scalar LLVM IR, and Z3-checked certificates for the inverter and the LLVM-IR lifter"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+recant-mir = { path = "../recant-mir" }
+
+[dev-dependencies]
+recant-lift = { path = "../recant-lift" }
+recant-lift-kernels = { path = "../recant-lift-kernels" }
+recant-syntax = { path = "../recant-syntax" }
+
+[lints]
+workspace = true

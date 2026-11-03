@@ -1,0 +1,350 @@
+//! A reader of the scalar LLVM IR that rustc emits, written apart from the
+//! lifter (`crates/recant-lift`): it shares no code with the lifter's
+//! parser, so a misreading in one is not repeated in the other. It reads
+//! integer functions of the widths `i1`, `i8`, `i16`, `i32`: the binary
+//! operators with their flags, `icmp` (with `samesign`), `select`, the
+//! casts with their flags, `freeze`, `phi`, `br`, `ret`, the intrinsics
+//! `llvm.fshl/fshr/umin/umax/smin/smax/assume`, and the `noundef` and
+//! `range` attributes of parameters, results and intrinsic arguments.
+//! `#dbg_` records are skipped; anything else is an error naming its line.
+
+/// A half-open range `[lo, hi)` of bit patterns of a width, wrapping when
+/// `lo > hi` (LLVM's `range` attribute).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Range {
+    /// The first pattern in the range.
+    pub lo: u64,
+    /// The first pattern past it.
+    pub hi: u64,
+}
+
+/// An operand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Arg {
+    /// `%name`, without the `%`.
+    Local(String),
+    /// An integer constant, cut to its width.
+    Int(u64),
+    /// `poison`.
+    Poison,
+    /// `undef`.
+    Undef,
+}
+
+/// A parameter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Param {
+    /// Its name, without the `%`.
+    pub name: String,
+    /// Its width.
+    pub width: u32,
+    /// It has `noundef`: the caller never passes poison or undef.
+    pub noundef: bool,
+    /// Its `range` attribute.
+    pub range: Option<Range>,
+}
+
+/// What an instruction computes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// `op flags a, b` (`add sub mul and or xor shl lshr ashr`).
+    Bin {
+        /// The opcode.
+        op: String,
+        /// Its flags (`nuw nsw exact disjoint`).
+        flags: Vec<String>,
+        /// The operands.
+        a: Arg,
+        /// The second operand.
+        b: Arg,
+    },
+    /// `icmp [samesign] pred a, b` on operands of width `w`.
+    Icmp {
+        /// The predicate.
+        pred: String,
+        /// The `samesign` flag.
+        samesign: bool,
+        /// The operands' width.
+        w: u32,
+        /// The operands.
+        a: Arg,
+        /// The second operand.
+        b: Arg,
+    },
+    /// `select c, a, b`.
+    Select(Arg, Arg, Arg),
+    /// `zext`, `sext` or `trunc` from width `from`, with its flags.
+    Cast {
+        /// The opcode.
+        op: String,
+        /// Its flags (`nneg nuw nsw`).
+        flags: Vec<String>,
+        /// The source width.
+        from: u32,
+        /// The operand.
+        a: Arg,
+    },
+    /// `freeze a`.
+    Freeze(Arg),
+    /// A call of `llvm.<name>` (`fshl fshr umin umax smin smax`), each
+    /// argument with its `range` attribute.
+    Intrinsic(String, Vec<(Arg, Option<Range>)>),
+    /// `call void @llvm.assume(i1 a)`.
+    Assume(Arg),
+}
+
+/// An instruction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ins {
+    /// The value it defines (none for `llvm.assume`).
+    pub name: Option<String>,
+    /// The width of the value.
+    pub width: u32,
+    /// What it computes.
+    pub kind: Kind,
+}
+
+/// A `phi`: each incoming value with the label it comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Phi {
+    /// The value it defines.
+    pub name: String,
+    /// Its width.
+    pub width: u32,
+    /// The incoming values.
+    pub incoming: Vec<(Arg, String)>,
+}
+
+/// A terminator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Term {
+    /// `br label %l`.
+    Br(String),
+    /// `br i1 c, label %t, label %f`.
+    CondBr(Arg, String, String),
+    /// `ret iN v`.
+    Ret(Arg),
+}
+
+/// A basic block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Blk {
+    /// Its label.
+    pub label: String,
+    /// Its phis.
+    pub phis: Vec<Phi>,
+    /// Its other instructions.
+    pub insts: Vec<Ins>,
+    /// Its terminator.
+    pub term: Term,
+}
+
+/// A function.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Func {
+    /// Its symbol.
+    pub name: String,
+    /// Its parameters.
+    pub params: Vec<Param>,
+    /// The result's width.
+    pub ret_width: u32,
+    /// The result's `range` attribute.
+    pub ret_range: Option<Range>,
+    /// Its blocks, the entry first.
+    pub blocks: Vec<Blk>,
+}
+
+/// The symbol a `define` line defines.
+fn symbol(line: &str) -> Option<&str> {
+    let at = line.find('@')?;
+    let rest = &line[at + 1..];
+    match rest.strip_prefix('"') {
+        Some(q) => q.split('"').next(),
+        None => rest.split('(').next(),
+    }
+}
+
+/// Every symbol the IR defines, in order.
+pub fn defines(ir: &str) -> Vec<String> {
+    ir.lines()
+        .filter(|l| l.starts_with("define "))
+        .filter_map(symbol)
+        .map(str::to_string)
+        .collect()
+}
+
+/// `iN` as `N`, for the widths of the subset.
+pub(crate) fn width(t: &str) -> Result<u32, String> {
+    match t {
+        "i1" => Ok(1),
+        "i8" => Ok(8),
+        "i16" => Ok(16),
+        "i32" => Ok(32),
+        _ => Err(format!("type `{t}` is outside the subset")),
+    }
+}
+
+fn mask(w: u32) -> u64 {
+    (1u64 << w) - 1
+}
+
+/// A constant or a value at width `w`.
+pub(crate) fn arg(t: &str, w: u32) -> Result<Arg, String> {
+    let t = t.trim();
+    Ok(match t {
+        "poison" => Arg::Poison,
+        "undef" => Arg::Undef,
+        "true" => Arg::Int(1),
+        "false" => Arg::Int(0),
+        _ => match t.strip_prefix('%') {
+            Some(n) => Arg::Local(n.trim_matches('"').to_string()),
+            None => {
+                let v: i64 = t.parse().map_err(|_| format!("operand `{t}`"))?;
+                Arg::Int((v as u64) & mask(w))
+            }
+        },
+    })
+}
+
+/// Split at the commas outside parentheses and brackets.
+pub(crate) fn split_top(s: &str) -> Vec<&str> {
+    let (mut depth, mut start, mut out) = (0i32, 0, Vec::new());
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if !s[start..].trim().is_empty() {
+        out.push(s[start..].trim());
+    }
+    out
+}
+
+/// The `range(iN lo, hi)` attribute in `s`, if any.
+pub(crate) fn range(s: &str) -> Result<Option<Range>, String> {
+    let Some(at) = s.find("range(") else {
+        return Ok(None);
+    };
+    let inner = s[at + 6..].split(')').next().unwrap_or_default();
+    let (ty, bounds) = inner.trim().split_once(' ').ok_or("range")?;
+    let w = width(ty)?;
+    let (lo, hi) = bounds.split_once(',').ok_or("range bounds")?;
+    let cut = |b: &str| match arg(b, w)? {
+        Arg::Int(v) => Ok(v),
+        _ => Err(format!("range bound `{b}`")),
+    };
+    Ok(Some(Range {
+        lo: cut(lo)?,
+        hi: cut(hi)?,
+    }))
+}
+
+/// The text between the parenthesis at `open` and its match.
+pub(crate) fn parens(s: &str, open: usize) -> Result<&str, String> {
+    let mut depth = 0;
+    for (i, c) in s[open..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(&s[open + 1..open + i]);
+                }
+            }
+            _ => {}
+        }
+    }
+    Err("unbalanced parentheses".to_string())
+}
+
+/// Read function `@symbol` of `ir`.
+pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
+    let lines: Vec<&str> = ir.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("define ") && symbol(l) == Some(symbol_name))
+        .ok_or_else(|| format!("no function @{symbol_name}"))?;
+    let head = lines[at];
+    let sym_at = head.find('@').ok_or("no symbol")?;
+    let before: Vec<&str> = head[..sym_at].split_whitespace().collect();
+    let ret_width = width(before.last().copied().unwrap_or_default())?;
+    let ret_range = range(&head[..sym_at])?;
+    let open =
+        sym_at + 1 + symbol_name.len() + usize::from(head[sym_at + 1..].starts_with('"')) * 2;
+    let params = split_top(parens(head, open)?)
+        .into_iter()
+        .map(param)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut blocks = Vec::new();
+    let mut cur: Option<(String, Vec<Phi>, Vec<Ins>)> = None;
+    for (k, raw) in lines[at + 1..].iter().enumerate() {
+        let n = at + k + 2;
+        if raw.starts_with('}') {
+            if cur.is_some() {
+                return Err(format!("line {n}: a block without a terminator"));
+            }
+            return Ok(Func {
+                name: symbol_name.to_string(),
+                params,
+                ret_width,
+                ret_range,
+                blocks,
+            });
+        }
+        let text = clean(raw);
+        if text.is_empty() || text.starts_with("#dbg_") {
+            continue;
+        }
+        if !raw.starts_with(char::is_whitespace) {
+            let label = text
+                .strip_suffix(':')
+                .ok_or(format!("line {n}: `{text}`"))?;
+            cur = Some((label.trim_matches('"').to_string(), Vec::new(), Vec::new()));
+            continue;
+        }
+        let (label, phis, insts) = cur.as_mut().ok_or(format!("line {n}: no block label"))?;
+        let line_err = |e: String| format!("line {n}: {e}: `{text}`");
+        match crate::llvm_line::line(&text).map_err(line_err)? {
+            crate::llvm_line::Line::Phi(p) => phis.push(p),
+            crate::llvm_line::Line::Ins(i) => insts.push(i),
+            crate::llvm_line::Line::Term(term) => {
+                blocks.push(Blk {
+                    label: std::mem::take(label),
+                    phis: std::mem::take(phis),
+                    insts: std::mem::take(insts),
+                    term,
+                });
+                cur = None;
+            }
+            crate::llvm_line::Line::Skip => {}
+        }
+    }
+    Err(format!("@{symbol_name} has no closing brace"))
+}
+
+/// A line without its comment and its metadata attachments.
+fn clean(raw: &str) -> String {
+    let t = raw.split(';').next().unwrap_or_default();
+    let t = t.split(", !").next().unwrap_or_default();
+    t.trim().to_string()
+}
+
+fn param(p: &str) -> Result<Param, String> {
+    let toks: Vec<&str> = p.split_whitespace().collect();
+    let name = toks
+        .last()
+        .and_then(|t| t.strip_prefix('%'))
+        .ok_or(format!("parameter `{p}` has no name"))?;
+    Ok(Param {
+        name: name.trim_matches('"').to_string(),
+        width: width(toks[0])?,
+        noundef: toks.contains(&"noundef"),
+        range: range(p)?,
+    })
+}

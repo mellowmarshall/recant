@@ -6,8 +6,8 @@
 //! CACHE.tsv, finished runs are kept there and a stopped sweep resumes
 //! (delete the file after changing the code). `--point`
 //! runs one cell and prints its result. Needs the tools of
-//! `scripts/spice/setup.sh` (`RECANT_TOOLS`, default
-//! `/data/Dev/recant-tools`). Exits 1 if a check fails.
+//! `scripts/spice/setup.sh` (`RECANT_TOOLS`, default in
+//! `config/tools-dir`). Exits 1 if a check fails.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

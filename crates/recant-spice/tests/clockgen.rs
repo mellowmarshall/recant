@@ -3,7 +3,7 @@
 //! against their closed-form bounds.
 //!
 //! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
-//! default `/data/Dev/recant-tools`). Run with
+//! default in `config/tools-dir`). Run with
 //! `cargo test --release -p recant-spice --test clockgen -- --ignored --nocapture`;
 //! no test-thread flag is needed, because `ngspice::run` itself admits at
 //! most `ngspice::MAX_PARALLEL` simulator processes at a time.

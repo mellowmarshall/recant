@@ -1,9 +1,13 @@
 //! Where `scripts/baseline/setup.sh` puts the tools and inputs, and how to
-//! run them. Everything lives under `RECANT_TOOLS` (default
-//! `/data/Dev/recant-tools`), outside the repository.
+//! run them. Everything lives under `RECANT_TOOLS` (default in
+//! `config/tools-dir`), outside the repository.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// The default tools directory, from `config/tools-dir` (the one source
+/// the setup scripts read too).
+const DEFAULT_TOOLS: &str = include_str!("../../../config/tools-dir");
 
 /// The OSS CAD Suite release that provides yosys and Icarus Verilog.
 pub const OSS_CAD_SUITE: &str = "oss-cad-suite-20261101";
@@ -28,10 +32,10 @@ pub struct Tools {
 }
 
 impl Tools {
-    /// The tools directory: `RECANT_TOOLS`, or `/data/Dev/recant-tools`.
+    /// The tools directory: `RECANT_TOOLS`, or the default in `config/tools-dir`.
     pub fn from_env() -> Self {
         let root = std::env::var_os("RECANT_TOOLS")
-            .map_or_else(|| PathBuf::from("/data/Dev/recant-tools"), PathBuf::from);
+            .map_or_else(|| PathBuf::from(DEFAULT_TOOLS.trim()), PathBuf::from);
         Tools { root }
     }
 

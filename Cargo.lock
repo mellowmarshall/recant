@@ -80,6 +80,16 @@ name = "recant-sim"
 version = "0.1.0"
 
 [[package]]
+name = "recant-smt"
+version = "0.1.0"
+dependencies = [
+ "recant-lift",
+ "recant-lift-kernels",
+ "recant-mir",
+ "recant-syntax",
+]
+
+[[package]]
 name = "recant-spice"
 version = "0.1.0"
 

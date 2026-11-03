@@ -1,0 +1,146 @@
+//! What the certificate tests share: the real programs (the examples of
+//! spec/lang/examples and every function of the lifter's fixture that
+//! lifts), deterministic words, and the solver.
+
+#[path = "../../../recant-lift/tests/support/ir.rs"]
+pub mod ir;
+
+use recant_lift::Lifted;
+use recant_mir::ir::Module;
+use recant_mir::lower::lower;
+use recant_mir::wf::Checked;
+use recant_smt::rmir::Target;
+use recant_smt::solver::Z3;
+use recant_syntax::ast::Program;
+use recant_syntax::runs::{Run, runs};
+use std::path::PathBuf;
+
+/// An example of spec/lang/examples.
+pub struct Example {
+    /// The file name.
+    pub file: String,
+    /// The program.
+    pub program: Program,
+    /// Its R-MIR.
+    pub module: Module,
+    /// Its run lines.
+    pub runs: Vec<Run>,
+}
+
+/// Every example, sorted by file name.
+pub fn examples() -> Vec<Example> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/examples");
+    let mut out: Vec<Example> = std::fs::read_dir(&dir)
+        .expect("spec/lang/examples exists")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| p.extension().is_some_and(|x| x == "rc"))
+        .map(|p| {
+            let file = p
+                .file_name()
+                .expect("a file")
+                .to_string_lossy()
+                .into_owned();
+            let src = std::fs::read_to_string(&p).expect("readable");
+            let program = recant_syntax::parse(&src).unwrap_or_else(|d| panic!("{file}: {d:?}"));
+            let module = lower(&program).unwrap_or_else(|d| panic!("{file}: {d:?}"));
+            let runs = runs(&src).unwrap_or_else(|e| panic!("{file}: {e}"));
+            Example {
+                file,
+                program,
+                module,
+                runs,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.file.cmp(&b.file));
+    assert!(out.len() >= 8, "the examples are there: {}", out.len());
+    out
+}
+
+/// Every procedure of a checked module as a target, with its name: the
+/// table, then `main`.
+pub fn targets(c: &Checked) -> Vec<(String, Target)> {
+    let m = c.module();
+    let mut out: Vec<(String, Target)> = (0..m.procs.len())
+        .map(|i| (m.procs[i].name.clone(), Target::Proc(i)))
+        .collect();
+    out.push((m.main.name.clone(), Target::Main));
+    out
+}
+
+/// `m` with `target` as its `main`, for the interpreter, which runs `main`.
+pub fn as_main(m: &Module, target: Target) -> Module {
+    let mut out = m.clone();
+    if let Target::Proc(i) = target {
+        out.main = m.procs[i].clone();
+    }
+    out
+}
+
+/// Every function of the fixture's IR that the lifter lifts, by symbol.
+pub fn lifted() -> Vec<(String, Lifted)> {
+    let ir = ir::ir();
+    let out: Vec<(String, Lifted)> = recant_smt::llvm_ir::defines(ir)
+        .into_iter()
+        .filter_map(|sym| recant_lift::lift(ir, &sym).ok().map(|l| (sym, l)))
+        .collect();
+    assert!(out.len() >= 10, "the fixture lifts: {}", out.len());
+    out
+}
+
+/// The Rust path of a fixture symbol (legacy `_ZN...17h<hash>E` or v0
+/// `_R...Cs<hash>_...` mangling), for messages.
+pub fn demangled(sym: &str) -> String {
+    let mut rest = match (sym.strip_prefix("_ZN"), sym.find("Cs")) {
+        (Some(r), _) => r,
+        (None, Some(at)) if sym.starts_with("_R") => match sym[at..].find('_') {
+            Some(u) => &sym[at + u + 1..],
+            None => return sym.to_string(),
+        },
+        _ => return sym.to_string(),
+    };
+    let mut parts = Vec::new();
+    while let Some(n) = rest.find(|c: char| !c.is_ascii_digit()).filter(|n| *n > 0) {
+        let len: usize = rest[..n].parse().unwrap_or(0);
+        let Some(part) = rest.get(n..n + len) else {
+            break;
+        };
+        if part.starts_with('h') && part.len() == 17 {
+            break;
+        }
+        parts.push(part);
+        rest = &rest[n + len..];
+    }
+    match parts.is_empty() {
+        true => sym.to_string(),
+        false => parts.join("::"),
+    }
+}
+
+/// The solver; a clear failure when it is not installed.
+pub fn z3() -> Z3 {
+    Z3::from_env().unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// `n` deterministic words (splitmix64 from `seed`) after edge words.
+pub fn words(n: usize, seed: u64) -> Vec<u32> {
+    let mut out = vec![0, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 0xdead_beef];
+    let mut s = seed;
+    while out.len() < n {
+        s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = s;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        out.push((z ^ (z >> 31)) as u32);
+    }
+    out
+}
+
+/// A directory for the certificates of one test, under cargo's temporary
+/// directory for this crate's tests.
+pub fn cert_dir(test: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("certs-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("certificate directory");
+    dir
+}

@@ -7,7 +7,10 @@
 //! interpreter and native execution confirm. Needs Z3
 //! (scripts/smt/setup.sh).
 
-use crate::support::{cert_dir, demangled, examples, ir, lifted, targets, z3};
+use crate::support::{
+    EXAMPLE_LOOPS, EXAMPLE_PROCEDURES, LIFTED_FUNCTIONS, LIFTED_LOOPS, cert_dir, demangled,
+    examples, ir, lifted, targets, z3,
+};
 use recant_lift_kernels as k;
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
@@ -100,7 +103,10 @@ fn invert_certificates_on_the_real_programs() {
     let n = prove_all("invert", &certs, &|_, _| String::new());
     assert_eq!(
         (n, refused.len()),
-        (33, 10),
+        (
+            EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS - EXAMPLE_LOOPS - LIFTED_LOOPS,
+            EXAMPLE_LOOPS + LIFTED_LOOPS
+        ),
         "invert certificates, refusals"
     );
 }
@@ -124,7 +130,11 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
         println!("lift: not encoded: {r}");
     }
     let n = prove_all("lift", &certs, &|_, _| String::new());
-    assert_eq!((n, refused.len()), (17, 3), "lift certificates, refusals");
+    assert_eq!(
+        (n, refused.len()),
+        (LIFTED_FUNCTIONS - LIFTED_LOOPS, LIFTED_LOOPS),
+        "lift certificates, refusals"
+    );
 }
 
 /// The preconditions are no loophole on the real functions: every one but
@@ -161,7 +171,11 @@ fn lift_preconditions_exclude_no_valid_input() {
         assert_eq!(got, ["sat", "unsat"], "{}: {rest:?}", demangled(&sym));
         checked += 1;
     }
-    assert_eq!(checked, 17, "loop-free lifted functions");
+    assert_eq!(
+        checked,
+        LIFTED_FUNCTIONS - LIFTED_LOOPS,
+        "loop-free lifted functions"
+    );
 }
 
 /// The word of a counterexample value.

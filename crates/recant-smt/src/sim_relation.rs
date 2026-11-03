@@ -80,9 +80,20 @@ impl Relation {
                 .map_while(|n| labels.get(&t.site(n)).copied())
                 .collect();
             sites.sort_unstable();
+            // a cut point is one point of the R-MIR run (`main`'s `HALT` is
+            // a stop, not a cut: its end block may start there)
+            let exit = at(&t.exit())?;
+            let ret = entry.map(|_| exit);
+            let cuts: BTreeSet<u32> = starts.iter().copied().chain(ret).collect();
+            if cuts.len() != starts.len() + usize::from(ret.is_some()) {
+                return Err(BackendError::Mismatch(format!(
+                    "{}: two cut points share an index",
+                    t.prefix()
+                )));
+            }
             codes.push(Code {
                 target: t,
-                exit: at(&t.exit())?,
+                exit,
                 proc,
                 starts,
                 entry,

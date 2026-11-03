@@ -140,6 +140,13 @@ For the lowered constructs this gives:
 The loop top is the `CBNZ` on `!a` of `spec/lang/README.md`; the exit is a
 `BNZ` on `c` to the code after the loop, with `r` laid out after the exit.
 
+Each block's own code starts at the asm label `Target::body` (`pI_bK` for
+block K of the target's R-MIR code): after its head's code, where BR and
+every register but the variables' homes, r30 and r31 are 0. The labels
+cost no instruction. They, and the entry, exit and call-site labels
+(`Target::entry`, `Target::exit`, `Target::site`, the one statement of
+each name), are the cut points of recant-smt's simulation certificates.
+
 ## Calls and uncall
 
 `main` starts at program index 0 and ends with the `HALT` labelled

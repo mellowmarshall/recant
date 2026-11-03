@@ -1,26 +1,15 @@
-//! Diagnostics: a position, a stable code and a message.
+//! Diagnostics: a stable code, a span and a message. [`CODES`] is the one
+//! table of the codes: the identifiers (`R-SYN-001`), the names, the
+//! meanings and the core rules all come from it, and so does
+//! spec/lang/DIAGNOSTICS.md (`scripts/generate/all.sh` runs
+//! `recant-codes`). [`crate::render`] writes diagnostics for people and as
+//! JSON.
 
+use crate::span::Span;
 use std::fmt;
 
-/// A source position: 1-based line and column (columns count characters).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Pos {
-    /// The line.
-    pub line: u32,
-    /// The column.
-    pub col: u32,
-}
-
-impl fmt::Display for Pos {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.line, self.col)
-    }
-}
-
-/// What went wrong. Syntax codes come from the recognizer; the others are
-/// the static well-formedness rules of the core (`wf` in core.bend), each
-/// with the core rule it stands for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What went wrong: one row of [`CODES`] each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Code {
     /// A character that starts no token.
     BadCharacter,
@@ -44,49 +33,250 @@ pub enum Code {
     /// A call or uncall of a procedure that is not in the table (R-WF:
     /// `lt(p, np)`).
     UnknownProcedure,
+    /// More than [`MAX_DIAGNOSTICS`] diagnostics: the rest are not reported.
+    TooMany,
 }
 
-impl Code {
-    /// The code's stable name, as printed.
-    pub const fn name(self) -> &'static str {
+/// The family of a code: the phase that reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    /// The lexer (`R-LEX`).
+    Lexical,
+    /// The parser (`R-SYN`).
+    Syntax,
+    /// The well-formedness check of the core (`R-WF`).
+    WellFormed,
+    /// The bound on the number of diagnostics (`R-LIM`).
+    Limit,
+}
+
+impl Kind {
+    /// The middle part of the code identifiers of the family.
+    pub const fn tag(self) -> &'static str {
         match self {
-            Code::BadCharacter => "bad-character",
-            Code::BadLiteral => "bad-literal",
-            Code::Syntax => "syntax",
-            Code::TooDeep => "too-deep",
-            Code::Duplicate => "duplicate",
-            Code::NoMain => "no-main",
-            Code::Undeclared => "undeclared",
-            Code::SelfUpdate => "self-update",
-            Code::SelfSwap => "self-swap",
-            Code::UnknownProcedure => "unknown-procedure",
+            Kind::Lexical => "LEX",
+            Kind::Syntax => "SYN",
+            Kind::WellFormed => "WF",
+            Kind::Limit => "LIM",
+        }
+    }
+
+    /// The family's name, as the code table writes it.
+    pub const fn title(self) -> &'static str {
+        match self {
+            Kind::Lexical => "lexical",
+            Kind::Syntax => "syntax",
+            Kind::WellFormed => "well-formedness",
+            Kind::Limit => "limit",
         }
     }
 }
 
-/// One diagnostic.
+/// One row of the code table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodeInfo {
+    /// The code.
+    pub code: Code,
+    /// Its family.
+    pub kind: Kind,
+    /// Its number within the family (the identifier is
+    /// `R-<tag>-<number>`, three digits).
+    pub number: u16,
+    /// Its short name.
+    pub name: &'static str,
+    /// What it means, in one line.
+    pub meaning: &'static str,
+    /// The core rule it stands for, if any.
+    pub rule: &'static str,
+}
+
+/// The most diagnostics one run reports; the last of them is then
+/// [`Code::TooMany`], and reading stops.
+pub const MAX_DIAGNOSTICS: usize = 100;
+
+/// The code table, in the order of [`Code`] (row `i` is the code whose
+/// discriminant is `i`). The identifiers are stable: a new code takes the
+/// next number of its family, and a number is never reused.
+pub const CODES: &[CodeInfo] = &[
+    row(
+        Code::BadCharacter,
+        Kind::Lexical,
+        1,
+        "bad-character",
+        "a character that starts no token",
+        "",
+    ),
+    row(
+        Code::BadLiteral,
+        Kind::Lexical,
+        2,
+        "bad-literal",
+        "a number of 2^32 or more, or a number that runs into a name character",
+        "`Word(32n)`",
+    ),
+    row(
+        Code::Syntax,
+        Kind::Syntax,
+        1,
+        "syntax",
+        "the tokens do not match the grammar (a missing `fi`, a missing exit assertion, ...)",
+        "",
+    ),
+    row(
+        Code::TooDeep,
+        Kind::Syntax,
+        2,
+        "too-deep",
+        "the program nests more than 1000 grammar productions deep (a pair of parentheses takes 9, an `if` or a `from` 3, a `!` 1; so about 105 nested parentheses or 325 nested `if`s fit), or an expression chains more than 1000 operators; so no pass can overflow the stack; reading stops",
+        "",
+    ),
+    row(
+        Code::Duplicate,
+        Kind::WellFormed,
+        1,
+        "duplicate",
+        "a variable declared twice, or two procedures with one name",
+        "",
+    ),
+    row(
+        Code::NoMain,
+        Kind::WellFormed,
+        2,
+        "no-main",
+        "no procedure named `main`",
+        "",
+    ),
+    row(
+        Code::Undeclared,
+        Kind::WellFormed,
+        3,
+        "undeclared",
+        "a variable that is not declared",
+        "R-BND (`vars_in`, `lt(x, n)`)",
+    ),
+    row(
+        Code::SelfUpdate,
+        Kind::WellFormed,
+        4,
+        "self-update",
+        "`x op= e` with `x` in `e`",
+        "R-CHK (`occurs`)",
+    ),
+    row(
+        Code::SelfSwap,
+        Kind::WellFormed,
+        5,
+        "self-swap",
+        "`x <=> x`",
+        "R-SWAP, R-CHK",
+    ),
+    row(
+        Code::UnknownProcedure,
+        Kind::WellFormed,
+        6,
+        "unknown-procedure",
+        "`call p` or `uncall p` with no procedure `p` in the table (also `main`)",
+        "R-WF (`lt(p, np)`)",
+    ),
+    row(
+        Code::TooMany,
+        Kind::Limit,
+        1,
+        "too-many",
+        "more than 100 diagnostics: the first 99 are reported, then this one, and reading stops",
+        "",
+    ),
+];
+
+#[rustfmt::skip]
+const fn row(code: Code, kind: Kind, number: u16, name: &'static str, meaning: &'static str, rule: &'static str) -> CodeInfo {
+    CodeInfo { code, kind, number, name, meaning, rule }
+}
+
+// every code has its row (TooMany is the last code)
+const _: () = assert!(CODES.len() == Code::TooMany as usize + 1);
+
+impl Code {
+    /// The code's row of [`CODES`].
+    pub const fn info(self) -> &'static CodeInfo {
+        &CODES[self as usize]
+    }
+
+    /// The code's stable identifier, `R-<tag>-<number>`.
+    pub fn id(self) -> String {
+        let i = self.info();
+        format!("R-{}-{:03}", i.kind.tag(), i.number)
+    }
+
+    /// The code's short name.
+    pub const fn name(self) -> &'static str {
+        self.info().name
+    }
+
+    /// The code's family.
+    pub const fn kind(self) -> Kind {
+        self.info().kind
+    }
+}
+
+/// One diagnostic. Every diagnostic is an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
-    /// Where.
-    pub pos: Pos,
     /// What kind.
     pub code: Code,
+    /// Where: the token found, the name, or the point (the end of the
+    /// input, the start of the file).
+    pub span: Span,
     /// The explanation.
     pub message: String,
+    /// For a syntax error, what could have come there (terminals quoted,
+    /// token classes by production name), sorted; otherwise empty.
+    pub expected: Vec<String>,
 }
 
 impl Diagnostic {
-    pub(crate) fn new(pos: Pos, code: Code, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: Code, span: Span, message: impl Into<String>) -> Self {
         Diagnostic {
-            pos,
             code,
+            span,
             message: message.into(),
+            expected: Vec::new(),
         }
     }
 }
 
+/// Without the source there is no line or column: the bytes, the code and
+/// the message (`crate::render` has the line and column).
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}: {}", self.pos, self.code.name(), self.message)
+        let c = self.code;
+        write!(
+            f,
+            "{}: {} {}: {}",
+            self.span,
+            c.id(),
+            c.name(),
+            self.message
+        )
     }
+}
+
+/// Bound `ds` to [`MAX_DIAGNOSTICS`]: when there are more, or when the
+/// reading `stopped` at the bound, the first `MAX_DIAGNOSTICS - 1` and a
+/// [`Code::TooMany`] at the first one left out.
+pub(crate) fn bound(mut ds: Vec<Diagnostic>, stopped: bool) -> Vec<Diagnostic> {
+    if ds.len() <= MAX_DIAGNOSTICS && !stopped {
+        return ds;
+    }
+    let at = ds
+        .get(MAX_DIAGNOSTICS - 1)
+        .or(ds.last())
+        .map_or(0, |d| d.span.start);
+    ds.truncate(MAX_DIAGNOSTICS - 1);
+    ds.push(Diagnostic::new(
+        Code::TooMany,
+        Span::point(at),
+        format!("more than {MAX_DIAGNOSTICS} diagnostics; reading stops here"),
+    ));
+    ds
 }

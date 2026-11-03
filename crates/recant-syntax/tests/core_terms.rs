@@ -12,7 +12,7 @@ fn example(name: &str) -> recant_syntax::lower::CoreTerms {
         env!("CARGO_MANIFEST_DIR")
     );
     let src = std::fs::read_to_string(&path).expect("example is readable");
-    let p = parse(&src).unwrap_or_else(|d| panic!("{name}: {d}"));
+    let p = parse(&src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
     lower(&p).unwrap_or_else(|ds| panic!("{name}: {ds:?}"))
 }
 

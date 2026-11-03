@@ -21,7 +21,7 @@ const LIMIT: u64 = 2_000_000;
 const GENEROUS: u32 = 64;
 
 fn module(name: &str, src: &str) -> Module {
-    let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d}"));
+    let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
     lower(&p).unwrap_or_else(|ds| panic!("{name}: {ds:?}"))
 }
 

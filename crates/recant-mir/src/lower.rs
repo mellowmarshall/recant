@@ -15,7 +15,7 @@
 //!   at `Lout`.
 
 use crate::ir::{Block, Dir, Expr, Fork, Instr, Label, Link, Module, Proc, Region, Value};
-use recant_syntax::ast::{self, Program, Stmt};
+use recant_syntax::ast::{self, Program, Stmt, StmtKind};
 use recant_syntax::check::{MAIN, Scope, check};
 use recant_syntax::diag::Diagnostic;
 
@@ -115,14 +115,14 @@ impl<'s, 'a> Builder<'s, 'a> {
     }
 
     fn expr(&self, e: &ast::Expr) -> Expr {
-        match e {
-            ast::Expr::Lit(v) => Expr::Lit(*v),
-            ast::Expr::Var(x) => Expr::Val(self.env[self.var(x)]),
-            ast::Expr::Bin(op, a, b) => {
+        match &e.kind {
+            ast::ExprKind::Lit(v) => Expr::Lit(*v),
+            ast::ExprKind::Var(x) => Expr::Val(self.env[self.var(x)]),
+            ast::ExprKind::Bin(op, a, b) => {
                 Expr::Bin(*op, Box::new(self.expr(a)), Box::new(self.expr(b)))
             }
-            ast::Expr::Not(a) => Expr::Not(Box::new(self.expr(a))),
-            ast::Expr::Shift(op, a, k) => Expr::Shift(*op, Box::new(self.expr(a)), *k),
+            ast::ExprKind::Not(a) => Expr::Not(Box::new(self.expr(a))),
+            ast::ExprKind::Shift(op, a, k) => Expr::Shift(*op, Box::new(self.expr(a)), *k),
         }
     }
 
@@ -160,9 +160,9 @@ impl<'s, 'a> Builder<'s, 'a> {
     }
 
     fn stmt(&mut self, s: &Stmt) {
-        match s {
-            Stmt::Skip => {}
-            Stmt::Update { op, x, e } => {
+        match &s.kind {
+            StmtKind::Skip => {}
+            StmtKind::Update { op, x, e } => {
                 let (i, e) = (self.var(x), self.expr(e));
                 let (src, dst) = (self.env[i], self.fresh());
                 self.env[i] = dst;
@@ -173,16 +173,16 @@ impl<'s, 'a> Builder<'s, 'a> {
                     e,
                 });
             }
-            Stmt::Swap(x, y) => {
+            StmtKind::Swap(x, y) => {
                 let (i, j) = (self.var(x), self.var(y));
                 let src = (self.env[i], self.env[j]);
                 let dst = (self.fresh(), self.fresh());
                 (self.env[i], self.env[j]) = dst;
                 self.body.push(Instr::Swap { dst, src });
             }
-            Stmt::Call(p) => self.call(Dir::Forward, p),
-            Stmt::Uncall(p) => self.call(Dir::Backward, p),
-            Stmt::If { c, t, f, d } => {
+            StmtKind::Call(p) => self.call(Dir::Forward, p),
+            StmtKind::Uncall(p) => self.call(Dir::Backward, p),
+            StmtKind::If { c, t, f, d } => {
                 let (t_in, f_in, t_out, f_out) =
                     (self.label(), self.label(), self.label(), self.label());
                 let tail = self.fork(Region::If, c, [t_in, f_in]);
@@ -196,7 +196,7 @@ impl<'s, 'a> Builder<'s, 'a> {
                 self.open(|_| Link::Ends(Vec::new()));
                 self.head = self.fork(Region::If, d, [t_out, f_out]);
             }
-            Stmt::Loop { a, b, r, c } => {
+            StmtKind::Loop { a, b, r, c } => {
                 let (l_in, back, out, l_r) =
                     (self.label(), self.label(), self.label(), self.label());
                 let tail = Link::Jump(l_in, self.env.clone());

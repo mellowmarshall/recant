@@ -28,7 +28,7 @@ fn examples(dir: &Path) -> Vec<(String, Run, Exec)> {
             .map(|f| f.to_string_lossy().into_owned())
             .unwrap_or_default();
         let src = std::fs::read_to_string(&path).expect("readable");
-        let p = parse(&src).unwrap_or_else(|d| panic!("{file}: {d}"));
+        let p = parse(&src).unwrap_or_else(|d| panic!("{file}: {d:?}"));
         let t = lower(&p).unwrap_or_else(|ds| panic!("{file}: {ds:?}"));
         for r in runs(&src).unwrap_or_else(|e| panic!("{file}: {e}")) {
             let x = Exec {

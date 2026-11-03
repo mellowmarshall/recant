@@ -4,10 +4,14 @@
 //! repetitions), and builds a concrete syntax tree.
 //!
 //! A failed parse reports the furthest position any terminal or token class
-//! failed at, with every terminal and class expected there.
+//! failed at, with every terminal and class expected there. Over tokens it
+//! can also recover from syntax errors ([`run_recovering`], `recover.rs`).
 
 use crate::grammar::Rule;
 use std::collections::BTreeSet;
+
+mod recover;
+pub use recover::{Recovered, Rules, SyntaxError, run_recovering};
 
 /// One EBNF expression of a production body.
 #[derive(Debug)]
@@ -75,6 +79,11 @@ pub trait Stream {
     /// Whether the symbols `i..j` spell a terminal of the syntactic
     /// productions (for `? keyword ?`).
     fn is_keyword(&self, i: usize, j: usize) -> bool;
+    /// Whether symbol `i` already has an error (a token with a lexical
+    /// error): recovery reports no syntax error found there.
+    fn is_error(&self, _i: usize) -> bool {
+        false
+    }
 }
 
 /// The deepest nesting of productions the engine follows. A deeper input
@@ -113,6 +122,8 @@ struct Engine<'a, S: Stream> {
     depth: usize,
     /// Record what was expected (the lexer does not need it).
     track: bool,
+    /// The recovery state, when the parse recovers from errors.
+    rec: Option<recover::State>,
 }
 
 impl<'a, S: Stream> Engine<'a, S> {
@@ -122,7 +133,13 @@ impl<'a, S: Stream> Engine<'a, S> {
             fail: Failure::default(),
             depth: 0,
             track,
+            rec: None,
         }
+    }
+
+    /// Whether the parse stopped: too deep, or too many errors.
+    fn halted(&self) -> bool {
+        self.fail.too_deep.is_some() || self.rec.as_ref().is_some_and(|r| r.too_many)
     }
 }
 
@@ -135,22 +152,6 @@ pub fn run<S: Stream>(input: &S, r: Rule, i: usize) -> Result<Cst, Failure> {
     match e.node(&Node::Ref(r), i, &mut kids) {
         Some(_) => kids.pop().ok_or(e.fail),
         None => Err(e.fail),
-    }
-}
-
-/// Parse production `r` over the whole input, or report the furthest failure
-/// (with "end of input" expected when the parse stopped early).
-pub fn run_all<S: Stream>(input: &S, r: Rule) -> Result<Cst, Failure> {
-    let mut e = Engine::new(input, true);
-    let mut kids = Vec::new();
-    let end = e.node(&Node::Ref(r), 0, &mut kids);
-    match (end, kids.pop()) {
-        (Some(end), Some(cst)) if end == input.size() => Ok(cst),
-        (Some(end), _) if e.fail.too_deep.is_none() => {
-            e.expect(end, Expected::End);
-            Err(e.fail)
-        }
-        _ => Err(e.fail),
     }
 }
 
@@ -171,7 +172,7 @@ impl<S: Stream> Engine<'_, S> {
     /// Match `n` at `i`, appending the trees of the productions it applies
     /// to `kids`; on failure `kids` is left as it was.
     fn node(&mut self, n: &Node, i: usize, kids: &mut Vec<Cst>) -> Option<usize> {
-        if self.fail.too_deep.is_some() {
+        if self.halted() {
             return None;
         }
         let mark = kids.len();
@@ -187,22 +188,10 @@ impl<S: Stream> Engine<'_, S> {
             Node::Seq(parts) => parts.iter().try_fold(i, |at, p| self.node(p, at, kids)),
             Node::Alt(alts) => alts.iter().find_map(|a| self.node(a, i, kids)),
             Node::Opt(a) => Some(self.node(a, i, kids).unwrap_or(i)),
-            Node::Rep(a) => {
-                let mut at = i;
-                loop {
-                    let mark = kids.len();
-                    match self.node(a, at, kids) {
-                        Some(next) if next > at => at = next,
-                        // a match that reads nothing ends the repetition
-                        // and is not kept
-                        _ => {
-                            kids.truncate(mark);
-                            break;
-                        }
-                    }
-                }
-                Some(at)
-            }
+            Node::Rep(a) => match self.rec.as_ref().map(|r| r.rules) {
+                Some(rules) if rules.is_list(a) => self.list(a, i, kids),
+                _ => Some(self.repeat(a, i, kids)),
+            },
             Node::Term(t) => {
                 let end = self.input.terminal(i, t);
                 if end.is_none() {
@@ -210,12 +199,36 @@ impl<S: Stream> Engine<'_, S> {
                 }
                 end
             }
-            Node::Ref(r) => self.rule(*r, i, kids),
+            Node::Ref(r) => match self.rec.as_ref().map(|s| s.rules) {
+                Some(rules) if rules.is_item(*r) => self.item(*r, i, kids, false),
+                _ => self.rule(*r, i, kids),
+            },
             Node::Except(a, b) => {
                 let end = self.node(a, i, kids)?;
                 (!self.spans(b, i, end)).then_some(end)
             }
             Node::Special(s) => self.input.special(i, *s),
+        }
+    }
+
+    /// `{ a }` at `i`: the end of the repetition.
+    fn repeat(&mut self, a: &Node, i: usize, kids: &mut Vec<Cst>) -> usize {
+        let mut at = i;
+        loop {
+            let mark = kids.len();
+            let step = match (a, self.rec.as_ref().map(|s| s.rules)) {
+                (Node::Ref(r), Some(rules)) if rules.is_item(*r) => self.item(*r, at, kids, true),
+                _ => self.node(a, at, kids),
+            };
+            match step {
+                Some(next) if next > at => at = next,
+                // a match that reads nothing ends the repetition and is
+                // not kept
+                _ => {
+                    kids.truncate(mark);
+                    return at;
+                }
+            }
         }
     }
 

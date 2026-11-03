@@ -15,6 +15,7 @@ fn too_deep(body: &str) {
     match parse_checked(&program(body)) {
         Ok(_) => panic!("accepted"),
         Err(ds) => {
+            assert_eq!(ds.len(), 1, "{ds:?}");
             assert_eq!(ds[0].code, Code::TooDeep, "{}", ds[0]);
             let m = &ds[0].message;
             assert!(
@@ -28,8 +29,8 @@ fn too_deep(body: &str) {
 /// Parses, checks, prints back to the same tree and lowers.
 fn passes(body: &str) {
     let p = parse_checked(&program(body)).unwrap_or_else(|ds| panic!("{}", ds[0]));
-    let again = parse(&print(&p)).unwrap_or_else(|d| panic!("{d}"));
-    assert_eq!(p, again);
+    let again = parse(&print(&p)).unwrap_or_else(|d| panic!("{d:?}"));
+    assert_eq!(p.unspanned(), again.unspanned());
     lower(&p).unwrap_or_else(|ds| panic!("{}", ds[0]));
 }
 

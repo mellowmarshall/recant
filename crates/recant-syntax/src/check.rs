@@ -11,8 +11,9 @@
 //!   their two bodies are wf;
 //! - `call p`, `uncall p`: `p` is in the table (`lt(p, np)`).
 
-use crate::ast::{Expr, Name, Program, Stmt};
-use crate::diag::{Code, Diagnostic, Pos};
+use crate::ast::{Expr, ExprKind, Name, Program, Stmt, StmtKind};
+use crate::diag::{Code, Diagnostic, bound};
+use crate::span::Span;
 use std::collections::HashMap;
 
 /// The name of the procedure that is the program.
@@ -26,15 +27,16 @@ pub struct Scope<'a> {
     pub procs: HashMap<&'a str, usize>,
 }
 
-/// Check `p`; on success, its scope.
+/// Check `p`; on success, its scope, otherwise every violation, in the
+/// order found (at most [`crate::diag::MAX_DIAGNOSTICS`]).
 pub fn check(p: &Program) -> Result<Scope<'_>, Vec<Diagnostic>> {
     let mut out = Vec::new();
     let mut vars = HashMap::new();
     for v in &p.vars {
         if vars.insert(v.text.as_str(), vars.len()).is_some() {
             out.push(Diagnostic::new(
-                v.at.0,
                 Code::Duplicate,
+                v.span,
                 format!("variable `{}` is declared twice", v.text),
             ));
         }
@@ -46,16 +48,16 @@ pub fn check(p: &Program) -> Result<Scope<'_>, Vec<Diagnostic>> {
             || q.name.text != MAIN && procs.insert(q.name.text.as_str(), procs.len()).is_some();
         if taken {
             out.push(Diagnostic::new(
-                q.name.at.0,
                 Code::Duplicate,
+                q.name.span,
                 format!("procedure `{}` is declared twice", q.name.text),
             ));
         }
     }
     if main.is_none() {
         out.push(Diagnostic::new(
-            Pos { line: 1, col: 1 },
             Code::NoMain,
+            Span::point(0),
             format!("no procedure `{MAIN}`: the program is the procedure named `{MAIN}`"),
         ));
     }
@@ -63,29 +65,33 @@ pub fn check(p: &Program) -> Result<Scope<'_>, Vec<Diagnostic>> {
     for q in &p.procs {
         scope.stmts(&q.body, &mut out);
     }
-    if out.is_empty() { Ok(scope) } else { Err(out) }
+    if out.is_empty() {
+        Ok(scope)
+    } else {
+        Err(bound(out, false))
+    }
 }
 
 impl Scope<'_> {
     fn var(&self, x: &Name, out: &mut Vec<Diagnostic>) {
         if !self.vars.contains_key(x.text.as_str()) {
             out.push(Diagnostic::new(
-                x.at.0,
                 Code::Undeclared,
+                x.span,
                 format!("variable `{}` is not declared (R-BND)", x.text),
             ));
         }
     }
 
     fn expr(&self, e: &Expr, out: &mut Vec<Diagnostic>) {
-        match e {
-            Expr::Lit(_) => {}
-            Expr::Var(x) => self.var(x, out),
-            Expr::Bin(_, a, b) => {
+        match &e.kind {
+            ExprKind::Lit(_) => {}
+            ExprKind::Var(x) => self.var(x, out),
+            ExprKind::Bin(_, a, b) => {
                 self.expr(a, out);
                 self.expr(b, out);
             }
-            Expr::Not(a) | Expr::Shift(_, a, _) => self.expr(a, out),
+            ExprKind::Not(a) | ExprKind::Shift(_, a, _) => self.expr(a, out),
         }
     }
 
@@ -99,8 +105,8 @@ impl Scope<'_> {
             format!("no procedure `{}`", p.text)
         };
         out.push(Diagnostic::new(
-            p.at.0,
             Code::UnknownProcedure,
+            p.span,
             format!("{why} (R-WF)"),
         ));
     }
@@ -112,15 +118,15 @@ impl Scope<'_> {
     }
 
     fn stmt(&self, s: &Stmt, out: &mut Vec<Diagnostic>) {
-        match s {
-            Stmt::Skip => {}
-            Stmt::Update { x, e, .. } => {
+        match &s.kind {
+            StmtKind::Skip => {}
+            StmtKind::Update { x, e, .. } => {
                 self.var(x, out);
                 self.expr(e, out);
                 if let Some(at) = occurrence(&x.text, e) {
                     out.push(Diagnostic::new(
-                        at,
                         Code::SelfUpdate,
+                        at,
                         format!(
                             "`{}` occurs in the expression of its own update, so the update could not be undone (R-CHK)",
                             x.text
@@ -128,13 +134,13 @@ impl Scope<'_> {
                     ));
                 }
             }
-            Stmt::Swap(x, y) => {
+            StmtKind::Swap(x, y) => {
                 self.var(x, out);
                 self.var(y, out);
                 if x.text == y.text {
                     out.push(Diagnostic::new(
-                        y.at.0,
                         Code::SelfSwap,
+                        y.span,
                         format!(
                             "`{}` is swapped with itself; `x ^= x` fails R-CHK (R-SWAP)",
                             x.text
@@ -142,14 +148,14 @@ impl Scope<'_> {
                     ));
                 }
             }
-            Stmt::If { c, t, f, d } => {
+            StmtKind::If { c, t, f, d } => {
                 self.expr(c, out);
                 self.stmts(t, out);
                 self.stmts(f, out);
                 self.expr(d, out);
             }
-            Stmt::Call(p) | Stmt::Uncall(p) => self.proc(p, out),
-            Stmt::Loop { a, b, r, c } => {
+            StmtKind::Call(p) | StmtKind::Uncall(p) => self.proc(p, out),
+            StmtKind::Loop { a, b, r, c } => {
                 self.expr(a, out);
                 self.stmts(b, out);
                 self.stmts(r, out);
@@ -160,11 +166,11 @@ impl Scope<'_> {
 }
 
 /// Where variable `x` first occurs in `e` (core `occurs`).
-fn occurrence(x: &str, e: &Expr) -> Option<Pos> {
-    match e {
-        Expr::Lit(_) => None,
-        Expr::Var(y) => (y.text == x).then_some(y.at.0),
-        Expr::Bin(_, a, b) => occurrence(x, a).or_else(|| occurrence(x, b)),
-        Expr::Not(a) | Expr::Shift(_, a, _) => occurrence(x, a),
+fn occurrence(x: &str, e: &Expr) -> Option<Span> {
+    match &e.kind {
+        ExprKind::Lit(_) => None,
+        ExprKind::Var(y) => (y.text == x).then_some(y.span),
+        ExprKind::Bin(_, a, b) => occurrence(x, a).or_else(|| occurrence(x, b)),
+        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => occurrence(x, a),
     }
 }

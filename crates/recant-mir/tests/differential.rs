@@ -36,7 +36,7 @@ struct Job {
 /// The R-MIR outcomes of a job: forward, backward after it, backward from
 /// the other store.
 fn mir(j: &Job) -> Vec<Outcome> {
-    let p = recant_syntax::parse(&j.src).unwrap_or_else(|d| panic!("{}: {d}", j.name));
+    let p = recant_syntax::parse(&j.src).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
     let m = lower(&p).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
     let c = wf::check(&m).unwrap_or_else(|e| panic!("{}: {e:?}", j.name));
     let (f, b) = (j.fuel, j.budget);
@@ -52,7 +52,7 @@ fn mir(j: &Job) -> Vec<Outcome> {
 
 /// The core.bend runs of a job.
 fn execs(j: &Job) -> [Exec; 2] {
-    let p = recant_syntax::parse(&j.src).unwrap_or_else(|d| panic!("{}: {d}", j.name));
+    let p = recant_syntax::parse(&j.src).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
     let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
     let exec = |inverse, and_back, start: &[u32]| Exec {
         procs: t.procs.clone(),

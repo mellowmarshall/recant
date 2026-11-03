@@ -1,19 +1,26 @@
-//! `recant-syntax [--print | --core] FILE.rc...`
+//! `recant-syntax [--json] [--print | --core] FILE.rc...`
 //!
-//! Parses and checks each file and prints its diagnostics as
-//! `FILE:LINE:COL: CODE: MESSAGE`. `--print` also prints each program back
-//! as source; `--core` prints it as core.bend terms (the procedure table,
-//! then `main`). Exits 1 if any file has a diagnostic.
+//! Parses and checks each file. Its diagnostics go to standard error as
+//! `FILE:LINE:COL: ID NAME: MESSAGE`; with `--json`, standard output gets
+//! one line per file instead, `{"file": FILE, "diagnostics": [...]}`, with
+//! the objects of `recant_syntax::render::json` (an empty list for a clean
+//! file). `--print` also prints each program back as source; `--core`
+//! prints it as core.bend terms (the procedure table, then `main`). Exits 1
+//! if any file has a diagnostic, 2 on a usage or read error.
 
+use recant_syntax::render::{human_all, json_all, string};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let print = args.iter().any(|a| a == "--print");
-    let core = args.iter().any(|a| a == "--core");
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let (json, print, core) = (flag("--json"), flag("--print"), flag("--core"));
     let files: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
-    if files.is_empty() {
-        eprintln!("usage: recant-syntax [--print | --core] FILE.rc...");
+    let unknown = args
+        .iter()
+        .any(|a| a.starts_with("--") && !["--json", "--print", "--core"].contains(&a.as_str()));
+    if files.is_empty() || unknown {
+        eprintln!("usage: recant-syntax [--json] [--print | --core] FILE.rc...");
         return ExitCode::from(2);
     }
     let mut failed = false;
@@ -25,27 +32,31 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         };
-        let p = recant_syntax::parse(&src).map_err(|d| vec![d]);
-        let lowered = p
+        let checked = recant_syntax::parse_checked(&src);
+        let lowered = checked
             .as_ref()
-            .map_err(Clone::clone)
-            .and_then(recant_syntax::lower::lower);
-        match (p, lowered) {
-            (Ok(p), Ok(terms)) => {
+            .map(|p| (p, recant_syntax::lower::lower(p)));
+        let ds = match lowered {
+            Ok((p, Ok(terms))) => {
                 if print {
-                    print!("{}", recant_syntax::print::print(&p));
+                    print!("{}", recant_syntax::print::print(p));
                 }
                 if core {
                     println!("{}\n{}", terms.procs, terms.prog);
                 }
+                Vec::new()
             }
-            (_, Err(ds)) => {
-                failed = true;
-                for d in ds {
-                    eprintln!("{f}:{d}");
-                }
+            Ok((_, Err(ds))) => ds,
+            Err(ds) => ds.clone(),
+        };
+        failed |= !ds.is_empty();
+        if json {
+            let list = json_all(&ds, &src).replace('\n', "");
+            println!("{{\"file\":{},\"diagnostics\":{list}}}", string(f));
+        } else {
+            for line in human_all(&ds, &src).lines() {
+                eprintln!("{f}:{line}");
             }
-            (Err(_), Ok(_)) => failed = true,
         }
     }
     if failed {

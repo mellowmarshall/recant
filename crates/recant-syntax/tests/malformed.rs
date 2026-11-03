@@ -1,62 +1,25 @@
-//! Malformed programs are rejected with the expected diagnostic. Each case
-//! is one mistake made in a real example of spec/lang/examples.
+//! Malformed programs are rejected with the expected diagnostic: its code,
+//! its position, the text of its span and its message. Each case is one
+//! mistake made in a real example of spec/lang/examples.
 
-use recant_syntax::diag::{Code, Diagnostic, Pos};
-use recant_syntax::parse_checked;
+#[path = "support/cases.rs"]
+mod cases;
 
-fn example(name: &str) -> String {
-    let path = format!(
-        "{}/../../spec/lang/examples/{name}",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    std::fs::read_to_string(&path).expect("example is readable")
-}
+use cases::{At, expect, want};
+use recant_syntax::diag::Code;
 
-/// Where a diagnostic must be: `(lines after the edited line, column)`, or
-/// the start of the file.
-enum At {
-    Edit(i64, u32),
-    Start,
-}
-
-/// Edit the first line of code (not a comment) of example `name` that
-/// contains `from`, and expect one diagnostic.
-fn rejects(name: &str, from: &str, to: &str, code: Code, at: At, says: &str) {
-    let src = example(name);
-    let mut edited = None;
-    let lines: Vec<String> = src
-        .lines()
-        .enumerate()
-        .map(|(i, l)| {
-            let code = l.split("//").next().unwrap_or_default();
-            if edited.is_none() && code.contains(from) {
-                edited = Some(i);
-                return l.replacen(from, to, 1);
-            }
-            l.to_string()
-        })
-        .collect();
-    let Some(line) = edited else {
-        panic!("{name}: the edit {from:?} applies to no line of code");
-    };
-    let bad = lines.join("\n") + "\n";
-    let ds: Vec<Diagnostic> = match parse_checked(&bad) {
-        Ok(_) => panic!("{name}: {from:?} -> {to:?} is accepted"),
-        Err(ds) => ds,
-    };
-    let [d] = &ds[..] else {
-        panic!("{name}: one diagnostic expected, got {ds:?}");
-    };
-    let pos = match at {
-        At::Edit(dl, col) => Pos {
-            line: u32::try_from(i64::try_from(line).unwrap_or_default() + 1 + dl)
-                .unwrap_or_default(),
-            col,
-        },
-        At::Start => Pos { line: 1, col: 1 },
-    };
-    assert_eq!((d.code, d.pos), (code, pos), "{name}: {d}");
-    assert!(d.message.contains(says), "{name}: {d}");
+/// Edit the first line of code of example `name` that contains `from`, and
+/// expect one diagnostic.
+fn rejects(
+    name: &str,
+    from: &str,
+    to: &str,
+    code: Code,
+    at: At,
+    text: &'static str,
+    says: &'static str,
+) {
+    expect(name, &[(from, to)], &[want(code, at, text, says)]);
 }
 
 #[test]
@@ -66,7 +29,8 @@ fn missing_fi() {
         "  fi x0 == 12",
         "  x0 == 12",
         Code::Syntax,
-        At::Edit(0, 3),
+        At::Edit(0, 0, 3),
+        "x0",
         "\"fi\" or \"|\", found `x0`",
     );
 }
@@ -78,7 +42,8 @@ fn missing_exit_assertion() {
         "  fi x0 == 12",
         "  fi",
         Code::Syntax,
-        At::Edit(2, 1),
+        At::Edit(0, 2, 1),
+        "procedure",
         "expected \"!\", \"(\", identifier or number, found `procedure`",
     );
 }
@@ -91,7 +56,8 @@ fn missing_until() {
         "  until x0 == x2",
         "",
         Code::Syntax,
-        At::Edit(-1, 9),
+        At::Edit(0, -1, 9),
+        "",
         "\";\" or \"until\", found the end of input",
     );
 }
@@ -103,7 +69,8 @@ fn swap_of_a_variable_with_itself() {
         "x0 <=> x1",
         "x0 <=> x0",
         Code::SelfSwap,
-        At::Edit(0, 10),
+        At::Edit(0, 0, 10),
+        "x0",
         "`x0` is swapped with itself",
     );
 }
@@ -115,7 +82,8 @@ fn update_reads_its_own_variable() {
         "x6 += x2 * x5",
         "x6 += x2 * x6",
         Code::SelfUpdate,
-        At::Edit(0, 14),
+        At::Edit(0, 0, 14),
+        "x6",
         "`x6` occurs in the expression of its own update",
     );
     rejects(
@@ -123,7 +91,8 @@ fn update_reads_its_own_variable() {
         "b rotl= 7",
         "b rotl= b",
         Code::SelfUpdate,
-        At::Edit(0, 27),
+        At::Edit(0, 0, 27),
+        "b",
         "could not be undone",
     );
 }
@@ -135,7 +104,8 @@ fn unknown_procedure() {
         "uncall dot",
         "uncall dott",
         Code::UnknownProcedure,
-        At::Edit(0, 10),
+        At::Edit(0, 0, 10),
+        "dott",
         "no procedure `dott`",
     );
 }
@@ -147,7 +117,8 @@ fn main_is_not_in_the_table() {
         "    call fib;",
         "    call main;",
         Code::UnknownProcedure,
-        At::Edit(0, 10),
+        At::Edit(0, 0, 10),
+        "main",
         "`main` is the program",
     );
 }
@@ -159,7 +130,8 @@ fn undeclared_variable() {
         "x2 rotl= 7",
         "x3 rotl= 7",
         Code::Undeclared,
-        At::Edit(0, 3),
+        At::Edit(0, 0, 3),
+        "x3",
         "`x3` is not declared",
     );
 }
@@ -171,7 +143,8 @@ fn literal_too_wide() {
         "0X0F0F0F0F",
         "0X10F0F0F0F",
         Code::BadLiteral,
-        At::Edit(0, 19),
+        At::Edit(0, 0, 19),
+        "0X10F0F0F0F",
         "must be below 2^32",
     );
 }
@@ -183,7 +156,8 @@ fn literal_runs_into_a_name() {
         "d rotl= 16",
         "d rotl= 16a",
         Code::BadLiteral,
-        At::Edit(0, 27),
+        At::Edit(0, 0, 27),
+        "16a",
         "`16a`",
     );
     rejects(
@@ -191,7 +165,8 @@ fn literal_runs_into_a_name() {
         "x0 >> 25",
         "x0 >> 0x",
         Code::BadLiteral,
-        At::Edit(0, 15),
+        At::Edit(0, 0, 15),
+        "0x",
         "`0x`",
     );
 }
@@ -203,7 +178,8 @@ fn comparison_does_not_chain() {
         "t2 ^= !(x == y)",
         "t2 ^= x == y == 1",
         Code::Syntax,
-        At::Edit(0, 16),
+        At::Edit(0, 0, 16),
+        "==",
         "found `==`",
     );
 }
@@ -215,7 +191,8 @@ fn not_equal_is_not_an_operator() {
         "t2 ^= !(x == y)",
         "t2 ^= x != y",
         Code::Syntax,
-        At::Edit(0, 11),
+        At::Edit(0, 0, 11),
+        "!",
         "found `!`",
     );
 }
@@ -227,7 +204,8 @@ fn stray_character() {
         "x1 += x0",
         "x1 += x0 @",
         Code::BadCharacter,
-        At::Edit(0, 12),
+        At::Edit(0, 0, 12),
+        "@",
         "'@'",
     );
 }
@@ -240,7 +218,8 @@ fn syntax_error_before_a_stray_character() {
         "x1 += x0",
         "x1 += += x0 @",
         Code::Syntax,
-        At::Edit(0, 9),
+        At::Edit(0, 0, 9),
+        "+=",
         "found `+=`",
     );
 }
@@ -253,6 +232,7 @@ fn no_main() {
         "procedure run",
         Code::NoMain,
         At::Start,
+        "",
         "no procedure `main`",
     );
 }
@@ -264,7 +244,8 @@ fn procedure_declared_twice() {
         "procedure unused",
         "procedure add",
         Code::Duplicate,
-        At::Edit(3, 11),
+        At::Edit(0, 3, 11),
+        "add",
         "`add` is declared twice",
     );
 }
@@ -276,7 +257,8 @@ fn keyword_is_not_a_name() {
         "procedure p",
         "procedure do",
         Code::Syntax,
-        At::Edit(0, 11),
+        At::Edit(0, 0, 11),
+        "do",
         "expected identifier, found `do`",
     );
 }
@@ -290,7 +272,8 @@ fn rotl_equals_equals_needs_a_space() {
         "x2 rotl= 7",
         "x2 ^= x0 rotl==1",
         Code::Syntax,
-        At::Edit(0, 12),
+        At::Edit(0, 0, 12),
+        "rotl=",
         "found `rotl=`",
     );
 }
@@ -302,7 +285,8 @@ fn trailing_semicolon() {
         "uncall dot",
         "uncall dot;",
         Code::Syntax,
-        At::Edit(0, 14),
+        At::Edit(0, 0, 14),
+        "",
         "found the end of input",
     );
 }
@@ -314,7 +298,8 @@ fn non_ascii_name() {
         "x2 rotl= 7",
         "é rotl= 7",
         Code::BadCharacter,
-        At::Edit(0, 3),
+        At::Edit(0, 0, 3),
+        "é",
         "'é'",
     );
 }

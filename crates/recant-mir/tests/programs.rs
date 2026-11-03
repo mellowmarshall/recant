@@ -20,7 +20,7 @@ use recant_syntax::runs::Outcome;
 use support::{examples, outcome, programs};
 
 fn module(name: &str, src: &str) -> Module {
-    let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d}"));
+    let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
     lower(&p).unwrap_or_else(|ds| panic!("{name}: {ds:?}"))
 }
 

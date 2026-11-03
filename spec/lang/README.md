@@ -94,20 +94,18 @@ The binary operators other than `==` and `<` group to the left: `a - b - c` is `
 
 ## Diagnostics
 
-A diagnostic is `LINE:COLUMN: CODE: MESSAGE` (columns count characters, from 1). A syntax error names every terminal or token class that could come at the furthest point the parse reached, and the token found there; at the end of input it points just after the last token. A lexical error is reported only when the tokens before it parse; otherwise the earlier syntax error is reported.
+Every diagnostic is an error with a stable code (`R-SYN-001`), a short name (`syntax`), a message and a span: the byte offsets `start..end` of the token found, of the name, or of a point (the end of the input is the point just after the last token; `no-main` is the point at the start of the file). The line and column are those of the span's start; columns count characters, from 1. The codes, their meanings and their core rules are listed in [DIAGNOSTICS.md](DIAGNOSTICS.md), which `scripts/generate/all.sh` writes from the one table of codes in the recognizer (`CODES` in `crates/recant-syntax/src/diag.rs`).
 
-| Code | Cause | Core rule |
-|---|---|---|
-| `bad-character` | a character that starts no token | |
-| `bad-literal` | a number of 2^32 or more, or a number that runs into a name character | `Word(32n)` |
-| `syntax` | the tokens do not match the grammar (a missing `fi`, a missing exit assertion, ...) | |
-| `too-deep` | the program nests more than 1000 grammar productions deep (a pair of parentheses takes 9, an `if` or a `from` 3, a `!` 1; so about 105 nested parentheses or 325 nested `if`s fit), or an expression chains more than 1000 operators; so no pass can overflow the stack | |
-| `duplicate` | a variable declared twice, or two procedures with one name | |
-| `no-main` | no procedure named `main` | |
-| `undeclared` | a variable that is not declared | R-BND (`vars_in`, `lt(x, n)`) |
-| `self-update` | `x op= e` with `x` in `e` | R-CHK (`occurs`) |
-| `self-swap` | `x <=> x` | R-SWAP, R-CHK |
-| `unknown-procedure` | `call p` or `uncall p` with no procedure `p` in the table (also `main`) | R-WF (`lt(p, np)`) |
+- **Renderings.** For people, `LINE:COLUMN: CODE NAME: MESSAGE` (the binary puts `FILE:` in front). As JSON, an object `{"code", "name", "severity", "message", "span": {"start", "end"}, "line", "column", "expected"}`, where `severity` is `"error"` and `expected` lists, for a syntax error, every terminal (quoted) or token class that could come where it was found, sorted; it is empty for the other codes. `recant-syntax --json` writes one line per file, `{"file": FILE, "diagnostics": [...]}`.
+- **Syntax errors.** A syntax error names every terminal or token class that could come at the furthest point the parse of the broken construct reached, and the token found there.
+- **Recovery.** The parse does not stop at a syntax error; it reports every independent error in one pass:
+  - a statement that does not parse is skipped to the next statement boundary (`;`, `else`, `fi`, `loop`, `until`) outside the `if ... fi` and `from ... until` blocks it is in, including the blocks it opened before the error; when the error expected the closing `fi` or `until` of the block it is in, that terminal is taken as missing, so the rest of the procedure is still read;
+  - text after a statement of a procedure body that cannot follow it is skipped to the next `;`, where the body goes on;
+  - a procedure that does not parse (for example, with a keyword for a name) is skipped to the next `procedure`;
+  - every skip stops at `procedure` and at the end of the input.
+- **Cascades.** An error found in a construct that already has a reported error is not reported: the construct is the broken statement or procedure, or the statement before text that cannot follow it, from its start to the error, and the earlier error is one found in it, or one whose skip goes past its start, or one found at the same token. So an error inside an `if` or a `from` hides the block's own later errors (a missing `fi` or exit assertion), not the errors of the statements after the block. A syntax error found at a token with a lexical error, or just after one, is not reported either. A lexical error in text skipped after an earlier syntax error is not reported. A lexical error does not stop the lexer: the bad text is one token that the parser reads as an identifier or a number.
+- **The check.** A program with no lexical or syntax error is checked, and every violation of the check is reported, in the order the check finds them. The bound on operator chains (`too-deep`, 1000 operators) is also checked only then.
+- **Bound.** At most 100 diagnostics are reported: when there are more, the first 99 in source order and then `too-many`, and reading stops. `too-deep` on nesting also stops reading: nothing after it is reported.
 
 ## Recognizer
 
@@ -120,8 +118,9 @@ A diagnostic is `LINE:COLUMN: CODE: MESSAGE` (columns count characters, from 1).
   - the radix of each literal production: `hex literal` is base 16, `decimal literal` base 10 (`lexer.rs`);
   - the role of each statement production and of its parts (which expression is the condition, which body the then-branch): this is the core mapping, not syntax (`parse.rs`);
   - left grouping of the binary operators: `{ op, x }` in EBNF does not say how to group, so the parser folds each level to the left (`parse.rs`);
-  - the depth limit (`engine.rs`, `MAX_DEPTH`).
-- **Tests.** Every example parses and passes the check; the printed form of each example parses to the same tree; the lowering of the core.bend examples equals core.bend's own terms (`procs`, `prog`, `lprocs`, `lprog`, `dprocs`, `dprog`, `sprog`); malformed programs (each one mistake in a real example) give the expected code, position and message; deep and long programs give `too-deep` or succeed, and never crash; edited grammars that the generator must refuse are refused; the keyword, symbol and precedence lists of this README agree with the grammar. The stated results of the examples are checked on the real core semantics by `tests/bend.rs` (ignored by default, because it needs Bend 2; run `cargo test -p recant-syntax --test bend -- --ignored`).
+  - the depth limit (`engine.rs`, `MAX_DEPTH`);
+  - the recovery rules above: which productions are statements and procedures, the statement boundaries and the blocks (`RECOVERY` in `parse.rs`, run by `engine/recover.rs`).
+- **Tests.** Every example parses and passes the check; the printed form of each example parses to the same tree; the lowering of the core.bend examples equals core.bend's own terms (`procs`, `prog`, `lprocs`, `lprog`, `dprocs`, `dprog`, `sprog`); malformed programs (each one mistake in a real example) give the expected code, span, position and message; programs with several mistakes in real examples give exactly the expected set of diagnostics, in both renderings (the JSON is parsed back and compared); truncated and mutated examples never crash, end, and give at most 100 diagnostics; the span of every name, statement, expression and procedure of every example is its source text; the round trip compares trees through their span-free view (`Program::unspanned`); deep and long programs give `too-deep` or succeed, and never crash; edited grammars that the generator must refuse are refused; the keyword, symbol and precedence lists of this README agree with the grammar, and DIAGNOSTICS.md with the code table. The stated results of the examples are checked on the real core semantics by `tests/bend.rs` (ignored by default, because it needs Bend 2; run `cargo test -p recant-syntax --test bend -- --ignored`).
 - **Known limits.** A UTF-8 byte order mark is a `bad-character` (the grammar does not allow it). The generator does not find every alternative that hides a later one: it finds the literal and empty cases, not one hidden through repetition (`decimal literal | hex literal` would read `0` from `0x1f`).
 - **Use.**
 
@@ -129,6 +128,7 @@ A diagnostic is `LINE:COLUMN: CODE: MESSAGE` (columns count characters, from 1).
 cargo run -p recant-syntax -- spec/lang/examples/*.rc             # parse and check
 cargo run -p recant-syntax -- --print spec/lang/examples/fibonacci.rc  # print back
 cargo run -p recant-syntax -- --core spec/lang/examples/call_swap.rc   # core.bend terms
+cargo run -p recant-syntax -- --json spec/lang/examples/*.rc      # diagnostics as JSON
 ```
 
 ## Examples

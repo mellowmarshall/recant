@@ -1,30 +1,23 @@
 //! The abstract syntax of a Recant v0 program. Each form is one core form of
-//! spec/core/core.bend (`lower` writes the core term); positions are kept
-//! for diagnostics and take no part in equality.
+//! spec/core/core.bend (`lower` writes the core term). Every node has the
+//! [`Span`] of its source text: a name its token, a statement or a
+//! procedure all its tokens, an expression its tokens with the parentheses
+//! it is written in, the program its first to its last token.
+//!
+//! Equality compares spans too. Two trees that differ only in layout (a
+//! program and its printed form) are compared through
+//! [`Program::unspanned`], the same tree with every span empty.
 
-use crate::diag::Pos;
 use crate::grammar::Rule;
-
-/// A source position that every other `Loc` equals, so two trees that
-/// differ only in layout are equal.
-#[derive(Clone, Copy, Debug)]
-pub struct Loc(pub Pos);
-
-impl PartialEq for Loc {
-    fn eq(&self, _: &Loc) -> bool {
-        true
-    }
-}
-
-impl Eq for Loc {}
+use crate::span::Span;
 
 /// A name where it occurs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Name {
     /// The text.
     pub text: String,
-    /// Where it occurs.
-    pub at: Loc,
+    /// Its token.
+    pub span: Span,
 }
 
 /// A program: the store's variables (variable i is the i-th name) and the
@@ -35,6 +28,8 @@ pub struct Program {
     pub vars: Vec<Name>,
     /// The procedures, in order.
     pub procs: Vec<Procedure>,
+    /// From the first token to the last.
+    pub span: Span,
 }
 
 /// A procedure declaration.
@@ -44,11 +39,22 @@ pub struct Procedure {
     pub name: Name,
     /// Its body (one or more statements).
     pub body: Vec<Stmt>,
+    /// From `procedure` to the end of the body.
+    pub span: Span,
 }
 
 /// A statement.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Stmt {
+pub struct Stmt {
+    /// Its form.
+    pub kind: StmtKind,
+    /// Its tokens.
+    pub span: Span,
+}
+
+/// The form of a statement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StmtKind {
     /// `skip`: `SSkip{}`
     Skip,
     /// `x op= e`: `SUpd{op, x, e}`
@@ -135,9 +141,18 @@ pub enum ShiftOp {
     Right,
 }
 
-/// An expression: core `Exp`.
+/// An expression.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Expr {
+pub struct Expr {
+    /// Its form.
+    pub kind: ExprKind,
+    /// Its tokens, with the parentheses it is written in.
+    pub span: Span,
+}
+
+/// The form of an expression: core `Exp`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExprKind {
     /// A 32-bit literal: `ELit{lit(v)}`
     Lit(u32),
     /// A variable: `EVar{x}`
@@ -213,5 +228,70 @@ impl Spelled for ShiftOp {
             Self::Left => Rule::ShiftLeft,
             Self::Right => Rule::ShiftRight,
         }
+    }
+}
+
+impl Program {
+    /// The span-free view: the same tree with every span empty, so two
+    /// trees that differ only in layout are equal.
+    pub fn unspanned(&self) -> Program {
+        let mut p = self.clone();
+        p.span = Span::default();
+        p.vars.iter_mut().for_each(Name::unspan);
+        for q in &mut p.procs {
+            q.span = Span::default();
+            q.name.unspan();
+            unspan_body(&mut q.body);
+        }
+        p
+    }
+}
+
+impl Name {
+    fn unspan(&mut self) {
+        self.span = Span::default();
+    }
+}
+
+fn unspan_body(body: &mut [Stmt]) {
+    for s in body {
+        s.span = Span::default();
+        match &mut s.kind {
+            StmtKind::Skip => {}
+            StmtKind::Update { x, e, .. } => {
+                x.unspan();
+                unspan_expr(e);
+            }
+            StmtKind::Swap(x, y) => {
+                x.unspan();
+                y.unspan();
+            }
+            StmtKind::If { c, t, f, d } => {
+                unspan_expr(c);
+                unspan_body(t);
+                unspan_body(f);
+                unspan_expr(d);
+            }
+            StmtKind::Call(p) | StmtKind::Uncall(p) => p.unspan(),
+            StmtKind::Loop { a, b, r, c } => {
+                unspan_expr(a);
+                unspan_body(b);
+                unspan_body(r);
+                unspan_expr(c);
+            }
+        }
+    }
+}
+
+fn unspan_expr(e: &mut Expr) {
+    e.span = Span::default();
+    match &mut e.kind {
+        ExprKind::Lit(_) => {}
+        ExprKind::Var(x) => x.unspan(),
+        ExprKind::Bin(_, a, b) => {
+            unspan_expr(a);
+            unspan_expr(b);
+        }
+        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => unspan_expr(a),
     }
 }

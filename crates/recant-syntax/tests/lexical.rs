@@ -2,7 +2,8 @@
 //! layout or spelling change gives the same tree (or the same core terms),
 //! and positions count lines however they end.
 
-use recant_syntax::diag::{Code, Pos};
+use recant_syntax::diag::Code;
+use recant_syntax::span::{Lines, Pos};
 use recant_syntax::{lower::lower, parse, parse_checked};
 
 fn example(name: &str) -> String {
@@ -13,21 +14,21 @@ fn example(name: &str) -> String {
     std::fs::read_to_string(&path).expect("example is readable")
 }
 
-/// `name` and its variant give the same tree.
+/// `name` and its variant give the same tree (spans aside).
 fn same_tree(name: &str, variant: &str) {
-    let a = parse(&example(name)).unwrap_or_else(|d| panic!("{name}: {d}"));
-    let b = parse(variant).unwrap_or_else(|d| panic!("{name} variant: {d}"));
-    assert_eq!(a, b, "{name}");
+    let a = parse(&example(name)).unwrap_or_else(|d| panic!("{name}: {d:?}"));
+    let b = parse(variant).unwrap_or_else(|d| panic!("{name} variant: {d:?}"));
+    assert_eq!(a.unspanned(), b.unspanned(), "{name}");
 }
 
 /// `name` and its variant (with renamed variables) give the same core terms.
 fn same_terms(name: &str, variant: &str) {
     let a = parse(&example(name))
         .map(|p| lower(&p))
-        .unwrap_or_else(|d| panic!("{d}"));
+        .unwrap_or_else(|d| panic!("{d:?}"));
     let b = parse(variant)
         .map(|p| lower(&p))
-        .unwrap_or_else(|d| panic!("{d}"));
+        .unwrap_or_else(|d| panic!("{d:?}"));
     assert_eq!(a, b, "{name}");
 }
 
@@ -113,27 +114,27 @@ fn rotl_is_a_variable_name() {
     same_terms("chacha_quarter_round.rc", &renamed);
 }
 
+/// The line and column of the first diagnostic of `src`.
+fn first_pos(src: &str) -> (Code, Pos) {
+    let ds = parse_checked(src).expect_err("a diagnostic");
+    (ds[0].code, Lines::new(src).pos(ds[0].span.start))
+}
+
 #[test]
 fn positions_count_every_kind_of_line_end() {
     let src = in_code(&example("dot_product.rc"), "uncall dot", "uncall dott");
-    let want = parse_checked(&src).expect_err("dott is unknown")[0].pos;
+    let want = first_pos(&src);
+    assert_eq!(want.0, Code::UnknownProcedure);
     for end in ["\r\n", "\r"] {
-        let ds = parse_checked(&src.replace('\n', end)).expect_err("dott is unknown");
-        assert_eq!(
-            (ds[0].code, ds[0].pos),
-            (Code::UnknownProcedure, want),
-            "{end:?}"
-        );
+        assert_eq!(first_pos(&src.replace('\n', end)), want, "{end:?}");
     }
 }
 
 #[test]
 fn empty_file() {
     let ds = parse_checked("").expect_err("an empty file is no program");
-    assert_eq!(
-        (ds[0].code, ds[0].pos),
-        (Code::Syntax, Pos { line: 1, col: 1 })
-    );
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(first_pos(""), (Code::Syntax, Pos { line: 1, col: 1 }));
     assert!(
         ds[0].message.ends_with("found the end of input"),
         "{}",

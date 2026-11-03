@@ -11,8 +11,15 @@
 //! longest-token rule, literal radixes, statement roles, left grouping, the
 //! depth limit) are in the code; spec/lang/README.md lists them.
 //!
+//! A syntax error does not stop the parse: it recovers at statement and
+//! procedure boundaries and reports every independent error
+//! (`engine/recover.rs`). Every token and AST node has a byte [`span`];
+//! every diagnostic has a stable code from the one table
+//! [`diag::CODES`], and [`render`] writes diagnostics for people and as
+//! JSON.
+//!
 //! [`check`] is core.bend's static well-formedness `wf` on the named
-//! program, [`print`](mod@print) writes a program back as source, and [`lower`] writes
+//! program, reporting every violation, [`print`](mod@print) writes a program back as source, and [`lower`] writes
 //! it as core.bend terms. [`runs`] reads a program's stated results (its
 //! `// run:` lines) and [`corebend`] runs lowered programs on core.bend's
 //! `exec` in Bend 2, for the real-tool tests.
@@ -32,14 +39,17 @@ pub mod lower;
 pub mod parse;
 pub mod pegcheck;
 pub mod print;
+mod read;
+pub mod render;
 pub mod runs;
+pub mod span;
 
 pub use parse::parse;
 
-/// Parse `src` and run the static check: the program, or every diagnostic
-/// (a syntax error stops at the first).
+/// Parse `src` and run the static check: the program, or every diagnostic.
+/// A program with a lexical or syntax error is not checked.
 pub fn parse_checked(src: &str) -> Result<ast::Program, Vec<diag::Diagnostic>> {
-    let p = parse(src).map_err(|d| vec![d])?;
+    let p = parse(src)?;
     check::check(&p)?;
     Ok(p)
 }

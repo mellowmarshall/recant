@@ -1,9 +1,10 @@
-//! The workload suite for the PicoRV32 baseline (#101, #109), bare-metal
-//! RV32IM.
+//! The workload suite for the PicoRV32 baseline (#101, #109, #135),
+//! bare-metal RV32IM.
 //!
-//! One image holds every workload of `suite.rs` (CRC-32, Adler-32, a
-//! closed-loop PID), each compiled from recant-workloads' own source
-//! (`kernels.rs`). At reset the program reads the testbench's select port
+//! One image holds every workload of `suite.rs`, each a kernel of the
+//! recant-workloads crate, the golden model itself, built without its
+//! `std` feature; the kernels' `Vec`s come from the heap (`heap.rs`). At
+//! reset the program reads the testbench's select port
 //! to learn which workload to run, stores each result word to the result
 //! port, then stores the number of results to the done port. The testbench
 //! (crates/recant-baseline/src/sim.rs) prints them, and recant-baseline's
@@ -13,24 +14,25 @@
 //! All the Rust code compiles on every target, so the workspace checks on
 //! the host compile and lint it (#107, #117): the port sequence, the
 //! volatile port accesses (`mmio::Mmio`) and the reset entry
-//! ([`firmware_main`]). On the host the program is a `std` program that
-//! prints the stores each workload would make ([`Console`]). Only the
-//! `rv32` module is specific to `riscv32`: the startup assembly and the
-//! panic handler, which cannot exist in a `std` host program.
+//! ([`firmware_main`]), and the heap's allocator. On the host the program
+//! is a `std` program that prints the stores each workload would make
+//! ([`Console`]). Only the `rv32` module is specific to `riscv32`: the
+//! startup assembly, the panic handler and the installed allocator, which
+//! cannot exist in a `std` host program.
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 
-mod inputs;
-// recant-workloads' sources, linted in their own crate as a library: here
-// their unused items are dead, and clippy reads `GainsQ16::to_f64(&self)`,
-// public API there, as a private method
-#[allow(dead_code, clippy::wrong_self_convention)]
-mod kernels;
+extern crate alloc;
+
+// the host build uses `std`'s allocator
+#[cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
+mod heap;
 mod memory_map;
 mod suite;
 
-use memory_map::{DONE, MEMORY_BYTES, RESULT, SELECT};
+use memory_map::{DONE, MEMORY_BYTES, RESULT, SELECT, STACK_BYTES};
 
-// The ports are outside the RAM.
+// The stack fits in the RAM, and the ports are outside it.
+const _: () = assert!(STACK_BYTES < MEMORY_BYTES);
 const _: () = assert!(MEMORY_BYTES <= RESULT && RESULT < DONE && DONE < SELECT);
 
 /// The testbench's ports, as the firmware sees them (`memory_map`).
@@ -147,11 +149,27 @@ fn main() {
     }
 }
 
-/// What a `std` host target cannot hold: the bare-metal startup and panic
-/// handler. Neither holds logic.
+/// What a `std` host target cannot hold: the bare-metal startup, the
+/// panic handler and the installed allocator. None holds logic.
 #[cfg(target_arch = "riscv32")]
 #[allow(unsafe_code)] // `global_asm!`, which has no item-level allow
 mod rv32 {
+    use crate::heap::Bump;
+    use crate::memory_map::{MEMORY_BYTES, STACK_BYTES};
+
+    /// The heap's first byte: the link script's `_heap_start`, past the
+    /// image.
+    fn heap_start() -> usize {
+        unsafe extern "C" {
+            static _heap_start: u8;
+        }
+        // only the symbol's address is taken, never its value
+        core::ptr::addr_of!(_heap_start) as usize
+    }
+
+    #[global_allocator]
+    static HEAP: Bump = Bump::new(heap_start, MEMORY_BYTES - STACK_BYTES);
+
     // Reset entry: clear every register (PicoRV32's register file has no
     // reset, so the gate-level simulation would otherwise read X), set
     // the stack pointer, run `firmware_main`, then stay in a loop.
@@ -169,8 +187,13 @@ mod rv32 {
     );
 
     // A `no_std` program must define it; a `std` host program must not.
+    // `ebreak` traps the core (no IRQs), which ends the testbench's run
+    // with an error, so a failed kernel or a full heap cannot pass for a
+    // slow run.
     #[panic_handler]
     fn panic(_: &core::panic::PanicInfo) -> ! {
+        // SAFETY: `ebreak` has no operands and touches no memory.
+        unsafe { core::arch::asm!("ebreak") };
         loop {}
     }
 }

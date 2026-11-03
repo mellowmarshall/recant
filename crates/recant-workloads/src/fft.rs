@@ -20,7 +20,9 @@
 //! quarter-wave symmetry ([`twiddle_q15`]). There are no ties: no
 //! 32767·cos(2πk/4096) is within 10^−6 of a half-integer (a test checks
 //! this), so the table does not depend on the last bits of the platform
-//! `cos`. A length-N transform uses every (4096/N)-th entry.
+//! `cos`. The build script (build.rs) evaluates it on the host, so the Q15
+//! version needs no `cos` and builds without `std`. A length-N transform
+//! uses every (4096/N)-th entry.
 //!
 //! Butterfly. With the twiddle (wr, wi) as integers, every output component
 //! is computed exactly in `i64` and rounded once:
@@ -61,8 +63,11 @@
 //! [`fft_f64`] is the unscaled DFT X[k]; [`ifft_f64`] divides by N at the
 //! end. Twiddles are `cos`/`sin` of −2π·j/L (forward) evaluated in f64.
 
-/// The largest supported log2 of the length.
-pub const MAX_LOG2: u32 = 12;
+use alloc::vec::Vec;
+
+// `MAX_LOG2` and the quarter-wave table `QUARTER_COS_Q15`, evaluated on
+// the host by the build script (build.rs), which defines them.
+include!(concat!(env!("OUT_DIR"), "/fft_table.rs"));
 
 /// The largest supported length, 4096. The twiddle table is for this length.
 pub const MAX_LEN: usize = 1 << MAX_LOG2;
@@ -91,6 +96,7 @@ impl C64 {
         Self { re, im }
     }
 
+    #[cfg(feature = "std")]
     /// e^(iθ).
     pub fn cis(theta: f64) -> Self {
         Self::new(theta.cos(), theta.sin())
@@ -106,6 +112,7 @@ impl C64 {
         Self::new(self.re, -self.im)
     }
 
+    #[cfg(feature = "std")]
     /// The modulus |z|.
     pub fn abs(self) -> f64 {
         self.re.hypot(self.im)
@@ -140,8 +147,7 @@ impl core::ops::Mul for C64 {
 /// round half away from zero.
 pub fn quarter_cos_q15(k: usize) -> i16 {
     assert!(k <= MAX_LEN / 4, "quarter-wave index {k} out of range");
-    let theta = 2.0 * core::f64::consts::PI * k as f64 / MAX_LEN as f64;
-    (32767.0 * theta.cos()).round() as i16
+    QUARTER_COS_Q15[k]
 }
 
 /// The Q15 values (cos, sin) of 2π·k/4096 for k in 0..2048 (a half wave),
@@ -251,6 +257,7 @@ pub fn ifft_q15(x: &[Cq15]) -> Vec<Cq15> {
     })
 }
 
+#[cfg(feature = "std")]
 /// The f64 butterfly with W = e^(sign·2πi·j/L).
 fn butterfly_f64(a: C64, b: C64, j: usize, len: usize, sign: f64) -> (C64, C64) {
     let w = C64::cis(sign * 2.0 * core::f64::consts::PI * j as f64 / len as f64);
@@ -258,11 +265,13 @@ fn butterfly_f64(a: C64, b: C64, j: usize, len: usize, sign: f64) -> (C64, C64) 
     (a + t, a - t)
 }
 
+#[cfg(feature = "std")]
 /// The unscaled forward FFT: X[k] = Σ x[n]·e^(−2πi·nk/N).
 pub fn fft_f64(x: &[C64]) -> Vec<C64> {
     dit(x, |a, b, j, len| butterfly_f64(a, b, j, len, -1.0))
 }
 
+#[cfg(feature = "std")]
 /// The inverse FFT: x[n] = (1/N)·Σ X[k]·e^(+2πi·nk/N).
 pub fn ifft_f64(x: &[C64]) -> Vec<C64> {
     let n = x.len() as f64;

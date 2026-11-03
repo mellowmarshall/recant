@@ -38,6 +38,9 @@
 //! against r[l] / (N²·2^s) follows from the FFT bound of [`crate::fft`];
 //! the tests state and check it.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::fft::{self, Cq15};
 
 /// A correlation over consecutive lags: `values[i]` is the value at lag

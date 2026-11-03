@@ -45,6 +45,9 @@
 //! whose NLEN is not the one's complement of LEN is
 //! [`Error::StoredLengthMismatch`]; block type 3 is [`Error::BadBlockType`].
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 /// Base match length for length symbols 257..=285 (RFC 1951 §3.2.5).
 pub const LENGTH_BASE: [u16; 29] = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,

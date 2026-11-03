@@ -16,6 +16,9 @@
 //! FLG = 0x9C (FLEVEL = 2, the default level; FDICT clear; FCHECK = 28),
 //! the data from [`crate::deflate::compress`] and the Adler-32.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::adler32;
 use crate::deflate;
 use crate::inflate;

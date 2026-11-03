@@ -90,7 +90,7 @@ impl fmt::Display for Q16Error {
     }
 }
 
-impl std::error::Error for Q16Error {}
+impl core::error::Error for Q16Error {}
 
 /// ⌊v / 2^s + ½⌋ for 0 ≤ s ≤ 127: round half up of a shift (v itself
 /// for s = 0), computed as ⌊v / 2^s⌋ plus bit s − 1 of v (two's
@@ -184,6 +184,7 @@ pub fn wrap_angle(a: i32) -> i32 {
     r as i32
 }
 
+#[cfg(feature = "std")]
 /// x·2^frac rounded half up, as an exact integer; overflow if it is not
 /// finite or beyond 2^100.
 fn quantize(x: f64, frac: u32) -> Result<i128, Q16Error> {
@@ -195,18 +196,21 @@ fn quantize(x: f64, frac: u32) -> Result<i128, Q16Error> {
     Ok((if s - f >= 0.5 { f + 1.0 } else { f }) as i128)
 }
 
+#[cfg(feature = "std")]
 /// The Q16.16 value nearest x, ties up; overflow if out of range after
 /// rounding or not finite (module docs).
 pub fn from_f64(x: f64) -> Result<i32, Q16Error> {
     narrow(quantize(x, FRAC_BITS)?)
 }
 
+#[cfg(feature = "std")]
 /// The Q32.32 value nearest x, ties up; overflow if out of range after
 /// rounding or not finite (module docs).
 pub fn from_f64_q32(x: f64) -> Result<i64, Q16Error> {
     i64::try_from(quantize(x, 32)?).map_err(|_| Q16Error::Overflow)
 }
 
+#[cfg(feature = "std")]
 /// v / 2^32, rounded to nearest f64.
 pub fn to_f64_q32(v: i64) -> f64 {
     v as f64 / 2f64.powi(32)

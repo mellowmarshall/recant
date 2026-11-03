@@ -25,6 +25,9 @@
 //! these rounded, saturated values, so the next section and the feedback both
 //! see exactly the `i16` output.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 /// Q14 fractional bits.
 pub const FRAC_BITS: u32 = 14;
 
@@ -50,6 +53,7 @@ pub struct Biquad64 {
     pub a2: f64,
 }
 
+#[cfg(feature = "std")]
 /// A real coefficient to Q14: round(c·2^14) half away from zero, saturated to
 /// [−32768, 32767].
 pub fn to_q14(c: f64) -> i16 {
@@ -59,6 +63,7 @@ pub fn to_q14(c: f64) -> i16 {
 }
 
 impl BiquadQ14 {
+    #[cfg(feature = "std")]
     /// The Q14 section nearest to `s`, coefficient by coefficient ([`to_q14`]).
     pub fn from_f64(s: &Biquad64) -> Self {
         Self {

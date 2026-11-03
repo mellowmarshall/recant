@@ -48,6 +48,8 @@
 //! [`Cnn::forward`] runs the layers in order with either convolution path
 //! ([`ConvPath`]); both give the same bits (see [`qconv`](crate::qconv)).
 
+use alloc::vec::Vec;
+
 use crate::qconv::{Conv2dParams, Filter, QTensor, conv2d, conv2d_im2col, max_pool_2x2};
 use crate::qgemm::{OutputQuant, QMatrix, qgemm};
 use crate::quant::{Activation, Requant};

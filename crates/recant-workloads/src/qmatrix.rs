@@ -50,8 +50,14 @@
 //! [`round_shift`]: crate::q16::round_shift
 //! [`Mat::cholesky`]: crate::matrix::Mat::cholesky
 
+use alloc::vec;
+use alloc::vec::Vec;
+
+#[cfg(feature = "std")]
 use crate::matrix::Mat;
-use crate::q16::{Q16Error, from_f64, from_f64_q32, round_div, round_shift, sqrt_round};
+use crate::q16::{Q16Error, round_div, round_shift, sqrt_round};
+#[cfg(feature = "std")]
+use crate::q16::{from_f64, from_f64_q32};
 
 /// A fixed-point format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +160,7 @@ impl QMat {
         }
     }
 
+    #[cfg(feature = "std")]
     /// The nearest matrix to `m` in `fmt` (per entry, ties up).
     pub fn from_f64(m: &Mat, fmt: Fmt) -> Result<Self, Q16Error> {
         let conv = |v: f64| match fmt {
@@ -172,6 +179,7 @@ impl QMat {
         })
     }
 
+    #[cfg(feature = "std")]
     /// The f64 value of the matrix (exact for Q16.16, nearest for Q32.32).
     pub fn to_f64(&self) -> Mat {
         let scale = 2f64.powi(self.fmt.frac() as i32);

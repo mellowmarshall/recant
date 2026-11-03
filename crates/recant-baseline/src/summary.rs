@@ -12,6 +12,7 @@
 use crate::design::Gating;
 use crate::energy::Run;
 use crate::flow::{Flow, GATE_RUNS, err_log};
+use crate::mix::{self, Class, Mix};
 use crate::netlist::ClockTree;
 use crate::reports::{self, Power, Slack};
 use crate::sim::{self, SimRun};
@@ -129,6 +130,32 @@ impl Summary {
                     "{name}: the RTL run counted no retired instructions"
                 ));
             }
+            // the histogram holds every retired instruction, of known
+            // classes, and its fetch redirects explain the extra fetches
+            let mix = Mix::of(&rtl.insns);
+            if mix.total() != rtl.retired || mix.get(Class::Other) != 0 {
+                f.push(format!(
+                    "{name}: instruction mix {mix:?} for {} retired",
+                    rtl.retired
+                ));
+            }
+        }
+        // the fetches beyond the retired instructions and the taken
+        // branches are the same constant in every run
+        let offsets: Vec<(usize, i64)> = self
+            .rtl
+            .iter()
+            .map(|(w, r)| {
+                let extra = Mix::of(&r.insns).extra_fetches();
+                (*w, r.fetches as i64 - r.retired as i64 - extra as i64)
+            })
+            .collect();
+        if offsets.windows(2).any(|p| p[0].1 != p[1].1) {
+            let named: Vec<(&str, i64)> =
+                offsets.iter().map(|&(w, o)| (suite::NAMES[w], o)).collect();
+            f.push(format!(
+                "fetches less retired instructions less taken branches differ between runs: {named:?}"
+            ));
         }
         for d in &self.designs {
             d.failures(self, &mut f);
@@ -144,7 +171,7 @@ impl DesignSummary {
         let clock = ClockTree::trace(&read(&pnr_dir.join(pnr::files::NETLIST))?)?;
         let is_clock = |n: &str| clock.is_clock(n);
         let mut runs = Vec::new();
-        for (w, rtl) in rtl {
+        for (w, rtl) in rtl.iter().filter(|(_, r)| r.cycles <= mix::GATE_MAX_CYCLES) {
             let dir = flow.run_dir(g, *w);
             let mut gate = Vec::new();
             for (name, _) in GATE_RUNS {

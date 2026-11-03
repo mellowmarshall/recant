@@ -1,6 +1,8 @@
 //! ChaCha20 (RFC 8439, which replaced RFC 7539 with the same algorithm and
 //! test vectors): quarter round, block function and encryption.
 
+use alloc::vec::Vec;
+
 /// The state: 16 little-endian 32-bit words.
 pub type State = [u32; 16];
 

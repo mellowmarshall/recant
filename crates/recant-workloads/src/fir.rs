@@ -17,6 +17,9 @@
 //! other rounding or saturation, so |y[n] − acc/2^15| ≤ ½ whenever acc/2^15
 //! is in [−32768, 32767].
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 /// Fewer taps than this keep the `i64` accumulator exact.
 const MAX_TAPS: u64 = 1 << 33;
 

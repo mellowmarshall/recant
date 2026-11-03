@@ -43,6 +43,9 @@
 //! small innovation 2ε, not 2ε − 2π. The range innovation is plain
 //! subtraction.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::ekf::Model;
 use crate::matrix::Mat;
 use core::f64::consts::PI;

@@ -21,6 +21,9 @@ dependencies = [
 [[package]]
 name = "recant-baseline-firmware"
 version = "0.1.0"
+dependencies = [
+ "recant-workloads",
+]
 
 [[package]]
 name = "recant-cli"

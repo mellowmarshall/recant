@@ -14,6 +14,10 @@
 //! lifter's subset (memory, a call, a float, a 64-bit word, loops whose
 //! update is not reversible in place).
 
+// the workloads' sources name `alloc::vec::Vec` (recant-workloads is
+// `no_std` with `alloc`, #135)
+extern crate alloc;
+
 #[path = "../../recant-workloads/src/chacha20.rs"]
 pub mod chacha20;
 #[path = "../../recant-workloads/src/crc32.rs"]

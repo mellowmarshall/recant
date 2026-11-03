@@ -30,6 +30,8 @@
 //!
 //! [`multiply_by_quantized_multiplier`]: crate::quant::multiply_by_quantized_multiplier
 
+use alloc::vec::Vec;
+
 use crate::quant::{Activation, Requant, requantize};
 
 /// A row-major int8 matrix with a zero point.

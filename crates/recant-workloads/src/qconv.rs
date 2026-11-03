@@ -49,6 +49,9 @@
 //! affine map, so the output keeps the input scale and zero point, as
 //! TFLite requires for int8 max pooling.
 
+use alloc::vec;
+use alloc::vec::Vec;
+
 use crate::qgemm::{OutputQuant, QMatrix, qgemm};
 use crate::quant::requantize;
 

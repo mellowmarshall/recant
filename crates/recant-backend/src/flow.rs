@@ -33,7 +33,7 @@
 //! each label has at most one of the two.
 
 use crate::op::{Op, inverse};
-use crate::regs::{Layout, link, stack};
+use crate::regs::{LINK_WORDS, Layout, link, stack};
 use crate::select::{Mode, Sel};
 use crate::spill::{V, assign};
 use crate::{Error, Target};
@@ -263,7 +263,7 @@ impl<'a> ProcCode<'a> {
                 let entry = self.target.entry();
                 line(&mut self.out, Some(&entry), &format!("SWAPBR {lk}"));
                 if self.calls {
-                    line(&mut self.out, None, &format!("ADDI {sp}, 1"));
+                    line(&mut self.out, None, &format!("ADDI {sp}, {LINK_WORDS}"));
                     line(&mut self.out, None, &format!("EXCH {lk}, [{sp}]"));
                 }
             }
@@ -307,7 +307,7 @@ impl<'a> ProcCode<'a> {
             Link::Ends(_) => {
                 if self.calls {
                     line(&mut self.out, None, &format!("EXCH {lk}, [{sp}]"));
-                    line(&mut self.out, None, &format!("ADDI {sp}, -1"));
+                    line(&mut self.out, None, &format!("ADDI {sp}, -{LINK_WORDS}"));
                 }
                 let (entry, exit) = (self.target.entry(), self.target.exit());
                 self.link_offset(exit.clone(), entry);

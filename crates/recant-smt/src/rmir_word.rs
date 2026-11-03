@@ -11,7 +11,6 @@
 
 use crate::rmir::EncodeError;
 use crate::smtlib::{Script, Sort, app, eq, ite, lit, mul, not};
-use recant_mir::invert;
 use recant_mir::ir::{BinOp, Expr, Instr, ShiftOp, UpdateOp, Value};
 use std::collections::HashMap;
 
@@ -118,8 +117,8 @@ pub(crate) fn update(op: UpdateOp, h: &str, k: &str) -> String {
 pub(crate) struct Known {
     /// The words known to be 0 or 1, each with the `Bool` that it is 1.
     pub(crate) flags: HashMap<String, String>,
-    /// `(op, w, k)` (`op` by [`tag`]) to `h` when `w` was defined as `h op' k` and `op` is the
-    /// inverse of `op'`: `w op k` is `h` itself.
+    /// `(op, w, k)` (`op` by [`tag`]) to `h` when `w` was defined as
+    /// `h op' k` and `op` is [`undoing`] `op'`: `w op k` is `h` itself.
     undo: HashMap<(char, String, String), String>,
 }
 
@@ -157,7 +156,7 @@ pub(crate) fn step(
                     {
                         known.flags.insert(w.clone(), f);
                     }
-                    known.undo.insert((tag(invert::op(*op)), w.clone(), k), h);
+                    known.undo.insert((tag(undoing(*op)), w.clone(), k), h);
                     w
                 }
             };
@@ -179,6 +178,21 @@ pub(crate) fn step(
         }
     }
     Ok(())
+}
+
+/// The update that gives back `h` after `h op k`, for every word `h` and
+/// operand `k`: the identities of 32-bit words the encoding folds. This is
+/// the encoding's own table, not the inverter's (`recant_mir::invert::op`),
+/// so a wrong inverter cannot make its own certificate fold; the `folds`
+/// test proves each identity with Z3.
+fn undoing(op: UpdateOp) -> UpdateOp {
+    match op {
+        UpdateOp::Add => UpdateOp::Sub,
+        UpdateOp::Sub => UpdateOp::Add,
+        UpdateOp::Xor => UpdateOp::Xor,
+        UpdateOp::Rotl => UpdateOp::Rotr,
+        UpdateOp::Rotr => UpdateOp::Rotl,
+    }
 }
 
 /// A key for an update operator (`UpdateOp` has no hash).

@@ -39,7 +39,7 @@ use crate::rmir_block::{Blocks, Called, Calls, Exit, Via};
 use crate::sim_call::{Call, Callee, Note, Segment};
 use crate::sim_relation::{Frame, Relation};
 use crate::smtlib::{Script, Sort, and, app, lit, not, or};
-use recant_backend::regs::{link, stack};
+use recant_backend::regs::{LINK_WORDS, link, stack};
 use recant_backend::{Compiled, Target};
 use recant_mir::ir::{Dir, Instr, Link, Proc};
 use recant_mir::wf::Checked;
@@ -414,7 +414,8 @@ impl Query<'_> {
     }
 
     /// The guards of the paths that fill the stack: a callee that does, or
-    /// a stack word past the memory.
+    /// an activation's own stack word past the memory (at most
+    /// `regs::LINK_WORDS` above its base; a word further up is no excuse).
     fn full(&self, ends: &Ends, notes: &[Note]) -> Vec<String> {
         let sp = stack().bits();
         let mem = ends.stops.iter().filter(|t| {
@@ -422,6 +423,7 @@ impl Query<'_> {
                 && t.m.stack.is_some()
                 && matches!(t.instr.name, "IExch" | "IMxor")
                 && t.instr.field("a") == Ok(sp)
+                && matches!(t.m.reg(sp), Val::C(k) if k <= LINK_WORDS)
         });
         let notes = ends.notes.iter().filter(|(_, n)| notes[*n] == Note::Full);
         mem.map(|t| t.guard.clone())

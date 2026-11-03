@@ -6,7 +6,7 @@
 //! decoder on every program word. Needs Z3 for the runs
 //! (scripts/smt/setup.sh).
 
-use crate::support::{Built, built, words, z3};
+use crate::support::{Built, LIMIT, built, words, z3};
 use recant_backend::regs::var;
 use recant_emu::encoding;
 use recant_emu::machine::{Dir as EmuDir, Res};
@@ -20,38 +20,59 @@ use recant_smt::pisa_word::{Val, Words};
 use recant_smt::smtlib::{Script, Sort, eq, lit};
 use std::collections::BTreeMap;
 
-/// The hard step limit of every emulator run.
-const LIMIT: u64 = 2_000_000;
-
-/// The emulator's name of an instruction (`Add` for `Add { .. }`) as the
-/// spec's constructor (`IAdd`).
-fn emu_name(w: u32) -> String {
+/// The emulator's decoding of `w` (`Add { d: Reg(1), s: Reg(2) }`) as the
+/// spec's constructor (`IAdd`) and each field's bits.
+fn emu_decoded(w: u32) -> (String, Vec<(String, u32)>) {
     let debug = format!("{:?}", encoding::decode(w));
-    let head = debug.split([' ', '{']).next().unwrap_or_default();
-    format!("I{head}")
+    let (head, rest) = debug.split_once(" { ").unwrap_or((debug.as_str(), ""));
+    let fields = rest
+        .trim_end_matches(" }")
+        .split(", ")
+        .filter(|kv| !kv.is_empty())
+        .map(|kv| {
+            let (k, v) = kv.split_once(": ").expect("a field");
+            let digits = v.rsplit('(').next().unwrap_or(v).trim_end_matches(')');
+            (k.to_string(), digits.parse().expect("a number"))
+        })
+        .collect();
+    (format!("I{head}"), fields)
 }
 
 #[test]
 fn the_spec_decoder_agrees_with_the_emulator_on_every_program_word() {
     let (all, _) = built();
     let mut seen = std::collections::BTreeSet::new();
-    let mut checked = 0;
-    let more = words(4096, 17);
-    for w in all
+    let mut ws: Vec<u32> = all
         .iter()
-        .flat_map(|b| b.compiled.program.machine.prog.iter())
-        .chain(&more)
-    {
-        let mine = decode(*w).expect("the spec's encoding reads");
-        assert_eq!(mine.name, emu_name(*w), "word {w:#010x}");
-        seen.insert(mine.name);
-        checked += 1;
+        .flat_map(|b| b.compiled.program.machine.prog.iter().copied())
+        .collect();
+    // every opcode, with field bits from the words: as they are (reserved
+    // bits mostly set) and as the emulator's canonical encoding of them
+    for (k, r) in (0..64u32).flat_map(|k| {
+        words(64, 29 + u64::from(k))
+            .into_iter()
+            .map(move |r| (k, r))
+    }) {
+        let raw = (k << 26) | (r & 0x03ff_ffff);
+        ws.push(raw);
+        ws.push(encoding::encode(encoding::decode_raw(raw)));
     }
-    println!("decoder: {checked} words, constructors {seen:?}");
-    assert!(
-        seen.len() >= 15,
-        "the programs use most instructions: {seen:?}"
-    );
+    for w in &ws {
+        let mine = decode(*w).expect("the spec's encoding reads");
+        let fields: Vec<(String, u32)> = mine
+            .fields
+            .iter()
+            .map(|(n, v)| (n.to_string(), *v))
+            .collect();
+        assert_eq!(
+            (mine.name.to_string(), fields),
+            emu_decoded(*w),
+            "word {w:#010x}"
+        );
+        seen.insert(mine.name);
+    }
+    println!("decoder: {} words, constructors {seen:?}", ws.len());
+    assert_eq!(seen.len(), 34, "every constructor of the spec: {seen:?}");
 }
 
 /// A register other than the variables set to a constant at the start.

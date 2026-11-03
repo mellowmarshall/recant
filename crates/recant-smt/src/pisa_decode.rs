@@ -6,6 +6,12 @@
 //! reads it. A word decodes as the constructor whose opcode it holds when
 //! it is that constructor's canonical encoding (every bit outside the
 //! fields and the opcode is 0, the spec's `decode`), else as `IIllegal`.
+//!
+//! The table is checked against the spec's decoder `dec` when it is read:
+//! `dec` must name the constructors in opcode order, and take each field
+//! from the bits where `encode` puts it (its `fd`, `fa`, `fb`, `fshamt`,
+//! `fimm` helpers, read the same way). A spec that cannot be read this way
+//! is an error, never a guess.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -23,12 +29,14 @@ pub struct Decoded {
 }
 
 impl Decoded {
-    /// The raw bits of field `f`; 0 when the constructor has no such field.
-    pub fn field(&self, f: &str) -> u32 {
+    /// The raw bits of field `f`; an error when the constructor has no
+    /// field of that name.
+    pub fn field(&self, f: &str) -> Result<u32, String> {
         self.fields
             .iter()
             .find(|(n, _)| *n == f)
-            .map_or(0, |(_, v)| *v)
+            .map(|(_, v)| *v)
+            .ok_or_else(|| format!("`{}` has no field `{f}` in spec/isa/isa.bend", self.name))
     }
 }
 
@@ -91,9 +99,9 @@ fn ex_at(t: &'static str) -> Result<(Ex, &'static str), String> {
 /// The parameter names and the body of `def name(...)` in the spec.
 fn helper(name: &str) -> Result<(Vec<&'static str>, Ex), String> {
     let head = format!("def {name}(");
-    let mut lines = ISA.lines().skip_while(|l| !l.starts_with(&head));
-    let def = lines
-        .next()
+    let def = ISA
+        .lines()
+        .find(|l| l.starts_with(&head))
         .ok_or_else(|| format!("no `{head}` in isa.bend"))?;
     let params = def[head.len()..]
         .split(") ->")
@@ -103,8 +111,8 @@ fn helper(name: &str) -> Result<(Vec<&'static str>, Ex), String> {
         .map(|p| p.trim().trim_start_matches('+'))
         .map(|p| p.split(':').next().unwrap_or_default().trim())
         .collect();
-    let body = lines
-        .next()
+    let body = block(name)
+        .find(|l| !l.trim().is_empty())
         .ok_or_else(|| format!("`{name}` has no body"))?;
     Ok((params, parse_ex(body)?))
 }
@@ -167,11 +175,7 @@ fn place(e: &Ex, lo: u32, width: u32, out: &mut Vec<(Leaf, u32, u32)>) -> Result
 
 /// The formats of every constructor of `encode`, from the spec.
 fn formats() -> Result<Vec<Format>, String> {
-    let mut lines = ISA
-        .lines()
-        .skip_while(|l| !l.starts_with("def encode("))
-        .skip(1)
-        .take_while(|l| l.starts_with(' ') || l.is_empty());
+    let mut lines = block("encode");
     let mut out = Vec::new();
     while let Some(l) = lines.next() {
         let Some(case) = l.trim().strip_prefix("case ") else {
@@ -211,16 +215,112 @@ fn formats() -> Result<Vec<Format>, String> {
                 Leaf::Field(n) => return Err(format!("{name}: `{n}` is not a field")),
             }
         }
-        if bits != u64::from(u32::MAX) || f.op.2 == 0 {
+        if bits != u64::from(u32::MAX) || f.op.2 == 0 || f.fields.len() != named.len() {
             return Err(format!("{name}: the encoding does not fill 32 bits"));
         }
+        // the fields in the order the constructor declares them
+        f.fields
+            .sort_by_key(|(n, _, _)| named.iter().position(|m| m == n));
         out.push(f);
     }
+    against_dec(&out)?;
     match out.iter().any(|f| f.name == "IIllegal") && out.len() > 30 {
         true => Ok(out),
         false => Err(format!(
             "isa.bend `encode` gives {} constructors",
             out.len()
+        )),
+    }
+}
+
+/// The lines of `def name(` up to the next `def`, without comment lines.
+fn block(name: &str) -> impl Iterator<Item = &'static str> {
+    let head = format!("def {name}(");
+    ISA.lines()
+        .skip_while(move |l| !l.starts_with(&head))
+        .skip(1)
+        .take_while(|l| !l.starts_with("def "))
+        .filter(|l| !l.trim_start().starts_with('#'))
+}
+
+/// The bits `(lo, width)` of the 26 field bits `f` that `e` takes:
+/// `whi(n, m, x)` the `m` bits above the low `n` of `x`, `wlo(n, m, x)` the
+/// low `n`, a helper of the spec expanded.
+fn span(e: &Ex) -> Result<(u32, u32), String> {
+    match e {
+        Ex::Name("f") => Ok((0, 26)),
+        Ex::Call(op @ ("whi" | "wlo"), a) => match a.as_slice() {
+            [Ex::Num(n), Ex::Num(m), x] => {
+                let (lo, w) = span(x)?;
+                match (w == n + m, *op == "whi") {
+                    (true, true) => Ok((lo + n, *m)),
+                    (true, false) => Ok((lo, *n)),
+                    (false, _) => Err(format!("`{op}` of {n} + {m} bits from {w}")),
+                }
+            }
+            _ => Err(format!("`{op}` of {a:?}")),
+        },
+        Ex::Call(f, args) => {
+            let (params, body) = helper(f)?;
+            let env: HashMap<&str, Ex> = params.into_iter().zip(args.iter().cloned()).collect();
+            span(&subst(&body, &env))
+        }
+        other => Err(format!("a field of {other:?}")),
+    }
+}
+
+/// Check the table against the spec's `dec`: its constructors in opcode
+/// order (the last one, `IIllegal`, for every other opcode), each field
+/// taken from the bits where `encode` puts it (`encode` puts the field bits
+/// `f` at bits 0..26 of the word).
+fn against_dec(table: &[Format]) -> Result<(), String> {
+    // read once per process (the table is built once), so leaking is fine
+    let text: &'static str =
+        Box::leak(block("dec").collect::<Vec<_>>().join("\n").into_boxed_str());
+    let mut rest = text;
+    let mut k = 0;
+    while let Some(at) = rest.find('I') {
+        rest = &rest[at..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(rest.len());
+        let name = &rest[..end];
+        let Some(args) = rest[end..].strip_prefix('{') else {
+            rest = &rest[end..];
+            continue;
+        };
+        let close = args.find('}').ok_or("an unclosed constructor in `dec`")?;
+        let f = table
+            .iter()
+            .find(|f| f.name == name)
+            .ok_or_else(|| format!("`dec` names `{name}`, which `encode` does not"))?;
+        let given: Vec<&'static str> = args[..close]
+            .split(", ")
+            .filter(|a| !a.is_empty())
+            .collect();
+        if name != "IIllegal" && f.op.0 != k {
+            return Err(format!(
+                "`dec` gives opcode {k} to `{name}`, `encode` {}",
+                f.op.0
+            ));
+        }
+        if given.len() != f.fields.len() {
+            return Err(format!("`dec` gives `{name}` {} fields", given.len()));
+        }
+        for (a, (n, lo, w)) in given.iter().zip(&f.fields) {
+            let e = parse_ex(a)?;
+            if span(&e)? != (*lo, *w) {
+                return Err(format!("`dec` takes `{name}` field `{n}` from other bits"));
+            }
+        }
+        k += 1;
+        rest = &args[close..];
+    }
+    match k as usize == table.len() {
+        true => Ok(()),
+        false => Err(format!(
+            "`dec` names {k} constructors, `encode` {}",
+            table.len()
         )),
     }
 }

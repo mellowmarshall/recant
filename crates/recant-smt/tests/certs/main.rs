@@ -3,6 +3,7 @@
 //! scripts/smt/setup.sh has fetched Z3.
 
 mod backend;
+mod constant;
 mod encoder;
 mod pisa;
 mod proofs;

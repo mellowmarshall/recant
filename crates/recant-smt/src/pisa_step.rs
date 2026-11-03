@@ -82,17 +82,17 @@ fn come_from(m: &Mach, taken: Cond, off: u32) -> Outcomes {
 /// the spec's order: BR = 0, a target that is not r0, distinct operands,
 /// then the second target of a swap and the data address.
 fn guard(m: &Mach, i: &Decoded, mem: usize) -> Result<Option<Why>, PisaError> {
-    let f = |n| i.field(n);
+    let f = |n: &str| i.field(n).map_err(PisaError::Spec);
     let (target, alias) = match i.name {
-        "IAdd" | "ISub" | "IXor" => (f("d"), f("d") == f("s")),
-        "IAndx" | "IOrx" | "IMac" | "ISltux" => (f("d"), f("d") == f("a") || f("d") == f("b")),
-        "ISllx" | "ISrlx" | "IExch" | "IMxor" => (f("d"), f("d") == f("a")),
-        "ISwap" => (f("a"), f("a") == f("b")),
+        "IAdd" | "ISub" | "IXor" => (f("d")?, f("d")? == f("s")?),
+        "IAndx" | "IOrx" | "IMac" | "ISltux" => (f("d")?, f("d")? == f("a")? || f("d")? == f("b")?),
+        "ISllx" | "ISrlx" | "IExch" | "IMxor" => (f("d")?, f("d")? == f("a")?),
+        "ISwap" => (f("a")?, f("a")? == f("b")?),
         "ICswap" => (
-            f("a"),
-            f("a") == f("b") || f("c") == f("a") || f("c") == f("b"),
+            f("a")?,
+            f("a")? == f("b")? || f("c")? == f("a")? || f("c")? == f("b")?,
         ),
-        _ => (f("d"), false),
+        _ => (f("d")?, false),
     };
     let why = if m.br != 0 {
         Some(Why::TCome)
@@ -100,10 +100,10 @@ fn guard(m: &Mach, i: &Decoded, mem: usize) -> Result<Option<Why>, PisaError> {
         Some(Why::TZero)
     } else if alias {
         Some(Why::TAlias)
-    } else if matches!(i.name, "ISwap" | "ICswap") && f("b") == 0 {
+    } else if matches!(i.name, "ISwap" | "ICswap") && f("b")? == 0 {
         Some(Why::TZero)
     } else if matches!(i.name, "IExch" | "IMxor") {
-        let at = address(m, f("a"))?;
+        let at = address(m, f("a")?)?;
         (at as usize >= mem).then_some(Why::TMem)
     } else {
         None
@@ -125,63 +125,76 @@ fn address(m: &Mach, a: u32) -> Result<u32, PisaError> {
 /// The effect of a plain instruction that passed its checks: `apply`
 /// forward, `unapply` backward.
 fn plain(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Mach, PisaError> {
-    let f = |n| i.field(n);
+    let f = |n: &str| i.field(n).map_err(PisaError::Spec);
     let back = dir == Dir::Backward;
-    let (d, a, b) = (f("d"), f("a"), f("b"));
-    let mut out = m.clone();
-    let mut set = |r: u32, v: Val| out.regs[r as usize] = v;
     let add_or_sub = |back: bool| if back { Bin::Sub } else { Bin::Add };
-    match i.name {
-        "IAdd" | "ISub" => {
-            let op = add_or_sub(back != (i.name == "ISub"));
-            set(d, w.bin(op, &m.reg(d), &m.reg(f("s"))));
+    let mut out = m.clone();
+    // the target `d` and its new word, or a swap's two registers
+    let (d, v) = match i.name {
+        "ISwap" | "ICswap" => {
+            let (a, b) = (f("a")?, f("b")?);
+            let (x, y) = match i.name {
+                "ISwap" => (m.reg(b), m.reg(a)),
+                _ => {
+                    let c = w.nonzero(&m.reg(f("c")?));
+                    (
+                        w.choose(&c, &m.reg(b), &m.reg(a)),
+                        w.choose(&c, &m.reg(a), &m.reg(b)),
+                    )
+                }
+            };
+            out.regs[b as usize] = y;
+            (a, x)
         }
-        "IXor" => set(d, w.bin(Bin::Xor, &m.reg(d), &m.reg(f("s")))),
-        "INeg" => set(d, w.neg(&m.reg(d))),
-        "IAddi" => set(
-            d,
-            w.bin(add_or_sub(back), &m.reg(d), &Val::C(sext16(f("imm")))),
-        ),
-        "IXori" => set(d, w.bin(Bin::Xor, &m.reg(d), &Val::C(f("imm")))),
-        "IAndx" | "IOrx" | "ISltux" => {
+        "IAdd" | "ISub" | "IXor" => {
+            let (d, s) = (f("d")?, f("s")?);
             let op = match i.name {
-                "IAndx" => Bin::And,
-                "IOrx" => Bin::Or,
-                _ => Bin::Ltu,
+                "IXor" => Bin::Xor,
+                _ => add_or_sub(back != (i.name == "ISub")),
+            };
+            (d, w.bin(op, &m.reg(d), &m.reg(s)))
+        }
+        "INeg" => {
+            let d = f("d")?;
+            (d, w.neg(&m.reg(d)))
+        }
+        "IAddi" | "IXori" => {
+            let (d, imm) = (f("d")?, f("imm")?);
+            let (op, k) = match i.name {
+                "IAddi" => (add_or_sub(back), sext16(imm)),
+                _ => (Bin::Xor, imm),
+            };
+            (d, w.bin(op, &m.reg(d), &Val::C(k)))
+        }
+        "IAndx" | "IOrx" | "ISltux" | "IMac" => {
+            let (d, a, b) = (f("d")?, f("a")?, f("b")?);
+            let (op, into) = match i.name {
+                "IAndx" => (Bin::And, Bin::Xor),
+                "IOrx" => (Bin::Or, Bin::Xor),
+                "ISltux" => (Bin::Ltu, Bin::Xor),
+                _ => (Bin::Mul, add_or_sub(back)),
             };
             let v = w.bin(op, &m.reg(a), &m.reg(b));
-            set(d, w.bin(Bin::Xor, &m.reg(d), &v));
-        }
-        "IMac" => {
-            let v = w.bin(Bin::Mul, &m.reg(a), &m.reg(b));
-            set(d, w.bin(add_or_sub(back), &m.reg(d), &v));
+            (d, w.bin(into, &m.reg(d), &v))
         }
         "ISllx" | "ISrlx" => {
-            let v = w.shift(&m.reg(a), i.name == "ISllx", f("sh"));
-            set(d, w.bin(Bin::Xor, &m.reg(d), &v));
+            let (d, a, sh) = (f("d")?, f("a")?, f("sh")?);
+            let v = w.shift(&m.reg(a), i.name == "ISllx", sh);
+            (d, w.bin(Bin::Xor, &m.reg(d), &v))
         }
-        "IRotl" | "IRotr" => set(d, w.rotate(&m.reg(d), (i.name == "IRotl") != back, f("sh"))),
-        "ISwap" => {
-            set(a, m.reg(b));
-            set(b, m.reg(a));
+        "IRotl" | "IRotr" => {
+            let (d, sh) = (f("d")?, f("sh")?);
+            (d, w.rotate(&m.reg(d), (i.name == "IRotl") != back, sh))
         }
-        "ICswap" => {
-            let c = w.nonzero(&m.reg(f("c")));
-            let (x, y) = (
-                w.choose(&c, &m.reg(b), &m.reg(a)),
-                w.choose(&c, &m.reg(a), &m.reg(b)),
-            );
-            set(a, x);
-            set(b, y);
-        }
-        "IExch" => {
-            let at = address(m, a)?;
-            set(d, m.word(at));
-            out.mem.insert(at, m.reg(d));
-        }
-        "IMxor" => {
-            let at = address(m, a)?;
-            set(d, w.bin(Bin::Xor, &m.reg(d), &m.word(at)));
+        "IExch" | "IMxor" => {
+            let (d, at) = (f("d")?, address(m, f("a")?)?);
+            match i.name {
+                "IExch" => {
+                    out.mem.insert(at, m.reg(d));
+                    (d, m.word(at))
+                }
+                _ => (d, w.bin(Bin::Xor, &m.reg(d), &m.word(at))),
+            }
         }
         other => {
             return Err(PisaError::Unsupported {
@@ -189,7 +202,8 @@ fn plain(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Mach, PisaErr
                 what: format!("`{other}` is not a plain instruction"),
             });
         }
-    }
+    };
+    out.regs[d as usize] = v;
     Ok(out)
 }
 
@@ -202,9 +216,8 @@ pub(crate) fn exec(
     dir: Dir,
     mem: usize,
 ) -> Result<Outcomes, PisaError> {
-    let f = |n| i.field(n);
+    let f = |n: &str| i.field(n).map_err(PisaError::Spec);
     let back = dir == Dir::Backward;
-    let s = m.reg(f("s"));
     // a branch and its come-from swap roles backward
     let branch = |kind: &str| kind.starts_with("IC") == back;
     Ok(match i.name {
@@ -212,9 +225,9 @@ pub(crate) fn exec(
         "IIllegal" => stop(Why::TDecode),
         "IBnz" | "ICbnz" | "IBgtz" | "ICbgtz" | "IBra" | "ICbra" => {
             let (taken, off) = match i.name {
-                "IBnz" | "ICbnz" => (w.nonzero(&s), sext16(f("off"))),
-                "IBgtz" | "ICbgtz" => (w.gtz(&s), sext16(f("off"))),
-                _ => (Cond::K(true), sext26(f("off"))),
+                "IBnz" | "ICbnz" => (w.nonzero(&m.reg(f("s")?)), sext16(f("off")?)),
+                "IBgtz" | "ICbgtz" => (w.gtz(&m.reg(f("s")?)), sext16(f("off")?)),
+                _ => (Cond::K(true), sext26(f("off")?)),
             };
             match branch(i.name) {
                 true => br_from(m, taken, off),
@@ -222,7 +235,7 @@ pub(crate) fn exec(
             }
         }
         "ISwapbr" => {
-            let d = f("d");
+            let d = f("d")?;
             if d == 0 {
                 return Ok(stop(Why::TZero));
             }

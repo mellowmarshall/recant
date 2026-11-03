@@ -100,7 +100,7 @@ fn invert_certificates_on_the_real_programs() {
     let n = prove_all("invert", &certs, &|_, _| String::new());
     assert_eq!(
         (n, refused.len()),
-        (27, 10),
+        (30, 10),
         "invert certificates, refusals"
     );
 }

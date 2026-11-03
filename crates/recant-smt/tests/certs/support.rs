@@ -168,6 +168,45 @@ fn encodes(c: &Checked) -> bool {
     recant_smt::rmir::encode(&mut s, c, Target::Main, recant_mir::ir::Dir::Forward, &x).is_ok()
 }
 
+/// The hard step limit of every emulator run.
+pub const LIMIT: u64 = 2_000_000;
+
+/// Every procedure of the examples (the table, then `main`) that the
+/// backend compiles, as `main`, loops and recursion included; with the run
+/// lines' starts (for `main`) and deterministic words.
+pub fn compiled_examples() -> Vec<Built> {
+    let mut out = Vec::new();
+    for ex in examples() {
+        let c = recant_mir::wf::check(&ex.module).expect("checked");
+        let n = ex.module.vars.len();
+        for (name, target) in targets(&c) {
+            let module = as_main(&ex.module, target);
+            let Ok(compiled) =
+                recant_backend::compile(&recant_mir::wf::check(&module).expect("checked"))
+            else {
+                continue;
+            };
+            let mut starts: Vec<Vec<u32>> = match target {
+                Target::Main => ex.runs.iter().map(|r| r.start.clone()).collect(),
+                Target::Proc(_) => Vec::new(),
+            };
+            starts.extend(
+                words(8 * n + 1, 23)
+                    .chunks_exact(n)
+                    .take(8)
+                    .map(<[u32]>::to_vec),
+            );
+            out.push(Built {
+                name: format!("{} {name}", ex.file),
+                module: module.clone(),
+                compiled,
+                starts,
+            });
+        }
+    }
+    out
+}
+
 /// Every program slice 1's encoder takes, compiled: every procedure of the
 /// examples (the table, then `main`) and every lifted function; and the
 /// ones the backend refuses, with its error.

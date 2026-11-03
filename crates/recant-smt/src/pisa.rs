@@ -23,7 +23,8 @@
 //! decides which paths meet; the encoding is exact whichever way they do.
 //!
 //! **The stack** is the data memory: a map from constant addresses to
-//! words, every address not in it holding its start word. It is exact, not
+//! words, every address not in it holding 0 (a run starts with data memory
+//! 0). It is exact, not
 //! a bound: the backend's stack pointer r30 starts at 0 and changes only by
 //! `ADDI` immediates, so every address is a constant, checked against the
 //! memory size (`TMem`) as the spec does; a run that would read or write a
@@ -35,7 +36,7 @@
 //! over all its paths, or holds more than [`MAX_PATHS`] paths at once, is
 //! refused: loop-free code ends well within both.
 
-use crate::pisa_decode::decode;
+use crate::pisa_decode::{Decoded, decode};
 use crate::pisa_step::{Effect, exec};
 use crate::pisa_word::{Cond, Val, Words};
 use crate::smtlib::{and, or};
@@ -161,9 +162,9 @@ pub struct Stop {
     pub guard: String,
     /// Why it stopped.
     pub why: Why,
-    /// The constructor of the instruction it stopped at (`IIllegal` when the
-    /// PC is past the program).
-    pub instr: &'static str,
+    /// The instruction it stopped at (`IIllegal` when the PC is past the
+    /// program).
+    pub instr: Decoded,
     /// The machine before the stopping step.
     pub m: Mach,
 }
@@ -303,13 +304,18 @@ pub fn run(
             stops.push(Stop {
                 guard: p.guard,
                 why: Why::TPc,
-                instr: "IIllegal",
+                instr: Decoded {
+                    name: "IIllegal",
+                    fields: Vec::new(),
+                },
                 m: p.m,
             });
             continue;
         };
         let i = decode(*word).map_err(PisaError::Spec)?;
-        let mut here = p.m.clone();
+        // the machine at the instruction; a stop gives back the PC before
+        let before = p.m.pc;
+        let mut here = p.m;
         here.pc = at;
         for (c, e) in exec(w, &here, &i, dir, img.mem)? {
             let guard = match c {
@@ -321,8 +327,11 @@ pub fn run(
                 Effect::Stop(why) => stops.push(Stop {
                     guard,
                     why,
-                    instr: i.name,
-                    m: p.m.clone(),
+                    instr: i.clone(),
+                    m: Mach {
+                        pc: before,
+                        ..here.clone()
+                    },
                 }),
                 Effect::Run(mut m) => {
                     if i.name == "ISwapbr" && m.br != 0 {

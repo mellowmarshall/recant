@@ -3,18 +3,12 @@
 //! program is the backend's own output, its assembled words; the claim's
 //! interface is the backend's convention (crate README of recant-backend):
 //! store variable i in register `recant_backend::regs::var(i)`, every other
-//! register, BR and the data memory 0 at the start and at the end.
-//!
-//! - [`backend`]: for every store `x`, the program run forward from the
-//!   machine holding `x` (PC 0) stops at a `HALT` with BR 0, the R-MIR
-//!   forward run's end store in the variable registers and every other
-//!   register and data word 0, when the R-MIR run ends; and stops with
-//!   `TCome` on a `CBNZ` (a false assertion) when the R-MIR run stops with
-//!   `SAssert`.
-//! - [`backend_back`]: for every store `x`, from wherever the forward run
-//!   stops, the backward run stops at the start (`TPc` before index 0)
-//!   with the exact start machine: PC 0, BR 0, `x` in the variable
-//!   registers, every other register and data word 0.
+//! register, BR and the data memory 0 at the start and at the end; the end
+//! of a forward run is `main`'s `HALT` (the index `Compiled::load` starts a
+//! backward run at) and a false assertion is a `TCome` on a `CBNZ` on the
+//! condition register (`regs::Layout::cond`), as `recant_backend::exec`
+//! reads them. Each claim is stated once, in [`backend`] and
+//! [`backend_back`]; the same text heads each query.
 
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::{self, Image, Mach, Merged, PisaError, Stop, Why};
@@ -22,7 +16,8 @@ use crate::pisa_word::{Val, Words};
 use crate::rmir::{self, EncodeError, Target};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
 use recant_backend::Compiled;
-use recant_backend::regs::var;
+use recant_backend::regs::{Layout, var};
+use recant_emu::machine::Dir as EmuDir;
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
 use std::fmt;
@@ -50,19 +45,51 @@ impl fmt::Display for BackendError {
 
 impl std::error::Error for BackendError {}
 
-/// The image of a compiled program; its machine must start with data
-/// memory 0, as the encoding's does.
+/// The claim of [`backend`].
+macro_rules! backend_claim {
+    () => {
+        "For every store x, the PISA-T program run forward from the machine holding x (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variable registers and every other register and data word 0, when the R-MIR run ends; and stops with TCome on a CBNZ on the condition register (a false assertion) when the R-MIR run stops with SAssert."
+    };
+}
+
+/// The claim of [`backend_back`].
+macro_rules! backend_back_claim {
+    () => {
+        "For every store x, the PISA-T program run backward from wherever its forward run from x stops ends at the start (TPc before index 0) with the exact start machine: PC 0, BR 0, x in the variable registers, every other register and data word 0."
+    };
+}
+
+/// The image of a compiled program. Its machine must be the one the
+/// encoding models: 32 registers and park flags, the flags and the data
+/// memory 0, PC 0, BR 0, forward.
 pub fn image(p: &Compiled) -> Result<Image<'_>, BackendError> {
     let m = &p.program.machine;
-    match m.mem.iter().all(|w| *w == 0) && m.park.iter().all(|f| *f == 0) {
+    let modelled = m.regs.len() == 32
+        && m.park.len() == 32
+        && m.park.iter().all(|f| *f == 0)
+        && m.mem.iter().all(|w| *w == 0)
+        && (m.pc, m.br, m.dir) == (0, 0, EmuDir::Forward);
+    match modelled {
         true => Ok(Image {
             prog: &m.prog,
             mem: m.mem.len(),
         }),
         false => Err(BackendError::Mismatch(
-            "the program's machine starts with data or park flags set".to_string(),
+            "the program's machine is not the one the encoding models (32 registers, park flags and data 0, PC 0, BR 0, forward)".to_string(),
         )),
     }
+}
+
+/// The index of `main`'s `HALT`: where the backend starts a backward run.
+fn halt(p: &Compiled) -> u32 {
+    p.load(&vec![0; p.vars], EmuDir::Backward).pc
+}
+
+/// The condition register, whose `CBNZ` checks an assertion.
+fn cond(p: &Compiled) -> Result<u32, BackendError> {
+    Layout::new(p.vars)
+        .map(|l| l.cond().bits())
+        .map_err(|e| BackendError::Mismatch(e.to_string()))
 }
 
 /// The register of each store variable.
@@ -105,7 +132,18 @@ fn declare(s: &mut Script, n: usize) -> Vec<String> {
         .collect()
 }
 
+/// The forward stops at `main`'s `HALT` with BR 0.
+fn halted<'a>(p: &Compiled, stops: &'a [Stop]) -> Vec<&'a Stop> {
+    let at = halt(p);
+    stops
+        .iter()
+        .filter(|t| t.why == Why::THalt && t.m.pc == at && t.m.br == 0)
+        .collect()
+}
+
 /// The `backend` certificate of `p`, compiled from `main` of `c`.
+#[doc = backend_claim!()]
+/// The premise, which must be `sat`, is that the R-MIR run can end.
 pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     if c.module().vars.len() != p.vars {
         return Err(BackendError::Mismatch(format!(
@@ -116,19 +154,19 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     }
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt backend certificate: {name}\nclaim: for every store x, the PISA-T program run forward halts with the R-MIR end store and every other register and data word 0 when the R-MIR run ends, and stops with TCome on a CBNZ when it stops with SAssert\nthe first check-sat (the R-MIR run can end) must be sat, the second unsat"
+        "recant-smt backend certificate: {name}\nclaim: {}\nthe first check-sat (the R-MIR run can end) must be sat, the second unsat",
+        backend_claim!()
     ));
     let x = declare(&mut s, p.vars);
     let r = rmir::encode(&mut s, c, Target::Main, Dir::Forward, &x).map_err(BackendError::Rmir)?;
     let mut w = Words::new(&mut s);
     let stops = forward(&mut w, p, &x)?;
-    let done: Vec<&Stop> = stops
-        .iter()
-        .filter(|t| t.why == Why::THalt && t.m.br == 0)
-        .collect();
+    let done = halted(p, &stops);
+    let cond = cond(p)?;
     let asserts: Vec<String> = stops
         .iter()
-        .filter(|t| t.why == Why::TCome && t.instr == "ICbnz")
+        .filter(|t| t.why == Why::TCome && t.instr.name == "ICbnz")
+        .filter(|t| t.instr.field("s") == Ok(cond))
         .map(|t| t.guard.clone())
         .collect();
     let m = pisa::merged(&mut w, &done);
@@ -156,16 +194,19 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
 }
 
 /// The `backend-back` certificate of `p`.
+#[doc = backend_back_claim!()]
+/// The premise, which must be `sat`, is that the forward run can halt.
 pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt backend-back certificate: {name}\nclaim: for every store x, the PISA-T program run backward from wherever its forward run from x stops ends at the start machine: PC 0, BR 0, x in the variable registers, every other register and data word 0\nthe first check-sat (the forward run stops) must be sat, the second unsat"
+        "recant-smt backend-back certificate: {name}\nclaim: {}\nthe first check-sat (the forward run can halt) must be sat, the second unsat",
+        backend_back_claim!()
     ));
     let x = declare(&mut s, p.vars);
     let mut w = Words::new(&mut s);
     let fwd = forward(&mut w, p, &x)?;
     let starts = fwd.iter().map(|t| (t.guard.clone(), t.m.clone())).collect();
-    let all = pisa::merged(&mut w, &fwd.iter().collect::<Vec<_>>()).any;
+    let can_halt = pisa::merged(&mut w, &halted(p, &fwd)).any;
     let back = pisa::run(&mut w, image(p)?, Dir::Backward, starts).map_err(BackendError::Pisa)?;
     let done: Vec<&Stop> = back
         .iter()
@@ -181,7 +222,7 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
     );
     claim.extend(clean(p, &m));
     let mut premises = s.clone();
-    premises.assert_named("forward_run_stops", &all);
+    premises.assert_named("forward_run_can_halt", &can_halt);
     s.assert_named("back_run_differs", &not(&and(&claim)));
     Ok(Certificate {
         claim: Claim::BackendBack,

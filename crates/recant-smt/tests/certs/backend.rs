@@ -8,7 +8,7 @@
 //! the counterexample. Needs Z3 for the proofs (scripts/smt/setup.sh).
 
 use crate::proofs::{prove_all, word};
-use crate::support::{Built, built, examples, z3};
+use crate::support::{Built, LIMIT, built, examples, z3};
 use recant_backend::Error;
 use recant_backend::exec::Outcome as Emu;
 use recant_emu::machine::Dir as EmuDir;
@@ -20,8 +20,6 @@ use recant_smt::backend_cert::{backend, backend_back};
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::model::Val;
 
-/// The hard step limit of every emulator run.
-const LIMIT: u64 = 2_000_000;
 /// Fuel for the interpreter (loop-free: one unit per call level).
 const FUEL: u32 = 64;
 
@@ -80,15 +78,20 @@ fn shown(p: &recant_backend::Compiled, o: &Emu) -> String {
         _ => String::new(),
     };
     format!(
-        "{kind} at pc {}, br {:x}: store {:x?}, registers {:x?}, data {:x?}",
+        "{kind} at pc {}, br {:x}: store {:x?}, registers [{}], data [{}]",
         m.pc,
         m.br,
         p.store(m),
         nonzero(&m.regs[p.vars + 1..])
             .iter()
-            .map(|(r, w)| (r + p.vars + 1, *w))
-            .collect::<Vec<_>>(),
+            .map(|(r, w)| format!("r{} = {w:#x}", r + p.vars + 1))
+            .collect::<Vec<_>>()
+            .join(", "),
         nonzero(&m.mem)
+            .iter()
+            .map(|(a, w)| format!("[{a}] = {w:#x}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     )
 }
 

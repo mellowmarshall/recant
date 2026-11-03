@@ -154,21 +154,17 @@ largest query.
   LLVM result in `out` (`lift_differs`). The parameter and result widths
   must be the lifted program's.
 
-- **`backend`**, for each program the backend compiles from a procedure
-  that the R-MIR encoder takes: for every store `x`, the program run
-  forward from the machine holding `x` (index 0; store variable i in
-  `recant_backend::regs::var(i)`, every other register, BR and the data
-  memory 0) stops at a `HALT` with BR 0, the R-MIR forward run's end store
-  in the variable registers and every other register and data word 0,
-  when the R-MIR run ends; and stops with `TCome` on a `CBNZ` (a false
-  assertion, as the backend README states) when it stops with `SAssert`
-  (`backend_differs` negates this). The premise is that the R-MIR run can
-  end (`rmir_run_can_end`).
-- **`backend-back`**: for every store `x`, from wherever the forward run
-  stops, the backward run stops at the start (`TPc` before index 0) with
-  the exact start machine: PC 0, BR 0, `x` in the variable registers, every
-  other register and data word 0 (`back_run_differs`). The premise is that
-  the forward run stops (`forward_run_stops`).
+- **`backend`** and **`backend-back`**, for each program the backend
+  compiles from a procedure that the R-MIR encoder takes. Their claims are
+  stated once, in the documentation of `backend_cert::backend` and
+  `backend_cert::backend_back` (the same text heads each query): the
+  forward run equals the R-MIR run (the end store at `main`'s `HALT`,
+  everything else 0; a false assertion is a `TCome` on a `CBNZ` on the
+  condition register), and the backward run from every forward stop gives
+  back the start machine. The end and the assertion are read as
+  `recant_backend::exec` reads them: `main`'s `HALT` is the index
+  `Compiled::load` starts a backward run at, and the condition register is
+  `regs::Layout::cond`.
 
 The interface of the backend claims, the register of each variable, comes
 from `recant_backend::regs::var`, so it is written once.
@@ -209,21 +205,35 @@ test passes), not in the repository.
   has a control-flow cycle. Each lift query has the same text when built
   twice (no hash order leaks into it).
 - `pisa` (the first test needs no solver): the decoder read from the spec
-  against `recant_emu::encoding::decode` on every word of every compiled
-  program and 4096 more words; the PISA-T encoding against `recant-emu` on
+  against `recant_emu::encoding::decode`, constructor and fields, on every
+  word of every compiled program and on 64 words of every opcode, as
+  they are (reserved bits set) and as the emulator encodes them again; all
+  34 constructors occur. The PISA-T encoding against `recant-emu` on
   every compiled program, forward from index 0 and backward from
   `main_halt`, on the run lines' starts and deterministic words. The
   solver's values of the encoded run (why and where it stops, BR, every
   register and every data word) must be the emulator's. Each start runs
   again with one register other than the variables set (in turn the
   condition register, r31, r30, a temporary): the real loop-free programs
-  never fail an assertion from a clean start, and these starts reach the
-  `TCome` stops in both directions.
+  never fail an assertion from a clean start except `assert_call.rc`
+  (written for this), and these starts reach more `TCome` stops in both
+  directions.
+- `constant` (no solver): the PISA-T encoding against `recant-emu` from
+  constant machines, on every example procedure the backend compiles,
+  loops and recursion included (a run from a constant machine has one
+  path, so the encoding runs it exactly). The stop, PC, BR, all registers
+  and the whole data memory must be the emulator's. Each start runs as the
+  backend loads it, and with r30 two words below the end of the data
+  memory, with r31 set, and with BR set, so the stack (`EXCH` with data on
+  it, `TMem`) and wrong jumps (`TPc`) are reached. A run the emulator does
+  not stop within 20,000 steps is not compared.
 - `backend`: every program slice 1's R-MIR encoder takes is compiled, or
   refused by the backend for registers only (no spilling, its open design
   point 1), and its queries have the same text when built twice (no
   solver); the `backend` and `backend-back` certificates of every compiled
-  one, proved, kept and rechecked. A refuted one fails with what the
+  one, proved, kept and rechecked. `assert_call.rc main` can fail its
+  assertion, so its `backend` certificate uses the `SAssert` half of the
+  claim. A refuted one fails with what the
   emulator and the interpreter do on the counterexample. Negative control:
   the compiled ChaCha quarter round against the R-MIR of its inverse is
   refuted, and the emulator and the interpreter confirm it.

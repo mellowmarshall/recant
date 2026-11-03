@@ -1,0 +1,18 @@
+[package]
+name = "recant-backend"
+description = "The Recant backend: R-MIR to PISA-T v0.1 assembly, checked on the recant-emu emulator"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+recant-emu = { path = "../recant-emu" }
+recant-mir = { path = "../recant-mir" }
+
+[dev-dependencies]
+recant-syntax = { path = "../recant-syntax" }
+
+[lints]
+workspace = true

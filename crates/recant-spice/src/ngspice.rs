@@ -4,8 +4,69 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 
 static SEQ: AtomicUsize = AtomicUsize::new(0);
+
+/// The most ngspice processes that run at the same time in one process,
+/// however many tests or sweep workers call [`run`] at once. This is a
+/// resource limit of the simulator, not a serialization of the test runner.
+/// The threads inside each process are set by the deck: the S2LAL transient
+/// decks set 2; the other decks use the tools' `spinit` default.
+pub const MAX_PARALLEL: usize = 2;
+
+/// A counting semaphore: [`Limit::acquire`] waits while `max` holders are
+/// active; the returned guard releases its slot when dropped.
+pub(crate) struct Limit {
+    max: usize,
+    active: Mutex<usize>,
+    free: Condvar,
+}
+
+/// A held slot of a [`Limit`].
+pub(crate) struct Slot<'a>(&'a Limit);
+
+impl Limit {
+    /// A limit of `max` concurrent holders (at least 1).
+    pub(crate) const fn new(max: usize) -> Limit {
+        Limit {
+            max: if max == 0 { 1 } else { max },
+            active: Mutex::new(0),
+            free: Condvar::new(),
+        }
+    }
+
+    /// Take a free slot now, or `None` if all are held.
+    #[cfg(test)]
+    fn try_acquire(&self) -> Option<Slot<'_>> {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        if *active >= self.max {
+            return None;
+        }
+        *active += 1;
+        Some(Slot(self))
+    }
+
+    /// Wait for a free slot and take it.
+    pub(crate) fn acquire(&self) -> Slot<'_> {
+        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        while *active >= self.max {
+            active = self.free.wait(active).unwrap_or_else(|e| e.into_inner());
+        }
+        *active += 1;
+        Slot(self)
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut active = self.0.active.lock().unwrap_or_else(|e| e.into_inner());
+        *active -= 1;
+        self.0.free.notify_one();
+    }
+}
+
+static NGSPICE: Limit = Limit::new(MAX_PARALLEL);
 
 /// Run `deck` with `ngspice -b -n` (no initialization files from the host or
 /// the home directory; `lib_dir` is `SPICE_LIB_DIR`) and return its standard
@@ -17,11 +78,13 @@ pub fn run(ngspice: &Path, lib_dir: &Path, deck: &str) -> std::io::Result<String
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::write(&path, deck)?;
+    let slot = NGSPICE.acquire();
     let out = Command::new(ngspice)
         .args(["-b", "-n"])
         .arg(&path)
         .env("SPICE_LIB_DIR", lib_dir)
         .output();
+    drop(slot);
     let _ = std::fs::remove_file(&path);
     let out = out?;
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -109,6 +172,64 @@ pub fn table(output: &str) -> Result<BTreeMap<String, Vec<f64>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Eight threads contend for a limit of 2: the number of holders seen at
+    /// once never passes 2, and every thread gets its turn.
+    #[test]
+    fn limit_admits_at_most_max_holders() {
+        use std::sync::atomic::AtomicUsize;
+        static LIMIT: Limit = Limit::new(2);
+        static NOW: AtomicUsize = AtomicUsize::new(0);
+        static PEAK: AtomicUsize = AtomicUsize::new(0);
+        static DONE: AtomicUsize = AtomicUsize::new(0);
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    for _ in 0..50 {
+                        let _slot = LIMIT.acquire();
+                        let n = NOW.fetch_add(1, Ordering::SeqCst) + 1;
+                        PEAK.fetch_max(n, Ordering::SeqCst);
+                        std::thread::yield_now();
+                        NOW.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    DONE.fetch_add(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().expect("thread");
+        }
+        assert_eq!(DONE.load(Ordering::SeqCst), 8);
+        assert!(
+            PEAK.load(Ordering::SeqCst) <= 2,
+            "peak {}",
+            PEAK.load(Ordering::SeqCst)
+        );
+        assert!(PEAK.load(Ordering::SeqCst) >= 1);
+    }
+
+    /// Deterministic: with every slot held, no further slot is free; one
+    /// release frees exactly one; the runner's limit is MAX_PARALLEL.
+    #[test]
+    fn full_limit_refuses_until_a_release() {
+        let l = Limit::new(2);
+        let (a, b) = (l.acquire(), l.try_acquire().expect("second slot"));
+        assert!(l.try_acquire().is_none());
+        drop(a);
+        let c = l.try_acquire().expect("freed slot");
+        assert!(l.try_acquire().is_none());
+        drop((b, c));
+        assert_eq!(NGSPICE.max, MAX_PARALLEL);
+    }
+
+    /// A limit of 0 is treated as 1, so it can never deadlock.
+    #[test]
+    fn zero_limit_still_admits_one() {
+        let l = Limit::new(0);
+        let s = l.acquire();
+        drop(s);
+        let _again = l.acquire();
+    }
 
     #[test]
     fn table_merges_split_prints() {

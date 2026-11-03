@@ -4,8 +4,10 @@
 //! the deck sanity checks.
 //!
 //! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
-//! default `/data/Dev/recant-tools`). Run serially with
-//! `OMP_NUM_THREADS=1 cargo test --release -p recant-spice --test s2lal -- --ignored --nocapture --test-threads=1`.
+//! default `/data/Dev/recant-tools`). Run with
+//! `cargo test --release -p recant-spice --test s2lal -- --ignored --nocapture`;
+//! no test-thread flag is needed, because `ngspice::run` itself admits at
+//! most `ngspice::MAX_PARALLEL` simulator processes at a time.
 
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::{Shape, Timing};

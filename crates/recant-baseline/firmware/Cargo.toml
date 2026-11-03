@@ -21,8 +21,8 @@ test = false
 bench = false
 
 # A copy of the root Cargo.toml's [workspace.lints] (unsafe_code deny, not
-# forbid); change the two together. The RV32 module allows its MMIO store
-# and exported entry.
+# forbid); change the two together. main.rs allows it on its volatile port
+# accesses, the exported entry and the startup `global_asm!`.
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"

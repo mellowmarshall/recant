@@ -54,8 +54,10 @@ factor that is 0 or 1 (a compare, a logical not, or a word known to hold
 one) is a choice, `ite(factor = 1, other, 0)`: the same word without a
 multiplier. An update that undoes the one that defined its source word
 (`+=` and `-=`, `^=` twice, `rotl=` and `rotr=`, with the same operand
-term) gives back the word before it. These are identities of 32-bit
-words, so the terms keep their meaning, and an inverse block folds back
+term) gives back the word before it. The table of these pairs is the
+encoder's own (`rmir_word`), not the inverter's, so a wrong inverter
+cannot make its certificate fold. They are identities of 32-bit words
+(the `folds` test proves each with Z3), so the terms keep their meaning, and an inverse block folds back
 to the words it started from. Without this, the mirrored loop body of
 `qr_rounds_a` (two quarter rounds) reached the time limit.
 
@@ -261,7 +263,10 @@ callee's entry relation on the machine (an obligation of the segment) and
 assumes the exit relation (`sim_call`). For `invert-sim`, a call in the
 mirrored block that undoes a call of the first block (the same
 procedure, the other direction, on the words that call gave) ends with
-that call's words in; any other call is free. Each certificate proves
+that call's words in; any other call is free. This uses that `uncall q`
+runs `q` backward, which the interpreter defines as the forward run of
+`recant_mir::invert::proc(q)` (`recant_mir::interp`), the code the
+certificate of `q`'s inverse is about. Each certificate proves
 the claim it assumes, so the claim holds at every depth: a callee is a
 strict part of a finished run (and runs with one unit of fuel less).
 
@@ -272,6 +277,8 @@ The stack pointer may only move by `ADDI` and address `EXCH`/`MXOR`; a
 word at or below the base (the callers'), or an absolute address above
 the frame (which may meet the stack), is refused. A stack word past the
 memory is a `TMem` stop under the condition base + k ≥ memory size.
+The claim takes it as a full stack only for k ≤ `regs::LINK_WORDS` (the
+backend's one statement of an activation's stack words).
 
 **Fuel, budget and nontermination.** Each claim is about runs that end
 (or stop with `SAssert`); a run that runs out of fuel or budget, or never
@@ -283,8 +290,12 @@ ends, is outside it. This agrees with the interpreter:
   interpreter's run ends, the PISA-T run halts with the same store; when
   it stops with `SAssert`, the PISA-T run stops with `TCome`. A segment
   whose callee does not end claims nothing. PISA-T has no fuel; a run
-  that fills the stack stops with `TMem`, which the claim allows anywhere
-  (the backend README's one bound).
+  that fills the stack stops with `TMem` (the backend README's one bound).
+  The claim allows that stop only at an activation's own link word, at
+  most `regs::LINK_WORDS` above its base, or inside a callee. So a
+  backend whose frames waste the stack, or always trap, is not
+  certified: it is refuted, or its premises are unsatisfiable when no
+  stack base fits.
 - `invert-sim`: when the forward run ends with fuel `f` and budget `b`,
   the inverse run from its end ends with `f` and `b` too. The solver
   proves the words and labels. Fuel and budget follow from the structure,

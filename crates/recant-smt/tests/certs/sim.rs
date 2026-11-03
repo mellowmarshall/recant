@@ -260,7 +260,8 @@ fn wrong_inverse(m: &Module, p: &Proc, q: &Proc, start: &[u32], (fuel, budget): 
         wf::check(&inv).expect("checked"),
     );
     let end = run(&cf, Dir::Forward, fuel, budget, start).expect("the forward run ends");
-    let back = run(&ci, Dir::Forward, fuel + 2, budget + 2, &end);
+    // the claim's fuel and budget: the forward run's
+    let back = run(&ci, Dir::Forward, fuel, budget, &end);
     println!(
         "wrong inverse of {} refuted ({} inputs); the interpreter: {start:?} -> {end:?} -> {back:?}",
         p.name,
@@ -277,8 +278,8 @@ fn wrong_inverse(m: &Module, p: &Proc, q: &Proc, start: &[u32], (fuel, budget): 
 /// Wrong inverses of real procedures are refuted: the loop body's `+=`
 /// not inverted (`sum_loop.rc`), and the recursive call not inverted, so a
 /// call would be matched with a call (`fibonacci.rc`); the interpreter
-/// confirms both. And a wrong label map: the two loops of
-/// `nested_loops.rc` swapped.
+/// confirms both. And a wrong label map, the two loops of
+/// `nested_loops.rc` swapped, is refused as not a mirror.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn wrong_mirrors_are_refuted() {
@@ -327,11 +328,7 @@ fn wrong_mirrors_are_refuted() {
         inverse: &q,
         labels,
     };
-    match sim_invert::mirror(&mirror, "nested loops, the loops swapped") {
-        Err(e) => println!("near miss refused: the loops swapped: {e}"),
-        Ok(cert) => {
-            let cex = refuted(&cert);
-            println!("near miss refuted: the loops swapped: {} inputs", cex.len());
-        }
-    }
+    let e = sim_invert::mirror(&mirror, "nested loops, the loops swapped")
+        .expect_err("the loops swapped are not a mirror");
+    println!("near miss refused: the loops swapped: {e}");
 }

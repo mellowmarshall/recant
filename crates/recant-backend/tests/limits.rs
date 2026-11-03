@@ -265,7 +265,8 @@ fn offset_fields_are_used_to_their_exact_limits() {
         |_| {},
         |c| {
             let at = |l: &str| i64::from(c.program.labels[l]);
-            at("p0_exit") - at("main_c0")
+            let callee = recant_backend::Target::Proc(0, recant_mir::ir::Dir::Forward);
+            at(&callee.exit()) - at(&recant_backend::Target::Main.site(0))
         },
         32767,
         &[0, 0],

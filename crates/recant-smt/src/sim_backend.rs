@@ -25,8 +25,9 @@
 //! `SAssert`, does so with any fuel and budget large enough; so the R-MIR
 //! side is the run without fuel or budget, and a segment whose R-MIR run
 //! runs out (a callee that does not end) claims nothing. PISA-T has
-//! neither. A run that fills the stack stops with `TMem`, which the claim
-//! allows anywhere (the backend README's one bound).
+//! neither. A run that fills the stack stops with `TMem` (the backend
+//! README's one bound); the claim allows it only at an activation's own
+//! link word, at most `regs::LINK_WORDS` above its base, or in a callee.
 
 use crate::backend_cert::{BackendError, image};
 use crate::cert::{Certificate, Claim, two_checks};
@@ -48,7 +49,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The claim of [`backend`].
 macro_rules! backend_sim_claim {
     () => {
-        "For every code of the program and every block b of its R-MIR: from the machine at b's start holding b's entry words in the variables' homes (BR 0, r30, r31 and the stack as the code's entry leaves them, every other register and data word 0), the PISA-T run reaches the start of the block the R-MIR run goes to, related to its words, or the code's end (main: HALT, clean, the end words in the homes; a procedure: its return SWAPBR with r30 back, the stack 0 and (c - e) - L in r31); it stops with TCome on a CBNZ on the condition register where the R-MIR run stops with SAssert; or it fills the stack (TMem). A procedure starts after its entry SWAPBR with any link L in r31 and any stack base at least the frame in r30; every call site meets the callee's entry relation and assumes its exit relation."
+        "For every code of the program and every block b of its R-MIR: from the machine at b's start holding b's entry words in the variables' homes (BR 0, r30, r31 and the stack as the code's entry leaves them, every other register and data word 0), the PISA-T run reaches the start of the block the R-MIR run goes to, related to its words, or the code's end (main: HALT, clean, the end words in the homes; a procedure: its return SWAPBR with r30 back, the stack 0 and (c - e) - L in r31); it stops with TCome on a CBNZ on the condition register where the R-MIR run stops with SAssert; or it fills the stack (TMem at an activation's own link word, at most LINK_WORDS above its base, or in a callee). A procedure starts after its entry SWAPBR with any link L in r31 and any stack base at least the frame in r30; every call site meets the callee's entry relation and assumes its exit relation."
     };
 }
 

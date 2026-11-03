@@ -10,8 +10,8 @@
 //! variable shifts from such products.
 
 use crate::rmir::EncodeError;
-use crate::smtlib::{app, eq, ite, lit, mul, not};
-use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
+use crate::smtlib::{Script, Sort, app, eq, ite, lit, mul, not};
+use recant_mir::ir::{BinOp, Expr, Instr, ShiftOp, UpdateOp, Value};
 use std::collections::HashMap;
 
 /// The words a block's expressions read.
@@ -108,5 +108,100 @@ pub(crate) fn update(op: UpdateOp, h: &str, k: &str) -> String {
             "bvor",
             &[&app("bvlshr", &[h, &n]), &app("bvshl", &[h, &back])],
         ),
+    }
+}
+
+/// What a script knows of its words: the ones known to be 0 or 1, and the
+/// steps that undo a defined word.
+#[derive(Default)]
+pub(crate) struct Known {
+    /// The words known to be 0 or 1, each with the `Bool` that it is 1.
+    pub(crate) flags: HashMap<String, String>,
+    /// `(op, w, k)` (`op` by [`tag`]) to `h` when `w` was defined as
+    /// `h op' k` and `op` is [`undoing`] `op'`: `w op k` is `h` itself.
+    undo: HashMap<(char, String, String), String>,
+}
+
+/// Run an update or a swap on the live values `env` of procedure `proc`:
+/// the values it consumes leave `env`, the ones it defines enter it (an
+/// update's word is defined in `s`). An update that undoes the one that
+/// defined its source word (`+` and `-`, `^` and `^`, `rotl` and `rotr`,
+/// with the same operand term) gives back the word before it: these are
+/// identities of 32-bit words, so the terms keep their meaning, and the
+/// inverse of a block folds back to the words it started from. A call is
+/// not run here; it is `Malformed`.
+pub(crate) fn step(
+    s: &mut Script,
+    known: &mut Known,
+    proc: &str,
+    env: &mut HashMap<Value, String>,
+    i: &Instr,
+) -> Result<(), EncodeError> {
+    let read = |env: &HashMap<Value, String>, flags: &HashMap<String, String>, x: &Expr| {
+        let words = Words { proc, env, flags };
+        Ok::<_, EncodeError>((words.expr(x)?, words.flag(x)?))
+    };
+    match i {
+        Instr::Update { op, dst, src, e: x } => {
+            let (k, kflag) = read(env, &known.flags, x)?;
+            let (h, _) = read(env, &known.flags, &Expr::Val(*src))?;
+            env.remove(src);
+            let w = match known.undo.get(&(tag(*op), h.clone(), k.clone())) {
+                Some(before) => before.clone(),
+                None => {
+                    let w = s.define("w", Sort::Bv(32), &update(*op, &h, &k));
+                    // 0 ^ (a 0-or-1 word) is that word
+                    if let (UpdateOp::Xor, Some(f)) = (op, kflag)
+                        && h == lit(32, 0)
+                    {
+                        known.flags.insert(w.clone(), f);
+                    }
+                    known.undo.insert((tag(undoing(*op)), w.clone(), k), h);
+                    w
+                }
+            };
+            env.insert(*dst, w);
+        }
+        Instr::Swap { dst, src } => {
+            let (a, _) = read(env, &known.flags, &Expr::Val(src.0))?;
+            let (b, _) = read(env, &known.flags, &Expr::Val(src.1))?;
+            env.remove(&src.0);
+            env.remove(&src.1);
+            env.insert(dst.0, b);
+            env.insert(dst.1, a);
+        }
+        Instr::Call { .. } => {
+            return Err(EncodeError::Malformed {
+                proc: proc.to_string(),
+                msg: "a call is not an update or a swap".to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The update that gives back `h` after `h op k`, for every word `h` and
+/// operand `k`: the identities of 32-bit words the encoding folds. This is
+/// the encoding's own table, not the inverter's (`recant_mir::invert::op`),
+/// so a wrong inverter cannot make its own certificate fold; the `folds`
+/// test proves each identity with Z3.
+fn undoing(op: UpdateOp) -> UpdateOp {
+    match op {
+        UpdateOp::Add => UpdateOp::Sub,
+        UpdateOp::Sub => UpdateOp::Add,
+        UpdateOp::Xor => UpdateOp::Xor,
+        UpdateOp::Rotl => UpdateOp::Rotr,
+        UpdateOp::Rotr => UpdateOp::Rotl,
+    }
+}
+
+/// A key for an update operator (`UpdateOp` has no hash).
+fn tag(op: UpdateOp) -> char {
+    match op {
+        UpdateOp::Add => '+',
+        UpdateOp::Sub => '-',
+        UpdateOp::Xor => '^',
+        UpdateOp::Rotl => 'l',
+        UpdateOp::Rotr => 'r',
     }
 }

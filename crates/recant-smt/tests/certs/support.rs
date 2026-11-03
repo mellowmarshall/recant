@@ -207,6 +207,18 @@ pub fn compiled_examples() -> Vec<Built> {
     out
 }
 
+/// Every procedure of the examples (the tables and `main`s).
+pub const EXAMPLE_PROCEDURES: usize = 25;
+/// Of those, the ones with a loop or a recursive call (in them or in a
+/// callee), which slice 1's encoder refuses: `called_loop.rc` (`count`,
+/// `main`), `fibonacci.rc` (`fib`, `main`), `rec_in_loop.rc` (`r`,
+/// `main`), `loop_stops.rc`, `nested_loops.rc` and `sum_loop.rc` `main`.
+pub const EXAMPLE_LOOPS: usize = 9;
+/// Every function of the fixture that lifts.
+pub const LIFTED_FUNCTIONS: usize = 20;
+/// Of those, the ones with a loop: `qr_rounds_a`, `ops_loop`, `ops_loops`.
+pub const LIFTED_LOOPS: usize = 3;
+
 /// The lifted functions the backend compiles with the spilled layout:
 /// `crc32_byte`, `crc32::update_byte`, `ops_signed`, `ops_funnel`,
 /// `ops_narrow`, `ops_unsigned` (refused before #141), and the loop

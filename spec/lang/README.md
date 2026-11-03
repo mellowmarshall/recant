@@ -150,6 +150,7 @@ Each example states its results in `// run: START -> RESULT` lines (with `with f
 | `called_loop.rc` | a loop inside a called procedure: its budget is the callee's fuel, not the run's budget |
 | `assert_call.rc` | an `if` whose exit assertion can be false (`SAssert`), with a `call` in one arm |
 | `spill_call.rc` | thirty variables, more than fit in registers, across nested calls: the backend spills nine to its frame below the stack |
+| `rec_in_loop.rc` | a recursive call inside a loop: the loop, the call and the saved link in one procedure; a nested loop entry that stops with `SAssert` |
 
 `chacha_quarter_round.rc` writes the twelve steps as one sequence; core.bend groups them in four `qstep` calls, so its term is grouped differently but runs the same.
 

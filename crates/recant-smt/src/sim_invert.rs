@@ -1,0 +1,378 @@
+//! The `invert` certificate by simulation, for every procedure, loops and
+//! recursion included (crate README, Simulation certificates).
+//!
+//! The relation comes from the inverter's structure: the inverse of a
+//! procedure ([`recant_mir::invert::proc`]) has the same labels, each
+//! block's head and tail swapped. So a run of the procedure at label `L`
+//! with words `w` is related to a run of the inverse at `L` with `w`; the
+//! cut points are the labels, and each segment between two of them is one
+//! block. For every block `b`, from free words and a free entry, the
+//! solver proves: if `b` runs (its entry assertion holds and its calls
+//! end), the block of the inverse entered where `b` leaves runs, and it
+//! leaves where `b` was entered with the words `b` was entered with. The
+//! same with the procedure and the inverse swapped.
+//!
+//! **Calls, by induction over depth.** Each call is cut: a call of `q` in
+//! direction `d` gives free words and a free `Bool` that it ends. A call
+//! of `q` in the other direction in the mirrored block may assume `q`'s
+//! own claim: if its words are the ones the first call gave, it ends with
+//! the words the first call had. Each certificate proves that claim for
+//! its procedure, assuming it for every call, so it holds at every depth:
+//! a callee runs with one unit of fuel less (core.bend `exec`).
+//!
+//! **Fuel and budget.** The proof is about words and labels; fuel and the
+//! iteration budget follow from the structure, which this module checks
+//! (not the solver): the mirrored block of every link has the same labels
+//! and the same region (`if` or loop). A forward run that ends passes a
+//! sequence of labels; the inverse run from its end passes the same labels
+//! in reverse, so it enters the same loops at the same depth, returns to
+//! each loop's top as often, and makes the same calls at the same fuel. It
+//! therefore ends with the same fuel and budget. A run that stops (fuel,
+//! budget, an assertion) or never ends is outside the claim.
+
+use crate::cert::{Certificate, Claim, two_checks};
+use crate::rmir::{EncodeError, Target};
+use crate::rmir_block::{Blocks, Called, Calls, Exit, Via};
+use crate::smtlib::{Script, Sort, and, app, eq, ite, not};
+use recant_mir::invert;
+use recant_mir::ir::{Dir, Label, Link, Proc};
+use recant_mir::wf::Checked;
+use std::collections::HashMap;
+use std::fmt;
+
+/// Why an `invert` simulation certificate is not made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InvertError {
+    /// The R-MIR is not as a checked module has it.
+    Rmir(EncodeError),
+    /// The inverse is not the mirror of the procedure at a link (the
+    /// labels or the region differ), so the fuel argument fails.
+    NotMirror(String),
+}
+
+impl fmt::Display for InvertError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            InvertError::Rmir(e) => write!(f, "R-MIR: {e}"),
+            InvertError::NotMirror(m) => write!(f, "not a mirror: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for InvertError {}
+
+impl From<EncodeError> for InvertError {
+    fn from(e: EncodeError) -> Self {
+        InvertError::Rmir(e)
+    }
+}
+
+/// The claim of [`invert`].
+macro_rules! invert_claim {
+    () => {
+        "For every block b of the procedure and of its inverse, every entry and all words: if b runs from its entry (its entry assertion holds and its calls end), the mirrored block, entered where b leaves with b's end words, runs and leaves where b was entered with the words b was entered with. A call may assume the callee's claim at the words the mirrored call gave."
+    };
+}
+
+/// A procedure and its inverse, with the label of the inverse that each
+/// label of the procedure is.
+#[derive(Clone, Debug)]
+pub struct Mirror<'p> {
+    /// The procedure.
+    pub forward: &'p Proc,
+    /// Its inverse.
+    pub inverse: &'p Proc,
+    /// The inverse's label for each of the procedure's labels.
+    pub labels: HashMap<Label, Label>,
+}
+
+/// The `invert` certificate of `target` of `c`: the inverse is
+/// [`invert::proc`], with the same labels.
+#[doc = invert_claim!()]
+/// The premise, which must be `sat`, is that every block can run.
+pub fn invert(c: &Checked, target: Target, name: &str) -> Result<Certificate, InvertError> {
+    let m = c.module();
+    let p = match target {
+        Target::Main => &m.main,
+        Target::Proc(i) => m.procs.get(i).ok_or_else(|| {
+            InvertError::Rmir(EncodeError::Malformed {
+                proc: name.to_string(),
+                msg: format!("no procedure {i}"),
+            })
+        })?,
+    };
+    let q = invert::proc(p);
+    let labels = p
+        .blocks
+        .iter()
+        .flat_map(|b| b.head.labels())
+        .map(|l| (*l, *l))
+        .collect();
+    mirror(
+        &Mirror {
+            forward: p,
+            inverse: &q,
+            labels,
+        },
+        name,
+    )
+}
+
+/// The `invert` certificate of a procedure against an inverse with its
+/// label map (the claim of [`invert`]).
+pub fn mirror(m: &Mirror, name: &str) -> Result<Certificate, InvertError> {
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt invert certificate (simulation): {name}\nclaim: {}\nthe first check-sat (every block can run) must be sat, the second unsat",
+        invert_claim!()
+    ));
+    let back: HashMap<Label, Label> = m.labels.iter().map(|(a, b)| (*b, *a)).collect();
+    let mut q = Query {
+        blocks: Blocks::default(),
+        inputs: Vec::new(),
+        runs: Vec::new(),
+        claims: Vec::new(),
+    };
+    for (tag, a, b, map) in [
+        ("f", m.forward, m.inverse, &m.labels),
+        ("b", m.inverse, m.forward, &back),
+    ] {
+        for k in 0..a.blocks.len() {
+            q.block(&mut s, &format!("{tag}{k}"), a, k, b, map)?;
+        }
+    }
+    let mut premises = s.clone();
+    premises.assert_named("every_block_can_run", &and(&q.runs));
+    s.assert_named("mirror_fails", &not(&and(&q.claims)));
+    Ok(Certificate {
+        claim: Claim::InvertSim,
+        name: name.to_string(),
+        query: two_checks(&premises, &s),
+        inputs: q.inputs,
+    })
+}
+
+/// The query under construction.
+struct Query {
+    blocks: Blocks,
+    /// Every declared input, for the counterexample.
+    inputs: Vec<String>,
+    /// For each block: the `Bool` that it runs.
+    runs: Vec<String>,
+    /// For each block: its claim.
+    claims: Vec<String>,
+}
+
+impl Query {
+    fn declare(&mut self, s: &mut Script, name: String, sort: Sort) -> String {
+        let n = s.declare(&name, sort);
+        self.inputs.push(n.clone());
+        n
+    }
+
+    /// The obligation of block `k` of `a`, mirrored in `b` by `map`.
+    fn block(
+        &mut self,
+        s: &mut Script,
+        tag: &str,
+        a: &Proc,
+        k: usize,
+        b: &Proc,
+        map: &HashMap<Label, Label>,
+    ) -> Result<(), InvertError> {
+        let blk = &a.blocks[k];
+        let words: Vec<String> = (0..blk.head.values().len())
+            .map(|i| self.declare(s, format!("{tag}_x{i}"), Sort::Bv(32)))
+            .collect();
+        let via = match &blk.head {
+            Link::Ends(_) => Via::Begin,
+            Link::Jump(l, _) => Via::Label(*l),
+            Link::Fork(_) => Via::First(self.declare(s, format!("{tag}_first"), Sort::Bool)),
+        };
+        let entered = self.blocks.assertion(s, &a.name, &blk.head, &via, &words)?;
+        let mut first = Record {
+            tag: tag.to_string(),
+            made: Vec::new(),
+            inputs: Vec::new(),
+        };
+        let one = self.blocks.run(s, &mut first, &a.name, blk, &words)?;
+        self.inputs.append(&mut first.inputs);
+        let mut runs = vec![entered];
+        runs.extend(one.calls.iter().map(|c| c.ok.clone()));
+        let runs = and(&runs);
+        // the mirrored block, entered where this one leaves
+        let (k2, via2) = enter(b, &one.exit, map)?;
+        let blk2 = &b.blocks[k2];
+        let entered2 = self
+            .blocks
+            .assertion(s, &b.name, &blk2.head, &via2, &one.words)?;
+        let mut second = Match {
+            tag: tag.to_string(),
+            made: &first.made,
+            inputs: Vec::new(),
+        };
+        let two = self.blocks.run(s, &mut second, &b.name, blk2, &one.words)?;
+        self.inputs.append(&mut second.inputs);
+        let mut back = vec![entered2, left_by(&two.exit, &blk.head, &via, map)?];
+        back.extend(two.calls.iter().map(|c| c.ok.clone()));
+        back.extend(two.words.iter().zip(&words).map(|(x, y)| eq(x, y)));
+        self.claims.push(app("=>", &[&runs, &and(&back)]));
+        self.runs.push(runs);
+        Ok(())
+    }
+}
+
+/// The block of `b` a run enters when it leaves by `exit`, and how.
+fn enter(b: &Proc, exit: &Exit, map: &HashMap<Label, Label>) -> Result<(usize, Via), InvertError> {
+    let at = |l: &Label| {
+        map.get(l)
+            .copied()
+            .ok_or_else(|| InvertError::NotMirror(format!("L{} has no mirrored label", l.0)))
+    };
+    let find = |want: &dyn Fn(&Link) -> bool| {
+        b.blocks.iter().position(|x| want(&x.head)).ok_or_else(|| {
+            InvertError::NotMirror(format!("no block of the mirror enters at {exit:?}"))
+        })
+    };
+    Ok(match exit {
+        Exit::End => (find(&|h| matches!(h, Link::Ends(_)))?, Via::Begin),
+        Exit::Jump(l) => {
+            let l = at(l)?;
+            (
+                find(&|h| matches!(h, Link::Jump(m, _) if *m == l))?,
+                Via::Label(l),
+            )
+        }
+        Exit::Fork {
+            labels,
+            region,
+            first,
+        } => {
+            let ls = [at(&labels[0])?, at(&labels[1])?];
+            let k = find(&|h| matches!(h, Link::Fork(f) if f.labels == ls && f.region == *region))?;
+            (k, Via::First(first.clone()))
+        }
+    })
+}
+
+/// A `Bool`: the mirrored block leaves by `exit` where the first block
+/// was entered (at `head` by `via`).
+fn left_by(
+    exit: &Exit,
+    head: &Link,
+    via: &Via,
+    map: &HashMap<Label, Label>,
+) -> Result<String, InvertError> {
+    let at = |l: &Label| map.get(l).copied();
+    let wrong = || {
+        InvertError::NotMirror(format!(
+            "the mirror leaves by {exit:?}, not back at {head:?}"
+        ))
+    };
+    match (exit, head, via) {
+        (Exit::End, Link::Ends(_), _) => Ok("true".to_string()),
+        (Exit::Jump(m), Link::Jump(l, _), _) if at(l) == Some(*m) => Ok("true".to_string()),
+        (
+            Exit::Fork {
+                labels,
+                region,
+                first,
+            },
+            Link::Fork(f),
+            Via::First(v),
+        ) if f.region == *region
+            && at(&f.labels[0]) == Some(labels[0])
+            && at(&f.labels[1]) == Some(labels[1]) =>
+        {
+            Ok(eq(first, v))
+        }
+        _ => Err(wrong()),
+    }
+}
+
+/// The calls of the first block: free words and a free `Bool` each.
+struct Record {
+    tag: String,
+    /// Each call made: its procedure, direction, words in and out, and
+    /// the `Bool` that it ends.
+    made: Vec<(usize, Dir, Vec<String>, Called)>,
+    inputs: Vec<String>,
+}
+
+impl Calls for Record {
+    fn call(
+        &mut self,
+        s: &mut Script,
+        dir: Dir,
+        proc: usize,
+        args: &[String],
+    ) -> Result<Called, EncodeError> {
+        let n = self.made.len();
+        let mut decl = |name: String, sort| {
+            let d = s.declare(&name, sort);
+            self.inputs.push(d.clone());
+            d
+        };
+        let ok = decl(format!("{}_c{n}_ok", self.tag), Sort::Bool);
+        let results = (0..args.len())
+            .map(|i| decl(format!("{}_c{n}_r{i}", self.tag), Sort::Bv(32)))
+            .collect();
+        let c = Called {
+            assert: not(&ok),
+            ok,
+            results,
+        };
+        self.made.push((proc, dir, args.to_vec(), c.clone()));
+        Ok(c)
+    }
+}
+
+/// The calls of the mirrored block: a call that undoes one of the first
+/// block's calls (the same procedure, the other direction, on the words
+/// it gave) ends with that call's words in, by the callee's claim; any
+/// other call has free words and a free `Bool`.
+struct Match<'r> {
+    tag: String,
+    made: &'r [(usize, Dir, Vec<String>, Called)],
+    inputs: Vec<String>,
+}
+
+impl Calls for Match<'_> {
+    fn call(
+        &mut self,
+        s: &mut Script,
+        dir: Dir,
+        proc: usize,
+        args: &[String],
+    ) -> Result<Called, EncodeError> {
+        let n = self.inputs.len();
+        let mut decl = |name: String, sort| {
+            let d = s.declare(&name, sort);
+            self.inputs.push(d.clone());
+            d
+        };
+        let mut ok = decl(format!("{}_m{n}_ok", self.tag), Sort::Bool);
+        let mut results: Vec<String> = (0..args.len())
+            .map(|i| decl(format!("{}_m{n}_r{i}", self.tag), Sort::Bv(32)))
+            .collect();
+        for (p, d, a, c) in self.made.iter().rev() {
+            if *p != proc || d.flip() != dir || a.len() != args.len() {
+                continue;
+            }
+            let mut same = vec![c.ok.clone()];
+            same.extend(args.iter().zip(&c.results).map(|(x, y)| eq(x, y)));
+            let same = and(&same);
+            ok = ite(&same, "true", &ok);
+            results = results
+                .iter()
+                .zip(a)
+                .map(|(r, x)| ite(&same, x, r))
+                .collect();
+        }
+        Ok(Called {
+            assert: not(&ok),
+            ok,
+            results,
+        })
+    }
+}

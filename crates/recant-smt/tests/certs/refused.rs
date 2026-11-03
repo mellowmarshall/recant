@@ -5,7 +5,7 @@
 //! (a cycle), read by `recant_smt::llvm_ir`, never from the R-MIR form the
 //! encoder reads.
 
-use crate::support::{demangled, examples, ir, lifted, targets};
+use crate::support::{LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled, examples, ir, lifted, targets};
 use recant_mir::ir::Dir;
 use recant_mir::wf;
 use recant_smt::llvm_bv::{self, LlvmError};
@@ -42,7 +42,8 @@ fn calls(body: &[Stmt], out: &mut Vec<String>, looped: &mut bool) {
 }
 
 /// The shape of `name` in `p`, following its calls depth first, as the
-/// encoder inlines them: the first loop or repeated call found decides.
+/// encoder inlines them: the first loop or repeated call found decides, a
+/// procedure's own loop before its calls.
 fn shape(p: &Program, name: &str, stack: &mut Vec<String>) -> Shape {
     if stack.iter().any(|s| s == name) {
         return Shape::Recursion;
@@ -54,6 +55,10 @@ fn shape(p: &Program, name: &str, stack: &mut Vec<String>) -> Shape {
         .expect("a procedure");
     let (mut callees, mut looped) = (Vec::new(), false);
     calls(&proc.body, &mut callees, &mut looped);
+    // the encoder looks for a loop in the procedure before it inlines a call
+    if looped {
+        return Shape::Loop;
+    }
     stack.push(name.to_string());
     let mut out = Shape::Straight;
     for c in callees {
@@ -66,10 +71,7 @@ fn shape(p: &Program, name: &str, stack: &mut Vec<String>) -> Shape {
         }
     }
     stack.pop();
-    match (looped, out) {
-        (true, Shape::Straight) => Shape::Loop,
-        (_, s) => s,
-    }
+    out
 }
 
 #[test]
@@ -147,5 +149,9 @@ fn lift_queries_are_the_same_on_every_build() {
             built += 1;
         }
     }
-    assert_eq!(built, 17, "loop-free lifted functions");
+    assert_eq!(
+        built,
+        LIFTED_FUNCTIONS - LIFTED_LOOPS,
+        "loop-free lifted functions"
+    );
 }

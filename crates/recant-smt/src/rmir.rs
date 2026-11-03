@@ -19,10 +19,10 @@
 //! happen on a checked module (core law L3), so the encoder takes only
 //! [`Checked`] modules.
 
-use crate::rmir_word::{Words, truth, update};
-use crate::smtlib::{Script, Sort, and, app, ite, lit, not, or};
+use crate::rmir_word::{Known, Words, step, truth};
+use crate::smtlib::{Script, Sort, and, app, ite, not, or};
 use recant_mir::invert;
-use recant_mir::ir::{Dir, Instr, Label, Link, Module, Proc, Region, UpdateOp, Value};
+use recant_mir::ir::{Dir, Instr, Label, Link, Module, Proc, Region, Value};
 use recant_mir::wf::Checked;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -115,7 +115,7 @@ pub fn encode(
         m,
         s,
         stack,
-        flags: HashMap::new(),
+        known: Known::default(),
     };
     e.proc(p, dir, start.to_vec())
 }
@@ -126,8 +126,8 @@ struct Enc<'a> {
     m: &'a Module,
     s: &'a mut Script,
     stack: Vec<usize>,
-    /// The words known to be 0 or 1: each with the `Bool` that it is 1.
-    flags: HashMap<String, String>,
+    /// What is known of the words.
+    known: Known,
 }
 
 /// What reaches a label: the guard and the words passed.
@@ -254,7 +254,7 @@ impl<'p> Body<'p> {
                 Link::Ends(_) => end = Some(words),
                 Link::Jump(l, _) => self.reach(*l, (guard, words), &mut queue)?,
                 Link::Fork(f) => {
-                    let c = truth(&self.words(&env, &e.flags).expr(&f.cond)?);
+                    let c = truth(&self.words(&env, &e.known.flags).expr(&f.cond)?);
                     let t = e.guard(and(&[guard.clone(), c.clone()]));
                     let n = e.guard(and(&[guard, not(&c)]));
                     self.reach(f.labels[0], (t, words.clone()), &mut queue)?;
@@ -297,9 +297,11 @@ impl<'p> Body<'p> {
                         true => a.clone(),
                         false => {
                             let w = e.word(&ite(&g0, a, b));
-                            if let (Some(fa), Some(fb)) = (e.flags.get(a), e.flags.get(b)) {
+                            if let (Some(fa), Some(fb)) =
+                                (e.known.flags.get(a), e.known.flags.get(b))
+                            {
                                 let f = ite(&g0, fa, fb);
-                                e.flags.insert(w.clone(), f);
+                                e.known.flags.insert(w.clone(), f);
                             }
                             w
                         }
@@ -315,7 +317,7 @@ impl<'p> Body<'p> {
         let env: HashMap<Value, String> = vals.iter().copied().zip(words).collect();
         if let (Link::Fork(f), Some(g0)) = (head, first) {
             // the join's assertion must be true exactly after the true arm
-            let c = truth(&self.words(&env, &e.flags).expr(&f.cond)?);
+            let c = truth(&self.words(&env, &e.known.flags).expr(&f.cond)?);
             let wrong = app("xor", &[&g0, &c]);
             self.stops.push(e.guard(and(&[guard.clone(), wrong])));
         }
@@ -346,26 +348,8 @@ impl<'p> Body<'p> {
         i: &Instr,
     ) -> Result<(), EncodeError> {
         match i {
-            Instr::Update { op, dst, src, e: x } => {
-                let words = self.words(env, &e.flags);
-                let (k, kflag) = (words.expr(x)?, words.flag(x)?);
-                let h = self.read(env, *src)?;
-                env.remove(src);
-                let w = e.word(&update(*op, &h, &k));
-                // 0 ^ (a 0-or-1 word) is that word
-                if let (UpdateOp::Xor, Some(f)) = (op, kflag)
-                    && h == lit(32, 0)
-                {
-                    e.flags.insert(w.clone(), f);
-                }
-                env.insert(*dst, w);
-            }
-            Instr::Swap { dst, src } => {
-                let (a, b) = (self.read(env, src.0)?, self.read(env, src.1)?);
-                env.remove(&src.0);
-                env.remove(&src.1);
-                env.insert(dst.0, b);
-                env.insert(dst.1, a);
+            Instr::Update { .. } | Instr::Swap { .. } => {
+                step(e.s, &mut e.known, &self.p.name, env, i)?;
             }
             Instr::Call {
                 dir,

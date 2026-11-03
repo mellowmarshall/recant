@@ -12,7 +12,8 @@
 //! [`backend_back`]; the same text heads each query.
 
 use crate::cert::{Certificate, Claim, two_checks};
-use crate::pisa::{self, Image, Mach, Merged, PisaError, Stop, Why};
+use crate::pisa::{self, Image, Mach, PisaError, Stop, Why};
+use crate::pisa_merge::{Merged, merged};
 use crate::pisa_word::{Val, Words};
 use crate::rmir::{self, EncodeError, Target};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
@@ -194,7 +195,7 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
         .filter(|t| t.instr.field("s") == Ok(cond))
         .map(|t| t.guard.clone())
         .collect();
-    let m = pisa::merged(&mut w, &done);
+    let m = merged(&mut w, &done);
     let mut ends = vec![m.any.clone()];
     ends.extend(
         homes(p)
@@ -231,13 +232,13 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
     let mut w = Words::new(&mut s);
     let fwd = forward(&mut w, p, &x)?;
     let starts = fwd.iter().map(|t| (t.guard.clone(), t.m.clone())).collect();
-    let can_halt = pisa::merged(&mut w, &halted(p, &fwd)).any;
+    let can_halt = merged(&mut w, &halted(p, &fwd)).any;
     let back = pisa::run(&mut w, image(p)?, Dir::Backward, starts).map_err(BackendError::Pisa)?;
     let done: Vec<&Stop> = back
         .iter()
         .filter(|t| t.why == Why::TPc && t.m.pc == 0 && t.m.br == 0)
         .collect();
-    let m = pisa::merged(&mut w, &done);
+    let m = merged(&mut w, &done);
     let mut claim = vec![m.any.clone()];
     claim.extend(
         homes(p)

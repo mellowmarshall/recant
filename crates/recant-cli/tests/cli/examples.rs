@@ -132,7 +132,8 @@ fn mir_and_build_print_the_stage_crates_text() {
         let asm = compile(&c).expect("the example compiles").asm;
         assert_eq!(built.out, asm, "{}", ex.file);
         let a = assemble(&built.out).unwrap_or_else(|e| panic!("{}: {e}", ex.file));
-        assert!(a.labels.contains_key("main_halt"), "{}", ex.file);
+        let halt = recant_backend::Target::Main.exit();
+        assert!(a.labels.contains_key(&halt), "{}", ex.file);
         let out = Temp::new(&format!("build-{}.s", ex.file));
         let to = recant(&["build", p, "-o", out.path().to_str().expect("UTF-8")]);
         assert_eq!(

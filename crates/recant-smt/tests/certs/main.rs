@@ -5,8 +5,10 @@
 mod backend;
 mod constant;
 mod encoder;
+mod folds;
 mod pisa;
 mod proofs;
 mod refused;
+mod sim;
 mod support;
 mod words;

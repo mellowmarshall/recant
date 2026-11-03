@@ -114,7 +114,7 @@ fn agree(
     let img = image(p).expect("an image");
     let stops = pisa::run(&mut w, img, dir, vec![("true".to_string(), start)])
         .unwrap_or_else(|e| panic!("{} {dir:?}: {e}", b.name));
-    let m = pisa::merged(&mut w, &stops.iter().collect::<Vec<_>>());
+    let m = recant_smt::pisa_merge::merged(&mut w, &stops.iter().collect::<Vec<_>>());
     let mut shown = vec![w.s.define("o", Sort::Bool, &m.any)];
     shown.push(w.s.define("o", Sort::Bv(8), &m.why));
     for t in [&m.pc, &m.br]

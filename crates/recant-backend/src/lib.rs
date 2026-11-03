@@ -95,8 +95,36 @@ impl Target {
         }
     }
 
+    /// The asm label of the target's entry, the `SWAPBR` a call jumps to
+    /// (`main` is never called: it starts at program index 0).
+    pub fn entry(self) -> String {
+        format!("{}_entry", self.prefix())
+    }
+
+    /// The asm label of the target's end: `main`'s `HALT`, or a
+    /// procedure's return `SWAPBR`.
+    pub fn exit(self) -> String {
+        match self {
+            Target::Main => "main_halt".to_string(),
+            _ => format!("{}_exit", self.prefix()),
+        }
+    }
+
+    /// The asm label of the `n`-th call site of the target's code (in
+    /// emission order), its `SWAPBR`.
+    pub fn site(self, n: usize) -> String {
+        format!("{}_c{n}", self.prefix())
+    }
+
+    /// The asm label of the body start of block `k` of the target's R-MIR
+    /// code ([`flow`]): after the block's head code, where BR and every
+    /// register but the variables' homes, r30 and r31 are 0.
+    pub fn body(self, k: usize) -> String {
+        format!("{}_b{k}", self.prefix())
+    }
+
     /// The R-MIR code of the target: `main`, the procedure, or its inverse.
-    fn code(self, m: &Module) -> Option<Proc> {
+    pub fn code(self, m: &Module) -> Option<Proc> {
         match self {
             Target::Main => Some(m.main.clone()),
             Target::Proc(i, Dir::Forward) => m.procs.get(i).cloned(),

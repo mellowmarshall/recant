@@ -49,10 +49,13 @@ pub fn link() -> Reg {
 /// The last register the variables, the condition register and the
 /// temporaries may use.
 pub const LAST_FREE: u32 = 29;
-/// The data words of the call stack (one word per active call of a
+/// The data words of the call stack ([`LINK_WORDS`] per active call of a
 /// procedure that calls; the stack's word 0 is never used). A deeper
 /// recursion stops with `TMem`. A spilled layout's frame comes below it.
 pub const DATA_WORDS: usize = 4096;
+/// The stack words of one active call of a procedure that calls: its
+/// saved link (`ADDI r30, LINK_WORDS; EXCH r31, [r30]` after its entry).
+pub const LINK_WORDS: u32 = 1;
 /// The fewest pool registers of a spilled layout.
 pub const POOL: u32 = 6;
 /// The most variables a spilled layout keeps in registers.
@@ -174,6 +177,15 @@ impl Layout {
     /// The frame's words (0 for a registers-only layout).
     pub fn frame(self) -> u32 {
         (self.vars - self.resident) as u32 + self.slots
+    }
+
+    /// The stack pointer of `main` between its first and its last
+    /// instruction: past the frame (`main` starts with `ADDI r30, S` and
+    /// ends with `ADDI r30, -S` when S > 0). It is the base of the first
+    /// active call; each call of a procedure that calls takes
+    /// [`LINK_WORDS`] more above its base.
+    pub fn stack_start(self) -> u32 {
+        self.frame()
     }
 
     /// The data memory's words: the frame (after the unused word 0) below

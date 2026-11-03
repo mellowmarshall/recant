@@ -12,6 +12,7 @@
 use crate::pisa::{Mach, PisaError, Why};
 use crate::pisa_decode::Decoded;
 use crate::pisa_word::{Bin, Cond, Val, Words};
+use crate::smtlib::{app, lit};
 use recant_mir::ir::Dir;
 
 /// What one outcome of a step does.
@@ -103,22 +104,77 @@ fn guard(m: &Mach, i: &Decoded, mem: usize) -> Result<Option<Why>, PisaError> {
     } else if matches!(i.name, "ISwap" | "ICswap") && f("b")? == 0 {
         Some(Why::TZero)
     } else if matches!(i.name, "IExch" | "IMxor") {
-        let at = address(m, f("a")?)?;
-        (at as usize >= mem).then_some(Why::TMem)
+        match address(m, f("a")?)? {
+            Addr::Abs(at) => (at as usize >= mem).then_some(Why::TMem),
+            // decided by the base (`exec`)
+            Addr::Rel(_) => None,
+        }
     } else {
         None
     };
     Ok(why)
 }
 
-/// The data address in register `a`: a constant, or the run is refused.
-fn address(m: &Mach, a: u32) -> Result<u32, PisaError> {
-    match m.reg(a) {
-        Val::C(v) => Ok(v),
-        Val::T(_) => Err(PisaError::Unsupported {
-            at: m.pc,
-            what: format!("a data address in r{a} that depends on the start store"),
-        }),
+/// A data address: a constant, or an offset above a free stack base.
+enum Addr {
+    Abs(u32),
+    Rel(u32),
+}
+
+/// The data address in register `a`: a constant, or, on a machine with a
+/// free stack base, r30's offset above it (at least 1: the words at and
+/// below the base are the callers'). Anything else is refused, and so is
+/// an absolute address above the frame there, which may meet the stack.
+fn address(m: &Mach, a: u32) -> Result<Addr, PisaError> {
+    let refuse = |what: String| Err(PisaError::Unsupported { at: m.pc, what });
+    match (m.reg(a), &m.stack) {
+        (Val::C(k), Some(st)) if a == st.reg && (1..1 << 31).contains(&k) => Ok(Addr::Rel(k)),
+        (Val::C(k), Some(st)) if a == st.reg => refuse(format!(
+            "the stack word at the base + {k}, at or below the base, which the callers own"
+        )),
+        (Val::C(v), Some(st)) if v > st.frame => refuse(format!(
+            "the data word {v}, above the frame (it may be a stack word)"
+        )),
+        (Val::C(v), _) => Ok(Addr::Abs(v)),
+        (Val::T(_), _) => refuse(format!(
+            "a data address in r{a} that depends on the start store"
+        )),
+    }
+}
+
+/// On a machine with a free stack base, the stack pointer may only move by
+/// `ADDI` and address `EXCH`/`MXOR`; any other use of it is refused, since
+/// its word is the base plus a constant, not a constant.
+fn stack_use(m: &Mach, i: &Decoded) -> Result<(), PisaError> {
+    let Some(st) = &m.stack else {
+        return Ok(());
+    };
+    for name in ["d", "s", "a", "b", "c"] {
+        let allowed = matches!((name, i.name), ("d", "IAddi") | ("a", "IExch" | "IMxor"));
+        if i.field(name) == Ok(st.reg) && !allowed {
+            return Err(PisaError::Unsupported {
+                at: m.pc,
+                what: format!(
+                    "`{}` uses r{} as `{name}` over a free stack base",
+                    i.name, st.reg
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The condition that the stack word at base + `k` is in the memory.
+fn in_memory(m: &Mach, k: u32, mem: usize) -> Cond {
+    match &m.stack {
+        Some(st) => Cond::S(app(
+            "bvult",
+            &[
+                &app("bvadd", &[&st.base, &lit(32, u64::from(k))]),
+                &lit(32, mem as u64),
+            ],
+        )),
+        None => Cond::K(true),
     }
 }
 
@@ -187,13 +243,19 @@ fn plain(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Mach, PisaErr
             (d, w.rotate(&m.reg(d), (i.name == "IRotl") != back, sh))
         }
         "IExch" | "IMxor" => {
-            let (d, at) = (f("d")?, address(m, f("a")?)?);
+            let d = f("d")?;
+            let (words, old) = match (address(m, f("a")?)?, out.stack.as_mut()) {
+                (Addr::Rel(k), Some(st)) => (&mut st.words, k),
+                (Addr::Abs(at), _) => (&mut out.mem, at),
+                (Addr::Rel(_), None) => unreachable!("a relative address needs a stack"),
+            };
+            let word = words.get(&old).cloned().unwrap_or(Val::C(0));
             match i.name {
                 "IExch" => {
-                    out.mem.insert(at, m.reg(d));
-                    (d, m.word(at))
+                    words.insert(old, m.reg(d));
+                    (d, word)
                 }
-                _ => (d, w.bin(Bin::Xor, &m.reg(d), &m.word(at))),
+                _ => (d, w.bin(Bin::Xor, &m.reg(d), &word)),
             }
         }
         other => {
@@ -217,6 +279,7 @@ pub(crate) fn exec(
     mem: usize,
 ) -> Result<Outcomes, PisaError> {
     let f = |n: &str| i.field(n).map_err(PisaError::Spec);
+    stack_use(m, i)?;
     let back = dir == Dir::Backward;
     // a branch and its come-from swap roles backward
     let branch = |kind: &str| kind.starts_with("IC") == back;
@@ -261,7 +324,16 @@ pub(crate) fn exec(
         }
         _ => match guard(m, i, mem)? {
             Some(why) => stop(why),
-            None => one(Effect::Run(plain(w, m, i, dir)?)),
+            None => {
+                let run = Effect::Run(plain(w, m, i, dir)?);
+                match matches!(i.name, "IExch" | "IMxor") {
+                    true => match address(m, f("a")?)? {
+                        Addr::Rel(k) => split(in_memory(m, k, mem), run, Effect::Stop(Why::TMem)),
+                        Addr::Abs(_) => one(run),
+                    },
+                    false => one(run),
+                }
+            }
         },
     })
 }

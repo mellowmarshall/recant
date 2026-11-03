@@ -43,7 +43,7 @@ use crate::rmir_block::{Blocks, Called, Calls, Exit, Via};
 use crate::sim_call::{Call, Callee, Note, Segment};
 use crate::sim_relation::{Frame, Relation};
 use crate::smtlib::{Script, Sort, and, app, lit, not, or};
-use recant_backend::regs::{LINK_WORDS, link, stack};
+use recant_backend::regs::{DATA_WORDS, LINK_WORDS, link, stack};
 use recant_backend::{Compiled, Target};
 use recant_mir::ir::{Dir, Instr, Link, Proc};
 use recant_mir::wf::Checked;
@@ -100,6 +100,10 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
     for ci in 0..rel.codes.len() {
         q.code(&mut w, ci)?;
     }
+    // the stack holds what the README says: DATA_WORDS words from main's
+    // stack start to the end of the memory
+    let capacity = q.img.mem.checked_sub(q.start as usize) == Some(DATA_WORDS);
+    q.claims.push(capacity.to_string());
     let facts = and(&q.facts);
     let mut premises = w.s.clone();
     premises.assert_named("stack_bases", &facts);
@@ -284,7 +288,11 @@ impl Query<'_> {
                 });
         }
         // the claims
-        let full = or(&self.full(&ends, &hook.notes));
+        let calls = p
+            .blocks
+            .iter()
+            .any(|b| b.body.iter().any(|i| matches!(i, Instr::Call { .. })));
+        let full = or(&self.full(&ends, &hook.notes, calls));
         let (mut runs, mut claims) = (Vec::new(), Vec::new());
         let begin = p
             .blocks
@@ -419,12 +427,14 @@ impl Query<'_> {
     }
 
     /// The guards of the paths that fill the stack: a callee that does, or
-    /// an activation's own stack word past the memory (at most
-    /// `regs::LINK_WORDS` above its base; a word further up is no excuse).
-    fn full(&self, ends: &Ends, notes: &[Note]) -> Vec<String> {
+    /// the activation's own link word past the memory (at most
+    /// `regs::LINK_WORDS` above its base, and only in a code that calls: a
+    /// code without call sites takes no stack word, so it never fills it).
+    fn full(&self, ends: &Ends, notes: &[Note], calls: bool) -> Vec<String> {
         let sp = stack().bits();
         let mem = ends.stops.iter().filter(|t| {
-            t.why == Why::TMem
+            calls
+                && t.why == Why::TMem
                 && t.m.stack.is_some()
                 && matches!(t.instr.name, "IExch" | "IMxor")
                 && t.instr.field("a") == Ok(sp)

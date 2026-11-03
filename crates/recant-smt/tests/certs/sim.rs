@@ -265,6 +265,65 @@ fn a_main_that_starts_the_stack_near_its_top_is_refuted() {
     );
 }
 
+/// `p` with the procedure `leaf`, which makes no call, saving its link on
+/// the stack anyway, as a procedure that calls does (review mutant M4): the
+/// program still computes, but a leaf then takes a stack word.
+fn leaf_saves_link(
+    p: &recant_backend::Compiled,
+    leaf: recant_backend::Target,
+) -> recant_backend::Compiled {
+    let (entry, exit) = (leaf.entry(), leaf.exit());
+    let mut asm = String::new();
+    for line in p.asm.lines() {
+        if line.trim() == format!("ADDI r31, {exit} - {entry}") {
+            asm += "    EXCH r31, [r30]\n    ADDI r30, -1\n";
+        }
+        asm += line;
+        asm += "\n";
+        if line == format!("{entry}: SWAPBR r31") {
+            asm += "    ADDI r30, 1\n    EXCH r31, [r30]\n";
+        }
+    }
+    assert_ne!(
+        asm,
+        format!("{}\n", p.asm.trim_end()),
+        "the leaf is in the program"
+    );
+    let program = recant_emu::asm::assemble(&asm).expect("assembles");
+    recant_backend::Compiled {
+        asm,
+        program,
+        layout: p.layout,
+    }
+}
+
+/// A procedure that makes no call may not fill the stack: `sum_loop.rc
+/// main` with its callee `add` saving a link is refuted, though it
+/// computes the same (recant-emu agrees on the run line).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_leaf_that_takes_a_stack_word_is_refuted() {
+    let all = compiled();
+    let b = program(&all, "sum_loop.rc main");
+    let c = wf::check(&b.module).expect("checked");
+    let rel = Relation::of(&b.module, &b.compiled).expect("relation");
+    let leaf = rel
+        .codes
+        .iter()
+        .find(|x| x.entry.is_some() && x.sites.is_empty())
+        .expect("a leaf")
+        .target;
+    let wrong = leaf_saves_link(&b.compiled, leaf);
+    let cert = backend(&c, &wrong, "sum_loop.rc main, a leaf saves its link").expect("built");
+    let cex = refuted(&cert);
+    let start = &b.starts[0];
+    let emu = wrong.run(wrong.load(start, EmuDir::Forward), LIMIT);
+    println!(
+        "near miss refuted: a leaf saves its link: {} inputs; recant-emu from {start:?}: {emu:x?}",
+        cex.len()
+    );
+}
+
 /// `p` with every label mapped to itself.
 fn same_labels(p: &Proc) -> HashMap<Label, Label> {
     p.blocks

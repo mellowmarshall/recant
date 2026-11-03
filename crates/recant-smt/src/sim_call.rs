@@ -155,9 +155,8 @@ impl Segment<'_> {
         };
         let mut post_stack = None;
         match &m.stack {
-            None => pre.push(bool_term(
-                k == self.start && self.frame <= k && (k as usize) < self.mem,
-            )),
+            // the certificate checks that DATA_WORDS words follow the start
+            None => pre.push(bool_term(k == self.start)),
             Some(st) => {
                 pre.push(bool_term(k == LINK_WORDS));
                 let base = app("bvadd", &[&st.base, &lit(32, u64::from(k))]);

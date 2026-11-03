@@ -285,14 +285,16 @@ starts, past the frame); at a call of a procedure, r30 must be its own
 base + `LINK_WORDS`.
 
 **Stack capacity.** So the activation of the d-th nested call of a
-procedure that calls keeps its link at `stack_start` + d × `LINK_WORDS`,
-and a procedure that does not call takes no stack word. The claim allows
-a `TMem` stop only where that word is past the memory, in the activation
-itself or in a callee at any depth (a callee's own certificate allows it
-on the same terms). With `LINK_WORDS` = 1 and `regs::DATA_WORDS` words
-above the stack start, a run stops with `TMem` only when it needs more
-than `DATA_WORDS` − 1 nested active calls of procedures that call. The
-certificate does not bound the depth an R-MIR run needs.
+procedure that calls keeps its link at `stack_start` + d × `LINK_WORDS`.
+A code without call sites takes no stack word: it may not stop with
+`TMem` at all. The claim allows a `TMem` stop only where a calling
+activation's link word is past the memory, in the activation itself or
+in a callee at any depth (a callee's own certificate allows it on the
+same terms). The certificate also requires that the memory ends exactly
+`regs::DATA_WORDS` words after `stack_start` (else it is refuted). With
+`LINK_WORDS` = 1, a run therefore stops with `TMem` only when it needs
+more than `DATA_WORDS` − 1 (4095) nested active calls of procedures that
+call. The certificate does not bound the depth an R-MIR run needs.
 
 **Fuel, budget and nontermination.** Each claim is about runs that end
 (or stop with `SAssert`); a run that runs out of fuel or budget, or never

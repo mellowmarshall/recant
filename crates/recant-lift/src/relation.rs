@@ -1,0 +1,130 @@
+//! The relation the lifter states at the top of each loop it emits: what
+//! every store variable holds there, as the LLVM function's values. A
+//! checker of the lift (`recant-smt`'s `lift-sim` certificate) reads it and
+//! proves that every segment of the run between two loop tops keeps it;
+//! it never works the relation out for itself.
+//!
+//! The walk ([`crate::walk`]) keeps, on the path it is emitting, the LLVM
+//! value each variable it wrote holds (a [`Path`]): an input holds its
+//! parameter, a Bennett ancilla its instruction's value, a phi's ancilla
+//! the phi, a condition's ancilla the condition, a loop's state variable
+//! its phi inside the loop and the loop's last value after it. Where two
+//! arms of a branch meet, a variable that holds the same value on both
+//! keeps it; any other variable the arms wrote holds a word that depends
+//! on the arm ([`Holds::Any`]). The branches the path took to reach a loop
+//! are its facts. At each loop, the walk records the path; once the store
+//! is known, each record becomes a [`Header`].
+
+use std::collections::{BTreeMap, BTreeSet};
+
+/// What a store variable holds at a loop's top.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Holds {
+    /// This LLVM value (a parameter, a phi, an instruction), zero-extended
+    /// to 32 bits.
+    Value(String),
+    /// 0: nothing on the path to the loop writes it.
+    Zero,
+    /// The loop's own iteration counter: 0 when the loop is entered, the
+    /// number of iterations done (not 0) when it comes back.
+    Count,
+    /// A word that is no single LLVM value here (it depends on the arm of a
+    /// branch the path passed, or it is a finished loop's counter); the
+    /// loop does not read it.
+    Any,
+}
+
+/// The relation at the top of one loop the lifter emitted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Header {
+    /// The LLVM loop block (a block that jumps to itself).
+    pub block: String,
+    /// The store index of the loop's counter: its entry assertion is
+    /// `counter == 0`, and no other loop has this counter.
+    pub counter: usize,
+    /// What each store variable holds, in store order.
+    pub holds: Vec<Holds>,
+    /// The branches the path to the loop took: an LLVM `i1` value, and
+    /// whether it was true.
+    pub facts: Vec<(String, bool)>,
+}
+
+/// What the current path of the walk holds.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Path {
+    /// The LLVM value each variable written on the path holds.
+    holds: BTreeMap<String, String>,
+    /// The variables written on the path that hold no single LLVM value.
+    any: BTreeSet<String>,
+    /// The branches taken.
+    facts: Vec<(String, bool)>,
+}
+
+impl Path {
+    /// Variable `var` now holds the LLVM value `value`.
+    pub(crate) fn wrote(&mut self, var: &str, value: &str) {
+        self.any.remove(var);
+        self.holds.insert(var.to_string(), value.to_string());
+    }
+
+    /// Variable `var` now holds a word that is no LLVM value.
+    pub(crate) fn lost(&mut self, var: &str) {
+        self.holds.remove(var);
+        self.any.insert(var.to_string());
+    }
+
+    /// The path takes the branch on the LLVM value `cond` to its `taken`
+    /// arm.
+    pub(crate) fn took(&mut self, cond: &str, taken: bool) {
+        self.facts.push((cond.to_string(), taken));
+    }
+
+    /// The path after a branch whose arms ended as `t` and `f`, from
+    /// `self`, the path before it.
+    pub(crate) fn join(&self, t: &Path, f: &Path) -> Path {
+        let mut out = Path {
+            holds: BTreeMap::new(),
+            any: t.any.union(&f.any).cloned().collect(),
+            facts: self.facts.clone(),
+        };
+        for (var, value) in t.holds.iter().chain(&f.holds) {
+            match (t.holds.get(var), f.holds.get(var)) {
+                (Some(a), Some(b)) if a == b => drop(out.holds.insert(var.clone(), value.clone())),
+                _ => drop(out.any.insert(var.clone())),
+            }
+        }
+        out
+    }
+}
+
+/// A loop top the walk emitted, before the store is known.
+#[derive(Clone, Debug)]
+pub(crate) struct Top {
+    /// The LLVM loop block.
+    pub(crate) block: String,
+    /// The loop's counter variable.
+    pub(crate) counter: String,
+    /// The path at the loop's top.
+    pub(crate) path: Path,
+}
+
+impl Top {
+    /// The header of this top over the store `vars` (in store order).
+    pub(crate) fn header(&self, vars: &[&str]) -> Header {
+        let holds = vars
+            .iter()
+            .map(|v| match self.path.holds.get(*v) {
+                _ if *v == self.counter => Holds::Count,
+                Some(value) => Holds::Value(value.clone()),
+                None if self.path.any.contains(*v) => Holds::Any,
+                None => Holds::Zero,
+            })
+            .collect();
+        Header {
+            block: self.block.clone(),
+            counter: vars.iter().position(|v| *v == self.counter).unwrap_or(0),
+            holds,
+            facts: self.path.facts.clone(),
+        }
+    }
+}

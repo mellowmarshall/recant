@@ -126,6 +126,22 @@ pub fn mirror(m: &Mirror, name: &str) -> Result<Certificate, InvertError> {
         "recant-smt invert certificate (simulation): {name}\nclaim: {}\nthe first check-sat (every block can run) must be sat, the second unsat",
         invert_claim!()
     ));
+    let q = mirrored(&mut s, m, "")?;
+    let mut premises = s.clone();
+    premises.assert_named("every_block_can_run", &and(&q.runs));
+    s.assert_named("mirror_fails", &not(&and(&q.claims)));
+    Ok(Certificate {
+        claim: Claim::InvertSim,
+        name: name.to_string(),
+        query: two_checks(&premises, &s),
+        inputs: q.inputs,
+    })
+}
+
+/// The claims of [`mirror`] in `s`, their names prefixed with `prefix`:
+/// for every block, the `Bool` that it runs, and the claim that its mirror
+/// undoes it.
+pub(crate) fn mirrored(s: &mut Script, m: &Mirror, prefix: &str) -> Result<Query, InvertError> {
     let back: HashMap<Label, Label> = m.labels.iter().map(|(a, b)| (*b, *a)).collect();
     let mut q = Query {
         blocks: Blocks::default(),
@@ -138,29 +154,21 @@ pub fn mirror(m: &Mirror, name: &str) -> Result<Certificate, InvertError> {
         ("b", m.inverse, m.forward, &back),
     ] {
         for k in 0..a.blocks.len() {
-            q.block(&mut s, &format!("{tag}{k}"), a, k, b, map)?;
+            q.block(s, &format!("{prefix}{tag}{k}"), a, k, b, map)?;
         }
     }
-    let mut premises = s.clone();
-    premises.assert_named("every_block_can_run", &and(&q.runs));
-    s.assert_named("mirror_fails", &not(&and(&q.claims)));
-    Ok(Certificate {
-        claim: Claim::InvertSim,
-        name: name.to_string(),
-        query: two_checks(&premises, &s),
-        inputs: q.inputs,
-    })
+    Ok(q)
 }
 
 /// The query under construction.
-struct Query {
+pub(crate) struct Query {
     blocks: Blocks,
     /// Every declared input, for the counterexample.
-    inputs: Vec<String>,
+    pub(crate) inputs: Vec<String>,
     /// For each block: the `Bool` that it runs.
-    runs: Vec<String>,
+    pub(crate) runs: Vec<String>,
     /// For each block: its claim.
-    claims: Vec<String>,
+    pub(crate) claims: Vec<String>,
 }
 
 impl Query {

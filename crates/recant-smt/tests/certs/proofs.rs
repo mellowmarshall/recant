@@ -16,8 +16,8 @@ use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf;
 use recant_smt::cert::{self, Certificate, Claim, LiftError, Outcome};
-use recant_smt::llvm_bv;
 use recant_smt::llvm_ir;
+use recant_smt::llvm_walk;
 use recant_smt::model::Val;
 use recant_smt::rmir::{EncodeError, Target, encode};
 use recant_smt::smtlib::{Script, Sort, and, eq, not};
@@ -153,7 +153,7 @@ fn lift_preconditions_exclude_no_valid_input() {
         }
         let f = llvm_ir::read(ir::ir(), &sym).expect("read");
         let mut s = Script::new();
-        let Ok(r) = llvm_bv::encode(&mut s, &f, "p") else {
+        let Ok(r) = llvm_walk::encode(&mut s, &f, "p") else {
             continue;
         };
         let (ranges, rest): (Vec<_>, Vec<_>) =

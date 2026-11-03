@@ -138,7 +138,15 @@ impl Z3 {
         if !out.status.success() || stdout.contains("(error") || !stderr.trim().is_empty() {
             return Err(format!("z3 fails ({}):\n{stdout}{stderr}", out.status));
         }
-        written.map_err(|e| format!("writing the query: {e}"))?;
+        // a solver that stops at its time limit stops reading: the rest of
+        // the query has no answer, which the caller sees
+        let stopped = stdout.split_whitespace().last() == Some("timeout");
+        match written {
+            Err(e) if !(stopped && e.kind() == std::io::ErrorKind::BrokenPipe) => {
+                return Err(format!("writing the query: {e}"));
+            }
+            _ => {}
+        }
         Ok(Answer {
             stdout,
             secs: start.elapsed().as_secs_f64(),

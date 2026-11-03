@@ -17,11 +17,13 @@
 use crate::pisa::{Mach, PisaError, Stack};
 use crate::pisa_hook::{At, Hook, Replaced};
 use crate::pisa_word::{Bin, Cond, Val, Words};
-use crate::rmir_block::Called;
-use crate::smtlib::{and, app, eq, lit, not};
+use crate::rmir::EncodeError;
+use crate::rmir_block::{Called, Calls};
+use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
 use recant_backend::Target;
 use recant_backend::regs::{Home, LINK_WORDS, link, stack};
 use recant_emu::isa::Reg;
+use recant_mir::ir::Dir;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A target's code, as a call site's summary reads it.
@@ -73,10 +75,35 @@ pub(crate) struct Segment<'a> {
     pub(crate) start: u32,
     /// The data memory's size.
     pub(crate) mem: usize,
+    /// What the hook made of the calls it replaced.
+    pub(crate) made: Made,
+}
+
+/// What a [`Segment`] hook made of the calls it replaced.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Made {
     /// The notes of the replaced calls' stops, by [`Replaced::Note`].
     pub(crate) notes: Vec<Note>,
+    /// For each note, the summary it is an outcome of (in `summaries`).
+    pub(crate) noted: Vec<usize>,
+    /// Every call the hook replaced, in order.
+    pub(crate) summaries: Vec<Summary>,
     /// What each call site must meet (each `guard ⇒ entry relation`).
     pub(crate) obligations: Vec<String>,
+}
+
+/// A call the forward hook replaced: the machine at the callee's entry
+/// (after its entry `SWAPBR`) and the machine it put at the callee's exit
+/// (before its return `SWAPBR`) for a callee that returns. The backward
+/// run of a segment ([`crate::sim_back`]) undoes the call with these.
+#[derive(Clone, Debug)]
+pub(crate) struct Summary {
+    /// The call site (its `SWAPBR`).
+    pub(crate) site: u32,
+    /// The machine after the callee's entry `SWAPBR`.
+    pub(crate) entry: Mach,
+    /// The machine at the callee's return `SWAPBR`.
+    pub(crate) exit: Mach,
 }
 
 impl Hook for Segment<'_> {
@@ -99,8 +126,10 @@ impl Hook for Segment<'_> {
 
 impl Segment<'_> {
     fn note(&mut self, n: Note) -> Replaced {
-        self.notes.push(n);
-        Replaced::Note(self.notes.len() - 1)
+        let made = &mut self.made;
+        made.notes.push(n);
+        made.noted.push(made.summaries.len());
+        Replaced::Note(made.notes.len() - 1)
     }
 
     /// The call of `callee` that the path at `m` (after the entry
@@ -171,7 +200,7 @@ impl Segment<'_> {
                 });
             }
         }
-        self.obligations.push(app("=>", &[guard, &and(&pre)]));
+        self.made.obligations.push(app("=>", &[guard, &and(&pre)]));
         // the callee's exit relation
         let mut out = Mach::new(callee.exit, vec![Val::C(0); 32]);
         out.calls.clone_from(&m.calls);
@@ -188,7 +217,10 @@ impl Segment<'_> {
         let (ok, assert, full) = (&call.called.ok, &call.called.assert, &call.full);
         let fuel = and(&[not(ok), not(assert), not(full)]);
         let outcomes = vec![
-            (Cond::S(and(&[ok.clone(), not(full)])), Replaced::Run(out)),
+            (
+                Cond::S(and(&[ok.clone(), not(full)])),
+                Replaced::Run(out.clone()),
+            ),
             (
                 Cond::S(and(&[assert.clone(), not(full)])),
                 self.note(Note::Assert(j)),
@@ -196,6 +228,11 @@ impl Segment<'_> {
             (Cond::S(full.clone()), self.note(Note::Full)),
             (Cond::S(fuel), self.note(Note::Fuel)),
         ];
+        self.made.summaries.push(Summary {
+            site,
+            entry: m.clone(),
+            exit: out,
+        });
         Ok(At::Replace(outcomes))
     }
 }
@@ -203,4 +240,49 @@ impl Segment<'_> {
 /// `true` or `false`.
 fn bool_term(b: bool) -> String {
     b.to_string()
+}
+
+/// The R-MIR calls of a block: free outcomes, kept for the call sites.
+pub(crate) struct Cut {
+    /// The names' prefix.
+    pub(crate) tag: String,
+    /// The calls, in order.
+    pub(crate) calls: Vec<Call>,
+    /// The free words and `Bool`s declared.
+    pub(crate) inputs: Vec<String>,
+}
+
+impl Calls for Cut {
+    fn call(
+        &mut self,
+        s: &mut Script,
+        dir: Dir,
+        proc: usize,
+        args: &[String],
+    ) -> Result<Called, EncodeError> {
+        let j = self.calls.len();
+        let mut decl = |name: String, sort| {
+            let d = s.declare(&name, sort);
+            self.inputs.push(d.clone());
+            d
+        };
+        let ok = decl(format!("{}_c{j}_ok", self.tag), Sort::Bool);
+        let stops = decl(format!("{}_c{j}_assert", self.tag), Sort::Bool);
+        let full = decl(format!("{}_c{j}_full", self.tag), Sort::Bool);
+        let results = (0..args.len())
+            .map(|i| decl(format!("{}_c{j}_r{i}", self.tag), Sort::Bv(32)))
+            .collect();
+        let called = Called {
+            assert: and(&[not(&ok), stops]),
+            ok,
+            results,
+        };
+        self.calls.push(Call {
+            target: Target::Proc(proc, dir),
+            args: args.to_vec(),
+            called: called.clone(),
+            full,
+        });
+        Ok(called)
+    }
 }

@@ -25,7 +25,7 @@ use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Label, Link, Module, Proc, Region, Value};
 use recant_mir::wf::Checked;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// The word sort.
@@ -122,6 +122,82 @@ pub fn encode(
 
 /// The encoder's state: the module, the script, the procedures being
 /// inlined.
+/// The run of a segment of a procedure ([`segment`]).
+#[derive(Clone, Debug)]
+pub struct Segment {
+    /// The runs that reach a cut label: the label, the `Bool` that the run
+    /// gets there, and the words it passes.
+    pub arrivals: Vec<(Label, String, Vec<String>)>,
+    /// The run that reaches the procedure's `end`: its `Bool` and words.
+    pub end: Option<(String, Vec<String>)>,
+    /// The `Bool` that the segment stops with `SAssert`.
+    pub stops: String,
+}
+
+/// Encode the segment of `p` (of module `m`) that starts at block `start`
+/// with `words` and runs until a label of `cuts` or the procedure's end.
+/// When the start block's head is a conditional entry, `first` is the
+/// `Bool` that the run enters by its first label (its entry assertion is
+/// checked as a join's is); a cut label is never followed, so the
+/// segment's blocks have no cycle (else it is refused). A join reached by
+/// one arm only checks its assertion against that arm.
+pub fn segment(
+    s: &mut Script,
+    m: &Module,
+    p: &Proc,
+    (start, first): (usize, &str),
+    words: &[String],
+    cuts: &HashSet<Label>,
+) -> Result<Segment, EncodeError> {
+    let mut e = Enc {
+        m,
+        s,
+        stack: vec![],
+        known: Known::default(),
+    };
+    let mut b = Body::new(p);
+    b.cuts.clone_from(cuts);
+    // the blocks the segment runs, and how many of their labels it reaches
+    let (mut runs, mut todo) = (HashSet::from([start]), vec![start]);
+    b.need = vec![0; p.blocks.len()];
+    while let Some(k) = todo.pop() {
+        for l in p.blocks[k]
+            .tail
+            .labels()
+            .iter()
+            .filter(|l| !cuts.contains(l))
+        {
+            let t = *b
+                .heads
+                .get(l)
+                .ok_or_else(|| b.malformed(format!("label L{} lands nowhere", l.0)))?;
+            b.need[t] += 1;
+            if runs.insert(t) {
+                todo.push(t);
+            }
+        }
+    }
+    match &p.blocks[start].head {
+        Link::Ends(_) => {}
+        Link::Jump(l, _) => drop(b.pending.insert(*l, ("true".to_string(), words.to_vec()))),
+        Link::Fork(f) => {
+            b.need[start] = 2;
+            b.pending
+                .insert(f.labels[0], (first.to_string(), words.to_vec()));
+            b.pending.insert(f.labels[1], (not(first), words.to_vec()));
+        }
+    }
+    let (visited, end) = b.visit(&mut e, vec![start], words)?;
+    if visited != runs.len() {
+        return Err(b.malformed("a segment's blocks have a cycle that no cut label breaks"));
+    }
+    Ok(Segment {
+        arrivals: b.arrivals,
+        end,
+        stops: or(&b.stops),
+    })
+}
+
 struct Enc<'a> {
     m: &'a Module,
     s: &'a mut Script,
@@ -163,6 +239,12 @@ struct Body<'p> {
     pending: HashMap<Label, Arrival>,
     /// How many of each block's entry labels have been reached.
     reached: Vec<usize>,
+    /// How many of them the run reaches (all, but in a segment).
+    need: Vec<usize>,
+    /// The labels where a segment stops ([`segment`]).
+    cuts: HashSet<Label>,
+    /// The runs that reached a cut label: the label, guard and words.
+    arrivals: Vec<(Label, String, Vec<String>)>,
     /// The stop conditions.
     stops: Vec<String>,
     /// The fuel the callees need, at most.
@@ -182,6 +264,9 @@ impl<'p> Body<'p> {
             heads,
             pending: HashMap::new(),
             reached: vec![0; p.blocks.len()],
+            need: p.blocks.iter().map(|b| b.head.labels().len()).collect(),
+            cuts: HashSet::new(),
+            arrivals: Vec::new(),
             stops: Vec::new(),
             callee_fuel: 0,
         }
@@ -207,9 +292,13 @@ impl<'p> Body<'p> {
             .heads
             .get(&l)
             .ok_or_else(|| self.malformed(format!("label L{} lands nowhere", l.0)))?;
+        if self.cuts.contains(&l) {
+            self.arrivals.push((l, a.0, a.1));
+            return Ok(());
+        }
         self.pending.insert(l, a);
         self.reached[b] += 1;
-        if self.reached[b] == self.p.blocks[b].head.labels().len() {
+        if self.reached[b] == self.need[b] {
             queue.push(b);
         }
         Ok(())
@@ -233,13 +322,33 @@ impl<'p> Body<'p> {
                 proc: self.p.name.clone(),
             });
         }
-        let mut queue = vec![begin];
+        let (visited, end) = self.visit(e, vec![begin], &args)?;
+        if visited != self.p.blocks.len() {
+            return Err(self.malformed("a block is never entered (a cycle)"));
+        }
+        let (_, store) = end.ok_or_else(|| self.malformed("the run never ends"))?;
+        let ok = e.guard(not(&or(&self.stops)));
+        Ok(Run {
+            ok,
+            store,
+            fuel: 1 + self.callee_fuel,
+        })
+    }
+
+    /// Run the queued blocks and every block they reach, in control-flow
+    /// order: how many blocks ran, and the guard and words of the `end`.
+    fn visit(
+        &mut self,
+        e: &mut Enc,
+        mut queue: Vec<usize>,
+        args: &[String],
+    ) -> Result<(usize, Option<Arrival>), EncodeError> {
         let mut visited = 0;
         let mut end = None;
         while let Some(b) = queue.pop() {
             visited += 1;
             let block = &self.p.blocks[b];
-            let (guard, env) = self.enter(e, &block.head, &args)?;
+            let (guard, env) = self.enter(e, &block.head, args)?;
             let mut env = env;
             for i in &block.body {
                 self.instr(e, &guard, &mut env, i)?;
@@ -251,7 +360,7 @@ impl<'p> Body<'p> {
                 .map(|v| self.read(&env, *v))
                 .collect::<Result<Vec<_>, _>>()?;
             match &block.tail {
-                Link::Ends(_) => end = Some(words),
+                Link::Ends(_) => end = Some((guard, words)),
                 Link::Jump(l, _) => self.reach(*l, (guard, words), &mut queue)?,
                 Link::Fork(f) => {
                     let c = truth(&self.words(&env, &e.known.flags).expr(&f.cond)?);
@@ -262,16 +371,7 @@ impl<'p> Body<'p> {
                 }
             }
         }
-        if visited != self.p.blocks.len() {
-            return Err(self.malformed("a block is never entered (a cycle)"));
-        }
-        let store = end.ok_or_else(|| self.malformed("the run never ends"))?;
-        let ok = e.guard(not(&or(&self.stops)));
-        Ok(Run {
-            ok,
-            store,
-            fuel: 1 + self.callee_fuel,
-        })
+        Ok((visited, end))
     }
 
     /// Enter a block at `head`: its guard and the words of its values.
@@ -286,6 +386,15 @@ impl<'p> Body<'p> {
             Link::Jump(l, _) => {
                 let (g, w) = self.take(*l)?;
                 (g, w, None)
+            }
+            // a segment that reaches a join by one arm only
+            Link::Fork(f) if self.need[self.heads[&f.labels[0]]] == 1 => {
+                let at = match self.pending.contains_key(&f.labels[0]) {
+                    true => 0,
+                    false => 1,
+                };
+                let (g, w) = self.take(f.labels[at])?;
+                (g, w, Some((at == 0).to_string()))
             }
             Link::Fork(f) => {
                 let (g0, w0) = self.take(f.labels[0])?;

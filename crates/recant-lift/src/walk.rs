@@ -16,6 +16,7 @@ use crate::cfg::Cfg;
 use crate::error::Error;
 use crate::llvm::{Function, Inst, Op, Operand, Term};
 use crate::ops::{self, Arg};
+use crate::relation::{Path, Top};
 use recant_syntax::ast::{Expr, ExprKind, Name, Stmt, StmtKind, UpdateOp};
 use recant_syntax::span::Span;
 use std::collections::{HashMap, HashSet};
@@ -65,6 +66,10 @@ pub struct Walk<'f> {
     emitted: usize,
     /// The returned value, read at the end of the compute half.
     pub ret: Option<Expr>,
+    /// What the path being emitted holds (`crate::relation`).
+    pub(crate) path: Path,
+    /// The loop tops emitted, in order.
+    pub(crate) tops: Vec<Top>,
 }
 
 /// `x op= e`.
@@ -104,6 +109,10 @@ impl<'f> Walk<'f> {
             .zip(inputs)
             .map(|((p, _), v)| (p.clone(), Bind::Var(v.clone())))
             .collect();
+        let mut path = Path::default();
+        for ((p, _), v) in f.params.iter().zip(inputs) {
+            path.wrote(v, p);
+        }
         Walk {
             f,
             cfg,
@@ -114,6 +123,8 @@ impl<'f> Walk<'f> {
             mutable: HashSet::new(),
             emitted: 0,
             ret: None,
+            path,
+            tops: Vec::new(),
         }
     }
 
@@ -227,6 +238,7 @@ impl<'f> Walk<'f> {
             for inst in &blk.insts {
                 let v = self.var_for(&inst.name, Role::Value);
                 out.push(update(UpdateOp::Xor, &v, self.expr(inst, None)?));
+                self.path.wrote(&v, &inst.name);
                 self.env.insert(inst.name.clone(), Bind::Var(v));
             }
             match &blk.term {
@@ -249,13 +261,24 @@ impl<'f> Walk<'f> {
                         self.refuse(format!("the arms of the branch in `%{label}` never meet"))
                     })?;
                     let (t, f) = (self.cfg.index[t], self.cfg.index[f]);
+                    let fact = match c {
+                        Operand::Local(n) => Some(n.clone()),
+                        _ => None,
+                    };
                     let c = self.cond(c, &mut out)?;
-                    let mut arms = Vec::new();
-                    for s in [t, f] {
+                    let before = self.path.clone();
+                    let (mut arms, mut ends) = (Vec::new(), Vec::new());
+                    for (s, taken) in [(t, true), (f, false)] {
+                        self.path = before.clone();
+                        if let Some(n) = &fact {
+                            self.path.took(n, taken);
+                        }
                         let mut arm = self.copies(cur, s)?;
                         arm.extend(self.region(s, Some(join))?);
                         arms.push(arm);
+                        ends.push(std::mem::take(&mut self.path));
                     }
+                    self.path = before.join(&ends[0], &ends[1]);
                     let f_arm = arms.pop().unwrap_or_default();
                     let t_arm = arms.pop().unwrap_or_default();
                     out.push(stmt(StmtKind::If {
@@ -282,6 +305,9 @@ impl<'f> Walk<'f> {
         let key = format!("cond.{}", self.ancillas.len());
         let v = self.var_for(&key, Role::Cond);
         out.push(update(UpdateOp::Xor, &v, e));
+        if let Operand::Local(n) = c {
+            self.path.wrote(&v, n);
+        }
         Ok(ops::var(&v))
     }
 
@@ -305,6 +331,7 @@ impl<'f> Walk<'f> {
             if e.k != Some(0) {
                 out.push(update(UpdateOp::Xor, &v, e.e));
             }
+            self.path.wrote(&v, &p.name);
             self.env.insert(p.name.clone(), Bind::Var(v));
         }
         Ok(out)

@@ -7,6 +7,7 @@ pub mod inplace;
 pub mod llvm;
 pub mod ops;
 pub mod parse;
+pub mod relation;
 pub mod walk;
 
 pub use embed::{FUEL, Lifted, Stats, lift};

@@ -1,0 +1,298 @@
+//! The control flow of a function read by [`crate::llvm_ir`], in QF_BV:
+//! the whole function from its entry ([`encode`]), or one segment of it
+//! between cut points ([`walk`], for the `lift-sim` certificate). Each
+//! value's meaning, poison included, is [`crate::llvm_bv`]'s.
+//!
+//! The blocks are visited in a topological order, each with a guard: the
+//! condition under which the run reaches it (the entry's is true). A
+//! conditional branch splits the guard on its condition, whose poison is
+//! undefined behaviour (a precondition, as in [`crate::llvm_bv`]); a phi is
+//! the incoming value of the edge the run came by, an `ite` on the edges'
+//! guards.
+//!
+//! **Segments.** A segment starts at a block with given values (a loop
+//! header: its phis and the values the code reads from before it are free
+//! words) and follows the control flow until it reaches a cut block (a
+//! loop header, its own included: the back edge) or a `ret`. An edge into
+//! a cut block is an arrival: its guard, and the values there, with the
+//! cut block's phis given their incoming values for that edge. Between cut
+//! points the code has no cycle, so the segment is exact; a cycle that no
+//! cut point breaks is refused.
+
+use crate::llvm_bv::{LlvmError, V, define, inst, operand, value, within};
+use crate::llvm_ir::{Func, Kind, Term};
+use crate::smtlib::{Script, Sort, and, eq, ite, lit, not, or};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// The encoded function.
+#[derive(Clone, Debug)]
+pub struct Reading {
+    /// The parameters' constants, each of its own width.
+    pub params: Vec<String>,
+    /// The result's bits, of width [`Func::ret_width`].
+    pub ret: String,
+    /// A `Bool` term: the result is poison, so any word refines it.
+    pub ret_poison: String,
+    /// The preconditions: each a name and a `Bool` term.
+    pub pre: Vec<(String, String)>,
+}
+
+/// Encode `f`, declaring its parameters as `<prefix>0`, `<prefix>1`, ...
+pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmError> {
+    let mut env: HashMap<String, V> = HashMap::new();
+    let mut pre = Vec::new();
+    let mut params = Vec::new();
+    for (i, p) in f.params.iter().enumerate() {
+        if !p.noundef {
+            return Err(format!("parameter %{} is not noundef", p.name).into());
+        }
+        let x = s.declare(&format!("{prefix}{i}"), Sort::Bv(p.width));
+        if let Some(r) = p.range {
+            pre.push((format!("pre_range_{prefix}{i}"), within(&x, p.width, r)));
+        }
+        env.insert(p.name.clone(), value(&x, "false", p.width));
+        params.push(x);
+    }
+    let reached = reach(f, 0, &BTreeSet::new())?;
+    if let Some(b) = (0..f.blocks.len()).find(|b| !reached.contains(b)) {
+        return Err(LlvmError::Unreachable(format!(
+            "@{}: block %{} is not reachable from the entry",
+            f.name, f.blocks[b].label
+        )));
+    }
+    let w = walk(s, f, "", (0, env), &BTreeSet::new())?;
+    pre.extend(w.pre);
+    let (mut bits, mut poison) = (lit(f.ret_width, 0), "true".to_string());
+    for (g, v, _) in w.rets.iter().rev() {
+        bits = ite(g, &v.bits, &bits);
+        poison = ite(g, &v.poison, &poison);
+    }
+    if let Some(r) = f.ret_range {
+        poison = or(&[poison, not(&within(&bits, f.ret_width, r))]);
+    }
+    let ret = s.define("ret", Sort::Bv(f.ret_width), &bits);
+    let ret_poison = s.define("ret_poison", Sort::Bool, &poison);
+    Ok(Reading {
+        params,
+        ret,
+        ret_poison,
+        pre,
+    })
+}
+
+/// A run of a segment that reaches a cut block.
+#[derive(Clone, Debug)]
+pub(crate) struct Arrival {
+    /// The cut block's index.
+    pub(crate) block: usize,
+    /// It came by the edge from the cut block itself (a loop's back edge).
+    pub(crate) back: bool,
+    /// The `Bool` that the run takes this edge.
+    pub(crate) guard: String,
+    /// The values there: every value the segment knows, and the cut
+    /// block's phis for this edge.
+    pub(crate) env: HashMap<String, V>,
+}
+
+/// The encoded segment.
+#[derive(Clone, Debug)]
+pub(crate) struct Walked {
+    /// Its runs that reach a cut block, one per edge.
+    pub(crate) arrivals: Vec<Arrival>,
+    /// Its runs that return: the guard, the result, and the guards of the
+    /// edges into the returning block (none for the segment's first block),
+    /// which split the guard.
+    pub(crate) rets: Vec<(String, V, Vec<String>)>,
+    /// Its preconditions: each a name and a `Bool` term.
+    pub(crate) pre: Vec<(String, String)>,
+}
+
+/// The successors of block `b` of `f`.
+fn succs(f: &Func, b: usize) -> Result<Vec<usize>, LlvmError> {
+    let ls: Vec<&String> = match &f.blocks[b].term {
+        Term::Br(l) => vec![l],
+        Term::CondBr(_, t, e) => vec![t, e],
+        Term::Ret(_) => vec![],
+    };
+    ls.iter()
+        .map(|l| {
+            f.blocks
+                .iter()
+                .position(|x| &x.label == *l)
+                .ok_or_else(|| LlvmError::Refused(format!("no block %{l}")))
+        })
+        .collect()
+}
+
+/// The blocks a segment from `start` runs: `start`, and every block it
+/// reaches without entering a cut block.
+fn reach(f: &Func, start: usize, cuts: &BTreeSet<usize>) -> Result<BTreeSet<usize>, LlvmError> {
+    let (mut seen, mut stack) = (BTreeSet::new(), vec![start]);
+    while let Some(b) = stack.pop() {
+        if seen.insert(b) {
+            for t in succs(f, b)? {
+                if !cuts.contains(&t) {
+                    stack.push(t);
+                }
+            }
+        }
+    }
+    Ok(seen)
+}
+
+/// The blocks of the segment from `start` in a topological order.
+fn order(f: &Func, start: usize, cuts: &BTreeSet<usize>) -> Result<Vec<usize>, LlvmError> {
+    let reached = reach(f, start, cuts)?;
+    let mut indeg: BTreeMap<usize, usize> = reached.iter().map(|b| (*b, 0)).collect();
+    for &b in &reached {
+        for t in succs(f, b)? {
+            if let Some(d) = indeg.get_mut(&t).filter(|_| !cuts.contains(&t)) {
+                *d += 1;
+            }
+        }
+    }
+    if indeg.get(&start) != Some(&0) {
+        return Err(LlvmError::Loop(format!(
+            "@{}: the segment's first block has predecessors in it (a loop)",
+            f.name
+        )));
+    }
+    let (mut ready, mut out) = (vec![start], Vec::new());
+    while let Some(b) = ready.pop() {
+        out.push(b);
+        for t in succs(f, b)? {
+            if let Some(d) = indeg.get_mut(&t).filter(|_| !cuts.contains(&t)) {
+                *d -= 1;
+                if *d == 0 {
+                    ready.push(t);
+                }
+            }
+        }
+    }
+    match out.len() == reached.len() {
+        true => Ok(out),
+        false => Err(LlvmError::Loop(format!(
+            "@{} has a cycle (a loop) that no cut point breaks",
+            f.name
+        ))),
+    }
+}
+
+/// Encode the segment of `f` from block `start` with the values `env`
+/// (the start block's phis among them) to the cut blocks `cuts` or a
+/// `ret`; its preconditions are named `pre_<tag>...`.
+pub(crate) fn walk(
+    s: &mut Script,
+    f: &Func,
+    tag: &str,
+    (start, mut env): (usize, HashMap<String, V>),
+    cuts: &BTreeSet<usize>,
+) -> Result<Walked, LlvmError> {
+    let order = order(f, start, cuts)?;
+    let mut pre = Vec::new();
+    // the guard of each edge (from, to); ordered, so the query text is the
+    // same on every run
+    let mut edges: BTreeMap<(usize, usize), String> = BTreeMap::new();
+    let mut rets: Vec<(String, V, Vec<String>)> = Vec::new();
+    for &b in &order {
+        let blk = &f.blocks[b];
+        let into: Vec<String> = edges
+            .iter()
+            .filter(|((_, to), _)| *to == b)
+            .map(|(_, g)| g.clone())
+            .collect();
+        let g = match b == start {
+            true => "true".to_string(),
+            false => s.define("lg", Sort::Bool, &or(&into)),
+        };
+        if b != start {
+            for p in &blk.phis {
+                let (mut bits, mut poison) = (lit(p.width, 0), "true".to_string());
+                for (a, from) in &p.incoming {
+                    let x = block(f, from).ok_or_else(|| format!("no block %{from}"))?;
+                    let Some(e) = edges.get(&(x, b)) else {
+                        // an edge from a block the segment does not run is
+                        // not taken; from one it runs, it must exist
+                        match order.contains(&x) {
+                            true => {
+                                return Err(format!(
+                                    "phi %{} names %{from}, not a predecessor",
+                                    p.name
+                                )
+                                .into());
+                            }
+                            false => continue,
+                        }
+                    };
+                    let v = operand(&env, a, p.width)?;
+                    bits = ite(e, &v.bits, &bits);
+                    poison = ite(e, &v.poison, &poison);
+                }
+                let v = define(s, &bits, &poison, p.width);
+                env.insert(p.name.clone(), v);
+            }
+        }
+        for i in &blk.insts {
+            if let Kind::Assume(a) = &i.kind {
+                let c = operand(&env, a, 1)?;
+                let broken = or(&[c.poison.clone(), eq(&c.bits, &lit(1, 0))]);
+                pre.push((
+                    format!("pre_{tag}assume_{}", pre.len()),
+                    not(&and(&[g.clone(), broken])),
+                ));
+                continue;
+            }
+            let v = inst(s, &env, i)?;
+            if let Some(n) = &i.name {
+                env.insert(n.clone(), v);
+            }
+        }
+        let next = succs(f, b)?;
+        match &blk.term {
+            Term::Ret(a) => rets.push((g.clone(), operand(&env, a, f.ret_width)?, into)),
+            Term::Br(_) => drop(edges.insert((b, next[0]), g.clone())),
+            Term::CondBr(c, _, _) => {
+                let c = operand(&env, c, 1)?;
+                let on = eq(&c.bits, &lit(1, 1));
+                let name = format!("pre_{tag}branch_{}", pre.len());
+                pre.push((name, not(&and(&[g.clone(), c.poison.clone()]))));
+                let gt = s.define("eg", Sort::Bool, &and(&[g.clone(), on.clone()]));
+                let ge = s.define("eg", Sort::Bool, &and(&[g.clone(), not(&on)]));
+                match next[0] == next[1] {
+                    true => drop(edges.insert((b, next[0]), g.clone())),
+                    false => {
+                        edges.insert((b, next[0]), gt);
+                        edges.insert((b, next[1]), ge);
+                    }
+                }
+            }
+        }
+    }
+    let mut arrivals = Vec::new();
+    for ((from, to), g) in edges.iter().filter(|((_, to), _)| cuts.contains(to)) {
+        let mut at = env.clone();
+        for p in &f.blocks[*to].phis {
+            let label = &f.blocks[*from].label;
+            let (a, _) = p.incoming.iter().find(|(_, l)| l == label).ok_or_else(|| {
+                LlvmError::Refused(format!("phi %{} has no entry for %{label}", p.name))
+            })?;
+            at.insert(p.name.clone(), operand(&env, a, p.width)?);
+        }
+        arrivals.push(Arrival {
+            block: *to,
+            back: from == to,
+            guard: g.clone(),
+            env: at,
+        });
+    }
+    Ok(Walked {
+        arrivals,
+        rets,
+        pre,
+    })
+}
+
+/// The index of block `label` of `f`.
+fn block(f: &Func, label: &str) -> Option<usize> {
+    f.blocks.iter().position(|b| b.label == label)
+}

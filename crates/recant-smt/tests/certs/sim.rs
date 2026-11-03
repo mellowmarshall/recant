@@ -22,7 +22,7 @@ use recant_mir::wf::{self, Checked};
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::model::Val;
 use recant_smt::rmir::{self, Target};
-use recant_smt::sim_backend::{backend, backend_with};
+use recant_smt::sim_backend::{backend, backend_back, backend_with};
 use recant_smt::sim_invert::{self, Mirror};
 use recant_smt::sim_relation::Relation;
 use recant_smt::smtlib::{Script, Sort};
@@ -85,6 +85,16 @@ fn backend_certificates(all: &[Built]) -> (Vec<Certificate>, usize) {
     (certs, looped)
 }
 
+/// The `backend-back-sim` certificate of every compiled program.
+fn backend_back_certificates(all: &[Built]) -> Vec<Certificate> {
+    all.iter()
+        .map(|b| {
+            let c = wf::check(&b.module).expect("checked");
+            backend_back(&c, &b.compiled, &b.name).unwrap_or_else(|e| panic!("{}: {e}", b.name))
+        })
+        .collect()
+}
+
 /// What the interpreter and the emulator do on the program's starts, for
 /// a refuted certificate: the first start where they differ, or the
 /// interpreter's forward and backward runs do not undo each other.
@@ -133,6 +143,18 @@ fn simulation_queries_are_built_and_the_same_on_every_build() {
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{}", x.name);
     }
+    let (a, b) = (
+        backend_back_certificates(&all),
+        backend_back_certificates(&all),
+    );
+    assert_eq!(
+        a.len(),
+        EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS,
+        "backend-back-sim"
+    );
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(x.query, y.query, "{}", x.name);
+    }
 }
 
 #[test]
@@ -155,6 +177,16 @@ fn backend_simulation_certificates_on_every_compiled_program() {
     println!("backend-sim: {looped} of the {n} have a loop or recursion (slice 1 refuses them)");
     assert_eq!(n, EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS);
     assert_eq!(looped, EXAMPLE_LOOPS + LIFTED_LOOPS);
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn backend_back_simulation_certificates_on_every_compiled_program() {
+    let all = compiled();
+    let certs = backend_back_certificates(&all);
+    let check = |c: &Certificate, _: &[(String, Val)]| confirm(&all, &c.name);
+    let n = prove_all("backend-back-sim", &certs, &check);
+    assert_eq!(n, EXAMPLE_PROCEDURES + LIFTED_FUNCTIONS);
 }
 
 /// The compiled program `name`.

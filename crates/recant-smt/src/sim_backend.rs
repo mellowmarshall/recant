@@ -34,18 +34,15 @@
 
 use crate::backend_cert::{BackendError, image};
 use crate::cert::{Certificate, Claim, two_checks};
-use crate::pisa::{self, Image, Stack, Why};
-use crate::pisa_hook::Ends;
-use crate::pisa_merge::{Merged, merged};
+use crate::pisa::{self, Image, Stack};
 use crate::pisa_word::{Val, Words};
-use crate::rmir::EncodeError;
-use crate::rmir_block::{Blocks, Called, Calls, Exit, Via};
-use crate::sim_call::{Call, Callee, Note, Segment};
+use crate::rmir_block::Blocks;
+use crate::sim_call::{Callee, Cut, Made, Segment};
 use crate::sim_relation::{Frame, Relation};
 use crate::smtlib::{Script, Sort, and, app, lit, not, or};
-use recant_backend::regs::{DATA_WORDS, LINK_WORDS, link, stack};
-use recant_backend::{Compiled, Target};
-use recant_mir::ir::{Dir, Instr, Link, Proc};
+use recant_backend::Compiled;
+use recant_backend::regs::{DATA_WORDS, link, stack};
+use recant_mir::ir::{Dir, Instr, Link};
 use recant_mir::wf::Checked;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,6 +50,13 @@ use std::collections::{BTreeMap, BTreeSet};
 macro_rules! backend_sim_claim {
     () => {
         "For every code of the program and every block b of its R-MIR: from the machine at b's start holding b's entry words in the variables' homes (BR 0, r30, r31 and the stack as the code's entry leaves them, every other register and data word 0), the PISA-T run reaches the start of the block the R-MIR run goes to, related to its words, or the code's end (main: HALT, clean, the end words in the homes; a procedure: its return SWAPBR with r30 back, the stack 0 and (c - e) - L in r31); it stops with TCome on a CBNZ on the condition register where the R-MIR run stops with SAssert; or it fills the stack (TMem at an activation's own link word, at most LINK_WORDS above its base, or in a callee). A procedure starts after its entry SWAPBR with any link L in r31 and any stack base at least the frame in r30; every call site meets the callee's entry relation (its base is main's stack start, or the caller's base plus LINK_WORDS) and assumes its exit relation."
+    };
+}
+
+/// The claim of [`backend_back`].
+macro_rules! backend_back_sim_claim {
+    () => {
+        "For every code of the program and every block b of its R-MIR: from the machine at b's start holding b's entry words in the variables' homes (as backend-sim states it), the PISA-T run backward from wherever b's forward segment ends (the start of the next block, the code's end, or a stop) reaches b's start again with exactly that machine. A call is undone by the callee's claim: at the callee's return SWAPBR the backward run must hold the machine the forward call summary put there, and it goes on from the machine at the callee's entry. As backend-sim, this is partial correctness: a call summary is the callee's backend-sim claim, which holds when the R-MIR call ends."
     };
 }
 
@@ -67,12 +71,58 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
 
 /// The certificate of [`backend`] with the relation `rel`.
 pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certificate, BackendError> {
+    build(p, rel, name, Mode::Forward)
+}
+
+/// The `backend-back` simulation certificate of `p`, compiled from `main`
+/// of `c`, with the relation the backend states ([`Relation::of`]): the
+/// backward run of every segment of [`backend`] undoes it.
+#[doc = backend_back_sim_claim!()]
+/// The premise, which must be `sat`, is that every segment's R-MIR run
+/// can end or stop with `SAssert`.
+pub fn backend_back(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
+    backend_back_with(p, &Relation::of(c.module(), p)?, name)
+}
+
+/// The certificate of [`backend_back`] with the relation `rel`.
+pub fn backend_back_with(
+    p: &Compiled,
+    rel: &Relation,
+    name: &str,
+) -> Result<Certificate, BackendError> {
+    build(p, rel, name, Mode::Backward)
+}
+
+/// Which claim a query states of each segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// [`backend`]: the forward run keeps the relation.
+    Forward,
+    /// [`backend_back`]: the backward run undoes the forward run.
+    Backward,
+}
+
+/// The certificate of `p` with the relation `rel`, in `mode`.
+fn build(
+    p: &Compiled,
+    rel: &Relation,
+    name: &str,
+    mode: Mode,
+) -> Result<Certificate, BackendError> {
+    let (kind, claim, what) = match mode {
+        Mode::Forward => ("backend", Claim::BackendSim, backend_sim_claim!()),
+        Mode::Backward => (
+            "backend-back",
+            Claim::BackendBackSim,
+            backend_back_sim_claim!(),
+        ),
+    };
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt backend certificate (simulation): {name}\nclaim: {}\nthe first check-sat (every segment can run) must be sat, the second unsat",
-        backend_sim_claim!()
+        "recant-smt {kind} certificate (simulation): {name}\nclaim: {what}\nthe first check-sat (every segment can run) must be sat, the second unsat"
     ));
     let mut q = Query {
+        mode,
         img: image(p)?,
         rel,
         frame: p.layout.frame(),
@@ -102,8 +152,10 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
     }
     // the stack holds what the README says: DATA_WORDS words from main's
     // stack start to the end of the memory
-    let capacity = q.img.mem.checked_sub(q.start as usize) == Some(DATA_WORDS);
-    q.claims.push(capacity.to_string());
+    if mode == Mode::Forward {
+        let capacity = q.img.mem.checked_sub(q.start as usize) == Some(DATA_WORDS);
+        q.claims.push(capacity.to_string());
+    }
     let facts = and(&q.facts);
     let mut premises = w.s.clone();
     premises.assert_named("stack_bases", &facts);
@@ -111,41 +163,31 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
     w.s.assert_named("stack_bases", &facts);
     w.s.assert_named("backend_differs", &not(&and(&q.claims)));
     Ok(Certificate {
-        claim: Claim::BackendSim,
+        claim,
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs: q.inputs,
     })
 }
 
-/// Where an R-MIR segment goes.
-enum Goes {
-    /// The start of this block with these words.
-    Reach(usize, Vec<String>),
-    /// The code's end with these words.
-    End(Vec<String>),
-    /// A false assertion at the next block's entry.
-    Assert,
-    /// Call `j` stops with `SAssert`.
-    CalleeAssert(usize),
-}
-
 /// The query under construction.
-struct Query<'r> {
-    img: Image<'r>,
-    rel: &'r Relation,
-    frame: u32,
+pub(crate) struct Query<'r> {
+    pub(crate) mode: Mode,
+    pub(crate) img: Image<'r>,
+    pub(crate) rel: &'r Relation,
+    pub(crate) frame: u32,
     /// `main`'s stack pointer at its calls (`Layout::stack_start`).
-    start: u32,
-    cond: u32,
-    callees: BTreeMap<u32, Callee>,
-    blocks: Blocks,
-    inputs: Vec<String>,
+    pub(crate) start: u32,
+    pub(crate) cond: u32,
+    /// Each code by the index after its entry `SWAPBR`.
+    pub(crate) callees: BTreeMap<u32, Callee>,
+    pub(crate) blocks: Blocks,
+    pub(crate) inputs: Vec<String>,
     /// The stack bases' facts: at least the frame, in memory.
-    facts: Vec<String>,
+    pub(crate) facts: Vec<String>,
     /// For each segment: the `Bool` that its R-MIR run ends a segment.
-    runs: Vec<String>,
-    claims: Vec<String>,
+    pub(crate) runs: Vec<String>,
+    pub(crate) claims: Vec<String>,
 }
 
 impl Query<'_> {
@@ -264,8 +306,7 @@ impl Query<'_> {
             frame: self.frame,
             start: self.start,
             mem: self.img.mem,
-            notes: Vec::new(),
-            obligations: Vec::new(),
+            made: Made::default(),
         };
         let m = self.rel.machine(at, &words, start);
         let ends = pisa::run_hooked(
@@ -276,6 +317,7 @@ impl Query<'_> {
             &mut hook,
         )
         .map_err(BackendError::Pisa)?;
+        let made = hook.made;
         if body.is_none() {
             *body = ends
                 .cuts
@@ -288,81 +330,13 @@ impl Query<'_> {
                 });
         }
         // the claims
-        let calls = p
-            .blocks
-            .iter()
-            .any(|b| b.body.iter().any(|i| matches!(i, Instr::Call { .. })));
-        let full = or(&self.full(&ends, &hook.notes, calls));
-        let (mut runs, mut claims) = (Vec::new(), Vec::new());
-        let begin = p
-            .blocks
-            .iter()
-            .position(|b| matches!(b.head, Link::Ends(_)));
-        let begin = begin == Some(k);
-        for (g, go) in goes {
-            let holds = match go {
-                Goes::Reach(j, ws) => {
-                    let arrived = self.arrived(w, &ends, code.starts[j]);
-                    match (arrived, body.as_ref()) {
-                        (Some(m), Some(f)) => self.rel.related(self.img.mem, &m, &ws, f),
-                        _ => "false".to_string(),
-                    }
-                }
-                Goes::End(ws) if code.entry.is_none() => {
-                    let halt: Vec<_> = ends
-                        .stops
-                        .iter()
-                        .filter(|t| t.why == Why::THalt && t.m.pc == code.exit && t.m.br == 0)
-                        .collect();
-                    match halt.is_empty() {
-                        true => "false".to_string(),
-                        false => {
-                            let clean = Frame {
-                                sp: Val::C(0),
-                                link: Val::C(0),
-                                stack: None,
-                            };
-                            self.rel
-                                .related(self.img.mem, &merged(w, &halt), &ws, &clean)
-                        }
-                    }
-                }
-                Goes::End(ws) => {
-                    match (self.arrived(w, &ends, code.exit), &entry.stack, &entry.link) {
-                        (Some(m), Some(st), Val::T(l)) => {
-                            let back = code.back().unwrap_or(0);
-                            let exit = Frame {
-                                sp: Val::C(0),
-                                link: Val::T(app("bvsub", &[&lit(32, u64::from(back)), l])),
-                                stack: Some(Stack {
-                                    words: BTreeMap::new(),
-                                    ..st.clone()
-                                }),
-                            };
-                            self.rel.related(self.img.mem, &m, &ws, &exit)
-                        }
-                        _ => "false".to_string(),
-                    }
-                }
-                Goes::Assert => or(&ends
-                    .stops
-                    .iter()
-                    .filter(|t| t.why == Why::TCome && t.instr.name == "ICbnz")
-                    .filter(|t| t.instr.field("s") == Ok(self.cond))
-                    .map(|t| t.guard.clone())
-                    .collect::<Vec<_>>()),
-                Goes::CalleeAssert(j) => or(&ends
-                    .notes
-                    .iter()
-                    .filter(|(_, n)| hook.notes[*n] == Note::Assert(j))
-                    .map(|(g, _)| g.clone())
-                    .collect::<Vec<_>>()),
-            };
-            claims.push(app("=>", &[&g, &or(&[full.clone(), holds])]));
-            runs.push(g);
-        }
-        claims.extend(hook.obligations);
+        let runs: Vec<String> = goes.iter().map(|(g, _)| g.clone()).collect();
+        let claims = match self.mode {
+            Mode::Forward => self.forward(w, ci, (&ends, made), goes, (entry, body.as_ref())),
+            Mode::Backward => self.backward(w, ci, k, (ends, made), (&words, start))?,
+        };
         // a block start's frame: its stack words are in the memory
+        let begin = matches!(blk.head, Link::Ends(_));
         let assumed = match begin {
             true => "true".to_string(),
             false => start.in_memory(self.img.mem),
@@ -370,121 +344,5 @@ impl Query<'_> {
         self.claims.push(app("=>", &[&assumed, &and(&claims)]));
         self.runs.push(and(&[assumed, or(&runs)]));
         Ok(())
-    }
-
-    /// Where the R-MIR run of a block goes, each under its guard (a call
-    /// that runs out of fuel goes nowhere: no claim).
-    fn goes(
-        &mut self,
-        w: &mut Words,
-        p: &Proc,
-        calls: &[Called],
-        exit: &Exit,
-        words: Vec<String>,
-    ) -> Result<Vec<(String, Goes)>, BackendError> {
-        let mut out = Vec::new();
-        let mut ok = Vec::new();
-        for (j, c) in calls.iter().enumerate() {
-            let mut g = ok.clone();
-            g.push(c.assert.clone());
-            out.push((and(&g), Goes::CalleeAssert(j)));
-            ok.push(c.ok.clone());
-        }
-        let ok = and(&ok);
-        let lands = |l| {
-            p.blocks
-                .iter()
-                .position(|b| b.head.labels().contains(&l))
-                .ok_or_else(|| {
-                    BackendError::Mismatch(format!("{}: L{} lands nowhere", p.name, l.0))
-                })
-        };
-        let next = |w: &mut Words, g: String, l, out: &mut Vec<(String, Goes)>| {
-            let j = lands(l)?;
-            let a = self
-                .blocks
-                .assertion(w.s, &p.name, &p.blocks[j].head, &Via::Label(l), &words)
-                .map_err(BackendError::Rmir)?;
-            out.push((and(&[g.clone(), a.clone()]), Goes::Reach(j, words.clone())));
-            out.push((and(&[g, not(&a)]), Goes::Assert));
-            Ok::<_, BackendError>(())
-        };
-        match exit {
-            Exit::End => out.push((ok, Goes::End(words.clone()))),
-            Exit::Jump(l) => next(w, ok, *l, &mut out)?,
-            Exit::Fork { labels, first, .. } => {
-                next(w, and(&[ok.clone(), first.clone()]), labels[0], &mut out)?;
-                next(w, and(&[ok, not(first)]), labels[1], &mut out)?;
-            }
-        }
-        Ok(out)
-    }
-
-    /// The paths that reached the cut `pc`, merged.
-    fn arrived(&self, w: &mut Words, ends: &Ends, pc: u32) -> Option<Merged> {
-        let at: Vec<_> = ends.cuts.iter().filter(|c| c.m.pc == pc).collect();
-        (!at.is_empty()).then(|| merged(w, &at))
-    }
-
-    /// The guards of the paths that fill the stack: a callee that does, or
-    /// the activation's own link word past the memory (at most
-    /// `regs::LINK_WORDS` above its base, and only in a code that calls: a
-    /// code without call sites takes no stack word, so it never fills it).
-    fn full(&self, ends: &Ends, notes: &[Note], calls: bool) -> Vec<String> {
-        let sp = stack().bits();
-        let mem = ends.stops.iter().filter(|t| {
-            calls
-                && t.why == Why::TMem
-                && t.m.stack.is_some()
-                && matches!(t.instr.name, "IExch" | "IMxor")
-                && t.instr.field("a") == Ok(sp)
-                && matches!(t.m.reg(sp), Val::C(k) if k <= LINK_WORDS)
-        });
-        let notes = ends.notes.iter().filter(|(_, n)| notes[*n] == Note::Full);
-        mem.map(|t| t.guard.clone())
-            .chain(notes.map(|(g, _)| g.clone()))
-            .collect()
-    }
-}
-
-/// The R-MIR calls of a block: free outcomes, kept for the call sites.
-struct Cut {
-    tag: String,
-    calls: Vec<Call>,
-    inputs: Vec<String>,
-}
-
-impl Calls for Cut {
-    fn call(
-        &mut self,
-        s: &mut Script,
-        dir: Dir,
-        proc: usize,
-        args: &[String],
-    ) -> Result<Called, EncodeError> {
-        let j = self.calls.len();
-        let mut decl = |name: String, sort| {
-            let d = s.declare(&name, sort);
-            self.inputs.push(d.clone());
-            d
-        };
-        let ok = decl(format!("{}_c{j}_ok", self.tag), Sort::Bool);
-        let stops = decl(format!("{}_c{j}_assert", self.tag), Sort::Bool);
-        let full = decl(format!("{}_c{j}_full", self.tag), Sort::Bool);
-        let results = (0..args.len())
-            .map(|i| decl(format!("{}_c{j}_r{i}", self.tag), Sort::Bv(32)))
-            .collect();
-        let called = Called {
-            assert: and(&[not(&ok), stops]),
-            ok,
-            results,
-        };
-        self.calls.push(Call {
-            target: Target::Proc(proc, dir),
-            args: args.to_vec(),
-            called: called.clone(),
-            full,
-        });
-        Ok(called)
     }
 }

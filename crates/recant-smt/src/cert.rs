@@ -17,8 +17,9 @@
 //!   is poison, with that result in `out`; on every input that meets the
 //!   LLVM preconditions ([`crate::llvm_bv`]).
 
-use crate::llvm_bv::{self, LlvmError};
+use crate::llvm_bv::LlvmError;
 use crate::llvm_ir::Func;
+use crate::llvm_walk;
 use crate::model::{Response, Val, responses};
 use crate::rmir::{self, EncodeError, Target};
 use crate::smtlib::{Script, Sort, abstract_products, and, app, eq, lit, not, zext};
@@ -47,6 +48,12 @@ pub enum Claim {
     /// [`Claim::Backend`] by simulation, loops and recursion included
     /// ([`crate::sim_backend::backend`]).
     BackendSim,
+    /// [`Claim::BackendBack`] by simulation, loops and recursion included
+    /// ([`crate::sim_backend::backend_back`]).
+    BackendBackSim,
+    /// [`Claim::Lift`] by simulation, loops included
+    /// ([`crate::sim_lift::lift`]).
+    LiftSim,
 }
 
 impl Claim {
@@ -58,6 +65,8 @@ impl Claim {
             Claim::BackendBack => "backend-back",
             Claim::InvertSim => "invert-sim",
             Claim::BackendSim => "backend-sim",
+            Claim::BackendBackSim => "backend-back-sim",
+            Claim::LiftSim => "lift-sim",
         }
     }
 }
@@ -137,6 +146,28 @@ pub(crate) fn two_checks(premises: &Script, query: &Script) -> String {
     )
 }
 
+/// The premises, `(check-sat)`, `(reset)`, then the query's script and each
+/// claim negated alone, in a `(push)`/`(pop)` with its own `(check-sat)`:
+/// each must be `unsat`. For a claim made of many small ones whose
+/// negations Z3 decides at once alone but not together (the `lift-sim`
+/// segments).
+pub(crate) fn each_check(premises: &Script, query: &Script, claims: &[String]) -> String {
+    let mut out = format!("{}(check-sat)\n(reset)\n{}", premises.text(), query.text());
+    for c in claims {
+        out += &format!("(push)\n(assert (not {c}))\n(check-sat)\n(pop)\n");
+    }
+    out
+}
+
+/// The answers a proved query gets: `sat` for the premises, then `unsat`
+/// for each other `(check-sat)`.
+fn proved_answers(query: &str) -> Vec<&'static str> {
+    let n = query.matches("(check-sat)").count();
+    std::iter::once("sat")
+        .chain(std::iter::repeat_n("unsat", n.saturating_sub(1)))
+        .collect()
+}
+
 /// The invert certificate of `target` of `c`.
 pub fn invert(c: &Checked, target: Target, name: &str) -> Result<Certificate, EncodeError> {
     let mut s = Script::new();
@@ -188,7 +219,7 @@ pub fn lift(
     s.comment(&format!(
         "recant-smt lift certificate: {name}\nclaim: on every input meeting the pre_ preconditions, the lifted program ends with the inputs unchanged, every ancilla 0 and, unless the LLVM result is poison, out = that result\nthe first check-sat (the premises) must be sat, the second unsat"
     ));
-    let llvm = llvm_bv::encode(&mut s, f, "p").map_err(|e| match e {
+    let llvm = llvm_walk::encode(&mut s, f, "p").map_err(|e| match e {
         LlvmError::Loop(m) => LiftError::Loop(m),
         LlvmError::Unreachable(m) | LlvmError::Refused(m) => LiftError::Refused(m),
     })?;
@@ -253,55 +284,102 @@ fn premises(query: &str) -> &str {
 /// query again for the counterexample. An abstract `timeout` or `unknown`
 /// falls through to the exact query.
 pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
+    let want = proved_answers(&cert.query);
     let mut secs = 0.0;
-    let verdict = |outcome, secs, query: &str, abstracted| Verdict {
-        outcome,
-        secs,
-        query: query.to_string(),
-        abstracted,
-    };
-    if let Some(q) = abstract_products(&cert.query) {
-        let (got, t) = answers(z3, &q)?;
-        secs += t;
-        if got == ["sat", "unsat"] {
-            // the abstract premises are weaker: the exact ones must be sat
-            let (exact, t) = answers(z3, premises(&cert.query))?;
-            secs += t;
-            let outcome = match exact.as_slice() {
-                [s] if s == "sat" => Outcome::Proved,
-                [s] if s == "unsat" => Outcome::Vacuous,
-                _ => Outcome::Unknown(format!("exact premises: {exact:?}")),
-            };
-            return Ok(verdict(outcome, secs, &q, true));
-        }
+    // a query that checks its claims one at a time runs incrementally,
+    // where Z3's bit-vector solver is the fast one: its abstract form is
+    // tried only when the exact one is undecided
+    let abstract_first = want.len() <= 2;
+    if abstract_first && let Some(v) = abstracted(z3, cert, &want, &mut secs)? {
+        return Ok(v);
     }
     let (got, t) = answers(z3, &cert.query)?;
     secs += t;
     let strs: Vec<&str> = got.iter().map(String::as_str).collect();
-    let outcome = match strs.as_slice() {
-        ["unsat", ..] => Outcome::Vacuous,
-        ["sat", "unsat"] => Outcome::Proved,
-        ["sat", "sat"] => {
-            let get = format!("{}(get-value ({}))\n", cert.query, cert.inputs.join(" "));
+    // the first claim that fails, after the premises
+    let failed = strs.iter().skip(1).position(|a| *a == "sat");
+    let outcome = match (strs.as_slice(), failed) {
+        (["unsat", ..], _) => Outcome::Vacuous,
+        _ if strs == want => Outcome::Proved,
+        (["sat", ..], Some(j)) => {
+            // the query up to that claim's check-sat, then the model
+            let end = cert
+                .query
+                .match_indices("(check-sat)\n")
+                .nth(j + 1)
+                .map_or(cert.query.len(), |(at, m)| at + m.len());
+            let get = format!(
+                "{}(get-value ({}))\n",
+                &cert.query[..end],
+                cert.inputs.join(" ")
+            );
             let model = z3.run(&get)?;
-            match responses(&model.stdout)?.get(2) {
+            match responses(&model.stdout)?.get(j + 2) {
                 Some(Response::Values(v)) => Outcome::Refuted(v.clone()),
                 other => return Err(format!("no counterexample: {other:?}")),
             }
         }
         _ => Outcome::Unknown(strs.join(", ")),
     };
-    Ok(verdict(outcome, secs, &cert.query, false))
+    if !abstract_first
+        && matches!(outcome, Outcome::Unknown(_))
+        && let Some(v) = abstracted(z3, cert, &want, &mut secs)?
+    {
+        return Ok(v);
+    }
+    Ok(Verdict {
+        outcome,
+        secs,
+        query: cert.query.clone(),
+        abstracted: false,
+    })
 }
 
-/// The line a kept certificate ends with: the answers it got, from the
-/// pinned binary ([`Z3::from_env`] checks it).
-fn answer_line() -> String {
-    format!("; answers of z3 {}: sat, unsat", solver::version())
+/// The verdict of `cert`'s abstract form ([`abstract_products`]), when it
+/// has products and gets the answers `want`: proved once the exact
+/// premises alone are `sat` too (the abstract ones are weaker).
+fn abstracted(
+    z3: &Z3,
+    cert: &Certificate,
+    want: &[&str],
+    secs: &mut f64,
+) -> Result<Option<Verdict>, String> {
+    let Some(q) = abstract_products(&cert.query) else {
+        return Ok(None);
+    };
+    let (got, t) = answers(z3, &q)?;
+    *secs += t;
+    if got != want {
+        return Ok(None);
+    }
+    let (exact, t) = answers(z3, premises(&cert.query))?;
+    *secs += t;
+    let outcome = match exact.as_slice() {
+        [s] if s == "sat" => Outcome::Proved,
+        [s] if s == "unsat" => Outcome::Vacuous,
+        _ => Outcome::Unknown(format!("exact premises: {exact:?}")),
+    };
+    Ok(Some(Verdict {
+        outcome,
+        secs: *secs,
+        query: q,
+        abstracted: true,
+    }))
+}
+
+/// The line a kept certificate of `query` ends with: the answers it got,
+/// from the pinned binary ([`Z3::from_env`] checks it).
+fn answer_line(query: &str) -> String {
+    format!(
+        "; answers of z3 {}: {}",
+        solver::version(),
+        proved_answers(query).join(", ")
+    )
 }
 
 /// Keep a proved certificate in `dir` as `<claim>-<name>.smt2`: the query
-/// that got `sat` then `unsat`, and those answers; gives the path.
+/// that got `sat` then `unsat` (for each claim), and those answers; gives
+/// the path.
 pub fn write(cert: &Certificate, v: &Verdict, dir: &Path) -> Result<PathBuf, String> {
     if v.outcome != Outcome::Proved {
         return Err(format!("{}: not proved: {:?}", cert.name, v.outcome));
@@ -312,20 +390,21 @@ pub fn write(cert: &Certificate, v: &Verdict, dir: &Path) -> Result<PathBuf, Str
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
     let path = dir.join(format!("{}-{file}.smt2", cert.claim.name()));
-    let text = format!("{}{}\n", v.query, answer_line());
+    let text = format!("{}{}\n", v.query, answer_line(&v.query));
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
 }
 
-/// Run a kept certificate again: it must state the answers `sat, unsat`,
-/// and the solver must give them again; gives the solver's time.
+/// Run a kept certificate again: it must state the answers `sat, unsat`
+/// (an `unsat` for each claim), and the solver must give them again; gives
+/// the solver's time.
 pub fn recheck(z3: &Z3, path: &Path) -> Result<f64, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if text.lines().last() != Some(answer_line().as_str()) {
+    if text.lines().last() != Some(answer_line(&text).as_str()) {
         return Err(format!("{}: no recorded answers", path.display()));
     }
     match answers(z3, &text)? {
-        (got, secs) if got == ["sat", "unsat"] => Ok(secs),
+        (got, secs) if got == proved_answers(&text) => Ok(secs),
         (got, _) => Err(format!("{}: the solver now says {got:?}", path.display())),
     }
 }

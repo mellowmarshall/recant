@@ -48,7 +48,8 @@ pub struct Ends {
     /// The paths that stopped.
     pub stops: Vec<Stop>,
     /// The paths that reached a cut point ([`At::Cut`]), as `TPc` stops at
-    /// the cut (the machine at it).
+    /// the cut (the path's machine: backward, its PC is the index of the
+    /// step it last undid, not the next one).
     pub cuts: Vec<Stop>,
     /// The paths a replaced step stopped: the guard and the note.
     pub notes: Vec<(String, usize)>,

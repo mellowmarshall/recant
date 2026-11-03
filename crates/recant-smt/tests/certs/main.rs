@@ -6,6 +6,7 @@ mod backend;
 mod constant;
 mod encoder;
 mod folds;
+mod lift_sim;
 mod pisa;
 mod proofs;
 mod refused;

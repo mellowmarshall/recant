@@ -117,7 +117,14 @@ impl Summary {
         }
         let _ = writeln!(
             s,
-            "- The workloads are short (cycle counts below); energy per instruction depends on each one's instruction mix."
+            "- The workloads range from {} to {} RTL cycles (\"Every workload\" below); energy per instruction depends on each one's instruction mix. Only those of at most {} cycles were simulated at gate level.",
+            self.rtl.iter().map(|(_, r)| r.cycles).min().unwrap_or(0),
+            self.rtl.iter().map(|(_, r)| r.cycles).max().unwrap_or(0),
+            crate::mix::GATE_MAX_CYCLES,
+        );
+        let _ = writeln!(
+            s,
+            "- The modeled figures come from the instruction-level model fitted to the measured workloads. Its held-out error is a statistic of the measured workloads, not a bound on the modeled ones; a modeled workload whose class shares lie outside the measured range is marked EXTRAPOLATED. No α_CMOS is given for them: only a gate-level run gives switching activity."
         );
         let _ = writeln!(
             s,

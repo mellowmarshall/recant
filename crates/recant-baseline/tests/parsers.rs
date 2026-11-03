@@ -297,9 +297,13 @@ fn rtl_instruction_mix() {
         assert_eq!(m.total(), r.retired, "{log}");
         assert_eq!(m.get(Class::Other), 0, "{log}");
         assert!(m.get(Class::Mul) > 0 || log == "crc32", "{log}: {m:?}");
-        // two fetches of the run's start and end, beyond one per retired
+        // the fetches of the run's start and end, beyond one per retired
         // instruction and one per taken branch
-        assert_eq!(r.fetches - r.retired - m.extra_fetches(), 2, "{log}");
+        assert_eq!(
+            r.fetches - r.retired - m.extra_fetches(),
+            recant_baseline::mix::START_END_FETCHES,
+            "{log}"
+        );
     }
     // a gate-level log has no histogram
     assert!(

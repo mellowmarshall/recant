@@ -22,7 +22,11 @@
 //!
 //! `other` instructions get no term: a modeled workload that retires any
 //! cannot be predicted. A class that no measured run uses gets no energy
-//! from the fit; a modeled workload that uses one is flagged ([`unseen`]).
+//! from the fit. A modeled workload with a class share outside the range of
+//! the measured ones is flagged ([`out_of_range`]): its prediction
+//! extrapolates, and the held-out error, which is a measured statistic and
+//! not a bound, does not cover it. A second validation holds out related
+//! workloads together ([`leave_group_out`], [`GROUPS`]).
 
 use crate::mix::{CLASSES, Class, Mix};
 
@@ -114,24 +118,52 @@ impl Fit {
     }
 }
 
-/// The terms a run uses that no run in `samples` uses: the fit has no
-/// data on them (non-negative least squares leaves them at 0), so a
-/// prediction for this run is outside what the held-out error covers.
-pub fn unseen(samples: &[Sample], mix: &Mix, cycles: u64) -> Vec<&'static str> {
-    let used = |f: &[f64]| f.iter().map(|&x| x > 0.0).collect::<Vec<_>>();
-    let mut seen = vec![false; terms().len()];
-    for s in samples {
-        for (a, b) in seen.iter_mut().zip(used(&features(&s.mix, s.cycles))) {
-            *a |= b;
-        }
-    }
-    terms()
-        .into_iter()
-        .zip(used(&features(mix, cycles)))
-        .zip(seen)
-        .filter(|&((_, here), there)| here && !there)
-        .map(|((t, _), _)| t)
+/// A class whose share of a run's retired instructions lies outside the
+/// range of shares over the fit's runs: the class, the run's share and
+/// the fit's lowest and highest share (fractions).
+#[derive(Clone, Debug, PartialEq)]
+pub struct OutOfRange {
+    /// The class's name ([`Class::name`]).
+    pub class: &'static str,
+    /// Its share in the run.
+    pub share: f64,
+    /// The lowest and highest share over the fit's runs.
+    pub range: (f64, f64),
+}
+
+/// The classes of `mix` whose share is outside the range of `samples`: a
+/// prediction for this run extrapolates in that class, which the held-out
+/// error does not cover (a class no measured run uses has the range
+/// (0, 0), so any use of it is out of range).
+pub fn out_of_range(samples: &[Sample], mix: &Mix) -> Vec<OutOfRange> {
+    let share = |m: &Mix, c: Class| m.get(c) as f64 / m.total().max(1) as f64;
+    fitted_classes()
+        .filter_map(|c| {
+            let shares = samples.iter().map(|s| share(&s.mix, c));
+            let lo = shares.clone().fold(f64::INFINITY, f64::min);
+            let hi = shares.fold(f64::NEG_INFINITY, f64::max);
+            let x = share(mix, c);
+            (x < lo || x > hi).then_some(OutOfRange {
+                class: c.name(),
+                share: x,
+                range: (lo, hi),
+            })
+        })
         .collect()
+}
+
+/// Related workloads (names of `suite::NAMES`), held out together in the
+/// grouped validation ([`leave_out`]): kernels that share code or mix, so
+/// that one does not predict the other. The one definition of the groups.
+pub const GROUPS: [&[&str]; 3] = [
+    &["chacha20", "poly1305", "aead"],
+    &["wavelet_d4", "wavelet_haar"],
+    &["fft", "xcorr"],
+];
+
+/// The group of workload `name` ([`GROUPS`]), or `None` if it has none.
+pub fn group_of(name: &str) -> Option<usize> {
+    GROUPS.iter().position(|g| g.contains(&name))
 }
 
 /// One held-out prediction: the workload, its measured energy and the
@@ -153,15 +185,19 @@ impl HeldOut {
     }
 }
 
-/// Leave-one-workload-out: each sample predicted by the fit to the others.
-pub fn leave_one_out(samples: &[Sample]) -> Result<Vec<HeldOut>, String> {
+/// Each sample predicted by the fit to the samples it is not `related`
+/// to (`related(a, b)` on workload indices; it must hold for a = b).
+/// Leave-one-workload-out is `related = (a == b)`.
+pub fn leave_out(
+    samples: &[Sample],
+    related: impl Fn(usize, usize) -> bool,
+) -> Result<Vec<HeldOut>, String> {
     let mut out = Vec::new();
-    for (i, s) in samples.iter().enumerate() {
+    for s in samples {
         let rest: Vec<Sample> = samples
             .iter()
-            .enumerate()
-            .filter(|&(j, _)| j != i)
-            .map(|(_, s)| s.clone())
+            .filter(|o| !related(s.workload, o.workload))
+            .cloned()
             .collect();
         let fit = Fit::new(&rest)?;
         out.push(HeldOut {
@@ -171,6 +207,20 @@ pub fn leave_one_out(samples: &[Sample]) -> Result<Vec<HeldOut>, String> {
         });
     }
     Ok(out)
+}
+
+/// Leave-one-workload-out: each sample predicted by the fit to the others.
+pub fn leave_one_out(samples: &[Sample]) -> Result<Vec<HeldOut>, String> {
+    leave_out(samples, |a, b| a == b)
+}
+
+/// Leave-one-group-out: each sample predicted by the fit to the samples
+/// outside its group of [`GROUPS`] (alone if it has none).
+pub fn leave_group_out(samples: &[Sample]) -> Result<Vec<HeldOut>, String> {
+    let group = |w: usize| group_of(crate::suite::NAMES[w]);
+    leave_out(samples, |a, b| {
+        a == b || group(a).is_some_and(|g| group(b) == Some(g))
+    })
 }
 
 /// The mean and the largest absolute held-out relative error.
@@ -216,6 +266,36 @@ mod tests {
         assert!((get("cycle") - 1e-12).abs() < 1e-18, "{fit:?}");
         let held = leave_one_out(&samples).unwrap();
         assert!(error_summary(&held).1 < 1e-9, "{held:?}");
+    }
+
+    #[test]
+    fn groups_name_suite_workloads_once() {
+        let mut seen = Vec::new();
+        for g in GROUPS {
+            for n in g {
+                assert!(crate::suite::NAMES.contains(n), "{n}");
+                assert!(!seen.contains(n), "{n} in two groups");
+                seen.push(n);
+            }
+        }
+    }
+
+    #[test]
+    fn shares_outside_the_measured_range() {
+        let s = |w, alu, load| Sample {
+            workload: w,
+            mix: mix(alu, load),
+            cycles: 1,
+            energy: 1.0,
+        };
+        // loads are 10 % and 50 % of the two runs
+        let samples = [s(0, 90, 10), s(1, 50, 50)];
+        assert_eq!(out_of_range(&samples, &mix(70, 30)), vec![]);
+        let out = out_of_range(&samples, &mix(40, 60));
+        let names: Vec<&str> = out.iter().map(|o| o.class).collect();
+        assert_eq!(names, ["alu", "load"]);
+        assert_eq!(out[1].share, 0.6);
+        assert_eq!(out[1].range, (0.1, 0.5));
     }
 
     #[test]

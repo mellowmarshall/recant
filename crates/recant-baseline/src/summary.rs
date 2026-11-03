@@ -141,21 +141,21 @@ impl Summary {
             }
         }
         // the fetches beyond the retired instructions and the taken
-        // branches are the same constant in every run
-        let offsets: Vec<(usize, i64)> = self
-            .rtl
-            .iter()
-            .map(|(w, r)| {
-                let extra = Mix::of(&r.insns).extra_fetches();
-                (*w, r.fetches as i64 - r.retired as i64 - extra as i64)
-            })
-            .collect();
-        if offsets.windows(2).any(|p| p[0].1 != p[1].1) {
-            let named: Vec<(&str, i64)> =
-                offsets.iter().map(|&(w, o)| (suite::NAMES[w], o)).collect();
-            f.push(format!(
-                "fetches less retired instructions less taken branches differ between runs: {named:?}"
-            ));
+        // branches are the start and end's, in every run
+        for (w, r) in &self.rtl {
+            let expected = r.retired + Mix::of(&r.insns).extra_fetches() + mix::START_END_FETCHES;
+            if r.fetches != expected {
+                f.push(format!(
+                    "{}: {} fetches, expected {expected} (retired + taken branches + {})",
+                    suite::NAMES[*w],
+                    r.fetches,
+                    mix::START_END_FETCHES
+                ));
+            }
+        }
+        // a summary with gate-level runs has a model, validated both ways
+        if let Some(e) = crate::model_markdown::model_error(self) {
+            f.push(format!("instruction-level model: {e}"));
         }
         for d in &self.designs {
             d.failures(self, &mut f);

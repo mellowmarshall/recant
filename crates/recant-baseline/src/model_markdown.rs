@@ -3,7 +3,7 @@
 //! gate level or modeled.
 
 use crate::design::Gating;
-use crate::mix::{CLASSES, Mix};
+use crate::mix::{CLASSES, Class, Mix};
 use crate::model::{self, Fit, HeldOut, Sample};
 use crate::suite;
 use crate::summary::{DesignSummary, Summary};
@@ -39,10 +39,41 @@ pub fn samples(s: &Summary, d: &DesignSummary) -> Vec<Sample> {
 struct Fitted {
     samples: Vec<Sample>,
     fit: Fit,
+    /// Leave-one-workload-out.
     held: Vec<HeldOut>,
-    /// The mean and largest absolute held-out relative error.
-    mean: f64,
-    max: f64,
+    /// Leave-one-group-out ([`model::GROUPS`]).
+    grouped: Vec<HeldOut>,
+}
+
+fn fit_all(samples: Vec<Sample>) -> Result<Fitted, String> {
+    Ok(Fitted {
+        fit: Fit::new(&samples)?,
+        held: model::leave_one_out(&samples)?,
+        grouped: model::leave_group_out(&samples)?,
+        samples,
+    })
+}
+
+/// Fit the model of `s` and validate it both ways: `None` when no design
+/// has gate-level runs, else the error that stopped it, if any. The
+/// summary's checks fail on such an error ([`Summary::failures`]).
+pub fn model_error(s: &Summary) -> Option<String> {
+    let d = model_design(s)?;
+    let samples = samples(s, d);
+    if samples.is_empty() {
+        return None;
+    }
+    fit_all(samples).err()
+}
+
+/// "mean |error| a %, largest b %" of held-out predictions.
+fn errors(held: &[HeldOut]) -> String {
+    let (mean, max) = model::error_summary(held);
+    format!(
+        "mean |error| {:.1} %, largest {:.1} %",
+        mean * 100.0,
+        max * 100.0
+    )
 }
 
 impl Summary {
@@ -51,34 +82,39 @@ impl Summary {
         let Some(d) = model_design(self) else {
             return;
         };
-        let samples = samples(self, d);
-        let fitted = Fit::new(&samples).and_then(|f| Ok((f, model::leave_one_out(&samples)?)));
-        let (fit, held) = match fitted {
-            Ok(x) => x,
+        let m = match fit_all(samples(self, d)) {
+            Ok(m) => m,
             Err(e) => {
                 let _ = writeln!(s, "## Instruction-level model\n\nNo model: {e}.\n");
                 return;
             }
         };
-        let (mean, max) = model::error_summary(&held);
+        let groups: Vec<String> = model::GROUPS.iter().map(|g| g.join("/")).collect();
         let _ = writeln!(
             s,
-            "## Instruction-level model ({}, timed gate-level activity)\n\nE = Σ e_class · n_class + e_cycle · cycles, fitted to the {} measured workloads by non-negative least squares on relative error. Held-out error (each workload predicted by the fit to all the others): mean |error| {:.1} %, largest {:.1} %.\n\n| term | energy (pJ) |\n|---|---|",
+            "## Instruction-level model ({}, timed gate-level activity)\n\nE = Σ e_class · n_class + e_cycle · cycles, fitted to the {} measured workloads by non-negative least squares on relative error. Held-out error of the measured workloads, each predicted by the fit to all the others: {}. With related workloads held out together ({}): {}. These are statistics of the measured workloads, not bounds on the modeled ones.\n\n| term | energy (pJ) |\n|---|---|",
             d.gating.name(),
-            samples.len(),
-            mean * 100.0,
-            max * 100.0
+            m.samples.len(),
+            errors(&m.held),
+            groups.join("; "),
+            errors(&m.grouped),
         );
-        for (t, c) in model::terms().iter().zip(&fit.coef) {
+        for (t, c) in model::terms().iter().zip(&m.fit.coef) {
             let _ = writeln!(s, "| {t} | {:.3} |", c * 1e12);
         }
-        let m = Fitted {
-            samples,
-            fit,
-            held,
-            mean,
-            max,
-        };
+        let zero: Vec<&str> = model::terms()
+            .into_iter()
+            .zip(&m.fit.coef)
+            .filter(|&(_, &c)| c == 0.0)
+            .map(|(t, _)| t)
+            .collect();
+        let divides: u64 = m.samples.iter().map(|x| x.mix.get(Class::Div)).sum();
+        let _ = writeln!(
+            s,
+            "\nOnly the totals are validated. The coefficients are not separately identifiable: {} runs for {} terms, and the class counts are nearly proportional to the cycles (each class has a near-fixed CPI). Non-negative least squares left {zero:?} at 0, and the divide term rests on {divides} divide instructions over all measured runs.",
+            m.samples.len(),
+            model::terms().len(),
+        );
         self.suite_table(s, d, &m);
         self.mix_table(s);
     }
@@ -87,7 +123,7 @@ impl Summary {
     fn suite_table(&self, s: &mut String, d: &DesignSummary, m: &Fitted) {
         let _ = writeln!(
             s,
-            "\n## Every workload ({})\n\n| workload | figure | cycles | retired | CPI | energy/run (nJ) | energy/instr (pJ) | α_CMOS | held-out error |\n|---|---|---|---|---|---|---|---|---|",
+            "\n## Every workload ({})\n\n| workload | figure | cycles | retired | CPI | energy/run (nJ) | energy/instr (pJ) | α_CMOS | held-out error (one out; group out) or mix range |\n|---|---|---|---|---|---|---|---|---|",
             d.gating.name()
         );
         for (w, rtl) in &self.rtl {
@@ -98,31 +134,38 @@ impl Summary {
                 .and_then(|r| r.get("sdf"));
             let (label, energy, alpha, err) = match measured {
                 Some(r) => {
-                    let e = m
-                        .held
-                        .iter()
-                        .find(|h| h.workload == *w)
-                        .map_or("-".into(), |h| format!("{:+.1} %", h.error() * 100.0));
+                    let pct = |h: &[HeldOut]| {
+                        h.iter()
+                            .find(|h| h.workload == *w)
+                            .map_or("-".into(), |h| format!("{:+.1} %", h.error() * 100.0))
+                    };
                     (
                         "measured",
                         Some(r.run.energy()),
                         format!("{:.5}", r.run.alpha()),
-                        e,
+                        format!("{}; {}", pct(&m.held), pct(&m.grouped)),
                     )
                 }
                 None => {
                     let mix = Mix::of(&rtl.insns);
-                    let mut e = format!(
-                        "model: mean {:.1} %, max {:.1} %",
-                        m.mean * 100.0,
-                        m.max * 100.0
-                    );
-                    let unseen = model::unseen(&m.samples, &mix, rtl.cycles);
-                    if !unseen.is_empty() {
-                        e.push_str(&format!(
-                            "; EXTRAPOLATED: uses {unseen:?}, which no measured run does"
-                        ));
-                    }
+                    let out = model::out_of_range(&m.samples, &mix);
+                    let e = if out.is_empty() {
+                        "within the measured mix range".to_string()
+                    } else {
+                        let parts: Vec<String> = out
+                            .iter()
+                            .map(|o| {
+                                format!(
+                                    "{} {:.1} % (measured {:.1}–{:.1} %)",
+                                    o.class,
+                                    o.share * 100.0,
+                                    o.range.0 * 100.0,
+                                    o.range.1 * 100.0
+                                )
+                            })
+                            .collect();
+                        format!("EXTRAPOLATED: {}", parts.join(", "))
+                    };
                     ("modeled", m.fit.predict(&mix, rtl.cycles), "-".into(), e)
                 }
             };

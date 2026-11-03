@@ -3,11 +3,10 @@
 //! energy model ([`crate::model`]), and the line between the workloads
 //! that are simulated at gate level and those that are modeled.
 //!
-//! A key is 11 bits of a retired instruction, from PicoRV32's formal
-//! interface: bits 0–4 are instruction bits 6:2 (the major opcode), bits
-//! 5–7 `funct3` (instruction bits 14:12), bit 8 instruction bit 25 (the
-//! M extension's `funct7`), bit 9 instruction bit 30 (`sub`, `sra`,
-//! `srai`), bit 10 whether the next PC differs from PC + 4. The classes
+//! A key is a few bits of a retired instruction, from PicoRV32's formal
+//! interface: the instruction fields of [`KEY_FIELDS`] (the major opcode,
+//! `funct3`, the M extension's `funct7` bit and the `sub`/`sra` bit), then
+//! whether the next PC differs from PC + 4. The classes
 //! follow the RV32IM base opcode map (the RISC-V unprivileged
 //! specification, chapter "RV32/64G Instruction Set Listings").
 
@@ -23,6 +22,12 @@ pub const GATE_MAX_CYCLES: u64 = 300_000;
 pub fn gate_level(cycles: u64) -> bool {
     cycles <= GATE_MAX_CYCLES
 }
+
+/// The fetches of every run beyond one per retired instruction and one per
+/// taken branch ([`Mix::extra_fetches`]): two at the run's start and end,
+/// as every run of the slice 3 flow showed (#135); the summary checks
+/// each run against it.
+pub const START_END_FETCHES: u64 = 2;
 
 /// The cycle limit of every simulation: the longest modeled workload
 /// must finish within it in RTL.
@@ -200,8 +205,8 @@ impl Mix {
         self.0.iter().sum()
     }
 
-    /// The fetches a run makes beyond its retired instructions, less a
-    /// constant of the run's start and end: PicoRV32 fetches one
+    /// The fetches a run makes beyond its retired instructions, less
+    /// [`START_END_FETCHES`]: PicoRV32 fetches one
     /// instruction more than it retires for each taken branch (it has
     /// already fetched the next one), and none for a jump (it resolves
     /// jumps before the next fetch). So the fetch count checks the
@@ -256,14 +261,32 @@ mod tests {
 
     #[test]
     fn key_layout() {
-        // the layout of the module docs, bit by bit
-        assert_eq!(KEY_BITS, 11);
-        assert_eq!(key(0x7f, false), 0x1f);
-        assert_eq!(key(7 << 12, false), 7 << 5);
-        assert_eq!(key(1 << 25, false), 1 << 8);
-        assert_eq!(key(1 << 30, false), 1 << 9);
-        assert_eq!(key(0, true), 1 << 10);
-        assert_eq!(key_verilog("i", "r"), "{r, i[30], i[25], i[14:12], i[6:2]}");
+        // each field's bits land at its offset in KEY_FIELDS order, the
+        // redirect bit above them, and the Verilog lists the same fields
+        // from the top down
+        let mut at = 0;
+        let mut verilog = Vec::new();
+        for (i, &(hi, lo)) in KEY_FIELDS.iter().enumerate() {
+            let width = hi - lo + 1;
+            let ones = ((1u32 << width) - 1) << lo;
+            assert_eq!(
+                u32::from(key(ones, false)),
+                ((1 << width) - 1) << at,
+                "field {i}"
+            );
+            assert_eq!(u32::from(field(key(ones, false), i)), (1 << width) - 1);
+            at += width;
+            verilog.push(if hi == lo {
+                format!("i[{hi}]")
+            } else {
+                format!("i[{hi}:{lo}]")
+            });
+        }
+        assert_eq!(at + 1, KEY_BITS);
+        assert_eq!(u32::from(key(0, true)), 1 << at);
+        verilog.push("r".into());
+        verilog.reverse();
+        assert_eq!(key_verilog("i", "r"), format!("{{{}}}", verilog.join(", ")));
     }
 
     #[test]

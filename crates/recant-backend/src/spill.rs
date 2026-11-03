@@ -28,7 +28,7 @@
 
 use crate::Error;
 use crate::op::Op;
-use crate::regs::{Home, LAST_FREE, Layout};
+use crate::regs::{Home, Layout};
 use recant_emu::isa::Reg;
 use std::collections::BTreeMap;
 
@@ -71,9 +71,7 @@ fn fixed(l: Layout, v: V) -> Option<Reg> {
 /// The register `v` has in direct assignment, if it has one.
 fn direct(l: Layout, v: V) -> Option<Reg> {
     match v {
-        V::Temp(j) => Some(l.first_temp() + j)
-            .filter(|n| *n <= LAST_FREE)
-            .map(Reg::from_bits),
+        V::Temp(j) => (j < l.temp_regs()).then(|| Reg::from_bits(l.first_temp() + j)),
         _ => fixed(l, v),
     }
 }

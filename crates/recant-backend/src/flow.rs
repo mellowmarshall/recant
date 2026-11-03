@@ -33,7 +33,7 @@
 //! each label has at most one of the two.
 
 use crate::op::{Op, inverse};
-use crate::regs::{LAST_FREE, Layout, link, stack};
+use crate::regs::{Layout, link, stack};
 use crate::select::{Mode, Sel};
 use crate::spill::{V, assign};
 use crate::{Error, Target};
@@ -195,15 +195,15 @@ impl<'a> ProcCode<'a> {
     }
 
     /// The code `sel` selects, on PISA-T registers: in
-    /// [`Mode::Uncompute`] with as many temporaries as the registers from
-    /// the first temporary to r29 hold; when that fails, in [`Mode::Keep`]
+    /// [`Mode::Uncompute`] with as many temporaries as fit without spilling
+    /// ([`Layout::temp_regs`]); when that fails, in [`Mode::Keep`]
     /// in a spilled layout (crate::select).
     fn select(
         &mut self,
         reg: &dyn Fn(Value) -> V,
         sel: impl Fn(&mut Sel),
     ) -> Result<Vec<Op>, Error> {
-        let cap = LAST_FREE + 1 - self.layout.first_temp();
+        let cap = self.layout.temp_regs();
         let mut modes = vec![Mode::Uncompute { cap }];
         if self.layout.is_spilled() {
             modes.push(Mode::Keep);

@@ -145,6 +145,12 @@ impl Layout {
         self.resident as u32 + 2
     }
 
+    /// The registers from the first temporary to [`LAST_FREE`]: the
+    /// temporaries that fit without spilling.
+    pub fn temp_regs(self) -> u32 {
+        (LAST_FREE + 1).saturating_sub(self.first_temp())
+    }
+
     /// The pool of a spilled layout, in order.
     pub fn pool(self) -> Vec<Reg> {
         (self.first_temp()..LAST_FREE).map(Reg::from_bits).collect()

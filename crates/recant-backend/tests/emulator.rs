@@ -273,7 +273,7 @@ fn generated_programs_with_spilled_variables_agree_with_r_mir() {
         }
     }
     eprintln!("padded programs: {runs} runs agree, {moves} EXCH in all");
-    assert!(runs > 600, "{runs}");
+    assert!(runs > 600 && moves > 1000, "{runs} {moves}");
 }
 
 /// 0 for a finished run, 1 for `SAssert`, 2 for `SFuel` or `SCheck`.

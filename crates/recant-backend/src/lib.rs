@@ -11,7 +11,7 @@ use recant_emu::asm::{Program, assemble};
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Module, Proc};
 use recant_mir::wf::Checked;
-use regs::{LAST_FREE, Layout, MAX_VARS};
+use regs::{Layout, MAX_VARS};
 use std::fmt;
 
 /// Why a module does not compile.
@@ -60,8 +60,7 @@ impl fmt::Display for Error {
             ),
             Error::TooManyTemporaries { vars, need } => write!(
                 f,
-                "with {vars} variables, the code needs {need} temporaries, more than fit in registers r{}..r{LAST_FREE} or the frame",
-                (*vars).min(regs::MAX_RESIDENT) + 2
+                "with {vars} variables, the code needs {need} temporaries (registers-only) or temporary slots (spilled), more than fit"
             ),
             Error::OutOfOrder { proc } => write!(
                 f,

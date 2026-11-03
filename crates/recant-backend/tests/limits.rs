@@ -61,8 +61,8 @@ fn variables_past_28_live_in_the_frame() {
 }
 
 /// `MAX_VARS` variables compile (the last in the frame's last word, at the
-/// end of `XORI`'s and `ADDI`'s reach) and run as in R-MIR; one more is
-/// `TooManyVariables`.
+/// end of the reach of `main`'s `ADDI r30, F`) and run as in R-MIR; one
+/// more is `TooManyVariables`.
 #[test]
 fn at_most_max_vars_compile() {
     let n = regs::MAX_VARS;
@@ -107,10 +107,13 @@ fn temporaries_past_r29_spill() {
 }
 
 /// An expression nested 40 deep (more temporaries than any registers
-/// hold, so they are kept to the end of the statement and spilled to the
-/// frame's temporary slots), in a recursive procedure that is called and
-/// uncalled, with variables in the frame: as in R-MIR both ways, and the
-/// stack still holds its 4095 calls above the frame.
+/// hold, so they are kept to the end of the code and spilled to the
+/// frame's temporary slots), in an update of a recursive procedure that is
+/// called and uncalled, and as the entry condition and exit assertion of
+/// an `if`, with variables in the frame: as in R-MIR both ways, both arms
+/// taken (the arm is the parity of the expression, read from R-MIR on a
+/// one-line program), and the stack still holds its 4095 calls above the
+/// frame.
 #[test]
 fn deep_expressions_spill_their_temporaries() {
     let mut e = "x".to_string();
@@ -130,6 +133,7 @@ procedure p
   if n == 0 then acc += 1 else n -= 1; call p; n += 1 fi n == 0
 procedure main
   call p;
+  if ({e} & 1) == 0 then acc += 1 else acc -= 1 fi ({e} & 1) == 0;
   y rotl= acc;
   uncall p
 ",
@@ -140,15 +144,18 @@ procedure main
     let c = compile(&checked).expect("compiles");
     assert!(c.layout.is_spilled() && in_frame(&c, 24) && in_frame(&c, 28));
     assert!(c.asm.contains("temporary slots"), "{}", &c.asm[..300]);
-    for (n, x, y, z) in [
-        (0, 1, 2, 3),
-        (3, 0xdead_beef, 7, 0x8000_0000),
-        (9, 5, 0, 0xffff_ffff),
-    ] {
+    let probe = module(&format!("x y z t\nprocedure main\n  t ^= {e} & 1\n"));
+    let probe = wf::check(&probe).expect("checked");
+    let mut arms = [0, 0];
+    for k in 0..12u32 {
+        let (x, y, z) = (0x9e37_79b9u32.wrapping_mul(k + 1), k * 7, !k << 9);
         let mut start = vec![0; 29];
-        start[24..28].copy_from_slice(&[n, x, y, z]);
+        start[24..28].copy_from_slice(&[k % 4, x, y, z]);
         agrees_both_ways(&checked, &c, &start);
+        let parity = run(&probe, Dir::Forward, 4, 0, &[x, y, z, 0]).expect("runs")[3];
+        arms[parity as usize] += 1;
     }
+    assert!(arms[0] > 0 && arms[1] > 0, "both arms: {arms:?}");
     // the stack: depth 4094 finishes, 4095 stops with TMem
     for n in [4094, 4095] {
         let mut start = vec![0; 29];

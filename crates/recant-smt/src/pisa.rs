@@ -26,9 +26,10 @@
 //! spills) is a map from constant addresses to words, every address not in
 //! it holding 0 (the start machine's map holds the frame's variable words).
 //! It is exact, not a bound: the backend's stack pointer r30 starts at 0
-//! and changes only by `ADDI` immediates, and its spill address register
-//! r29 starts at 0 and changes only by `XORI` immediates, so every address
-//! is a constant, checked against the memory size (`TMem`) as the spec
+//! and changes only by `ADDI` immediates, and the address register of its
+//! spill moves, r29, is 0 at the start of each statement and changes only
+//! by `XORI` immediates in a statement that spills, so every address is a
+//! constant, checked against the memory size (`TMem`) as the spec
 //! does; a run that would read or write a data address depending on the
 //! start store is refused. The park flags
 //! are 0 and stay 0 (no modelled instruction changes them), and the 32

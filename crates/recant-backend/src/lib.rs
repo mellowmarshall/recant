@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod exec;
+pub mod far;
 pub mod flow;
 pub mod op;
 pub mod regs;
@@ -43,8 +44,9 @@ pub enum Error {
         proc: String,
     },
     /// The program is too long for an offset field: a call or return
-    /// offset (`ADDI r31`, a signed 16-bit immediate) or a branch offset
-    /// (16 bits for `BNZ`/`CBNZ`, 26 for `BRA`/`CBRA`) does not fit.
+    /// offset (`ADDI r31`, a signed 16-bit immediate) or a `BRA`/`CBRA`
+    /// offset (26 bits) does not fit. (A `BNZ`/`CBNZ` pair that does not
+    /// fit takes the far form, [`far`].)
     TooFar {
         /// What does not fit.
         msg: String,
@@ -172,7 +174,9 @@ pub fn compile(c: &Checked) -> Result<Compiled, Error> {
             Ok(e) => return finish(l, e),
         }
     }
-    let first = emit(m, Layout::spilled(n, 0)?)?;
+    // the first emission only counts the slots, which the far forms do
+    // not change (they add no temporaries)
+    let first = emit_with(m, Layout::spilled(n, 0)?, &far::Far::new())?;
     let l = Layout::spilled(n, first.slots)?;
     let second = emit(m, l)?;
     // the slots' addresses do not change the code, so neither its slots
@@ -181,13 +185,20 @@ pub fn compile(c: &Checked) -> Result<Compiled, Error> {
 }
 
 /// The emitted code of every target, in the order they are found from
-/// `main`.
+/// `main`, with the far labels [`far::fixpoint`] chooses.
 fn emit(m: &Module, layout: Layout) -> Result<flow::Emitted, Error> {
+    far::fixpoint(|far| emit_with(m, layout, far))
+}
+
+/// The emitted code of every target, with the labels in `far` in the far
+/// form.
+fn emit_with(m: &Module, layout: Layout, far: &far::Far) -> Result<flow::Emitted, Error> {
     let mut found = vec![Target::Main];
     let mut all = flow::Emitted {
         text: String::new(),
         links: Vec::new(),
         slots: 0,
+        shorts: Vec::new(),
     };
     let mut k = 0;
     while let Some(&t) = found.get(k) {
@@ -196,9 +207,10 @@ fn emit(m: &Module, layout: Layout) -> Result<flow::Emitted, Error> {
             continue;
         };
         all.text += &format!("; {} ({})\n", t.prefix(), code.name);
-        let e = flow::ProcCode::emit(&code, t, layout)?;
+        let e = flow::ProcCode::emit(&code, t, layout, far)?;
         all.text += &e.text;
         all.links.extend(e.links);
+        all.shorts.extend(e.shorts);
         all.slots = all.slots.max(e.slots);
         for c in callees(&code) {
             if !found.contains(&c) {
@@ -217,7 +229,7 @@ fn finish(layout: Layout, e: flow::Emitted) -> Result<Compiled, Error> {
     );
     let asm = header + &e.text;
     let too_far = |msg: String| Error::TooFar { msg };
-    // the assembler checks the branch offsets; an ADDI immediate it takes
+    // the assembler checks the BRA/CBRA offsets; an ADDI immediate it takes
     // up to 65535, so check the link offsets here
     let program = assemble(&asm).map_err(|e| too_far(e.to_string()))?;
     for (to, from) in e.links {

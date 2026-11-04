@@ -35,7 +35,7 @@ use std::fmt;
 use crate::asm_operand::{Labels, count, eval, field, is_ident, mem, reg, shamt, signed_field};
 use crate::check::{Expect, parse_expect};
 use crate::encoding::encode;
-use crate::isa::{Instr, MNEMONICS, Off26, Reg};
+use crate::isa::{Instr, MNEMONICS, OFF16_BITS, Off26, Reg};
 use crate::machine::{Dir, Machine};
 
 /// An assembly error at a 1-based source line.
@@ -119,7 +119,8 @@ fn offset(s: &str, here: u32, come: bool, bits: u32, labels: &Labels) -> Result<
 fn instr(op: &str, args: &str, here: u32, labels: &Labels) -> Result<Instr, String> {
     let r = |s: &str| reg(s);
     let imm = |s: &str| Ok::<u16, String>(field(eval(s, labels)?, 16, "immediate")? as u16);
-    let off16 = |s: &str, come: bool| Ok::<u16, String>(offset(s, here, come, 16, labels)? as u16);
+    let off16 =
+        |s: &str, come: bool| Ok::<u16, String>(offset(s, here, come, OFF16_BITS, labels)? as u16);
     let off26 = |s: &str, come: bool| offset(s, here, come, 26, labels).map(Off26::from_bits);
     let i = match op {
         "HALT" => {
@@ -355,6 +356,12 @@ fn build(st: Setup, prog: Vec<u32>) -> Result<Machine, String> {
     m.br = st.br;
     m.dir = st.dir;
     Ok(m)
+}
+
+/// The labels of a source file and the program index each names, without
+/// assembling it (so an offset that does not fit its field is no error).
+pub fn labels(src: &str) -> Result<Labels, AsmError> {
+    pass1(src).map(|(labels, _)| labels)
 }
 
 /// Assemble a source file.

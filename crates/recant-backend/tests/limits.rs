@@ -206,16 +206,6 @@ fn compiled(src: &str, edit: fn(&mut Module)) -> Result<Compiled, Error> {
     compile(&wf::check(&m).expect("checked"))
 }
 
-/// The `BNZ` offsets of a compiled program.
-fn bnz_offsets(c: &Compiled) -> Vec<i64> {
-    let words = c.program.machine.prog.iter().map(|w| decode(*w));
-    let offs = words.filter_map(|i| match i {
-        Instr::Bnz { off, .. } => Some(i64::from(off as i16)),
-        _ => None,
-    });
-    offs.collect()
-}
-
 /// For each offset kind, the filler count `n` that makes its extreme
 /// offset exactly `limit` (measured at `n` = 1; each filler is one
 /// instruction): that program compiles and runs forward to `end(n)` and
@@ -247,13 +237,13 @@ fn exact_limit(
     );
 }
 
-/// The offset fields are used to their exact limits: a call/return
-/// offset (`ADDI r31`) and a forward `BNZ` of 32767 compile and run, 32768
-/// is `TooFar`; a backward `BNZ` of -32768 compiles and runs, -32769 is
-/// `TooFar`. (The assembler takes an `ADDI` immediate up to 65535 and
-/// sign-extends it, so `compile` checks the link offsets itself.)
+/// The link offset field is used to its exact limit: a call/return offset
+/// (`ADDI r31`) of 32767 compiles and runs, 32768 is `TooFar`. (The
+/// assembler takes an `ADDI` immediate up to 65535 and sign-extends it, so
+/// `compile` checks the link offsets itself.) The branch offsets take the
+/// far form past their limits instead (`tests/far.rs`).
 #[test]
-fn offset_fields_are_used_to_their_exact_limits() {
+fn the_link_offset_field_is_used_to_its_exact_limit() {
     exact_limit(
         "link",
         |n| {
@@ -271,39 +261,6 @@ fn offset_fields_are_used_to_their_exact_limits() {
         32767,
         &[0, 0],
         |n| vec![n as u32, 1],
-    );
-    exact_limit(
-        "forward branch",
-        |n| {
-            format!(
-                "x y\nprocedure main\n  if x == 0 then {} else skip fi y == {n}\n",
-                fill(n, "y += 1")
-            )
-        },
-        |_| {},
-        |c| bnz_offsets(c).into_iter().max().unwrap_or(0),
-        32767,
-        &[1, 0],
-        |_| vec![1, 0],
-    );
-    // the code after the loop laid out before the loop (block order is
-    // layout only), so the loop exit's BNZ jumps backward over the body
-    exact_limit(
-        "backward branch",
-        |n| {
-            format!(
-                "i x\nprocedure main\n  from i == 0 do i += 1; {} loop skip until i == 1\n",
-                fill(n, "x += 1")
-            )
-        },
-        |m| {
-            let after = m.main.blocks.pop().expect("the block after the loop");
-            m.main.blocks.insert(1, after);
-        },
-        |c| bnz_offsets(c).into_iter().min().unwrap_or(0),
-        -32768,
-        &[0, 0],
-        |n| vec![1, n as u32],
     );
 }
 

@@ -12,7 +12,7 @@
 //! (scripts/smt/setup.sh).
 
 use crate::rewrite::certs;
-use crate::support::suite::{self, ALGOS, Algo, Expect, TOO_LONG, algo, sweep};
+use crate::support::suite::{self, ALGOS, Algo, Expect, algo, sweep};
 use crate::support::suite_vectors::vectors;
 use crate::support::{LIMIT, cert_dir, demangled, z3};
 use recant_backend::Compiled;
@@ -226,17 +226,18 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
             Expect::NotInPlace(w) | Expect::Unstructured(w) => {
                 println!("suite: refused: {}: {w}", r.path)
             }
-            Expect::TooLong => println!("suite: not compiled: {}: {TOO_LONG}", r.path),
         }
     }
 }
 
 /// The claims Z3 decides in neither form within its limits (60 s and
-/// 1024 MB a query), by algorithm and simulation claim. None today: the
-/// table's `Uncertified` algorithms are not built at all. Each listed one
-/// stays only while it is undecided: the test fails if it is refuted, or
-/// proves.
-const UNDECIDED: &[(&str, Claim)] = &[];
+/// 1024 MB a query), by algorithm and simulation claim (the table's
+/// `Uncertified` algorithms are not built at all). Each listed one stays
+/// only while it is undecided: the test fails if it is refuted, or
+/// proves. `modexp16`'s lift: 33 iterations, each with two 32-bit `urem`
+/// by a run-time modulus (#158); one query reaches the time limit. Its
+/// backend claims prove.
+const UNDECIDED: &[(&str, Claim)] = &[("suite::arith::modexp16", Claim::LiftSim)];
 
 /// Every claim of every accepted algorithm is proved, in the whole-run
 /// form or, when Z3 does not decide that one (or there is none), in the
@@ -343,20 +344,33 @@ fn runs_as_native(x: &Accepted, m: &Module) {
     }
 }
 
+/// The accepted algorithms `--opt` is not run on, with the reason. Each
+/// must be accepted (the test fails on a stale entry).
+const NOT_OPTIMIZED: &[(&str, &str)] = &[(
+    "suite::arith::modexp16",
+    "824,553 PISA-T instructions: the optimizer compiles the whole module for each candidate rewrite (`recant_opt::cost::of`), one compile takes 11 s in a debug build, and `pipeline::optimize` did not finish in 30 minutes",
+)];
+
 /// `--opt` on the suite: R-MIR word operations and PISA-T instructions
 /// before and after both passes, printed as a table; every changed block
 /// proved against its original (`rewrite`) or, when Z3 does not decide it
 /// within its limits, listed (`--opt` with Z3 would refuse that rewrite);
-/// never refuted. Both programs run as native code.
+/// never refuted. Both programs run as native code. Not on the
+/// [`NOT_OPTIMIZED`] algorithms.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn suite_op_counts_with_and_without_opt() {
     let all = accepted();
+    for (p, why) in NOT_OPTIMIZED {
+        assert!(all.iter().any(|x| x.algo.path == *p), "{p}: not accepted");
+        println!("suite-opt: not optimized: {p}: {why}");
+    }
     let (z3, dir) = (z3(), cert_dir("suite-opt"));
     let (mut sums, mut undecided) = ([0usize; 4], Vec::new());
     println!("| algorithm | R-MIR ops | PISA-T instructions |");
     println!("|---|---|---|");
-    for x in &all {
+    let listed = |x: &&Accepted| NOT_OPTIMIZED.iter().any(|(p, _)| *p == x.algo.path);
+    for x in all.iter().filter(|x| !listed(x)) {
         let m = &x.lifted.module;
         let (o, _) = pipeline::optimize(m);
         let (before, after) = (cost::of(m).expect("costed"), cost::of(&o).expect("costed"));

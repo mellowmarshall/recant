@@ -55,6 +55,10 @@ impl Off26 {
     }
 }
 
+/// The width of the short offset field (`off16`) of `BNZ`, `CBNZ`, `BGTZ`
+/// and `CBGTZ`: their `off` is a `u16`.
+pub const OFF16_BITS: u32 = u16::BITS;
+
 /// `sext16`: a 16-bit field sign-extended to 32 bits.
 pub fn sext16(v: u16) -> u32 {
     i32::from(v as i16) as u32

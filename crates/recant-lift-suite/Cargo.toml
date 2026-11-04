@@ -1,0 +1,11 @@
+[package]
+name = "recant-lift-suite"
+description = "Differential suite, slice 1 (#154, part of #53): published scalar algorithms as no_std Rust, each cited, which the lifter's tests compile to LLVM IR and check on native code, the R-MIR interpreter and the PISA-T emulator"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

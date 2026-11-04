@@ -883,6 +883,16 @@ folding is not a rule: it is `recant_mir::eval` itself.
   e-graph pass, kept or not; of every program of both passes against its
   original; and `backend-sim`, `backend-back-sim` and `invert-sim` of
   those programs.
+- `suite`: the differential suite (#154). Its table is the lifter's
+  (`crates/recant-lift/tests/support/suite.rs`); the counts come from it.
+  Each accepted algorithm gets `lift` (or `lift-sim` when its IR has a
+  loop) and `backend` and `backend-back` (or their `-sim` forms); each
+  query has the same text when built twice (no solver). With `--opt`'s
+  passes, the op counts before and after are printed, each changed
+  program is proved against its original (`rewrite`), and the original
+  and the optimized program run as native code on the vectors
+  and the sweep, forward and backward, on the interpreter and the
+  emulator.
 
 **Mutation check.** A wrong rewrite in the real inverter, lifter, backend
 or the passes of `recant-opt` makes its certificate fail with a counterexample.

@@ -62,12 +62,17 @@ dependencies = [
  "recant-backend",
  "recant-emu",
  "recant-lift-kernels",
+ "recant-lift-suite",
  "recant-mir",
  "recant-syntax",
 ]
 
 [[package]]
 name = "recant-lift-kernels"
+version = "0.1.0"
+
+[[package]]
+name = "recant-lift-suite"
 version = "0.1.0"
 
 [[package]]
@@ -98,6 +103,7 @@ dependencies = [
  "recant-emu",
  "recant-lift",
  "recant-lift-kernels",
+ "recant-lift-suite",
  "recant-mir",
  "recant-opt",
  "recant-syntax",

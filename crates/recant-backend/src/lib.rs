@@ -174,7 +174,9 @@ pub fn compile(c: &Checked) -> Result<Compiled, Error> {
             Ok(e) => return finish(l, e),
         }
     }
-    let first = emit(m, Layout::spilled(n, 0)?)?;
+    // the first emission only counts the slots, which the far forms do
+    // not change (they add no temporaries)
+    let first = emit_with(m, Layout::spilled(n, 0)?, &far::Far::new())?;
     let l = Layout::spilled(n, first.slots)?;
     let second = emit(m, l)?;
     // the slots' addresses do not change the code, so neither its slots

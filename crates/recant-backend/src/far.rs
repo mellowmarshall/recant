@@ -100,8 +100,9 @@ pub fn head(out: &mut String, cond: Reg, hop: &Hop, other: Option<(String, Strin
     line(out, Some(&hop.h), &format!("CBNZ {cond}, {}", hop.n));
 }
 
-/// The code `emit` gives with the least set of far labels that makes every
-/// near conditional pair (`Emitted::shorts`) fit its field.
+/// The code `emit` gives with far labels that make every near conditional
+/// pair (`Emitted::shorts`) fit its field: none at first, then each label
+/// whose pair does not fit, until no label is added.
 pub fn fixpoint(mut emit: impl FnMut(&Far) -> Result<Emitted, Error>) -> Result<Emitted, Error> {
     let too_far = |msg: String| Error::TooFar { msg };
     let mut far = Far::new();

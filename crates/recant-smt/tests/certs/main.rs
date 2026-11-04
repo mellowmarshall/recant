@@ -7,6 +7,7 @@ mod constant;
 mod encoder;
 mod folds;
 mod lift_sim;
+mod lower;
 mod pisa;
 mod proofs;
 mod refused;

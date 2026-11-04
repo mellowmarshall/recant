@@ -2,12 +2,17 @@
 
 pub mod backend_cert;
 pub mod cert;
+pub mod core_exec;
+pub mod core_seg;
+pub mod core_terms;
+pub mod core_word;
 pub mod lift_split;
 pub mod llvm_bv;
 pub mod llvm_ir;
 mod llvm_line;
 mod llvm_ops;
 pub mod llvm_walk;
+pub mod lower_cert;
 pub mod model;
 pub mod pisa;
 pub mod pisa_decode;
@@ -24,6 +29,7 @@ mod sim_call;
 mod sim_forward;
 pub mod sim_invert;
 pub mod sim_lift;
+pub mod sim_lower;
 pub mod sim_relation;
 pub mod smtlib;
 pub mod solver;

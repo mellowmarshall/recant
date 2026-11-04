@@ -54,6 +54,12 @@ pub enum Claim {
     /// [`Claim::Lift`] by simulation, loops included
     /// ([`crate::sim_lift::lift`]).
     LiftSim,
+    /// The R-MIR lowering of a loop-free procedure equals its core.bend
+    /// terms ([`crate::lower_cert::lower`]).
+    Lower,
+    /// [`Claim::Lower`] by simulation, loops and recursion included
+    /// ([`crate::sim_lower::lower_sim`]).
+    LowerSim,
 }
 
 impl Claim {
@@ -67,6 +73,8 @@ impl Claim {
             Claim::BackendSim => "backend-sim",
             Claim::BackendBackSim => "backend-back-sim",
             Claim::LiftSim => "lift-sim",
+            Claim::Lower => "lower",
+            Claim::LowerSim => "lower-sim",
         }
     }
 }

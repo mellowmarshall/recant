@@ -1,6 +1,6 @@
 [package]
 name = "recant-smt"
-description = "SMT certificates: QF_BV encodings of R-MIR, of rustc's scalar LLVM IR and of PISA-T runs, and Z3-checked certificates for the inverter, the LLVM-IR lifter and the backend, loops and recursion by simulation relations"
+description = "SMT certificates: QF_BV encodings of R-MIR, of rustc's scalar LLVM IR and of PISA-T runs, and Z3-checked certificates for the inverter, the LLVM-IR lifter, the backend and the lowering (against core.bend's exec), loops and recursion by simulation relations"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -12,10 +12,10 @@ recant-backend = { path = "../recant-backend" }
 recant-emu = { path = "../recant-emu" }
 recant-lift = { path = "../recant-lift" }
 recant-mir = { path = "../recant-mir" }
+recant-syntax = { path = "../recant-syntax" }
 
 [dev-dependencies]
 recant-lift-kernels = { path = "../recant-lift-kernels" }
-recant-syntax = { path = "../recant-syntax" }
 
 [lints]
 workspace = true

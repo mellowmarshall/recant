@@ -13,11 +13,70 @@
 //!   starts `Lin Lback <- loop a`, runs `b` and ends `loop c -> Lout Lr`;
 //!   `r` starts at `Lr` and ends `-> Lback`; the code after the loop starts
 //!   at `Lout`.
+//!
+//! **The labels are the lowering's statement of its cut points.** The `k`-th
+//! `if` or loop of a procedure (both kinds counted together, in the order
+//! the source writes them: a form before the forms inside it) takes the
+//! labels [`if_labels`]`(k)` or [`loop_labels`]`(k)`. recant-smt's `lower`
+//! certificates read them from here, never from the blocks.
 
 use crate::ir::{Block, Dir, Expr, Fork, Instr, Label, Link, Module, Proc, Region, Value};
 use recant_syntax::ast::{self, Program, Stmt, StmtKind};
 use recant_syntax::check::{MAIN, Scope, check};
 use recant_syntax::diag::Diagnostic;
+
+/// The labels of an `if`: its arms' entries (`Lt`, `Lf`) and exits (`Lt'`,
+/// `Lf'`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IfLabels {
+    /// The then-arm's entry, `Lt`.
+    pub then_in: Label,
+    /// The else-arm's entry, `Lf`.
+    pub else_in: Label,
+    /// The then-arm's exit, `Lt'`.
+    pub then_out: Label,
+    /// The else-arm's exit, `Lf'`.
+    pub else_out: Label,
+}
+
+/// The labels of a loop: its top's entry and back edge (`Lin`, `Lback`),
+/// its exit (`Lout`) and its return part's start (`Lr`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoopLabels {
+    /// The entry to the top, `Lin`.
+    pub entry: Label,
+    /// The return to the top, `Lback`.
+    pub back: Label,
+    /// The way out, `Lout`.
+    pub out: Label,
+    /// The return part's start, `Lr`.
+    pub ret: Label,
+}
+
+/// How many labels an `if` or a loop takes.
+const FORM_LABELS: u32 = 4;
+
+/// The labels of the `k`-th `if` or loop of a procedure, when it is an `if`.
+pub fn if_labels(k: u32) -> IfLabels {
+    let l = |i| Label(FORM_LABELS * k + i);
+    IfLabels {
+        then_in: l(0),
+        else_in: l(1),
+        then_out: l(2),
+        else_out: l(3),
+    }
+}
+
+/// The labels of the `k`-th `if` or loop of a procedure, when it is a loop.
+pub fn loop_labels(k: u32) -> LoopLabels {
+    let l = |i| Label(FORM_LABELS * k + i);
+    LoopLabels {
+        entry: l(0),
+        back: l(1),
+        out: l(2),
+        ret: l(3),
+    }
+}
 
 /// Check `p` (core.bend `wf`, as recant-syntax's check) and lower it.
 pub fn lower(p: &Program) -> Result<Module, Vec<Diagnostic>> {
@@ -47,7 +106,8 @@ pub fn lower(p: &Program) -> Result<Module, Vec<Diagnostic>> {
 struct Builder<'s, 'a> {
     scope: &'s Scope<'a>,
     values: u32,
-    labels: u32,
+    /// The `if`s and loops met so far.
+    forms: u32,
     blocks: Vec<Block>,
     /// The open block's head and instructions.
     head: Link,
@@ -61,7 +121,7 @@ impl<'s, 'a> Builder<'s, 'a> {
         let mut b = Builder {
             scope,
             values: 0,
-            labels: 0,
+            forms: 0,
             blocks: Vec::new(),
             head: Link::Ends(Vec::new()),
             body: Vec::new(),
@@ -87,9 +147,10 @@ impl<'s, 'a> Builder<'s, 'a> {
         (0..n).map(|_| self.fresh()).collect()
     }
 
-    fn label(&mut self) -> Label {
-        self.labels += 1;
-        Label(self.labels - 1)
+    /// The number of the next `if` or loop.
+    fn form(&mut self) -> u32 {
+        self.forms += 1;
+        self.forms - 1
     }
 
     /// End the open block with `tail`.
@@ -183,8 +244,12 @@ impl<'s, 'a> Builder<'s, 'a> {
             StmtKind::Call(p) => self.call(Dir::Forward, p),
             StmtKind::Uncall(p) => self.call(Dir::Backward, p),
             StmtKind::If { c, t, f, d } => {
-                let (t_in, f_in, t_out, f_out) =
-                    (self.label(), self.label(), self.label(), self.label());
+                let IfLabels {
+                    then_in: t_in,
+                    else_in: f_in,
+                    then_out: t_out,
+                    else_out: f_out,
+                } = if_labels(self.form());
                 let tail = self.fork(Region::If, c, [t_in, f_in]);
                 self.close(tail);
                 for (entry, arm, exit) in [(t_in, t, t_out), (f_in, f, f_out)] {
@@ -197,8 +262,12 @@ impl<'s, 'a> Builder<'s, 'a> {
                 self.head = self.fork(Region::If, d, [t_out, f_out]);
             }
             StmtKind::Loop { a, b, r, c } => {
-                let (l_in, back, out, l_r) =
-                    (self.label(), self.label(), self.label(), self.label());
+                let LoopLabels {
+                    entry: l_in,
+                    back,
+                    out,
+                    ret: l_r,
+                } = loop_labels(self.form());
                 let tail = Link::Jump(l_in, self.env.clone());
                 self.close(tail);
                 self.open(|_| Link::Ends(Vec::new()));

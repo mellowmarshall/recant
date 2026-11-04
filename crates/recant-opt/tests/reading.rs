@@ -102,7 +102,7 @@ fn rotations_by_constants_are_their_low_five_bits() {
     }
 }
 
-/// A constant `^=`, then a rotation of the same word (`xor_rotate.rc`):
+/// A constant `^=`, then a rotation of the same word (`linear_layer.rc` main):
 /// the rotation moves the constant too.
 #[test]
 fn a_rotation_after_a_constant_xor_rotates_the_constant() {

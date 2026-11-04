@@ -208,14 +208,14 @@ pub fn compiled_examples() -> Vec<Built> {
 }
 
 /// Every procedure of the examples (the tables and `main`s).
-pub const EXAMPLE_PROCEDURES: usize = 29;
+pub const EXAMPLE_PROCEDURES: usize = 28;
 /// Of those, the ones with a loop or a recursive call (in them or in a
 /// callee), which slice 1's encoder refuses: `called_loop.rc` (`count`,
 /// `main`), `fibonacci.rc` (`fib`, `main`), `rec_in_loop.rc` (`r`,
 /// `main`), `loop_stops.rc`, `nested_loops.rc` and `sum_loop.rc` `main`.
 pub const EXAMPLE_LOOPS: usize = 9;
 /// The run lines of the examples (`// run:`), with their stated results.
-pub const RUN_LINES: usize = 30;
+pub const RUN_LINES: usize = 29;
 /// Every function of the fixture that lifts.
 pub const LIFTED_FUNCTIONS: usize = 21;
 /// Of those, the ones with a loop: `qr_rounds_a`, `ops_loop`, `ops_loops`,
@@ -367,4 +367,4 @@ pub const CANDIDATES: usize = 501;
 /// The rewrites it keeps (the module's cost drops).
 pub const KEPT: usize = 52;
 /// The real programs it changes.
-pub const CHANGED_PROGRAMS: usize = 18;
+pub const CHANGED_PROGRAMS: usize = 17;

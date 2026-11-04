@@ -25,8 +25,8 @@ fn path(file: &str) -> String {
 
 #[test]
 fn without_the_solver_opt_warns_and_rewrites_by_sampling() {
-    let m = lowered("xor_rotate.rc");
-    let r = recant_tools(&["mir", &path("xor_rotate.rc"), "--opt"], &no_tools());
+    let m = lowered("linear_layer.rc");
+    let r = recant_tools(&["mir", &path("linear_layer.rc"), "--opt"], &no_tools());
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     assert!(
         r.err.starts_with(NO_Z3) && r.err.contains("not certified"),
@@ -47,8 +47,15 @@ fn with_the_solver_every_kept_rewrite_is_proved() {
         // every rewrite the pass keeps proves, so none is refused
         assert_eq!(r.out, print(&optimize(&m).0), "{}", ex.file);
     }
-    let run = recant(&["run", &path("xor_rotate.rc"), "--store", "1,2", "--opt"]);
-    assert_eq!((run.out.as_str(), run.err.as_str()), ("[768, 2]\n", ""));
+    let run = recant(&[
+        "run",
+        &path("linear_layer.rc"),
+        "--store",
+        "1,2,3,4",
+        "--opt",
+    ]);
+    let want = "[113465480, 269338240, 100673541, 8392192]\n";
+    assert_eq!((run.out.as_str(), run.err.as_str()), (want, ""));
 }
 
 /// The first literal of `m`'s `main`, plus one.
@@ -75,14 +82,14 @@ fn literal_off_by_one(m: &mut Module) -> bool {
 }
 
 /// The check `--opt` runs with the solver refuses a rewrite whose
-/// certificate does not prove: each candidate of `xor_rotate.rc`, with
+/// certificate does not prove: each candidate of `linear_layer.rc`, with
 /// its constant one off, is refuted, so the pass keeps nothing; the real
 /// candidates prove.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn with_the_solver_a_rewrite_that_does_not_prove_is_refused() {
     let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
-    let m = lowered("xor_rotate.rc");
+    let m = lowered("linear_layer.rc");
     let (mut real, mut refused) = (0, 0);
     let (kept, _) = optimize_checked(&m, &mut |before, c| {
         real += usize::from(proves(&z3, before, &c.module).is_ok());

@@ -35,15 +35,16 @@
 //! README). `SCheck` cannot happen on either side (both are checked).
 
 use crate::cert::{Certificate, Claim, each_check};
-use crate::core_exec::{ExecError, Out};
+use crate::core_exec::ExecError;
 use crate::core_seg::{self, Cut, Exit as CExit, Role, Start};
 use crate::core_terms::{Core, Form, ReadError, Stmt, inv, read};
 use crate::lower_pairing::{Pairing, frames, roles};
 use crate::rmir::{EncodeError, Target};
-use crate::rmir_block::{Blocks, Called, Calls, Exit, Via};
+use crate::rmir_block::{Blocks, Exit, Via};
+use crate::sim_lower_calls::{Match, Record};
 use crate::smtlib::{Script, Sort, and, app, eq, ite, not, or};
 use recant_mir::invert;
-use recant_mir::ir::{Dir, Label, Link, Proc};
+use recant_mir::ir::{Label, Link, Proc};
 use recant_mir::wf::Checked;
 use recant_syntax::lower::CoreTerms;
 use std::collections::HashMap;
@@ -379,101 +380,5 @@ fn leaves(exit: &Exit, to: Option<Label>) -> String {
             or(&ways)
         }
         _ => flag(false),
-    }
-}
-
-/// The R-MIR block's calls: free words and a free outcome each.
-struct Record {
-    tag: String,
-    /// Each call made: its procedure, direction, words in, outcome.
-    made: Vec<(usize, Dir, Vec<String>, Called)>,
-    inputs: Vec<String>,
-}
-
-impl Calls for Record {
-    fn call(
-        &mut self,
-        s: &mut Script,
-        dir: Dir,
-        proc: usize,
-        args: &[String],
-    ) -> Result<Called, EncodeError> {
-        let n = self.made.len();
-        let mut decl = |name: String, sort| {
-            let d = s.declare(&name, sort);
-            self.inputs.push(d.clone());
-            d
-        };
-        let ok = decl(format!("{}_c{n}_ok", self.tag), Sort::Bool);
-        let why = decl(format!("{}_c{n}_assert", self.tag), Sort::Bool);
-        let results = (0..args.len())
-            .map(|i| decl(format!("{}_c{n}_r{i}", self.tag), Sort::Bv(32)))
-            .collect();
-        let c = Called {
-            assert: and(&[not(&ok), why]),
-            ok,
-            results,
-        };
-        self.made.push((proc, dir, args.to_vec(), c.clone()));
-        Ok(c)
-    }
-}
-
-/// The core segment's calls: a call of the same procedure in the same
-/// direction on the same words as an R-MIR call has its outcome (the
-/// callee's certificate); any other has free words and a free outcome.
-struct Match<'r> {
-    tag: String,
-    made: &'r [(usize, Dir, Vec<String>, Called)],
-    inputs: Vec<String>,
-}
-
-impl core_seg::Calls for Match<'_> {
-    fn call(
-        &mut self,
-        s: &mut Script,
-        uncall: bool,
-        proc: usize,
-        args: &[String],
-    ) -> core_seg::Called {
-        let n = self.inputs.len();
-        let mut decl = |name: String, sort| {
-            let d = s.declare(&name, sort);
-            self.inputs.push(d.clone());
-            d
-        };
-        let mut ok = decl(format!("{}_m{n}_ok", self.tag), Sort::Bool);
-        let mut assert = decl(format!("{}_m{n}_assert", self.tag), Sort::Bool);
-        let mut results: Vec<String> = (0..args.len())
-            .map(|i| decl(format!("{}_m{n}_r{i}", self.tag), Sort::Bv(32)))
-            .collect();
-        let dir = match uncall {
-            true => Dir::Backward,
-            false => Dir::Forward,
-        };
-        for (p, d, a, c) in self.made.iter().rev() {
-            if *p != proc || *d != dir || a.len() != args.len() {
-                continue;
-            }
-            let same = and(&a
-                .iter()
-                .zip(args)
-                .map(|(x, y)| eq(x, y))
-                .collect::<Vec<_>>());
-            ok = ite(&same, &c.ok, &ok);
-            assert = ite(&same, &c.assert, &assert);
-            results = results
-                .iter()
-                .zip(&c.results)
-                .map(|(mine, theirs)| ite(&same, theirs, mine))
-                .collect();
-        }
-        core_seg::Called {
-            out: Out {
-                assert: and(&[not(&ok), assert]),
-                ok,
-                store: results,
-            },
-        }
     }
 }

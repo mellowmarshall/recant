@@ -269,19 +269,3 @@ pub fn run(
 ) -> Result<Out, ExecError> {
     Exec::new(core, s).exec(k, c, it, true, &Out::start(store))
 }
-
-/// A `Bool`: `o` stopped with `SAssert` (`assert`) or `SFuel`.
-pub fn stopped_with(o: &Out, assert: bool) -> String {
-    let why = match assert {
-        true => o.assert.clone(),
-        false => not(&o.assert),
-    };
-    and(&[not(&o.ok), why])
-}
-
-/// A `Bool`: `o` ended with the store `w`.
-pub fn ended_with(o: &Out, w: &[String]) -> String {
-    let mut all = vec![o.ok.clone()];
-    all.extend(o.store.iter().zip(w).map(|(a, b)| eq(a, b)));
-    and(&all)
-}

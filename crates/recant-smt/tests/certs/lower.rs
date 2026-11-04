@@ -35,8 +35,11 @@ use recant_syntax::corebend::{Exec, exec_all};
 use recant_syntax::lower::CoreTerms;
 use recant_syntax::runs::Outcome as Run;
 
-/// The fuels and budgets of the runs against the interpreter.
-const FUEL_BUDGET: [(u32, u32); 3] = [(4, 4), (3, 1), (2, 0)];
+/// The fuels and budgets of the runs against the interpreter: a budget
+/// equal to the fuel, below it and above it (a callee's loops get the
+/// callee's fuel as their budget, `main`'s outermost loops the run's, so
+/// only runs where the two differ check which one the reading takes).
+const FUEL_BUDGET: [(u32, u32); 5] = [(4, 4), (3, 1), (2, 0), (5, 1), (2, 6)];
 
 /// An example's core terms.
 fn terms(ex: &Example) -> CoreTerms {
@@ -818,4 +821,36 @@ fn a_call_given_the_wrong_words_is_refuted() {
         outcome(run(&c, Dir::Forward, 4, 4, s)),
         bend[2 * i]
     );
+}
+
+/// A procedure called twice in a row, the second time on the first call's
+/// words.
+const TWICE: &str = "x y
+procedure p
+  x += 1
+procedure main
+  call p;
+  call p
+";
+
+/// A callee is a function of its words on both sides: `call p; call p` is
+/// proved by `lower` and `lower-sim` (review of #148: with a free outcome
+/// for each R-MIR call, the second core call could take the first R-MIR
+/// call's outcome when its words were equal, and `lower-sim` refuted this
+/// right program).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_procedure_called_twice_is_proved() {
+    let p = recant_syntax::parse(TWICE).unwrap_or_else(|d| panic!("{d:?}"));
+    let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
+    let m = recant_mir::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
+    let c = wf::check(&m).expect("checked");
+    for (name, target) in targets(&c) {
+        for cert in [
+            lower(&t, &c, target, &format!("twice {name}")).expect("built"),
+            lower_sim(&t, &c, target, &format!("twice {name}, sim")).expect("built"),
+        ] {
+            assert_eq!(decide(&cert), Outcome::Proved, "{}", cert.name);
+        }
+    }
 }

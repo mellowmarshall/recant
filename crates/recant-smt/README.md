@@ -25,9 +25,10 @@ it).
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back` | A backend segment's forward claim, and its backward claim |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
-| `core_terms`, `core_word` | A reader of the core.bend terms `recant_syntax::lower` writes; their words in QF_BV, from core.bend |
+| `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
+| `core_word` | The core terms' words in QF_BV, from core.bend |
 | `core_exec`, `core_seg` | core.bend's `exec` in QF_BV (fuel, budget and stops); a term cut at its `if`s and loops, one segment |
-| `lower_cert`, `sim_lower` | The `lower` certificates: loop-free procedures whole, every procedure by simulation |
+| `lower_cert`, `sim_lower`, `sim_lower_calls` | The `lower` certificates: loop-free procedures whole, every procedure by simulation; its call sites |
 | `lower_pairing` | The labels the lowering states for each `if` and loop, and the check the fuel argument needs |
 | `solver` | The pinned Z3 binary, run with time and memory limits |
 | `model` | Reading the solver's answers and models |
@@ -568,7 +569,12 @@ give every stated result and the interpreter's results.
     a free outcome (ends, `SAssert`, `SFuel`); a core call of the same
     procedure in the same direction on the same words has that outcome.
     This is the callee's own certificate, for both directions, assumed at
-    one unit of fuel less.
+    one unit of fuel less. A callee is a function of its words (the calls
+    of one block run with the same fuel), so a second R-MIR call of it on
+    the words of a first has the first one's outcome too. Without this,
+    `call p; call p` was refuted (review of #148): the second core call
+    took the first R-MIR call's outcome where the words were equal, and
+    the second R-MIR call's outcome was free.
   - Each claim is checked alone (`cert`'s `each_check`).
 
 **Fuel, budget and stops.** The solver proves the words, the labels and
@@ -592,6 +598,19 @@ they follow from a check in code and the labels the solver proves:
   body) and a loop whose exit condition is false with no budget left. Each
   is at a cut point both runs pass together, so both stop with `SFuel`
   there or neither does.
+- `frames` is a condition of the argument, but no test shows it does work
+  that R-MIR's own check does not: the review's mutants that turn a loop's
+  forks into `if` forks (with `frames` and without it) are refused by
+  `wf` first (its regions check), before `frames` runs.
+- **The agreement tests are load-bearing for the fuel and budget
+  reading.** The certificates compare the R-MIR with segments that model
+  no fuel, so a wrong fuel or budget rule in `core_exec` passes every
+  certificate: the review's mutants C1 (a callee's loops get the caller's
+  budget `it`, not the callee's fuel `j`) and C2 (a loop out of budget
+  stops with `SAssert`, not `SFuel`) did. Only the reading's tests against
+  the stated results and the interpreter catch them; the interpreter
+  runs use fuels and budgets that differ (`FUEL_BUDGET`), since only
+  there the two rules differ.
 - The difference, stated exactly: the agreement of fuel, budget and
   `SFuel` is this argument, not a solver result. The tests above check it
   on runs: the `SFuel` results of the run lines, and the runs against the
@@ -737,6 +756,7 @@ by both certificates.
   example does (shifts by 31, 32 and 40, a rotation by 33, an unsigned
   compare of words with the high bit set): the core reading gives Bend 2's
   outcomes on it, forward and backward, and its certificates are proved.
+  The test's `TWICE` (`call p; call p`) is proved by both certificates.
 - `segments`: the core segments chained into whole runs by a driver that
   keeps fuel, budgets and loop frames as core.bend defines them, against
   the stated results (and the inverse after each) and the interpreter

@@ -37,7 +37,7 @@ fn differing(before: &Module, after: &Module) -> usize {
 
 /// The rewrite certificates of `after` against `before`: one per block
 /// that differs.
-fn certs(before: &Module, after: &Module, name: &str) -> Vec<Certificate> {
+pub fn certs(before: &Module, after: &Module, name: &str) -> Vec<Certificate> {
     let (a, b) = (
         wf::check(before).expect("checked"),
         wf::check(after).expect("checked"),
@@ -72,15 +72,20 @@ fn every_candidate_rewrite_is_proved() {
     assert_eq!(candidates, CANDIDATES);
 }
 
-/// The optimized programs that differ from their originals.
-fn changed() -> Vec<(Real, Module)> {
+/// The real programs that `opt` changes, each with its optimized module.
+pub fn changed_by(opt: &dyn Fn(&Module) -> Module) -> Vec<(Real, Module)> {
     real_programs()
         .into_iter()
         .filter_map(|p| {
-            let (o, _) = optimize(&p.module);
+            let o = opt(&p.module);
             (o != p.module).then_some((p, o))
         })
         .collect()
+}
+
+/// The programs the linear-region pass changes.
+fn changed() -> Vec<(Real, Module)> {
+    changed_by(&|m| optimize(m).0)
 }
 
 #[test]
@@ -99,11 +104,19 @@ fn every_optimized_program_is_proved_against_its_original() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn optimized_programs_keep_their_backend_and_inverter_certificates() {
     let ch = changed();
+    assert_eq!(ch.len(), CHANGED_PROGRAMS);
+    keep_their_certificates("optimized", &ch);
+}
+
+/// The `backend-sim`, `backend-back-sim` and `invert-sim` certificates of
+/// the optimized programs `ch` (one of each per program, `invert-sim` per
+/// procedure) all prove; their tests are named after `what`.
+pub fn keep_their_certificates(what: &str, ch: &[(Real, Module)]) {
     let (mut fwd, mut back, mut inv) = (Vec::new(), Vec::new(), Vec::new());
-    for (p, o) in &ch {
+    for (p, o) in ch {
         let c = wf::check(o).expect("checked");
         let compiled = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{}: {e}", p.name));
-        let name = format!("{} optimized", p.name);
+        let name = format!("{} {what}", p.name);
         fwd.push(
             sim_backend::backend(&c, &compiled, &name).unwrap_or_else(|e| panic!("{name}: {e}")),
         );
@@ -113,23 +126,16 @@ fn optimized_programs_keep_their_backend_and_inverter_certificates() {
         );
         let targets = (0..o.procs.len()).map(Target::Proc).chain([Target::Main]);
         for t in targets {
-            let what = format!("{name} {t:?}");
-            inv.push(sim_invert::invert(&c, t, &what).unwrap_or_else(|e| panic!("{what}: {e}")));
+            let w = format!("{name} {t:?}");
+            inv.push(sim_invert::invert(&c, t, &w).unwrap_or_else(|e| panic!("{w}: {e}")));
         }
     }
-    assert_eq!(
-        prove_all("backend-sim-optimized", &fwd, &|_, _| String::new()),
-        CHANGED_PROGRAMS
-    );
-    assert_eq!(
-        prove_all("backend-back-sim-optimized", &back, &|_, _| String::new()),
-        CHANGED_PROGRAMS
-    );
+    let none = |_: &Certificate, _: &[(String, recant_smt::model::Val)]| String::new();
+    let test = |claim: &str| format!("{claim}-{what}");
+    assert_eq!(prove_all(&test("backend-sim"), &fwd, &none), ch.len());
+    assert_eq!(prove_all(&test("backend-back-sim"), &back, &none), ch.len());
     let procs: usize = ch.iter().map(|(_, o)| o.procs.len() + 1).sum();
-    assert_eq!(
-        prove_all("invert-sim-optimized", &inv, &|_, _| String::new()),
-        procs
-    );
+    assert_eq!(prove_all(&test("invert-sim"), &inv, &none), procs);
 }
 
 /// The outcome of the one certificate of example `file`'s module changed

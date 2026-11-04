@@ -10,7 +10,7 @@ use recant_cli::exit::Exit;
 use recant_emu::asm::assemble;
 use recant_mir::interp::Stop;
 use recant_mir::{lower::lower, print::print, wf};
-use recant_opt::pass::optimize;
+use recant_opt::pipeline::optimize;
 use recant_syntax::runs::{Outcome, outcome};
 use std::path::Path;
 
@@ -39,8 +39,8 @@ fn run(file: &Path, start: &[u32], flags: &[&str]) -> Outcome {
     got
 }
 
-/// Every run line, as written and with `--opt` (the linear regions
-/// rewritten, `recant_opt`).
+/// Every run line, as written and with `--opt` (optimized by
+/// `recant_opt::pipeline`).
 #[test]
 fn every_run_line_holds_on_both_engines_forward_and_backward() {
     for opt in [&[][..], &["--opt"]] {
@@ -133,7 +133,7 @@ fn backward_from_every_start_the_engines_agree() {
 }
 
 /// `mir` and `build` print the stage crates' text, and with `--opt` the
-/// text of the module `recant_opt::pass::optimize` gives.
+/// text of the module `recant_opt::pipeline::optimize` gives.
 #[test]
 fn mir_and_build_print_the_stage_crates_text() {
     for opt in [false, true] {

@@ -112,7 +112,7 @@ pub enum UpdateOp {
 }
 
 /// A binary operator: one core `Exp` constructor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BinOp {
     /// `+`: `EAdd`
     Add,
@@ -133,7 +133,7 @@ pub enum BinOp {
 }
 
 /// A constant shift: `EShl` or `EShr`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ShiftOp {
     /// `<<`: `EShl`
     Left,

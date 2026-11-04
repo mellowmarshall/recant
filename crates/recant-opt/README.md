@@ -1,12 +1,16 @@
-# recant-opt: R-MIR optimization, slice 1: GF(2) linear regions
+# recant-opt: R-MIR optimization: GF(2) linear regions, and an e-graph over update operands
 
-recant-opt (issue #150, slice 1 of #25) is the first optimization pass over
-R-MIR. It finds the linear regions of a module (straight-line code that is
-an affine map over GF(2) on the words it touches), resynthesizes each one
-into in-place steps with no ancilla, and keeps a rewrite only when the cost
-drops. Every rewrite the pass makes of the real programs (`spec/lang`
-examples and lifted kernels) is proved at test time by the `rewrite`
-certificate (`recant_smt::rewrite_cert`). On any other file, `recant ...
+recant-opt has two optimization passes over R-MIR. The first (issue #150,
+slice 1 of #25) finds the linear regions of a module (straight-line code
+that is an affine map over GF(2) on the words it touches), resynthesizes
+each one into in-place steps with no ancilla, and keeps a rewrite only
+when the cost drops. The second (issue #152, slice 2 of #25) saturates the
+operand of each update with rewrite rules in an e-graph, extracts the
+cheapest operand, and keeps it by the same rule (The e-graph). Every
+rewrite either pass makes of the real programs (`spec/lang` examples and
+lifted kernels) is proved at test time by the `rewrite` certificate
+(`recant_smt::rewrite_cert`), and every rule is proved by the `rule`
+certificate (`recant_smt::rule_cert`). On any other file, `recant ...
 --opt` proves each kept rewrite only when the pinned Z3 is there; without
 it, the only check is sampling, which proves nothing (Integration).
 This file is the crate's documentation (the crate root includes it).
@@ -20,7 +24,14 @@ This file is the crate's documentation (the crate root includes it).
 | `emit` | Steps as R-MIR instructions; renaming the values the rest of the block reads |
 | `cost` | The cost measure: R-MIR word operations and PISA-T instructions |
 | `sample` | The check at acceptance: old and new code on the interpreter, from sampled words |
-| `pass` | Candidates, the acceptance rule, and the pass over a module |
+| `pass` | Candidates, the acceptance rule, and the linear pass over a module |
+| `pattern` | The rule language: patterns, side conditions, their text |
+| `rules` | The e-graph's rewrite rules, each stated once |
+| `egraph` | The e-graph: classes, congruence, and what is known of each class's word |
+| `saturate` | Matching the rules, and saturation within its bounds |
+| `extract` | The cheapest operand of a class, by the backend's selection |
+| `updates` | The e-graph pass over every update's operand |
+| `pipeline` | The passes of `--opt`, in order |
 
 ## Regions
 
@@ -111,13 +122,91 @@ recant-smt's own encoding, never with this crate's linear reading. The
 tests (`crates/recant-smt/tests/certs/rewrite.rs`) certify every
 candidate the pass makes on the real programs, kept or not, and every
 optimized program against its original; the optimized programs keep their
-`backend-sim`, `backend-back-sim` and `invert-sim` certificates.
+`backend-sim`, `backend-back-sim` and `invert-sim` certificates. The
+e-graph pass has the same tests (`egraph_certs.rs`): each of its
+candidates, and each program of both passes, is proved, and those
+programs keep the same three certificates.
+
+## The e-graph (slice 2, issue #152)
+
+The e-graph pass (`updates`) takes each update `x op= e` whose operand is
+not a value alone, puts `e` in an e-graph (`egraph`), saturates it with
+the rules (`saturate`, `rules`), extracts the cheapest operand
+(`extract`), and keeps it when the module's cost drops.
+
+**Rules.** Each rule is written once, as text, in the language of
+`pattern`: an expression as R-MIR prints it, with `?x` for any
+expression, `$a` for any constant, `ctz(k)` and shifts by constant
+expressions in the right side; and its side conditions. A condition is a
+constant expression that must not be 0, or `disjoint(?x, ?y)` (the two
+words never set one bit). `rules::TEXT` has the commutative
+operators; units, zeros and shifts out of range; one subexpression read
+twice (`x ^ x`, `x - x`, `x + x`, absorption); products and shifts by
+constants (`x * 2^k` to `x << k`, shifts of shifts, masks moved through
+shifts); constants gathered; distribution and its converse (a shared
+operand read once: `(x & z) ^ (y & z)` to `(x ^ y) & z`); De Morgan,
+bitwise and logical; compares and `!` (`x == 0` to `!x`, `!(x == 0)` to
+`!!x`); and `|`, `^`, `+` of disjoint words. The same text is read by the
+e-graph and by the `rule` certificate's test, which proves every rule
+with Z3 and refutes it with each of its conditions left out. Constant
+folding is not a rule: a class whose word is known gets that literal,
+computed by `recant_mir::eval`.
+
+**What is known of a class.** Its word (folding), its zero bits, and its
+guard: the word is 0 unless one class's word is in a set (`(g == k)`
+gives `{k}`, and `^ | + -` of words guarded by one class join the sets).
+Two classes are disjoint when every bit is a zero bit of one of them, or
+when their guards on one class have sets that do not meet. The guards
+read the lifter's `select` chains, `(c == 0) * a | (c == 1) * b | ...`:
+at most one term is not 0, so the `|` chain is a `^` or `+` chain, which
+the backend selects with no nested temporaries. Two different words in
+one class are a conflict (a wrong rule); the pass then keeps nothing from
+that e-graph.
+
+**Bounds.** At most `saturate::MAX_ITERS` rounds; no new match is
+applied once the e-graph has `saturate::MAX_NODES` nodes; a round finds
+at most `saturate::MAX_MATCHES` matches, and saturation stops after a
+round that reached it (so no list of matches grows without bound). The
+matches of a round are found first and applied after, in the order of
+the rules and classes, so the result does not depend on hashing.
+
+**Extraction.** Each class gets the cheapest term of its nodes, each
+built from its operands' cheapest terms; a term's cost is the backend's
+own selection of it into a register that holds 0 (`cost::update`, as the
+backend selects: uncomputed temporaries up to the registers, else kept
+to the end). The root is chosen by the cost of the update itself, and
+only when it is cheaper than `e`. When the root's word leaves `x` as it
+is (`x += 0`, `x rotl= 32`), the update is removed instead.
+
+**Acceptance and reversibility.** The new operand is built from `e`'s own
+classes, so it reads only values `e` reads; the pass refuses one that
+reads `x` (core R-CHK) and one whose module is not well formed (`wf`). A
+candidate is kept only when it gives the same words as the update on
+the interpreter from the sampled starts (`sample`), when neither the
+R-MIR nor the PISA-T count rises and one falls (`Cost::improves`), and
+when the caller's check takes it.
+
+**Order** (`pipeline`). The e-graph pass runs first: it turns some
+nonlinear operands into linear ones (`x * 4` to `x << 2`, a disjoint `|`
+to `^`), so the linear pass sees more. On the real programs, this order
+gives slightly fewer PISA-T instructions than the linear pass first, and
+the e-graph pass run again after both keeps nothing (issue #152's
+results).
+
+**Results.** `crates/recant-smt/tests/certs/egraph.rs` prints, per real
+program, the operands saturated, the rewrites kept, and the R-MIR and
+PISA-T counts before, after the e-graph pass and after both passes; its
+totals are constants of `support.rs`. The largest gains are the lifter's
+variable shifts (`ops_shift8`, `ops_signed`, `ops_narrow`): their
+`select` chains nest a temporary at every `|`, and as `+` or `^` chains
+they nest none.
 
 ## Integration: `recant ... --opt`
 
-The pass runs in `recant mir`, `recant build` and `recant run` only with
-`--opt` (`crates/recant-cli`); `recant check` has no code to rewrite.
-It is not the default because:
+The passes run in `recant mir`, `recant build` and `recant run` only with
+`--opt` (`crates/recant-cli`), in the order of `pipeline`: the e-graph
+pass, then the linear pass; `recant check` has no code to rewrite.
+They are not the default because:
 
 1. A rewrite of a new file is certified only when the pinned Z3 is
    there. With it (`RECANT_TOOLS`, its SHA-256 and version checked),
@@ -130,15 +219,21 @@ It is not the default because:
 
 ## Tests
 
-The tests are in `crates/recant-smt/tests/certs` (`optimized.rs` without
-the solver, `rewrite.rs` with it), which has the real programs: the
-examples of `spec/lang/examples` (among them `linear_layer.rc`, the
-Serpent cipher's linear transformation and an exclusive-or swap) and every
-function of the lifter's fixture. `crates/recant-cli/tests` runs every run
-line with `--opt` on both engines. `tests/reading.rs` checks the linear
-reading against `recant_mir::eval` on the cases no real program reaches:
-an `|` whose operands share a bit only through a constant, shifts by 32
-or more, rotations by 0, 32 and more, and operators on constants.
+The tests are in `crates/recant-smt/tests/certs`, which has the real
+programs: the examples of `spec/lang/examples` (among them
+`linear_layer.rc`, the Serpent cipher's linear transformation and an
+exclusive-or swap) and every function of the lifter's fixture. Without
+the solver: `optimized.rs` (the linear pass, and the programs of each
+pass and of both run as the originals on the interpreter and on
+`recant-emu`), `egraph.rs` (the e-graph pass's table, and every saturated
+class against the interpreter) and `rules.rs` (each rule on the
+interpreter). With it: `rewrite.rs`, `egraph_certs.rs` and `rules.rs`
+(each rule proved, and refuted with each condition left out).
+`crates/recant-cli/tests` runs every run line with `--opt` on both
+engines. `tests/reading.rs` checks the linear reading against
+`recant_mir::eval` on the cases no real program reaches: an `|` whose
+operands share a bit only through a constant, shifts by 32 or more,
+rotations by 0, 32 and more, and operators on constants.
 
 ## Open design points
 
@@ -154,3 +249,31 @@ or more, rotations by 0, 32 and more, and operators on constants.
    instructions would join regions.
 4. **Static counts.** The PISA-T count is the program's size, not the
    steps of a run.
+5. **The e-graph's extraction** takes, class by class, the cheapest term
+   of its nodes by the backend's selection, which is not a sum over nodes
+   (an uncomputed temporary makes nesting cost more). It is not always the
+   cheapest term in the class.
+6. **The e-graph's bounds.** A few operands of the real programs stop at
+   a bound before saturation (in `ops_narrow`, `ops_shift8` and
+   `ops_signed`; the test's table counts them); what was found by then is
+   still extracted.
+7. **Long select chains stay.** A `select` chain of 32 terms (the
+   funnel shifts of `ops_funnel`, `ops_unsigned`, `ops_signed`) is
+   saturated, and its `+` and `^` forms are in the root class, but none
+   is kept, because the backend's count for them is higher than for the
+   old form. The old `|` chain nests more temporaries than the registers
+   hold, so the backend selects it with every temporary kept to the end,
+   each node computed once. The flat chain fits in the registers, so the
+   backend uncomputes each temporary after its use, which computes each
+   term's operands again. The old form's cost can be computed; it is
+   lower. A shorter chain (`ops_shift8`, 8 terms) fits in the registers
+   in both forms, and the flat one is much cheaper.
+8. **The e-graph's facts** (zero bits, guards) are code, not rules: the
+   test checks them against the interpreter on every saturated operand of
+   the real programs, and each kept rewrite is certified, but no solver
+   proves the analysis itself.
+9. **Operands only.** The e-graph rewrites one update's operand at a
+   time. It does not rewrite a condition, a rotation's amount modulo 32,
+   or two updates together; it removes an update only when the operand's
+   word leaves the target as it is (`expressions.rc` has three such
+   updates, for the tests).

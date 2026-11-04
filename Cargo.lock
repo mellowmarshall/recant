@@ -83,6 +83,7 @@ version = "0.1.0"
 dependencies = [
  "recant-backend",
  "recant-mir",
+ "recant-syntax",
 ]
 
 [[package]]

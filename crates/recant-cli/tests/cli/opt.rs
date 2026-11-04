@@ -1,5 +1,6 @@
-//! `--opt` on its three paths (`recant_cli::certify`): without Z3 it
-//! rewrites with the sampled check only and warns on stderr; with the
+//! `--opt` on its three paths (`recant_cli::certify`, over
+//! `recant_opt::pipeline`): without Z3 it rewrites with the sampled check
+//! only and warns on stderr; with the
 //! pinned Z3 every kept rewrite is proved, and a rewrite whose
 //! certificate does not prove is refused. The two solver tests are
 //! `#[ignore]` (scripts/smt/setup.sh fetches Z3).
@@ -9,7 +10,7 @@ use recant_cli::certify::{NO_Z3, proves};
 use recant_cli::exit::Exit;
 use recant_mir::ir::{Expr, Instr, Module};
 use recant_mir::{lower::lower, print::print};
-use recant_opt::pass::{optimize, optimize_checked};
+use recant_opt::pipeline::{optimize, optimize_checked};
 use recant_smt::solver::Z3;
 
 /// The lowered example `file`.
@@ -82,26 +83,29 @@ fn literal_off_by_one(m: &mut Module) -> bool {
 }
 
 /// The check `--opt` runs with the solver refuses a rewrite whose
-/// certificate does not prove: each candidate of `linear_layer.rc`, with
-/// its constant one off, is refuted, so the pass keeps nothing; the real
+/// certificate does not prove: each candidate of `linear_layer.rc` (the
+/// linear pass's) and of `expressions.rc` (the e-graph pass's), with its
+/// first constant one off, is refuted, so nothing is kept; the real
 /// candidates prove.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn with_the_solver_a_rewrite_that_does_not_prove_is_refused() {
     let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
-    let m = lowered("linear_layer.rc");
-    let (mut real, mut refused) = (0, 0);
-    let (kept, _) = optimize_checked(&m, &mut |before, c| {
-        real += usize::from(proves(&z3, before, &c.module).is_ok());
-        let mut wrong = c.module.clone();
-        assert!(literal_off_by_one(&mut wrong), "the rewrite has a constant");
-        let why = proves(&z3, before, &wrong).expect_err("a wrong constant is refuted");
-        refused += usize::from(why.contains("Refuted"));
-        false
-    });
-    assert_eq!(kept, m, "nothing is kept");
-    assert!(
-        real > 0 && real == refused,
-        "{real} proved, {refused} refused"
-    );
+    for file in ["linear_layer.rc", "expressions.rc"] {
+        let m = lowered(file);
+        let (mut real, mut refused) = (0, 0);
+        let (kept, _) = optimize_checked(&m, &mut |before, after| {
+            real += usize::from(proves(&z3, before, after).is_ok());
+            let mut wrong = after.clone();
+            assert!(literal_off_by_one(&mut wrong), "the rewrite has a constant");
+            let why = proves(&z3, before, &wrong).expect_err("a wrong constant is refuted");
+            refused += usize::from(why.contains("Refuted"));
+            false
+        });
+        assert_eq!(kept, m, "{file}: nothing is kept");
+        assert!(
+            real > 0 && real == refused,
+            "{file}: {real} proved, {refused} refused"
+        );
+    }
 }

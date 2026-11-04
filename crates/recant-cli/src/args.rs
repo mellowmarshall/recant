@@ -36,8 +36,9 @@ pub fn usage() -> String {
   --fuel N   mir only: core.bend fuel (default {DEFAULT_FUEL})
   --budget N mir only: core.bend iteration budget (default {DEFAULT_BUDGET})
   --steps N  emu only: the emulator's step limit, a word (default {DEFAULT_STEPS})
-  --opt      mir, build, run: first rewrite the R-MIR's linear regions (recant-opt), each
-             kept only when neither the R-MIR nor the PISA-T count rises and one falls;
+  --opt      mir, build, run: first optimize the R-MIR (recant-opt: update operands by
+             e-graph, then linear regions), each rewrite kept only when neither the
+             R-MIR nor the PISA-T count rises and one falls;
              with the pinned Z3 (RECANT_TOOLS) each kept rewrite must be proved by the
              rewrite certificate, else it is refused; without Z3 the rewrites are only
              checked by sampling, and a warning on stderr says they are not certified

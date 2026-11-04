@@ -27,6 +27,7 @@ pub mod rewrite_cert;
 pub mod rmir;
 mod rmir_block;
 mod rmir_word;
+pub mod rule_cert;
 mod sim_back;
 pub mod sim_backend;
 mod sim_call;

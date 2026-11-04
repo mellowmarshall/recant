@@ -36,7 +36,8 @@ impl Place {
         }
     }
 
-    fn of_mut(self, m: &mut Module) -> &mut Proc {
+    /// The procedure in `m`, to change.
+    pub fn of_mut(self, m: &mut Module) -> &mut Proc {
         match self {
             Place::Proc(i) => &mut m.procs[i],
             Place::Main => &mut m.main,
@@ -204,7 +205,7 @@ fn run(
             let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
             let mut scored: Vec<(Cost, Candidate)> = all
                 .into_iter()
-                .filter(|c| sample::agrees(&r, old, &c.code, &c.ends))
+                .filter(|c| sample::agrees(&r.inputs, &r.outputs, old, &c.code, &c.ends))
                 .filter_map(|c| cost::of(&c.module).map(|k| (k, c)))
                 .collect();
             let key = |k: &Cost| (k.pisa.unwrap_or(usize::MAX), k.rmir);

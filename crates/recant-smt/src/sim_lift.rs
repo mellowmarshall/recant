@@ -25,10 +25,11 @@
 //!
 //! **Preconditions**, each a named assertion: the LLVM function's
 //! (`pre_*branch_*`, `pre_*assume_*`, parameters in their `range`), and
-//! `pre_*count`: at a loop's top, its counter is below 2^32 − 1. The
-//! lifter's counter is a 32-bit word that the loop's entry assertion reads,
-//! so a loop that ran 2^32 times would see it 0 again; the claim covers
-//! runs in which each loop runs fewer times.
+//! `pre_*count`: at a loop's top, the checker's count `n` of the
+//! iterations done is at most 2^32 − 2, so each loop, each time it is
+//! entered, runs at most 2^32 − 1 iterations. The counter is checked
+//! against `n`: it is 0 by the entry, `n + 1` by the back edge (crate
+//! README, Slice 4).
 
 use crate::cert::{Certificate, Claim, LiftError, each_check};
 use crate::lift_split::split;
@@ -46,7 +47,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// The claim of [`lift`].
 macro_rules! lift_sim_claim {
     () => {
-        "The lifted program, cut at its copy into the compute half C (the copy its last instruction) and the uncompute half U. From the lifter's start store (the LLVM parameters zero-extended, out and every ancilla 0) at C's begin, and at the top of every loop of C from the store the lifter states there (each variable an LLVM value of the loop's header, 0, the loop's counter, or any word, on the branches the path took) with those LLVM values free: the R-MIR run of C does not stop with SAssert, and it reaches the top of a loop by its entry (back) label with the store the lifter states there exactly when the LLVM run reaches that loop's block by its entry (back) edge, or C's end with out the LLVM result unless that is poison, when the LLVM run returns. Every block of U undoes its mirror in C, and the reverse. On every input meeting the pre_ preconditions (no branch on poison, no false assume, parameters in range, each loop's counter below 2^32 - 1)."
+        "The lifted program, cut at its copy into the compute half C (the copy its last instruction) and the uncompute half U. From the lifter's start store (the LLVM parameters zero-extended, out and every ancilla 0) at C's begin, and at the top of every loop of C from the store the lifter states there (each variable an LLVM value of the loop's header, 0, the loop's counter, or any word, on the branches the path took) with those LLVM values free: the R-MIR run of C does not stop with SAssert, and it reaches the top of a loop by its entry (back) label with the store the lifter states there exactly when the LLVM run reaches that loop's block by its entry (back) edge, or C's end with out the LLVM result unless that is poison, when the LLVM run returns. Every block of U undoes its mirror in C, and the reverse. On every input meeting the pre_ preconditions (no branch on poison, no false assume, parameters in range, each loop entered runs at most 2^32 - 1 iterations). The loop's counter is the checker's count of the iterations done: 0 by the entry, one more by the back edge."
     };
 }
 
@@ -88,6 +89,17 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
         claims: Vec::new(),
     };
     for h in &l.headers {
+        let counts: Vec<usize> = (0..h.holds.len())
+            .filter(|i| h.holds[*i] == Holds::Count)
+            .collect();
+        if counts != [h.counter] {
+            return Err(refused(format!(
+                "the relation at %{} gives its counter (variable {}) as {:?}, `Count` at {counts:?}",
+                h.block,
+                h.counter,
+                h.holds.get(h.counter)
+            )));
+        }
         let top = top(&halves.compute, h).ok_or_else(|| {
             refused(format!(
                 "no loop top in the compute half counts with variable {}",
@@ -220,6 +232,8 @@ impl Query<'_> {
         let vars = self.l.module.vars.len();
         let mut env: HashMap<String, V> = HashMap::new();
         let mut assumed = Vec::new();
+        // the checker's own count of the iterations done, at a loop's top
+        let mut ghost = None;
         let (block, start, first, words) = match top {
             None => {
                 let mut words = Vec::new();
@@ -263,6 +277,7 @@ impl Query<'_> {
                     env.insert(n.clone(), v);
                 }
                 let first = self.declare(s, format!("{tag}first"), Sort::Bool);
+                let n = self.declare(s, format!("{tag}n"), Sort::Bv(32));
                 let mut words = Vec::new();
                 for (i, x) in h.holds.iter().enumerate() {
                     words.push(match x {
@@ -271,20 +286,24 @@ impl Query<'_> {
                             zext(32 - v.w, &v.bits)
                         }
                         Holds::Zero => lit(32, 0),
-                        Holds::Count | Holds::Any => {
-                            self.declare(s, format!("{tag}w{i}"), Sort::Bv(32))
-                        }
+                        // the counter holds the iterations done
+                        Holds::Count => n.clone(),
+                        Holds::Any => self.declare(s, format!("{tag}w{i}"), Sort::Bv(32)),
                     });
                 }
-                let k = &words[h.counter];
-                let zero = eq(k, &lit(32, 0));
+                // entered by the loop's entry, no iteration is done; by its
+                // back edge, at least one
+                let zero = eq(&n, &lit(32, 0));
                 assumed.push(app("=>", &[&first, &zero]));
                 assumed.push(app("=>", &[&not(&first), &not(&zero)]));
                 assumed.extend(facts(h, &env));
+                // the iteration this segment runs is at most the
+                // (2^32 - 1)-th: its count after it is not 0 again
                 self.pre.push((
                     format!("pre_{tag}count"),
-                    not(&eq(k, &lit(32, 0xffff_ffff))),
+                    app("bvule", &[&n, &lit(32, 0xffff_fffe)]),
                 ));
+                ghost = Some((at, n));
                 (block, at, first, words)
             }
         };
@@ -310,6 +329,14 @@ impl Query<'_> {
                 return Err(refused(format!("L{} is not a loop top", label.0)));
             };
             let back = self.compute.blocks[*at].head.labels().get(1) == Some(label);
+            // the counter there: 0 by the entry; by the back edge, one more
+            // iteration than at this segment's own top (no other loop's
+            // back edge can be reached)
+            let count = match (back, &ghost) {
+                (false, _) => Some(lit(32, 0)),
+                (true, Some((t, n))) if t == at => Some(app("bvadd", &[n, &lit(32, 1)])),
+                (true, _) => None,
+            };
             let came: Vec<_> = llvm
                 .arrivals
                 .iter()
@@ -324,7 +351,10 @@ impl Query<'_> {
             ));
             for a in came {
                 let both = and(&[g.clone(), a.guard.clone()]);
-                claims.push(app("=>", &[&both, &related(h, ws, &a.env, back)]));
+                claims.push(app(
+                    "=>",
+                    &[&both, &related(h, ws, &a.env, count.as_deref())],
+                ));
             }
         }
         if let Some((g, ws)) = &seg.end {
@@ -368,8 +398,8 @@ fn facts(h: &Header, env: &HashMap<String, V>) -> Vec<String> {
 }
 
 /// A `Bool`: the R-MIR `words` are the store `h` states on the LLVM values
-/// `env`, at the loop's top reached by its back label (`back`) or its entry.
-fn related(h: &Header, words: &[String], env: &HashMap<String, V>, back: bool) -> String {
+/// `env`, the loop's counter `count` (none: no count is right there).
+fn related(h: &Header, words: &[String], env: &HashMap<String, V>, count: Option<&str>) -> String {
     let mut out = facts(h, env);
     for (x, w) in h.holds.iter().zip(words) {
         out.push(match x {
@@ -378,8 +408,7 @@ fn related(h: &Header, words: &[String], env: &HashMap<String, V>, back: bool) -
                 None => "false".to_string(),
             },
             Holds::Zero => eq(w, &lit(32, 0)),
-            Holds::Count if back => not(&eq(w, &lit(32, 0))),
-            Holds::Count => eq(w, &lit(32, 0)),
+            Holds::Count => count.map_or_else(|| "false".to_string(), |c| eq(w, c)),
             Holds::Any => "true".to_string(),
         });
     }

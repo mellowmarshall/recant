@@ -16,7 +16,7 @@ use recant_lift::Lifted;
 use recant_lift::relation::Holds;
 use recant_lift_kernels as k;
 use recant_mir::interp::run;
-use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link};
+use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link, UpdateOp, Value};
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::llvm_ir;
 use recant_smt::model::Val;
@@ -266,5 +266,82 @@ fn a_module_that_is_not_well_formed_is_refused() {
         let err = sim_lift::lift(&f, &bad, path).expect_err("refused");
         println!("refused: {path}, an update that reads its own source: {err}");
         assert!(err.to_string().contains("not well-formed"), "{path}: {err}");
+    }
+}
+
+/// `l` with every loop's counter step `k += 1` (and its inverse in the
+/// uncompute half, `k -= 1`) given the operator `op` and the literal `by`.
+fn counter_steps(l: &Lifted, op: UpdateOp, by: u32) -> Lifted {
+    let mut bad = l.clone();
+    let counters: Vec<usize> = l.headers.iter().map(|h| h.counter).collect();
+    let is_k = |e: &Expr, vals: &[Value]| {
+        matches!(e, Expr::Bin(BinOp::Eq, x, z)
+            if **z == Expr::Lit(0) && counters.iter().any(|c| **x == Expr::Val(vals[*c])))
+    };
+    for b in &mut bad.module.main.blocks {
+        let top = matches!(&b.head, Link::Fork(f) if is_k(&f.cond, &f.values));
+        let bottom = matches!(&b.tail, Link::Fork(f) if is_k(&f.cond, &f.values));
+        let (head, tail) = (b.head.values().to_vec(), b.tail.values().to_vec());
+        for i in &mut b.body {
+            if let Instr::Update { op: o, dst, src, e } = i
+                && *e == Expr::Lit(1)
+                && ((top && head.contains(src)) || (bottom && tail.contains(dst)))
+            {
+                *o = op;
+                *e = Expr::Lit(by);
+            }
+        }
+    }
+    assert_ne!(bad.module, l.module, "the counter steps changed");
+    bad
+}
+
+/// A lifted loop whose counter does not step by 1 is refuted, with its
+/// relation as the lifter states it (review mutants M4, `k += 0`, and M1b,
+/// `k ^= 0xffff_ffff`); with M4's relation, the counter stated as `Any`,
+/// it is refused. The interpreter shows each wrong: it stops with
+/// `SAssert` at a loop's top, or runs out of budget in the uncompute half.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_counter_that_does_not_step_by_one_is_refuted() {
+    for path in LOOP_KERNELS {
+        let (l, f) = function(path);
+        for (what, op, by) in [
+            ("k += 0", UpdateOp::Add, 0),
+            ("k ^= 0xffffffff", UpdateOp::Xor, 0xffff_ffff),
+        ] {
+            let bad = counter_steps(&l, op, by);
+            let cert = sim_lift::lift(&f, &bad, path).expect("built");
+            let Outcome::Refuted(cex) = cert::prove(&z3(), &cert).expect("decided").outcome else {
+                panic!("{path}, {what}: not refuted");
+            };
+            let ch = bad.checked().expect("checked");
+            let n = l.inputs.len();
+            // the first start where the run does not end with the native
+            // result in out and every ancilla 0
+            let wrong = words(400 * n, 41).chunks_exact(n).find_map(|a| {
+                let mut a = a.to_vec();
+                a[n - 1] = 40;
+                let start = l.store(&a);
+                let got = run(&ch, Dir::Forward, recant_lift::FUEL, BUDGET, &start);
+                let mut want = start.clone();
+                want[l.out()] = native(path, &start[..n]).unwrap_or(0);
+                (got.as_ref() != Ok(&want)).then(|| format!("from {a:x?}: {got:x?}"))
+            });
+            println!(
+                "refuted: {path}, {what}: {} inputs; the interpreter: {wrong:?}",
+                cex.len()
+            );
+            assert!(
+                wrong.is_some(),
+                "{path}, {what}: the interpreter shows it wrong"
+            );
+        }
+        let mut any = counter_steps(&l, UpdateOp::Add, 0);
+        for h in &mut any.headers {
+            h.holds[h.counter] = Holds::Any;
+        }
+        let e = sim_lift::lift(&f, &any, path).expect_err("refused");
+        println!("refused: {path}, k += 0 and the counter stated Any: {e}");
     }
 }

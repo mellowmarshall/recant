@@ -282,18 +282,11 @@ fn premises(query: &str) -> &str {
 /// then `unsat` for each claim there proves the claim, once the exact
 /// premises alone are `sat` too), then the exact query; when a claim
 /// fails, run the exact query again up to it for the counterexample. An
-/// abstract `timeout` or `unknown` falls through to the exact query. A
-/// query that checks its claims one by one ([`each_check`]) runs the exact
-/// query first, and its abstract form only when the exact one is
-/// undecided.
+/// abstract `timeout` or `unknown` falls through to the exact query.
 pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
     let want = proved_answers(&cert.query);
     let mut secs = 0.0;
-    // a query that checks its claims one at a time runs incrementally,
-    // where Z3's bit-vector solver is the fast one: its abstract form is
-    // tried only when the exact one is undecided
-    let abstract_first = want.len() <= 2;
-    if abstract_first && let Some(v) = abstracted(z3, cert, &want, &mut secs)? {
+    if let Some(v) = abstracted(z3, cert, &want, &mut secs)? {
         return Ok(v);
     }
     let (got, t) = answers(z3, &cert.query)?;
@@ -324,12 +317,6 @@ pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
         }
         _ => Outcome::Unknown(strs.join(", ")),
     };
-    if !abstract_first
-        && matches!(outcome, Outcome::Unknown(_))
-        && let Some(v) = abstracted(z3, cert, &want, &mut secs)?
-    {
-        return Ok(v);
-    }
     Ok(Verdict {
         outcome,
         secs,

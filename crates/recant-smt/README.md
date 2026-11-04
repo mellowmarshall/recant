@@ -237,13 +237,11 @@ weaker than the exact ones, so after an abstract proof the exact premises
 alone must still be `sat`. Otherwise (the abstract claim fails, or the
 solver gives `unknown` or `timeout`) the exact query decides; on `sat` it
 is run again, up to the claim that failed, with `(get-value)` on the
-inputs, for the counterexample. A query that checks its claims one by one
-runs incrementally, where Z3's bit-vector solver is the fast one, so its
-exact form goes first and its abstract form decides only when the exact
-one is undecided (the abstract `ops_loops` query reached the time limit;
-the exact `ops_sext` one did, and its abstract form is proved). A solver
-that stops at its time limit stops reading the query: the claims after
-it have no answer, which `prove` reports as undecided.
+inputs, for the counterexample. A solver that stops at its time limit
+stops reading the query: the claims after it have no answer, which
+`prove` reports as undecided (the abstract per-claim `ops_loops` query
+reaches the limit, and its exact form is proved in 0.2 s; the exact
+`ops_sext` one reaches it, and its abstract form is proved in 0.1 s).
 `cert::write` keeps the query that got `sat, unsat` (an `unsat` per
 claim) and ends it with the line `; answers of z3 <version>: sat, unsat`;
 `cert::recheck` runs a kept file again and requires the same answers.
@@ -441,12 +439,25 @@ ends, is outside it. This agrees with the interpreter:
     the claim.
   - **Preconditions**, each a named assertion: the LLVM function's, per
     segment (no branch on poison, no false `llvm.assume`, parameters in
-    their `range`), and `pre_<segment>count`: at a loop's top, its
-    counter is below 2^32 − 1. The counter is a 32-bit word that the
-    loop's entry assertion reads (`k == 0`), so the 2^32-th iteration
-    would find it 0 again and stop with `SAssert`; the claim covers the
-    runs in which each loop runs fewer than 2^32 times. This is an
-    assumption the lifter relies on, now stated. A flag the lifter ignores
+    their `range`), and `pre_<segment>count`: at a loop's top, the
+    checker's own count `n` of the iterations done is at most 2^32 − 2.
+    So the claim covers the runs in which each loop, each time it is
+    entered, runs at most 2^32 − 1 iterations. The precondition is on
+    `n`, a word the checker owns, never on the lifted program's state.
+  - **The counter is checked, not assumed.** The header must state the
+    loop's counter as `Count`, at the counter's place only (else the
+    certificate is refused). At a loop's top the counter holds `n`;
+    entered by the entry `n` is 0, by the back edge it is not (an
+    assumption of the segment that the arriving segment proves). Where a
+    segment reaches a loop's top by its entry, the counter must be 0;
+    by its own back edge, `n + 1` (one more than at the segment's start,
+    which `pre_*count` keeps from 0). So a counter that does not step by
+    1 (review mutants M4, `k += 0`, and M1b, `k ^= 0xffff_ffff`) is
+    refuted. The loop's entry assertion `k == 0` then follows from the
+    relation; the R-MIR segment checks it as any assertion. The 32-bit
+    counter is an assumption the lifter relies on, now stated: at the
+    2^32-th iteration of one entry it would be 0 again, and the run
+    would stop with `SAssert`. A flag the lifter ignores
     (`nuw`, `nsw`, ...) only makes an LLVM value poison, which the
     relation allows (`ops_loop`'s `add nuw` counter is poison only where
     its branch is, so `pre_*branch_*` excludes it).
@@ -540,7 +551,11 @@ ends, is outside it. This agrees with the interpreter:
   it wrong) must be refused, for each loop kernel, and so must a lifted
   module that R-MIR's checks refuse (an update that reads its own
   source): the claim excludes only `SAssert`, which core law L3 allows
-  for a checked module only.
+  for a checked module only. A loop whose counter does not step by 1
+  (review mutants M4, `k += 0`, and M1b, `k ^= 0xffff_ffff`, in both
+  halves) must be refuted for each loop kernel, with the relation the
+  lifter states, and the interpreter shows each wrong; with the counter
+  stated as `Any` it must be refused.
 - `encoder`: the R-MIR encoding against `recant_mir::interp` on every
   encodable procedure of the examples and of the lifted fixture, forward
   and backward, on the run lines' starts and deterministic words (whether

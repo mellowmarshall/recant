@@ -35,21 +35,25 @@
 //! registers all exist, so `TReg` and `TPark` cannot happen.
 //!
 //! **Bounded.** A run that takes more than [`MAX_STEPS`] instruction steps
-//! over all its paths, or holds more than [`MAX_PATHS`] paths at once, is
-//! refused: loop-free code ends well within both.
+//! over all its paths, holds more than [`MAX_PATHS`] paths at once, or
+//! grows the query past [`MAX_QUERY_BYTES`], is refused: loop-free code
+//! ends well within all three.
 
 use crate::pisa_decode::{Decoded, decode};
 use crate::pisa_hook::{At, Ends, Hook, Replaced, Whole};
 use crate::pisa_step::{Effect, exec};
 use crate::pisa_word::{Cond, Val, Words};
-use crate::smtlib::{and, or};
+use crate::smtlib::{MAX_QUERY_BYTES, and, or};
 use recant_mir::ir::Dir;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// The most instruction steps of one encoded run, over all its paths.
-pub const MAX_STEPS: usize = 2_000_000;
+/// The most instruction steps of one encoded run, over all its paths. The
+/// encoder holds a few KB per step, so this bounds its memory too: a run
+/// with a loop (an unrolled loop's marks, #156) is refused here, not
+/// encoded until the memory runs out.
+pub const MAX_STEPS: usize = 120_000;
 /// The most paths of one run at once.
 pub const MAX_PATHS: usize = 256;
 
@@ -350,9 +354,13 @@ pub fn run_hooked(
     }
     while !paths.is_empty() {
         steps += 1;
-        if steps > MAX_STEPS || paths.len() > MAX_PATHS {
+        let bytes = w.s.text().len();
+        if steps > MAX_STEPS || paths.len() > MAX_PATHS || bytes > MAX_QUERY_BYTES {
             return Err(PisaError::TooLong {
-                what: format!("{steps} steps, {} paths at once", paths.len()),
+                what: format!(
+                    "{steps} steps, {} paths at once, {bytes} bytes",
+                    paths.len()
+                ),
             });
         }
         let first = (0..paths.len())

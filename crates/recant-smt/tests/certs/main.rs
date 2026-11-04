@@ -8,6 +8,7 @@ mod egraph;
 mod egraph_certs;
 mod encoder;
 mod folds;
+mod gaps;
 mod lift_sim;
 mod lower;
 mod optimized;

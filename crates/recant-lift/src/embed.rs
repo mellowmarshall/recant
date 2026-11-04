@@ -8,9 +8,11 @@
 
 use crate::cfg::Cfg;
 use crate::error::Error;
-use crate::parse;
+use crate::llvm::Function;
 use crate::relation::Header;
+use crate::unroll::{self, Unrolled};
 use crate::walk::{Role, Walk, ident, stmt, update};
+use crate::{bound, parse};
 use recant_mir::ir::Module;
 use recant_mir::lower::lower;
 use recant_mir::wf::{self, Checked, WfError};
@@ -19,7 +21,7 @@ use recant_syntax::check::MAIN;
 use recant_syntax::span::Span;
 
 /// The fuel a lifted program needs: one unit for `main` and one for the
-/// loops it holds (they do not nest).
+/// loops it holds (they do not nest; an unrolled loop is no loop).
 pub const FUEL: u32 = 2;
 
 /// The name of the output variable.
@@ -63,6 +65,10 @@ pub struct Lifted {
     /// The relation at the top of each loop, in the order the loops are
     /// emitted (`crate::relation`).
     pub headers: Vec<Header>,
+    /// The loops unrolled, with the iterations each may run
+    /// (`crate::unroll`): every loop of the function is one of these or
+    /// has a header in [`Lifted::headers`].
+    pub unrolled: Vec<Unrolled>,
     /// The costs.
     pub stats: Stats,
 }
@@ -91,22 +97,78 @@ impl Lifted {
     }
 }
 
-/// Lift function `@name` of the LLVM IR text `ir`.
+/// What the bound rules are, for a refusal (`crate::bound`).
+const RULES: &str = "a constant trip count, or a word shifted to zero";
+
+/// Lift function `@name` of the LLVM IR text `ir`. Loops of more than one
+/// block are unrolled; a loop of one block is lifted in place, or unrolled
+/// when it is not in place (`crate::unroll`).
 pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
     let f = parse::function(ir, name)?;
-    let cfg = Cfg::new(&f)?;
+    let mut plan = Vec::new();
+    for lp in unroll::multi_block(&f)? {
+        let block = f.blocks[lp.header].label.clone();
+        let times = bound::bound(&f, &lp).ok_or_else(|| Error::Unstructured {
+            func: f.name.clone(),
+            msg: format!(
+                "a loop of more than one block (`%{}` jumps back to `%{block}`) with no trip-count bound the lifter can state ({RULES})",
+                unroll::latch_label(&f, &lp)
+            ),
+        })?;
+        plan.push(Unrolled { block, times });
+    }
+    loop {
+        let mut g = f.clone();
+        for u in &plan {
+            g = unroll::unroll(&g, &unroll::find(&g, &u.block)?, u.times)?;
+        }
+        let (e, at) = match build(&g, plan.clone()) {
+            Ok(l) => return Ok(l),
+            Err(failed) => failed,
+        };
+        let (Error::NotInPlace { func, line, msg }, Some(b)) = (&e, at) else {
+            return Err(e);
+        };
+        let block = g.blocks[b].label.clone();
+        let times = match plan.iter().any(|u| u.block == block) {
+            true => None,
+            false => bound::bound(&f, &unroll::find(&f, &block)?),
+        };
+        let Some(times) = times else {
+            return Err(Error::NotInPlace {
+                func: func.clone(),
+                line: *line,
+                msg: format!(
+                    "{msg}, and it has no trip-count bound the lifter can state ({RULES})"
+                ),
+            });
+        };
+        plan.push(Unrolled { block, times });
+    }
+}
+
+/// Lift `f`, whose loops in `unrolled` are unrolled already; on a failure,
+/// the loop block whose in-place lift failed, if one did.
+fn build(f: &Function, unrolled: Vec<Unrolled>) -> Result<Lifted, (Error, Option<usize>)> {
+    let cfg = Cfg::new(f).map_err(|e| (e, None))?;
     let inputs: Vec<String> = f
         .params
         .iter()
         .enumerate()
         .map(|(i, (p, _))| format!("in{i}_{}", ident(p)))
         .collect();
-    let mut w = Walk::new(&f, cfg, &inputs);
-    let compute = w.region(0, None)?;
+    let mut w = Walk::new(f, cfg, &inputs);
+    w.iterations = unrolled
+        .iter()
+        .flat_map(|u| {
+            (0..u.times).map(move |j| (unroll::copy_label(&u.block, j), (u.block.clone(), j)))
+        })
+        .collect();
+    let compute = w.region(0, None).map_err(|e| (e, w.retry.get()))?;
     let ret = w
         .ret
         .take()
-        .ok_or_else(|| Error::Internal("no return".to_string()))?;
+        .ok_or_else(|| (Error::Internal("no return".to_string()), None))?;
     let mut body = compute.clone();
     body.push(update(UpdateOp::Xor, OUT, ret));
     let uncompute = invert(&compute);
@@ -132,9 +194,9 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
         }],
         span: Span::default(),
     };
-    let module = lower(&program).map_err(|d| Error::Internal(format!("{d:?}")))?;
+    let module = lower(&program).map_err(|d| (Error::Internal(format!("{d:?}")), None))?;
     if let Err(e) = wf::check(&module) {
-        return Err(Error::Internal(format!("{e:?}")));
+        return Err((Error::Internal(format!("{e:?}")), None));
     }
     let count = |r: Role| w.ancillas.iter().filter(|(_, x)| *x == r).count();
     let stats = Stats {
@@ -153,6 +215,7 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
         out_width: f.ret_width,
         roles: w.ancillas.iter().map(|(_, r)| *r).collect(),
         headers,
+        unrolled,
         stats,
     })
 }

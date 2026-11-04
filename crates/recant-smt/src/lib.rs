@@ -13,6 +13,7 @@ pub mod llvm_bv;
 pub mod llvm_ir;
 mod llvm_line;
 mod llvm_ops;
+pub mod llvm_unroll;
 pub mod llvm_walk;
 pub mod lower_cert;
 pub mod lower_pairing;

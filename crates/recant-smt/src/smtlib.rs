@@ -103,6 +103,14 @@ impl Script {
     }
 }
 
+/// The largest query text any encoder builds, in bytes: an encoding that
+/// grows past it stops with a "too long" refusal, and a query past it is
+/// never run ([`crate::cert::prove`] gives it as undecided). It keeps a
+/// certificate test's memory bounded (the encoders' own tables grow with
+/// the text): a program too big for a whole-run form is refused, not
+/// encoded until the machine runs out of memory.
+pub const MAX_QUERY_BYTES: usize = 128 << 20;
+
 /// The logic line of an exact query.
 const EXACT_LOGIC: &str = "(set-logic QF_BV)";
 

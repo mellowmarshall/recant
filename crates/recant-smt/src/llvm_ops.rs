@@ -1,7 +1,8 @@
 //! The bits of LLVM's integer operators on `w`-bit vectors, and the
 //! conditions under which their flags make them poison (LLVM Language
 //! Reference, "Binary Operations", "icmp", the bit-manipulation and
-//! min/max intrinsics). `crate::llvm_bv` adds operand poison.
+//! min/max intrinsics, `llvm.abs`). `crate::llvm_bv` adds operand poison
+//! and `llvm.abs`'s flag; `crate::llvm_walk` states division by zero.
 
 use crate::smtlib::{app, eq, extract, ite, lit, mul, not, or, sext, zext};
 
@@ -66,6 +67,15 @@ pub(crate) fn bin(
             }
             r
         }
+        "udiv" | "urem" => {
+            // a zero (or poison) divisor is undefined behaviour, which the
+            // walk states as a precondition (`crate::llvm_walk`)
+            let r = app(&format!("bv{op}"), &[a, b]);
+            if has("exact") {
+                fail.push(not(&eq(&app("bvurem", &[a, b]), &lit(w, 0))));
+            }
+            r
+        }
         "lshr" | "ashr" => {
             let r = app(&format!("bv{op}"), &[a, b]);
             fail.push(oversized);
@@ -99,6 +109,15 @@ pub(crate) fn intrinsic(name: &str, args: &[&str], w: u32) -> Result<String, Str
         ("umax", [a, b]) => pick("bvuge", a, b),
         ("smin", [a, b]) => pick("bvsle", a, b),
         ("smax", [a, b]) => pick("bvsge", a, b),
+        // the flag decides only poison (`crate::llvm_bv`)
+        ("abs", [a, _]) => ite(&app("bvslt", &[a, &lit(w, 0)]), &app("bvneg", &[a]), a),
+        // bit i of the result is bit w - 1 - i of a
+        ("bitreverse", [a]) => {
+            let bits: Vec<String> = (0..w).map(|i| extract(i, i, a)).collect();
+            bits.into_iter()
+                .reduce(|hi, lo| app("concat", &[&hi, &lo]))
+                .unwrap_or_default()
+        }
         // the funnel shifts: a:b shifted by c modulo w, then the high
         // (fshl) or low (fshr) w bits
         ("fshl" | "fshr", [a, b, c]) => {

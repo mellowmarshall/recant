@@ -35,6 +35,10 @@ pub struct Reading {
     pub ret_poison: String,
     /// The preconditions: each a name and a `Bool` term.
     pub pre: Vec<(String, String)>,
+    /// A `Bool` term: the run goes past the last iteration of a loop the
+    /// checker unrolled ([`Term::Beyond`]); a lift certificate claims it
+    /// false.
+    pub beyond: String,
 }
 
 /// Encode `f`, declaring its parameters as `<prefix>0`, `<prefix>1`, ...
@@ -72,11 +76,13 @@ pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmErr
     }
     let ret = s.define("ret", Sort::Bv(f.ret_width), &bits);
     let ret_poison = s.define("ret_poison", Sort::Bool, &poison);
+    let beyond = s.define("beyond", Sort::Bool, &or(&w.beyond));
     Ok(Reading {
         params,
         ret,
         ret_poison,
         pre,
+        beyond,
     })
 }
 
@@ -105,6 +111,9 @@ pub(crate) struct Walked {
     pub(crate) rets: Vec<(String, V, Vec<String>)>,
     /// Its preconditions: each a name and a `Bool` term.
     pub(crate) pre: Vec<(String, String)>,
+    /// The guards of its runs that go past an unrolled loop's last
+    /// iteration ([`Term::Beyond`]).
+    pub(crate) beyond: Vec<String>,
 }
 
 /// The successors of block `b` of `f`.
@@ -112,7 +121,7 @@ fn succs(f: &Func, b: usize) -> Result<Vec<usize>, LlvmError> {
     let ls: Vec<&String> = match &f.blocks[b].term {
         Term::Br(l) => vec![l],
         Term::CondBr(_, t, e) => vec![t, e],
-        Term::Ret(_) => vec![],
+        Term::Ret(_) | Term::Beyond => vec![],
     };
     ls.iter()
         .map(|l| {
@@ -194,6 +203,7 @@ pub(crate) fn walk(
     // same on every run
     let mut edges: BTreeMap<(usize, usize), String> = BTreeMap::new();
     let mut rets: Vec<(String, V, Vec<String>)> = Vec::new();
+    let mut beyond = Vec::new();
     for &b in &order {
         let blk = &f.blocks[b];
         let into: Vec<String> = edges
@@ -242,6 +252,18 @@ pub(crate) fn walk(
                 ));
                 continue;
             }
+            if let Kind::Bin { op, b, .. } = &i.kind
+                && (op == "udiv" || op == "urem")
+            {
+                // division by zero, or by poison (which may be zero), is
+                // undefined behaviour where the block runs
+                let d = operand(&env, b, i.width)?;
+                let zero = or(&[d.poison.clone(), eq(&d.bits, &lit(i.width, 0))]);
+                pre.push((
+                    format!("pre_{tag}divide_{}", pre.len()),
+                    not(&and(&[g.clone(), zero])),
+                ));
+            }
             let v = inst(s, &env, i)?;
             if let Some(n) = &i.name {
                 env.insert(n.clone(), v);
@@ -250,6 +272,7 @@ pub(crate) fn walk(
         let next = succs(f, b)?;
         match &blk.term {
             Term::Ret(a) => rets.push((g.clone(), operand(&env, a, f.ret_width)?, into)),
+            Term::Beyond => beyond.push(g.clone()),
             Term::Br(_) => drop(edges.insert((b, next[0]), g.clone())),
             Term::CondBr(c, _, _) => {
                 let c = operand(&env, c, 1)?;
@@ -289,6 +312,7 @@ pub(crate) fn walk(
         arrivals,
         rets,
         pre,
+        beyond,
     })
 }
 

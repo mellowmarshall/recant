@@ -41,6 +41,12 @@ pub enum Role {
     Counter,
     /// A branch condition that is not already an unchanged variable.
     Cond,
+    /// A step of a division (`crate::divide`): 0 again once the division's
+    /// result is copied out, so every division shares them.
+    Scratch,
+    /// The word an unrolled loop's stop block changes before it stops the
+    /// run (`crate::unroll`): 0 on every run that ends.
+    Stop,
 }
 
 /// How a value is read outside the block that defines it.
@@ -70,6 +76,12 @@ pub struct Walk<'f> {
     pub(crate) path: Path,
     /// The loop tops emitted, in order.
     pub(crate) tops: Vec<Top>,
+    /// The loop block whose in-place lift failed, if one did: the lifter
+    /// unrolls it instead, when it can state a bound (`crate::embed`).
+    pub(crate) retry: std::cell::Cell<Option<usize>>,
+    /// The unrolled loops' header copies: each block's LLVM header and
+    /// iteration (`crate::unroll`).
+    pub(crate) iterations: HashMap<String, (String, usize)>,
 }
 
 /// `x op= e`.
@@ -125,6 +137,8 @@ impl<'f> Walk<'f> {
             ret: None,
             path,
             tops: Vec::new(),
+            retry: std::cell::Cell::new(None),
+            iterations: HashMap::new(),
         }
     }
 
@@ -182,24 +196,34 @@ impl<'f> Walk<'f> {
         }
     }
 
-    /// The expression that computes `inst` from its operands.
+    /// The expression that computes `inst` from its operands. A division
+    /// has none: outside loops [`Walk::region`] steps it
+    /// (`crate::divide`); in a loop it is no in-place step.
     pub(crate) fn expr(
         &self,
         inst: &Inst,
         ctx: Option<&crate::inplace::LoopCtx>,
     ) -> Result<Expr, Error> {
-        let rd = |o: &Operand| self.read(o, ctx);
-        let (w, aw) = (inst.width, inst.arg_width);
-        let e = match &inst.op {
-            Op::Bin(op, a, b) => ops::binary(*op, w, &rd(a)?, &rd(b)?),
-            Op::Icmp(p, a, b) => ops::icmp(*p, aw, &rd(a)?, &rd(b)?),
-            Op::Select(c, a, b) => ops::select(rd(c)?.e, rd(a)?.e, rd(b)?.e),
-            Op::Zext(a) | Op::Freeze(a) => rd(a)?.e,
-            Op::Sext(a) => ops::sext(rd(a)?.e, aw, w),
-            Op::Trunc(a) => ops::trunc(rd(a)?.e, w),
-            Op::Intrinsic(f, args) => {
-                let args = args.iter().map(rd).collect::<Result<Vec<_>, _>>()?;
-                ops::intrinsic(*f, w, &args)
+        let args = inst
+            .op
+            .operands()
+            .into_iter()
+            .map(|o| self.read(o, ctx))
+            .collect::<Result<Vec<_>, _>>()?;
+        let e = match (ops::of(inst, &args), ctx) {
+            (Some(e), _) => e,
+            (None, Some(c)) => {
+                return Err(self.not_in_place(
+                    c.block,
+                    inst.line,
+                    format!("the division `%{}` is no in-place step", inst.name),
+                ));
+            }
+            (None, None) => {
+                return Err(Error::Internal(format!(
+                    "the division `%{}` read as an expression",
+                    inst.name
+                )));
             }
         };
         if ops::size(&e) > MAX_EXPR {
@@ -235,13 +259,36 @@ impl<'f> Walk<'f> {
                 continue;
             }
             let blk = &self.f.blocks[cur];
+            if let Some((head, j)) = self.iterations.get(&blk.label).cloned() {
+                out.push(self.mark(head, j));
+            }
             for inst in &blk.insts {
                 let v = self.var_for(&inst.name, Role::Value);
-                out.push(update(UpdateOp::Xor, &v, self.expr(inst, None)?));
+                match &inst.op {
+                    Op::Div(d, a, b) => out.extend(self.divide(*d, inst.width, (a, b), &v)?),
+                    _ => out.push(update(UpdateOp::Xor, &v, self.expr(inst, None)?)),
+                }
                 self.path.wrote(&v, &inst.name);
                 self.env.insert(inst.name.clone(), Bind::Var(v));
             }
             match &blk.term {
+                Term::Stop => {
+                    // `if 1 then s += 1 else s -= 1 fi 0`: the exit
+                    // assertion fails, so the run stops with `SAssert` (and
+                    // so does its inverse, `if 0 ... fi 1`). The arms are
+                    // not empty: recant-smt's backend-sim refutes a literal
+                    // exit assertion after empty arms, though the emulator
+                    // stops there too (#156)
+                    let s = self.var_for("stop", Role::Stop);
+                    out.push(stmt(StmtKind::If {
+                        c: ops::lit(1),
+                        t: vec![update(UpdateOp::Add, &s, ops::lit(1))],
+                        f: vec![update(UpdateOp::Sub, &s, ops::lit(1))],
+                        d: ops::lit(0),
+                    }));
+                    self.path.dead();
+                    return Ok(out);
+                }
                 Term::Ret(v) => {
                     if stop.is_some() {
                         return Err(self
@@ -291,6 +338,50 @@ impl<'f> Walk<'f> {
                 }
             }
         }
+    }
+
+    /// The mark of iteration `j` of the unrolled loop at `head`: the
+    /// one-iteration loop `from k == 0 do k += 1 loop skip until 1`, with a
+    /// counter of its own. It is a loop top where the lifter states the
+    /// relation, so the lift certificate cuts the unrolled loop there,
+    /// iteration by iteration; `inv(C)` counts it back to 0.
+    fn mark(&mut self, head: String, j: usize) -> Stmt {
+        let k = self.var_for(&format!("k.{head}~{j}.{}", self.tops.len()), Role::Counter);
+        self.tops.push(Top {
+            block: head,
+            iteration: Some(j),
+            counter: k.clone(),
+            path: self.path.clone(),
+        });
+        self.path.lost(&k);
+        stmt(StmtKind::Loop {
+            a: ops::bin(recant_syntax::ast::BinOp::Eq, ops::var(&k), ops::lit(0)),
+            b: vec![update(UpdateOp::Add, &k, ops::lit(1))],
+            r: Vec::new(),
+            c: ops::lit(1),
+        })
+    }
+
+    /// The steps of the division `d` of `a` by `b` at width `w` into the
+    /// ancilla `v`: the restoring division into the scratch ancillas, the
+    /// copy of its result into `v`, and the division undone
+    /// (`crate::divide`).
+    fn divide(
+        &mut self,
+        d: crate::llvm::Div,
+        w: u32,
+        (a, b): (&Operand, &Operand),
+        v: &str,
+    ) -> Result<Vec<Stmt>, Error> {
+        let (a, b) = (self.read(a, None)?, self.read(b, None)?);
+        let scratch: Vec<String> = (0..w)
+            .map(|i| self.var_for(&format!("div.{i}"), Role::Scratch))
+            .collect();
+        let (mut steps, result) = crate::divide::divide(d, w, &a, &b, &scratch);
+        let undo = crate::embed::invert(&steps);
+        steps.push(update(UpdateOp::Xor, v, result));
+        steps.extend(undo);
+        Ok(steps)
     }
 
     /// A branch condition no arm changes: a literal, an unchanged variable,

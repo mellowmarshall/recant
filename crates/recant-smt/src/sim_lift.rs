@@ -23,8 +23,20 @@
 //!   `inv(C)` undoes its mirror in `C` and the reverse
 //!   ([`crate::sim_invert::mirrored`], with the cut's label map).
 //!
+//! **Unrolled loops.** The LLVM function is first unrolled by the checker
+//! ([`crate::llvm_unroll::by`]) for each loop the lifter states it
+//! unrolled ([`Lifted::unrolled`]); each segment claims that no run goes
+//! past the last iteration (when every loop is unrolled, one claim on the
+//! whole LLVM function says so instead, and a segment claims only that the
+//! R-MIR run stops nowhere else). The lifter marks each unrolled iteration's
+//! start with a one-iteration loop and states the relation there (a
+//! header with an `iteration`); its LLVM cut block is the checker's own
+//! copy of the header for that iteration, so the segments are one
+//! iteration long.
+//!
 //! **Preconditions**, each a named assertion: the LLVM function's
-//! (`pre_*branch_*`, `pre_*assume_*`, parameters in their `range`), and
+//! (`pre_*branch_*`, `pre_*assume_*`, `pre_*divide_*`, parameters in their
+//! `range`), and
 //! `pre_*count`: at a loop's top, the checker's count `n` of the
 //! iterations done is at most 2^32 − 2, so each loop, each time it is
 //! entered, runs at most 2^32 − 1 iterations. The counter is checked
@@ -47,7 +59,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// The claim of [`lift`].
 macro_rules! lift_sim_claim {
     () => {
-        "The lifted program, cut at its copy into the compute half C (the copy its last instruction) and the uncompute half U. From the lifter's start store (the LLVM parameters zero-extended, out and every ancilla 0) at C's begin, and at the top of every loop of C from the store the lifter states there (each variable an LLVM value of the loop's header, 0, the loop's counter, or any word, on the branches the path took) with those LLVM values free: the R-MIR run of C does not stop with SAssert, and it reaches the top of a loop by its entry (back) label with the store the lifter states there exactly when the LLVM run reaches that loop's block by its entry (back) edge, or C's end with out the LLVM result unless that is poison, when the LLVM run returns. Every block of U undoes its mirror in C, and the reverse. On every input meeting the pre_ preconditions (no branch on poison, no false assume, parameters in range, each loop entered runs at most 2^32 - 1 iterations). The loop's counter is the checker's count of the iterations done: 0 by the entry, one more by the back edge."
+        "The lifted program, cut at its copy into the compute half C (the copy its last instruction) and the uncompute half U. From the lifter's start store (the LLVM parameters zero-extended, out and every ancilla 0) at C's begin, and at the top of every loop of C from the store the lifter states there (each variable an LLVM value of the loop's header, 0, the loop's counter, or any word, on the branches the path took) with those LLVM values free: the R-MIR run of C does not stop with SAssert, and it reaches the top of a loop by its entry (back) label with the store the lifter states there exactly when the LLVM run reaches that loop's block by its entry (back) edge, or C's end with out the LLVM result unless that is poison, when the LLVM run returns. Every block of U undoes its mirror in C, and the reverse. The LLVM run never goes past an unrolling the lifter states (the checker unrolls each such loop by the stated count). On every input meeting the pre_ preconditions (no branch on poison, no false assume, no division by zero or poison, parameters in range, each loop entered runs at most 2^32 - 1 iterations). The loop's counter is the checker's count of the iterations done: 0 by the entry, one more by the back edge."
     };
 }
 
@@ -59,6 +71,9 @@ macro_rules! lift_sim_claim {
 /// checked alone ([`crate::cert`]'s `each_check`).
 pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> {
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
+    // the loops the lifter states it unrolled, unrolled by the checker
+    let unrolled = crate::llvm_unroll::by(f, &l.unrolled).map_err(refused)?;
+    let f = &unrolled;
     let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
     if widths != l.inputs || f.ret_width != l.out_width {
         return Err(refused(format!(
@@ -83,6 +98,7 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
         tops: Vec::new(),
         cuts: HashSet::new(),
         heads: BTreeSet::new(),
+        bounded: false,
         inputs: Vec::new(),
         pre: Vec::new(),
         runs: Vec::new(),
@@ -106,15 +122,22 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
                 h.counter
             ))
         })?;
+        // an unrolled iteration's top is the checker's own copy of the
+        // header for that iteration
+        let at = match h.iteration {
+            None => h.block.clone(),
+            Some(j) => crate::llvm_unroll::label(&h.block, j),
+        };
         let block = f
             .blocks
             .iter()
-            .position(|b| b.label == h.block)
-            .ok_or_else(|| refused(format!("no LLVM block %{}", h.block)))?;
+            .position(|b| b.label == at)
+            .ok_or_else(|| refused(format!("no LLVM block %{at}")))?;
         q.cuts.extend(halves.compute.blocks[top].head.labels());
         q.heads.insert(block);
         q.tops.push((top, block, h));
     }
+    q.bound(&mut s)?;
     q.segment(&mut s, None)?;
     for j in 0..q.tops.len() {
         q.segment(&mut s, Some(j))?;
@@ -173,6 +196,9 @@ struct Query<'q> {
     cuts: HashSet<Label>,
     /// The LLVM loop blocks.
     heads: BTreeSet<usize>,
+    /// The bound of the unrolled loops is one claim on the whole LLVM
+    /// function (`bound`), not a claim of each segment.
+    bounded: bool,
     inputs: Vec<String>,
     pre: Vec<(String, String)>,
     runs: Vec<String>,
@@ -222,6 +248,28 @@ impl Query<'_> {
                 .push((format!("pre_{tag}range_p{i}"), within(&x, p.width, r)));
         }
         Ok(value(&x, "false", p.width))
+    }
+
+    /// The bound of the unrolled loops as one claim: the whole LLVM
+    /// function, from its entry with its own free parameters and its own
+    /// preconditions, never goes past an unrolling the lifter states. A
+    /// segment from an iteration's top knows nothing of the iterations
+    /// before it, so it could not show this; with it, a segment need only
+    /// show that the R-MIR run stops nowhere but where the LLVM run goes
+    /// past the unrolling. Only for a function whose loops are all
+    /// unrolled (the whole function is then acyclic); otherwise each
+    /// segment claims the bound.
+    fn bound(&mut self, s: &mut Script) -> Result<(), LiftError> {
+        if self.l.unrolled.is_empty() || !self.l.headers.iter().all(|h| h.iteration.is_some()) {
+            return Ok(());
+        }
+        let r = crate::llvm_walk::encode(s, self.f, "b")
+            .map_err(|e| LiftError::Refused(format!("the bound: {e}")))?;
+        self.inputs.extend(r.params.iter().cloned());
+        self.pre.extend(r.pre);
+        self.claims.push(not(&r.beyond));
+        self.bounded = true;
+        Ok(())
     }
 
     /// The segment from the compute half's `begin` (`top` none) or from the
@@ -319,7 +367,14 @@ impl Query<'_> {
         let llvm =
             walk(s, self.f, &tag, (block, env), &self.heads).map_err(|e| refused(e.to_string()))?;
         self.pre.extend(llvm.pre);
-        let mut claims = vec![not(&seg.stops)];
+        // no run goes past a loop unrolling the lifter states: by the one
+        // claim on the whole function (then the R-MIR run may stop only
+        // where the LLVM run goes past it), or by each segment
+        let beyond = or(&llvm.beyond);
+        let mut claims = match self.bounded {
+            true => vec![or(&[beyond, not(&seg.stops)])],
+            false => vec![not(&seg.stops), not(&beyond)],
+        };
         for (label, g, ws) in &seg.arrivals {
             let Some((at, block, h)) = self
                 .tops
@@ -379,7 +434,15 @@ impl Query<'_> {
             }
         }
         let assumed = and(&assumed);
-        for c in claims {
+        for (i, c) in claims.into_iter().enumerate() {
+            // with the bound one claim, a run may stop (where the LLVM run
+            // goes past the unrolling): the encoding's guards of the paths
+            // after a stop are then no run, so the other claims are of the
+            // runs that do not stop
+            let c = match (self.bounded, i) {
+                (true, 1..) => app("=>", &[&not(&seg.stops), &c]),
+                _ => c,
+            };
             self.claims.push(app("=>", &[&assumed, &c]));
         }
         self.runs.push(assumed);

@@ -1,6 +1,6 @@
-# recant-lift: the LLVM-IR lifter, slice 1
+# recant-lift: the LLVM-IR lifter
 
-recant-lift (issue #132, part of #51) takes the LLVM IR that rustc emits
+recant-lift (issues #132 and #156, part of #51) takes the LLVM IR that rustc emits
 (`rustc --emit=llvm-ir`, no other LLVM tool) for scalar, memory-free
 functions and lifts it to reversible R-MIR (`crates/recant-mir`). The
 lifted program computes the function's result into an output variable and
@@ -12,10 +12,14 @@ includes it).
 |---|---|
 | `llvm` | The IR subset: functions, blocks, phis, instructions, terminators |
 | `parse` | The reader for rustc's IR text; it refuses anything outside the subset |
+| `parse_inst` | The instruction lines of a block (operators, divisions, casts, phis, intrinsics) |
 | `cfg` | Self-loops, immediate post-dominators, the users of each value |
 | `ops` | Each instruction as an R-MIR expression on 32-bit words |
+| `divide` | `udiv` and `urem` as a reversible restoring division |
 | `walk` | The structuring walk: the compute half, Bennett style |
 | `inplace` | Loops as reversible in-place updates |
+| `unroll` | Loops that are not in place, unrolled by a stated bound |
+| `bound` | The bound the lifter states on a loop it unrolls |
 | `relation` | The relation the lifter states at each loop's top |
 | `embed` | The store, compute–copy–uncompute, the lowering to R-MIR, the costs |
 | `error` | Why a function does not lift |
@@ -41,7 +45,10 @@ R-MIR module, the store layout and the costs.
   `llvm.assume` is a hint and `#dbg_` records describe the code; both
   are dropped. Flags (`nuw nsw exact disjoint
   nneg samesign`) only add poison cases and are ignored; `poison` and
-  `undef` operands read as 0.
+  `undef` operands read as 0. Division by zero is immediate undefined
+  behaviour in LLVM: the lifted program gives some word there, and the
+  checker states a nonzero divisor as a precondition, by name
+  (`pre_*divide_*`).
 - Anything else is `Error::Unsupported` naming the construct and its line:
   `load`, `store`, `alloca`, `getelementptr`, any other call, any float
   instruction or type, `i64` and wider, `ptr`, `switch`, `invoke`,
@@ -86,6 +93,16 @@ function, in total); its ancillas are
 shared (a loop's counter excepted: each loop emitted has its own), and
 only one copy runs.
 
+**Divisions.** `udiv` and `urem` are no R-MIR expression. `divide` steps
+a restoring division, one bit of the dividend at a time from the top,
+each partial remainder into its own zero scratch ancilla (Bennett: no
+step overwrites a word); the quotient is the or of the steps' carries,
+the remainder the last step's word. The result is copied into the value's
+own ancilla, then the steps run inverted, so every scratch ancilla is 0
+again and the next division reuses them (compute, copy, uncompute, in
+place). A step's shifted remainder never carries out of the word: before
+step `i` the remainder is below `2^(w - 1 - i)`.
+
 **Loops (in place).** A block that jumps to itself is a loop:
 
 ```text
@@ -111,6 +128,36 @@ a loop that is reversible but needs a temporary, such as one that reads a
 state word after the step that updates it, is refused too. No per-iteration history is kept: a loop costs its state,
 its counter, and no garbage. A loop that drops information each iteration
 (the CRC shift) is refused.
+
+**Loops (unrolled).** A loop of more than one block, or a loop of one
+block that is not in place (the walk fails on it with `NotInPlace`, and
+the lift starts again), is unrolled when the lifter can state a bound `n`
+on its iterations (`bound`): a constant trip count (its control runs on
+constants alone; the lifter runs it, at most 64 iterations), or a phi that
+every back edge shifts by a constant `k >= 1` (`shl` or `lshr`), so it is
+0 after `ceil(w / k)` iterations: `n = ceil(w / k) + 1`. `unroll` copies
+the loop's blocks `n` times into acyclic code (copy `j` of block `b` is
+`b~j`, its values `%v~j`), the back edges of copy `j` going to copy
+`j + 1` and those of the last copy to a stop block, and the walk lifts the
+result like any other code: each iteration's values get ancillas of their
+own (Bennett per iteration), all cleared by `inv(C)`. A loop value read
+after the loop outside an exit phi gets a phi in the loop's one exit
+block (loop-closed form). The stop block is `if 1 then s += 1 else s -= 1
+fi 0` (a word of its own, so its arms are not empty): a run that needs more than `n` iterations stops with `SAssert`, and
+never gives a wrong word. The bound is the lifter's statement, not a
+fact it proves: `Lifted::unrolled` gives each unrolled loop's header and
+`n`, and recant-smt's `lift-sim` certificate unrolls the LLVM function by
+it, on its own reading, and proves that no run that meets the
+preconditions goes past it. Each iteration starts with a mark, the
+one-iteration loop `from k == 0 do k += 1 loop skip until 1`, where the
+lifter states the relation (a `Header` with its `iteration`; the values
+of iteration `j` named `%v~j`), so the certificate cuts the unrolled loop
+iteration by iteration; the marks cost a counter each. A loop with no such bound is refused
+(`NotInPlace`, or `Unstructured` for a loop of more than one block), and
+so is a loop inside a loop. The price: an unrolled loop costs its body's
+ancillas `n` times, and its nested arms (each iteration inside the one
+before) make long programs; the backend's 16-bit branch offsets refuse
+the longest (`modexp16` of the suite).
 
 **The relation at each loop's top** (`relation`, `Lifted::headers`).
 The walk keeps, on the path it emits, the LLVM value each variable it
@@ -146,6 +193,16 @@ ancillas hold a word on one arm's path only at its top); the `refused_*` functio
 load, a call, a float, the `i64` doubling high multiply, a CRC loop, a
 loop that reads a state word after updating it).
 
+A second fixture, `crates/recant-lift-kernels/src/gaps.rs` (issue #156),
+is compiled alone as the crate `gaps`, so the first fixture's functions
+and counts stay. It has the loops the lifter unrolls (`ops_pow`,
+`ops_branch_loop`, `ops_const_loop`, `ops_halve`: both bound rules, one
+block and more, a loop value read after the loop), `llvm.abs` with both
+flags (`ops_abs`), `llvm.bitreverse` at three widths (`ops_rev`),
+divisions by constants and by run-time divisors (`ops_divide`,
+`ops_divide8`), and two loops still refused (a loop of blocks with a
+run-time trip count, a loop inside a loop). `tests/gaps.rs` runs them.
+
 The tests make the IR at run time with the toolchain's rustc (the command
 is in `tests/support/ir.rs`); no IR is committed. They compile at
 `opt-level=1`, the lowest level at which the kernels are memory-free
@@ -170,6 +227,11 @@ so a toolchain whose optimizer folds one away fails loudly.
   forward and backward.
 - `tests/refused.rs`: each `refused_*` function gives the error that names
   its construct.
+- `tests/gaps.rs` (#156): the second fixture (`gaps.rs`): `llvm.abs`,
+  `llvm.bitreverse` and the divisions against native code (an 8-bit
+  run-time division on a grid of every divisor), each unrolled loop with
+  the bound the lifter states, the unrolled loops and the divisions on the
+  backend and the emulator, and the two loops it refuses.
 - `tests/suite.rs`: the differential suite, slice 1 (#154, part of #53).
   `crates/recant-lift-suite` holds real, published scalar algorithms
   (Hacker's Delight, Bit Twiddling Hacks, MurmurHash3, PCG, FNV-1a,
@@ -202,10 +264,12 @@ The owner did not decide these. The choices below can be reversed.
    expressions; the backend spills what does not fit in registers (about
    28 variables) to data memory, so `crc32_byte`, with 54 ancillas, costs
    `EXCH` moves on the emulator path.
-3. **Loops in place only.** A loop whose update is not reversible in place
-   needs per-iteration history (Bennett per iteration), which needs memory
-   (a stack); R-MIR slice 1 has a fixed store. Such loops are refused.
-   Loops of more than one block are refused too.
+3. **Loops in place, or unrolled.** A loop whose update is not reversible
+   in place needs per-iteration history, which needs memory (a stack) when
+   its trip count has no bound; R-MIR has a fixed store. With a bound the
+   lifter can state, the history is the unrolled iterations' ancillas;
+   without one the loop is refused. Loops of more than one block are
+   always unrolled (none is lifted in place), and loops do not nest.
 4. **No i64.** The integer PID step keeps an `i64` integrator in `&mut
    self` and works in `i64`: it is neither memory-free nor 32-bit, so it is
    not lifted. Two-word values (add with carry, a 32×32→64 multiply from

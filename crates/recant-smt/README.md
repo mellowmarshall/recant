@@ -824,9 +824,15 @@ original (Tests, `rewrite`).
   (by slots, and PMH for word-aligned regions), kept or not, against the
   module it rewrites; of every optimized program against its original;
   and `backend-sim`, `backend-back-sim` and `invert-sim` of every
-  optimized program. Near misses: one rewritten shift amount off by one
-  (`qr_a`) is refuted, and the interpreter confirms it on the program's
-  own starts; a rewrite that changes a block's head is refused.
+  optimized program. Each check of a candidate also counts, apart from
+  the certificate, the blocks that differ: there must be one certificate
+  for each. Near misses, each refuted: one rewritten shift amount off by
+  one (`qr_a`; the interpreter confirms it on the program's own starts);
+  a call given another word with the tail words equal
+  (`dot_product.rc main`); a negated conditional jump, and a change that
+  is wrong only when a join is entered by its false label
+  (`call_swap.rc p`). Refused: a rewrite that changes a block's head, or
+  a call's direction.
 
 **Mutation check.** A wrong rewrite in the real inverter, lifter, backend
 or linear-region pass makes its certificate fail with a counterexample.

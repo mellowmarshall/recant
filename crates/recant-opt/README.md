@@ -15,6 +15,7 @@ This file is the crate's documentation (the crate root includes it).
 | `synth` | Resynthesis: by slots (rotations allowed), and Patel–Markov–Hayes for word-aligned maps |
 | `emit` | Steps as R-MIR instructions; renaming the values the rest of the block reads |
 | `cost` | The cost measure: R-MIR word operations and PISA-T instructions |
+| `sample` | The check at acceptance: old and new code on the interpreter, from sampled words |
 | `pass` | Candidates, the acceptance rule, and the pass over a module |
 
 ## Regions
@@ -80,10 +81,16 @@ The cost of a module (`cost::Cost`) is two counts: the R-MIR word
 operations (updates and swaps, in every procedure), and the PISA-T
 instructions the backend emits for the whole program (`main`, each
 procedure and each inverted procedure it reaches). For each region the
-pass builds each candidate, checks the rewritten module (`wf`), compiles
-it, and takes the one with the fewest PISA-T instructions (then R-MIR
-operations). It keeps it only when neither count rises and one falls
-(`Cost::improves`). Regions are rewritten from the last to the first, so
+pass builds each candidate and drops it unless the rewritten module is
+well formed (`wf`) and the region's old and new instructions give the
+same words on the R-MIR interpreter from `sample::SAMPLES` sampled starts
+per slot (`sample::agrees`). It compiles the rest, and keeps the one with
+the fewest PISA-T instructions (then R-MIR operations) among those where
+neither count rises and one falls (`Cost::improves`); if there is none,
+the region stays. The sampled check proves nothing (the certificates do,
+for the real programs); it stops `--opt` from keeping code that a fault
+in the reading or the synthesis made wrong in a file no certificate has
+seen. Regions are rewritten from the last to the first, so
 the indices of the others stay.
 
 Energy for the adiabatic target is not a cost here. Until the simulation
@@ -110,7 +117,7 @@ It is not the default because:
 
 1. The certificates are made at test time, with Z3, for the real
    programs. A rewrite of another file is not certified when the CLI makes
-   it, and the CLI does not need Z3.
+   it (only the sampled check runs), and the CLI does not need Z3.
 2. The default output of `recant build` is the program that the backend,
    lowering and inverter certificates are about, for every example.
 
@@ -121,7 +128,10 @@ the solver, `rewrite.rs` with it), which has the real programs: the
 examples of `spec/lang/examples` (among them `linear_layer.rc`, the
 Serpent cipher's linear transformation and an exclusive-or swap) and every
 function of the lifter's fixture. `crates/recant-cli/tests` runs every run
-line with `--opt` on both engines.
+line with `--opt` on both engines. `tests/reading.rs` checks the linear
+reading against `recant_mir::eval` on the cases no real program reaches:
+an `|` whose operands share a bit only through a constant, shifts by 32
+or more, rotations by 0, 32 and more, and operators on constants.
 
 ## Open design points
 

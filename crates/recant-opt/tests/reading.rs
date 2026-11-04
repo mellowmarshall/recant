@@ -113,7 +113,11 @@ fn a_rotation_after_a_constant_xor_rotates_the_constant() {
             for op in [UpdateOp::Rotl, UpdateOp::Rotr] {
                 let f = linear::update(op, &x, &Form::constant(N, k)).expect("affine");
                 for s in samples() {
-                    assert_eq!(word(&f, &s), apply(op, s[0] ^ c, k), "{op:?} {k} after ^ {c:x}");
+                    assert_eq!(
+                        word(&f, &s),
+                        apply(op, s[0] ^ c, k),
+                        "{op:?} {k} after ^ {c:x}"
+                    );
                 }
             }
         }

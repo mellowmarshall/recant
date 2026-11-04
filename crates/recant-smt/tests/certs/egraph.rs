@@ -264,8 +264,13 @@ fn operands() -> Vec<(String, Expr)> {
     out
 }
 
+/// Which subterm a near miss changes.
+type Hit<'a> = &'a dyn Fn(&Expr) -> bool;
+/// What it puts there.
+type With<'a> = &'a dyn Fn(&Expr) -> Expr;
+
 /// `e` with its first subterm that `hit` takes replaced by `with` of it.
-fn replaced(e: &Expr, hit: &dyn Fn(&Expr) -> bool, with: &dyn Fn(&Expr) -> Expr) -> Option<Expr> {
+fn replaced(e: &Expr, hit: Hit, with: With) -> Option<Expr> {
     if hit(e) {
         return Some(with(e));
     }
@@ -307,8 +312,7 @@ fn near_misses_only_small_words_catch_are_refused() {
         Expr::Bin(_, a, _) => (**a).clone(),
         _ => x.clone(),
     };
-    let misses: [(&dyn Fn(&Expr) -> bool, &dyn Fn(&Expr) -> Expr); 2] =
-        [(&key7, &|_| Expr::Lit(0)), (&sign, &first)];
+    let misses: [(Hit, With); 2] = [(&key7, &|_| Expr::Lit(0)), (&sign, &first)];
     for (hit, with) in misses {
         let mut found = 0;
         for (k, b) in p.module.main.blocks.iter().enumerate() {

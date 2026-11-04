@@ -383,8 +383,8 @@ pub const EGRAPH_KEPT: usize = 125;
 /// The real programs it changes.
 pub const EGRAPH_CHANGED: usize = 17;
 /// How often saturation stops on the real programs' operands: saturated,
-/// at `MAX_ITERS`, at `MAX_NODES`.
-pub const STOPS: [usize; 3] = [825, 6, 2];
+/// at `MAX_ITERS`, at `MAX_NODES`, at `MAX_MATCHES`.
+pub const STOPS: [usize; 4] = [825, 4, 0, 4];
 /// The real programs both passes of `--opt` change.
 pub const PIPELINE_CHANGED: usize = 21;
 /// Summed over the real programs: R-MIR word operations before and after

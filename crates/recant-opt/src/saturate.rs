@@ -7,7 +7,9 @@
 //! at most [`MAX_ITERS`] rounds, and no new match is applied once the
 //! e-graph holds [`MAX_NODES`] nodes (the last match applied, and the
 //! literals of the classes whose words the rebuild then finds, can add a
-//! few more). Within a round, the matches are
+//! few more); a round finds at most [`MAX_MATCHES`] matches (no list of
+//! matches, not even a partial one inside a pattern, holds more), and
+//! saturation stops after a round that reached it. Within a round, the matches are
 //! found first and applied after, in the order of the rules and classes,
 //! so the result does not depend on hashing.
 
@@ -20,6 +22,9 @@ pub const MAX_ITERS: usize = 8;
 /// The nodes after which no new match is applied.
 pub const MAX_NODES: usize = 6000;
 
+/// The most matches one round finds.
+pub const MAX_MATCHES: usize = 200_000;
+
 /// Why saturation stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
@@ -29,6 +34,8 @@ pub enum Stop {
     Iterations,
     /// [`MAX_NODES`] nodes.
     Nodes,
+    /// [`MAX_MATCHES`] matches in a round.
+    Matches,
     /// Two different words in one class (a wrong rule).
     Conflict,
 }
@@ -57,8 +64,12 @@ fn bind<T: Copy + PartialEq>(
     }
 }
 
-/// The matches of `p` in class `a`, extending `s`.
-fn matches(g: &EGraph, p: &Pat, a: Id, s: Subst, out: &mut Vec<Subst>) {
+/// The matches of `p` in class `a`, extending `s`, while `out` holds fewer
+/// than `cap`.
+fn matches(g: &EGraph, p: &Pat, a: Id, s: Subst, out: &mut Vec<Subst>, cap: usize) {
+    if out.len() >= cap {
+        return;
+    }
     let word = g.facts(a).word;
     match p {
         Pat::Var(i) => {
@@ -86,9 +97,9 @@ fn matches(g: &EGraph, p: &Pat, a: Id, s: Subst, out: &mut Vec<Subst>) {
                     && o == op
                 {
                     let mut left = Vec::new();
-                    matches(g, pa, *x, s.clone(), &mut left);
+                    matches(g, pa, *x, s.clone(), &mut left, cap);
                     for t in left {
-                        matches(g, pb, *y, t, out);
+                        matches(g, pb, *y, t, out, cap);
                     }
                 }
             }
@@ -96,7 +107,7 @@ fn matches(g: &EGraph, p: &Pat, a: Id, s: Subst, out: &mut Vec<Subst>) {
         Pat::Not(pa) => {
             for n in g.nodes(a) {
                 if let Node::Not(x) = n {
-                    matches(g, pa, *x, s.clone(), out);
+                    matches(g, pa, *x, s.clone(), out, cap);
                 }
             }
         }
@@ -112,7 +123,7 @@ fn matches(g: &EGraph, p: &Pat, a: Id, s: Subst, out: &mut Vec<Subst>) {
                         _ => false,
                     };
                     if ok {
-                        matches(g, pa, *x, t, out);
+                        matches(g, pa, *x, t, out, cap);
                     }
                 }
             }
@@ -133,19 +144,31 @@ pub fn holds(g: &EGraph, r: &Rule, s: &Subst) -> bool {
     })
 }
 
-/// Every match of `r` in `g` whose conditions hold, with its class.
-pub fn search(g: &EGraph, r: &Rule) -> Vec<(Id, Subst)> {
+/// The matches of `r` in `g` whose conditions hold, each with its class:
+/// all of them, or the first `cap` the classes give (`cap` bounds the
+/// matches found, before the conditions are checked).
+pub fn search(g: &EGraph, r: &Rule, cap: usize) -> Vec<(Id, Subst)> {
+    counted(g, r, cap).1
+}
+
+/// [`search`] with `cap`, and how many matches it found before the
+/// conditions were checked.
+fn counted(g: &EGraph, r: &Rule, cap: usize) -> (usize, Vec<(Id, Subst)>) {
     let empty = Subst {
         vars: vec![None; r.vars.len()],
         params: vec![None; r.params.len()],
     };
-    let mut out = Vec::new();
+    let (mut out, mut seen) = (Vec::new(), 0);
     for a in g.classes() {
         let mut found = Vec::new();
-        matches(g, &r.lhs, a, empty.clone(), &mut found);
+        matches(g, &r.lhs, a, empty.clone(), &mut found, cap - seen);
+        seen += found.len();
         out.extend(found.into_iter().filter(|s| holds(g, r, s)).map(|s| (a, s)));
+        if seen == cap {
+            break;
+        }
     }
-    out
+    (seen, out)
 }
 
 /// Saturate `g` with `rules`, within the bounds.
@@ -155,11 +178,16 @@ pub fn saturate(g: &mut EGraph, rules: &[Rule]) -> Stop {
         if g.conflict {
             return Stop::Conflict;
         }
-        let found: Vec<(usize, Id, Subst)> = rules
-            .iter()
-            .enumerate()
-            .flat_map(|(k, r)| search(g, r).into_iter().map(move |(a, s)| (k, a, s)))
-            .collect();
+        let mut found: Vec<(usize, Id, Subst)> = Vec::new();
+        let mut left = MAX_MATCHES;
+        for (k, r) in rules.iter().enumerate() {
+            let (seen, ms) = counted(g, r, left);
+            left -= seen;
+            found.extend(ms.into_iter().map(|(a, s)| (k, a, s)));
+            if left == 0 {
+                break;
+            }
+        }
         let (size, mut changed) = (g.size(), false);
         for (k, a, s) in found {
             if g.size() >= MAX_NODES {
@@ -175,6 +203,13 @@ pub fn saturate(g: &mut EGraph, rules: &[Rule]) -> Stop {
             }
         }
         g.rebuild();
+        if left == 0 {
+            return if g.conflict {
+                Stop::Conflict
+            } else {
+                Stop::Matches
+            };
+        }
         if !changed && g.size() == size {
             return if g.conflict {
                 Stop::Conflict

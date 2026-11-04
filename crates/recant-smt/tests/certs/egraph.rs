@@ -35,7 +35,7 @@ use std::collections::HashMap;
 fn the_egraph_pass_on_every_real_program() {
     let (mut operands, mut candidates, mut kept, mut changed, mut both) = (0, 0, 0, 0, 0);
     let (mut sums, mut piped) = ([0usize; 4], [0usize; 2]);
-    let (mut stops, mut linear_first) = ([0usize; 3], 0);
+    let (mut stops, mut linear_first) = ([0usize; 4], 0);
     println!(
         "| program | operands | not saturated | kept | R-MIR ops | PISA-T | both passes: R-MIR, PISA-T |"
     );
@@ -55,7 +55,13 @@ fn the_egraph_pass_on_every_real_program() {
         let (before, after, last) = (cost(&p.module), cost(&o), cost(&q));
         let k = log.iter().filter(|r| r.accepted).count();
         for r in &log {
-            let at = [Stop::Saturated, Stop::Iterations, Stop::Nodes].iter();
+            let at = [
+                Stop::Saturated,
+                Stop::Iterations,
+                Stop::Nodes,
+                Stop::Matches,
+            ]
+            .iter();
             let i = at.into_iter().position(|s| *s == r.stop);
             stops[i.unwrap_or_else(|| panic!("{}: {:?}", p.name, r.stop))] += 1;
             assert!(r.nodes < 2 * MAX_NODES, "{}: {} nodes", p.name, r.nodes);
@@ -329,4 +335,77 @@ fn near_misses_only_small_words_catch_are_refused() {
         }
         assert!(found > 0, "the near miss has an operand");
     }
+}
+
+/// `expressions.rc` with the operand of its first update (`t0 ^= ...`)
+/// replaced by `e`, built from the block's head values `x`, `y` and `t1`.
+fn with_operand(e: &dyn Fn(Expr, Expr, Expr) -> Expr) -> (crate::support::Real, Expr) {
+    let mut p = real_programs()
+        .into_iter()
+        .find(|p| p.name == "expressions.rc")
+        .expect("the example");
+    let b = &mut p.module.main.blocks[0];
+    let h = b.head.values().to_vec();
+    let t = e(Expr::Val(h[0]), Expr::Val(h[1]), Expr::Val(h[3]));
+    let Instr::Update { e: old, .. } = &mut b.body[0] else {
+        panic!("the first instruction is an update");
+    };
+    *old = t.clone();
+    (p, t)
+}
+
+/// `(x == k) * y | (x == k) * t1`: the two terms are guarded by one class
+/// with the same key, so they are not disjoint, and the `|` must stay a
+/// `|` (it is `^` or `+` only when `y` and `t1` share no bit). The
+/// e-graph does not call them disjoint, and the program the pass gives
+/// runs as the original on the interpreter, from starts where `x` is `k`
+/// and `y`, `t1` share bits. The wrong rewrite `(y + t1) * (x == k)` is
+/// refused by the sampled check (it needs `k` among the sampled words).
+#[test]
+fn terms_with_one_guard_key_are_not_disjoint() {
+    const K: u32 = 0x1234;
+    let b = |e: Expr| Box::new(e);
+    let eq = |x: &Expr| Expr::Bin(BinOp::Eq, b(x.clone()), b(Expr::Lit(K)));
+    let term = |x: &Expr, v: Expr| Expr::Bin(BinOp::Mul, b(eq(x)), b(v));
+    let (p, e) = with_operand(&|x, y, t1| Expr::Bin(BinOp::Or, b(term(&x, y)), b(term(&x, t1))));
+    let mut g = EGraph::new();
+    let Expr::Bin(_, l, r) = &e else {
+        unreachable!("built as a `|`")
+    };
+    let (cl, cr) = (g.add_expr(l), g.add_expr(r));
+    g.add_expr(&e);
+    assert_ne!(saturate(&mut g, rules()), Stop::Conflict);
+    assert!(!g.disjoint(cl, cr), "one key on both sides");
+    let (o, _) = updates::optimize(&p.module);
+    let (a, c) = (
+        wf::check(&p.module).expect("checked"),
+        wf::check(&o).expect("checked"),
+    );
+    let n = p.module.vars.len();
+    for (y, t1) in [(1, 1), (0xff, 0x0f), (u32::MAX, 0x8000_0001)] {
+        let mut st = vec![0; n];
+        (st[0], st[1], st[3]) = (K, y, t1);
+        let run = |m| recant_mir::interp::run(m, recant_mir::ir::Dir::Forward, 64, 64, &st);
+        assert_eq!(run(&c), run(&a), "from {st:x?}");
+    }
+    let before = cost::of(&p.module).expect("well formed");
+    let Expr::Bin(_, _, rt) = &e else {
+        unreachable!("built as a `|`")
+    };
+    let Expr::Bin(_, _, t1) = &**rt else {
+        unreachable!("a product")
+    };
+    let Expr::Bin(_, lt, _) = &e else {
+        unreachable!("built as a `|`")
+    };
+    let Expr::Bin(_, x_eq, y) = &**lt else {
+        unreachable!("a product")
+    };
+    let wrong = Expr::Bin(
+        BinOp::Mul,
+        b(Expr::Bin(BinOp::Add, y.clone(), t1.clone())),
+        x_eq.clone(),
+    );
+    let cand = rewrite(&p.module, Place::Main, 0, 0, &Choice::Operand(wrong)).expect("an update");
+    assert_eq!(admit(&before, &cand).1, Err(Refused::Differs));
 }

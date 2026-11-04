@@ -164,7 +164,9 @@ one class are a conflict (a wrong rule); the pass then keeps nothing from
 that e-graph.
 
 **Bounds.** At most `saturate::MAX_ITERS` rounds; no new match is
-applied once the e-graph has `saturate::MAX_NODES` nodes. The
+applied once the e-graph has `saturate::MAX_NODES` nodes; a round finds
+at most `saturate::MAX_MATCHES` matches, and saturation stops after a
+round that reached it (so no list of matches grows without bound). The
 matches of a round are found first and applied after, in the order of
 the rules and classes, so the result does not depend on hashing.
 
@@ -255,11 +257,22 @@ rotations by 0, 32 and more, and operators on constants.
    a bound before saturation (in `ops_narrow`, `ops_shift8` and
    `ops_signed`; the test's table counts them); what was found by then is
    still extracted.
-7. **The e-graph's facts** (zero bits, guards) are code, not rules: the
+7. **Long select chains stay.** A `select` chain of 32 terms (the
+   funnel shifts of `ops_funnel`, `ops_unsigned`, `ops_signed`) is
+   saturated, and its `+` and `^` forms are in the root class, but none
+   is kept, because the backend's count for them is higher than for the
+   old form. The old `|` chain nests more temporaries than the registers
+   hold, so the backend selects it with every temporary kept to the end,
+   each node computed once. The flat chain fits in the registers, so the
+   backend uncomputes each temporary after its use, which computes each
+   term's operands again. The old form's cost can be computed; it is
+   lower. A shorter chain (`ops_shift8`, 8 terms) fits in the registers
+   in both forms, and the flat one is much cheaper.
+8. **The e-graph's facts** (zero bits, guards) are code, not rules: the
    test checks them against the interpreter on every saturated operand of
    the real programs, and each kept rewrite is certified, but no solver
    proves the analysis itself.
-8. **Operands only.** The e-graph rewrites one update's operand at a
+9. **Operands only.** The e-graph rewrites one update's operand at a
    time. It does not rewrite a condition, a rotation's amount modulo 32,
    or two updates together; it removes an update only when the operand's
    word leaves the target as it is (`expressions.rc` has three such

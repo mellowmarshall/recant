@@ -2,7 +2,9 @@
 //! (or the update's) old instructions and its new ones give the same words on the R-MIR
 //! interpreter (`recant_mir::interp`), from sampled start words: all 0,
 //! random words, and each slot alone at 0, all ones, each single bit and
-//! each word up to 32 (shift amounts, the keys of the lifter's selects). Each is
+//! each word up to 32 (shift amounts, the keys of the lifter's selects),
+//! and each literal of the old instructions and that literal plus and
+//! minus 1 (a compare's key, a mask's edge). Each is
 //! run alone, as a procedure of the region's slots from its start values
 //! to its end values. This does not prove the rewrite (the `rewrite`
 //! certificate does, at test time, for the real programs); it keeps the
@@ -10,7 +12,7 @@
 //! in a file no certificate has seen, as `recant ... --opt` may.
 
 use recant_mir::interp::run;
-use recant_mir::ir::{Block, Dir, Instr, Link, Module, Proc, Value};
+use recant_mir::ir::{Block, Dir, Expr, Instr, Link, Module, Proc, Value};
 use recant_mir::wf;
 
 /// The sampled starts drawn at random (splitmix64).
@@ -20,20 +22,53 @@ pub const SAMPLES: usize = 16;
 pub const EDGE_FILLS: usize = 4;
 
 /// The edge words each slot takes on its own, every other slot random: 0,
-/// all ones, each single bit, and each word up to 32 that is not one.
-fn edges() -> impl Iterator<Item = u32> {
+/// all ones, each single bit, each word up to 32 that is not one, and each
+/// of `literals` with its neighbours (once each).
+fn edges(literals: &[u32]) -> Vec<u32> {
     let small = (3..=32u32).filter(|w| !w.is_power_of_two());
-    [0, u32::MAX]
+    let near = literals
+        .iter()
+        .flat_map(|k| [*k, k.wrapping_add(1), k.wrapping_sub(1)]);
+    let mut out: Vec<u32> = [0, u32::MAX]
         .into_iter()
         .chain((0..32).map(|b| 1 << b))
         .chain(small)
+        .collect();
+    for w in near {
+        if !out.contains(&w) {
+            out.push(w);
+        }
+    }
+    out
+}
+
+/// The literals the operands of `code` read.
+fn literals(code: &[Instr]) -> Vec<u32> {
+    fn walk(e: &Expr, out: &mut Vec<u32>) {
+        match e {
+            Expr::Lit(k) => out.push(*k),
+            Expr::Val(_) => {}
+            Expr::Bin(_, a, b) => {
+                walk(a, out);
+                walk(b, out);
+            }
+            Expr::Not(a) | Expr::Shift(_, a, _) => walk(a, out),
+        }
+    }
+    let mut out = Vec::new();
+    for i in code {
+        if let Instr::Update { e, .. } = i {
+            walk(e, &mut out);
+        }
+    }
+    out
 }
 
 /// The start stores of `n` slots: all 0; [`SAMPLES`] random ones; and,
 /// for each slot, each edge word there with the other slots random
 /// ([`EDGE_FILLS`] times), so a word read as a constant, or a bit read
-/// wrongly, shows.
-fn starts(n: usize) -> Vec<Vec<u32>> {
+/// wrongly, shows; the edge words include `literals` ([`edges`]).
+fn starts(n: usize, literals: &[u32]) -> Vec<Vec<u32>> {
     let mut s: u64 = 0x5eed;
     let mut rand = move || {
         s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -47,7 +82,7 @@ fn starts(n: usize) -> Vec<Vec<u32>> {
         out.push((0..n).map(|_| rand()).collect());
     }
     for j in 0..n {
-        for e in edges() {
+        for e in edges(literals) {
             for _ in 0..EDGE_FILLS {
                 let mut st: Vec<u32> = (0..n).map(|_| rand()).collect();
                 st[j] = e;
@@ -90,7 +125,7 @@ pub fn agrees(
     let (Ok(ca), Ok(cb)) = (wf::check(&a), wf::check(&b)) else {
         return false;
     };
-    starts(n).iter().all(|st| {
+    starts(n, &literals(old)).iter().all(|st| {
         let x = run(&ca, Dir::Forward, 1, 0, st);
         x.is_ok() && x == run(&cb, Dir::Forward, 1, 0, st)
     })

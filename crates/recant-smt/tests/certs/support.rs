@@ -214,6 +214,8 @@ pub const EXAMPLE_PROCEDURES: usize = 25;
 /// `main`), `fibonacci.rc` (`fib`, `main`), `rec_in_loop.rc` (`r`,
 /// `main`), `loop_stops.rc`, `nested_loops.rc` and `sum_loop.rc` `main`.
 pub const EXAMPLE_LOOPS: usize = 9;
+/// The run lines of the examples (`// run:`), with their stated results.
+pub const RUN_LINES: usize = 27;
 /// Every function of the fixture that lifts.
 pub const LIFTED_FUNCTIONS: usize = 21;
 /// Of those, the ones with a loop: `qr_rounds_a`, `ops_loop`, `ops_loops`,

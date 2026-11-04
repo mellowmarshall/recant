@@ -54,6 +54,12 @@ pub enum Claim {
     /// [`Claim::Lift`] by simulation, loops included
     /// ([`crate::sim_lift::lift`]).
     LiftSim,
+    /// The R-MIR lowering of a loop-free procedure equals its core.bend
+    /// terms ([`crate::lower_cert::lower`]).
+    Lower,
+    /// [`Claim::Lower`] by simulation, loops and recursion included
+    /// ([`crate::sim_lower::lower_sim`]).
+    LowerSim,
 }
 
 impl Claim {
@@ -67,6 +73,8 @@ impl Claim {
             Claim::BackendSim => "backend-sim",
             Claim::BackendBackSim => "backend-back-sim",
             Claim::LiftSim => "lift-sim",
+            Claim::Lower => "lower",
+            Claim::LowerSim => "lower-sim",
         }
     }
 }
@@ -262,7 +270,12 @@ pub fn lift(
 /// The `(check-sat)` answers to `query` (`sat`, `unsat`, `unknown`,
 /// `timeout`), and the solver's time.
 fn answers(z3: &Z3, query: &str) -> Result<(Vec<String>, f64), String> {
-    let ans = z3.run(query)?;
+    answers_for(z3, query, solver::TIMEOUT_SECS)
+}
+
+/// [`answers`] with the time limit `secs`.
+fn answers_for(z3: &Z3, query: &str, secs: u32) -> Result<(Vec<String>, f64), String> {
+    let ans = z3.run_for(query, secs)?;
     let statuses = responses(&ans.stdout)?
         .into_iter()
         .map(|r| match r {
@@ -282,11 +295,15 @@ fn premises(query: &str) -> &str {
 /// then `unsat` for each claim there proves the claim, once the exact
 /// premises alone are `sat` too), then the exact query; when a claim
 /// fails, run the exact query again up to it for the counterexample. An
-/// abstract `timeout` or `unknown` falls through to the exact query.
+/// abstract `timeout` or `unknown` falls through to the exact query. The
+/// abstract form runs first with the shorter time limit
+/// ([`solver::ABSTRACT_TIMEOUT_SECS`]), every other query with
+/// [`solver::TIMEOUT_SECS`]; when the exact form is undecided too, the
+/// abstract form runs once more with [`solver::TIMEOUT_SECS`].
 pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
     let want = proved_answers(&cert.query);
     let mut secs = 0.0;
-    if let Some(v) = abstracted(z3, cert, &want, &mut secs)? {
+    if let Some(v) = abstracted(z3, cert, &want, &mut secs, solver::ABSTRACT_TIMEOUT_SECS)? {
         return Ok(v);
     }
     let (got, t) = answers(z3, &cert.query)?;
@@ -315,7 +332,14 @@ pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
                 other => return Err(format!("no counterexample: {other:?}")),
             }
         }
-        _ => Outcome::Unknown(strs.join(", ")),
+        _ => {
+            // the exact form is undecided too: the abstract form once more,
+            // with the exact limit
+            if let Some(v) = abstracted(z3, cert, &want, &mut secs, solver::TIMEOUT_SECS)? {
+                return Ok(v);
+            }
+            Outcome::Unknown(strs.join(", "))
+        }
     };
     Ok(Verdict {
         outcome,
@@ -333,11 +357,12 @@ fn abstracted(
     cert: &Certificate,
     want: &[&str],
     secs: &mut f64,
+    limit: u32,
 ) -> Result<Option<Verdict>, String> {
     let Some(q) = abstract_products(&cert.query) else {
         return Ok(None);
     };
-    let (got, t) = answers(z3, &q)?;
+    let (got, t) = answers_for(z3, &q, limit)?;
     *secs += t;
     if got != want {
         return Ok(None);

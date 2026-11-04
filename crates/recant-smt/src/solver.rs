@@ -8,7 +8,8 @@
 //! answer comes from the pinned solver.
 //!
 //! Every query runs under `nice -n 19` with Z3's own hard limits: at most
-//! [`TIMEOUT_SECS`] seconds (`-T:`) and [`MEMORY_MB`] MB (`-memory:`).
+//! [`TIMEOUT_SECS`] seconds (`-T:`), or [`ABSTRACT_TIMEOUT_SECS`] for the
+//! abstract form of a certificate, and [`MEMORY_MB`] MB (`-memory:`).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,12 @@ const DEFAULT_TOOLS: &str = include_str!("../../../config/tools-dir");
 
 /// The hard time limit of one query, in seconds (Z3 `-T:`).
 pub const TIMEOUT_SECS: u32 = 60;
+
+/// The hard time limit of a certificate's abstract form (its products
+/// uninterpreted, `crate::smtlib::abstract_products`), in seconds: shorter
+/// than [`TIMEOUT_SECS`], so a query whose abstract form cannot finish
+/// falls to the exact form fast (`crate::cert::prove`).
+pub const ABSTRACT_TIMEOUT_SECS: u32 = 10;
 
 /// The memory limit of one query, in MB (Z3 `-memory:`).
 pub const MEMORY_MB: u32 = 1024;
@@ -112,12 +119,17 @@ impl Z3 {
     /// Run `script` with the limits; an error when Z3 reports one or does
     /// not exit cleanly (a `timeout` answer is an answer, not an error).
     pub fn run(&self, script: &str) -> Result<Answer, String> {
+        self.run_for(script, TIMEOUT_SECS)
+    }
+
+    /// [`Z3::run`] with the time limit `secs`.
+    pub fn run_for(&self, script: &str, secs: u32) -> Result<Answer, String> {
         let start = Instant::now();
         let mut child = Command::new("nice")
             .args(["-n", "19"])
             .arg(&self.bin)
             .args(["-smt2", "-in"])
-            .arg(format!("-T:{TIMEOUT_SECS}"))
+            .arg(format!("-T:{secs}"))
             .arg(format!("-memory:{MEMORY_MB}"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

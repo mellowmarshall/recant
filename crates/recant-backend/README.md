@@ -180,6 +180,11 @@ the labels that do not fit far, and emits again until no label is added.
 A program whose pairs all fit is emitted once, as before: its code does
 not change.
 
+A far label works in any code, but a call or return offset (`ADDI r31`)
+is still 16 bits: a procedure longer than about 32 K instructions, or a
+call site that far from its callee, is `Error::TooFar` (Open design
+point 9). Today the far labels are in `main` (`modexp16`).
+
 ## Calls and uncall
 
 `main` starts at program index 0 and ends with the `HALT` labelled
@@ -290,7 +295,9 @@ counts; they bound them rather than restate them.
   backward `CBNZ`, at exactly 32767 or -32768 stay near and run as in
   R-MIR both ways; one instruction more takes the far form, which runs as
   in R-MIR both ways by both labels. An `if` laid out so that no label
-  falls through has both far forms beside a stub. In the far forms, a
+  falls through has both far forms beside a stub. A far `CBNZ` whose
+  far form pushes an `if` entry's `BNZ` from 32767 to 32768 makes it far
+  in the fixpoint's second round. In the far forms, a
   false assertion stops with `Outcome::Assert` as R-MIR stops with
   `SAssert`, forward and backward, by either label. Near misses: each
   offset of a far label's instructions moved by one, either way, is

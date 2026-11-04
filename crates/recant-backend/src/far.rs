@@ -36,6 +36,9 @@
 //! longer, so it can push other pairs out of reach; labels only become
 //! far, so this ends. A program whose pairs all fit is emitted once, in
 //! the near form.
+//!
+//! The call and return offsets (`ADDI r31`) stay 16 bits: a procedure
+//! longer than about 32 K instructions is still `Error::TooFar`.
 
 use crate::Error;
 use crate::flow::{Emitted, line};

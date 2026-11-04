@@ -55,7 +55,8 @@ impl Native {
 }
 
 /// What the pipeline does with an algorithm: it lifts (and the backend
-/// compiles it), or the lifter refuses it, with the reason it names (`recant_lift::Error`, the IR line left out).
+/// compiles it), or the lifter refuses it, with the reason it names
+/// (`recant_lift::Error`, the IR line left out).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expect {
     /// Lifted, and compiled by the backend.

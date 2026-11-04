@@ -256,6 +256,50 @@ fn moved(c: &Compiled, at: &str, by: i32) -> Compiled {
     c
 }
 
+/// An `if` laid out as entry, join, else, then (block order is layout
+/// only), with one statement in `then` and `e` in `else`. The entry's
+/// `BNZ` to `then` spans the join and `else`; the join's `CBNZ`, reached
+/// from the end of `then`, spans the join, `else` and `then`, so it is
+/// longer. The join's code lies inside the entry's span.
+fn overlapping(e: usize) -> (Module, Compiled) {
+    let src = format!(
+        "x y\nprocedure main\n  if x == 0 then x += 1 else {} fi x == 1\n",
+        fill(e, "y += 1")
+    );
+    let mut m = lower(&recant_syntax::parse(&src).expect("parses")).expect("lowers");
+    let b = std::mem::take(&mut m.main.blocks);
+    let [entry, then, other, join] = <[_; 4]>::try_from(b).expect("four blocks");
+    m.main.blocks = vec![entry, join, other, then];
+    let c = compile(&wf::check(&m).expect("checked")).expect("compiles");
+    (m, c)
+}
+
+/// A far label can push another pair out of reach, and the fixpoint takes
+/// it far in a second round. The entry's `BNZ` offset grows by one per
+/// `else` statement; at `e` statements it is 32766 while every pair is
+/// near, and the join's `CBNZ` is then already far. The join's far form
+/// is 2 instructions longer and lies inside the entry's span: at `e` - 1
+/// the entry reaches 32767 and stays near (one far label); at `e` it
+/// would be 32768, so the second round makes it far too (two far labels;
+/// with one round the assembler would refuse it). Both arms run as R-MIR
+/// both ways.
+#[test]
+fn a_far_label_can_push_another_pair_out_of_reach() {
+    let entry = |c: &Compiled| max(offsets(c, false));
+    let (_, one) = overlapping(1);
+    assert!(far_labels(&one).is_empty());
+    let e = (32766 - entry(&one) + 1) as usize;
+    let (_, below) = overlapping(e - 1);
+    assert_eq!(far_labels(&below).len(), 1, "the join only");
+    assert_eq!(entry(&below), 32767, "the entry, past the join's far form");
+    let (m, c) = overlapping(e);
+    assert_eq!(far_labels(&c).len(), 2, "the join, then the entry");
+    let checked = wf::check(&m).expect("checked");
+    for s in [vec![0, 0], vec![2, 0]] {
+        agrees("overlapping", &checked, &c, &s);
+    }
+}
+
 /// An `if` laid out so that no label falls through (block order is
 /// layout only): entry, join, the long else arm, then. The entry's `BNZ`
 /// to `then` jumps over the else arm, with a `BRA` to `else` after it; the

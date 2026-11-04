@@ -918,12 +918,17 @@ folding is not a rule: it is `recant_mir::eval` itself.
   (`crates/recant-lift/tests/support/suite.rs`); the counts come from it.
   Each accepted algorithm gets `lift` (or `lift-sim` when its IR has a
   loop) and `backend` and `backend-back` (or their `-sim` forms); each
-  query has the same text when built twice (no solver). With `--opt`'s
+  query has the same text when built twice (no solver). The claims Z3
+  decides in neither form are listed in `UNDECIDED`: today `modexp16`'s
+  `lift-sim` (33 iterations with two 32-bit `urem` by a run-time modulus,
+  #158; its `backend-sim` and `backend-back-sim` prove). With `--opt`'s
   passes, the op counts before and after are printed, each changed
   program is proved against its original (`rewrite`), and the original
   and the optimized program run as native code on the vectors
   and the sweep, forward and backward, on the interpreter and the
-  emulator.
+  emulator; not on the `NOT_OPTIMIZED` algorithms (today `modexp16`,
+  824,553 PISA-T instructions, which the optimizer does not finish in
+  30 minutes).
 
 **Mutation check.** A wrong rewrite in the real inverter, lifter, backend
 or the passes of `recant-opt` makes its certificate fail with a counterexample.

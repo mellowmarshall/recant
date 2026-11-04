@@ -89,7 +89,7 @@ pub struct ProcCode<'a> {
 }
 
 /// One line of code: an optional asm label and an instruction.
-pub fn line(out: &mut String, label: Option<&str>, ins: &str) {
+pub(crate) fn line(out: &mut String, label: Option<&str>, ins: &str) {
     match label {
         Some(l) => _ = writeln!(out, "{l}: {ins}"),
         None => _ = writeln!(out, "    {ins}"),

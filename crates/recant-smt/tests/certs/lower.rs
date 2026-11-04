@@ -26,9 +26,10 @@ use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::core_exec;
 use recant_smt::core_terms::{self, Core, Stmt, inv};
 use recant_smt::lower_cert::lower;
+use recant_smt::lower_pairing::{Labels, Pairing};
 use recant_smt::model::{Response, Val, responses};
 use recant_smt::rmir::{EncodeError, Target};
-use recant_smt::sim_lower::{Labels, LowerError, Pairing, lower_sim, lower_sim_with};
+use recant_smt::sim_lower::{LowerError, lower_sim, lower_sim_with};
 use recant_smt::smtlib::{Script, Sort, eq, lit};
 use recant_syntax::corebend::{Exec, exec_all};
 use recant_syntax::lower::CoreTerms;
@@ -136,7 +137,7 @@ fn the_core_reading_gives_the_stated_results() {
                 &core,
                 &core.main,
                 (r.fuel, r.budget),
-                &[r.start.clone()],
+                std::slice::from_ref(&r.start),
             );
             assert_eq!(got[0], r.want, "{what}");
             if let Run::Ok(end) = &got[0] {
@@ -145,7 +146,7 @@ fn the_core_reading_gives_the_stated_results() {
                     &core,
                     &inv(&core.main),
                     (r.fuel, r.budget),
-                    &[end.clone()],
+                    std::slice::from_ref(end),
                 );
                 assert_eq!(
                     back[0],
@@ -350,7 +351,13 @@ fn confirm(cert: &Certificate, cex: &[(String, Val)]) -> String {
         "/../../spec/core/core.bend"
     ))
     .expect("core.bend");
-    let bend = match exec_all(&core_bend, &execs, "recant-smt-lower") {
+    // one scratch directory per certificate: the tests run at once in one
+    // process, and the directory is named by the tag and the process
+    let tag: String = format!("recant-smt-{:?}-{}", cert.claim, cert.name)
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let bend = match exec_all(&core_bend, &execs, &tag) {
         Ok(b) => b,
         Err(e) => return format!("Bend 2 does not run: {e}"),
     };

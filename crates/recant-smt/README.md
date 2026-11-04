@@ -1,10 +1,11 @@
-# recant-smt: SMT certificates, slices 1 to 4
+# recant-smt: SMT certificates, slices 1 to 5
 
-recant-smt (issues #137, #139, #144 and #146, part of #12) proves with an SMT solver
-that three real transformations keep the meaning of real programs: the
-R-MIR inverter (`recant_mir::invert`), the LLVM-IR lifter
-(`crates/recant-lift`) and the backend (`crates/recant-backend`, R-MIR to
-PISA-T). This file is the crate's documentation (the crate root includes
+recant-smt (issues #137, #139, #144, #146 and #148, part of #12) proves with an SMT
+solver that four real transformations keep the meaning of real programs:
+the R-MIR inverter (`recant_mir::invert`), the LLVM-IR lifter
+(`crates/recant-lift`), the backend (`crates/recant-backend`, R-MIR to
+PISA-T) and the lowering (`recant_mir::lower`, checked against the core.bend
+terms of the same program, the semantics of record). This file is the crate's documentation (the crate root includes
 it).
 
 | Module | Role |
@@ -24,6 +25,10 @@ it).
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back` | A backend segment's forward claim, and its backward claim |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
+| `core_terms`, `core_word` | A reader of the core.bend terms `recant_syntax::lower` writes; their words in QF_BV, from core.bend |
+| `core_exec`, `core_seg` | core.bend's `exec` in QF_BV (fuel, budget and stops); a term cut at its `if`s and loops, one segment |
+| `lower_cert`, `sim_lower` | The `lower` certificates: loop-free procedures whole, every procedure by simulation |
+| `lower_pairing` | The labels the lowering states for each `if` and loop, and the check the fuel argument needs |
 | `solver` | The pinned Z3 binary, run with time and memory limits |
 | `model` | Reading the solver's answers and models |
 
@@ -38,7 +43,8 @@ crate reads the pin file too, so the version is written once:
 `solver::Z3::from_env` checks the binary's SHA-256 and `--version` line
 against it before any query runs, and rejects any other binary. Each query runs under `nice -n 19` with Z3's
 hard time limit `-T:` and memory limit `-memory:` (`solver::TIMEOUT_SECS`,
-`solver::MEMORY_MB`). The queries are SMT-LIB2
+`solver::MEMORY_MB`); the abstract form of a certificate (below) has the
+shorter time limit `solver::ABSTRACT_TIMEOUT_SECS`. The queries are SMT-LIB2
 text on Z3's standard input; there is no Z3 library binding.
 
 ## The R-MIR encoding (`rmir`)
@@ -240,8 +246,14 @@ is run again, up to the claim that failed, with `(get-value)` on the
 inputs, for the counterexample. A solver that stops at its time limit
 stops reading the query: the claims after it have no answer, which
 `prove` reports as undecided (the abstract per-claim `ops_loops` query
-reaches the limit, and its exact form is proved in 0.2 s; the exact
-`ops_sext` one reaches it, and its abstract form is proved in 0.1 s).
+reaches the abstract limit, and its exact form is proved in 0.2 s; the
+exact `ops_sext` one reaches the limit, and its abstract form is proved in
+0.1 s). The abstract try has the shorter limit, so a query whose abstract
+form cannot finish costs that limit, not the exact one: `ops_loops`
+`lift-sim` takes 10.2 s, not 60.2 s. The `lift-sim` query of `ops_signed`
+pays for this: its abstract form needs about 23 s, past the abstract
+limit, so its exact form proves it (31 to 41 s seen; the limit is 60 s).
+`recheck` runs a kept query with the exact limit.
 `cert::write` keeps the query that got `sat, unsat` (an `unsat` per
 claim) and ends it with the line `; answers of z3 <version>: sat, unsat`;
 `cert::recheck` runs a kept file again and requires the same answers.
@@ -459,13 +471,145 @@ ends, is outside it. This agrees with the interpreter:
     2^32-th iteration of one entry it is 0 again, and a run that goes
     back to the top then stops with `SAssert` (one that exits there does
     not; the bound leaves that run out too, which is safe). `cert::prove`
-    tries the abstract form first for every query: the per-claim
-    `ops_loops` query then pays the 60 s limit before its exact form
-    proves it in 0.1 s, but `ops_signed`'s exact form is near the limit
-    under load, and a proof must recheck in the same form. A flag the lifter ignores
+    tries the abstract form first for every query, with the shorter
+    limit (The certificates, above). A flag the lifter ignores
     (`nuw`, `nsw`, ...) only makes an LLVM value poison, which the
     relation allows (`ops_loop`'s `add nuw` counter is poison only where
     its branch is, so `pre_*branch_*` excludes it).
+
+## Slice 5: the lowering against core.bend
+
+`recant_mir::lower` and `recant_syntax::lower` make two programs of one
+checked AST: R-MIR, and the core.bend terms (`CoreTerms`), which
+spec/core/core.bend's `exec` gives their meaning (the semantics of
+record). The `lower` certificates check that the R-MIR means what the
+terms mean.
+
+**The core reading** shares no code with recant-mir:
+
+- `core_terms` reads the terms from their text. A call of a core.bend
+  definition that gives a `Stmt` (the lowering writes `swap(x, y)`) is read
+  from that definition's body in core.bend, so the expansion is written
+  once. Each `SIf` and `SLoop` gets its number in its procedure: the k-th
+  in the order the term writes them, a form before the forms inside it.
+  `inv` (core.bend's) keeps each number and marks the form inverted. The
+  reader refuses a term that is not well formed (core.bend `wf`), so no
+  run stops with `SCheck` (law `no_check_stop`).
+- `core_word` writes the words from core.bend's `eval` and `apply`, apart
+  from `rmir_word`: a constant shift is an `extract` and a `concat`, a
+  rotation is a half of the word doubled and shifted.
+- `core_exec` encodes `exec` itself, with fuel `k` and budget `it` as
+  numbers. Each case follows `exec` and its helpers (`halt`, `ifsel`,
+  `exit`, `entry`, `lb`): a stopped state stays stopped, with no fuel every
+  statement stops with `SFuel`, a call and a loop's bodies run with one
+  unit of fuel less and a budget equal to that fuel, a loop with no budget
+  left that must return to its top stops with `SFuel`. A loop is run as
+  `exec` runs it, one iteration per unit of budget, so the encoding is
+  finite and exact (at most `core_exec::MAX_TERMS` definitions).
+- `core_seg` cuts a term at its `if`s and loops and reads one segment:
+  the straight-line code between two cut points, with `exec`'s checks at
+  the cut points (an `if`'s exit assertion at its join, a loop's entry
+  assertion at its top, its exit condition after its body). A call is cut.
+
+**Checked against Bend and the interpreter** (test `lower`). The reading
+gives the stated result of every run line of the examples (Bend 2 checks
+these lines, recant-syntax's `bend` test), `SFuel` and `SAssert` stops
+included, and the inverse after each finished run gives back its start.
+It agrees with the R-MIR interpreter on every example procedure as
+`main`, forward and backward, from small and deterministic starts, with
+each fuel and budget of the test's `FUEL_BUDGET`; among the runs some end,
+some stop with `SAssert` and some with `SFuel` (the test requires all
+three). The segments (`core_seg`) are checked the same way, chained into
+whole runs (test `segments`): a driver goes from cut point to cut point,
+the solver evaluates each segment, and the driver keeps the loop frames,
+the fuel and the budgets as the fuel argument below says; the chained runs
+give every stated result and the interpreter's results.
+
+- **`lower`** (`lower_cert::lower`), for every procedure with no loop and
+  no recursive call: its claim is stated once, in the documentation of
+  `lower_cert::lower` (the same text heads each query). The R-MIR run
+  (slice 1's `rmir` encoding, calls inlined) and `exec` of the terms run
+  whole from a free store, forward, and backward against `exec` of the
+  terms' inverse. The core run has the fuel the R-MIR run needs (one, plus
+  one per level of calls); the terms must need the same (checked in code),
+  and the claim says that the core run never stops with `SFuel` then.
+- **`lower-sim`** (`sim_lower::lower_sim`), for every procedure, loops
+  and recursion included; its claim heads each query.
+  - **The cut points are stated.** The lowering states the labels of its
+    k-th form (`if`s and loops counted together, in the order the source
+    writes them): `recant_mir::lower::if_labels(k)` and `loop_labels(k)`,
+    which the lowering itself uses. The checker reads them as a
+    `lower_pairing::Pairing` and never infers a label from the blocks. The core
+    cut points come from the way the terms nest (`core_seg`). The inverse
+    procedure (`recant_mir::invert::proc`) has the same labels with each
+    block's head and tail swapped, and core.bend's `inv` keeps each form's
+    arms and bodies; so for an inverted form the entries and exits swap:
+    an arm starts at the forward arm's end label, a loop is entered by the
+    forward loop's way out, and returns to its top by the forward return
+    body's start.
+  - **The relation** at every label is the store: the link passes word `i`
+    for variable `i` (the lowering's documentation).
+  - **The claim**, for every block of the procedure and of its inverse,
+    from free words and a free entry: the R-MIR block (`rmir_block`) and
+    the core segment from the cut point its head's labels name stop
+    exactly together, for the same reason, and otherwise leave by the same
+    label (or both end) with the same words. A label that names no cut
+    point, a conditional entry that is not a join's or a top's, and two cut
+    points with one label are refused.
+  - **Calls, by induction over depth.** An R-MIR call gives free words and
+    a free outcome (ends, `SAssert`, `SFuel`); a core call of the same
+    procedure in the same direction on the same words has that outcome.
+    This is the callee's own certificate, for both directions, assumed at
+    one unit of fuel less.
+  - Each claim is checked alone (`cert`'s `each_check`).
+
+**Fuel, budget and stops.** The solver proves the words, the labels and
+the `SAssert` stops (an `if`'s exit assertion, a loop's entry assertion, a
+callee's stop). `SCheck` cannot happen on either side: both programs are
+checked (`wf`). `SFuel` and the budget are not in the solver's claims;
+they follow from a check in code and the labels the solver proves:
+
+- `lower_pairing` requires every loop form's top and exit to be R-MIR loop
+  forks with its labels (`[entry, back]` as a head, `[out, ret]` as a
+  tail), and every R-MIR loop fork to be one of these. The interpreter
+  opens a loop frame where a run enters a loop top by its first label and
+  closes it at the exit's first label. So a run that passes the same labels
+  as the core run is inside the same loops at every point.
+- Then both sides agree on fuel and budget, case by case as core.bend
+  defines them: the fuel at a point is the activation's fuel less the loops
+  open there (a loop's bodies run with one unit less); a call runs its
+  callee with one unit less and a budget equal to that fuel; a loop's budget
+  is `main`'s budget for a loop of `main` outside every loop, else the fuel
+  there; `SFuel` stops a body that starts with no fuel (a callee, a loop's
+  body) and a loop whose exit condition is false with no budget left. Each
+  is at a cut point both runs pass together, so both stop with `SFuel`
+  there or neither does.
+- The difference, stated exactly: the agreement of fuel, budget and
+  `SFuel` is this argument, not a solver result. The tests above check it
+  on runs: the `SFuel` results of the run lines, and the runs against the
+  interpreter with small fuel and budgets. `lower` covers runs with at least the fuel the
+  procedure needs; with less, this argument covers them.
+
+**The composition** (an argument, not a solver result). Both runs start at
+the procedure's start with the same store. Each segment's claim gives the
+same next label with the same words, or the same stop, so by induction
+over the segments and over call depth the two runs pass the same labels
+and end with the same store, or stop for the same reason. A run ends,
+since fuel bounds it. The same holds backward: the R-MIR backward run is
+the inverse procedure, which the certificate compares with `exec` of
+core.bend's `inv` of the terms.
+
+**What it catches.** Mutants of the real `recant_mir::lower`, each a
+patch, a run of the `lower` tests and a revert, are recorded on the issue.
+Near misses in the `lower` test change the program and the stated labels
+together, as a wrong lowering would: an `if`'s arms swapped in the R-MIR
+with the labels stated for the swap is refuted, and the interpreter shows
+the program wrong; two loops' labels exchanged in the program and the
+labels together is a renaming and is proved, in the program alone it is
+refuted. Wrong labels for a real program fail: a loop's entry and return
+exchanged is refused (its frames would not follow core.bend's), an `if`'s
+arm entries exchanged is refuted. Negative control: the quarter round's
+R-MIR against its inverse's terms is refuted by both certificates.
 
 ## Tests
 
@@ -561,6 +705,20 @@ ends, is outside it. This agrees with the interpreter:
   halves) must be refuted for each loop kernel, with the relation the
   lifter states, and the interpreter shows each wrong; with the counter
   stated as `Any` it must be refused.
+- `lower`: the core reading against the examples' stated results and
+  against the interpreter (Slice 5 above); the `lower` certificate of
+  every procedure with no loop and no recursion and the `lower-sim`
+  certificate of every procedure, the same text when built twice (no
+  solver), each proved, kept and rechecked. A refuted one fails with the
+  first start where the interpreter and Bend 2 differ (the
+  counterexample's words at the cut points, the run lines' starts, small
+  words), forward and backward. The near misses and the negative control
+  of Slice 5.
+- `segments`: the core segments chained into whole runs by a driver that
+  keeps fuel, budgets and loop frames as core.bend defines them, against
+  the stated results (and the inverse after each) and the interpreter
+  (every procedure as `main`, both directions, small starts, little fuel
+  and budget; ends, `SAssert` and `SFuel` all occur).
 - `encoder`: the R-MIR encoding against `recant_mir::interp` on every
   encodable procedure of the examples and of the lifted fixture, forward
   and backward, on the run lines' starts and deterministic words (whether
@@ -592,15 +750,20 @@ a real pass.
    several `ret`s were checked against the LLVM Language Reference by
    hand; no loop-free lifted function of the fixture uses them yet.
 2. **Loops and recursion** have `invert-sim` and `backend-sim` (slice
-   3), `backend-back-sim` and `lift-sim` (slice 4). Not covered:
+   3), `backend-back-sim` and `lift-sim` (slice 4), `lower-sim` (slice 5).
+   Not covered:
    - The composition of the segments (a run is a chain of them, calls
      nest) is the argument in the sections above, not a solver result.
    - `lift-sim` covers loops of one block, the only ones the lifter emits;
      its relation is on the value bits, so an LLVM value that a run makes
      poison at a loop's top (none of the fixture's) would have to keep
      the bits the lifter computes.
-3. **Per-pass certificates** for `lower` wait for it to have a form the
-   encoder reads on both sides.
+3. **The lowering** has `lower` and `lower-sim` (slice 5) for every
+   example procedure. The agreement of fuel, budget and `SFuel` is the
+   argument of Slice 5 from a check in code, not a solver result; the
+   composition of the segments is an argument too. The pairing of a core
+   form with its labels reads the lowering's statement; a lowering that
+   numbered its forms otherwise would be refuted, not followed.
 4. **Product abstraction** works when both sides multiply the same words;
    a pass that rewrites products (strength reduction) would need the exact
    query, with its multiplier circuits.

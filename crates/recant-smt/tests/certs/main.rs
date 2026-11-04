@@ -11,6 +11,7 @@ mod lower;
 mod pisa;
 mod proofs;
 mod refused;
+mod segments;
 mod sim;
 mod support;
 mod words;

@@ -1,4 +1,4 @@
-# recant-smt: SMT certificates, slices 1 to 5, and the rewrite certificate
+# recant-smt: SMT certificates, slices 1 to 5, and the rewrite and rule certificates
 
 recant-smt (issues #137, #139, #144, #146 and #148, part of #12) proves with an SMT
 solver that four real transformations keep the meaning of real programs:
@@ -6,8 +6,10 @@ the R-MIR inverter (`recant_mir::invert`), the LLVM-IR lifter
 (`crates/recant-lift`), the backend (`crates/recant-backend`, R-MIR to
 PISA-T) and the lowering (`recant_mir::lower`, checked against the core.bend
 terms of the same program, the semantics of record). The `rewrite`
-certificate (issue #150) proves the rewrites of the linear-region pass
-(`crates/recant-opt`). This file is the crate's documentation (the crate root includes
+certificate (issue #150) proves the rewrites of `crates/recant-opt`'s
+passes (the linear regions, and the e-graph over update operands of
+issue #152), and the `rule` certificate proves each rewrite rule of the
+e-graph. This file is the crate's documentation (the crate root includes
 it).
 
 | Module | Role |
@@ -33,6 +35,7 @@ it).
 | `lower_cert`, `sim_lower`, `sim_lower_calls` | The `lower` certificates: loop-free procedures whole, every procedure by simulation; its call sites |
 | `lower_pairing` | The labels the lowering states for each `if` and loop, and the check the fuel argument needs |
 | `rewrite_cert` | The `rewrite` certificate: a rewritten block against the block it replaces |
+| `rule_cert` | The `rule` certificate: a rewrite rule of the e-graph is an identity of words under its conditions |
 | `solver` | The pinned Z3 binary, run with time and memory limits |
 | `model` | Reading the solver's answers and models |
 
@@ -677,7 +680,24 @@ are certified like any other. The two blocks are encoded with
 `rmir_block` and `rmir_word`, the words every R-MIR certificate uses; the
 pass's own linear reading is not used. The pass's tests certify every
 candidate it makes, kept or not, and every optimized program against its
-original (Tests, `rewrite`).
+original (Tests, `rewrite`). The e-graph pass (issue #152) rewrites
+one update's operand, or removes an update that leaves its target as it
+is; the same certificate proves each of its candidates (Tests,
+`egraph_certs`).
+
+## The rule certificate (`rule_cert`, issue #152)
+
+Each rewrite rule of the e-graph (`recant_opt::rules`, written once in the
+language of `recant_opt::pattern`) is one query. Every variable and every
+parameter of the rule is a free 32-bit word; the premises are its
+conditions (a constant condition is not 0; `disjoint(?x, ?y)` is
+`x & y = 0`); the claim is that both sides have the same word. With one
+condition left out (`rule(r, Some(k))`), the query must be refuted: else
+the condition is not needed, and the near miss shows nothing. The
+operators are `rmir_word`'s; the language adds a shift by a constant
+expression (`bvshl`, `bvlshr`: an amount of 32 or more gives 0, as R-MIR's
+shifts) and `ctz` (an `ite` chain over the bits). The e-graph's constant
+folding is not a rule: it is `recant_mir::eval` itself.
 
 ## Tests
 
@@ -834,8 +854,30 @@ original (Tests, `rewrite`).
   (`call_swap.rc p`). Refused: a rewrite that changes a block's head, or
   a call's direction.
 
+- `rules`: the `rule` certificate of every rule (`support::RULES`),
+  proved and rechecked, with its time; every rule with each condition left
+  out (`support::CONDITIONS`) is refuted, and on the counterexample the
+  interpreter gives the two sides different words, with the other
+  conditions met and the one left out not met. Without the solver: each
+  rule's two sides give one word on the interpreter on sampled words that
+  meet its conditions, and wrong rule texts are refused.
+- `egraph` (no solver): the e-graph pass on every real program, alone and
+  followed by the linear pass (the order of `--opt`): the table of
+  operands, kept rewrites, R-MIR word operations and PISA-T instructions
+  (the totals are `support::OPERANDS`, `EGRAPH_CANDIDATES`,
+  `EGRAPH_KEPT`, `EGRAPH_CHANGED`, `PIPELINE_CHANGED`, `EGRAPH_COUNTS`,
+  `PIPELINE_COUNTS`). Every saturated operand agrees with the
+  interpreter: each node of each class gives the class's word on sampled
+  words, and what the e-graph knows of each class (word, zero bits,
+  guard) is true. `optimized` runs the programs of each pass, and of both,
+  as the originals on the interpreter and on `recant-emu`.
+- `egraph_certs`: the `rewrite` certificate of every candidate of the
+  e-graph pass, kept or not; of every program of both passes against its
+  original; and `backend-sim`, `backend-back-sim` and `invert-sim` of
+  those programs.
+
 **Mutation check.** A wrong rewrite in the real inverter, lifter, backend
-or linear-region pass makes its certificate fail with a counterexample.
+or the passes of `recant-opt` makes its certificate fail with a counterexample.
 This is shown by mutant runs (patch the pass, run the `proofs`,
 `backend`, `sim`, `lift_sim` or `rewrite` test, revert),
 recorded on the issue, not by a fault hook in the passes: a hook in
@@ -864,9 +906,12 @@ a real pass.
    composition of the segments is an argument too. The pairing of a core
    form with its labels reads the lowering's statement; a lowering that
    numbered its forms otherwise would be refuted, not followed.
-4. **Product abstraction** works when both sides multiply the same words;
-   a pass that rewrites products (strength reduction) would need the exact
-   query, with its multiplier circuits.
+4. **Product abstraction** works when both sides multiply the same words.
+   The e-graph pass rewrites products (`x * 4` as `x << 2`), and its
+   certificates that the abstract form cannot decide fall to the exact
+   query, with its multiplier circuits; on the real programs each proves
+   in well under a second (Tests, `egraph_certs`). A larger product
+   rewrite could need more.
 5. **Spilled programs.** Since #141 the backend spills, so every program
    the R-MIR encoder takes has both backend certificates. The frame is data
    memory at constant addresses, which the encoding models exactly. Only

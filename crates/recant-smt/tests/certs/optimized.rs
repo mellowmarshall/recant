@@ -15,6 +15,7 @@ use recant_mir::wf;
 use recant_opt::cost;
 use recant_opt::gf2::Bits;
 use recant_opt::pass::{Place, optimize, optimize_with, regions};
+use recant_opt::{pipeline, updates};
 
 /// Fuel and budget for the interpreter's runs of the deterministic starts
 /// (a run that needs more stops with `SFuel` on both programs alike).
@@ -80,46 +81,64 @@ fn the_pass_on_every_real_program() {
     );
 }
 
+/// A pass over a module.
+type Pass<'a> = &'a dyn Fn(&Module) -> Module;
+
 /// The optimized programs run as the originals: on the interpreter,
 /// forward from every start (stops included) and backward from every end,
-/// and compiled on recant-emu, forward and back.
+/// and compiled on recant-emu, forward and back. For the linear-region
+/// pass, the e-graph pass (`recant_opt::updates`) and both in the order of
+/// `--opt` (`recant_opt::pipeline`).
 #[test]
 fn optimized_programs_run_as_the_originals() {
-    for Real {
+    let passes: [(&str, Pass); 3] = [
+        ("linear", &|m| optimize(m).0),
+        ("e-graph", &|m| updates::optimize(m).0),
+        ("both", &|m| pipeline::optimize(m).0),
+    ];
+    for (pass, opt) in passes {
+        for p in real_programs() {
+            let o = opt(&p.module);
+            runs_as(pass, p, &o);
+        }
+    }
+}
+
+/// Program `p`, optimized by `pass` into `o`, runs as `p`.
+fn runs_as(pass: &str, p: Real, o: &Module) {
+    let Real {
         name,
         module,
         starts,
-    } in real_programs()
-    {
-        let (o, _) = optimize(&module);
-        let (a, b) = (
-            wf::check(&module).expect("checked"),
-            wf::check(&o).expect("optimized, checked"),
-        );
-        let p = recant_backend::compile(&b).unwrap_or_else(|e| panic!("{name}: {e}"));
-        for st in &starts {
-            let want = run(&a, Dir::Forward, FUEL, FUEL, st);
-            let got = run(&b, Dir::Forward, FUEL, FUEL, st);
-            assert_eq!(got, want, "{name} from {st:x?}");
-            let emu = p.run(p.load(st, EmuDir::Forward), LIMIT);
-            match &want {
-                Ok(end) => {
-                    assert_eq!(
-                        emu,
-                        Emu::Done(end.clone()),
-                        "{name} on recant-emu from {st:x?}"
-                    );
-                    assert_eq!(
-                        run(&b, Dir::Backward, FUEL, FUEL, end).as_ref(),
-                        Ok(st),
-                        "{name} back"
-                    );
-                    let back = p.run(p.load(end, EmuDir::Backward), LIMIT);
-                    assert_eq!(back, Emu::Done(st.clone()), "{name} back on recant-emu");
-                }
-                Err(Stop::Assert) => assert!(matches!(emu, Emu::Assert(_)), "{name}: {emu:?}"),
-                Err(_) => {}
+    } = p;
+    let name = format!("{name} ({pass})");
+    let (a, b) = (
+        wf::check(&module).expect("checked"),
+        wf::check(o).expect("optimized, checked"),
+    );
+    let p = recant_backend::compile(&b).unwrap_or_else(|e| panic!("{name}: {e}"));
+    for st in &starts {
+        let want = run(&a, Dir::Forward, FUEL, FUEL, st);
+        let got = run(&b, Dir::Forward, FUEL, FUEL, st);
+        assert_eq!(got, want, "{name} from {st:x?}");
+        let emu = p.run(p.load(st, EmuDir::Forward), LIMIT);
+        match &want {
+            Ok(end) => {
+                assert_eq!(
+                    emu,
+                    Emu::Done(end.clone()),
+                    "{name} on recant-emu from {st:x?}"
+                );
+                assert_eq!(
+                    run(&b, Dir::Backward, FUEL, FUEL, end).as_ref(),
+                    Ok(st),
+                    "{name} back"
+                );
+                let back = p.run(p.load(end, EmuDir::Backward), LIMIT);
+                assert_eq!(back, Emu::Done(st.clone()), "{name} back on recant-emu");
             }
+            Err(Stop::Assert) => assert!(matches!(emu, Emu::Assert(_)), "{name}: {emu:?}"),
+            Err(_) => {}
         }
     }
 }

@@ -4,6 +4,8 @@
 
 mod backend;
 mod constant;
+mod egraph;
+mod egraph_certs;
 mod encoder;
 mod folds;
 mod lift_sim;
@@ -13,6 +15,7 @@ mod pisa;
 mod proofs;
 mod refused;
 mod rewrite;
+mod rules;
 mod segments;
 mod sim;
 mod support;

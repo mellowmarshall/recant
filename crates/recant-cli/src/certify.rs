@@ -1,15 +1,16 @@
-//! `--opt`: the linear-region pass (`recant_opt::pass`) with a check of
-//! each rewrite it keeps. When the pinned Z3 is there
+//! `--opt`: the passes of `recant_opt::pipeline` (the e-graph pass over
+//! update operands, then the linear-region pass) with a check of each
+//! rewrite they keep. When the pinned Z3 is there
 //! (`recant_smt::solver::Z3::from_env`: under `RECANT_TOOLS`, its SHA-256
 //! and version checked), each rewrite must be proved by the `rewrite`
 //! certificate (`recant_smt::rewrite_cert`), and one that is not is
 //! refused, with a line on stderr. Without Z3, the rewrites have only the
-//! pass's sampled check (`recant_opt::sample`), and a warning on stderr
+//! passes' sampled check (`recant_opt::sample`), and a warning on stderr
 //! says that they are not certified.
 
 use recant_mir::ir::Module;
 use recant_mir::wf;
-use recant_opt::pass::{optimize, optimize_checked};
+use recant_opt::pipeline::{optimize, optimize_checked};
 use recant_smt::cert::{self, Outcome};
 use recant_smt::rewrite_cert::rewrite;
 use recant_smt::solver::Z3;
@@ -33,12 +34,12 @@ pub fn proves(z3: &Z3, before: &Module, after: &Module) -> Result<(), String> {
     Ok(())
 }
 
-/// `m` with its linear regions rewritten: each kept rewrite proved when
-/// Z3 is there, else sampled only (with a warning).
+/// `m` optimized: each kept rewrite proved when Z3 is there, else
+/// sampled only (with a warning).
 pub fn optimized(m: &Module) -> Module {
     match Z3::from_env() {
         Ok(z3) => {
-            optimize_checked(m, &mut |before, c| match proves(&z3, before, &c.module) {
+            optimize_checked(m, &mut |before, after| match proves(&z3, before, after) {
                 Ok(()) => true,
                 Err(why) => {
                     warn!(

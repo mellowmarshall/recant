@@ -1,5 +1,5 @@
 //! The check at acceptance: a candidate is kept only when the region's
-//! old instructions and its new ones give the same words on the R-MIR
+//! (or the update's) old instructions and its new ones give the same words on the R-MIR
 //! interpreter (`recant_mir::interp`), from sampled start words: all 0,
 //! random words, and each slot alone at 0, all ones and each single bit. Each is
 //! run alone, as a procedure of the region's slots from its start values
@@ -8,7 +8,6 @@
 //! pass from emitting code its linear reading or its synthesis got wrong
 //! in a file no certificate has seen, as `recant ... --opt` may.
 
-use crate::region::Region;
 use recant_mir::interp::run;
 use recant_mir::ir::{Block, Dir, Instr, Link, Module, Proc, Value};
 use recant_mir::wf;
@@ -64,14 +63,19 @@ fn alone(n: usize, inputs: &[Value], body: &[Instr], outputs: &[Value]) -> Modul
     }
 }
 
-/// Do the region's instructions `old` and the candidate's `code` (whose
-/// slots end with `ends`) give the same words from every sampled start?
-pub fn agrees(r: &Region, old: &[Instr], code: &[Instr], ends: &[Value]) -> bool {
-    let n = r.slots.len();
-    let (a, b) = (
-        alone(n, &r.inputs, old, &r.outputs),
-        alone(n, &r.inputs, code, ends),
-    );
+/// Do the instructions `old` (from `inputs` to `outputs`, one value per
+/// slot) and the candidate's `code` (whose slots end with `ends`) give the
+/// same words from every sampled start? A region's slots, or an update's
+/// target and the values it reads (`crate::updates`).
+pub fn agrees(
+    inputs: &[Value],
+    outputs: &[Value],
+    old: &[Instr],
+    code: &[Instr],
+    ends: &[Value],
+) -> bool {
+    let n = inputs.len();
+    let (a, b) = (alone(n, inputs, old, outputs), alone(n, inputs, code, ends));
     let (Ok(ca), Ok(cb)) = (wf::check(&a), wf::check(&b)) else {
         return false;
     };

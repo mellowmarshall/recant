@@ -1,6 +1,6 @@
 [package]
 name = "recant-opt"
-description = "R-MIR optimization passes: GF(2) linear regions (exclusive-or, constant rotations and shifts, swaps) found, resynthesized and accepted only when the cost drops"
+description = "R-MIR optimization passes: GF(2) linear regions (exclusive-or, constant rotations and shifts, swaps) resynthesized, and an e-graph over update operands with proved rewrite rules; each rewrite kept only when the cost drops"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 recant-backend = { path = "../recant-backend" }
 recant-mir = { path = "../recant-mir" }
+recant-syntax = { path = "../recant-syntax" }
 
 [lints]
 workspace = true

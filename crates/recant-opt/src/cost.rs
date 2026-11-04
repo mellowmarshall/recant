@@ -9,13 +9,15 @@
 //! The order search (`crate::synth`) needs the cost of one step before any
 //! module exists: [`estimate`] asks the backend's own instruction
 //! selection (`recant_backend::select`), so no instruction count is
-//! written here.
+//! written here. The e-graph's extraction (`crate::extract`) asks the same
+//! selection for one update ([`update`]).
 
 use crate::emit;
 use crate::synth::Step;
+use recant_backend::regs::Layout;
 use recant_backend::select::{Mode, Sel};
 use recant_backend::spill::V;
-use recant_mir::ir::{Instr, Module, Value};
+use recant_mir::ir::{Expr, Instr, Module, UpdateOp, Value};
 use recant_mir::wf;
 
 /// A module's cost.
@@ -91,4 +93,26 @@ pub fn estimate(s: &Step) -> u32 {
     let mut sel = Sel::new(&reg, Mode::Uncompute { cap: u32::MAX });
     sel.update(op, reg(src), &e);
     sel.finish().map_or(u32::MAX, |ops| ops.len() as u32)
+}
+
+/// The backend's selection of the update `d op= e` in a module of `vars`
+/// store variables, as the backend selects it (`recant_backend::flow`):
+/// temporaries uncomputed after each use, with as many as fit in the
+/// registers (those of the registers-only layout, or of the spilled one
+/// when the variables do not fit); when more are needed, all kept to the
+/// end. The number of PISA-T operations; `u32::MAX` when neither works.
+pub fn update(vars: usize, op: UpdateOp, e: &Expr) -> u32 {
+    let layout = Layout::registers(vars).or_else(|_| Layout::spilled(vars, 0));
+    let cap = layout.map_or(0, |l| l.temp_regs());
+    let reg = |v: Value| V::Var(v.0 as usize);
+    // the target is a register no value of `e` reads (core R-CHK)
+    let target = V::Var(usize::MAX);
+    for mode in [Mode::Uncompute { cap }, Mode::Keep] {
+        let mut sel = Sel::new(&reg, mode);
+        sel.update(op, target, e);
+        if let Ok(ops) = sel.finish() {
+            return ops.len() as u32;
+        }
+    }
+    u32::MAX
 }

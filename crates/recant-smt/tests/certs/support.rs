@@ -368,3 +368,25 @@ pub const CANDIDATES: usize = 501;
 pub const KEPT: usize = 52;
 /// The real programs it changes.
 pub const CHANGED_PROGRAMS: usize = 17;
+
+/// The rewrite rules of the e-graph (`recant_opt::rules`).
+pub const RULES: usize = 84;
+/// Their side conditions, each with a near miss.
+pub const CONDITIONS: usize = 13;
+/// The update operands of the real programs that the e-graph pass
+/// saturates (every update whose operand is not a value alone).
+pub const OPERANDS: usize = 830;
+/// The well-formed candidates it makes of them.
+pub const EGRAPH_CANDIDATES: usize = 122;
+/// The rewrites it keeps (the module's cost drops).
+pub const EGRAPH_KEPT: usize = 122;
+/// The real programs it changes.
+pub const EGRAPH_CHANGED: usize = 17;
+/// The real programs both passes of `--opt` change.
+pub const PIPELINE_CHANGED: usize = 21;
+/// Summed over the real programs: R-MIR word operations before and after
+/// the e-graph pass, then PISA-T instructions before and after.
+pub const EGRAPH_COUNTS: [usize; 4] = [1099, 1099, 125_160, 33_806];
+/// Summed over the real programs after both passes: R-MIR word
+/// operations, PISA-T instructions.
+pub const PIPELINE_COUNTS: [usize; 2] = [1069, 33_723];

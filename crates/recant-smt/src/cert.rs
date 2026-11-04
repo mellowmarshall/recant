@@ -63,6 +63,9 @@ pub enum Claim {
     /// A rewritten block equals the block it replaces
     /// ([`crate::rewrite_cert::rewrite`]).
     Rewrite,
+    /// A rewrite rule of the e-graph is an identity under its conditions
+    /// ([`crate::rule_cert::rule`]).
+    Rule,
 }
 
 impl Claim {
@@ -79,6 +82,7 @@ impl Claim {
             Claim::Lower => "lower",
             Claim::LowerSim => "lower-sim",
             Claim::Rewrite => "rewrite",
+            Claim::Rule => "rule",
         }
     }
 }

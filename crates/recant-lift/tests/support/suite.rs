@@ -55,8 +55,7 @@ impl Native {
 }
 
 /// What the pipeline does with an algorithm: it lifts (and the backend
-/// compiles it, or refuses it as too long), or the lifter refuses it, with
-/// the reason it names (`recant_lift::Error`, the IR line left out).
+/// compiles it), or the lifter refuses it, with the reason it names (`recant_lift::Error`, the IR line left out).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expect {
     /// Lifted, and compiled by the backend.
@@ -65,18 +64,10 @@ pub enum Expect {
     NotInPlace(&'static str),
     /// `Error::Unstructured` with this message.
     Unstructured(&'static str),
-    /// Lifted, but the PISA-T program is too long for the backend's 16-bit
-    /// branch offsets (`recant_backend::compile` refuses it with
-    /// [`TOO_LONG`]): checked on native code and the interpreter only.
-    TooLong,
     /// Lifted and compiled, and checked on the three engines, but its
     /// certificates are not built: the reason.
     Uncertified(&'static str),
 }
-
-/// The start of the backend's refusal of a program whose branches reach
-/// past a 16-bit offset.
-pub const TOO_LONG: &str = "the program is too long";
 
 /// One algorithm of the suite.
 pub struct Algo {
@@ -275,7 +266,7 @@ pub const ALGOS: &[Algo] = &[
             }
             u64::from(out) == if m <= 1 { 0 } else { r }
         }),
-        expect: Expect::TooLong,
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::arith::collatz_steps",

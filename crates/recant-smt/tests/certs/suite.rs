@@ -12,7 +12,7 @@
 //! (scripts/smt/setup.sh).
 
 use crate::rewrite::certs;
-use crate::support::suite::{self, ALGOS, Algo, Expect, TOO_LONG, algo, sweep};
+use crate::support::suite::{self, ALGOS, Algo, Expect, algo, sweep};
 use crate::support::suite_vectors::vectors;
 use crate::support::{LIMIT, cert_dir, demangled, z3};
 use recant_backend::Compiled;
@@ -226,7 +226,6 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
             Expect::NotInPlace(w) | Expect::Unstructured(w) => {
                 println!("suite: refused: {}: {w}", r.path)
             }
-            Expect::TooLong => println!("suite: not compiled: {}: {TOO_LONG}", r.path),
         }
     }
 }

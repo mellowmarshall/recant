@@ -156,8 +156,8 @@ iteration by iteration; the marks cost a counter each. A loop with no such bound
 (`NotInPlace`, or `Unstructured` for a loop of more than one block), and
 so is a loop inside a loop. The price: an unrolled loop costs its body's
 ancillas `n` times, and its nested arms (each iteration inside the one
-before) make long programs; the backend's 16-bit branch offsets refuse
-the longest (`modexp16` of the suite).
+before) make long programs; the longest (`modexp16` of the suite) need
+the backend's long branches (recant-backend README, Long branches).
 
 **The relation at each loop's top** (`relation`, `Lifted::headers`).
 The walk keeps, on the path it emits, the LLVM value each variable it

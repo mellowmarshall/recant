@@ -30,8 +30,11 @@
 //!   inverse program's conditional jump.
 //!
 //! R-MIR forbids a conditional jump straight to a conditional entry, so
-//! each label has at most one of the two.
+//! each label has at most one of the two. A label whose `BNZ` or `CBNZ`
+//! offset does not fit its field is emitted in a far form instead
+//! ([`crate::far`]).
 
+use crate::far::{self, Far, Hop};
 use crate::op::{Op, inverse};
 use crate::regs::{LINK_WORDS, Layout, link, stack};
 use crate::select::{Mode, Sel};
@@ -59,6 +62,9 @@ pub struct Emitted {
     pub links: Vec<(String, String)>,
     /// The temporary slots its code uses ([`crate::spill::Assigned`]).
     pub slots: u32,
+    /// The label pairs `(P_sL, P_tL)` of every near `BNZ` or `CBNZ`, whose
+    /// distance must fit their offset field ([`crate::far::fixpoint`]).
+    pub shorts: Vec<(String, String)>,
 }
 
 /// The code of one procedure.
@@ -75,12 +81,15 @@ pub struct ProcCode<'a> {
     sites: usize,
     out: String,
     links: Vec<(String, String)>,
+    /// The labels emitted in the far form ([`crate::far`]).
+    far: &'a Far,
+    shorts: Vec<(String, String)>,
     /// The value in each variable register, in the block being emitted.
     slots: Vec<Value>,
 }
 
 /// One line of code: an optional asm label and an instruction.
-fn line(out: &mut String, label: Option<&str>, ins: &str) {
+pub fn line(out: &mut String, label: Option<&str>, ins: &str) {
     match label {
         Some(l) => _ = writeln!(out, "{l}: {ins}"),
         None => _ = writeln!(out, "    {ins}"),
@@ -89,8 +98,13 @@ fn line(out: &mut String, label: Option<&str>, ins: &str) {
 
 impl<'a> ProcCode<'a> {
     /// Emit `p` as the procedure `target` (its asm labels start with
-    /// `target`'s prefix).
-    pub fn emit(p: &'a Proc, target: Target, layout: Layout) -> Result<Emitted, Error> {
+    /// `target`'s prefix), with the labels in `far` in the far form.
+    pub fn emit(
+        p: &'a Proc,
+        target: Target,
+        layout: Layout,
+        far: &'a Far,
+    ) -> Result<Emitted, Error> {
         let begin = p
             .blocks
             .iter()
@@ -120,6 +134,8 @@ impl<'a> ProcCode<'a> {
             sites: 0,
             out: String::new(),
             links: Vec::new(),
+            far,
+            shorts: Vec::new(),
             slots: Vec::new(),
         };
         for (k, at) in order.iter().enumerate() {
@@ -136,6 +152,7 @@ impl<'a> ProcCode<'a> {
             text: c.out,
             links: c.links,
             slots: c.temp_slots,
+            shorts: c.shorts,
         })
     }
 
@@ -147,6 +164,19 @@ impl<'a> ProcCode<'a> {
 
     fn asm(&self, kind: char, l: Label) -> String {
         format!("{}_{kind}{}", self.prefix, l.0)
+    }
+
+    /// The asm labels of `l` in the far form.
+    fn hop(&self, l: Label) -> Hop {
+        let a = |kind| self.asm(kind, l);
+        Hop {
+            s: a('s'),
+            t: a('t'),
+            n: a('n'),
+            h: a('h'),
+            k: a('k'),
+            f: a('f'),
+        }
     }
 
     fn falls(&self, l: Label) -> bool {
@@ -280,13 +310,19 @@ impl<'a> ProcCode<'a> {
             }
             Link::Fork(g) => {
                 let plan = self.plan(g.labels);
-                if let Some(o) = plan.other {
-                    let (t, s) = (self.asm('t', o), self.asm('s', o));
-                    line(&mut self.out, Some(&t), &format!("CBRA {s}"));
-                }
+                let other = plan.other.map(|o| (self.asm('t', o), self.asm('s', o)));
                 let (t, s) = (self.asm('t', plan.jump), self.asm('s', plan.jump));
                 let code = self.cond_code(g, &plan)?;
-                line(&mut self.out, Some(&t), &format!("CBNZ {cond}, {s}"));
+                if self.far.contains(&s) {
+                    let hop = self.hop(plan.jump);
+                    far::head(&mut self.out, cond, &hop, other);
+                } else {
+                    if let Some((t, s)) = other {
+                        line(&mut self.out, Some(&t), &format!("CBRA {s}"));
+                    }
+                    line(&mut self.out, Some(&t), &format!("CBNZ {cond}, {s}"));
+                    self.shorts.push((s, t));
+                }
                 self.ops(&inverse(&code));
             }
         }
@@ -330,10 +366,16 @@ impl<'a> ProcCode<'a> {
                 let code = self.cond_code(f, &plan)?;
                 self.ops(&code);
                 let (s, t) = (self.asm('s', plan.jump), self.asm('t', plan.jump));
-                line(&mut self.out, Some(&s), &format!("BNZ {cond}, {t}"));
-                if let Some(o) = plan.other {
-                    let (s, t) = (self.asm('s', o), self.asm('t', o));
-                    line(&mut self.out, Some(&s), &format!("BRA {t}"));
+                let other = plan.other.map(|o| (self.asm('s', o), self.asm('t', o)));
+                if self.far.contains(&s) {
+                    let hop = self.hop(plan.jump);
+                    far::tail(&mut self.out, cond, &hop, other);
+                } else {
+                    line(&mut self.out, Some(&s), &format!("BNZ {cond}, {t}"));
+                    self.shorts.push((s, t));
+                    if let Some((s, t)) = other {
+                        line(&mut self.out, Some(&s), &format!("BRA {t}"));
+                    }
                 }
             }
         }

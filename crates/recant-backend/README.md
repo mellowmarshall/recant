@@ -15,6 +15,7 @@ This file is the crate's documentation (the crate root includes it).
 | `spill` | Register assignment of straight-line code, with reversible spilling |
 | `op` | Straight-line operations and their static inverses |
 | `flow` | Block layout, branch/come-from pairs, calls |
+| `far` | Long branches: the far forms of the `BNZ` and `CBNZ` pairs |
 | `exec` | Running a compiled program on the emulator, and its outcome |
 
 ## Register allocation
@@ -48,9 +49,11 @@ frame passes `regs::MAX_FRAME` words (`ADDI r30, F` is a signed 16-bit
 immediate; `Error::TooManyTemporaries`) does not compile. Nor does a
 well-formed module whose link or call passes the store in another order
 than the homes hold it (`Error::OutOfOrder`; the lowering and the
-inversion never make one), or a program so long that a call, return or
-branch offset does not fit its field (`Error::TooFar`; `compile` assembles
-the program and checks every offset).
+inversion never make one), or a program so long that a call or return
+offset (16 bits) or a `BRA`/`CBRA` offset (26 bits) does not fit its field
+(`Error::TooFar`; `compile` assembles the program and checks every
+offset). A `BNZ` or `CBNZ` pair that does not fit takes the far form
+(Long branches).
 
 Every register but the variables' and every data word but the frame's
 variable words is 0 between the statements: a temporary is computed into
@@ -146,6 +149,36 @@ every register but the variables' homes, r30 and r31 are 0. The labels
 cost no instruction. They, and the entry, exit and call-site labels
 (`Target::entry`, `Target::exit`, `Target::site`, the one statement of
 each name), are the cut points of recant-smt's simulation certificates.
+
+## Long branches
+
+`BNZ` and `CBNZ` have 16-bit offsets (`recant_emu::isa::OFF16_BITS`), and
+`BRA` and `CBRA` 26-bit ones. In the near form, a label that a
+conditional jump takes is a `BNZ` paired with the landing's `CBRA`, and a
+label that a conditional entry takes is the jump's `BRA` paired with a
+`CBNZ`. A label whose pair does not fit takes a far form (`far`), which
+keeps the conditional instruction and its come-from or branch 2
+instructions apart and crosses the distance with a `BRA`/`CBRA` pair:
+
+| Far label | Code |
+|---|---|
+| conditional jump | `n: BNZ X, h`; the other label's `BRA` (or `k: BRA f`); `h: CBRA n`; `s: BRA t` (far); (`f: CBRA k`) |
+| conditional entry | (`k: BRA f`); `t: CBRA s` (far); `n: BRA h`; the other label's `CBRA` stub (or `f: CBRA k`); `h: CBNZ X, n` |
+
+The parts in parentheses are there when the other label falls through:
+the `k`/`f` pair takes that path past the hop. The landing's `CBRA` (a far
+jump) and the jump's `BRA` (a far entry) do not change. Every pair is
+still a branch and its come-from with one offset, so the code retraces
+exactly both ways. A false assertion still stops on the condition
+register: forward on the `CBNZ` (both paths reach it, the far one by
+`n`'s `BRA` with BR set), backward on the `BNZ` (the far path comes back
+to it by `h`'s branch, the other path falls into it).
+
+`far::fixpoint` chooses the far labels: it emits the program, reads each
+near pair's distance from the labels (`recant_emu::asm::labels`), makes
+the labels that do not fit far, and emits again until no label is added.
+A program whose pairs all fit is emitted once, as before: its code does
+not change.
 
 ## Calls and uncall
 
@@ -247,12 +280,22 @@ counts; they bound them rather than restate them.
   its variables in the frame, runs as in R-MIR both ways and the stack
   still holds 4095 calls above the frame;
   out-of-order `end` links and call arguments are `OutOfOrder`; a call or
-  return offset and a forward `BNZ` of exactly 32767 and a backward `BNZ`
-  of exactly -32768 compile and run, one instruction more is `TooFar`; the stack holds exactly
+  return offset of exactly 32767 compiles and runs, one instruction more
+  is `TooFar`; the stack holds exactly
   `DATA_WORDS` − 1 calls (one deeper is `TMem`, where R-MIR finishes);
   every straight-line operation followed by its static inverse gives the
   registers back on the emulator; only an assertion's `TCome` reads as
   `Outcome::Assert`.
+- `tests/far.rs`: a forward and a backward `BNZ`, and a forward and a
+  backward `CBNZ`, at exactly 32767 or -32768 stay near and run as in
+  R-MIR both ways; one instruction more takes the far form, which runs as
+  in R-MIR both ways by both labels. An `if` laid out so that no label
+  falls through has both far forms beside a stub. In the far forms, a
+  false assertion stops with `Outcome::Assert` as R-MIR stops with
+  `SAssert`, forward and backward, by either label. Near misses: each
+  offset of a far label's instructions moved by one, either way, is
+  caught on the emulator (64 cases). The suite's `modexp16`
+  (`crates/recant-lift`) is the first real program with far labels.
 
 ## Open design points
 
@@ -286,6 +329,8 @@ The owner did not decide these. The choices below can be reversed.
    R-MIR (`TMem`), as any finite machine must.
 8. **The generator by path.** The random tests include recant-mir's test
    generator by its path instead of moving it to a shared crate.
-9. **Program length.** Offsets are checked, not lengthened: a program
-   longer than about 32 K instructions between a call site and its callee
-   is `Error::TooFar` instead of a long-jump sequence.
+9. **Program length.** A `BNZ`/`CBNZ` pair past its 16-bit reach takes
+   the far form (Long branches); a call or return offset is checked, not
+   lengthened: a program longer than about 32 K instructions between a
+   call site and its callee is `Error::TooFar` instead of a long-jump
+   sequence.

@@ -3,8 +3,9 @@
 //! `--opt`; `mir` and `build` give the stage crates' text, and the built
 //! assembly assembles.
 
-use crate::support::{Temp, csv, examples, recant};
+use crate::support::{Temp, csv, examples, no_tools, recant, recant_tools};
 use recant_backend::compile;
+use recant_cli::certify::NO_Z3;
 use recant_cli::exit::Exit;
 use recant_emu::asm::assemble;
 use recant_mir::interp::Stop;
@@ -23,7 +24,11 @@ fn run(file: &Path, start: &[u32], flags: &[&str]) -> Outcome {
     let store = csv(start);
     let mut args = vec!["run", file.to_str().expect("UTF-8 path"), "--store", &store];
     args.extend(flags);
-    let r = recant(&args);
+    // `--opt` without the solver (its paths with the solver are in `opt.rs`)
+    let r = match flags.contains(&"--opt") {
+        true => recant_tools(&args, &no_tools()),
+        false => recant(&args),
+    };
     let got = outcome(&r.out).unwrap_or_else(|e| panic!("{args:?}: {e}: {r:?}"));
     let code = match got {
         Outcome::Ok(_) => Exit::Ok,
@@ -143,14 +148,27 @@ fn stage_text(opt: bool) {
         let prog = recant_syntax::parse(&ex.src).expect("the example parses");
         let lowered = lower(&prog).expect("the example checks");
         let m = if opt { optimize(&lowered).0 } else { lowered };
-        let mir = recant(&[&["mir", p][..], flag].concat());
-        assert_eq!((mir.code, mir.err.as_str()), (Exit::Ok, ""), "{}", ex.file);
+        // `--opt` without the solver: one warning line on stderr (the
+        // solver's paths are in `opt.rs`)
+        let go = |args: &[&str]| match opt {
+            true => recant_tools(args, &no_tools()),
+            false => recant(args),
+        };
+        let quiet = |err: &str| match opt {
+            true => err.starts_with(NO_Z3) && err.lines().count() == 1,
+            false => err.is_empty(),
+        };
+        let mir = go(&[&["mir", p][..], flag].concat());
+        assert!(
+            mir.code == Exit::Ok && quiet(&mir.err),
+            "{}: {mir:?}",
+            ex.file
+        );
         assert_eq!(mir.out, print(&m), "{}", ex.file);
-        let built = recant(&[&["build", p][..], flag].concat());
-        assert_eq!(
-            (built.code, built.err.as_str()),
-            (Exit::Ok, ""),
-            "{}",
+        let built = go(&[&["build", p][..], flag].concat());
+        assert!(
+            built.code == Exit::Ok && quiet(&built.err),
+            "{}: {built:?}",
             ex.file
         );
         let c = wf::check(&m).expect("the lowered example is well formed");
@@ -160,16 +178,14 @@ fn stage_text(opt: bool) {
         let halt = recant_backend::Target::Main.exit();
         assert!(a.labels.contains_key(&halt), "{}", ex.file);
         let out = Temp::new(&format!("build-{}.s", ex.file));
-        let to = recant(
-            &[
-                &["build", p, "-o", out.path().to_str().expect("UTF-8")][..],
-                flag,
-            ]
-            .concat(),
-        );
-        assert_eq!(
-            (to.code, to.out.as_str(), to.err.as_str()),
-            (Exit::Ok, "", "")
+        let to = go(&[
+            &["build", p, "-o", out.path().to_str().expect("UTF-8")][..],
+            flag,
+        ]
+        .concat());
+        assert!(
+            to.code == Exit::Ok && to.out.is_empty() && quiet(&to.err),
+            "{to:?}"
         );
         let written = std::fs::read_to_string(out.path()).expect("-o writes the file");
         assert_eq!(written, built.out, "{}: -o", ex.file);

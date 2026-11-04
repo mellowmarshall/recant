@@ -1,0 +1,13 @@
+// A constant exclusive-or, then a rotation of the same word (issue #150):
+// the linear-region pass writes the region as one `^=` and the rotation,
+// so its rewrite rotates the constant back (x ^= y ^ 5; x rotl= 7 is
+// x = rotl(x ^ y ^ 5, 7)). From (1, 2): 1 ^ 2 ^ 5 = 6, and 6 rotl 7 = 768.
+//
+// run: [1, 2] -> [768, 2]
+
+x y
+
+procedure main
+  x ^= y;
+  x ^= 5;
+  x rotl= 7

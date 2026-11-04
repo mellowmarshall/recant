@@ -137,7 +137,7 @@ fn every_example_run_line_holds_on_the_emulator() {
     }
     // finished lines (4 of them SFuel lines that finish with more fuel),
     // and SAssert lines (one an SFuel line)
-    assert_eq!((finished, asserts, fuel), (23, 6, 4));
+    assert_eq!((finished, asserts, fuel), (24, 6, 4));
 }
 
 /// The selection the spec/lang README states shows in the compiled

@@ -19,6 +19,7 @@ recant-backend = { path = "../recant-backend" }
 recant-emu = { path = "../recant-emu" }
 recant-mir = { path = "../recant-mir" }
 recant-opt = { path = "../recant-opt" }
+recant-smt = { path = "../recant-smt" }
 recant-syntax = { path = "../recant-syntax" }
 
 [lints]

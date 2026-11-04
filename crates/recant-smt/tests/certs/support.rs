@@ -208,14 +208,14 @@ pub fn compiled_examples() -> Vec<Built> {
 }
 
 /// Every procedure of the examples (the tables and `main`s).
-pub const EXAMPLE_PROCEDURES: usize = 28;
+pub const EXAMPLE_PROCEDURES: usize = 29;
 /// Of those, the ones with a loop or a recursive call (in them or in a
 /// callee), which slice 1's encoder refuses: `called_loop.rc` (`count`,
 /// `main`), `fibonacci.rc` (`fib`, `main`), `rec_in_loop.rc` (`r`,
 /// `main`), `loop_stops.rc`, `nested_loops.rc` and `sum_loop.rc` `main`.
 pub const EXAMPLE_LOOPS: usize = 9;
 /// The run lines of the examples (`// run:`), with their stated results.
-pub const RUN_LINES: usize = 29;
+pub const RUN_LINES: usize = 30;
 /// Every function of the fixture that lifts.
 pub const LIFTED_FUNCTIONS: usize = 21;
 /// Of those, the ones with a loop: `qr_rounds_a`, `ops_loop`, `ops_loops`,
@@ -360,11 +360,11 @@ pub fn real_programs() -> Vec<Real> {
 }
 
 /// The linear regions the pass finds in the real programs.
-pub const LINEAR_REGIONS: usize = 349;
+pub const LINEAR_REGIONS: usize = 350;
 /// The candidate rewrites it makes of them (by slots, and PMH for the
 /// word-aligned ones).
-pub const CANDIDATES: usize = 500;
+pub const CANDIDATES: usize = 501;
 /// The rewrites it keeps (the module's cost drops).
-pub const KEPT: usize = 51;
+pub const KEPT: usize = 52;
 /// The real programs it changes.
-pub const CHANGED_PROGRAMS: usize = 17;
+pub const CHANGED_PROGRAMS: usize = 18;

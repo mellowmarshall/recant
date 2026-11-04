@@ -9,6 +9,7 @@ macro_rules! warn {
 }
 
 pub mod args;
+pub mod certify;
 pub mod exit;
 pub mod stages;
 

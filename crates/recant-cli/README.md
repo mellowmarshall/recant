@@ -7,7 +7,7 @@ calls them; every rule, table and message is in its stage crate:
 |---|---|---|
 | Parse and check, diagnostics | `crates/recant-syntax` | `parse`, `parse_checked`, `render::human_all`, `render::json_all` |
 | Lower to R-MIR, its form, its text | `crates/recant-mir` | `lower::lower`, `wf::check`, `print::print` |
-| Rewrite the linear regions (`--opt`) | `crates/recant-opt` | `pass::optimize` |
+| Rewrite the linear regions (`--opt`) | `crates/recant-opt`, `crates/recant-smt` | `pass::optimize`, `pass::optimize_checked`; `rewrite_cert::rewrite`, `cert::prove` |
 | Run on R-MIR | `crates/recant-mir` | `interp::run` (core.bend's `exec`: fuel, budget, stops) |
 | Compile to PISA-T | `crates/recant-backend` | `compile` |
 | Run on the emulator | `crates/recant-backend`, `crates/recant-emu` | `Compiled::load`, `Compiled::run` (a hard step limit) |
@@ -35,11 +35,16 @@ the synopsis, the flags with their defaults and the exit codes
   inverse program, so from a run's final store it gives the start store.
 
 With `--opt`, `mir`, `build` and `run` first rewrite the program's linear
-regions (`recant_opt::pass::optimize`: each kept only when the R-MIR and
-PISA-T counts drop). It is off by default: the solver certifies the
-pass's rewrites of the real programs at test time, not the rewrites of
-the file given, and the default output stays the program the other
-certificates are about (`crates/recant-opt/README.md`, Integration).
+regions (`src/certify.rs`, over `recant_opt::pass`). A rewrite is kept
+only when neither the R-MIR nor the PISA-T count rises and one falls.
+When the pinned Z3 is there (`recant_smt::solver::Z3::from_env`: under
+`RECANT_TOOLS`, its SHA-256 and version checked), each kept rewrite must
+be proved by the `rewrite` certificate; one that does not prove is
+refused, with a line on stderr. Without Z3 the rewrites have only the
+pass's sampled check, and stderr says that they are not certified
+(`certify::NO_Z3`); the exit code is the same. `--opt` is off by
+default, so the default output stays the program the other certificates
+are about (`crates/recant-opt/README.md`, Integration).
 
 ## The two engines
 
@@ -90,6 +95,9 @@ error; a closed stderr loses the message, never the exit code.
   real examples with mistakes that give every code of
   `recant_syntax::diag::CODES`, and for the clean examples; the human form
   and the exit codes; `mir`, `build` and `run` stop at diagnostics.
+- `opt.rs`: `--opt` without Z3 (the warning, and the sampled rewrite)
+  and, `#[ignore]`d, with the pinned Z3: every example's kept rewrites
+  prove, and a rewrite with a wrong constant is refused.
 - `usage.rs`: usage errors, the help text and the exit-code table.
 
 ## Open design points

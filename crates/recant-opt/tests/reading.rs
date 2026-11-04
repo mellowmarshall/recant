@@ -102,6 +102,24 @@ fn rotations_by_constants_are_their_low_five_bits() {
     }
 }
 
+/// A constant `^=`, then a rotation of the same word (`xor_rotate.rc`):
+/// the rotation moves the constant too.
+#[test]
+fn a_rotation_after_a_constant_xor_rotates_the_constant() {
+    let h = Form::input(N, 0);
+    for c in [5, 0x8000_0001, 0xdead_beef] {
+        let x = linear::update(UpdateOp::Xor, &h, &Form::constant(N, c)).expect("affine");
+        for k in [1, 7, 31, 33] {
+            for op in [UpdateOp::Rotl, UpdateOp::Rotr] {
+                let f = linear::update(op, &x, &Form::constant(N, k)).expect("affine");
+                for s in samples() {
+                    assert_eq!(word(&f, &s), apply(op, s[0] ^ c, k), "{op:?} {k} after ^ {c:x}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn operators_on_constants_fold_and_on_values_are_refused() {
     for op in [BinOp::Add, BinOp::Sub, BinOp::Mul, BinOp::Eq, BinOp::Lt] {

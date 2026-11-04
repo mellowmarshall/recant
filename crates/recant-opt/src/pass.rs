@@ -162,13 +162,36 @@ pub fn optimize(m: &Module) -> (Module, Vec<Rewrite>) {
     optimize_with(m, &mut |_, _| {})
 }
 
+/// [`optimize`], keeping a candidate only when `accept` also takes it
+/// (given the module it rewrites); the next cheapest that improves is
+/// tried when it does not. `recant ... --opt` passes the `rewrite`
+/// certificate here when the pinned Z3 is there.
+pub fn optimize_checked(
+    m: &Module,
+    accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
+) -> (Module, Vec<Rewrite>) {
+    run(m, &mut |_, _| {}, accept)
+}
+
 /// [`optimize`], showing `seen` every candidate with the module it
 /// rewrites (the certificates check each one, kept or not).
 pub fn optimize_with(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Candidate),
 ) -> (Module, Vec<Rewrite>) {
+    run(m, seen, &mut |_, _| true)
+}
+
+/// The pass, with the hooks of [`optimize_with`] and [`optimize_checked`].
+fn run(
+    m: &Module,
+    seen: &mut dyn FnMut(&Module, &Candidate),
+    accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
+) -> (Module, Vec<Rewrite>) {
     let mut cur = m.clone();
+    if recant_mir::wf::check(m).is_err() {
+        return (cur, Vec::new());
+    }
     let mut log = Vec::new();
     for place in Place::all(m) {
         // the last region first, so the earlier ones keep their indices
@@ -187,8 +210,14 @@ pub fn optimize_with(
             let key = |k: &Cost| (k.pisa.unwrap_or(usize::MAX), k.rmir);
             // the cheapest that improves, else the cheapest (for the log)
             scored.sort_by_key(|(k, _)| (!k.improves(&before), key(k)));
-            let best = scored.into_iter().next();
-            let accepted = best.as_ref().is_some_and(|(k, _)| k.improves(&before));
+            let take = scored
+                .iter()
+                .position(|(k, c)| k.improves(&before) && accept(&cur, c));
+            let accepted = take.is_some();
+            let best = match take {
+                Some(i) => Some(scored.swap_remove(i)),
+                None => scored.into_iter().next(),
+            };
             log.push(Rewrite {
                 proc: place.of(&cur).name.clone(),
                 aligned: synth::word_matrix(&r.map, r.slots.len()).is_some(),

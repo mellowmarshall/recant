@@ -1,6 +1,7 @@
 //! The check at acceptance: a candidate is kept only when the region's
 //! old instructions and its new ones give the same words on the R-MIR
-//! interpreter (`recant_mir::interp`), from sampled start words. Each is
+//! interpreter (`recant_mir::interp`), from sampled start words: all 0,
+//! random words, and each slot alone at 0, all ones and each single bit. Each is
 //! run alone, as a procedure of the region's slots from its start values
 //! to its end values. This does not prove the rewrite (the `rewrite`
 //! certificate does, at test time, for the real programs); it keeps the
@@ -12,20 +13,37 @@ use recant_mir::interp::run;
 use recant_mir::ir::{Block, Dir, Instr, Link, Module, Proc, Value};
 use recant_mir::wf;
 
-/// The sampled starts per slot: edge words, then splitmix64 words.
+/// The sampled starts drawn at random (splitmix64).
 pub const SAMPLES: usize = 16;
 
-/// `n * SAMPLES` start words: 0, all ones and one bit set, then
-/// splitmix64 words.
-fn words(n: usize) -> Vec<u32> {
-    let mut out = vec![0, u32::MAX, 1, 0x8000_0000];
+/// The edge words each slot takes on its own, every other slot random: 0,
+/// all ones, and each single bit.
+fn edges() -> impl Iterator<Item = u32> {
+    [0, u32::MAX].into_iter().chain((0..32).map(|b| 1 << b))
+}
+
+/// The start stores of `n` slots: all 0; [`SAMPLES`] random ones; and,
+/// for each slot, each edge word there with the other slots random (so a
+/// word read as a constant, or a bit read wrongly, shows).
+fn starts(n: usize) -> Vec<Vec<u32>> {
     let mut s: u64 = 0x5eed;
-    while out.len() < n * SAMPLES {
+    let mut rand = move || {
         s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = s;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        out.push((z ^ (z >> 31)) as u32);
+        (z ^ (z >> 31)) as u32
+    };
+    let mut out = vec![vec![0; n]];
+    for _ in 0..SAMPLES {
+        out.push((0..n).map(|_| rand()).collect());
+    }
+    for j in 0..n {
+        for e in edges() {
+            let mut st: Vec<u32> = (0..n).map(|_| rand()).collect();
+            st[j] = e;
+            out.push(st);
+        }
     }
     out
 }
@@ -57,7 +75,7 @@ pub fn agrees(r: &Region, old: &[Instr], code: &[Instr], ends: &[Value]) -> bool
     let (Ok(ca), Ok(cb)) = (wf::check(&a), wf::check(&b)) else {
         return false;
     };
-    words(n).chunks_exact(n).all(|st| {
+    starts(n).iter().all(|st| {
         let x = run(&ca, Dir::Forward, 1, 0, st);
         x.is_ok() && x == run(&cb, Dir::Forward, 1, 0, st)
     })

@@ -33,6 +33,7 @@ dependencies = [
  "recant-emu",
  "recant-mir",
  "recant-opt",
+ "recant-smt",
  "recant-syntax",
 ]
 

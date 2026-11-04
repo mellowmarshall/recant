@@ -4,7 +4,11 @@ recant-opt (issue #150, slice 1 of #25) is the first optimization pass over
 R-MIR. It finds the linear regions of a module (straight-line code that is
 an affine map over GF(2) on the words it touches), resynthesizes each one
 into in-place steps with no ancilla, and keeps a rewrite only when the cost
-drops. Every rewrite has a solver certificate (`recant_smt::rewrite_cert`).
+drops. Every rewrite the pass makes of the real programs (`spec/lang`
+examples and lifted kernels) is proved at test time by the `rewrite`
+certificate (`recant_smt::rewrite_cert`). On any other file, `recant ...
+--opt` proves each kept rewrite only when the pinned Z3 is there; without
+it, the only check is sampling, which proves nothing (Integration).
 This file is the crate's documentation (the crate root includes it).
 
 | Module | Role |
@@ -115,9 +119,12 @@ The pass runs in `recant mir`, `recant build` and `recant run` only with
 `--opt` (`crates/recant-cli`); `recant check` has no code to rewrite.
 It is not the default because:
 
-1. The certificates are made at test time, with Z3, for the real
-   programs. A rewrite of another file is not certified when the CLI makes
-   it (only the sampled check runs), and the CLI does not need Z3.
+1. A rewrite of a new file is certified only when the pinned Z3 is
+   there. With it (`RECANT_TOOLS`, its SHA-256 and version checked),
+   `--opt` proves each rewrite it keeps with the `rewrite` certificate and
+   refuses one that does not prove (`recant_cli::certify`). Without it,
+   the rewrites have only the sampled check, and a warning on stderr says
+   that they are not certified. The CLI does not need Z3 to run.
 2. The default output of `recant build` is the program that the backend,
    lowering and inverter certificates are about, for every example.
 

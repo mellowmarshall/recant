@@ -16,6 +16,9 @@ use recant_mir::wf;
 /// The sampled starts drawn at random (splitmix64).
 pub const SAMPLES: usize = 16;
 
+/// The random fills of the other slots for each slot's edge word.
+pub const EDGE_FILLS: usize = 4;
+
 /// The edge words each slot takes on its own, every other slot random: 0,
 /// all ones, each single bit, and each word up to 32 that is not one.
 fn edges() -> impl Iterator<Item = u32> {
@@ -27,8 +30,9 @@ fn edges() -> impl Iterator<Item = u32> {
 }
 
 /// The start stores of `n` slots: all 0; [`SAMPLES`] random ones; and,
-/// for each slot, each edge word there with the other slots random (so a
-/// word read as a constant, or a bit read wrongly, shows).
+/// for each slot, each edge word there with the other slots random
+/// ([`EDGE_FILLS`] times), so a word read as a constant, or a bit read
+/// wrongly, shows.
 fn starts(n: usize) -> Vec<Vec<u32>> {
     let mut s: u64 = 0x5eed;
     let mut rand = move || {
@@ -44,9 +48,11 @@ fn starts(n: usize) -> Vec<Vec<u32>> {
     }
     for j in 0..n {
         for e in edges() {
-            let mut st: Vec<u32> = (0..n).map(|_| rand()).collect();
-            st[j] = e;
-            out.push(st);
+            for _ in 0..EDGE_FILLS {
+                let mut st: Vec<u32> = (0..n).map(|_| rand()).collect();
+                st[j] = e;
+                out.push(st);
+            }
         }
     }
     out

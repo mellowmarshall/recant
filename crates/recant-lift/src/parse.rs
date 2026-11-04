@@ -8,8 +8,8 @@ use crate::llvm::{Bin, Block, Function, Inst, Intrinsic, Op, Operand, Phi, Pred,
 
 /// The symbol of `define` line `l` when it is the function `name`: the
 /// symbol `@name` itself, or for a Rust path `a::b` the legacy mangling
-/// `_ZN1a1b17h<16 hex>E` or the v0 mangling of a crate-root function
-/// `_RNvCs<disambiguator>_1a1b`.
+/// `_ZN1a1b17h<16 hex>E` or the v0 mangling `_RNvCs<disambiguator>_1a1b`
+/// (`_RNvNtCs<disambiguator>_1a1m1b` for `a::m::b`, one `Nt` per module).
 fn symbol<'l>(l: &'l str, name: &str) -> Option<&'l str> {
     let at = l.find(" @")? + 2;
     let raw = &l[at..at + l[at..].find('(')?];
@@ -25,9 +25,14 @@ fn symbol<'l>(l: &'l str, name: &str) -> Option<&'l str> {
         .and_then(|r| r.strip_prefix("17h"))
         .and_then(|r| r.strip_suffix('E'))
         .is_some_and(|h| h.len() == 16 && h.chars().all(|c| c.is_ascii_hexdigit()));
-    let v0 = segs.len() == 2
+    // v0: the function in the value namespace (`Nv`), each module between
+    // it and the crate root in the type namespace (`Nt`), the crate (`C`)
+    let nesting = "Nt".repeat(segs.len().saturating_sub(2));
+    let v0 = segs.len() >= 2
         && sym
-            .strip_prefix("_RNvC")
+            .strip_prefix("_RNv")
+            .and_then(|r| r.strip_prefix(nesting.as_str()))
+            .and_then(|r| r.strip_prefix('C'))
             .map(|r| {
                 r.strip_prefix('s')
                     .and_then(|r| r.split_once('_'))

@@ -1,9 +1,14 @@
 //! What the certificate tests share: the real programs (the examples of
 //! spec/lang/examples and every function of the lifter's fixture that
-//! lifts), deterministic words, and the solver.
+//! lifts), the differential suite's table (`suite`), deterministic words,
+//! and the solver.
 
 #[path = "../../../recant-lift/tests/support/ir.rs"]
 pub mod ir;
+#[path = "../../../recant-lift/tests/support/suite.rs"]
+pub mod suite;
+#[path = "../../../recant-lift/tests/support/suite_vectors.rs"]
+pub mod suite_vectors;
 
 use recant_lift::Lifted;
 use recant_mir::ir::Module;

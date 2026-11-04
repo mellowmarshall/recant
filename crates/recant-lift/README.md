@@ -21,7 +21,8 @@ includes it).
 | `error` | Why a function does not lift |
 
 `lift(ir, name)` finds `name` (a symbol, or a Rust path such as
-`kernels::qr_a`, matched against the legacy and v0 manglings), reads it,
+`kernels::qr_a` or `suite::bits::pop`, matched against the legacy and
+v0 manglings, a module path too), reads it,
 lifts it and lowers the result with `recant_mir::lower` (recant-syntax's
 check, then R-MIR's own `wf` check). It returns the core syntax tree, the
 R-MIR module, the store layout and the costs.
@@ -169,6 +170,20 @@ so a toolchain whose optimizer folds one away fails loudly.
   forward and backward.
 - `tests/refused.rs`: each `refused_*` function gives the error that names
   its construct.
+- `tests/suite.rs`: the differential suite, slice 1 (#154, part of #53).
+  `crates/recant-lift-suite` holds real, published scalar algorithms
+  (Hacker's Delight, Bit Twiddling Hacks, MurmurHash3, PCG, FNV-1a,
+  Jenkins, hash-prospector, libfixmath, CRC-32C, Adler-32 and more), each
+  citing its source. The tests compile that crate to IR as the crate
+  `suite` (apart from the fixture, so the fixture's counts stay), and the
+  table `tests/support/suite.rs` gives, for each algorithm, its native
+  function, an independent check of its output where one exists, and
+  whether it lifts or the exact reason it is refused. Every accepted
+  algorithm runs on native code, the R-MIR interpreter and the emulator,
+  forward and backward, on the published vectors (RFC 3720's CRC-32C
+  examples, the FNV draft's test strings, OEIS A006577, ...) and a seeded
+  sweep (the edge tuples, then `SWEEP` random tuples); the three give the
+  same words. recant-smt certifies them (`tests/certs/suite.rs`).
 
 ## Open design points
 

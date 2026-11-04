@@ -18,5 +18,6 @@ mod rewrite;
 mod rules;
 mod segments;
 mod sim;
+mod suite;
 mod support;
 mod words;

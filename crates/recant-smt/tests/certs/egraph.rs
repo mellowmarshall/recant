@@ -19,7 +19,7 @@ use recant_opt::pass::{self, Place};
 use recant_opt::pattern::Rule;
 use recant_opt::pipeline;
 use recant_opt::rules::rules;
-use recant_opt::saturate::{MAX_NODES, Stop, saturate};
+use recant_opt::saturate::{BOUNDS, Bounds, MAX_NODES, Stop, saturate, saturate_within};
 use recant_opt::updates::{self, Refused, admit, rewrite};
 use std::collections::HashMap;
 
@@ -408,4 +408,35 @@ fn terms_with_one_guard_key_are_not_disjoint() {
     );
     let cand = rewrite(&p.module, Place::Main, 0, 0, &Choice::Operand(wrong)).expect("an update");
     assert_eq!(admit(&before, &cand).1, Err(Refused::Differs));
+}
+
+/// Each bound stops saturation, on the largest operand of the real
+/// programs: one round gives `Iterations`; a small node bound gives
+/// `Nodes`, with no more than twice that many nodes; a small match bound
+/// gives `Matches`. (On the real programs with the pass's bounds, the
+/// match bound comes before the node bound: `support::STOPS`.)
+#[test]
+fn each_bound_stops_saturation() {
+    let (name, e) = operands()
+        .into_iter()
+        .max_by_key(|(_, e)| recant_opt::extract::size(e))
+        .expect("operands");
+    let run = |b: Bounds| {
+        let mut g = EGraph::new();
+        g.add_expr(&e);
+        (saturate_within(&mut g, rules(), &b), g.size())
+    };
+    let iters = run(Bounds { iters: 1, ..BOUNDS });
+    assert_eq!(iters.0, Stop::Iterations, "{name}");
+    let nodes = run(Bounds {
+        nodes: 1000,
+        ..BOUNDS
+    });
+    assert_eq!(nodes.0, Stop::Nodes, "{name}");
+    assert!(nodes.1 < 2000, "{name}: {} nodes", nodes.1);
+    let matches = run(Bounds {
+        matches: 1000,
+        ..BOUNDS
+    });
+    assert_eq!(matches.0, Stop::Matches, "{name}");
 }

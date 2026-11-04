@@ -25,6 +25,24 @@ pub const MAX_NODES: usize = 6000;
 /// The most matches one round finds.
 pub const MAX_MATCHES: usize = 200_000;
 
+/// The bounds of one saturation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    /// The most rounds.
+    pub iters: usize,
+    /// The nodes after which no new match is applied.
+    pub nodes: usize,
+    /// The most matches one round finds.
+    pub matches: usize,
+}
+
+/// The bounds of the pass: [`MAX_ITERS`], [`MAX_NODES`], [`MAX_MATCHES`].
+pub const BOUNDS: Bounds = Bounds {
+    iters: MAX_ITERS,
+    nodes: MAX_NODES,
+    matches: MAX_MATCHES,
+};
+
 /// Why saturation stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stop {
@@ -171,15 +189,20 @@ fn counted(g: &EGraph, r: &Rule, cap: usize) -> (usize, Vec<(Id, Subst)>) {
     (seen, out)
 }
 
-/// Saturate `g` with `rules`, within the bounds.
+/// Saturate `g` with `rules`, within [`BOUNDS`].
 pub fn saturate(g: &mut EGraph, rules: &[Rule]) -> Stop {
+    saturate_within(g, rules, &BOUNDS)
+}
+
+/// Saturate `g` with `rules`, within `b`.
+pub fn saturate_within(g: &mut EGraph, rules: &[Rule], b: &Bounds) -> Stop {
     g.rebuild();
-    for _ in 0..MAX_ITERS {
+    for _ in 0..b.iters {
         if g.conflict {
             return Stop::Conflict;
         }
         let mut found: Vec<(usize, Id, Subst)> = Vec::new();
-        let mut left = MAX_MATCHES;
+        let mut left = b.matches;
         for (k, r) in rules.iter().enumerate() {
             let (seen, ms) = counted(g, r, left);
             left -= seen;
@@ -190,7 +213,7 @@ pub fn saturate(g: &mut EGraph, rules: &[Rule]) -> Stop {
         }
         let (size, mut changed) = (g.size(), false);
         for (k, a, s) in found {
-            if g.size() >= MAX_NODES {
+            if g.size() >= b.nodes {
                 g.rebuild();
                 return if g.conflict {
                     Stop::Conflict
@@ -198,8 +221,8 @@ pub fn saturate(g: &mut EGraph, rules: &[Rule]) -> Stop {
                     Stop::Nodes
                 };
             }
-            if let Some(b) = build(&rules[k].rhs, &s.vars, &s.params, g) {
-                changed |= g.union(a, b);
+            if let Some(n) = build(&rules[k].rhs, &s.vars, &s.params, g) {
+                changed |= g.union(a, n);
             }
         }
         g.rebuild();

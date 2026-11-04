@@ -5,6 +5,7 @@
 use crate::cost::{self, Cost};
 use crate::emit;
 use crate::region::{self, Region};
+use crate::sample;
 use crate::synth::{self, Step};
 use recant_mir::ir::{Instr, Module, Proc, Value};
 use std::collections::HashMap;
@@ -59,6 +60,10 @@ pub struct Candidate {
     pub method: Method,
     /// The module with the region rewritten.
     pub module: Module,
+    /// The region's new instructions.
+    pub code: Vec<Instr>,
+    /// The value each slot ends with in them.
+    pub ends: Vec<Value>,
 }
 
 /// What the pass did with one region.
@@ -98,10 +103,10 @@ fn max_value(p: &Proc) -> u32 {
     top
 }
 
-/// `m` with region `r` of `place` replaced by `steps`: their
-/// instructions define fresh values, and the rest of the block reads each
-/// slot's last value.
-pub fn rewrite(m: &Module, place: Place, r: &Region, steps: &[Step]) -> Module {
+/// The candidate of `method` that replaces region `r` of `place` in `m`
+/// by `steps`: their instructions define fresh values, and the rest of
+/// the block reads each slot's last value.
+pub fn rewrite(m: &Module, place: Place, r: &Region, method: Method, steps: &[Step]) -> Candidate {
     let mut out = m.clone();
     let p = place.of_mut(&mut out);
     let mut next = max_value(p);
@@ -119,9 +124,14 @@ pub fn rewrite(m: &Module, place: Place, r: &Region, steps: &[Step]) -> Module {
         .collect();
     let b = &mut p.blocks[r.block];
     let at = r.start + code.len();
-    b.body.splice(r.start..r.end, code);
+    b.body.splice(r.start..r.end, code.iter().cloned());
     emit::rename_rest(b, at, &map);
-    out
+    Candidate {
+        method,
+        module: out,
+        code,
+        ends,
+    }
 }
 
 /// The candidates for region `r` of `place` in `m`.
@@ -130,16 +140,10 @@ pub fn candidates(m: &Module, place: Place, r: &Region) -> Vec<Candidate> {
     let est: synth::Estimate = &cost::estimate;
     let mut out = Vec::new();
     if let Some(steps) = synth::by_slots(&r.map, n, est) {
-        out.push(Candidate {
-            method: Method::Slots,
-            module: rewrite(m, place, r, &steps),
-        });
+        out.push(rewrite(m, place, r, Method::Slots, &steps));
     }
     if let Some(steps) = (n <= 64).then(|| synth::pmh(&r.map, n)).flatten() {
-        out.push(Candidate {
-            method: Method::Pmh,
-            module: rewrite(m, place, r, &steps),
-        });
+        out.push(rewrite(m, place, r, Method::Pmh, &steps));
     }
     out
 }
@@ -149,8 +153,9 @@ pub fn regions(m: &Module, place: Place) -> Vec<Region> {
     region::find(place.of(m), m.vars.len())
 }
 
-/// Optimize `m`: for every region, the cheapest well-formed candidate,
-/// kept when the module's cost drops. Gives the module and what was done
+/// Optimize `m`: for every region, of the well-formed candidates that
+/// agree with the region on sampled words (`crate::sample`), the cheapest
+/// one that lowers the module's cost, if any, is kept. Gives the module and what was done
 /// with each region. A module that is not well formed is given back as
 /// it is.
 pub fn optimize(m: &Module) -> (Module, Vec<Rewrite>) {
@@ -173,10 +178,16 @@ pub fn optimize_with(
             };
             let all = candidates(&cur, place, &r);
             all.iter().for_each(|c| seen(&cur, c));
-            let best = all
+            let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
+            let mut scored: Vec<(Cost, Candidate)> = all
                 .into_iter()
+                .filter(|c| sample::agrees(&r, old, &c.code, &c.ends))
                 .filter_map(|c| cost::of(&c.module).map(|k| (k, c)))
-                .min_by_key(|(k, _)| (k.pisa.unwrap_or(usize::MAX), k.rmir));
+                .collect();
+            let key = |k: &Cost| (k.pisa.unwrap_or(usize::MAX), k.rmir);
+            // the cheapest that improves, else the cheapest (for the log)
+            scored.sort_by_key(|(k, _)| (!k.improves(&before), key(k)));
+            let best = scored.into_iter().next();
             let accepted = best.as_ref().is_some_and(|(k, _)| k.improves(&before));
             log.push(Rewrite {
                 proc: place.of(&cur).name.clone(),

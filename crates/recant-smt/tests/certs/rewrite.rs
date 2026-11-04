@@ -10,7 +10,7 @@
 use crate::proofs::prove_all;
 use crate::support::{CANDIDATES, CHANGED_PROGRAMS, Real, real_programs, z3};
 use recant_mir::interp::run;
-use recant_mir::ir::{Dir, Expr, Instr, Module, ShiftOp};
+use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link, Module, ShiftOp, UpdateOp, Value};
 use recant_mir::wf;
 use recant_opt::pass::{optimize, optimize_with};
 use recant_smt::cert::{self, Certificate, Outcome};
@@ -18,13 +18,37 @@ use recant_smt::rewrite_cert::rewrite;
 use recant_smt::rmir::Target;
 use recant_smt::{sim_backend, sim_invert};
 
-/// The rewrite certificates of `after` against `before`.
+/// The blocks of `after` that differ from those of `before`, counted
+/// here (not by the certificate).
+fn differing(before: &Module, after: &Module) -> usize {
+    let procs = |m: &Module| m.procs.iter().chain([&m.main]).cloned().collect::<Vec<_>>();
+    procs(before)
+        .iter()
+        .zip(procs(after))
+        .map(|(p, q)| {
+            p.blocks
+                .iter()
+                .zip(&q.blocks)
+                .filter(|(x, y)| x != y)
+                .count()
+        })
+        .sum()
+}
+
+/// The rewrite certificates of `after` against `before`: one per block
+/// that differs.
 fn certs(before: &Module, after: &Module, name: &str) -> Vec<Certificate> {
     let (a, b) = (
         wf::check(before).expect("checked"),
         wf::check(after).expect("checked"),
     );
-    rewrite(&a, &b, name).unwrap_or_else(|e| panic!("{name}: {e}"))
+    let out = rewrite(&a, &b, name).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(
+        out.len(),
+        differing(before, after),
+        "{name}: one certificate per changed block"
+    );
+    out
 }
 
 #[test]
@@ -101,7 +125,104 @@ fn optimized_programs_keep_their_backend_and_inverter_certificates() {
         prove_all("backend-back-sim-optimized", &back, &|_, _| String::new()),
         CHANGED_PROGRAMS
     );
-    prove_all("invert-sim-optimized", &inv, &|_, _| String::new());
+    let procs: usize = ch.iter().map(|(_, o)| o.procs.len() + 1).sum();
+    assert_eq!(
+        prove_all("invert-sim-optimized", &inv, &|_, _| String::new()),
+        procs
+    );
+}
+
+/// The outcome of the one certificate of example `file`'s module changed
+/// by `wrong`, against the module.
+fn one_outcome(file: &str, wrong: impl FnOnce(&mut Module)) -> Outcome {
+    let p = real_programs()
+        .into_iter()
+        .find(|p| p.name == file)
+        .expect(file);
+    let mut m = p.module.clone();
+    wrong(&mut m);
+    let cs = certs(&p.module, &m, &format!("{file} near miss"));
+    assert_eq!(cs.len(), 1, "{file}: one changed block");
+    cert::prove(&z3(), &cs[0]).expect("decided").outcome
+}
+
+/// Near misses of each part of the claim but the tail words, each on a
+/// real program: a call given another word (`dot_product.rc main`, the
+/// copy before `uncall dot` changed: the tail words are the call's, so
+/// they stay equal), a negated conditional jump (`call_swap.rc p`), and a
+/// change that is wrong only when a join is entered by its false label
+/// (`call_swap.rc p`). Each is refuted.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn wrong_call_words_jumps_and_false_entries_are_refuted() {
+    let call_word = one_outcome("dot_product.rc", |m| {
+        for i in &mut m.main.blocks[0].body {
+            if let Instr::Update { e, .. } = i {
+                *e = Expr::Bin(BinOp::Xor, Box::new(e.clone()), Box::new(Expr::Lit(1)));
+            }
+        }
+    });
+    let jump = one_outcome("call_swap.rc", |m| {
+        let b = m.procs[0]
+            .blocks
+            .iter_mut()
+            .find(|b| matches!(b.tail, Link::Fork(_)))
+            .expect("the if");
+        if let Link::Fork(f) = &mut b.tail {
+            f.cond = Expr::Not(Box::new(f.cond.clone()));
+        }
+    });
+    let false_entry = one_outcome("call_swap.rc", |m| {
+        let b = m.procs[0]
+            .blocks
+            .iter_mut()
+            .find(|b| matches!(b.head, Link::Fork(_)))
+            .expect("the join");
+        let Link::Fork(f) = &b.head else {
+            unreachable!("found by its head")
+        };
+        let (x, y) = (f.values[0], f.values[1]);
+        // y ^= x ^ 12: no change exactly when x == 12, the true entry's assertion
+        let fresh = Value(1000);
+        b.body.push(Instr::Update {
+            op: UpdateOp::Xor,
+            dst: fresh,
+            src: y,
+            e: Expr::Bin(BinOp::Xor, Box::new(Expr::Val(x)), Box::new(Expr::Lit(12))),
+        });
+        if let Link::Ends(vs) = &mut b.tail {
+            vs[1] = fresh;
+        }
+    });
+    for (what, o) in [
+        ("call word", call_word),
+        ("jump", jump),
+        ("false entry", false_entry),
+    ] {
+        assert!(matches!(o, Outcome::Refuted(_)), "{what}: {o:?}");
+    }
+}
+
+/// A rewrite that changes a call's direction is refused
+/// (`dot_product.rc main`: `uncall dot` made `call dot`).
+#[test]
+fn a_rewrite_that_changes_a_call_is_refused() {
+    let p = real_programs()
+        .into_iter()
+        .find(|p| p.name == "dot_product.rc")
+        .expect("the example");
+    let mut m = p.module.clone();
+    for i in &mut m.main.blocks[0].body {
+        if let Instr::Call { dir, .. } = i {
+            *dir = Dir::Forward;
+        }
+    }
+    let (a, b) = (
+        wf::check(&p.module).expect("checked"),
+        wf::check(&m).expect("checked"),
+    );
+    let e = rewrite(&a, &b, "call changed").expect_err("refused");
+    assert!(e.to_string().contains("calls"), "{e}");
 }
 
 /// `m` with the first left shift in a `^=` of `main`, at an instruction

@@ -15,7 +15,10 @@
 //!   store (the inputs zero-extended, every other variable 0), ends with
 //!   its inputs unchanged and every ancilla 0, and, unless the LLVM result
 //!   is poison, with that result in `out`; on every input that meets the
-//!   LLVM preconditions ([`crate::llvm_bv`]).
+//!   LLVM preconditions ([`crate::llvm_bv`]). For a function whose loops
+//!   the lifter unrolled, `f` is the checker's unrolling of it by the
+//!   lifter's statement ([`crate::llvm_unroll::by`]), and the claim adds
+//!   that no run goes past it.
 
 use crate::llvm_bv::LlvmError;
 use crate::llvm_ir::Func;
@@ -233,7 +236,7 @@ pub fn lift(
     }
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt lift certificate: {name}\nclaim: on every input meeting the pre_ preconditions, the lifted program ends with the inputs unchanged, every ancilla 0 and, unless the LLVM result is poison, out = that result\nthe first check-sat (the premises) must be sat, the second unsat"
+        "recant-smt lift certificate: {name}\nclaim: on every input meeting the pre_ preconditions, the LLVM run stays within every loop unrolling the lifter states, and the lifted program ends with the inputs unchanged, every ancilla 0 and, unless the LLVM result is poison, out = that result\nthe first check-sat (the premises) must be sat, the second unsat"
     ));
     let llvm = llvm_walk::encode(&mut s, f, "p").map_err(|e| match e {
         LlvmError::Loop(m) => LiftError::Loop(m),
@@ -262,7 +265,12 @@ pub fn lift(
     }
     let premises = s.clone();
     let result = eq(&run.store[out], &zext(32 - f.ret_width, &llvm.ret));
-    let mut goal = vec![run.ok, implies(&not(&llvm.ret_poison), &result)];
+    // a run past a stated unrolling has no LLVM result here: it fails
+    let mut goal = vec![
+        run.ok,
+        not(&llvm.beyond),
+        implies(&not(&llvm.ret_poison), &result),
+    ];
     for (i, w) in run.store.iter().enumerate().filter(|(i, _)| *i != out) {
         goal.push(eq(w, &start[i]));
     }

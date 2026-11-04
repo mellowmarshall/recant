@@ -42,7 +42,7 @@ pub(crate) enum Loc {
 /// the reads after the loop.
 pub(crate) struct LoopCtx {
     /// The loop's block.
-    block: usize,
+    pub(crate) block: usize,
     /// The value each state variable holds now.
     cur: HashMap<String, String>,
     /// Where each value of the body (phis included) lives.
@@ -59,6 +59,7 @@ impl Walk<'_> {
                 k: None,
             }),
             Some(Loc::Version(x)) => Err(self.not_in_place(
+                c.block,
                 blk.term_line,
                 format!("`%{n}` is read after `{x}`, which held it, was updated"),
             )),
@@ -72,7 +73,10 @@ impl Walk<'_> {
         }
     }
 
-    pub(crate) fn not_in_place(&self, line: usize, msg: String) -> Error {
+    /// A [`Error::NotInPlace`] of the loop at block `block`, which the
+    /// lifter then tries to unroll (`Walk::retry`).
+    pub(crate) fn not_in_place(&self, block: usize, line: usize, msg: String) -> Error {
+        self.retry.set(Some(block));
         Error::NotInPlace {
             func: self.f.name.clone(),
             line,
@@ -93,6 +97,7 @@ impl Walk<'_> {
         );
         self.tops.push(Top {
             block: blk.label.clone(),
+            iteration: None,
             counter: k.clone(),
             path: self.path.clone(),
         });
@@ -129,6 +134,7 @@ impl Walk<'_> {
             };
             if !ok {
                 return Err(self.not_in_place(
+                    b,
                     p.line,
                     format!(
                         "the next value of `%{}` is not an in-place update of it",

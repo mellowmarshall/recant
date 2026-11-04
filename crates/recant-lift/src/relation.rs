@@ -12,8 +12,9 @@
 //! arms of a branch meet, a variable that holds the same value on both
 //! keeps it; any other variable the arms wrote holds a word that depends
 //! on the arm ([`Holds::Any`]). The branches the path took to reach a loop
-//! are its facts. At each loop, the walk records the path; once the store
-//! is known, each record becomes a [`Header`].
+//! are its facts. At each loop, and at each unrolled iteration's mark
+//! (`crate::unroll`), the walk records the path; once the store is known,
+//! each record becomes a [`Header`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,11 +35,17 @@ pub enum Holds {
     Any,
 }
 
-/// The relation at the top of one loop the lifter emitted.
+/// The relation at the top of one loop the lifter emitted: an in-place
+/// loop, or the one-iteration loop that marks the start of an unrolled
+/// loop's iteration (`crate::unroll`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Header {
-    /// The LLVM loop block (a block that jumps to itself).
+    /// The LLVM loop block (a block that jumps to itself), or the header
+    /// of an unrolled loop.
     pub block: String,
+    /// For an unrolled loop, the iteration (from 0) this top starts: the
+    /// checker's copy `iteration` of `block` in its own unrolling.
+    pub iteration: Option<usize>,
     /// The store index of the loop's counter: its entry assertion is
     /// `counter == 0`, and no other loop has this counter.
     pub counter: usize,
@@ -58,6 +65,9 @@ pub(crate) struct Path {
     any: BTreeSet<String>,
     /// The branches taken.
     facts: Vec<(String, bool)>,
+    /// The path stops the run (an unrolled loop's stop block): no run
+    /// goes on from it, so a join ignores it.
+    stopped: bool,
 }
 
 impl Path {
@@ -73,6 +83,11 @@ impl Path {
         self.any.insert(var.to_string());
     }
 
+    /// The path stops the run here.
+    pub(crate) fn dead(&mut self) {
+        self.stopped = true;
+    }
+
     /// The path takes the branch on the LLVM value `cond` to its `taken`
     /// arm.
     pub(crate) fn took(&mut self, cond: &str, taken: bool) {
@@ -82,10 +97,27 @@ impl Path {
     /// The path after a branch whose arms ended as `t` and `f`, from
     /// `self`, the path before it.
     pub(crate) fn join(&self, t: &Path, f: &Path) -> Path {
+        // an arm that stops reaches no join: the path is the other arm's
+        match (t.stopped, f.stopped) {
+            (true, _) => {
+                return Path {
+                    facts: self.facts.clone(),
+                    ..f.clone()
+                };
+            }
+            (_, true) => {
+                return Path {
+                    facts: self.facts.clone(),
+                    ..t.clone()
+                };
+            }
+            _ => {}
+        }
         let mut out = Path {
             holds: BTreeMap::new(),
             any: t.any.union(&f.any).cloned().collect(),
             facts: self.facts.clone(),
+            stopped: false,
         };
         for (var, value) in t.holds.iter().chain(&f.holds) {
             match (t.holds.get(var), f.holds.get(var)) {
@@ -102,6 +134,8 @@ impl Path {
 pub(crate) struct Top {
     /// The LLVM loop block.
     pub(crate) block: String,
+    /// The unrolled iteration it starts, if it is a mark (`Header`).
+    pub(crate) iteration: Option<usize>,
     /// The loop's counter variable.
     pub(crate) counter: String,
     /// The path at the loop's top.
@@ -122,6 +156,7 @@ impl Top {
             .collect();
         Header {
             block: self.block.clone(),
+            iteration: self.iteration,
             counter: vars.iter().position(|v| *v == self.counter).unwrap_or(0),
             holds,
             facts: self.path.facts.clone(),

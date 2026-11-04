@@ -24,7 +24,7 @@ use recant_lift::{Error, FUEL, Lifted, lift};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use std::collections::{BTreeMap, BTreeSet};
-use suite::{ALGOS, Algo, Expect, algo, sweep};
+use suite::{ALGOS, Algo, Expect, TOO_LONG, algo, sweep};
 use suite_vectors::vectors;
 
 /// The iteration budget of an interpreter run (no accepted algorithm has
@@ -43,7 +43,6 @@ struct Built {
 /// Does `e` give the reason `want` states?
 fn refused_as(e: &Error, want: Expect) -> bool {
     match (e, want) {
-        (Error::Unsupported { construct, .. }, Expect::Unsupported(w)) => construct == w,
         (Error::NotInPlace { msg, .. }, Expect::NotInPlace(w)) => msg == w,
         (Error::Unstructured { msg, .. }, Expect::Unstructured(w)) => msg == w,
         _ => false,
@@ -290,7 +289,23 @@ fn every_algorithm_lifts_or_is_refused_as_the_table_states() {
             (Ok(l), Expect::Lifts) => {
                 let c = l.checked().expect("checked");
                 recant_backend::compile(&c).unwrap_or_else(|e| panic!("{}: {e}", a.path));
-                println!("{}: lifts; {:?}", a.path, l.stats);
+                println!(
+                    "{}: lifts; {:?}; unrolled {:?}",
+                    a.path, l.stats, l.unrolled
+                );
+            }
+            (Ok(l), Expect::TooLong) => {
+                let c = l.checked().expect("checked");
+                let e = recant_backend::compile(&c).err().map(|e| e.to_string());
+                assert!(
+                    e.as_ref().is_some_and(|e| e.starts_with(TOO_LONG)),
+                    "{}: the backend gives {e:?}",
+                    a.path
+                );
+                println!(
+                    "{}: lifts; {:?}; the backend refuses: {e:?}",
+                    a.path, l.stats
+                );
             }
             (Err(e), want) if refused_as(&e, want) => println!("{}: refused: {e}", a.path),
             (got, want) => panic!("{}: {:?}, the table says {want:?}", a.path, got.err()),
@@ -365,6 +380,42 @@ fn every_accepted_algorithm_agrees_on_the_sweep() {
         assert!(outs.len() > 1, "{}: one output word over the sweep", a.path);
     }
     assert!(all.len() >= 20, "{} accepted", all.len());
+}
+
+/// Every algorithm the backend refuses as too long: native code and the
+/// R-MIR interpreter agree on the sweep and on its vectors' steps,
+/// forward and backward, every ancilla ending 0.
+#[test]
+fn too_long_algorithms_agree_on_the_interpreter() {
+    let mut checked = 0;
+    for (i, a) in ALGOS.iter().enumerate() {
+        if a.expect != Expect::TooLong {
+            continue;
+        }
+        let l = lift(suite::ir(), a.path).unwrap_or_else(|e| panic!("{e}"));
+        let c = l.checked().expect("checked");
+        let mut tuples = sweep(a.native.arity(), i as u64);
+        for v in vectors() {
+            (v.run)(&mut |p, args| {
+                if p == a.path {
+                    tuples.push(args.to_vec());
+                }
+                algo(p).native.call(args)
+            });
+        }
+        for args in tuples {
+            let start = l.store(&args);
+            let mut end = start.clone();
+            end[l.out()] = a.native.call(&args);
+            let what = format!("{}{args:x?}", a.path);
+            let fwd = run(&c, Dir::Forward, FUEL, BUDGET, &start);
+            assert_eq!(fwd.as_ref(), Ok(&end), "{what}: forward");
+            let back = run(&c, Dir::Backward, FUEL, BUDGET, &end);
+            assert_eq!(back.as_ref(), Ok(&start), "{what}: backward");
+            checked += 1;
+        }
+    }
+    println!("{checked} runs on the interpreter");
 }
 
 /// A Rust path inside a module matches rustc's v0 mangling, one `Nt` per

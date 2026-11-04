@@ -20,6 +20,7 @@ it).
 | `llvm_ir`, `llvm_line` | A reader of rustc's scalar LLVM IR, apart from the lifter's |
 | `llvm_bv`, `llvm_ops` | The meaning of that IR's values, poison and undefined behaviour included |
 | `llvm_walk` | Its control flow: the whole function, or a segment between cut points |
+| `llvm_unroll` | The checker's own unrolling of the loops the lifter states it unrolled |
 | `pisa`, `pisa_step`, `pisa_word` | The encoding of PISA-T v0.1 runs: paths, one instruction, words |
 | `pisa_decode` | The PISA-T encoding, read from `spec/isa/isa.bend` |
 | `pisa_hook`, `pisa_merge` | Hooks into a path run (cut points, call summaries); the merged machine of stopped paths |
@@ -105,14 +106,18 @@ value zero-extended in a 32-bit word and ignores the flags.
   `nsw` overflows (`add sub mul shl trunc`); when `exact` drops a set bit;
   when `disjoint` operands share a bit; on `nneg` of a negative word; when
   `samesign` operands differ in sign; on a shift by the width or more; and
-  outside a `range` attribute. `select` is poison when its condition or
-  the chosen operand is.
-- **Preconditions.** A branch on poison and a false or poison
-  `llvm.assume` are undefined behaviour, and a parameter outside its
+  outside a `range` attribute; `llvm.abs` of INT_MIN when its
+  `is_int_min_poison` flag is true; `udiv exact` with a remainder.
+  `select` is poison when its condition or the chosen operand is.
+  `llvm.abs` is `ite(a <s 0, -a, a)` and `llvm.bitreverse` the concat of
+  the bits in reverse order (#156).
+- **Preconditions.** A branch on poison, a false or poison
+  `llvm.assume`, and a `udiv` or `urem` by 0 or by poison (in a block the
+  run reaches) are undefined behaviour, and a parameter outside its
   `range` breaks the caller's promise. On such inputs LLVM allows any
   behaviour, so the lifted program may do anything there. Each condition
   is a named assertion `pre_*` in the query: `pre_branch_<n>`,
-  `pre_assume_<n>`, `pre_range_p<i>`. Nothing else is assumed. A poison
+  `pre_assume_<n>`, `pre_divide_<n>`, `pre_range_p<i>`. Nothing else is assumed. A poison
   result is not undefined behaviour: it waives only the `out` word (any
   word refines poison), never the end of the run, the inputs or the
   ancillas. Parameters must be
@@ -123,6 +128,25 @@ value zero-extended in a 32-bit word and ignores the flags.
   equal to this reading refines the function.
 - A cycle in the control flow (a loop) is refused, as in R-MIR, by the
   whole-function encoding (`llvm_walk::encode`).
+- **Unrolled loops** (`llvm_unroll`, #156). The lifter unrolls a loop it
+  cannot lift in place by a bound it states (`Lifted::unrolled`: the
+  header and `n`). The checker unrolls the LLVM function by that
+  statement, on its own reading: iteration `j` is a copy of the loop's
+  blocks (`<label>~<j>`, values `<name>~<j>`: the names the lifter's
+  relation uses for an unrolled iteration's values), the last copy's back edges
+  go to a block whose terminator is `Beyond` (the checker's mark, no LLVM
+  instruction), exit phis take one entry per copy, and a loop value read
+  after the loop gets a phi in the one exit block (refused when that
+  block has a predecessor outside the loop, or the loop has more exit
+  blocks). A loop inside the loop, or an edge into it but into the
+  header, is refused. A run that reaches `Beyond` neither returns nor
+  arrives: `lift` claims `not beyond` and `lift-sim` claims it per
+  segment. The lifter marks each iteration's start with a one-iteration
+  loop and states the relation there (`Header::iteration`), so `lift-sim`
+  cuts the unrolled loop iteration by iteration. A statement one
+  iteration short, or removed, leaves an iteration top with no LLVM copy
+  (refused), and two iterations' tops swapped are refuted
+  (`tests/certs/gaps.rs`). The checker never counts iterations itself.
 - **Segments** (`llvm_walk::walk`, for `lift-sim`): from a block with given
   values (a loop header, its phis and the values read from before it
   free) to the cut blocks (the loop headers, its own back edge included)

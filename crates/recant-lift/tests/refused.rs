@@ -51,12 +51,14 @@ fn wide_words_are_refused() {
 }
 
 /// A loop whose update drops a bit (the CRC shift) is not reversible in
-/// place: it is refused, not lifted with garbage or lifted wrong.
+/// place, and its trip count is a run-time `n`, so there is no bound to
+/// unroll it by: it is refused, not lifted with garbage or lifted wrong.
 #[test]
 fn irreversible_loops_are_refused() {
     let e = refusal("kernels::refused_loop");
     assert!(matches!(e, Error::NotInPlace { .. }), "{e}");
     assert!(e.to_string().contains("not an in-place update"), "{e}");
+    assert!(e.to_string().contains("no trip-count bound"), "{e}");
 }
 
 #[test]

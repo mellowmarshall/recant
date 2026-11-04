@@ -3,8 +3,9 @@
 //! parser, so a misreading in one is not repeated in the other. It reads
 //! integer functions of the widths `i1`, `i8`, `i16`, `i32`: the binary
 //! operators with their flags, `icmp` (with `samesign`), `select`, the
-//! casts with their flags, `freeze`, `phi`, `br`, `ret`, the intrinsics
-//! `llvm.fshl/fshr/umin/umax/smin/smax/assume`, and the `noundef` and
+//! casts with their flags, `freeze`, `phi`, `br`, `ret`, `udiv` and `urem`,
+//! the intrinsics `llvm.fshl/fshr/umin/umax/smin/smax/abs/bitreverse/
+//! assume`, and the `noundef` and
 //! `range` attributes of parameters, results and intrinsic arguments.
 //! `#dbg_` records are skipped; anything else is an error naming its line.
 
@@ -47,7 +48,7 @@ pub struct Param {
 /// What an instruction computes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// `op flags a, b` (`add sub mul and or xor shl lshr ashr`).
+    /// `op flags a, b` (`add sub mul and or xor shl lshr ashr udiv urem`).
     Bin {
         /// The opcode.
         op: String,
@@ -86,8 +87,9 @@ pub enum Kind {
     },
     /// `freeze a`.
     Freeze(Arg),
-    /// A call of `llvm.<name>` (`fshl fshr umin umax smin smax`), each
-    /// argument with its `range` attribute.
+    /// A call of `llvm.<name>` (`fshl fshr umin umax smin smax abs
+    /// bitreverse`), each argument with its `range` attribute; `abs`'s
+    /// second argument is its `i1` flag `is_int_min_poison`.
     Intrinsic(String, Vec<(Arg, Option<Range>)>),
     /// `call void @llvm.assume(i1 a)`.
     Assume(Arg),
@@ -124,6 +126,11 @@ pub enum Term {
     CondBr(Arg, String, String),
     /// `ret iN v`.
     Ret(Arg),
+    /// Not LLVM: the checker's own mark, past the last iteration of a loop
+    /// it unrolled (`crate::llvm_unroll`). A run that reaches it neither
+    /// returns nor arrives anywhere, and the lift certificates claim that
+    /// no run reaches it.
+    Beyond,
 }
 
 /// A basic block.

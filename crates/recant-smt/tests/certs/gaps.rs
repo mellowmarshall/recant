@@ -1,0 +1,299 @@
+//! The lifter's second fixture (issue #156,
+//! `crates/recant-lift-kernels/src/gaps.rs`, compiled as the crate `gaps`)
+//! under the solver: the LLVM reading of `llvm.abs`, `llvm.bitreverse`,
+//! `udiv` and `urem` against native code; the lift and backend
+//! certificates of every function of it that lifts; and the unrolled
+//! loops, which the checker unrolls by the lifter's statement
+//! (`Lifted::unrolled`), never by a count of its own. Needs Z3 for
+//! the proofs (scripts/smt/setup.sh).
+
+#[path = "../../../recant-lift-kernels/src/gaps.rs"]
+#[allow(dead_code)] // the refused functions are read from the IR only
+mod gaps;
+
+use crate::support::{cert_dir, demangled, ir, z3};
+use recant_lift::{Lifted, Unrolled};
+use recant_smt::cert::{self, Certificate, Claim, LiftError, Outcome};
+use recant_smt::model::{Response, Val, responses};
+use recant_smt::smtlib::{Script, eq, lit};
+use recant_smt::{llvm_ir, llvm_walk, sim_backend, sim_lift};
+use std::sync::OnceLock;
+
+/// The fixture's source.
+const SOURCE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../recant-lift-kernels/src/gaps.rs"
+);
+
+/// Its IR, compiled once per test binary as the crate `gaps`.
+fn gaps_ir() -> &'static str {
+    static IR: OnceLock<String> = OnceLock::new();
+    IR.get_or_init(|| ir::compile_crate(SOURCE, "gaps", 0))
+}
+
+/// Every function of the fixture that lifts: its symbol, LLVM function
+/// and lifted program.
+fn lifted() -> Vec<(String, llvm_ir::Func, Lifted)> {
+    llvm_ir::defines(gaps_ir())
+        .into_iter()
+        .filter_map(|sym| {
+            let l = recant_lift::lift(gaps_ir(), &sym).ok()?;
+            let f = llvm_ir::read(gaps_ir(), &sym).unwrap_or_else(|e| panic!("{sym}: {e}"));
+            Some((sym, f, l))
+        })
+        .collect()
+}
+
+/// The function at Rust path `path`.
+fn one(path: &str) -> (llvm_ir::Func, Lifted) {
+    let (_, f, l) = lifted()
+        .into_iter()
+        .find(|(s, _, _)| demangled(s) == path)
+        .unwrap_or_else(|| panic!("{path} lifts"));
+    (f, l)
+}
+
+/// Without the lifter's statement the checker has no copy of the header
+/// for an iteration's top, and refuses the certificate; with a header it
+/// does not know, or a count of 0, it refuses too; the whole-run form
+/// refuses the loop.
+#[test]
+fn the_unrolling_is_the_lifters_statement() {
+    let (f, l) = one("gaps::ops_const_loop");
+    let want = [Unrolled {
+        block: "bb5".to_string(),
+        times: 8,
+    }];
+    assert_eq!(l.unrolled, want);
+    let mut none = l.clone();
+    none.unrolled.clear();
+    let e = sim_lift::lift(&f, &none, "no statement").expect_err("refused");
+    assert!(e.to_string().contains("no LLVM block %bb5~0"), "{e}");
+    let c = l.checked().expect("checked");
+    let e = cert::lift(&f, &c, &l.inputs, (l.out(), l.out_width), "raw").expect_err("refused");
+    assert!(matches!(e, LiftError::Loop(_)), "{e}");
+    let mut wrong = l.clone();
+    wrong.unrolled[0].block = "bb4".to_string();
+    assert!(sim_lift::lift(&f, &wrong, "no such header").is_err());
+    let mut zero = l.clone();
+    zero.unrolled[0].times = 0;
+    assert!(sim_lift::lift(&f, &zero, "zero times").is_err());
+}
+
+/// Near misses on the unrolling: the lifter's statement proves; one
+/// iteration short, the checker has no copy for the last iteration's top
+/// and refuses; the tops of iterations 0 and 1 swapped name values that
+/// iteration does not have (refused); a branch fact flipped at iteration
+/// 1's top is refuted.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_wrong_unrolling_statement_is_refused_or_refuted() {
+    let z3 = z3();
+    for path in ["gaps::ops_const_loop", "gaps::ops_halve"] {
+        let (f, l) = one(path);
+        let ok = cert::prove(&z3, &sim_lift::lift(&f, &l, path).expect("built")).expect("ran");
+        assert_eq!(ok.outcome, Outcome::Proved, "{path}");
+        let mut short = l.clone();
+        short.unrolled[0].times -= 1;
+        let e = sim_lift::lift(&f, &short, path).expect_err("refused");
+        assert!(e.to_string().contains("no LLVM block"), "{path}: {e}");
+        let mut swapped = l.clone();
+        swapped.headers[0].iteration = Some(1);
+        swapped.headers[1].iteration = Some(0);
+        assert!(
+            sim_lift::lift(&f, &swapped, path).is_err(),
+            "{path} swapped"
+        );
+        // iteration 1's top states that iteration 0 took the exit
+        let mut flipped = l.clone();
+        flipped.headers[1].facts[0].1 ^= true;
+        let c = sim_lift::lift(&f, &flipped, path).expect("built");
+        let v = cert::prove(&z3, &c).expect("ran");
+        assert!(
+            matches!(v.outcome, Outcome::Refuted(_)),
+            "{path} flipped: {:?}",
+            v.outcome
+        );
+        println!(
+            "gaps: {path}: proved in {:.2} s; short and swapped refused; a flipped fact refuted",
+            ok.secs
+        );
+    }
+}
+
+/// The whole-run lift certificate of a loop-free `l` against `f`.
+fn whole(f: &llvm_ir::Func, l: &Lifted, what: &str) -> Certificate {
+    let c = l.checked().expect("checked");
+    cert::lift(f, &c, &l.inputs, (l.out(), l.out_width), what).expect("built")
+}
+
+/// The checker's LLVM reading's result on `args` (`sym` of the fixture),
+/// from the solver.
+fn llvm_result(sym: &str, args: &[u32]) -> u64 {
+    let f = llvm_ir::read(gaps_ir(), sym).expect("read");
+    let mut s = Script::new();
+    let r = llvm_walk::encode(&mut s, &f, "p").expect("encoded");
+    for ((p, a), q) in r.params.iter().zip(args).zip(&f.params) {
+        s.assert(&eq(p, &lit(q.width, u64::from(*a))));
+    }
+    for (n, t) in &r.pre {
+        s.assert_named(n, t);
+    }
+    s.raw(&format!("(check-sat)\n(get-value ({}))", r.ret));
+    let ans = z3().run(s.text()).expect("z3");
+    match responses(&ans.stdout).expect("answers").as_slice() {
+        [Response::Status(sat), Response::Values(v)] if sat == "sat" => match v[0].1 {
+            Val::Bv(b) => b,
+            Val::Bool(_) => panic!("a word"),
+        },
+        other => panic!("{sym}{args:x?}: {other:?}"),
+    }
+}
+
+/// The checker's reading of `llvm.abs` (both flags; the poison of
+/// `is_int_min_poison` is discarded by rustc's select, so every input
+/// has a result), `llvm.bitreverse` and the divisions agrees with native
+/// code, independently of the lifter.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn llvm_reading_of_the_new_operators_agrees_with_native_code() {
+    let sym = |p: &str| {
+        llvm_ir::defines(gaps_ir())
+            .into_iter()
+            .find(|s| demangled(s) == p)
+            .unwrap_or_else(|| panic!("no {p}"))
+    };
+    let (abs, rev, div, div8) = (
+        sym("gaps::ops_abs"),
+        sym("gaps::ops_rev"),
+        sym("gaps::ops_divide"),
+        sym("gaps::ops_divide8"),
+    );
+    let edges = [
+        0,
+        1,
+        0x7f,
+        0x80,
+        0xff,
+        0x8000_0000,
+        0x8000_0001,
+        0xffff_ffff,
+    ];
+    let w = crate::support::words(24, 31);
+    for (i, &x) in edges.iter().chain(&w).enumerate() {
+        let y = w[i % w.len()];
+        let want = gaps::ops_abs(x as i32, y as u8 as i8) as u32;
+        assert_eq!(
+            llvm_result(&abs, &[x, y & 0xff]),
+            u64::from(want),
+            "abs {x:x}"
+        );
+        let want = gaps::ops_rev(x, y as u16, (y >> 16) as u8);
+        let args = [x, y & 0xffff, (y >> 16) & 0xff];
+        assert_eq!(llvm_result(&rev, &args), u64::from(want), "rev {x:x}");
+        let args = [x, y >> (i % 32), y & 0xffff, x & 0xff];
+        let want = gaps::ops_divide(args[0], args[1], args[2] as u16, args[3] as u8);
+        assert_eq!(
+            llvm_result(&div, &args),
+            u64::from(want),
+            "divide {args:x?}"
+        );
+        let want = gaps::ops_divide8(x as u8, y as u8);
+        let args = [x & 0xff, y & 0xff];
+        assert_eq!(
+            llvm_result(&div8, &args),
+            u64::from(want),
+            "divide8 {args:x?}"
+        );
+    }
+}
+
+/// The claims Z3 decides in neither form within its limits, by function
+/// and simulation claim. `ops_divide`'s lift: a 32-bit and a 16-bit
+/// restoring division by a run-time divisor against `bvurem`/`bvudiv`
+/// (alone, at 12 bits it takes Z3 15 s, at 14 bits more than 50 s).
+/// `ops_divide8`'s backend: its PISA-T code against its R-MIR (its lift
+/// proves in under 1 s). Each stays here only while it is undecided: the
+/// test fails if one is refuted, or proves.
+const UNDECIDED: &[(&str, Claim)] = &[
+    ("gaps::ops_divide", Claim::LiftSim),
+    ("gaps::ops_divide8", Claim::BackendSim),
+];
+
+/// Is `c` proved? `false` when Z3 does not decide it within its limits
+/// (its time, or its memory: exit status 101); a refuted or vacuous claim
+/// fails the test.
+fn proved(z3: &recant_smt::solver::Z3, c: &Certificate) -> bool {
+    let v = match cert::prove(z3, c) {
+        Ok(v) => v,
+        Err(e) if e.contains("exit status: 101") => {
+            println!("gaps: {:<40} undecided (the memory limit)", c.name);
+            return false;
+        }
+        Err(e) => panic!("{}: {e}", c.name),
+    };
+    match &v.outcome {
+        Outcome::Proved => {
+            println!(
+                "gaps: {:<40} {:?} proved in {:.3} s",
+                c.name, c.claim, v.secs
+            );
+            true
+        }
+        Outcome::Unknown(why) => {
+            println!("gaps: {:<40} {:?} undecided ({why})", c.name, c.claim);
+            false
+        }
+        Outcome::Refuted(cex) => panic!("{}: refuted; {cex:x?}", c.name),
+        Outcome::Vacuous => panic!("{}: the premises contradict each other", c.name),
+    }
+}
+
+/// Every function of the fixture that lifts: its lift, backend and
+/// backend-back claims, each proved in the whole-run form (for a loop-free
+/// program; the LLVM function unrolled by the lifter's statement) or the
+/// simulation form; but the [`UNDECIDED`] ones, which neither decides and
+/// none refutes.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn gaps_lift_and_backend_certificates() {
+    let z3 = z3();
+    let dir = cert_dir("gaps");
+    let (mut done, mut undecided) = (0, Vec::new());
+    for (sym, f, l) in lifted() {
+        let what = demangled(&sym);
+        let c = l.checked().expect("checked");
+        let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let free = l.headers.is_empty();
+        let wholes: [Option<Certificate>; 3] = match free {
+            true => [
+                Some(whole(&f, &l, &what)),
+                recant_smt::backend_cert::backend(&c, &p, &what).ok(),
+                recant_smt::backend_cert::backend_back(&p, &what).ok(),
+            ],
+            false => [None, None, None],
+        };
+        let sims = [
+            sim_lift::lift(&f, &l, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
+            sim_backend::backend(&c, &p, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
+            sim_backend::backend_back(&c, &p, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
+        ];
+        for (w, s) in wholes.iter().zip(&sims) {
+            let ok = w.as_ref().is_some_and(|w| proved(&z3, w)) || proved(&z3, s);
+            let listed = UNDECIDED.iter().any(|(n, k)| *n == what && *k == s.claim);
+            match (ok, listed) {
+                (true, false) => done += 1,
+                (false, true) => undecided.push(format!("{what} {:?}", s.claim)),
+                (true, true) => panic!("{what} {:?} proves now: take it off UNDECIDED", s.claim),
+                (false, false) => panic!("{what} {:?}: neither form proved", s.claim),
+            }
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(
+        undecided.len(),
+        UNDECIDED.len(),
+        "every listed claim exists"
+    );
+    println!("gaps: {done} claims proved; undecided: {undecided:?}");
+}

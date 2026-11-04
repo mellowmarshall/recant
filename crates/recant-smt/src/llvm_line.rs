@@ -15,8 +15,8 @@ pub(crate) enum Line {
     Skip,
 }
 
-const BINS: [&str; 9] = [
-    "add", "sub", "mul", "and", "or", "xor", "shl", "lshr", "ashr",
+const BINS: [&str; 11] = [
+    "add", "sub", "mul", "and", "or", "xor", "shl", "lshr", "ashr", "udiv", "urem",
 ];
 const BIN_FLAGS: [&str; 4] = ["nuw", "nsw", "exact", "disjoint"];
 const CASTS: [&str; 3] = ["zext", "sext", "trunc"];
@@ -24,7 +24,16 @@ const CAST_FLAGS: [&str; 3] = ["nneg", "nuw", "nsw"];
 const PREDS: [&str; 10] = [
     "eq", "ne", "ugt", "uge", "ult", "ule", "sgt", "sge", "slt", "sle",
 ];
-const INTRINSICS: [&str; 6] = ["fshl", "fshr", "umin", "umax", "smin", "smax"];
+const INTRINSICS: [&str; 8] = [
+    "fshl",
+    "fshr",
+    "umin",
+    "umax",
+    "smin",
+    "smax",
+    "abs",
+    "bitreverse",
+];
 
 /// `ty v` as `v` at the width of `ty`.
 fn typed(s: &str) -> Result<(u32, Arg), String> {
@@ -211,7 +220,13 @@ fn call(name: Option<String>, rest: &str) -> Result<Line, String> {
         .and_then(|c| c.strip_suffix(&format!(".{ret}")))
         .filter(|c| INTRINSICS.contains(c))
         .ok_or(format!("a call of @{callee}"))?;
-    if args.iter().any(|(aw, _, _)| *aw != w) {
+    // `llvm.abs`'s last argument is its `i1` flag, a constant
+    let flag = match (base, args.last()) {
+        ("abs", Some((1, Arg::Int(_), None))) => 1,
+        ("abs", _) => return Err("llvm.abs needs an i1 constant flag".to_string()),
+        _ => 0,
+    };
+    if args[..args.len() - flag].iter().any(|(aw, _, _)| *aw != w) {
         return Err("intrinsic argument widths".to_string());
     }
     let args = args.into_iter().map(|(_, a, r)| (a, r)).collect();

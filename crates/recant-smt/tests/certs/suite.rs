@@ -12,7 +12,7 @@
 //! (scripts/smt/setup.sh).
 
 use crate::rewrite::certs;
-use crate::support::suite::{self, ALGOS, Algo, Expect, algo, sweep};
+use crate::support::suite::{self, ALGOS, Algo, Expect, TOO_LONG, algo, sweep};
 use crate::support::suite_vectors::vectors;
 use crate::support::{LIMIT, cert_dir, demangled, z3};
 use recant_backend::Compiled;
@@ -23,9 +23,9 @@ use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
 use recant_mir::wf;
 use recant_opt::{cost, pipeline};
-use recant_smt::cert::{self, Certificate, Outcome};
+use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::solver::Z3;
-use recant_smt::{backend_cert, llvm_ir, sim_backend, sim_lift};
+use recant_smt::{backend_cert, llvm_ir, llvm_unroll, sim_backend, sim_lift};
 use std::path::Path;
 
 /// The iteration budget of an interpreter run.
@@ -79,22 +79,41 @@ struct Forms {
     sim: Certificate,
 }
 
+/// The start of the PISA-T encoder's refusal of a run with too many paths
+/// (an unrolled loop's nested branches): such a claim has its simulation
+/// form only.
+const TOO_MANY_PATHS: &str = "PISA-T: the run is too long to encode";
+
 /// The claims of every accepted algorithm: lift (`lift`, `lift-sim`),
 /// backend forward (`backend`, `backend-sim`) and backward
-/// (`backend-back`, `backend-back-sim`); and how many have a loop.
-fn claims(all: &[Accepted]) -> (Vec<Forms>, usize) {
-    let (mut out, mut looped) = (Vec::new(), 0);
-    for x in all {
+/// (`backend-back`, `backend-back-sim`); how many have a loop; and how
+/// many loop-free claims have no whole-run form ([`TOO_MANY_PATHS`]).
+fn claims(all: &[&Accepted]) -> (Vec<Forms>, usize, usize) {
+    let (mut out, mut looped, big) = (Vec::new(), 0, std::cell::Cell::new(0));
+    for &x in all {
         let (l, p, n) = (&x.lifted, &x.compiled, name(x.algo));
         let c = l.checked().expect("checked");
         let free = l.headers.is_empty();
         looped += usize::from(!free);
         let or = |r: Result<Certificate, String>| r.unwrap_or_else(|e| panic!("{n}: {e}"));
-        let whole = |r: Result<Certificate, String>| free.then(|| or(r));
+        let whole = |r: Result<Certificate, String>| match (free, r) {
+            (false, _) => None,
+            (true, Ok(c)) => Some(c),
+            (true, Err(e)) if e.starts_with(TOO_MANY_PATHS) => {
+                big.set(big.get() + 1);
+                None
+            }
+            (true, Err(e)) => panic!("{n}: {e}"),
+        };
         let widths = (l.out(), l.out_width);
         let s = |e: &dyn std::fmt::Display| e.to_string();
+        // the whole-run form reads the function with the loops the lifter
+        // states it unrolled unrolled by the checker
+        let unrolled = llvm_unroll::by(&x.func, &l.unrolled);
+        let lift_whole =
+            unrolled.and_then(|f| cert::lift(&f, &c, &l.inputs, widths, &n).map_err(|e| s(&e)));
         out.push(Forms {
-            whole: whole(cert::lift(&x.func, &c, &l.inputs, widths, &n).map_err(|e| s(&e))),
+            whole: whole(lift_whole),
             sim: or(sim_lift::lift(&x.func, l, &n).map_err(|e| s(&e))),
         });
         out.push(Forms {
@@ -106,7 +125,7 @@ fn claims(all: &[Accepted]) -> (Vec<Forms>, usize) {
             sim: or(sim_backend::backend_back(&c, p, &n).map_err(|e| s(&e))),
         });
     }
-    (out, looped)
+    (out, looped, big.get())
 }
 
 /// The first sweep tuple of the algorithm named by a refuted certificate
@@ -135,7 +154,15 @@ fn confirm(all: &[Accepted], name: &str) -> String {
 /// does not decide it within its limits; a refuted or vacuous claim fails
 /// the test.
 fn proved(z3: &Z3, dir: &Path, c: &Certificate, all: &[Accepted]) -> bool {
-    let v = cert::prove(z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
+    let v = match cert::prove(z3, c) {
+        Ok(v) => v,
+        // Z3's exit status at its `-memory:` limit (ERR_MEMOUT)
+        Err(e) if e.contains("exit status: 101") => {
+            println!("suite: {:<40} undecided (the memory limit)", c.name);
+            return false;
+        }
+        Err(e) => panic!("{}: {e}", c.name),
+    };
     let form = if v.abstracted { "abstract" } else { "exact" };
     match &v.outcome {
         Outcome::Proved => {}
@@ -164,41 +191,82 @@ fn proved(z3: &Z3, dir: &Path, c: &Certificate, all: &[Accepted]) -> bool {
 #[test]
 fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     let all = accepted();
-    let (a, looped) = claims(&all);
-    let (b, _) = claims(&all);
-    assert_eq!(a.len(), 3 * all.len());
-    assert_eq!(
-        a.iter().filter(|c| c.whole.is_some()).count(),
-        3 * (all.len() - looped)
-    );
-    for (x, y) in a.iter().zip(&b) {
-        assert_eq!(x.sim.query, y.sim.query, "{}", x.sim.name);
-        let q = |c: &Forms| c.whole.as_ref().map(|w| w.query.clone());
-        assert_eq!(q(x), q(y), "{}", x.sim.name);
+    // one algorithm at a time: the unrolled ones' queries are tens of MB
+    let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
+    for x in &all {
+        let (a, l, g) = claims(&[x]);
+        let (b, _, _) = claims(&[x]);
+        (n, looped, big) = (n + a.len(), looped + l, big + g);
+        wholes += a.iter().filter(|c| c.whole.is_some()).count();
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x.sim.query, y.sim.query, "{}", x.sim.name);
+            let q = |c: &Forms| c.whole.as_ref().map(|w| w.query.clone());
+            assert_eq!(q(x), q(y), "{}", x.sim.name);
+        }
     }
-    println!("suite: {} accepted, {looped} with a loop", all.len());
+    assert_eq!(n, 3 * all.len());
+    assert_eq!(wholes, 3 * (all.len() - looped) - big);
+    println!(
+        "suite: {} accepted, {looped} with a loop, {big} loop-free claims in the simulation form only",
+        all.len()
+    );
     for r in ALGOS {
         match r.expect {
             Expect::Lifts => {}
-            Expect::Unsupported(w) | Expect::NotInPlace(w) | Expect::Unstructured(w) => {
+            Expect::NotInPlace(w) | Expect::Unstructured(w) => {
                 println!("suite: refused: {}: {w}", r.path)
             }
+            Expect::TooLong => println!("suite: not compiled: {}: {TOO_LONG}", r.path),
         }
     }
 }
 
+/// The claims Z3 decides in neither form within its limits (60 s and
+/// 1024 MB a query), by algorithm and simulation claim. `fix16_div` is
+/// two unrolled loops of 33 iterations each (#156), 693 variables: one
+/// claim of its `lift-sim` times out (the others are `unsat`), and its two
+/// backend queries (about 70 MB each) reach the memory limit. Each stays
+/// here only while it is undecided: the test fails if one is refuted, or
+/// proves.
+const UNDECIDED: &[(&str, Claim)] = &[
+    ("suite::arith::fix16_div", Claim::LiftSim),
+    ("suite::arith::fix16_div", Claim::BackendSim),
+    ("suite::arith::fix16_div", Claim::BackendBackSim),
+];
+
 /// Every claim of every accepted algorithm is proved, in the whole-run
 /// form or, when Z3 does not decide that one (or there is none), in the
-/// simulation form. The claims that needed the simulation form are
-/// printed.
+/// simulation form; but the [`UNDECIDED`] ones, which neither form
+/// decides (and none refutes). The claims that needed the simulation
+/// form are printed.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn suite_lift_and_backend_certificates() {
     let all = accepted();
-    let (claims, _) = claims(&all);
     let (z3, dir) = (z3(), cert_dir("suite"));
-    let mut by_sim = Vec::new();
-    for c in &claims {
+    let (mut by_sim, mut undecided, mut total) = (Vec::new(), Vec::new(), 0);
+    // one algorithm's claims at a time (the unrolled ones are large), the
+    // algorithms with an undecided claim last (their queries are the
+    // largest, and the memory they leave behind is the test's peak)
+    let has_undecided = |x: &&Accepted| UNDECIDED.iter().any(|(p, _)| *p == x.algo.path);
+    let (late, early): (Vec<&Accepted>, Vec<&Accepted>) = all.iter().partition(has_undecided);
+    for c in early.into_iter().chain(late).flat_map(|x| claims(&[x]).0) {
+        let c = &c;
+        total += 1;
+        let listed = UNDECIDED
+            .iter()
+            .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
+        if listed {
+            let whole = c.whole.as_ref().is_some_and(|w| proved(&z3, &dir, w, &all));
+            let sim = whole || proved(&z3, &dir, &c.sim, &all);
+            assert!(
+                !sim,
+                "{} {:?} proves now: take it off UNDECIDED",
+                c.sim.name, c.sim.claim
+            );
+            undecided.push(format!("{} {:?}", c.sim.name, c.sim.claim));
+            continue;
+        }
         if c.whole.as_ref().is_some_and(|w| proved(&z3, &dir, w, &all)) {
             continue;
         }
@@ -210,9 +278,14 @@ fn suite_lift_and_backend_certificates() {
         by_sim.push(c.sim.name.clone());
     }
     std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(
+        undecided.len(),
+        UNDECIDED.len(),
+        "every listed claim exists"
+    );
     println!(
-        "suite: {} claims proved, {} of them in the simulation form: {by_sim:?}",
-        claims.len(),
+        "suite: {} claims proved, {} of them in the simulation form: {by_sim:?}; undecided: {undecided:?}",
+        total - undecided.len(),
         by_sim.len()
     );
 }

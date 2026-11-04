@@ -4,7 +4,7 @@
 //! [`Error::Unsupported`] that names it.
 
 use crate::error::Error;
-use crate::llvm::{Bin, Block, Function, Inst, Intrinsic, Op, Operand, Phi, Pred, Term};
+use crate::llvm::{Block, Function, Inst, Operand, Phi, Term};
 
 /// The symbol of `define` line `l` when it is the function `name`: the
 /// symbol `@name` itself, or for a Rust path `a::b` the legacy mangling
@@ -139,10 +139,10 @@ fn implicit_entry(def: &str, sym: &str) -> String {
 }
 
 /// A block being read.
-struct Open {
+pub(crate) struct Open {
     label: String,
-    phis: Vec<Phi>,
-    insts: Vec<Inst>,
+    pub(crate) phis: Vec<Phi>,
+    pub(crate) insts: Vec<Inst>,
 }
 
 impl Open {
@@ -171,7 +171,7 @@ fn strip_metadata(s: &str) -> &str {
 }
 
 /// The parts of `s` between commas outside brackets and parentheses.
-fn parts(s: &str) -> Vec<&str> {
+pub(crate) fn parts(s: &str) -> Vec<&str> {
     let (mut out, mut depth, mut from) = (Vec::new(), 0i32, 0);
     for (i, ch) in s.char_indices() {
         match ch {
@@ -190,7 +190,7 @@ fn parts(s: &str) -> Vec<&str> {
 
 /// The text inside the parentheses that open at byte `open` of `s`, and
 /// the byte after the closing one.
-fn group(s: &str, open: usize) -> Option<(&str, usize)> {
+pub(crate) fn group(s: &str, open: usize) -> Option<(&str, usize)> {
     let mut depth = 0;
     for (i, ch) in s[open..].char_indices() {
         match ch {
@@ -208,13 +208,13 @@ fn group(s: &str, open: usize) -> Option<(&str, usize)> {
 }
 
 /// The last whitespace-separated token of `s`, and the one before it.
-fn last_two(s: &str) -> (Option<&str>, Option<&str>) {
+pub(crate) fn last_two(s: &str) -> (Option<&str>, Option<&str>) {
     let mut t = s.split_whitespace().rev();
     let last = t.next();
     (t.next(), last)
 }
 
-struct Reader {
+pub(crate) struct Reader {
     /// The name the caller gave.
     func: String,
     /// The function's symbol.
@@ -222,7 +222,7 @@ struct Reader {
 }
 
 impl Reader {
-    fn syntax(&self, line: usize, msg: &str) -> Error {
+    pub(crate) fn syntax(&self, line: usize, msg: &str) -> Error {
         Error::Syntax {
             func: self.func.clone(),
             line,
@@ -230,7 +230,7 @@ impl Reader {
         }
     }
 
-    fn unsupported(&self, line: usize, construct: String) -> Error {
+    pub(crate) fn unsupported(&self, line: usize, construct: String) -> Error {
         Error::Unsupported {
             func: self.func.clone(),
             line,
@@ -239,7 +239,7 @@ impl Reader {
     }
 
     /// The width of an integer type of the subset.
-    fn ty(&self, line: usize, t: Option<&str>) -> Result<u32, Error> {
+    pub(crate) fn ty(&self, line: usize, t: Option<&str>) -> Result<u32, Error> {
         let t = t.ok_or_else(|| self.syntax(line, "expected a type"))?;
         match t.strip_prefix('i').and_then(|w| w.parse::<u32>().ok()) {
             Some(w @ (1 | 8 | 16 | 32)) => Ok(w),
@@ -248,7 +248,7 @@ impl Reader {
     }
 
     /// An operand of width `w`.
-    fn operand(&self, line: usize, t: Option<&str>, w: u32) -> Result<Operand, Error> {
+    pub(crate) fn operand(&self, line: usize, t: Option<&str>, w: u32) -> Result<Operand, Error> {
         let t = t.ok_or_else(|| self.syntax(line, "expected an operand"))?;
         if let Some(n) = t.strip_prefix('%') {
             return Ok(Operand::Local(n.trim_matches('"').to_string()));
@@ -267,7 +267,7 @@ impl Reader {
     }
 
     /// A typed operand `ty [attrs] op`: its width and operand.
-    fn typed(&self, line: usize, s: &str) -> Result<(u32, Operand), Error> {
+    pub(crate) fn typed(&self, line: usize, s: &str) -> Result<(u32, Operand), Error> {
         let first = s.split_whitespace().find(|t| !FLAGS.contains(t));
         let w = self.ty(line, first)?;
         let (_, last) = last_two(s);
@@ -321,196 +321,8 @@ impl Reader {
             _ => return Ok(None),
         }))
     }
-
-    /// A value-defining instruction (or a dropped hint), added to `b`.
-    fn inst(&self, line: usize, s: &str, b: &mut Open) -> Result<(), Error> {
-        let (name, rhs) = match s.split_once(" = ") {
-            Some((n, r)) if n.starts_with('%') => (n[1..].trim_matches('"').to_string(), r.trim()),
-            _ => (String::new(), s),
-        };
-        let (op, rest) = rhs.split_once(' ').unwrap_or((rhs, ""));
-        if op == "phi" {
-            return self.phi(line, name, rest, b);
-        }
-        if op == "call" || op.ends_with("tail") {
-            return self.call(line, name, rhs, b);
-        }
-        let (width, arg_width, op) = match op {
-            "add" | "sub" | "mul" | "xor" | "and" | "or" | "shl" | "lshr" | "ashr" => {
-                let [a, c] = parts(rest)[..] else {
-                    return Err(self.syntax(line, "expected two operands"));
-                };
-                let (w, x) = self.typed(line, a)?;
-                let y = self.operand(line, Some(c), w)?;
-                (w, w, Op::Bin(bin(op), x, y))
-            }
-            "icmp" => {
-                let [a, c] = parts(rest)[..] else {
-                    return Err(self.syntax(line, "expected two operands"));
-                };
-                let a = a.split_whitespace().filter(|t| !FLAGS.contains(t));
-                let (p, t) = (
-                    a.clone().next().unwrap_or_default(),
-                    a.skip(1).collect::<Vec<_>>().join(" "),
-                );
-                let p = pred(p).ok_or_else(|| self.syntax(line, "unknown icmp predicate"))?;
-                let (w, x) = self.typed(line, &t)?;
-                let y = self.operand(line, Some(c), w)?;
-                (1, w, Op::Icmp(p, x, y))
-            }
-            "select" => {
-                let [c, x, y] = parts(rest)[..] else {
-                    return Err(self.syntax(line, "expected three operands"));
-                };
-                let (cw, c) = self.typed(line, c)?;
-                let (w, x) = self.typed(line, x)?;
-                let (_, y) = self.typed(line, y)?;
-                if cw != 1 {
-                    return Err(self.unsupported(line, "vector `select`".to_string()));
-                }
-                (w, w, Op::Select(c, x, y))
-            }
-            "zext" | "sext" | "trunc" => {
-                let (from, to) = rest
-                    .split_once(" to ")
-                    .ok_or_else(|| self.syntax(line, "expected `to`"))?;
-                let (fw, x) = self.typed(line, from)?;
-                let tw = self.ty(line, Some(to.trim()))?;
-                let op = match op {
-                    "zext" => Op::Zext(x),
-                    "sext" => Op::Sext(x),
-                    _ => Op::Trunc(x),
-                };
-                (tw, fw, op)
-            }
-            "freeze" => {
-                let (w, x) = self.typed(line, rest)?;
-                (w, w, Op::Freeze(x))
-            }
-            _ => return Err(self.unsupported(line, format!("instruction `{op}`"))),
-        };
-        b.insts.push(Inst {
-            name,
-            width,
-            arg_width,
-            op,
-            line,
-        });
-        Ok(())
-    }
-
-    fn phi(&self, line: usize, name: String, rest: &str, b: &mut Open) -> Result<(), Error> {
-        let open = rest
-            .find('[')
-            .ok_or_else(|| self.syntax(line, "expected `[`"))?;
-        let width = self.ty(line, rest[..open].split_whitespace().last())?;
-        let mut incoming = Vec::new();
-        for p in parts(&rest[open..]) {
-            let inner = p.trim_start_matches('[').trim_end_matches(']');
-            let [v, l] = parts(inner)[..] else {
-                return Err(self.syntax(line, "malformed phi entry"));
-            };
-            let l = l
-                .strip_prefix('%')
-                .ok_or_else(|| self.syntax(line, "expected `%label`"))?;
-            incoming.push((
-                self.operand(line, Some(v), width)?,
-                l.trim_matches('"').to_string(),
-            ));
-        }
-        b.phis.push(Phi {
-            name,
-            width,
-            incoming,
-            line,
-        });
-        Ok(())
-    }
-
-    fn call(&self, line: usize, name: String, s: &str, b: &mut Open) -> Result<(), Error> {
-        let at = s
-            .find('@')
-            .ok_or_else(|| self.unsupported(line, "indirect call".to_string()))?;
-        let open = s[at..]
-            .find('(')
-            .map(|i| at + i)
-            .ok_or_else(|| self.syntax(line, "expected `(`"))?;
-        let callee = &s[at + 1..open];
-        let (args, _) = group(s, open).ok_or_else(|| self.syntax(line, "unclosed `(`"))?;
-        let (_, ret) = last_two(&s[..at]);
-        if callee == "llvm.assume" {
-            // a hint: the code is right without it
-            return Ok(());
-        }
-        let refuse = || self.unsupported(line, format!("call to `@{callee}`"));
-        let base = callee.rsplit_once('.').map(|(b, _)| b).ok_or_else(refuse)?;
-        let f = match base {
-            "llvm.fshl" => Intrinsic::Fshl,
-            "llvm.fshr" => Intrinsic::Fshr,
-            "llvm.umin" => Intrinsic::Umin,
-            "llvm.umax" => Intrinsic::Umax,
-            "llvm.smin" => Intrinsic::Smin,
-            "llvm.smax" => Intrinsic::Smax,
-            _ => return Err(refuse()),
-        };
-        let width = self.ty(line, ret)?;
-        let mut ops = Vec::new();
-        for a in parts(args) {
-            let (w, x) = self.typed(line, a)?;
-            if w != width {
-                return Err(self.syntax(line, "intrinsic operand of another width"));
-            }
-            ops.push(x);
-        }
-        let arity = if matches!(f, Intrinsic::Fshl | Intrinsic::Fshr) {
-            3
-        } else {
-            2
-        };
-        if ops.len() != arity {
-            return Err(self.syntax(line, "wrong number of intrinsic operands"));
-        }
-        b.insts.push(Inst {
-            name,
-            width,
-            arg_width: width,
-            op: Op::Intrinsic(f, ops),
-            line,
-        });
-        Ok(())
-    }
 }
 
 /// The flags an instruction may carry before its type; they only add
 /// poison cases, so the lifter ignores them.
-const FLAGS: &[&str] = &["nuw", "nsw", "exact", "disjoint", "nneg", "samesign"];
-
-fn bin(op: &str) -> Bin {
-    match op {
-        "add" => Bin::Add,
-        "sub" => Bin::Sub,
-        "mul" => Bin::Mul,
-        "xor" => Bin::Xor,
-        "and" => Bin::And,
-        "or" => Bin::Or,
-        "shl" => Bin::Shl,
-        "lshr" => Bin::Lshr,
-        _ => Bin::Ashr,
-    }
-}
-
-fn pred(p: &str) -> Option<Pred> {
-    Some(match p {
-        "eq" => Pred::Eq,
-        "ne" => Pred::Ne,
-        "ugt" => Pred::Ugt,
-        "uge" => Pred::Uge,
-        "ult" => Pred::Ult,
-        "ule" => Pred::Ule,
-        "sgt" => Pred::Sgt,
-        "sge" => Pred::Sge,
-        "slt" => Pred::Slt,
-        "sle" => Pred::Sle,
-        _ => return None,
-    })
-}
+pub(crate) const FLAGS: &[&str] = &["nuw", "nsw", "exact", "disjoint", "nneg", "samesign"];

@@ -8,11 +8,14 @@
 //! flag fails: `nuw`/`nsw` on overflow (`add sub mul shl trunc`), `exact`
 //! when a shift drops a set bit, `disjoint` when the operands share a bit,
 //! `nneg` on a negative operand, `samesign` when the signs differ; a shift
-//! by the width or more; a value outside a `range` attribute. `select` is
-//! poison when its condition or the chosen operand is.
+//! by the width or more; a value outside a `range` attribute; `llvm.abs`
+//! of INT_MIN when its `is_int_min_poison` flag is true; `udiv exact` that
+//! leaves a remainder. `select` is poison when its condition or the chosen
+//! operand is.
 //!
-//! **Undefined behaviour.** A branch on poison and an `llvm.assume` that
-//! is false or poison. These, and parameters outside their `range`, are
+//! **Undefined behaviour.** A branch on poison, an `llvm.assume` that
+//! is false or poison, and a `udiv` or `urem` whose divisor is 0 or
+//! poison (`crate::llvm_walk` states them, with the guard of the block). These, and parameters outside their `range`, are
 //! the preconditions ([`crate::llvm_walk::Reading::pre`]): on any input that breaks one, LLVM
 //! lets the function do anything, so a lifted program may give any word
 //! there. Each is a named assertion of the query, never hidden. A poison
@@ -27,7 +30,7 @@
 //! refused: rustc marks every integer parameter `noundef`.
 
 use crate::llvm_ir::{Arg, Ins, Kind, Range};
-use crate::smtlib::{Script, Sort, app, eq, extract, ite, lit, not, or, sext, zext};
+use crate::smtlib::{Script, Sort, and, app, eq, extract, ite, lit, not, or, sext, zext};
 use std::collections::HashMap;
 
 /// A value: its bits and its poison flag.
@@ -150,15 +153,27 @@ pub(crate) fn inst(s: &mut Script, env: &HashMap<String, V>, i: &Ins) -> Result<
         }
         Kind::Freeze(a) => (operand(env, a, w)?.bits, "false".to_string()),
         Kind::Intrinsic(name, args) => {
+            // `llvm.abs`'s flag is an `i1`; every other argument is `iw`
             let vs = args
                 .iter()
-                .map(|(a, _)| operand(env, a, w))
+                .enumerate()
+                .map(|(k, (a, _))| match (name.as_str(), k) {
+                    ("abs", 1) => operand(env, a, 1),
+                    _ => operand(env, a, w),
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             let mut p: Vec<String> = vs.iter().map(|v| v.poison.clone()).collect();
             for ((_, r), v) in args.iter().zip(&vs) {
                 if let Some(r) = r {
                     p.push(not(&within(&v.bits, w, *r)));
                 }
+            }
+            if let [a, flag] = vs.as_slice()
+                && name == "abs"
+            {
+                // is_int_min_poison: the result at INT_MIN is poison
+                let int_min = eq(&a.bits, &lit(w, 1 << (w - 1)));
+                p.push(and(&[eq(&flag.bits, &lit(1, 1)), int_min]));
             }
             let bits: Vec<&str> = vs.iter().map(|v| v.bits.as_str()).collect();
             (crate::llvm_ops::intrinsic(name, &bits, w)?, or(&p))

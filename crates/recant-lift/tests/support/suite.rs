@@ -55,19 +55,25 @@ impl Native {
 }
 
 /// What the pipeline does with an algorithm: it lifts (and the backend
-/// compiles it), or the lifter refuses it, with the construct or the
-/// reason it names (`recant_lift::Error`, the IR line left out).
+/// compiles it, or refuses it as too long), or the lifter refuses it, with
+/// the reason it names (`recant_lift::Error`, the IR line left out).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Expect {
     /// Lifted, and compiled by the backend.
     Lifts,
-    /// `Error::Unsupported` with this construct.
-    Unsupported(&'static str),
     /// `Error::NotInPlace` with this message.
     NotInPlace(&'static str),
     /// `Error::Unstructured` with this message.
     Unstructured(&'static str),
+    /// Lifted, but the PISA-T program is too long for the backend's 16-bit
+    /// branch offsets (`recant_backend::compile` refuses it with
+    /// [`TOO_LONG`]): checked on native code and the interpreter only.
+    TooLong,
 }
+
+/// The start of the backend's refusal of a program whose branches reach
+/// past a 16-bit offset.
+pub const TOO_LONG: &str = "the program is too long";
 
 /// One algorithm of the suite.
 pub struct Algo {
@@ -181,7 +187,7 @@ pub const ALGOS: &[Algo] = &[
         path: "suite::bits::rev",
         native: Native::One(bits::rev),
         holds: Some(|a, out| out == a[0].reverse_bits()),
-        expect: Expect::Unsupported("call to `@llvm.bitreverse.i32`"),
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::bits::gray_encode",
@@ -227,7 +233,7 @@ pub const ALGOS: &[Algo] = &[
         path: "suite::arith::abs",
         native: Native::One(|x| arith::abs(x as i32) as u32),
         holds: Some(|a, out| out == (a[0] as i32).wrapping_abs() as u32),
-        expect: Expect::Unsupported("call to `@llvm.abs.i32`"),
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::arith::avg_floor",
@@ -249,7 +255,7 @@ pub const ALGOS: &[Algo] = &[
         native: Native::Two(arith::gcd),
         holds: Some(|a, out| out == euclid(a[0], a[1])),
         expect: Expect::Unstructured(
-            "a loop of more than one block (`%bb13` jumps back to `%bb11.outer`)",
+            "a loop inside a loop (`%bb11` inside the loop at `%bb11.outer`)",
         ),
     },
     Algo {
@@ -266,14 +272,14 @@ pub const ALGOS: &[Algo] = &[
             }
             u64::from(out) == if m <= 1 { 0 } else { r }
         }),
-        expect: Expect::Unsupported("instruction `urem`"),
+        expect: Expect::TooLong,
     },
     Algo {
         path: "suite::arith::collatz_steps",
         native: Native::Two(arith::collatz_steps),
         holds: None,
         expect: Expect::NotInPlace(
-            "the next value of `%n.sroa.0.011` is not an in-place update of it",
+            "the next value of `%n.sroa.0.011` is not an in-place update of it, and it has no trip-count bound the lifter can state (a constant trip count, or a word shifted to zero)",
         ),
     },
     Algo {
@@ -295,7 +301,7 @@ pub const ALGOS: &[Algo] = &[
         path: "suite::arith::fix16_div",
         native: Native::Two(|a, b| arith::fix16_div(a as i32, b as i32) as u32),
         holds: Some(|a, out| out == fix16_div_64(a[0] as i32, a[1] as i32) as u32),
-        expect: Expect::Unsupported("call to `@llvm.abs.i32`"),
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::hash::xorshift32",
@@ -379,9 +385,7 @@ pub const ALGOS: &[Algo] = &[
         path: "suite::checksum::crc32c_word",
         native: Native::Two(checksum::crc32c_word),
         holds: Some(|a, out| out == crc32c_bytes(a[0], &a[1].to_le_bytes())),
-        expect: Expect::NotInPlace(
-            "the next value of `%crc.sroa.0.06` is not an in-place update of it",
-        ),
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::checksum::crc32c_byte",
@@ -404,7 +408,7 @@ pub const ALGOS: &[Algo] = &[
         path: "suite::checksum::fletcher16_byte",
         native: Native::Two(|s, b| u32::from(checksum::fletcher16_byte(s as u16, b as u8))),
         holds: None,
-        expect: Expect::Unsupported("instruction `urem`"),
+        expect: Expect::Lifts,
     },
 ];
 

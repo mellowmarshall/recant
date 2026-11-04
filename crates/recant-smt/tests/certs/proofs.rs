@@ -17,6 +17,7 @@ use recant_mir::ir::Dir;
 use recant_mir::wf;
 use recant_smt::cert::{self, Certificate, Claim, LiftError, Outcome};
 use recant_smt::llvm_ir;
+use recant_smt::llvm_unroll;
 use recant_smt::llvm_walk;
 use recant_smt::model::Val;
 use recant_smt::rmir::{EncodeError, Target, encode};
@@ -119,6 +120,8 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
     for (sym, l) in lifted() {
         let what = demangled(&sym);
         let f = llvm_ir::read(ir::ir(), &sym).unwrap_or_else(|e| panic!("{what}: {e}"));
+        // the loops the lifter unrolled, unrolled by the checker
+        let f = llvm_unroll::by(&f, &l.unrolled).unwrap_or_else(|e| panic!("{what}: {e}"));
         let c = l.checked().expect("checked");
         match cert::lift(&f, &c, &l.inputs, (l.out(), l.out_width), &what) {
             Ok(cert) => certs.push(cert),
@@ -148,10 +151,11 @@ fn lift_preconditions_exclude_no_valid_input() {
     let z3 = z3();
     let mut checked = 0;
     for sym in llvm_ir::defines(ir::ir()) {
-        if recant_lift::lift(ir::ir(), &sym).is_err() {
+        let Ok(l) = recant_lift::lift(ir::ir(), &sym) else {
             continue;
-        }
+        };
         let f = llvm_ir::read(ir::ir(), &sym).expect("read");
+        let f = llvm_unroll::by(&f, &l.unrolled).expect("unrolled");
         let mut s = Script::new();
         let Ok(r) = llvm_walk::encode(&mut s, &f, "p") else {
             continue;

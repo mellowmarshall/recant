@@ -1,7 +1,9 @@
 //! The control-flow facts the structuring needs: block indices, the
 //! self-loops (a block that jumps to itself is a loop of one block), the
 //! immediate post-dominator of each branch (where its two arms meet), and
-//! the users of each value. Any other cycle is refused.
+//! the users of each value. Any other cycle is refused: the lifter unrolls
+//! every other loop first (`crate::unroll`). A stop block (`Term::Stop`)
+//! ends no arm, so every block post-dominates it.
 
 use crate::error::Error;
 use crate::llvm::{Function, Operand, Term};
@@ -67,7 +69,7 @@ impl Cfg {
         }
         Ok(Cfg {
             index,
-            ipdom: ipdoms(&fwd),
+            ipdom: ipdoms(&fwd, &stops(f)),
             self_loop,
             uses: uses(f),
         })
@@ -100,16 +102,23 @@ fn back_edge(g: &[Vec<usize>]) -> Option<(usize, usize)> {
     None
 }
 
+/// Which blocks stop the run (`Term::Stop`).
+fn stops(f: &Function) -> Vec<bool> {
+    f.blocks.iter().map(|b| b.term == Term::Stop).collect()
+}
+
 /// The immediate post-dominator of each block of the acyclic graph `g`
-/// (`None` for a block whose only post-dominator is the exit).
-fn ipdoms(g: &[Vec<usize>]) -> Vec<Option<usize>> {
+/// (`None` for a block whose only post-dominator is the exit). A stop
+/// block keeps every block as a post-dominator: no run goes on from it,
+/// so it constrains no join.
+fn ipdoms(g: &[Vec<usize>], stop: &[bool]) -> Vec<Option<usize>> {
     let n = g.len();
     let all: BTreeSet<usize> = (0..n).collect();
     let mut pdom: Vec<BTreeSet<usize>> = vec![all; n];
     let mut changed = true;
     while changed {
         changed = false;
-        for v in (0..n).rev() {
+        for v in (0..n).rev().filter(|&v| !stop[v]) {
             let mut s = g[v]
                 .iter()
                 .map(|&w| pdom[w].clone())
@@ -153,7 +162,7 @@ fn uses(f: &Function) -> HashMap<String, Vec<Use>> {
         match &blk.term {
             Term::CondBr(c, _, _) => add(c, Use::Other(b)),
             Term::Ret(v) => add(v, Use::Other(b)),
-            Term::Br(_) => {}
+            Term::Br(_) | Term::Stop => {}
         }
     }
     out

@@ -77,6 +77,31 @@ pub enum Intrinsic {
     Smin,
     /// `llvm.smax`
     Smax,
+    /// `llvm.abs` (its `is_int_min_poison` flag dropped: the word it gives
+    /// at INT_MIN, INT_MIN, refines the poison the flag allows there).
+    Abs,
+    /// `llvm.bitreverse`
+    Bitreverse,
+}
+
+impl Intrinsic {
+    /// The number of value operands (`llvm.abs`'s flag left out).
+    pub fn arity(self) -> usize {
+        match self {
+            Intrinsic::Fshl | Intrinsic::Fshr => 3,
+            Intrinsic::Abs | Intrinsic::Bitreverse => 1,
+            _ => 2,
+        }
+    }
+}
+
+/// An unsigned division (`crate::divide`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Div {
+    /// `udiv`: the quotient.
+    Udiv,
+    /// `urem`: the remainder.
+    Urem,
 }
 
 /// What an instruction computes.
@@ -98,13 +123,16 @@ pub enum Op {
     Freeze(Operand),
     /// A call of an intrinsic.
     Intrinsic(Intrinsic, Vec<Operand>),
+    /// `udiv a, b` or `urem a, b`: not one expression, but a reversible
+    /// restoring division (`crate::divide`).
+    Div(Div, Operand, Operand),
 }
 
 impl Op {
     /// The operands, in order.
     pub fn operands(&self) -> Vec<&Operand> {
         match self {
-            Op::Bin(_, a, b) | Op::Icmp(_, a, b) => vec![a, b],
+            Op::Bin(_, a, b) | Op::Icmp(_, a, b) | Op::Div(_, a, b) => vec![a, b],
             Op::Select(c, a, b) => vec![c, a, b],
             Op::Zext(a) | Op::Sext(a) | Op::Trunc(a) | Op::Freeze(a) => vec![a],
             Op::Intrinsic(_, args) => args.iter().collect(),
@@ -149,6 +177,10 @@ pub enum Term {
     CondBr(Operand, String, String),
     /// `ret iN v`.
     Ret(Operand),
+    /// Not LLVM: where an unrolled loop would run one iteration more than
+    /// the lifter unrolled (`crate::unroll`). The lifted program stops
+    /// there with `SAssert`, so it never gives a wrong word.
+    Stop,
 }
 
 /// A basic block.
@@ -172,7 +204,7 @@ impl Block {
         match &self.term {
             Term::Br(l) => vec![l],
             Term::CondBr(_, t, f) => vec![t, f],
-            Term::Ret(_) => vec![],
+            Term::Ret(_) | Term::Stop => vec![],
         }
     }
 }

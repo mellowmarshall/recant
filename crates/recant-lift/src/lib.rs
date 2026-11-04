@@ -1,14 +1,19 @@
 #![doc = include_str!("../README.md")]
 
+pub mod bound;
 pub mod cfg;
+pub mod divide;
 pub mod embed;
 pub mod error;
 pub mod inplace;
 pub mod llvm;
 pub mod ops;
 pub mod parse;
+pub mod parse_inst;
 pub mod relation;
+pub mod unroll;
 pub mod walk;
 
 pub use embed::{FUEL, Lifted, Stats, lift};
 pub use error::Error;
+pub use unroll::Unrolled;

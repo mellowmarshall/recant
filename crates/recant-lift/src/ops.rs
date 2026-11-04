@@ -16,9 +16,12 @@
 //! - `zext`, `freeze`: the operand. `trunc`: masked. `sext` from `v`:
 //!   `((a ^ s) - s)` masked to `w`, `s = 2^(v-1)`.
 //! - `llvm.fshl(a, b, k)`: `(a << k) | (b >> (w - k))`, masked; `fshr`
-//!   the mirror; `umin`/`umax`/`smin`/`smax`: a select on a compare.
+//!   the mirror; `umin`/`umax`/`smin`/`smax`: a select on a compare;
+//!   `llvm.abs`: `(a ^ m) - m` with `m` the sign word; `llvm.bitreverse`:
+//!   one masked shift per bit.
+//! - `udiv`, `urem`: no single expression; `crate::divide` steps them.
 
-use crate::llvm::{Bin, Intrinsic, Pred};
+use crate::llvm::{Bin, Inst, Intrinsic, Op, Pred};
 use recant_syntax::ast::{BinOp, Expr, ExprKind, Name, ShiftOp};
 use recant_syntax::span::Span;
 
@@ -50,7 +53,7 @@ pub fn not(a: Expr) -> Expr {
     mk(ExprKind::Not(Box::new(a)))
 }
 
-fn shift(op: ShiftOp, a: Expr, k: u32) -> Expr {
+pub(crate) fn shift(op: ShiftOp, a: Expr, k: u32) -> Expr {
     mk(ExprKind::Shift(op, Box::new(a), k))
 }
 
@@ -62,7 +65,7 @@ fn mk(kind: ExprKind) -> Expr {
 }
 
 /// `e` masked to width `w` (no mask at 32).
-fn fit(e: Expr, w: u32) -> Expr {
+pub(crate) fn fit(e: Expr, w: u32) -> Expr {
     if w >= 32 {
         e
     } else {
@@ -148,7 +151,9 @@ pub fn icmp(p: Pred, w: u32, a: &Arg, b: &Arg) -> Expr {
     }
 }
 
-/// `select c, a, b`.
+/// `select c, a, b`: `b ^ (c * (a ^ b))`, with `c` 0 or 1 (Z3 decides the
+/// product of a 0-or-1 word at once; a mask `(0 - c) & d` it does not
+/// take apart as fast, and the 32-step CRC-32C lift goes undecided).
 pub fn select(c: Expr, a: Expr, b: Expr) -> Expr {
     let diff = bin(BinOp::Xor, a, b.clone());
     bin(BinOp::Xor, b, bin(BinOp::Mul, c, diff))
@@ -170,9 +175,42 @@ pub fn trunc(a: Expr, to: u32) -> Expr {
 
 /// An intrinsic call at width `w`.
 pub fn intrinsic(f: Intrinsic, w: u32, args: &[Arg]) -> Expr {
-    let [a, b, rest @ ..] = args else {
-        return lit(0);
-    };
+    match (f, args) {
+        (Intrinsic::Abs, [a]) => abs(&a.e, w),
+        (Intrinsic::Bitreverse, [a]) => bitreverse(&a.e, w),
+        (_, [a, b, rest @ ..]) => binary_intrinsic(f, w, a, b, rest),
+        _ => lit(0),
+    }
+}
+
+/// `llvm.abs` at width `w`: `(a ^ m) - m` masked, `m` the sign word
+/// (`0 - (a >> (w - 1))`, masked). At INT_MIN it gives INT_MIN, the
+/// wrapped negation, which `is_int_min_poison` true also allows.
+fn abs(a: &Expr, w: u32) -> Expr {
+    let sign = fit(
+        bin(BinOp::Sub, lit(0), shift(ShiftOp::Right, a.clone(), w - 1)),
+        w,
+    );
+    fit(
+        bin(BinOp::Sub, bin(BinOp::Xor, a.clone(), sign.clone()), sign),
+        w,
+    )
+}
+
+/// `llvm.bitreverse` at width `w`: bit `i` moved to bit `w - 1 - i`, one
+/// masked shift per bit, the disjoint words or-ed.
+fn bitreverse(a: &Expr, w: u32) -> Expr {
+    (0..w)
+        .map(|i| {
+            let bit = bin(BinOp::And, shift(ShiftOp::Right, a.clone(), i), lit(1));
+            shift(ShiftOp::Left, bit, w - 1 - i)
+        })
+        .reduce(|x, y| bin(BinOp::Or, x, y))
+        .unwrap_or_else(|| lit(0))
+}
+
+/// The funnel shifts and the min/max intrinsics.
+fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Expr {
     let pick = |p: Pred| select(icmp(p, w, a, b), a.e.clone(), b.e.clone());
     match (f, rest) {
         (Intrinsic::Fshl, [n]) => by_amount(w, n, true, |k| match k {
@@ -203,6 +241,53 @@ pub fn intrinsic(f: Intrinsic, w: u32, args: &[Arg]) -> Expr {
         (Intrinsic::Smax, _) => pick(Pred::Sgt),
         _ => lit(0),
     }
+}
+
+/// The expression of `inst` on its operands `args` (in order), or `None`
+/// for a division, which is no single expression (`crate::divide`).
+pub fn of(inst: &Inst, args: &[Arg]) -> Option<Expr> {
+    let (w, aw) = (inst.width, inst.arg_width);
+    let arg = |i: usize| args.get(i).map(|a| a.e.clone()).unwrap_or_else(|| lit(0));
+    Some(match &inst.op {
+        Op::Bin(op, _, _) => binary(*op, w, args.first()?, args.get(1)?),
+        Op::Icmp(p, _, _) => icmp(*p, aw, args.first()?, args.get(1)?),
+        Op::Select(..) => select(arg(0), arg(1), arg(2)),
+        Op::Zext(_) | Op::Freeze(_) => arg(0),
+        Op::Sext(_) => sext(arg(0), aw, w),
+        Op::Trunc(_) => trunc(arg(0), w),
+        Op::Intrinsic(f, _) => intrinsic(*f, w, args),
+        Op::Div(..) => return None,
+    })
+}
+
+/// The value of `e` when it reads no variable (the R-MIR word operators:
+/// wrapping `+ - *`, `==` and unsigned `<` as 0 or 1, logical `!`).
+pub fn eval(e: &Expr) -> Option<u32> {
+    Some(match &e.kind {
+        ExprKind::Lit(v) => *v,
+        ExprKind::Var(_) => return None,
+        ExprKind::Not(a) => u32::from(eval(a)? == 0),
+        ExprKind::Shift(op, a, k) => {
+            let a = eval(a)?;
+            match op {
+                ShiftOp::Left => a.checked_shl(*k).unwrap_or(0),
+                ShiftOp::Right => a.checked_shr(*k).unwrap_or(0),
+            }
+        }
+        ExprKind::Bin(op, a, b) => {
+            let (a, b) = (eval(a)?, eval(b)?);
+            match op {
+                BinOp::Add => a.wrapping_add(b),
+                BinOp::Sub => a.wrapping_sub(b),
+                BinOp::Mul => a.wrapping_mul(b),
+                BinOp::Xor => a ^ b,
+                BinOp::And => a & b,
+                BinOp::Or => a | b,
+                BinOp::Eq => u32::from(a == b),
+                BinOp::Lt => u32::from(a < b),
+            }
+        }
+    })
 }
 
 /// The number of nodes of `e`.

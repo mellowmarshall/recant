@@ -14,7 +14,7 @@ fn sum_loop() -> String {
 fn usage_errors_say_one_line() {
     let f = sum_loop();
     let f = f.as_str();
-    let wrong: [&[&str]; 22] = [
+    let wrong: [&[&str]; 24] = [
         &[],
         &["frobnicate", f],
         &["check"],
@@ -37,6 +37,8 @@ fn usage_errors_say_one_line() {
         &["build", f, "-o", f],
         &["check", "--", f, "--json"],
         &["run", f, "--engine", "emu", "--steps", "0x100000000"],
+        &["check", f, "--opt"],
+        &["mir", f, "--opt", "--opt"],
     ];
     for args in wrong {
         let r = recant(args);

@@ -13,6 +13,7 @@ use recant_emu::trace::step_pc;
 use recant_mir::interp::{Stop, run as interp};
 use recant_mir::ir::{Dir, Module};
 use recant_mir::{lower::lower, wf};
+use recant_opt::pass::optimize;
 use recant_syntax::diag::Diagnostic;
 use recant_syntax::render::human_all;
 use recant_syntax::runs::Outcome;
@@ -35,10 +36,12 @@ pub fn report(file: &str, ds: &[Diagnostic], src: &str) {
     }
 }
 
-/// The checked program of `src`, lowered to R-MIR.
-pub fn module(file: &str, src: &str) -> Result<Module, Exit> {
+/// The checked program of `src`, lowered to R-MIR; with `opt`, its linear
+/// regions rewritten (`recant_opt::pass::optimize`).
+pub fn module(file: &str, src: &str, opt: bool) -> Result<Module, Exit> {
     let ds = match recant_syntax::parse(src) {
         Ok(p) => match lower(&p) {
+            Ok(m) if opt => return Ok(optimize(&m).0),
             Ok(m) => return Ok(m),
             Err(ds) => ds,
         },

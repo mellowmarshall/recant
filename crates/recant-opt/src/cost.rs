@@ -1,0 +1,94 @@
+//! The cost measure (issue #150): the number of R-MIR word operations
+//! (updates and swaps) and the number of PISA-T instructions the backend
+//! emits for the whole module (`recant_backend::compile`, the static
+//! program size, every target the program reaches: `main`, each
+//! procedure and each inverted procedure). Energy for the adiabatic target
+//! is not a cost here: until the simulation gate (#23) closes, any energy
+//! figure is UNCALIBRATED.
+//!
+//! The order search (`crate::synth`) needs the cost of one step before any
+//! module exists: [`estimate`] asks the backend's own instruction
+//! selection (`recant_backend::select`), so no instruction count is
+//! written here.
+
+use crate::emit;
+use crate::synth::Step;
+use recant_backend::select::{Mode, Sel};
+use recant_backend::spill::V;
+use recant_mir::ir::{Instr, Module, Value};
+use recant_mir::wf;
+
+/// A module's cost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cost {
+    /// R-MIR word operations: updates and swaps, in every procedure.
+    pub rmir: usize,
+    /// PISA-T instructions, or `None` when the backend refuses the module.
+    pub pisa: Option<usize>,
+}
+
+impl Cost {
+    /// Is `self` a strict improvement on `before`: neither count rises
+    /// and one falls? A module the backend refuses improves on nothing
+    /// that it compiles.
+    pub fn improves(&self, before: &Cost) -> bool {
+        let pisa_ok = match (self.pisa, before.pisa) {
+            (Some(a), Some(b)) => a <= b,
+            (None, Some(_)) => false,
+            (_, None) => true,
+        };
+        let drops = self.rmir < before.rmir
+            || matches!((self.pisa, before.pisa), (Some(a), Some(b)) if a < b);
+        pisa_ok && self.rmir <= before.rmir && drops
+    }
+}
+
+/// The R-MIR word operations of `m`.
+pub fn rmir(m: &Module) -> usize {
+    m.procs
+        .iter()
+        .chain(std::iter::once(&m.main))
+        .flat_map(|p| &p.blocks)
+        .flat_map(|b| &b.body)
+        .filter(|i| matches!(i, Instr::Update { .. } | Instr::Swap { .. }))
+        .count()
+}
+
+/// The cost of a well-formed module (`None` when it is not one).
+pub fn of(m: &Module) -> Option<Cost> {
+    let c = wf::check(m).ok()?;
+    Some(Cost {
+        rmir: rmir(m),
+        pisa: recant_backend::compile(&c)
+            .ok()
+            .map(|p| p.program.machine.prog.len()),
+    })
+}
+
+/// The backend's selection of one step on slot registers (each slot's
+/// value is its own register), with no cap on its temporaries: the number
+/// of PISA-T operations. The estimate takes a swap as one operation (the
+/// backend emits `SWAP`); the module's real count decides
+/// (`crate::pass`).
+pub fn estimate(s: &Step) -> u32 {
+    if let Step::Swap(..) = s {
+        return 1;
+    }
+    let slots = match s {
+        Step::Xor { slot, terms, .. } => terms.iter().map(|(j, _)| *j).chain([*slot]).max(),
+        Step::Rot { slot, .. } | Step::Swap(slot, _) => Some(*slot),
+    };
+    let mut cur: Vec<Value> = (0..=slots.unwrap_or(0) as u32).map(Value).collect();
+    let mut next = cur.len() as u32;
+    let mut fresh = || {
+        next += 1;
+        Value(next)
+    };
+    let Some(Instr::Update { op, src, e, .. }) = emit::instr(s, &mut cur, &mut fresh) else {
+        return 0;
+    };
+    let reg = |v: Value| V::Var(v.0 as usize);
+    let mut sel = Sel::new(&reg, Mode::Uncompute { cap: u32::MAX });
+    sel.update(op, reg(src), &e);
+    sel.finish().map_or(u32::MAX, |ops| ops.len() as u32)
+}

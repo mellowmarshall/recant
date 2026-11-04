@@ -1,11 +1,13 @@
-# recant-smt: SMT certificates, slices 1 to 5
+# recant-smt: SMT certificates, slices 1 to 5, and the rewrite certificate
 
 recant-smt (issues #137, #139, #144, #146 and #148, part of #12) proves with an SMT
 solver that four real transformations keep the meaning of real programs:
 the R-MIR inverter (`recant_mir::invert`), the LLVM-IR lifter
 (`crates/recant-lift`), the backend (`crates/recant-backend`, R-MIR to
 PISA-T) and the lowering (`recant_mir::lower`, checked against the core.bend
-terms of the same program, the semantics of record). This file is the crate's documentation (the crate root includes
+terms of the same program, the semantics of record). The `rewrite`
+certificate (issue #150) proves the rewrites of the linear-region pass
+(`crates/recant-opt`). This file is the crate's documentation (the crate root includes
 it).
 
 | Module | Role |
@@ -30,6 +32,7 @@ it).
 | `core_exec`, `core_seg` | core.bend's `exec` in QF_BV (fuel, budget and stops); a term cut at its `if`s and loops, one segment |
 | `lower_cert`, `sim_lower`, `sim_lower_calls` | The `lower` certificates: loop-free procedures whole, every procedure by simulation; its call sites |
 | `lower_pairing` | The labels the lowering states for each `if` and loop, and the check the fuel argument needs |
+| `rewrite_cert` | The `rewrite` certificate: a rewritten block against the block it replaces |
 | `solver` | The pinned Z3 binary, run with time and memory limits |
 | `model` | Reading the solver's answers and models |
 
@@ -648,6 +651,34 @@ summary that matched any call of the procedure would prove it. Negative
 control: the quarter round's R-MIR against its inverse's terms is refuted
 by both certificates.
 
+## The rewrite certificate (`rewrite_cert`, issue #150)
+
+A pass that rewrites code inside blocks (the linear-region pass of
+`crates/recant-opt`) must keep the meaning of every block it changes.
+`rewrite_cert::rewrite` takes the module before and the module after. The
+two must have the same store and procedures, and in each procedure the
+same blocks with the same heads, the same tail labels and kind, and the
+same calls (procedure and direction, in order); else the certificate is
+refused. For each block that differs, one query: from free words for the
+head's values (and a free entry label for a conditional entry), under the
+entry assertion,
+
+- each call of the new block gets the same words as the same call of the
+  old one;
+- the new block leaves by the same label (the same choice at a
+  conditional jump);
+- its tail passes the same words.
+
+The calls are not inlined: call `k` of both blocks gets one free outcome.
+A call's outcome is a function of its words, so the claim, which holds
+for every outcome, holds for the real one, and by induction on `k` both
+blocks' real outcomes agree. So blocks in loops and recursive procedures
+are certified like any other. The two blocks are encoded with
+`rmir_block` and `rmir_word`, the words every R-MIR certificate uses; the
+pass's own linear reading is not used. The pass's tests certify every
+candidate it makes, kept or not, and every optimized program against its
+original (Tests, `rewrite`).
+
 ## Tests
 
 `tests/certs` is one test binary. The tests that run the solver are
@@ -777,10 +808,30 @@ by both certificates.
   inverse, are refuted, and the interpreter and native execution confirm
   each counterexample.
 
-**Mutation check.** A wrong rewrite in the real inverter, lifter or backend makes
-its certificate fail with a counterexample. This is shown by mutant runs
-(patch the pass, run the `proofs`, `backend`, `sim` or `lift_sim` test,
-revert),
+- `optimized` (no solver): the linear-region pass on every real program
+  (each example's module and each lifted function): the table of regions,
+  kept rewrites, R-MIR word operations and PISA-T instructions before and
+  after (printed; the totals are `support::LINEAR_REGIONS`,
+  `CANDIDATES`, `KEPT`, `CHANGED_PROGRAMS`). The optimized programs run
+  as the originals on the interpreter (forward from the run lines' and
+  deterministic starts, stops included, and backward) and compiled on
+  `recant-emu`, both ways. Every region's map agrees with the interpreter
+  run of the region's instructions alone. Near misses: no region holds a
+  `+=`, `-=`, call, rotation by a value or an operand that reads a value
+  under `+ - * == <` or `!`, and `expressions.rc`'s `|` of operands that
+  share bits ends a region.
+- `rewrite`: the `rewrite` certificate of every candidate the pass makes
+  (by slots, and PMH for word-aligned regions), kept or not, against the
+  module it rewrites; of every optimized program against its original;
+  and `backend-sim`, `backend-back-sim` and `invert-sim` of every
+  optimized program. Near misses: one rewritten shift amount off by one
+  (`qr_a`) is refuted, and the interpreter confirms it on the program's
+  own starts; a rewrite that changes a block's head is refused.
+
+**Mutation check.** A wrong rewrite in the real inverter, lifter, backend
+or linear-region pass makes its certificate fail with a counterexample.
+This is shown by mutant runs (patch the pass, run the `proofs`,
+`backend`, `sim`, `lift_sim` or `rewrite` test, revert),
 recorded on the issue, not by a fault hook in the passes: a hook in
 production code to make them wrong on purpose would be test-only code in
 a real pass.

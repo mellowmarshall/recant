@@ -15,10 +15,10 @@ pub fn usage() -> String {
     format!(
         "usage:
   recant check FILE.rc [--json]
-  recant mir FILE.rc
-  recant build FILE.rc [-o OUT.s]
+  recant mir FILE.rc [--opt]
+  recant build FILE.rc [-o OUT.s] [--opt]
   recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
-                     [--fuel N] [--budget N] [--steps N]
+                     [--fuel N] [--budget N] [--steps N] [--opt]
   recant --help
 
   After `--` every argument is a file; `-` is a file named `-`.
@@ -36,6 +36,9 @@ pub fn usage() -> String {
   --fuel N   mir only: core.bend fuel (default {DEFAULT_FUEL})
   --budget N mir only: core.bend iteration budget (default {DEFAULT_BUDGET})
   --steps N  emu only: the emulator's step limit, a word (default {DEFAULT_STEPS})
+  --opt      mir, build, run: first rewrite the R-MIR's linear regions (recant-opt), each
+             kept only when the operation count drops; the solver certifies the rewrites
+             of the real programs at test time, not of this file
 "
     )
 }
@@ -76,17 +79,21 @@ pub enum Cmd {
         /// Diagnostics as JSON on stdout.
         json: bool,
     },
-    /// `mir FILE`.
+    /// `mir FILE [--opt]`.
     Mir {
         /// The file.
         file: String,
+        /// Rewrite the linear regions first.
+        opt: bool,
     },
-    /// `build FILE [-o OUT]`.
+    /// `build FILE [-o OUT] [--opt]`.
     Build {
         /// The file.
         file: String,
         /// The output file; `None` is stdout.
         out: Option<String>,
+        /// Rewrite the linear regions first.
+        opt: bool,
     },
     /// `run FILE ...`.
     Run {
@@ -94,6 +101,8 @@ pub enum Cmd {
         file: String,
         /// The options.
         opts: RunOpts,
+        /// Rewrite the linear regions first.
+        opt: bool,
     },
 }
 
@@ -101,9 +110,10 @@ pub enum Cmd {
 fn flags(cmd: &str) -> &'static [&'static str] {
     match cmd {
         "check" => &["--json"],
-        "mir" => &[],
-        "build" => &["-o="],
+        "mir" => &["--opt"],
+        "build" => &["-o=", "--opt"],
         _ => &[
+            "--opt",
             "--store=",
             "--backward",
             "--engine=",
@@ -181,14 +191,19 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             file,
             json: get("--json").is_some(),
         },
-        "mir" => Cmd::Mir { file },
+        "mir" => Cmd::Mir {
+            file,
+            opt: get("--opt").is_some(),
+        },
         "build" => Cmd::Build {
             file,
             out: val("-o").map(String::from),
+            opt: get("--opt").is_some(),
         },
         _ => Cmd::Run {
             file,
             opts: run_opts(&val, get("--backward").is_some())?,
+            opt: get("--opt").is_some(),
         },
     }))
 }

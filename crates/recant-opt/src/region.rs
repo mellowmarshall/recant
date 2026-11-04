@@ -1,0 +1,174 @@
+//! Linear regions: the maximal runs of a block's instructions that the
+//! linear reading takes (`crate::linear`), each with the affine map it is
+//! on the words of the store variables it touches (its slots).
+//!
+//! A value of a block lives in one store variable: the head defines one
+//! value per variable in store order, an update's result takes its
+//! source's variable, a swap's `dst.0` takes the variable of `src.0` (and
+//! holds the word of `src.1`), and a call's results take the variables in
+//! store order. A block whose tail does not pass each variable's value in
+//! its own place is left alone (the backend refuses such a block too).
+
+use crate::gf2::{Affine, Bits, Mat, Mat32};
+use crate::linear::{self, Form};
+use recant_mir::ir::{Block, Instr, Proc, Value};
+use std::collections::HashMap;
+
+/// A linear region of a procedure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Region {
+    /// The block's index in the procedure.
+    pub block: usize,
+    /// The first instruction of the region in the block's body.
+    pub start: usize,
+    /// One past its last instruction.
+    pub end: usize,
+    /// The store variables it reads or writes, ascending (its slots).
+    pub slots: Vec<usize>,
+    /// The value each slot holds when the region starts.
+    pub inputs: Vec<Value>,
+    /// The value each slot holds when it ends.
+    pub outputs: Vec<Value>,
+    /// The region's meaning on its slots' bits (32 per slot, in slot order).
+    pub map: Affine,
+}
+
+impl Region {
+    /// The 32 × 32 block of the map from slot `j` to slot `i`.
+    pub fn block32(&self, i: usize, j: usize) -> Mat32 {
+        block32(&self.map.m, i, j)
+    }
+}
+
+/// The 32 × 32 block of `m` from slot `j` to slot `i`.
+pub fn block32(m: &Mat, i: usize, j: usize) -> Mat32 {
+    std::array::from_fn(|r| m.rows[32 * i + r].word(j))
+}
+
+/// A region being read: the forms of every variable's word over the
+/// block's variables' bits at its start.
+struct Open {
+    start: usize,
+    forms: Vec<Form>,
+    inputs: Vec<Value>,
+    touched: Vec<bool>,
+}
+
+/// Every linear region of `p`, whose module has `vars` store variables.
+pub fn find(p: &Proc, vars: usize) -> Vec<Region> {
+    let mut out = Vec::new();
+    for (k, b) in p.blocks.iter().enumerate() {
+        if let Some(rs) = in_block(k, b, vars) {
+            out.extend(rs);
+        }
+    }
+    out
+}
+
+/// The regions of block `k`, or `None` when its tail does not pass each
+/// variable's value in its place.
+fn in_block(k: usize, b: &Block, vars: usize) -> Option<Vec<Region>> {
+    let n = 32 * vars;
+    let mut live: Vec<Value> = b.head.values().to_vec();
+    if live.len() != vars {
+        return None;
+    }
+    let mut slot: HashMap<Value, usize> = live.iter().enumerate().map(|(i, v)| (*v, i)).collect();
+    let mut out = Vec::new();
+    let mut open: Option<Open> = None;
+    for (at, ins) in b.body.iter().enumerate() {
+        let mut run = open.take().unwrap_or_else(|| Open {
+            start: at,
+            forms: (0..vars).map(|j| Form::input(n, j)).collect(),
+            inputs: live.clone(),
+            touched: vec![false; vars],
+        });
+        if step(&mut run, ins, &slot, n) {
+            open = Some(run);
+        } else if run.start < at {
+            out.push(close(k, run, at, &live));
+        }
+        // the variables of the values the instruction defines
+        match ins {
+            Instr::Update { dst, src, .. } => {
+                let s = slot[src];
+                slot.insert(*dst, s);
+                live[s] = *dst;
+            }
+            Instr::Swap { dst, src } => {
+                let (a, c) = (slot[&src.0], slot[&src.1]);
+                slot.insert(dst.0, a);
+                slot.insert(dst.1, c);
+                live[a] = dst.0;
+                live[c] = dst.1;
+            }
+            Instr::Call { results, .. } => {
+                for (s, v) in results.iter().enumerate() {
+                    slot.insert(*v, s);
+                    live[s] = *v;
+                }
+            }
+        }
+    }
+    if let Some(run) = open {
+        out.push(close(k, run, b.body.len(), &live));
+    }
+    (b.tail.values() == live.as_slice()).then_some(out)
+}
+
+/// Read `ins` into the open region: `false` (and `run` unchanged) when it
+/// is not linear.
+fn step(run: &mut Open, ins: &Instr, slot: &HashMap<Value, usize>, n: usize) -> bool {
+    let forms = &run.forms;
+    let read = |v: Value| forms[slot[&v]].clone();
+    match ins {
+        Instr::Update { op, src, e, .. } => {
+            let s = slot[src];
+            let Some(f) =
+                linear::expr(e, n, &read).and_then(|fe| linear::update(*op, &forms[s], &fe))
+            else {
+                return false;
+            };
+            run.forms[s] = f;
+            run.touched[s] = true;
+            e.each_value(&mut |v| run.touched[slot[&v]] = true);
+        }
+        Instr::Swap { src, .. } => {
+            let (a, c) = (slot[&src.0], slot[&src.1]);
+            run.forms.swap(a, c);
+            run.touched[a] = true;
+            run.touched[c] = true;
+        }
+        Instr::Call { .. } => return false,
+    }
+    true
+}
+
+/// The region of `run`, which ends before instruction `end`, with the
+/// values `live` at its end.
+fn close(block: usize, run: Open, end: usize, live: &[Value]) -> Region {
+    let slots: Vec<usize> = (0..run.touched.len()).filter(|s| run.touched[*s]).collect();
+    let n = 32 * slots.len();
+    let mut rows = Vec::with_capacity(n);
+    let mut c = Bits::zero(n);
+    for (i, s) in slots.iter().enumerate() {
+        let f = &run.forms[*s];
+        for r in 0..32 {
+            let mut row = Bits::zero(n);
+            for (j, t) in slots.iter().enumerate() {
+                row.set_word(j, f.rows[r].word(*t));
+            }
+            rows.push(row);
+        }
+        c.set_word(i, f.k);
+    }
+    Region {
+        block,
+        start: run.start,
+        end,
+        inputs: slots.iter().map(|s| run.inputs[*s]).collect(),
+        outputs: slots.iter().map(|s| live[*s]).collect(),
+        slots,
+        map: Affine { m: Mat { rows }, c },
+    }
+}

@@ -208,14 +208,14 @@ pub fn compiled_examples() -> Vec<Built> {
 }
 
 /// Every procedure of the examples (the tables and `main`s).
-pub const EXAMPLE_PROCEDURES: usize = 25;
+pub const EXAMPLE_PROCEDURES: usize = 28;
 /// Of those, the ones with a loop or a recursive call (in them or in a
 /// callee), which slice 1's encoder refuses: `called_loop.rc` (`count`,
 /// `main`), `fibonacci.rc` (`fib`, `main`), `rec_in_loop.rc` (`r`,
 /// `main`), `loop_stops.rc`, `nested_loops.rc` and `sum_loop.rc` `main`.
 pub const EXAMPLE_LOOPS: usize = 9;
 /// The run lines of the examples (`// run:`), with their stated results.
-pub const RUN_LINES: usize = 27;
+pub const RUN_LINES: usize = 29;
 /// Every function of the fixture that lifts.
 pub const LIFTED_FUNCTIONS: usize = 21;
 /// Of those, the ones with a loop: `qr_rounds_a`, `ops_loop`, `ops_loops`,
@@ -313,3 +313,58 @@ pub fn built() -> (Vec<Built>, Vec<(String, recant_backend::Error)>) {
     }
     (out, refused)
 }
+
+/// A real program for the linear-region pass (`recant-opt`): an example's
+/// module (its `main` and table), or a lifted function; with start
+/// stores (the run lines', then deterministic words, then for a lifted
+/// function two of small words, so a loop counted by an input runs).
+pub struct Real {
+    /// What it is.
+    pub name: String,
+    /// The module.
+    pub module: Module,
+    /// The start stores.
+    pub starts: Vec<Vec<u32>>,
+}
+
+/// Every real program: the examples, then the lifted functions.
+pub fn real_programs() -> Vec<Real> {
+    let mut out = Vec::new();
+    for ex in examples() {
+        let n = ex.module.vars.len();
+        let mut starts: Vec<Vec<u32>> = ex.runs.iter().map(|r| r.start.clone()).collect();
+        starts.extend(
+            words(8 * n + 1, 31)
+                .chunks_exact(n)
+                .take(8)
+                .map(<[u32]>::to_vec),
+        );
+        out.push(Real {
+            name: ex.file,
+            module: ex.module,
+            starts,
+        });
+    }
+    for (sym, l) in lifted() {
+        let n = l.inputs.len() as u32;
+        let mut starts = lifted_starts(&l);
+        starts.push(l.store(&vec![1; n as usize]));
+        starts.push(l.store(&(2..n + 2).collect::<Vec<u32>>()));
+        out.push(Real {
+            name: format!("lifted {}", demangled(&sym)),
+            module: l.module.clone(),
+            starts,
+        });
+    }
+    out
+}
+
+/// The linear regions the pass finds in the real programs.
+pub const LINEAR_REGIONS: usize = 349;
+/// The candidate rewrites it makes of them (by slots, and PMH for the
+/// word-aligned ones).
+pub const CANDIDATES: usize = 500;
+/// The rewrites it keeps (the module's cost drops).
+pub const KEPT: usize = 51;
+/// The real programs it changes.
+pub const CHANGED_PROGRAMS: usize = 17;

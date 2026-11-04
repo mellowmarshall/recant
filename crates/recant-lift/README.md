@@ -178,10 +178,12 @@ so a toolchain whose optimizer folds one away fails loudly.
   `suite` (apart from the fixture, so the fixture's counts stay), and the
   table `tests/support/suite.rs` gives, for each algorithm, its native
   function, an independent check of its output where one exists, and
-  whether it lifts or the exact reason it is refused. Every accepted
+  whether it lifts or the exact reason it is refused; a test requires a
+  row for every function of the suite's IR. Every accepted
   algorithm runs on native code, the R-MIR interpreter and the emulator,
-  forward and backward, on the published vectors (RFC 3720's CRC-32C
-  examples, the FNV draft's test strings, OEIS A006577, ...) and a seeded
+  forward and backward, on the test vectors (published ones: RFC 3720's
+  CRC-32C examples, the FNV draft's test strings, pcg-c's outputs, OEIS
+  A006577, ...; and two Adler-32 runs against the workloads' Adler-32) and a seeded
   sweep (the edge tuples, then `SWEEP` random tuples); the three give the
   same words. recant-smt certifies them (`tests/certs/suite.rs`).
 

@@ -890,7 +890,7 @@ folding is not a rule: it is `recant_mir::eval` itself.
   query has the same text when built twice (no solver). With `--opt`'s
   passes, the op counts before and after are printed, each changed
   program is proved against its original (`rewrite`), and the original
-  and the optimized program run as native code on the published vectors
+  and the optimized program run as native code on the vectors
   and the sweep, forward and backward, on the interpreter and the
   emulator.
 

@@ -7,7 +7,7 @@
 //! the kept files. `--opt` on the suite: the op counts before and after
 //! (printed for the record), each optimized program proved against its
 //! original by the `rewrite` certificate, and run against native code on
-//! the published vectors and the sweep. The counts come from the table,
+//! the vectors and the sweep. The counts come from the table,
 //! not from constants here. Needs Z3 for the proofs
 //! (scripts/smt/setup.sh).
 

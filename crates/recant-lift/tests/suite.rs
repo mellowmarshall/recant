@@ -2,8 +2,8 @@
 //! algorithm of `crates/recant-lift-suite`, compiled by rustc to LLVM IR
 //! (no IR is committed), lifted to R-MIR, compiled by recant-backend to
 //! PISA-T, and run on three engines: native code, the R-MIR interpreter
-//! and the recant-emu emulator, forward and backward. On every published
-//! test vector (`support/suite_vectors.rs`) and on the seeded sweep
+//! and the recant-emu emulator, forward and backward. On every test
+//! vector (`support/suite_vectors.rs`) and on the seeded sweep
 //! (`support/suite.rs`, `SWEEP`
 //! random tuples after the edge tuples), the three give the same word,
 //! every ancilla ends 0, and each backward run gives the start back.
@@ -105,13 +105,91 @@ fn agree(a: &Algo, b: &Built, args: &[u32]) -> u32 {
     want
 }
 
-/// The suite has at least 20 algorithms, and the table holds exactly the
-/// suite crate's `pub fn`s, read from the source file of each module that
-/// `lib.rs` declares (a module from another crate's source, by `#[path]`,
-/// is not the suite's); each is `#[inline(never)]`, so it stays a
-/// function of its own in the IR.
+/// The Rust path of a symbol of the suite's IR: rustc's v0 mangling
+/// (`_RNv` and one `Nt` per module, the crate `C` with its
+/// disambiguator, then the length-prefixed names) or the legacy one
+/// (`_ZN`, the names, `17h<hash>E`). `None` for any other symbol.
+fn path_of(sym: &str) -> Option<String> {
+    let mut rest = if let Some(r) = sym.strip_prefix("_RNv") {
+        let r = r.trim_start_matches("Nt").strip_prefix('C')?;
+        r.strip_prefix('s')
+            .map_or(Some(r), |r| r.split_once('_').map(|(_, r)| r))?
+    } else {
+        sym.strip_prefix("_ZN")?
+    };
+    let mut parts = Vec::new();
+    while let Some(n) = rest.find(|c: char| !c.is_ascii_digit()).filter(|n| *n > 0) {
+        let len: usize = rest[..n].parse().ok()?;
+        let part = rest.get(n..n + len)?;
+        if part.len() == 17 && part.starts_with('h') && rest[n + len..] == *"E" {
+            break;
+        }
+        parts.push(part);
+        rest = &rest[n + len..];
+    }
+    (rest.is_empty() || rest == "E").then(|| parts.join("::"))
+}
+
+/// The public functions of a module's source, with whether each is
+/// `#[inline(never)]`: every `fn` whose qualifiers (`const`, `unsafe`,
+/// `async`, `extern "…"`) follow a `pub` (or `pub(…)`), line comments
+/// left out.
+fn public_fns(text: &str) -> Vec<(String, bool)> {
+    let code: Vec<&str> = text
+        .lines()
+        .map(|l| l.split("//").next().unwrap_or(""))
+        .collect();
+    let words: Vec<&str> = code.iter().flat_map(|l| l.split_whitespace()).collect();
+    let qualifier =
+        |w: &str| matches!(w, "const" | "unsafe" | "async" | "extern") || w.starts_with('"');
+    let mut out = Vec::new();
+    for i in (0..words.len()).filter(|&i| words[i] == "fn" && i + 1 < words.len()) {
+        let mut j = i;
+        while j > 0 && qualifier(words[j - 1]) {
+            j -= 1;
+        }
+        if j > 0 && words[j - 1].starts_with("pub") {
+            let name = words[i + 1].split(['(', '<']).next().unwrap_or_default();
+            out.push((
+                name.to_string(),
+                j > 1 && words[j - 2] == "#[inline(never)]",
+            ));
+        }
+    }
+    out
+}
+
+/// The table holds exactly the suite's functions, by two independent
+/// reads:
+/// - the IR: every `define` of the suite's IR in the crate `suite` has a
+///   row, and every row a `define` (the workloads' Adler-32,
+///   `suite::adler32`, from another crate's source by `#[path]`, is not
+///   the suite's);
+/// - the source: every public function of each module that `lib.rs`
+///   declares (not by `#[path]`) has a row and is `#[inline(never)]`.
+///   rustc emits a small public function only where it is called (it may
+///   be inlined across crates), so a `pub const fn` without the attribute
+///   is not in the IR; the source read catches it.
+///
+/// The totals are not pinned: the IR and the source decide them, so a
+/// function added or removed on all sides changes no number here.
 #[test]
-fn the_table_holds_every_algorithm_of_the_suite() {
+fn the_table_holds_every_function_of_the_suite() {
+    let table: BTreeSet<String> = ALGOS.iter().map(|a| a.path.to_string()).collect();
+    assert_eq!(table.len(), ALGOS.len(), "a path twice in the table");
+    let defines: BTreeSet<String> = suite::ir()
+        .lines()
+        .filter(|l| l.starts_with("define "))
+        .filter_map(|l| l.split(" @").nth(1)?.split('(').next())
+        .map(|sym| match path_of(sym.trim_matches('"')) {
+            Some(p) => p,
+            // a symbol of the crate that does not read is a failure, not a skip
+            None if sym.contains("5suite") => panic!("unread suite symbol {sym}"),
+            None => sym.to_string(),
+        })
+        .filter(|p| p.starts_with("suite::") && !p.starts_with("suite::adler32::"))
+        .collect();
+    assert_eq!(defines, table, "the IR's defines against the table");
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../recant-lift-suite/src");
     let lib = std::fs::read_to_string(format!("{dir}/lib.rs")).expect("lib.rs");
     let lines: Vec<&str> = lib.lines().collect();
@@ -127,17 +205,15 @@ fn the_table_holds_every_algorithm_of_the_suite() {
             continue;
         }
         let text = std::fs::read_to_string(format!("{dir}/{m}.rs")).expect("a module");
-        let fns = text.matches("\npub fn ").count();
-        let marked = text.matches("#[inline(never)]\npub fn ").count();
-        assert_eq!(fns, marked, "{m}.rs: a `pub fn` without `#[inline(never)]`");
-        for part in text.split("\npub fn ").skip(1) {
-            let name = part.split('(').next().expect("a name");
+        for (name, marked) in public_fns(&text) {
+            assert!(marked, "suite::{m}::{name} is not #[inline(never)]");
             source.insert(format!("suite::{m}::{name}"));
         }
     }
-    let table: BTreeSet<String> = ALGOS.iter().map(|a| a.path.to_string()).collect();
-    assert_eq!(table.len(), ALGOS.len(), "a path twice in the table");
-    assert_eq!(source, table);
+    assert_eq!(
+        source, table,
+        "the source's public functions against the table"
+    );
     assert!(ALGOS.len() >= 20, "{} algorithms", ALGOS.len());
 }
 
@@ -235,13 +311,14 @@ fn native_code_meets_the_independent_checks() {
     }
 }
 
-/// Every published vector holds on native code, and on the interpreter
+/// Every vector holds on native code (54 published values, and 2
+/// Adler-32 runs against the workloads' Adler-32), and on the interpreter
 /// and the emulator for every step of its run that the pipeline accepts
 /// (`agree` at each step). A vector that needs a refused algorithm is
 /// checked on native code only; one with no step (FNV-1a of "", the
 /// offset basis) checks nothing on the engines and is counted apart.
 #[test]
-fn published_vectors_on_the_three_engines() {
+fn vectors_on_the_three_engines() {
     let all = built();
     let (mut three, mut native_only, mut no_step) = (0, 0, 0);
     let total = vectors().len();

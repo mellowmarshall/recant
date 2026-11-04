@@ -1,6 +1,9 @@
-//! The differential suite's published test vectors (issue #154): each a
-//! run of one or more of the suite's functions (`suite.rs`) and the
-//! result its source states. Each vector is written here once.
+//! The differential suite's test vectors (issue #154): each a run of one
+//! or more of the suite's functions (`suite.rs`) and its result. 54 are
+//! published values, each written here once; 2 take their result from a
+//! reference implementation, the workloads' Adler-32 (its published
+//! value of "Wikipedia" is checked in recant-workloads; the fox string's
+//! is not published).
 
 use recant_lift_suite::{adler32, hash};
 
@@ -8,8 +11,9 @@ use recant_lift_suite::{adler32, hash};
 /// words, it gives the result.
 pub type Engine<'a> = &'a mut dyn FnMut(&str, &[u32]) -> u32;
 
-/// A published test vector: a run of one or more of the suite's
-/// functions, and the result its source states.
+/// A test vector: a run of one or more of the suite's functions, and the
+/// result its source states (a publication, or a reference
+/// implementation).
 pub struct Vector {
     /// The source and the input.
     pub source: &'static str,
@@ -169,7 +173,7 @@ const PCG32SI_42: [u32; 6] = [
     0x9b47_b7b3,
 ];
 
-/// Every published test vector.
+/// Every test vector.
 pub fn vectors() -> Vec<Vector> {
     fn v(source: &'static str, want: u32, run: impl Fn(Engine) -> u32 + 'static) -> Vector {
         Vector {
@@ -201,11 +205,13 @@ pub fn vectors() -> Vec<Vector> {
     for (what, data, want) in OAAT {
         out.push(v(what, want, move |e| oaat(e, data)));
     }
-    // the workloads' Adler-32 holds the published value of "Wikipedia"
-    // (recant-workloads/tests/deflate_fixtures.rs); here it is the reference
+    // against a reference implementation, not a published value: the
+    // workloads' Adler-32, whose published value of "Wikipedia" is checked
+    // in recant-workloads/tests/deflate_fixtures.rs; the fox's is not
+    // published
     for data in [&b"Wikipedia"[..], OAAT[1].1] {
         out.push(v(
-            "Adler-32 against the workloads' Adler-32 (RFC 1950)",
+            "Adler-32 against the workloads' Adler-32 (a reference, not published)",
             adler32::checksum(data),
             move |e| fold_bytes(e, "suite::checksum::adler32_byte", 1, data),
         ));

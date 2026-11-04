@@ -1,0 +1,107 @@
+//! `--opt` on its three paths (`recant_cli::certify`): without Z3 it
+//! rewrites with the sampled check only and warns on stderr; with the
+//! pinned Z3 every kept rewrite is proved, and a rewrite whose
+//! certificate does not prove is refused. The two solver tests are
+//! `#[ignore]` (scripts/smt/setup.sh fetches Z3).
+
+use crate::support::{examples, examples_dir, no_tools, recant, recant_tools};
+use recant_cli::certify::{NO_Z3, proves};
+use recant_cli::exit::Exit;
+use recant_mir::ir::{Expr, Instr, Module};
+use recant_mir::{lower::lower, print::print};
+use recant_opt::pass::{optimize, optimize_checked};
+use recant_smt::solver::Z3;
+
+/// The lowered example `file`.
+fn lowered(file: &str) -> Module {
+    let src = std::fs::read_to_string(examples_dir().join(file)).expect("the example");
+    lower(&recant_syntax::parse(&src).expect("parses")).expect("checks")
+}
+
+/// The path of example `file`.
+fn path(file: &str) -> String {
+    examples_dir().join(file).display().to_string()
+}
+
+#[test]
+fn without_the_solver_opt_warns_and_rewrites_by_sampling() {
+    let m = lowered("linear_layer.rc");
+    let r = recant_tools(&["mir", &path("linear_layer.rc"), "--opt"], &no_tools());
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    assert!(
+        r.err.starts_with(NO_Z3) && r.err.contains("not certified"),
+        "{r:?}"
+    );
+    assert_eq!(r.out, print(&optimize(&m).0));
+    assert_ne!(r.out, print(&m), "the region is rewritten");
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn with_the_solver_every_kept_rewrite_is_proved() {
+    for ex in examples() {
+        let p = ex.path.to_str().expect("UTF-8 path");
+        let m = lower(&recant_syntax::parse(&ex.src).expect("parses")).expect("checks");
+        let r = recant(&["mir", p, "--opt"]);
+        assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{}", ex.file);
+        // every rewrite the pass keeps proves, so none is refused
+        assert_eq!(r.out, print(&optimize(&m).0), "{}", ex.file);
+    }
+    let run = recant(&[
+        "run",
+        &path("linear_layer.rc"),
+        "--store",
+        "1,2,3,4",
+        "--opt",
+    ]);
+    let want = "[113465480, 269338240, 100673541, 8392192]\n";
+    assert_eq!((run.out.as_str(), run.err.as_str()), (want, ""));
+}
+
+/// The first literal of `m`'s `main`, plus one.
+fn literal_off_by_one(m: &mut Module) -> bool {
+    fn bump(e: &mut Expr) -> bool {
+        match e {
+            Expr::Lit(k) => {
+                *k = k.wrapping_add(1);
+                true
+            }
+            Expr::Bin(_, a, b) => bump(a) || bump(b),
+            Expr::Not(a) | Expr::Shift(_, a, _) => bump(a),
+            Expr::Val(_) => false,
+        }
+    }
+    m.main
+        .blocks
+        .iter_mut()
+        .flat_map(|b| &mut b.body)
+        .any(|i| match i {
+            Instr::Update { e, .. } => bump(e),
+            _ => false,
+        })
+}
+
+/// The check `--opt` runs with the solver refuses a rewrite whose
+/// certificate does not prove: each candidate of `linear_layer.rc`, with
+/// its constant one off, is refuted, so the pass keeps nothing; the real
+/// candidates prove.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn with_the_solver_a_rewrite_that_does_not_prove_is_refused() {
+    let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
+    let m = lowered("linear_layer.rc");
+    let (mut real, mut refused) = (0, 0);
+    let (kept, _) = optimize_checked(&m, &mut |before, c| {
+        real += usize::from(proves(&z3, before, &c.module).is_ok());
+        let mut wrong = c.module.clone();
+        assert!(literal_off_by_one(&mut wrong), "the rewrite has a constant");
+        let why = proves(&z3, before, &wrong).expect_err("a wrong constant is refuted");
+        refused += usize::from(why.contains("Refuted"));
+        false
+    });
+    assert_eq!(kept, m, "nothing is kept");
+    assert!(
+        real > 0 && real == refused,
+        "{real} proved, {refused} refused"
+    );
+}

@@ -60,6 +60,9 @@ pub enum Claim {
     /// [`Claim::Lower`] by simulation, loops and recursion included
     /// ([`crate::sim_lower::lower_sim`]).
     LowerSim,
+    /// A rewritten block equals the block it replaces
+    /// ([`crate::rewrite_cert::rewrite`]).
+    Rewrite,
 }
 
 impl Claim {
@@ -75,6 +78,7 @@ impl Claim {
             Claim::LiftSim => "lift-sim",
             Claim::Lower => "lower",
             Claim::LowerSim => "lower-sim",
+            Claim::Rewrite => "rewrite",
         }
     }
 }

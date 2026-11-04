@@ -7,6 +7,7 @@ calls them; every rule, table and message is in its stage crate:
 |---|---|---|
 | Parse and check, diagnostics | `crates/recant-syntax` | `parse`, `parse_checked`, `render::human_all`, `render::json_all` |
 | Lower to R-MIR, its form, its text | `crates/recant-mir` | `lower::lower`, `wf::check`, `print::print` |
+| Rewrite the linear regions (`--opt`) | `crates/recant-opt`, `crates/recant-smt` | `pass::optimize`, `pass::optimize_checked`; `rewrite_cert::rewrite`, `cert::prove` |
 | Run on R-MIR | `crates/recant-mir` | `interp::run` (core.bend's `exec`: fuel, budget, stops) |
 | Compile to PISA-T | `crates/recant-backend` | `compile` |
 | Run on the emulator | `crates/recant-backend`, `crates/recant-emu` | `Compiled::load`, `Compiled::run` (a hard step limit) |
@@ -24,14 +25,26 @@ the synopsis, the flags with their defaults and the exit codes
   `spec/lang/DIAGNOSTICS.md`. With `--json`, stdout gets exactly
   `recant_syntax::render::json_all` of the diagnostics (`[]` for a clean
   file) and stderr nothing.
-- `recant mir FILE.rc`: print the R-MIR of the program (`recant_mir::print`).
-- `recant build FILE.rc [-o OUT.s]`: the PISA-T v0.1 assembly of the
+- `recant mir FILE.rc [--opt]`: print the R-MIR of the program (`recant_mir::print`).
+- `recant build FILE.rc [-o OUT.s] [--opt]`: the PISA-T v0.1 assembly of the
   program, on stdout or in `OUT.s`; `recant-emu` assembles and runs it.
 - `recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
-  [--fuel N] [--budget N] [--steps N]`: run `main` and print one line, the
+  [--fuel N] [--budget N] [--steps N] [--opt]`: run `main` and print one line, the
   RESULT of a `// run:` line (`recant_syntax::runs::Outcome`): the final
   store `[w0, w1, ...]` in decimal, or `stop REASON`. `--backward` runs the
   inverse program, so from a run's final store it gives the start store.
+
+With `--opt`, `mir`, `build` and `run` first rewrite the program's linear
+regions (`src/certify.rs`, over `recant_opt::pass`). A rewrite is kept
+only when neither the R-MIR nor the PISA-T count rises and one falls.
+When the pinned Z3 is there (`recant_smt::solver::Z3::from_env`: under
+`RECANT_TOOLS`, its SHA-256 and version checked), each kept rewrite must
+be proved by the `rewrite` certificate; one that does not prove is
+refused, with a line on stderr. Without Z3 the rewrites have only the
+pass's sampled check, and stderr says that they are not certified
+(`certify::NO_Z3`); the exit code is the same. `--opt` is off by
+default, so the default output stays the program the other certificates
+are about (`crates/recant-opt/README.md`, Integration).
 
 ## The two engines
 
@@ -69,17 +82,22 @@ error; a closed stderr loses the message, never the exit code.
 `CARGO_TARGET_TMPDIR`:
 
 - `examples.rs`: every `// run:` line of `spec/lang/examples`, read with
-  `recant_syntax::runs` (the one source of the results). Both engines give
+  `recant_syntax::runs` (the one source of the results), as written and
+  with `--opt`. Both engines give
   the stated result forward; a finished line also runs backward from its
   result to its start on both, and with no fuel stops with `SFuel`;
   backward from each line's start the two engines agree. A line that stops with `SFuel` gives on the
   emulator what R-MIR gives with more fuel and budget. `build` output
   assembles in `recant-emu`, `-o` writes the same text, and `mir` prints
-  `recant_mir::print` of the lowered program.
+  `recant_mir::print` of the lowered program; with `--opt`, of the
+  optimized one.
 - `diagnostics.rs`: `check --json` prints exactly the library's JSON for
   real examples with mistakes that give every code of
   `recant_syntax::diag::CODES`, and for the clean examples; the human form
   and the exit codes; `mir`, `build` and `run` stop at diagnostics.
+- `opt.rs`: `--opt` without Z3 (the warning, and the sampled rewrite)
+  and, `#[ignore]`d, with the pinned Z3: every example's kept rewrites
+  prove, and a rewrite with a wrong constant is refused.
 - `usage.rs`: usage errors, the help text and the exit-code table.
 
 ## Open design points

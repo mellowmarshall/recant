@@ -29,10 +29,27 @@ fn exit(code: Option<i32>) -> Exit {
 
 /// Run `recant` with `args`.
 pub fn recant<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Ran {
-    let o = Command::new(env!("CARGO_BIN_EXE_recant"))
+    ran(Command::new(env!("CARGO_BIN_EXE_recant")).args(args))
+}
+
+/// A tools directory with no Z3 in it (`RECANT_TOOLS` for the runs that
+/// must not find the solver).
+pub fn no_tools() -> PathBuf {
+    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("no-tools");
+    std::fs::create_dir_all(&d).expect("an empty directory");
+    d
+}
+
+/// Run `recant` with `args` and `RECANT_TOOLS` set to `tools`.
+pub fn recant_tools<S: AsRef<std::ffi::OsStr>>(args: &[S], tools: &Path) -> Ran {
+    ran(Command::new(env!("CARGO_BIN_EXE_recant"))
         .args(args)
-        .output()
-        .expect("the binary runs");
+        .env("RECANT_TOOLS", tools))
+}
+
+/// What the command gave.
+fn ran(c: &mut Command) -> Ran {
+    let o = c.output().expect("the binary runs");
     let text = |b: Vec<u8>| String::from_utf8(b).expect("UTF-8");
     Ran {
         code: exit(o.status.code()),

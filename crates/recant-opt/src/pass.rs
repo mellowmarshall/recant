@@ -1,0 +1,235 @@
+//! The pass: every linear region of every procedure, its candidate
+//! rewrites (by slots, and PMH when it is word-aligned), and the one kept
+//! when the module's cost drops (`crate::cost::Cost::improves`).
+
+use crate::cost::{self, Cost};
+use crate::emit;
+use crate::region::{self, Region};
+use crate::sample;
+use crate::synth::{self, Step};
+use recant_mir::ir::{Instr, Module, Proc, Value};
+use std::collections::HashMap;
+
+/// A procedure of a module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Procedure `i` of the table.
+    Proc(usize),
+    /// `main`.
+    Main,
+}
+
+impl Place {
+    /// Every procedure of `m`: the table, then `main`.
+    pub fn all(m: &Module) -> Vec<Place> {
+        (0..m.procs.len())
+            .map(Place::Proc)
+            .chain([Place::Main])
+            .collect()
+    }
+
+    /// The procedure in `m`.
+    pub fn of(self, m: &Module) -> &Proc {
+        match self {
+            Place::Proc(i) => &m.procs[i],
+            Place::Main => &m.main,
+        }
+    }
+
+    fn of_mut(self, m: &mut Module) -> &mut Proc {
+        match self {
+            Place::Proc(i) => &mut m.procs[i],
+            Place::Main => &mut m.main,
+        }
+    }
+}
+
+/// How a candidate was synthesized (`crate::synth`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    /// Each changed slot written once, in the best order.
+    Slots,
+    /// Patel–Markov–Hayes on the word matrix.
+    Pmh,
+}
+
+/// A candidate rewrite of one region: the module with it.
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    /// How it was made.
+    pub method: Method,
+    /// The module with the region rewritten.
+    pub module: Module,
+    /// The region's new instructions.
+    pub code: Vec<Instr>,
+    /// The value each slot ends with in them.
+    pub ends: Vec<Value>,
+}
+
+/// What the pass did with one region.
+#[derive(Clone, Debug)]
+pub struct Rewrite {
+    /// The procedure's name.
+    pub proc: String,
+    /// The region.
+    pub region: Region,
+    /// Is its map word-aligned?
+    pub aligned: bool,
+    /// The module's cost before.
+    pub before: Cost,
+    /// The cheapest candidate's method and the module's cost with it.
+    pub best: Option<(Method, Cost)>,
+    /// Was it kept?
+    pub accepted: bool,
+}
+
+/// The largest value of `p`, defined or read.
+fn max_value(p: &Proc) -> u32 {
+    let mut top = 0;
+    let mut see = |v: Value| top = top.max(v.0);
+    for b in &p.blocks {
+        b.head.values().iter().for_each(|v| see(*v));
+        for i in &b.body {
+            match i {
+                Instr::Update { dst, .. } => see(*dst),
+                Instr::Swap { dst, .. } => {
+                    see(dst.0);
+                    see(dst.1);
+                }
+                Instr::Call { results, .. } => results.iter().for_each(|v| see(*v)),
+            }
+        }
+    }
+    top
+}
+
+/// The candidate of `method` that replaces region `r` of `place` in `m`
+/// by `steps`: their instructions define fresh values, and the rest of
+/// the block reads each slot's last value.
+pub fn rewrite(m: &Module, place: Place, r: &Region, method: Method, steps: &[Step]) -> Candidate {
+    let mut out = m.clone();
+    let p = place.of_mut(&mut out);
+    let mut next = max_value(p);
+    let mut fresh = || {
+        next += 1;
+        Value(next)
+    };
+    let (code, ends) = emit::instrs(steps, &r.inputs, &mut fresh);
+    let map: HashMap<Value, Value> = r
+        .outputs
+        .iter()
+        .zip(&ends)
+        .filter(|(a, b)| a != b)
+        .map(|(a, b)| (*a, *b))
+        .collect();
+    let b = &mut p.blocks[r.block];
+    let at = r.start + code.len();
+    b.body.splice(r.start..r.end, code.iter().cloned());
+    emit::rename_rest(b, at, &map);
+    Candidate {
+        method,
+        module: out,
+        code,
+        ends,
+    }
+}
+
+/// The candidates for region `r` of `place` in `m`.
+pub fn candidates(m: &Module, place: Place, r: &Region) -> Vec<Candidate> {
+    let n = r.slots.len();
+    let est: synth::Estimate = &cost::estimate;
+    let mut out = Vec::new();
+    if let Some(steps) = synth::by_slots(&r.map, n, est) {
+        out.push(rewrite(m, place, r, Method::Slots, &steps));
+    }
+    if let Some(steps) = (n <= 64).then(|| synth::pmh(&r.map, n)).flatten() {
+        out.push(rewrite(m, place, r, Method::Pmh, &steps));
+    }
+    out
+}
+
+/// Every region of `place` in `m`.
+pub fn regions(m: &Module, place: Place) -> Vec<Region> {
+    region::find(place.of(m), m.vars.len())
+}
+
+/// Optimize `m`: for every region, of the well-formed candidates that
+/// agree with the region on sampled words (`crate::sample`), the cheapest
+/// one that lowers the module's cost, if any, is kept. Gives the module and what was done
+/// with each region. A module that is not well formed is given back as
+/// it is.
+pub fn optimize(m: &Module) -> (Module, Vec<Rewrite>) {
+    optimize_with(m, &mut |_, _| {})
+}
+
+/// [`optimize`], keeping a candidate only when `accept` also takes it
+/// (given the module it rewrites); the next cheapest that improves is
+/// tried when it does not. `recant ... --opt` passes the `rewrite`
+/// certificate here when the pinned Z3 is there.
+pub fn optimize_checked(
+    m: &Module,
+    accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
+) -> (Module, Vec<Rewrite>) {
+    run(m, &mut |_, _| {}, accept)
+}
+
+/// [`optimize`], showing `seen` every candidate with the module it
+/// rewrites (the certificates check each one, kept or not).
+pub fn optimize_with(
+    m: &Module,
+    seen: &mut dyn FnMut(&Module, &Candidate),
+) -> (Module, Vec<Rewrite>) {
+    run(m, seen, &mut |_, _| true)
+}
+
+/// The pass, with the hooks of [`optimize_with`] and [`optimize_checked`].
+fn run(
+    m: &Module,
+    seen: &mut dyn FnMut(&Module, &Candidate),
+    accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
+) -> (Module, Vec<Rewrite>) {
+    let mut cur = m.clone();
+    if recant_mir::wf::check(m).is_err() {
+        return (cur, Vec::new());
+    }
+    let mut log = Vec::new();
+    for place in Place::all(m) {
+        // the last region first, so the earlier ones keep their indices
+        for r in regions(&cur, place).into_iter().rev() {
+            let Some(before) = cost::of(&cur) else {
+                return (cur, log);
+            };
+            let all = candidates(&cur, place, &r);
+            all.iter().for_each(|c| seen(&cur, c));
+            let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
+            let mut scored: Vec<(Cost, Candidate)> = all
+                .into_iter()
+                .filter(|c| sample::agrees(&r, old, &c.code, &c.ends))
+                .filter_map(|c| cost::of(&c.module).map(|k| (k, c)))
+                .collect();
+            let key = |k: &Cost| (k.pisa.unwrap_or(usize::MAX), k.rmir);
+            // the cheapest that improves, else the cheapest (for the log)
+            scored.sort_by_key(|(k, _)| (!k.improves(&before), key(k)));
+            let take = scored
+                .iter()
+                .position(|(k, c)| k.improves(&before) && accept(&cur, c));
+            let accepted = take.is_some();
+            let best = match take {
+                Some(i) => Some(scored.swap_remove(i)),
+                None => scored.into_iter().next(),
+            };
+            log.push(Rewrite {
+                proc: place.of(&cur).name.clone(),
+                aligned: synth::word_matrix(&r.map, r.slots.len()).is_some(),
+                region: r,
+                before,
+                best: best.as_ref().map(|(k, c)| (c.method, *k)),
+                accepted,
+            });
+            if let (true, Some((_, c))) = (accepted, best) {
+                cur = c.module;
+            }
+        }
+    }
+    (cur, log)
+}

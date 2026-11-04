@@ -23,6 +23,7 @@ pub mod pisa_hook;
 pub mod pisa_merge;
 mod pisa_step;
 pub mod pisa_word;
+pub mod rewrite_cert;
 pub mod rmir;
 mod rmir_block;
 mod rmir_word;

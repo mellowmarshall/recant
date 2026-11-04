@@ -32,6 +32,8 @@ dependencies = [
  "recant-backend",
  "recant-emu",
  "recant-mir",
+ "recant-opt",
+ "recant-smt",
  "recant-syntax",
 ]
 
@@ -76,6 +78,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "recant-opt"
+version = "0.1.0"
+dependencies = [
+ "recant-backend",
+ "recant-mir",
+]
+
+[[package]]
 name = "recant-sim"
 version = "0.1.0"
 
@@ -88,6 +98,7 @@ dependencies = [
  "recant-lift",
  "recant-lift-kernels",
  "recant-mir",
+ "recant-opt",
  "recant-syntax",
 ]
 

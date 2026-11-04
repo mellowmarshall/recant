@@ -1,0 +1,176 @@
+//! The linear reading of R-MIR: which expressions and instructions are
+//! affine maps over GF(2) on the words they touch, and which maps they
+//! are. The operators' meanings are R-MIR's (`recant_mir::eval`, core.bend
+//! `eval` and `apply`); this module reads only those that are affine:
+//!
+//! | Form | Affine because |
+//! |---|---|
+//! | a literal, a value | constant, identity |
+//! | `a ^ b` | sum |
+//! | `a << k`, `a >> k` | a fixed bit move (0 past the word) |
+//! | `a & k`, `k & a` with `k` constant | keeps the bits of `k` |
+//! | `a \| b` with `a` or `b` constant | sets the constant's bits |
+//! | `a \| b` with no bit that both can set | then `a \| b` is `a ^ b` |
+//! | any operator on constants only | a constant (`recant_mir::eval`) |
+//! | `x ^= e` with `e` affine | sum |
+//! | `x rotl= k`, `x rotr= k` with `k` constant | a bit permutation (low 5 bits of `k`) |
+//! | `swap(a, b)` | a word permutation |
+//!
+//! Everything else (`+`, `-`, `*`, compares, logical not, an `|` whose
+//! operands can share a set bit, a rotation by a variable amount, `+=`,
+//! `-=`, a call) is not read: it ends a region.
+
+use crate::gf2::Bits;
+use recant_mir::eval::eval;
+use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp};
+
+/// A word as an affine function of a region's input bits: bit `r` of the
+/// word is the parity of `rows[r]` and the input, then `^` bit `r` of `k`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Form {
+    /// One row per bit of the word, over the input bits.
+    pub rows: Vec<Bits>,
+    /// The constant.
+    pub k: u32,
+}
+
+impl Form {
+    /// The constant word `k` over `n` input bits.
+    pub fn constant(n: usize, k: u32) -> Form {
+        Form {
+            rows: vec![Bits::zero(n); 32],
+            k,
+        }
+    }
+
+    /// Input slot `j` itself, over `n` input bits.
+    pub fn input(n: usize, j: usize) -> Form {
+        Form {
+            rows: (0..32).map(|r| Bits::unit(n, 32 * j + r)).collect(),
+            k: 0,
+        }
+    }
+
+    /// Does the word depend on no input bit?
+    pub fn is_constant(&self) -> bool {
+        self.rows.iter().all(Bits::is_zero)
+    }
+
+    /// Can bit `r` be 1?
+    fn can_set(&self, r: usize) -> bool {
+        !self.rows[r].is_zero() || self.k >> r & 1 == 1
+    }
+
+    fn zero_row(&self) -> Bits {
+        Bits::zero(self.rows[0].width())
+    }
+
+    /// `self ^ o`.
+    pub fn xor(&self, o: &Form) -> Form {
+        let mut out = self.clone();
+        for (a, b) in out.rows.iter_mut().zip(&o.rows) {
+            a.xor(b);
+        }
+        out.k ^= o.k;
+        out
+    }
+
+    /// The word shifted by `k` (left or right, logical; 0 for `k` ≥ 32).
+    pub fn shift(&self, op: ShiftOp, k: u32) -> Form {
+        let at = |r: usize| -> Option<usize> {
+            let r = r as i64
+                + if op == ShiftOp::Left {
+                    -(k as i64)
+                } else {
+                    k as i64
+                };
+            (0..32).contains(&r).then_some(r as usize)
+        };
+        Form {
+            rows: (0..32)
+                .map(|r| at(r).map_or_else(|| self.zero_row(), |s| self.rows[s].clone()))
+                .collect(),
+            k: match op {
+                ShiftOp::Left => self.k.checked_shl(k).unwrap_or(0),
+                ShiftOp::Right => self.k.checked_shr(k).unwrap_or(0),
+            },
+        }
+    }
+
+    /// The word rotated left by `k mod 32`.
+    pub fn rotl(&self, k: u32) -> Form {
+        let k = (k % 32) as usize;
+        Form {
+            rows: (0..32)
+                .map(|r| self.rows[(r + 32 - k) % 32].clone())
+                .collect(),
+            k: self.k.rotate_left(k as u32),
+        }
+    }
+
+    /// `self & m` for a constant `m`.
+    fn and_const(&self, m: u32) -> Form {
+        let mut out = self.clone();
+        for r in (0..32).filter(|r| m >> r & 1 == 0) {
+            out.rows[r] = self.zero_row();
+        }
+        out.k &= m;
+        out
+    }
+
+    /// `self | m` for a constant `m`.
+    fn or_const(&self, m: u32) -> Form {
+        let mut out = self.clone();
+        for r in (0..32).filter(|r| m >> r & 1 == 1) {
+            out.rows[r] = self.zero_row();
+        }
+        out.k |= m;
+        out
+    }
+}
+
+/// The affine form of `e` over `n` input bits, reading each value's form
+/// with `read`; `None` when `e` is not affine (module documentation).
+pub fn expr(e: &Expr, n: usize, read: &impl Fn(recant_mir::ir::Value) -> Form) -> Option<Form> {
+    match e {
+        Expr::Lit(k) => Some(Form::constant(n, *k)),
+        Expr::Val(v) => Some(read(*v)),
+        Expr::Bin(op, a, b) => {
+            let (fa, fb) = (expr(a, n, read)?, expr(b, n, read)?);
+            match op {
+                BinOp::Xor => Some(fa.xor(&fb)),
+                BinOp::And if fb.is_constant() => Some(fa.and_const(fb.k)),
+                BinOp::And if fa.is_constant() => Some(fb.and_const(fa.k)),
+                BinOp::Or if fb.is_constant() => Some(fa.or_const(fb.k)),
+                BinOp::Or if fa.is_constant() => Some(fb.or_const(fa.k)),
+                BinOp::Or if (0..32).all(|r| !(fa.can_set(r) && fb.can_set(r))) => {
+                    Some(fa.xor(&fb))
+                }
+                _ if fa.is_constant() && fb.is_constant() => {
+                    let lits = Expr::Bin(*op, Box::new(Expr::Lit(fa.k)), Box::new(Expr::Lit(fb.k)));
+                    Some(Form::constant(n, eval(&lits, &|_| None)?))
+                }
+                _ => None,
+            }
+        }
+        Expr::Not(a) => {
+            let fa = expr(a, n, read)?;
+            let lit = Expr::Not(Box::new(Expr::Lit(fa.k)));
+            fa.is_constant()
+                .then(|| eval(&lit, &|_| None).map(|k| Form::constant(n, k)))
+                .flatten()
+        }
+        Expr::Shift(op, a, k) => Some(expr(a, n, read)?.shift(*op, *k)),
+    }
+}
+
+/// The form of `h op e` for an update, given the forms of `h` and of the
+/// operand `e`; `None` when the update is not affine.
+pub fn update(op: UpdateOp, h: &Form, e: &Form) -> Option<Form> {
+    match op {
+        UpdateOp::Xor => Some(h.xor(e)),
+        UpdateOp::Rotl if e.is_constant() => Some(h.rotl(e.k & 31)),
+        UpdateOp::Rotr if e.is_constant() => Some(h.rotl((32 - (e.k & 31)) % 32)),
+        _ => None,
+    }
+}

@@ -2,61 +2,61 @@
   "version": 2,
   "measurements": {
     "step_timing": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "round_trips": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "query_shape": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "read_amplification": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "fetch_utilization": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "plan_stability": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "payload": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "caching": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "search": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "write_coalescing": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "connection_hold": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "cancellation": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "transaction_scope": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "memory_churn": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "complexity": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "bundle_size": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "external_timeouts": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "tail_latency": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     },
     "render_bounds": {
-      "notApplicable": "No source code exists yet in this repository (bootstrap, 2026-11-01): no routes, database, network calls, UI or runtime. Re-evaluate when the first simulator or compiler code lands."
+      "notApplicable": "recant is a compiler, simulator and proof toolchain run as local commands and tests (updated 2026-11-03, #150): it has no routes, database, network calls, UI or long-running service, so this web-service measurement has nothing to measure. The compiler's own optimization pass (crates/recant-opt) is measured by its operation counts in crates/recant-smt/tests/certs/optimized.rs."
     }
   },
   "subjects": {}

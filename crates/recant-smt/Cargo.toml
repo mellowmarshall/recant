@@ -16,6 +16,7 @@ recant-syntax = { path = "../recant-syntax" }
 
 [dev-dependencies]
 recant-lift-kernels = { path = "../recant-lift-kernels" }
+recant-opt = { path = "../recant-opt" }
 
 [lints]
 workspace = true

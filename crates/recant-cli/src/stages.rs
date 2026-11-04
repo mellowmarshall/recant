@@ -35,10 +35,12 @@ pub fn report(file: &str, ds: &[Diagnostic], src: &str) {
     }
 }
 
-/// The checked program of `src`, lowered to R-MIR.
-pub fn module(file: &str, src: &str) -> Result<Module, Exit> {
+/// The checked program of `src`, lowered to R-MIR; with `opt`, its linear
+/// regions rewritten (`crate::certify::optimized`).
+pub fn module(file: &str, src: &str, opt: bool) -> Result<Module, Exit> {
     let ds = match recant_syntax::parse(src) {
         Ok(p) => match lower(&p) {
+            Ok(m) if opt => return Ok(crate::certify::optimized(&m)),
             Ok(m) => return Ok(m),
             Err(ds) => ds,
         },

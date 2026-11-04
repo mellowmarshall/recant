@@ -1,13 +1,16 @@
 //! Every `// run:` line of spec/lang/examples through `recant run`, on
-//! R-MIR and on the emulator, forward and backward; `mir` and `build` give
-//! the stage crates' text, and the built assembly assembles.
+//! R-MIR and on the emulator, forward and backward, as written and with
+//! `--opt`; `mir` and `build` give the stage crates' text, and the built
+//! assembly assembles.
 
-use crate::support::{Temp, csv, examples, recant};
+use crate::support::{Temp, csv, examples, no_tools, recant, recant_tools};
 use recant_backend::compile;
+use recant_cli::certify::NO_Z3;
 use recant_cli::exit::Exit;
 use recant_emu::asm::assemble;
 use recant_mir::interp::Stop;
 use recant_mir::{lower::lower, print::print, wf};
+use recant_opt::pass::optimize;
 use recant_syntax::runs::{Outcome, outcome};
 use std::path::Path;
 
@@ -21,7 +24,11 @@ fn run(file: &Path, start: &[u32], flags: &[&str]) -> Outcome {
     let store = csv(start);
     let mut args = vec!["run", file.to_str().expect("UTF-8 path"), "--store", &store];
     args.extend(flags);
-    let r = recant(&args);
+    // `--opt` without the solver (its paths with the solver are in `opt.rs`)
+    let r = match flags.contains(&"--opt") {
+        true => recant_tools(&args, &no_tools()),
+        false => recant(&args),
+    };
     let got = outcome(&r.out).unwrap_or_else(|e| panic!("{args:?}: {e}: {r:?}"));
     let code = match got {
         Outcome::Ok(_) => Exit::Ok,
@@ -32,22 +39,31 @@ fn run(file: &Path, start: &[u32], flags: &[&str]) -> Outcome {
     got
 }
 
+/// Every run line, as written and with `--opt` (the linear regions
+/// rewritten, `recant_opt`).
 #[test]
 fn every_run_line_holds_on_both_engines_forward_and_backward() {
+    for opt in [&[][..], &["--opt"]] {
+        run_lines(opt);
+    }
+}
+
+/// Every run line with the extra flags `opt`.
+fn run_lines(opt: &[&str]) {
     let (mut lines, mut finished, mut fuel, mut stops) = (0, 0, 0, 0);
-    let emu = ["--engine", "emu"];
+    let emu = [&["--engine", "emu"][..], opt].concat();
     for ex in examples() {
         for r in &ex.runs {
-            let name = format!("{} {:?}", ex.file, r.start);
+            let name = format!("{} {:?} {opt:?}", ex.file, r.start);
             let (f, b) = (r.fuel.to_string(), r.budget.to_string());
-            let mir = ["--fuel", f.as_str(), "--budget", b.as_str()];
+            let mir = [&["--fuel", f.as_str(), "--budget", b.as_str()][..], opt].concat();
             assert_eq!(run(&ex.path, &r.start, &mir), r.want, "{name}: mir");
             // the emulator has no fuel: a line that stops with SFuel has
             // the outcome of the same run with more fuel
             let on_emu = match &r.want {
                 Outcome::Stop(why) if why == Stop::Fuel.name() => {
                     fuel += 1;
-                    let more = generous(&ex.path, &r.start, &[]);
+                    let more = generous(&ex.path, &r.start, opt);
                     assert_ne!(
                         more, r.want,
                         "{name}: still SFuel at fuel and budget {GENEROUS}"
@@ -69,7 +85,11 @@ fn every_run_line_holds_on_both_engines_forward_and_backward() {
             let emu_back = [&emu[..], &["--backward"]].concat();
             assert_eq!(run(&ex.path, end, &emu_back), back, "{name}: emu back");
             // with no fuel the inverse program stops at once
-            let none = run(&ex.path, end, &["--backward", "--fuel", "0"]);
+            let none = run(
+                &ex.path,
+                end,
+                &[&["--backward", "--fuel", "0"][..], opt].concat(),
+            );
             assert_eq!(none, Outcome::Stop(Stop::Fuel.name().into()), "{name}");
             finished += 1;
         }
@@ -112,20 +132,43 @@ fn backward_from_every_start_the_engines_agree() {
     assert!(agreed > 0 && stops > 0, "{agreed} agree, {stops} stop");
 }
 
+/// `mir` and `build` print the stage crates' text, and with `--opt` the
+/// text of the module `recant_opt::pass::optimize` gives.
 #[test]
 fn mir_and_build_print_the_stage_crates_text() {
+    for opt in [false, true] {
+        stage_text(opt);
+    }
+}
+
+fn stage_text(opt: bool) {
+    let flag: &[&str] = if opt { &["--opt"] } else { &[] };
     for ex in examples() {
         let p = ex.path.to_str().expect("UTF-8 path");
         let prog = recant_syntax::parse(&ex.src).expect("the example parses");
-        let m = lower(&prog).expect("the example checks");
-        let mir = recant(&["mir", p]);
-        assert_eq!((mir.code, mir.err.as_str()), (Exit::Ok, ""), "{}", ex.file);
+        let lowered = lower(&prog).expect("the example checks");
+        let m = if opt { optimize(&lowered).0 } else { lowered };
+        // `--opt` without the solver: one warning line on stderr (the
+        // solver's paths are in `opt.rs`)
+        let go = |args: &[&str]| match opt {
+            true => recant_tools(args, &no_tools()),
+            false => recant(args),
+        };
+        let quiet = |err: &str| match opt {
+            true => err.starts_with(NO_Z3) && err.lines().count() == 1,
+            false => err.is_empty(),
+        };
+        let mir = go(&[&["mir", p][..], flag].concat());
+        assert!(
+            mir.code == Exit::Ok && quiet(&mir.err),
+            "{}: {mir:?}",
+            ex.file
+        );
         assert_eq!(mir.out, print(&m), "{}", ex.file);
-        let built = recant(&["build", p]);
-        assert_eq!(
-            (built.code, built.err.as_str()),
-            (Exit::Ok, ""),
-            "{}",
+        let built = go(&[&["build", p][..], flag].concat());
+        assert!(
+            built.code == Exit::Ok && quiet(&built.err),
+            "{}: {built:?}",
             ex.file
         );
         let c = wf::check(&m).expect("the lowered example is well formed");
@@ -135,10 +178,14 @@ fn mir_and_build_print_the_stage_crates_text() {
         let halt = recant_backend::Target::Main.exit();
         assert!(a.labels.contains_key(&halt), "{}", ex.file);
         let out = Temp::new(&format!("build-{}.s", ex.file));
-        let to = recant(&["build", p, "-o", out.path().to_str().expect("UTF-8")]);
-        assert_eq!(
-            (to.code, to.out.as_str(), to.err.as_str()),
-            (Exit::Ok, "", "")
+        let to = go(&[
+            &["build", p, "-o", out.path().to_str().expect("UTF-8")][..],
+            flag,
+        ]
+        .concat());
+        assert!(
+            to.code == Exit::Ok && to.out.is_empty() && quiet(&to.err),
+            "{to:?}"
         );
         let written = std::fs::read_to_string(out.path()).expect("-o writes the file");
         assert_eq!(written, built.out, "{}: -o", ex.file);

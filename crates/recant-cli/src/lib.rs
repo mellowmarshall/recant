@@ -9,6 +9,7 @@ macro_rules! warn {
 }
 
 pub mod args;
+pub mod certify;
 pub mod exit;
 pub mod stages;
 
@@ -48,14 +49,14 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             }
             Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())])
         }
-        Cmd::Mir { file } => {
-            let m = stages::module(&file, &stages::read(&file)?)?;
+        Cmd::Mir { file, opt } => {
+            let m = stages::module(&file, &stages::read(&file)?, opt)?;
             stages::checked(&m, |_| Ok(()))?;
             stages::say(&recant_mir::print::print(&m))?;
             Ok(Exit::Ok)
         }
-        Cmd::Build { file, out } => {
-            let m = stages::module(&file, &stages::read(&file)?)?;
+        Cmd::Build { file, out, opt } => {
+            let m = stages::module(&file, &stages::read(&file)?, opt)?;
             let asm = stages::checked(&m, stages::build)?.asm;
             match out {
                 None => stages::say(&asm)?,
@@ -64,8 +65,8 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             }
             Ok(Exit::Ok)
         }
-        Cmd::Run { file, opts } => {
-            let m = stages::module(&file, &stages::read(&file)?)?;
+        Cmd::Run { file, opts, opt } => {
+            let m = stages::module(&file, &stages::read(&file)?, opt)?;
             stages::run(&m, &opts)
         }
     }

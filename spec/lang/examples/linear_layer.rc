@@ -1,0 +1,41 @@
+// Linear layers (issue #150): maps over GF(2) built only from in-place
+// exclusive-ors, constant rotations and shifts, and swaps.
+//
+// lt is the linear transformation of the Serpent block cipher (R. Anderson,
+// E. Biham, L. Knudsen, "Serpent: A Proposal for the Advanced Encryption
+// Standard", 1998, section 2.3), on the four 32-bit words of a block.
+// xswap exchanges x0 and x1 with three exclusive-ors and no other word.
+// main runs lt, then xswap, then a constant exclusive-or before a rotation
+// of the same word (x0 ^= x1; x0 ^= 5; x0 rotl= 7, which is
+// x0 = rotl(x0 ^ x1 ^ 5, 7)): the linear-region pass's rewrite of it must
+// rotate the constant back. The results below are the spec's formulas
+// evaluated outside Recant; Bend 2's run of core.bend gives them too.
+//
+// run: [1, 2, 3, 4] -> [113465480, 269338240, 100673541, 8392192]
+// run: [19088743, 2309737967, 4275878552, 1985229328] -> [1281680470, 2203925461, 3380599752, 3950246882]
+
+x0 x1 x2 x3
+
+procedure lt
+  x0 rotl= 13;
+  x2 rotl= 3;
+  x1 ^= x0 ^ x2;
+  x3 ^= x2 ^ (x0 << 3);
+  x1 rotl= 1;
+  x3 rotl= 7;
+  x0 ^= x1 ^ x3;
+  x2 ^= x3 ^ (x1 << 7);
+  x0 rotl= 5;
+  x2 rotl= 22
+
+procedure xswap
+  x0 ^= x1;
+  x1 ^= x0;
+  x0 ^= x1
+
+procedure main
+  call lt;
+  call xswap;
+  x0 ^= x1;
+  x0 ^= 5;
+  x0 rotl= 7

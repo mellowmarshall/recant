@@ -9,6 +9,9 @@
 //   t3 = x < y (unsigned)
 //   t4 = 0 - ((x + y) ^ 0x0f0f0f0f)
 //   t5 = ((x >> 3) << 3) == (x & 0xfffffff8)
+// then three updates that leave their targets as they are (the e-graph
+// pass of issue #152 removes them): t2 += x - x, t5 ^= !(x * 2) ^ !(x << 1),
+// and t3 rotl= (y - y) + 32.
 //
 // run: [0x12345678, 0x9abcdef0, 0, 0, 0, 0, 0, 0] -> [0x12345678, 0x9abcdef0, 0xabcdef78, 0xdcba9898, 1, 1, 0x5c01c599, 1]
 
@@ -20,4 +23,7 @@ procedure main
   t2 ^= !(x == y);
   t3 ^= x < y;
   t4 -= (x + y) ^ 0X0F0F0F0F;
-  t5 ^= x >> 3 << 3 == x & 0xfffffff8
+  t5 ^= x >> 3 << 3 == x & 0xfffffff8;
+  t2 += x - x;
+  t5 ^= !(x * 2) ^ !(x << 1);
+  t3 rotl= (y - y) + 32

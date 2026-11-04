@@ -858,7 +858,9 @@ folding is not a rule: it is `recant_mir::eval` itself.
   proved and rechecked, with its time; every rule with each condition left
   out (`support::CONDITIONS`) is refuted, and on the counterexample the
   interpreter gives the two sides different words, with the other
-  conditions met and the one left out not met. Without the solver: each
+  conditions met and the one left out not met. The premises are no
+  stronger than the conditions: they are `sat` with the inputs fixed to
+  an interpreter sample that meets them. Without the solver: each
   rule's two sides give one word on the interpreter on sampled words that
   meet its conditions, and wrong rule texts are refused.
 - `egraph` (no solver): the e-graph pass on every real program, alone and
@@ -869,8 +871,14 @@ folding is not a rule: it is `recant_mir::eval` itself.
   `PIPELINE_COUNTS`). Every saturated operand agrees with the
   interpreter: each node of each class gives the class's word on sampled
   words, and what the e-graph knows of each class (word, zero bits,
-  guard) is true. `optimized` runs the programs of each pass, and of both,
-  as the originals on the interpreter and on `recant-emu`.
+  guard) is true. Near misses of the pass's own checks, at every operand:
+  a changed word is refused by the sampled check and a costlier operand by
+  the cost rule; two wrong `ops_shift8` operands that only the small
+  sampled words catch are refused; a wrong rule gives a conflict. The
+  table also counts the stops of saturation, bounds the e-graphs' size,
+  and checks the order of `--opt`. `optimized` runs the programs of each
+  pass, and of both, as the originals on the interpreter and on
+  `recant-emu`.
 - `egraph_certs`: the `rewrite` certificate of every candidate of the
   e-graph pass, kept or not; of every program of both passes against its
   original; and `backend-sim`, `backend-back-sim` and `invert-sim` of

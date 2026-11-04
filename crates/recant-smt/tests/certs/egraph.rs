@@ -7,29 +7,35 @@
 
 use crate::support::{
     EGRAPH_CANDIDATES, EGRAPH_CHANGED, EGRAPH_COUNTS, EGRAPH_KEPT, OPERANDS, PIPELINE_CHANGED,
-    PIPELINE_COUNTS, real_programs, words,
+    PIPELINE_COUNTS, STOPS, real_programs, words,
 };
 use recant_mir::eval::eval;
-use recant_mir::ir::{BinOp, Expr, Instr, Value};
+use recant_mir::ir::{BinOp, Expr, Instr, ShiftOp, Value};
 use recant_mir::wf;
 use recant_opt::cost;
 use recant_opt::egraph::EGraph;
 use recant_opt::extract::{Choice, cheapest, term};
-use recant_opt::pass::Place;
+use recant_opt::pass::{self, Place};
+use recant_opt::pattern::Rule;
 use recant_opt::pipeline;
 use recant_opt::rules::rules;
-use recant_opt::saturate::{Stop, saturate};
+use recant_opt::saturate::{MAX_NODES, Stop, saturate};
 use recant_opt::updates::{self, Refused, admit, rewrite};
 use std::collections::HashMap;
 
 /// The table of the e-graph pass, and of both passes in order, on every
 /// real program: operands saturated, rewrites kept, R-MIR word operations
 /// and PISA-T instructions before, after the e-graph pass, and after both.
-/// Every kept rewrite lowers the cost; every candidate is well formed.
+/// Every kept rewrite lowers the cost; every candidate is well formed;
+/// saturation stops for each reason as often as `support::STOPS` says,
+/// and no e-graph grows past twice `MAX_NODES`. The order of `--opt`: the
+/// e-graph pass run again after both keeps nothing, and the linear pass
+/// first gives more PISA-T instructions.
 #[test]
 fn the_egraph_pass_on_every_real_program() {
     let (mut operands, mut candidates, mut kept, mut changed, mut both) = (0, 0, 0, 0, 0);
     let (mut sums, mut piped) = ([0usize; 4], [0usize; 2]);
+    let (mut stops, mut linear_first) = ([0usize; 3], 0);
     println!(
         "| program | operands | not saturated | kept | R-MIR ops | PISA-T | both passes: R-MIR, PISA-T |"
     );
@@ -48,7 +54,16 @@ fn the_egraph_pass_on_every_real_program() {
         let cost = |m| cost::of(m).unwrap_or_else(|| panic!("{}: not well formed", p.name));
         let (before, after, last) = (cost(&p.module), cost(&o), cost(&q));
         let k = log.iter().filter(|r| r.accepted).count();
-        assert!(log.iter().all(|r| r.stop != Stop::Conflict), "{}", p.name);
+        for r in &log {
+            let at = [Stop::Saturated, Stop::Iterations, Stop::Nodes].iter();
+            let i = at.into_iter().position(|s| *s == r.stop);
+            stops[i.unwrap_or_else(|| panic!("{}: {:?}", p.name, r.stop))] += 1;
+            assert!(r.nodes < 2 * MAX_NODES, "{}: {} nodes", p.name, r.nodes);
+        }
+        let again = updates::optimize(&q).1;
+        assert!(again.iter().all(|r| !r.accepted), "{}: kept again", p.name);
+        let other = updates::optimize(&pass::optimize(&p.module).0).0;
+        linear_first += cost(&other).pisa.expect("compiles");
         assert!(
             log.iter()
                 .filter(|r| r.accepted)
@@ -99,6 +114,12 @@ fn the_egraph_pass_on_every_real_program() {
         )
     );
     assert_eq!((sums, piped), (EGRAPH_COUNTS, PIPELINE_COUNTS));
+    assert_eq!(stops, STOPS);
+    assert!(
+        piped[1] < linear_first,
+        "{} against {linear_first}",
+        piped[1]
+    );
 }
 
 /// Every operand of every real program, saturated: on sampled words
@@ -197,4 +218,111 @@ fn wrong_or_costlier_operands_are_refused() {
         }
     }
     assert_eq!(operands, OPERANDS);
+}
+
+/// A wrong rule (`x * 2^k` as `x << (k + 1)`) next to the real ones gives
+/// some real operand's e-graph two words in one class: saturation stops
+/// with a conflict, and the pass extracts nothing from it.
+#[test]
+fn a_wrong_rule_gives_a_conflict() {
+    let wrong = Rule::parse(
+        "wrong-mul-pow2",
+        "(?x * $c)",
+        "(?x << (ctz($c) + 1))",
+        &["(($c & ($c - 1)) == 0)"],
+    )
+    .expect("a rule");
+    let all: Vec<Rule> = rules().iter().cloned().chain([wrong]).collect();
+    let conflicts = operands()
+        .iter()
+        .filter(|(_, e)| {
+            let mut g = EGraph::new();
+            g.add_expr(e);
+            saturate(&mut g, &all) == Stop::Conflict
+        })
+        .count();
+    assert!(conflicts > 0, "no conflict");
+}
+
+/// Every operand of every real program that the pass saturates, with
+/// its program's name.
+fn operands() -> Vec<(String, Expr)> {
+    let mut out = Vec::new();
+    for p in real_programs() {
+        for place in Place::all(&p.module) {
+            for b in &place.of(&p.module).blocks {
+                for i in &b.body {
+                    if let Instr::Update { e, .. } = i
+                        && !matches!(e, Expr::Val(_))
+                    {
+                        out.push((p.name.clone(), e.clone()));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `e` with its first subterm that `hit` takes replaced by `with` of it.
+fn replaced(e: &Expr, hit: &dyn Fn(&Expr) -> bool, with: &dyn Fn(&Expr) -> Expr) -> Option<Expr> {
+    if hit(e) {
+        return Some(with(e));
+    }
+    let b = |x: &Expr| Box::new(x.clone());
+    match e {
+        Expr::Lit(_) | Expr::Val(_) => None,
+        Expr::Bin(op, x, y) => match replaced(x, hit, with) {
+            Some(x) => Some(Expr::Bin(*op, Box::new(x), b(y))),
+            None => replaced(y, hit, with).map(|y| Expr::Bin(*op, b(x), Box::new(y))),
+        },
+        Expr::Not(x) => replaced(x, hit, with).map(|x| Expr::Not(Box::new(x))),
+        Expr::Shift(op, x, k) => replaced(x, hit, with).map(|x| Expr::Shift(*op, Box::new(x), *k)),
+    }
+}
+
+/// Near misses that need the sampled check's small words and its fills,
+/// on `ops_shift8`'s real operands (the wrong rewrites a wrong zero-bits
+/// fact once made there): the select term of key 7 dropped (not 0 only
+/// when the key's word is 7), and the sign part of a shifted byte dropped
+/// (`((a >> 1) | ((0 - (a >> 7)) << 7))` as `(a >> 1)`, which differs only
+/// when bit 7 of `a` is set and bit 8 is not). Each is refused.
+#[test]
+fn near_misses_only_small_words_catch_are_refused() {
+    let p = real_programs()
+        .into_iter()
+        .find(|p| p.name.ends_with("ops_shift8"))
+        .expect("ops_shift8 lifts");
+    let before = cost::of(&p.module).expect("well formed");
+    let key7 = |x: &Expr| {
+        matches!(x, Expr::Bin(BinOp::Mul, c, _)
+            if matches!(&**c, Expr::Bin(BinOp::Eq, _, k) if **k == Expr::Lit(7)))
+    };
+    let sign = |x: &Expr| {
+        matches!(x, Expr::Bin(BinOp::Or, a, b)
+            if matches!(**a, Expr::Shift(ShiftOp::Right, _, 1))
+                && matches!(**b, Expr::Shift(ShiftOp::Left, _, 7)))
+    };
+    let first = |x: &Expr| match x {
+        Expr::Bin(_, a, _) => (**a).clone(),
+        _ => x.clone(),
+    };
+    let misses: [(&dyn Fn(&Expr) -> bool, &dyn Fn(&Expr) -> Expr); 2] =
+        [(&key7, &|_| Expr::Lit(0)), (&sign, &first)];
+    for (hit, with) in misses {
+        let mut found = 0;
+        for (k, b) in p.module.main.blocks.iter().enumerate() {
+            for (at, i) in b.body.iter().enumerate() {
+                let Instr::Update { e, .. } = i else { continue };
+                let Some(t) = replaced(e, hit, with) else {
+                    continue;
+                };
+                let c =
+                    rewrite(&p.module, Place::Main, k, at, &Choice::Operand(t)).expect("an update");
+                assert_eq!(admit(&before, &c).1, Err(Refused::Differs), "{i:?}");
+                found += 1;
+            }
+        }
+        assert!(found > 0, "the near miss has an operand");
+    }
 }

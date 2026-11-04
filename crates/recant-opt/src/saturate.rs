@@ -5,7 +5,9 @@
 //!
 //! **Bounds** (the owner's machine has been run out of memory before):
 //! at most [`MAX_ITERS`] rounds, and no new match is applied once the
-//! e-graph holds [`MAX_NODES`] nodes. Within a round, the matches are
+//! e-graph holds [`MAX_NODES`] nodes (the last match applied, and the
+//! literals of the classes whose words the rebuild then finds, can add a
+//! few more). Within a round, the matches are
 //! found first and applied after, in the order of the rules and classes,
 //! so the result does not depend on hashing.
 
@@ -15,7 +17,7 @@ use crate::pattern::{Cond, Pat, Rule, build, konst};
 /// The most rounds of matching.
 pub const MAX_ITERS: usize = 8;
 
-/// The most nodes an e-graph grows to.
+/// The nodes after which no new match is applied.
 pub const MAX_NODES: usize = 6000;
 
 /// Why saturation stopped.

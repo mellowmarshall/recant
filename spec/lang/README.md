@@ -143,7 +143,7 @@ Each example states its results in `// run: START -> RESULT` lines (with `with f
 | `chacha_quarter_round.rc` | `+=`, `^=`, `rotl=` (core.bend `qround`) |
 | `chacha_quarter_round_inverse.rc` | `-=`, `^=`, `rotr=` |
 | `shift_rotate.rc` | `<<`, `>>`, `rotl=` (core.bend `sprog`) |
-| `expressions.rc` | every expression operator, hex and decimal literals |
+| `expressions.rc` | every expression operator, hex and decimal literals; three updates that leave their targets as they are |
 | `fibonacci.rc` | recursion, `if` with an exit assertion that differs from the entry condition, `-=`, `<=>`, a run that stops for lack of fuel |
 | `loop_stops.rc` | a loop's stops: `SAssert` on a return to the top, and the entry assertion checked before the body's fuel |
 | `nested_loops.rc` | a loop inside a loop: the outer loop gets the run's budget, the inner loop its body's fuel |

@@ -42,7 +42,7 @@ pub struct Saturated {
     pub old: Expr,
     /// Why saturation stopped.
     pub stop: Stop,
-    /// The nodes of the saturated e-graph.
+    /// The nodes added to the e-graph (`EGraph::size`).
     pub nodes: usize,
     /// What extraction gave.
     pub choice: Option<Choice>,

@@ -262,4 +262,5 @@ rotations by 0, 32 and more, and operators on constants.
 8. **Operands only.** The e-graph rewrites one update's operand at a
    time. It does not rewrite a condition, a rotation's amount modulo 32,
    or two updates together; it removes an update only when the operand's
-   word leaves the target as it is, which no real program has.
+   word leaves the target as it is (`expressions.rc` has three such
+   updates, for the tests).

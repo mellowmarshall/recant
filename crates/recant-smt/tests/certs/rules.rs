@@ -14,6 +14,7 @@ use recant_opt::rules::rules;
 use recant_smt::cert::{self, Outcome};
 use recant_smt::model::Val;
 use recant_smt::rule_cert::rule;
+use recant_smt::smtlib::{eq, lit};
 
 /// The interpreter's word of `p` with variable words `xs` and parameter
 /// words `ks`.
@@ -57,43 +58,50 @@ const EDGES: [u32; 19] = [
 /// The samples of each rule.
 const SAMPLES: usize = 1000;
 
+/// The words of rule `r`'s variables and parameters on the samples that
+/// meet its conditions: parameters and variables from the edge words,
+/// small words, the parameters' words and at random; for
+/// `disjoint(?x, ?y)`, `?y` keeps only bits `?x` does not set.
+fn samples(r: &Rule, seed: u64) -> Vec<(Vec<u32>, Vec<Option<u32>>)> {
+    let mut rand = words(3 * SAMPLES * 8, seed).into_iter().cycle();
+    let mut pick = |pool: &[u32]| {
+        let (a, b) = (rand.next().unwrap_or(0), rand.next().unwrap_or(0));
+        match a % 4 {
+            0 => EDGES[b as usize % EDGES.len()],
+            1 => b % 64,
+            2 if !pool.is_empty() => pool[b as usize % pool.len()],
+            _ => b,
+        }
+    };
+    let mut out = Vec::new();
+    for _ in 0..SAMPLES {
+        let ks: Vec<u32> = (0..r.params.len()).map(|_| pick(&[])).collect();
+        let mut xs: Vec<u32> = (0..r.vars.len()).map(|_| pick(&ks)).collect();
+        for c in &r.conds {
+            if let Cond::Disjoint(i, j) = c {
+                xs[*j] &= !xs[*i];
+            }
+        }
+        let ks: Vec<Option<u32>> = ks.into_iter().map(Some).collect();
+        if r.conds.iter().all(|c| holds(c, &xs, &ks)) {
+            out.push((xs, ks));
+        }
+    }
+    out
+}
+
 /// Each rule's two sides give one word on the interpreter, on every
-/// sample that meets its conditions: parameters and variables from the
-/// edge words, small words, the parameters' words and at random; for `disjoint(?x, ?y)`,
-/// `?y` keeps only bits `?x` does not set. Each rule meets its
+/// sample that meets its conditions ([`samples`]). Each rule meets its
 /// conditions on at least a twentieth of the samples.
 #[test]
 fn every_rule_holds_on_the_interpreter() {
     assert_eq!(rules().len(), RULES);
     for (n, r) in rules().iter().enumerate() {
-        let rand = words(3 * SAMPLES * 8, 97 + n as u64);
-        let mut rand = rand.into_iter().cycle();
-        let mut pick = |pool: &[u32]| {
-            let (a, b) = (rand.next().unwrap_or(0), rand.next().unwrap_or(0));
-            match a % 4 {
-                0 => EDGES[b as usize % EDGES.len()],
-                1 => b % 64,
-                2 if !pool.is_empty() => pool[b as usize % pool.len()],
-                _ => b,
-            }
-        };
-        let mut met = 0;
-        for _ in 0..SAMPLES {
-            let ks: Vec<u32> = (0..r.params.len()).map(|_| pick(&[])).collect();
-            let mut xs: Vec<u32> = (0..r.vars.len()).map(|_| pick(&ks)).collect();
-            for c in &r.conds {
-                if let Cond::Disjoint(i, j) = c {
-                    xs[*j] &= !xs[*i];
-                }
-            }
-            let ks: Vec<Option<u32>> = ks.into_iter().map(Some).collect();
-            if !r.conds.iter().all(|c| holds(c, &xs, &ks)) {
-                continue;
-            }
-            met += 1;
+        let met = samples(r, 97 + n as u64);
+        for (xs, ks) in &met {
             assert_eq!(
-                word(&r.lhs, &xs, &ks),
-                word(&r.rhs, &xs, &ks),
+                word(&r.lhs, xs, ks),
+                word(&r.rhs, xs, ks),
                 "{}: {} -> {} at {xs:x?} {ks:x?}",
                 r.name,
                 r.lhs,
@@ -101,10 +109,40 @@ fn every_rule_holds_on_the_interpreter() {
             );
         }
         assert!(
-            met * 20 >= SAMPLES,
-            "{}: {met} samples meet the conditions",
-            r.name
+            met.len() * 20 >= SAMPLES,
+            "{}: {} samples meet the conditions",
+            r.name,
+            met.len()
         );
+    }
+}
+
+/// The premises of each rule's certificate are no stronger than its
+/// conditions on the interpreter: for a sample that meets them with every
+/// variable not 0, the premises with the inputs fixed to its words are
+/// `sat`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn every_rule_s_premises_take_a_sample_of_its_conditions() {
+    let z3 = z3();
+    for (n, r) in rules().iter().enumerate() {
+        let (xs, ks) = samples(r, 97 + n as u64)
+            .into_iter()
+            .find(|(xs, _)| xs.iter().all(|x| *x != 0))
+            .unwrap_or_else(|| panic!("{}: no sample with every variable not 0", r.name));
+        let c = rule(r, None).unwrap_or_else(|e| panic!("{}: {e}", r.name));
+        let premises = &c.query[..c.query.find("(check-sat)").expect("two checks")];
+        let words = xs.iter().copied().chain(ks.iter().flatten().copied());
+        let fixed: String = c
+            .inputs
+            .iter()
+            .zip(words)
+            .map(|(name, w)| format!("(assert {})\n", eq(name, &lit(32, u64::from(w)))))
+            .collect();
+        let got = z3
+            .run(&format!("{premises}{fixed}(check-sat)\n"))
+            .unwrap_or_else(|e| panic!("{}: {e}", r.name));
+        assert_eq!(got.stdout.trim(), "sat", "{} at {xs:x?} {ks:x?}", r.name);
     }
 }
 

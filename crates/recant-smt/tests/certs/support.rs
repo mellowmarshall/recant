@@ -375,18 +375,21 @@ pub const RULES: usize = 84;
 pub const CONDITIONS: usize = 13;
 /// The update operands of the real programs that the e-graph pass
 /// saturates (every update whose operand is not a value alone).
-pub const OPERANDS: usize = 830;
+pub const OPERANDS: usize = 833;
 /// The well-formed candidates it makes of them.
-pub const EGRAPH_CANDIDATES: usize = 122;
+pub const EGRAPH_CANDIDATES: usize = 125;
 /// The rewrites it keeps (the module's cost drops).
-pub const EGRAPH_KEPT: usize = 122;
+pub const EGRAPH_KEPT: usize = 125;
 /// The real programs it changes.
 pub const EGRAPH_CHANGED: usize = 17;
+/// How often saturation stops on the real programs' operands: saturated,
+/// at `MAX_ITERS`, at `MAX_NODES`.
+pub const STOPS: [usize; 3] = [825, 6, 2];
 /// The real programs both passes of `--opt` change.
 pub const PIPELINE_CHANGED: usize = 21;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [1099, 1099, 125_160, 33_806];
+pub const EGRAPH_COUNTS: [usize; 4] = [1102, 1099, 125_229, 33_806];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
 pub const PIPELINE_COUNTS: [usize; 2] = [1069, 33_723];

@@ -9,7 +9,7 @@
 
 #[path = "../../../recant-lift-kernels/src/gaps.rs"]
 #[allow(dead_code)] // the refused functions are read from the IR only
-mod gaps;
+mod fixture;
 
 use crate::support::{cert_dir, demangled, ir, z3};
 use recant_lift::{Lifted, Unrolled};
@@ -182,23 +182,23 @@ fn llvm_reading_of_the_new_operators_agrees_with_native_code() {
     let w = crate::support::words(24, 31);
     for (i, &x) in edges.iter().chain(&w).enumerate() {
         let y = w[i % w.len()];
-        let want = gaps::ops_abs(x as i32, y as u8 as i8) as u32;
+        let want = fixture::ops_abs(x as i32, y as u8 as i8) as u32;
         assert_eq!(
             llvm_result(&abs, &[x, y & 0xff]),
             u64::from(want),
             "abs {x:x}"
         );
-        let want = gaps::ops_rev(x, y as u16, (y >> 16) as u8);
+        let want = fixture::ops_rev(x, y as u16, (y >> 16) as u8);
         let args = [x, y & 0xffff, (y >> 16) & 0xff];
         assert_eq!(llvm_result(&rev, &args), u64::from(want), "rev {x:x}");
         let args = [x, y >> (i % 32), y & 0xffff, x & 0xff];
-        let want = gaps::ops_divide(args[0], args[1], args[2] as u16, args[3] as u8);
+        let want = fixture::ops_divide(args[0], args[1], args[2] as u16, args[3] as u8);
         assert_eq!(
             llvm_result(&div, &args),
             u64::from(want),
             "divide {args:x?}"
         );
-        let want = gaps::ops_divide8(x as u8, y as u8);
+        let want = fixture::ops_divide8(x as u8, y as u8);
         let args = [x & 0xff, y & 0xff];
         assert_eq!(
             llvm_result(&div8, &args),

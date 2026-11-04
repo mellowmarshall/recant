@@ -44,8 +44,8 @@ fn every_candidate_rewrite_is_proved() {
             ));
         });
     }
-    assert_eq!(candidates, CANDIDATES);
     prove_all("rewrite", &all, &|_, _| String::new());
+    assert_eq!(candidates, CANDIDATES);
 }
 
 /// The optimized programs that differ from their originals.

@@ -1,7 +1,8 @@
 //! The check at acceptance: a candidate is kept only when the region's
 //! (or the update's) old instructions and its new ones give the same words on the R-MIR
 //! interpreter (`recant_mir::interp`), from sampled start words: all 0,
-//! random words, and each slot alone at 0, all ones and each single bit. Each is
+//! random words, and each slot alone at 0, all ones, each single bit and
+//! each word up to 32 (shift amounts, the keys of the lifter's selects). Each is
 //! run alone, as a procedure of the region's slots from its start values
 //! to its end values. This does not prove the rewrite (the `rewrite`
 //! certificate does, at test time, for the real programs); it keeps the
@@ -16,9 +17,13 @@ use recant_mir::wf;
 pub const SAMPLES: usize = 16;
 
 /// The edge words each slot takes on its own, every other slot random: 0,
-/// all ones, and each single bit.
+/// all ones, each single bit, and each word up to 32 that is not one.
 fn edges() -> impl Iterator<Item = u32> {
-    [0, u32::MAX].into_iter().chain((0..32).map(|b| 1 << b))
+    let small = (3..=32u32).filter(|w| !w.is_power_of_two());
+    [0, u32::MAX]
+        .into_iter()
+        .chain((0..32).map(|b| 1 << b))
+        .chain(small)
 }
 
 /// The start stores of `n` slots: all 0; [`SAMPLES`] random ones; and,

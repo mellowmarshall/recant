@@ -54,11 +54,13 @@ pub struct Saturated {
     pub accepted: bool,
 }
 
-/// A candidate: the module with the update rewritten, the update's new
+/// A candidate: the module with the update rewritten, the update, its new
 /// code (one instruction, or none) and the value its target ends with.
 pub struct Candidate {
     /// The module.
     pub module: Module,
+    /// The update it replaces.
+    pub old: Instr,
     /// The new code.
     pub code: Vec<Instr>,
     /// The target's value after it.
@@ -88,7 +90,8 @@ pub fn rewrite(
 ) -> Option<Candidate> {
     let mut out = m.clone();
     let b = &mut place.of_mut(&mut out).blocks[k];
-    let Some(Instr::Update { op, dst, src, .. }) = b.body.get(at).cloned() else {
+    let old = b.body.get(at).cloned()?;
+    let Instr::Update { op, dst, src, .. } = old else {
         return None;
     };
     let (code, end) = match choice {
@@ -111,9 +114,52 @@ pub fn rewrite(
     };
     Some(Candidate {
         module: out,
+        old,
         code,
         end,
     })
+}
+
+/// Why the pass's own checks refuse a candidate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// It gives other words than the update from a sampled start
+    /// (`crate::sample`).
+    Differs,
+    /// The module's cost does not drop below `before`
+    /// (`crate::cost::Cost::improves`).
+    Costs,
+}
+
+/// The cost of candidate `c`'s module (`None` when it is not well formed),
+/// and whether the pass's own checks keep it against the module's cost
+/// `before`: the sampled check, then the cost rule.
+pub fn admit(before: &Cost, c: &Candidate) -> (Option<Cost>, Result<(), Refused>) {
+    let Instr::Update { dst, src, e, .. } = &c.old else {
+        return (None, Err(Refused::Differs));
+    };
+    let mut inputs = vec![*src];
+    inputs.extend(reads(e));
+    let mut outputs = inputs.clone();
+    outputs[0] = *dst;
+    let mut ends = inputs.clone();
+    ends[0] = c.end;
+    let after = cost::of(&c.module);
+    let verdict = match (
+        sample::agrees(
+            &inputs,
+            &outputs,
+            std::slice::from_ref(&c.old),
+            &c.code,
+            &ends,
+        ),
+        after.is_some_and(|a| a.improves(before)),
+    ) {
+        (false, _) => Err(Refused::Differs),
+        (true, false) => Err(Refused::Costs),
+        (true, true) => Ok(()),
+    };
+    (after, verdict)
 }
 
 /// [`optimize_with`] with no hook: the module, and what was done with each
@@ -155,7 +201,7 @@ fn run(
     for place in Place::all(m) {
         for k in 0..place.of(m).blocks.len() {
             for at in (0..place.of(&cur).blocks[k].body.len()).rev() {
-                let Some(Instr::Update { op, dst, src, e }) =
+                let Some(Instr::Update { op, e, .. }) =
                     place.of(&cur).blocks[k].body.get(at).cloned()
                 else {
                     continue;
@@ -188,17 +234,9 @@ fn run(
                     .filter(|c| wf::check(&c.module).is_ok());
                 if let Some(c) = cand {
                     seen(&cur, &c.module);
-                    let mut inputs = vec![src];
-                    inputs.extend(reads(&e));
-                    let mut outputs = inputs.clone();
-                    outputs[0] = dst;
-                    let mut ends = inputs.clone();
-                    ends[0] = c.end;
-                    let old = [Instr::Update { op, dst, src, e }];
-                    entry.after = cost::of(&c.module);
-                    entry.accepted = sample::agrees(&inputs, &outputs, &old, &c.code, &ends)
-                        && entry.after.is_some_and(|a| a.improves(&before))
-                        && accept(&cur, &c.module);
+                    let (after, verdict) = admit(&before, &c);
+                    entry.after = after;
+                    entry.accepted = verdict.is_ok() && accept(&cur, &c.module);
                     if entry.accepted {
                         cur = c.module;
                         before = entry.after.unwrap_or(before);

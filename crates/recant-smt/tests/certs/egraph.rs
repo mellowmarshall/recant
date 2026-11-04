@@ -10,16 +10,16 @@ use crate::support::{
     PIPELINE_COUNTS, real_programs, words,
 };
 use recant_mir::eval::eval;
-use recant_mir::ir::{Expr, Instr, Value};
+use recant_mir::ir::{BinOp, Expr, Instr, Value};
 use recant_mir::wf;
 use recant_opt::cost;
 use recant_opt::egraph::EGraph;
-use recant_opt::extract::{cheapest, term};
+use recant_opt::extract::{Choice, cheapest, term};
 use recant_opt::pass::Place;
 use recant_opt::pipeline;
 use recant_opt::rules::rules;
 use recant_opt::saturate::{Stop, saturate};
-use recant_opt::updates;
+use recant_opt::updates::{self, Refused, admit, rewrite};
 use std::collections::HashMap;
 
 /// The table of the e-graph pass, and of both passes in order, on every
@@ -164,4 +164,37 @@ fn agrees(name: &str, e: &Expr, vars: usize) -> usize {
         }
     }
     g.classes().len()
+}
+
+/// Near misses of the pass's own checks, at every operand of every real
+/// program: the operand with its words changed (`e ^ 1`) is refused by
+/// the sampled check, and the operand at a higher cost (`(e ^ 1) ^ 1`,
+/// the same words) by the cost rule.
+#[test]
+fn wrong_or_costlier_operands_are_refused() {
+    let mut operands = 0;
+    let flip = |e: Expr| Expr::Bin(BinOp::Xor, Box::new(e), Box::new(Expr::Lit(1)));
+    for p in real_programs() {
+        let before = cost::of(&p.module).expect("well formed");
+        for place in Place::all(&p.module) {
+            for (k, b) in place.of(&p.module).blocks.iter().enumerate() {
+                for (at, i) in b.body.iter().enumerate() {
+                    let Instr::Update { e, .. } = i else { continue };
+                    if matches!(e, Expr::Val(_)) {
+                        continue;
+                    }
+                    for (t, want) in [
+                        (flip(e.clone()), Refused::Differs),
+                        (flip(flip(e.clone())), Refused::Costs),
+                    ] {
+                        let c = rewrite(&p.module, place, k, at, &Choice::Operand(t))
+                            .expect("an update");
+                        assert_eq!(admit(&before, &c).1, Err(want), "{} {i:?}", p.name);
+                    }
+                    operands += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(operands, OPERANDS);
 }

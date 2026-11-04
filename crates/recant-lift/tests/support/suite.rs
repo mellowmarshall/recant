@@ -69,6 +69,9 @@ pub enum Expect {
     /// branch offsets (`recant_backend::compile` refuses it with
     /// [`TOO_LONG`]): checked on native code and the interpreter only.
     TooLong,
+    /// Lifted and compiled, and checked on the three engines, but its
+    /// certificates are not built: the reason.
+    Uncertified(&'static str),
 }
 
 /// The start of the backend's refusal of a program whose branches reach
@@ -301,7 +304,9 @@ pub const ALGOS: &[Algo] = &[
         path: "suite::arith::fix16_div",
         native: Native::Two(|a, b| arith::fix16_div(a as i32, b as i32) as u32),
         holds: Some(|a, out| out == fix16_div_64(a[0] as i32, a[1] as i32) as u32),
-        expect: Expect::Lifts,
+        expect: Expect::Uncertified(
+            "two loops unrolled 33 times (693 variables, 835 R-MIR blocks): Z3 decides none of its three claims within 60 s and 1024 MB a query (one lift-sim claim times out; the backend-sim and backend-back-sim queries, about 70 MB each, reach the memory limit)",
+        ),
     },
     Algo {
         path: "suite::hash::xorshift32",

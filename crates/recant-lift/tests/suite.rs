@@ -53,7 +53,7 @@ fn refused_as(e: &Error, want: Expect) -> bool {
 fn built() -> BTreeMap<&'static str, Built> {
     ALGOS
         .iter()
-        .filter(|a| a.expect == Expect::Lifts)
+        .filter(|a| matches!(a.expect, Expect::Lifts | Expect::Uncertified(_)))
         .map(|a| {
             let lifted = lift(suite::ir(), a.path).unwrap_or_else(|e| panic!("{e}"));
             let c = lifted.checked().expect("a checked module");
@@ -286,7 +286,7 @@ fn the_suite_is_apart_from_the_fixture() {
 fn every_algorithm_lifts_or_is_refused_as_the_table_states() {
     for a in ALGOS {
         match (lift(suite::ir(), a.path), a.expect) {
-            (Ok(l), Expect::Lifts) => {
+            (Ok(l), Expect::Lifts | Expect::Uncertified(_)) => {
                 let c = l.checked().expect("checked");
                 recant_backend::compile(&c).unwrap_or_else(|e| panic!("{}: {e}", a.path));
                 println!(

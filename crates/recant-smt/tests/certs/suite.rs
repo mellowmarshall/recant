@@ -25,7 +25,7 @@ use recant_mir::wf;
 use recant_opt::{cost, pipeline};
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::solver::Z3;
-use recant_smt::{backend_cert, llvm_ir, llvm_unroll, sim_backend, sim_lift};
+use recant_smt::{backend_cert, llvm_ir, sim_backend, sim_lift};
 use std::path::Path;
 
 /// The iteration budget of an interpreter run.
@@ -96,32 +96,32 @@ fn claims(all: &[&Accepted]) -> (Vec<Forms>, usize, usize) {
         let free = l.headers.is_empty();
         looped += usize::from(!free);
         let or = |r: Result<Certificate, String>| r.unwrap_or_else(|e| panic!("{n}: {e}"));
-        let whole = |r: Result<Certificate, String>| match (free, r) {
-            (false, _) => None,
-            (true, Ok(c)) => Some(c),
-            (true, Err(e)) if e.starts_with(TOO_MANY_PATHS) => {
-                big.set(big.get() + 1);
-                None
-            }
-            (true, Err(e)) => panic!("{n}: {e}"),
+        // the whole-run forms only for a loop-free program (built lazily:
+        // the PISA-T path encoding of a program with loops is not refused
+        // at once)
+        let whole = |r: &dyn Fn() -> Result<Certificate, String>| match free {
+            false => None,
+            true => match r() {
+                Ok(c) => Some(c),
+                Err(e) if e.starts_with(TOO_MANY_PATHS) => {
+                    big.set(big.get() + 1);
+                    None
+                }
+                Err(e) => panic!("{n}: {e}"),
+            },
         };
         let widths = (l.out(), l.out_width);
         let s = |e: &dyn std::fmt::Display| e.to_string();
-        // the whole-run form reads the function with the loops the lifter
-        // states it unrolled unrolled by the checker
-        let unrolled = llvm_unroll::by(&x.func, &l.unrolled);
-        let lift_whole =
-            unrolled.and_then(|f| cert::lift(&f, &c, &l.inputs, widths, &n).map_err(|e| s(&e)));
         out.push(Forms {
-            whole: whole(lift_whole),
+            whole: whole(&|| cert::lift(&x.func, &c, &l.inputs, widths, &n).map_err(|e| s(&e))),
             sim: or(sim_lift::lift(&x.func, l, &n).map_err(|e| s(&e))),
         });
         out.push(Forms {
-            whole: whole(backend_cert::backend(&c, p, &n).map_err(|e| s(&e))),
+            whole: whole(&|| backend_cert::backend(&c, p, &n).map_err(|e| s(&e))),
             sim: or(sim_backend::backend(&c, p, &n).map_err(|e| s(&e))),
         });
         out.push(Forms {
-            whole: whole(backend_cert::backend_back(p, &n).map_err(|e| s(&e))),
+            whole: whole(&|| backend_cert::backend_back(p, &n).map_err(|e| s(&e))),
             sim: or(sim_backend::backend_back(&c, p, &n).map_err(|e| s(&e))),
         });
     }
@@ -193,16 +193,25 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     let all = accepted();
     // one algorithm at a time: the unrolled ones' queries are tens of MB
     let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
+    // the texts' hashes, so one build at a time is held
+    let digest = |fs: &[Forms]| -> Vec<u64> {
+        use std::hash::{Hash, Hasher};
+        fs.iter()
+            .map(|c| {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                c.sim.query.hash(&mut h);
+                c.whole.as_ref().map(|w| &w.query).hash(&mut h);
+                h.finish()
+            })
+            .collect()
+    };
     for x in &all {
         let (a, l, g) = claims(&[x]);
-        let (b, _, _) = claims(&[x]);
         (n, looped, big) = (n + a.len(), looped + l, big + g);
         wholes += a.iter().filter(|c| c.whole.is_some()).count();
-        for (x, y) in a.iter().zip(&b) {
-            assert_eq!(x.sim.query, y.sim.query, "{}", x.sim.name);
-            let q = |c: &Forms| c.whole.as_ref().map(|w| w.query.clone());
-            assert_eq!(q(x), q(y), "{}", x.sim.name);
-        }
+        let first = digest(&a);
+        drop(a);
+        assert_eq!(first, digest(&claims(&[x]).0), "{}", x.algo.path);
     }
     assert_eq!(n, 3 * all.len());
     assert_eq!(wholes, 3 * (all.len() - looped) - big);
@@ -213,6 +222,7 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     for r in ALGOS {
         match r.expect {
             Expect::Lifts => {}
+            Expect::Uncertified(w) => println!("suite: not certified: {}: {w}", r.path),
             Expect::NotInPlace(w) | Expect::Unstructured(w) => {
                 println!("suite: refused: {}: {w}", r.path)
             }
@@ -222,17 +232,11 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
 }
 
 /// The claims Z3 decides in neither form within its limits (60 s and
-/// 1024 MB a query), by algorithm and simulation claim. `fix16_div` is
-/// two unrolled loops of 33 iterations each (#156), 693 variables: one
-/// claim of its `lift-sim` times out (the others are `unsat`), and its two
-/// backend queries (about 70 MB each) reach the memory limit. Each stays
-/// here only while it is undecided: the test fails if one is refuted, or
+/// 1024 MB a query), by algorithm and simulation claim. None today: the
+/// table's `Uncertified` algorithms are not built at all. Each listed one
+/// stays only while it is undecided: the test fails if it is refuted, or
 /// proves.
-const UNDECIDED: &[(&str, Claim)] = &[
-    ("suite::arith::fix16_div", Claim::LiftSim),
-    ("suite::arith::fix16_div", Claim::BackendSim),
-    ("suite::arith::fix16_div", Claim::BackendBackSim),
-];
+const UNDECIDED: &[(&str, Claim)] = &[];
 
 /// Every claim of every accepted algorithm is proved, in the whole-run
 /// form or, when Z3 does not decide that one (or there is none), in the

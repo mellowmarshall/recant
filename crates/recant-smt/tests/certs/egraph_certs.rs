@@ -23,8 +23,8 @@ fn every_egraph_candidate_is_proved() {
             all.extend(certs(before, after, &format!("{} e{k}", p.name)));
         });
     }
-    assert_eq!(candidates, EGRAPH_CANDIDATES);
     prove_all("rewrite-egraph", &all, &|_, _| String::new());
+    assert_eq!(candidates, EGRAPH_CANDIDATES);
 }
 
 #[test]

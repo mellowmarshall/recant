@@ -100,8 +100,8 @@ step overwrites a word); the quotient is the or of the steps' carries,
 the remainder the last step's word. The result is copied into the value's
 own ancilla, then the steps run inverted, so every scratch ancilla is 0
 again and the next division reuses them (compute, copy, uncompute, in
-place). At 32 bits a step's shifted remainder can carry out of the word;
-the carry is part of the step's compare.
+place). A step's shifted remainder never carries out of the word: before
+step `i` the remainder is below `2^(w - 1 - i)`.
 
 **Loops (in place).** A block that jumps to itself is a loop:
 

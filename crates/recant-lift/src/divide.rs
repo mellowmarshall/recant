@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! S  = (R << 1) | ((a >> i) & 1)
-//! c  = !(S < b)                    (| R >> 31 at w = 32: S's carry out)
+//! c  = !(S < b)
 //! R' = S - (b & (0 - c))
 //! ```
 //!
@@ -18,10 +18,9 @@
 //! ancilla is 0 again, so the next division reuses them (compute, copy,
 //! uncompute, in place of the division).
 //!
-//! **At w = 32** `S` can carry out of the word (`R` may reach `2^31` when
-//! `b > 2^31`); then the true `S` is above `b`, so `c` is 1, and `S - b`
-//! wraps to the true remainder. Below 32 the operands are zero-extended,
-//! `S < 2^(w+1)`, and nothing carries.
+//! **No carry.** Before step `i` the remainder is that of `a >> (i + 1)`,
+//! so it is below `2^(w - 1 - i)`, and `S` below `2^(w - i)`: at `w = 32`
+//! too, `S` fits in the word.
 //!
 //! **Division by zero** is immediate undefined behaviour in LLVM: the
 //! steps give some word (every `c` is 1), and the checker states `b != 0`
@@ -50,13 +49,7 @@ pub fn divide(d: Div, w: u32, a: &Arg, b: &Arg, scratch: &[String]) -> (Vec<Stmt
         n => ops::var(&scratch[n as usize]),
     };
     let shifted = |i: u32| ops::bin(BinOp::Or, ops::shift(ShiftOp::Left, before(i), 1), bit(i));
-    let carry = |i: u32| {
-        let ge = ops::not(ops::bin(BinOp::Lt, shifted(i), b.e.clone()));
-        match w {
-            32 => ops::bin(BinOp::Or, ops::shift(ShiftOp::Right, before(i), 31), ge),
-            _ => ge,
-        }
-    };
+    let carry = |i: u32| ops::not(ops::bin(BinOp::Lt, shifted(i), b.e.clone()));
     let mut steps = Vec::new();
     for i in (0..w).rev() {
         let take = ops::bin(

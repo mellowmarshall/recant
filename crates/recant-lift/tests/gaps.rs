@@ -115,8 +115,7 @@ fn bitreverse_matches_native() {
 }
 
 /// Divisions against native code: the 32-bit run-time divisor from 1 to
-/// above `2^31` (where a step's shifted remainder carries out of the
-/// word), and the narrow ones with small and large operands.
+/// above `2^31`, and the narrow ones with small and large operands.
 #[test]
 fn divisions_match_native() {
     let l = lifted("gaps::ops_divide");
@@ -126,6 +125,13 @@ fn divisions_match_native() {
         for (c, d) in [(w[i] as u16, b as u8), (3, 200), (0xffff, 1), (0, 0)] {
             let want = gaps::ops_divide(a, b, c, d);
             check(&l, "ops_divide", &[a, b, c.into(), d.into()], want, 1);
+        }
+    }
+    // divisors above 2^31 and dividends above them
+    for a in [u32::MAX, 0xfedc_ba98, 0x9000_0000, 0x8000_0000, 7] {
+        for b in [0x8000_0001, 0x8765_4321, 0xc000_0001, 0xffff_fff1, u32::MAX] {
+            let want = gaps::ops_divide(a, b, 0x1234, 0x56);
+            check(&l, "ops_divide", &[a, b, 0x1234, 0x56], want, 1);
         }
     }
     let l = lifted("gaps::ops_divide8");

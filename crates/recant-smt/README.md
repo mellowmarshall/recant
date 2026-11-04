@@ -557,7 +557,13 @@ give every stated result and the interpreter's results.
     exactly together, for the same reason, and otherwise leave by the same
     label (or both end) with the same words. A label that names no cut
     point, a conditional entry that is not a join's or a top's, and two cut
-    points with one label are refused.
+    points with one label are refused. Two parts of the claim are kept
+    though no wrong program the tests build reaches them: the label of a
+    jump (R-MIR's checks, the `frames` check and the joins' assertions
+    already fix where a checked program's jumps go) and the reason of a
+    stop when both sides stop (a program can differ there only through a
+    callee's reason, which the summaries share). With either part
+    weakened, no test fails (the review ran both).
   - **Calls, by induction over depth.** An R-MIR call gives free words and
     a free outcome (ends, `SAssert`, `SFuel`); a core call of the same
     procedure in the same direction on the same words has that outcome.
@@ -603,6 +609,11 @@ core.bend's `inv` of the terms.
 
 **What it catches.** Mutants of the real `recant_mir::lower`, each a
 patch, a run of the `lower` tests and a revert, are recorded on the issue.
+`lower-sim` compares the two programs at every cut point, so it also
+refutes a lowering whose code between two labels differs while every
+whole run agrees (review mutant: a loop's return body moved before its
+exit test, on `loop_stops.rc main`, whose runs all stop); such a
+counterexample has no start where Bend 2 and the interpreter differ.
 Near misses in the `lower` test change the program and the stated labels
 together, as a wrong lowering would: an `if`'s arms swapped in the R-MIR
 with the labels stated for the swap is refuted, and the interpreter shows
@@ -610,15 +621,22 @@ the program wrong; two loops' labels exchanged in the program and the
 labels together is a renaming and is proved, in the program alone it is
 refuted. Wrong labels for a real program fail: a loop's entry and return
 exchanged is refused (its frames would not follow core.bend's), an `if`'s
-arm entries exchanged is refuted. Negative control: the quarter round's
-R-MIR against its inverse's terms is refuted by both certificates.
+arm entries exchanged is refuted. A program wrong only in the words a
+call is given (the update between `call dot` and `uncall dot` of
+`dot_product.rc main` dropped, and the same in a loop of the test's own
+program) is refuted, and the interpreter and Bend 2 show it wrong; a call
+summary that matched any call of the procedure would prove it. Negative
+control: the quarter round's R-MIR against its inverse's terms is refuted
+by both certificates.
 
 ## Tests
 
 `tests/certs` is one test binary. The tests that run the solver are
 `#[ignore]`; run them with
 `cargo test -p recant-smt --test certs -- --ignored --nocapture` once
-`scripts/smt/setup.sh` has fetched Z3.
+`scripts/smt/setup.sh` has fetched Z3. Two `lower` tests also run Bend 2
+(`recant_syntax::corebend` says where it looks), and so does a refuted
+`lower` certificate, to find a start that confirms it.
 
 - `refused` (no solver): every procedure of spec/lang/examples encodes, or
   is refused for a loop or for recursion exactly when its source syntax
@@ -715,7 +733,10 @@ R-MIR against its inverse's terms is refuted by both certificates.
   first start where the interpreter and Bend 2 differ (the
   counterexample's words at the cut points, the run lines' starts, small
   words), forward and backward. The near misses and the negative control
-  of Slice 5.
+  of Slice 5. A program of the test's own (`WORDS`) reaches the words no
+  example does (shifts by 31, 32 and 40, a rotation by 33, an unsigned
+  compare of words with the high bit set): the core reading gives Bend 2's
+  outcomes on it, forward and backward, and its certificates are proved.
 - `segments`: the core segments chained into whole runs by a driver that
   keeps fuel, budgets and loop frames as core.bend defines them, against
   the stated results (and the inverse after each) and the interpreter

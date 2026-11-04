@@ -10,21 +10,9 @@
 //! near and crosses the distance with a `BRA`/`CBRA` pair. Its other side
 //! (the `CBRA` or the `BRA`, asm labels `P_sL` and `P_tL`) does not change.
 //!
-//! - **A far conditional jump** (the `BNZ` of label `L`):
-//!   `n: BNZ X, h`, then the other label's `BRA` (or `k: BRA f`, which
-//!   skips the hop when the other label falls through), then
-//!   `h: CBRA n` and `s: BRA t`, the far jump to the landing's `CBRA`
-//!   (then `f: CBRA k`). Run backward, the `BNZ` is still the come-from
-//!   that checks `X`: the far path comes back to it by `h`'s branch, the
-//!   other path falls into it with BR = 0, so a false assertion of the
-//!   inverse program stops with `TCome` on that `BNZ`.
-//! - **A far conditional entry** (the `CBNZ` of label `L`): `t: CBRA s`,
-//!   the far landing of the jump's `BRA`, and `n: BRA h`, then the other
-//!   label's `CBRA` stub (or, when the other label falls through,
-//!   `f: CBRA k`, with `k: BRA f` first, so the code that falls in skips
-//!   the hop), then `h: CBNZ X, n`. Both paths reach the `CBNZ`: the far
-//!   one by `n`'s `BRA` with BR set, the other with BR = 0. So a false
-//!   assertion stops with `TCome` on the `CBNZ`, as in the near form.
+//! The layout of both far forms (the far conditional jump and the far
+//! conditional entry, with their skip stubs) is in the crate README, Long
+//! branches; [`tail`] and [`head`] emit them.
 //!
 //! Every pair stays a branch and its come-from with one shared offset, so
 //! each retraces exactly in both directions, and nothing falls into a

@@ -183,7 +183,7 @@ not change.
 A far label works in any code, but a call or return offset (`ADDI r31`)
 is still 16 bits: a procedure longer than about 32 K instructions, or a
 call site that far from its callee, is `Error::TooFar` (Open design
-point 9). Today the far labels are in `main` (`modexp16`).
+point 9).
 
 ## Calls and uncall
 
@@ -301,7 +301,7 @@ counts; they bound them rather than restate them.
   false assertion stops with `Outcome::Assert` as R-MIR stops with
   `SAssert`, forward and backward, by either label. Near misses: each
   offset of a far label's instructions moved by one, either way, is
-  caught on the emulator (64 cases). The suite's `modexp16`
+  caught on the emulator. The suite's `modexp16`
   (`crates/recant-lift`) is the first real program with far labels.
 
 ## Open design points

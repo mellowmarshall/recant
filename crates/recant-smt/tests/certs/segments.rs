@@ -11,7 +11,7 @@
 //! budget equal to that fuel; `SFuel` stops a body that starts with no fuel
 //! and a loop that must return to its top with no budget left. Needs Z3.
 
-use crate::support::{EXAMPLE_PROCEDURES, as_main, examples, targets, z3};
+use crate::support::{EXAMPLE_PROCEDURES, RUN_LINES, as_main, examples, targets, z3};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf;
@@ -193,7 +193,7 @@ fn chained_segments_give_the_stated_results() {
             n += 1;
         }
     }
-    assert!(n >= 17, "every example states a result: {n}");
+    assert_eq!(n, RUN_LINES, "the run lines");
 }
 
 /// Chained segments agree with the R-MIR interpreter on every procedure as

@@ -18,9 +18,9 @@
 
 use crate::proofs::prove_all;
 use crate::support::{EXAMPLE_LOOPS, EXAMPLE_PROCEDURES, Example, as_main, examples, targets};
-use crate::support::{words, z3};
+use crate::support::{RUN_LINES, words, z3};
 use recant_mir::interp::run;
-use recant_mir::ir::{Dir, Label, Link, Module};
+use recant_mir::ir::{Dir, Expr, Instr, Label, Link, Module, Proc, Value};
 use recant_mir::wf;
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::core_exec;
@@ -158,7 +158,7 @@ fn the_core_reading_gives_the_stated_results() {
             n += 1;
         }
     }
-    assert!(n >= 17, "every example states a result: {n}");
+    assert_eq!(n, RUN_LINES, "the run lines");
 }
 
 /// Starts for a procedure of `n` variables: small words (so loops end),
@@ -407,7 +407,7 @@ fn example(file: &str, name: &str) -> (Example, Target, Core) {
 }
 
 /// The R-MIR procedure of `target` in `m`, to change.
-fn proc_mut(m: &mut Module, target: Target) -> &mut recant_mir::ir::Proc {
+fn proc_mut(m: &mut Module, target: Target) -> &mut Proc {
     match target {
         Target::Main => &mut m.main,
         Target::Proc(i) => &mut m.procs[i],
@@ -594,4 +594,228 @@ fn the_quarter_round_against_its_inverse_is_refuted() {
             cex.len()
         );
     }
+}
+
+/// A program for the words no example reaches, and for a call's words: shifts
+/// by 31, 32 and 40, a rotation by 33 (its low 5 bits), an unsigned
+/// compare, and a loop whose body calls `p`, changes `x`, and undoes `p`
+/// on the changed words.
+const WORDS: &str = "x y z i n s
+procedure p
+  z += x * y
+procedure main
+  s ^= x << 32;
+  s += y >> 40;
+  s ^= x << 31;
+  s -= y >> 1;
+  z rotl= 33;
+  s ^= x < y;
+  from i == 0 do
+    i += 1;
+    call p;
+    x ^= y;
+    uncall p
+  loop
+    skip
+  until i == n
+";
+
+/// [`WORDS`] parsed and lowered both ways.
+fn words_program() -> (CoreTerms, Module) {
+    let p = recant_syntax::parse(WORDS).unwrap_or_else(|d| panic!("{d:?}"));
+    let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
+    let m = recant_mir::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
+    (t, m)
+}
+
+/// Starts of [`WORDS`] whose loop ends within budget 4 (`n` is 1 to 3) and
+/// whose words have the high bit set.
+fn words_starts() -> Vec<Vec<u32>> {
+    vec![
+        vec![0x8000_0003, 0xffff_fff0, 7, 0, 1, 0],
+        vec![5, 0x8000_0001, 0x1234_5678, 0, 2, 9],
+        vec![0xdead_beef, 3, 0, 0, 3, 0],
+    ]
+}
+
+/// The outcomes Bend 2 gives for `main` of `t` with fuel 4 and budget 4,
+/// forward and backward, from each start.
+fn bend_runs(t: &CoreTerms, starts: &[Vec<u32>], tag: &str) -> Vec<Run> {
+    let execs: Vec<Exec> = starts
+        .iter()
+        .flat_map(|s| {
+            [false, true].map(|inverse| Exec {
+                procs: t.procs.clone(),
+                prog: t.prog.clone(),
+                inverse,
+                and_back: false,
+                fuel: 4,
+                budget: 4,
+                start: s.clone(),
+            })
+        })
+        .collect();
+    let core_bend = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/core/core.bend"
+    ))
+    .expect("core.bend");
+    exec_all(&core_bend, &execs, tag)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .map(|o| o[0].clone())
+        .collect()
+}
+
+/// The words no example reaches: on [`WORDS`] the core reading gives Bend
+/// 2's outcomes, forward and backward; and its `lower` and `lower-sim`
+/// certificates are proved.
+#[test]
+#[ignore = "needs Z3 (scripts/smt/setup.sh) and Bend 2"]
+fn shifts_of_32_and_more_agree_with_bend_and_are_certified() {
+    let (t, m) = words_program();
+    let core = core_terms::read(&t).expect("read");
+    let st = words_starts();
+    let bend = bend_runs(&t, &st, "recant-smt-lower-words");
+    let fwd = read_runs("words", &core, &core.main, (4, 4), &st);
+    let back = read_runs("words back", &core, &inv(&core.main), (4, 4), &st);
+    for (i, s) in st.iter().enumerate() {
+        assert_eq!(fwd[i], bend[2 * i], "forward from {s:x?}");
+        assert_eq!(back[i], bend[2 * i + 1], "backward from {s:x?}");
+        assert!(matches!(fwd[i], Run::Ok(_)), "the loop ends from {s:x?}");
+    }
+    let c = wf::check(&m).expect("checked");
+    let mut certs = vec![lower(&t, &c, Target::Proc(0), "words p").expect("built")];
+    for (name, target) in targets(&c) {
+        certs.push(lower_sim(&t, &c, target, &format!("words {name}")).expect("built"));
+    }
+    for cert in &certs {
+        assert_eq!(decide(cert), Outcome::Proved, "{}", cert.name);
+    }
+    println!(
+        "words: the core reading gives Bend's {} outcomes; {} certificates proved",
+        bend.len(),
+        certs.len()
+    );
+}
+
+/// `e` with value `a` read as `b`.
+fn rename_expr(e: &mut Expr, a: Value, b: Value) {
+    match e {
+        Expr::Val(v) if *v == a => *v = b,
+        Expr::Bin(_, x, y) => {
+            rename_expr(x, a, b);
+            rename_expr(y, a, b);
+        }
+        Expr::Not(x) | Expr::Shift(_, x, _) => rename_expr(x, a, b),
+        _ => {}
+    }
+}
+
+/// Drop the first update that stands between two calls of one block, as a
+/// lowering that loses a statement would: the next instructions read the
+/// update's source in place of its result. The program's words then differ
+/// only in what the second call is given.
+fn drop_between_calls(p: &mut Proc) -> bool {
+    for blk in &mut p.blocks {
+        for k in 1..blk.body.len().saturating_sub(1) {
+            let calls = |i: &Instr| matches!(i, Instr::Call { .. });
+            let (before, after) = (calls(&blk.body[k - 1]), calls(&blk.body[k + 1]));
+            let Instr::Update { dst, src, .. } = blk.body[k].clone() else {
+                continue;
+            };
+            if !(before && after) {
+                continue;
+            }
+            blk.body.remove(k);
+            let swap = |v: &mut Value| {
+                if *v == dst {
+                    *v = src;
+                }
+            };
+            for i in &mut blk.body[k..] {
+                match i {
+                    Instr::Update { src: s, e, .. } => {
+                        swap(s);
+                        rename_expr(e, dst, src);
+                    }
+                    Instr::Swap { src: (x, y), .. } => {
+                        swap(x);
+                        swap(y);
+                    }
+                    Instr::Call { args, .. } => args.iter_mut().for_each(swap),
+                }
+            }
+            match &mut blk.tail {
+                Link::Ends(vs) | Link::Jump(_, vs) => vs.iter_mut().for_each(swap),
+                Link::Fork(f) => {
+                    f.values.iter_mut().for_each(swap);
+                    rename_expr(&mut f.cond, dst, src);
+                }
+            }
+            return true;
+        }
+    }
+    false
+}
+
+/// Near miss, a program wrong only in a call's words: the update between
+/// `call` and `uncall` dropped from the R-MIR of `dot_product.rc main` and
+/// of [`WORDS`]' `main` (in its loop), with the labels the lowering states
+/// for it (the drop leaves them as they are). A call summary that matched
+/// any call of the procedure would hide it; `lower-sim` refutes both, and
+/// the interpreter and Bend 2 show both programs wrong.
+#[test]
+#[ignore = "needs Z3 (scripts/smt/setup.sh) and Bend 2"]
+fn a_call_given_the_wrong_words_is_refuted() {
+    let (ex, target, _) = example("dot_product.rc", "main");
+    let mut m = ex.module.clone();
+    assert!(
+        drop_between_calls(proc_mut(&mut m, target)),
+        "dot_product main"
+    );
+    let c = wf::check(&m).expect("checked");
+    let cert = lower_sim(
+        &terms(&ex),
+        &c,
+        target,
+        "dot_product main, the copy dropped",
+    )
+    .expect("built");
+    assert!(matches!(decide(&cert), Outcome::Refuted(_)), "dot_product");
+    let r = &ex.runs[0];
+    let got = outcome(run(&c, Dir::Forward, r.fuel, r.budget, &r.start));
+    assert_ne!(got, r.want, "the interpreter shows dot_product wrong");
+    println!(
+        "near miss refuted: dot_product main, the copy dropped; the interpreter: {got:?}, stated {:?}",
+        r.want
+    );
+
+    let (t, m) = words_program();
+    let mut m = m;
+    assert!(drop_between_calls(&mut m.main), "the loop's update");
+    let c = wf::check(&m).expect("checked");
+    let core = core_terms::read(&t).expect("read");
+    let pairing = Pairing::of(&core.main);
+    let cert = lower_sim_with(
+        &core,
+        &c,
+        Target::Main,
+        &pairing,
+        "words main, x ^= y dropped",
+    )
+    .expect("built");
+    assert!(matches!(decide(&cert), Outcome::Refuted(_)), "the loop");
+    let st = words_starts();
+    let bend = bend_runs(&t, &st, "recant-smt-lower-call-words");
+    let wrong = st
+        .iter()
+        .enumerate()
+        .find(|(i, s)| outcome(run(&c, Dir::Forward, 4, 4, s)) != bend[2 * i]);
+    let (i, s) = wrong.expect("a start where the interpreter and Bend 2 differ");
+    println!(
+        "near miss refuted: the loop's x ^= y dropped; from {s:x?} the interpreter gives {:?}, Bend 2 {:?}",
+        outcome(run(&c, Dir::Forward, 4, 4, s)),
+        bend[2 * i]
+    );
 }

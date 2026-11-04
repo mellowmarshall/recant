@@ -252,8 +252,10 @@ exact `ops_sext` one reaches the limit, and its abstract form is proved in
 form cannot finish costs that limit, not the exact one: `ops_loops`
 `lift-sim` takes 10.2 s, not 60.2 s. The `lift-sim` query of `ops_signed`
 pays for this: its abstract form needs about 23 s, past the abstract
-limit, so its exact form proves it (31 to 41 s seen; the limit is 60 s).
-`recheck` runs a kept query with the exact limit.
+limit, so its exact form proves it (31 to 42 s seen, under the exact
+limit). So that a loaded machine cannot leave it undecided, an exact form
+that reaches its limit gets the abstract form once more, with the exact
+limit. `recheck` runs a kept query with the exact limit.
 `cert::write` keeps the query that got `sat, unsat` (an `unsat` per
 claim) and ends it with the line `; answers of z3 <version>: sat, unsat`;
 `cert::recheck` runs a kept file again and requires the same answers.

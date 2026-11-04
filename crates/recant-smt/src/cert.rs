@@ -296,13 +296,14 @@ fn premises(query: &str) -> &str {
 /// premises alone are `sat` too), then the exact query; when a claim
 /// fails, run the exact query again up to it for the counterexample. An
 /// abstract `timeout` or `unknown` falls through to the exact query. The
-/// abstract form runs with the shorter time limit
+/// abstract form runs first with the shorter time limit
 /// ([`solver::ABSTRACT_TIMEOUT_SECS`]), every other query with
-/// [`solver::TIMEOUT_SECS`].
+/// [`solver::TIMEOUT_SECS`]; when the exact form is undecided too, the
+/// abstract form runs once more with [`solver::TIMEOUT_SECS`].
 pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
     let want = proved_answers(&cert.query);
     let mut secs = 0.0;
-    if let Some(v) = abstracted(z3, cert, &want, &mut secs)? {
+    if let Some(v) = abstracted(z3, cert, &want, &mut secs, solver::ABSTRACT_TIMEOUT_SECS)? {
         return Ok(v);
     }
     let (got, t) = answers(z3, &cert.query)?;
@@ -331,7 +332,14 @@ pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
                 other => return Err(format!("no counterexample: {other:?}")),
             }
         }
-        _ => Outcome::Unknown(strs.join(", ")),
+        _ => {
+            // the exact form is undecided too: the abstract form once more,
+            // with the exact limit
+            if let Some(v) = abstracted(z3, cert, &want, &mut secs, solver::TIMEOUT_SECS)? {
+                return Ok(v);
+            }
+            Outcome::Unknown(strs.join(", "))
+        }
     };
     Ok(Verdict {
         outcome,
@@ -349,11 +357,12 @@ fn abstracted(
     cert: &Certificate,
     want: &[&str],
     secs: &mut f64,
+    limit: u32,
 ) -> Result<Option<Verdict>, String> {
     let Some(q) = abstract_products(&cert.query) else {
         return Ok(None);
     };
-    let (got, t) = answers_for(z3, &q, solver::ABSTRACT_TIMEOUT_SECS)?;
+    let (got, t) = answers_for(z3, &q, limit)?;
     *secs += t;
     if got != want {
         return Ok(None);

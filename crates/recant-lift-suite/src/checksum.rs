@@ -1,6 +1,8 @@
 //! Checksums, one word or one byte at a time; the caller keeps the
 //! register between calls.
 
+use super::adler32::MOD;
+
 /// The reflected CRC-32C (Castagnoli) polynomial (RFC 3720, "iSCSI",
 /// §12.1 and Appendix B.4; G. Castagnoli, S. Bräuer and M. Herrmann,
 /// *IEEE Transactions on Communications* 41(6), 1993).
@@ -33,25 +35,22 @@ pub fn crc32c_byte(crc: u32, byte: u8) -> u32 {
     crc
 }
 
-/// The Adler-32 modulus, the largest prime below `2^16` (RFC 1950,
-/// "ZLIB Compressed Data Format", §2.2).
-pub const ADLER_BASE: u32 = 65_521;
-
 /// Adler-32 after one byte: zlib's one-byte path (`adler32.c`,
 /// `adler32_z` with `len == 1`: two conditional subtractions, no
-/// division). The register is `b << 16 | a`, both below 65521; the
+/// division), modulo the workloads' `adler32::MOD` (RFC 1950
+/// §2.2). The register is `b << 16 | a`, both below the modulus; the
 /// caller starts with 1.
 #[inline(never)]
 pub fn adler32_byte(adler: u32, byte: u8) -> u32 {
     let mut sum2 = (adler >> 16) & 0xffff;
     let mut a = adler & 0xffff;
     a += u32::from(byte);
-    if a >= ADLER_BASE {
-        a -= ADLER_BASE;
+    if a >= MOD {
+        a -= MOD;
     }
     sum2 += a;
-    if sum2 >= ADLER_BASE {
-        sum2 -= ADLER_BASE;
+    if sum2 >= MOD {
+        sum2 -= MOD;
     }
     a | (sum2 << 16)
 }

@@ -2,7 +2,7 @@
 //! run of one or more of the suite's functions (`suite.rs`) and the
 //! result its source states. Each vector is written here once.
 
-use recant_lift_suite::hash;
+use recant_lift_suite::{adler32, hash};
 
 /// A run of the suite's functions: called with a path and the argument
 /// words, it gives the result.
@@ -156,6 +156,19 @@ const FLETCHER16: [Bytes; 3] = [
 /// test vectors): the seed, the hash.
 const MURMUR3_TEST: [(u32, u32); 2] = [(0, 0xba6b_d213), (0x9747_b28c, 0x704b_81dc)];
 
+/// The first six outputs of pcg-c's `pcg32si` (32-bit state, RXS M XS
+/// output) seeded with 42 (`test-high/expected/check-pcg32si.out`, Round
+/// 1): `pcg32si_srandom_r` steps from 0, adds the seed and steps again;
+/// each `pcg32si_random_r` outputs the state, then steps it.
+const PCG32SI_42: [u32; 6] = [
+    0x256b_5357,
+    0xa5ef_ad32,
+    0x170b_7830,
+    0x334a_5b22,
+    0x3de5_c680,
+    0x9b47_b7b3,
+];
+
 /// Every published test vector.
 pub fn vectors() -> Vec<Vector> {
     fn v(source: &'static str, want: u32, run: impl Fn(Engine) -> u32 + 'static) -> Vector {
@@ -188,11 +201,29 @@ pub fn vectors() -> Vec<Vector> {
     for (what, data, want) in OAAT {
         out.push(v(what, want, move |e| oaat(e, data)));
     }
-    out.push(v(
-        "Adler-32 of \"Wikipedia\" (Wikipedia, \"Adler-32\")",
-        0x11e6_0398,
-        |e| fold_bytes(e, "suite::checksum::adler32_byte", 1, b"Wikipedia"),
-    ));
+    // the workloads' Adler-32 holds the published value of "Wikipedia"
+    // (recant-workloads/tests/deflate_fixtures.rs); here it is the reference
+    for data in [&b"Wikipedia"[..], OAAT[1].1] {
+        out.push(v(
+            "Adler-32 against the workloads' Adler-32 (RFC 1950)",
+            adler32::checksum(data),
+            move |e| fold_bytes(e, "suite::checksum::adler32_byte", 1, data),
+        ));
+    }
+    for (k, want) in PCG32SI_42.into_iter().enumerate() {
+        out.push(v(
+            "pcg-c test-high check-pcg32si.out, seed 42",
+            want,
+            move |e| {
+                let s = e("suite::hash::pcg_step", &[0]);
+                let mut s = e("suite::hash::pcg_step", &[s.wrapping_add(42)]);
+                for _ in 0..k {
+                    s = e("suite::hash::pcg_step", &[s]);
+                }
+                e("suite::hash::pcg_rxs_m_xs", &[s])
+            },
+        ));
+    }
     for (what, data, want) in FLETCHER16 {
         out.push(v(what, want, move |e| {
             fold_bytes(e, "suite::checksum::fletcher16_byte", 0, data)

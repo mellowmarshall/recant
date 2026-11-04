@@ -65,16 +65,18 @@ fn built() -> BTreeMap<&'static str, Built> {
         .collect()
 }
 
-/// The three engines on `args`: native code's result (on the arguments
-/// cut to the parameters' widths, as the store holds them) is the output
+/// The three engines on `args`: native code's result (on the words as
+/// given) is the output
 /// of the interpreter's forward run and of the emulator's, with the inputs
 /// unchanged and every ancilla 0; both backward runs give the start back.
 /// Gives the native result.
 fn agree(a: &Algo, b: &Built, args: &[u32]) -> u32 {
     let l = &b.lifted;
     assert_eq!(a.native.arity(), l.inputs.len(), "{}: arity", a.path);
+    // native code on the words as given: its own casts cut them, so a
+    // lifter that reads a parameter too narrow does not agree
+    let want = a.native.call(args);
     let start = l.store(args);
-    let want = a.native.call(&start[..l.inputs.len()]);
     let mut end = start.clone();
     end[l.out()] = want;
     let c = l.checked().expect("checked");
@@ -104,14 +106,31 @@ fn agree(a: &Algo, b: &Built, args: &[u32]) -> u32 {
 }
 
 /// The suite has at least 20 algorithms, and the table holds exactly the
-/// suite crate's `#[inline(never)] pub fn`s, read from its source files.
+/// suite crate's `pub fn`s, read from the source file of each module that
+/// `lib.rs` declares (a module from another crate's source, by `#[path]`,
+/// is not the suite's); each is `#[inline(never)]`, so it stays a
+/// function of its own in the IR.
 #[test]
 fn the_table_holds_every_algorithm_of_the_suite() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../recant-lift-suite/src");
+    let lib = std::fs::read_to_string(format!("{dir}/lib.rs")).expect("lib.rs");
+    let lines: Vec<&str> = lib.lines().collect();
     let mut source = BTreeSet::new();
-    for m in ["arith", "bits", "checksum", "hash"] {
+    for (i, line) in lines.iter().enumerate() {
+        let Some(m) = line
+            .strip_prefix("pub mod ")
+            .and_then(|m| m.strip_suffix(';'))
+        else {
+            continue;
+        };
+        if i > 0 && lines[i - 1].starts_with("#[path") {
+            continue;
+        }
         let text = std::fs::read_to_string(format!("{dir}/{m}.rs")).expect("a module");
-        for part in text.split("#[inline(never)]\npub fn ").skip(1) {
+        let fns = text.matches("\npub fn ").count();
+        let marked = text.matches("#[inline(never)]\npub fn ").count();
+        assert_eq!(fns, marked, "{m}.rs: a `pub fn` without `#[inline(never)]`");
+        for part in text.split("\npub fn ").skip(1) {
             let name = part.split('(').next().expect("a name");
             source.insert(format!("suite::{m}::{name}"));
         }
@@ -120,6 +139,53 @@ fn the_table_holds_every_algorithm_of_the_suite() {
     assert_eq!(table.len(), ALGOS.len(), "a path twice in the table");
     assert_eq!(source, table);
     assert!(ALGOS.len() >= 20, "{} algorithms", ALGOS.len());
+}
+
+/// A 32×32 matrix over GF(2), by columns: column `i` is the image of bit
+/// `i`.
+type Gf2 = [u32; 32];
+
+/// `m` applied to `x`.
+fn apply(m: &Gf2, x: u32) -> u32 {
+    (0..32)
+        .filter(|i| (x >> i) & 1 == 1)
+        .fold(0, |y, i| y ^ m[i])
+}
+
+/// `m` to the power `e`, by squaring.
+fn power(m: &Gf2, mut e: u64) -> Gf2 {
+    let (mut out, mut sq) = (std::array::from_fn(|i| 1 << i), *m);
+    while e > 0 {
+        if e & 1 == 1 {
+            out = std::array::from_fn(|i| apply(&sq, out[i]));
+        }
+        sq = std::array::from_fn(|i| apply(&sq, sq[i]));
+        e >>= 1;
+    }
+    out
+}
+
+/// Marsaglia's claim for the xorshift triple (13, 17, 5) (the full-period
+/// triples of "Xorshift RNGs", §3): the step is a linear map over GF(2)
+/// (checked on the sweep) of order exactly `2^32 - 1`, so every nonzero
+/// seed has the full period. The order is checked as he did: the matrix
+/// to `2^32 - 1` is the identity, and to `(2^32 - 1) / p` it is not, for
+/// each prime `p` of `2^32 - 1 = 3 · 5 · 17 · 257 · 65537`.
+#[test]
+fn xorshift32_has_the_full_period() {
+    let f = recant_lift_suite::hash::xorshift32;
+    let m: Gf2 = std::array::from_fn(|i| f(1 << i));
+    for w in sweep(2, 9) {
+        assert_eq!(apply(&m, w[0] ^ w[1]), f(w[0]) ^ f(w[1]), "{w:x?}");
+    }
+    let id: Gf2 = std::array::from_fn(|i| 1 << i);
+    let order = u64::from(u32::MAX);
+    assert_eq!(power(&m, order), id);
+    let primes = [3u64, 5, 17, 257, 65537];
+    assert_eq!(primes.iter().product::<u64>(), order);
+    for p in primes {
+        assert_ne!(power(&m, order / p), id, "order divides (2^32 - 1) / {p}");
+    }
 }
 
 /// The suite's IR is apart from the lifter fixture's: no function of one

@@ -11,13 +11,17 @@
 //! emulator give the same words on the published test vectors and on a
 //! seeded sweep. The functions the lifter refuses stay here: each
 //! refusal, with its exact reason, is a row of the suite's table
-//! (`crates/recant-lift/tests/support/suite_table.rs`).
+//! (`crates/recant-lift/tests/support/suite.rs`).
 //!
 //! The modules are the domains: bit manipulation, integer arithmetic,
 //! hashes and generators, checksums.
 
 #![no_std]
 
+/// The workloads' Adler-32 (RFC 1950), from its own source file (one
+/// source): its modulus, and the reference for [`checksum::adler32_byte`].
+#[path = "../../recant-workloads/src/adler32.rs"]
+pub mod adler32;
 pub mod arith;
 pub mod bits;
 pub mod checksum;

@@ -25,13 +25,25 @@ fn rxs_m_xs(state: u32) -> u32 {
     (word >> 22) ^ word
 }
 
-/// The `pcg` hash: one step of PCG's 32-bit LCG (pcg-c's
-/// `PCG_DEFAULT_MULTIPLIER_32` and `PCG_DEFAULT_INCREMENT_32`), then the
-/// RXS M XS output (M. Jarzynski and M. Olano, "Hash Functions for GPU
-/// Rendering", *Journal of Computer Graphics Techniques* 9(3), 2020).
+/// One step of PCG's 32-bit LCG, `state * 747796405 + 2891336453`
+/// (pcg-c's `pcg_oneseq_32_step_r`, with `PCG_DEFAULT_MULTIPLIER_32` and
+/// `PCG_DEFAULT_INCREMENT_32`).
+#[inline(never)]
+pub fn pcg_step(state: u32) -> u32 {
+    lcg(state)
+}
+
+/// The body of [`pcg_step`], shared with [`pcg_hash`].
+fn lcg(state: u32) -> u32 {
+    state.wrapping_mul(747_796_405).wrapping_add(2_891_336_453)
+}
+
+/// The `pcg` hash: one step of PCG's 32-bit LCG, then the RXS M XS output
+/// (M. Jarzynski and M. Olano, "Hash Functions for GPU Rendering",
+/// *Journal of Computer Graphics Techniques* 9(3), 2020).
 #[inline(never)]
 pub fn pcg_hash(v: u32) -> u32 {
-    rxs_m_xs(v.wrapping_mul(747_796_405).wrapping_add(2_891_336_453))
+    rxs_m_xs(lcg(v))
 }
 
 /// MurmurHash3's 32-bit finalizer (A. Appleby, SMHasher,
@@ -93,6 +105,18 @@ pub fn triple32(x: u32) -> u32 {
     let x = x ^ (x >> 15);
     let x = x.wrapping_mul(0x3184_8bab);
     x ^ (x >> 14)
+}
+
+/// The inverse of [`triple32`] (hash-prospector's `triple32_r`).
+#[inline(never)]
+pub fn triple32_r(x: u32) -> u32 {
+    let x = x ^ (x >> 14) ^ (x >> 28);
+    let x = x.wrapping_mul(0x32b2_1703);
+    let x = x ^ (x >> 15) ^ (x >> 30);
+    let x = x.wrapping_mul(0x469e_0db1);
+    let x = x ^ (x >> 11) ^ (x >> 22);
+    let x = x.wrapping_mul(0x79a8_5073);
+    x ^ (x >> 17)
 }
 
 /// The FNV-32 offset basis (D. Eastlake et al., "The FNV Non-

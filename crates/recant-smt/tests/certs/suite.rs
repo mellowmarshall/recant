@@ -121,7 +121,7 @@ fn confirm(all: &[Accepted], name: &str) -> String {
     for args in sweep(x.algo.native.arity(), 7) {
         let start = l.store(&args);
         let mut end = start.clone();
-        end[l.out()] = x.algo.native.call(&start[..l.inputs.len()]);
+        end[l.out()] = x.algo.native.call(&args);
         let mir = run(&ch, Dir::Forward, FUEL, BUDGET, &start);
         let emu = p.run(p.load(&start, EmuDir::Forward), LIMIT);
         if mir.as_ref() != Ok(&end) || emu != Emu::Done(end.clone()) {
@@ -236,13 +236,9 @@ fn runs_as_native(x: &Accepted, m: &Module) {
     }
     for args in tuples {
         let start = l.store(&args);
-        let out = x.algo.native.call(&start[..l.inputs.len()]);
+        let out = x.algo.native.call(&args);
         if let Some(holds) = x.algo.holds {
-            assert!(
-                holds(&start[..l.inputs.len()], out),
-                "{}{args:x?}",
-                x.algo.path
-            );
+            assert!(holds(&args, out), "{}{args:x?}", x.algo.path);
         }
         let mut end = start.clone();
         end[l.out()] = out;

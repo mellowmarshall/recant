@@ -7,7 +7,7 @@
 //! facts: `tests/suite.rs` here and recant-smt's certificate tests read
 //! them.
 
-use recant_lift_suite::{arith, bits, checksum, hash};
+use recant_lift_suite::{adler32, arith, bits, checksum, hash};
 use std::sync::OnceLock;
 
 /// The suite crate's root.
@@ -97,6 +97,22 @@ fn fix16_mul_64(a: i32, b: i32) -> i32 {
         return arith::FIX16_OVERFLOW;
     }
     ((p >> 16) as i32).wrapping_add(((p & 0x8000) >> 15) as i32)
+}
+
+/// Q16.16 divide in 64 bits, `(|a| << 16) / |b|` rounded half up, with
+/// libfixmath's results for a zero divisor and for overflow: the
+/// reference for its 32-bit restoring division.
+fn fix16_div_64(a: i32, b: i32) -> i32 {
+    if b == 0 {
+        return arith::FIX16_OVERFLOW;
+    }
+    let (n, d) = (i64::from(a).abs() << 16, i64::from(b).abs());
+    let q = (2 * n + d) / (2 * d);
+    if q > i64::from(i32::MAX) {
+        return arith::FIX16_OVERFLOW;
+    }
+    let q = q as i32;
+    if (a < 0) != (b < 0) { -q } else { q }
 }
 
 /// Euclid's algorithm, the reference for the binary GCD.
@@ -278,7 +294,7 @@ pub const ALGOS: &[Algo] = &[
     Algo {
         path: "suite::arith::fix16_div",
         native: Native::Two(|a, b| arith::fix16_div(a as i32, b as i32) as u32),
-        holds: None,
+        holds: Some(|a, out| out == fix16_div_64(a[0] as i32, a[1] as i32) as u32),
         expect: Expect::Unsupported("call to `@llvm.abs.i32`"),
     },
     Algo {
@@ -294,11 +310,15 @@ pub const ALGOS: &[Algo] = &[
         expect: Expect::Lifts,
     },
     Algo {
+        path: "suite::hash::pcg_step",
+        native: Native::One(hash::pcg_step),
+        holds: None,
+        expect: Expect::Lifts,
+    },
+    Algo {
         path: "suite::hash::pcg_hash",
         native: Native::One(hash::pcg_hash),
-        holds: Some(|a, out| {
-            out == hash::pcg_rxs_m_xs(a[0].wrapping_mul(747_796_405).wrapping_add(2_891_336_453))
-        }),
+        holds: Some(|a, out| out == hash::pcg_rxs_m_xs(hash::pcg_step(a[0]))),
         expect: Expect::Lifts,
     },
     Algo {
@@ -328,7 +348,13 @@ pub const ALGOS: &[Algo] = &[
     Algo {
         path: "suite::hash::triple32",
         native: Native::One(hash::triple32),
-        holds: None,
+        holds: Some(|a, out| hash::triple32_r(out) == a[0]),
+        expect: Expect::Lifts,
+    },
+    Algo {
+        path: "suite::hash::triple32_r",
+        native: Native::One(hash::triple32_r),
+        holds: Some(|a, out| hash::triple32(out) == a[0]),
         expect: Expect::Lifts,
     },
     Algo {
@@ -367,10 +393,10 @@ pub const ALGOS: &[Algo] = &[
         path: "suite::checksum::adler32_byte",
         native: Native::Two(|s, b| checksum::adler32_byte(s, b as u8)),
         holds: Some(|a, out| {
-            let (lo, hi, m) = (a[0] & 0xffff, a[0] >> 16, checksum::ADLER_BASE);
-            let x = (lo + (a[1] & 0xff)) % m;
-            // the register is valid only with both halves below the modulus
-            lo >= m || hi >= m || out == x | (((hi + x) % m) << 16)
+            let (lo, hi, m) = (a[0] & 0xffff, a[0] >> 16, adler32::MOD);
+            // zlib's one-byte path is the modulo form only on a valid
+            // register (both halves below the modulus)
+            lo >= m || hi >= m || out == adler32::update(a[0], &[a[1] as u8])
         }),
         expect: Expect::Lifts,
     },

@@ -330,8 +330,9 @@ impl Query<'_> {
             };
             let back = self.compute.blocks[*at].head.labels().get(1) == Some(label);
             // the counter there: 0 by the entry; by the back edge, one more
-            // iteration than at this segment's own top (no other loop's
-            // back edge can be reached)
+            // iteration than at this segment's own top. Another loop's back
+            // edge gets no count, so such an arrival is refuted: the lifter
+            // emits loops of one block, so none is reached
             let count = match (back, &ghost) {
                 (false, _) => Some(lit(32, 0)),
                 (true, Some((t, n))) if t == at => Some(app("bvadd", &[n, &lit(32, 1)])),

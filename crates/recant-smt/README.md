@@ -455,9 +455,14 @@ ends, is outside it. This agrees with the interpreter:
     1 (review mutants M4, `k += 0`, and M1b, `k ^= 0xffff_ffff`) is
     refuted. The loop's entry assertion `k == 0` then follows from the
     relation; the R-MIR segment checks it as any assertion. The 32-bit
-    counter is an assumption the lifter relies on, now stated: at the
-    2^32-th iteration of one entry it would be 0 again, and the run
-    would stop with `SAssert`. A flag the lifter ignores
+    counter is an assumption the lifter relies on, now stated: after the
+    2^32-th iteration of one entry it is 0 again, and a run that goes
+    back to the top then stops with `SAssert` (one that exits there does
+    not; the bound leaves that run out too, which is safe). `cert::prove`
+    tries the abstract form first for every query: the per-claim
+    `ops_loops` query then pays the 60 s limit before its exact form
+    proves it in 0.1 s, but `ops_signed`'s exact form is near the limit
+    under load, and a proof must recheck in the same form. A flag the lifter ignores
     (`nuw`, `nsw`, ...) only makes an LLVM value poison, which the
     relation allows (`ops_loop`'s `add nuw` counter is poison only where
     its branch is, so `pre_*branch_*` excludes it).

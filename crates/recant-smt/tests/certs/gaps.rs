@@ -235,6 +235,21 @@ fn a_wrong_bound_guess_is_refuted() {
     assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
 }
 
+/// A statement one iteration longer than the program's copies: the
+/// checker's unrolling has an iteration the lifted program stops before,
+/// so from the last mark the R-MIR run may stop where the LLVM run goes on
+/// within the unrolling. Only the bounded-mode stop claim (a segment stops
+/// only past the unrolling) refutes it: the whole-function bound holds.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_stop_within_the_unrolling_is_refuted() {
+    let (f, mut l) = one("gaps::ops_const_loop");
+    l.unrolled[0].times += 1;
+    let c = sim_lift::lift(&f, &l, "one longer").expect("built");
+    let v = cert::prove(&z3(), &c).expect("ran");
+    assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
+}
+
 /// No precondition of the new operators leaves out an input the caller
 /// may pass, and no result is poison: under the parameter ranges, every
 /// other precondition holds (no division by zero) and the result is not

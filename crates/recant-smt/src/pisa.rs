@@ -50,11 +50,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 /// The most instruction steps of one encoded run, over all its paths. The
-/// encoder holds a few KB per step (its term tables), so this bounds its
-/// memory too: 120,000 steps stay under 2 GB, and the longest loop-free
-/// run of the real programs takes 93,450 (`ops_shift8`). A run with a
-/// loop (an unrolled loop's marks, #156) is refused here, not encoded
-/// until the memory runs out.
+/// encoder holds a few KB per step, so this bounds its memory too: a run
+/// with a loop (an unrolled loop's marks, #156) is refused here, not
+/// encoded until the memory runs out.
 pub const MAX_STEPS: usize = 120_000;
 /// The most paths of one run at once.
 pub const MAX_PATHS: usize = 256;

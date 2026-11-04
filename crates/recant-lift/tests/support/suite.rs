@@ -305,7 +305,7 @@ pub const ALGOS: &[Algo] = &[
         native: Native::Two(|a, b| arith::fix16_div(a as i32, b as i32) as u32),
         holds: Some(|a, out| out == fix16_div_64(a[0] as i32, a[1] as i32) as u32),
         expect: Expect::Uncertified(
-            "two loops unrolled 33 times (693 variables, 835 R-MIR blocks): Z3 decides none of its three claims within 60 s and 1024 MB a query (one lift-sim claim times out; the backend-sim and backend-back-sim queries, about 70 MB each, reach the memory limit)",
+            "two loops unrolled 33 times: Z3 decides none of its three claims within its time and memory limits (one lift-sim claim times out; the backend-sim and backend-back-sim queries reach the memory limit)",
         ),
     },
     Algo {

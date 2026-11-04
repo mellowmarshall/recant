@@ -21,14 +21,16 @@ pub fn ops_rev(x: u32, y: u16, z: u8) -> u32 {
 }
 
 /// Operator coverage, `udiv` and `urem`: by constants and by run-time
-/// divisors (never 0: each is or-ed with 1), at 32, 16 and 8 bits.
+/// divisors (never 0: each is or-ed with 1), at 32, 16 and 8 bits, the
+/// 32-bit `udiv` and `urem` by the same run-time divisor.
 #[inline(never)]
 pub fn ops_divide(a: u32, b: u32, c: u16, d: u8) -> u32 {
     let q = a / 10;
     let r = a % (b | 1);
     let n = c / (u16::from(d) | 1);
     let m = d % 7;
-    q ^ r.rotate_left(3) ^ u32::from(n) ^ (u32::from(m) << 16)
+    let d = a / (b | 1);
+    q ^ r.rotate_left(3) ^ u32::from(n) ^ (u32::from(m) << 16) ^ d.rotate_left(11)
 }
 
 /// `udiv` and `urem` by run-time `i8` divisors (never 0), narrow enough

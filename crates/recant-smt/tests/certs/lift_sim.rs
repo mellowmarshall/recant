@@ -1,0 +1,347 @@
+//! The `lift-sim` certificates (crate README, Simulation certificates) on
+//! every lifted function of the fixture, its loops included: the lifted
+//! program against the LLVM function, with the relation the lifter states
+//! at each loop's top (`Lifted::headers`). Each is built twice with the
+//! same text (no solver), then proved, kept and checked again. Near
+//! misses: a wrong stated relation (two state words swapped, an ancilla
+//! not yet computed said to hold a value, an arm's word said to be 0, a
+//! branch fact flipped) is
+//! refuted, and a program whose links move `out`'s word, or one that is
+//! not well-formed R-MIR, is refused. Needs Z3 for
+//! the proofs (scripts/smt/setup.sh).
+
+use crate::proofs::prove_all;
+use crate::support::{LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled, ir, lifted, words, z3};
+use recant_lift::Lifted;
+use recant_lift::relation::Holds;
+use recant_lift_kernels as k;
+use recant_mir::interp::run;
+use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link, UpdateOp, Value};
+use recant_smt::cert::{self, Certificate, Outcome};
+use recant_smt::llvm_ir;
+use recant_smt::model::Val;
+use recant_smt::sim_lift;
+
+/// The iteration budget of an interpreter run here: enough for the loop
+/// counts of [`confirm`]'s starts.
+const BUDGET: u32 = 1 << 12;
+
+/// The loop kernels, which [`native`] runs.
+const LOOP_KERNELS: [&str; LIFTED_LOOPS] = [
+    "kernels::qr_rounds_a",
+    "kernels::ops_loop",
+    "kernels::ops_loops",
+    "kernels::ops_join_loop",
+];
+
+/// The native result of the loop kernel `path` on `a`.
+fn native(path: &str, a: &[u32]) -> Option<u32> {
+    match path {
+        "kernels::qr_rounds_a" => Some(k::qr_rounds_a(a[0], a[1], a[2], a[3], a[4])),
+        "kernels::ops_loop" => Some(k::ops_loop(a[0], a[1], a[2])),
+        "kernels::ops_loops" => Some(k::ops_loops(a[0], a[1], a[2])),
+        "kernels::ops_join_loop" => Some(k::ops_join_loop(a[0], a[1], a[2])),
+        _ => None,
+    }
+}
+
+/// What the interpreter and native code do on a refuted lift: from the
+/// counterexample's parameters when it is the entry segment's, then from
+/// starts whose last parameter (the loop count) is small, the first start
+/// where the lifted program does not end with the native result in `out`,
+/// the inputs unchanged and every ancilla 0.
+fn confirm(c: &Certificate, cex: &[(String, Val)]) -> String {
+    let path = c.name.trim_start_matches("lifted ");
+    let Some((_, l)) = lifted().into_iter().find(|(s, _)| demangled(s) == path) else {
+        return format!("no lifted function {path}");
+    };
+    let n = l.inputs.len();
+    let given: Option<Vec<u32>> = (0..n)
+        .map(
+            |i| match cex.iter().find(|(x, _)| *x == format!("e_p{i}")) {
+                Some((_, Val::Bv(b))) => Some(*b as u32),
+                _ => None,
+            },
+        )
+        .collect();
+    let mut starts: Vec<Vec<u32>> = given.into_iter().collect();
+    starts.extend(words(8 * n, 31).chunks_exact(n).map(|a| {
+        let mut a = a.to_vec();
+        a[n - 1] &= 0x3f;
+        a
+    }));
+    let ch = l.checked().expect("checked");
+    for a in starts {
+        let start = l.store(&a);
+        let end = run(&ch, Dir::Forward, recant_lift::FUEL, BUDGET, &start);
+        let mut want = start.clone();
+        want[l.out()] = native(path, &l.store(&a)[..n]).unwrap_or(0);
+        if end.as_ref() != Ok(&want) {
+            return format!(
+                "from {a:x?}: the lifted program ends {end:x?}; native and clean: {want:x?}"
+            );
+        }
+    }
+    "the starts agree".to_string()
+}
+
+/// The `lift-sim` certificate of every lifted function, and how many of
+/// them hold a loop.
+fn certificates() -> (Vec<Certificate>, usize) {
+    let (mut certs, mut looped) = (Vec::new(), 0);
+    for (sym, l) in lifted() {
+        let f = llvm_ir::read(ir::ir(), &sym).expect("read");
+        let name = format!("lifted {}", demangled(&sym));
+        looped += usize::from(!l.headers.is_empty());
+        certs.push(sim_lift::lift(&f, &l, &name).unwrap_or_else(|e| panic!("{name}: {e}")));
+    }
+    (certs, looped)
+}
+
+#[test]
+fn lift_simulation_queries_are_built_and_the_same_on_every_build() {
+    let (a, looped) = certificates();
+    let (b, _) = certificates();
+    assert_eq!(a.len(), LIFTED_FUNCTIONS, "lift-sim");
+    assert_eq!(looped, LIFTED_LOOPS, "lifted loops");
+    for (x, y) in a.iter().zip(&b) {
+        assert_eq!(x.query, y.query, "{}", x.name);
+    }
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn lift_simulation_certificates_on_every_lifted_function() {
+    let (certs, looped) = certificates();
+    let n = prove_all("lift-sim", &certs, &confirm);
+    println!("lift-sim: {looped} of the {n} hold a loop");
+    assert_eq!(n, LIFTED_FUNCTIONS);
+}
+
+/// The lifted function `path` and its LLVM function.
+fn function(path: &str) -> (Lifted, llvm_ir::Func) {
+    let (sym, l) = lifted()
+        .into_iter()
+        .find(|(s, _)| demangled(s) == path)
+        .expect(path);
+    (l, llvm_ir::read(ir::ir(), &sym).expect("read"))
+}
+
+/// `l`'s certificate with its relation changed by `wrong` is refuted.
+fn refuted(l: &Lifted, f: &llvm_ir::Func, what: &str, wrong: &dyn Fn(&mut Lifted)) {
+    let mut bad = l.clone();
+    wrong(&mut bad);
+    assert_ne!(bad.headers, l.headers, "{what}: the relation changed");
+    let cert = sim_lift::lift(f, &bad, what).expect("built");
+    match cert::prove(&z3(), &cert).expect("decided").outcome {
+        Outcome::Refuted(cex) => println!("near miss refuted: {what}: {} inputs", cex.len()),
+        other => panic!("{what}: a wrong relation is not refuted: {other:?}"),
+    }
+}
+
+/// Wrong relations at real loop tops are refuted: two state words of
+/// `ops_loop` swapped, an ancilla of `qr_rounds_a` that the loop's top has
+/// not computed yet said to hold a value, a word of `ops_join_loop` that
+/// depends on the arm of the branch before the loop said to be 0, a branch
+/// fact of `ops_loops` flipped.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn wrong_lift_relations_are_refuted() {
+    let (l, f) = function("kernels::ops_loop");
+    refuted(&l, &f, "ops_loop, two phis swapped", &|b| {
+        let h = &mut b.headers[0];
+        let at: Vec<usize> = (0..h.holds.len())
+            .filter(|i| matches!(&h.holds[*i], Holds::Value(n) if n.contains("sroa")))
+            .collect();
+        h.holds.swap(at[0], at[1]);
+    });
+    let (l, f) = function("kernels::qr_rounds_a");
+    refuted(
+        &l,
+        &f,
+        "qr_rounds_a, an ancilla not yet computed said to hold a value",
+        &|b| {
+            let h = &mut b.headers[0];
+            let vars = &b.module.vars;
+            let at = (0..h.holds.len())
+                .rfind(|i| h.holds[*i] == Holds::Zero && vars[*i].contains("lcmp"))
+                .expect("the epilogue's condition, computed after the loop");
+            h.holds[at] = Holds::Value("xtraiter".to_string());
+        },
+    );
+    let (l, f) = function("kernels::ops_join_loop");
+    refuted(&l, &f, "ops_join_loop, an arm's word said to be 0", &|b| {
+        let h = &mut b.headers[0];
+        let at = h
+            .holds
+            .iter()
+            .position(|x| *x == Holds::Any)
+            .expect("a word that depends on the arm");
+        h.holds[at] = Holds::Zero;
+    });
+    let (l, f) = function("kernels::ops_loops");
+    refuted(&l, &f, "ops_loops, a branch fact flipped", &|b| {
+        let h = &mut b.headers[0];
+        let last = h.facts.len() - 1;
+        h.facts[last].1 = !h.facts[last].1;
+    });
+}
+
+/// Swap places `i` and `j` of the words `link` passes.
+fn swap_words(link: &mut Link, i: usize, j: usize) {
+    match link {
+        Link::Ends(v) | Link::Jump(_, v) => v.swap(i, j),
+        Link::Fork(f) => f.values.swap(i, j),
+    }
+}
+
+/// A lifted program whose links move `out`'s word into an ancilla, with
+/// no instruction (review mutant M-P): the `begin` block's tail and the
+/// `end` block's tail pass `out` and an ancilla that every loop top states
+/// as 0 in each other's places. Each loop kernel's is refused (the cut
+/// checks that a tail passes each variable's word in its own place), and
+/// the interpreter shows it wrong: the result ends in the ancilla, `out`
+/// is 0.
+#[test]
+fn a_link_that_moves_out_is_refused() {
+    for path in LOOP_KERNELS {
+        let (l, f) = function(path);
+        let o = l.out();
+        let a = ((o + 1)..l.module.vars.len())
+            .find(|a| l.headers.iter().all(|h| h.holds[*a] == Holds::Zero))
+            .expect("an ancilla 0 at every loop top");
+        let mut bad = l.clone();
+        let main = &mut bad.module.main;
+        let ends = |head: bool| {
+            main.blocks
+                .iter()
+                .position(|b| matches!(if head { &b.head } else { &b.tail }, Link::Ends(_)))
+                .expect("begin and end")
+        };
+        let (begin, end) = (ends(true), ends(false));
+        swap_words(&mut main.blocks[begin].tail, o, a);
+        swap_words(&mut main.blocks[end].tail, o, a);
+        let e = sim_lift::lift(&f, &bad, path).expect_err("the moved word is refused");
+        assert!(e.to_string().contains("in its own place"), "{path}: {e}");
+        let n = l.inputs.len();
+        let ch = bad.checked().expect("still well-formed R-MIR");
+        let mut start = l.store(&words(n, 9));
+        start[n - 1] &= 0x1f;
+        let end = run(&ch, Dir::Forward, recant_lift::FUEL, BUDGET, &start).expect("runs");
+        let want = native(path, &start[..n]).expect("a loop kernel");
+        println!(
+            "refused: {path}, out moved to {}: {e}; the interpreter ends with out {:x}, the ancilla {:x}, native {want:x}",
+            l.module.vars[a], end[o], end[a]
+        );
+        assert_eq!((end[o], end[a]), (0, want), "{path}");
+    }
+}
+
+/// A lifted module that R-MIR's checks refuse is refused (re-review
+/// mutant W1): the first update of each loop kernel's `begin` block reads
+/// its own source (`x ^= e ^ (x & 0)`, the same word), so the interpreter
+/// cannot run it, and the claim, which excludes `SAssert` only, would rest
+/// on core law L3 for a module it does not hold for.
+#[test]
+fn a_module_that_is_not_well_formed_is_refused() {
+    for path in LOOP_KERNELS {
+        let (l, f) = function(path);
+        let mut bad = l.clone();
+        let main = &mut bad.module.main;
+        let begin = main
+            .blocks
+            .iter()
+            .position(|b| matches!(b.head, Link::Ends(_)))
+            .expect("a begin block");
+        let Some(Instr::Update { src, e, .. }) = main.blocks[begin].body.first_mut() else {
+            panic!("{path}: the begin block starts with an update");
+        };
+        let zero = Expr::Bin(
+            BinOp::And,
+            Box::new(Expr::Val(*src)),
+            Box::new(Expr::Lit(0)),
+        );
+        *e = Expr::Bin(BinOp::Xor, Box::new(e.clone()), Box::new(zero));
+        assert!(bad.checked().is_err(), "{path}: R-MIR's checks refuse it");
+        let err = sim_lift::lift(&f, &bad, path).expect_err("refused");
+        println!("refused: {path}, an update that reads its own source: {err}");
+        assert!(err.to_string().contains("not well-formed"), "{path}: {err}");
+    }
+}
+
+/// `l` with every loop's counter step `k += 1` (and its inverse in the
+/// uncompute half, `k -= 1`) given the operator `op` and the literal `by`.
+fn counter_steps(l: &Lifted, op: UpdateOp, by: u32) -> Lifted {
+    let mut bad = l.clone();
+    let counters: Vec<usize> = l.headers.iter().map(|h| h.counter).collect();
+    let is_k = |e: &Expr, vals: &[Value]| {
+        matches!(e, Expr::Bin(BinOp::Eq, x, z)
+            if **z == Expr::Lit(0) && counters.iter().any(|c| **x == Expr::Val(vals[*c])))
+    };
+    for b in &mut bad.module.main.blocks {
+        let top = matches!(&b.head, Link::Fork(f) if is_k(&f.cond, &f.values));
+        let bottom = matches!(&b.tail, Link::Fork(f) if is_k(&f.cond, &f.values));
+        let (head, tail) = (b.head.values().to_vec(), b.tail.values().to_vec());
+        for i in &mut b.body {
+            if let Instr::Update { op: o, dst, src, e } = i
+                && *e == Expr::Lit(1)
+                && ((top && head.contains(src)) || (bottom && tail.contains(dst)))
+            {
+                *o = op;
+                *e = Expr::Lit(by);
+            }
+        }
+    }
+    assert_ne!(bad.module, l.module, "the counter steps changed");
+    bad
+}
+
+/// A lifted loop whose counter does not step by 1 is refuted, with its
+/// relation as the lifter states it (review mutants M4, `k += 0`, and M1b,
+/// `k ^= 0xffff_ffff`); with M4's relation, the counter stated as `Any`,
+/// it is refused. The interpreter shows each wrong: it stops with
+/// `SAssert` at a loop's top, or runs out of budget in the uncompute half.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_counter_that_does_not_step_by_one_is_refuted() {
+    for path in LOOP_KERNELS {
+        let (l, f) = function(path);
+        for (what, op, by) in [
+            ("k += 0", UpdateOp::Add, 0),
+            ("k ^= 0xffffffff", UpdateOp::Xor, 0xffff_ffff),
+        ] {
+            let bad = counter_steps(&l, op, by);
+            let cert = sim_lift::lift(&f, &bad, path).expect("built");
+            let Outcome::Refuted(cex) = cert::prove(&z3(), &cert).expect("decided").outcome else {
+                panic!("{path}, {what}: not refuted");
+            };
+            let ch = bad.checked().expect("checked");
+            let n = l.inputs.len();
+            // the first start where the run does not end with the native
+            // result in out and every ancilla 0
+            let wrong = words(400 * n, 41).chunks_exact(n).find_map(|a| {
+                let mut a = a.to_vec();
+                a[n - 1] = 40;
+                let start = l.store(&a);
+                let got = run(&ch, Dir::Forward, recant_lift::FUEL, BUDGET, &start);
+                let mut want = start.clone();
+                want[l.out()] = native(path, &start[..n]).unwrap_or(0);
+                (got.as_ref() != Ok(&want)).then(|| format!("from {a:x?}: {got:x?}"))
+            });
+            println!(
+                "refuted: {path}, {what}: {} inputs; the interpreter: {wrong:?}",
+                cex.len()
+            );
+            assert!(
+                wrong.is_some(),
+                "{path}, {what}: the interpreter shows it wrong"
+            );
+        }
+        let mut any = counter_steps(&l, UpdateOp::Add, 0);
+        for h in &mut any.headers {
+            h.holds[h.counter] = Holds::Any;
+        }
+        let e = sim_lift::lift(&f, &any, path).expect_err("refused");
+        println!("refused: {path}, k += 0 and the counter stated Any: {e}");
+    }
+}

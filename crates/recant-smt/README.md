@@ -1,6 +1,6 @@
-# recant-smt: SMT certificates, slices 1 to 3
+# recant-smt: SMT certificates, slices 1 to 4
 
-recant-smt (issues #137, #139 and #144, part of #12) proves with an SMT solver
+recant-smt (issues #137, #139, #144 and #146, part of #12) proves with an SMT solver
 that three real transformations keep the meaning of real programs: the
 R-MIR inverter (`recant_mir::invert`), the LLVM-IR lifter
 (`crates/recant-lift`) and the backend (`crates/recant-backend`, R-MIR to
@@ -13,14 +13,17 @@ it).
 | `rmir`, `rmir_word` | The encoding of loop-free R-MIR, calls inlined; its words and operators |
 | `rmir_block` | One R-MIR block, its calls given by a strategy (the simulation certificates) |
 | `llvm_ir`, `llvm_line` | A reader of rustc's scalar LLVM IR, apart from the lifter's |
-| `llvm_bv`, `llvm_ops` | The meaning of that IR, poison and undefined behaviour included |
+| `llvm_bv`, `llvm_ops` | The meaning of that IR's values, poison and undefined behaviour included |
+| `llvm_walk` | Its control flow: the whole function, or a segment between cut points |
 | `pisa`, `pisa_step`, `pisa_word` | The encoding of PISA-T v0.1 runs: paths, one instruction, words |
 | `pisa_decode` | The PISA-T encoding, read from `spec/isa/isa.bend` |
 | `pisa_hook`, `pisa_merge` | Hooks into a path run (cut points, call summaries); the merged machine of stopped paths |
 | `cert` | The certificates: build, prove, keep, recheck |
 | `backend_cert` | The backend certificates |
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
-| `sim_backend`, `sim_relation`, `sim_call` | The backend certificate by simulation: the segments, the relation the backend states, the call sites |
+| `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
+| `sim_forward`, `sim_back` | A backend segment's forward claim, and its backward claim |
+| `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
 | `solver` | The pinned Z3 binary, run with time and memory limits |
 | `model` | Reading the solver's answers and models |
 
@@ -68,7 +71,15 @@ level, which a loop-free run needs exactly). `SCheck` cannot happen on a
 checked module (core law L3), so the encoder takes `wf::Checked` modules
 only. Loops and recursion have the simulation certificates below.
 
-## The LLVM encoding (`llvm_ir`, `llvm_bv`)
+**Segments** (`rmir::segment`, for `lift-sim`): the blocks from a given
+block, entered with given words, up to a set of cut labels (never
+followed) or the procedure's `end`, in control-flow order as above. A
+start block with a conditional entry takes a free `Bool` for the label it
+is entered by, and its assertion is checked as a join's. A join that the
+segment reaches by one arm only checks its assertion against that arm.
+The cut labels must break every cycle, else the segment is refused.
+
+## The LLVM encoding (`llvm_ir`, `llvm_bv`, `llvm_walk`)
 
 The lift certificate compares the lifted program with the LLVM function it
 came from, so the LLVM side shares no code with the lifter: its own reader
@@ -97,7 +108,16 @@ value zero-extended in a 32-bit word and ignores the flags.
   the bits its operand computes with poison ignored (wrapped arithmetic,
   0 for an oversized shift). Both are values LLVM allows, so a program
   equal to this reading refines the function.
-- A cycle in the control flow (a loop) is refused, as in R-MIR.
+- A cycle in the control flow (a loop) is refused, as in R-MIR, by the
+  whole-function encoding (`llvm_walk::encode`).
+- **Segments** (`llvm_walk::walk`, for `lift-sim`): from a block with given
+  values (a loop header, its phis and the values read from before it
+  free) to the cut blocks (the loop headers, its own back edge included)
+  or a `ret`. An edge into a cut block is an arrival, with its guard and
+  the values there (the cut block's phis given their incoming values for
+  that edge). A cycle that no cut point breaks is refused. The
+  preconditions are the same, per segment (`pre_<segment>branch_<n>`,
+  ...).
 
 ## The PISA-T encoding (`pisa`)
 
@@ -153,6 +173,15 @@ negated claim, whose `unsat` proves the claim. The reset makes each check
 a fresh solve: Z3's incremental mode was about four times slower on the
 largest query.
 
+A `lift-sim` query instead checks each of its claims alone
+(`cert::each_check`): after the `(reset)`, the script, then for each claim
+`(push)`, its negation, `(check-sat)` and `(pop)`; each must be `unsat`.
+Its claims are many small ones (one per arrival of a segment, one per
+block of the mirror): Z3 decides each at once when it stands alone, since
+its preprocessing then fixes the path, but not all of them negated
+together (the `ops_loops` query reached the time limit; checked one by
+one, it takes 0.13 s).
+
 - **`invert`**, for each procedure (the table and `main`), with the store
   `x` free: if the forward run from `x` ends, the inverse run from its end
   ends with `x`; and if the inverse run from `x` ends, the forward run
@@ -196,7 +225,8 @@ encoding writes it. Without these, the spilled programs' leftover terms
 turned the products of `ops_funnel` into real multiplications, and its
 query timed out.
 
-`cert::prove` asks the solver twice at most. Every product is `(mulW a b)`, a
+`cert::prove` asks the solver twice at most (three times for a proof by
+the abstract form). Every product is `(mulW a b)`, a
 function the script defines as `bvmul`; the abstract form declares these
 functions uninterpreted (`QF_UFBV`), so the solver knows only that equal
 operands give equal products. Every model of the exact query is a model of
@@ -206,10 +236,15 @@ time limit; its abstract form is proved). The abstract premises are
 weaker than the exact ones, so after an abstract proof the exact premises
 alone must still be `sat`. Otherwise (the abstract claim fails, or the
 solver gives `unknown` or `timeout`) the exact query decides; on `sat` it
-is run again with `(get-value)` on the inputs, for the counterexample.
-`cert::write` keeps the query that got `sat, unsat` and ends it with the
-line `; answers of z3 <version>: sat, unsat`; `cert::recheck` runs a kept
-file again and requires the same answers.
+is run again, up to the claim that failed, with `(get-value)` on the
+inputs, for the counterexample. A solver that stops at its time limit
+stops reading the query: the claims after it have no answer, which
+`prove` reports as undecided (the abstract per-claim `ops_loops` query
+reaches the limit, and its exact form is proved in 0.2 s; the exact
+`ops_sext` one reaches it, and its abstract form is proved in 0.1 s).
+`cert::write` keeps the query that got `sat, unsat` (an `unsat` per
+claim) and ends it with the line `; answers of z3 <version>: sat, unsat`;
+`cert::recheck` runs a kept file again and requires the same answers.
 
 **Made at test time, never committed.** The certificates come from the
 examples and from the IR that the toolchain's rustc emits for
@@ -218,7 +253,7 @@ examples and from the IR that the toolchain's rustc emits for
 temporary directory for the tests (`target/tmp/certs-*`, removed when the
 test passes), not in the repository.
 
-## Simulation certificates (slice 3)
+## Simulation certificates (slices 3 and 4)
 
 The certificates for loops and recursion are translation validation with
 a simulation relation. Each code has cut points; a relation links the
@@ -237,8 +272,8 @@ segments, and calls nest) is the argument below, not a solver result.
   entry: if the block runs (its entry assertion holds and its calls
   end), the mirrored block runs from where it leaves and leaves where it
   was entered, with the words it was entered with. The same with the two
-  swapped. `sim_invert::mirror` takes any label map; slice 3 uses the
-  inverter's.
+  swapped. `sim_invert::mirror` takes any label map; `invert-sim` uses
+  the inverter's, `lift-sim` the one of the cut (below).
 - **`backend-sim`** (`sim_backend::backend`), for every compiled program:
   the image is the PISA-T code of each target (`main`, `pI`, `pI_inv`).
   The relation comes from `Compiled::layout` (the homes) and the asm
@@ -318,6 +353,120 @@ ends, is outside it. This agrees with the interpreter:
   labels in reverse: it enters the same loops at the same depth, returns
   to each loop's top as often, and makes the same calls at the same fuel.
 
+## Slice 4: backward runs and lifted loops
+
+- **`backend-back-sim`** (`sim_backend::backend_back`), for every compiled
+  program: the claim of `backend-back` (slice 2), cut at the cut points
+  of `backend-sim`. For every block, from the machine at its start that
+  `backend-sim` relates to free words, the forward segment runs as in
+  `backend-sim`; then the PISA-T run backward from each of its ends (a
+  cut point reached, a stop, a call whose callee stopped) must reach the
+  block's start again, as its first cut point, with exactly that machine
+  (`sim_back`). A stop at the segment's first step is already there. A
+  backward path that reaches a callee's return `SWAPBR` must hold the
+  machine the forward call summary put there; it then goes on from the
+  machine at the callee's entry, which the callee's own certificate gives
+  back (by induction over depth). A summary is the callee's `backend-sim`
+  claim, so this is partial correctness, as `backend-sim` is.
+  Chained, the segments give the slice 2 claim: the backward run from
+  wherever a forward run stops gives back its start.
+
+  **What it can catch.** Each PISA-T step is undone exactly by its
+  backward form (the spec's laws, `spec/isa/LAWS.bend`), so the backward
+  run from where a forward run stops gives back the start for every
+  program. The certificate checks this on the encoding of the backend's
+  real code, path by path, calls by summary; no change to the emitted
+  code can make it fail. A wrong loop path is caught by `backend-sim`:
+  the mutant run in #146 (a loop's top that keeps its entry condition in
+  the condition register after the come-from) leaves `backend-back-sim`
+  proved and is refuted by `backend-sim`, and recant-emu confirms it
+  (`called_loop.rc` from (0, 3) ends `Unclean`, the R-MIR run with
+  (3, 3)).
+- **`lift-sim`** (`sim_lift::lift`), for every lifted function, its loops
+  included. The lifter emits `C; out ^= r; inv(C)`, one R-MIR procedure.
+  `lift_split` cuts it at the copy (the one instruction that changes
+  `out`) into the compute half `C` (with the copy as its last
+  instruction, and without it) and the uncompute half `inv(C)`, and checks
+  that no other instruction, expression or condition reads or writes the
+  word of `out`, and that every tail passes each variable's word in its
+  own place. It first requires the module to pass R-MIR's checks (`wf`),
+  which do not ask for the places: a tail that passes the words in
+  another order moves a word between variables with no instruction.
+  - **The relation is the lifter's** (`recant_lift::relation`,
+    `Lifted::headers`): at the top of each loop it emits, what each store
+    variable holds, as the LLVM function's values: an LLVM value (a
+    parameter, a phi of the header, a value computed before), 0 (not yet
+    computed), the loop's counter (0 on entry, not 0 on return), or any
+    word (one that depends on a branch arm the path passed, or a finished
+    loop's counter, which the loop does not read); and the branches the
+    path took (an LLVM `i1` value and its direction). The checker reads
+    it and finds the loop's top by its counter: the block whose entry
+    assertion is `k == 0` for that variable (the lifter gives each loop
+    it emits its own counter, so the counter names the loop, even when
+    tail duplication emits one LLVM loop twice).
+  - **`C` against LLVM.** The cut points are `C`'s `begin` and the loops'
+    tops; LLVM's are the entry and the loop blocks. From each, with the
+    store the lifter states there (its LLVM values free, their poison
+    flags free, parameters never poison and in their `range`) and the
+    LLVM values free, the R-MIR segment (`rmir::segment`) and the LLVM
+    segment (`llvm_walk::walk`) run to the next cut point. The R-MIR run
+    must not stop with `SAssert`; where it reaches a loop's top by its
+    entry (back) label, LLVM reaches that loop's block by its entry
+    (back) edge with the store the lifter states there; where it reaches
+    `C`'s end, LLVM returns and `out` holds its result unless that is
+    poison. The relation is on bits; an LLVM value at a cut point is free
+    in both its bits and its poison flag, so the claim covers whatever
+    flag a run has there.
+  - **`inv(C)` against `C`.** Every block of `inv(C)` undoes its mirror in
+    `C`, and the reverse (`sim_invert::mirrored`, the `invert-sim`
+    claims). The label map comes from the cut, not from a search: `C`'s
+    `end` block mirrors `inv(C)`'s `begin` block, and a block that
+    mirrors another has its head's labels as the other's tail's, in
+    order; following the labels pairs every label (`lift_split`). A wrong
+    map could only make the certificate fail.
+  - **The composition** (an argument, not a solver result). The lifted
+    run from the start store runs `C`'s blocks, then `inv(C)`'s. If the
+    LLVM run from `x` returns `r` without undefined behaviour, `C`'s run
+    follows it from cut point to cut point (each segment keeps the
+    relation), so it reaches `C`'s end with `out` = `r`. Without the copy,
+    `C` ends in a state that `inv(C)` takes back to the start (the
+    mirror, block by block, on the blocks `C` ran); `inv(C)` neither
+    reads nor writes `out`, so from `C`'s end with the copy it ends with
+    the start store and `out` = `r`: the inputs unchanged, every ancilla
+    0. This is partial correctness: of an LLVM run that does not return,
+    nothing is claimed. The R-MIR side is the run without fuel or budget
+    limits; the lifter's `FUEL` and the budgets of its tests are outside
+    the claim.
+  - **Preconditions**, each a named assertion: the LLVM function's, per
+    segment (no branch on poison, no false `llvm.assume`, parameters in
+    their `range`), and `pre_<segment>count`: at a loop's top, the
+    checker's own count `n` of the iterations done is at most 2^32 − 2.
+    So the claim covers the runs in which each loop, each time it is
+    entered, runs at most 2^32 − 1 iterations. The precondition is on
+    `n`, a word the checker owns, never on the lifted program's state.
+  - **The counter is checked, not assumed.** The header must state the
+    loop's counter as `Count`, at the counter's place only (else the
+    certificate is refused). At a loop's top the counter holds `n`;
+    entered by the entry `n` is 0, by the back edge it is not (an
+    assumption of the segment that the arriving segment proves). Where a
+    segment reaches a loop's top by its entry, the counter must be 0;
+    by its own back edge, `n + 1` (one more than at the segment's start,
+    which `pre_*count` keeps from 0). So a counter that does not step by
+    1 (review mutants M4, `k += 0`, and M1b, `k ^= 0xffff_ffff`) is
+    refuted. The loop's entry assertion `k == 0` then follows from the
+    relation; the R-MIR segment checks it as any assertion. The 32-bit
+    counter is an assumption the lifter relies on, now stated: after the
+    2^32-th iteration of one entry it is 0 again, and a run that goes
+    back to the top then stops with `SAssert` (one that exits there does
+    not; the bound leaves that run out too, which is safe). `cert::prove`
+    tries the abstract form first for every query: the per-claim
+    `ops_loops` query then pays the 60 s limit before its exact form
+    proves it in 0.1 s, but `ops_signed`'s exact form is near the limit
+    under load, and a proof must recheck in the same form. A flag the lifter ignores
+    (`nuw`, `nsw`, ...) only makes an LLVM value poison, which the
+    relation allows (`ops_loop`'s `add nuw` counter is poison only where
+    its branch is, so `pre_*branch_*` excludes it).
+
 ## Tests
 
 `tests/certs` is one test binary. The tests that run the solver are
@@ -379,9 +528,9 @@ ends, is outside it. This agrees with the interpreter:
   equal to its plain term, the near misses included (the same operator
   twice, another operand or amount, an operand changed in between).
 - `sim`: the simulation certificates. Every one is built for every
-  procedure (`invert-sim`) and every compiled program (`backend-sim`),
-  with the same text when built twice (no solver); each is proved, kept
-  and rechecked. Among them are the procedures with a loop or recursion
+  procedure (`invert-sim`) and every compiled program (`backend-sim`,
+  `backend-back-sim`), with the same text when built twice (no solver);
+  each is proved, kept and rechecked. Among them are the procedures with a loop or recursion
   that slice 1 refuses (`support::EXAMPLE_LOOPS` and
   `support::LIFTED_LOOPS`). Near misses of the relation checkers must be
   refuted: two homes swapped (`sum_loop.rc`), a loop top's and a return
@@ -391,6 +540,27 @@ ends, is outside it. This agrees with the interpreter:
   inverted (`sum_loop.rc`), the recursive call not inverted (so a call
   would be matched with a call, `fibonacci.rc`). A label map that swaps
   the two loops of `nested_loops.rc` is refused as not a mirror.
+- `lift_sim`: the `lift-sim` certificate of every lifted function
+  (`support::LIFTED_FUNCTIONS`, the `support::LIFTED_LOOPS` loop kernels
+  among them), with the same text when built twice (no solver); each is
+  proved, kept and rechecked. A refuted one fails with what the
+  interpreter and native code do: from the counterexample's parameters
+  (when the entry segment fails), then from starts with small loop
+  counts, the first where the lifted program does not end with the native
+  result and every ancilla 0. Near misses of the lifter's relation must be
+  refuted: two phis of `ops_loop` swapped, an ancilla of `qr_rounds_a`
+  that the loop's top has not computed said to hold a value, a word of
+  `ops_join_loop` that depends on the arm before the loop said to be 0, a
+  branch fact of `ops_loops` flipped. A lifted program whose links move
+  `out`'s word into an ancilla (review mutant M-P; the interpreter shows
+  it wrong) must be refused, for each loop kernel, and so must a lifted
+  module that R-MIR's checks refuse (an update that reads its own
+  source): the claim excludes only `SAssert`, which core law L3 allows
+  for a checked module only. A loop whose counter does not step by 1
+  (review mutants M4, `k += 0`, and M1b, `k ^= 0xffff_ffff`, in both
+  halves) must be refuted for each loop kernel, with the relation the
+  lifter states, and the interpreter shows each wrong; with the counter
+  stated as `Any` it must be refused.
 - `encoder`: the R-MIR encoding against `recant_mir::interp` on every
   encodable procedure of the examples and of the lifted fixture, forward
   and backward, on the run lines' starts and deterministic words (whether
@@ -408,7 +578,8 @@ ends, is outside it. This agrees with the interpreter:
 
 **Mutation check.** A wrong rewrite in the real inverter, lifter or backend makes
 its certificate fail with a counterexample. This is shown by mutant runs
-(patch the pass, run the `proofs`, `backend` or `sim` test, revert),
+(patch the pass, run the `proofs`, `backend`, `sim` or `lift_sim` test,
+revert),
 recorded on the issue, not by a fault hook in the passes: a hook in
 production code to make them wrong on purpose would be test-only code in
 a real pass.
@@ -421,20 +592,13 @@ a real pass.
    several `ret`s were checked against the LLVM Language Reference by
    hand; no loop-free lifted function of the fixture uses them yet.
 2. **Loops and recursion** have `invert-sim` and `backend-sim` (slice
-   3). Not covered:
-   - `lift` of the loop kernels (`qr_rounds_a`, `ops_loop`, `ops_loops`).
-     The relation at a loop header links the LLVM phis to the lifted
-     loop's variables. The lifter does not state it: `Lifted::roles` gives
-     each ancilla's role, but not the LLVM value it holds at a header, nor
-     which Bennett ancillas are already computed there. The checker would
-     have to infer it, which the method forbids. The LLVM encoding also
-     has no segment form (from a header with free phis, to the next
-     header). The uncompute half `inv(C)` would be a mirror
-     (`sim_invert::mirror`, with the label map of `C` to `inv(C)`).
-   - `backend-back` of programs with loops or recursion: the backward
-     PISA-T run against the inverse is not cut into segments yet.
+   3), `backend-back-sim` and `lift-sim` (slice 4). Not covered:
    - The composition of the segments (a run is a chain of them, calls
-     nest) is the argument in the section above, not a solver result.
+     nest) is the argument in the sections above, not a solver result.
+   - `lift-sim` covers loops of one block, the only ones the lifter emits;
+     its relation is on the value bits, so an LLVM value that a run makes
+     poison at a loop's top (none of the fixture's) would have to keep
+     the bits the lifter computes.
 3. **Per-pass certificates** for `lower` wait for it to have a form the
    encoder reads on both sides.
 4. **Product abstraction** works when both sides multiply the same words;
@@ -452,9 +616,15 @@ a real pass.
    call. The generated programs with spilled variables
    (`recant-backend/tests/emulator.rs`) check calls and recursion on the
    emulator only.
-6. **The backward run as a function.** `backend-back` states that the
-   backward run undoes the forward run. With `backend` and the `invert`
-   certificate it gives that the backward run from the end machine of a
-   forward run that ends equals the R-MIR backward run. From any other
-   clean machine at `main_halt`, the backward run is not certified: that
-   would be a third certificate, with the backward R-MIR run.
+6. **The backward run as a function.** `backend-back` and
+   `backend-back-sim` state that the backward run undoes the forward run,
+   which every PISA-T program does (slice 4 above): no backend mutant can
+   refute them. With `backend` (`backend-sim`) and the `invert`
+   (`invert-sim`) certificate they give that the backward run from the
+   end machine of a forward run that ends equals the R-MIR backward run.
+   From any other clean machine at `main_halt`, the backward run is not
+   certified: that would be a third certificate, the backward PISA-T run
+   against the backward R-MIR run (the inverse) at the same cut points,
+   with call summaries run backward. A backend change that alters only
+   runs from machines no forward run reaches would be visible to that
+   certificate alone.

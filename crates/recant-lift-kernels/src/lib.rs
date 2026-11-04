@@ -145,6 +145,31 @@ pub fn ops_loops(a: u32, b: u32, n: u32) -> u32 {
     x ^ y
 }
 
+/// A loop after a branch's join: each arm computes its own words into
+/// the loop's start, so at the loop's top some of the lifter's ancillas
+/// hold a word on one arm's path only (the relation's `Any`).
+#[inline(never)]
+pub fn ops_join_loop(a: u32, b: u32, n: u32) -> u32 {
+    let mut x = if a & 1 == 0 {
+        let t = a.wrapping_mul(b) ^ b.rotate_left(9);
+        let u = t.wrapping_mul(0x9e37_79b9).rotate_right(5);
+        u.wrapping_add(t.wrapping_mul(a)) ^ (u >> 3)
+    } else {
+        let t = (a ^ b).wrapping_mul(0x85eb_ca6b);
+        let u = t.rotate_left(13).wrapping_mul(0xc2b2_ae35);
+        u ^ (t >> 16) ^ b.wrapping_mul(u)
+    };
+    let mut i = 0u32;
+    loop {
+        x = x.wrapping_add(b).rotate_left(3);
+        i = i.wrapping_add(1);
+        if i >= n || x < b {
+            break;
+        }
+    }
+    x ^ i
+}
+
 /// Refused: reads memory (a load).
 #[inline(never)]
 pub fn refused_load(s: &chacha20::State) -> u32 {

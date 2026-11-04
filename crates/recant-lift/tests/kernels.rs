@@ -43,6 +43,7 @@ const LIFTED: &[&str] = &[
     "kernels::ops_minmax",
     "kernels::ops_branches",
     "kernels::ops_loops",
+    "kernels::ops_join_loop",
 ];
 
 /// A quarter-round wrapper: four words in, one out.
@@ -273,6 +274,19 @@ fn narrow_operators_match_native() {
                 u32::from(want),
                 1,
             );
+        }
+    }
+}
+
+#[test]
+fn a_loop_after_a_join_matches_native() {
+    let l = lifted("kernels::ops_join_loop");
+    let w = words(300, 15);
+    for i in 0..w.len() {
+        let (a, b) = (w[i], w[(i * 5 + 2) % w.len()]);
+        for n in [0, 1, 2, 3, 7, 40] {
+            let want = k::ops_join_loop(a, b, n);
+            check(&l, "ops_join_loop", &[a, b, n], want, n.max(1));
         }
     }
 }

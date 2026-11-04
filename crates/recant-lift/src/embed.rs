@@ -9,6 +9,7 @@
 use crate::cfg::Cfg;
 use crate::error::Error;
 use crate::parse;
+use crate::relation::Header;
 use crate::walk::{Role, Walk, ident, stmt, update};
 use recant_mir::ir::Module;
 use recant_mir::lower::lower;
@@ -59,6 +60,9 @@ pub struct Lifted {
     pub out_width: u32,
     /// What each ancilla holds, in store order (after the output).
     pub roles: Vec<Role>,
+    /// The relation at the top of each loop, in the order the loops are
+    /// emitted (`crate::relation`).
+    pub headers: Vec<Header>,
     /// The costs.
     pub stats: Stats,
 }
@@ -111,13 +115,14 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
         text: t.to_string(),
         span: Span::default(),
     };
-    let vars: Vec<Name> = inputs
+    let store: Vec<&str> = inputs
         .iter()
         .map(String::as_str)
         .chain([OUT])
         .chain(w.ancillas.iter().map(|(v, _)| v.as_str()))
-        .map(name_of)
         .collect();
+    let headers = w.tops.iter().map(|t| t.header(&store)).collect();
+    let vars: Vec<Name> = store.iter().copied().map(name_of).collect();
     let program = Program {
         vars,
         procs: vec![Procedure {
@@ -147,6 +152,7 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
         inputs: f.params.iter().map(|(_, w)| *w).collect(),
         out_width: f.ret_width,
         roles: w.ancillas.iter().map(|(_, r)| *r).collect(),
+        headers,
         stats,
     })
 }

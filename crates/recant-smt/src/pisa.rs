@@ -381,7 +381,7 @@ pub fn run_hooked(
                         name: "IIllegal",
                         fields: Vec::new(),
                     },
-                    m: here,
+                    m: p.m,
                 });
                 continue;
             }

@@ -215,15 +215,16 @@ pub const EXAMPLE_PROCEDURES: usize = 25;
 /// `main`), `loop_stops.rc`, `nested_loops.rc` and `sum_loop.rc` `main`.
 pub const EXAMPLE_LOOPS: usize = 9;
 /// Every function of the fixture that lifts.
-pub const LIFTED_FUNCTIONS: usize = 20;
-/// Of those, the ones with a loop: `qr_rounds_a`, `ops_loop`, `ops_loops`.
-pub const LIFTED_LOOPS: usize = 3;
+pub const LIFTED_FUNCTIONS: usize = 21;
+/// Of those, the ones with a loop: `qr_rounds_a`, `ops_loop`, `ops_loops`,
+/// `ops_join_loop`.
+pub const LIFTED_LOOPS: usize = 4;
 
 /// The lifted functions the backend compiles with the spilled layout:
 /// `crc32_byte`, `crc32::update_byte`, `ops_signed`, `ops_funnel`,
 /// `ops_narrow`, `ops_unsigned` (refused before #141), and the loop
-/// kernels `qr_rounds_a` and `ops_loops`.
-pub const SPILLED_LIFTED: usize = 8;
+/// kernels `qr_rounds_a`, `ops_loops` and `ops_join_loop`.
+pub const SPILLED_LIFTED: usize = 9;
 
 /// Every function of the fixture that lifts, compiled by the backend
 /// (loops included), with deterministic start words, then two starts of

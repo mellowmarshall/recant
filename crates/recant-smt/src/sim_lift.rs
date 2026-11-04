@@ -1,0 +1,417 @@
+//! The `lift` certificate by simulation, loops included (crate README,
+//! Simulation certificates): a lifted program against the LLVM function it
+//! came from, with the relation the lifter states at each loop's top
+//! (`recant_lift::relation`, [`Lifted::headers`]).
+//!
+//! The lifted `main` is `C; out ^= r; inv(C)`, cut at the copy into its
+//! halves ([`crate::lift_split`]).
+//!
+//! - **The compute half against LLVM.** The cut points of `C` are its
+//!   `begin` and the top of each loop the lifter emitted (the block whose
+//!   entry assertion is `k == 0` for the loop's counter `k`); those of the
+//!   LLVM function are its entry and the loop blocks. From each cut point,
+//!   with the store the lifter states there (each variable an LLVM value of
+//!   the header, 0, the loop's counter, or any word) and those LLVM values
+//!   free, the R-MIR segment ([`crate::rmir::segment`]) and the LLVM
+//!   segment ([`crate::llvm_walk::walk`]) run to the next cut point. The
+//!   R-MIR run must not stop with `SAssert`; where it reaches a loop's top
+//!   by its entry or its back label, LLVM reaches that loop's block by its
+//!   entry or its back edge, and the store is the one the lifter states
+//!   there; where it reaches `C`'s end, LLVM returns, and `out` holds the
+//!   result unless it is poison.
+//! - **The uncompute half against the compute half.** Every block of
+//!   `inv(C)` undoes its mirror in `C` and the reverse
+//!   ([`crate::sim_invert::mirrored`], with the cut's label map).
+//!
+//! **Preconditions**, each a named assertion: the LLVM function's
+//! (`pre_*branch_*`, `pre_*assume_*`, parameters in their `range`), and
+//! `pre_*count`: at a loop's top, the checker's count `n` of the
+//! iterations done is at most 2^32 − 2, so each loop, each time it is
+//! entered, runs at most 2^32 − 1 iterations. The counter is checked
+//! against `n`: it is 0 by the entry, `n + 1` by the back edge (crate
+//! README, Slice 4).
+
+use crate::cert::{Certificate, Claim, LiftError, each_check};
+use crate::lift_split::split;
+use crate::llvm_bv::{V, value, within};
+use crate::llvm_ir::Func;
+use crate::llvm_walk::walk;
+use crate::rmir;
+use crate::sim_invert::{Mirror, mirrored};
+use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or, zext};
+use recant_lift::Lifted;
+use recant_lift::relation::{Header, Holds};
+use recant_mir::ir::{BinOp, Expr, Label, Link, Proc};
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// The claim of [`lift`].
+macro_rules! lift_sim_claim {
+    () => {
+        "The lifted program, cut at its copy into the compute half C (the copy its last instruction) and the uncompute half U. From the lifter's start store (the LLVM parameters zero-extended, out and every ancilla 0) at C's begin, and at the top of every loop of C from the store the lifter states there (each variable an LLVM value of the loop's header, 0, the loop's counter, or any word, on the branches the path took) with those LLVM values free: the R-MIR run of C does not stop with SAssert, and it reaches the top of a loop by its entry (back) label with the store the lifter states there exactly when the LLVM run reaches that loop's block by its entry (back) edge, or C's end with out the LLVM result unless that is poison, when the LLVM run returns. Every block of U undoes its mirror in C, and the reverse. On every input meeting the pre_ preconditions (no branch on poison, no false assume, parameters in range, each loop entered runs at most 2^32 - 1 iterations). The loop's counter is the checker's count of the iterations done: 0 by the entry, one more by the back edge."
+    };
+}
+
+/// The `lift-sim` certificate of the lifted program `l` against the LLVM
+/// function `f`.
+#[doc = lift_sim_claim!()]
+/// The premises, which must be `sat`, are the preconditions and that every
+/// segment and every block can run. Each claim of a segment or a block is
+/// checked alone ([`crate::cert`]'s `each_check`).
+pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> {
+    let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
+    let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
+    if widths != l.inputs || f.ret_width != l.out_width {
+        return Err(refused(format!(
+            "the LLVM signature has widths {widths:?} -> {}, the lifted program {:?} -> {}",
+            f.ret_width, l.inputs, l.out_width
+        )));
+    }
+    // the claim excludes `SAssert` only: `SCheck` cannot happen on a
+    // checked module (core law L3)
+    l.checked()
+        .map_err(|e| refused(format!("the lifted module is not well-formed: {e:?}")))?;
+    let halves = split(&l.module.main, l.out()).map_err(refused)?;
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt lift certificate (simulation): {name}\nclaim: {}\nthe first check-sat (the premises) must be sat, the second unsat",
+        lift_sim_claim!()
+    ));
+    let mut q = Query {
+        f,
+        l,
+        compute: &halves.compute,
+        tops: Vec::new(),
+        cuts: HashSet::new(),
+        heads: BTreeSet::new(),
+        inputs: Vec::new(),
+        pre: Vec::new(),
+        runs: Vec::new(),
+        claims: Vec::new(),
+    };
+    for h in &l.headers {
+        let counts: Vec<usize> = (0..h.holds.len())
+            .filter(|i| h.holds[*i] == Holds::Count)
+            .collect();
+        if counts != [h.counter] {
+            return Err(refused(format!(
+                "the relation at %{} gives its counter (variable {}) as {:?}, `Count` at {counts:?}",
+                h.block,
+                h.counter,
+                h.holds.get(h.counter)
+            )));
+        }
+        let top = top(&halves.compute, h).ok_or_else(|| {
+            refused(format!(
+                "no loop top in the compute half counts with variable {}",
+                h.counter
+            ))
+        })?;
+        let block = f
+            .blocks
+            .iter()
+            .position(|b| b.label == h.block)
+            .ok_or_else(|| refused(format!("no LLVM block %{}", h.block)))?;
+        q.cuts.extend(halves.compute.blocks[top].head.labels());
+        q.heads.insert(block);
+        q.tops.push((top, block, h));
+    }
+    q.segment(&mut s, None)?;
+    for j in 0..q.tops.len() {
+        q.segment(&mut s, Some(j))?;
+    }
+    let mirror = Mirror {
+        forward: &halves.undone,
+        inverse: &halves.uncompute,
+        labels: halves.labels.clone(),
+    };
+    let m = mirrored(&mut s, &mirror, "m").map_err(|e| refused(e.to_string()))?;
+    q.runs.extend(m.runs);
+    q.claims.extend(m.claims);
+    q.inputs.extend(m.inputs);
+    for (n, t) in &q.pre {
+        s.assert_named(n, t);
+    }
+    let mut premises = s.clone();
+    premises.assert_named("every_segment_can_run", &and(&q.runs));
+    Ok(Certificate {
+        claim: Claim::LiftSim,
+        name: name.to_string(),
+        query: each_check(&premises, &s, &q.claims),
+        inputs: q.inputs,
+    })
+}
+
+/// The block of `c` that is the top of the loop of `h`: its head is a loop
+/// entry asserting `k == 0` of the counter's value.
+fn top(c: &Proc, h: &Header) -> Option<usize> {
+    let mut at = c.blocks.iter().enumerate().filter(|(_, b)| match &b.head {
+        Link::Fork(f) => match (&f.cond, f.values.get(h.counter)) {
+            (Expr::Bin(BinOp::Eq, x, z), Some(k)) => {
+                **x == Expr::Val(*k)
+                    && **z == Expr::Lit(0)
+                    && f.region == recant_mir::ir::Region::Loop
+            }
+            _ => false,
+        },
+        _ => false,
+    });
+    match (at.next(), at.next()) {
+        (Some((k, _)), None) => Some(k),
+        _ => None,
+    }
+}
+
+/// The query under construction.
+struct Query<'q> {
+    f: &'q Func,
+    l: &'q Lifted,
+    compute: &'q Proc,
+    /// Each loop top: the compute half's block, the LLVM block, the
+    /// relation.
+    tops: Vec<(usize, usize, &'q Header)>,
+    /// The loop tops' labels.
+    cuts: HashSet<Label>,
+    /// The LLVM loop blocks.
+    heads: BTreeSet<usize>,
+    inputs: Vec<String>,
+    pre: Vec<(String, String)>,
+    runs: Vec<String>,
+    claims: Vec<String>,
+}
+
+impl Query<'_> {
+    fn declare(&mut self, s: &mut Script, name: String, sort: Sort) -> String {
+        let n = s.declare(&name, sort);
+        self.inputs.push(n.clone());
+        n
+    }
+
+    /// The LLVM width of value `name` (a parameter, a phi, an instruction).
+    fn width(&self, name: &str) -> Option<u32> {
+        let f = self.f;
+        let params = f.params.iter().map(|p| (&p.name, p.width));
+        let phis = f
+            .blocks
+            .iter()
+            .flat_map(|b| &b.phis)
+            .map(|p| (&p.name, p.width));
+        let insts = f
+            .blocks
+            .iter()
+            .flat_map(|b| &b.insts)
+            .filter_map(|i| i.name.as_ref().map(|n| (n, i.width)));
+        params
+            .chain(phis)
+            .chain(insts)
+            .find(|(n, _)| *n == name)
+            .map(|(_, w)| w)
+    }
+
+    /// A parameter's value: free bits, never poison, in its range.
+    fn param(&mut self, s: &mut Script, tag: &str, i: usize) -> Result<V, LiftError> {
+        let p = &self.f.params[i];
+        if !p.noundef {
+            return Err(LiftError::Refused(format!(
+                "parameter %{} is not noundef",
+                p.name
+            )));
+        }
+        let x = self.declare(s, format!("{tag}p{i}"), Sort::Bv(p.width));
+        if let Some(r) = p.range {
+            self.pre
+                .push((format!("pre_{tag}range_p{i}"), within(&x, p.width, r)));
+        }
+        Ok(value(&x, "false", p.width))
+    }
+
+    /// The segment from the compute half's `begin` (`top` none) or from the
+    /// top of loop `top`.
+    fn segment(&mut self, s: &mut Script, top: Option<usize>) -> Result<(), LiftError> {
+        let tag = top.map_or_else(|| "e_".to_string(), |j| format!("h{j}_"));
+        let refused = |m: String| LiftError::Refused(format!("segment {tag}: {m}"));
+        let vars = self.l.module.vars.len();
+        let mut env: HashMap<String, V> = HashMap::new();
+        let mut assumed = Vec::new();
+        // the checker's own count of the iterations done, at a loop's top
+        let mut ghost = None;
+        let (block, start, first, words) = match top {
+            None => {
+                let mut words = Vec::new();
+                for i in 0..self.f.params.len() {
+                    let v = self.param(s, &tag, i)?;
+                    words.push(zext(32 - v.w, &v.bits));
+                    env.insert(self.f.params[i].name.clone(), v);
+                }
+                words.resize(vars, lit(32, 0));
+                let begin = self
+                    .compute
+                    .blocks
+                    .iter()
+                    .position(|b| matches!(b.head, Link::Ends(_)))
+                    .ok_or_else(|| refused("no begin block".to_string()))?;
+                (0, begin, "true".to_string(), words)
+            }
+            Some(j) => {
+                let (at, block, h) = self.tops[j];
+                let names: BTreeSet<&String> = h
+                    .holds
+                    .iter()
+                    .filter_map(|x| match x {
+                        Holds::Value(n) => Some(n),
+                        _ => None,
+                    })
+                    .chain(h.facts.iter().map(|(n, _)| n))
+                    .collect();
+                for (k, n) in names.into_iter().enumerate() {
+                    let v = match self.f.params.iter().position(|p| &p.name == n) {
+                        Some(i) => self.param(s, &tag, i)?,
+                        None => {
+                            let w = self
+                                .width(n)
+                                .ok_or_else(|| refused(format!("no LLVM value %{n}")))?;
+                            let bits = self.declare(s, format!("{tag}v{k}"), Sort::Bv(w));
+                            let poison = self.declare(s, format!("{tag}q{k}"), Sort::Bool);
+                            value(&bits, &poison, w)
+                        }
+                    };
+                    env.insert(n.clone(), v);
+                }
+                let first = self.declare(s, format!("{tag}first"), Sort::Bool);
+                let n = self.declare(s, format!("{tag}n"), Sort::Bv(32));
+                let mut words = Vec::new();
+                for (i, x) in h.holds.iter().enumerate() {
+                    words.push(match x {
+                        Holds::Value(n) => {
+                            let v = &env[n];
+                            zext(32 - v.w, &v.bits)
+                        }
+                        Holds::Zero => lit(32, 0),
+                        // the counter holds the iterations done
+                        Holds::Count => n.clone(),
+                        Holds::Any => self.declare(s, format!("{tag}w{i}"), Sort::Bv(32)),
+                    });
+                }
+                // entered by the loop's entry, no iteration is done; by its
+                // back edge, at least one
+                let zero = eq(&n, &lit(32, 0));
+                assumed.push(app("=>", &[&first, &zero]));
+                assumed.push(app("=>", &[&not(&first), &not(&zero)]));
+                assumed.extend(facts(h, &env));
+                // the iteration this segment runs is at most the
+                // (2^32 - 1)-th: its count after it is not 0 again
+                self.pre.push((
+                    format!("pre_{tag}count"),
+                    app("bvule", &[&n, &lit(32, 0xffff_fffe)]),
+                ));
+                ghost = Some((at, n));
+                (block, at, first, words)
+            }
+        };
+        let seg = rmir::segment(
+            s,
+            &self.l.module,
+            self.compute,
+            (start, &first),
+            &words,
+            &self.cuts,
+        )
+        .map_err(|e| refused(e.to_string()))?;
+        let llvm =
+            walk(s, self.f, &tag, (block, env), &self.heads).map_err(|e| refused(e.to_string()))?;
+        self.pre.extend(llvm.pre);
+        let mut claims = vec![not(&seg.stops)];
+        for (label, g, ws) in &seg.arrivals {
+            let Some((at, block, h)) = self
+                .tops
+                .iter()
+                .find(|(t, _, _)| self.compute.blocks[*t].head.labels().contains(label))
+            else {
+                return Err(refused(format!("L{} is not a loop top", label.0)));
+            };
+            let back = self.compute.blocks[*at].head.labels().get(1) == Some(label);
+            // the counter there: 0 by the entry; by the back edge, one more
+            // iteration than at this segment's own top. Another loop's back
+            // edge gets no count, so such an arrival is refuted: the lifter
+            // emits loops of one block, so none is reached
+            let count = match (back, &ghost) {
+                (false, _) => Some(lit(32, 0)),
+                (true, Some((t, n))) if t == at => Some(app("bvadd", &[n, &lit(32, 1)])),
+                (true, _) => None,
+            };
+            let came: Vec<_> = llvm
+                .arrivals
+                .iter()
+                .filter(|a| a.block == *block && a.back == back)
+                .collect();
+            claims.push(app(
+                "=>",
+                &[
+                    g,
+                    &or(&came.iter().map(|a| a.guard.clone()).collect::<Vec<_>>()),
+                ],
+            ));
+            for a in came {
+                let both = and(&[g.clone(), a.guard.clone()]);
+                claims.push(app(
+                    "=>",
+                    &[&both, &related(h, ws, &a.env, count.as_deref())],
+                ));
+            }
+        }
+        if let Some((g, ws)) = &seg.end {
+            let fw = self.f.ret_width;
+            let rets: Vec<String> = llvm.rets.iter().map(|(r, _, _)| r.clone()).collect();
+            claims.push(app("=>", &[g, &or(&rets)]));
+            // one claim per edge into the returning block: each is one way
+            // of the branches before it, which the solver then decides alone
+            for (r, v, into) in &llvm.rets {
+                let result = or(&[
+                    v.poison.clone(),
+                    eq(&ws[self.l.out()], &zext(32 - fw, &v.bits)),
+                ]);
+                let ways = match into.is_empty() {
+                    true => vec![r.clone()],
+                    false => into.clone(),
+                };
+                for e in ways {
+                    claims.push(app("=>", &[&and(&[g.clone(), r.clone(), e]), &result]));
+                }
+            }
+        }
+        let assumed = and(&assumed);
+        for c in claims {
+            self.claims.push(app("=>", &[&assumed, &c]));
+        }
+        self.runs.push(assumed);
+        Ok(())
+    }
+}
+
+/// The facts of `h` on the LLVM values `env`: each branch the path took.
+fn facts(h: &Header, env: &HashMap<String, V>) -> Vec<String> {
+    h.facts
+        .iter()
+        .map(|(n, b)| match env.get(n) {
+            Some(v) => eq(&v.bits, &lit(v.w, u64::from(*b))),
+            None => "false".to_string(),
+        })
+        .collect()
+}
+
+/// A `Bool`: the R-MIR `words` are the store `h` states on the LLVM values
+/// `env`, the loop's counter `count` (none: no count is right there).
+fn related(h: &Header, words: &[String], env: &HashMap<String, V>, count: Option<&str>) -> String {
+    let mut out = facts(h, env);
+    for (x, w) in h.holds.iter().zip(words) {
+        out.push(match x {
+            Holds::Value(n) => match env.get(n) {
+                Some(v) => eq(w, &zext(32 - v.w, &v.bits)),
+                None => "false".to_string(),
+            },
+            Holds::Zero => eq(w, &lit(32, 0)),
+            Holds::Count => count.map_or_else(|| "false".to_string(), |c| eq(w, c)),
+            Holds::Any => "true".to_string(),
+        });
+    }
+    and(&out)
+}

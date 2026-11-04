@@ -12,7 +12,7 @@ use recant_mir::wf::{self, Checked};
 use recant_smt::model::{Response, Val, responses};
 use recant_smt::rmir::{Target, encode};
 use recant_smt::smtlib::{Script, Sort, eq, lit};
-use recant_smt::{llvm_bv, llvm_ir};
+use recant_smt::{llvm_ir, llvm_walk};
 
 /// Compare the encoding of `target` of `c` with the interpreter on
 /// `starts`, in both directions; gives the number of runs compared.
@@ -142,7 +142,7 @@ fn rmir_encoding_agrees_with_the_interpreter() {
 fn llvm_result(sym: &str, args: &[u32]) -> u64 {
     let f = llvm_ir::read(ir::ir(), sym).expect("read");
     let mut s = Script::new();
-    let r = llvm_bv::encode(&mut s, &f, "p").expect("encoded");
+    let r = llvm_walk::encode(&mut s, &f, "p").expect("encoded");
     for ((p, a), q) in r.params.iter().zip(args).zip(&f.params) {
         s.assert(&eq(p, &lit(q.width, u64::from(*a))));
     }

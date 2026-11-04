@@ -16,6 +16,7 @@ includes it).
 | `ops` | Each instruction as an R-MIR expression on 32-bit words |
 | `walk` | The structuring walk: the compute half, Bennett style |
 | `inplace` | Loops as reversible in-place updates |
+| `relation` | The relation the lifter states at each loop's top |
 | `embed` | The store, compute–copy–uncompute, the lowering to R-MIR, the costs |
 | `error` | Why a function does not lift |
 
@@ -81,7 +82,8 @@ the edge, so the phi is written once on every path. A block that two arms
 reach before the join (rustc's unrolled-loop epilogue) is emitted in each
 (tail duplication, capped at 16 block emissions per block of the
 function, in total); its ancillas are
-shared, and only one copy runs.
+shared (a loop's counter excepted: each loop emitted has its own), and
+only one copy runs.
 
 **Loops (in place).** A block that jumps to itself is a loop:
 
@@ -89,7 +91,9 @@ shared, and only one copy runs.
 from k == 0 do k += 1; U loop skip until c
 ```
 
-`k` is a fresh counter: 0 on entry, at least 1 on every return, so the
+`k` is a fresh counter, one for each loop emitted (a loop block that tail
+duplication emits in two arms is two loops, with two counters): 0 on
+entry, at least 1 on every return, so the
 entry assertion holds exactly on entry; `inv(C)` counts it back to 0, where
 the inverse loop's exit condition `k == 0` stops it. `c` is the exit
 condition, read at the end of the body; in the inverse loop it is the entry
@@ -107,6 +111,19 @@ state word after the step that updates it, is refused too. No per-iteration hist
 its counter, and no garbage. A loop that drops information each iteration
 (the CRC shift) is refused.
 
+**The relation at each loop's top** (`relation`, `Lifted::headers`).
+The walk keeps, on the path it emits, the LLVM value each variable it
+wrote holds: an input its parameter, a Bennett ancilla its instruction, a
+phi's ancilla the phi, a condition's ancilla the condition, a loop's state
+variable its phi inside the loop and the loop's last value after it.
+Where the arms of a branch meet, a variable that holds the same value on
+both keeps it; any other one the arms wrote holds a word that depends on
+the arm. At each loop it emits, the walk records this, and the branches
+the path took: each `Header` gives, for every store variable, an LLVM
+value, 0, the loop's counter, or any word. It is the lifter's statement
+of its invariant; recant-smt's `lift-sim` certificate proves that every
+segment between two loop tops keeps it (crates/recant-smt/README.md).
+
 **Costs.** `Stats` gives, per function: the IR instructions; the ancillas
 (nothing is uncomputed before the copy, so every ancilla may hold a word
 there: the count is also the peak), the loop state and counters among
@@ -123,7 +140,8 @@ output word, `qr_a` … `qr_d`, since a four-word return is memory in the
 ABI), the CRC-32 bit step and byte step, and `qr_rounds_a`, the quarter
 round `n` times (a loop with a run-time trip count). The `ops_*` functions
 are real Rust written to reach every operator family and both loop-exit
-polarities; the `refused_*` functions are real Rust outside the subset (a
+polarities (`ops_join_loop` has a loop after a branch's join, so some
+ancillas hold a word on one arm's path only at its top); the `refused_*` functions are real Rust outside the subset (a
 load, a call, a float, the `i64` doubling high multiply, a CRC loop, a
 loop that reads a state word after updating it).
 

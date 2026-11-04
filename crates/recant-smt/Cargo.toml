@@ -10,10 +10,10 @@ repository.workspace = true
 [dependencies]
 recant-backend = { path = "../recant-backend" }
 recant-emu = { path = "../recant-emu" }
+recant-lift = { path = "../recant-lift" }
 recant-mir = { path = "../recant-mir" }
 
 [dev-dependencies]
-recant-lift = { path = "../recant-lift" }
 recant-lift-kernels = { path = "../recant-lift-kernels" }
 recant-syntax = { path = "../recant-syntax" }
 

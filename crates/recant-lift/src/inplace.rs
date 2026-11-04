@@ -25,6 +25,7 @@ use crate::cfg::Use;
 use crate::error::Error;
 use crate::llvm::{Bin, Intrinsic, Op, Operand, Term};
 use crate::ops::{self, Arg};
+use crate::relation::Top;
 use crate::walk::{Bind, Role, Walk, stmt, update};
 use recant_syntax::ast::{BinOp, Stmt, StmtKind, UpdateOp};
 use std::collections::HashMap;
@@ -84,7 +85,17 @@ impl Walk<'_> {
     pub(crate) fn lift_loop(&mut self, b: usize) -> Result<(Stmt, usize), Error> {
         let f = self.f;
         let blk = &f.blocks[b];
-        let k = self.var_for(&format!("k.{}", blk.label), Role::Counter);
+        // a counter of its own for each loop emitted (a block emitted in
+        // two arms is two loops), so the counter names the loop
+        let k = self.var_for(
+            &format!("k.{}.{}", blk.label, self.loops.len()),
+            Role::Counter,
+        );
+        self.tops.push(Top {
+            block: blk.label.clone(),
+            counter: k.clone(),
+            path: self.path.clone(),
+        });
         let mut ctx = LoopCtx {
             block: b,
             cur: HashMap::new(),
@@ -142,6 +153,12 @@ impl Walk<'_> {
             r: Vec::new(),
             c: until,
         });
+        // after the loop: each state variable holds the loop's last value,
+        // and the counter the number of iterations
+        for (x, v) in &ctx.cur {
+            self.path.wrote(x, v);
+        }
+        self.path.lost(&k);
         let names: Vec<String> = ctx.loc.keys().cloned().collect();
         self.loops.push(ctx);
         for n in names {

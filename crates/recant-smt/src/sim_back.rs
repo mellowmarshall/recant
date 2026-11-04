@@ -1,0 +1,174 @@
+//! The backward claim of a segment of a backend simulation certificate
+//! ([`crate::sim_backend::backend_back`]): the PISA-T run backward from
+//! wherever the forward segment of a block ends gives back the machine the
+//! segment started from.
+//!
+//! The backward starts are every end of the forward segment: the paths
+//! that reached a cut point, the paths that stopped (a stop leaves the
+//! machine as before its step), and the calls whose callee stopped
+//! (backward from there by the callee's own claim: from the machine at the
+//! callee's entry). A backward path stops at the first cut point it
+//! reaches outside calls: the code's block starts, and a procedure's exit.
+//!
+//! **Calls.** A backward path reaches a callee's return `SWAPBR` when it
+//! has undone the code after the call. There it must hold the machine the
+//! forward summary put at the callee's exit ([`crate::sim_call::Summary`],
+//! an obligation of the segment). The callee's own certificate, by
+//! induction over depth, says that the backward run from that machine
+//! gives back the machine at the callee's entry; so the path goes on from
+//! there. The forward summary is the callee's `backend-sim` claim, which
+//! holds when the R-MIR call ends: like `backend-sim`, this is partial
+//! correctness.
+
+use crate::backend_cert::BackendError;
+use crate::pisa::{self, Mach, PisaError, Stop};
+use crate::pisa_hook::{At, Ends, Hook, Replaced};
+use crate::pisa_merge::merged;
+use crate::pisa_word::{Cond, Words};
+use crate::sim_backend::Query;
+use crate::sim_call::{Callee, Made, Summary};
+use crate::sim_relation::Frame;
+use crate::smtlib::{and, app, eq};
+use recant_mir::ir::Dir;
+use std::collections::{BTreeMap, BTreeSet};
+
+impl Query<'_> {
+    /// The backward claims of the segment of block `k` of code `ci`, which
+    /// started from `words` in the homes and the frame `start`, and whose
+    /// forward run ended in `ends` (its calls in `made`).
+    pub(crate) fn backward(
+        &self,
+        w: &mut Words,
+        ci: usize,
+        k: usize,
+        (ends, made): (Ends, Made),
+        (words, start): (&[String], &Frame),
+    ) -> Result<Vec<String>, BackendError> {
+        let code = &self.rel.codes[ci];
+        let at = code.starts[k];
+        let cuts: BTreeSet<u32> = code
+            .starts
+            .iter()
+            .copied()
+            .chain(code.entry.map(|_| code.exit))
+            .collect();
+        let exits: BTreeMap<u32, Callee> = self.callees.values().map(|c| (c.exit, *c)).collect();
+        // a stop at the segment's first step is already back at its start
+        let (mut arrived, mut starts): (Vec<Stop>, Vec<(String, Mach)>) = (Vec::new(), Vec::new());
+        for t in ends.stops {
+            match t.m.pc == at && t.m.calls.is_empty() {
+                true => arrived.push(t),
+                false => starts.push((t.guard, t.m)),
+            }
+        }
+        starts.extend(ends.cuts.into_iter().map(|t| (t.guard, t.m)));
+        for (g, n) in ends.notes {
+            let s = made
+                .noted
+                .get(n)
+                .and_then(|i| made.summaries.get(*i))
+                .ok_or_else(|| BackendError::Mismatch(format!("note {n} has no summary")))?;
+            starts.push((g, s.entry.clone()));
+        }
+        let mut hook = Back {
+            cuts: &cuts,
+            exits: &exits,
+            summaries: &made.summaries,
+            obligations: Vec::new(),
+        };
+        let back = pisa::run_hooked(w, self.img, Dir::Backward, starts, &mut hook)
+            .map_err(BackendError::Pisa)?;
+        arrived.extend(back.cuts.into_iter().filter(|c| c.m.pc == at));
+        let mut claims = hook.obligations;
+        claims.push(match arrived.is_empty() {
+            true => "false".to_string(),
+            false => {
+                let m = merged(w, &arrived.iter().collect::<Vec<_>>());
+                self.rel.related(self.img.mem, &m, words, start)
+            }
+        });
+        Ok(claims)
+    }
+}
+
+/// The hook of a backward segment run.
+struct Back<'a> {
+    /// The indices where a path stops (outside calls).
+    cuts: &'a BTreeSet<u32>,
+    /// Each code by the index of its return `SWAPBR`.
+    exits: &'a BTreeMap<u32, Callee>,
+    /// The calls the forward run replaced.
+    summaries: &'a [Summary],
+    /// What each undone call must meet (each `guard ⇒ the forward exit`).
+    obligations: Vec<String>,
+}
+
+impl Hook for Back<'_> {
+    fn at(&mut self, _: &mut Words, guard: &str, m: &Mach, fresh: bool) -> Result<At, PisaError> {
+        if fresh {
+            return Ok(At::Step);
+        }
+        // `m` is at the next index to undo: the path's own PC is past it
+        let pc = m.pc.wrapping_add(if m.br == 0 { 1 } else { m.br });
+        if m.calls.is_empty() {
+            return Ok(match self.cuts.contains(&pc) {
+                true => At::Cut,
+                false => At::Step,
+            });
+        }
+        if m.br != 0 || !self.exits.contains_key(&pc) {
+            return Ok(At::Step);
+        }
+        let site = m.calls.last().copied().unwrap_or(0);
+        let mut made = self
+            .summaries
+            .iter()
+            .filter(|s| s.site == site && s.exit.pc == pc);
+        let s = match (made.next(), made.next()) {
+            (Some(s), None) => s,
+            // a path the forward run cannot take: it arrives nowhere
+            (None, _) => return Ok(At::Replace(vec![(Cond::K(true), Replaced::Note(0))])),
+            (Some(_), Some(_)) => {
+                return Err(PisaError::Unsupported {
+                    at: pc,
+                    what: format!("a call from index {site} that the forward run made twice"),
+                });
+            }
+        };
+        let mut here = m.clone();
+        here.pc = pc;
+        self.obligations
+            .push(app("=>", &[guard, &same(&here, &s.exit)]));
+        Ok(At::Replace(vec![(
+            Cond::K(true),
+            Replaced::Run(s.entry.clone()),
+        )]))
+    }
+}
+
+/// A `Bool`: machines `a` and `b` are the same (PC, BR, calls in
+/// progress, every register, data word and stack word).
+fn same(a: &Mach, b: &Mach) -> String {
+    let mut out = vec![(a.pc == b.pc && a.br == b.br && a.calls == b.calls).to_string()];
+    out.extend((1..32).map(|r| eq(&a.reg(r).term(), &b.reg(r).term())));
+    let keys: BTreeSet<u32> = a.mem.keys().chain(b.mem.keys()).copied().collect();
+    out.extend(
+        keys.iter()
+            .map(|k| eq(&a.word(*k).term(), &b.word(*k).term())),
+    );
+    match (&a.stack, &b.stack) {
+        (None, None) => {}
+        (Some(x), Some(y)) => {
+            out.push(((&x.base, x.reg, x.frame) == (&y.base, y.reg, y.frame)).to_string());
+            let at = |s: &crate::pisa::Stack, k: &u32| {
+                s.words
+                    .get(k)
+                    .map_or_else(|| crate::smtlib::lit(32, 0), |v| v.term())
+            };
+            let keys: BTreeSet<u32> = x.words.keys().chain(y.words.keys()).copied().collect();
+            out.extend(keys.iter().map(|k| eq(&at(x, k), &at(y, k))));
+        }
+        _ => out.push("false".to_string()),
+    }
+    and(&out)
+}

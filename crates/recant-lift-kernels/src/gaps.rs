@@ -127,3 +127,18 @@ pub fn refused_nested(mut x: u32, mut y: u32) -> u32 {
     }
     n
 }
+
+/// A wrong bound guess (a near miss of the bound rules): `m` is shifted by
+/// 1 each iteration, so rule 2 states 33 iterations, but the loop runs
+/// `n` times. The lifted program stops with `SAssert` for `n > 33`, and
+/// the lift certificate refutes the bound.
+#[inline(never)]
+pub fn wrong_bound(x: u32, n: u32) -> u32 {
+    let (mut s, mut m, mut i) = (0u32, 1u32, 0u32);
+    while i < n {
+        s ^= x & m;
+        m <<= 1;
+        i += 1;
+    }
+    s
+}

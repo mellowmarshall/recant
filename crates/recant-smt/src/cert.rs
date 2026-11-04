@@ -317,6 +317,18 @@ fn premises(query: &str) -> &str {
 /// [`solver::TIMEOUT_SECS`]; when the exact form is undecided too, the
 /// abstract form runs once more with [`solver::TIMEOUT_SECS`].
 pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
+    if cert.query.len() > crate::smtlib::MAX_QUERY_BYTES {
+        // never run: undecided, not proved
+        return Ok(Verdict {
+            outcome: Outcome::Unknown(format!(
+                "the query is {} bytes, more than MAX_QUERY_BYTES",
+                cert.query.len()
+            )),
+            secs: 0.0,
+            query: String::new(),
+            abstracted: false,
+        });
+    }
     let want = proved_answers(&cert.query);
     let mut secs = 0.0;
     if let Some(v) = abstracted(z3, cert, &want, &mut secs, solver::ABSTRACT_TIMEOUT_SECS)? {

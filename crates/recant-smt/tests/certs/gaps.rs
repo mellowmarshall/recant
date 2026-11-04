@@ -220,6 +220,55 @@ const UNDECIDED: &[(&str, Claim)] = &[
     ("gaps::ops_divide8", Claim::BackendSim),
 ];
 
+/// The fixture's wrong bound guess (`a_wrong_bound_guess_is_refuted`).
+const WRONG: &str = "gaps::wrong_bound";
+
+/// A bound guess that is wrong (`wrong_bound`: the lifter states 33
+/// iterations, the loop runs `n`) is refuted; only the whole-function
+/// bound claim says so (each segment allows a stop where the LLVM run
+/// goes past the unrolling).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_wrong_bound_guess_is_refuted() {
+    let (f, l) = one(WRONG);
+    let v = cert::prove(&z3(), &sim_lift::lift(&f, &l, WRONG).expect("built")).expect("ran");
+    assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
+}
+
+/// No precondition of the new operators leaves out an input the caller
+/// may pass, and no result is poison: under the parameter ranges, every
+/// other precondition holds (no division by zero) and the result is not
+/// poison (`llvm.abs` with the flag false is never poison at INT_MIN; with
+/// it true rustc's select drops the poison).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn the_new_operators_exclude_no_valid_input() {
+    use recant_smt::smtlib::{and, not};
+    for p in [
+        "gaps::ops_abs",
+        "gaps::ops_rev",
+        "gaps::ops_divide",
+        "gaps::ops_divide8",
+    ] {
+        let (f, _) = one(p);
+        let mut s = Script::new();
+        let r = llvm_walk::encode(&mut s, &f, "p").expect("encoded");
+        let (ranges, rest): (Vec<_>, Vec<_>) =
+            r.pre.iter().partition(|(n, _)| n.starts_with("pre_range_"));
+        for (n, t) in &ranges {
+            s.assert_named(n, t);
+        }
+        s.raw("(check-sat)");
+        let mut rest: Vec<String> = rest.iter().map(|(_, t)| t.clone()).collect();
+        rest.push(not(&r.ret_poison));
+        s.assert(&not(&and(&rest)));
+        s.raw("(check-sat)");
+        let ans = z3().run(s.text()).expect("z3");
+        let got: Vec<&str> = ans.stdout.split_whitespace().collect();
+        assert_eq!(got, ["sat", "unsat"], "{p}");
+    }
+}
+
 /// Is `c` proved? `false` when Z3 does not decide it within its limits
 /// (its time, or its memory: exit status 101); a refuted or vacuous claim
 /// fails the test.
@@ -262,6 +311,9 @@ fn gaps_lift_and_backend_certificates() {
     let (mut done, mut undecided) = (0, Vec::new());
     for (sym, f, l) in lifted() {
         let what = demangled(&sym);
+        if what == WRONG {
+            continue;
+        }
         let c = l.checked().expect("checked");
         let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{what}: {e}"));
         let free = l.headers.is_empty();

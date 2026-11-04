@@ -140,12 +140,19 @@ value zero-extended in a 32-bit word and ignores the flags.
   block has a predecessor outside the loop, or the loop has more exit
   blocks). A loop inside the loop, or an edge into it but into the
   header, is refused. A run that reaches `Beyond` neither returns nor
-  arrives: `lift` claims `not beyond` and `lift-sim` claims it per
-  segment. The lifter marks each iteration's start with a one-iteration
+  arrives: `lift` claims `not beyond`. `lift-sim` claims it once, on the
+  whole unrolled function from its entry, when every loop is unrolled (a
+  segment from an iteration's top knows nothing of the iterations before
+  it, so it could not show the bound); each segment then claims that the
+  R-MIR run stops only where the LLVM run goes past the unrolling, and its
+  other claims are of the runs that do not stop. With a loop left in
+  place, each segment claims `not beyond` itself. The lifter marks each iteration's start with a one-iteration
   loop and states the relation there (`Header::iteration`), so `lift-sim`
   cuts the unrolled loop iteration by iteration. A statement one
   iteration short, or removed, leaves an iteration top with no LLVM copy
-  (refused), and two iterations' tops swapped are refuted
+  (refused), two iterations' tops swapped name values they do not have
+  (refused), a branch fact flipped is refuted, and a wrong bound guess
+  (`wrong_bound`) is refuted by the whole-function bound claim
   (`tests/certs/gaps.rs`). The checker never counts iterations itself.
 - **Segments** (`llvm_walk::walk`, for `lift-sim`): from a block with given
   values (a loop header, its phis and the values read from before it

@@ -34,12 +34,12 @@ pub fn by(f: &Func, stated: &[Unrolled]) -> Result<Func, String> {
         .try_fold(f.clone(), |g, u| unroll(&g, &u.block, u.times))
 }
 
-/// The name of iteration `j`'s copy of block or value `name`:
-/// `<name>~<j>`, the naming of the lifter's statement (its relation names
-/// the values of an unrolled iteration so, `recant_lift::unroll`), so the
-/// checker reads the statement on its own unrolling as it is.
+/// The name of iteration `j`'s copy of block or value `name`: the
+/// lifter's convention (`recant_lift::unroll::copy_label`, the names its
+/// relation uses), so the checker reads the statement on its own
+/// unrolling as it is. Only the names are shared, no unrolling code.
 pub fn label(name: &str, j: usize) -> String {
-    format!("{name}~{j}")
+    recant_lift::unroll::copy_label(name, j)
 }
 
 /// The labels of the blocks block `b` jumps to.

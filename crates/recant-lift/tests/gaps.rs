@@ -188,6 +188,39 @@ fn unrolled_loops_match_native() {
     }
 }
 
+/// The bound rules are a guess: `wrong_bound` runs `n` times, but rule 2
+/// states a bound by its mask, which is shifted to zero. Up to 32 iterations the lift
+/// agrees with native code; past the bound the run stops with `SAssert`,
+/// never a wrong word. The certificate refutes it (recant-smt).
+#[test]
+fn a_wrong_bound_guess_stops_the_run() {
+    let l = lifted("gaps::wrong_bound");
+    // rustc unrolls the loop four times and adds an epilogue loop: both
+    // are unrolled by rule 2's guess (the mask shifts by 4, and by 1)
+    let times: Vec<usize> = l.unrolled.iter().map(|u| u.times).collect();
+    assert_eq!(times, [33, 9], "{:?}", l.unrolled);
+    for n in [0, 1, 5, 31, 32] {
+        check(
+            &l,
+            "wrong_bound",
+            &[0xdead_beef, n],
+            gaps::wrong_bound(0xdead_beef, n),
+            1,
+        );
+    }
+    let c = l.checked().expect("checked");
+    for n in [40, 100, u32::MAX] {
+        let got = recant_mir::interp::run(
+            &c,
+            recant_mir::ir::Dir::Forward,
+            recant_lift::FUEL,
+            1,
+            &l.store(&[7, n]),
+        );
+        assert_eq!(got, Err(recant_mir::interp::Stop::Assert), "n = {n}");
+    }
+}
+
 /// An unrolled loop of blocks, one with a read after the loop, and the
 /// divisions on the backend and the emulator, forward and backward.
 #[test]

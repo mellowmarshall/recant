@@ -178,8 +178,10 @@ pub(crate) fn find(f: &Function, label: &str) -> Result<Loop, Error> {
         .ok_or_else(|| Error::Internal(format!("no loop at `%{label}`")))
 }
 
-/// The label of copy `j` of block `label`.
-pub(crate) fn copy_label(label: &str, j: usize) -> String {
+/// The name of copy `j` of block or value `label`: `<label>~<j>`. The
+/// relation names an unrolled iteration's values so, and recant-smt's
+/// unrolling names its copies so (one convention, written once).
+pub fn copy_label(label: &str, j: usize) -> String {
     format!("{label}~{j}")
 }
 

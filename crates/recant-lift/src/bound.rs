@@ -15,7 +15,10 @@
 //!    gives as itself shifted (`shl` or `lshr`) by a constant `k >= 1`:
 //!    after `ceil(w / k)` iterations it is 0, so a loop that tests it for 0
 //!    (before or after the shift) runs at most `ceil(w / k) + 1`
-//!    iterations. Where several phis qualify, the least bound.
+//!    iterations. Where several phis qualify, the least bound. The rule
+//!    does not check that the loop tests the word: it is a guess, and a
+//!    loop that runs longer (the fixture's `wrong_bound`) stops with
+//!    `SAssert` there, and its lift certificate is refuted.
 //!
 //! Anything else has no bound the lifter can state, and the loop is
 //! refused.

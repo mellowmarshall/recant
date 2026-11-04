@@ -142,8 +142,8 @@ the loop's blocks `n` times into acyclic code (copy `j` of block `b` is
 result like any other code: each iteration's values get ancillas of their
 own (Bennett per iteration), all cleared by `inv(C)`. A loop value read
 after the loop outside an exit phi gets a phi in the loop's one exit
-block (loop-closed form). The stop block is `if 1 then skip else skip fi
-0`: a run that needs more than `n` iterations stops with `SAssert`, and
+block (loop-closed form). The stop block is `if 1 then s += 1 else s -= 1
+fi 0` (a word of its own, so its arms are not empty): a run that needs more than `n` iterations stops with `SAssert`, and
 never gives a wrong word. The bound is the lifter's statement, not a
 fact it proves: `Lifted::unrolled` gives each unrolled loop's header and
 `n`, and recant-smt's `lift-sim` certificate unrolls the LLVM function by

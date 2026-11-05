@@ -12,6 +12,7 @@ mod encoder;
 mod flows;
 mod folds;
 mod gaps;
+mod lift_checker;
 mod lift_sim;
 mod lower;
 mod optimized;

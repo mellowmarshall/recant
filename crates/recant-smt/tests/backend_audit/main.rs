@@ -18,6 +18,7 @@ use recant_mir::wf;
 use recant_smt::backend_cert;
 use recant_smt::backend_struct::check;
 use recant_smt::cert::{Certificate, Outcome, prove};
+use recant_smt::lift_struct;
 use recant_smt::rmir::{self, Target};
 use recant_smt::sim_backend::backend_words;
 use recant_smt::smtlib::{Script, Sort};
@@ -103,6 +104,52 @@ fn suite_whole_function_backend_certificates_agree() {
     }
     println!(
         "audit: suite whole-function backend: {proved} proved, {} undecided {undecided:?}, {long} with no whole-run form",
+        undecided.len()
+    );
+    assert!(proved > 0);
+}
+
+/// The whole-function `lift` certificates of every loop-free lifted
+/// function (the suite's and the kernels'), which the solver suite no
+/// longer runs (#178: it proves the structural check's rule lemmas): the
+/// structural check passes on each, and each whole-function certificate
+/// proves, or is undecided within its limit; none is refuted.
+#[test]
+#[ignore = "audit: the whole-function lift certificates, the structural lift check's cross-check"]
+fn whole_function_lift_certificates_agree_with_the_structural_check() {
+    let z3 = z3();
+    let mut all: Vec<(String, recant_smt::llvm_ir::Func, recant_lift::Lifted)> =
+        support::accepted()
+            .into_iter()
+            .map(|x| (format!("suite {}", x.algo.path), x.func, x.lifted))
+            .collect();
+    for (sym, l) in support::lifted() {
+        let f = recant_smt::llvm_ir::read(support::ir::ir(), &sym).expect("read");
+        all.push((format!("lifted {}", support::demangled(&sym)), f, l));
+    }
+    let (mut proved, mut undecided) = (0, Vec::new());
+    for (name, f, l) in all
+        .iter()
+        .filter(|(_, _, l)| l.headers.is_empty() && l.unrolled.is_empty())
+    {
+        lift_struct::check(f, l).unwrap_or_else(|e| panic!("{name}: structural: {e}"));
+        let c = l.checked().expect("checked");
+        let cert = recant_smt::cert::lift(f, &c, &l.inputs, (l.out(), l.out_width), name)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        // the long limit for every one: the audit tier runs under the hang
+        // guard (isqrt's exact form takes about 58 s)
+        let cache = recant_smt::cert_cache::Cache::standard();
+        let v = recant_smt::cert::prove_in(&z3, &cache, &cert, recant_smt::solver::LONG_RLIMIT)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        match v.outcome {
+            Outcome::Proved => proved += 1,
+            Outcome::Unknown(why) => undecided.push(format!("{name} ({why})")),
+            other => panic!("{name}: {other:?}"),
+        }
+        println!("audit: {name:<44} Lift in {:.3} s", v.secs);
+    }
+    println!(
+        "audit: whole-function lift: {proved} proved, {} undecided {undecided:?}",
         undecided.len()
     );
     assert!(proved > 0);

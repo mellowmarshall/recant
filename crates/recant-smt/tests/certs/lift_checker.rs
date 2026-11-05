@@ -1,0 +1,469 @@
+//! The structural lift check (#178, `lift_struct`, `lift_rules`): it
+//! accepts every loop-free lifted function of the suite, the kernels and
+//! the gaps fixture with no solver; it refuses near misses (a wrong rule
+//! cited, wrong operands, a wrong precondition, the halves out of order);
+//! and, with Z3, the rule lemmas prove and wrong rules are refuted.
+
+use crate::proofs::prove_all;
+use crate::support::{accepted, demangled, ir, lifted};
+use recant_lift::Lifted;
+use recant_lift::rules::{Form, Pre, RULES, Rule, rule};
+use recant_smt::cert::{self, Outcome};
+use recant_smt::lift_cfg::inv;
+use recant_smt::lift_rules::{self, matched_in};
+use recant_smt::lift_struct::{Found, check};
+use recant_smt::llvm_ir::{self, Func};
+use recant_syntax::ast::{Expr, ExprKind, StmtKind};
+
+/// A hand-written loop-free function (rustc's form) for what the real
+/// fixtures lack in loop-free code: phis of the constants 0 and 1 (the
+/// lifter copies no 0), `icmp sge`, and a `udiv` by a run-time divisor.
+const PHIS: &str = r#"
+define noundef i8 @phis(i8 noundef %a, i8 noundef %b) unnamed_addr {
+start:
+  %c = icmp sge i8 %a, %b
+  br i1 %c, label %yes, label %no
+
+yes:
+  %q = udiv i8 %a, %b
+  br label %join
+
+no:
+  br label %join
+
+join:
+  %p = phi i8 [ 1, %yes ], [ 0, %no ]
+  %s = phi i8 [ %q, %yes ], [ 0, %no ]
+  %r = add i8 %p, %s
+  ret i8 %r
+}
+"#;
+
+/// [`PHIS`], lifted and read.
+fn phis() -> (String, Func, Lifted) {
+    let l = recant_lift::lift(PHIS, "phis").unwrap_or_else(|e| panic!("{e}"));
+    let f = llvm_ir::read(PHIS, "phis").unwrap_or_else(|e| panic!("{e}"));
+    ("phis".into(), f, l)
+}
+
+/// Every loop-free lifted function of the three fixtures, read, and
+/// [`PHIS`].
+fn loop_free() -> Vec<(String, Func, Lifted)> {
+    let mut out = vec![phis()];
+    for x in accepted() {
+        if x.lifted.headers.is_empty() && x.lifted.unrolled.is_empty() {
+            out.push((format!("suite {}", x.algo.path), x.func, x.lifted));
+        }
+    }
+    for (sym, l) in lifted() {
+        if l.headers.is_empty() && l.unrolled.is_empty() {
+            let f = llvm_ir::read(ir::ir(), &sym).expect("read");
+            out.push((format!("lifted {}", demangled(&sym)), f, l));
+        }
+    }
+    out
+}
+
+fn checked(all: &[(String, Func, Lifted)]) -> Vec<Found> {
+    all.iter()
+        .map(|(n, f, l)| check(f, l).unwrap_or_else(|e| panic!("{n}: {e}")))
+        .collect()
+}
+
+#[test]
+fn every_loop_free_lifted_function_passes_the_structural_check() {
+    let _budget = recant_meter::budget!();
+    let all = loop_free();
+    let found = checked(&all);
+    let instances: usize = found.iter().map(|f| f.instances).sum();
+    let mut queries: Vec<&str> = found
+        .iter()
+        .flat_map(|f| f.lemmas.iter().map(|c| c.query.as_str()))
+        .collect();
+    queries.sort_unstable();
+    queries.dedup();
+    println!(
+        "lift-struct: {} functions, {instances} rule instances, {} distinct lemmas, {} rules",
+        all.len(),
+        queries.len(),
+        RULES.len()
+    );
+    assert!(all.len() >= 30, "{} loop-free functions", all.len());
+}
+
+#[test]
+fn every_rule_the_lifter_names_is_in_the_table() {
+    for r in RULES {
+        assert_eq!(rule(r.name).map(|x| x.name), Some(r.name));
+    }
+    let names: std::collections::BTreeSet<&str> = RULES.iter().map(|r| r.name).collect();
+    assert_eq!(names.len(), RULES.len(), "one rule per name");
+}
+
+/// The first function whose program has a statement `pick` changes, the
+/// changed copy refused by the check.
+fn refuse(what: &str, change: &dyn Fn(&mut Lifted) -> bool) {
+    let all = loop_free();
+    let mut tried = 0;
+    for (n, f, l) in &all {
+        let mut bad = l.clone();
+        if !change(&mut bad) {
+            continue;
+        }
+        tried += 1;
+        bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
+        assert!(check(f, &bad).is_err(), "{what}: {n} accepted");
+    }
+    assert!(tried > 0, "{what}: no function to change");
+}
+
+/// The expression of the first top-level `x ^= e` whose `e` `pick` changes.
+fn first_update(l: &mut Lifted, pick: &dyn Fn(&mut Expr) -> bool) -> bool {
+    let n = l.program.procs[0].body.len();
+    let half = &mut l.program.procs[0].body[..n / 2];
+    for s in half.iter_mut() {
+        if let StmtKind::Update { e, .. } = &mut s.kind
+            && pick(e)
+        {
+            // the uncompute half follows it (both halves changed)
+            let c: Vec<_> = l.program.procs[0].body[..n / 2].to_vec();
+            let body = &mut l.program.procs[0].body;
+            let tail = inv(&c);
+            body.truncate(n / 2 + 1);
+            body.extend(tail);
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn near_misses_of_the_lift_are_refused() {
+    let _budget = recant_meter::budget!();
+    // a wrong rule cited
+    refuse("rule cited", &|l| {
+        let Some((k, _)) = l.rules.iter().find(|(_, r)| **r == "add") else {
+            return false;
+        };
+        l.rules.insert(k.clone(), "sub");
+        true
+    });
+    // wrong operands: the two operands of a binary expression swapped
+    // where they differ (`a - b` as `b - a`)
+    refuse("operands swapped", &|l| {
+        first_update(l, &|e| match &mut e.kind {
+            ExprKind::Bin(recant_syntax::ast::BinOp::And, a, _) => match &mut a.kind {
+                ExprKind::Bin(recant_syntax::ast::BinOp::Sub, x, y) if x != y => {
+                    std::mem::swap(x, y);
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        })
+    });
+    // a literal off by one
+    refuse("literal + 1", &|l| {
+        first_update(l, &|e| match &mut e.kind {
+            ExprKind::Bin(_, _, b) => match &mut b.kind {
+                ExprKind::Lit(k) if *k > 1 && *k < 0xffff => {
+                    *k += 1;
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        })
+    });
+    // the uncompute half dropped a statement
+    refuse("uncompute short", &|l| {
+        let b = &mut l.program.procs[0].body;
+        b.len() > 3 && b.pop().is_some()
+    });
+    // the copy of the result reads another word
+    refuse("out reads 0", &|l| {
+        let b = &mut l.program.procs[0].body;
+        let n = b.len() / 2;
+        match &mut b[n].kind {
+            StmtKind::Update { e, .. } if !matches!(e.kind, ExprKind::Lit(0)) => {
+                *e = recant_lift::ops::lit(0);
+                true
+            }
+            _ => false,
+        }
+    });
+    // a value's ancilla the same as another's
+    refuse("shared ancilla", &|l| {
+        let vs: Vec<(String, String)> = l.values.clone().into_iter().collect();
+        let [(a, _), (_, vb), ..] = vs.as_slice() else {
+            return false;
+        };
+        l.values.insert(a.clone(), vb.clone());
+        true
+    });
+}
+
+#[test]
+fn a_rule_with_the_wrong_precondition_is_refused() {
+    let _budget = recant_meter::budget!();
+    let all = loop_free();
+    let ins = all
+        .iter()
+        .flat_map(|(_, f, _)| f.blocks.iter().flat_map(|b| b.insts.iter()))
+        .find(|i| matches!(&i.kind, llvm_ir::Kind::Bin { op, .. } if op == "add"))
+        .expect("an add");
+    const WRONG: Rule = Rule {
+        name: "add",
+        form: Form::Divide(recant_lift::llvm::Div::Udiv),
+        pre: &[Pre::DivisorNonzero],
+    };
+    let table = |n: &str| if n == "add" { Some(&WRONG) } else { rule(n) };
+    let e = matched_in(&table, ins).expect_err("refused");
+    assert!(e.contains("preconditions"), "{e}");
+    assert!(lift_rules::matched(ins).is_ok());
+}
+
+/// With Z3: every lemma of the loop-free functions proves.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn every_lift_rule_lemma_proves() {
+    let found = checked(&loop_free());
+    let mut certs: Vec<_> = found.into_iter().flat_map(|f| f.lemmas).collect();
+    certs.sort_by(|a, b| a.query.cmp(&b.query));
+    certs.dedup_by(|a, b| a.query == b.query);
+    let t = std::time::Instant::now();
+    let n = prove_all("lift-rule", &certs, &|_, _| String::new());
+    println!(
+        "lift-rule: {n} lemmas proved in {:.1} s",
+        t.elapsed().as_secs_f64()
+    );
+    assert_eq!(n, certs.len());
+}
+
+/// With Z3: a wrong rule's lemma is refuted (`uge` as `ugt`, `ashr` as
+/// `lshr`, `udiv` without its precondition).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn wrong_rules_are_refuted() {
+    let all = loop_free();
+    let z3 = crate::support::z3();
+    let insts: Vec<&llvm_ir::Ins> = all
+        .iter()
+        .flat_map(|(_, f, _)| f.blocks.iter().flat_map(|b| b.insts.iter()))
+        .collect();
+    let swaps: [(&str, &str); 3] = [
+        ("icmp.uge", "icmp.ugt"),
+        ("ashr", "lshr"),
+        ("icmp.sge", "icmp.sgt"),
+    ];
+    let mut refuted = 0;
+    for (real, wrong) in swaps {
+        let Some(i) = insts
+            .iter()
+            .find(|i| lift_rules::matched(i).is_ok_and(|m| m.rule.name == real))
+        else {
+            continue;
+        };
+        let w = rule(wrong).expect("rule");
+        let table = |n: &str| if n == real { Some(w) } else { rule(n) };
+        // the wrong rule's form with the real rule's name and preconditions
+        let m = matched_in(&table, i).expect("matched");
+        let c = lift_rules::lemma(i, &m).expect("built");
+        let v = cert::prove(&z3, &c).expect("ran");
+        assert!(
+            matches!(v.outcome, Outcome::Refuted(_)),
+            "{real} as {wrong}: {:?}",
+            v.outcome
+        );
+        refuted += 1;
+    }
+    assert_eq!(refuted, 3, "every wrong rule tried");
+}
+
+/// With Z3: the `udiv` lemma rests on no precondition that matters. It
+/// proves with `DivisorNonzero` and also without it: at a divisor 0 the
+/// restoring division gives all ones (every carry 1), which is SMT-LIB's
+/// `bvudiv` by 0 too, so the stated precondition (LLVM's undefined
+/// behaviour) hides nothing. `udiv` in `urem`'s form is refuted under it.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn the_division_lemma_hides_nothing_behind_its_precondition() {
+    let (_, f, _) = phis();
+    let i = f
+        .blocks
+        .iter()
+        .flat_map(|b| b.insts.iter())
+        .find(|i| matches!(&i.kind, llvm_ir::Kind::Bin { op, .. } if op == "udiv"))
+        .expect("a udiv");
+    let z3 = crate::support::z3();
+    let prove = |m: &lift_rules::Matched| {
+        let c = lift_rules::lemma(i, m).expect("built");
+        cert::prove(&z3, &c).expect("ran").outcome
+    };
+    let m = lift_rules::matched(i).expect("matched");
+    assert_eq!(prove(&m), Outcome::Proved, "with its precondition");
+    static NO_PRE: Rule = Rule {
+        name: "udiv",
+        form: Form::Divide(recant_lift::llvm::Div::Udiv),
+        pre: &[],
+    };
+    let bare = lift_rules::Matched {
+        rule: &NO_PRE,
+        ..m.clone()
+    };
+    assert_eq!(prove(&bare), Outcome::Proved, "without it");
+    let urem = rule("urem").expect("rule");
+    let table = |n: &str| if n == "udiv" { Some(urem) } else { rule(n) };
+    let wrong = matched_in(&table, i).expect("matched");
+    assert!(matches!(prove(&wrong), Outcome::Refuted(_)), "udiv as urem");
+}
+
+/// The phis of constants: the check takes [`PHIS`], and refuses it with a
+/// copy of 1 dropped, or a copy of 0 added (the lifter copies no 0).
+#[test]
+fn copies_of_constant_phi_inputs_are_checked() {
+    let (_, f, l) = phis();
+    check(&f, &l).unwrap_or_else(|e| panic!("phis: {e}"));
+    let edit = |change: &dyn Fn(&mut Vec<recant_syntax::ast::Stmt>, &str)| {
+        let mut bad = l.clone();
+        let p = l.values["p"].clone();
+        let body = &mut bad.program.procs[0].body;
+        let n = body.len() / 2;
+        let mut c: Vec<_> = body[..n].to_vec();
+        for s in c.iter_mut() {
+            if let StmtKind::If { t, f, .. } = &mut s.kind {
+                change(t, &p);
+                change(f, &p);
+            }
+        }
+        let out = body[n].clone();
+        *body = c.clone();
+        body.push(out);
+        body.extend(inv(&c));
+        bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
+        check(&f, &bad).map(|_| ())
+    };
+    let one = |e: &Expr, k: u32| matches!(e.kind, ExprKind::Lit(v) if v == k);
+    let dropped = edit(&|arm, p| {
+        arm.retain(
+            |s| !matches!(&s.kind, StmtKind::Update { x, e, .. } if x.text == p && one(e, 1)),
+        )
+    });
+    assert!(dropped.is_err(), "the copy of 1 dropped: accepted");
+    let added = edit(&|arm, p| {
+        if !arm
+            .iter()
+            .any(|s| matches!(&s.kind, StmtKind::Update { x, .. } if x.text == p))
+        {
+            arm.push(recant_lift::walk::update(
+                recant_syntax::ast::UpdateOp::Xor,
+                p,
+                recant_lift::ops::lit(0),
+            ));
+        }
+    });
+    assert!(added.is_err(), "a copy of 0 added: accepted");
+}
+
+/// Every statement of `body`, the arms of `if`s included, in order.
+fn each(body: &mut [recant_syntax::ast::Stmt], f: &mut dyn FnMut(&mut recant_syntax::ast::Stmt)) {
+    for st in body.iter_mut() {
+        f(st);
+        if let StmtKind::If { t, f: e, .. } = &mut st.kind {
+            each(t, f);
+            each(e, f);
+        }
+    }
+}
+
+/// [`PHIS`] with its compute half changed by `change` (and its uncompute
+/// half the change inverted, the module lowered again): the check's
+/// verdict.
+fn phis_changed(
+    change: &mut dyn FnMut(&mut recant_syntax::ast::Stmt, &Lifted),
+) -> Result<(), String> {
+    let (_, f, l) = phis();
+    let mut bad = l.clone();
+    let body = &mut bad.program.procs[0].body;
+    let n = body.len() / 2;
+    let mut c: Vec<_> = body[..n].to_vec();
+    each(&mut c, &mut |st| change(st, &l));
+    assert_ne!(c[..], body[..n], "the change changed nothing");
+    let out = body[n].clone();
+    *body = c.clone();
+    body.push(out);
+    body.extend(inv(&c));
+    bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
+    check(&f, &bad).map(|_| ())
+}
+
+/// The review's near misses (#178): a phi copy of another value, an `if`
+/// whose exit assertion is not its condition, a division whose scratch
+/// ancillas alias each other or a value's ancilla (an operand's alias is
+/// refused by the lowering already: a self-update).
+#[test]
+fn near_misses_of_copies_assertions_and_scratch_are_refused() {
+    let is_p = |st: &recant_syntax::ast::Stmt, l: &Lifted, k: u32| {
+        matches!(&st.kind, StmtKind::Update { x, e, .. }
+            if x.text == l.values["p"] && matches!(e.kind, ExprKind::Lit(v) if v == k))
+    };
+    let set = |st: &mut recant_syntax::ast::Stmt, to: Expr| {
+        if let StmtKind::Update { e, .. } = &mut st.kind {
+            *e = to;
+        }
+    };
+    let two = phis_changed(&mut |st, l| {
+        if is_p(st, l, 1) {
+            set(st, recant_lift::ops::lit(2));
+        }
+    });
+    assert!(two.is_err(), "the phi copy of 1 as 2: accepted");
+    let a = phis_changed(&mut |st, l| {
+        if is_p(st, l, 1) {
+            set(st, recant_lift::ops::var(&l.program.vars[0].text));
+        }
+    });
+    assert!(a.is_err(), "the phi copy of 1 as %a: accepted");
+    let fi = phis_changed(&mut |st, _| {
+        if let StmtKind::If { d, .. } = &mut st.kind {
+            *d = recant_lift::ops::lit(1);
+        }
+    });
+    assert!(fi.is_err(), "`fi 1` for `fi c`: accepted");
+    // the division's steps: their targets in order
+    let (_, _, l) = phis();
+    let mut steps = Vec::new();
+    each(&mut l.program.procs[0].body.clone(), &mut |st| {
+        if let StmtKind::Update { x, .. } = &st.kind
+            && x.text.contains("div")
+            && !steps.contains(&x.text)
+        {
+            steps.push(x.text.clone());
+        }
+    });
+    assert!(steps.len() >= 3, "{steps:?}");
+    for (what, from, to) in [
+        (
+            "a step on another step's scratch",
+            steps[0].clone(),
+            steps[2].clone(),
+        ),
+        (
+            "a step on a value's ancilla",
+            steps[0].clone(),
+            l.values["c"].clone(),
+        ),
+    ] {
+        // renamed everywhere (writes and reads), so the steps still match
+        // their template: only the distinctness check can refuse it
+        let r = phis_changed(&mut |st, _| {
+            if let StmtKind::Update { x, e, .. } = &mut st.kind {
+                if x.text == from {
+                    x.text = to.clone();
+                }
+                *e = lift_rules::rename(e, &|n| (n == from).then(|| to.clone()));
+            }
+        });
+        assert!(r.is_err(), "{what}: accepted");
+    }
+}

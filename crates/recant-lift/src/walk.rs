@@ -64,7 +64,10 @@ pub struct Walk<'f> {
     /// The ancillas in order of creation, with their roles.
     pub ancillas: Vec<(String, Role)>,
     /// The ancilla of each value (phi, instruction, loop counter).
-    var_of: HashMap<String, String>,
+    pub(crate) var_of: HashMap<String, String>,
+    /// The rule each instruction outside loops is emitted by
+    /// (`crate::rules`), by value.
+    pub(crate) rules: std::collections::BTreeMap<String, &'static str>,
     pub(crate) env: HashMap<String, Bind>,
     pub(crate) loops: Vec<crate::inplace::LoopCtx>,
     /// The variables a loop changes in place.
@@ -130,6 +133,7 @@ impl<'f> Walk<'f> {
             cfg,
             ancillas: Vec::new(),
             var_of: HashMap::new(),
+            rules: std::collections::BTreeMap::new(),
             env,
             loops: Vec::new(),
             mutable: HashSet::new(),
@@ -264,6 +268,8 @@ impl<'f> Walk<'f> {
             }
             for inst in &blk.insts {
                 let v = self.var_for(&inst.name, Role::Value);
+                self.rules
+                    .insert(inst.name.clone(), crate::rules::name(&inst.op));
                 match &inst.op {
                     Op::Div(d, a, b) => out.extend(self.divide(*d, inst.width, (a, b), &v)?),
                     _ => out.push(update(UpdateOp::Xor, &v, self.expr(inst, None)?)),

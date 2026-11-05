@@ -1,0 +1,342 @@
+//! The lifter-rule lemmas (#178): each real instance of a rule of
+//! recant-lift's table (`recant_lift::rules::RULES`) is proved once, as a
+//! QF_BV identity of its R-MIR word ([`crate::rmir_word`], read from the
+//! R-MIR operators' definitions) against the independent LLVM reading of
+//! the instruction ([`crate::llvm_bv`]).
+//!
+//! **The instance.** The rule, the instruction as this crate's reader
+//! reads it (opcode, flags, widths, constants, `range` attributes) with
+//! its local operands renamed `a0, a1, …`, and the rule's expression built
+//! on the operands `x0, x1, …` (a constant stays a literal). Deduplicated
+//! by query text over the programs and cached.
+//!
+//! **The claim.** For every local operand `i` of width `w_i`: bits `b_i`,
+//! a poison flag `p_i` and a word `x_i` below `2^w_i` that is the zero
+//! extension of `b_i` unless `p_i` (a poison value's word is any word).
+//! Under the rule's preconditions, each one LLVM undefined behaviour
+//! stated by name, the rule's word on the `x_i` is below `2^w` and, unless
+//! the reading's result is poison, the zero extension of its bits. So by
+//! induction every value's word is its bits when it is not poison.
+//! `freeze` is the one exception: of a poison operand LLVM lets it pick
+//! any word, and the lemma takes the lifted word (`x_0` is `b_0`'s
+//! extension, poison or not). For a division the word is the result
+//! after the steps, each `s ^= e` on scratch words that start 0.
+
+use crate::cert::{Certificate, Claim, two_checks};
+use crate::llvm_bv::{self, V};
+use crate::llvm_ir::{Arg as LArg, Ins, Kind};
+use crate::rmir_word::Words;
+use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
+use recant_lift::ops::{self, Arg};
+use recant_lift::rules::{Form, Pre, Rule, rule};
+use recant_mir::ir::{BinOp as MBin, Expr as MExpr, ShiftOp as MShift, Value};
+use recant_syntax::ast::{BinOp, Expr, ExprKind, ShiftOp, Stmt, StmtKind, UpdateOp};
+use std::collections::HashMap;
+
+/// The placeholder of operand `i` in a template.
+pub fn operand(i: usize) -> String {
+    format!("x{i}")
+}
+
+/// The placeholder of scratch ancilla `i` of a division template.
+pub fn scratch(i: usize) -> String {
+    format!("s{i}")
+}
+
+/// What an instruction's rule computes, over the placeholders.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Template {
+    /// One expression.
+    Expr(Expr),
+    /// A restoring division: its steps and the expression of its result.
+    Divide(Vec<Stmt>, Expr),
+}
+
+/// An instruction matched to its rule.
+#[derive(Clone, Debug)]
+pub struct Matched {
+    /// The rule.
+    pub rule: &'static Rule,
+    /// The value operands with their widths (`llvm.abs`'s flag left out).
+    pub args: Vec<(LArg, u32)>,
+    /// The template.
+    pub template: Template,
+}
+
+/// The rule name of `i` by this crate's reading, its value operands
+/// with their widths, and the operands' width.
+/// A rule name, the value operands with their widths, the operands' width.
+type Shape = (String, Vec<(LArg, u32)>, u32);
+
+fn shape(i: &Ins) -> Result<Shape, String> {
+    let w = i.width;
+    Ok(match &i.kind {
+        Kind::Bin { op, a, b, .. } => (op.clone(), vec![(a.clone(), w), (b.clone(), w)], w),
+        Kind::Icmp {
+            pred, w: aw, a, b, ..
+        } => (
+            format!("icmp.{pred}"),
+            vec![(a.clone(), *aw), (b.clone(), *aw)],
+            *aw,
+        ),
+        Kind::Select(c, a, b) => (
+            "select".into(),
+            vec![(c.clone(), 1), (a.clone(), w), (b.clone(), w)],
+            w,
+        ),
+        Kind::Cast { op, from, a, .. } => (op.clone(), vec![(a.clone(), *from)], *from),
+        Kind::Freeze(a) => ("freeze".into(), vec![(a.clone(), w)], w),
+        Kind::Intrinsic(name, args) => {
+            let n = if name == "abs" { 1 } else { args.len() };
+            let vs = args.iter().take(n).map(|(a, _)| (a.clone(), w)).collect();
+            (name.clone(), vs, w)
+        }
+        Kind::Assume(_) => return Err("llvm.assume has no rule".into()),
+    })
+}
+
+/// The preconditions LLVM states for `name` as undefined behaviour (the
+/// reading's, `crate::llvm_bv`): what a rule's `pre` must be.
+fn ub(name: &str) -> &'static [Pre] {
+    match name {
+        "udiv" | "urem" => &[Pre::DivisorNonzero],
+        _ => &[],
+    }
+}
+
+/// Match `i` to its rule in `table` and build the rule's template.
+pub fn matched_in(
+    table: &dyn Fn(&str) -> Option<&'static Rule>,
+    i: &Ins,
+) -> Result<Matched, String> {
+    let (name, args, aw) = shape(i)?;
+    let r = table(&name).ok_or_else(|| format!("`{name}`: no rule in the table"))?;
+    if r.pre != ub(&name) {
+        return Err(format!(
+            "`{name}`: the rule's preconditions {:?} are not LLVM's {:?}",
+            r.pre,
+            ub(&name)
+        ));
+    }
+    let xs: Vec<Arg> = args
+        .iter()
+        .enumerate()
+        .map(|(k, (a, _))| match a {
+            LArg::Local(_) => Arg {
+                e: ops::var(&operand(k)),
+                k: None,
+            },
+            LArg::Int(v) => Arg {
+                e: ops::lit(*v as u32),
+                k: Some(*v as u32),
+            },
+            LArg::Poison | LArg::Undef => Arg {
+                e: ops::lit(0),
+                k: Some(0),
+            },
+        })
+        .collect();
+    let template = match r.form {
+        Form::Expr(f) => Template::Expr(f(i.width, aw, &xs)),
+        Form::Divide(d) => {
+            let s: Vec<String> = (0..i.width as usize).map(scratch).collect();
+            let (steps, result) = recant_lift::divide::divide(d, i.width, &xs[0], &xs[1], &s);
+            Template::Divide(steps, result)
+        }
+    };
+    Ok(Matched {
+        rule: r,
+        args,
+        template,
+    })
+}
+
+/// [`matched_in`] the lifter's table.
+pub fn matched(i: &Ins) -> Result<Matched, String> {
+    matched_in(&rule, i)
+}
+
+/// `e` with each variable renamed by `to` (a name `to` lacks stays).
+pub fn rename(e: &Expr, to: &dyn Fn(&str) -> Option<String>) -> Expr {
+    match &e.kind {
+        ExprKind::Lit(_) => e.clone(),
+        ExprKind::Var(n) => to(&n.text).map_or_else(|| e.clone(), |v| ops::var(&v)),
+        ExprKind::Not(a) => ops::not(rename(a, to)),
+        ExprKind::Bin(op, a, b) => ops::bin(*op, rename(a, to), rename(b, to)),
+        ExprKind::Shift(op, a, k) => Expr {
+            kind: ExprKind::Shift(*op, Box::new(rename(a, to)), *k),
+            span: e.span,
+        },
+    }
+}
+
+/// An R-MIR expression of `e`, each variable by `val`.
+fn mir(e: &Expr, val: &dyn Fn(&str) -> Result<Value, String>) -> Result<MExpr, String> {
+    Ok(match &e.kind {
+        ExprKind::Lit(v) => MExpr::Lit(*v),
+        ExprKind::Var(n) => MExpr::Val(val(&n.text)?),
+        ExprKind::Not(a) => MExpr::Not(Box::new(mir(a, val)?)),
+        ExprKind::Shift(op, a, k) => {
+            let op = match op {
+                ShiftOp::Left => MShift::Left,
+                ShiftOp::Right => MShift::Right,
+            };
+            MExpr::Shift(op, Box::new(mir(a, val)?), *k)
+        }
+        ExprKind::Bin(op, a, b) => {
+            let op = match op {
+                BinOp::Add => MBin::Add,
+                BinOp::Sub => MBin::Sub,
+                BinOp::Mul => MBin::Mul,
+                BinOp::Xor => MBin::Xor,
+                BinOp::And => MBin::And,
+                BinOp::Or => MBin::Or,
+                BinOp::Eq => MBin::Eq,
+                BinOp::Lt => MBin::Lt,
+            };
+            MExpr::Bin(op, Box::new(mir(a, val)?), Box::new(mir(b, val)?))
+        }
+    })
+}
+
+/// The lemma of instruction `i` matched as `m` (its rule's template, as
+/// built by [`matched`]): the claim above.
+pub fn lemma(i: &Ins, m: &Matched) -> Result<Certificate, String> {
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt lift-rule lemma: {}\nclaim: under the preconditions, the rule's R-MIR word on the zero-extended operand bits is the zero extension of the LLVM reading's bits",
+        m.rule.name
+    ));
+    let mut renamed = i.clone();
+    let mut env: HashMap<String, V> = HashMap::new();
+    let mut words: HashMap<Value, String> = HashMap::new();
+    let mut inputs = Vec::new();
+    let mut bits_of = Vec::new();
+    for (k, (a, w)) in m.args.iter().enumerate() {
+        let bits = match a {
+            LArg::Local(_) => {
+                let b = s.declare(&format!("b{k}"), Sort::Bv(*w));
+                let p = s.declare(&format!("p{k}"), Sort::Bool);
+                let x = s.declare(&format!("x{k}"), Sort::Bv(32));
+                // the operand's word: below 2^w, and its bits unless it
+                // is poison (freeze of poison may pick any word: the
+                // lemma takes the lifted one)
+                let same = eq(&x, &zext(32 - w, &b));
+                let held = match m.rule.name {
+                    "freeze" => same,
+                    _ => app("=>", &[&not(&p), &same]),
+                };
+                s.assert_named(&format!("operand_{k}"), &and(&[held, below(&x, *w)]));
+                env.insert(format!("a{k}"), llvm_bv::value(&b, &p, *w));
+                words.insert(Value(k as u32), x.clone());
+                inputs.push(x);
+                b
+            }
+            LArg::Int(v) => lit(*w, *v),
+            LArg::Poison | LArg::Undef => lit(*w, 0),
+        };
+        bits_of.push(bits);
+    }
+    rename_operands(&mut renamed.kind);
+    renamed.name = Some("r".into());
+    let v = llvm_bv::inst(&mut s, &env, &renamed)?;
+    let flags = HashMap::new();
+    let val = |n: &str| -> Result<Value, String> {
+        let (p, k) = n.split_at(1);
+        let k: u32 = k.parse().map_err(|_| format!("`{n}` is no placeholder"))?;
+        match p {
+            "x" => Ok(Value(k)),
+            "s" => Ok(Value(1 << 16 | k)),
+            _ => Err(format!("`{n}` is no placeholder")),
+        }
+    };
+    let word = |e: &Expr, words: &HashMap<Value, String>| -> Result<String, String> {
+        let w = Words {
+            proc: "lemma",
+            env: words,
+            flags: &flags,
+        };
+        w.expr(&mir(e, &val)?).map_err(|e| e.to_string())
+    };
+    let got = match &m.template {
+        Template::Expr(e) => word(e, &words)?,
+        Template::Divide(steps, result) => {
+            for j in 0..i.width {
+                words.insert(Value(1 << 16 | j), lit(32, 0));
+            }
+            for st in steps {
+                let StmtKind::Update {
+                    op: UpdateOp::Xor,
+                    x,
+                    e,
+                } = &st.kind
+                else {
+                    return Err(format!("{}: a step is not `^=`", m.rule.name));
+                };
+                let at = val(&x.text)?;
+                let old = words.get(&at).cloned().unwrap_or_else(|| lit(32, 0));
+                let new = app("bvxor", &[&old, &word(e, &words)?]);
+                let d = s.define("ls", Sort::Bv(32), &new);
+                words.insert(at, d);
+            }
+            word(result, &words)?
+        }
+    };
+    let pre: Vec<String> = m
+        .rule
+        .pre
+        .iter()
+        .map(|p| match p {
+            Pre::DivisorNonzero => not(&eq(&bits_of[1], &lit(m.args[1].1, 0))),
+        })
+        .collect();
+    for (n, p) in pre.iter().enumerate() {
+        s.assert_named(&format!("pre_{n}"), p);
+    }
+    let premises = s.clone();
+    let exact = app(
+        "=>",
+        &[&not(&v.poison), &eq(&got, &zext(32 - i.width, &v.bits))],
+    );
+    s.assert_named("rule_differs", &not(&and(&[exact, below(&got, i.width)])));
+    Ok(Certificate {
+        claim: Claim::LiftRule,
+        name: format!("lift-rule {}", m.rule.name),
+        query: two_checks(&premises, &s),
+        inputs,
+        lemmas: Vec::new(),
+    })
+}
+
+/// The word `x` is below `2^w`.
+fn below(x: &str, w: u32) -> String {
+    match w {
+        32.. => "true".into(),
+        w => app("bvult", &[x, &lit(32, 1 << w)]),
+    }
+}
+
+/// Rename the local operands of `k` `a0, a1, …` in order (the value
+/// operands; `llvm.abs`'s flag is a constant in the real IR).
+fn rename_operands(k: &mut Kind) {
+    let mut n = 0;
+    let mut f = |a: &mut LArg| {
+        if let LArg::Local(x) = a {
+            *x = format!("a{n}");
+        }
+        n += 1;
+    };
+    match k {
+        Kind::Bin { a, b, .. } | Kind::Icmp { a, b, .. } => {
+            f(a);
+            f(b);
+        }
+        Kind::Select(c, a, b) => {
+            f(c);
+            f(a);
+            f(b);
+        }
+        Kind::Cast { a, .. } | Kind::Freeze(a) | Kind::Assume(a) => f(a),
+        Kind::Intrinsic(_, args) => args.iter_mut().for_each(|(a, _)| f(a)),
+    }
+}

@@ -24,7 +24,7 @@ use recant_mir::wf;
 use recant_opt::{cost, pipeline};
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::solver::Z3;
-use recant_smt::{backend_cert, sim_backend, sim_lift};
+use recant_smt::{backend_cert, lift_struct, sim_backend, sim_lift};
 
 /// The iteration budget of an interpreter run.
 const BUDGET: u32 = 1 << 12;
@@ -105,9 +105,20 @@ fn claims(all: &[&Accepted], which: Which) -> (Vec<Forms>, usize, usize) {
         let widths = (l.out(), l.out_width);
         let s = |e: &dyn std::fmt::Display| e.to_string();
         if matches!(which, Which::Lift | Which::All) {
-            out.push(Forms {
-                whole: whole(&|| cert::lift(&x.func, &c, &l.inputs, widths, &n).map_err(|e| s(&e))),
-                sim: or(sim_lift::lift(&x.func, l, &n).map_err(|e| s(&e))),
+            // a loop-free program: the structural check and its rule
+            // lemmas (#178); the whole-function `lift` is the audit run's
+            // cross-check (tests/backend_audit)
+            out.push(match free && l.unrolled.is_empty() {
+                true => Forms {
+                    whole: None,
+                    sim: or(lift_struct::certificate(&x.func, l, &n)),
+                },
+                false => Forms {
+                    whole: whole(&|| {
+                        cert::lift(&x.func, &c, &l.inputs, widths, &n).map_err(|e| s(&e))
+                    }),
+                    sim: or(sim_lift::lift(&x.func, l, &n).map_err(|e| s(&e))),
+                },
             });
         }
         if matches!(which, Which::Backend | Which::All) {
@@ -205,7 +216,7 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     let all = accepted();
     // one algorithm at a time: the unrolled ones' queries are tens of MB
     let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
-    let (mut free_claims, mut large) = (0, Vec::new());
+    let (mut free_claims, mut large, mut structural) = (0, Vec::new(), 0);
     for x in &all {
         let which = if routine(x) { Which::All } else { Which::Lift };
         if which == Which::Lift {
@@ -216,6 +227,9 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
         if x.lifted.headers.is_empty() {
             // the backend claim has no whole-run form here (the audit run's)
             free_claims += a.len() - usize::from(which == Which::All);
+            // the lift claim of a program with no loop at all: the
+            // structural form only (#178; the whole run is the audit's)
+            structural += usize::from(x.lifted.unrolled.is_empty());
         }
         wholes += a.iter().filter(|c| c.whole.is_some()).count();
         let first = digest(&a);
@@ -227,9 +241,9 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     listed.sort_unstable();
     assert_eq!(large, listed, "every LARGE algorithm is accepted");
     assert_eq!(n, 3 * all.len() - 2 * large.len());
-    assert_eq!(wholes, free_claims - big);
+    assert_eq!(wholes, free_claims - big - structural);
     println!(
-        "suite: {} accepted, {looped} with a loop, {big} loop-free claims in the simulation form only",
+        "suite: {} accepted, {looped} with a loop, {big} loop-free claims in the simulation form only, {structural} lift claims in the structural form",
         all.len()
     );
     for r in ALGOS {

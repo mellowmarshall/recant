@@ -57,7 +57,7 @@ pub fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
     let release = Release(got);
     std::thread::scope(|s| {
         for _ in 0..got {
-            s.spawn(recant_meter::carry(|| work()));
+            s.spawn(recant_meter::carry(&work));
         }
         work();
     });

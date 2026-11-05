@@ -306,7 +306,7 @@ fn gaps_claims(only_undecided: bool) {
     // the functions at once (#194), each one's claims in order
     let one = |(sym, f, l): &(String, recant_smt::llvm_ir::Func, Lifted)| {
         let (mut done, mut undecided) = (0, Vec::new());
-        let what = demangled(&sym);
+        let what = demangled(sym);
         if what == WRONG {
             return (0, Vec::new());
         }
@@ -324,7 +324,7 @@ fn gaps_claims(only_undecided: bool) {
             false => [None, None, None],
         };
         let sims = [
-            recant_smt::lift_struct::certificate(&f, &l, &what).unwrap_or_else(|e| panic!("{e}")),
+            recant_smt::lift_struct::certificate(f, l, &what).unwrap_or_else(|e| panic!("{e}")),
             sim_backend::backend(&c, &p, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
             sim_backend::backend_back(&c, &p, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
         ];

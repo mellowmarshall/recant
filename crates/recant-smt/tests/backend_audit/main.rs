@@ -125,8 +125,14 @@ fn whole_function_lift_certificates_agree_with_the_structural_check() {
     let z3 = z3();
     let mut all: Vec<(String, recant_smt::llvm_ir::Func, recant_lift::Lifted)> =
         support::accepted()
-            .into_iter()
-            .map(|x| (format!("suite {}", x.algo.path), x.func, x.lifted))
+            .iter()
+            .map(|x| {
+                (
+                    format!("suite {}", x.algo.path),
+                    x.func.clone(),
+                    x.lifted.clone(),
+                )
+            })
             .collect();
     for (sym, l) in support::lifted() {
         let f = recant_smt::llvm_ir::read(support::ir::ir(), &sym).expect("read");
@@ -183,8 +189,14 @@ fn lift_sim_certificates_agree_with_the_structural_check() {
     let z3 = z3();
     let mut all: Vec<(String, recant_smt::llvm_ir::Func, recant_lift::Lifted)> =
         support::accepted()
-            .into_iter()
-            .map(|x| (format!("suite {}", x.algo.path), x.func, x.lifted))
+            .iter()
+            .map(|x| {
+                (
+                    format!("suite {}", x.algo.path),
+                    x.func.clone(),
+                    x.lifted.clone(),
+                )
+            })
             .chain(
                 support::gaps_lifted()
                     .into_iter()

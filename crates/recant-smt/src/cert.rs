@@ -79,10 +79,12 @@ pub enum Claim {
     /// A real instance of a lifter rule gives the LLVM reading's bits
     /// ([`crate::lift_rules::lemma`]).
     LiftRule,
-    /// [`Claim::Lift`] by the structural check of a loop-free program
-    /// ([`crate::lift_struct::certificate`]): proved when its rule lemmas
-    /// are.
+    /// [`Claim::Lift`] by the structural check
+    /// ([`crate::lift_struct::certificate`]): proved when its lemmas are.
     LiftStruct,
+    /// The LLVM function, unrolled as the lifter states, never goes past
+    /// its last unrolled iteration ([`crate::lift_marks::bound`]).
+    LiftBound,
 }
 
 /// A certificate's query, before it is proved.

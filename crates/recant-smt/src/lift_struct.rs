@@ -37,9 +37,10 @@ pub use crate::lift_cfg::inv;
 use crate::lift_cfg::{defined, ipdoms};
 use crate::lift_rules::{self, Matched, Template, operand, scratch};
 use crate::llvm_ir::{Arg as LArg, Func, Term};
+use crate::llvm_unroll::label;
 use recant_lift::Lifted;
 use recant_lift::ops;
-use recant_syntax::ast::{Expr, Stmt, StmtKind, UpdateOp};
+use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What a check found.
@@ -52,54 +53,104 @@ pub struct Found {
 }
 
 /// The walk's state.
-struct St<'a> {
-    f: &'a Func,
-    l: &'a Lifted,
-    index: HashMap<&'a str, usize>,
+pub(crate) struct St<'a> {
+    pub(crate) f: &'a Func,
+    pub(crate) l: &'a Lifted,
+    pub(crate) index: HashMap<&'a str, usize>,
     ipdom: Vec<Option<usize>>,
-    ancillas: HashSet<String>,
-    scratch: HashSet<String>,
-    value_vars: HashSet<String>,
-    lemmas: BTreeMap<String, Certificate>,
-    instances: usize,
+    pub(crate) ancillas: HashSet<String>,
+    pub(crate) scratch: HashSet<String>,
+    pub(crate) value_vars: HashSet<String>,
+    pub(crate) lemmas: BTreeMap<String, Certificate>,
+    pub(crate) instances: usize,
+    /// The store's variables, in order, and the inputs' count.
+    pub(crate) vars: Vec<&'a str>,
+    /// The headers (`Lifted::headers`) matched to a loop the walk met.
+    pub(crate) met: Vec<usize>,
+    /// Each unrolled iteration's copy of its loop's header: the header
+    /// and the iteration.
+    marks: HashMap<String, (String, usize)>,
+}
+
+/// Where an LLVM value of the path is.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Loc {
+    /// In this variable (while it holds it, for a loop's state variable).
+    Var(String),
+    /// Nowhere: instruction `(block, i)` of a loop body, its rule's
+    /// template rebuilt at each read.
+    Pure(usize, usize),
 }
 
 /// One path's facts.
 #[derive(Clone)]
-struct Path {
-    env: HashMap<String, String>,
-    written: HashSet<String>,
+pub(crate) struct Path {
+    pub(crate) env: HashMap<String, Loc>,
+    /// Each loop state variable and the LLVM value it holds now.
+    pub(crate) cur: HashMap<String, String>,
+    pub(crate) written: HashSet<String>,
+    /// The LLVM value each variable holds, where it is one.
+    pub(crate) held: HashMap<String, String>,
+    /// The branches taken: the condition and its arm.
+    pub(crate) facts: Vec<(String, bool)>,
+    /// The path stops the run (past an unrolling): it reaches no join.
+    pub(crate) stopped: bool,
 }
 
-fn xor(x: &str, e: Expr) -> Stmt {
+pub(crate) fn xor(x: &str, e: Expr) -> Stmt {
     recant_lift::walk::update(UpdateOp::Xor, x, e)
 }
 
-fn renamed(s: &Stmt, to: &dyn Fn(&str) -> Option<String>) -> Result<Stmt, String> {
+fn renamed(s: &Stmt, to: &dyn Fn(&str) -> Option<Expr>) -> Result<Stmt, String> {
     match &s.kind {
         StmtKind::Update { op, x, e } => {
-            let x = to(&x.text).ok_or(format!("`{}` is not renamed", x.text))?;
-            Ok(recant_lift::walk::update(
-                *op,
-                &x,
-                lift_rules::rename(e, to),
-            ))
+            let x = match to(&x.text).map(|e| e.kind) {
+                Some(ExprKind::Var(v)) => v.text,
+                _ => return Err(format!("`{}` is not renamed", x.text)),
+            };
+            Ok(recant_lift::walk::update(*op, &x, lift_rules::subst(e, to)))
         }
         _ => Err("a template step is not an update".into()),
     }
 }
 
 impl St<'_> {
-    fn read(&self, p: &Path, a: &LArg) -> Result<Expr, String> {
-        Ok(match a {
-            LArg::Local(n) => ops::var(p.env.get(n).ok_or(format!("`%{n}` is not defined"))?),
-            LArg::Int(k) => ops::lit(*k as u32),
-            LArg::Poison | LArg::Undef => ops::lit(0),
-        })
+    pub(crate) fn read(&self, p: &Path, a: &LArg) -> Result<Expr, String> {
+        let n = match a {
+            LArg::Local(n) => n,
+            LArg::Int(k) => return Ok(ops::lit(*k as u32)),
+            LArg::Poison | LArg::Undef => return Ok(ops::lit(0)),
+        };
+        match p.env.get(n).ok_or(format!("`%{n}` is not defined"))? {
+            Loc::Var(x) => match p.cur.get(x) {
+                Some(v) if v != n => Err(format!("`%{n}` is read after `{x}` was updated")),
+                _ => Ok(ops::var(x)),
+            },
+            Loc::Pure(b, i) => {
+                let i = &self.f.blocks[*b].insts[*i];
+                let m = lift_rules::matched(i).map_err(|e| format!("`%{n}`: {e}"))?;
+                let Template::Expr(e) = &m.template else {
+                    return Err(format!("`%{n}`: a division in a loop"));
+                };
+                let map = self.operands(p, &m)?;
+                Ok(lift_rules::subst(e, &|x| map.get(x).cloned()))
+            }
+        }
+    }
+
+    /// The reads of `m`'s local operands, by placeholder.
+    pub(crate) fn operands(&self, p: &Path, m: &Matched) -> Result<HashMap<String, Expr>, String> {
+        let mut map = HashMap::new();
+        for (j, (a, _)) in m.args.iter().enumerate() {
+            if let LArg::Local(_) = a {
+                map.insert(operand(j), self.read(p, a)?);
+            }
+        }
+        Ok(map)
     }
 
     /// The ancilla of LLVM value `n`, checked fresh on path `p`.
-    fn fresh(&self, p: &Path, n: &str) -> Result<String, String> {
+    pub(crate) fn fresh(&self, p: &Path, n: &str) -> Result<String, String> {
         let v = self
             .l
             .values
@@ -111,14 +162,19 @@ impl St<'_> {
         Ok(v.clone())
     }
 
-    fn next<'s>(&self, stmts: &'s [Stmt], at: &mut usize, what: &str) -> Result<&'s Stmt, String> {
+    pub(crate) fn next<'s>(
+        &self,
+        stmts: &'s [Stmt],
+        at: &mut usize,
+        what: &str,
+    ) -> Result<&'s Stmt, String> {
         let s = stmts.get(*at).ok_or(format!("no statement for {what}"))?;
         *at += 1;
         Ok(s)
     }
 
     /// The copies of the edge from block `from` into block `to`.
-    fn copies(
+    pub(crate) fn copies(
         &self,
         p: &mut Path,
         (from, to): (usize, usize),
@@ -145,7 +201,8 @@ impl St<'_> {
                 }
             }
             p.written.insert(v.clone());
-            p.env.insert(phi.name.clone(), v);
+            p.held.insert(v.clone(), phi.name.clone());
+            p.env.insert(phi.name.clone(), Loc::Var(v));
         }
         Ok(())
     }
@@ -171,20 +228,10 @@ impl St<'_> {
             ));
         }
         let t = self.fresh(p, name)?;
-        let reads: Vec<Expr> = m
-            .args
-            .iter()
-            .map(|(a, _)| self.read(p, a))
-            .collect::<Result<_, _>>()?;
-        let mut map: HashMap<String, String> = HashMap::new();
-        for (j, e) in reads.iter().enumerate() {
-            if let recant_syntax::ast::ExprKind::Var(n) = &e.kind {
-                map.insert(operand(j), n.text.clone());
-            }
-        }
+        let mut map = self.operands(p, &m)?;
         match &m.template {
             Template::Expr(e) => {
-                let e = lift_rules::rename(e, &|x| map.get(x).cloned());
+                let e = lift_rules::subst(e, &|x| map.get(x).cloned());
                 let ok = !ops::reads(&e, &t)
                     && *self.next(stmts, at, &format!("`%{name}`"))? == xor(&t, e);
                 if !ok {
@@ -207,13 +254,13 @@ impl St<'_> {
                     let bad = !self.ancillas.contains(s)
                         || p.written.contains(s)
                         || self.value_vars.contains(s)
-                        || map.values().any(|v| v == s);
+                        || map.values().any(|v| ops::reads(v, s));
                     if bad {
                         return Err(format!(
                             "`%{name}`: scratch `{s}` is not a fresh scratch ancilla"
                         ));
                     }
-                    map.insert(scratch(w - 1 - j), s.clone());
+                    map.insert(scratch(w - 1 - j), ops::var(s));
                     self.scratch.insert(s.clone());
                 }
                 let to = |x: &str| map.get(x).cloned();
@@ -222,7 +269,7 @@ impl St<'_> {
                     .map(|s| renamed(s, &to))
                     .collect::<Result<_, _>>()?;
                 let mut want = fwd.clone();
-                want.push(xor(&t, lift_rules::rename(result, &to)));
+                want.push(xor(&t, lift_rules::subst(result, &to)));
                 want.extend(inv(&fwd));
                 if stmts.get(*at..*at + want.len()) != Some(&want[..]) {
                     return Err(format!(
@@ -237,7 +284,8 @@ impl St<'_> {
         let c = lift_rules::lemma(i, &m).map_err(|e| format!("`%{name}`: {e}"))?;
         self.lemmas.entry(c.query.clone()).or_insert(c);
         p.written.insert(t.clone());
-        p.env.insert(name.clone(), t);
+        p.held.insert(t.clone(), name.clone());
+        p.env.insert(name.clone(), Loc::Var(t));
         Ok(())
     }
 
@@ -255,6 +303,15 @@ impl St<'_> {
             if Some(cur) == stop {
                 return Ok(None);
             }
+            if let Some((head, j)) = self.marks.get(&self.f.blocks[cur].label).cloned() {
+                self.mark(p, (&head, j), stmts, at)?;
+            }
+            if crate::lift_cfg::self_loop(self.f, cur) {
+                let exit = self.in_place(p, cur, stmts, at)?;
+                self.copies(p, (cur, exit), stmts, at)?;
+                cur = exit;
+                continue;
+            }
             for k in 0..self.f.blocks[cur].insts.len() {
                 self.inst(p, cur, k, stmts, at)?;
             }
@@ -267,9 +324,13 @@ impl St<'_> {
             };
             match &blk.term {
                 Term::Ret(a) if stop.is_none() => return Ok(Some(self.read(p, a)?)),
+                Term::Beyond if stop.is_some() => {
+                    self.stop(p, stmts, at)?;
+                    return Ok(None);
+                }
                 Term::Ret(_) | Term::Beyond => {
                     return Err(format!(
-                        "`%{}`: a return inside a branch, or past an unrolling",
+                        "`%{}`: a return inside a branch, or a stop outside one",
                         blk.label
                     ));
                 }
@@ -282,8 +343,11 @@ impl St<'_> {
                     let (t, fb) = (target(tl)?, target(fl)?);
                     let join =
                         self.ipdom[cur].ok_or(format!("`%{}`: the arms never meet", blk.label))?;
-                    let c = self.read(p, c)?;
-                    let s = self.next(stmts, at, &format!("the branch of `%{}`", blk.label))?;
+                    let fact = match c {
+                        LArg::Local(n) => Some(n.clone()),
+                        _ => None,
+                    };
+                    let (c, s) = self.cond(p, c, fact.as_deref(), stmts, at)?;
                     let StmtKind::If {
                         c: sc,
                         t: ta,
@@ -300,8 +364,12 @@ impl St<'_> {
                         ));
                     }
                     let mut written = p.written.clone();
-                    for (to, arm) in [(t, ta), (fb, fa)] {
+                    let mut helds = Vec::new();
+                    for (to, arm, taken) in [(t, ta, true), (fb, fa, false)] {
                         let mut q = p.clone();
+                        if let Some(n) = &fact {
+                            q.facts.push((n.clone(), taken));
+                        }
                         let mut j = 0;
                         self.copies(&mut q, (cur, to), arm, &mut j)?;
                         self.region(&mut q, to, Some(join), arm, &mut j)?;
@@ -312,15 +380,30 @@ impl St<'_> {
                             ));
                         }
                         written.extend(q.written);
+                        if !q.stopped {
+                            helds.push(q.held);
+                        }
                     }
                     p.written = written;
+                    // a variable holds an LLVM value after the branch when
+                    // it holds it after both arms (an arm that stops
+                    // reaches no join)
+                    p.held = match helds.as_slice() {
+                        [h] => h.clone(),
+                        [t, f] => t
+                            .iter()
+                            .filter(|(x, v)| f.get(*x) == Some(v))
+                            .map(|(x, v)| (x.clone(), v.clone()))
+                            .collect(),
+                        _ => return Err(format!("`%{}`: both arms stop", blk.label)),
+                    };
                     for phi in &self.f.blocks[join].phis {
                         let v = self
                             .l
                             .values
                             .get(&phi.name)
                             .ok_or(format!("`%{}` has no ancilla", phi.name))?;
-                        p.env.insert(phi.name.clone(), v.clone());
+                        p.env.insert(phi.name.clone(), Loc::Var(v.clone()));
                     }
                     cur = join;
                 }
@@ -332,8 +415,14 @@ impl St<'_> {
 /// Check the loop-free lifted `l` against `f` (the reading of the same
 /// function): the rule lemmas it rests on, or why it is refused.
 pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
-    if !l.headers.is_empty() || !l.unrolled.is_empty() {
-        return Err("the lifted program holds a loop".into());
+    // the loops the lifter states it unrolled, unrolled by the checker
+    check_unrolled(&crate::llvm_unroll::by(f, &l.unrolled)?, l)
+}
+
+/// [`check`] on `f` already unrolled as `l` states.
+pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
+    if !l.unrolled.is_empty() && l.headers.iter().any(|h| h.iteration.is_none()) {
+        return Err("in-place and unrolled loops together".into());
     }
     let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
     if widths != l.inputs || f.ret_width != l.out_width || f.params.iter().any(|p| !p.noundef) {
@@ -364,15 +453,30 @@ pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
             .collect(),
         lemmas: BTreeMap::new(),
         instances: 0,
-    };
-    let mut p = Path {
-        env: f
-            .params
+        vars: vars.clone(),
+        met: Vec::new(),
+        marks: l
+            .unrolled
             .iter()
-            .zip(&vars)
-            .map(|(q, v)| (q.name.clone(), v.to_string()))
+            .flat_map(|u| (0..u.times).map(|j| (label(&u.block, j), (u.block.clone(), j))))
             .collect(),
+    };
+    if !l.unrolled.is_empty() {
+        let c = crate::lift_marks::bound(f, &f.name)?;
+        st.lemmas.insert(c.query.clone(), c);
+    }
+    let inputs = || f.params.iter().zip(&vars);
+    let mut p = Path {
+        env: inputs()
+            .map(|(q, v)| (q.name.clone(), Loc::Var(v.to_string())))
+            .collect(),
+        cur: HashMap::new(),
         written: HashSet::new(),
+        held: inputs()
+            .map(|(q, v)| (v.to_string(), q.name.clone()))
+            .collect(),
+        facts: Vec::new(),
+        stopped: false,
     };
     let body = &main.body;
     let mut at = 0;
@@ -389,6 +493,14 @@ pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
     let reads_out = |e: &Expr| ops::reads(e, out);
     if mentions(c, out, &reads_out) {
         return Err("the compute half reads or writes `out`".into());
+    }
+    st.met.sort_unstable();
+    if st.met != (0..l.headers.len()).collect::<Vec<_>>() {
+        return Err(format!(
+            "the loops met are headers {:?} of the {} stated",
+            st.met,
+            l.headers.len()
+        ));
     }
     let lowered = recant_mir::lower::lower(&l.program).map_err(|d| format!("{d:?}"))?;
     if lowered != l.module {

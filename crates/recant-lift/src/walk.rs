@@ -279,19 +279,8 @@ impl<'f> Walk<'f> {
             }
             match &blk.term {
                 Term::Stop => {
-                    // `if 1 then s += 1 else s -= 1 fi 0`: the exit
-                    // assertion fails, so the run stops with `SAssert` (and
-                    // so does its inverse, `if 0 ... fi 1`). The arms are
-                    // not empty: recant-smt's backend-sim refutes a literal
-                    // exit assertion after empty arms, though the emulator
-                    // stops there too (#156)
                     let s = self.var_for("stop", Role::Stop);
-                    out.push(stmt(StmtKind::If {
-                        c: ops::lit(1),
-                        t: vec![update(UpdateOp::Add, &s, ops::lit(1))],
-                        f: vec![update(UpdateOp::Sub, &s, ops::lit(1))],
-                        d: ops::lit(0),
-                    }));
+                    out.push(crate::rules::stop(&s));
                     self.path.dead();
                     return Ok(out);
                 }
@@ -360,12 +349,7 @@ impl<'f> Walk<'f> {
             path: self.path.clone(),
         });
         self.path.lost(&k);
-        stmt(StmtKind::Loop {
-            a: ops::bin(recant_syntax::ast::BinOp::Eq, ops::var(&k), ops::lit(0)),
-            b: vec![update(UpdateOp::Add, &k, ops::lit(1))],
-            r: Vec::new(),
-            c: ops::lit(1),
-        })
+        crate::rules::mark(&k)
     }
 
     /// The steps of the division `d` of `a` by `b` at width `w` into the

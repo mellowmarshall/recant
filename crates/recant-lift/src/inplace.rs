@@ -114,6 +114,8 @@ impl Walk<'_> {
         }
         let mut body = vec![update(UpdateOp::Add, &k, ops::lit(1))];
         for (i, inst) in blk.insts.iter().enumerate() {
+            self.rules
+                .insert(inst.name.clone(), crate::rules::name(&inst.op));
             match self.chain(b, i, &ctx)? {
                 Some((x, op, e)) => {
                     body.push(update(op, &x, e));

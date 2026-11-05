@@ -461,7 +461,7 @@ fn near_misses_of_copies_assertions_and_scratch_are_refused() {
                 if x.text == from {
                     x.text = to.clone();
                 }
-                *e = lift_rules::rename(e, &|n| (n == from).then(|| to.clone()));
+                *e = lift_rules::subst(e, &|n| (n == from).then(|| recant_lift::ops::var(&to)));
             }
         });
         assert!(r.is_err(), "{what}: accepted");

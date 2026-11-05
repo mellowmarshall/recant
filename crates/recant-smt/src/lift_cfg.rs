@@ -7,8 +7,21 @@ use crate::llvm_ir::{Func, Term};
 use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
 use std::collections::{BTreeSet, HashMap};
 
-/// The immediate post-dominator of each block of the acyclic `f`;
-/// refused on a cycle.
+/// Does block `b` of `f` jump to itself (an in-place loop,
+/// `crate::lift_loop`)?
+pub(crate) fn self_loop(f: &Func, b: usize) -> bool {
+    let l = &f.blocks[b].label;
+    match &f.blocks[b].term {
+        Term::Br(t) => t == l,
+        Term::CondBr(_, t, e) => t == l || e == l,
+        Term::Ret(_) | Term::Beyond => false,
+    }
+}
+
+/// The immediate post-dominator of each block of `f`, acyclic but for
+/// blocks that jump to themselves (each such edge left out); refused on
+/// any other cycle. A stop past an unrolling (`Term::Beyond`) has every
+/// block as a post-dominator.
 pub(crate) fn ipdoms(f: &Func, index: &HashMap<&str, usize>) -> Result<Vec<Option<usize>>, String> {
     let n = f.blocks.len();
     let succ = |b: usize| -> Result<Vec<usize>, String> {
@@ -18,6 +31,7 @@ pub(crate) fn ipdoms(f: &Func, index: &HashMap<&str, usize>) -> Result<Vec<Optio
             Term::Ret(_) | Term::Beyond => vec![],
         };
         ls.iter()
+            .filter(|l| **l != &f.blocks[b].label)
             .map(|l| {
                 index
                     .get(l.as_str())
@@ -55,6 +69,9 @@ pub(crate) fn ipdoms(f: &Func, index: &HashMap<&str, usize>) -> Result<Vec<Optio
     for &b in &post {
         let ss = succ(b)?;
         let mut set = match ss.first() {
+            // a stop past an unrolling ends no arm: no run goes on from
+            // it, so every block post-dominates it
+            None if f.blocks[b].term == Term::Beyond => (0..=n).collect(),
             None => pdom[n].clone(),
             Some(&s0) => ss.iter().fold(pdom[s0].clone(), |acc, s| {
                 acc.intersection(&pdom[*s]).copied().collect()

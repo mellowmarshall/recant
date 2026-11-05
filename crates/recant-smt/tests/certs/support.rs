@@ -84,6 +84,33 @@ pub fn as_main(m: &Module, target: Target) -> Module {
     out
 }
 
+/// The lifter's second fixture's source (#156,
+/// `crates/recant-lift-kernels/src/gaps.rs`).
+const GAPS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../recant-lift-kernels/src/gaps.rs"
+);
+
+/// Its IR, compiled once per test binary as the crate `gaps`.
+pub fn gaps_ir() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| ir::compile_crate(GAPS, "gaps", 0))
+}
+
+/// Every function of the fixture that lifts: its symbol, LLVM function
+/// and lifted program.
+pub fn gaps_lifted() -> Vec<(String, recant_smt::llvm_ir::Func, Lifted)> {
+    use recant_smt::llvm_ir;
+    llvm_ir::defines(gaps_ir())
+        .into_iter()
+        .filter_map(|sym| {
+            let l = recant_lift::lift(gaps_ir(), &sym).ok()?;
+            let f = llvm_ir::read(gaps_ir(), &sym).unwrap_or_else(|e| panic!("{sym}: {e}"));
+            Some((sym, f, l))
+        })
+        .collect()
+}
+
 /// Every function of the fixture's IR that the lifter lifts, by symbol.
 pub fn lifted() -> Vec<(String, Lifted)> {
     let ir = ir::ir();

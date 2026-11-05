@@ -2,8 +2,8 @@
 //! the suite's table says lifts (`crates/recant-lift/tests/support/
 //! suite.rs`, the one table) gets its lift certificate (`lift` when its IR
 //! is loop-free, `lift-sim` when it has a loop) and its backend
-//! certificates (`backend` and `backend-back`, or `backend-sim` and
-//! `backend-back-sim` with a loop), proved by Z3 (the audit run checks the
+//! certificates (`backend-sim` with the structural check, #170; and
+//! `backend-back`, or `backend-back-sim` with a loop), proved by Z3 (the audit run checks the
 //! kept answers again). `--opt` on the suite: the op counts before and after
 //! (printed for the record), each optimized program proved against its
 //! original by the `rewrite` certificate, and run against native code on
@@ -12,57 +12,22 @@
 //! (scripts/smt/setup.sh).
 
 use crate::rewrite::certs;
-use crate::support::suite::{self, ALGOS, Algo, Expect, algo, sweep};
+use crate::support::suite::{ALGOS, Algo, Expect, algo, sweep};
 use crate::support::suite_vectors::vectors;
-use crate::support::{LIMIT, demangled, prove, z3};
-use recant_backend::Compiled;
+use crate::support::{Accepted, LIMIT, accepted, prove, z3};
 use recant_backend::exec::Outcome as Emu;
 use recant_emu::machine::Dir as EmuDir;
-use recant_lift::{FUEL, Lifted};
+use recant_lift::FUEL;
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
 use recant_mir::wf;
 use recant_opt::{cost, pipeline};
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::solver::Z3;
-use recant_smt::{backend_cert, llvm_ir, sim_backend, sim_lift};
+use recant_smt::{backend_cert, sim_backend, sim_lift};
 
 /// The iteration budget of an interpreter run.
 const BUDGET: u32 = 1 << 12;
-
-/// An accepted algorithm: its row, its LLVM function, lifted, compiled.
-struct Accepted {
-    algo: &'static Algo,
-    func: llvm_ir::Func,
-    lifted: Lifted,
-    compiled: Compiled,
-}
-
-/// Every algorithm the table says lifts, found by its symbol in the
-/// suite's IR.
-fn accepted() -> Vec<Accepted> {
-    let ir = suite::ir();
-    let out: Vec<Accepted> = llvm_ir::defines(ir)
-        .into_iter()
-        .filter_map(|sym| {
-            let a = ALGOS.iter().find(|a| a.path == demangled(&sym))?;
-            (a.expect == Expect::Lifts).then_some((sym, a))
-        })
-        .map(|(sym, a)| {
-            let lifted = recant_lift::lift(ir, &sym).unwrap_or_else(|e| panic!("{e}"));
-            let c = lifted.checked().expect("checked");
-            Accepted {
-                algo: a,
-                func: llvm_ir::read(ir, &sym).unwrap_or_else(|e| panic!("{}: {e}", a.path)),
-                compiled: recant_backend::compile(&c).unwrap_or_else(|e| panic!("{e}")),
-                lifted,
-            }
-        })
-        .collect();
-    let lifts = ALGOS.iter().filter(|a| a.expect == Expect::Lifts).count();
-    assert_eq!(out.len(), lifts, "every accepted algorithm, once");
-    out
-}
 
 /// The certificate name of an algorithm.
 fn name(a: &Algo) -> String {
@@ -146,8 +111,10 @@ fn claims(all: &[&Accepted], which: Which) -> (Vec<Forms>, usize, usize) {
             });
         }
         if matches!(which, Which::Backend | Which::All) {
+            // the structural form only: the whole-run form is the audit
+            // run's cross-check (tests/backend_audit.rs)
             out.push(Forms {
-                whole: whole(&|| backend_cert::backend(&c, p, &n).map_err(|e| s(&e))),
+                whole: None,
                 sim: or(sim_backend::backend(&c, p, &n).map_err(|e| s(&e))),
             });
         }
@@ -209,8 +176,8 @@ fn proved(z3: &Z3, c: &Certificate, all: &[Accepted]) -> bool {
         Outcome::Vacuous => panic!("{}: the premises contradict each other", c.name),
     }
     println!(
-        "suite: {:<40} proved ({form:<8}) in {:>7.3} s",
-        c.name, v.secs
+        "suite: {:<40} {:?} proved ({form:<8}) in {:>7.3} s, rlimit {}",
+        c.name, c.claim, v.secs, v.rlimit
     );
     true
 }
@@ -246,7 +213,8 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
         let (a, l, g) = claims(&[x], which);
         (n, looped, big) = (n + a.len(), looped + l, big + g);
         if x.lifted.headers.is_empty() {
-            free_claims += a.len();
+            // the backend claim has no whole-run form here (the audit run's)
+            free_claims += a.len() - usize::from(which == Which::All);
         }
         wholes += a.iter().filter(|c| c.whole.is_some()).count();
         let first = digest(&a);
@@ -315,18 +283,18 @@ fn large_built_twice(which: Which) {
 }
 
 /// The claims Z3 decides in neither form within its limits (the
-/// fail-fast `solver::ATTEMPT_SECS`, and 1024 MB a query), by algorithm and simulation claim (the table's
+/// fail-fast `solver::ATTEMPT_RLIMIT`, and 1024 MB a query), by algorithm and simulation claim (the table's
 /// `Uncertified` algorithms are not built at all). Each listed one stays
 /// only while it is undecided: the test fails if it is refuted, or
 /// proves. `modexp16`'s lift: 33 iterations, each with two 32-bit `urem`
-/// by a run-time modulus (#158); one query reaches the time limit. Its
+/// by a run-time modulus (#158); one query spends its rlimit. Its
 /// backend claims prove.
 const UNDECIDED: &[(&str, Claim)] = &[("suite::arith::modexp16", Claim::LiftSim)];
 
 /// Every claim of every accepted algorithm is proved, in the whole-run
 /// form or, when Z3 does not decide that one (or there is none), in the
-/// simulation form; but the [`UNDECIDED`] ones, which neither form
-/// decides (and none refutes). The claims that needed the simulation
+/// simulation form; the [`UNDECIDED`] ones are only checked to exist here
+/// (`opt_in_suite_undecided_claims_stay_undecided` runs them). The claims that needed the simulation
 /// form are printed.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
@@ -350,13 +318,8 @@ fn suite_lift_and_backend_certificates() {
             .iter()
             .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
         if listed {
-            let whole = c.whole.as_ref().is_some_and(|w| proved(&z3, w, &all));
-            let sim = whole || proved(&z3, &c.sim, &all);
-            assert!(
-                !sim,
-                "{} {:?} proves now: take it off UNDECIDED",
-                c.sim.name, c.sim.claim
-            );
+            // not run here: it proves nothing, and its queries need not
+            // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided)
             undecided.push(format!("{} {:?}", c.sim.name, c.sim.claim));
             continue;
         }
@@ -380,6 +343,40 @@ fn suite_lift_and_backend_certificates() {
         total - undecided.len(),
         by_sim.len()
     );
+}
+
+/// The [`UNDECIDED`] claims, run (#170): each stays undecided in both forms,
+/// and none is refuted. Opt-in, named as such: the solver suite skips it
+/// (`--skip opt_in_`), since an undecided query need not stop at its
+/// rlimit (the crate README, The solver); it runs under the hang guard.
+#[test]
+#[ignore = "audit: the suite's undecided claims, run under the hang guard"]
+fn opt_in_suite_undecided_claims_stay_undecided() {
+    let all = accepted();
+    let z3 = z3();
+    let mut seen = 0;
+    for x in all
+        .iter()
+        .filter(|x| UNDECIDED.iter().any(|(p, _)| *p == x.algo.path))
+    {
+        for c in claims(&[x], Which::All).0 {
+            let listed = UNDECIDED
+                .iter()
+                .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
+            if !listed {
+                continue;
+            }
+            let whole = c.whole.as_ref().is_some_and(|w| proved(&z3, w, &all));
+            let sim = whole || proved(&z3, &c.sim, &all);
+            assert!(
+                !sim,
+                "{} {:?} proves now: take it off UNDECIDED",
+                c.sim.name, c.sim.claim
+            );
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, UNDECIDED.len(), "every listed claim exists");
 }
 
 /// `m`, the program of `x` (or its optimized form), agrees with native

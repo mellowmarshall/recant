@@ -179,6 +179,7 @@ fn block(p: &Proc, x: &Block, y: &Block, name: &str) -> Result<Certificate, Enco
     let premises = s.clone();
     s.assert_named("rewrite_differs", &not(&and(&claims)));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::Rewrite,
         name: name.to_string(),
         query: two_checks(&premises, &s),

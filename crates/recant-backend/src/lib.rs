@@ -5,6 +5,7 @@ pub mod far;
 pub mod flow;
 pub mod op;
 pub mod regs;
+pub mod rules;
 pub mod select;
 pub mod spill;
 
@@ -125,6 +126,16 @@ impl Target {
         format!("{}_b{k}", self.prefix())
     }
 
+    /// The asm label of the code of step `at` of block `k` of the target's
+    /// R-MIR code ([`Step`]).
+    pub fn step(self, k: usize, at: At) -> String {
+        match at {
+            At::Stmt(j) => format!("{}_b{k}_s{j}", self.prefix()),
+            At::Head => format!("{}_b{k}_h", self.prefix()),
+            At::Tail => format!("{}_b{k}_t", self.prefix()),
+        }
+    }
+
     /// The R-MIR code of the target: `main`, the procedure, or its inverse.
     pub fn code(self, m: &Module) -> Option<Proc> {
         match self {
@@ -133,6 +144,38 @@ impl Target {
             Target::Proc(i, Dir::Backward) => m.procs.get(i).map(invert::proc),
         }
     }
+}
+
+/// Which straight-line code of a block a [`Step`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum At {
+    /// The code of statement `j` of the block's body (an update or a
+    /// swap; a call is control flow).
+    Stmt(usize),
+    /// The head's code that clears the condition register: after the
+    /// come-from of a conditional entry, or at the landing of a jump from
+    /// a conditional jump.
+    Head,
+    /// The tail's code that computes the condition register: before the
+    /// branch of a conditional jump, or before a jump to a conditional
+    /// entry.
+    Tail,
+}
+
+/// The rule instances the backend emitted for one piece of straight-line
+/// code, in order: the proof term that recant-smt's structural check
+/// reads ([`rules`]). Its code starts at the asm label
+/// [`Target::step`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// The code it is in.
+    pub target: Target,
+    /// The R-MIR index of the block.
+    pub block: usize,
+    /// Which code of the block.
+    pub at: At,
+    /// The rule instances.
+    pub insts: Vec<rules::Inst>,
 }
 
 /// A compiled program: PISA-T v0.1 assembly text, and the program
@@ -145,6 +188,9 @@ pub struct Compiled {
     pub program: Program,
     /// Where the store variables live ([`regs`]).
     pub layout: Layout,
+    /// The rule instances of every statement and condition code, in
+    /// emission order.
+    pub steps: Vec<Step>,
 }
 
 /// The procedures `code` calls, each with its direction.
@@ -199,6 +245,7 @@ fn emit_with(m: &Module, layout: Layout, far: &far::Far) -> Result<flow::Emitted
         links: Vec::new(),
         slots: 0,
         shorts: Vec::new(),
+        steps: Vec::new(),
     };
     let mut k = 0;
     while let Some(&t) = found.get(k) {
@@ -211,6 +258,7 @@ fn emit_with(m: &Module, layout: Layout, far: &far::Far) -> Result<flow::Emitted
         all.text += &e.text;
         all.links.extend(e.links);
         all.shorts.extend(e.shorts);
+        all.steps.extend(e.steps);
         all.slots = all.slots.max(e.slots);
         for c in callees(&code) {
             if !found.contains(&c) {
@@ -245,5 +293,6 @@ fn finish(layout: Layout, e: flow::Emitted) -> Result<Compiled, Error> {
         asm,
         program,
         layout,
+        steps: e.steps,
     })
 }

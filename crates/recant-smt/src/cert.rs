@@ -70,6 +70,9 @@ pub enum Claim {
     /// A rewrite rule of the e-graph is an identity under its conditions
     /// ([`crate::rule_cert::rule`]).
     Rule,
+    /// A lowering rule of the backend does what its R-MIR meaning says
+    /// ([`crate::backend_rules::lemma`]).
+    BackendRule,
 }
 
 /// A certificate's query, before it is proved.
@@ -84,6 +87,11 @@ pub struct Certificate {
     pub query: String,
     /// The inputs, shown as a counterexample when the claim fails.
     pub inputs: Vec<String>,
+    /// The lemmas the query takes as given (the backend rules of the
+    /// statements a structural `backend-sim` runs as their effect,
+    /// [`crate::backend_rules`]): the claim is proved only when each of
+    /// them is.
+    pub lemmas: Vec<Certificate>,
 }
 
 /// The answer to a certificate's query.
@@ -107,6 +115,10 @@ pub struct Verdict {
     /// The wall-clock time of the solver runs that decided it, in seconds
     /// (0 for the answers kept in the cache).
     pub secs: f64,
+    /// The most rlimit one solver check spent on it (0 for kept answers):
+    /// what the budgets [`solver::ATTEMPT_RLIMIT`] and
+    /// [`solver::LONG_RLIMIT`] are measured against.
+    pub rlimit: u64,
     /// The query that got the outcome: the certificate's, or its abstract
     /// form ([`crate::smtlib::abstract_products`]).
     pub query: String,
@@ -193,6 +205,7 @@ pub fn invert(c: &Checked, target: Target, name: &str) -> Result<Certificate, En
     premises.assert_named("both_runs_can_end", &and(&ends));
     s.assert_named("inverse_fails", &not(&and(&claims)));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::Invert,
         name: name.to_string(),
         query: two_checks(&premises, &s),
@@ -259,6 +272,7 @@ pub fn lift(
     }
     s.assert_named("lift_differs", &not(&and(&goal)));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::Lift,
         name: name.to_string(),
         query: two_checks(&premises, &s),
@@ -268,7 +282,7 @@ pub fn lift(
 
 /// How [`prove_in`] gets a query's `(check-sat)` answers and the solver's
 /// time.
-type Answers<'a> = dyn Fn(&str) -> Result<(Vec<String>, f64), String> + 'a;
+type Answers<'a> = dyn Fn(&str) -> Result<(Vec<String>, f64, u64), String> + 'a;
 
 /// The premises part of a query: up to its `(reset)`.
 fn premises(query: &str) -> &str {
@@ -276,9 +290,9 @@ fn premises(query: &str) -> &str {
 }
 
 /// Decide `cert` with the standard cache ([`Cache::standard`]) and the
-/// short limit [`solver::ATTEMPT_SECS`]: [`prove_in`].
+/// attempt's resource limit [`solver::ATTEMPT_RLIMIT`]: [`prove_in`].
 pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
-    prove_in(z3, &Cache::standard(), cert, solver::ATTEMPT_SECS)
+    prove_in(z3, &Cache::standard(), cert, solver::ATTEMPT_RLIMIT)
 }
 
 /// Decide `cert`: its abstract form first when it has products (`sat`
@@ -286,10 +300,16 @@ pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
 /// premises alone are `sat` too), then the exact query; when a claim
 /// fails, run the exact query again up to it for the counterexample. An
 /// abstract `timeout` or `unknown` falls through to the exact query. Each
-/// query runs once, with the limit `secs`, its answers from `cache` or
+/// query runs once, with the resource limit `rlimit`, its answers from `cache` or
 /// kept there: when the exact form is undecided too, the claim is
-/// undecided at once (fail-fast, #160).
-pub fn prove_in(z3: &Z3, cache: &Cache, cert: &Certificate, secs: u32) -> Result<Verdict, String> {
+/// undecided at once (fail-fast, #160). Its lemmas are decided first: one
+/// that is not proved leaves the claim undecided.
+pub fn prove_in(
+    z3: &Z3,
+    cache: &Cache,
+    cert: &Certificate,
+    rlimit: u64,
+) -> Result<Verdict, String> {
     if cert.query.len() > crate::smtlib::MAX_QUERY_BYTES {
         // never run: undecided, not proved
         return Ok(Verdict {
@@ -298,18 +318,35 @@ pub fn prove_in(z3: &Z3, cache: &Cache, cert: &Certificate, secs: u32) -> Result
                 cert.query.len()
             )),
             secs: 0.0,
+            rlimit: 0,
             query: String::new(),
             abstracted: false,
         });
     }
+    let (mut time, mut spent) = (0.0, 0);
+    for l in &cert.lemmas {
+        let v = prove_in(z3, cache, l, rlimit)?;
+        time += v.secs;
+        spent = spent.max(v.rlimit);
+        if v.outcome != Outcome::Proved {
+            // the claim rests on a lemma that is not proved: not proved
+            return Ok(Verdict {
+                outcome: Outcome::Unknown(format!("lemma {}: {:?}", l.name, v.outcome)),
+                secs: time,
+                rlimit: spent,
+                query: l.query.clone(),
+                abstracted: false,
+            });
+        }
+    }
     let want = proved_answers(&cert.query);
-    let answers = |q: &str| cache.answers(z3, q, secs);
-    let mut time = 0.0;
-    if let Some(v) = abstracted(&answers, cert, &want, &mut time)? {
+    let answers = |q: &str| cache.answers(z3, q, rlimit);
+    if let Some(v) = abstracted(&answers, cert, &want, (&mut time, &mut spent))? {
         return Ok(v);
     }
-    let (got, t) = answers(&cert.query)?;
+    let (got, t, r) = answers(&cert.query)?;
     time += t;
+    spent = spent.max(r);
     let strs: Vec<&str> = got.iter().map(String::as_str).collect();
     // the first claim that fails, after the premises
     let failed = strs.iter().skip(1).position(|a| *a == "sat");
@@ -340,6 +377,7 @@ pub fn prove_in(z3: &Z3, cache: &Cache, cert: &Certificate, secs: u32) -> Result
     Ok(Verdict {
         outcome,
         secs: time,
+        rlimit: spent,
         query: cert.query.clone(),
         abstracted: false,
     })
@@ -352,18 +390,20 @@ fn abstracted(
     answers: &Answers,
     cert: &Certificate,
     want: &[&str],
-    secs: &mut f64,
+    (secs, spent): (&mut f64, &mut u64),
 ) -> Result<Option<Verdict>, String> {
     let Some(q) = abstract_products(&cert.query) else {
         return Ok(None);
     };
-    let (got, t) = answers(&q)?;
+    let (got, t, r) = answers(&q)?;
     *secs += t;
+    *spent = (*spent).max(r);
     if got != want {
         return Ok(None);
     }
-    let (exact, t) = answers(premises(&cert.query))?;
+    let (exact, t, r) = answers(premises(&cert.query))?;
     *secs += t;
+    *spent = (*spent).max(r);
     let outcome = match exact.as_slice() {
         [s] if s == "sat" => Outcome::Proved,
         [s] if s == "unsat" => Outcome::Vacuous,
@@ -372,6 +412,7 @@ fn abstracted(
     Ok(Some(Verdict {
         outcome,
         secs: *secs,
+        rlimit: *spent,
         query: q,
         abstracted: true,
     }))

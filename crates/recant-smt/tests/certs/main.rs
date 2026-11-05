@@ -4,6 +4,7 @@
 
 mod backend;
 mod cache;
+mod checker;
 mod constant;
 mod egraph;
 mod egraph_certs;
@@ -20,6 +21,7 @@ mod rewrite;
 mod rules;
 mod segments;
 mod sim;
+mod structural;
 mod suite;
 mod support;
 mod words;

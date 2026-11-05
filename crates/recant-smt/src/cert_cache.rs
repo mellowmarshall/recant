@@ -4,7 +4,8 @@
 //!
 //! - The key of a query is the SHA-256 of an entry's header (the checker
 //!   version [`CHECKER_VERSION`], the solver pin [`crate::solver::pin`]:
-//!   its version and binary SHA-256, and the time limit) and the exact
+//!   its version and binary SHA-256, and the resource limit, an rlimit)
+//!   and the exact
 //!   query text. An entry is used only when its header and its query text
 //!   are exactly those asked for, so an answer is never given to another
 //!   query, solver or limit.
@@ -17,6 +18,12 @@
 //!   run at once never read half an entry. An entry ends with the SHA-256
 //!   of the rest: one that does not match, or that holds anything but the
 //!   four answers, is corrupt and ignored, and its query runs again.
+//! - The cache is bounded ([`MAX_BYTES`], #170): the first
+//!   [`Cache::standard`] of a process trims it to 3/4 of the bound when it
+//!   is past it, removing the least recently used entries first (an entry
+//!   used is touched). A removed entry costs a solver run, not an answer.
+//!   The bound counts entries only, not a writer's temporary file, which
+//!   lives for an instant before its rename.
 //! - The entry keeps the query, so [`audit`] (the declared audit run)
 //!   runs every decided entry again, with no cache, and requires the same
 //!   answers. The normal run does not recheck.
@@ -30,7 +37,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// The checker's version, in every key: bump it when what a kept answer
 /// means changes (the entry's form, or how [`crate::cert::prove`] runs or
 /// reads a query), so every older entry misses.
-pub const CHECKER_VERSION: u32 = 1;
+pub const CHECKER_VERSION: u32 = 2;
+
+/// The most bytes of entries the cache keeps ([`Cache::trim`]).
+pub const MAX_BYTES: u64 = 1 << 30;
 
 /// The answers an entry may hold: the decided ones, then the undecided.
 const ANSWERS: [&str; 4] = ["sat", "unsat", "unknown", "timeout"];
@@ -59,9 +69,10 @@ pub struct Entry {
 }
 
 /// The `(check-sat)` answers of `query` from the solver itself (no cache),
-/// with the time limit `secs`, and the solver's time.
-pub fn solve(z3: &Z3, query: &str, secs: u32) -> Result<(Vec<String>, f64), String> {
-    let ans = z3.run_for(query, secs)?;
+/// with the resource limit `rlimit`, the solver's time and the most rlimit
+/// one check spent.
+pub fn solve(z3: &Z3, query: &str, rlimit: u64) -> Result<(Vec<String>, f64, u64), String> {
+    let ans = z3.run_for(query, rlimit)?;
     let statuses = responses(&ans.stdout)?
         .into_iter()
         .map(|r| match r {
@@ -69,7 +80,7 @@ pub fn solve(z3: &Z3, query: &str, secs: u32) -> Result<(Vec<String>, f64), Stri
             other => Err(format!("not a check-sat answer: {other:?}")),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok((statuses, ans.secs))
+    Ok((statuses, ans.secs, ans.rlimit))
 }
 
 /// The text of an entry: the header, the answers, the query, then the
@@ -113,7 +124,44 @@ impl Cache {
     /// The cache of the pinned solver: `cert-cache` under the tools
     /// directory.
     pub fn standard() -> Cache {
-        Cache::at(&solver::tools_dir().join("cert-cache"), &solver::pin())
+        static TRIM: std::sync::Once = std::sync::Once::new();
+        let c = Cache::at(&solver::tools_dir().join("cert-cache"), &solver::pin());
+        TRIM.call_once(|| _ = c.trim(MAX_BYTES));
+        c
+    }
+
+    /// Keep at most `max` bytes of entries: when they are more, remove
+    /// the least recently used (by modification time, which a use
+    /// touches) until they are at most 3/4 of `max`. Gives the entries
+    /// removed.
+    pub fn trim(&self, max: u64) -> usize {
+        let Ok(dir) = std::fs::read_dir(&self.dir) else {
+            return 0;
+        };
+        let mut all: Vec<(std::time::SystemTime, u64, PathBuf)> = dir
+            .filter_map(|e| {
+                let e = e.ok()?;
+                let m = e.metadata().ok()?;
+                let smt2 = e.path().extension().is_some_and(|x| x == "smt2");
+                smt2.then(|| Some((m.modified().ok()?, m.len(), e.path())))?
+            })
+            .collect();
+        let mut total: u64 = all.iter().map(|(_, n, _)| n).sum();
+        if total <= max {
+            return 0;
+        }
+        all.sort();
+        let mut removed = 0;
+        for (_, n, path) in all {
+            if total <= max / 4 * 3 {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total -= n;
+                removed += 1;
+            }
+        }
+        removed
     }
 
     /// The cache in `dir`, for the solver pinned as `pin`.
@@ -132,19 +180,19 @@ impl Cache {
     /// The header of every entry of this checker and pin, up to the limit.
     fn header_start(&self) -> String {
         format!(
-            "; recant-smt cert cache: checker {CHECKER_VERSION}, z3 {}, limit ",
+            "; recant-smt cert cache: checker {CHECKER_VERSION}, z3 {}, rlimit ",
             self.pin
         )
     }
 
-    /// The header of an entry run with the limit `secs`.
-    fn header(&self, secs: u32) -> String {
-        format!("{}{secs} s", self.header_start())
+    /// The header of an entry run with the resource limit `rlimit`.
+    fn header(&self, rlimit: u64) -> String {
+        format!("{}{rlimit}", self.header_start())
     }
 
-    /// The key of `query` with the limit `secs`.
-    pub fn key(&self, query: &str, secs: u32) -> String {
-        sha256::hex(format!("{}\n{query}", self.header(secs)).as_bytes())
+    /// The key of `query` with the resource limit `rlimit`.
+    pub fn key(&self, query: &str, rlimit: u64) -> String {
+        sha256::hex(format!("{}\n{query}", self.header(rlimit)).as_bytes())
     }
 
     /// The file of the entry with `key`.
@@ -152,42 +200,56 @@ impl Cache {
         self.dir.join(format!("{key}.smt2"))
     }
 
-    /// The kept answers of `query` with the limit `secs`: only from an
+    /// The kept answers of `query` with the resource limit `rlimit`: only from an
     /// entry that is not corrupt and whose header and query are exactly
     /// these.
-    pub fn lookup(&self, query: &str, secs: u32) -> Option<Vec<String>> {
-        let text = std::fs::read_to_string(self.path(&self.key(query, secs))).ok()?;
+    pub fn lookup(&self, query: &str, rlimit: u64) -> Option<Vec<String>> {
+        let path = self.path(&self.key(query, rlimit));
+        let text = std::fs::read_to_string(&path).ok()?;
         let e = read(&text)?;
-        (e.header == self.header(secs) && e.query == query).then_some(e.answers)
+        let hit = e.header == self.header(rlimit) && e.query == query;
+        if hit {
+            // a use: the entry is the most recently used ([`Cache::trim`])
+            let now = std::time::SystemTime::now();
+            if let Ok(f) = std::fs::File::options().write(true).open(&path) {
+                f.set_modified(now).ok();
+            }
+        }
+        hit.then_some(e.answers)
     }
 
-    /// Keep `answers` for `query` with the limit `secs`: written to a
+    /// Keep `answers` for `query` with the resource limit `rlimit`: written to a
     /// temporary file, then renamed over the entry.
-    pub fn store(&self, query: &str, secs: u32, answers: &[String]) -> Result<(), String> {
-        let key = self.key(query, secs);
+    pub fn store(&self, query: &str, rlimit: u64, answers: &[String]) -> Result<(), String> {
+        let key = self.key(query, rlimit);
         let err = |e: std::io::Error| format!("{}: {e}", self.dir.display());
         std::fs::create_dir_all(&self.dir).map_err(err)?;
         let n = TEMP.fetch_add(1, Ordering::Relaxed);
         let temp = self
             .dir
             .join(format!(".{key}.{}.{n}.tmp", std::process::id()));
-        std::fs::write(&temp, entry_text(&self.header(secs), answers, query)).map_err(err)?;
+        std::fs::write(&temp, entry_text(&self.header(rlimit), answers, query)).map_err(err)?;
         std::fs::rename(&temp, self.path(&key)).map_err(|e| {
             std::fs::remove_file(&temp).ok();
             err(e)
         })
     }
 
-    /// The answers of `query` with the limit `secs`: the kept ones, or the
+    /// The answers of `query` with the resource limit `rlimit`: the kept ones, or the
     /// solver's, then kept. A cache that cannot be written costs time, not
     /// answers. The time is 0 for kept answers.
-    pub fn answers(&self, z3: &Z3, query: &str, secs: u32) -> Result<(Vec<String>, f64), String> {
-        if let Some(a) = self.lookup(query, secs) {
-            return Ok((a, 0.0));
+    pub fn answers(
+        &self,
+        z3: &Z3,
+        query: &str,
+        rlimit: u64,
+    ) -> Result<(Vec<String>, f64, u64), String> {
+        if let Some(a) = self.lookup(query, rlimit) {
+            return Ok((a, 0.0, 0));
         }
-        let (a, t) = solve(z3, query, secs)?;
-        self.store(query, secs, &a).ok();
-        Ok((a, t))
+        let (a, t, r) = solve(z3, query, rlimit)?;
+        self.store(query, rlimit, &a).ok();
+        Ok((a, t, r))
     }
 }
 
@@ -207,9 +269,9 @@ pub struct Audit {
 }
 
 /// The audit run: every decided entry of `cache` of this checker and pin,
-/// run again from its kept query with no cache (the limit
-/// [`solver::TIMEOUT_SECS`], so a slower machine does not fail it), must
-/// get its kept answers again; `threads` entries at a time.
+/// run again from its kept query with no cache and its own rlimit (from its
+/// header: the limit is deterministic, so any host gets the same answers),
+/// must get its kept answers again; `threads` entries at a time.
 pub fn audit(z3: &Z3, cache: &Cache, threads: usize) -> Result<Audit, String> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(cache.dir())
         .map_err(|e| format!("{}: {e}", cache.dir().display()))?
@@ -236,7 +298,9 @@ pub fn audit(z3: &Z3, cache: &Cache, threads: usize) -> Result<Audit, String> {
                 s.spawn(move || {
                     let mut bad = Vec::new();
                     for (f, e) in part {
-                        let (got, _) = solve(z3, &e.query, solver::TIMEOUT_SECS)?;
+                        let rlimit = e.header.rsplit(' ').next().and_then(|n| n.parse().ok());
+                        let rlimit = rlimit.ok_or_else(|| format!("{}: no rlimit", f.display()))?;
+                        let (got, _, _) = solve(z3, &e.query, rlimit)?;
                         if got != e.answers {
                             bad.push(format!(
                                 "{}: kept {:?}, now {got:?}",

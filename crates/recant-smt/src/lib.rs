@@ -1,6 +1,9 @@
 #![doc = include_str!("../README.md")]
 
 pub mod backend_cert;
+pub mod backend_rules;
+pub mod backend_struct;
+pub mod backend_terms;
 pub mod cert;
 pub mod cert_cache;
 pub mod core_exec;

@@ -349,20 +349,24 @@ fn every_operation_is_undone_by_its_inverse() {
             sh: 7,
         },
         Op::Swap(d, a),
-        Op::CondRot {
-            c: r(4),
+        Op::XorHi(d, 0xbeef),
+        Op::Not(d, r(4), r(5)),
+        Op::RotV {
             d,
+            a,
+            m: r(4),
+            c: r(5),
             left: true,
-            sh: 8,
         },
-        Op::CondRot {
-            c: r(4),
+        Op::RotV {
             d,
+            a,
+            m: r(4),
+            c: r(5),
             left: false,
-            sh: 8,
         },
     ];
-    let regs = [0x1234_5678, 0x0f0f_0003, 0x0000_0005, 0];
+    let regs = [0x1234_5678, 0x0f0f_0003, 0x0000_0005, 0, 0];
     let start = exec(&[], &regs).regs;
     for op in ops {
         let once = exec(&[op], &regs).regs;
@@ -371,14 +375,16 @@ fn every_operation_is_undone_by_its_inverse() {
         both.extend(inverse(&[op]));
         assert_eq!(exec(&both, &regs).regs, start, "{op:?} then its inverse");
     }
-    // a rotation under a nonzero condition does not happen
-    let skip = Op::CondRot {
-        c: r(2),
+    // a rotation by an amount whose low 5 bits are 0 does not happen
+    let skip = Op::RotV {
         d,
+        a: r(3),
+        m: r(4),
+        c: r(5),
         left: true,
-        sh: 8,
     };
-    assert_eq!(exec(&[skip], &regs).regs, start);
+    let none = [0x1234_5678, 0x0f0f_0003, 0x20, 0, 0];
+    assert_eq!(exec(&[skip], &none).regs, exec(&[], &none).regs);
 }
 
 /// Only an assertion's `TCome` reads as `Outcome::Assert`: a `TCome` on the

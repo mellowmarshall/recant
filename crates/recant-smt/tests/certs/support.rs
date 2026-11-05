@@ -129,8 +129,8 @@ pub fn z3() -> Z3 {
     Z3::from_env().unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// The claims that keep the long limit [`solver::TIMEOUT_SECS`] in place
-/// of the fail-fast [`solver::ATTEMPT_SECS`] (#160): each one proves, but
+/// The claims that keep the long limit [`solver::LONG_RLIMIT`] in place
+/// of the fail-fast [`solver::ATTEMPT_RLIMIT`] (#160): each one proves, but
 /// in neither form within the short limit, so that limit alone would make
 /// it undecided, a weaker claim. By certificate name and claim, with why.
 /// With the cache warm they cost nothing.
@@ -167,9 +167,9 @@ pub const LONG: &[(&str, Claim, &str)] = &[
 pub fn prove(z3: &Z3, c: &Certificate) -> Result<Verdict, String> {
     let long = LONG.iter().any(|(n, k, _)| *n == c.name && *k == c.claim);
     let secs = if long {
-        solver::TIMEOUT_SECS
+        solver::LONG_RLIMIT
     } else {
-        solver::ATTEMPT_SECS
+        solver::ATTEMPT_RLIMIT
     };
     cert::prove_in(z3, &Cache::standard(), c, secs)
 }
@@ -436,3 +436,43 @@ pub const EGRAPH_COUNTS: [usize; 4] = [1102, 1099, 125_229, 33_806];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
 pub const PIPELINE_COUNTS: [usize; 2] = [1069, 33_723];
+
+/// An accepted algorithm: its row, its LLVM function, lifted, compiled.
+pub struct Accepted {
+    /// Its row of the table.
+    pub algo: &'static suite::Algo,
+    /// Its LLVM function.
+    pub func: recant_smt::llvm_ir::Func,
+    /// Lifted.
+    pub lifted: Lifted,
+    /// Compiled.
+    pub compiled: recant_backend::Compiled,
+}
+
+/// Every algorithm the table says lifts, found by its symbol in the
+/// suite's IR.
+pub fn accepted() -> Vec<Accepted> {
+    let ir = suite::ir();
+    use suite::{ALGOS, Expect};
+    let out: Vec<Accepted> = recant_smt::llvm_ir::defines(ir)
+        .into_iter()
+        .filter_map(|sym| {
+            let a = ALGOS.iter().find(|a| a.path == demangled(&sym))?;
+            (a.expect == Expect::Lifts).then_some((sym, a))
+        })
+        .map(|(sym, a)| {
+            let lifted = recant_lift::lift(ir, &sym).unwrap_or_else(|e| panic!("{e}"));
+            let c = lifted.checked().expect("checked");
+            Accepted {
+                algo: a,
+                func: recant_smt::llvm_ir::read(ir, &sym)
+                    .unwrap_or_else(|e| panic!("{}: {e}", a.path)),
+                compiled: recant_backend::compile(&c).unwrap_or_else(|e| panic!("{e}")),
+                lifted,
+            }
+        })
+        .collect();
+    let lifts = ALGOS.iter().filter(|a| a.expect == Expect::Lifts).count();
+    assert_eq!(out.len(), lifts, "every accepted algorithm, once");
+    out
+}

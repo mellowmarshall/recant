@@ -157,6 +157,7 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
     let mut premises = s.clone();
     premises.assert_named("every_segment_can_run", &and(&q.runs));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::LiftSim,
         name: name.to_string(),
         query: each_check(&premises, &s, &q.claims),

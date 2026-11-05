@@ -1,0 +1,417 @@
+//! The structural backend check (#170): a compiled program's straight-line
+//! code checked against the rule instances the backend recorded
+//! (`Compiled::steps`), with no solver. The proof term is given; the check
+//! only reads it.
+//!
+//! For every code of the program (`main` and every procedure and inverse
+//! it reaches) and every block of its R-MIR:
+//!
+//! - **Coverage.** Every update and swap of the body has exactly one step,
+//!   and so has every piece of condition code: the tail's (a conditional
+//!   jump, or a jump to a conditional entry) and the head's (a conditional
+//!   entry, or the landing of a conditional jump). No step is left over.
+//! - **Place.** The body's steps are laid end to end from the block's
+//!   body label (a call is its three words), each at its own asm label,
+//!   and the tail's step starts where the body ends.
+//! - **Instances.** Each instance cites a rule of the table
+//!   (`recant_backend::rules::RULES`), with operands that fit its roles;
+//!   its temporaries are distinct from its other operands and hold 0;
+//!   no operand is r30 or r31; and the program words at its place are
+//!   exactly the instance's words. The instance (for `exch`, with the
+//!   address it uses as its `k`) is a lemma the solver proves once
+//!   ([`crate::backend_rules::lemma`]); the check returns the set.
+//! - **Composition.** The instances' meanings, run in order on terms
+//!   ([`crate::backend_terms`]) from the machine of the step's start (each
+//!   variable's own word in its home, r30 and r31 opaque, every other
+//!   register and data word 0, the condition register as the step needs),
+//!   end with the R-MIR statement's result in the homes (a condition code:
+//!   the condition, or its negation, in the condition register, or that
+//!   register 0 again) and every other register and data word as at the
+//!   start. A spill move's address must be a constant frame word. The
+//!   rest of the data memory is as at the start because each lemma says so
+//!   of its code ([`crate::backend_rules`]).
+//!
+//! Control flow (the branches and come-froms, the calls, the entry and exit
+//! code and the stack) is not part of this check: the simulation
+//! certificate (`backend-sim`) covers it.
+
+use crate::backend_rules::words;
+use crate::backend_terms::{T, expr, scale, update};
+use crate::pisa_decode::decode;
+use recant_backend::regs::Home;
+use recant_backend::rules::{Inst, Meaning, rule};
+use recant_backend::{At, Compiled, Step, Target};
+use recant_mir::ir::{Dir, Expr, Fork, Instr, Link, Module, Proc, UpdateOp, Value};
+use recant_mir::wf::Checked;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// What a passed check covered.
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    /// The steps checked.
+    pub steps: usize,
+    /// The rule instances checked.
+    pub insts: usize,
+    /// The instances whose lemmas the check relies on (an `exch` with its
+    /// address as `k`).
+    pub lemmas: BTreeSet<Inst>,
+    /// Each statement's code, by the program index it starts at.
+    pub spans: BTreeMap<u32, Span>,
+}
+
+/// The code of one statement, checked: from its first word, with BR 0,
+/// every register and data word but the variables' homes, r30, r31 and the
+/// stack 0, it reaches `end` with `effect` done on the homes and every
+/// other register and data word as it was (given the lemmas).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    /// The index after its last word.
+    pub end: u32,
+    /// What it does.
+    pub effect: Effect,
+}
+
+/// What a statement does to the homes, by variable position (the
+/// expression reads position i as `Value(i)`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    /// `home[k] op= e`.
+    Update(UpdateOp, usize, Expr),
+    /// `home[a], home[b] := home[b], home[a]`.
+    Swap(usize, usize),
+}
+
+/// `e` with each value read as its position in `slots`.
+fn by_position(e: &Expr, slots: &[Value]) -> Option<Expr> {
+    let at = |e: &Expr| by_position(e, slots).map(Box::new);
+    Some(match e {
+        Expr::Lit(k) => Expr::Lit(*k),
+        Expr::Val(v) => Expr::Val(Value(slots.iter().position(|w| w == v)? as u32)),
+        Expr::Bin(op, a, b) => Expr::Bin(*op, at(a)?, at(b)?),
+        Expr::Not(a) => Expr::Not(at(a)?),
+        Expr::Shift(op, a, k) => Expr::Shift(*op, at(a)?, *k),
+    })
+}
+
+/// The opaque words of r30 and r31.
+const SP: u32 = u32::MAX - 1;
+const LINK: u32 = u32::MAX;
+
+/// A machine on terms: 32 registers and the data words that are not 0.
+#[derive(Clone, Debug, PartialEq)]
+struct State {
+    regs: Vec<T>,
+    mem: BTreeMap<u32, T>,
+}
+
+/// The check over a program and its steps.
+struct Check<'a> {
+    p: &'a Compiled,
+    by: HashMap<(String, usize, At), &'a Step>,
+    used: usize,
+    out: Report,
+}
+
+/// Check `p`, compiled from `c`, against its own steps.
+pub fn check(c: &Checked, p: &Compiled) -> Result<Report, String> {
+    check_steps(c, p, &p.steps)
+}
+
+/// Check `p`, compiled from `c`, against `steps` (the program's own, or
+/// a changed copy: a near miss).
+pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, String> {
+    let m = c.module();
+    if m.vars.len() != p.layout.vars() {
+        return Err("the module and the program have different variables".into());
+    }
+    let mut by = HashMap::new();
+    for s in steps {
+        if by.insert((s.target.prefix(), s.block, s.at), s).is_some() {
+            return Err(format!(
+                "{:?} block {} {:?}: two steps",
+                s.target, s.block, s.at
+            ));
+        }
+    }
+    let mut ck = Check {
+        p,
+        by,
+        used: 0,
+        out: Report::default(),
+    };
+    for t in targets(m, p) {
+        let code = t.code(m).ok_or_else(|| format!("{t:?}: no code"))?;
+        for k in 0..code.blocks.len() {
+            ck.block(t, &code, k)
+                .map_err(|e| format!("{} block {k}: {e}", t.prefix()))?;
+        }
+    }
+    if ck.used != steps.len() {
+        return Err(format!(
+            "{} steps, {} of them at an R-MIR statement or condition",
+            steps.len(),
+            ck.used
+        ));
+    }
+    Ok(ck.out)
+}
+
+/// The codes of `p`: `main`, and every procedure whose entry it has.
+fn targets(m: &Module, p: &Compiled) -> Vec<Target> {
+    let mut out = vec![Target::Main];
+    for i in 0..m.procs.len() {
+        for d in [Dir::Forward, Dir::Backward] {
+            let t = Target::Proc(i, d);
+            if p.program.labels.contains_key(&t.entry()) {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
+/// The fork whose condition the head or tail code of block `k` computes or
+/// clears, if it has that code.
+fn fork_of(code: &Proc, k: usize, at: At) -> Option<&Fork> {
+    let b = &code.blocks[k];
+    let other = |l, tail: bool| {
+        code.blocks.iter().find_map(|o| {
+            let link = if tail { &o.tail } else { &o.head };
+            match link {
+                Link::Fork(f) if f.labels.contains(&l) => Some(f),
+                _ => None,
+            }
+        })
+    };
+    match (at, &b.head, &b.tail) {
+        (At::Head, Link::Fork(g), _) | (At::Tail, _, Link::Fork(g)) => Some(g),
+        (At::Head, Link::Jump(l, _), _) => other(*l, true),
+        (At::Tail, _, Link::Jump(l, _)) => other(*l, false),
+        _ => None,
+    }
+}
+
+impl<'a> Check<'a> {
+    fn label(&self, l: &str) -> Result<u32, String> {
+        self.p
+            .program
+            .labels
+            .get(l)
+            .copied()
+            .ok_or_else(|| format!("no asm label {l}"))
+    }
+
+    fn step(&mut self, t: Target, k: usize, at: At) -> Result<&'a Step, String> {
+        let s = self
+            .by
+            .get(&(t.prefix(), k, at))
+            .copied()
+            .ok_or_else(|| format!("no step at {at:?}"))?;
+        self.used += 1;
+        self.out.steps += 1;
+        Ok(s)
+    }
+
+    fn block(&mut self, t: Target, code: &Proc, k: usize) -> Result<(), String> {
+        let b = &code.blocks[k];
+        if let Some(f) = fork_of(code, k, At::Head) {
+            let s = self.step(t, k, At::Head)?;
+            let at = self.label(&t.step(k, At::Head))?;
+            self.cond(s, at, f, true)?;
+        }
+        let mut pc = self.label(&t.body(k))?;
+        let mut slots: Vec<Value> = b.head.values().to_vec();
+        for (j, i) in b.body.iter().enumerate() {
+            match i {
+                Instr::Call { results, .. } => {
+                    pc += 3;
+                    slots.clone_from(results);
+                    continue;
+                }
+                Instr::Update { .. } | Instr::Swap { .. } => {}
+            }
+            let s = self.step(t, k, At::Stmt(j))?;
+            if self.label(&t.step(k, At::Stmt(j)))? != pc {
+                return Err(format!(
+                    "statement {j} is not where the code before it ends"
+                ));
+            }
+            pc = self.stmt(s, pc, i, &mut slots)?;
+        }
+        if let Some(f) = fork_of(code, k, At::Tail) {
+            let s = self.step(t, k, At::Tail)?;
+            if self.label(&t.step(k, At::Tail))? != pc {
+                return Err("the tail's code is not where the body ends".into());
+            }
+            self.cond(s, pc, f, false)?;
+        }
+        Ok(())
+    }
+
+    /// The machine at a step's start: variable i's own word in its home.
+    fn start(&self, cond: T) -> State {
+        let l = self.p.layout;
+        let mut st = State {
+            regs: vec![T::Const(0); 32],
+            mem: BTreeMap::new(),
+        };
+        for i in 0..l.vars() {
+            match l.home(i) {
+                Home::Reg(r) => st.regs[r.index()] = T::Atom(i as u32),
+                Home::Word(a) => _ = st.mem.insert(a, T::Atom(i as u32)),
+            }
+        }
+        st.regs[30] = T::Atom(SP);
+        st.regs[31] = T::Atom(LINK);
+        st.regs[l.cond().index()] = cond;
+        st
+    }
+
+    /// Put `v` in variable `i`'s home.
+    fn set_home(&self, st: &mut State, i: usize, v: T) {
+        match self.p.layout.home(i) {
+            Home::Reg(r) => st.regs[r.index()] = v,
+            Home::Word(a) => _ = st.mem.insert(a, v),
+        }
+    }
+
+    fn stmt(&mut self, s: &Step, pc: u32, i: &Instr, slots: &mut [Value]) -> Result<u32, String> {
+        let pos = |v: Value| slots.iter().position(|w| *w == v);
+        let read = |v: Value| pos(v).map(|i| T::Atom(i as u32));
+        let mut want = self.start(T::Const(0));
+        let effect = match i {
+            Instr::Update { op, dst, src, e } => {
+                let k = pos(*src).ok_or("the source is not live")?;
+                let v = expr(e, &read).ok_or("the expression reads a value that is not live")?;
+                self.set_home(&mut want, k, update(*op, &T::Atom(k as u32), &v));
+                let e = by_position(e, slots).ok_or("not live")?;
+                slots[k] = *dst;
+                Effect::Update(*op, k, e)
+            }
+            Instr::Swap { dst, src } => {
+                let (a, b) = (pos(src.0).ok_or("not live")?, pos(src.1).ok_or("not live")?);
+                self.set_home(&mut want, a, T::Atom(b as u32));
+                self.set_home(&mut want, b, T::Atom(a as u32));
+                slots[a] = dst.0;
+                slots[b] = dst.1;
+                Effect::Swap(a, b)
+            }
+            Instr::Call { .. } => return Err("a call is not a step".into()),
+        };
+        let (end, got) = self.run(s, pc, self.start(T::Const(0)))?;
+        if got != want {
+            return Err(format!(
+                "{:?}: the instances do not compose to the statement: {got:?}, want {want:?}",
+                s.at
+            ));
+        }
+        if end > pc {
+            self.out.spans.insert(pc, Span { end, effect });
+        }
+        Ok(end)
+    }
+
+    /// A head's code (`clear`: from the condition, or its negation, in the
+    /// condition register to 0) or a tail's (from 0 to it).
+    fn cond(&mut self, s: &Step, pc: u32, f: &Fork, clear: bool) -> Result<(), String> {
+        let read = |v: Value| {
+            f.values
+                .iter()
+                .position(|w| *w == v)
+                .map(|i| T::Atom(i as u32))
+        };
+        let x = expr(&f.cond, &read).ok_or("the condition reads a value that is not live")?;
+        let nx = expr(&Expr::Not(Box::new(f.cond.clone())), &read).ok_or("not live")?;
+        for want in [x, nx] {
+            let (from, to) = match clear {
+                true => (want.clone(), T::Const(0)),
+                false => (T::Const(0), want.clone()),
+            };
+            let (_, got) = self.run(s, pc, self.start(from))?;
+            if got == self.start(to) {
+                return Ok(());
+            }
+        }
+        Err(format!(
+            "{:?}: the instances do not compute the condition",
+            s.at
+        ))
+    }
+
+    /// Run the instances of `s` from `st`, the code at `pc`: the end and
+    /// the machine there.
+    fn run(&mut self, s: &Step, mut pc: u32, mut st: State) -> Result<(u32, State), String> {
+        for i in &s.insts {
+            pc = self.inst(i, pc, &mut st)?;
+        }
+        st.mem.retain(|_, v| *v != T::Const(0));
+        Ok((pc, st))
+    }
+
+    fn inst(&mut self, i: &Inst, pc: u32, st: &mut State) -> Result<u32, String> {
+        let r = rule(&i.rule).ok_or_else(|| format!("rule `{}` is not in the table", i.rule))?;
+        if r.roles.len() != i.regs.len() {
+            return Err(format!("{}: {} operands", i.rule, i.regs.len()));
+        }
+        let n: Vec<usize> = i.regs.iter().map(|r| r.index()).collect();
+        if n.iter().any(|r| *r >= 30) || n[0] == 0 {
+            return Err(format!("{}: operands {n:?}", i.rule));
+        }
+        for (k, t) in n.iter().enumerate().filter(|(k, _)| r.is_temp(*k)) {
+            let alone = n.iter().enumerate().all(|(j, o)| j == k || o != t);
+            if !alone || st.regs[*t] != T::Const(0) {
+                return Err(format!("{}: temporary {t} is shared or not 0", i.rule));
+            }
+        }
+        // the words: exactly the instance's own (its lemma's)
+        let want = words(i)?;
+        for (j, w) in want.iter().enumerate() {
+            let at = pc as usize + j;
+            let got = self
+                .p
+                .program
+                .machine
+                .prog
+                .get(at)
+                .ok_or("past the program")?;
+            if got != w {
+                let g = decode(*got)?;
+                return Err(format!(
+                    "{}: the word at {at} is {g:?}, not the instance's",
+                    i.rule
+                ));
+            }
+        }
+        self.out.insts += 1;
+        let mut lemma = i.clone();
+        // the meaning
+        let d = n[0];
+        match r.meaning {
+            Meaning::Update(op, e) => {
+                let read = |v: Value| n.get(v.0 as usize + 1).map(|r| st.regs[*r].clone());
+                let v = expr(&e(i.k), &read).ok_or("an operand the rule does not have")?;
+                st.regs[d] = update(op, &st.regs[d], &v);
+            }
+            Meaning::Negate => st.regs[d] = scale(&st.regs[d], u32::MAX),
+            Meaning::Swap => {
+                if n[1] == 0 {
+                    return Err("swap: r0".into());
+                }
+                st.regs.swap(d, n[1]);
+            }
+            Meaning::Exch => {
+                let frame = self.p.layout.frame();
+                let a = match st.regs[n[1]] {
+                    T::Const(a) if (1..=frame).contains(&a) => a,
+                    ref other => return Err(format!("exch: address {other:?}")),
+                };
+                let w = st.mem.remove(&a).unwrap_or(T::Const(0));
+                st.mem.insert(a, std::mem::replace(&mut st.regs[d], w));
+                // its lemma is proved at this address
+                lemma.k = a;
+            }
+        }
+        self.out.lemmas.insert(lemma);
+        Ok(pc + want.len() as u32)
+    }
+}

@@ -33,6 +33,7 @@
 //! end, nothing is claimed.
 
 use crate::backend_cert::{BackendError, image};
+use crate::backend_struct::Span;
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::{self, Image, Stack};
 use crate::pisa_word::{Val, Words};
@@ -65,13 +66,38 @@ macro_rules! backend_back_sim_claim {
 #[doc = backend_sim_claim!()]
 /// The premise, which must be `sat`, is that every segment's R-MIR run
 /// can end or stop with `SAssert`.
+/// Each statement's code runs as its effect, once the structural check
+/// passes ([`crate::backend_struct::check`]).
+/// The certificate's lemmas are the rule lemmas the check relies on.
 pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
+    let r = match crate::backend_struct::check(c, p) {
+        Ok(r) => r,
+        Err(e) => return Err(BackendError::Mismatch(format!("structural check: {e}"))),
+    };
+    let mut cert = build(
+        p,
+        &Relation::of(c.module(), p)?,
+        name,
+        Mode::Forward,
+        &r.spans,
+    )?;
+    for i in &r.lemmas {
+        cert.lemmas
+            .push(crate::backend_rules::lemma(i).map_err(BackendError::Mismatch)?);
+    }
+    Ok(cert)
+}
+
+/// [`backend`] with every word run by the encoding, no span: the audit
+/// run's cross-check of the structural check.
+pub fn backend_words(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     backend_with(p, &Relation::of(c.module(), p)?, name)
 }
 
-/// The certificate of [`backend`] with the relation `rel`.
+/// The certificate of [`backend`] with the relation `rel`, every word run
+/// by the encoding.
 pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certificate, BackendError> {
-    build(p, rel, name, Mode::Forward)
+    build(p, rel, name, Mode::Forward, &BTreeMap::new())
 }
 
 /// The `backend-back` simulation certificate of `p`, compiled from `main`
@@ -80,17 +106,11 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
 #[doc = backend_back_sim_claim!()]
 /// The premise, which must be `sat`, is that every segment's R-MIR run
 /// can end or stop with `SAssert`.
+/// Every word runs by the encoding (no span: a backward run from a span's
+/// effect does not fold back to the start's words).
 pub fn backend_back(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
-    backend_back_with(p, &Relation::of(c.module(), p)?, name)
-}
-
-/// The certificate of [`backend_back`] with the relation `rel`.
-pub fn backend_back_with(
-    p: &Compiled,
-    rel: &Relation,
-    name: &str,
-) -> Result<Certificate, BackendError> {
-    build(p, rel, name, Mode::Backward)
+    let rel = Relation::of(c.module(), p)?;
+    build(p, &rel, name, Mode::Backward, &BTreeMap::new())
 }
 
 /// Which claim a query states of each segment.
@@ -108,6 +128,7 @@ fn build(
     rel: &Relation,
     name: &str,
     mode: Mode,
+    spans: &BTreeMap<u32, Span>,
 ) -> Result<Certificate, BackendError> {
     let (kind, claim, what) = match mode {
         Mode::Forward => ("backend", Claim::BackendSim, backend_sim_claim!()),
@@ -141,6 +162,7 @@ fn build(
             })
             .collect(),
         blocks: Blocks::default(),
+        spans,
         inputs: Vec::new(),
         facts: Vec::new(),
         runs: Vec::new(),
@@ -163,6 +185,7 @@ fn build(
     w.s.assert_named("stack_bases", &facts);
     w.s.assert_named("backend_differs", &not(&and(&q.claims)));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim,
         name: name.to_string(),
         query: two_checks(&premises, &s),
@@ -182,6 +205,8 @@ pub(crate) struct Query<'r> {
     /// Each code by the index after its entry `SWAPBR`.
     pub(crate) callees: BTreeMap<u32, Callee>,
     pub(crate) blocks: Blocks,
+    /// The statement spans run as their effect.
+    pub(crate) spans: &'r BTreeMap<u32, Span>,
     pub(crate) inputs: Vec<String>,
     /// The stack bases' facts: at least the frame, in memory.
     pub(crate) facts: Vec<String>,
@@ -307,6 +332,7 @@ impl Query<'_> {
             start: self.start,
             mem: self.img.mem,
             made: Made::default(),
+            spans: self.spans,
         };
         let m = self.rel.machine(at, &words, start);
         let ends = pisa::run_hooked(

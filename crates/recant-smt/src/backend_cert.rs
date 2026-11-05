@@ -212,6 +212,7 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     premises.assert_named("rmir_run_can_end", &r.ok);
     s.assert_named("backend_differs", &not(&claim));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::Backend,
         name: name.to_string(),
         query: two_checks(&premises, &s),
@@ -251,6 +252,7 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
     premises.assert_named("forward_run_can_halt", &can_halt);
     s.assert_named("back_run_differs", &not(&and(&claim)));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::BackendBack,
         name: name.to_string(),
         query: two_checks(&premises, &s),

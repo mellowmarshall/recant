@@ -131,6 +131,7 @@ pub fn mirror(m: &Mirror, name: &str) -> Result<Certificate, InvertError> {
     premises.assert_named("every_block_can_run", &and(&q.runs));
     s.assert_named("mirror_fails", &not(&and(&q.claims)));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::InvertSim,
         name: name.to_string(),
         query: two_checks(&premises, &s),

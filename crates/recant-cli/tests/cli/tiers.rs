@@ -35,6 +35,10 @@ const OPT_IN: &[(&str, &str)] = &[
     ),
 ];
 
+/// The Tier 2 step's `timeout`: a hang guard, far past any host's run of
+/// the tier (#170), never the tier's bound.
+const HANG_GUARD_SECS: u32 = 900;
+
 /// The ignore reason of every Tier 2 test.
 const TIER2: &str = "tier2";
 
@@ -182,12 +186,13 @@ fn tier(t: &Test, filter: &str) -> Option<u8> {
 
 /// Every ignored test is a Tier 2 test (named with the ship step's
 /// filter and ignored as [`TIER2`]) or is in [`OPT_IN`]; every test named
-/// with the filter is a Tier 2 test; and the step's `timeout` is within
-/// the Tier 2 bound of PLAYBOOK §15 (3 minutes).
+/// with the filter is a Tier 2 test; and the step's `timeout` is the hang
+/// guard [`HANG_GUARD_SECS`], not the tier's bound (the tiers are bounded by
+/// deterministic work, scripts/ship/tiers.md).
 #[test]
 fn every_ignored_test_has_a_tier() {
     let (filter, secs) = tier2_step();
-    assert!(secs <= 180, "the Tier 2 timeout {secs} s is past 3 minutes");
+    assert_eq!(secs, HANG_GUARD_SECS, "the Tier 2 hang guard");
     let all = tests();
     let wrong: Vec<&Test> = all.iter().filter(|t| tier(t, &filter).is_none()).collect();
     assert!(

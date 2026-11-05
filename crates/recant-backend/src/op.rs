@@ -1,15 +1,18 @@
-//! Straight-line code: the PISA-T instructions that expression and update
-//! code uses, with their static inverses. Uncomputing a temporary runs the
+//! Straight-line code: the operations that expression and update code
+//! uses, with their static inverses. Each is an instance of a lowering
+//! rule ([`crate::rules`]), whose template is its PISA-T code. Uncomputing a temporary runs the
 //! [`inverse`] of the code that computed it. An operation names its
 //! registers with `R`: selection's names ([`crate::spill::V`]) until
 //! [`crate::spill::assign`] gives each a PISA-T register ([`Reg`]).
 
+use crate::rules::Inst;
+use recant_emu::asm::assemble;
+use recant_emu::encoding::decode;
 use recant_emu::isa::{Instr, Reg};
 use std::fmt;
 
-/// One straight-line operation. Each is one PISA-T instruction, except
-/// [`Op::CondRot`], a `BNZ`/`ROTx`/`CBNZ` triple that is reversible as a
-/// unit.
+/// One straight-line operation: one rule instance ([`Op::inst`]). Spilling
+/// moves never come between the instructions of one operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op<R = Reg> {
     /// `ADD d, s`.
@@ -57,29 +60,24 @@ pub enum Op<R = Reg> {
     /// `EXCH d, [a]`: exchange `d` and the data word at the address in
     /// `a` (a spill or reload, [`crate::spill`]).
     Exch(R, R),
-    /// `BNZ c, 2; ROTx d, sh; CBNZ c, 2`: rotate `d` when `c` is 0.
-    CondRot {
-        /// The skip condition: the rotation runs when it is 0.
-        c: R,
+    /// `d ^= k << 16`: `ROTL d, 16; XORI d, k; ROTR d, 16`.
+    XorHi(R, u16),
+    /// `d ^= !a`, with the temporary `w` (0 before and after).
+    Not(R, R, R),
+    /// Rotate `d` by the low 5 bits of `a`, with the temporaries `m` and
+    /// `c` (0 before and after): rules `rotlv`, `rotrv`.
+    RotV {
         /// The register rotated.
         d: R,
+        /// The amount.
+        a: R,
+        /// The mark temporary.
+        m: R,
+        /// The condition temporary.
+        c: R,
         /// Left or right.
         left: bool,
-        /// The amount, below 32.
-        sh: u32,
     },
-}
-
-/// A shift or rotation amount as a register field (`sh` < 32).
-fn sh(n: u32) -> Reg {
-    Reg::from_bits(n)
-}
-
-fn rot(d: Reg, left: bool, n: u32) -> Instr {
-    match left {
-        true => Instr::Rotl { d, sh: sh(n) },
-        false => Instr::Rotr { d, sh: sh(n) },
-    }
 }
 
 impl<R: Copy> Op<R> {
@@ -93,11 +91,12 @@ impl<R: Copy> Op<R> {
             Op::Addi(d, k) => vec![Op::Addi(d, -k)],
             Op::Mac(d, a, b) => vec![Op::Neg(d), Op::Mac(d, a, b), Op::Neg(d)],
             Op::Rot { d, left, sh } => vec![Op::Rot { d, left: !left, sh }],
-            Op::CondRot { c, d, left, sh } => vec![Op::CondRot {
-                c,
+            Op::RotV { d, a, m, c, left } => vec![Op::RotV {
                 d,
+                a,
+                m,
+                c,
                 left: !left,
-                sh,
             }],
             Op::Xor(..)
             | Op::Neg(_)
@@ -107,20 +106,28 @@ impl<R: Copy> Op<R> {
             | Op::Sltux(..)
             | Op::Shift { .. }
             | Op::Swap(..)
-            | Op::Exch(..) => vec![self],
+            | Op::Exch(..)
+            | Op::XorHi(..)
+            | Op::Not(..) => vec![self],
         }
     }
 
     /// The registers the operation names, in field order.
     pub fn regs(self) -> Vec<R> {
         match self {
-            Op::Neg(d) | Op::Addi(d, _) | Op::Xori(d, _) | Op::Rot { d, .. } => vec![d],
+            Op::Neg(d) | Op::Addi(d, _) | Op::Xori(d, _) | Op::XorHi(d, _) | Op::Rot { d, .. } => {
+                vec![d]
+            }
             Op::Add(d, s) | Op::Sub(d, s) | Op::Xor(d, s) | Op::Swap(d, s) | Op::Exch(d, s) => {
                 vec![d, s]
             }
             Op::Shift { d, a, .. } => vec![d, a],
-            Op::CondRot { c, d, .. } => vec![c, d],
-            Op::Andx(d, a, b) | Op::Orx(d, a, b) | Op::Mac(d, a, b) | Op::Sltux(d, a, b) => {
+            Op::RotV { d, a, m, c, .. } => vec![d, a, m, c],
+            Op::Andx(d, a, b)
+            | Op::Orx(d, a, b)
+            | Op::Mac(d, a, b)
+            | Op::Sltux(d, a, b)
+            | Op::Not(d, a, b) => {
                 vec![d, a, b]
             }
         }
@@ -129,10 +136,7 @@ impl<R: Copy> Op<R> {
     /// The register the operation writes (`SWAP` and `EXCH` write both;
     /// this is the first).
     pub fn dst(self) -> R {
-        match self {
-            Op::CondRot { d, .. } => d,
-            _ => self.regs()[0],
-        }
+        self.regs()[0]
     }
 
     /// The same operation with each register `r` renamed `f(r)`.
@@ -157,53 +161,66 @@ impl<R: Copy> Op<R> {
             Op::Rot { d, left, sh } => Op::Rot { d: f(d), left, sh },
             Op::Swap(a, b) => Op::Swap(f(a), f(b)),
             Op::Exch(d, a) => Op::Exch(f(d), f(a)),
-            Op::CondRot { c, d, left, sh } => Op::CondRot {
-                c: f(c),
+            Op::XorHi(d, k) => Op::XorHi(f(d), k),
+            Op::Not(d, a, w) => Op::Not(f(d), f(a), f(w)),
+            Op::RotV { d, a, m, c, left } => Op::RotV {
                 d: f(d),
+                a: f(a),
+                m: f(m),
+                c: f(c),
                 left,
-                sh,
             },
         }
     }
 }
 
 impl Op {
-    /// The PISA-T instructions of the operation.
-    pub fn instrs(self) -> Vec<Instr> {
-        let one = match self {
-            Op::Add(d, s) => Instr::Add { d, s },
-            Op::Sub(d, s) => Instr::Sub { d, s },
-            Op::Xor(d, s) => Instr::Xor { d, s },
-            Op::Neg(d) => Instr::Neg { d },
-            Op::Addi(d, k) => Instr::Addi { d, imm: k as u16 },
-            Op::Xori(d, imm) => Instr::Xori { d, imm },
-            Op::Andx(d, a, b) => Instr::Andx { d, a, b },
-            Op::Orx(d, a, b) => Instr::Orx { d, a, b },
-            Op::Mac(d, a, b) => Instr::Mac { d, a, b },
-            Op::Sltux(d, a, b) => Instr::Sltux { d, a, b },
-            Op::Shift { d, a, left, sh: n } => match left {
-                true => Instr::Sllx { d, a, sh: sh(n) },
-                false => Instr::Srlx { d, a, sh: sh(n) },
-            },
-            Op::Rot { d, left, sh } => rot(d, left, sh),
-            Op::Swap(a, b) => Instr::Swap { a, b },
-            Op::Exch(d, a) => Instr::Exch { d, a },
-            Op::CondRot { c, d, left, sh } => {
-                return vec![
-                    Instr::Bnz { s: c, off: 2 },
-                    rot(d, left, sh),
-                    Instr::Cbnz { s: c, off: 2 },
-                ];
-            }
+    /// The rule instance of the operation ([`crate::rules::RULES`]).
+    pub fn inst(self) -> Inst {
+        let regs = self.regs();
+        let (name, k) = match self {
+            Op::Add(..) => ("add", 0),
+            Op::Sub(..) => ("sub", 0),
+            Op::Xor(..) => ("xor", 0),
+            Op::Neg(_) => ("neg", 0),
+            Op::Addi(_, k) => ("addi", i32::from(k) as u32),
+            Op::Xori(_, k) => ("xori", k.into()),
+            Op::XorHi(_, k) => ("xorhi", k.into()),
+            Op::Andx(..) => ("andx", 0),
+            Op::Orx(..) => ("orx", 0),
+            Op::Mac(..) => ("mac", 0),
+            Op::Sltux(..) => ("sltux", 0),
+            Op::Shift { left: true, sh, .. } => ("sllx", sh),
+            Op::Shift { sh, .. } => ("srlx", sh),
+            Op::Rot { left: true, sh, .. } => ("rotl", sh),
+            Op::Rot { sh, .. } => ("rotr", sh),
+            Op::Swap(..) => ("swap", 0),
+            Op::Exch(..) => ("exch", 0),
+            Op::Not(..) => ("not", 0),
+            Op::RotV { left: true, .. } => ("rotlv", 0),
+            Op::RotV { .. } => ("rotrv", 0),
         };
-        vec![one]
+        Inst::of(name, regs, k)
+    }
+
+    /// The PISA-T asm lines of the operation: its rule's template.
+    pub fn text(self) -> String {
+        self.inst()
+            .text()
+            .expect("every operation is an instance of a rule of the table")
+    }
+
+    /// The PISA-T instructions of the operation, assembled from
+    /// [`Op::text`].
+    pub fn instrs(self) -> Vec<Instr> {
+        let p = assemble(&self.text()).expect("a rule's template assembles");
+        p.machine.prog.iter().map(|w| decode(*w)).collect()
     }
 }
 
 impl fmt::Display for Op {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let lines: Vec<String> = self.instrs().iter().map(|i| format!("    {i}")).collect();
-        f.write_str(&lines.join("\n"))
+        f.write_str(self.text().trim_end_matches('\n'))
     }
 }
 

@@ -200,6 +200,7 @@ pub fn lower_sim_with(
     let mut premises = s.clone();
     premises.assert_named("every_block_can_run", &and(&q.runs));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::LowerSim,
         name: name.to_string(),
         query: each_check(&premises, &s, &q.claims),

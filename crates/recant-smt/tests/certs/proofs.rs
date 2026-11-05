@@ -46,9 +46,10 @@ pub fn prove_all(test: &str, certs: &[Certificate], confirm: Confirm) -> usize {
         }
         let form = if v.abstracted { "abstract" } else { "exact" };
         println!(
-            "{test}: {:<44} proved ({form:<8}) in {:>6.3} s, {:>7} bytes",
+            "{test}: {:<44} proved ({form:<8}) in {:>6.3} s, rlimit {:>11}, {:>7} bytes",
             c.name,
             v.secs,
+            v.rlimit,
             v.query.len()
         );
         total += v.secs;
@@ -241,6 +242,7 @@ fn a_wrong_invert_claim_is_refuted_with_a_real_counterexample() {
         name: "the quarter round as its own inverse".to_string(),
         query: s.text().to_string(),
         inputs: x,
+        lemmas: Vec::new(),
     };
     let Outcome::Refuted(cex) = cert::prove(&z3(), &wrong).expect("decided").outcome else {
         panic!("the wrong claim is not refuted");

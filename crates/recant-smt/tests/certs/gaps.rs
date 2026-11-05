@@ -212,13 +212,10 @@ fn llvm_reading_of_the_new_operators_agrees_with_native_code() {
 /// and simulation claim. `ops_divide`'s lift: a 32-bit and a 16-bit
 /// restoring division by a run-time divisor against `bvurem`/`bvudiv`
 /// (alone, at 12 bits it takes Z3 15 s, at 14 bits more than 50 s).
-/// `ops_divide8`'s backend: its PISA-T code against its R-MIR (its lift
-/// proves in under 1 s). Each stays here only while it is undecided: the
-/// test fails if one is refuted, or proves.
-const UNDECIDED: &[(&str, Claim)] = &[
-    ("gaps::ops_divide", Claim::LiftSim),
-    ("gaps::ops_divide8", Claim::BackendSim),
-];
+/// (`ops_divide8`'s backend proves since its statements' code runs as
+/// their checked effect, #170.) Each stays here only while it is
+/// undecided: the test fails if one is refuted, or proves.
+const UNDECIDED: &[(&str, Claim)] = &[("gaps::ops_divide", Claim::LiftSim)];
 
 /// The fixture's wrong bound guess (`a_wrong_bound_guess_is_refuted`).
 const WRONG: &str = "gaps::wrong_bound";
@@ -316,11 +313,27 @@ fn proved(z3: &recant_smt::solver::Z3, c: &Certificate) -> bool {
 /// Every function of the fixture that lifts: its lift, backend and
 /// backend-back claims, each proved in the whole-run form (for a loop-free
 /// program; the LLVM function unrolled by the lifter's statement) or the
-/// simulation form; but the [`UNDECIDED`] ones, which neither decides and
-/// none refutes.
+/// simulation form; the [`UNDECIDED`] ones are only checked to exist here
+/// (`opt_in_gaps_undecided_claims_stay_undecided` runs them).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn gaps_lift_and_backend_certificates() {
+    gaps_claims(false);
+}
+
+/// The [`UNDECIDED`] claims of the fixture, run (#170): each stays
+/// undecided in both forms, and none is refuted. Opt-in, named as such
+/// (the solver suite skips `opt_in_`): an undecided query need not stop at
+/// its rlimit; it runs under the hang guard.
+#[test]
+#[ignore = "audit: the fixture's undecided claims, run under the hang guard"]
+fn opt_in_gaps_undecided_claims_stay_undecided() {
+    gaps_claims(true);
+}
+
+/// The fixture's claims: every one but the [`UNDECIDED`] ones, which are
+/// only counted (`only_undecided` false), or only those (true).
+fn gaps_claims(only_undecided: bool) {
     let z3 = z3();
     let (mut done, mut undecided) = (0, Vec::new());
     for (sym, f, l) in lifted() {
@@ -345,8 +358,15 @@ fn gaps_lift_and_backend_certificates() {
             sim_backend::backend_back(&c, &p, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
         ];
         for (w, s) in wholes.iter().zip(&sims) {
-            let ok = w.as_ref().is_some_and(|w| proved(&z3, w)) || proved(&z3, s);
             let listed = UNDECIDED.iter().any(|(n, k)| *n == what && *k == s.claim);
+            if listed != only_undecided {
+                // the listed ones run only in the opt-in test, the rest only here
+                if listed {
+                    undecided.push(format!("{what} {:?}", s.claim));
+                }
+                continue;
+            }
+            let ok = w.as_ref().is_some_and(|w| proved(&z3, w)) || proved(&z3, s);
             match (ok, listed) {
                 (true, false) => done += 1,
                 (false, true) => undecided.push(format!("{what} {:?}", s.claim)),

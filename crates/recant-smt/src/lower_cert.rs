@@ -83,6 +83,7 @@ pub fn lower(
     premises.assert_named("both_runs_can_end", &and(&ends));
     s.assert_named("lower_differs", &not(&and(&claims)));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::Lower,
         name: name.to_string(),
         query: two_checks(&premises, &s),

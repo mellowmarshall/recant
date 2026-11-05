@@ -27,6 +27,7 @@ it).
 | `cert` | The certificates: build, prove (each query once, with one short limit) |
 | `cert_cache`, `sha256` | The certificate cache: every answer kept under the tools directory, by the SHA-256 of the query, the pin, the limit and the checker version; its audit run |
 | `backend_cert` | The backend certificates |
+| `backend_rules`, `backend_struct`, `backend_terms` | The structural backend check (#170): the lowering-rule lemmas, the per-program check against the backend's recorded rule instances, its normal-form terms |
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back` | A backend segment's forward claim, and its backward claim |
@@ -50,11 +51,42 @@ outside the repository, checks a binary already there, and writes the
 version line and the SHA-256s to `$RECANT_TOOLS/smt-versions.txt`. The
 crate reads the pin file too, so the version is written once:
 `solver::Z3::from_env` checks the binary's SHA-256 and `--version` line
-against it before any query runs, and rejects any other binary. Each query runs under `nice -n 19` with Z3's
-hard time limit `-T:` and memory limit `-memory:` (`solver::TIMEOUT_SECS`,
-`solver::MEMORY_MB`); a certificate's one attempt in each form (below) has
-the shorter time limit `solver::ATTEMPT_SECS`. The queries are SMT-LIB2
-text on Z3's standard input; there is no Z3 library binding.
+against it before any query runs, and rejects any other binary. The
+queries are SMT-LIB2 text on Z3's standard input; there is no Z3 library
+binding.
+
+**Deterministic limits (#170).** Each query runs under `nice -n 19` with
+Z3's resource limit `rlimit=` (a count of the solver's own work, not of
+time) and its memory limit `-memory:` (`solver::MEMORY_MB`). A query that
+spends its rlimit answers `unknown`, so a claim proves or stays undecided
+the same way on every host and at every load. A certificate's one attempt
+in each form has `solver::ATTEMPT_RLIMIT` (100,000,000); the claims a test
+declares long (`LONG` in `tests/certs/support.rs`), the audit run's reruns
+(each with its entry's own rlimit) and the counterexamples have
+`solver::LONG_RLIMIT` (2,000,000,000). Z3's wall-clock limit `-T:` is only
+a hang guard (`solver::HANG_SECS`, 1800 s): its expiry is an error, never
+an undecided answer. The solver reports what each check spent
+(`(get-info :rlimit)` after each `(check-sat)`, `solver::Answer::rlimit`,
+`cert::Verdict::rlimit`).
+
+How the budgets were chosen: a cold run of the whole solver suite at
+8 cores with 300,000,000 and 1,000,000,000, each spent rlimit logged (a
+one-off logging line in `cert_cache::solve`, not kept; the tests print
+`Verdict::rlimit`). The queries that decided within the old 10 s
+attempt spent at most 56,247,336 (8.4 s on this host); `ATTEMPT_RLIMIT`
+is about 1.8 times that. The long claims spent at most 969,701,676
+(`isqrt`'s `backend-back`, 130 s); `LONG_RLIMIT` is about 2 times that.
+Z3 does not check the rlimit in every phase: one query of the suite's
+`modexp16` claims ran past 12 minutes at rlimits of 300,000,000 and
+100,000,000. It is its `lift-sim` (`suite::arith::modexp16 LiftSim`, in
+the suite's `UNDECIDED`): every other `modexp16` claim proves, and with
+the undecided claims left out the solver suite finishes. So the solver
+suite runs no claim of an `UNDECIDED` list: it checks only that each
+listed claim is built. The claims themselves, and their "stays undecided,
+never refuted" check, run in the opt-in tests
+`opt_in_suite_undecided_claims_stay_undecided` and
+`opt_in_gaps_undecided_claims_stay_undecided` (ignored as `audit:`; the
+suite's command skips `opt_in_`), under the hang guard.
 
 ## The R-MIR encoding (`rmir`)
 
@@ -294,8 +326,8 @@ exact `ops_sext` one reaches the limit, and its abstract form is proved in
 solver above): the abstract form, then the exact form. When
 neither decides, the claim is undecided at once; there is no longer
 retry. An undecided claim fails every test that needs its proof, as
-before. The claims that prove only past the short limit keep the long
-limit `solver::TIMEOUT_SECS`, each listed with why in `LONG` of
+before. The claims that prove only past the attempt's rlimit keep the long
+one, `solver::LONG_RLIMIT`, each listed with why in `LONG` of
 `tests/certs/support.rs`, so that no claim gets weaker.
 
 **The cache (`cert_cache`).** Every answer `prove` gets is kept outside
@@ -305,7 +337,12 @@ of the entry's header (the checker version
 `cert_cache::CHECKER_VERSION`, the solver pin: its version and binary
 SHA-256 from `scripts/smt/z3.pin`, and the limit) and the exact query
 text. An entry is used only when its header and its query are exactly
-the ones asked for. An undecided answer (`unknown`, `timeout`) is kept
+the ones asked for. The cache is bounded by `cert_cache::MAX_BYTES`
+(1 GiB, #170): the first `Cache::standard` of a process removes the least
+recently used entries (a use touches an entry) down to 3/4 of it when it
+is past it; a removed entry costs a solver run, never an answer. The
+bound counts entries only, not the temporary files a writer leaves for an
+instant before its rename. An undecided answer (`unknown`, `timeout`) is kept
 too, so a slow query is not paid for again: it stays undecided until its
 text, the pin, the limit or the checker version changes. A kept undecided
 answer is still no proof. A `timeout` kept from a loaded machine stays
@@ -317,7 +354,10 @@ run does not recheck. The audit run,
 `cargo test -p recant-smt --test audit -- --ignored --nocapture` (its own
 test binary, a declared opt-in, scripts/ship/tiers.md), runs every
 decided entry of this checker and pin again from its kept query, with no
-cache and the long limit, and requires the same answers.
+cache and the entry's own rlimit (from its header), and requires the same
+answers: the limit is deterministic, so any host gets them. The key holds
+the rlimit, not seconds; `CHECKER_VERSION` 2 keeps the entries keyed by
+seconds from being used.
 
 **Made at test time, never committed.** The certificates come from the
 examples and from the IR that the toolchain's rustc emits for
@@ -705,6 +745,91 @@ summary that matched any call of the procedure would prove it. Negative
 control: the quarter round's R-MIR against its inverse's terms is refuted
 by both certificates.
 
+## The structural backend check (`backend_rules`, `backend_struct`, issue #170)
+
+The Bend lesson: check a proof that is given, never search for one.
+
+**The rules, stated once.** `recant_backend::rules::RULES` is the one
+table of the backend's straight-line code: its rules (`add`, `andx`,
+`not`, `rotlv`, `exch`, ...), each with the roles of its operands, its
+R-MIR meaning (`d op= e`, a negation, a swap or a spill move) and its
+PISA-T template. The backend emits an operation as its rule's template
+(`Op::text`), and records the rule instances of every statement and
+condition code it emits (`Compiled::steps`): the proof term.
+
+**Each rule instance proved once** (`backend_rules::lemma`, claim
+`BackendRule`). A lemma is about one instance as the programs use it: the
+rule, its registers and its immediate (a spill move `exch` with the data
+address it uses), deduplicated and cached, so nothing about renaming
+registers or moving addresses is taken on trust. Its code sits at program
+index `backend_rules::BASE` (64), not 0, so `rotlv`'s relative `BNZ`/`CBNZ`
+offsets are proved away from the start. From any machine (every register
+and data word free, the temporaries 0), the instance's words, read with the
+spec's encoding, reach their end on every path with the meaning in the
+target and every other register and data word unchanged (free words at
+data addresses 0, 1 and `exch`'s address; code that reaches past the
+machine's memory stops with `TMem` and fails its lemma). A template names
+no register but by its roles. The test `backend_rule_lemmas_are_proved`
+prints how many instances the programs use and their solver time (cold,
+about 3,400 lemmas in about 70 s of solver time, one at a time; warm, none).
+The lemmas a `backend-sim` certificate rests on travel with it
+(`Certificate::lemmas`): `cert::prove_in` proves them first, and the claim
+is not proved unless they all are.
+
+**The per-program check, no solver** (`backend_struct::check`). For
+every code and every block: every update and swap has exactly one step,
+and so has every piece of condition code; the steps lie end to end from
+the block's body label (a call is its three words); each instance cites a
+rule of the table with fitting operands, its temporaries distinct and 0,
+no r30 or r31; the program's words at its place are exactly the
+instance's words (its lemma's); and the instances' meanings, run in order on normal-form terms
+(`backend_terms`: sums and exclusive-ors as sorted combinations, the
+other operators with sorted operands where they commute, constants folded
+by `recant_mir::eval`), end with the statement's result in the homes and
+every other register and data word as at the start (a condition code:
+the condition, or its negation, in the condition register, or that
+register 0 again). A spill move's address must be a constant frame word.
+Two terms are equal only when their normal forms are: the check may
+refuse a correct program (it refuses none of the compiled programs),
+never pass a wrong one, given its rule lemmas and given `backend_terms`.
+**`backend_terms` is trusted code:** its constructors are the only
+identities the composition uses, so a wrong one could pass a wrong
+program. The tests pin it: `checker::normal_forms_have_r_mir_words` checks
+every normal form against `recant_mir::eval` on 2,000 expressions and their
+updates, `checker::normal_form_laws` the laws one by one (`<` and `-` do not
+commute, shifts by 32 or more are 0, rotations are mod 32, `==`), and
+`checker::wrong_instances_recorded_with_their_code_are_refused` changes a
+program's code and its recorded step together, so that only the
+composition can refuse it. The test `every_compiled_program_passes_the_structural_check`
+prints the steps, the instances and the time.
+
+**Composed with the simulation.** `sim_backend::backend` runs the
+structural check first, and then each statement's code as its effect on
+the homes (`backend_struct::Span`): the `sim_call::Segment` hook replaces
+the words of a span by the R-MIR update when the machine meets the
+span's start (BR 0, every register and frame word but the homes, r30 and
+r31 0). Z3 is left with the control flow (branches and come-froms,
+condition code, calls, entry and exit, the stack). `backend-back-sim`
+runs every word (a backward run from a span's effect does not fold back
+to the start's words).
+
+**The cross-check.** The whole-function `backend` and `backend-back` and
+the word-by-word `backend-sim` (`sim_backend::backend_words`) left the
+solver suite for the audit run: `cargo test -p recant-smt --test
+backend_audit -- --ignored --nocapture` (its own binary, a declared
+opt-in). On every compiled program, the structural check passes and so
+do they.
+
+**The cross-check covers the suite too.** `backend_audit` also builds the
+whole-function `backend` of each loop-free algorithm of the differential
+suite and requires it proved or undecided within its limit, never refuted.
+
+**Left for slice 2b (#160).** Flow templates in the structural check (the
+`BNZ`/`CBNZ` pairs and their far forms, the call sites, the entry and
+exit, `main`'s stack start), which `backend-sim` proves with Z3 for now;
+`backend-back-sim` running statements as their effect; and the full audit
+run of the certificate cache.
+
 ## The rewrite certificate (`rewrite_cert`, issue #150)
 
 A pass that rewrites code inside blocks (the linear-region pass of
@@ -756,7 +881,7 @@ folding is not a rule: it is `recant_mir::eval` itself.
 that need no solver. The `#[ignore]` ones are the tests that run the
 solver, and the Tier 2 ones, which need no solver but are too slow for
 Tier 1 (scripts/ship/tiers.md). Run them all with
-`cargo test -p recant-smt --test certs -- --ignored --nocapture` once
+`cargo test -p recant-smt --test certs -- --ignored --skip opt_in_ --nocapture` once
 `scripts/smt/setup.sh` has fetched Z3. Two `lower` tests also run Bend 2
 (`recant_syntax::corebend` says where it looks), and so does a refuted
 `lower` certificate, to find a start that confirms it.

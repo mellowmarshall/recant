@@ -2,10 +2,13 @@
 
 The tiers of PLAYBOOK §15 for recant's tests. The bounds are on the whole
 command, as `ci()` in [ship-steps.sh](ship-steps.sh) runs it, not on each
-test binary.
+test binary. `ci()` builds every test binary first, so a tier's time is its
+tests. §15 names its tiers by kind of check; recant treats the compile as
+setup, not as a tier (#171).
 
 | Tier | What | Command (in `ci()`) | Bound |
 |------|------|---------------------|-------|
+| build | compile every test binary (setup, not a tier) | `cargo test --workspace --locked --no-run` | not timed against §15 |
 | 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `cargo test --workspace --locked` | under 60 s |
 | 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | the `--ignored tier2_` line, under the hang guard `timeout 900` | under 3 minutes (PLAYBOOK §15, in seconds; see below) |
 | opt-in | the tests that need an external tool that is not a declared CI tool, or that are past every bound | none: run them by hand with `--ignored` | none |

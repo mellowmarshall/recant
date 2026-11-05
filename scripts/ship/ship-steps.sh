@@ -28,6 +28,10 @@ ci() {
   cargo fmt --all --check || return $?
   # Long suites run through runlog (PLAYBOOK §1.1): the full output goes to
   # /data/Dev/runs/<repo>/ and a summary of cargo's test results prints here.
+  # Build every test binary first, so each tier's time is its tests only.
+  # §15 names its tiers by kind of check; recant treats the compile as
+  # setup, not as a tier (#171, scripts/ship/tiers.md).
+  runlog --name build -- cargo test --workspace --locked --no-run || return $?
   runlog --name tier1 -- cargo test --workspace --locked || return $?
   # The timeout is a hang guard, not the tier's bound: Tier 2 is bounded by
   # its tests' declared work (scripts/ship/tiers.md), the same on every host.

@@ -31,6 +31,7 @@ it).
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back` | A backend segment's forward claim, and its backward claim |
+| `lift_rules`, `lift_struct`, `lift_cfg` | The structural lift check (#178): the lifter-rule lemmas, the check of a loop-free lifted program against this crate's LLVM reading, its own post-dominators and `inv` |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
 | `core_word` | The core terms' words in QF_BV, from core.bend |
@@ -874,6 +875,63 @@ every jump to it negated together: the assertion check); and
 branch pairs as their effect; the call summaries and the conditional
 entries' come-froms without Z3; and the full audit run of the certificate
 cache.
+
+## The structural lift check (`lift_rules`, `lift_struct`, `lift_cfg`, issue #178)
+
+recant-lift states its instruction rules once, as data
+(`recant_lift::rules::RULES`: each rule's name, its form, an expression of
+`recant_lift::ops` or a restoring division of `recant_lift::divide`, and
+its preconditions). The lifter emits every instruction outside loops by
+its rule and records the rule of each value (`Lifted::rules`) and each
+value's ancilla (`Lifted::values`).
+
+**Lemmas** (`lift_rules::lemma`, claim `LiftRule`). Each real instance is
+proved once: the rule, the instruction as this crate's reader reads it
+(opcode, flags, widths, constants, `range` attributes) with its local
+operands renamed, and the rule's expression on placeholder operands;
+deduplicated by query text and cached. For each local operand, bits, a
+poison flag and a word below `2^w` that is the bits' zero extension unless
+the operand is poison: under the rule's preconditions (each LLVM undefined
+behaviour, by name: `DivisorNonzero` for `udiv` and `urem`), the rule's
+R-MIR word (`rmir_word`) is below `2^w` and, unless the reading's result is
+poison, the zero extension of its bits. `freeze` takes the lifted word as
+the word it picks for a poison operand (LLVM allows any). The checker
+matches each instruction to its rule by its own reading
+(`lift_rules::matched`) and refuses a rule whose preconditions are not
+LLVM's for that instruction.
+
+**The check** (`lift_struct::check`, claim `LiftStruct` for its
+certificate, which is proved exactly when its lemmas are). Loop-free
+programs only (no header, no unrolled loop). The program must be `C;
+out ^= r; inv(C)`. `C` is walked in step with the function's control flow
+from the entry: each instruction's rule is the one the lifter cites, and
+its statement is the rule's template on the operands' variables into the
+value's own fresh ancilla (a division: its steps on distinct scratch
+ancillas, the copy, the steps undone); each edge copies each phi's
+incoming value (no copy for a 0); a conditional branch is `if c then T
+else F fi c` with each arm the edge's copies and the blocks up to the
+immediate post-dominator (`lift_cfg::ipdoms`); the return is at the top
+level. On each path each ancilla is written once, from 0, so by the lemmas
+each value's word is its bits unless it is poison; `C` never touches `out`
+or the inputs, so `inv(C)` (`lift_cfg::inv`, core.bend's, written again
+here) gives back the inputs and every ancilla 0. The module must be
+`recant_mir::lower` of the program: the lowering is trusted here and
+proved by the `lower` certificates.
+
+**`lift_struct` and `lift_cfg` are trusted code.** The tests pin them:
+`lift_checker::near_misses_of_the_lift_are_refused` (a wrong rule cited,
+operands swapped, a literal + 1, the uncompute half short, `out` copying
+0, two values with one ancilla), `copies_of_constant_phi_inputs_are_checked`,
+`a_rule_with_the_wrong_precondition_is_refused`, and with Z3
+`every_lift_rule_lemma_proves`, `wrong_rules_are_refuted` and
+`the_division_lemma_hides_nothing_behind_its_precondition`.
+
+**Cross-check.** The whole-function `lift` certificates of the loop-free
+functions run in the audit tier
+(`backend_audit::whole_function_lift_certificates_agree_with_the_structural_check`).
+Every function with a loop keeps `lift` (unrolled loops) or `lift-sim`
+(in-place loops) on Z3: the iteration marks, stop blocks and loop
+segments are not templates yet (#160's checklist).
 
 ## The rewrite certificate (`rewrite_cert`, issue #150)
 

@@ -136,7 +136,11 @@ fn whole_function_lift_certificates_agree_with_the_structural_check() {
         let c = l.checked().expect("checked");
         let cert = recant_smt::cert::lift(f, &c, &l.inputs, (l.out(), l.out_width), name)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
-        let v = support::prove(&z3, &cert).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // the long limit for every one: the audit tier runs under the hang
+        // guard (isqrt's exact form takes about 58 s)
+        let cache = recant_smt::cert_cache::Cache::standard();
+        let v = recant_smt::cert::prove_in(&z3, &cache, &cert, recant_smt::solver::LONG_RLIMIT)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
         match v.outcome {
             Outcome::Proved => proved += 1,
             Outcome::Unknown(why) => undecided.push(format!("{name} ({why})")),

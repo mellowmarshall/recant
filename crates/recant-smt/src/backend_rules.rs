@@ -19,13 +19,14 @@
 //! (an `exch`: its address + 1), all free: code that reaches past them stops with `TMem`, so its lemma
 //! fails. A template names no register but its roles' ([`words`]).
 
+use crate::backend_flow::Placed;
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::{self, Image, Mach, Why};
 use crate::pisa_merge::merged;
 use crate::pisa_word::{Val, Words as PWords};
 use crate::rmir_word::{Words, update};
-use crate::smtlib::{Script, Sort, and, app, eq, not};
-use recant_backend::rules::{Inst, Meaning, Rule, rule};
+use crate::smtlib::{Script, Sort, and, app, eq, not, or};
+use recant_backend::rules::{Flow, Inst, Meaning, Rule, When, flow, rule};
 use recant_emu::asm::assemble;
 use recant_mir::ir::{Dir, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -167,6 +168,132 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     Ok(Certificate {
         lemmas: Vec::new(),
         claim: Claim::BackendRule,
+        name,
+        query: two_checks(&premises, &s),
+        inputs,
+    })
+}
+
+/// The lemma of the placed flow instance `pl` (#176): its words at their
+/// real indices ([`crate::backend_flow::words`]), every other word 0 but a
+/// `HALT` at each path's end. For each path of its template, from any
+/// machine at the path's start (BR 0, every register and the data words
+/// free) whose condition register (`c`) is as the path says, the run
+/// reaches the path's end (its `HALT`, BR 0) with every register and data
+/// word unchanged, or, for a path that ends with a false assertion, stops
+/// with `TCome`.
+pub fn flow_lemma(pl: &Placed) -> Result<Certificate, String> {
+    let f =
+        flow(&pl.inst.flow).ok_or_else(|| format!("{}: not a flow of the table", pl.inst.flow))?;
+    flow_lemma_with(f, pl)
+}
+
+/// The lemma of `pl` with the paths of template `f` (the table's, or a
+/// wrong one: a near miss).
+pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
+    let i = &pl.inst;
+    let name = format!("flow {} {:?} at {:?}", i.flow, i.regs, pl.at);
+    let words = crate::backend_flow::words(pl, &|_| None)?;
+    let ends: Vec<u32> = f
+        .paths
+        .iter()
+        .filter_map(|p| p.to.map(|(q, j)| pl.at[q] + j as u32))
+        .collect();
+    let top = words
+        .iter()
+        .map(|(a, _)| *a)
+        .chain(ends.iter().copied())
+        .max();
+    let top = top.ok_or_else(|| format!("{name}: no code"))?;
+    let mut prog = vec![0; top as usize + 1];
+    for (a, w) in &words {
+        prog[*a as usize] = *w;
+    }
+    let halt = assemble("    HALT\n")
+        .map_err(|e| e.to_string())?
+        .machine
+        .prog[0];
+    for e in &ends {
+        if words.iter().any(|(a, _)| a == e) {
+            return Err(format!("{name}: a path ends inside its code, at {e}"));
+        }
+        prog[*e as usize] = halt;
+    }
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt backend flow lemma: {name}\nclaim: from any machine at a path's start with the condition register as the path says, the code reaches the path's end with every register and data word unchanged, or stops with TCome\nthe first check-sat must be sat, the second unsat"
+    ));
+    let c = f
+        .roles
+        .iter()
+        .position(|r| *r == "c")
+        .map(|k| i.regs[k].bits() as usize);
+    let mut inputs = Vec::new();
+    let mut start: Vec<Val> = vec![Val::C(0)];
+    for n in 1..32u32 {
+        let x = s.declare(&format!("r{n}"), Sort::Bv(32));
+        inputs.push(x.clone());
+        start.push(Val::T(x));
+    }
+    let mut mem = BTreeMap::new();
+    for a in 0..2u32 {
+        let x = s.declare(&format!("word{a}"), Sort::Bv(32));
+        inputs.push(x.clone());
+        mem.insert(a, x);
+    }
+    let zero = Val::C(0).term();
+    let mut claim = Vec::new();
+    let mut w = PWords::new(&mut s);
+    for p in f.paths {
+        let guard = match (p.when, c) {
+            (When::Any, _) => "true".to_string(),
+            (When::NonZero, Some(c)) => not(&eq(&start[c].term(), &zero)),
+            (When::Zero, Some(c)) => eq(&start[c].term(), &zero),
+            (_, None) => return Err(format!("{name}: no condition register")),
+        };
+        let mut m = Mach::new(pl.at[p.from.0] + p.from.1 as u32, start.clone());
+        for (a, x) in &mem {
+            m.mem.insert(*a, Val::T(x.clone()));
+        }
+        let img = Image {
+            prog: &prog,
+            mem: mem.len(),
+        };
+        let stops = pisa::run(&mut w, img, Dir::Forward, vec![(guard.clone(), m)])
+            .map_err(|e| e.to_string())?;
+        let ok = match p.to {
+            Some((q, j)) => {
+                let end = pl.at[q] + j as u32;
+                let done: Vec<_> = stops
+                    .iter()
+                    .filter(|t| t.why == Why::THalt && t.m.pc == end && t.m.br == 0)
+                    .collect();
+                let fin = merged(&mut w, &done);
+                let mut all = vec![fin.any.clone()];
+                all.extend((1..32).map(|n| eq(&fin.regs[n], &start[n].term())));
+                let addrs: BTreeSet<u32> = mem.keys().chain(fin.mem.keys()).copied().collect();
+                for a in addrs {
+                    let got = fin.mem.get(&a).unwrap_or(&zero);
+                    all.push(eq(got, mem.get(&a).unwrap_or(&zero)));
+                }
+                and(&all)
+            }
+            None => {
+                let come: Vec<String> = stops
+                    .iter()
+                    .filter(|t| t.why == Why::TCome)
+                    .map(|t| t.guard.clone())
+                    .collect();
+                or(&come)
+            }
+        };
+        claim.push(app("=>", &[&guard, &ok]));
+    }
+    let premises = s.clone();
+    s.assert_named("flow_fails", &not(&and(&claim)));
+    Ok(Certificate {
+        lemmas: Vec::new(),
+        claim: Claim::BackendFlow,
         name,
         query: two_checks(&premises, &s),
         inputs,

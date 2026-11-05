@@ -37,9 +37,10 @@
 use crate::far::{self, Far, Hop};
 use crate::op::{Op, inverse};
 use crate::regs::{LINK_WORDS, Layout, link, stack};
+use crate::rules::FlowInst;
 use crate::select::{Mode, Sel};
 use crate::spill::{V, assign};
-use crate::{At, Error, Step, Target};
+use crate::{At, Error, FlowStep, Step, Target};
 use recant_mir::ir::{Block, Expr, Fork, Instr, Label, Link, Proc, Value};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -67,6 +68,8 @@ pub struct Emitted {
     pub shorts: Vec<(String, String)>,
     /// The rule instances of every statement and condition code.
     pub steps: Vec<Step>,
+    /// The flow template instances of its control flow.
+    pub flows: Vec<FlowStep>,
 }
 
 /// The code of one procedure.
@@ -91,14 +94,7 @@ pub struct ProcCode<'a> {
     /// The R-MIR index of the block being emitted.
     block: usize,
     steps: Vec<Step>,
-}
-
-/// One line of code: an optional asm label and an instruction.
-pub(crate) fn line(out: &mut String, label: Option<&str>, ins: &str) {
-    match label {
-        Some(l) => _ = writeln!(out, "{l}: {ins}"),
-        None => _ = writeln!(out, "    {ins}"),
-    }
+    flows: Vec<FlowStep>,
 }
 
 impl<'a> ProcCode<'a> {
@@ -144,6 +140,7 @@ impl<'a> ProcCode<'a> {
             slots: Vec::new(),
             block: 0,
             steps: Vec::new(),
+            flows: Vec::new(),
         };
         for (k, at) in order.iter().enumerate() {
             let b = c.blocks[k];
@@ -162,13 +159,51 @@ impl<'a> ProcCode<'a> {
             slots: c.temp_slots,
             shorts: c.shorts,
             steps: c.steps,
+            flows: c.flows,
         })
     }
 
-    /// `ADDI r31, a - b`.
-    fn link_offset(&mut self, a: String, b: String) {
-        line(&mut self.out, None, &format!("ADDI {}, {a} - {b}", link()));
-        self.links.push((a, b));
+    /// Piece `i` of the flow template instance `f`; the instance is
+    /// recorded with its piece 0.
+    fn flow(&mut self, f: FlowInst, i: usize) {
+        self.out += &f.piece(i).unwrap_or_default();
+        if i == 0 {
+            self.flows.push(FlowStep {
+                target: self.target,
+                inst: f,
+            });
+        }
+    }
+
+    /// The instance that carries label `l` (which does not fall through),
+    /// with the piece at its jump and the piece at its landing.
+    fn pair(&self, l: Label) -> (FlowInst, usize, usize) {
+        let cond = self.layout.cond();
+        let (s, t) = (self.asm('s', l), self.asm('t', l));
+        let near = |name| FlowInst::of(name, vec![cond], vec![s.clone(), t.clone()], 0);
+        let (link, entry) = match &self.blocks[self.dst[&l]].head {
+            Link::Fork(g) => (g, true),
+            _ => match &self.blocks[self.src[&l]].tail {
+                Link::Fork(f) => (f, false),
+                _ => return (FlowInst::of("jump", vec![], vec![s, t], 0), 0, 1),
+            },
+        };
+        let plan = self.plan(link.labels);
+        let js = self.asm('s', plan.jump);
+        if self.far.contains(&js) {
+            let other = plan.other.map(|o| (self.asm('s', o), self.asm('t', o)));
+            let f = far::inst(cond, &self.hop(plan.jump), other, entry);
+            return match (l == plan.jump, entry) {
+                (true, _) => (f, 0, 1),
+                (false, false) => (f, 0, 2),
+                (false, true) => (f, 2, 1),
+            };
+        }
+        match (l == plan.jump, entry) {
+            (true, false) => (near("cond-jump"), 0, 1),
+            (true, true) => (near("cond-entry"), 0, 1),
+            (false, _) => (FlowInst::of("jump", vec![], vec![s, t], 0), 0, 1),
+        }
     }
 
     fn asm(&self, kind: char, l: Label) -> String {
@@ -299,27 +334,27 @@ impl<'a> ProcCode<'a> {
 
     fn head(&mut self, head: &Link) -> Result<(), Error> {
         self.slots = head.values().to_vec();
-        let (cond, lk, sp) = (self.layout.cond(), link(), stack());
+        let (lk, sp) = (link(), stack());
         match head {
             Link::Ends(_) if self.target == Target::Main => {
                 // the stack starts past the frame (regs)
                 if self.layout.stack_start() > 0 {
                     let f = self.layout.stack_start();
-                    line(&mut self.out, None, &format!("ADDI {sp}, {f}"));
+                    self.flow(FlowInst::of("main-start", vec![sp], vec![], f), 0);
                 }
             }
             Link::Ends(_) => {
-                let entry = self.target.entry();
-                line(&mut self.out, Some(&entry), &format!("SWAPBR {lk}"));
-                if self.calls {
-                    line(&mut self.out, None, &format!("ADDI {sp}, {LINK_WORDS}"));
-                    line(&mut self.out, None, &format!("EXCH {lk}, [{sp}]"));
-                }
+                let entry = vec![self.target.entry()];
+                let f = match self.calls {
+                    true => FlowInst::of("entry-save", vec![lk, sp], entry, LINK_WORDS),
+                    false => FlowInst::of("entry", vec![lk], entry, 0),
+                };
+                self.flow(f, 0);
             }
             Link::Jump(l, _) => {
                 if !self.falls(*l) {
-                    let (t, s) = (self.asm('t', *l), self.asm('s', *l));
-                    line(&mut self.out, Some(&t), &format!("CBRA {s}"));
+                    let (f, _, at) = self.pair(*l);
+                    self.flow(f, at);
                 }
                 if let Link::Fork(f) = &self.blocks[self.src[l]].tail {
                     let plan = self.plan(f.labels);
@@ -329,19 +364,17 @@ impl<'a> ProcCode<'a> {
             }
             Link::Fork(g) => {
                 let plan = self.plan(g.labels);
-                let other = plan.other.map(|o| (self.asm('t', o), self.asm('s', o)));
                 let (t, s) = (self.asm('t', plan.jump), self.asm('s', plan.jump));
                 let code = self.cond_code(g, &plan)?;
-                if self.far.contains(&s) {
-                    let hop = self.hop(plan.jump);
-                    far::head(&mut self.out, cond, &hop, other);
-                } else {
-                    if let Some((t, s)) = other {
-                        line(&mut self.out, Some(&t), &format!("CBRA {s}"));
+                if !self.far.contains(&s) {
+                    if let Some(o) = plan.other {
+                        let (f, _, at) = self.pair(o);
+                        self.flow(f, at);
                     }
-                    line(&mut self.out, Some(&t), &format!("CBNZ {cond}, {s}"));
                     self.shorts.push((s, t));
                 }
+                let (f, _, at) = self.pair(plan.jump);
+                self.flow(f, at);
                 self.step(At::Head, &inverse(&code));
             }
         }
@@ -350,24 +383,25 @@ impl<'a> ProcCode<'a> {
 
     fn tail(&mut self, tail: &Link) -> Result<(), Error> {
         self.in_order(tail.values())?;
-        let (cond, lk, sp) = (self.layout.cond(), link(), stack());
+        let (lk, sp) = (link(), stack());
         match tail {
             Link::Ends(_) if self.target == Target::Main => {
-                if self.layout.stack_start() > 0 {
-                    let f = self.layout.stack_start();
-                    line(&mut self.out, None, &format!("ADDI {sp}, -{f}"));
-                }
-                line(&mut self.out, Some(&Target::Main.exit()), "HALT");
+                let exit = vec![Target::Main.exit()];
+                let f = match self.layout.stack_start() {
+                    0 => FlowInst::of("main-halt", vec![], exit, 0),
+                    f => FlowInst::of("main-end", vec![sp], exit, f),
+                };
+                self.flow(f, 0);
             }
             Link::Ends(_) => {
-                if self.calls {
-                    line(&mut self.out, None, &format!("EXCH {lk}, [{sp}]"));
-                    line(&mut self.out, None, &format!("ADDI {sp}, -{LINK_WORDS}"));
-                }
                 let (entry, exit) = (self.target.entry(), self.target.exit());
-                self.link_offset(exit.clone(), entry);
-                line(&mut self.out, None, &format!("NEG {lk}"));
-                line(&mut self.out, Some(&exit), &format!("SWAPBR {lk}"));
+                self.links.push((exit.clone(), entry.clone()));
+                let labels = vec![exit, entry];
+                let f = match self.calls {
+                    true => FlowInst::of("exit-save", vec![lk, sp], labels, LINK_WORDS),
+                    false => FlowInst::of("exit", vec![lk], labels, 0),
+                };
+                self.flow(f, 0);
             }
             Link::Jump(l, _) => {
                 if let Link::Fork(g) = &self.blocks[self.dst[l]].head {
@@ -376,8 +410,8 @@ impl<'a> ProcCode<'a> {
                     self.step(At::Tail, &code);
                 }
                 if !self.falls(*l) {
-                    let (s, t) = (self.asm('s', *l), self.asm('t', *l));
-                    line(&mut self.out, Some(&s), &format!("BRA {t}"));
+                    let (f, at, _) = self.pair(*l);
+                    self.flow(f, at);
                 }
             }
             Link::Fork(f) => {
@@ -385,15 +419,13 @@ impl<'a> ProcCode<'a> {
                 let code = self.cond_code(f, &plan)?;
                 self.step(At::Tail, &code);
                 let (s, t) = (self.asm('s', plan.jump), self.asm('t', plan.jump));
-                let other = plan.other.map(|o| (self.asm('s', o), self.asm('t', o)));
-                if self.far.contains(&s) {
-                    let hop = self.hop(plan.jump);
-                    far::tail(&mut self.out, cond, &hop, other);
-                } else {
-                    line(&mut self.out, Some(&s), &format!("BNZ {cond}, {t}"));
+                let (f, at, _) = self.pair(plan.jump);
+                self.flow(f, at);
+                if !self.far.contains(&s) {
                     self.shorts.push((s, t));
-                    if let Some((s, t)) = other {
-                        line(&mut self.out, Some(&s), &format!("BRA {t}"));
+                    if let Some(o) = plan.other {
+                        let (f, at, _) = self.pair(o);
+                        self.flow(f, at);
                     }
                 }
             }
@@ -429,9 +461,10 @@ impl<'a> ProcCode<'a> {
                 let callee = Target::Proc(*proc, *dir);
                 let site = self.target.site(self.sites);
                 self.sites += 1;
-                self.link_offset(callee.entry(), site.clone());
-                line(&mut self.out, Some(&site), &format!("SWAPBR {lk}"));
-                self.link_offset(callee.exit(), site);
+                self.links.push((callee.entry(), site.clone()));
+                self.links.push((callee.exit(), site.clone()));
+                let labels = vec![callee.entry(), callee.exit(), site];
+                self.flow(FlowInst::of("call", vec![lk], labels, 0), 0);
                 self.slots.clone_from(results);
             }
         }

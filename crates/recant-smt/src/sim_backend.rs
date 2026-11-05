@@ -68,7 +68,8 @@ macro_rules! backend_back_sim_claim {
 /// can end or stop with `SAssert`.
 /// Each statement's code runs as its effect, once the structural check
 /// passes ([`crate::backend_struct::check`]).
-/// The certificate's lemmas are the rule lemmas the check relies on.
+/// The certificate's lemmas are the rule and flow lemmas the check relies
+/// on.
 pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     let r = match crate::backend_struct::check(c, p) {
         Ok(r) => r,
@@ -84,6 +85,10 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     for i in &r.lemmas {
         cert.lemmas
             .push(crate::backend_rules::lemma(i).map_err(BackendError::Mismatch)?);
+    }
+    for pl in &r.flow_lemmas {
+        cert.lemmas
+            .push(crate::backend_rules::flow_lemma(pl).map_err(BackendError::Mismatch)?);
     }
     Ok(cert)
 }

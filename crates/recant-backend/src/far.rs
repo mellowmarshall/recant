@@ -12,7 +12,7 @@
 //!
 //! The layout of both far forms (the far conditional jump and the far
 //! conditional entry, with their skip stubs) is in the crate README, Long
-//! branches; [`tail`] and [`head`] emit them.
+//! branches; [`inst`] gives their template instances.
 //!
 //! Every pair stays a branch and its come-from with one shared offset, so
 //! each retraces exactly in both directions, and nothing falls into a
@@ -29,7 +29,8 @@
 //! longer than about 32 K instructions is still `Error::TooFar`.
 
 use crate::Error;
-use crate::flow::{Emitted, line};
+use crate::flow::Emitted;
+use crate::rules::FlowInst;
 use recant_emu::asm::labels;
 use recant_emu::asm_operand::signed_field;
 use recant_emu::isa::{OFF16_BITS, Reg};
@@ -59,36 +60,20 @@ pub struct Hop {
     pub f: String,
 }
 
-/// The far form of a conditional jump's branch, on condition register
-/// `cond`; `other` is the other label's `(P_sL, P_tL)` when it does not
-/// fall through.
-pub fn tail(out: &mut String, cond: Reg, hop: &Hop, other: Option<(String, String)>) {
-    line(out, Some(&hop.n), &format!("BNZ {cond}, {}", hop.h));
-    match &other {
-        Some((s, t)) => line(out, Some(s), &format!("BRA {t}")),
-        None => line(out, Some(&hop.k), &format!("BRA {}", hop.f)),
-    }
-    line(out, Some(&hop.h), &format!("CBRA {}", hop.n));
-    line(out, Some(&hop.s), &format!("BRA {}", hop.t));
-    if other.is_none() {
-        line(out, Some(&hop.f), &format!("CBRA {}", hop.k));
-    }
-}
-
-/// The far form of a conditional entry's come-from, on condition register
-/// `cond`; `other` is the other label's `(P_tL, P_sL)` when it does not
-/// fall through.
-pub fn head(out: &mut String, cond: Reg, hop: &Hop, other: Option<(String, String)>) {
-    if other.is_none() {
-        line(out, Some(&hop.k), &format!("BRA {}", hop.f));
-    }
-    line(out, Some(&hop.t), &format!("CBRA {}", hop.s));
-    line(out, Some(&hop.n), &format!("BRA {}", hop.h));
-    match &other {
-        Some((t, s)) => line(out, Some(t), &format!("CBRA {s}")),
-        None => line(out, Some(&hop.f), &format!("CBRA {}", hop.k)),
-    }
-    line(out, Some(&hop.h), &format!("CBNZ {cond}, {}", hop.n));
+/// The far form of the label `hop` names: its template instance
+/// ([`crate::rules::FLOWS`]), on condition register `cond`, of a
+/// conditional jump (`entry` false) or entry; `other` is the other
+/// label's `(P_sL, P_tL)` when it does not fall through.
+pub fn inst(cond: Reg, hop: &Hop, other: Option<(String, String)>, entry: bool) -> FlowInst {
+    let (s, t, n, h) = (hop.s.clone(), hop.t.clone(), hop.n.clone(), hop.h.clone());
+    let (name, last) = match (entry, other) {
+        (false, None) => ("far-jump", [hop.k.clone(), hop.f.clone()]),
+        (false, Some((s2, t2))) => ("far-jump-or", [s2, t2]),
+        (true, None) => ("far-entry", [hop.k.clone(), hop.f.clone()]),
+        (true, Some((s2, t2))) => ("far-entry-or", [s2, t2]),
+    };
+    let [a, b] = last;
+    FlowInst::of(name, vec![cond], vec![s, t, n, h, a, b], 0)
 }
 
 /// The code `emit` gives with far labels that make every near conditional

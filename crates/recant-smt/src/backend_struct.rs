@@ -32,9 +32,10 @@
 //!   of its code ([`crate::backend_rules`]).
 //!
 //! Control flow (the branches and come-froms, the calls, the entry and exit
-//! code and the stack) is not part of this check: the simulation
-//! certificate (`backend-sim`) covers it.
+//! code and the stack) is checked after it, against the flow template
+//! instances ([`crate::backend_flow`]).
 
+use crate::backend_flow::{BlockFacts, Facts, Placed};
 use crate::backend_rules::words;
 use crate::backend_terms::{T, expr, scale, update};
 use crate::pisa_decode::decode;
@@ -57,6 +58,11 @@ pub struct Report {
     pub lemmas: BTreeSet<Inst>,
     /// Each statement's code, by the program index it starts at.
     pub spans: BTreeMap<u32, Span>,
+    /// The flow template instances checked.
+    pub flows: usize,
+    /// The placed flow instances whose paths the check relies on
+    /// ([`crate::backend_rules::flow_lemma`]).
+    pub flow_lemmas: BTreeSet<Placed>,
 }
 
 /// The code of one statement, checked: from its first word, with BR 0,
@@ -110,6 +116,7 @@ struct Check<'a> {
     by: HashMap<(String, usize, At), &'a Step>,
     used: usize,
     out: Report,
+    facts: Facts,
 }
 
 /// Check `p`, compiled from `c`, against its own steps.
@@ -138,8 +145,10 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
         by,
         used: 0,
         out: Report::default(),
+        facts: Facts::new(),
     };
-    for t in targets(m, p) {
+    let targets = targets(m, p);
+    for &t in &targets {
         let code = t.code(m).ok_or_else(|| format!("{t:?}: no code"))?;
         for k in 0..code.blocks.len() {
             ck.block(t, &code, k)
@@ -153,6 +162,9 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
             ck.used
         ));
     }
+    let (n, lemmas) = crate::backend_flow::check(m, p, &targets, &ck.facts)?;
+    ck.out.flows = n;
+    ck.out.flow_lemmas = lemmas;
     Ok(ck.out)
 }
 
@@ -214,16 +226,20 @@ impl<'a> Check<'a> {
 
     fn block(&mut self, t: Target, code: &Proc, k: usize) -> Result<(), String> {
         let b = &code.blocks[k];
+        let mut facts = BlockFacts::default();
         if let Some(f) = fork_of(code, k, At::Head) {
             let s = self.step(t, k, At::Head)?;
             let at = self.label(&t.step(k, At::Head))?;
-            self.cond(s, at, f, true)?;
+            facts.head = Some(self.cond(s, at, f, true)?);
         }
         let mut pc = self.label(&t.body(k))?;
         let mut slots: Vec<Value> = b.head.values().to_vec();
         for (j, i) in b.body.iter().enumerate() {
             match i {
-                Instr::Call { results, .. } => {
+                Instr::Call {
+                    dir, proc, results, ..
+                } => {
+                    facts.calls.push((pc, Target::Proc(*proc, *dir)));
                     pc += 3;
                     slots.clone_from(results);
                     continue;
@@ -243,8 +259,11 @@ impl<'a> Check<'a> {
             if self.label(&t.step(k, At::Tail))? != pc {
                 return Err("the tail's code is not where the body ends".into());
             }
-            self.cond(s, pc, f, false)?;
+            facts.tail = Some(self.cond(s, pc, f, false)?);
+            pc = self.label(&t.step(k, At::Tail))? + self.len(s)?;
         }
+        facts.end = pc;
+        self.facts.insert((t.prefix(), k), facts);
         Ok(())
     }
 
@@ -311,9 +330,19 @@ impl<'a> Check<'a> {
         Ok(end)
     }
 
+    /// The words of step `s`.
+    fn len(&self, s: &Step) -> Result<u32, String> {
+        let mut n = 0;
+        for i in &s.insts {
+            n += words(i)?.len() as u32;
+        }
+        Ok(n)
+    }
+
     /// A head's code (`clear`: from the condition, or its negation, in the
-    /// condition register to 0) or a tail's (from 0 to it).
-    fn cond(&mut self, s: &Step, pc: u32, f: &Fork, clear: bool) -> Result<(), String> {
+    /// condition register to 0) or a tail's (from 0 to it): whether it is
+    /// the negation.
+    fn cond(&mut self, s: &Step, pc: u32, f: &Fork, clear: bool) -> Result<bool, String> {
         let read = |v: Value| {
             f.values
                 .iter()
@@ -322,14 +351,14 @@ impl<'a> Check<'a> {
         };
         let x = expr(&f.cond, &read).ok_or("the condition reads a value that is not live")?;
         let nx = expr(&Expr::Not(Box::new(f.cond.clone())), &read).ok_or("not live")?;
-        for want in [x, nx] {
+        for (neg, want) in [(false, x), (true, nx)] {
             let (from, to) = match clear {
                 true => (want.clone(), T::Const(0)),
                 false => (T::Const(0), want.clone()),
             };
             let (_, got) = self.run(s, pc, self.start(from))?;
             if got == self.start(to) {
-                return Ok(());
+                return Ok(neg);
             }
         }
         Err(format!(

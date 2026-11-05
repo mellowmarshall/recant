@@ -1,0 +1,201 @@
+//! The work budgets of the heavy tests and the work limits of the tiers
+//! (scripts/ship/tiers.md, #173), each stated once, here. The units are
+//! [`Unit`]s, counted by the engines themselves: the same on every host.
+//!
+//! **Calibration (2026-11-05).** A budget is its test's spend times 1.25,
+//! rounded up to two significant digits: room for 25% more work, while
+//! twice the work fails. A test fails when it spends more than its budget
+//! in any unit, or less than half of it (so a meter that stops counting
+//! fails too); a unit it does not list has the budget 0. A tier's limit is
+//! the sum of its tests' budgets times 1.25, rounded up the same way; a
+//! unit a tier does not list has the limit 0. A test's tier is not written
+//! here: the tier check reads it from the test's ignore reason
+//! (`crates/recant-cli/tests/cli/budgets.rs`).
+//!
+//! The Tier 1 tests budgeted are those that took 2.5 s or more on the
+//! reference host, with their work in the test's process. To raise a
+//! budget or a limit is to say why, in the PR.
+
+use crate::Unit;
+
+/// Each heavy test's budget, by test function name.
+pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
+    // Tier 1
+    (
+        "a_false_assertion_in_a_far_form_stops_on_the_condition_register",
+        &[
+            (Unit::Emu, 82_000),
+            (Unit::Interp, 82_000),
+            (Unit::Parse, 820_000),
+            (Unit::Compile, 83_000),
+        ],
+    ),
+    (
+        "a_far_label_can_push_another_pair_out_of_reach",
+        &[
+            (Unit::Emu, 83_000),
+            (Unit::Interp, 41_000),
+            (Unit::Parse, 820_000),
+            (Unit::Compile, 83_000),
+        ],
+    ),
+    (
+        "every_algorithm_lifts_or_is_refused_as_the_table_states",
+        &[(Unit::Compile, 1_200_000), (Unit::Lift, 2_900)],
+    ),
+    (
+        "generated_programs_agree_with_r_mir",
+        &[
+            (Unit::Emu, 410_000),
+            (Unit::Interp, 34_000),
+            (Unit::Parse, 300_000),
+            (Unit::Compile, 510_000),
+        ],
+    ),
+    ("long_flat_body", &[(Unit::Parse, 1_100_000)]),
+    (
+        "suite_certificate_queries_are_built_and_the_same_on_every_build",
+        &[
+            (Unit::Query, 160_000_000),
+            (Unit::Compile, 1_100_000),
+            (Unit::Lift, 1_600),
+        ],
+    ),
+    (
+        "the_link_offset_field_is_used_to_its_exact_limit",
+        &[
+            (Unit::Emu, 82_000),
+            (Unit::Parse, 820_000),
+            (Unit::Compile, 82_000),
+        ],
+    ),
+    (
+        "the_pass_on_every_real_program",
+        &[
+            (Unit::Interp, 2_900_000),
+            (Unit::Parse, 15_000),
+            (Unit::Compile, 4_300_000),
+            (Unit::Lift, 770),
+        ],
+    ),
+    (
+        "vectors_on_the_three_engines",
+        &[
+            (Unit::Emu, 1_900_000),
+            (Unit::Interp, 110_000),
+            (Unit::Compile, 1_200_000),
+            (Unit::Lift, 2_900),
+        ],
+    ),
+    (
+        "wrong_or_costlier_operands_are_refused",
+        &[
+            (Unit::Interp, 2_500_000),
+            (Unit::Parse, 15_000),
+            (Unit::Compile, 7_000_000),
+            (Unit::Lift, 770),
+        ],
+    ),
+    // Tier 2
+    (
+        "tier2_a_wrong_far_branch_offset_is_caught",
+        &[
+            (Unit::Emu, 14_000_000),
+            (Unit::Interp, 330_000),
+            (Unit::Parse, 2_100_000),
+            (Unit::Compile, 210_000),
+        ],
+    ),
+    (
+        "tier2_each_conditional_pair_is_near_at_its_limit_and_far_past_it",
+        &[
+            (Unit::Emu, 1_200_000),
+            (Unit::Interp, 580_000),
+            (Unit::Parse, 3_300_000),
+            (Unit::Compile, 330_000),
+        ],
+    ),
+    (
+        "tier2_every_accepted_algorithm_agrees_on_the_sweep",
+        &[
+            (Unit::Emu, 430_000_000),
+            (Unit::Interp, 6_700_000),
+            (Unit::Compile, 1_200_000),
+            (Unit::Lift, 2_900),
+        ],
+    ),
+    (
+        "tier2_gnu_gzip_decodes_deflater_output",
+        &[(Unit::Deflate, 1_100_000)],
+    ),
+    ("tier2_mutated_examples", &[(Unit::Parse, 4_900_000)]),
+    (
+        "tier2_optimized_programs_run_as_the_originals",
+        &[
+            (Unit::Emu, 150_000_000),
+            (Unit::Interp, 6_700_000),
+            (Unit::Egraph, 3_300_000),
+            (Unit::Parse, 44_000),
+            (Unit::Compile, 8_400_000),
+            (Unit::Lift, 2_300),
+        ],
+    ),
+    (
+        "tier2_the_egraph_pass_on_every_real_program",
+        &[
+            (Unit::Interp, 6_600_000),
+            (Unit::Egraph, 6_400_000),
+            (Unit::Parse, 15_000),
+            (Unit::Compile, 9_200_000),
+            (Unit::Lift, 770),
+        ],
+    ),
+    (
+        "tier2_the_largest_programs_backend_back_queries_are_the_same_on_every_build",
+        &[
+            (Unit::Query, 130_000_000),
+            (Unit::Compile, 1_100_000),
+            (Unit::Lift, 1_600),
+        ],
+    ),
+    (
+        "tier2_the_largest_programs_backend_queries_are_the_same_on_every_build",
+        &[
+            (Unit::Query, 140_000_000),
+            (Unit::Compile, 1_100_000),
+            (Unit::Lift, 1_600),
+        ],
+    ),
+    (
+        "tier2_unrolled_loops_match_native",
+        &[(Unit::Interp, 340_000), (Unit::Lift, 3_800)],
+    ),
+];
+
+/// Each tier's limit on the sum of its tests' budgets.
+pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
+    (
+        1,
+        &[
+            (Unit::Emu, 3_200_000),
+            (Unit::Interp, 7_100_000),
+            (Unit::Query, 200_000_000),
+            (Unit::Parse, 4_900_000),
+            (Unit::Compile, 20_000_000),
+            (Unit::Lift, 12_000),
+        ],
+    ),
+    (
+        2,
+        &[
+            (Unit::Emu, 750_000_000),
+            (Unit::Interp, 27_000_000),
+            (Unit::Query, 340_000_000),
+            (Unit::Egraph, 13_000_000),
+            (Unit::Parse, 13_000_000),
+            (Unit::Compile, 27_000_000),
+            (Unit::Lift, 17_000),
+            (Unit::Deflate, 1_400_000),
+        ],
+    ),
+];

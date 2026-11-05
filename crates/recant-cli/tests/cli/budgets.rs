@@ -1,0 +1,189 @@
+//! The work budgets of the test tiers (scripts/ship/tiers.md, #173):
+//! every Tier 2 test, and each budgeted Tier 1 test, starts its budget
+//! from [`recant_meter::budgets::BUDGETS`]; each tier's budgets sum to no
+//! more than its limit in [`recant_meter::budgets::TIER_LIMITS`]; and no
+//! work escapes its test's account (a thread spawned without
+//! `recant_meter::carry`, a shared value built outside `recant_meter::Once`).
+
+use crate::tiers::{Test, root, sources, tests, tier, tier2_step};
+use recant_meter::budgets::{BUDGETS, TIER_LIMITS};
+use recant_meter::{UNITS, Unit};
+
+/// The line that starts a test's budget: the first of its body.
+const START: &str = "let _budget = recant_meter::budget!();";
+
+/// The tier sums past their limits: (tier, unit, sum, limit) for each
+/// unit of each tier whose budgets (`(tier, budget)`) sum past it.
+fn over(budgets: &[(u8, &[(Unit, u64)])], limits: &[(u8, &[(Unit, u64)])]) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in [1, 2] {
+        let limit = |u| {
+            let l = limits
+                .iter()
+                .find(|(k, _)| *k == t)
+                .map_or(&[][..], |l| l.1);
+            l.iter().find(|(x, _)| *x == u).map_or(0, |(_, n)| *n)
+        };
+        for u in UNITS {
+            let sum: u64 = budgets
+                .iter()
+                .filter(|(k, _)| *k == t)
+                .flat_map(|(_, b)| b.iter().filter(|(x, _)| *x == u))
+                .map(|(_, n)| n)
+                .sum();
+            println!("budgets: Tier {t} {u:?}: {sum} of {}", limit(u));
+            if sum > limit(u) {
+                out.push(format!(
+                    "Tier {t} {u:?}: budgets sum to {sum}, past {}",
+                    limit(u)
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The first line of the body of the test at `at` (`file:line` under
+/// `crates/`, the `fn` line).
+fn first_line(at: &str) -> String {
+    let (file, line) = at.rsplit_once(':').expect("file:line");
+    let path = root().join("crates").join(file);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    let n: usize = line.parse().expect("a line");
+    text.lines().nth(n).unwrap_or("").trim().to_string()
+}
+
+/// Every Tier 2 test has a budget; every budget is a Tier 1 or Tier 2
+/// test's, named once, whose body starts it; the budgets of each tier sum
+/// to no more than its limit.
+#[test]
+fn every_heavy_test_has_its_budget_within_its_tier() {
+    let filter = tier2_step().0;
+    let all = tests();
+    let named = |n: &str| -> Vec<&Test> { all.iter().filter(|t| t.name == n).collect() };
+    let mut tiered = Vec::new();
+    for (i, (name, b)) in BUDGETS.iter().enumerate() {
+        assert!(
+            BUDGETS[..i].iter().all(|(n, _)| n != name),
+            "{name}: two budgets"
+        );
+        let found = named(name);
+        assert_eq!(found.len(), 1, "{name}: one test of this name: {found:#?}");
+        let t = found[0];
+        let k = tier(t, &filter).filter(|k| *k > 0);
+        let k = k.unwrap_or_else(|| panic!("{name}: a budget on a test in no timed tier"));
+        assert_eq!(
+            first_line(&t.at),
+            START,
+            "{}: the budget starts its body",
+            t.at
+        );
+        tiered.push((k, *b));
+    }
+    for t in all.iter().filter(|t| tier(t, &filter) == Some(2)) {
+        assert!(
+            BUDGETS.iter().any(|(n, _)| *n == t.name),
+            "{}: a Tier 2 test with no budget",
+            t.at
+        );
+    }
+    let starts: usize = workspace_sources()
+        .iter()
+        .map(|(_, text)| text.matches("recant_meter::budget!()").count())
+        .sum();
+    assert_eq!(starts, BUDGETS.len(), "a budget started outside BUDGETS");
+    let over = over(&tiered, TIER_LIMITS);
+    assert!(over.is_empty(), "tier limits passed: {over:?}");
+}
+
+/// Every source file of the workspace's crates but recant-meter's own
+/// and this one (its near misses): its path under `crates/` and its text.
+fn workspace_sources() -> Vec<(String, String)> {
+    let crates = root().join("crates");
+    let mut files = Vec::new();
+    sources(&crates, &mut files);
+    files
+        .iter()
+        .filter(|f| !f.starts_with(crates.join("recant-meter")) && !f.ends_with(file!()))
+        .map(|f| {
+            let text = std::fs::read_to_string(f).unwrap_or_else(|e| panic!("{f:?}: {e}"));
+            let at = f.strip_prefix(&crates).unwrap_or(f).display().to_string();
+            (at, text)
+        })
+        .collect()
+}
+
+/// The places in `text` where work escapes the account of the thread
+/// that asks for it: a thread spawned with a closure not wrapped in
+/// `recant_meter::carry` (a process's `.spawn()` takes nothing), and a
+/// value shared between tests not built in a `recant_meter::Once`.
+fn escapes(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, _) in text.match_indices("spawn") {
+        let rest = &text[i + "spawn".len()..];
+        let rest = match rest.strip_prefix("_scoped(") {
+            Some(r) => r.split_once(',').map_or("", |(_, r)| r),
+            None => match rest.strip_prefix('(') {
+                Some(r) => r,
+                None => continue,
+            },
+        };
+        let rest = rest.trim_start();
+        if !rest.starts_with(')') && !rest.starts_with("recant_meter::carry(") {
+            out.push(format!(
+                "a thread spawned without carry: {:.40}",
+                &text[i..]
+            ));
+        }
+    }
+    for shared in ["OnceLock", "LazyLock", "lazy_static", "once_cell"] {
+        if text.contains(shared) {
+            out.push(format!(
+                "a shared value in {shared}, not recant_meter::Once"
+            ));
+        }
+    }
+    out
+}
+
+/// No source of the workspace lets work escape its test's account.
+#[test]
+fn no_work_escapes_its_account() {
+    let found: Vec<String> = workspace_sources()
+        .iter()
+        .flat_map(|(at, text)| escapes(text).into_iter().map(move |e| format!("{at}: {e}")))
+        .collect();
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+/// Near misses: an uncarried thread (scoped or not, on a builder) and a
+/// `OnceLock` escape; a carried one and a process do not; a tier whose
+/// budgets pass its limit by one, or that has no limit for a unit, is
+/// over.
+#[test]
+fn each_kind_of_escape_and_overrun_is_caught() {
+    let bad = [
+        "s.spawn(|| work())",
+        "std::thread::spawn(move || {",
+        "b.spawn_scoped(s, || parse(src))",
+        "static X: OnceLock<u8> = OnceLock::new();",
+    ];
+    for b in bad {
+        assert_eq!(escapes(b).len(), 1, "{b}");
+    }
+    let good = [
+        "s.spawn(recant_meter::carry(|| work()))",
+        "b.spawn_scoped(s, recant_meter::carry(|| parse(src)))",
+        "Command::new(z3).spawn()",
+    ];
+    for g in good {
+        assert!(escapes(g).is_empty(), "{g}");
+    }
+    let limits: &[(u8, &[(Unit, u64)])] = &[(1, &[(Unit::Emu, 10)]), (2, &[(Unit::Emu, 10)])];
+    let fits: &[(u8, &[(Unit, u64)])] = &[(1, &[(Unit::Emu, 4)]), (1, &[(Unit::Emu, 6)])];
+    assert!(over(fits, limits).is_empty());
+    let past: &[(u8, &[(Unit, u64)])] = &[(2, &[(Unit::Emu, 5)]), (2, &[(Unit::Emu, 6)])];
+    assert_eq!(over(past, limits).len(), 1);
+    let unlimited: &[(u8, &[(Unit, u64)])] = &[(1, &[(Unit::Query, 1)])];
+    assert_eq!(over(unlimited, limits).len(), 1);
+}

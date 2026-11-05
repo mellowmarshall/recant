@@ -156,7 +156,7 @@ fn entries_written_at_once_are_whole() {
     std::thread::scope(|s| {
         for i in 0..8 {
             let (c, q) = (&c, &q);
-            s.spawn(move || {
+            s.spawn(recant_meter::carry(move || {
                 for _ in 0..25 {
                     let a = if i % 2 == 0 { "unsat" } else { "timeout" };
                     c.store(q, 10, &answers(&["sat", a])).expect("stored");
@@ -165,7 +165,7 @@ fn entries_written_at_once_are_whole() {
                         got == answers(&["sat", "unsat"]) || got == answers(&["sat", "timeout"])
                     );
                 }
-            });
+            }));
         }
     });
     let names: Vec<String> = std::fs::read_dir(&dir)

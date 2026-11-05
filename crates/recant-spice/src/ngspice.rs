@@ -103,13 +103,13 @@ fn wait(
     limit: Option<Duration>,
 ) -> std::io::Result<(Option<std::process::ExitStatus>, String)> {
     let pipe = |r: Option<Box<dyn std::io::Read + Send>>| {
-        std::thread::spawn(move || {
+        std::thread::spawn(recant_meter::carry(move || {
             let mut b = Vec::new();
             if let Some(mut r) = r {
                 let _ = r.read_to_end(&mut b);
             }
             b
-        })
+        }))
     };
     let out = pipe(child.stdout.take().map(|p| Box::new(p) as _));
     let err = pipe(child.stderr.take().map(|p| Box::new(p) as _));
@@ -270,7 +270,7 @@ mod tests {
         static DONE: AtomicUsize = AtomicUsize::new(0);
         let threads: Vec<_> = (0..8)
             .map(|_| {
-                std::thread::spawn(|| {
+                std::thread::spawn(recant_meter::carry(|| {
                     for _ in 0..50 {
                         let _slot = LIMIT.acquire();
                         let n = NOW.fetch_add(1, Ordering::SeqCst) + 1;
@@ -279,7 +279,7 @@ mod tests {
                         NOW.fetch_sub(1, Ordering::SeqCst);
                     }
                     DONE.fetch_add(1, Ordering::SeqCst);
-                })
+                }))
             })
             .collect();
         for t in threads {

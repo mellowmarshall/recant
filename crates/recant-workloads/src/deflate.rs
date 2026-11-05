@@ -287,6 +287,9 @@ fn write_block(w: &mut BitWriter, kind: BlockKind, raw: &[u8], tokens: &[Token],
 
 /// Plan and write the whole stream.
 fn encode(data: &[u8], params: Params) -> (Vec<u8>, Vec<BlockPlan>) {
+    // the bytes compressed (recant-meter, scripts/ship/tiers.md; std only)
+    #[cfg(feature = "std")]
+    recant_meter::charge(recant_meter::Unit::Deflate, data.len() as u64);
     let mut w = BitWriter::at_offset(0);
     let mut m = Matcher::new(data);
     let mut plans = Vec::new();

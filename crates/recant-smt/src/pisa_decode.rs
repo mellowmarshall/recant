@@ -14,7 +14,6 @@
 //! is an error, never a guess.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 /// The ISA spec.
 const ISA: &str = include_str!("../../../spec/isa/isa.bend");
@@ -331,7 +330,7 @@ fn bits(w: u32, lo: u32, width: u32) -> u32 {
 
 /// The table read from the spec, once per process.
 fn table() -> Result<&'static [Format], String> {
-    static TABLE: OnceLock<Result<Vec<Format>, String>> = OnceLock::new();
+    static TABLE: recant_meter::Once<Result<Vec<Format>, String>> = recant_meter::Once::new();
     TABLE
         .get_or_init(formats)
         .as_ref()

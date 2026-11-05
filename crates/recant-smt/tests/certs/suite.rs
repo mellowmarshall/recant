@@ -201,6 +201,7 @@ fn digest(fs: &[Forms]) -> Vec<u64> {
 /// of [`LARGE`]). The refusals are printed for the record.
 #[test]
 fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
+    let _budget = recant_meter::budget!();
     let all = accepted();
     // one algorithm at a time: the unrolled ones' queries are tens of MB
     let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
@@ -247,6 +248,7 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_the_largest_programs_backend_queries_are_the_same_on_every_build() {
+    let _budget = recant_meter::budget!();
     large_built_twice(Which::Backend);
 }
 
@@ -255,6 +257,7 @@ fn tier2_the_largest_programs_backend_queries_are_the_same_on_every_build() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_the_largest_programs_backend_back_queries_are_the_same_on_every_build() {
+    let _budget = recant_meter::budget!();
     large_built_twice(Which::BackendBack);
 }
 
@@ -271,7 +274,7 @@ fn large_built_twice(which: Which) {
     );
     for x in &large {
         let (first, second) = std::thread::scope(|s| {
-            let first = s.spawn(|| digest(&claims(&[x], which).0));
+            let first = s.spawn(recant_meter::carry(|| digest(&claims(&[x], which).0)));
             let second = digest(&claims(&[x], which).0);
             (first.join().expect("the first build"), second)
         });

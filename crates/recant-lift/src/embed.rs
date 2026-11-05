@@ -122,6 +122,10 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
         for u in &plan {
             g = unroll::unroll(&g, &unroll::find(&g, &u.block)?, u.times)?;
         }
+        // the instructions of each attempt, unrolled, charged once
+        // (recant-meter, scripts/ship/tiers.md)
+        let insts = g.blocks.iter().map(|b| b.phis.len() + b.insts.len() + 1);
+        recant_meter::charge(recant_meter::Unit::Lift, insts.sum::<usize>() as u64);
         let (e, at) = match build(&g, plan.clone()) {
             Ok(l) => return Ok(l),
             Err(failed) => failed,

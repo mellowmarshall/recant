@@ -179,6 +179,7 @@ fn agrees(what: &str, checked: &wf::Checked, c: &Compiled, start: &[u32]) {
 #[test]
 #[ignore = "tier2"]
 fn tier2_each_conditional_pair_is_near_at_its_limit_and_far_past_it() {
+    let _budget = recant_meter::budget!();
     for k in kinds() {
         let n = at_limit(&k);
         let (m, c) = build(&k, n);
@@ -210,6 +211,7 @@ fn tier2_each_conditional_pair_is_near_at_its_limit_and_far_past_it() {
 /// `SAssert` on the same stores.
 #[test]
 fn a_false_assertion_in_a_far_form_stops_on_the_condition_register() {
+    let _budget = recant_meter::budget!();
     let [fwd_bnz, _, fwd_cbnz, _] = kinds();
     let n = at_limit(&fwd_cbnz) + 1;
     let (m, c) = build(&fwd_cbnz, n);
@@ -286,6 +288,7 @@ fn overlapping(e: usize) -> (Module, Compiled) {
 /// both ways.
 #[test]
 fn a_far_label_can_push_another_pair_out_of_reach() {
+    let _budget = recant_meter::budget!();
     let entry = |c: &Compiled| max(offsets(c, false));
     let (_, one) = overlapping(1);
     assert!(far_labels(&one).is_empty());
@@ -359,6 +362,7 @@ fn far_labels_beside_a_stub_run_and_assert_as_r_mir() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_a_wrong_far_branch_offset_is_caught() {
+    let _budget = recant_meter::budget!();
     let mut programs: Vec<(String, Module, Compiled, Vec<Vec<u32>>)> = kinds()
         .iter()
         .map(|k| {

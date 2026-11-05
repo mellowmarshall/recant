@@ -280,6 +280,8 @@ fn finish(layout: Layout, e: flow::Emitted) -> Result<Compiled, Error> {
     // the assembler checks the BRA/CBRA offsets; an ADDI immediate it takes
     // up to 65535, so check the link offsets here
     let program = assemble(&asm).map_err(|e| too_far(e.to_string()))?;
+    // the instructions emitted, charged once (recant-meter, scripts/ship/tiers.md)
+    recant_meter::charge(recant_meter::Unit::Compile, program.lines.len() as u64);
     for (to, from) in e.links {
         let at = |l: &str| program.labels.get(l).map(|&i| i64::from(i));
         let (Some(a), Some(b)) = (at(&to), at(&from)) else {

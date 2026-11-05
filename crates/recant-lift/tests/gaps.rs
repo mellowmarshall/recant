@@ -18,7 +18,6 @@ use recant_backend::exec::Outcome;
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::llvm::{Intrinsic, Op, Operand};
 use recant_lift::{Error, Lifted, Unrolled};
-use std::sync::OnceLock;
 use support::{check, words};
 
 /// The fixture's source.
@@ -29,7 +28,7 @@ const SOURCE: &str = concat!(
 
 /// Its IR, compiled once per test binary as the crate `gaps`.
 fn ir() -> &'static str {
-    static IR: OnceLock<String> = OnceLock::new();
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| support::ir::compile_crate(SOURCE, "gaps", 0))
 }
 
@@ -149,6 +148,7 @@ fn divisions_match_native() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_unrolled_loops_match_native() {
+    let _budget = recant_meter::budget!();
     let bounds = [
         ("gaps::ops_pow", "bb2", 33),
         ("gaps::ops_branch_loop", "bb2", 33),

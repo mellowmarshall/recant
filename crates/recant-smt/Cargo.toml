@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+recant-meter = { path = "../recant-meter" }
 recant-backend = { path = "../recant-backend" }
 recant-emu = { path = "../recant-emu" }
 recant-lift = { path = "../recant-lift" }

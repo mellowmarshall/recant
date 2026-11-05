@@ -5,7 +5,6 @@
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::OnceLock;
 
 /// The fixture crate's source.
 const FIXTURE: &str = concat!(
@@ -43,6 +42,6 @@ pub fn compile_crate(source: &str, name: &str, debuginfo: u8) -> String {
 
 /// The fixture's IR without debug info, compiled once per test binary.
 pub fn ir() -> &'static str {
-    static IR: OnceLock<String> = OnceLock::new();
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| compile(0))
 }

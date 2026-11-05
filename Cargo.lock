@@ -7,6 +7,7 @@ name = "recant-backend"
 version = "0.1.0"
 dependencies = [
  "recant-emu",
+ "recant-meter",
  "recant-mir",
  "recant-syntax",
 ]
@@ -31,6 +32,7 @@ version = "0.1.0"
 dependencies = [
  "recant-backend",
  "recant-emu",
+ "recant-meter",
  "recant-mir",
  "recant-opt",
  "recant-smt",
@@ -40,6 +42,9 @@ dependencies = [
 [[package]]
 name = "recant-emu"
 version = "0.1.0"
+dependencies = [
+ "recant-meter",
+]
 
 [[package]]
 name = "recant-engine"
@@ -63,6 +68,7 @@ dependencies = [
  "recant-emu",
  "recant-lift-kernels",
  "recant-lift-suite",
+ "recant-meter",
  "recant-mir",
  "recant-syntax",
 ]
@@ -76,9 +82,14 @@ name = "recant-lift-suite"
 version = "0.1.0"
 
 [[package]]
+name = "recant-meter"
+version = "0.1.0"
+
+[[package]]
 name = "recant-mir"
 version = "0.1.0"
 dependencies = [
+ "recant-meter",
  "recant-syntax",
 ]
 
@@ -87,6 +98,7 @@ name = "recant-opt"
 version = "0.1.0"
 dependencies = [
  "recant-backend",
+ "recant-meter",
  "recant-mir",
  "recant-syntax",
 ]
@@ -104,6 +116,7 @@ dependencies = [
  "recant-lift",
  "recant-lift-kernels",
  "recant-lift-suite",
+ "recant-meter",
  "recant-mir",
  "recant-opt",
  "recant-syntax",
@@ -112,11 +125,20 @@ dependencies = [
 [[package]]
 name = "recant-spice"
 version = "0.1.0"
+dependencies = [
+ "recant-meter",
+]
 
 [[package]]
 name = "recant-syntax"
 version = "0.1.0"
+dependencies = [
+ "recant-meter",
+]
 
 [[package]]
 name = "recant-workloads"
 version = "0.1.0"
+dependencies = [
+ "recant-meter",
+]

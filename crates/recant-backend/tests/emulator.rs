@@ -192,6 +192,7 @@ fn shuffled(m: &Module, seed: u64) -> Module {
 /// lowering and shuffled.
 #[test]
 fn generated_programs_agree_with_r_mir() {
+    let _budget = recant_meter::budget!();
     // [finished, SAssert, SFuel] for forward and backward runs
     let mut seen = [[0usize; 3]; 2];
     // the SFuel runs again at fuel and budget GENEROUS

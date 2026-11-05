@@ -136,13 +136,13 @@ fn pisa_encoding_agrees_with_the_emulator_from_constant_machines() {
     let (seen, runs) = std::thread::scope(|s| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
-                s.spawn(|| {
+                s.spawn(recant_meter::carry(|| {
                     let (mut seen, mut runs) = (Seen::default(), 0);
                     while let Some(b) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
                         runs += runs_of(b, &mut seen);
                     }
                     (seen, runs)
-                })
+                }))
             })
             .collect();
         let mut total = (Seen::default(), 0);

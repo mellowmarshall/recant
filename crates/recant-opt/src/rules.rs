@@ -8,7 +8,6 @@
 //! literal (`crate::egraph`), computed by `recant_mir::eval`.
 
 use crate::pattern::Rule;
-use std::sync::OnceLock;
 
 /// The rules as text: name, left side, right side, conditions.
 pub const TEXT: &[(&str, &str, &str, &[&str])] = &[
@@ -264,7 +263,7 @@ pub const TEXT: &[(&str, &str, &str, &[&str])] = &[
 
 /// The rules, read from [`TEXT`] once.
 pub fn rules() -> &'static [Rule] {
-    static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
+    static RULES: recant_meter::Once<Vec<Rule>> = recant_meter::Once::new();
     RULES.get_or_init(|| {
         TEXT.iter()
             .map(|(n, l, r, c)| Rule::parse(n, l, r, c).unwrap_or_else(|e| panic!("{e}")))

@@ -732,8 +732,10 @@ folding is not a rule: it is `recant_mir::eval` itself.
 
 ## Tests
 
-`tests/certs` is one test binary. The tests that run the solver are
-`#[ignore]`; run them with
+`tests/certs` is one test binary. Routine `cargo test` runs the tests
+that need no solver. The `#[ignore]` ones are the tests that run the
+solver, and one that does not but is too slow for routine runs (`LARGE`
+in `tests/certs/suite.rs`). Run them with
 `cargo test -p recant-smt --test certs -- --ignored --nocapture` once
 `scripts/smt/setup.sh` has fetched Z3. Two `lower` tests also run Bend 2
 (`recant_syntax::corebend` says where it looks), and so does a refuted

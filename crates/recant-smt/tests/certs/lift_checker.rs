@@ -9,8 +9,9 @@ use crate::support::{accepted, demangled, ir, lifted};
 use recant_lift::Lifted;
 use recant_lift::rules::{Form, Pre, RULES, Rule, rule};
 use recant_smt::cert::{self, Outcome};
+use recant_smt::lift_cfg::inv;
 use recant_smt::lift_rules::{self, matched_in};
-use recant_smt::lift_struct::{Found, check, inv};
+use recant_smt::lift_struct::{Found, check};
 use recant_smt::llvm_ir::{self, Func};
 use recant_syntax::ast::{Expr, ExprKind, StmtKind};
 

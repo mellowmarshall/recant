@@ -13,6 +13,7 @@ pub mod core_terms;
 mod core_terms_read;
 mod core_terms_wf;
 pub mod core_word;
+pub mod lift_cfg;
 pub mod lift_rules;
 pub mod lift_split;
 pub mod lift_struct;

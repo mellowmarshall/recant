@@ -24,7 +24,7 @@ use recant_mir::wf;
 use recant_opt::{cost, pipeline};
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::solver::Z3;
-use recant_smt::{backend_cert, sim_backend, sim_lift};
+use recant_smt::{backend_cert, lift_struct, sim_backend, sim_lift};
 
 /// The iteration budget of an interpreter run.
 const BUDGET: u32 = 1 << 12;
@@ -105,9 +105,20 @@ fn claims(all: &[&Accepted], which: Which) -> (Vec<Forms>, usize, usize) {
         let widths = (l.out(), l.out_width);
         let s = |e: &dyn std::fmt::Display| e.to_string();
         if matches!(which, Which::Lift | Which::All) {
-            out.push(Forms {
-                whole: whole(&|| cert::lift(&x.func, &c, &l.inputs, widths, &n).map_err(|e| s(&e))),
-                sim: or(sim_lift::lift(&x.func, l, &n).map_err(|e| s(&e))),
+            // a loop-free program: the structural check and its rule
+            // lemmas (#178); the whole-function `lift` is the audit run's
+            // cross-check (tests/backend_audit)
+            out.push(match free && l.unrolled.is_empty() {
+                true => Forms {
+                    whole: None,
+                    sim: or(lift_struct::certificate(&x.func, l, &n)),
+                },
+                false => Forms {
+                    whole: whole(&|| {
+                        cert::lift(&x.func, &c, &l.inputs, widths, &n).map_err(|e| s(&e))
+                    }),
+                    sim: or(sim_lift::lift(&x.func, l, &n).map_err(|e| s(&e))),
+                },
             });
         }
         if matches!(which, Which::Backend | Which::All) {

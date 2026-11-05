@@ -143,7 +143,7 @@ pub const LONG: &[(&str, Claim, &str)] = &[
     (
         "suite suite::arith::isqrt",
         Claim::Lift,
-        "16 unrolled iterations of a square root by bits: its exact form proves in about 58 s",
+        "16 unrolled iterations of a square root by bits: its exact form proves in about 58 s (the audit run's cross-check only: the suite proves its structural form, #178)",
     ),
     (
         "suite suite::arith::isqrt",

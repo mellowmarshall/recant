@@ -118,6 +118,13 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
         // the loops the lifter unrolled, unrolled by the checker
         let f = llvm_unroll::by(&f, &l.unrolled).unwrap_or_else(|e| panic!("{what}: {e}"));
         let c = l.checked().expect("checked");
+        if l.headers.is_empty() && l.unrolled.is_empty() {
+            // the structural check and its rule lemmas (#178); the
+            // whole-function form is the audit run's (tests/backend_audit)
+            let s = recant_smt::lift_struct::certificate(&f, &l, &what);
+            certs.push(s.unwrap_or_else(|e| panic!("{e}")));
+            continue;
+        }
         match cert::lift(&f, &c, &l.inputs, (l.out(), l.out_width), &what) {
             Ok(cert) => certs.push(cert),
             Err(LiftError::Loop(e)) => refused.push(format!("{what}: {e}")),

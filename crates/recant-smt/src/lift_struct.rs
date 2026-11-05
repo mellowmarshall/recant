@@ -33,12 +33,14 @@
 //! prove the lowering against core.bend).
 
 use crate::cert::{Certificate, Claim};
+pub use crate::lift_cfg::inv;
+use crate::lift_cfg::{defined, ipdoms};
 use crate::lift_rules::{self, Matched, Template, operand, scratch};
 use crate::llvm_ir::{Arg as LArg, Func, Term};
 use recant_lift::Lifted;
 use recant_lift::ops;
 use recant_syntax::ast::{Expr, Stmt, StmtKind, UpdateOp};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What a check found.
 #[derive(Clone, Debug, Default)]
@@ -67,112 +69,6 @@ struct St<'a> {
 struct Path {
     env: HashMap<String, String>,
     written: HashSet<String>,
-}
-
-/// The immediate post-dominator of each block of the acyclic `f`;
-/// refused on a cycle.
-fn ipdoms(f: &Func, index: &HashMap<&str, usize>) -> Result<Vec<Option<usize>>, String> {
-    let n = f.blocks.len();
-    let succ = |b: usize| -> Result<Vec<usize>, String> {
-        let ls: Vec<&String> = match &f.blocks[b].term {
-            Term::Br(l) => vec![l],
-            Term::CondBr(_, t, e) => vec![t, e],
-            Term::Ret(_) | Term::Beyond => vec![],
-        };
-        ls.iter()
-            .map(|l| {
-                index
-                    .get(l.as_str())
-                    .copied()
-                    .ok_or(format!("no block `%{l}`"))
-            })
-            .collect()
-    };
-    // post-order by depth-first search, refusing a back edge
-    let (mut state, mut post) = (vec![0u8; n], Vec::new());
-    let mut stack = vec![(0usize, false)];
-    while let Some((b, done)) = stack.pop() {
-        if done {
-            state[b] = 2;
-            post.push(b);
-            continue;
-        }
-        match state[b] {
-            1 => return Err(format!("a cycle through `%{}`", f.blocks[b].label)),
-            2 => continue,
-            _ => {}
-        }
-        state[b] = 1;
-        stack.push((b, true));
-        for s in succ(b)? {
-            match state[s] {
-                1 => return Err(format!("a loop at `%{}`", f.blocks[s].label)),
-                0 => stack.push((s, false)),
-                _ => {}
-            }
-        }
-    }
-    let mut pdom: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n + 1];
-    pdom[n].insert(n);
-    for &b in &post {
-        let ss = succ(b)?;
-        let mut set = match ss.first() {
-            None => pdom[n].clone(),
-            Some(&s0) => ss.iter().fold(pdom[s0].clone(), |acc, s| {
-                acc.intersection(&pdom[*s]).copied().collect()
-            }),
-        };
-        set.insert(b);
-        pdom[b] = set;
-    }
-    Ok((0..n)
-        .map(|b| {
-            pdom[b]
-                .iter()
-                .filter(|p| **p != b)
-                .max_by_key(|p| pdom[**p].len())
-                .copied()
-                .filter(|p| *p != n)
-        })
-        .collect())
-}
-
-/// core.bend's `inv` of a statement list: each inverted, in reverse.
-pub fn inv(body: &[Stmt]) -> Vec<Stmt> {
-    body.iter()
-        .rev()
-        .map(|s| Stmt {
-            span: s.span,
-            kind: match &s.kind {
-                StmtKind::Update { op, x, e } => StmtKind::Update {
-                    op: match op {
-                        UpdateOp::Add => UpdateOp::Sub,
-                        UpdateOp::Sub => UpdateOp::Add,
-                        UpdateOp::Xor => UpdateOp::Xor,
-                        UpdateOp::Rotl => UpdateOp::Rotr,
-                        UpdateOp::Rotr => UpdateOp::Rotl,
-                    },
-                    x: x.clone(),
-                    e: e.clone(),
-                },
-                StmtKind::If { c, t, f, d } => StmtKind::If {
-                    c: d.clone(),
-                    t: inv(t),
-                    f: inv(f),
-                    d: c.clone(),
-                },
-                StmtKind::Loop { a, b, r, c } => StmtKind::Loop {
-                    a: c.clone(),
-                    b: inv(b),
-                    r: inv(r),
-                    c: a.clone(),
-                },
-                StmtKind::Call(p) => StmtKind::Uncall(p.clone()),
-                StmtKind::Uncall(p) => StmtKind::Call(p.clone()),
-                k @ (StmtKind::Skip | StmtKind::Swap(..)) => k.clone(),
-            },
-        })
-        .collect()
 }
 
 fn xor(x: &str, e: Expr) -> Stmt {
@@ -501,16 +397,6 @@ pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
     Ok(Found {
         lemmas: st.lemmas.into_values().collect(),
         instances: st.instances,
-    })
-}
-
-/// The values `f` defines.
-fn defined(f: &Func) -> impl Iterator<Item = &String> {
-    f.blocks.iter().flat_map(|b| {
-        b.phis
-            .iter()
-            .map(|p| &p.name)
-            .chain(b.insts.iter().filter_map(|i| i.name.as_ref()))
     })
 }
 

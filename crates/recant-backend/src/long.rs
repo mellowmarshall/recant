@@ -6,8 +6,8 @@
 //! `ADDI r31, c - p; p: SWAPBR r31; ADDI r31, e - p` for the callee's entry
 //! `c` and exit `e`. A long call (`call-up` when the callee lies after the
 //! site, `call-down` before it) adds the same two offsets to r31 with more
-//! `ADDI`s, and nothing else changes: `k / 32767` chunks of 32767 (or
-//! -32767), then `c - p - k` (or `+ k`) before the `SWAPBR`; after it
+//! `ADDI`s, and nothing else changes: `k / n` chunks of `n` (or `-n`, `n`
+//! being [`flows::CHUNK`]), then `c - p - k` (or `+ k`) before the `SWAPBR`; after it
 //! `e - c`, the same rest again, and the same chunks. So r31 holds `c - p`
 //! at the `SWAPBR` going out, and `p - e` from the return becomes 0 again:
 //! the link discipline of the near call, both ways. `e - c` is the callee's
@@ -23,7 +23,7 @@
 use crate::Error;
 use crate::emitted::Emitted;
 use crate::far::{self, Far};
-use crate::rules::flows::FlowInst;
+use crate::rules::flows::{self, FlowInst};
 use recant_emu::asm::labels;
 use recant_emu::asm_operand::Labels;
 use recant_emu::isa::Reg;
@@ -36,8 +36,8 @@ pub type Long = BTreeMap<String, i64>;
 /// No long calls.
 pub const NONE: &Long = &BTreeMap::new();
 
-/// The size of one chunk.
-const CHUNK: i64 = 32767;
+/// The size of one chunk (the template table's).
+const CHUNK: i64 = flows::CHUNK as i64;
 
 /// A call site: the callee's entry and exit and the site (`SWAPBR`) asm
 /// labels.

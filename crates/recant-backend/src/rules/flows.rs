@@ -39,8 +39,9 @@ pub struct Path {
 /// lines that starts at its first line's asm label. In a line, `{r}` is a
 /// register role (`c` the condition register, `lk` the link r31, `sp` the
 /// stack pointer r30), `{x}` a label role, and `{k}` the immediate; a
-/// line `{x}: ...` defines label `x` there. A line `{k}/N ins` is `ins`
-/// written `k / N` times (`k` must be a multiple of `N`).
+/// line `{x}: ...` defines label `x` there. A line `{k}* ins` is `ins`
+/// written `k / {chunk}` times, `{chunk}` being [`CHUNK`] (`k` must be
+/// a multiple of it).
 #[derive(Clone, Copy)]
 pub struct Flow {
     /// Its name, which an instance cites.
@@ -60,6 +61,10 @@ pub struct Flow {
     /// template.
     pub links: &'static [LinkAdd],
 }
+
+/// The chunk of a long call's `ADDI`s (`{chunk}` in a template): the largest
+/// signed 16-bit immediate whose negation is one too.
+pub const CHUNK: u32 = 32767;
 
 /// A place in a piece of a flow template, for a [`LinkAdd`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,12 +252,12 @@ pub const FLOWS: &[Flow] = &[
         roles: &["lk"],
         labels: &["entry", "exit", "site"],
         pieces: &[&[
-            "{k}/32767 ADDI {lk}, 32767",
+            "{k}* ADDI {lk}, {chunk}",
             "ADDI {lk}, {entry} - {site} - {k}",
             "{site}: SWAPBR {lk}",
             "ADDI {lk}, {exit} - {entry}",
             "ADDI {lk}, {entry} - {site} - {k}",
-            "{k}/32767 ADDI {lk}, 32767",
+            "{k}* ADDI {lk}, {chunk}",
         ]],
         paths: &[],
         links: LONG_LINKS,
@@ -262,12 +267,12 @@ pub const FLOWS: &[Flow] = &[
         roles: &["lk"],
         labels: &["entry", "exit", "site"],
         pieces: &[&[
-            "{k}/32767 ADDI {lk}, -32767",
+            "{k}* ADDI {lk}, -{chunk}",
             "ADDI {lk}, {entry} - {site} + {k}",
             "{site}: SWAPBR {lk}",
             "ADDI {lk}, {exit} - {entry}",
             "ADDI {lk}, {entry} - {site} + {k}",
-            "{k}/32767 ADDI {lk}, -32767",
+            "{k}* ADDI {lk}, -{chunk}",
         ]],
         paths: &[],
         links: LONG_LINKS,
@@ -389,13 +394,12 @@ impl FlowInst {
         }
         let mut lines = Vec::new();
         for line in f.pieces.get(i)?.iter() {
-            match line.strip_prefix("{k}/").and_then(|r| r.split_once(' ')) {
-                Some((n, ins)) => {
-                    let n: u32 = n.parse().ok().filter(|n| *n > 0)?;
-                    if !self.k.is_multiple_of(n) {
+            match line.strip_prefix("{k}* ") {
+                Some(ins) => {
+                    if !self.k.is_multiple_of(CHUNK) {
                         return None;
                     }
-                    lines.extend(std::iter::repeat_n(ins, (self.k / n) as usize));
+                    lines.extend(std::iter::repeat_n(ins, (self.k / CHUNK) as usize));
                 }
                 None => lines.push(*line),
             }
@@ -406,7 +410,9 @@ impl FlowInst {
                 Some((d, ins)) => (Some(d), ins),
                 None => (None, line),
             };
-            let mut l = ins.replace("{k}", &self.k.to_string());
+            let mut l = ins
+                .replace("{k}", &self.k.to_string())
+                .replace("{chunk}", &CHUNK.to_string());
             for (role, reg) in f.roles.iter().zip(&self.regs) {
                 l = l.replace(&format!("{{{role}}}"), &reg.to_string());
             }

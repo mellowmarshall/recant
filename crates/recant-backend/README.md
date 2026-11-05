@@ -209,15 +209,15 @@ A near call adds `entry - site` to r31 before its `SWAPBR` and
 either offset does not fit a signed 16-bit immediate, the call is long
 (`long`): `call-up` when the callee lies after the site, `call-down`
 before it, in the one template table (`rules::flows::FLOWS`). With `k` a
-multiple of 32767 (`k / 32767` chunks):
+multiple of the chunk `n` (`rules::flows::CHUNK`, 32767; `k / n` chunks):
 
 ```text
-    ADDI r31, 32767            ; k / 32767 times (call-down: -32767)
+    ADDI r31, n                ; k / n times (call-down: -n)
     ADDI r31, entry - site - k ; call-down: + k
 site: SWAPBR r31
     ADDI r31, exit - entry     ; the callee's own exit offset
     ADDI r31, entry - site - k
-    ADDI r31, 32767            ; k / 32767 times
+    ADDI r31, n                ; k / n times
 ```
 
 Going out, r31 is 0 and becomes `entry - site` at the `SWAPBR`, as in
@@ -227,8 +227,8 @@ chunks: `exit - site` in all, so r31 is 0 again. Only r31 changes and
 only by `ADDI`, so the code runs backward as exactly, and the link
 discipline of R-CALL holds both ways. No other register, no data word and
 no new instruction is used; `exit - entry` already fits, because the
-callee's exit code needs it. A template line `{k}/32767 ins` is `ins`
-written `k / 32767` times (`FlowInst::piece_with`).
+callee's exit code needs it. A template line `{k}* ins` is `ins` written
+`k / n` times (`FlowInst::piece_with`).
 
 `long::fixpoint` makes a call long, with the fewest chunks whose rest
 fits, when its offsets do not fit as it is, together with the far labels
@@ -236,7 +236,8 @@ fits, when its offsets do not fit as it is, together with the far labels
 and a call's chunks only grow, and this ends. `compile` checks each long
 call's rest again. A program whose calls fit is emitted as before, byte
 for byte. Its two stretches (to the `SWAPBR`, and after it) are proved of
-each placed instance by recant-smt (`backend_link`).
+each placed instance by recant-smt (`backend_link`); the simulation
+certificate runs the long call's words too.
 
 ## Calls and uncall
 

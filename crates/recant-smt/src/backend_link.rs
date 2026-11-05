@@ -12,7 +12,11 @@
 //! reaches the stretch's end with BR 0, r31 plus the offset, and every
 //! other register and data word unchanged. So the long call does what the
 //! near one does to the link register, both ways (each stretch is
-//! straight-line code), and the simulation certificate runs its words.
+//! straight-line code). The simulation certificate (`backend-sim`,
+//! `backend-back`) is the proof of the whole program: it runs the long
+//! call's words as it runs the near call's, so a wrong long call fails it
+//! too. The lemma states the long call's own meaning once per instance,
+//! without that certificate, as the branch pairs' lemmas do.
 
 use crate::backend_flow::{Placed, words};
 use crate::cert::{Certificate, Claim, two_checks};

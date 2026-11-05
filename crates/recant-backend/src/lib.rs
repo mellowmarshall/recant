@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod emitted;
 pub mod exec;
 pub mod far;
 pub mod flow;
@@ -247,22 +248,15 @@ pub fn compile(c: &Checked) -> Result<Compiled, Error> {
 
 /// The emitted code of every target, in the order they are found from
 /// `main`, with the far labels [`far::fixpoint`] chooses.
-fn emit(m: &Module, layout: Layout) -> Result<flow::Emitted, Error> {
+fn emit(m: &Module, layout: Layout) -> Result<emitted::Emitted, Error> {
     far::fixpoint(|far| emit_with(m, layout, far))
 }
 
 /// The emitted code of every target, with the labels in `far` in the far
 /// form.
-fn emit_with(m: &Module, layout: Layout, far: &far::Far) -> Result<flow::Emitted, Error> {
+fn emit_with(m: &Module, layout: Layout, far: &far::Far) -> Result<emitted::Emitted, Error> {
     let mut found = vec![Target::Main];
-    let mut all = flow::Emitted {
-        text: String::new(),
-        links: Vec::new(),
-        slots: 0,
-        shorts: Vec::new(),
-        steps: Vec::new(),
-        flows: Vec::new(),
-    };
+    let mut all = emitted::Emitted::default();
     let mut k = 0;
     while let Some(&t) = found.get(k) {
         k += 1;
@@ -270,13 +264,7 @@ fn emit_with(m: &Module, layout: Layout, far: &far::Far) -> Result<flow::Emitted
             continue;
         };
         all.text += &format!("; {} ({})\n", t.prefix(), code.name);
-        let e = flow::ProcCode::emit(&code, t, layout, far)?;
-        all.text += &e.text;
-        all.links.extend(e.links);
-        all.shorts.extend(e.shorts);
-        all.steps.extend(e.steps);
-        all.flows.extend(e.flows);
-        all.slots = all.slots.max(e.slots);
+        all.push(flow::ProcCode::emit(&code, t, layout, far)?);
         for c in callees(&code) {
             if !found.contains(&c) {
                 found.push(c);
@@ -287,7 +275,7 @@ fn emit_with(m: &Module, layout: Layout, far: &far::Far) -> Result<flow::Emitted
 }
 
 /// Assemble the emitted code under its header, and check the offsets.
-fn finish(layout: Layout, e: flow::Emitted) -> Result<Compiled, Error> {
+fn finish(layout: Layout, e: emitted::Emitted) -> Result<Compiled, Error> {
     let header = format!(
         "; R-MIR compiled by recant-backend: {layout}\n.mem {}\n",
         layout.mem_words()

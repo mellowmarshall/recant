@@ -108,16 +108,19 @@ in the reading or the synthesis made wrong in a file no certificate has
 seen. Regions are rewritten from the last to the first, so
 the indices of the others stay.
 
-**Costing by procedure (#185).** A candidate changes one procedure, so
+**Costing by block (#185).** A candidate changes one procedure, so
 each pass costs it against the module it rewrites (`cost::Costed`):
-only that procedure's targets (forward and inverted, or `main`) are
-compiled again, and the other targets' instruction counts are kept
-(`recant_backend::size`). That count is the whole compile's: each target's
-code depends only on its own R-MIR code, the layout and its own far labels,
-and the backend's `size` module compiles the whole module wherever the
-layout, the calls or a call offset could change (its docs). The test
-`costing` in recant-smt compares the two on every candidate of the real
-programs (Tier 1) and of the suite (Tier 2).
+only the blocks of that procedure's targets (forward and inverted, or
+`main`) whose code may change are emitted again, and the other blocks'
+and targets' instruction counts are kept (`recant_backend::size`). That
+count is the whole compile's: a block's code depends only on its own
+R-MIR block, the other ends of its labels, the labels' shape, the layout
+and the far labels, and the backend's `size` module replays each far
+fixpoint pass and takes the whole compile wherever the shape, the
+layout, the calls, the far labels or a call offset could change (its
+docs, `size::Whole`). The test `costing` in recant-smt compares the two
+on every candidate of the real programs (Tier 2) and of the suite (an
+audit).
 
 Energy for the adiabatic target is not a cost here. Until the simulation
 gate (#23) closes, every energy figure is UNCALIBRATED, and none is a

@@ -491,11 +491,11 @@ pub fn accepted() -> &'static [Accepted] {
 /// [`accepted`], built.
 fn build_accepted() -> Vec<Accepted> {
     let ir = suite::ir();
-    use suite::{ALGOS, Expect};
+    use suite::{Expect, algos};
     let out: Vec<Accepted> = recant_smt::llvm_ir::defines(ir)
         .into_iter()
         .filter_map(|sym| {
-            let a = ALGOS.iter().find(|a| a.path == demangled(&sym))?;
+            let a = algos().iter().find(|a| a.path == demangled(&sym))?;
             (a.expect == Expect::Lifts).then_some((sym, a))
         })
         .map(|(sym, a)| {
@@ -510,7 +510,7 @@ fn build_accepted() -> Vec<Accepted> {
             }
         })
         .collect();
-    let lifts = ALGOS.iter().filter(|a| a.expect == Expect::Lifts).count();
+    let lifts = algos().iter().filter(|a| a.expect == Expect::Lifts).count();
     assert_eq!(out.len(), lifts, "every accepted algorithm, once");
     out
 }

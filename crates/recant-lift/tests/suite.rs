@@ -25,7 +25,7 @@ use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
 use std::collections::{BTreeMap, BTreeSet};
-use suite::{ALGOS, Algo, Expect, algo, euclid, sweep};
+use suite::{Algo, Expect, algo, algos, euclid, sweep};
 use suite_vectors::vectors;
 
 /// The iteration budget of an interpreter run (no accepted algorithm has
@@ -47,6 +47,7 @@ struct Built {
 fn refused_as(e: &Error, want: Expect) -> bool {
     match (e, want) {
         (Error::NotInPlace { msg, .. }, Expect::NotInPlace(w)) => msg == w,
+        (Error::Unsupported { construct, .. }, Expect::Unsupported(w)) => construct == w,
         _ => false,
     }
 }
@@ -56,7 +57,7 @@ fn refused_as(e: &Error, want: Expect) -> bool {
 fn built() -> &'static BTreeMap<&'static str, Built> {
     static BUILT: recant_meter::Once<BTreeMap<&'static str, Built>> = recant_meter::Once::new();
     BUILT.get_or_init(|| {
-        ALGOS
+        algos()
             .iter()
             .filter(|a| matches!(a.expect, Expect::Lifts))
             .map(|a| {
@@ -188,8 +189,8 @@ fn public_fns(text: &str) -> Vec<(String, bool)> {
 /// function added or removed on all sides changes no number here.
 #[test]
 fn the_table_holds_every_function_of_the_suite() {
-    let table: BTreeSet<String> = ALGOS.iter().map(|a| a.path.to_string()).collect();
-    assert_eq!(table.len(), ALGOS.len(), "a path twice in the table");
+    let table: BTreeSet<String> = algos().iter().map(|a| a.path.to_string()).collect();
+    assert_eq!(table.len(), algos().len(), "a path twice in the table");
     let defines: BTreeSet<String> = suite::ir()
         .lines()
         .filter(|l| l.starts_with("define "))
@@ -227,7 +228,67 @@ fn the_table_holds_every_function_of_the_suite() {
         source, table,
         "the source's public functions against the table"
     );
-    assert!(ALGOS.len() >= 20, "{} algorithms", ALGOS.len());
+    assert!(algos().len() >= 20, "{} algorithms", algos().len());
+}
+
+/// The `icmp` predicates of each suite function of the table, from its
+/// IR body (a `samesign` flag left out).
+fn predicates() -> BTreeMap<String, Vec<String>> {
+    let (mut out, mut cur) = (BTreeMap::new(), None::<String>);
+    for line in suite::ir().lines() {
+        if line.starts_with("define ") {
+            cur = line
+                .split(" @")
+                .nth(1)
+                .and_then(|r| r.split('(').next())
+                .and_then(|sym| path_of(sym.trim_matches('"')))
+                .filter(|p| algos().iter().any(|a| a.path == p));
+        } else if line == "}" {
+            cur = None;
+        } else if let (Some(p), Some((_, rest))) = (&cur, line.split_once(" icmp ")) {
+            let pred = rest.trim_start_matches("samesign ");
+            let pred = pred.split(' ').next().unwrap_or_default().to_string();
+            out.entry(p.clone()).or_insert_with(Vec::new).push(pred);
+        }
+    }
+    out
+}
+
+/// The suite's IR has every predicate the lifter reads (#210): at least
+/// one `icmp ule`, `sle` and `sge`, and more than one `ne`, each in
+/// functions that lift, counted over the table's functions (the
+/// workloads' Adler-32 left out), so the coverage cannot silently drop.
+#[test]
+fn the_suite_ir_has_ule_sle_sge_and_ne() {
+    let preds = predicates();
+    let count = |want: &str, lifts: bool| {
+        preds
+            .iter()
+            .filter(|(p, _)| !lifts || algo(p).expect == Expect::Lifts)
+            .flat_map(|(_, ps)| ps)
+            .filter(|p| *p == want)
+            .count()
+    };
+    for want in ["ule", "sle", "sge"] {
+        assert!(
+            count(want, true) >= 1,
+            "no `icmp {want}` in a lifted function"
+        );
+    }
+    assert!(
+        count("ne", true) > 1,
+        "{} lifted `icmp ne`",
+        count("ne", true)
+    );
+    for want in [
+        "eq", "ne", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge",
+    ] {
+        println!(
+            "icmp {want}: {} ({} lifted)",
+            count(want, false),
+            count(want, true)
+        );
+    }
 }
 
 /// A 32×32 matrix over GF(2), by columns: column `i` is the image of bit
@@ -281,7 +342,7 @@ fn xorshift32_has_the_full_period() {
 /// is in the other, so the fixture's counts do not change.
 #[test]
 fn the_suite_is_apart_from_the_fixture() {
-    for a in ALGOS {
+    for a in algos() {
         assert_eq!(
             lift(ir::ir(), a.path).err(),
             Some(Error::NoFunction(a.path.to_string()))
@@ -299,7 +360,7 @@ fn the_suite_is_apart_from_the_fixture() {
 #[test]
 fn every_algorithm_lifts_or_is_refused_as_the_table_states() {
     let _budget = recant_meter::budget!();
-    for a in ALGOS {
+    for a in algos() {
         match (lift(suite::ir(), a.path), a.expect) {
             (Ok(l), Expect::Lifts) => {
                 let c = l.checked().expect("checked");
@@ -319,7 +380,7 @@ fn every_algorithm_lifts_or_is_refused_as_the_table_states() {
 /// defining property, or a reference written another way) on the sweep.
 #[test]
 fn native_code_meets_the_independent_checks() {
-    for (i, a) in ALGOS.iter().enumerate() {
+    for (i, a) in algos().iter().enumerate() {
         let Some(holds) = a.holds else { continue };
         for args in sweep(a.native.arity(), 100 + i as u64) {
             let out = a.native.call(&args);
@@ -328,7 +389,7 @@ fn native_code_meets_the_independent_checks() {
     }
 }
 
-/// Every vector holds on native code (54 published values, and 2
+/// Every vector holds on native code (the published values, and 2
 /// Adler-32 runs against the workloads' Adler-32), and on the interpreter
 /// and the emulator for every step of its run that the pipeline accepts
 /// (`agree` at each step). A vector that needs a refused algorithm is
@@ -403,7 +464,7 @@ fn gcd_agrees_on_the_three_engines_on_edge_pairs() {
 fn tier2_every_accepted_algorithm_agrees_on_the_sweep() {
     let _budget = recant_meter::budget!();
     let all = built();
-    for (i, a) in ALGOS.iter().enumerate() {
+    for (i, a) in algos().iter().enumerate() {
         let Some(b) = all.get(a.path) else { continue };
         let outs: BTreeSet<u32> = sweep(a.native.arity(), i as u64)
             .iter()

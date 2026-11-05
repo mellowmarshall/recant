@@ -1,9 +1,11 @@
-//! The differential suite's test vectors (issue #154): each a run of one
-//! or more of the suite's functions (`suite.rs`) and its result. 54 are
-//! published values, each written here once; 2 take their result from a
-//! reference implementation, the workloads' Adler-32 (its published
-//! value of "Wikipedia" is checked in recant-workloads; the fox string's
-//! is not published).
+//! The differential suite's test vectors (issues #154 and #210): each a
+//! run of one or more of the suite's functions (`suite.rs`) and its
+//! result. Each states a published value (an RFC, a draft, a reference
+//! output, OEIS terms, a TAOCP example), written here once and run by
+//! every suite function it states, except the Adler-32 runs: they take
+//! their result from a reference implementation, the workloads' Adler-32
+//! (its published value of "Wikipedia" is checked in recant-workloads;
+//! the fox string's is not published).
 
 use recant_lift_suite::{adler32, hash};
 
@@ -52,6 +54,22 @@ fn oaat(e: Engine, data: &[u8]) -> u32 {
 const A006577: [u32; 27] = [
     0, 1, 7, 2, 5, 8, 16, 3, 19, 6, 14, 9, 9, 17, 17, 4, 12, 20, 20, 7, 7, 15, 15, 10, 23, 10, 111,
 ];
+
+/// OEIS A000196, `floor(sqrt(n))` for n = 0, 1, 2, ... (its first
+/// terms).
+const A000196: [u32; 25] = [
+    0, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4,
+];
+
+/// OEIS A048766, `floor(cbrt(n))` for n = 0, 1, 2, ... (its first
+/// terms).
+const A048766: [u32; 30] = [
+    0, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3,
+];
+
+/// TAOCP vol. 2, §4.5.2: the worked example of the binary GCD,
+/// `gcd(40902, 24140) = 34`.
+const TAOCP_GCD: (u32, u32, u32) = (40902, 24140, 34);
 
 /// The SCSI Read (10) command PDU of RFC 3720 Appendix B.4.
 const SCSI_READ_PDU: [u8; 48] = [
@@ -233,6 +251,24 @@ pub fn vectors() -> Vec<Vector> {
     for (what, data, want) in FLETCHER16 {
         out.push(v(what, want, move |e| {
             fold_bytes(e, "suite::checksum::fletcher16_byte", 0, data)
+        }));
+    }
+    for (n, want) in (0u32..).zip(A000196) {
+        for p in ["suite::arith::isqrt", "suite::arith::isqrt_newton"] {
+            out.push(v("OEIS A000196, the first 25 terms", want, move |e| {
+                e(p, &[n])
+            }));
+        }
+    }
+    for (n, want) in (0u32..).zip(A048766) {
+        out.push(v("OEIS A048766, the first 30 terms", want, move |e| {
+            e("suite::arith::icbrt", &[n])
+        }));
+    }
+    let (u, w, want) = TAOCP_GCD;
+    for p in ["suite::arith::gcd", "suite::arith::gcd_euclid"] {
+        out.push(v("TAOCP §4.5.2, gcd(40902, 24140)", want, move |e| {
+            e(p, &[u, w])
         }));
     }
     for (n, want) in (1u32..).zip(A006577) {

@@ -66,8 +66,8 @@ pub enum Expect {
     Lifts,
     /// `Error::NotInPlace` with this message.
     NotInPlace(&'static str),
-    /// `Error::Unsupported` with this construct.
-    Unsupported(&'static str),
+    /// `Error::Unstructured` with this message.
+    Unstructured(&'static str),
 }
 
 /// One algorithm of the suite.

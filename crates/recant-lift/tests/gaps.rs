@@ -398,3 +398,185 @@ fn nested_loops_past_the_size_limit_are_refused() {
         "{e}"
     );
 }
+
+/// Guarded panics (#212), each a stated precondition, never hidden:
+/// `panic_divide` (rustc's guard of `a / b`) and `panic_guard` (an
+/// explicit `panic!`) lift, and the lifter states each guard (its block,
+/// condition, the value that panics and the `noreturn` callee). Off the
+/// panic path, the interpreter and the emulator agree with native code,
+/// forward and backward. On it native code panics, and recant-smt's
+/// `a_run_that_would_panic_breaks_its_precondition` shows the stated
+/// precondition false there.
+#[test]
+fn guarded_panics_are_stated_and_agree_off_the_panic_path() {
+    type Native = fn(u8, u8) -> u8;
+    type Panics = fn(u8, u8) -> bool;
+    let cases: [(&str, Native, &str, Panics); 2] = [
+        (
+            "gaps::panic_divide",
+            gaps::panic_divide,
+            "panic_const_div_by_zero",
+            |_, b| b == 0,
+        ),
+        (
+            "gaps::panic_guard",
+            gaps::panic_guard,
+            "panic_fmt",
+            |a, b| b > a,
+        ),
+    ];
+    for (name, native, callee, panics) in cases {
+        let l = lifted(name);
+        let [p] = l.panics.as_slice() else {
+            panic!("{name}: one stated panic, not {:?}", l.panics);
+        };
+        let cond = Operand::Local("_3".to_string());
+        assert_eq!(
+            (p.block.as_str(), &p.cond, p.on),
+            ("start", &cond, true),
+            "{name}"
+        );
+        assert!(p.callee.ends_with(callee), "{name}: {}", p.callee);
+        let c = recant_backend::compile(&l.checked().expect("checked")).expect("compiles");
+        let (mut ran, mut panicked) = (0, 0);
+        for a in (0..=255u8).step_by(17).chain([254, 255]) {
+            for b in 0..=255u8 {
+                if panics(a, b) {
+                    assert!(std::panic::catch_unwind(|| native(a, b)).is_err(), "{name}");
+                    panicked += 1;
+                    continue;
+                }
+                let want = native(a, b);
+                check(&l, name, &[a.into(), b.into()], want.into(), 1);
+                if b % 16 == 1 {
+                    let start = l.store(&[a.into(), b.into()]);
+                    let mut end = start.clone();
+                    end[l.out()] = want.into();
+                    let fwd = c.run(c.load(&start, EmuDir::Forward), 10_000_000);
+                    assert_eq!(fwd, Outcome::Done(end.clone()), "{name}({a}, {b})");
+                    let back = c.run(c.load(&end, EmuDir::Backward), 10_000_000);
+                    assert_eq!(back, Outcome::Done(start), "{name}({a}, {b})");
+                }
+                ran += 1;
+            }
+        }
+        assert!(
+            ran > 0 && panicked > 0,
+            "{name}: {ran} runs, {panicked} panics"
+        );
+    }
+}
+
+/// A panic block reached with no guard, or from both arms of a branch, is
+/// refused with its reason: the lifter states only guarded panics.
+#[test]
+fn unguarded_panics_are_refused() {
+    let ir = ir();
+    let sym = symbol_of(ir, "panic_guard");
+    let def = ir
+        .lines()
+        .position(|l| l.starts_with("define ") && l.contains(&sym))
+        .expect("define");
+    let branch = ir
+        .lines()
+        .skip(def)
+        .position(|l| l.contains("br i1 %_3"))
+        .expect("branch")
+        + def;
+    let swap = |to: &str| -> String {
+        let mut lines: Vec<String> = ir.lines().map(str::to_string).collect();
+        lines[branch] = to.to_string();
+        lines.join("\n")
+    };
+    for (to, why) in [
+        ("  br label %bb1", "an unguarded call to `@"),
+        (
+            "  br i1 %_3, label %bb1, label %bb1",
+            "a branch whose both targets panic",
+        ),
+    ] {
+        let e = recant_lift::lift(&swap(to), "gaps::panic_guard").expect_err("refused");
+        assert!(e.to_string().contains(why), "{to}: {e}");
+    }
+}
+
+/// Hand-made IR of `@f` with a panic block nothing guards: in the entry
+/// block, or named by no branch (`body` is the function's blocks). The
+/// panic is no stated precondition, so both are refused (#212).
+pub fn unguarded_panic_ir(body: &str) -> String {
+    format!("declare void @p() noreturn\n\ndefine i32 @f(i32 noundef %x) {{\n{body}}}\n")
+}
+
+/// The entry block that panics, and a panic block that no branch reaches.
+pub const UNGUARDED_PANICS: [&str; 2] = [
+    "start:\n  call void @p()\n  unreachable\nbb1:\n  ret i32 %x\n",
+    "start:\n  br label %bb1\ndead:\n  call void @p()\n  unreachable\nbb1:\n  ret i32 %x\n",
+];
+
+/// A panic in the entry block, or in a block no branch reaches, is
+/// refused: no condition guards it (a function that always panics is no
+/// identity).
+#[test]
+fn a_panic_no_branch_guards_is_refused() {
+    for (body, why) in UNGUARDED_PANICS
+        .iter()
+        .zip(["an unguarded call to `@p`", "no branch reaches"])
+    {
+        let e = recant_lift::lift(&unguarded_panic_ir(body), "f").expect_err("refused");
+        assert!(e.to_string().contains(why), "{body}: {e}");
+    }
+}
+
+/// A guarded panic inside a loop the lifter unrolls (#212,
+/// `panic_in_loop`): stated once, for the loop's block, and off the panic
+/// path the same words as native code on the interpreter and the
+/// emulator, forward and backward; on it native code panics.
+#[test]
+fn a_guarded_panic_in_an_unrolled_loop_agrees_off_the_panic_path() {
+    let l = lifted("gaps::panic_in_loop");
+    assert_eq!(l.unrolled.len(), 1, "{:?}", l.unrolled);
+    let [p] = l.panics.as_slice() else {
+        panic!("one stated panic, not {:?}", l.panics);
+    };
+    assert_eq!(
+        (p.block.as_str(), &p.cond, p.on),
+        ("bb2", &Operand::Local("3".into()), true)
+    );
+    let m = u32::MAX;
+    let pairs = [
+        (0, 0xff),
+        (0, 0),
+        (1, 0),
+        (1, 0xff),
+        (0x100, 0x1f),
+        (m, 0),
+        (m, 0x100),
+        (0x1234_5678, 0x9abc_de00),
+        (1 << 31, 7),
+    ];
+    let mut args = Vec::new();
+    let mut panicked = 0;
+    for (x, k) in pairs {
+        let Ok(want) = std::panic::catch_unwind(|| gaps::panic_in_loop(x, k)) else {
+            panicked += 1;
+            continue;
+        };
+        check(&l, "panic_in_loop", &[x, k], want, 1);
+        args.extend([x, k]);
+    }
+    on_the_emulator(&l, "panic_in_loop", gaps::panic_in_loop, &args);
+    assert!(
+        panicked > 0 && args.len() >= 8,
+        "{panicked} panics, {args:x?}"
+    );
+}
+
+/// The symbol of the fixture's function `name`.
+fn symbol_of(ir: &str, name: &str) -> String {
+    let l = ir
+        .lines()
+        .find(|l| l.starts_with("define ") && l.contains(&format!("{}{name}(", name.len())))
+        .expect("the function");
+    let at = l.find('@').expect("symbol") + 1;
+    l[at..at + l[at..].find('(').expect("(")].to_string()
+}

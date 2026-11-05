@@ -264,6 +264,7 @@ fn args(k: &Kind) -> Vec<&Arg> {
         Kind::Bin { a, b, .. } | Kind::Icmp { a, b, .. } => vec![a, b],
         Kind::Select(c, a, b) => vec![c, a, b],
         Kind::Cast { a, .. } | Kind::Freeze(a) | Kind::Assume(a) => vec![a],
+        Kind::NoPanic { c, .. } => vec![c],
         Kind::Intrinsic(_, xs) => xs.iter().map(|(a, _)| a).collect(),
     }
 }
@@ -302,6 +303,11 @@ fn renamed(k: &Kind, r: &dyn Fn(&Arg) -> Arg) -> Kind {
             Kind::Intrinsic(n.clone(), xs.iter().map(|(a, g)| (r(a), *g)).collect())
         }
         Kind::Assume(a) => Kind::Assume(r(a)),
+        Kind::NoPanic { c, on, callee } => Kind::NoPanic {
+            c: r(c),
+            on: *on,
+            callee: callee.clone(),
+        },
     }
 }
 

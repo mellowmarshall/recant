@@ -240,7 +240,7 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     for r in algos() {
         match r.expect {
             Expect::Lifts => {}
-            Expect::NotInPlace(w) | Expect::Unsupported(w) => {
+            Expect::NotInPlace(w) | Expect::Unstructured(w) => {
                 println!("suite: refused: {}: {w}", r.path)
             }
         }

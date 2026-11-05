@@ -82,6 +82,11 @@ pub enum Intrinsic {
     Abs,
     /// `llvm.bitreverse`
     Bitreverse,
+    /// `llvm.scmp`: the signed three-way compare, -1, 0 or 1 (operands and
+    /// result of one width).
+    Scmp,
+    /// `llvm.ctpop`: the number of set bits.
+    Ctpop,
 }
 
 impl Intrinsic {
@@ -89,7 +94,7 @@ impl Intrinsic {
     pub fn arity(self) -> usize {
         match self {
             Intrinsic::Fshl | Intrinsic::Fshr => 3,
-            Intrinsic::Abs | Intrinsic::Bitreverse => 1,
+            Intrinsic::Abs | Intrinsic::Bitreverse | Intrinsic::Ctpop => 1,
             _ => 2,
         }
     }
@@ -223,4 +228,7 @@ pub struct Function {
     /// The number of instructions in the IR text (phis, terminators and
     /// hints included).
     pub instructions: usize,
+    /// Its guarded panics (`crate::panic`): each a precondition, the panic
+    /// path is never taken.
+    pub panics: Vec<crate::panic::Panic>,
 }

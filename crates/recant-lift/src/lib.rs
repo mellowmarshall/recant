@@ -8,6 +8,7 @@ pub mod error;
 pub mod inplace;
 pub mod llvm;
 pub mod ops;
+pub mod panic;
 pub mod parse;
 pub mod parse_inst;
 pub mod relation;

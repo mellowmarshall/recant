@@ -55,7 +55,9 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
     let r = Reader {
         func: name.to_string(),
         sym: sym.to_string(),
+        noreturn: crate::panic::noreturn(ir),
     };
+    let mut panics: Vec<(String, String)> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut open: Option<Open> = None;
     let mut instructions = 0;
@@ -92,6 +94,19 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
             continue;
         };
         let text = strip_metadata(text.trim());
+        if let Some(callee) = b.panic.clone() {
+            // a call of a `noreturn` function ends its block
+            if text != "unreachable" {
+                return Err(r.syntax(line, "expected `unreachable` after a `noreturn` call"));
+            }
+            if blocks.is_empty() {
+                // no branch can guard the entry: every run panics
+                return Err(r.unsupported(line, format!("an unguarded call to `@{callee}`")));
+            }
+            panics.push((b.label.clone(), callee));
+            open = None;
+            continue;
+        }
         if let Some(term) = r.term(line, text)? {
             let b = open.take().unwrap_or_else(|| Open::new(""));
             blocks.push(Block {
@@ -110,12 +125,14 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
         return Err(r.syntax(end, "a block ends without a terminator"));
     }
     let (params, ret_width) = r.signature(start + 1, lines[start])?;
+    let panics = crate::panic::guard(&mut blocks, &panics, &|l, m| r.unsupported(l, m))?;
     Ok(Function {
         name: name.to_string(),
         params,
         ret_width,
         blocks,
         instructions,
+        panics,
     })
 }
 
@@ -143,6 +160,8 @@ pub(crate) struct Open {
     label: String,
     pub(crate) phis: Vec<Phi>,
     pub(crate) insts: Vec<Inst>,
+    /// The `noreturn` function the block has called (`crate::panic`).
+    pub(crate) panic: Option<String>,
 }
 
 impl Open {
@@ -151,6 +170,7 @@ impl Open {
             label: label.trim_matches('"').to_string(),
             phis: Vec::new(),
             insts: Vec::new(),
+            panic: None,
         }
     }
 }
@@ -219,6 +239,8 @@ pub(crate) struct Reader {
     func: String,
     /// The function's symbol.
     sym: String,
+    /// The functions the module declares `noreturn` (`crate::panic`).
+    pub(crate) noreturn: Vec<String>,
 }
 
 impl Reader {

@@ -7,7 +7,9 @@
 //! the intrinsics `llvm.fshl/fshr/umin/umax/smin/smax/abs/bitreverse/
 //! assume`, and the `noundef` and
 //! `range` attributes of parameters, results and intrinsic arguments.
-//! `#dbg_` records are skipped; anything else is an error naming its line.
+//! A branch to a block that calls a `noreturn` function, then
+//! `unreachable`, is read by `crate::llvm_panic`. `#dbg_` records are
+//! skipped; anything else is an error naming its line.
 
 /// A half-open range `[lo, hi)` of bit patterns of a width, wrapping when
 /// `lo > hi` (LLVM's `range` attribute).
@@ -93,6 +95,18 @@ pub enum Kind {
     Intrinsic(String, Vec<(Arg, Option<Range>)>),
     /// `call void @llvm.assume(i1 a)`.
     Assume(Arg),
+    /// Not LLVM: this reading of a branch to a panic block (a call of a
+    /// `noreturn` function, `crate::llvm_panic`), at the end of the block
+    /// that branches: the run panics when `c` is `on`. The block then
+    /// jumps to the branch's other target.
+    NoPanic {
+        /// The branch condition.
+        c: Arg,
+        /// The value of `c` that panics.
+        on: bool,
+        /// The `noreturn` function.
+        callee: String,
+    },
 }
 
 /// An instruction.
@@ -290,6 +304,10 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
         .collect::<Result<Vec<_>, _>>()?;
     let mut blocks = Vec::new();
     let mut cur: Option<(String, Vec<Phi>, Vec<Ins>)> = None;
+    let noreturn = crate::llvm_panic::noreturn(ir);
+    // the panic blocks (label, callee), and the current block's call of a
+    // `noreturn` function
+    let (mut panics, mut called): (Vec<(String, String)>, Option<String>) = (Vec::new(), None);
     for (k, raw) in lines[at + 1..].iter().enumerate() {
         let n = at + k + 2;
         if raw.starts_with('}') {
@@ -301,7 +319,7 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
                 params,
                 ret_width,
                 ret_range,
-                blocks,
+                blocks: crate::llvm_panic::guard(blocks, &panics)?,
             });
         }
         let text = clean(raw);
@@ -317,7 +335,33 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
         }
         let (label, phis, insts) = cur.as_mut().ok_or(format!("line {n}: no block label"))?;
         let line_err = |e: String| format!("line {n}: {e}: `{text}`");
-        match crate::llvm_line::line(&text).map_err(line_err)? {
+        let read = crate::llvm_line::line(&text).map_err(line_err)?;
+        if called.is_some() && !matches!(read, crate::llvm_line::Line::Unreachable) {
+            return Err(format!(
+                "line {n}: a `noreturn` call is not followed by `unreachable`"
+            ));
+        }
+        match read {
+            crate::llvm_line::Line::Call(f) if noreturn.contains(&f) => called = Some(f),
+            crate::llvm_line::Line::Call(f) => {
+                return Err(format!(
+                    "line {n}: a call of @{f}, not an intrinsic or `noreturn`"
+                ));
+            }
+            crate::llvm_line::Line::Unreachable => {
+                let f = called
+                    .take()
+                    .ok_or(format!("line {n}: `unreachable` after no `noreturn` call"))?;
+                if blocks.is_empty() {
+                    return Err(format!(
+                        "line {n}: the entry block calls @{f}: every run panics"
+                    ));
+                }
+                panics.push((std::mem::take(label), f));
+                std::mem::take(phis);
+                std::mem::take(insts);
+                cur = None;
+            }
             crate::llvm_line::Line::Phi(p) => phis.push(p),
             crate::llvm_line::Line::Ins(i) => insts.push(i),
             crate::llvm_line::Line::Term(term) => {

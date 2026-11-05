@@ -18,7 +18,8 @@
 //! - `llvm.fshl(a, b, k)`: `(a << k) | (b >> (w - k))`, masked; `fshr`
 //!   the mirror; `umin`/`umax`/`smin`/`smax`: a select on a compare;
 //!   `llvm.abs`: `(a ^ m) - m` with `m` the sign word; `llvm.bitreverse`:
-//!   one masked shift per bit.
+//!   one masked shift per bit; `llvm.scmp`: `(a >s b) - (a <s b)`,
+//!   masked; `llvm.ctpop`: the sum of the `w` bits.
 //! - `udiv`, `urem`: no single expression; `crate::divide` steps them.
 
 use crate::llvm::{Bin, Inst, Intrinsic, Pred};
@@ -178,6 +179,7 @@ pub fn intrinsic(f: Intrinsic, w: u32, args: &[Arg]) -> Expr {
     match (f, args) {
         (Intrinsic::Abs, [a]) => abs(&a.e, w),
         (Intrinsic::Bitreverse, [a]) => bitreverse(&a.e, w),
+        (Intrinsic::Ctpop, [a]) => ctpop(&a.e, w),
         (_, [a, b, rest @ ..]) => binary_intrinsic(f, w, a, b, rest),
         _ => lit(0),
     }
@@ -209,7 +211,19 @@ fn bitreverse(a: &Expr, w: u32) -> Expr {
         .unwrap_or_else(|| lit(0))
 }
 
-/// The funnel shifts and the min/max intrinsics.
+/// `llvm.ctpop` at width `w`: the sum of the bits `(a >> i) & 1`. The
+/// sum is at most `w`, below `2^w`, so it needs no mask.
+fn ctpop(a: &Expr, w: u32) -> Expr {
+    (0..w)
+        .map(|i| match i {
+            0 => bin(BinOp::And, a.clone(), lit(1)),
+            i => bin(BinOp::And, shift(ShiftOp::Right, a.clone(), i), lit(1)),
+        })
+        .reduce(|x, y| bin(BinOp::Add, x, y))
+        .unwrap_or_else(|| lit(0))
+}
+
+/// The funnel shifts, the min/max intrinsics and `llvm.scmp`.
 fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Expr {
     let pick = |p: Pred| select(icmp(p, w, a, b), a.e.clone(), b.e.clone());
     match (f, rest) {
@@ -239,6 +253,15 @@ fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Exp
         (Intrinsic::Umax, _) => pick(Pred::Ugt),
         (Intrinsic::Smin, _) => pick(Pred::Slt),
         (Intrinsic::Smax, _) => pick(Pred::Sgt),
+        // 1 - 0, 0 - 0 or 0 - 1, masked: 1, 0 or all ones
+        (Intrinsic::Scmp, _) => fit(
+            bin(
+                BinOp::Sub,
+                icmp(Pred::Sgt, w, a, b),
+                icmp(Pred::Slt, w, a, b),
+            ),
+            w,
+        ),
         _ => lit(0),
     }
 }

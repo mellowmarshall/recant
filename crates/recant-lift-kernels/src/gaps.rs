@@ -1,10 +1,10 @@
 //! The lifter's second fixture (issue #156): real Rust for the subset
 //! that slice added (`llvm.abs`, `llvm.bitreverse`, `udiv`, `urem`) and
-//! for the loops it unrolls, with two loops it still refuses. The
-//! lifter's tests compile this file alone, as the crate `gaps` (it is no
-//! module of the fixture crate, so the fixture's functions and counts
-//! stay as they are), and call the same functions natively through
-//! `#[path]`.
+//! for the loops it unrolls, with two loops it still refuses, and two
+//! guarded panics (#212). The lifter's tests compile this file alone, as
+//! the crate `gaps` (it is no module of the fixture crate, so the
+//! fixture's functions and counts stay as they are), and call the same
+//! functions natively through `#[path]`.
 
 /// Operator coverage, `llvm.abs` with both flags: `checked_abs` (rustc
 /// emits `is_int_min_poison` true and selects 7 at INT_MIN) and an `i8`
@@ -176,6 +176,42 @@ pub fn shift_in_loop(x: u32, k: u32) -> u32 {
             y >>= 1;
         }
         acc = acc.rotate_left(5) ^ y;
+        x >>= 8;
+    }
+    acc
+}
+
+/// A guarded panic (#212): rustc guards `a / b` with a branch to `core`'s
+/// `panic_const_div_by_zero` when `b` is 0. The lifter reads the branch as
+/// a stated precondition (the panic path is never taken); native code
+/// panics there.
+#[inline(never)]
+pub fn panic_divide(a: u8, b: u8) -> u8 {
+    a / b
+}
+
+/// A guarded panic with no undefined behaviour past it (#212): native code
+/// panics when `b > a`, and only the stated precondition excludes those
+/// inputs from the lift's claims.
+#[inline(never)]
+pub fn panic_guard(a: u8, b: u8) -> u8 {
+    if b > a {
+        panic!("b > a");
+    }
+    a - b
+}
+
+/// A guarded panic inside an unrolled loop (#212): the loop is unrolled 5
+/// times by rule 2 (`x >>= 8`), and in each copy native code panics when
+/// the low byte of `acc` is all ones.
+#[inline(never)]
+pub fn panic_in_loop(x: u32, k: u32) -> u32 {
+    let (mut x, mut acc) = (x, k);
+    while x != 0 {
+        if acc & 0xff == 0xff {
+            panic!("acc");
+        }
+        acc = acc.rotate_left(3) ^ x;
         x >>= 8;
     }
     acc

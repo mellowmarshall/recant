@@ -1,6 +1,6 @@
 # recant-lift: the LLVM-IR lifter
 
-recant-lift (issues #132 and #156, part of #51) takes the LLVM IR that rustc emits
+recant-lift (issues #132, #156 and #212, part of #51) takes the LLVM IR that rustc emits
 (`rustc --emit=llvm-ir`, no other LLVM tool) for scalar, memory-free
 functions and lifts it to reversible R-MIR (`crates/recant-mir`). The
 lifted program computes the function's result into an output variable and
@@ -16,6 +16,7 @@ includes it).
 | `cfg` | Self-loops, immediate post-dominators, the users of each value |
 | `ops` | Each instruction as an R-MIR expression on 32-bit words |
 | `divide` | `udiv` and `urem` as a reversible restoring division |
+| `panic` | Guarded panics: a branch to a `noreturn` call, read as a stated precondition |
 | `walk` | The structuring walk: the compute half, Bennett style |
 | `inplace` | Loops as reversible in-place updates |
 | `unroll` | Loops that are not in place, unrolled by a stated bound |
@@ -41,7 +42,9 @@ R-MIR module, the store layout and the costs.
 - `add sub mul xor and or shl lshr ashr` (shifts by constants and by
   run-time amounts), `icmp` (all ten predicates), `select`, `zext sext
   trunc freeze`, `phi`, `br`, `ret`; the intrinsics `llvm.fshl`/`fshr`
-  (rotations and funnel shifts), `llvm.umin/umax/smin/smax`;
+  (rotations and funnel shifts), `llvm.umin/umax/smin/smax`,
+  `llvm.abs`, `llvm.bitreverse`, `llvm.scmp` (operands of the result's
+  width) and `llvm.ctpop`, each a rule of `rules::RULES`;
   `llvm.assume` is a hint and `#dbg_` records describe the code; both
   are dropped. Flags (`nuw nsw exact disjoint
   nneg samesign`) only add poison cases and are ignored; `poison` and
@@ -49,10 +52,22 @@ R-MIR module, the store layout and the costs.
   behaviour in LLVM: the lifted program gives some word there, and the
   checker states a nonzero divisor as a precondition, by name
   (`pre_*divide_*`).
+- A guarded panic (#212): a conditional branch to a block that calls a
+  function the module declares `noreturn` (rustc's
+  `panic_const_div_by_zero`, `panic_fmt`), then `unreachable`. The lifted
+  program has no panic path: the branch is a jump to its other target,
+  and the guard is a precondition the lifter states (`Lifted::panics`:
+  the block, the condition, the value that panics, the callee). The
+  checker reads the branch apart from the lifter, asserts the
+  precondition by name (`pre_*panic_*`), claims that no run panics, and
+  refuses a lifted program that does not state exactly its guards. A
+  jump to a panic block with no guard, a branch whose both targets panic,
+  a phi of a panic block, a panic in the entry block and a panic block
+  no branch reaches are refused.
 - Anything else is `Error::Unsupported` naming the construct and its line:
   `load`, `store`, `alloca`, `getelementptr`, any other call, any float
   instruction or type, `i64` and wider, `ptr`, `switch`, `invoke`,
-  `unreachable`.
+  `unreachable` but after a `noreturn` call.
 
 ## The reversible embedding
 
@@ -228,7 +243,9 @@ flags (`ops_abs`), `llvm.bitreverse` at three widths (`ops_rev`),
 divisions by constants and by run-time divisors (`ops_divide`,
 `ops_divide8`), a loop inside a loop (`nested`, #198: 5 outer by 5
 inner iterations), an in-place shift loop inside an unrolled loop
-(`shift_in_loop`, #204, as `gcd`'s), and two loops still refused (a loop of blocks with a
+(`shift_in_loop`, #204, as `gcd`'s), two guarded panics
+(`panic_divide`, rustc's guard of a division; `panic_guard`, an explicit
+`panic!`, #212), and two loops still refused (a loop of blocks with a
 run-time trip count; `refused_nested`, a loop inside a loop past the size
 limit). `tests/gaps.rs` runs them.
 
@@ -260,7 +277,9 @@ so a toolchain whose optimizer folds one away fails loudly.
   `llvm.bitreverse` and the divisions against native code (an 8-bit
   run-time division on a grid of every divisor), each unrolled loop with
   the bound the lifter states, the unrolled loops and the divisions on the
-  backend and the emulator, and the two loops it refuses.
+  backend and the emulator, the two loops it refuses, and the guarded
+  panics: stated, and off the panic path the same words as native code
+  on the interpreter and the emulator; panics with no guard refused.
 - `tests/suite.rs`: the differential suite, slice 1 (#154, part of #53).
   `crates/recant-lift-suite` holds real, published scalar algorithms
   (Hacker's Delight, Bit Twiddling Hacks, MurmurHash3, PCG, FNV-1a,

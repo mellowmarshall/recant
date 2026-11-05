@@ -284,6 +284,72 @@ fn wrong_rules_are_refuted() {
     assert_eq!(refuted, 3, "every wrong rule tried");
 }
 
+/// `llvm.scmp` with its operands swapped: the sign of every nonzero
+/// answer flipped (a near miss of the #212 rule).
+static SCMP_SWAPPED: Rule = Rule {
+    name: "scmp",
+    form: Form::Expr(|w, _, x| {
+        let swapped = [x[1].clone(), x[0].clone()];
+        recant_lift::ops::intrinsic(recant_lift::llvm::Intrinsic::Scmp, w, &swapped)
+    }),
+    pre: &[],
+};
+
+/// `llvm.ctpop` that counts the bits below the top one only (a near miss
+/// of the #212 rule).
+static CTPOP_SHORT: Rule = Rule {
+    name: "ctpop",
+    form: Form::Expr(|w, _, x| {
+        let ctpop = recant_lift::llvm::Intrinsic::Ctpop;
+        recant_lift::ops::intrinsic(ctpop, w - 1, x)
+    }),
+    pre: &[],
+};
+
+/// With Z3 (#212): the `llvm.scmp` and `llvm.ctpop` lemmas of the suite's
+/// real instances (`sign_bth`, `cmp3`, `is_pow2`) are refuted for a rule
+/// with the operands swapped (the wrong sign) and for a count that drops
+/// the top bit; each real rule's lemma is proved.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn wrong_scmp_and_ctpop_rules_are_refuted() {
+    let all = loop_free();
+    let z3 = crate::support::z3();
+    let insts: Vec<&llvm_ir::Ins> = all
+        .iter()
+        .flat_map(|(_, f, _)| f.blocks.iter().flat_map(|b| b.insts.iter()))
+        .collect();
+    for wrong in [&SCMP_SWAPPED, &CTPOP_SHORT] {
+        let real: Vec<&&llvm_ir::Ins> = insts
+            .iter()
+            .filter(|i| lift_rules::matched(i).is_ok_and(|m| m.rule.name == wrong.name))
+            .collect();
+        assert!(!real.is_empty(), "{}: a real instance", wrong.name);
+        for i in real {
+            let m = lift_rules::matched(i).expect("matched");
+            let c = lift_rules::lemma(i, &m).expect("built");
+            let v = cert::prove(&z3, &c).expect("ran");
+            assert_eq!(v.outcome, Outcome::Proved, "{}", wrong.name);
+            let table = |n: &str| {
+                if n == wrong.name {
+                    Some(wrong)
+                } else {
+                    rule(n)
+                }
+            };
+            let m = matched_in(&table, i).expect("matched");
+            let c = lift_rules::lemma(i, &m).expect("built");
+            let v = cert::prove(&z3, &c).expect("ran");
+            assert!(
+                matches!(v.outcome, Outcome::Refuted(_)),
+                "{} wrong: {:?}",
+                wrong.name,
+                v.outcome
+            );
+        }
+    }
+}
+
 /// With Z3: the `udiv` lemmas (the division chain's, `lift_div`) prove
 /// with `DivisorNonzero`, and not all of them without it: the Euclid
 /// reading says nothing at a divisor 0 (LLVM's undefined behaviour, so

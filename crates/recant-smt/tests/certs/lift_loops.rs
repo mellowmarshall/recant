@@ -57,6 +57,7 @@ const LOOPED: &[&str] = &[
     "lifted kernels::ops_loop",
     "lifted kernels::ops_loops",
     "gaps gaps::wrong_bound",
+    "gaps gaps::panic_in_loop",
     "gaps gaps::shift_in_loop",
     "gaps gaps::ops_const_loop",
     "gaps gaps::ops_branch_loop",
@@ -102,7 +103,7 @@ fn every_lifted_loop_passes_the_structural_check() {
     );
     let names: Vec<&str> = all.iter().map(|(n, _, _)| n.as_str()).collect();
     assert_eq!(names, LOOPED, "the functions with a loop that lift");
-    assert_eq!((inplace, unrolled), (4, 11));
+    assert_eq!((inplace, unrolled), (4, 12));
 }
 
 /// Apply `f` to each statement of `body`, nested ones included.
@@ -419,6 +420,7 @@ fn operands(k: &mut llvm_ir::Kind) -> Vec<&mut Arg> {
         Kind::Bin { a, b, .. } | Kind::Icmp { a, b, .. } => vec![a, b],
         Kind::Select(c, a, b) => vec![c, a, b],
         Kind::Cast { a, .. } | Kind::Freeze(a) | Kind::Assume(a) => vec![a],
+        Kind::NoPanic { c, .. } => vec![c],
         Kind::Intrinsic(_, args) => args.iter_mut().map(|(a, _)| a).collect(),
     }
 }

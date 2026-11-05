@@ -113,6 +113,8 @@ pub const RULES: &[Rule] = &[
     ex("bitreverse", |w, aw, x| {
         call(Intrinsic::Bitreverse)(w, aw, x)
     }),
+    ex("scmp", |w, aw, x| call(Intrinsic::Scmp)(w, aw, x)),
+    ex("ctpop", |w, aw, x| call(Intrinsic::Ctpop)(w, aw, x)),
     Rule {
         name: "udiv",
         form: Form::Divide(Div::Udiv),
@@ -170,6 +172,8 @@ pub fn name(op: &Op) -> &'static str {
             Intrinsic::Smax => "smax",
             Intrinsic::Abs => "abs",
             Intrinsic::Bitreverse => "bitreverse",
+            Intrinsic::Scmp => "scmp",
+            Intrinsic::Ctpop => "ctpop",
         },
         Op::Div(Div::Udiv, _, _) => "udiv",
         Op::Div(Div::Urem, _, _) => "urem",

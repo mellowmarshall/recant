@@ -267,7 +267,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Query, 200_000_000),
             (Unit::Parse, 4_900_000),
             (Unit::Compile, 31_000_000),
-            (Unit::Lift, 63_000),
+            (Unit::Lift, 77_000),
         ],
     ),
     (

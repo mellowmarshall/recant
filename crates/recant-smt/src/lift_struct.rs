@@ -1,7 +1,10 @@
-//! The structural lift check (#178): a loop-free lifted program is checked
+//! The structural lift check (#178, #180): a lifted program is checked
 //! against this crate's own LLVM reading ([`crate::llvm_ir`]) with no
 //! solver; each rule instance it uses is a lemma ([`crate::lift_rules`]).
-//! Trusted code, pinned by the `lift_checker` tests.
+//! Loops: in place ([`crate::lift_loop`]), and unrolled by the lifter's
+//! statement, which the check unrolls itself ([`crate::llvm_unroll`]; the
+//! marks, stops and bound: [`crate::lift_marks`]). Trusted code, pinned by
+//! the `lift_checker` and `lift_loops` tests.
 //!
 //! **What it checks.** The program is one procedure, `C; out ^= r;
 //! inv(C)`, with `inv` core.bend's (written here again, apart from the
@@ -412,8 +415,8 @@ impl St<'_> {
     }
 }
 
-/// Check the loop-free lifted `l` against `f` (the reading of the same
-/// function): the rule lemmas it rests on, or why it is refused.
+/// Check the lifted `l` against `f` (the reading of the same function):
+/// the lemmas it rests on, or why it is refused.
 pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
     // the loops the lifter states it unrolled, unrolled by the checker
     check_unrolled(&crate::llvm_unroll::by(f, &l.unrolled)?, l)

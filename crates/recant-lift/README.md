@@ -146,9 +146,11 @@ block (loop-closed form). The stop block is `if 1 then s += 1 else s -= 1
 fi 0` (a word of its own, so its arms are not empty): a run that needs more than `n` iterations stops with `SAssert`, and
 never gives a wrong word. The bound is the lifter's statement, not a
 fact it proves: `Lifted::unrolled` gives each unrolled loop's header and
-`n`, and recant-smt's `lift-sim` certificate unrolls the LLVM function by
-it, on its own reading, and proves that no run that meets the
-preconditions goes past it. Each iteration starts with a mark, the
+`n`, and recant-smt's lift checks unroll the LLVM function by it, on
+their own reading, and prove that no run that meets the preconditions
+goes past it. The mark and the stop are control templates of the rule
+table (`rules::mark`, `rules::stop`), which recant-smt's structural check
+matches and proves once each (#180). Each iteration starts with a mark, the
 one-iteration loop `from k == 0 do k += 1 loop skip until 1`, where the
 lifter states the relation (a `Header` with its `iteration`; the values
 of iteration `j` named `%v~j`), so the certificate cuts the unrolled loop
@@ -169,8 +171,10 @@ both keeps it; any other one the arms wrote holds a word that depends on
 the arm. At each loop it emits, the walk records this, and the branches
 the path took: each `Header` gives, for every store variable, an LLVM
 value, 0, the loop's counter, or any word. It is the lifter's statement
-of its invariant; recant-smt's `lift-sim` certificate proves that every
-segment between two loop tops keeps it (crates/recant-smt/README.md).
+of its invariant; recant-smt's structural check checks it true at each
+top against its own walk, and its `lift-sim` certificate (the audit's)
+proves that every segment between two loop tops keeps it
+(crates/recant-smt/README.md).
 
 **Costs.** `Stats` gives, per function: the IR instructions; the ancillas
 (nothing is uncomputed before the copy, so every ancilla may hold a word

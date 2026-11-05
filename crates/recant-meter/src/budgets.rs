@@ -113,7 +113,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "suite_certificate_queries_are_built_and_the_same_on_every_build",
         &[
-            (Unit::Query, 160_000_000),
+            (Unit::Query, 74_000_000),
             (Unit::Compile, 1_100_000),
             (Unit::Lift, 1_600),
         ],

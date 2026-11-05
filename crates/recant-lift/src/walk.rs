@@ -335,11 +335,10 @@ impl<'f> Walk<'f> {
         }
     }
 
-    /// The mark of iteration `j` of the unrolled loop at `head`: the
-    /// one-iteration loop `from k == 0 do k += 1 loop skip until 1`, with a
-    /// counter of its own. It is a loop top where the lifter states the
-    /// relation, so the lift certificate cuts the unrolled loop there,
-    /// iteration by iteration; `inv(C)` counts it back to 0.
+    /// The mark of iteration `j` of the unrolled loop at `head`
+    /// ([`crate::rules::mark`]), with a counter of its own. It is a loop
+    /// top where the lifter states the relation; `inv(C)` counts it back
+    /// to 0.
     fn mark(&mut self, head: String, j: usize) -> Stmt {
         let k = self.var_for(&format!("k.{head}~{j}.{}", self.tops.len()), Role::Counter);
         self.tops.push(Top {

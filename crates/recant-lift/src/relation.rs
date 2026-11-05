@@ -1,8 +1,9 @@
 //! The relation the lifter states at the top of each loop it emits: what
-//! every store variable holds there, as the LLVM function's values. A
-//! checker of the lift (`recant-smt`'s `lift-sim` certificate) reads it and
-//! proves that every segment of the run between two loop tops keeps it;
-//! it never works the relation out for itself.
+//! every store variable holds there, as the LLVM function's values. The
+//! checkers of the lift read it: recant-smt's structural check
+//! (`lift_loop`) checks it true at each top against its own walk, and its
+//! `lift-sim` certificate (the audit's) proves that every segment of the
+//! run between two loop tops keeps it.
 //!
 //! The walk ([`crate::walk`]) keeps, on the path it is emitting, the LLVM
 //! value each variable it wrote holds (a [`Path`]): an input holds its

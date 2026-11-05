@@ -32,6 +32,7 @@ it).
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back` | A backend segment's forward claim, and its backward claim |
 | `lift_rules`, `lift_struct`, `lift_cfg` | The structural lift check (#178): the lifter-rule lemmas, the check of a loop-free lifted program against this crate's LLVM reading, its own post-dominators and `inv` |
+| `lift_div` | The division chain (#158): the checker's own composition of the step templates, and its step, floor and end lemmas on the Euclid reading |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
 | `core_word` | The core terms' words in QF_BV, from core.bend |
@@ -79,11 +80,11 @@ is about 1.8 times that. The long claims spent at most 969,701,676
 (`isqrt`'s `backend-back`, 130 s); `LONG_RLIMIT` is about 2 times that.
 Z3 does not check the rlimit in every phase: one query of the suite's
 `modexp16` claims ran past 12 minutes at rlimits of 300,000,000 and
-100,000,000. It was its `lift-sim`; its lift claim is now the structural
-check (`suite::arith::modexp16 LiftStruct`, in the suite's `UNDECIDED`:
-its two `urem i32` lemmas are undecided, #158). Every other `modexp16`
-claim proves, and with
-the undecided claims left out the solver suite finishes. So the solver
+100,000,000. It was its `lift-sim`, which only the audit's cross-check
+would build, and the audit leaves it out; its lift claim is the
+structural check, and its `urem i32` lemmas are the division chain's
+(#158, below). The `UNDECIDED` lists are empty now; with an undecided
+claim left out, the solver suite still finishes. So the solver
 suite runs no claim of an `UNDECIDED` list: it checks only that each
 listed claim is built. The claims themselves, and their "stays undecided,
 never refuted" check, run in the opt-in tests
@@ -958,8 +959,65 @@ LLVM function never reaches `Beyond`), so no valid run reaches a stop.
 **What stays on Z3.** The lemmas: the rule and update instances, the two
 templates, and each unrolled function's bound. The bound lemma is a claim
 on the whole unrolled LLVM function (it is not a template: it is about the
-inputs, not the code). `modexp16`'s two `urem i32` lemmas are undecided
-(#158), so its lift claim is (suite `UNDECIDED`, `LiftStruct`).
+inputs, not the code). A division's lemmas are its chain's (#158, next).
+
+## The division chain (`lift_div`, issue #158)
+
+Z3 decides no lemma that links a 32-bit run-time `bvudiv`/`bvurem` to
+anything else, at the pinned version and rlimit 2,000,000,000: the
+whole-division lemma, `bvurem` of a 20-bit or wider prefix against one
+step (12 bits: 35,830,155), Euclid's equation `a = q*b + r` against
+`bvudiv`/`bvurem` (even at 16 bits), and the same with Z3's polysat and
+intblast engines, each past 60 s or more. So a division is never one
+lemma. The proof is given and checked:
+
+- **The reading** of `udiv`/`urem` in these lemmas is Euclid's
+  (`llvm_bv::euclid`): fresh `q` and `r` with
+  `zext(a) = zext(q)*zext(b) + zext(r)` and `r < b`, when `b != 0`. For `b != 0` the quotient and
+  remainder of unsigned division are the unique such pair, so this is
+  exactly LangRef's `udiv`/`urem` (and SMT-LIB's `bvudiv`/`bvurem`). It
+  is not a new trusted fact, only another, equally faithful reading.
+  Division by 0 or by poison is immediate undefined behaviour, already
+  the named precondition `DivisorNonzero`. A Z3 test pins the two
+  readings equal at 8 bits
+  (`lift_div::the_euclid_reading_is_smtlib_division_at_8_bits`). Every
+  other query (the whole-function and simulation forms) keeps
+  `bvudiv`/`bvurem`, which Z3 decides at the widths and forms it proves
+  today, so no claim gets weaker; the flags are stated once for both
+  (`llvm_ops::division`).
+- **The templates** are the lifter's rule table's
+  (`recant_lift::rules::div_shifted`, `div_carry`, `div_step`,
+  `div_end`); `recant_lift::divide` composes them, and the checker
+  composes them again itself (`lift_div::chain`): step `i`, from `w - 1`
+  down to 0, writes scratch `s_i` from 0 and reads `s_{i+1}` (0 above the
+  top). The structural check refuses a division that is not this chain on
+  distinct fresh scratch ancillas, so each step's index and operands
+  chain by construction.
+- **Floor** at `i` for a 64-bit `P`: `P <= zext(a >> i)` and
+  `zext(a >> i) - P < b`. With `P_i = (q >> i)*b`: `P_w = 0`, `P_i = 2
+  P_{i+1} + q_i b`, and floor at 0 is the reading's equation.
+- **Floor lemmas** (`floor i/w`, the reading only): floor at `i` with
+  `2P + q_i b`, and `P <= zext(a)`, give floor at `i + 1` with `P`. So floor
+  holds at every bit, bottom up.
+- **Step lemmas** (`step i/w`, the template at `i`): from `zext(a >>
+  (i+1)) = P + zext(R)` and floor at `i`, the step's word `R'` is
+  `zext(a >> i) - P_i`, and its carry's word is `q_i`. Top down from `R =
+  0`, `P_w = 0`, each `s_i` holds `zext(a >> i) - P_i`: `s_0 = r < b`,
+  and the carries are `q`'s bits.
+- **The end lemma** (the instruction): from those facts, the end
+  template's word is the reading's bits unless poison, below `2^w`, and
+  floor at 0 holds for the reading.
+
+The composition is the checker's induction over `i`; the lemmas are its
+instances, each proved once through the cache. With a poison operand the
+chain holds for the operands' words and their own Euclid pair (it gives
+the bounds). Cold, the 96 chain lemmas of the looped functions
+(`modexp16`'s 32-bit `urem` and a 16-bit one) took 27.1 s of solver time
+and 102,000,950 rlimit in all; the largest is `urem step 0/32`,
+6,891,790 (1.9 s), far below `ATTEMPT_RLIMIT`. The near misses
+(`lift_div::near_misses_of_the_division_chain_are_refused`): a step
+missing, a step at the bit above its own, a step on the scratch two above,
+`S > b` for `S >= b`, `udiv`'s end as `urem`'s, two steps swapped.
 
 **`lift_struct`, `lift_loop` and `lift_cfg` are trusted code.** The tests pin them:
 `lift_checker::near_misses_of_the_lift_are_refused` (a wrong rule cited,
@@ -970,7 +1028,10 @@ another value, `fi 1` for `fi c`, division scratch aliasing another step's
 or a value's ancilla),
 `a_rule_with_the_wrong_precondition_is_refused`, and with Z3
 `every_lift_rule_lemma_proves`, `wrong_rules_are_refuted` and
-`the_division_lemma_hides_nothing_behind_its_precondition`. For loops
+`the_division_lemmas_need_their_precondition`. The division chain
+(`tests/certs/lift_div.rs`): `near_misses_of_the_division_chain_are_refused`,
+and with Z3 `every_division_chain_lemma_proves` and
+`the_euclid_reading_is_smtlib_division_at_8_bits`. For loops
 (`tests/certs/lift_loops.rs`): `near_misses_of_in_place_loops_are_refused`
 (the counter stepping by 2, or second; `k == 1`; the counter not fresh; a
 back-edge update dropped; the exit test negated),
@@ -1230,7 +1291,7 @@ Tier 1 (scripts/ship/tiers.md). Run them all with
   #180, loops included) and `backend` and `backend-back` (or their `-sim`
   forms); each
   query has the same text when built twice (no solver). The claims Z3
-  decides in neither form are listed in `UNDECIDED`: each with its reason (#158). With `--opt`'s
+  decides in neither form are listed in `UNDECIDED`, each with its reason (none now, #158). With `--opt`'s
   passes, the op counts before and after are printed, each changed
   program is proved against its original (`rewrite`), and the original
   and the optimized program run as native code on the vectors

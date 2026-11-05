@@ -70,11 +70,8 @@ pub(crate) fn bin(
         "udiv" | "urem" => {
             // a zero (or poison) divisor is undefined behaviour, which the
             // walk states as a precondition (`crate::llvm_walk`)
-            let r = app(&format!("bv{op}"), &[a, b]);
-            if has("exact") {
-                fail.push(not(&eq(&app("bvurem", &[a, b]), &lit(w, 0))));
-            }
-            r
+            let (q, r) = (app("bvudiv", &[a, b]), app("bvurem", &[a, b]));
+            return Ok(division(op, flags, &q, &r, w));
         }
         "lshr" | "ashr" => {
             let r = app(&format!("bv{op}"), &[a, b]);
@@ -87,6 +84,23 @@ pub(crate) fn bin(
         _ => return Err(format!("operator `{op}`")),
     };
     Ok((bits, or(&fail)))
+}
+
+/// `udiv` or `urem` (`op`) with `flags`, of quotient `q` and remainder
+/// `r`: the bits, and when `exact` makes the result poison. The one
+/// statement of the division's flags, for either reading of `q` and `r`
+/// (`crate::llvm_bv::euclid`).
+pub(crate) fn division(op: &str, flags: &[String], q: &str, r: &str, w: u32) -> (String, String) {
+    let bits = match op {
+        "udiv" => q.to_string(),
+        _ => r.to_string(),
+    };
+    let exact = flags.iter().any(|f| f == "exact");
+    let fail = match exact {
+        true => not(&eq(r, &lit(w, 0))),
+        false => "false".into(),
+    };
+    (bits, fail)
 }
 
 /// The `Bool` of `icmp pred a, b`.

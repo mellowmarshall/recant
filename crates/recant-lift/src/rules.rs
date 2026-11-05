@@ -16,13 +16,14 @@
 use crate::llvm::{Bin, Div, Inst, Intrinsic, Op, Pred};
 use crate::ops::{self, Arg};
 use crate::walk::{stmt, update};
-use recant_syntax::ast::{BinOp, Expr, Stmt, StmtKind, UpdateOp};
+use recant_syntax::ast::{BinOp, Expr, ShiftOp, Stmt, StmtKind, UpdateOp};
 
 /// A precondition a rule's lemma assumes: each is undefined behaviour in
 /// LLVM when it fails, and stated by name, never hidden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pre {
-    /// The divisor (operand 1) is not 0.
+    /// The divisor (operand 1) is neither 0 nor poison (LLVM: both are
+    /// undefined behaviour).
     DivisorNonzero,
 }
 
@@ -179,6 +180,53 @@ pub fn name(op: &Op) -> &'static str {
 /// a name the table lacks, which a Tier 1 test refuses).
 pub fn of(inst: &Inst) -> Option<&'static Rule> {
     rule(name(&inst.op))
+}
+
+/// The shifted remainder of restoring-division step `i` (`crate::divide`):
+/// `S = (R << 1) | ((a >> i) & 1)`, `R` the remainder `before` it. A step
+/// template of the table, proved once for each `i` (recant-smt's
+/// `lift_div`).
+pub fn div_shifted(i: u32, a: &Arg, before: Expr) -> Expr {
+    let bit = match i {
+        0 => a.e.clone(),
+        i => ops::shift(ShiftOp::Right, a.e.clone(), i),
+    };
+    let bit = ops::bin(BinOp::And, bit, ops::lit(1));
+    ops::bin(BinOp::Or, ops::shift(ShiftOp::Left, before, 1), bit)
+}
+
+/// The carry of step `i`, bit `i` of the quotient: `c = !(S < b)`.
+pub fn div_carry(i: u32, a: &Arg, b: &Arg, before: Expr) -> Expr {
+    ops::not(ops::bin(BinOp::Lt, div_shifted(i, a, before), b.e.clone()))
+}
+
+/// The remainder after step `i`: `R' = S - (b & (0 - c))`.
+pub fn div_step(i: u32, a: &Arg, b: &Arg, before: Expr) -> Expr {
+    let c = div_carry(i, a, b, before.clone());
+    let take = ops::bin(
+        BinOp::And,
+        b.e.clone(),
+        ops::bin(BinOp::Sub, ops::lit(0), c),
+    );
+    ops::bin(BinOp::Sub, div_shifted(i, a, before), take)
+}
+
+/// The end template of a division: the quotient, the or of each carry
+/// `carries[i]` shifted to bit `i` (`Udiv`), or the last remainder `rem`
+/// (`Urem`).
+pub fn div_end(d: Div, carries: Vec<Expr>, rem: Expr) -> Expr {
+    match d {
+        Div::Urem => rem,
+        Div::Udiv => carries
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| match i {
+                0 => c,
+                i => ops::shift(ShiftOp::Left, c, i as u32),
+            })
+            .reduce(|x, y| ops::bin(BinOp::Or, x, y))
+            .unwrap_or_else(|| ops::lit(0)),
+    }
 }
 
 /// The mark of an unrolled iteration's start (`crate::unroll`), on its

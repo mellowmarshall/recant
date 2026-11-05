@@ -55,7 +55,7 @@ const TOO_MANY_PATHS: &str = "PISA-T: the run is too long to encode";
 /// (scripts/ship/tiers.md), not by the Tier 1 test: two builds take
 /// minutes. Their lift queries stay in the Tier 1 test. Each listed one
 /// must be accepted.
-const LARGE: &[&str] = &["suite::arith::modexp16"];
+const LARGE: &[&str] = &["suite::arith::modexp16", "suite::arith::fix16_div"];
 
 /// Are `x`'s backend queries built in the Tier 1 test (not [`LARGE`])?
 fn routine(x: &Accepted) -> bool {
@@ -240,7 +240,6 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     for r in ALGOS {
         match r.expect {
             Expect::Lifts => {}
-            Expect::Uncertified(w) => println!("suite: not certified: {}: {w}", r.path),
             Expect::NotInPlace(w) | Expect::Unstructured(w) => {
                 println!("suite: refused: {}: {w}", r.path)
             }
@@ -292,12 +291,18 @@ fn large_built_twice(which: Which) {
 
 /// The claims Z3 decides in neither form within its limits (the
 /// fail-fast `solver::ATTEMPT_RLIMIT`, and 1024 MB a query), by algorithm and simulation claim (the table's
-/// `Uncertified` algorithms are not built at all). Each listed one stays
+/// `NotInPlace` and `Unstructured` algorithms are not built at all). Each listed one stays
 /// only while it is undecided: the test fails if it is refuted, or
-/// proves. `modexp16`'s lift: 33 iterations, each with two 32-bit `urem`
-/// by a run-time modulus (#158); one query spends its rlimit. Its
-/// backend claims prove.
-const UNDECIDED: &[(&str, Claim)] = &[("suite::arith::modexp16", Claim::LiftStruct)];
+/// proves. `modexp16`'s lift is proved now: its 32-bit run-time `urem`
+/// lemmas are the division chain's (#158, `recant_smt::lift_div`), and so
+/// is `fix16_div`'s lift. `fix16_div`'s backend claims (two loops unrolled
+/// 33 times, each iteration a 64-bit restoring division in 32-bit words):
+/// the `backend` whole-run and `backend-sim` queries reach the memory
+/// limit, and so does `backend-back-sim`.
+const UNDECIDED: &[(&str, Claim)] = &[
+    ("suite::arith::fix16_div", Claim::BackendSim),
+    ("suite::arith::fix16_div", Claim::BackendBackSim),
+];
 
 /// Every claim of every accepted algorithm is proved, in the whole-run
 /// form or, when Z3 does not decide that one (or there is none), in the

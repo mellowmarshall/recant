@@ -183,7 +183,7 @@ fn llvm_reading_of_the_new_operators_agrees_with_native_code() {
 /// (`ops_divide8`'s backend proves since its statements' code runs as
 /// their checked effect, #170.) Each stays here only while it is
 /// undecided: the test fails if one is refuted, or proves.
-const UNDECIDED: &[(&str, Claim)] = &[("gaps::ops_divide", Claim::LiftStruct)];
+const UNDECIDED: &[(&str, Claim)] = &[];
 
 /// The fixture's wrong bound guess (`a_wrong_bound_guess_is_refuted`).
 const WRONG: &str = "gaps::wrong_bound";

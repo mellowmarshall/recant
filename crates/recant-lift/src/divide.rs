@@ -29,46 +29,30 @@
 
 use crate::llvm::Div;
 use crate::ops::{self, Arg};
+use crate::rules::{div_carry, div_end, div_step};
 use crate::walk::update;
-use recant_syntax::ast::{BinOp, Expr, ShiftOp, Stmt, UpdateOp};
+use recant_syntax::ast::{Expr, Stmt, UpdateOp};
 
 /// A restoring division `a / b` (`Udiv`) or `a % b` (`Urem`) at width `w`
 /// into the scratch ancillas `scratch` (at least `w`, each 0): the steps,
-/// and the expression of the result after them.
+/// and the expression of the result after them. Each step and the end are
+/// the rule table's templates (`crate::rules`).
 pub fn divide(d: Div, w: u32, a: &Arg, b: &Arg, scratch: &[String]) -> (Vec<Stmt>, Expr) {
-    let bit = |i: u32| {
-        let a = match i {
-            0 => a.e.clone(),
-            i => ops::shift(ShiftOp::Right, a.e.clone(), i),
-        };
-        ops::bin(BinOp::And, a, ops::lit(1))
-    };
     // the remainder before step `i`: 0 above the top bit
     let before = |i: u32| match i + 1 {
         n if n >= w => ops::lit(0),
         n => ops::var(&scratch[n as usize]),
     };
-    let shifted = |i: u32| ops::bin(BinOp::Or, ops::shift(ShiftOp::Left, before(i), 1), bit(i));
-    let carry = |i: u32| ops::not(ops::bin(BinOp::Lt, shifted(i), b.e.clone()));
-    let mut steps = Vec::new();
-    for i in (0..w).rev() {
-        let take = ops::bin(
-            BinOp::And,
-            b.e.clone(),
-            ops::bin(BinOp::Sub, ops::lit(0), carry(i)),
-        );
-        let r = ops::bin(BinOp::Sub, shifted(i), take);
-        steps.push(update(UpdateOp::Xor, &scratch[i as usize], r));
-    }
-    let result = match d {
-        Div::Urem => ops::var(&scratch[0]),
-        Div::Udiv => (0..w)
-            .map(|i| match i {
-                0 => carry(0),
-                i => ops::shift(ShiftOp::Left, carry(i), i),
-            })
-            .reduce(|x, y| ops::bin(BinOp::Or, x, y))
-            .unwrap_or_else(|| ops::lit(0)),
-    };
-    (steps, result)
+    let steps = (0..w)
+        .rev()
+        .map(|i| {
+            update(
+                UpdateOp::Xor,
+                &scratch[i as usize],
+                div_step(i, a, b, before(i)),
+            )
+        })
+        .collect();
+    let carries = (0..w).map(|i| div_carry(i, a, b, before(i))).collect();
+    (steps, div_end(d, carries, ops::var(&scratch[0])))
 }

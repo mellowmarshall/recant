@@ -40,7 +40,7 @@ join:
 "#;
 
 /// [`PHIS`], lifted and read.
-fn phis() -> (String, Func, Lifted) {
+pub(crate) fn phis() -> (String, Func, Lifted) {
     let l = recant_lift::lift(PHIS, "phis").unwrap_or_else(|e| panic!("{e}"));
     let f = llvm_ir::read(PHIS, "phis").unwrap_or_else(|e| panic!("{e}"));
     ("phis".into(), f, l)
@@ -48,7 +48,7 @@ fn phis() -> (String, Func, Lifted) {
 
 /// Every loop-free lifted function of the three fixtures, read, and
 /// [`PHIS`].
-fn loop_free() -> Vec<(String, Func, Lifted)> {
+pub(crate) fn loop_free() -> Vec<(String, Func, Lifted)> {
     let mut out = vec![phis()];
     for x in accepted() {
         if x.lifted.headers.is_empty() && x.lifted.unrolled.is_empty() {
@@ -280,14 +280,14 @@ fn wrong_rules_are_refuted() {
     assert_eq!(refuted, 3, "every wrong rule tried");
 }
 
-/// With Z3: the `udiv` lemma rests on no precondition that matters. It
-/// proves with `DivisorNonzero` and also without it: at a divisor 0 the
-/// restoring division gives all ones (every carry 1), which is SMT-LIB's
-/// `bvudiv` by 0 too, so the stated precondition (LLVM's undefined
-/// behaviour) hides nothing. `udiv` in `urem`'s form is refuted under it.
+/// With Z3: the `udiv` lemmas (the division chain's, `lift_div`) prove
+/// with `DivisorNonzero`, and not all of them without it: the Euclid
+/// reading says nothing at a divisor 0 (LLVM's undefined behaviour, so
+/// the precondition is needed and stated by name). `udiv` in `urem`'s
+/// form is refuted under it.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn the_division_lemma_hides_nothing_behind_its_precondition() {
+fn the_division_lemmas_need_their_precondition() {
     let (_, f, _) = phis();
     let i = f
         .blocks
@@ -296,12 +296,17 @@ fn the_division_lemma_hides_nothing_behind_its_precondition() {
         .find(|i| matches!(&i.kind, llvm_ir::Kind::Bin { op, .. } if op == "udiv"))
         .expect("a udiv");
     let z3 = crate::support::z3();
-    let prove = |m: &lift_rules::Matched| {
-        let c = lift_rules::lemma(i, m).expect("built");
-        cert::prove(&z3, &c).expect("ran").outcome
+    let outcomes = |m: &lift_rules::Matched| -> Vec<Outcome> {
+        let cs = lift_rules::lemmas(i, m).expect("built");
+        cs.iter()
+            .map(|c| cert::prove(&z3, c).expect("ran").outcome)
+            .collect()
     };
     let m = lift_rules::matched(i).expect("matched");
-    assert_eq!(prove(&m), Outcome::Proved, "with its precondition");
+    assert!(
+        outcomes(&m).iter().all(|o| *o == Outcome::Proved),
+        "with its precondition"
+    );
     static NO_PRE: Rule = Rule {
         name: "udiv",
         form: Form::Divide(recant_lift::llvm::Div::Udiv),
@@ -311,15 +316,21 @@ fn the_division_lemma_hides_nothing_behind_its_precondition() {
         rule: &NO_PRE,
         ..m.clone()
     };
-    assert_eq!(prove(&bare), Outcome::Proved, "without it");
+    assert!(
+        outcomes(&bare).iter().any(|o| *o != Outcome::Proved),
+        "without it"
+    );
     let urem = rule("urem").expect("rule");
     let table = |n: &str| if n == "udiv" { Some(urem) } else { rule(n) };
     let wrong = matched_in(&table, i).expect("matched");
-    assert!(matches!(prove(&wrong), Outcome::Refuted(_)), "udiv as urem");
+    assert!(
+        outcomes(&wrong)
+            .iter()
+            .any(|o| matches!(o, Outcome::Refuted(_))),
+        "udiv as urem"
+    );
 }
 
-/// The phis of constants: the check takes [`PHIS`], and refuses it with a
-/// copy of 1 dropped, or a copy of 0 added (the lifter copies no 0).
 #[test]
 fn copies_of_constant_phi_inputs_are_checked() {
     let (_, f, l) = phis();

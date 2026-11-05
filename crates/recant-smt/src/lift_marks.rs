@@ -139,13 +139,36 @@ pub fn bound(f: &Func, name: &str) -> Result<Certificate, String> {
     for (n, t) in &r.pre {
         s.assert_named(n, t);
     }
-    // the claim unnamed, in its own push (`each_check`): with the
-    // negation named, Z3 runs out of memory on `ops_pow`'s bound
+    // the claim unnamed: with the negation named, Z3 runs out of memory
+    // on `ops_pow`'s bound. One formula in either form, so the choice
+    // changes only what Z3 decides (#198): with no product, a fresh solve
+    // (`two_checks`, no `(push)`), since Z3's incremental mode leaves
+    // `gcd`'s bound unknown at the long limit (2,000,373,391 rlimit,
+    // 418 s) and the fresh solve proves it in 12 s (56,406,536); with
+    // one, in its own push (`each_check`), since the fresh solve
+    // bit-blasts `ops_pow`'s products and runs out of memory.
+    let premises = s.clone();
+    let query = match multiplies(f) {
+        true => each_check(&premises, &s, &[not(&r.beyond)]),
+        false => {
+            // the claim `not beyond`, negated
+            s.assert(&r.beyond);
+            two_checks(&premises, &s)
+        }
+    };
     Ok(Certificate {
         claim: Claim::LiftBound,
         name: format!("lift-bound {name}"),
-        query: each_check(&s, &s, &[not(&r.beyond)]),
+        query,
         inputs: r.params,
         lemmas: Vec::new(),
     })
+}
+
+/// `f` has a product (`mul`).
+fn multiplies(f: &Func) -> bool {
+    f.blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .any(|i| matches!(&i.kind, crate::llvm_ir::Kind::Bin { op, .. } if op == "mul"))
 }

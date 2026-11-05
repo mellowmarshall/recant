@@ -8,8 +8,9 @@
 //! answer comes from the pinned solver.
 //!
 //! Every query runs under `nice -n 19` with Z3's own hard limits: at most
-//! [`TIMEOUT_SECS`] seconds (`-T:`), or [`ABSTRACT_TIMEOUT_SECS`] for the
-//! abstract form of a certificate, and [`MEMORY_MB`] MB (`-memory:`).
+//! [`TIMEOUT_SECS`] seconds (`-T:`), or [`ATTEMPT_SECS`] for a
+//! certificate's one attempt in each form, and [`MEMORY_MB`] MB
+//! (`-memory:`).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,14 +25,16 @@ const PIN: &str = include_str!("../../../scripts/smt/z3.pin");
 /// the setup scripts read too).
 const DEFAULT_TOOLS: &str = include_str!("../../../config/tools-dir");
 
-/// The hard time limit of one query, in seconds (Z3 `-T:`).
-pub const TIMEOUT_SECS: u32 = 60;
+/// The hard time limit of one query, in seconds (Z3 `-T:`): the long
+/// limit, for the audit run, the counterexamples and the few claims a test
+/// declares slow (`tests/certs/support.rs`, `LONG`).
+pub const TIMEOUT_SECS: u32 = 120;
 
-/// The hard time limit of a certificate's abstract form (its products
-/// uninterpreted, `crate::smtlib::abstract_products`), in seconds: shorter
-/// than [`TIMEOUT_SECS`], so a query whose abstract form cannot finish
-/// falls to the exact form fast (`crate::cert::prove`).
-pub const ABSTRACT_TIMEOUT_SECS: u32 = 10;
+/// The hard time limit of a certificate's one attempt in each form (its
+/// abstract form, `crate::smtlib::abstract_products`, and its exact form),
+/// in seconds: a query that does not decide within it is undecided at
+/// once, with no longer retry (fail-fast, `crate::cert::prove`; #160).
+pub const ATTEMPT_SECS: u32 = 10;
 
 /// The memory limit of one query, in MB (Z3 `-memory:`).
 pub const MEMORY_MB: u32 = 1024;
@@ -48,6 +51,19 @@ fn pinned(key: &str) -> &'static str {
 /// The pinned Z3 version.
 pub fn version() -> &'static str {
     pinned("version")
+}
+
+/// The pin of the solver whose answers are kept: its version and the
+/// SHA-256 of its binary (`crate::cert_cache` keys each answer by it).
+pub fn pin() -> String {
+    format!("{} {}", version(), pinned("binary_sha256"))
+}
+
+/// The tools directory: `RECANT_TOOLS`, or the default in
+/// `config/tools-dir`.
+pub fn tools_dir() -> PathBuf {
+    std::env::var_os("RECANT_TOOLS")
+        .map_or_else(|| PathBuf::from(DEFAULT_TOOLS.trim()), PathBuf::from)
 }
 
 /// What the solver printed for one query.
@@ -108,9 +124,7 @@ impl Z3 {
         static CHECKED: OnceLock<Result<Z3, String>> = OnceLock::new();
         CHECKED
             .get_or_init(|| {
-                let root = std::env::var_os("RECANT_TOOLS")
-                    .map_or_else(|| PathBuf::from(DEFAULT_TOOLS.trim()), PathBuf::from);
-                let bin = root.join(format!("z3-{}", version())).join("bin/z3");
+                let bin = tools_dir().join(format!("z3-{}", version())).join("bin/z3");
                 verify(&bin).map(|()| Z3 { bin })
             })
             .clone()

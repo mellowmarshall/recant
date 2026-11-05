@@ -3,8 +3,8 @@
 //! suite.rs`, the one table) gets its lift certificate (`lift` when its IR
 //! is loop-free, `lift-sim` when it has a loop) and its backend
 //! certificates (`backend` and `backend-back`, or `backend-sim` and
-//! `backend-back-sim` with a loop), proved by Z3 and checked again from
-//! the kept files. `--opt` on the suite: the op counts before and after
+//! `backend-back-sim` with a loop), proved by Z3 (the audit run checks the
+//! kept answers again). `--opt` on the suite: the op counts before and after
 //! (printed for the record), each optimized program proved against its
 //! original by the `rewrite` certificate, and run against native code on
 //! the vectors and the sweep. The counts come from the table,
@@ -14,7 +14,7 @@
 use crate::rewrite::certs;
 use crate::support::suite::{self, ALGOS, Algo, Expect, algo, sweep};
 use crate::support::suite_vectors::vectors;
-use crate::support::{LIMIT, cert_dir, demangled, z3};
+use crate::support::{LIMIT, demangled, prove, z3};
 use recant_backend::Compiled;
 use recant_backend::exec::Outcome as Emu;
 use recant_emu::machine::Dir as EmuDir;
@@ -26,7 +26,6 @@ use recant_opt::{cost, pipeline};
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::solver::Z3;
 use recant_smt::{backend_cert, llvm_ir, sim_backend, sim_lift};
-use std::path::Path;
 
 /// The iteration budget of an interpreter run.
 const BUDGET: u32 = 1 << 12;
@@ -184,11 +183,11 @@ fn confirm(all: &[Accepted], name: &str) -> String {
     "the sweep agrees".to_string()
 }
 
-/// Is `c` proved (kept, and the kept file checked again)? `false` when Z3
+/// Is `c` proved? `false` when Z3
 /// does not decide it within its limits; a refuted or vacuous claim fails
 /// the test.
-fn proved(z3: &Z3, dir: &Path, c: &Certificate, all: &[Accepted]) -> bool {
-    let v = match cert::prove(z3, c) {
+fn proved(z3: &Z3, c: &Certificate, all: &[Accepted]) -> bool {
+    let v = match prove(z3, c) {
         Ok(v) => v,
         // Z3's exit status at its `-memory:` limit (ERR_MEMOUT)
         Err(e) if e.contains("exit status: 101") => {
@@ -209,10 +208,8 @@ fn proved(z3: &Z3, dir: &Path, c: &Certificate, all: &[Accepted]) -> bool {
         }
         Outcome::Vacuous => panic!("{}: the premises contradict each other", c.name),
     }
-    let path = cert::write(c, &v, dir).unwrap_or_else(|e| panic!("{e}"));
-    let again = cert::recheck(z3, &path).unwrap_or_else(|e| panic!("{e}"));
     println!(
-        "suite: {:<40} proved ({form:<8}) in {:>7.3} s (recheck {again:>7.3} s)",
+        "suite: {:<40} proved ({form:<8}) in {:>7.3} s",
         c.name, v.secs
     );
     true
@@ -317,8 +314,8 @@ fn large_built_twice(which: Which) {
     println!("suite: backend queries built twice: {names:?}");
 }
 
-/// The claims Z3 decides in neither form within its limits (60 s and
-/// 1024 MB a query), by algorithm and simulation claim (the table's
+/// The claims Z3 decides in neither form within its limits (the
+/// fail-fast `solver::ATTEMPT_SECS`, and 1024 MB a query), by algorithm and simulation claim (the table's
 /// `Uncertified` algorithms are not built at all). Each listed one stays
 /// only while it is undecided: the test fails if it is refuted, or
 /// proves. `modexp16`'s lift: 33 iterations, each with two 32-bit `urem`
@@ -335,7 +332,7 @@ const UNDECIDED: &[(&str, Claim)] = &[("suite::arith::modexp16", Claim::LiftSim)
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn suite_lift_and_backend_certificates() {
     let all = accepted();
-    let (z3, dir) = (z3(), cert_dir("suite"));
+    let z3 = z3();
     let (mut by_sim, mut undecided, mut total) = (Vec::new(), Vec::new(), 0);
     // one algorithm's claims at a time (the unrolled ones are large), the
     // algorithms with an undecided claim last (their queries are the
@@ -353,8 +350,8 @@ fn suite_lift_and_backend_certificates() {
             .iter()
             .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
         if listed {
-            let whole = c.whole.as_ref().is_some_and(|w| proved(&z3, &dir, w, &all));
-            let sim = whole || proved(&z3, &dir, &c.sim, &all);
+            let whole = c.whole.as_ref().is_some_and(|w| proved(&z3, w, &all));
+            let sim = whole || proved(&z3, &c.sim, &all);
             assert!(
                 !sim,
                 "{} {:?} proves now: take it off UNDECIDED",
@@ -363,17 +360,16 @@ fn suite_lift_and_backend_certificates() {
             undecided.push(format!("{} {:?}", c.sim.name, c.sim.claim));
             continue;
         }
-        if c.whole.as_ref().is_some_and(|w| proved(&z3, &dir, w, &all)) {
+        if c.whole.as_ref().is_some_and(|w| proved(&z3, w, &all)) {
             continue;
         }
         assert!(
-            proved(&z3, &dir, &c.sim, &all),
+            proved(&z3, &c.sim, &all),
             "{}: neither form proved",
             c.sim.name
         );
         by_sim.push(c.sim.name.clone());
     }
-    std::fs::remove_dir_all(&dir).ok();
     assert_eq!(
         undecided.len(),
         UNDECIDED.len(),
@@ -456,7 +452,7 @@ fn suite_op_counts_with_and_without_opt() {
         assert!(all.iter().any(|x| x.algo.path == *p), "{p}: not accepted");
         println!("suite-opt: not optimized: {p}: {why}");
     }
-    let (z3, dir) = (z3(), cert_dir("suite-opt"));
+    let z3 = z3();
     let (mut sums, mut undecided) = ([0usize; 4], Vec::new());
     println!("| algorithm | R-MIR ops | PISA-T instructions |");
     println!("|---|---|---|");
@@ -481,13 +477,12 @@ fn suite_op_counts_with_and_without_opt() {
         if o != *m {
             runs_as_native(x, &o);
             for c in certs(m, &o, &name(x.algo)) {
-                if !proved(&z3, &dir, &c, &all) {
+                if !proved(&z3, &c, &all) {
                     undecided.push(c.name);
                 }
             }
         }
     }
-    std::fs::remove_dir_all(&dir).ok();
     println!(
         "| all | {} → {} | {} → {} |",
         sums[0], sums[1], sums[2], sums[3]

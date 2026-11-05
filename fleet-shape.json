@@ -11,7 +11,7 @@
       "tooling": true
     },
     "RECANT_TOOLS": {
-      "why": "read in crates/recant-spice/src/asap7.rs (tools_dir) and scripts/spice/setup.sh: where the ASAP7 SPICE tools live; in crates/recant-baseline/src/tools.rs (Tools::from_env) and scripts/baseline/setup.sh: where the baseline flow tools live; and in crates/recant-smt/src/solver.rs (Z3::from_env) and scripts/smt/setup.sh: where the pinned Z3 binary lives (#137); the default is in config/tools-dir, read by all six",
+      "why": "read in crates/recant-spice/src/asap7.rs (tools_dir) and scripts/spice/setup.sh: where the ASAP7 SPICE tools live; in crates/recant-baseline/src/tools.rs (Tools::from_env) and scripts/baseline/setup.sh: where the baseline flow tools live; and in crates/recant-smt/src/solver.rs (tools_dir: Z3::from_env, and cert_cache::Cache::standard) and scripts/smt/setup.sh: where the pinned Z3 binary lives (#137), and the certificate cache, cert-cache/ (#160); the default is in config/tools-dir, read by all six",
       "apps": [],
       "tooling": true
     }

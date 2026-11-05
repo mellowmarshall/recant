@@ -11,7 +11,7 @@
 #[allow(dead_code)] // the refused functions are read from the IR only
 mod fixture;
 
-use crate::support::{cert_dir, demangled, ir, z3};
+use crate::support::{demangled, ir, prove, z3};
 use recant_lift::{Lifted, Unrolled};
 use recant_smt::cert::{self, Certificate, Claim, LiftError, Outcome};
 use recant_smt::model::{Response, Val, responses};
@@ -288,7 +288,7 @@ fn the_new_operators_exclude_no_valid_input() {
 /// (its time, or its memory: exit status 101); a refuted or vacuous claim
 /// fails the test.
 fn proved(z3: &recant_smt::solver::Z3, c: &Certificate) -> bool {
-    let v = match cert::prove(z3, c) {
+    let v = match prove(z3, c) {
         Ok(v) => v,
         Err(e) if e.contains("exit status: 101") => {
             println!("gaps: {:<40} undecided (the memory limit)", c.name);
@@ -322,7 +322,6 @@ fn proved(z3: &recant_smt::solver::Z3, c: &Certificate) -> bool {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn gaps_lift_and_backend_certificates() {
     let z3 = z3();
-    let dir = cert_dir("gaps");
     let (mut done, mut undecided) = (0, Vec::new());
     for (sym, f, l) in lifted() {
         let what = demangled(&sym);
@@ -356,7 +355,6 @@ fn gaps_lift_and_backend_certificates() {
             }
         }
     }
-    std::fs::remove_dir_all(&dir).ok();
     assert_eq!(
         undecided.len(),
         UNDECIDED.len(),

@@ -1,7 +1,7 @@
 //! The backend certificates on the real programs: every procedure of the
 //! examples and every lifted function that slice 1's encoder takes,
 //! compiled by `recant-backend`; `backend` and `backend-back` for each,
-//! proved by Z3 and checked again from the kept files. A refuted one fails
+//! proved by Z3 (the audit run checks the kept answers again). A refuted one fails
 //! with what the emulator and the interpreter do on the counterexample. A
 //! negative control on the same real code: a program against the R-MIR of
 //! its inverse is refuted, and the emulator and the interpreter confirm

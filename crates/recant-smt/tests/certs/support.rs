@@ -14,8 +14,10 @@ use recant_lift::Lifted;
 use recant_mir::ir::Module;
 use recant_mir::lower::lower;
 use recant_mir::wf::Checked;
+use recant_smt::cert::{self, Certificate, Claim, Verdict};
+use recant_smt::cert_cache::Cache;
 use recant_smt::rmir::Target;
-use recant_smt::solver::Z3;
+use recant_smt::solver::{self, Z3};
 use recant_syntax::ast::Program;
 use recant_syntax::runs::{Run, runs};
 use std::path::PathBuf;
@@ -127,6 +129,51 @@ pub fn z3() -> Z3 {
     Z3::from_env().unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// The claims that keep the long limit [`solver::TIMEOUT_SECS`] in place
+/// of the fail-fast [`solver::ATTEMPT_SECS`] (#160): each one proves, but
+/// in neither form within the short limit, so that limit alone would make
+/// it undecided, a weaker claim. By certificate name and claim, with why.
+/// With the cache warm they cost nothing.
+pub const LONG: &[(&str, Claim, &str)] = &[
+    (
+        "lifted kernels::ops_signed",
+        Claim::LiftSim,
+        "its abstract form proves in about 23 s, its exact form in 31 to 42 s",
+    ),
+    (
+        "suite suite::arith::isqrt",
+        Claim::Lift,
+        "16 unrolled iterations of a square root by bits: its exact form proves in about 58 s",
+    ),
+    (
+        "suite suite::arith::isqrt",
+        Claim::BackendSim,
+        "its abstract form proves in about 56 s (its whole-run backend claim is undecided even at the long limit)",
+    ),
+    (
+        "suite suite::arith::isqrt",
+        Claim::BackendBack,
+        "its abstract form proves in about 114 s, its exact form in under 60 s",
+    ),
+    (
+        "suite suite::checksum::crc32c_word",
+        Claim::BackendSim,
+        "eight unrolled CRC rounds by bits: about 41 s",
+    ),
+];
+
+/// Decide `c` as [`cert::prove`] does, but with the long limit when it is
+/// in [`LONG`].
+pub fn prove(z3: &Z3, c: &Certificate) -> Result<Verdict, String> {
+    let long = LONG.iter().any(|(n, k, _)| *n == c.name && *k == c.claim);
+    let secs = if long {
+        solver::TIMEOUT_SECS
+    } else {
+        solver::ATTEMPT_SECS
+    };
+    cert::prove_in(z3, &Cache::standard(), c, secs)
+}
+
 /// `n` deterministic words (splitmix64 from `seed`) after edge words.
 pub fn words(n: usize, seed: u64) -> Vec<u32> {
     let mut out = vec![0, 1, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 0xdead_beef];
@@ -139,15 +186,6 @@ pub fn words(n: usize, seed: u64) -> Vec<u32> {
         out.push((z ^ (z >> 31)) as u32);
     }
     out
-}
-
-/// A directory for the certificates of one test, under cargo's temporary
-/// directory for this crate's tests.
-pub fn cert_dir(test: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("certs-{test}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("certificate directory");
-    dir
 }
 
 /// A program slice 1's R-MIR encoder takes, compiled by the backend: an

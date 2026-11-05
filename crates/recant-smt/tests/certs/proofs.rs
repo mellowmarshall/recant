@@ -32,8 +32,10 @@ pub type Confirm<'a> = &'a dyn Fn(&Certificate, &[(String, Val)]) -> String;
 pub fn prove_all(test: &str, certs: &[Certificate], confirm: Confirm) -> usize {
     let z3 = z3();
     let (mut total, mut largest) = (0.0, (0, String::new()));
-    for c in certs {
-        let v = prove(&z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
+    // decided at once (#194), read in order
+    let verdicts = recant_smt::cert_par::each(certs, |c| prove(&z3, c));
+    for (c, v) in certs.iter().zip(verdicts) {
+        let v = v.unwrap_or_else(|e| panic!("{}: {e}", c.name));
         match &v.outcome {
             Outcome::Proved => {}
             Outcome::Refuted(cex) => panic!(

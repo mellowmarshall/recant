@@ -28,6 +28,7 @@
 //!   runs every decided entry again, with no cache, and requires the same
 //!   answers. The normal run does not recheck.
 
+use crate::cert_par;
 use crate::model::{Response, responses};
 use crate::sha256;
 use crate::solver::{self, Z3};
@@ -237,7 +238,10 @@ impl Cache {
 
     /// The answers of `query` with the resource limit `rlimit`: the kept ones, or the
     /// solver's, then kept. A cache that cannot be written costs time, not
-    /// answers. The time is 0 for kept answers.
+    /// answers. The time is 0 for kept answers. One thread of the process
+    /// at a time runs the solver for a query in this cache
+    /// ([`cert_par::one_at_a_time`]); a thread that waited for it reads
+    /// the answers it kept.
     pub fn answers(
         &self,
         z3: &Z3,
@@ -247,9 +251,15 @@ impl Cache {
         if let Some(a) = self.lookup(query, rlimit) {
             return Ok((a, 0.0, 0));
         }
-        let (a, t, r) = solve(z3, query, rlimit)?;
-        self.store(query, rlimit, &a).ok();
-        Ok((a, t, r))
+        let running = format!("{}\n{}", self.dir.display(), self.key(query, rlimit));
+        cert_par::one_at_a_time(&running, || {
+            if let Some(a) = self.lookup(query, rlimit) {
+                return Ok((a, 0.0, 0));
+            }
+            let (a, t, r) = solve(z3, query, rlimit)?;
+            self.store(query, rlimit, &a).ok();
+            Ok((a, t, r))
+        })
     }
 }
 

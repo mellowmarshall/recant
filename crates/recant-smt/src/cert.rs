@@ -319,8 +319,9 @@ pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
 /// abstract `timeout` or `unknown` falls through to the exact query. Each
 /// query runs once, with the resource limit `rlimit`, its answers from `cache` or
 /// kept there: when the exact form is undecided too, the claim is
-/// undecided at once (fail-fast, #160). Its lemmas are decided first: one
-/// that is not proved leaves the claim undecided.
+/// undecided at once (fail-fast, #160). Its lemmas are decided first, all
+/// of them, at once ([`crate::cert_par::each`]): the first in order that
+/// is not proved leaves the claim undecided.
 pub fn prove_in(
     z3: &Z3,
     cache: &Cache,
@@ -341,8 +342,10 @@ pub fn prove_in(
         });
     }
     let (mut time, mut spent) = (0.0, 0);
-    for l in &cert.lemmas {
-        let v = prove_in(z3, cache, l, rlimit)?;
+    // every lemma is decided, at once (#194); read in order, as one by one
+    let lemmas = crate::cert_par::each(&cert.lemmas, |l| prove_in(z3, cache, l, rlimit));
+    for (l, v) in cert.lemmas.iter().zip(lemmas) {
+        let v = v?;
         time += v.secs;
         spent = spent.max(v.rlimit);
         if v.outcome != Outcome::Proved {

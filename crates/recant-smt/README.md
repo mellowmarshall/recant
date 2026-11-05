@@ -1167,7 +1167,7 @@ folding is not a rule: it is `recant_mir::eval` itself.
 that need no solver. The `#[ignore]` ones are the tests that run the
 solver, and the Tier 2 ones, which need no solver but are too slow for
 Tier 1 (scripts/ship/tiers.md). Run them all with
-`cargo test -p recant-smt --test certs -- --ignored --skip opt_in_ --nocapture` once
+`cargo test -p recant-smt --test certs -- --ignored --skip opt_in_ --skip audit_ --nocapture` once
 `scripts/smt/setup.sh` has fetched Z3. Two `lower` tests also run Bend 2
 (`recant_syntax::corebend` says where it looks), and so does a refuted
 `lower` certificate, to find a start that confirms it.

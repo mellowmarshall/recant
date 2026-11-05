@@ -472,8 +472,15 @@ pub struct Accepted {
 }
 
 /// Every algorithm the table says lifts, found by its symbol in the
-/// suite's IR.
-pub fn accepted() -> Vec<Accepted> {
+/// suite's IR: built once per test binary, shared by the tests that read
+/// it (#194).
+pub fn accepted() -> &'static [Accepted] {
+    static ALL: recant_meter::Once<Vec<Accepted>> = recant_meter::Once::new();
+    ALL.get_or_init(build_accepted)
+}
+
+/// [`accepted`], built.
+fn build_accepted() -> Vec<Accepted> {
     let ir = suite::ir();
     use suite::{ALGOS, Expect};
     let out: Vec<Accepted> = recant_smt::llvm_ir::defines(ir)

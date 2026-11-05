@@ -1047,6 +1047,23 @@ where the path wrote nothing, the path's own facts; every header must be
 met. After a loop a branch on a loop value is on a fresh ancilla holding
 the condition.
 
+**Shift loops** (#198, `lift_loop`, `llvm_summary`). `lshr i32 u, 1` is
+also an update, `x rotr= 1`, where `u` is even: in the body when `u` is a
+phi even at the top (`llvm_summary::even_at_top`: every edge into the
+loop is taken only when `(u | …) & 1 == 0`, by the edge's own branch),
+or in the loop's return block `r` when it is the back edge's value of
+`x`'s phi and the loop goes on exactly while `u & 1 == 0`
+(`llvm_summary::evens`); `r` runs only by the back edge, and the exit
+test reads the state before it. Its lemma (`lift_rules::guarded_lemma`)
+has the premise that the operand is even. An in-place loop may sit inside
+an unrolled iteration: its header is that copy's (`b~j`), checked in the
+iteration's path as any other. The bound lemma reads each self-loop left
+in the unrolled function by its summary (`llvm_summary::summarized`): a
+shift loop leaves with `x = x.in >> n`, `n < 32` free, and any other
+self-loop from any values of its phis; then `llvm.assume` that it leaves.
+Every run of the function is a run of the summary, so the summary's bound
+is the function's.
+
 **Unrolled loops** (#180, `lift_marks`). The check unrolls the reading by
 the statement (`llvm_unroll`, its own code). Each iteration's copy of the
 header starts with the mark and each `Beyond` block is the stop: two
@@ -1123,7 +1140,7 @@ and 102,000,950 rlimit in all; the largest is `urem step 0/32`,
 missing, a step at the bit above its own, a step on the scratch two above,
 `S > b` for `S >= b`, `udiv`'s end as `urem`'s, two steps swapped.
 
-**`lift_struct`, `lift_loop` and `lift_cfg` are trusted code.** The tests pin them:
+**`lift_struct`, `lift_loop`, `llvm_summary` and `lift_cfg` are trusted code.** The tests pin them:
 `lift_checker::near_misses_of_the_lift_are_refused` (a wrong rule cited,
 operands swapped, a literal + 1, the uncompute half short, `out` copying
 0, two values with one ancilla), `copies_of_constant_phi_inputs_are_checked`,
@@ -1150,7 +1167,13 @@ moved, a statement in the return block),
 `near_misses_of_freshness_joins_and_stops_are_refused` (an in-place or a
 mark's counter on an input with the header moved too, a branch condition
 copied into a written variable, one arm's value stated as held after the
-join, an input stated 0, a stop on an input, a self-update), and with Z3
+join, an input stated 0, a stop on an input, a self-update),
+`near_misses_of_guarded_rotations_are_refused` (on `gcd`, #198: a
+rotation turned left, run unguarded in the body or dropped; the inner
+loops' counters stepping by 2; an inner loop in another iteration's
+place; a stale value read across an inner loop; a guard `u & 2` in the
+reading, which no rotation is under and the bound does not read as a
+shift loop), and with Z3
 `every_loop_lemma_proves` and `a_wrong_bound_and_a_wrong_update_are_refuted`.
 
 **Cross-check.** The whole-function `lift` certificates of the loop-free

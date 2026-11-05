@@ -125,7 +125,14 @@ still holds the value it wants, and at the end each state variable must
 hold its phi's back-edge value; anything else is `Error::NotInPlace`, not
 a wrong lift. The choice is greedy (the first operand that qualifies), so
 a loop that is reversible but needs a temporary, such as one that reads a
-state word after the step that updates it, is refused too. No per-iteration history is kept: a loop costs its state,
+state word after the step that updates it, is refused too. Shifts (#198):
+`lshr i32 u, 1` is the rotation `x rotr= 1` where `u` is even, so it is
+in place there. Where `u` is a phi even at the loop's top (each edge into
+the loop is taken only when `(u | …) & 1 == 0`), the rotation is in the
+body. Where it is the back edge's value of `x`'s phi, with the loop going
+on exactly while `u & 1 == 0`, the rotation is the loop's `r`
+(`from k == 0 do k += 1 loop x rotr= 1 until c`), which runs only by the
+back edge; the exit test reads the state before it. No per-iteration history is kept: a loop costs its state,
 its counter, and no garbage. A loop that drops information each iteration
 (the CRC shift) is refused.
 
@@ -169,9 +176,8 @@ nested unrolling of 33 by 33 iterations does not fit. The suite's `gcd`
 (its refusal is pinned in `tests/support/suite.rs`), lifted once by hand
 with the limit raised (2026-11-05): 6,220 ancillas, 1,188 marks, 15,085
 R-MIR instructions, 7.5 GB peak memory and 23 s to lift; the interpreter
-took about 19 s a run. An inner copy that lifts in place inside an
-unrolled loop lifts, but the structural check refuses in-place and
-unrolled loops together (`lift_struct`), so it has no certificate yet.
+took about 19 s a run. With its three shift loops in place (#198), `gcd`
+unrolls only its outer loop, and each copy of the inner loop is in place.
 The price: an unrolled loop costs its body's
 ancillas `n` times, and its nested arms (each iteration inside the one
 before) make long programs; the longest (`modexp16` of the suite) need

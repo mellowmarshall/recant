@@ -344,12 +344,7 @@ fn every_loop_lemma_proves() {
         if n == "gaps gaps::wrong_bound" {
             continue;
         }
-        let lemmas = check(&f, &l).unwrap_or_else(|e| panic!("{n}: {e}")).lemmas;
-        // `gcd`'s bound lemma is undecided (the suite's `UNDECIDED`); its
-        // other lemmas prove
-        let undecided =
-            |c: &cert::Certificate| n == "suite suite::arith::gcd" && c.claim == Claim::LiftBound;
-        certs.extend(lemmas.into_iter().filter(|c| !undecided(c)));
+        certs.extend(check(&f, &l).unwrap_or_else(|e| panic!("{n}: {e}")).lemmas);
     }
     certs.sort_by(|a, b| a.query.cmp(&b.query));
     certs.dedup_by(|a, b| a.query == b.query);

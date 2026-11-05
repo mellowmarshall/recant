@@ -1080,7 +1080,16 @@ LLVM function never reaches `Beyond`), so no valid run reaches a stop.
 **What stays on Z3.** The lemmas: the rule and update instances, the two
 templates, and each unrolled function's bound. The bound lemma is a claim
 on the whole unrolled LLVM function (it is not a template: it is about the
-inputs, not the code). A division's lemmas are its chain's (#158, next).
+inputs, not the code). Its query is a fresh solve (`cert::two_checks`)
+when the function has no `mul`, and the claim alone in a `(push)`
+(`cert::each_check`) when it has one (#198). It is one formula in either
+form, so the choice changes only what Z3 decides: in the incremental mode,
+Z3 leaves `gcd`'s bound unknown at the long limit (2,000,373,391 rlimit,
+418 s), and the fresh solve proves it in 12 s (56,406,536). The fresh
+solve bit-blasts `ops_pow`'s products and runs out of memory. The polarity
+of the claim is guarded by `every_loop_lemma_proves` (a flipped claim is
+refuted on `ops_const_loop`), not by the wrong-bound tests. A division's
+lemmas are its chain's (#158, next).
 
 ## The division chain (`lift_div`, issue #158)
 

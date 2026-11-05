@@ -114,7 +114,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     ),
     (
         "every_algorithm_lifts_or_is_refused_as_the_table_states",
-        &[(Unit::Compile, 1_200_000), (Unit::Lift, 2_900)],
+        &[(Unit::Compile, 1_200_000), (Unit::Lift, 5_700)],
     ),
     (
         "generated_programs_agree_with_r_mir",

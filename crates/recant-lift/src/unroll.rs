@@ -31,8 +31,17 @@
 //! exiting edge, and `undef` from the blocks outside the loop (which no
 //! read of the value can follow).
 //!
-//! **Refused:** a loop inside a loop, and a loop entered other than by its
-//! header ([`Error::Unstructured`]).
+//! **Nested loops.** A loop with a loop inside it is unrolled first, the
+//! outermost first ([`outermost`]): copy `j` of the inner loop is then a
+//! loop of the unrolled function, with header `b~j`, and the lifter lifts
+//! it in place or unrolls it in turn, by its own statement (copy `i` of
+//! its blocks is `b~j~i`). Each unrolled loop, inner copies among them, is
+//! one [`Unrolled`] statement, in the order the lifter unrolled them, so
+//! the checker unrolls in that order, and each emitted loop has one header
+//! relation (`crate::relation`).
+//!
+//! **Refused:** a loop entered other than by its header
+//! ([`Error::Unstructured`]).
 
 use crate::error::Error;
 use crate::llvm::{Block, Function, Operand, Phi, Term};
@@ -152,20 +161,6 @@ pub(crate) fn loops(f: &Function) -> Result<Vec<Loop>, Error> {
             blocks,
             latches: ls,
         });
-    }
-    for a in &out {
-        if let Some(b) = out
-            .iter()
-            .find(|b| b.header != a.header && a.blocks.contains(&b.header))
-        {
-            return Err(unstructured(
-                f,
-                format!(
-                    "a loop inside a loop (`%{}` inside the loop at `%{}`)",
-                    f.blocks[b.header].label, f.blocks[a.header].label
-                ),
-            ));
-        }
     }
     Ok(out)
 }
@@ -455,12 +450,27 @@ fn rename_op(op: &mut crate::llvm::Op, ren: &dyn Fn(&Operand) -> Operand) {
     }
 }
 
-/// The loops the walk must unroll: every loop of more than one block.
-pub(crate) fn multi_block(f: &Function) -> Result<Vec<Loop>, Error> {
-    Ok(loops(f)?
-        .into_iter()
-        .filter(|l| l.blocks.len() > 1)
-        .collect())
+/// The next loop the walk must unroll: a loop of more than one block
+/// that no other loop holds (its inner loops come after it, as loops of
+/// the unrolled function).
+pub(crate) fn outermost(f: &Function) -> Result<Option<Loop>, Error> {
+    let all = loops(f)?;
+    Ok(all
+        .iter()
+        .find(|l| {
+            l.blocks.len() > 1
+                && !all
+                    .iter()
+                    .any(|o| o.header != l.header && o.blocks.contains(&l.header))
+        })
+        .cloned())
+}
+
+/// The LLVM block that block `label` of an unrolled function copies: the
+/// label up to its first `~` (an LLVM label has none, `unroll` refuses a
+/// taken one).
+pub(crate) fn original(label: &str) -> &str {
+    label.split('~').next().unwrap_or(label)
 }
 
 /// The labels of `lp`'s latches, for messages.

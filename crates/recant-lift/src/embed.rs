@@ -105,6 +105,13 @@ impl Lifted {
     }
 }
 
+/// The most instructions (phis and terminators counted) an unrolled
+/// function may have: the stated relation holds every store variable at
+/// every iteration's top, so its size is about the square of the
+/// unrolling's, and a nested unrolling of 33 by 33 iterations (gaps'
+/// `refused_nested`, the suite's `gcd`) does not fit in memory.
+pub const MAX_UNROLLED: usize = 4_000;
+
 /// What the bound rules are, for a refusal (`crate::bound`).
 const RULES: &str = "a constant trip count, or a word shifted to zero";
 
@@ -114,15 +121,19 @@ const RULES: &str = "a constant trip count, or a word shifted to zero";
 pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
     let f = parse::function(ir, name)?;
     let mut plan = Vec::new();
-    for lp in unroll::multi_block(&f)? {
-        let block = f.blocks[lp.header].label.clone();
-        let times = bound::bound(&f, &lp).ok_or_else(|| Error::Unstructured {
+    // the loops of more than one block, the outermost first: unrolling a
+    // loop makes copies of the loops inside it loops of the result
+    let mut g = f.clone();
+    while let Some(lp) = unroll::outermost(&g)? {
+        let block = g.blocks[lp.header].label.clone();
+        let times = bound::bound(&g, &lp).ok_or_else(|| Error::Unstructured {
             func: f.name.clone(),
             msg: format!(
                 "a loop of more than one block (`%{}` jumps back to `%{block}`) with no trip-count bound the lifter can state ({RULES})",
-                unroll::latch_label(&f, &lp)
+                unroll::latch_label(&g, &lp)
             ),
         })?;
+        g = unroll::unroll(&g, &lp, times)?;
         plan.push(Unrolled { block, times });
     }
     loop {
@@ -131,9 +142,22 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
             g = unroll::unroll(&g, &unroll::find(&g, &u.block)?, u.times)?;
         }
         // the instructions of each attempt, unrolled, charged once
-        // (recant-meter, scripts/ship/tiers.md)
-        let insts = g.blocks.iter().map(|b| b.phis.len() + b.insts.len() + 1);
-        recant_meter::charge(recant_meter::Unit::Lift, insts.sum::<usize>() as u64);
+        // (recant-meter, scripts/ship/tiers.md); an attempt past the size
+        // limit lifts nothing
+        let insts: usize = g
+            .blocks
+            .iter()
+            .map(|b| b.phis.len() + b.insts.len() + 1)
+            .sum();
+        if insts > MAX_UNROLLED {
+            return Err(Error::Unstructured {
+                func: f.name.clone(),
+                msg: format!(
+                    "the unrolled function has {insts} instructions, more than the lifter's limit of {MAX_UNROLLED}"
+                ),
+            });
+        }
+        recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
         let (e, at) = match build(&g, plan.clone()) {
             Ok(l) => return Ok(l),
             Err(failed) => failed,
@@ -141,12 +165,29 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
         let (Error::NotInPlace { func, line, msg }, Some(b)) = (&e, at) else {
             return Err(e);
         };
-        let block = g.blocks[b].label.clone();
-        let times = match plan.iter().any(|u| u.block == block) {
-            true => None,
-            false => bound::bound(&f, &unroll::find(&f, &block)?),
-        };
-        let Some(times) = times else {
+        // the loop that failed, and every other copy of its LLVM block
+        // that is a loop not yet unrolled: the copies are one loop renamed,
+        // so each would fail in place alike
+        let base = unroll::original(&g.blocks[b].label).to_string();
+        let mut found = false;
+        for lp in unroll::loops(&g)? {
+            let block = g.blocks[lp.header].label.clone();
+            if unroll::original(&block) != base || plan.iter().any(|u| u.block == block) {
+                continue;
+            }
+            let Some(times) = bound::bound(&g, &lp) else {
+                return Err(Error::NotInPlace {
+                    func: func.clone(),
+                    line: *line,
+                    msg: format!(
+                        "{msg}, and it has no trip-count bound the lifter can state ({RULES})"
+                    ),
+                });
+            };
+            found = true;
+            plan.push(Unrolled { block, times });
+        }
+        if !found {
             return Err(Error::NotInPlace {
                 func: func.clone(),
                 line: *line,
@@ -154,8 +195,7 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
                     "{msg}, and it has no trip-count bound the lifter can state ({RULES})"
                 ),
             });
-        };
-        plan.push(Unrolled { block, times });
+        }
     }
 }
 

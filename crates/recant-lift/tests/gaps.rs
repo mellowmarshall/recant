@@ -272,12 +272,69 @@ fn unbounded_loops_of_blocks_are_refused() {
     assert!(msg.contains("no trip-count bound"), "{e}");
 }
 
-/// A loop inside a loop is refused, though each alone has a bound.
+/// A loop inside a loop (issue #198): the outer loop is unrolled first
+/// (rule 2, 5 times), then each of its 5 copies of the inner loop (rule 2,
+/// 5 times), in that order; one marked top per iteration, outer and
+/// inner; the result against native code on the interpreter (forward and
+/// backward) and the emulator (forward and backward).
 #[test]
-fn nested_loops_are_refused() {
+fn nested_loops_match_native() {
+    let l = lifted("gaps::nested");
+    let mut want = vec![Unrolled {
+        block: "bb3.preheader".to_string(),
+        times: 5,
+    }];
+    want.extend((0..5).map(|j| Unrolled {
+        block: recant_lift::unroll::copy_label("bb4", j),
+        times: 5,
+    }));
+    assert_eq!(l.unrolled, want);
+    let tops: Vec<(&str, Option<usize>)> = l
+        .headers
+        .iter()
+        .map(|h| (h.block.as_str(), h.iteration))
+        .collect();
+    let mut stated: Vec<(&str, Option<usize>)> = Vec::new();
+    for u in &want {
+        stated.extend((0..u.times).map(|j| (u.block.as_str(), Some(j))));
+    }
+    let mut sorted = tops.clone();
+    sorted.sort();
+    stated.sort();
+    assert_eq!(sorted, stated, "one header per iteration, each once");
+    let w = words(24, 26);
+    for i in 0..w.len() {
+        let (a, b) = (w[i], w[(i * 7 + 3) % w.len()]);
+        for x in [a, a >> (i % 32), 0, 1] {
+            for y in [b, b >> 20, 0] {
+                check(&l, "nested", &[x, y], gaps::nested(x, y), 1);
+            }
+        }
+    }
+    let c = recant_backend::compile(&l.checked().expect("checked")).expect("compiles");
+    for a in words(16, 27).chunks(2) {
+        let start = l.store(a);
+        let mut end = start.clone();
+        end[l.out()] = gaps::nested(a[0], a[1]);
+        let fwd = c.run(c.load(&start, EmuDir::Forward), 10_000_000);
+        assert_eq!(fwd, Outcome::Done(end.clone()), "nested{a:x?}");
+        let back = c.run(c.load(&end, EmuDir::Backward), 10_000_000);
+        assert_eq!(back, Outcome::Done(start), "nested{a:x?}");
+    }
+}
+
+/// A loop inside a loop whose nested unrolling (33 by 33 iterations) is
+/// past the lifter's size limit is refused, by its size.
+#[test]
+fn nested_loops_past_the_size_limit_are_refused() {
     let e = recant_lift::lift(ir(), "gaps::refused_nested").expect_err("refused");
     let Error::Unstructured { msg, .. } = &e else {
         panic!("not unstructured: {e}");
     };
-    assert!(msg.starts_with("a loop inside a loop"), "{e}");
+    assert!(
+        msg.starts_with(
+            "the unrolled function has 7991 instructions, more than the lifter's limit of 4000"
+        ),
+        "{e}"
+    );
 }

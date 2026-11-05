@@ -64,3 +64,46 @@ fn whole_function_backend_certificates_agree_with_the_structural_check() {
         all.len()
     );
 }
+
+/// The differential suite's algorithms (the table's, `support::accepted`):
+/// for each loop-free one, the whole-function `backend` certificate,
+/// which the solver suite no longer runs (it proves the structural
+/// `backend-sim`). Each is proved, or undecided within its limit (as on
+/// main, where the suite then proved the simulation form); none is
+/// refuted.
+#[test]
+#[ignore = "audit: the suite's whole-function backend certificates, the structural check's cross-check"]
+fn suite_whole_function_backend_certificates_agree() {
+    let z3 = z3();
+    let (mut proved, mut undecided, mut long) = (0, Vec::new(), 0);
+    for x in support::accepted() {
+        let (l, p) = (&x.lifted, &x.compiled);
+        let c = l.checked().expect("checked");
+        let name = format!("suite {}", x.algo.path);
+        check(&c, p).unwrap_or_else(|e| panic!("{name}: structural: {e}"));
+        if !l.headers.is_empty() {
+            continue;
+        }
+        let cert = match backend_cert::backend(&c, p, &name) {
+            Ok(cert) => cert,
+            Err(e) => {
+                // a run with too many paths has no whole-run form
+                println!("audit: {name:<44} no whole-run form ({e})");
+                long += 1;
+                continue;
+            }
+        };
+        let v = support::prove(&z3, &cert).unwrap_or_else(|e| panic!("{name}: {e}"));
+        match v.outcome {
+            Outcome::Proved => proved += 1,
+            Outcome::Unknown(why) => undecided.push(format!("{name} ({why})")),
+            other => panic!("{name}: {other:?}"),
+        }
+        println!("audit: {name:<44} Backend in {:.3} s", v.secs);
+    }
+    println!(
+        "audit: suite whole-function backend: {proved} proved, {} undecided {undecided:?}, {long} with no whole-run form",
+        undecided.len()
+    );
+    assert!(proved > 0);
+}

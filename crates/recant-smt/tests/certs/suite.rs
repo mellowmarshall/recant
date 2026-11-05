@@ -12,57 +12,22 @@
 //! (scripts/smt/setup.sh).
 
 use crate::rewrite::certs;
-use crate::support::suite::{self, ALGOS, Algo, Expect, algo, sweep};
+use crate::support::suite::{ALGOS, Algo, Expect, algo, sweep};
 use crate::support::suite_vectors::vectors;
-use crate::support::{LIMIT, demangled, prove, z3};
-use recant_backend::Compiled;
+use crate::support::{Accepted, LIMIT, accepted, prove, z3};
 use recant_backend::exec::Outcome as Emu;
 use recant_emu::machine::Dir as EmuDir;
-use recant_lift::{FUEL, Lifted};
+use recant_lift::FUEL;
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
 use recant_mir::wf;
 use recant_opt::{cost, pipeline};
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
 use recant_smt::solver::Z3;
-use recant_smt::{backend_cert, llvm_ir, sim_backend, sim_lift};
+use recant_smt::{backend_cert, sim_backend, sim_lift};
 
 /// The iteration budget of an interpreter run.
 const BUDGET: u32 = 1 << 12;
-
-/// An accepted algorithm: its row, its LLVM function, lifted, compiled.
-struct Accepted {
-    algo: &'static Algo,
-    func: llvm_ir::Func,
-    lifted: Lifted,
-    compiled: Compiled,
-}
-
-/// Every algorithm the table says lifts, found by its symbol in the
-/// suite's IR.
-fn accepted() -> Vec<Accepted> {
-    let ir = suite::ir();
-    let out: Vec<Accepted> = llvm_ir::defines(ir)
-        .into_iter()
-        .filter_map(|sym| {
-            let a = ALGOS.iter().find(|a| a.path == demangled(&sym))?;
-            (a.expect == Expect::Lifts).then_some((sym, a))
-        })
-        .map(|(sym, a)| {
-            let lifted = recant_lift::lift(ir, &sym).unwrap_or_else(|e| panic!("{e}"));
-            let c = lifted.checked().expect("checked");
-            Accepted {
-                algo: a,
-                func: llvm_ir::read(ir, &sym).unwrap_or_else(|e| panic!("{}: {e}", a.path)),
-                compiled: recant_backend::compile(&c).unwrap_or_else(|e| panic!("{e}")),
-                lifted,
-            }
-        })
-        .collect();
-    let lifts = ALGOS.iter().filter(|a| a.expect == Expect::Lifts).count();
-    assert_eq!(out.len(), lifts, "every accepted algorithm, once");
-    out
-}
 
 /// The certificate name of an algorithm.
 fn name(a: &Algo) -> String {

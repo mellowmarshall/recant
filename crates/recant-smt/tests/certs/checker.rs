@@ -1,0 +1,278 @@
+//! The structural check's own logic, pinned (#170 review): the normal-form
+//! terms of `backend_terms` (trusted code: the check's composition rests on
+//! them) against R-MIR's evaluation, and near misses that change a
+//! program's code and its recorded steps together, so that the
+//! composition, not the word match, must refuse them.
+
+use crate::support::{Built, LIMIT, compiled_examples, compiled_lifted, words};
+use recant_backend::Compiled;
+use recant_backend::regs::Layout;
+use recant_backend::rules::Inst;
+use recant_emu::machine::Dir as EmuDir;
+use recant_mir::eval::{apply, eval};
+use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
+use recant_mir::wf;
+use recant_smt::backend_rules::words as inst_words;
+use recant_smt::backend_struct::check_steps;
+use recant_smt::backend_terms::{T, bin, expr, op_code, shift, update};
+
+/// The word of `t`, atom i read as `x[i]`, by R-MIR's own evaluation.
+fn value(t: &T, x: &[u32]) -> u32 {
+    let lit = |w: u32| Box::new(Expr::Lit(w));
+    let op = |c: u8| {
+        [BinOp::And, BinOp::Or, BinOp::Lt, BinOp::Mul]
+            .into_iter()
+            .find(|o| op_code(*o) == c)
+            .expect("an operator of T::Bin")
+    };
+    let e = |e: Expr| eval(&e, &|_| None).expect("literals");
+    match t {
+        T::Const(k) => *k,
+        T::Atom(i) => x[*i as usize],
+        T::Sum(k, v) => v
+            .iter()
+            .fold(*k, |s, (t, c)| s.wrapping_add(c.wrapping_mul(value(t, x)))),
+        T::Xor(k, v) => v.iter().fold(*k, |s, t| s ^ value(t, x)),
+        T::Bin(c, a, b) => e(Expr::Bin(op(*c), lit(value(a, x)), lit(value(b, x)))),
+        T::Not(a) => e(Expr::Not(lit(value(a, x)))),
+        T::Shift(left, a, k) => {
+            let o = if *left { ShiftOp::Left } else { ShiftOp::Right };
+            e(Expr::Shift(o, lit(value(a, x)), *k))
+        }
+        T::Rot(left, a, k) => {
+            let o = if *left {
+                UpdateOp::Rotl
+            } else {
+                UpdateOp::Rotr
+            };
+            apply(o, value(a, x), value(k, x))
+        }
+    }
+}
+
+/// A deterministic expression over values 0..3 and a few literals.
+fn random_expr(r: &mut impl Iterator<Item = u32>, depth: u32) -> Expr {
+    let mut n = || r.next().expect("words");
+    let pick = n();
+    if depth == 0 || pick % 5 == 0 {
+        return match n() % 4 {
+            0 => Expr::Lit([0, 1, 31, 32, 33, u32::MAX][(n() % 6) as usize]),
+            _ => Expr::Val(Value(n() % 3)),
+        };
+    }
+    let ops = [
+        BinOp::Add,
+        BinOp::Sub,
+        BinOp::Xor,
+        BinOp::And,
+        BinOp::Or,
+        BinOp::Eq,
+        BinOp::Lt,
+        BinOp::Mul,
+    ];
+    match pick % 4 {
+        0 => Expr::Not(Box::new(random_expr(r, depth - 1))),
+        1 => {
+            let k = [0, 1, 5, 31, 32, 40][(n() % 6) as usize];
+            let o = if n() % 2 == 0 {
+                ShiftOp::Left
+            } else {
+                ShiftOp::Right
+            };
+            Expr::Shift(o, Box::new(random_expr(r, depth - 1)), k)
+        }
+        _ => {
+            let o = ops[(n() % 8) as usize];
+            Expr::Bin(
+                o,
+                Box::new(random_expr(r, depth - 1)),
+                Box::new(random_expr(r, depth - 1)),
+            )
+        }
+    }
+}
+
+/// Every normal form has R-MIR's word: 2,000 expressions, each updated
+/// into an atom by every update operator, on 8 stores each (words that
+/// make `<` and `==` go both ways included).
+#[test]
+fn normal_forms_have_r_mir_words() {
+    let mut r = words(400_000, 170).into_iter();
+    let ups = [
+        UpdateOp::Add,
+        UpdateOp::Sub,
+        UpdateOp::Xor,
+        UpdateOp::Rotl,
+        UpdateOp::Rotr,
+    ];
+    for _ in 0..2000 {
+        let e = random_expr(&mut r, 4);
+        let t = expr(&e, &|v| Some(T::Atom(v.0))).expect("every value is an atom");
+        let op = ups[(r.next().expect("words") % 5) as usize];
+        let u = update(op, &T::Atom(3), &t);
+        for s in 0..8u32 {
+            let mut x: Vec<u32> = (0..4).map(|_| r.next().expect("words")).collect();
+            if s % 2 == 0 {
+                x[1] = x[0]; // equal words: `==` true, `<` false
+            }
+            let want = eval(&e, &|v| Some(x[v.0 as usize])).expect("evaluates");
+            assert_eq!(value(&t, &x), want, "{e:?} at {x:x?}: {t:?}");
+            assert_eq!(
+                value(&u, &x),
+                apply(op, x[3], want),
+                "{op:?} {e:?} at {x:x?}"
+            );
+        }
+    }
+}
+
+/// The normal form's laws, one by one: `<` and `-` do not commute, a shift
+/// by 32 or more is 0, a rotation turns by its amount mod 32, `a == b` is
+/// `!(a ^ b)` and so commutes.
+#[test]
+fn normal_form_laws() {
+    let (a, b) = (T::Atom(0), T::Atom(1));
+    assert_ne!(bin(BinOp::Lt, &a, &b), bin(BinOp::Lt, &b, &a));
+    assert_ne!(bin(BinOp::Sub, &a, &b), bin(BinOp::Sub, &b, &a));
+    assert_eq!(bin(BinOp::Sub, &a, &a), T::Const(0));
+    assert_eq!(bin(BinOp::Mul, &a, &b), bin(BinOp::Mul, &b, &a));
+    for k in [32, 33, 1000] {
+        assert_eq!(shift(ShiftOp::Left, &a, k), T::Const(0));
+        assert_eq!(shift(ShiftOp::Right, &a, k), T::Const(0));
+    }
+    assert_eq!(shift(ShiftOp::Left, &a, 0), a);
+    let rot = |k| update(UpdateOp::Rotl, &a, &T::Const(k));
+    assert_eq!(rot(33), rot(1));
+    assert_eq!(rot(32), a);
+    assert_ne!(rot(1), update(UpdateOp::Rotr, &a, &T::Const(1)));
+    assert_eq!(bin(BinOp::Eq, &a, &b), bin(BinOp::Eq, &b, &a));
+    let xab = bin(BinOp::Xor, &a, &b);
+    assert_eq!(bin(BinOp::Eq, &a, &b), bin(BinOp::Eq, &xab, &T::Const(0)));
+    assert_eq!(bin(BinOp::Lt, &T::Const(0), &a), {
+        let z = bin(BinOp::Eq, &a, &T::Const(0));
+        bin(BinOp::Eq, &z, &T::Const(0))
+    });
+}
+
+/// Every compiled program.
+fn all() -> Vec<Built> {
+    let mut all = compiled_examples();
+    all.extend(compiled_lifted());
+    all
+}
+
+/// The first instance of rule `name` in a program, and its program index.
+fn find(b: &Built, name: &str) -> Option<(usize, usize, usize)> {
+    let p = &b.compiled;
+    for (s, st) in p.steps.iter().enumerate() {
+        let label = st.target.step(st.block, st.at);
+        let mut pc = *p.program.labels.get(&label)? as usize;
+        for (i, inst) in st.insts.iter().enumerate() {
+            if inst.rule == name {
+                return Some((s, i, pc));
+            }
+            pc += inst_words(inst).ok()?.len();
+        }
+    }
+    None
+}
+
+/// `b` with instance `(s, i)` at `pc` changed by `f`, in its recorded
+/// step and in its program words together.
+fn both(b: &Built, (s, i, pc): (usize, usize, usize), f: &dyn Fn(&mut Inst)) -> Compiled {
+    let mut p = b.compiled.clone();
+    let inst = &mut p.steps[s].insts[i];
+    let old = inst_words(inst).expect("words").len();
+    f(inst);
+    let new = inst_words(inst).expect("words");
+    assert_eq!(new.len(), old, "the same length");
+    p.program.machine.prog[pc..pc + old].copy_from_slice(&new);
+    p
+}
+
+/// The check's error on `p`, which must be refused.
+fn refused(b: &Built, p: &Compiled) -> String {
+    let c = wf::check(&b.module).expect("checked");
+    match check_steps(&c, p, &p.steps) {
+        Ok(_) => panic!("{}: passed", b.name),
+        Err(e) => e,
+    }
+}
+
+/// A change of an instance: what, the rule it applies to, the change.
+type Change<'a> = (&'a str, &'a str, &'a dyn Fn(&mut Inst));
+
+/// Code and steps changed together, each a consistent but wrong instance:
+/// the composition refuses it.
+#[test]
+fn wrong_instances_recorded_with_their_code_are_refused() {
+    let all = all();
+    let cases: [Change; 4] = [
+        ("sltux operands swapped", "sltux", &|i| i.regs.swap(1, 2)),
+        ("sub in place of add", "add", &|i| i.rule = "sub".into()),
+        ("srlx in place of sllx", "sllx", &|i| i.rule = "srlx".into()),
+        ("rotrv in place of rotlv", "rotlv", &|i| {
+            i.rule = "rotrv".into()
+        }),
+    ];
+    for (what, name, f) in cases {
+        // a change can keep the meaning (`rotlv` by an amount that is 0
+        // mod 32 is `rotrv` by it): it must be refused somewhere, and
+        // where it passes the emulator must agree (the test prints them)
+        let (mut no, mut yes) = (0, 0);
+        for b in &all {
+            let Some(at) = find(b, name) else { continue };
+            let p = both(b, at, f);
+            let c = wf::check(&b.module).expect("checked");
+            match check_steps(&c, &p, &p.steps) {
+                Ok(_) => {
+                    // the emulator agrees: the changed program runs as the
+                    // backend's own on every start
+                    for st in &b.starts {
+                        let run = |q: &Compiled| q.run(q.load(st, EmuDir::Forward), LIMIT);
+                        assert_eq!(
+                            run(&p),
+                            run(&b.compiled),
+                            "{what} ({}) from {st:x?}",
+                            b.name
+                        );
+                    }
+                    yes += 1;
+                    println!("passed: {what} ({}), the same meaning", b.name);
+                }
+                Err(e) => {
+                    assert!(
+                        e.contains("do not compose") || e.contains("condition"),
+                        "{what}: {e}"
+                    );
+                    no += 1;
+                }
+            }
+        }
+        assert!(no > 0, "{what}: never refused");
+        println!("refused: {what} in {no} programs, passed in {yes}");
+    }
+}
+
+/// A spill move to a data word past the frame is refused: a spilled
+/// program checked under a frame one temporary slot short.
+#[test]
+fn an_exch_past_the_frame_is_refused() {
+    let all = all();
+    let mut seen = 0;
+    for b in &all {
+        let l = b.compiled.layout;
+        let words = Layout::spilled(l.vars(), 0).expect("fits").frame();
+        let slots = l.frame() - words;
+        if !l.is_spilled() || slots == 0 {
+            continue;
+        }
+        let mut p = b.compiled.clone();
+        p.layout = Layout::spilled(l.vars(), slots - 1).expect("fits");
+        let e = refused(b, &p);
+        assert!(e.contains("exch: address"), "{}: {e}", b.name);
+        seen += 1;
+    }
+    assert!(seen > 0, "a program with temporary slots");
+    println!("refused: {seen} programs with their last slot past the frame");
+}

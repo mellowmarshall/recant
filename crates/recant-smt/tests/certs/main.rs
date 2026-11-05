@@ -4,6 +4,7 @@
 
 mod backend;
 mod cache;
+mod checker;
 mod constant;
 mod egraph;
 mod egraph_certs;

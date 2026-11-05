@@ -309,7 +309,9 @@ text. An entry is used only when its header and its query are exactly
 the ones asked for. The cache is bounded by `cert_cache::MAX_BYTES`
 (1 GiB, #170): the first `Cache::standard` of a process removes the least
 recently used entries (a use touches an entry) down to 3/4 of it when it
-is past it; a removed entry costs a solver run, never an answer. An undecided answer (`unknown`, `timeout`) is kept
+is past it; a removed entry costs a solver run, never an answer. The
+bound counts entries only, not the temporary files a writer leaves for an
+instant before its rename. An undecided answer (`unknown`, `timeout`) is kept
 too, so a slow query is not paid for again: it stays undecided until its
 text, the pin, the limit or the checker version changes. A kept undecided
 answer is still no proof. A `timeout` kept from a loaded machine stays
@@ -721,29 +723,32 @@ PISA-T template. The backend emits an operation as its rule's template
 (`Op::text`), and records the rule instances of every statement and
 condition code it emits (`Compiled::steps`): the proof term.
 
-**Each rule proved once** (`backend_rules::lemma`, claim `BackendRule`).
-A lemma is about a canonical instance: the rule, its immediate, and its
-registers renamed r1, r2, ... in order (r0 stays r0). From any machine
-(every register free, the temporaries 0), the instance's words, read with
-the spec's encoding, reach their end on every path with the meaning in
-the target and every other register and data word unchanged (the
-machine's two data words are free words too; code that reaches past
-them stops with `TMem` and fails its lemma). A template names no register
-but by its roles. That a lemma holds under
-every renaming of r1..r29, and that `exch`'s (proved at data address 1)
-holds at every frame address, is taken from the spec (PISA-T's data
-instructions treat registers and data words alike), not from a solver.
-The test `backend_rule_lemmas_are_proved` prints how many canonical
-instances the programs use and their solver time.
+**Each rule instance proved once** (`backend_rules::lemma`, claim
+`BackendRule`). A lemma is about one instance as the programs use it: the
+rule, its registers and its immediate (a spill move `exch` with the data
+address it uses), deduplicated and cached, so nothing about renaming
+registers or moving addresses is taken on trust. Its code sits at program
+index `backend_rules::BASE` (64), not 0, so `rotlv`'s relative `BNZ`/`CBNZ`
+offsets are proved away from the start. From any machine (every register
+and data word free, the temporaries 0), the instance's words, read with the
+spec's encoding, reach their end on every path with the meaning in the
+target and every other register and data word unchanged (free words at
+data addresses 0, 1 and `exch`'s address; code that reaches past the
+machine's memory stops with `TMem` and fails its lemma). A template names
+no register but by its roles. The test `backend_rule_lemmas_are_proved`
+prints how many instances the programs use and their solver time (cold,
+about 3,400 lemmas in about 70 s of solver time, one at a time; warm, none).
+The lemmas a `backend-sim` certificate rests on travel with it
+(`Certificate::lemmas`): `cert::prove_in` proves them first, and the claim
+is not proved unless they all are.
 
 **The per-program check, no solver** (`backend_struct::check`). For
 every code and every block: every update and swap has exactly one step,
 and so has every piece of condition code; the steps lie end to end from
 the block's body label (a call is its three words); each instance cites a
 rule of the table with fitting operands, its temporaries distinct and 0,
-no r30 or r31; the program's words at its place are its canonical
-instance's words, field by field as the spec decodes them, under the
-renaming; and the instances' meanings, run in order on normal-form terms
+no r30 or r31; the program's words at its place are exactly the
+instance's words (its lemma's); and the instances' meanings, run in order on normal-form terms
 (`backend_terms`: sums and exclusive-ors as sorted combinations, the
 other operators with sorted operands where they commute, constants folded
 by `recant_mir::eval`), end with the statement's result in the homes and
@@ -752,8 +757,16 @@ the condition, or its negation, in the condition register, or that
 register 0 again). A spill move's address must be a constant frame word.
 Two terms are equal only when their normal forms are: the check may
 refuse a correct program (it refuses none of the compiled programs),
-never pass a wrong one, given its rule lemmas and the two facts taken from
-the spec above. The test `every_compiled_program_passes_the_structural_check`
+never pass a wrong one, given its rule lemmas and given `backend_terms`.
+**`backend_terms` is trusted code:** its constructors are the only
+identities the composition uses, so a wrong one could pass a wrong
+program. The tests pin it: `checker::normal_forms_have_r_mir_words` checks
+every normal form against `recant_mir::eval` on 2,000 expressions and their
+updates, `checker::normal_form_laws` the laws one by one (`<` and `-` do not
+commute, shifts by 32 or more are 0, rotations are mod 32, `==`), and
+`checker::wrong_instances_recorded_with_their_code_are_refused` changes a
+program's code and its recorded step together, so that only the
+composition can refuse it. The test `every_compiled_program_passes_the_structural_check`
 prints the steps, the instances and the time.
 
 **Composed with the simulation.** `sim_backend::backend` runs the
@@ -773,9 +786,15 @@ backend_audit -- --ignored --nocapture` (its own binary, a declared
 opt-in). On every compiled program, the structural check passes and so
 do they.
 
-**Not covered by the structural check.** The flow code (the
+**The cross-check covers the suite too.** `backend_audit` also builds the
+whole-function `backend` of each loop-free algorithm of the differential
+suite and requires it proved or undecided within its limit, never refuted.
+
+**Left for slice 2b (#160).** Flow templates in the structural check (the
 `BNZ`/`CBNZ` pairs and their far forms, the call sites, the entry and
-exit, `main`'s stack start): `backend-sim` covers it with Z3.
+exit, `main`'s stack start), which `backend-sim` proves with Z3 for now;
+`backend-back-sim` running statements as their effect; and the full audit
+run of the certificate cache.
 
 ## The rewrite certificate (`rewrite_cert`, issue #150)
 

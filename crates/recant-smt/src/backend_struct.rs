@@ -16,10 +16,9 @@
 //! - **Instances.** Each instance cites a rule of the table
 //!   (`recant_backend::rules::RULES`), with operands that fit its roles;
 //!   its temporaries are distinct from its other operands and hold 0;
-//!   no operand is r30 or r31; and the program words at its place are its
-//!   canonical instance's words ([`crate::backend_rules::canonical`]),
-//!   field by field as the spec decodes them, under the renaming. Its
-//!   canonical instance is a lemma the solver proves once
+//!   no operand is r30 or r31; and the program words at its place are
+//!   exactly the instance's words. The instance (for `exch`, with the
+//!   address it uses as its `k`) is a lemma the solver proves once
 //!   ([`crate::backend_rules::lemma`]); the check returns the set.
 //! - **Composition.** The instances' meanings, run in order on terms
 //!   ([`crate::backend_terms`]) from the machine of the step's start (each
@@ -36,7 +35,7 @@
 //! code and the stack) is not part of this check: the simulation
 //! certificate (`backend-sim`) covers it.
 
-use crate::backend_rules::{canonical, words};
+use crate::backend_rules::words;
 use crate::backend_terms::{T, expr, scale, update};
 use crate::pisa_decode::decode;
 use recant_backend::regs::Home;
@@ -53,7 +52,8 @@ pub struct Report {
     pub steps: usize,
     /// The rule instances checked.
     pub insts: usize,
-    /// The canonical instances whose lemmas the check relies on.
+    /// The instances whose lemmas the check relies on (an `exch` with its
+    /// address as `k`).
     pub lemmas: BTreeSet<Inst>,
     /// Each statement's code, by the program index it starts at.
     pub spans: BTreeMap<u32, Span>,
@@ -363,15 +363,8 @@ impl<'a> Check<'a> {
                 return Err(format!("{}: temporary {t} is shared or not 0", i.rule));
             }
         }
-        // the words: the canonical instance's, renamed
-        let canon = canonical(i);
-        let want = words(&canon)?;
-        let rename: HashMap<u32, u32> = canon
-            .regs
-            .iter()
-            .zip(&i.regs)
-            .map(|(c, a)| (c.bits(), a.bits()))
-            .collect();
+        // the words: exactly the instance's own (its lemma's)
+        let want = words(i)?;
         for (j, w) in want.iter().enumerate() {
             let at = pc as usize + j;
             let got = self
@@ -381,17 +374,8 @@ impl<'a> Check<'a> {
                 .prog
                 .get(at)
                 .ok_or("past the program")?;
-            let (g, c) = (decode(*got)?, decode(*w)?);
-            let same = g.name == c.name
-                && g.fields.len() == c.fields.len()
-                && g.fields.iter().zip(&c.fields).all(|((gn, gv), (cn, cv))| {
-                    let cv = match *cn {
-                        "d" | "a" | "b" | "s" => rename.get(cv).copied().unwrap_or(u32::MAX),
-                        _ => *cv,
-                    };
-                    gn == cn && *gv == cv
-                });
-            if !same {
+            if got != w {
+                let g = decode(*got)?;
                 return Err(format!(
                     "{}: the word at {at} is {g:?}, not the instance's",
                     i.rule
@@ -399,7 +383,7 @@ impl<'a> Check<'a> {
             }
         }
         self.out.insts += 1;
-        self.out.lemmas.insert(canon);
+        let mut lemma = i.clone();
         // the meaning
         let d = n[0];
         match r.meaning {
@@ -423,8 +407,11 @@ impl<'a> Check<'a> {
                 };
                 let w = st.mem.remove(&a).unwrap_or(T::Const(0));
                 st.mem.insert(a, std::mem::replace(&mut st.regs[d], w));
+                // its lemma is proved at this address
+                lemma.k = a;
             }
         }
+        self.out.lemmas.insert(lemma);
         Ok(pc + want.len() as u32)
     }
 }

@@ -21,6 +21,8 @@
 //!   [`Cache::standard`] of a process trims it to 3/4 of the bound when it
 //!   is past it, removing the least recently used entries first (an entry
 //!   used is touched). A removed entry costs a solver run, not an answer.
+//!   The bound counts entries only, not a writer's temporary file, which
+//!   lives for an instant before its rename.
 //! - The entry keeps the query, so [`audit`] (the declared audit run)
 //!   runs every decided entry again, with no cache, and requires the same
 //!   answers. The normal run does not recheck.

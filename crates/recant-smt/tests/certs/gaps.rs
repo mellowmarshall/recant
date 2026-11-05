@@ -11,37 +11,12 @@
 #[allow(dead_code)] // the refused functions are read from the IR only
 mod fixture;
 
-use crate::support::{demangled, ir, prove, z3};
+use crate::support::{demangled, gaps_ir, gaps_lifted as lifted, prove, z3};
 use recant_lift::{Lifted, Unrolled};
 use recant_smt::cert::{self, Certificate, Claim, LiftError, Outcome};
 use recant_smt::model::{Response, Val, responses};
 use recant_smt::smtlib::{Script, eq, lit};
 use recant_smt::{llvm_ir, llvm_walk, sim_backend, sim_lift};
-
-/// The fixture's source.
-const SOURCE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../recant-lift-kernels/src/gaps.rs"
-);
-
-/// Its IR, compiled once per test binary as the crate `gaps`.
-fn gaps_ir() -> &'static str {
-    static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| ir::compile_crate(SOURCE, "gaps", 0))
-}
-
-/// Every function of the fixture that lifts: its symbol, LLVM function
-/// and lifted program.
-fn lifted() -> Vec<(String, llvm_ir::Func, Lifted)> {
-    llvm_ir::defines(gaps_ir())
-        .into_iter()
-        .filter_map(|sym| {
-            let l = recant_lift::lift(gaps_ir(), &sym).ok()?;
-            let f = llvm_ir::read(gaps_ir(), &sym).unwrap_or_else(|e| panic!("{sym}: {e}"));
-            Some((sym, f, l))
-        })
-        .collect()
-}
 
 /// The function at Rust path `path`.
 fn one(path: &str) -> (llvm_ir::Func, Lifted) {
@@ -118,12 +93,6 @@ fn a_wrong_unrolling_statement_is_refused_or_refuted() {
             ok.secs
         );
     }
-}
-
-/// The whole-run lift certificate of a loop-free `l` against `f`.
-fn whole(f: &llvm_ir::Func, l: &Lifted, what: &str) -> Certificate {
-    let c = l.checked().expect("checked");
-    cert::lift(f, &c, &l.inputs, (l.out(), l.out_width), what).expect("built")
 }
 
 /// The checker's LLVM reading's result on `args` (`sym` of the fixture),
@@ -214,7 +183,7 @@ fn llvm_reading_of_the_new_operators_agrees_with_native_code() {
 /// (`ops_divide8`'s backend proves since its statements' code runs as
 /// their checked effect, #170.) Each stays here only while it is
 /// undecided: the test fails if one is refuted, or proves.
-const UNDECIDED: &[(&str, Claim)] = &[("gaps::ops_divide", Claim::LiftSim)];
+const UNDECIDED: &[(&str, Claim)] = &[("gaps::ops_divide", Claim::LiftStruct)];
 
 /// The fixture's wrong bound guess (`a_wrong_bound_guess_is_refuted`).
 const WRONG: &str = "gaps::wrong_bound";
@@ -343,16 +312,18 @@ fn gaps_claims(only_undecided: bool) {
         let c = l.checked().expect("checked");
         let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{what}: {e}"));
         let free = l.headers.is_empty();
+        // the lift by the structural check, loops included (#180); the
+        // whole-function and `lift-sim` forms are the audit's
         let wholes: [Option<Certificate>; 3] = match free {
             true => [
-                Some(whole(&f, &l, &what)),
+                None,
                 recant_smt::backend_cert::backend(&c, &p, &what).ok(),
                 recant_smt::backend_cert::backend_back(&p, &what).ok(),
             ],
             false => [None, None, None],
         };
         let sims = [
-            sim_lift::lift(&f, &l, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
+            recant_smt::lift_struct::certificate(&f, &l, &what).unwrap_or_else(|e| panic!("{e}")),
             sim_backend::backend(&c, &p, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
             sim_backend::backend_back(&c, &p, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
         ];

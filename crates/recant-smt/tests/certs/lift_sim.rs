@@ -2,8 +2,9 @@
 //! every lifted function of the fixture, its loops included: the lifted
 //! program against the LLVM function, with the relation the lifter states
 //! at each loop's top (`Lifted::headers`). Each is built twice with the
-//! same text (no solver), then proved (the audit run checks the kept
-//! answers again). Near
+//! same text (no solver); the proofs of every one are the audit run's
+//! cross-check of the structural lift check (#180, tests/backend_audit).
+//! Near
 //! misses: a wrong stated relation (two state words swapped, an ancilla
 //! not yet computed said to hold a value, an arm's word said to be 0, a
 //! branch fact flipped) is
@@ -11,7 +12,6 @@
 //! not well-formed R-MIR, is refused. Needs Z3 for
 //! the proofs (scripts/smt/setup.sh).
 
-use crate::proofs::prove_all;
 use crate::support::{LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled, ir, lifted, words, z3};
 use recant_lift::Lifted;
 use recant_lift::relation::Holds;
@@ -20,7 +20,6 @@ use recant_mir::interp::run;
 use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link, UpdateOp, Value};
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::llvm_ir;
-use recant_smt::model::Val;
 use recant_smt::sim_lift;
 
 /// The iteration budget of an interpreter run here: enough for the loop
@@ -46,46 +45,6 @@ fn native(path: &str, a: &[u32]) -> Option<u32> {
     }
 }
 
-/// What the interpreter and native code do on a refuted lift: from the
-/// counterexample's parameters when it is the entry segment's, then from
-/// starts whose last parameter (the loop count) is small, the first start
-/// where the lifted program does not end with the native result in `out`,
-/// the inputs unchanged and every ancilla 0.
-fn confirm(c: &Certificate, cex: &[(String, Val)]) -> String {
-    let path = c.name.trim_start_matches("lifted ");
-    let Some((_, l)) = lifted().into_iter().find(|(s, _)| demangled(s) == path) else {
-        return format!("no lifted function {path}");
-    };
-    let n = l.inputs.len();
-    let given: Option<Vec<u32>> = (0..n)
-        .map(
-            |i| match cex.iter().find(|(x, _)| *x == format!("e_p{i}")) {
-                Some((_, Val::Bv(b))) => Some(*b as u32),
-                _ => None,
-            },
-        )
-        .collect();
-    let mut starts: Vec<Vec<u32>> = given.into_iter().collect();
-    starts.extend(words(8 * n, 31).chunks_exact(n).map(|a| {
-        let mut a = a.to_vec();
-        a[n - 1] &= 0x3f;
-        a
-    }));
-    let ch = l.checked().expect("checked");
-    for a in starts {
-        let start = l.store(&a);
-        let end = run(&ch, Dir::Forward, recant_lift::FUEL, BUDGET, &start);
-        let mut want = start.clone();
-        want[l.out()] = native(path, &l.store(&a)[..n]).unwrap_or(0);
-        if end.as_ref() != Ok(&want) {
-            return format!(
-                "from {a:x?}: the lifted program ends {end:x?}; native and clean: {want:x?}"
-            );
-        }
-    }
-    "the starts agree".to_string()
-}
-
 /// The `lift-sim` certificate of every lifted function, and how many of
 /// them hold a loop.
 fn certificates() -> (Vec<Certificate>, usize) {
@@ -108,15 +67,6 @@ fn lift_simulation_queries_are_built_and_the_same_on_every_build() {
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{}", x.name);
     }
-}
-
-#[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn lift_simulation_certificates_on_every_lifted_function() {
-    let (certs, looped) = certificates();
-    let n = prove_all("lift-sim", &certs, &confirm);
-    println!("lift-sim: {looped} of the {n} hold a loop");
-    assert_eq!(n, LIFTED_FUNCTIONS);
 }
 
 /// The lifted function `path` and its LLVM function.

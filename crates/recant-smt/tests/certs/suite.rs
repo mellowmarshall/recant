@@ -22,9 +22,9 @@ use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
 use recant_mir::wf;
 use recant_opt::{cost, pipeline};
-use recant_smt::cert::{self, Certificate, Claim, Outcome};
+use recant_smt::cert::{Certificate, Claim, Outcome};
 use recant_smt::solver::Z3;
-use recant_smt::{backend_cert, lift_struct, sim_backend, sim_lift};
+use recant_smt::{backend_cert, lift_struct, sim_backend};
 
 /// The iteration budget of an interpreter run.
 const BUDGET: u32 = 1 << 12;
@@ -102,23 +102,14 @@ fn claims(all: &[&Accepted], which: Which) -> (Vec<Forms>, usize, usize) {
                 Err(e) => panic!("{n}: {e}"),
             },
         };
-        let widths = (l.out(), l.out_width);
         let s = |e: &dyn std::fmt::Display| e.to_string();
         if matches!(which, Which::Lift | Which::All) {
-            // a loop-free program: the structural check and its rule
-            // lemmas (#178); the whole-function `lift` is the audit run's
-            // cross-check (tests/backend_audit)
-            out.push(match free && l.unrolled.is_empty() {
-                true => Forms {
-                    whole: None,
-                    sim: or(lift_struct::certificate(&x.func, l, &n)),
-                },
-                false => Forms {
-                    whole: whole(&|| {
-                        cert::lift(&x.func, &c, &l.inputs, widths, &n).map_err(|e| s(&e))
-                    }),
-                    sim: or(sim_lift::lift(&x.func, l, &n).map_err(|e| s(&e))),
-                },
+            // the structural check and its lemmas, loops included (#178,
+            // #180); the whole-function `lift` and `lift-sim` are the audit
+            // run's cross-checks (tests/backend_audit)
+            out.push(Forms {
+                whole: None,
+                sim: or(lift_struct::certificate(&x.func, l, &n)),
             });
         }
         if matches!(which, Which::Backend | Which::All) {
@@ -306,7 +297,7 @@ fn large_built_twice(which: Which) {
 /// proves. `modexp16`'s lift: 33 iterations, each with two 32-bit `urem`
 /// by a run-time modulus (#158); one query spends its rlimit. Its
 /// backend claims prove.
-const UNDECIDED: &[(&str, Claim)] = &[("suite::arith::modexp16", Claim::LiftSim)];
+const UNDECIDED: &[(&str, Claim)] = &[("suite::arith::modexp16", Claim::LiftStruct)];
 
 /// Every claim of every accepted algorithm is proved, in the whole-run
 /// form or, when Z3 does not decide that one (or there is none), in the

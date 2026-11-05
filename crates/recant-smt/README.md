@@ -79,8 +79,10 @@ is about 1.8 times that. The long claims spent at most 969,701,676
 (`isqrt`'s `backend-back`, 130 s); `LONG_RLIMIT` is about 2 times that.
 Z3 does not check the rlimit in every phase: one query of the suite's
 `modexp16` claims ran past 12 minutes at rlimits of 300,000,000 and
-100,000,000. It is its `lift-sim` (`suite::arith::modexp16 LiftSim`, in
-the suite's `UNDECIDED`): every other `modexp16` claim proves, and with
+100,000,000. It was its `lift-sim`; its lift claim is now the structural
+check (`suite::arith::modexp16 LiftStruct`, in the suite's `UNDECIDED`:
+its two `urem i32` lemmas are undecided, #158). Every other `modexp16`
+claim proves, and with
 the undecided claims left out the solver suite finishes. So the solver
 suite runs no claim of an `UNDECIDED` list: it checks only that each
 listed claim is built. The claims themselves, and their "stays undecided,
@@ -881,9 +883,10 @@ cache.
 recant-lift states its instruction rules once, as data
 (`recant_lift::rules::RULES`: each rule's name, its form, an expression of
 `recant_lift::ops` or a restoring division of `recant_lift::divide`, and
-its preconditions). The lifter emits every instruction outside loops by
-its rule and records the rule of each value (`Lifted::rules`) and each
-value's ancilla (`Lifted::values`).
+its preconditions). The lifter emits every instruction by its rule (in
+an in-place loop: inlined at each read, or as an update) and records the
+rule of each value (`Lifted::rules`) and each value's ancilla
+(`Lifted::values`).
 
 **Lemmas** (`lift_rules::lemma`, claim `LiftRule`). Each real instance is
 proved once: the rule, the instruction as this crate's reader reads it
@@ -901,8 +904,8 @@ matches each instruction to its rule by its own reading
 LLVM's for that instruction.
 
 **The check** (`lift_struct::check`, claim `LiftStruct` for its
-certificate, which is proved exactly when its lemmas are). Loop-free
-programs only (no header, no unrolled loop). The program must be `C;
+certificate, which is proved exactly when its lemmas are). Loops are in
+the next two paragraphs. The program must be `C;
 out ^= r; inv(C)`. `C` is walked in step with the function's control flow
 from the entry: each instruction's rule is the one the lifter cites, and
 its statement is the rule's template on the operands' variables into the
@@ -918,7 +921,47 @@ here) gives back the inputs and every ancilla 0. The module must be
 `recant_mir::lower` of the program: the lowering is trusted here and
 proved by the `lower` certificates.
 
-**`lift_struct` and `lift_cfg` are trusted code.** The tests pin them:
+**In-place loops** (#180, `lift_loop`). A block that jumps to itself is
+`from k == 0 do k += 1; U loop skip until c`. The entry edge's copies
+write the phis' ancillas (the loop's state); the counter `k` is a fresh
+ancilla, the entry assertion exactly `k == 0`, the return block empty and
+the body's first statement exactly `k += 1`, so `k` is the checker's own
+count: 0 on entry, `n + 1` by the back edge, never 0 again under
+`pre_*count` (each loop runs at most 2^32 - 1 iterations). Each body
+instruction is an update `x op= e` of a state variable holding its operand
+(32-bit `add`, `xor`, `sub`, `fshl`/`fshr(u, u, n)`), proved by its update
+lemma (`lift_rules::update_lemma`: the update's R-MIR word, by `apply`, is
+the reading's bits), or pure: no statement, its rule's template rebuilt at
+each read. A read of a state variable checks that it still holds the value
+read. At the body's end each phi's back-edge value is in its ancilla, and
+the exit test is the branch's condition (its `not` when the loop exits on
+false). The lifter's stated header (`Lifted::headers`) must be true at the
+top on entry and by the back edge: `Count` at the counter and only there,
+a `Value` only where the checker knows the variable holds it, `Zero` only
+where the path wrote nothing, the path's own facts; every header must be
+met. After a loop a branch on a loop value is on a fresh ancilla holding
+the condition.
+
+**Unrolled loops** (#180, `lift_marks`). The check unrolls the reading by
+the statement (`llvm_unroll`, its own code). Each iteration's copy of the
+header starts with the mark and each `Beyond` block is the stop: two
+control templates of recant-lift's table (`rules::mark`, `rules::stop`),
+matched structurally (the mark on a fresh counter, where the stated header
+must hold) and proved once each on their R-MIR lowering (`lift_marks::mark`:
+from `k` = 0 the mark ends with `k` = 1 and nothing else changed, never
+stopping; `lift_marks::stop`: every run stops with `SAssert`). A stop ends
+its arm: it constrains no join. The whole-function claim that the stated
+unrolling is enough stays one lemma per function (`lift_marks::bound`,
+claim `LiftBound`: on every input meeting the preconditions the unrolled
+LLVM function never reaches `Beyond`), so no valid run reaches a stop.
+
+**What stays on Z3.** The lemmas: the rule and update instances, the two
+templates, and each unrolled function's bound. The bound lemma is a claim
+on the whole unrolled LLVM function (it is not a template: it is about the
+inputs, not the code). `modexp16`'s two `urem i32` lemmas are undecided
+(#158), so its lift claim is (suite `UNDECIDED`, `LiftStruct`).
+
+**`lift_struct`, `lift_loop` and `lift_cfg` are trusted code.** The tests pin them:
 `lift_checker::near_misses_of_the_lift_are_refused` (a wrong rule cited,
 operands swapped, a literal + 1, the uncompute half short, `out` copying
 0, two values with one ancilla), `copies_of_constant_phi_inputs_are_checked`,
@@ -927,14 +970,30 @@ another value, `fi 1` for `fi c`, division scratch aliasing another step's
 or a value's ancilla),
 `a_rule_with_the_wrong_precondition_is_refused`, and with Z3
 `every_lift_rule_lemma_proves`, `wrong_rules_are_refuted` and
-`the_division_lemma_hides_nothing_behind_its_precondition`.
+`the_division_lemma_hides_nothing_behind_its_precondition`. For loops
+(`tests/certs/lift_loops.rs`): `near_misses_of_in_place_loops_are_refused`
+(the counter stepping by 2, or second; `k == 1`; the counter not fresh; a
+back-edge update dropped; the exit test negated),
+`near_misses_of_the_stated_relation_are_refused` (the counter `Any`, a
+second `Count`, a wrong `Value`, `Zero` for a written variable, a fact
+added, a header for no loop), `near_misses_of_unrolled_loops_are_refused`
+(the statement one iteration short or long, a mark that exits on 0 or
+steps by 2, a stop that does not stop, a wrong exit mapping),
+`near_misses_of_reads_and_back_edges_are_refused` (a later instruction
+reading the old version of an updated value, a phi's back-edge value
+moved, a statement in the return block),
+`near_misses_of_freshness_joins_and_stops_are_refused` (an in-place or a
+mark's counter on an input with the header moved too, a branch condition
+copied into a written variable, one arm's value stated as held after the
+join, an input stated 0, a stop on an input, a self-update), and with Z3
+`every_loop_lemma_proves` and `a_wrong_bound_and_a_wrong_update_are_refuted`.
 
 **Cross-check.** The whole-function `lift` certificates of the loop-free
 functions run in the audit tier
-(`backend_audit::whole_function_lift_certificates_agree_with_the_structural_check`).
-Every function with a loop keeps `lift` (unrolled loops) or `lift-sim`
-(in-place loops) on Z3: the iteration marks, stop blocks and loop
-segments are not templates yet (#160's checklist).
+(`backend_audit::whole_function_lift_certificates_agree_with_the_structural_check`),
+and so do the `lift-sim` certificates of the functions with a loop
+(`backend_audit::lift_sim_certificates_agree_with_the_structural_check`:
+none proved in one form and refuted in the other).
 
 ## The rewrite certificate (`rewrite_cert`, issue #150)
 
@@ -1060,12 +1119,10 @@ Tier 1 (scripts/ship/tiers.md). Run them all with
   the two loops of `nested_loops.rc` is refused as not a mirror.
 - `lift_sim`: the `lift-sim` certificate of every lifted function
   (`support::LIFTED_FUNCTIONS`, the `support::LIFTED_LOOPS` loop kernels
-  among them), with the same text when built twice (no solver); each is
-  proved. A refuted one fails with what the
-  interpreter and native code do: from the counterexample's parameters
-  (when the entry segment fails), then from starts with small loop
-  counts, the first where the lifted program does not end with the native
-  result and every ancilla 0. Near misses of the lifter's relation must be
+  among them), with the same text when built twice (no solver); their
+  proofs are the audit run's (#180,
+  `backend_audit::lift_sim_certificates_agree_with_the_structural_check`).
+  Near misses of the lifter's relation must be
   refuted: two phis of `ops_loop` swapped, an ancilla of `qr_rounds_a`
   that the loop's top has not computed said to hold a value, a word of
   `ops_join_loop` that depends on the arm before the loop said to be 0, a
@@ -1169,8 +1226,9 @@ Tier 1 (scripts/ship/tiers.md). Run them all with
   those programs.
 - `suite`: the differential suite (#154). Its table is the lifter's
   (`crates/recant-lift/tests/support/suite.rs`); the counts come from it.
-  Each accepted algorithm gets `lift` (or `lift-sim` when its IR has a
-  loop) and `backend` and `backend-back` (or their `-sim` forms); each
+  Each accepted algorithm gets the structural lift certificate (#178,
+  #180, loops included) and `backend` and `backend-back` (or their `-sim`
+  forms); each
   query has the same text when built twice (no solver). The claims Z3
   decides in neither form are listed in `UNDECIDED`: each with its reason (#158). With `--opt`'s
   passes, the op counts before and after are printed, each changed

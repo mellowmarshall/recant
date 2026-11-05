@@ -15,7 +15,8 @@
 
 use crate::llvm::{Bin, Div, Inst, Intrinsic, Op, Pred};
 use crate::ops::{self, Arg};
-use recant_syntax::ast::Expr;
+use crate::walk::{stmt, update};
+use recant_syntax::ast::{BinOp, Expr, Stmt, StmtKind, UpdateOp};
 
 /// A precondition a rule's lemma assumes: each is undefined behaviour in
 /// LLVM when it fails, and stated by name, never hidden.
@@ -178,4 +179,33 @@ pub fn name(op: &Op) -> &'static str {
 /// a name the table lacks, which a Tier 1 test refuses).
 pub fn of(inst: &Inst) -> Option<&'static Rule> {
     rule(name(&inst.op))
+}
+
+/// The mark of an unrolled iteration's start (`crate::unroll`), on its
+/// own counter `k`: `from k == 0 do k += 1 loop skip until 1`. From `k`
+/// = 0 it ends with `k` = 1 and changes nothing else; it is a loop top,
+/// where the lifter states the relation. A control template of the table,
+/// proved once (recant-smt's `lift_marks`).
+pub fn mark(k: &str) -> Stmt {
+    stmt(StmtKind::Loop {
+        a: ops::bin(BinOp::Eq, ops::var(k), ops::lit(0)),
+        b: vec![update(UpdateOp::Add, k, ops::lit(1))],
+        r: Vec::new(),
+        c: ops::lit(1),
+    })
+}
+
+/// The stop past an unrolled loop's last iteration (`Term::Stop`), on
+/// `s`: `if 1 then s += 1 else s -= 1 fi 0`. The exit assertion fails, so
+/// every run stops there with `SAssert` (and so does its inverse, `if 0
+/// ... fi 1`). The arms are not empty: recant-smt's backend-sim refutes a
+/// literal exit assertion after empty arms, though the emulator stops
+/// there too (#156). A control template of the table, proved once.
+pub fn stop(s: &str) -> Stmt {
+    stmt(StmtKind::If {
+        c: ops::lit(1),
+        t: vec![update(UpdateOp::Add, s, ops::lit(1))],
+        f: vec![update(UpdateOp::Sub, s, ops::lit(1))],
+        d: ops::lit(0),
+    })
 }

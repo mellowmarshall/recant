@@ -156,15 +156,16 @@ pub fn matched(i: &Ins) -> Result<Matched, String> {
     matched_in(&rule, i)
 }
 
-/// `e` with each variable renamed by `to` (a name `to` lacks stays).
-pub fn rename(e: &Expr, to: &dyn Fn(&str) -> Option<String>) -> Expr {
+/// `e` with each variable `to` maps replaced by its expression (a name
+/// `to` lacks stays).
+pub fn subst(e: &Expr, to: &dyn Fn(&str) -> Option<Expr>) -> Expr {
     match &e.kind {
         ExprKind::Lit(_) => e.clone(),
-        ExprKind::Var(n) => to(&n.text).map_or_else(|| e.clone(), |v| ops::var(&v)),
-        ExprKind::Not(a) => ops::not(rename(a, to)),
-        ExprKind::Bin(op, a, b) => ops::bin(*op, rename(a, to), rename(b, to)),
+        ExprKind::Var(n) => to(&n.text).unwrap_or_else(|| e.clone()),
+        ExprKind::Not(a) => ops::not(subst(a, to)),
+        ExprKind::Bin(op, a, b) => ops::bin(*op, subst(a, to), subst(b, to)),
         ExprKind::Shift(op, a, k) => Expr {
-            kind: ExprKind::Shift(*op, Box::new(rename(a, to)), *k),
+            kind: ExprKind::Shift(*op, Box::new(subst(a, to)), *k),
             span: e.span,
         },
     }
@@ -202,9 +203,34 @@ fn mir(e: &Expr, val: &dyn Fn(&str) -> Result<Value, String>) -> Result<MExpr, S
 /// The lemma of instruction `i` matched as `m` (its rule's template, as
 /// built by [`matched`]): the claim above.
 pub fn lemma(i: &Ins, m: &Matched) -> Result<Certificate, String> {
+    instance(i, m, None)
+}
+
+/// An in-place step of a loop (`recant_lift::inplace`): the update `x op=
+/// e`, `x` the word of operand `u` and `e` of operand `e`.
+#[derive(Clone, Copy, Debug)]
+pub struct Step {
+    /// The update operator.
+    pub op: UpdateOp,
+    /// The operand the updated variable holds.
+    pub u: usize,
+    /// The operand the update adds (xors, subtracts, turns by).
+    pub e: usize,
+}
+
+/// The lemma of instruction `i` matched as `m`, emitted in place as the
+/// update `step`: the claim above, the rule's word being the update's
+/// (R-MIR's `apply`, [`crate::rmir_word::update`]). Two operands that are
+/// one LLVM value (`fshl(u, u, n)`) are one operand.
+pub fn update_lemma(i: &Ins, m: &Matched, step: Step) -> Result<Certificate, String> {
+    instance(i, m, Some(step))
+}
+
+fn instance(i: &Ins, m: &Matched, step: Option<Step>) -> Result<Certificate, String> {
     let mut s = Script::new();
+    let how = step.map_or_else(String::new, |t| format!(" in place, {:?}", t.op));
     s.comment(&format!(
-        "recant-smt lift-rule lemma: {}\nclaim: under the preconditions, the rule's R-MIR word on the zero-extended operand bits is the zero extension of the LLVM reading's bits",
+        "recant-smt lift-rule lemma: {}{how}\nclaim: under the preconditions, the rule's R-MIR word on the zero-extended operand bits is the zero extension of the LLVM reading's bits",
         m.rule.name
     ));
     let mut renamed = i.clone();
@@ -258,9 +284,31 @@ pub fn lemma(i: &Ins, m: &Matched) -> Result<Certificate, String> {
         };
         w.expr(&mir(e, &val)?).map_err(|e| e.to_string())
     };
-    let got = match &m.template {
-        Template::Expr(e) => word(e, &words)?,
-        Template::Divide(steps, result) => {
+    let got = match (&m.template, step) {
+        (_, Some(t)) => {
+            // one LLVM value as two operands is one word
+            for (j, (a, _)) in m.args.iter().enumerate() {
+                let same = m.args[..j]
+                    .iter()
+                    .position(|(b, _)| matches!(a, LArg::Local(_)) && b == a);
+                if let Some(k) = same {
+                    for v in ["b", "p", "x"] {
+                        s.assert_named(
+                            &format!("same_{v}{j}"),
+                            &eq(&format!("{v}{j}"), &format!("{v}{k}")),
+                        );
+                    }
+                }
+            }
+            let at = |k: usize| match &m.args[k].0 {
+                LArg::Local(_) => words[&Value(k as u32)].clone(),
+                LArg::Int(v) => lit(32, *v),
+                LArg::Poison | LArg::Undef => lit(32, 0),
+            };
+            crate::rmir_word::update(t.op, &at(t.u), &at(t.e))
+        }
+        (Template::Expr(e), None) => word(e, &words)?,
+        (Template::Divide(steps, result), None) => {
             for j in 0..i.width {
                 words.insert(Value(1 << 16 | j), lit(32, 0));
             }
@@ -301,7 +349,7 @@ pub fn lemma(i: &Ins, m: &Matched) -> Result<Certificate, String> {
     s.assert_named("rule_differs", &not(&and(&[exact, below(&got, i.width)])));
     Ok(Certificate {
         claim: Claim::LiftRule,
-        name: format!("lift-rule {}", m.rule.name),
+        name: format!("lift-rule {}{how}", m.rule.name),
         query: two_checks(&premises, &s),
         inputs,
         lemmas: Vec::new(),

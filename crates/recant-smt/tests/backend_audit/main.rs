@@ -4,7 +4,9 @@
 //! passes, and so do the certificates it stands in for in the solver
 //! suite: `backend-sim` with every word run by the encoding (no
 //! statement span), and, for each program slice 1's encoder takes (no
-//! loop, no recursion), the whole-function `backend` and `backend-back`.
+//! loop, no recursion), the whole-function `backend` and `backend-back`;
+//! and the lift: the whole-function `lift` of each loop-free function and
+//! `lift-sim` of each lifted function with a loop (#178, #180).
 //! It is its own test binary, so the solver suite (`--test certs --
 //! --ignored`) never runs it; run it by hand:
 //! `cargo test -p recant-smt --test backend_audit -- --ignored --nocapture`.
@@ -153,4 +155,68 @@ fn whole_function_lift_certificates_agree_with_the_structural_check() {
         undecided.len()
     );
     assert!(proved > 0);
+}
+
+/// The `lift-sim` certificates (#146), which the solver suite no longer
+/// runs (#180: it proves the structural check's lemmas, loops included),
+/// against the structural lift certificates: on every lifted function of
+/// the kernels, and every one with a loop of the suite and the gaps
+/// fixture, the two agree. None is proved in one form and refuted in the
+/// other (`gaps::wrong_bound` is refuted in both: its bound lemma, and
+/// lift-sim's bound claim); each is proved, refuted or undecided within
+/// the attempt limit.
+/// The one function whose `lift-sim` the audit leaves out: Z3 runs past
+/// its rlimit on it for more than 12 minutes (crate README, The solver;
+/// #158). Its lift claim is undecided in both forms (the suite's
+/// `UNDECIDED`, run by `opt_in_suite_undecided_claims_stay_undecided`).
+const SLOW_LIFT_SIM: &str = "suite suite::arith::modexp16";
+
+#[test]
+#[ignore = "audit: the lift-sim certificates, the structural lift check's cross-check"]
+fn lift_sim_certificates_agree_with_the_structural_check() {
+    let z3 = z3();
+    let mut all: Vec<(String, recant_smt::llvm_ir::Func, recant_lift::Lifted)> =
+        support::accepted()
+            .into_iter()
+            .map(|x| (format!("suite {}", x.algo.path), x.func, x.lifted))
+            .chain(
+                support::gaps_lifted()
+                    .into_iter()
+                    .map(|(s, f, l)| (format!("gaps {}", support::demangled(&s)), f, l)),
+            )
+            .filter(|(_, _, l)| !l.headers.is_empty() || !l.unrolled.is_empty())
+            .collect();
+    for (sym, l) in support::lifted() {
+        let f = recant_smt::llvm_ir::read(support::ir::ir(), &sym).expect("read");
+        all.push((format!("lifted {}", support::demangled(&sym)), f, l));
+    }
+    // the attempt limit, as the solver suite proved `lift-sim` before
+    let prove = |c: &Certificate| prove(&z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
+    let mut tally = std::collections::BTreeMap::new();
+    for (name, f, l) in &all {
+        if name == SLOW_LIFT_SIM {
+            continue;
+        }
+        let s = lift_struct::certificate(f, l, name).unwrap_or_else(|e| panic!("{e}"));
+        let m = recant_smt::sim_lift::lift(f, l, name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let (vs, vm) = (prove(&s), prove(&m));
+        let kind = |o: &Outcome| match o {
+            Outcome::Proved => "proved",
+            Outcome::Refuted(_) => "refuted",
+            Outcome::Unknown(_) => "undecided",
+            Outcome::Vacuous => panic!("{name}: vacuous"),
+        };
+        let (a, b) = (kind(&vs.outcome), kind(&vm.outcome));
+        assert!(
+            !matches!((a, b), ("proved", "refuted") | ("refuted", "proved")),
+            "{name}: structural {a}, lift-sim {b}"
+        );
+        println!(
+            "audit: {name:<44} structural {a} in {:.3} s, lift-sim {b} in {:.3} s",
+            vs.secs, vm.secs
+        );
+        *tally.entry((a, b)).or_insert(0) += 1;
+    }
+    println!("audit: lift-sim against the structural check: {tally:?}");
+    assert!(tally.get(&("proved", "proved")).is_some_and(|n| *n > 0));
 }

@@ -293,8 +293,8 @@ const UNDECIDED: &[(&str, Claim)] = &[("suite::arith::modexp16", Claim::LiftSim)
 
 /// Every claim of every accepted algorithm is proved, in the whole-run
 /// form or, when Z3 does not decide that one (or there is none), in the
-/// simulation form; but the [`UNDECIDED`] ones, which neither form
-/// decides (and none refutes). The claims that needed the simulation
+/// simulation form; the [`UNDECIDED`] ones are only checked to exist here
+/// (`opt_in_suite_undecided_claims_stay_undecided` runs them). The claims that needed the simulation
 /// form are printed.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
@@ -318,13 +318,8 @@ fn suite_lift_and_backend_certificates() {
             .iter()
             .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
         if listed {
-            let whole = c.whole.as_ref().is_some_and(|w| proved(&z3, w, &all));
-            let sim = whole || proved(&z3, &c.sim, &all);
-            assert!(
-                !sim,
-                "{} {:?} proves now: take it off UNDECIDED",
-                c.sim.name, c.sim.claim
-            );
+            // not run here: it proves nothing, and its queries need not
+            // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided)
             undecided.push(format!("{} {:?}", c.sim.name, c.sim.claim));
             continue;
         }
@@ -348,6 +343,40 @@ fn suite_lift_and_backend_certificates() {
         total - undecided.len(),
         by_sim.len()
     );
+}
+
+/// The [`UNDECIDED`] claims, run (#170): each stays undecided in both forms,
+/// and none is refuted. Opt-in, named as such: the solver suite skips it
+/// (`--skip opt_in_`), since an undecided query need not stop at its
+/// rlimit (the crate README, The solver); it runs under the hang guard.
+#[test]
+#[ignore = "audit: the suite's undecided claims, run under the hang guard"]
+fn opt_in_suite_undecided_claims_stay_undecided() {
+    let all = accepted();
+    let z3 = z3();
+    let mut seen = 0;
+    for x in all
+        .iter()
+        .filter(|x| UNDECIDED.iter().any(|(p, _)| *p == x.algo.path))
+    {
+        for c in claims(&[x], Which::All).0 {
+            let listed = UNDECIDED
+                .iter()
+                .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
+            if !listed {
+                continue;
+            }
+            let whole = c.whole.as_ref().is_some_and(|w| proved(&z3, w, &all));
+            let sim = whole || proved(&z3, &c.sim, &all);
+            assert!(
+                !sim,
+                "{} {:?} proves now: take it off UNDECIDED",
+                c.sim.name, c.sim.claim
+            );
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, UNDECIDED.len(), "every listed claim exists");
 }
 
 /// `m`, the program of `x` (or its optimized form), agrees with native

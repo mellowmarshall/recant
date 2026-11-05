@@ -76,9 +76,17 @@ one-off logging line in `cert_cache::solve`, not kept; the tests print
 attempt spent at most 56,247,336 (8.4 s on this host); `ATTEMPT_RLIMIT`
 is about 1.8 times that. The long claims spent at most 969,701,676
 (`isqrt`'s `backend-back`, 130 s); `LONG_RLIMIT` is about 2 times that.
-Z3 does not check the rlimit in every phase: one undecided query of the
-suite (the `modexp16` lift, already listed undecided) ran past 12 minutes
-at an rlimit of 300,000,000; the hang guard bounds it, as an error.
+Z3 does not check the rlimit in every phase: one query of the suite's
+`modexp16` claims ran past 12 minutes at rlimits of 300,000,000 and
+100,000,000. It is its `lift-sim` (`suite::arith::modexp16 LiftSim`, in
+the suite's `UNDECIDED`): every other `modexp16` claim proves, and with
+the undecided claims left out the solver suite finishes. So the solver
+suite runs no claim of an `UNDECIDED` list: it checks only that each
+listed claim is built. The claims themselves, and their "stays undecided,
+never refuted" check, run in the opt-in tests
+`opt_in_suite_undecided_claims_stay_undecided` and
+`opt_in_gaps_undecided_claims_stay_undecided` (ignored as `audit:`; the
+suite's command skips `opt_in_`), under the hang guard.
 
 ## The R-MIR encoding (`rmir`)
 
@@ -873,7 +881,7 @@ folding is not a rule: it is `recant_mir::eval` itself.
 that need no solver. The `#[ignore]` ones are the tests that run the
 solver, and the Tier 2 ones, which need no solver but are too slow for
 Tier 1 (scripts/ship/tiers.md). Run them all with
-`cargo test -p recant-smt --test certs -- --ignored --nocapture` once
+`cargo test -p recant-smt --test certs -- --ignored --skip opt_in_ --nocapture` once
 `scripts/smt/setup.sh` has fetched Z3. Two `lower` tests also run Bend 2
 (`recant_syntax::corebend` says where it looks), and so does a refuted
 `lower` certificate, to find a start that confirms it.

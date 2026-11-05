@@ -790,6 +790,35 @@ fn rotates(st: &Stmt) -> bool {
     matches!(&st.kind, StmtKind::Loop { r, .. } if !r.is_empty())
 }
 
+/// The labels of the blocks of `f` that jump to themselves.
+fn cycles(f: &Func) -> Vec<String> {
+    f.blocks
+        .iter()
+        .filter(
+            |b| matches!(&b.term, llvm_ir::Term::CondBr(_, t, e) if *t == b.label || *e == b.label),
+        )
+        .map(|b| b.label.clone())
+        .collect()
+}
+
+/// `e` with each literal 1 made 2.
+fn two_for_one(e: &recant_syntax::ast::Expr) -> recant_syntax::ast::Expr {
+    let mut e = e.clone();
+    fn go(e: &mut recant_syntax::ast::Expr) {
+        match &mut e.kind {
+            ExprKind::Lit(v) if *v == 1 => *v = 2,
+            ExprKind::Bin(_, a, b) => {
+                go(a);
+                go(b);
+            }
+            ExprKind::Not(a) | ExprKind::Shift(_, a, _) => go(a),
+            _ => {}
+        }
+    }
+    go(&mut e);
+    e
+}
+
 /// `change` applied to the first rotating loop only.
 fn first(change: impl Fn(&mut Stmt)) -> impl FnMut(&mut Stmt) {
     let mut done = false;
@@ -932,4 +961,73 @@ fn near_misses_of_guarded_rotations_are_refused() {
         "bb8 going on while odd is summarized as a shift loop"
     );
     assert!(check(&odd, &l).is_err(), "bb8 going on while odd");
+    // a summary's name already the function's: the loop is left (a cycle)
+    let mut clash = f.clone();
+    let un = recant_smt::llvm_unroll::by(&clash, &l.unrolled).expect("unrolled");
+    assert!(cycles(&recant_smt::llvm_summary::summarized(&un)).is_empty());
+    clash.blocks[0].insts[0].name = Some("u.sroa.0.1.in".into());
+    let un = recant_smt::llvm_unroll::by(&clash, &l.unrolled).expect("unrolled");
+    let left = cycles(&recant_smt::llvm_summary::summarized(&un));
+    assert_eq!(left, ["bb8"], "a summary over a name the function has");
+    // `bb8` shifting twice (`%11b = lshr %u, 1` by the back edge), lifted
+    // as two rotations: the second is of a rotated variable
+    let mut twice = f.clone();
+    let blk = twice
+        .blocks
+        .iter_mut()
+        .find(|b| b.label == "bb8")
+        .expect("bb8");
+    let at = blk
+        .insts
+        .iter()
+        .position(|i| i.name.as_deref() == Some("11"))
+        .expect("%11");
+    let mut again = blk.insts[at].clone();
+    again.name = Some("11b".into());
+    blk.insts.insert(at + 1, again);
+    for (a, from) in &mut blk.phis[0].incoming {
+        if from == "bb8" {
+            *a = Arg::Local("11b".into());
+        }
+    }
+    let mut l2 = l.clone();
+    l2.rules.insert("11b".into(), "lshr");
+    let e = changed(
+        &twice,
+        &l2,
+        &mut first(|st: &mut Stmt| {
+            if let StmtKind::Loop { r, .. } = &mut st.kind {
+                r.push(r[0].clone());
+            }
+        }),
+    )
+    .expect_err("two rotations of one value");
+    println!("near miss: bb8 shifts twice: refused: {e}");
+    // `bb6`'s back edge going on while `(u | v) & 2 == 0` (and the lifted
+    // exit test so too): its phis are not even at the top
+    let mut back = f.clone();
+    for blk in back.blocks.iter_mut().filter(|b| b.label == "bb6") {
+        for i in &mut blk.insts {
+            if let llvm_ir::Kind::Bin { op, b, .. } = &mut i.kind
+                && op == "and"
+                && *b == Arg::Int(1)
+            {
+                *b = Arg::Int(2);
+            }
+        }
+    }
+    let mut n6 = 0;
+    let e = changed(&back, &l, &mut |st: &mut Stmt| {
+        if let StmtKind::Loop { b, c, .. } = &mut st.kind
+            && b.len() > 2
+        {
+            n6 += 1;
+            if n6 == 1 {
+                *c = two_for_one(c);
+            }
+        }
+    })
+    .expect_err("bb6's back edge on & 2");
+    println!("near miss: bb6's back edge on & 2: refused: {e}");
+    assert!(e.contains("bb6"), "{e}");
 }

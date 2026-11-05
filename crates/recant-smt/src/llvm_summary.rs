@@ -26,12 +26,28 @@
 //! `n = m - 1`. A run that never leaves `L` never goes past an unrolling.
 //! The summary drops only the earlier iterations' preconditions, so its
 //! runs include every run of the function: when none of them goes past an
-//! unrolling, no run of the function does.
+//! unrolling, no run of the function does. A summary's new names (its
+//! parameters, `x.in`, the exit condition) must be new to the function,
+//! or the loop is left as it is.
 
 use crate::llvm_ir::{Arg, Blk, Func, Ins, Kind, Param, Range, Term};
+use std::collections::HashSet;
 
-/// `f` with every self-loop summarized (above).
+/// `f` with every self-loop summarized (above). A self-loop whose
+/// summary would take a name `f` already has is left (a cycle, which the
+/// bound's encoding refuses).
 pub fn summarized(f: &Func) -> Func {
+    let taken: HashSet<&str> = f
+        .params
+        .iter()
+        .map(|p| p.name.as_str())
+        .chain(f.blocks.iter().flat_map(|b| {
+            b.phis
+                .iter()
+                .map(|p| p.name.as_str())
+                .chain(b.insts.iter().filter_map(|i| i.name.as_deref()))
+        }))
+        .collect();
     let mut g = f.clone();
     for b in 0..f.blocks.len() {
         let blk = &f.blocks[b];
@@ -44,11 +60,11 @@ pub fn summarized(f: &Func) -> Func {
             _ => continue,
         };
         let label = &blk.label;
-        let mut insts = Vec::new();
-        let mut phis = blk.phis.clone();
+        let leaves = format!("summary.exit.{label}");
+        let (mut insts, mut phis, mut params) = (Vec::new(), blk.phis.clone(), Vec::new());
         if let Some(x) = shift(blk) {
             let (n, input) = (format!("summary.n.{label}"), format!("{x}.in"));
-            g.params.push(param(&n, 32, Some(Range { lo: 0, hi: 32 })));
+            params.push(param(&n, 32, Some(Range { lo: 0, hi: 32 })));
             phis[0].name = input.clone();
             phis[0].incoming.retain(|(_, l)| l != label);
             insts.push(bin("lshr", &x, 32, Arg::Local(input), Arg::Local(n)));
@@ -56,8 +72,8 @@ pub fn summarized(f: &Func) -> Func {
             for p in phis.drain(..) {
                 let w = format!("summary.w.{}", p.name);
                 let q = format!("summary.p.{}", p.name);
-                g.params.push(param(&w, p.width, None));
-                g.params.push(param(&q, 1, None));
+                params.push(param(&w, p.width, None));
+                params.push(param(&q, 1, None));
                 insts.push(Ins {
                     name: Some(p.name.clone()),
                     width: p.width,
@@ -65,12 +81,26 @@ pub fn summarized(f: &Func) -> Func {
                 });
             }
         }
+        // the summary's new names: its parameters, the renamed phi, the exit
+        let renamed = phis
+            .first()
+            .map(|p| p.name.as_str())
+            .filter(|n| !blk.phis.iter().any(|p| p.name == *n));
+        let clash = params
+            .iter()
+            .map(|p| p.name.as_str())
+            .chain([leaves.as_str()])
+            .chain(renamed)
+            .any(|n| taken.contains(n));
+        if clash {
+            continue;
+        }
+        g.params.extend(params);
         insts.extend(blk.insts.iter().cloned());
         // the branch leaves `L`: `c` when it goes on when `c` is false
         let leaves = if on_true {
-            let e = format!("summary.exit.{label}");
-            insts.push(bin("xor", &e, 1, c.clone(), Arg::Int(1)));
-            Arg::Local(e)
+            insts.push(bin("xor", &leaves, 1, c.clone(), Arg::Int(1)));
+            Arg::Local(leaves)
         } else {
             c.clone()
         };

@@ -21,7 +21,7 @@ use crate::pisa_hook::{At, Hook, Replaced};
 use crate::pisa_word::{Bin, Cond, Val, Words};
 use crate::rmir::EncodeError;
 use crate::rmir_block::{Called, Calls};
-use crate::rmir_word::{Words as RWords, update};
+use crate::rmir_word::{Known, Words as RWords, undoing};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
 use recant_backend::Target;
 use recant_backend::regs::{Home, LINK_WORDS, link, stack};
@@ -88,6 +88,9 @@ pub(crate) struct Segment<'a> {
     /// The branch pairs' landing paths, run as their flow lemmas say
     /// ([`crate::backend_flow::jumps`]; empty: every word runs).
     pub(crate) jumps: &'a Jumps,
+    /// The updates its spans defined, so that the backward run of the
+    /// segment ([`crate::sim_back`]) folds them back.
+    pub(crate) known: Known,
 }
 
 /// What a [`Segment`] hook made of the calls it replaced.
@@ -129,7 +132,9 @@ impl Hook for Segment<'_> {
                 return Ok(At::Replace(jumped(m, j)));
             }
             let run = match self.spans.get(&m.pc) {
-                Some(sp) if self.clean(m) => self.effect(w, m, sp),
+                Some(sp) if clean(self.homes, self.frame, m) => {
+                    effect(w, &mut self.known, self.homes, m, (m.pc, sp), Dir::Forward)
+                }
                 _ => None,
             };
             return Ok(match run {
@@ -168,57 +173,88 @@ fn jumped(m: &Mach, j: &(Option<Reg>, Vec<(When, u32)>)) -> Vec<(Cond, Replaced)
         .collect()
 }
 
-impl Segment<'_> {
-    /// Does `m` meet a statement span's start: BR 0, and every register
-    /// but the homes, r30 and r31, and every frame word but the homes, 0?
-    fn clean(&self, m: &Mach) -> bool {
-        let regs = (1..30u32).filter(|r| !self.homes.contains(&Home::Reg(Reg::from_bits(*r))));
-        let words = (1..=self.frame).filter(|a| !self.homes.contains(&Home::Word(*a)));
-        m.br == 0
-            && regs.into_iter().all(|r| m.regs[r as usize] == Val::C(0))
-            && words.into_iter().all(|a| m.word(a) == Val::C(0))
-    }
+/// Does `m` meet a statement span's start (or, backward, its end): BR 0,
+/// and every register but the homes, r30 and r31, and every frame word but
+/// the homes, 0?
+pub(crate) fn clean(homes: &[Home], frame: u32, m: &Mach) -> bool {
+    let regs = (1..30u32).filter(|r| !homes.contains(&Home::Reg(Reg::from_bits(*r))));
+    let words = (1..=frame).filter(|a| !homes.contains(&Home::Word(*a)));
+    m.br == 0
+        && regs.into_iter().all(|r| m.regs[r as usize] == Val::C(0))
+        && words.into_iter().all(|a| m.word(a) == Val::C(0))
+}
 
-    /// The machine after the span `sp` from `m`: its effect on the homes
-    /// (`None` when its expression reads past the homes).
-    fn effect(&self, w: &mut Words, m: &Mach, sp: &Span) -> Option<Replaced> {
-        let get = |h: &Home| match h {
-            Home::Reg(r) => m.regs[r.index()].clone(),
-            Home::Word(a) => m.word(*a),
-        };
-        let mut out = m.clone();
-        out.pc = sp.end;
-        let mut set = |h: Home, v: Val| match h {
-            Home::Reg(r) => out.regs[r.index()] = v,
-            Home::Word(a) => _ = out.mem.insert(a, v),
-        };
-        match &sp.effect {
-            Effect::Update(op, k, e) => {
-                let env: HashMap<Value, String> = self
-                    .homes
-                    .iter()
-                    .enumerate()
-                    .map(|(i, h)| (Value(i as u32), get(h).term()))
-                    .collect();
-                let flags = HashMap::new();
-                let words = RWords {
-                    proc: "span",
-                    env: &env,
-                    flags: &flags,
-                };
-                let e = words.expr(e).ok()?;
-                let t = update(*op, &get(&self.homes[*k]).term(), &e);
-                set(self.homes[*k], Val::T(w.s.define("st", Sort::Bv(32), &t)));
+/// The machine after the span `sp` from `m` run in `dir`: forward, its
+/// effect on the homes, at `sp.end`; backward (`m` at `sp.end`), the
+/// effect undone, at `start`. `None` when its expression reads past the
+/// homes, or (backward) reads the home it updates. An update's word comes
+/// from `known`, so the update undoing it gives back the word before.
+pub(crate) fn effect(
+    w: &mut Words,
+    known: &mut Known,
+    homes: &[Home],
+    m: &Mach,
+    (start, sp): (u32, &Span),
+    dir: Dir,
+) -> Option<Replaced> {
+    let get = |h: &Home| match h {
+        Home::Reg(r) => m.regs[r.index()].clone(),
+        Home::Word(a) => m.word(*a),
+    };
+    let mut out = m.clone();
+    out.pc = match dir {
+        Dir::Forward => sp.end,
+        Dir::Backward => start,
+    };
+    let mut set = |h: Home, v: Val| match h {
+        Home::Reg(r) => out.regs[r.index()] = v,
+        Home::Word(a) => _ = out.mem.insert(a, v),
+    };
+    match &sp.effect {
+        Effect::Update(op, k, e) => {
+            if dir == Dir::Backward && reads(e, *k) {
+                return None;
             }
-            Effect::Swap(a, b) => {
-                let (va, vb) = (get(&self.homes[*a]), get(&self.homes[*b]));
-                set(self.homes[*a], vb);
-                set(self.homes[*b], va);
-            }
+            let env: HashMap<Value, String> = homes
+                .iter()
+                .enumerate()
+                .map(|(i, h)| (Value(i as u32), get(h).term()))
+                .collect();
+            let flags = HashMap::new();
+            let words = RWords {
+                proc: "span",
+                env: &env,
+                flags: &flags,
+            };
+            let e = words.expr(e).ok()?;
+            let op = match dir {
+                Dir::Forward => *op,
+                Dir::Backward => undoing(*op),
+            };
+            let t = known.update(w.s, op, &get(&homes[*k]).term(), &e);
+            set(homes[*k], Val::T(t));
         }
-        Some(Replaced::Run(out))
+        Effect::Swap(a, b) => {
+            let (va, vb) = (get(&homes[*a]), get(&homes[*b]));
+            set(homes[*a], vb);
+            set(homes[*b], va);
+        }
     }
+    Some(Replaced::Run(out))
+}
 
+/// Does `e` read position `k`?
+fn reads(e: &recant_mir::ir::Expr, k: usize) -> bool {
+    use recant_mir::ir::Expr;
+    match e {
+        Expr::Lit(_) => false,
+        Expr::Val(v) => v.0 as usize == k,
+        Expr::Bin(_, a, b) => reads(a, k) || reads(b, k),
+        Expr::Not(a) | Expr::Shift(_, a, _) => reads(a, k),
+    }
+}
+
+impl Segment<'_> {
     fn note(&mut self, n: Note) -> Replaced {
         let made = &mut self.made;
         made.notes.push(n);

@@ -21,14 +21,17 @@
 //! correctness.
 
 use crate::backend_cert::BackendError;
+use crate::backend_struct::Span;
 use crate::pisa::{self, Mach, PisaError, Stop};
 use crate::pisa_hook::{At, Ends, Hook, Replaced};
 use crate::pisa_merge::merged;
 use crate::pisa_word::{Cond, Words};
+use crate::rmir_word::Known;
 use crate::sim_backend::Query;
-use crate::sim_call::{Callee, Made, Summary};
+use crate::sim_call::{Callee, Made, Summary, clean, effect};
 use crate::sim_relation::Frame;
 use crate::smtlib::{and, app, eq};
+use recant_backend::regs::Home;
 use recant_mir::ir::Dir;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,7 +44,7 @@ impl Query<'_> {
         w: &mut Words,
         ci: usize,
         k: usize,
-        (ends, made): (Ends, Made),
+        (ends, made, known): (Ends, Made, Known),
         (words, start): (&[String], &Frame),
     ) -> Result<Vec<String>, BackendError> {
         let code = &self.rel.codes[ci];
@@ -70,8 +73,17 @@ impl Query<'_> {
                 .ok_or_else(|| BackendError::Mismatch(format!("note {n} has no summary")))?;
             starts.push((g, s.entry.clone()));
         }
+        let spans = self
+            .spans
+            .iter()
+            .map(|(start, sp)| (sp.end, (*start, sp)))
+            .collect();
         let mut hook = Back {
             cuts: &cuts,
+            spans: &spans,
+            homes: &self.rel.homes,
+            frame: self.frame,
+            known,
             exits: &exits,
             summaries: &made.summaries,
             obligations: Vec::new(),
@@ -95,6 +107,15 @@ impl Query<'_> {
 struct Back<'a> {
     /// The indices where a path stops (outside calls).
     cuts: &'a BTreeSet<u32>,
+    /// The statement spans the structural check covers, by their end:
+    /// each undone as its effect ([`crate::sim_call::effect`]).
+    spans: &'a BTreeMap<u32, (u32, &'a Span)>,
+    /// The variables' homes.
+    homes: &'a [Home],
+    /// The frame's last data word.
+    frame: u32,
+    /// The forward spans' updates, so that undoing one folds back.
+    known: Known,
     /// Each code by the index of its return `SWAPBR`.
     exits: &'a BTreeMap<u32, Callee>,
     /// The calls the forward run replaced.
@@ -104,17 +125,28 @@ struct Back<'a> {
 }
 
 impl Hook for Back<'_> {
-    fn at(&mut self, _: &mut Words, guard: &str, m: &Mach, fresh: bool) -> Result<At, PisaError> {
-        if fresh {
-            return Ok(At::Step);
-        }
+    fn at(&mut self, w: &mut Words, guard: &str, m: &Mach, fresh: bool) -> Result<At, PisaError> {
         // `m` is at the next index to undo: the path's own PC is past it
         let pc = m.pc.wrapping_add(if m.br == 0 { 1 } else { m.br });
         if m.calls.is_empty() {
-            return Ok(match self.cuts.contains(&pc) {
-                true => At::Cut,
-                false => At::Step,
+            if !fresh && self.cuts.contains(&pc) {
+                return Ok(At::Cut);
+            }
+            let undone = match self.spans.get(&pc) {
+                Some(sp) if m.br == 0 && clean(self.homes, self.frame, m) => {
+                    let mut at = m.clone();
+                    at.pc = pc;
+                    effect(w, &mut self.known, self.homes, &at, *sp, Dir::Backward)
+                }
+                _ => None,
+            };
+            return Ok(match undone {
+                Some(r) => At::Replace(vec![(Cond::K(true), r)]),
+                None => At::Step,
             });
+        }
+        if fresh {
+            return Ok(At::Step);
         }
         if m.br != 0 || !self.exits.contains_key(&pc) {
             return Ok(At::Step);

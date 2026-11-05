@@ -122,6 +122,21 @@ pub(crate) struct Known {
     undo: HashMap<(char, String, String), String>,
 }
 
+impl Known {
+    /// The word `h op k`: the word before, when `op` undoes the update
+    /// that defined `h` with the same operand term `k`; else a new word
+    /// defined in `s`, kept so that the update undoing it folds back.
+    pub(crate) fn update(&mut self, s: &mut Script, op: UpdateOp, h: &str, k: &str) -> String {
+        if let Some(before) = self.undo.get(&(tag(op), h.to_string(), k.to_string())) {
+            return before.clone();
+        }
+        let w = s.define("w", Sort::Bv(32), &update(op, h, k));
+        self.undo
+            .insert((tag(undoing(op)), w.clone(), k.to_string()), h.to_string());
+        w
+    }
+}
+
 /// Run an update or a swap on the live values `env` of procedure `proc`:
 /// the values it consumes leave `env`, the ones it defines enter it (an
 /// update's word is defined in `s`). An update that undoes the one that
@@ -146,20 +161,14 @@ pub(crate) fn step(
             let (k, kflag) = read(env, &known.flags, x)?;
             let (h, _) = read(env, &known.flags, &Expr::Val(*src))?;
             env.remove(src);
-            let w = match known.undo.get(&(tag(*op), h.clone(), k.clone())) {
-                Some(before) => before.clone(),
-                None => {
-                    let w = s.define("w", Sort::Bv(32), &update(*op, &h, &k));
-                    // 0 ^ (a 0-or-1 word) is that word
-                    if let (UpdateOp::Xor, Some(f)) = (op, kflag)
-                        && h == lit(32, 0)
-                    {
-                        known.flags.insert(w.clone(), f);
-                    }
-                    known.undo.insert((tag(undoing(*op)), w.clone(), k), h);
-                    w
-                }
-            };
+            let folds = known.undo.contains_key(&(tag(*op), h.clone(), k.clone()));
+            let w = known.update(s, *op, &h, &k);
+            // 0 ^ (a 0-or-1 word) is that word
+            if let (false, UpdateOp::Xor, Some(f)) = (folds, op, kflag)
+                && h == lit(32, 0)
+            {
+                known.flags.insert(w.clone(), f);
+            }
             env.insert(*dst, w);
         }
         Instr::Swap { dst, src } => {
@@ -185,7 +194,7 @@ pub(crate) fn step(
 /// the encoding's own table, not the inverter's (`recant_mir::invert::op`),
 /// so a wrong inverter cannot make its own certificate fold; the `folds`
 /// test proves each identity with Z3.
-fn undoing(op: UpdateOp) -> UpdateOp {
+pub(crate) fn undoing(op: UpdateOp) -> UpdateOp {
     match op {
         UpdateOp::Add => UpdateOp::Sub,
         UpdateOp::Sub => UpdateOp::Add,

@@ -69,16 +69,51 @@ pub fn lemma(i: &Inst) -> Result<Certificate, String> {
 /// The lemma of instance `i` under rule `r`: its code and its meaning
 /// (the table's rule, or a wrong one: a near miss).
 pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
-    let name = format!("rule {} {:?} k={}", i.rule, i.regs, i.k);
-    // the code at BASE, after words that never run
+    lemma_in(r, i, Dir::Forward)
+}
+
+/// The backward lemma of instance `i` (#183): from the machine its
+/// meaning leaves at the code's end, for any machine at its first word
+/// with the temporaries 0 (as [`lemma`] states it), the backward run
+/// reaches the code's first word (BR 0) on every path with that machine
+/// again: every register and data word as before.
+pub fn back_lemma(i: &Inst) -> Result<Certificate, String> {
+    let r = rule(&i.rule).ok_or_else(|| format!("{}: not a rule of the table", i.rule))?;
+    back_lemma_with(r, i)
+}
+
+/// [`back_lemma`] under rule `r` (the table's, or a wrong one).
+pub fn back_lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
+    lemma_in(r, i, Dir::Backward)
+}
+
+/// The lemma of `i` under `r`, forward ([`lemma`]) or backward
+/// ([`back_lemma`]).
+fn lemma_in(r: &Rule, i: &Inst, dir: Dir) -> Result<Certificate, String> {
+    let back = dir == Dir::Backward;
+    let kind = if back { "rule-back" } else { "rule" };
+    let name = format!("{kind} {} {:?} k={}", i.rule, i.regs, i.k);
+    let halt = assemble("    HALT\n").map_err(|e| e.to_string())?;
+    // the code at BASE, after words that never run (backward, a HALT
+    // just before it)
     let mut prog = vec![0; BASE as usize];
+    if back {
+        prog[BASE as usize - 1] = halt.machine.prog[0];
+    }
     prog.extend(words_of(r, i)?);
     let end = prog.len() as u32;
-    let halt = assemble("    HALT\n").map_err(|e| e.to_string())?;
     prog.extend(halt.machine.prog);
     let mut s = Script::new();
+    let what = match back {
+        false => {
+            "from any machine with the temporaries 0, the code reaches its end with the rule's meaning in its target and every other register unchanged"
+        }
+        true => {
+            "from the machine the rule's meaning leaves at the code's end (from any machine with the temporaries 0), the backward run reaches the code's first word with that machine again"
+        }
+    };
     s.comment(&format!(
-        "recant-smt backend rule lemma: {name}\nclaim: from any machine with the temporaries 0, the code reaches its end with the rule's meaning in its target and every other register unchanged\nthe first check-sat must be sat, the second unsat"
+        "recant-smt backend rule lemma: {name}\nclaim: {what}\nthe first check-sat must be sat, the second unsat"
     ));
     let temps: Vec<u32> = (0..r.roles.len())
         .filter(|k| r.is_temp(*k))
@@ -143,16 +178,33 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
         }
     }
     want[0] = Val::C(0).term();
+    if back {
+        // run from the meaning's machine, and want the start's again
+        let mut post = m.clone();
+        post.pc = end;
+        for (r, (x, v)) in post.regs.iter_mut().zip(want.iter().zip(&m.regs)).skip(1) {
+            if *x != v.term() {
+                *r = Val::T(x.clone());
+            }
+        }
+        post.mem = mem_want
+            .iter()
+            .map(|(a, x)| (*a, Val::T(x.clone())))
+            .collect();
+        want = m.regs.iter().map(Val::term).collect();
+        mem_want = m.mem.iter().map(|(a, v)| (*a, v.term())).collect();
+        m = post;
+    }
     let mut w = PWords::new(&mut s);
     let img = Image {
         prog: &prog,
         mem: mem_words as usize,
     };
-    let stops = pisa::run(&mut w, img, Dir::Forward, vec![("true".into(), m)])
-        .map_err(|e| e.to_string())?;
+    let stops = pisa::run(&mut w, img, dir, vec![("true".into(), m)]).map_err(|e| e.to_string())?;
+    let fin_at = if back { BASE } else { end };
     let done: Vec<_> = stops
         .iter()
-        .filter(|t| t.why == Why::THalt && t.m.pc == end && t.m.br == 0)
+        .filter(|t| t.why == Why::THalt && t.m.pc == fin_at && t.m.br == 0)
         .collect();
     let fin = merged(&mut w, &done);
     let mut claim = vec![fin.any.clone()];
@@ -168,7 +220,10 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     s.assert_named("rule_fails", &not(&and(&claim)));
     Ok(Certificate {
         lemmas: Vec::new(),
-        claim: Claim::BackendRule,
+        claim: match back {
+            false => Claim::BackendRule,
+            true => Claim::BackendRuleBack,
+        },
         name,
         query: two_checks(&premises, &s),
         inputs,

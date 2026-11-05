@@ -244,6 +244,7 @@ fn exact_limit(
 /// far form past their limits instead (`tests/far.rs`).
 #[test]
 fn the_link_offset_field_is_used_to_its_exact_limit() {
+    let _budget = recant_meter::budget!();
     exact_limit(
         "link",
         |n| {

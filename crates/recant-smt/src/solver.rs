@@ -20,7 +20,6 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 use std::time::Instant;
 
 /// The pin file: `version`, `glibc`, `sha256` and `binary_sha256` lines.
@@ -133,7 +132,7 @@ impl Z3 {
     /// `config/tools-dir`), checked once per process; an error if it is
     /// missing or not the pinned one.
     pub fn from_env() -> Result<Z3, String> {
-        static CHECKED: OnceLock<Result<Z3, String>> = OnceLock::new();
+        static CHECKED: recant_meter::Once<Result<Z3, String>> = recant_meter::Once::new();
         CHECKED
             .get_or_init(|| {
                 let bin = tools_dir().join(format!("z3-{}", version())).join("bin/z3");
@@ -168,7 +167,9 @@ impl Z3 {
         let query = script.replace("(check-sat)\n", "(check-sat)\n(get-info :rlimit)\n");
         // write from a thread, so a solver that answers before it has read
         // the whole query never blocks on a full output pipe
-        let writer = std::thread::spawn(move || stdin.write_all(query.as_bytes()));
+        let writer = std::thread::spawn(recant_meter::carry(move || {
+            stdin.write_all(query.as_bytes())
+        }));
         let out = child
             .wait_with_output()
             .map_err(|e| format!("waiting for z3: {e}"))?;

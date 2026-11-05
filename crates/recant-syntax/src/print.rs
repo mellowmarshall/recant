@@ -10,7 +10,6 @@ use crate::grammar::{
     KW_UNTIL, LEFT_PARENTHESIS, NOT, RIGHT_PARENTHESIS, SEMICOLON, SKIP_STATEMENT, SWAP_OPERATOR,
 };
 use crate::levels::{Level, levels};
-use std::sync::OnceLock;
 
 /// The source text of `p`.
 pub fn print(p: &Program) -> String {
@@ -83,7 +82,7 @@ fn stmt(s: &Stmt, depth: usize, o: &mut String) {
 }
 
 fn table() -> &'static [Level] {
-    static LEVELS: OnceLock<Vec<Level>> = OnceLock::new();
+    static LEVELS: recant_meter::Once<Vec<Level>> = recant_meter::Once::new();
     LEVELS.get_or_init(levels)
 }
 

@@ -17,7 +17,6 @@ use recant_smt::cert::{self, Certificate, Claim, LiftError, Outcome};
 use recant_smt::model::{Response, Val, responses};
 use recant_smt::smtlib::{Script, eq, lit};
 use recant_smt::{llvm_ir, llvm_walk, sim_backend, sim_lift};
-use std::sync::OnceLock;
 
 /// The fixture's source.
 const SOURCE: &str = concat!(
@@ -27,7 +26,7 @@ const SOURCE: &str = concat!(
 
 /// Its IR, compiled once per test binary as the crate `gaps`.
 fn gaps_ir() -> &'static str {
-    static IR: OnceLock<String> = OnceLock::new();
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| ir::compile_crate(SOURCE, "gaps", 0))
 }
 

@@ -194,8 +194,18 @@ pub fn saturate(g: &mut EGraph, rules: &[Rule]) -> Stop {
     saturate_within(g, rules, &BOUNDS)
 }
 
-/// Saturate `g` with `rules`, within `b`.
+/// Saturate `g` with `rules`, within `b`. The nodes it adds and the
+/// matches it finds are charged once (recant-meter, scripts/ship/tiers.md).
 pub fn saturate_within(g: &mut EGraph, rules: &[Rule], b: &Bounds) -> Stop {
+    let (start, mut found) = (g.size(), 0);
+    let stop = rounds(g, rules, b, &mut found);
+    let added = g.size().saturating_sub(start);
+    recant_meter::charge(recant_meter::Unit::Egraph, (added + found) as u64);
+    stop
+}
+
+/// The rounds of [`saturate_within`]; `matched` counts the matches found.
+fn rounds(g: &mut EGraph, rules: &[Rule], b: &Bounds, matched: &mut usize) -> Stop {
     g.rebuild();
     for _ in 0..b.iters {
         if g.conflict {
@@ -206,6 +216,7 @@ pub fn saturate_within(g: &mut EGraph, rules: &[Rule], b: &Bounds) -> Stop {
         for (k, r) in rules.iter().enumerate() {
             let (seen, ms) = counted(g, r, left);
             left -= seen;
+            *matched += seen;
             found.extend(ms.into_iter().map(|(a, s)| (k, a, s)));
             if left == 0 {
                 break;

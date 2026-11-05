@@ -34,7 +34,8 @@ ci() {
   runlog --name build -- cargo test --workspace --locked --no-run || return $?
   runlog --name tier1 -- cargo test --workspace --locked || return $?
   # The timeout is a hang guard, not the tier's bound: Tier 2 is bounded by
-  # its tests' declared work (scripts/ship/tiers.md), the same on every host.
+  # its tests' declared work budgets (recant_meter::budgets, checked in
+  # Tier 1; scripts/ship/tiers.md, Work budgets), the same on every host.
   runlog --name tier2 -- timeout 900 cargo test --workspace --locked -- --ignored tier2_ ||
     { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 2 reached its 900 s hang guard (timeout)"; return "$rc"; }
   playbook check --ship

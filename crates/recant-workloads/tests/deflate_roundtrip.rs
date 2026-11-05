@@ -313,6 +313,7 @@ fn full_header() -> Header {
 #[test]
 #[ignore = "tier2"]
 fn tier2_gnu_gzip_decodes_deflater_output() {
+    let _budget = recant_meter::budget!();
     let gzip_path = std::path::Path::new("/usr/bin/gzip");
     assert!(
         gzip_path.exists(),
@@ -325,10 +326,11 @@ fn tier2_gnu_gzip_decodes_deflater_output() {
             .stdout(Stdio::piped())
             .spawn()
             .expect("run gzip");
-        let mut stdin = child.stdin.take().unwrap();
-        let writer = std::thread::spawn(move || stdin.write_all(&gz).unwrap());
+        let (mut stdin, n) = (child.stdin.take().unwrap(), gz.len());
+        let writer = std::thread::spawn(recant_meter::carry(move || stdin.write_all(&gz).unwrap()));
         let out = child.wait_with_output().unwrap();
         writer.join().unwrap();
+        recant_meter::charge(recant_meter::Unit::Extern, (n + out.stdout.len()) as u64);
         assert!(out.status.success(), "gzip -d failed");
         out.stdout
     };

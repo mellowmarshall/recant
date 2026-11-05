@@ -25,7 +25,6 @@ use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 use suite::{ALGOS, Algo, Expect, algo, sweep};
 use suite_vectors::vectors;
 
@@ -56,7 +55,7 @@ fn refused_as(e: &Error, want: Expect) -> bool {
 /// Every algorithm the table says lifts, lifted, checked and compiled
 /// once per test binary, and shared by the tests that run it.
 fn built() -> &'static BTreeMap<&'static str, Built> {
-    static BUILT: OnceLock<BTreeMap<&'static str, Built>> = OnceLock::new();
+    static BUILT: recant_meter::Once<BTreeMap<&'static str, Built>> = recant_meter::Once::new();
     BUILT.get_or_init(|| {
         ALGOS
             .iter()
@@ -300,6 +299,7 @@ fn the_suite_is_apart_from_the_fixture() {
 /// the record.
 #[test]
 fn every_algorithm_lifts_or_is_refused_as_the_table_states() {
+    let _budget = recant_meter::budget!();
     for a in ALGOS {
         match (lift(suite::ir(), a.path), a.expect) {
             (Ok(l), Expect::Lifts | Expect::Uncertified(_)) => {
@@ -337,6 +337,7 @@ fn native_code_meets_the_independent_checks() {
 /// offset basis) checks nothing on the engines and is counted apart.
 #[test]
 fn vectors_on_the_three_engines() {
+    let _budget = recant_meter::budget!();
     let all = built();
     let (mut three, mut native_only, mut no_step) = (0, 0, 0);
     let total = vectors().len();
@@ -374,6 +375,7 @@ fn vectors_on_the_three_engines() {
 #[test]
 #[ignore = "tier2"]
 fn tier2_every_accepted_algorithm_agrees_on_the_sweep() {
+    let _budget = recant_meter::budget!();
     let all = built();
     for (i, a) in ALGOS.iter().enumerate() {
         let Some(b) = all.get(a.path) else { continue };

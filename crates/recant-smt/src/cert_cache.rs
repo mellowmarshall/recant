@@ -295,7 +295,7 @@ pub fn audit(z3: &Z3, cache: &Cache, threads: usize) -> Result<Audit, String> {
         let hands: Vec<_> = todo
             .chunks(chunk)
             .map(|part| {
-                s.spawn(move || {
+                s.spawn(recant_meter::carry(move || {
                     let mut bad = Vec::new();
                     for (f, e) in part {
                         let rlimit = e.header.rsplit(' ').next().and_then(|n| n.parse().ok());
@@ -310,7 +310,7 @@ pub fn audit(z3: &Z3, cache: &Cache, threads: usize) -> Result<Audit, String> {
                         }
                     }
                     Ok(bad)
-                })
+                }))
             })
             .collect();
         hands

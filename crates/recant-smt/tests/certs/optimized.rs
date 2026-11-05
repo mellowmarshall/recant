@@ -25,6 +25,7 @@ const FUEL: u32 = 64;
 /// kept, R-MIR word operations and PISA-T instructions before and after.
 #[test]
 fn the_pass_on_every_real_program() {
+    let _budget = recant_meter::budget!();
     let (mut regions, mut candidates, mut kept, mut changed) = (0, 0, 0, 0);
     let mut sums = [0usize; 4];
     println!("| program | regions | kept | R-MIR ops | PISA-T instructions |");
@@ -92,6 +93,7 @@ type Pass<'a> = &'a dyn Fn(&Module) -> Module;
 #[test]
 #[ignore = "tier2"]
 fn tier2_optimized_programs_run_as_the_originals() {
+    let _budget = recant_meter::budget!();
     let passes: [(&str, Pass); 3] = [
         ("linear", &|m| optimize(m).0),
         ("e-graph", &|m| updates::optimize(m).0),

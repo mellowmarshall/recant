@@ -74,10 +74,12 @@ impl Stream for Tokens<'_> {
 /// bytes, so the depth limit ([`engine::MAX_DEPTH`]) does not depend on
 /// the caller's stack.
 pub fn parse(src: &str) -> Result<Program, Vec<Diagnostic>> {
+    // the bytes read, charged once (recant-meter, scripts/ship/tiers.md)
+    recant_meter::charge(recant_meter::Unit::Parse, src.len() as u64);
     std::thread::scope(|s| {
         match std::thread::Builder::new()
             .stack_size(PARSE_STACK)
-            .spawn_scoped(s, || parse_here(src))
+            .spawn_scoped(s, recant_meter::carry(|| parse_here(src)))
         {
             Ok(h) => h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
             Err(_) => parse_here(src),

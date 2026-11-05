@@ -9,8 +9,8 @@ setup, not as a tier (#171).
 | Tier | What | Command (in `ci()`) | Bound |
 |------|------|---------------------|-------|
 | build | compile every test binary (setup, not a tier) | `cargo test --workspace --locked --no-run` | not timed against §15 |
-| 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `cargo test --workspace --locked` | under 60 s |
-| 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | the `--ignored tier2_` line, under the hang guard `timeout 900` | under 3 minutes (PLAYBOOK §15, in seconds; see below) |
+| 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `cargo test --workspace --locked` | its work limits (below); under 60 s is §15's, for information |
+| 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | the `--ignored tier2_` line, under the hang guard `timeout 900` | its work limits (below); under 3 minutes is §15's, for information |
 | opt-in | the tests that need an external tool that is not a declared CI tool, or that are past every bound | none: run them by hand with `--ignored` | none |
 
 - A Tier 2 test is marked by its name: the `tier2_` prefix, which is the
@@ -30,13 +30,48 @@ setup, not as a tier (#171).
   opt-in set, when a `tier2_` test is not ignored as Tier 2, or when the
   Tier 2 `timeout` is not the hang guard (`HANG_GUARD_SECS`). It prints the
   Tier 2 set.
-- **Wall time is not the gate (#170).** A wall-clock bound fails on a slow
-  or loaded host and passes on a fast one. The Tier 2 `timeout` is a hang
-  guard (900 s), never the tier's bound; the solver's limits are Z3's
+- **Wall time is not the gate (#170, #173).** A wall-clock bound fails on a
+  slow or loaded host and passes on a fast one. The Tier 2 `timeout` is a
+  hang guard (900 s), never the tier's bound; the solver's limits are Z3's
   deterministic `rlimit` (the recant-smt README, The solver), not seconds.
-  Declaring each heavy test's deterministic work (solver rlimit, emulator
-  steps, query bytes) and checking it against its tier's limit here is
-  slice 2b of #160. PLAYBOOK §15 still states the tiers in seconds: an
-  owner item.
+  The tiers are bounded by work instead (next section). PLAYBOOK §15 still
+  states the tiers in seconds: an owner item on #1.
 - To move a test to Tier 2: rename it `tier2_<name>` and add
   `#[ignore = "tier2"]`. Keep a cheaper check of the same kind in Tier 1.
+
+## Work budgets (#173)
+
+The tiers' bounds are deterministic work, the same on every host, in
+place of §15's seconds:
+
+- **Meters.** Each engine counts its own work in a unit of
+  `recant_meter::Unit` ([crates/recant-meter](../../crates/recant-meter/src/lib.rs)):
+  emulator steps (`Emu`), R-MIR interpreter steps (`Interp`), SMT query
+  bytes (`Query`), e-graph nodes and matches (`Egraph`), Recant source
+  bytes parsed (`Parse`), PISA-T instructions compiled (`Compile`), LLVM
+  instructions lifted (`Lift`), bytes deflated (`Deflate`) and bytes piped
+  to an external tool (`Extern`). An engine counts in a local integer and
+  charges its thread's account once a run. What each unit bounds: the
+  crate's docs.
+- **Budgets.** Every Tier 2 test, and each heavy Tier 1 test, starts its
+  budget with `let _budget = recant_meter::budget!();` as the first line
+  of its body. The budgets are stated once, in `BUDGETS` of
+  [budgets.rs](../../crates/recant-meter/src/budgets.rs), whose docs give
+  which Tier 1 tests are heavy, the calibration and when a test fails
+  (past its budget, or under half of it). Each test has its own account, so tests
+  that run in parallel do not mix their counts; a thread it spawns charges
+  it through `recant_meter::carry`, and a value shared between tests
+  (`recant_meter::Once`) charges its building to each test that reads it.
+- **Tier limits.** Each tier's limit, per unit, is stated once, in
+  `TIER_LIMITS` of the same file. The Tier 1 check
+  [budgets.rs](../../crates/recant-cli/tests/cli/budgets.rs) sums the
+  budgets of each tier (a test's tier is read from its ignore reason, as
+  above) and fails when a sum passes its tier's limit, when a Tier 2 test
+  has no budget, or when a thread spawn without `carry` or a `OnceLock`
+  lets work escape its test's account.
+- **Not metered.** Work in another process: the `recant` binary of the
+  CLI tests, rustc, Z3, and GNU gzip but for the bytes piped to it. Z3
+  runs in no Tier 1 or Tier 2 test; its work is bounded by its `rlimit`
+  in the opt-in solver suite. Tier 1 tests that are not heavy have no
+  budget.
+- **Wall time, for information only** (2026-11-05, host logan-MS-7C56, `CPUQuota=400%`, after the build step): Tier 1 52.6 s, Tier 2 69.2 s.

@@ -78,11 +78,17 @@ pub fn run(c: &Checked, dir: Dir, fuel: u32, budget: u32, store: &[u32]) -> Resu
     }
     let main = Act::start(&c.module.main, &c.main, dir, fuel, budget, store.to_vec())?;
     let mut stack = vec![main];
-    loop {
+    // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
+    let mut steps = 0u64;
+    let r = loop {
         let Some(act) = stack.last_mut() else {
-            return Err(Stop::Check);
+            break Err(Stop::Check);
         };
-        match act.step(c)? {
+        let step = match act.step(c, &mut steps) {
+            Ok(s) => s,
+            Err(e) => break Err(e),
+        };
+        match step {
             Step::Call(callee) => {
                 // Each call runs its callee with one unit of fuel less, so the
                 // depth can never pass the starting fuel. Past it, fuel
@@ -99,13 +105,17 @@ pub fn run(c: &Checked, dir: Dir, fuel: u32, budget: u32, store: &[u32]) -> Resu
                 match stack.last_mut() {
                     Some(caller) => {
                         let results = std::mem::take(&mut caller.waiting);
-                        caller.put_all(&results, ws)?;
+                        if let Err(e) = caller.put_all(&results, ws) {
+                            break Err(e);
+                        }
                     }
-                    None => return Ok(ws),
+                    None => break Ok(ws),
                 }
             }
         }
-    }
+    };
+    recant_meter::charge(recant_meter::Unit::Interp, steps);
+    r
 }
 
 /// What an activation asks of the run.
@@ -255,9 +265,11 @@ impl<'c, 'm> Act<'c, 'm> {
         Ok(())
     }
 
-    /// Run on to the next call or to the end of the procedure.
-    fn step(&mut self, c: &'c Checked<'m>) -> Result<Step<'c, 'm>, Stop> {
+    /// Run on to the next call or to the end of the procedure; `steps`
+    /// counts each instruction and each block end run.
+    fn step(&mut self, c: &'c Checked<'m>, steps: &mut u64) -> Result<Step<'c, 'm>, Stop> {
         loop {
+            *steps += 1;
             let block = &self.p.blocks[self.block];
             let k = self.pc;
             if k < block.body.len() {

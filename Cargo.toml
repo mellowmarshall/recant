@@ -34,6 +34,8 @@ lto = true
 # checks stay on: only the code generation changes, no check does.
 [profile.dev.package.recant-emu]
 opt-level = 3
+[profile.dev.package.recant-meter]
+opt-level = 3
 [profile.dev.package.recant-mir]
 opt-level = 3
 [profile.dev.package.recant-backend]

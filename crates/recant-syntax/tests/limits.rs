@@ -67,5 +67,6 @@ fn long_operator_chain() {
 
 #[test]
 fn long_flat_body() {
+    let _budget = recant_meter::budget!();
     passes(&vec!["x += y"; 40_000].join(";\n  "));
 }

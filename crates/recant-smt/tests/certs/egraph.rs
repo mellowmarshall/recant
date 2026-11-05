@@ -34,6 +34,7 @@ use std::collections::HashMap;
 #[test]
 #[ignore = "tier2"]
 fn tier2_the_egraph_pass_on_every_real_program() {
+    let _budget = recant_meter::budget!();
     let (mut operands, mut candidates, mut kept, mut changed, mut both) = (0, 0, 0, 0, 0);
     let (mut sums, mut piped) = ([0usize; 4], [0usize; 2]);
     let (mut stops, mut linear_first) = ([0usize; 4], 0);
@@ -200,6 +201,7 @@ fn agrees(name: &str, e: &Expr, vars: usize) -> usize {
 /// the same words) by the cost rule.
 #[test]
 fn wrong_or_costlier_operands_are_refused() {
+    let _budget = recant_meter::budget!();
     let mut operands = 0;
     let flip = |e: Expr| Expr::Bin(BinOp::Xor, Box::new(e), Box::new(Expr::Lit(1)));
     for p in real_programs() {

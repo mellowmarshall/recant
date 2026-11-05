@@ -22,5 +22,8 @@ recant-opt = { path = "../recant-opt" }
 recant-smt = { path = "../recant-smt" }
 recant-syntax = { path = "../recant-syntax" }
 
+[dev-dependencies]
+recant-meter = { path = "../recant-meter" }
+
 [lints]
 workspace = true

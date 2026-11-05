@@ -7,9 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+recant-meter = { path = "../recant-meter", optional = true }
+
 [lints]
 workspace = true
 
 [features]
 default = ["std"]
-std = []
+std = ["dep:recant-meter"]

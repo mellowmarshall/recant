@@ -8,7 +8,6 @@
 //! them.
 
 use recant_lift_suite::{adler32, arith, bits, checksum, hash};
-use std::sync::OnceLock;
 
 /// The suite crate's root.
 const SOURCE: &str = concat!(
@@ -19,7 +18,7 @@ const SOURCE: &str = concat!(
 /// The suite's IR without debug info, compiled once per test binary by
 /// the toolchain's rustc, as the crate `suite` (`super::ir::compile_crate`).
 pub fn ir() -> &'static str {
-    static IR: OnceLock<String> = OnceLock::new();
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| super::ir::compile_crate(SOURCE, "suite", 0))
 }
 

@@ -332,10 +332,13 @@ pub fn run(n: u64, r: Res) -> Res {
         Res::Run(m) => m,
         stop @ Res::Stop(..) => return stop,
     };
-    for _ in 0..n {
+    // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
+    for i in 0..n {
         if let Err(t) = step(&mut m) {
+            recant_meter::charge(recant_meter::Unit::Emu, i + 1);
             return Res::Stop(t, m);
         }
     }
+    recant_meter::charge(recant_meter::Unit::Emu, n);
     Res::Run(m)
 }

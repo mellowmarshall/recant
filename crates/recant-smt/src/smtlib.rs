@@ -103,6 +103,14 @@ impl Script {
     }
 }
 
+/// A script's bytes are charged when it is dropped (recant-meter,
+/// scripts/ship/tiers.md): its whole text, once.
+impl Drop for Script {
+    fn drop(&mut self) {
+        recant_meter::charge(recant_meter::Unit::Query, self.text.len() as u64);
+    }
+}
+
 /// The largest query text any encoder builds, in bytes: an encoding that
 /// grows past it stops with a "too long" refusal, and a query past it is
 /// never run ([`crate::cert::prove`] gives it as undecided). It keeps a

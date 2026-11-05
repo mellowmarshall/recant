@@ -43,13 +43,13 @@ const HANG_GUARD_SECS: u32 = 900;
 const TIER2: &str = "tier2";
 
 /// The workspace root.
-fn root() -> PathBuf {
+pub(crate) fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 /// The ship step that runs Tier 2: its name filter and its `timeout` in
 /// seconds, from the `--ignored` line of `ci()` in ship-steps.sh.
-fn tier2_step() -> (String, u32) {
+pub(crate) fn tier2_step() -> (String, u32) {
     let path = root().join("scripts/ship/ship-steps.sh");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
     let lines: Vec<&str> = text.lines().filter(|l| l.contains("--ignored")).collect();
@@ -68,14 +68,14 @@ fn tier2_step() -> (String, u32) {
 /// A `#[test]` function: where it is, its name, and its ignore reason
 /// when it has an `#[ignore]` (`Some(None)` for a bare one).
 #[derive(Debug, PartialEq)]
-struct Test {
-    at: String,
-    name: String,
+pub(crate) struct Test {
+    pub(crate) at: String,
+    pub(crate) name: String,
     ignore: Option<Option<String>>,
 }
 
 /// Every `.rs` file under `dir`.
-fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("{dir:?}: {e}"))
         .map(|e| e.expect("a directory entry").path())
@@ -151,7 +151,7 @@ fn tests_of(file: &str, text: &str) -> Vec<Test> {
 }
 
 /// Every `#[test]` function of the workspace's crates.
-fn tests() -> Vec<Test> {
+pub(crate) fn tests() -> Vec<Test> {
     let crates = root().join("crates");
     let mut files = Vec::new();
     sources(&crates, &mut files);
@@ -169,7 +169,7 @@ fn tests() -> Vec<Test> {
 /// `filter` but not a Tier 2 test (a lost ignore runs it in Tier 1 too).
 /// libtest matches the filter anywhere in a test's path, so a test whose
 /// name or file has it is matched; a Tier 2 test's name starts with it.
-fn tier(t: &Test, filter: &str) -> Option<u8> {
+pub(crate) fn tier(t: &Test, filter: &str) -> Option<u8> {
     let file = t.at.rsplit_once(':').map_or(t.at.as_str(), |(f, _)| f);
     let matched = t.name.contains(filter) || file.contains(filter);
     let named = matched && t.name.starts_with(filter);

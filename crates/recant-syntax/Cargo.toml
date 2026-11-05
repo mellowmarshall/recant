@@ -8,5 +8,8 @@ license.workspace = true
 repository.workspace = true
 default-run = "recant-syntax"
 
+[dependencies]
+recant-meter = { path = "../recant-meter" }
+
 [lints]
 workspace = true

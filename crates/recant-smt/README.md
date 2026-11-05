@@ -27,7 +27,7 @@ it).
 | `cert` | The certificates: build, prove (each query once, with one short limit) |
 | `cert_cache`, `sha256` | The certificate cache: every answer kept under the tools directory, by the SHA-256 of the query, the pin, the limit and the checker version; its audit run |
 | `backend_cert` | The backend certificates |
-| `backend_rules`, `backend_struct`, `backend_terms` | The structural backend check (#170): the lowering-rule lemmas, the per-program check against the backend's recorded rule instances, its normal-form terms |
+| `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms |
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back` | A backend segment's forward claim, and its backward claim |
@@ -808,10 +808,16 @@ structural check first, and then each statement's code as its effect on
 the homes (`backend_struct::Span`): the `sim_call::Segment` hook replaces
 the words of a span by the R-MIR update when the machine meets the
 span's start (BR 0, every register and frame word but the homes, r30 and
-r31 0). Z3 is left with the control flow (branches and come-froms,
-condition code, calls, entry and exit, the stack). `backend-back-sim`
-runs every word (a backward run from a span's effect does not fold back
-to the start's words).
+r31 0). It also runs each landing path of a branch pair (a `jump`, a
+`cond-jump`, `far-jump`, `far-jump-or`) as its flow lemma says
+(`backend_flow::jumps`): at the path's start with BR 0, the machine goes to
+the path's end, unchanged, under its case of the condition register. Z3
+is left with what needs a relation, not a template: the call summaries
+(the callee's entry and exit relation on r30, r31 and the stack, at every
+call depth), the come-froms of a conditional entry (their `TCome` stop is
+the claim's), the condition code, and the claim itself at each block
+start. `backend-back-sim` runs every word (a backward run from a span's
+effect does not fold back to the start's words).
 
 **The cross-check.** The whole-function `backend` and `backend-back` and
 the word-by-word `backend-sim` (`sim_backend::backend_words`) left the
@@ -824,11 +830,50 @@ do they.
 whole-function `backend` of each loop-free algorithm of the differential
 suite and requires it proved or undecided within its limit, never refuted.
 
-**Left for slice 2b (#160).** Flow templates in the structural check (the
-`BNZ`/`CBNZ` pairs and their far forms, the call sites, the entry and
-exit, `main`'s stack start), which `backend-sim` proves with Z3 for now;
-`backend-back-sim` running statements as their effect; and the full audit
-run of the certificate cache.
+**Control flow, matched and composed** (`backend_flow`, #176). The rule
+table's other part, `recant_backend::rules::flows::FLOWS`, states every
+piece of control-flow code once: the branch pairs (`jump`, `cond-jump`,
+`cond-entry`) and their far forms (`far-jump`, `far-jump-or`,
+`far-entry`, `far-entry-or`), the call site (`call`: `SWAPBR` and the
+link through r31), a procedure's entry and exit (`entry`, `entry-save`,
+`exit`, `exit-save`) and `main`'s stack start and end (`main-start`,
+`main-end`, `main-halt`). Each template is code in pieces over register
+roles (`c`, `lk`, `sp`), label roles and `k`, with the paths it takes. The
+backend emits every piece of control flow from it and records each
+instance (`Compiled::flows`). The check places each instance (each piece
+at its first labelled line's asm label), requires the program's words
+there to be exactly the instance's, its operands the layout's (`c` the
+condition register, `lk` r31, `sp` r30), and no two pieces at one index;
+then for every block it follows the template paths from where the body
+and tail code end, on the condition register's two cases, and requires
+them to end where R-MIR goes: the landing block's head code for the label
+R-MIR takes, or a `TCome` where a conditional entry asserts falsely; the
+landing's head code must clear the condition the tail computed. The begin
+block must start after its entry code (`entry-save` exactly when the
+code calls, with `regs::LINK_WORDS`; `main-start` with
+`Layout::stack_start`), each call must be a `call` of the R-MIR callee,
+and each ending tail the code's exit. No piece may be left over. Each
+placed pair is a lemma (`backend_rules::flow_lemma`, claim
+`BackendFlow`), proved once at its real indices: its words there, a
+`HALT` at each path's end, and from any machine at a path's start (BR 0,
+every register and two data words free) with the condition register as
+the path says, the run reaches the path's end with every register and
+data word unchanged, or stops with `TCome`. `backend_flow` is trusted code
+in the same way as `backend_terms`. The tests pin it:
+`flows::near_misses_of_the_flows_are_refused` (Tier 1) and
+`flows::tier2_near_misses_of_the_far_flows_are_refused` with wrong
+templates, operands, labels and branch offsets, near and far;
+`flows::wrong_facts_are_refused` with the straight-line check's facts
+changed so that only the composition can refuse them (a conditional jump
+whose condition and both landings are negated together: the landing
+check; one landing negated: the polarity check; a conditional entry and
+every jump to it negated together: the assertion check); and
+`flows::wrong_flow_templates_are_refuted` the lemma.
+
+**Left for slice 2b (#160).** `backend-back-sim` running statements and
+branch pairs as their effect; the call summaries and the conditional
+entries' come-froms without Z3; and the full audit run of the certificate
+cache.
 
 ## The rewrite certificate (`rewrite_cert`, issue #150)
 

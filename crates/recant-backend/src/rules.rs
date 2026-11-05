@@ -14,6 +14,10 @@
 //! that must hold 0 before the code and hold 0 again after it. `k` is the
 //! immediate. In a template, `{d}` is the operand's register, `{k}` the
 //! immediate in decimal (an `ADDI` immediate as a signed number).
+//!
+//! The control-flow templates are the table's other part, [`flows`].
+
+pub mod flows;
 
 use recant_emu::isa::Reg;
 use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};

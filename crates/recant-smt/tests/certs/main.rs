@@ -9,6 +9,7 @@ mod constant;
 mod egraph;
 mod egraph_certs;
 mod encoder;
+mod flows;
 mod folds;
 mod gaps;
 mod lift_sim;

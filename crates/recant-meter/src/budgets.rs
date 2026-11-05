@@ -172,6 +172,18 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
+        "tier2_far_forms_match_and_compose",
+        &[(Unit::Parse, 990_000), (Unit::Compile, 130_000)],
+    ),
+    (
+        "tier2_near_misses_of_the_far_flows_are_refused",
+        &[
+            (Unit::Parse, 1_000_000),
+            (Unit::Compile, 290_000),
+            (Unit::Lift, 770),
+        ],
+    ),
+    (
         "tier2_unrolled_loops_match_native",
         &[(Unit::Interp, 340_000), (Unit::Lift, 3_800)],
     ),

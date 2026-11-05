@@ -22,7 +22,7 @@ use recant_mir::wf::{self, Checked};
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::model::Val;
 use recant_smt::rmir::{self, Target};
-use recant_smt::sim_backend::{backend, backend_back, backend_with};
+use recant_smt::sim_backend::{backend, backend_back, backend_with, backend_words};
 use recant_smt::sim_invert::{self, Mirror};
 use recant_smt::sim_relation::Relation;
 use recant_smt::smtlib::{Script, Sort};
@@ -277,6 +277,7 @@ fn moved_stack(p: &recant_backend::Compiled, up: u16) -> recant_backend::Compile
         program,
         layout: p.layout,
         steps: p.steps.clone(),
+        flows: p.flows.clone(),
     }
 }
 
@@ -291,7 +292,11 @@ fn a_main_that_starts_the_stack_near_its_top_is_refuted() {
     let c = wf::check(&b.module).expect("checked");
     let up = (recant_backend::regs::DATA_WORDS - 1) as u16;
     let wrong = moved_stack(&b.compiled, up);
-    let cert = backend(&c, &wrong, "fibonacci.rc main, the stack moved up").expect("built");
+    // the structural check refuses it (its flow: `main`'s stack start);
+    // the word-by-word certificate is refuted too
+    let why = backend(&c, &wrong, "stack moved up").expect_err("structurally refused");
+    println!("structural check refuses the stack moved up: {why:?}");
+    let cert = backend_words(&c, &wrong, "fibonacci.rc main, the stack moved up").expect("built");
     let cex = refuted(&cert);
     let start = &b.starts[0];
     let emu = wrong.run(wrong.load(start, EmuDir::Forward), LIMIT);
@@ -335,6 +340,7 @@ fn leaf_saves_link(
         program,
         layout: p.layout,
         steps: p.steps.clone(),
+        flows: p.flows.clone(),
     }
 }
 
@@ -355,7 +361,11 @@ fn a_leaf_that_takes_a_stack_word_is_refuted() {
         .expect("a leaf")
         .target;
     let wrong = leaf_saves_link(&b.compiled, leaf);
-    let cert = backend(&c, &wrong, "sum_loop.rc main, a leaf saves its link").expect("built");
+    // the structural check refuses it (the leaf's entry is not `entry`);
+    // the word-by-word certificate is refuted too
+    let why = backend(&c, &wrong, "a leaf saves its link").expect_err("structurally refused");
+    println!("structural check refuses a leaf that saves its link: {why:?}");
+    let cert = backend_words(&c, &wrong, "sum_loop.rc main, a leaf saves its link").expect("built");
     let cex = refuted(&cert);
     let start = &b.starts[0];
     let emu = wrong.run(wrong.load(start, EmuDir::Forward), LIMIT);

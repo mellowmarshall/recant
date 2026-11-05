@@ -124,7 +124,12 @@ immediate is built in place: `ROTL x, 16; XORI x, hi; ROTR x, 16` (rule
 
 ## Control flow
 
-The `flow` module documentation states the scheme; in short:
+The `flow` module documentation states the scheme. Every piece of
+control-flow code (the branch pairs and their far forms, the call sites,
+the entry and exit code, `main`'s stack start and end) is an instance of a
+template of `rules::flows::FLOWS`, the rule table's other part, and the
+backend records each instance (`Compiled::flows`) for recant-smt's
+structural check. In short:
 
 - The blocks of a procedure are laid out in R-MIR order (the `begin` block
   first). A label whose landing block comes right after its jumping block

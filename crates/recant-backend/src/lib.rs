@@ -178,6 +178,18 @@ pub struct Step {
     pub insts: Vec<rules::Inst>,
 }
 
+/// A control-flow template instance the backend emitted
+/// ([`rules::flows::FLOWS`]): the proof term of the code's control flow, which
+/// recant-smt's structural check reads. Its pieces start at their first
+/// lines' asm labels (or, unlabelled, where the check expects them).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowStep {
+    /// The code it is in.
+    pub target: Target,
+    /// The instance.
+    pub inst: rules::flows::FlowInst,
+}
+
 /// A compiled program: PISA-T v0.1 assembly text, and the program
 /// `recant_emu::asm` makes of it.
 #[derive(Clone, Debug)]
@@ -191,6 +203,8 @@ pub struct Compiled {
     /// The rule instances of every statement and condition code, in
     /// emission order.
     pub steps: Vec<Step>,
+    /// The flow template instances of its control flow, in emission order.
+    pub flows: Vec<FlowStep>,
 }
 
 /// The procedures `code` calls, each with its direction.
@@ -246,6 +260,7 @@ fn emit_with(m: &Module, layout: Layout, far: &far::Far) -> Result<flow::Emitted
         slots: 0,
         shorts: Vec::new(),
         steps: Vec::new(),
+        flows: Vec::new(),
     };
     let mut k = 0;
     while let Some(&t) = found.get(k) {
@@ -259,6 +274,7 @@ fn emit_with(m: &Module, layout: Layout, far: &far::Far) -> Result<flow::Emitted
         all.links.extend(e.links);
         all.shorts.extend(e.shorts);
         all.steps.extend(e.steps);
+        all.flows.extend(e.flows);
         all.slots = all.slots.max(e.slots);
         for c in callees(&code) {
             if !found.contains(&c) {
@@ -296,5 +312,6 @@ fn finish(layout: Layout, e: flow::Emitted) -> Result<Compiled, Error> {
         program,
         layout,
         steps: e.steps,
+        flows: e.flows,
     })
 }

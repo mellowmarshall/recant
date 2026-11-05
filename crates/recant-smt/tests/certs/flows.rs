@@ -1,0 +1,387 @@
+//! The structural check of the control flow (#176) on the real programs:
+//! every compiled program's branch pairs, calls, entry and exit code and
+//! `main`'s stack match the flow templates (`recant_backend::rules::flows::FLOWS`)
+//! and compose to the R-MIR control flow, near programs and far ones; near
+//! misses of the instances and of the code are refused; and each placed
+//! pair's paths are proved by Z3 (needs Z3, scripts/smt/setup.sh).
+
+use crate::proofs::prove_all;
+use crate::support::{Built, compiled_examples, compiled_lifted};
+use recant_backend::rules::flows::{FLOWS, Flow};
+use recant_backend::{Compiled, compile};
+use recant_emu::encoding::{decode, encode};
+use recant_emu::isa::{Instr, Off26};
+use recant_mir::ir::{Label, Link, Module};
+use recant_mir::lower::lower;
+use recant_mir::wf;
+use recant_smt::backend_flow::{Facts, Placed, check as flow_check};
+use recant_smt::backend_rules::flow_lemma;
+use recant_smt::backend_struct::check;
+use recant_smt::cert::{self, Certificate, Outcome};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
+
+/// Every compiled program.
+fn all() -> Vec<Built> {
+    let mut all = compiled_examples();
+    all.extend(compiled_lifted());
+    all
+}
+
+/// The program `if x == 0 then .. else .. fi ..` of `arms`, its blocks
+/// laid out entry, join, else, then when `reorder` (as recant-backend's
+/// tests/far.rs does: block order is layout only, and then no label falls
+/// through).
+fn build(arms: &str, reorder: bool) -> (Module, Compiled) {
+    let p = recant_syntax::parse(&format!("x y\nprocedure main\n  {arms}\n")).expect("parses");
+    let mut m = lower(&p).expect("lowers");
+    if reorder {
+        let b = std::mem::take(&mut m.main.blocks);
+        let [entry, then, other, join] = <[_; 4]>::try_from(b).expect("four blocks");
+        m.main.blocks = vec![entry, join, other, then];
+    }
+    let compiled = compile(&wf::check(&m).expect("checked")).expect("compiles");
+    (m, compiled)
+}
+
+/// Programs whose `if` arm is past a `BNZ`/`CBNZ` offset: each far form,
+/// with the other label falling through or not ([`build`]).
+fn far_programs() -> Vec<(Module, Compiled)> {
+    let fill = vec!["y += 1"; 32_770].join("; ");
+    vec![
+        build(&format!("if x == 0 then {fill} else skip fi x == 0"), false),
+        build(&format!("if x == 0 then skip else {fill} fi x == 0"), false),
+        build(&format!("if x == 0 then skip else {fill} fi y == 0"), true),
+    ]
+}
+
+/// The near program in which no label falls through: a `jump` beside each
+/// conditional pair.
+fn no_fall_through() -> (Module, Compiled) {
+    build("if x == 0 then skip else y += 1; y += 2 fi y == 0", true)
+}
+
+/// The flow instances of the programs by template, and the placed pairs.
+fn flows(progs: &[(Module, Compiled)]) -> (BTreeMap<String, usize>, BTreeSet<Placed>) {
+    let (mut by, mut lemmas) = (BTreeMap::new(), BTreeSet::new());
+    for (m, p) in progs {
+        let c = wf::check(m).expect("checked");
+        let r = check(&c, p).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(r.flows, p.flows.len());
+        for f in &p.flows {
+            *by.entry(f.inst.flow.clone()).or_insert(0) += 1;
+        }
+        lemmas.extend(r.flow_lemmas);
+    }
+    (by, lemmas)
+}
+
+/// Every compiled program, as module and code.
+fn programs() -> Vec<(Module, Compiled)> {
+    all().into_iter().map(|b| (b.module, b.compiled)).collect()
+}
+
+fn near() -> (BTreeMap<String, usize>, BTreeSet<Placed>) {
+    flows(&programs())
+}
+
+#[test]
+fn every_flow_instance_matches_and_composes() {
+    let t = Instant::now();
+    let (by, lemmas) = near();
+    println!(
+        "flows: {by:?}, {} placed pairs, {:.2} s",
+        lemmas.len(),
+        t.elapsed().as_secs_f64()
+    );
+    for name in [
+        "cond-jump",
+        "cond-entry",
+        "call",
+        "entry",
+        "entry-save",
+        "exit",
+        "exit-save",
+        "main-start",
+        "main-end",
+        "main-halt",
+    ] {
+        assert!(by.contains_key(name), "no {name} in {by:?}");
+    }
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_far_forms_match_and_compose() {
+    let _budget = recant_meter::budget!();
+    let mut far = far_programs();
+    far.push(no_fall_through());
+    let (by, _) = flows(&far);
+    println!("far flows: {by:?}");
+    for name in ["far-jump", "far-jump-or", "far-entry", "far-entry-or"] {
+        assert!(by.contains_key(name), "no {name} in {by:?}");
+    }
+}
+
+/// `p` with the branch offset of its word at `at` moved by `by`.
+fn moved(p: &Compiled, at: u32, by: i32) -> Compiled {
+    let mut p = p.clone();
+    let w = &mut p.program.machine.prog[at as usize];
+    let off26 = |o: Off26| Off26::from_bits(o.bits().wrapping_add_signed(by));
+    let off16 = |o: u16| o.wrapping_add_signed(by as i16);
+    *w = encode(match decode(*w) {
+        Instr::Bra { off } => Instr::Bra { off: off26(off) },
+        Instr::Cbra { off } => Instr::Cbra { off: off26(off) },
+        Instr::Bnz { s, off } => Instr::Bnz { s, off: off16(off) },
+        Instr::Cbnz { s, off } => Instr::Cbnz { s, off: off16(off) },
+        Instr::Addi { d, imm } => Instr::Addi {
+            d,
+            imm: imm.wrapping_add_signed(by as i16),
+        },
+        i => panic!("{at}: {i:?} is no branch"),
+    });
+    p
+}
+
+/// The first program and instance of template `name`.
+fn with_flow<'a>(all: &'a [(Module, Compiled)], name: &str) -> (&'a Module, &'a Compiled, usize) {
+    for (c, p) in all {
+        if let Some(i) = p.flows.iter().position(|f| f.inst.flow == name) {
+            return (c, p, i);
+        }
+    }
+    panic!("no instance of {name}");
+}
+
+/// Near misses: instances that cite the wrong template or operands, and
+/// code that is not the instances' (a branch off by one, a far offset off
+/// by one, a call's return offset off by one, `main`'s stack start moved).
+/// Each is refused by the structural check: the near programs here, the
+/// far forms too in [`tier2_near_misses_of_the_far_flows_are_refused`].
+#[test]
+fn near_misses_of_the_flows_are_refused() {
+    let mut progs = programs();
+    progs.push(no_fall_through());
+    refuse(&progs, false);
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_near_misses_of_the_far_flows_are_refused() {
+    let _budget = recant_meter::budget!();
+    let mut progs = programs();
+    progs.extend(far_programs());
+    progs.push(no_fall_through());
+    refuse(&progs, true);
+}
+
+/// The near misses on `progs` (the far ones when `far`), each refused.
+fn refuse(progs: &[(Module, Compiled)], far: bool) {
+    let mut misses: Vec<(String, &Module, Compiled)> = Vec::new();
+    let mut edit = |what: &str, name: &str, f: &dyn Fn(&mut Compiled, usize)| {
+        let (c, p, i) = with_flow(progs, name);
+        let mut p = p.clone();
+        f(&mut p, i);
+        misses.push((format!("{what} ({name})"), c, p));
+    };
+    edit("cited as a jump", "cond-jump", &|p, i| {
+        p.flows[i].inst.flow = "jump".into()
+    });
+    edit("cited as a cond-jump", "cond-entry", &|p, i| {
+        p.flows[i].inst.flow = "cond-jump".into()
+    });
+    edit("a template not in the table", "jump", &|p, i| {
+        p.flows[i].inst.flow = "jump2".into()
+    });
+    edit("its labels swapped", "jump", &|p, i| {
+        p.flows[i].inst.labels.swap(0, 1)
+    });
+    edit("another condition register", "cond-jump", &|p, i| {
+        let r = p.flows[i].inst.regs[0];
+        p.flows[i].inst.regs[0] = recant_emu::isa::Reg::from_bits(r.bits() - 1);
+    });
+    edit("dropped", "jump", &|p, i| _ = p.flows.remove(i));
+    edit("twice", "cond-jump", &|p, i| {
+        let f = p.flows[i].clone();
+        p.flows.push(f);
+    });
+    edit("cited as an entry", "entry-save", &|p, i| {
+        p.flows[i].inst.flow = "entry".into();
+        p.flows[i].inst.regs.pop();
+    });
+    edit("its exit as its entry", "call", &|p, i| {
+        p.flows[i].inst.labels[1] = p.flows[i].inst.labels[0].clone()
+    });
+    edit("its stack start + 1", "main-start", &|p, i| {
+        p.flows[i].inst.k += 1
+    });
+    if far {
+        edit("far: cited as a near cond-jump", "far-jump", &|p, i| {
+            let f = &mut p.flows[i].inst;
+            f.flow = "cond-jump".into();
+            f.labels.truncate(2);
+        });
+    }
+    let word = |name: &str, piece: usize, line: u32, by: i32| {
+        let (c, p, i) = with_flow(progs, name);
+        let f = &p.flows[i].inst;
+        let lines = f
+            .piece_with(piece, &|_, _, n| n.to_string())
+            .expect("piece");
+        // an unlabelled piece (`main-start`) is at 0
+        let start = match lines.iter().position(|(d, _)| d.is_some()) {
+            Some(j) => p.program.labels[lines[j].0.as_ref().expect("label")] - j as u32,
+            None => 0,
+        };
+        let at = start + line;
+        (
+            format!("{name} piece {piece} line {line} offset {by:+}"),
+            c,
+            moved(p, at, by),
+        )
+    };
+    misses.push(word("jump", 0, 0, 1));
+    misses.push(word("jump", 1, 0, -1));
+    misses.push(word("cond-jump", 0, 0, 1));
+    misses.push(word("cond-entry", 1, 0, 1));
+    if far {
+        misses.push(word("far-jump", 0, 3, 1));
+        misses.push(word("far-entry", 1, 1, 1));
+        misses.push(word("far-jump-or", 0, 0, 1));
+        misses.push(word("far-entry-or", 1, 3, -1));
+    }
+    misses.push(word("call", 0, 2, 1));
+    misses.push(word("exit", 0, 0, 1));
+    misses.push(word("main-start", 0, 0, -1));
+    for (what, m, p) in &misses {
+        match check(&wf::check(m).expect("checked"), p) {
+            Ok(_) => panic!("{what}: passed"),
+            Err(e) => println!("refused: {what}: {e}"),
+        }
+    }
+}
+
+/// Each placed pair's paths, near and far, proved once.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn backend_flow_lemmas_are_proved() {
+    let (_, mut lemmas) = near();
+    let mut far = far_programs();
+    far.push(no_fall_through());
+    lemmas.extend(flows(&far).1);
+    let certs: Vec<Certificate> = lemmas
+        .iter()
+        .map(|pl| flow_lemma(pl).unwrap_or_else(|e| panic!("{pl:?}: {e}")))
+        .collect();
+    let n = prove_all("backend-flow", &certs, &|_, _| String::new());
+    assert_eq!(n, lemmas.len());
+}
+
+/// A wrong template is refuted: a `cond-jump` whose taken path is said to
+/// fall through, a `cond-entry` said to pass on a zero register from its
+/// jump, and a `jump` whose landing is one word late.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn wrong_flow_templates_are_refuted() {
+    let (_, mut lemmas) = near();
+    lemmas.extend(flows(&[no_fall_through()]).1);
+    let z3 = crate::support::z3();
+    type At = Option<(usize, usize)>;
+    let wrongs: [(&str, usize, At); 3] = [
+        ("cond-jump", 0, Some((0, 1))),
+        ("cond-entry", 1, Some((1, 1))),
+        ("jump", 0, Some((1, 2))),
+    ];
+    for (name, path, to) in wrongs {
+        let pl = lemmas
+            .iter()
+            .find(|p| p.inst.flow == name)
+            .expect("an instance");
+        let f = FLOWS.iter().find(|f| f.name == name).expect("in the table");
+        let mut paths = f.paths.to_vec();
+        paths[path].to = to;
+        let wrong: &'static Flow = Box::leak(Box::new(Flow {
+            paths: Box::leak(paths.into_boxed_slice()),
+            ..*f
+        }));
+        let c = recant_smt::backend_rules::flow_lemma_with(wrong, pl).expect("built");
+        let v = cert::prove(&z3, &c).expect("decided");
+        assert!(
+            matches!(v.outcome, Outcome::Refuted(_)),
+            "{name} path {path} to {to:?}: {:?}",
+            v.outcome
+        );
+        println!("refuted: {name} path {path} to {to:?}");
+    }
+}
+
+/// Near misses of the composition alone: the straight-line check's facts
+/// changed so that every instance and word still fits. A conditional
+/// jump's condition negated with both its landings' (the code would
+/// branch to the wrong block, the polarities agree: the landing check
+/// refuses it); one landing's negated (the polarity check); a conditional
+/// entry's negated with every jump to it (the assertion check). Each is
+/// refused, and the program's own facts pass.
+#[test]
+fn wrong_facts_are_refused() {
+    let progs = programs();
+    let (m, p) = progs
+        .iter()
+        .find(|(m, _)| {
+            let blocks = &m.main.blocks;
+            blocks.iter().any(|b| matches!(b.tail, Link::Fork(_)))
+                && blocks.iter().any(|b| matches!(b.head, Link::Fork(_)))
+        })
+        .expect("a main with a conditional jump and entry");
+    let c = wf::check(m).expect("checked");
+    let r = check(&c, p).expect("passes");
+    let ok = flow_check(m, p, &r.targets, &r.facts);
+    assert!(ok.is_ok(), "{ok:?}");
+    let blocks = &m.main.blocks;
+    let lands = |ls: &[Label], head: bool| -> Vec<usize> {
+        (0..blocks.len())
+            .filter(|k| {
+                let link = if head {
+                    &blocks[*k].head
+                } else {
+                    &blocks[*k].tail
+                };
+                link.labels().iter().any(|l| ls.contains(l))
+            })
+            .collect()
+    };
+    let flip = |facts: &mut Facts, k: usize, tail: bool| {
+        let f = facts.get_mut(&("main".to_string(), k)).expect("facts");
+        let side = if tail { &mut f.tail } else { &mut f.head };
+        *side = side.map(|b| !b);
+    };
+    let jump = (0..blocks.len())
+        .find(|k| matches!(blocks[*k].tail, Link::Fork(_)))
+        .expect("a fork tail");
+    let entry = (0..blocks.len())
+        .find(|k| matches!(blocks[*k].head, Link::Fork(_)))
+        .expect("a fork head");
+    let mut misses: Vec<(&str, Facts)> = Vec::new();
+    let mut f = r.facts.clone();
+    flip(&mut f, jump, true);
+    for d in lands(blocks[jump].tail.labels(), true) {
+        flip(&mut f, d, false);
+    }
+    misses.push(("a conditional jump and its landings negated", f));
+    let mut f = r.facts.clone();
+    let d = lands(blocks[jump].tail.labels(), true)[0];
+    flip(&mut f, d, false);
+    misses.push(("one landing negated", f));
+    let mut f = r.facts.clone();
+    flip(&mut f, entry, false);
+    for s in lands(blocks[entry].head.labels(), false) {
+        flip(&mut f, s, true);
+    }
+    misses.push(("a conditional entry and its jumps negated", f));
+    for (what, facts) in &misses {
+        match flow_check(m, p, &r.targets, facts) {
+            Ok(_) => panic!("{what}: passed"),
+            Err(e) => println!("refused: {what}: {e}"),
+        }
+    }
+}

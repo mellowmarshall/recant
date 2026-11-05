@@ -12,7 +12,7 @@
 //! (scripts/smt/setup.sh).
 
 use crate::rewrite::certs;
-use crate::support::suite::{ALGOS, Algo, Expect, algo, sweep};
+use crate::support::suite::{Algo, Expect, algo, algos, sweep};
 use crate::support::suite_vectors::vectors;
 use crate::support::{Accepted, LIMIT, accepted, prove, z3};
 use recant_backend::exec::Outcome as Emu;
@@ -237,10 +237,10 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
         "suite: {} accepted, {looped} with a loop, {big} loop-free claims in the simulation form only, {structural} lift claims in the structural form",
         all.len()
     );
-    for r in ALGOS {
+    for r in algos() {
         match r.expect {
             Expect::Lifts => {}
-            Expect::NotInPlace(w) => {
+            Expect::NotInPlace(w) | Expect::Unsupported(w) => {
                 println!("suite: refused: {}: {w}", r.path)
             }
         }

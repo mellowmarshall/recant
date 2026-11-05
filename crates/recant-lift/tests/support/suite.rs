@@ -1,4 +1,4 @@
-//! The differential suite's table (issue #154): every algorithm of
+//! The differential suite's table (issues #154 and #210): every algorithm of
 //! `crates/recant-lift-suite`, its native function, an independent check
 //! of its output where one exists, and what the pipeline does with it
 //! (it lifts, or the lifter's exact refusal);
@@ -8,6 +8,10 @@
 //! them.
 
 use recant_lift_suite::{adler32, arith, bits, checksum, hash};
+
+/// Slice 2's rows (#210), joined to slice 1's by [`algos`].
+#[path = "suite_slice2.rs"]
+mod slice2;
 
 /// The suite crate's root.
 const SOURCE: &str = concat!(
@@ -62,9 +66,12 @@ pub enum Expect {
     Lifts,
     /// `Error::NotInPlace` with this message.
     NotInPlace(&'static str),
+    /// `Error::Unsupported` with this construct.
+    Unsupported(&'static str),
 }
 
 /// One algorithm of the suite.
+#[derive(Clone, Copy)]
 pub struct Algo {
     /// Its Rust path in the suite's IR.
     pub path: &'static str,
@@ -119,7 +126,7 @@ pub fn euclid(mut a: u32, mut b: u32) -> u32 {
 }
 
 /// The Morton code bit by bit, the reference for the magic-number form.
-fn interleave(x: u32, y: u32) -> u32 {
+pub fn interleave(x: u32, y: u32) -> u32 {
     (0..16).fold(0, |z, i| {
         z | (((x >> i) & 1) << (2 * i)) | (((y >> i) & 1) << (2 * i + 1))
     })
@@ -140,8 +147,14 @@ fn crc32c_bytes(mut crc: u32, data: &[u8]) -> u32 {
     crc
 }
 
-/// Every algorithm of the suite, by domain.
-pub const ALGOS: &[Algo] = &[
+/// Every algorithm of the suite: slice 1's rows, then slice 2's.
+pub fn algos() -> &'static [Algo] {
+    static ALL: recant_meter::Once<Vec<Algo>> = recant_meter::Once::new();
+    ALL.get_or_init(|| SLICE_1.iter().chain(slice2::SLICE_2).copied().collect())
+}
+
+/// Slice 1's rows (#154), by domain.
+const SLICE_1: &[Algo] = &[
     Algo {
         path: "suite::bits::pop",
         native: Native::One(bits::pop),
@@ -401,7 +414,7 @@ pub const ALGOS: &[Algo] = &[
 
 /// The algorithm at `path`.
 pub fn algo(path: &str) -> &'static Algo {
-    ALGOS
+    algos()
         .iter()
         .find(|a| a.path == path)
         .unwrap_or_else(|| panic!("no algorithm {path} in the suite"))

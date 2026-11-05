@@ -222,3 +222,95 @@ pub fn fix16_div(a: i32, b: i32) -> i32 {
     }
     result
 }
+
+/// The integer cube root, `floor(cbrt(x))`, by the shift-and-subtract
+/// hardware algorithm (HD §11-2, "Integer Cube Root"): 11 iterations,
+/// `s` from 30 down by 3.
+#[inline(never)]
+pub fn icbrt(mut x: u32) -> u32 {
+    let mut y = 0u32;
+    let mut s = 30i32;
+    while s >= 0 {
+        y = 2 * y;
+        let b = (3 * y * (y + 1) + 1) << s;
+        if x >= b {
+            x -= b;
+            y += 1;
+        }
+        s -= 3;
+    }
+    y
+}
+
+/// The integer base-10 logarithm, `floor(log10(x))`, by comparisons
+/// with the powers of ten (HD §11-4, "Integer Logarithm"); `u32::MAX`
+/// (HD's -1) for 0. The decimal digit count of `x > 0` is one more.
+#[inline(never)]
+pub fn ilog10(x: u32) -> u32 {
+    (u32::from(x > 9)
+        + u32::from(x > 99)
+        + u32::from(x > 999)
+        + u32::from(x > 9_999)
+        + u32::from(x > 99_999)
+        + u32::from(x > 999_999)
+        + u32::from(x > 9_999_999)
+        + u32::from(x > 99_999_999)
+        + u32::from(x > 999_999_999))
+    .wrapping_sub(u32::from(x == 0))
+}
+
+/// Unsigned division by 10 by shifts and adds, without a multiply or a
+/// divide (HD §10-17, "Methods Not Using Multiply High", `divu10`).
+#[inline(never)]
+pub fn divu10(n: u32) -> u32 {
+    let mut q = (n >> 1) + (n >> 2);
+    q += q >> 4;
+    q += q >> 8;
+    q += q >> 16;
+    q >>= 3;
+    let r = n - (((q << 2) + q) << 1);
+    q + u32::from(r > 9)
+}
+
+/// The integer square root by Newton's method from a power-of-two first
+/// guess above the root (HD §11-1, "Integer Square Root", Figure 11-1).
+#[inline(never)]
+pub fn isqrt_newton(x: u32) -> u32 {
+    if x <= 1 {
+        return x;
+    }
+    let mut s = 1;
+    let mut x1 = x - 1;
+    if x1 > 65535 {
+        s += 8;
+        x1 >>= 16;
+    }
+    if x1 > 255 {
+        s += 4;
+        x1 >>= 8;
+    }
+    if x1 > 15 {
+        s += 2;
+        x1 >>= 4;
+    }
+    if x1 > 3 {
+        s += 1;
+    }
+    let mut g0 = 1u32 << s;
+    let mut g1 = (g0 + (x >> s)) >> 1;
+    while g1 < g0 {
+        g0 = g1;
+        g1 = (g0 + x / g0) >> 1;
+    }
+    g0
+}
+
+/// The greatest common divisor by Euclid's algorithm with the remainder
+/// (TAOCP §4.5.2, Algorithm A); `gcd(u, 0) = u`.
+#[inline(never)]
+pub fn gcd_euclid(mut u: u32, mut v: u32) -> u32 {
+    while v != 0 {
+        (u, v) = (v, u % v);
+    }
+    u
+}

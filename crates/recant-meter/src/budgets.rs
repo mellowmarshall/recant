@@ -195,7 +195,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
             (Unit::Emu, 1_900_000),
             (Unit::Interp, 110_000),
             (Unit::Compile, 1_200_000),
-            (Unit::Lift, 2_900),
+            (Unit::Lift, 3_800),
         ],
     ),
     (
@@ -245,7 +245,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
             (Unit::Emu, 430_000_000),
             (Unit::Interp, 6_700_000),
             (Unit::Compile, 1_200_000),
-            (Unit::Lift, 2_900),
+            (Unit::Lift, 3_800),
         ],
     ),
     (

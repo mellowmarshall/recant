@@ -246,7 +246,7 @@ pub const ALGOS: &[Algo] = &[
         native: Native::Two(arith::gcd),
         holds: Some(|a, out| out == euclid(a[0], a[1])),
         expect: Expect::Unstructured(
-            "a loop inside a loop (`%bb11` inside the loop at `%bb11.outer`)",
+            "the unrolled function has 6295 instructions, more than the lifter's limit of 4000",
         ),
     },
     Algo {

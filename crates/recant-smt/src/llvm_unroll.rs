@@ -5,8 +5,13 @@
 //! is not repeated in the other.
 //!
 //! **The loop** of header `h` is `h` and every block that `h` reaches and
-//! that reaches `h`, neither path passing `h`. It must have no cycle but
-//! through `h` (no loop inside it), and no edge into it but into `h`.
+//! that reaches `h`, neither path passing `h`. It must have no edge into
+//! it but into `h`. A cycle inside it that does not pass `h` (a loop
+//! inside the loop, issue #198) is copied with each iteration: its back
+//! edges stay inside copy `j`, so copy `j` of an inner loop is a loop of
+//! the unrolled function, which a later statement unrolls (header
+//! `<label>~<j>`); `crate::lift_struct` refuses one left in place (in-place
+//! and unrolled loops together).
 //!
 //! **The unrolled function.** Iteration `j` (0 to `n - 1`) is a copy of
 //! the loop's blocks, labelled `<label>~<j>`, its values named
@@ -86,9 +91,6 @@ pub fn unroll(f: &Func, head: &str, times: usize) -> Result<Func, String> {
     for l in body.iter().filter(|l| *l != head) {
         if let Some(p) = pred(l).into_iter().find(|p| !body.contains(p)) {
             return Err(format!("%{l} of the loop at %{head} is entered from %{p}"));
-        }
-        if closure(succ(l), head, &succ).contains(l) {
-            return Err(format!("the loop at %{head} has a loop inside it (%{l})"));
         }
     }
     if times == 0 {

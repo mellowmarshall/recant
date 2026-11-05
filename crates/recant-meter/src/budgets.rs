@@ -31,7 +31,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 26_000_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -39,7 +39,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 9_100_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -47,7 +47,15 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 2_300_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
+        ],
+    ),
+    (
+        "near_misses_of_nested_loops_are_refused",
+        &[
+            (Unit::Query, 1_100_000),
+            (Unit::Compile, 1_200_000),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -55,7 +63,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 77_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -63,7 +71,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 8_500_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -71,7 +79,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 3_200_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -114,7 +122,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     ),
     (
         "every_algorithm_lifts_or_is_refused_as_the_table_states",
-        &[(Unit::Compile, 1_200_000), (Unit::Lift, 2_900)],
+        &[(Unit::Compile, 1_200_000), (Unit::Lift, 5_700)],
     ),
     (
         "generated_programs_agree_with_r_mir",
@@ -262,6 +270,15 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
+        "tier2_nested_loops_match_native",
+        &[
+            (Unit::Emu, 88_000),
+            (Unit::Interp, 93_000),
+            (Unit::Compile, 14_000),
+            (Unit::Lift, 450),
+        ],
+    ),
+    (
         "tier2_unrolled_loops_match_native",
         &[(Unit::Interp, 340_000), (Unit::Lift, 3_800)],
     ),
@@ -277,7 +294,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Query, 330_000_000),
             (Unit::Parse, 4_900_000),
             (Unit::Compile, 31_000_000),
-            (Unit::Lift, 77_000),
+            (Unit::Lift, 120_000),
         ],
     ),
     (

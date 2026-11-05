@@ -20,6 +20,15 @@
 //!    loop that runs longer (the fixture's `wrong_bound`) stops with
 //!    `SAssert` there, and its lift certificate is refuted.
 //!
+//! 3. **A word an inner loop shifts to zero.** A loop with a loop inside
+//!    it (`crate::unroll`: the outer loop is unrolled first), where a phi
+//!    of the inner loop's header that rule 2 bounds by `n` takes, from the
+//!    outer loop, a phi of the outer loop's header: every outer iteration
+//!    shifts that word, so the guess is `n` outer iterations as well. It
+//!    is a guess as rule 2 is (Stein's binary GCD, the suite's `gcd`, runs
+//!    at most 32 outer iterations on 32-bit words); the lift certificate's
+//!    bound lemma decides it.
+//!
 //! Anything else has no bound the lifter can state, and the loop is
 //! refused.
 
@@ -33,7 +42,37 @@ pub const MAX_TRIPS: usize = 64;
 
 /// The bound on the iterations of loop `lp` of `f`, if a rule gives one.
 pub(crate) fn bound(f: &Function, lp: &Loop) -> Option<usize> {
-    trips(f, lp).or_else(|| shifted(f, lp))
+    trips(f, lp)
+        .or_else(|| shifted(f, lp).map(|(_, n)| n).min())
+        .or_else(|| inner(f, lp))
+}
+
+/// Rule 3: an inner loop's rule-2 word, carried by the outer loop `lp`.
+fn inner(f: &Function, lp: &Loop) -> Option<usize> {
+    let head = &f.blocks[lp.header];
+    let carried =
+        |o: &Operand| matches!(o, Operand::Local(n) if head.phis.iter().any(|p| p.name == *n));
+    crate::unroll::loops(f)
+        .ok()?
+        .into_iter()
+        .filter(|l| l.header != lp.header && lp.blocks.contains(&l.header))
+        .flat_map(|l| {
+            let blk = &f.blocks[l.header];
+            shifted(f, &l)
+                .filter(|(p, _)| {
+                    blk.phis[*p].incoming.iter().any(|(o, from)| {
+                        let outside = f
+                            .blocks
+                            .iter()
+                            .position(|b| b.label == *from)
+                            .is_some_and(|b| !l.blocks.contains(&b));
+                        outside && carried(o)
+                    })
+                })
+                .map(|(_, n)| n)
+                .collect::<Vec<_>>()
+        })
+        .min()
 }
 
 /// Rule 1: the constant trip count.
@@ -109,8 +148,9 @@ fn trips(f: &Function, lp: &Loop) -> Option<usize> {
     }
 }
 
-/// Rule 2: a header phi shifted to zero by every back edge.
-fn shifted(f: &Function, lp: &Loop) -> Option<usize> {
+/// Rule 2: each header phi (by index) shifted to zero by every back
+/// edge, with its bound.
+fn shifted<'a>(f: &'a Function, lp: &'a Loop) -> impl Iterator<Item = (usize, usize)> + 'a {
     let def = |n: &str| {
         lp.blocks
             .iter()
@@ -118,28 +158,24 @@ fn shifted(f: &Function, lp: &Loop) -> Option<usize> {
             .find(|i| i.name == n)
     };
     let header = &f.blocks[lp.header];
-    header
-        .phis
-        .iter()
-        .filter_map(|p| {
-            let mut ks = lp.latches.iter().map(|&l| {
-                let (o, _) = p
-                    .incoming
-                    .iter()
-                    .find(|(_, from)| *from == f.blocks[l].label)?;
-                let Operand::Local(n) = o else { return None };
-                match &def(n)?.op {
-                    Op::Bin(Bin::Shl | Bin::Lshr, Operand::Local(x), Operand::Const(k))
-                        if *x == p.name && *k >= 1 && *k < p.width =>
-                    {
-                        Some(*k)
-                    }
-                    _ => None,
+    header.phis.iter().enumerate().filter_map(move |(i, p)| {
+        let mut ks = lp.latches.iter().map(|&l| {
+            let (o, _) = p
+                .incoming
+                .iter()
+                .find(|(_, from)| *from == f.blocks[l].label)?;
+            let Operand::Local(n) = o else { return None };
+            match &def(n)?.op {
+                Op::Bin(Bin::Shl | Bin::Lshr, Operand::Local(x), Operand::Const(k))
+                    if *x == p.name && *k >= 1 && *k < p.width =>
+                {
+                    Some(*k)
                 }
-            });
-            let k = ks.next()??;
-            ks.all(|x| x == Some(k))
-                .then(|| p.width.div_ceil(k) as usize + 1)
-        })
-        .min()
+                _ => None,
+            }
+        });
+        let k = ks.next()??;
+        ks.all(|x| x == Some(k))
+            .then(|| (i, p.width.div_ceil(k) as usize + 1))
+    })
 }

@@ -58,6 +58,7 @@ const LOOPED: &[&str] = &[
     "gaps gaps::wrong_bound",
     "gaps gaps::ops_const_loop",
     "gaps gaps::ops_branch_loop",
+    "gaps gaps::nested",
     "gaps gaps::ops_pow",
     "gaps gaps::ops_halve",
 ];
@@ -99,7 +100,7 @@ fn every_lifted_loop_passes_the_structural_check() {
     );
     let names: Vec<&str> = all.iter().map(|(n, _, _)| n.as_str()).collect();
     assert_eq!(names, LOOPED, "the functions with a loop that lift");
-    assert_eq!((inplace, unrolled), (4, 8));
+    assert_eq!((inplace, unrolled), (4, 9));
 }
 
 /// Apply `f` to each statement of `body`, nested ones included.
@@ -517,6 +518,18 @@ fn near_misses_of_reads_and_back_edges_are_refused() {
 /// statement `st` (its loop) and the stated header both moved, so only the
 /// counter's freshness can refuse it.
 fn recount(l: &mut Lifted, st: &mut Stmt, old: &str, new: &str) {
+    recount_stmt(st, new);
+    let at = |v: &str| l.program.vars.iter().position(|x| x.text == v);
+    let (o, n) = (at(old).expect("old"), at(new).expect("new"));
+    for h in l.headers.iter_mut().filter(|h| h.counter == o) {
+        h.counter = n;
+        h.holds.swap(o, n);
+        h.holds[o] = Holds::Zero;
+    }
+}
+
+/// Loop statement `st` with its counter's entry test and step on `new`.
+fn recount_stmt(st: &mut Stmt, new: &str) {
     if let StmtKind::Loop { a, b, .. } = &mut st.kind {
         if let ExprKind::Bin(_, x, _) = &mut a.kind {
             **x = recant_lift::ops::var(new);
@@ -528,13 +541,6 @@ fn recount(l: &mut Lifted, st: &mut Stmt, old: &str, new: &str) {
         {
             x.text = new.to_string();
         }
-    }
-    let at = |v: &str| l.program.vars.iter().position(|x| x.text == v);
-    let (o, n) = (at(old).expect("old"), at(new).expect("new"));
-    for h in l.headers.iter_mut().filter(|h| h.counter == o) {
-        h.counter = n;
-        h.holds.swap(o, n);
-        h.holds[o] = Holds::Zero;
     }
 }
 
@@ -697,4 +703,79 @@ fn near_misses_of_freshness_joins_and_stops_are_refused() {
         }
     });
     assert!(r.is_err(), "a self-update: accepted");
+}
+
+/// Near misses of a loop inside a loop (#198, `gaps::nested`): the
+/// lifter's statements, the outer loop's first, then one per copy of the
+/// inner loop, pass the structural check. Refused: the inner copies'
+/// statements before the outer one's (the checker has no block `%bb4~0`
+/// to unroll); an inner copy unrolled one iteration short (its last
+/// iteration's top has no copy); two inner copies' relations swapped
+/// (each names the values of the other copy); an inner iteration's header
+/// stated as the outer loop's (the inner counter then reads as the outer
+/// loop's, which the walk does not meet); an inner copy's mark on another
+/// copy's counter (not fresh: it is 1 there).
+#[test]
+fn near_misses_of_nested_loops_are_refused() {
+    let _budget = recant_meter::budget!();
+    let (f, l) = one(&looped(), "gaps gaps::nested");
+    check(&f, &l).expect("the lifter's statements pass");
+    let mut late = l.clone();
+    late.unrolled.rotate_left(1);
+    let e = check(&f, &late).expect_err("inner before outer");
+    assert!(e.contains("no block %bb4~0"), "{e}");
+    let mut short = l.clone();
+    short.unrolled[2].times -= 1;
+    assert!(check(&f, &short).is_err(), "an inner copy one short");
+    let mut cross = l.clone();
+    let inner = cross
+        .headers
+        .iter()
+        .position(|h| h.block == "bb4~1")
+        .expect("an inner header");
+    cross.headers[inner].block = "bb3.preheader".to_string();
+    assert!(
+        check(&f, &cross).is_err(),
+        "an inner header stated as outer"
+    );
+    let mut moved = l.clone();
+    let i0 = moved
+        .headers
+        .iter()
+        .position(|h| h.block == "bb4~0" && h.iteration == Some(2))
+        .expect("inner header 0.2");
+    let i1 = moved
+        .headers
+        .iter()
+        .position(|h| h.block == "bb4~1" && h.iteration == Some(2))
+        .expect("inner header 1.2");
+    let (a, b) = (moved.headers[i0].clone(), moved.headers[i1].clone());
+    moved.headers[i0].holds = b.holds;
+    moved.headers[i1].holds = a.holds;
+    assert!(check(&f, &moved).is_err(), "two copies' relations swapped");
+    // the mark of inner copy 1's iteration 0 on the counter of inner copy
+    // 0's iteration 0 (with its header moved there): at that mark the
+    // counter is 1, not 0
+    let at = |b: &str, j: usize| {
+        let h = l
+            .headers
+            .iter()
+            .find(|h| h.block == b && h.iteration == Some(j))
+            .expect("a header");
+        (h.counter, l.program.vars[h.counter].text.clone())
+    };
+    let ((o, old), (n, new)) = (at("bb4~1", 0), at("bb4~0", 0));
+    let mut shared = l.clone();
+    for h in shared.headers.iter_mut().filter(|h| h.counter == o) {
+        h.counter = n;
+        h.holds.swap(o, n);
+        h.holds[o] = Holds::Zero;
+    }
+    let e = changed(&f, &shared, &mut |st: &mut Stmt| {
+        if counter_of(st).as_deref() == Some(old.as_str()) {
+            recount_stmt(st, &new);
+        }
+    })
+    .expect_err("an inner mark on another copy's counter");
+    assert!(e.contains("not the mark on a fresh counter"), "{e}");
 }

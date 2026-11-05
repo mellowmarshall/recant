@@ -114,7 +114,25 @@ pub fn refused_branch_loop(mut x: u32, n: u32) -> u32 {
     x
 }
 
-/// Refused: a loop inside a loop (each shifts a word to zero).
+/// A loop inside a loop, each shifting a word to zero by 8 bits (issue
+/// #198): the outer loop is unrolled 5 times by rule 2, then each copy of
+/// the inner loop 5 times by rule 2.
+#[inline(never)]
+pub fn nested(mut x: u32, y: u32) -> u32 {
+    let mut n = 0u32;
+    while x != 0 {
+        let mut z = y;
+        while z != 0 {
+            n = n.wrapping_mul(3) ^ (z & 0xff) ^ x;
+            z >>= 8;
+        }
+        x >>= 8;
+    }
+    n
+}
+
+/// Refused: a loop inside a loop whose unrolling (33 outer iterations,
+/// each with 33 inner ones) is past the lifter's size limit.
 #[inline(never)]
 pub fn refused_nested(mut x: u32, mut y: u32) -> u32 {
     let mut n = 0u32;

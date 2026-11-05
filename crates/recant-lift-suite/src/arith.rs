@@ -231,7 +231,7 @@ pub fn icbrt(mut x: u32) -> u32 {
     let mut y = 0u32;
     let mut s = 30i32;
     while s >= 0 {
-        y = 2 * y;
+        y *= 2;
         let b = (3 * y * (y + 1) + 1) << s;
         if x >= b {
             x -= b;

@@ -162,3 +162,21 @@ pub fn wrong_bound(x: u32, n: u32) -> u32 {
     }
     s
 }
+
+/// An in-place shift loop inside an unrolled loop (#204), as `gcd`'s are
+/// lifted: the outer loop is unrolled 5 times by rule 2 (`x >>= 8`), and
+/// each copy of the inner loop shifts `y` right to its lowest set bit in
+/// place (its top bit is set, so it stops, after at most 31 shifts).
+#[inline(never)]
+pub fn shift_in_loop(x: u32, k: u32) -> u32 {
+    let (mut x, mut acc) = (x, k);
+    while x != 0 {
+        let mut y = (x ^ acc) | 0x8000_0000;
+        while y & 1 == 0 {
+            y >>= 1;
+        }
+        acc = acc.rotate_left(5) ^ y;
+        x >>= 8;
+    }
+    acc
+}

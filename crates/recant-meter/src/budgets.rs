@@ -177,6 +177,19 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
+        "a_shift_loop_inside_an_unrolled_loop_matches_native",
+        &[
+            (Unit::Emu, 240_000),
+            (Unit::Interp, 24_000),
+            (Unit::Compile, 3_200),
+            (Unit::Lift, 100),
+        ],
+    ),
+    (
+        "the_bound_reads_each_shift_loop_as_its_summary",
+        &[(Unit::Query, 210_000), (Unit::Lift, 4_300)],
+    ),
+    (
         "vectors_on_the_three_engines",
         &[
             (Unit::Emu, 1_900_000),

@@ -310,7 +310,8 @@ fn nested_loops_match_native() {
     ] {
         check(&l, "nested", &[x, y], gaps::nested(x, y), 1);
     }
-    nested_on_the_emulator(&l, &[0xffff_ffff, 0xffff_ffff, 0x0100_0000, 0xdead_beef]);
+    let edges = [0xffff_ffff, 0xffff_ffff, 0x0100_0000, 0xdead_beef];
+    on_the_emulator(&l, "nested", gaps::nested, &edges);
 }
 
 /// [`nested_loops_match_native`] on more words: a sweep of shifted words
@@ -329,22 +330,57 @@ fn tier2_nested_loops_match_native() {
             }
         }
     }
-    nested_on_the_emulator(&l, &words(16, 27));
+    on_the_emulator(&l, "nested", gaps::nested, &words(16, 27));
 }
 
-/// `gaps::nested` lifted as `l` on the backend and the emulator, forward
-/// and backward, on the pairs of `args`.
-fn nested_on_the_emulator(l: &Lifted, args: &[u32]) {
+/// `l`, the lift of `name` (native `native`), on the backend and the
+/// emulator, forward and backward, on the pairs of `args`.
+fn on_the_emulator(l: &Lifted, name: &str, native: fn(u32, u32) -> u32, args: &[u32]) {
     let c = recant_backend::compile(&l.checked().expect("checked")).expect("compiles");
     for a in args.chunks(2) {
         let start = l.store(a);
         let mut end = start.clone();
-        end[l.out()] = gaps::nested(a[0], a[1]);
+        end[l.out()] = native(a[0], a[1]);
         let fwd = c.run(c.load(&start, EmuDir::Forward), 10_000_000);
-        assert_eq!(fwd, Outcome::Done(end.clone()), "nested{a:x?}");
+        assert_eq!(fwd, Outcome::Done(end.clone()), "{name}{a:x?}");
         let back = c.run(c.load(&end, EmuDir::Backward), 10_000_000);
-        assert_eq!(back, Outcome::Done(start), "nested{a:x?}");
+        assert_eq!(back, Outcome::Done(start), "{name}{a:x?}");
     }
+}
+
+/// An in-place shift loop inside an unrolled loop (#204, as `gcd`'s): the
+/// outer loop unrolled 5 times (rule 2), and in each copy the shift loop
+/// in place (one header per copy, no iteration); the result against
+/// native code on the interpreter and the emulator, forward and backward,
+/// on edge pairs (`y`'s 0 to 31 shifts: `x ^ k` with its low bits 0).
+#[test]
+fn a_shift_loop_inside_an_unrolled_loop_matches_native() {
+    let _budget = recant_meter::budget!();
+    let l = lifted("gaps::shift_in_loop");
+    let want = [Unrolled {
+        block: "bb2".to_string(),
+        times: 5,
+    }];
+    assert_eq!(l.unrolled, want);
+    let mut inner: Vec<&str> = l
+        .headers
+        .iter()
+        .filter(|h| h.iteration.is_none())
+        .map(|h| h.block.as_str())
+        .collect();
+    inner.sort_unstable();
+    let copies: Vec<String> = (0..5)
+        .map(|j| recant_lift::unroll::copy_label("bb3", j))
+        .collect();
+    assert_eq!(inner, copies, "the shift loop in place in each copy");
+    let mut pairs = Vec::new();
+    for x in [0, 1, 0xff, 0x100, 0xffff_ffff, 0x8000_0000, 0xdead_beef] {
+        for k in [0, 1, x, x ^ 0x8000_0000, 0x40, 0xffff_ffff, 0x1234_5678] {
+            check(&l, "shift_in_loop", &[x, k], gaps::shift_in_loop(x, k), 32);
+            pairs.extend([x, k]);
+        }
+    }
+    on_the_emulator(&l, "shift_in_loop", gaps::shift_in_loop, &pairs);
 }
 
 /// A loop inside a loop whose nested unrolling (33 by 33 iterations) is

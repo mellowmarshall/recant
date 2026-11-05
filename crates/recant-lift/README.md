@@ -227,7 +227,8 @@ block and more, a loop value read after the loop), `llvm.abs` with both
 flags (`ops_abs`), `llvm.bitreverse` at three widths (`ops_rev`),
 divisions by constants and by run-time divisors (`ops_divide`,
 `ops_divide8`), a loop inside a loop (`nested`, #198: 5 outer by 5
-inner iterations), and two loops still refused (a loop of blocks with a
+inner iterations), an in-place shift loop inside an unrolled loop
+(`shift_in_loop`, #204, as `gcd`'s), and two loops still refused (a loop of blocks with a
 run-time trip count; `refused_nested`, a loop inside a loop past the size
 limit). `tests/gaps.rs` runs them.
 

@@ -14,12 +14,19 @@
 //! - **Structure.** Control flow is structured ([`crate::regions`]).
 //!
 //! A checked module is a [`Checked`]: the interpreter runs only these, and
-//! the check also gives each value its [`Lifetime`].
+//! the check also gives each value its [`Lifetime`]. A candidate that
+//! changes some blocks of a checked module is checked by [`Kept::recheck`]
+//! (`local`), with the same verdict.
 
 use crate::charge::{Lifetime, Pos};
 use crate::ir::{Instr, Label, Link, Module, Proc, Value};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
+
+mod local;
+
+pub use local::{Kept, Path, Whole};
 
 /// The block on one side of each label.
 type Landing = HashMap<Label, usize>;
@@ -45,7 +52,7 @@ impl fmt::Display for WfError {
 }
 
 /// What the check found out about a well-formed procedure.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcInfo {
     /// The block each label lands on (its head).
     pub heads: HashMap<Label, usize>,
@@ -57,8 +64,9 @@ pub struct ProcInfo {
     pub end: usize,
     /// The number of values.
     pub values: usize,
-    /// Each value's lifetime.
-    pub lifetimes: HashMap<Value, Lifetime>,
+    /// Each value's lifetime, by the block it lives in (a value lives in
+    /// the block that defines it).
+    pub lifetimes: Vec<Arc<HashMap<Value, Lifetime>>>,
 }
 
 /// A well-formed module, with what the check found out. Only [`check`]
@@ -67,9 +75,9 @@ pub struct ProcInfo {
 pub struct Checked<'m> {
     pub(crate) module: &'m Module,
     /// The table's procedures.
-    pub(crate) procs: Vec<ProcInfo>,
+    pub(crate) procs: Vec<Arc<ProcInfo>>,
     /// `main`.
-    pub(crate) main: ProcInfo,
+    pub(crate) main: Arc<ProcInfo>,
 }
 
 impl<'m> Checked<'m> {
@@ -85,7 +93,7 @@ impl<'m> Checked<'m> {
         m.procs
             .iter()
             .chain([&m.main])
-            .zip(self.procs.iter().chain([&self.main]))
+            .zip(self.procs.iter().chain([&self.main]).map(|i| &**i))
     }
 }
 
@@ -95,7 +103,7 @@ pub fn check(m: &Module) -> Result<Checked<'_>, Vec<WfError>> {
     let mut infos = Vec::new();
     for p in m.procs.iter().chain([&m.main]) {
         match Walk::new(m, p).run() {
-            Ok(i) => infos.push(i),
+            Ok(i) => infos.push(Arc::new(i)),
             Err(e) => errs.extend(e),
         }
     }
@@ -117,7 +125,8 @@ struct Walk<'a> {
     p: &'a Proc,
     errs: Vec<(Option<usize>, String)>,
     defined: HashSet<Value>,
-    lifetimes: HashMap<Value, Lifetime>,
+    /// The lifetimes of the values of each block.
+    lifetimes: Vec<HashMap<Value, Lifetime>>,
     /// The live values of the block being checked, with where each was
     /// defined.
     live: HashMap<Value, Pos>,
@@ -132,7 +141,7 @@ impl<'a> Walk<'a> {
             p,
             errs: Vec::new(),
             defined: HashSet::new(),
-            lifetimes: HashMap::new(),
+            lifetimes: vec![HashMap::new(); p.blocks.len()],
             live: HashMap::new(),
             block: 0,
         }
@@ -158,20 +167,35 @@ impl<'a> Walk<'a> {
                     begin,
                     end,
                     values: self.defined.len(),
-                    lifetimes: self.lifetimes,
+                    lifetimes: self.lifetimes.into_iter().map(Arc::new).collect(),
                 });
             }
         }
+        Err(self.errors())
+    }
+
+    /// The errors found, as [`WfError`]s.
+    fn errors(self) -> Vec<WfError> {
         let name = &self.p.name;
-        Err(self
-            .errs
+        self.errs
             .into_iter()
             .map(|(block, msg)| WfError {
                 proc: name.clone(),
                 block,
                 msg,
             })
-            .collect())
+            .collect()
+    }
+
+    /// A link of block `self.block` passes one value per store variable.
+    fn arity(&mut self, link: &Link) {
+        if link.values().len() != self.width {
+            self.err(format!(
+                "a link passes {} values, not {}",
+                link.values().len(),
+                self.width
+            ));
+        }
     }
 
     /// The label maps and the `begin` and `end` blocks.
@@ -181,13 +205,7 @@ impl<'a> Walk<'a> {
         for (b, block) in self.p.blocks.iter().enumerate() {
             self.block = b;
             for (side, link, map) in [(0, &block.head, &mut heads), (1, &block.tail, &mut tails)] {
-                if link.values().len() != self.width {
-                    self.err(format!(
-                        "a link passes {} values, not {}",
-                        link.values().len(),
-                        self.width
-                    ));
-                }
+                self.arity(link);
                 if let Link::Ends(_) = link {
                     ends[side].push(b);
                 }
@@ -239,7 +257,7 @@ impl<'a> Walk<'a> {
         match self.live.remove(&v) {
             Some(def) => {
                 let block = self.block;
-                self.lifetimes.insert(
+                self.lifetimes[block].insert(
                     v,
                     Lifetime {
                         block,

@@ -1,0 +1,345 @@
+//! The incremental well-formedness check (`wf::Kept::recheck`, issue #189)
+//! gives the whole check's verdict and result: on single-block mistakes
+//! of every example and of generated programs, and on each path (the
+//! local one and each reason for the whole one).
+
+#[allow(dead_code)] // the run lines and the stores serve programs.rs and differential.rs
+mod support;
+
+use recant_mir::ir::{Block, Expr, Instr, Label, Link, Module, Proc, Region, Value};
+use recant_mir::lower::lower;
+use recant_mir::wf::{self, Kept, Path, Whole};
+use support::{examples, programs};
+
+fn module(src: &str) -> Module {
+    let m = lower(&recant_syntax::parse(src).expect("parses")).expect("lowers");
+    assert!(wf::check(&m).is_ok());
+    m
+}
+
+fn kept(m: &Module) -> Kept {
+    wf::check(m).expect("well formed").kept()
+}
+
+fn place(m: &mut Module, proc: Option<usize>) -> &mut Proc {
+    match proc {
+        Some(i) => &mut m.procs[i],
+        None => &mut m.main,
+    }
+}
+
+/// `recheck` against `base` and the whole check of `m` agree: the verdict,
+/// and on a pass what each procedure's check found out. The path taken.
+fn agree(k: &Kept, m: &Module, proc: Option<usize>, what: &str) -> (bool, Path) {
+    let (local, path) = k.recheck(m, proc);
+    let whole = wf::check(m);
+    assert_eq!(local.is_ok(), whole.is_ok(), "{what}: {path:?} {local:?}");
+    if let (Ok(a), Ok(b)) = (&local, &whole) {
+        assert!(
+            a.procs().map(|p| p.1).eq(b.procs().map(|p| p.1)),
+            "{what}: the infos differ"
+        );
+    }
+    (whole.is_ok(), path)
+}
+
+/// Every value slot of an expression.
+fn expr_slots<'a>(e: &'a mut Expr, out: &mut Vec<&'a mut Value>) {
+    match e {
+        Expr::Lit(_) => {}
+        Expr::Val(v) => out.push(v),
+        Expr::Bin(_, a, b) => {
+            expr_slots(a, out);
+            expr_slots(b, out);
+        }
+        Expr::Not(a) | Expr::Shift(_, a, _) => expr_slots(a, out),
+    }
+}
+
+fn link_slots<'a>(l: &'a mut Link, out: &mut Vec<&'a mut Value>) {
+    match l {
+        Link::Ends(vs) | Link::Jump(_, vs) => out.extend(vs.iter_mut()),
+        Link::Fork(f) => {
+            expr_slots(&mut f.cond, out);
+            out.extend(f.values.iter_mut());
+        }
+    }
+}
+
+/// Every value slot of a block: defined, consumed or read.
+fn slots(b: &mut Block) -> Vec<&mut Value> {
+    let mut out = Vec::new();
+    link_slots(&mut b.head, &mut out);
+    for i in &mut b.body {
+        match i {
+            Instr::Update { dst, src, e, .. } => {
+                out.push(dst);
+                out.push(src);
+                expr_slots(e, &mut out);
+            }
+            Instr::Swap { dst, src } => {
+                out.extend([&mut dst.0, &mut dst.1, &mut src.0, &mut src.1])
+            }
+            Instr::Call { args, results, .. } => {
+                out.extend(args.iter_mut());
+                out.extend(results.iter_mut());
+            }
+        }
+    }
+    link_slots(&mut b.tail, &mut out);
+    out
+}
+
+/// The single-block changes of block `k` of the procedure at `proc`: each
+/// value slot set to another block's value, a value of its own block, and
+/// a fresh one; each of its values renamed throughout it; each
+/// instruction removed; each link one value short.
+fn changes(m: &Module, proc: Option<usize>, k: usize) -> Vec<Module> {
+    let mut out = Vec::new();
+    let mut base = m.clone();
+    let p = place(&mut base, proc);
+    let n = slots(&mut p.blocks[k]).len();
+    let len = p.blocks.len();
+    let other = (len > 1).then(|| *slots(&mut p.blocks[(k + 1) % len])[0]);
+    let own = *slots(&mut p.blocks[k])[0];
+    for j in 0..n {
+        for v in [other, Some(own), Some(Value(9999))].into_iter().flatten() {
+            let mut c = m.clone();
+            let s = &mut slots(&mut place(&mut c, proc).blocks[k])[j];
+            if **s != v {
+                **s = v;
+                out.push(c);
+            }
+        }
+    }
+    // each value of the block renamed throughout it: to a fresh value,
+    // and to another block's
+    let mut values: Vec<Value> = slots(&mut p.blocks[k]).into_iter().map(|v| *v).collect();
+    values.sort_unstable();
+    values.dedup();
+    for w in values {
+        for v in [Some(Value(9000 + w.0)), other].into_iter().flatten() {
+            let mut c = m.clone();
+            for s in slots(&mut place(&mut c, proc).blocks[k]) {
+                if *s == w {
+                    *s = v;
+                }
+            }
+            out.push(c);
+        }
+    }
+    for i in 0..p.blocks[k].body.len() {
+        let mut c = m.clone();
+        place(&mut c, proc).blocks[k].body.remove(i);
+        out.push(c);
+    }
+    for tail in [false, true] {
+        let mut c = m.clone();
+        let b = &mut place(&mut c, proc).blocks[k];
+        let l = if tail { &mut b.tail } else { &mut b.head };
+        match l {
+            Link::Ends(vs) | Link::Jump(_, vs) => drop(vs.pop()),
+            Link::Fork(f) => drop(f.values.pop()),
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Every single-block change of `m`: the same verdict both ways. Gives the
+/// changes checked on the local path, and how many of them passed.
+fn every_change(m: &Module, what: &str) -> (usize, usize) {
+    let k = kept(m);
+    let (mut local, mut ok) = (0, 0);
+    let procs: Vec<Option<usize>> = (0..m.procs.len()).map(Some).chain([None]).collect();
+    for proc in procs {
+        let blocks = match proc {
+            Some(i) => m.procs[i].blocks.len(),
+            None => m.main.blocks.len(),
+        };
+        for b in 0..blocks {
+            for c in changes(m, proc, b) {
+                let (pass, path) = agree(&k, &c, proc, what);
+                local += matches!(path, Path::Local(1)) as usize;
+                ok += pass as usize;
+            }
+        }
+    }
+    (local, ok)
+}
+
+#[test]
+fn every_single_block_change_of_the_examples_agrees() {
+    let (mut local, mut ok) = (0, 0);
+    for ex in examples() {
+        let (l, o) = every_change(&module(&ex.src), &ex.file);
+        local += l;
+        ok += o;
+    }
+    assert!(local > 1000 && ok > 50, "{local} local, {ok} passed");
+}
+
+#[test]
+fn every_single_block_change_of_generated_programs_agrees() {
+    let (mut local, mut ok) = (0, 0);
+    for (i, case) in programs(0x1890_0189, 60).iter().enumerate() {
+        let (l, o) = every_change(&module(&case.src), &format!("program {i}"));
+        local += l;
+        ok += o;
+    }
+    assert!(local > 1000 && ok > 50, "{local} local, {ok} passed");
+}
+
+/// The loop example: a table of two procedures, and a loop in `main`.
+fn looped() -> Module {
+    let ex = examples().into_iter().find(|e| e.file == "sum_loop.rc");
+    module(&ex.expect("sum_loop.rc").src)
+}
+
+/// The block of `main` with the most instructions.
+fn longest(m: &Module) -> usize {
+    (0..m.main.blocks.len())
+        .max_by_key(|&b| m.main.blocks[b].body.len())
+        .expect("blocks")
+}
+
+#[test]
+fn a_renamed_value_is_local_and_passes() {
+    let m = looped();
+    let k = kept(&m);
+    let b = longest(&m);
+    let mut c = m.clone();
+    let Some(Instr::Update { dst, .. }) = c.main.blocks[b].body.first().cloned() else {
+        panic!("an update first")
+    };
+    for s in slots(&mut c.main.blocks[b]) {
+        if *s == dst {
+            *s = Value(500);
+        }
+    }
+    assert_eq!(agree(&k, &c, None, "renamed"), (true, Path::Local(1)));
+    // unchanged: local, no block rechecked
+    assert_eq!(agree(&k, &m, None, "same"), (true, Path::Local(0)));
+}
+
+#[test]
+fn a_value_defined_in_another_block_is_refused_locally() {
+    let m = looped();
+    let k = kept(&m);
+    let b = longest(&m);
+    let other = (b + 1) % m.main.blocks.len();
+    let theirs = m.main.blocks[other].head.values()[0];
+    let mut c = m.clone();
+    let Some(Instr::Update { dst, .. }) = c.main.blocks[b].body.first().cloned() else {
+        panic!("an update first")
+    };
+    for s in slots(&mut c.main.blocks[b]) {
+        if *s == dst {
+            *s = theirs;
+        }
+    }
+    assert_eq!(agree(&k, &c, None, "twice"), (false, Path::Local(1)));
+}
+
+#[test]
+fn a_changed_link_arity_is_refused_locally() {
+    let m = looped();
+    let k = kept(&m);
+    let b = longest(&m);
+    let mut c = m.clone();
+    // the head defines one value more, and the body consumes it
+    let blk = &mut c.main.blocks[b];
+    let extra = Value(700);
+    match &mut blk.head {
+        Link::Ends(vs) | Link::Jump(_, vs) => vs.push(extra),
+        Link::Fork(f) => f.values.push(extra),
+    }
+    blk.body.push(Instr::Update {
+        op: recant_mir::ir::UpdateOp::Xor,
+        dst: Value(701),
+        src: extra,
+        e: Expr::Lit(0),
+    });
+    match &mut blk.tail {
+        Link::Ends(vs) | Link::Jump(_, vs) => vs.push(Value(701)),
+        Link::Fork(f) => f.values.push(Value(701)),
+    }
+    assert_eq!(agree(&k, &c, None, "arity"), (false, Path::Local(1)));
+}
+
+#[test]
+fn a_removed_definition_leaves_the_kept_values() {
+    let m = looped();
+    let k = kept(&m);
+    let b = longest(&m);
+    let mut c = m.clone();
+    let blk = &mut c.main.blocks[b];
+    let Instr::Update { dst, src, .. } = blk.body.remove(0) else {
+        panic!("an update first")
+    };
+    // the rest of the block reads the value from before it
+    for s in slots(blk) {
+        if *s == dst {
+            *s = src;
+        }
+    }
+    assert_eq!(agree(&k, &c, None, "removed"), (true, Path::Local(1)));
+    let (Ok(l), _) = k.recheck(&c, None) else {
+        panic!("passes")
+    };
+    let info = l.procs().last().expect("main").1;
+    assert!(
+        info.lifetimes.iter().all(|b| !b.contains_key(&dst)),
+        "the removed value is gone"
+    );
+    // a use of the removed value is refused
+    let mut d = m.clone();
+    d.main.blocks[b].body.remove(0);
+    assert_eq!(agree(&k, &d, None, "used"), (false, Path::Local(1)));
+}
+
+#[test]
+fn each_whole_reason() {
+    let m = looped();
+    let k = kept(&m);
+    let b = longest(&m);
+    let whole = |c: &Module, proc: Option<usize>, why: Whole, pass: bool| {
+        assert_eq!(
+            agree(&k, c, proc, &format!("{why:?}")),
+            (pass, Path::Whole(why))
+        );
+    };
+    let mut c = m.clone();
+    c.vars.push("c".into());
+    whole(&c, None, Whole::Vars, false);
+    whole(&m, Some(9), Whole::Procs, true);
+    let mut c = m.clone();
+    c.procs.push(m.main.clone());
+    whole(&c, None, Whole::Procs, true);
+    let mut c = m.clone();
+    c.main.blocks.push(m.main.blocks[b].clone());
+    whole(&c, None, Whole::Blocks, false);
+    // a jump to another label, or a fork of another region
+    let mut c = m.clone();
+    let mut jumped = false;
+    for blk in &mut c.main.blocks {
+        if let (false, Link::Jump(l, _)) = (jumped, &mut blk.tail) {
+            *l = Label(l.0 + 1000);
+            jumped = true;
+        }
+    }
+    assert!(jumped);
+    whole(&c, None, Whole::Shape, false);
+    let mut c = m.clone();
+    let fork = c
+        .main
+        .blocks
+        .iter_mut()
+        .find_map(|blk| match &mut blk.head {
+            Link::Fork(f) => Some(f),
+            _ => None,
+        })
+        .expect("a loop top");
+    fork.region = Region::If;
+    whole(&c, None, Whole::Shape, false);
+}

@@ -28,6 +28,14 @@ impl Place {
             .collect()
     }
 
+    /// The procedure's index in the table (`None` is `main`).
+    pub fn index(self) -> Option<usize> {
+        match self {
+            Place::Proc(i) => Some(i),
+            Place::Main => None,
+        }
+    }
+
     /// The procedure in `m`.
     pub fn of(self, m: &Module) -> &Proc {
         match self {

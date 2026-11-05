@@ -3,7 +3,9 @@
 //! pass costs, on the real programs and the suite, the cost of the
 //! candidate against the module it rewrites, with only the changed
 //! procedure compiled again, is the cost of compiling the whole candidate
-//! (`recant_backend::compile`).
+//! (`recant_backend::compile`). Its well-formedness check on the changed
+//! blocks (`Costed::check`, issue #189) gives the whole check's verdict
+//! and result (`wf::check`).
 
 use crate::support::{accepted, real_programs};
 use recant_backend::size::{Sizes, Whole};
@@ -50,6 +52,12 @@ struct Seen {
     /// why ([`Whole`]).
     local: usize,
     whole: Vec<Whole>,
+    /// The candidates checked on their changed blocks, and the whole
+    /// checks by why ([`wf::Whole`]).
+    wf_local: usize,
+    wf_whole: Vec<wf::Whole>,
+    /// The candidates that are not well formed.
+    wf_refused: usize,
 }
 
 impl Seen {
@@ -68,11 +76,25 @@ impl Seen {
         }
         let (_, base) = self.base.as_ref().expect("set");
         let at = place(cur, cand);
+        let (checked, path) = base.check(cand, at);
+        let full = wf::check(cand);
+        let n = self.candidates;
+        assert_eq!(
+            checked.is_ok(),
+            full.is_ok(),
+            "{name}: candidate {n}: {path:?}"
+        );
+        if let (Ok(a), Ok(b)) = (&checked, &full) {
+            let infos = |c: &wf::Checked| c.procs().map(|p| p.1.clone()).collect::<Vec<_>>();
+            assert!(infos(a) == infos(b), "{name}: candidate {n}: the infos");
+        }
+        self.wf_refused += full.is_err() as usize;
+        match path {
+            wf::Path::Local(_) => self.wf_local += 1,
+            wf::Path::Whole(why) => self.wf_whole.push(why),
+        }
         let by_proc = base.changed(cand, at);
-        let proc = match at {
-            Place::Proc(i) => Some(i),
-            Place::Main => None,
-        };
+        let proc = at.index();
         match self.sizes.as_ref().map(|s| s.local(cand, proc)) {
             Some(Ok(_)) => self.local += 1,
             Some(Err(why)) => self.whole.push(why),
@@ -109,8 +131,15 @@ fn tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs() {
         both(&p.name, &p.module, &mut seen);
     }
     println!(
-        "costing: {} candidates of the real programs, {} local, whole: {:?}",
-        seen.candidates, seen.local, seen.whole
+        "costing: {} candidates of the real programs, {} local, whole: {:?}; \
+         checked on the changed blocks {}, whole: {:?}, not well formed {}",
+        seen.candidates, seen.local, seen.whole, seen.wf_local, seen.wf_whole, seen.wf_refused
+    );
+    // most candidates are checked on their changed blocks
+    assert!(
+        seen.wf_local * 2 > seen.candidates,
+        "{} checked locally",
+        seen.wf_local
     );
     // most candidates take the local path (one block emitted again)
     assert!(seen.local * 2 > seen.candidates, "{} local", seen.local);
@@ -134,8 +163,14 @@ fn audit_the_cost_by_procedure_is_the_whole_compiles_on_the_suite() {
         both(x.algo.path, &x.lifted.module, &mut seen);
     }
     println!(
-        "costing: {} candidates of the suite, {} local, whole: {:?}",
-        seen.candidates, seen.local, seen.whole
+        "costing: {} candidates of the suite, {} local, whole: {:?}; \
+         checked on the changed blocks {}, whole: {:?}, not well formed {}",
+        seen.candidates, seen.local, seen.whole, seen.wf_local, seen.wf_whole, seen.wf_refused
+    );
+    assert!(
+        seen.wf_local * 2 > seen.candidates,
+        "{} checked locally",
+        seen.wf_local
     );
     assert!(seen.local * 2 > seen.candidates, "{} local", seen.local);
 }

@@ -35,6 +35,22 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
+        "near_misses_of_reads_and_back_edges_are_refused",
+        &[
+            (Unit::Query, 9_100_000),
+            (Unit::Compile, 1_100_000),
+            (Unit::Lift, 5_400),
+        ],
+    ),
+    (
+        "near_misses_of_freshness_joins_and_stops_are_refused",
+        &[
+            (Unit::Query, 2_300_000),
+            (Unit::Compile, 1_100_000),
+            (Unit::Lift, 5_400),
+        ],
+    ),
+    (
         "near_misses_of_in_place_loops_are_refused",
         &[
             (Unit::Query, 77_000),

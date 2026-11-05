@@ -41,6 +41,22 @@ pub(crate) fn looped() -> Vec<(String, Func, Lifted)> {
     out
 }
 
+/// Every lifted function with a loop, by name: one that stops lifting
+/// fails the test.
+const LOOPED: &[&str] = &[
+    "suite suite::arith::modexp16",
+    "suite suite::checksum::crc32c_word",
+    "lifted kernels::qr_rounds_a",
+    "lifted kernels::ops_join_loop",
+    "lifted kernels::ops_loop",
+    "lifted kernels::ops_loops",
+    "gaps gaps::wrong_bound",
+    "gaps gaps::ops_const_loop",
+    "gaps gaps::ops_branch_loop",
+    "gaps gaps::ops_pow",
+    "gaps gaps::ops_halve",
+];
+
 /// The function of `all` named `name`.
 fn one(all: &[(String, Func, Lifted)], name: &str) -> (Func, Lifted) {
     let (_, f, l) = all
@@ -76,10 +92,9 @@ fn every_lifted_loop_passes_the_structural_check() {
         all.len(),
         lemmas.len()
     );
-    assert!(
-        inplace >= 4 && unrolled >= 7,
-        "{inplace} in place, {unrolled} unrolled"
-    );
+    let names: Vec<&str> = all.iter().map(|(n, _, _)| n.as_str()).collect();
+    assert_eq!(names, LOOPED, "the functions with a loop that lift");
+    assert_eq!((inplace, unrolled), (4, 7));
 }
 
 /// Apply `f` to each statement of `body`, nested ones included.
@@ -376,4 +391,311 @@ fn a_wrong_bound_and_a_wrong_update_are_refuted() {
             v.outcome
         );
     }
+    // an 8-bit add in place (the check takes 32-bit updates only): its
+    // 32-bit word passes 2^8
+    let ir = "define noundef i8 @w8(i8 noundef %a, i8 noundef %b) unnamed_addr {\nstart:\n  %r = add i8 %a, %b\n  ret i8 %r\n}\n";
+    let g = llvm_ir::read(ir, "w8").expect("read");
+    let i = &g.blocks[0].insts[0];
+    let m = lift_rules::matched(i).expect("matched");
+    let step = Step {
+        op: UpdateOp::Add,
+        u: 0,
+        e: 1,
+    };
+    let c = lift_rules::update_lemma(i, &m, step).expect("built");
+    let v = cert::prove(&z3, &c).expect("ran");
+    assert!(
+        matches!(v.outcome, Outcome::Refuted(_)),
+        "an 8-bit update: {:?}",
+        v.outcome
+    );
+}
+
+/// The local operands of `k`, to change.
+fn operands(k: &mut llvm_ir::Kind) -> Vec<&mut Arg> {
+    use llvm_ir::Kind;
+    match k {
+        Kind::Bin { a, b, .. } | Kind::Icmp { a, b, .. } => vec![a, b],
+        Kind::Select(c, a, b) => vec![c, a, b],
+        Kind::Cast { a, .. } | Kind::Freeze(a) | Kind::Assume(a) => vec![a],
+        Kind::Intrinsic(_, args) => args.iter_mut().map(|(a, _)| a).collect(),
+    }
+}
+
+/// The review's near misses of the in-place checks (#180): the reading
+/// changed under a real lift (a later instruction reads the old version of
+/// an updated value: the currency check and the update's current value; a
+/// phi's back-edge value moved), and the program changed (a statement in
+/// the return block, a self-update).
+#[test]
+fn near_misses_of_reads_and_back_edges_are_refused() {
+    let _budget = recant_meter::budget!();
+    let all = looped();
+    let mut stale = (0, 0);
+    for (n, f, l) in all.iter().filter(|(_, _, l)| l.unrolled.is_empty()) {
+        for (b, blk) in f.blocks.iter().enumerate() {
+            let looping = match &blk.term {
+                llvm_ir::Term::CondBr(_, t, e) => *t == blk.label || *e == blk.label,
+                _ => false,
+            };
+            if !looping {
+                continue;
+            }
+            // each instruction `v = op(u, ..)` and a later reader of `v`:
+            // the reader reads `u`, the old version, instead
+            for (i, def) in blk.insts.iter().enumerate() {
+                // an update's kind: never the identity on `u`
+                let kind = lift_rules::matched(def).map(|m| m.rule.name);
+                if !matches!(kind, Ok("add" | "sub" | "xor" | "fshl" | "fshr")) {
+                    continue;
+                }
+                let mut d = def.clone();
+                let u = operands(&mut d.kind).into_iter().find_map(|a| match a {
+                    Arg::Local(x) => Some(x.clone()),
+                    _ => None,
+                });
+                let (Some(v), Some(u)) = (&def.name, u) else {
+                    continue;
+                };
+                for j in i + 1..blk.insts.len() {
+                    let mut g = f.clone();
+                    let mut hit = false;
+                    for a in operands(&mut g.blocks[b].insts[j].kind) {
+                        if matches!(a, Arg::Local(x) if x == v) {
+                            *a = Arg::Local(u.clone());
+                            hit = true;
+                        }
+                    }
+                    if !hit {
+                        continue;
+                    }
+                    let e = check(&g, l).expect_err(&format!("{n}: `%{v}` read as `%{u}`"));
+                    stale.0 += 1;
+                    stale.1 += usize::from(e.contains("is read after"));
+                }
+            }
+            // a phi's back-edge value moved to another value of the body
+            let mut g = f.clone();
+            let label = blk.label.clone();
+            let other = blk.insts.iter().rev().find_map(|i| i.name.clone());
+            let p = &mut g.blocks[b].phis[0];
+            let back = p
+                .incoming
+                .iter_mut()
+                .find(|(_, l)| *l == label)
+                .expect("a back edge");
+            if let Some(o) = other.filter(|o| back.0 != Arg::Local(o.clone())) {
+                back.0 = Arg::Local(o);
+                let e = check(&g, l).expect_err(&format!("{n}: the back edge moved"));
+                assert!(e.contains("back edge"), "{n}: {e}");
+            }
+        }
+    }
+    println!(
+        "near miss: {} stale reads refused, {} by the currency check",
+        stale.0, stale.1
+    );
+    assert!(stale.1 > 0, "no stale read met the currency check");
+    let (f, l) = one(&all, "lifted kernels::ops_loop");
+    let r = changed(&f, &l, &mut |st| {
+        if let StmtKind::Loop { b, r, .. } = &mut st.kind
+            && let Some(Stmt {
+                kind: StmtKind::Update { x, .. },
+                ..
+            }) = b.get(1)
+        {
+            r.push(recant_lift::walk::update(
+                UpdateOp::Xor,
+                &x.text.clone(),
+                recant_lift::ops::lit(1),
+            ));
+        }
+    });
+    assert!(r.is_err(), "a statement in the return block: accepted");
+}
+
+/// `l`'s loop with counter `old` counting with `new` instead: the
+/// statement `st` (its loop) and the stated header both moved, so only the
+/// counter's freshness can refuse it.
+fn recount(l: &mut Lifted, st: &mut Stmt, old: &str, new: &str) {
+    if let StmtKind::Loop { a, b, .. } = &mut st.kind {
+        if let ExprKind::Bin(_, x, _) = &mut a.kind {
+            **x = recant_lift::ops::var(new);
+        }
+        if let Some(Stmt {
+            kind: StmtKind::Update { x, .. },
+            ..
+        }) = b.first_mut()
+        {
+            x.text = new.to_string();
+        }
+    }
+    let at = |v: &str| l.program.vars.iter().position(|x| x.text == v);
+    let (o, n) = (at(old).expect("old"), at(new).expect("new"));
+    for h in l.headers.iter_mut().filter(|h| h.counter == o) {
+        h.counter = n;
+        h.holds.swap(o, n);
+        h.holds[o] = Holds::Zero;
+    }
+}
+
+/// The counter of loop statement `st`, if it is a loop.
+fn counter_of(st: &Stmt) -> Option<String> {
+    match &st.kind {
+        StmtKind::Loop { a, .. } => match &a.kind {
+            ExprKind::Bin(_, x, _) => match &x.kind {
+                ExprKind::Var(k) => Some(k.text.clone()),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `l` with the first top-level statement `pick` takes changed by
+/// `change` (with `l`, to move the header too), and the uncompute half
+/// the change inverted, checked against `f`.
+fn changed_with(
+    f: &Func,
+    l: &Lifted,
+    pick: &dyn Fn(&[Stmt], usize) -> bool,
+    change: &dyn Fn(&mut Lifted, &mut Vec<Stmt>, usize),
+) -> Result<Found, String> {
+    let mut bad = l.clone();
+    let n = bad.program.procs[0].body.len() / 2;
+    let mut c: Vec<_> = bad.program.procs[0].body[..n].to_vec();
+    let i = (0..n)
+        .find(|i| pick(&c, *i))
+        .expect("a statement to change");
+    change(&mut bad, &mut c, i);
+    let body = &mut bad.program.procs[0].body;
+    let out = body[n].clone();
+    *body = c.clone();
+    body.push(out);
+    body.extend(inv(&c));
+    bad.module = recant_mir::lower::lower(&bad.program).map_err(|d| format!("{d:?}"))?;
+    check(f, &bad)
+}
+
+/// The review's near misses of freshness, joins and stops (#180): an
+/// in-place counter and a mark's counter on an input (header moved too), a
+/// branch condition into a written ancilla, a join's one-armed value stated
+/// as held, an input stated 0, a stop on an input, a self-update.
+#[test]
+fn near_misses_of_freshness_joins_and_stops_are_refused() {
+    let _budget = recant_meter::budget!();
+    let all = looped();
+    let input = |l: &Lifted| l.program.vars[0].text.clone();
+    let is_loop = |c: &[Stmt], i: usize| counter_of(&c[i]).is_some();
+    let recounted = |l: &mut Lifted, c: &mut Vec<Stmt>, i: usize| {
+        let old = counter_of(&c[i]).expect("a loop");
+        let new = input(l);
+        recount(l, &mut c[i], &old, &new);
+    };
+    for name in ["lifted kernels::ops_loop", "gaps gaps::ops_const_loop"] {
+        let (f, l) = one(&all, name);
+        let e = changed_with(&f, &l, &is_loop, &recounted).expect_err(name);
+        assert!(e.contains("fresh counter"), "{name}: {e}");
+    }
+    // a branch's condition copied into an ancilla written before (the
+    // lifter's form for a branch on a loop value, `cond`): a top-level
+    // `if t` on a value's ancilla `t` made `w ^= t; if w`
+    let mut conds = 0;
+    for (n, f, l) in &all {
+        let is_if = |c: &[Stmt], i: usize| {
+            i > 0
+                && matches!(&c[i].kind, StmtKind::If { c: e, .. }
+                    if matches!(&e.kind, ExprKind::Var(t) if l.values.values().any(|v| *v == t.text)))
+        };
+        let n_c = l.program.procs[0].body.len() / 2;
+        if !(0..n_c).any(|i| is_if(&l.program.procs[0].body[..n_c], i)) {
+            continue;
+        }
+        let reused = |l: &mut Lifted, c: &mut Vec<Stmt>, i: usize| {
+            let StmtKind::If { c: t, .. } = c[i].kind.clone() else {
+                return;
+            };
+            let mut written = Vec::new();
+            each(&mut c[..i].to_vec(), &mut |s| {
+                if let StmtKind::Update { x, .. } = &s.kind {
+                    written.push(x.text.clone());
+                }
+            });
+            // (else an input: no ancilla either)
+            let w = written
+                .into_iter()
+                .chain(l.program.vars.iter().map(|v| v.text.clone()))
+                .find(|x| !recant_lift::ops::reads(&t, x))
+                .expect("a variable");
+            if let StmtKind::If { c: e, d, .. } = &mut c[i].kind {
+                *e = recant_lift::ops::var(&w);
+                *d = recant_lift::ops::var(&w);
+            }
+            c.insert(i, recant_lift::walk::update(UpdateOp::Xor, &w, t));
+        };
+        let e = changed_with(f, l, &is_if, &reused).expect_err(n);
+        assert!(e.contains("not a fresh ancilla holding"), "{n}: {e}");
+        conds += 1;
+    }
+    assert!(conds > 0, "no branch on a value");
+    // a value of one arm stated as held after the join
+    let (f, l) = one(&all, "lifted kernels::ops_join_loop");
+    let mut tried = 0;
+    for (i, x) in l.headers[0].holds.iter().enumerate() {
+        let var = &l.program.vars[i].text;
+        let value = l.values.iter().find(|(_, v)| *v == var).map(|(n, _)| n);
+        if let (Holds::Any, Some(n)) = (x, value) {
+            let mut bad = l.clone();
+            bad.headers[0].holds[i] = Holds::Value(n.clone());
+            let e = check(&f, &bad).expect_err("one arm's value");
+            assert!(e.contains("the relation states"), "{e}");
+            tried += 1;
+        }
+    }
+    assert!(tried > 0, "no arm-dependent word");
+    let mut bad = l.clone();
+    bad.headers[0].holds[0] = Holds::Zero;
+    assert!(check(&f, &bad).is_err(), "an input stated 0: accepted");
+    // a stop on an input
+    let (f, l) = one(&all, "gaps gaps::ops_const_loop");
+    let is_stop = |c: &[Stmt], i: usize| {
+        let mut found = false;
+        let mut seen = |s: &mut Stmt| {
+            found |= matches!(&s.kind, StmtKind::If { c, d, .. }
+                if matches!(c.kind, ExprKind::Lit(1)) && matches!(d.kind, ExprKind::Lit(0)));
+        };
+        each(&mut [c[i].clone()], &mut seen);
+        found
+    };
+    let on_input = |l: &mut Lifted, c: &mut Vec<Stmt>, i: usize| {
+        let to = input(l);
+        each(&mut c[i..=i], &mut |s| {
+            if let StmtKind::If { c, d, t, f: e } = &mut s.kind
+                && matches!(c.kind, ExprKind::Lit(1))
+                && matches!(d.kind, ExprKind::Lit(0))
+            {
+                for st in t.iter_mut().chain(e.iter_mut()) {
+                    if let StmtKind::Update { x, .. } = &mut st.kind {
+                        x.text = to.clone();
+                    }
+                }
+            }
+        });
+    };
+    let e = changed_with(&f, &l, &is_stop, &on_input).expect_err("a stop on an input");
+    assert!(e.contains("not the stop"), "{e}");
+    // a self-update `x op= x` in a loop body
+    let (f, l) = one(&all, "lifted kernels::ops_loop");
+    let r = changed(&f, &l, &mut |st| {
+        if let StmtKind::Loop { b, .. } = &mut st.kind
+            && let Some(Stmt {
+                kind: StmtKind::Update { x, e, .. },
+                ..
+            }) = b.get_mut(1)
+        {
+            *e = recant_lift::ops::var(&x.text);
+        }
+    });
+    assert!(r.is_err(), "a self-update: accepted");
 }

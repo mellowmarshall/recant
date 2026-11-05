@@ -268,7 +268,8 @@ impl St<'_> {
         for (i, (x, v)) in h.holds.iter().zip(&self.vars).enumerate() {
             let ok = match x {
                 Holds::Count => i == at,
-                Holds::Value(n) => i != at && p.held.get(*v) == Some(n),
+                // (the counter is fresh: it holds no value)
+                Holds::Value(n) => p.held.get(*v) == Some(n),
                 Holds::Zero => i != at && i >= inputs && !p.written.contains(*v),
                 Holds::Any => i != at,
             };
@@ -358,6 +359,7 @@ impl St<'_> {
             if t.op != *op || !holds {
                 continue;
             }
+            // (a self-update the lowering refuses too: R-CHK SelfUpdate)
             if *e == self.read(p, a(t.e))? && !ops::reads(e, &x.text) {
                 return Ok(Some((x.text.clone(), t)));
             }

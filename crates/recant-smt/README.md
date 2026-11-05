@@ -978,7 +978,14 @@ back-edge update dropped; the exit test negated),
 second `Count`, a wrong `Value`, `Zero` for a written variable, a fact
 added, a header for no loop), `near_misses_of_unrolled_loops_are_refused`
 (the statement one iteration short or long, a mark that exits on 0 or
-steps by 2, a stop that does not stop, a wrong exit mapping), and with Z3
+steps by 2, a stop that does not stop, a wrong exit mapping),
+`near_misses_of_reads_and_back_edges_are_refused` (a later instruction
+reading the old version of an updated value, a phi's back-edge value
+moved, a statement in the return block),
+`near_misses_of_freshness_joins_and_stops_are_refused` (an in-place or a
+mark's counter on an input with the header moved too, a branch condition
+copied into a written variable, one arm's value stated as held after the
+join, an input stated 0, a stop on an input, a self-update), and with Z3
 `every_loop_lemma_proves` and `a_wrong_bound_and_a_wrong_update_are_refuted`.
 
 **Cross-check.** The whole-function `lift` certificates of the loop-free

@@ -500,6 +500,77 @@ fn unguarded_panics_are_refused() {
     }
 }
 
+/// Hand-made IR of `@f` with a panic block nothing guards: in the entry
+/// block, or named by no branch (`body` is the function's blocks). The
+/// panic is no stated precondition, so both are refused (#212).
+pub fn unguarded_panic_ir(body: &str) -> String {
+    format!("declare void @p() noreturn\n\ndefine i32 @f(i32 noundef %x) {{\n{body}}}\n")
+}
+
+/// The entry block that panics, and a panic block that no branch reaches.
+pub const UNGUARDED_PANICS: [&str; 2] = [
+    "start:\n  call void @p()\n  unreachable\nbb1:\n  ret i32 %x\n",
+    "start:\n  br label %bb1\ndead:\n  call void @p()\n  unreachable\nbb1:\n  ret i32 %x\n",
+];
+
+/// A panic in the entry block, or in a block no branch reaches, is
+/// refused: no condition guards it (a function that always panics is no
+/// identity).
+#[test]
+fn a_panic_no_branch_guards_is_refused() {
+    for (body, why) in UNGUARDED_PANICS
+        .iter()
+        .zip(["an unguarded call to `@p`", "no branch reaches"])
+    {
+        let e = recant_lift::lift(&unguarded_panic_ir(body), "f").expect_err("refused");
+        assert!(e.to_string().contains(why), "{body}: {e}");
+    }
+}
+
+/// A guarded panic inside a loop the lifter unrolls (#212,
+/// `panic_in_loop`): stated once, for the loop's block, and off the panic
+/// path the same words as native code on the interpreter and the
+/// emulator, forward and backward; on it native code panics.
+#[test]
+fn a_guarded_panic_in_an_unrolled_loop_agrees_off_the_panic_path() {
+    let l = lifted("gaps::panic_in_loop");
+    assert_eq!(l.unrolled.len(), 1, "{:?}", l.unrolled);
+    let [p] = l.panics.as_slice() else {
+        panic!("one stated panic, not {:?}", l.panics);
+    };
+    assert_eq!(
+        (p.block.as_str(), &p.cond, p.on),
+        ("bb2", &Operand::Local("3".into()), true)
+    );
+    let m = u32::MAX;
+    let pairs = [
+        (0, 0xff),
+        (0, 0),
+        (1, 0),
+        (1, 0xff),
+        (0x100, 0x1f),
+        (m, 0),
+        (m, 0x100),
+        (0x1234_5678, 0x9abc_de00),
+        (1 << 31, 7),
+    ];
+    let mut args = Vec::new();
+    let mut panicked = 0;
+    for (x, k) in pairs {
+        let Ok(want) = std::panic::catch_unwind(|| gaps::panic_in_loop(x, k)) else {
+            panicked += 1;
+            continue;
+        };
+        check(&l, "panic_in_loop", &[x, k], want, 1);
+        args.extend([x, k]);
+    }
+    on_the_emulator(&l, "panic_in_loop", gaps::panic_in_loop, &args);
+    assert!(
+        panicked > 0 && args.len() >= 8,
+        "{panicked} panics, {args:x?}"
+    );
+}
+
 /// The symbol of the fixture's function `name`.
 fn symbol_of(ir: &str, name: &str) -> String {
     let l = ir

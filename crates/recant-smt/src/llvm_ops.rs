@@ -128,7 +128,7 @@ pub(crate) fn intrinsic(name: &str, args: &[&str], w: u32) -> Result<String, Str
         // -1, 0 or 1 by the signed order
         ("scmp", [a, b]) => ite(
             &app("bvslt", &[a, b]),
-            &lit(w, (1u64 << w) - 1),
+            &lit(w, u64::MAX >> (64 - w)),
             &ite(&eq(a, b), &lit(w, 0), &lit(w, 1)),
         ),
         // the sum of the w bits, each widened to w

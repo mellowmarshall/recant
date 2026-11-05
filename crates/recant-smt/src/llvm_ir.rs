@@ -352,6 +352,11 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
                 let f = called
                     .take()
                     .ok_or(format!("line {n}: `unreachable` after no `noreturn` call"))?;
+                if blocks.is_empty() {
+                    return Err(format!(
+                        "line {n}: the entry block calls @{f}: every run panics"
+                    ));
+                }
                 panics.push((std::mem::take(label), f));
                 std::mem::take(phis);
                 std::mem::take(insts);

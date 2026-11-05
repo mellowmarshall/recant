@@ -432,6 +432,7 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
     if widths != l.inputs || f.ret_width != l.out_width || f.params.iter().any(|p| !p.noundef) {
         return Err("the signature is not the function's".into());
     }
+    crate::llvm_panic::all_stated(f, l)?;
     let index: HashMap<&str, usize> = f
         .blocks
         .iter()

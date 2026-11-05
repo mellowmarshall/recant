@@ -60,9 +60,10 @@ R-MIR module, the store layout and the costs.
   the block, the condition, the value that panics, the callee). The
   checker reads the branch apart from the lifter, asserts the
   precondition by name (`pre_*panic_*`), claims that no run panics, and
-  refuses a lifted program that does not state the guard. A jump to a
-  panic block with no guard, a branch whose both targets panic, and a phi
-  of a panic block are refused.
+  refuses a lifted program that does not state exactly its guards. A
+  jump to a panic block with no guard, a branch whose both targets panic,
+  a phi of a panic block, a panic in the entry block and a panic block
+  no branch reaches are refused.
 - Anything else is `Error::Unsupported` naming the construct and its line:
   `load`, `store`, `alloca`, `getelementptr`, any other call, any float
   instruction or type, `i64` and wider, `ptr`, `switch`, `invoke`,

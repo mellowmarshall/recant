@@ -11,7 +11,11 @@
 //!   lost is refuted on any input that panics.
 //!
 //! Refused: a jump to a panic block that no condition guards, a branch
-//! whose both targets panic, and a phi that names a panic block.
+//! whose both targets panic, a phi that names a panic block, a panic in
+//! the entry block, and a panic block that no branch reaches. The
+//! structural check takes the lifter's statement of the panics
+//! (`Lifted::panics`) only when it names exactly this reading's
+//! ([`all_stated`]).
 
 use crate::llvm_ir::{Arg, Blk, Ins, Kind, Term};
 use recant_lift::Lifted;
@@ -52,6 +56,7 @@ pub(crate) fn noreturn(ir: &str) -> Vec<String> {
 pub(crate) fn guard(blocks: Vec<Blk>, panics: &[(String, String)]) -> Result<Vec<Blk>, String> {
     let callee = |l: &str| panics.iter().find(|(p, _)| p == l).map(|(_, c)| c.clone());
     let mut out = Vec::new();
+    let mut reached = Vec::new();
     for mut b in blocks {
         if callee(&b.label).is_some() {
             continue;
@@ -68,8 +73,14 @@ pub(crate) fn guard(blocks: Vec<Blk>, panics: &[(String, String)]) -> Result<Vec
                 (Some(_), Some(_)) => {
                     return Err(format!("both targets of %{}'s branch panic", b.label));
                 }
-                (Some(f), None) => (c.clone(), true, e.clone(), f),
-                (None, Some(f)) => (c.clone(), false, t.clone(), f),
+                (Some(f), None) => {
+                    reached.push(t.clone());
+                    (c.clone(), true, e.clone(), f)
+                }
+                (None, Some(f)) => {
+                    reached.push(e.clone());
+                    (c.clone(), false, t.clone(), f)
+                }
                 (None, None) => {
                     out.push(b);
                     continue;
@@ -91,7 +102,37 @@ pub(crate) fn guard(blocks: Vec<Blk>, panics: &[(String, String)]) -> Result<Vec
         b.term = Term::Br(to);
         out.push(b);
     }
-    Ok(out)
+    match panics.iter().find(|(l, _)| !reached.contains(l)) {
+        Some((l, f)) => Err(format!("no branch reaches the panic block %{l} (@{f})")),
+        None => Ok(out),
+    }
+}
+
+/// The lifter states exactly the guarded panics of `f` (this reading's,
+/// unrolled copies `label~j` taken as their block): none of `f` is
+/// missing from `Lifted::panics`, and the lifter states none `f` lacks.
+pub(crate) fn all_stated(f: &crate::llvm_ir::Func, l: &Lifted) -> Result<(), String> {
+    let base = |s: &str| s.split('~').next().unwrap_or(s).to_string();
+    let mut read: Vec<String> = f
+        .blocks
+        .iter()
+        .filter(|b| {
+            b.insts
+                .iter()
+                .any(|i| matches!(i.kind, Kind::NoPanic { .. }))
+        })
+        .map(|b| base(&b.label))
+        .collect();
+    let mut stated: Vec<String> = l.panics.iter().map(|p| p.block.clone()).collect();
+    read.sort();
+    read.dedup();
+    stated.sort();
+    match read == stated {
+        true => Ok(()),
+        false => Err(format!(
+            "the guarded panics are at the end of {read:?}, the lifter states {stated:?}"
+        )),
+    }
 }
 
 /// The lifter states the guarded panic at the end of block `label`, on

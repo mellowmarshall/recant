@@ -99,6 +99,10 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
             if text != "unreachable" {
                 return Err(r.syntax(line, "expected `unreachable` after a `noreturn` call"));
             }
+            if blocks.is_empty() {
+                // no branch can guard the entry: every run panics
+                return Err(r.unsupported(line, format!("an unguarded call to `@{callee}`")));
+            }
             panics.push((b.label.clone(), callee));
             open = None;
             continue;

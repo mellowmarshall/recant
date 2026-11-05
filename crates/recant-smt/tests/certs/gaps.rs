@@ -462,3 +462,61 @@ fn a_run_that_would_panic_breaks_its_precondition() {
         assert!(e.contains("is not stated by the lifter"), "{path}: {e}");
     }
 }
+
+/// A panic block nothing guards (in the entry block, or named by no
+/// branch) is refused by this crate's reading too (#212), apart from the
+/// lifter's refusal of the same IR.
+#[test]
+fn a_panic_no_branch_guards_is_refused_by_the_reading() {
+    let bodies = [
+        "start:\n  call void @p()\n  unreachable\nbb1:\n  ret i32 %x\n",
+        "start:\n  br label %bb1\ndead:\n  call void @p()\n  unreachable\nbb1:\n  ret i32 %x\n",
+    ];
+    for (body, why) in bodies.iter().zip(["every run panics", "no branch reaches"]) {
+        let ir =
+            format!("declare void @p() noreturn\n\ndefine i32 @f(i32 noundef %x) {{\n{body}}}\n");
+        let e = llvm_ir::read(&ir, "f").expect_err("refused");
+        assert!(e.contains(why), "{body}: {e}");
+    }
+}
+
+/// A guarded panic inside a loop the lifter unrolls (#212,
+/// `panic_in_loop`): its `lift-sim` certificate is proved; with its
+/// `pre_*panic_*` preconditions taken out of the query it is refuted (the
+/// segments claim that no run panics), on an input native code panics on.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_guarded_panic_in_an_unrolled_loop_is_a_stated_precondition() {
+    let path = "gaps::panic_in_loop";
+    let (f, l) = one(path);
+    let z3 = z3();
+    let c = sim_lift::lift(&f, &l, path).expect("built");
+    assert_eq!(prove(&z3, &c).expect("ran").outcome, Outcome::Proved);
+    let lines: Vec<&str> = c.query.lines().collect();
+    let kept: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|q| !(q.contains(":named pre_") && q.contains("panic_")))
+        .collect();
+    assert!(
+        lines.len() - kept.len() >= 5,
+        "a precondition per unrolled copy"
+    );
+    let dropped = Certificate {
+        query: kept.join("\n"),
+        ..c.clone()
+    };
+    let Outcome::Refuted(cex) = prove(&z3, &dropped).expect("ran").outcome else {
+        panic!("a lost panic precondition in a loop is not refuted");
+    };
+    // the whole-function bound encoding names the parameters `b0`, `b1`
+    let arg = |n: &str| match cex.iter().find(|(m, _)| m == n) {
+        Some((_, recant_smt::model::Val::Bv(v))) => *v as u32,
+        other => panic!("{n}: {other:?}"),
+    };
+    let (x, k) = (arg("b0"), arg("b1"));
+    assert!(
+        std::panic::catch_unwind(|| fixture::panic_in_loop(x, k)).is_err(),
+        "panic_in_loop({x:#x}, {k:#x}) does not panic"
+    );
+}

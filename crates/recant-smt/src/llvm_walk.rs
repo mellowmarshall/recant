@@ -271,7 +271,10 @@ pub(crate) fn walk(
                     Sort::Bool,
                     &and(&[g.clone(), eq(&c.bits, &lit(1, u64::from(*on)))]),
                 );
-                pre.push((format!("pre_{tag}panic_{}", pre.len()), not(&taken)));
+                // a poison condition is a branch on poison: undefined
+                // behaviour, excluded by the same precondition
+                let broken = or(&[taken.clone(), and(&[g.clone(), c.poison.clone()])]);
+                pre.push((format!("pre_{tag}panic_{}", pre.len()), not(&broken)));
                 panics.push(taken);
                 continue;
             }

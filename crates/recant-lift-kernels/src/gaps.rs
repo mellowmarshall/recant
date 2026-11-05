@@ -200,3 +200,19 @@ pub fn panic_guard(a: u8, b: u8) -> u8 {
     }
     a - b
 }
+
+/// A guarded panic inside an unrolled loop (#212): the loop is unrolled 5
+/// times by rule 2 (`x >>= 8`), and in each copy native code panics when
+/// the low byte of `acc` is all ones.
+#[inline(never)]
+pub fn panic_in_loop(x: u32, k: u32) -> u32 {
+    let (mut x, mut acc) = (x, k);
+    while x != 0 {
+        if acc & 0xff == 0xff {
+            panic!("acc");
+        }
+        acc = acc.rotate_left(3) ^ x;
+        x >>= 8;
+    }
+    acc
+}

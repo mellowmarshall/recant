@@ -9,9 +9,10 @@
 //! (`pre_*panic_*`), and a run that would panic is outside every claim.
 //!
 //! Only this form is read: a block that ends with a call (no result) of a
-//! function the module declares `noreturn`, then `unreachable`. A branch
-//! to it is refused when both of its targets panic, and so is a jump to it
-//! that no condition guards, or a phi that names it.
+//! function the module declares `noreturn`, then `unreachable`. Refused:
+//! a branch whose both targets panic, a jump to a panic block that no
+//! condition guards, a phi that names one, a panic in the entry block,
+//! and a panic block that no branch reaches.
 
 use crate::error::Error;
 use crate::llvm::{Block, Operand, Term};
@@ -71,7 +72,7 @@ pub(crate) fn guard(
         {
             return Err(refuse(p.line, "a phi of a panic block".to_string()));
         }
-        let (next, panic) = match &b.term {
+        let (next, panic, to) = match &b.term {
             Term::CondBr(c, t, f) => match (callee(t), callee(f)) {
                 (Some(_), Some(_)) => {
                     return Err(refuse(
@@ -79,8 +80,8 @@ pub(crate) fn guard(
                         "a branch whose both targets panic".to_string(),
                     ));
                 }
-                (Some(x), None) => (f.clone(), (c.clone(), true, x)),
-                (None, Some(x)) => (t.clone(), (c.clone(), false, x)),
+                (Some(x), None) => (f.clone(), (c.clone(), true, x), t.clone()),
+                (None, Some(x)) => (t.clone(), (c.clone(), false, x), f.clone()),
                 (None, None) => continue,
             },
             Term::Br(l) => match callee(l) {
@@ -90,13 +91,33 @@ pub(crate) fn guard(
             Term::Ret(_) | Term::Stop => continue,
         };
         let (cond, on, callee) = panic;
-        out.push(Panic {
-            block: b.label.clone(),
-            cond,
-            on,
-            callee,
+        out.push(Guarded {
+            panic: Panic {
+                block: b.label.clone(),
+                cond,
+                on,
+                callee,
+            },
+            block_to: to,
         });
         b.term = Term::Br(next);
     }
-    Ok(out)
+    // a panic block no branch names is never reached (the entry is no
+    // panic block: the parser refuses that); refused, as dead code is
+    if let Some((l, f)) = panics
+        .iter()
+        .find(|(l, _)| !out.iter().any(|p| p.block_to == *l))
+    {
+        return Err(refuse(
+            0,
+            format!("the panic block `%{l}` (`@{f}`) that no branch reaches"),
+        ));
+    }
+    Ok(out.into_iter().map(|p| p.panic).collect())
+}
+
+/// A [`Panic`] and the panic block its branch went to.
+struct Guarded {
+    panic: Panic,
+    block_to: String,
 }

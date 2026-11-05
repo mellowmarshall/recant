@@ -1,11 +1,12 @@
 //! Certificates. A certificate is an SMT-LIB2 query with two
 //! `(check-sat)`s: the premises alone, which must be `sat` (or the claim
 //! would hold vacuously), then, after a `(reset)`, the premises with the
-//! negated claim, whose `unsat` proves the claim. [`prove`] runs it (its abstract form first,
-//! `crate::smtlib`), [`write`] keeps the query that got `sat` then
-//! `unsat`, and [`recheck`] runs a kept one again and requires the same
-//! two answers. Certificates are made at test time, from the real programs
-//! and the IR rustc emits then; none is committed.
+//! negated claim, whose `unsat` proves the claim. [`prove`] runs it (its
+//! abstract form first, `crate::smtlib`), each query once with one short
+//! limit, and keeps every answer in the cache ([`crate::cert_cache`]),
+//! whose audit run checks the kept proofs again. Certificates are made at
+//! test time, from the real programs and the IR rustc emits then; none is
+//! committed.
 //!
 //! - [`invert`]: for every store `x`, if the forward run from `x` ends,
 //!   the inverse run ([`recant_mir::invert`]) from its end ends with `x`;
@@ -20,6 +21,7 @@
 //!   lifter's statement ([`crate::llvm_unroll::by`]), and the claim adds
 //!   that no run goes past it.
 
+use crate::cert_cache::Cache;
 use crate::llvm_bv::LlvmError;
 use crate::llvm_ir::Func;
 use crate::llvm_walk;
@@ -30,7 +32,6 @@ use crate::solver::{self, Z3};
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
 use std::fmt;
-use std::path::{Path, PathBuf};
 
 /// What a certificate claims.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,25 +72,6 @@ pub enum Claim {
     Rule,
 }
 
-impl Claim {
-    fn name(self) -> &'static str {
-        match self {
-            Claim::Invert => "invert",
-            Claim::Lift => "lift",
-            Claim::Backend => "backend",
-            Claim::BackendBack => "backend-back",
-            Claim::InvertSim => "invert-sim",
-            Claim::BackendSim => "backend-sim",
-            Claim::BackendBackSim => "backend-back-sim",
-            Claim::LiftSim => "lift-sim",
-            Claim::Lower => "lower",
-            Claim::LowerSim => "lower-sim",
-            Claim::Rewrite => "rewrite",
-            Claim::Rule => "rule",
-        }
-    }
-}
-
 /// A certificate's query, before it is proved.
 #[derive(Clone, Debug)]
 pub struct Certificate {
@@ -122,7 +104,8 @@ pub enum Outcome {
 pub struct Verdict {
     /// The outcome.
     pub outcome: Outcome,
-    /// The wall-clock time of the solver runs that decided it, in seconds.
+    /// The wall-clock time of the solver runs that decided it, in seconds
+    /// (0 for the answers kept in the cache).
     pub secs: f64,
     /// The query that got the outcome: the certificate's, or its abstract
     /// form ([`crate::smtlib::abstract_products`]).
@@ -283,40 +266,30 @@ pub fn lift(
     })
 }
 
-/// The `(check-sat)` answers to `query` (`sat`, `unsat`, `unknown`,
-/// `timeout`), and the solver's time.
-fn answers(z3: &Z3, query: &str) -> Result<(Vec<String>, f64), String> {
-    answers_for(z3, query, solver::TIMEOUT_SECS)
-}
-
-/// [`answers`] with the time limit `secs`.
-fn answers_for(z3: &Z3, query: &str, secs: u32) -> Result<(Vec<String>, f64), String> {
-    let ans = z3.run_for(query, secs)?;
-    let statuses = responses(&ans.stdout)?
-        .into_iter()
-        .map(|r| match r {
-            Response::Status(s) => Ok(s),
-            other => Err(format!("not a check-sat answer: {other:?}")),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok((statuses, ans.secs))
-}
+/// How [`prove_in`] gets a query's `(check-sat)` answers and the solver's
+/// time.
+type Answers<'a> = dyn Fn(&str) -> Result<(Vec<String>, f64), String> + 'a;
 
 /// The premises part of a query: up to its `(reset)`.
 fn premises(query: &str) -> &str {
     query.split("(reset)\n").next().unwrap_or(query)
 }
 
+/// Decide `cert` with the standard cache ([`Cache::standard`]) and the
+/// short limit [`solver::ATTEMPT_SECS`]: [`prove_in`].
+pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
+    prove_in(z3, &Cache::standard(), cert, solver::ATTEMPT_SECS)
+}
+
 /// Decide `cert`: its abstract form first when it has products (`sat`
 /// then `unsat` for each claim there proves the claim, once the exact
 /// premises alone are `sat` too), then the exact query; when a claim
 /// fails, run the exact query again up to it for the counterexample. An
-/// abstract `timeout` or `unknown` falls through to the exact query. The
-/// abstract form runs first with the shorter time limit
-/// ([`solver::ABSTRACT_TIMEOUT_SECS`]), every other query with
-/// [`solver::TIMEOUT_SECS`]; when the exact form is undecided too, the
-/// abstract form runs once more with [`solver::TIMEOUT_SECS`].
-pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
+/// abstract `timeout` or `unknown` falls through to the exact query. Each
+/// query runs once, with the limit `secs`, its answers from `cache` or
+/// kept there: when the exact form is undecided too, the claim is
+/// undecided at once (fail-fast, #160).
+pub fn prove_in(z3: &Z3, cache: &Cache, cert: &Certificate, secs: u32) -> Result<Verdict, String> {
     if cert.query.len() > crate::smtlib::MAX_QUERY_BYTES {
         // never run: undecided, not proved
         return Ok(Verdict {
@@ -330,12 +303,13 @@ pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
         });
     }
     let want = proved_answers(&cert.query);
-    let mut secs = 0.0;
-    if let Some(v) = abstracted(z3, cert, &want, &mut secs, solver::ABSTRACT_TIMEOUT_SECS)? {
+    let answers = |q: &str| cache.answers(z3, q, secs);
+    let mut time = 0.0;
+    if let Some(v) = abstracted(&answers, cert, &want, &mut time)? {
         return Ok(v);
     }
-    let (got, t) = answers(z3, &cert.query)?;
-    secs += t;
+    let (got, t) = answers(&cert.query)?;
+    time += t;
     let strs: Vec<&str> = got.iter().map(String::as_str).collect();
     // the first claim that fails, after the premises
     let failed = strs.iter().skip(1).position(|a| *a == "sat");
@@ -360,18 +334,12 @@ pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
                 other => return Err(format!("no counterexample: {other:?}")),
             }
         }
-        _ => {
-            // the exact form is undecided too: the abstract form once more,
-            // with the exact limit
-            if let Some(v) = abstracted(z3, cert, &want, &mut secs, solver::TIMEOUT_SECS)? {
-                return Ok(v);
-            }
-            Outcome::Unknown(strs.join(", "))
-        }
+        // the exact form is undecided too: no retry
+        _ => Outcome::Unknown(strs.join(", ")),
     };
     Ok(Verdict {
         outcome,
-        secs,
+        secs: time,
         query: cert.query.clone(),
         abstracted: false,
     })
@@ -381,21 +349,20 @@ pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
 /// has products and gets the answers `want`: proved once the exact
 /// premises alone are `sat` too (the abstract ones are weaker).
 fn abstracted(
-    z3: &Z3,
+    answers: &Answers,
     cert: &Certificate,
     want: &[&str],
     secs: &mut f64,
-    limit: u32,
 ) -> Result<Option<Verdict>, String> {
     let Some(q) = abstract_products(&cert.query) else {
         return Ok(None);
     };
-    let (got, t) = answers_for(z3, &q, limit)?;
+    let (got, t) = answers(&q)?;
     *secs += t;
     if got != want {
         return Ok(None);
     }
-    let (exact, t) = answers(z3, premises(&cert.query))?;
+    let (exact, t) = answers(premises(&cert.query))?;
     *secs += t;
     let outcome = match exact.as_slice() {
         [s] if s == "sat" => Outcome::Proved,
@@ -408,46 +375,4 @@ fn abstracted(
         query: q,
         abstracted: true,
     }))
-}
-
-/// The line a kept certificate of `query` ends with: the answers it got,
-/// from the pinned binary ([`Z3::from_env`] checks it).
-fn answer_line(query: &str) -> String {
-    format!(
-        "; answers of z3 {}: {}",
-        solver::version(),
-        proved_answers(query).join(", ")
-    )
-}
-
-/// Keep a proved certificate in `dir` as `<claim>-<name>.smt2`: the query
-/// that got `sat` then `unsat` (for each claim), and those answers; gives
-/// the path.
-pub fn write(cert: &Certificate, v: &Verdict, dir: &Path) -> Result<PathBuf, String> {
-    if v.outcome != Outcome::Proved {
-        return Err(format!("{}: not proved: {:?}", cert.name, v.outcome));
-    }
-    let file: String = cert
-        .name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let path = dir.join(format!("{}-{file}.smt2", cert.claim.name()));
-    let text = format!("{}{}\n", v.query, answer_line(&v.query));
-    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path)
-}
-
-/// Run a kept certificate again: it must state the answers `sat, unsat`
-/// (an `unsat` for each claim), and the solver must give them again; gives
-/// the solver's time.
-pub fn recheck(z3: &Z3, path: &Path) -> Result<f64, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if text.lines().last() != Some(answer_line(&text).as_str()) {
-        return Err(format!("{}: no recorded answers", path.display()));
-    }
-    match answers(z3, &text)? {
-        (got, secs) if got == proved_answers(&text) => Ok(secs),
-        (got, _) => Err(format!("{}: the solver now says {got:?}", path.display())),
-    }
 }

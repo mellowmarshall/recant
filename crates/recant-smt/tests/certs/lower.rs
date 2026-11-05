@@ -7,8 +7,8 @@
 //!   the R-MIR interpreter on more starts, fuels and budgets, forward and
 //!   backward, every procedure as `main`.
 //! - `lower` for every loop-free procedure, `lower-sim` for every
-//!   procedure, built twice to the same text (no solver), then proved,
-//!   kept and rechecked. A refuted one fails with the first start where the
+//!   procedure, built twice to the same text (no solver), then proved
+//!   (the audit run checks the kept answers again). A refuted one fails with the first start where the
 //!   interpreter and Bend 2 differ.
 //! - Near misses, each changing the program and the stated labels
 //!   together: the arms of an `if` swapped in the R-MIR with the labels

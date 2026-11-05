@@ -14,6 +14,10 @@ const OPT_IN: &[(&str, &str)] = &[
         "the solver certificate suite: opt-in until #160 makes it a Tier 3 step",
     ),
     (
+        "audit:",
+        "the audit run of the certificate cache (#160): every kept answer run again, by hand after a solver run",
+    ),
+    (
         "needs Bend 2",
         "an external tool (bun), not a declared CI tool",
     ),

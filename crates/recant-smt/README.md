@@ -24,7 +24,8 @@ it).
 | `pisa`, `pisa_step`, `pisa_word` | The encoding of PISA-T v0.1 runs: paths, one instruction, words |
 | `pisa_decode` | The PISA-T encoding, read from `spec/isa/isa.bend` |
 | `pisa_hook`, `pisa_merge` | Hooks into a path run (cut points, call summaries); the merged machine of stopped paths |
-| `cert` | The certificates: build, prove, keep, recheck |
+| `cert` | The certificates: build, prove (each query once, with one short limit) |
+| `cert_cache`, `sha256` | The certificate cache: every answer kept under the tools directory, by the SHA-256 of the query, the pin, the limit and the checker version; its audit run |
 | `backend_cert` | The backend certificates |
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
@@ -51,8 +52,8 @@ crate reads the pin file too, so the version is written once:
 `solver::Z3::from_env` checks the binary's SHA-256 and `--version` line
 against it before any query runs, and rejects any other binary. Each query runs under `nice -n 19` with Z3's
 hard time limit `-T:` and memory limit `-memory:` (`solver::TIMEOUT_SECS`,
-`solver::MEMORY_MB`); the abstract form of a certificate (below) has the
-shorter time limit `solver::ABSTRACT_TIMEOUT_SECS`. The queries are SMT-LIB2
+`solver::MEMORY_MB`); a certificate's one attempt in each form (below) has
+the shorter time limit `solver::ATTEMPT_SECS`. The queries are SMT-LIB2
 text on Z3's standard input; there is no Z3 library binding.
 
 ## The R-MIR encoding (`rmir`)
@@ -269,8 +270,9 @@ encoding writes it. Without these, the spilled programs' leftover terms
 turned the products of `ops_funnel` into real multiplications, and its
 query timed out.
 
-`cert::prove` asks the solver twice at most (three times for a proof by
-the abstract form). Every product is `(mulW a b)`, a
+`cert::prove` asks the solver at most three times: the abstract form and
+the exact premises, or the abstract form, the exact form and a
+counterexample; each query once. Every product is `(mulW a b)`, a
 function the script defines as `bvmul`; the abstract form declares these
 functions uninterpreted (`QF_UFBV`), so the solver knows only that equal
 operands give equal products. Every model of the exact query is a model of
@@ -284,26 +286,44 @@ is run again, up to the claim that failed, with `(get-value)` on the
 inputs, for the counterexample. A solver that stops at its time limit
 stops reading the query: the claims after it have no answer, which
 `prove` reports as undecided (the abstract per-claim `ops_loops` query
-reaches the abstract limit, and its exact form is proved in 0.2 s; the
+reaches the limit, and its exact form is proved in 0.2 s; the
 exact `ops_sext` one reaches the limit, and its abstract form is proved in
-0.1 s). The abstract try has the shorter limit, so a query whose abstract
-form cannot finish costs that limit, not the exact one: `ops_loops`
-`lift-sim` takes 10.2 s, not 60.2 s. The `lift-sim` query of `ops_signed`
-pays for this: its abstract form needs about 23 s, past the abstract
-limit, so its exact form proves it (31 to 42 s seen, under the exact
-limit). So that a loaded machine cannot leave it undecided, an exact form
-that reaches its limit gets the abstract form once more, with the exact
-limit. `recheck` runs a kept query with the exact limit.
-`cert::write` keeps the query that got `sat, unsat` (an `unsat` per
-claim) and ends it with the line `; answers of z3 <version>: sat, unsat`;
-`cert::recheck` runs a kept file again and requires the same answers.
+0.1 s).
+
+**Fail-fast (#160).** Each query runs once, with the short limit (see The
+solver above): the abstract form, then the exact form. When
+neither decides, the claim is undecided at once; there is no longer
+retry. An undecided claim fails every test that needs its proof, as
+before. The claims that prove only past the short limit keep the long
+limit `solver::TIMEOUT_SECS`, each listed with why in `LONG` of
+`tests/certs/support.rs`, so that no claim gets weaker.
+
+**The cache (`cert_cache`).** Every answer `prove` gets is kept outside
+the repository, in `cert-cache/` under the tools directory
+(`$RECANT_TOOLS`, default in `config/tools-dir`). The key is the SHA-256
+of the entry's header (the checker version
+`cert_cache::CHECKER_VERSION`, the solver pin: its version and binary
+SHA-256 from `scripts/smt/z3.pin`, and the limit) and the exact query
+text. An entry is used only when its header and its query are exactly
+the ones asked for. An undecided answer (`unknown`, `timeout`) is kept
+too, so a slow query is not paid for again: it stays undecided until its
+text, the pin, the limit or the checker version changes. A kept undecided
+answer is still no proof. A `timeout` kept from a loaded machine stays
+too: delete the entries whose `; answers:` line has `timeout` (or the
+whole directory) to solve them again. Each entry is written to a temporary file and
+renamed, so tests that run at once are safe; it ends with the SHA-256 of
+the rest, and a corrupt entry is ignored and solved again. The normal
+run does not recheck. The audit run,
+`cargo test -p recant-smt --test audit -- --ignored --nocapture` (its own
+test binary, a declared opt-in, scripts/ship/tiers.md), runs every
+decided entry of this checker and pin again from its kept query, with no
+cache and the long limit, and requires the same answers.
 
 **Made at test time, never committed.** The certificates come from the
 examples and from the IR that the toolchain's rustc emits for
 `crates/recant-lift-kernels` when the tests run (the lifter's own command,
-`crates/recant-lift/tests/support/ir.rs`), so they are kept in cargo's
-temporary directory for the tests (`target/tmp/certs-*`, removed when the
-test passes), not in the repository.
+`crates/recant-lift/tests/support/ir.rs`); their queries are kept only in
+the cache, not in the repository.
 
 ## Simulation certificates (slices 3 and 4)
 
@@ -776,7 +796,7 @@ Tier 1 (scripts/ship/tiers.md). Run them all with
   backend refuses none), and its queries have the same text when built
   twice (no solver); every lifted function, loops included, runs on
   `recant-emu` as on the interpreter, both ways (no solver); the `backend` and `backend-back` certificates of every compiled
-  one, proved, kept and rechecked. `assert_call.rc main` can fail its
+  one, proved. `assert_call.rc main` can fail its
   assertion, so its `backend` certificate uses the `SAssert` half of the
   claim. A refuted one fails with what the
   emulator and the interpreter do on the counterexample. Negative control:
@@ -797,7 +817,7 @@ Tier 1 (scripts/ship/tiers.md). Run them all with
 - `sim`: the simulation certificates. Every one is built for every
   procedure (`invert-sim`) and every compiled program (`backend-sim`,
   `backend-back-sim`), with the same text when built twice (no solver);
-  each is proved, kept and rechecked. Among them are the procedures with a loop or recursion
+  each is proved. Among them are the procedures with a loop or recursion
   that slice 1 refuses (`support::EXAMPLE_LOOPS` and
   `support::LIFTED_LOOPS`). Near misses of the relation checkers must be
   refuted: two homes swapped (`sum_loop.rc`), a loop top's and a return
@@ -810,7 +830,7 @@ Tier 1 (scripts/ship/tiers.md). Run them all with
 - `lift_sim`: the `lift-sim` certificate of every lifted function
   (`support::LIFTED_FUNCTIONS`, the `support::LIFTED_LOOPS` loop kernels
   among them), with the same text when built twice (no solver); each is
-  proved, kept and rechecked. A refuted one fails with what the
+  proved. A refuted one fails with what the
   interpreter and native code do: from the counterexample's parameters
   (when the entry segment fails), then from starts with small loop
   counts, the first where the lifted program does not end with the native
@@ -832,7 +852,7 @@ Tier 1 (scripts/ship/tiers.md). Run them all with
   against the interpreter (Slice 5 above); the `lower` certificate of
   every procedure with no loop and no recursion and the `lower-sim`
   certificate of every procedure, the same text when built twice (no
-  solver), each proved, kept and rechecked. A refuted one fails with the
+  solver), each proved. A refuted one fails with the
   first start where the interpreter and Bend 2 differ (the
   counterexample's words at the cut points, the run lines' starts, small
   words), forward and backward. The near misses and the negative control
@@ -853,8 +873,8 @@ Tier 1 (scripts/ship/tiers.md). Run them all with
   execution of six fixture functions of every width.
 - `proofs`: the `invert` certificate of every encodable procedure of the
   examples and of every lifted function, and the `lift` certificate of
-  every lifted function whose IR is loop-free; each proved, kept and
-  rechecked, with its time and size printed. The preconditions exclude no
+  every lifted function whose IR is loop-free; each proved,
+  with its time and size printed. The preconditions exclude no
   input: every `pre_*` but the ranges follows from the ranges, and the
   result is never poison under them, on every lifted function. Negative controls on the same real code: the LLVM
   `qr_a` against the lifted `qr_b`, and the quarter round as its own
@@ -888,7 +908,7 @@ Tier 1 (scripts/ship/tiers.md). Run them all with
   a call's direction.
 
 - `rules`: the `rule` certificate of every rule (`support::RULES`),
-  proved and rechecked, with its time; every rule with each condition left
+  proved, with its time; every rule with each condition left
   out (`support::CONDITIONS`) is refuted, and on the counterexample the
   interpreter gives the two sides different words, with the other
   conditions met and the one left out not met. The premises are no

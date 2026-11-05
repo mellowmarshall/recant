@@ -1,5 +1,5 @@
-//! The certificates on the real programs, proved by Z3 and checked again
-//! from the kept files: `invert` for every procedure of the examples and
+//! The certificates on the real programs, proved by Z3 (the audit run
+//! checks the kept answers again): `invert` for every procedure of the examples and
 //! every lifted function that the encoder takes, `lift` for every lifted
 //! function whose IR is loop-free. Each prints its table (the solver times
 //! and the query sizes). Negative controls show that a wrong claim on the
@@ -8,8 +8,8 @@
 //! (scripts/smt/setup.sh).
 
 use crate::support::{
-    EXAMPLE_LOOPS, EXAMPLE_PROCEDURES, LIFTED_FUNCTIONS, LIFTED_LOOPS, cert_dir, demangled,
-    examples, ir, lifted, targets, z3,
+    EXAMPLE_LOOPS, EXAMPLE_PROCEDURES, LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled, examples, ir,
+    lifted, prove, targets, z3,
 };
 use recant_lift_kernels as k;
 use recant_mir::interp::run;
@@ -26,16 +26,14 @@ use recant_smt::smtlib::{Script, Sort, and, eq, not};
 /// What the real programs do on a counterexample, for the failure message.
 pub type Confirm<'a> = &'a dyn Fn(&Certificate, &[(String, Val)]) -> String;
 
-/// Prove every certificate, keep it, check the kept file again; print a
-/// line per certificate and a summary; gives how many were proved. A
+/// Prove every certificate; print a line per certificate and a summary; gives how many were proved. A
 /// refuted one fails with its counterexample and what `confirm` says the
 /// real programs do on it.
 pub fn prove_all(test: &str, certs: &[Certificate], confirm: Confirm) -> usize {
     let z3 = z3();
-    let dir = cert_dir(test);
     let (mut total, mut largest) = (0.0, (0, String::new()));
     for c in certs {
-        let v = cert::prove(&z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
+        let v = prove(&z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
         match &v.outcome {
             Outcome::Proved => {}
             Outcome::Refuted(cex) => panic!(
@@ -46,14 +44,11 @@ pub fn prove_all(test: &str, certs: &[Certificate], confirm: Confirm) -> usize {
             Outcome::Vacuous => panic!("{}: the premises contradict each other", c.name),
             Outcome::Unknown(why) => panic!("{}: undecided ({why})", c.name),
         }
-        let path = cert::write(c, &v, &dir).unwrap_or_else(|e| panic!("{e}"));
-        let again = cert::recheck(&z3, &path).unwrap_or_else(|e| panic!("{e}"));
         let form = if v.abstracted { "abstract" } else { "exact" };
         println!(
-            "{test}: {:<44} proved ({form:<8}) in {:>6.3} s (recheck {:>6.3} s), {:>7} bytes",
+            "{test}: {:<44} proved ({form:<8}) in {:>6.3} s, {:>7} bytes",
             c.name,
             v.secs,
-            again,
             v.query.len()
         );
         total += v.secs;
@@ -62,12 +57,11 @@ pub fn prove_all(test: &str, certs: &[Certificate], confirm: Confirm) -> usize {
         }
     }
     println!(
-        "{test}: {} certificates proved and rechecked, {total:.3} s in all; largest query {} ({} bytes)",
+        "{test}: {} certificates proved, {total:.3} s in all; largest query {} ({} bytes)",
         certs.len(),
         largest.1,
         largest.0,
     );
-    std::fs::remove_dir_all(&dir).ok();
     certs.len()
 }
 

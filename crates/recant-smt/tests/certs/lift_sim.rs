@@ -2,7 +2,8 @@
 //! every lifted function of the fixture, its loops included: the lifted
 //! program against the LLVM function, with the relation the lifter states
 //! at each loop's top (`Lifted::headers`). Each is built twice with the
-//! same text (no solver), then proved, kept and checked again. Near
+//! same text (no solver), then proved (the audit run checks the kept
+//! answers again). Near
 //! misses: a wrong stated relation (two state words swapped, an ancilla
 //! not yet computed said to hold a value, an arm's word said to be 0, a
 //! branch fact flipped) is

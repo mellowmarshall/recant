@@ -3,6 +3,7 @@
 //! scripts/smt/setup.sh has fetched Z3.
 
 mod backend;
+mod cache;
 mod constant;
 mod egraph;
 mod egraph_certs;

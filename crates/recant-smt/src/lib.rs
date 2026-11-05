@@ -2,6 +2,7 @@
 
 pub mod backend_cert;
 pub mod cert;
+pub mod cert_cache;
 pub mod core_exec;
 pub mod core_seg;
 pub mod core_terms;
@@ -29,6 +30,7 @@ pub mod rmir;
 mod rmir_block;
 mod rmir_word;
 pub mod rule_cert;
+pub mod sha256;
 mod sim_back;
 pub mod sim_backend;
 mod sim_call;

@@ -1,7 +1,7 @@
 //! The simulation certificates (crate README, Simulation certificates) on
 //! the real programs, loops and recursion included: `invert-sim` for every
 //! procedure of the examples and every lifted function, `backend-sim` for
-//! every compiled program. Each is proved, kept and checked again. The
+//! every compiled program. Each is proved (the audit run checks the kept answers again). The
 //! relation checkers are tested on near misses: a wrong relation (a label
 //! map, the homes, a cut point, an exit) or a wrong inverse of a real
 //! program is refuted, and the interpreter confirms the wrong inverses.

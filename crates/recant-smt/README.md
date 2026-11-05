@@ -26,6 +26,7 @@ it).
 | `pisa_hook`, `pisa_merge` | Hooks into a path run (cut points, call summaries); the merged machine of stopped paths |
 | `cert` | The certificates: build, prove (each query once, with one short limit) |
 | `cert_cache`, `sha256` | The certificate cache: every answer kept under the tools directory, by the SHA-256 of the query, the pin, the limit and the checker version; its audit run |
+| `cert_par` | Proving at once (#194): many certificates, or one certificate's lemmas, on helper threads bounded per process; one solver run per query at a time |
 | `backend_cert` | The backend certificates |
 | `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms |
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
@@ -362,6 +363,19 @@ cache and the entry's own rlimit (from its header), and requires the same
 answers: the limit is deterministic, so any host gets them. The key holds
 the rlimit, not seconds; `CHECKER_VERSION` 2 keeps the entries keyed by
 seconds from being used.
+
+**At once (`cert_par`, #194).** `prove` decides a certificate's lemmas
+at once, and the tests' `prove_all` its certificates at once, on helper
+threads: a process holds at most its available parallelism of them (the
+cgroup's CPU quota included), and a caller that gets none runs the loop
+itself. Each lemma and certificate is still decided, every one; the
+verdicts are read in their order, as one by one, so the first lemma that
+is not proved is the one reported. Within a process, one thread at a time
+runs the solver for a query (by its cache directory and key); a thread
+that waited reads the answers the other one kept, from the cache, as from
+any earlier run. No answer is kept in memory: the cache is the only
+store, so a lemma that two tests share is solved once in a cold run, and
+is a cache hit after.
 
 **Made at test time, never committed.** The certificates come from the
 examples and from the IR that the toolchain's rustc emits for
@@ -1167,7 +1181,7 @@ folding is not a rule: it is `recant_mir::eval` itself.
 that need no solver. The `#[ignore]` ones are the tests that run the
 solver, and the Tier 2 ones, which need no solver but are too slow for
 Tier 1 (scripts/ship/tiers.md). Run them all with
-`cargo test -p recant-smt --test certs -- --ignored --skip opt_in_ --nocapture` once
+`cargo test -p recant-smt --test certs -- --ignored --skip opt_in_ --skip audit_ --nocapture` once
 `scripts/smt/setup.sh` has fetched Z3. Two `lower` tests also run Bend 2
 (`recant_syntax::corebend` says where it looks), and so does a refuted
 `lower` certificate, to find a start that confirms it.

@@ -19,8 +19,8 @@ setup, not as a tier (#171).
 - The opt-in set is declared once, by ignore reason, in `OPT_IN` of
   [crates/recant-cli/tests/cli/tiers.rs](../../crates/recant-cli/tests/cli/tiers.rs).
   The solver certificate suite (`needs Z3`) is in it until #160 makes it a
-  Tier 3 step; run it with `--test certs -- --ignored --skip opt_in_`
-  (the `opt_in_` tests run the undecided claims, under the hang guard). The audit run of its
+  Tier 3 step; run it with `--test certs -- --ignored --skip opt_in_ --skip audit_`
+  (the `opt_in_` tests run the undecided claims, under the hang guard; the `audit_` test, the whole-compile costing audit, reached the 16 GB ulimit inside the suite, #194). The audit run of its
   certificate cache (`audit:`, the recant-smt README, The cache) is in it
   too, as its own test binary, so the solver suite never runs it; and so
   is the cross-check of the structural backend check (#170,

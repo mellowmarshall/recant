@@ -250,11 +250,46 @@ fn an_rlimit_gives_the_same_answer_every_time() {
 (assert (= (bvmul x y) #x00000000fffffffb))(assert (bvugt x #x0000000000000001))\
 (assert (bvugt y #x0000000000000001))(assert (bvult x #x0000000100000000))\
 (assert (bvult y #x0000000100000000))\n(check-sat)\n";
-    for _ in 0..2 {
-        let (a, _, spent) = cert_cache::solve(&z3, q, 2_000_000).expect("ran");
-        assert_eq!(a, answers(&["unknown"]));
-        assert!((2_000_000..2_100_000).contains(&spent), "{spent}");
+    // the three runs at once (#194)
+    let limits = [2_000_000, 2_000_000, solver::ATTEMPT_RLIMIT];
+    let runs = recant_smt::cert_par::each(&limits, |r| cert_cache::solve(&z3, q, *r));
+    for (r, run) in limits.iter().zip(runs) {
+        let (a, _, spent) = run.expect("ran");
+        if *r == solver::ATTEMPT_RLIMIT {
+            assert_eq!(a, answers(&["unsat"]), "spent {spent}");
+        } else {
+            assert_eq!(a, answers(&["unknown"]));
+            assert!((2_000_000..2_100_000).contains(&spent), "{spent}");
+        }
     }
-    let (a, _, spent) = cert_cache::solve(&z3, q, solver::ATTEMPT_RLIMIT).expect("ran");
-    assert_eq!(a, answers(&["unsat"]), "spent {spent}");
+}
+
+/// A claim whose lemmas are not all proved is not proved (#194: the
+/// lemmas are decided at once, then read in order): with a refuted lemma
+/// after a proved one, the claim is undecided, and the refuted one is
+/// named; with every lemma proved, the claim proves.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_claim_with_a_lemma_not_proved_is_not_proved() {
+    let (z3, dir) = (z3(), empty("lemmas"));
+    let c = Cache::at(&dir, &solver::pin());
+    let decl = "(declare-const x (_ BitVec 8))\n";
+    let wrong = Certificate {
+        name: "x + x = 0".into(),
+        query: format!(
+            "{decl}(check-sat)\n(reset)\n{decl}(assert (not (= (bvadd x x) #x00)))\n(check-sat)\n"
+        ),
+        ..small()
+    };
+    let mut claim = small();
+    claim.lemmas = vec![small(), wrong, small()];
+    let v = cert::prove_in(&z3, &c, &claim, solver::ATTEMPT_RLIMIT).expect("ran");
+    match &v.outcome {
+        Outcome::Unknown(why) => assert!(why.starts_with("lemma x + x = 0: Refuted"), "{why}"),
+        other => panic!("proved with a refuted lemma: {other:?}"),
+    }
+    claim.lemmas = vec![small(), small()];
+    let v = cert::prove_in(&z3, &c, &claim, solver::ATTEMPT_RLIMIT).expect("ran");
+    assert_eq!(v.outcome, Outcome::Proved);
+    std::fs::remove_dir_all(&dir).ok();
 }

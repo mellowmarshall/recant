@@ -24,7 +24,11 @@ pub(crate) fn looped() -> Vec<(String, Func, Lifted)> {
     let mut out = Vec::new();
     for x in accepted() {
         if keep(&x.lifted) {
-            out.push((format!("suite {}", x.algo.path), x.func, x.lifted));
+            out.push((
+                format!("suite {}", x.algo.path),
+                x.func.clone(),
+                x.lifted.clone(),
+            ));
         }
     }
     for (sym, l) in lifted() {

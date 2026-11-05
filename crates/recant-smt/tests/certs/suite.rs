@@ -208,7 +208,7 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     // one algorithm at a time: the unrolled ones' queries are tens of MB
     let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
     let (mut free_claims, mut large, mut structural) = (0, Vec::new(), 0);
-    for x in &all {
+    for x in all {
         let which = if routine(x) { Which::All } else { Which::Lift };
         if which == Which::Lift {
             large.push(x.algo.path);
@@ -314,37 +314,45 @@ const UNDECIDED: &[(&str, Claim)] = &[
 fn suite_lift_and_backend_certificates() {
     let all = accepted();
     let z3 = z3();
-    let (mut by_sim, mut undecided, mut total) = (Vec::new(), Vec::new(), 0);
-    // one algorithm's claims at a time (the unrolled ones are large), the
-    // algorithms with an undecided claim last (their queries are the
+    // each algorithm's claims built when it is proved (the unrolled ones
+    // are large); the algorithms at once (#194), but those with an
+    // undecided claim last and one at a time (their queries are the
     // largest, and the memory they leave behind is the test's peak)
     let has_undecided = |x: &&Accepted| UNDECIDED.iter().any(|(p, _)| *p == x.algo.path);
     let (late, early): (Vec<&Accepted>, Vec<&Accepted>) = all.iter().partition(has_undecided);
-    for c in early
-        .into_iter()
-        .chain(late)
-        .flat_map(|x| claims(&[x], Which::All).0)
-    {
-        let c = &c;
-        total += 1;
-        let listed = UNDECIDED
-            .iter()
-            .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
-        if listed {
-            // not run here: it proves nothing, and its queries need not
-            // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided)
-            undecided.push(format!("{} {:?}", c.sim.name, c.sim.claim));
-            continue;
+    let one = |x: &&Accepted| {
+        let (mut by_sim, mut undecided, mut total) = (Vec::new(), Vec::new(), 0);
+        for c in claims(&[*x], Which::All).0 {
+            let c = &c;
+            total += 1;
+            let listed = UNDECIDED
+                .iter()
+                .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
+            if listed {
+                // not run here: it proves nothing, and its queries need not
+                // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided)
+                undecided.push(format!("{} {:?}", c.sim.name, c.sim.claim));
+                continue;
+            }
+            if c.whole.as_ref().is_some_and(|w| proved(&z3, w, all)) {
+                continue;
+            }
+            assert!(
+                proved(&z3, &c.sim, all),
+                "{}: neither form proved",
+                c.sim.name
+            );
+            by_sim.push(c.sim.name.clone());
         }
-        if c.whole.as_ref().is_some_and(|w| proved(&z3, w, &all)) {
-            continue;
-        }
-        assert!(
-            proved(&z3, &c.sim, &all),
-            "{}: neither form proved",
-            c.sim.name
-        );
-        by_sim.push(c.sim.name.clone());
+        (by_sim, undecided, total)
+    };
+    let mut parts = recant_smt::cert_par::each(&early, one);
+    parts.extend(late.iter().map(one));
+    let (mut by_sim, mut undecided, mut total) = (Vec::new(), Vec::new(), 0);
+    for (s, u, t) in parts {
+        by_sim.extend(s);
+        undecided.extend(u);
+        total += t;
     }
     assert_eq!(
         undecided.len(),
@@ -379,8 +387,8 @@ fn opt_in_suite_undecided_claims_stay_undecided() {
             if !listed {
                 continue;
             }
-            let whole = c.whole.as_ref().is_some_and(|w| proved(&z3, w, &all));
-            let sim = whole || proved(&z3, &c.sim, &all);
+            let whole = c.whole.as_ref().is_some_and(|w| proved(&z3, w, all));
+            let sim = whole || proved(&z3, &c.sim, all);
             assert!(
                 !sim,
                 "{} {:?} proves now: take it off UNDECIDED",
@@ -448,16 +456,38 @@ const NOT_OPTIMIZED: &[(&str, &str)] = &[(
     "824,553 PISA-T instructions: with per-block costing, the incremental check and the shared next base (#185, #189, #192) `pipeline::optimize` finishes in 372 s in a debug build (to 650,953 PISA-T), about 14 times this test's other programs together; the e-graph pass takes 329 s of it (8,646 candidates, all kept, 38 ms each), most of it `Sizes::recount` emitting the changed block again in each far pass and copying the changed procedure (`Target::code`), and the candidate's own module copy (`updates::rewrite`), the next bottleneck",
 )];
 
-/// `--opt` on the suite: R-MIR word operations and PISA-T instructions
-/// before and after both passes, printed as a table; every changed block
-/// proved against its original (`rewrite`) or, when Z3 does not decide it
-/// within its limits, listed (`--opt` with Z3 would refuse that rewrite);
-/// never refuted. Both programs run as native code. Not on the
-/// [`NOT_OPTIMIZED`] algorithms.
+/// The accepted algorithm whose `--opt` run has a test of its own, so the
+/// suite's other programs run in parallel with it (#194): its pipeline
+/// alone takes most of the whole run.
+const OPT_ALONE: &str = "suite::arith::fix16_div";
+
+/// `--opt` on the suite, except [`OPT_ALONE`]: [`op_counts`].
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn suite_op_counts_with_and_without_opt() {
+    op_counts(|p| p != OPT_ALONE);
+}
+
+/// `--opt` on [`OPT_ALONE`]: [`op_counts`].
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn suite_op_counts_with_and_without_opt_alone() {
+    op_counts(|p| p == OPT_ALONE);
+}
+
+/// `--opt` on the suite's algorithms whose path `part` keeps: R-MIR word
+/// operations and PISA-T instructions before and after both passes,
+/// printed as a table; every changed block proved against its original
+/// (`rewrite`) or, when Z3 does not decide it within its limits, listed
+/// (`--opt` with Z3 would refuse that rewrite); never refuted. Both
+/// programs run as native code. Not on the [`NOT_OPTIMIZED`] algorithms.
+/// The two tests' parts are every accepted algorithm, each once.
+fn op_counts(part: fn(&str) -> bool) {
     let all = accepted();
+    assert!(
+        all.iter().any(|x| x.algo.path == OPT_ALONE),
+        "{OPT_ALONE}: not accepted"
+    );
     for (p, why) in NOT_OPTIMIZED {
         assert!(all.iter().any(|x| x.algo.path == *p), "{p}: not accepted");
         println!("suite-opt: not optimized: {p}: {why}");
@@ -467,7 +497,7 @@ fn suite_op_counts_with_and_without_opt() {
     println!("| algorithm | R-MIR ops | PISA-T instructions |");
     println!("|---|---|---|");
     let listed = |x: &&Accepted| NOT_OPTIMIZED.iter().any(|(p, _)| *p == x.algo.path);
-    for x in all.iter().filter(|x| !listed(x)) {
+    for x in all.iter().filter(|x| !listed(x) && part(x.algo.path)) {
         let m = &x.lifted.module;
         let (o, _) = pipeline::optimize(m);
         let (before, after) = (cost::of(m).expect("costed"), cost::of(&o).expect("costed"));
@@ -487,14 +517,14 @@ fn suite_op_counts_with_and_without_opt() {
         if o != *m {
             runs_as_native(x, &o);
             for c in certs(m, &o, &name(x.algo)) {
-                if !proved(&z3, &c, &all) {
+                if !proved(&z3, &c, all) {
                     undecided.push(c.name);
                 }
             }
         }
     }
     println!(
-        "| all | {} → {} | {} → {} |",
+        "| all (this part) | {} → {} | {} → {} |",
         sums[0], sums[1], sums[2], sums[3]
     );
     println!("suite-opt: undecided: {undecided:?}");

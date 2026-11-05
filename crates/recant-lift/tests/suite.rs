@@ -25,7 +25,7 @@ use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
 use std::collections::{BTreeMap, BTreeSet};
-use suite::{ALGOS, Algo, Expect, algo, sweep};
+use suite::{ALGOS, Algo, Expect, algo, euclid, sweep};
 use suite_vectors::vectors;
 
 /// The iteration budget of an interpreter run (no accepted algorithm has
@@ -366,6 +366,24 @@ fn vectors_on_the_three_engines() {
     );
     assert_eq!(three + native_only + no_step, total);
     assert!(three >= 8, "{three} vectors on the three engines");
+}
+
+/// `gcd` (#198: its shift loops in place, one inside each unrolled
+/// iteration of its outer loop) on edge pairs, on the three engines
+/// forward and backward: no published vector reaches it.
+#[test]
+fn gcd_agrees_on_the_three_engines_on_edge_pairs() {
+    let _budget = recant_meter::budget!();
+    let p = "suite::arith::gcd";
+    let b = &built()[p];
+    let m = u32::MAX;
+    for (u, v) in [(0, 0), (0, 5), (7, 0), (1, 1), (3, 5), (12, 18), (48, 180)]
+        .into_iter()
+        .chain([(m, m - 1), (1 << 31, 1 << 30), (m, 1), (0x8000_0001, 3)])
+    {
+        let got = agree(algo(p), b, &[u, v]);
+        assert_eq!(got, euclid(u, v), "gcd({u}, {v})");
+    }
 }
 
 /// Every accepted algorithm on the sweep: the three engines agree, and

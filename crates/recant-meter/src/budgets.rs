@@ -168,6 +168,15 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
+        "gcd_agrees_on_the_three_engines_on_edge_pairs",
+        &[
+            (Unit::Emu, 210_000),
+            (Unit::Interp, 12_000),
+            (Unit::Compile, 1_200_000),
+            (Unit::Lift, 3_500),
+        ],
+    ),
+    (
         "vectors_on_the_three_engines",
         &[
             (Unit::Emu, 1_900_000),

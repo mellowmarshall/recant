@@ -111,7 +111,7 @@ fn fix16_div_64(a: i32, b: i32) -> i32 {
 }
 
 /// Euclid's algorithm, the reference for the binary GCD.
-fn euclid(mut a: u32, mut b: u32) -> u32 {
+pub fn euclid(mut a: u32, mut b: u32) -> u32 {
     while b != 0 {
         (a, b) = (b, a % b);
     }

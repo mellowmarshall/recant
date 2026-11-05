@@ -465,14 +465,15 @@ fn chain(m: &Module, what: &str, steps: usize) {
         cur = c;
         let what = format!("{what}: step {step}");
         assert_eq!(agree(&k, &cur, None, &what), (true, Path::Local(0)));
-        if n > 1 && !moves {
-            if let Some(&theirs) = cur.main.blocks[next].head.values().first() {
-                for (name, ok) in [(old, true), (new, false)] {
-                    let mut p = (*cur).clone();
-                    rename(&mut p, next, theirs, name);
-                    let got = agree(&k, &p, None, &what);
-                    assert_eq!(got, (ok, Path::Local(1)), "{what}: {name:?}");
-                }
+        if n > 1
+            && !moves
+            && let Some(&theirs) = cur.main.blocks[next].head.values().first()
+        {
+            for (name, ok) in [(old, true), (new, false)] {
+                let mut p = (*cur).clone();
+                rename(&mut p, next, theirs, name);
+                let got = agree(&k, &p, None, &what);
+                assert_eq!(got, (ok, Path::Local(1)), "{what}: {name:?}");
             }
         }
         for blk in 0..n {

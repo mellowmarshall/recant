@@ -83,22 +83,30 @@ impl Drop for Release {
 /// The queries being run now, by key: a lock each.
 type Running = Mutex<HashMap<String, Arc<Mutex<()>>>>;
 
-/// [`one_at_a_time`]'s table.
-static RUNNING: std::sync::LazyLock<Running> = std::sync::LazyLock::new(Running::default);
+/// [`one_at_a_time`]'s table, built once per process. It holds locks
+/// only, no work or answer, so it charges no account
+/// ([`recant_meter::Once`]).
+static RUNNING: recant_meter::Once<Running> = recant_meter::Once::new();
 
 /// `f`, while no other thread of this process runs `f` for `key`. A
 /// thread that waited runs `f` after the other one, which then finds the
 /// answer the other one kept.
 pub fn one_at_a_time<R>(key: &str, f: impl FnOnce() -> R) -> R {
     let lock = {
-        let mut t = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut t = RUNNING
+            .get_or_init(Running::default)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         t.entry(key.to_string()).or_default().clone()
     };
     let r = {
         let _held = lock.lock().unwrap_or_else(PoisonError::into_inner);
         f()
     };
-    let mut t = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut t = RUNNING
+        .get_or_init(Running::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     // the last holder removes the entry, its own share dropped under the
     // table's lock: the table holds only queries run now
     drop(lock);

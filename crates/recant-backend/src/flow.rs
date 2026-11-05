@@ -39,7 +39,7 @@ use crate::op::{Op, inverse};
 use crate::regs::{LINK_WORDS, Layout, link, stack};
 use crate::select::{Mode, Sel};
 use crate::spill::{V, assign};
-use crate::{Error, Target};
+use crate::{At, Error, Step, Target};
 use recant_mir::ir::{Block, Expr, Fork, Instr, Label, Link, Proc, Value};
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -65,6 +65,8 @@ pub struct Emitted {
     /// The label pairs `(P_sL, P_tL)` of every near `BNZ` or `CBNZ`, whose
     /// distance must fit their offset field ([`crate::far::fixpoint`]).
     pub shorts: Vec<(String, String)>,
+    /// The rule instances of every statement and condition code.
+    pub steps: Vec<Step>,
 }
 
 /// The code of one procedure.
@@ -86,6 +88,9 @@ pub struct ProcCode<'a> {
     shorts: Vec<(String, String)>,
     /// The value in each variable register, in the block being emitted.
     slots: Vec<Value>,
+    /// The R-MIR index of the block being emitted.
+    block: usize,
+    steps: Vec<Step>,
 }
 
 /// One line of code: an optional asm label and an instruction.
@@ -137,14 +142,17 @@ impl<'a> ProcCode<'a> {
             far,
             shorts: Vec::new(),
             slots: Vec::new(),
+            block: 0,
+            steps: Vec::new(),
         };
         for (k, at) in order.iter().enumerate() {
             let b = c.blocks[k];
+            c.block = *at;
             c.head(&b.head)?;
             // where the block's own code starts (cut points, crate README)
             _ = writeln!(c.out, "{}:", target.body(*at));
-            for i in &b.body {
-                c.instr(i)?;
+            for (j, i) in b.body.iter().enumerate() {
+                c.instr(j, i)?;
             }
             c.tail(&b.tail)?;
         }
@@ -153,6 +161,7 @@ impl<'a> ProcCode<'a> {
             links: c.links,
             slots: c.temp_slots,
             shorts: c.shorts,
+            steps: c.steps,
         })
     }
 
@@ -257,10 +266,20 @@ impl<'a> ProcCode<'a> {
         Ok(a.ops)
     }
 
-    fn ops(&mut self, ops: &[Op]) {
+    /// The code of a step at `at` of the block being emitted: its asm
+    /// label ([`Target::step`]), then the operations, recorded as rule
+    /// instances.
+    fn step(&mut self, at: At, ops: &[Op]) {
+        _ = writeln!(self.out, "{}:", self.target.step(self.block, at));
         for o in ops {
             _ = writeln!(self.out, "{o}");
         }
+        self.steps.push(Step {
+            target: self.target,
+            block: self.block,
+            at,
+            insts: ops.iter().map(|o| o.inst()).collect(),
+        });
     }
 
     /// The register of a live value.
@@ -305,7 +324,7 @@ impl<'a> ProcCode<'a> {
                 if let Link::Fork(f) = &self.blocks[self.src[l]].tail {
                     let plan = self.plan(f.labels);
                     let code = self.cond_code(f, &plan)?;
-                    self.ops(&inverse(&code));
+                    self.step(At::Head, &inverse(&code));
                 }
             }
             Link::Fork(g) => {
@@ -323,7 +342,7 @@ impl<'a> ProcCode<'a> {
                     line(&mut self.out, Some(&t), &format!("CBNZ {cond}, {s}"));
                     self.shorts.push((s, t));
                 }
-                self.ops(&inverse(&code));
+                self.step(At::Head, &inverse(&code));
             }
         }
         Ok(())
@@ -354,7 +373,7 @@ impl<'a> ProcCode<'a> {
                 if let Link::Fork(g) = &self.blocks[self.dst[l]].head {
                     let plan = self.plan(g.labels);
                     let code = self.cond_code(g, &plan)?;
-                    self.ops(&code);
+                    self.step(At::Tail, &code);
                 }
                 if !self.falls(*l) {
                     let (s, t) = (self.asm('s', *l), self.asm('t', *l));
@@ -364,7 +383,7 @@ impl<'a> ProcCode<'a> {
             Link::Fork(f) => {
                 let plan = self.plan(f.labels);
                 let code = self.cond_code(f, &plan)?;
-                self.ops(&code);
+                self.step(At::Tail, &code);
                 let (s, t) = (self.asm('s', plan.jump), self.asm('t', plan.jump));
                 let other = plan.other.map(|o| (self.asm('s', o), self.asm('t', o)));
                 if self.far.contains(&s) {
@@ -382,20 +401,20 @@ impl<'a> ProcCode<'a> {
         Ok(())
     }
 
-    fn instr(&mut self, i: &Instr) -> Result<(), Error> {
+    fn instr(&mut self, j: usize, i: &Instr) -> Result<(), Error> {
         match i {
             Instr::Update { op, dst, src, e } => {
                 let k = self.reg(*src);
                 let slots = self.slots.clone();
                 let reg = move |v: Value| V::Var(slots.iter().position(|w| *w == v).unwrap_or(0));
                 let code = self.select(&reg, |s| s.update(*op, V::Var(k), e))?;
-                self.ops(&code);
+                self.step(At::Stmt(j), &code);
                 self.slots[k] = *dst;
             }
             Instr::Swap { dst, src } => {
                 let (a, b) = (self.reg(src.0), self.reg(src.1));
                 let code = self.assign(&[Op::Swap(V::Var(a), V::Var(b))])?;
-                self.ops(&code);
+                self.step(At::Stmt(j), &code);
                 self.slots[a] = dst.0;
                 self.slots[b] = dst.1;
             }

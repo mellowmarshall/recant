@@ -105,6 +105,7 @@ pub fn rule(r: &Rule, drop: Option<usize>) -> Result<Certificate, EncodeError> {
     let premises = s.clone();
     s.assert_named("rule_fails", &not(&claim));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::Rule,
         name,
         query: two_checks(&premises, &s),

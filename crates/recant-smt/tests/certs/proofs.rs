@@ -241,6 +241,7 @@ fn a_wrong_invert_claim_is_refuted_with_a_real_counterexample() {
         name: "the quarter round as its own inverse".to_string(),
         query: s.text().to_string(),
         inputs: x,
+        lemmas: Vec::new(),
     };
     let Outcome::Refuted(cex) = cert::prove(&z3(), &wrong).expect("decided").outcome else {
         panic!("the wrong claim is not refuted");

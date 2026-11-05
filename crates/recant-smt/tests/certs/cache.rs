@@ -36,6 +36,7 @@ fn answers(a: &[&str]) -> Vec<String> {
 fn small() -> Certificate {
     let decl = "(declare-const x (_ BitVec 8))\n";
     Certificate {
+        lemmas: Vec::new(),
         claim: Claim::Rule,
         name: "x ^ x = 0".into(),
         query: format!(

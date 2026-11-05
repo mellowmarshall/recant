@@ -17,6 +17,10 @@
 //!   run at once never read half an entry. An entry ends with the SHA-256
 //!   of the rest: one that does not match, or that holds anything but the
 //!   four answers, is corrupt and ignored, and its query runs again.
+//! - The cache is bounded ([`MAX_BYTES`], #170): the first
+//!   [`Cache::standard`] of a process trims it to 3/4 of the bound when it
+//!   is past it, removing the least recently used entries first (an entry
+//!   used is touched). A removed entry costs a solver run, not an answer.
 //! - The entry keeps the query, so [`audit`] (the declared audit run)
 //!   runs every decided entry again, with no cache, and requires the same
 //!   answers. The normal run does not recheck.
@@ -31,6 +35,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// means changes (the entry's form, or how [`crate::cert::prove`] runs or
 /// reads a query), so every older entry misses.
 pub const CHECKER_VERSION: u32 = 1;
+
+/// The most bytes of entries the cache keeps ([`Cache::trim`]).
+pub const MAX_BYTES: u64 = 1 << 30;
 
 /// The answers an entry may hold: the decided ones, then the undecided.
 const ANSWERS: [&str; 4] = ["sat", "unsat", "unknown", "timeout"];
@@ -113,7 +120,44 @@ impl Cache {
     /// The cache of the pinned solver: `cert-cache` under the tools
     /// directory.
     pub fn standard() -> Cache {
-        Cache::at(&solver::tools_dir().join("cert-cache"), &solver::pin())
+        static TRIM: std::sync::Once = std::sync::Once::new();
+        let c = Cache::at(&solver::tools_dir().join("cert-cache"), &solver::pin());
+        TRIM.call_once(|| _ = c.trim(MAX_BYTES));
+        c
+    }
+
+    /// Keep at most `max` bytes of entries: when they are more, remove
+    /// the least recently used (by modification time, which a use
+    /// touches) until they are at most 3/4 of `max`. Gives the entries
+    /// removed.
+    pub fn trim(&self, max: u64) -> usize {
+        let Ok(dir) = std::fs::read_dir(&self.dir) else {
+            return 0;
+        };
+        let mut all: Vec<(std::time::SystemTime, u64, PathBuf)> = dir
+            .filter_map(|e| {
+                let e = e.ok()?;
+                let m = e.metadata().ok()?;
+                let smt2 = e.path().extension().is_some_and(|x| x == "smt2");
+                smt2.then(|| Some((m.modified().ok()?, m.len(), e.path())))?
+            })
+            .collect();
+        let mut total: u64 = all.iter().map(|(_, n, _)| n).sum();
+        if total <= max {
+            return 0;
+        }
+        all.sort();
+        let mut removed = 0;
+        for (_, n, path) in all {
+            if total <= max / 4 * 3 {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total -= n;
+                removed += 1;
+            }
+        }
+        removed
     }
 
     /// The cache in `dir`, for the solver pinned as `pin`.
@@ -156,9 +200,18 @@ impl Cache {
     /// entry that is not corrupt and whose header and query are exactly
     /// these.
     pub fn lookup(&self, query: &str, secs: u32) -> Option<Vec<String>> {
-        let text = std::fs::read_to_string(self.path(&self.key(query, secs))).ok()?;
+        let path = self.path(&self.key(query, secs));
+        let text = std::fs::read_to_string(&path).ok()?;
         let e = read(&text)?;
-        (e.header == self.header(secs) && e.query == query).then_some(e.answers)
+        let hit = e.header == self.header(secs) && e.query == query;
+        if hit {
+            // a use: the entry is the most recently used ([`Cache::trim`])
+            let now = std::time::SystemTime::now();
+            if let Ok(f) = std::fs::File::options().write(true).open(&path) {
+                f.set_modified(now).ok();
+            }
+        }
+        hit.then_some(e.answers)
     }
 
     /// Keep `answers` for `query` with the limit `secs`: written to a

@@ -2,8 +2,8 @@
 //! the suite's table says lifts (`crates/recant-lift/tests/support/
 //! suite.rs`, the one table) gets its lift certificate (`lift` when its IR
 //! is loop-free, `lift-sim` when it has a loop) and its backend
-//! certificates (`backend` and `backend-back`, or `backend-sim` and
-//! `backend-back-sim` with a loop), proved by Z3 (the audit run checks the
+//! certificates (`backend-sim` with the structural check, #170; and
+//! `backend-back`, or `backend-back-sim` with a loop), proved by Z3 (the audit run checks the
 //! kept answers again). `--opt` on the suite: the op counts before and after
 //! (printed for the record), each optimized program proved against its
 //! original by the `rewrite` certificate, and run against native code on
@@ -146,8 +146,10 @@ fn claims(all: &[&Accepted], which: Which) -> (Vec<Forms>, usize, usize) {
             });
         }
         if matches!(which, Which::Backend | Which::All) {
+            // the structural form only: the whole-run form is the audit
+            // run's cross-check (tests/backend_audit.rs)
             out.push(Forms {
-                whole: whole(&|| backend_cert::backend(&c, p, &n).map_err(|e| s(&e))),
+                whole: None,
                 sim: or(sim_backend::backend(&c, p, &n).map_err(|e| s(&e))),
             });
         }
@@ -246,7 +248,8 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
         let (a, l, g) = claims(&[x], which);
         (n, looped, big) = (n + a.len(), looped + l, big + g);
         if x.lifted.headers.is_empty() {
-            free_claims += a.len();
+            // the backend claim has no whole-run form here (the audit run's)
+            free_claims += a.len() - usize::from(which == Which::All);
         }
         wholes += a.iter().filter(|c| c.whole.is_some()).count();
         let first = digest(&a);

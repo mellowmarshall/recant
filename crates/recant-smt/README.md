@@ -27,6 +27,7 @@ it).
 | `cert` | The certificates: build, prove (each query once, with one short limit) |
 | `cert_cache`, `sha256` | The certificate cache: every answer kept under the tools directory, by the SHA-256 of the query, the pin, the limit and the checker version; its audit run |
 | `backend_cert` | The backend certificates |
+| `backend_rules`, `backend_struct`, `backend_terms` | The structural backend check (#170): the lowering-rule lemmas, the per-program check against the backend's recorded rule instances, its normal-form terms |
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back` | A backend segment's forward claim, and its backward claim |
@@ -305,7 +306,10 @@ of the entry's header (the checker version
 `cert_cache::CHECKER_VERSION`, the solver pin: its version and binary
 SHA-256 from `scripts/smt/z3.pin`, and the limit) and the exact query
 text. An entry is used only when its header and its query are exactly
-the ones asked for. An undecided answer (`unknown`, `timeout`) is kept
+the ones asked for. The cache is bounded by `cert_cache::MAX_BYTES`
+(1 GiB, #170): the first `Cache::standard` of a process removes the least
+recently used entries (a use touches an entry) down to 3/4 of it when it
+is past it; a removed entry costs a solver run, never an answer. An undecided answer (`unknown`, `timeout`) is kept
 too, so a slow query is not paid for again: it stays undecided until its
 text, the pin, the limit or the checker version changes. A kept undecided
 answer is still no proof. A `timeout` kept from a loaded machine stays
@@ -704,6 +708,69 @@ program) is refuted, and the interpreter and Bend 2 show it wrong; a call
 summary that matched any call of the procedure would prove it. Negative
 control: the quarter round's R-MIR against its inverse's terms is refuted
 by both certificates.
+
+## The structural backend check (`backend_rules`, `backend_struct`, issue #170)
+
+The Bend lesson: check a proof that is given, never search for one.
+
+**The rules, stated once.** `recant_backend::rules::RULES` is the one
+table of the backend's straight-line code: 20 rules (`add`, `andx`,
+`not`, `rotlv`, `exch`, ...), each with the roles of its operands, its
+R-MIR meaning (`d op= e`, a negation, a swap or a spill move) and its
+PISA-T template. The backend emits an operation as its rule's template
+(`Op::text`), and records the rule instances of every statement and
+condition code it emits (`Compiled::steps`): the proof term.
+
+**Each rule proved once** (`backend_rules::lemma`, claim `BackendRule`).
+A lemma is about a canonical instance: the rule, its immediate, and its
+registers renamed r1, r2, ... in order (r0 stays r0). From any machine
+(every register free, the temporaries 0), the instance's words, read with
+the spec's encoding, reach their end on every path with the meaning in
+the target and every other register unchanged. That a lemma holds under
+every renaming of r1..r29, and that `exch`'s (proved at data address 1)
+holds at every frame address, is taken from the spec (PISA-T's data
+instructions treat registers and data words alike), not from a solver.
+The suite's programs use 182 canonical instances; cold, they prove in
+3.7 s of solver time in all, warm from the cache in no time.
+
+**The per-program check, no solver** (`backend_struct::check`). For
+every code and every block: every update and swap has exactly one step,
+and so has every piece of condition code; the steps lie end to end from
+the block's body label (a call is its three words); each instance cites a
+rule of the table with fitting operands, its temporaries distinct and 0,
+no r30 or r31; the program's words at its place are its canonical
+instance's words, field by field as the spec decodes them, under the
+renaming; and the instances' meanings, run in order on normal-form terms
+(`backend_terms`: sums and exclusive-ors as sorted combinations, the
+other operators with sorted operands where they commute, constants folded
+by `recant_mir::eval`), end with the statement's result in the homes and
+every other register and data word as at the start (a condition code:
+the condition, or its negation, in the condition register, or that
+register 0 again). A spill move's address must be a constant frame word.
+Two terms are equal only when their normal forms are: the check may
+refuse a correct program (it refuses none of the 49), never pass a wrong
+one. On the 49 compiled programs: 1,644 steps, 114,079 instances, 0.5 s.
+
+**Composed with the simulation.** `sim_backend::backend` runs the
+structural check first, and then each statement's code as its effect on
+the homes (`backend_struct::Span`): the `sim_call::Segment` hook replaces
+the words of a span by the R-MIR update when the machine meets the
+span's start (BR 0, every register and frame word but the homes, r30 and
+r31 0). Z3 is left with the control flow (branches and come-froms,
+condition code, calls, entry and exit, the stack). `backend-back-sim`
+runs every word (a backward run from a span's effect does not fold back
+to the start's words).
+
+**The cross-check.** The whole-function `backend` and `backend-back` and
+the word-by-word `backend-sim` (`sim_backend::backend_words`) left the
+solver suite for the audit run: `cargo test -p recant-smt --test
+backend_audit -- --ignored --nocapture` (its own binary, a declared
+opt-in). On every compiled program, the structural check passes and so
+do they.
+
+**Not covered by the structural check.** The flow code (the
+`BNZ`/`CBNZ` pairs and their far forms, the call sites, the entry and
+exit, `main`'s stack start): `backend-sim` covers it with Z3.
 
 ## The rewrite certificate (`rewrite_cert`, issue #150)
 

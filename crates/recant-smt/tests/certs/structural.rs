@@ -1,0 +1,192 @@
+//! The structural backend check (#170) on the real programs: every compiled
+//! program (each example procedure as `main`, each lifted function, loops,
+//! recursion and spilling included) passes against the steps its backend
+//! recorded, and its near misses are refused; the rule lemmas it relies on
+//! are proved by Z3 (needs Z3, scripts/smt/setup.sh).
+
+use crate::proofs::prove_all;
+use crate::support::{Built, compiled_examples, compiled_lifted};
+use recant_backend::rules::{Inst, Meaning, RULES, rule};
+use recant_backend::{At, Step};
+use recant_mir::ir::{BinOp, Expr, UpdateOp, Value};
+use recant_mir::wf;
+use recant_smt::backend_rules::{lemma, lemma_with};
+use recant_smt::backend_struct::{Report, check, check_steps};
+use recant_smt::cert::{self, Certificate, Outcome};
+use std::collections::BTreeSet;
+use std::time::Instant;
+
+/// Every compiled program.
+fn all() -> Vec<Built> {
+    let mut all = compiled_examples();
+    all.extend(compiled_lifted());
+    all
+}
+
+/// The check of `b` against `steps`.
+fn checked(b: &Built, steps: &[Step]) -> Result<Report, String> {
+    let c = wf::check(&b.module).expect("checked");
+    check_steps(&c, &b.compiled, steps)
+}
+
+/// Every compiled program passes, and the canonical instances it relies
+/// on.
+fn lemmas() -> BTreeSet<Inst> {
+    let mut out = BTreeSet::new();
+    let (mut steps, mut insts) = (0, 0);
+    let t = Instant::now();
+    let all = all();
+    for b in &all {
+        let c = wf::check(&b.module).expect("checked");
+        let r = check(&c, &b.compiled).unwrap_or_else(|e| panic!("{}: {e}", b.name));
+        steps += r.steps;
+        insts += r.insts;
+        out.extend(r.lemmas);
+    }
+    println!(
+        "structural: {} programs, {steps} steps, {insts} rule instances, {} lemmas of {} rules, {:.2} s",
+        all.len(),
+        out.len(),
+        RULES.len(),
+        t.elapsed().as_secs_f64()
+    );
+    out
+}
+
+#[test]
+fn every_compiled_program_passes_the_structural_check() {
+    let l = lemmas();
+    let rules: BTreeSet<&str> = l.iter().map(|i| i.rule.as_str()).collect();
+    assert!(rules.len() >= 15, "rules in use: {rules:?}");
+}
+
+/// The first program with a step holding an instance of rule `name`, and
+/// where.
+fn with_rule(all: &[Built], name: &str) -> (usize, usize, usize) {
+    for (p, b) in all.iter().enumerate() {
+        for (s, st) in b.compiled.steps.iter().enumerate() {
+            if let Some(i) = st.insts.iter().position(|i| i.rule == name) {
+                return (p, s, i);
+            }
+        }
+    }
+    panic!("no instance of {name}");
+}
+
+/// Near misses on real programs: a step that cites the wrong rule, a rule
+/// not in the table, wrong operand registers, a wrong immediate, a step
+/// dropped, a step that is not the backend's, and a step moved to another
+/// statement. Each is refused.
+#[test]
+fn near_misses_of_the_steps_are_refused() {
+    let all = all();
+    let mut misses: Vec<(&str, usize, Vec<Step>)> = Vec::new();
+    let mut edit = |what, name: &str, f: &dyn Fn(&mut Inst)| {
+        let (p, s, i) = with_rule(&all, name);
+        let mut steps = all[p].compiled.steps.clone();
+        f(&mut steps[s].insts[i]);
+        misses.push((what, p, steps));
+    };
+    edit("andx cited as orx", "andx", &|i| i.rule = "orx".into());
+    edit("add cited as sub", "add", &|i| i.rule = "sub".into());
+    edit("rotlv cited as rotrv", "rotlv", &|i| {
+        i.rule = "rotrv".into()
+    });
+    edit("a rule not in the table", "xor", &|i| {
+        i.rule = "xor2".into()
+    });
+    edit("andx operands a and b swapped", "andx", &|i| {
+        i.regs.swap(1, 2)
+    });
+    edit("sltux operands a and b swapped", "sltux", &|i| {
+        i.regs.swap(1, 2)
+    });
+    edit("xor target and source swapped", "xor", &|i| {
+        i.regs.swap(0, 1)
+    });
+    edit("mac with its first operand as its second", "mac", &|i| {
+        i.regs[2] = i.regs[1]
+    });
+    edit("addi with another immediate", "addi", &|i| i.k ^= 1);
+    edit("not with its temporary as its target", "not", &|i| {
+        i.regs[0] = i.regs[2]
+    });
+    let (p, _, _) = with_rule(&all, "xor");
+    let mut dropped = all[p].compiled.steps.clone();
+    dropped.retain(|s| !matches!(s.at, At::Stmt(_)) || s.insts.is_empty());
+    misses.push(("statement steps dropped", p, dropped));
+    let mut moved = all[p].compiled.steps.clone();
+    let k = moved
+        .iter()
+        .position(|s| s.at == At::Stmt(0))
+        .expect("a statement");
+    moved[k].at = At::Stmt(1000);
+    misses.push(("a step at a statement that is not there", p, moved));
+    for (what, p, steps) in &misses {
+        let b = &all[*p];
+        assert!(
+            checked(b, &b.compiled.steps).is_ok(),
+            "{}: the program's own steps",
+            b.name
+        );
+        match checked(b, steps) {
+            Ok(_) => panic!("{what} ({}): passed", b.name),
+            Err(e) => println!("refused: {what} ({}): {e}", b.name),
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn backend_rule_lemmas_are_proved() {
+    let l = lemmas();
+    let certs: Vec<Certificate> = l
+        .iter()
+        .map(|i| lemma(i).unwrap_or_else(|e| panic!("{i:?}: {e}")))
+        .collect();
+    let n = prove_all("backend-rule", &certs, &|_, _| String::new());
+    assert_eq!(n, l.len());
+}
+
+/// A wrong rule is refuted: `ANDX` code with `ORX`'s meaning, `ADD` code
+/// with `SUB`'s, and `rotlv` code (a rotation by a register) with a
+/// right rotation.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn wrong_backend_rules_are_refuted() {
+    let r = |n: u32| recant_emu::isa::Reg::from_bits(n);
+    let lt = |_| {
+        Expr::Bin(
+            BinOp::Or,
+            Box::new(Expr::Val(Value(0))),
+            Box::new(Expr::Val(Value(1))),
+        )
+    };
+    let sub = |_| Expr::Val(Value(0));
+    let cases = [
+        (
+            "andx",
+            vec![r(1), r(2), r(3)],
+            Meaning::Update(UpdateOp::Xor, lt),
+        ),
+        ("add", vec![r(1), r(2)], Meaning::Update(UpdateOp::Sub, sub)),
+        (
+            "rotlv",
+            vec![r(1), r(2), r(3), r(4)],
+            Meaning::Update(UpdateOp::Rotr, sub),
+        ),
+    ];
+    let z3 = crate::support::z3();
+    for (name, regs, meaning) in cases {
+        let mut wrong = *rule(name).expect("in the table");
+        wrong.meaning = meaning;
+        let c = lemma_with(&wrong, &Inst::of(name, regs, 0)).expect("built");
+        let v = cert::prove(&z3, &c).expect("decided");
+        assert!(
+            matches!(v.outcome, Outcome::Refuted(_)),
+            "{name}: {:?}",
+            v.outcome
+        );
+        println!("refuted: {name} with a wrong meaning");
+    }
+}

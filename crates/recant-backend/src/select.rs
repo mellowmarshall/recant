@@ -8,21 +8,25 @@
 //! that holds 0, used, and uncomputed by the inverse of its code, so it
 //! holds 0 again when the code ends.
 //!
+//! The code of each operation is its lowering rule's template
+//! ([`crate::rules::RULES`]); this table says which rules each update
+//! selects.
+//!
 //! | Update | Selection |
 //! |---|---|
 //! | `x += y`, `x -= y` | `ADD`, `SUB` |
 //! | `x += k`, `x -= k` | `ADDI x, ±k` when ±k is in -32767..=32767 (nothing for 0) |
 //! | `x += y * z`, `x -= y * z` | `MAC x, y, z`; `NEG x; MAC x, y, z; NEG x` |
 //! | `x += a + b`, `x += a - b` | the two parts in turn (also for `-=`) |
-//! | `x ^= y`, `x ^= k` | `XOR`; `XORI` (k < 2^16), else `ROTL x, 16; XORI x, k >> 16; ROTR x, 16; XORI x, k & 0xffff` |
+//! | `x ^= y`, `x ^= k` | `xor`; `xori` (k < 2^16), else `xorhi` (k >> 16) then `xori` (k & 0xffff) |
 //! | `x ^= a ^ b` | the two parts in turn |
 //! | `x ^= y & z`, `y \| z`, `y < z` | `ANDX`, `ORX`, `SLTUX` |
 //! | `x ^= y << k`, `y >> k` | `SLLX`, `SRLX` (k < 32; nothing for k ≥ 32) |
-//! | `x ^= !y` | `XORI w, 1; SLTUX x, y, w; XORI w, 1` (y <ᵤ 1) |
+//! | `x ^= !y` | `not` (y <ᵤ 1, with a temporary w) |
 //! | `x ^= a == b` | `u := a ^ b`, then as `!u` |
 //! | `x ^= !!a`, `x ^= !(a == b)` | `SLTUX x, r0, u` (0 <ᵤ u) |
 //! | `x rotl= k`, `x rotr= k` | `ROTL x, k mod 32`, `ROTR` (nothing for k mod 32 = 0) |
-//! | `x rotl= e` | per amount bit i: `XORI m, 2^i; ANDX c, a, m; XOR c, m; BNZ c, 2; ROTL x, 2^i; CBNZ c, 2; XOR c, m; ANDX c, a, m; XORI m, 2^i` |
+//! | `x rotl= e`, `x rotr= e` | `rotlv`, `rotrv`: per amount bit i, a conditional `ROTL x, 2^i` (temporaries m and c) |
 //!
 //! An operand that is not a variable is computed into a temporary first;
 //! any other `x += e` computes `e` into a temporary and adds it.
@@ -187,17 +191,7 @@ impl<'a> Sel<'a> {
     fn xor_lit(&mut self, d: V, k: u32) {
         let (hi, lo) = ((k >> 16) as u16, k as u16);
         if hi != 0 {
-            self.push(Op::Rot {
-                d,
-                left: true,
-                sh: 16,
-            });
-            self.push(Op::Xori(d, hi));
-            self.push(Op::Rot {
-                d,
-                left: false,
-                sh: 16,
-            });
+            self.push(Op::XorHi(d, hi));
         }
         if lo != 0 {
             self.push(Op::Xori(d, lo));
@@ -207,9 +201,7 @@ impl<'a> Sel<'a> {
     /// `d ^= (u == 0)`, as `d ^= u <ᵤ 1`.
     fn not_into(&mut self, d: V, u: V) {
         let w = self.alloc();
-        self.push(Op::Xori(w, 1));
-        self.push(Op::Sltux(d, u, w));
-        self.push(Op::Xori(w, 1));
+        self.push(Op::Not(d, u, w));
         self.free();
     }
 
@@ -336,19 +328,7 @@ impl<'a> Sel<'a> {
         self.with1(e, |s, a| {
             let m = s.alloc();
             let c = s.alloc();
-            for i in 0..5 {
-                let bit = 1u16 << i;
-                // c = 0 exactly when bit i of the amount is set
-                let mark = [Op::Xori(m, bit), Op::Andx(c, a, m), Op::Xor(c, m)];
-                s.out.extend(mark);
-                s.push(Op::CondRot {
-                    c,
-                    d,
-                    left,
-                    sh: u32::from(bit),
-                });
-                s.out.extend(inverse(&mark));
-            }
+            s.push(Op::RotV { d, a, m, c, left });
             s.free();
             s.free();
         })

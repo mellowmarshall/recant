@@ -1,0 +1,201 @@
+//! The terms of the structural backend check ([`crate::backend_struct`]):
+//! 32-bit words over opaque atoms, built only by constructors that keep
+//! them in a normal form. Two terms in normal form that are equal as data
+//! are equal as words; two that differ may still be equal words, and then
+//! the check refuses (it is incomplete, never unsound).
+//!
+//! The normal form uses only identities of 32-bit words: `+` and `^` are
+//! commutative and associative, `x + -x = 0` and `x ^ x = 0`, a sum is a
+//! constant plus a combination of terms with nonzero coefficients, and an
+//! exclusive or is a constant and a set of terms; `&`, `|` and `*` are
+//! commutative (their operands are sorted); `a == b` is `!(a ^ b)`;
+//! `0 <ᵤ x` is `!!x`; a shift by 32 or more is 0 and by 0 is the word
+//! itself; a rotation by a constant turns by its low 5 bits, by 0 not at
+//! all. Constants fold by R-MIR's own evaluation (`recant_mir::eval`).
+
+use recant_mir::eval::{apply, eval};
+use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
+
+/// A word, in normal form.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum T {
+    /// A constant.
+    Const(u32),
+    /// An opaque word: a variable's word at the start of a step.
+    Atom(u32),
+    /// `k + Σ c·t`: no term a constant or a sum, sorted, no coefficient 0;
+    /// not a lone term with coefficient 1 and k = 0.
+    Sum(u32, Vec<(T, u32)>),
+    /// `k ^ t1 ^ t2 ...`: no term a constant or an exclusive or, sorted,
+    /// each once; not a lone term with k = 0.
+    Xor(u32, Vec<T>),
+    /// A binary operator of R-MIR other than `+`, `-`, `^` and `==` (its
+    /// [`op_code`]), its operands sorted when it commutes.
+    Bin(u8, Box<T>, Box<T>),
+    /// `a == 0`, as 1 or 0.
+    Not(Box<T>),
+    /// A shift (left when `true`) by 1 to 31.
+    Shift(bool, Box<T>, u32),
+    /// A rotation (left when `true`) by the low 5 bits of the amount; a
+    /// constant amount is 1 to 31.
+    Rot(bool, Box<T>, Box<T>),
+}
+
+/// The code of a binary operator in [`T::Bin`].
+pub fn op_code(op: BinOp) -> u8 {
+    match op {
+        BinOp::Add => 0,
+        BinOp::Sub => 1,
+        BinOp::Xor => 2,
+        BinOp::Eq => 3,
+        BinOp::And => 4,
+        BinOp::Or => 5,
+        BinOp::Lt => 6,
+        BinOp::Mul => 7,
+    }
+}
+
+fn fold(op: BinOp, a: u32, b: u32) -> u32 {
+    let e = Expr::Bin(op, Box::new(Expr::Lit(a)), Box::new(Expr::Lit(b)));
+    eval(&e, &|_| None).unwrap_or(0)
+}
+
+/// The constant and the coefficients of `t` as a sum.
+fn linear(t: &T) -> (u32, Vec<(T, u32)>) {
+    match t {
+        T::Const(k) => (*k, Vec::new()),
+        T::Sum(k, v) => (*k, v.clone()),
+        _ => (0, vec![(t.clone(), 1)]),
+    }
+}
+
+fn sum(k: u32, mut v: Vec<(T, u32)>) -> T {
+    v.sort();
+    let mut out: Vec<(T, u32)> = Vec::new();
+    for (t, c) in v {
+        match out.last_mut() {
+            Some((u, d)) if *u == t => *d = d.wrapping_add(c),
+            _ => out.push((t, c)),
+        }
+    }
+    out.retain(|(_, c)| *c != 0);
+    match (k, out.as_slice()) {
+        (_, []) => T::Const(k),
+        (0, [(t, 1)]) => t.clone(),
+        _ => T::Sum(k, out),
+    }
+}
+
+/// `a + b`.
+pub fn add(a: &T, b: &T) -> T {
+    let ((ka, mut va), (kb, vb)) = (linear(a), linear(b));
+    va.extend(vb);
+    sum(ka.wrapping_add(kb), va)
+}
+
+/// `c · a`.
+pub fn scale(a: &T, c: u32) -> T {
+    let (k, v) = linear(a);
+    sum(
+        k.wrapping_mul(c),
+        v.into_iter().map(|(t, d)| (t, d.wrapping_mul(c))).collect(),
+    )
+}
+
+/// `a ^ b`.
+pub fn xor(a: &T, b: &T) -> T {
+    let parts = |t: &T| match t {
+        T::Const(k) => (*k, Vec::new()),
+        T::Xor(k, v) => (*k, v.clone()),
+        _ => (0, vec![t.clone()]),
+    };
+    let ((ka, mut va), (kb, vb)) = (parts(a), parts(b));
+    va.extend(vb);
+    va.sort();
+    let mut out: Vec<T> = Vec::new();
+    for t in va {
+        if out.last() == Some(&t) {
+            out.pop();
+        } else {
+            out.push(t);
+        }
+    }
+    let k = ka ^ kb;
+    match (k, out.as_slice()) {
+        (_, []) => T::Const(k),
+        (0, [t]) => t.clone(),
+        _ => T::Xor(k, out),
+    }
+}
+
+/// `!a`: 1 when `a` is 0, else 0.
+pub fn not(a: &T) -> T {
+    match a {
+        T::Const(k) => T::Const(u32::from(*k == 0)),
+        _ => T::Not(Box::new(a.clone())),
+    }
+}
+
+/// `a op b`.
+pub fn bin(op: BinOp, a: &T, b: &T) -> T {
+    match op {
+        BinOp::Add => return add(a, b),
+        BinOp::Sub => return add(a, &scale(b, u32::MAX)),
+        BinOp::Xor => return xor(a, b),
+        BinOp::Eq => return not(&xor(a, b)),
+        _ => {}
+    }
+    if let (T::Const(x), T::Const(y)) = (a, b) {
+        return T::Const(fold(op, *x, *y));
+    }
+    if op == BinOp::Lt && *a == T::Const(0) {
+        return not(&not(b));
+    }
+    let (a, b) = match op {
+        BinOp::Lt => (a, b),
+        _ => (a.min(b), a.max(b)),
+    };
+    T::Bin(op_code(op), Box::new(a.clone()), Box::new(b.clone()))
+}
+
+/// `a << k` or `a >> k`.
+pub fn shift(op: ShiftOp, a: &T, k: u32) -> T {
+    match (a, k) {
+        (_, 32..) => T::Const(0),
+        (_, 0) => a.clone(),
+        (T::Const(x), _) => {
+            let e = Expr::Shift(op, Box::new(Expr::Lit(*x)), k);
+            T::Const(eval(&e, &|_| None).unwrap_or(0))
+        }
+        _ => T::Shift(op == ShiftOp::Left, Box::new(a.clone()), k),
+    }
+}
+
+/// `h op k` for an update operator.
+pub fn update(op: UpdateOp, h: &T, k: &T) -> T {
+    let left = match op {
+        UpdateOp::Add => return add(h, k),
+        UpdateOp::Sub => return add(h, &scale(k, u32::MAX)),
+        UpdateOp::Xor => return xor(h, k),
+        UpdateOp::Rotl => true,
+        UpdateOp::Rotr => false,
+    };
+    match (h, k) {
+        (T::Const(x), T::Const(n)) => T::Const(apply(op, *x, *n)),
+        (_, T::Const(n)) if n & 31 == 0 => h.clone(),
+        (_, T::Const(n)) => T::Rot(left, Box::new(h.clone()), Box::new(T::Const(n & 31))),
+        _ => T::Rot(left, Box::new(h.clone()), Box::new(k.clone())),
+    }
+}
+
+/// The term of `e`, each value read by `read` (`None` when one is not
+/// there).
+pub fn expr(e: &Expr, read: &dyn Fn(Value) -> Option<T>) -> Option<T> {
+    Some(match e {
+        Expr::Lit(k) => T::Const(*k),
+        Expr::Val(v) => read(*v)?,
+        Expr::Bin(op, a, b) => bin(*op, &expr(a, read)?, &expr(b, read)?),
+        Expr::Not(a) => not(&expr(a, read)?),
+        Expr::Shift(op, a, k) => shift(*op, &expr(a, read)?, *k),
+    })
+}

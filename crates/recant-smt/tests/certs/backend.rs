@@ -1,25 +1,24 @@
 //! The backend certificates on the real programs: every procedure of the
 //! examples and every lifted function that slice 1's encoder takes,
-//! compiled by `recant-backend`; `backend` and `backend-back` for each,
-//! proved by Z3 (the audit run checks the kept answers again). A refuted one fails
+//! compiled by `recant-backend`; `backend` and `backend-back` for each are
+//! built here, and proved in the audit run's cross-check
+//! (tests/backend_audit, #170): the solver suite proves the structural
+//! `backend-sim` instead. A refuted one fails
 //! with what the emulator and the interpreter do on the counterexample. A
 //! negative control on the same real code: a program against the R-MIR of
 //! its inverse is refuted, and the emulator and the interpreter confirm
 //! the counterexample. Needs Z3 for the proofs (scripts/smt/setup.sh).
 
-use crate::proofs::{prove_all, word};
+use crate::proofs::word;
 use crate::support::{Built, LIMIT, SPILLED_LIFTED, built, compiled_lifted, examples, z3};
 use recant_backend::exec::Outcome as Emu;
-use recant_backend::regs::Home;
-use recant_emu::isa::Reg;
 use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp::run;
 use recant_mir::invert;
 use recant_mir::ir::Dir;
 use recant_mir::wf;
 use recant_smt::backend_cert::{backend, backend_back};
-use recant_smt::cert::{self, Certificate, Claim, Outcome};
-use recant_smt::model::Val;
+use recant_smt::cert::{self, Certificate, Outcome};
 
 /// Fuel for the interpreter (loop-free: one unit per call level).
 const FUEL: u32 = 64;
@@ -35,69 +34,6 @@ fn certificates(all: &[Built]) -> Vec<Certificate> {
         certs.push(two);
     }
     certs
-}
-
-/// What the emulator and the interpreter do on a counterexample.
-fn confirm(all: &[Built], c: &Certificate, cex: &[(String, Val)]) -> String {
-    let Some(b) = all.iter().find(|b| b.name == c.name) else {
-        return format!("no program {}", c.name);
-    };
-    let start: Vec<u32> = (0..cex.len()).map(|i| word(cex, i)).collect();
-    let p = &b.compiled;
-    let ci = wf::check(&b.module).expect("checked");
-    let mir = run(&ci, Dir::Forward, FUEL, 0, &start);
-    let fwd = p.run(p.load(&start, EmuDir::Forward), LIMIT);
-    let back = match &fwd {
-        Emu::Done(end) => shown(p, &p.run(p.load(end, EmuDir::Backward), LIMIT)),
-        other => format!("(no clean end to run back from: {})", shown(p, other)),
-    };
-    format!(
-        "from {start:x?}: R-MIR forward {mir:x?}; recant-emu forward {}; recant-emu back {back}",
-        shown(p, &fwd)
-    )
-}
-
-/// An emulator outcome, short: the store, and every other register and
-/// data word that is not 0 (the frame's variable words included).
-fn shown(p: &recant_backend::Compiled, o: &Emu) -> String {
-    let m = match o {
-        Emu::Done(store) => return format!("Done({store:x?})"),
-        Emu::Limit => return "Limit".to_string(),
-        Emu::Unclean(m) | Emu::Assert(m) | Emu::Trap(_, m) => m,
-    };
-    let nonzero = |ws: &[u32]| -> Vec<(usize, u32)> {
-        ws.iter()
-            .copied()
-            .enumerate()
-            .filter(|(_, w)| *w != 0)
-            .collect()
-    };
-    let kind = match o {
-        Emu::Unclean(_) => "Unclean".to_string(),
-        Emu::Assert(_) => "Assert".to_string(),
-        Emu::Trap(t, _) => format!("Trap {t}"),
-        _ => String::new(),
-    };
-    format!(
-        "{kind} at pc {}, br {:x}: store {:x?}, registers [{}], data [{}]",
-        m.pc,
-        m.br,
-        p.store(m),
-        nonzero(&m.regs)
-            .iter()
-            .filter(|(r, _)| {
-                (0..p.layout.vars())
-                    .all(|i| p.layout.home(i) != Home::Reg(Reg::from_bits(*r as u32)))
-            })
-            .map(|(r, w)| format!("r{r} = {w:#x}"))
-            .collect::<Vec<_>>()
-            .join(", "),
-        nonzero(&m.mem)
-            .iter()
-            .map(|(a, w)| format!("[{a}] = {w:#x}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
 }
 
 /// Every program slice 1 accepts compiles and encodes on both sides,
@@ -156,18 +92,6 @@ fn every_lifted_function_runs_on_the_emulator_as_on_the_interpreter() {
         all.len()
     );
     assert_eq!(spilled, SPILLED_LIFTED, "spilled lifted functions");
-}
-
-#[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn backend_certificates_on_every_program_slice_1_accepts() {
-    let (all, _) = built();
-    let certs = certificates(&all);
-    let (fwd, back): (Vec<Certificate>, Vec<Certificate>) =
-        certs.into_iter().partition(|c| c.claim == Claim::Backend);
-    let check = |c: &Certificate, cex: &[(String, Val)]| confirm(&all, c, cex);
-    let n = prove_all("backend", &fwd, &check) + prove_all("backend-back", &back, &check);
-    assert_eq!(n, 2 * all.len(), "backend and backend-back certificates");
 }
 
 /// A wrong backend claim on real code: the compiled ChaCha quarter round

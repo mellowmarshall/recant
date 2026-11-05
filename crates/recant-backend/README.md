@@ -100,6 +100,13 @@ count the temporary slots, then again with the frame that holds them.
 
 ## Instruction selection
 
+The code of every straight-line operation is a lowering rule's template:
+`rules::RULES`, the one table of rules, each with its R-MIR meaning. The
+backend records the rule instances of each statement and condition code
+it emits (`Compiled::steps`, with the asm label `Target::step` where the
+code starts); recant-smt proves each rule once and checks every program
+against its steps (its README, The structural backend check).
+
 The table in `select` gives every case. In short, following the PISA-T
 column of `spec/lang/README.md`: `ADD`/`SUB` for a variable operand,
 `ADDI` for a literal that fits, `MAC` for `x += y * z` and `NEG; MAC; NEG`
@@ -110,9 +117,10 @@ parts with no temporary. `!a` is `a <ᵤ 1` (`SLTUX` with a temporary 1),
 `a == b` is `!(a ^ b)`, `!!a` and `!(a == b)` are `0 <ᵤ u` (`SLTUX` from
 r0). A rotation by a variable amount is the per-bit sequence of
 `spec/core/README.md` (nine instructions per amount bit, with a
-`BNZ`/`CBNZ` pair around `ROTL x, 2^i`). A 32-bit literal that does not fit
-an immediate is built in place: `ROTL x, 16; XORI x, hi; ROTR x, 16; XORI
-x, lo`.
+`BNZ`/`CBNZ` pair around `ROTL x, 2^i`), one rule (`rotlv`, `rotrv`), so
+spill moves never come inside it. A 32-bit literal that does not fit an
+immediate is built in place: `ROTL x, 16; XORI x, hi; ROTR x, 16` (rule
+`xorhi`), then `XORI x, lo`.
 
 ## Control flow
 

@@ -70,6 +70,9 @@ pub enum Claim {
     /// A rewrite rule of the e-graph is an identity under its conditions
     /// ([`crate::rule_cert::rule`]).
     Rule,
+    /// A lowering rule of the backend does what its R-MIR meaning says
+    /// ([`crate::backend_rules::lemma`]).
+    BackendRule,
 }
 
 /// A certificate's query, before it is proved.
@@ -84,6 +87,11 @@ pub struct Certificate {
     pub query: String,
     /// The inputs, shown as a counterexample when the claim fails.
     pub inputs: Vec<String>,
+    /// The lemmas the query takes as given (the backend rules of the
+    /// statements a structural `backend-sim` runs as their effect,
+    /// [`crate::backend_rules`]): the claim is proved only when each of
+    /// them is.
+    pub lemmas: Vec<Certificate>,
 }
 
 /// The answer to a certificate's query.
@@ -193,6 +201,7 @@ pub fn invert(c: &Checked, target: Target, name: &str) -> Result<Certificate, En
     premises.assert_named("both_runs_can_end", &and(&ends));
     s.assert_named("inverse_fails", &not(&and(&claims)));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::Invert,
         name: name.to_string(),
         query: two_checks(&premises, &s),
@@ -259,6 +268,7 @@ pub fn lift(
     }
     s.assert_named("lift_differs", &not(&and(&goal)));
     Ok(Certificate {
+        lemmas: Vec::new(),
         claim: Claim::Lift,
         name: name.to_string(),
         query: two_checks(&premises, &s),
@@ -288,7 +298,8 @@ pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
 /// abstract `timeout` or `unknown` falls through to the exact query. Each
 /// query runs once, with the limit `secs`, its answers from `cache` or
 /// kept there: when the exact form is undecided too, the claim is
-/// undecided at once (fail-fast, #160).
+/// undecided at once (fail-fast, #160). Its lemmas are decided first: one
+/// that is not proved leaves the claim undecided.
 pub fn prove_in(z3: &Z3, cache: &Cache, cert: &Certificate, secs: u32) -> Result<Verdict, String> {
     if cert.query.len() > crate::smtlib::MAX_QUERY_BYTES {
         // never run: undecided, not proved
@@ -302,9 +313,22 @@ pub fn prove_in(z3: &Z3, cache: &Cache, cert: &Certificate, secs: u32) -> Result
             abstracted: false,
         });
     }
+    let mut time = 0.0;
+    for l in &cert.lemmas {
+        let v = prove_in(z3, cache, l, secs)?;
+        time += v.secs;
+        if v.outcome != Outcome::Proved {
+            // the claim rests on a lemma that is not proved: not proved
+            return Ok(Verdict {
+                outcome: Outcome::Unknown(format!("lemma {}: {:?}", l.name, v.outcome)),
+                secs: time,
+                query: l.query.clone(),
+                abstracted: false,
+            });
+        }
+    }
     let want = proved_answers(&cert.query);
     let answers = |q: &str| cache.answers(z3, q, secs);
-    let mut time = 0.0;
     if let Some(v) = abstracted(&answers, cert, &want, &mut time)? {
         return Ok(v);
     }

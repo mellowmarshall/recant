@@ -14,17 +14,19 @@
 //! assertion when the R-MIR call stops with `SAssert`, on a full stack, or
 //! (when the R-MIR call runs out of fuel) anyhow.
 
+use crate::backend_struct::{Effect, Span};
 use crate::pisa::{Mach, PisaError, Stack};
 use crate::pisa_hook::{At, Hook, Replaced};
 use crate::pisa_word::{Bin, Cond, Val, Words};
 use crate::rmir::EncodeError;
 use crate::rmir_block::{Called, Calls};
+use crate::rmir_word::{Words as RWords, update};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
 use recant_backend::Target;
 use recant_backend::regs::{Home, LINK_WORDS, link, stack};
 use recant_emu::isa::Reg;
-use recant_mir::ir::Dir;
-use std::collections::{BTreeMap, BTreeSet};
+use recant_mir::ir::{Dir, Value};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A target's code, as a call site's summary reads it.
 #[derive(Clone, Copy, Debug)]
@@ -77,6 +79,10 @@ pub(crate) struct Segment<'a> {
     pub(crate) mem: usize,
     /// What the hook made of the calls it replaced.
     pub(crate) made: Made,
+    /// The statements' code the structural check covers, by its first
+    /// index ([`crate::backend_struct`]): run as its effect, not word by
+    /// word (empty: every word runs).
+    pub(crate) spans: &'a BTreeMap<u32, Span>,
 }
 
 /// What a [`Segment`] hook made of the calls it replaced.
@@ -108,14 +114,21 @@ pub(crate) struct Summary {
 
 impl Hook for Segment<'_> {
     fn at(&mut self, w: &mut Words, guard: &str, m: &Mach, fresh: bool) -> Result<At, PisaError> {
+        if m.calls.is_empty() {
+            if !fresh && self.cuts.contains(&m.pc) {
+                return Ok(At::Cut);
+            }
+            let run = match self.spans.get(&m.pc) {
+                Some(sp) if self.clean(m) => self.effect(w, m, sp),
+                _ => None,
+            };
+            return Ok(match run {
+                Some(r) => At::Replace(vec![(Cond::K(true), r)]),
+                None => At::Step,
+            });
+        }
         if fresh {
             return Ok(At::Step);
-        }
-        if m.calls.is_empty() {
-            return Ok(match self.cuts.contains(&m.pc) {
-                true => At::Cut,
-                false => At::Step,
-            });
         }
         match self.callees.get(&m.pc) {
             Some(c) => self.summary(w, guard, m, *c),
@@ -125,6 +138,56 @@ impl Hook for Segment<'_> {
 }
 
 impl Segment<'_> {
+    /// Does `m` meet a statement span's start: BR 0, and every register
+    /// but the homes, r30 and r31, and every frame word but the homes, 0?
+    fn clean(&self, m: &Mach) -> bool {
+        let regs = (1..30u32).filter(|r| !self.homes.contains(&Home::Reg(Reg::from_bits(*r))));
+        let words = (1..=self.frame).filter(|a| !self.homes.contains(&Home::Word(*a)));
+        m.br == 0
+            && regs.into_iter().all(|r| m.regs[r as usize] == Val::C(0))
+            && words.into_iter().all(|a| m.word(a) == Val::C(0))
+    }
+
+    /// The machine after the span `sp` from `m`: its effect on the homes
+    /// (`None` when its expression reads past the homes).
+    fn effect(&self, w: &mut Words, m: &Mach, sp: &Span) -> Option<Replaced> {
+        let get = |h: &Home| match h {
+            Home::Reg(r) => m.regs[r.index()].clone(),
+            Home::Word(a) => m.word(*a),
+        };
+        let mut out = m.clone();
+        out.pc = sp.end;
+        let mut set = |h: Home, v: Val| match h {
+            Home::Reg(r) => out.regs[r.index()] = v,
+            Home::Word(a) => _ = out.mem.insert(a, v),
+        };
+        match &sp.effect {
+            Effect::Update(op, k, e) => {
+                let env: HashMap<Value, String> = self
+                    .homes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, h)| (Value(i as u32), get(h).term()))
+                    .collect();
+                let flags = HashMap::new();
+                let words = RWords {
+                    proc: "span",
+                    env: &env,
+                    flags: &flags,
+                };
+                let e = words.expr(e).ok()?;
+                let t = update(*op, &get(&self.homes[*k]).term(), &e);
+                set(self.homes[*k], Val::T(w.s.define("st", Sort::Bv(32), &t)));
+            }
+            Effect::Swap(a, b) => {
+                let (va, vb) = (get(&self.homes[*a]), get(&self.homes[*b]));
+                set(self.homes[*a], vb);
+                set(self.homes[*b], va);
+            }
+        }
+        Some(Replaced::Run(out))
+    }
+
     fn note(&mut self, n: Note) -> Replaced {
         let made = &mut self.made;
         made.notes.push(n);

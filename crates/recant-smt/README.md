@@ -837,7 +837,8 @@ machine's memory stops with `TMem` and fails its lemma). A template names
 no register but by its roles. The test `backend_rule_lemmas_are_proved`
 proves the canonical lemmas the programs use, both directions. Over the
 whole cold solver suite the rule and backward rule lemmas went from
-17,123 texts (one per instance) to FILLME (#214).
+16,002 distinct lemmas (one per instance) to 2,404 (one per rule,
+constant and register aliasing; #214).
 The lemmas a `backend-sim` certificate rests on travel with it
 (`Certificate::lemmas`): `cert::prove_in` proves them first, and the claim
 is not proved unless they all are.

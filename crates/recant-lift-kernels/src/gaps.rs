@@ -1,10 +1,10 @@
 //! The lifter's second fixture (issue #156): real Rust for the subset
 //! that slice added (`llvm.abs`, `llvm.bitreverse`, `udiv`, `urem`) and
-//! for the loops it unrolls, with two loops it still refuses. The
-//! lifter's tests compile this file alone, as the crate `gaps` (it is no
-//! module of the fixture crate, so the fixture's functions and counts
-//! stay as they are), and call the same functions natively through
-//! `#[path]`.
+//! for the loops it unrolls, with two loops it still refuses, and two
+//! guarded panics (#212). The lifter's tests compile this file alone, as
+//! the crate `gaps` (it is no module of the fixture crate, so the
+//! fixture's functions and counts stay as they are), and call the same
+//! functions natively through `#[path]`.
 
 /// Operator coverage, `llvm.abs` with both flags: `checked_abs` (rustc
 /// emits `is_int_min_poison` true and selects 7 at INT_MIN) and an `i8`
@@ -179,4 +179,24 @@ pub fn shift_in_loop(x: u32, k: u32) -> u32 {
         x >>= 8;
     }
     acc
+}
+
+/// A guarded panic (#212): rustc guards `a / b` with a branch to `core`'s
+/// `panic_const_div_by_zero` when `b` is 0. The lifter reads the branch as
+/// a stated precondition (the panic path is never taken); native code
+/// panics there.
+#[inline(never)]
+pub fn panic_divide(a: u8, b: u8) -> u8 {
+    a / b
+}
+
+/// A guarded panic with no undefined behaviour past it (#212): native code
+/// panics when `b > a`, and only the stated precondition excludes those
+/// inputs from the lift's claims.
+#[inline(never)]
+pub fn panic_guard(a: u8, b: u8) -> u8 {
+    if b > a {
+        panic!("b > a");
+    }
+    a - b
 }

@@ -366,3 +366,99 @@ fn gaps_claims(only_undecided: bool) {
     );
     println!("gaps: {done} claims proved; undecided: {undecided:?}");
 }
+
+/// Two arguments of a fixture function.
+type Args = [u64; 2];
+
+/// The guarded panics of the fixture (#212): each function, an input
+/// native code panics on, one it does not, and the other preconditions
+/// that also exclude the panicking inputs (`panic_divide`'s guard is the
+/// one of its division, whose divisor of 0 is undefined behaviour).
+const PANICS: &[(&str, Args, Args, &[&str])] = &[
+    ("gaps::panic_divide", [5, 0], [5, 1], &["pre_divide_"]),
+    ("gaps::panic_guard", [1, 2], [2, 1], &[]),
+];
+
+/// A run that would panic breaks its precondition, and that is reported:
+/// - the reading states one `pre_panic_*` precondition, false on an input
+///   native code panics on, true on one it does not;
+/// - the whole-function lift certificate is proved; with the precondition
+///   (and any other that excludes the same inputs) taken out of its
+///   query it is refuted, and the counterexample is an input on which
+///   native code panics;
+/// - the structural check refuses a lifted program that does not state
+///   the panic, or states it on the other value of the condition.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_run_that_would_panic_breaks_its_precondition() {
+    let z3 = z3();
+    for (path, bad, good, also) in PANICS {
+        let (f, l) = one(path);
+        for (args, holds) in [(bad, false), (good, true)] {
+            let mut s = Script::new();
+            let r = llvm_walk::encode(&mut s, &f, "p").expect("encoded");
+            let panic: Vec<&String> = r
+                .pre
+                .iter()
+                .filter(|(n, _)| n.starts_with("pre_panic_"))
+                .map(|(_, t)| t)
+                .collect();
+            assert_eq!(panic.len(), 1, "{path}: {:?}", r.pre);
+            for (p, v) in r.params.iter().zip(args) {
+                s.assert(&eq(p, &lit(8, *v)));
+            }
+            s.assert(panic[0]);
+            s.raw("(check-sat)");
+            let ans = z3.run(s.text()).expect("z3");
+            let want = if holds { "sat" } else { "unsat" };
+            assert_eq!(ans.stdout.trim(), want, "{path}{args:?}");
+        }
+        let c = l.checked().expect("checked");
+        let whole = cert::lift(&f, &c, &l.inputs, (l.out(), l.out_width), path).expect("built");
+        assert_eq!(
+            prove(&z3, &whole).expect("ran").outcome,
+            Outcome::Proved,
+            "{path}"
+        );
+        let dropped = Certificate {
+            query: whole
+                .query
+                .lines()
+                .filter(|q| {
+                    let named = |p: &str| q.contains(&format!(":named {p}"));
+                    !named("pre_panic_") && !also.iter().any(|p| named(p))
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            ..whole.clone()
+        };
+        assert_ne!(
+            dropped.query, whole.query,
+            "{path}: the precondition is named"
+        );
+        let Outcome::Refuted(cex) = prove(&z3, &dropped).expect("ran").outcome else {
+            panic!("{path}: a lost panic precondition is not refuted");
+        };
+        let arg = |i: usize| match cex.iter().find(|(n, _)| *n == format!("p{i}")) {
+            Some((_, recant_smt::model::Val::Bv(v))) => *v as u8,
+            other => panic!("{path}: p{i} {other:?} in {cex:?}"),
+        };
+        let native = match *path {
+            "gaps::panic_divide" => fixture::panic_divide,
+            _ => fixture::panic_guard,
+        };
+        let (a, b) = (arg(0), arg(1));
+        assert!(
+            std::panic::catch_unwind(|| native(a, b)).is_err(),
+            "{path}({a}, {b})"
+        );
+        let mut unstated = l.clone();
+        unstated.panics.clear();
+        let e = recant_smt::lift_struct::certificate(&f, &unstated, path).expect_err("refused");
+        assert!(e.contains("is not stated by the lifter"), "{path}: {e}");
+        let mut flipped = l.clone();
+        flipped.panics[0].on = false;
+        let e = recant_smt::lift_struct::certificate(&f, &flipped, path).expect_err("refused");
+        assert!(e.contains("is not stated by the lifter"), "{path}: {e}");
+    }
+}

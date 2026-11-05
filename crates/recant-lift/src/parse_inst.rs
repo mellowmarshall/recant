@@ -150,6 +150,11 @@ impl Reader {
             return Ok(());
         }
         let refuse = || self.unsupported(line, format!("call to `@{callee}`"));
+        if name.is_empty() && self.noreturn.iter().any(|f| f == callee) {
+            // a panic (`crate::panic`): the block ends here
+            b.panic = Some(callee.to_string());
+            return Ok(());
+        }
         let base = match callee.split('.').collect::<Vec<_>>()[..] {
             ["llvm", f, ..] => format!("llvm.{f}"),
             _ => return Err(refuse()),

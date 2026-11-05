@@ -179,6 +179,7 @@ pub(crate) fn inst(s: &mut Script, env: &HashMap<String, V>, i: &Ins) -> Result<
             (crate::llvm_ops::intrinsic(name, &bits, w)?, or(&p))
         }
         Kind::Assume(_) => return Err("llvm.assume has no value".to_string()),
+        Kind::NoPanic { .. } => return Err("a guarded panic has no value".to_string()),
     };
     Ok(define(s, &bits, &poison, w))
 }

@@ -78,6 +78,11 @@ pub struct Lifted {
     /// The variable of each LLVM value the program holds (its ancilla),
     /// by LLVM value.
     pub values: BTreeMap<String, String>,
+    /// The guarded panics of the function (`crate::panic`): each a
+    /// precondition of the lift, stated by name, never hidden. The program
+    /// has no panic path; on an input that would take one it computes as
+    /// if the guard were false.
+    pub panics: Vec<crate::panic::Panic>,
     /// The costs.
     pub stats: Stats,
 }
@@ -282,6 +287,7 @@ fn build(f: &Function, unrolled: Vec<Unrolled>) -> Result<Lifted, (Error, Option
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
+        panics: f.panics.clone(),
         stats,
     })
 }

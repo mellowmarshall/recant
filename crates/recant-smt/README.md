@@ -17,7 +17,7 @@ it).
 | `smtlib` | SMT-LIB2 text: scripts and bit-vector terms (`QF_BV`) |
 | `rmir`, `rmir_word` | The encoding of loop-free R-MIR, calls inlined; its words and operators |
 | `rmir_block` | One R-MIR block, its calls given by a strategy (the simulation certificates) |
-| `llvm_ir`, `llvm_line` | A reader of rustc's scalar LLVM IR, apart from the lifter's |
+| `llvm_ir`, `llvm_line`, `llvm_panic` | A reader of rustc's scalar LLVM IR, apart from the lifter's (guarded panics: `llvm_panic`) |
 | `llvm_bv`, `llvm_ops` | The meaning of that IR's values, poison and undefined behaviour included |
 | `llvm_walk` | Its control flow: the whole function, or a segment between cut points |
 | `llvm_unroll` | The checker's own unrolling of the loops the lifter states it unrolled |
@@ -149,14 +149,20 @@ value zero-extended in a 32-bit word and ignores the flags.
   `is_int_min_poison` flag is true; `udiv exact` with a remainder.
   `select` is poison when its condition or the chosen operand is.
   `llvm.abs` is `ite(a <s 0, -a, a)` and `llvm.bitreverse` the concat of
-  the bits in reverse order (#156).
+  the bits in reverse order (#156); `llvm.scmp` is `ite(a <s b, -1, ite(a
+  = b, 0, 1))` and `llvm.ctpop` the sum of the bits, each widened (#212).
 - **Preconditions.** A branch on poison, a false or poison
   `llvm.assume`, and a `udiv` or `urem` by 0 or by poison (in a block the
   run reaches) are undefined behaviour, and a parameter outside its
   `range` breaks the caller's promise. On such inputs LLVM allows any
   behaviour, so the lifted program may do anything there. Each condition
   is a named assertion `pre_*` in the query: `pre_branch_<n>`,
-  `pre_assume_<n>`, `pre_divide_<n>`, `pre_range_p<i>`. Nothing else is assumed. A poison
+  `pre_assume_<n>`, `pre_divide_<n>`, `pre_panic_<n>`, `pre_range_p<i>`. Nothing else is assumed.
+  `pre_panic_<n>` is no undefined behaviour: it excludes the runs that
+  take a guarded panic (`llvm_panic`, #212), which native code ends with
+  a panic and the lifted program does not have. The lift claims state
+  also that no run panics, so a query that loses the precondition is
+  refuted on any input that panics. A poison
   result is not undefined behaviour: it waives only the `out` word (any
   word refines poison), never the end of the run, the inputs or the
   ancillas. Parameters must be

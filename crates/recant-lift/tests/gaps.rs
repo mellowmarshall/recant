@@ -398,3 +398,114 @@ fn nested_loops_past_the_size_limit_are_refused() {
         "{e}"
     );
 }
+
+/// Guarded panics (#212), each a stated precondition, never hidden:
+/// `panic_divide` (rustc's guard of `a / b`) and `panic_guard` (an
+/// explicit `panic!`) lift, and the lifter states each guard (its block,
+/// condition, the value that panics and the `noreturn` callee). Off the
+/// panic path, the interpreter and the emulator agree with native code,
+/// forward and backward. On it native code panics, and recant-smt's
+/// `a_run_that_would_panic_breaks_its_precondition` shows the stated
+/// precondition false there.
+#[test]
+fn guarded_panics_are_stated_and_agree_off_the_panic_path() {
+    type Native = fn(u8, u8) -> u8;
+    type Panics = fn(u8, u8) -> bool;
+    let cases: [(&str, Native, &str, Panics); 2] = [
+        (
+            "gaps::panic_divide",
+            gaps::panic_divide,
+            "panic_const_div_by_zero",
+            |_, b| b == 0,
+        ),
+        (
+            "gaps::panic_guard",
+            gaps::panic_guard,
+            "panic_fmt",
+            |a, b| b > a,
+        ),
+    ];
+    for (name, native, callee, panics) in cases {
+        let l = lifted(name);
+        let [p] = l.panics.as_slice() else {
+            panic!("{name}: one stated panic, not {:?}", l.panics);
+        };
+        let cond = Operand::Local("_3".to_string());
+        assert_eq!(
+            (p.block.as_str(), &p.cond, p.on),
+            ("start", &cond, true),
+            "{name}"
+        );
+        assert!(p.callee.ends_with(callee), "{name}: {}", p.callee);
+        let c = recant_backend::compile(&l.checked().expect("checked")).expect("compiles");
+        let (mut ran, mut panicked) = (0, 0);
+        for a in (0..=255u8).step_by(17).chain([254, 255]) {
+            for b in 0..=255u8 {
+                if panics(a, b) {
+                    assert!(std::panic::catch_unwind(|| native(a, b)).is_err(), "{name}");
+                    panicked += 1;
+                    continue;
+                }
+                let want = native(a, b);
+                check(&l, name, &[a.into(), b.into()], want.into(), 1);
+                if b % 16 == 1 {
+                    let start = l.store(&[a.into(), b.into()]);
+                    let mut end = start.clone();
+                    end[l.out()] = want.into();
+                    let fwd = c.run(c.load(&start, EmuDir::Forward), 10_000_000);
+                    assert_eq!(fwd, Outcome::Done(end.clone()), "{name}({a}, {b})");
+                    let back = c.run(c.load(&end, EmuDir::Backward), 10_000_000);
+                    assert_eq!(back, Outcome::Done(start), "{name}({a}, {b})");
+                }
+                ran += 1;
+            }
+        }
+        assert!(
+            ran > 0 && panicked > 0,
+            "{name}: {ran} runs, {panicked} panics"
+        );
+    }
+}
+
+/// A panic block reached with no guard, or from both arms of a branch, is
+/// refused with its reason: the lifter states only guarded panics.
+#[test]
+fn unguarded_panics_are_refused() {
+    let ir = ir();
+    let sym = symbol_of(ir, "panic_guard");
+    let def = ir
+        .lines()
+        .position(|l| l.starts_with("define ") && l.contains(&sym))
+        .expect("define");
+    let branch = ir
+        .lines()
+        .skip(def)
+        .position(|l| l.contains("br i1 %_3"))
+        .expect("branch")
+        + def;
+    let swap = |to: &str| -> String {
+        let mut lines: Vec<String> = ir.lines().map(str::to_string).collect();
+        lines[branch] = to.to_string();
+        lines.join("\n")
+    };
+    for (to, why) in [
+        ("  br label %bb1", "an unguarded call to `@"),
+        (
+            "  br i1 %_3, label %bb1, label %bb1",
+            "a branch whose both targets panic",
+        ),
+    ] {
+        let e = recant_lift::lift(&swap(to), "gaps::panic_guard").expect_err("refused");
+        assert!(e.to_string().contains(why), "{to}: {e}");
+    }
+}
+
+/// The symbol of the fixture's function `name`.
+fn symbol_of(ir: &str, name: &str) -> String {
+    let l = ir
+        .lines()
+        .find(|l| l.starts_with("define ") && l.contains(&format!("{}{name}(", name.len())))
+        .expect("the function");
+    let at = l.find('@').expect("symbol") + 1;
+    l[at..at + l[at..].find('(').expect("(")].to_string()
+}

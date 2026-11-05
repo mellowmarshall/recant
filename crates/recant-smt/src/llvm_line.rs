@@ -13,6 +13,11 @@ pub(crate) enum Line {
     Term(Term),
     /// Nothing that computes (a debug intrinsic call).
     Skip,
+    /// A call, with no result, of a function that is not an intrinsic
+    /// (`crate::llvm_panic`).
+    Call(String),
+    /// `unreachable`.
+    Unreachable,
 }
 
 const BINS: [&str; 11] = [
@@ -54,6 +59,7 @@ pub(crate) fn line(text: &str) -> Result<Line, String> {
     match (name, op) {
         (None, "br") => branch(tail).map(Line::Term),
         (None, "ret") => Ok(Line::Term(Term::Ret(typed(tail)?.1))),
+        (None, "unreachable") if tail.is_empty() => Ok(Line::Unreachable),
         (Some(n), "phi") => phi(n, tail).map(Line::Phi),
         (Some(n), o) if BINS.contains(&o) => bin(n, o, tail),
         (Some(n), "icmp") => icmp(n, tail),
@@ -197,6 +203,9 @@ fn call(name: Option<String>, rest: &str) -> Result<Line, String> {
     let at = rest.find('@').ok_or("a call without a callee")?;
     let open = rest[at..].find('(').ok_or("call arguments")? + at;
     let callee = &rest[at + 1..open];
+    if name.is_none() && !callee.starts_with("llvm.") {
+        return Ok(Line::Call(callee.trim_matches('"').to_string()));
+    }
     let ret = rest[..at].split_whitespace().last().unwrap_or_default();
     let args = split_top(parens(rest, open)?).into_iter().map(
         |a| -> Result<(u32, Arg, Option<Range>), String> {

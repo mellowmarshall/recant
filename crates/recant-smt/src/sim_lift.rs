@@ -59,7 +59,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// The claim of [`lift`].
 macro_rules! lift_sim_claim {
     () => {
-        "The lifted program, cut at its copy into the compute half C (the copy its last instruction) and the uncompute half U. From the lifter's start store (the LLVM parameters zero-extended, out and every ancilla 0) at C's begin, and at the top of every loop of C from the store the lifter states there (each variable an LLVM value of the loop's header, 0, the loop's counter, or any word, on the branches the path took) with those LLVM values free: the R-MIR run of C does not stop with SAssert, and it reaches the top of a loop by its entry (back) label with the store the lifter states there exactly when the LLVM run reaches that loop's block by its entry (back) edge, or C's end with out the LLVM result unless that is poison, when the LLVM run returns. Every block of U undoes its mirror in C, and the reverse. The LLVM run never goes past an unrolling the lifter states (the checker unrolls each such loop by the stated count). On every input meeting the pre_ preconditions (no branch on poison, no false assume, no division by zero or poison, parameters in range, each loop entered runs at most 2^32 - 1 iterations). The loop's counter is the checker's count of the iterations done: 0 by the entry, one more by the back edge."
+        "The lifted program, cut at its copy into the compute half C (the copy its last instruction) and the uncompute half U. From the lifter's start store (the LLVM parameters zero-extended, out and every ancilla 0) at C's begin, and at the top of every loop of C from the store the lifter states there (each variable an LLVM value of the loop's header, 0, the loop's counter, or any word, on the branches the path took) with those LLVM values free: the R-MIR run of C does not stop with SAssert, and it reaches the top of a loop by its entry (back) label with the store the lifter states there exactly when the LLVM run reaches that loop's block by its entry (back) edge, or C's end with out the LLVM result unless that is poison, when the LLVM run returns. Every block of U undoes its mirror in C, and the reverse. The LLVM run never goes past an unrolling the lifter states (the checker unrolls each such loop by the stated count), and it takes no guarded panic. On every input meeting the pre_ preconditions (no branch on poison, no false assume, no division by zero or poison, no guarded panic taken, parameters in range, each loop entered runs at most 2^32 - 1 iterations). The loop's counter is the checker's count of the iterations done: 0 by the entry, one more by the back edge."
     };
 }
 
@@ -269,6 +269,7 @@ impl Query<'_> {
         self.inputs.extend(r.params.iter().cloned());
         self.pre.extend(r.pre);
         self.claims.push(not(&r.beyond));
+        self.claims.push(not(&r.panic));
         self.bounded = true;
         Ok(())
     }
@@ -376,6 +377,8 @@ impl Query<'_> {
             true => vec![or(&[beyond, not(&seg.stops)])],
             false => vec![not(&seg.stops), not(&beyond)],
         };
+        // no run takes a guarded panic (`pre_*panic_*` excludes them)
+        claims.push(not(&or(&llvm.panics)));
         for (label, g, ws) in &seg.arrivals {
             let Some((at, block, h)) = self
                 .tops

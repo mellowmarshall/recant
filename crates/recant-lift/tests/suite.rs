@@ -47,7 +47,7 @@ struct Built {
 fn refused_as(e: &Error, want: Expect) -> bool {
     match (e, want) {
         (Error::NotInPlace { msg, .. }, Expect::NotInPlace(w)) => msg == w,
-        (Error::Unsupported { construct, .. }, Expect::Unsupported(w)) => construct == w,
+        (Error::Unstructured { msg, .. }, Expect::Unstructured(w)) => msg == w,
         _ => false,
     }
 }

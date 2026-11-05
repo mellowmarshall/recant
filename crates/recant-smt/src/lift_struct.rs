@@ -39,7 +39,7 @@ use crate::cert::{Certificate, Claim};
 pub use crate::lift_cfg::inv;
 use crate::lift_cfg::{defined, ipdoms};
 use crate::lift_rules::{self, Matched, Template, operand, scratch};
-use crate::llvm_ir::{Arg as LArg, Func, Term};
+use crate::llvm_ir::{Arg as LArg, Func, Kind, Term};
 use crate::llvm_unroll::label;
 use recant_lift::Lifted;
 use recant_lift::ops;
@@ -219,6 +219,9 @@ impl St<'_> {
         at: &mut usize,
     ) -> Result<(), String> {
         let i = &self.f.blocks[b].insts[k];
+        if let Kind::NoPanic { c, on, callee } = &i.kind {
+            return crate::llvm_panic::stated(self.l, &self.f.blocks[b].label, (c, *on), callee);
+        }
         let Some(name) = &i.name else {
             return Ok(()); // llvm.assume: a precondition of the reading
         };

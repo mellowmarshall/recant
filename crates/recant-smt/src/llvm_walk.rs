@@ -39,6 +39,10 @@ pub struct Reading {
     /// checker unrolled ([`Term::Beyond`]); a lift certificate claims it
     /// false.
     pub beyond: String,
+    /// A `Bool` term: the run takes a guarded panic (`crate::llvm_panic`).
+    /// A precondition `pre_*panic_*` excludes it, and a lift certificate
+    /// claims it false too, so a lost precondition is refuted.
+    pub panic: String,
 }
 
 /// Encode `f`, declaring its parameters as `<prefix>0`, `<prefix>1`, ...
@@ -77,12 +81,14 @@ pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmErr
     let ret = s.define("ret", Sort::Bv(f.ret_width), &bits);
     let ret_poison = s.define("ret_poison", Sort::Bool, &poison);
     let beyond = s.define("beyond", Sort::Bool, &or(&w.beyond));
+    let panic = s.define("panic", Sort::Bool, &or(&w.panics));
     Ok(Reading {
         params,
         ret,
         ret_poison,
         pre,
         beyond,
+        panic,
     })
 }
 
@@ -114,6 +120,9 @@ pub(crate) struct Walked {
     /// The guards of its runs that go past an unrolled loop's last
     /// iteration ([`Term::Beyond`]).
     pub(crate) beyond: Vec<String>,
+    /// The guards of its runs that take a guarded panic
+    /// ([`Kind::NoPanic`]).
+    pub(crate) panics: Vec<String>,
 }
 
 /// The successors of block `b` of `f`.
@@ -204,6 +213,7 @@ pub(crate) fn walk(
     let mut edges: BTreeMap<(usize, usize), String> = BTreeMap::new();
     let mut rets: Vec<(String, V, Vec<String>)> = Vec::new();
     let mut beyond = Vec::new();
+    let mut panics = Vec::new();
     for &b in &order {
         let blk = &f.blocks[b];
         let into: Vec<String> = edges
@@ -250,6 +260,19 @@ pub(crate) fn walk(
                     format!("pre_{tag}assume_{}", pre.len()),
                     not(&and(&[g.clone(), broken])),
                 ));
+                continue;
+            }
+            if let Kind::NoPanic { c, on, .. } = &i.kind {
+                // the run panics where the block runs and `c` is `on`: a
+                // precondition by name, and a guard the claims exclude
+                let c = operand(&env, c, 1)?;
+                let taken = s.define(
+                    "panics",
+                    Sort::Bool,
+                    &and(&[g.clone(), eq(&c.bits, &lit(1, u64::from(*on)))]),
+                );
+                pre.push((format!("pre_{tag}panic_{}", pre.len()), not(&taken)));
+                panics.push(taken);
                 continue;
             }
             if let Kind::Bin { op, b, .. } = &i.kind
@@ -313,6 +336,7 @@ pub(crate) fn walk(
         rets,
         pre,
         beyond,
+        panics,
     })
 }
 

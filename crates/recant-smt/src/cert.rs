@@ -256,7 +256,7 @@ pub fn lift(
     }
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt lift certificate: {name}\nclaim: on every input meeting the pre_ preconditions, the LLVM run stays within every loop unrolling the lifter states, and the lifted program ends with the inputs unchanged, every ancilla 0 and, unless the LLVM result is poison, out = that result\nthe first check-sat (the premises) must be sat, the second unsat"
+        "recant-smt lift certificate: {name}\nclaim: on every input meeting the pre_ preconditions, the LLVM run stays within every loop unrolling the lifter states and takes no guarded panic, and the lifted program ends with the inputs unchanged, every ancilla 0 and, unless the LLVM result is poison, out = that result\nthe first check-sat (the premises) must be sat, the second unsat"
     ));
     let llvm = llvm_walk::encode(&mut s, f, "p").map_err(|e| match e {
         LlvmError::Loop(m) => LiftError::Loop(m),
@@ -289,6 +289,7 @@ pub fn lift(
     let mut goal = vec![
         run.ok,
         not(&llvm.beyond),
+        not(&llvm.panic),
         implies(&not(&llvm.ret_poison), &result),
     ];
     for (i, w) in run.store.iter().enumerate().filter(|(i, _)| *i != out) {

@@ -228,4 +228,7 @@ pub struct Function {
     /// The number of instructions in the IR text (phis, terminators and
     /// hints included).
     pub instructions: usize,
+    /// Its guarded panics (`crate::panic`): each a precondition, the panic
+    /// path is never taken.
+    pub panics: Vec<crate::panic::Panic>,
 }

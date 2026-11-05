@@ -58,6 +58,7 @@ const LOOPED: &[&str] = &[
     "gaps gaps::wrong_bound",
     "gaps gaps::ops_const_loop",
     "gaps gaps::ops_branch_loop",
+    "gaps gaps::nested",
     "gaps gaps::ops_pow",
     "gaps gaps::ops_halve",
 ];
@@ -99,7 +100,7 @@ fn every_lifted_loop_passes_the_structural_check() {
     );
     let names: Vec<&str> = all.iter().map(|(n, _, _)| n.as_str()).collect();
     assert_eq!(names, LOOPED, "the functions with a loop that lift");
-    assert_eq!((inplace, unrolled), (4, 8));
+    assert_eq!((inplace, unrolled), (4, 9));
 }
 
 /// Apply `f` to each statement of `body`, nested ones included.
@@ -697,4 +698,53 @@ fn near_misses_of_freshness_joins_and_stops_are_refused() {
         }
     });
     assert!(r.is_err(), "a self-update: accepted");
+}
+
+/// Near misses of a loop inside a loop (#198, `gaps::nested`): the
+/// lifter's statements, the outer loop's first, then one per copy of the
+/// inner loop, pass the structural check. Refused: the inner copies'
+/// statements before the outer one's (the checker has no block `%bb4~0`
+/// to unroll); an inner copy unrolled one iteration short (its last
+/// iteration's top has no copy); two inner copies' relations swapped
+/// (each names the values of the other copy); an inner iteration's header
+/// stated as the outer loop's (the inner counter then reads as the outer
+/// loop's, which the walk does not meet).
+#[test]
+fn near_misses_of_nested_loops_are_refused() {
+    let _budget = recant_meter::budget!();
+    let (f, l) = one(&looped(), "gaps gaps::nested");
+    check(&f, &l).expect("the lifter's statements pass");
+    let mut late = l.clone();
+    late.unrolled.rotate_left(1);
+    let e = check(&f, &late).expect_err("inner before outer");
+    assert!(e.contains("no block %bb4~0"), "{e}");
+    let mut short = l.clone();
+    short.unrolled[2].times -= 1;
+    assert!(check(&f, &short).is_err(), "an inner copy one short");
+    let mut cross = l.clone();
+    let inner = cross
+        .headers
+        .iter()
+        .position(|h| h.block == "bb4~1")
+        .expect("an inner header");
+    cross.headers[inner].block = "bb3.preheader".to_string();
+    assert!(
+        check(&f, &cross).is_err(),
+        "an inner header stated as outer"
+    );
+    let mut moved = l.clone();
+    let i0 = moved
+        .headers
+        .iter()
+        .position(|h| h.block == "bb4~0" && h.iteration == Some(2))
+        .expect("inner header 0.2");
+    let i1 = moved
+        .headers
+        .iter()
+        .position(|h| h.block == "bb4~1" && h.iteration == Some(2))
+        .expect("inner header 1.2");
+    let (a, b) = (moved.headers[i0].clone(), moved.headers[i1].clone());
+    moved.headers[i0].holds = b.holds;
+    moved.headers[i1].holds = a.holds;
+    assert!(check(&f, &moved).is_err(), "two copies' relations swapped");
 }

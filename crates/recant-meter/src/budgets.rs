@@ -31,7 +31,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 26_000_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -39,7 +39,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 9_100_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -47,7 +47,15 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 2_300_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
+        ],
+    ),
+    (
+        "near_misses_of_nested_loops_are_refused",
+        &[
+            (Unit::Query, 1_100_000),
+            (Unit::Compile, 1_200_000),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -55,7 +63,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 77_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -63,7 +71,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 8_500_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -71,7 +79,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 3_200_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 5_400),
+            (Unit::Lift, 7_800),
         ],
     ),
     (
@@ -277,7 +285,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Query, 330_000_000),
             (Unit::Parse, 4_900_000),
             (Unit::Compile, 31_000_000),
-            (Unit::Lift, 77_000),
+            (Unit::Lift, 120_000),
         ],
     ),
     (

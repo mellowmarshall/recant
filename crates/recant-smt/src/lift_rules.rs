@@ -241,7 +241,7 @@ fn mir(e: &Expr, val: &dyn Fn(&str) -> Result<Value, String>) -> Result<MExpr, S
 /// The lemma of instruction `i` matched as `m` (its rule's template, as
 /// built by [`matched`]): the claim above.
 pub fn lemma(i: &Ins, m: &Matched) -> Result<Certificate, String> {
-    instance(i, m, None)
+    instance(i, m, None, false)
 }
 
 /// An in-place step of a loop (`recant_lift::inplace`): the update `x op=
@@ -261,12 +261,24 @@ pub struct Step {
 /// (R-MIR's `apply`, [`crate::rmir_word::update`]). Two operands that are
 /// one LLVM value (`fshl(u, u, n)`) are one operand.
 pub fn update_lemma(i: &Ins, m: &Matched, step: Step) -> Result<Certificate, String> {
-    instance(i, m, Some(step))
+    instance(i, m, Some(step), false)
 }
 
-fn instance(i: &Ins, m: &Matched, step: Option<Step>) -> Result<Certificate, String> {
+/// [`update_lemma`] where the update runs only under the even guard of
+/// the operand it updates (`lift_loop`'s guarded rotations): the premise
+/// that its bits' lowest bit is 0.
+pub fn guarded_lemma(i: &Ins, m: &Matched, step: Step) -> Result<Certificate, String> {
+    instance(i, m, Some(step), true)
+}
+
+fn instance(i: &Ins, m: &Matched, step: Option<Step>, even: bool) -> Result<Certificate, String> {
     let mut s = Script::new();
     let how = step.map_or_else(String::new, |t| format!(" in place, {:?}", t.op));
+    let how = if even {
+        format!("{how} under the even guard")
+    } else {
+        how
+    };
     s.comment(&format!(
         "recant-smt lift-rule lemma: {}{how}\nclaim: under the preconditions, the rule's R-MIR word on the zero-extended operand bits is the zero extension of the LLVM reading's bits",
         m.rule.name
@@ -345,6 +357,14 @@ fn instance(i: &Ins, m: &Matched, step: Option<Step>) -> Result<Certificate, Str
         .collect();
     for (n, p) in pre.iter().enumerate() {
         s.assert_named(&format!("pre_{n}"), p);
+    }
+    if let (true, Some(t)) = (even, step) {
+        let b = &bits_of[t.u];
+        let w = m.args[t.u].1;
+        s.assert_named(
+            "guard_even",
+            &eq(&app("bvand", &[b, &lit(w, 1)]), &lit(w, 0)),
+        );
     }
     let premises = s.clone();
     let exact = app(

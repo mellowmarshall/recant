@@ -23,7 +23,7 @@
 
 use crate::cfg::Use;
 use crate::error::Error;
-use crate::llvm::{Bin, Intrinsic, Op, Operand, Term};
+use crate::llvm::{Bin, Intrinsic, Op, Operand, Pred, Term};
 use crate::ops::{self, Arg};
 use crate::relation::Top;
 use crate::walk::{Bind, Role, Walk, stmt, update};
@@ -113,10 +113,28 @@ impl Walk<'_> {
             ctx.loc.insert(p.name.clone(), Loc::Version(x));
         }
         let mut body = vec![update(UpdateOp::Add, &k, ops::lit(1))];
+        // the guarded rotations, run after the exit test (the loop's `r`)
+        let mut back = Vec::new();
+        let mut frozen: Vec<String> = Vec::new();
+        let mut next = HashMap::new();
         for (i, inst) in blk.insts.iter().enumerate() {
             self.rules
                 .insert(inst.name.clone(), crate::rules::name(&inst.op));
+            if let Some(x) = self.guarded(b, i, &ctx, &frozen) {
+                back.push(update(UpdateOp::Rotr, &x, ops::lit(1)));
+                frozen.push(x.clone());
+                next.insert(x.clone(), inst.name.clone());
+                ctx.loc.insert(inst.name.clone(), Loc::Version(x));
+                continue;
+            }
             match self.chain(b, i, &ctx)? {
+                Some((x, ..)) if frozen.contains(&x) => {
+                    return Err(self.not_in_place(
+                        b,
+                        blk.term_line,
+                        format!("`{x}` is updated after its guarded rotation"),
+                    ));
+                }
                 Some((x, op, e)) => {
                     body.push(update(op, &x, e));
                     ctx.cur.insert(x.clone(), inst.name.clone());
@@ -127,11 +145,15 @@ impl Walk<'_> {
                 }
             }
         }
+        // by the back edge each rotated variable holds its rotation
+        for (x, v) in &ctx.cur {
+            next.entry(x.clone()).or_insert_with(|| v.clone());
+        }
         for p in &blk.phis {
             let back = p.incoming.iter().find(|(_, l)| *l == blk.label);
             let x = &self.var_of_phi(&ctx, &p.name);
             let ok = match back {
-                Some((Operand::Local(n), _)) => ctx.cur.get(x) == Some(n),
+                Some((Operand::Local(n), _)) => next.get(x) == Some(n),
                 _ => false,
             };
             if !ok {
@@ -158,7 +180,7 @@ impl Walk<'_> {
         let s = stmt(StmtKind::Loop {
             a: ops::bin(BinOp::Eq, ops::var(&k), ops::lit(0)),
             b: body,
-            r: Vec::new(),
+            r: back,
             c: until,
         });
         // after the loop: each state variable holds the loop's last value,
@@ -173,6 +195,120 @@ impl Walk<'_> {
             self.env.insert(n, Bind::Loop(self.loops.len() - 1));
         }
         Ok((s, exit))
+    }
+
+    /// Instruction `i` of loop block `b` as a rotation under its even
+    /// guard: `lshr i32 u, 1` of a value `u` that state variable `x` holds
+    /// now (and not rotated yet), whose one use is the back edge's phi of
+    /// `x`, where the loop goes on exactly when `u & 1 == 0`. There
+    /// `lshr u, 1` is `u rotr 1`, so it is `x rotr= 1` in the loop's `r`,
+    /// which runs only on the back edge. `x` (`None` if it is not one).
+    fn guarded(&self, b: usize, i: usize, ctx: &LoopCtx, frozen: &[String]) -> Option<String> {
+        let blk = &self.f.blocks[b];
+        let inst = &blk.insts[i];
+        let Op::Bin(Bin::Lshr, Operand::Local(u), Operand::Const(1)) = &inst.op else {
+            return None;
+        };
+        let Some(Loc::Version(x)) = ctx.loc.get(u) else {
+            return None;
+        };
+        if inst.width != 32 || ctx.cur.get(x) != Some(u) || frozen.contains(x) {
+            return None;
+        }
+        // the one use: the back edge's phi of `x`
+        let phi = blk
+            .phis
+            .iter()
+            .find(|p| matches!(ctx.loc.get(&p.name), Some(Loc::Version(y)) if y == x))?;
+        let back = phi.incoming.iter().find(|(_, l)| *l == blk.label)?;
+        let only = self
+            .cfg
+            .uses
+            .get(&inst.name)
+            .is_some_and(|us| us.len() == 1 && us[0] == Use::Other(b));
+        if back.0 != Operand::Local(inst.name.clone()) || !only {
+            return None;
+        }
+        let Term::CondBr(Operand::Local(c), t, _) = &blk.term else {
+            return None;
+        };
+        let on = self.cfg.index[t] == b;
+        (self.even(b, c, u) == Some(on)).then(|| x.clone())
+    }
+
+    /// Is `c` (a value of block `b`) `icmp eq (and u, 1), 0` (`Some(true)`)
+    /// or `icmp ne (and u, 1), 0` (`Some(false)`)?
+    fn even(&self, b: usize, c: &str, u: &str) -> Option<bool> {
+        let insts = &self.f.blocks[b].insts;
+        let def = |n: &str| insts.iter().find(|i| i.name == n);
+        let ci = def(c)?;
+        let (eq, a) = match &ci.op {
+            Op::Icmp(Pred::Eq, Operand::Local(a), Operand::Const(0)) => (true, a),
+            Op::Icmp(Pred::Ne, Operand::Local(a), Operand::Const(0)) => (false, a),
+            _ => return None,
+        };
+        let ai = def(a)?;
+        let one = |x: &Operand, y: &Operand| {
+            *x == Operand::Local(u.to_string()) && *y == Operand::Const(1)
+        };
+        match &ai.op {
+            Op::Bin(Bin::And, x, y) if ai.width == 32 && (one(x, y) || one(y, x)) => Some(eq),
+            _ => None,
+        }
+    }
+
+    /// The phis of loop block `b` that are even at its top: each one's
+    /// value by every edge into `b` is even where the edge is taken (by
+    /// [`Walk::evens`] of the edge's branch).
+    fn even_at_top(&self, b: usize) -> Vec<String> {
+        let label = &self.f.blocks[b].label;
+        self.f.blocks[b]
+            .phis
+            .iter()
+            .filter(|p| {
+                !p.incoming.is_empty()
+                    && p.incoming.iter().all(|(v, from)| {
+                        let pb = self.cfg.index[from];
+                        self.evens(pb, label).iter().any(|e| e == v)
+                    })
+            })
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
+    /// The values that are even when block `p` branches to `to`: its
+    /// condition is `icmp eq (and w, 1), 0` taken to `to` when true (or
+    /// `icmp ne` when false), and `w` is such a value or `or x, y` of two.
+    fn evens(&self, p: usize, to: &str) -> Vec<Operand> {
+        let blk = &self.f.blocks[p];
+        let Term::CondBr(Operand::Local(c), t, e) = &blk.term else {
+            return Vec::new();
+        };
+        let def = |n: &str| blk.insts.iter().find(|i| i.name == n);
+        let (pred, a) = match def(c).map(|i| &i.op) {
+            Some(Op::Icmp(pred, Operand::Local(a), Operand::Const(0))) => (*pred, a),
+            _ => return Vec::new(),
+        };
+        let taken = matches!(
+            (pred, t == to, e == to),
+            (Pred::Eq, true, false) | (Pred::Ne, false, true)
+        );
+        let w = match def(a) {
+            Some(i) if i.width == 32 => match &i.op {
+                Op::Bin(Bin::And, w, Operand::Const(1))
+                | Op::Bin(Bin::And, Operand::Const(1), w) => w,
+                _ => return Vec::new(),
+            },
+            _ => return Vec::new(),
+        };
+        let Operand::Local(wn) = w else {
+            return Vec::new();
+        };
+        match def(wn).map(|i| &i.op) {
+            Some(Op::Bin(Bin::Or, x, y)) if taken => vec![x.clone(), y.clone()],
+            _ if taken => vec![w.clone()],
+            _ => Vec::new(),
+        }
     }
 
     fn var_of_phi(&self, ctx: &LoopCtx, phi: &str) -> String {
@@ -204,6 +340,13 @@ impl Walk<'_> {
             }
             Op::Intrinsic(Intrinsic::Fshr, a) if a[0] == a[1] => {
                 vec![(&a[0], &a[2], UpdateOp::Rotr)]
+            }
+            // a phi even at the top, shifted: there `lshr u, 1` is
+            // `u rotr 1`
+            Op::Bin(Bin::Lshr, x @ Operand::Local(u), y @ Operand::Const(1))
+                if self.even_at_top(b).contains(u) =>
+            {
+                vec![(x, y, UpdateOp::Rotr)]
             }
             _ => Vec::new(),
         };

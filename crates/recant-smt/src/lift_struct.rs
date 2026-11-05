@@ -425,9 +425,6 @@ pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
 
 /// [`check`] on `f` already unrolled as `l` states.
 pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
-    if !l.unrolled.is_empty() && l.headers.iter().any(|h| h.iteration.is_none()) {
-        return Err("in-place and unrolled loops together".into());
-    }
     let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
     if widths != l.inputs || f.ret_width != l.out_width || f.params.iter().any(|p| !p.noundef) {
         return Err("the signature is not the function's".into());
@@ -465,10 +462,6 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
             .flat_map(|u| (0..u.times).map(|j| (label(&u.block, j), (u.block.clone(), j))))
             .collect(),
     };
-    if !l.unrolled.is_empty() {
-        let c = crate::lift_marks::bound(f, &f.name)?;
-        st.lemmas.insert(c.query.clone(), c);
-    }
     let inputs = || f.params.iter().zip(&vars);
     let mut p = Path {
         env: inputs()
@@ -487,6 +480,11 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
     let ret = st
         .region(&mut p, 0, None, body, &mut at)?
         .ok_or("no return")?;
+    if !l.unrolled.is_empty() {
+        // the in-place shift loops summarized (`crate::llvm_summary`)
+        let c = crate::lift_marks::bound(&crate::llvm_summary::summarized(f), &f.name)?;
+        st.lemmas.insert(c.query.clone(), c);
+    }
     let c = &body[..at];
     if body.get(at) != Some(&xor(out, ret)) {
         return Err("the copy of the result into `out` is not there".into());

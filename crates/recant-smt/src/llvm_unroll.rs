@@ -10,8 +10,8 @@
 //! inside the loop, issue #198) is copied with each iteration: its back
 //! edges stay inside copy `j`, so copy `j` of an inner loop is a loop of
 //! the unrolled function, which a later statement unrolls (header
-//! `<label>~<j>`); `crate::lift_struct` refuses one left in place (in-place
-//! and unrolled loops together).
+//! `<label>~<j>`), or left in place: the bound lemma reads such a
+//! self-loop by its summary (`crate::llvm_summary`, #198).
 //!
 //! **The unrolled function.** Iteration `j` (0 to `n - 1`) is a copy of
 //! the loop's blocks, labelled `<label>~<j>`, its values named

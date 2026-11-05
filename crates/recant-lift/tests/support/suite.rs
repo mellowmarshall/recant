@@ -62,8 +62,6 @@ pub enum Expect {
     Lifts,
     /// `Error::NotInPlace` with this message.
     NotInPlace(&'static str),
-    /// `Error::Unstructured` with this message.
-    Unstructured(&'static str),
 }
 
 /// One algorithm of the suite.
@@ -113,7 +111,7 @@ fn fix16_div_64(a: i32, b: i32) -> i32 {
 }
 
 /// Euclid's algorithm, the reference for the binary GCD.
-fn euclid(mut a: u32, mut b: u32) -> u32 {
+pub fn euclid(mut a: u32, mut b: u32) -> u32 {
     while b != 0 {
         (a, b) = (b, a % b);
     }
@@ -245,9 +243,7 @@ pub const ALGOS: &[Algo] = &[
         path: "suite::arith::gcd",
         native: Native::Two(arith::gcd),
         holds: Some(|a, out| out == euclid(a[0], a[1])),
-        expect: Expect::Unstructured(
-            "the unrolled function has 6295 instructions, more than the lifter's limit of 4000",
-        ),
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::arith::modexp16",

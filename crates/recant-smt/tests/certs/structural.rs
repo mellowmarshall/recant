@@ -214,3 +214,86 @@ fn wrong_backend_rules_are_refuted() {
         }
     }
 }
+
+/// The renaming check (#214, `backend_rename`): every real instance's
+/// words are its canonical instance's, renamed; and words with a wrong
+/// register, a wrong constant or a wrong rule, a renaming of two registers
+/// onto one, or one onto r0, are refused.
+#[test]
+fn the_renaming_check_passes_real_instances_and_refuses_near_misses() {
+    use recant_smt::backend_rename::{canonical, renamed};
+    use recant_smt::backend_rules::words;
+    use std::collections::BTreeMap;
+    let all = all();
+    let mut seen = BTreeSet::new();
+    for b in &all {
+        for i in b.compiled.steps.iter().flat_map(|s| &s.insts) {
+            if seen.insert(i.clone()) {
+                let (c, pi) = canonical(i);
+                let (cw, iw) = (words(&c).expect("words"), words(i).expect("words"));
+                renamed(&cw, &iw, &pi).unwrap_or_else(|e| panic!("{i:?}: {e}"));
+            }
+        }
+    }
+    println!("renamed: {} distinct instances pass", seen.len());
+    let r = recant_emu::isa::Reg::from_bits;
+    let inst = |name: &'static str, regs: &[u32], k| {
+        Inst::of(name, regs.iter().map(|n| r(*n)).collect(), k)
+    };
+    let refused = |what: &str, canon: &Inst, got: &Inst, pi: &[(u32, u32)]| {
+        let pi: BTreeMap<u32, u32> = pi.iter().copied().collect();
+        let (cw, gw) = (words(canon).expect("words"), words(got).expect("words"));
+        match renamed(&cw, &gw, &pi) {
+            Ok(()) => panic!("{what}: passed"),
+            Err(e) => println!("refused: {what}: {e}"),
+        }
+    };
+    let pi = [(0, 0), (1, 5), (2, 7), (3, 9)];
+    // the right renaming passes
+    let (c, got) = (inst("srlx", &[1, 2], 3), inst("srlx", &[5, 7], 3));
+    let map: BTreeMap<u32, u32> = pi.iter().copied().collect();
+    renamed(
+        &words(&c).expect("words"),
+        &words(&got).expect("words"),
+        &map,
+    )
+    .expect("renamed");
+    refused("a wrong register", &c, &inst("srlx", &[5, 9], 3), &pi);
+    refused("a wrong constant", &c, &inst("srlx", &[5, 7], 4), &pi);
+    let c3 = inst("xori", &[1], 3);
+    refused("a wrong immediate", &c3, &inst("xori", &[5], 2), &pi);
+    let ca = inst("andx", &[1, 2, 3], 0);
+    refused("a wrong rule", &ca, &inst("orx", &[5, 7, 9], 0), &pi);
+    let cx = inst("xor", &[1, 2], 0);
+    refused(
+        "two registers onto one",
+        &cx,
+        &inst("xor", &[5, 5], 0),
+        &[(0, 0), (1, 5), (2, 5)],
+    );
+    refused(
+        "a register onto r0",
+        &cx,
+        &inst("xor", &[5, 0], 0),
+        &[(0, 0), (1, 5), (2, 0)],
+    );
+    refused(
+        "r0 not kept",
+        &cx,
+        &inst("xor", &[5, 7], 0),
+        &[(0, 3), (1, 5), (2, 7)],
+    );
+    let cr = inst("rotlv", &[1, 2, 3, 4], 0);
+    refused(
+        "more words",
+        &cx,
+        &inst("rotlv", &[5, 7, 9, 11], 0),
+        &[(0, 0), (1, 5), (2, 7)],
+    );
+    refused(
+        "a register not renamed",
+        &cr,
+        &inst("rotlv", &[5, 7, 9, 11], 0),
+        &pi,
+    );
+}

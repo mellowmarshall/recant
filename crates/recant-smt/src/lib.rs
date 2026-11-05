@@ -3,6 +3,7 @@
 pub mod backend_cert;
 pub mod backend_flow;
 pub mod backend_link;
+pub mod backend_rename;
 pub mod backend_rules;
 pub mod backend_struct;
 pub mod backend_terms;
@@ -38,6 +39,7 @@ pub mod pisa;
 pub mod pisa_decode;
 pub mod pisa_hook;
 pub mod pisa_merge;
+pub mod pisa_operands;
 mod pisa_step;
 pub mod pisa_word;
 pub mod rewrite_cert;

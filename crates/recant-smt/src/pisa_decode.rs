@@ -233,7 +233,7 @@ fn formats() -> Result<Vec<Format>, String> {
 }
 
 /// The lines of `def name(` up to the next `def`, without comment lines.
-fn block(name: &str) -> impl Iterator<Item = &'static str> {
+pub(crate) fn block(name: &str) -> impl Iterator<Item = &'static str> {
     let head = format!("def {name}(");
     ISA.lines()
         .skip_while(move |l| !l.starts_with(&head))

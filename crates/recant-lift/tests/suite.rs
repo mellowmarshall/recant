@@ -456,6 +456,58 @@ fn gcd_agrees_on_the_three_engines_on_edge_pairs() {
     }
 }
 
+/// The algorithms of `llvm.scmp` and `llvm.ctpop` (#212) on edge words,
+/// on the three engines forward and backward, each output checked by its
+/// independent check: no published vector reaches them, and a wrong sign
+/// or a popcount that drops a bit differs at one of these words.
+#[test]
+fn scmp_and_ctpop_agree_on_the_three_engines_on_edge_words() {
+    let _budget = recant_meter::budget!();
+    let m = u32::MAX;
+    let words = [
+        0,
+        1,
+        2,
+        3,
+        5,
+        6,
+        0x7fff_ffff,
+        1 << 31,
+        0x8000_0001,
+        m - 1,
+        m,
+    ];
+    let ones = ["suite::compare::sign_bth", "suite::compare::is_pow2"];
+    let twos = ["suite::compare::cmp3"];
+    // read once: each read of the shared build charges the whole of it
+    let all = built();
+    for p in ones {
+        for x in words {
+            let a = algo(p);
+            let got = agree(a, &all[p], &[x]);
+            assert!(
+                a.holds.is_some_and(|h| h(&[x], got)),
+                "{p}({x:#x}) = {got:#x}"
+            );
+        }
+    }
+    for p in twos {
+        // the pairs of the sign-boundary words (each order, and equal)
+        let edges = [0, 1, 0x7fff_ffff, 1 << 31, m];
+        for (x, y) in edges
+            .iter()
+            .flat_map(|x| edges.iter().map(move |y| (*x, *y)))
+        {
+            let a = algo(p);
+            let got = agree(a, &all[p], &[x, y]);
+            assert!(
+                a.holds.is_some_and(|h| h(&[x, y], got)),
+                "{p}({x:#x}, {y:#x}) = {got:#x}"
+            );
+        }
+    }
+}
+
 /// Every accepted algorithm on the sweep: the three engines agree, and
 /// the output is not one constant word over the sweep (the comparison is
 /// not vacuous).

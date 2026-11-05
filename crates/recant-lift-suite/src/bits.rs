@@ -212,3 +212,12 @@ pub fn hasvalue(x: u32, n: u8) -> u32 {
     let v = x ^ (!0 / 255 * u32::from(n));
     u32::from(v.wrapping_sub(0x0101_0101) & !v & 0x8080_8080 != 0)
 }
+
+/// Does `x` have a byte less than `n`, as 0 or 1, for `n <= 128`:
+/// `(x - ~0 / 255 * n) & ~x & ~0 / 255 * 128` is nonzero (BTH,
+/// "Determine if a word has a byte less than n", `hasless`).
+#[inline(never)]
+pub fn hasless(x: u32, n: u8) -> u32 {
+    let ones = !0 / 255;
+    u32::from(x.wrapping_sub(ones * u32::from(n)) & !x & (ones * 128) != 0)
+}

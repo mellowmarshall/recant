@@ -1,12 +1,11 @@
 //! The differential suite's test vectors (issues #154 and #210): each a
 //! run of one or more of the suite's functions (`suite.rs`) and its
-//! result. Slice 1's 54 vectors state published values; slice 2 adds 56
-//! published values (OEIS terms and a TAOCP example), each run by every
-//! suite function it states (82 vectors). Each is written here once; 2
-//! take their result from a
-//! reference implementation, the workloads' Adler-32 (its published
-//! value of "Wikipedia" is checked in recant-workloads; the fox string's
-//! is not published).
+//! result. Each states a published value (an RFC, a draft, a reference
+//! output, OEIS terms, a TAOCP example), written here once and run by
+//! every suite function it states, except the Adler-32 runs: they take
+//! their result from a reference implementation, the workloads' Adler-32
+//! (its published value of "Wikipedia" is checked in recant-workloads;
+//! the fox string's is not published).
 
 use recant_lift_suite::{adler32, hash};
 

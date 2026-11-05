@@ -255,8 +255,8 @@ fn predicates() -> BTreeMap<String, Vec<String>> {
 }
 
 /// The suite's IR has every predicate the lifter reads (#210): at least
-/// one `icmp ule`, `sle` and `sge`, each in a function that lifts, and
-/// more than one `ne`, counted over the table's functions (the
+/// one `icmp ule`, `sle` and `sge`, and more than one `ne`, each in
+/// functions that lift, counted over the table's functions (the
 /// workloads' Adler-32 left out), so the coverage cannot silently drop.
 #[test]
 fn the_suite_ir_has_ule_sle_sge_and_ne() {
@@ -275,7 +275,11 @@ fn the_suite_ir_has_ule_sle_sge_and_ne() {
             "no `icmp {want}` in a lifted function"
         );
     }
-    assert!(count("ne", false) > 1, "{} `icmp ne`", count("ne", false));
+    assert!(
+        count("ne", true) > 1,
+        "{} lifted `icmp ne`",
+        count("ne", true)
+    );
     for want in [
         "eq", "ne", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge",
     ] {

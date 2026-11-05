@@ -1,6 +1,6 @@
 //! The suite table's rows for slice 2 (issue #210): the comparison,
 //! overflow, range and difference predicates (`suite::compare`), and the
-//! roots, logarithm, division, GCD and shuffles added to `suite::arith`
+//! roots, logarithm, division, GCD, shuffles and byte tests added to `suite::arith`
 //! and `suite::bits`. One table: `super::algos` joins these rows to slice
 //! 1's.
 
@@ -35,6 +35,15 @@ pub const SLICE_2: &[Algo] = &[
         path: "suite::bits::hasvalue",
         native: Native::Two(|x, n| bits::hasvalue(x, n as u8)),
         holds: Some(|a, out| out == u32::from(a[0].to_le_bytes().contains(&(a[1] as u8)))),
+        expect: Expect::Lifts,
+    },
+    Algo {
+        path: "suite::bits::hasless",
+        native: Native::Two(|x, n| bits::hasless(x, n as u8)),
+        holds: Some(|a, out| {
+            let n = a[1] as u8;
+            n > 128 || out == u32::from(a[0].to_le_bytes().iter().any(|&b| b < n))
+        }),
         expect: Expect::Lifts,
     },
     Algo {

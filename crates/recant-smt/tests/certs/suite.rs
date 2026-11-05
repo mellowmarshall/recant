@@ -314,37 +314,45 @@ const UNDECIDED: &[(&str, Claim)] = &[
 fn suite_lift_and_backend_certificates() {
     let all = accepted();
     let z3 = z3();
-    let (mut by_sim, mut undecided, mut total) = (Vec::new(), Vec::new(), 0);
-    // one algorithm's claims at a time (the unrolled ones are large), the
-    // algorithms with an undecided claim last (their queries are the
+    // each algorithm's claims built when it is proved (the unrolled ones
+    // are large); the algorithms at once (#194), but those with an
+    // undecided claim last and one at a time (their queries are the
     // largest, and the memory they leave behind is the test's peak)
     let has_undecided = |x: &&Accepted| UNDECIDED.iter().any(|(p, _)| *p == x.algo.path);
     let (late, early): (Vec<&Accepted>, Vec<&Accepted>) = all.iter().partition(has_undecided);
-    for c in early
-        .into_iter()
-        .chain(late)
-        .flat_map(|x| claims(&[x], Which::All).0)
-    {
-        let c = &c;
-        total += 1;
-        let listed = UNDECIDED
-            .iter()
-            .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
-        if listed {
-            // not run here: it proves nothing, and its queries need not
-            // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided)
-            undecided.push(format!("{} {:?}", c.sim.name, c.sim.claim));
-            continue;
+    let one = |x: &&Accepted| {
+        let (mut by_sim, mut undecided, mut total) = (Vec::new(), Vec::new(), 0);
+        for c in claims(&[*x], Which::All).0 {
+            let c = &c;
+            total += 1;
+            let listed = UNDECIDED
+                .iter()
+                .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
+            if listed {
+                // not run here: it proves nothing, and its queries need not
+                // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided)
+                undecided.push(format!("{} {:?}", c.sim.name, c.sim.claim));
+                continue;
+            }
+            if c.whole.as_ref().is_some_and(|w| proved(&z3, w, all)) {
+                continue;
+            }
+            assert!(
+                proved(&z3, &c.sim, all),
+                "{}: neither form proved",
+                c.sim.name
+            );
+            by_sim.push(c.sim.name.clone());
         }
-        if c.whole.as_ref().is_some_and(|w| proved(&z3, w, all)) {
-            continue;
-        }
-        assert!(
-            proved(&z3, &c.sim, all),
-            "{}: neither form proved",
-            c.sim.name
-        );
-        by_sim.push(c.sim.name.clone());
+        (by_sim, undecided, total)
+    };
+    let mut parts = recant_smt::cert_par::each(&early, one);
+    parts.extend(late.iter().map(one));
+    let (mut by_sim, mut undecided, mut total) = (Vec::new(), Vec::new(), 0);
+    for (s, u, t) in parts {
+        by_sim.extend(s);
+        undecided.extend(u);
+        total += t;
     }
     assert_eq!(
         undecided.len(),
@@ -476,7 +484,10 @@ fn suite_op_counts_with_and_without_opt_alone() {
 /// The two tests' parts are every accepted algorithm, each once.
 fn op_counts(part: fn(&str) -> bool) {
     let all = accepted();
-    assert!(all.iter().any(|x| x.algo.path == OPT_ALONE), "{OPT_ALONE}: not accepted");
+    assert!(
+        all.iter().any(|x| x.algo.path == OPT_ALONE),
+        "{OPT_ALONE}: not accepted"
+    );
     for (p, why) in NOT_OPTIMIZED {
         assert!(all.iter().any(|x| x.algo.path == *p), "{p}: not accepted");
         println!("suite-opt: not optimized: {p}: {why}");

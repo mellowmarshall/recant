@@ -52,7 +52,11 @@ pub(crate) fn loop_free() -> Vec<(String, Func, Lifted)> {
     let mut out = vec![phis()];
     for x in accepted() {
         if x.lifted.headers.is_empty() && x.lifted.unrolled.is_empty() {
-            out.push((format!("suite {}", x.algo.path), x.func.clone(), x.lifted.clone()));
+            out.push((
+                format!("suite {}", x.algo.path),
+                x.func.clone(),
+                x.lifted.clone(),
+            ));
         }
     }
     for (sym, l) in lifted() {

@@ -98,43 +98,58 @@ fn refuted(l: &Lifted, f: &llvm_ir::Func, what: &str, wrong: &dyn Fn(&mut Lifted
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn wrong_lift_relations_are_refuted() {
-    let (l, f) = function("kernels::ops_loop");
-    refuted(&l, &f, "ops_loop, two phis swapped", &|b| {
-        let h = &mut b.headers[0];
-        let at: Vec<usize> = (0..h.holds.len())
-            .filter(|i| matches!(&h.holds[*i], Holds::Value(n) if n.contains("sroa")))
-            .collect();
-        h.holds.swap(at[0], at[1]);
-    });
-    let (l, f) = function("kernels::qr_rounds_a");
-    refuted(
-        &l,
-        &f,
-        "qr_rounds_a, an ancilla not yet computed said to hold a value",
-        &|b| {
-            let h = &mut b.headers[0];
-            let vars = &b.module.vars;
-            let at = (0..h.holds.len())
-                .rfind(|i| h.holds[*i] == Holds::Zero && vars[*i].contains("lcmp"))
-                .expect("the epilogue's condition, computed after the loop");
-            h.holds[at] = Holds::Value("xtraiter".to_string());
-        },
+    type Wrong = (
+        &'static str,
+        &'static str,
+        &'static (dyn Fn(&mut Lifted) + Sync),
     );
-    let (l, f) = function("kernels::ops_join_loop");
-    refuted(&l, &f, "ops_join_loop, an arm's word said to be 0", &|b| {
-        let h = &mut b.headers[0];
-        let at = h
-            .holds
-            .iter()
-            .position(|x| *x == Holds::Any)
-            .expect("a word that depends on the arm");
-        h.holds[at] = Holds::Zero;
-    });
-    let (l, f) = function("kernels::ops_loops");
-    refuted(&l, &f, "ops_loops, a branch fact flipped", &|b| {
-        let h = &mut b.headers[0];
-        let last = h.facts.len() - 1;
-        h.facts[last].1 = !h.facts[last].1;
+    let cases: [Wrong; 4] = [
+        ("kernels::ops_loop", "ops_loop, two phis swapped", &|b| {
+            let h = &mut b.headers[0];
+            let at: Vec<usize> = (0..h.holds.len())
+                .filter(|i| matches!(&h.holds[*i], Holds::Value(n) if n.contains("sroa")))
+                .collect();
+            h.holds.swap(at[0], at[1]);
+        }),
+        (
+            "kernels::qr_rounds_a",
+            "qr_rounds_a, an ancilla not yet computed said to hold a value",
+            &|b| {
+                let h = &mut b.headers[0];
+                let vars = &b.module.vars;
+                let at = (0..h.holds.len())
+                    .rfind(|i| h.holds[*i] == Holds::Zero && vars[*i].contains("lcmp"))
+                    .expect("the epilogue's condition, computed after the loop");
+                h.holds[at] = Holds::Value("xtraiter".to_string());
+            },
+        ),
+        (
+            "kernels::ops_join_loop",
+            "ops_join_loop, an arm's word said to be 0",
+            &|b| {
+                let h = &mut b.headers[0];
+                let at = h
+                    .holds
+                    .iter()
+                    .position(|x| *x == Holds::Any)
+                    .expect("a word that depends on the arm");
+                h.holds[at] = Holds::Zero;
+            },
+        ),
+        (
+            "kernels::ops_loops",
+            "ops_loops, a branch fact flipped",
+            &|b| {
+                let h = &mut b.headers[0];
+                let last = h.facts.len() - 1;
+                h.facts[last].1 = !h.facts[last].1;
+            },
+        ),
+    ];
+    // the cases at once (#194)
+    recant_smt::cert_par::each(&cases, |(path, what, wrong)| {
+        let (l, f) = function(path);
+        refuted(&l, &f, what, *wrong);
     });
 }
 
@@ -255,7 +270,9 @@ fn counter_steps(l: &Lifted, op: UpdateOp, by: u32) -> Lifted {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_counter_that_does_not_step_by_one_is_refuted() {
-    for path in LOOP_KERNELS {
+    // the kernels at once (#194)
+    recant_smt::cert_par::each(&LOOP_KERNELS, |path| {
+        let path = *path;
         let (l, f) = function(path);
         for (what, op, by) in [
             ("k += 0", UpdateOp::Add, 0),
@@ -294,5 +311,5 @@ fn a_counter_that_does_not_step_by_one_is_refuted() {
         }
         let e = sim_lift::lift(&f, &any, path).expect_err("refused");
         println!("refused: {path}, k += 0 and the counter stated Any: {e}");
-    }
+    });
 }

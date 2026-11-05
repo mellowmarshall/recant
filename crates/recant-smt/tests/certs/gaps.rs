@@ -303,11 +303,12 @@ fn opt_in_gaps_undecided_claims_stay_undecided() {
 /// only counted (`only_undecided` false), or only those (true).
 fn gaps_claims(only_undecided: bool) {
     let z3 = z3();
-    let (mut done, mut undecided) = (0, Vec::new());
-    for (sym, f, l) in lifted() {
+    // the functions at once (#194), each one's claims in order
+    let one = |(sym, f, l): &(String, recant_smt::llvm_ir::Func, Lifted)| {
+        let (mut done, mut undecided) = (0, Vec::new());
         let what = demangled(&sym);
         if what == WRONG {
-            continue;
+            return (0, Vec::new());
         }
         let c = l.checked().expect("checked");
         let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{what}: {e}"));
@@ -344,6 +345,12 @@ fn gaps_claims(only_undecided: bool) {
                 (false, false) => panic!("{what} {:?}: neither form proved", s.claim),
             }
         }
+        (done, undecided)
+    };
+    let (mut done, mut undecided) = (0, Vec::new());
+    for (d, u) in recant_smt::cert_par::each(&lifted(), one) {
+        done += d;
+        undecided.extend(u);
     }
     assert_eq!(
         undecided.len(),

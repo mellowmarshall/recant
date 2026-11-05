@@ -156,7 +156,9 @@ pub fn admit(before: &Costed, c: &Candidate) -> (Option<Costed>, Result<(), Refu
             &c.code,
             &ends,
         ),
-        after.as_ref().is_some_and(|a| a.cost.improves(&before.cost)),
+        after
+            .as_ref()
+            .is_some_and(|a| a.cost.improves(&before.cost)),
     ) {
         (false, _) => Err(Refused::Differs),
         (true, false) => Err(Refused::Costs),

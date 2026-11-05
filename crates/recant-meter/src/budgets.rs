@@ -143,10 +143,6 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
-        "the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
-        &[(Unit::Compile, 1)],
-    ),
-    (
         "the_pass_on_every_real_program",
         &[
             (Unit::Interp, 2_900_000),
@@ -206,6 +202,10 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[(Unit::Deflate, 1_100_000), (Unit::Extern, 1_700_000)],
     ),
     ("tier2_mutated_examples", &[(Unit::Parse, 4_900_000)]),
+    (
+        "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
+        &[(Unit::Compile, 1)],
+    ),
     (
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_suite",
         &[(Unit::Compile, 1)],

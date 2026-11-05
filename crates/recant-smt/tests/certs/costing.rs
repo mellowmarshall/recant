@@ -51,7 +51,12 @@ impl Seen {
         }
         let (_, base) = self.base.as_ref().expect("set");
         let by_proc = base.changed(cand, place(cur, cand)).map(|c| c.cost);
-        assert_eq!(by_proc, whole(cand), "{name}: candidate {}", self.candidates);
+        assert_eq!(
+            by_proc,
+            whole(cand),
+            "{name}: candidate {}",
+            self.candidates
+        );
         self.candidates += 1;
     }
 }
@@ -62,15 +67,21 @@ fn both(name: &str, m: &Module, seen: &mut Seen) {
     pass::optimize_with(&a, &mut |cur, c| seen.check(name, cur, &c.module));
 }
 
-/// The real programs (the spilled ones among them).
+/// The real programs (the spilled ones among them). Tier 2: each
+/// candidate is compiled whole for the reference (about 15 s); the
+/// backend's `tests/size.rs` is the Tier 1 check of the same kind.
 #[test]
-fn the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs() {
+#[ignore = "tier2"]
+fn tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs() {
     let _budget = recant_meter::budget!();
     let mut seen = Seen::default();
     for p in real_programs() {
         both(&p.name, &p.module, &mut seen);
     }
-    println!("costing: {} candidates of the real programs", seen.candidates);
+    println!(
+        "costing: {} candidates of the real programs",
+        seen.candidates
+    );
     assert!(seen.candidates > 0);
 }
 
@@ -83,7 +94,10 @@ fn the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs() {
 fn tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_suite() {
     let _budget = recant_meter::budget!();
     let mut seen = Seen::default();
-    for x in accepted().iter().filter(|x| x.algo.path != "suite::arith::modexp16") {
+    for x in accepted()
+        .iter()
+        .filter(|x| x.algo.path != "suite::arith::modexp16")
+    {
         both(x.algo.path, &x.lifted.module, &mut seen);
     }
     println!("costing: {} candidates of the suite", seen.candidates);

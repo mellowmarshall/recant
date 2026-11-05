@@ -134,8 +134,9 @@ impl Sizes {
     }
 
     /// [`Sizes::recount`] without the whole compile: `None` where the
-    /// counts kept may not be the whole compile's.
-    fn local(&self, m: &Module, proc: Option<usize>) -> Option<Sizes> {
+    /// counts kept may not be the whole compile's (the module docs' cases;
+    /// `tests/size.rs` drives each one).
+    pub fn local(&self, m: &Module, proc: Option<usize>) -> Option<Sizes> {
         let changed = |t: Target| match (t, proc) {
             (Target::Main, None) => true,
             (Target::Proc(i, _), Some(j)) => i == j,
@@ -213,7 +214,10 @@ fn part(m: &Module, t: Target, layout: Layout) -> Result<Option<Part>, Error> {
     // its callers' offsets name
     let mut named: HashSet<String> = e.links.iter().flat_map(|(a, b)| [a, b]).cloned().collect();
     named.extend([t.entry(), t.exit()]);
-    let at = labels.into_iter().filter(|(l, _)| named.contains(l)).collect();
+    let at = labels
+        .into_iter()
+        .filter(|(l, _)| named.contains(l))
+        .collect();
     recant_meter::charge(recant_meter::Unit::Compile, u64::from(len));
     Ok(Some(Part {
         target: t,

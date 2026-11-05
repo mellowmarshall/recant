@@ -211,7 +211,7 @@ either offset does not fit a signed 16-bit immediate, the call is long
 before it, in the one template table (`rules::flows::FLOWS`). With `k` a
 multiple of 32767 (`k / 32767` chunks):
 
-```
+```text
     ADDI r31, 32767            ; k / 32767 times (call-down: -32767)
     ADDI r31, entry - site - k ; call-down: + k
 site: SWAPBR r31

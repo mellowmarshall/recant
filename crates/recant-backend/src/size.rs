@@ -1,59 +1,88 @@
 //! The size of a compiled program, recounted when one procedure changes
 //! (issue #185): the number of instructions [`crate::compile`] gives,
-//! without compiling the procedures that did not change.
+//! without emitting the blocks that did not change.
 //!
 //! [`crate::compile`] emits each target (`main`, a procedure, an inverted
-//! procedure) on its own, under one layout, and joins them. A target's code
-//! depends only on its R-MIR code, the layout and its own far labels: a far
-//! label is a near pair of the same target ([`crate::far`]), so the far
-//! fixpoint of the whole program is each target's own fixpoint. The program
-//! is the targets' code in order, so its length is the sum of theirs.
+//! procedure) on its own, under one layout, and joins them; a target's
+//! code is its blocks' code in emission order
+//! ([`crate::flow::ProcCode::block`]). A far label is a near pair of the
+//! same target ([`crate::far`]), so the far fixpoint of the whole program
+//! is each target's own fixpoint. [`Sizes::of`] keeps, for each target,
+//! every pass of its fixpoint: the far labels and each block's count, the
+//! labels its pairs and offsets name, and its pairs and offsets.
 //!
-//! [`Sizes::recount`] emits the changed procedure's targets again and
-//! keeps the others' counts. It gives the count of a whole compile only
-//! where that count is the same, and else compiles the whole module:
+//! **A block's code** depends only on its own R-MIR block, the labels of
+//! every block's head and tail (which give the emission order, the
+//! fall-throughs and the plans), the blocks at the other end of its head's
+//! and tail's labels (a landing computes the jump's condition again), the
+//! layout, the far labels, whether the target calls, and the calls before
+//! it. No other state crosses a block: the head sets the registers'
+//! values, and each statement's code is assigned on its own
+//! ([`crate::spill::assign`]).
 //!
-//! - **The layout.** A registers-only program stays one when the new
-//!   targets fit the registers. A spilled program stays one with the same
-//!   frame when a target before the changed one, which did not change,
-//!   already needs more registers (or the variables do not fit them), and
-//!   the largest number of temporary slots does not change.
-//! - **The calls.** The new targets call the same targets in the same
-//!   order, so the targets found from `main`, and their order, are the
-//!   same.
-//! - **The offsets.** Each call and return offset (`ADDI r31`) is
-//!   checked again from the targets' new starts, as [`crate::compile`]
-//!   checks it. `BRA` and `CBRA` offsets are within a target; the program
-//!   is shorter than their field reaches. The immediates the selection
-//!   emits are typed to their fields ([`crate::op`]).
+//! [`Sizes::recount`] emits again only the blocks whose code may change
+//! (the changed blocks, and the other ends of a changed head's or tail's
+//! labels), in each pass, and keeps the other blocks' counts. It gives the
+//! count of a whole compile only where that count is the same, and else
+//! takes the whole compile ([`Whole`] names each case; `tests/size.rs`
+//! drives each one):
+//!
+//! - **The shape.** The blocks and every head's and tail's kind and labels
+//!   are the same; the targets called, and each changed block's calls, are
+//!   the same (so the targets, their order and every call site's label).
+//! - **The layout.** A registers-only program stays one when the blocks
+//!   emitted again fit the registers. A spilled program stays one with the
+//!   same frame when each block emitted again comes after the first block
+//!   that does not fit the registers (or the variables do not fit them),
+//!   and the largest number of temporary slots does not change.
+//! - **The far labels.** Each block emitted again has the same pairs and
+//!   offsets, and each pass of the fixpoint, with the new counts, adds the
+//!   labels it added before ([`far::grows`]) and the last adds none: then
+//!   the fixpoint takes the same passes.
+//! - **The offsets.** Each call and return offset (`ADDI r31`) is checked
+//!   again from the targets' new starts, as [`crate::compile`] checks it.
+//!   `BRA` and `CBRA` offsets are within a target; the program is shorter
+//!   than their field reaches. The immediates the selection emits are typed
+//!   to their fields ([`crate::op`]).
 
-use crate::far::{self, Far};
+mod target;
+
+use crate::far::Far;
 use crate::flow::ProcCode;
 use crate::regs::Layout;
 use crate::{Error, Target, callees, compile};
-use recant_emu::asm::extent;
-use recant_mir::ir::Module;
+use recant_mir::ir::{Module, Proc};
 use recant_mir::wf::Checked;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use target::Part;
 
 /// A program at most this long has every `BRA`/`CBRA` offset in its
 /// 26-bit field.
 const NEAR: u32 = 1 << 24;
 
-/// One target's emitted code, counted.
-#[derive(Clone, Debug)]
-struct Part {
-    target: Target,
-    /// Its instructions.
-    len: u32,
-    /// The temporary slots of its first spilled emission (no far labels).
-    slots: u32,
-    /// The label pairs of its `ADDI r31` offsets.
-    links: Vec<(String, String)>,
-    /// Where each label that an offset names is, from the target's start.
-    at: HashMap<String, u32>,
-    /// The targets it calls, in order.
-    calls: Vec<Target>,
+/// Why [`Sizes::local`] does not give the count, so that
+/// [`Sizes::recount`] takes the whole compile (module docs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whole {
+    /// The variables differ.
+    Vars,
+    /// The targets called, or a changed block's calls, differ.
+    Calls,
+    /// The blocks, or a head's or tail's kind or labels, differ.
+    Shape,
+    /// A block emitted again does not emit under the layout.
+    Emit,
+    /// In a spilled program, a block emitted again is at or before the
+    /// first block that does not fit the registers.
+    Spill,
+    /// The largest number of temporary slots changes.
+    Slots,
+    /// A block's pairs or offsets differ, or a pass of the far fixpoint
+    /// adds other labels than before.
+    Far,
+    /// A call or return offset does not fit, or the program is longer
+    /// than [`NEAR`].
+    Links,
 }
 
 /// A compiled program's size, by target.
@@ -62,56 +91,63 @@ pub struct Sizes {
     layout: Layout,
     /// The targets in emission order.
     parts: Vec<Part>,
-    /// For a spilled program, the first target that does not fit the
-    /// registers (`None`: the variables alone do not fit them).
-    first_spill: Option<usize>,
+    /// For a spilled program, the first block that does not fit the
+    /// registers, as (target, emission position) (`None`: the variables
+    /// alone do not fit them).
+    first_spill: Option<(usize, usize)>,
 }
 
 impl Sizes {
-    /// The sizes of the whole compile of `c` ([`crate::compile`]), or its
-    /// error.
+    /// The sizes of the whole compile of `c` ([`crate::compile`]), from one
+    /// emission of each target, or an error where it gives one.
     pub fn of(c: &Checked) -> Result<Sizes, Error> {
-        let layout = compile(c)?.layout;
         let m = c.module();
         let n = m.vars.len();
-        let mut parts = Vec::new();
-        let mut found = vec![Target::Main];
-        let mut k = 0;
-        while let Some(&t) = found.get(k) {
-            k += 1;
-            let Some(p) = part(m, t, layout)? else {
-                continue;
-            };
-            for c in &p.calls {
-                if !found.contains(c) {
-                    found.push(*c);
-                }
+        let targets = targets(m);
+        let mut first_spill = None;
+        if let Ok(l) = Layout::registers(n) {
+            match parts(&targets, l, None) {
+                Ok(parts) => return Sizes::checked(l, parts, None, c),
+                Err((Error::TooManyTemporaries { .. }, at)) => first_spill = Some(at),
+                Err((e, _)) => return Err(e),
             }
-            parts.push(p);
         }
-        let first_spill = match Layout::registers(n) {
-            // (every target fits when none is found: then no target may
-            // change here)
-            Ok(r) if layout.is_spilled() => Some(
-                parts
-                    .iter()
-                    .position(|p| {
-                        p.target.code(m).is_some_and(|code| {
-                            matches!(
-                                ProcCode::emit(&code, p.target, r, &Far::new()),
-                                Err(Error::TooManyTemporaries { .. })
-                            )
-                        })
-                    })
-                    .unwrap_or(parts.len()),
-            ),
-            _ => None,
-        };
-        Ok(Sizes {
+        // the first emission only counts the slots, which the far forms do
+        // not change (they add no temporaries)
+        let zero = Layout::spilled(n, 0)?;
+        let none = Far::new();
+        let mut slots = Vec::new();
+        for (t, code) in &targets {
+            let mut pc = ProcCode::new(code, *t, zero, &none);
+            let s: Result<Vec<u32>, Error> = (0..pc.order().len())
+                .map(|k| pc.block(k).map(|e| e.slots))
+                .collect();
+            slots.push(s?);
+        }
+        let most = slots.iter().flatten().copied().max().unwrap_or(0);
+        let l = Layout::spilled(n, most)?;
+        let parts = parts(&targets, l, Some(slots)).map_err(|(e, _)| e)?;
+        Sizes::checked(l, parts, first_spill, c)
+    }
+
+    /// The sizes, where the whole compile gives no error.
+    fn checked(
+        layout: Layout,
+        parts: Vec<Part>,
+        first_spill: Option<(usize, usize)>,
+        c: &Checked,
+    ) -> Result<Sizes, Error> {
+        let s = Sizes {
             layout,
             parts,
             first_spill,
-        })
+        };
+        match s.links_fit() {
+            Ok(true) => Ok(s),
+            // a link that does not fit, or a program longer than `NEAR`:
+            // the whole compile decides
+            _ => compile(c).map(|_| s),
+        }
     }
 
     /// The program's instructions.
@@ -125,44 +161,44 @@ impl Sizes {
     }
 
     /// The sizes of `c`, a module that differs from this one's only in
-    /// procedure `proc` (`None`: `main`): its own targets emitted again,
-    /// the others' counts kept, where that gives the whole compile's
-    /// count (module docs); else the whole compile ([`Sizes::of`]).
+    /// procedure `proc` (`None`: `main`): the blocks whose code may change
+    /// emitted again, the others' counts kept, where that gives the whole
+    /// compile's count (module docs); else the whole compile
+    /// ([`Sizes::of`]).
     pub fn recount(&self, c: &Checked, proc: Option<usize>) -> Result<Sizes, Error> {
-        self.local(c.module(), proc)
-            .map_or_else(|| Sizes::of(c), Ok)
+        self.local(c.module(), proc).or_else(|_| Sizes::of(c))
     }
 
-    /// [`Sizes::recount`] without the whole compile: `None` where the
-    /// counts kept may not be the whole compile's (the module docs' cases;
-    /// `tests/size.rs` drives each one).
-    pub fn local(&self, m: &Module, proc: Option<usize>) -> Option<Sizes> {
+    /// [`Sizes::recount`] without the whole compile: where the counts kept
+    /// may not be the whole compile's, why ([`Whole`]).
+    pub fn local(&self, m: &Module, proc: Option<usize>) -> Result<Sizes, Whole> {
         let changed = |t: Target| match (t, proc) {
             (Target::Main, None) => true,
             (Target::Proc(i, _), Some(j)) => i == j,
             _ => false,
         };
         if m.vars.len() != self.layout.vars() {
-            return None;
+            return Err(Whole::Vars);
         }
         let mut parts = self.parts.clone();
         for (i, p) in parts.iter_mut().enumerate() {
             if !changed(p.target) {
                 continue;
             }
-            if self.layout.is_spilled() && self.first_spill.is_some_and(|f| i <= f) {
-                return None;
-            }
-            let new = part(m, p.target, self.layout).ok()??;
-            if new.calls != p.calls {
-                return None;
-            }
-            *p = new;
+            // in a spilled program, no block at or before the first that
+            // does not fit the registers
+            let from = match self.first_spill {
+                Some((f, k)) if self.layout.is_spilled() && i == f => k + 1,
+                Some((f, _)) if self.layout.is_spilled() && i < f => usize::MAX,
+                _ => 0,
+            };
+            let code = p.target.code(m).ok_or(Whole::Calls)?;
+            *p = p.again(code, self.layout, from)?;
         }
         if self.layout.is_spilled() {
-            let slots = parts.iter().map(|p| p.slots).max().unwrap_or(0);
-            if Layout::spilled(m.vars.len(), slots).ok()? != self.layout {
-                return None;
+            let slots = parts.iter().flat_map(|p| &p.slots).copied().max();
+            if Layout::spilled(m.vars.len(), slots.unwrap_or(0)).ok() != Some(self.layout) {
+                return Err(Whole::Slots);
             }
         }
         let sizes = Sizes {
@@ -170,13 +206,16 @@ impl Sizes {
             parts,
             first_spill: self.first_spill,
         };
-        sizes.links_fit().then_some(sizes)
+        match sizes.links_fit() {
+            Ok(true) => Ok(sizes),
+            _ => Err(Whole::Links),
+        }
     }
 
     /// Whether every call and return offset fits its signed 16-bit
     /// immediate, as [`crate::compile`] checks it, and the program is
-    /// within [`NEAR`].
-    fn links_fit(&self) -> bool {
+    /// within [`NEAR`] (`Err`: a label an offset names is missing).
+    fn links_fit(&self) -> Result<bool, ()> {
         let mut start = 0u32;
         let mut at = HashMap::new();
         for p in &self.parts {
@@ -185,46 +224,51 @@ impl Sizes {
             }
             start += p.len;
         }
-        start <= NEAR
-            && self.parts.iter().flat_map(|p| &p.links).all(|(to, from)| {
-                match (at.get(to.as_str()), at.get(from.as_str())) {
-                    (Some(a), Some(b)) => i16::try_from(a - b).is_ok(),
-                    _ => false,
-                }
-            })
+        let mut fit = start <= NEAR;
+        for (to, from) in self.parts.iter().flat_map(|p| &p.links) {
+            let (Some(a), Some(b)) = (at.get(to.as_str()), at.get(from.as_str())) else {
+                return Err(());
+            };
+            fit &= i16::try_from(a - b).is_ok();
+        }
+        Ok(fit)
     }
 }
 
-/// Target `t`'s code under `layout`, with its own far labels, counted
-/// (`None` when `m` has no such target).
-fn part(m: &Module, t: Target, layout: Layout) -> Result<Option<Part>, Error> {
-    let Some(code) = t.code(m) else {
-        return Ok(None);
-    };
-    let too_far = |e: recant_emu::asm::AsmError| Error::TooFar { msg: e.to_string() };
-    let slots = if layout.is_spilled() {
-        let zero = Layout::spilled(layout.vars(), 0)?;
-        ProcCode::emit(&code, t, zero, &Far::new())?.slots
-    } else {
-        0
-    };
-    let e = far::fixpoint(|far| ProcCode::emit(&code, t, layout, far))?;
-    let (labels, len) = extent(&e.text).map_err(too_far)?;
-    // the labels the offsets name: its own, and the entry and exit that
-    // its callers' offsets name
-    let mut named: HashSet<String> = e.links.iter().flat_map(|(a, b)| [a, b]).cloned().collect();
-    named.extend([t.entry(), t.exit()]);
-    let at = labels
-        .into_iter()
-        .filter(|(l, _)| named.contains(l))
-        .collect();
-    recant_meter::charge(recant_meter::Unit::Compile, u64::from(len));
-    Ok(Some(Part {
-        target: t,
-        len,
-        slots,
-        links: e.links,
-        at,
-        calls: callees(&code).collect(),
-    }))
+/// The targets of `m` with their code, in the order [`crate::compile`]
+/// finds them from `main`.
+fn targets(m: &Module) -> Vec<(Target, Proc)> {
+    let mut found = vec![Target::Main];
+    let mut out = Vec::new();
+    let mut k = 0;
+    while let Some(&t) = found.get(k) {
+        k += 1;
+        let Some(code) = t.code(m) else {
+            continue;
+        };
+        for c in callees(&code) {
+            if !found.contains(&c) {
+                found.push(c);
+            }
+        }
+        out.push((t, code));
+    }
+    out
+}
+
+/// Each target's code under `layout` (with each block's slots of the
+/// first spilled emission), or the first error, with the (target,
+/// emission position) of the block that fails.
+fn parts(
+    targets: &[(Target, Proc)],
+    layout: Layout,
+    slots: Option<Vec<Vec<u32>>>,
+) -> Result<Vec<Part>, (Error, (usize, usize))> {
+    let mut slots = slots.map(Vec::into_iter);
+    let mut out = Vec::new();
+    for (i, (t, code)) in targets.iter().enumerate() {
+        let s = slots.as_mut().and_then(Iterator::next).unwrap_or_default();
+        out.push(Part::emit(code.clone(), *t, layout, s).map_err(|(e, k)| (e, (i, k)))?);
+    }
+    Ok(out)
 }

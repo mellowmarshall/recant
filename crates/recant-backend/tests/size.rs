@@ -1,13 +1,15 @@
 //! The program size recounted for one changed procedure
 //! (`recant_backend::size`, issue #185): where the counts kept are the
-//! whole compile's, the recount takes the local path and gives the whole
-//! compile's count; in each case where they may not be, it takes the
-//! whole compile. The real programs never change a target after a
-//! spilling one (`crates/recant-smt/tests/certs/costing.rs` compares the
-//! two on their candidates), so these programs make each case.
+//! whole compile's, the recount takes the local path, emits only the
+//! blocks whose code may change, and gives the whole compile's count; in
+//! each case where they may not be, it names the case ([`Whole`]) and
+//! takes the whole compile. The real programs rarely make these cases
+//! (`crates/recant-smt/tests/certs/costing.rs` compares the two on their
+//! candidates), so these programs make each one.
 
-use recant_backend::size::Sizes;
+use recant_backend::size::{Sizes, Whole};
 use recant_backend::{Error, compile};
+use recant_meter::Unit;
 use recant_mir::ir::Module;
 use recant_mir::{lower::lower, wf};
 
@@ -33,14 +35,22 @@ fn sizes(m: &Module) -> Sizes {
     Sizes::of(&wf::check(m).expect("checked")).expect("compiles")
 }
 
-/// Procedure `p` (index 0) changed from `a` to `b`: the local recount, and
-/// the recount (local or whole), checked against the whole compile.
-fn recount(a: &Module, b: &Module) -> Option<usize> {
+/// Procedure `proc` (`None`: `main`) changed from `a` to `b`: the local
+/// recount's count, or why it takes the whole compile, with the
+/// instructions it emitted; the recount (local or whole) checked against
+/// the whole compile.
+fn recount_in(a: &Module, b: &Module, proc: Option<usize>) -> (Result<usize, Whole>, u64) {
     let base = sizes(a);
     assert_eq!(Ok(base.len()), whole(a), "the base");
-    let got = base.recount(&wf::check(b).expect("checked"), Some(0));
+    let got = base.recount(&wf::check(b).expect("checked"), proc);
     assert_eq!(got.as_ref().map(Sizes::len).ok(), whole(b).ok(), "recount");
-    base.local(b, Some(0)).map(|s| s.len())
+    let (local, work) = recant_meter::measure(|| base.local(b, proc).map(|s| s.len()));
+    (local, work.get(Unit::Compile))
+}
+
+/// [`recount_in`] of procedure `p` (index 0), without the work.
+fn recount(a: &Module, b: &Module) -> Result<usize, Whole> {
+    recount_in(a, b, Some(0)).0
 }
 
 /// 27 variables fit the registers, but `main`'s product needs more
@@ -58,7 +68,11 @@ fn a_change_after_the_first_spilling_target_is_recounted_locally() {
             .layout
             .is_spilled()
     );
-    assert_eq!(recount(&a, &b).map(Ok), Some(whole(&b)), "the local path");
+    assert_eq!(
+        recount(&a, &b).ok().map(Ok),
+        Some(whole(&b)),
+        "the local path"
+    );
 }
 
 /// A registers-only program stays one when the change fits: local.
@@ -66,7 +80,7 @@ fn a_change_after_the_first_spilling_target_is_recounted_locally() {
 fn a_change_that_fits_the_registers_is_recounted_locally() {
     let a = program(27, "v5 += v6", "skip", "call p");
     let b = program(27, "v5 += v6 ^ v7", "skip", "call p");
-    assert_eq!(recount(&a, &b).map(Ok), Some(whole(&b)));
+    assert_eq!(recount(&a, &b).ok().map(Ok), Some(whole(&b)));
 }
 
 /// Each case where the counts kept may not be the whole compile's takes
@@ -77,16 +91,16 @@ fn each_case_that_may_change_the_rest_takes_the_whole_compile() {
     let deep = (0..12).fold("v1".to_string(), |e, k| {
         format!("(({e} + v2) * (v3 + {k}))")
     });
-    let cases: Vec<(&str, Module, Module)> = vec![
+    let cases: Vec<(Whole, Module, Module)> = vec![
         // the new target does not fit the registers: the layout changes
         (
-            "spills",
+            Whole::Emit,
             program(27, "v5 += v6", "skip", "call p"),
             program(27, "v0 += (v1 + v2) * (v3 + v4)", "skip", "call p"),
         ),
         // the changed target is the first spilling one (`main` after `p`)
         (
-            "before the first spill",
+            Whole::Spill,
             program(
                 27,
                 "v0 += (v1 + v2) * (v3 + v4)",
@@ -102,19 +116,19 @@ fn each_case_that_may_change_the_rest_takes_the_whole_compile() {
         ),
         // more temporary slots than any target had: the frame changes
         (
-            "slots",
+            Whole::Slots,
             program(27, "v25 += v26", "skip", spill),
             program(27, &format!("v0 += {deep}"), "skip", spill),
         ),
         // the new target calls another target
         (
-            "calls",
+            Whole::Calls,
             program(27, "v5 += v6", "v7 += 1", "call p"),
             program(27, "v5 += v6;\n  call q", "v7 += 1", "call p"),
         ),
         // a call offset no longer fits its 16 bits
         (
-            "offset",
+            Whole::Links,
             program(2, "v1 += 1", "skip", "call p;\n  v0 += 1"),
             program(
                 2,
@@ -125,28 +139,154 @@ fn each_case_that_may_change_the_rest_takes_the_whole_compile() {
         ),
         // the variables differ
         (
-            "variables",
+            Whole::Vars,
             program(27, "v5 += v6", "skip", "call p"),
             program(28, "v5 += v6 ^ v7", "skip", "call p"),
         ),
     ];
-    for (what, a, b) in &cases {
-        assert_eq!(recount(a, b), None, "{what}: the whole compile");
+    for (why, a, b) in &cases {
+        assert_eq!(recount(a, b), Err(*why), "the whole compile");
     }
     let offset = whole(&cases[4].2);
     assert!(matches!(offset, Err(Error::TooFar { .. })), "{offset:?}");
 }
 
-/// A conditional pair past its 16-bit field takes the far form in the
-/// changed target's own fixpoint, as in the whole compile's: local.
+/// `main` of two variables: `if v0 == 0` with `then` and `else` code.
+fn branch(then: &str, other: &str) -> Module {
+    module(&format!(
+        "v0 v1\nprocedure main\n  if v0 == 0 then\n  {then}\n  else {other} fi v0 == 0\n"
+    ))
+}
+
+fn fill(n: usize) -> String {
+    vec!["v1 += 1"; n].join(";\n  ")
+}
+
+/// A change in one block of `main`, a target of several blocks, emits
+/// that block alone: local, with fewer instructions emitted than `main`
+/// has.
+#[test]
+fn a_change_in_one_block_emits_that_block_alone() {
+    let a = branch(&fill(200), "v1 += 7");
+    let b = branch(&fill(200), "v1 += 7 ^ v0");
+    let (local, work) = recount_in(&a, &b, None);
+    assert_eq!(local.map(Ok), Ok(whole(&b)), "the local path");
+    assert!(work > 0 && work < 20, "{work} instructions emitted again");
+}
+
+/// A changed condition or assertion changes the code of the blocks at the
+/// other end of its labels (a landing computes the jump's condition again,
+/// a jump the entry's): they are emitted again too.
+#[test]
+fn a_changed_condition_emits_the_other_ends_again() {
+    let src = |c: &str, d: &str| {
+        module(&format!(
+            "v0 v1 v2\nprocedure main\n  if {c} then\n  v1 += 1\n  else v1 += 2 fi {d}\n"
+        ))
+    };
+    let (eq, big) = ("v0 == 0", "v0 + v2 == v2 * 3");
+    let a = src(eq, eq);
+    for (what, b) in [("condition", src(big, eq)), ("assertion", src(eq, big))] {
+        let (local, _) = recount_in(&a, &b, None);
+        assert_eq!(local.map(Ok), Ok(whole(&b)), "{what}: the local path");
+        assert_ne!(whole(&a), whole(&b), "{what}: the other ends' code changes");
+    }
+}
+
+/// A block after a call is emitted alone with the call sites before it
+/// counted: its sites' labels are the whole compile's, so local.
+#[test]
+fn a_block_after_a_call_is_recounted_locally() {
+    let src = |k: u32| {
+        module(&format!(
+            "v0 v1\nprocedure p\n  v1 += 1\nprocedure main\n  call p;\n  if v0 == 0 then\n  call p;\n  v1 += {k}\n  else skip fi v0 == 0\n"
+        ))
+    };
+    let (a, b) = (src(1), src(5));
+    assert_eq!(recount_in(&a, &b, None).0.map(Ok), Ok(whole(&b)));
+}
+
+/// A conditional pair past its 16-bit field takes the far form; a change
+/// that keeps the far fixpoint's passes (each adds the labels it added
+/// before) is recounted locally.
 #[test]
 fn a_change_with_far_labels_is_recounted_locally() {
-    let fill = |n: usize| vec!["v1 += 1"; n].join(";\n  ");
-    let main = |n: usize| format!("if v0 == 0 then\n  {}\n  else skip fi v0 == 0", fill(n));
-    let a = module(&format!("v0 v1\nprocedure main\n  {}\n", main(33_000)));
-    let b = module(&format!("v0 v1\nprocedure main\n  {}\n", main(33_001)));
-    let base = sizes(&a);
-    assert_eq!(Ok(base.len()), whole(&a), "the base");
-    let local = base.local(&b, None).map(|s| s.len());
-    assert_eq!(local.map(Ok), Some(whole(&b)), "the local path");
+    let a = branch(&fill(33_000), "skip");
+    let b = branch(&fill(33_001), "skip");
+    let (local, work) = recount_in(&a, &b, None);
+    assert_eq!(local.map(Ok), Ok(whole(&b)), "the local path");
+    // the changed block in each of the two passes
+    assert!(work < 2 * 33_100, "{work} instructions emitted again");
+}
+
+/// A change that puts a pair out of reach, or back in reach, makes the far
+/// fixpoint take other passes: the whole compile.
+#[test]
+fn a_change_of_the_far_labels_takes_the_whole_compile() {
+    let (near, far) = (branch(&fill(32_000), "skip"), branch(&fill(33_000), "skip"));
+    assert_eq!(
+        recount_in(&near, &far, None).0,
+        Err(Whole::Far),
+        "out of reach"
+    );
+    assert_eq!(
+        recount_in(&far, &near, None).0,
+        Err(Whole::Far),
+        "back in reach"
+    );
+}
+
+/// A change of the blocks or their links, or of the calls a block makes,
+/// takes the whole compile.
+#[test]
+fn a_change_of_the_shape_or_a_blocks_calls_takes_the_whole_compile() {
+    let a = branch("v1 += 1", "skip");
+    let b = module("v0 v1\nprocedure main\n  v1 += 1\n");
+    assert_eq!(recount_in(&a, &b, None).0, Err(Whole::Shape), "shape");
+    let calls = |then: &str, other: &str| {
+        module(&format!(
+            "v0 v1\nprocedure p\n  v1 += 1\nprocedure main\n  call p;\n  if v0 == 0 then\n  {then}\n  else {other} fi v0 == 0\n"
+        ))
+    };
+    let (a, b) = (calls("call p", "skip"), calls("skip", "call p"));
+    assert_eq!(
+        recount_in(&a, &b, None).0,
+        Err(Whole::Calls),
+        "a block's calls"
+    );
+}
+
+/// In a spilled program, a block after the first that does not fit the
+/// registers is recounted locally; that block itself, or one before it,
+/// takes the whole compile.
+#[test]
+fn a_spilled_target_is_recounted_after_its_first_spilling_block() {
+    let src = |first: &str, then: &str| {
+        program(
+            27,
+            "skip",
+            "skip",
+            &format!("{first};\n  if v9 == 0 then\n  {then}\n  else skip fi v9 == 0"),
+        )
+    };
+    let spill = "v0 += (v1 + v2) * (v3 + v4)";
+    let a = src(spill, "v5 += 1");
+    assert!(
+        compile(&wf::check(&a).expect("checked"))
+            .expect("compiles")
+            .layout
+            .is_spilled()
+    );
+    let after = src(spill, "v5 += 1 ^ v6");
+    assert_eq!(
+        recount_in(&a, &after, None).0.map(Ok),
+        Ok(whole(&after)),
+        "after the first spilling block"
+    );
+    let at = src("v0 += (v1 + v2) * (v3 ^ v4)", "v5 += 1");
+    assert_eq!(recount_in(&a, &at, None).0, Err(Whole::Spill), "at it");
+    // `main` changed before `p`, the first spilling target
+    let before = |k: u32| program(27, spill, "skip", &format!("v9 += {k};\n  call p"));
+    let (x, y) = (before(1), before(2));
+    assert_eq!(recount_in(&x, &y, None).0, Err(Whole::Spill), "before it");
 }

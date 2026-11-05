@@ -6,6 +6,7 @@
 //! (`recant_backend::compile`).
 
 use crate::support::{accepted, real_programs};
+use recant_backend::size::{Sizes, Whole};
 use recant_mir::ir::Module;
 use recant_mir::wf;
 use recant_opt::cost::{self, Cost, Costed};
@@ -43,6 +44,12 @@ struct Seen {
     /// The candidates costed against the base.
     costed: Vec<(Module, Costed)>,
     candidates: usize,
+    /// The base's sizes, for the path each candidate takes.
+    sizes: Option<Sizes>,
+    /// The candidates the local recount gives, and the whole compiles by
+    /// why ([`Whole`]).
+    local: usize,
+    whole: Vec<Whole>,
 }
 
 impl Seen {
@@ -57,9 +64,20 @@ impl Seen {
             assert_eq!(Some(c.cost), whole(cur), "{name}: the module");
             self.base = Some((cur.clone(), c));
             self.costed.clear();
+            self.sizes = Sizes::of(&wf::check(cur).expect("well formed")).ok();
         }
         let (_, base) = self.base.as_ref().expect("set");
-        let by_proc = base.changed(cand, place(cur, cand));
+        let at = place(cur, cand);
+        let by_proc = base.changed(cand, at);
+        let proc = match at {
+            Place::Proc(i) => Some(i),
+            Place::Main => None,
+        };
+        match self.sizes.as_ref().map(|s| s.local(cand, proc)) {
+            Some(Ok(_)) => self.local += 1,
+            Some(Err(why)) => self.whole.push(why),
+            None => {}
+        }
         assert_eq!(
             by_proc.as_ref().map(|c| c.cost),
             whole(cand),
@@ -91,10 +109,11 @@ fn tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs() {
         both(&p.name, &p.module, &mut seen);
     }
     println!(
-        "costing: {} candidates of the real programs",
-        seen.candidates
+        "costing: {} candidates of the real programs, {} local, whole: {:?}",
+        seen.candidates, seen.local, seen.whole
     );
-    assert!(seen.candidates > 0);
+    // most candidates take the local path (one block emitted again)
+    assert!(seen.local * 2 > seen.candidates, "{} local", seen.local);
 }
 
 /// The suite's lifted programs, but `modexp16`: its reference, a whole
@@ -114,6 +133,9 @@ fn audit_the_cost_by_procedure_is_the_whole_compiles_on_the_suite() {
     {
         both(x.algo.path, &x.lifted.module, &mut seen);
     }
-    println!("costing: {} candidates of the suite", seen.candidates);
-    assert!(seen.candidates > 0);
+    println!(
+        "costing: {} candidates of the suite, {} local, whole: {:?}",
+        seen.candidates, seen.local, seen.whole
+    );
+    assert!(seen.local * 2 > seen.candidates, "{} local", seen.local);
 }

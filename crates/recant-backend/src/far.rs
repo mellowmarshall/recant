@@ -29,7 +29,7 @@
 //! longer than about 32 K instructions is still `Error::TooFar`.
 
 use crate::Error;
-use crate::flow::Emitted;
+use crate::emitted::Emitted;
 use crate::rules::flows::FlowInst;
 use recant_emu::asm::labels;
 use recant_emu::asm_operand::signed_field;
@@ -78,24 +78,51 @@ pub fn inst(cond: Reg, hop: &Hop, other: Option<(String, String)>, entry: bool) 
 
 /// The code `emit` gives with far labels that make every near conditional
 /// pair (`Emitted::shorts`) fit its field: none at first, then each label
-/// whose pair does not fit, until no label is added.
-pub fn fixpoint(mut emit: impl FnMut(&Far) -> Result<Emitted, Error>) -> Result<Emitted, Error> {
-    let too_far = |msg: String| Error::TooFar { msg };
+/// whose pair does not fit ([`grows`]), until no label is added.
+pub fn fixpoint(emit: impl FnMut(&Far) -> Result<Emitted, Error>) -> Result<Emitted, Error> {
+    fixpoint_by(emit, |far, e| {
+        let at = labels(&e.text).map_err(|e| Error::TooFar { msg: e.to_string() })?;
+        grows(far, &e.shorts, |l| at.get(l).copied())
+    })
+}
+
+/// [`fixpoint`] on any emission: `emit` under the far labels, `grows` the
+/// labels that emission adds.
+pub fn fixpoint_by<E>(
+    mut emit: impl FnMut(&Far) -> Result<E, Error>,
+    mut grows: impl FnMut(&Far, &E) -> Result<Far, Error>,
+) -> Result<E, Error> {
     let mut far = Far::new();
     loop {
         let e = emit(&far)?;
-        let at = labels(&e.text).map_err(|e| too_far(e.to_string()))?;
-        let mut grew = false;
-        for (s, t) in &e.shorts {
-            let (Some(a), Some(b)) = (at.get(s), at.get(t)) else {
-                return Err(too_far(format!("no label {s} or {t}")));
-            };
-            if signed_field(i64::from(*b) - i64::from(*a), OFF16_BITS, "offset").is_err() {
-                grew |= far.insert(s.clone());
-            }
-        }
-        if !grew {
+        let add = grows(&far, &e)?;
+        if add.is_empty() {
             return Ok(e);
         }
+        far.extend(add);
     }
+}
+
+/// The labels an emission under `far` adds: the branch label of each near
+/// pair in `shorts` whose distance (its labels' instruction indices,
+/// `at`) does not fit the `BNZ`/`CBNZ` offset field, and that is not far
+/// yet.
+pub fn grows(
+    far: &Far,
+    shorts: &[(String, String)],
+    at: impl Fn(&str) -> Option<u32>,
+) -> Result<Far, Error> {
+    let mut add = Far::new();
+    for (s, t) in shorts {
+        let (Some(a), Some(b)) = (at(s), at(t)) else {
+            return Err(Error::TooFar {
+                msg: format!("no label {s} or {t}"),
+            });
+        };
+        let off = i64::from(b) - i64::from(a);
+        if signed_field(off, OFF16_BITS, "offset").is_err() && !far.contains(s) {
+            add.insert(s.clone());
+        }
+    }
+    Ok(add)
 }

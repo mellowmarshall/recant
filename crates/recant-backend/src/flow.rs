@@ -34,6 +34,7 @@
 //! offset does not fit its field is emitted in a far form instead
 //! ([`crate::far`]).
 
+use crate::emitted::Emitted;
 use crate::far::{self, Far, Hop};
 use crate::op::{Op, inverse};
 use crate::regs::{LINK_WORDS, Layout, link, stack};
@@ -54,29 +55,15 @@ struct Plan {
     other: Option<Label>,
 }
 
-/// The emitted code of one procedure.
-pub struct Emitted {
-    /// The assembly text.
-    pub text: String,
-    /// The label pairs `(a, b)` of every `ADDI r31, a - b` (call and return
-    /// offsets), whose distance must fit a signed 16-bit immediate.
-    pub links: Vec<(String, String)>,
-    /// The temporary slots its code uses ([`crate::spill::Assigned`]).
-    pub slots: u32,
-    /// The label pairs `(P_sL, P_tL)` of every near `BNZ` or `CBNZ`, whose
-    /// distance must fit their offset field ([`crate::far::fixpoint`]).
-    pub shorts: Vec<(String, String)>,
-    /// The rule instances of every statement and condition code.
-    pub steps: Vec<Step>,
-    /// The flow template instances of its control flow.
-    pub flows: Vec<FlowStep>,
-}
-
 /// The code of one procedure.
 pub struct ProcCode<'a> {
     prefix: String,
     target: Target,
     blocks: Vec<&'a Block>,
+    /// The R-MIR index of each block, in emission order.
+    order: Vec<usize>,
+    /// The calls before each block, in emission order.
+    sites_before: Vec<usize>,
     src: HashMap<Label, usize>,
     dst: HashMap<Label, usize>,
     layout: Layout,
@@ -99,13 +86,24 @@ pub struct ProcCode<'a> {
 
 impl<'a> ProcCode<'a> {
     /// Emit `p` as the procedure `target` (its asm labels start with
-    /// `target`'s prefix), with the labels in `far` in the far form.
+    /// `target`'s prefix), with the labels in `far` in the far form: its
+    /// blocks' code ([`ProcCode::block`]) in emission order.
     pub fn emit(
         p: &'a Proc,
         target: Target,
         layout: Layout,
         far: &'a Far,
     ) -> Result<Emitted, Error> {
+        let mut c = ProcCode::new(p, target, layout, far);
+        let mut all = Emitted::default();
+        for k in 0..c.order.len() {
+            all.push(c.block(k)?);
+        }
+        Ok(all)
+    }
+
+    /// The emitter of `p` as [`ProcCode::emit`] emits it.
+    pub fn new(p: &'a Proc, target: Target, layout: Layout, far: &'a Far) -> ProcCode<'a> {
         let begin = p
             .blocks
             .iter()
@@ -115,23 +113,24 @@ impl<'a> ProcCode<'a> {
         order.extend((0..p.blocks.len()).filter(|k| *k != begin));
         let blocks: Vec<&Block> = order.iter().map(|k| &p.blocks[*k]).collect();
         let (mut src, mut dst) = (HashMap::new(), HashMap::new());
+        let mut sites_before = vec![0];
         for (k, b) in blocks.iter().enumerate() {
             src.extend(b.tail.labels().iter().map(|l| (*l, k)));
             dst.extend(b.head.labels().iter().map(|l| (*l, k)));
+            let calls = b.body.iter().filter(|i| matches!(i, Instr::Call { .. }));
+            sites_before.push(sites_before[k] + calls.count());
         }
-        let calls = p
-            .blocks
-            .iter()
-            .any(|b| b.body.iter().any(|i| matches!(i, Instr::Call { .. })));
-        let mut c = ProcCode {
+        ProcCode {
             prefix: target.prefix(),
             target,
             blocks,
+            order,
+            calls: sites_before.last().is_some_and(|n| *n > 0),
+            sites_before,
             src,
             dst,
             layout,
             temp_slots: 0,
-            calls,
             sites: 0,
             out: String::new(),
             links: Vec::new(),
@@ -141,25 +140,37 @@ impl<'a> ProcCode<'a> {
             block: 0,
             steps: Vec::new(),
             flows: Vec::new(),
-        };
-        for (k, at) in order.iter().enumerate() {
-            let b = c.blocks[k];
-            c.block = *at;
-            c.head(&b.head)?;
-            // where the block's own code starts (cut points, crate README)
-            _ = writeln!(c.out, "{}:", target.body(*at));
-            for (j, i) in b.body.iter().enumerate() {
-                c.instr(j, i)?;
-            }
-            c.tail(&b.tail)?;
         }
+    }
+
+    /// The R-MIR index of each block, in emission order.
+    pub fn order(&self) -> &[usize] {
+        &self.order
+    }
+
+    /// The code of the block at emission position `k` alone: what
+    /// [`ProcCode::emit`] emits for it. No state crosses a block: the
+    /// head sets the registers' values, each statement's code is assigned
+    /// on its own ([`crate::spill::assign`]), and the call sites before it
+    /// are counted from the blocks before it.
+    pub fn block(&mut self, k: usize) -> Result<Emitted, Error> {
+        let b = self.blocks[k];
+        self.block = self.order[k];
+        self.sites = self.sites_before[k];
+        self.head(&b.head)?;
+        // where the block's own code starts (cut points, crate README)
+        _ = writeln!(self.out, "{}:", self.target.body(self.block));
+        for (j, i) in b.body.iter().enumerate() {
+            self.instr(j, i)?;
+        }
+        self.tail(&b.tail)?;
         Ok(Emitted {
-            text: c.out,
-            links: c.links,
-            slots: c.temp_slots,
-            shorts: c.shorts,
-            steps: c.steps,
-            flows: c.flows,
+            text: std::mem::take(&mut self.out),
+            links: std::mem::take(&mut self.links),
+            slots: std::mem::take(&mut self.temp_slots),
+            shorts: std::mem::take(&mut self.shorts),
+            steps: std::mem::take(&mut self.steps),
+            flows: std::mem::take(&mut self.flows),
         })
     }
 

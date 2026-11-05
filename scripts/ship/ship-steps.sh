@@ -24,9 +24,15 @@ body() { # BODYFILE
 }
 
 ci() {
+  local rc
   cargo fmt --all --check || return $?
-  cargo test --workspace --locked || return $?
-  timeout 180 cargo test --workspace --locked -- --ignored tier2_ || return $?
+  # Long suites run through runlog (PLAYBOOK §1.1): the full output goes to
+  # /data/Dev/runs/<repo>/ and a summary prints here. runlog does not read
+  # cargo's output yet, so the summary is its last lines
+  # (mellowmarshall/devtools#883).
+  runlog --name tier1 -- cargo test --workspace --locked || return $?
+  runlog --name tier2 -- timeout 180 cargo test --workspace --locked -- --ignored tier2_ ||
+    { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 2 passed its 180 s bound (timeout)"; return "$rc"; }
   playbook check --ship
 }
 

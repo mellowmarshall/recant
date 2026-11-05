@@ -16,13 +16,9 @@ test binary.
 - The opt-in set is declared once, by ignore reason, in `OPT_IN` of
   [crates/recant-cli/tests/cli/tiers.rs](../../crates/recant-cli/tests/cli/tiers.rs).
   The solver certificate suite (`needs Z3`) is in it until #160 makes it a
-  Tier 3 step. Its answers are kept in the certificate cache under the
-  tools directory (`recant_smt::cert_cache`), so a second run does not
-  solve again. The audit run of that cache (`audit:`) is in it too: its
-  own test binary,
-  `cargo test -p recant-smt --test audit -- --ignored`, which runs every
-  kept decided answer again with no cache. The solver suite never runs
-  it (`--test certs`).
+  Tier 3 step; run it with `--test certs`. The audit run of its
+  certificate cache (`audit:`, the recant-smt README, The cache) is in it
+  too, as its own test binary, so the solver suite never runs it.
 - That file's Tier 1 test reads every crate's sources and the Tier 2 line
   of `ci()`. It fails when an ignored test is in neither Tier 2 nor the
   opt-in set, when a `tier2_` test is not ignored as Tier 2, or when the

@@ -270,8 +270,9 @@ encoding writes it. Without these, the spilled programs' leftover terms
 turned the products of `ops_funnel` into real multiplications, and its
 query timed out.
 
-`cert::prove` asks the solver twice at most (three times for a proof by
-the abstract form), each query once. Every product is `(mulW a b)`, a
+`cert::prove` asks the solver at most three times: the abstract form and
+the exact premises, or the abstract form, the exact form and a
+counterexample; each query once. Every product is `(mulW a b)`, a
 function the script defines as `bvmul`; the abstract form declares these
 functions uninterpreted (`QF_UFBV`), so the solver knows only that equal
 operands give equal products. Every model of the exact query is a model of
@@ -285,12 +286,12 @@ is run again, up to the claim that failed, with `(get-value)` on the
 inputs, for the counterexample. A solver that stops at its time limit
 stops reading the query: the claims after it have no answer, which
 `prove` reports as undecided (the abstract per-claim `ops_loops` query
-reaches the abstract limit, and its exact form is proved in 0.2 s; the
+reaches the limit, and its exact form is proved in 0.2 s; the
 exact `ops_sext` one reaches the limit, and its abstract form is proved in
 0.1 s).
 
-**Fail-fast (#160).** Each query runs once, with one short limit,
-`solver::ATTEMPT_SECS`: the abstract form, then the exact form. When
+**Fail-fast (#160).** Each query runs once, with the short limit (see The
+solver above): the abstract form, then the exact form. When
 neither decides, the claim is undecided at once; there is no longer
 retry. An undecided claim fails every test that needs its proof, as
 before. The claims that prove only past the short limit keep the long
@@ -307,7 +308,9 @@ text. An entry is used only when its header and its query are exactly
 the ones asked for. An undecided answer (`unknown`, `timeout`) is kept
 too, so a slow query is not paid for again: it stays undecided until its
 text, the pin, the limit or the checker version changes. A kept undecided
-answer is still no proof. Each entry is written to a temporary file and
+answer is still no proof. A `timeout` kept from a loaded machine stays
+too: delete the entries whose `; answers:` line has `timeout` (or the
+whole directory) to solve them again. Each entry is written to a temporary file and
 renamed, so tests that run at once are safe; it ends with the SHA-256 of
 the rest, and a corrupt entry is ignored and solved again. The normal
 run does not recheck. The audit run,

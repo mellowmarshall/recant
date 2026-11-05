@@ -155,8 +155,20 @@ one-iteration loop `from k == 0 do k += 1 loop skip until 1`, where the
 lifter states the relation (a `Header` with its `iteration`; the values
 of iteration `j` named `%v~j`), so the certificate cuts the unrolled loop
 iteration by iteration; the marks cost a counter each. A loop with no such bound is refused
-(`NotInPlace`, or `Unstructured` for a loop of more than one block), and
-so is a loop inside a loop. The price: an unrolled loop costs its body's
+(`NotInPlace`, or `Unstructured` for a loop of more than one block).
+A loop inside a loop (#198) is unrolled outermost first: copy `j` of the
+inner loop is then a loop of the unrolled function (header `b~j`), lifted
+in turn, and each unrolled copy is a statement of its own, in order
+(`Lifted::unrolled`; iteration `i` of copy `j` is `b~j~i`). A third bound
+rule guesses the outer loop's bound from an inner loop that shifts a word
+the outer loop carries (`bound`, rule 3). Each iteration's top has its
+own mark and header, once. An unrolled function of more than
+`MAX_UNROLLED` (4,000) instructions is refused (`Unstructured`): the
+stated relation holds the whole store at every iteration's top, so a
+nested unrolling of 33 by 33 iterations does not fit (the suite's `gcd`:
+6,295 instructions; lifted with the limit raised, 6,220 ancillas, 1,188
+marks, 15,085 R-MIR instructions, 7.5 GB peak memory and 23 s to lift).
+The price: an unrolled loop costs its body's
 ancillas `n` times, and its nested arms (each iteration inside the one
 before) make long programs; the longest (`modexp16` of the suite) need
 the backend's long branches (recant-backend README, Long branches).
@@ -204,8 +216,10 @@ and counts stay. It has the loops the lifter unrolls (`ops_pow`,
 block and more, a loop value read after the loop), `llvm.abs` with both
 flags (`ops_abs`), `llvm.bitreverse` at three widths (`ops_rev`),
 divisions by constants and by run-time divisors (`ops_divide`,
-`ops_divide8`), and two loops still refused (a loop of blocks with a
-run-time trip count, a loop inside a loop). `tests/gaps.rs` runs them.
+`ops_divide8`), a loop inside a loop (`nested`, #198: 5 outer by 5
+inner iterations), and two loops still refused (a loop of blocks with a
+run-time trip count; `refused_nested`, a loop inside a loop past the size
+limit). `tests/gaps.rs` runs them.
 
 The tests make the IR at run time with the toolchain's rustc (the command
 is in `tests/support/ir.rs`); no IR is committed. They compile at

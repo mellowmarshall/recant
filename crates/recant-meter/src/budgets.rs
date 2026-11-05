@@ -270,6 +270,15 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
+        "tier2_nested_loops_match_native",
+        &[
+            (Unit::Emu, 88_000),
+            (Unit::Interp, 93_000),
+            (Unit::Compile, 14_000),
+            (Unit::Lift, 450),
+        ],
+    ),
+    (
         "tier2_unrolled_loops_match_native",
         &[(Unit::Interp, 340_000), (Unit::Lift, 3_800)],
     ),

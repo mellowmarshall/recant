@@ -177,8 +177,15 @@ value zero-extended in a 32-bit word and ignores the flags.
   instruction), exit phis take one entry per copy, and a loop value read
   after the loop gets a phi in the one exit block (refused when that
   block has a predecessor outside the loop, or the loop has more exit
-  blocks). A loop inside the loop, or an edge into it but into the
-  header, is refused. A run that reaches `Beyond` neither returns nor
+  blocks). An edge into it but into the header is refused. A loop inside
+  the loop (#198) is copied with each iteration, its back edges inside
+  copy `j`, so copy `j` is a loop of the unrolled function with header
+  `<label>~<j>`; the lifter states its unrolling after the outer one's,
+  and the checker unrolls in the statements' order (copy `i` of copy `j`
+  is `<label>~<j>~<i>`). The structural check then reads one acyclic
+  function, and each iteration's mark, inner or outer, is one stated
+  header with a fresh counter (`gaps::nested`: 5 outer and 25 inner
+  iterations). A run that reaches `Beyond` neither returns nor
   arrives: `lift` claims `not beyond`. `lift-sim` claims it once, on the
   whole unrolled function from its entry, when every loop is unrolled (a
   segment from an iteration's top knows nothing of the iterations before

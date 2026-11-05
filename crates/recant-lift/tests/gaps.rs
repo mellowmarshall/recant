@@ -275,8 +275,9 @@ fn unbounded_loops_of_blocks_are_refused() {
 /// A loop inside a loop (issue #198): the outer loop is unrolled first
 /// (rule 2, 5 times), then each of its 5 copies of the inner loop (rule 2,
 /// 5 times), in that order; one marked top per iteration, outer and
-/// inner; the result against native code on the interpreter (forward and
-/// backward) and the emulator (forward and backward).
+/// inner, each once; the result against native code on the interpreter
+/// (forward and backward) and the emulator (forward and backward), on the
+/// edge words. `tier2_nested_loops_match_native` sweeps more words.
 #[test]
 fn nested_loops_match_native() {
     let l = lifted("gaps::nested");
@@ -289,7 +290,7 @@ fn nested_loops_match_native() {
         times: 5,
     }));
     assert_eq!(l.unrolled, want);
-    let tops: Vec<(&str, Option<usize>)> = l
+    let mut tops: Vec<(&str, Option<usize>)> = l
         .headers
         .iter()
         .map(|h| (h.block.as_str(), h.iteration))
@@ -298,10 +299,27 @@ fn nested_loops_match_native() {
     for u in &want {
         stated.extend((0..u.times).map(|j| (u.block.as_str(), Some(j))));
     }
-    let mut sorted = tops.clone();
-    sorted.sort();
+    tops.sort();
     stated.sort();
-    assert_eq!(sorted, stated, "one header per iteration, each once");
+    assert_eq!(tops, stated, "one header per iteration, each once");
+    for (x, y) in [
+        (0, 0),
+        (1, 0),
+        (0xffff_ffff, 0xffff_ffff),
+        (0x8000_0000, 0x1234_5678),
+    ] {
+        check(&l, "nested", &[x, y], gaps::nested(x, y), 1);
+    }
+    nested_on_the_emulator(&l, &[0xffff_ffff, 0xffff_ffff, 0x0100_0000, 0xdead_beef]);
+}
+
+/// [`nested_loops_match_native`] on more words: a sweep of shifted words
+/// on the interpreter, and more pairs on the emulator.
+#[test]
+#[ignore = "tier2"]
+fn tier2_nested_loops_match_native() {
+    let _budget = recant_meter::budget!();
+    let l = lifted("gaps::nested");
     let w = words(24, 26);
     for i in 0..w.len() {
         let (a, b) = (w[i], w[(i * 7 + 3) % w.len()]);
@@ -311,8 +329,14 @@ fn nested_loops_match_native() {
             }
         }
     }
+    nested_on_the_emulator(&l, &words(16, 27));
+}
+
+/// `gaps::nested` lifted as `l` on the backend and the emulator, forward
+/// and backward, on the pairs of `args`.
+fn nested_on_the_emulator(l: &Lifted, args: &[u32]) {
     let c = recant_backend::compile(&l.checked().expect("checked")).expect("compiles");
-    for a in words(16, 27).chunks(2) {
+    for a in args.chunks(2) {
         let start = l.store(a);
         let mut end = start.clone();
         end[l.out()] = gaps::nested(a[0], a[1]);

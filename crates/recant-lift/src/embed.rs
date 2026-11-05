@@ -22,7 +22,8 @@ use recant_syntax::span::Span;
 use std::collections::BTreeMap;
 
 /// The fuel a lifted program needs: one unit for `main` and one for the
-/// loops it holds (they do not nest; an unrolled loop is no loop).
+/// loops it holds (they do not nest: a loop inside a loop is unrolled
+/// with its outer loop, and an unrolled loop is no loop).
 pub const FUEL: u32 = 2;
 
 /// The name of the output variable.
@@ -109,7 +110,8 @@ impl Lifted {
 /// function may have: the stated relation holds every store variable at
 /// every iteration's top, so its size is about the square of the
 /// unrolling's, and a nested unrolling of 33 by 33 iterations (gaps'
-/// `refused_nested`, the suite's `gcd`) does not fit in memory.
+/// `refused_nested`, the suite's `gcd`) does not fit: `gcd`, lifted with
+/// a larger limit, took 7.5 GB and 23 s (crate README).
 pub const MAX_UNROLLED: usize = 4_000;
 
 /// What the bound rules are, for a refusal (`crate::bound`).

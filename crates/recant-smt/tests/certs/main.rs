@@ -6,6 +6,7 @@ mod backend;
 mod cache;
 mod checker;
 mod constant;
+mod costing;
 mod egraph;
 mod egraph_certs;
 mod encoder;

@@ -7,6 +7,7 @@ pub mod op;
 pub mod regs;
 pub mod rules;
 pub mod select;
+pub mod size;
 pub mod spill;
 
 use recant_emu::asm::{Program, assemble};

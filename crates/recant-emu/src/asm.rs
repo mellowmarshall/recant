@@ -240,7 +240,7 @@ fn strip_labels<'a>(mut s: &'a str, here: u32, labels: &mut Labels) -> Result<&'
 }
 
 /// Pass 1: labels and statements.
-fn pass1(src: &str) -> Result<(Labels, Vec<Stmt<'_>>), AsmError> {
+fn pass1(src: &str) -> Result<(Labels, Vec<Stmt<'_>>, u32), AsmError> {
     let mut labels = Labels::new();
     let mut stmts = Vec::new();
     let mut here: u32 = 0;
@@ -261,7 +261,7 @@ fn pass1(src: &str) -> Result<(Labels, Vec<Stmt<'_>>), AsmError> {
         }
         stmts.push(Stmt { line, head, args });
     }
-    Ok((labels, stmts))
+    Ok((labels, stmts, here))
 }
 
 /// The machine settings the directives collect.
@@ -361,12 +361,19 @@ fn build(st: Setup, prog: Vec<u32>) -> Result<Machine, String> {
 /// The labels of a source file and the program index each names, without
 /// assembling it (so an offset that does not fit its field is no error).
 pub fn labels(src: &str) -> Result<Labels, AsmError> {
-    pass1(src).map(|(labels, _)| labels)
+    pass1(src).map(|(labels, _, _)| labels)
+}
+
+/// The labels of a source file and its number of instructions (and
+/// `.word`s), from the first pass alone: the operands are not read, so a
+/// part of a program that names labels of other parts reads too.
+pub fn extent(src: &str) -> Result<(Labels, u32), AsmError> {
+    pass1(src).map(|(labels, _, n)| (labels, n))
 }
 
 /// Assemble a source file.
 pub fn assemble(src: &str) -> Result<Program, AsmError> {
-    let (labels, stmts) = pass1(src)?;
+    let (labels, stmts, _) = pass1(src)?;
     let mut st = Setup {
         nregs: 32,
         nparks: None,

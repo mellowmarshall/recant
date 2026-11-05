@@ -17,7 +17,7 @@
 //! Updates are visited from a block's last to its first, so a removed one
 //! leaves the others' places.
 
-use crate::cost::{self, Cost};
+use crate::cost::{self, Cost, Costed};
 use crate::egraph::EGraph;
 use crate::emit;
 use crate::extract::{self, Choice};
@@ -59,6 +59,8 @@ pub struct Saturated {
 pub struct Candidate {
     /// The module.
     pub module: Module,
+    /// The procedure it changes.
+    pub place: Place,
     /// The update it replaces.
     pub old: Instr,
     /// The new code.
@@ -114,6 +116,7 @@ pub fn rewrite(
     };
     Some(Candidate {
         module: out,
+        place,
         old,
         code,
         end,
@@ -132,9 +135,9 @@ pub enum Refused {
 }
 
 /// The cost of candidate `c`'s module (`None` when it is not well formed),
-/// and whether the pass's own checks keep it against the module's cost
-/// `before`: the sampled check, then the cost rule.
-pub fn admit(before: &Cost, c: &Candidate) -> (Option<Cost>, Result<(), Refused>) {
+/// and whether the pass's own checks keep it against the module it
+/// rewrites, costed as `before`: the sampled check, then the cost rule.
+pub fn admit(before: &Costed, c: &Candidate) -> (Option<Costed>, Result<(), Refused>) {
     let Instr::Update { dst, src, e, .. } = &c.old else {
         return (None, Err(Refused::Differs));
     };
@@ -144,7 +147,7 @@ pub fn admit(before: &Cost, c: &Candidate) -> (Option<Cost>, Result<(), Refused>
     outputs[0] = *dst;
     let mut ends = inputs.clone();
     ends[0] = c.end;
-    let after = cost::of(&c.module);
+    let after = before.changed(&c.module, c.place);
     let verdict = match (
         sample::agrees(
             &inputs,
@@ -153,7 +156,7 @@ pub fn admit(before: &Cost, c: &Candidate) -> (Option<Cost>, Result<(), Refused>
             &c.code,
             &ends,
         ),
-        after.is_some_and(|a| a.improves(before)),
+        after.as_ref().is_some_and(|a| a.cost.improves(&before.cost)),
     ) {
         (false, _) => Err(Refused::Differs),
         (true, false) => Err(Refused::Costs),
@@ -194,7 +197,7 @@ fn run(
 ) -> (Module, Vec<Saturated>) {
     let mut cur = m.clone();
     let mut log = Vec::new();
-    let Some(mut before) = cost::of(m) else {
+    let Some(mut before) = cost::costed(m) else {
         return (cur, log);
     };
     let vars = m.vars.len();
@@ -224,7 +227,7 @@ fn run(
                     stop,
                     nodes: g.size(),
                     choice: choice.clone(),
-                    before,
+                    before: before.cost,
                     after: None,
                     accepted: false,
                 };
@@ -235,11 +238,11 @@ fn run(
                 if let Some(c) = cand {
                     seen(&cur, &c.module);
                     let (after, verdict) = admit(&before, &c);
-                    entry.after = after;
+                    entry.after = after.as_ref().map(|a| a.cost);
                     entry.accepted = verdict.is_ok() && accept(&cur, &c.module);
-                    if entry.accepted {
+                    if let (true, Some(a)) = (entry.accepted, after) {
                         cur = c.module;
-                        before = entry.after.unwrap_or(before);
+                        before = a;
                     }
                 }
                 log.push(entry);

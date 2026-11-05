@@ -26,20 +26,15 @@ fn fixture() -> (Func, Lifted) {
     (f, l)
 }
 
-/// The labels of `g`'s blocks summarized as shift loops (an `.in` phi).
-fn shifts(g: &Func) -> Vec<String> {
-    g.blocks
-        .iter()
-        .filter(|b| b.phis.iter().any(|p| p.name.ends_with(".in")))
-        .map(|b| b.label.clone())
+/// The parameters a summary of `g` adds that bound a shift loop's
+/// shift (they have a range; `g`'s own have none): one per shift loop, in
+/// the order of the blocks.
+fn shifts(g: &Func, s: &Func) -> Vec<usize> {
+    let own = g.params.len();
+    assert!(g.params.iter().all(|p| p.range.is_none()));
+    (own..s.params.len())
+        .filter(|i| s.params[*i].range.is_some())
         .collect()
-}
-
-/// The fixture's inner loop's block, and its copies in the unrolling of
-/// `l`.
-fn copies(l: &Lifted) -> Vec<String> {
-    let times = l.unrolled[0].times;
-    (0..times).map(|j| llvm_unroll::label("bb3", j)).collect()
 }
 
 /// The bound lemma the structural check states for the fixture is the
@@ -51,8 +46,8 @@ fn the_bound_reads_each_shift_loop_as_its_summary() {
     let (f, l) = fixture();
     let un = llvm_unroll::by(&f, &l.unrolled).expect("unrolls");
     let s = llvm_summary::summarized(&un);
-    assert_eq!(shifts(&s), copies(&l), "each copy a shift loop");
-    assert!(shifts(&un).is_empty());
+    let n = shifts(&un, &s).len();
+    assert_eq!(n, l.unrolled[0].times, "each copy a shift loop");
     let found = check(&f, &l).expect("the structural check passes");
     let bound = found
         .lemmas
@@ -65,15 +60,17 @@ fn the_bound_reads_each_shift_loop_as_its_summary() {
 }
 
 /// `f` whose outer loop also goes on when its shift loop leaves with
-/// `y == 1`: after a shift by 31 only (`y`'s top bit is set).
-fn on_at_one(f: &Func) -> Func {
+/// `y == to(y.in)` (`y.in` the loop's value from its entry edge).
+fn goes_on_at(f: &Func, to: fn(Arg) -> Arg) -> Func {
     let mut g = f.clone();
-    let y = g
+    let phi = &g
         .blocks
         .iter()
         .find(|b| b.label == "bb3")
-        .map(|b| b.phis[0].name.clone())
-        .expect("bb3's phi");
+        .expect("bb3")
+        .phis[0];
+    let input = phi.incoming.iter().find(|(_, from)| from != "bb3");
+    let (y, input) = (phi.name.clone(), input.expect("an entry").0.clone());
     // the latch: the back edge to `bb2` (the entry block enters it too)
     let latch = g
         .blocks
@@ -86,14 +83,14 @@ fn on_at_one(f: &Func) -> Func {
     };
     let leaves = c.clone();
     latch.insts.push(Ins {
-        name: Some("near.ne1".into()),
+        name: Some("near.ne".into()),
         width: 1,
         kind: Kind::Icmp {
             pred: "ne".into(),
             samesign: false,
             w: 32,
             a: Arg::Local(y),
-            b: Arg::Int(1),
+            b: to(input),
         },
     });
     latch.insts.push(Ins {
@@ -103,7 +100,7 @@ fn on_at_one(f: &Func) -> Func {
             op: "and".into(),
             flags: Vec::new(),
             a: leaves,
-            b: Arg::Local("near.ne1".into()),
+            b: Arg::Local("near.ne".into()),
         },
     });
     *c = Arg::Local("near.leaves".into());
@@ -111,54 +108,63 @@ fn on_at_one(f: &Func) -> Func {
 }
 
 /// The bound lemma of `f` unrolled `times` times, its shift loops
-/// summarized, each summary's shifts narrowed under `hi`
-/// (`None`: as summarized), proved; with the names of its parameters
-/// (a counterexample's inputs, in order).
-fn bound(f: &Func, l: &Lifted, times: usize, hi: Option<u64>) -> (Outcome, Vec<String>) {
+/// summarized, each summary's shifts narrowed to `range` (`None`: as
+/// summarized), proved; with the place of the last shift loop's shift
+/// among its inputs (a counterexample's, in order).
+fn bound(f: &Func, l: &Lifted, times: usize, range: Option<Range>) -> (Outcome, usize) {
     let stated = [Unrolled {
         block: l.unrolled[0].block.clone(),
         times,
     }];
     let un = llvm_unroll::by(f, &stated).expect("unrolls");
     let mut s = llvm_summary::summarized(&un);
-    assert_eq!(shifts(&s).len(), times, "each copy summarized");
-    if let Some(hi) = hi {
-        for p in s
-            .params
-            .iter_mut()
-            .filter(|p| p.name.starts_with("summary.n."))
-        {
-            p.range = Some(Range { lo: 0, hi });
+    let at = shifts(&un, &s);
+    assert_eq!(at.len(), times, "each copy summarized");
+    if let Some(r) = range {
+        for i in &at {
+            s.params[*i].range = Some(r.clone());
         }
     }
     let c = lift_marks::bound(&s, &un.name).expect("built");
-    let names = s.params.iter().map(|p| p.name.clone()).collect();
-    (cert::prove(&z3(), &c).expect("ran").outcome, names)
+    let last = *at.last().expect("a shift loop");
+    (cert::prove(&z3(), &c).expect("ran").outcome, last)
+}
+
+/// The near miss `g` refuted at 4 iterations, by a counterexample whose
+/// last shift loop shifts by `n`; with the summary's shifts narrowed to
+/// `range` (no `n`), proved.
+fn refuted_only_at(g: &Func, l: &Lifted, n: u64, range: Range) -> Vec<(String, Val)> {
+    let (Outcome::Refuted(cex), at) = bound(g, l, 4, None) else {
+        panic!("the near miss (a shift by {n}) is not refuted");
+    };
+    assert_eq!(cex.get(at).map(|(_, v)| v), Some(&Val::Bv(n)), "{cex:?}");
+    let narrowed = bound(g, l, 4, Some(range.clone())).0;
+    assert_eq!(
+        narrowed,
+        Outcome::Proved,
+        "the summary narrowed to {range:?}"
+    );
+    cex
 }
 
 /// With Z3: the fixture's bound proves through the summary, at the
 /// lifter's 5 iterations and at the true 4 (`x >>= 8` four times is 0).
-/// The near miss [`on_at_one`] goes past 4 iterations only when the shift
-/// loop of the last one shifts by 31: it is refuted, by a counterexample
-/// with that shift. Narrowed to shifts under 31 (a wrong summary, built
-/// here), the summary hides the refutation and the bound proves: so a
-/// summary narrower than the loop fails this test.
+/// Two near misses go past 4 iterations only when the last iteration's
+/// shift loop shifts by 31 (it leaves with `y == 1`: `y`'s top bit is
+/// set), or by 0 (`y == y.in`). Each is refuted, by a counterexample with
+/// that shift; with the summary narrowed to leave that shift out (a wrong
+/// summary, built here), each proves. So a summary that leaves out either
+/// end of the loop's shifts fails this test.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn a_bound_past_a_shift_by_31_is_refuted_through_the_summary() {
+fn a_bound_past_a_shift_by_31_or_0_is_refuted_through_the_summary() {
     let (f, l) = fixture();
     let stated = bound(&f, &l, l.unrolled[0].times, None).0;
     assert_eq!(stated, Outcome::Proved, "the lifter's bound");
     assert_eq!(bound(&f, &l, 4, None).0, Outcome::Proved, "4 iterations");
-    let g = on_at_one(&f);
-    let (Outcome::Refuted(cex), names) = bound(&g, &l, 4, None) else {
-        panic!("the near miss is not refuted");
-    };
-    // the last iteration's shift loop shifts by 31
-    let last = format!("summary.n.{}", llvm_unroll::label("bb3", 3));
-    let at = names.iter().position(|n| *n == last).expect("its shift");
-    assert_eq!(cex.get(at).map(|(_, v)| v), Some(&Val::Bv(31)), "{cex:?}");
-    let narrowed = bound(&g, &l, 4, Some(31)).0;
-    assert_eq!(narrowed, Outcome::Proved, "the summary narrowed under 31");
-    println!("lift-summary: {PATH}: proved; the near miss refuted by {cex:?}");
+    let top = goes_on_at(&f, |_| Arg::Int(1));
+    let a = refuted_only_at(&top, &l, 31, Range { lo: 0, hi: 31 });
+    let bottom = goes_on_at(&f, |input| input);
+    let b = refuted_only_at(&bottom, &l, 0, Range { lo: 1, hi: 32 });
+    println!("lift-summary: {PATH}: proved; the near misses refuted by {a:?} and {b:?}");
 }

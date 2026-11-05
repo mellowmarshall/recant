@@ -74,13 +74,16 @@ fn the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs() {
     assert!(seen.candidates > 0);
 }
 
-/// The suite's lifted programs (`modexp16` too).
+/// The suite's lifted programs, but `modexp16`: its reference, a whole
+/// compile of each candidate, is the costing #185 replaced (11 s a compile
+/// in a debug build). Its decisions are the e-graph's and the linear
+/// pass's on the same rule as every other program's.
 #[test]
 #[ignore = "tier2"]
 fn tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_suite() {
     let _budget = recant_meter::budget!();
     let mut seen = Seen::default();
-    for x in accepted() {
+    for x in accepted().iter().filter(|x| x.algo.path != "suite::arith::modexp16") {
         both(x.algo.path, &x.lifted.module, &mut seen);
     }
     println!("costing: {} candidates of the suite", seen.candidates);

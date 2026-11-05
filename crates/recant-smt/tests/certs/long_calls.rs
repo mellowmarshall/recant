@@ -152,20 +152,23 @@ fn tier2_long_calls_and_a_real_far_jump_run_and_match() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn long_call_and_real_far_certificates_are_proved() {
-    let mut certs = Vec::new();
-    for (name, (m, c)) in [("long calls", long_calls()), ("real far", real_far())] {
-        let checked = wf::check(&m).expect("checked");
-        let r = check(&checked, &c).unwrap_or_else(|e| panic!("{e}"));
+    let progs = [long_calls(), real_far()];
+    let mut lemmas = Vec::new();
+    for (m, c) in &progs {
+        let r = check(&wf::check(m).expect("checked"), c).unwrap_or_else(|e| panic!("{e}"));
         for pl in &r.flow_lemmas {
-            certs.push(flow_lemma(pl).unwrap_or_else(|e| panic!("{pl:?}: {e}")));
-        }
-        if name == "long calls" {
-            certs.push(sim_backend::backend(&checked, &c, name).expect("backend-sim"));
-            certs.push(sim_backend::backend_back(&checked, &c, name).expect("backend-back"));
+            lemmas.push(flow_lemma(pl).unwrap_or_else(|e| panic!("{pl:?}: {e}")));
         }
     }
-    let n = prove_all("long-calls", &certs, &|_, _| String::new());
-    assert_eq!(n, certs.len());
+    // the lemmas first: a wrong long call is refuted by its own lemma
+    assert_eq!(prove_all("long-calls", &lemmas, &|_, _| String::new()), 5);
+    let (m, c) = &progs[0];
+    let checked = wf::check(m).expect("checked");
+    let certs = [
+        sim_backend::backend(&checked, c, "long calls").expect("backend-sim"),
+        sim_backend::backend_back(&checked, c, "long calls").expect("backend-back"),
+    ];
+    assert_eq!(prove_all("long-calls", &certs, &|_, _| String::new()), 2);
 }
 
 /// The long call of `c` named `name`, as its placed instance.

@@ -215,8 +215,8 @@ fn a_change_with_far_labels_is_recounted_locally() {
     let b = branch(&fill(33_001), "skip");
     let (local, work) = recount_in(&a, &b, None);
     assert_eq!(local.map(Ok), Ok(whole(&b)), "the local path");
-    // the changed block in each of the two passes
-    assert!(work < 2 * 33_100, "{work} instructions emitted again");
+    // the changed block once: its emission holds in the second pass too
+    assert!(work < 33_100, "{work} instructions emitted again");
 }
 
 /// A change that puts a pair out of reach, or back in reach, makes the far
@@ -343,4 +343,39 @@ fn a_blocks_emission_is_the_same_where_its_reads_hold() {
         }
     }
     assert_eq!(differs, 3, "each site's own block");
+}
+
+/// A recount's sizes are the base of the next recount (the optimizer
+/// keeps them): the blocks it shares and the ones it changed are its own
+/// module's, so a change back, or a further change, is recounted locally
+/// to the whole compile's count.
+#[test]
+fn a_recount_of_a_recount_is_the_whole_compiles() {
+    let (a, b, c) = (
+        branch(&fill(200), "v1 += 7"),
+        branch(&fill(200), "v1 += 7 ^ v0"),
+        branch(&fill(200), "v1 += 9 ^ v0"),
+    );
+    let first = sizes(&a).local(&b, None).expect("local");
+    assert_eq!(Ok(first.len()), whole(&b), "a to b");
+    for (what, next) in [("back to a", &a), ("on to c", &c)] {
+        let got = first.local(next, None).expect("local");
+        assert_eq!(Ok(got.len()), whole(next), "{what}");
+    }
+}
+
+/// A block that reads two far labels (the join of a long `if`, and the
+/// fork of a short one), changed: the second pass makes one of them far,
+/// so its first emission does not hold there, and the recount emits it
+/// again and stays local.
+#[test]
+fn a_block_with_one_of_its_reads_changed_is_emitted_again() {
+    let src = |k: u32| {
+        module(&format!(
+            "v0 v1\nprocedure main\n  if v0 == 0 then\n  {}\n  else skip fi v0 == 0;\n  v1 += {k};\n  if v0 == 1 then\n  v1 += 1\n  else skip fi v0 == 1\n",
+            fill(33_000)
+        ))
+    };
+    let (local, _) = recount_in(&src(3), &src(5), None);
+    assert_eq!(local.map(Ok), Ok(whole(&src(5))), "the local path");
 }

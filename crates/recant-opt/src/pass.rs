@@ -2,7 +2,7 @@
 //! rewrites (by slots, and PMH when it is word-aligned), and the one kept
 //! when the module's cost drops (`crate::cost::Cost::improves`).
 
-use crate::cost::{self, Cost};
+use crate::cost::{self, Cost, Costed};
 use crate::emit;
 use crate::region::{self, Region};
 use crate::sample;
@@ -194,26 +194,27 @@ fn run(
         return (cur, Vec::new());
     }
     let mut log = Vec::new();
+    let Some(mut base) = cost::costed(&cur) else {
+        return (cur, log);
+    };
     for place in Place::all(m) {
         // the last region first, so the earlier ones keep their indices
         for r in regions(&cur, place).into_iter().rev() {
-            let Some(before) = cost::of(&cur) else {
-                return (cur, log);
-            };
+            let before = base.cost;
             let all = candidates(&cur, place, &r);
             all.iter().for_each(|c| seen(&cur, c));
             let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
-            let mut scored: Vec<(Cost, Candidate)> = all
+            let mut scored: Vec<(Costed, Candidate)> = all
                 .into_iter()
                 .filter(|c| sample::agrees(&r.inputs, &r.outputs, old, &c.code, &c.ends))
-                .filter_map(|c| cost::of(&c.module).map(|k| (k, c)))
+                .filter_map(|c| base.changed(&c.module, place).map(|k| (k, c)))
                 .collect();
             let key = |k: &Cost| (k.pisa.unwrap_or(usize::MAX), k.rmir);
             // the cheapest that improves, else the cheapest (for the log)
-            scored.sort_by_key(|(k, _)| (!k.improves(&before), key(k)));
+            scored.sort_by_key(|(k, _)| (!k.cost.improves(&before), key(&k.cost)));
             let take = scored
                 .iter()
-                .position(|(k, c)| k.improves(&before) && accept(&cur, c));
+                .position(|(k, c)| k.cost.improves(&before) && accept(&cur, c));
             let accepted = take.is_some();
             let best = match take {
                 Some(i) => Some(scored.swap_remove(i)),
@@ -224,11 +225,12 @@ fn run(
                 aligned: synth::word_matrix(&r.map, r.slots.len()).is_some(),
                 region: r,
                 before,
-                best: best.as_ref().map(|(k, c)| (c.method, *k)),
+                best: best.as_ref().map(|(k, c)| (c.method, k.cost)),
                 accepted,
             });
-            if let (true, Some((_, c))) = (accepted, best) {
+            if let (true, Some((k, c))) = (accepted, best) {
                 cur = c.module;
+                base = k;
             }
         }
     }

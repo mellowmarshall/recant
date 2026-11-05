@@ -205,7 +205,7 @@ fn wrong_or_costlier_operands_are_refused() {
     let mut operands = 0;
     let flip = |e: Expr| Expr::Bin(BinOp::Xor, Box::new(e), Box::new(Expr::Lit(1)));
     for p in real_programs() {
-        let before = cost::of(&p.module).expect("well formed");
+        let before = cost::costed(&p.module).expect("well formed");
         for place in Place::all(&p.module) {
             for (k, b) in place.of(&p.module).blocks.iter().enumerate() {
                 for (at, i) in b.body.iter().enumerate() {
@@ -307,7 +307,7 @@ fn near_misses_only_small_words_catch_are_refused() {
         .into_iter()
         .find(|p| p.name.ends_with("ops_shift8"))
         .expect("ops_shift8 lifts");
-    let before = cost::of(&p.module).expect("well formed");
+    let before = cost::costed(&p.module).expect("well formed");
     let key7 = |x: &Expr| {
         matches!(x, Expr::Bin(BinOp::Mul, c, _)
             if matches!(&**c, Expr::Bin(BinOp::Eq, _, k) if **k == Expr::Lit(7)))
@@ -391,7 +391,7 @@ fn terms_with_one_guard_key_are_not_disjoint() {
         let run = |m| recant_mir::interp::run(m, recant_mir::ir::Dir::Forward, 64, 64, &st);
         assert_eq!(run(&c), run(&a), "from {st:x?}");
     }
-    let before = cost::of(&p.module).expect("well formed");
+    let before = cost::costed(&p.module).expect("well formed");
     let Expr::Bin(_, _, rt) = &e else {
         unreachable!("built as a `|`")
     };

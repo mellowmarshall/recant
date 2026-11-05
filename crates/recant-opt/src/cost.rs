@@ -2,7 +2,13 @@
 //! (updates and swaps) and the number of PISA-T instructions the backend
 //! emits for the whole module (`recant_backend::compile`, the static
 //! program size, every target the program reaches: `main`, each
-//! procedure and each inverted procedure). Energy for the adiabatic target
+//! procedure and each inverted procedure).
+//!
+//! A pass costs a candidate against the module it rewrites ([`Costed`],
+//! issue #185): a candidate changes one procedure, so only that
+//! procedure's code is compiled again, and the other targets' counts are
+//! kept (`recant_backend::size`, which compiles the whole module where
+//! the counts kept may not be the whole compile's). Energy for the adiabatic target
 //! is not a cost here: until the simulation gate (#23) closes, any energy
 //! figure is UNCALIBRATED.
 //!
@@ -13,9 +19,11 @@
 //! selection for one update ([`update`]).
 
 use crate::emit;
+use crate::pass::Place;
 use crate::synth::Step;
 use recant_backend::regs::Layout;
 use recant_backend::select::{Mode, Sel};
+use recant_backend::size::Sizes;
 use recant_backend::spill::V;
 use recant_mir::ir::{Expr, Instr, Module, UpdateOp, Value};
 use recant_mir::wf;
@@ -58,13 +66,54 @@ pub fn rmir(m: &Module) -> usize {
 
 /// The cost of a well-formed module (`None` when it is not one).
 pub fn of(m: &Module) -> Option<Cost> {
+    costed(m).map(|c| c.cost)
+}
+
+/// A module's cost, with its program's size by target: what a candidate
+/// that changes one of its procedures is costed against
+/// ([`Costed::changed`]).
+#[derive(Clone, Debug)]
+pub struct Costed {
+    /// The cost.
+    pub cost: Cost,
+    /// The program's size by target (`None` when the backend refuses the
+    /// module).
+    sizes: Option<Sizes>,
+}
+
+/// [`of`], with the sizes (`None` when the module is not well formed).
+pub fn costed(m: &Module) -> Option<Costed> {
     let c = wf::check(m).ok()?;
-    Some(Cost {
-        rmir: rmir(m),
-        pisa: recant_backend::compile(&c)
-            .ok()
-            .map(|p| p.program.machine.prog.len()),
-    })
+    Some(Costed::new(m, Sizes::of(&c).ok()))
+}
+
+impl Costed {
+    fn new(m: &Module, sizes: Option<Sizes>) -> Costed {
+        Costed {
+            cost: Cost {
+                rmir: rmir(m),
+                pisa: sizes.as_ref().map(Sizes::len),
+            },
+            sizes,
+        }
+    }
+
+    /// The cost of `m`, a module that differs from this one only in the
+    /// procedure at `place` (`None` when `m` is not well formed): the same
+    /// cost as [`costed`] gives, with only that procedure compiled again
+    /// when that is exact (`recant_backend::size`).
+    pub fn changed(&self, m: &Module, place: Place) -> Option<Costed> {
+        let c = wf::check(m).ok()?;
+        let proc = match place {
+            Place::Proc(i) => Some(i),
+            Place::Main => None,
+        };
+        let sizes = match &self.sizes {
+            Some(s) => s.recount(&c, proc),
+            None => Sizes::of(&c),
+        };
+        Some(Costed::new(m, sizes.ok()))
+    }
 }
 
 /// The backend's selection of one step on slot registers (each slot's

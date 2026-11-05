@@ -17,6 +17,7 @@ This file is the crate's documentation (the crate root includes it).
 | `flow` | Block layout, branch/come-from pairs, calls |
 | `far` | Long branches: the far forms of the `BNZ` and `CBNZ` pairs |
 | `exec` | Running a compiled program on the emulator, and its outcome |
+| `size` | A compiled program's instruction count, recounted when one procedure changes (the optimizer's cost, #185) |
 
 ## Register allocation
 

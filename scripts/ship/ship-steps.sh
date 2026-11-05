@@ -25,8 +25,10 @@ body() { # BODYFILE
 
 ci() {
   cargo fmt --all --check || return $?
-  cargo test --workspace --locked || return $?
-  timeout 180 cargo test --workspace --locked -- --ignored tier2_ || return $?
+  # Long suites run through runlog (PLAYBOOK §1.1): the full output goes to
+  # /data/Dev/runs/<repo>/, and at most 15 summary lines print here.
+  runlog --name tier1 -- cargo test --workspace --locked || return $?
+  runlog --name tier2 -- timeout 180 cargo test --workspace --locked -- --ignored tier2_ || return $?
   playbook check --ship
 }
 

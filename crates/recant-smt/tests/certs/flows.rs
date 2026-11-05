@@ -14,7 +14,7 @@ use recant_emu::isa::{Instr, Off26};
 use recant_mir::ir::{Label, Link, Module};
 use recant_mir::lower::lower;
 use recant_mir::wf;
-use recant_smt::backend_flow::{Facts, Placed, check as flow_check};
+use recant_smt::backend_flow::{Facts, Placed, check as flow_check, words};
 use recant_smt::backend_rules::flow_lemma;
 use recant_smt::backend_struct::check;
 use recant_smt::cert::{self, Certificate, Outcome};
@@ -388,60 +388,100 @@ fn wrong_facts_are_refused() {
 
 /// The placement check (#216, `recant_smt::backend_place`) on the real
 /// programs: every placed pair is its canonical instance moved, so the
-/// lemmas are fewer than the placements. Near misses of the canonical
-/// instance are refused: a piece one word off (a wrong offset), another
-/// template of the same shape (a wrong template), another register, and a
-/// call, whose words read absolute label indices, moved by one word (a
-/// wrong base) or with its callee one word off.
+/// lemmas are fewer than the placements. Near misses are refused: a
+/// canonical piece one word off, and a program word one off (wrong
+/// offsets), and a piece moved in the program but not its start; another
+/// template of the same shape, as the lemma or as the cited one (a wrong
+/// template); another register, either way; and a call, whose words read
+/// absolute label indices, moved by one word (a wrong base), with its
+/// callee one word off, or moved with its callee.
 #[test]
 fn the_placement_check_passes_real_instances_and_refuses_near_misses() {
-    use recant_smt::backend_place::{canonical, lemmas, moved};
+    use recant_smt::backend_place as place;
     let mut progs = programs();
     progs.push(no_fall_through());
-    let mut placed = BTreeSet::new();
-    for (m, p) in &progs {
-        let r = check(&wf::check(m).expect("checked"), p).unwrap_or_else(|e| panic!("{e}"));
-        placed.extend(r.flow_placed);
-    }
-    let canon = lemmas(&placed).unwrap_or_else(|e| panic!("{e}"));
-    println!("{} placed pairs, {} lemmas", placed.len(), canon.len());
-    assert!(canon.len() < placed.len());
-    let refused =
-        |what: &str, c: &Placed, pl: &Placed, pi: &BTreeMap<u32, u32>| match moved(c, pl, pi) {
+    let (mut placed, mut canon) = (0, BTreeSet::new());
+    let refused = |what: &str, c: &Placed, pl: &Placed, pi: &BTreeMap<u32, u32>, prog: &[u32]| {
+        match place::moved(c, pl, pi, prog) {
             Ok(()) => panic!("{what}: passed"),
             Err(e) => println!("refused: {what}: {e}"),
-        };
-    let mut seen = BTreeSet::new();
-    for pl in &placed {
-        let (c, pi) = canonical(pl).expect("canonical");
-        if !seen.insert(pl.inst.flow.clone()) {
-            continue;
         }
-        for k in 0..c.at.len() {
+    };
+    let mut seen = BTreeSet::new();
+    for (m, p) in &progs {
+        let r = check(&wf::check(m).expect("checked"), p).unwrap_or_else(|e| panic!("{e}"));
+        let prog = &p.program.machine.prog;
+        placed += r.flow_placed.len();
+        canon.extend(place::lemmas(&r.flow_placed, prog).unwrap_or_else(|e| panic!("{e}")));
+        for pl in &r.flow_placed {
+            let name = pl.inst.flow.as_str();
+            if !seen.insert(name.to_string()) {
+                continue;
+            }
+            let (c, pi) = place::canonical(pl).expect("canonical");
+            for k in 0..c.at.len() {
+                let mut off = c.clone();
+                off.at[k] += 1;
+                refused(
+                    &format!("{name} piece {k} one word off"),
+                    &off,
+                    pl,
+                    &pi,
+                    prog,
+                );
+            }
+            for k in 0..pl.at.len() {
+                let word = moved(p, pl.at[k], 1);
+                let what = format!("{name} piece {k}'s first word one off");
+                refused(&what, &c, pl, &pi, &word.program.machine.prog);
+            }
+            // the program's words moved with the piece, its start not
             let mut off = c.clone();
-            off.at[k] += 1;
+            off.at[1] += 1;
+            let d = pl.at[0].wrapping_sub(off.at[0]);
+            let mut prog2 = prog.clone();
+            for (a, w) in words(&off, &|_| None).expect("words") {
+                prog2[a.wrapping_add(d) as usize] = w;
+            }
+            let what = format!("{name} piece 1 moved in the program, not its start");
+            refused(&what, &off, pl, &pi, &prog2);
+            let other = match name {
+                "cond-jump" => "cond-entry",
+                "cond-entry" => "cond-jump",
+                _ => continue,
+            };
+            let mut wrong = c.clone();
+            wrong.inst.flow = other.into();
+            refused(&format!("{name}'s lemma of {other}"), &wrong, pl, &pi, prog);
+            let mut cites = pl.clone();
+            cites.inst.flow = other.into();
+            refused(&format!("{name} cited as {other}"), &c, &cites, &pi, prog);
+            let mut regs = pi.clone();
+            regs.insert(1, pi[&1] - 1);
             refused(
-                &format!("{} piece {k} one word off", pl.inst.flow),
-                &off,
+                &format!("{name} renamed to another register"),
+                &c,
                 pl,
+                &regs,
+                prog,
+            );
+            let mut cites = pl.clone();
+            cites.inst.regs[0] = recant_emu::isa::Reg::from_bits(pi[&1] - 1);
+            refused(
+                &format!("{name} citing another register"),
+                &c,
+                &cites,
                 &pi,
+                prog,
             );
         }
-        let other = match pl.inst.flow.as_str() {
-            "cond-jump" => "cond-entry",
-            "cond-entry" => "cond-jump",
-            _ => continue,
-        };
-        let mut wrong = c.clone();
-        wrong.inst.flow = other.into();
-        refused(&format!("{} as {other}", pl.inst.flow), &wrong, pl, &pi);
-        let mut regs = pi.clone();
-        regs.insert(1, pi[&1] - 1);
-        refused(&format!("{} another register", pl.inst.flow), &c, pl, &regs);
     }
+    println!("{placed} placed pairs, {} lemmas", canon.len());
+    assert!(canon.len() < placed);
     assert!(seen.contains("cond-jump") && seen.contains("cond-entry"));
     // a near call: its words name its callee's entry and exit
     let (_, p, i) = with_flow(&progs, "call");
+    let prog = &p.program.machine.prog;
     let inst = &p.flows[i].inst;
     let f = FLOWS
         .iter()
@@ -454,13 +494,24 @@ fn the_placement_check_passes_real_instances_and_refuses_near_misses() {
         at: vec![labels[&inst.labels[2]] - 1],
         outside,
     };
-    let (c, pi) = canonical(&pl).expect("canonical");
+    let (c, pi) = place::canonical(&pl).expect("canonical");
     assert_eq!(c, pl, "a call is its own canonical instance");
-    moved(&c, &pl, &pi).unwrap_or_else(|e| panic!("{e}"));
+    place::moved(&c, &pl, &pi, prog).unwrap_or_else(|e| panic!("{e}"));
     let mut base = c.clone();
     base.at[0] += 1;
-    refused("a call one word off", &base, &pl, &pi);
+    refused("a call one word off", &base, &pl, &pi, prog);
     let mut callee = c.clone();
     callee.outside[0].1 += 1;
-    refused("a call with its callee one word off", &callee, &pl, &pi);
+    refused(
+        "a call with its callee one word off",
+        &callee,
+        &pl,
+        &pi,
+        prog,
+    );
+    let mut both = base.clone();
+    for o in &mut both.outside {
+        o.1 += 1;
+    }
+    refused("a call moved with its callee", &both, &pl, &pi, prog);
 }

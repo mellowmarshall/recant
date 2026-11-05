@@ -182,7 +182,7 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
     }
     let (n, placed) = crate::backend_flow::check(m, p, &targets, &ck.facts)?;
     ck.out.flows = n;
-    ck.out.flow_lemmas = crate::backend_place::lemmas(&placed)?;
+    ck.out.flow_lemmas = crate::backend_place::lemmas(&placed, &p.program.machine.prog)?;
     ck.out.flow_placed = placed;
     ck.out.facts = ck.facts;
     ck.out.targets = targets;

@@ -14,8 +14,8 @@
 //! `c` moved: the same template, so the same paths; every piece start
 //! moved by `d`, so every path's start and end, and every word (piece
 //! `k`'s line `j` is at its start plus `j`, [`crate::backend_flow::words`]);
-//! the registers by `pi`; and `p`'s words (the program's,
-//! [`crate::backend_flow`]) are `c`'s, word by word with the same instruction,
+//! the registers by `pi`; and the program's words at `p`'s indices are
+//! `c`'s ([`crate::backend_flow::words`]), word by word with the same instruction,
 //! every register field mapped by `pi` and every other field (the branch
 //! offsets) equal ([`crate::backend_rename::renamed`]). In the spec
 //! (`spec/isa/isa.bend`) the PC is read only to fetch the word there
@@ -70,9 +70,14 @@ pub fn canonical(pl: &Placed) -> Result<(Placed, BTreeMap<u32, u32>), String> {
     Ok((c, pi))
 }
 
-/// Check that `got` is `canon` moved by one shift with its registers
-/// renamed by `pi` (module doc).
-pub fn moved(canon: &Placed, got: &Placed, pi: &BTreeMap<u32, u32>) -> Result<(), String> {
+/// Check that `got`, placed in a program with words `prog`, is `canon`
+/// moved by one shift with its registers renamed by `pi` (module doc).
+pub fn moved(
+    canon: &Placed,
+    got: &Placed,
+    pi: &BTreeMap<u32, u32>,
+    prog: &[u32],
+) -> Result<(), String> {
     let (c, g) = (&canon.inst, &got.inst);
     let f = flow(&g.flow).ok_or_else(|| format!("flow `{}` is not in the table", g.flow))?;
     if c.flow != g.flow {
@@ -96,24 +101,27 @@ pub fn moved(canon: &Placed, got: &Placed, pi: &BTreeMap<u32, u32>) -> Result<()
             g.flow, g.regs
         ));
     }
-    let cw = words(canon, &|n| outside(canon, n))?;
-    let gw = words(got, &|n| outside(got, n))?;
-    let only = |w: &[(u32, u32)]| w.iter().map(|(_, x)| *x).collect::<Vec<_>>();
-    renamed(&only(&cw), &only(&gw), pi).map_err(|e| format!("{}: {e}", g.flow))
+    let outside = |n: &str| canon.outside.iter().find(|(m, _)| m == n).map(|x| x.1);
+    let (mut cw, mut gw) = (Vec::new(), Vec::new());
+    for (a, w) in words(canon, &outside)? {
+        let at = a.wrapping_add(d) as usize;
+        let here = prog
+            .get(at)
+            .ok_or_else(|| format!("{}: past the program", g.flow))?;
+        cw.push(w);
+        gw.push(*here);
+    }
+    renamed(&cw, &gw, pi).map_err(|e| format!("{}: {e}", g.flow))
 }
 
-/// The index of label `n` outside `pl` (a call's callee entry and exit).
-fn outside(pl: &Placed, n: &str) -> Option<u32> {
-    pl.outside.iter().find(|(m, _)| m == n).map(|x| x.1)
-}
-
-/// The canonical instances of the placed pairs `placed`, each checked
-/// ([`moved`]): the lemmas the flow check relies on.
-pub fn lemmas(placed: &BTreeSet<Placed>) -> Result<BTreeSet<Placed>, String> {
+/// The canonical instances of the placed pairs `placed` of a program with
+/// words `prog`, each checked ([`moved`]): the lemmas the flow check
+/// relies on.
+pub fn lemmas(placed: &BTreeSet<Placed>, prog: &[u32]) -> Result<BTreeSet<Placed>, String> {
     let mut out = BTreeSet::new();
     for pl in placed {
         let (c, pi) = canonical(pl)?;
-        moved(&c, pl, &pi)?;
+        moved(&c, pl, &pi, prog)?;
         out.insert(c);
     }
     Ok(out)

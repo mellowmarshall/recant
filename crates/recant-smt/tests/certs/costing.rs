@@ -34,10 +34,14 @@ fn place(a: &Module, b: &Module) -> Place {
     differs[0]
 }
 
-/// What the passes' candidates were costed against, and how many.
+/// What the passes' candidates were costed against, and how many. As in
+/// the passes, the base after a kept candidate is that candidate's own
+/// `Costed` (from the recount), not a new one.
 #[derive(Default)]
 struct Seen {
     base: Option<(Module, Costed)>,
+    /// The candidates costed against the base.
+    costed: Vec<(Module, Costed)>,
     candidates: usize,
 }
 
@@ -45,18 +49,26 @@ impl Seen {
     /// `cand`'s cost against `cur`, by procedure and by a whole compile.
     fn check(&mut self, name: &str, cur: &Module, cand: &Module) {
         if self.base.as_ref().is_none_or(|(m, _)| m != cur) {
-            let c = cost::costed(cur).expect("a pass rewrites a well-formed module");
+            let kept = self.costed.drain(..).find(|(m, _)| m == cur);
+            let c = match kept {
+                Some((_, c)) => c,
+                None => cost::costed(cur).expect("a pass rewrites a well-formed module"),
+            };
             assert_eq!(Some(c.cost), whole(cur), "{name}: the module");
             self.base = Some((cur.clone(), c));
+            self.costed.clear();
         }
         let (_, base) = self.base.as_ref().expect("set");
-        let by_proc = base.changed(cand, place(cur, cand)).map(|c| c.cost);
+        let by_proc = base.changed(cand, place(cur, cand));
         assert_eq!(
-            by_proc,
+            by_proc.as_ref().map(|c| c.cost),
             whole(cand),
             "{name}: candidate {}",
             self.candidates
         );
+        if let Some(c) = by_proc {
+            self.costed.push((cand.clone(), c));
+        }
         self.candidates += 1;
     }
 }
@@ -89,10 +101,12 @@ fn tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs() {
 /// compile of each candidate, is the costing #185 replaced (11 s a compile
 /// in a debug build). Its decisions are the e-graph's and the linear
 /// pass's on the same rule as every other program's.
+/// An audit, by hand: the whole compile of each candidate is the old
+/// costing, so this takes minutes (the real programs' test is its Tier 2
+/// check).
 #[test]
-#[ignore = "tier2"]
-fn tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_suite() {
-    let _budget = recant_meter::budget!();
+#[ignore = "audit: the costing by procedure against a whole compile of every suite candidate"]
+fn audit_the_cost_by_procedure_is_the_whole_compiles_on_the_suite() {
     let mut seen = Seen::default();
     for x in accepted()
         .iter()

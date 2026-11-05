@@ -136,3 +136,17 @@ fn each_case_that_may_change_the_rest_takes_the_whole_compile() {
     let offset = whole(&cases[4].2);
     assert!(matches!(offset, Err(Error::TooFar { .. })), "{offset:?}");
 }
+
+/// A conditional pair past its 16-bit field takes the far form in the
+/// changed target's own fixpoint, as in the whole compile's: local.
+#[test]
+fn a_change_with_far_labels_is_recounted_locally() {
+    let fill = |n: usize| vec!["v1 += 1"; n].join(";\n  ");
+    let main = |n: usize| format!("if v0 == 0 then\n  {}\n  else skip fi v0 == 0", fill(n));
+    let a = module(&format!("v0 v1\nprocedure main\n  {}\n", main(33_000)));
+    let b = module(&format!("v0 v1\nprocedure main\n  {}\n", main(33_001)));
+    let base = sizes(&a);
+    assert_eq!(Ok(base.len()), whole(&a), "the base");
+    let local = base.local(&b, None).map(|s| s.len());
+    assert_eq!(local.map(Ok), Some(whole(&b)), "the local path");
+}

@@ -204,11 +204,13 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     ("tier2_mutated_examples", &[(Unit::Parse, 4_900_000)]),
     (
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
-        &[(Unit::Compile, 1)],
-    ),
-    (
-        "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_suite",
-        &[(Unit::Compile, 1)],
+        &[
+            (Unit::Interp, 3_200_000),
+            (Unit::Egraph, 1_700_000),
+            (Unit::Parse, 15_000),
+            (Unit::Compile, 8_900_000),
+            (Unit::Lift, 770),
+        ],
     ),
     (
         "tier2_optimized_programs_run_as_the_originals",
@@ -286,8 +288,8 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Query, 830_000_000),
             (Unit::Egraph, 13_000_000),
             (Unit::Parse, 13_000_000),
-            (Unit::Compile, 27_000_000),
-            (Unit::Lift, 17_000),
+            (Unit::Compile, 39_000_000),
+            (Unit::Lift, 22_000),
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),
         ],

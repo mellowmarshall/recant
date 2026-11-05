@@ -37,7 +37,7 @@
 use crate::far::{self, Far, Hop};
 use crate::op::{Op, inverse};
 use crate::regs::{LINK_WORDS, Layout, link, stack};
-use crate::rules::FlowInst;
+use crate::rules::flows::FlowInst;
 use crate::select::{Mode, Sel};
 use crate::spill::{V, assign};
 use crate::{At, Error, FlowStep, Step, Target};

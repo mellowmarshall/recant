@@ -1,13 +1,13 @@
 //! The structural check of the control flow (#176) on the real programs:
 //! every compiled program's branch pairs, calls, entry and exit code and
-//! `main`'s stack match the flow templates (`recant_backend::rules::FLOWS`)
+//! `main`'s stack match the flow templates (`recant_backend::rules::flows::FLOWS`)
 //! and compose to the R-MIR control flow, near programs and far ones; near
 //! misses of the instances and of the code are refused; and each placed
 //! pair's paths are proved by Z3 (needs Z3, scripts/smt/setup.sh).
 
 use crate::proofs::prove_all;
 use crate::support::{Built, compiled_examples, compiled_lifted};
-use recant_backend::rules::{FLOWS, Flow};
+use recant_backend::rules::flows::{FLOWS, Flow};
 use recant_backend::{Compiled, compile};
 use recant_emu::encoding::{decode, encode};
 use recant_emu::isa::{Instr, Off26};

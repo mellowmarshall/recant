@@ -30,7 +30,7 @@
 
 use crate::Error;
 use crate::flow::Emitted;
-use crate::rules::FlowInst;
+use crate::rules::flows::FlowInst;
 use recant_emu::asm::labels;
 use recant_emu::asm_operand::signed_field;
 use recant_emu::isa::{OFF16_BITS, Reg};
@@ -61,7 +61,7 @@ pub struct Hop {
 }
 
 /// The far form of the label `hop` names: its template instance
-/// ([`crate::rules::FLOWS`]), on condition register `cond`, of a
+/// ([`crate::rules::flows::FLOWS`]), on condition register `cond`, of a
 /// conditional jump (`entry` false) or entry; `other` is the other
 /// label's `(P_sL, P_tL)` when it does not fall through.
 pub fn inst(cond: Reg, hop: &Hop, other: Option<(String, String)>, entry: bool) -> FlowInst {

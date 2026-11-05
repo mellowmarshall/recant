@@ -5,7 +5,7 @@
 //! [`crate::backend_struct`] runs it after the straight-line steps.
 //!
 //! - **Instances.** Each instance cites a template of the table
-//!   (`recant_backend::rules::FLOWS`), with operands that fit its roles
+//!   (`recant_backend::rules::flows::FLOWS`), with operands that fit its roles
 //!   (`c` the layout's condition register, `lk` r31, `sp` r30). Each piece
 //!   starts at its first labelled line's asm label less that line's index
 //!   (an unlabelled piece, `main-start`, at program index 0), every line
@@ -15,7 +15,7 @@
 //! - **Composition.** For every block of every code, from where its body
 //!   and tail code end (the straight-line check gives the index, and which
 //!   condition the tail computes: `c` or its negation): the template paths
-//!   ([`recant_backend::rules::Path`]), followed from piece to piece on the
+//!   ([`recant_backend::rules::flows::Path`]), followed from piece to piece on the
 //!   condition register's two cases, end where R-MIR goes: at the start of
 //!   the landing block's head code (its head step, else its body) for the
 //!   label R-MIR takes, or with `TCome` where R-MIR's conditional entry
@@ -34,7 +34,7 @@
 //! (`backend-sim`, [`crate::sim_call`]) proves with Z3.
 
 use recant_backend::regs::{LINK_WORDS, link, stack};
-use recant_backend::rules::{FlowInst, When, flow};
+use recant_backend::rules::flows::{FlowInst, When, flow};
 use recant_backend::{At, Compiled, Target};
 use recant_emu::asm::assemble;
 use recant_mir::ir::{Instr, Link, Module};
@@ -121,6 +121,38 @@ pub fn words(
     }
     Ok(out)
 }
+
+/// The paths of the placed pairs in `lemmas` whose every path lands (no
+/// false assertion): by start index, each case of the condition register
+/// and where it lands. The simulation runs these as their lemma says.
+pub fn jumps(lemmas: &BTreeSet<Placed>) -> Jumps {
+    let mut out = Jumps::new();
+    for pl in lemmas {
+        let Some(f) = flow(&pl.inst.flow) else {
+            continue;
+        };
+        if f.paths.iter().any(|p| p.to.is_none()) {
+            continue;
+        }
+        let c = f
+            .roles
+            .iter()
+            .position(|r| *r == "c")
+            .map(|k| pl.inst.regs[k]);
+        for p in f.paths {
+            if let Some((q, j)) = p.to {
+                let start = pl.at[p.from.0] + p.from.1 as u32;
+                let e = out.entry(start).or_insert((c, Vec::new()));
+                e.1.push((p.when, pl.at[q] + j as u32));
+            }
+        }
+    }
+    out
+}
+
+/// Landing paths by start index: the condition register (if any) and each
+/// case with its end ([`jumps`]).
+pub type Jumps = std::collections::BTreeMap<u32, (Option<recant_emu::isa::Reg>, Vec<(When, u32)>)>;
 
 /// Where a path from a block's tail ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

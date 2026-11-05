@@ -179,7 +179,7 @@ pub struct Step {
 }
 
 /// A control-flow template instance the backend emitted
-/// ([`rules::FLOWS`]): the proof term of the code's control flow, which
+/// ([`rules::flows::FLOWS`]): the proof term of the code's control flow, which
 /// recant-smt's structural check reads. Its pieces start at their first
 /// lines' asm labels (or, unlabelled, where the check expects them).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,7 +187,7 @@ pub struct FlowStep {
     /// The code it is in.
     pub target: Target,
     /// The instance.
-    pub inst: rules::FlowInst,
+    pub inst: rules::flows::FlowInst,
 }
 
 /// A compiled program: PISA-T v0.1 assembly text, and the program

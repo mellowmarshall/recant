@@ -33,6 +33,7 @@
 //! end, nothing is claimed.
 
 use crate::backend_cert::{BackendError, image};
+use crate::backend_flow::Jumps;
 use crate::backend_struct::Span;
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::{self, Image, Stack};
@@ -81,6 +82,7 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
         name,
         Mode::Forward,
         &r.spans,
+        &crate::backend_flow::jumps(&r.flow_lemmas),
     )?;
     for i in &r.lemmas {
         cert.lemmas
@@ -102,7 +104,7 @@ pub fn backend_words(c: &Checked, p: &Compiled, name: &str) -> Result<Certificat
 /// The certificate of [`backend`] with the relation `rel`, every word run
 /// by the encoding.
 pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certificate, BackendError> {
-    build(p, rel, name, Mode::Forward, &BTreeMap::new())
+    build(p, rel, name, Mode::Forward, &BTreeMap::new(), &Jumps::new())
 }
 
 /// The `backend-back` simulation certificate of `p`, compiled from `main`
@@ -115,7 +117,14 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
 /// effect does not fold back to the start's words).
 pub fn backend_back(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     let rel = Relation::of(c.module(), p)?;
-    build(p, &rel, name, Mode::Backward, &BTreeMap::new())
+    build(
+        p,
+        &rel,
+        name,
+        Mode::Backward,
+        &BTreeMap::new(),
+        &Jumps::new(),
+    )
 }
 
 /// Which claim a query states of each segment.
@@ -134,6 +143,7 @@ fn build(
     name: &str,
     mode: Mode,
     spans: &BTreeMap<u32, Span>,
+    jumps: &Jumps,
 ) -> Result<Certificate, BackendError> {
     let (kind, claim, what) = match mode {
         Mode::Forward => ("backend", Claim::BackendSim, backend_sim_claim!()),
@@ -168,6 +178,7 @@ fn build(
             .collect(),
         blocks: Blocks::default(),
         spans,
+        jumps,
         inputs: Vec::new(),
         facts: Vec::new(),
         runs: Vec::new(),
@@ -212,6 +223,8 @@ pub(crate) struct Query<'r> {
     pub(crate) blocks: Blocks,
     /// The statement spans run as their effect.
     pub(crate) spans: &'r BTreeMap<u32, Span>,
+    /// The branch pairs' landing paths run as their lemmas say.
+    pub(crate) jumps: &'r Jumps,
     pub(crate) inputs: Vec<String>,
     /// The stack bases' facts: at least the frame, in memory.
     pub(crate) facts: Vec<String>,
@@ -338,6 +351,7 @@ impl Query<'_> {
             mem: self.img.mem,
             made: Made::default(),
             spans: self.spans,
+            jumps: self.jumps,
         };
         let m = self.rel.machine(at, &words, start);
         let ends = pisa::run_hooked(

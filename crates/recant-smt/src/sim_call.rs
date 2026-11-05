@@ -14,6 +14,7 @@
 //! assertion when the R-MIR call stops with `SAssert`, on a full stack, or
 //! (when the R-MIR call runs out of fuel) anyhow.
 
+use crate::backend_flow::Jumps;
 use crate::backend_struct::{Effect, Span};
 use crate::pisa::{Mach, PisaError, Stack};
 use crate::pisa_hook::{At, Hook, Replaced};
@@ -24,6 +25,7 @@ use crate::rmir_word::{Words as RWords, update};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
 use recant_backend::Target;
 use recant_backend::regs::{Home, LINK_WORDS, link, stack};
+use recant_backend::rules::flows::When;
 use recant_emu::isa::Reg;
 use recant_mir::ir::{Dir, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -83,6 +85,9 @@ pub(crate) struct Segment<'a> {
     /// index ([`crate::backend_struct`]): run as its effect, not word by
     /// word (empty: every word runs).
     pub(crate) spans: &'a BTreeMap<u32, Span>,
+    /// The branch pairs' landing paths, run as their flow lemmas say
+    /// ([`crate::backend_flow::jumps`]; empty: every word runs).
+    pub(crate) jumps: &'a Jumps,
 }
 
 /// What a [`Segment`] hook made of the calls it replaced.
@@ -118,6 +123,11 @@ impl Hook for Segment<'_> {
             if !fresh && self.cuts.contains(&m.pc) {
                 return Ok(At::Cut);
             }
+            if let Some(j) = self.jumps.get(&m.pc)
+                && m.br == 0
+            {
+                return Ok(At::Replace(jumped(m, j)));
+            }
             let run = match self.spans.get(&m.pc) {
                 Some(sp) if self.clean(m) => self.effect(w, m, sp),
                 _ => None,
@@ -135,6 +145,27 @@ impl Hook for Segment<'_> {
             None => Ok(At::Step),
         }
     }
+}
+
+/// The outcomes of the landing paths `j` from `m` (BR 0): the machine at
+/// each path's end, under its case of the condition register.
+fn jumped(m: &Mach, j: &(Option<Reg>, Vec<(When, u32)>)) -> Vec<(Cond, Replaced)> {
+    let zero = Val::C(0).term();
+    let (c, paths) = j;
+    paths
+        .iter()
+        .map(|(when, end)| {
+            let x = c.map(|c| m.regs[c.index()].term()).unwrap_or_default();
+            let cond = match when {
+                When::Any => Cond::K(true),
+                When::NonZero => Cond::S(not(&eq(&x, &zero))),
+                When::Zero => Cond::S(eq(&x, &zero)),
+            };
+            let mut out = m.clone();
+            out.pc = *end;
+            (cond, Replaced::Run(out))
+        })
+        .collect()
 }
 
 impl Segment<'_> {

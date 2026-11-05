@@ -279,9 +279,9 @@ fn proved(z3: &recant_smt::solver::Z3, c: &Certificate) -> bool {
 }
 
 /// Every function of the fixture that lifts: its lift, backend and
-/// backend-back claims, each proved in the whole-run form (for a loop-free
-/// program; the LLVM function unrolled by the lifter's statement) or the
-/// simulation form; the [`UNDECIDED`] ones are only checked to exist here
+/// backend-back claims, each proved in the simulation form or, where that
+/// is not proved, the whole-run form (for a loop-free program; the LLVM
+/// function unrolled by the lifter's statement); the [`UNDECIDED`] ones are only checked to exist here
 /// (`opt_in_gaps_undecided_claims_stay_undecided` runs them).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
@@ -337,7 +337,9 @@ fn gaps_claims(only_undecided: bool) {
                 }
                 continue;
             }
-            let ok = w.as_ref().is_some_and(|w| proved(&z3, w)) || proved(&z3, s);
+            // the simulation form first (#196): the whole-run form can help
+            // only where it is not proved, and is tried only there
+            let ok = proved(&z3, s) || w.as_ref().is_some_and(|w| proved(&z3, w));
             match (ok, listed) {
                 (true, false) => done += 1,
                 (false, true) => undecided.push(format!("{what} {:?}", s.claim)),

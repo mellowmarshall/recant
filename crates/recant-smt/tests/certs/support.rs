@@ -173,27 +173,37 @@ pub const LONG: &[(&str, Claim, &str)] = &[
         "its abstract form proves in about 56 s (its whole-run backend claim is undecided even at the long limit)",
     ),
     (
-        "suite suite::arith::isqrt",
-        Claim::BackendBack,
-        "its abstract form proves in about 114 s, its exact form in under 60 s",
-    ),
-    (
         "suite suite::checksum::crc32c_word",
         Claim::BackendSim,
         "eight unrolled CRC rounds by bits: about 41 s",
     ),
 ];
 
+/// The claims whose exact form is tried first ([`cert::First::Exact`],
+/// #196): each has products, and its abstract form costs far more than
+/// its exact one. The verdict is the same in either order; only the cost
+/// differs. By certificate name and claim, with why.
+pub const EXACT_FIRST: &[(&str, Claim, &str)] = &[(
+    "suite suite::arith::isqrt",
+    Claim::BackendBack,
+    "its exact form proves in 0.04 s (rlimit 35,982), its abstract form in about 119 s at the long limit",
+)];
+
 /// Decide `c` as [`cert::prove`] does, but with the long limit when it is
-/// in [`LONG`].
+/// in [`LONG`], and its exact form first when it is in [`EXACT_FIRST`].
 pub fn prove(z3: &Z3, c: &Certificate) -> Result<Verdict, String> {
-    let long = LONG.iter().any(|(n, k, _)| *n == c.name && *k == c.claim);
-    let secs = if long {
+    let listed =
+        |t: &[(&str, Claim, &str)]| t.iter().any(|(n, k, _)| *n == c.name && *k == c.claim);
+    let secs = if listed(LONG) {
         solver::LONG_RLIMIT
     } else {
         solver::ATTEMPT_RLIMIT
     };
-    cert::prove_in(z3, &Cache::standard(), c, secs)
+    let first = match listed(EXACT_FIRST) {
+        true => cert::First::Exact,
+        false => cert::First::Abstract,
+    };
+    cert::prove_first(z3, &Cache::standard(), c, secs, first)
 }
 
 /// `n` deterministic words (splitmix64 from `seed`) after edge words.

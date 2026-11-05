@@ -250,11 +250,16 @@ fn an_rlimit_gives_the_same_answer_every_time() {
 (assert (= (bvmul x y) #x00000000fffffffb))(assert (bvugt x #x0000000000000001))\
 (assert (bvugt y #x0000000000000001))(assert (bvult x #x0000000100000000))\
 (assert (bvult y #x0000000100000000))\n(check-sat)\n";
-    for _ in 0..2 {
-        let (a, _, spent) = cert_cache::solve(&z3, q, 2_000_000).expect("ran");
-        assert_eq!(a, answers(&["unknown"]));
-        assert!((2_000_000..2_100_000).contains(&spent), "{spent}");
+    // the three runs at once (#194)
+    let limits = [2_000_000, 2_000_000, solver::ATTEMPT_RLIMIT];
+    let runs = recant_smt::cert_par::each(&limits, |r| cert_cache::solve(&z3, q, *r));
+    for (r, run) in limits.iter().zip(runs) {
+        let (a, _, spent) = run.expect("ran");
+        if *r == solver::ATTEMPT_RLIMIT {
+            assert_eq!(a, answers(&["unsat"]), "spent {spent}");
+        } else {
+            assert_eq!(a, answers(&["unknown"]));
+            assert!((2_000_000..2_100_000).contains(&spent), "{spent}");
+        }
     }
-    let (a, _, spent) = cert_cache::solve(&z3, q, solver::ATTEMPT_RLIMIT).expect("ran");
-    assert_eq!(a, answers(&["unsat"]), "spent {spent}");
 }

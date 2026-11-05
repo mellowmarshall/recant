@@ -2,7 +2,8 @@
 
 The tiers of PLAYBOOK §15 for recant's tests. The bounds are on the whole
 command, as `ci()` in [ship-steps.sh](ship-steps.sh) runs it, not on each
-test binary.
+test binary. `ci()` builds every test binary first (`--no-run`), so a
+tier's time is its tests, not the build (#171).
 
 | Tier | What | Command (in `ci()`) | Bound |
 |------|------|---------------------|-------|

@@ -364,15 +364,16 @@ fn a_recount_of_a_recount_is_the_whole_compiles() {
     }
 }
 
-/// A block that reads two far labels (the join of a long `if`, and the
-/// fork of a short one), changed: the second pass makes one of them far,
+/// A block that reads two far labels (the join of an `if` whose `then`
+/// jumps over a long `else`, and the fork of a short `if`), changed: the
+/// second pass makes the first far,
 /// so its first emission does not hold there, and the recount emits it
 /// again and stays local.
 #[test]
 fn a_block_with_one_of_its_reads_changed_is_emitted_again() {
     let src = |k: u32| {
         module(&format!(
-            "v0 v1\nprocedure main\n  if v0 == 0 then\n  {}\n  else skip fi v0 == 0;\n  v1 += {k};\n  if v0 == 1 then\n  v1 += 1\n  else skip fi v0 == 1\n",
+            "v0 v1\nprocedure main\n  if v0 == 0 then\n  skip\n  else {} fi v0 == 0;\n  v1 += {k};\n  if v0 == 1 then\n  v1 += 1\n  else skip fi v0 == 1\n",
             fill(33_000)
         ))
     };

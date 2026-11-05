@@ -30,11 +30,6 @@ use recant_smt::cert::{self, Outcome as Proof};
 use recant_smt::sim_backend;
 use std::collections::BTreeMap;
 
-/// `n` copies of the statement `s`, separated by `;`.
-fn fill(n: usize, s: &str) -> String {
-    vec![s; n].join(";\n  ")
-}
-
 /// The program of long calls: `main` calls `p`, two procedures of 20000
 /// statements, and `q`, which calls `p` back across them. `main`'s calls
 /// of `b` (its exit is past reach) and `q` are long forward, `q`'s call of
@@ -42,7 +37,7 @@ fn fill(n: usize, s: &str) -> String {
 fn long_calls() -> (Module, Compiled) {
     let src = format!(
         "x y\nprocedure p\n  y += 1\nprocedure a\n  {f}\nprocedure b\n  {f}\nprocedure q\n  call p\nprocedure main\n  call p; call a; call b; call q\n",
-        f = fill(20000, "x += 1")
+        f = vec!["x+=1"; 20000].join(";")
     );
     let m = lower(&recant_syntax::parse(&src).expect("parses")).expect("lowers");
     let c = compile(&wf::check(&m).expect("checked")).expect("compiles");
@@ -65,7 +60,7 @@ fn real_far() -> (Module, Compiled) {
     );
     let text = std::fs::read_to_string(path).expect("the example");
     let (_, body) = text.split_once("procedure main\n").expect("its main");
-    let round = body.trim().replace('\n', " ");
+    let round = body.split_whitespace().collect::<Vec<_>>().join(" ");
     let src = format!(
         "a b c d m\nprocedure main\n  if m == 0 then skip else {} fi m == 0\n",
         vec![round.as_str(); ROUNDS].join("; ")

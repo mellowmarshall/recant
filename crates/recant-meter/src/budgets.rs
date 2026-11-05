@@ -213,13 +213,13 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Emu, 300_000),
             (Unit::Interp, 150_000),
-            (Unit::Parse, 940_000),
+            (Unit::Parse, 670_000),
             (Unit::Compile, 96_000),
         ],
     ),
     (
         "tier2_near_misses_of_long_calls_are_refused",
-        &[(Unit::Parse, 510_000), (Unit::Compile, 51_000)],
+        &[(Unit::Parse, 260_000), (Unit::Compile, 51_000)],
     ),
     (
         "tier2_a_wrong_far_branch_offset_is_caught",
@@ -347,7 +347,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Interp, 27_000_000),
             (Unit::Query, 830_000_000),
             (Unit::Egraph, 13_000_000),
-            (Unit::Parse, 13_000_000),
+            (Unit::Parse, 17_000_000),
             (Unit::Compile, 23_000_000),
             (Unit::Lift, 22_000),
             (Unit::Deflate, 1_400_000),

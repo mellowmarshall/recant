@@ -377,25 +377,29 @@ pub fn run_hooked(
             .unwrap_or(0);
         let p = paths.swap_remove(first);
         let at = p.m.next(dir);
-        let mut here = p.m.clone();
+        // the machine at the instruction (moved, not copied: a step's
+        // machine is large); `before` gives back the PC it had
+        let (guard, fresh, before) = (p.guard, p.fresh, p.m.pc);
+        let mut here = p.m;
         here.pc = at;
-        match hook.at(w, &p.guard, &here, p.fresh)? {
+        let back = |m: Mach| Mach { pc: before, ..m };
+        match hook.at(w, &guard, &here, fresh)? {
             At::Step => {}
             At::Cut => {
                 ends.cuts.push(Stop {
-                    guard: p.guard,
+                    guard,
                     why: Why::TPc,
                     instr: Decoded {
                         name: "IIllegal",
                         fields: Vec::new(),
                     },
-                    m: p.m,
+                    m: back(here),
                 });
                 continue;
             }
             At::Replace(outcomes) => {
                 for (c, r) in outcomes {
-                    let Some(guard) = within(w, &p.guard, c) else {
+                    let Some(guard) = within(w, &guard, c) else {
                         continue;
                     };
                     match r {
@@ -417,21 +421,21 @@ pub fn run_hooked(
         let stops = &mut ends.stops;
         let Some(word) = img.prog.get(at as usize) else {
             stops.push(Stop {
-                guard: p.guard,
+                guard,
                 why: Why::TPc,
                 instr: Decoded {
                     name: "IIllegal",
                     fields: Vec::new(),
                 },
-                m: p.m,
+                m: back(here),
             });
             continue;
         };
         let i = decode(*word).map_err(PisaError::Spec)?;
-        // the machine at the instruction; a stop gives back the PC before
-        let before = p.m.pc;
-        for (c, e) in exec(w, &here, &i, dir, img.mem)? {
-            let Some(guard) = within(w, &p.guard, c) else {
+        // a stop gives back the PC before
+        let (outcomes, pre) = exec(w, here, &i, dir, img.mem)?;
+        for (c, e) in outcomes {
+            let Some(guard) = within(w, &guard, c) else {
                 continue;
             };
             match e {
@@ -439,10 +443,7 @@ pub fn run_hooked(
                     guard,
                     why,
                     instr: i.clone(),
-                    m: Mach {
-                        pc: before,
-                        ..here.clone()
-                    },
+                    m: back(pre.clone().expect("a stop keeps the machine before it")),
                 }),
                 Effect::Run(mut m) => {
                     if i.name == "ISwapbr" && m.br != 0 {

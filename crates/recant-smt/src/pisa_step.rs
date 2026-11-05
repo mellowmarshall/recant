@@ -180,22 +180,22 @@ fn in_memory(m: &Mach, k: u32, mem: usize) -> Cond {
 
 /// The effect of a plain instruction that passed its checks: `apply`
 /// forward, `unapply` backward.
-fn plain(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Mach, PisaError> {
+fn plain(w: &mut Words, mut out: Mach, i: &Decoded, dir: Dir) -> Result<Mach, PisaError> {
     let f = |n: &str| i.field(n).map_err(PisaError::Spec);
     let back = dir == Dir::Backward;
     let add_or_sub = |back: bool| if back { Bin::Sub } else { Bin::Add };
-    let mut out = m.clone();
+    // every word is read before the writes (`out` is the machine itself)
     // the target `d` and its new word, or a swap's two registers
     let (d, v) = match i.name {
         "ISwap" | "ICswap" => {
             let (a, b) = (f("a")?, f("b")?);
             let (x, y) = match i.name {
-                "ISwap" => (m.reg(b), m.reg(a)),
+                "ISwap" => (out.reg(b), out.reg(a)),
                 _ => {
-                    let c = w.nonzero(&m.reg(f("c")?));
+                    let c = w.nonzero(&out.reg(f("c")?));
                     (
-                        w.choose(&c, &m.reg(b), &m.reg(a)),
-                        w.choose(&c, &m.reg(a), &m.reg(b)),
+                        w.choose(&c, &out.reg(b), &out.reg(a)),
+                        w.choose(&c, &out.reg(a), &out.reg(b)),
                     )
                 }
             };
@@ -208,11 +208,11 @@ fn plain(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Mach, PisaErr
                 "IXor" => Bin::Xor,
                 _ => add_or_sub(back != (i.name == "ISub")),
             };
-            (d, w.bin(op, &m.reg(d), &m.reg(s)))
+            (d, w.bin(op, &out.reg(d), &out.reg(s)))
         }
         "INeg" => {
             let d = f("d")?;
-            (d, w.neg(&m.reg(d)))
+            (d, w.neg(&out.reg(d)))
         }
         "IAddi" | "IXori" => {
             let (d, imm) = (f("d")?, f("imm")?);
@@ -220,7 +220,7 @@ fn plain(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Mach, PisaErr
                 "IAddi" => (add_or_sub(back), sext16(imm)),
                 _ => (Bin::Xor, imm),
             };
-            (d, w.bin(op, &m.reg(d), &Val::C(k)))
+            (d, w.bin(op, &out.reg(d), &Val::C(k)))
         }
         "IAndx" | "IOrx" | "ISltux" | "IMac" => {
             let (d, a, b) = (f("d")?, f("a")?, f("b")?);
@@ -230,21 +230,22 @@ fn plain(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Mach, PisaErr
                 "ISltux" => (Bin::Ltu, Bin::Xor),
                 _ => (Bin::Mul, add_or_sub(back)),
             };
-            let v = w.bin(op, &m.reg(a), &m.reg(b));
-            (d, w.bin(into, &m.reg(d), &v))
+            let v = w.bin(op, &out.reg(a), &out.reg(b));
+            (d, w.bin(into, &out.reg(d), &v))
         }
         "ISllx" | "ISrlx" => {
             let (d, a, sh) = (f("d")?, f("a")?, f("sh")?);
-            let v = w.shift(&m.reg(a), i.name == "ISllx", sh);
-            (d, w.bin(Bin::Xor, &m.reg(d), &v))
+            let v = w.shift(&out.reg(a), i.name == "ISllx", sh);
+            (d, w.bin(Bin::Xor, &out.reg(d), &v))
         }
         "IRotl" | "IRotr" => {
             let (d, sh) = (f("d")?, f("sh")?);
-            (d, w.rotate(&m.reg(d), (i.name == "IRotl") != back, sh))
+            (d, w.rotate(&out.reg(d), (i.name == "IRotl") != back, sh))
         }
         "IExch" | "IMxor" => {
             let d = f("d")?;
-            let (words, old) = match (address(m, f("a")?)?, out.stack.as_mut()) {
+            let (addr, rd) = (address(&out, f("a")?)?, out.reg(d));
+            let (words, old) = match (addr, out.stack.as_mut()) {
                 (Addr::Rel(k), Some(st)) => (&mut st.words, k),
                 (Addr::Abs(at), _) => (&mut out.mem, at),
                 (Addr::Rel(_), None) => unreachable!("a relative address needs a stack"),
@@ -252,15 +253,15 @@ fn plain(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Mach, PisaErr
             let word = words.get(&old).cloned().unwrap_or(Val::C(0));
             match i.name {
                 "IExch" => {
-                    words.insert(old, m.reg(d));
+                    words.insert(old, rd);
                     (d, word)
                 }
-                _ => (d, w.bin(Bin::Xor, &m.reg(d), &word)),
+                _ => (d, w.bin(Bin::Xor, &rd, &word)),
             }
         }
         other => {
             return Err(PisaError::Unsupported {
-                at: m.pc,
+                at: out.pc,
                 what: format!("`{other}` is not a plain instruction"),
             });
         }
@@ -273,17 +274,44 @@ fn plain(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Mach, PisaErr
 /// (`fwd` or `bwd`), on a machine with `mem` data words.
 pub(crate) fn exec(
     w: &mut Words,
-    m: &Mach,
+    m: Mach,
     i: &Decoded,
     dir: Dir,
     mem: usize,
-) -> Result<Outcomes, PisaError> {
+) -> Result<(Outcomes, Option<Mach>), PisaError> {
+    stack_use(&m, i)?;
+    if let Some(out) = control(w, &m, i, dir)? {
+        return Ok((out, Some(m)));
+    }
+    // a plain instruction: it takes the machine (no copy of it)
+    if let Some(why) = guard(&m, i, mem)? {
+        return Ok((stop(why), Some(m)));
+    }
+    let rel = match matches!(i.name, "IExch" | "IMxor") {
+        true => match address(&m, i.field("a").map_err(PisaError::Spec)?)? {
+            Addr::Rel(k) => Some(in_memory(&m, k, mem)),
+            Addr::Abs(_) => None,
+        },
+        false => None,
+    };
+    Ok(match rel {
+        Some(c) => {
+            let pre = m.clone();
+            let run = Effect::Run(plain(w, m, i, dir)?);
+            (split(c, run, Effect::Stop(Why::TMem)), Some(pre))
+        }
+        None => (one(Effect::Run(plain(w, m, i, dir)?)), None),
+    })
+}
+
+/// The outcomes of a control instruction (a branch, `SWAPBR`, a stop or an
+/// instruction that is not modelled), or `None` for a plain one.
+fn control(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Option<Outcomes>, PisaError> {
     let f = |n: &str| i.field(n).map_err(PisaError::Spec);
-    stack_use(m, i)?;
     let back = dir == Dir::Backward;
     // a branch and its come-from swap roles backward
     let branch = |kind: &str| kind.starts_with("IC") == back;
-    Ok(match i.name {
+    Ok(Some(match i.name {
         "IHalt" => stop(Why::THalt),
         "IIllegal" => stop(Why::TDecode),
         "IBnz" | "ICbnz" | "IBgtz" | "ICbgtz" | "IBra" | "ICbra" => {
@@ -300,7 +328,7 @@ pub(crate) fn exec(
         "ISwapbr" => {
             let d = f("d")?;
             if d == 0 {
-                return Ok(stop(Why::TZero));
+                return Ok(Some(stop(Why::TZero)));
             }
             let Val::C(v) = m.reg(d) else {
                 return Err(PisaError::Unsupported {
@@ -322,18 +350,6 @@ pub(crate) fn exec(
                 ),
             });
         }
-        _ => match guard(m, i, mem)? {
-            Some(why) => stop(why),
-            None => {
-                let run = Effect::Run(plain(w, m, i, dir)?);
-                match matches!(i.name, "IExch" | "IMxor") {
-                    true => match address(m, f("a")?)? {
-                        Addr::Rel(k) => split(in_memory(m, k, mem), run, Effect::Stop(Why::TMem)),
-                        Addr::Abs(_) => one(run),
-                    },
-                    false => one(run),
-                }
-            }
-        },
-    })
+        _ => return Ok(None),
+    }))
 }

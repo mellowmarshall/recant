@@ -913,4 +913,19 @@ fn near_misses_of_guarded_rotations_are_refused() {
         !bb8(&g),
         "bb8 under a wrong guard is summarized as a shift loop"
     );
+    // `bb8` going on while `u` is odd (`icmp ne`, the arms kept): not a
+    // shift loop either
+    let mut odd = f.clone();
+    for blk in odd.blocks.iter_mut().filter(|b| b.label == "bb8") {
+        for i in &mut blk.insts {
+            if let llvm_ir::Kind::Icmp { pred, .. } = &mut i.kind {
+                *pred = "ne".to_string();
+            }
+        }
+    }
+    assert!(
+        !bb8(&odd),
+        "bb8 going on while odd is summarized as a shift loop"
+    );
+    assert!(check(&odd, &l).is_err(), "bb8 going on while odd");
 }

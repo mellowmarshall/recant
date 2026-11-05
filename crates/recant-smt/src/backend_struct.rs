@@ -19,8 +19,10 @@
 //!   its temporaries are distinct from its other operands and hold 0;
 //!   no operand is r30 or r31; and the program words at its place are
 //!   exactly the instance's words. The instance (for `exch`, with the
-//!   address it uses as its `k`) is a lemma the solver proves once
-//!   ([`crate::backend_rules::lemma`]); the check returns the set.
+//!   address it uses as its `k`) rests on the lemma of its canonical
+//!   registers, which the solver proves once ([`crate::backend_rules::lemma`]):
+//!   its words, with their registers renamed, must be the instance's
+//!   ([`crate::backend_rename`]). The check returns the canonical set.
 //! - **Composition.** The instances' meanings, run in order on terms
 //!   ([`crate::backend_terms`]) from the machine of the step's start (each
 //!   variable's own word in its home, r30 and r31 opaque, every other
@@ -54,8 +56,8 @@ pub struct Report {
     pub steps: usize,
     /// The rule instances checked.
     pub insts: usize,
-    /// The instances whose lemmas the check relies on (an `exch` with its
-    /// address as `k`).
+    /// The canonical instances whose lemmas the check relies on (an
+    /// `exch` with its address as `k`; [`crate::backend_rename`]).
     pub lemmas: BTreeSet<Inst>,
     /// Each statement's code, by the program index it starts at.
     pub spans: BTreeMap<u32, Span>,
@@ -460,7 +462,12 @@ impl<'a> Check<'a> {
                 lemma.k = a;
             }
         }
-        self.out.lemmas.insert(lemma);
+        // the lemma of its canonical registers is its own
+        // (crate::backend_rename): its words, renamed, are these
+        let (canon, pi) = crate::backend_rename::canonical(&lemma);
+        crate::backend_rename::renamed(&words(&canon)?, &want, &pi)
+            .map_err(|e| format!("{}: {e}", i.rule))?;
+        self.out.lemmas.insert(canon);
         Ok(pc + want.len() as u32)
     }
 }

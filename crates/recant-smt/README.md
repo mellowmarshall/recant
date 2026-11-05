@@ -29,7 +29,7 @@ it).
 | `cert_par` | Proving at once (#194): many certificates, or one certificate's lemmas, on helper threads bounded per process; one solver run per query at a time |
 | `cert_split` | A near miss one check each (#196): a query that checks each claim alone split into one query per claim, decided at once, exact form first, read in order |
 | `backend_cert` | The backend certificates |
-| `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms |
+| `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow`, `backend_rename`, `pisa_operands` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms; each instance renamed to its rule's canonical lemma (#214), with the spec's register fields |
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back` | A backend segment's forward claim, and its backward claim |
@@ -806,11 +806,27 @@ PISA-T template. The backend emits an operation as its rule's template
 (`Op::text`), and records the rule instances of every statement and
 condition code it emits (`Compiled::steps`): the proof term.
 
-**Each rule instance proved once** (`backend_rules::lemma`, claim
-`BackendRule`). A lemma is about one instance as the programs use it: the
-rule, its registers and its immediate (a spill move `exch` with the data
-address it uses), deduplicated and cached, so nothing about renaming
-registers or moving addresses is taken on trust. Its code sits at program
+**Each rule proved once per constant** (`backend_rules::lemma`, claim
+`BackendRule`; #214). A lemma is about one **canonical** instance: the
+rule, its immediate (a spill move `exch` with the data address it uses)
+and its registers renamed in order of first use to r1, r2, and so on (r0
+kept, so an instance that uses one register twice keeps that). Each
+instance the programs use rests on its canonical instance's lemma, through
+a structural check with no solver (`backend_rename::renamed`): the
+instance's words are the canonical words, word by word, with the same
+instruction, every register field (the spec's own `operands`, read by
+`pisa_operands`) mapped by the renaming, which must be one to one with r0
+kept, and every other field (immediate, shift, offset) equal. Why that is
+sound is stated once, in `backend_rename`'s doc: the spec's meaning reads
+and writes registers only through those fields and gives no register but
+r0 a meaning of its own, and the lemma's claim is closed under the
+renaming. The constant is not renamed: each (rule, constant) pair is still
+its own lemma (the encoder reads immediates and data addresses as numbers;
+#214 says why that dimension stays). The test
+`the_renaming_check_passes_real_instances_and_refuses_near_misses` (Tier 1)
+checks every real instance and refuses a wrong register, a wrong constant,
+a wrong rule, and a renaming of two registers onto one, onto r0, or one
+that moves r0. Its code sits at program
 index `backend_rules::BASE` (64), not 0, so `rotlv`'s relative `BNZ`/`CBNZ`
 offsets are proved away from the start. From any machine (every register
 and data word free, the temporaries 0), the instance's words, read with the
@@ -819,8 +835,10 @@ target and every other register and data word unchanged (free words at
 data addresses 0, 1 and `exch`'s address; code that reaches past the
 machine's memory stops with `TMem` and fails its lemma). A template names
 no register but by its roles. The test `backend_rule_lemmas_are_proved`
-prints how many instances the programs use and their solver time (cold,
-about 3,400 lemmas in about 70 s of solver time, one at a time; warm, none).
+proves the canonical lemmas the programs use, both directions. Over the
+whole cold solver suite the rule and backward rule lemmas went from
+16,002 distinct lemmas (one per instance) to 2,404 (one per rule,
+constant and register aliasing; #214).
 The lemmas a `backend-sim` certificate rests on travel with it
 (`Certificate::lemmas`): `cert::prove_in` proves them first, and the claim
 is not proved unless they all are.
@@ -908,7 +926,8 @@ shared fold table removes that work.
 
 **What still uses Z3, and why** (#183):
 - **The lemmas** (rule, backward rule, flow): each proved once per
-  instance, cached.
+  canonical instance (rule and backward rule) or per placed instance
+  (flow), cached.
 - **The call summaries.** A call is replaced by the callee's entry and
   exit relation: the homes hold the R-MIR call's words, r31 holds
   `(c - e) - L` for the link `L` at entry, r30 is back at a base that is

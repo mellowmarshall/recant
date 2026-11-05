@@ -113,23 +113,50 @@ fn workspace_sources() -> Vec<(String, String)> {
         .collect()
 }
 
+/// `rest` past its first argument: after the first comma outside
+/// brackets (`""` when there is none).
+fn past_first_argument(rest: &str) -> &str {
+    let mut depth = 0i32;
+    for (k, c) in rest.char_indices() {
+        match c {
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' | '>' => depth -= 1,
+            ',' if depth == 0 => return &rest[k + 1..],
+            _ => {}
+        }
+        if depth < 0 {
+            break;
+        }
+    }
+    ""
+}
+
 /// The places in `text` where work escapes the account of the thread
 /// that asks for it: a thread spawned with a closure not wrapped in
-/// `recant_meter::carry` (a process's `.spawn()` takes nothing), and a
-/// value shared between tests not built in a `recant_meter::Once`.
+/// `recant_meter::carry` (a process's `.spawn()` takes nothing), a thread
+/// spawn named as a value, unchecked or with a turbofish, and a value
+/// shared between tests not built in a `recant_meter::Once` (a `OnceLock`,
+/// a lazy, a `Mutex` or `RwLock` in a `static`).
 fn escapes(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (i, _) in text.match_indices("spawn") {
         let rest = &text[i + "spawn".len()..];
-        let rest = match rest.strip_prefix("_scoped(") {
-            Some(r) => r.split_once(',').map_or("", |(_, r)| r),
-            None => match rest.strip_prefix('(') {
-                Some(r) => r,
-                None => continue,
-            },
+        let called = match rest.strip_prefix("_scoped(") {
+            Some(r) => Some(past_first_argument(r)),
+            None => rest.strip_prefix('('),
         };
-        let rest = rest.trim_start();
-        if !rest.starts_with(')') && !rest.starts_with("recant_meter::carry(") {
+        let bad = match called {
+            Some(args) => {
+                let args = args.trim_start();
+                !args.starts_with(')') && !args.starts_with("recant_meter::carry(")
+            }
+            None => {
+                rest.starts_with("_unchecked")
+                    || rest.starts_with("::<")
+                    || text[..i].ends_with("thread::") && !rest.starts_with(['_', '('])
+            }
+        };
+        if bad {
             out.push(format!(
                 "a thread spawned without carry: {:.40}",
                 &text[i..]
@@ -141,6 +168,13 @@ fn escapes(text: &str) -> Vec<String> {
             out.push(format!(
                 "a shared value in {shared}, not recant_meter::Once"
             ));
+        }
+    }
+    for line in text.lines() {
+        let line = line.trim();
+        let is_static = line.starts_with("static ") || line.contains(" static ");
+        if is_static && (line.contains("Mutex<") || line.contains("RwLock<")) {
+            out.push(format!("a shared value in a static lock: {line:.40}"));
         }
     }
     out
@@ -156,8 +190,10 @@ fn no_work_escapes_its_account() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
-/// Near misses: an uncarried thread (scoped or not, on a builder) and a
-/// `OnceLock` escape; a carried one and a process do not; a tier whose
+/// Near misses: an uncarried thread (scoped or not, on a builder, named
+/// as a value, unchecked, with a turbofish), a `OnceLock` and a static
+/// lock escape; a carried thread, a process, the word in prose and a local
+/// lock do not; a tier whose
 /// budgets pass its limit by one, or that has no limit for a unit, is
 /// over.
 #[test]
@@ -167,6 +203,13 @@ fn each_kind_of_escape_and_overrun_is_caught() {
         "std::thread::spawn(move || {",
         "b.spawn_scoped(s, || parse(src))",
         "static X: OnceLock<u8> = OnceLock::new();",
+        "xs.map(std::thread::spawn)",
+        "use std::thread::spawn as go;",
+        "std::thread::spawn::<_, u8>(f)",
+        "b.spawn_unchecked(f)",
+        "b.spawn_scoped(pick(s, t), || parse(src))",
+        "static M: Mutex<Vec<u8>> = Mutex::new(Vec::new());",
+        "    pub static R: RwLock<u8> = RwLock::new(0);",
     ];
     for b in bad {
         assert_eq!(escapes(b).len(), 1, "{b}");
@@ -175,6 +218,9 @@ fn each_kind_of_escape_and_overrun_is_caught() {
         "s.spawn(recant_meter::carry(|| work()))",
         "b.spawn_scoped(s, recant_meter::carry(|| parse(src)))",
         "Command::new(z3).spawn()",
+        "b.spawn_scoped(pick(s, t), recant_meter::carry(|| parse(src)))",
+        "a thread spawned without carry; spawns",
+        "let m = Mutex::new(0);",
     ];
     for g in good {
         assert!(escapes(g).is_empty(), "{g}");

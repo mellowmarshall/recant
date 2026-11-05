@@ -49,15 +49,16 @@ place of §15's seconds:
   emulator steps (`Emu`), R-MIR interpreter steps (`Interp`), SMT query
   bytes (`Query`), e-graph nodes and matches (`Egraph`), Recant source
   bytes parsed (`Parse`), PISA-T instructions compiled (`Compile`), LLVM
-  instructions lifted (`Lift`) and bytes deflated (`Deflate`). An engine
-  counts in a local integer and charges its thread's account once a run.
-- **Budgets.** Every Tier 2 test, and each Tier 1 test that took 2.5 s
-  or more on the reference host, starts its budget with
-  `let _budget = recant_meter::budget!();` as the first line of its body.
-  The budgets are stated once, in `BUDGETS` of
-  [budgets.rs](../../crates/recant-meter/src/budgets.rs). A test fails
-  when it spends more than its budget in a unit, or less than half (a meter
-  that stops counting fails too). Each test has its own account, so tests
+  instructions lifted (`Lift`), bytes deflated (`Deflate`) and bytes piped
+  to an external tool (`Extern`). An engine counts in a local integer and
+  charges its thread's account once a run. What each unit bounds: the
+  crate's docs.
+- **Budgets.** Every Tier 2 test, and each heavy Tier 1 test, starts its
+  budget with `let _budget = recant_meter::budget!();` as the first line
+  of its body. The budgets are stated once, in `BUDGETS` of
+  [budgets.rs](../../crates/recant-meter/src/budgets.rs), whose docs give
+  which Tier 1 tests are heavy, the calibration and when a test fails
+  (past its budget, or under half of it). Each test has its own account, so tests
   that run in parallel do not mix their counts; a thread it spawns charges
   it through `recant_meter::carry`, and a value shared between tests
   (`recant_meter::Once`) charges its building to each test that reads it.
@@ -68,11 +69,9 @@ place of §15's seconds:
   above) and fails when a sum passes its tier's limit, when a Tier 2 test
   has no budget, or when a thread spawn without `carry` or a `OnceLock`
   lets work escape its test's account.
-- **Calibration (2026-11-05).** A budget is its test's spend times 1.25,
-  rounded up to two significant digits; a tier's limit is the sum of its
-  budgets times 1.25, rounded up the same way. So each test has 25% room,
-  and each tier 25% more; a test that does twice its work fails.
 - **Not metered.** Work in another process: the `recant` binary of the
-  CLI tests, GNU gzip, rustc, Z3. Z3 runs in no Tier 1 or Tier 2 test;
-  its work is bounded by its `rlimit` in the opt-in solver suite.
-- **Wall time, for information only:** WALLTIME_PLACEHOLDER
+  CLI tests, rustc, Z3, and GNU gzip but for the bytes piped to it. Z3
+  runs in no Tier 1 or Tier 2 test; its work is bounded by its `rlimit`
+  in the opt-in solver suite. Tier 1 tests that are not heavy have no
+  budget.
+- **Wall time, for information only** (2026-11-05, host logan-MS-7C56, `CPUQuota=400%`, after the build step): Tier 1 52.6 s, Tier 2 69.2 s.

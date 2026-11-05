@@ -12,9 +12,14 @@
 //! here: the tier check reads it from the test's ignore reason
 //! (`crates/recant-cli/tests/cli/budgets.rs`).
 //!
-//! The Tier 1 tests budgeted are those that took 2.5 s or more on the
-//! reference host, with their work in the test's process. To raise a
-//! budget or a limit is to say why, in the PR.
+//! The Tier 1 tests budgeted (the heavy ones) are those that took 2.5 s
+//! or more on the reference host, with their work in the test's process
+//! (not `usage::a_program_that_does_not_compile`, whose work is in the
+//! `recant` binary). To raise a budget or a limit is to say why, in the PR.
+//!
+//! A value built once and shared (`crate::Once`) is charged in full to
+//! each test that reads it, so the tier sums count it once per reader:
+//! more than the tier's real work, never less.
 
 use crate::Unit;
 
@@ -126,7 +131,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     ),
     (
         "tier2_gnu_gzip_decodes_deflater_output",
-        &[(Unit::Deflate, 1_100_000)],
+        &[(Unit::Deflate, 1_100_000), (Unit::Extern, 1_700_000)],
     ),
     ("tier2_mutated_examples", &[(Unit::Parse, 4_900_000)]),
     (
@@ -196,6 +201,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Compile, 27_000_000),
             (Unit::Lift, 17_000),
             (Unit::Deflate, 1_400_000),
+            (Unit::Extern, 2_200_000),
         ],
     ),
 ];

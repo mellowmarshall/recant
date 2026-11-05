@@ -17,6 +17,11 @@
 //!
 //! **Cost.** An engine counts in a local integer and charges once a run
 //! (one thread-local read and one atomic add), never in its hot loop.
+//!
+//! **What a unit bounds.** `Emu`, `Interp` and `Egraph` count steps; the
+//! others count the size of what an engine reads or writes (bytes,
+//! instructions). Work repeated is caught in every unit; an engine made
+//! slower on the same input is caught only by the step units.
 
 pub mod budgets;
 
@@ -44,10 +49,13 @@ pub enum Unit {
     Lift,
     /// A byte compressed by the recant-workloads deflater.
     Deflate,
+    /// A byte piped to or from an external tool (GNU gzip), counted by
+    /// the test code that pipes it: the tool's own work is not metered.
+    Extern,
 }
 
 /// Every unit, in the order of a [`Work`].
-pub const UNITS: [Unit; 8] = [
+pub const UNITS: [Unit; 9] = [
     Unit::Emu,
     Unit::Interp,
     Unit::Query,
@@ -56,6 +64,7 @@ pub const UNITS: [Unit; 8] = [
     Unit::Compile,
     Unit::Lift,
     Unit::Deflate,
+    Unit::Extern,
 ];
 
 impl Unit {
@@ -222,6 +231,11 @@ impl Budget {
 impl Drop for Budget {
     fn drop(&mut self) {
         drop(Restore(self.restore.0.take()));
+        // a carried thread still running would charge after the check
+        let live = Arc::strong_count(&self.acct) - 1;
+        if live > 0 && !std::thread::panicking() {
+            panic!("{}: {live} carried threads outlive the budget", self.name);
+        }
         let spent = read(&self.acct);
         let shown: Vec<String> = UNITS
             .iter()

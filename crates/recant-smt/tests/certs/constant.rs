@@ -19,6 +19,7 @@ use recant_smt::pisa::{self, Mach};
 use recant_smt::pisa_word::{Val, Words};
 use recant_smt::smtlib::Script;
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 
 /// The step limit of these runs: a run the emulator does not stop within
 /// it (a loop that never exits) is not compared.
@@ -82,6 +83,42 @@ fn compare(b: &Built, dir: Dir, m0: &Machine, seen: &mut Seen) {
     *seen.stops.entry(format!("{dir:?} {trap}")).or_default() += 1;
 }
 
+impl Seen {
+    /// Count what `other` saw too.
+    fn add(&mut self, other: Seen) {
+        for (k, n) in other.stops {
+            *self.stops.entry(k).or_default() += n;
+        }
+        self.stack += other.stack;
+        self.endless += other.endless;
+    }
+}
+
+/// Compare every run of `b` (each start, as loaded and with r30, r31 or BR
+/// changed, forward and backward); gives how many.
+fn runs_of(b: &Built, seen: &mut Seen) -> usize {
+    let (p, mut runs) = (&b.compiled, 0);
+    for st in &b.starts {
+        for (dir, emu_dir) in [
+            (Dir::Forward, EmuDir::Forward),
+            (Dir::Backward, EmuDir::Backward),
+        ] {
+            let m = p.load(st, emu_dir);
+            let mut below = m.clone();
+            below.regs[30] = m.mem.len() as u32 - 2;
+            let mut link = m.clone();
+            link.regs[31] = 7;
+            let mut br = m.clone();
+            br.br = 3;
+            for m0 in [m, below, link, br] {
+                compare(b, dir, &m0, seen);
+                runs += 1;
+            }
+        }
+    }
+    runs
+}
+
 #[test]
 fn pisa_encoding_agrees_with_the_emulator_from_constant_machines() {
     let lifted = compiled_lifted();
@@ -92,29 +129,30 @@ fn pisa_encoding_agrees_with_the_emulator_from_constant_machines() {
     assert_eq!(spilled, SPILLED_LIFTED, "spilled lifted functions");
     let mut all = compiled_examples();
     all.extend(lifted);
-    let mut seen = Seen::default();
-    let mut runs = 0;
-    for b in &all {
-        let p = &b.compiled;
-        for st in &b.starts {
-            for (dir, emu_dir) in [
-                (Dir::Forward, EmuDir::Forward),
-                (Dir::Backward, EmuDir::Backward),
-            ] {
-                let m = p.load(st, emu_dir);
-                let mut below = m.clone();
-                below.regs[30] = m.mem.len() as u32 - 2;
-                let mut link = m.clone();
-                link.regs[31] = 7;
-                let mut br = m.clone();
-                br.br = 3;
-                for m0 in [m, below, link, br] {
-                    compare(b, dir, &m0, &mut seen);
-                    runs += 1;
-                }
-            }
+    // the programs on every core, one at a time from a shared index (the
+    // runs of one program are independent of another's)
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let (seen, runs) = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let (mut seen, mut runs) = (Seen::default(), 0);
+                    while let Some(b) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        runs += runs_of(b, &mut seen);
+                    }
+                    (seen, runs)
+                })
+            })
+            .collect();
+        let mut total = (Seen::default(), 0);
+        for w in workers {
+            let (seen, runs) = w.join().expect("a worker");
+            total.0.add(seen);
+            total.1 += runs;
         }
-    }
+        total
+    });
     println!(
         "constant runs: {} programs, {runs} runs, {} not stopping within {STEPS} steps; {} stops with data on the stack; {:?}",
         all.len(),

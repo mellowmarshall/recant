@@ -147,7 +147,8 @@ fn divisions_match_native() {
 /// count 8, or the shift to zero, `ceil(32 / k) + 1`), a marked top for
 /// every iteration, and the result against native code.
 #[test]
-fn unrolled_loops_match_native() {
+#[ignore = "tier2"]
+fn tier2_unrolled_loops_match_native() {
     let bounds = [
         ("gaps::ops_pow", "bb2", 33),
         ("gaps::ops_branch_loop", "bb2", 33),

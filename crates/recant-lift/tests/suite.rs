@@ -372,7 +372,8 @@ fn vectors_on_the_three_engines() {
 /// the output is not one constant word over the sweep (the comparison is
 /// not vacuous).
 #[test]
-fn every_accepted_algorithm_agrees_on_the_sweep() {
+#[ignore = "tier2"]
+fn tier2_every_accepted_algorithm_agrees_on_the_sweep() {
     let all = built();
     for (i, a) in ALGOS.iter().enumerate() {
         let Some(b) = all.get(a.path) else { continue };

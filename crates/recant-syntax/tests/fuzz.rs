@@ -141,7 +141,8 @@ fn truncated_examples() {
 }
 
 #[test]
-fn mutated_examples() {
+#[ignore = "tier2"]
+fn tier2_mutated_examples() {
     let mut rng = Lcg(119);
     let (mut accepted, mut total) = (0, 0);
     for src in examples() {

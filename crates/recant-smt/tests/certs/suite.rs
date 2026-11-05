@@ -85,24 +85,38 @@ struct Forms {
 const TOO_MANY_PATHS: &str = "PISA-T: the run is too long to encode";
 
 /// The accepted algorithms whose backend queries (`backend` and
-/// `backend-back`, each form) are built twice only by the ignored
-/// [`the_largest_programs_backend_queries_are_the_same_on_every_build`],
-/// not by routine `cargo test`: two builds take minutes, past PLAYBOOK
-/// §15's Tier 1 bound. Their lift queries stay in the routine test. Each
-/// listed one must be accepted.
+/// `backend-back`, each form) are built twice only by the Tier 2 tests
+/// [`tier2_the_largest_programs_backend_queries_are_the_same_on_every_build`]
+/// and [`tier2_the_largest_programs_backend_back_queries_are_the_same_on_every_build`]
+/// (scripts/ship/tiers.md), not by the Tier 1 test: two builds take
+/// minutes. Their lift queries stay in the Tier 1 test. Each listed one
+/// must be accepted.
 const LARGE: &[&str] = &["suite::arith::modexp16"];
 
-/// Are `x`'s backend queries built in the routine test (not [`LARGE`])?
+/// Are `x`'s backend queries built in the Tier 1 test (not [`LARGE`])?
 fn routine(x: &Accepted) -> bool {
     !LARGE.contains(&x.algo.path)
 }
 
-/// The claims of every accepted algorithm: lift (`lift`, `lift-sim`),
-/// and, when `backend`, backend forward (`backend`, `backend-sim`) and
+/// Which claims [`claims`] builds of each algorithm.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Which {
+    /// The lift claim only.
+    Lift,
+    /// The lift claim and both backend claims.
+    All,
+    /// The backend forward claim only.
+    Backend,
+    /// The backend backward claim only.
+    BackendBack,
+}
+
+/// The claims of every accepted algorithm that `which` names: lift
+/// (`lift`, `lift-sim`), backend forward (`backend`, `backend-sim`) and
 /// backward (`backend-back`, `backend-back-sim`); how many have a loop;
 /// and how many loop-free claims have no whole-run form
 /// ([`TOO_MANY_PATHS`]).
-fn claims(all: &[&Accepted], backend: bool) -> (Vec<Forms>, usize, usize) {
+fn claims(all: &[&Accepted], which: Which) -> (Vec<Forms>, usize, usize) {
     let (mut out, mut looped, big) = (Vec::new(), 0, std::cell::Cell::new(0));
     for &x in all {
         let (l, p, n) = (&x.lifted, &x.compiled, name(x.algo));
@@ -126,21 +140,24 @@ fn claims(all: &[&Accepted], backend: bool) -> (Vec<Forms>, usize, usize) {
         };
         let widths = (l.out(), l.out_width);
         let s = |e: &dyn std::fmt::Display| e.to_string();
-        out.push(Forms {
-            whole: whole(&|| cert::lift(&x.func, &c, &l.inputs, widths, &n).map_err(|e| s(&e))),
-            sim: or(sim_lift::lift(&x.func, l, &n).map_err(|e| s(&e))),
-        });
-        if !backend {
-            continue;
+        if matches!(which, Which::Lift | Which::All) {
+            out.push(Forms {
+                whole: whole(&|| cert::lift(&x.func, &c, &l.inputs, widths, &n).map_err(|e| s(&e))),
+                sim: or(sim_lift::lift(&x.func, l, &n).map_err(|e| s(&e))),
+            });
         }
-        out.push(Forms {
-            whole: whole(&|| backend_cert::backend(&c, p, &n).map_err(|e| s(&e))),
-            sim: or(sim_backend::backend(&c, p, &n).map_err(|e| s(&e))),
-        });
-        out.push(Forms {
-            whole: whole(&|| backend_cert::backend_back(p, &n).map_err(|e| s(&e))),
-            sim: or(sim_backend::backend_back(&c, p, &n).map_err(|e| s(&e))),
-        });
+        if matches!(which, Which::Backend | Which::All) {
+            out.push(Forms {
+                whole: whole(&|| backend_cert::backend(&c, p, &n).map_err(|e| s(&e))),
+                sim: or(sim_backend::backend(&c, p, &n).map_err(|e| s(&e))),
+            });
+        }
+        if matches!(which, Which::BackendBack | Which::All) {
+            out.push(Forms {
+                whole: whole(&|| backend_cert::backend_back(p, &n).map_err(|e| s(&e))),
+                sim: or(sim_backend::backend_back(&c, p, &n).map_err(|e| s(&e))),
+            });
+        }
     }
     (out, looped, big.get())
 }
@@ -225,11 +242,11 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
     let (mut free_claims, mut large) = (0, Vec::new());
     for x in &all {
-        let backend = routine(x);
-        if !backend {
+        let which = if routine(x) { Which::All } else { Which::Lift };
+        if which == Which::Lift {
             large.push(x.algo.path);
         }
-        let (a, l, g) = claims(&[x], backend);
+        let (a, l, g) = claims(&[x], which);
         (n, looped, big) = (n + a.len(), looped + l, big + g);
         if x.lifted.headers.is_empty() {
             free_claims += a.len();
@@ -237,7 +254,7 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
         wholes += a.iter().filter(|c| c.whole.is_some()).count();
         let first = digest(&a);
         drop(a);
-        assert_eq!(first, digest(&claims(&[x], backend).0), "{}", x.algo.path);
+        assert_eq!(first, digest(&claims(&[x], which).0), "{}", x.algo.path);
     }
     large.sort_unstable();
     let mut listed = LARGE.to_vec();
@@ -260,11 +277,26 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     }
 }
 
-/// The backend queries of each [`LARGE`] algorithm have the same text
+/// The `backend` queries of each [`LARGE`] algorithm have the same text
 /// when built twice (no solver).
 #[test]
-#[ignore = "minutes: see LARGE"]
-fn the_largest_programs_backend_queries_are_the_same_on_every_build() {
+#[ignore = "tier2"]
+fn tier2_the_largest_programs_backend_queries_are_the_same_on_every_build() {
+    large_built_twice(Which::Backend);
+}
+
+/// The `backend-back` queries of each [`LARGE`] algorithm have the same
+/// text when built twice (no solver).
+#[test]
+#[ignore = "tier2"]
+fn tier2_the_largest_programs_backend_back_queries_are_the_same_on_every_build() {
+    large_built_twice(Which::BackendBack);
+}
+
+/// The `which` claim of each [`LARGE`] algorithm, built twice at once (on
+/// two threads, so the slower claim's two builds take the time of one):
+/// the same text.
+fn large_built_twice(which: Which) {
     let all = accepted();
     let large: Vec<&Accepted> = all.iter().filter(|x| !routine(x)).collect();
     assert_eq!(
@@ -273,11 +305,13 @@ fn the_largest_programs_backend_queries_are_the_same_on_every_build() {
         "every LARGE algorithm is accepted"
     );
     for x in &large {
-        let (a, _, _) = claims(&[x], true);
-        assert_eq!(a.len(), 3, "{}", x.algo.path);
-        let first = digest(&a);
-        drop(a);
-        assert_eq!(first, digest(&claims(&[x], true).0), "{}", x.algo.path);
+        let (first, second) = std::thread::scope(|s| {
+            let first = s.spawn(|| digest(&claims(&[x], which).0));
+            let second = digest(&claims(&[x], which).0);
+            (first.join().expect("the first build"), second)
+        });
+        assert_eq!(first.len(), 1, "{}", x.algo.path);
+        assert_eq!(first, second, "{}", x.algo.path);
     }
     let names: Vec<&str> = large.iter().map(|x| x.algo.path).collect();
     println!("suite: backend queries built twice: {names:?}");
@@ -311,7 +345,7 @@ fn suite_lift_and_backend_certificates() {
     for c in early
         .into_iter()
         .chain(late)
-        .flat_map(|x| claims(&[x], true).0)
+        .flat_map(|x| claims(&[x], Which::All).0)
     {
         let c = &c;
         total += 1;

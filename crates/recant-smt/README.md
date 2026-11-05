@@ -272,15 +272,12 @@ all at once (`cert_par`), each with its exact form first
 (`cert::First::Exact`), then read in the claims' order as the merged
 query's answers are: vacuous when the premises are `unsat`, refuted by
 the first claim in order that is refuted, proved when every claim is,
-else undecided. Exact first: an exact `sat` is a refutation the abstract
-form cannot change (every exact model is an abstract one) and an exact
-`unsat` proves, so the abstract form is tried only where the exact one is
-undecided; the verdict is the same in either order. On `ops_loops`, the
-abstract form left five claims at the limit (165 s for the merged query)
-that the exact form decides in 0.5 s. On the twelve near misses, every
-split claim's answer equals the merged query's, and so does the first
-refuted claim and its counterexample's inputs (the values are the
-solver's own model of each query).
+else undecided (why exact first: `cert::First::Exact`). On `ops_loops`,
+the abstract form left five claims at the limit (165 s for the merged
+query) that the exact form decides in 0.5 s. The near-miss tests check
+each split verdict against the merged query's, exact first: the same
+first refuted claim and the same counterexample inputs (the values are
+the solver's own model of each query).
 
 - **`invert`**, for each procedure (the table and `main`), with the store
   `x` free: if the forward run from `x` ends, the inverse run from its end
@@ -354,7 +351,7 @@ one, `solver::LONG_RLIMIT`, each listed with why in `LONG` of
 `tests/certs/support.rs`, so that no claim gets weaker. The claims whose
 exact form is far cheaper than their abstract one are tried exact first
 (`cert::First::Exact`), each listed with why in `EXACT_FIRST` there
-(#196); the verdict is the same in either order.
+(#196).
 
 **The cache (`cert_cache`).** Every answer `prove` gets is kept outside
 the repository, in `cert-cache/` under the tools directory

@@ -5,7 +5,11 @@
 //! `(check-sat)`. The queries are decided at once
 //! ([`crate::cert_par::each`]), each with its exact form first
 //! ([`First::Exact`]), and read in the claims' order, as the merged query's
-//! answers are: the verdict is the merged query's.
+//! answers are. Where both decide, the verdict is the merged query's; one
+//! may decide a claim the other leaves undecided (a part is smaller, and
+//! solved without `(push)`). Each
+//! refuted part fetches its own counterexample (one more solver run each);
+//! an error there is the verdict's error, never a proof.
 
 use crate::cert::{CHECK_CLOSE, CHECK_OPEN, Certificate, First, Outcome, Verdict, prove_first};
 use crate::cert_cache::Cache;

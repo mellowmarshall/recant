@@ -181,8 +181,7 @@ pub const LONG: &[(&str, Claim, &str)] = &[
 
 /// The claims whose exact form is tried first ([`cert::First::Exact`],
 /// #196): each has products, and its abstract form costs far more than
-/// its exact one. The verdict is the same in either order; only the cost
-/// differs. By certificate name and claim, with why.
+/// its exact one. By certificate name and claim, with why.
 pub const EXACT_FIRST: &[(&str, Claim, &str)] = &[(
     "suite suite::arith::isqrt",
     Claim::BackendBack,

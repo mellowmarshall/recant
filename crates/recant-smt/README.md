@@ -51,11 +51,33 @@ outside the repository, checks a binary already there, and writes the
 version line and the SHA-256s to `$RECANT_TOOLS/smt-versions.txt`. The
 crate reads the pin file too, so the version is written once:
 `solver::Z3::from_env` checks the binary's SHA-256 and `--version` line
-against it before any query runs, and rejects any other binary. Each query runs under `nice -n 19` with Z3's
-hard time limit `-T:` and memory limit `-memory:` (`solver::TIMEOUT_SECS`,
-`solver::MEMORY_MB`); a certificate's one attempt in each form (below) has
-the shorter time limit `solver::ATTEMPT_SECS`. The queries are SMT-LIB2
-text on Z3's standard input; there is no Z3 library binding.
+against it before any query runs, and rejects any other binary. The
+queries are SMT-LIB2 text on Z3's standard input; there is no Z3 library
+binding.
+
+**Deterministic limits (#170).** Each query runs under `nice -n 19` with
+Z3's resource limit `rlimit=` (a count of the solver's own work, not of
+time) and its memory limit `-memory:` (`solver::MEMORY_MB`). A query that
+spends its rlimit answers `unknown`, so a claim proves or stays undecided
+the same way on every host and at every load. A certificate's one attempt
+in each form has `solver::ATTEMPT_RLIMIT` (100,000,000); the claims a test
+declares long (`LONG` in `tests/certs/support.rs`), the audit run's reruns
+(each with its entry's own rlimit) and the counterexamples have
+`solver::LONG_RLIMIT` (2,000,000,000). Z3's wall-clock limit `-T:` is only
+a hang guard (`solver::HANG_SECS`, 1800 s): its expiry is an error, never
+an undecided answer. The solver reports what each check spent
+(`(get-info :rlimit)` after each `(check-sat)`, `solver::Answer::rlimit`,
+`cert::Verdict::rlimit`).
+
+How the budgets were chosen: a cold run of the whole solver suite at
+8 cores with 300,000,000 and 1,000,000,000, each spent rlimit logged
+(`RECANT_RLIMIT_LOG`). The queries that decided within the old 10 s
+attempt spent at most 56,247,336 (8.4 s on this host); `ATTEMPT_RLIMIT`
+is about 1.8 times that. The long claims spent at most 969,701,676
+(`isqrt`'s `backend-back`, 130 s); `LONG_RLIMIT` is about 2 times that.
+Z3 does not check the rlimit in every phase: one undecided query of the
+suite (the `modexp16` lift, already listed undecided) ran past 12 minutes
+at an rlimit of 300,000,000; the hang guard bounds it, as an error.
 
 ## The R-MIR encoding (`rmir`)
 
@@ -295,8 +317,8 @@ exact `ops_sext` one reaches the limit, and its abstract form is proved in
 solver above): the abstract form, then the exact form. When
 neither decides, the claim is undecided at once; there is no longer
 retry. An undecided claim fails every test that needs its proof, as
-before. The claims that prove only past the short limit keep the long
-limit `solver::TIMEOUT_SECS`, each listed with why in `LONG` of
+before. The claims that prove only past the attempt's rlimit keep the long
+one, `solver::LONG_RLIMIT`, each listed with why in `LONG` of
 `tests/certs/support.rs`, so that no claim gets weaker.
 
 **The cache (`cert_cache`).** Every answer `prove` gets is kept outside
@@ -323,7 +345,10 @@ run does not recheck. The audit run,
 `cargo test -p recant-smt --test audit -- --ignored --nocapture` (its own
 test binary, a declared opt-in, scripts/ship/tiers.md), runs every
 decided entry of this checker and pin again from its kept query, with no
-cache and the long limit, and requires the same answers.
+cache and the entry's own rlimit (from its header), and requires the same
+answers: the limit is deterministic, so any host gets them. The key holds
+the rlimit, not seconds; `CHECKER_VERSION` 2 keeps the entries keyed by
+seconds from being used.
 
 **Made at test time, never committed.** The certificates come from the
 examples and from the IR that the toolchain's rustc emits for

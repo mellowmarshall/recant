@@ -176,8 +176,8 @@ fn proved(z3: &Z3, c: &Certificate, all: &[Accepted]) -> bool {
         Outcome::Vacuous => panic!("{}: the premises contradict each other", c.name),
     }
     println!(
-        "suite: {:<40} {:?} proved ({form:<8}) in {:>7.3} s",
-        c.name, c.claim, v.secs
+        "suite: {:<40} {:?} proved ({form:<8}) in {:>7.3} s, rlimit {}",
+        c.name, c.claim, v.secs, v.rlimit
     );
     true
 }
@@ -283,11 +283,11 @@ fn large_built_twice(which: Which) {
 }
 
 /// The claims Z3 decides in neither form within its limits (the
-/// fail-fast `solver::ATTEMPT_SECS`, and 1024 MB a query), by algorithm and simulation claim (the table's
+/// fail-fast `solver::ATTEMPT_RLIMIT`, and 1024 MB a query), by algorithm and simulation claim (the table's
 /// `Uncertified` algorithms are not built at all). Each listed one stays
 /// only while it is undecided: the test fails if it is refuted, or
 /// proves. `modexp16`'s lift: 33 iterations, each with two 32-bit `urem`
-/// by a run-time modulus (#158); one query reaches the time limit. Its
+/// by a run-time modulus (#158); one query spends its rlimit. Its
 /// backend claims prove.
 const UNDECIDED: &[(&str, Claim)] = &[("suite::arith::modexp16", Claim::LiftSim)];
 

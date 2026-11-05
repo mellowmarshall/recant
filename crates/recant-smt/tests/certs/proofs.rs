@@ -46,9 +46,10 @@ pub fn prove_all(test: &str, certs: &[Certificate], confirm: Confirm) -> usize {
         }
         let form = if v.abstracted { "abstract" } else { "exact" };
         println!(
-            "{test}: {:<44} proved ({form:<8}) in {:>6.3} s, {:>7} bytes",
+            "{test}: {:<44} proved ({form:<8}) in {:>6.3} s, rlimit {:>11}, {:>7} bytes",
             c.name,
             v.secs,
+            v.rlimit,
             v.query.len()
         );
         total += v.secs;

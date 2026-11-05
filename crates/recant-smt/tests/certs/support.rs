@@ -129,8 +129,8 @@ pub fn z3() -> Z3 {
     Z3::from_env().unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// The claims that keep the long limit [`solver::TIMEOUT_SECS`] in place
-/// of the fail-fast [`solver::ATTEMPT_SECS`] (#160): each one proves, but
+/// The claims that keep the long limit [`solver::LONG_RLIMIT`] in place
+/// of the fail-fast [`solver::ATTEMPT_RLIMIT`] (#160): each one proves, but
 /// in neither form within the short limit, so that limit alone would make
 /// it undecided, a weaker claim. By certificate name and claim, with why.
 /// With the cache warm they cost nothing.
@@ -167,9 +167,9 @@ pub const LONG: &[(&str, Claim, &str)] = &[
 pub fn prove(z3: &Z3, c: &Certificate) -> Result<Verdict, String> {
     let long = LONG.iter().any(|(n, k, _)| *n == c.name && *k == c.claim);
     let secs = if long {
-        solver::TIMEOUT_SECS
+        solver::LONG_RLIMIT
     } else {
-        solver::ATTEMPT_SECS
+        solver::ATTEMPT_RLIMIT
     };
     cert::prove_in(z3, &Cache::standard(), c, secs)
 }

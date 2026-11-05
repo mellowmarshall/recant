@@ -193,17 +193,17 @@ fn a_kept_undecided_answer_is_not_run_again() {
     let (z3, dir) = (z3(), empty("prove"));
     let c = Cache::at(&dir, &solver::pin());
     let cert = small();
-    let v = cert::prove_in(&z3, &c, &cert, solver::ATTEMPT_SECS).expect("ran");
+    let v = cert::prove_in(&z3, &c, &cert, solver::ATTEMPT_RLIMIT).expect("ran");
     assert_eq!(v.outcome, Outcome::Proved);
-    let kept = c.lookup(&cert.query, solver::ATTEMPT_SECS);
+    let kept = c.lookup(&cert.query, solver::ATTEMPT_RLIMIT);
     assert_eq!(kept, Some(answers(&["sat", "unsat"])));
     c.store(
         &cert.query,
-        solver::ATTEMPT_SECS,
+        solver::ATTEMPT_RLIMIT,
         &answers(&["sat", "timeout"]),
     )
     .expect("stored");
-    let v = cert::prove_in(&z3, &c, &cert, solver::ATTEMPT_SECS).expect("ran");
+    let v = cert::prove_in(&z3, &c, &cert, solver::ATTEMPT_RLIMIT).expect("ran");
     assert!(matches!(v.outcome, Outcome::Unknown(_)), "{:?}", v.outcome);
     assert_eq!(v.secs, 0.0, "run again");
     std::fs::remove_dir_all(&dir).ok();
@@ -218,21 +218,43 @@ fn the_audit_finds_a_kept_answer_the_solver_does_not_give() {
     let (z3, dir) = (z3(), empty("audit"));
     let c = Cache::at(&dir, &solver::pin());
     let q = small().query;
-    c.store(&q, 10, &answers(&["sat", "unsat"]))
+    // the audit reruns each entry with its own rlimit
+    const R: u64 = solver::ATTEMPT_RLIMIT;
+    c.store(&q, R, &answers(&["sat", "unsat"])).expect("stored");
+    c.store(&q, R + 1, &answers(&["sat", "sat"]))
         .expect("stored");
-    c.store(&q, 20, &answers(&["sat", "sat"])).expect("stored");
-    c.store(&q, 30, &answers(&["sat", "timeout"]))
+    c.store(&q, R + 2, &answers(&["sat", "timeout"]))
         .expect("stored");
     Cache::at(&dir, PIN)
-        .store(&q, 10, &answers(&["sat", "sat"]))
+        .store(&q, R, &answers(&["sat", "sat"]))
         .expect("stored");
     let a = cert_cache::audit(&z3, &c, 2).expect("audited");
     assert_eq!((a.rerun, a.undecided, a.stale, a.corrupt), (1, 1, 1, 0));
     assert_eq!(a.failed.len(), 1, "{:?}", a.failed);
-    assert!(a.failed[0].contains(&c.key(&q, 20)), "{:?}", a.failed);
+    assert!(a.failed[0].contains(&c.key(&q, R + 1)), "{:?}", a.failed);
     let e: Entry =
-        cert_cache::read(&std::fs::read_to_string(c.path(&c.key(&q, 20))).expect("an entry"))
+        cert_cache::read(&std::fs::read_to_string(c.path(&c.key(&q, R + 1))).expect("an entry"))
             .expect("whole");
     assert_eq!(e.query, q);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The resource limit is deterministic (#170): a query that needs more
+/// than its rlimit is `unknown`, having spent exactly that budget, on every
+/// run; with a large enough rlimit it is decided.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_rlimit_gives_the_same_answer_every_time() {
+    let z3 = z3();
+    let q = "(declare-const x (_ BitVec 64))(declare-const y (_ BitVec 64))\
+(assert (= (bvmul x y) #x00000000fffffffb))(assert (bvugt x #x0000000000000001))\
+(assert (bvugt y #x0000000000000001))(assert (bvult x #x0000000100000000))\
+(assert (bvult y #x0000000100000000))\n(check-sat)\n";
+    for _ in 0..2 {
+        let (a, _, spent) = cert_cache::solve(&z3, q, 2_000_000).expect("ran");
+        assert_eq!(a, answers(&["unknown"]));
+        assert!((2_000_000..2_100_000).contains(&spent), "{spent}");
+    }
+    let (a, _, spent) = cert_cache::solve(&z3, q, solver::ATTEMPT_RLIMIT).expect("ran");
+    assert_eq!(a, answers(&["unsat"]), "spent {spent}");
 }

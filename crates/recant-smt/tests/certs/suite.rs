@@ -445,7 +445,7 @@ fn runs_as_native(x: &Accepted, m: &Module) {
 /// must be accepted (the test fails on a stale entry).
 const NOT_OPTIMIZED: &[(&str, &str)] = &[(
     "suite::arith::modexp16",
-    "824,553 PISA-T instructions: the optimizer compiles the whole module for each candidate rewrite (`recant_opt::cost::of`), one compile takes 11 s in a debug build, and `pipeline::optimize` did not finish in 30 minutes",
+    "824,553 PISA-T instructions: with per-block costing (#185) `pipeline::optimize` did not finish in 20 minutes in a debug build; each candidate is still checked whole (`wf::check` in `recant_opt::cost::Costed::changed`, 114 ms of fix16_div's 116 ms costing a candidate), and the passes' own work is not yet measured on it",
 )];
 
 /// `--opt` on the suite: R-MIR word operations and PISA-T instructions

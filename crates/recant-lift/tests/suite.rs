@@ -377,9 +377,18 @@ fn gcd_agrees_on_the_three_engines_on_edge_pairs() {
     let p = "suite::arith::gcd";
     let b = &built()[p];
     let m = u32::MAX;
-    for (u, v) in [(0, 0), (0, 5), (7, 0), (1, 1), (5, 25), (7, 14), (12, 18), (48, 180)]
-        .into_iter()
-        .chain([(m, m - 1), (1 << 31, 1 << 30), (m, 1), (0x8000_0001, 3)])
+    for (u, v) in [
+        (0, 0),
+        (0, 5),
+        (7, 0),
+        (1, 1),
+        (5, 25),
+        (7, 14),
+        (12, 18),
+        (48, 180),
+    ]
+    .into_iter()
+    .chain([(m, m - 1), (1 << 31, 1 << 30), (m, 1), (0x8000_0001, 3)])
     {
         let got = agree(algo(p), b, &[u, v]);
         assert_eq!(got, euclid(u, v), "gcd({u}, {v})");

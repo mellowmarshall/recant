@@ -289,10 +289,10 @@ impl Walk<'_> {
             Some(Op::Icmp(pred, Operand::Local(a), Operand::Const(0))) => (*pred, a),
             _ => return Vec::new(),
         };
-        let taken = match (pred, t == to, e == to) {
-            (Pred::Eq, true, false) | (Pred::Ne, false, true) => true,
-            _ => false,
-        };
+        let taken = matches!(
+            (pred, t == to, e == to),
+            (Pred::Eq, true, false) | (Pred::Ne, false, true)
+        );
         let w = match def(a) {
             Some(i) if i.width == 32 => match &i.op {
                 Op::Bin(Bin::And, w, Operand::Const(1))

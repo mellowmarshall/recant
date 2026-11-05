@@ -79,6 +79,8 @@ pub(crate) struct Segment<'a> {
     pub(crate) start: u32,
     /// The data memory's size.
     pub(crate) mem: usize,
+    /// The condition register.
+    pub(crate) cond: u32,
     /// What the hook made of the calls it replaced.
     pub(crate) made: Made,
     /// The statements' code the structural check covers, by its first
@@ -131,11 +133,14 @@ impl Hook for Segment<'_> {
             {
                 return Ok(At::Replace(jumped(m, j)));
             }
+            let place = Place {
+                homes: self.homes,
+                frame: self.frame,
+                cond: self.cond,
+            };
             let run = match self.spans.get(&m.pc) {
-                Some(sp) if clean(self.homes, self.frame, m) => {
-                    effect(w, &mut self.known, self.homes, m, (m.pc, sp), Dir::Forward)
-                }
-                _ => None,
+                Some(sp) => effect(w, &mut self.known, place, m, (m.pc, sp), Dir::Forward),
+                None => None,
             };
             return Ok(match run {
                 Some(r) => At::Replace(vec![(Cond::K(true), r)]),
@@ -173,33 +178,64 @@ fn jumped(m: &Mach, j: &(Option<Reg>, Vec<(When, u32)>)) -> Vec<(Cond, Replaced)
         .collect()
 }
 
-/// Does `m` meet a statement span's start (or, backward, its end): BR 0,
-/// and every register but the homes, r30 and r31, and every frame word but
-/// the homes, 0?
-pub(crate) fn clean(homes: &[Home], frame: u32, m: &Mach) -> bool {
-    let regs = (1..30u32).filter(|r| !homes.contains(&Home::Reg(Reg::from_bits(*r))));
-    let words = (1..=frame).filter(|a| !homes.contains(&Home::Word(*a)));
-    m.br == 0
-        && regs.into_iter().all(|r| m.regs[r as usize] == Val::C(0))
-        && words.into_iter().all(|a| m.word(a) == Val::C(0))
+/// Where a span runs: the variables' homes, the frame's last data word,
+/// and the condition register.
+#[derive(Clone, Copy)]
+pub(crate) struct Place<'a> {
+    pub(crate) homes: &'a [Home],
+    pub(crate) frame: u32,
+    pub(crate) cond: u32,
+}
+
+impl Place<'_> {
+    /// Does `m` meet a span's start (or, backward, its end): BR 0, and
+    /// every register but the homes, r30 and r31 (and, with `cond` false,
+    /// the condition register), and every frame word but the homes, 0?
+    fn clean(&self, m: &Mach, cond: bool) -> bool {
+        let homes = self.homes;
+        let regs = (1..30u32).filter(|r| !homes.contains(&Home::Reg(Reg::from_bits(*r))));
+        let words = (1..=self.frame).filter(|a| !homes.contains(&Home::Word(*a)));
+        m.br == 0
+            && regs
+                .into_iter()
+                .filter(|r| cond || *r != self.cond)
+                .all(|r| m.regs[r as usize] == Val::C(0))
+            && words.into_iter().all(|a| m.word(a) == Val::C(0))
+    }
 }
 
 /// The machine after the span `sp` from `m` run in `dir`: forward, its
 /// effect on the homes, at `sp.end`; backward (`m` at `sp.end`), the
-/// effect undone, at `start`. `None` when its expression reads past the
-/// homes, or (backward) reads the home it updates. An update's word comes
-/// from `known`, so the update undoing it gives back the word before.
+/// effect undone, at `start`. `None` when `m` does not meet the span's
+/// start (backward, its end; [`Place::clean`]), when its expression reads
+/// past the homes, or (backward) when an update reads the home it
+/// updates. An update's word comes from `known`, so the update undoing it
+/// gives back the word before. Condition code from 0 needs the condition
+/// register 0; to 0, it needs the register to hold the condition's word,
+/// as the same term.
 pub(crate) fn effect(
     w: &mut Words,
     known: &mut Known,
-    homes: &[Home],
+    place: Place,
     m: &Mach,
     (start, sp): (u32, &Span),
     dir: Dir,
 ) -> Option<Replaced> {
+    let homes = place.homes;
     let get = |h: &Home| match h {
         Home::Reg(r) => m.regs[r.index()].clone(),
         Home::Word(a) => m.word(*a),
+    };
+    let env: HashMap<Value, String> = homes
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (Value(i as u32), get(h).term()))
+        .collect();
+    let flags = HashMap::new();
+    let words = RWords {
+        proc: "span",
+        env: &env,
+        flags: &flags,
     };
     let mut out = m.clone();
     out.pc = match dir {
@@ -211,21 +247,23 @@ pub(crate) fn effect(
         Home::Word(a) => _ = out.mem.insert(a, v),
     };
     match &sp.effect {
+        Effect::Cond(e, tail) => {
+            if !place.clean(m, false) {
+                return None;
+            }
+            let x = words.expr(e).ok()?;
+            let c = &mut out.regs[place.cond as usize];
+            match *tail == (dir == Dir::Forward) {
+                true if *c == Val::C(0) => *c = Val::T(x),
+                false if c.term() == x => *c = Val::C(0),
+                _ => return None,
+            }
+        }
+        _ if !place.clean(m, true) => return None,
         Effect::Update(op, k, e) => {
             if dir == Dir::Backward && reads(e, *k) {
                 return None;
             }
-            let env: HashMap<Value, String> = homes
-                .iter()
-                .enumerate()
-                .map(|(i, h)| (Value(i as u32), get(h).term()))
-                .collect();
-            let flags = HashMap::new();
-            let words = RWords {
-                proc: "span",
-                env: &env,
-                flags: &flags,
-            };
             let e = words.expr(e).ok()?;
             let op = match dir {
                 Dir::Forward => *op,

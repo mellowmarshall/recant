@@ -375,6 +375,7 @@ impl Query<'_> {
             frame: self.frame,
             start: self.start,
             mem: self.img.mem,
+            cond: self.cond,
             made: Made::default(),
             spans: self.spans,
             jumps: self.jumps,

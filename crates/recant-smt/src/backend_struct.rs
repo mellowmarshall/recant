@@ -90,6 +90,9 @@ pub enum Effect {
     Update(UpdateOp, usize, Expr),
     /// `home[a], home[b] := home[b], home[a]`.
     Swap(usize, usize),
+    /// Condition code: with `true` (a tail's), the condition register from
+    /// 0 to the word of `e`; with `false` (a head's), from it to 0.
+    Cond(Expr, bool),
 }
 
 /// `e` with each value read as its position in `slots`.
@@ -358,13 +361,19 @@ impl<'a> Check<'a> {
         };
         let x = expr(&f.cond, &read).ok_or("the condition reads a value that is not live")?;
         let nx = expr(&Expr::Not(Box::new(f.cond.clone())), &read).ok_or("not live")?;
-        for (neg, want) in [(false, x), (true, nx)] {
+        let e = by_position(&f.cond, &f.values).ok_or("not live")?;
+        let ne = Expr::Not(Box::new(e.clone()));
+        for (neg, want, e) in [(false, x, e), (true, nx, ne)] {
             let (from, to) = match clear {
                 true => (want.clone(), T::Const(0)),
                 false => (T::Const(0), want.clone()),
             };
-            let (_, got) = self.run(s, pc, self.start(from))?;
+            let (end, got) = self.run(s, pc, self.start(from))?;
             if got == self.start(to) {
+                if end > pc {
+                    let effect = Effect::Cond(e, !clear);
+                    self.out.spans.insert(pc, Span { end, effect });
+                }
                 return Ok(neg);
             }
         }

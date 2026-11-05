@@ -28,10 +28,9 @@ use crate::pisa_merge::merged;
 use crate::pisa_word::{Cond, Words};
 use crate::rmir_word::Known;
 use crate::sim_backend::Query;
-use crate::sim_call::{Callee, Made, Summary, clean, effect};
+use crate::sim_call::{Callee, Made, Place, Summary, effect};
 use crate::sim_relation::Frame;
 use crate::smtlib::{and, app, eq};
-use recant_backend::regs::Home;
 use recant_mir::ir::Dir;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -81,8 +80,11 @@ impl Query<'_> {
         let mut hook = Back {
             cuts: &cuts,
             spans: &spans,
-            homes: &self.rel.homes,
-            frame: self.frame,
+            place: Place {
+                homes: &self.rel.homes,
+                frame: self.frame,
+                cond: self.cond,
+            },
             known,
             exits: &exits,
             summaries: &made.summaries,
@@ -110,10 +112,8 @@ struct Back<'a> {
     /// The statement spans the structural check covers, by their end:
     /// each undone as its effect ([`crate::sim_call::effect`]).
     spans: &'a BTreeMap<u32, (u32, &'a Span)>,
-    /// The variables' homes.
-    homes: &'a [Home],
-    /// The frame's last data word.
-    frame: u32,
+    /// Where the spans run.
+    place: Place<'a>,
     /// The forward spans' updates, so that undoing one folds back.
     known: Known,
     /// Each code by the index of its return `SWAPBR`.
@@ -133,10 +133,8 @@ impl Hook for Back<'_> {
                 return Ok(At::Cut);
             }
             let undone = match self.spans.get(&pc) {
-                Some(sp) if m.br == 0 && clean(self.homes, self.frame, m) => {
-                    let mut at = m.clone();
-                    at.pc = pc;
-                    effect(w, &mut self.known, self.homes, &at, *sp, Dir::Backward)
+                Some(sp) if m.br == 0 => {
+                    effect(w, &mut self.known, self.place, m, *sp, Dir::Backward)
                 }
                 _ => None,
             };

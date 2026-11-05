@@ -27,6 +27,26 @@ use crate::Unit;
 pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     // Tier 1
     (
+        "a_rule_with_the_wrong_precondition_is_refused",
+        &[(Unit::Compile, 1_100_000), (Unit::Lift, 2_400)],
+    ),
+    (
+        "every_loop_free_lifted_function_passes_the_structural_check",
+        &[
+            (Unit::Query, 2_200_000),
+            (Unit::Compile, 1_100_000),
+            (Unit::Lift, 2_400),
+        ],
+    ),
+    (
+        "near_misses_of_the_lift_are_refused",
+        &[
+            (Unit::Query, 5_900_000),
+            (Unit::Compile, 6_500_000),
+            (Unit::Lift, 15_000),
+        ],
+    ),
+    (
         "a_false_assertion_in_a_far_form_stops_on_the_condition_register",
         &[
             (Unit::Emu, 82_000),
@@ -198,8 +218,8 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Interp, 7_100_000),
             (Unit::Query, 200_000_000),
             (Unit::Parse, 4_900_000),
-            (Unit::Compile, 20_000_000),
-            (Unit::Lift, 12_000),
+            (Unit::Compile, 31_000_000),
+            (Unit::Lift, 36_000),
         ],
     ),
     (

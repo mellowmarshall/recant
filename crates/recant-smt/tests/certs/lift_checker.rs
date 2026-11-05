@@ -40,6 +40,7 @@ fn checked(all: &[(String, Func, Lifted)]) -> Vec<Found> {
 
 #[test]
 fn every_loop_free_lifted_function_passes_the_structural_check() {
+    let _budget = recant_meter::budget!();
     let all = loop_free();
     let found = checked(&all);
     let instances: usize = found.iter().map(|f| f.instances).sum();
@@ -106,6 +107,7 @@ fn first_update(l: &mut Lifted, pick: &dyn Fn(&mut Expr) -> bool) -> bool {
 
 #[test]
 fn near_misses_of_the_lift_are_refused() {
+    let _budget = recant_meter::budget!();
     // a wrong rule cited
     refuse("rule cited", &|l| {
         let Some((k, _)) = l.rules.iter().find(|(_, r)| **r == "add") else {
@@ -171,6 +173,7 @@ fn near_misses_of_the_lift_are_refused() {
 
 #[test]
 fn a_rule_with_the_wrong_precondition_is_refused() {
+    let _budget = recant_meter::budget!();
     let all = loop_free();
     let ins = all
         .iter()

@@ -212,13 +212,10 @@ fn llvm_reading_of_the_new_operators_agrees_with_native_code() {
 /// and simulation claim. `ops_divide`'s lift: a 32-bit and a 16-bit
 /// restoring division by a run-time divisor against `bvurem`/`bvudiv`
 /// (alone, at 12 bits it takes Z3 15 s, at 14 bits more than 50 s).
-/// `ops_divide8`'s backend: its PISA-T code against its R-MIR (its lift
-/// proves in under 1 s). Each stays here only while it is undecided: the
-/// test fails if one is refuted, or proves.
-const UNDECIDED: &[(&str, Claim)] = &[
-    ("gaps::ops_divide", Claim::LiftSim),
-    ("gaps::ops_divide8", Claim::BackendSim),
-];
+/// (`ops_divide8`'s backend proves since its statements' code runs as
+/// their checked effect, #170.) Each stays here only while it is
+/// undecided: the test fails if one is refuted, or proves.
+const UNDECIDED: &[(&str, Claim)] = &[("gaps::ops_divide", Claim::LiftSim)];
 
 /// The fixture's wrong bound guess (`a_wrong_bound_guess_is_refuted`).
 const WRONG: &str = "gaps::wrong_bound";

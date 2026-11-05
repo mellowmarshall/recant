@@ -6,7 +6,7 @@
 
 use crate::proofs::prove_all;
 use crate::support::{Built, compiled_examples, compiled_lifted};
-use recant_backend::rules::{Inst, Meaning, RULES, rule};
+use recant_backend::rules::{Inst, Meaning, RULES, Rule, rule};
 use recant_backend::{At, Step};
 use recant_mir::ir::{BinOp, Expr, UpdateOp, Value};
 use recant_mir::wf;
@@ -149,8 +149,8 @@ fn backend_rule_lemmas_are_proved() {
 }
 
 /// A wrong rule is refuted: `ANDX` code with `ORX`'s meaning, `ADD` code
-/// with `SUB`'s, and `rotlv` code (a rotation by a register) with a
-/// right rotation.
+/// with `SUB`'s, `rotlv` code (a rotation by a register) with a right
+/// rotation, and `not` code that also changes a data word.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn wrong_backend_rules_are_refuted() {
@@ -177,9 +177,25 @@ fn wrong_backend_rules_are_refuted() {
         ),
     ];
     let z3 = crate::support::z3();
+    let mut wrongs: Vec<(&str, Vec<_>, Rule)> = Vec::new();
     for (name, regs, meaning) in cases {
         let mut wrong = *rule(name).expect("in the table");
         wrong.meaning = meaning;
+        wrongs.push((name, regs, wrong));
+    }
+    // `not` code that also flips data word 1 and puts every register back
+    // (#170 review): only the lemma's data words see it
+    let mut flips = *rule("not").expect("in the table");
+    flips.code = &[
+        "XORI {w}, 1",
+        "EXCH {d}, [{w}]",
+        "XORI {d}, 1",
+        "EXCH {d}, [{w}]",
+        "SLTUX {d}, {a}, {w}",
+        "XORI {w}, 1",
+    ];
+    wrongs.push(("not", vec![r(1), r(2), r(3)], flips));
+    for (name, regs, wrong) in wrongs {
         let c = lemma_with(&wrong, &Inst::of(name, regs, 0)).expect("built");
         let v = cert::prove(&z3, &c).expect("decided");
         assert!(
@@ -187,6 +203,6 @@ fn wrong_backend_rules_are_refuted() {
             "{name}: {:?}",
             v.outcome
         );
-        println!("refuted: {name} with a wrong meaning");
+        println!("refuted: {name} with a wrong meaning or code");
     }
 }

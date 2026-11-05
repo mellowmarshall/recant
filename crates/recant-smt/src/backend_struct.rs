@@ -28,7 +28,9 @@
 //!   end with the R-MIR statement's result in the homes (a condition code:
 //!   the condition, or its negation, in the condition register, or that
 //!   register 0 again) and every other register and data word as at the
-//!   start. A spill move's address must be a constant frame word.
+//!   start. A spill move's address must be a constant frame word. The
+//!   rest of the data memory is as at the start because each lemma says so
+//!   of its code ([`crate::backend_rules`]).
 //!
 //! Control flow (the branches and come-froms, the calls, the entry and exit
 //! code and the stack) is not part of this check: the simulation

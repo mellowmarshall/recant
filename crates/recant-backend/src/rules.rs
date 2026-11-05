@@ -247,7 +247,12 @@ impl Inst {
     /// operands put in; `None` when the rule is not in the table or the
     /// operands do not fit its roles.
     pub fn text(&self) -> Option<String> {
-        let r = rule(&self.rule)?;
+        self.text_of(rule(&self.rule)?)
+    }
+
+    /// The asm lines of the instance under rule `r` (its own, or another
+    /// for a near miss).
+    pub fn text_of(&self, r: &Rule) -> Option<String> {
         if r.roles.len() != self.regs.len() {
             return None;
         }

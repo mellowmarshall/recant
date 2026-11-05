@@ -714,7 +714,7 @@ by both certificates.
 The Bend lesson: check a proof that is given, never search for one.
 
 **The rules, stated once.** `recant_backend::rules::RULES` is the one
-table of the backend's straight-line code: 20 rules (`add`, `andx`,
+table of the backend's straight-line code: its rules (`add`, `andx`,
 `not`, `rotlv`, `exch`, ...), each with the roles of its operands, its
 R-MIR meaning (`d op= e`, a negation, a swap or a spill move) and its
 PISA-T template. The backend emits an operation as its rule's template
@@ -726,12 +726,15 @@ A lemma is about a canonical instance: the rule, its immediate, and its
 registers renamed r1, r2, ... in order (r0 stays r0). From any machine
 (every register free, the temporaries 0), the instance's words, read with
 the spec's encoding, reach their end on every path with the meaning in
-the target and every other register unchanged. That a lemma holds under
+the target and every other register and data word unchanged (the
+machine's two data words are free words too; code that reaches past
+them stops with `TMem` and fails its lemma). A template names no register
+but by its roles. That a lemma holds under
 every renaming of r1..r29, and that `exch`'s (proved at data address 1)
 holds at every frame address, is taken from the spec (PISA-T's data
 instructions treat registers and data words alike), not from a solver.
-The suite's programs use 182 canonical instances; cold, they prove in
-3.7 s of solver time in all, warm from the cache in no time.
+The test `backend_rule_lemmas_are_proved` prints how many canonical
+instances the programs use and their solver time.
 
 **The per-program check, no solver** (`backend_struct::check`). For
 every code and every block: every update and swap has exactly one step,
@@ -748,8 +751,10 @@ every other register and data word as at the start (a condition code:
 the condition, or its negation, in the condition register, or that
 register 0 again). A spill move's address must be a constant frame word.
 Two terms are equal only when their normal forms are: the check may
-refuse a correct program (it refuses none of the 49), never pass a wrong
-one. On the 49 compiled programs: 1,644 steps, 114,079 instances, 0.5 s.
+refuse a correct program (it refuses none of the compiled programs),
+never pass a wrong one, given its rule lemmas and the two facts taken from
+the spec above. The test `every_compiled_program_passes_the_structural_check`
+prints the steps, the instances and the time.
 
 **Composed with the simulation.** `sim_backend::backend` runs the
 structural check first, and then each statement's code as its effect on

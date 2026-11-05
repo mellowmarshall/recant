@@ -16,10 +16,13 @@
 //! from the spec the same way.
 //!
 //! **The claim.** From any machine at the code's first word (BR 0, every
-//! register a free word, the temporaries `w`, `m` and `c` 0), the run
-//! reaches the code's end (its `HALT`, BR 0) on every path, with `d` (for
-//! `swap`, `d` and `a`; for `exch`, `d` and the data word) as the meaning
-//! says and every other register, the temporaries included, unchanged.
+//! register and every data word a free word, the temporaries `w`, `m` and
+//! `c` 0), the run reaches the code's end (its `HALT`, BR 0) on every path,
+//! with `d` (for `swap`, `d` and `a`; for `exch`, `d` and the data word) as
+//! the meaning says and every other register, the temporaries included,
+//! and every other data word unchanged. The machine has [`MEM_WORDS`] data
+//! words: code that reaches past them stops with `TMem`, so its lemma
+//! fails. A template names no register but its roles' ([`words`]).
 
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::{self, Image, Mach, Why};
@@ -35,6 +38,10 @@ use std::collections::HashMap;
 
 /// The data address of the `exch` lemma.
 const EXCH_ADDR: u32 = 1;
+/// The data words of a lemma's machine: every one a free word that must
+/// be unchanged (but `exch`'s); an access past them stops with `TMem`, and
+/// the lemma fails.
+const MEM_WORDS: u32 = EXCH_ADDR + 1;
 
 /// The canonical instance of `i` (module doc).
 pub fn canonical(i: &Inst) -> Inst {
@@ -60,11 +67,28 @@ pub fn canonical(i: &Inst) -> Inst {
     }
 }
 
-/// The program words of instance `i`, assembled from its rule's template.
+/// The program words of instance `i`, assembled from its rule's template;
+/// refused when the template names a register other than by a role (the
+/// renaming of [`canonical`] would not reach it).
 pub fn words(i: &Inst) -> Result<Vec<u32>, String> {
+    let r = rule(&i.rule).ok_or_else(|| format!("{}: not a rule of the table", i.rule))?;
+    words_of(r, i)
+}
+
+/// The program words of instance `i` under rule `r` ([`words`]).
+fn words_of(r: &Rule, i: &Inst) -> Result<Vec<u32>, String> {
+    let literal =
+        |w: &str| w.len() > 1 && w.starts_with('r') && w[1..].bytes().all(|b| b.is_ascii_digit());
+    let named = r
+        .code
+        .iter()
+        .flat_map(|c| c.split(|ch: char| !ch.is_ascii_alphanumeric()));
+    if named.clone().any(literal) {
+        return Err(format!("{}: its template names a register", i.rule));
+    }
     let text = i
-        .text()
-        .ok_or_else(|| format!("{}: not a rule of the table, or not its operands", i.rule))?;
+        .text_of(r)
+        .ok_or_else(|| format!("{}: not its rule's operands", i.rule))?;
     let p = assemble(&text).map_err(|e| format!("{}: {e}", i.rule))?;
     Ok(p.machine.prog)
 }
@@ -75,11 +99,11 @@ pub fn lemma(i: &Inst) -> Result<Certificate, String> {
     lemma_with(r, i)
 }
 
-/// The lemma of instance `i`, its code from the table and its meaning
-/// from `r` (the table's rule, or a wrong one: a near miss).
+/// The lemma of instance `i` under rule `r`: its code and its meaning
+/// (the table's rule, or a wrong one: a near miss).
 pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     let name = format!("rule {} {:?} k={}", i.rule, i.regs, i.k);
-    let mut prog = words(i)?;
+    let mut prog = words_of(r, i)?;
     let end = prog.len() as u32;
     let halt = assemble("    HALT\n").map_err(|e| e.to_string())?;
     prog.extend(halt.machine.prog);
@@ -105,7 +129,13 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     let at = |k: usize| i.regs[k].bits() as usize;
     let mut m = Mach::new(0, start.clone());
     let mut want: Vec<String> = start.iter().map(Val::term).collect();
-    let mut mem_want = None;
+    let mut mem_want: Vec<String> = Vec::new();
+    for a in 0..MEM_WORDS {
+        let x = s.declare(&format!("word{a}"), Sort::Bv(32));
+        inputs.push(x.clone());
+        m.mem.insert(a, Val::T(x.clone()));
+        mem_want.push(x);
+    }
     match r.meaning {
         Meaning::Update(op, e) => {
             let mut env = HashMap::new();
@@ -129,20 +159,17 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
             want[at(1)] = start[at(0)].term();
         }
         Meaning::Exch => {
-            let y = s.declare("word", Sort::Bv(32));
-            inputs.push(y.clone());
             m.regs[at(1)] = Val::C(EXCH_ADDR);
             want[at(1)] = Val::C(EXCH_ADDR).term();
-            m.mem.insert(EXCH_ADDR, Val::T(y.clone()));
-            want[at(0)] = y;
-            mem_want = Some(start[at(0)].term());
+            want[at(0)] = mem_want[EXCH_ADDR as usize].clone();
+            mem_want[EXCH_ADDR as usize] = start[at(0)].term();
         }
     }
     want[0] = Val::C(0).term();
     let mut w = PWords::new(&mut s);
     let img = Image {
         prog: &prog,
-        mem: EXCH_ADDR as usize + 1,
+        mem: MEM_WORDS as usize,
     };
     let stops = pisa::run(&mut w, img, Dir::Forward, vec![("true".into(), m)])
         .map_err(|e| e.to_string())?;
@@ -153,13 +180,9 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     let fin = merged(&mut w, &done);
     let mut claim = vec![fin.any.clone()];
     claim.extend((1..32).map(|n| eq(&fin.regs[n], &want[n])));
-    if let Some(v) = mem_want {
-        let got = fin
-            .mem
-            .get(&EXCH_ADDR)
-            .cloned()
-            .unwrap_or_else(|| Val::C(0).term());
-        claim.push(eq(&got, &v));
+    for (a, v) in mem_want.iter().enumerate() {
+        let got = fin.mem.get(&(a as u32)).cloned();
+        claim.push(eq(&got.unwrap_or_else(|| Val::C(0).term()), v));
     }
     let premises = s.clone();
     s.assert_named("rule_fails", &not(&and(&claim)));

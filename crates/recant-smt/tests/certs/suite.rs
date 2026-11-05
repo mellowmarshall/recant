@@ -211,8 +211,8 @@ fn proved(z3: &Z3, c: &Certificate, all: &[Accepted]) -> bool {
         Outcome::Vacuous => panic!("{}: the premises contradict each other", c.name),
     }
     println!(
-        "suite: {:<40} proved ({form:<8}) in {:>7.3} s",
-        c.name, v.secs
+        "suite: {:<40} {:?} proved ({form:<8}) in {:>7.3} s",
+        c.name, c.claim, v.secs
     );
     true
 }

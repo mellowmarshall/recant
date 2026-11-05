@@ -14,19 +14,19 @@
 //!
 //! | Update | Selection |
 //! |---|---|
-//! | `x += y`, `x -= y` | `ADD`, `SUB` |
-//! | `x += k`, `x -= k` | `ADDI x, ±k` when ±k is in -32767..=32767 (nothing for 0) |
-//! | `x += y * z`, `x -= y * z` | `MAC x, y, z`; `NEG x; MAC x, y, z; NEG x` |
+//! | `x += y`, `x -= y` | `add`, `sub` |
+//! | `x += k`, `x -= k` | `addi` (±k) when ±k is in -32767..=32767 (nothing for 0) |
+//! | `x += y * z`, `x -= y * z` | `mac`; `neg`, `mac`, `neg` |
 //! | `x += a + b`, `x += a - b` | the two parts in turn (also for `-=`) |
 //! | `x ^= y`, `x ^= k` | `xor`; `xori` (k < 2^16), else `xorhi` (k >> 16) then `xori` (k & 0xffff) |
 //! | `x ^= a ^ b` | the two parts in turn |
-//! | `x ^= y & z`, `y \| z`, `y < z` | `ANDX`, `ORX`, `SLTUX` |
-//! | `x ^= y << k`, `y >> k` | `SLLX`, `SRLX` (k < 32; nothing for k ≥ 32) |
+//! | `x ^= y & z`, `y \| z`, `y < z` | `andx`, `orx`, `sltux` |
+//! | `x ^= y << k`, `y >> k` | `sllx`, `srlx` (k < 32; nothing for k ≥ 32) |
 //! | `x ^= !y` | `not` (y <ᵤ 1, with a temporary w) |
 //! | `x ^= a == b` | `u := a ^ b`, then as `!u` |
-//! | `x ^= !!a`, `x ^= !(a == b)` | `SLTUX x, r0, u` (0 <ᵤ u) |
-//! | `x rotl= k`, `x rotr= k` | `ROTL x, k mod 32`, `ROTR` (nothing for k mod 32 = 0) |
-//! | `x rotl= e`, `x rotr= e` | `rotlv`, `rotrv`: per amount bit i, a conditional `ROTL x, 2^i` (temporaries m and c) |
+//! | `x ^= !!a`, `x ^= !(a == b)` | `sltux` with r0 as `a` (0 <ᵤ u) |
+//! | `x rotl= k`, `x rotr= k` | `rotl`, `rotr` by k mod 32 (nothing for k mod 32 = 0) |
+//! | `x rotl= e`, `x rotr= e` | `rotlv`, `rotrv` (temporaries m and c) |
 //!
 //! An operand that is not a variable is computed into a temporary first;
 //! any other `x += e` computes `e` into a temporary and adds it.

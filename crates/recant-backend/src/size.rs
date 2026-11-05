@@ -22,7 +22,10 @@
 //!
 //! [`Sizes::recount`] emits again only the blocks whose code may change
 //! (the changed blocks, and the other ends of a changed head's or tail's
-//! labels), in each pass, and keeps the other blocks' counts. It gives the
+//! labels), once, and keeps the other blocks' counts. A block's emission
+//! is reused in each later pass of the far fixpoint whose far labels answer
+//! its reads the same ([`crate::emitted::Reads::hold`]), and emitted again
+//! in a pass where they do not. It gives the
 //! count of a whole compile only where that count is the same, and else
 //! takes the whole compile ([`Whole`] names each case; `tests/size.rs`
 //! drives each one):

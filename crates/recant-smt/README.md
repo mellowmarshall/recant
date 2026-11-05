@@ -922,6 +922,9 @@ proved by the `lower` certificates.
 `lift_checker::near_misses_of_the_lift_are_refused` (a wrong rule cited,
 operands swapped, a literal + 1, the uncompute half short, `out` copying
 0, two values with one ancilla), `copies_of_constant_phi_inputs_are_checked`,
+`near_misses_of_copies_assertions_and_scratch_are_refused` (a phi copy of
+another value, `fi 1` for `fi c`, division scratch aliasing another step's
+or a value's ancilla),
 `a_rule_with_the_wrong_precondition_is_refused`, and with Z3
 `every_lift_rule_lemma_proves`, `wrong_rules_are_refuted` and
 `the_division_lemma_hides_nothing_behind_its_precondition`.

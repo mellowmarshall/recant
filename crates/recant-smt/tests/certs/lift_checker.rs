@@ -364,3 +364,106 @@ fn copies_of_constant_phi_inputs_are_checked() {
     });
     assert!(added.is_err(), "a copy of 0 added: accepted");
 }
+
+/// Every statement of `body`, the arms of `if`s included, in order.
+fn each(body: &mut [recant_syntax::ast::Stmt], f: &mut dyn FnMut(&mut recant_syntax::ast::Stmt)) {
+    for st in body.iter_mut() {
+        f(st);
+        if let StmtKind::If { t, f: e, .. } = &mut st.kind {
+            each(t, f);
+            each(e, f);
+        }
+    }
+}
+
+/// [`PHIS`] with its compute half changed by `change` (and its uncompute
+/// half the change inverted, the module lowered again): the check's
+/// verdict.
+fn phis_changed(
+    change: &mut dyn FnMut(&mut recant_syntax::ast::Stmt, &Lifted),
+) -> Result<(), String> {
+    let (_, f, l) = phis();
+    let mut bad = l.clone();
+    let body = &mut bad.program.procs[0].body;
+    let n = body.len() / 2;
+    let mut c: Vec<_> = body[..n].to_vec();
+    each(&mut c, &mut |st| change(st, &l));
+    assert_ne!(c[..], body[..n], "the change changed nothing");
+    let out = body[n].clone();
+    *body = c.clone();
+    body.push(out);
+    body.extend(inv(&c));
+    bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
+    check(&f, &bad).map(|_| ())
+}
+
+/// The review's near misses (#178): a phi copy of another value, an `if`
+/// whose exit assertion is not its condition, a division whose scratch
+/// ancillas alias each other or a value's ancilla (an operand's alias is
+/// refused by the lowering already: a self-update).
+#[test]
+fn near_misses_of_copies_assertions_and_scratch_are_refused() {
+    let is_p = |st: &recant_syntax::ast::Stmt, l: &Lifted, k: u32| {
+        matches!(&st.kind, StmtKind::Update { x, e, .. }
+            if x.text == l.values["p"] && matches!(e.kind, ExprKind::Lit(v) if v == k))
+    };
+    let set = |st: &mut recant_syntax::ast::Stmt, to: Expr| {
+        if let StmtKind::Update { e, .. } = &mut st.kind {
+            *e = to;
+        }
+    };
+    let two = phis_changed(&mut |st, l| {
+        if is_p(st, l, 1) {
+            set(st, recant_lift::ops::lit(2));
+        }
+    });
+    assert!(two.is_err(), "the phi copy of 1 as 2: accepted");
+    let a = phis_changed(&mut |st, l| {
+        if is_p(st, l, 1) {
+            set(st, recant_lift::ops::var(&l.program.vars[0].text));
+        }
+    });
+    assert!(a.is_err(), "the phi copy of 1 as %a: accepted");
+    let fi = phis_changed(&mut |st, _| {
+        if let StmtKind::If { d, .. } = &mut st.kind {
+            *d = recant_lift::ops::lit(1);
+        }
+    });
+    assert!(fi.is_err(), "`fi 1` for `fi c`: accepted");
+    // the division's steps: their targets in order
+    let (_, _, l) = phis();
+    let mut steps = Vec::new();
+    each(&mut l.program.procs[0].body.clone(), &mut |st| {
+        if let StmtKind::Update { x, .. } = &st.kind
+            && x.text.contains("div")
+            && !steps.contains(&x.text)
+        {
+            steps.push(x.text.clone());
+        }
+    });
+    assert!(steps.len() >= 3, "{steps:?}");
+    for (what, from, to) in [
+        (
+            "a step on another step's scratch",
+            steps[0].clone(),
+            steps[2].clone(),
+        ),
+        (
+            "a step on a value's ancilla",
+            steps[0].clone(),
+            l.values["c"].clone(),
+        ),
+    ] {
+        // renamed everywhere (writes and reads), so the steps still match
+        // their template: only the distinctness check can refuse it
+        let r = phis_changed(&mut |st, _| {
+            if let StmtKind::Update { x, e, .. } = &mut st.kind {
+                if x.text == from {
+                    x.text = to.clone();
+                }
+                *e = lift_rules::rename(e, &|n| (n == from).then(|| to.clone()));
+            }
+        });
+        assert!(r.is_err(), "{what}: accepted");
+    }
+}

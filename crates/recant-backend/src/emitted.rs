@@ -13,6 +13,8 @@ pub struct Emitted {
     /// The label pairs `(a, b)` of every `ADDI r31, a - b` (call and return
     /// offsets), whose distance must fit a signed 16-bit immediate.
     pub links: Vec<(String, String)>,
+    /// Every call site, near or long ([`crate::long`]).
+    pub calls: Vec<crate::long::Site>,
     /// The temporary slots its code uses ([`crate::spill::Assigned`]).
     pub slots: u32,
     /// The label pairs `(P_sL, P_tL)` of every near `BNZ` or `CBNZ`, whose
@@ -29,6 +31,7 @@ impl Emitted {
     pub fn push(&mut self, e: Emitted) {
         self.text += &e.text;
         self.links.extend(e.links);
+        self.calls.extend(e.calls);
         self.slots = self.slots.max(e.slots);
         self.shorts.extend(e.shorts);
         self.steps.extend(e.steps);

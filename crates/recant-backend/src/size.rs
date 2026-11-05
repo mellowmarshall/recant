@@ -45,7 +45,9 @@
 //!   errors do not depend on the far labels (the far forms add no
 //!   temporaries and [`crate::far::inst`] does not fail).
 //! - **The offsets.** Each call and return offset (`ADDI r31`) is checked
-//!   again from the targets' new starts, as [`crate::compile`] checks it.
+//!   again from the targets' new starts, as [`crate::compile`] checks it;
+//!   where one does not fit (a long call, [`crate::long`]), the count is
+//!   the whole compile's.
 //!   `BRA` and `CBRA` offsets are within a target; the program is shorter
 //!   than their field reaches. The immediates the selection emits are typed
 //!   to their fields ([`crate::op`]).
@@ -100,6 +102,9 @@ pub struct Sizes {
     /// registers, as (target, emission position) (`None`: the variables
     /// alone do not fit them).
     first_spill: Option<(usize, usize)>,
+    /// The whole compile's instructions, where a call or return offset
+    /// does not fit (the compile has long calls, [`crate::long`]).
+    whole: Option<usize>,
 }
 
 impl Sizes {
@@ -146,18 +151,23 @@ impl Sizes {
             layout,
             parts,
             first_spill,
+            whole: None,
         };
         match s.links_fit() {
             Ok(true) => Ok(s),
-            // a link that does not fit, or a program longer than `NEAR`:
-            // the whole compile decides
-            _ => compile(c).map(|_| s),
+            // a link that does not fit (a long call), or a program longer
+            // than `NEAR`: the whole compile decides, and gives the count
+            _ => compile(c).map(|p| Sizes {
+                whole: Some(p.program.machine.prog.len()),
+                ..s
+            }),
         }
     }
 
     /// The program's instructions.
     pub fn len(&self) -> usize {
-        self.parts.iter().map(|p| p.len as usize).sum()
+        let parts = || self.parts.iter().map(|p| p.len as usize).sum();
+        self.whole.unwrap_or_else(parts)
     }
 
     /// Whether the program has no instructions (it always has `main`'s).
@@ -210,6 +220,7 @@ impl Sizes {
             layout: self.layout,
             parts,
             first_spill: self.first_spill,
+            whole: None,
         };
         match sizes.links_fit() {
             Ok(true) => Ok(sizes),

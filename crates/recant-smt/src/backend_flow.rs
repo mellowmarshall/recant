@@ -23,7 +23,8 @@
 //!   tail computed (the same polarity). The begin block starts after its
 //!   entry code (`entry`, or `entry-save` when the code calls; `main`: its
 //!   `main-start` with `Layout::stack_start`, or nothing at 0), each call
-//!   is a `call` of the R-MIR callee at the body's three words, and an
+//!   is a call (`call`, or long: `call-up`, `call-down`) of the R-MIR
+//!   callee at the body's call words, and an
 //!   ending tail is the code's exit (`exit`/`exit-save`, `main-end`/
 //!   `main-halt`). No piece is left over.
 //!
@@ -31,7 +32,8 @@
 //! indices ([`crate::backend_rules::flow_lemma`]). The calls, the entry and
 //! exit code and the stack are matched here, but what they do to r30, r31
 //! and the stack is the call summary that the simulation certificate
-//! (`backend-sim`, [`crate::sim_call`]) proves with Z3.
+//! (`backend-sim`, [`crate::sim_call`]) proves with Z3; a long call's link
+//! stretches are lemmas too ([`crate::backend_link`]).
 
 use recant_backend::regs::{LINK_WORDS, link, stack};
 use recant_backend::rules::flows::{FlowInst, When, flow};
@@ -63,6 +65,9 @@ pub struct Placed {
     pub inst: FlowInst,
     /// The program index of each piece's first word.
     pub at: Vec<u32>,
+    /// The index of each label it names but does not define (a call's
+    /// callee entry and exit).
+    pub outside: Vec<(String, u32)>,
 }
 
 /// The program words of `pl`, by index: its lines assembled with each
@@ -216,7 +221,7 @@ pub fn check(
     let lemmas = fl
         .placed
         .iter()
-        .filter(|(_, pl)| flow(&pl.inst.flow).is_some_and(|f| !f.paths.is_empty()))
+        .filter(|(_, pl)| flow(&pl.inst.flow).is_some_and(|f| f.paths.len() + f.links.len() > 0))
         .map(|(_, pl)| pl.clone())
         .collect();
     Ok((fl.placed.len(), lemmas))
@@ -271,11 +276,13 @@ impl Flows<'_> {
             }
             at.push(start);
         }
+        let labels = &self.p.program.labels;
+        let outside = crate::backend_link::outside(f, i, labels)?;
         let pl = Placed {
             inst: i.clone(),
             at,
+            outside,
         };
-        let labels = &self.p.program.labels;
         let prog = &self.p.program.machine.prog;
         for (pc, w) in words(&pl, &|n| labels.get(n).copied())? {
             if prog.get(pc as usize) != Some(&w) {
@@ -395,7 +402,7 @@ impl Flows<'_> {
         for (k, b) in code.blocks.iter().enumerate() {
             let fk = fact(k)?.clone();
             for (pc, callee) in &fk.calls {
-                let i = self.take(t, *pc, &["call"], 0)?;
+                let i = self.take(t, *pc, &crate::backend_link::CALLS, 0)?;
                 if i.labels[..2] != [callee.entry(), callee.exit()] {
                     return Err(format!("block {k}: the call at {pc} is not of {callee:?}"));
                 }

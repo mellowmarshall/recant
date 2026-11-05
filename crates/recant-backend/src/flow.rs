@@ -36,6 +36,7 @@
 
 use crate::emitted::Emitted;
 use crate::far::{self, Far, Hop};
+use crate::long::{self, Long};
 use crate::op::{Op, inverse};
 use crate::regs::{LINK_WORDS, Layout, link, stack};
 use crate::rules::flows::FlowInst;
@@ -75,6 +76,9 @@ pub struct ProcCode<'a> {
     links: Vec<(String, String)>,
     /// The labels emitted in the far form ([`crate::far`]).
     far: &'a Far,
+    /// The long call sites ([`crate::long`]).
+    long: &'a Long,
+    calls_out: Vec<long::Site>,
     shorts: Vec<(String, String)>,
     /// The value in each variable register, in the block being emitted.
     slots: Vec<Value>,
@@ -86,15 +90,17 @@ pub struct ProcCode<'a> {
 
 impl<'a> ProcCode<'a> {
     /// Emit `p` as the procedure `target` (its asm labels start with
-    /// `target`'s prefix), with the labels in `far` in the far form: its
-    /// blocks' code ([`ProcCode::block`]) in emission order.
+    /// `target`'s prefix), with the labels in `far` in the far form and the
+    /// calls in `long` long: its blocks' code ([`ProcCode::block`]) in
+    /// emission order.
     pub fn emit(
         p: &'a Proc,
         target: Target,
         layout: Layout,
-        far: &'a Far,
+        (far, long): (&'a Far, &'a Long),
     ) -> Result<Emitted, Error> {
         let mut c = ProcCode::new(p, target, layout, far);
+        c.long = long;
         let mut all = Emitted::default();
         for k in 0..c.order.len() {
             all.push(c.block(k)?);
@@ -135,6 +141,8 @@ impl<'a> ProcCode<'a> {
             out: String::new(),
             links: Vec::new(),
             far,
+            long: long::NONE,
+            calls_out: Vec::new(),
             shorts: Vec::new(),
             slots: Vec::new(),
             block: 0,
@@ -167,6 +175,7 @@ impl<'a> ProcCode<'a> {
         Ok(Emitted {
             text: std::mem::take(&mut self.out),
             links: std::mem::take(&mut self.links),
+            calls: std::mem::take(&mut self.calls_out),
             slots: std::mem::take(&mut self.temp_slots),
             shorts: std::mem::take(&mut self.shorts),
             steps: std::mem::take(&mut self.steps),
@@ -472,10 +481,14 @@ impl<'a> ProcCode<'a> {
                 let callee = Target::Proc(*proc, *dir);
                 let site = self.target.site(self.sites);
                 self.sites += 1;
-                self.links.push((callee.entry(), site.clone()));
-                self.links.push((callee.exit(), site.clone()));
-                let labels = vec![callee.entry(), callee.exit(), site];
-                self.flow(FlowInst::of("call", vec![lk], labels, 0), 0);
+                let k = self.long.get(&site).copied();
+                if k.is_none() {
+                    self.links.push((callee.entry(), site.clone()));
+                    self.links.push((callee.exit(), site.clone()));
+                }
+                let labels = [callee.entry(), callee.exit(), site];
+                self.flow(long::inst(lk, &labels, k), 0);
+                self.calls_out.push(labels);
                 self.slots.clone_from(results);
             }
         }

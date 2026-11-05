@@ -16,6 +16,7 @@ This file is the crate's documentation (the crate root includes it).
 | `op` | Straight-line operations and their static inverses |
 | `flow` | Block layout, branch/come-from pairs, calls |
 | `far` | Long branches: the far forms of the `BNZ` and `CBNZ` pairs |
+| `long` | Long calls, and the fixpoint that chooses the far labels and long calls |
 | `exec` | Running a compiled program on the emulator, and its outcome |
 | `size` | A compiled program's instruction count by target and block, recounted when one procedure changes (the optimizer's cost, #185) |
 | `emitted` | The emitted code of a procedure or a block, and the parts the far fixpoint and the program checks read |
@@ -51,11 +52,12 @@ frame passes `regs::MAX_FRAME` words (`ADDI r30, F` is a signed 16-bit
 immediate; `Error::TooManyTemporaries`) does not compile. Nor does a
 well-formed module whose link or call passes the store in another order
 than the homes hold it (`Error::OutOfOrder`; the lowering and the
-inversion never make one), or a program so long that a call or return
-offset (16 bits) or a `BRA`/`CBRA` offset (26 bits) does not fit its field
-(`Error::TooFar`; `compile` assembles the program and checks every
-offset). A `BNZ` or `CBNZ` pair that does not fit takes the far form
-(Long branches).
+inversion never make one), or a program so long that a procedure's own
+exit offset (`ADDI r31, exit - entry`, 16 bits) or a `BRA`/`CBRA` offset
+(26 bits) does not fit its field (`Error::TooFar`; `compile` assembles the
+program and checks every offset). A `BNZ` or `CBNZ` pair that does not fit
+takes the far form (Long branches), and a call whose offsets do not fit
+the long form (Long calls).
 
 Every register but the variables' and every data word but the frame's
 variable words is 0 between the statements: a temporary is computed into
@@ -189,16 +191,53 @@ register: forward on the `CBNZ` (both paths reach it, the far one by
 `n`'s `BRA` with BR set), backward on the `BNZ` (the far path comes back
 to it by `h`'s branch, the other path falls into it).
 
-`far::fixpoint` chooses the far labels: it emits the program, reads each
+`long::fixpoint` chooses the far labels: it emits the program, reads each
 near pair's distance from the labels (`recant_emu::asm::labels`), makes
 the labels that do not fit far, and emits again until no label is added.
 A program whose pairs all fit is emitted once, as before: its code does
 not change.
 
-A far label works in any code, but a call or return offset (`ADDI r31`)
-is still 16 bits: a procedure longer than about 32 K instructions, or a
-call site that far from its callee, is `Error::TooFar` (Open design
-point 9).
+A far label works in any code. A call or return offset (`ADDI r31`) is 16
+bits; a call past it takes the long form (Long calls). A procedure's own
+exit offset has no long form: a procedure longer than about 32 K
+instructions is `Error::TooFar` (Open design point 9).
+
+## Long calls
+
+A near call adds `entry - site` to r31 before its `SWAPBR` and
+`exit - site` after it, each with one `ADDI` (Calls and uncall). When
+either offset does not fit a signed 16-bit immediate, the call is long
+(`long`): `call-up` when the callee lies after the site, `call-down`
+before it, in the one template table (`rules::flows::FLOWS`). With `k` a
+multiple of the chunk `n` (`rules::flows::CHUNK`, 32767; `k / n` chunks):
+
+```text
+    ADDI r31, n                ; k / n times (call-down: -n)
+    ADDI r31, entry - site - k ; call-down: + k
+site: SWAPBR r31
+    ADDI r31, exit - entry     ; the callee's own exit offset
+    ADDI r31, entry - site - k
+    ADDI r31, n                ; k / n times
+```
+
+Going out, r31 is 0 and becomes `entry - site` at the `SWAPBR`, as in
+the near call. Coming back, the return `SWAPBR` leaves `site - exit` in
+r31, and the code after the site adds `exit - entry`, the rest and the
+chunks: `exit - site` in all, so r31 is 0 again. Only r31 changes and
+only by `ADDI`, so the code runs backward as exactly, and the link
+discipline of R-CALL holds both ways. No other register, no data word and
+no new instruction is used; `exit - entry` already fits, because the
+callee's exit code needs it. A template line `{k}* ins` is `ins` written
+`k / n` times (`FlowInst::piece_with`).
+
+`long::fixpoint` makes a call long, with the fewest chunks whose rest
+fits, when its offsets do not fit as it is, together with the far labels
+(Long branches), until neither is added. Code only grows, so a distance
+and a call's chunks only grow, and this ends. `compile` checks each long
+call's rest again. A program whose calls fit is emitted as before, byte
+for byte. Its two stretches (to the `SWAPBR`, and after it) are proved of
+each placed instance by recant-smt (`backend_link`); the simulation
+certificate runs the long call's words too.
 
 ## Calls and uncall
 
@@ -300,7 +339,9 @@ counts; they bound them rather than restate them.
   its variables in the frame, runs as in R-MIR both ways and the stack
   still holds 4095 calls above the frame;
   out-of-order `end` links and call arguments are `OutOfOrder`; a call or
-  return offset of exactly 32767 compiles and runs, one instruction more
+  return offset of exactly 32767 is a near call that compiles and runs,
+  one instruction more is a long call (`call-up`) that runs both ways; a
+  procedure whose own exit offset is 32767 compiles, one instruction more
   is `TooFar`; the stack holds exactly
   `DATA_WORDS` − 1 calls (one deeper is `TMem`, where R-MIR finishes);
   every straight-line operation followed by its static inverse gives the
@@ -352,7 +393,6 @@ The owner did not decide these. The choices below can be reversed.
 8. **The generator by path.** The random tests include recant-mir's test
    generator by its path instead of moving it to a shared crate.
 9. **Program length.** A `BNZ`/`CBNZ` pair past its 16-bit reach takes
-   the far form (Long branches); a call or return offset is checked, not
-   lengthened: a program longer than about 32 K instructions between a
-   call site and its callee is `Error::TooFar` instead of a long-jump
-   sequence.
+   the far form (Long branches), and a call past it the long form (Long
+   calls); a procedure's own exit offset is checked, not lengthened: a
+   procedure longer than about 32 K instructions is `Error::TooFar`.

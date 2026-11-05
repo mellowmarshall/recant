@@ -247,6 +247,9 @@ pub fn flow_lemma(pl: &Placed) -> Result<Certificate, String> {
 /// The lemma of `pl` with the paths of template `f` (the table's, or a
 /// wrong one: a near miss).
 pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
+    if !f.links.is_empty() {
+        return crate::backend_link::link_lemma(f, pl);
+    }
     let i = &pl.inst;
     let name = format!("flow {} {:?} at {:?}", i.flow, i.regs, pl.at);
     let words = crate::backend_flow::words(pl, &|_| None)?;

@@ -4,6 +4,7 @@ pub mod emitted;
 pub mod exec;
 pub mod far;
 pub mod flow;
+pub mod long;
 pub mod op;
 pub mod regs;
 pub mod rules;
@@ -237,24 +238,28 @@ pub fn compile(c: &Checked) -> Result<Compiled, Error> {
         }
     }
     // the first emission only counts the slots, which the far forms do
-    // not change (they add no temporaries)
-    let first = emit_with(m, Layout::spilled(n, 0)?, &far::Far::new())?;
+    // or long calls do not change (they add no temporaries)
+    let first = emit_with(m, Layout::spilled(n, 0)?, (&far::Far::new(), long::NONE))?;
     let l = Layout::spilled(n, first.slots)?;
     let second = emit(m, l)?;
     // the slots' addresses do not change the code, so neither its slots
-    assert_eq!(second.slots, first.slots, "the frame changed the code");
+    assert_eq!(second.0.slots, first.slots, "the frame changed the code");
     finish(l, second)
 }
 
 /// The emitted code of every target, in the order they are found from
-/// `main`, with the far labels [`far::fixpoint`] chooses.
-fn emit(m: &Module, layout: Layout) -> Result<emitted::Emitted, Error> {
-    far::fixpoint(|far| emit_with(m, layout, far))
+/// `main`, with the far labels and long calls [`long::fixpoint`] chooses.
+fn emit(m: &Module, layout: Layout) -> Result<(emitted::Emitted, long::Long), Error> {
+    long::fixpoint(|far, long| emit_with(m, layout, (far, long)))
 }
 
 /// The emitted code of every target, with the labels in `far` in the far
-/// form.
-fn emit_with(m: &Module, layout: Layout, far: &far::Far) -> Result<emitted::Emitted, Error> {
+/// form and the calls in `long` long.
+fn emit_with(
+    m: &Module,
+    layout: Layout,
+    far: (&far::Far, &long::Long),
+) -> Result<emitted::Emitted, Error> {
     let mut found = vec![Target::Main];
     let mut all = emitted::Emitted::default();
     let mut k = 0;
@@ -275,7 +280,7 @@ fn emit_with(m: &Module, layout: Layout, far: &far::Far) -> Result<emitted::Emit
 }
 
 /// Assemble the emitted code under its header, and check the offsets.
-fn finish(layout: Layout, e: emitted::Emitted) -> Result<Compiled, Error> {
+fn finish(layout: Layout, (e, long): (emitted::Emitted, long::Long)) -> Result<Compiled, Error> {
     let header = format!(
         "; R-MIR compiled by recant-backend: {layout}\n.mem {}\n",
         layout.mem_words()
@@ -296,6 +301,7 @@ fn finish(layout: Layout, e: emitted::Emitted) -> Result<Compiled, Error> {
             return Err(too_far(format!("`ADDI r31, {to} - {from}` is {}", a - b)));
         }
     }
+    long::check(&long, &e.calls, &program.labels)?;
     Ok(Compiled {
         asm,
         program,

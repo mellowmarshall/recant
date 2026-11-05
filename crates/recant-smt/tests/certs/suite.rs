@@ -445,7 +445,7 @@ fn runs_as_native(x: &Accepted, m: &Module) {
 /// must be accepted (the test fails on a stale entry).
 const NOT_OPTIMIZED: &[(&str, &str)] = &[(
     "suite::arith::modexp16",
-    "824,553 PISA-T instructions: with per-block costing and the incremental check (#185, #189) `pipeline::optimize` finishes in 567 s in a debug build (to 650,953 PISA-T), about 18 times this test's other programs together; the e-graph pass takes 521 s of it (8,646 candidates, 60 ms each; `Costed::changed` 44 ms of a candidate on a new base, which builds the value index and copies the module again), the next bottleneck",
+    "824,553 PISA-T instructions: with per-block costing, the incremental check and the shared next base (#185, #189, #192) `pipeline::optimize` finishes in 372 s in a debug build (to 650,953 PISA-T), about 14 times this test's other programs together; the e-graph pass takes 329 s of it (8,646 candidates, all kept, 38 ms each), most of it `Sizes::recount` emitting the changed block again in each far pass and copying the changed procedure (`Target::code`), and the candidate's own module copy (`updates::rewrite`), the next bottleneck",
 )];
 
 /// `--opt` on the suite: R-MIR word operations and PISA-T instructions

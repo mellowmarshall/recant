@@ -290,10 +290,16 @@ fn the_renaming_check_passes_real_instances_and_refuses_near_misses() {
         &inst("rotlv", &[5, 7, 9, 11], 0),
         &[(0, 0), (1, 5), (2, 7)],
     );
-    refused(
-        "a register not renamed",
-        &cr,
-        &inst("rotlv", &[5, 7, 9, 11], 0),
-        &pi,
+    // r4 has no image under `pi`: the instance keeps r4 there, so only the
+    // missing image refuses it
+    let (cw, gw) = (
+        words(&cr).expect("words"),
+        words(&inst("rotlv", &[5, 7, 9, 4], 0)).expect("words"),
     );
+    let e = renamed(&cw, &gw, &map).expect_err("a register not renamed: passed");
+    assert!(
+        e.contains("r4 is not renamed"),
+        "a register not renamed: {e}"
+    );
+    println!("refused: a register not renamed: {e}");
 }

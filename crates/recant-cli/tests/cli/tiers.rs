@@ -15,11 +15,11 @@ const OPT_IN: &[(&str, &str)] = &[
     ),
     (
         "needs Bend 2",
-        "an external tool (bun) that CI does not install",
+        "an external tool (bun), not a declared CI tool",
     ),
     (
         "needs the ASAP7 SPICE tools",
-        "an external tool that CI does not install",
+        "an external tool, not a declared CI tool",
     ),
     (
         "needs the Baseline A tools",
@@ -95,6 +95,14 @@ fn tests_of(file: &str, text: &str) -> Vec<Test> {
     for (i, raw) in text.lines().enumerate() {
         let line = raw.trim();
         if line.starts_with("#[") {
+            // the forms read here, and no other: an ignore or a test in
+            // any other attribute (`cfg_attr`, two on a line) stops it
+            let known = line == "#[test]" || line.starts_with("#[ignore");
+            assert!(
+                known || !line.contains("ignore") && !line.contains("test]"),
+                "{file}:{}: unread attribute: {line}",
+                i + 1
+            );
             attrs.push((i + 1, line));
             continue;
         }
@@ -149,10 +157,17 @@ fn tests() -> Vec<Test> {
 }
 
 /// The tier of a test: 1, 2, or 0 for opt-in; `None` when it is
-/// ignored but neither Tier 2 nor opt-in, or named with the Tier 2
+/// ignored but neither Tier 2 nor opt-in, or matched by the Tier 2
 /// `filter` but not a Tier 2 test (a lost ignore runs it in Tier 1 too).
+/// libtest matches the filter anywhere in a test's path, so a test whose
+/// name or file has it is matched; a Tier 2 test's name starts with it.
 fn tier(t: &Test, filter: &str) -> Option<u8> {
-    let named = t.name.starts_with(filter);
+    let file = t.at.rsplit_once(':').map_or(t.at.as_str(), |(f, _)| f);
+    let matched = t.name.contains(filter) || file.contains(filter);
+    let named = matched && t.name.starts_with(filter);
+    if matched != named {
+        return None;
+    }
     match (&t.ignore, named) {
         (None, false) => Some(1),
         (Some(Some(r)), true) if r == TIER2 => Some(2),
@@ -166,7 +181,7 @@ fn tier(t: &Test, filter: &str) -> Option<u8> {
 /// with the filter is a Tier 2 test; and the step's `timeout` is within
 /// the Tier 2 bound of PLAYBOOK §15 (3 minutes).
 #[test]
-fn every_ignored_test_is_tier2_or_opt_in() {
+fn every_ignored_test_has_a_tier() {
     let (filter, secs) = tier2_step();
     assert!(secs <= 180, "the Tier 2 timeout {secs} s is past 3 minutes");
     let all = tests();
@@ -194,11 +209,12 @@ fn every_ignored_test_is_tier2_or_opt_in() {
 /// Near misses of the reading and of the tiers, on a source of its own:
 /// an ignore after a doc comment is read, a bare ignore and an undeclared
 /// reason are in no tier, nor is a Tier 2 reason on a test without the
-/// filter, nor a test with the filter that is not ignored. An `#[ignore]`
-/// on no `#[test]` stops the reading.
+/// filter, nor a test with the filter that is not ignored, nor an opt-in
+/// test the filter matches. An `#[ignore]` on no `#[test]`, a `cfg_attr`
+/// ignore and two attributes on one line each stop the reading.
 #[test]
 fn each_kind_of_miss_is_in_no_tier() {
-    let src = "/// a\n#[test]\n#[ignore = \"tier2\"]\nfn t2_a() {}\n\n#[test]\n#[ignore]\nfn b() {}\n#[test]\n#[ignore = \"slow\"]\nfn c() {}\n#[test]\nfn d() {}\n#[test]\n#[ignore = \"tier2\"]\nfn e() {}\n#[test]\nfn t2_f() {}\n#[test]\n#[ignore = \"needs Z3: x\"]\nfn g() {}\n";
+    let src = "/// a\n#[test]\n#[ignore = \"tier2\"]\nfn t2_a() {}\n\n#[test]\n#[ignore]\nfn b() {}\n#[test]\n#[ignore = \"slow\"]\nfn c() {}\n#[test]\nfn d() {}\n#[test]\n#[ignore = \"tier2\"]\nfn e() {}\n#[test]\nfn t2_f() {}\n#[test]\n#[ignore = \"needs Z3: x\"]\nfn g() {}\n#[test]\n#[ignore = \"needs Z3: x\"]\nfn check_t2_h() {}\n";
     let got: Vec<(String, Option<u8>)> = tests_of("x.rs", src)
         .iter()
         .map(|t| (t.name.clone(), tier(t, "t2_")))
@@ -211,9 +227,16 @@ fn each_kind_of_miss_is_in_no_tier() {
         ("e", None),
         ("t2_f", None),
         ("g", Some(0)),
+        ("check_t2_h", None),
     ];
     let want: Vec<(String, Option<u8>)> = want.iter().map(|(n, k)| (n.to_string(), *k)).collect();
     assert_eq!(got, want);
-    let stray = std::panic::catch_unwind(|| tests_of("x.rs", "#[ignore]\nfn h() {}\n"));
-    assert!(stray.is_err(), "an #[ignore] on no #[test] is read");
+    for stray in [
+        "#[ignore]\nfn h() {}\n",
+        "#[cfg_attr(miri, ignore)]\n#[test]\nfn h() {}\n",
+        "#[test] #[ignore]\nfn h() {}\n",
+    ] {
+        let read = std::panic::catch_unwind(|| tests_of("x.rs", stray));
+        assert!(read.is_err(), "read: {stray:?}");
+    }
 }

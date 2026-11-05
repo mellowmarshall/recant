@@ -8,7 +8,7 @@ test binary.
 |------|------|---------------------|-------|
 | 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `cargo test --workspace --locked` | under 60 s |
 | 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | the `--ignored tier2_` line, under `timeout` | under 3 minutes |
-| opt-in | the tests that need a tool CI does not install, or are past every bound | none: run them by hand with `--ignored` | none |
+| opt-in | the tests that need an external tool that is not a declared CI tool, or that are past every bound | none: run them by hand with `--ignored` | none |
 
 - A Tier 2 test is marked by its name: the `tier2_` prefix, which is the
   filter of the Tier 2 line of `ci()`. Its `#[ignore = "tier2"]` keeps it

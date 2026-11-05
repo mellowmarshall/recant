@@ -27,6 +27,7 @@ use crate::sample;
 use crate::saturate::{self, Stop};
 use recant_mir::ir::{Expr, Instr, Module, Value};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// What the pass did with one update.
 #[derive(Clone, Debug)]
@@ -56,8 +57,8 @@ pub struct Saturated {
 /// A candidate: the module with the update rewritten, the update, its new
 /// code (one instruction, or none) and the value its target ends with.
 pub struct Candidate {
-    /// The module.
-    pub module: Module,
+    /// The module (shared with its cost, `crate::cost::Costed::changed`).
+    pub module: Arc<Module>,
     /// The procedure it changes.
     pub place: Place,
     /// The update it replaces.
@@ -114,7 +115,7 @@ pub fn rewrite(
         }
     };
     Some(Candidate {
-        module: out,
+        module: Arc::new(out),
         place,
         old,
         code,
@@ -196,11 +197,12 @@ fn run(
     seen: &mut dyn FnMut(&Module, &Module),
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Vec<Saturated>) {
-    let mut cur = m.clone();
     let mut log = Vec::new();
     let Some(mut before) = cost::costed(m) else {
-        return (cur, log);
+        return (m.clone(), log);
     };
+    // the module the candidates rewrite, shared with `before`'s check
+    let mut cur = Arc::new(m.clone());
     let vars = m.vars.len();
     for place in Place::all(m) {
         for k in 0..place.of(m).blocks.len() {
@@ -250,5 +252,6 @@ fn run(
             }
         }
     }
-    (cur, log)
+    drop(before);
+    (Arc::unwrap_or_clone(cur), log)
 }

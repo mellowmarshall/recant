@@ -93,7 +93,7 @@ impl Seen {
             wf::Path::Local(_) => self.wf_local += 1,
             wf::Path::Whole(why) => self.wf_whole.push(why),
         }
-        let by_proc = base.changed(cand, at);
+        let by_proc = base.changed(&std::sync::Arc::new(cand.clone()), at);
         let proc = at.index();
         match self.sizes.as_ref().map(|s| s.local(cand, proc)) {
             Some(Ok(_)) => self.local += 1,

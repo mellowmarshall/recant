@@ -392,7 +392,7 @@ impl FlowInst {
             match line.strip_prefix("{k}/").and_then(|r| r.split_once(' ')) {
                 Some((n, ins)) => {
                     let n: u32 = n.parse().ok().filter(|n| *n > 0)?;
-                    if self.k % n != 0 {
+                    if !self.k.is_multiple_of(n) {
                         return None;
                     }
                     lines.extend(std::iter::repeat_n(ins, (self.k / n) as usize));

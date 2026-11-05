@@ -246,6 +246,9 @@ fn wrong_long_calls_are_refuted() {
     assert!(wrong >= 1 && assembled >= 2, "{wrong} of {assembled}");
 }
 
+/// An edit of a compiled program: a near miss.
+type Edit<'a> = &'a dyn Fn(&mut Compiled);
+
 /// `c` with the immediate of its `ADDI` at `at` moved by `by`.
 fn addi_moved(c: &Compiled, at: usize, by: i16) -> Compiled {
     let mut c = c.clone();
@@ -280,7 +283,7 @@ fn tier2_near_misses_of_long_calls_are_refused() {
             .iter()
             .position(|f| f.inst.flow == name)
             .expect("a long call");
-        let edits: [(&str, &dyn Fn(&mut Compiled)); 4] = [
+        let edits: [(&str, Edit); 4] = [
             ("one chunk more", &|p| p.flows[i].inst.k += 32767),
             ("one chunk less", &|p| p.flows[i].inst.k -= 32767),
             ("the other long template", &|p| {

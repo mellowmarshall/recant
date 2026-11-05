@@ -263,3 +263,33 @@ fn an_rlimit_gives_the_same_answer_every_time() {
         }
     }
 }
+
+/// A claim whose lemmas are not all proved is not proved (#194: the
+/// lemmas are decided at once, then read in order): with a refuted lemma
+/// after a proved one, the claim is undecided, and the refuted one is
+/// named; with every lemma proved, the claim proves.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_claim_with_a_lemma_not_proved_is_not_proved() {
+    let (z3, dir) = (z3(), empty("lemmas"));
+    let c = Cache::at(&dir, &solver::pin());
+    let decl = "(declare-const x (_ BitVec 8))\n";
+    let wrong = Certificate {
+        name: "x + x = 0".into(),
+        query: format!(
+            "{decl}(check-sat)\n(reset)\n{decl}(assert (not (= (bvadd x x) #x00)))\n(check-sat)\n"
+        ),
+        ..small()
+    };
+    let mut claim = small();
+    claim.lemmas = vec![small(), wrong, small()];
+    let v = cert::prove_in(&z3, &c, &claim, solver::ATTEMPT_RLIMIT).expect("ran");
+    match &v.outcome {
+        Outcome::Unknown(why) => assert!(why.starts_with("lemma x + x = 0: Refuted"), "{why}"),
+        other => panic!("proved with a refuted lemma: {other:?}"),
+    }
+    claim.lemmas = vec![small(), small()];
+    let v = cert::prove_in(&z3, &c, &claim, solver::ATTEMPT_RLIMIT).expect("ran");
+    assert_eq!(v.outcome, Outcome::Proved);
+    std::fs::remove_dir_all(&dir).ok();
+}

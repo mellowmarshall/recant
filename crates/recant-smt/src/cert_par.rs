@@ -99,8 +99,10 @@ pub fn one_at_a_time<R>(key: &str, f: impl FnOnce() -> R) -> R {
         f()
     };
     let mut t = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
-    // the last holder removes the entry: the table holds only queries run now
-    if Arc::strong_count(&lock) == 2 {
+    // the last holder removes the entry, its own share dropped under the
+    // table's lock: the table holds only queries run now
+    drop(lock);
+    if t.get(key).is_some_and(|l| Arc::strong_count(l) == 1) {
         t.remove(key);
     }
     r

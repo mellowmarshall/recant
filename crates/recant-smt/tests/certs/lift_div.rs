@@ -157,3 +157,42 @@ fn the_euclid_reading_is_smtlib_division_at_8_bits() {
     let v = cert::prove(&crate::support::z3(), &c).expect("ran");
     assert_eq!(v.outcome, Outcome::Proved);
 }
+
+/// With Z3: the end lemma reads the chain's own result. A result with
+/// its carries in the reverse order (the steps unchanged, so the
+/// structural check alone would not see it if the lifter did the same)
+/// is refuted by the end lemma (review of #158).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_end_with_the_carries_reversed_is_refuted() {
+    use recant_smt::lift_rules::{self, Template};
+    let (f, _) = div32();
+    let i = f.blocks[0].insts.first().expect("the udiv");
+    let mut m = lift_rules::matched(i).expect("matched");
+    let Template::Divide(steps, result) = &m.template else {
+        panic!("not a division");
+    };
+    // `c_0 | c_1 << 1 | ...`: on the or's left spine, each `c_k << k`
+    // becomes `c_k << (31 - k)` (the carries themselves unchanged)
+    fn reversed(e: &Expr, w: u32) -> Expr {
+        let mut e = e.clone();
+        if let ExprKind::Bin(BinOp::Or, a, b) = &mut e.kind {
+            **a = reversed(a, w);
+            if let ExprKind::Shift(recant_syntax::ast::ShiftOp::Left, _, k) = &mut b.kind {
+                *k = w - 1 - *k;
+            }
+        }
+        e
+    }
+    let bad = reversed(result, 32);
+    assert_ne!(&bad, result);
+    m.template = Template::Divide(steps.clone(), bad);
+    let z3 = crate::support::z3();
+    let end = lift_rules::lemmas(i, &m)
+        .expect("built")
+        .into_iter()
+        .find(|c| c.name == "lift-div udiv end")
+        .expect("the end lemma");
+    let v = cert::prove(&z3, &end).expect("ran");
+    assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
+}

@@ -32,7 +32,10 @@
 //!   and below `2^w`.
 //!
 //! The composition is the checker's induction over `i` (the lemmas are
-//! instances of it). Poison operands: the chain holds for the operands'
+//! instances of it). Two hypotheses rest on that argument alone: the up
+//! lemmas' `P <= zext(a)` (`P_{i+1} = (q >> (i+1))*b <= q*b <= a`), and
+//! the end lemma's carries and `s_0` (the step lemmas' claims, on the
+//! template's own result: each carry in it is the step lemmas' carry). Poison operands: the chain holds for the operands'
 //! words, with their own Euclid pair, which exists as `b != 0` (it gives
 //! the bounds; the words are the bits when no operand is poison).
 //! Precondition: the divisor is neither 0 nor poison (LLVM's undefined
@@ -49,7 +52,7 @@ use recant_lift::ops::{self, Arg};
 use recant_lift::rules::{Pre, div_carry, div_end, div_step};
 use recant_lift::walk::update;
 use recant_mir::ir::Value;
-use recant_syntax::ast::{Expr, Stmt, StmtKind, UpdateOp};
+use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use std::collections::HashMap;
 
 /// The remainder before step `i` of a `w`-bit chain: scratch `s_{i+1}`,
@@ -204,7 +207,7 @@ fn up(m: &Matched, w: u32, i: u32) -> Certificate {
 }
 
 /// The end lemma of instruction `i`.
-fn end(i: &Ins, m: &Matched, d: Div) -> Result<Certificate, String> {
+fn end(i: &Ins, m: &Matched, result: &Expr) -> Result<Certificate, String> {
     let w = i.width;
     let mut s = Script::new();
     s.comment(&format!(
@@ -251,18 +254,22 @@ fn end(i: &Ins, m: &Matched, d: Div) -> Result<Certificate, String> {
     let s0 = s.declare(&scratch(0), Sort::Bv(32));
     words.insert(Value(1 << 16), s0.clone());
     let mut held = vec![eq(&s0, &zext(32 - w, &r))];
-    let mut carries = Vec::new();
     for k in 0..w {
         let c = s.declare(&format!("c{k}"), Sort::Bv(32));
         s.assert_named(&format!("carry_{k}"), &app("bvule", &[&c, &lit(32, 1)]));
         held.push(eq(&c, &zext(31, &extract(k, k, &q))));
         words.insert(Value(2 << 16 | k), c);
-        carries.push(ops::var(&format!("c{k}")));
     }
     s.assert_named("rem_below", &app("bvult", &[&s0, &bits[1].1]));
     s.assert_named("chain", &app("=>", &[&and(&ok), &and(&held)]));
-    let end = div_end(d, carries, ops::var(&scratch(0)));
-    let got = word(&end, &words)?;
+    // the template's own result, each carry (as the step lemmas state it)
+    // in place of `c<k>`: any other read of a scratch has no word here
+    let args = placeholders(&m.args);
+    let carry: Vec<Expr> = (0..w)
+        .map(|k| div_carry(k, &args[0], &args[1], before(k, w)))
+        .collect();
+    let end = carried(result, &carry);
+    let got = word(&end, &words).map_err(|e| format!("{}: the end: {e}", m.rule.name))?;
     let premises = s.clone();
     let zb = |x: &str| zext(64 - w, x);
     let qb = mul(64, &zb(&q), &zb(&divisor));
@@ -279,15 +286,28 @@ fn end(i: &Ins, m: &Matched, d: Div) -> Result<Certificate, String> {
     Ok(cert(format!("lift-div {} end", m.rule.name), &premises, &s))
 }
 
+/// `e` with each subexpression equal to `carry[k]` replaced by `c<k>`.
+fn carried(e: &Expr, carry: &[Expr]) -> Expr {
+    if let Some(k) = carry.iter().position(|c| c == e) {
+        return ops::var(&format!("c{k}"));
+    }
+    let mut out = e.clone();
+    match &mut out.kind {
+        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => **a = carried(a, carry),
+        ExprKind::Bin(_, a, b) => {
+            **a = carried(a, carry);
+            **b = carried(b, carry);
+        }
+        ExprKind::Lit(_) | ExprKind::Var(_) => {}
+    }
+    out
+}
+
 /// The lemmas of division `i` matched as `m`: `w` step lemmas, `w - 1`
 /// up lemmas, the end lemma.
 pub fn lemmas(i: &Ins, m: &Matched) -> Result<Vec<Certificate>, String> {
-    let Template::Divide(steps, _) = &m.template else {
+    let Template::Divide(steps, result) = &m.template else {
         return Err(format!("{}: not a division", m.rule.name));
-    };
-    let d = match m.rule.form {
-        recant_lift::rules::Form::Divide(d) => d,
-        recant_lift::rules::Form::Expr(_) => return Err("not a division rule".into()),
     };
     let w = i.width;
     let mut out = Vec::new();
@@ -295,7 +315,7 @@ pub fn lemmas(i: &Ins, m: &Matched) -> Result<Vec<Certificate>, String> {
         out.push(step(m, w, k, steps)?);
     }
     out.extend((0..w - 1).map(|k| up(m, w, k)));
-    out.push(end(i, m, d)?);
+    out.push(end(i, m, result)?);
     Ok(out)
 }
 

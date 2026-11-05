@@ -4,16 +4,17 @@
 //!
 //! **The model** ([`model`], the one check that decides the path): the
 //! candidate has the base's number of store variables and of table
-//! procedures, the changed procedure has as many blocks, and each block
+//! procedures, its other procedures' blocks are the base's, the changed
+//! procedure has as many blocks, and each block
 //! that differs keeps its head's and tail's shape (the kind of link, its
 //! labels and, for a fork, its region; a fork's condition and every
 //! link's values may change). Outside it the whole check runs, with the
 //! reason ([`Whole`]).
 //!
 //! **The facts kept**, from the base's check, that the local check relies
-//! on: the base is well formed, the candidate's other procedures are the
-//! base's (the caller's contract, as in `recant_backend::size`), and in
-//! the changed procedure:
+//! on: the base is well formed (a [`Kept`] is made only from a
+//! [`Checked`]), so its other procedures, which the model finds unchanged,
+//! keep their [`ProcInfo`]s; and in the changed procedure:
 //!
 //! 1. the label maps, `begin` and `end` and the structure: they read only
 //!    the links' shapes, which the model keeps, so they are the base's,
@@ -35,7 +36,7 @@
 //! unchanged block.
 
 use super::{Checked, ProcInfo, Walk, WfError};
-use crate::ir::{Link, Module, Proc, Value};
+use crate::ir::{Block, Link, Module, Proc, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -60,6 +61,8 @@ pub enum Whole {
     /// The number of table procedures differs, or the procedure is not in
     /// the table.
     Procs,
+    /// Another procedure differs.
+    Others,
     /// The procedure's number of blocks differs.
     Blocks,
     /// A changed block's head or tail has another shape.
@@ -105,6 +108,14 @@ fn same_shape(a: &Link, b: &Link) -> bool {
     }
 }
 
+/// The blocks of every procedure of `m` but the one at `proc` (the table,
+/// then `main`).
+fn others(m: &Module, proc: Option<usize>) -> impl Iterator<Item = &Vec<Block>> {
+    let i = proc.unwrap_or(m.procs.len());
+    let all = m.procs.iter().chain([&m.main]).enumerate();
+    all.filter(move |(j, _)| *j != i).map(|(_, p)| &p.blocks)
+}
+
 /// The model: the blocks of the procedure at `proc` in which `m` differs
 /// from `base`, or why `m` is outside the model.
 fn model(base: &Module, m: &Module, proc: Option<usize>) -> Result<Vec<usize>, Whole> {
@@ -116,6 +127,9 @@ fn model(base: &Module, m: &Module, proc: Option<usize>) -> Result<Vec<usize>, W
     };
     if base.procs.len() != m.procs.len() {
         return Err(Whole::Procs);
+    }
+    if !others(base, proc).eq(others(m, proc)) {
+        return Err(Whole::Others);
     }
     if old.blocks.len() != new.blocks.len() {
         return Err(Whole::Blocks);
@@ -143,8 +157,8 @@ fn defining_blocks(info: &ProcInfo) -> HashMap<Value, usize> {
 }
 
 impl Kept {
-    /// Check `m`, a module that differs from the kept one only in the
-    /// procedure at `proc` (`None` is `main`): the verdict and the
+    /// Check `m` as a candidate that changes the procedure at `proc`
+    /// (`None` is `main`) of the kept module: the verdict and the
     /// [`Checked`] of [`super::check`] (on a refusal, the errors may name
     /// other places), and the path taken.
     pub fn recheck<'m>(

@@ -104,9 +104,9 @@ impl Costed {
         }
     }
 
-    /// The check of `m`, a module that differs from this one only in the
-    /// procedure at `place`: [`wf::check`]'s verdict and result, and how
-    /// it was checked.
+    /// The check of `m`, a candidate that changes the procedure at
+    /// `place` of this module: [`wf::check`]'s verdict and result, and how
+    /// it was checked (`wf::Kept::recheck`).
     pub fn check<'m>(
         &self,
         m: &'m Module,

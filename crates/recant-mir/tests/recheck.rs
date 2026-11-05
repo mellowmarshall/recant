@@ -93,7 +93,8 @@ fn slots(b: &mut Block) -> Vec<&mut Value> {
 /// The single-block changes of block `k` of the procedure at `proc`: each
 /// value slot set to another block's value, a value of its own block, and
 /// a fresh one; each of its values renamed throughout it; each
-/// instruction removed; each link one value short.
+/// instruction removed; each call's procedure and lists changed; each link
+/// one value short.
 fn changes(m: &Module, proc: Option<usize>, k: usize) -> Vec<Module> {
     let mut out = Vec::new();
     let mut base = m.clone();
@@ -132,6 +133,29 @@ fn changes(m: &Module, proc: Option<usize>, k: usize) -> Vec<Module> {
         let mut c = m.clone();
         place(&mut c, proc).blocks[k].body.remove(i);
         out.push(c);
+    }
+    // each call's procedure out of the table or another one, and its
+    // argument and result lists one value short
+    for i in 0..p.blocks[k].body.len() {
+        for what in 0..4 {
+            let mut c = m.clone();
+            let procs = c.procs.len();
+            if let Instr::Call {
+                proc: q,
+                args,
+                results,
+                ..
+            } = &mut place(&mut c, proc).blocks[k].body[i]
+            {
+                match what {
+                    0 => *q = procs,
+                    1 => *q = (*q + 1) % procs.max(1),
+                    2 => drop(args.pop()),
+                    _ => drop(results.pop()),
+                }
+                out.push(c);
+            }
+        }
     }
     for tail in [false, true] {
         let mut c = m.clone();
@@ -312,6 +336,14 @@ fn each_whole_reason() {
     let mut c = m.clone();
     c.vars.push("c".into());
     whole(&c, None, Whole::Vars, false);
+    // another procedure changed, while `main` is named: `unused` given
+    // `add`'s blocks, and `add`'s update removed
+    let mut c = m.clone();
+    c.procs[0] = c.procs[1].clone();
+    whole(&c, None, Whole::Others, true);
+    let mut c = m.clone();
+    c.procs[1].blocks[0].body.clear();
+    whole(&c, None, Whole::Others, false);
     whole(&m, Some(9), Whole::Procs, true);
     let mut c = m.clone();
     c.procs.push(m.main.clone());
@@ -342,4 +374,59 @@ fn each_whole_reason() {
         .expect("a loop top");
     fork.region = Region::If;
     whole(&c, None, Whole::Shape, false);
+}
+
+/// The first value block `b` of `main` defines, by its head.
+fn head_value(m: &Module, b: usize) -> Value {
+    m.main.blocks[b].head.values()[0]
+}
+
+/// `w` renamed to `v` throughout block `b` of `main`.
+fn rename(m: &mut Module, b: usize, w: Value, v: Value) {
+    for s in slots(&mut m.main.blocks[b]) {
+        if *s == w {
+            *s = v;
+        }
+    }
+}
+
+#[test]
+fn two_changed_blocks() {
+    let m = looped();
+    let k = kept(&m);
+    let n = m.main.blocks.len();
+    let mut pairs = 0;
+    for j in 0..n {
+        for l in (0..n).filter(|l| *l != j) {
+            let (vj, vl) = (head_value(&m, j), head_value(&m, l));
+            // a value moves from one block to the other: it passes
+            let mut c = m.clone();
+            rename(&mut c, j, vj, Value(8000));
+            rename(&mut c, l, vl, vj);
+            assert_eq!(agree(&k, &c, None, "moved"), (true, Path::Local(2)));
+            // both blocks define one new value: it is refused
+            let mut c = m.clone();
+            rename(&mut c, j, vj, Value(8000));
+            rename(&mut c, l, vl, Value(8000));
+            assert_eq!(agree(&k, &c, None, "both"), (false, Path::Local(2)));
+            // one block takes a third one's value: refused
+            let Some(t) = (0..n).find(|t| *t != j && *t != l) else {
+                continue;
+            };
+            let mut c = m.clone();
+            rename(&mut c, j, vj, Value(8000));
+            rename(&mut c, l, vl, head_value(&m, t));
+            let differs = c
+                .main
+                .blocks
+                .iter()
+                .zip(&m.main.blocks)
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(agree(&k, &c, None, "kept").0, false);
+            assert_eq!(agree(&k, &c, None, "kept").1, Path::Local(differs));
+            pairs += 1;
+        }
+    }
+    assert!(pairs >= 6, "{pairs} pairs");
 }

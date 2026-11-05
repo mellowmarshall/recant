@@ -257,6 +257,60 @@ impl Walk<'_> {
         }
     }
 
+    /// The phis of loop block `b` that are even at its top: each one's
+    /// value by every edge into `b` is even where the edge is taken (by
+    /// [`Walk::evens`] of the edge's branch).
+    fn even_at_top(&self, b: usize) -> Vec<String> {
+        let label = &self.f.blocks[b].label;
+        self.f.blocks[b]
+            .phis
+            .iter()
+            .filter(|p| {
+                !p.incoming.is_empty()
+                    && p.incoming.iter().all(|(v, from)| {
+                        let pb = self.cfg.index[from];
+                        self.evens(pb, label).iter().any(|e| e == v)
+                    })
+            })
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
+    /// The values that are even when block `p` branches to `to`: its
+    /// condition is `icmp eq (and w, 1), 0` taken to `to` when true (or
+    /// `icmp ne` when false), and `w` is such a value or `or x, y` of two.
+    fn evens(&self, p: usize, to: &str) -> Vec<Operand> {
+        let blk = &self.f.blocks[p];
+        let Term::CondBr(Operand::Local(c), t, e) = &blk.term else {
+            return Vec::new();
+        };
+        let def = |n: &str| blk.insts.iter().find(|i| i.name == n);
+        let (pred, a) = match def(c).map(|i| &i.op) {
+            Some(Op::Icmp(pred, Operand::Local(a), Operand::Const(0))) => (*pred, a),
+            _ => return Vec::new(),
+        };
+        let taken = match (pred, t == to, e == to) {
+            (Pred::Eq, true, false) | (Pred::Ne, false, true) => true,
+            _ => false,
+        };
+        let w = match def(a) {
+            Some(i) if i.width == 32 => match &i.op {
+                Op::Bin(Bin::And, w, Operand::Const(1))
+                | Op::Bin(Bin::And, Operand::Const(1), w) => w,
+                _ => return Vec::new(),
+            },
+            _ => return Vec::new(),
+        };
+        let Operand::Local(wn) = w else {
+            return Vec::new();
+        };
+        match def(wn).map(|i| &i.op) {
+            Some(Op::Bin(Bin::Or, x, y)) if taken => vec![x.clone(), y.clone()],
+            _ if taken => vec![w.clone()],
+            _ => Vec::new(),
+        }
+    }
+
     fn var_of_phi(&self, ctx: &LoopCtx, phi: &str) -> String {
         match ctx.loc.get(phi) {
             Some(Loc::Version(x)) => x.clone(),
@@ -286,6 +340,13 @@ impl Walk<'_> {
             }
             Op::Intrinsic(Intrinsic::Fshr, a) if a[0] == a[1] => {
                 vec![(&a[0], &a[2], UpdateOp::Rotr)]
+            }
+            // a phi even at the top, shifted: there `lshr u, 1` is
+            // `u rotr 1`
+            Op::Bin(Bin::Lshr, x @ Operand::Local(u), y @ Operand::Const(1))
+                if self.even_at_top(b).contains(u) =>
+            {
+                vec![(x, y, UpdateOp::Rotr)]
             }
             _ => Vec::new(),
         };

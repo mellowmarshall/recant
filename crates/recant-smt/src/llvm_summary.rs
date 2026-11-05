@@ -1,134 +1,149 @@
-//! The in-place shift loops of an unrolled function, summarized for the
-//! bound lemma ([`crate::lift_marks::bound`], #198). Trusted code, pinned
-//! by the `lift_loops` tests.
+//! The in-place loops of an unrolled function, summarized for the bound
+//! lemma ([`crate::lift_marks::bound`], #198), and the even guards of the
+//! shift loops ([`evens`], [`even_at_top`]) that [`crate::lift_loop`]
+//! lifts as rotations. Trusted code, pinned by the `lift_loops` tests.
 //!
 //! [`crate::llvm_walk`] reads a function with no cycle. An unrolled
-//! function may keep self-loops the lifter lifts in place
-//! ([`crate::lift_loop`]); the bound lemma reads each one of this shape
-//! as its summary, and refuses any other (the cycle stays):
+//! function may keep self-loops the lifter lifts in place; the bound
+//! lemma reads each one as its summary: block `L` with no back edge, its
+//! instructions, then `llvm.assume` that the branch leaves `L`, then a
+//! branch to the exit. Its phis are read so:
 //!
-//! - **The shape.** Block `L` jumps to itself; its one phi `x` (32 bits)
-//!   takes `s = lshr i32 x, 1` (a value of `L`) by the back edge, and `L`
-//!   goes on exactly when `x & 1 == 0` (the branch's condition is
-//!   `icmp eq (and x, 1), 0` going on when true, or `icmp ne` going on
-//!   when false).
-//! - **The summary.** `L` with its phi renamed `x.in` (the entry edges'
-//!   values only), then `x = lshr x.in, n` on a fresh parameter `n` with
-//!   `range [0, 32)`, then `L`'s instructions, then `llvm.assume` of the
-//!   exit condition, and a branch to the exit.
+//! - **A shift loop**: `L`'s one phi `x` (32 bits) takes `lshr i32 x, 1`
+//!   (a value of `L`) by the back edge, and `x` is even when `L` goes on
+//!   ([`evens`]). The phi is renamed `x.in` (the entry edges' values
+//!   only), and `x = lshr x.in, n` on a fresh parameter `n` with
+//!   `range [0, 32)` comes first.
+//! - **Any other self-loop**: each phi is `select p, w, poison` on fresh
+//!   parameters `p` (`i1`) and `w`: any word, or poison.
 //!
-//! **Why it is sound.** A run that leaves `L` after `m` iterations shifted
-//! a zero bit out at each of the first `m - 1`, so it leaves with
-//! `x = x.in >> (m - 1)`, `m - 1 < 32`, where the exit condition holds and
-//! `L`'s instructions read that `x`: the summary's run with
-//! `n = m - 1`, which meets the assume, and the run after `L` is the same.
-//! A run that never leaves `L` never goes past an unrolling. The summary
-//! drops only the earlier iterations' preconditions, so its runs include
-//! every run of the function: when none of them goes past an unrolling,
-//! no run of the function does.
+//! **Why it is sound.** A run that leaves `L` does so from some values of
+//! its phis, where `L`'s instructions read them and the branch leaves:
+//! the summary's run with those values (a free word or poison: any
+//! value). For a shift loop, a run that leaves after `m` iterations
+//! shifted a zero bit out at each of the first `m - 1` (each went on, so
+//! `x` was even), so it leaves with `x = x.in >> (m - 1)`, `m - 1 < 32`:
+//! `n = m - 1`. A run that never leaves `L` never goes past an unrolling.
+//! The summary drops only the earlier iterations' preconditions, so its
+//! runs include every run of the function: when none of them goes past an
+//! unrolling, no run of the function does.
 
 use crate::llvm_ir::{Arg, Blk, Func, Ins, Kind, Param, Range, Term};
 
-/// `f` with every self-loop of the shape above summarized; any other
-/// self-loop is left (a cycle, which the bound's encoding refuses).
+/// `f` with every self-loop summarized (above).
 pub fn summarized(f: &Func) -> Func {
     let mut g = f.clone();
     for b in 0..f.blocks.len() {
-        let Some((x, on_true, exit)) = shape(f, b) else {
+        let blk = &f.blocks[b];
+        let Term::CondBr(c, t, e) = &blk.term else {
             continue;
         };
-        let blk = &mut g.blocks[b];
-        let label = blk.label.clone();
-        let n = format!("summary.n.{label}");
-        let input = format!("{x}.in");
-        g.params.push(Param {
-            name: n.clone(),
-            width: 32,
-            noundef: true,
-            range: Some(Range { lo: 0, hi: 32 }),
-        });
-        let phi = &mut blk.phis[0];
-        phi.name = input.clone();
-        phi.incoming.retain(|(_, l)| *l != label);
-        let shift = Ins {
-            name: Some(x.clone()),
-            width: 32,
-            kind: Kind::Bin {
-                op: "lshr".into(),
-                flags: Vec::new(),
-                a: Arg::Local(input),
-                b: Arg::Local(n),
-            },
+        let (on_true, exit) = match (*t == blk.label, *e == blk.label) {
+            (true, false) => (true, e.clone()),
+            (false, true) => (false, t.clone()),
+            _ => continue,
         };
-        blk.insts.insert(0, shift);
-        let Term::CondBr(c, ..) = blk.term.clone() else {
-            continue;
-        };
-        // the exit condition: `c` when the loop goes on when it is false
-        let exits = if on_true {
+        let label = &blk.label;
+        let mut insts = Vec::new();
+        let mut phis = blk.phis.clone();
+        if let Some(x) = shift(blk) {
+            let (n, input) = (format!("summary.n.{label}"), format!("{x}.in"));
+            g.params.push(param(&n, 32, Some(Range { lo: 0, hi: 32 })));
+            phis[0].name = input.clone();
+            phis[0].incoming.retain(|(_, l)| l != label);
+            insts.push(bin("lshr", &x, 32, Arg::Local(input), Arg::Local(n)));
+        } else {
+            for p in phis.drain(..) {
+                let w = format!("summary.w.{}", p.name);
+                let q = format!("summary.p.{}", p.name);
+                g.params.push(param(&w, p.width, None));
+                g.params.push(param(&q, 1, None));
+                insts.push(Ins {
+                    name: Some(p.name.clone()),
+                    width: p.width,
+                    kind: Kind::Select(Arg::Local(q), Arg::Local(w), Arg::Poison),
+                });
+            }
+        }
+        insts.extend(blk.insts.iter().cloned());
+        // the branch leaves `L`: `c` when it goes on when `c` is false
+        let leaves = if on_true {
             let e = format!("summary.exit.{label}");
-            blk.insts.push(Ins {
-                name: Some(e.clone()),
-                width: 1,
-                kind: Kind::Bin {
-                    op: "xor".into(),
-                    flags: Vec::new(),
-                    a: c,
-                    b: Arg::Int(1),
-                },
-            });
+            insts.push(bin("xor", &e, 1, c.clone(), Arg::Int(1)));
             Arg::Local(e)
         } else {
-            c
+            c.clone()
         };
-        blk.insts.push(Ins {
+        insts.push(Ins {
             name: None,
             width: 0,
-            kind: Kind::Assume(exits),
+            kind: Kind::Assume(leaves),
         });
-        blk.term = Term::Br(exit);
+        g.blocks[b] = Blk {
+            label: label.clone(),
+            phis,
+            insts,
+            term: Term::Br(exit),
+        };
     }
     g
 }
 
-/// Block `b` of `f` as a shift loop of the shape above: its phi, whether
-/// it goes on when the condition is true, and the exit's label.
-fn shape(f: &Func, b: usize) -> Option<(String, bool, String)> {
-    let blk = &f.blocks[b];
+/// A fresh `noundef` parameter.
+fn param(name: &str, width: u32, range: Option<Range>) -> Param {
+    Param {
+        name: name.to_string(),
+        width,
+        noundef: true,
+        range,
+    }
+}
+
+/// `name = op a, b` on `width` bits, with no flags.
+fn bin(op: &str, name: &str, width: u32, a: Arg, b: Arg) -> Ins {
+    Ins {
+        name: Some(name.to_string()),
+        width,
+        kind: Kind::Bin {
+            op: op.to_string(),
+            flags: Vec::new(),
+            a,
+            b,
+        },
+    }
+}
+
+/// Self-loop `blk` as a shift loop (above): its phi.
+fn shift(blk: &Blk) -> Option<String> {
     let [phi] = blk.phis.as_slice() else {
         return None;
     };
-    let Term::CondBr(Arg::Local(_), t, e) = &blk.term else {
-        return None;
-    };
-    let (on_true, exit) = match (*t == blk.label, *e == blk.label) {
-        (true, false) => (true, e.clone()),
-        (false, true) => (false, t.clone()),
-        _ => return None,
-    };
-    let def = |n: &str| blk.insts.iter().find(|i| i.name.as_deref() == Some(n));
     let x = &phi.name;
-    let back = phi.incoming.iter().filter(|(_, l)| *l == blk.label);
-    let [(Arg::Local(s), _)] = back.collect::<Vec<_>>()[..] else {
+    let back: Vec<_> = phi
+        .incoming
+        .iter()
+        .filter(|(_, l)| *l == blk.label)
+        .collect();
+    let [(Arg::Local(s), _)] = back[..] else {
         return None;
     };
-    let shifts = matches!(def(s), Some(Ins { width: 32, kind: Kind::Bin { op, a: Arg::Local(a), b: Arg::Int(1), .. }, .. })
+    let def = blk.insts.iter().find(|i| i.name.as_deref() == Some(s));
+    let shifts = matches!(def, Some(Ins { width: 32, kind: Kind::Bin { op, a: Arg::Local(a), b: Arg::Int(1), .. }, .. })
         if op == "lshr" && a == x);
-    let even = goes_on_while_even(blk, x) == Some(on_true);
-    (phi.width == 32 && shifts && even).then(|| (x.clone(), on_true, exit))
+    let even = evens(blk, &blk.label).contains(&Arg::Local(x.clone()));
+    (phi.width == 32 && shifts && even).then(|| x.clone())
 }
 
-/// Does block `blk` go on exactly while `u & 1 == 0`? Its branch's
-/// condition is `icmp eq (and u, 1), 0` (`Some(true)`: it goes on when
-/// the condition is true) or `icmp ne (and u, 1), 0` (`Some(false)`), on
-/// 32 bits, both values of `blk`; else `None`. (The branch's arms are the
-/// caller's to match.)
-pub(crate) fn goes_on_while_even(blk: &Blk, u: &str) -> Option<bool> {
-    let Term::CondBr(Arg::Local(c), ..) = &blk.term else {
-        return None;
+/// The values that are even when block `blk` branches to `to`: its
+/// condition is `icmp eq (and w, 1), 0` (32 bits) and it goes to `to`
+/// exactly when that is true (or `icmp ne`, when it is false), and `w`
+/// is such a value, or `or x, y` of two; all values of `blk`. (Where the
+/// low bit of `x | y` is 0, so are those of `x` and of `y`.)
+pub(crate) fn evens(blk: &Blk, to: &str) -> Vec<Arg> {
+    let Term::CondBr(Arg::Local(c), t, e) = &blk.term else {
+        return Vec::new();
     };
     let def = |n: &str| blk.insts.iter().find(|i| i.name.as_deref() == Some(n));
-    let one = |p: &Arg, q: &Arg| *p == Arg::Local(u.to_string()) && *q == Arg::Int(1);
     let Some(Kind::Icmp {
         pred,
         w: 32,
@@ -137,13 +152,62 @@ pub(crate) fn goes_on_while_even(blk: &Blk, u: &str) -> Option<bool> {
         ..
     }) = def(c).map(|i| &i.kind)
     else {
-        return None;
+        return Vec::new();
     };
-    let and = matches!(def(a), Some(Ins { width: 32, kind: Kind::Bin { op, a: p, b: q, .. }, .. })
-        if op == "and" && (one(p, q) || one(q, p)));
-    match pred.as_str() {
-        "eq" if and => Some(true),
-        "ne" if and => Some(false),
-        _ => None,
+    let taken = matches!(
+        (pred.as_str(), t == to, e == to),
+        ("eq", true, false) | ("ne", false, true)
+    );
+    let w = match def(a) {
+        Some(Ins {
+            width: 32,
+            kind:
+                Kind::Bin {
+                    op,
+                    a: w,
+                    b: Arg::Int(1),
+                    ..
+                }
+                | Kind::Bin {
+                    op,
+                    a: Arg::Int(1),
+                    b: w,
+                    ..
+                },
+            ..
+        }) if op == "and" => w,
+        _ => return Vec::new(),
+    };
+    let Arg::Local(wn) = w else {
+        return Vec::new();
+    };
+    match def(wn) {
+        _ if !taken => Vec::new(),
+        Some(Ins {
+            width: 32,
+            kind: Kind::Bin { op, a: x, b: y, .. },
+            ..
+        }) if op == "or" => vec![x.clone(), y.clone()],
+        _ => vec![w.clone()],
     }
+}
+
+/// The phis of block `b` of `f` that are even at its top: each one's
+/// value by every edge into `b` is even where that edge is taken
+/// ([`evens`] of the edge's branch).
+pub(crate) fn even_at_top(f: &Func, b: usize) -> Vec<String> {
+    let blk = &f.blocks[b];
+    blk.phis
+        .iter()
+        .filter(|p| {
+            !p.incoming.is_empty()
+                && p.incoming.iter().all(|(v, from)| {
+                    f.blocks
+                        .iter()
+                        .find(|x| x.label == *from)
+                        .is_some_and(|x| evens(x, &blk.label).contains(v))
+                })
+        })
+        .map(|p| p.name.clone())
+        .collect()
 }

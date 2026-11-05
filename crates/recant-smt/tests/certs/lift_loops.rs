@@ -345,11 +345,7 @@ fn every_loop_lemma_proves() {
             continue;
         }
         let lemmas = check(&f, &l).unwrap_or_else(|e| panic!("{n}: {e}")).lemmas;
-        // `gcd`'s bound is undecided (the suite's `UNDECIDED`); its other
-        // lemmas prove
-        let undecided =
-            |c: &cert::Certificate| n == "suite suite::arith::gcd" && c.claim == Claim::LiftBound;
-        certs.extend(lemmas.into_iter().filter(|c| !undecided(c)));
+        certs.extend(lemmas);
     }
     certs.sort_by(|a, b| a.query.cmp(&b.query));
     certs.dedup_by(|a, b| a.query == b.query);
@@ -885,8 +881,8 @@ fn near_misses_of_guarded_rotations_are_refused() {
         }
     });
     // `bb8`'s guard in the reading is `u & 2`: no rotation is under it (refused by
-    // the walk, before the bound), and the bound's summary keeps the loop
-    // (a cycle the encoding refuses)
+    // the walk, before the bound), and the bound reads the loop with any
+    // value at its exit (no `.in` phi: not as a shift loop)
     let mut g = f.clone();
     for blk in g.blocks.iter_mut().filter(|b| b.label == "bb8") {
         for i in &mut blk.insts {
@@ -901,12 +897,20 @@ fn near_misses_of_guarded_rotations_are_refused() {
     let e = check(&g, &l).expect_err("bb8's guard is u & 2");
     println!("near miss: bb8's guard is u & 2: refused: {e}");
     assert!(e.contains("left over"), "{e}");
-    let un = recant_smt::llvm_unroll::by(&g, &l.unrolled).expect("unrolled");
-    let s = recant_smt::llvm_summary::summarized(&un);
+    let bb8 = |f: &Func| {
+        let un = recant_smt::llvm_unroll::by(f, &l.unrolled).expect("unrolled");
+        let s = recant_smt::llvm_summary::summarized(&un);
+        let b = s
+            .blocks
+            .iter()
+            .find(|b| b.label == "bb8")
+            .expect("bb8")
+            .clone();
+        b.phis.iter().any(|p| p.name.ends_with(".in"))
+    };
+    assert!(bb8(&f), "bb8 is summarized as a shift loop");
     assert!(
-        s.blocks.iter().any(
-            |b| matches!(&b.term, llvm_ir::Term::CondBr(_, t, e) if *t == b.label || *e == b.label)
-        ),
-        "a shift loop under a wrong guard is summarized"
+        !bb8(&g),
+        "bb8 under a wrong guard is summarized as a shift loop"
     );
 }

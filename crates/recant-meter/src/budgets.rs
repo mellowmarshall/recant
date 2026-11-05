@@ -53,9 +53,9 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "near_misses_of_guarded_rotations_are_refused",
         &[
-            (Unit::Query, 6_300_000),
+            (Unit::Query, 1_200_000),
             (Unit::Compile, 1_200_000),
-            (Unit::Lift, 9_400),
+            (Unit::Lift, 8_400),
         ],
     ),
     (

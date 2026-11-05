@@ -318,7 +318,14 @@ impl St<'_> {
                 m.rule.name
             ));
         }
-        let c = match self.update_of(p, ins, &m, state, body.get(*j))? {
+        let even = crate::llvm_summary::even_at_top(self.f, b);
+        let c = match self.update_of(p, ins, &m, (state, &even), body.get(*j))? {
+            Some((x, step)) if m.rule.name == "lshr" => {
+                *j += 1;
+                p.cur.insert(x.clone(), name.clone());
+                p.env.insert(name.clone(), Loc::Var(x));
+                lift_rules::guarded_lemma(ins, &m, step)
+            }
             Some((x, step)) => {
                 *j += 1;
                 p.cur.insert(x.clone(), name.clone());
@@ -379,11 +386,7 @@ impl St<'_> {
         {
             return Ok(None);
         }
-        let Term::CondBr(_, t, _) = &blk.term else {
-            return Ok(None);
-        };
-        let goes_on_true = self.target(t)? == b;
-        if crate::llvm_summary::goes_on_while_even(blk, u) != Some(goes_on_true) {
+        if !crate::llvm_summary::evens(blk, &blk.label).contains(&LArg::Local(u.clone())) {
             return Ok(None);
         }
         let m = lift_rules::matched(ins).map_err(|e| format!("`%{name}`: {e}"))?;
@@ -412,7 +415,7 @@ impl St<'_> {
         p: &Path,
         ins: &Ins,
         m: &lift_rules::Matched,
-        state: &HashSet<String>,
+        (state, even): (&HashSet<String>, &[String]),
         s: Option<&Stmt>,
     ) -> Result<Option<(String, Step)>, String> {
         let Some(StmtKind::Update { op, x, e }) = s.map(|s| &s.kind) else {
@@ -429,6 +432,13 @@ impl St<'_> {
             "sub" => vec![step(UpdateOp::Sub, 0, 1)],
             "fshl" if m.args.len() == 3 && a(0) == a(1) => vec![step(UpdateOp::Rotl, 0, 2)],
             "fshr" if m.args.len() == 3 && a(0) == a(1) => vec![step(UpdateOp::Rotr, 0, 2)],
+            // a phi even at the loop's top (`llvm_summary::even_at_top`),
+            // shifted while it still holds it: `u rotr 1` there
+            "lshr"
+                if *a(1) == LArg::Int(1) && matches!(a(0), LArg::Local(u) if even.contains(u)) =>
+            {
+                vec![step(UpdateOp::Rotr, 0, 1)]
+            }
             _ => Vec::new(),
         };
         for t in cands {

@@ -21,7 +21,7 @@ use crate::pisa_hook::{At, Hook, Replaced};
 use crate::pisa_word::{Bin, Cond, Val, Words};
 use crate::rmir::EncodeError;
 use crate::rmir_block::{Called, Calls};
-use crate::rmir_word::{Words as RWords, update};
+use crate::rmir_word::{Known, Words as RWords, undoing};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
 use recant_backend::Target;
 use recant_backend::regs::{Home, LINK_WORDS, link, stack};
@@ -79,6 +79,8 @@ pub(crate) struct Segment<'a> {
     pub(crate) start: u32,
     /// The data memory's size.
     pub(crate) mem: usize,
+    /// The condition register.
+    pub(crate) cond: u32,
     /// What the hook made of the calls it replaced.
     pub(crate) made: Made,
     /// The statements' code the structural check covers, by its first
@@ -88,6 +90,9 @@ pub(crate) struct Segment<'a> {
     /// The branch pairs' landing paths, run as their flow lemmas say
     /// ([`crate::backend_flow::jumps`]; empty: every word runs).
     pub(crate) jumps: &'a Jumps,
+    /// The updates its spans defined, so that the backward run of the
+    /// segment ([`crate::sim_back`]) folds them back.
+    pub(crate) known: Known,
 }
 
 /// What a [`Segment`] hook made of the calls it replaced.
@@ -128,9 +133,14 @@ impl Hook for Segment<'_> {
             {
                 return Ok(At::Replace(jumped(m, j)));
             }
+            let place = Place {
+                homes: self.homes,
+                frame: self.frame,
+                cond: self.cond,
+            };
             let run = match self.spans.get(&m.pc) {
-                Some(sp) if self.clean(m) => self.effect(w, m, sp),
-                _ => None,
+                Some(sp) => effect(w, &mut self.known, place, m, (m.pc, sp), Dir::Forward),
+                None => None,
             };
             return Ok(match run {
                 Some(r) => At::Replace(vec![(Cond::K(true), r)]),
@@ -168,57 +178,121 @@ fn jumped(m: &Mach, j: &(Option<Reg>, Vec<(When, u32)>)) -> Vec<(Cond, Replaced)
         .collect()
 }
 
-impl Segment<'_> {
-    /// Does `m` meet a statement span's start: BR 0, and every register
-    /// but the homes, r30 and r31, and every frame word but the homes, 0?
-    fn clean(&self, m: &Mach) -> bool {
-        let regs = (1..30u32).filter(|r| !self.homes.contains(&Home::Reg(Reg::from_bits(*r))));
-        let words = (1..=self.frame).filter(|a| !self.homes.contains(&Home::Word(*a)));
+/// Where a span runs: the variables' homes, the frame's last data word,
+/// and the condition register.
+#[derive(Clone, Copy)]
+pub(crate) struct Place<'a> {
+    pub(crate) homes: &'a [Home],
+    pub(crate) frame: u32,
+    pub(crate) cond: u32,
+}
+
+impl Place<'_> {
+    /// Does `m` meet a span's start (or, backward, its end): BR 0, and
+    /// every register but the homes, r30 and r31 (and, with `cond` false,
+    /// the condition register), and every frame word but the homes, 0?
+    fn clean(&self, m: &Mach, cond: bool) -> bool {
+        let homes = self.homes;
+        let regs = (1..30u32).filter(|r| !homes.contains(&Home::Reg(Reg::from_bits(*r))));
+        let words = (1..=self.frame).filter(|a| !homes.contains(&Home::Word(*a)));
         m.br == 0
-            && regs.into_iter().all(|r| m.regs[r as usize] == Val::C(0))
+            && regs
+                .into_iter()
+                .filter(|r| cond || *r != self.cond)
+                .all(|r| m.regs[r as usize] == Val::C(0))
             && words.into_iter().all(|a| m.word(a) == Val::C(0))
     }
+}
 
-    /// The machine after the span `sp` from `m`: its effect on the homes
-    /// (`None` when its expression reads past the homes).
-    fn effect(&self, w: &mut Words, m: &Mach, sp: &Span) -> Option<Replaced> {
-        let get = |h: &Home| match h {
-            Home::Reg(r) => m.regs[r.index()].clone(),
-            Home::Word(a) => m.word(*a),
-        };
-        let mut out = m.clone();
-        out.pc = sp.end;
-        let mut set = |h: Home, v: Val| match h {
-            Home::Reg(r) => out.regs[r.index()] = v,
-            Home::Word(a) => _ = out.mem.insert(a, v),
-        };
-        match &sp.effect {
-            Effect::Update(op, k, e) => {
-                let env: HashMap<Value, String> = self
-                    .homes
-                    .iter()
-                    .enumerate()
-                    .map(|(i, h)| (Value(i as u32), get(h).term()))
-                    .collect();
-                let flags = HashMap::new();
-                let words = RWords {
-                    proc: "span",
-                    env: &env,
-                    flags: &flags,
-                };
-                let e = words.expr(e).ok()?;
-                let t = update(*op, &get(&self.homes[*k]).term(), &e);
-                set(self.homes[*k], Val::T(w.s.define("st", Sort::Bv(32), &t)));
+/// The machine after the span `sp` from `m` run in `dir`: forward, its
+/// effect on the homes, at `sp.end`; backward (`m` at `sp.end`), the
+/// effect undone, at `start`. `None` when `m` does not meet the span's
+/// start (backward, its end; [`Place::clean`]), when its expression reads
+/// past the homes, or (backward) when an update reads the home it
+/// updates. An update's word comes from `known`, so the update undoing it
+/// gives back the word before. Condition code from 0 needs the condition
+/// register 0; to 0, it needs the register to hold the condition's word,
+/// as the same term.
+pub(crate) fn effect(
+    w: &mut Words,
+    known: &mut Known,
+    place: Place,
+    m: &Mach,
+    (start, sp): (u32, &Span),
+    dir: Dir,
+) -> Option<Replaced> {
+    let homes = place.homes;
+    let get = |h: &Home| match h {
+        Home::Reg(r) => m.regs[r.index()].clone(),
+        Home::Word(a) => m.word(*a),
+    };
+    let env: HashMap<Value, String> = homes
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (Value(i as u32), get(h).term()))
+        .collect();
+    let flags = HashMap::new();
+    let words = RWords {
+        proc: "span",
+        env: &env,
+        flags: &flags,
+    };
+    let mut out = m.clone();
+    out.pc = match dir {
+        Dir::Forward => sp.end,
+        Dir::Backward => start,
+    };
+    let mut set = |h: Home, v: Val| match h {
+        Home::Reg(r) => out.regs[r.index()] = v,
+        Home::Word(a) => _ = out.mem.insert(a, v),
+    };
+    match &sp.effect {
+        Effect::Cond(e, tail) => {
+            if !place.clean(m, false) {
+                return None;
             }
-            Effect::Swap(a, b) => {
-                let (va, vb) = (get(&self.homes[*a]), get(&self.homes[*b]));
-                set(self.homes[*a], vb);
-                set(self.homes[*b], va);
+            let x = words.expr(e).ok()?;
+            let c = &mut out.regs[place.cond as usize];
+            match *tail == (dir == Dir::Forward) {
+                true if *c == Val::C(0) => *c = Val::T(x),
+                false if c.term() == x => *c = Val::C(0),
+                _ => return None,
             }
         }
-        Some(Replaced::Run(out))
+        _ if !place.clean(m, true) => return None,
+        Effect::Update(op, k, e) => {
+            if dir == Dir::Backward && reads(e, *k) {
+                return None;
+            }
+            let e = words.expr(e).ok()?;
+            let op = match dir {
+                Dir::Forward => *op,
+                Dir::Backward => undoing(*op),
+            };
+            let t = known.update(w.s, op, &get(&homes[*k]).term(), &e);
+            set(homes[*k], Val::T(t));
+        }
+        Effect::Swap(a, b) => {
+            let (va, vb) = (get(&homes[*a]), get(&homes[*b]));
+            set(homes[*a], vb);
+            set(homes[*b], va);
+        }
     }
+    Some(Replaced::Run(out))
+}
 
+/// Does `e` read position `k`?
+fn reads(e: &recant_mir::ir::Expr, k: usize) -> bool {
+    use recant_mir::ir::Expr;
+    match e {
+        Expr::Lit(_) => false,
+        Expr::Val(v) => v.0 as usize == k,
+        Expr::Bin(_, a, b) => reads(a, k) || reads(b, k),
+        Expr::Not(a) | Expr::Shift(_, a, _) => reads(a, k),
+    }
+}
+
+impl Segment<'_> {
     fn note(&mut self, n: Note) -> Replaced {
         let made = &mut self.made;
         made.notes.push(n);
@@ -380,3 +454,7 @@ impl Calls for Cut {
         Ok(called)
     }
 }
+
+#[cfg(test)]
+#[path = "sim_call_guards.rs"]
+mod guards;

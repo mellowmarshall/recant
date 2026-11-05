@@ -39,6 +39,7 @@ use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::{self, Image, Stack};
 use crate::pisa_word::{Val, Words};
 use crate::rmir_block::Blocks;
+use crate::rmir_word::Known;
 use crate::sim_call::{Callee, Cut, Made, Segment};
 use crate::sim_relation::{Frame, Relation};
 use crate::smtlib::{Script, Sort, and, app, lit, not, or};
@@ -72,6 +73,15 @@ macro_rules! backend_back_sim_claim {
 /// The certificate's lemmas are the rule and flow lemmas the check relies
 /// on.
 pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
+    checked(c, p, name, Mode::Forward)
+}
+
+/// The certificate of `p` in `mode`, each statement's code run as its
+/// effect (backward: undone as its effect) and each landing path of a
+/// branch pair run forward as its lemma says, once the structural check
+/// passes. Its lemmas are the rule and flow lemmas the check relies on,
+/// and backward, each rule instance's backward lemma as well.
+fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certificate, BackendError> {
     let r = match crate::backend_struct::check(c, p) {
         Ok(r) => r,
         Err(e) => return Err(BackendError::Mismatch(format!("structural check: {e}"))),
@@ -80,17 +90,21 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
         p,
         &Relation::of(c.module(), p)?,
         name,
-        Mode::Forward,
+        mode,
         &r.spans,
         &crate::backend_flow::jumps(&r.flow_lemmas),
     )?;
+    let lemma = |l: Result<Certificate, String>| l.map_err(BackendError::Mismatch);
     for i in &r.lemmas {
-        cert.lemmas
-            .push(crate::backend_rules::lemma(i).map_err(BackendError::Mismatch)?);
+        cert.lemmas.push(lemma(crate::backend_rules::lemma(i))?);
+        if mode == Mode::Backward {
+            cert.lemmas
+                .push(lemma(crate::backend_rules::back_lemma(i))?);
+        }
     }
     for pl in &r.flow_lemmas {
         cert.lemmas
-            .push(crate::backend_rules::flow_lemma(pl).map_err(BackendError::Mismatch)?);
+            .push(lemma(crate::backend_rules::flow_lemma(pl))?);
     }
     Ok(cert)
 }
@@ -113,9 +127,21 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
 #[doc = backend_back_sim_claim!()]
 /// The premise, which must be `sat`, is that every segment's R-MIR run
 /// can end or stop with `SAssert`.
-/// Every word runs by the encoding (no span: a backward run from a span's
-/// effect does not fold back to the start's words).
+/// Each statement's code is undone as its effect, by its rule instances'
+/// backward lemmas ([`crate::backend_rules::back_lemma`]) composed by the
+/// structural check (condition code included); the branch pairs and the
+/// come-froms run backward word by word.
 pub fn backend_back(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
+    checked(c, p, name, Mode::Backward)
+}
+
+/// [`backend_back`] with every word run by the encoding, no span: the
+/// audit run's cross-check.
+pub fn backend_back_words(
+    c: &Checked,
+    p: &Compiled,
+    name: &str,
+) -> Result<Certificate, BackendError> {
     let rel = Relation::of(c.module(), p)?;
     build(
         p,
@@ -349,9 +375,11 @@ impl Query<'_> {
             frame: self.frame,
             start: self.start,
             mem: self.img.mem,
+            cond: self.cond,
             made: Made::default(),
             spans: self.spans,
             jumps: self.jumps,
+            known: Known::default(),
         };
         let m = self.rel.machine(at, &words, start);
         let ends = pisa::run_hooked(
@@ -362,7 +390,7 @@ impl Query<'_> {
             &mut hook,
         )
         .map_err(BackendError::Pisa)?;
-        let made = hook.made;
+        let (made, known) = (hook.made, hook.known);
         if body.is_none() {
             *body = ends
                 .cuts
@@ -378,7 +406,7 @@ impl Query<'_> {
         let runs: Vec<String> = goes.iter().map(|(g, _)| g.clone()).collect();
         let claims = match self.mode {
             Mode::Forward => self.forward(w, ci, (&ends, made), goes, (entry, body.as_ref())),
-            Mode::Backward => self.backward(w, ci, k, (ends, made), (&words, start))?,
+            Mode::Backward => self.backward(w, ci, k, (ends, made, known), (&words, start))?,
         };
         // a block start's frame: its stack words are in the memory
         let begin = matches!(blk.head, Link::Ends(_));

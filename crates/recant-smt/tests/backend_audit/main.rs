@@ -22,7 +22,7 @@ use recant_smt::backend_struct::check;
 use recant_smt::cert::{Certificate, Outcome, prove};
 use recant_smt::lift_struct;
 use recant_smt::rmir::{self, Target};
-use recant_smt::sim_backend::backend_words;
+use recant_smt::sim_backend::{backend_back_words, backend_words};
 use recant_smt::smtlib::{Script, Sort};
 use support::{compiled_examples, compiled_lifted, z3};
 
@@ -46,8 +46,11 @@ fn whole_function_backend_certificates_agree_with_the_structural_check() {
         let c = wf::check(&b.module).expect("checked");
         let p = &b.compiled;
         check(&c, p).unwrap_or_else(|e| panic!("{}: structural: {e}", b.name));
-        let mut certs: Vec<Certificate> = vec![backend_words(&c, p, &b.name).expect("built")];
-        words += 1;
+        let mut certs: Vec<Certificate> = vec![
+            backend_words(&c, p, &b.name).expect("built"),
+            backend_back_words(&c, p, &b.name).expect("built"),
+        ];
+        words += 2;
         if loop_free(&c) {
             certs.push(backend_cert::backend(&c, p, &b.name).expect("built"));
             certs.push(backend_cert::backend_back(p, &b.name).expect("built"));
@@ -63,7 +66,7 @@ fn whole_function_backend_certificates_agree_with_the_structural_check() {
         }
     }
     println!(
-        "audit: {} programs pass the structural check; {words} backend-sim (every word) and {whole} whole-function certificates agree",
+        "audit: {} programs pass the structural check; {words} backend-sim and backend-back-sim (every word) and {whole} whole-function certificates agree",
         all.len()
     );
 }

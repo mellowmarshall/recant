@@ -354,9 +354,7 @@ one, `solver::LONG_RLIMIT`, each listed with why in `LONG` of
 `tests/certs/support.rs`, so that no claim gets weaker. The claims whose
 exact form is far cheaper than their abstract one are tried exact first
 (`cert::First::Exact`), each listed with why in `EXACT_FIRST` there
-(#196): `isqrt`'s whole-run `backend-back` proves exact in 0.04 s, where
-its abstract form took 119 s at the long limit; it now has the short
-limit.
+(#196); the verdict is the same in either order.
 
 **The cache (`cert_cache`).** Every answer `prove` gets is kept outside
 the repository, in `cert-cache/` under the tools directory

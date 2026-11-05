@@ -46,8 +46,9 @@ pub fn prove(z3: &Z3, cert: &Certificate) -> Result<Verdict, String> {
 /// vacuous when the premises are `unsat`; else refuted by the first claim
 /// in order that is refuted, with its counterexample; else proved when
 /// every claim is; else undecided. An error when `cert` does not
-/// [`split`]. Every claim is decided, also those after the first refuted
-/// one, as in the merged query.
+/// [`split`], or when not every claim of the merged query is decided.
+/// Every claim is decided, also those after the first refuted one, as in
+/// the merged query.
 pub fn prove_in(
     z3: &Z3,
     cache: &Cache,
@@ -59,6 +60,15 @@ pub fn prove_in(
     let mut vs = Vec::new();
     for v in got {
         vs.push(v?);
+    }
+    // every claim of the merged query decided, none left out
+    let claims = cert.query.matches(CHECK_OPEN).count();
+    if vs.len() != claims {
+        return Err(format!(
+            "{}: {} of {claims} claims decided",
+            cert.name,
+            vs.len()
+        ));
     }
     let secs = vs.iter().map(|v| v.secs).sum();
     let spent = vs.iter().map(|v| v.rlimit).max().unwrap_or(0);

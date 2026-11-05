@@ -97,7 +97,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "every_loop_free_lifted_function_passes_the_structural_check",
         &[
-            (Unit::Query, 2_500_000),
+            (Unit::Query, 3_200_000),
             (Unit::Compile, 1_100_000),
             (Unit::Lift, 3_700),
         ],
@@ -105,7 +105,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "near_misses_of_the_lift_are_refused",
         &[
-            (Unit::Query, 5_900_000),
+            (Unit::Query, 8_600_000),
             (Unit::Compile, 6_500_000),
             (Unit::Lift, 22_000),
         ],

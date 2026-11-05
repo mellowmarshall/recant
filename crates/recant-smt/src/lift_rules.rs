@@ -65,7 +65,10 @@ pub struct Matched {
 
 /// The rule name of `i` by this crate's reading, its value operands
 /// with their widths, and the operands' width.
-fn shape(i: &Ins) -> Result<(String, Vec<(LArg, u32)>, u32), String> {
+/// A rule name, the value operands with their widths, the operands' width.
+type Shape = (String, Vec<(LArg, u32)>, u32);
+
+fn shape(i: &Ins) -> Result<Shape, String> {
     let w = i.width;
     Ok(match &i.kind {
         Kind::Bin { op, a, b, .. } => (op.clone(), vec![(a.clone(), w), (b.clone(), w)], w),

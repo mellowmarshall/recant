@@ -5,10 +5,11 @@
 //! procedure and each inverted procedure).
 //!
 //! A pass costs a candidate against the module it rewrites ([`Costed`],
-//! issue #185): a candidate changes one procedure, so only that
-//! procedure's code is compiled again, and the other targets' counts are
-//! kept (`recant_backend::size`, which compiles the whole module where
-//! the counts kept may not be the whole compile's). Energy for the adiabatic target
+//! issue #185): a candidate changes one procedure, so only the blocks of
+//! that procedure's code that may change are emitted again, and the other
+//! blocks' and targets' counts are kept (`recant_backend::size`, which
+//! compiles the whole module where the counts kept may not be the whole
+//! compile's). Energy for the adiabatic target
 //! is not a cost here: until the simulation gate (#23) closes, any energy
 //! figure is UNCALIBRATED.
 //!
@@ -100,8 +101,8 @@ impl Costed {
 
     /// The cost of `m`, a module that differs from this one only in the
     /// procedure at `place` (`None` when `m` is not well formed): the same
-    /// cost as [`costed`] gives, with only that procedure compiled again
-    /// when that is exact (`recant_backend::size`).
+    /// cost as [`costed`] gives, with only that procedure's blocks that
+    /// may change emitted again when that is exact (`recant_backend::size`).
     pub fn changed(&self, m: &Module, place: Place) -> Option<Costed> {
         let c = wf::check(m).ok()?;
         let proc = match place {

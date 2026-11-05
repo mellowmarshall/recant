@@ -84,7 +84,8 @@ impl Pass {
 }
 
 /// A block's emitted code: its labels and instructions (the first pass of
-/// the assembler, charged as compiled instructions).
+/// the assembler), charged as compiled instructions in each pass that
+/// emits it (so a target with far labels is charged once a pass).
 fn count(e: &Emitted) -> Result<(Labels, u32), Error> {
     let (labels, len) = extent(&e.text).map_err(|e| Error::TooFar { msg: e.to_string() })?;
     recant_meter::charge(recant_meter::Unit::Compile, u64::from(len));
@@ -216,6 +217,8 @@ impl Part {
             let mut pass = old.clone();
             for &k in &again {
                 let e = pc.block(k).map_err(|_| Whole::Emit)?;
+                // a guard: the shape and calls checks give the same pairs
+                // and offsets, so the labels they name (`named`) are the same
                 if e.shorts != old.pieces[k].shorts || e.links != old.pieces[k].links {
                     return Err(Whole::Far);
                 }

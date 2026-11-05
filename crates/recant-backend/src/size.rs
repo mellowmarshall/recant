@@ -37,8 +37,13 @@
 //!   and the largest number of temporary slots does not change.
 //! - **The far labels.** Each block emitted again has the same pairs and
 //!   offsets, and each pass of the fixpoint, with the new counts, adds the
-//!   labels it added before ([`far::grows`]) and the last adds none: then
+//!   labels it added before ([`crate::far::grows`]) and the last adds none: then
 //!   the fixpoint takes the same passes.
+//! - **The errors.** [`Sizes::of`] runs each target's whole fixpoint
+//!   before the next target, where [`crate::compile`] emits every target
+//!   in each pass; both find the same first error because an emission's
+//!   errors do not depend on the far labels (the far forms add no
+//!   temporaries and [`crate::far::inst`] does not fail).
 //! - **The offsets.** Each call and return offset (`ADDI r31`) is checked
 //!   again from the targets' new starts, as [`crate::compile`] checks it.
 //!   `BRA` and `CBRA` offsets are within a target; the program is shorter
@@ -64,7 +69,7 @@ const NEAR: u32 = 1 << 24;
 /// [`Sizes::recount`] takes the whole compile (module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Whole {
-    /// The variables differ.
+    /// The number of variables differs.
     Vars,
     /// The targets called, or a changed block's calls, differ.
     Calls,

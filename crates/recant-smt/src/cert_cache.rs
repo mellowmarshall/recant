@@ -80,21 +80,6 @@ pub fn solve(z3: &Z3, query: &str, rlimit: u64) -> Result<(Vec<String>, f64, u64
             other => Err(format!("not a check-sat answer: {other:?}")),
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // the measurement of the rlimit budgets (crate README, The solver)
-    if let Some(log) = std::env::var_os("RECANT_RLIMIT_LOG") {
-        let line = format!(
-            "{} {rlimit} {:.3} {}\n",
-            ans.rlimit,
-            ans.secs,
-            statuses.join(",")
-        );
-        let f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log);
-        f.and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()))
-            .ok();
-    }
     Ok((statuses, ans.secs, ans.rlimit))
 }
 

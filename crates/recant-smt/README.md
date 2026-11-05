@@ -70,8 +70,9 @@ an undecided answer. The solver reports what each check spent
 `cert::Verdict::rlimit`).
 
 How the budgets were chosen: a cold run of the whole solver suite at
-8 cores with 300,000,000 and 1,000,000,000, each spent rlimit logged
-(`RECANT_RLIMIT_LOG`). The queries that decided within the old 10 s
+8 cores with 300,000,000 and 1,000,000,000, each spent rlimit logged (a
+one-off logging line in `cert_cache::solve`, not kept; the tests print
+`Verdict::rlimit`). The queries that decided within the old 10 s
 attempt spent at most 56,247,336 (8.4 s on this host); `ATTEMPT_RLIMIT`
 is about 1.8 times that. The long claims spent at most 969,701,676
 (`isqrt`'s `backend-back`, 130 s); `LONG_RLIMIT` is about 2 times that.

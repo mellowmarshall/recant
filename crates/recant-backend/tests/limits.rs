@@ -209,7 +209,8 @@ fn compiled(src: &str, edit: fn(&mut Module)) -> Result<Compiled, Error> {
 /// For each offset kind, the filler count `n` that makes its extreme
 /// offset exactly `limit` (measured at `n` = 1; each filler is one
 /// instruction): that program compiles and runs forward to `end(n)` and
-/// back, and one filler more is `TooFar`.
+/// back, and with one filler more the call is long (`call-up`, crate
+/// README, Long calls) and runs too.
 fn exact_limit(
     what: &str,
     src: fn(usize) -> String,
@@ -230,18 +231,22 @@ fn exact_limit(
     );
     let back = c.run(c.load(&end(n), EmuDir::Backward), 1_000_000);
     assert_eq!(back, Outcome::Done(start.to_vec()), "{what}: back");
-    let err = compiled(&src(n + 1), edit).unwrap_err();
-    assert!(
-        matches!(err, Error::TooFar { .. }),
-        "{what} past {limit}: {err}"
-    );
+    let near = |c: &Compiled, name: &str| c.flows.iter().filter(|f| f.inst.flow == name).count();
+    assert_eq!((near(&c, "call"), near(&c, "call-up")), (1, 0), "{what}");
+    let c = compiled(&src(n + 1), edit).unwrap_or_else(|e| panic!("{what} past {limit}: {e}"));
+    assert_eq!((near(&c, "call"), near(&c, "call-up")), (0, 1), "{what}");
+    let end = end(n + 1);
+    let fwd = c.run(c.load(start, EmuDir::Forward), 1_000_000);
+    assert_eq!(fwd, Outcome::Done(end.clone()), "{what}: past");
+    let back = c.run(c.load(&end, EmuDir::Backward), 1_000_000);
+    assert_eq!(back, Outcome::Done(start.to_vec()), "{what}: past, back");
 }
 
 /// The link offset field is used to its exact limit: a call/return offset
-/// (`ADDI r31`) of 32767 compiles and runs, 32768 is `TooFar`. (The
-/// assembler takes an `ADDI` immediate up to 65535 and sign-extends it, so
-/// `compile` checks the link offsets itself.) The branch offsets take the
-/// far form past their limits instead (`tests/far.rs`).
+/// (`ADDI r31`) of 32767 is a near call, 32768 a long call, and both run.
+/// (The assembler takes an `ADDI` immediate up to 65535 and sign-extends
+/// it, so `compile` checks the link offsets itself.) The branch offsets
+/// take the far form past their limits (`tests/far.rs`).
 #[test]
 fn the_link_offset_field_is_used_to_its_exact_limit() {
     let _budget = recant_meter::budget!();
@@ -263,6 +268,30 @@ fn the_link_offset_field_is_used_to_its_exact_limit() {
         &[0, 0],
         |n| vec![n as u32, 1],
     );
+}
+
+/// A procedure's own exit offset (`ADDI r31, e - c`, its length) has no
+/// long form: a callee of 32767 instructions from its entry to its exit
+/// compiles, one more is `TooFar`.
+#[test]
+fn a_procedure_longer_than_the_link_field_is_too_far() {
+    let src = |n| {
+        format!(
+            "x y\nprocedure p\n  {}\nprocedure main\n  call p\n",
+            fill(n, "x += 1")
+        )
+    };
+    let len = |c: &Compiled| {
+        let callee = recant_backend::Target::Proc(0, recant_mir::ir::Dir::Forward);
+        let at = |l: String| i64::from(c.program.labels[&l]);
+        at(callee.exit()) - at(callee.entry())
+    };
+    let one = compiled(&src(1), |_| {}).expect("compiles");
+    let n = (32767 - len(&one) + 1) as usize;
+    let c = compiled(&src(n), |_| {}).expect("compiles at the limit");
+    assert_eq!(len(&c), 32767);
+    let err = compiled(&src(n + 1), |_| {}).unwrap_err();
+    assert!(matches!(err, Error::TooFar { .. }), "{err}");
 }
 
 /// The stack holds 4095 active calls of procedures that call (data words

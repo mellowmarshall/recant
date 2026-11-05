@@ -1,0 +1,324 @@
+//! Long calls and the far conditional jump on whole programs (#206): a
+//! program over 32 K instructions whose calls are long both ways
+//! (`call-up`, `call-down`, recant-backend's crate README, Long calls),
+//! and a real program that needs the far conditional jump with the other
+//! label's stub (`far-jump-or`). No lifted or suite function needs that
+//! form (only `modexp16` has far forms, all far conditional entries), so
+//! the real program is a spec/lang example: the ChaCha20 quarter round of
+//! `chacha_quarter_round.rc`, read from the file, run 3000 times in the
+//! `else` arm of a mode test. Each compiles, runs on the emulator as
+//! R-MIR both ways, and passes the structural check; their flow and link
+//! lemmas, and the long calls' simulation certificates, are proved with
+//! Z3.
+
+use crate::proofs::prove_all;
+use crate::support::{prove, z3};
+use recant_backend::exec::Outcome;
+use recant_backend::rules::flows::{FLOWS, Flow, LinkAdd};
+use recant_backend::{Compiled, compile};
+use recant_emu::encoding::{decode, encode};
+use recant_emu::isa::Instr;
+use recant_emu::machine::Dir as EmuDir;
+use recant_mir::interp::run;
+use recant_mir::ir::{Dir, Module};
+use recant_mir::lower::lower;
+use recant_mir::wf;
+use recant_smt::backend_flow::Placed;
+use recant_smt::backend_rules::{flow_lemma, flow_lemma_with};
+use recant_smt::backend_struct::check;
+use recant_smt::cert::{self, Outcome as Proof};
+use recant_smt::sim_backend;
+use std::collections::BTreeMap;
+
+/// `n` copies of the statement `s`, separated by `;`.
+fn fill(n: usize, s: &str) -> String {
+    vec![s; n].join(";\n  ")
+}
+
+/// The program of long calls: `main` calls `p`, two procedures of 20000
+/// statements, and `q`, which calls `p` back across them. `main`'s calls
+/// of `b` (its exit is past reach) and `q` are long forward, `q`'s call of
+/// `p` long backward; `main`'s calls of `p` and `a` stay near.
+fn long_calls() -> (Module, Compiled) {
+    let src = format!(
+        "x y\nprocedure p\n  y += 1\nprocedure a\n  {f}\nprocedure b\n  {f}\nprocedure q\n  call p\nprocedure main\n  call p; call a; call b; call q\n",
+        f = fill(20000, "x += 1")
+    );
+    let m = lower(&recant_syntax::parse(&src).expect("parses")).expect("lowers");
+    let c = compile(&wf::check(&m).expect("checked")).expect("compiles");
+    (m, c)
+}
+
+/// The rounds of [`real_far`].
+const ROUNDS: usize = 3000;
+
+/// The real program: the quarter round of the spec/lang example
+/// `chacha_quarter_round.rc` (its `main`'s statements), [`ROUNDS`] times
+/// when the mode `m` is not 0, with the blocks laid out entry, join,
+/// else, then (block order is layout only): neither label falls through,
+/// and the conditional jump to `then` crosses the rounds, so it is far
+/// with the other label's stub.
+fn real_far() -> (Module, Compiled) {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/lang/examples/chacha_quarter_round.rc"
+    );
+    let text = std::fs::read_to_string(path).expect("the example");
+    let (_, body) = text.split_once("procedure main\n").expect("its main");
+    let round = body.trim().replace('\n', " ");
+    let src = format!(
+        "a b c d m\nprocedure main\n  if m == 0 then skip else {} fi m == 0\n",
+        vec![round.as_str(); ROUNDS].join("; ")
+    );
+    let mut m = lower(&recant_syntax::parse(&src).expect("parses")).expect("lowers");
+    let b = std::mem::take(&mut m.main.blocks);
+    let [entry, then, other, join] = <[_; 4]>::try_from(b).expect("four blocks");
+    m.main.blocks = vec![entry, join, other, then];
+    let c = compile(&wf::check(&m).expect("checked")).expect("compiles");
+    (m, c)
+}
+
+/// The flow instances of `c` by template.
+fn census(c: &Compiled) -> BTreeMap<&str, usize> {
+    let mut by = BTreeMap::new();
+    for f in &c.flows {
+        *by.entry(f.inst.flow.as_str()).or_insert(0) += 1;
+    }
+    by
+}
+
+/// R-MIR and the emulator agree on `start`, forward and from the end
+/// backward.
+fn agrees(m: &Module, c: &Compiled, start: &[u32]) {
+    let checked = wf::check(m).expect("checked");
+    let end = run(&checked, Dir::Forward, 64, 64, start).expect("R-MIR runs");
+    let fwd = c.run(c.load(start, EmuDir::Forward), 10_000_000);
+    assert_eq!(fwd, Outcome::Done(end.clone()), "forward from {start:x?}");
+    let bwd = c.run(c.load(&end, EmuDir::Backward), 10_000_000);
+    assert_eq!(bwd, Outcome::Done(start.to_vec()), "backward from {end:x?}");
+}
+
+/// The RFC 8439 2.1.1 start, with the mode.
+fn chacha(m: u32) -> Vec<u32> {
+    vec![0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567, m]
+}
+
+/// Both programs: they are long, have the forms they are built for, run
+/// as R-MIR both ways, and pass the structural check.
+#[test]
+#[ignore = "tier2"]
+fn tier2_long_calls_and_a_real_far_jump_run_and_match() {
+    let _budget = recant_meter::budget!();
+    let (m, c) = long_calls();
+    let by = census(&c);
+    assert!(
+        c.program.machine.prog.len() > 40_000,
+        "{}",
+        c.program.machine.prog.len()
+    );
+    assert_eq!(
+        (by.get("call-up"), by.get("call-down")),
+        (Some(&2), Some(&1)),
+        "{by:?}"
+    );
+    assert_eq!(by.get("call"), Some(&2), "{by:?}");
+    agrees(&m, &c, &[0, 0]);
+    agrees(&m, &c, &[7, 0xffff_ffff]);
+    let r = check(&wf::check(&m).expect("checked"), &c).unwrap_or_else(|e| panic!("{e}"));
+    let links = r
+        .flow_lemmas
+        .iter()
+        .filter(|p| p.inst.flow.starts_with("call-"));
+    assert_eq!(links.count(), 3);
+    let (m, c) = real_far();
+    let by = census(&c);
+    println!(
+        "real far flows: {by:?}, {} words",
+        c.program.machine.prog.len()
+    );
+    assert!(by.contains_key("far-jump-or"), "{by:?}");
+    for s in [chacha(0), chacha(1)] {
+        agrees(&m, &c, &s);
+    }
+    check(&wf::check(&m).expect("checked"), &c).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Every flow and link lemma of both programs, and the long calls'
+/// backend-sim and backend-back certificates, proved. The real program's
+/// simulation certificates are not: its 3000 rounds of `ADD`, `XOR` and
+/// `ROTL` on the same four words are one straight-line block whose terms
+/// Z3 does not decide (undecided at the attempt limit), as for any
+/// program whose block is that deep.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn long_call_and_real_far_certificates_are_proved() {
+    let mut certs = Vec::new();
+    for (name, (m, c)) in [("long calls", long_calls()), ("real far", real_far())] {
+        let checked = wf::check(&m).expect("checked");
+        let r = check(&checked, &c).unwrap_or_else(|e| panic!("{e}"));
+        for pl in &r.flow_lemmas {
+            certs.push(flow_lemma(pl).unwrap_or_else(|e| panic!("{pl:?}: {e}")));
+        }
+        if name == "long calls" {
+            certs.push(sim_backend::backend(&checked, &c, name).expect("backend-sim"));
+            certs.push(sim_backend::backend_back(&checked, &c, name).expect("backend-back"));
+        }
+    }
+    let n = prove_all("long-calls", &certs, &|_, _| String::new());
+    assert_eq!(n, certs.len());
+}
+
+/// The long call of `c` named `name`, as its placed instance.
+fn placed(m: &Module, c: &Compiled, name: &str) -> Placed {
+    let r = check(&wf::check(m).expect("checked"), c).unwrap_or_else(|e| panic!("{e}"));
+    let pl = r.flow_lemmas.iter().find(|p| p.inst.flow == name);
+    pl.expect("a long call").clone()
+}
+
+/// A wrong long call is refuted by its lemma: the template's offsets
+/// changed (one word off going out, or the link restored one off), and an
+/// instance whose code leaves the whole offset to one `ADDI` (no chunks:
+/// the assembler takes the immediate and sign-extends it).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn wrong_long_calls_are_refuted() {
+    let (m, c) = long_calls();
+    let z3 = z3();
+    let refuted = |f: &Flow, pl: &Placed, what: &str| {
+        let cert = flow_lemma_with(f, pl).expect("built");
+        let v = prove(&z3, &cert).expect("decided");
+        assert!(
+            matches!(v.outcome, Proof::Refuted(_)),
+            "{what}: {:?}",
+            v.outcome
+        );
+        println!("refuted: {what}");
+    };
+    for name in ["call-up", "call-down"] {
+        let pl = placed(&m, &c, name);
+        let f = FLOWS.iter().find(|f| f.name == name).expect("in the table");
+        for (k, add) in [(0, "{entry} - {site} + 1"), (1, "{exit} - {site} - 1")] {
+            let mut links = f.links.to_vec();
+            links[k] = LinkAdd { add, ..links[k] };
+            let wrong = Flow {
+                links: Box::leak(links.into_boxed_slice()),
+                ..*f
+            };
+            refuted(&wrong, &pl, &format!("{name} stretch {k} adds {add}"));
+        }
+    }
+    // without chunks: right where the entry offset fits (a call long only
+    // for its exit offset), else wrong
+    let r = check(&wf::check(&m).expect("checked"), &c).unwrap_or_else(|e| panic!("{e}"));
+    let (mut wrong, mut assembled) = (0, 0);
+    for pl in r
+        .flow_lemmas
+        .iter()
+        .filter(|p| p.inst.flow.starts_with("call-"))
+    {
+        let mut short = pl.clone();
+        short.inst.k = 0;
+        let entry = i64::from(pl.outside[0].1);
+        let site = i64::from(pl.at[0]) + i64::from(pl.inst.k / 32767) + 1;
+        let fits = i16::try_from(entry - site).is_ok();
+        match flow_lemma(&short) {
+            Ok(cert) => {
+                let v = cert::prove(&z3, &cert).expect("decided");
+                let refuted = matches!(v.outcome, Proof::Refuted(_));
+                assert_eq!(
+                    refuted, !fits,
+                    "{} without chunks: {:?}",
+                    pl.inst.flow, v.outcome
+                );
+                assembled += 1;
+                wrong += usize::from(refuted);
+            }
+            // the rest does not fit even the assembler's 16 bits
+            Err(e) => {
+                assert!(!fits, "{e}");
+                println!("refused: {} without chunks: {e}", pl.inst.flow);
+            }
+        }
+    }
+    assert!(wrong >= 1 && assembled >= 2, "{wrong} of {assembled}");
+}
+
+/// `c` with the immediate of its `ADDI` at `at` moved by `by`.
+fn addi_moved(c: &Compiled, at: usize, by: i16) -> Compiled {
+    let mut c = c.clone();
+    let w = &mut c.program.machine.prog[at];
+    *w = match decode(*w) {
+        Instr::Addi { d, imm } => encode(Instr::Addi {
+            d,
+            imm: imm.wrapping_add_signed(by),
+        }),
+        i => panic!("{at}: {i:?} is no ADDI"),
+    };
+    c
+}
+
+/// Near misses of the long calls, each refused by the structural check: a
+/// long call's chunks changed, its template swapped for the other long
+/// one or for the near call, and each `ADDI` of its code moved by one.
+#[test]
+#[ignore = "tier2"]
+fn tier2_near_misses_of_long_calls_are_refused() {
+    let _budget = recant_meter::budget!();
+    let (m, c) = long_calls();
+    let checked = wf::check(&m).expect("checked");
+    let refused = |p: &Compiled, what: &str| match check(&checked, p) {
+        Ok(_) => panic!("{what}: passed"),
+        Err(e) => println!("refused: {what}: {e}"),
+    };
+    let mut misses = 0;
+    for name in ["call-up", "call-down"] {
+        let i = c
+            .flows
+            .iter()
+            .position(|f| f.inst.flow == name)
+            .expect("a long call");
+        let edits: [(&str, &dyn Fn(&mut Compiled)); 4] = [
+            ("one chunk more", &|p| p.flows[i].inst.k += 32767),
+            ("one chunk less", &|p| p.flows[i].inst.k -= 32767),
+            ("the other long template", &|p| {
+                let other = if name == "call-up" {
+                    "call-down"
+                } else {
+                    "call-up"
+                };
+                p.flows[i].inst.flow = other.into();
+            }),
+            ("the near template", &|p| {
+                p.flows[i].inst.flow = "call".into();
+                p.flows[i].inst.k = 0;
+            }),
+        ];
+        for (what, edit) in edits {
+            let mut p = c.clone();
+            edit(&mut p);
+            refused(&p, &format!("{name}: {what}"));
+            misses += 1;
+        }
+        let pl = placed(&m, &c, name);
+        let lines = pl
+            .inst
+            .piece_with(0, &|_, _, n| n.to_string())
+            .expect("lines");
+        let site = lines
+            .iter()
+            .position(|(d, _)| d.is_some())
+            .expect("the site");
+        for j in (0..lines.len()).filter(|j| *j != site) {
+            for by in [-1, 1] {
+                let at = pl.at[0] as usize + j;
+                refused(
+                    &addi_moved(&c, at, by),
+                    &format!("{name}: word {j} by {by}"),
+                );
+                misses += 1;
+            }
+        }
+    }
+    println!("{misses} near misses refused");
+    assert!(misses >= 2 * (4 + 2 * 5));
+}

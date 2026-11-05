@@ -39,7 +39,8 @@ pub struct Path {
 /// lines that starts at its first line's asm label. In a line, `{r}` is a
 /// register role (`c` the condition register, `lk` the link r31, `sp` the
 /// stack pointer r30), `{x}` a label role, and `{k}` the immediate; a
-/// line `{x}: ...` defines label `x` there.
+/// line `{x}: ...` defines label `x` there. A line `{k}/N ins` is `ins`
+/// written `k / N` times (`k` must be a multiple of `N`).
 #[derive(Clone, Copy)]
 pub struct Flow {
     /// Its name, which an instance cites.
@@ -54,7 +55,54 @@ pub struct Flow {
     /// empty for the calls, the entry and exit code and `main`'s stack,
     /// which the simulation certificate covers.
     pub paths: &'static [Path],
+    /// What a long call's code does to the link register, proved of each
+    /// instance (`recant_smt::backend_link`); empty for every other
+    /// template.
+    pub links: &'static [LinkAdd],
 }
+
+/// A place in a piece of a flow template, for a [`LinkAdd`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// The piece's first line.
+    Start,
+    /// The line that defines this label role.
+    At(&'static str),
+    /// The line after the one that defines this label role.
+    After(&'static str),
+    /// Just past the piece's last line.
+    End,
+}
+
+/// One stretch of a long call's single piece: from `from`, BR 0, the run
+/// reaches `to` with BR 0, the link register r31 plus `add` (a sum of
+/// label roles, each its program index), and every other register and
+/// data word unchanged. So the stretch does what the near call's `ADDI`
+/// with the same operand does.
+#[derive(Clone, Copy, Debug)]
+pub struct LinkAdd {
+    /// Where it starts.
+    pub from: Mark,
+    /// Where it ends.
+    pub to: Mark,
+    /// What it adds to r31.
+    pub add: &'static str,
+}
+
+/// The link stretches of both long calls ([`FLOWS`]): to the `SWAPBR`
+/// the offset to the callee's entry, after it the offset to its exit.
+const LONG_LINKS: &[LinkAdd] = &[
+    LinkAdd {
+        from: Mark::Start,
+        to: Mark::At("site"),
+        add: "{entry} - {site}",
+    },
+    LinkAdd {
+        from: Mark::After("site"),
+        to: Mark::End,
+        add: "{exit} - {site}",
+    },
+];
 
 const fn path(from: (usize, usize), when: When, to: Option<(usize, usize)>) -> Path {
     Path { from, when, to }
@@ -62,7 +110,8 @@ const fn path(from: (usize, usize), when: When, to: Option<(usize, usize)>) -> P
 
 /// The control-flow templates (crate README, Control flow and Long
 /// branches): the branch pairs and their far forms ([`crate::flow`],
-/// [`crate::far`]), the call sites, a procedure's entry and exit, and
+/// [`crate::far`]), the call sites (near and long, [`crate::long`]), a
+/// procedure's entry and exit, and
 /// `main`'s stack start and end.
 pub const FLOWS: &[Flow] = &[
     Flow {
@@ -71,6 +120,7 @@ pub const FLOWS: &[Flow] = &[
         labels: &["s", "t"],
         pieces: &[&["{s}: BRA {t}"], &["{t}: CBRA {s}"]],
         paths: &[path((0, 0), When::Any, Some((1, 1)))],
+        links: &[],
     },
     Flow {
         name: "cond-jump",
@@ -81,6 +131,7 @@ pub const FLOWS: &[Flow] = &[
             path((0, 0), When::NonZero, Some((1, 1))),
             path((0, 0), When::Zero, Some((0, 1))),
         ],
+        links: &[],
     },
     Flow {
         name: "cond-entry",
@@ -93,6 +144,7 @@ pub const FLOWS: &[Flow] = &[
             path((1, 0), When::Zero, Some((1, 1))),
             path((1, 0), When::NonZero, None),
         ],
+        links: &[],
     },
     Flow {
         name: "far-jump",
@@ -112,6 +164,7 @@ pub const FLOWS: &[Flow] = &[
             path((0, 0), When::NonZero, Some((1, 1))),
             path((0, 0), When::Zero, Some((0, 5))),
         ],
+        links: &[],
     },
     Flow {
         name: "far-jump-or",
@@ -131,6 +184,7 @@ pub const FLOWS: &[Flow] = &[
             path((0, 0), When::NonZero, Some((1, 1))),
             path((0, 0), When::Zero, Some((2, 1))),
         ],
+        links: &[],
     },
     Flow {
         name: "far-entry",
@@ -152,6 +206,7 @@ pub const FLOWS: &[Flow] = &[
             path((1, 0), When::Zero, Some((1, 5))),
             path((1, 0), When::NonZero, None),
         ],
+        links: &[],
     },
     Flow {
         name: "far-entry-or",
@@ -173,6 +228,7 @@ pub const FLOWS: &[Flow] = &[
             path((2, 0), When::Zero, Some((1, 4))),
             path((2, 0), When::NonZero, None),
         ],
+        links: &[],
     },
     Flow {
         name: "call",
@@ -184,6 +240,37 @@ pub const FLOWS: &[Flow] = &[
             "ADDI {lk}, {exit} - {site}",
         ]],
         paths: &[],
+        links: &[],
+    },
+    Flow {
+        name: "call-up",
+        roles: &["lk"],
+        labels: &["entry", "exit", "site"],
+        pieces: &[&[
+            "{k}/32767 ADDI {lk}, 32767",
+            "ADDI {lk}, {entry} - {site} - {k}",
+            "{site}: SWAPBR {lk}",
+            "ADDI {lk}, {exit} - {entry}",
+            "ADDI {lk}, {entry} - {site} - {k}",
+            "{k}/32767 ADDI {lk}, 32767",
+        ]],
+        paths: &[],
+        links: LONG_LINKS,
+    },
+    Flow {
+        name: "call-down",
+        roles: &["lk"],
+        labels: &["entry", "exit", "site"],
+        pieces: &[&[
+            "{k}/32767 ADDI {lk}, -32767",
+            "ADDI {lk}, {entry} - {site} + {k}",
+            "{site}: SWAPBR {lk}",
+            "ADDI {lk}, {exit} - {entry}",
+            "ADDI {lk}, {entry} - {site} + {k}",
+            "{k}/32767 ADDI {lk}, -32767",
+        ]],
+        paths: &[],
+        links: LONG_LINKS,
     },
     Flow {
         name: "entry",
@@ -191,6 +278,7 @@ pub const FLOWS: &[Flow] = &[
         labels: &["entry"],
         pieces: &[&["{entry}: SWAPBR {lk}"]],
         paths: &[],
+        links: &[],
     },
     Flow {
         name: "entry-save",
@@ -202,6 +290,7 @@ pub const FLOWS: &[Flow] = &[
             "EXCH {lk}, [{sp}]",
         ]],
         paths: &[],
+        links: &[],
     },
     Flow {
         name: "exit",
@@ -213,6 +302,7 @@ pub const FLOWS: &[Flow] = &[
             "{exit}: SWAPBR {lk}",
         ]],
         paths: &[],
+        links: &[],
     },
     Flow {
         name: "exit-save",
@@ -226,6 +316,7 @@ pub const FLOWS: &[Flow] = &[
             "{exit}: SWAPBR {lk}",
         ]],
         paths: &[],
+        links: &[],
     },
     Flow {
         name: "main-start",
@@ -233,6 +324,7 @@ pub const FLOWS: &[Flow] = &[
         labels: &[],
         pieces: &[&["ADDI {sp}, {k}"]],
         paths: &[],
+        links: &[],
     },
     Flow {
         name: "main-end",
@@ -240,6 +332,7 @@ pub const FLOWS: &[Flow] = &[
         labels: &["exit"],
         pieces: &[&["ADDI {sp}, -{k}", "{exit}: HALT"]],
         paths: &[],
+        links: &[],
     },
     Flow {
         name: "main-halt",
@@ -247,6 +340,7 @@ pub const FLOWS: &[Flow] = &[
         labels: &["exit"],
         pieces: &[&["{exit}: HALT"]],
         paths: &[],
+        links: &[],
     },
 ];
 
@@ -293,11 +387,24 @@ impl FlowInst {
         if f.roles.len() != self.regs.len() || f.labels.len() != self.labels.len() {
             return None;
         }
+        let mut lines = Vec::new();
+        for line in f.pieces.get(i)?.iter() {
+            match line.strip_prefix("{k}/").and_then(|r| r.split_once(' ')) {
+                Some((n, ins)) => {
+                    let n: u32 = n.parse().ok().filter(|n| *n > 0)?;
+                    if self.k % n != 0 {
+                        return None;
+                    }
+                    lines.extend(std::iter::repeat_n(ins, (self.k / n) as usize));
+                }
+                None => lines.push(*line),
+            }
+        }
         let mut out = Vec::new();
-        for (j, line) in f.pieces.get(i)?.iter().enumerate() {
+        for (j, line) in lines.into_iter().enumerate() {
             let (def, ins) = match line.split_once(": ") {
                 Some((d, ins)) => (Some(d), ins),
-                None => (None, *line),
+                None => (None, line),
             };
             let mut l = ins.replace("{k}", &self.k.to_string());
             for (role, reg) in f.roles.iter().zip(&self.regs) {

@@ -11,7 +11,8 @@
 //!   jump, or a jump to a conditional entry) and the head's (a conditional
 //!   entry, or the landing of a conditional jump). No step is left over.
 //! - **Place.** The body's steps are laid end to end from the block's
-//!   body label (a call is its three words), each at its own asm label,
+//!   body label (a call is its code: three words, or a long call's,
+//!   [`crate::backend_link`]), each at its own asm label,
 //!   and the tail's step starts where the body ends.
 //! - **Instances.** Each instance cites a rule of the table
 //!   (`recant_backend::rules::RULES`), with operands that fit its roles;
@@ -125,6 +126,8 @@ struct Check<'a> {
     used: usize,
     out: Report,
     facts: Facts,
+    /// Where each call's code ends, by its start ([`crate::backend_link`]).
+    calls: HashMap<u32, u32>,
 }
 
 /// Check `p`, compiled from `c`, against its own steps.
@@ -154,6 +157,7 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
         used: 0,
         out: Report::default(),
         facts: Facts::new(),
+        calls: crate::backend_link::call_ends(p)?,
     };
     let targets = targets(m, p);
     for &t in &targets {
@@ -250,7 +254,7 @@ impl<'a> Check<'a> {
                     dir, proc, results, ..
                 } => {
                     facts.calls.push((pc, Target::Proc(*proc, *dir)));
-                    pc += 3;
+                    pc = *self.calls.get(&pc).ok_or("no call code at the call")?;
                     slots.clone_from(results);
                     continue;
                 }

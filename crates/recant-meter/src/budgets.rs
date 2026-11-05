@@ -153,7 +153,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "the_link_offset_field_is_used_to_its_exact_limit",
         &[
-            (Unit::Emu, 82_000),
+            (Unit::Emu, 170_000),
             (Unit::Parse, 820_000),
             (Unit::Compile, 82_000),
         ],
@@ -208,6 +208,19 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     // Tier 2
+    (
+        "tier2_long_calls_and_a_real_far_jump_run_and_match",
+        &[
+            (Unit::Emu, 300_000),
+            (Unit::Interp, 150_000),
+            (Unit::Parse, 940_000),
+            (Unit::Compile, 96_000),
+        ],
+    ),
+    (
+        "tier2_near_misses_of_long_calls_are_refused",
+        &[(Unit::Parse, 510_000), (Unit::Compile, 51_000)],
+    ),
     (
         "tier2_a_wrong_far_branch_offset_is_caught",
         &[

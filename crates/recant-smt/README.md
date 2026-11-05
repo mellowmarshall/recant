@@ -822,7 +822,8 @@ is not proved unless they all are.
 **The per-program check, no solver** (`backend_struct::check`). For
 every code and every block: every update and swap has exactly one step,
 and so has every piece of condition code; the steps lie end to end from
-the block's body label (a call is its three words); each instance cites a
+the block's body label (a call is its code: three words, or a long
+call's, `backend_link`); each instance cites a
 rule of the table with fitting operands, its temporaries distinct and 0,
 no r30 or r31; the program's words at its place are exactly the
 instance's words (its lemma's); and the instances' meanings, run in order on normal-form terms
@@ -945,7 +946,7 @@ table's other part, `recant_backend::rules::flows::FLOWS`, states every
 piece of control-flow code once: the branch pairs (`jump`, `cond-jump`,
 `cond-entry`) and their far forms (`far-jump`, `far-jump-or`,
 `far-entry`, `far-entry-or`), the call site (`call`: `SWAPBR` and the
-link through r31), a procedure's entry and exit (`entry`, `entry-save`,
+link through r31; long: `call-up`, `call-down`, #206), a procedure's entry and exit (`entry`, `entry-save`,
 `exit`, `exit-save`) and `main`'s stack start and end (`main-start`,
 `main-end`, `main-halt`). Each template is code in pieces over register
 roles (`c`, `lk`, `sp`), label roles and `k`, with the paths it takes. The
@@ -961,14 +962,30 @@ R-MIR takes, or a `TCome` where a conditional entry asserts falsely; the
 landing's head code must clear the condition the tail computed. The begin
 block must start after its entry code (`entry-save` exactly when the
 code calls, with `regs::LINK_WORDS`; `main-start` with
-`Layout::stack_start`), each call must be a `call` of the R-MIR callee,
+`Layout::stack_start`), each call must be a `call`, `call-up` or
+`call-down` of the R-MIR callee,
 and each ending tail the code's exit. No piece may be left over. Each
 placed pair is a lemma (`backend_rules::flow_lemma`, claim
 `BackendFlow`), proved once at its real indices: its words there, a
 `HALT` at each path's end, and from any machine at a path's start (BR 0,
 every register and two data words free) with the condition register as
 the path says, the run reaches the path's end with every register and
-data word unchanged, or stops with `TCome`. `backend_flow` is trusted code
+data word unchanged, or stops with `TCome`. A long call's two link
+stretches are lemmas too (`backend_link::link_lemma`, claim
+`BackendFlow`), proved at its real indices with its callee's real entry
+and exit: from any machine at the stretch's start, BR 0, the run reaches
+its end with r31 plus `entry - site` (to the `SWAPBR`) or `exit - site`
+(after it), what the near call's `ADDI` adds, and every other register
+and data word unchanged. The straight-line check takes a call's end from
+its recorded instance (`backend_link::call_ends`); the flow check then
+matches its words. `long_calls.rs` pins it: a program over 40 K
+instructions with long calls both ways, and a real program with the far
+conditional jump and the other label's stub (`far-jump-or`; no lifted or
+suite function needs that form, so it is the spec/lang ChaCha20 quarter
+round run 3000 times in an arm), run both ways and checked; their lemmas
+and the long calls' simulation certificates proved; wrong link offsets
+and a long call without its chunks refuted; and chunks, templates and
+each `ADDI` of the code changed, refused. `backend_flow` is trusted code
 in the same way as `backend_terms`. The tests pin it:
 `flows::near_misses_of_the_flows_are_refused` (Tier 1) and
 `flows::tier2_near_misses_of_the_far_flows_are_refused` with wrong

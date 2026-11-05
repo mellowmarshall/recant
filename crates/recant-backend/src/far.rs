@@ -18,20 +18,18 @@
 //! each retraces exactly in both directions, and nothing falls into a
 //! come-from: BR is 0 at every instruction but a come-from.
 //!
-//! [`fixpoint`] chooses the far labels: it emits the code, reads every
-//! near conditional pair's distance from the labels, and makes a label far
-//! when its distance does not fit, until none is added. A far form is
-//! longer, so it can push other pairs out of reach; labels only become
-//! far, so this ends. A program whose pairs all fit is emitted once, in
-//! the near form.
+//! [`crate::long::fixpoint`] chooses the far labels: it emits the code,
+//! reads every near conditional pair's distance from the labels, and makes
+//! a label far when its distance does not fit ([`grows`]), until none is
+//! added. A far form is longer, so it can push other pairs out of reach;
+//! labels only become far, so this ends. A program whose pairs all fit is
+//! emitted once, in the near form.
 //!
-//! The call and return offsets (`ADDI r31`) stay 16 bits: a procedure
-//! longer than about 32 K instructions is still `Error::TooFar`.
+//! A call or return offset (`ADDI r31`) that does not fit is a long call
+//! ([`crate::long`]).
 
 use crate::Error;
-use crate::emitted::Emitted;
 use crate::rules::flows::FlowInst;
-use recant_emu::asm::labels;
 use recant_emu::asm_operand::signed_field;
 use recant_emu::isa::{OFF16_BITS, Reg};
 use std::collections::HashSet;
@@ -76,18 +74,9 @@ pub fn inst(cond: Reg, hop: &Hop, other: Option<(String, String)>, entry: bool) 
     FlowInst::of(name, vec![cond], vec![s, t, n, h, a, b], 0)
 }
 
-/// The code `emit` gives with far labels that make every near conditional
-/// pair (`Emitted::shorts`) fit its field: none at first, then each label
-/// whose pair does not fit ([`grows`]), until no label is added.
-pub fn fixpoint(emit: impl FnMut(&Far) -> Result<Emitted, Error>) -> Result<Emitted, Error> {
-    fixpoint_by(emit, |far, e| {
-        let at = labels(&e.text).map_err(|e| Error::TooFar { msg: e.to_string() })?;
-        grows(far, &e.shorts, |l| at.get(l).copied())
-    })
-}
-
-/// [`fixpoint`] on any emission: `emit` under the far labels, `grows` the
-/// labels that emission adds.
+/// The far fixpoint on any emission: `emit` under the far labels, `grows`
+/// the labels that emission adds ([`crate::long::fixpoint`] is the whole
+/// program's, with the long calls).
 pub fn fixpoint_by<E>(
     mut emit: impl FnMut(&Far) -> Result<E, Error>,
     mut grows: impl FnMut(&Far, &E) -> Result<Far, Error>,

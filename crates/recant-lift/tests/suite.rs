@@ -23,7 +23,9 @@ use recant_emu::machine::Dir as EmuDir;
 use recant_lift::{Error, FUEL, Lifted, lift};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
+use recant_mir::wf::Checked;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 use suite::{ALGOS, Algo, Expect, algo, sweep};
 use suite_vectors::vectors;
 
@@ -34,9 +36,11 @@ const BUDGET: u32 = 1 << 12;
 /// The step limit of an emulator run.
 const LIMIT: u64 = 2_000_000;
 
-/// An accepted algorithm: lifted and compiled.
+/// An accepted algorithm: lifted, checked and compiled, once per test
+/// binary (`built`).
 struct Built {
-    lifted: Lifted,
+    lifted: &'static Lifted,
+    checked: Checked<'static>,
     compiled: Compiled,
 }
 
@@ -49,19 +53,31 @@ fn refused_as(e: &Error, want: Expect) -> bool {
     }
 }
 
-/// Every algorithm the table says lifts, lifted and compiled.
-fn built() -> BTreeMap<&'static str, Built> {
-    ALGOS
-        .iter()
-        .filter(|a| matches!(a.expect, Expect::Lifts | Expect::Uncertified(_)))
-        .map(|a| {
-            let lifted = lift(suite::ir(), a.path).unwrap_or_else(|e| panic!("{e}"));
-            let c = lifted.checked().expect("a checked module");
-            let compiled =
-                recant_backend::compile(&c).unwrap_or_else(|e| panic!("{}: {e}", a.path));
-            (a.path, Built { lifted, compiled })
-        })
-        .collect()
+/// Every algorithm the table says lifts, lifted, checked and compiled
+/// once per test binary, and shared by the tests that run it.
+fn built() -> &'static BTreeMap<&'static str, Built> {
+    static BUILT: OnceLock<BTreeMap<&'static str, Built>> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        ALGOS
+            .iter()
+            .filter(|a| matches!(a.expect, Expect::Lifts | Expect::Uncertified(_)))
+            .map(|a| {
+                let lifted = lift(suite::ir(), a.path).unwrap_or_else(|e| panic!("{e}"));
+                // leaked so that the checked module, which borrows it, is
+                // shared too
+                let lifted: &'static Lifted = Box::leak(Box::new(lifted));
+                let checked = lifted.checked().expect("a checked module");
+                let compiled =
+                    recant_backend::compile(&checked).unwrap_or_else(|e| panic!("{}: {e}", a.path));
+                let b = Built {
+                    lifted,
+                    checked,
+                    compiled,
+                };
+                (a.path, b)
+            })
+            .collect()
+    })
 }
 
 /// The three engines on `args`: native code's result (on the words as
@@ -70,7 +86,7 @@ fn built() -> BTreeMap<&'static str, Built> {
 /// unchanged and every ancilla 0; both backward runs give the start back.
 /// Gives the native result.
 fn agree(a: &Algo, b: &Built, args: &[u32]) -> u32 {
-    let l = &b.lifted;
+    let l = b.lifted;
     assert_eq!(a.native.arity(), l.inputs.len(), "{}: arity", a.path);
     // native code on the words as given: its own casts cut them, so a
     // lifter that reads a parameter too narrow does not agree
@@ -78,15 +94,15 @@ fn agree(a: &Algo, b: &Built, args: &[u32]) -> u32 {
     let start = l.store(args);
     let mut end = start.clone();
     end[l.out()] = want;
-    let c = l.checked().expect("checked");
+    let c = &b.checked;
     let what = format!("{}{args:x?}", a.path);
     assert_eq!(
-        run(&c, Dir::Forward, FUEL, BUDGET, &start).as_ref(),
+        run(c, Dir::Forward, FUEL, BUDGET, &start).as_ref(),
         Ok(&end),
         "{what}: interpreter forward"
     );
     assert_eq!(
-        run(&c, Dir::Backward, FUEL, BUDGET, &end).as_ref(),
+        run(c, Dir::Backward, FUEL, BUDGET, &end).as_ref(),
         Ok(&start),
         "{what}: interpreter backward"
     );

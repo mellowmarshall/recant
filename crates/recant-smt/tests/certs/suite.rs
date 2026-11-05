@@ -84,11 +84,26 @@ struct Forms {
 /// form only.
 const TOO_MANY_PATHS: &str = "PISA-T: the run is too long to encode";
 
+/// The PISA-T length (in instruction words) up to which routine
+/// `cargo test` builds an algorithm's backend queries twice
+/// ([`suite_certificate_queries_are_built_and_the_same_on_every_build`]);
+/// a longer program's are built twice by the ignored
+/// [`the_largest_programs_backend_queries_are_the_same_on_every_build`]
+/// (minutes each; PLAYBOOK §15's Tier 1 bound). Its lift queries stay in
+/// the routine test.
+const ROUTINE_WORDS: usize = 1 << 16;
+
+/// Are `x`'s backend queries built in the routine test ([`ROUTINE_WORDS`])?
+fn routine(x: &Accepted) -> bool {
+    x.compiled.program.machine.prog.len() <= ROUTINE_WORDS
+}
+
 /// The claims of every accepted algorithm: lift (`lift`, `lift-sim`),
-/// backend forward (`backend`, `backend-sim`) and backward
-/// (`backend-back`, `backend-back-sim`); how many have a loop; and how
-/// many loop-free claims have no whole-run form ([`TOO_MANY_PATHS`]).
-fn claims(all: &[&Accepted]) -> (Vec<Forms>, usize, usize) {
+/// and, when `backend`, backend forward (`backend`, `backend-sim`) and
+/// backward (`backend-back`, `backend-back-sim`); how many have a loop;
+/// and how many loop-free claims have no whole-run form
+/// ([`TOO_MANY_PATHS`]).
+fn claims(all: &[&Accepted], backend: bool) -> (Vec<Forms>, usize, usize) {
     let (mut out, mut looped, big) = (Vec::new(), 0, std::cell::Cell::new(0));
     for &x in all {
         let (l, p, n) = (&x.lifted, &x.compiled, name(x.algo));
@@ -116,6 +131,9 @@ fn claims(all: &[&Accepted]) -> (Vec<Forms>, usize, usize) {
             whole: whole(&|| cert::lift(&x.func, &c, &l.inputs, widths, &n).map_err(|e| s(&e))),
             sim: or(sim_lift::lift(&x.func, l, &n).map_err(|e| s(&e))),
         });
+        if !backend {
+            continue;
+        }
         out.push(Forms {
             whole: whole(&|| backend_cert::backend(&c, p, &n).map_err(|e| s(&e))),
             sim: or(sim_backend::backend(&c, p, &n).map_err(|e| s(&e))),
@@ -184,39 +202,49 @@ fn proved(z3: &Z3, dir: &Path, c: &Certificate, all: &[Accepted]) -> bool {
     true
 }
 
+/// The texts' hashes of certificates, so one build at a time is held.
+fn digest(fs: &[Forms]) -> Vec<u64> {
+    use std::hash::{Hash, Hasher};
+    fs.iter()
+        .map(|c| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            c.sim.query.hash(&mut h);
+            c.whole.as_ref().map(|w| &w.query).hash(&mut h);
+            h.finish()
+        })
+        .collect()
+}
+
 /// Every certificate of the suite is built, twice with the same text (no
 /// solver): per accepted algorithm, three claims in the simulation form,
-/// and in the whole-run form when it has no loop. The refusals are
-/// printed for the record.
+/// and in the whole-run form when it has no loop; the backend claims of a
+/// program past [`ROUTINE_WORDS`] in the ignored test that follows. The
+/// refusals are printed for the record.
 #[test]
 fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     let all = accepted();
     // one algorithm at a time: the unrolled ones' queries are tens of MB
     let (mut n, mut looped, mut big, mut wholes) = (0, 0, 0, 0);
-    // the texts' hashes, so one build at a time is held
-    let digest = |fs: &[Forms]| -> Vec<u64> {
-        use std::hash::{Hash, Hasher};
-        fs.iter()
-            .map(|c| {
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                c.sim.query.hash(&mut h);
-                c.whole.as_ref().map(|w| &w.query).hash(&mut h);
-                h.finish()
-            })
-            .collect()
-    };
+    let (mut free_claims, mut large) = (0, Vec::new());
     for x in &all {
-        let (a, l, g) = claims(&[x]);
+        let backend = routine(x);
+        if !backend {
+            large.push(x.algo.path);
+        }
+        let (a, l, g) = claims(&[x], backend);
         (n, looped, big) = (n + a.len(), looped + l, big + g);
+        if x.lifted.headers.is_empty() {
+            free_claims += a.len();
+        }
         wholes += a.iter().filter(|c| c.whole.is_some()).count();
         let first = digest(&a);
         drop(a);
-        assert_eq!(first, digest(&claims(&[x]).0), "{}", x.algo.path);
+        assert_eq!(first, digest(&claims(&[x], backend).0), "{}", x.algo.path);
     }
-    assert_eq!(n, 3 * all.len());
-    assert_eq!(wholes, 3 * (all.len() - looped) - big);
+    assert_eq!(n, 3 * all.len() - 2 * large.len());
+    assert_eq!(wholes, free_claims - big);
     println!(
-        "suite: {} accepted, {looped} with a loop, {big} loop-free claims in the simulation form only",
+        "suite: {} accepted, {looped} with a loop, {big} loop-free claims in the simulation form only; backend queries in the ignored test: {large:?}",
         all.len()
     );
     for r in ALGOS {
@@ -228,6 +256,25 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
             }
         }
     }
+}
+
+/// The backend queries of each accepted program past [`ROUTINE_WORDS`]
+/// are built twice with the same text (no solver), the part of the
+/// routine test above that is too slow for routine `cargo test`.
+#[test]
+#[ignore = "minutes: the backend queries of the programs past ROUTINE_WORDS"]
+fn the_largest_programs_backend_queries_are_the_same_on_every_build() {
+    let all = accepted();
+    let large: Vec<&Accepted> = all.iter().filter(|x| !routine(x)).collect();
+    for x in &large {
+        let (a, _, _) = claims(&[x], true);
+        assert_eq!(a.len(), 3, "{}", x.algo.path);
+        let first = digest(&a);
+        drop(a);
+        assert_eq!(first, digest(&claims(&[x], true).0), "{}", x.algo.path);
+    }
+    let names: Vec<&str> = large.iter().map(|x| x.algo.path).collect();
+    println!("suite: backend queries built twice: {names:?}");
 }
 
 /// The claims Z3 decides in neither form within its limits (60 s and
@@ -255,7 +302,11 @@ fn suite_lift_and_backend_certificates() {
     // largest, and the memory they leave behind is the test's peak)
     let has_undecided = |x: &&Accepted| UNDECIDED.iter().any(|(p, _)| *p == x.algo.path);
     let (late, early): (Vec<&Accepted>, Vec<&Accepted>) = all.iter().partition(has_undecided);
-    for c in early.into_iter().chain(late).flat_map(|x| claims(&[x]).0) {
+    for c in early
+        .into_iter()
+        .chain(late)
+        .flat_map(|x| claims(&[x], true).0)
+    {
         let c = &c;
         total += 1;
         let listed = UNDECIDED

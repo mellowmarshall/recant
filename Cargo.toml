@@ -26,3 +26,21 @@ debug = false
 panic = "abort"
 codegen-units = 1
 lto = true
+
+# The test-time engines (the R-MIR interpreter, the PISA-T emulator, the
+# backend, the lifter, the optimizer and the certificate builder) are
+# optimized in the dev and test profiles, so routine `cargo test` meets the
+# Tier 1 bound of PLAYBOOK §15 (issue #162). Debug assertions and overflow
+# checks stay on: only the code generation changes, no check does.
+[profile.dev.package.recant-emu]
+opt-level = 3
+[profile.dev.package.recant-mir]
+opt-level = 3
+[profile.dev.package.recant-backend]
+opt-level = 3
+[profile.dev.package.recant-lift]
+opt-level = 3
+[profile.dev.package.recant-opt]
+opt-level = 3
+[profile.dev.package.recant-smt]
+opt-level = 3

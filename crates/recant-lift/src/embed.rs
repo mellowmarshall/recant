@@ -19,6 +19,7 @@ use recant_mir::wf::{self, Checked, WfError};
 use recant_syntax::ast::{Name, Procedure, Program, Stmt, StmtKind, UpdateOp};
 use recant_syntax::check::MAIN;
 use recant_syntax::span::Span;
+use std::collections::BTreeMap;
 
 /// The fuel a lifted program needs: one unit for `main` and one for the
 /// loops it holds (they do not nest; an unrolled loop is no loop).
@@ -69,6 +70,13 @@ pub struct Lifted {
     /// (`crate::unroll`): every loop of the function is one of these or
     /// has a header in [`Lifted::headers`].
     pub unrolled: Vec<Unrolled>,
+    /// The rule each instruction outside loops is emitted by
+    /// (`crate::rules`), by LLVM value: what the structural lift check
+    /// matches (recant-smt `lift_struct`).
+    pub rules: BTreeMap<String, &'static str>,
+    /// The variable of each LLVM value the program holds (its ancilla),
+    /// by LLVM value.
+    pub values: BTreeMap<String, String>,
     /// The costs.
     pub stats: Stats,
 }
@@ -220,6 +228,12 @@ fn build(f: &Function, unrolled: Vec<Unrolled>) -> Result<Lifted, (Error, Option
         roles: w.ancillas.iter().map(|(_, r)| *r).collect(),
         headers,
         unrolled,
+        rules: w.rules.clone(),
+        values: w
+            .var_of
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
         stats,
     })
 }

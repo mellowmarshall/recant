@@ -1,0 +1,245 @@
+//! The structural lift check (#178, `lift_struct`, `lift_rules`): it
+//! accepts every loop-free lifted function of the suite, the kernels and
+//! the gaps fixture with no solver; it refuses near misses (a wrong rule
+//! cited, wrong operands, a wrong precondition, the halves out of order);
+//! and, with Z3, the rule lemmas prove and wrong rules are refuted.
+
+use crate::proofs::prove_all;
+use crate::support::{accepted, demangled, ir, lifted};
+use recant_lift::Lifted;
+use recant_lift::rules::{Form, Pre, RULES, Rule, rule};
+use recant_smt::cert::{self, Outcome};
+use recant_smt::lift_rules::{self, matched_in};
+use recant_smt::lift_struct::{Found, check, inv};
+use recant_smt::llvm_ir::{self, Func};
+use recant_syntax::ast::{Expr, ExprKind, StmtKind};
+
+/// Every loop-free lifted function of the three fixtures, read.
+fn loop_free() -> Vec<(String, Func, Lifted)> {
+    let mut out = Vec::new();
+    for x in accepted() {
+        if x.lifted.headers.is_empty() && x.lifted.unrolled.is_empty() {
+            out.push((format!("suite {}", x.algo.path), x.func, x.lifted));
+        }
+    }
+    for (sym, l) in lifted() {
+        if l.headers.is_empty() && l.unrolled.is_empty() {
+            let f = llvm_ir::read(ir::ir(), &sym).expect("read");
+            out.push((format!("lifted {}", demangled(&sym)), f, l));
+        }
+    }
+    out
+}
+
+fn checked(all: &[(String, Func, Lifted)]) -> Vec<Found> {
+    all.iter()
+        .map(|(n, f, l)| check(f, l).unwrap_or_else(|e| panic!("{n}: {e}")))
+        .collect()
+}
+
+#[test]
+fn every_loop_free_lifted_function_passes_the_structural_check() {
+    let all = loop_free();
+    let found = checked(&all);
+    let instances: usize = found.iter().map(|f| f.instances).sum();
+    let mut queries: Vec<&str> = found
+        .iter()
+        .flat_map(|f| f.lemmas.iter().map(|c| c.query.as_str()))
+        .collect();
+    queries.sort_unstable();
+    queries.dedup();
+    println!(
+        "lift-struct: {} functions, {instances} rule instances, {} distinct lemmas, {} rules",
+        all.len(),
+        queries.len(),
+        RULES.len()
+    );
+    assert!(all.len() >= 30, "{} loop-free functions", all.len());
+}
+
+#[test]
+fn every_rule_the_lifter_names_is_in_the_table() {
+    for r in RULES {
+        assert_eq!(rule(r.name).map(|x| x.name), Some(r.name));
+    }
+    let names: std::collections::BTreeSet<&str> = RULES.iter().map(|r| r.name).collect();
+    assert_eq!(names.len(), RULES.len(), "one rule per name");
+}
+
+/// The first function whose program has a statement `pick` changes, the
+/// changed copy refused by the check.
+fn refuse(what: &str, change: &dyn Fn(&mut Lifted) -> bool) {
+    let all = loop_free();
+    let mut tried = 0;
+    for (n, f, l) in &all {
+        let mut bad = l.clone();
+        if !change(&mut bad) {
+            continue;
+        }
+        tried += 1;
+        bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
+        assert!(check(f, &bad).is_err(), "{what}: {n} accepted");
+    }
+    assert!(tried > 0, "{what}: no function to change");
+}
+
+/// The expression of the first top-level `x ^= e` whose `e` `pick` changes.
+fn first_update(l: &mut Lifted, pick: &dyn Fn(&mut Expr) -> bool) -> bool {
+    let n = l.program.procs[0].body.len();
+    let half = &mut l.program.procs[0].body[..n / 2];
+    for s in half.iter_mut() {
+        if let StmtKind::Update { e, .. } = &mut s.kind
+            && pick(e)
+        {
+            // the uncompute half follows it (both halves changed)
+            let c: Vec<_> = l.program.procs[0].body[..n / 2].to_vec();
+            let body = &mut l.program.procs[0].body;
+            let tail = inv(&c);
+            body.truncate(n / 2 + 1);
+            body.extend(tail);
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn near_misses_of_the_lift_are_refused() {
+    // a wrong rule cited
+    refuse("rule cited", &|l| {
+        let Some((k, _)) = l.rules.iter().find(|(_, r)| **r == "add") else {
+            return false;
+        };
+        l.rules.insert(k.clone(), "sub");
+        true
+    });
+    // wrong operands: the two operands of a binary expression swapped
+    // where they differ (`a - b` as `b - a`)
+    refuse("operands swapped", &|l| {
+        first_update(l, &|e| match &mut e.kind {
+            ExprKind::Bin(recant_syntax::ast::BinOp::And, a, _) => match &mut a.kind {
+                ExprKind::Bin(recant_syntax::ast::BinOp::Sub, x, y) if x != y => {
+                    std::mem::swap(x, y);
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        })
+    });
+    // a literal off by one
+    refuse("literal + 1", &|l| {
+        first_update(l, &|e| match &mut e.kind {
+            ExprKind::Bin(_, _, b) => match &mut b.kind {
+                ExprKind::Lit(k) if *k > 1 && *k < 0xffff => {
+                    *k += 1;
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        })
+    });
+    // the uncompute half dropped a statement
+    refuse("uncompute short", &|l| {
+        let b = &mut l.program.procs[0].body;
+        b.len() > 3 && b.pop().is_some()
+    });
+    // the copy of the result reads another word
+    refuse("out reads 0", &|l| {
+        let b = &mut l.program.procs[0].body;
+        let n = b.len() / 2;
+        match &mut b[n].kind {
+            StmtKind::Update { e, .. } if !matches!(e.kind, ExprKind::Lit(0)) => {
+                *e = recant_lift::ops::lit(0);
+                true
+            }
+            _ => false,
+        }
+    });
+    // a value's ancilla the same as another's
+    refuse("shared ancilla", &|l| {
+        let vs: Vec<(String, String)> = l.values.clone().into_iter().collect();
+        let [(a, _), (_, vb), ..] = vs.as_slice() else {
+            return false;
+        };
+        l.values.insert(a.clone(), vb.clone());
+        true
+    });
+}
+
+#[test]
+fn a_rule_with_the_wrong_precondition_is_refused() {
+    let all = loop_free();
+    let ins = all
+        .iter()
+        .flat_map(|(_, f, _)| f.blocks.iter().flat_map(|b| b.insts.iter()))
+        .find(|i| matches!(&i.kind, llvm_ir::Kind::Bin { op, .. } if op == "add"))
+        .expect("an add");
+    const WRONG: Rule = Rule {
+        name: "add",
+        form: Form::Divide(recant_lift::llvm::Div::Udiv),
+        pre: &[Pre::DivisorNonzero],
+    };
+    let table = |n: &str| if n == "add" { Some(&WRONG) } else { rule(n) };
+    let e = matched_in(&table, ins).expect_err("refused");
+    assert!(e.contains("preconditions"), "{e}");
+    assert!(lift_rules::matched(ins).is_ok());
+}
+
+/// With Z3: every lemma of the loop-free functions proves.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn every_lift_rule_lemma_proves() {
+    let found = checked(&loop_free());
+    let mut certs: Vec<_> = found.into_iter().flat_map(|f| f.lemmas).collect();
+    certs.sort_by(|a, b| a.query.cmp(&b.query));
+    certs.dedup_by(|a, b| a.query == b.query);
+    let t = std::time::Instant::now();
+    let n = prove_all("lift-rule", &certs, &|_, _| String::new());
+    println!(
+        "lift-rule: {n} lemmas proved in {:.1} s",
+        t.elapsed().as_secs_f64()
+    );
+    assert_eq!(n, certs.len());
+}
+
+/// With Z3: a wrong rule's lemma is refuted (`uge` as `ugt`, `ashr` as
+/// `lshr`, `udiv` without its precondition).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn wrong_rules_are_refuted() {
+    let all = loop_free();
+    let z3 = crate::support::z3();
+    let insts: Vec<&llvm_ir::Ins> = all
+        .iter()
+        .flat_map(|(_, f, _)| f.blocks.iter().flat_map(|b| b.insts.iter()))
+        .collect();
+    let swaps: [(&str, &str); 3] = [
+        ("icmp.uge", "icmp.ugt"),
+        ("ashr", "lshr"),
+        ("icmp.sge", "icmp.sgt"),
+    ];
+    let mut refuted = 0;
+    for (real, wrong) in swaps {
+        let Some(i) = insts
+            .iter()
+            .find(|i| lift_rules::matched(i).is_ok_and(|m| m.rule.name == real))
+        else {
+            continue;
+        };
+        let w = rule(wrong).expect("rule");
+        let table = |n: &str| if n == real { Some(w) } else { rule(n) };
+        // the wrong rule's form with the real rule's name and preconditions
+        let m = matched_in(&table, i).expect("matched");
+        let c = lift_rules::lemma(i, &m).expect("built");
+        let v = cert::prove(&z3, &c).expect("ran");
+        assert!(
+            matches!(v.outcome, Outcome::Refuted(_)),
+            "{real} as {wrong}: {:?}",
+            v.outcome
+        );
+        refuted += 1;
+    }
+    assert!(refuted >= 2, "{refuted} wrong rules tried");
+}

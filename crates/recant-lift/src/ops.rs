@@ -21,7 +21,7 @@
 //!   one masked shift per bit.
 //! - `udiv`, `urem`: no single expression; `crate::divide` steps them.
 
-use crate::llvm::{Bin, Inst, Intrinsic, Op, Pred};
+use crate::llvm::{Bin, Inst, Intrinsic, Pred};
 use recant_syntax::ast::{BinOp, Expr, ExprKind, Name, ShiftOp};
 use recant_syntax::span::Span;
 
@@ -243,21 +243,14 @@ fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Exp
     }
 }
 
-/// The expression of `inst` on its operands `args` (in order), or `None`
-/// for a division, which is no single expression (`crate::divide`).
+/// The expression of `inst` on its operands `args` (in order), by its rule
+/// (`crate::rules`), or `None` for a division, which is no single
+/// expression (`crate::divide`).
 pub fn of(inst: &Inst, args: &[Arg]) -> Option<Expr> {
-    let (w, aw) = (inst.width, inst.arg_width);
-    let arg = |i: usize| args.get(i).map(|a| a.e.clone()).unwrap_or_else(|| lit(0));
-    Some(match &inst.op {
-        Op::Bin(op, _, _) => binary(*op, w, args.first()?, args.get(1)?),
-        Op::Icmp(p, _, _) => icmp(*p, aw, args.first()?, args.get(1)?),
-        Op::Select(..) => select(arg(0), arg(1), arg(2)),
-        Op::Zext(_) | Op::Freeze(_) => arg(0),
-        Op::Sext(_) => sext(arg(0), aw, w),
-        Op::Trunc(_) => trunc(arg(0), w),
-        Op::Intrinsic(f, _) => intrinsic(*f, w, args),
-        Op::Div(..) => return None,
-    })
+    match crate::rules::of(inst)?.form {
+        crate::rules::Form::Expr(f) => Some(f(inst.width, inst.arg_width, args)),
+        crate::rules::Form::Divide(_) => None,
+    }
 }
 
 /// The value of `e` when it reads no variable (the R-MIR word operators:

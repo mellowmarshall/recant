@@ -76,6 +76,13 @@ pub enum Claim {
     /// A placed control-flow template of the backend takes each of its
     /// paths ([`crate::backend_rules::flow_lemma`]).
     BackendFlow,
+    /// A real instance of a lifter rule gives the LLVM reading's bits
+    /// ([`crate::lift_rules::lemma`]).
+    LiftRule,
+    /// [`Claim::Lift`] by the structural check of a loop-free program
+    /// ([`crate::lift_struct::certificate`]): proved when its rule lemmas
+    /// are.
+    LiftStruct,
 }
 
 /// A certificate's query, before it is proved.

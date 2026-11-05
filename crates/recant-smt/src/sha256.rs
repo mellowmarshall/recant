@@ -20,10 +20,10 @@ const H0: [u32; 8] = [
 ];
 
 /// One 64-byte block into the state `h`.
-fn block(h: &mut [u32; 8], b: &[u8]) {
+fn block(h: &mut [u32; 8], b: &[u8; 64]) {
     let mut w = [0u32; 64];
-    for (x, c) in w.iter_mut().zip(b.chunks_exact(4)) {
-        *x = u32::from_be_bytes([c[0], c[1], c[2], c[3]]);
+    for (x, c) in w.iter_mut().zip(b.as_chunks::<4>().0) {
+        *x = u32::from_be_bytes(*c);
     }
     for i in 16..64 {
         let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
@@ -55,19 +55,19 @@ fn block(h: &mut [u32; 8], b: &[u8]) {
 /// The SHA-256 of `data`, in lowercase hex.
 pub fn hex(data: &[u8]) -> String {
     let mut h = H0;
-    let mut whole = data.chunks_exact(64);
-    for b in whole.by_ref() {
+    let (whole, rest) = data.as_chunks::<64>();
+    for b in whole {
         block(&mut h, b);
     }
     // the rest, the 0x80 byte, zeros, and the length in bits
-    let mut tail = whole.remainder().to_vec();
+    let mut tail = rest.to_vec();
     tail.push(0x80);
     while tail.len() % 64 != 56 {
         tail.push(0);
     }
     let bits = u64::try_from(data.len()).expect("a length fits in 64 bits") * 8;
     tail.extend_from_slice(&bits.to_be_bytes());
-    for b in tail.chunks_exact(64) {
+    for b in tail.as_chunks::<64>().0 {
         block(&mut h, b);
     }
     h.iter().map(|x| format!("{x:08x}")).collect()

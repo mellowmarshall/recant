@@ -266,6 +266,10 @@ pub fn lift(
     })
 }
 
+/// How [`prove_in`] gets a query's `(check-sat)` answers and the solver's
+/// time.
+type Answers<'a> = dyn Fn(&str) -> Result<(Vec<String>, f64), String> + 'a;
+
 /// The premises part of a query: up to its `(reset)`.
 fn premises(query: &str) -> &str {
     query.split("(reset)\n").next().unwrap_or(query)
@@ -345,7 +349,7 @@ pub fn prove_in(z3: &Z3, cache: &Cache, cert: &Certificate, secs: u32) -> Result
 /// has products and gets the answers `want`: proved once the exact
 /// premises alone are `sat` too (the abstract ones are weaker).
 fn abstracted(
-    answers: &dyn Fn(&str) -> Result<(Vec<String>, f64), String>,
+    answers: &Answers,
     cert: &Certificate,
     want: &[&str],
     secs: &mut f64,

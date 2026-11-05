@@ -19,8 +19,11 @@ use recant_lift_kernels as k;
 use recant_mir::interp::run;
 use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link, UpdateOp, Value};
 use recant_smt::cert::{self, Certificate, Outcome};
+use recant_smt::cert_cache::Cache;
+use recant_smt::cert_split;
 use recant_smt::llvm_ir;
 use recant_smt::sim_lift;
+use recant_smt::solver::ATTEMPT_RLIMIT;
 
 /// The iteration budget of an interpreter run here: enough for the loop
 /// counts of [`confirm`]'s starts.
@@ -66,6 +69,15 @@ fn lift_simulation_queries_are_built_and_the_same_on_every_build() {
     assert_eq!(looped, LIFTED_LOOPS, "lifted loops");
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{}", x.name);
+        // one query per claim (#196): each the premises' check and its
+        // claim's, the claims in order
+        let parts = cert_split::split(x).expect("one check per claim");
+        let checks = x.query.matches("(check-sat)").count();
+        assert_eq!(parts.len() + 1, checks, "{}", x.name);
+        for p in &parts {
+            assert_eq!(p.query.matches("(check-sat)").count(), 2, "{}", x.name);
+            assert!(!p.query.contains("(push)"), "{}", x.name);
+        }
     }
 }
 
@@ -84,10 +96,37 @@ fn refuted(l: &Lifted, f: &llvm_ir::Func, what: &str, wrong: &dyn Fn(&mut Lifted
     wrong(&mut bad);
     assert_ne!(bad.headers, l.headers, "{what}: the relation changed");
     let cert = sim_lift::lift(f, &bad, what).expect("built");
-    match cert::prove(&z3(), &cert).expect("decided").outcome {
+    // one check each, at once (#196)
+    match same_as_merged(what, &cert) {
         Outcome::Refuted(cex) => println!("near miss refuted: {what}: {} inputs", cex.len()),
         other => panic!("{what}: a wrong relation is not refuted: {other:?}"),
     }
+}
+
+/// The outcome of `cert` one check each ([`cert_split::prove`]), checked
+/// against the merged query's, exact first (the abstract form of
+/// `ops_loops` costs minutes, #196): the same kind, and for a refutation
+/// the same first refuted claim and the same counterexample inputs.
+fn same_as_merged(what: &str, cert: &Certificate) -> Outcome {
+    let (z, cache) = (z3(), Cache::standard());
+    let split = cert_split::prove(&z, cert).expect("decided");
+    let merged =
+        cert::prove_first(&z, &cache, cert, ATTEMPT_RLIMIT, cert::First::Exact).expect("decided");
+    let names = |o: &Outcome| match o {
+        Outcome::Refuted(c) => Some(c.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>()),
+        _ => None,
+    };
+    assert_eq!(names(&split.outcome), names(&merged.outcome), "{what}");
+    if matches!(split.outcome, Outcome::Refuted(_)) {
+        // the first refuted claim: the split part's index, and the merged
+        // query's first `sat` after its premises
+        let parts = cert_split::split(cert).expect("split");
+        let at = parts.iter().position(|p| p.query == split.query);
+        let answers = cache.lookup(&cert.query, ATTEMPT_RLIMIT).expect("kept");
+        let first = answers.iter().skip(1).position(|a| a == "sat");
+        assert_eq!(at, first, "{what}: the first refuted claim");
+    }
+    split.outcome
 }
 
 /// Wrong relations at real loop tops are refuted: two state words of
@@ -280,7 +319,8 @@ fn a_counter_that_does_not_step_by_one_is_refuted() {
         ] {
             let bad = counter_steps(&l, op, by);
             let cert = sim_lift::lift(&f, &bad, path).expect("built");
-            let Outcome::Refuted(cex) = cert::prove(&z3(), &cert).expect("decided").outcome else {
+            // one check each, at once (#196)
+            let Outcome::Refuted(cex) = same_as_merged(&format!("{path}, {what}"), &cert) else {
                 panic!("{path}, {what}: not refuted");
             };
             let ch = bad.checked().expect("checked");

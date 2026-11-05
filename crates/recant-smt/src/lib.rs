@@ -8,6 +8,7 @@ pub mod backend_terms;
 pub mod cert;
 pub mod cert_cache;
 pub mod cert_par;
+pub mod cert_split;
 pub mod core_exec;
 pub mod core_seg;
 pub mod core_terms;

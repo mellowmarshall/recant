@@ -185,10 +185,17 @@ pub(crate) fn two_checks(premises: &Script, query: &Script) -> String {
 pub(crate) fn each_check(premises: &Script, query: &Script, claims: &[String]) -> String {
     let mut out = format!("{}(check-sat)\n(reset)\n{}", premises.text(), query.text());
     for c in claims {
-        out += &format!("(push)\n(assert (not {c}))\n(check-sat)\n(pop)\n");
+        out += &format!("{CHECK_OPEN}{c}{CHECK_CLOSE}");
     }
     out
 }
+
+/// The text of [`each_check`] before a claim: what
+/// [`crate::cert_split::split`] reads the claims by.
+pub(crate) const CHECK_OPEN: &str = "(push)\n(assert (not ";
+
+/// The text of [`each_check`] after a claim.
+pub(crate) const CHECK_CLOSE: &str = "))\n(check-sat)\n(pop)\n";
 
 /// The answers a proved query gets: `sat` for the premises, then `unsat`
 /// for each other `(check-sat)`.
@@ -330,6 +337,31 @@ pub fn prove_in(
     cert: &Certificate,
     rlimit: u64,
 ) -> Result<Verdict, String> {
+    prove_first(z3, cache, cert, rlimit, First::Abstract)
+}
+
+/// Which form of a query [`prove_first`] tries first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum First {
+    /// The abstract form, then the exact query when it does not prove
+    /// ([`prove_in`]).
+    Abstract,
+    /// The exact query, then the abstract form only when the exact one is
+    /// undecided (#196): an exact `sat` is a refutation the abstract form
+    /// cannot change (every exact model is an abstract one), and an exact
+    /// `unsat` proves, so the abstract try can help only there. The
+    /// verdicts are [`First::Abstract`]'s; only the cost differs.
+    Exact,
+}
+
+/// [`prove_in`], with the form tried first given by `first`.
+pub fn prove_first(
+    z3: &Z3,
+    cache: &Cache,
+    cert: &Certificate,
+    rlimit: u64,
+    first: First,
+) -> Result<Verdict, String> {
     if cert.query.len() > crate::smtlib::MAX_QUERY_BYTES {
         // never run: undecided, not proved
         return Ok(Verdict {
@@ -366,7 +398,9 @@ pub fn prove_in(
     }
     let want = proved_answers(&cert.query);
     let answers = |q: &str| cache.answers(z3, q, rlimit);
-    if let Some(v) = abstracted(&answers, cert, &want, (&mut time, &mut spent))? {
+    if first == First::Abstract
+        && let Some(v) = abstracted(&answers, cert, &want, (&mut time, &mut spent))?
+    {
         return Ok(v);
     }
     let (got, t, r) = answers(&cert.query)?;
@@ -395,6 +429,13 @@ pub fn prove_in(
                 Some(Response::Values(v)) => Outcome::Refuted(v.clone()),
                 other => return Err(format!("no counterexample: {other:?}")),
             }
+        }
+        // undecided: the abstract form, when it was not tried first
+        _ if first == First::Exact => {
+            if let Some(v) = abstracted(&answers, cert, &want, (&mut time, &mut spent))? {
+                return Ok(v);
+            }
+            Outcome::Unknown(strs.join(", "))
         }
         // the exact form is undecided too: no retry
         _ => Outcome::Unknown(strs.join(", ")),

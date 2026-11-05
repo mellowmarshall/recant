@@ -27,6 +27,7 @@ it).
 | `cert` | The certificates: build, prove (each query once, with one short limit) |
 | `cert_cache`, `sha256` | The certificate cache: every answer kept under the tools directory, by the SHA-256 of the query, the pin, the limit and the checker version; its audit run |
 | `cert_par` | Proving at once (#194): many certificates, or one certificate's lemmas, on helper threads bounded per process; one solver run per query at a time |
+| `cert_split` | A near miss one check each (#196): a query that checks each claim alone split into one query per claim, decided at once, exact form first, read in order |
 | `backend_cert` | The backend certificates |
 | `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms |
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
@@ -264,6 +265,20 @@ its preprocessing then fixes the path, but not all of them negated
 together (the `ops_loops` query reached the time limit; checked one by
 one, it takes 0.13 s).
 
+**One check each (`cert_split`, #196).** The near-miss tests of
+`lift-sim` prove such a query split: one query per claim (the premises,
+`(check-sat)`, `(reset)`, the script, that claim negated, `(check-sat)`),
+all at once (`cert_par`), each with its exact form first
+(`cert::First::Exact`), then read in the claims' order as the merged
+query's answers are: vacuous when the premises are `unsat`, refuted by
+the first claim in order that is refuted, proved when every claim is,
+else undecided (why exact first: `cert::First::Exact`). On `ops_loops`,
+the abstract form left five claims at the limit (165 s for the merged
+query) that the exact form decides in 0.5 s. The near-miss tests check
+each split verdict against the merged query's, exact first: the same
+first refuted claim and the same counterexample inputs (the values are
+the solver's own model of each query).
+
 - **`invert`**, for each procedure (the table and `main`), with the store
   `x` free: if the forward run from `x` ends, the inverse run from its end
   ends with `x`; and if the inverse run from `x` ends, the forward run
@@ -333,7 +348,10 @@ neither decides, the claim is undecided at once; there is no longer
 retry. An undecided claim fails every test that needs its proof, as
 before. The claims that prove only past the attempt's rlimit keep the long
 one, `solver::LONG_RLIMIT`, each listed with why in `LONG` of
-`tests/certs/support.rs`, so that no claim gets weaker.
+`tests/certs/support.rs`, so that no claim gets weaker. The claims whose
+exact form is far cheaper than their abstract one are tried exact first
+(`cert::First::Exact`), each listed with why in `EXACT_FIRST` there
+(#196).
 
 **The cache (`cert_cache`).** Every answer `prove` gets is kept outside
 the repository, in `cert-cache/` under the tools directory
@@ -909,6 +927,11 @@ do they.
 **The cross-check covers the suite too.** `backend_audit` also builds the
 whole-function `backend` of each loop-free algorithm of the differential
 suite and requires it proved or undecided within its limit, never refuted.
+And it holds the gaps fixture's cross-check (#196): the solver suite's
+gaps test tries a whole-run backend form only where the simulation form
+is not proved, so `backend_audit` proves both forms of each loop-free
+gaps function's `backend` and `backend-back` claims; wherever both
+decide they agree, and neither is refuted or vacuous.
 
 **Control flow, matched and composed** (`backend_flow`, #176). The rule
 table's other part, `recant_backend::rules::flows::FLOWS`, states every

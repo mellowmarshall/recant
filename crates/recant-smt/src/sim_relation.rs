@@ -79,7 +79,8 @@ impl Relation {
         while let Some(&t) = found.get(codes.len()) {
             let proc = t
                 .code(m)
-                .ok_or_else(|| BackendError::Mismatch(format!("no code for {}", t.prefix())))?;
+                .ok_or_else(|| BackendError::Mismatch(format!("no code for {}", t.prefix())))?
+                .into_owned();
             for i in proc.blocks.iter().flat_map(|b| &b.body) {
                 if let Instr::Call { dir, proc, .. } = i
                     && !found.contains(&Target::Proc(*proc, *dir))

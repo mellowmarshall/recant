@@ -6,6 +6,7 @@ use super::Whole;
 use crate::emitted::Emitted;
 use crate::far::{self, Far};
 use crate::flow::ProcCode;
+use crate::long;
 use crate::regs::Layout;
 use crate::{Error, Target, callees};
 use recant_emu::asm::extent;
@@ -44,7 +45,7 @@ impl Pass {
     /// Target `t`'s code `code` under `layout` and `far`, by block (the
     /// error, with the emission position of the block that fails).
     fn emit(code: &Proc, t: Target, layout: Layout, far: &Far) -> Result<Pass, (Error, usize)> {
-        let mut pc = ProcCode::new(code, t, layout, far);
+        let mut pc = ProcCode::new(code, t, layout, (far, long::NONE));
         let mut raw = Vec::new();
         for k in 0..pc.order().len() {
             let e = pc.block(k).map_err(|e| (e, k))?;
@@ -104,12 +105,38 @@ fn piece(e: Emitted, labels: Labels, len: u32, named: &HashSet<String>) -> Piece
     }
 }
 
+/// A block emitted again, counted, for the passes that reuse it
+/// ([`Part::again`]).
+struct Counted {
+    e: Emitted,
+    labels: Labels,
+    len: u32,
+}
+
+impl Counted {
+    /// Its piece in a pass whose pairs and offsets name `named`.
+    fn piece(&self, named: &HashSet<String>) -> Piece {
+        Piece {
+            len: self.len,
+            labels: self
+                .labels
+                .iter()
+                .filter(|(l, _)| named.contains(*l))
+                .map(|(l, o)| (l.clone(), *o))
+                .collect(),
+            shorts: self.e.shorts.clone(),
+            links: self.e.links.clone(),
+        }
+    }
+}
+
 /// One target's emitted code, counted.
 #[derive(Clone, Debug)]
 pub(super) struct Part {
     pub(super) target: Target,
-    /// Its R-MIR code.
-    code: Arc<Proc>,
+    /// Its R-MIR code's blocks (a recount shares the blocks that do not
+    /// change).
+    blocks: Vec<Arc<Block>>,
     /// Its far fixpoint's passes; the last is its code.
     passes: Vec<Pass>,
     /// The temporary slots of each block's first spilled emission, in
@@ -149,11 +176,18 @@ impl Part {
             },
         )
         .map_err(|e| (e, failed))?;
-        Ok(Part::new(t, Arc::new(code), passes, slots))
+        let calls = callees(&code).collect();
+        let blocks = code.blocks.into_iter().map(Arc::new).collect();
+        Ok(Part::new(t, blocks, calls, passes, slots))
     }
 
-    fn new(target: Target, code: Arc<Proc>, passes: Vec<Pass>, slots: Vec<u32>) -> Part {
-        let calls = callees(&code).collect();
+    fn new(
+        target: Target,
+        blocks: Vec<Arc<Block>>,
+        calls: Vec<Target>,
+        passes: Vec<Pass>,
+        slots: Vec<u32>,
+    ) -> Part {
         let last = passes.last().map(|p| p.pieces.as_slice()).unwrap_or(&[]);
         let links: Vec<(String, String)> = last.iter().flat_map(|p| p.links.clone()).collect();
         // the labels the offsets name: its own, and the entry and exit
@@ -172,7 +206,7 @@ impl Part {
         }
         Part {
             target,
-            code,
+            blocks,
             passes,
             slots,
             calls,
@@ -184,14 +218,17 @@ impl Part {
 
     /// This target with R-MIR code `code`, its blocks emitted again only
     /// where their code may change (module docs), none before emission
-    /// position `from`.
-    pub(super) fn again(&self, code: Proc, layout: Layout, from: usize) -> Result<Part, Whole> {
-        if callees(&code).ne(self.calls.iter().copied()) {
+    /// position `from`. Each block is emitted once, and that emission is
+    /// reused in each later pass whose far labels answer its reads the same
+    /// ([`crate::emitted::Reads::hold`]; the passes have no long calls).
+    pub(super) fn again(&self, code: &Proc, layout: Layout, from: usize) -> Result<Part, Whole> {
+        if callees(code).ne(self.calls.iter().copied()) {
             return Err(Whole::Calls);
         }
-        let blocks = changed(&self.code.blocks, &code.blocks)?;
+        let (blocks, edited) = changed(&self.blocks, &code.blocks)?;
+        let no_far = (&self.passes[0].far, long::NONE);
         let pos = {
-            let pc = ProcCode::new(&code, self.target, layout, &self.passes[0].far);
+            let pc = ProcCode::new(code, self.target, layout, no_far);
             let mut pos = vec![0; code.blocks.len()];
             for (k, b) in pc.order().iter().enumerate() {
                 pos[*b] = k;
@@ -206,24 +243,33 @@ impl Part {
         if layout.is_spilled() {
             let zero = Layout::spilled(layout.vars(), 0).map_err(|_| Whole::Emit)?;
             let none = Far::new();
-            let mut pc = ProcCode::new(&code, self.target, zero, &none);
+            let mut pc = ProcCode::new(code, self.target, zero, (&none, long::NONE));
             for &k in &again {
                 slots[k] = pc.block(k).map_err(|_| Whole::Emit)?.slots;
             }
         }
+        let mut last: HashMap<usize, Arc<Counted>> = HashMap::new();
         let mut passes = Vec::new();
         for (i, old) in self.passes.iter().enumerate() {
-            let mut pc = ProcCode::new(&code, self.target, layout, &old.far);
+            let mut pc = ProcCode::new(code, self.target, layout, (&old.far, long::NONE));
             let mut pass = old.clone();
             for &k in &again {
-                let e = pc.block(k).map_err(|_| Whole::Emit)?;
+                let e = match last.get(&k) {
+                    Some(e) if e.e.reads.hold(&old.far, long::NONE) => Arc::clone(e),
+                    _ => {
+                        let e = pc.block(k).map_err(|_| Whole::Emit)?;
+                        let (labels, len) = count(&e).map_err(|_| Whole::Emit)?;
+                        let c = Arc::new(Counted { e, labels, len });
+                        last.insert(k, Arc::clone(&c));
+                        c
+                    }
+                };
                 // a guard: the shape and calls checks give the same pairs
                 // and offsets, so the labels they name (`named`) are the same
-                if e.shorts != old.pieces[k].shorts || e.links != old.pieces[k].links {
+                if e.e.shorts != old.pieces[k].shorts || e.e.links != old.pieces[k].links {
                     return Err(Whole::Far);
                 }
-                let (labels, len) = count(&e).map_err(|_| Whole::Emit)?;
-                pass.pieces[k] = Arc::new(piece(e, labels, len, &old.named));
+                pass.pieces[k] = Arc::new(e.piece(&old.named));
             }
             let want: Far = match self.passes.get(i + 1) {
                 Some(next) => next.far.difference(&old.far).cloned().collect(),
@@ -234,14 +280,25 @@ impl Part {
             }
             passes.push(pass);
         }
-        Ok(Part::new(self.target, Arc::new(code), passes, slots))
+        // the blocks that did not change are shared, the others copied
+        let mut shared = self.blocks.clone();
+        for k in edited {
+            shared[k] = Arc::new(code.blocks[k].clone());
+        }
+        Ok(Part::new(
+            self.target,
+            shared,
+            self.calls.clone(),
+            passes,
+            slots,
+        ))
     }
 }
 
 /// The R-MIR indices of the blocks of `new` whose code may differ from
 /// `old`'s (module docs): each changed block, and the other ends of the
-/// labels of its changed head or tail.
-fn changed(old: &[Block], new: &[Block]) -> Result<Vec<usize>, Whole> {
+/// labels of its changed head or tail; and the changed blocks alone.
+fn changed(old: &[Arc<Block>], new: &[Block]) -> Result<(Vec<usize>, Vec<usize>), Whole> {
     let shape = |l: &Link| (std::mem::discriminant(l), l.labels().to_vec());
     if old.len() != new.len()
         || old
@@ -263,11 +320,12 @@ fn changed(old: &[Block], new: &[Block]) -> Result<Vec<usize>, Whole> {
         })
         .collect()
     };
-    let mut out = Vec::new();
+    let (mut out, mut edited) = (Vec::new(), Vec::new());
     for (k, (a, b)) in old.iter().zip(new).enumerate() {
-        if a == b {
+        if **a == *b {
             continue;
         }
+        edited.push(k);
         if calls(a) != calls(b) {
             return Err(Whole::Calls);
         }
@@ -279,5 +337,5 @@ fn changed(old: &[Block], new: &[Block]) -> Result<Vec<usize>, Whole> {
             out.extend(b.tail.labels().iter().filter_map(|l| to.get(l)));
         }
     }
-    Ok(out)
+    Ok((out, edited))
 }

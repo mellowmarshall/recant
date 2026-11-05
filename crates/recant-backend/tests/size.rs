@@ -290,3 +290,57 @@ fn a_spilled_target_is_recounted_after_its_first_spilling_block() {
     let (x, y) = (before(1), before(2));
     assert_eq!(recount_in(&x, &y, None).0, Err(Whole::Spill), "before it");
 }
+
+/// A change in the block whose own pair is far from the second pass on:
+/// its first emission does not hold under the second pass's far labels
+/// (`Reads::hold`), so the recount emits it again there and gives the
+/// whole compile's count (a stale reuse keeps its near pair: not local).
+#[test]
+fn a_block_whose_own_label_becomes_far_is_emitted_again() {
+    let src = |k: u32| {
+        module(&format!(
+            "v0 v1\nprocedure main\n  v1 += {k};\n  if v0 == 0 then\n  {}\n  else skip fi v0 == 0\n",
+            fill(33_000)
+        ))
+    };
+    let (local, _) = recount_in(&src(3), &src(5), None);
+    assert_eq!(local.map(Ok), Ok(whole(&src(5))), "the local path");
+}
+
+/// Each block's emission depends on the far labels and long calls only
+/// through its reads: under long calls that answer them the same it is
+/// the same code, and making its own call site long changes its code
+/// and its reads do not hold (so a recount cannot reuse it).
+#[test]
+fn a_blocks_emission_is_the_same_where_its_reads_hold() {
+    use recant_backend::Target;
+    use recant_backend::far::Far;
+    use recant_backend::flow::ProcCode;
+    use recant_backend::long::{Long, NONE};
+    use recant_backend::regs::Layout;
+    let m = module(
+        "v0 v1\nprocedure p\n  v1 += 1\nprocedure main\n  call p;\n  if v0 == 0 then\n  call p;\n  v1 += 2\n  else skip fi v0 == 0;\n  call p\n",
+    );
+    let (none, layout) = (Far::new(), Layout::registers(2).expect("fits"));
+    let blocks = m.main.blocks.len();
+    let base: Vec<_> = (0..blocks)
+        .map(|k| {
+            ProcCode::new(&m.main, Target::Main, layout, (&none, NONE))
+                .block(k)
+                .expect("emits")
+        })
+        .collect();
+    let mut differs = 0;
+    for site in 0..3 {
+        let long: Long = Long::from([(Target::Main.site(site), 1 << 15)]);
+        for (k, b) in base.iter().enumerate() {
+            let e = ProcCode::new(&m.main, Target::Main, layout, (&none, &long))
+                .block(k)
+                .expect("emits");
+            let hold = b.reads.hold(&none, &long);
+            assert_eq!(hold, e.text == b.text, "site {site}, block {k}");
+            differs += usize::from(!hold);
+        }
+    }
+    assert_eq!(differs, 3, "each site's own block");
+}

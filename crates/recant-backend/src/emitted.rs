@@ -2,6 +2,8 @@
 //! ([`crate::flow::ProcCode`]), and its parts that the far fixpoint
 //! ([`crate::far`]) and the program checks read.
 
+use crate::far::Far;
+use crate::long::Long;
 use crate::{FlowStep, Step};
 
 /// The emitted code of one procedure, or of one of its blocks
@@ -24,6 +26,8 @@ pub struct Emitted {
     pub steps: Vec<Step>,
     /// The flow template instances of its control flow.
     pub flows: Vec<FlowStep>,
+    /// The far labels and long calls it read ([`Ask`]).
+    pub reads: Reads,
 }
 
 impl Emitted {
@@ -36,5 +40,67 @@ impl Emitted {
         self.shorts.extend(e.shorts);
         self.steps.extend(e.steps);
         self.flows.extend(e.flows);
+        self.reads.far.extend(e.reads.far);
+        self.reads.long.extend(e.reads.long);
+    }
+}
+
+/// The far labels and long calls of an emission ([`crate::flow::ProcCode`]),
+/// read only through [`Ask::far`] and [`Ask::long`], which record each
+/// read with its answer ([`Reads`]).
+pub struct Ask<'a> {
+    far: &'a Far,
+    long: &'a Long,
+    reads: Reads,
+}
+
+impl<'a> Ask<'a> {
+    /// The far labels `far` and the long calls `long`, none read yet.
+    pub fn new(far: &'a Far, long: &'a Long) -> Ask<'a> {
+        Ask {
+            far,
+            long,
+            reads: Reads::default(),
+        }
+    }
+
+    /// Whether `s` (`P_sL`) is a far label, recorded.
+    pub fn far(&mut self, s: &str) -> bool {
+        let r = self.far.contains(s);
+        self.reads.far.push((s.to_string(), r));
+        r
+    }
+
+    /// The chunks of the call at `site`, `None` when it is near, recorded.
+    pub fn long(&mut self, site: &str) -> Option<i64> {
+        let r = self.long.get(site).copied();
+        self.reads.long.push((site.to_string(), r));
+        r
+    }
+
+    /// The reads since the last `take`.
+    pub fn take(&mut self) -> Reads {
+        std::mem::take(&mut self.reads)
+    }
+}
+
+/// What an emission read of its far labels and long calls, with each
+/// answer (issue #208). A block's code depends on the far labels and long
+/// calls only through these reads ([`Ask`] is the only way to them), so
+/// its emission under other far labels and long calls that answer every
+/// read the same ([`Reads::hold`]) is the same emission: the recount
+/// emits a block once and reuses it in each far pass where it holds
+/// ([`crate::size`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reads {
+    far: Vec<(String, bool)>,
+    long: Vec<(String, Option<i64>)>,
+}
+
+impl Reads {
+    /// Whether `far` and `long` answer every read as it was answered.
+    pub fn hold(&self, far: &Far, long: &Long) -> bool {
+        self.far.iter().all(|(s, r)| far.contains(s) == *r)
+            && self.long.iter().all(|(s, k)| long.get(s) == k.as_ref())
     }
 }

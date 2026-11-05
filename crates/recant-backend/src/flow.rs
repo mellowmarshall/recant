@@ -34,7 +34,7 @@
 //! offset does not fit its field is emitted in a far form instead
 //! ([`crate::far`]).
 
-use crate::emitted::Emitted;
+use crate::emitted::{Ask, Emitted};
 use crate::far::{self, Far, Hop};
 use crate::long::{self, Long};
 use crate::op::{Op, inverse};
@@ -74,10 +74,9 @@ pub struct ProcCode<'a> {
     sites: usize,
     out: String,
     links: Vec<(String, String)>,
-    /// The labels emitted in the far form ([`crate::far`]).
-    far: &'a Far,
-    /// The long call sites ([`crate::long`]).
-    long: &'a Long,
+    /// The labels emitted in the far form ([`crate::far`]) and the long
+    /// call sites ([`crate::long`]), each read recorded.
+    ask: Ask<'a>,
     calls_out: Vec<long::Site>,
     shorts: Vec<(String, String)>,
     /// The value in each variable register, in the block being emitted.
@@ -97,10 +96,9 @@ impl<'a> ProcCode<'a> {
         p: &'a Proc,
         target: Target,
         layout: Layout,
-        (far, long): (&'a Far, &'a Long),
+        far: (&'a Far, &'a Long),
     ) -> Result<Emitted, Error> {
         let mut c = ProcCode::new(p, target, layout, far);
-        c.long = long;
         let mut all = Emitted::default();
         for k in 0..c.order.len() {
             all.push(c.block(k)?);
@@ -109,7 +107,12 @@ impl<'a> ProcCode<'a> {
     }
 
     /// The emitter of `p` as [`ProcCode::emit`] emits it.
-    pub fn new(p: &'a Proc, target: Target, layout: Layout, far: &'a Far) -> ProcCode<'a> {
+    pub fn new(
+        p: &'a Proc,
+        target: Target,
+        layout: Layout,
+        (far, long): (&'a Far, &'a Long),
+    ) -> ProcCode<'a> {
         let begin = p
             .blocks
             .iter()
@@ -140,8 +143,7 @@ impl<'a> ProcCode<'a> {
             sites: 0,
             out: String::new(),
             links: Vec::new(),
-            far,
-            long: long::NONE,
+            ask: Ask::new(far, long),
             calls_out: Vec::new(),
             shorts: Vec::new(),
             slots: Vec::new(),
@@ -180,6 +182,7 @@ impl<'a> ProcCode<'a> {
             shorts: std::mem::take(&mut self.shorts),
             steps: std::mem::take(&mut self.steps),
             flows: std::mem::take(&mut self.flows),
+            reads: self.ask.take(),
         })
     }
 
@@ -197,20 +200,21 @@ impl<'a> ProcCode<'a> {
 
     /// The instance that carries label `l` (which does not fall through),
     /// with the piece at its jump and the piece at its landing.
-    fn pair(&self, l: Label) -> (FlowInst, usize, usize) {
+    fn pair(&mut self, l: Label) -> (FlowInst, usize, usize) {
         let cond = self.layout.cond();
         let (s, t) = (self.asm('s', l), self.asm('t', l));
         let near = |name| FlowInst::of(name, vec![cond], vec![s.clone(), t.clone()], 0);
-        let (link, entry) = match &self.blocks[self.dst[&l]].head {
+        let (to, from): (&'a Block, _) = (self.blocks[self.dst[&l]], self.src.get(&l));
+        let (link, entry) = match &to.head {
             Link::Fork(g) => (g, true),
-            _ => match &self.blocks[self.src[&l]].tail {
+            _ => match &from.map(|k| self.blocks[*k]).expect("a source").tail {
                 Link::Fork(f) => (f, false),
                 _ => return (FlowInst::of("jump", vec![], vec![s, t], 0), 0, 1),
             },
         };
         let plan = self.plan(link.labels);
         let js = self.asm('s', plan.jump);
-        if self.far.contains(&js) {
+        if self.ask.far(&js) {
             let other = plan.other.map(|o| (self.asm('s', o), self.asm('t', o)));
             let f = far::inst(cond, &self.hop(plan.jump), other, entry);
             return match (l == plan.jump, entry) {
@@ -386,7 +390,7 @@ impl<'a> ProcCode<'a> {
                 let plan = self.plan(g.labels);
                 let (t, s) = (self.asm('t', plan.jump), self.asm('s', plan.jump));
                 let code = self.cond_code(g, &plan)?;
-                if !self.far.contains(&s) {
+                if !self.ask.far(&s) {
                     if let Some(o) = plan.other {
                         let (f, _, at) = self.pair(o);
                         self.flow(f, at);
@@ -441,7 +445,7 @@ impl<'a> ProcCode<'a> {
                 let (s, t) = (self.asm('s', plan.jump), self.asm('t', plan.jump));
                 let (f, at, _) = self.pair(plan.jump);
                 self.flow(f, at);
-                if !self.far.contains(&s) {
+                if !self.ask.far(&s) {
                     self.shorts.push((s, t));
                     if let Some(o) = plan.other {
                         let (f, at, _) = self.pair(o);
@@ -481,7 +485,7 @@ impl<'a> ProcCode<'a> {
                 let callee = Target::Proc(*proc, *dir);
                 let site = self.target.site(self.sites);
                 self.sites += 1;
-                let k = self.long.get(&site).copied();
+                let k = self.ask.long(&site);
                 if k.is_none() {
                     self.links.push((callee.entry(), site.clone()));
                     self.links.push((callee.exit(), site.clone()));

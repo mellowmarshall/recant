@@ -121,12 +121,19 @@ fn next(p: &str, q: &str, b: &str) -> String {
     app("bvadd", &[&app("bvshl", &[p, &lit(64, 1)]), &qb])
 }
 
+/// A lemma; a counterexample shows every constant the script declares.
 fn cert(name: String, premises: &Script, s: &Script) -> Certificate {
+    let inputs = s
+        .text()
+        .lines()
+        .filter_map(|l| l.strip_prefix("(declare-const ")?.split(' ').next())
+        .map(str::to_string)
+        .collect();
     Certificate {
         claim: Claim::LiftRule,
         name,
         query: two_checks(premises, s),
-        inputs: Vec::new(),
+        inputs,
         lemmas: Vec::new(),
     }
 }

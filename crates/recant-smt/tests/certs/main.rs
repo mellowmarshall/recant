@@ -17,6 +17,7 @@ mod lift_checker;
 mod lift_div;
 mod lift_loops;
 mod lift_sim;
+mod lift_summary;
 mod lower;
 mod optimized;
 mod pisa;

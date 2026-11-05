@@ -423,8 +423,7 @@ fn two_changed_blocks() {
                 .zip(&m.main.blocks)
                 .filter(|(a, b)| a != b)
                 .count();
-            assert_eq!(agree(&k, &c, None, "kept").0, false);
-            assert_eq!(agree(&k, &c, None, "kept").1, Path::Local(differs));
+            assert_eq!(agree(&k, &c, None, "kept"), (false, Path::Local(differs)));
             pairs += 1;
         }
     }

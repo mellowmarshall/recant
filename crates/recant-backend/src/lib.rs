@@ -17,6 +17,7 @@ use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Module, Proc};
 use recant_mir::wf::Checked;
 use regs::{Layout, MAX_VARS};
+use std::borrow::Cow;
 use std::fmt;
 
 /// Why a module does not compile.
@@ -139,12 +140,13 @@ impl Target {
         }
     }
 
-    /// The R-MIR code of the target: `main`, the procedure, or its inverse.
-    pub fn code(self, m: &Module) -> Option<Proc> {
+    /// The R-MIR code of the target: `main` or the procedure, borrowed
+    /// from `m`, or the procedure's inverse.
+    pub fn code(self, m: &Module) -> Option<Cow<'_, Proc>> {
         match self {
-            Target::Main => Some(m.main.clone()),
-            Target::Proc(i, Dir::Forward) => m.procs.get(i).cloned(),
-            Target::Proc(i, Dir::Backward) => m.procs.get(i).map(invert::proc),
+            Target::Main => Some(Cow::Borrowed(&m.main)),
+            Target::Proc(i, Dir::Forward) => m.procs.get(i).map(Cow::Borrowed),
+            Target::Proc(i, Dir::Backward) => m.procs.get(i).map(|p| Cow::Owned(invert::proc(p))),
         }
     }
 }

@@ -215,8 +215,8 @@ fn a_change_with_far_labels_is_recounted_locally() {
     let b = branch(&fill(33_001), "skip");
     let (local, work) = recount_in(&a, &b, None);
     assert_eq!(local.map(Ok), Ok(whole(&b)), "the local path");
-    // the changed block in each of the two passes
-    assert!(work < 2 * 33_100, "{work} instructions emitted again");
+    // the changed block once: its emission holds in the second pass too
+    assert!(work < 33_100, "{work} instructions emitted again");
 }
 
 /// A change that puts a pair out of reach, or back in reach, makes the far
@@ -289,4 +289,94 @@ fn a_spilled_target_is_recounted_after_its_first_spilling_block() {
     let before = |k: u32| program(27, spill, "skip", &format!("v9 += {k};\n  call p"));
     let (x, y) = (before(1), before(2));
     assert_eq!(recount_in(&x, &y, None).0, Err(Whole::Spill), "before it");
+}
+
+/// A change in the block whose own pair is far from the second pass on:
+/// its first emission does not hold under the second pass's far labels
+/// (`Reads::hold`), so the recount emits it again there and gives the
+/// whole compile's count (a stale reuse keeps its near pair: not local).
+#[test]
+fn a_block_whose_own_label_becomes_far_is_emitted_again() {
+    let src = |k: u32| {
+        module(&format!(
+            "v0 v1\nprocedure main\n  v1 += {k};\n  if v0 == 0 then\n  {}\n  else skip fi v0 == 0\n",
+            fill(33_000)
+        ))
+    };
+    let (local, _) = recount_in(&src(3), &src(5), None);
+    assert_eq!(local.map(Ok), Ok(whole(&src(5))), "the local path");
+}
+
+/// Each block's emission depends on the far labels and long calls only
+/// through its reads: under long calls that answer them the same it is
+/// the same code, and making its own call site long changes its code
+/// and its reads do not hold (so a recount cannot reuse it).
+#[test]
+fn a_blocks_emission_is_the_same_where_its_reads_hold() {
+    use recant_backend::Target;
+    use recant_backend::far::Far;
+    use recant_backend::flow::ProcCode;
+    use recant_backend::long::{Long, NONE};
+    use recant_backend::regs::Layout;
+    let m = module(
+        "v0 v1\nprocedure p\n  v1 += 1\nprocedure main\n  call p;\n  if v0 == 0 then\n  call p;\n  v1 += 2\n  else skip fi v0 == 0;\n  call p\n",
+    );
+    let (none, layout) = (Far::new(), Layout::registers(2).expect("fits"));
+    let blocks = m.main.blocks.len();
+    let base: Vec<_> = (0..blocks)
+        .map(|k| {
+            ProcCode::new(&m.main, Target::Main, layout, (&none, NONE))
+                .block(k)
+                .expect("emits")
+        })
+        .collect();
+    let mut differs = 0;
+    for site in 0..3 {
+        let long: Long = Long::from([(Target::Main.site(site), 1 << 15)]);
+        for (k, b) in base.iter().enumerate() {
+            let e = ProcCode::new(&m.main, Target::Main, layout, (&none, &long))
+                .block(k)
+                .expect("emits");
+            let hold = b.reads.hold(&none, &long);
+            assert_eq!(hold, e.text == b.text, "site {site}, block {k}");
+            differs += usize::from(!hold);
+        }
+    }
+    assert_eq!(differs, 3, "each site's own block");
+}
+
+/// A recount's sizes are the base of the next recount (the optimizer
+/// keeps them): the blocks it shares and the ones it changed are its own
+/// module's, so a change back, or a further change, is recounted locally
+/// to the whole compile's count.
+#[test]
+fn a_recount_of_a_recount_is_the_whole_compiles() {
+    let (a, b, c) = (
+        branch(&fill(200), "v1 += 7"),
+        branch(&fill(200), "v1 += 7 ^ v0"),
+        branch(&fill(200), "v1 += 9 ^ v0"),
+    );
+    let first = sizes(&a).local(&b, None).expect("local");
+    assert_eq!(Ok(first.len()), whole(&b), "a to b");
+    for (what, next) in [("back to a", &a), ("on to c", &c)] {
+        let got = first.local(next, None).expect("local");
+        assert_eq!(Ok(got.len()), whole(next), "{what}");
+    }
+}
+
+/// A block that reads two far labels (the join of an `if` whose `then`
+/// jumps over a long `else`, and the fork of a short `if`), changed: the
+/// second pass makes the first far,
+/// so its first emission does not hold there, and the recount emits it
+/// again and stays local.
+#[test]
+fn a_block_with_one_of_its_reads_changed_is_emitted_again() {
+    let src = |k: u32| {
+        module(&format!(
+            "v0 v1\nprocedure main\n  if v0 == 0 then\n  skip\n  else {} fi v0 == 0;\n  v1 += {k};\n  if v0 == 1 then\n  v1 += 1\n  else skip fi v0 == 1\n",
+            fill(33_000)
+        ))
+    };
+    let (local, _) = recount_in(&src(3), &src(5), None);
+    assert_eq!(local.map(Ok), Ok(whole(&src(5))), "the local path");
 }

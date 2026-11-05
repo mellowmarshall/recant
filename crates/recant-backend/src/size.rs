@@ -22,7 +22,10 @@
 //!
 //! [`Sizes::recount`] emits again only the blocks whose code may change
 //! (the changed blocks, and the other ends of a changed head's or tail's
-//! labels), in each pass, and keeps the other blocks' counts. It gives the
+//! labels), once, and keeps the other blocks' counts. A block's emission
+//! is reused in each later pass of the far fixpoint whose far labels answer
+//! its reads the same ([`crate::emitted::Reads::hold`]), and emitted again
+//! in a pass where they do not. It gives the
 //! count of a whole compile only where that count is the same, and else
 //! takes the whole compile ([`Whole`] names each case; `tests/size.rs`
 //! drives each one):
@@ -56,6 +59,7 @@ mod target;
 
 use crate::far::Far;
 use crate::flow::ProcCode;
+use crate::long;
 use crate::regs::Layout;
 use crate::{Error, Target, callees, compile};
 use recant_mir::ir::{Module, Proc};
@@ -128,7 +132,7 @@ impl Sizes {
         let none = Far::new();
         let mut slots = Vec::new();
         for (t, code) in &targets {
-            let mut pc = ProcCode::new(code, *t, zero, &none);
+            let mut pc = ProcCode::new(code, *t, zero, (&none, long::NONE));
             let s: Result<Vec<u32>, Error> = (0..pc.order().len())
                 .map(|k| pc.block(k).map(|e| e.slots))
                 .collect();
@@ -208,7 +212,7 @@ impl Sizes {
                 _ => 0,
             };
             let code = p.target.code(m).ok_or(Whole::Calls)?;
-            *p = p.again(code, self.layout, from)?;
+            *p = p.again(&code, self.layout, from)?;
         }
         if self.layout.is_spilled() {
             let slots = parts.iter().flat_map(|p| &p.slots).copied().max();
@@ -267,7 +271,7 @@ fn targets(m: &Module) -> Vec<(Target, Proc)> {
                 found.push(c);
             }
         }
-        out.push((t, code));
+        out.push((t, code.into_owned()));
     }
     out
 }

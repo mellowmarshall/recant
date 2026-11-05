@@ -35,7 +35,8 @@
 //! outermost first ([`outermost`]): copy `j` of the inner loop is then a
 //! loop of the unrolled function, with header `b~j`, and the lifter lifts
 //! it in place or unrolls it in turn, by its own statement (copy `i` of
-//! its blocks is `b~j~i`). Each unrolled loop, inner copies among them, is
+//! its blocks is `b~j~i`). recant-smt's structural check refuses in-place
+//! and unrolled loops together, so only the second is certified now. Each unrolled loop, inner copies among them, is
 //! one [`Unrolled`] statement, in the order the lifter unrolled them, so
 //! the checker unrolls in that order, and each emitted loop has one header
 //! relation (`crate::relation`).

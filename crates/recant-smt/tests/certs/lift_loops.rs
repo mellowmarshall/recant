@@ -518,6 +518,18 @@ fn near_misses_of_reads_and_back_edges_are_refused() {
 /// statement `st` (its loop) and the stated header both moved, so only the
 /// counter's freshness can refuse it.
 fn recount(l: &mut Lifted, st: &mut Stmt, old: &str, new: &str) {
+    recount_stmt(st, new);
+    let at = |v: &str| l.program.vars.iter().position(|x| x.text == v);
+    let (o, n) = (at(old).expect("old"), at(new).expect("new"));
+    for h in l.headers.iter_mut().filter(|h| h.counter == o) {
+        h.counter = n;
+        h.holds.swap(o, n);
+        h.holds[o] = Holds::Zero;
+    }
+}
+
+/// Loop statement `st` with its counter's entry test and step on `new`.
+fn recount_stmt(st: &mut Stmt, new: &str) {
     if let StmtKind::Loop { a, b, .. } = &mut st.kind {
         if let ExprKind::Bin(_, x, _) = &mut a.kind {
             **x = recant_lift::ops::var(new);
@@ -529,13 +541,6 @@ fn recount(l: &mut Lifted, st: &mut Stmt, old: &str, new: &str) {
         {
             x.text = new.to_string();
         }
-    }
-    let at = |v: &str| l.program.vars.iter().position(|x| x.text == v);
-    let (o, n) = (at(old).expect("old"), at(new).expect("new"));
-    for h in l.headers.iter_mut().filter(|h| h.counter == o) {
-        h.counter = n;
-        h.holds.swap(o, n);
-        h.holds[o] = Holds::Zero;
     }
 }
 
@@ -708,7 +713,8 @@ fn near_misses_of_freshness_joins_and_stops_are_refused() {
 /// iteration's top has no copy); two inner copies' relations swapped
 /// (each names the values of the other copy); an inner iteration's header
 /// stated as the outer loop's (the inner counter then reads as the outer
-/// loop's, which the walk does not meet).
+/// loop's, which the walk does not meet); an inner copy's mark on another
+/// copy's counter (not fresh: it is 1 there).
 #[test]
 fn near_misses_of_nested_loops_are_refused() {
     let _budget = recant_meter::budget!();
@@ -747,4 +753,29 @@ fn near_misses_of_nested_loops_are_refused() {
     moved.headers[i0].holds = b.holds;
     moved.headers[i1].holds = a.holds;
     assert!(check(&f, &moved).is_err(), "two copies' relations swapped");
+    // the mark of inner copy 1's iteration 0 on the counter of inner copy
+    // 0's iteration 0 (with its header moved there): at that mark the
+    // counter is 1, not 0
+    let at = |b: &str, j: usize| {
+        let h = l
+            .headers
+            .iter()
+            .find(|h| h.block == b && h.iteration == Some(j))
+            .expect("a header");
+        (h.counter, l.program.vars[h.counter].text.clone())
+    };
+    let ((o, old), (n, new)) = (at("bb4~1", 0), at("bb4~0", 0));
+    let mut shared = l.clone();
+    for h in shared.headers.iter_mut().filter(|h| h.counter == o) {
+        h.counter = n;
+        h.holds.swap(o, n);
+        h.holds[o] = Holds::Zero;
+    }
+    let e = changed(&f, &shared, &mut |st: &mut Stmt| {
+        if counter_of(st).as_deref() == Some(old.as_str()) {
+            recount_stmt(st, &new);
+        }
+    })
+    .expect_err("an inner mark on another copy's counter");
+    assert!(e.contains("not the mark on a fresh counter"), "{e}");
 }

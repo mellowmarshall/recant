@@ -10,7 +10,8 @@
 //! inside the loop, issue #198) is copied with each iteration: its back
 //! edges stay inside copy `j`, so copy `j` of an inner loop is a loop of
 //! the unrolled function, which a later statement unrolls (header
-//! `<label>~<j>`) or the structural check takes in place.
+//! `<label>~<j>`); `crate::lift_struct` refuses one left in place (in-place
+//! and unrolled loops together).
 //!
 //! **The unrolled function.** Iteration `j` (0 to `n - 1`) is a copy of
 //! the loop's blocks, labelled `<label>~<j>`, its values named

@@ -163,11 +163,15 @@ in turn, and each unrolled copy is a statement of its own, in order
 rule guesses the outer loop's bound from an inner loop that shifts a word
 the outer loop carries (`bound`, rule 3). Each iteration's top has its
 own mark and header, once. An unrolled function of more than
-`MAX_UNROLLED` (4,000) instructions is refused (`Unstructured`): the
+`embed::MAX_UNROLLED` instructions is refused (`Unstructured`): the
 stated relation holds the whole store at every iteration's top, so a
-nested unrolling of 33 by 33 iterations does not fit (the suite's `gcd`:
-6,295 instructions; lifted with the limit raised, 6,220 ancillas, 1,188
-marks, 15,085 R-MIR instructions, 7.5 GB peak memory and 23 s to lift).
+nested unrolling of 33 by 33 iterations does not fit. The suite's `gcd`
+(its refusal is pinned in `tests/support/suite.rs`), lifted once by hand
+with the limit raised (2026-11-05): 6,220 ancillas, 1,188 marks, 15,085
+R-MIR instructions, 7.5 GB peak memory and 23 s to lift; the interpreter
+took about 19 s a run. An inner copy that lifts in place inside an
+unrolled loop lifts, but the structural check refuses in-place and
+unrolled loops together (`lift_struct`), so it has no certificate yet.
 The price: an unrolled loop costs its body's
 ancillas `n` times, and its nested arms (each iteration inside the one
 before) make long programs; the longest (`modexp16` of the suite) need

@@ -108,10 +108,8 @@ impl Lifted {
 
 /// The most instructions (phis and terminators counted) an unrolled
 /// function may have: the stated relation holds every store variable at
-/// every iteration's top, so its size is about the square of the
-/// unrolling's, and a nested unrolling of 33 by 33 iterations (gaps'
-/// `refused_nested`, the suite's `gcd`) does not fit: `gcd`, lifted with
-/// a larger limit, took 7.5 GB and 23 s (crate README).
+/// every iteration's top, so its size grows with the square of the
+/// unrolling's (the crate README gives the suite's `gcd`, refused by it).
 pub const MAX_UNROLLED: usize = 4_000;
 
 /// What the bound rules are, for a refusal (`crate::bound`).
@@ -136,6 +134,7 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
             ),
         })?;
         g = unroll::unroll(&g, &lp, times)?;
+        sized(&g, &f.name)?;
         plan.push(Unrolled { block, times });
     }
     loop {
@@ -146,19 +145,7 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
         // the instructions of each attempt, unrolled, charged once
         // (recant-meter, scripts/ship/tiers.md); an attempt past the size
         // limit lifts nothing
-        let insts: usize = g
-            .blocks
-            .iter()
-            .map(|b| b.phis.len() + b.insts.len() + 1)
-            .sum();
-        if insts > MAX_UNROLLED {
-            return Err(Error::Unstructured {
-                func: f.name.clone(),
-                msg: format!(
-                    "the unrolled function has {insts} instructions, more than the lifter's limit of {MAX_UNROLLED}"
-                ),
-            });
-        }
+        let insts = sized(&g, &f.name)?;
         recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
         let (e, at) = match build(&g, plan.clone()) {
             Ok(l) => return Ok(l),
@@ -199,6 +186,25 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
             });
         }
     }
+}
+
+/// The instructions of the unrolled function `g` (phis and terminators
+/// counted), or its refusal past [`MAX_UNROLLED`].
+fn sized(g: &Function, func: &str) -> Result<usize, Error> {
+    let insts: usize = g
+        .blocks
+        .iter()
+        .map(|b| b.phis.len() + b.insts.len() + 1)
+        .sum();
+    if insts > MAX_UNROLLED {
+        return Err(Error::Unstructured {
+            func: func.to_string(),
+            msg: format!(
+                "the unrolled function has {insts} instructions, more than the lifter's limit of {MAX_UNROLLED}"
+            ),
+        });
+    }
+    Ok(insts)
 }
 
 /// Lift `f`, whose loops in `unrolled` are unrolled already; on a failure,

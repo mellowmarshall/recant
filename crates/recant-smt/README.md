@@ -859,9 +859,16 @@ placed pair is a lemma (`backend_rules::flow_lemma`, claim
 every register and two data words free) with the condition register as
 the path says, the run reaches the path's end with every register and
 data word unchanged, or stops with `TCome`. `backend_flow` is trusted code
-in the same way as `backend_terms`; `flows::tier2_near_misses_of_the_flows_are_refused`
-pins it with wrong templates, operands, labels and branch offsets near
-and far, and `flows::wrong_flow_templates_are_refuted` the lemma.
+in the same way as `backend_terms`. The tests pin it:
+`flows::near_misses_of_the_flows_are_refused` (Tier 1) and
+`flows::tier2_near_misses_of_the_far_flows_are_refused` with wrong
+templates, operands, labels and branch offsets, near and far;
+`flows::wrong_facts_are_refused` with the straight-line check's facts
+changed so that only the composition can refuse them (a conditional jump
+whose condition and both landings are negated together: the landing
+check; one landing negated: the polarity check; a conditional entry and
+every jump to it negated together: the assertion check); and
+`flows::wrong_flow_templates_are_refuted` the lemma.
 
 **Left for slice 2b (#160).** `backend-back-sim` running statements and
 branch pairs as their effect; the call summaries and the conditional

@@ -63,6 +63,11 @@ pub struct Report {
     /// The placed flow instances whose paths the check relies on
     /// ([`crate::backend_rules::flow_lemma`]).
     pub flow_lemmas: BTreeSet<Placed>,
+    /// What the straight-line check found of each block, which the flow
+    /// check composes ([`crate::backend_flow::check`]).
+    pub facts: Facts,
+    /// The codes checked.
+    pub targets: Vec<Target>,
 }
 
 /// The code of one statement, checked: from its first word, with BR 0,
@@ -165,6 +170,8 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
     let (n, lemmas) = crate::backend_flow::check(m, p, &targets, &ck.facts)?;
     ck.out.flows = n;
     ck.out.flow_lemmas = lemmas;
+    ck.out.facts = ck.facts;
+    ck.out.targets = targets;
     Ok(ck.out)
 }
 

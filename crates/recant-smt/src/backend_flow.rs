@@ -154,6 +154,11 @@ pub fn jumps(lemmas: &BTreeSet<Placed>) -> Jumps {
 /// case with its end ([`jumps`]).
 pub type Jumps = std::collections::BTreeMap<u32, (Option<recant_emu::isa::Reg>, Vec<(When, u32)>)>;
 
+/// The words of template `name`'s first piece.
+fn len(name: &str) -> u32 {
+    flow(name).map_or(0, |f| f.pieces[0].len() as u32)
+}
+
 /// Where a path from a block's tail ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum End {
@@ -375,6 +380,9 @@ impl Flows<'_> {
             heads.push(h);
         }
         let all: BTreeSet<u32> = heads.iter().copied().collect();
+        if all.len() != heads.len() {
+            return Err("two blocks start at one index".into());
+        }
         let calls = code
             .blocks
             .iter()
@@ -400,7 +408,7 @@ impl Flows<'_> {
                         if i.k != s {
                             return Err(format!("main's stack starts at {}, not {s}", i.k));
                         }
-                        1
+                        len("main-start")
                     }
                     _ => {
                         let pc = self.label(&t.entry())?;
@@ -409,7 +417,7 @@ impl Flows<'_> {
                         if i.labels != [t.entry()] || i.k != if calls { LINK_WORDS } else { 0 } {
                             return Err(format!("the entry {i:?}"));
                         }
-                        pc + if calls { 3 } else { 1 }
+                        pc + len(name)
                     }
                 };
                 if heads[k] != at {

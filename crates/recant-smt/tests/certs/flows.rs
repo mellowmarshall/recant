@@ -11,10 +11,10 @@ use recant_backend::rules::flows::{FLOWS, Flow};
 use recant_backend::{Compiled, compile};
 use recant_emu::encoding::{decode, encode};
 use recant_emu::isa::{Instr, Off26};
-use recant_mir::ir::Module;
+use recant_mir::ir::{Label, Link, Module};
 use recant_mir::lower::lower;
 use recant_mir::wf;
-use recant_smt::backend_flow::Placed;
+use recant_smt::backend_flow::{Facts, Placed, check as flow_check};
 use recant_smt::backend_rules::flow_lemma;
 use recant_smt::backend_struct::check;
 use recant_smt::cert::{self, Certificate, Outcome};
@@ -312,5 +312,76 @@ fn wrong_flow_templates_are_refuted() {
             v.outcome
         );
         println!("refuted: {name} path {path} to {to:?}");
+    }
+}
+
+/// Near misses of the composition alone: the straight-line check's facts
+/// changed so that every instance and word still fits. A conditional
+/// jump's condition negated with both its landings' (the code would
+/// branch to the wrong block, the polarities agree: the landing check
+/// refuses it); one landing's negated (the polarity check); a conditional
+/// entry's negated with every jump to it (the assertion check). Each is
+/// refused, and the program's own facts pass.
+#[test]
+fn wrong_facts_are_refused() {
+    let progs = programs();
+    let (m, p) = progs
+        .iter()
+        .find(|(m, _)| {
+            let blocks = &m.main.blocks;
+            blocks.iter().any(|b| matches!(b.tail, Link::Fork(_)))
+                && blocks.iter().any(|b| matches!(b.head, Link::Fork(_)))
+        })
+        .expect("a main with a conditional jump and entry");
+    let c = wf::check(m).expect("checked");
+    let r = check(&c, p).expect("passes");
+    let ok = flow_check(m, p, &r.targets, &r.facts);
+    assert!(ok.is_ok(), "{ok:?}");
+    let blocks = &m.main.blocks;
+    let lands = |ls: &[Label], head: bool| -> Vec<usize> {
+        (0..blocks.len())
+            .filter(|k| {
+                let link = if head {
+                    &blocks[*k].head
+                } else {
+                    &blocks[*k].tail
+                };
+                link.labels().iter().any(|l| ls.contains(l))
+            })
+            .collect()
+    };
+    let flip = |facts: &mut Facts, k: usize, tail: bool| {
+        let f = facts.get_mut(&("main".to_string(), k)).expect("facts");
+        let side = if tail { &mut f.tail } else { &mut f.head };
+        *side = side.map(|b| !b);
+    };
+    let jump = (0..blocks.len())
+        .find(|k| matches!(blocks[*k].tail, Link::Fork(_)))
+        .expect("a fork tail");
+    let entry = (0..blocks.len())
+        .find(|k| matches!(blocks[*k].head, Link::Fork(_)))
+        .expect("a fork head");
+    let mut misses: Vec<(&str, Facts)> = Vec::new();
+    let mut f = r.facts.clone();
+    flip(&mut f, jump, true);
+    for d in lands(blocks[jump].tail.labels(), true) {
+        flip(&mut f, d, false);
+    }
+    misses.push(("a conditional jump and its landings negated", f));
+    let mut f = r.facts.clone();
+    let d = lands(blocks[jump].tail.labels(), true)[0];
+    flip(&mut f, d, false);
+    misses.push(("one landing negated", f));
+    let mut f = r.facts.clone();
+    flip(&mut f, entry, false);
+    for s in lands(blocks[entry].head.labels(), false) {
+        flip(&mut f, s, true);
+    }
+    misses.push(("a conditional entry and its jumps negated", f));
+    for (what, facts) in &misses {
+        match flow_check(m, p, &r.targets, facts) {
+            Ok(_) => panic!("{what}: passed"),
+            Err(e) => println!("refused: {what}: {e}"),
+        }
     }
 }

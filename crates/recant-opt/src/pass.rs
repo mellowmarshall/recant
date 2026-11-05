@@ -9,6 +9,7 @@ use crate::sample;
 use crate::synth::{self, Step};
 use recant_mir::ir::{Instr, Module, Proc, Value};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// A procedure of a module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,8 +68,9 @@ pub enum Method {
 pub struct Candidate {
     /// How it was made.
     pub method: Method,
-    /// The module with the region rewritten.
-    pub module: Module,
+    /// The module with the region rewritten (shared with its cost,
+    /// `crate::cost::Costed::changed`).
+    pub module: Arc<Module>,
     /// The region's new instructions.
     pub code: Vec<Instr>,
     /// The value each slot ends with in them.
@@ -137,7 +139,7 @@ pub fn rewrite(m: &Module, place: Place, r: &Region, method: Method, steps: &[St
     emit::rename_rest(b, at, &map);
     Candidate {
         method,
-        module: out,
+        module: Arc::new(out),
         code,
         ends,
     }
@@ -197,14 +199,15 @@ fn run(
     seen: &mut dyn FnMut(&Module, &Candidate),
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    let mut cur = m.clone();
     if recant_mir::wf::check(m).is_err() {
-        return (cur, Vec::new());
+        return (m.clone(), Vec::new());
     }
     let mut log = Vec::new();
-    let Some(mut base) = cost::costed(&cur) else {
-        return (cur, log);
+    let Some(mut base) = cost::costed(m) else {
+        return (m.clone(), log);
     };
+    // the module the candidates rewrite, shared with `base`'s check
+    let mut cur = Arc::new(m.clone());
     for place in Place::all(m) {
         // the last region first, so the earlier ones keep their indices
         for r in regions(&cur, place).into_iter().rev() {
@@ -242,5 +245,6 @@ fn run(
             }
         }
     }
-    (cur, log)
+    drop(base);
+    (Arc::unwrap_or_clone(cur), log)
 }

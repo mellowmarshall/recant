@@ -429,3 +429,102 @@ fn two_changed_blocks() {
     }
     assert!(pairs >= 6, "{pairs} pairs");
 }
+
+/// The next base (`Kept::next`, issue #192): a chain of kept candidates,
+/// each renaming the value block `b` of `main` defines first to a fresh
+/// one, and each base checked against every single-block change, the old
+/// name taken by the next block (it is free) and the new name taken by it
+/// (it is not). The base's own module is unchanged (`Local(0)`).
+fn chain(m: &Module, what: &str, steps: usize) {
+    let mut k = kept(m);
+    let mut cur = std::sync::Arc::new(m.clone());
+    let n = m.main.blocks.len();
+    for step in 0..steps {
+        let b = step % n;
+        let Some(&old) = cur.main.blocks[b].head.values().first() else {
+            continue;
+        };
+        let new = Value(20_000 + step as u32);
+        let mut c = (*cur).clone();
+        rename(&mut c, b, old, new);
+        let c = std::sync::Arc::new(c);
+        let (checked, path) = k.recheck(&c, None);
+        assert_eq!(path, Path::Local(1), "{what}: step {step}");
+        k = k.next(&checked.expect("a fresh name passes"), c.clone());
+        cur = c;
+        let what = format!("{what}: step {step}");
+        assert_eq!(agree(&k, &cur, None, &what), (true, Path::Local(0)));
+        if n > 1 {
+            let next = (b + 1) % n;
+            if let Some(&theirs) = cur.main.blocks[next].head.values().first() {
+                for (name, ok) in [(old, true), (new, false)] {
+                    let mut p = (*cur).clone();
+                    rename(&mut p, next, theirs, name);
+                    let got = agree(&k, &p, None, &what);
+                    assert_eq!(got, (ok, Path::Local(1)), "{what}: {name:?}");
+                }
+            }
+        }
+        for blk in 0..n {
+            for c in changes(&cur, None, blk) {
+                agree(&k, &c, None, &what);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chain_of_kept_candidates_agrees() {
+    chain(&looped(), "sum_loop", 6);
+    for (i, case) in programs(0x1920_0192, 12).iter().enumerate() {
+        chain(&module(&case.src), &format!("program {i}"), 4);
+    }
+}
+
+#[test]
+fn the_next_base_after_a_whole_check_agrees() {
+    // a candidate with one block more is checked whole; the next base
+    // builds that procedure's index again
+    let m = looped();
+    let k = kept(&m);
+    let mut c = m.clone();
+    let last = c.main.blocks.len() - 1;
+    let extra = c.main.blocks[last].clone();
+    c.main.blocks.push(extra);
+    let c = std::sync::Arc::new(c);
+    let (checked, path) = k.recheck(&c, None);
+    assert_eq!(path, Path::Whole(Whole::Blocks));
+    if let Ok(checked) = checked {
+        let k = k.next(&checked, c.clone());
+        for blk in 0..c.main.blocks.len() {
+            for p in changes(&c, None, blk) {
+                agree(&k, &p, None, "after whole");
+            }
+        }
+    }
+    // the table's procedures keep their indices: a change of one checks
+    // the same against the next base as against a fresh one
+    let mut c = m.clone();
+    let b = longest(&m);
+    rename(&mut c, b, head_value(&m, b), Value(8100));
+    let c = std::sync::Arc::new(c);
+    let (checked, _) = k.recheck(&c, None);
+    let next = k.next(&checked.expect("passes"), c.clone());
+    for i in 0..c.procs.len() {
+        for blk in 0..c.procs[i].blocks.len() {
+            for p in changes(&c, Some(i), blk) {
+                agree(&next, &p, Some(i), "a table procedure");
+            }
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "`c` checks `m`")]
+fn the_next_base_is_the_checked_module() {
+    let m = looped();
+    let k = kept(&m);
+    let c = std::sync::Arc::new(m.clone());
+    let (checked, _) = k.recheck(&m, None);
+    let _ = k.next(&checked.expect("passes"), c);
+}

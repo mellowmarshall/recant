@@ -164,6 +164,13 @@ impl<T> Once<T> {
         Once(OnceLock::new())
     }
 
+    /// The value, when it is built (the reader is charged its building).
+    pub fn get(&self) -> Option<&T> {
+        let (v, w) = self.0.get()?;
+        charge_all(w);
+        Some(v)
+    }
+
     /// The value, built by `f` on the first call.
     pub fn get_or_init(&self, f: impl FnOnce() -> T) -> &T {
         let mut built = false;

@@ -11,7 +11,10 @@
 //! compiles the whole module where the counts kept may not be the whole
 //! compile's). The candidate's well-formedness is checked on its changed
 //! blocks only (`recant_mir::wf::Kept`, issue #189), with the whole
-//! check's verdict. Energy for the adiabatic target
+//! check's verdict. A candidate's module is shared with its cost (an
+//! `Arc`), so a kept candidate becomes the next base with no copy, and
+//! with the value indices of its check updated on its changed blocks
+//! only (`wf::Kept::next`, issue #192). Energy for the adiabatic target
 //! is not a cost here: until the simulation gate (#23) closes, any energy
 //! figure is UNCALIBRATED.
 //!
@@ -30,6 +33,7 @@ use recant_backend::size::Sizes;
 use recant_backend::spill::V;
 use recant_mir::ir::{Expr, Instr, Module, UpdateOp, Value};
 use recant_mir::wf;
+use std::sync::Arc;
 
 /// A module's cost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,18 +93,19 @@ pub struct Costed {
 /// [`of`], with the sizes (`None` when the module is not well formed).
 pub fn costed(m: &Module) -> Option<Costed> {
     let c = wf::check(m).ok()?;
-    Some(Costed::new(&c, Sizes::of(&c).ok()))
+    let sizes = Sizes::of(&c).ok();
+    Some(Costed::new(&c, sizes, c.kept()))
 }
 
 impl Costed {
-    fn new(c: &wf::Checked, sizes: Option<Sizes>) -> Costed {
+    fn new(c: &wf::Checked, sizes: Option<Sizes>, kept: wf::Kept) -> Costed {
         Costed {
             cost: Cost {
                 rmir: rmir(c.module()),
                 pisa: sizes.as_ref().map(Sizes::len),
             },
             sizes,
-            kept: c.kept(),
+            kept,
         }
     }
 
@@ -119,13 +124,15 @@ impl Costed {
     /// procedure at `place` (`None` when `m` is not well formed): the same
     /// cost as [`costed`] gives, with only that procedure's blocks that
     /// may change emitted again when that is exact (`recant_backend::size`).
-    pub fn changed(&self, m: &Module, place: Place) -> Option<Costed> {
+    /// The result shares `m`.
+    pub fn changed(&self, m: &Arc<Module>, place: Place) -> Option<Costed> {
         let c = self.check(m, place).0.ok()?;
         let sizes = match &self.sizes {
             Some(s) => s.recount(&c, place.index()),
             None => Sizes::of(&c),
         };
-        Some(Costed::new(&c, sizes.ok()))
+        let kept = self.kept.next(&c, Arc::clone(m));
+        Some(Costed::new(&c, sizes.ok(), kept))
     }
 }
 

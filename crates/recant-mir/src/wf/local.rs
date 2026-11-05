@@ -30,6 +30,15 @@
 //!    the arity of each link) read one block only, so the unchanged
 //!    blocks keep them.
 //!
+//! **The next base** ([`Kept::next`], issue #192): a candidate that is
+//! kept becomes the module the next candidates are checked against. Its
+//! [`Kept`] shares the candidate's module (no copy), and each value index
+//! of the old one that is built: as it is for a procedure whose
+//! [`ProcInfo`] is the same, and else updated on the blocks whose
+//! lifetimes are not the same `Arc` ([`moved`]), which gives
+//! [`defining_blocks`] of the new procedure exactly (both are well formed,
+//! so each value is defined in one block).
+//!
 //! So the candidate is well formed exactly when each changed block passes
 //! the per-block rules and its links' arity, the changed blocks define no
 //! value twice among them, and none of their values is defined by an
@@ -51,8 +60,9 @@ pub struct Kept {
     /// Its table's procedures, then `main`.
     infos: Vec<Arc<ProcInfo>>,
     /// The block that defines each value, by procedure (as `infos`), built
-    /// when first needed (and shared by the clones).
-    index: Arc<Vec<Once<HashMap<Value, usize>>>>,
+    /// when first needed (and shared by the clones, and by the next base
+    /// for a procedure that it keeps).
+    index: Vec<Arc<Once<HashMap<Value, usize>>>>,
 }
 
 impl fmt::Debug for Kept {
@@ -92,12 +102,17 @@ pub enum Path {
 impl Checked<'_> {
     /// What the check found out, to check candidates against this module.
     pub fn kept(&self) -> Kept {
-        let infos: Vec<Arc<ProcInfo>> = self.procs.iter().chain([&self.main]).cloned().collect();
+        let infos = self.infos();
         Kept {
             base: Arc::new(self.module.clone()),
-            index: Arc::new(infos.iter().map(|_| Once::new()).collect()),
+            index: infos.iter().map(|_| Arc::new(Once::new())).collect(),
             infos,
         }
+    }
+
+    /// Its table's procedures' infos, then `main`'s.
+    fn infos(&self) -> Vec<Arc<ProcInfo>> {
+        self.procs.iter().chain([&self.main]).cloned().collect()
     }
 }
 
@@ -167,7 +182,66 @@ fn defining_blocks(info: &ProcInfo) -> HashMap<Value, usize> {
     out
 }
 
+/// [`defining_blocks`] of `new`, from `ix`, that of `old`: the two are
+/// well formed, with as many blocks, and each block whose lifetimes are
+/// the same `Arc` in both defines the same values.
+fn moved(ix: &HashMap<Value, usize>, old: &ProcInfo, new: &ProcInfo) -> HashMap<Value, usize> {
+    let pairs = old.lifetimes.iter().zip(&new.lifetimes).enumerate();
+    let differ: Vec<(usize, _, _)> = pairs
+        .filter(|(_, (a, b))| !Arc::ptr_eq(a, b))
+        .map(|(k, (a, b))| (k, a, b))
+        .collect();
+    let mut out = ix.clone();
+    for (k, a, _) in &differ {
+        for v in a.keys() {
+            if out.get(v) == Some(k) {
+                out.remove(v);
+            }
+        }
+    }
+    for (k, _, b) in &differ {
+        out.extend(b.keys().map(|v| (*v, *k)));
+    }
+    out
+}
+
 impl Kept {
+    /// What the check `c` of the module `m` found out, as
+    /// [`Checked::kept`] gives, sharing `m` (no copy) and this base's
+    /// value indices that are built (module docs: the next base).
+    ///
+    /// # Panics
+    ///
+    /// When `c` is not the check of `m` itself.
+    pub fn next(&self, c: &Checked, m: Arc<Module>) -> Kept {
+        assert!(std::ptr::eq(c.module, &*m), "`c` checks `m`");
+        let infos = c.infos();
+        let index = infos
+            .iter()
+            .enumerate()
+            .map(|(j, new)| {
+                let (Some(old), Some(ix)) = (self.infos.get(j), self.index.get(j)) else {
+                    return Arc::new(Once::new());
+                };
+                if Arc::ptr_eq(old, new) {
+                    return Arc::clone(ix);
+                }
+                let next = Once::new();
+                if let Some(ix) = ix.get()
+                    && old.lifetimes.len() == new.lifetimes.len()
+                {
+                    next.get_or_init(|| moved(ix, old, new));
+                }
+                Arc::new(next)
+            })
+            .collect();
+        Kept {
+            base: m,
+            infos,
+            index,
+        }
+    }
+
     /// Check `m` as a candidate that changes the procedure at `proc`
     /// (`None` is `main`) of the kept module: the verdict and the
     /// [`Checked`] of [`super::check`] (on a refusal, the errors may name

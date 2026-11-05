@@ -28,43 +28,37 @@ fn all() -> Vec<Built> {
     all
 }
 
+/// The program `if x == 0 then .. else .. fi ..` of `arms`, its blocks
+/// laid out entry, join, else, then when `reorder` (as recant-backend's
+/// tests/far.rs does: block order is layout only, and then no label falls
+/// through).
+fn build(arms: &str, reorder: bool) -> (Module, Compiled) {
+    let p = recant_syntax::parse(&format!("x y\nprocedure main\n  {arms}\n")).expect("parses");
+    let mut m = lower(&p).expect("lowers");
+    if reorder {
+        let b = std::mem::take(&mut m.main.blocks);
+        let [entry, then, other, join] = <[_; 4]>::try_from(b).expect("four blocks");
+        m.main.blocks = vec![entry, join, other, then];
+    }
+    let compiled = compile(&wf::check(&m).expect("checked")).expect("compiles");
+    (m, compiled)
+}
+
 /// Programs whose `if` arm is past a `BNZ`/`CBNZ` offset: each far form,
-/// with the other label falling through or not (an `if` laid out entry,
-/// join, else, then, as recant-backend's tests/far.rs does: block order
-/// is layout only), and the near layout of that order.
+/// with the other label falling through or not ([`build`]).
 fn far_programs() -> Vec<(Module, Compiled)> {
-    let fill = |n| vec!["y += 1"; n].join("; ");
-    let srcs = [
-        (
-            format!("if x == 0 then {} else skip fi x == 0", fill(32_770)),
-            false,
-        ),
-        (
-            format!("if x == 0 then skip else {} fi x == 0", fill(32_770)),
-            false,
-        ),
-        (
-            format!("if x == 0 then skip else {} fi y == 0", fill(32_770)),
-            true,
-        ),
-        (
-            format!("if x == 0 then skip else {} fi y == 0", fill(3)),
-            true,
-        ),
-    ];
-    srcs.iter()
-        .map(|(s, reorder)| {
-            let p = recant_syntax::parse(&format!("x y\nprocedure main\n  {s}\n")).expect("parses");
-            let mut m = lower(&p).expect("lowers");
-            if *reorder {
-                let b = std::mem::take(&mut m.main.blocks);
-                let [entry, then, other, join] = <[_; 4]>::try_from(b).expect("four blocks");
-                m.main.blocks = vec![entry, join, other, then];
-            }
-            let compiled = compile(&wf::check(&m).expect("checked")).expect("compiles");
-            (m, compiled)
-        })
-        .collect()
+    let fill = vec!["y += 1"; 32_770].join("; ");
+    vec![
+        build(&format!("if x == 0 then {fill} else skip fi x == 0"), false),
+        build(&format!("if x == 0 then skip else {fill} fi x == 0"), false),
+        build(&format!("if x == 0 then skip else {fill} fi y == 0"), true),
+    ]
+}
+
+/// The near program in which no label falls through: a `jump` beside each
+/// conditional pair.
+fn no_fall_through() -> (Module, Compiled) {
+    build("if x == 0 then skip else y += 1; y += 2 fi y == 0", true)
 }
 
 /// The flow instances of the programs by template, and the placed pairs.
@@ -120,7 +114,8 @@ fn every_flow_instance_matches_and_composes() {
 #[ignore = "tier2"]
 fn tier2_far_forms_match_and_compose() {
     let _budget = recant_meter::budget!();
-    let far = far_programs();
+    let mut far = far_programs();
+    far.push(no_fall_through());
     let (by, _) = flows(&far);
     println!("far flows: {by:?}");
     for name in ["far-jump", "far-jump-or", "far-entry", "far-entry-or"] {
@@ -161,16 +156,30 @@ fn with_flow<'a>(all: &'a [(Module, Compiled)], name: &str) -> (&'a Module, &'a 
 /// Near misses: instances that cite the wrong template or operands, and
 /// code that is not the instances' (a branch off by one, a far offset off
 /// by one, a call's return offset off by one, `main`'s stack start moved).
-/// Each is refused by the structural check.
+/// Each is refused by the structural check: the near programs here, the
+/// far forms too in [`tier2_near_misses_of_the_far_flows_are_refused`].
+#[test]
+fn near_misses_of_the_flows_are_refused() {
+    let mut progs = programs();
+    progs.push(no_fall_through());
+    refuse(&progs, false);
+}
+
 #[test]
 #[ignore = "tier2"]
-fn tier2_near_misses_of_the_flows_are_refused() {
+fn tier2_near_misses_of_the_far_flows_are_refused() {
     let _budget = recant_meter::budget!();
     let mut progs = programs();
     progs.extend(far_programs());
+    progs.push(no_fall_through());
+    refuse(&progs, true);
+}
+
+/// The near misses on `progs` (the far ones when `far`), each refused.
+fn refuse(progs: &[(Module, Compiled)], far: bool) {
     let mut misses: Vec<(String, &Module, Compiled)> = Vec::new();
     let mut edit = |what: &str, name: &str, f: &dyn Fn(&mut Compiled, usize)| {
-        let (c, p, i) = with_flow(&progs, name);
+        let (c, p, i) = with_flow(progs, name);
         let mut p = p.clone();
         f(&mut p, i);
         misses.push((format!("{what} ({name})"), c, p));
@@ -206,13 +215,15 @@ fn tier2_near_misses_of_the_flows_are_refused() {
     edit("its stack start + 1", "main-start", &|p, i| {
         p.flows[i].inst.k += 1
     });
-    edit("far: cited as a near cond-jump", "far-jump", &|p, i| {
-        let f = &mut p.flows[i].inst;
-        f.flow = "cond-jump".into();
-        f.labels.truncate(2);
-    });
+    if far {
+        edit("far: cited as a near cond-jump", "far-jump", &|p, i| {
+            let f = &mut p.flows[i].inst;
+            f.flow = "cond-jump".into();
+            f.labels.truncate(2);
+        });
+    }
     let word = |name: &str, piece: usize, line: u32, by: i32| {
-        let (c, p, i) = with_flow(&progs, name);
+        let (c, p, i) = with_flow(progs, name);
         let f = &p.flows[i].inst;
         let lines = f
             .piece_with(piece, &|_, _, n| n.to_string())
@@ -233,9 +244,12 @@ fn tier2_near_misses_of_the_flows_are_refused() {
     misses.push(word("jump", 1, 0, -1));
     misses.push(word("cond-jump", 0, 0, 1));
     misses.push(word("cond-entry", 1, 0, 1));
-    misses.push(word("far-jump", 0, 3, 1));
-    misses.push(word("far-entry", 1, 1, 1));
-    misses.push(word("far-jump-or", 0, 0, 1));
+    if far {
+        misses.push(word("far-jump", 0, 3, 1));
+        misses.push(word("far-entry", 1, 1, 1));
+        misses.push(word("far-jump-or", 0, 0, 1));
+        misses.push(word("far-entry-or", 1, 3, -1));
+    }
     misses.push(word("call", 0, 2, 1));
     misses.push(word("exit", 0, 0, 1));
     misses.push(word("main-start", 0, 0, -1));
@@ -252,7 +266,8 @@ fn tier2_near_misses_of_the_flows_are_refused() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn backend_flow_lemmas_are_proved() {
     let (_, mut lemmas) = near();
-    let far = far_programs();
+    let mut far = far_programs();
+    far.push(no_fall_through());
     lemmas.extend(flows(&far).1);
     let certs: Vec<Certificate> = lemmas
         .iter()
@@ -269,7 +284,7 @@ fn backend_flow_lemmas_are_proved() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn wrong_flow_templates_are_refuted() {
     let (_, mut lemmas) = near();
-    lemmas.extend(flows(&far_programs()).1);
+    lemmas.extend(flows(&[no_fall_through()]).1);
     let z3 = crate::support::z3();
     type At = Option<(usize, usize)>;
     let wrongs: [(&str, usize, At); 3] = [

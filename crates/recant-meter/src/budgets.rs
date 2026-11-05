@@ -176,7 +176,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[(Unit::Parse, 990_000), (Unit::Compile, 130_000)],
     ),
     (
-        "tier2_near_misses_of_the_flows_are_refused",
+        "tier2_near_misses_of_the_far_flows_are_refused",
         &[
             (Unit::Parse, 1_000_000),
             (Unit::Compile, 290_000),

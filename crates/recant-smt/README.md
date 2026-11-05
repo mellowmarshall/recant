@@ -819,9 +819,65 @@ the path's end, unchanged, under its case of the condition register. Z3
 is left with what needs a relation, not a template: the call summaries
 (the callee's entry and exit relation on r30, r31 and the stack, at every
 call depth), the come-froms of a conditional entry (their `TCome` stop is
-the claim's), the condition code, and the claim itself at each block
-start. `backend-back-sim` runs every word (a backward run from a span's
-effect does not fold back to the start's words).
+the claim's), and the claim itself at each block start.
+
+**Condition code as spans** (#183). The head and tail condition code is a
+span too (`Effect::Cond`): a tail's code takes the condition register from
+0 to the word of the fork's condition (or its negation, as the
+straight-line check found), a head's from that word to 0. The hook runs a
+tail's span only when the register is 0, and a head's only when the
+register holds the condition's word on the homes as the same term (the
+tail's, carried unchanged by the branch pair); else every word runs.
+
+**`backend-back-sim` by effect** (#183). The backward run undoes each
+span as its effect (`sim_back`, `sim_call::effect`): at a span's end, with
+the machine as the span's start needs, an update `x op= e` becomes
+`x op' e` with `op'` the encoding's own undoing operator
+(`rmir_word::undoing`, which the `folds` test proves), a swap swaps again,
+and condition code clears or sets the condition register the other way.
+An update that reads the home it updates is not undone this way (every
+word runs). The forward and backward runs share `rmir_word::Known`, so an
+undo gives back the word before as the same term, and Z3 has no algebra to
+do. What makes it sound: each rule instance also has a **backward lemma**
+(`backend_rules::back_lemma`, claim `BackendRuleBack`): from the machine its
+meaning leaves at the code's end (from any machine with the temporaries
+0), the backward run reaches the code's first word, on every path, with
+that machine again. The structural check composes the forward meanings
+to the span's effect, so the backward run of a span's words from any
+machine at its end is the effect undone. A `backend-back-sim` certificate
+carries the backward lemmas, and the forward rule and flow lemmas of the
+forward run it starts from. The word-by-word form
+(`sim_backend::backend_back_words`) runs in the audit. Before this,
+`qr_rounds_a` timed out when the backward run went word by word from a
+span's effect: each update's word was a new defined name, so the backward
+words built `(x + e) - e` and the like as nested terms over the rotations
+(`rotlv` runs a branch loop), and Z3 had to search the algebra back; the
+shared fold table removes that work.
+
+**What still uses Z3, and why** (#183):
+- **The lemmas** (rule, backward rule, flow): each proved once per
+  instance, cached.
+- **The call summaries.** A call is replaced by the callee's entry and
+  exit relation: the homes hold the R-MIR call's words, r31 holds
+  `(c - e) - L` for the link `L` at entry, r30 is back at a base that is
+  `main`'s stack start or the caller's base plus `LINK_WORDS`, and the
+  stack above it is 0, at every depth, by induction over the run. This is
+  a relation between the R-MIR call's free outcomes and the machine,
+  with a free link and base, not a fact about a piece of code: the `call`,
+  `entry*` and `exit*` templates fix the words and operands, but no
+  template can state the callee's whole relation. Z3 checks each site's
+  entry obligation and the exit relation the claim assumes.
+- **The come-froms of a conditional entry** (`cond-entry`, `far-entry`,
+  `far-entry-or`). Their `TCome` stop is part of the claim, and the
+  backward claim starts from the stop's machine; the flow lemma states
+  only that a stop happens, not the instruction or the machine it stops
+  with, so these words run on the encoding.
+- **Backward, the branch pairs.** The flow lemmas are forward paths. A
+  backward run of a pair enters it from its landing, where a `CBNZ` acts
+  as a branch and the `BNZ` as a come-from; the table does not state those
+  paths, so they run word by word.
+- **The claim at each block start** (the relation of the homes), and each
+  segment's guards against the R-MIR run.
 
 **The cross-check.** The whole-function `backend` and `backend-back` and
 the word-by-word `backend-sim` (`sim_backend::backend_words`) left the
@@ -874,10 +930,8 @@ check; one landing negated: the polarity check; a conditional entry and
 every jump to it negated together: the assertion check); and
 `flows::wrong_flow_templates_are_refuted` the lemma.
 
-**Left for slice 2b (#160).** `backend-back-sim` running statements and
-branch pairs as their effect; the call summaries and the conditional
-entries' come-froms without Z3; and the full audit run of the certificate
-cache.
+**Left (#160).** The backward branch-pair paths as template data, and
+the come-froms with a lemma that states the stop's machine.
 
 ## The structural lift check (`lift_rules`, `lift_struct`, `lift_cfg`, issue #178)
 

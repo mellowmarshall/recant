@@ -301,7 +301,7 @@ fn large_built_twice(which: Which) {
 /// limit, and so does `backend-back-sim`. `gcd`'s lift (#198): its
 /// structural check passes, but its bound lemma (33 outer iterations,
 /// each with its shift loop summarized, `recant_smt::llvm_summary`) is
-/// undecided at the attempt limit.
+/// undecided at the attempt limit (and past 300 s with no limit).
 const UNDECIDED: &[(&str, Claim)] = &[
     ("suite::arith::gcd", Claim::LiftStruct),
     ("suite::arith::fix16_div", Claim::BackendSim),

@@ -9,7 +9,9 @@
 //! that procedure's code that may change are emitted again, and the other
 //! blocks' and targets' counts are kept (`recant_backend::size`, which
 //! compiles the whole module where the counts kept may not be the whole
-//! compile's). Energy for the adiabatic target
+//! compile's). The candidate's well-formedness is checked on its changed
+//! blocks only (`recant_mir::wf::Kept`, issue #189), with the whole
+//! check's verdict. Energy for the adiabatic target
 //! is not a cost here: until the simulation gate (#23) closes, any energy
 //! figure is UNCALIBRATED.
 //!
@@ -80,23 +82,37 @@ pub struct Costed {
     /// The program's size by target (`None` when the backend refuses the
     /// module).
     sizes: Option<Sizes>,
+    /// What the module's check found out, to check a candidate.
+    kept: wf::Kept,
 }
 
 /// [`of`], with the sizes (`None` when the module is not well formed).
 pub fn costed(m: &Module) -> Option<Costed> {
     let c = wf::check(m).ok()?;
-    Some(Costed::new(m, Sizes::of(&c).ok()))
+    Some(Costed::new(&c, Sizes::of(&c).ok()))
 }
 
 impl Costed {
-    fn new(m: &Module, sizes: Option<Sizes>) -> Costed {
+    fn new(c: &wf::Checked, sizes: Option<Sizes>) -> Costed {
         Costed {
             cost: Cost {
-                rmir: rmir(m),
+                rmir: rmir(c.module()),
                 pisa: sizes.as_ref().map(Sizes::len),
             },
             sizes,
+            kept: c.kept(),
         }
+    }
+
+    /// The check of `m`, a candidate that changes the procedure at
+    /// `place` of this module: [`wf::check`]'s verdict and result, and how
+    /// it was checked (`wf::Kept::recheck`).
+    pub fn check<'m>(
+        &self,
+        m: &'m Module,
+        place: Place,
+    ) -> (Result<wf::Checked<'m>, Vec<wf::WfError>>, wf::Path) {
+        self.kept.recheck(m, place.index())
     }
 
     /// The cost of `m`, a module that differs from this one only in the
@@ -104,16 +120,12 @@ impl Costed {
     /// cost as [`costed`] gives, with only that procedure's blocks that
     /// may change emitted again when that is exact (`recant_backend::size`).
     pub fn changed(&self, m: &Module, place: Place) -> Option<Costed> {
-        let c = wf::check(m).ok()?;
-        let proc = match place {
-            Place::Proc(i) => Some(i),
-            Place::Main => None,
-        };
+        let c = self.check(m, place).0.ok()?;
         let sizes = match &self.sizes {
-            Some(s) => s.recount(&c, proc),
+            Some(s) => s.recount(&c, place.index()),
             None => Sizes::of(&c),
         };
-        Some(Costed::new(m, sizes.ok()))
+        Some(Costed::new(&c, sizes.ok()))
     }
 }
 

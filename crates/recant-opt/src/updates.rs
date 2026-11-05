@@ -26,7 +26,6 @@ use crate::rules::rules;
 use crate::sample;
 use crate::saturate::{self, Stop};
 use recant_mir::ir::{Expr, Instr, Module, Value};
-use recant_mir::wf;
 use std::collections::HashMap;
 
 /// What the pass did with one update.
@@ -236,7 +235,7 @@ fn run(
                 let cand = choice
                     .as_ref()
                     .and_then(|c| rewrite(&cur, place, k, at, c))
-                    .filter(|c| wf::check(&c.module).is_ok());
+                    .filter(|c| before.check(&c.module, c.place).0.is_ok());
                 if let Some(c) = cand {
                     seen(&cur, &c.module);
                     let (after, verdict) = admit(&before, &c);

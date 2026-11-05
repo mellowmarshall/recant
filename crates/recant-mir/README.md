@@ -83,6 +83,17 @@ arms of an `if` fork meet at one join, each on its own label; a loop is
 Then every cycle passes a loop exit on its false label, which spends one
 unit of iteration budget, so every run ends. The interpreter runs only checked modules (`wf::Checked`).
 
+A candidate that changes some blocks of one procedure of a checked module
+is checked on those blocks only (`wf::Kept::recheck`, #189), with the
+verdict and the `wf::Checked` of `wf::check`: when the store's width, the
+table's size and the procedure's number of blocks are kept, and each
+changed block keeps its links' kinds, labels and regions, the label maps
+and the structure are the module's, each unchanged block keeps its own
+rules, and the changed blocks are checked alone and against the values
+the other blocks define (from the kept lifetimes). Any other candidate is
+checked whole, with the reason (`wf::Whole`). The module docs
+(`wf/local.rs`) state the facts the local check relies on.
+
 ## Charge
 
 Slice 1 has two charge states. A value is *live* from its definition to its
@@ -118,6 +129,12 @@ program are one definition (`invert`).
   errors, a fork linked to a fork, a back edge from outside a loop's return
   part, `if` arms crossed, a loop with no exit or two, an unreached block):
   the check names each one.
+- `tests/recheck.rs`: the incremental check (`wf::Kept::recheck`) gives the
+  whole check's verdict and result on every single-block change of the
+  examples and of 60 generated programs (each value slot set to another
+  value, each value renamed, each instruction removed, each link one value
+  short); and the local path and each reason for the whole one are taken
+  where they should be.
 - `tests/differential.rs` (ignored by default: it needs Bend 2): 2000
   generated programs and the examples run on R-MIR and on core.bend's `exec`
   in Bend (`recant_syntax::corebend`), forward, backward after forward, and

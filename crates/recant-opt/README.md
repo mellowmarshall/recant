@@ -120,7 +120,9 @@ fixpoint pass and takes the whole compile wherever the shape, the
 layout, the calls, the far labels or a call offset could change (its
 docs, `size::Whole`). The test `costing` in recant-smt compares the two
 on every candidate of the real programs (Tier 2) and of the suite (an
-audit).
+audit). The candidate's well-formedness is checked on its changed blocks
+only (`Costed::check`, `recant_mir::wf::Kept`, #189), with the whole
+check's verdict and result; the same test compares the two.
 
 Energy for the adiabatic target is not a cost here. Until the simulation
 gate (#23) closes, every energy figure is UNCALIBRATED, and none is a

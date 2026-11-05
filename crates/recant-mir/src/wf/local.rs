@@ -1,0 +1,244 @@
+//! The incremental check (issue #189): a candidate that changes some blocks
+//! of one procedure of a checked module is checked on those blocks only,
+//! with the verdict and the [`Checked`] that [`super::check`] gives.
+//!
+//! **The model** ([`model`], the one check that decides the path): the
+//! candidate has the base's number of store variables and of table
+//! procedures, its other procedures' blocks are the base's, the changed
+//! procedure has as many blocks, and each block
+//! that differs keeps its head's and tail's shape (the kind of link, its
+//! labels and, for a fork, its region; a fork's condition and every
+//! link's values may change). Outside it the whole check runs, with the
+//! reason ([`Whole`]).
+//!
+//! **The facts kept**, from the base's check, that the local check relies
+//! on: the base is well formed (a [`Kept`] is made only from a
+//! [`Checked`]), so its other procedures, which the model finds unchanged,
+//! keep their [`ProcInfo`]s; and in the changed procedure:
+//!
+//! 1. the label maps, `begin` and `end` and the structure: they read only
+//!    the links' shapes, which the model keeps, so they are the base's,
+//!    and so is every rule of `links` but the arity, and the whole of
+//!    [`crate::regions`];
+//! 2. the lifetimes: in a well-formed procedure every defined value is
+//!    consumed once, in its own block, so each block's lifetimes are its
+//!    defined values. So the unchanged blocks keep theirs, and the values
+//!    they define are those of the kept index (each value's block, built
+//!    from the lifetimes when a candidate is first checked against this
+//!    module) whose block is not a changed one;
+//! 3. the per-block rules (linearity, reads, call targets and arity, and
+//!    the arity of each link) read one block only, so the unchanged
+//!    blocks keep them.
+//!
+//! So the candidate is well formed exactly when each changed block passes
+//! the per-block rules and its links' arity, the changed blocks define no
+//! value twice among them, and none of their values is defined by an
+//! unchanged block.
+
+use super::{Checked, ProcInfo, Walk, WfError};
+use crate::ir::{Block, Link, Module, Proc, Value};
+use recant_meter::Once;
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+
+/// What the check of a well-formed module found out, kept to check a
+/// candidate that changes some blocks of one procedure ([`Kept::recheck`]).
+#[derive(Clone)]
+pub struct Kept {
+    /// The module.
+    base: Arc<Module>,
+    /// Its table's procedures, then `main`.
+    infos: Vec<Arc<ProcInfo>>,
+    /// The block that defines each value, by procedure (as `infos`), built
+    /// when first needed (and shared by the clones).
+    index: Arc<Vec<Once<HashMap<Value, usize>>>>,
+}
+
+impl fmt::Debug for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Kept")
+            .field("base", &self.base)
+            .field("infos", &self.infos)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a candidate is checked whole: it is outside the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whole {
+    /// The number of store variables differs.
+    Vars,
+    /// The number of table procedures differs, or the procedure is not in
+    /// the table.
+    Procs,
+    /// Another procedure differs.
+    Others,
+    /// The procedure's number of blocks differs.
+    Blocks,
+    /// A changed block's head or tail has another shape.
+    Shape,
+}
+
+/// How a candidate was checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Path {
+    /// On its changed blocks, this many.
+    Local(usize),
+    /// Whole, and why.
+    Whole(Whole),
+}
+
+impl Checked<'_> {
+    /// What the check found out, to check candidates against this module.
+    pub fn kept(&self) -> Kept {
+        let infos: Vec<Arc<ProcInfo>> = self.procs.iter().chain([&self.main]).cloned().collect();
+        Kept {
+            base: Arc::new(self.module.clone()),
+            index: Arc::new(infos.iter().map(|_| Once::new()).collect()),
+            infos,
+        }
+    }
+}
+
+/// The procedure at `proc` (`None` is `main`) of `m`.
+fn at(m: &Module, proc: Option<usize>) -> Option<&Proc> {
+    match proc {
+        Some(i) => m.procs.get(i),
+        None => Some(&m.main),
+    }
+}
+
+/// Do two links have the same shape: kind, labels and region?
+fn same_shape(a: &Link, b: &Link) -> bool {
+    match (a, b) {
+        (Link::Ends(_), Link::Ends(_)) => true,
+        (Link::Jump(x, _), Link::Jump(y, _)) => x == y,
+        (Link::Fork(f), Link::Fork(g)) => f.region == g.region && f.labels == g.labels,
+        _ => false,
+    }
+}
+
+/// The blocks of every procedure of `m` but the one at `proc` (the table,
+/// then `main`).
+fn others(m: &Module, proc: Option<usize>) -> impl Iterator<Item = &Vec<Block>> {
+    let i = proc.unwrap_or(m.procs.len());
+    let all = m.procs.iter().chain([&m.main]).enumerate();
+    all.filter(move |(j, _)| *j != i).map(|(_, p)| &p.blocks)
+}
+
+/// The model: the blocks of the procedure at `proc` in which `m` differs
+/// from `base`, or why `m` is outside the model.
+fn model(base: &Module, m: &Module, proc: Option<usize>) -> Result<Vec<usize>, Whole> {
+    if base.vars.len() != m.vars.len() {
+        return Err(Whole::Vars);
+    }
+    let (Some(old), Some(new)) = (at(base, proc), at(m, proc)) else {
+        return Err(Whole::Procs);
+    };
+    if base.procs.len() != m.procs.len() {
+        return Err(Whole::Procs);
+    }
+    if !others(base, proc).eq(others(m, proc)) {
+        return Err(Whole::Others);
+    }
+    if old.blocks.len() != new.blocks.len() {
+        return Err(Whole::Blocks);
+    }
+    let mut changed = Vec::new();
+    for (k, (a, b)) in old.blocks.iter().zip(&new.blocks).enumerate() {
+        if a != b {
+            if !same_shape(&a.head, &b.head) || !same_shape(&a.tail, &b.tail) {
+                return Err(Whole::Shape);
+            }
+            changed.push(k);
+        }
+    }
+    Ok(changed)
+}
+
+/// The block that defines each value of a well-formed procedure, from its
+/// lifetimes (fact 2).
+fn defining_blocks(info: &ProcInfo) -> HashMap<Value, usize> {
+    let mut out = HashMap::with_capacity(info.values);
+    for (b, ls) in info.lifetimes.iter().enumerate() {
+        out.extend(ls.keys().map(|v| (*v, b)));
+    }
+    out
+}
+
+impl Kept {
+    /// Check `m` as a candidate that changes the procedure at `proc`
+    /// (`None` is `main`) of the kept module: the verdict and the
+    /// [`Checked`] of [`super::check`] (on a refusal, the errors may name
+    /// other places), and the path taken.
+    pub fn recheck<'m>(
+        &self,
+        m: &'m Module,
+        proc: Option<usize>,
+    ) -> (Result<Checked<'m>, Vec<WfError>>, Path) {
+        match model(&self.base, m, proc) {
+            Ok(changed) => (self.local(m, proc, &changed), Path::Local(changed.len())),
+            Err(why) => (super::check(m), Path::Whole(why)),
+        }
+    }
+
+    /// The check of `m`'s `changed` blocks of the procedure at `proc`, in
+    /// the model.
+    fn local<'m>(
+        &self,
+        m: &'m Module,
+        proc: Option<usize>,
+        changed: &[usize],
+    ) -> Result<Checked<'m>, Vec<WfError>> {
+        let i = proc.unwrap_or(m.procs.len());
+        let Some(new) = at(m, proc) else {
+            unreachable!("the model has the procedure");
+        };
+        let info = &self.infos[i];
+        let mut w = Walk::new(m, new);
+        for &k in changed {
+            w.block = k;
+            w.arity(&new.blocks[k].head);
+            w.arity(&new.blocks[k].tail);
+            w.block_lin(k);
+        }
+        // fact 2: no value of a changed block is defined by another one
+        let index = self.index[i].get_or_init(|| defining_blocks(info));
+        let mut twice: Vec<(Value, usize)> = w
+            .defined
+            .iter()
+            .filter_map(|v| index.get(v).map(|b| (*v, *b)))
+            .filter(|(_, b)| !changed.contains(b))
+            .collect();
+        twice.sort_unstable();
+        for (v, b) in twice {
+            w.errs.push((Some(b), format!("%{} is defined twice", v.0)));
+        }
+        if !w.errs.is_empty() {
+            return Err(w.errors());
+        }
+        let mut lifetimes = info.lifetimes.clone();
+        let mut values = info.values;
+        for &k in changed {
+            let new = std::mem::take(&mut w.lifetimes[k]);
+            values = values - lifetimes[k].len() + new.len();
+            lifetimes[k] = Arc::new(new);
+        }
+        let mut infos = self.infos.clone();
+        infos[i] = Arc::new(ProcInfo {
+            heads: info.heads.clone(),
+            tails: info.tails.clone(),
+            begin: info.begin,
+            end: info.end,
+            values,
+            lifetimes,
+        });
+        let main = infos.pop().expect("main");
+        Ok(Checked {
+            module: m,
+            procs: infos,
+            main,
+        })
+    }
+}

@@ -53,12 +53,18 @@ fn form_holds(name: &str, m: &Module) {
     assert_eq!(print(&back), text, "{name}: printing is stable");
     for (p, info) in c.procs() {
         assert_eq!(
-            info.lifetimes.len(),
+            info.lifetimes.iter().map(|b| b.len()).sum::<usize>(),
             info.values,
             "{name}: every value of {} has a lifetime",
             p.name
         );
-        for (v, l) in &info.lifetimes {
+        for (b, (v, l)) in info
+            .lifetimes
+            .iter()
+            .enumerate()
+            .flat_map(|(b, ls)| ls.iter().map(move |vl| (b, vl)))
+        {
+            assert_eq!(l.block, b, "{name}: %{} lives in its block", v.0);
             assert!(
                 l.def < l.last_use,
                 "{name}: %{} is used after its definition",

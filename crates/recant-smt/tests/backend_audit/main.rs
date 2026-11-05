@@ -164,7 +164,7 @@ fn whole_function_lift_certificates_agree_with_the_structural_check() {
 /// fixture, the two agree. None is proved in one form and refuted in the
 /// other (`gaps::wrong_bound` is refuted in both: its bound lemma, and
 /// lift-sim's bound claim); each is proved, refuted or undecided within
-/// the long limit.
+/// the attempt limit.
 /// The one function whose `lift-sim` the audit leaves out: Z3 runs past
 /// its rlimit on it for more than 12 minutes (crate README, The solver;
 /// #158). Its lift claim is undecided in both forms (the suite's
@@ -190,11 +190,8 @@ fn lift_sim_certificates_agree_with_the_structural_check() {
         let f = recant_smt::llvm_ir::read(support::ir::ir(), &sym).expect("read");
         all.push((format!("lifted {}", support::demangled(&sym)), f, l));
     }
-    let cache = recant_smt::cert_cache::Cache::standard();
-    let prove = |c: &Certificate| {
-        recant_smt::cert::prove_in(&z3, &cache, c, recant_smt::solver::LONG_RLIMIT)
-            .unwrap_or_else(|e| panic!("{}: {e}", c.name))
-    };
+    // the attempt limit, as the solver suite proved `lift-sim` before
+    let prove = |c: &Certificate| prove(&z3, c).unwrap_or_else(|e| panic!("{}: {e}", c.name));
     let mut tally = std::collections::BTreeMap::new();
     for (name, f, l) in &all {
         if name == SLOW_LIFT_SIM {

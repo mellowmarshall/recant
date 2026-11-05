@@ -30,7 +30,7 @@ use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
 use recant_lift::ops::{self, Arg};
 use recant_lift::rules::{Form, Pre, Rule, rule};
 use recant_mir::ir::{BinOp as MBin, Expr as MExpr, ShiftOp as MShift, Value};
-use recant_syntax::ast::{BinOp, Expr, ExprKind, ShiftOp, Stmt, StmtKind, UpdateOp};
+use recant_syntax::ast::{BinOp, Expr, ExprKind, ShiftOp, Stmt, UpdateOp};
 use std::collections::HashMap;
 
 /// The placeholder of operand `i` in a template.
@@ -118,8 +118,25 @@ pub fn matched_in(
             ub(&name)
         ));
     }
-    let xs: Vec<Arg> = args
-        .iter()
+    let xs = placeholders(&args);
+    let template = match r.form {
+        Form::Expr(f) => Template::Expr(f(i.width, aw, &xs)),
+        Form::Divide(d) => {
+            let (steps, result) = crate::lift_div::chain(d, i.width, &xs[0], &xs[1]);
+            Template::Divide(steps, result)
+        }
+    };
+    Ok(Matched {
+        rule: r,
+        args,
+        template,
+    })
+}
+
+/// The template operands of `args`: a local operand's placeholder, or its
+/// constant.
+pub(crate) fn placeholders(args: &[(LArg, u32)]) -> Vec<Arg> {
+    args.iter()
         .enumerate()
         .map(|(k, (a, _))| match a {
             LArg::Local(_) => Arg {
@@ -135,20 +152,41 @@ pub fn matched_in(
                 k: Some(0),
             },
         })
-        .collect();
-    let template = match r.form {
-        Form::Expr(f) => Template::Expr(f(i.width, aw, &xs)),
-        Form::Divide(d) => {
-            let s: Vec<String> = (0..i.width as usize).map(scratch).collect();
-            let (steps, result) = recant_lift::divide::divide(d, i.width, &xs[0], &xs[1], &s);
-            Template::Divide(steps, result)
-        }
+        .collect()
+}
+
+/// The value of placeholder `n`: operand `x<k>`, scratch `s<k>`, or a
+/// division's carry `c<k>` (`crate::lift_div`).
+pub(crate) fn placeholder(n: &str) -> Result<Value, String> {
+    let (p, k) = n.split_at(1);
+    let k: u32 = k.parse().map_err(|_| format!("`{n}` is no placeholder"))?;
+    match p {
+        "x" => Ok(Value(k)),
+        "s" => Ok(Value(1 << 16 | k)),
+        "c" => Ok(Value(2 << 16 | k)),
+        _ => Err(format!("`{n}` is no placeholder")),
+    }
+}
+
+/// The 32-bit word of template expression `e`, each placeholder's word
+/// in `env`.
+pub(crate) fn word(e: &Expr, env: &HashMap<Value, String>) -> Result<String, String> {
+    let flags = HashMap::new();
+    let w = Words {
+        proc: "lemma",
+        env,
+        flags: &flags,
     };
-    Ok(Matched {
-        rule: r,
-        args,
-        template,
-    })
+    w.expr(&mir(e, &placeholder)?).map_err(|e| e.to_string())
+}
+
+/// The lemmas of instruction `i` matched as `m`: [`lemma`], or a
+/// division's step, floor and end lemmas (`crate::lift_div`).
+pub fn lemmas(i: &Ins, m: &Matched) -> Result<Vec<Certificate>, String> {
+    match m.template {
+        Template::Expr(_) => Ok(vec![lemma(i, m)?]),
+        Template::Divide(..) => crate::lift_div::lemmas(i, m),
+    }
 }
 
 /// [`matched_in`] the lifter's table.
@@ -266,24 +304,6 @@ fn instance(i: &Ins, m: &Matched, step: Option<Step>) -> Result<Certificate, Str
     rename_operands(&mut renamed.kind);
     renamed.name = Some("r".into());
     let v = llvm_bv::inst(&mut s, &env, &renamed)?;
-    let flags = HashMap::new();
-    let val = |n: &str| -> Result<Value, String> {
-        let (p, k) = n.split_at(1);
-        let k: u32 = k.parse().map_err(|_| format!("`{n}` is no placeholder"))?;
-        match p {
-            "x" => Ok(Value(k)),
-            "s" => Ok(Value(1 << 16 | k)),
-            _ => Err(format!("`{n}` is no placeholder")),
-        }
-    };
-    let word = |e: &Expr, words: &HashMap<Value, String>| -> Result<String, String> {
-        let w = Words {
-            proc: "lemma",
-            env: words,
-            flags: &flags,
-        };
-        w.expr(&mir(e, &val)?).map_err(|e| e.to_string())
-    };
     let got = match (&m.template, step) {
         (_, Some(t)) => {
             // one LLVM value as two operands is one word
@@ -308,26 +328,11 @@ fn instance(i: &Ins, m: &Matched, step: Option<Step>) -> Result<Certificate, Str
             crate::rmir_word::update(t.op, &at(t.u), &at(t.e))
         }
         (Template::Expr(e), None) => word(e, &words)?,
-        (Template::Divide(steps, result), None) => {
-            for j in 0..i.width {
-                words.insert(Value(1 << 16 | j), lit(32, 0));
-            }
-            for st in steps {
-                let StmtKind::Update {
-                    op: UpdateOp::Xor,
-                    x,
-                    e,
-                } = &st.kind
-                else {
-                    return Err(format!("{}: a step is not `^=`", m.rule.name));
-                };
-                let at = val(&x.text)?;
-                let old = words.get(&at).cloned().unwrap_or_else(|| lit(32, 0));
-                let new = app("bvxor", &[&old, &word(e, &words)?]);
-                let d = s.define("ls", Sort::Bv(32), &new);
-                words.insert(at, d);
-            }
-            word(result, &words)?
+        (Template::Divide(..), None) => {
+            return Err(format!(
+                "{}: a division's lemmas are lift_div's",
+                m.rule.name
+            ));
         }
     };
     let pre: Vec<String> = m
@@ -357,7 +362,7 @@ fn instance(i: &Ins, m: &Matched, step: Option<Step>) -> Result<Certificate, Str
 }
 
 /// The word `x` is below `2^w`.
-fn below(x: &str, w: u32) -> String {
+pub(crate) fn below(x: &str, w: u32) -> String {
     match w {
         32.. => "true".into(),
         w => app("bvult", &[x, &lit(32, 1 << w)]),
@@ -366,7 +371,7 @@ fn below(x: &str, w: u32) -> String {
 
 /// Rename the local operands of `k` `a0, a1, …` in order (the value
 /// operands; `llvm.abs`'s flag is a constant in the real IR).
-fn rename_operands(k: &mut Kind) {
+pub(crate) fn rename_operands(k: &mut Kind) {
     let mut n = 0;
     let mut f = |a: &mut LArg| {
         if let LArg::Local(x) = a {

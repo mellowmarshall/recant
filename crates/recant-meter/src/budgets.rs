@@ -29,7 +29,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "every_lifted_loop_passes_the_structural_check",
         &[
-            (Unit::Query, 8_900_000),
+            (Unit::Query, 26_000_000),
             (Unit::Compile, 1_100_000),
             (Unit::Lift, 5_400),
         ],
@@ -76,14 +76,14 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     ),
     (
         "a_rule_with_the_wrong_precondition_is_refused",
-        &[(Unit::Compile, 1_100_000), (Unit::Lift, 2_400)],
+        &[(Unit::Compile, 1_100_000), (Unit::Lift, 3_700)],
     ),
     (
         "every_loop_free_lifted_function_passes_the_structural_check",
         &[
-            (Unit::Query, 2_200_000),
+            (Unit::Query, 2_500_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 2_400),
+            (Unit::Lift, 3_700),
         ],
     ),
     (
@@ -91,7 +91,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 5_900_000),
             (Unit::Compile, 6_500_000),
-            (Unit::Lift, 15_000),
+            (Unit::Lift, 22_000),
         ],
     ),
     (
@@ -129,9 +129,9 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "suite_certificate_queries_are_built_and_the_same_on_every_build",
         &[
-            (Unit::Query, 74_000_000),
+            (Unit::Query, 110_000_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 1_600),
+            (Unit::Lift, 2_900),
         ],
     ),
     (
@@ -226,17 +226,17 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "tier2_the_largest_programs_backend_back_queries_are_the_same_on_every_build",
         &[
-            (Unit::Query, 130_000_000),
+            (Unit::Query, 300_000_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 1_600),
+            (Unit::Lift, 2_900),
         ],
     ),
     (
         "tier2_the_largest_programs_backend_queries_are_the_same_on_every_build",
         &[
-            (Unit::Query, 140_000_000),
+            (Unit::Query, 360_000_000),
             (Unit::Compile, 1_100_000),
-            (Unit::Lift, 1_600),
+            (Unit::Lift, 2_900),
         ],
     ),
     (
@@ -275,7 +275,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
         &[
             (Unit::Emu, 750_000_000),
             (Unit::Interp, 27_000_000),
-            (Unit::Query, 340_000_000),
+            (Unit::Query, 830_000_000),
             (Unit::Egraph, 13_000_000),
             (Unit::Parse, 13_000_000),
             (Unit::Compile, 27_000_000),

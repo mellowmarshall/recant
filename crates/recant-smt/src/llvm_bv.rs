@@ -30,7 +30,7 @@
 //! refused: rustc marks every integer parameter `noundef`.
 
 use crate::llvm_ir::{Arg, Ins, Kind, Range};
-use crate::smtlib::{Script, Sort, and, app, eq, extract, ite, lit, not, or, sext, zext};
+use crate::smtlib::{Script, Sort, and, app, eq, extract, ite, lit, mul, not, or, sext, zext};
 use std::collections::HashMap;
 
 /// A value: its bits and its poison flag.
@@ -181,6 +181,54 @@ pub(crate) fn inst(s: &mut Script, env: &HashMap<String, V>, i: &Ins) -> Result<
         Kind::Assume(_) => return Err("llvm.assume has no value".to_string()),
     };
     Ok(define(s, &bits, &poison, w))
+}
+
+/// The Euclid reading of `udiv`/`urem` at width `w` (#158): fresh `q` and
+/// `r` of width `w` with, when `b` is not 0, `zext(a) = zext(q)*zext(b) +
+/// zext(r)` (64-bit, written as `q*b <= zext(a)` and `zext(a) - q*b =
+/// zext(r)`) and `r < b`. For `b != 0` the quotient and remainder of
+/// unsigned division are the unique such pair, so this is exactly
+/// LangRef's `udiv`/`urem`, and SMT-LIB's `bvudiv`/`bvurem` (pinned by a
+/// Z3 test at 8 bits). It is not a new trusted fact, only another equally
+/// faithful reading. Division by 0 is undefined behaviour, already a
+/// named precondition (`crate::llvm_walk`); there `q` and `r` are any
+/// words. The structural lift check's division lemmas use it
+/// (`crate::lift_div`): Z3 decides no lemma that links a 32-bit run-time
+/// `bvudiv` to anything else. Every other query keeps `bvudiv`/`bvurem`
+/// (`crate::llvm_ops::bin`), which Z3 decides at the widths and forms it
+/// proves today. Gives `q` and `r`.
+pub(crate) fn euclid(s: &mut Script, tag: &str, a: &str, b: &str, w: u32) -> (String, String) {
+    let q = s.declare(&format!("euclid_q_{tag}"), Sort::Bv(w));
+    let r = s.declare(&format!("euclid_r_{tag}"), Sort::Bv(w));
+    let z = |x: &str| zext(64 - w, x);
+    let qb = mul(64, &z(&q), &z(b));
+    let holds = and(&[
+        app("bvule", &[&qb, &z(a)]),
+        eq(&app("bvsub", &[&z(a), &qb]), &z(&r)),
+        app("bvult", &[&r, b]),
+    ]);
+    let nonzero = not(&eq(b, &lit(w, 0)));
+    s.assert_named(&format!("euclid_{tag}"), &app("=>", &[&nonzero, &holds]));
+    (q, r)
+}
+
+/// `udiv`/`urem` instruction `i` read by [`euclid`]: its value, and the
+/// reading's `q` and `r`.
+pub(crate) fn division(
+    s: &mut Script,
+    env: &HashMap<String, V>,
+    i: &Ins,
+) -> Result<(V, String, String), String> {
+    let Kind::Bin { op, flags, a, b } = &i.kind else {
+        return Err("not a division".into());
+    };
+    let w = i.width;
+    let (a, b) = (operand(env, a, w)?, operand(env, b, w)?);
+    let tag = i.name.clone().unwrap_or_default();
+    let (q, r) = euclid(s, &tag, &a.bits, &b.bits, w);
+    let (bits, fail) = crate::llvm_ops::division(op, flags, &q, &r, w);
+    let v = define(s, &bits, &or(&[any_poison(&[&a, &b]), fail]), w);
+    Ok((v, q, r))
 }
 
 /// A cast's bits and the condition under which its flags make it poison.

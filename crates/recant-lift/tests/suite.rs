@@ -59,7 +59,7 @@ fn built() -> &'static BTreeMap<&'static str, Built> {
     BUILT.get_or_init(|| {
         ALGOS
             .iter()
-            .filter(|a| matches!(a.expect, Expect::Lifts | Expect::Uncertified(_)))
+            .filter(|a| matches!(a.expect, Expect::Lifts))
             .map(|a| {
                 let lifted = lift(suite::ir(), a.path).unwrap_or_else(|e| panic!("{e}"));
                 // leaked so that the checked module, which borrows it, is
@@ -302,7 +302,7 @@ fn every_algorithm_lifts_or_is_refused_as_the_table_states() {
     let _budget = recant_meter::budget!();
     for a in ALGOS {
         match (lift(suite::ir(), a.path), a.expect) {
-            (Ok(l), Expect::Lifts | Expect::Uncertified(_)) => {
+            (Ok(l), Expect::Lifts) => {
                 let c = l.checked().expect("checked");
                 recant_backend::compile(&c).unwrap_or_else(|e| panic!("{}: {e}", a.path));
                 println!(

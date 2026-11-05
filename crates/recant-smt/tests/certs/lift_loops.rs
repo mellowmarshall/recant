@@ -45,6 +45,7 @@ pub(crate) fn looped() -> Vec<(String, Func, Lifted)> {
 /// fails the test.
 const LOOPED: &[&str] = &[
     "suite suite::arith::modexp16",
+    "suite suite::arith::fix16_div",
     "suite suite::checksum::crc32c_word",
     "lifted kernels::qr_rounds_a",
     "lifted kernels::ops_join_loop",
@@ -94,7 +95,7 @@ fn every_lifted_loop_passes_the_structural_check() {
     );
     let names: Vec<&str> = all.iter().map(|(n, _, _)| n.as_str()).collect();
     assert_eq!(names, LOOPED, "the functions with a loop that lift");
-    assert_eq!((inplace, unrolled), (4, 7));
+    assert_eq!((inplace, unrolled), (4, 8));
 }
 
 /// Apply `f` to each statement of `body`, nested ones included.
@@ -325,15 +326,10 @@ fn near_misses_of_unrolled_loops_are_refused() {
     );
 }
 
-/// The function whose lemmas Z3 does not all decide: `modexp16`'s two
-/// `urem i32` by a run-time modulus (#158; its `Claim::LiftStruct` is in
-/// the suite's `UNDECIDED`).
-const UNDECIDED: &str = "suite suite::arith::modexp16";
-
 /// With Z3: every lemma of the loops proves: the rule and update lemmas,
 /// the mark and stop templates, and the bound of each unrolled function
-/// (but `wrong_bound`'s, which is refuted below, and [`UNDECIDED`]'s
-/// 32-bit divisions).
+/// (but `wrong_bound`'s, which is refuted below), and the division
+/// chains' lemmas, 32-bit run-time ones included (#158).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn every_loop_lemma_proves() {
@@ -343,8 +339,7 @@ fn every_loop_lemma_proves() {
             continue;
         }
         let lemmas = check(&f, &l).unwrap_or_else(|e| panic!("{n}: {e}")).lemmas;
-        let undecided = |c: &cert::Certificate| n == UNDECIDED && c.name == "lift-rule urem";
-        certs.extend(lemmas.into_iter().filter(|c| !undecided(c)));
+        certs.extend(lemmas);
     }
     certs.sort_by(|a, b| a.query.cmp(&b.query));
     certs.dedup_by(|a, b| a.query == b.query);

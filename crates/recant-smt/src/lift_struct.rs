@@ -284,8 +284,9 @@ impl St<'_> {
             }
         }
         self.instances += 1;
-        let c = lift_rules::lemma(i, &m).map_err(|e| format!("`%{name}`: {e}"))?;
-        self.lemmas.entry(c.query.clone()).or_insert(c);
+        for c in lift_rules::lemmas(i, &m).map_err(|e| format!("`%{name}`: {e}"))? {
+            self.lemmas.entry(c.query.clone()).or_insert(c);
+        }
         p.written.insert(t.clone());
         p.held.insert(t.clone(), name.clone());
         p.env.insert(name.clone(), Loc::Var(t));

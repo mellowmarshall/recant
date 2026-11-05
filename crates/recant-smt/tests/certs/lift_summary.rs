@@ -122,7 +122,7 @@ fn bound(f: &Func, l: &Lifted, times: usize, range: Option<Range>) -> (Outcome, 
     assert_eq!(at.len(), times, "each copy summarized");
     if let Some(r) = range {
         for i in &at {
-            s.params[*i].range = Some(r.clone());
+            s.params[*i].range = Some(r);
         }
     }
     let c = lift_marks::bound(&s, &un.name).expect("built");
@@ -138,7 +138,7 @@ fn refuted_only_at(g: &Func, l: &Lifted, n: u64, range: Range) -> Vec<(String, V
         panic!("the near miss (a shift by {n}) is not refuted");
     };
     assert_eq!(cex.get(at).map(|(_, v)| v), Some(&Val::Bv(n)), "{cex:?}");
-    let narrowed = bound(g, l, 4, Some(range.clone())).0;
+    let narrowed = bound(g, l, 4, Some(range)).0;
     assert_eq!(
         narrowed,
         Outcome::Proved,

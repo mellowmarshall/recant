@@ -93,19 +93,19 @@ pub const SLICE_2: &[Algo] = &[
         path: "suite::compare::sign_bth",
         native: Native::One(|x| compare::sign_bth(s(x)) as u32),
         holds: Some(|a, out| s(out) == s(a[0]).signum()),
-        expect: Expect::Unsupported("call to `@llvm.scmp.i32.i32`"),
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::compare::is_pow2",
         native: Native::One(compare::is_pow2),
         holds: Some(|a, out| out == u32::from(a[0].is_power_of_two())),
-        expect: Expect::Unsupported("call to `@llvm.ctpop.i32`"),
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::compare::cmp3",
         native: Native::Two(|x, y| compare::cmp3(s(x), s(y)) as u32),
         holds: Some(|a, out| s(out) == s(a[0]).cmp(&s(a[1])) as i32),
-        expect: Expect::Unsupported("call to `@llvm.scmp.i32.i32`"),
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::compare::add_overflows",

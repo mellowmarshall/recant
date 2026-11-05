@@ -24,7 +24,7 @@ const CAST_FLAGS: [&str; 3] = ["nneg", "nuw", "nsw"];
 const PREDS: [&str; 10] = [
     "eq", "ne", "ugt", "uge", "ult", "ule", "sgt", "sge", "slt", "sle",
 ];
-const INTRINSICS: [&str; 8] = [
+const INTRINSICS: [&str; 10] = [
     "fshl",
     "fshr",
     "umin",
@@ -33,6 +33,8 @@ const INTRINSICS: [&str; 8] = [
     "smax",
     "abs",
     "bitreverse",
+    "scmp",
+    "ctpop",
 ];
 
 /// `ty v` as `v` at the width of `ty`.
@@ -215,11 +217,16 @@ fn call(name: Option<String>, rest: &str) -> Result<Line, String> {
         };
     }
     let w = width(ret)?;
-    let base = callee
-        .strip_prefix("llvm.")
-        .and_then(|c| c.strip_suffix(&format!(".{ret}")))
-        .filter(|c| INTRINSICS.contains(c))
-        .ok_or(format!("a call of @{callee}"))?;
+    // `llvm.<f>.<ret>`, or `llvm.scmp.<ret>.<ret>`: this reading takes
+    // the three-way compare only on operands of the result's width
+    let base = match callee == format!("llvm.scmp.{ret}.{ret}") {
+        true => Some("scmp"),
+        false => callee
+            .strip_prefix("llvm.")
+            .and_then(|c| c.strip_suffix(&format!(".{ret}")))
+            .filter(|c| *c != "scmp" && INTRINSICS.contains(c)),
+    }
+    .ok_or(format!("a call of @{callee}"))?;
     // `llvm.abs`'s last argument is its `i1` flag, a constant
     let flag = match (base, args.last()) {
         ("abs", Some((1, Arg::Int(_), None))) => 1,

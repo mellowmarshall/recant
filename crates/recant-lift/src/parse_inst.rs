@@ -150,8 +150,11 @@ impl Reader {
             return Ok(());
         }
         let refuse = || self.unsupported(line, format!("call to `@{callee}`"));
-        let base = callee.rsplit_once('.').map(|(b, _)| b).ok_or_else(refuse)?;
-        let f = match base {
+        let base = match callee.split('.').collect::<Vec<_>>()[..] {
+            ["llvm", f, ..] => format!("llvm.{f}"),
+            _ => return Err(refuse()),
+        };
+        let f = match base.as_str() {
             "llvm.fshl" => Intrinsic::Fshl,
             "llvm.fshr" => Intrinsic::Fshr,
             "llvm.umin" => Intrinsic::Umin,
@@ -160,9 +163,21 @@ impl Reader {
             "llvm.smax" => Intrinsic::Smax,
             "llvm.abs" => Intrinsic::Abs,
             "llvm.bitreverse" => Intrinsic::Bitreverse,
+            "llvm.scmp" => Intrinsic::Scmp,
+            "llvm.ctpop" => Intrinsic::Ctpop,
             _ => return Err(refuse()),
         };
         let width = self.ty(line, ret)?;
+        // the overload suffix: the result type, and for `llvm.scmp` the
+        // operands' type too, which must be the same width
+        let ty = ret.unwrap_or_default();
+        let suffix = match f {
+            Intrinsic::Scmp => format!(".{ty}.{ty}"),
+            _ => format!(".{ty}"),
+        };
+        if callee != format!("{base}{suffix}") {
+            return Err(refuse());
+        }
         let mut args = parts(args);
         if f == Intrinsic::Abs {
             // `is_int_min_poison`, an `i1` constant: when true the result

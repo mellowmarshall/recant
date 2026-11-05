@@ -125,6 +125,17 @@ pub(crate) fn intrinsic(name: &str, args: &[&str], w: u32) -> Result<String, Str
         ("smax", [a, b]) => pick("bvsge", a, b),
         // the flag decides only poison (`crate::llvm_bv`)
         ("abs", [a, _]) => ite(&app("bvslt", &[a, &lit(w, 0)]), &app("bvneg", &[a]), a),
+        // -1, 0 or 1 by the signed order
+        ("scmp", [a, b]) => ite(
+            &app("bvslt", &[a, b]),
+            &lit(w, (1u64 << w) - 1),
+            &ite(&eq(a, b), &lit(w, 0), &lit(w, 1)),
+        ),
+        // the sum of the w bits, each widened to w
+        ("ctpop", [a]) => (0..w)
+            .map(|i| zext(w - 1, &extract(i, i, a)))
+            .reduce(|x, y| app("bvadd", &[&x, &y]))
+            .unwrap_or_default(),
         // bit i of the result is bit w - 1 - i of a
         ("bitreverse", [a]) => {
             let bits: Vec<String> = (0..w).map(|i| extract(i, i, a)).collect();

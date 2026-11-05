@@ -733,9 +733,9 @@ folding is not a rule: it is `recant_mir::eval` itself.
 ## Tests
 
 `tests/certs` is one test binary. Routine `cargo test` runs the tests
-that need no solver, within PLAYBOOK §15's Tier 1 bound. The `#[ignore]` ones are the tests that run the solver, and one
-that does not but takes minutes: the backend queries of the programs past
-`ROUTINE_WORDS` (`tests/certs/suite.rs`), built twice. Run them with
+that need no solver. The `#[ignore]` ones are the tests that run the
+solver, and one that does not but is too slow for routine runs (`LARGE`
+in `tests/certs/suite.rs`). Run them with
 `cargo test -p recant-smt --test certs -- --ignored --nocapture` once
 `scripts/smt/setup.sh` has fetched Z3. Two `lower` tests also run Bend 2
 (`recant_syntax::corebend` says where it looks), and so does a refuted
@@ -920,8 +920,7 @@ that does not but takes minutes: the backend queries of the programs past
   (`crates/recant-lift/tests/support/suite.rs`); the counts come from it.
   Each accepted algorithm gets `lift` (or `lift-sim` when its IR has a
   loop) and `backend` and `backend-back` (or their `-sim` forms); each
-  query has the same text when built twice (no solver; the backend
-  queries of a program past `ROUTINE_WORDS` in the ignored tier). The claims Z3
+  query has the same text when built twice (no solver). The claims Z3
   decides in neither form are listed in `UNDECIDED`: each with its reason (#158). With `--opt`'s
   passes, the op counts before and after are printed, each changed
   program is proved against its original (`rewrite`), and the original

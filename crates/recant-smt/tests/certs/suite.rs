@@ -84,18 +84,17 @@ struct Forms {
 /// form only.
 const TOO_MANY_PATHS: &str = "PISA-T: the run is too long to encode";
 
-/// The PISA-T length (in instruction words) up to which routine
-/// `cargo test` builds an algorithm's backend queries twice
-/// ([`suite_certificate_queries_are_built_and_the_same_on_every_build`]);
-/// a longer program's are built twice by the ignored
-/// [`the_largest_programs_backend_queries_are_the_same_on_every_build`]
-/// (minutes each; PLAYBOOK §15's Tier 1 bound). Its lift queries stay in
-/// the routine test.
-const ROUTINE_WORDS: usize = 1 << 16;
+/// The accepted algorithms whose backend queries (`backend` and
+/// `backend-back`, each form) are built twice only by the ignored
+/// [`the_largest_programs_backend_queries_are_the_same_on_every_build`],
+/// not by routine `cargo test`: two builds take minutes, past PLAYBOOK
+/// §15's Tier 1 bound. Their lift queries stay in the routine test. Each
+/// listed one must be accepted.
+const LARGE: &[&str] = &["suite::arith::modexp16"];
 
-/// Are `x`'s backend queries built in the routine test ([`ROUTINE_WORDS`])?
+/// Are `x`'s backend queries built in the routine test (not [`LARGE`])?
 fn routine(x: &Accepted) -> bool {
-    x.compiled.program.machine.prog.len() <= ROUTINE_WORDS
+    !LARGE.contains(&x.algo.path)
 }
 
 /// The claims of every accepted algorithm: lift (`lift`, `lift-sim`),
@@ -217,9 +216,8 @@ fn digest(fs: &[Forms]) -> Vec<u64> {
 
 /// Every certificate of the suite is built, twice with the same text (no
 /// solver): per accepted algorithm, three claims in the simulation form,
-/// and in the whole-run form when it has no loop; the backend claims of a
-/// program past [`ROUTINE_WORDS`] in the ignored test that follows. The
-/// refusals are printed for the record.
+/// and in the whole-run form when it has no loop (but the backend claims
+/// of [`LARGE`]). The refusals are printed for the record.
 #[test]
 fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     let all = accepted();
@@ -241,10 +239,14 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
         drop(a);
         assert_eq!(first, digest(&claims(&[x], backend).0), "{}", x.algo.path);
     }
+    large.sort_unstable();
+    let mut listed = LARGE.to_vec();
+    listed.sort_unstable();
+    assert_eq!(large, listed, "every LARGE algorithm is accepted");
     assert_eq!(n, 3 * all.len() - 2 * large.len());
     assert_eq!(wholes, free_claims - big);
     println!(
-        "suite: {} accepted, {looped} with a loop, {big} loop-free claims in the simulation form only; backend queries in the ignored test: {large:?}",
+        "suite: {} accepted, {looped} with a loop, {big} loop-free claims in the simulation form only",
         all.len()
     );
     for r in ALGOS {
@@ -258,14 +260,18 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     }
 }
 
-/// The backend queries of each accepted program past [`ROUTINE_WORDS`]
-/// are built twice with the same text (no solver), the part of the
-/// routine test above that is too slow for routine `cargo test`.
+/// The backend queries of each [`LARGE`] algorithm have the same text
+/// when built twice (no solver).
 #[test]
-#[ignore = "minutes: the backend queries of the programs past ROUTINE_WORDS"]
+#[ignore = "minutes: see LARGE"]
 fn the_largest_programs_backend_queries_are_the_same_on_every_build() {
     let all = accepted();
     let large: Vec<&Accepted> = all.iter().filter(|x| !routine(x)).collect();
+    assert_eq!(
+        large.len(),
+        LARGE.len(),
+        "every LARGE algorithm is accepted"
+    );
     for x in &large {
         let (a, _, _) = claims(&[x], true);
         assert_eq!(a.len(), 3, "{}", x.algo.path);

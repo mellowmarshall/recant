@@ -1,13 +1,12 @@
 //! The deflater: its output inflates back to the input (raw, gzip and zlib)
 //! for every fixture input and the edge cases; its documented choices hold
 //! (block split, smallest block type, 258-byte matches, the 32 KiB window,
-//! stored blocks for incompressible data); and, in the one `#[ignore]` test,
-//! GNU gzip decodes its gzip output.
+//! stored blocks for incompressible data); and, in the one Tier 2 test
+//! (scripts/ship/tiers.md), GNU gzip decodes its gzip output.
 //!
 //! The always-on tests use the inflater, which is checked against real gzip
-//! and zlib output in `deflate_fixtures.rs`. The GNU gzip test is ignored by
-//! default and fails, never passes, when /usr/bin/gzip is missing; run it
-//! with `cargo test --test deflate_roundtrip -- --ignored`.
+//! and zlib output in `deflate_fixtures.rs`. The GNU gzip test fails, never
+//! passes, when /usr/bin/gzip is missing.
 
 mod deflate_data;
 
@@ -312,8 +311,8 @@ fn full_header() -> Header {
 /// set, and with every optional header field. Requires /usr/bin/gzip and
 /// fails without it.
 #[test]
-#[ignore = "runs /usr/bin/gzip; use --ignored (fails if gzip is missing)"]
-fn gnu_gzip_decodes_deflater_output() {
+#[ignore = "tier2"]
+fn tier2_gnu_gzip_decodes_deflater_output() {
     let gzip_path = std::path::Path::new("/usr/bin/gzip");
     assert!(
         gzip_path.exists(),

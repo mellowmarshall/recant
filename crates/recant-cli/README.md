@@ -102,6 +102,10 @@ error; a closed stderr loses the message, never the exit code.
   prove, and a rewrite with a wrong constant is refused (a linear one and
   an e-graph one).
 - `usage.rs`: usage errors, the help text and the exit-code table.
+- `tiers.rs`: the workspace's test tiers (scripts/ship/tiers.md), read
+  from every crate's sources and from `ci()`: every ignored test is a
+  Tier 2 test or in the declared opt-in set. It reads files only; it does
+  not run `recant`.
 
 ## Open design points
 

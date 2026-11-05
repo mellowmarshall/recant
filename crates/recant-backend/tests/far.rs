@@ -177,7 +177,8 @@ fn agrees(what: &str, checked: &wf::Checked, c: &Compiled, start: &[u32]) {
 /// limit, and the runs through both of its labels agree with R-MIR both
 /// ways.
 #[test]
-fn each_conditional_pair_is_near_at_its_limit_and_far_past_it() {
+#[ignore = "tier2"]
+fn tier2_each_conditional_pair_is_near_at_its_limit_and_far_past_it() {
     for k in kinds() {
         let n = at_limit(&k);
         let (m, c) = build(&k, n);
@@ -356,7 +357,8 @@ fn far_labels_beside_a_stub_run_and_assert_as_r_mir() {
 /// the condition register's `CBNZ`) or off the program (`TPc`); it never
 /// finishes with another store, and some run stops.
 #[test]
-fn a_wrong_far_branch_offset_is_caught() {
+#[ignore = "tier2"]
+fn tier2_a_wrong_far_branch_offset_is_caught() {
     let mut programs: Vec<(String, Module, Compiled, Vec<Vec<u32>>)> = kinds()
         .iter()
         .map(|k| {

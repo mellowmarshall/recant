@@ -32,7 +32,8 @@ use std::collections::HashMap;
 /// e-graph pass run again after both keeps nothing, and the linear pass
 /// first gives more PISA-T instructions.
 #[test]
-fn the_egraph_pass_on_every_real_program() {
+#[ignore = "tier2"]
+fn tier2_the_egraph_pass_on_every_real_program() {
     let (mut operands, mut candidates, mut kept, mut changed, mut both) = (0, 0, 0, 0, 0);
     let (mut sums, mut piped) = ([0usize; 4], [0usize; 2]);
     let (mut stops, mut linear_first) = ([0usize; 4], 0);

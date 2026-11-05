@@ -90,7 +90,8 @@ type Pass<'a> = &'a dyn Fn(&Module) -> Module;
 /// pass, the e-graph pass (`recant_opt::updates`) and both in the order of
 /// `--opt` (`recant_opt::pipeline`).
 #[test]
-fn optimized_programs_run_as_the_originals() {
+#[ignore = "tier2"]
+fn tier2_optimized_programs_run_as_the_originals() {
     let passes: [(&str, Pass); 3] = [
         ("linear", &|m| optimize(m).0),
         ("e-graph", &|m| updates::optimize(m).0),

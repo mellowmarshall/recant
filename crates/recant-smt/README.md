@@ -927,6 +927,11 @@ do they.
 **The cross-check covers the suite too.** `backend_audit` also builds the
 whole-function `backend` of each loop-free algorithm of the differential
 suite and requires it proved or undecided within its limit, never refuted.
+And it holds the gaps fixture's cross-check (#196): the solver suite's
+gaps test tries a whole-run backend form only where the simulation form
+is not proved, so `backend_audit` proves both forms of each loop-free
+gaps function's `backend` and `backend-back` claims; wherever both
+decide they agree, and neither is refuted or vacuous.
 
 **Control flow, matched and composed** (`backend_flow`, #176). The rule
 table's other part, `recant_backend::rules::flows::FLOWS`, states every

@@ -282,8 +282,10 @@ fn proved(z3: &recant_smt::solver::Z3, c: &Certificate) -> bool {
 /// backend-back claims, each proved in the simulation form or, where that
 /// is not proved, the whole-run form (for a loop-free program; the LLVM
 /// function unrolled by the lifter's statement). The whole-run form is
-/// then run only where it can help (#196), so it is no longer a
-/// cross-check of the simulation form here. The [`UNDECIDED`] ones are
+/// then run only where it can help (#196); its cross-check of the
+/// simulation form is the audit run's
+/// (`backend_audit::gaps_whole_run_backend_certificates_agree_with_the_simulation_forms`).
+/// The [`UNDECIDED`] ones are
 /// only checked to exist here (`opt_in_gaps_undecided_claims_stay_undecided`
 /// runs them).
 #[test]

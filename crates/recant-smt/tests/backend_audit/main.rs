@@ -6,7 +6,9 @@
 //! statement span), and, for each program slice 1's encoder takes (no
 //! loop, no recursion), the whole-function `backend` and `backend-back`;
 //! and the lift: the whole-function `lift` of each loop-free function and
-//! `lift-sim` of each lifted function with a loop (#178, #180).
+//! `lift-sim` of each lifted function with a loop (#178, #180); and the
+//! gaps fixture's whole-run backend forms against their simulation forms
+//! (#196).
 //! It is its own test binary, so the solver suite (`--test certs --
 //! --ignored`) never runs it; run it by hand:
 //! `cargo test -p recant-smt --test backend_audit -- --ignored --nocapture`.
@@ -237,4 +239,62 @@ fn lift_sim_certificates_agree_with_the_structural_check() {
     }
     println!("audit: lift-sim against the structural check: {tally:?}");
     assert!(tally.get(&("proved", "proved")).is_some_and(|n| *n > 0));
+}
+
+/// The gaps fixture's whole-run `backend` and `backend-back` certificates
+/// of each loop-free function, against its simulation forms (#196): the
+/// solver suite's gaps test tries the whole-run form only where the
+/// simulation form is not proved, so this is their cross-check. Wherever
+/// both decide, they agree; neither is refuted or vacuous.
+#[test]
+#[ignore = "audit: the gaps fixture's whole-run backend certificates, the simulation forms' cross-check"]
+fn gaps_whole_run_backend_certificates_agree_with_the_simulation_forms() {
+    use recant_smt::sim_backend;
+    let z3 = z3();
+    let decide = |c: &Certificate| -> Option<bool> {
+        let v = support::prove(&z3, c).unwrap_or_else(|e| panic!("{} {:?}: {e}", c.name, c.claim));
+        println!(
+            "audit: {:<44} {:?} {:?} in {:.3} s",
+            c.name, c.claim, v.outcome, v.secs
+        );
+        match v.outcome {
+            Outcome::Proved => Some(true),
+            Outcome::Unknown(_) => None,
+            other => panic!("{} {:?}: {other:?}", c.name, c.claim),
+        }
+    };
+    let (mut both, mut one) = (0, Vec::new());
+    for (sym, _, l) in support::gaps_lifted() {
+        let name = support::demangled(&sym);
+        if !l.headers.is_empty() {
+            continue;
+        }
+        let c = l.checked().expect("checked");
+        let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let pairs = [
+            (
+                backend_cert::backend(&c, &p, &name),
+                sim_backend::backend(&c, &p, &name).map_err(|e| e.to_string()),
+            ),
+            (
+                backend_cert::backend_back(&p, &name),
+                sim_backend::backend_back(&c, &p, &name).map_err(|e| e.to_string()),
+            ),
+        ];
+        for (whole, sim) in pairs {
+            let whole = whole.unwrap_or_else(|e| panic!("{name}: whole-run: {e}"));
+            let sim = sim.unwrap_or_else(|e| panic!("{name}: simulation: {e}"));
+            match (decide(&whole), decide(&sim)) {
+                (Some(a), Some(b)) => {
+                    assert_eq!(a, b, "{name} {:?}", whole.claim);
+                    both += 1;
+                }
+                (w, s) => one.push(format!("{name} {:?}: whole {w:?}, sim {s:?}", whole.claim)),
+            }
+        }
+    }
+    println!(
+        "audit: gaps whole-run backend: {both} agree in both forms; decided in one form only: {one:?}"
+    );
+    assert!(both > 0);
 }

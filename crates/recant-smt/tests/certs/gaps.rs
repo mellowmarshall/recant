@@ -387,7 +387,8 @@ const PANICS: &[(&str, Args, Args, &[&str])] = &[
 ///   query it is refuted, and the counterexample is an input on which
 ///   native code panics;
 /// - the structural check refuses a lifted program that does not state
-///   the panic, or states it on the other value of the condition.
+///   the panic, states one more, or states it on the other value of the
+///   condition.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_run_that_would_panic_breaks_its_precondition() {
@@ -455,7 +456,14 @@ fn a_run_that_would_panic_breaks_its_precondition() {
         let mut unstated = l.clone();
         unstated.panics.clear();
         let e = recant_smt::lift_struct::certificate(&f, &unstated, path).expect_err("refused");
-        assert!(e.contains("is not stated by the lifter"), "{path}: {e}");
+        assert!(e.contains("the lifter states []"), "{path}: {e}");
+        let mut extra = l.clone();
+        extra.panics.push(recant_lift::panic::Panic {
+            block: "elsewhere".into(),
+            ..l.panics[0].clone()
+        });
+        let e = recant_smt::lift_struct::certificate(&f, &extra, path).expect_err("refused");
+        assert!(e.contains("\"elsewhere\""), "{path}: {e}");
         let mut flipped = l.clone();
         flipped.panics[0].on = false;
         let e = recant_smt::lift_struct::certificate(&f, &flipped, path).expect_err("refused");

@@ -164,7 +164,9 @@ impl<T> Once<T> {
         Once(OnceLock::new())
     }
 
-    /// The value, when it is built (the reader is charged its building).
+    /// The value, when it is built. The reader is charged its building,
+    /// as a reader of [`Once::get_or_init`] that did not build it (so the
+    /// builder that reads it again here is charged twice).
     pub fn get(&self) -> Option<&T> {
         let (v, w) = self.0.get()?;
         charge_all(w);

@@ -447,15 +447,25 @@ fn chain(m: &Module, what: &str, steps: usize) {
         let new = Value(20_000 + step as u32);
         let mut c = (*cur).clone();
         rename(&mut c, b, old, new);
+        // every other step, the next block takes the old name too: a
+        // value moved between two changed blocks
+        let next = (b + 1) % n;
+        let moves = step % 2 == 1 && n > 1;
+        let theirs = cur.main.blocks[next].head.values().first().copied();
+        if let (true, Some(t)) = (moves, theirs) {
+            rename(&mut c, next, t, old);
+        }
         let c = std::sync::Arc::new(c);
         let (checked, path) = k.recheck(&c, None);
-        assert_eq!(path, Path::Local(1), "{what}: step {step}");
+        let want = if moves && theirs.is_some() { 2 } else { 1 };
+        assert_eq!(path, Path::Local(want), "{what}: step {step}");
         k = k.next(&checked.expect("a fresh name passes"), c.clone());
+        // the next base shares the candidate's module
+        assert_eq!(std::sync::Arc::strong_count(&c), 2, "{what}: shared");
         cur = c;
         let what = format!("{what}: step {step}");
         assert_eq!(agree(&k, &cur, None, &what), (true, Path::Local(0)));
-        if n > 1 {
-            let next = (b + 1) % n;
+        if n > 1 && !moves {
             if let Some(&theirs) = cur.main.blocks[next].head.values().first() {
                 for (name, ok) in [(old, true), (new, false)] {
                     let mut p = (*cur).clone();
@@ -483,22 +493,33 @@ fn a_chain_of_kept_candidates_agrees() {
 
 #[test]
 fn the_next_base_after_a_whole_check_agrees() {
-    // a candidate with one block more is checked whole; the next base
-    // builds that procedure's index again
+    // a candidate that renames a value of `main` and one of a table
+    // procedure is checked whole: every lifetime is new, so the next
+    // base's index of each procedure is updated on all of its blocks
     let m = looped();
     let k = kept(&m);
+    let b = longest(&m);
+    agree(&k, &m, None, "the index built");
     let mut c = m.clone();
-    let last = c.main.blocks.len() - 1;
-    let extra = c.main.blocks[last].clone();
-    c.main.blocks.push(extra);
+    rename(&mut c, b, head_value(&m, b), Value(8200));
+    let first = c.procs[0].blocks[0].head.values()[0];
+    for s in slots(&mut c.procs[0].blocks[0]) {
+        if *s == first {
+            *s = Value(8300);
+        }
+    }
     let c = std::sync::Arc::new(c);
     let (checked, path) = k.recheck(&c, None);
-    assert_eq!(path, Path::Whole(Whole::Blocks));
-    if let Ok(checked) = checked {
-        let k = k.next(&checked, c.clone());
-        for blk in 0..c.main.blocks.len() {
-            for p in changes(&c, None, blk) {
-                agree(&k, &p, None, "after whole");
+    assert_eq!(path, Path::Whole(Whole::Others));
+    let after = k.next(&checked.expect("passes"), c.clone());
+    for proc in (0..c.procs.len()).map(Some).chain([None]) {
+        let blocks = match proc {
+            Some(i) => c.procs[i].blocks.len(),
+            None => c.main.blocks.len(),
+        };
+        for blk in 0..blocks {
+            for p in changes(&c, proc, blk) {
+                agree(&after, &p, proc, "after whole");
             }
         }
     }

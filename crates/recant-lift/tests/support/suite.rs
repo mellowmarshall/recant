@@ -62,8 +62,6 @@ pub enum Expect {
     Lifts,
     /// `Error::NotInPlace` with this message.
     NotInPlace(&'static str),
-    /// `Error::Unstructured` with this message.
-    Unstructured(&'static str),
 }
 
 /// One algorithm of the suite.
@@ -245,9 +243,7 @@ pub const ALGOS: &[Algo] = &[
         path: "suite::arith::gcd",
         native: Native::Two(arith::gcd),
         holds: Some(|a, out| out == euclid(a[0], a[1])),
-        expect: Expect::Unstructured(
-            "the unrolled function has 6295 instructions, more than the lifter's limit of 4000",
-        ),
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::arith::modexp16",

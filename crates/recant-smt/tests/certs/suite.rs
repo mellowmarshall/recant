@@ -240,7 +240,7 @@ fn suite_certificate_queries_are_built_and_the_same_on_every_build() {
     for r in ALGOS {
         match r.expect {
             Expect::Lifts => {}
-            Expect::NotInPlace(w) | Expect::Unstructured(w) => {
+            Expect::NotInPlace(w) => {
                 println!("suite: refused: {}: {w}", r.path)
             }
         }
@@ -291,15 +291,19 @@ fn large_built_twice(which: Which) {
 
 /// The claims Z3 decides in neither form within its limits (the
 /// fail-fast `solver::ATTEMPT_RLIMIT`, and 1024 MB a query), by algorithm and simulation claim (the table's
-/// `NotInPlace` and `Unstructured` algorithms are not built at all). Each listed one stays
+/// `NotInPlace` algorithms are not built at all). Each listed one stays
 /// only while it is undecided: the test fails if it is refuted, or
 /// proves. `modexp16`'s lift is proved now: its 32-bit run-time `urem`
 /// lemmas are the division chain's (#158, `recant_smt::lift_div`), and so
 /// is `fix16_div`'s lift. `fix16_div`'s backend claims (two loops unrolled
 /// 33 times, each iteration a 64-bit restoring division in 32-bit words):
 /// the `backend` whole-run and `backend-sim` queries reach the memory
-/// limit, and so does `backend-back-sim`.
+/// limit, and so does `backend-back-sim`. `gcd`'s lift (#198): its
+/// structural check passes, but its bound lemma (33 outer iterations,
+/// each with its shift loop summarized, `recant_smt::llvm_summary`) is
+/// undecided at the attempt limit.
 const UNDECIDED: &[(&str, Claim)] = &[
+    ("suite::arith::gcd", Claim::LiftStruct),
     ("suite::arith::fix16_div", Claim::BackendSim),
     ("suite::arith::fix16_div", Claim::BackendBackSim),
 ];

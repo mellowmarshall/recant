@@ -48,6 +48,7 @@ pub(crate) fn looped() -> Vec<(String, Func, Lifted)> {
 /// Every lifted function with a loop, by name: one that stops lifting
 /// fails the test.
 const LOOPED: &[&str] = &[
+    "suite suite::arith::gcd",
     "suite suite::arith::modexp16",
     "suite suite::arith::fix16_div",
     "suite suite::checksum::crc32c_word",
@@ -100,7 +101,7 @@ fn every_lifted_loop_passes_the_structural_check() {
     );
     let names: Vec<&str> = all.iter().map(|(n, _, _)| n.as_str()).collect();
     assert_eq!(names, LOOPED, "the functions with a loop that lift");
-    assert_eq!((inplace, unrolled), (4, 9));
+    assert_eq!((inplace, unrolled), (4, 10));
 }
 
 /// Apply `f` to each statement of `body`, nested ones included.
@@ -344,7 +345,11 @@ fn every_loop_lemma_proves() {
             continue;
         }
         let lemmas = check(&f, &l).unwrap_or_else(|e| panic!("{n}: {e}")).lemmas;
-        certs.extend(lemmas);
+        // `gcd`'s bound is undecided (the suite's `UNDECIDED`); its other
+        // lemmas prove
+        let undecided =
+            |c: &cert::Certificate| n == "suite suite::arith::gcd" && c.claim == Claim::LiftBound;
+        certs.extend(lemmas.into_iter().filter(|c| !undecided(c)));
     }
     certs.sort_by(|a, b| a.query.cmp(&b.query));
     certs.dedup_by(|a, b| a.query == b.query);
@@ -778,4 +783,130 @@ fn near_misses_of_nested_loops_are_refused() {
     })
     .expect_err("an inner mark on another copy's counter");
     assert!(e.contains("not the mark on a fresh counter"), "{e}");
+}
+
+/// Is `st` an in-place loop with a guarded rotation (its `r`, #198)?
+fn rotates(st: &Stmt) -> bool {
+    matches!(&st.kind, StmtKind::Loop { r, .. } if !r.is_empty())
+}
+
+/// `change` applied to the first rotating loop only.
+fn first(change: impl Fn(&mut Stmt)) -> impl FnMut(&mut Stmt) {
+    let mut done = false;
+    move |st: &mut Stmt| {
+        if !done && rotates(st) {
+            change(st);
+            done = true;
+        }
+    }
+}
+
+/// The near misses of the in-place shift loops (#198), on `gcd`: its two
+/// shift loops lift in place, as rotations under their even guards, one
+/// of them inside each unrolled iteration of the outer loop.
+#[test]
+fn near_misses_of_guarded_rotations_are_refused() {
+    let _budget = recant_meter::budget!();
+    let (f, l) = one(&looped(), "suite suite::arith::gcd");
+    check(&f, &l).expect("the real lift passes");
+    let refused = |what: &str, change: &mut dyn FnMut(&mut Stmt)| {
+        let e = changed(&f, &l, change).expect_err(what);
+        println!("near miss: {what}: refused: {e}");
+    };
+    refused(
+        "the rotation turns left",
+        &mut first(|st: &mut Stmt| {
+            if let StmtKind::Loop { r, .. } = &mut st.kind
+                && let StmtKind::Update { op, .. } = &mut r[0].kind
+            {
+                *op = UpdateOp::Rotl;
+            }
+        }),
+    );
+    refused(
+        "the rotation runs unguarded, in the body",
+        &mut first(|st: &mut Stmt| {
+            if let StmtKind::Loop { b, r, .. } = &mut st.kind {
+                b.push(r.remove(0));
+            }
+        }),
+    );
+    refused(
+        "the rotation dropped",
+        &mut first(|st: &mut Stmt| {
+            if let StmtKind::Loop { r, .. } = &mut st.kind {
+                r.clear();
+            }
+        }),
+    );
+    // every inner loop's counter (inside the unrolled iterations; the
+    // first rotating loop is `bb8`'s, before them) steps by 2
+    let mut n = 0;
+    refused("the inner loops' counter steps by 2", &mut |st| {
+        if rotates(st) {
+            n += 1;
+            if n > 1 {
+                by_two(st);
+            }
+        }
+    });
+    // the inner loop of the outer loop's iteration 1 in iteration 0's place
+    let mut loops = Vec::new();
+    let mut c = l.program.procs[0].body.clone();
+    each(&mut c, &mut |st| {
+        if rotates(st) {
+            loops.push(st.clone());
+        }
+    });
+    assert!(loops.len() >= 3, "{} rotating loops", loops.len());
+    let mut seen = 0;
+    refused("the inner loop in the wrong iteration", &mut |st| {
+        if rotates(st) {
+            seen += 1;
+            if seen == 2 {
+                *st = loops[2].clone();
+            }
+        }
+    });
+    // a stale value across the inner loop: after it, a read of the outer
+    // phi's ancilla (the value before the loop) for the loop's state
+    let state = |n: &str| l.values.get(n).cloned().expect("an ancilla");
+    let (now, before) = (state("v.sroa.0.1~0"), state("v.sroa.0.1.ph~0"));
+    let mut after = false;
+    refused("a stale value across the inner loop", &mut |st| {
+        if rotates(st) {
+            after = true;
+        } else if after
+            && let StmtKind::Update { e, .. } = &mut st.kind
+            && recant_lift::ops::reads(e, &now)
+        {
+            *e = lift_rules::subst(e, &|x| (x == now).then(|| recant_lift::ops::var(&before)));
+            after = false;
+        }
+    });
+    // `bb8`'s guard in the reading is `u & 2`: no rotation is under it (refused by
+    // the walk, before the bound), and the bound's summary keeps the loop
+    // (a cycle the encoding refuses)
+    let mut g = f.clone();
+    for blk in g.blocks.iter_mut().filter(|b| b.label == "bb8") {
+        for i in &mut blk.insts {
+            if let llvm_ir::Kind::Bin { op, b, .. } = &mut i.kind
+                && op == "and"
+                && *b == Arg::Int(1)
+            {
+                *b = Arg::Int(2);
+            }
+        }
+    }
+    let e = check(&g, &l).expect_err("bb8's guard is u & 2");
+    println!("near miss: bb8's guard is u & 2: refused: {e}");
+    assert!(e.contains("left over"), "{e}");
+    let un = recant_smt::llvm_unroll::by(&g, &l.unrolled).expect("unrolled");
+    let s = recant_smt::llvm_summary::summarized(&un);
+    assert!(
+        s.blocks.iter().any(
+            |b| matches!(&b.term, llvm_ir::Term::CondBr(_, t, e) if *t == b.label || *e == b.label)
+        ),
+        "a shift loop under a wrong guard is summarized"
+    );
 }

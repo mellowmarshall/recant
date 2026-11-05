@@ -37,7 +37,7 @@
 use crate::lift_marks;
 use crate::lift_rules::{self, Step, Template};
 use crate::lift_struct::{Loc, Path, St};
-use crate::llvm_ir::{Arg as LArg, Ins, Term};
+use crate::llvm_ir::{Arg as LArg, Ins, Kind, Term};
 use recant_lift::relation::Holds;
 use recant_lift::{ops, rules};
 use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
@@ -123,9 +123,7 @@ impl St<'_> {
                 "the entry assertion is not `k == 0` of a fresh counter",
             ));
         }
-        if !r.is_empty()
-            || body.first() != Some(&recant_lift::walk::update(UpdateOp::Add, &k, ops::lit(1)))
-        {
+        if body.first() != Some(&recant_lift::walk::update(UpdateOp::Add, &k, ops::lit(1))) {
             return Err(err("the counter does not step by 1 first"));
         }
         // the state: the phis' ancillas, which the entry edge's copies wrote
@@ -142,12 +140,30 @@ impl St<'_> {
         }
         self.header(p, (label, None), &k)?;
         p.written.insert(k.clone());
+        // the variables the body may still update: a rotated one is not
+        let mut open = state.clone();
+        let mut rotated = Vec::new();
         let mut j = 1;
         for i in 0..blk.insts.len() {
-            self.step(p, (b, i), &state, body, &mut j)?;
+            if let Some(x) = self.guarded(p, (b, i), &open, r.get(rotated.len()))? {
+                open.remove(&x);
+                rotated.push((x, blk.insts[i].name.clone().unwrap_or_default()));
+                continue;
+            }
+            self.step(p, (b, i), &open, body, &mut j)?;
         }
-        if j != body.len() {
+        if j != body.len() || rotated.len() != r.len() {
             return Err(err("the body has statements left over"));
+        }
+        // the exit test, on the state before the rotations
+        let cond = self.read(p, c)?;
+        if *until != if on { cond.clone() } else { ops::not(cond) } {
+            return Err(err("the exit test is not the branch's condition"));
+        }
+        // by the back edge, the rotations have run (`r`)
+        let exit_cur = p.cur.clone();
+        for (x, n) in &rotated {
+            p.cur.insert(x.clone(), n.clone());
         }
         for phi in &blk.phis {
             let back = phi.incoming.iter().find(|(_, l)| l == label);
@@ -162,10 +178,7 @@ impl St<'_> {
                 )));
             }
         }
-        let cond = self.read(p, c)?;
-        if *until != if on { cond.clone() } else { ops::not(cond) } {
-            return Err(err("the exit test is not the branch's condition"));
-        }
+        p.cur = exit_cur;
         for v in &state {
             p.held.insert(v.clone(), p.cur[v].clone());
         }
@@ -324,6 +337,72 @@ impl St<'_> {
         self.lemmas.entry(c.query.clone()).or_insert(c);
         self.instances += 1;
         Ok(())
+    }
+
+    /// Instruction `(b, i)` of a loop body as a rotation under its even
+    /// guard, against `r`'s next statement `s`: `lshr i32 u, 1` of a value
+    /// `u` that state variable `x` (still open) holds now, where the loop
+    /// goes on exactly when `u & 1 == 0` (the branch's condition is
+    /// `icmp eq (and u, 1), 0` going on when true, or `icmp ne` going on
+    /// when false), and `s` is exactly `x rotr= 1`. `r` runs only by the
+    /// back edge, where `u` is even, so there `x` holds the instruction's
+    /// value (its lemma: [`lift_rules::guarded_lemma`]); by the read
+    /// discipline nothing else reads it. `x`, or `None` if it is not one.
+    fn guarded(
+        &mut self,
+        p: &Path,
+        (b, i): (usize, usize),
+        open: &HashSet<String>,
+        s: Option<&Stmt>,
+    ) -> Result<Option<String>, String> {
+        let blk = &self.f.blocks[b];
+        let ins = &blk.insts[i];
+        let (Some(name), Some(s)) = (&ins.name, s) else {
+            return Ok(None);
+        };
+        let Kind::Bin {
+            op,
+            a: LArg::Local(u),
+            b: LArg::Int(1),
+            ..
+        } = &ins.kind
+        else {
+            return Ok(None);
+        };
+        let x = match p.env.get(u) {
+            Some(Loc::Var(x)) if open.contains(x) && p.cur.get(x) == Some(u) => x.clone(),
+            _ => return Ok(None),
+        };
+        if op != "lshr"
+            || ins.width != 32
+            || *s != recant_lift::walk::update(UpdateOp::Rotr, &x, ops::lit(1))
+        {
+            return Ok(None);
+        }
+        let Term::CondBr(_, t, _) = &blk.term else {
+            return Ok(None);
+        };
+        let goes_on_true = self.target(t)? == b;
+        if crate::llvm_summary::goes_on_while_even(blk, u) != Some(goes_on_true) {
+            return Ok(None);
+        }
+        let m = lift_rules::matched(ins).map_err(|e| format!("`%{name}`: {e}"))?;
+        let cited = self.l.rules.get(name).copied();
+        if cited != Some(m.rule.name) {
+            return Err(format!(
+                "`%{name}`: the lifter cites {cited:?}, the rule is {}",
+                m.rule.name
+            ));
+        }
+        let step = Step {
+            op: UpdateOp::Rotr,
+            u: 0,
+            e: 1,
+        };
+        let c = lift_rules::guarded_lemma(ins, &m, step).map_err(|e| format!("`%{name}`: {e}"))?;
+        self.lemmas.entry(c.query.clone()).or_insert(c);
+        self.instances += 1;
+        Ok(Some(x))
     }
 
     /// `s` as the in-place update of `ins` (matched as `m`): the state

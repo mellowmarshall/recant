@@ -28,12 +28,12 @@
 //!   ending tail is the code's exit (`exit`/`exit-save`, `main-end`/
 //!   `main-halt`). No piece is left over.
 //!
-//! Each path of a branch pair is proved once of each instance, at its real
-//! indices ([`crate::backend_rules::flow_lemma`]). The calls, the entry and
-//! exit code and the stack are matched here, but what they do to r30, r31
-//! and the stack is the call summary that the simulation certificate
-//! (`backend-sim`, [`crate::sim_call`]) proves with Z3; a long call's link
-//! stretches are lemmas too ([`crate::backend_link`]).
+//! Each path of a branch pair is proved once per template and relative
+//! shape ([`crate::backend_place`]). The calls, the entry and exit code and
+//! the stack are matched here, but what they do to r30, r31 and the stack
+//! is the call summary that the simulation certificate (`backend-sim`,
+//! [`crate::sim_call`]) proves with Z3; a long call's link stretches are
+//! lemmas too ([`crate::backend_link`]).
 
 use recant_backend::regs::{LINK_WORDS, link, stack};
 use recant_backend::rules::flows::{FlowInst, When, flow};

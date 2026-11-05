@@ -34,21 +34,26 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The canonical instance of `i` (module doc), and the map from each of
 /// its registers to `i`'s.
 pub fn canonical(i: &Inst) -> (Inst, BTreeMap<u32, u32>) {
-    // each register of `i` by its canonical number; r0 stays r0
-    let mut to: BTreeMap<u32, u32> = BTreeMap::from([(0, 0)]);
-    let mut regs = Vec::new();
-    for r in &i.regs {
-        let next = to.len() as u32;
-        let c = *to.entry(r.bits()).or_insert(next);
-        regs.push(Reg::from_bits(c));
-    }
-    let pi = to.into_iter().map(|(n, c)| (c, n)).collect();
+    let (regs, pi) = in_order(&i.regs);
     let c = Inst {
         rule: i.rule.clone(),
         regs,
         k: i.k,
     };
     (c, pi)
+}
+
+/// `regs` renamed in order of first use to r1, r2, and so on, r0 kept
+/// (module doc), and the map from each canonical register to its own.
+pub fn in_order(regs: &[Reg]) -> (Vec<Reg>, BTreeMap<u32, u32>) {
+    let mut to: BTreeMap<u32, u32> = BTreeMap::from([(0, 0)]);
+    let mut out = Vec::new();
+    for r in regs {
+        let next = to.len() as u32;
+        let c = *to.entry(r.bits()).or_insert(next);
+        out.push(Reg::from_bits(c));
+    }
+    (out, to.into_iter().map(|(n, c)| (c, n)).collect())
 }
 
 /// Check that `got` is `canon` with every register field mapped by `pi`

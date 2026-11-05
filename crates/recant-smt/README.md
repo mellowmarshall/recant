@@ -29,7 +29,7 @@ it).
 | `cert_par` | Proving at once (#194): many certificates, or one certificate's lemmas, on helper threads bounded per process; one solver run per query at a time |
 | `cert_split` | A near miss one check each (#196): a query that checks each claim alone split into one query per claim, decided at once, exact form first, read in order |
 | `backend_cert` | The backend certificates |
-| `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow`, `backend_rename`, `pisa_operands` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms; each instance renamed to its rule's canonical lemma (#214), with the spec's register fields |
+| `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow`, `backend_rename`, `backend_place`, `pisa_operands` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms; each instance renamed to its rule's canonical lemma (#214), with the spec's register fields; each placed pair moved to its canonical placement (#216) |
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back` | A backend segment's forward claim, and its backward claim |
@@ -926,8 +926,9 @@ shared fold table removes that work.
 
 **What still uses Z3, and why** (#183):
 - **The lemmas** (rule, backward rule, flow): each proved once per
-  canonical instance (rule and backward rule) or per placed instance
-  (flow), cached.
+  canonical instance (rule and backward rule: canonical registers; flow:
+  canonical placement and registers, #216), cached. A long call's link
+  lemmas stay at their real indices.
 - **The call summaries.** A call is replaced by the callee's entry and
   exit relation: the homes hold the R-MIR call's words, r31 holds
   `(c - e) - L` for the link `L` at entry, r30 is back at a base that is
@@ -990,8 +991,8 @@ code calls, with `regs::LINK_WORDS`; `main-start` with
 `Layout::stack_start`), each call must be a `call`, `call-up` or
 `call-down` of the R-MIR callee,
 and each ending tail the code's exit. No piece may be left over. Each
-placed pair is a lemma (`backend_rules::flow_lemma`, claim
-`BackendFlow`), proved once at its real indices: its words there, a
+placed pair rests on a lemma (`backend_rules::flow_lemma`, claim
+`BackendFlow`) of its canonical instance: its words, a
 `HALT` at each path's end, and from any machine at a path's start (BR 0,
 every register and two data words free) with the condition register as
 the path says, the run reaches the path's end with every register and
@@ -1021,6 +1022,32 @@ whose condition and both landings are negated together: the landing
 check; one landing negated: the polarity check; a conditional entry and
 every jump to it negated together: the assertion check); and
 `flows::wrong_flow_templates_are_refuted` the lemma.
+
+**Flow lemmas once per relative shape** (`backend_place`, #216). A
+pair's lemma is proved once per template, relative shape and register
+aliasing, not once per placement. The canonical instance has the same
+template, its pieces moved so that the first starts at
+`backend_rules::BASE` (the offsets between them kept), its labels named
+by their roles, and its registers renamed in order of first use (r0
+kept, as `backend_rename` does for the rule lemmas). The trusted check
+(`backend_place::moved`, no solver): the same template; every piece
+start moved by one shift; the registers by the renaming; and the
+instance's words are the canonical words, word by word with the same
+instruction, every register field renamed and every offset equal
+(`backend_rename::renamed`). The argument is stated once, in
+`backend_place`'s module doc: the spec reads the PC only to fetch a word
+and to move it by `delta(BR)`; a branch and a come-from use only their
+offsets (`TCome` included); no instruction changes DIR; and the lemma's
+image is `HALT` at every other index, so a proved lemma's run reads only
+its instance's words. So the canonical run, moved by the shift, is the
+instance's. A long call (`call-up`, `call-down`) stays at its real
+indices: its words name labels outside it (the callee's entry and exit)
+as absolute indices, so its shape is the callee's distance. In the cold
+solver suite the flow lemmas go from 2,630 distinct texts to 490 (#216).
+`flows::the_placement_check_passes_real_instances_and_refuses_near_misses`
+pins the check: every real pair passes; a piece one word off, another
+template of the same shape, another register, and a call moved one word
+or with its callee one word off are refused.
 
 **Left (#160).** The backward branch-pair paths as template data, and
 the come-froms with a lemma that states the stop's machine.

@@ -385,3 +385,82 @@ fn wrong_facts_are_refused() {
         }
     }
 }
+
+/// The placement check (#216, `recant_smt::backend_place`) on the real
+/// programs: every placed pair is its canonical instance moved, so the
+/// lemmas are fewer than the placements. Near misses of the canonical
+/// instance are refused: a piece one word off (a wrong offset), another
+/// template of the same shape (a wrong template), another register, and a
+/// call, whose words read absolute label indices, moved by one word (a
+/// wrong base) or with its callee one word off.
+#[test]
+fn the_placement_check_passes_real_instances_and_refuses_near_misses() {
+    use recant_smt::backend_place::{canonical, lemmas, moved};
+    let mut progs = programs();
+    progs.push(no_fall_through());
+    let mut placed = BTreeSet::new();
+    for (m, p) in &progs {
+        let r = check(&wf::check(m).expect("checked"), p).unwrap_or_else(|e| panic!("{e}"));
+        placed.extend(r.flow_placed);
+    }
+    let canon = lemmas(&placed).unwrap_or_else(|e| panic!("{e}"));
+    println!("{} placed pairs, {} lemmas", placed.len(), canon.len());
+    assert!(canon.len() < placed.len());
+    let refused =
+        |what: &str, c: &Placed, pl: &Placed, pi: &BTreeMap<u32, u32>| match moved(c, pl, pi) {
+            Ok(()) => panic!("{what}: passed"),
+            Err(e) => println!("refused: {what}: {e}"),
+        };
+    let mut seen = BTreeSet::new();
+    for pl in &placed {
+        let (c, pi) = canonical(pl).expect("canonical");
+        if !seen.insert(pl.inst.flow.clone()) {
+            continue;
+        }
+        for k in 0..c.at.len() {
+            let mut off = c.clone();
+            off.at[k] += 1;
+            refused(
+                &format!("{} piece {k} one word off", pl.inst.flow),
+                &off,
+                pl,
+                &pi,
+            );
+        }
+        let other = match pl.inst.flow.as_str() {
+            "cond-jump" => "cond-entry",
+            "cond-entry" => "cond-jump",
+            _ => continue,
+        };
+        let mut wrong = c.clone();
+        wrong.inst.flow = other.into();
+        refused(&format!("{} as {other}", pl.inst.flow), &wrong, pl, &pi);
+        let mut regs = pi.clone();
+        regs.insert(1, pi[&1] - 1);
+        refused(&format!("{} another register", pl.inst.flow), &c, pl, &regs);
+    }
+    assert!(seen.contains("cond-jump") && seen.contains("cond-entry"));
+    // a near call: its words name its callee's entry and exit
+    let (_, p, i) = with_flow(&progs, "call");
+    let inst = &p.flows[i].inst;
+    let f = FLOWS
+        .iter()
+        .find(|f| f.name == "call")
+        .expect("in the table");
+    let labels = &p.program.labels;
+    let outside = recant_smt::backend_link::outside(f, inst, labels).expect("outside");
+    let pl = Placed {
+        inst: inst.clone(),
+        at: vec![labels[&inst.labels[2]] - 1],
+        outside,
+    };
+    let (c, pi) = canonical(&pl).expect("canonical");
+    assert_eq!(c, pl, "a call is its own canonical instance");
+    moved(&c, &pl, &pi).unwrap_or_else(|e| panic!("{e}"));
+    let mut base = c.clone();
+    base.at[0] += 1;
+    refused("a call one word off", &base, &pl, &pi);
+    let mut callee = c.clone();
+    callee.outside[0].1 += 1;
+    refused("a call with its callee one word off", &callee, &pl, &pi);
+}

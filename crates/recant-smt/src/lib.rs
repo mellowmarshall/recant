@@ -3,6 +3,7 @@
 pub mod backend_cert;
 pub mod backend_flow;
 pub mod backend_link;
+pub mod backend_place;
 pub mod backend_rename;
 pub mod backend_rules;
 pub mod backend_struct;

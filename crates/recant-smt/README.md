@@ -827,7 +827,13 @@ span too (`Effect::Cond`): a tail's code takes the condition register from
 straight-line check found), a head's from that word to 0. The hook runs a
 tail's span only when the register is 0, and a head's only when the
 register holds the condition's word on the homes as the same term (the
-tail's, carried unchanged by the branch pair); else every word runs.
+tail's, carried unchanged by the branch pair); else every word runs. The register's word is
+the R-MIR encoding's (`rmir_word`), and the structural check proves the
+code against `backend_terms`: the two agree because each agrees with
+`recant_mir::eval` (`checker::normal_forms_have_r_mir_words`, Tier 1, on
+2,000 sampled expressions; `encoder::rmir_encoding_agrees_with_the_interpreter`,
+Z3, on the example programs). This is the same reliance the statement
+spans had before (#170), now also for comparisons and `!`.
 
 **`backend-back-sim` by effect** (#183). The backward run undoes each
 span as its effect (`sim_back`, `sim_call::effect`): at a span's end, with

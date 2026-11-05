@@ -129,8 +129,8 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
 /// can end or stop with `SAssert`.
 /// Each statement's code is undone as its effect, by its rule instances'
 /// backward lemmas ([`crate::backend_rules::back_lemma`]) composed by the
-/// structural check; the branch pairs and condition code run backward word
-/// by word.
+/// structural check (condition code included); the branch pairs and the
+/// come-froms run backward word by word.
 pub fn backend_back(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     checked(c, p, name, Mode::Backward)
 }

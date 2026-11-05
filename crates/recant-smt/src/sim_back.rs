@@ -72,11 +72,16 @@ impl Query<'_> {
                 .ok_or_else(|| BackendError::Mismatch(format!("note {n} has no summary")))?;
             starts.push((g, s.entry.clone()));
         }
-        let spans = self
-            .spans
-            .iter()
-            .map(|(start, sp)| (sp.end, (*start, sp)))
-            .collect();
+        let mut spans = BTreeMap::new();
+        for (start, sp) in self.spans {
+            // the structural check lays spans end to end: one ends at each index
+            if spans.insert(sp.end, (*start, sp)).is_some() {
+                return Err(BackendError::Mismatch(format!(
+                    "two spans end at {}",
+                    sp.end
+                )));
+            }
+        }
         let mut hook = Back {
             cuts: &cuts,
             spans: &spans,

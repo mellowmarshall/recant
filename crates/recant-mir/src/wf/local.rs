@@ -37,20 +37,31 @@
 
 use super::{Checked, ProcInfo, Walk, WfError};
 use crate::ir::{Block, Link, Module, Proc, Value};
+use recant_meter::Once;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::fmt;
+use std::sync::Arc;
 
 /// What the check of a well-formed module found out, kept to check a
 /// candidate that changes some blocks of one procedure ([`Kept::recheck`]).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Kept {
     /// The module.
     base: Arc<Module>,
     /// Its table's procedures, then `main`.
     infos: Vec<Arc<ProcInfo>>,
     /// The block that defines each value, by procedure (as `infos`), built
-    /// when first needed.
-    index: Vec<OnceLock<HashMap<Value, usize>>>,
+    /// when first needed (and shared by the clones).
+    index: Arc<Vec<Once<HashMap<Value, usize>>>>,
+}
+
+impl fmt::Debug for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Kept")
+            .field("base", &self.base)
+            .field("infos", &self.infos)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Why a candidate is checked whole: it is outside the model.
@@ -84,7 +95,7 @@ impl Checked<'_> {
         let infos: Vec<Arc<ProcInfo>> = self.procs.iter().chain([&self.main]).cloned().collect();
         Kept {
             base: Arc::new(self.module.clone()),
-            index: infos.iter().map(|_| OnceLock::new()).collect(),
+            index: Arc::new(infos.iter().map(|_| Once::new()).collect()),
             infos,
         }
     }

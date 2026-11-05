@@ -454,3 +454,7 @@ impl Calls for Cut {
         Ok(called)
     }
 }
+
+#[cfg(test)]
+#[path = "sim_call_guards.rs"]
+mod guards;

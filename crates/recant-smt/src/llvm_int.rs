@@ -28,10 +28,13 @@
 //! | `=`, `ite`, `not`, `and`, `or`, `=>` | the same, on numbers and `Bool`s |
 //!
 //! Anything else is refused ([`Refused`]): bitwise operators of two
-//! run-time words, `bvashr`, sign extension, any other function. Each
-//! entry is pinned twice: by Z3, one function and width at a time
-//! ([`lemma`], in the solver suite), and with no solver by a differential
-//! test against concrete words (`tests/certs/lift_steps.rs`).
+//! run-time words, `bvashr`, sign extension, any other function, and any
+//! word wider than [`MAX_WIDTH`]. Each entry the facts read is proved by
+//! Z3 at each width they read it at ([`lemmas`]: one query per function
+//! and width, a shift split by its amount); the bound by steps rests on
+//! those lemmas. A differential test against concrete words
+//! (`tests/certs/lift_steps.rs`) checks the table with no solver too; it
+//! is a test, not a proof.
 //!
 //! Poison is not read: a value is its bits, as `crate::llvm_bv` computes
 //! them, whatever its flag. A fact proved in this reading holds on every
@@ -69,6 +72,8 @@ pub enum Refused {
     Function(String),
     /// The text is not a term.
     Syntax(String),
+    /// A word wider than [`MAX_WIDTH`].
+    Width(u32),
 }
 
 impl std::fmt::Display for Refused {
@@ -76,6 +81,7 @@ impl std::fmt::Display for Refused {
         match self {
             Refused::Function(m) => write!(f, "the integer reading has no `{m}`"),
             Refused::Syntax(m) => write!(f, "not a term: {m}"),
+            Refused::Width(w) => write!(f, "a {w}-bit word, wider than the reading's {MAX_WIDTH}"),
         }
     }
 }
@@ -119,6 +125,21 @@ fn signed(a: &T, w: u32) -> T {
 /// The table (the module doc): the integer meaning of function `f`, with
 /// indices `idx`, on the read operands `args`.
 fn meaning(f: &str, idx: &[u32], args: &[(T, S)]) -> Result<(T, S), Refused> {
+    let (t, s) = table(f, idx, args)?;
+    match s {
+        S::W(w) if w > MAX_WIDTH => Err(Refused::Width(w)),
+        _ => Ok((t, s)),
+    }
+}
+
+/// [`meaning`], before the result's width is checked.
+fn table(f: &str, idx: &[u32], args: &[(T, S)]) -> Result<(T, S), Refused> {
+    if let Some(w) = args.iter().find_map(|(_, s)| match s {
+        S::W(w) if *w > MAX_WIDTH => Some(*w),
+        _ => None,
+    }) {
+        return Err(Refused::Width(w));
+    }
     let refuse = || {
         let sorts: Vec<String> = args.iter().map(|(_, s)| format!("{s:?}")).collect();
         Refused::Function(format!("{f}{idx:?} on {}", sorts.join(" ")))
@@ -270,7 +291,11 @@ fn term(
             // `(_ bvN w)`
             [Sx::Atom(u), Sx::Atom(n), Sx::Atom(w)] if u == "_" && n.starts_with("bv") => {
                 let v: i128 = n[2..].parse().map_err(|_| syntax())?;
-                Ok((T::Num(v), S::W(w.parse().map_err(|_| syntax())?)))
+                let w: u32 = w.parse().map_err(|_| syntax())?;
+                match w > MAX_WIDTH {
+                    true => Err(Refused::Width(w)),
+                    false => Ok((T::Num(v), S::W(w))),
+                }
             }
             [head, rest @ ..] => {
                 let (f, idx) = match head {
@@ -311,8 +336,9 @@ fn term(
     }
 }
 
-/// The lemma key of a function application: its name and indices, and
-/// for `bvand`/`bvor` its constant.
+/// The lemma key of a function application: its name and indices, for
+/// `bvand`/`bvor` its constant, and for `concat` its second operand's
+/// width.
 fn key(f: &str, idx: &[u32], args: &[(T, S)]) -> String {
     let consts: Vec<String> = match f {
         "bvand" | "bvor" => args
@@ -322,6 +348,11 @@ fn key(f: &str, idx: &[u32], args: &[(T, S)]) -> String {
                 _ => None,
             })
             .collect(),
+        // the second operand's width: the lemma's `b`
+        "concat" => args.get(1).map_or(Vec::new(), |(_, s)| match s {
+            S::W(v) => vec![v.to_string()],
+            S::B => Vec::new(),
+        }),
         _ => Vec::new(),
     };
     [
@@ -385,36 +416,60 @@ impl T {
     }
 }
 
-/// The lemma pinning the table's reading of `f` (a [`read`] key: the
-/// function, its indices and constant) at width `w`, as one query: for
-/// every `w`-bit `a`, `b`, `bv2nat` of the bit-vector function equals its
-/// integer meaning on `bv2nat a`, `bv2nat b` (for a comparison, the
-/// `Bool`s are equal). Z3 decides it with its integer solver for
-/// bit-vectors (`smt.bv.solver` 2), Z3's own reading of the same
-/// definitions; the default bit-blasting decides none at 32 bits.
-/// `None` when the key is no function of two words or one.
-pub fn lemma(f: &str, w: u32) -> Option<(String, String)> {
+/// The widest word the reading takes: its numbers and their products
+/// stay in the evaluator's `i128`, and `2^k` in the table's terms.
+pub const MAX_WIDTH: u32 = 64;
+
+/// The lemmas pinning the table's reading of `f` (a [`read`] key: the
+/// function, its indices, and its constant or second operand's width) at
+/// width `w`, each one query, `(label, declarations, negated claim)`:
+/// for every `w`-bit `a` (and `b`), `bv2nat` of the bit-vector function
+/// equals its integer meaning on `bv2nat a`, `bv2nat b` (for a
+/// comparison, the `Bool`s are equal). Z3 decides each with its integer
+/// solver for bit-vectors (`smt.bv.solver` 2), its own reading of the
+/// same definitions; the default bit-blasting decides none at 32 bits.
+/// A shift (`bvshl`, `bvlshr`) is split by its amount: one query for
+/// each `b = k`, `k` below `w`, and one for `b >= w`. These cover every
+/// amount, so together they are the whole claim; whole, Z3 decides no
+/// `bvshl` lemma at 32 bits (#241 review), and each case decides at
+/// once. `None` for a key the table does not read, or past
+/// [`MAX_WIDTH`].
+pub fn lemmas(f: &str, w: u32) -> Option<Vec<(String, String, String)>> {
     let mut parts = f.split(' ');
     let name = parts.next()?;
     let rest: Vec<&str> = parts.collect();
-    let bv = |x: &str| format!("(_ BitVec {x})");
+    let wb = match (name, rest.as_slice()) {
+        ("concat", [v]) => v.parse().ok()?,
+        _ => w,
+    };
+    if w > MAX_WIDTH || wb > MAX_WIDTH {
+        return None;
+    }
     let applied = match (name, rest.as_slice()) {
         ("extract" | "zero_extend", ix) => format!("((_ {name} {}) a)", ix.join(" ")),
         ("bvand" | "bvor", [c]) => format!("({name} a (_ bv{c} {w}))"),
-        _ => format!("({name} a b)"),
+        ("concat", [_]) => "(concat a b)".to_string(),
+        (_, []) => format!("({name} a b)"),
+        _ => return None,
     };
     let mut env = HashMap::new();
     env.insert("a".to_string(), (T::Var("(bv2nat a)".into()), S::W(w)));
-    env.insert("b".to_string(), (T::Var("(bv2nat b)".into()), S::W(w)));
+    env.insert("b".to_string(), (T::Var("(bv2nat b)".into()), S::W(wb)));
     let (t, s) = read(&applied, &env, &mut Vec::new()).ok()?;
     let lhs = match s {
         S::B => applied.clone(),
         S::W(_) => format!("(bv2nat {applied})"),
     };
     let decl = format!(
-        "(set-option :sat.smt true)\n(set-option :smt.bv.solver 2)\n(declare-const a {})\n(declare-const b {})\n",
-        bv(&w.to_string()),
-        bv(&w.to_string())
+        "(set-option :sat.smt true)\n(set-option :smt.bv.solver 2)\n(declare-const a (_ BitVec {w}))\n(declare-const b (_ BitVec {wb}))\n"
     );
-    Some((decl, format!("(not (= {lhs} {}))", t.text())))
+    let differs = format!("(not (= {lhs} {}))", t.text());
+    Some(match name {
+        "bvshl" | "bvlshr" => (0..w)
+            .map(|k| (format!("b = {k}"), format!("(= b (_ bv{k} {w}))")))
+            .chain([(format!("b >= {w}"), format!("(bvuge b (_ bv{w} {w}))"))])
+            .map(|(l, case)| (l, decl.clone(), format!("(and {case} {differs})")))
+            .collect(),
+        _ => vec![(String::new(), decl, differs)],
+    })
 }

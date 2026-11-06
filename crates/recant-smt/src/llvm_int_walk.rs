@@ -12,7 +12,7 @@
 use crate::llvm_bv::{V, parts};
 use crate::llvm_int::{self, S, T};
 use crate::llvm_ir::{Arg, Func, Kind, Term};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A query being built: its text, and the reading's functions it uses.
 pub(crate) struct Q {
@@ -115,7 +115,9 @@ pub(crate) fn walk(
     visit(start, &succ, (&mut order, &mut done, &mut open))?;
     order.reverse();
     let wid = widths(f);
-    let mut edges: HashMap<(usize, String), T> = HashMap::new();
+    // ordered, so the phis' `ite`s and the guards' `or`s are the same text
+    // on every build (the cache, #241 review)
+    let mut edges: BTreeMap<(usize, String), T> = BTreeMap::new();
     let mut arrivals = Vec::new();
     for &b in &order {
         let blk = &f.blocks[b];

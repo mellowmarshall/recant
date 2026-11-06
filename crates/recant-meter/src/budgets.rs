@@ -188,7 +188,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "isqrt_newton_states_its_levels_and_its_facts_are_built",
         &[
-            (Unit::Query, 26_000),
+            (Unit::Query, 270_000),
             (Unit::Compile, 2_100_000),
             (Unit::Lift, 4_200),
         ],

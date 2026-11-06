@@ -17,8 +17,8 @@
 //!   every value from outside the loop free words, a run with `P_k` that
 //!   arrives at `h` again (by a back edge) has `P_{k+1}` there.
 //! - **(X), the exit.** From `h` with `P_n`, no run arrives at `h` again.
-//! - **The reading**, one lemma per function and width the facts read
-//!   (`crate::llvm_int::lemma`).
+//! - **The reading**, the lemmas of each function and width the facts
+//!   read (`crate::llvm_int::lemmas`).
 //!
 //! **The composition.** The loop is entered once (it is the function's
 //! only loop), and the values from outside it are the same in every
@@ -44,11 +44,6 @@ use crate::llvm_int_walk::{Q, app, arg, free_if_new, walk, widths};
 use crate::llvm_ir::{Arg, Func};
 use recant_lift::{Steps, Unrolled};
 use std::collections::HashMap;
-
-/// The widest word the reading lemmas are decided at for `bvshl`: Z3
-/// decides no `bvshl` lemma at 32 bits (undecided at 30 s), so a wider
-/// `bvshl` rests on its lemmas at 8 and 16 bits (#241).
-const SHL_DECIDED: u32 = 16;
 
 /// The level `c` of the Newton step on `g`, `r` the root (the module doc).
 fn level(c: Option<u32>, g: &T, r: &T) -> T {
@@ -117,36 +112,16 @@ pub fn facts(
     let wid = widths(f);
     let name = |what: &str| format!("lift-bound {} (by steps: {what})", f.name);
     let first = *levels.first().ok_or("no levels")?;
+    if let Some((n, w)) = wid.iter().find(|(_, w)| **w > llvm_int::MAX_WIDTH) {
+        return Err(format!("%{n} is a {w}-bit word, wider than the reading's"));
+    }
+    let gw = *wid.get(g).ok_or(format!("no value %{g}"))?;
+    if let Some(c) = levels.iter().flatten().find(|c| **c >= gw) {
+        return Err(format!("the level {c} is not below the width {gw} of %{g}"));
+    }
+    // the steps first: each from h, then the entry
     let mut out = Vec::new();
     let mut used = Vec::new();
-    // (E): from the entry, every arrival at h has P_1
-    let mut q = Q {
-        text: String::new(),
-        used: Vec::new(),
-        n: 0,
-    };
-    let mut env = HashMap::new();
-    let mut inputs = Vec::new();
-    for p in &f.params {
-        let v = q.free(p.width);
-        inputs.push(v.text());
-        env.insert(p.name.clone(), (v, S::W(p.width)));
-    }
-    let arrivals = walk(&mut q, f, 0, h, &mut env)?;
-    let xv = arg(&env, &Arg::Local(x.to_string()))?;
-    let r = root(&mut q, &xv);
-    let claims: Vec<T> = arrivals
-        .iter()
-        .map(|(gd, phis)| {
-            Ok(app(
-                "=>",
-                vec![gd.clone(), level(first, phis.get(g).ok_or("no phi g")?, &r)],
-            ))
-        })
-        .collect::<Result<_, String>>()?;
-    used.extend(q.used.clone());
-    let claim = app("and", [vec![T::Bool(true)], claims].concat());
-    out.push(fact(name("the entry"), q, &claim, inputs));
     // (S_k) and (X): one iteration from h, its phis free
     for (k, c) in levels.iter().enumerate() {
         let mut q = Q {
@@ -189,19 +164,47 @@ pub fn facts(
         let claim = app("and", [vec![T::Bool(true)], claims].concat());
         out.push(fact(name(&what), q, &claim, vec![g0.text(), xv.text()]));
     }
+    // (E): from the entry, every arrival at h has P_1
+    let mut q = Q {
+        text: String::new(),
+        used: Vec::new(),
+        n: 0,
+    };
+    let mut env = HashMap::new();
+    let mut inputs = Vec::new();
+    for p in &f.params {
+        let v = q.free(p.width);
+        inputs.push(v.text());
+        env.insert(p.name.clone(), (v, S::W(p.width)));
+    }
+    let arrivals = walk(&mut q, f, 0, h, &mut env)?;
+    let xv = arg(&env, &Arg::Local(x.to_string()))?;
+    let r = root(&mut q, &xv);
+    let claims: Vec<T> = arrivals
+        .iter()
+        .map(|(gd, phis)| {
+            Ok(app(
+                "=>",
+                vec![gd.clone(), level(first, phis.get(g).ok_or("no phi g")?, &r)],
+            ))
+        })
+        .collect::<Result<_, String>>()?;
+    used.extend(q.used.clone());
+    let claim = app("and", [vec![T::Bool(true)], claims].concat());
+    out.insert(0, fact(name("the entry"), q, &claim, inputs));
     used.sort();
     used.dedup();
     let mut lemmas = Vec::new();
     for (key, w) in used {
-        let ws = match key.starts_with("bvshl") && w > SHL_DECIDED {
-            true => vec![8, SHL_DECIDED],
-            false => vec![w],
-        };
-        for w in ws {
-            let (decl, neg) = llvm_int::lemma(&key, w).ok_or(format!("no lemma for {key}"))?;
+        let cases = llvm_int::lemmas(&key, w).ok_or(format!("no lemma for {key} at {w} bits"))?;
+        for (case, decl, neg) in cases {
+            let at = match case.is_empty() {
+                true => String::new(),
+                false => format!(", {case}"),
+            };
             lemmas.push(Certificate {
                 claim: Claim::LiftBound,
-                name: format!("lift-bound int reading ({key} w{w})"),
+                name: format!("lift-bound int reading ({key} w{w}{at})"),
                 query: crate::lift_pieces::query(&decl, &decl, &[neg]),
                 inputs: vec!["a".into(), "b".into()],
                 lemmas: Vec::new(),

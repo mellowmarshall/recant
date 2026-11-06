@@ -188,6 +188,13 @@ fn the_integer_reading_agrees_with_concrete_words() {
             }
         }
     }
+    // a word past the reading's width is refused, as is its lemma
+    let none = HashMap::new();
+    assert_eq!(
+        llvm_int::read("(_ bv1 65)", &none, &mut Vec::new()),
+        Err(Refused::Width(65))
+    );
+    assert!(llvm_int::lemmas("bvadd", 65).is_none());
     // what the table does not have is refused, by name
     for f in [
         "(bvxor a b)",
@@ -273,24 +280,87 @@ fn isqrt_newton_states_its_levels_and_its_facts_are_built() {
     ]) {
         assert!(fact.ends_with(&format!("(by steps: {what})")), "{fact}");
     }
-    for want in [
-        "(bvudiv w32)",
-        "(bvadd w32)",
-        "(bvlshr w32)",
-        "(bvult w32)",
-        "(bvshl w8)",
-        "(bvshl w16)",
-        "(bvor 4 w32)",
-    ] {
+    for want in ["(bvudiv w32)", "(bvadd w32)", "(bvult w32)", "(bvor 4 w32)"] {
         assert!(
             names.iter().any(|n| n.ends_with(want)),
             "no reading lemma {want}: {names:?}"
         );
     }
+    // a shift's lemma at 32 bits by its amount: 0 to 31, and 32 or more
+    for f in ["bvshl", "bvlshr"] {
+        let cases: Vec<&&str> = names
+            .iter()
+            .filter(|n| n.contains(&format!("int reading ({f} w32, b ")))
+            .collect();
+        assert_eq!(cases.len(), 33, "{f}: {cases:?}");
+        for k in 0..32 {
+            assert!(
+                cases.iter().any(|n| n.ends_with(&format!(", b = {k})"))),
+                "{f} b = {k}"
+            );
+        }
+        assert!(
+            cases.iter().any(|n| n.ends_with(", b >= 32)")),
+            "{f} b >= 32"
+        );
+    }
     assert!(
         !names.iter().any(|n| n.contains("int reading (bvshl w32)")),
-        "bvshl at 32 bits is not decided"
+        "a 32-bit bvshl is never claimed whole"
     );
+    // the claims: each step's arrival implies the next level; the exit's
+    // arrival is excluded (one back edge)
+    let claim = |l: &Certificate| {
+        l.query
+            .lines()
+            .rev()
+            .find(|x| x.starts_with("(assert (not "))
+            .unwrap_or_default()
+            .to_string()
+    };
+    for l in c.lemmas.iter().filter(|l| l.name.contains("by steps")) {
+        let got = claim(l);
+        match l.name.ends_with("the exit)") {
+            true => {
+                assert!(
+                    got.starts_with("(assert (not (and true (not i"),
+                    "{}: {got}",
+                    l.name
+                );
+                assert_eq!(got.matches("(not i").count(), 1, "{}: {got}", l.name);
+            }
+            false => {
+                assert!(
+                    got.starts_with("(assert (not (and true (=> i"),
+                    "{}: {got}",
+                    l.name
+                );
+                assert_eq!(got.matches("(=> i").count(), 1, "{}: {got}", l.name);
+            }
+        }
+    }
+    // the same text on every build: the cache keys on it
+    let again = steps_with(&f, &u, &LEVELS);
+    let texts = |c: &Certificate| c.lemmas.iter().map(|l| l.query.clone()).collect::<Vec<_>>();
+    assert_eq!(
+        texts(&c),
+        texts(&again),
+        "the facts' text differs between builds"
+    );
+    // near misses refused: `x` a value the loop defines (the quotient), a
+    // level at the width of `g`
+    let Some(Steps::Newton { g, .. }) = &u.steps else {
+        panic!("steps")
+    };
+    match lift_steps::facts(&f, &u.block, g, "_22", &LEVELS) {
+        Err(e) => assert!(e.contains("%_22 is defined in the loop"), "{e}"),
+        Ok(_) => panic!("x defined in the loop: not refused"),
+    }
+    let wide = [Some(2), Some(5), Some(11), Some(32), None];
+    match lift_steps::facts(&f, &u.block, g, "x", &wide) {
+        Err(e) => assert!(e.contains("not below the width 32"), "{e}"),
+        Ok(_) => panic!("a level at the width: not refused"),
+    }
     // every free word of a step is a 32-bit word: g and x below 2^32
     for l in c
         .lemmas
@@ -307,8 +377,8 @@ fn isqrt_newton_states_its_levels_and_its_facts_are_built() {
     }
 }
 
-/// Every reading lemma at 8, 16 and 32 bits proves (`bvshl` at 8 and 16:
-/// Z3 decides none at 32).
+/// Every reading lemma at 8, 16 and 32 bits proves (a shift by each of
+/// its amounts, as `llvm_int::lemmas` splits it).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn every_reading_lemma_proves() {
@@ -334,24 +404,23 @@ fn every_reading_lemma_proves() {
         "bvand 6",
         "extract 0 0",
         "zero_extend 8",
+        "concat 8",
     ];
     for w in [8u32, 16, 32] {
         for f in fs {
-            if f == "bvshl" && w > 16 {
-                continue;
+            for (case, decl, neg) in llvm_int::lemmas(f, w).unwrap_or_else(|| panic!("{f}")) {
+                let q = format!("{decl}(check-sat)\n(reset)\n{decl}(assert {neg})\n(check-sat)\n");
+                let c = Certificate {
+                    claim: Claim::LiftBound,
+                    name: format!("reading {f} w{w} {case}"),
+                    query: q,
+                    inputs: vec!["a".into(), "b".into()],
+                    lemmas: Vec::new(),
+                    refine: None,
+                };
+                let v = cert::prove(&z3, &c).expect("ran");
+                assert_eq!(v.outcome, Outcome::Proved, "{}", c.name);
             }
-            let (decl, neg) = llvm_int::lemma(f, w).unwrap_or_else(|| panic!("{f}"));
-            let q = format!("{decl}(check-sat)\n(reset)\n{decl}(assert {neg})\n(check-sat)\n");
-            let c = Certificate {
-                claim: Claim::LiftBound,
-                name: format!("reading {f} w{w}"),
-                query: q,
-                inputs: vec!["a".into(), "b".into()],
-                lemmas: Vec::new(),
-                refine: None,
-            };
-            let v = cert::prove(&z3, &c).expect("ran");
-            assert_eq!(v.outcome, Outcome::Proved, "{}", c.name);
         }
     }
 }
@@ -378,7 +447,7 @@ fn the_newton_bound_proves_by_its_steps() {
 }
 
 /// A wrong level fails its own fact, and the others prove: so no fact can
-/// be left out. The entry (a first level of 23), a middle step (5 to 40),
+/// be left out. The entry (a first level of 23), a middle step (5 to 12: entry 3 has level 11 on some input, #241),
 /// and the exit (4 levels, a bound one too small).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
@@ -386,7 +455,7 @@ fn a_wrong_level_fails_its_own_fact() {
     let (f, u) = fixture();
     let cases: [(&[Option<u32>], &str); 3] = [
         (&[Some(23), None, None, None, None], "the entry"),
-        (&[Some(2), Some(5), Some(40), Some(81), None], "step 2"),
+        (&[Some(2), Some(5), Some(12), Some(23), None], "step 2"),
         (&[Some(2), Some(5), Some(11), Some(23)], "the exit"),
     ];
     for (levels, fails) in cases {

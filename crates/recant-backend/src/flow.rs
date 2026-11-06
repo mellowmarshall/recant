@@ -88,6 +88,20 @@ pub struct ProcCode<'a> {
     flows: Vec<FlowStep>,
 }
 
+/// The R-MIR index of each block of `p` in emission order: the `begin`
+/// block first, then the others in R-MIR order (module doc). The call
+/// sites of a target are numbered in this order ([`Target::site`]).
+pub fn emission_order(p: &Proc) -> Vec<usize> {
+    let begin = p
+        .blocks
+        .iter()
+        .position(|b| matches!(b.head, Link::Ends(_)))
+        .unwrap_or(0);
+    let mut order = vec![begin];
+    order.extend((0..p.blocks.len()).filter(|k| *k != begin));
+    order
+}
+
 impl<'a> ProcCode<'a> {
     /// Emit `p` as the procedure `target` (its asm labels start with
     /// `target`'s prefix), with the labels in `far` in the far form and the
@@ -114,13 +128,7 @@ impl<'a> ProcCode<'a> {
         layout: Layout,
         (far, long): (&'a Far, &'a Long),
     ) -> ProcCode<'a> {
-        let begin = p
-            .blocks
-            .iter()
-            .position(|b| matches!(b.head, Link::Ends(_)))
-            .unwrap_or(0);
-        let mut order = vec![begin];
-        order.extend((0..p.blocks.len()).filter(|k| *k != begin));
+        let order = emission_order(p);
         let blocks: Vec<&Block> = order.iter().map(|k| &*p.blocks[*k]).collect();
         let (mut src, mut dst) = (HashMap::new(), HashMap::new());
         let mut sites_before = vec![0];

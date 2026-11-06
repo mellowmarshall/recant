@@ -132,7 +132,7 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         None => p.file.clone(),
     };
     let mut o = format!(
-        "analysis of {what}: {UNCALIBRATED} (every figure, until the simulation gate #23 closes; #24)\nrules: crates/recant-cli/src/analyze.rs (inclusive steps; Tier A: lowest M > 1, Tier B: highest M < 1, else depends)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nerasure sites: none ({BURN_REASON})\n",
+        "analysis of {what}: {UNCALIBRATED} (every figure, until the simulation gate #23 closes; #24)\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nerasure sites: none ({BURN_REASON})\n",
         a.lines_of
     );
     for (label, _, at, l) in levels(a) {

@@ -3,7 +3,8 @@
 //! at PISA-T with its loop lines as the top cost sites; per-procedure
 //! attribution against counts derived independently (calls times the
 //! callee's code) and summing to `recant profile`'s totals at both levels
-//! for every example and lifted algorithms; every step has a source line;
+//! for every example and lifted algorithms, a recursive procedure's steps
+//! counted once; every step has a source line;
 //! and the JSON schema.
 
 use crate::profile::{LIFT_BUDGET, opts, suite_ir};
@@ -174,6 +175,27 @@ fn a_callee_owns_its_activations_steps() {
     }
 }
 
+/// fibonacci.rc with n = 4: `fib` recurses 5 deep, and each of its steps
+/// counts to it once (src/analyze.rs, Attribution). By hand from the
+/// source: a recursive activation runs its first block's end, the else
+/// arm's 4 statements (the call among them), the arm's end and the
+/// join's end (7 steps, 3 of them data operations); the last activation
+/// runs the end, the then arm's 2 updates, its end and the join's end (5,
+/// 2 data). So `fib`'s inclusive R-MIR steps are 4 × 7 + 5 = 33: forward
+/// 14, control 19. At both levels they are the run's totals less
+/// `main`'s own steps.
+#[test]
+fn a_recursive_procedure_counts_each_step_once() {
+    let (a, _) = first_line("fibonacci.rc");
+    let fib = a.names.iter().find(|(_, n)| n == "fib").expect("fib").0;
+    assert_eq!(a.rmir.inclusive[&fib], [14, 0, 0, 0, 0, 19]);
+    for (at, l) in [(&a.rmir, &a.profile.rmir), (&a.pisa, &a.profile.pisa)] {
+        let main = at.own[&None];
+        let rest: Vec<u64> = l.classes.iter().zip(&main).map(|(t, m)| t - m).collect();
+        assert_eq!(at.inclusive[&fib].to_vec(), rest);
+    }
+}
+
 /// Every run line of every example and five lifted algorithms: at each
 /// finished or stopped level, the procedures' own steps add up to
 /// `recant profile`'s totals, `main`'s inclusive steps are those totals,
@@ -200,9 +222,15 @@ fn attribution_adds_up_to_the_profile() {
                 l.classes,
                 "{what}: main"
             );
+            let all = at.inclusive.get(&None).copied().unwrap_or_default();
             for (q, own) in &at.own {
                 let inc = at.inclusive[q];
                 assert!(own.iter().zip(&inc).all(|(o, i)| o <= i), "{what}: {q:?}");
+                // a step counts once per distinct procedure on the stack
+                assert!(
+                    inc.iter().zip(&all).all(|(i, m)| i <= m),
+                    "{what}: {q:?} past main"
+                );
             }
             let lines = at.lines.iter().filter(|((q, _), _)| q.is_none());
             let by_line = lines.fold([0; 6], |mut s, (_, c)| {

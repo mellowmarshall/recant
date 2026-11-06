@@ -8,7 +8,8 @@
 //! statement's piece (`Target::step`) is its statement, a head or tail
 //! piece, a block's body start or a come-from (`Target::link` `t`) is
 //! the block's head, a branch (`link` `s`) the block's tail, the n-th call
-//! site (`Target::site`) the n-th call of the target's code, and the
+//! site (`Target::site`) the n-th call of the target's code in the
+//! backend's emission order (`flow::emission_order`), and the
 //! entry, exit, `main`'s start (program index 0) and its halt the
 //! procedure's start or end. Where two
 //! labels name one instruction, the narrower wins (a statement over a
@@ -22,6 +23,7 @@
 
 use crate::analyze::ProcId;
 use crate::profile_pisa::linkage;
+use recant_backend::flow::emission_order;
 use recant_backend::{At, Compiled, Target};
 use recant_emu::encoding::decode;
 use recant_mir::interp::Site;
@@ -188,8 +190,10 @@ impl PcSites {
             let last = n.saturating_sub(1);
             mark(t.entry(), CALL, Site::Head(0), true);
             mark(t.exit(), CALL, Site::Tail(last), true);
+            // the backend numbers a target's call sites in emission order
             let mut calls = 0;
-            for (k, blk) in code.blocks.iter().enumerate() {
+            for k in emission_order(&code) {
+                let blk = &code.blocks[k];
                 mark(t.body(k), BODY, Site::Head(k), false);
                 mark(t.step(k, At::Head), STEP, Site::Head(k), false);
                 mark(t.step(k, At::Tail), STEP, Site::Tail(k), false);

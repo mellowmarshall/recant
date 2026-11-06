@@ -26,8 +26,13 @@ static HELD: AtomicUsize = AtomicUsize::new(0);
 /// The most helper threads a process holds at once: its available
 /// parallelism (the CPU quota of its cgroup included).
 pub fn helpers() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get())
+    // read once per process: every worker asks before each item (#218)
+    *MAX.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
+
+/// [`helpers`], read once per process. It holds a number only, no work or
+/// answer, so it charges no account ([`recant_meter::Once`]).
+static MAX: recant_meter::Once<usize> = recant_meter::Once::new();
 
 /// `f` of every item of `items`, in order: on this thread and on up to
 /// `items.len() - 1` helper threads, each taken while the process holds
@@ -104,8 +109,10 @@ impl<'a, T: Sync, R: Send, F: Fn(&T) -> R + Sync> Work<'a, T, R, F> {
             self.helpers.fetch_sub(1, Ordering::SeqCst);
             return;
         }
+        // made before the spawn, so a spawn that fails gives it back too
+        let release = Release;
         s.spawn(recant_meter::carry(move || {
-            let _release = Release;
+            let _release = release;
             self.run(s);
         }));
     }

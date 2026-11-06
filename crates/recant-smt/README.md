@@ -401,8 +401,9 @@ threads: a process holds at most its available parallelism of them (the
 cgroup's CPU quota included), and a caller that gets none runs the loop
 itself. A running call takes more as they are given back (#218): each
 worker tries for one before each item, so a test that started while
-every helper was held does not stay one by one to its end. Each lemma and certificate is still decided, every one; the
-verdicts are read in their order, as one by one, so the first lemma that
+every helper was held does not stay one by one to its end. Each lemma
+and certificate is still decided, every one; the verdicts are read in
+their order, as one by one, so the first lemma that
 is not proved is the one reported. Within a process, one thread at a time
 runs the solver for a query (by its cache directory and key); a thread
 that waited reads the answers the other one kept, from the cache, as from

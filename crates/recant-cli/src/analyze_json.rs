@@ -1,0 +1,282 @@
+//! The two forms of `recant analyze` ([`crate::analyze`] states the
+//! rules): a table for people, and JSON (`--json`). Every figure is
+//! labelled UNCALIBRATED with the tags that carry it, as
+//! `recant profile --energy` does. This is the one statement of the JSON
+//! schema, `recant-analyze/1`:
+//!
+//! ```text
+//! {
+//!   "schema": "recant-analyze/1",
+//!   "calibration": "UNCALIBRATED",
+//!   "file": STRING, "lift": STRING | null,
+//!   "params": STRING,                      the parameter set's file
+//!   "lines_of": STRING,                    the file whose lines the sites name
+//!   "erasure_sites": STRING,               why there are none (profile::BURN_REASON)
+//!   "levels": { "rmir": LEVEL, "pisa": LEVEL }
+//! }
+//! LEVEL = { "totals": CLASSES, "stopped": STRING | null, "procs": [PROC, ...] }
+//! PROC = {
+//!   "name": STRING,
+//!   "own": CLASSES,                        its own steps (exclusive)
+//!   "inclusive": CLASSES,                  with its callees' steps
+//!   "figure": FIGURE | null, "why_none": STRING | null,
+//!   "tier": "A" | "B" | "depends" | null,
+//!   "m_low": NUMBER | null, "m_high": NUMBER | null,   lowest and highest M over every eta
+//!   "sites": [SITE, ...]                   Tier B and depends only; the most costly first
+//! }
+//! FIGURE = profile_energy's FIGURE (recant-energy/1) of the inclusive counts
+//! SITE = { "line": N, "text": STRING, "kind": STRING, "counts": CLASSES,
+//!          "cost": [ { "eta": NUMBER, "ratio": RANGE }, ... ],
+//!          "share": NUMBER }               of the procedure's figure, high ends, lowest eta
+//! CLASSES = { "forward": N, ... }          every class (profile::CLASSES)
+//! RANGE = [LOW, HIGH]
+//! ```
+
+use crate::analyze::{Analysis, Attribution, CostSite, Counts, Tier, estimate, sites, tier};
+use crate::args::EnergyOpts;
+use crate::profile::{BURN_REASON, CLASSES, Level};
+use crate::profile_energy::figure_json;
+use recant_energy::{Estimate, Params, UNCALIBRATED};
+use recant_syntax::render::string;
+
+/// The schema's name and version.
+pub const SCHEMA: &str = "recant-analyze/1";
+
+/// How many cost sites the table shows per procedure.
+const SHOWN: usize = 5;
+
+/// One procedure's figures at one level.
+pub struct ProcFigure {
+    /// Its name.
+    pub name: String,
+    /// Its own and inclusive counts.
+    pub own: Counts,
+    /// With its callees.
+    pub inclusive: Counts,
+    /// The figure, or why there is none.
+    pub figure: Result<Estimate, String>,
+    /// Its cost sites (Tier B and depends).
+    pub sites: Vec<CostSite>,
+}
+
+/// The figures of every procedure at one level.
+pub fn procs(
+    a: &Analysis,
+    at: &Attribution,
+    l: &Level,
+    ps: &Params,
+    e: &EnergyOpts,
+) -> Vec<ProcFigure> {
+    a.names
+        .iter()
+        .map(|(p, name)| {
+            let own = at.own.get(p).copied().unwrap_or_default();
+            let inclusive = at.inclusive.get(p).copied().unwrap_or_default();
+            let given = e.cmos_ops.filter(|_| p.is_none());
+            let figure = match l.stopped {
+                Some(s) => Err(format!(
+                    "the run stopped ({}): a part of a run is not a measurement",
+                    s.name()
+                )),
+                None => estimate(ps, &inclusive, given),
+            };
+            let sites = match &figure {
+                Ok(f) if tier(f).is_some_and(|t| t.0 != Tier::A) => {
+                    sites(at, &a.texts, *p, ps, f.n_cmos).unwrap_or_default()
+                }
+                _ => Vec::new(),
+            };
+            ProcFigure {
+                name: name.clone(),
+                own,
+                inclusive,
+                figure,
+                sites,
+            }
+        })
+        .collect()
+}
+
+/// The two levels.
+fn levels(a: &Analysis) -> [(&'static str, &'static str, &Attribution, &Level); 2] {
+    [
+        ("R-MIR", "rmir", &a.rmir, &a.profile.rmir),
+        ("PISA-T", "pisa", &a.pisa, &a.profile.pisa),
+    ]
+}
+
+/// Counts for people.
+fn counts_text(cs: &Counts) -> String {
+    let parts: Vec<String> = CLASSES
+        .iter()
+        .zip(cs)
+        .filter(|(_, n)| **n > 0)
+        .map(|((_, c), n)| format!("{c} {n}"))
+        .collect();
+    match parts.is_empty() {
+        true => "no steps".to_string(),
+        false => parts.join(", "),
+    }
+}
+
+/// A site's share of its procedure's figure (high ends, lowest η).
+fn share(s: &CostSite, f: &Estimate) -> f64 {
+    s.cost.at[0].ratio.hi / f.at[0].ratio.hi
+}
+
+/// The analysis as a table.
+pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
+    let p = &a.profile;
+    let what = match &p.lift {
+        Some(f) => format!("{} (lifted {f})", p.file),
+        None => p.file.clone(),
+    };
+    let mut o = format!(
+        "analysis of {what}: {UNCALIBRATED} (every figure, until the simulation gate #23 closes; #24)\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nerasure sites: none ({BURN_REASON})\n",
+        a.lines_of
+    );
+    for (label, _, at, l) in levels(a) {
+        o += &format!("{label}: totals {}\n", counts_text(&l.classes));
+        for pf in procs(a, at, l, ps, e) {
+            o += &format!(
+                "  {}: own {}; inclusive {}\n",
+                pf.name,
+                counts_text(&pf.own),
+                counts_text(&pf.inclusive)
+            );
+            let f = match &pf.figure {
+                Ok(f) => f,
+                Err(why) => {
+                    o += &format!("    no figure: {why}\n");
+                    continue;
+                }
+            };
+            let ms: Vec<String> =
+                f.at.iter()
+                    .map(|x| {
+                        let m = x
+                            .ratio
+                            .inverse()
+                            .map_or("-".into(), |m| format!("{:.2}-{:.2}", m.lo, m.hi));
+                        format!("eta {} M {m}", x.eta)
+                    })
+                    .collect();
+            let t = tier(f).map_or("-".to_string(), |(t, lo, hi)| {
+                format!("Tier {} (M {lo:.2}-{hi:.2})", t.name())
+            });
+            let carried: Vec<String> = f
+                .carried_by
+                .iter()
+                .map(|c| format!("{} [{}]", c.name, c.tag.name()))
+                .collect();
+            o += &format!(
+                "    {t}, N_CMOS {}: {}  {UNCALIBRATED}; carried by {}\n",
+                f.n_cmos,
+                ms.join("; "),
+                carried.join(", ")
+            );
+            for s in pf.sites.iter().take(SHOWN) {
+                let text = a.texts.get(&s.line).map_or("", |l| l.text.as_str());
+                o += &format!(
+                    "    site line {} `{text}`: {} {:.0}% ({})\n",
+                    s.line,
+                    s.kind,
+                    100.0 * share(s, f),
+                    counts_text(&s.counts)
+                );
+            }
+        }
+    }
+    o
+}
+
+/// Counts as a JSON object, every class.
+fn counts_json(cs: &Counts) -> String {
+    let items: Vec<String> = CLASSES
+        .iter()
+        .zip(cs)
+        .map(|((_, n), c)| format!("{}:{c}", string(n)))
+        .collect();
+    format!("{{{}}}", items.join(","))
+}
+
+/// A number or null.
+fn num(x: Option<f64>) -> String {
+    x.map_or("null".to_string(), |x| x.to_string())
+}
+
+/// One procedure as JSON.
+fn proc_json(a: &Analysis, pf: &ProcFigure) -> String {
+    let (fig, why) = match &pf.figure {
+        Ok(f) => (figure_json(f), "null".to_string()),
+        Err(w) => ("null".to_string(), string(w)),
+    };
+    let t = pf.figure.as_ref().ok().and_then(tier);
+    let sites: Vec<String> = match &pf.figure {
+        Ok(f) => pf
+            .sites
+            .iter()
+            .map(|s| {
+                let cost: Vec<String> = s
+                    .cost
+                    .at
+                    .iter()
+                    .map(|x| format!("{{\"eta\":{},\"ratio\":[{},{}]}}", x.eta, x.ratio.lo, x.ratio.hi))
+                    .collect();
+                let text = a.texts.get(&s.line).map_or("", |l| l.text.as_str());
+                format!(
+                    "{{\"line\":{},\"text\":{},\"kind\":{},\"counts\":{},\"cost\":[{}],\"share\":{}}}",
+                    s.line,
+                    string(text),
+                    string(s.kind),
+                    counts_json(&s.counts),
+                    cost.join(","),
+                    share(s, f)
+                )
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    format!(
+        "{{\"name\":{},\"own\":{},\"inclusive\":{},\"figure\":{fig},\"why_none\":{why},\"tier\":{},\"m_low\":{},\"m_high\":{},\"sites\":[{}]}}",
+        string(&pf.name),
+        counts_json(&pf.own),
+        counts_json(&pf.inclusive),
+        t.map_or("null".to_string(), |t| string(t.0.name())),
+        num(t.map(|t| t.1)),
+        num(t.map(|t| t.2)),
+        sites.join(",")
+    )
+}
+
+/// The analysis as one JSON object (the module doc's schema).
+pub fn json(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
+    let p = &a.profile;
+    let lv: Vec<String> = levels(a)
+        .iter()
+        .map(|(_, key, at, l)| {
+            let procs: Vec<String> = procs(a, at, l, ps, e)
+                .iter()
+                .map(|pf| proc_json(a, pf))
+                .collect();
+            format!(
+                "{}:{{\"totals\":{},\"stopped\":{},\"procs\":[\n{}]}}",
+                string(key),
+                counts_json(&l.classes),
+                l.stopped.map_or("null".to_string(), |s| string(s.name())),
+                procs.join(",\n")
+            )
+        })
+        .collect();
+    format!(
+        "{{\"schema\":{},\"calibration\":{},\"file\":{},\"lift\":{},\"params\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
+        string(SCHEMA),
+        string(UNCALIBRATED),
+        string(&p.file),
+        p.lift.as_deref().map_or("null".to_string(), string),
+        string(file),
+        string(&a.lines_of),
+        string(BURN_REASON),
+        lv.join(",\n")
+    )
+}

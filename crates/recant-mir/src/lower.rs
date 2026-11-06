@@ -19,11 +19,22 @@
 //! the source writes them: a form before the forms inside it) takes the
 //! labels [`if_labels`]`(k)` or [`loop_labels`]`(k)`. recant-smt's `lower`
 //! certificates read them from here, never from the blocks.
+//!
+//! **Where each piece of R-MIR comes from** ([`SourceMap`], from
+//! [`lower_mapped`]; issue #265): an update, a swap, a call or an uncall
+//! comes from its statement. An `if`'s first block end and its arms'
+//! entries come from its condition `c`; the arms' ends and the join's
+//! head from its exit assertion `d`. A loop's entry jump, its top and the
+//! return part's jump back come from its entry assertion `a`; its exit
+//! test, the return part's entry and the way out from its condition `c`.
+//! A procedure's first head and last tail come from its name.
 
+use crate::interp::Site;
 use crate::ir::{Block, Dir, Expr, Fork, Instr, Label, Link, Module, Proc, Region, Value};
 use recant_syntax::ast::{self, Program, Stmt, StmtKind};
 use recant_syntax::check::{MAIN, Scope, check};
 use recant_syntax::diag::Diagnostic;
+use recant_syntax::span::Span;
 use std::sync::Arc;
 
 /// The labels of an `if`: its arms' entries (`Lt`, `Lf`) and exits (`Lt'`,
@@ -79,28 +90,104 @@ pub fn loop_labels(k: u32) -> LoopLabels {
     }
 }
 
+/// The source form a piece of R-MIR comes from (module doc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Form {
+    /// An update or a swap.
+    Stmt,
+    /// A `call` or an `uncall`.
+    Call,
+    /// An `if`.
+    If,
+    /// A loop.
+    Loop,
+    /// A procedure (its start and end).
+    Proc,
+}
+
+/// Where one piece comes from: the source span and its form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Src {
+    /// The span (of the statement, the condition or the name).
+    pub span: Span,
+    /// The form.
+    pub form: Form,
+}
+
+/// Where each piece of one block comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockSrc {
+    /// The head.
+    pub head: Src,
+    /// Each instruction of the body.
+    pub body: Vec<Src>,
+    /// The tail.
+    pub tail: Src,
+}
+
+/// Where each piece of a lowered module comes from (module doc).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceMap {
+    /// `main`'s blocks.
+    pub main: Vec<BlockSrc>,
+    /// Each procedure's blocks, in the module's table order.
+    pub procs: Vec<Vec<BlockSrc>>,
+}
+
+impl SourceMap {
+    /// Where `site` of procedure `proc` (`None`: `main`) comes from.
+    pub fn at(&self, proc: Option<usize>, site: Site) -> Option<Src> {
+        let blocks = match proc {
+            None => &self.main,
+            Some(i) => self.procs.get(i)?,
+        };
+        match site {
+            Site::Instr(b, k) => blocks.get(b)?.body.get(k).copied(),
+            Site::Head(b) => blocks.get(b).map(|x| x.head),
+            Site::Tail(b) => blocks.get(b).map(|x| x.tail),
+        }
+    }
+}
+
 /// Check `p` (core.bend `wf`, as recant-syntax's check) and lower it.
 pub fn lower(p: &Program) -> Result<Module, Vec<Diagnostic>> {
+    lower_mapped(p).map(|(m, _)| m)
+}
+
+/// [`lower`], with where each piece comes from (module doc).
+pub fn lower_mapped(p: &Program) -> Result<(Module, SourceMap), Vec<Diagnostic>> {
     let scope = check(p)?;
     let n = p.vars.len();
     let mut procs = vec![None; scope.procs.len()];
     let mut main = None;
     for q in &p.procs {
-        let lowered = Builder::lower(&scope, n, &q.name.text, &q.body);
+        let lowered = Builder::lower(&scope, n, &q.name, &q.body);
         match scope.procs.get(q.name.text.as_str()) {
             Some(&i) if q.name.text != MAIN => procs[i] = Some(lowered),
             _ => main = Some(lowered),
         }
     }
-    Ok(Module {
-        vars: p.vars.iter().map(|v| v.text.clone()).collect(),
-        // check() numbered every procedure but main, and found main
-        procs: procs.into_iter().flatten().collect(),
-        main: main.unwrap_or_else(|| Proc {
+    // check() numbered every procedure but main, and found main
+    let (procs, maps): (Vec<Proc>, Vec<Vec<BlockSrc>>) = procs.into_iter().flatten().unzip();
+    let (main, main_map) = main.unwrap_or_else(|| {
+        let p = Proc {
             name: MAIN.to_string(),
             blocks: Vec::new(),
-        }),
-    })
+        };
+        (p, Vec::new())
+    });
+    let m = Module {
+        vars: p.vars.iter().map(|v| v.text.clone()).collect(),
+        procs,
+        main,
+    };
+    Ok((
+        m,
+        SourceMap {
+            main: main_map,
+            procs: maps,
+        },
+    ))
 }
 
 /// The state of lowering one procedure.
@@ -115,10 +202,24 @@ struct Builder<'s, 'a> {
     body: Vec<Instr>,
     /// The current value of each store variable.
     env: Vec<Value>,
+    /// Where each closed block's pieces come from, and the open block's
+    /// head and body.
+    src: Vec<BlockSrc>,
+    head_src: Src,
+    body_src: Vec<Src>,
 }
 
 impl<'s, 'a> Builder<'s, 'a> {
-    fn lower(scope: &'s Scope<'a>, n: usize, name: &str, body: &[Stmt]) -> Proc {
+    fn lower(
+        scope: &'s Scope<'a>,
+        n: usize,
+        name: &ast::Name,
+        body: &[Stmt],
+    ) -> (Proc, Vec<BlockSrc>) {
+        let named = Src {
+            span: name.span,
+            form: Form::Proc,
+        };
         let mut b = Builder {
             scope,
             values: 0,
@@ -127,16 +228,20 @@ impl<'s, 'a> Builder<'s, 'a> {
             head: Link::Ends(Vec::new()),
             body: Vec::new(),
             env: Vec::new(),
+            src: Vec::new(),
+            head_src: named,
+            body_src: Vec::new(),
         };
         b.env = b.fresh_all(n);
         b.head = Link::Ends(b.env.clone());
         b.stmts(body);
         let tail = Link::Ends(b.env.clone());
-        b.close(tail);
-        Proc {
-            name: name.to_string(),
+        b.close(tail, named);
+        let p = Proc {
+            name: name.text.clone(),
             blocks: b.blocks,
-        }
+        };
+        (p, b.src)
     }
 
     fn fresh(&mut self) -> Value {
@@ -154,17 +259,30 @@ impl<'s, 'a> Builder<'s, 'a> {
         self.forms - 1
     }
 
-    /// End the open block with `tail`.
-    fn close(&mut self, tail: Link) {
+    /// End the open block with `tail`, which comes from `at`.
+    fn close(&mut self, tail: Link, at: Src) {
         let head = std::mem::replace(&mut self.head, Link::Ends(Vec::new()));
         let body = std::mem::take(&mut self.body);
         self.blocks.push(Arc::new(Block { head, body, tail }));
+        self.src.push(BlockSrc {
+            head: self.head_src,
+            body: std::mem::take(&mut self.body_src),
+            tail: at,
+        });
     }
 
-    /// Open a block whose head defines new values for every variable.
-    fn open(&mut self, head: impl FnOnce(Vec<Value>) -> Link) {
+    /// Open a block whose head, from `at`, defines new values for every
+    /// variable.
+    fn open(&mut self, head: impl FnOnce(Vec<Value>) -> Link, at: Src) {
         self.env = self.fresh_all(self.env.len());
         self.head = head(self.env.clone());
+        self.head_src = at;
+    }
+
+    /// Push instruction `i`, from `at`.
+    fn push(&mut self, i: Instr, at: Src) {
+        self.body.push(i);
+        self.body_src.push(at);
     }
 
     fn var(&self, x: &ast::Name) -> usize {
@@ -203,7 +321,7 @@ impl<'s, 'a> Builder<'s, 'a> {
         }
     }
 
-    fn call(&mut self, dir: Dir, p: &ast::Name) {
+    fn call(&mut self, dir: Dir, p: &ast::Name, at: Src) {
         let proc = self
             .scope
             .procs
@@ -213,37 +331,41 @@ impl<'s, 'a> Builder<'s, 'a> {
         let args = std::mem::take(&mut self.env);
         let results = self.fresh_all(args.len());
         self.env.clone_from(&results);
-        self.body.push(Instr::Call {
+        let call = Instr::Call {
             dir,
             proc,
             args,
             results,
-        });
+        };
+        self.push(call, at);
     }
 
     fn stmt(&mut self, s: &Stmt) {
+        let of = |span: Span, form| Src { span, form };
+        let here = of(s.span, Form::Stmt);
         match &s.kind {
             StmtKind::Skip => {}
             StmtKind::Update { op, x, e } => {
                 let (i, e) = (self.var(x), self.expr(e));
                 let (src, dst) = (self.env[i], self.fresh());
                 self.env[i] = dst;
-                self.body.push(Instr::Update {
+                let u = Instr::Update {
                     op: *op,
                     dst,
                     src,
                     e,
-                });
+                };
+                self.push(u, here);
             }
             StmtKind::Swap(x, y) => {
                 let (i, j) = (self.var(x), self.var(y));
                 let src = (self.env[i], self.env[j]);
                 let dst = (self.fresh(), self.fresh());
                 (self.env[i], self.env[j]) = dst;
-                self.body.push(Instr::Swap { dst, src });
+                self.push(Instr::Swap { dst, src }, here);
             }
-            StmtKind::Call(p) => self.call(Dir::Forward, p),
-            StmtKind::Uncall(p) => self.call(Dir::Backward, p),
+            StmtKind::Call(p) => self.call(Dir::Forward, p, of(s.span, Form::Call)),
+            StmtKind::Uncall(p) => self.call(Dir::Backward, p, of(s.span, Form::Call)),
             StmtKind::If { c, t, f, d } => {
                 let IfLabels {
                     then_in: t_in,
@@ -251,15 +373,16 @@ impl<'s, 'a> Builder<'s, 'a> {
                     then_out: t_out,
                     else_out: f_out,
                 } = if_labels(self.form());
+                let (at_c, at_d) = (of(c.span, Form::If), of(d.span, Form::If));
                 let tail = self.fork(Region::If, c, [t_in, f_in]);
-                self.close(tail);
+                self.close(tail, at_c);
                 for (entry, arm, exit) in [(t_in, t, t_out), (f_in, f, f_out)] {
-                    self.open(|v| Link::Jump(entry, v));
+                    self.open(|v| Link::Jump(entry, v), at_c);
                     self.stmts(arm);
                     let tail = Link::Jump(exit, self.env.clone());
-                    self.close(tail);
+                    self.close(tail, at_d);
                 }
-                self.open(|_| Link::Ends(Vec::new()));
+                self.open(|_| Link::Ends(Vec::new()), at_d);
                 self.head = self.fork(Region::If, d, [t_out, f_out]);
             }
             StmtKind::Loop { a, b, r, c } => {
@@ -269,18 +392,19 @@ impl<'s, 'a> Builder<'s, 'a> {
                     out,
                     ret: l_r,
                 } = loop_labels(self.form());
+                let (at_a, at_c) = (of(a.span, Form::Loop), of(c.span, Form::Loop));
                 let tail = Link::Jump(l_in, self.env.clone());
-                self.close(tail);
-                self.open(|_| Link::Ends(Vec::new()));
+                self.close(tail, at_a);
+                self.open(|_| Link::Ends(Vec::new()), at_a);
                 self.head = self.fork(Region::Loop, a, [l_in, back]);
                 self.stmts(b);
                 let tail = self.fork(Region::Loop, c, [out, l_r]);
-                self.close(tail);
-                self.open(|v| Link::Jump(l_r, v));
+                self.close(tail, at_c);
+                self.open(|v| Link::Jump(l_r, v), at_c);
                 self.stmts(r);
                 let tail = Link::Jump(back, self.env.clone());
-                self.close(tail);
-                self.open(|v| Link::Jump(out, v));
+                self.close(tail, at_a);
+                self.open(|v| Link::Jump(out, v), at_c);
             }
         }
     }

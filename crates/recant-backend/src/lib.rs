@@ -123,6 +123,13 @@ impl Target {
         format!("{}_c{n}", self.prefix())
     }
 
+    /// The asm label of R-MIR label `l`'s branch (`kind` `s`, at the
+    /// jump) or come-from (`kind` `t`, at the landing) in the target's
+    /// code ([`flow`]).
+    pub fn link(self, kind: char, l: recant_mir::ir::Label) -> String {
+        format!("{}_{kind}{}", self.prefix(), l.0)
+    }
+
     /// The asm label of the body start of block `k` of the target's R-MIR
     /// code ([`flow`]): after the block's head code, where BR and every
     /// register but the variables' homes, r30 and r31 are 0.

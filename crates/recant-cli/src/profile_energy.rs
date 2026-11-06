@@ -220,8 +220,8 @@ fn strings<'a>(xs: impl Iterator<Item = &'a str>) -> String {
     xs.map(string).collect::<Vec<_>>().join(",")
 }
 
-/// One figure as JSON.
-fn figure_json(f: &Estimate) -> String {
+/// One figure as JSON (the schema's FIGURE).
+pub fn figure_json(f: &Estimate) -> String {
     let counts: Vec<String> = f
         .counts
         .iter()

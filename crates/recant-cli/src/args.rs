@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// Why `profile --energy --lift` needs `--cmos-ops`: the default N_CMOS
 /// (crates/recant-energy/src/lib.rs) is known to be wrong for lifted code.
-pub const LIFT_NEEDS_CMOS_OPS: &str = "`--energy` with `--lift` needs `--cmos-ops N`: a lifted program's forward count is not the CMOS program's operation count (lifted ChaCha has 158 forward operations for the round's 12, #142 stage 2), so the CMOS count must be given";
+pub const LIFT_NEEDS_CMOS_OPS: &str = "an energy figure (`profile --energy`, `analyze`) with `--lift` needs `--cmos-ops N`: a lifted program's forward count is not the CMOS program's operation count (lifted ChaCha has 158 forward operations for the round's 12, #142 stage 2), so the CMOS count must be given";
 
 /// What a usage error message ends with.
 pub const HINT: &str = "(`recant --help` prints the usage)";
@@ -27,6 +27,8 @@ pub fn usage() -> String {
   recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N]]
+  recant analyze FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
+                      [--steps N] [--json] [--params PARAMS] [--cmos-ops N]
   recant --help
 
   After `--` every argument is a file; `-` is a file named `-`.
@@ -42,15 +44,21 @@ pub fn usage() -> String {
              and PISA-T level, with u, the burn fraction, the spills and ancillas
              (crates/recant-cli/src/profile.rs defines each; src/profile_json.rs
              states the --json schema)
-  --lift F   profile only: FILE is LLVM IR and F a function in it, lifted by
+  analyze    profile's runs, each step given to the procedure it runs in: per procedure,
+             the energy figure of its steps with its callees', its tier (A: pays over the
+             parameters' ranges, B: never, or depends on eta) and, for B and depends, the
+             source lines that carry its cost; UNCALIBRATED (src/analyze.rs states the rules,
+             src/analyze_json.rs the --json schema)
+  --lift F   profile, analyze: FILE is LLVM IR and F a function in it, lifted by
              recant-lift; --store then gives F's arguments; not with --opt
   --json     profile: the profile as JSON
   --energy   profile: instead, the energy figure against CMOS from the counts, per eta, as
              low-high ranges, UNCALIBRATED, with the tags that carry it (crates/recant-energy
              states the model; src/profile_energy.rs the --json schema)
-  --params P --energy: the parameter set file (default {STAGE1_PATH})
-  --cmos-ops N --energy: the CMOS program's operation count (default: the forward count of each
-             level); required with --lift, whose forward count is not the CMOS count
+  --params P --energy, analyze: the parameter set file (default {STAGE1_PATH})
+  --cmos-ops N --energy, analyze: the CMOS program's operation count (default: the forward count
+             of each level; analyze: main's); required with --lift, whose forward count is not
+             the CMOS count
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0)
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
@@ -144,6 +152,19 @@ pub enum Cmd {
         /// The energy figure instead of the profile (`--energy`).
         energy: Option<EnergyOpts>,
     },
+    /// `analyze FILE ...` (`crate::analyze`).
+    Analyze {
+        /// The file.
+        file: String,
+        /// The lifted function, when FILE is LLVM IR.
+        lift: Option<String>,
+        /// The store, fuel, budget and step limit.
+        opts: RunOpts,
+        /// The analysis as JSON.
+        json: bool,
+        /// The parameter set and the CMOS count.
+        energy: EnergyOpts,
+    },
 }
 
 /// The options of `profile --energy`.
@@ -174,6 +195,16 @@ fn flags(cmd: &str) -> &'static [&'static str] {
             "--params=",
             "--cmos-ops=",
         ],
+        "analyze" => &[
+            "--lift=",
+            "--store=",
+            "--fuel=",
+            "--budget=",
+            "--steps=",
+            "--json",
+            "--params=",
+            "--cmos-ops=",
+        ],
         _ => &[
             "--opt",
             "--store=",
@@ -196,7 +227,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     match cmd {
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
-        "check" | "mir" | "build" | "run" | "profile" => {}
+        "check" | "mir" | "build" | "run" | "profile" | "analyze" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
     }
     let mut file = None;
@@ -279,6 +310,19 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             opt: get("--opt").is_some(),
             json: get("--json").is_some(),
             energy: energy_opts(&val, get("--energy").is_some())?,
+        },
+        "analyze" if get("--lift").is_some() && get("--cmos-ops").is_none() => {
+            return Err(LIFT_NEEDS_CMOS_OPS.into());
+        }
+        "analyze" => Cmd::Analyze {
+            file,
+            lift: val("--lift").map(String::from),
+            opts: run_opts(&val, false, true)?,
+            json: get("--json").is_some(),
+            energy: energy_opts(&val, true)?.unwrap_or(EnergyOpts {
+                params: None,
+                cmos_ops: None,
+            }),
         },
         _ => Cmd::Run {
             file,

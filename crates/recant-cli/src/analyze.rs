@@ -1,0 +1,328 @@
+//! `recant analyze` (issue #265, slice 1 of #52): for each procedure of a
+//! program, whether it pays to run on #142's reference design and, when
+//! it does not, which source lines carry its cost, from one real run's
+//! measured counts. This doc is the one statement of the rules; the
+//! counts and classes are `recant profile`'s ([`crate::profile`]), the
+//! model, N_CMOS and the tags are crates/recant-energy's, and the JSON
+//! schema is in [`crate::analyze_json`]. Every figure is UNCALIBRATED.
+//!
+//! **Attribution.** The analyzer watches the profile's own two runs
+//! ([`crate::profile_watch`]) and gives each step, with the class the
+//! profile gave it, to the procedure whose code it runs (`main` or a
+//! procedure of the table, in either direction):
+//! - R-MIR: the activation the interpreter shows the step in
+//!   (`recant_mir::interp::Seen::proc`); a `call` is its caller's step,
+//!   the callee's block ends are the callee's.
+//! - PISA-T: the target whose code holds the instruction, found from the
+//!   backend's asm labels ([`crate::analyze_sites`]).
+//!
+//! A procedure's **own** steps (exclusive) are the steps of its code; the
+//! own steps of all procedures add up to the run's totals at each level.
+//! Its **inclusive** steps also count every step of the procedures it
+//! calls, directly or not, while they run for it; a step counts once for
+//! each distinct procedure on the call stack (recursion counts it once),
+//! so `main`'s inclusive steps are the run's totals. **The figure, the
+//! tier and the cost sites are of the inclusive steps**: a procedure's
+//! cost is what running it costs, its callees included.
+//!
+//! **The figure** of a procedure is recant-energy's estimate of its
+//! inclusive counts at each level. N_CMOS is its inclusive forward count,
+//! or for `main` the given count (`--cmos-ops`, which `--lift` needs:
+//! recant-energy's doc, N_CMOS). No forward operation: no figure.
+//!
+//! **The tier** reads the multiplier M over every η of the parameter set
+//! and both ends of each range: **Tier A** when the lowest M is above 1
+//! (it pays over the parameters' whole ranges), **Tier B** when the
+//! highest M is below 1 (it never pays), **depends** otherwise (it pays
+//! for some η, E_cell and D in the set's ranges, not all) ([`tier`]).
+//!
+//! **Cost sites** (Tier B and depends): the source lines whose steps
+//! carry the most of the procedure's figure. Each step has a source line:
+//! R-MIR's from the lowering's map (`recant_mir::lower::SourceMap`: a
+//! statement's own line, a loop's or an `if`'s control at the line of its
+//! condition or assertion, a procedure's start and end at its name), and
+//! PISA-T's from its R-MIR step's ([`crate::analyze_sites`]). A line's
+//! cost is the same estimate of its steps against the procedure's N_CMOS,
+//! so the lines' costs add up to the procedure's figure. The lines are
+//! ranked by the high end of their cost at the set's lowest η, and each
+//! is named by the class with the largest part ([`kind`]). Erasure sites
+//! are not available: no program can burn until #93 part B
+//! ([`crate::profile::BURN_REASON`]). A lifted program's lines are those
+//! of its printed form (`recant_syntax::print`), each shown with its
+//! text: the lifter keeps no LLVM line on its statements yet.
+
+use crate::analyze_sites::{Lines, PcSites};
+use crate::args::{EnergyOpts, RunOpts};
+use crate::exit::Exit;
+use crate::profile::{CLASSES, Class, Profile, watched};
+use crate::profile_watch::Watch;
+use crate::stages::{self, fail};
+use recant_backend::Compiled;
+use recant_energy::{Estimate, Params};
+use recant_mir::interp::Seen;
+use recant_mir::ir::Module;
+use recant_mir::lower::Form;
+use recant_syntax::ast::Program;
+use std::collections::BTreeMap;
+
+/// A procedure: an index of the module's table, or `None` for `main`.
+pub type ProcId = Option<usize>;
+
+/// Steps by class, in the order of [`CLASSES`].
+pub type Counts = [u64; 6];
+
+/// One level's attribution (module doc).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Attribution {
+    /// Each procedure's own steps.
+    pub own: BTreeMap<ProcId, Counts>,
+    /// Each procedure's inclusive steps.
+    pub inclusive: BTreeMap<ProcId, Counts>,
+    /// Each procedure's inclusive steps by source line (0: no line).
+    pub lines: BTreeMap<(ProcId, u32), Counts>,
+}
+
+impl Attribution {
+    /// Give one step of class `c`, run at `line` of procedure `owner`, to
+    /// `owner` and to each distinct procedure of `chain` (the call stack).
+    fn add(&mut self, owner: ProcId, line: u32, c: Class, chain: &[ProcId]) {
+        self.own.entry(owner).or_default()[c as usize] += 1;
+        for (k, p) in chain.iter().enumerate() {
+            if chain[..k].contains(p) {
+                continue;
+            }
+            self.inclusive.entry(*p).or_default()[c as usize] += 1;
+            self.lines.entry((*p, line)).or_default()[c as usize] += 1;
+        }
+    }
+}
+
+/// The watcher that attributes both runs' steps.
+struct Analyzer {
+    lines: Lines,
+    rmir: Attribution,
+    pisa: Attribution,
+    chain: Vec<ProcId>,
+    sites: Option<PcSites>,
+}
+
+impl Watch for Analyzer {
+    fn rmir(&mut self, s: &Seen<'_>, c: Class) {
+        self.chain.truncate(s.depth);
+        self.chain.push(s.proc);
+        let line = self.lines.line(s.proc, s.site);
+        self.rmir.add(s.proc, line, c, &self.chain);
+    }
+
+    fn start(&mut self, m: &Module, lifted: Option<&Program>) {
+        match lifted {
+            Some(p) => self.lines = Lines::printed(p, m),
+            None => self.lines.check(m),
+        }
+    }
+
+    fn compiled(&mut self, m: &Module, b: &Compiled) {
+        self.sites = Some(PcSites::new(b, m, &self.lines));
+    }
+
+    fn pisa(&mut self, pc: u32, c: Class, calls: &[u32]) {
+        let Some(s) = &self.sites else { return };
+        let (owner, line) = s.at(pc);
+        let mut chain: Vec<ProcId> = vec![None];
+        chain.extend(calls.iter().map(|e| s.proc_of_entry(*e)));
+        self.pisa.add(owner, line, c, &chain);
+    }
+}
+
+/// A source line a site names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SrcLine {
+    /// Its text, trimmed.
+    pub text: String,
+    /// The form it holds (its control form, when it has one).
+    pub form: Option<Form>,
+}
+
+/// An analysis: the profile and its attribution at both levels.
+#[derive(Clone, Debug)]
+pub struct Analysis {
+    /// The profile of the same runs.
+    pub profile: Profile,
+    /// The procedures' names, `main` first, then the table's order.
+    pub names: Vec<(ProcId, String)>,
+    /// The R-MIR attribution.
+    pub rmir: Attribution,
+    /// The PISA-T attribution.
+    pub pisa: Attribution,
+    /// Each source line a site names.
+    pub texts: BTreeMap<u32, SrcLine>,
+    /// The file whose lines the sites name.
+    pub lines_of: String,
+}
+
+/// Analyze `file` (or its lifted function `lift`) as `o` says.
+pub fn analyze(file: &str, lift: Option<&str>, o: &RunOpts) -> Result<(Analysis, Exit), Exit> {
+    let src = stages::read(file)?;
+    let lines = match lift {
+        Some(_) => Lines::empty(),
+        None => Lines::native(&src).map_err(|e| fail(Exit::Internal, format!("{file}: {e}")))?,
+    };
+    let mut a = Analyzer {
+        lines,
+        rmir: Attribution::default(),
+        pisa: Attribution::default(),
+        chain: Vec::new(),
+        sites: None,
+    };
+    let (profile, exit) = watched(file, lift, o, false, &mut a)?;
+    let names = a.lines.names();
+    let used = a.rmir.lines.keys().chain(a.pisa.lines.keys());
+    let texts = used
+        .map(|(_, l)| {
+            let line = SrcLine {
+                text: a.lines.text(*l),
+                form: a.lines.form(*l),
+            };
+            (*l, line)
+        })
+        .collect();
+    if a.lines.mismatch {
+        return Err(fail(
+            Exit::Internal,
+            "the source map is not of the module the profile ran (an analyzer bug)",
+        ));
+    }
+    let lines_of = match lift {
+        Some(f) => format!("the printed lifted program of {f}"),
+        None => file.to_string(),
+    };
+    let an = Analysis {
+        profile,
+        names,
+        rmir: a.rmir,
+        pisa: a.pisa,
+        texts,
+        lines_of,
+    };
+    Ok((an, exit))
+}
+
+/// A procedure's tier (module doc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    /// The lowest multiplier is above 1.
+    A,
+    /// The highest multiplier is below 1.
+    B,
+    /// Neither.
+    Depends,
+}
+
+impl Tier {
+    /// The tier's name in the outputs.
+    pub fn name(self) -> &'static str {
+        match self {
+            Tier::A => "A",
+            Tier::B => "B",
+            Tier::Depends => "depends",
+        }
+    }
+}
+
+/// The tier of figure `e` and its lowest and highest multiplier; `None`
+/// when a multiplier is not defined (a figure that can be 0).
+pub fn tier(e: &Estimate) -> Option<(Tier, f64, f64)> {
+    let ms: Option<Vec<_>> = e.at.iter().map(|a| a.ratio.inverse()).collect();
+    let ms = ms?;
+    let lo = ms.iter().map(|m| m.lo).fold(f64::INFINITY, f64::min);
+    let hi = ms.iter().map(|m| m.hi).fold(f64::NEG_INFINITY, f64::max);
+    let t = match (lo > 1.0, hi < 1.0) {
+        (true, _) => Tier::A,
+        (_, true) => Tier::B,
+        _ => Tier::Depends,
+    };
+    Some((t, lo, hi))
+}
+
+/// recant-energy's estimate of `cs` against `n_cmos` (`None`: their own
+/// forward count).
+pub fn estimate(p: &Params, cs: &Counts, n_cmos: Option<u64>) -> Result<Estimate, String> {
+    let counts: Vec<(&str, u64)> = CLASSES.iter().map(|(c, n)| (*n, cs[*c as usize])).collect();
+    recant_energy::estimate(p, &counts, CLASSES[Class::Forward as usize].1, n_cmos)
+}
+
+/// One cost site: a source line, its steps and its cost.
+#[derive(Clone, Debug)]
+pub struct CostSite {
+    /// The line (0: no line).
+    pub line: u32,
+    /// Its steps by class.
+    pub counts: Counts,
+    /// Its cost: the estimate against the procedure's N_CMOS.
+    pub cost: Estimate,
+    /// What carries it ([`kind`]).
+    pub kind: &'static str,
+}
+
+/// The name of a site's cost: its class with the largest part at the
+/// lowest η's high end, a control part named by the line's form (`loop
+/// control` at a loop's line, `if control`, `call overhead` at a call or
+/// a procedure's name).
+pub fn kind(cost: &Estimate, form: Option<Form>) -> &'static str {
+    let parts = &cost.at[0].by_class;
+    let top = (0..parts.len()).fold(0, |b, k| if parts[k].hi > parts[b].hi { k } else { b });
+    match (CLASSES[top].0, form) {
+        (Class::Forward, _) => "data",
+        (Class::Uncompute, _) => "uncompute",
+        (Class::Burn, _) => "erasure",
+        (Class::Park, _) => "park",
+        (Class::Memory, _) => "spill moves",
+        (Class::Control, Some(Form::Loop)) => "loop control",
+        (Class::Control, Some(Form::If)) => "if control",
+        (Class::Control, Some(Form::Call | Form::Proc)) => "call overhead",
+        (Class::Control, _) => "control",
+    }
+}
+
+/// The cost sites of procedure `p` at level `at` against `n_cmos`, the
+/// most costly first.
+pub fn sites(
+    at: &Attribution,
+    texts: &BTreeMap<u32, SrcLine>,
+    p: ProcId,
+    ps: &Params,
+    n_cmos: u64,
+) -> Result<Vec<CostSite>, String> {
+    let mut out = Vec::new();
+    for ((q, line), cs) in at.lines.range((p, 0)..=(p, u32::MAX)) {
+        debug_assert_eq!(*q, p);
+        let cost = estimate(ps, cs, Some(n_cmos))?;
+        let kind = kind(&cost, texts.get(line).and_then(|l| l.form));
+        out.push(CostSite {
+            line: *line,
+            counts: *cs,
+            cost,
+            kind,
+        });
+    }
+    out.sort_by(|a, b| b.cost.at[0].ratio.hi.total_cmp(&a.cost.at[0].ratio.hi));
+    Ok(out)
+}
+
+/// `recant analyze`: print the analysis as a table, or as JSON.
+pub fn command(
+    file: &str,
+    lift: Option<&str>,
+    o: &RunOpts,
+    json: bool,
+    e: &EnergyOpts,
+) -> Result<Exit, Exit> {
+    let (ps, pfile) = crate::profile_energy::params(e)?;
+    let (a, exit) = analyze(file, lift, o)?;
+    let text = match json {
+        true => crate::analyze_json::json(&a, &ps, &pfile, e),
+        false => crate::analyze_json::table(&a, &ps, &pfile, e),
+    };
+    stages::say(&text)?;
+    Ok(exit)
+}

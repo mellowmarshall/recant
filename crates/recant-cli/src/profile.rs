@@ -103,10 +103,11 @@
 use crate::args::{EnergyOpts, HINT, RunOpts};
 use crate::exit::Exit;
 use crate::profile_pisa;
+use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
 use recant_mir::interp::{Ran, Seen, Stop, run_seen};
 use recant_mir::ir::{Dir, Instr, Link, Module, Region, Value};
-use recant_syntax::ast::Spelled;
+use recant_syntax::ast::{Program, Spelled};
 use std::collections::BTreeMap;
 
 /// The level whose u #142's model uses (module doc), its JSON name.
@@ -334,6 +335,7 @@ struct Input {
     store: Vec<u32>,
     copy: Option<(usize, usize, Value)>,
     store_ancillas: Option<usize>,
+    lifted: Option<Program>,
 }
 
 /// The input of `profile FILE`: the native program, or with `lift`, the
@@ -348,6 +350,7 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
             store,
             copy: None,
             store_ancillas: None,
+            lifted: None,
         });
     };
     let l = recant_lift::lift(&src, func)
@@ -372,6 +375,7 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
         store: l.store(&args),
         copy: Some(copy),
         store_ancillas: Some(l.stats.ancillas),
+        lifted: Some(l.program),
     })
 }
 
@@ -398,8 +402,20 @@ pub fn profile(
     o: &RunOpts,
     opt: bool,
 ) -> Result<(Profile, Exit), Exit> {
+    watched(file, lift, o, opt, &mut ())
+}
+
+/// [`profile`], showing each step of both runs to `w`.
+pub fn watched(
+    file: &str,
+    lift: Option<&str>,
+    o: &RunOpts,
+    opt: bool,
+    w: &mut dyn Watch,
+) -> Result<(Profile, Exit), Exit> {
     let i = input(file, lift, o, opt)?;
     stages::checked(&i.module, |c| {
+        w.start(c.module(), i.lifted.as_ref());
         let mut rmir = Level::default();
         let mut after = false;
         let copy = i.copy.map(|(_, _, v)| v);
@@ -407,6 +423,7 @@ pub fn profile(
             run_seen(c, Dir::Forward, o.fuel, o.budget, &i.store, |s| {
                 let (op, class) = rmir_class(&s, after);
                 rmir.add(op, class);
+                w.rmir(&s, class);
                 if let (Ran::Instr(i), Some(v)) = (s.ran, copy) {
                     after |= consumes(i, v);
                 }
@@ -417,8 +434,10 @@ pub fn profile(
         rmir.outcome = outcome;
         rmir.steps = work.get(recant_meter::Unit::Interp);
         let b = stages::build(c)?;
+        w.compiled(c.module(), &b);
         let at = i.copy.map(|(k, j, _)| (k, j));
-        let (pisa, emu_exit, registers) = profile_pisa::run(&b, c.module(), &i.store, o.steps, at);
+        let (pisa, emu_exit, registers) =
+            profile_pisa::run(&b, c.module(), &i.store, o.steps, at, w);
         let layout = b.layout;
         let spilled_vars = (0..layout.vars())
             .filter(|v| matches!(layout.home(*v), recant_backend::regs::Home::Word(_)))

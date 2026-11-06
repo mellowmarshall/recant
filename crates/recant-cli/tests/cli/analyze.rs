@@ -1,0 +1,326 @@
+//! `recant analyze` (src/analyze.rs states the rules) on real programs:
+//! the ChaCha quarter round is Tier A; sum_loop.rc is control-dominated
+//! at PISA-T with its loop lines as the top cost sites; per-procedure
+//! attribution against counts derived independently (calls times the
+//! callee's code) and summing to `recant profile`'s totals at both levels
+//! for every example and lifted algorithms, a recursive procedure's steps
+//! counted once; every step has a source line;
+//! and the JSON schema.
+
+use crate::profile::{LIFT_BUDGET, opts, suite_ir};
+use crate::support::{Temp, examples, examples_dir, recant};
+use recant_cli::analyze::{Analysis, Counts, Tier, analyze, tier};
+use recant_cli::analyze_json::{SCHEMA, json, procs};
+use recant_cli::args::{EnergyOpts, RunOpts};
+use recant_cli::exit::Exit;
+use recant_cli::profile::{Class, profile};
+use recant_energy::{STAGE1_PATH, stage1};
+use recant_syntax::runs::DEFAULT_FUEL;
+
+/// The default options: the stage-1 set, N_CMOS from the counts.
+const DEFAULT: EnergyOpts = EnergyOpts {
+    params: None,
+    cmos_ops: None,
+};
+
+/// The analysis of an example's first run line.
+fn first_line(name: &str) -> (Analysis, String) {
+    let ex = examples().into_iter().find(|e| e.file == name).expect(name);
+    let r = &ex.runs[0];
+    let file = ex.path.to_str().expect("UTF-8 path");
+    let (a, exit) = analyze(file, None, &opts(&r.start, r.fuel, r.budget)).expect(name);
+    assert_eq!(exit, Exit::Ok, "{name}");
+    (a, ex.src)
+}
+
+/// The tier of procedure `name` at each level (R-MIR, PISA-T).
+fn tiers(a: &Analysis, name: &str) -> Vec<Tier> {
+    let p = stage1();
+    [(&a.rmir, &a.profile.rmir), (&a.pisa, &a.profile.pisa)]
+        .iter()
+        .map(|(at, l)| {
+            let pf = procs(a, at, l, &p, &DEFAULT);
+            let pf = pf.into_iter().find(|f| f.name == name).expect(name);
+            let f = pf.figure.expect("a figure");
+            tier(&f).expect("a multiplier").0
+        })
+        .collect()
+}
+
+/// The 1-based line of `src` whose trimmed text starts with `text`.
+fn line_of(src: &str, text: &str) -> u32 {
+    let k = src.lines().position(|l| l.trim().starts_with(text));
+    k.map(|k| k as u32 + 1).expect(text)
+}
+
+/// The steps of one class.
+fn class(cs: &Counts, c: Class) -> u64 {
+    cs[c as usize]
+}
+
+/// The ChaCha quarter round, in place, pays over the whole parameter
+/// range at both levels: Tier A, with no cost site.
+#[test]
+fn chacha_quarter_round_is_tier_a() {
+    let (a, _) = first_line("chacha_quarter_round.rc");
+    assert_eq!(tiers(&a, "main"), [Tier::A, Tier::A]);
+    let p = stage1();
+    let pf = procs(&a, &a.pisa, &a.profile.pisa, &p, &DEFAULT);
+    assert!(pf.iter().all(|f| f.sites.is_empty()), "Tier A has no sites");
+}
+
+/// sum_loop.rc: 10 data operations and 156 PISA-T control steps. At
+/// PISA-T `main` is not Tier A, and its two most costly lines are the
+/// loop's `until` and `from` lines, as loop control. At R-MIR every line
+/// has the steps the lowering's map gives it.
+#[test]
+fn sum_loop_is_control_dominated_at_its_loop_lines() {
+    let (a, src) = first_line("sum_loop.rc");
+    let t = tiers(&a, "main");
+    assert_eq!(t[0], Tier::A, "R-MIR: 10 data operations, 21 control");
+    assert!(matches!(t[1], Tier::B | Tier::Depends), "PISA-T: {t:?}");
+    let p = stage1();
+    let pf = procs(&a, &a.pisa, &a.profile.pisa, &p, &DEFAULT);
+    let main = pf.iter().find(|f| f.name == "main").expect("main");
+    let top: Vec<(u32, &str)> = main
+        .sites
+        .iter()
+        .take(2)
+        .map(|s| (s.line, s.kind))
+        .collect();
+    let (from, until) = (line_of(&src, "from x0"), line_of(&src, "until x0"));
+    assert_eq!(top, [(until, "loop control"), (from, "loop control")]);
+    // R-MIR, main inclusive: the loop's entry jump and 4 returns at the
+    // `from` line, 5 exit tests at `until`, 5 calls, add's 5 updates and
+    // 5 ends at its name, main's end at its name
+    let at = |text: &str| {
+        let n = line_of(&src, text);
+        a.rmir.lines.get(&(None, n)).copied().unwrap_or_default()
+    };
+    let control = |text: &str| class(&at(text), Class::Control);
+    let forward = |text: &str| class(&at(text), Class::Forward);
+    assert_eq!(control("from x0"), 5);
+    assert_eq!(control("until x0"), 5);
+    assert_eq!(control("call add"), 5);
+    assert_eq!(control("procedure add"), 5);
+    assert_eq!(control("procedure main"), 1);
+    assert_eq!((forward("x0 += 1"), forward("x1 += x0")), (5, 5));
+    // PISA-T, main inclusive, by hand from `recant build sum_loop.rc`:
+    // `from`: the entry jump's tail code (3), the top's come-from and
+    // head code (1 + 3) on each of 5 entries, and the jump back's tail
+    // code and BRA (3 + 1) on each of 4 returns: 39. `until`: the exit
+    // test's tail code and BNZ (7 + 1) 5 times, the return part's head
+    // code (7) 4 times, the way out's CBRA and head code (1 + 7): 76.
+    // `call add`: two ADDI r31 and the SWAPBR, met twice, per call: 20.
+    // `procedure add`: its entry and exit SWAPBR, ADDI r31 and NEG r31,
+    // per call: 20. `procedure main`: HALT.
+    let pisa = |text: &str| {
+        let n = line_of(&src, text);
+        let cs = a.pisa.lines.get(&(None, n)).copied().unwrap_or_default();
+        class(&cs, Class::Control)
+    };
+    let lines = [
+        "from x0",
+        "until x0",
+        "call add",
+        "procedure add",
+        "procedure main",
+    ];
+    assert_eq!(lines.map(pisa), [39, 76, 20, 20, 1]);
+}
+
+/// The procedure `add` of sum_loop.rc and `dot` of dot_product.rc (one
+/// `call`, one `uncall`: its inverted code), from counts derived without
+/// the analyzer: at R-MIR, each activation runs the body and its one
+/// block end; at PISA-T, each runs the target's straight-line code, from
+/// its entry to its exit label.
+#[test]
+fn a_callee_owns_its_activations_steps() {
+    for (name, callee, calls, body) in [
+        ("sum_loop.rc", "add", 5, 1),
+        ("dot_product.rc", "dot", 2, 3),
+    ] {
+        let (a, src) = first_line(name);
+        let i = a.names.iter().position(|(_, n)| n == callee).expect(callee);
+        let id = a.names[i].0;
+        let own = a.rmir.own[&id];
+        assert_eq!(
+            own.iter().sum::<u64>(),
+            calls * (body + 1),
+            "{name} R-MIR {own:?}"
+        );
+        assert_eq!(class(&own, Class::Control), calls, "{name}: the ends");
+        let m =
+            recant_mir::lower::lower(&recant_syntax::parse(&src).expect("parses")).expect("lowers");
+        let c = recant_mir::wf::check(&m).expect("checks");
+        let b = recant_backend::compile(&c).expect("compiles");
+        let k = id.expect("a procedure");
+        let mut size = 0;
+        for d in [recant_mir::ir::Dir::Forward, recant_mir::ir::Dir::Backward] {
+            let t = recant_backend::Target::Proc(k, d);
+            let (Some(e), Some(x)) = (
+                b.program.labels.get(&t.entry()),
+                b.program.labels.get(&t.exit()),
+            ) else {
+                continue;
+            };
+            size += u64::from(x - e + 1);
+        }
+        // sum_loop calls add 5 times forward; dot_product runs dot once
+        // each way, so `size` is both targets' code
+        let runs = if name == "sum_loop.rc" { calls } else { 1 };
+        let pisa_own: u64 = a.pisa.own[&id].iter().sum();
+        assert_eq!(pisa_own, runs * size, "{name} PISA-T");
+        assert_eq!(a.pisa.inclusive[&id], a.pisa.own[&id], "{name}: a leaf");
+    }
+}
+
+/// fibonacci.rc with n = 4: `fib` recurses 5 deep, and each of its steps
+/// counts to it once (src/analyze.rs, Attribution). By hand from the
+/// source: a recursive activation runs its first block's end, the else
+/// arm's 4 statements (the call among them), the arm's end and the
+/// join's end (7 steps, 3 of them data operations); the last activation
+/// runs the end, the then arm's 2 updates, its end and the join's end (5,
+/// 2 data). So `fib`'s inclusive R-MIR steps are 4 × 7 + 5 = 33: forward
+/// 14, control 19. At both levels they are the run's totals less
+/// `main`'s own steps.
+#[test]
+fn a_recursive_procedure_counts_each_step_once() {
+    let (a, _) = first_line("fibonacci.rc");
+    let fib = a.names.iter().find(|(_, n)| n == "fib").expect("fib").0;
+    assert_eq!(a.rmir.inclusive[&fib], [14, 0, 0, 0, 0, 19]);
+    for (at, l) in [(&a.rmir, &a.profile.rmir), (&a.pisa, &a.profile.pisa)] {
+        let main = at.own[&None];
+        let rest: Vec<u64> = l.classes.iter().zip(&main).map(|(t, m)| t - m).collect();
+        assert_eq!(at.inclusive[&fib].to_vec(), rest);
+    }
+}
+
+/// Every run line of every example and five lifted algorithms: at each
+/// finished or stopped level, the procedures' own steps add up to
+/// `recant profile`'s totals, `main`'s inclusive steps are those totals,
+/// a procedure's inclusive steps are at least its own, and every step
+/// has a source line.
+#[test]
+fn attribution_adds_up_to_the_profile() {
+    let mut checked = 0;
+    let mut check = |a: &Analysis, file: &str, lift: Option<&str>, o: &RunOpts, what: &str| {
+        let (p, _) = profile(file, lift, o, false).expect(what);
+        for (name, at, l) in [("R-MIR", &a.rmir, &p.rmir), ("PISA-T", &a.pisa, &p.pisa)] {
+            let what = format!("{what} {name}");
+            assert_eq!(
+                &a.profile.rmir.classes, &p.rmir.classes,
+                "{what}: the same run"
+            );
+            let sum = at.own.values().fold([0; 6], |mut s, c| {
+                s.iter_mut().zip(c).for_each(|(x, y)| *x += y);
+                s
+            });
+            assert_eq!(sum, l.classes, "{what}: own steps add up");
+            assert_eq!(
+                at.inclusive.get(&None).copied().unwrap_or_default(),
+                l.classes,
+                "{what}: main"
+            );
+            let all = at.inclusive.get(&None).copied().unwrap_or_default();
+            for (q, own) in &at.own {
+                let inc = at.inclusive[q];
+                assert!(own.iter().zip(&inc).all(|(o, i)| o <= i), "{what}: {q:?}");
+                // a step counts once per distinct procedure on the stack
+                assert!(
+                    inc.iter().zip(&all).all(|(i, m)| i <= m),
+                    "{what}: {q:?} past main"
+                );
+            }
+            let lines = at.lines.iter().filter(|((q, _), _)| q.is_none());
+            let by_line = lines.fold([0; 6], |mut s, (_, c)| {
+                s.iter_mut().zip(c).for_each(|(x, y)| *x += y);
+                s
+            });
+            assert_eq!(by_line, l.classes, "{what}: main's lines add up");
+            assert!(
+                at.lines.keys().all(|(_, n)| *n > 0),
+                "{what}: a step with no line"
+            );
+            checked += 1;
+        }
+    };
+    for ex in examples() {
+        for r in &ex.runs {
+            let file = ex.path.to_str().expect("UTF-8 path");
+            let o = opts(&r.start, r.fuel, r.budget);
+            let what = format!("{} {:?}", ex.file, r.start);
+            let (a, _) = analyze(file, None, &o).expect(&what);
+            check(&a, file, None, &o, &what);
+        }
+    }
+    let ir = Temp::with("analyze.ll", suite_ir());
+    let file = ir.path().to_str().expect("UTF-8 path");
+    for (func, args) in [
+        ("suite::bits::pop", &[0xdead_beef][..]),
+        ("suite::hash::xorshift32", &[12345]),
+        ("suite::checksum::crc32c_byte", &[0, 97]),
+        ("suite::arith::gcd", &[12, 18]),
+    ] {
+        let o = opts(args, DEFAULT_FUEL, LIFT_BUDGET);
+        let (a, exit) = analyze(file, Some(func), &o).expect(func);
+        assert_eq!(exit, Exit::Ok, "{func}");
+        assert!(a.lines_of.contains(func), "{func}: {}", a.lines_of);
+        check(&a, file, Some(func), &o, func);
+    }
+    assert!(checked >= 60, "{checked} levels");
+}
+
+/// The JSON schema (src/analyze_json.rs) of sum_loop.rc: the binary
+/// prints the library's analysis; the keys come in the schema's order;
+/// every figure says UNCALIBRATED; and `--lift` without `--cmos-ops` is
+/// a usage error.
+#[test]
+fn json_schema() {
+    let file = examples_dir().join("sum_loop.rc");
+    let f = file.to_str().expect("UTF-8 path");
+    let r = recant(&["analyze", f, "--store", "0,0,5", "--budget", "8", "--json"]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    let (a, _) = first_line("sum_loop.rc");
+    assert_eq!(r.out, json(&a, &stage1(), STAGE1_PATH, &DEFAULT));
+    let keys = [
+        "{\"schema\":",
+        SCHEMA,
+        "\"calibration\":\"UNCALIBRATED\"",
+        "\"file\":",
+        "\"lift\":null",
+        "\"params\":",
+        "\"lines_of\":",
+        "\"erasure_sites\":",
+        "\"levels\":{",
+        "\"rmir\":{\"totals\":{\"forward\":10,",
+        "\"stopped\":null,\"procs\":[",
+        "{\"name\":\"main\",\"own\":{",
+        "\"inclusive\":{",
+        "\"figure\":{\"calibration\":\"UNCALIBRATED\",\"n_cmos\":10,",
+        "\"why_none\":null,\"tier\":\"A\",\"m_low\":",
+        "\"m_high\":",
+        "\"sites\":[]",
+        "{\"name\":\"unused\"",
+        "\"figure\":null,\"why_none\":\"N_CMOS is 0",
+        "\"tier\":null",
+        "\"pisa\":{\"totals\":{\"forward\":10,\"uncompute\":0,\"burn\":0,\"park\":0,\"memory\":0,\"control\":156}",
+        "\"tier\":\"depends\"",
+        "\"sites\":[{\"line\":",
+        "\"text\":\"until x0 == x2\",\"kind\":\"loop control\",\"counts\":{",
+        "\"cost\":[{\"eta\":0.975,\"ratio\":[",
+        "\"share\":",
+    ];
+    let mut at = 0;
+    for k in keys {
+        let found = r.out[at..]
+            .find(k)
+            .unwrap_or_else(|| panic!("`{k}` after {at}:\n{}", r.out));
+        at += found + k.len();
+    }
+    let ir = Temp::with("analyze-usage.ll", "");
+    let p = ir.path().to_str().expect("UTF-8 path");
+    let u = recant(&["analyze", "--lift", "f", p]);
+    assert_eq!(u.code, Exit::Usage, "{u:?}");
+    assert!(u.err.contains("--cmos-ops"), "{u:?}");
+}

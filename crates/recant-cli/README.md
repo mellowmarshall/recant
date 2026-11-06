@@ -13,6 +13,7 @@ calls them; every rule, table and message is in its stage crate:
 | Run on the emulator | `crates/recant-backend`, `crates/recant-emu` | `Compiled::load`, `Compiled::run` (a hard step limit) |
 | Profile (`profile`) | `crates/recant-mir`, `crates/recant-backend`, `crates/recant-lift`, `crates/recant-meter` | `interp::run_seen`, `Compiled::run_seen` (each shows its own steps), `lift`, `measure` |
 | Energy figure (`profile --energy`) | `crates/recant-energy` | `parse`, `priced`, `estimate`, `STAGE1` |
+| Analyze (`analyze`) | `crates/recant-mir`, `crates/recant-backend`, `crates/recant-energy` | `lower::lower_mapped` (where each piece comes from), `interp::Seen` (procedure, depth, site), `Target` labels, `estimate` |
 | Run lines, words, stores | `crates/recant-syntax` | `runs::store`, `runs::word`, `runs::Outcome`, `runs::DEFAULT_FUEL`, `runs::DEFAULT_BUDGET` |
 
 This file is the crate's documentation (the library root includes it;
@@ -53,6 +54,16 @@ the synopsis, the flags with their defaults and the exit codes
   `crates/recant-energy` states the model, N_CMOS and the parameter
   format (default set `crates/recant-energy/params/stage1.params`);
   `src/profile_energy.rs` states the `--json` schema.
+- `recant analyze FILE [--lift FUNC] [--store W,W,...] [--fuel N]
+  [--budget N] [--steps N] [--json] [--params PARAMS] [--cmos-ops N]`
+  (issue #265, slice 1 of #52): `profile`'s two runs, each step given to
+  the procedure it runs in; per procedure, its own and inclusive counts,
+  the energy figure of its inclusive steps, its tier (A, B or depends on
+  η) and, for B and depends, the source lines that carry its cost.
+  `src/analyze.rs` states the attribution, tier and site rules,
+  `src/analyze_sites.rs` how a step finds its line, and
+  `src/analyze_json.rs` the `--json` schema. Every figure is
+  UNCALIBRATED; `--lift` needs `--cmos-ops`.
 
 With `--opt`, `mir`, `build`, `run` and `profile` first optimize the program
 (`src/certify.rs`, over `recant_opt::pipeline`): the e-graph pass
@@ -120,6 +131,12 @@ error; a closed stderr loses the message, never the exit code.
   measurements `src/profile.rs` states for `dot_product.rc` and the
   quarter round; the whole JSON of `dot_product.rc`; the table; the usage
   errors.
+- `analyze.rs`: `analyze` on real programs: the ChaCha quarter round is
+  Tier A; sum_loop.rc's loop lines carry its PISA-T cost, with its
+  per-line counts at both levels by hand from the source and the
+  listing; a callee's own steps against its calls times its code; the
+  attribution adds up to `profile`'s totals on every run line of the
+  examples and on lifted suite algorithms; the JSON schema.
 - `diagnostics.rs`: `check --json` prints exactly the library's JSON for
   real examples with mistakes that give every code of
   `recant_syntax::diag::CODES`, and for the clean examples; the human form

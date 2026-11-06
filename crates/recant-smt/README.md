@@ -1224,7 +1224,7 @@ facts read has its own lemma, `bv2nat` of the bit-vector function equal
 to its integer meaning, decided by Z3's integer solver for bit-vectors;
 `bvshl` is decided at 8 and 16 bits only (no answer at 32 bits). A
 differential test pins the table against concrete words with no solver.
-`isqrt_newton`'s bound proves this way: 6 facts and 9 reading lemmas,
+`isqrt_newton`'s bound proves this way: 6 facts and their reading lemmas,
 each well under a second, against 166 pieces and about 727 solver-seconds
 (#240). When a fact or lemma is not proved, the bound lemma as before
 decides, so a near miss is still refuted with its counterexample. The suite's

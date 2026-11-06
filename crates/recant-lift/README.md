@@ -71,14 +71,17 @@ R-MIR module, the store layout and the costs.
 
 ## The reversible embedding
 
-The store is the inputs, then `out`, then the ancillas; all start at 0 but
-the inputs. The program is
+The store is the inputs, then the outputs (`out`, or `out0`, `out1`, ...
+for a function of several result words: a returned aggregate or return
+slot, `src/parse_ret.rs`), then the ancillas; all start at 0 but the
+inputs. The program is
 
 ```text
 C;  out ^= r;  inv(C)
 ```
 
-where `C` is the compute half, `r` the returned value and `inv(C)` the
+(one copy per result word) where `C` is the compute half, `r` the returned
+value and `inv(C)` the
 statements of `C` inverted (core.bend's `inv`: `+=` and `-=`, `rotl=` and
 `rotr=` swapped, `^=` its own inverse, the `if` condition and assertion
 swapped, a loop's entry assertion and exit condition swapped) in reverse
@@ -86,6 +89,13 @@ order. `inv(C)` returns every ancilla to 0, so a forward run maps
 `(x, 0, 0)` to `(x, f(x), 0)` with no garbage, and a backward run maps
 `(x, y, 0)` to `(x, y ^ f(x), 0)`; from the forward run's end it gives the
 start back.
+
+**The consuming contract (#263).** A bijection made of updates in place
+(the walk makes no ancilla, and the 32-bit result words are a permutation
+of the inputs) is lifted as `C` alone, `x → f(x)`, with no copy and no
+uncompute half; `Lifted::outputs` says which input variable holds each
+result word. The choice and its argument are stated once, in
+`src/consume.rs`; `lift_copy` keeps the copy contract.
 
 **Straight-line code (Bennett).** Each SSA value gets a fresh ancilla
 `t`, computed once by `t ^= e` from its operands (an expression tree of

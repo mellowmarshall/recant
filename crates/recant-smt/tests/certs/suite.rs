@@ -327,8 +327,8 @@ fn suite_lift_and_backend_certificates() {
     let z3 = z3();
     // each algorithm's claims built when it is proved (the unrolled ones
     // are large); the algorithms at once (#194), but those with an
-    // undecided claim last and one at a time (their queries are the
-    // largest, and the memory they leave behind is the test's peak)
+    // undecided claim last and one at a time (their claims are the largest
+    // to build; the listed ones are not run here, so only their lift is)
     let has_undecided = |x: &&Accepted| UNDECIDED.iter().any(|(p, _)| *p == x.algo.path);
     let (late, early): (Vec<&Accepted>, Vec<&Accepted>) = all.iter().partition(has_undecided);
     let one = |x: &&Accepted| {

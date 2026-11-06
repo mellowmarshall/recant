@@ -862,8 +862,8 @@ its canonical words are the rule's words at `k` = 0 with only those
 fields changed, and each holds bits whose extension is the instance's
 `k`. `exch` is proved once too: its address is base + 1 for a free base,
 its data words held as the encoder holds a stack above a free base
-(#144), with the premise 0 < base + 1 < 2^31, which makes that model
-exact; each instance's address must be in 1 .. 2^31. Why all of this is
+(#144), with the premise 1 ≤ base + 1 < 2^31 − 1, which makes that model
+exact; each instance's address must be in that range. Why all of this is
 sound is stated once, in `backend_consts`'s doc.
 The test
 `the_renaming_check_passes_real_instances_and_refuses_near_misses` (Tier 1)

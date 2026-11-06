@@ -46,19 +46,21 @@
 //! #144): `a` is the stack register at offset 1, so its address is
 //! base + 1 for a free word `base`; the words at base + 1 and base + 2 are
 //! free and every other word above the base is 0; the absolute word 0 (the
-//! frame, 0) is free. The premise ([`exch_range`]) is 0 < base + 1 <
-//! [`EXCH_MEM`], the lemma's memory size: so base + j, for 1 ≤ j < 2^31,
-//! never wraps, no word above the base is the absolute word 0, and
-//! distinct offsets are distinct addresses. So the encoder's two maps
-//! hold distinct words and the model is exact for every address in 1 ..
-//! 2^31: the step reads the stack register only as an offset above the
+//! frame, 0) is free. The premise ([`exch_range`]) is that the address,
+//! base + 1, is one of [`EXCH_ADDRESSES`]: 1 ≤ base + 1 and base + 2 <
+//! [`EXCH_MEM`], the lemma's memory size (so the word above the address
+//! is in the memory too: code that changes it is refuted by the claim on
+//! it, not by `TMem`). So base + j, for 1 ≤ j < 2^31, never wraps, no
+//! word above the base is the absolute word 0, and distinct offsets are
+//! distinct addresses. So the encoder's two maps hold distinct words and
+//! the model is exact for every address in the range: the step reads the stack register only as an offset above the
 //! base (`pisa_step::address`; `stack_use` lets it move only by `ADDI`),
 //! and refuses an absolute address above the frame. The memory's size is
 //! read only by the `TMem` check, which passes for the address word in
 //! any memory that holds it. The claim: `d` holds the word at base + 1,
 //! that word holds `d`'s, `a` is unchanged (offset 1), and every other
 //! register and data word is unchanged. [`instance`] checks that the
-//! instance's address `k` is in 1 .. 2^31; at base = `k` − 1 the lemma is
+//! instance's address `k` is one of [`EXCH_ADDRESSES`]; at base = `k` − 1 the lemma is
 //! the claim at address `k` (the lemma before #252 was proved per address:
 //! a memory of `k` + 1 words, words 0, 1 and `k` free); the renaming
 //! argument then makes it the instance's (its address register is the
@@ -68,8 +70,9 @@ use crate::backend_rules::words_of;
 use crate::pisa_decode::{decode, width};
 use crate::pisa_step::reads_free;
 use crate::pisa_word::Free;
-use crate::smtlib::{and, app, eq, lit, not};
+use crate::smtlib::{and, app, eq, lit};
 use recant_backend::rules::{Inst, Meaning, Rule};
+use std::ops::Range;
 
 /// A field of a rule's code that holds its immediate.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,17 +147,21 @@ pub fn free(base: u32, hole: &Hole, k: &str) -> Free {
     }
 }
 
-/// The data memory's size in `exch`'s lemma: its address word, base + 1,
-/// is below it (module doc).
+/// The data memory's size in `exch`'s lemma (module doc).
 pub const EXCH_MEM: u32 = 1 << 31;
 
+/// The addresses of `exch`'s lemma (module doc): not 0, and the word above
+/// is in the memory too.
+pub const EXCH_ADDRESSES: Range<u32> = 1..EXCH_MEM - 1;
+
 /// The premise of `exch`'s lemma on its free `base` (module doc): the
-/// address word, base + 1, is in 1 .. [`EXCH_MEM`].
+/// address word, base + 1, is one of [`EXCH_ADDRESSES`].
 pub fn exch_range(base: &str) -> String {
     let at = app("bvadd", &[base, &lit(32, 1)]);
+    let (lo, hi) = (EXCH_ADDRESSES.start, EXCH_ADDRESSES.end);
     and(&[
-        not(&eq(&at, &lit(32, 0))),
-        app("bvult", &[&at, &lit(32, u64::from(EXCH_MEM))]),
+        app("bvuge", &[&at, &lit(32, u64::from(lo))]),
+        app("bvult", &[&at, &lit(32, u64::from(hi))]),
     ])
 }
 
@@ -164,7 +171,7 @@ pub fn exch_range(base: &str) -> String {
 /// lemma's range (module doc); else `c` itself.
 pub fn instance(r: &Rule, c: &Inst) -> Result<Inst, String> {
     if let Meaning::Exch = r.meaning {
-        if !(1..EXCH_MEM).contains(&c.k) {
+        if !EXCH_ADDRESSES.contains(&c.k) {
             return Err(format!("exch at data address {}, out of the range", c.k));
         }
         return Ok(Inst { k: 0, ..c.clone() });

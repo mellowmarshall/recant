@@ -426,13 +426,13 @@ fn the_immediate_check_passes_real_instances_and_refuses_near_misses() {
     refused("an amount past the field", filled(&w0, &w3, &hs, 35, false));
     let got = instance(sllx, &inst("sllx", &[1, 2], 32)).map(|_| ());
     refused("sllx k=32, out of the range", got);
-    // `exch`'s address: 1 .. 2^31 (#252)
+    // `exch`'s address: 1 .. 2^31 - 1 (#252)
     let exch = rule("exch").expect("in the table");
-    for k in [1, (1 << 31) - 1] {
+    for k in [1, (1 << 31) - 2] {
         let got = instance(exch, &inst("exch", &[1, 2], k));
         assert_eq!(got, Ok(inst("exch", &[1, 2], 0)), "exch k={k}");
     }
-    for k in [0, 1 << 31] {
+    for k in [0, (1 << 31) - 1] {
         let got = instance(exch, &inst("exch", &[1, 2], k)).map(|_| ());
         refused(&format!("exch k={k}, out of the range"), got);
     }

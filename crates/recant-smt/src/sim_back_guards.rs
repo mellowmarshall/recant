@@ -53,20 +53,20 @@ fn an_end_whose_cases_overlap_runs_word_by_word() {
         placed("jump", None, [10, 20]),
         placed("jump", None, [30, 20]),
     ]);
-    assert!(two.get(&21).is_none());
+    assert!(!two.contains_key(&21));
     // a jump and a conditional entry onto one landing: `Any` with others
     let mixed = of(&[
         placed("jump", None, [10, 20]),
         placed("cond-entry", Some(3), [30, 20]),
     ]);
-    assert!(mixed.get(&21).is_none());
+    assert!(!mixed.contains_key(&21));
     // cases that do not overlap (one pair's taken path, another's
     // fall-through), on two condition registers
     let regs = of(&[
         placed("cond-jump", Some(3), [10, 20]),
         placed("cond-jump", Some(4), [20, 40]),
     ]);
-    assert!(regs.get(&21).is_none());
+    assert!(!regs.contains_key(&21));
     let one = of(&[
         placed("cond-jump", Some(3), [10, 20]),
         placed("cond-jump", Some(3), [20, 40]),
@@ -83,9 +83,9 @@ fn an_end_whose_cases_overlap_runs_word_by_word() {
         placed("cond-jump", Some(3), [10, 20]),
         placed("cond-jump", Some(3), [30, 20]),
     ]);
-    assert!(same.get(&21).is_none());
+    assert!(!same.contains_key(&21));
     // the other ends of those pairs are still taken
-    assert!(same.get(&11).is_some() && same.get(&31).is_some());
+    assert!(same.contains_key(&11) && same.contains_key(&31));
 }
 
 #[test]

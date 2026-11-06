@@ -10,7 +10,8 @@
 //! Every query runs under `nice -n 19` with Z3's deterministic resource
 //! limit (`rlimit=`, #170): [`ATTEMPT_RLIMIT`] for a certificate's one
 //! attempt in each form, or [`LONG_RLIMIT`] for the few claims a test
-//! declares long, the audit run and counterexamples. A query that spends
+//! declares long, the audit run, counterexamples and the tests' model
+//! queries. A query that spends
 //! its rlimit is `unknown`, the same on every host and at every load. A
 //! wall-clock limit ([`HANG_SECS`], `-T:`) only guards against a hang: its
 //! expiry is an error, never an answer. And at most [`MEMORY_MB`] MB
@@ -37,8 +38,8 @@ const DEFAULT_TOOLS: &str = include_str!("../../../config/tools-dir");
 pub const ATTEMPT_RLIMIT: u64 = 100_000_000;
 
 /// The resource limit of the claims a test declares long
-/// (`tests/certs/support.rs`, `LONG`), the audit run's reruns and the
-/// counterexamples.
+/// (`tests/certs/support.rs`, `LONG`), the audit run's reruns, the
+/// counterexamples and the tests' model queries (`solved` there).
 pub const LONG_RLIMIT: u64 = 2_000_000_000;
 
 /// The wall-clock hang guard of one query, in seconds (Z3 `-T:`): far past
@@ -141,13 +142,10 @@ impl Z3 {
             .clone()
     }
 
-    /// Run `script` with the long limit [`LONG_RLIMIT`]; an error when Z3
-    /// reports one, reaches the hang guard or does not exit cleanly.
-    pub fn run(&self, script: &str) -> Result<Answer, String> {
-        self.run_for(script, LONG_RLIMIT)
-    }
-
-    /// [`Z3::run`] with the resource limit `rlimit`.
+    /// Run `script` with the resource limit `rlimit` (the only way the
+    /// crate runs the solver: every run has an rlimit, so a run is the same
+    /// on every host, `crate::cert_cache`); an error when Z3 reports one,
+    /// reaches the hang guard or does not exit cleanly.
     pub fn run_for(&self, script: &str, rlimit: u64) -> Result<Answer, String> {
         let start = Instant::now();
         let mut child = Command::new("nice")

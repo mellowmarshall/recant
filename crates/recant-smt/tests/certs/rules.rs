@@ -6,7 +6,7 @@
 //! meet its conditions.
 
 use crate::proofs::prove_all;
-use crate::support::{CONDITIONS, RULES, words, z3};
+use crate::support::{CONDITIONS, RULES, solved, words, z3};
 use recant_mir::eval::eval;
 use recant_mir::ir::Expr;
 use recant_opt::pattern::{Cond, Exprs, Pat, Rule, build, konst};
@@ -124,7 +124,6 @@ fn every_rule_holds_on_the_interpreter() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn every_rule_s_premises_take_a_sample_of_its_conditions() {
-    let z3 = z3();
     for (n, r) in rules().iter().enumerate() {
         let (xs, ks) = samples(r, 97 + n as u64)
             .into_iter()
@@ -139,8 +138,7 @@ fn every_rule_s_premises_take_a_sample_of_its_conditions() {
             .zip(words)
             .map(|(name, w)| format!("(assert {})\n", eq(name, &lit(32, u64::from(w)))))
             .collect();
-        let got = z3
-            .run(&format!("{premises}{fixed}(check-sat)\n"))
+        let got = solved(&format!("{premises}{fixed}(check-sat)\n"))
             .unwrap_or_else(|e| panic!("{}: {e}", r.name));
         assert_eq!(got.stdout.trim(), "sat", "{} at {xs:x?} {ks:x?}", r.name);
     }

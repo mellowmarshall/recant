@@ -4,7 +4,7 @@
 //! backward. The LLVM encoding against native execution of the fixture's
 //! functions. Needs Z3 (scripts/smt/setup.sh).
 
-use crate::support::{as_main, demangled, examples, ir, lifted, targets, words, z3};
+use crate::support::{as_main, demangled, examples, ir, lifted, solved, targets, words};
 use recant_lift_kernels as k;
 use recant_mir::interp::{Stop, run};
 use recant_mir::ir::Dir;
@@ -52,7 +52,7 @@ fn agree(what: &str, c: &Checked, target: Target, starts: &[Vec<u32>]) -> usize 
             names.join(" ")
         ));
     }
-    let ans = z3().run(&q).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let ans = solved(&q).unwrap_or_else(|e| panic!("{what}: {e}"));
     let rs = responses(&ans.stdout).unwrap_or_else(|e| panic!("{what}: {e}"));
     assert_eq!(rs.len(), 2 * starts.len(), "{what}: {}", ans.stdout);
     let mut compared = 0;
@@ -150,7 +150,7 @@ fn llvm_result(sym: &str, args: &[u32]) -> u64 {
         s.assert_named(n, t);
     }
     s.raw(&format!("(check-sat)\n(get-value ({}))", r.ret));
-    let ans = z3().run(s.text()).expect("z3");
+    let ans = solved(s.text()).expect("z3");
     match responses(&ans.stdout).expect("answers").as_slice() {
         [Response::Status(sat), Response::Values(v)] if sat == "sat" => match v[0].1 {
             Val::Bv(b) => b,

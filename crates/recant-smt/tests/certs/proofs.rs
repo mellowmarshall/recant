@@ -9,7 +9,7 @@
 
 use crate::support::{
     EXAMPLE_LOOPS, EXAMPLE_PROCEDURES, LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled, examples, ir,
-    lifted, prove, targets, z3,
+    lifted, prove, solved, targets, z3,
 };
 use recant_lift_kernels as k;
 use recant_mir::interp::run;
@@ -152,7 +152,6 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn lift_preconditions_exclude_no_valid_input() {
-    let z3 = z3();
     let mut checked = 0;
     for sym in llvm_ir::defines(ir::ir()) {
         let Ok(l) = recant_lift::lift(ir::ir(), &sym) else {
@@ -174,7 +173,7 @@ fn lift_preconditions_exclude_no_valid_input() {
         rest.push(not(&r.ret_poison));
         s.assert(&not(&and(&rest)));
         s.raw("(check-sat)");
-        let ans = z3.run(s.text()).expect("z3");
+        let ans = solved(s.text()).expect("z3");
         let got: Vec<&str> = ans.stdout.split_whitespace().collect();
         assert_eq!(got, ["sat", "unsat"], "{}: {rest:?}", demangled(&sym));
         checked += 1;

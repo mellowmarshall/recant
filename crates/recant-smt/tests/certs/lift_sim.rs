@@ -20,6 +20,7 @@ use recant_mir::interp::run;
 use recant_mir::ir::{BinOp, Dir, Expr, Instr, Link, UpdateOp, Value};
 use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::cert_cache::Cache;
+use recant_smt::cert_cache_entry;
 use recant_smt::cert_split;
 use recant_smt::llvm_ir;
 use recant_smt::sim_lift;
@@ -122,7 +123,8 @@ fn same_as_merged(what: &str, cert: &Certificate) -> Outcome {
         // query's first `sat` after its premises
         let parts = cert_split::split(cert).expect("split");
         let at = parts.iter().position(|p| p.query == split.query);
-        let answers = cache.lookup(&cert.query, ATTEMPT_RLIMIT).expect("kept");
+        let kept = cache.lookup(&cert.query, ATTEMPT_RLIMIT).expect("kept");
+        let answers = cert_cache_entry::statuses(&kept).expect("answers");
         let first = answers.iter().skip(1).position(|a| a == "sat");
         assert_eq!(at, first, "{what}: the first refuted claim");
     }

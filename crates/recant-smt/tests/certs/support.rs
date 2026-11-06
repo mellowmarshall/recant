@@ -17,7 +17,7 @@ use recant_mir::wf::Checked;
 use recant_smt::cert::{self, Certificate, Claim, Verdict};
 use recant_smt::cert_cache::Cache;
 use recant_smt::rmir::Target;
-use recant_smt::solver::{self, Z3};
+use recant_smt::solver::{self, Answer, Z3};
 use recant_syntax::ast::Program;
 use recant_syntax::runs::{Run, runs};
 use std::path::PathBuf;
@@ -154,6 +154,13 @@ pub fn demangled(sym: &str) -> String {
 /// The solver; a clear failure when it is not installed.
 pub fn z3() -> Z3 {
     Z3::from_env().unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The whole output of `query` (its answers and the values it prints) at
+/// the long limit [`solver::LONG_RLIMIT`], through the standard cache
+/// (`recant_smt::cert_cache`, #223): a kept output is the run's output.
+pub fn solved(query: &str) -> Result<Answer, String> {
+    Cache::standard().output(&z3(), query, solver::LONG_RLIMIT)
 }
 
 /// The claims that keep the long limit [`solver::LONG_RLIMIT`] in place

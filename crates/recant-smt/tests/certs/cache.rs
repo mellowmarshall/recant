@@ -1,15 +1,19 @@
-//! The certificate cache (`recant_smt::cert_cache`, #160). With no solver:
-//! SHA-256 on its standard vectors; an entry is used only for its exact
-//! query, pin and limit (a planted entry with another query under the key
-//! is not used); an undecided answer is kept as it is and is never the
-//! answers of a proof; a corrupt entry is ignored; entries written at once
-//! by many threads are whole. With Z3: a kept undecided answer leaves a
-//! claim that proves undecided (it is not run again), and the audit run
-//! finds a kept answer the solver does not give.
+//! The certificate cache (`recant_smt::cert_cache`, #160, #223). With no
+//! solver: SHA-256 on its standard vectors; an entry is used only for its
+//! exact query, pin and limit (a planted entry with another query under
+//! the key is not used, a model's too); an undecided answer is kept as it
+//! is and is never the answers of a proof; a corrupt entry, or one of an
+//! older form, is ignored; entries written at once by many threads are
+//! whole. With Z3: a kept undecided answer leaves a claim that proves
+//! undecided (it is not run again); a model run is kept whole, under the
+//! rlimit it ran at, and read back as a fresh run gives it; and the audit
+//! run finds a kept answer or value the solver does not give.
 
 use crate::support::z3;
 use recant_smt::cert::{self, Certificate, Claim, Outcome};
-use recant_smt::cert_cache::{self, Cache, Entry};
+use recant_smt::cert_cache::{self, Cache};
+use recant_smt::cert_cache_audit::audit;
+use recant_smt::cert_cache_entry::{self as entry, Entry};
 use recant_smt::sha256;
 use recant_smt::solver;
 use std::path::PathBuf;
@@ -26,9 +30,21 @@ fn empty(test: &str) -> PathBuf {
 /// The pin of the real solver, and another.
 const PIN: &str = "5.3.3 fcd0";
 
-/// Answers from words.
-fn answers(a: &[&str]) -> Vec<String> {
-    a.iter().map(|s| s.to_string()).collect()
+/// The output of a run with these `(check-sat)` answers.
+fn answers(a: &[&str]) -> String {
+    a.iter().map(|s| format!("{s}\n")).collect()
+}
+
+/// A model query: `x + 1 = 5` has the one model `x = 4`.
+const MODEL: &str = "(declare-const x (_ BitVec 8))\n(assert (= (bvadd x #x01) #x05))\n(check-sat)\n(get-value (x))\n";
+
+/// Its output.
+const MODEL_OUT: &str = "sat\n((x #x04))\n";
+
+/// `entry` text with its checksum made right again.
+fn resummed(text: &str) -> String {
+    let body = text.rsplit_once("; sha256 ").expect("a checksum").0;
+    format!("{body}; sha256 {}\n", sha256::hex(body.as_bytes()))
 }
 
 /// A claim that proves at once and has no products (no abstract form):
@@ -72,15 +88,18 @@ fn sha256_gives_the_standard_digests() {
 }
 
 #[test]
-fn a_kept_answer_is_used_only_for_its_query_pin_and_limit() {
+fn a_kept_output_is_used_only_for_its_query_pin_and_limit() {
     let dir = empty("exact");
     let (a, b) = ("(check-sat)\n", "(check-sat)\n(check-sat)\n");
     let c = Cache::at(&dir, PIN);
     c.store(a, 10, &answers(&["sat"])).expect("stored");
     c.store(b, 10, &answers(&["sat", "sat"])).expect("stored");
+    c.store(MODEL, 10, MODEL_OUT).expect("stored");
     assert_eq!(c.lookup(a, 10), Some(answers(&["sat"])));
     assert_eq!(c.lookup(b, 10), Some(answers(&["sat", "sat"])));
+    assert_eq!(c.lookup(MODEL, 10).as_deref(), Some(MODEL_OUT));
     assert_eq!(c.lookup(a, 60), None, "another limit");
+    assert_eq!(c.lookup(MODEL, 60), None, "a model at another limit");
     assert_eq!(c.lookup(&format!("{a} "), 10), None, "another query");
     // another solver pin: another key, and no entry for it
     let other = Cache::at(&dir, "5.3.3 0000");
@@ -92,6 +111,9 @@ fn a_kept_answer_is_used_only_for_its_query_pin_and_limit() {
     // b's entry, whole and checked, under a's key: not a's answers
     std::fs::copy(c.path(&c.key(b, 10)), c.path(&c.key(a, 10))).expect("planted");
     assert_eq!(c.lookup(a, 10), None, "an entry of another query");
+    // the model's entry under a's key: not a's output
+    std::fs::copy(c.path(&c.key(MODEL, 10)), c.path(&c.key(a, 10))).expect("planted");
+    assert_eq!(c.lookup(a, 10), None, "a model of another query");
     // a's entry of the other pin, under this pin's key: not used
     other
         .store(a, 10, &answers(&["unsat"]))
@@ -124,20 +146,29 @@ fn a_corrupt_entry_is_ignored() {
         .expect("stored");
     let path = c.path(&c.key(&q, 10));
     let good = std::fs::read_to_string(&path).expect("an entry");
-    let e = cert_cache::read(&good).expect("whole");
-    assert_eq!(e.answers, answers(&["sat", "unsat"]));
-    // an answer that is not one of the four, with its checksum right
+    let e = entry::read(&good).expect("whole");
+    assert_eq!(e.output, answers(&["sat", "unsat"]));
     let body = good.rsplit_once("; sha256 ").expect("a checksum").0;
-    let bad = body.replace("; answers: sat, unsat", "; answers: sat, proved");
-    let resummed = format!("{bad}; sha256 {}\n", sha256::hex(bad.as_bytes()));
-    let changed = good.replace("; answers: sat, unsat", "; answers: sat, unknown");
     for (why, text) in [
-        ("an answer changed", changed),
+        (
+            "an answer changed",
+            good.replacen("sat\nunsat\n", "sat\nunknown\n", 1),
+        ),
         ("truncated", good[..good.len() / 2].to_string()),
         ("no checksum", body.to_string()),
-        ("an unknown answer", resummed),
+        // an answer that is not one of the four, with its checksum right
+        (
+            "an unknown answer",
+            resummed(&good.replacen("sat\nunsat\n", "sat\nproved\n", 1)),
+        ),
+        // the output's length past its end, with its checksum right
+        (
+            "a wrong length",
+            resummed(&good.replacen("; output: 10 bytes", "; output: 9999 bytes", 1)),
+        ),
         ("empty", String::new()),
     ] {
+        assert_ne!(text, good, "{why}: not changed");
         std::fs::write(&path, &text).expect("written");
         assert_eq!(c.lookup(&q, 10), None, "{why}");
     }
@@ -145,6 +176,39 @@ fn a_corrupt_entry_is_ignored() {
     c.store(&q, 10, &answers(&["sat", "unsat"]))
         .expect("stored");
     assert_eq!(c.lookup(&q, 10), Some(answers(&["sat", "unsat"])));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// An entry of the older form (checker 2: the answers alone, on an
+/// `; answers:` line) is never read as one of this form: planted under
+/// this checker's key, it is not used, and the audit counts it as of
+/// another checker; an entry of this form with an older checker's header
+/// is not used either.
+#[test]
+fn an_entry_of_an_older_form_or_checker_is_not_read() {
+    let dir = empty("older");
+    let c = Cache::at(&dir, PIN);
+    let q = small().query;
+    let header = |v: u32| format!("; recant-smt cert cache: checker {v}, z3 {PIN}, rlimit 10");
+    let v2 = resummed(&format!(
+        "{}\n; answers: sat, unsat\n{q}\n; sha256 \n",
+        header(2)
+    ));
+    let path = c.path(&c.key(&q, 10));
+    std::fs::write(&path, &v2).expect("planted");
+    assert_eq!(entry::read(&v2), None, "the older form read");
+    assert!(entry::older(&v2, cert_cache::CHECKER_VERSION));
+    assert_eq!(c.lookup(&q, 10), None, "an entry of the older form");
+    // this form, the older checker's header
+    let old = entry::text(&header(2), &answers(&["sat", "unsat"]), &q);
+    assert!(entry::read(&old).is_some());
+    std::fs::write(&path, &old).expect("planted");
+    assert_eq!(c.lookup(&q, 10), None, "an entry of the older checker");
+    // this checker's own entry is not older
+    c.store(&q, 10, &answers(&["sat", "unsat"]))
+        .expect("stored");
+    let now = std::fs::read_to_string(&path).expect("an entry");
+    assert!(!entry::older(&now, cert_cache::CHECKER_VERSION));
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -209,12 +273,49 @@ fn a_kept_undecided_answer_is_not_run_again() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// The audit run reruns each decided entry: a kept answer the solver does
-/// not give (a planted `sat` for a claim that proves) fails it; the
-/// undecided entry and the one of another pin are not run.
+/// The 24-bit prime of [`an_rlimit_gives_the_same_answer_every_time`]
+/// (`unknown` at 2M rlimit, `unsat` at [`solver::ATTEMPT_RLIMIT`]), then
+/// [`MODEL`]: a model query whose output depends on its rlimit.
+fn limited_model() -> String {
+    format!("{PRIME}(reset)\n{MODEL}")
+}
+
+/// A model run is kept whole, under the rlimit it ran at, and a kept one
+/// reads as a fresh run gives it (#223): run through an empty cache at
+/// two limits, each entry holds that limit's output (`unknown` at 2M,
+/// `unsat` at the attempt limit, then the model) under its own key and
+/// header; read back, each is the fresh run's output, with no time spent.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn the_audit_finds_a_kept_answer_the_solver_does_not_give() {
+fn a_model_is_kept_whole_under_the_rlimit_it_ran_at() {
+    let (z3, dir) = (z3(), empty("model"));
+    let c = Cache::at(&dir, &solver::pin());
+    let q = limited_model();
+    for (r, first) in [(2_000_000, "unknown"), (solver::ATTEMPT_RLIMIT, "unsat")] {
+        let want = format!("{first}\n{MODEL_OUT}");
+        let fresh = z3.run_for(&q, r).expect("ran").stdout;
+        assert_eq!(fresh, want, "rlimit {r}");
+        let ran = c.output(&z3, &q, r).expect("ran");
+        assert_eq!(ran.stdout, want, "rlimit {r}");
+        assert!(ran.secs > 0.0, "rlimit {r}: not run");
+        let text = std::fs::read_to_string(c.path(&c.key(&q, r))).expect("kept");
+        let e: Entry = entry::read(&text).expect("whole");
+        assert_eq!((e.rlimit(), e.output.as_str()), (Some(r), want.as_str()));
+        let kept = c.output(&z3, &q, r).expect("kept");
+        assert_eq!((kept.stdout.as_str(), kept.secs), (want.as_str(), 0.0));
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The audit run reruns each decided entry, models too, and compares its
+/// whole output at the entry's own rlimit: a kept answer the solver does
+/// not give (a planted `sat` for a claim that proves) and a kept model
+/// with one value changed fail it, a model kept at 2M rlimit (`unknown`
+/// first) passes it; the undecided entry and the one of another pin are
+/// not run.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn the_audit_finds_a_kept_output_the_solver_does_not_give() {
     let (z3, dir) = (z3(), empty("audit"));
     let c = Cache::at(&dir, &solver::pin());
     let q = small().query;
@@ -228,30 +329,43 @@ fn the_audit_finds_a_kept_answer_the_solver_does_not_give() {
     Cache::at(&dir, PIN)
         .store(&q, R, &answers(&["sat", "sat"]))
         .expect("stored");
-    let a = cert_cache::audit(&z3, &c, 2).expect("audited");
-    assert_eq!((a.rerun, a.undecided, a.stale, a.corrupt), (1, 1, 1, 0));
-    assert_eq!(a.failed.len(), 1, "{:?}", a.failed);
-    assert!(a.failed[0].contains(&c.key(&q, R + 1)), "{:?}", a.failed);
+    c.output(&z3, MODEL, R).expect("ran");
+    c.store(MODEL, R + 1, &MODEL_OUT.replace("#x04", "#x05"))
+        .expect("stored");
+    // a model whose output depends on its rlimit: rerun at its own
+    c.output(&z3, &limited_model(), 2_000_000).expect("ran");
+    let a = audit(&z3, &c, 2).expect("audited");
+    assert_eq!(
+        (a.rerun, a.models, a.undecided, a.stale, a.corrupt),
+        (3, 3, 1, 1, 0)
+    );
+    assert_eq!(a.failed.len(), 2, "{:?}", a.failed);
+    for bad in [c.key(&q, R + 1), c.key(MODEL, R + 1)] {
+        assert!(a.failed.iter().any(|f| f.contains(&bad)), "{:?}", a.failed);
+    }
     let e: Entry =
-        cert_cache::read(&std::fs::read_to_string(c.path(&c.key(&q, R + 1))).expect("an entry"))
+        entry::read(&std::fs::read_to_string(c.path(&c.key(&q, R + 1))).expect("an entry"))
             .expect("whole");
     assert_eq!(e.query, q);
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// The resource limit is deterministic (#170): a query that needs more
-/// than its rlimit is `unknown`, having spent exactly that budget, on every
-/// run; with a large enough rlimit it is decided. The query: the prime
-/// 2^24 - 3 has no factors over 1 (`unsat` at about 5M rlimit, under a
-/// second; #222: the 32-bit prime before took 58M, 16 s).
-#[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn an_rlimit_gives_the_same_answer_every_time() {
-    let z3 = z3();
-    let q = "(declare-const x (_ BitVec 64))(declare-const y (_ BitVec 64))\
+/// A query that needs about 5M rlimit: the prime 2^24 - 3 has no factors
+/// over 1.
+const PRIME: &str = "(declare-const x (_ BitVec 64))(declare-const y (_ BitVec 64))\
 (assert (= (bvmul x y) #x0000000000fffffd))(assert (bvugt x #x0000000000000001))\
 (assert (bvugt y #x0000000000000001))(assert (bvult x #x0000000100000000))\
 (assert (bvult y #x0000000100000000))\n(check-sat)\n";
+
+/// The resource limit is deterministic (#170): a query that needs more
+/// than its rlimit is `unknown`, having spent exactly that budget, on every
+/// run; with a large enough rlimit it is decided. The query: [`PRIME`]
+/// (`unsat` at about 5M rlimit, under a second; #222: the 32-bit prime
+/// before took 58M, 16 s).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_rlimit_gives_the_same_answer_every_time() {
+    let (z3, q) = (z3(), PRIME);
     // the three runs at once (#194)
     let limits = [2_000_000, 2_000_000, solver::ATTEMPT_RLIMIT];
     let runs = recant_smt::cert_par::each(&limits, |r| cert_cache::solve(&z3, q, *r));
@@ -259,9 +373,9 @@ fn an_rlimit_gives_the_same_answer_every_time() {
     for (r, run) in limits.iter().zip(runs) {
         let (a, _, spent) = run.expect("ran");
         if *r == solver::ATTEMPT_RLIMIT {
-            assert_eq!(a, answers(&["unsat"]), "spent {spent}");
+            assert_eq!(a, ["unsat"], "spent {spent}");
         } else {
-            assert_eq!(a, answers(&["unknown"]));
+            assert_eq!(a, ["unknown"]);
             assert!((2_000_000..2_100_000).contains(&spent), "{spent}");
             spends.push(spent);
         }

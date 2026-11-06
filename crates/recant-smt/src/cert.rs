@@ -425,7 +425,7 @@ pub fn prove_first(
                 &cert.query[..end],
                 cert.inputs.join(" ")
             );
-            let model = z3.run(&get)?;
+            let model = cache.output(z3, &get, solver::LONG_RLIMIT)?;
             match responses(&model.stdout)?.get(j + 2) {
                 Some(Response::Values(v)) => Outcome::Refuted(v.clone()),
                 other => return Err(format!("no counterexample: {other:?}")),

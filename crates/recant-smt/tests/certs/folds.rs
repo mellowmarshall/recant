@@ -8,7 +8,7 @@
 //! another operand, another amount, an operand changed in between),
 //! whether they fold or not.
 
-use crate::support::z3;
+use crate::support::solved;
 use recant_mir::ir::Dir;
 use recant_mir::lower::lower;
 use recant_mir::wf;
@@ -104,7 +104,6 @@ fn every_rule_folds_to_the_start_word() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn every_folded_word_equals_its_plain_term() {
-    let z3 = z3();
     let mut wrong = Vec::new();
     for (stmts, _, plain) in cases() {
         let (s, end) = encoded(stmts);
@@ -113,7 +112,7 @@ fn every_folded_word_equals_its_plain_term() {
     for (mut s, same, stmts) in wrong {
         s.assert(&not(&same));
         s.raw("(check-sat)");
-        let ans = z3.run(s.text()).expect("z3");
+        let ans = solved(s.text()).expect("z3");
         assert_eq!(
             ans.stdout.trim(),
             "unsat",

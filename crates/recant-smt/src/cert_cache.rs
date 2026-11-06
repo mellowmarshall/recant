@@ -1,44 +1,64 @@
-//! The certificate cache (#160): the answers of each solver query that
-//! [`crate::cert::prove`] runs, kept outside the repository under the
-//! tools directory ([`crate::solver::tools_dir`]), in `cert-cache/`.
+//! The certificate cache (#160): the whole output of each solver run
+//! that goes through it (the `(check-sat)` answers of
+//! [`crate::cert::prove`], and the values a run prints for
+//! `(get-value)`: counterexamples, and the tests' model queries, #223),
+//! kept outside the repository under the tools directory
+//! ([`crate::solver::tools_dir`]), in `cert-cache/`.
+//!
+//! **Why a kept output is the run's output.** The solver is a
+//! deterministic function of the query text, its binary and its flags:
+//! one thread, its fixed default seed, and its work bounded by the
+//! resource limit (Z3's `rlimit=`, counted in its own steps), not by time
+//! or load. So a run of the same text, on the same binary, at the same
+//! limit prints the same output on every host, a model as much as an
+//! answer. Three things keep that true, and each is in the key: the pin
+//! ([`crate::solver::pin`]: the version and the binary's SHA-256, checked
+//! before any run, [`Z3::from_env`]); the rlimit the run was made at (the
+//! wall-clock limit is a hang guard only: its expiry is an error, never
+//! kept); and the exact query text. What else shapes a run (the solver's
+//! other flags, the entry's form) is the checker version
+//! [`CHECKER_VERSION`], also in the key. No query runs without an rlimit:
+//! [`Z3::run_for`] is the solver's only entry, and it takes one.
 //!
 //! - The key of a query is the SHA-256 of an entry's header (the checker
-//!   version [`CHECKER_VERSION`], the solver pin [`crate::solver::pin`]:
-//!   its version and binary SHA-256, and the resource limit, an rlimit)
-//!   and the exact
-//!   query text. An entry is used only when its header and its query text
-//!   are exactly those asked for, so an answer is never given to another
-//!   query, solver or limit.
-//! - Every answer is kept, an undecided one (`unknown`, `timeout`) too: a
+//!   version, the pin and the rlimit) and the exact query text. An entry
+//!   is used only when its header and its query text are exactly those
+//!   asked for, so an output is never given to another query, solver or
+//!   limit.
+//! - Every output is kept, an undecided one (`unknown`, `timeout`) too: a
 //!   query that did not decide within its limit is not run again, and
 //!   stays undecided until its text, the pin, the limit or the checker
 //!   version changes. An undecided answer is never a proof
-//!   ([`crate::cert::prove`] reads the answers the same, kept or not).
+//!   ([`crate::cert::prove`] reads the answers the same, kept or not). A
+//!   run that fails (an error, the hang guard) is not kept.
 //! - An entry is written to a temporary file and renamed, so tests that
 //!   run at once never read half an entry. An entry ends with the SHA-256
-//!   of the rest: one that does not match, or that holds anything but the
-//!   four answers, is corrupt and ignored, and its query runs again.
+//!   of the rest: one that does not match, or that holds an answer that is
+//!   not one of the four, is corrupt and ignored, and its query runs again
+//!   ([`crate::cert_cache_entry`]).
 //! - The cache is bounded ([`MAX_BYTES`], #170): the first
 //!   [`Cache::standard`] of a process trims it to 3/4 of the bound when it
 //!   is past it, removing the least recently used entries first (an entry
-//!   used is touched). A removed entry costs a solver run, not an answer.
+//!   used is touched). A removed entry costs a solver run, not an output.
 //!   The bound counts entries only, not a writer's temporary file, which
 //!   lives for an instant before its rename.
-//! - The entry keeps the query, so [`audit`] (the declared audit run)
-//!   runs every decided entry again, with no cache, and requires the same
-//!   answers. The normal run does not recheck.
+//! - The entry keeps the query, so the declared audit run
+//!   ([`crate::cert_cache_audit`]) runs every decided entry again, with no
+//!   cache and its own rlimit, and requires the same whole output. The
+//!   normal run does not recheck.
 
+use crate::cert_cache_entry::{self as entry, statuses};
 use crate::cert_par;
-use crate::model::{Response, responses};
 use crate::sha256;
-use crate::solver::{self, Z3};
+use crate::solver::{self, Answer, Z3};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The checker's version, in every key: bump it when what a kept answer
-/// means changes (the entry's form, or how [`crate::cert::prove`] runs or
-/// reads a query), so every older entry misses.
-pub const CHECKER_VERSION: u32 = 2;
+/// The checker's version, in every key: bump it when what a kept output
+/// means changes (the entry's form, or how a query is run or read: the
+/// solver's flags, [`crate::cert::prove`]), so every older entry misses.
+/// 3: an entry keeps the run's whole output, not its answers alone (#223).
+pub const CHECKER_VERSION: u32 = 3;
 
 /// The most bytes of entries the cache keeps ([`Cache::trim`]): room for
 /// a few cold runs of the solver suite, which keeps about 1.2 GB of
@@ -46,30 +66,11 @@ pub const CHECKER_VERSION: u32 = 2;
 /// entries and ran about 1,300 queries again).
 pub const MAX_BYTES: u64 = 4 << 30;
 
-/// The answers an entry may hold: the decided ones, then the undecided.
-const ANSWERS: [&str; 4] = ["sat", "unsat", "unknown", "timeout"];
-
-/// Is `a` an answer that decides nothing?
-fn undecided(a: &str) -> bool {
-    ANSWERS[2..].contains(&a)
-}
-
-/// A directory of kept answers, for one solver pin.
+/// A directory of kept outputs, for one solver pin.
 #[derive(Clone, Debug)]
 pub struct Cache {
     dir: PathBuf,
     pin: String,
-}
-
-/// An entry, read back and checked.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Entry {
-    /// Its first line: the checker version, the pin and the limit.
-    pub header: String,
-    /// The `(check-sat)` answers.
-    pub answers: Vec<String>,
-    /// The query.
-    pub query: String,
 }
 
 /// The `(check-sat)` answers of `query` from the solver itself (no cache),
@@ -77,47 +78,7 @@ pub struct Entry {
 /// one check spent.
 pub fn solve(z3: &Z3, query: &str, rlimit: u64) -> Result<(Vec<String>, f64, u64), String> {
     let ans = z3.run_for(query, rlimit)?;
-    let statuses = responses(&ans.stdout)?
-        .into_iter()
-        .map(|r| match r {
-            Response::Status(s) => Ok(s),
-            other => Err(format!("not a check-sat answer: {other:?}")),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok((statuses, ans.secs, ans.rlimit))
-}
-
-/// The text of an entry: the header, the answers, the query, then the
-/// SHA-256 of all of that.
-fn entry_text(header: &str, answers: &[String], query: &str) -> String {
-    let body = format!("{header}\n; answers: {}\n{query}\n", answers.join(", "));
-    let sum = sha256::hex(body.as_bytes());
-    format!("{body}; sha256 {sum}\n")
-}
-
-/// Read an entry's `text`; `None` when it is corrupt: its checksum does not
-/// match, or it holds an answer that is not one of the four.
-pub fn read(text: &str) -> Option<Entry> {
-    let (body, last) = text.strip_suffix('\n')?.rsplit_once('\n')?;
-    let body = format!("{body}\n");
-    if last.strip_prefix("; sha256 ")? != sha256::hex(body.as_bytes()) {
-        return None;
-    }
-    let (header, rest) = body.split_once('\n')?;
-    let (line, query) = rest.split_once('\n')?;
-    let answers: Vec<String> = line
-        .strip_prefix("; answers: ")?
-        .split(", ")
-        .map(str::to_string)
-        .collect();
-    if !answers.iter().all(|a| ANSWERS.contains(&a.as_str())) {
-        return None;
-    }
-    Some(Entry {
-        header: header.to_string(),
-        answers,
-        query: query.strip_suffix('\n')?.to_string(),
-    })
+    Ok((statuses(&ans.stdout)?, ans.secs, ans.rlimit))
 }
 
 /// A count of the temporary files this process has written, for their
@@ -182,9 +143,10 @@ impl Cache {
     }
 
     /// The header of every entry of this checker and pin, up to the limit.
-    fn header_start(&self) -> String {
+    pub fn header_start(&self) -> String {
         format!(
-            "; recant-smt cert cache: checker {CHECKER_VERSION}, z3 {}, rlimit ",
+            "{}{CHECKER_VERSION}, z3 {}, rlimit ",
+            entry::HEADER_START,
             self.pin
         )
     }
@@ -204,13 +166,13 @@ impl Cache {
         self.dir.join(format!("{key}.smt2"))
     }
 
-    /// The kept answers of `query` with the resource limit `rlimit`: only from an
-    /// entry that is not corrupt and whose header and query are exactly
-    /// these.
-    pub fn lookup(&self, query: &str, rlimit: u64) -> Option<Vec<String>> {
+    /// The kept output of `query` with the resource limit `rlimit`: only
+    /// from an entry that is not corrupt and whose header and query are
+    /// exactly these.
+    pub fn lookup(&self, query: &str, rlimit: u64) -> Option<String> {
         let path = self.path(&self.key(query, rlimit));
         let text = std::fs::read_to_string(&path).ok()?;
-        let e = read(&text)?;
+        let e = entry::read(&text)?;
         let hit = e.header == self.header(rlimit) && e.query == query;
         if hit {
             // a use: the entry is the most recently used ([`Cache::trim`])
@@ -219,12 +181,13 @@ impl Cache {
                 f.set_modified(now).ok();
             }
         }
-        hit.then_some(e.answers)
+        hit.then_some(e.output)
     }
 
-    /// Keep `answers` for `query` with the resource limit `rlimit`: written to a
-    /// temporary file, then renamed over the entry.
-    pub fn store(&self, query: &str, rlimit: u64, answers: &[String]) -> Result<(), String> {
+    /// Keep `output`, the whole output of a run of `query` with the
+    /// resource limit `rlimit`: written to a temporary file, then renamed
+    /// over the entry.
+    pub fn store(&self, query: &str, rlimit: u64, output: &str) -> Result<(), String> {
         let key = self.key(query, rlimit);
         let err = |e: std::io::Error| format!("{}: {e}", self.dir.display());
         std::fs::create_dir_all(&self.dir).map_err(err)?;
@@ -232,111 +195,50 @@ impl Cache {
         let temp = self
             .dir
             .join(format!(".{key}.{}.{n}.tmp", std::process::id()));
-        std::fs::write(&temp, entry_text(&self.header(rlimit), answers, query)).map_err(err)?;
+        std::fs::write(&temp, entry::text(&self.header(rlimit), output, query)).map_err(err)?;
         std::fs::rename(&temp, self.path(&key)).map_err(|e| {
             std::fs::remove_file(&temp).ok();
             err(e)
         })
     }
 
-    /// The answers of `query` with the resource limit `rlimit`: the kept ones, or the
-    /// solver's, then kept. A cache that cannot be written costs time, not
-    /// answers. The time is 0 for kept answers. One thread of the process
-    /// at a time runs the solver for a query in this cache
-    /// ([`cert_par::one_at_a_time`]); a thread that waited for it reads
-    /// the answers it kept.
+    /// The whole output of `query` run with the resource limit `rlimit`:
+    /// the kept one, or the solver's, then kept (the rlimit it ran at is
+    /// the one it is kept under). A cache that cannot be written costs
+    /// time, not output. The time and the rlimit spent are 0 for a kept
+    /// output. One thread of the process at a time runs the solver for a
+    /// query in this cache ([`cert_par::one_at_a_time`]); a thread that
+    /// waited for it reads the output it kept.
+    pub fn output(&self, z3: &Z3, query: &str, rlimit: u64) -> Result<Answer, String> {
+        let kept = |stdout| Answer {
+            stdout,
+            secs: 0.0,
+            rlimit: 0,
+        };
+        if let Some(o) = self.lookup(query, rlimit) {
+            return Ok(kept(o));
+        }
+        let running = format!("{}\n{}", self.dir.display(), self.key(query, rlimit));
+        cert_par::one_at_a_time(&running, || {
+            if let Some(o) = self.lookup(query, rlimit) {
+                return Ok(kept(o));
+            }
+            let ans = z3.run_for(query, rlimit)?;
+            self.store(query, rlimit, &ans.stdout).ok();
+            Ok(ans)
+        })
+    }
+
+    /// The `(check-sat)` answers of `query` with the resource limit
+    /// `rlimit` ([`Cache::output`]), the solver's time and the most rlimit
+    /// one check spent (0 for kept answers).
     pub fn answers(
         &self,
         z3: &Z3,
         query: &str,
         rlimit: u64,
     ) -> Result<(Vec<String>, f64, u64), String> {
-        if let Some(a) = self.lookup(query, rlimit) {
-            return Ok((a, 0.0, 0));
-        }
-        let running = format!("{}\n{}", self.dir.display(), self.key(query, rlimit));
-        cert_par::one_at_a_time(&running, || {
-            if let Some(a) = self.lookup(query, rlimit) {
-                return Ok((a, 0.0, 0));
-            }
-            let (a, t, r) = solve(z3, query, rlimit)?;
-            self.store(query, rlimit, &a).ok();
-            Ok((a, t, r))
-        })
+        let ans = self.output(z3, query, rlimit)?;
+        Ok((statuses(&ans.stdout)?, ans.secs, ans.rlimit))
     }
-}
-
-/// What [`audit`] found.
-#[derive(Clone, Debug, Default)]
-pub struct Audit {
-    /// The decided entries run again, each with the same answers.
-    pub rerun: usize,
-    /// The undecided entries, not run (they claim nothing).
-    pub undecided: usize,
-    /// The entries of another checker version or pin, not run (never used).
-    pub stale: usize,
-    /// The corrupt entries, not run (never used).
-    pub corrupt: usize,
-    /// The entries whose answers the solver does not give again.
-    pub failed: Vec<String>,
-}
-
-/// The audit run: every decided entry of `cache` of this checker and pin,
-/// run again from its kept query with no cache and its own rlimit (from its
-/// header: the limit is deterministic, so any host gets the same answers),
-/// must get its kept answers again; `threads` entries at a time.
-pub fn audit(z3: &Z3, cache: &Cache, threads: usize) -> Result<Audit, String> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(cache.dir())
-        .map_err(|e| format!("{}: {e}", cache.dir().display()))?
-        .filter_map(|e| Some(e.ok()?.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "smt2"))
-        .collect();
-    files.sort();
-    let mut out = Audit::default();
-    let mut todo = Vec::new();
-    for f in files {
-        let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-        match read(&text) {
-            None => out.corrupt += 1,
-            Some(e) if !e.header.starts_with(&cache.header_start()) => out.stale += 1,
-            Some(e) if e.answers.iter().any(|a| undecided(a)) => out.undecided += 1,
-            Some(e) => todo.push((f, e)),
-        }
-    }
-    let chunk = todo.len().div_ceil(threads.max(1)).max(1);
-    let results: Vec<Result<Vec<String>, String>> = std::thread::scope(|s| {
-        let hands: Vec<_> = todo
-            .chunks(chunk)
-            .map(|part| {
-                s.spawn(recant_meter::carry(move || {
-                    let mut bad = Vec::new();
-                    for (f, e) in part {
-                        let rlimit = e.header.rsplit(' ').next().and_then(|n| n.parse().ok());
-                        let rlimit = rlimit.ok_or_else(|| format!("{}: no rlimit", f.display()))?;
-                        let (got, _, _) = solve(z3, &e.query, rlimit)?;
-                        if got != e.answers {
-                            bad.push(format!(
-                                "{}: kept {:?}, now {got:?}",
-                                f.display(),
-                                e.answers
-                            ));
-                        }
-                    }
-                    Ok(bad)
-                }))
-            })
-            .collect();
-        hands
-            .into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or_else(|_| Err("an audit thread panicked".into()))
-            })
-            .collect()
-    });
-    for r in results {
-        out.failed.extend(r?);
-    }
-    out.rerun = todo.len() - out.failed.len();
-    Ok(out)
 }

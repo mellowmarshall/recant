@@ -6,7 +6,7 @@
 //! decoder on every program word. Needs Z3 for the runs
 //! (scripts/smt/setup.sh).
 
-use crate::support::{Built, LIMIT, built, words, z3};
+use crate::support::{Built, LIMIT, built, solved, words};
 use recant_backend::regs::Home;
 use recant_emu::encoding;
 use recant_emu::machine::{Dir as EmuDir, Res};
@@ -130,7 +130,7 @@ fn agree(b: &Built, dir: Dir, dirty: Dirty, starts: &[Vec<u32>]) -> Vec<String> 
             shown.join(" ")
         ));
     }
-    let ans = z3().run(&q).unwrap_or_else(|e| panic!("{}: {e}", b.name));
+    let ans = solved(&q).unwrap_or_else(|e| panic!("{}: {e}", b.name));
     let rs = responses(&ans.stdout).unwrap_or_else(|e| panic!("{}: {e}", b.name));
     assert_eq!(rs.len(), 2 * starts.len(), "{}: {}", b.name, ans.stdout);
     let word = |g: &Got| match g {

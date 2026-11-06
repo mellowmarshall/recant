@@ -18,7 +18,7 @@
 
 use crate::proofs::prove_all;
 use crate::support::{EXAMPLE_LOOPS, EXAMPLE_PROCEDURES, Example, as_main, examples, targets};
-use crate::support::{RUN_LINES, words, z3};
+use crate::support::{RUN_LINES, solved, words, z3};
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Expr, Instr, Label, Link, Module, Proc, Value};
 use recant_mir::wf;
@@ -98,7 +98,7 @@ fn read_runs(
             names.join(" ")
         ));
     }
-    let ans = z3().run(&q).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let ans = solved(&q).unwrap_or_else(|e| panic!("{what}: {e}"));
     let rs = responses(&ans.stdout).unwrap_or_else(|e| panic!("{what}: {e}"));
     assert_eq!(rs.len(), 2 * starts.len(), "{what}: {}", ans.stdout);
     rs.chunks(2)

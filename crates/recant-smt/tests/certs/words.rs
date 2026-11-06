@@ -8,7 +8,7 @@
 //! still equal their plain terms, folded or not. Needs Z3 for the proofs
 //! (scripts/smt/setup.sh).
 
-use crate::support::z3;
+use crate::support::solved;
 use recant_smt::pisa_word::{Bin, Val, Words};
 use recant_smt::smtlib::{Script, Sort, app, eq, ite, lit, not};
 
@@ -410,7 +410,7 @@ fn every_fold_equals_the_plain_term() {
             not(&eq(&c.folded.term(), &c.plain))
         ));
     }
-    let ans = z3().run(&q).unwrap_or_else(|e| panic!("{e}"));
+    let ans = solved(&q).unwrap_or_else(|e| panic!("{e}"));
     let got: Vec<&str> = ans.stdout.lines().collect();
     assert_eq!(got.len(), all.len(), "{}", ans.stdout);
     for (c, a) in all.iter().zip(&got) {

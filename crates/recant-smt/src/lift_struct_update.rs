@@ -113,7 +113,9 @@ pub(crate) fn merged(
     for x in keys {
         let vals: Vec<Option<&String>> = ends.iter().map(|e| e.get(x)).collect();
         if vals.iter().any(|v| *v != before.get(x)) && ops::reads(c, x) {
-            return Err(format!("an arm updates `{x}`, which the branch's condition reads"));
+            return Err(format!(
+                "an arm updates `{x}`, which the branch's condition reads"
+            ));
         }
         let v = match vals.as_slice() {
             [a] => a.cloned(),

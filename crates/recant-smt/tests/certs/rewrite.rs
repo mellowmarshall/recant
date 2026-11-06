@@ -235,8 +235,8 @@ fn a_rewrite_that_changes_a_call_is_refused() {
 }
 
 /// `m` with the first left shift in a `^=` of `main`, at an instruction
-/// the pass wrote, one place further.
-fn shift_off_by_one(original: &Module, m: &Module) -> Module {
+/// the pass wrote, one place further (`None`: the pass wrote no shift).
+fn shift_off_by_one(original: &Module, m: &Module) -> Option<Module> {
     fn bump(e: &mut Expr) -> bool {
         match e {
             Expr::Shift(ShiftOp::Left, _, k) if *k < 31 => {
@@ -260,24 +260,37 @@ fn shift_off_by_one(original: &Module, m: &Module) -> Module {
             if let Instr::Update { e, .. } = i
                 && bump(e)
             {
-                return out;
+                return Some(out);
             }
         }
     }
-    panic!("no rewritten shift to change");
+    None
 }
 
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_rewrite_with_a_wrong_shift_is_refuted() {
     let z3 = z3();
-    let p = real_programs()
+    // the first of these small kernels whose optimized program has a
+    // shift the pass wrote (the quarter round's rotations are `rotl=`
+    // updates in place since #258, with no shift to rewrite)
+    const SMALL: [&str; 6] = [
+        "lifted kernels::ops_sext",
+        "lifted kernels::ops_branches",
+        "lifted kernels::ops_narrow",
+        "lifted kernels::ops_loop",
+        "lifted kernels::ops_signed",
+        "lifted kernels::ops_join_loop",
+    ];
+    let (p, wrong) = real_programs()
         .into_iter()
-        .find(|p| p.name == "lifted kernels::qr_a")
-        .expect("qr_a lifts");
-    let (o, _) = optimize(&p.module);
-    let wrong = shift_off_by_one(&p.module, &o);
-    let refuted = certs(&p.module, &wrong, "qr_a, one shift off by one")
+        .filter(|p| SMALL.contains(&p.name.as_str()))
+        .find_map(|p| {
+            let (o, _) = optimize(&p.module);
+            shift_off_by_one(&p.module, &o).map(|w| (p, w))
+        })
+        .expect("a small kernel with a rewritten shift");
+    let refuted = certs(&p.module, &wrong, "one shift off by one")
         .iter()
         .map(|c| cert::prove(&z3, c).expect("decided").outcome)
         .filter(|v| matches!(v, Outcome::Refuted(_)))

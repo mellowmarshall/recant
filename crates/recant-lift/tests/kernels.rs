@@ -396,7 +396,10 @@ fn quarter_round_lifts_to_the_native_updates() {
             v.iter().map(|(o, _, _)| o.clone()).collect()
         };
         assert_eq!(ops(&got), ops(&want[..n]), "{name}");
-        assert!(got.iter().all(|(_, x, _)| x.is_some_and(|i| i < 4)), "{name}: {got:?}");
+        assert!(
+            got.iter().all(|(_, x, _)| x.is_some_and(|i| i < 4)),
+            "{name}: {got:?}"
+        );
         assert_eq!((l.stats.ancillas, body.len()), (0, 2 * n + 1), "{name}");
     }
 }
@@ -410,7 +413,10 @@ fn quarter_round_lifts_to_the_native_updates() {
 fn in_place_near_misses_keep_their_ancillas() {
     let l = lifted("kernels::ops_inplace");
     let f = recant_lift::parse::function(support::ir::ir(), "kernels::ops_inplace").expect("reads");
-    let inputs: Vec<&str> = l.program.vars[..2].iter().map(|v| v.text.as_str()).collect();
+    let inputs: Vec<&str> = l.program.vars[..2]
+        .iter()
+        .map(|v| v.text.as_str())
+        .collect();
     // a value is in place when its variable is an input's or an earlier
     // value's
     let mut seen: Vec<&str> = inputs.clone();
@@ -427,8 +433,15 @@ fn in_place_near_misses_keep_their_ancillas() {
         }
     }
     let first_add = in_place.iter().find(|(r, _)| *r == "add");
-    assert_eq!(first_add, Some(&("add", false)), "the add of two live words");
-    assert!(in_place.iter().filter(|(_, p)| *p).count() >= 2, "{in_place:?}");
+    assert_eq!(
+        first_add,
+        Some(&("add", false)),
+        "the add of two live words"
+    );
+    assert!(
+        in_place.iter().filter(|(_, p)| *p).count() >= 2,
+        "{in_place:?}"
+    );
     let w = words(200, 21);
     for i in 0..w.len() {
         let (a, b) = (w[i], w[(i * 7 + 3) % w.len()]);

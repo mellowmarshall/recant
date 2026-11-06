@@ -140,9 +140,7 @@ fn rebuild(l: &mut Lifted) {
 
 /// `body` with every read of variable `from` reading `to`.
 fn renamed(body: &mut [Stmt], from: &str, to: &str) {
-    let sub = |e: &Expr| {
-        lift_rules::subst(e, &|v| (v == from).then(|| recant_lift::ops::var(to)))
-    };
+    let sub = |e: &Expr| lift_rules::subst(e, &|v| (v == from).then(|| recant_lift::ops::var(to)));
     for s in body {
         match &mut s.kind {
             StmtKind::Update { x, e, .. } => {
@@ -251,9 +249,10 @@ fn near_misses_of_the_lift_are_refused() {
     // distinct variables: values updated in place share one)
     refuse("shared ancilla", &|l| {
         let vs: Vec<(String, String)> = l.values.clone().into_iter().collect();
-        let Some((a, vb)) = vs.iter().find_map(|(a, va)| {
-            vs.iter().find(|(_, vb)| vb != va).map(|(_, vb)| (a, vb))
-        }) else {
+        let Some((a, vb)) = vs
+            .iter()
+            .find_map(|(a, va)| vs.iter().find(|(_, vb)| vb != va).map(|(_, vb)| (a, vb)))
+        else {
             return false;
         };
         l.values.insert(a.clone(), vb.clone());

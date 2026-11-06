@@ -491,22 +491,22 @@ pub const CONDITIONS: usize = 13;
 /// saturates (every update whose operand is not a value alone).
 pub const OPERANDS: usize = 737;
 /// The well-formed candidates it makes of them.
-pub const EGRAPH_CANDIDATES: usize = 125;
+pub const EGRAPH_CANDIDATES: usize = 93;
 /// The rewrites it keeps (the module's cost drops).
-pub const EGRAPH_KEPT: usize = 125;
+pub const EGRAPH_KEPT: usize = 91;
 /// The real programs it changes.
-pub const EGRAPH_CHANGED: usize = 17;
+pub const EGRAPH_CHANGED: usize = 12;
 /// How often saturation stops on the real programs' operands: saturated,
 /// at `MAX_ITERS`, at `MAX_NODES`, at `MAX_MATCHES`.
-pub const STOPS: [usize; 4] = [825, 4, 0, 4];
+pub const STOPS: [usize; 4] = [729, 4, 0, 4];
 /// The real programs both passes of `--opt` change.
-pub const PIPELINE_CHANGED: usize = 21;
+pub const PIPELINE_CHANGED: usize = 19;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [1102, 1099, 125_229, 33_806];
+pub const EGRAPH_COUNTS: [usize; 4] = [1117, 1114, 127_337, 37_048];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [1069, 33_723];
+pub const PIPELINE_COUNTS: [usize; 2] = [1078, 36_997];
 
 /// An accepted algorithm: its row, its LLVM function, lifted, compiled.
 pub struct Accepted {

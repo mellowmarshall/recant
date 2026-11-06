@@ -116,8 +116,16 @@ fn any_poison(vs: &[&V]) -> String {
 }
 
 pub(crate) fn inst(s: &mut Script, env: &HashMap<String, V>, i: &Ins) -> Result<V, String> {
+    let (bits, poison) = parts(env, i)?;
+    Ok(define(s, &bits, &poison, i.width))
+}
+
+/// The bits and the poison of instruction `i`, its operands from `env`:
+/// [`inst`] with no definition (`crate::lift_steps` reads the bits in
+/// integers, `crate::llvm_int`).
+pub(crate) fn parts(env: &HashMap<String, V>, i: &Ins) -> Result<(String, String), String> {
     let w = i.width;
-    let (bits, poison) = match &i.kind {
+    Ok(match &i.kind {
         Kind::Bin { op, flags, a, b } => {
             let (a, b) = (operand(env, a, w)?, operand(env, b, w)?);
             let (bits, fail) = crate::llvm_ops::bin(op, flags, &a.bits, &b.bits, w)?;
@@ -180,8 +188,7 @@ pub(crate) fn inst(s: &mut Script, env: &HashMap<String, V>, i: &Ins) -> Result<
         }
         Kind::Assume(_) => return Err("llvm.assume has no value".to_string()),
         Kind::NoPanic { .. } => return Err("a guarded panic has no value".to_string()),
-    };
-    Ok(define(s, &bits, &poison, w))
+    })
 }
 
 /// The Euclid reading of `udiv`/`urem` at width `w` (#158): fresh `q` and

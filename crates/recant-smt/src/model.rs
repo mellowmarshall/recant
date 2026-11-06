@@ -82,7 +82,8 @@ fn value(x: &Sx) -> Result<Val, String> {
         Sx::Atom(a) => match (a.strip_prefix("#x"), a.strip_prefix("#b")) {
             (Some(h), _) => num(h, 16).map(Val::Bv),
             (_, Some(b)) => num(b, 2).map(Val::Bv),
-            _ => Err(format!("not a value: {a}")),
+            // a numeral: a word of the integer reading (`crate::llvm_int`)
+            _ => num(a, 10).map(Val::Bv),
         },
         // (_ bvN w)
         Sx::List(l) => match l.as_slice() {

@@ -54,6 +54,8 @@ pub struct Unrolled {
     pub block: String,
     /// The iterations unrolled: no run may need more.
     pub times: usize,
+    /// The per-step facts the bound rule proposes, if any.
+    pub steps: Option<crate::bound::Steps>,
 }
 
 /// A natural loop of the function.

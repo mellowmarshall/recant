@@ -70,6 +70,7 @@ fn bound(f: &Func, block: &str, times: usize) -> Certificate {
     let stated = [Unrolled {
         block: block.to_string(),
         times,
+        steps: None,
     }];
     let un = llvm_unroll::by(f, &stated).expect("unrolls");
     lift_marks::bound(&llvm_summary::summarized(&un), &un.name).expect("built")
@@ -117,7 +118,12 @@ fn the_newton_loop_is_unrolled_five_times_and_its_bound_is_in_pieces() {
         plan,
         [Unrolled {
             block: "bb16".into(),
-            times: TIMES
+            times: TIMES,
+            steps: Some(recant_lift::Steps::Newton {
+                g: "g1.sroa.0.021".into(),
+                x: "x".into(),
+                levels: vec![Some(2), Some(5), Some(11), Some(23), None],
+            }),
         }]
     );
     let c = bound(&f, "bb16", TIMES);

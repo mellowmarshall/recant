@@ -186,6 +186,14 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
+        "isqrt_newton_states_its_levels_and_its_facts_are_built",
+        &[
+            (Unit::Query, 270_000),
+            (Unit::Compile, 2_100_000),
+            (Unit::Lift, 4_200),
+        ],
+    ),
+    (
         "the_newton_loop_is_unrolled_five_times_and_its_bound_is_in_pieces",
         &[
             (Unit::Query, 1_100_000),

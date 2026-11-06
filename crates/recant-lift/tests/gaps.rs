@@ -160,6 +160,7 @@ fn tier2_unrolled_loops_match_native() {
         let want = [Unrolled {
             block: block.to_string(),
             times,
+            steps: None,
         }];
         assert_eq!(l.unrolled, want, "{name}");
         // one mark per iteration, each a loop top with its relation
@@ -284,10 +285,12 @@ fn nested_loops_match_native() {
     let mut want = vec![Unrolled {
         block: "bb3.preheader".to_string(),
         times: 5,
+        steps: None,
     }];
     want.extend((0..5).map(|j| Unrolled {
         block: recant_lift::unroll::copy_label("bb4", j),
         times: 5,
+        steps: None,
     }));
     assert_eq!(l.unrolled, want);
     let mut tops: Vec<(&str, Option<usize>)> = l
@@ -360,6 +363,7 @@ fn a_shift_loop_inside_an_unrolled_loop_matches_native() {
     let want = [Unrolled {
         block: "bb2".to_string(),
         times: 5,
+        steps: None,
     }];
     assert_eq!(l.unrolled, want);
     let mut inner: Vec<&str> = l

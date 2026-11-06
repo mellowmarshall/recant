@@ -37,6 +37,7 @@ fn the_unrolling_is_the_lifters_statement() {
     let want = [Unrolled {
         block: "bb5".to_string(),
         times: 8,
+        steps: None,
     }];
     assert_eq!(l.unrolled, want);
     let mut none = l.clone();

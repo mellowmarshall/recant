@@ -39,7 +39,9 @@
 //!    `log2(w / 2) + 1` iterations (5 for 32 bits, the suite's
 //!    `isqrt_newton`, counted by machine on every input in #240). The
 //!    rule reads neither the first guess nor the loop's exit test: it is
-//!    a guess as rules 2 and 3 are, and the bound lemma decides it.
+//!    a guess as rules 2 and 3 are, and the bound lemma decides it. It
+//!    also proposes the error level at each header entry ([`Steps`],
+//!    #241), which the checker proves one step at a time.
 //!
 //! 5. **A Euclid step.** Two phis `u`, `v` of the header that every back
 //!    edge gives as `v` and `u % v` (`urem`): Euclid's algorithm, whose
@@ -60,13 +62,56 @@ use std::collections::HashMap;
 /// The most iterations a constant trip count may have.
 pub const MAX_TRIPS: usize = 64;
 
-/// The bound on the iterations of loop `lp` of `f`, if a rule gives one.
-pub(crate) fn bound(f: &Function, lp: &Loop) -> Option<usize> {
+/// The per-iteration facts a rule proposes for its bound (#241), checked
+/// by recant-smt's `lift_steps` one step at a time: untrusted, as the
+/// count is (a wrong proposal is not proved, and the whole bound lemma
+/// decides the count then).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Steps {
+    /// Rule 4: header phi `g` steps toward the integer square root `r` of
+    /// `x`. Its level at the `k`-th header entry: `Some(c)` for `r <= g`
+    /// and `2^c * (g - r - 1) <= r`, `None` for `g = r`. From the first
+    /// guess's level 2, each step gives `2c + 1` (the error squares, the
+    /// module doc's rule 4), until `c >= w / 2` bounds the error by 1;
+    /// one more step reaches `g = r`, and the loop leaves there.
+    Newton {
+        /// The header phi.
+        g: String,
+        /// The value whose root it is.
+        x: String,
+        /// The level at each header entry, one per iteration.
+        levels: Vec<Option<u32>>,
+    },
+}
+
+/// The bound on the iterations of loop `lp` of `f`, if a rule gives one,
+/// with the steps it proposes.
+pub(crate) fn bound(f: &Function, lp: &Loop) -> Option<(usize, Option<Steps>)> {
     trips(f, lp)
         .or_else(|| shifted(f, lp).map(|(_, n)| n).min())
         .or_else(|| inner(f, lp))
-        .or_else(|| newton(f, lp))
-        .or_else(|| euclid(f, lp))
+        .map(|n| (n, None))
+        .or_else(|| newton(f, lp).map(|s| (levels(&s), Some(s))))
+        .or_else(|| euclid(f, lp).map(|n| (n, None)))
+}
+
+/// The iterations the steps `s` give: one per level.
+fn levels(s: &Steps) -> usize {
+    match s {
+        Steps::Newton { levels, .. } => levels.len(),
+    }
+}
+
+/// The Newton levels of a `w`-bit word ([`Steps::Newton`]).
+fn newton_levels(w: u32) -> Vec<Option<u32>> {
+    let mut c = 2;
+    let mut out = vec![Some(c)];
+    while c < w / 2 {
+        c = 2 * c + 1;
+        out.push(Some(c));
+    }
+    out.push(None);
+    out
 }
 
 /// Rule 5: a header phi pair each back edge gives as a Euclid step.
@@ -121,8 +166,8 @@ fn lame(w: u32) -> Option<usize> {
 }
 
 /// Rule 4: a header phi each back edge gives as a Newton step for its
-/// square root.
-fn newton(f: &Function, lp: &Loop) -> Option<usize> {
+/// square root, with its levels.
+fn newton(f: &Function, lp: &Loop) -> Option<Steps> {
     let def = |n: &str| {
         lp.blocks
             .iter()
@@ -144,9 +189,10 @@ fn newton(f: &Function, lp: &Loop) -> Option<usize> {
         .phis
         .iter()
         .filter(|p| p.width >= 4 && p.width.is_power_of_two() && !lp.latches.is_empty())
-        .find(|p| {
+        .find_map(|p| {
             let g = Operand::Local(p.name.clone());
-            lp.latches.iter().all(|&l| {
+            let mut root = None;
+            let all = lp.latches.iter().all(|&l| {
                 let step = p
                     .incoming
                     .iter()
@@ -168,10 +214,24 @@ fn newton(f: &Function, lp: &Loop) -> Option<usize> {
                         _ => false,
                     })
                 };
-                (*b == g && quotient(a)) || (*a == g && quotient(b))
+                let q = match (a, b) {
+                    (q, s) | (s, q) if *s == g && quotient(q) => q,
+                    _ => return false,
+                };
+                let x = local(q).and_then(|q| def(&q)).and_then(|i| match &i.op {
+                    Op::Div(Div::Udiv, Operand::Local(x), _) => Some(x.clone()),
+                    _ => None,
+                });
+                // every back edge divides the same value
+                x.is_some() && root.get_or_insert(x.clone()) == &x
+            });
+            let x = root.flatten()?;
+            all.then(|| Steps::Newton {
+                g: p.name.clone(),
+                x,
+                levels: newton_levels(p.width),
             })
         })
-        .map(|p| (p.width / 2).ilog2() as usize + 1)
 }
 
 /// Rule 3: an inner loop's rule-2 word, carried by the outer loop `lp`.
@@ -317,5 +377,16 @@ mod tests {
         assert_eq!(super::lame(64), Some(92));
         assert_eq!(super::lame(127), None);
         assert_eq!(super::lame(200), None);
+    }
+
+    /// The Newton levels: 5 entries for 32 bits (#240's count), each one
+    /// more step for twice the width.
+    #[test]
+    fn newton_levels_by_width() {
+        use super::newton_levels as l;
+        assert_eq!(l(32), [Some(2), Some(5), Some(11), Some(23), None]);
+        assert_eq!(l(8).len(), 3);
+        assert_eq!(l(16).len(), 4);
+        assert_eq!(l(64).len(), 6);
     }
 }

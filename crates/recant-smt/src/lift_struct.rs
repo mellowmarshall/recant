@@ -422,8 +422,11 @@ impl St<'_> {
 /// Check the lifted `l` against `f` (the reading of the same function):
 /// the lemmas it rests on, or why it is refused.
 pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
-    // the loops the lifter states it unrolled, unrolled by the checker
-    check_unrolled(&crate::llvm_unroll::by(f, &l.unrolled)?, l)
+    // the loops the lifter states it unrolled, unrolled by the checker;
+    // the bound by steps where stated (`crate::lift_steps`)
+    let mut found = check_unrolled(&crate::llvm_unroll::by(f, &l.unrolled)?, l)?;
+    crate::lift_steps::attach(f, &l.unrolled, &mut found.lemmas);
+    Ok(found)
 }
 
 /// [`check`] on `f` already unrolled as `l` states.

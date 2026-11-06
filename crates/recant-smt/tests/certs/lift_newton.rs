@@ -156,14 +156,14 @@ fn the_pieces_cover_every_word_at_each_width() {
         let mut s = Script::new();
         let x = s.declare("x", recant_smt::smtlib::Sort::Bv(w));
         let c = lift_pieces::bound(&s, "true", &x, w, &format!("w{w}"));
-        assert_eq!(c.lemmas.len() as u32, w + 1);
         alone_proves(&c);
+        assert_eq!(c.lemmas.len() as u32, w + 1);
         let mut at = c.lemmas.last().expect("the top bit's piece").clone();
         let mut splits = 0;
         while let Some(parts) = lift_pieces::split(&at) {
             let (cover, halves) = parts.split_last().expect("a coverage claim");
-            assert!(cover.refine.is_none() && halves.len() == 2);
             alone_proves(cover);
+            assert!(cover.refine.is_none() && halves.len() == 2);
             at = halves[0].clone();
             splits += 1;
         }

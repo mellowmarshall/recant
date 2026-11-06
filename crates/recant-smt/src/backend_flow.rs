@@ -36,7 +36,7 @@
 //! lemmas too ([`crate::backend_link`]).
 
 use recant_backend::regs::{LINK_WORDS, link, stack};
-use recant_backend::rules::flows::{FlowInst, When, flow};
+use recant_backend::rules::flows::{FlowInst, To, When, flow};
 use recant_backend::{At, Compiled, Target};
 use recant_emu::asm::assemble;
 use recant_mir::ir::{Instr, Link, Module};
@@ -127,37 +127,34 @@ pub fn words(
     Ok(out)
 }
 
-/// The paths of the placed pairs in `lemmas` whose every path lands (no
-/// false assertion): by start index, each case of the condition register
-/// and where it lands. The simulation runs these as their lemma says.
-pub fn jumps(lemmas: &BTreeSet<Placed>) -> Jumps {
-    let mut out = Jumps::new();
-    for pl in lemmas {
-        let Some(f) = flow(&pl.inst.flow) else {
-            continue;
-        };
-        if f.paths.iter().any(|p| p.to.is_none()) {
-            continue;
-        }
-        let c = f
-            .roles
-            .iter()
-            .position(|r| *r == "c")
-            .map(|k| pl.inst.regs[k]);
-        for p in f.paths {
-            if let Some((q, j)) = p.to {
-                let start = pl.at[p.from.0] + p.from.1 as u32;
-                let e = out.entry(start).or_insert((c, Vec::new()));
-                e.1.push((p.when, pl.at[q] + j as u32));
-            }
-        }
-    }
-    out
+/// Where a path of the placed instance `pl` ends ([`To`]): the PC and BR
+/// there, and whether it stops with `TCome` before that step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reach {
+    /// The PC: the landing, or the come-from's index.
+    pub pc: u32,
+    /// BR: 0 at a landing; at a stop, the offset of the branch in flight.
+    pub br: u32,
+    /// Whether it stops there with `TCome`.
+    pub come: bool,
 }
 
-/// Landing paths by start index: the condition register (if any) and each
-/// case with its end ([`jumps`]).
-pub type Jumps = std::collections::BTreeMap<u32, (Option<recant_emu::isa::Reg>, Vec<(When, u32)>)>;
+/// Where the path to `to` of `pl` ends (its indices: [`Placed::at`]).
+pub fn reach(pl: &Placed, to: To) -> Reach {
+    let at = |(q, j): (usize, usize)| pl.at[q] + j as u32;
+    match to {
+        To::Land(q, j) => Reach {
+            pc: at((q, j)),
+            br: 0,
+            come: false,
+        },
+        To::Come { at: c, via } => Reach {
+            pc: at(c),
+            br: via.map_or(0, |v| at(c).wrapping_sub(at(v))),
+            come: true,
+        },
+    }
+}
 
 /// The words of template `name`'s first piece.
 fn len(name: &str) -> u32 {
@@ -357,8 +354,8 @@ impl Flows<'_> {
             }
             self.used.insert((idx, k));
             match path.to {
-                None => return Ok(End::Stop),
-                Some((q, j)) => {
+                To::Come { .. } => return Ok(End::Stop),
+                To::Land(q, j) => {
                     self.used.insert((idx, q));
                     pc = self.placed[idx].1.at[q] + j as u32;
                 }

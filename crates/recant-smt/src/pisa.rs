@@ -413,6 +413,7 @@ pub fn run_hooked(
                             },
                         ),
                         Replaced::Note(n) => ends.notes.push((guard, n)),
+                        Replaced::Stop(why, m) => ends.stopped(img, dir, guard, why, m)?,
                     }
                 }
                 continue;

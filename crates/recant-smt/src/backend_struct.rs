@@ -65,7 +65,7 @@ pub struct Report {
     /// The flow template instances checked.
     pub flows: usize,
     /// The placed pairs (and long calls) of the program, whose paths the
-    /// simulation runs as their lemmas say ([`crate::backend_flow::jumps`]).
+    /// simulation runs as their lemmas say ([`crate::sim_jumps::jumps`]).
     pub flow_placed: BTreeSet<Placed>,
     /// Their canonical instances, whose lemmas the check relies on
     /// ([`crate::backend_rules::flow_lemma`], [`crate::backend_place`]).

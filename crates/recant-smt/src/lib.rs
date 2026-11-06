@@ -56,6 +56,7 @@ pub mod sim_backend;
 mod sim_call;
 mod sim_forward;
 pub mod sim_invert;
+mod sim_jumps;
 pub mod sim_lift;
 pub mod sim_lower;
 mod sim_lower_calls;

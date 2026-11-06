@@ -14,7 +14,6 @@
 //! assertion when the R-MIR call stops with `SAssert`, on a full stack, or
 //! (when the R-MIR call runs out of fuel) anyhow.
 
-use crate::backend_flow::Jumps;
 use crate::backend_struct::{Effect, Span};
 use crate::pisa::{Mach, PisaError, Stack};
 use crate::pisa_hook::{At, Hook, Replaced};
@@ -22,10 +21,10 @@ use crate::pisa_word::{Bin, Cond, Val, Words};
 use crate::rmir::EncodeError;
 use crate::rmir_block::{Called, Calls};
 use crate::rmir_word::{Known, Words as RWords, undoing};
+use crate::sim_jumps::{Jumps, jumped};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
 use recant_backend::Target;
 use recant_backend::regs::{Home, LINK_WORDS, link, stack};
-use recant_backend::rules::flows::When;
 use recant_emu::isa::Reg;
 use recant_mir::ir::{Dir, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -87,8 +86,9 @@ pub(crate) struct Segment<'a> {
     /// index ([`crate::backend_struct`]): run as its effect, not word by
     /// word (empty: every word runs).
     pub(crate) spans: &'a BTreeMap<u32, Span>,
-    /// The branch pairs' landing paths, run as their flow lemmas say
-    /// ([`crate::backend_flow::jumps`]; empty: every word runs).
+    /// The branch pairs' paths, landings and come-froms' stops, run as
+    /// their flow lemmas say ([`crate::sim_jumps`]; empty: every word
+    /// runs).
     pub(crate) jumps: &'a Jumps,
     /// The updates its spans defined, so that the backward run of the
     /// segment ([`crate::sim_back`]) folds them back.
@@ -153,36 +153,6 @@ impl Hook for Segment<'_> {
             None => Ok(At::Step),
         }
     }
-}
-
-/// The outcomes of the landing paths `j` from `m`: the machine at each
-/// path's end (backward, [`crate::sim_back::landings`]: its start), under
-/// its case of the condition register. `None` unless BR is 0: a path
-/// starts (backward, ends) with BR 0.
-pub(crate) fn jumped(
-    m: &Mach,
-    j: &(Option<Reg>, Vec<(When, u32)>),
-) -> Option<Vec<(Cond, Replaced)>> {
-    if m.br != 0 {
-        return None;
-    }
-    let zero = Val::C(0).term();
-    let (c, paths) = j;
-    let x = c.map(|c| m.regs[c.index()].term()).unwrap_or_default();
-    let out = paths
-        .iter()
-        .map(|(when, end)| {
-            let cond = match when {
-                When::Any => Cond::K(true),
-                When::NonZero => Cond::S(not(&eq(&x, &zero))),
-                When::Zero => Cond::S(eq(&x, &zero)),
-            };
-            let mut out = m.clone();
-            out.pc = *end;
-            (cond, Replaced::Run(out))
-        })
-        .collect();
-    Some(out)
 }
 
 /// Where a span runs: the variables' homes, the frame's last data word,

@@ -21,18 +21,34 @@ pub enum When {
 }
 
 /// One path of a flow template: from the start of a line (piece, line),
-/// BR 0, when the condition register is as `when` says, the run reaches
-/// `to` (piece, line: the index just past a piece's last line is its end)
-/// with BR 0 and every register and data word unchanged, or, for `None`,
-/// stops with `TCome` (a false assertion).
+/// BR 0, when the condition register is as `when` says, the run ends as
+/// `to` says, with every register and data word unchanged.
 #[derive(Clone, Copy, Debug)]
 pub struct Path {
     /// Where it starts.
     pub from: (usize, usize),
     /// The condition register's value.
     pub when: When,
-    /// Where it ends, or `None`: it stops with `TCome`.
-    pub to: Option<(usize, usize)>,
+    /// Where it ends.
+    pub to: To,
+}
+
+/// Where a [`Path`] ends (a place is (piece, line): the index just past a
+/// piece's last line is its end).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum To {
+    /// It reaches this place with BR 0.
+    Land(usize, usize),
+    /// It stops with `TCome` (a false assertion) at the come-from on line
+    /// `at`, before that step: the PC at `at`, and BR the offset of the
+    /// branch on line `via` that jumped there (`at`'s index less `via`'s),
+    /// or 0 when `via` is `None` (the run fell into it).
+    Come {
+        /// The come-from's line.
+        at: (usize, usize),
+        /// The branch whose jump is in flight there.
+        via: Option<(usize, usize)>,
+    },
 }
 
 /// One control-flow template: code in pieces, each a run of PISA-T asm
@@ -109,8 +125,16 @@ const LONG_LINKS: &[LinkAdd] = &[
     },
 ];
 
-const fn path(from: (usize, usize), when: When, to: Option<(usize, usize)>) -> Path {
+const fn path(from: (usize, usize), when: When, to: To) -> Path {
     Path { from, when, to }
+}
+
+const fn land(piece: usize, line: usize) -> To {
+    To::Land(piece, line)
+}
+
+const fn come(at: (usize, usize), via: Option<(usize, usize)>) -> To {
+    To::Come { at, via }
 }
 
 /// The control-flow templates (crate README, Control flow and Long
@@ -124,7 +148,7 @@ pub const FLOWS: &[Flow] = &[
         roles: &[],
         labels: &["s", "t"],
         pieces: &[&["{s}: BRA {t}"], &["{t}: CBRA {s}"]],
-        paths: &[path((0, 0), When::Any, Some((1, 1)))],
+        paths: &[path((0, 0), When::Any, land(1, 1))],
         links: &[],
     },
     Flow {
@@ -133,8 +157,8 @@ pub const FLOWS: &[Flow] = &[
         labels: &["s", "t"],
         pieces: &[&["{s}: BNZ {c}, {t}"], &["{t}: CBRA {s}"]],
         paths: &[
-            path((0, 0), When::NonZero, Some((1, 1))),
-            path((0, 0), When::Zero, Some((0, 1))),
+            path((0, 0), When::NonZero, land(1, 1)),
+            path((0, 0), When::Zero, land(0, 1)),
         ],
         links: &[],
     },
@@ -144,10 +168,10 @@ pub const FLOWS: &[Flow] = &[
         labels: &["s", "t"],
         pieces: &[&["{s}: BRA {t}"], &["{t}: CBNZ {c}, {s}"]],
         paths: &[
-            path((0, 0), When::NonZero, Some((1, 1))),
-            path((0, 0), When::Zero, None),
-            path((1, 0), When::Zero, Some((1, 1))),
-            path((1, 0), When::NonZero, None),
+            path((0, 0), When::NonZero, land(1, 1)),
+            path((0, 0), When::Zero, come((1, 0), Some((0, 0)))),
+            path((1, 0), When::Zero, land(1, 1)),
+            path((1, 0), When::NonZero, come((1, 0), None)),
         ],
         links: &[],
     },
@@ -166,8 +190,8 @@ pub const FLOWS: &[Flow] = &[
             &["{t}: CBRA {s}"],
         ],
         paths: &[
-            path((0, 0), When::NonZero, Some((1, 1))),
-            path((0, 0), When::Zero, Some((0, 5))),
+            path((0, 0), When::NonZero, land(1, 1)),
+            path((0, 0), When::Zero, land(0, 5)),
         ],
         links: &[],
     },
@@ -186,8 +210,8 @@ pub const FLOWS: &[Flow] = &[
             &["{t2}: CBRA {s2}"],
         ],
         paths: &[
-            path((0, 0), When::NonZero, Some((1, 1))),
-            path((0, 0), When::Zero, Some((2, 1))),
+            path((0, 0), When::NonZero, land(1, 1)),
+            path((0, 0), When::Zero, land(2, 1)),
         ],
         links: &[],
     },
@@ -206,10 +230,10 @@ pub const FLOWS: &[Flow] = &[
             ],
         ],
         paths: &[
-            path((0, 0), When::NonZero, Some((1, 5))),
-            path((0, 0), When::Zero, None),
-            path((1, 0), When::Zero, Some((1, 5))),
-            path((1, 0), When::NonZero, None),
+            path((0, 0), When::NonZero, land(1, 5)),
+            path((0, 0), When::Zero, come((1, 4), Some((1, 2)))),
+            path((1, 0), When::Zero, land(1, 5)),
+            path((1, 0), When::NonZero, come((1, 4), None)),
         ],
         links: &[],
     },
@@ -228,10 +252,10 @@ pub const FLOWS: &[Flow] = &[
             &["{s2}: BRA {t2}"],
         ],
         paths: &[
-            path((0, 0), When::NonZero, Some((1, 4))),
-            path((0, 0), When::Zero, None),
-            path((2, 0), When::Zero, Some((1, 4))),
-            path((2, 0), When::NonZero, None),
+            path((0, 0), When::NonZero, land(1, 4)),
+            path((0, 0), When::Zero, come((1, 3), Some((1, 1)))),
+            path((2, 0), When::Zero, land(1, 4)),
+            path((2, 0), When::NonZero, come((1, 3), None)),
         ],
         links: &[],
     },

@@ -7,7 +7,7 @@
 
 use crate::proofs::prove_all;
 use crate::support::{Built, compiled_examples, compiled_lifted};
-use recant_backend::rules::flows::{FLOWS, Flow};
+use recant_backend::rules::flows::{FLOWS, Flow, To};
 use recant_backend::{Compiled, compile};
 use recant_emu::encoding::{decode, encode};
 use recant_emu::isa::{Instr, Off26};
@@ -279,18 +279,29 @@ fn backend_flow_lemmas_are_proved() {
 
 /// A wrong template is refuted: a `cond-jump` whose taken path is said to
 /// fall through, a `cond-entry` said to pass on a zero register from its
-/// jump, and a `jump` whose landing is one word late.
+/// jump, and a `jump` whose landing is one word late. And the stops
+/// (#233): a `cond-jump`'s fall-through said to stop (the run goes on), a
+/// `cond-entry`'s stops with the wrong BR (0 from its jump, its jump's
+/// offset from the fall-through), and a `far-entry`'s stop at the wrong
+/// come-from or with another branch's offset.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn wrong_flow_templates_are_refuted() {
     let (_, mut lemmas) = near();
-    lemmas.extend(flows(&[no_fall_through()]).1);
+    let mut far = far_programs();
+    far.push(no_fall_through());
+    lemmas.extend(flows(&far).1);
     let z3 = crate::support::z3();
-    type At = Option<(usize, usize)>;
-    let wrongs: [(&str, usize, At); 3] = [
-        ("cond-jump", 0, Some((0, 1))),
-        ("cond-entry", 1, Some((1, 1))),
-        ("jump", 0, Some((1, 2))),
+    let come = |at, via| To::Come { at, via };
+    let wrongs: [(&str, usize, To); 8] = [
+        ("cond-jump", 0, To::Land(0, 1)),
+        ("cond-entry", 1, To::Land(1, 1)),
+        ("jump", 0, To::Land(1, 2)),
+        ("cond-jump", 1, come((1, 0), Some((0, 0)))),
+        ("cond-entry", 1, come((1, 0), None)),
+        ("cond-entry", 3, come((1, 0), Some((0, 0)))),
+        ("far-entry", 1, come((1, 1), Some((0, 0)))),
+        ("far-entry", 1, come((1, 4), Some((1, 0)))),
     ];
     for (name, path, to) in wrongs {
         let pl = lemmas

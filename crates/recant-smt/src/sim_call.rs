@@ -15,8 +15,9 @@
 //! (when the R-MIR call runs out of fuel) anyhow.
 
 use crate::backend_struct::{Effect, Span};
-use crate::pisa::{Mach, PisaError, Stack};
+use crate::pisa::{Mach, PisaError};
 use crate::pisa_hook::{At, Hook, Replaced};
+use crate::pisa_stack::Stack;
 use crate::pisa_word::{Bin, Cond, Val, Words};
 use crate::rmir::EncodeError;
 use crate::rmir_block::{Called, Calls};

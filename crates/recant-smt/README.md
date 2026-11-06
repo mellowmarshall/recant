@@ -21,7 +21,7 @@ it).
 | `llvm_bv`, `llvm_ops` | The meaning of that IR's values, poison and undefined behaviour included |
 | `llvm_walk` | Its control flow: the whole function, or a segment between cut points |
 | `llvm_unroll` | The checker's own unrolling of the loops the lifter states it unrolled |
-| `pisa`, `pisa_step`, `pisa_word` | The encoding of PISA-T v0.1 runs: paths, one instruction, words |
+| `pisa`, `pisa_step`, `pisa_word`, `pisa_stack` | The encoding of PISA-T v0.1 runs: paths, one instruction, words, the stack above a free base |
 | `pisa_decode` | The PISA-T encoding, read from `spec/isa/isa.bend` |
 | `pisa_hook`, `pisa_merge` | Hooks into a path run (cut points, call summaries); the merged machine of stopped paths |
 | `cert` | The certificates: build, prove (each query once, with one short limit) |
@@ -494,7 +494,7 @@ certificate of `q`'s inverse is about. Each certificate proves
 the claim it assumes, so the claim holds at every depth: a callee is a
 strict part of a finished run (and runs with one unit of fuel less).
 
-**The free stack base** (`pisa::Stack`). The PISA-T encoding keeps every
+**The free stack base** (`pisa_stack::Stack`). The PISA-T encoding keeps every
 address a constant. For a procedure proved at every depth, r30 holds an
 offset from a free base, and the words at base + k are a separate map.
 The stack pointer may only move by `ADDI` and address `EXCH`/`MXOR`; a

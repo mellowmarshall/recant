@@ -14,7 +14,7 @@
 //!
 //! **Procedures, for every call depth.** A procedure's code is proved from
 //! its entry `c + 1` with a free link `L` in r31 and a free stack base in
-//! r30 (at least the frame, in memory; [`crate::pisa::Stack`]); its exit
+//! r30 (at least the frame, in memory; [`crate::pisa_stack::Stack`]); its exit
 //! `e` must hold the end words, r30 back at the base, every stack word
 //! above it 0, and `(c - e) - L` in r31 (R-CALL). Each call site assumes
 //! this of the callee ([`crate::sim_call`]), and checks the callee's entry
@@ -35,7 +35,8 @@
 use crate::backend_cert::{BackendError, image};
 use crate::backend_struct::Span;
 use crate::cert::{Certificate, Claim, two_checks};
-use crate::pisa::{self, Image, Stack};
+use crate::pisa::{self, Image};
+use crate::pisa_stack::Stack;
 use crate::pisa_word::{Val, Words};
 use crate::rmir_block::Blocks;
 use crate::rmir_word::Known;

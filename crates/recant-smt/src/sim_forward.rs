@@ -5,9 +5,10 @@
 //! stops with `SAssert`, or fill the stack).
 
 use crate::backend_cert::BackendError;
-use crate::pisa::{Stack, Why};
+use crate::pisa::Why;
 use crate::pisa_hook::Ends;
 use crate::pisa_merge::{Merged, merged};
+use crate::pisa_stack::Stack;
 use crate::pisa_word::{Val, Words};
 use crate::rmir_block::{Called, Exit, Via};
 use crate::sim_backend::Query;

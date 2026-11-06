@@ -243,7 +243,7 @@ fn same(a: &Mach, b: &Mach) -> String {
         (None, None) => {}
         (Some(x), Some(y)) => {
             out.push(((&x.base, x.reg, x.frame) == (&y.base, y.reg, y.frame)).to_string());
-            let at = |s: &crate::pisa::Stack, k: &u32| {
+            let at = |s: &crate::pisa_stack::Stack, k: &u32| {
                 s.words
                     .get(k)
                     .map_or_else(|| crate::smtlib::lit(32, 0), |v| v.term())

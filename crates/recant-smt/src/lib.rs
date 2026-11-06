@@ -44,6 +44,7 @@ pub mod pisa_decode;
 pub mod pisa_hook;
 pub mod pisa_merge;
 pub mod pisa_operands;
+pub mod pisa_stack;
 mod pisa_step;
 pub mod pisa_word;
 pub mod rewrite_cert;

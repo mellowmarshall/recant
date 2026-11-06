@@ -545,10 +545,16 @@ fn runs_as_native(x: &Accepted, m: &Module) {
 
 /// The accepted algorithms `--opt` is not run on, with the reason. Each
 /// must be accepted (the test fails on a stale entry).
-const NOT_OPTIMIZED: &[(&str, &str)] = &[(
-    "suite::arith::modexp16",
-    "824,553 PISA-T instructions: with per-block costing, the incremental check, the shared next base, one emission per changed block reused across the far passes, and the first spilled block found again (#185, #189, #192, #208, #226) `pipeline::optimize` finishes in 273 s in a debug build (to 650,953 PISA-T; 438 s on the main before #226), still more than 3 times this test's other programs together; every one of its 8,646 e-graph candidates is kept, and each still copies the whole module (`updates::rewrite`) and diffs every block of `main` (in the incremental check and in the recount)",
-)];
+const NOT_OPTIMIZED: &[(&str, &str)] = &[
+    (
+        "suite::arith::modexp16",
+        "824,553 PISA-T instructions: with per-block costing, the incremental check, the shared next base, one emission per changed block reused across the far passes, and the first spilled block found again (#185, #189, #192, #208, #226) `pipeline::optimize` finishes in 273 s in a debug build (to 650,953 PISA-T; 438 s on the main before #226), still more than 3 times this test's other programs together; every one of its 8,646 e-graph candidates is kept, and each still copies the whole module (`updates::rewrite`) and diffs every block of `main` (in the incremental check and in the recount)",
+    ),
+    (
+        "suite::arith::gcd_euclid",
+        "46 unrolled run-time remainders, each a restoring division (#240): `pipeline::optimize` takes 194 s in a debug build, alone (measured 2026-11-06), more than this test's other programs together",
+    ),
+];
 
 /// The accepted algorithm whose `--opt` run has a test of its own, so the
 /// suite's other programs run in parallel with it (#194): its pipeline

@@ -1,7 +1,9 @@
 //! The guards of [`super::effect`] that no compiled program reaches with a
 //! value they refuse (#183 review): a head's condition span needs the
 //! condition's own term in the register, and an update that reads its own
-//! home is not undone as its effect.
+//! home is not undone as its effect; and (#231) no span runs or is undone
+//! from a machine that does not meet its start (backward, its end), which
+//! the argument of [`crate::sim_back`] needs.
 
 use super::{Place, effect};
 use crate::backend_struct::{Effect, Span};
@@ -77,4 +79,23 @@ fn an_update_that_reads_its_own_home_is_not_undone() {
     assert!(run(&machine(Val::C(0)), own, Dir::Backward).is_none());
     let lit = Effect::Update(UpdateOp::Add, 0, Expr::Lit(3));
     assert!(run(&machine(Val::C(0)), lit, Dir::Backward).is_some());
+}
+
+#[test]
+fn a_span_is_not_run_or_undone_from_a_machine_that_is_not_clean() {
+    let lit = Effect::Update(UpdateOp::Add, 0, Expr::Lit(3));
+    let swap = Effect::Swap(0, 0);
+    for e in [lit, swap] {
+        for dir in [Dir::Forward, Dir::Backward] {
+            assert!(run(&machine(Val::C(0)), e.clone(), dir).is_some());
+            // a register that is not a home, r30 or r31 holds a word
+            let mut m = machine(Val::C(0));
+            m.regs[7] = Val::T("t".to_string());
+            assert!(run(&m, e.clone(), dir).is_none(), "{dir:?}: r7");
+            // BR is not 0
+            let mut m = machine(Val::C(0));
+            m.br = 1;
+            assert!(run(&m, e.clone(), dir).is_none(), "{dir:?}: BR");
+        }
+    }
 }

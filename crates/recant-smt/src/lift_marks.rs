@@ -19,6 +19,16 @@
 //!   with free parameters and on every input meeting its preconditions,
 //!   never goes past the last unrolled iteration ([`crate::llvm_ir::Term::Beyond`]).
 //!   So no run that meets the preconditions reaches a stop.
+//! - **The bound, in pieces** ([`pieces`], #240): where the function
+//!   divides by a run-time value (`udiv`, `urem`, `sdiv`, `srem`), the
+//!   bound claim is checked once per piece of the first parameter `x`: `x
+//!   = 0`, or `x`'s top set bit is `k` and the [`SPLIT_BITS`] bits below it
+//!   (fewer when `k` is smaller) are `m`. Each word is in exactly one piece,
+//!   by its top set bit and the bits below it, so the claim on each piece
+//!   is the claim on all words. Each piece is its own fresh solve (a lemma
+//!   of the certificate, decided at once with the others): Z3 does not
+//!   decide the suite's `isqrt_newton` (five chained 32-bit `udiv`s) in one
+//!   query, and decides each piece within the attempt's limit.
 
 use crate::cert::{Certificate, Claim, each_check, two_checks};
 use crate::llvm_ir::Func;
@@ -148,6 +158,35 @@ pub fn bound(f: &Func, name: &str) -> Result<Certificate, String> {
     // one, in its own push (`each_check`), since the fresh solve
     // bit-blasts `ops_pow`'s products and runs out of memory.
     let premises = s.clone();
+    if divides(f)
+        && !multiplies(f)
+        && let Some((x, w)) = r.params.first().zip(f.params.first().map(|p| p.width))
+    {
+        let lemmas = pieces(x, w)
+            .into_iter()
+            .map(|(at, piece)| {
+                let mut q = s.clone();
+                q.assert(&piece);
+                q.assert(&r.beyond);
+                Certificate {
+                    claim: Claim::LiftBound,
+                    name: format!("lift-bound {name} ({x} {at})"),
+                    query: two_checks(&premises, &q),
+                    inputs: r.params.clone(),
+                    lemmas: Vec::new(),
+                }
+            })
+            .collect();
+        return Ok(Certificate {
+            claim: Claim::LiftBound,
+            name: format!("lift-bound {name}"),
+            query: format!(
+                "; recant-smt lift-bound lemma: {name}, by the pieces of its first parameter: proved when each piece is\n(check-sat)\n(reset)\n(assert false)\n(check-sat)\n"
+            ),
+            inputs: Vec::new(),
+            lemmas,
+        });
+    }
     let query = match multiplies(f) {
         true => each_check(&premises, &s, &[not(&r.beyond)]),
         false => {
@@ -171,4 +210,42 @@ fn multiplies(f: &Func) -> bool {
         .iter()
         .flat_map(|b| &b.insts)
         .any(|i| matches!(&i.kind, crate::llvm_ir::Kind::Bin { op, .. } if op == "mul"))
+}
+
+/// `f` divides by a run-time value: a division or remainder whose divisor
+/// is not a constant.
+fn divides(f: &Func) -> bool {
+    f.blocks.iter().flat_map(|b| &b.insts).any(|i| {
+        matches!(&i.kind, crate::llvm_ir::Kind::Bin { op, b, .. }
+            if matches!(op.as_str(), "udiv" | "urem" | "sdiv" | "srem")
+                && !matches!(b, crate::llvm_ir::Arg::Int(_)))
+    })
+}
+
+/// The bits after a word's top set bit that a piece of the bound fixes.
+pub const SPLIT_BITS: u32 = 4;
+
+/// The pieces of the `w`-bit word `x` (above), each with its name: `x =
+/// 0`; then for each top set bit `k` and each value `m` of the
+/// `min(k, SPLIT_BITS)` bits below it, bits `w - 1 .. k` of `x` are 1 and
+/// those bits are `m`.
+pub fn pieces(x: &str, w: u32) -> Vec<(String, String)> {
+    let bits = |hi: u32, lo: u32| format!("((_ extract {hi} {lo}) {x})");
+    let mut out = vec![("= 0".to_string(), eq(x, &lit(w, 0)))];
+    for k in 0..w {
+        let top = eq(&bits(w - 1, k), &lit(w - k, 1));
+        let j = k.min(SPLIT_BITS);
+        for m in 0..1u64 << j {
+            let piece = match j {
+                0 => top.clone(),
+                _ => and(&[top.clone(), eq(&bits(k - 1, k - j), &lit(j, m))]),
+            };
+            let at = match j {
+                0 => format!("top bit {k}"),
+                _ => format!("top bit {k}, then {m:0j$b}", j = j as usize),
+            };
+            out.push((at, piece));
+        }
+    }
+    out
 }

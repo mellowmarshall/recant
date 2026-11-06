@@ -48,6 +48,7 @@ pub(crate) fn looped() -> Vec<(String, Func, Lifted)> {
 /// Every lifted function with a loop, by name: one that stops lifting
 /// fails the test.
 const LOOPED: &[&str] = &[
+    "suite suite::arith::isqrt_newton",
     "suite suite::arith::gcd",
     "suite suite::arith::modexp16",
     "suite suite::arith::fix16_div",
@@ -103,7 +104,7 @@ fn every_lifted_loop_passes_the_structural_check() {
     );
     let names: Vec<&str> = all.iter().map(|(n, _, _)| n.as_str()).collect();
     assert_eq!(names, LOOPED, "the functions with a loop that lift");
-    assert_eq!((inplace, unrolled), (4, 12));
+    assert_eq!((inplace, unrolled), (4, 13));
 }
 
 /// Apply `f` to each statement of `body`, nested ones included.

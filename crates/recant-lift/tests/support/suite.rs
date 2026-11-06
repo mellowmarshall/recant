@@ -66,8 +66,6 @@ pub enum Expect {
     Lifts,
     /// `Error::NotInPlace` with this message.
     NotInPlace(&'static str),
-    /// `Error::Unstructured` with this message.
-    Unstructured(&'static str),
 }
 
 /// One algorithm of the suite.
@@ -279,7 +277,7 @@ const SLICE_1: &[Algo] = &[
         native: Native::Two(arith::collatz_steps),
         holds: None,
         expect: Expect::NotInPlace(
-            "the next value of `%n.sroa.0.011` is not an in-place update of it, and it has no trip-count bound the lifter can state (a constant trip count, or a word shifted to zero)",
+            "the next value of `%n.sroa.0.011` is not an in-place update of it, and it has no trip-count bound the lifter can state (a constant trip count, a word shifted to zero, or a Newton step for the square root)",
         ),
     },
     Algo {

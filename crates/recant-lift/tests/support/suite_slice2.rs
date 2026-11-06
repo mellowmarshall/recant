@@ -71,11 +71,9 @@ pub const SLICE_2: &[Algo] = &[
         path: "suite::arith::isqrt_newton",
         native: Native::One(arith::isqrt_newton),
         holds: Some(|a, out| out == a[0].isqrt()),
-        // its guarded panic is read as a precondition (#212); the Newton
-        // loop has no bound by either rule
-        expect: Expect::Unstructured(
-            "a loop of more than one block (`%bb17` jumps back to `%bb16`) with no trip-count bound the lifter can state (a constant trip count, or a word shifted to zero)",
-        ),
+        // its guarded panic is read as a precondition (#212); its Newton
+        // loop is unrolled by bound rule 4 (#240)
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::arith::gcd_euclid",
@@ -86,7 +84,7 @@ pub const SLICE_2: &[Algo] = &[
         // would chain 46 run-time 32-bit remainders, which Z3 does not
         // decide (one alone is undecided: `gaps::ops_divide`, #156)
         expect: Expect::NotInPlace(
-            "the next value of `%u.sroa.0.06` is not an in-place update of it, and it has no trip-count bound the lifter can state (a constant trip count, or a word shifted to zero)",
+            "the next value of `%u.sroa.0.06` is not an in-place update of it, and it has no trip-count bound the lifter can state (a constant trip count, a word shifted to zero, or a Newton step for the square root)",
         ),
     },
     Algo {

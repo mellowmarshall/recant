@@ -118,7 +118,8 @@ impl Lifted {
 pub const MAX_UNROLLED: usize = 4_000;
 
 /// What the bound rules are, for a refusal (`crate::bound`).
-const RULES: &str = "a constant trip count, or a word shifted to zero";
+const RULES: &str =
+    "a constant trip count, a word shifted to zero, or a Newton step for the square root";
 
 /// Lift function `@name` of the LLVM IR text `ir`. Loops of more than one
 /// block are unrolled; a loop of one block is lifted in place, or unrolled

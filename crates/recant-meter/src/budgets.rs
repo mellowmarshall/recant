@@ -29,7 +29,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "every_lifted_loop_passes_the_structural_check",
         &[
-            (Unit::Query, 26_000_000),
+            (Unit::Query, 37_000_000),
             (Unit::Compile, 1_100_000),
             (Unit::Lift, 7_800),
         ],
@@ -107,7 +107,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Query, 8_600_000),
             (Unit::Compile, 6_500_000),
-            (Unit::Lift, 22_000),
+            (Unit::Lift, 28_000),
         ],
     ),
     (
@@ -186,6 +186,14 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
+        "the_newton_loop_is_unrolled_five_times_and_its_bound_is_in_pieces",
+        &[
+            (Unit::Query, 7_000_000),
+            (Unit::Compile, 1_300_000),
+            (Unit::Lift, 3_900),
+        ],
+    ),
+    (
         "a_shift_loop_inside_an_unrolled_loop_matches_native",
         &[
             (Unit::Emu, 240_000),
@@ -201,8 +209,8 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "vectors_on_the_three_engines",
         &[
-            (Unit::Emu, 1_900_000),
-            (Unit::Interp, 110_000),
+            (Unit::Emu, 3_900_000),
+            (Unit::Interp, 150_000),
             (Unit::Compile, 1_200_000),
             (Unit::Lift, 3_800),
         ],
@@ -341,12 +349,12 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
     (
         1,
         &[
-            (Unit::Emu, 3_200_000),
+            (Unit::Emu, 6_500_000),
             (Unit::Interp, 7_100_000),
             (Unit::Query, 570_000_000),
             (Unit::Parse, 4_900_000),
             (Unit::Compile, 40_000_000),
-            (Unit::Lift, 120_000),
+            (Unit::Lift, 160_000),
         ],
     ),
     (

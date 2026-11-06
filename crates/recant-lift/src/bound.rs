@@ -29,10 +29,22 @@
 //!    at most 32 outer iterations on 32-bit words); the lift certificate's
 //!    bound lemma decides it.
 //!
+//! 4. **A Newton step for the integer square root.** A phi `g` of the
+//!    header (of width `w`) that every back edge gives as
+//!    `(x / g + g) >> 1` (`udiv`, `add` in either order, `lshr` by 1),
+//!    with `x` a value from outside the loop. From a first guess within
+//!    a factor 2 of the root (1 correct bit), each step doubles the
+//!    correct bits, so the root's `w / 2` bits take `log2(w / 2)` steps,
+//!    and one more iteration sees no decrease: the guess is
+//!    `log2(w / 2) + 1` iterations (5 for 32 bits, the suite's
+//!    `isqrt_newton`, counted by machine on every input in #240). The
+//!    rule reads neither the first guess nor the loop's exit test: it is
+//!    a guess as rules 2 and 3 are, and the bound lemma decides it.
+//!
 //! Anything else has no bound the lifter can state, and the loop is
 //! refused.
 
-use crate::llvm::{Bin, Function, Op, Operand, Term};
+use crate::llvm::{Bin, Div, Function, Op, Operand, Term};
 use crate::ops::{self, Arg};
 use crate::unroll::Loop;
 use std::collections::HashMap;
@@ -45,6 +57,61 @@ pub(crate) fn bound(f: &Function, lp: &Loop) -> Option<usize> {
     trips(f, lp)
         .or_else(|| shifted(f, lp).map(|(_, n)| n).min())
         .or_else(|| inner(f, lp))
+        .or_else(|| newton(f, lp))
+}
+
+/// Rule 4: a header phi each back edge gives as a Newton step for its
+/// square root.
+fn newton(f: &Function, lp: &Loop) -> Option<usize> {
+    let def = |n: &str| {
+        lp.blocks
+            .iter()
+            .flat_map(|&b| &f.blocks[b].insts)
+            .find(|i| i.name == n)
+    };
+    let local = |o: &Operand| match o {
+        Operand::Local(n) => Some(n.clone()),
+        _ => None,
+    };
+    // a phi of the loop: not the same in every iteration
+    let phi = |n: &str| {
+        lp.blocks
+            .iter()
+            .any(|&b| f.blocks[b].phis.iter().any(|p| p.name == n))
+    };
+    let header = &f.blocks[lp.header];
+    header
+        .phis
+        .iter()
+        .filter(|p| p.width >= 4 && p.width.is_power_of_two() && !lp.latches.is_empty())
+        .find(|p| {
+            let g = Operand::Local(p.name.clone());
+            lp.latches.iter().all(|&l| {
+                let step = p
+                    .incoming
+                    .iter()
+                    .find(|(_, from)| *from == f.blocks[l].label)
+                    .and_then(|(o, _)| def(&local(o)?));
+                let Some(Op::Bin(Bin::Lshr, Operand::Local(sum), Operand::Const(1))) =
+                    step.map(|i| &i.op)
+                else {
+                    return false;
+                };
+                let Some(Op::Bin(Bin::Add, a, b)) = def(sum).map(|i| &i.op) else {
+                    return false;
+                };
+                let quotient = |q: &Operand| {
+                    local(q).and_then(|q| def(&q)).is_some_and(|i| match &i.op {
+                        Op::Div(Div::Udiv, Operand::Local(x), d) => {
+                            *d == g && def(x).is_none() && !phi(x)
+                        }
+                        _ => false,
+                    })
+                };
+                (*b == g && quotient(a)) || (*a == g && quotient(b))
+            })
+        })
+        .map(|p| (p.width / 2).ilog2() as usize + 1)
 }
 
 /// Rule 3: an inner loop's rule-2 word, carried by the outer loop `lp`.

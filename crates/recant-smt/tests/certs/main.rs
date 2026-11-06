@@ -16,6 +16,7 @@ mod gaps;
 mod lift_checker;
 mod lift_div;
 mod lift_loops;
+mod lift_newton;
 mod lift_sim;
 mod lift_summary;
 mod long_calls;

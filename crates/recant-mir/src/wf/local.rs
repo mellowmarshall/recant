@@ -37,7 +37,9 @@
 //! [`ProcInfo`] is the same, and else updated on the blocks whose
 //! lifetimes are not the same `Arc` ([`moved`]), which gives
 //! [`defining_blocks`] of the new procedure exactly (both are well formed,
-//! so each value is defined in one block).
+//! so each value is defined in one block). The update is made when the
+//! index is first needed, not when the next base is made (issue #226:
+//! every costed candidate makes one, and most are not kept).
 //!
 //! So the candidate is well formed exactly when each changed block passes
 //! the per-block rules and its links' arity, the changed blocks define no
@@ -62,7 +64,30 @@ pub struct Kept {
     /// The block that defines each value, by procedure (as `infos`), built
     /// when first needed (and shared by the clones, and by the next base
     /// for a procedure that it keeps).
-    index: Vec<Arc<Once<HashMap<Value, usize>>>>,
+    index: Vec<Arc<Index>>,
+}
+
+/// The block that defines each value of a procedure (fact 2), built when
+/// first needed ([`Index::get`]).
+#[derive(Default)]
+struct Index {
+    built: Once<Arc<HashMap<Value, usize>>>,
+    /// The built index of the procedure of the base this one is the next
+    /// base of, with that procedure's info, to update it from ([`moved`]).
+    from: Option<(Arc<HashMap<Value, usize>>, Arc<ProcInfo>)>,
+}
+
+impl Index {
+    /// The index of `info`'s procedure: updated from [`Index::from`], else
+    /// built from its lifetimes.
+    fn get(&self, info: &ProcInfo) -> &HashMap<Value, usize> {
+        self.built.get_or_init(|| {
+            Arc::new(match &self.from {
+                Some((ix, old)) => moved(ix, old, info),
+                None => defining_blocks(info),
+            })
+        })
+    }
 }
 
 impl fmt::Debug for Kept {
@@ -105,7 +130,7 @@ impl Checked<'_> {
         let infos = self.infos();
         Kept {
             base: Arc::new(self.module.clone()),
-            index: infos.iter().map(|_| Arc::new(Once::new())).collect(),
+            index: infos.iter().map(|_| Arc::default()).collect(),
             infos,
         }
     }
@@ -221,18 +246,16 @@ impl Kept {
             .enumerate()
             .map(|(j, new)| {
                 let (Some(old), Some(ix)) = (self.infos.get(j), self.index.get(j)) else {
-                    return Arc::new(Once::new());
+                    return Arc::default();
                 };
                 if Arc::ptr_eq(old, new) {
                     return Arc::clone(ix);
                 }
-                let next = Once::new();
-                if let Some(ix) = ix.get()
-                    && old.lifetimes.len() == new.lifetimes.len()
-                {
-                    next.get_or_init(|| moved(ix, old, new));
-                }
-                Arc::new(next)
+                let from = ix.built.get().filter(|_| old.lifetimes.len() == new.lifetimes.len());
+                Arc::new(Index {
+                    built: Once::new(),
+                    from: from.map(|ix| (Arc::clone(ix), Arc::clone(old))),
+                })
             })
             .collect();
         Kept {
@@ -278,7 +301,7 @@ impl Kept {
             w.block_lin(k);
         }
         // fact 2: no value of a changed block is defined by another one
-        let index = self.index[i].get_or_init(|| defining_blocks(info));
+        let index = self.index[i].get(info);
         let mut twice: Vec<(Value, usize)> = w
             .defined
             .iter()

@@ -12,6 +12,7 @@
 use crate::gf2::{Affine, Bits, Mat, Mat32};
 use crate::linear::{self, Form};
 use recant_mir::ir::{Block, Instr, Proc, Value};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// A linear region of a procedure.
@@ -46,12 +47,24 @@ pub fn block32(m: &Mat, i: usize, j: usize) -> Mat32 {
 }
 
 /// A region being read: the forms of every variable's word over the
-/// block's variables' bits at its start.
+/// block's variables' bits at its start (`None`: the variable's own input
+/// word, [`Form::input`], built only when the region reads or writes it;
+/// issue #226).
 struct Open {
     start: usize,
-    forms: Vec<Form>,
+    forms: Vec<Option<Form>>,
     inputs: Vec<Value>,
     touched: Vec<bool>,
+}
+
+impl Open {
+    /// The form of variable `s`'s word, over `n` input bits.
+    fn form(&self, s: usize, n: usize) -> Cow<'_, Form> {
+        match &self.forms[s] {
+            Some(f) => Cow::Borrowed(f),
+            None => Cow::Owned(Form::input(n, s)),
+        }
+    }
 }
 
 /// Every linear region of `p`, whose module has `vars` store variables.
@@ -79,7 +92,7 @@ fn in_block(k: usize, b: &Block, vars: usize) -> Option<Vec<Region>> {
     for (at, ins) in b.body.iter().enumerate() {
         let mut run = open.take().unwrap_or_else(|| Open {
             start: at,
-            forms: (0..vars).map(|j| Form::input(n, j)).collect(),
+            forms: vec![None; vars],
             inputs: live.clone(),
             touched: vec![false; vars],
         });
@@ -119,23 +132,23 @@ fn in_block(k: usize, b: &Block, vars: usize) -> Option<Vec<Region>> {
 /// Read `ins` into the open region: `false` (and `run` unchanged) when it
 /// is not linear.
 fn step(run: &mut Open, ins: &Instr, slot: &HashMap<Value, usize>, n: usize) -> bool {
-    let forms = &run.forms;
-    let read = |v: Value| forms[slot[&v]].clone();
+    let read = |v: Value| run.form(slot[&v], n).into_owned();
     match ins {
         Instr::Update { op, src, e, .. } => {
             let s = slot[src];
             let Some(f) =
-                linear::expr(e, n, &read).and_then(|fe| linear::update(*op, &forms[s], &fe))
+                linear::expr(e, n, &read).and_then(|fe| linear::update(*op, &run.form(s, n), &fe))
             else {
                 return false;
             };
-            run.forms[s] = f;
+            run.forms[s] = Some(f);
             run.touched[s] = true;
             e.each_value(&mut |v| run.touched[slot[&v]] = true);
         }
         Instr::Swap { src, .. } => {
             let (a, c) = (slot[&src.0], slot[&src.1]);
-            run.forms.swap(a, c);
+            let (fa, fc) = (run.form(a, n).into_owned(), run.form(c, n).into_owned());
+            (run.forms[a], run.forms[c]) = (Some(fc), Some(fa));
             run.touched[a] = true;
             run.touched[c] = true;
         }
@@ -152,7 +165,7 @@ fn close(block: usize, run: Open, end: usize, live: &[Value]) -> Region {
     let mut rows = Vec::with_capacity(n);
     let mut c = Bits::zero(n);
     for (i, s) in slots.iter().enumerate() {
-        let f = &run.forms[*s];
+        let f = run.form(*s, 32 * run.forms.len());
         for r in 0..32 {
             let mut row = Bits::zero(n);
             for (j, t) in slots.iter().enumerate() {

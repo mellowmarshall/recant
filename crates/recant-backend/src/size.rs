@@ -35,9 +35,13 @@
 //!   the same (so the targets, their order and every call site's label).
 //! - **The layout.** A registers-only program stays one when the blocks
 //!   emitted again fit the registers. A spilled program stays one with the
-//!   same frame when each block emitted again comes after the first block
-//!   that does not fit the registers (or the variables do not fit them),
-//!   and the largest number of temporary slots does not change.
+//!   same frame when the largest number of temporary slots does not
+//!   change. Its first block that does not fit the registers (none when
+//!   the variables do not fit them) is found again (issue #226): the
+//!   blocks emitted again at or before it are emitted under the registers
+//!   too, in emission order, and the first that does not fit is the new
+//!   one; when all of them fit, it is the old one, unless the old one is
+//!   among them (then the next one is not known).
 //! - **The far labels.** Each block emitted again has the same pairs and
 //!   offsets, and each pass of the fixpoint, with the new counts, adds the
 //!   labels it added before ([`crate::far::grows`]) and the last adds none: then
@@ -65,7 +69,7 @@ use crate::{Error, Target, callees, compile};
 use recant_mir::ir::{Module, Proc};
 use recant_mir::wf::Checked;
 use std::collections::HashMap;
-use target::Part;
+use target::{Fit, Part};
 
 /// A program at most this long has every `BRA`/`CBRA` offset in its
 /// 26-bit field.
@@ -83,8 +87,8 @@ pub enum Whole {
     Shape,
     /// A block emitted again does not emit under the layout.
     Emit,
-    /// In a spilled program, a block emitted again is at or before the
-    /// first block that does not fit the registers.
+    /// In a spilled program, the first block that does not fit the
+    /// registers is emitted again and now fits them.
     Spill,
     /// The largest number of temporary slots changes.
     Slots,
@@ -200,19 +204,26 @@ impl Sizes {
             return Err(Whole::Vars);
         }
         let mut parts = self.parts.clone();
+        let mut first_spill = self.first_spill;
         for (i, p) in parts.iter_mut().enumerate() {
             if !changed(p.target) {
                 continue;
             }
-            // in a spilled program, no block at or before the first that
-            // does not fit the registers
-            let from = match self.first_spill {
-                Some((f, k)) if self.layout.is_spilled() && i == f => k + 1,
-                Some((f, _)) if self.layout.is_spilled() && i < f => usize::MAX,
-                _ => 0,
+            // in a spilled program, a target at or before the first block
+            // that does not fit the registers finds it again
+            let fit = match first_spill {
+                Some((f, k)) if self.layout.is_spilled() && i <= f => Some(Fit {
+                    regs: Layout::registers(m.vars.len()).map_err(|_| Whole::Spill)?,
+                    first: (i == f).then_some(k),
+                }),
+                _ => None,
             };
             let code = p.target.code(m).ok_or(Whole::Calls)?;
-            *p = p.again(&code, self.layout, from)?;
+            let (part, first) = p.again(&code, self.layout, fit)?;
+            *p = part;
+            if let Some(k) = first {
+                first_spill = Some((i, k));
+            }
         }
         if self.layout.is_spilled() {
             let slots = parts.iter().flat_map(|p| &p.slots).copied().max();
@@ -223,7 +234,7 @@ impl Sizes {
         let sizes = Sizes {
             layout: self.layout,
             parts,
-            first_spill: self.first_spill,
+            first_spill,
             whole: None,
         };
         match sizes.links_fit() {

@@ -130,6 +130,39 @@ impl Counted {
     }
 }
 
+/// In a spilled program, a target at or before the first block that does
+/// not fit the registers ([`super::Sizes::of`]'s first emission, under
+/// the registers layout, stops there).
+pub(super) struct Fit {
+    /// The registers-only layout.
+    pub(super) regs: Layout,
+    /// That block's emission position, when it is in this target.
+    pub(super) first: Option<usize>,
+}
+
+impl Fit {
+    /// The first block of `code` (target `t`) that does not fit the
+    /// registers, by emission position (`None`: none in this target),
+    /// where the blocks at positions `again` may have changed: each of
+    /// them at or before the old one is emitted under the registers, in
+    /// order. The other blocks' code is the same, so they fit as before;
+    /// an emission's errors do not depend on the far labels (module docs).
+    fn first(&self, code: &Proc, t: Target, again: &BTreeSet<usize>) -> Result<Option<usize>, Whole> {
+        let none = Far::new();
+        let mut pc = ProcCode::new(code, t, self.regs, (&none, long::NONE));
+        for &k in again.iter().take_while(|k| self.first.is_none_or(|f| **k <= f)) {
+            match pc.block(k).and_then(|e| count(&e)) {
+                Err(Error::TooManyTemporaries { .. }) => return Ok(Some(k)),
+                Err(_) => return Err(Whole::Emit),
+                // the old first block now fits: the next is not known
+                Ok(_) if Some(k) == self.first => return Err(Whole::Spill),
+                Ok(_) => {}
+            }
+        }
+        Ok(self.first)
+    }
+}
+
 /// One target's emitted code, counted.
 #[derive(Clone, Debug)]
 pub(super) struct Part {
@@ -217,11 +250,18 @@ impl Part {
     }
 
     /// This target with R-MIR code `code`, its blocks emitted again only
-    /// where their code may change (module docs), none before emission
-    /// position `from`. Each block is emitted once, and that emission is
-    /// reused in each later pass whose far labels answer its reads the same
-    /// ([`crate::emitted::Reads::hold`]; the passes have no long calls).
-    pub(super) fn again(&self, code: &Proc, layout: Layout, from: usize) -> Result<Part, Whole> {
+    /// where their code may change (module docs), and, where `fit` is
+    /// given, the emission position of its first block that does not fit
+    /// the registers ([`Fit::first`]). Each block is emitted once, and that
+    /// emission is reused in each later pass whose far labels answer its
+    /// reads the same ([`crate::emitted::Reads::hold`]; the passes have no
+    /// long calls).
+    pub(super) fn again(
+        &self,
+        code: &Proc,
+        layout: Layout,
+        fit: Option<Fit>,
+    ) -> Result<(Part, Option<usize>), Whole> {
         if callees(code).ne(self.calls.iter().copied()) {
             return Err(Whole::Calls);
         }
@@ -236,9 +276,10 @@ impl Part {
             pos
         };
         let again: BTreeSet<usize> = blocks.iter().map(|b| pos[*b]).collect();
-        if again.first().is_some_and(|k| *k < from) {
-            return Err(Whole::Spill);
-        }
+        let first = match fit {
+            Some(f) => f.first(code, self.target, &again)?,
+            None => None,
+        };
         let mut slots = self.slots.clone();
         if layout.is_spilled() {
             let zero = Layout::spilled(layout.vars(), 0).map_err(|_| Whole::Emit)?;
@@ -285,13 +326,8 @@ impl Part {
         for k in edited {
             shared[k] = Arc::new(code.blocks[k].clone());
         }
-        Ok(Part::new(
-            self.target,
-            shared,
-            self.calls.clone(),
-            passes,
-            slots,
-        ))
+        let part = Part::new(self.target, shared, self.calls.clone(), passes, slots);
+        Ok((part, first))
     }
 }
 

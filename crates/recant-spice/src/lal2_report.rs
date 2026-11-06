@@ -17,11 +17,17 @@ pub(crate) fn aj(x: f64) -> String {
     format!("{:.2}", x * 1e18)
 }
 
+/// `*` outside the swing tolerance at the sample times; `†` within it but
+/// outside the tracking tolerance (with the Lanczos bank: its edges are
+/// slower than a tick, so its clock is not yet at rest where the expected
+/// waveform ends, at the start of the input's fall).
 fn mark(r: &Run) -> &'static str {
-    if r.outcome.functional() && r.outcome.tracks() {
-        ""
-    } else {
+    if !r.outcome.functional() {
         "*"
+    } else if !r.outcome.tracks() {
+        "†"
+    } else {
+        ""
     }
 }
 
@@ -118,7 +124,7 @@ fn functional_section(out: &mut String, r: &Results) {
 fn energy_section(out: &mut String, r: &Results) {
     let _ = writeln!(
         out,
-        "## Energy per operation (aJ) vs ramp time ({} {}, {} V, buffer load)\n\nOne operation = one cycle, averaged over every input combination; net of every source (8 clocks, 2LAL helper clamps, input drivers, supply). Harmonic runs: PWL at 40 points per tick, 400 steps per tick (checked against the closed form of an RC driven by the bank within 5e-4 of the circulated energy). * = outside the swing or tracking tolerance.\n",
+        "## Energy per operation (aJ) vs ramp time ({} {}, {} V, buffer load)\n\nOne operation = one cycle, averaged over every input combination; net of every source (8 clocks, 2LAL helper clamps, input drivers, supply). Harmonic runs: PWL at 40 points per tick, 400 steps per tick (checked against the closed form of an RC driven by the bank within 5e-4 of the circulated energy). * = outside the swing tolerance; † = within it, but outside the tracking tolerance (the Lanczos bank's slower edges: its clock is still up to 11% of Vdd from rest at the start of the input's fall).\n",
         sw::FLAVOR.lib(),
         sw::CELL.name(),
         sw::VDD

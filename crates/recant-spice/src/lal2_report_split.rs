@@ -51,7 +51,7 @@ fn split_section(out: &mut String, r: &Results) {
             let l = &x.loss;
             let _ = writeln!(
                 out,
-                "| {} | {} | {:+.2} ± {:.2} | {} | {:+.2}% | {:+.1} ± {:.1} | {:+.1}% | {:.2} / {:.2} |",
+                "| {} | {} | {:+.2} ± {:.2} | {} | {:+.2}% | {:+.1} ± {:.2} | {:+.1}% | {:.2} / {:.2} |",
                 fam.name(),
                 s.label(),
                 l.a * 1e18,
@@ -72,7 +72,7 @@ fn split_section(out: &mut String, r: &Results) {
 fn source_section(out: &mut String, r: &Results) {
     let _ = writeln!(
         out,
-        "## Waveform loss by source [SIM]\n\nΔ of each source's net energy per operation, bank minus trapezoid (aJ): the 8 clock phases, the 2LAL helper clamps, the data drivers and the supply; then the net energy the ideal data drivers and helper clamps themselves supply under the bank (their generators are not modelled, so this part of the loss belongs to whatever drives them).\n"
+        "## Waveform loss by source [SIM]\n\nΔ of each source's net energy per operation, bank minus trapezoid (aJ): the 8 clock phases, the 2LAL helper clamps, the data drivers and the supply; then the net energy the ideal data drivers and helper clamps themselves supply under the bank (their generators are not modelled, so this part of the loss belongs to whatever drives them). In S2LAL a large static exchange runs between the supply and the clocks (Δ clocks ≈ −Δ supply, growing with the cycle; its sign follows the bank): it is not dissipated in the cell, but the resonators must sink or source it.\n"
     );
     header(
         out,

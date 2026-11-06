@@ -1213,7 +1213,21 @@ limit). Each piece is a fresh solve. Coverage is proved per certificate:
 the bound's own query is the claim that its top pieces cover every word
 of `x`'s sort, and each split has the lemma that its halves cover its
 piece. The suite's `isqrt_newton` (five chained 32-bit `udiv`s) is
-unknown whole at the long limit, and proves in pieces. The suite's
+unknown whole at the long limit, and proves in pieces; the pieces are now
+its fallback. **The bound by per-step facts** (`lift_steps`, #241): where
+the lifter's rule states per-iteration levels (`recant_lift::Steps`,
+untrusted), the checker proves the entry, each step and the exit, each a
+query in the integer reading of the IR (`llvm_int`: each bit-vector
+function by its SMT-LIB definition, one table; `llvm_int_walk`), and
+composes them (the `lift_steps` module doc). Each function and width the
+facts read has its own lemma, `bv2nat` of the bit-vector function equal
+to its integer meaning, decided by Z3's integer solver for bit-vectors;
+`bvshl` is decided at 8 and 16 bits only (no answer at 32 bits). A
+differential test pins the table against concrete words with no solver.
+`isqrt_newton`'s bound proves this way: 6 facts and 9 reading lemmas,
+each well under a second, against 166 pieces and about 727 solver-seconds
+(#240). When a fact or lemma is not proved, the bound lemma as before
+decides, so a near miss is still refuted with its counterexample. The suite's
 `gcd_euclid` (46 chained `urem`s, two parameters) proves whole at the
 long limit, and is in the solver suite's `LONG`. A division's lemmas are its chain's (#158,
 next).

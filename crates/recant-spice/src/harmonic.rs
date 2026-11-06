@@ -58,7 +58,10 @@ impl Bank {
     /// The error-free bank up to harmonic `n`. Panics unless `n` is odd and
     /// at most [`MAX_HARMONIC`].
     pub fn ideal(n: usize) -> Bank {
-        assert!(n % 2 == 1 && n <= MAX_HARMONIC, "harmonic order {n}");
+        assert!(
+            !n.is_multiple_of(2) && n <= MAX_HARMONIC,
+            "harmonic order {n}"
+        );
         Bank {
             n,
             phase_deg: [0.0; BANK],
@@ -118,7 +121,7 @@ impl Bank {
 /// `rc = r/c` (see the module notes).
 pub fn coefficient(rc: f64, k: usize) -> f64 {
     let kf = k as f64;
-    let sign = if (k / 2) % 2 == 0 { 1.0 } else { -1.0 };
+    let sign = if (k / 2).is_multiple_of(2) { 1.0 } else { -1.0 };
     let u = kf * PI * rc;
     let sinc = if u == 0.0 { 1.0 } else { u.sin() / u };
     2.0 / (kf * PI) * sign * sinc

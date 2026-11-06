@@ -9,6 +9,10 @@ use crate::lal2::{self, Family};
 use crate::lal2_sweep::{self as sw, Results, Run};
 use crate::s2lal::Cell;
 
+fn ns(x: f64) -> String {
+    format!("{}", (x * 1e12).round() / 1e3)
+}
+
 fn aj(x: f64) -> String {
     format!("{:.2}", x * 1e18)
 }
@@ -131,10 +135,7 @@ fn energy_section(out: &mut String, r: &Results) {
     header(out, &cols);
     for ramp in sw::RAMPS {
         let t = Timing::new(sw::VDD, ramp);
-        let mut row = vec![
-            format!("{}", ramp * 1e9),
-            format!("{:.1}", 1e-6 / t.cycle()),
-        ];
+        let mut row = vec![ns(ramp), format!("{:.1}", 1e-6 / t.cycle())];
         for fam in Family::ALL {
             for s in &shapes {
                 row.push(r.energy_at(fam, s, ramp).map_or("–".into(), |x| {
@@ -159,7 +160,7 @@ fn leakage_section(out: &mut String, r: &Results) {
     cols.extend(
         sw::RAMPS
             .iter()
-            .map(|x| format!("{} ns: leak aJ (share)", x * 1e9)),
+            .map(|x| format!("{} ns: leak aJ (share)", ns(*x))),
     );
     header(out, &cols);
     for fam in Family::ALL {
@@ -192,7 +193,7 @@ fn loss_section(out: &mut String, r: &Results) {
                 continue;
             };
             let d = base.outcome.power_clock().delivered / base.outcome.ops as f64;
-            let mut row = vec![fam.name().to_string(), format!("{}", ramp * 1e9), aj(d)];
+            let mut row = vec![fam.name().to_string(), ns(ramp), aj(d)];
             for n in harmonic::ORDERS {
                 let s = Shape::Harmonic(Bank::ideal(n));
                 row.push(
@@ -211,7 +212,7 @@ fn loss_section(out: &mut String, r: &Results) {
     let _ = writeln!(
         out,
         "\n### Sensitivity to one resonator's error (N = {n}, harmonic {k}, ramp {} ns)\n\nΔE/D against the trapezoid; the error-free bank first.\n",
-        ramp * 1e9
+        ns(ramp)
     );
     header(
         out,

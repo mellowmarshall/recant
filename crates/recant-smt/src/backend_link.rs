@@ -18,7 +18,8 @@
 //! too. The lemma states the long call's own meaning once per instance,
 //! without that certificate, as the branch pairs' lemmas do.
 
-use crate::backend_flow::{Placed, words};
+use crate::backend_flow::Placed;
+use crate::backend_place::words;
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::{self, Image, Mach, Why};
 use crate::pisa_merge::merged;

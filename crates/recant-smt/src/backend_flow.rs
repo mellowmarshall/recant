@@ -35,10 +35,10 @@
 //! [`crate::sim_call`]) proves with Z3; a long call's link stretches are
 //! lemmas too ([`crate::backend_link`]).
 
+use crate::backend_place::words;
 use recant_backend::regs::{LINK_WORDS, link, stack};
 use recant_backend::rules::flows::{FlowInst, To, When, flow};
 use recant_backend::{At, Compiled, Target};
-use recant_emu::asm::assemble;
 use recant_mir::ir::{Instr, Link, Module};
 use std::collections::{BTreeSet, HashMap};
 
@@ -68,92 +68,6 @@ pub struct Placed {
     /// The index of each label it names but does not define (a call's
     /// callee entry and exit).
     pub outside: Vec<(String, u32)>,
-}
-
-/// The program words of `pl`, by index: its lines assembled with each
-/// label operand as the number the assembler gives it (a branch's
-/// `label - here`, a come-from's `here - label`, else the label's index).
-/// A label the instance defines is at its line; any other is `outside`'s.
-pub fn words(
-    pl: &Placed,
-    outside: &dyn Fn(&str) -> Option<u32>,
-) -> Result<Vec<(u32, u32)>, String> {
-    let i = &pl.inst;
-    let f = flow(&i.flow).ok_or_else(|| format!("flow `{}` is not in the table", i.flow))?;
-    if pl.at.len() != f.pieces.len() {
-        return Err(format!("{}: {} pieces placed", i.flow, pl.at.len()));
-    }
-    let mut defs = HashMap::new();
-    for (k, at) in pl.at.iter().enumerate() {
-        let lines = i
-            .piece_with(k, &|_, _, n| n.to_string())
-            .ok_or("operands")?;
-        for (j, (d, _)) in lines.iter().enumerate() {
-            if let Some(d) = d
-                && defs.insert(d.clone(), at + j as u32).is_some()
-            {
-                return Err(format!("{}: label {d} defined twice", i.flow));
-            }
-        }
-    }
-    let pos = |n: &str| defs.get(n).copied().or_else(|| outside(n));
-    let mut out = Vec::new();
-    for (k, at) in pl.at.iter().enumerate() {
-        let missing = std::cell::Cell::new(false);
-        let put = |l: &str, j: usize, n: &str| {
-            let here = i64::from(at + j as u32);
-            let Some(p) = pos(n).map(i64::from) else {
-                missing.set(true);
-                return "0".to_string();
-            };
-            match l.split_whitespace().next() {
-                Some("BNZ" | "BRA" | "BGTZ") => (p - here).to_string(),
-                Some("CBNZ" | "CBRA" | "CBGTZ") => (here - p).to_string(),
-                _ => p.to_string(),
-            }
-        };
-        let lines = i.piece_with(k, &put).ok_or("operands")?;
-        if missing.get() {
-            return Err(format!("{}: a label it names is not defined", i.flow));
-        }
-        for (j, (_, ins)) in lines.iter().enumerate() {
-            let p = assemble(&format!("    {ins}\n")).map_err(|e| format!("{}: {e}", i.flow))?;
-            match p.machine.prog.as_slice() {
-                [w] => out.push((at + j as u32, *w)),
-                _ => return Err(format!("{}: `{ins}` is not one word", i.flow)),
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// Where a path of the placed instance `pl` ends ([`To`]): the PC and BR
-/// there, and whether it stops with `TCome` before that step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Reach {
-    /// The PC: the landing, or the come-from's index.
-    pub pc: u32,
-    /// BR: 0 at a landing; at a stop, the offset of the branch in flight.
-    pub br: u32,
-    /// Whether it stops there with `TCome`.
-    pub come: bool,
-}
-
-/// Where the path to `to` of `pl` ends (its indices: [`Placed::at`]).
-pub fn reach(pl: &Placed, to: To) -> Reach {
-    let at = |(q, j): (usize, usize)| pl.at[q] + j as u32;
-    match to {
-        To::Land(q, j) => Reach {
-            pc: at((q, j)),
-            br: 0,
-            come: false,
-        },
-        To::Come { at: c, via } => Reach {
-            pc: at(c),
-            br: via.map_or(0, |v| at(c).wrapping_sub(at(v))),
-            come: true,
-        },
-    }
 }
 
 /// The words of template `name`'s first piece.

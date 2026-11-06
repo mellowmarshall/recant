@@ -25,7 +25,7 @@ it).
 | `pisa_decode` | The PISA-T encoding, read from `spec/isa/isa.bend` |
 | `pisa_hook`, `pisa_merge` | Hooks into a path run (cut points, call summaries); the merged machine of stopped paths |
 | `cert` | The certificates: build, prove (each query once, with one short limit) |
-| `cert_cache`, `sha256` | The certificate cache: every answer kept under the tools directory, by the SHA-256 of the query, the pin, the limit and the checker version; its audit run |
+| `cert_cache`, `cert_cache_entry`, `cert_cache_audit`, `sha256` | The certificate cache: the whole output of every solver run (answers and models) kept under the tools directory, by the SHA-256 of the query, the pin, the limit and the checker version; the entry's text form; its audit run |
 | `cert_par` | Proving at once (#194): many certificates, or one certificate's lemmas, on helper threads bounded per process; one solver run per query at a time |
 | `cert_split` | A near miss one check each (#196): a query that checks each claim alone split into one query per claim, decided at once, exact form first, read in order |
 | `backend_cert` | The backend certificates |
@@ -348,7 +348,8 @@ weaker than the exact ones, so after an abstract proof the exact premises
 alone must still be `sat`. Otherwise (the abstract claim fails, or the
 solver gives `unknown` or `timeout`) the exact query decides; on `sat` it
 is run again, up to the claim that failed, with `(get-value)` on the
-inputs, for the counterexample. A solver that stops at its time limit
+inputs, for the counterexample (that run's output is kept in the cache
+too). A solver that stops at its time limit
 stops reading the query: the claims after it have no answer, which
 `prove` reports as undecided (the abstract per-claim `ops_loops` query
 reaches the limit, and its exact form is proved in 0.2 s; the
@@ -369,9 +370,16 @@ simulation form proves are tried in the simulation form first, each
 listed with why in `SIM_FIRST` there (#220); an algorithm's claims are
 proved at once, read in their order.
 
-**The cache (`cert_cache`).** Every answer `prove` gets is kept outside
-the repository, in `cert-cache/` under the tools directory
-(`$RECANT_TOOLS`, default in `config/tools-dir`). The key is the SHA-256
+**The cache (`cert_cache`).** The whole output of each solver run made
+through it is kept outside the repository: the answers `prove` gets,
+and the values printed by `(get-value)` for counterexamples and the
+tests' model queries (`solved` in `tests/certs/support.rs`; #223). A
+model is the output of a deterministic run of that text on that binary
+at that rlimit, as much as an answer is: the argument, and what keeps it
+true, is in the module doc of `cert_cache`. Every solver run has an
+rlimit (`solver::Z3::run_for` is the only entry). The entries are in
+`cert-cache/` under the tools directory (`$RECANT_TOOLS`, default in
+`config/tools-dir`). The key is the SHA-256
 of the entry's header (the checker version
 `cert_cache::CHECKER_VERSION`, the solver pin: its version and binary
 SHA-256 from `scripts/smt/z3.pin`, and the limit) and the exact query
@@ -381,12 +389,11 @@ the ones asked for. The cache is bounded by `cert_cache::MAX_BYTES`
 recently used entries (a use touches an entry) down to 3/4 of it when it
 is past it; a removed entry costs a solver run, never an answer. The
 bound counts entries only, not the temporary files a writer leaves for an
-instant before its rename. An undecided answer (`unknown`, `timeout`) is kept
+instant before its rename. An undecided answer (`unknown`) is kept
 too, so a slow query is not paid for again: it stays undecided until its
 text, the pin, the limit or the checker version changes. A kept undecided
-answer is still no proof. A `timeout` kept from a loaded machine stays
-too: delete the entries whose `; answers:` line has `timeout` (or the
-whole directory) to solve them again. Each entry is written to a temporary file and
+answer is still no proof. A run that fails (an error, the hang guard's
+`timeout`, a non-zero exit) is never kept. Each entry is written to a temporary file and
 renamed, so tests that run at once are safe; it ends with the SHA-256 of
 the rest, and a corrupt entry is ignored and solved again. The normal
 run does not recheck. The audit run,
@@ -394,9 +401,12 @@ run does not recheck. The audit run,
 test binary, a declared opt-in, scripts/ship/tiers.md), runs every
 decided entry of this checker and pin again from its kept query, with no
 cache and the entry's own rlimit (from its header), and requires the same
-answers: the limit is deterministic, so any host gets them. The key holds
-the rlimit, not seconds; `CHECKER_VERSION` 2 keeps the entries keyed by
-seconds from being used.
+whole output, every value of a model too: the limit is deterministic, so
+any host gets it. The key holds the rlimit, not seconds; `CHECKER_VERSION`
+2 kept the entries keyed by seconds from being used, and 3 (the whole
+output, #223) keeps the entries of answers alone from being read: an
+entry of the older form is not used, and the audit counts it as of
+another checker.
 
 **At once (`cert_par`, #194).** `prove` decides a certificate's lemmas
 at once, and the tests' `prove_all` its certificates at once, on helper
@@ -419,10 +429,12 @@ algorithms (`accepted()`), and each backend claim of the two `LARGE`
 ones (`suite.rs`): the suite test reads them, and each Tier 2 test of a
 `LARGE` claim compares that build with one of its own (two builds, as
 before). An algorithm's three claims are built at once, the `LARGE`
-ones first. The warm solver suite is bound by its CPU work (about 330
-CPU-s at 8 cores after #222), not by one test: what is left is mostly
-work no kept answer saves (solver runs for models, which the cache does
-not keep; the optimizer; building and hashing the queries).
+ones first. The warm solver suite is bound by its CPU work, not by one
+test: about 325 CPU-s at 8 cores after #222, 255 after #223, which keeps
+model runs in the cache too (2,543 solver processes in a warm run
+before, 11 after: the cache tests' own runs, each on an empty cache of
+its own). What is left is mostly work no kept output saves: the
+optimizer, and building and hashing the queries.
 
 **Made at test time, never committed.** The certificates come from the
 examples and from the IR that the toolchain's rustc emits for

@@ -10,7 +10,8 @@
 //! Every query runs under `nice -n 19` with Z3's deterministic resource
 //! limit (`rlimit=`, #170): [`ATTEMPT_RLIMIT`] for a certificate's one
 //! attempt in each form, or [`LONG_RLIMIT`] for the few claims a test
-//! declares long, the audit run and counterexamples. A query that spends
+//! declares long, the audit run, counterexamples and the tests' model
+//! queries. A query that spends
 //! its rlimit is `unknown`, the same on every host and at every load. A
 //! wall-clock limit ([`HANG_SECS`], `-T:`) only guards against a hang: its
 //! expiry is an error, never an answer. And at most [`MEMORY_MB`] MB
@@ -37,8 +38,8 @@ const DEFAULT_TOOLS: &str = include_str!("../../../config/tools-dir");
 pub const ATTEMPT_RLIMIT: u64 = 100_000_000;
 
 /// The resource limit of the claims a test declares long
-/// (`tests/certs/support.rs`, `LONG`), the audit run's reruns and the
-/// counterexamples.
+/// (`tests/certs/support.rs`, `LONG`), the audit run's reruns, the
+/// counterexamples and the tests' model queries (`solved` there).
 pub const LONG_RLIMIT: u64 = 2_000_000_000;
 
 /// The wall-clock hang guard of one query, in seconds (Z3 `-T:`): far past
@@ -141,13 +142,10 @@ impl Z3 {
             .clone()
     }
 
-    /// Run `script` with the long limit [`LONG_RLIMIT`]; an error when Z3
-    /// reports one, reaches the hang guard or does not exit cleanly.
-    pub fn run(&self, script: &str) -> Result<Answer, String> {
-        self.run_for(script, LONG_RLIMIT)
-    }
-
-    /// [`Z3::run`] with the resource limit `rlimit`.
+    /// Run `script` with the resource limit `rlimit` (the only way the
+    /// crate runs the solver: every run has an rlimit, so a run is the same
+    /// on every host, `crate::cert_cache`); an error when Z3 reports one,
+    /// reaches the hang guard or does not exit cleanly.
     pub fn run_for(&self, script: &str, rlimit: u64) -> Result<Answer, String> {
         let start = Instant::now();
         let mut child = Command::new("nice")
@@ -201,5 +199,39 @@ impl Z3 {
             secs: start.elapsed().as_secs_f64(),
             rlimit: spent,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Z3;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A stand-in solver: a script that reads the query and prints `out`,
+    /// then exits with `code` (not the pinned binary: only `run_for`'s
+    /// reading of a run is tested here).
+    fn fake(name: &str, out: &str, code: i32) -> Z3 {
+        let dir = std::env::temp_dir().join(format!("recant-fake-z3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temporary dir");
+        let bin = dir.join(name);
+        let script = format!("#!/bin/sh\ncat > /dev/null\nprintf '{out}'\nexit {code}\n");
+        std::fs::write(&bin, script).expect("the script");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        Z3 { bin }
+    }
+
+    /// A run that does not end well is an error, so no cache keeps it
+    /// (#223): a non-zero exit after a well-formed answer (a solver killed
+    /// after it printed `sat`), and the hang guard's `timeout` with exit 0.
+    #[test]
+    fn a_run_that_does_not_end_well_is_an_error() {
+        let killed = fake("killed", "sat\\n", 137).run_for("(check-sat)\n", 10);
+        assert!(killed.is_err(), "{killed:?}");
+        let guard = fake("guard", "timeout\\n", 0).run_for("(check-sat)\n", 10);
+        assert!(guard.is_err(), "{guard:?}");
+        let fine = fake("fine", "sat\\n", 0).run_for("(check-sat)\n", 10);
+        assert_eq!(fine.expect("a clean run").stdout, "sat\n");
+        let dir = std::env::temp_dir().join(format!("recant-fake-z3-{}", std::process::id()));
+        std::fs::remove_dir_all(dir).ok();
     }
 }

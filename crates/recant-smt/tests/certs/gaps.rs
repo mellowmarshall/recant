@@ -11,7 +11,7 @@
 #[allow(dead_code)] // the refused functions are read from the IR only
 mod fixture;
 
-use crate::support::{demangled, gaps_ir, gaps_lifted as lifted, prove, z3};
+use crate::support::{demangled, gaps_ir, gaps_lifted as lifted, prove, solved, z3};
 use recant_lift::{Lifted, Unrolled};
 use recant_smt::cert::{self, Certificate, Claim, LiftError, Outcome};
 use recant_smt::model::{Response, Val, responses};
@@ -108,7 +108,7 @@ fn llvm_result(sym: &str, args: &[u32]) -> u64 {
         s.assert_named(n, t);
     }
     s.raw(&format!("(check-sat)\n(get-value ({}))", r.ret));
-    let ans = z3().run(s.text()).expect("z3");
+    let ans = solved(s.text()).expect("z3");
     match responses(&ans.stdout).expect("answers").as_slice() {
         [Response::Status(sat), Response::Values(v)] if sat == "sat" => match v[0].1 {
             Val::Bv(b) => b,
@@ -243,7 +243,7 @@ fn the_new_operators_exclude_no_valid_input() {
         rest.push(not(&r.ret_poison));
         s.assert(&not(&and(&rest)));
         s.raw("(check-sat)");
-        let ans = z3().run(s.text()).expect("z3");
+        let ans = solved(s.text()).expect("z3");
         let got: Vec<&str> = ans.stdout.split_whitespace().collect();
         assert_eq!(got, ["sat", "unsat"], "{p}");
     }
@@ -421,7 +421,7 @@ fn a_run_that_would_panic_breaks_its_precondition() {
             }
             s.assert(panic[0]);
             s.raw("(check-sat)");
-            let ans = z3.run(s.text()).expect("z3");
+            let ans = solved(s.text()).expect("z3");
             let want = if holds { "sat" } else { "unsat" };
             assert_eq!(ans.stdout.trim(), want, "{path}{args:?}");
         }

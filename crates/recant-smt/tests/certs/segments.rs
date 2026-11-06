@@ -11,7 +11,7 @@
 //! budget equal to that fuel; `SFuel` stops a body that starts with no fuel
 //! and a loop that must return to its top with no budget left. Needs Z3.
 
-use crate::support::{EXAMPLE_PROCEDURES, RUN_LINES, as_main, examples, targets, z3};
+use crate::support::{EXAMPLE_PROCEDURES, RUN_LINES, as_main, examples, solved, targets};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use recant_mir::wf;
@@ -29,7 +29,7 @@ fn values(s: &Script, names: &[String]) -> Vec<Val> {
         s.text(),
         names.join(" ")
     );
-    let ans = z3().run(&q).unwrap_or_else(|e| panic!("{e}"));
+    let ans = solved(&q).unwrap_or_else(|e| panic!("{e}"));
     match responses(&ans.stdout).expect("answers").as_slice() {
         [Response::Status(sat), Response::Values(v)] if sat == "sat" => {
             v.iter().map(|(_, x)| *x).collect()

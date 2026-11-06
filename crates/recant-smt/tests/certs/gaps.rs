@@ -45,7 +45,8 @@ fn the_unrolling_is_the_lifters_statement() {
     let e = sim_lift::lift(&f, &none, "no statement").expect_err("refused");
     assert!(e.to_string().contains("no LLVM block %bb5~0"), "{e}");
     let c = l.checked().expect("checked");
-    let e = cert::lift(&f, &c, &l.inputs, (l.out(), l.out_width), "raw").expect_err("refused");
+    let e = recant_smt::cert_lift::lift(&f, &c, &recant_smt::cert_lift::Io::of(&l), "raw")
+        .expect_err("refused");
     assert!(matches!(e, LiftError::Loop(_)), "{e}");
     let mut wrong = l.clone();
     wrong.unrolled[0].block = "bb4".to_string();
@@ -108,7 +109,7 @@ fn llvm_result(sym: &str, args: &[u32]) -> u64 {
     for (n, t) in &r.pre {
         s.assert_named(n, t);
     }
-    s.raw(&format!("(check-sat)\n(get-value ({}))", r.ret));
+    s.raw(&format!("(check-sat)\n(get-value ({}))", r.rets[0]));
     let ans = solved(s.text()).expect("z3");
     match responses(&ans.stdout).expect("answers").as_slice() {
         [Response::Status(sat), Response::Values(v)] if sat == "sat" => match v[0].1 {
@@ -241,7 +242,7 @@ fn the_new_operators_exclude_no_valid_input() {
         }
         s.raw("(check-sat)");
         let mut rest: Vec<String> = rest.iter().map(|(_, t)| t.clone()).collect();
-        rest.push(not(&r.ret_poison));
+        rest.push(not(&r.ret_poison[0]));
         s.assert(&not(&and(&rest)));
         s.raw("(check-sat)");
         let ans = solved(s.text()).expect("z3");
@@ -427,7 +428,8 @@ fn a_run_that_would_panic_breaks_its_precondition() {
             assert_eq!(ans.stdout.trim(), want, "{path}{args:?}");
         }
         let c = l.checked().expect("checked");
-        let whole = cert::lift(&f, &c, &l.inputs, (l.out(), l.out_width), path).expect("built");
+        let whole = recant_smt::cert_lift::lift(&f, &c, &recant_smt::cert_lift::Io::of(&l), path)
+            .expect("built");
         assert_eq!(
             prove(&z3, &whole).expect("ran").outcome,
             Outcome::Proved,

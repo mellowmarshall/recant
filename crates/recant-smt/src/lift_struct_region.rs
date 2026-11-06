@@ -11,7 +11,7 @@ use recant_syntax::ast::{Expr, Stmt, StmtKind};
 
 impl St<'_> {
     /// The blocks from `cur` up to `stop` against `stmts` (from `at`); the
-    /// returned operand's read at the return.
+    /// returned words' reads at the return.
     pub(crate) fn region(
         &mut self,
         p: &mut Path,
@@ -19,7 +19,7 @@ impl St<'_> {
         stop: Option<usize>,
         stmts: &[Stmt],
         at: &mut usize,
-    ) -> Result<Option<Expr>, String> {
+    ) -> Result<Option<Vec<Expr>>, String> {
         loop {
             if Some(cur) == stop {
                 return Ok(None);
@@ -44,7 +44,10 @@ impl St<'_> {
                     .ok_or(format!("no block `%{l}`"))
             };
             match &blk.term {
-                Term::Ret(a) if stop.is_none() => return Ok(Some(self.read(p, a)?)),
+                Term::Ret(xs) if stop.is_none() => {
+                    let reads = xs.iter().map(|a| self.read(p, a));
+                    return Ok(Some(reads.collect::<Result<_, _>>()?));
+                }
                 Term::Beyond if stop.is_some() => {
                     self.stop(p, stmts, at)?;
                     return Ok(None);

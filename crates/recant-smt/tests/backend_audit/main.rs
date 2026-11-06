@@ -147,7 +147,7 @@ fn whole_function_lift_certificates_agree_with_the_structural_check() {
     {
         lift_struct::check(f, l).unwrap_or_else(|e| panic!("{name}: structural: {e}"));
         let c = l.checked().expect("checked");
-        let cert = recant_smt::cert::lift(f, &c, &l.inputs, (l.out(), l.out_width), name)
+        let cert = recant_smt::cert_lift::lift(f, &c, &recant_smt::cert_lift::Io::of(&l), name)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         // the long limit for every one: the audit tier runs under the hang
         // guard (isqrt's exact form takes about 58 s)

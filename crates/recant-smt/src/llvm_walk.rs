@@ -29,10 +29,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub struct Reading {
     /// The parameters' constants, each of its own width.
     pub params: Vec<String>,
-    /// The result's bits, of width [`Func::ret_width`].
-    pub ret: String,
-    /// A `Bool` term: the result is poison, so any word refines it.
-    pub ret_poison: String,
+    /// Each result word's bits, of its width in [`Func::rets`].
+    pub rets: Vec<String>,
+    /// Each result word's `Bool` term: the word is poison, so any word
+    /// refines it.
+    pub ret_poison: Vec<String>,
     /// The preconditions: each a name and a `Bool` term.
     pub pre: Vec<(String, String)>,
     /// A `Bool` term: the run goes past the last iteration of a loop the
@@ -70,21 +71,24 @@ pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmErr
     }
     let w = walk(s, f, "", (0, env), &BTreeSet::new())?;
     pre.extend(w.pre);
-    let (mut bits, mut poison) = (lit(f.ret_width, 0), "true".to_string());
-    for (g, v, _) in w.rets.iter().rev() {
-        bits = ite(g, &v.bits, &bits);
-        poison = ite(g, &v.poison, &poison);
+    let (mut rets, mut ret_poison) = (Vec::new(), Vec::new());
+    for (j, rw) in f.rets.iter().enumerate() {
+        let (mut bits, mut poison) = (lit(*rw, 0), "true".to_string());
+        for (g, v, _) in w.rets.iter().rev() {
+            bits = ite(g, &v[j].bits, &bits);
+            poison = ite(g, &v[j].poison, &poison);
+        }
+        if let Some(r) = f.ret_range {
+            poison = or(&[poison, not(&within(&bits, *rw, r))]);
+        }
+        rets.push(s.define("ret", Sort::Bv(*rw), &bits));
+        ret_poison.push(s.define("ret_poison", Sort::Bool, &poison));
     }
-    if let Some(r) = f.ret_range {
-        poison = or(&[poison, not(&within(&bits, f.ret_width, r))]);
-    }
-    let ret = s.define("ret", Sort::Bv(f.ret_width), &bits);
-    let ret_poison = s.define("ret_poison", Sort::Bool, &poison);
     let beyond = s.define("beyond", Sort::Bool, &or(&w.beyond));
     let panic = s.define("panic", Sort::Bool, &or(&w.panics));
     Ok(Reading {
         params,
-        ret,
+        rets,
         ret_poison,
         pre,
         beyond,
@@ -111,10 +115,10 @@ pub(crate) struct Arrival {
 pub(crate) struct Walked {
     /// Its runs that reach a cut block, one per edge.
     pub(crate) arrivals: Vec<Arrival>,
-    /// Its runs that return: the guard, the result, and the guards of the
+    /// Its runs that return: the guard, the result words, and the guards of the
     /// edges into the returning block (none for the segment's first block),
     /// which split the guard.
-    pub(crate) rets: Vec<(String, V, Vec<String>)>,
+    pub(crate) rets: Vec<(String, Vec<V>, Vec<String>)>,
     /// Its preconditions: each a name and a `Bool` term.
     pub(crate) pre: Vec<(String, String)>,
     /// The guards of its runs that go past an unrolled loop's last
@@ -211,7 +215,7 @@ pub(crate) fn walk(
     // the guard of each edge (from, to); ordered, so the query text is the
     // same on every run
     let mut edges: BTreeMap<(usize, usize), String> = BTreeMap::new();
-    let mut rets: Vec<(String, V, Vec<String>)> = Vec::new();
+    let mut rets: Vec<(String, Vec<V>, Vec<String>)> = Vec::new();
     let mut beyond = Vec::new();
     let mut panics = Vec::new();
     for &b in &order {
@@ -297,7 +301,10 @@ pub(crate) fn walk(
         }
         let next = succs(f, b)?;
         match &blk.term {
-            Term::Ret(a) => rets.push((g.clone(), operand(&env, a, f.ret_width)?, into)),
+            Term::Ret(xs) => {
+                let vs = xs.iter().zip(&f.rets).map(|(a, w)| operand(&env, a, *w));
+                rets.push((g.clone(), vs.collect::<Result<_, _>>()?, into));
+            }
             Term::Beyond => beyond.push(g.clone()),
             Term::Br(_) => drop(edges.insert((b, next[0]), g.clone())),
             Term::CondBr(c, _, _) => {

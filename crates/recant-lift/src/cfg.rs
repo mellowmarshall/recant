@@ -161,7 +161,7 @@ fn uses(f: &Function) -> HashMap<String, Vec<Use>> {
         }
         match &blk.term {
             Term::CondBr(c, _, _) => add(c, Use::Other(b)),
-            Term::Ret(v) => add(v, Use::Other(b)),
+            Term::Ret(vs) => vs.iter().for_each(|v| add(v, Use::Other(b))),
             Term::Br(_) | Term::Stop => {}
         }
     }

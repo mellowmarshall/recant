@@ -127,7 +127,7 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
             certs.push(s.unwrap_or_else(|e| panic!("{e}")));
             continue;
         }
-        match cert::lift(&f, &c, &l.inputs, (l.out(), l.out_width), &what) {
+        match recant_smt::cert_lift::lift(&f, &c, &recant_smt::cert_lift::Io::of(&l), &what) {
             Ok(cert) => certs.push(cert),
             Err(LiftError::Loop(e)) => refused.push(format!("{what}: {e}")),
             Err(e) => panic!("{what}: {e}"),
@@ -170,7 +170,7 @@ fn lift_preconditions_exclude_no_valid_input() {
         }
         s.raw("(check-sat)");
         let mut rest: Vec<String> = rest.iter().map(|(_, t)| t.clone()).collect();
-        rest.push(not(&r.ret_poison));
+        rest.push(not(&r.ret_poison[0]));
         s.assert(&not(&and(&rest)));
         s.raw("(check-sat)");
         let ans = solved(s.text()).expect("z3");
@@ -206,7 +206,8 @@ fn a_wrong_lift_claim_is_refuted_with_a_real_counterexample() {
     let f = llvm_ir::read(ir::ir(), qa).expect("read");
     let c = lb.checked().expect("checked");
     let wrong =
-        cert::lift(&f, &c, &lb.inputs, (lb.out(), lb.out_width), "qr_a as qr_b").expect("built");
+        recant_smt::cert_lift::lift(&f, &c, &recant_smt::cert_lift::Io::of(&lb), "qr_a as qr_b")
+            .expect("built");
     let Outcome::Refuted(cex) = cert::prove(&z3(), &wrong).expect("decided").outcome else {
         panic!("the wrong claim is not refuted");
     };

@@ -259,7 +259,8 @@ pub(crate) fn unroll(f: &Function, lp: &Loop, times: usize) -> Result<Function, 
         }
         let mut reads: Vec<&Operand> = blk.insts.iter().flat_map(|i| i.op.operands()).collect();
         match &blk.term {
-            Term::CondBr(c, _, _) | Term::Ret(c) => reads.push(c),
+            Term::CondBr(c, _, _) => reads.push(c),
+            Term::Ret(vs) => reads.extend(vs),
             Term::Br(_) | Term::Stop => {}
         }
         for o in reads {
@@ -422,7 +423,7 @@ fn copied(
     let term = match &blk.term {
         Term::Br(l) => Term::Br(target(l)),
         Term::CondBr(c, t, e) => Term::CondBr(ren(c, j), target(t), target(e)),
-        Term::Ret(v) => Term::Ret(ren(v, j)),
+        Term::Ret(vs) => Term::Ret(vs.iter().map(|v| ren(v, j)).collect()),
         Term::Stop => Term::Stop,
     };
     Block {

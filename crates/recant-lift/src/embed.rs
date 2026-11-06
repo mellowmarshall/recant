@@ -1,12 +1,16 @@
-//! The reversible embedding: the store is the inputs, the output and the
-//! ancillas, all zero but the inputs. The program is the compute half `C`
-//! (`crate::walk`), the copy `out ^= r` of the returned value, and the
-//! uncompute half `inv(C)`: the statements of `C` inverted (core.bend's
-//! `inv`) in reverse order. After `inv(C)` every ancilla is zero again, so
-//! the run maps `(x, 0, 0)` to `(x, f(x), 0)` and leaves no garbage; run
-//! backward it maps `(x, f(x), 0)` back to `(x, 0, 0)`.
+//! The reversible embedding: the store is the inputs, the outputs (one
+//! per result word) and the ancillas, all zero but the inputs. The program
+//! is the compute half `C` (`crate::walk`), the copy `out_j ^= r_j` of
+//! each returned word, and the uncompute half `inv(C)`: the statements of
+//! `C` inverted (core.bend's `inv`) in reverse order. After `inv(C)` every
+//! ancilla is zero again, so the run maps `(x, 0, 0)` to `(x, f(x), 0)`
+//! and leaves no garbage; run backward it maps `(x, f(x), 0)` back to
+//! `(x, 0, 0)`. A bijection made of updates in place is lifted as `C`
+//! alone instead, `x → f(x)` (`crate::consume`, the one statement of the
+//! choice).
 
 use crate::cfg::Cfg;
+use crate::consume::Contract;
 use crate::error::Error;
 use crate::llvm::Function;
 use crate::relation::Header;
@@ -26,7 +30,8 @@ use std::collections::BTreeMap;
 /// with its outer loop, and an unrolled loop is no loop).
 pub const FUEL: u32 = 2;
 
-/// The name of the output variable.
+/// The name of the output variable (`out0`, `out1`, ... for several
+/// result words).
 pub const OUT: &str = "out";
 
 /// What lifting a function cost.
@@ -43,7 +48,8 @@ pub struct Stats {
     pub counters: usize,
     /// Updates in the compute half (both arms of each `if` counted).
     pub compute: usize,
-    /// Updates in the uncompute half (equal to `compute`).
+    /// Updates in the uncompute half (equal to `compute`; 0 under the
+    /// consuming contract).
     pub uncompute: usize,
     /// R-MIR instructions of the lowered module.
     pub rmir_instructions: usize,
@@ -60,8 +66,14 @@ pub struct Lifted {
     /// program assumes each input is below `2^width` ([`Lifted::store`]
     /// cuts them).
     pub inputs: Vec<u32>,
-    /// The width of the output.
-    pub out_width: u32,
+    /// The store index of each result word: the outputs after the inputs
+    /// (copy contract), or the input variables of the output map
+    /// (consuming contract, `crate::consume`).
+    pub outputs: Vec<usize>,
+    /// The width of each result word.
+    pub out_widths: Vec<u32>,
+    /// The contract the program meets (`crate::consume`).
+    pub contract: Contract,
     /// What each ancilla holds, in store order (after the output).
     pub roles: Vec<Role>,
     /// The relation at the top of each loop, in the order the loops are
@@ -88,9 +100,9 @@ pub struct Lifted {
 }
 
 impl Lifted {
-    /// The store index of the output.
+    /// The store index of the first result word.
     pub fn out(&self) -> usize {
-        self.inputs.len()
+        self.outputs[0]
     }
 
     /// The start store: the inputs (each cut to its width), then zeros.
@@ -124,6 +136,17 @@ const RULES: &str = "a constant trip count, a word shifted to zero, a Newton ste
 /// block are unrolled; a loop of one block is lifted in place, or unrolled
 /// when it is not in place (`crate::unroll`).
 pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
+    lift_as(ir, name, Contract::Consume)
+}
+
+/// [`lift`] under the copy contract always (`crate::consume`).
+pub fn lift_copy(ir: &str, name: &str) -> Result<Lifted, Error> {
+    lift_as(ir, name, Contract::Copy)
+}
+
+/// [`lift`], consuming the inputs when `most` is [`Contract::Consume`] and
+/// the function qualifies (`crate::consume`).
+fn lift_as(ir: &str, name: &str, most: Contract) -> Result<Lifted, Error> {
     let f = parse::function(ir, name)?;
     let mut plan = Vec::new();
     // the loops of more than one block, the outermost first: unrolling a
@@ -156,7 +179,7 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
         // limit lifts nothing
         let insts = sized(&g, &f.name)?;
         recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
-        let (e, at) = match build(&g, plan.clone()) {
+        let (e, at) = match build(&g, plan.clone(), most) {
             Ok(l) => return Ok(l),
             Err(failed) => failed,
         };
@@ -222,7 +245,11 @@ fn sized(g: &Function, func: &str) -> Result<usize, Error> {
 
 /// Lift `f`, whose loops in `unrolled` are unrolled already; on a failure,
 /// the loop block whose in-place lift failed, if one did.
-fn build(f: &Function, unrolled: Vec<Unrolled>) -> Result<Lifted, (Error, Option<usize>)> {
+fn build(
+    f: &Function,
+    unrolled: Vec<Unrolled>,
+    most: Contract,
+) -> Result<Lifted, (Error, Option<usize>)> {
     let cfg = Cfg::new(f).map_err(|e| (e, None))?;
     let inputs: Vec<String> = f
         .params
@@ -242,18 +269,39 @@ fn build(f: &Function, unrolled: Vec<Unrolled>) -> Result<Lifted, (Error, Option
         .ret
         .take()
         .ok_or_else(|| (Error::Internal("no return".to_string()), None))?;
+    let consume = match most {
+        Contract::Consume => crate::consume::outputs(&w, &inputs, &ret),
+        Contract::Copy => None,
+    };
+    let outs: Vec<String> = match (&consume, ret.len()) {
+        (Some(_), _) => Vec::new(),
+        (None, 1) => vec![OUT.to_string()],
+        (None, k) => (0..k).map(|j| format!("{OUT}{j}")).collect(),
+    };
     let mut body = compute.clone();
-    body.push(update(UpdateOp::Xor, OUT, ret));
-    let uncompute = invert(&compute);
-    body.extend(uncompute.iter().cloned());
+    let mut uncompute = Vec::new();
+    if consume.is_none() {
+        for (o, r) in outs.iter().zip(ret) {
+            body.push(update(UpdateOp::Xor, o, r));
+        }
+        uncompute = invert(&compute);
+        body.extend(uncompute.iter().cloned());
+    }
+    let (contract, outputs) = match consume {
+        Some(map) => (Contract::Consume, map),
+        None => (
+            Contract::Copy,
+            (0..outs.len()).map(|j| inputs.len() + j).collect(),
+        ),
+    };
     let name_of = |t: &str| Name {
         text: t.to_string(),
         span: Span::default(),
     };
     let store: Vec<&str> = inputs
         .iter()
+        .chain(&outs)
         .map(String::as_str)
-        .chain([OUT])
         .chain(w.ancillas.iter().map(|(v, _)| v.as_str()))
         .collect();
     let headers = w.tops.iter().map(|t| t.header(&store)).collect();
@@ -285,7 +333,9 @@ fn build(f: &Function, unrolled: Vec<Unrolled>) -> Result<Lifted, (Error, Option
         program,
         module,
         inputs: f.params.iter().map(|(_, w)| *w).collect(),
-        out_width: f.ret_width,
+        outputs,
+        out_widths: f.rets.clone(),
+        contract,
         roles: w.ancillas.iter().map(|(_, r)| *r).collect(),
         headers,
         unrolled,

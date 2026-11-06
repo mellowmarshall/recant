@@ -149,7 +149,7 @@ fn llvm_result(sym: &str, args: &[u32]) -> u64 {
     for (n, t) in &r.pre {
         s.assert_named(n, t);
     }
-    s.raw(&format!("(check-sat)\n(get-value ({}))", r.ret));
+    s.raw(&format!("(check-sat)\n(get-value ({}))", r.rets[0]));
     let ans = solved(s.text()).expect("z3");
     match responses(&ans.stdout).expect("answers").as_slice() {
         [Response::Status(sat), Response::Values(v)] if sat == "sat" => match v[0].1 {

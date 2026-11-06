@@ -58,7 +58,6 @@ pub(crate) fn line(text: &str) -> Result<Line, String> {
     let (op, tail) = rest.split_once(' ').unwrap_or((rest, ""));
     match (name, op) {
         (None, "br") => branch(tail).map(Line::Term),
-        (None, "ret") => Ok(Line::Term(Term::Ret(typed(tail)?.1))),
         (None, "unreachable") if tail.is_empty() => Ok(Line::Unreachable),
         (Some(n), "phi") => phi(n, tail).map(Line::Phi),
         (Some(n), o) if BINS.contains(&o) => bin(n, o, tail),

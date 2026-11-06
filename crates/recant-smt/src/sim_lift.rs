@@ -3,8 +3,9 @@
 //! came from, with the relation the lifter states at each loop's top
 //! (`recant_lift::relation`, [`Lifted::headers`]).
 //!
-//! The lifted `main` is `C; out ^= r; inv(C)`, cut at the copy into its
-//! halves ([`crate::lift_split`]).
+//! The lifted `main` is `C; out_j ^= r_j; inv(C)`, cut at the copies into
+//! its halves ([`crate::lift_split`]); a consuming one
+//! (`recant_lift::consume`) is `C` alone, with no uncompute half.
 //!
 //! - **The compute half against LLVM.** The cut points of `C` are its
 //!   `begin` and the top of each loop the lifter emitted (the block whose
@@ -44,22 +45,22 @@
 //! README, Slice 4).
 
 use crate::cert::{Certificate, Claim, LiftError, each_check};
-use crate::lift_split::split;
+use crate::lift_split::{split, whole};
 use crate::llvm_bv::{V, value, within};
 use crate::llvm_ir::Func;
 use crate::llvm_walk::walk;
 use crate::rmir;
 use crate::sim_invert::{Mirror, mirrored};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or, zext};
-use recant_lift::Lifted;
 use recant_lift::relation::{Header, Holds};
+use recant_lift::{Contract, Lifted};
 use recant_mir::ir::{BinOp, Expr, Label, Link, Proc};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The claim of [`lift`].
 macro_rules! lift_sim_claim {
     () => {
-        "The lifted program, cut at its copy into the compute half C (the copy its last instruction) and the uncompute half U. From the lifter's start store (the LLVM parameters zero-extended, out and every ancilla 0) at C's begin, and at the top of every loop of C from the store the lifter states there (each variable an LLVM value of the loop's header, 0, the loop's counter, or any word, on the branches the path took) with those LLVM values free: the R-MIR run of C does not stop with SAssert, and it reaches the top of a loop by its entry (back) label with the store the lifter states there exactly when the LLVM run reaches that loop's block by its entry (back) edge, or C's end with out the LLVM result unless that is poison, when the LLVM run returns. Every block of U undoes its mirror in C, and the reverse. The LLVM run never goes past an unrolling the lifter states (the checker unrolls each such loop by the stated count), and it takes no guarded panic. On every input meeting the pre_ preconditions (no branch on poison, no false assume, no division by zero or poison, no guarded panic taken, parameters in range, each loop entered runs at most 2^32 - 1 iterations). The loop's counter is the checker's count of the iterations done: 0 by the entry, one more by the back edge."
+        "The lifted program, cut at its copy into the compute half C (the copy its last instruction) and the uncompute half U. From the lifter's start store (the LLVM parameters zero-extended, out and every ancilla 0) at C's begin, and at the top of every loop of C from the store the lifter states there (each variable an LLVM value of the loop's header, 0, the loop's counter, or any word, on the branches the path took) with those LLVM values free: the R-MIR run of C does not stop with SAssert, and it reaches the top of a loop by its entry (back) label with the store the lifter states there exactly when the LLVM run reaches that loop's block by its entry (back) edge, or C's end with each output variable the LLVM result word it is for unless that is poison (under the consuming contract, with no copy and no U, every other variable 0 too), when the LLVM run returns. Every block of U undoes its mirror in C, and the reverse. The LLVM run never goes past an unrolling the lifter states (the checker unrolls each such loop by the stated count), and it takes no guarded panic. On every input meeting the pre_ preconditions (no branch on poison, no false assume, no division by zero or poison, no guarded panic taken, parameters in range, each loop entered runs at most 2^32 - 1 iterations). The loop's counter is the checker's count of the iterations done: 0 by the entry, one more by the back edge."
     };
 }
 
@@ -75,17 +76,21 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
     let unrolled = crate::llvm_unroll::by(f, &l.unrolled).map_err(refused)?;
     let f = &unrolled;
     let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
-    if widths != l.inputs || f.ret_width != l.out_width {
+    if widths != l.inputs || f.rets != l.out_widths {
         return Err(refused(format!(
-            "the LLVM signature has widths {widths:?} -> {}, the lifted program {:?} -> {}",
-            f.ret_width, l.inputs, l.out_width
+            "the LLVM signature has widths {widths:?} -> {:?}, the lifted program {:?} -> {:?}",
+            f.rets, l.inputs, l.out_widths
         )));
     }
     // the claim excludes `SAssert` only: `SCheck` cannot happen on a
     // checked module (core law L3)
     l.checked()
         .map_err(|e| refused(format!("the lifted module is not well-formed: {e:?}")))?;
-    let halves = split(&l.module.main, l.out()).map_err(refused)?;
+    let halves = match l.contract {
+        Contract::Copy => split(&l.module.main, &l.outputs),
+        Contract::Consume => whole(&l.module.main),
+    }
+    .map_err(refused)?;
     let mut s = Script::new();
     s.comment(&format!(
         "recant-smt lift certificate (simulation): {name}\nclaim: {}\nthe first check-sat (the premises) must be sat, the second unsat",
@@ -142,15 +147,17 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
     for j in 0..q.tops.len() {
         q.segment(&mut s, Some(j))?;
     }
-    let mirror = Mirror {
-        forward: &halves.undone,
-        inverse: &halves.uncompute,
-        labels: halves.labels.clone(),
-    };
-    let m = mirrored(&mut s, &mirror, "m").map_err(|e| refused(e.to_string()))?;
-    q.runs.extend(m.runs);
-    q.claims.extend(m.claims);
-    q.inputs.extend(m.inputs);
+    if let Some(inverse) = &halves.uncompute {
+        let mirror = Mirror {
+            forward: &halves.undone,
+            inverse,
+            labels: halves.labels.clone(),
+        };
+        let m = mirrored(&mut s, &mirror, "m").map_err(|e| refused(e.to_string()))?;
+        q.runs.extend(m.runs);
+        q.claims.extend(m.claims);
+        q.inputs.extend(m.inputs);
+    }
     for (n, t) in &q.pre {
         s.assert_named(n, t);
     }
@@ -419,16 +426,23 @@ impl Query<'_> {
             }
         }
         if let Some((g, ws)) = &seg.end {
-            let fw = self.f.ret_width;
             let rets: Vec<String> = llvm.rets.iter().map(|(r, _, _)| r.clone()).collect();
             claims.push(app("=>", &[g, &or(&rets)]));
             // one claim per edge into the returning block: each is one way
             // of the branches before it, which the solver then decides alone
-            for (r, v, into) in &llvm.rets {
-                let result = or(&[
-                    v.poison.clone(),
-                    eq(&ws[self.l.out()], &zext(32 - fw, &v.bits)),
-                ]);
+            for (r, vs, into) in &llvm.rets {
+                let mut words: Vec<String> = self
+                    .l
+                    .outputs
+                    .iter()
+                    .zip(vs)
+                    .map(|(o, v)| or(&[v.poison.clone(), eq(&ws[*o], &zext(32 - v.w, &v.bits))]))
+                    .collect();
+                if self.l.contract == Contract::Consume {
+                    let rest = (0..ws.len()).filter(|i| !self.l.outputs.contains(i));
+                    words.extend(rest.map(|i| eq(&ws[i], &lit(32, 0))));
+                }
+                let result = and(&words);
                 let ways = match into.is_empty() {
                     true => vec![r.clone()],
                     false => into.clone(),

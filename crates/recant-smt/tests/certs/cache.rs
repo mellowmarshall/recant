@@ -241,18 +241,21 @@ fn the_audit_finds_a_kept_answer_the_solver_does_not_give() {
 
 /// The resource limit is deterministic (#170): a query that needs more
 /// than its rlimit is `unknown`, having spent exactly that budget, on every
-/// run; with a large enough rlimit it is decided.
+/// run; with a large enough rlimit it is decided. The query: the prime
+/// 2^24 - 3 has no factors over 1 (`unsat` at about 5M rlimit, under a
+/// second; #222: the 32-bit prime before took 58M, 16 s).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn an_rlimit_gives_the_same_answer_every_time() {
     let z3 = z3();
     let q = "(declare-const x (_ BitVec 64))(declare-const y (_ BitVec 64))\
-(assert (= (bvmul x y) #x00000000fffffffb))(assert (bvugt x #x0000000000000001))\
+(assert (= (bvmul x y) #x0000000000fffffd))(assert (bvugt x #x0000000000000001))\
 (assert (bvugt y #x0000000000000001))(assert (bvult x #x0000000100000000))\
 (assert (bvult y #x0000000100000000))\n(check-sat)\n";
     // the three runs at once (#194)
     let limits = [2_000_000, 2_000_000, solver::ATTEMPT_RLIMIT];
     let runs = recant_smt::cert_par::each(&limits, |r| cert_cache::solve(&z3, q, *r));
+    let mut spends = Vec::new();
     for (r, run) in limits.iter().zip(runs) {
         let (a, _, spent) = run.expect("ran");
         if *r == solver::ATTEMPT_RLIMIT {
@@ -260,8 +263,11 @@ fn an_rlimit_gives_the_same_answer_every_time() {
         } else {
             assert_eq!(a, answers(&["unknown"]));
             assert!((2_000_000..2_100_000).contains(&spent), "{spent}");
+            spends.push(spent);
         }
     }
+    // the same limit spends the same work every time
+    assert_eq!(spends[0], spends[1], "{spends:?}");
 }
 
 /// A claim whose lemmas are not all proved is not proved (#194: the

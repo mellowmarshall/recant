@@ -350,8 +350,14 @@ fn every_loop_lemma_proves() {
         }
         certs.extend(check(&f, &l).unwrap_or_else(|e| panic!("{n}: {e}")).lemmas);
     }
-    certs.sort_by(|a, b| a.query.cmp(&b.query));
-    certs.dedup_by(|a, b| a.query == b.query);
+    // the same query and lemmas once: a bound by steps has the same own
+    // query as every other (#243), and its lemmas tell it apart
+    let key = |c: &recant_smt::cert::Certificate| {
+        let lemmas: Vec<&str> = c.lemmas.iter().map(|l| l.query.as_str()).collect();
+        (c.query.clone(), lemmas.join("\n"))
+    };
+    certs.sort_by_key(key);
+    certs.dedup_by(|a, b| key(a) == key(b));
     let bounds = certs.iter().filter(|c| c.claim == Claim::LiftBound).count();
     let t = std::time::Instant::now();
     let n = prove_all("lift-loops", &certs, &|_, _| String::new());

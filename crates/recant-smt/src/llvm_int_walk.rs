@@ -22,6 +22,15 @@ pub(crate) struct Q {
 }
 
 impl Q {
+    /// An empty query.
+    pub(crate) fn new() -> Q {
+        Q {
+            text: String::new(),
+            used: Vec::new(),
+            n: 0,
+        }
+    }
+
     pub(crate) fn define(&mut self, t: &T, s: S) -> T {
         self.n += 1;
         let name = format!("i{}", self.n);

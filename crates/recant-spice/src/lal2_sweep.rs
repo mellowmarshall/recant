@@ -29,8 +29,9 @@ use crate::s2lal_sweep::Bench;
 
 /// Ramp times of the energy sweep, seconds: 100 ps and 1 ns (the #88
 /// range) and 10–100 ns, the reference design's cycles of 100 ns–1 µs
-/// (10–1 MHz fundamental).
-pub const RAMPS: [f64; 5] = [100e-12, 1e-9, 10e-9, 30e-9, 100e-9];
+/// (10–1 MHz fundamental; five points for the loss split of
+/// [`crate::lal2_split`]).
+pub const RAMPS: [f64; 7] = [100e-12, 1e-9, 10e-9, 20e-9, 30e-9, 50e-9, 100e-9];
 
 /// Supply of the energy sweep, volts.
 pub const VDD: f64 = 0.7;
@@ -57,10 +58,21 @@ pub const PHASE_ERRORS: [f64; 4] = [2.0, 5.0, 10.0, 20.0];
 /// Amplitude errors of the sensitivity, percent.
 pub const AMP_ERRORS: [f64; 2] = [2.0, 5.0];
 
-/// The clock shapes of the energy sweep: the trapezoid, then each order.
+/// Orders of the windowed (Lanczos) bank.
+pub const LANCZOS_ORDERS: [usize; 3] = [7, 9, 11];
+
+/// The harmonic banks of the energy sweep: the plain truncated series at
+/// each order, then the Lanczos-windowed bank ([`Bank::lanczos`]).
+pub fn banks() -> Vec<Bank> {
+    let mut v: Vec<Bank> = harmonic::ORDERS.map(Bank::ideal).to_vec();
+    v.extend(LANCZOS_ORDERS.map(Bank::lanczos));
+    v
+}
+
+/// The clock shapes of the energy sweep: the trapezoid, then [`banks`].
 pub fn shapes() -> Vec<Shape> {
     let mut v = vec![Shape::Trapezoid];
-    v.extend(harmonic::ORDERS.map(|n| Shape::Harmonic(Bank::ideal(n))));
+    v.extend(banks().into_iter().map(Shape::Harmonic));
     v
 }
 
@@ -192,16 +204,76 @@ pub fn run_all(tools: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::energy::Flow;
+
+    fn outcome(phase_delivered: f64, net: f64) -> Outcome {
+        let f = |d: f64, r: f64| Flow {
+            delivered: d,
+            returned: r,
+        };
+        let mut phases = vec![Flow::default(); 8];
+        phases[1] = f(phase_delivered, phase_delivered - net);
+        Outcome {
+            ops: 2,
+            phases,
+            data: f(1e-18, 0.0),
+            supply: f(0.0, 0.0),
+            clamps: f(2e-17, 2e-17),
+            swing_error: 0.0,
+            worst: String::new(),
+            track: None,
+            devices: None,
+            loads: 0.0,
+            transistors: 0,
+            points: 0,
+        }
+    }
+
+    #[test]
+    fn loss_against_the_trapezoid() {
+        let run = |shape: Shape, o: Outcome| Run {
+            family: Family::S2lal,
+            cell: CELL,
+            flavor: FLAVOR,
+            timing: Timing::new(VDD, 1e-8).with_shape(shape),
+            outcome: o,
+        };
+        let bank = Shape::Harmonic(Bank::ideal(9));
+        let r = Results {
+            energy: vec![
+                run(Shape::Trapezoid, outcome(4e-16, 8e-18)),
+                run(bank, outcome(4.4e-16, 1.1e-17)),
+            ],
+            ..Results::default()
+        };
+        // per op: trapezoid (8 + 1) / 2 = 4.5 aJ, bank (11 + 1) / 2 = 6 aJ;
+        // D = (400 + 20) / 2 = 210 aJ of power clock (phases and clamps)
+        let (de, f) = r.loss(&r.energy[1]).unwrap();
+        assert!((de - 1.5e-18).abs() < 1e-30, "{de}");
+        assert!((f - 1.5 / 210.0).abs() < 1e-12, "{f}");
+        assert_eq!(r.loss(&r.energy[0]).unwrap().0, 0.0);
+        let other = Run {
+            timing: Timing::new(VDD, 2e-8).with_shape(bank),
+            ..r.energy[1].clone()
+        };
+        assert!(r.loss(&other).is_none());
+    }
 
     #[test]
     fn sweep_shapes_and_regime() {
         let s = shapes();
-        assert_eq!(s.len(), 5);
+        assert_eq!(s.len(), 8);
         assert_eq!(s[0], Shape::Trapezoid);
         assert_eq!(s[4].label(), "N=11");
+        assert_eq!(s[6].label(), "N=9 Lanczos");
+        assert!(
+            crate::lal2_split::FIT_RAMPS
+                .iter()
+                .all(|r| RAMPS.contains(r))
+        );
         // the long ramps span the reference design's 1–10 MHz
         let f = |ramp: f64| 1.0 / Timing::new(VDD, ramp).cycle();
-        assert!((f(RAMPS[2]) - 10e6).abs() < 1.0 && (f(RAMPS[4]) - 1e6).abs() < 1e-3);
+        assert!((f(RAMPS[2]) - 10e6).abs() < 1.0 && (f(RAMPS[6]) - 1e6).abs() < 1e-3);
         let k = key(Family::Lal2, CELL, FLAVOR, &Timing::new(VDD, 1e-8));
         assert!(
             k.starts_with("slice2 2LAL buffer LVT 0.7 1e-8 Trapezoid"),

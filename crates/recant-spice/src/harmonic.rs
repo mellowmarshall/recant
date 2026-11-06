@@ -27,6 +27,10 @@
 //! shifted by `i` ticks; odd harmonics shifted by half a cycle change sign,
 //! so `φ̌_i = φ̂_{i+4}` still holds exactly, errors included.
 //!
+//! **Windowed bank.** [`Bank::lanczos`] scales each amplitude by the
+//! Lanczos factor `σ_k = sinc(πk/(N+2))` (issue #269 review): the same
+//! resonators, a smoother flat top (less ripple, slower edges).
+//!
 //! **Gibbs.** A truncated series rings on the flat tops and swings past the
 //! rails ([`extremes`]); the clock levels are not scaled (the bank's
 //! amplitudes are the trapezoid's), and the over/undershoot is reported.
@@ -67,6 +71,29 @@ impl Bank {
             phase_deg: [0.0; BANK],
             amp_pct: [0.0; BANK],
         }
+    }
+
+    /// The bank up to harmonic `n` with the Lanczos window: harmonic `k`'s
+    /// amplitude scaled by `σ_k = sinc(πk/(n+2))` (as an amplitude error of
+    /// `100 (σ_k − 1)` %).
+    pub fn lanczos(n: usize) -> Bank {
+        let mut b = Bank::ideal(n);
+        for k in (1..=n).step_by(2) {
+            let u = PI * k as f64 / (n + 2) as f64;
+            b.amp_pct[(k - 1) / 2] = 100.0 * (u.sin() / u - 1.0);
+        }
+        b
+    }
+
+    /// Whether this is [`Bank::lanczos`] of its order.
+    pub fn is_lanczos(&self) -> bool {
+        *self == Bank::lanczos(self.n)
+    }
+
+    /// Whether any resonator has a phase error (then the wave is no longer
+    /// exactly `½` at the ramp midpoints).
+    pub fn has_phase_error(&self) -> bool {
+        self.phase_deg.iter().any(|x| *x != 0.0)
     }
 
     /// The same bank with harmonic `k` given a phase error of `deg` degrees.
@@ -125,6 +152,32 @@ pub fn coefficient(rc: f64, k: usize) -> f64 {
     let u = kf * PI * rc;
     let sinc = if u == 0.0 { 1.0 } else { u.sin() / u };
     2.0 / (kf * PI) * sign * sinc
+}
+
+/// Samples of [`plateau_ripple`] and [`plateau_mean`].
+const PLATEAU_SAMPLES: usize = 2001;
+
+/// The normalized wave minus the high rail at `PLATEAU_SAMPLES` points of
+/// `|θ| ≤ half`.
+fn plateau(b: &Bank, rc: f64, half: f64) -> impl Iterator<Item = f64> + '_ {
+    let m = PLATEAU_SAMPLES;
+    (0..m).map(move |j| b.value(rc, -half + 2.0 * half * j as f64 / (m - 1) as f64) - 1.0)
+}
+
+/// RMS deviation of the normalized wave from the high rail over the middle
+/// two ticks of the high plateau (`|θ| ≤ π/4`; one tick is `π/4`), where
+/// the inputs of the next stage switch while this clock rests: the ripple
+/// the crowbar paths see. By symmetry the same on the low plateau.
+pub fn plateau_ripple(b: &Bank, rc: f64) -> f64 {
+    let s: f64 = plateau(b, rc, PI / 4.0).map(|x| x * x).sum();
+    (s / PLATEAU_SAMPLES as f64).sqrt()
+}
+
+/// Mean deviation of the normalized wave from the high rail over the
+/// trapezoid's whole flat top (`|θ| ≤ π/2 − π r/c`): negative where the
+/// bank sags below the rail near the plateau ends.
+pub fn plateau_mean(b: &Bank, rc: f64) -> f64 {
+    plateau(b, rc, PI / 2.0 - PI * rc).sum::<f64>() / PLATEAU_SAMPLES as f64
 }
 
 /// Samples per cycle of [`extremes`].
@@ -222,6 +275,56 @@ mod tests {
         }
         assert!(!b.is_ideal() && Bank::ideal(5).is_ideal());
         assert_eq!(Bank::ideal(11).harmonics().count(), BANK);
+    }
+
+    #[test]
+    fn phase_errors_shift_their_harmonic() {
+        // value(θ) − ideal(θ) = a_k [cos(kθ + φ) − cos(kθ)] for an error φ on
+        // harmonic k only
+        let (k, deg) = (3, 7.0);
+        let b = Bank::ideal(9).with_phase(k, deg);
+        let a = coefficient(RC, k);
+        for j in 0..40 {
+            let th = -3.0 + 0.15 * j as f64;
+            let want = a * ((k as f64 * th + deg.to_radians()).cos() - (k as f64 * th).cos());
+            let got = b.value(RC, th) - Bank::ideal(9).value(RC, th);
+            assert!((got - want).abs() < 1e-12, "{th}: {got} vs {want}");
+        }
+        assert!(b.has_phase_error() && !Bank::lanczos(9).has_phase_error());
+        // amplitude errors scale their term
+        let c = Bank::ideal(5).with_amplitude(5, 10.0);
+        let d = c.value(RC, 0.3) - Bank::ideal(5).value(RC, 0.3);
+        assert!((d - 0.1 * coefficient(RC, 5) * (1.5f64).cos()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn plateau_ripple_of_the_plain_series() {
+        // the review's mid-plateau rms ripple: 1.92 / 0.71 / 0.19 / 0.43 %
+        let got: Vec<f64> = ORDERS
+            .iter()
+            .map(|&n| 100.0 * plateau_ripple(&Bank::ideal(n), RC))
+            .collect();
+        for (g, w) in got.iter().zip([1.87, 0.71, 0.18, 0.38]) {
+            assert!((g - w).abs() < 0.01, "{got:?}");
+        }
+    }
+
+    #[test]
+    fn lanczos_window() {
+        // the review's factors at N = 9: −1.4, −11.8, −30.7, −54.5, −79.0 %
+        let b = Bank::lanczos(9);
+        let want = [-1.4, -11.8, -30.7, -54.5, -79.0];
+        for (got, w) in b.amp_pct.iter().zip(want) {
+            assert!((got - w).abs() < 0.05, "{got} vs {w}");
+        }
+        assert!(b.is_lanczos() && !Bank::ideal(9).is_lanczos());
+        // less flat-top ripple and less overshoot than the plain series
+        for n in [7, 9, 11] {
+            let (p, l) = (Bank::ideal(n), Bank::lanczos(n));
+            assert!(plateau_ripple(&l, RC) < plateau_ripple(&p, RC), "{n}");
+            assert!(plateau_mean(&l, RC) < plateau_mean(&p, RC), "{n}");
+            assert!(extremes(&l, RC).0 < extremes(&p, RC).0, "{n}");
+        }
     }
 
     #[test]

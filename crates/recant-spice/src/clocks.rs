@@ -92,6 +92,7 @@ impl Shape {
             Shape::Trapezoid => "trapezoid".into(),
             Shape::FlatTopSine => "sine".into(),
             Shape::Harmonic(b) if b.is_ideal() => format!("N={}", b.n),
+            Shape::Harmonic(b) if b.is_lanczos() => format!("N={} Lanczos", b.n),
             Shape::Harmonic(b) => format!("N={} err", b.n),
         }
     }

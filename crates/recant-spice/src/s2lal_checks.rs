@@ -34,7 +34,11 @@ fn col<'a>(t: &'a Table, name: &str) -> Result<&'a [f64], String> {
 
 /// Check the clock rails and the supply node over `cycles` cycles: each
 /// clock at the value of its waveform (`Vdd` or 0 for the trapezoid) at its
-/// peaks and troughs.
+/// peaks and troughs, and, independently of the waveform code, at `Vdd/2`
+/// at the midpoint of each of its ramps in tick `i` and `i + 4` (exact for
+/// the trapezoid, the ω + 3ω sinusoid and any odd-harmonic bank without
+/// phase errors, whose odd cosines vanish there; issue #269 review: a phase
+/// skewed in the waveform code moves this crossing).
 pub fn rails(tab: &Table, t: &Timing, cycles: usize) -> Result<(), String> {
     let time = col(tab, "time")?;
     let tol = RAIL_TOL * t.vdd;
@@ -56,6 +60,20 @@ pub fn rails(tab: &Table, t: &Timing, cycles: usize) -> Result<(), String> {
                     return Err(format!(
                         "clock {} at {got} V at {at:e} s, expected {want} V",
                         clocks::hat(i)
+                    ));
+                }
+            }
+            if matches!(t.shape, Shape::Harmonic(b) if b.has_phase_error()) {
+                continue;
+            }
+            for k in [i, i + TICKS / 2] {
+                let at = base + (k as f64 * t.tick() + 0.5 * t.ramp).rem_euclid(t.cycle());
+                let got = energy::interp(time, v, at);
+                if (got - 0.5 * t.vdd).abs() > tol {
+                    return Err(format!(
+                        "clock {} at {got} V at {at:e} s, the midpoint of its ramp in tick {}",
+                        clocks::hat(i),
+                        k % TICKS
                     ));
                 }
             }

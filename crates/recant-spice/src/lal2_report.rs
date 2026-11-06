@@ -9,11 +9,11 @@ use crate::lal2::{self, Family};
 use crate::lal2_sweep::{self as sw, Results, Run};
 use crate::s2lal::Cell;
 
-fn ns(x: f64) -> String {
+pub(crate) fn ns(x: f64) -> String {
     format!("{}", (x * 1e12).round() / 1e3)
 }
 
-fn aj(x: f64) -> String {
+pub(crate) fn aj(x: f64) -> String {
     format!("{:.2}", x * 1e18)
 }
 
@@ -25,7 +25,7 @@ fn mark(r: &Run) -> &'static str {
     }
 }
 
-fn header(out: &mut String, cols: &[String]) {
+pub(crate) fn header(out: &mut String, cols: &[String]) {
     let _ = writeln!(out, "| {} |", cols.join(" | "));
     let _ = writeln!(out, "|{}", "---|".repeat(cols.len()));
 }
@@ -43,23 +43,22 @@ fn shape_section(out: &mut String) {
     let rc = t.ramp / t.cycle();
     let _ = writeln!(
         out,
-        "## Harmonic clock shape\n\nEach phase is the 8-phase trapezoid (ramp = 0.8 tick, ramp/cycle = {rc:.2}) truncated to its odd harmonics up to Nω, `x = ½ + Σ a_k cos(kθ)`, `a_k = (2/kπ)(−1)^((k−1)/2) sinc(kπ r/c)`, one resonator per harmonic; the fundamental is the cycle (8 ticks). Levels are not scaled: the truncated series rings (Gibbs) and swings past both rails by the same amount. RMS error: against the trapezoid over a cycle, fraction of the swing.\n"
+        "## Harmonic clock shapes\n\nEach phase is the 8-phase trapezoid (ramp = 0.8 tick, ramp/cycle = {rc:.2}) synthesized from its odd harmonics up to Nω, one resonator per harmonic; the fundamental is the cycle (8 ticks). **Plain**: the truncated Fourier series, `x = ½ + Σ a_k cos(kθ)`, `a_k = (2/kπ)(−1)^((k−1)/2) sinc(kπ r/c)`. **Lanczos**: the same resonators with each amplitude scaled by `σ_k = sinc(πk/(N+2))`. Levels are not scaled. Mid-plateau ripple: rms deviation from the rail over the middle two ticks of a plateau; plateau mean: mean deviation over the whole flat top (negative = sags below the rail); rms error: against the trapezoid over a cycle. All in % of the swing.\n"
     );
     header(
         out,
         &[
-            "N",
+            "bank",
             "resonators",
-            "a_N",
-            "overshoot above Vdd",
-            "undershoot below 0",
+            "overshoot",
+            "mid-plateau ripple",
+            "plateau mean",
             "rms error",
         ]
         .map(String::from),
     );
-    for n in harmonic::ORDERS {
-        let b = Bank::ideal(n);
-        let (hi, lo) = harmonic::extremes(&b, rc);
+    for b in sw::banks() {
+        let (hi, _) = harmonic::extremes(&b, rc);
         let m = 4096;
         let rms = (0..m)
             .map(|j| {
@@ -71,11 +70,12 @@ fn shape_section(out: &mut String) {
             / m as f64;
         let _ = writeln!(
             out,
-            "| {n} | {} | {:+.4} | {:.2}% | {:.2}% | {:.2}% |",
+            "| {} | {} | {:.2}% | {:.2}% | {:+.2}% | {:.2}% |",
+            Shape::Harmonic(b).label(),
             b.harmonics().count(),
-            harmonic::coefficient(rc, n),
             100.0 * (hi - 1.0),
-            -100.0 * lo,
+            100.0 * harmonic::plateau_ripple(&b, rc),
+            100.0 * harmonic::plateau_mean(&b, rc),
             100.0 * rms.sqrt()
         );
     }
@@ -124,28 +124,22 @@ fn energy_section(out: &mut String, r: &Results) {
         sw::VDD
     );
     let shapes = sw::shapes();
-    let mut cols = vec!["ramp (ns)".to_string(), "f (MHz)".into()];
     for fam in Family::ALL {
-        cols.extend(
-            shapes
-                .iter()
-                .map(|s| format!("{} {}", fam.name(), s.label())),
-        );
-    }
-    header(out, &cols);
-    for ramp in sw::RAMPS {
-        let t = Timing::new(sw::VDD, ramp);
-        let mut row = vec![ns(ramp), format!("{:.1}", 1e-6 / t.cycle())];
-        for fam in Family::ALL {
+        let mut cols = vec![format!("{} ramp (ns)", fam.name()), "f (MHz)".into()];
+        cols.extend(shapes.iter().map(Shape::label));
+        header(out, &cols);
+        for ramp in sw::RAMPS {
+            let t = Timing::new(sw::VDD, ramp);
+            let mut row = vec![ns(ramp), format!("{:.1}", 1e-6 / t.cycle())];
             for s in &shapes {
                 row.push(r.energy_at(fam, s, ramp).map_or("–".into(), |x| {
                     format!("{}{}", aj(x.outcome.per_op()), mark(x))
                 }));
             }
+            let _ = writeln!(out, "| {} |", row.join(" | "));
         }
-        let _ = writeln!(out, "| {} |", row.join(" | "));
+        let _ = writeln!(out);
     }
-    let _ = writeln!(out);
 }
 
 fn leakage_section(out: &mut String, r: &Results) {
@@ -181,11 +175,12 @@ fn leakage_section(out: &mut String, r: &Results) {
 fn loss_section(out: &mut String, r: &Results) {
     let _ = writeln!(
         out,
-        "## Waveform/crowbar loss [SIM] (#142 placeholder row)\n\nΔE = E(harmonic) − E(trapezoid) per operation at the same timing; D = energy the power clock (8 phases, plus the 2LAL helper clamps `{}`…) delivers per cycle with the trapezoid; ΔE/D is the loss as a fraction of the circulating clock energy. Harness uncertainty ±0.05% of D. Each entry: ΔE (aJ) / ΔE/D (%).\n",
+        "## Waveform loss [SIM] (#142 placeholder row)\n\nΔE = E(bank) − E(trapezoid) per operation at the same timing; D = energy the power clock (8 phases, plus the 2LAL helper clamps `{}`…) delivers per cycle with the trapezoid; each entry ΔE/D, signed (negative: the bank costs less than the trapezoid). D includes the cells' leakage fed by the clocks (it grows with the cycle) and is for a 3-gate buffer load with no wire capacitance. The data drivers and the 2LAL helper clamps are ideal sources (their own generators are not modelled). Harness uncertainty ±0.05% of D. The parts of the loss are in the next section; a single fraction does not describe it.\n",
         lal2::clamp(1)
     );
+    let banks = sw::banks();
     let mut cols = vec!["family".to_string(), "ramp (ns)".into(), "D (aJ)".into()];
-    cols.extend(harmonic::ORDERS.map(|n| format!("N={n}")));
+    cols.extend(banks.iter().map(|b| Shape::Harmonic(*b).label()));
     header(out, &cols);
     for fam in Family::ALL {
         for ramp in sw::RAMPS {
@@ -194,13 +189,12 @@ fn loss_section(out: &mut String, r: &Results) {
             };
             let d = base.outcome.power_clock().delivered / base.outcome.ops as f64;
             let mut row = vec![fam.name().to_string(), ns(ramp), aj(d)];
-            for n in harmonic::ORDERS {
-                let s = Shape::Harmonic(Bank::ideal(n));
+            for b in &banks {
                 row.push(
-                    r.energy_at(fam, &s, ramp)
+                    r.energy_at(fam, &Shape::Harmonic(*b), ramp)
                         .and_then(|x| {
                             r.loss(x)
-                                .map(|(de, f)| format!("{} / {:.3}%{}", aj(de), 100.0 * f, mark(x)))
+                                .map(|(_, f)| format!("{:+.3}%{}", 100.0 * f, mark(x)))
                         })
                         .unwrap_or("–".into()),
                 );
@@ -266,5 +260,6 @@ pub fn render(r: &Results) -> String {
     energy_section(&mut out, r);
     leakage_section(&mut out, r);
     loss_section(&mut out, r);
+    crate::lal2_report_split::render(&mut out, r);
     out
 }

@@ -118,7 +118,9 @@ fn harmonic_harness_matches_the_rc_closed_form() {
 /// transistor terminal and load within 1e-6 of the net. The S2LAL crowbar
 /// runs from the supply through a hold PMOS and a T-gate into a clock, and
 /// the 2LAL one from a clock through a clamp to ground: an account that
-/// left a source out would not balance.
+/// left a source out would not balance. The outputs stay within the swing
+/// tolerance, and the clock rails pass the bench's independent check (each
+/// clock at `Vdd/2` at its ramp midpoints), which a skewed phase fails.
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn energy_is_conserved_with_harmonic_clocks() {
@@ -139,6 +141,9 @@ fn energy_is_conserved_with_harmonic_clocks() {
                 o.clamps.net()
             );
             assert!(res.abs() < 1e-6);
+            // function under the bank too (and the bench's clock check:
+            // every clock crosses Vdd/2 at its ramp midpoints)
+            assert!(o.functional(), "{}", o.worst);
         }
     }
 }

@@ -36,7 +36,8 @@
 //!
 //! Control flow (the branches and come-froms, the calls, the entry and exit
 //! code and the stack) is checked after it, against the flow template
-//! instances ([`crate::backend_flow`]).
+//! instances ([`crate::backend_flow`]); each placed pair rests on the lemma
+//! of its canonical placement ([`crate::backend_place`]).
 
 use crate::backend_flow::{BlockFacts, Facts, Placed};
 use crate::backend_rules::words;
@@ -63,8 +64,11 @@ pub struct Report {
     pub spans: BTreeMap<u32, Span>,
     /// The flow template instances checked.
     pub flows: usize,
-    /// The placed flow instances whose paths the check relies on
-    /// ([`crate::backend_rules::flow_lemma`]).
+    /// The placed pairs (and long calls) of the program, whose paths the
+    /// simulation runs as their lemmas say ([`crate::backend_flow::jumps`]).
+    pub flow_placed: BTreeSet<Placed>,
+    /// Their canonical instances, whose lemmas the check relies on
+    /// ([`crate::backend_rules::flow_lemma`], [`crate::backend_place`]).
     pub flow_lemmas: BTreeSet<Placed>,
     /// What the straight-line check found of each block, which the flow
     /// check composes ([`crate::backend_flow::check`]).
@@ -176,9 +180,10 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
             ck.used
         ));
     }
-    let (n, lemmas) = crate::backend_flow::check(m, p, &targets, &ck.facts)?;
+    let (n, placed) = crate::backend_flow::check(m, p, &targets, &ck.facts)?;
     ck.out.flows = n;
-    ck.out.flow_lemmas = lemmas;
+    ck.out.flow_lemmas = crate::backend_place::lemmas(&placed, &p.program.machine.prog)?;
+    ck.out.flow_placed = placed;
     ck.out.facts = ck.facts;
     ck.out.targets = targets;
     Ok(ck.out)

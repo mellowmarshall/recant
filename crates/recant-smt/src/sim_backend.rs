@@ -92,7 +92,7 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
         name,
         mode,
         &r.spans,
-        &crate::backend_flow::jumps(&r.flow_lemmas),
+        &crate::backend_flow::jumps(&r.flow_placed),
     )?;
     let lemma = |l: Result<Certificate, String>| l.map_err(BackendError::Mismatch);
     for i in &r.lemmas {

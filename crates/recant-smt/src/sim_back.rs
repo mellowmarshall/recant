@@ -183,8 +183,8 @@ impl Hook for Back<'_> {
             if !fresh && self.cuts.contains(&pc) {
                 return Ok(At::Cut);
             }
-            if let Some(j) = self.landings.get(&(pc, m.br)) {
-                return Ok(At::Replace(undone(m, j)));
+            if let Some(r) = undone(self.landings, pc, m) {
+                return Ok(At::Replace(r));
             }
             // `effect` needs BR 0 (`Place::clean`)
             let undone = match self.spans.get(&pc) {

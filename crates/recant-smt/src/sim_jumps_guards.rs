@@ -5,7 +5,7 @@
 //! by word, a path is taken forward only from BR 0, and backward only from
 //! the BR it ends with.
 
-use super::{Jumps, Landings, jumped, jumps, landings, undone};
+use super::{Jumps, Landings, grouped, jumped, jumps, landings, undone};
 use crate::backend_flow::{Placed, Reach};
 use crate::pisa::{Mach, Why};
 use crate::pisa_hook::Replaced;
@@ -183,13 +183,47 @@ fn a_path_is_taken_forward_only_from_br_0_and_stops_as_stated() {
 #[test]
 fn a_path_is_undone_to_its_start_with_br_0() {
     let j = (r3(), vec![(When::NonZero, 10), (When::Zero, 20)]);
-    let mut m = Mach::new(21, vec![Val::C(0); 32]);
+    let l: Landings = [((21, 7), j)].into_iter().collect();
+    let mut m = Mach::new(14, vec![Val::C(0); 32]);
     m.regs[3] = Val::T("x".to_string());
     m.br = 7;
-    let out = outcomes(&undone(&m, &j));
+    let out = outcomes(&undone(&l, 21, &m).expect("an end at BR 7"));
     assert_eq!(out.len(), 2);
     assert!(out[0].0.contains("not") && out[0].1.is_none());
     assert_eq!((out[0].2, out[0].3), (10, 0));
     assert!(!out[1].0.contains("not") && out[1].1.is_none());
     assert_eq!((out[1].2, out[1].3), (20, 0));
+    // the end is at its PC and BR: not at another BR
+    m.br = 0;
+    assert!(undone(&l, 21, &m).is_none());
+}
+
+#[test]
+fn a_far_entry_s_stops_are_undone_by_their_br() {
+    // far-entry: s at 10; sk 20, t 21, n 22, sf 23, h 24
+    let labels = ["s", "t", "n", "h", "sk", "sf"].map(String::from).to_vec();
+    let pl = Placed {
+        inst: FlowInst::of("far-entry", vec![Reg::from_bits(3)], labels, 0),
+        at: vec![10, 20],
+        outside: Vec::new(),
+    };
+    let l = back(&[pl]);
+    // from its jump the zero case stops at h with BR h - n; from sk the
+    // other case stops at h with BR 0
+    assert_eq!(l.get(&(24, 2)), Some(&(r3(), vec![(When::Zero, 10)])));
+    assert_eq!(l.get(&(24, 0)), Some(&(r3(), vec![(When::NonZero, 20)])));
+    assert_eq!(
+        l.get(&(25, 0)),
+        Some(&(r3(), vec![(When::NonZero, 10), (When::Zero, 20)]))
+    );
+    assert_eq!(l.len(), 3);
+}
+
+#[test]
+fn a_start_with_one_case_runs_word_by_word() {
+    // one path from a start, `NonZero` alone: it does not cover a zero
+    // register, so forward it is left out; backward an end may have one
+    let one = || [(10u32, (r3(), When::NonZero, land(21)))].into_iter();
+    assert!(grouped(one(), true).is_empty());
+    assert_eq!(grouped(one(), false).len(), 1);
 }

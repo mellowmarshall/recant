@@ -283,7 +283,8 @@ fn backend_flow_lemmas_are_proved() {
 /// (#233): a `cond-jump`'s fall-through said to stop (the run goes on), a
 /// `cond-entry`'s stops with the wrong BR (0 from its jump, its jump's
 /// offset from the fall-through), and a `far-entry`'s stop at the wrong
-/// come-from or with another branch's offset.
+/// come-from (with its BR wrong too, or right) or with another branch's
+/// offset.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn wrong_flow_templates_are_refuted() {
@@ -293,7 +294,7 @@ fn wrong_flow_templates_are_refuted() {
     lemmas.extend(flows(&far).1);
     let z3 = crate::support::z3();
     let come = |at, via| To::Come { at, via };
-    let wrongs: [(&str, usize, To); 8] = [
+    let wrongs: [(&str, usize, To); 9] = [
         ("cond-jump", 0, To::Land(0, 1)),
         ("cond-entry", 1, To::Land(1, 1)),
         ("jump", 0, To::Land(1, 2)),
@@ -302,6 +303,7 @@ fn wrong_flow_templates_are_refuted() {
         ("cond-entry", 3, come((1, 0), Some((0, 0)))),
         ("far-entry", 1, come((1, 1), Some((0, 0)))),
         ("far-entry", 1, come((1, 4), Some((1, 0)))),
+        ("far-entry", 3, come((1, 3), None)),
     ];
     for (name, path, to) in wrongs {
         let pl = lemmas

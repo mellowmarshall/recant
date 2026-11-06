@@ -189,16 +189,17 @@ pub(crate) fn jumped(m: &Mach, (c, paths): &Cases<Reach>) -> Option<Vec<(Cond, R
     Some(out.collect())
 }
 
-/// Backward: the outcomes of the paths `j` that end where `m` is (its PC
-/// and BR, the table's key), each under its case: the machine at the
-/// path's start, BR 0.
-pub(crate) fn undone(m: &Mach, (c, paths): &Cases<u32>) -> Vec<(Cond, Replaced)> {
+/// Backward: the outcomes of the paths of `landings` that end where `m`
+/// is (the path's own PC `pc`, and `m`'s BR), each under its case: the
+/// machine at the path's start, BR 0. `None` when no path ends there.
+pub(crate) fn undone(landings: &Landings, pc: u32, m: &Mach) -> Option<Vec<(Cond, Replaced)>> {
+    let (c, paths) = landings.get(&(pc, m.br))?;
     let out = paths.iter().map(|(when, start)| {
         let mut back = m.clone();
         (back.pc, back.br) = (*start, 0);
         (case(m, *c, *when), Replaced::Run(back))
     });
-    out.collect()
+    Some(out.collect())
 }
 
 #[cfg(test)]

@@ -131,7 +131,7 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
     let mut g = f.clone();
     while let Some(lp) = unroll::outermost(&g)? {
         let block = g.blocks[lp.header].label.clone();
-        let times = bound::bound(&g, &lp).ok_or_else(|| Error::Unstructured {
+        let (times, steps) = bound::bound(&g, &lp).ok_or_else(|| Error::Unstructured {
             func: f.name.clone(),
             msg: format!(
                 "a loop of more than one block (`%{}` jumps back to `%{block}`) with no trip-count bound the lifter can state ({RULES})",
@@ -140,7 +140,11 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
         })?;
         g = unroll::unroll(&g, &lp, times)?;
         sized(&g, &f.name)?;
-        plan.push(Unrolled { block, times });
+        plan.push(Unrolled {
+            block,
+            times,
+            steps,
+        });
     }
     loop {
         let mut g = f.clone();
@@ -169,7 +173,7 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
             if unroll::original(&block) != base || plan.iter().any(|u| u.block == block) {
                 continue;
             }
-            let Some(times) = bound::bound(&g, &lp) else {
+            let Some((times, steps)) = bound::bound(&g, &lp) else {
                 return Err(Error::NotInPlace {
                     func: func.clone(),
                     line: *line,
@@ -179,7 +183,11 @@ pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
                 });
             };
             found = true;
-            plan.push(Unrolled { block, times });
+            plan.push(Unrolled {
+                block,
+                times,
+                steps,
+            });
         }
         if !found {
             return Err(Error::NotInPlace {

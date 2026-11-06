@@ -16,6 +16,7 @@ pub mod rules;
 pub mod unroll;
 pub mod walk;
 
+pub use bound::Steps;
 pub use embed::{FUEL, Lifted, Stats, lift};
 pub use error::Error;
 pub use unroll::Unrolled;

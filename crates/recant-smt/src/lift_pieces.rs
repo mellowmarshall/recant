@@ -41,7 +41,10 @@ pub const SPLIT_RLIMIT: u64 = 50_000_000;
 /// The resource limit to try `c` at, for the caller's `rlimit`: a piece
 /// with halves at most [`SPLIT_RLIMIT`]; anything else at `rlimit`.
 pub(crate) fn limit(c: &Certificate, rlimit: u64) -> u64 {
-    match c.refine.as_deref().and_then(|r| r.piece.halves()) {
+    match c.refine.as_deref().and_then(|r| match r {
+        Refine::Piece(p) => p.piece.halves(),
+        Refine::Steps(_) => None,
+    }) {
         Some(_) => rlimit.min(SPLIT_RLIMIT),
         None => rlimit,
     }
@@ -110,10 +113,23 @@ pub fn tops(w: u32) -> Vec<Piece> {
         .collect()
 }
 
-/// What a piece's certificate is made of ([`Certificate::refine`]): its
-/// halves are made from it when it is undecided.
+/// What an undecided bound certificate is refined by
+/// ([`Certificate::refine`]): a piece's halves ([`split`]), or, for the
+/// bound by per-step facts (`crate::lift_steps`), the bound lemma it
+/// falls back to.
+#[derive(Clone, Debug)]
+pub enum Refine {
+    /// A piece of the bound in pieces.
+    Piece(Part),
+    /// The bound by steps: when it is not proved, its verdict is this
+    /// certificate's.
+    Steps(Certificate),
+}
+
+/// What a piece's certificate is made of: its halves are made from it
+/// when it is undecided.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refine {
+pub struct Part {
     /// The premises' text (the function's encoding and preconditions).
     premises: String,
     /// The query's text before the piece: the premises again.
@@ -134,7 +150,7 @@ pub struct Refine {
 /// The query: the premises, `(check-sat)`, `(reset)`, then `script` with
 /// `asserts` and `(check-sat)` (as `crate::cert::two_checks`), its bytes
 /// charged (recant-meter).
-fn query(premises: &str, script: &str, asserts: &[String]) -> String {
+pub(crate) fn query(premises: &str, script: &str, asserts: &[String]) -> String {
     let mut q = format!("{premises}(check-sat)\n(reset)\n{script}");
     for a in asserts {
         q += &format!("(assert {a})\n");
@@ -146,7 +162,7 @@ fn query(premises: &str, script: &str, asserts: &[String]) -> String {
 
 /// The certificate of the piece `r.piece`: no run in it goes past the
 /// last iteration.
-fn piece(r: Refine) -> Certificate {
+fn piece(r: Part) -> Certificate {
     let at = r.piece.term(&r.x, r.w);
     Certificate {
         claim: Claim::LiftBound,
@@ -154,7 +170,7 @@ fn piece(r: Refine) -> Certificate {
         query: query(&r.premises, &r.script, &[at, r.beyond.clone()]),
         inputs: r.inputs.clone(),
         lemmas: Vec::new(),
-        refine: Some(Box::new(r)),
+        refine: Some(Box::new(Refine::Piece(r))),
     }
 }
 
@@ -183,7 +199,10 @@ fn coverage(name: &str, w: u32, whole: Option<Piece>, parts: &[Piece]) -> Certif
 /// The pieces of the certificates `cs` (those that are pieces).
 fn pieces_of(cs: &[Certificate]) -> Vec<Piece> {
     cs.iter()
-        .filter_map(|c| c.refine.as_ref().map(|r| r.piece))
+        .filter_map(|c| match c.refine.as_deref() {
+            Some(Refine::Piece(r)) => Some(r.piece),
+            _ => None,
+        })
         .collect()
 }
 
@@ -196,7 +215,7 @@ pub fn bound(premises: &Script, beyond: &str, x: &str, w: u32, name: &str) -> Ce
     let lemmas: Vec<Certificate> = tops(w)
         .into_iter()
         .map(|p| {
-            piece(Refine {
+            piece(Part {
                 premises: premises.text().to_string(),
                 script: premises.text().to_string(),
                 beyond: beyond.to_string(),
@@ -216,13 +235,15 @@ pub fn bound(premises: &Script, beyond: &str, x: &str, w: u32, name: &str) -> Ce
 /// halves' certificates, then the claim that their pieces cover it.
 /// `None` when `c` is no piece, or its piece has no halves.
 pub fn split(c: &Certificate) -> Option<Vec<Certificate>> {
-    let r = c.refine.as_deref()?;
+    let Some(Refine::Piece(r)) = c.refine.as_deref() else {
+        return None;
+    };
     let mut out: Vec<Certificate> = r
         .piece
         .halves()?
         .into_iter()
         .map(|h| {
-            piece(Refine {
+            piece(Part {
                 piece: h,
                 ..r.clone()
             })
@@ -235,12 +256,21 @@ pub fn split(c: &Certificate) -> Option<Vec<Certificate>> {
 /// `cert`'s verdict `v`, or, when `cert` is a piece undecided there, the
 /// verdict of its halves and their coverage ([`split`]), each decided by
 /// `prove` at once: proved when each is; refuted when a half is (its
-/// counterexample is the claim's); else undecided.
+/// counterexample is the claim's); else undecided. A bound by steps
+/// (`crate::lift_steps`) that is not proved gets its fallback's verdict.
 pub(crate) fn by_halves(
     cert: &Certificate,
     v: Verdict,
     prove: impl Fn(&Certificate) -> Result<Verdict, String> + Sync,
 ) -> Result<Verdict, String> {
+    if let Some(Refine::Steps(fallback)) = cert.refine.as_deref() {
+        if v.outcome == Outcome::Proved {
+            return Ok(v);
+        }
+        let mut w = prove(fallback)?;
+        w.secs += v.secs;
+        return Ok(w);
+    }
     let Outcome::Unknown(_) = &v.outcome else {
         return Ok(v);
     };
@@ -306,7 +336,7 @@ mod tests {
             .find(|l| {
                 l.refine
                     .as_ref()
-                    .is_some_and(|r| r.piece == Piece::Top { k: 3, len: 0, m: 0 })
+                    .is_some_and(|r| matches!(r.as_ref(), super::Refine::Piece(p) if p.piece == Piece::Top { k: 3, len: 0, m: 0 }))
             })
             .expect("the piece");
         let parts = super::split(piece).expect("halves");
@@ -352,5 +382,39 @@ mod tests {
             matches!(combined([u(), r(), Proved]), Refuted(_)),
             "refuted beside undecided"
         );
+    }
+
+    /// A bound by steps (#241): its own verdict when proved; else its
+    /// fallback's, whatever that is (a refutation stays one).
+    #[test]
+    fn a_bound_by_steps_falls_back_when_not_proved() {
+        use super::Refine;
+        use Outcome::{Proved, Refuted, Unknown};
+        let fallback = bound(&Script::new(), "true", "x", 8, "t");
+        let steps = Certificate {
+            refine: Some(Box::new(Refine::Steps(fallback))),
+            ..bound(&Script::new(), "true", "x", 8, "s")
+        };
+        let back = |o: Outcome| {
+            move |c: &Certificate| {
+                assert!(c.name.contains("lift-bound t"), "{}", c.name);
+                Ok(verdict(o.clone()))
+            }
+        };
+        let got = |v: Outcome, fb: Outcome| {
+            by_halves(&steps, verdict(v), back(fb))
+                .expect("ran")
+                .outcome
+        };
+        assert_eq!(got(Proved, Unknown("u".into())), Proved);
+        assert!(matches!(
+            got(Unknown("u".into()), Refuted(vec![])),
+            Refuted(_)
+        ));
+        assert!(matches!(
+            got(Unknown("u".into()), Unknown("v".into())),
+            Unknown(_)
+        ));
+        assert_eq!(got(Unknown("u".into()), Proved), Proved);
     }
 }

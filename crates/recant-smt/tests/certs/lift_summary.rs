@@ -115,6 +115,7 @@ fn bound(f: &Func, l: &Lifted, times: usize, range: Option<Range>) -> (Outcome, 
     let stated = [Unrolled {
         block: l.unrolled[0].block.clone(),
         times,
+        steps: None,
     }];
     let un = llvm_unroll::by(f, &stated).expect("unrolls");
     let mut s = llvm_summary::summarized(&un);

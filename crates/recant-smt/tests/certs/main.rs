@@ -28,6 +28,7 @@ mod optimized;
 mod pisa;
 mod proofs;
 mod refused;
+mod ret_reader;
 mod rewrite;
 mod rules;
 mod segments;

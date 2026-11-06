@@ -15,6 +15,16 @@
 //!   variable 0; and run backward (R-MIR `uncall`) from that end, it ends
 //!   with the start again: the program maps the inputs to the results
 //!   and the results back to the inputs.
+//!
+//! **The backward part is a stated redundancy.** R-MIR's inverse law
+//! (core's inverse theorem; the `invert` certificate proves it for every
+//! lifted program, `proofs::invert_certificates_on_the_real_programs`)
+//! says that a backward run from the end of any forward run that ends
+//! gives that run's start. So the backward claim follows from the forward
+//! run ending, which the claim already holds, and no program can refute it
+//! alone: dropping it weakens nothing this certificate decides. It is kept
+//! so that the query states the consuming contract whole (`x → f(x)` and
+//! back), not only its forward half.
 
 use crate::cert::{Certificate, Claim, LiftError, two_checks};
 use crate::llvm_bv::LlvmError;
@@ -60,33 +70,45 @@ fn claim(contract: Contract) -> &'static str {
     }
 }
 
-/// The lift certificate of lifted `main` of `c` with the store and
-/// contract `io` against the LLVM function `f`.
-pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, LiftError> {
-    let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
+/// The rule of the store and output map, for both lift certificates
+/// (this one and `lift-sim`, [`crate::sim_lift`]): the inputs have the
+/// LLVM parameters' widths; there is one output variable per LLVM result
+/// word, no two the same, each among the `vars` store variables, and,
+/// under the copy contract, after the inputs (an output is never an
+/// input). A claim over a map that breaks it could drop a result word or
+/// leave a variable out of the "every other variable" claim.
+pub(crate) fn io_rule(f: &Func, io: &Io, vars: usize) -> Result<(), String> {
     let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
     if widths != io.inputs || f.rets.len() != io.outputs.len() {
-        return Err(refused(format!(
+        return Err(format!(
             "the LLVM signature has widths {widths:?} -> {:?}, the lifted program {:?} -> {} words",
             f.rets,
             io.inputs,
             io.outputs.len()
-        )));
+        ));
     }
-    let (n, vars) = (io.inputs.len(), c.module().vars.len());
     let mut seen = io.outputs.to_vec();
     seen.sort_unstable();
     seen.dedup();
     let first = match io.contract {
-        Contract::Copy => n,
+        Contract::Copy => io.inputs.len(),
         Contract::Consume => 0,
     };
     if seen.len() != io.outputs.len() || io.outputs.iter().any(|o| *o < first || *o >= vars) {
-        return Err(refused(format!(
+        return Err(format!(
             "output variables {:?} are not distinct among variables {first}..{vars}",
             io.outputs
-        )));
+        ));
     }
+    Ok(())
+}
+
+/// The lift certificate of lifted `main` of `c` with the store and
+/// contract `io` against the LLVM function `f`.
+pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, LiftError> {
+    let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
+    let vars = c.module().vars.len();
+    io_rule(f, io, vars).map_err(refused)?;
     let mut s = Script::new();
     s.comment(&format!(
         "recant-smt lift certificate: {name}\nclaim: {}\nthe first check-sat (the premises) must be sat, the second unsat",

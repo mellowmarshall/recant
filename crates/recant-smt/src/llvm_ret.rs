@@ -73,9 +73,14 @@ pub(crate) struct Writes {
 }
 
 impl Writes {
-    /// Does the block write a result word?
-    pub(crate) fn any(&self) -> bool {
-        !(self.aggs.is_empty() && self.geps.is_empty() && self.stores.is_empty())
+    /// What result write the block holds, if any (for a refusal).
+    pub(crate) fn what(&self) -> Option<&'static str> {
+        match () {
+            _ if !self.stores.is_empty() => Some("a store into the return slot"),
+            _ if !self.geps.is_empty() => Some("a pointer into the return slot"),
+            _ if !self.aggs.is_empty() => Some("a field of the returned aggregate set"),
+            _ => None,
+        }
     }
 
     /// The byte offset of pointer operand `p` (`ptr %x`) into `slot`.
@@ -121,8 +126,11 @@ impl Writes {
                 let k: usize = k.trim().parse().map_err(|_| "field index")?;
                 let (ty, v) = v.trim().split_once(' ').ok_or("insertvalue operand")?;
                 let w = width(ty)?;
-                if ws.get(k) != Some(&w) || fields[k].replace(arg(v, w)?).is_some() {
-                    return Err(format!("field {k} set twice or of another width"));
+                if ws.get(k) != Some(&w) {
+                    return Err(format!("field {k} is not an i{w} of the aggregate"));
+                }
+                if fields[k].replace(arg(v, w)?).is_some() {
+                    return Err(format!("field {k} is set twice"));
                 }
                 self.aggs.insert(n.to_string(), fields);
                 Ok(true)
@@ -193,15 +201,21 @@ impl Writes {
                 let mut next = 0u64;
                 for (at, w, _) in &st {
                     let size = u64::from(*w / 8);
-                    if *at != next || size == 0 || at % size != 0 {
-                        return Err(format!(
-                            "the return slot's word at byte {at}: a gap, padding or an overlap"
-                        ));
+                    if *at < next {
+                        return Err(format!("the return slot's words overlap at byte {at}"));
+                    }
+                    if *at > next {
+                        return Err(format!("the return slot has a gap at bytes {next}..{at}"));
+                    }
+                    if size == 0 || at % size != 0 {
+                        return Err(format!("the return slot's word at byte {at} is misaligned"));
                     }
                     next = at + size;
                 }
                 if next != u64::from(*bytes) {
-                    return Err(format!("a return slot of {bytes} bytes, {next} written"));
+                    return Err(format!(
+                        "the return slot is not covered: {bytes} bytes, {next} written"
+                    ));
                 }
                 let ws = st.iter().map(|(_, w, _)| *w).collect();
                 Ok((Term::Ret(st.into_iter().map(|(_, _, v)| v).collect()), ws))

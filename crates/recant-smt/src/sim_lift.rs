@@ -75,13 +75,8 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
     // the loops the lifter states it unrolled, unrolled by the checker
     let unrolled = crate::llvm_unroll::by(f, &l.unrolled).map_err(refused)?;
     let f = &unrolled;
-    let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
-    if widths != l.inputs || f.rets != l.out_widths {
-        return Err(refused(format!(
-            "the LLVM signature has widths {widths:?} -> {:?}, the lifted program {:?} -> {:?}",
-            f.rets, l.inputs, l.out_widths
-        )));
-    }
+    crate::cert_lift::io_rule(f, &crate::cert_lift::Io::of(l), l.module.vars.len())
+        .map_err(refused)?;
     // the claim excludes `SAssert` only: `SCheck` cannot happen on a
     // checked module (core law L3)
     l.checked()

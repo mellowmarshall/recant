@@ -145,3 +145,99 @@ fn near_misses_of_the_consuming_contract_are_refused() {
     swap.contract = Contract::Copy;
     refused(&f, &swap, "output");
 }
+
+/// `l`, lifted under the copy contract with `k` result words, as its
+/// compute half alone (`C`, with no copy and no uncompute half, the store
+/// cut to the inputs) stated consuming with the output map `outputs`: a
+/// program the lifter never emits, built to reach the checks after the
+/// walk.
+fn c_alone(l: &Lifted, outputs: Vec<usize>) -> Lifted {
+    let mut c = l.clone();
+    let k = l.outputs.len();
+    let body = &mut c.program.procs[0].body;
+    body.truncate((body.len() - k) / 2);
+    c.program.vars.truncate(l.inputs.len());
+    c.module = recant_mir::lower::lower(&c.program).expect("lowers");
+    c.contract = Contract::Consume;
+    c.outputs = outputs;
+    c
+}
+
+/// The checks after the structural walk, each reached by its own near
+/// miss: a word held twice, a store larger than the inputs, and a copy
+/// program whose outputs are not the variables after the inputs in order.
+#[test]
+fn near_misses_after_the_walk_are_refused() {
+    let refused = |f: &Func, l: &Lifted, want: &str| {
+        let e = lift_struct::check(f, l).expect_err("refused");
+        assert!(e.contains(want), "{want:?} not in {e:?}");
+    };
+    // `twice` as `C` alone (`a + b` updates `b` in place), `c` named for
+    // words 1 and 2
+    let (f, twice) = both(outputs_ir(), "outputs::twice", false);
+    assert_eq!(twice.contract, Contract::Copy);
+    refused(
+        &f,
+        &c_alone(&twice, vec![1, 2, 2]),
+        "`in2_c` holds two result words",
+    );
+    // the consuming round with one variable more than its inputs
+    let (f, qr) = both(ir::ir(), "kernels::qr", false);
+    let mut spare = qr.clone();
+    let mut extra = spare.program.vars[0].clone();
+    extra.text = "spare".to_string();
+    spare.program.vars.push(extra);
+    spare.module = recant_mir::lower::lower(&spare.program).expect("lowers");
+    refused(&f, &spare, "store is 5 variables, not its 4 inputs");
+    // `drop_bits` (copy) with its two outputs swapped
+    let (f, drop) = both(outputs_ir(), "outputs::drop_bits", false);
+    let mut swapped = drop.clone();
+    swapped.outputs = vec![3, 2];
+    refused(&f, &swapped, "the outputs [3, 2] are not variables [2, 3]");
+}
+
+/// The output-map rule (`cert_lift::io_rule`) holds for both lift
+/// certificates: the copy-lifted round stated consuming with eight
+/// "outputs" (its four outputs, then its four inputs) is refused by
+/// `lift-sim` as by the whole-program certificate and the structural
+/// check (the review's probe: `lift-sim` proved it), and an output past
+/// the store is refused, not a panic.
+#[test]
+fn output_maps_outside_the_rule_are_refused_by_both_certificates() {
+    let (f, qr) = both(ir::ir(), "kernels::qr", true);
+    let cases = [
+        (
+            Contract::Consume,
+            vec![4, 5, 6, 7, 0, 1, 2, 3],
+            "-> 8 words",
+        ),
+        (
+            Contract::Copy,
+            vec![4, 5, 6, 99],
+            "are not distinct among variables 4..8",
+        ),
+        (
+            Contract::Consume,
+            vec![0, 1, 2, 99],
+            "are not distinct among variables 0..8",
+        ),
+        (Contract::Copy, vec![4, 5, 6, 6], "are not distinct"),
+        (
+            Contract::Copy,
+            vec![0, 5, 6, 7],
+            "are not distinct among variables 4..8",
+        ),
+    ];
+    for (contract, outputs, want) in cases {
+        let mut l = qr.clone();
+        l.contract = contract;
+        l.outputs = outputs.clone();
+        let c = l.checked().expect("checked");
+        let sim = sim_lift::lift(&f, &l, "probe").expect_err("lift-sim refuses");
+        let whole = cert_lift::lift(&f, &c, &Io::of(&l), "probe").expect_err("lift refuses");
+        for e in [sim.to_string(), whole.to_string()] {
+            assert!(e.contains(want), "{outputs:?}: {want:?} not in {e:?}");
+        }
+        assert!(lift_struct::check(&f, &l).is_err(), "{outputs:?}");
+    }
+}

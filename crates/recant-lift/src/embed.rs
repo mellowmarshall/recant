@@ -100,8 +100,18 @@ pub struct Lifted {
 }
 
 impl Lifted {
-    /// The store index of the first result word.
+    /// The store index of the output of a one-word program under the copy
+    /// contract (the variable after the inputs). It panics on any other
+    /// program: a consuming program's results are in input variables and
+    /// a program of several words has several outputs ([`Lifted::outputs`]
+    /// names them all).
     pub fn out(&self) -> usize {
+        assert!(
+            self.contract == Contract::Copy && self.outputs.len() == 1,
+            "Lifted::out: a one-word copy program only (contract {:?}, {} outputs)",
+            self.contract,
+            self.outputs.len()
+        );
         self.outputs[0]
     }
 

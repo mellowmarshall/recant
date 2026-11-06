@@ -334,9 +334,9 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
             let label = text
                 .strip_suffix(':')
                 .ok_or(format!("line {n}: `{text}`"))?;
-            if writes.any() {
+            if let Some(w) = writes.what() {
                 return Err(format!(
-                    "line {n}: a result written outside the block that returns"
+                    "line {n}: {w} in a block that ends with no return (a panic block)"
                 ));
             }
             cur = Some((label.trim_matches('"').to_string(), Vec::new(), Vec::new()));
@@ -361,9 +361,10 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
                 writes = Default::default();
                 crate::llvm_line::Line::Term(t)
             }
-            _ if writes.any() && matches!(op, "br") => {
+            _ if writes.what().is_some() && op == "br" => {
+                let w = writes.what().unwrap_or_default();
                 return Err(format!(
-                    "line {n}: a result written outside the block that returns"
+                    "line {n}: {w} in a block that branches, not the block that returns"
                 ));
             }
             _ => crate::llvm_line::line(&text).map_err(line_err)?,

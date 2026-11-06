@@ -112,16 +112,26 @@ fn refuse(what: &str, change: &dyn Fn(&mut Lifted) -> bool) {
 
 /// [`refuse`], each refusal's message holding `why`.
 fn refuse_with(what: &str, why: &str, change: &dyn Fn(&mut Lifted) -> bool) {
-    let all = loop_free();
+    refuse_in(loop_free(), what, why, &|_, l| change(l));
+}
+
+/// [`refuse_with`] on the functions `all`, where `change` may change the
+/// reading of the function too.
+fn refuse_in(
+    all: Vec<(String, Func, Lifted)>,
+    what: &str,
+    why: &str,
+    change: &dyn Fn(&mut Func, &mut Lifted) -> bool,
+) {
     let mut tried = 0;
     for (n, f, l) in &all {
-        let mut bad = l.clone();
-        if !change(&mut bad) {
+        let (mut f, mut bad) = (f.clone(), l.clone());
+        if !change(&mut f, &mut bad) {
             continue;
         }
         tried += 1;
         bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
-        match check(f, &bad) {
+        match check(&f, &bad) {
             Ok(_) => panic!("{what}: {n} accepted"),
             Err(e) => assert!(e.contains(why), "{what}: {n}: {e}"),
         }
@@ -330,6 +340,131 @@ fn near_misses_of_the_lift_are_refused() {
         }
         false
     });
+}
+
+/// Hand-written functions in rustc's form for the join rules of the
+/// straight-line updates in place (#258, `lift_struct_update::merged`):
+/// a branch whose `yes` arm computes from its condition (`%n`), and one
+/// whose `yes` arm adds into a value (`%s`) whose operand `%a` is read
+/// after the join. The lifter keeps both in the Bennett form (an `i1`
+/// value, and an `add` whose operands are read again); the near misses
+/// below make them updates in place.
+const JOINS: &str = r#"
+define noundef i32 @cond_arm(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %c = icmp ult i32 %a, %b
+  br i1 %c, label %yes, label %no
+
+yes:
+  %n = xor i1 %c, true
+  %z = zext i1 %n to i32
+  br label %join
+
+no:
+  br label %join
+
+join:
+  %p = phi i32 [ %z, %yes ], [ 7, %no ]
+  ret i32 %p
+}
+
+define noundef i32 @arms(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %c = icmp ult i32 %a, %b
+  br i1 %c, label %yes, label %no
+
+yes:
+  %s = add i32 %a, %b
+  br label %join
+
+no:
+  br label %join
+
+join:
+  %p = phi i32 [ %s, %yes ], [ 0, %no ]
+  %r = xor i32 %p, %a
+  ret i32 %r
+}
+"#;
+
+/// [`JOINS`]'s function `name`, lifted and read.
+fn join_fixture(name: &str) -> Vec<(String, Func, Lifted)> {
+    let l = recant_lift::lift(JOINS, name).unwrap_or_else(|e| panic!("{e}"));
+    let f = llvm_ir::read(JOINS, name).unwrap_or_else(|e| panic!("{e}"));
+    check(&f, &l).unwrap_or_else(|e| panic!("{name} as lifted: {e}"));
+    vec![(name.into(), f, l)]
+}
+
+/// In the `yes` arm of the first top-level `if` of `l`'s compute half: the
+/// write of value `v`'s ancilla made the update `x op= e`, the arm's later
+/// reads of that ancilla renamed to `x`, `v`'s variable made `x`, and the
+/// uncompute half rebuilt.
+fn in_place_in_arm(l: &mut Lifted, v: &str, (op, x, e): (UpdateOp, &str, Expr)) -> bool {
+    let Some(t) = l.values.get(v).cloned() else {
+        return false;
+    };
+    let n = l.program.procs[0].body.len() / 2;
+    let Some(arm) = l.program.procs[0].body[..n]
+        .iter_mut()
+        .find_map(|s| match &mut s.kind {
+            StmtKind::If { t, .. } => Some(t),
+            _ => None,
+        })
+    else {
+        return false;
+    };
+    let Some(i) = arm
+        .iter()
+        .position(|s| matches!(&s.kind, StmtKind::Update { x, .. } if x.text == t))
+    else {
+        return false;
+    };
+    arm[i] = recant_lift::walk::update(op, x, e);
+    renamed(&mut arm[i + 1..], &t, x);
+    l.values.insert(v.into(), x.into());
+    rebuild(l);
+    true
+}
+
+#[test]
+fn near_misses_of_joins_after_updates_in_place_are_refused() {
+    // (a) an arm updates the variable its branch's condition reads: `%n =
+    // xor i1 %c, true` as `t_c ^= 1`. An update in place is 32 bits wide,
+    // and a branch's condition is an `i1` value, so no real reading gets
+    // here: the reading's width of `%n` is changed to 32 to reach the rule.
+    refuse_in(
+        join_fixture("cond_arm"),
+        "an arm updates the condition",
+        "the branch's condition reads",
+        &|f, l| {
+            let Some(c) = l.values.get("c").cloned() else {
+                return false;
+            };
+            for i in f.blocks.iter_mut().flat_map(|b| b.insts.iter_mut()) {
+                if i.name.as_deref() == Some("n") {
+                    i.width = 32;
+                }
+            }
+            in_place_in_arm(l, "n", (UpdateOp::Xor, &c, recant_lift::ops::lit(1)))
+        },
+    );
+    // (b) the `yes` arm updates `%a`'s variable (`in0_a += in1_b` for `%s`),
+    // the `no` arm does not, and `%a` is read after the join: the variable
+    // holds `%s` or `%a` there, so it holds no value one can read
+    refuse_in(
+        join_fixture("arms"),
+        "a pre-branch value read after one arm updated it",
+        "was updated",
+        &|_, l| {
+            let n = l.inputs.len();
+            let vars: Vec<String> = l.program.vars[..n].iter().map(|v| v.text.clone()).collect();
+            in_place_in_arm(
+                l,
+                "s",
+                (UpdateOp::Add, &vars[0], recant_lift::ops::var(&vars[1])),
+            )
+        },
+    );
 }
 
 #[test]

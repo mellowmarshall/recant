@@ -97,7 +97,7 @@ pub enum StmtKind {
 }
 
 /// An update operator: core `Op`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UpdateOp {
     /// `+=`: `OAdd`
     Add,

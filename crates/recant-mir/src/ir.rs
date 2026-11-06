@@ -38,7 +38,7 @@ impl Dir {
 
 /// A read-only expression over values (core `Exp`, with values in place of
 /// store variables). Evaluating one consumes nothing.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Expr {
     /// A 32-bit literal.
     Lit(u32),

@@ -205,9 +205,7 @@ impl Op {
 
     /// The PISA-T asm lines of the operation: its rule's template.
     pub fn text(self) -> String {
-        self.inst()
-            .text()
-            .expect("every operation is an instance of a rule of the table")
+        text(&self.inst())
     }
 
     /// The PISA-T instructions of the operation, assembled from
@@ -218,9 +216,30 @@ impl Op {
     }
 }
 
+/// The PISA-T asm lines of `i`, the rule instance of an operation
+/// ([`Op::inst`]).
+fn text(i: &Inst) -> String {
+    i.text()
+        .expect("every operation is an instance of a rule of the table")
+}
+
+/// The asm of `i`, the rule instance of an operation, as the operation
+/// displays it: its lines, with no newline after the last.
+fn line(i: &Inst) -> String {
+    let mut t = text(i);
+    t.truncate(t.trim_end_matches('\n').len());
+    t
+}
+
+/// The asm lines of the operations whose rule instances are `insts`, one
+/// operation's display per line ([`crate::flow`]'s steps).
+pub fn lines(insts: &[Inst]) -> String {
+    insts.iter().map(|i| line(i) + "\n").collect()
+}
+
 impl fmt::Display for Op {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.text().trim_end_matches('\n'))
+        f.write_str(&line(&self.inst()))
     }
 }
 

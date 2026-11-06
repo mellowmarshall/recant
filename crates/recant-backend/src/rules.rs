@@ -289,14 +289,74 @@ impl Inst {
             true => (self.k as i32).to_string(),
             false => self.k.to_string(),
         };
+        // each `{k}` and `{role}` put in, in one pass: what replacing
+        // `{k}`, then each role in order, gives (no operand holds a brace)
+        let put = |name: &str| match name {
+            "k" => Some(k.clone()),
+            _ => r
+                .roles
+                .iter()
+                .zip(&self.regs)
+                .find(|(role, _)| **role == name)
+                .map(|(_, reg)| reg.to_string()),
+        };
         let mut out = String::new();
         for line in r.code.iter().flat_map(|c| c.lines()) {
-            let mut l = line.replace("{k}", &k);
-            for (role, reg) in r.roles.iter().zip(&self.regs) {
-                l = l.replace(&format!("{{{role}}}"), &reg.to_string());
+            out += "    ";
+            let mut rest = line;
+            while let Some(i) = rest.find('{') {
+                out += &rest[..i];
+                rest = &rest[i..];
+                let filled = rest[1..]
+                    .find(['{', '}'])
+                    .filter(|j| rest[1 + j..].starts_with('}'))
+                    .and_then(|j| Some((put(&rest[1..1 + j])?, j)));
+                match filled {
+                    Some((text, j)) => {
+                        out += &text;
+                        rest = &rest[j + 2..];
+                    }
+                    None => {
+                        out += "{";
+                        rest = &rest[1..];
+                    }
+                }
             }
-            out += &format!("    {l}\n");
+            out += rest;
+            out += "\n";
         }
         Some(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RULES;
+
+    /// Every brace in the rule table opens a placeholder of its rule: one
+    /// of its roles, or `k` (#248): `Inst::text_of` fills them in one pass,
+    /// which gives what filling `{k}`, then each role in turn, gives only
+    /// when no other brace is in a template.
+    #[test]
+    fn every_brace_in_the_rule_table_is_a_placeholder() {
+        for r in RULES {
+            for line in r.code {
+                let mut rest = *line;
+                while let Some(open) = rest.find('{') {
+                    let after = &rest[open + 1..];
+                    let close = after
+                        .find('}')
+                        .unwrap_or_else(|| panic!("{}: `{line}`: an open brace", r.name));
+                    let name = &after[..close];
+                    assert!(
+                        name == "k" || r.roles.contains(&name),
+                        "{}: `{line}`: `{{{name}}}` is no placeholder",
+                        r.name
+                    );
+                    rest = &after[close + 1..];
+                }
+                assert!(!rest.contains('}'), "{}: `{line}`: a close brace", r.name);
+            }
+        }
     }
 }

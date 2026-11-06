@@ -73,9 +73,6 @@ pub enum Claim {
     /// A lowering rule of the backend does what its R-MIR meaning says
     /// ([`crate::backend_rules::lemma`]).
     BackendRule,
-    /// The backward run of a lowering rule's code undoes its meaning
-    /// ([`crate::backend_rules::back_lemma`]).
-    BackendRuleBack,
     /// A placed control-flow template of the backend takes each of its
     /// paths ([`crate::backend_rules::flow_lemma`]).
     BackendFlow,

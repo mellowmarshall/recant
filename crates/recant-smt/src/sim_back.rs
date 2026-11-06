@@ -19,8 +19,65 @@
 //! there. The forward summary is the callee's `backend-sim` claim, which
 //! holds when the R-MIR call ends: like `backend-sim`, this is partial
 //! correctness.
+//!
+//! **Spans undone without a lemma of their own (#231).** At a span's end,
+//! with the machine `E` as the span's start needs ([`crate::sim_call::effect`]),
+//! the hook puts the path at the span's start with `M`, the effect undone:
+//! the update `x op= e` becomes `x op' e` (`rmir_word::undoing`; `e` does
+//! not read `x`), a swap swaps again, and condition code takes the
+//! condition register the other way. That the backward run of the span's
+//! words from `E` reaches its start with exactly `M` needs no backward
+//! lemma and no solver:
+//! 1. The effect of `M` is `E`: `undoing` undoes the encoding's update
+//!    (the `folds` test), and the shared [`Known`] gives the word before
+//!    back as the same term. `M` meets the span's start, since it differs
+//!    from `E` only in a home or the condition register.
+//! 2. So the forward run of the span's words from `M` reaches the span's
+//!    end with `E`, on every path, every step running (no stop): the
+//!    forward claim `backend-sim` uses, from the forward rule lemmas that
+//!    this certificate carries ([`crate::backend_rules::lemma`]: each
+//!    instance's run reaches its end with BR 0 from any machine with its
+//!    temporaries 0) composed by the structural check.
+//! 3. None of those steps is a horizon: the encoder models none
+//!    (`pisa_step` refuses `BURN`, `IN_EXCH`, `OUT_COMMIT`), so a proved
+//!    lemma's run has none.
+//! 4. The spec's law R-STEP (`fwd_then_bwd`, spec/isa/LAWS.bend, proved
+//!    for every machine): a forward step that runs, from a machine whose
+//!    next instruction is not a horizon, followed by a backward step,
+//!    gives the machine back. The backward step is a function, so by
+//!    induction over the forward run `M = M0, ..., Mn = E`, the backward
+//!    run from `E` passes `M(n-1)`, ..., and reaches `M0 = M` at the span's
+//!    start, BR 0.
+//!
+//! This is what the backward rule lemmas (`rule-back`, #183) proved with
+//! Z3 for each instance; they followed from the forward lemmas, so they
+//! are gone.
+//!
+//! **Branch pairs backward, by the same argument (#231).** A landing path
+//! of a placed pair (every path of its template that does not stop with
+//! `TCome`) has a forward flow lemma, which this certificate carries
+//! ([`crate::backend_rules::flow_lemma`], placed by `backend_place`): from
+//! any machine at the path's start with BR 0 whose condition register is
+//! as the path's case says, the run reaches the path's end, BR 0, with
+//! every register and data word unchanged (branch words read only the
+//! condition register and BR, so the rest of the machine is free, as
+//! `backend-sim` uses it). At a path's end with BR 0 ([`landings`]), the
+//! hook puts the path at the start of each path that ends there, under
+//! that path's case, with the same machine; by steps 3 and 4 above, the
+//! backward run from the end reaches that start with that machine. Two
+//! conditions keep the outcomes one per machine: the cases at one end
+//! must not overlap and must read one condition register, else the end's
+//! words run. Each outcome is a machine the real backward run reaches, so
+//! the hook's choices at the states it skips (the steps between) cannot
+//! make an arrival false; a case the paths do not cover (a cond-jump's
+//! landing with the register 0) is no outcome, so it arrives nowhere and
+//! the claim must show it cannot happen, as word by word.
+//!
+//! The backward run of every other word (the come-froms' `TCome` stops,
+//! the call sites, the entry and exit code) is the encoding's.
 
 use crate::backend_cert::BackendError;
+use crate::backend_flow::{Jumps, Placed};
 use crate::backend_struct::Span;
 use crate::pisa::{self, Mach, PisaError, Stop};
 use crate::pisa_hook::{At, Ends, Hook, Replaced};
@@ -28,11 +85,48 @@ use crate::pisa_merge::merged;
 use crate::pisa_word::{Cond, Words};
 use crate::rmir_word::Known;
 use crate::sim_backend::Query;
-use crate::sim_call::{Callee, Made, Place, Summary, effect};
+use crate::sim_call::{Callee, Made, Place, Summary, effect, jumped};
 use crate::sim_relation::Frame;
 use crate::smtlib::{and, app, eq};
+use recant_backend::rules::flows::{When, flow};
 use recant_mir::ir::Dir;
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The landing paths of the placed pairs `placed`, reversed: by each
+/// path's end, the condition register and each case with the path's
+/// start. The backward run takes them as the module doc says. An end
+/// whose cases overlap (two paths of one case, `Any` with another) or
+/// whose paths name two condition registers is left out: its words run.
+pub(crate) fn landings(placed: &BTreeSet<Placed>) -> Jumps {
+    let mut all: BTreeMap<u32, Vec<_>> = BTreeMap::new();
+    for pl in placed {
+        let Some(f) = flow(&pl.inst.flow) else {
+            continue;
+        };
+        let c = f
+            .roles
+            .iter()
+            .position(|r| *r == "c")
+            .map(|k| pl.inst.regs[k]);
+        for p in f.paths {
+            if let Some((q, j)) = p.to {
+                let start = pl.at[p.from.0] + p.from.1 as u32;
+                all.entry(pl.at[q] + j as u32)
+                    .or_default()
+                    .push((c, p.when, start));
+            }
+        }
+    }
+    let disjoint = |ps: &[(Option<recant_emu::isa::Reg>, When, u32)]| {
+        let n = |w: When| ps.iter().filter(|p| p.1 == w).count();
+        let one_c = ps.iter().all(|p| p.0 == ps[0].0);
+        one_c && n(When::NonZero) <= 1 && n(When::Zero) <= 1 && (n(When::Any) == 0 || ps.len() == 1)
+    };
+    all.into_iter()
+        .filter(|(_, ps)| disjoint(ps))
+        .map(|(end, ps)| (end, (ps[0].0, ps.iter().map(|p| (p.1, p.2)).collect())))
+        .collect()
+}
 
 impl Query<'_> {
     /// The backward claims of the segment of block `k` of code `ci`, which
@@ -85,6 +179,7 @@ impl Query<'_> {
         let mut hook = Back {
             cuts: &cuts,
             spans: &spans,
+            landings: self.landings,
             place: Place {
                 homes: &self.rel.homes,
                 frame: self.frame,
@@ -117,6 +212,9 @@ struct Back<'a> {
     /// The statement spans the structural check covers, by their end:
     /// each undone as its effect ([`crate::sim_call::effect`]).
     spans: &'a BTreeMap<u32, (u32, &'a Span)>,
+    /// The branch pairs' landing paths by their end, run backward as
+    /// their flow lemmas say ([`landings`]).
+    landings: &'a Jumps,
     /// Where the spans run.
     place: Place<'a>,
     /// The forward spans' updates, so that undoing one folds back.
@@ -137,11 +235,13 @@ impl Hook for Back<'_> {
             if !fresh && self.cuts.contains(&pc) {
                 return Ok(At::Cut);
             }
+            if let Some(r) = self.landings.get(&pc).and_then(|j| jumped(m, j)) {
+                return Ok(At::Replace(r));
+            }
+            // `effect` needs BR 0 (`Place::clean`)
             let undone = match self.spans.get(&pc) {
-                Some(sp) if m.br == 0 => {
-                    effect(w, &mut self.known, self.place, m, *sp, Dir::Backward)
-                }
-                _ => None,
+                Some(sp) => effect(w, &mut self.known, self.place, m, *sp, Dir::Backward),
+                None => None,
             };
             return Ok(match undone {
                 Some(r) => At::Replace(vec![(Cond::K(true), r)]),
@@ -207,3 +307,7 @@ fn same(a: &Mach, b: &Mach) -> String {
     }
     and(&out)
 }
+
+#[cfg(test)]
+#[path = "sim_back_guards.rs"]
+mod guards;

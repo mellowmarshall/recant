@@ -9,8 +9,8 @@
 //! `lift-sim` of each lifted function with a loop (#178, #180); and the
 //! gaps fixture's whole-run backend forms against their simulation forms
 //! (#196).
-//! It is its own test binary, so the solver suite (`--test certs --
-//! --ignored`) never runs it; run it by hand:
+//! It is its own test binary, so the solver suite (its command:
+//! scripts/ship/tiers.md) never runs it; run it by hand:
 //! `cargo test -p recant-smt --test backend_audit -- --ignored --nocapture`.
 
 #[allow(dead_code)]

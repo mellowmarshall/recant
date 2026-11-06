@@ -493,11 +493,14 @@ fn op_counts(part: fn(&str) -> bool) {
         println!("suite-opt: not optimized: {p}: {why}");
     }
     let z3 = z3();
-    let (mut sums, mut undecided) = ([0usize; 4], Vec::new());
-    println!("| algorithm | R-MIR ops | PISA-T instructions |");
-    println!("|---|---|---|");
     let listed = |x: &&Accepted| NOT_OPTIMIZED.iter().any(|(p, _)| *p == x.algo.path);
-    for x in all.iter().filter(|x| !listed(x) && part(x.algo.path)) {
+    let these: Vec<&Accepted> = all
+        .iter()
+        .filter(|x| !listed(x) && part(x.algo.path))
+        .collect();
+    // the algorithms at once (#218: run one by one, they were the solver
+    // suite's last test); the rows printed in the table's order
+    let one = |x: &&Accepted| {
         let m = &x.lifted.module;
         let (o, _) = pipeline::optimize(m);
         let (before, after) = (cost::of(m).expect("costed"), cost::of(&o).expect("costed"));
@@ -506,22 +509,36 @@ fn op_counts(part: fn(&str) -> bool) {
             before.pisa.expect("compiles"),
             after.pisa.expect("compiles"),
         );
-        println!(
+        let row = format!(
             "| {} | {} → {} | {bp} → {ap} |",
             x.algo.path, before.rmir, after.rmir
         );
-        for (s, v) in sums.iter_mut().zip([before.rmir, after.rmir, bp, ap]) {
-            *s += v;
-        }
         runs_as_native(x, m);
+        let mut undecided = Vec::new();
         if o != *m {
             runs_as_native(x, &o);
-            for c in certs(m, &o, &name(x.algo)) {
-                if !proved(&z3, &c, all) {
-                    undecided.push(c.name);
+            // the changed blocks at once too
+            let cs = certs(m, &o, &name(x.algo));
+            for (c, ok) in cs
+                .iter()
+                .zip(recant_smt::cert_par::each(&cs, |c| proved(&z3, c, all)))
+            {
+                if !ok {
+                    undecided.push(c.name.clone());
                 }
             }
         }
+        (row, [before.rmir, after.rmir, bp, ap], undecided)
+    };
+    let (mut sums, mut undecided) = ([0usize; 4], Vec::new());
+    println!("| algorithm | R-MIR ops | PISA-T instructions |");
+    println!("|---|---|---|");
+    for (row, counts, u) in recant_smt::cert_par::each(&these, one) {
+        println!("{row}");
+        for (s, v) in sums.iter_mut().zip(counts) {
+            *s += v;
+        }
+        undecided.extend(u);
     }
     println!(
         "| all (this part) | {} → {} | {} → {} |",

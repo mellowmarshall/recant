@@ -3,6 +3,9 @@
 //! The e-graph pass (`crate::updates`) saturates and extracts each shape
 //! once per run, and renames the choice back for each operand of that
 //! shape (the unrolled programs repeat a few shapes thousands of times).
+//! It also runs a candidate's sampled check (`crate::sample`) once per
+//! check renamed ([`Shape::check`]): the operand's names, then the
+//! update's source and target.
 //!
 //! **Why this is exact.** Saturation and extraction never read a value's
 //! number, only whether two values are one:
@@ -23,11 +26,30 @@
 //! renamed, its stop reason and size are the same, and its choice is the
 //! renamed choice. A choice reads only values of the operand (it is built
 //! from the operand's classes), so the renaming back is total.
+//!
+//! The sampled check reads no value's number either: its slots are the
+//! values in the order the update reads them (a renaming keeps it), its
+//! start words come from the slots' count and the old operand's literals,
+//! the well-formedness check reads a number only for its error text, and
+//! the interpreter keeps the values' words in a map. So a check renamed
+//! one to one gives the same answer.
 
 use crate::emit;
 use crate::extract::Choice;
-use recant_mir::ir::{Expr, Value};
+use recant_mir::ir::{Expr, Instr, Value};
 use std::collections::HashMap;
+
+/// A candidate's sampled check, renamed ([`Shape::check`]): the update,
+/// the candidate's code, and the value the target ends with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    /// The update.
+    pub old: Instr,
+    /// The candidate's code.
+    pub code: Vec<Instr>,
+    /// The target's value after it.
+    pub end: Value,
+}
 
 /// An operand's shape, and the values its names stand for.
 pub struct Shape {
@@ -53,6 +75,49 @@ impl Shape {
         let mut expr = e.clone();
         emit::rename_expr(&to, &mut expr);
         Shape { expr, names }
+    }
+
+    /// The sampled check of the update `old`, whose operand has this
+    /// shape, against `code` ending with `end`, renamed: this shape's
+    /// names, then `Value(n)` for the update's source and `Value(n + 1)`
+    /// for its target. `None` where that is not one to one (the operand
+    /// reads either, or they are one) or an instruction is not an update.
+    pub fn check(&self, old: &Instr, code: &[Instr], end: Value) -> Option<Check> {
+        let &Instr::Update { dst, src, .. } = old else {
+            return None;
+        };
+        if src == dst || self.names.contains(&src) || self.names.contains(&dst) {
+            return None;
+        }
+        let n = self.names.len() as u32;
+        let mut to: HashMap<Value, Value> = (0u32..)
+            .zip(&self.names)
+            .map(|(i, v)| (*v, Value(i)))
+            .collect();
+        to.insert(src, Value(n));
+        to.insert(dst, Value(n + 1));
+        let named = |v: Value| to.get(&v).copied();
+        let update = |i: &Instr| match i {
+            Instr::Update { op, dst, src, e } => {
+                let mut e = e.clone();
+                let mut whole = true;
+                e.each_value(&mut |v| whole &= to.contains_key(&v));
+                emit::rename_expr(&to, &mut e);
+                Some(Instr::Update {
+                    op: *op,
+                    dst: named(*dst)?,
+                    src: named(*src)?,
+                    e,
+                })
+                .filter(|_| whole)
+            }
+            _ => None,
+        };
+        Some(Check {
+            old: update(old)?,
+            code: code.iter().map(update).collect::<Option<_>>()?,
+            end: named(end)?,
+        })
     }
 
     /// `c`, a choice for this shape, with its values renamed back.

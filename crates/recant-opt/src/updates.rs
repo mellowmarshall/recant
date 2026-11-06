@@ -25,7 +25,7 @@ use crate::pass::Place;
 use crate::rules::rules;
 use crate::sample;
 use crate::saturate::{self, Stop};
-use crate::shape::Shape;
+use crate::shape::{Check, Shape};
 use recant_mir::ir::{Expr, Instr, Module, UpdateOp, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -145,29 +145,30 @@ pub fn admit(before: &Costed, c: &Candidate) -> (Option<Costed>, Result<(), Refu
         return (None, Err(Refused::Differs));
     }
     let after = before.changed(&c.module, c.place);
-    let verdict = verdict(before, c, after.as_ref());
+    let verdict = verdict(before, agrees(&c.old, &c.code, c.end), after.as_ref());
     (after, verdict)
 }
 
-/// [`admit`]'s verdict on candidate `c`, costed as `after`.
-fn verdict(before: &Costed, c: &Candidate, after: Option<&Costed>) -> Result<(), Refused> {
-    let Instr::Update { dst, src, e, .. } = &c.old else {
-        return Err(Refused::Differs);
+/// Does `code`, whose target ends with value `end`, give the same words
+/// as the update `old` from every sampled start (`crate::sample`)?
+pub(crate) fn agrees(old: &Instr, code: &[Instr], end: Value) -> bool {
+    let Instr::Update { dst, src, e, .. } = old else {
+        return false;
     };
     let mut inputs = vec![*src];
     inputs.extend(reads(e));
     let mut outputs = inputs.clone();
     outputs[0] = *dst;
     let mut ends = inputs.clone();
-    ends[0] = c.end;
+    ends[0] = end;
+    sample::agrees(&inputs, &outputs, std::slice::from_ref(old), code, &ends)
+}
+
+/// [`admit`]'s verdict on a candidate whose sampled check gave `agrees`,
+/// costed as `after`.
+fn verdict(before: &Costed, agrees: bool, after: Option<&Costed>) -> Result<(), Refused> {
     match (
-        sample::agrees(
-            &inputs,
-            &outputs,
-            std::slice::from_ref(&c.old),
-            &c.code,
-            &ends,
-        ),
+        agrees,
         after.is_some_and(|a| a.cost.improves(&before.cost)),
     ) {
         (false, _) => Err(Refused::Differs),
@@ -200,9 +201,15 @@ pub fn optimize_checked(
     run(m, &mut |_, _| {}, accept)
 }
 
-/// What saturation and extraction give for an operand: why saturation
-/// stopped, the e-graph's size, and the choice.
-type Found = (Stop, usize, Option<Choice>);
+/// What the pass found for an operand's shape (`crate::shape`): why
+/// saturation stopped, the e-graph's size, the choice, and the last
+/// sampled check, renamed, with its result.
+struct Found {
+    stop: Stop,
+    nodes: usize,
+    choice: Option<Choice>,
+    checked: Option<(Check, bool)>,
+}
 
 /// Saturation and extraction of the update `x op= e` in a module of
 /// `vars` store variables.
@@ -214,11 +221,33 @@ fn saturated(op: UpdateOp, e: &Expr, vars: usize) -> Found {
         Stop::Conflict => None,
         _ => extract::best(&g, root, vars, op, e),
     };
-    (stop, g.size(), choice)
+    Found {
+        stop,
+        nodes: g.size(),
+        choice,
+        checked: None,
+    }
+}
+
+/// [`agrees`] for candidate `c`, whose operand has shape `shape`: kept in
+/// `found` by the check renamed (`crate::shape::Shape::check`).
+fn agrees_as(shape: &Shape, found: &mut Found, c: &Candidate) -> bool {
+    let Some(k) = shape.check(&c.old, &c.code, c.end) else {
+        return agrees(&c.old, &c.code, c.end);
+    };
+    match &found.checked {
+        Some((seen, a)) if *seen == k => *a,
+        _ => {
+            let a = agrees(&k.old, &k.code, k.end);
+            found.checked = Some((k, a));
+            a
+        }
+    }
 }
 
 /// The pass, with the hooks of [`optimize_with`] and [`optimize_checked`].
-/// Each operand's shape is saturated once (`crate::shape`).
+/// Each operand's shape is saturated once, and its sampled check run once
+/// (`crate::shape`).
 fn run(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Module),
@@ -244,11 +273,11 @@ fn run(
                     continue;
                 }
                 let shape = Shape::of(&e);
-                let (stop, nodes, found) = shapes
+                let found = shapes
                     .entry((op, shape.expr.clone()))
                     .or_insert_with(|| saturated(op, &shape.expr, vars));
-                let (stop, nodes) = (*stop, *nodes);
-                let choice = found.as_ref().map(|c| shape.back(c));
+                let (stop, nodes) = (found.stop, found.nodes);
+                let choice = found.choice.as_ref().map(|c| shape.back(c));
                 let mut entry = Saturated {
                     proc: place.of(&cur).name.clone(),
                     block: k,
@@ -266,7 +295,8 @@ fn run(
                 let costed = cand.and_then(|c| Some((before.changed(&c.module, c.place)?, c)));
                 if let Some((after, c)) = costed {
                     seen(&cur, &c.module);
-                    let verdict = verdict(&before, &c, Some(&after));
+                    let agrees = agrees_as(&shape, found, &c);
+                    let verdict = verdict(&before, agrees, Some(&after));
                     entry.after = Some(after.cost);
                     entry.accepted = verdict.is_ok() && accept(&cur, &c.module);
                     if entry.accepted {

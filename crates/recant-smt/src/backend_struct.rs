@@ -22,7 +22,8 @@
 //!   address it uses as its `k`) rests on the lemma of its canonical
 //!   registers, which the solver proves once ([`crate::backend_rules::lemma`]):
 //!   its words, with their registers renamed, must be the instance's
-//!   ([`crate::backend_rename`]). The check returns the canonical set.
+//!   ([`crate::backend_rename`]); a general rule's lemma is one for every
+//!   immediate ([`crate::backend_consts`]). The check returns that set.
 //! - **Composition.** The instances' meanings, run in order on terms
 //!   ([`crate::backend_terms`]) from the machine of the step's start (each
 //!   variable's own word in its home, r30 and r31 opaque, every other

@@ -881,7 +881,8 @@ whole cold solver suite the rule and backward rule lemmas went from
 16,002 distinct lemmas (one per instance) to 2,404 (one per rule,
 constant and register aliasing; #214, a count from before #231); the
 backward ones are gone since #231 (`sim_back`), so 1,654 rule-lemma
-queries remained, and #237's general rules leave RULE_AFTER.
+queries remained, and 823 since #237's general rules (`xori`, `xorhi`,
+`addi`: one lemma each).
 The lemmas a `backend-sim` certificate rests on travel with it
 (`Certificate::lemmas`): `cert::prove_in` proves them first, and the claim
 is not proved unless they all are.

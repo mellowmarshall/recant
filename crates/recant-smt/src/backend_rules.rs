@@ -276,7 +276,8 @@ pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
         if r.come {
             let word = words.iter().find(|(a, _)| *a == r.pc).map(|(_, w)| *w);
             let instr = word.and_then(|w| crate::pisa_decode::decode(w).ok());
-            if !instr.is_some_and(|d| d.name.starts_with("IC")) {
+            // a come-from: the two instructions whose step asserts BR
+            if !instr.is_some_and(|d| matches!(d.name, "ICbnz" | "ICbra")) {
                 return Err(format!("{name}: a stop at {}, not a come-from", r.pc));
             }
         }

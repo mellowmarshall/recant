@@ -328,6 +328,33 @@ fn wrong_flow_templates_are_refuted() {
     }
 }
 
+/// A stop stated at a word that is not a come-from is refused when its
+/// lemma is built (#233 review): `cond-jump`'s first word is a `BNZ`, a
+/// branch, not a come-from.
+#[test]
+fn a_stop_at_a_word_that_is_not_a_come_from_is_refused() {
+    let (_, lemmas) = near();
+    let pl = lemmas
+        .iter()
+        .find(|p| p.inst.flow == "cond-jump")
+        .expect("an instance");
+    let f = FLOWS
+        .iter()
+        .find(|f| f.name == "cond-jump")
+        .expect("in the table");
+    let mut paths = f.paths.to_vec();
+    paths[1].to = To::Come {
+        at: (0, 0),
+        via: None,
+    };
+    let wrong: &'static Flow = Box::leak(Box::new(Flow {
+        paths: Box::leak(paths.into_boxed_slice()),
+        ..*f
+    }));
+    let e = recant_smt::backend_rules::flow_lemma_with(wrong, pl).expect_err("refused");
+    assert!(e.contains("not a come-from"), "{e}");
+}
+
 /// Near misses of the composition alone: the straight-line check's facts
 /// changed so that every instance and word still fits. A conditional
 /// jump's condition negated with both its landings' (the code would

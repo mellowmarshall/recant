@@ -191,8 +191,9 @@ pub fn flow_lemma(pl: &Placed) -> Result<Certificate, String> {
     flow_lemma_with(f, pl)
 }
 
-/// The lemma of `pl` with the paths of template `f` (the table's, or a
-/// wrong one: a near miss).
+/// The lemma of `pl` with the paths and the code of template `f` (the
+/// table's, or a wrong one: a near miss); a call template's link lemma
+/// too ([`crate::backend_link::link_lemma`]).
 pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
     if !f.links.is_empty() {
         return crate::backend_link::link_lemma(f, pl);

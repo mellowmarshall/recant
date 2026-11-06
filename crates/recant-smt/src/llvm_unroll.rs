@@ -195,9 +195,9 @@ pub fn unroll(f: &Func, head: &str, times: usize) -> Result<Func, String> {
                 note(x, &defs, &mut read_after);
                 Term::CondBr(x.clone(), entry(t, head, &tag), entry(e, head, &tag))
             }
-            Term::Ret(x) => {
-                note(x, &defs, &mut read_after);
-                Term::Ret(x.clone())
+            Term::Ret(xs) => {
+                xs.iter().for_each(|x| note(x, &defs, &mut read_after));
+                Term::Ret(xs.clone())
             }
             Term::Beyond => Term::Beyond,
         };
@@ -357,7 +357,7 @@ fn copy_of(
     let term = match &b.term {
         Term::Br(t) => Term::Br(to_in(t, j)),
         Term::CondBr(c, t, e) => Term::CondBr(arg_in(c, j), to_in(t, j), to_in(e, j)),
-        Term::Ret(a) => Term::Ret(arg_in(a, j)),
+        Term::Ret(xs) => Term::Ret(xs.iter().map(|a| arg_in(a, j)).collect()),
         Term::Beyond => Term::Beyond,
     };
     Blk {

@@ -144,7 +144,7 @@ fn lift_queries_are_the_same_on_every_build() {
     for (sym, l) in lifted() {
         let f = llvm_ir::read(ir::ir(), &sym).expect("read");
         let c = l.checked().expect("checked");
-        let make = || recant_smt::cert::lift(&f, &c, &l.inputs, (l.out(), l.out_width), &sym);
+        let make = || recant_smt::cert_lift::lift(&f, &c, &recant_smt::cert_lift::Io::of(&l), &sym);
         if let (Ok(a), Ok(b)) = (make(), make()) {
             assert_eq!(a.query, b.query, "{}", demangled(&sym));
             built += 1;

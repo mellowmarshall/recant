@@ -52,8 +52,8 @@ use crate::lift_cfg::{defined, inv, ipdoms};
 use crate::lift_struct_path::{Loc, Path, St, xor};
 use crate::llvm_ir::Func;
 use crate::llvm_unroll::label;
-use recant_lift::Lifted;
 use recant_lift::ops;
+use recant_lift::{Contract, Lifted};
 use recant_syntax::ast::{Expr, Stmt, StmtKind};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -79,7 +79,7 @@ pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
 /// [`check`] on `f` already unrolled as `l` states.
 pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
     let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
-    if widths != l.inputs || f.ret_width != l.out_width || f.params.iter().any(|p| !p.noundef) {
+    if widths != l.inputs || f.rets != l.out_widths || f.params.iter().any(|p| !p.noundef) {
         return Err("the signature is not the function's".into());
     }
     crate::llvm_panic::all_stated(f, l)?;
@@ -95,13 +95,17 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
     };
     let n = l.inputs.len();
     let vars: Vec<&str> = l.program.vars.iter().map(|v| v.text.as_str()).collect();
-    let out = *vars.get(n).ok_or("no output variable")?;
+    let k = match l.contract {
+        Contract::Copy => f.rets.len(),
+        Contract::Consume => 0,
+    };
+    let outs = vars.get(n..n + k).ok_or("no output variables")?;
     let mut st = St {
         f,
         l,
         index,
         ipdom,
-        ancillas: vars.iter().skip(n + 1).map(|v| v.to_string()).collect(),
+        ancillas: vars.iter().skip(n + k).map(|v| v.to_string()).collect(),
         scratch: HashSet::new(),
         value_vars: defined(f)
             .filter_map(|n| l.values.get(n).cloned())
@@ -140,15 +144,34 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
         st.lemmas.insert(c.query.clone(), c);
     }
     let c = &body[..at];
-    if body.get(at) != Some(&xor(out, ret)) {
-        return Err("the copy of the result into `out` is not there".into());
-    }
-    if body[at + 1..] != inv(c)[..] {
-        return Err("the uncompute half is not the compute half inverted".into());
-    }
-    let reads_out = |e: &Expr| ops::reads(e, out);
-    if mentions(c, out, &reads_out) {
-        return Err("the compute half reads or writes `out`".into());
+    match l.contract {
+        Contract::Copy => {
+            let want: Vec<usize> = (n..n + k).collect();
+            if l.outputs != want || ret.len() != k {
+                return Err(format!(
+                    "the outputs {:?} are not variables {want:?}",
+                    l.outputs
+                ));
+            }
+            let copies: Vec<Stmt> = outs
+                .iter()
+                .zip(&ret)
+                .map(|(o, r)| xor(o, r.clone()))
+                .collect();
+            if body.get(at..at + k) != Some(&copies[..]) {
+                return Err("the copies of the result words into the outputs are not there".into());
+            }
+            if body[at + k..] != inv(c)[..] {
+                return Err("the uncompute half is not the compute half inverted".into());
+            }
+            for out in outs {
+                let reads_out = |e: &Expr| ops::reads(e, out);
+                if mentions(c, out, &reads_out) {
+                    return Err(format!("the compute half reads or writes `{out}`"));
+                }
+            }
+        }
+        Contract::Consume => crate::lift_struct_consume::check(f, l, &vars, (&body[at..], &ret))?,
     }
     st.met.sort_unstable();
     if st.met != (0..l.headers.len()).collect::<Vec<_>>() {

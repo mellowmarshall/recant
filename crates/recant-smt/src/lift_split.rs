@@ -1,8 +1,11 @@
 //! A lifted program's `main` as its two halves, for the `lift-sim`
-//! certificate ([`crate::sim_lift`]): the lifter emits `C; out ^= r;
-//! inv(C)` (recant-lift's README), and its R-MIR is one procedure. The
-//! copy is the one instruction that changes `out`; the block that holds it
-//! is cut in two there. The blocks before the cut are the compute half,
+//! certificate ([`crate::sim_lift`]): the lifter emits `C; out_j ^= r_j;
+//! inv(C)` (recant-lift's README; one copy per result word), and its
+//! R-MIR is one procedure. The copies are the one run of instructions
+//! that changes the outputs, each output once; the block that holds them
+//! is cut in two there (`out` below stands for each output). A consuming
+//! program (`recant_lift::consume`) is its compute half alone
+//! ([`whole`]). The blocks before the cut are the compute half,
 //! with the copy as its last instruction ([`Halves::compute`]) and without
 //! it ([`Halves::undone`]); the blocks after it are the uncompute half
 //! ([`Halves::uncompute`]). A cut half ends with `end` and the other
@@ -38,8 +41,9 @@ pub struct Halves {
     pub compute: Proc,
     /// The compute half without the copy.
     pub undone: Proc,
-    /// The uncompute half.
-    pub uncompute: Proc,
+    /// The uncompute half (none under the consuming contract: the
+    /// program is the compute half alone, `recant_lift::consume`).
+    pub uncompute: Option<Proc>,
     /// The mirror's label map, from the compute half's labels to the
     /// uncompute half's.
     pub labels: HashMap<Label, Label>,
@@ -78,25 +82,53 @@ fn reads(e: &Expr, vs: &HashSet<Value>) -> bool {
     }
 }
 
-/// Split `main`, whose store variable `out` is the output.
-pub fn split(main: &Proc, out: usize) -> Result<Halves, String> {
-    let mut copy = None;
+/// Each block's tail passes every variable's current value in its own
+/// place (see the module doc).
+fn in_place(main: &Proc) -> Result<(), String> {
     for (k, b) in main.blocks.iter().enumerate() {
         if b.tail.values() != current(b, b.body.len()) {
             return Err(format!(
                 "block {k}'s tail does not pass each variable's word in its own place"
             ));
         }
-        // every value that is `out`'s word somewhere in the block
+    }
+    Ok(())
+}
+
+/// A consuming `main` (`recant_lift::consume`): the program is its
+/// compute half alone, with no copy and no uncompute half.
+pub fn whole(main: &Proc) -> Result<Halves, String> {
+    in_place(main)?;
+    Ok(Halves {
+        compute: main.clone(),
+        undone: main.clone(),
+        uncompute: None,
+        labels: HashMap::new(),
+    })
+}
+
+/// Split `main`, whose store variables `outputs` are the outputs (each
+/// changed once, by its copy; the copies are one run of instructions of
+/// one block).
+pub fn split(main: &Proc, outputs: &[usize]) -> Result<Halves, String> {
+    in_place(main)?;
+    let mut copies = Vec::new();
+    for (k, b) in main.blocks.iter().enumerate() {
+        // every value that is an output's word somewhere in the block
         let outs: HashSet<Value> = (0..=b.body.len())
-            .filter_map(|n| current(b, n).get(out).copied())
+            .flat_map(|n| {
+                let now = current(b, n);
+                outputs.iter().filter_map(move |o| now.get(*o).copied())
+            })
             .collect();
         for (i, ins) in b.body.iter().enumerate() {
             let touches = match ins {
                 Instr::Update { src, e, .. } if outs.contains(src) && !reads(e, &outs) => {
-                    if copy.replace((k, i)).is_some() {
-                        return Err("`out` is changed twice".to_string());
+                    let var = current(b, i).iter().position(|v| v == src);
+                    if copies.iter().any(|(_, _, x)| *x == var) {
+                        return Err("an output is changed twice".to_string());
                     }
+                    copies.push((k, i, var));
                     false
                 }
                 Instr::Update { src, e, .. } => outs.contains(src) || reads(e, &outs),
@@ -105,7 +137,7 @@ pub fn split(main: &Proc, out: usize) -> Result<Halves, String> {
             };
             if touches {
                 return Err(format!(
-                    "block {k} reads or writes `out` outside the copy (or calls)"
+                    "block {k} reads or writes an output outside its copy (or calls)"
                 ));
             }
         }
@@ -113,11 +145,21 @@ pub fn split(main: &Proc, out: usize) -> Result<Halves, String> {
             if let Link::Fork(f) = link
                 && reads(&f.cond, &outs)
             {
-                return Err(format!("block {k} branches or asserts on `out`"));
+                return Err(format!("block {k} branches or asserts on an output"));
             }
         }
     }
-    let (k, i) = copy.ok_or("no instruction copies the result into `out`")?;
+    let Some(&(k, i, _)) = copies.first() else {
+        return Err("no instruction copies a result word into an output".to_string());
+    };
+    let n = outputs.len();
+    let run = copies
+        .iter()
+        .enumerate()
+        .all(|(j, (kj, ij, _))| (*kj, *ij) == (k, i + j));
+    if copies.len() != n || !run {
+        return Err(format!("the {n} copies are not one run of instructions"));
+    }
     let b = &main.blocks[k];
     // the split block up to instruction n, ending there
     let cut = |n: usize| Block {
@@ -138,10 +180,10 @@ pub fn split(main: &Proc, out: usize) -> Result<Halves, String> {
         }
     };
     let undone = half(&c, cut(i));
-    let compute = half(&c, cut(i + 1));
+    let compute = half(&c, cut(i + n));
     let rest = Block {
-        head: Link::Ends(current(b, i + 1)),
-        body: b.body[i + 1..].to_vec(),
+        head: Link::Ends(current(b, i + n)),
+        body: b.body[i + n..].to_vec(),
         tail: b.tail.clone(),
     };
     let uncompute = half(&u, rest);
@@ -149,7 +191,7 @@ pub fn split(main: &Proc, out: usize) -> Result<Halves, String> {
     Ok(Halves {
         compute,
         undone,
-        uncompute,
+        uncompute: Some(uncompute),
         labels,
     })
 }

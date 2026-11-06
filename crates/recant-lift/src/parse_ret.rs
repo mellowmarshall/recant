@@ -1,0 +1,233 @@
+//! The lifter's reading of a function's results (#263): a word
+//! (`ret iN v`), or several words, in the two forms rustc gives a tuple or
+//! struct of words at `-C opt-level=1`:
+//! - **an aggregate in registers** (two words: `define { i32, i32 }`):
+//!   an `insertvalue` chain from `poison` sets each field, and
+//!   `ret { i32, i32 } %agg` returns it;
+//! - **a return slot** (three words or more: `define void`, the first
+//!   parameter `ptr ... sret([N x i8]) ... %_0`): each word is a `store`
+//!   into the slot at a constant byte offset (`%_0`, or a
+//!   `getelementptr inbounds nuw i8, ptr %_0, i64 K`), and `ret void`.
+//!
+//! Either way the result words are the [`Term::Ret`] operands in field
+//! (byte offset) order, and [`crate::llvm::Function::rets`] their widths.
+//! The writes are values only: no other memory operation is read, the
+//! slot is `noalias` and write-only, so folding its stores into the
+//! return changes nothing a caller sees. Refused: a field never set, a
+//! field set twice, a slot with a gap, padding or an overlap, an
+//! aggregate or slot write outside the block that returns, and any other
+//! use of an aggregate or of the slot.
+
+use crate::error::Error;
+use crate::llvm::{Operand, Term};
+use crate::parse::{Open, Reader, last_two, parts};
+use std::collections::HashMap;
+
+/// How the signature returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    /// `iN`.
+    Word(u32),
+    /// `{ iN, ... }`, the fields' widths.
+    Fields(Vec<u32>),
+    /// `void` with a return slot: the slot parameter and its bytes.
+    Slot(String, u32),
+}
+
+/// The result writes of the block being read.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Writes {
+    /// Each aggregate value: its fields so far.
+    aggs: HashMap<String, Vec<Option<Operand>>>,
+    /// Each pointer into the slot: its byte offset.
+    geps: HashMap<String, u32>,
+    /// Each store into the slot: byte offset, width, word.
+    stores: Vec<(u32, u32, Operand)>,
+}
+
+impl Writes {
+    /// Does the block write any result word?
+    pub(crate) fn any(&self) -> bool {
+        !(self.aggs.is_empty() && self.geps.is_empty() && self.stores.is_empty())
+    }
+}
+
+/// `s` with its prefix `p` and the spaces after it removed.
+fn after<'s>(s: &'s str, p: &str) -> Option<&'s str> {
+    s.strip_prefix(p).map(str::trim_start)
+}
+
+impl Reader {
+    /// The return shape of a `define` line whose text before the symbol is
+    /// `head`, and the slot parameter if the first parameter `first` is one.
+    pub(crate) fn shape(
+        &self,
+        line: usize,
+        head: &str,
+        first: Option<&str>,
+    ) -> Result<Shape, Error> {
+        let head = head.trim_end();
+        if let Some(open) = head.strip_suffix('}').and_then(|h| h.rfind('{')) {
+            let fields = &head[open + 1..head.len() - 1];
+            let ws = parts(fields)
+                .into_iter()
+                .map(|t| self.ty(line, Some(t)))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(Shape::Fields(ws));
+        }
+        let (_, ret) = last_two(head);
+        if ret != Some("void") {
+            return Ok(Shape::Word(self.ty(line, ret)?));
+        }
+        let slot = first.filter(|p| p.contains(" sret(["));
+        let Some(p) = slot else {
+            return Err(self.unsupported(line, "a function that returns nothing".into()));
+        };
+        let bytes = p
+            .split_once(" sret([")
+            .and_then(|(_, r)| r.split_once(" x i8])"))
+            .and_then(|(n, _)| n.trim().parse::<u32>().ok())
+            .ok_or_else(|| self.syntax(line, "malformed `sret`"))?;
+        let name = last_two(p)
+            .1
+            .and_then(|t| t.strip_prefix('%'))
+            .ok_or_else(|| self.syntax(line, "expected a named return slot"))?;
+        Ok(Shape::Slot(name.trim_matches('"').to_string(), bytes))
+    }
+
+    /// Instruction `s` as a result write into `b`: `true` when it is one.
+    pub(crate) fn write(&self, line: usize, s: &str, b: &mut Open) -> Result<bool, Error> {
+        let (name, rhs) = match s.split_once(" = ") {
+            Some((n, r)) if n.starts_with('%') => (n[1..].trim_matches('"').to_string(), r.trim()),
+            _ => (String::new(), s),
+        };
+        if let Some(rest) = after(rhs, "insertvalue") {
+            let Shape::Fields(ws) = &self.ret else {
+                return Err(self.unsupported(line, "`insertvalue` of no returned aggregate".into()));
+            };
+            let close = rest
+                .find('}')
+                .ok_or_else(|| self.syntax(line, "expected `{`"))?;
+            let ps = parts(&rest[close + 1..]);
+            let [base, v, k] = ps.as_slice() else {
+                return Err(self.syntax(line, "malformed `insertvalue`"));
+            };
+            let mut fields = match *base {
+                "poison" | "undef" => vec![None; ws.len()],
+                b0 => b
+                    .writes
+                    .aggs
+                    .get(b0.trim_start_matches('%').trim_matches('"'))
+                    .cloned()
+                    .ok_or_else(|| self.unsupported(line, format!("aggregate `{b0}`")))?,
+            };
+            let k: usize = k.parse().map_err(|_| self.syntax(line, "field index"))?;
+            let (w, v) = self.typed(line, v)?;
+            if ws.get(k) != Some(&w) || fields[k].replace(v).is_some() {
+                return Err(
+                    self.unsupported(line, format!("field {k} set twice or of another width"))
+                );
+            }
+            b.writes.aggs.insert(name, fields);
+            return Ok(true);
+        }
+        let Shape::Slot(slot, _) = &self.ret else {
+            return Ok(false);
+        };
+        let ptr =
+            |p: &str| -> Result<u32, Error> {
+                let p = after(p, "ptr")
+                    .and_then(|p| p.strip_prefix('%'))
+                    .map(|p| p.trim_matches('"'))
+                    .ok_or_else(|| self.syntax(line, "expected `ptr %name`"))?;
+                match b.writes.geps.get(p) {
+                    _ if p == slot => Ok(0),
+                    Some(k) => Ok(*k),
+                    None => Err(self
+                        .unsupported(line, format!("a pointer `%{p}` not into the return slot"))),
+                }
+            };
+        if let Some(rest) = after(rhs, "getelementptr inbounds nuw i8,") {
+            let ps = parts(rest);
+            let [base, k] = ps.as_slice() else {
+                return Err(self.syntax(line, "malformed `getelementptr`"));
+            };
+            let at = ptr(base)?;
+            let k = after(k, "i64")
+                .and_then(|k| k.parse::<u32>().ok())
+                .ok_or_else(|| self.unsupported(line, format!("offset `{k}`")))?;
+            b.writes.geps.insert(name, at + k);
+            return Ok(true);
+        }
+        if let Some(rest) = after(rhs, "store") {
+            let ps = parts(rest);
+            let [v, p, ..] = ps.as_slice() else {
+                return Err(self.syntax(line, "malformed `store`"));
+            };
+            let (w, v) = self.typed(line, v)?;
+            let at = ptr(p)?;
+            b.writes.stores.push((at, w, v));
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// The return `ret <rest>` of block `b`, and the result words' widths.
+    pub(crate) fn ret(&self, line: usize, rest: &str, b: &Open) -> Result<(Term, Vec<u32>), Error> {
+        match &self.ret {
+            Shape::Word(w) => {
+                let (tw, v) = self.typed(line, rest)?;
+                if tw != *w {
+                    return Err(self.syntax(line, "the return's width is not the signature's"));
+                }
+                Ok((Term::Ret(vec![v]), vec![*w]))
+            }
+            Shape::Fields(ws) => {
+                let name = last_two(rest).1.unwrap_or_default();
+                let fields = b
+                    .writes
+                    .aggs
+                    .get(name.trim_start_matches('%').trim_matches('"'))
+                    .ok_or_else(|| {
+                        self.unsupported(line, format!("returned aggregate `{name}`"))
+                    })?;
+                let vs = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(k, f)| {
+                        f.clone()
+                            .ok_or_else(|| self.unsupported(line, format!("field {k} never set")))
+                    })
+                    .collect::<Result<_, _>>()?;
+                Ok((Term::Ret(vs), ws.clone()))
+            }
+            Shape::Slot(_, bytes) => {
+                if rest.trim() != "void" {
+                    return Err(self.syntax(line, "expected `ret void`"));
+                }
+                let mut st = b.writes.stores.clone();
+                st.sort_by_key(|(at, _, _)| *at);
+                let mut next = 0;
+                for (at, w, _) in &st {
+                    if *at != next || *w < 8 || at % (w / 8) != 0 {
+                        return Err(self.unsupported(
+                            line,
+                            format!(
+                                "a return slot word at byte {at} (a gap, padding or an overlap)"
+                            ),
+                        ));
+                    }
+                    next = at + w / 8;
+                }
+                if next != *bytes {
+                    return Err(self.unsupported(
+                        line,
+                        format!("a return slot of {bytes} bytes with {next} written"),
+                    ));
+                }
+                let ws = st.iter().map(|(_, w, _)| *w).collect();
+                Ok((Term::Ret(st.into_iter().map(|(_, _, v)| v).collect()), ws))
+            }
+        }
+    }
+}

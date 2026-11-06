@@ -75,8 +75,8 @@ pub struct Walk<'f> {
     /// The variables a loop changes in place.
     pub(crate) mutable: HashSet<String>,
     emitted: usize,
-    /// The returned value, read at the end of the compute half.
-    pub ret: Option<Expr>,
+    /// The returned words, read at the end of the compute half.
+    pub ret: Option<Vec<Expr>>,
     /// What the path being emitted holds (`crate::relation`).
     pub(crate) path: Path,
     /// The loop tops emitted, in order.
@@ -293,12 +293,13 @@ impl<'f> Walk<'f> {
                     self.path.dead();
                     return Ok(out);
                 }
-                Term::Ret(v) => {
+                Term::Ret(vs) => {
                     if stop.is_some() {
                         return Err(self
                             .refuse(format!("a return inside a branch (block `%{}`)", blk.label)));
                     }
-                    self.ret = Some(self.read(v, None)?.e);
+                    let reads = vs.iter().map(|v| self.read(v, None).map(|a| a.e));
+                    self.ret = Some(reads.collect::<Result<_, _>>()?);
                     return Ok(out);
                 }
                 Term::Br(t) => {

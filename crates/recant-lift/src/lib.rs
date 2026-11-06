@@ -2,6 +2,7 @@
 
 pub mod bound;
 pub mod cfg;
+pub mod consume;
 pub mod divide;
 pub mod embed;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod ops;
 pub mod panic;
 pub mod parse;
 pub mod parse_inst;
+pub mod parse_ret;
 pub mod relation;
 pub mod rules;
 pub mod straight;
@@ -18,6 +20,7 @@ pub mod unroll;
 pub mod walk;
 
 pub use bound::Steps;
-pub use embed::{FUEL, Lifted, Stats, lift};
+pub use consume::Contract;
+pub use embed::{FUEL, Lifted, Stats, lift, lift_copy};
 pub use error::Error;
 pub use unroll::Unrolled;

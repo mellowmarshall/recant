@@ -12,22 +12,13 @@
 //!   the inverse run ([`recant_mir::invert`]) from its end ends with `x`;
 //!   and if the inverse run from `x` ends, the forward run from its end
 //!   ends with `x`.
-//! - [`lift`]: the lifted program, run forward from the lifter's start
-//!   store (the inputs zero-extended, every other variable 0), ends with
-//!   its inputs unchanged and every ancilla 0, and, unless the LLVM result
-//!   is poison, with that result in `out`; on every input that meets the
-//!   LLVM preconditions ([`crate::llvm_bv`]). For a function whose loops
-//!   the lifter unrolled, `f` is the checker's unrolling of it by the
-//!   lifter's statement ([`crate::llvm_unroll::by`]), and the claim adds
-//!   that no run goes past it.
+//! - [`crate::cert_lift::lift`]: the lifted program against the LLVM
+//!   function, under its contract (copy or consuming).
 
 use crate::cert_cache::Cache;
-use crate::llvm_bv::LlvmError;
-use crate::llvm_ir::Func;
-use crate::llvm_walk;
 use crate::model::{Response, Val, responses};
 use crate::rmir::{self, EncodeError, Target};
-use crate::smtlib::{Script, Sort, abstract_products, and, app, eq, lit, not, zext};
+use crate::smtlib::{Script, Sort, abstract_products, and, app, eq, not};
 use crate::solver::{self, Z3};
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
@@ -233,75 +224,6 @@ pub fn invert(c: &Checked, target: Target, name: &str) -> Result<Certificate, En
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs: x,
-        refine: None,
-    })
-}
-
-/// The lift certificate: lifted `main` of `c`, whose first `inputs.len()`
-/// variables are the inputs (of these widths) and whose variable `out` is
-/// the output (of width `out_width`), against the LLVM function `f`.
-pub fn lift(
-    f: &Func,
-    c: &Checked,
-    inputs: &[u32],
-    (out, out_width): (usize, u32),
-    name: &str,
-) -> Result<Certificate, LiftError> {
-    let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
-    if widths != inputs || f.ret_width != out_width {
-        return Err(LiftError::Refused(format!(
-            "{name}: the LLVM signature has widths {widths:?} -> {}, the lifted program {inputs:?} -> {out_width}",
-            f.ret_width
-        )));
-    }
-    let mut s = Script::new();
-    s.comment(&format!(
-        "recant-smt lift certificate: {name}\nclaim: on every input meeting the pre_ preconditions, the LLVM run stays within every loop unrolling the lifter states and takes no guarded panic, and the lifted program ends with the inputs unchanged, every ancilla 0 and, unless the LLVM result is poison, out = that result\nthe first check-sat (the premises) must be sat, the second unsat"
-    ));
-    let llvm = llvm_walk::encode(&mut s, f, "p").map_err(|e| match e {
-        LlvmError::Loop(m) => LiftError::Loop(m),
-        LlvmError::Unreachable(m) | LlvmError::Refused(m) => LiftError::Refused(m),
-    })?;
-    let vars = c.module().vars.len();
-    if out < inputs.len() || out >= vars {
-        return Err(LiftError::Refused(format!(
-            "{name}: output variable {out} is not after the {} inputs among {vars} variables",
-            inputs.len()
-        )));
-    }
-    let mut start: Vec<String> = llvm
-        .params
-        .iter()
-        .zip(inputs)
-        .map(|(p, w)| zext(32 - w, p))
-        .collect();
-    start.resize(vars, lit(32, 0));
-    let run = rmir::encode(&mut s, c, Target::Main, Dir::Forward, &start).map_err(|e| match e {
-        EncodeError::Loop { .. } => LiftError::Loop(e.to_string()),
-        _ => LiftError::Refused(e.to_string()),
-    })?;
-    for (n, t) in &llvm.pre {
-        s.assert_named(n, t);
-    }
-    let premises = s.clone();
-    let result = eq(&run.store[out], &zext(32 - f.ret_width, &llvm.ret));
-    // a run past a stated unrolling has no LLVM result here: it fails
-    let mut goal = vec![
-        run.ok,
-        not(&llvm.beyond),
-        not(&llvm.panic),
-        implies(&not(&llvm.ret_poison), &result),
-    ];
-    for (i, w) in run.store.iter().enumerate().filter(|(i, _)| *i != out) {
-        goal.push(eq(w, &start[i]));
-    }
-    s.assert_named("lift_differs", &not(&and(&goal)));
-    Ok(Certificate {
-        lemmas: Vec::new(),
-        claim: Claim::Lift,
-        name: name.to_string(),
-        query: two_checks(&premises, &s),
-        inputs: llvm.params,
         refine: None,
     })
 }

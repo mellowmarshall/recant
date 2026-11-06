@@ -45,11 +45,14 @@
 //!   At PISA-T the same rule reads the call stack of the run at the
 //!   targets' entry and exit labels (`Target::entry`, `Target::exit`): a
 //!   step is uncompute while a `pI_inv` target is on it.
-//! - in lifted code (`--lift`), after the copy of the lifter's embedding
-//!   (crates/recant-lift/src/embed.rs: the compute half C, the copy
-//!   `out ^= r`, the uncompute half inv(C)): the steps of inv(C). The copy
-//!   is the one update of the output variable ([`copy_of`]); at PISA-T it
-//!   is that statement's code (`Target::step`). The copy is forward.
+//! - in lifted code (`--lift`), after the copies of the lifter's embedding
+//!   (crates/recant-lift/src/embed.rs: the compute half C, the copies
+//!   `out_j ^= r_j`, the uncompute half inv(C)): the steps of inv(C). The
+//!   last copy is the one update of the last output variable
+//!   ([`copy_of`]); at PISA-T it is that statement's code
+//!   (`Target::step`). The copies are forward. A program lifted under the
+//!   consuming contract (crates/recant-lift/src/consume.rs) is C alone:
+//!   no step is uncompute.
 //!
 //! **The limit of u.** The rule is structural: it reads where a step runs
 //! (inverted code, or past the copy), not whether the run computed the
@@ -368,12 +371,18 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
     }
     // `--lift` with `--opt` is a usage error (`args::parse`)
     let module = l.module.clone();
-    let copy = copy_of(&module, l.out())
-        .map_err(|e| fail(Exit::Internal, format!("{func}: the lifted program: {e}")))?;
+    let last = l.outputs.last().copied().unwrap_or_default();
+    let copy = match l.contract {
+        recant_lift::Contract::Copy => Some(
+            copy_of(&module, last)
+                .map_err(|e| fail(Exit::Internal, format!("{func}: the lifted program: {e}")))?,
+        ),
+        recant_lift::Contract::Consume => None,
+    };
     Ok(Input {
         module,
         store: l.store(&args),
-        copy: Some(copy),
+        copy,
         store_ancillas: Some(l.stats.ancillas),
         lifted: Some(l.program),
     })

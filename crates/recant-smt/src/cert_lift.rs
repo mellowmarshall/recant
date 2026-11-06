@@ -1,0 +1,172 @@
+//! The lift certificate (whole-program form): a lifted `main` against the
+//! LLVM function it came from, under the program's contract
+//! (`recant_lift::consume`, #263), on every input that meets the LLVM
+//! preconditions ([`crate::llvm_bv`]). For a function whose loops the
+//! lifter unrolled, `f` is the checker's unrolling of it by the lifter's
+//! statement ([`crate::llvm_unroll::by`]), and the claim adds that no run
+//! goes past it.
+//!
+//! - **Copy**: run forward from the start store (the inputs
+//!   zero-extended, every other variable 0), the program ends with its
+//!   inputs unchanged, every ancilla 0 and, unless the LLVM result word j
+//!   is poison, that word in output variable `outputs[j]`.
+//! - **Consume**: run forward from the same start, the program ends with
+//!   result word j (unless poison) in `outputs[j]` and every other
+//!   variable 0; and run backward (R-MIR `uncall`) from that end, it ends
+//!   with the start again: the program maps the inputs to the results
+//!   and the results back to the inputs.
+//!
+//! **The backward part is a stated redundancy.** R-MIR's inverse law
+//! (core's inverse theorem; the `invert` certificate proves it for every
+//! lifted program, `proofs::invert_certificates_on_the_real_programs`)
+//! says that a backward run from the end of any forward run that ends
+//! gives that run's start. So the backward claim follows from the forward
+//! run ending, which the claim already holds, and no program can refute it
+//! alone: dropping it weakens nothing this certificate decides. It is kept
+//! so that the query states the consuming contract whole (`x → f(x)` and
+//! back), not only its forward half.
+
+use crate::cert::{Certificate, Claim, LiftError, two_checks};
+use crate::llvm_bv::LlvmError;
+use crate::llvm_ir::Func;
+use crate::llvm_walk;
+use crate::rmir::{self, EncodeError, Target};
+use crate::smtlib::{Script, and, app, eq, lit, not, zext};
+use recant_lift::{Contract, Lifted};
+use recant_mir::ir::Dir;
+use recant_mir::wf::Checked;
+
+/// What a lifted program's store holds, and its contract.
+#[derive(Clone, Copy, Debug)]
+pub struct Io<'a> {
+    /// The width of each input, the first store variables in order.
+    pub inputs: &'a [u32],
+    /// The store variable of each result word.
+    pub outputs: &'a [usize],
+    /// The claim the program makes.
+    pub contract: Contract,
+}
+
+impl<'a> Io<'a> {
+    /// The store and contract the lifter states for `l`.
+    pub fn of(l: &'a Lifted) -> Self {
+        Io {
+            inputs: &l.inputs,
+            outputs: &l.outputs,
+            contract: l.contract,
+        }
+    }
+}
+
+/// The claim's statement, for the query's comment.
+fn claim(contract: Contract) -> &'static str {
+    match contract {
+        Contract::Copy => {
+            "on every input meeting the pre_ preconditions, the LLVM run stays within every loop unrolling the lifter states and takes no guarded panic, and the lifted program ends with the inputs unchanged, every ancilla 0 and, unless an LLVM result word is poison, that word in its output variable"
+        }
+        Contract::Consume => {
+            "on every input meeting the pre_ preconditions, the LLVM run stays within every loop unrolling the lifter states and takes no guarded panic, the lifted program ends with each LLVM result word (unless poison) in its output variable and every other variable 0, and the backward run from that end ends with the start"
+        }
+    }
+}
+
+/// The rule of the store and output map, for both lift certificates
+/// (this one and `lift-sim`, [`crate::sim_lift`]): the inputs have the
+/// LLVM parameters' widths; there is one output variable per LLVM result
+/// word, no two the same, each among the `vars` store variables, and,
+/// under the copy contract, after the inputs (an output is never an
+/// input). A claim over a map that breaks it could drop a result word or
+/// leave a variable out of the "every other variable" claim.
+pub(crate) fn io_rule(f: &Func, io: &Io, vars: usize) -> Result<(), String> {
+    let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
+    if widths != io.inputs || f.rets.len() != io.outputs.len() {
+        return Err(format!(
+            "the LLVM signature has widths {widths:?} -> {:?}, the lifted program {:?} -> {} words",
+            f.rets,
+            io.inputs,
+            io.outputs.len()
+        ));
+    }
+    let mut seen = io.outputs.to_vec();
+    seen.sort_unstable();
+    seen.dedup();
+    let first = match io.contract {
+        Contract::Copy => io.inputs.len(),
+        Contract::Consume => 0,
+    };
+    if seen.len() != io.outputs.len() || io.outputs.iter().any(|o| *o < first || *o >= vars) {
+        return Err(format!(
+            "output variables {:?} are not distinct among variables {first}..{vars}",
+            io.outputs
+        ));
+    }
+    Ok(())
+}
+
+/// The lift certificate of lifted `main` of `c` with the store and
+/// contract `io` against the LLVM function `f`.
+pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, LiftError> {
+    let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
+    let vars = c.module().vars.len();
+    io_rule(f, io, vars).map_err(refused)?;
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt lift certificate: {name}\nclaim: {}\nthe first check-sat (the premises) must be sat, the second unsat",
+        claim(io.contract)
+    ));
+    let llvm = llvm_walk::encode(&mut s, f, "p").map_err(|e| match e {
+        LlvmError::Loop(m) => LiftError::Loop(m),
+        LlvmError::Unreachable(m) | LlvmError::Refused(m) => LiftError::Refused(m),
+    })?;
+    let mut start: Vec<String> = llvm
+        .params
+        .iter()
+        .zip(io.inputs)
+        .map(|(p, w)| zext(32 - w, p))
+        .collect();
+    start.resize(vars, lit(32, 0));
+    let encoded = |e: EncodeError| match e {
+        EncodeError::Loop { .. } => LiftError::Loop(e.to_string()),
+        _ => LiftError::Refused(e.to_string()),
+    };
+    let run = rmir::encode(&mut s, c, Target::Main, Dir::Forward, &start).map_err(encoded)?;
+    let back = match io.contract {
+        Contract::Consume => Some(
+            rmir::encode(&mut s, c, Target::Main, Dir::Backward, &run.store).map_err(encoded)?,
+        ),
+        Contract::Copy => None,
+    };
+    for (n, t) in &llvm.pre {
+        s.assert_named(n, t);
+    }
+    let premises = s.clone();
+    // a run past a stated unrolling has no LLVM result here: it fails
+    let mut goal = vec![run.ok, not(&llvm.beyond), not(&llvm.panic)];
+    for (j, o) in io.outputs.iter().enumerate() {
+        let w = f.rets[j];
+        let word = eq(&run.store[*o], &zext(32 - w, &llvm.rets[j]));
+        goal.push(app("=>", &[&not(&llvm.ret_poison[j]), &word]));
+    }
+    for (i, w) in run.store.iter().enumerate() {
+        if io.outputs.contains(&i) {
+            continue;
+        }
+        goal.push(match io.contract {
+            Contract::Copy => eq(w, &start[i]),
+            Contract::Consume => eq(w, &lit(32, 0)),
+        });
+    }
+    if let Some(b) = back {
+        goal.push(b.ok);
+        goal.extend(b.store.iter().zip(&start).map(|(a, x)| eq(a, x)));
+    }
+    s.assert_named("lift_differs", &not(&and(&goal)));
+    Ok(Certificate {
+        lemmas: Vec::new(),
+        claim: Claim::Lift,
+        name: name.to_string(),
+        query: two_checks(&premises, &s),
+        inputs: llvm.params,
+        refine: None,
+    })
+}

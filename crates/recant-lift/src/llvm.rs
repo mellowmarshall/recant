@@ -180,8 +180,9 @@ pub enum Term {
     Br(String),
     /// `br i1 c, label %t, label %f`.
     CondBr(Operand, String, String),
-    /// `ret iN v`.
-    Ret(Operand),
+    /// `ret iN v`, or the words of a returned aggregate in field order
+    /// (`crate::parse_ret`).
+    Ret(Vec<Operand>),
     /// Not LLVM: where an unrolled loop would run one iteration more than
     /// the lifter unrolled (`crate::unroll`). The lifted program stops
     /// there with `SAssert`, so it never gives a wrong word.
@@ -221,8 +222,9 @@ pub struct Function {
     pub name: String,
     /// Its parameters: name and width.
     pub params: Vec<(String, u32)>,
-    /// The width of the result.
-    pub ret_width: u32,
+    /// The width of each result word: one for `ret iN`, one per field of
+    /// a returned aggregate (`crate::parse_ret`).
+    pub rets: Vec<u32>,
     /// Its blocks; the first is the entry.
     pub blocks: Vec<Block>,
     /// The number of instructions in the IR text (phis, terminators and

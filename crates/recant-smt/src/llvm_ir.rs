@@ -138,8 +138,9 @@ pub enum Term {
     Br(String),
     /// `br i1 c, label %t, label %f`.
     CondBr(Arg, String, String),
-    /// `ret iN v`.
-    Ret(Arg),
+    /// `ret iN v`, or the result words of an aggregate return in field
+    /// order ([`crate::llvm_ret`]).
+    Ret(Vec<Arg>),
     /// Not LLVM: the checker's own mark, past the last iteration of a loop
     /// it unrolled (`crate::llvm_unroll`). A run that reaches it neither
     /// returns nor arrives anywhere, and the lift certificates claim that
@@ -167,8 +168,8 @@ pub struct Func {
     pub name: String,
     /// Its parameters.
     pub params: Vec<Param>,
-    /// The result's width.
-    pub ret_width: u32,
+    /// Each result word's width ([`crate::llvm_ret`]).
+    pub rets: Vec<u32>,
     /// The result's `range` attribute.
     pub ret_range: Option<Range>,
     /// Its blocks, the entry first.
@@ -293,15 +294,18 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
         .ok_or_else(|| format!("no function @{symbol_name}"))?;
     let head = lines[at];
     let sym_at = head.find('@').ok_or("no symbol")?;
-    let before: Vec<&str> = head[..sym_at].split_whitespace().collect();
-    let ret_width = width(before.last().copied().unwrap_or_default())?;
     let ret_range = range(&head[..sym_at])?;
     let open =
         sym_at + 1 + symbol_name.len() + usize::from(head[sym_at + 1..].starts_with('"')) * 2;
-    let params = split_top(parens(head, open)?)
+    let params = split_top(parens(head, open)?);
+    let shape = crate::llvm_ret::shape(&head[..sym_at], params.first().copied())?;
+    let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
+    let params = params
         .into_iter()
+        .skip(usize::from(slot))
         .map(param)
         .collect::<Result<Vec<_>, _>>()?;
+    let (mut writes, mut rets) = (crate::llvm_ret::Writes::default(), None::<Vec<u32>>);
     let mut blocks = Vec::new();
     let mut cur: Option<(String, Vec<Phi>, Vec<Ins>)> = None;
     let noreturn = crate::llvm_panic::noreturn(ir);
@@ -317,7 +321,7 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
             return Ok(Func {
                 name: symbol_name.to_string(),
                 params,
-                ret_width,
+                rets: rets.ok_or("the function never returns")?,
                 ret_range,
                 blocks: crate::llvm_panic::guard(blocks, &panics)?,
             });
@@ -330,12 +334,41 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
             let label = text
                 .strip_suffix(':')
                 .ok_or(format!("line {n}: `{text}`"))?;
+            if let Some(w) = writes.what() {
+                return Err(format!(
+                    "line {n}: {w} in a block that ends with no return (a panic block)"
+                ));
+            }
             cur = Some((label.trim_matches('"').to_string(), Vec::new(), Vec::new()));
             continue;
         }
         let (label, phis, insts) = cur.as_mut().ok_or(format!("line {n}: no block label"))?;
         let line_err = |e: String| format!("line {n}: {e}: `{text}`");
-        let read = crate::llvm_line::line(&text).map_err(line_err)?;
+        let (name, rest) = match text.split_once(" = ") {
+            Some((v, r)) if v.starts_with('%') => (Some(v[1..].trim_matches('"')), r),
+            _ => (None, text.as_str()),
+        };
+        let (op, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+        if writes.line(&shape, name, op, tail).map_err(line_err)? {
+            continue;
+        }
+        let read = match (name, op) {
+            (None, "ret") => {
+                let (t, ws) = writes.ret(&shape, tail).map_err(line_err)?;
+                if rets.replace(ws.clone()).is_some_and(|old| old != ws) {
+                    return Err(format!("line {n}: two returns of different widths"));
+                }
+                writes = Default::default();
+                crate::llvm_line::Line::Term(t)
+            }
+            _ if writes.what().is_some() && op == "br" => {
+                let w = writes.what().unwrap_or_default();
+                return Err(format!(
+                    "line {n}: {w} in a block that branches, not the block that returns"
+                ));
+            }
+            _ => crate::llvm_line::line(&text).map_err(line_err)?,
+        };
         if called.is_some() && !matches!(read, crate::llvm_line::Line::Unreachable) {
             return Err(format!(
                 "line {n}: a `noreturn` call is not followed by `unreachable`"

@@ -52,11 +52,16 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
         .filter(|(_, l)| l.starts_with("define "))
         .find_map(|(i, l)| symbol(l, name).map(|s| (i, s)))
         .ok_or_else(|| Error::NoFunction(name.to_string()))?;
-    let r = Reader {
+    let mut r = Reader {
         func: name.to_string(),
         sym: sym.to_string(),
         noreturn: crate::panic::noreturn(ir),
+        ret: crate::parse_ret::Shape::Word(32),
     };
+    // the return shape first (the body's result writes need it); a
+    // refused signature is reported after the body's own refusals
+    let params = r.signature(start + 1, lines[start]);
+    let mut rets: Option<Vec<u32>> = None;
     let mut panics: Vec<(String, String)> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
     let mut open: Option<Open> = None;
@@ -107,7 +112,18 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
             open = None;
             continue;
         }
-        if let Some(term) = r.term(line, text)? {
+        if let Some((term, ws)) = r.term(line, text, b)? {
+            if let Some(ws) = ws
+                && rets.replace(ws.clone()).is_some_and(|old| old != ws)
+            {
+                return Err(r.syntax(line, "two returns of different widths"));
+            }
+            if !matches!(term, Term::Ret(_)) && b.writes.any() {
+                return Err(r.unsupported(
+                    line,
+                    "a result written outside the block that returns".into(),
+                ));
+            }
             let b = open.take().unwrap_or_else(|| Open::new(""));
             blocks.push(Block {
                 label: b.label,
@@ -116,7 +132,7 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
                 term,
                 term_line: line,
             });
-        } else {
+        } else if !r.write(line, text, b)? {
             r.inst(line, text, b)?;
         }
     }
@@ -124,12 +140,13 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
     if open.is_some() {
         return Err(r.syntax(end, "a block ends without a terminator"));
     }
-    let (params, ret_width) = r.signature(start + 1, lines[start])?;
+    let params = params?;
+    let rets = rets.ok_or_else(|| r.syntax(end, "the function never returns"))?;
     let panics = crate::panic::guard(&mut blocks, &panics, &|l, m| r.unsupported(l, m))?;
     Ok(Function {
         name: name.to_string(),
         params,
-        ret_width,
+        rets,
         blocks,
         instructions,
         panics,
@@ -162,6 +179,8 @@ pub(crate) struct Open {
     pub(crate) insts: Vec<Inst>,
     /// The `noreturn` function the block has called (`crate::panic`).
     pub(crate) panic: Option<String>,
+    /// Its writes of result words (`crate::parse_ret`).
+    pub(crate) writes: crate::parse_ret::Writes,
 }
 
 impl Open {
@@ -171,6 +190,7 @@ impl Open {
             phis: Vec::new(),
             insts: Vec::new(),
             panic: None,
+            writes: Default::default(),
         }
     }
 }
@@ -234,6 +254,9 @@ pub(crate) fn last_two(s: &str) -> (Option<&str>, Option<&str>) {
     (t.next(), last)
 }
 
+/// A terminator, with the result widths when it is a return.
+type Ended = (Term, Option<Vec<u32>>);
+
 pub(crate) struct Reader {
     /// The name the caller gave.
     func: String,
@@ -241,6 +264,8 @@ pub(crate) struct Reader {
     sym: String,
     /// The functions the module declares `noreturn` (`crate::panic`).
     pub(crate) noreturn: Vec<String>,
+    /// How the function returns (`crate::parse_ret`).
+    pub(crate) ret: crate::parse_ret::Shape,
 }
 
 impl Reader {
@@ -296,52 +321,61 @@ impl Reader {
         Ok((w, self.operand(line, last, w)?))
     }
 
-    /// The parameters and the result width of a `define` line.
-    fn signature(&self, line: usize, def: &str) -> Result<(Vec<(String, u32)>, u32), Error> {
+    /// The parameters of a `define` line; its return shape is kept in
+    /// `self.ret` (`crate::parse_ret`).
+    fn signature(&mut self, line: usize, def: &str) -> Result<Vec<(String, u32)>, Error> {
         let at = def
             .find(&format!("@{}(", self.sym))
             .ok_or_else(|| self.syntax(line, "expected `@name(`"))?;
-        let (_, ret) = last_two(&def[..at]);
-        let ret_width = self.ty(line, ret)?;
         let open = at + self.sym.len() + 1;
         let (args, _) = group(def, open).ok_or_else(|| self.syntax(line, "unclosed `(`"))?;
+        let args: Vec<&str> = parts(args).into_iter().filter(|p| !p.is_empty()).collect();
+        self.ret = self.shape(line, &def[..at], args.first().copied())?;
+        let slot = matches!(self.ret, crate::parse_ret::Shape::Slot(..));
         let mut params = Vec::new();
-        for p in parts(args).into_iter().filter(|p| !p.is_empty()) {
+        for p in args.into_iter().skip(usize::from(slot)) {
             let (w, op) = self.typed(line, p)?;
             let Operand::Local(n) = op else {
                 return Err(self.syntax(line, "expected a named parameter"));
             };
             params.push((n, w));
         }
-        Ok((params, ret_width))
+        Ok(params)
     }
 
-    /// A terminator, or `None` for any other instruction.
-    fn term(&self, line: usize, s: &str) -> Result<Option<Term>, Error> {
+    /// A terminator of block `b` (with the result widths of a return), or
+    /// `None` for any other instruction.
+    fn term(&self, line: usize, s: &str, b: &Open) -> Result<Option<Ended>, Error> {
         let (op, rest) = s.split_once(' ').unwrap_or((s, ""));
         let label = |p: &str| {
             p.strip_prefix("label %")
                 .map(|l| l.trim_matches('"').to_string())
                 .ok_or_else(|| self.syntax(line, "expected `label %name`"))
         };
-        Ok(Some(match op {
-            "br" => match parts(rest).as_slice() {
-                [l] => Term::Br(label(l)?),
-                [c, t, f] => {
-                    let (w, c) = self.typed(line, c)?;
-                    if w != 1 {
-                        return Err(self.syntax(line, "a branch condition is not `i1`"));
+        if op == "ret" {
+            let (t, ws) = self.ret(line, rest, b)?;
+            return Ok(Some((t, Some(ws))));
+        }
+        Ok(Some((
+            match op {
+                "br" => match parts(rest).as_slice() {
+                    [l] => Term::Br(label(l)?),
+                    [c, t, f] => {
+                        let (w, c) = self.typed(line, c)?;
+                        if w != 1 {
+                            return Err(self.syntax(line, "a branch condition is not `i1`"));
+                        }
+                        Term::CondBr(c, label(t)?, label(f)?)
                     }
-                    Term::CondBr(c, label(t)?, label(f)?)
+                    _ => return Err(self.syntax(line, "malformed `br`")),
+                },
+                "switch" | "indirectbr" | "invoke" | "resume" | "unreachable" | "callbr" => {
+                    return Err(self.unsupported(line, format!("instruction `{op}`")));
                 }
-                _ => return Err(self.syntax(line, "malformed `br`")),
+                _ => return Ok(None),
             },
-            "ret" => Term::Ret(self.typed(line, rest)?.1),
-            "switch" | "indirectbr" | "invoke" | "resume" | "unreachable" | "callbr" => {
-                return Err(self.unsupported(line, format!("instruction `{op}`")));
-            }
-            _ => return Ok(None),
-        }))
+            None,
+        )))
     }
 }
 

@@ -255,6 +255,7 @@ fn an_rlimit_gives_the_same_answer_every_time() {
     // the three runs at once (#194)
     let limits = [2_000_000, 2_000_000, solver::ATTEMPT_RLIMIT];
     let runs = recant_smt::cert_par::each(&limits, |r| cert_cache::solve(&z3, q, *r));
+    let mut spends = Vec::new();
     for (r, run) in limits.iter().zip(runs) {
         let (a, _, spent) = run.expect("ran");
         if *r == solver::ATTEMPT_RLIMIT {
@@ -262,8 +263,11 @@ fn an_rlimit_gives_the_same_answer_every_time() {
         } else {
             assert_eq!(a, answers(&["unknown"]));
             assert!((2_000_000..2_100_000).contains(&spent), "{spent}");
+            spends.push(spent);
         }
     }
+    // the same limit spends the same work every time
+    assert_eq!(spends[0], spends[1], "{spends:?}");
 }
 
 /// A claim whose lemmas are not all proved is not proved (#194: the

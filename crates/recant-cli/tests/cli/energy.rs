@@ -8,7 +8,7 @@
 
 use crate::profile::{LIFT_BUDGET, opts, suite_ir};
 use crate::support::{Temp, csv, examples, examples_dir, recant};
-use recant_cli::args::EnergyOpts;
+use recant_cli::args::{EnergyOpts, LIFT_NEEDS_CMOS_OPS};
 use recant_cli::exit::Exit;
 use recant_cli::profile::{Class, Level, Profile, profile};
 use recant_cli::profile_energy::{SCHEMA, figure, json, table};
@@ -386,9 +386,10 @@ fn every_output_is_uncalibrated_and_tagged() {
     assert_eq!((b.code, b.out), (Exit::Ok, j));
 }
 
-/// `--cmos-ops` gives N_CMOS for both levels (a lifted program's forward
-/// count is not the CMOS count); `--params` reads a set from a file; a
-/// level that stops has no figure, and says why.
+/// `--energy --lift` without `--cmos-ops` is refused (a lifted forward
+/// count is not the CMOS count) and accepted with it, which gives N_CMOS
+/// for both levels; `--params` reads a set from a file; a level that
+/// stops has no figure, and says why.
 #[test]
 fn reference_count_params_file_and_stops() {
     let ir = Temp::with("energy_ref.ll", suite_ir());
@@ -401,6 +402,16 @@ fn reference_count_params_file_and_stops() {
         "--store",
         "7",
     ];
+    // without the CMOS count, a lifted figure would rest on a known-wrong
+    // reference count: refused, with nothing printed
+    for json in [&[][..], &["--json"]] {
+        let r = recant(&[&lifted[..], &["--energy"], json].concat());
+        assert_eq!(r.code, Exit::Usage, "{r:?}");
+        assert!(
+            r.out.is_empty() && r.err.contains(LIFT_NEEDS_CMOS_OPS),
+            "{r:?}"
+        );
+    }
     let r = recant(&[&lifted[..], &["--energy", "--cmos-ops", "3", "--json"]].concat());
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     assert_eq!(

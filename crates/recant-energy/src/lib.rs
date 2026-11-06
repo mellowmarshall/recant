@@ -40,7 +40,8 @@
 //! uncompute, and no control or memory steps of its own. **Limits:** a
 //! lifted program's forward count is not the CMOS program's count (lifted
 //! ChaCha has 158 forward PISA-T operations for the round's 12, #142
-//! stage 2, finding 1), so a lifted figure needs the explicit count; and
+//! stage 2, finding 1), so a lifted figure needs the explicit count
+//! (`recant profile --energy --lift` refuses to run without it); and
 //! a real CMOS program has control and memory steps too, so pricing them
 //! on the reversible side only makes the figure conservative against
 //! Recant.

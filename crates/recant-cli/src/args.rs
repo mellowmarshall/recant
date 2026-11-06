@@ -8,6 +8,10 @@ use recant_energy::STAGE1_PATH;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
 use std::path::Path;
 
+/// Why `profile --energy --lift` needs `--cmos-ops`: the default N_CMOS
+/// (crates/recant-energy/src/lib.rs) is known to be wrong for lifted code.
+pub const LIFT_NEEDS_CMOS_OPS: &str = "`--energy` with `--lift` needs `--cmos-ops N`: a lifted program's forward count is not the CMOS program's operation count (lifted ChaCha has 158 forward operations for the round's 12, #142 stage 2), so the CMOS count must be given";
+
 /// What a usage error message ends with.
 pub const HINT: &str = "(`recant --help` prints the usage)";
 
@@ -45,7 +49,8 @@ pub fn usage() -> String {
              low-high ranges, UNCALIBRATED, with the tags that carry it (crates/recant-energy
              states the model; src/profile_energy.rs the --json schema)
   --params P --energy: the parameter set file (default {STAGE1_PATH})
-  --cmos-ops N --energy: the CMOS program's operation count (default: the forward count of each level)
+  --cmos-ops N --energy: the CMOS program's operation count (default: the forward count of each
+             level); required with --lift, whose forward count is not the CMOS count
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0)
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
@@ -259,6 +264,13 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         },
         "profile" if get("--lift").is_some() && get("--opt").is_some() => {
             return Err("`--lift` and `--opt` together: the optimizer can rewrite the code around the lifted copy, so the compute and uncompute halves cannot be told apart; profile a lifted function without --opt".into());
+        }
+        "profile"
+            if get("--energy").is_some()
+                && get("--lift").is_some()
+                && get("--cmos-ops").is_none() =>
+        {
+            return Err(LIFT_NEEDS_CMOS_OPS.into());
         }
         "profile" => Cmd::Profile {
             file,

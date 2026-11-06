@@ -47,7 +47,9 @@ the synopsis, the flags with their defaults and the exit codes
   run's, else the emulator's; a level that stopped has no u.
   With `--energy [--params PARAMS] [--cmos-ops N]` (issue #262), instead
   the energy figure of each level against CMOS, per η, as low–high
-  ranges, every figure UNCALIBRATED and with the tags that carry it:
+  ranges, every figure UNCALIBRATED and with the tags that carry it
+  (with `--lift`, `--cmos-ops` is required: a lifted forward count is not
+  the CMOS count, so no figure rests on it):
   `crates/recant-energy` states the model, N_CMOS and the parameter
   format (default set `crates/recant-energy/params/stage1.params`);
   `src/profile_energy.rs` states the `--json` schema.

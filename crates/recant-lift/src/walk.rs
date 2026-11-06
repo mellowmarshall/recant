@@ -1,7 +1,9 @@
 //! The structuring walk: the compute half of the lifted program, as core
-//! statements over the store. Outside loops each SSA value is computed into
-//! its own fresh, zero ancilla (`t ^= e`, Bennett style) and never changed
-//! again; a phi gets an ancilla too, and each edge into its block copies
+//! statements over the store. Outside loops an SSA value that overwrites a
+//! dead predecessor through a reversible operation is an update of the
+//! predecessor's variable (`crate::straight`); every other value is
+//! computed into its own fresh, zero ancilla (`t ^= e`, Bennett style) and
+//! never changed again before its last use; a phi gets an ancilla too, and each edge into its block copies
 //! the incoming value into it at the end of the arm that takes the edge.
 //! A conditional branch becomes `if c then T else F fi c`: the condition
 //! is a value no arm changes, so it is also the exit assertion. The arms
@@ -266,10 +268,17 @@ impl<'f> Walk<'f> {
             if let Some((head, j)) = self.iterations.get(&blk.label).cloned() {
                 out.push(self.mark(head, j));
             }
-            for inst in &blk.insts {
-                let v = self.var_for(&inst.name, Role::Value);
+            for (i, inst) in blk.insts.iter().enumerate() {
                 self.rules
                     .insert(inst.name.clone(), crate::rules::name(&inst.op));
+                if let Some((x, op, e)) = self.straight(cur, i)? {
+                    out.push(update(op, &x, e));
+                    self.var_of.insert(inst.name.clone(), x.clone());
+                    self.path.wrote(&x, &inst.name);
+                    self.env.insert(inst.name.clone(), Bind::Var(x));
+                    continue;
+                }
+                let v = self.var_for(&inst.name, Role::Value);
                 match &inst.op {
                     Op::Div(d, a, b) => out.extend(self.divide(*d, inst.width, (a, b), &v)?),
                     _ => out.push(update(UpdateOp::Xor, &v, self.expr(inst, None)?)),

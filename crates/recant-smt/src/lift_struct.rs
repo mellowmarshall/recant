@@ -9,7 +9,8 @@
 //! **Its parts.** This file: the entry, the whole program's form and the
 //! certificate. `lift_struct_path`: the walk's state, the reads of a path's
 //! values, and the copies of an edge. `lift_struct_match`: each
-//! instruction's rule match. `lift_struct_region`: the walk of the control
+//! instruction's rule match. `lift_struct_update`: the straight-line
+//! updates in place. `lift_struct_region`: the walk of the control
 //! flow (branches, in-place loops, unrolled iterations' marks, the return).
 //!
 //! **What it checks.** The program is one procedure, `C; out ^= r;
@@ -20,7 +21,9 @@
 //!   reading) is matched to its rule; the rule the lifter cites must be
 //!   that rule; its statement must be exactly the rule's template on the
 //!   operands' variables, into the value's own ancilla (a division: its
-//!   steps on distinct scratch ancillas, the copy, the steps undone);
+//!   steps on distinct scratch ancillas, the copy, the steps undone), or
+//!   an update in place of the variable that holds an operand, by the
+//!   rule's update lemma (`lift_struct_update`, #258);
 //! - each edge into a block copies each phi's incoming value into the
 //!   phi's ancilla (a 0 incoming value: no copy, the ancilla is 0);
 //! - a conditional branch is `if c then T else F fi c` on the condition's
@@ -28,14 +31,17 @@
 //!   immediate post-dominator, computed here;
 //! - the return is at the top level, and `r` is its operand's read.
 //!
-//! On each path every ancilla is written at most once and only from 0
-//! (`^=`), and a statement reads only values defined on the path, so each
-//! ancilla holds its value's word from its write on: by each lemma, the
+//! On each path every ancilla is written from 0 (`^=`) at most once, and
+//! after that only by updates in place, each of which makes the variable
+//! hold the updated value; a statement reads a value only from the
+//! variable that holds it now (a read after the variable's update is
+//! refused). So each read gets its value's word: by each lemma, the
 //! reading's bits zero-extended. The branch takes LLVM's arm (a poison
 //! condition is undefined behaviour, a precondition of the reading) and
-//! leaves its condition unchanged, so `fi c` holds. `out` gets the result;
-//! `C` neither reads nor writes `out` or the inputs, so `inv(C)` (core's
-//! inverse theorem) gives back the inputs and every ancilla 0.
+//! no arm changes a variable its condition reads, so `fi c` holds. `out`
+//! gets the result; `C` neither reads nor writes `out`, so `inv(C)`
+//! (core's inverse theorem, whatever `C` writes) gives back the inputs and
+//! every ancilla 0.
 //!
 //! **Trusted beyond these files.** The lowering to R-MIR: the module must
 //! equal `recant_mir::lower` of the program (the `lower` certificates

@@ -86,6 +86,7 @@ impl St<'_> {
                     }
                     let mut written = p.written.clone();
                     let mut helds = Vec::new();
+                    let mut curs = Vec::new();
                     for (to, arm, taken) in [(t, ta, true), (fb, fa, false)] {
                         let mut q = p.clone();
                         if let Some(n) = &fact {
@@ -103,9 +104,14 @@ impl St<'_> {
                         written.extend(q.written);
                         if !q.stopped {
                             helds.push(q.held);
+                            curs.push(q.cur);
                         }
                     }
                     p.written = written;
+                    // the arms' updates in place (`crate::lift_struct_update`)
+                    let ends: Vec<_> = curs.iter().collect();
+                    p.cur = crate::lift_struct_update::merged(&p.cur, &ends, &c)
+                        .map_err(|e| format!("`%{}`: {e}", blk.label))?;
                     // a variable holds an LLVM value after the branch when
                     // it holds it after both arms (an arm that stops
                     // reaches no join)

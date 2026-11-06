@@ -2,7 +2,8 @@
 //! ([`crate::lift_struct`]): each instruction matched to its rule
 //! ([`crate::lift_rules`]), the rule the lifter cites checked, its statement
 //! checked as the rule's template on the operands' reads into the value's
-//! fresh ancilla (a division: its steps on fresh scratch ancillas, the
+//! fresh ancilla, or as an update in place (`crate::lift_struct_update`;
+//! a division: its steps on fresh scratch ancillas, the
 //! copy, the steps undone), and the instance's lemmas kept. Trusted code,
 //! with the rest of the check.
 
@@ -50,6 +51,10 @@ impl St<'_> {
                 "`%{name}`: the lifter cites {cited:?}, the rule is {}",
                 m.rule.name
             ));
+        }
+        if self.straight(p, (i, name, &m), stmts.get(*at))? {
+            *at += 1;
+            return Ok(());
         }
         let t = self.fresh(p, name)?;
         let mut map = self.operands(p, &m)?;

@@ -212,6 +212,16 @@ pub const SIM_FIRST: &[(&str, Claim, &str)] = &[
         Claim::BackendBack,
         "its whole-run form is undecided (sat, unknown) after 36.1 s; its simulation form proves in 0.13 s (rlimit 1,011)",
     ),
+    (
+        "suite suite::arith::fix16_mul",
+        Claim::BackendBack,
+        "its whole-run form is undecided (sat, unknown) after 102 s since its straight-line updates are in place (#258; 0.94 s before); its simulation form proves in 0.04 s (rlimit 2,099)",
+    ),
+    (
+        "suite suite::bits::ntz",
+        Claim::BackendBack,
+        "its whole-run form is undecided (sat, unknown) after 29.1 s since its straight-line updates are in place (#258; 12.3 s before); its simulation form proves in 0.04 s (rlimit 1,055)",
+    ),
 ];
 
 /// The name a table lists `c` by: a bound lemma's by its function's Rust
@@ -330,16 +340,17 @@ pub const EXAMPLE_LOOPS: usize = 9;
 /// The run lines of the examples (`// run:`), with their stated results.
 pub const RUN_LINES: usize = 29;
 /// Every function of the fixture that lifts.
-pub const LIFTED_FUNCTIONS: usize = 21;
+pub const LIFTED_FUNCTIONS: usize = 22;
 /// Of those, the ones with a loop: `qr_rounds_a`, `ops_loop`, `ops_loops`,
 /// `ops_join_loop`.
 pub const LIFTED_LOOPS: usize = 4;
 
 /// The lifted functions the backend compiles with the spilled layout:
 /// `crc32_byte`, `crc32::update_byte`, `ops_signed`, `ops_funnel`,
-/// `ops_narrow`, `ops_unsigned` (refused before #141), and the loop
-/// kernels `qr_rounds_a`, `ops_loops` and `ops_join_loop`.
-pub const SPILLED_LIFTED: usize = 9;
+/// `ops_narrow`, `ops_unsigned` (refused before #141), `ops_inplace`, and
+/// the loop kernel `ops_loops` (`qr_rounds_a` and `ops_join_loop` fit the
+/// registers since their straight-line updates are in place, #258).
+pub const SPILLED_LIFTED: usize = 8;
 
 /// Every function of the fixture that lifts, compiled by the backend
 /// (loops included), with deterministic start words, then two starts of
@@ -473,14 +484,14 @@ pub fn real_programs() -> Vec<Real> {
 }
 
 /// The linear regions the pass finds in the real programs.
-pub const LINEAR_REGIONS: usize = 350;
+pub const LINEAR_REGIONS: usize = 351;
 /// The candidate rewrites it makes of them (by slots, and PMH for the
 /// word-aligned ones).
-pub const CANDIDATES: usize = 501;
+pub const CANDIDATES: usize = 503;
 /// The rewrites it keeps (the module's cost drops).
-pub const KEPT: usize = 52;
+pub const KEPT: usize = 23;
 /// The real programs it changes.
-pub const CHANGED_PROGRAMS: usize = 17;
+pub const CHANGED_PROGRAMS: usize = 14;
 
 /// The rewrite rules of the e-graph (`recant_opt::rules`).
 pub const RULES: usize = 84;
@@ -488,24 +499,24 @@ pub const RULES: usize = 84;
 pub const CONDITIONS: usize = 13;
 /// The update operands of the real programs that the e-graph pass
 /// saturates (every update whose operand is not a value alone).
-pub const OPERANDS: usize = 833;
+pub const OPERANDS: usize = 737;
 /// The well-formed candidates it makes of them.
-pub const EGRAPH_CANDIDATES: usize = 125;
+pub const EGRAPH_CANDIDATES: usize = 93;
 /// The rewrites it keeps (the module's cost drops).
-pub const EGRAPH_KEPT: usize = 125;
+pub const EGRAPH_KEPT: usize = 91;
 /// The real programs it changes.
-pub const EGRAPH_CHANGED: usize = 17;
+pub const EGRAPH_CHANGED: usize = 12;
 /// How often saturation stops on the real programs' operands: saturated,
 /// at `MAX_ITERS`, at `MAX_NODES`, at `MAX_MATCHES`.
-pub const STOPS: [usize; 4] = [825, 4, 0, 4];
+pub const STOPS: [usize; 4] = [729, 4, 0, 4];
 /// The real programs both passes of `--opt` change.
-pub const PIPELINE_CHANGED: usize = 21;
+pub const PIPELINE_CHANGED: usize = 19;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [1102, 1099, 125_229, 33_806];
+pub const EGRAPH_COUNTS: [usize; 4] = [1117, 1114, 127_337, 37_048];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [1069, 33_723];
+pub const PIPELINE_COUNTS: [usize; 2] = [1078, 36_997];
 
 /// An accepted algorithm: its row, its LLVM function, lifted, compiled.
 pub struct Accepted {

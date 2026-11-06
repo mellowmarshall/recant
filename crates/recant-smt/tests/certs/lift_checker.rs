@@ -13,7 +13,7 @@ use recant_smt::lift_cfg::inv;
 use recant_smt::lift_rules::{self, matched_in};
 use recant_smt::lift_struct::{Found, check};
 use recant_smt::llvm_ir::{self, Func};
-use recant_syntax::ast::{Expr, ExprKind, StmtKind};
+use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 
 /// A hand-written loop-free function (rustc's form) for what the real
 /// fixtures lack in loop-free code: phis of the constants 0 and 1 (the
@@ -107,18 +107,77 @@ fn every_rule_the_lifter_names_is_in_the_table() {
 /// The first function whose program has a statement `pick` changes, the
 /// changed copy refused by the check.
 fn refuse(what: &str, change: &dyn Fn(&mut Lifted) -> bool) {
-    let all = loop_free();
+    refuse_with(what, "", change);
+}
+
+/// [`refuse`], each refusal's message holding `why`.
+fn refuse_with(what: &str, why: &str, change: &dyn Fn(&mut Lifted) -> bool) {
+    refuse_in(loop_free(), what, why, &|_, l| change(l));
+}
+
+/// [`refuse_with`] on the functions `all`, where `change` may change the
+/// reading of the function too.
+fn refuse_in(
+    all: Vec<(String, Func, Lifted)>,
+    what: &str,
+    why: &str,
+    change: &dyn Fn(&mut Func, &mut Lifted) -> bool,
+) {
     let mut tried = 0;
     for (n, f, l) in &all {
-        let mut bad = l.clone();
-        if !change(&mut bad) {
+        let (mut f, mut bad) = (f.clone(), l.clone());
+        if !change(&mut f, &mut bad) {
             continue;
         }
         tried += 1;
         bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
-        assert!(check(f, &bad).is_err(), "{what}: {n} accepted");
+        match check(&f, &bad) {
+            Ok(_) => panic!("{what}: {n} accepted"),
+            Err(e) => assert!(e.contains(why), "{what}: {n}: {e}"),
+        }
     }
     assert!(tried > 0, "{what}: no function to change");
+}
+
+/// The uncompute half rebuilt from the (changed) compute half.
+fn rebuild(l: &mut Lifted) {
+    let body = &mut l.program.procs[0].body;
+    let n = body.len() / 2;
+    let tail = inv(&body[..n]);
+    body.truncate(n + 1);
+    body.extend(tail);
+}
+
+/// `body` with every read of variable `from` reading `to`.
+fn renamed(body: &mut [Stmt], from: &str, to: &str) {
+    let sub = |e: &Expr| lift_rules::subst(e, &|v| (v == from).then(|| recant_lift::ops::var(to)));
+    for s in body {
+        match &mut s.kind {
+            StmtKind::Update { x, e, .. } => {
+                if x.text == from {
+                    x.text = to.to_string();
+                }
+                *e = sub(e);
+            }
+            StmtKind::If { c, t, f, d } => {
+                *c = sub(c);
+                *d = sub(d);
+                renamed(t, from, to);
+                renamed(f, from, to);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Does a statement of `body` read variable `x`?
+fn reads(body: &[Stmt], x: &str) -> bool {
+    let r = |e: &Expr| recant_lift::ops::reads(e, x);
+    body.iter().any(|s| match &s.kind {
+        StmtKind::Update { e, .. } => r(e),
+        StmtKind::If { c, t, f, d } => r(c) || r(d) || reads(t, x) || reads(f, x),
+        _ => false,
+    })
 }
 
 /// The expression of the first top-level `x ^= e` whose `e` `pick` changes.
@@ -196,15 +255,216 @@ fn near_misses_of_the_lift_are_refused() {
             _ => false,
         }
     });
-    // a value's ancilla the same as another's
+    // a value's ancilla the same as another's (the first two values in
+    // distinct variables: values updated in place share one)
     refuse("shared ancilla", &|l| {
         let vs: Vec<(String, String)> = l.values.clone().into_iter().collect();
-        let [(a, _), (_, vb), ..] = vs.as_slice() else {
+        let Some((a, vb)) = vs
+            .iter()
+            .find_map(|(a, va)| vs.iter().find(|(_, vb)| vb != va).map(|(_, vb)| (a, vb)))
+        else {
             return false;
         };
         l.values.insert(a.clone(), vb.clone());
         true
     });
+    // an update in place with another operator (#258): `+=` as `-=`,
+    // `rotl=` as `rotr=` (a Bennett write is always `^=`)
+    refuse("in-place operator", &|l| {
+        let n = l.program.procs[0].body.len() / 2;
+        let c = &mut l.program.procs[0].body[..n];
+        let Some(op) = c.iter_mut().find_map(|s| match &mut s.kind {
+            StmtKind::Update { op, .. } if *op != UpdateOp::Xor => Some(op),
+            _ => None,
+        }) else {
+            return false;
+        };
+        *op = match *op {
+            UpdateOp::Add => UpdateOp::Sub,
+            UpdateOp::Sub => UpdateOp::Add,
+            UpdateOp::Rotl => UpdateOp::Rotr,
+            UpdateOp::Rotr => UpdateOp::Rotl,
+            UpdateOp::Xor => UpdateOp::Xor,
+        };
+        rebuild(l);
+        true
+    });
+    // a live predecessor overwritten (#258): the first Bennett `t ^= x +
+    // e` whose operand's variable `x` is read again later, made the update
+    // `x += e`, the value's later reads renamed to `x`
+    refuse_with("live predecessor", "was updated", &|l| {
+        let n = l.program.procs[0].body.len() / 2;
+        let program = l.program.clone();
+        let body = &mut l.program.procs[0].body;
+        for i in 0..n {
+            let StmtKind::Update {
+                op: UpdateOp::Xor,
+                x: t,
+                e,
+            } = &body[i].kind
+            else {
+                continue;
+            };
+            let ExprKind::Bin(BinOp::Add, a, b) = &e.kind else {
+                continue;
+            };
+            let (ExprKind::Var(x), t) = (&a.kind, t.text.clone()) else {
+                continue;
+            };
+            let (x, b) = (x.text.clone(), (**b).clone());
+            if recant_lift::ops::reads(&b, &x) || !reads(&body[i + 1..n], &x) {
+                continue;
+            }
+            let mut c = body[..n].to_vec();
+            c[i] = recant_lift::walk::update(UpdateOp::Add, &x, b);
+            renamed(&mut c[i + 1..], &t, &x);
+            // a later update of `x` that reads `x` would be no update
+            // (R-MIR's lowering refuses it): not this one
+            if recant_mir::lower::lower(&recant_syntax::ast::Program {
+                procs: vec![recant_syntax::ast::Procedure {
+                    body: c.clone(),
+                    ..program.procs[0].clone()
+                }],
+                ..program.clone()
+            })
+            .is_err()
+            {
+                continue;
+            }
+            body.splice(..n, c);
+            for v in l.values.values_mut().filter(|v| **v == t) {
+                *v = x.clone();
+            }
+            rebuild(l);
+            return true;
+        }
+        false
+    });
+}
+
+/// Hand-written functions in rustc's form for the join rules of the
+/// straight-line updates in place (#258, `lift_struct_update::merged`):
+/// a branch whose `yes` arm computes from its condition (`%n`), and one
+/// whose `yes` arm adds into a value (`%s`) whose operand `%a` is read
+/// after the join. The lifter keeps both in the Bennett form (an `i1`
+/// value, and an `add` whose operands are read again); the near misses
+/// below make them updates in place.
+const JOINS: &str = r#"
+define noundef i32 @cond_arm(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %c = icmp ult i32 %a, %b
+  br i1 %c, label %yes, label %no
+
+yes:
+  %n = xor i1 %c, true
+  %z = zext i1 %n to i32
+  br label %join
+
+no:
+  br label %join
+
+join:
+  %p = phi i32 [ %z, %yes ], [ 7, %no ]
+  ret i32 %p
+}
+
+define noundef i32 @arms(i32 noundef %a, i32 noundef %b) unnamed_addr {
+start:
+  %c = icmp ult i32 %a, %b
+  br i1 %c, label %yes, label %no
+
+yes:
+  %s = add i32 %a, %b
+  br label %join
+
+no:
+  br label %join
+
+join:
+  %p = phi i32 [ %s, %yes ], [ 0, %no ]
+  %r = xor i32 %p, %a
+  ret i32 %r
+}
+"#;
+
+/// [`JOINS`]'s function `name`, lifted and read.
+fn join_fixture(name: &str) -> Vec<(String, Func, Lifted)> {
+    let l = recant_lift::lift(JOINS, name).unwrap_or_else(|e| panic!("{e}"));
+    let f = llvm_ir::read(JOINS, name).unwrap_or_else(|e| panic!("{e}"));
+    check(&f, &l).unwrap_or_else(|e| panic!("{name} as lifted: {e}"));
+    vec![(name.into(), f, l)]
+}
+
+/// In the `yes` arm of the first top-level `if` of `l`'s compute half: the
+/// write of value `v`'s ancilla made the update `x op= e`, the arm's later
+/// reads of that ancilla renamed to `x`, `v`'s variable made `x`, and the
+/// uncompute half rebuilt.
+fn in_place_in_arm(l: &mut Lifted, v: &str, (op, x, e): (UpdateOp, &str, Expr)) -> bool {
+    let Some(t) = l.values.get(v).cloned() else {
+        return false;
+    };
+    let n = l.program.procs[0].body.len() / 2;
+    let Some(arm) = l.program.procs[0].body[..n]
+        .iter_mut()
+        .find_map(|s| match &mut s.kind {
+            StmtKind::If { t, .. } => Some(t),
+            _ => None,
+        })
+    else {
+        return false;
+    };
+    let Some(i) = arm
+        .iter()
+        .position(|s| matches!(&s.kind, StmtKind::Update { x, .. } if x.text == t))
+    else {
+        return false;
+    };
+    arm[i] = recant_lift::walk::update(op, x, e);
+    renamed(&mut arm[i + 1..], &t, x);
+    l.values.insert(v.into(), x.into());
+    rebuild(l);
+    true
+}
+
+#[test]
+fn near_misses_of_joins_after_updates_in_place_are_refused() {
+    // (a) an arm updates the variable its branch's condition reads: `%n =
+    // xor i1 %c, true` as `t_c ^= 1`. An update in place is 32 bits wide,
+    // and a branch's condition is an `i1` value, so no real reading gets
+    // here: the reading's width of `%n` is changed to 32 to reach the rule.
+    refuse_in(
+        join_fixture("cond_arm"),
+        "an arm updates the condition",
+        "the branch's condition reads",
+        &|f, l| {
+            let Some(c) = l.values.get("c").cloned() else {
+                return false;
+            };
+            for i in f.blocks.iter_mut().flat_map(|b| b.insts.iter_mut()) {
+                if i.name.as_deref() == Some("n") {
+                    i.width = 32;
+                }
+            }
+            in_place_in_arm(l, "n", (UpdateOp::Xor, &c, recant_lift::ops::lit(1)))
+        },
+    );
+    // (b) the `yes` arm updates `%a`'s variable (`in0_a += in1_b` for `%s`),
+    // the `no` arm does not, and `%a` is read after the join: the variable
+    // holds `%s` or `%a` there, so it holds no value one can read
+    refuse_in(
+        join_fixture("arms"),
+        "a pre-branch value read after one arm updated it",
+        "was updated",
+        &|_, l| {
+            let n = l.inputs.len();
+            let vars: Vec<String> = l.program.vars[..n].iter().map(|v| v.text.clone()).collect();
+            in_place_in_arm(
+                l,
+                "s",
+                (UpdateOp::Add, &vars[0], recant_lift::ops::var(&vars[1])),
+            )
+        },
+    );
 }
 
 #[test]
@@ -282,6 +542,89 @@ fn wrong_rules_are_refuted() {
         refuted += 1;
     }
     assert_eq!(refuted, 3, "every wrong rule tried");
+}
+
+/// With Z3: every entry of the structural check's in-place table (#258,
+/// `lift_struct_update::steps`) proves its update lemma on a 32-bit
+/// instruction of each rule of the real programs, and a wrong entry gives
+/// a refuted one, so a table that accepted it could not make a proved
+/// certificate: `and` as `x ^= e`, `add` as `x -= e`, `sub` of its second
+/// operand as `x -= e` (that is `e - x`), `fshl(u, u, n)` as `rotr=`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn wrong_in_place_steps_are_refuted() {
+    use lift_rules::Step;
+    let all = loop_free();
+    let z3 = crate::support::z3();
+    let insts: Vec<&llvm_ir::Ins> = all
+        .iter()
+        .flat_map(|(_, f, _)| f.blocks.iter().flat_map(|b| b.insts.iter()))
+        .filter(|i| i.width == 32)
+        .collect();
+    let step = |op, u, e| Step { op, u, e };
+    let cases = [
+        ("and", step(UpdateOp::Xor, 0, 1), None),
+        (
+            "add",
+            step(UpdateOp::Sub, 0, 1),
+            Some(step(UpdateOp::Add, 0, 1)),
+        ),
+        (
+            "sub",
+            step(UpdateOp::Sub, 1, 0),
+            Some(step(UpdateOp::Sub, 0, 1)),
+        ),
+        (
+            "fshl",
+            step(UpdateOp::Rotr, 0, 2),
+            Some(step(UpdateOp::Rotl, 0, 2)),
+        ),
+    ];
+    // the table's own entries, on the first 32-bit instruction of each rule
+    let mut first: std::collections::BTreeMap<&str, (&llvm_ir::Ins, lift_rules::Matched)> =
+        std::collections::BTreeMap::new();
+    for i in &insts {
+        if let Ok(m) = lift_rules::matched(i) {
+            first.entry(m.rule.name).or_insert((*i, m));
+        }
+    }
+    let mut table = 0;
+    for (rule, (i, m)) in &first {
+        for t in recant_smt::lift_struct_update::steps(m) {
+            let c = lift_rules::update_lemma(i, m, t).expect("built");
+            let v = cert::prove(&z3, &c).expect("ran");
+            assert_eq!(v.outcome, Outcome::Proved, "the table's {rule} as {t:?}");
+            table += 1;
+        }
+    }
+    assert!(table >= 4, "{table} table entries proved");
+    for (rule, wrong, right) in cases {
+        let (i, m) = insts
+            .iter()
+            .filter_map(|i| lift_rules::matched(i).ok().map(|m| (*i, m)))
+            .find(|(_, m)| match rule {
+                "fshl" => m.rule.name == rule && m.args[0].0 == m.args[1].0,
+                _ => {
+                    m.rule.name == rule
+                        && m.args
+                            .iter()
+                            .all(|(a, _)| matches!(a, llvm_ir::Arg::Local(_)))
+                }
+            })
+            .unwrap_or_else(|| panic!("no 32-bit {rule} to try"));
+        let c = lift_rules::update_lemma(i, &m, wrong).expect("built");
+        let v = cert::prove(&z3, &c).expect("ran");
+        assert!(
+            matches!(v.outcome, Outcome::Refuted(_)),
+            "{rule} as {wrong:?}: {:?}",
+            v.outcome
+        );
+        if let Some(right) = right {
+            let c = lift_rules::update_lemma(i, &m, right).expect("built");
+            let v = cert::prove(&z3, &c).expect("ran");
+            assert_eq!(v.outcome, Outcome::Proved, "{rule} as {right:?}");
+        }
+    }
 }
 
 /// `llvm.scmp` with its operands swapped: the sign of every nonzero

@@ -44,6 +44,7 @@ const LIFTED: &[&str] = &[
     "kernels::ops_branches",
     "kernels::ops_loops",
     "kernels::ops_join_loop",
+    "kernels::ops_inplace",
 ];
 
 /// A quarter-round wrapper: four words in, one out.
@@ -345,6 +346,106 @@ fn funnel_operators_match_native() {
         for n in [0, 1, 31, 32, 33, w[(i * 4) % w.len()]] {
             check(&l, "ops_funnel", &[a, b, n], k::ops_funnel(a, b, n), 1);
         }
+    }
+}
+
+/// The native quarter round (spec/lang/examples), parsed: its statements.
+fn native_quarter_round() -> Vec<recant_syntax::ast::Stmt> {
+    let src = include_str!("../../../spec/lang/examples/chacha_quarter_round.rc");
+    let p = recant_syntax::parse_checked(src).expect("the native kernel parses");
+    p.procs[0].body.clone()
+}
+
+/// Straight-line updates in place (#258): word `b` of the quarter round
+/// (the whole round) lifts to the native kernel's twelve operators, in
+/// its order, each an update of an input's variable, with no ancilla;
+/// then the copy and the same statements undone. The other words lift to
+/// a prefix of it.
+#[test]
+fn quarter_round_lifts_to_the_native_updates() {
+    use recant_syntax::ast::StmtKind;
+    let native = native_quarter_round();
+    let shape = |s: &recant_syntax::ast::Stmt, names: &[String]| match &s.kind {
+        StmtKind::Update { op, x, e } => {
+            let at = |n: &str| names.iter().position(|v| v == n);
+            let e = match &e.kind {
+                recant_syntax::ast::ExprKind::Var(v) => at(&v.text).map(|i| i as u32),
+                recant_syntax::ast::ExprKind::Lit(k) => Some(100 + *k),
+                _ => None,
+            };
+            (format!("{op:?}"), at(&x.text), e)
+        }
+        k => panic!("not an update: {k:?}"),
+    };
+    let abcd: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+    let want: Vec<_> = native.iter().map(|s| shape(s, &abcd)).collect();
+    for (name, n) in [
+        ("kernels::qr_a", 7),
+        ("kernels::qr_b", 12),
+        ("kernels::qr_c", 10),
+        ("kernels::qr_d", 9),
+    ] {
+        let l = lifted(name);
+        let vars: Vec<String> = l.program.vars.iter().map(|v| v.text.clone()).collect();
+        let body = &l.program.procs[0].body;
+        let got: Vec<_> = body[..n].iter().map(|s| shape(s, &vars)).collect();
+        // LLVM may update either word of a commutative `add` or `xor`
+        // whose two operands both die there; the operators are the
+        // native order's, and word `b` (all twelve) is the native kernel
+        let ops = |v: &[(String, Option<usize>, Option<u32>)]| -> Vec<String> {
+            v.iter().map(|(o, _, _)| o.clone()).collect()
+        };
+        assert_eq!(ops(&got), ops(&want[..n]), "{name}");
+        assert!(
+            got.iter().all(|(_, x, _)| x.is_some_and(|i| i < 4)),
+            "{name}: {got:?}"
+        );
+        assert_eq!((l.stats.ancillas, body.len()), (0, 2 * n + 1), "{name}");
+    }
+}
+
+/// The near misses of straight-line updates in place: in
+/// `ops_inplace`, the rotation whose amount reads the rotated word, the
+/// `and`, the even multiplication and the `add` whose operands are read
+/// again later each keep an ancilla of their own; the last updates are in
+/// place. The result matches native.
+#[test]
+fn in_place_near_misses_keep_their_ancillas() {
+    let l = lifted("kernels::ops_inplace");
+    let f = recant_lift::parse::function(support::ir::ir(), "kernels::ops_inplace").expect("reads");
+    let inputs: Vec<&str> = l.program.vars[..2]
+        .iter()
+        .map(|v| v.text.as_str())
+        .collect();
+    // a value is in place when its variable is an input's or an earlier
+    // value's
+    let mut seen: Vec<&str> = inputs.clone();
+    let mut in_place = Vec::new();
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        let x = l.values[&i.name].as_str();
+        in_place.push((l.rules[&i.name], seen.contains(&x)));
+        seen.push(x);
+    }
+    println!("ops_inplace: {in_place:?}");
+    for (rule, inp) in &in_place {
+        if ["mul", "and", "fshl"].contains(rule) {
+            assert!(!inp, "{rule} in place");
+        }
+    }
+    let first_add = in_place.iter().find(|(r, _)| *r == "add");
+    assert_eq!(
+        first_add,
+        Some(&("add", false)),
+        "the add of two live words"
+    );
+    assert!(
+        in_place.iter().filter(|(_, p)| *p).count() >= 2,
+        "{in_place:?}"
+    );
+    let w = words(200, 21);
+    for i in 0..w.len() {
+        let (a, b) = (w[i], w[(i * 7 + 3) % w.len()]);
+        check(&l, "ops_inplace", &[a, b], k::ops_inplace(a, b), 1);
     }
 }
 

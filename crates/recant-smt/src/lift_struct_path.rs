@@ -34,7 +34,9 @@ pub(crate) struct St<'a> {
 /// Where an LLVM value of the path is.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Loc {
-    /// In this variable (while it holds it, for a loop's state variable).
+    /// In this variable, while it holds it: a variable that [`Path::cur`]
+    /// names holds the value `cur` gives (a loop's state variable, or an
+    /// input or ancilla changed by a straight-line update in place, #258).
     Var(String),
     /// Nowhere: instruction `(block, i)` of a loop body, its rule's
     /// template rebuilt at each read.
@@ -45,7 +47,12 @@ pub(crate) enum Loc {
 #[derive(Clone)]
 pub(crate) struct Path {
     pub(crate) env: HashMap<String, Loc>,
-    /// Each loop state variable and the LLVM value it holds now.
+    /// Each variable that an update in place has changed, and the LLVM
+    /// value it holds now: a loop's state variables, and the inputs and
+    /// ancillas changed by straight-line updates (`lift_struct_update`;
+    /// after a join whose arms leave different values, a value of no
+    /// instruction). A variable not here holds the value it was written
+    /// with.
     pub(crate) cur: HashMap<String, String>,
     pub(crate) written: HashSet<String>,
     /// The LLVM value each variable holds, where it is one.

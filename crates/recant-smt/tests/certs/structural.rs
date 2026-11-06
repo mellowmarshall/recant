@@ -150,8 +150,9 @@ fn backend_rule_lemmas_are_proved() {
 
 /// A wrong rule is refuted by its lemma:
 /// `ANDX` code with `ORX`'s meaning, `ADD` code with `SUB`'s, `rotlv` code
-/// (a rotation by a register) with a right rotation, and `not` code that
-/// also changes a data word.
+/// (a rotation by a register) with a right rotation, `not` code that
+/// also changes a data word, and two general rules (a free `k`) with a
+/// wrong meaning.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn wrong_backend_rules_are_refuted() {
@@ -196,6 +197,14 @@ fn wrong_backend_rules_are_refuted() {
         "XORI {w}, 1",
     ];
     wrongs.push(("not", vec![r(1), r(2), r(3)], flips));
+    // general rules (#237): `xori` code with an add, `xorhi` code with
+    // `k` not shifted
+    let mut xori = *rule("xori").expect("in the table");
+    xori.meaning = Meaning::Update(UpdateOp::Add, |k| k);
+    wrongs.push(("xori", vec![r(1)], xori));
+    let mut xorhi = *rule("xorhi").expect("in the table");
+    xorhi.meaning = Meaning::Update(UpdateOp::Xor, |k| k);
+    wrongs.push(("xorhi", vec![r(1)], xorhi));
     for (name, regs, wrong) in wrongs {
         let i = Inst::of(name, regs, 0);
         let c = lemma_with(&wrong, &i).expect("built");
@@ -297,4 +306,89 @@ fn the_renaming_check_passes_real_instances_and_refuses_near_misses() {
         "a register not renamed: {e}"
     );
     println!("refused: a register not renamed: {e}");
+}
+
+/// The immediate check (#237, `backend_consts`): `xori`, `xorhi` and
+/// `addi` are general (one lemma for every `k`), the shifts, rotations
+/// and `exch` are not; every real instance passes; and a wrong immediate,
+/// an immediate out of the range, and a wrong rule are refused.
+#[test]
+fn the_immediate_check_passes_real_instances_and_refuses_near_misses() {
+    use recant_smt::backend_consts::{filled, holes, instance};
+    use recant_smt::backend_rename::canonical;
+    use recant_smt::backend_rules::words;
+    let r = recant_emu::isa::Reg::from_bits;
+    let inst = |name: &'static str, regs: &[u32], k| {
+        Inst::of(name, regs.iter().map(|n| r(*n)).collect(), k)
+    };
+    let general = |name: &'static str, regs: &[u32]| {
+        let rl = rule(name).expect("in the table");
+        holes(rl, &inst(name, regs, 0)).expect("read").is_some()
+    };
+    for name in ["xori", "xorhi", "addi"] {
+        assert!(general(name, &[1]), "{name}: not general");
+    }
+    for (name, regs) in [
+        ("sllx", &[1, 2][..]),
+        ("srlx", &[1, 2]),
+        ("rotl", &[1]),
+        ("rotr", &[1]),
+        ("exch", &[1, 2]),
+        ("andx", &[1, 2, 3]),
+    ] {
+        assert!(!general(name, regs), "{name}: general");
+    }
+    let mut seen = BTreeSet::new();
+    for b in &all() {
+        for i in b.compiled.steps.iter().flat_map(|s| &s.insts) {
+            let (c, _) = canonical(i);
+            if i.rule != "exch" && seen.insert(c.clone()) {
+                let rl = rule(&i.rule).expect("in the table");
+                instance(rl, &c).unwrap_or_else(|e| panic!("{c:?}: {e}"));
+            }
+        }
+    }
+    println!(
+        "immediates: {} distinct canonical instances pass",
+        seen.len()
+    );
+    // the range's ends pass: unsigned for `xori`, signed for `addi`
+    for (name, k) in [
+        ("xori", 0xffff),
+        ("xorhi", 0x8000),
+        ("addi", -32768i32 as u32),
+    ] {
+        let c = inst(name, &[1], k);
+        let got = instance(rule(name).expect("in the table"), &c);
+        assert_eq!(got, Ok(inst(name, &[1], 0)), "{name} k={k}");
+    }
+    let refused = |what: &str, got: Result<(), String>| match got {
+        Ok(()) => panic!("{what}: passed"),
+        Err(e) => println!("refused: {what}: {e}"),
+    };
+    let xori = rule("xori").expect("in the table");
+    let hs = holes(xori, &inst("xori", &[1], 0))
+        .expect("read")
+        .expect("general");
+    let (w0, w5) = (words(&inst("xori", &[1], 0)), words(&inst("xori", &[1], 5)));
+    let (w0, w5) = (w0.expect("words"), w5.expect("words"));
+    refused("a wrong immediate", filled(&w0, &w5, &hs, 6, false));
+    // `ADDI` immediates 32768 and 65535 assemble, but are not
+    // sign-extended 16-bit words
+    for k in [32768, 65535] {
+        let c = inst("addi", &[1], k);
+        let got = instance(rule("addi").expect("in the table"), &c).map(|_| ());
+        refused(&format!("addi k={k}, out of the range"), got);
+    }
+    let wx = words(&inst("xori", &[1], 0x8000)).expect("words");
+    // `XORI`'s field 0x8000 is k 0x8000, not its sign extension
+    refused(
+        "xori k sign-extended",
+        filled(&w0, &wx, &hs, 0xffff_8000, false),
+    );
+    let (wa, wo) = (
+        words(&inst("andx", &[1, 2, 3], 0)).expect("words"),
+        words(&inst("orx", &[1, 2, 3], 0)).expect("words"),
+    );
+    refused("a wrong rule", filled(&wa, &wo, &[], 0, false));
 }

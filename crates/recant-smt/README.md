@@ -29,7 +29,7 @@ it).
 | `cert_par` | Proving at once (#194): many certificates, or one certificate's lemmas, on helper threads bounded per process; one solver run per query at a time |
 | `cert_split` | A near miss one check each (#196): a query that checks each claim alone split into one query per claim, decided at once, exact form first, read in order |
 | `backend_cert` | The backend certificates |
-| `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow`, `backend_rename`, `backend_place`, `pisa_operands` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms; each instance renamed to its rule's canonical lemma (#214), with the spec's register fields; each placed pair moved to its canonical placement (#216), and a placed instance's words and path ends (`backend_place::words`, `reach`, #235) |
+| `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow`, `backend_rename`, `backend_consts`, `backend_place`, `pisa_operands` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms; each instance renamed to its rule's canonical lemma (#214), with the spec's register fields, and a general rule's immediate free (#237); each placed pair moved to its canonical placement (#216), and a placed instance's words and path ends (`backend_place::words`, `reach`, #235) |
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back`, `sim_jumps` | A backend segment's forward claim, and its backward claim; the branch pairs' paths, stops included, run by their flow lemmas both ways |
@@ -848,13 +848,26 @@ kept, and every other field (immediate, shift, offset) equal. Why that is
 sound is stated once, in `backend_rename`'s doc: the spec's meaning reads
 and writes registers only through those fields and gives no register but
 r0 a meaning of its own, and the lemma's claim is closed under the
-renaming. The constant is not renamed: each (rule, constant) pair is still
-its own lemma (the encoder reads immediates and data addresses as numbers;
-#214 says why that dimension stays). The test
+renaming. **One lemma per rule, not per immediate** (#237,
+`backend_consts`): a rule whose meaning takes its immediate as a word and
+whose code puts it only in an `XORI` or `ADDI` immediate field (`xori`,
+`xorhi`, `addi`) is proved once, with the immediate a free word `k` in
+its stated range (the field's width, zero- or sign-extended) and those
+fields its low bits, read by the encoder as a term (`pisa_word::Free`).
+Each instance is checked with no solver (`backend_consts::instance`): its
+canonical words are the rule's words at `k` = 0 with only those fields
+changed, and each holds bits whose extension is the instance's `k`. Why
+that is sound is stated once, in `backend_consts`'s doc. The shifts and
+rotations keep one lemma per amount (the encoder reads `sh` as a number,
+and R-MIR shifts by a number), and `exch` one per data address (the
+encoder's memory is exact only for constant addresses; #237 says why).
+The test
 `the_renaming_check_passes_real_instances_and_refuses_near_misses` (Tier 1)
 checks every real instance and refuses a wrong register, a wrong constant,
 a wrong rule, and a renaming of two registers onto one, onto r0, or one
-that moves r0. Its code sits at program
+that moves r0; `the_immediate_check_passes_real_instances_and_refuses_near_misses`
+(Tier 1) refuses a wrong immediate, one out of the range and a wrong rule.
+Its code sits at program
 index `backend_rules::BASE` (64), not 0, so `rotlv`'s relative `BNZ`/`CBNZ`
 offsets are proved away from the start. From any machine (every register
 and data word free, the temporaries 0), the instance's words, read with the
@@ -868,7 +881,7 @@ whole cold solver suite the rule and backward rule lemmas went from
 16,002 distinct lemmas (one per instance) to 2,404 (one per rule,
 constant and register aliasing; #214, a count from before #231); the
 backward ones are gone since #231 (`sim_back`), so 1,654 rule-lemma
-queries remain.
+queries remained, and #237's general rules leave RULE_AFTER.
 The lemmas a `backend-sim` certificate rests on travel with it
 (`Certificate::lemmas`): `cert::prove_in` proves them first, and the claim
 is not proved unless they all are.
@@ -957,7 +970,8 @@ shared fold table removes that work.
 
 **What still uses Z3, and why** (#183):
 - **The lemmas** (rule, flow): each proved once per
-  canonical instance (rule: canonical registers; flow:
+  canonical instance (rule: canonical registers, and a free immediate
+  for `xori`, `xorhi` and `addi`, #237; flow:
   canonical placement and registers, #216), cached. A long call's link
   lemmas stay at their real indices.
 - **The call summaries.** A call is replaced by the callee's entry and

@@ -66,11 +66,14 @@ pub const STEPS_PER_RAMP: f64 = 40.0;
 /// throughout instead of [`clocks::settle_source`].
 pub const SINE_TMAX: f64 = 2e-12;
 
-/// With the harmonic clocks (issue #269) the largest step is one PWL sample
-/// ([`clocks::HARMONIC_SAMPLES_PER_TICK`] per tick), and ngspice restarts
-/// with a short step at each sample (a breakpoint), which damps the ringing
-/// of the trapezoidal rule; the harness is checked against the closed form
-/// of an RC driven by the bank ([`crate::harmonic::rc_loss`]).
+/// Simulator steps per tick with the harmonic clocks (issue #269). Unlike
+/// the trapezoid, whose `v·i` is linear on each ramp and zero on the flats,
+/// the smooth harmonic wave makes the step-mean integration of `v·i` err by
+/// the step squared; the net (a small difference of the delivered and
+/// returned energies) needs about this many steps per tick to stay within
+/// 5e-4 of the circulated energy over the swept ramps (checked against the
+/// closed form of an RC driven by the bank, [`crate::harmonic::rc_loss`]).
+pub const HARMONIC_STEPS_PER_TICK: f64 = 400.0;
 
 /// Devices, temperature and load of a bench.
 #[derive(Debug, Clone, PartialEq)]
@@ -168,11 +171,12 @@ impl Outcome {
     }
 }
 
-fn tmax(t: &Timing) -> f64 {
+/// The transient's largest step for the clocks `t`, seconds.
+pub fn tmax(t: &Timing) -> f64 {
     match t.shape {
         Shape::Trapezoid => t.ramp / STEPS_PER_RAMP,
         Shape::FlatTopSine => (t.tick() / STEPS_PER_RAMP).min(SINE_TMAX),
-        Shape::Harmonic(_) => t.tick() / clocks::HARMONIC_SAMPLES_PER_TICK as f64,
+        Shape::Harmonic(_) => t.tick() / HARMONIC_STEPS_PER_TICK,
     }
 }
 

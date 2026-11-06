@@ -1,4 +1,4 @@
-//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|meter|null]`
+//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
 //!
 //! Runs the S2LAL slice-1 checks and the energy-vs-ramp sweep of issue #88
 //! (see `recant_spice::s2lal_sweep`), one ngspice run at a time, and writes
@@ -14,13 +14,15 @@ use std::process::ExitCode;
 
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::{Shape, Timing};
+use recant_spice::harmonic::Bank;
+use recant_spice::lal2::Family;
 use recant_spice::s2lal::Cell;
 use recant_spice::s2lal_cache::Cache;
 use recant_spice::s2lal_load::Fanout;
 use recant_spice::s2lal_report;
 use recant_spice::s2lal_sweep::{self, Bench};
 
-const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|meter|null]";
+const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -57,18 +59,28 @@ fn point(a: &[String]) -> Result<bool, String> {
     if opt("sine") {
         t = t.with_shape(Shape::FlatTopSine);
     }
+    if let Some(n) = a[4..].iter().find_map(|x| x.strip_prefix("N=")) {
+        let n = n.parse::<usize>().map_err(|e| format!("N={n}: {e}"))?;
+        t = t.with_shape(Shape::Harmonic(Bank::ideal(n)));
+    }
+    let fam = if opt("2lal") {
+        Family::Lal2
+    } else {
+        Family::S2lal
+    };
     let l = if opt("own") {
         Fanout::Own
     } else {
         Fanout::Buffer
     };
-    let b = Bench::load(&asap7::tools_dir(), flavor)?;
+    let b = Bench::load(&asap7::tools_dir(), flavor)?.of_family(fam);
     let start = std::time::Instant::now();
     let o = b.run(cell, &t, l, opt("meter"), opt("null"))?;
     let c = o.clocks();
     println!(
-        "{} {} {} {} V ramp {:e} s: {:.4} aJ/op (clocks {:.4e} / {:.4e} J, data net {:.3e}, supply net {:.3e}), \
+        "{} {} {} {} {} V ramp {:e} s: {:.4} aJ/op (clocks {:.4e} / {:.4e} J, data net {:.3e}, supply net {:.3e}), \
 swing {:.4} ({}), track {:?}, devices {:?}, loads {:.3e}, {} points, {:.1} s",
+        fam.name(),
         cell.name(),
         a[1],
         l.name(),

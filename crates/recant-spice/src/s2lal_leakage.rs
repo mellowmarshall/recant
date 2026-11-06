@@ -58,18 +58,19 @@ type Levels = Vec<(String, f64)>;
 /// The DC deck of `cell` with the sources at their levels at time `x` of
 /// a run with clocks `t`.
 fn deck(tools: &Tools, s: &Setup, cell: Cell, t: &Timing, x: f64) -> (String, Levels, Levels) {
+    let fam = s.family;
     let pat = s2lal::pattern(cell, false);
     let cycles = 2 * pat.len();
     let mut srcs: Levels = (0..TICKS)
         .map(|i| (clocks::hat(i), t.hat_at(i, x)))
         .collect();
-    srcs.extend(s2lal_checks::input_levels(cell, t, &pat, cycles, x));
-    let outs = s2lal_checks::expected_outputs(cell, t, &pat, cycles, x);
-    let mut n = Netlist::new(&s.pair, false);
+    srcs.extend(s2lal_checks::input_levels(fam, cell, t, &pat, cycles, x));
+    let outs = s2lal_checks::expected_outputs(fam, cell, t, &pat, cycles, x);
+    let mut n = Netlist::new(&s.pair, false).of_family(fam);
     cell.build(&mut n);
     let mut text = devices::header(
         tools,
-        &format!("S2LAL {} leakage", cell.name()),
+        &format!("{} {} leakage", fam.name(), cell.name()),
         s.temp,
         t.vdd,
     );

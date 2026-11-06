@@ -179,44 +179,56 @@ impl Cell {
         }
     }
 
-    /// Add the cell to `n`.
+    /// The activation phases of the cell's stages (the phases whose 2LAL
+    /// helper clamps it uses).
+    pub fn stages(self) -> &'static [usize] {
+        match self {
+            Cell::Latch => &[ACT, ACT + 2],
+            _ => &[ACT],
+        }
+    }
+
+    /// Add the cell to `n`, in `n`'s family ([`Netlist::family`]): input
+    /// controls from [`crate::lal2::Family::control`], outputs named by
+    /// [`Rails::of`].
     pub fn build(self, n: &mut Netlist) {
-        let clk = Rails::clock(ACT);
+        let fam = n.family();
+        let c = |s: &str, l: u8| fam.control(s, l);
         let r = Rails::of;
         match self {
             Cell::Buffer => {
                 for l in 0..2 {
-                    n.buffer(&clk, &r("a", l), &r("q", l));
+                    n.buffer(ACT, &c("a", l), &r("q", l));
                 }
             }
             Cell::Inverter => {
                 for l in 0..2 {
-                    n.buffer(&clk, &r("a", 1 - l), &r("q", l));
+                    n.buffer(ACT, &c("a", 1 - l), &r("q", l));
                 }
             }
             Cell::And => {
-                n.and2(&clk, &r("a", 1), &r("b", 1), &r("q", 1));
-                n.or2(&clk, &r("a", 0), &r("b", 0), &r("q", 0));
+                n.and2(ACT, &c("a", 1), &c("b", 1), &r("q", 1));
+                n.or2(ACT, &c("a", 0), &c("b", 0), &r("q", 0));
             }
             Cell::Or => {
-                n.or2(&clk, &r("a", 1), &r("b", 1), &r("q", 1));
-                n.and2(&clk, &r("a", 0), &r("b", 0), &r("q", 0));
+                n.or2(ACT, &c("a", 1), &c("b", 1), &r("q", 1));
+                n.and2(ACT, &c("a", 0), &c("b", 0), &r("q", 0));
             }
             Cell::Latch => {
                 for l in 0..2 {
                     let (fi, ri) = (r("f", l), r("rv", l));
-                    n.buffer(&clk, &r("a", l), &fi);
+                    n.buffer(ACT, &c("a", l), &fi);
                     n.enable(&Rails::clock(ACT - 1), &fi, &r("q", l));
-                    n.buffer(&Rails::clock(ACT + 2), &r("r", l), &ri);
+                    n.buffer(ACT + 2, &c("r", l), &ri);
                     n.enable(&Rails::clock(ACT + 3), &ri, &r("q", l));
                 }
             }
             Cell::Cswap => {
-                let (c0, c1) = (r("c", 0), r("c", 1));
+                let (c0, c1) = (c("c", 0), c("c", 1));
                 for l in 0..2 {
-                    n.buffer(&clk, &r("c", l), &r("co", l));
-                    n.mux(&clk, &c0, &r("a", l), &c1, &r("b", l), &r("ao", l));
-                    n.mux(&clk, &c0, &r("b", l), &c1, &r("a", l), &r("bo", l));
+                    n.buffer(ACT, &c("c", l), &r("co", l));
+                    n.mux(ACT, &c0, &c("a", l), &c1, &c("b", l), &r("ao", l));
+                    n.mux(ACT, &c0, &c("b", l), &c1, &c("a", l), &r("bo", l));
                 }
             }
         }
@@ -268,6 +280,7 @@ pub fn combinations(arity: usize) -> Vec<Vec<bool>> {
 mod tests {
     use super::*;
     use crate::devices::{Device, Pair};
+    use crate::lal2::Family;
 
     fn netlist(cell: Cell) -> Netlist {
         let d = |m: &str| Device {
@@ -293,6 +306,27 @@ mod tests {
             .map(|&c| netlist(c).transistors())
             .collect();
         assert_eq!(sizes, [12, 12, 30, 30, 40, 156]);
+        let lal2: Vec<usize> = Cell::ALL
+            .iter()
+            .map(|&c| {
+                let mut n = Netlist::new(&n_pair(), false).of_family(Family::Lal2);
+                c.build(&mut n);
+                n.transistors()
+            })
+            .collect();
+        assert_eq!(lal2, [8, 8, 19, 19, 24, 96]);
+    }
+
+    fn n_pair() -> Pair {
+        let d = |m: &str| Device {
+            model: m.into(),
+            l: 2e-8,
+            nfin: 1,
+        };
+        Pair {
+            nmos: d("nmos_slvt"),
+            pmos: d("pmos_slvt"),
+        }
     }
 
     #[test]

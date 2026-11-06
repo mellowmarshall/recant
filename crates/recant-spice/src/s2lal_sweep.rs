@@ -13,6 +13,7 @@ use crate::asap7::Flavor;
 use crate::clocks::{Shape, Timing};
 use crate::deck::Tools;
 use crate::energy::Flow;
+use crate::lal2::Family;
 use crate::s2lal::Cell;
 use crate::s2lal_bench::{self, Outcome, Setup};
 use crate::s2lal_cache::Cache;
@@ -97,8 +98,18 @@ impl Bench {
             temp: tg.liberty_temp(),
             gate_cap,
             fanout: Fanout::Buffer,
+            family: Family::S2lal,
         };
         Ok(Bench { tg, setup })
+    }
+
+    /// The same bench building cells of `family`.
+    pub fn of_family(self, family: Family) -> Bench {
+        let setup = Setup {
+            family,
+            ..self.setup
+        };
+        Bench { setup, ..self }
     }
 
     /// The simulator tools.
@@ -283,8 +294,10 @@ pub fn run_all(t: &Path, cache: &mut Cache, log: impl Fn(&str)) -> Result<Result
     let mut r = Results::default();
     let b0 = &benches[0].1;
     for cell in Cell::ALL {
-        r.gates
-            .push((cell, s2lal_load::input_gates(cell, &b0.setup.pair)));
+        r.gates.push((
+            cell,
+            s2lal_load::input_gates(Family::S2lal, cell, &b0.setup.pair),
+        ));
     }
     for ramp in RC.2 {
         let x = cache.numbers(&format!("rc {ramp:e}"), || {
@@ -428,6 +441,7 @@ mod tests {
             temp: 25.0,
             gate_cap: 1e-16,
             fanout: Fanout::Buffer,
+            family: Family::S2lal,
         };
         let (lo, hi) = (0.5, 0.7);
         assert!(swept(

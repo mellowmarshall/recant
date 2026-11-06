@@ -6,9 +6,11 @@
 //! two devices: `C_gate = C_pin / (2 nfin_INVx1)`. Wire capacitance is not
 //! included (#17). Two fan-outs ([`Fanout`]):
 //!
-//! - [`Fanout::Buffer`]: one downstream S2LAL buffer, [`BUFFER_GATES`]
-//!   gates on every rail (an input rail of the buffer drives the NMOS or
-//!   PMOS of both T-gates and one hold device).
+//! - [`Fanout::Buffer`]: one downstream buffer of the same family,
+//!   [`BUFFER_GATES`] gates on every rail (an S2LAL input rail drives the
+//!   NMOS or PMOS of both T-gates and one hold device; a 2LAL input wire
+//!   drives its own pass NMOS, the other wire's pass PMOS and the other
+//!   wire's clamp; issue #269).
 //! - [`Fanout::Own`]: the cell's own input load, the cost when it drives an
 //!   identical cell: each output rail carries as many gates as the matching
 //!   input rail of the same cell ([`input_gates`]); for the AND and OR the
@@ -21,6 +23,7 @@ use std::path::Path;
 
 use crate::asap7::Flavor;
 use crate::devices::Pair;
+use crate::lal2::Family;
 use crate::liberty;
 use crate::s2lal::Cell;
 use crate::s2lal_gates::{Netlist, Rails};
@@ -71,16 +74,15 @@ pub fn gate_cap_from_lib(lib: &str, flavor: Flavor, nfin: u32) -> Result<f64, St
     Ok(c * 1e-15 / (2.0 * nfin as f64))
 }
 
-/// The number of device gates on each input rail of `cell` (every rail of
-/// every input, including those with no gate).
-pub fn input_gates(cell: Cell, pair: &Pair) -> BTreeMap<String, usize> {
-    let mut n = Netlist::new(pair, false);
+/// The number of device gates on each input rail of `cell` in `fam` (every
+/// rail of every input, including those with no gate).
+pub fn input_gates(fam: Family, cell: Cell, pair: &Pair) -> BTreeMap<String, usize> {
+    let mut n = Netlist::new(pair, false).of_family(fam);
     cell.build(&mut n);
     let mut out = BTreeMap::new();
     for inp in cell.inputs() {
         for l in 0..2 {
-            let r = Rails::of(inp.name, l);
-            for x in [r.hat, r.cup] {
+            for (x, _) in fam.wires(inp.name, l) {
                 let k = n.devices().iter().filter(|d| d[1] == x).count();
                 out.insert(x, k);
             }
@@ -102,14 +104,19 @@ fn feeds(cell: Cell, o: &str) -> (&'static [&'static str], bool) {
     }
 }
 
-/// The load capacitance (F) of every output rail of `cell`.
-pub fn rail_loads(cell: Cell, pair: &Pair, gate_cap: f64, f: Fanout) -> BTreeMap<String, f64> {
-    let counts = input_gates(cell, pair);
+/// The load capacitance (F) of every output rail of `cell` in `fam`.
+pub fn rail_loads(
+    fam: Family,
+    cell: Cell,
+    pair: &Pair,
+    gate_cap: f64,
+    f: Fanout,
+) -> BTreeMap<String, f64> {
+    let counts = input_gates(fam, cell, pair);
     let mut out = BTreeMap::new();
     for o in cell.outputs() {
         for l in 0..2u8 {
-            let r = Rails::of(o, l);
-            for (x, hat) in [(r.hat, true), (r.cup, false)] {
+            for (x, hat) in fam.wires(o, l) {
                 let gates = match f {
                     Fanout::Buffer => BUFFER_GATES,
                     Fanout::Own => {
@@ -161,11 +168,19 @@ mod tests {
 
     #[test]
     fn gate_counts_and_loads() {
-        let g = input_gates(Cell::Buffer, &pair());
+        let g = input_gates(Family::S2lal, Cell::Buffer, &pair());
         assert!(g.values().all(|&k| k == 3), "{g:?}");
+        // 2LAL: the same 3 gates per input wire, half the wires
+        let g2 = input_gates(Family::Lal2, Cell::Buffer, &pair());
+        assert!(
+            g2.len() == 2 && g2.values().all(|&k| k == BUFFER_GATES),
+            "{g2:?}"
+        );
+        let l2 = rail_loads(Family::Lal2, Cell::And, &pair(), 1.0, Fanout::Own);
+        assert_eq!(l2.len(), 2);
         // AND^1 = and2(A^1, B^1): Â^1 drives TG(A) on both sides plus two
         // PMOS (hold and tie) = 4
-        let g = input_gates(Cell::And, &pair());
+        let g = input_gates(Family::S2lal, Cell::And, &pair());
         // and AND^0 = or2(A^0, B^0): B̂^0 drives two T-gates from the clock
         // side, the T-gate of the hold node, the PMOS hold and the active-low
         // T-gate = 5
@@ -173,16 +188,16 @@ mod tests {
             (g["a1h"], g["a1c"], g["b1h"], g["a0h"], g["b0h"]),
             (4, 4, 3, 3, 5)
         );
-        let g = input_gates(Cell::Cswap, &pair());
+        let g = input_gates(Family::S2lal, Cell::Cswap, &pair());
         assert!(g["c0h"] > 20 && g["a1h"] < 10, "{g:?}");
-        let own = rail_loads(Cell::And, &pair(), 1.0, Fanout::Own);
+        let own = rail_loads(Family::S2lal, Cell::And, &pair(), 1.0, Fanout::Own);
         assert_eq!((own["q1h"], own["q0h"]), (4.0, 5.0));
-        let latch = rail_loads(Cell::Latch, &pair(), 1.0, Fanout::Own);
+        let latch = rail_loads(Family::S2lal, Cell::Latch, &pair(), 1.0, Fanout::Own);
         assert_eq!(latch["q0h"], 6.0);
-        let buf = rail_loads(Cell::Cswap, &pair(), 2.0, Fanout::Buffer);
+        let buf = rail_loads(Family::S2lal, Cell::Cswap, &pair(), 2.0, Fanout::Buffer);
         assert_eq!(buf.len(), 12);
         assert!(buf.values().all(|&c| c == 6.0));
-        let cs = rail_loads(Cell::Cswap, &pair(), 1.0, Fanout::Own);
+        let cs = rail_loads(Family::S2lal, Cell::Cswap, &pair(), 1.0, Fanout::Own);
         assert_eq!(cs["co1h"], g["c1h"] as f64);
     }
 }

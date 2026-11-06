@@ -52,6 +52,11 @@ fn outcome_values(o: &Outcome) -> Vec<String> {
         o.transistors.to_string(),
         o.points.to_string(),
     ]);
+    // appended by issue #269 (lines written before have no clamps)
+    v.extend([
+        o.clamps.delivered.to_string(),
+        o.clamps.returned.to_string(),
+    ]);
     v
 }
 
@@ -84,6 +89,11 @@ fn outcome_from(v: &[String]) -> Result<Outcome, String> {
         loads: num(v, 26)?,
         transistors: num(v, 27)? as usize,
         points: num(v, 28)? as usize,
+        clamps: if v.len() > 29 {
+            flow(29)?
+        } else {
+            Flow::default()
+        },
     })
 }
 
@@ -232,6 +242,7 @@ mod tests {
             phases: (0..8).map(|i| f(1e-16 * (i + 1) as f64)).collect(),
             data: f(2e-19),
             supply: f(1.0 / 7.0),
+            clamps: f(3e-18),
             swing_error: 1.2e-4,
             worst: "q0h\tbad\nline".into(),
             track: Some((0.01, "at x".into())),

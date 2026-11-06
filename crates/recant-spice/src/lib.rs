@@ -82,6 +82,8 @@ pub mod compare;
 pub mod deck;
 pub mod devices;
 pub mod energy;
+pub mod harmonic;
+pub mod lal2;
 pub mod liberty;
 pub mod ngspice;
 pub mod pex;

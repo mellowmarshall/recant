@@ -17,7 +17,10 @@
 //! per clock cycle and its peak at the centre of the trapezoid's high
 //! plateau. Both are written as explicit PWL points over the whole run (no
 //! repeat), the trapezoid exactly and the sinusoid sampled at
-//! [`SINE_SAMPLES_PER_TICK`] points per tick.
+//! [`SINE_SAMPLES_PER_TICK`] points per tick. The option [`Shape::Harmonic`]
+//! (issue #269) is the trapezoid truncated to its odd harmonics by a bank of
+//! resonators ([`crate::harmonic`]), sampled at
+//! [`HARMONIC_SAMPLES_PER_TICK`] points per tick.
 //!
 //! **Data inputs (§III.C, Figs. 4 and 7).** A cell activated on phase `a`
 //! needs its input stable through the clock pulse, transitions included:
@@ -33,6 +36,8 @@
 
 use std::f64::consts::PI;
 
+use crate::harmonic::Bank;
+
 /// Ticks per clock cycle (and number of phases).
 pub const TICKS: usize = 8;
 
@@ -41,6 +46,12 @@ pub const FLAT_FRACTION: f64 = 0.25;
 
 /// Samples per tick of the [`Shape::FlatTopSine`] PWL.
 pub const SINE_SAMPLES_PER_TICK: usize = 16;
+
+/// Samples per tick of the [`Shape::Harmonic`] PWL: with the flat fraction
+/// of [`Timing::new`], every corner of the trapezoid (tick start, ramp end
+/// at 0.8 tick) is on this grid, so the trapezoid sampled at these times is
+/// exact, and the 11th harmonic gets 29 points per period.
+pub const HARMONIC_SAMPLES_PER_TICK: usize = 40;
 
 /// Time after each waveform corner over which [`settle_source`] forces
 /// simulator steps of at most [`SETTLE_STEP`], seconds.
@@ -52,12 +63,38 @@ pub const SETTLE_SPAN: f64 = 150e-12;
 pub const SETTLE_STEP: f64 = 2e-12;
 
 /// The clock waveform.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shape {
     /// Linear ramps and flat tops (the paper's quasi-trapezoidal clock).
     Trapezoid,
     /// The ω + 3ω harmonic flat top of #2 §5.
     FlatTopSine,
+    /// The trapezoid's odd harmonics up to `Nω` from a resonator bank
+    /// ([`crate::harmonic`]; issue #269).
+    Harmonic(Bank),
+}
+
+impl Shape {
+    /// PWL samples per tick of a sampled shape (`None`: the trapezoid,
+    /// written exactly at its corners).
+    pub fn samples_per_tick(&self) -> Option<usize> {
+        match self {
+            Shape::Trapezoid => None,
+            Shape::FlatTopSine => Some(SINE_SAMPLES_PER_TICK),
+            Shape::Harmonic(_) => Some(HARMONIC_SAMPLES_PER_TICK),
+        }
+    }
+
+    /// Short label: `trapezoid`, `sine`, `N=<n>` (with ` err` if the bank
+    /// has errors).
+    pub fn label(&self) -> String {
+        match self {
+            Shape::Trapezoid => "trapezoid".into(),
+            Shape::FlatTopSine => "sine".into(),
+            Shape::Harmonic(b) if b.is_ideal() => format!("N={}", b.n),
+            Shape::Harmonic(b) => format!("N={} err", b.n),
+        }
+    }
 }
 
 /// One clock system: supply, tick timing and shape.
@@ -136,6 +173,10 @@ impl Timing {
                 let theta = PI / 2.0 + 2.0 * PI * (tau - self.peak(0)) / c;
                 flat_top(theta) * self.vdd
             }
+            Shape::Harmonic(b) => {
+                let theta = 2.0 * PI * (tau - self.peak(0)) / c;
+                b.value(self.ramp / c, theta) * self.vdd
+            }
         }
     }
 
@@ -189,12 +230,12 @@ impl Timing {
 
     /// The PWL times from 0 to `cycles` clock periods: every tick start and
     /// ramp end (trapezoid; these are all the breakpoints of every phase and
-    /// data rail), or [`SINE_SAMPLES_PER_TICK`] per tick (sinusoid).
+    /// data rail), or [`Shape::samples_per_tick`] per tick (sampled shapes).
     pub fn knots(&self, cycles: usize) -> Vec<f64> {
         let ticks = cycles * TICKS;
         let mut out = Vec::new();
-        match self.shape {
-            Shape::Trapezoid => {
+        match self.shape.samples_per_tick() {
+            None => {
                 for k in 0..ticks {
                     let t0 = k as f64 * self.tick();
                     out.push(t0);
@@ -203,10 +244,9 @@ impl Timing {
                     }
                 }
             }
-            Shape::FlatTopSine => {
-                let n = ticks * SINE_SAMPLES_PER_TICK;
-                let dt = self.tick() / SINE_SAMPLES_PER_TICK as f64;
-                out.extend((0..n).map(|k| k as f64 * dt));
+            Some(per) => {
+                let dt = self.tick() / per as f64;
+                out.extend((0..ticks * per).map(|k| k as f64 * dt));
             }
         }
         out.push(ticks as f64 * self.tick());

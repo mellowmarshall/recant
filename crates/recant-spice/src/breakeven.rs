@@ -402,6 +402,7 @@ mod tests {
                 phases,
                 data: f(0.0, 0.0),
                 supply: f(0.0, 0.0),
+                clamps: f(0.0, 0.0),
                 swing_error: 0.0,
                 worst: String::new(),
                 track: None,

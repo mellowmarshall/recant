@@ -36,7 +36,7 @@
 
 use crate::lift_marks;
 use crate::lift_rules::{self, Step, Template};
-use crate::lift_struct::{Loc, Path, St};
+use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_ir::{Arg as LArg, Ins, Kind, Term};
 use recant_lift::relation::Holds;
 use recant_lift::{ops, rules};

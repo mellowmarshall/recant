@@ -1,0 +1,264 @@
+//! A parameter set and its text form, the one statement of the format.
+//! One value per line; `#` starts a comment line; blank lines are skipped:
+//!
+//! ```text
+//! E_cell/E_CMOS  LO..HI | X   [TAG]  SOURCE
+//! D/E_CMOS       LO..HI | X   [TAG]  SOURCE
+//! eta            X,X,...      [TAG]  SOURCE      the η points, each in (0, 1]
+//! class NAME  data|step  rev|cmos  LO..HI | X  [TAG]  SOURCE
+//! ```
+//!
+//! TAG is one of [`Tag`]'s names and SOURCE is the rest of the line; both
+//! are required, so no value is a hidden constant, and a SOURCE does not
+//! start with a second tag. A range's low end is at most its high end;
+//! every value is finite and not negative, with digits at both ends. Each
+//! name and each η point is given once, and the three model inputs must
+//! all be there.
+//! [`crate::estimate`] then refuses a class the profile counts with no
+//! `class` line, and a `class` line for a class it does not count.
+
+/// Where a value comes from (#142's evidence tags).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tag {
+    /// A primary source.
+    P,
+    /// A secondary source.
+    S,
+    /// A published result from simulation, not hardware.
+    PSim,
+    /// Our inference or estimate.
+    I,
+    /// Local Track 2 simulation.
+    Sim,
+}
+
+/// Every tag with its name, as the file and the outputs write it.
+pub const TAGS: [(Tag, &str); 5] = [
+    (Tag::P, "P"),
+    (Tag::S, "S"),
+    (Tag::PSim, "P-sim"),
+    (Tag::I, "I"),
+    (Tag::Sim, "SIM"),
+];
+
+impl Tag {
+    /// The tag's name, without brackets.
+    pub fn name(self) -> &'static str {
+        TAGS.iter()
+            .find(|(t, _)| *t == self)
+            .map_or("?", |(_, n)| n)
+    }
+}
+
+/// A value: a range (low = high for a point), its tag and its source.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Value {
+    /// The low end.
+    pub lo: f64,
+    /// The high end.
+    pub hi: f64,
+    /// Where it comes from.
+    pub tag: Tag,
+    /// The source, as the file states it.
+    pub source: String,
+}
+
+/// What one step of a class costs, in units of E_CMOS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Base {
+    /// K·E_rev: on the adiabatic datapath.
+    Rev,
+    /// K·E_CMOS: nothing recovered.
+    Cmos,
+}
+
+/// A class's cost per step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cost {
+    /// The class, as `recant profile` names it.
+    pub class: String,
+    /// A data operation of #142's model (`data`), or a step it left out
+    /// (`step`).
+    pub data: bool,
+    /// What the factor multiplies.
+    pub base: Base,
+    /// The factor K.
+    pub k: Value,
+}
+
+/// A parameter set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Params {
+    /// E_cell/E_CMOS: the cell's own loss per operation.
+    pub e_cell: Value,
+    /// D/E_CMOS: the energy the clock circulates per operation.
+    pub d: Value,
+    /// The η points (each one a column of the output), with their tag and
+    /// source; `lo`/`hi` of the value are the lowest and highest point.
+    pub eta: (Vec<f64>, Value),
+    /// The cost of each class.
+    pub costs: Vec<Cost>,
+}
+
+/// The names of the model inputs in the file and the outputs.
+pub const E_CELL: &str = "E_cell/E_CMOS";
+/// See [`E_CELL`].
+pub const D: &str = "D/E_CMOS";
+/// See [`E_CELL`].
+pub const ETA: &str = "eta";
+
+/// A number: finite and not negative, its digits at both ends (so
+/// `0.01...5` is not read as `0.01..0.5`).
+fn number(s: &str) -> Result<f64, String> {
+    let digits = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    match s.parse::<f64>() {
+        Ok(x)
+            if x.is_finite()
+                && x >= 0.0
+                && digits(s.chars().next())
+                && digits(s.chars().last()) =>
+        {
+            Ok(x)
+        }
+        _ => Err(format!("`{s}` is not a finite number >= 0")),
+    }
+}
+
+/// `LO..HI` or `X`.
+fn range(s: &str) -> Result<(f64, f64), String> {
+    let (lo, hi) = match s.split_once("..") {
+        Some((a, b)) => (number(a)?, number(b)?),
+        None => (number(s)?, number(s)?),
+    };
+    match lo <= hi {
+        true => Ok((lo, hi)),
+        false => Err(format!("`{s}`: the low end is above the high end")),
+    }
+}
+
+/// `[TAG]`.
+fn tag(s: &str) -> Result<Tag, String> {
+    let name = s.strip_prefix('[').and_then(|s| s.strip_suffix(']'));
+    let names: Vec<&str> = TAGS.iter().map(|(_, n)| *n).collect();
+    TAGS.iter()
+        .find(|(_, n)| Some(*n) == name)
+        .map(|(t, _)| *t)
+        .ok_or_else(|| format!("`{s}` is not a tag: [{}]", names.join("], [")))
+}
+
+/// The words of a line before its source, and the source (the rest of the
+/// line after `n` words).
+fn split(line: &str, n: usize) -> Result<(Vec<&str>, &str), String> {
+    let mut rest = line.trim_start();
+    let mut words = Vec::new();
+    for _ in 0..n {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        if end == 0 {
+            return Err(format!("{n} fields and a source expected"));
+        }
+        words.push(&rest[..end]);
+        rest = rest[end..].trim_start();
+    }
+    let first = rest.split_whitespace().next().unwrap_or_default();
+    match rest.trim() {
+        "" => Err("no source: every value states its source".into()),
+        _ if tag(first).is_ok() => Err(format!("a second tag `{first}`: one tag per value")),
+        s => Ok((words, s)),
+    }
+}
+
+/// One line's value from its range and tag words and its source.
+fn value(r: &str, t: &str, source: &str) -> Result<Value, String> {
+    let (lo, hi) = range(r)?;
+    Ok(Value {
+        lo,
+        hi,
+        tag: tag(t)?,
+        source: source.to_string(),
+    })
+}
+
+/// The η points: each in (0, 1], each once.
+fn etas(s: &str) -> Result<Vec<f64>, String> {
+    let mut points: Vec<f64> = Vec::new();
+    for x in s.split(',') {
+        match number(x)? {
+            e if points.contains(&e) => return Err(format!("eta `{x}` is given twice")),
+            e if e > 0.0 && e <= 1.0 => points.push(e),
+            _ => return Err(format!("eta `{x}` is not in (0, 1]")),
+        }
+    }
+    Ok(points)
+}
+
+/// One `class` line.
+fn class(line: &str) -> Result<Cost, String> {
+    let (w, source) = split(line, 6)?;
+    let data = match w[2] {
+        "data" => true,
+        "step" => false,
+        x => return Err(format!("`{x}`: data or step")),
+    };
+    let base = match w[3] {
+        "rev" => Base::Rev,
+        "cmos" => Base::Cmos,
+        x => return Err(format!("`{x}`: rev or cmos")),
+    };
+    Ok(Cost {
+        class: w[1].to_string(),
+        data,
+        base,
+        k: value(w[4], w[5], source)?,
+    })
+}
+
+/// Read a parameter set (the module doc states the format).
+pub fn parse(text: &str) -> Result<Params, String> {
+    let (mut e_cell, mut d, mut eta) = (None, None, None);
+    let mut costs: Vec<Cost> = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let at = |e: String| format!("line {}: {e}", n + 1);
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let name = t.split_whitespace().next().unwrap_or_default();
+        let twice = || at(format!("`{name}` is given twice"));
+        match name {
+            "class" => {
+                let c = class(t).map_err(at)?;
+                if costs.iter().any(|x| x.class == c.class) {
+                    return Err(at(format!("class `{}` is given twice", c.class)));
+                }
+                costs.push(c);
+            }
+            ETA => {
+                if eta.is_some() {
+                    return Err(twice());
+                }
+                let (w, source) = split(t, 3).map_err(at)?;
+                let points = etas(w[1]).map_err(at)?;
+                let lo = points.iter().copied().fold(f64::INFINITY, f64::min);
+                let hi = points.iter().copied().fold(0.0, f64::max);
+                let v = value(&format!("{lo}..{hi}"), w[2], source).map_err(at)?;
+                eta = Some((points, v));
+            }
+            E_CELL | D => {
+                let slot = if name == E_CELL { &mut e_cell } else { &mut d };
+                if slot.is_some() {
+                    return Err(twice());
+                }
+                let (w, source) = split(t, 3).map_err(at)?;
+                *slot = Some(value(w[1], w[2], source).map_err(at)?);
+            }
+            _ => return Err(at(format!("unknown name `{name}`"))),
+        }
+    }
+    let need = |name: &str| format!("no `{name}` line");
+    Ok(Params {
+        e_cell: e_cell.ok_or_else(|| need(E_CELL))?,
+        d: d.ok_or_else(|| need(D))?,
+        eta: eta.ok_or_else(|| need(ETA))?,
+        costs,
+    })
+}

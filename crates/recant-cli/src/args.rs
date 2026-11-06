@@ -4,8 +4,13 @@
 //! error. After `--` every argument is a file; `-` is a file named `-`.
 
 use recant_emu::step::DEFAULT_STEPS;
+use recant_energy::STAGE1_PATH;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
 use std::path::Path;
+
+/// Why `profile --energy --lift` needs `--cmos-ops`: the default N_CMOS
+/// (crates/recant-energy/src/lib.rs) is known to be wrong for lifted code.
+pub const LIFT_NEEDS_CMOS_OPS: &str = "`--energy` with `--lift` needs `--cmos-ops N`: a lifted program's forward count is not the CMOS program's operation count (lifted ChaCha has 158 forward operations for the round's 12, #142 stage 2), so the CMOS count must be given";
 
 /// What a usage error message ends with.
 pub const HINT: &str = "(`recant --help` prints the usage)";
@@ -21,6 +26,7 @@ pub fn usage() -> String {
                      [--fuel N] [--budget N] [--steps N] [--opt]
   recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
+                      [--energy [--params PARAMS] [--cmos-ops N]]
   recant --help
 
   After `--` every argument is a file; `-` is a file named `-`.
@@ -39,6 +45,12 @@ pub fn usage() -> String {
   --lift F   profile only: FILE is LLVM IR and F a function in it, lifted by
              recant-lift; --store then gives F's arguments; not with --opt
   --json     profile: the profile as JSON
+  --energy   profile: instead, the energy figure against CMOS from the counts, per eta, as
+             low-high ranges, UNCALIBRATED, with the tags that carry it (crates/recant-energy
+             states the model; src/profile_energy.rs the --json schema)
+  --params P --energy: the parameter set file (default {STAGE1_PATH})
+  --cmos-ops N --energy: the CMOS program's operation count (default: the forward count of each
+             level); required with --lift, whose forward count is not the CMOS count
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0)
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
@@ -129,7 +141,19 @@ pub enum Cmd {
         opt: bool,
         /// The profile as JSON.
         json: bool,
+        /// The energy figure instead of the profile (`--energy`).
+        energy: Option<EnergyOpts>,
     },
+}
+
+/// The options of `profile --energy`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnergyOpts {
+    /// The parameter set file; `None` is the default set.
+    pub params: Option<String>,
+    /// The CMOS program's operation count; `None` is each level's forward
+    /// count.
+    pub cmos_ops: Option<u64>,
 }
 
 /// The flags each command takes; those that take a value end in `=`.
@@ -146,6 +170,9 @@ fn flags(cmd: &str) -> &'static [&'static str] {
             "--steps=",
             "--opt",
             "--json",
+            "--energy",
+            "--params=",
+            "--cmos-ops=",
         ],
         _ => &[
             "--opt",
@@ -238,18 +265,50 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "profile" if get("--lift").is_some() && get("--opt").is_some() => {
             return Err("`--lift` and `--opt` together: the optimizer can rewrite the code around the lifted copy, so the compute and uncompute halves cannot be told apart; profile a lifted function without --opt".into());
         }
+        "profile"
+            if get("--energy").is_some()
+                && get("--lift").is_some()
+                && get("--cmos-ops").is_none() =>
+        {
+            return Err(LIFT_NEEDS_CMOS_OPS.into());
+        }
         "profile" => Cmd::Profile {
             file,
             lift: val("--lift").map(String::from),
             opts: run_opts(&val, false, true)?,
             opt: get("--opt").is_some(),
             json: get("--json").is_some(),
+            energy: energy_opts(&val, get("--energy").is_some())?,
         },
         _ => Cmd::Run {
             file,
             opts: run_opts(&val, get("--backward").is_some(), false)?,
             opt: get("--opt").is_some(),
         },
+    }))
+}
+
+/// The options of `profile --energy` from its flag values; `--params`
+/// and `--cmos-ops` need `--energy`.
+fn energy_opts<'a>(
+    val: &impl Fn(&str) -> Option<&'a str>,
+    energy: bool,
+) -> Result<Option<EnergyOpts>, String> {
+    for f in ["--params", "--cmos-ops"] {
+        if val(f).is_some() && !energy {
+            return Err(format!("`{f}` is for --energy"));
+        }
+    }
+    let cmos_ops = match val("--cmos-ops").map(word).transpose() {
+        Ok(Some(0)) => {
+            return Err("--cmos-ops: the CMOS program runs at least one operation".into());
+        }
+        Ok(n) => n,
+        Err(e) => return Err(format!("--cmos-ops: {e}")),
+    };
+    Ok(energy.then(|| EnergyOpts {
+        params: val("--params").map(String::from),
+        cmos_ops: cmos_ops.map(u64::from),
     }))
 }
 

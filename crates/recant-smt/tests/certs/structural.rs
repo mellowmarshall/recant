@@ -365,6 +365,12 @@ fn the_immediate_check_passes_real_instances_and_refuses_near_misses() {
     for (name, regs) in [("exch", &[1, 2][..]), ("andx", &[1, 2, 3])] {
         assert!(!general(name, regs), "{name}: general");
     }
+    // `k` in a field the encoder reads as a number (a branch offset): not
+    // general
+    let mut off = *rule("xori").expect("in the table");
+    off.code = &["BNZ {d}, {k}"];
+    let got = holes(&off, &inst("xori", &[1], 0));
+    assert_eq!(got, Ok(None), "a k in a branch offset: general");
     let mut seen = BTreeSet::new();
     for b in &all() {
         for i in b.compiled.steps.iter().flat_map(|s| &s.insts) {

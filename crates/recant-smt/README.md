@@ -1034,16 +1034,11 @@ kept, as `backend_rename` does for the rule lemmas). The trusted check
 start moved by one shift; the registers by the renaming; and the
 instance's words are the canonical words, word by word with the same
 instruction, every register field renamed and every offset equal
-(`backend_rename::renamed`). The argument is stated once, in
-`backend_place`'s module doc: the spec reads the PC only to fetch a word
-and to move it by `delta(BR)`; a branch and a come-from use only their
-offsets (`TCome` included); no instruction changes DIR; and the lemma's
-image is `HALT` at every other index, so a proved lemma's run reads only
-its instance's words. So the canonical run, moved by the shift, is the
-instance's. A long call (`call-up`, `call-down`) stays at its real
-indices: its words name labels outside it (the callee's entry and exit)
+(`backend_rename::renamed`). Why the moved run is the instance's run is
+stated in `backend_place`'s module doc. A long call (`call-up`,
+`call-down`) stays at its real indices: its words name labels outside it (the callee's entry and exit)
 as absolute indices, so its shape is the callee's distance. In the cold
-solver suite the flow lemmas go from 2,630 distinct texts to 490 (#216).
+solver suite the flow lemma queries go from 2,630 to 520 (#216).
 `flows::the_placement_check_passes_real_instances_and_refuses_near_misses`
 pins the check: every real pair passes; a piece one word off, another
 template of the same shape, another register, and a call moved one word

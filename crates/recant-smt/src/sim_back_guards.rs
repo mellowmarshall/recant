@@ -60,12 +60,24 @@ fn an_end_whose_cases_overlap_runs_word_by_word() {
         placed("cond-entry", Some(3), [30, 20]),
     ]);
     assert!(mixed.get(&21).is_none());
-    // two conditional jumps, one case each, on two condition registers
+    // cases that do not overlap (one pair's taken path, another's
+    // fall-through), on two condition registers
     let regs = of(&[
         placed("cond-jump", Some(3), [10, 20]),
-        placed("cond-jump", Some(4), [30, 20]),
+        placed("cond-jump", Some(4), [20, 40]),
     ]);
     assert!(regs.get(&21).is_none());
+    let one = of(&[
+        placed("cond-jump", Some(3), [10, 20]),
+        placed("cond-jump", Some(3), [20, 40]),
+    ]);
+    assert_eq!(
+        one.get(&21),
+        Some(&(
+            Some(Reg::from_bits(3)),
+            vec![(When::NonZero, 10), (When::Zero, 20)]
+        ))
+    );
     // the same, on one register: `NonZero` twice
     let same = of(&[
         placed("cond-jump", Some(3), [10, 20]),

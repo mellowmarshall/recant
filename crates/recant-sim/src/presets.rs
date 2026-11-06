@@ -137,11 +137,12 @@ mod tests {
         assert!(ASAP7.tau_stage_device_s.is_some());
         assert_eq!(ASAP7.tau_stage_s(), None);
         let wired = NodePreset {
-            tau_stage_device_s: Some((1e-12, 3e-12)),
-            tau_stage_wire_s: Some(10e-12),
+            tau_stage_device_s: Some((0.25, 0.75)),
+            tau_stage_wire_s: Some(2.0),
             ..ASAP7
         };
-        assert_eq!(wired.tau_stage_s(), Some((11e-12, 13e-12)));
+        // binary-exact values, so the sums compare exactly
+        assert_eq!(wired.tau_stage_s(), Some((2.25, 2.75)));
         assert_eq!(FINFET_16_12.tau_stage_s(), None);
     }
 }

@@ -156,10 +156,16 @@ fn a_corrupt_entry_is_ignored() {
         ),
         ("truncated", good[..good.len() / 2].to_string()),
         ("no checksum", body.to_string()),
-        // an answer that is not one of the four, with its checksum right
+        // an answer that is not one of the four, the entry otherwise
+        // whole (its length and checksum right)
         (
             "an unknown answer",
-            resummed(&good.replacen("sat\nunsat\n", "sat\nproved\n", 1)),
+            entry::text(&e.header, "sat\nproved\n", &q),
+        ),
+        // a value that cannot be read, the entry otherwise whole
+        (
+            "an unreadable value",
+            entry::text(&e.header, "sat\n((x #xzz))\n", &q),
         ),
         // the output's length past its end, with its checksum right
         (

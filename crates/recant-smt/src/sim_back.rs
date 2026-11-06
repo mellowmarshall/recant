@@ -171,11 +171,10 @@ impl Hook for Back<'_> {
             if !fresh && self.cuts.contains(&pc) {
                 return Ok(At::Cut);
             }
+            // `effect` needs BR 0 (`Place::clean`)
             let undone = match self.spans.get(&pc) {
-                Some(sp) if m.br == 0 => {
-                    effect(w, &mut self.known, self.place, m, *sp, Dir::Backward)
-                }
-                _ => None,
+                Some(sp) => effect(w, &mut self.known, self.place, m, *sp, Dir::Backward),
+                None => None,
             };
             return Ok(match undone {
                 Some(r) => At::Replace(vec![(Cond::K(true), r)]),

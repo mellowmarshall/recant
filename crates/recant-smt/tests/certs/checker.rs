@@ -262,9 +262,12 @@ fn an_exch_past_the_frame_is_refused() {
     let mut seen = 0;
     for b in &all {
         let l = b.compiled.layout;
+        if !l.is_spilled() {
+            continue;
+        }
         let words = Layout::spilled(l.vars(), 0).expect("fits").frame();
         let slots = l.frame() - words;
-        if !l.is_spilled() || slots == 0 {
+        if slots == 0 {
             continue;
         }
         let mut p = b.compiled.clone();

@@ -330,16 +330,17 @@ pub const EXAMPLE_LOOPS: usize = 9;
 /// The run lines of the examples (`// run:`), with their stated results.
 pub const RUN_LINES: usize = 29;
 /// Every function of the fixture that lifts.
-pub const LIFTED_FUNCTIONS: usize = 21;
+pub const LIFTED_FUNCTIONS: usize = 22;
 /// Of those, the ones with a loop: `qr_rounds_a`, `ops_loop`, `ops_loops`,
 /// `ops_join_loop`.
 pub const LIFTED_LOOPS: usize = 4;
 
 /// The lifted functions the backend compiles with the spilled layout:
 /// `crc32_byte`, `crc32::update_byte`, `ops_signed`, `ops_funnel`,
-/// `ops_narrow`, `ops_unsigned` (refused before #141), and the loop
-/// kernels `qr_rounds_a`, `ops_loops` and `ops_join_loop`.
-pub const SPILLED_LIFTED: usize = 9;
+/// `ops_narrow`, `ops_unsigned` (refused before #141), `ops_inplace`, and
+/// the loop kernel `ops_loops` (`qr_rounds_a` and `ops_join_loop` fit the
+/// registers since their straight-line updates are in place, #258).
+pub const SPILLED_LIFTED: usize = 8;
 
 /// Every function of the fixture that lifts, compiled by the backend
 /// (loops included), with deterministic start words, then two starts of
@@ -473,14 +474,14 @@ pub fn real_programs() -> Vec<Real> {
 }
 
 /// The linear regions the pass finds in the real programs.
-pub const LINEAR_REGIONS: usize = 350;
+pub const LINEAR_REGIONS: usize = 351;
 /// The candidate rewrites it makes of them (by slots, and PMH for the
 /// word-aligned ones).
-pub const CANDIDATES: usize = 501;
+pub const CANDIDATES: usize = 503;
 /// The rewrites it keeps (the module's cost drops).
-pub const KEPT: usize = 52;
+pub const KEPT: usize = 23;
 /// The real programs it changes.
-pub const CHANGED_PROGRAMS: usize = 17;
+pub const CHANGED_PROGRAMS: usize = 14;
 
 /// The rewrite rules of the e-graph (`recant_opt::rules`).
 pub const RULES: usize = 84;
@@ -488,7 +489,7 @@ pub const RULES: usize = 84;
 pub const CONDITIONS: usize = 13;
 /// The update operands of the real programs that the e-graph pass
 /// saturates (every update whose operand is not a value alone).
-pub const OPERANDS: usize = 833;
+pub const OPERANDS: usize = 737;
 /// The well-formed candidates it makes of them.
 pub const EGRAPH_CANDIDATES: usize = 125;
 /// The rewrites it keeps (the module's cost drops).

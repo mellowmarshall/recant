@@ -45,7 +45,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "near_misses_of_freshness_joins_and_stops_are_refused",
         &[
-            (Unit::Query, 2_300_000),
+            (Unit::Query, 1_500_000),
             (Unit::Compile, 2_100_000),
             (Unit::Lift, 7_800),
         ],
@@ -106,8 +106,8 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "near_misses_of_the_lift_are_refused",
         &[
             (Unit::Query, 8_600_000),
-            (Unit::Compile, 13_000_000),
-            (Unit::Lift, 28_000),
+            (Unit::Compile, 17_000_000),
+            (Unit::Lift, 40_000),
         ],
     ),
     (
@@ -236,7 +236,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Interp, 2_500_000),
             (Unit::Parse, 15_000),
-            (Unit::Compile, 7_000_000),
+            (Unit::Compile, 4_400_000),
             (Unit::Lift, 770),
         ],
     ),

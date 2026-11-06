@@ -145,7 +145,12 @@ fn renamed(body: &mut [Stmt], from: &str, to: &str) {
     };
     for s in body {
         match &mut s.kind {
-            StmtKind::Update { e, .. } => *e = sub(e),
+            StmtKind::Update { x, e, .. } => {
+                if x.text == from {
+                    x.text = to.to_string();
+                }
+                *e = sub(e);
+            }
             StmtKind::If { c, t, f, d } => {
                 *c = sub(c);
                 *d = sub(d);
@@ -280,6 +285,7 @@ fn near_misses_of_the_lift_are_refused() {
     // `x += e`, the value's later reads renamed to `x`
     refuse_with("live predecessor", "was updated", &|l| {
         let n = l.program.procs[0].body.len() / 2;
+        let program = l.program.clone();
         let body = &mut l.program.procs[0].body;
         for i in 0..n {
             let StmtKind::Update {
@@ -300,8 +306,23 @@ fn near_misses_of_the_lift_are_refused() {
             if recant_lift::ops::reads(&b, &x) || !reads(&body[i + 1..n], &x) {
                 continue;
             }
-            body[i] = recant_lift::walk::update(UpdateOp::Add, &x, b);
-            renamed(&mut body[i + 1..n], &t, &x);
+            let mut c = body[..n].to_vec();
+            c[i] = recant_lift::walk::update(UpdateOp::Add, &x, b);
+            renamed(&mut c[i + 1..], &t, &x);
+            // a later update of `x` that reads `x` would be no update
+            // (R-MIR's lowering refuses it): not this one
+            if recant_mir::lower::lower(&recant_syntax::ast::Program {
+                procs: vec![recant_syntax::ast::Procedure {
+                    body: c.clone(),
+                    ..program.procs[0].clone()
+                }],
+                ..program.clone()
+            })
+            .is_err()
+            {
+                continue;
+            }
+            body.splice(..n, c);
             for v in l.values.values_mut().filter(|v| **v == t) {
                 *v = x.clone();
             }

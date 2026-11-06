@@ -43,7 +43,7 @@ the synopsis, the flags with their defaults and the exit codes
   which u #142's model uses; `src/profile_json.rs` states the `--json`
   schema. With `--lift FUNC`, FILE is LLVM IR and FUNC a function in it,
   lifted by `recant_lift::lift` (not with `--opt`). The exit is the R-MIR
-  run's, else the emulator's.
+  run's, else the emulator's; a level that stopped has no u.
 
 With `--opt`, `mir`, `build`, `run` and `profile` first optimize the program
 (`src/certify.rs`, over `recant_opt::pipeline`): the e-graph pass

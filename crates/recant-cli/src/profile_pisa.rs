@@ -4,8 +4,9 @@
 //! class of each step the emulator shows (`Compiled::run_seen`).
 
 use crate::exit::Exit;
-use crate::profile::{Class, Level};
+use crate::profile::{Class, Level, Stopped};
 use crate::stages;
+use recant_backend::exec::Outcome as Emu;
 use recant_backend::regs::{self, Layout};
 use recant_backend::{At, Compiled, Target};
 use recant_emu::encoding::decode;
@@ -176,6 +177,12 @@ pub fn run(
             }
         })
     });
+    level.stopped = match out {
+        Emu::Done(_) | Emu::Unclean(_) => None,
+        Emu::Assert(_) => Some(Stopped::Assert),
+        Emu::Trap(..) => Some(Stopped::Trap),
+        Emu::Limit => Some(Stopped::Limit),
+    };
     let (outcome, exit) = stages::emulated(b, out, limit);
     level.outcome = outcome;
     level.steps = work.get(recant_meter::Unit::Emu);

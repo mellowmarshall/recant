@@ -241,27 +241,32 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "profile" => Cmd::Profile {
             file,
             lift: val("--lift").map(String::from),
-            opts: run_opts(&val, false)?,
+            opts: run_opts(&val, false, true)?,
             opt: get("--opt").is_some(),
             json: get("--json").is_some(),
         },
         _ => Cmd::Run {
             file,
-            opts: run_opts(&val, get("--backward").is_some())?,
+            opts: run_opts(&val, get("--backward").is_some(), false)?,
             opt: get("--opt").is_some(),
         },
     }))
 }
 
-/// The options of `run` from its flag values.
-fn run_opts<'a>(val: &impl Fn(&str) -> Option<&'a str>, backward: bool) -> Result<RunOpts, String> {
+/// The options of `run` from its flag values; `both` (`profile`) runs
+/// both engines, so each engine's flags apply.
+fn run_opts<'a>(
+    val: &impl Fn(&str) -> Option<&'a str>,
+    backward: bool,
+    both: bool,
+) -> Result<RunOpts, String> {
     let engine = match val("--engine") {
         None | Some("mir") => Engine::Mir,
         Some("emu") => Engine::Emu,
         Some(e) => return Err(format!("unknown engine `{e}`: mir or emu")),
     };
     let only = |f: &str, e: Engine, why: &str| match val(f) {
-        Some(_) if engine != e => Err(format!("`{f}` is for --engine {why}")),
+        Some(_) if engine != e && !both => Err(format!("`{f}` is for --engine {why}")),
         _ => Ok(()),
     };
     only(

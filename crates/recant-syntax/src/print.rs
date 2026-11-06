@@ -2,7 +2,10 @@
 //! tree. Every terminal comes from the grammar tables, and an operand is
 //! parenthesized only where the grammar's operator levels
 //! ([`crate::levels`]) need it, so the printed program nests no deeper than
-//! the tree.
+//! the tree. An empty statement list, which the parser never makes but a
+//! tree built by hand can hold (the lifter's loops with no return part),
+//! prints as `skip`: the source must have a statement there, and `skip`
+//! lowers to the same R-MIR as nothing.
 
 use crate::ast::{Expr, ExprKind, Program, Spelled, Stmt, StmtKind};
 use crate::grammar::{
@@ -28,6 +31,9 @@ pub fn print(p: &Program) -> String {
 }
 
 fn stmts(body: &[Stmt], depth: usize, o: &mut String) {
+    if body.is_empty() {
+        line(depth, o, SKIP_STATEMENT);
+    }
     for (i, s) in body.iter().enumerate() {
         if i > 0 {
             *o += SEMICOLON;

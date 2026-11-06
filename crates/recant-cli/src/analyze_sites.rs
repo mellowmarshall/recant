@@ -9,7 +9,8 @@
 //! piece, a block's body start or a come-from (`Target::link` `t`) is
 //! the block's head, a branch (`link` `s`) the block's tail, the n-th call
 //! site (`Target::site`) the n-th call of the target's code, and the
-//! entry, exit and `main`'s halt the procedure's start or end. Where two
+//! entry, exit, `main`'s start (program index 0) and its halt the
+//! procedure's start or end. Where two
 //! labels name one instruction, the narrower wins (a statement over a
 //! block's body start). A call's linkage (an instruction the profile
 //! counts as linkage, `profile_pisa::linkage`) sits around the call site
@@ -172,6 +173,10 @@ impl PcSites {
             let Some(code) = t.code(m) else { continue };
             if t != Target::Main && !labels.contains_key(&t.entry()) {
                 continue;
+            }
+            if t == Target::Main {
+                // main is never called: it starts at program index 0
+                marks.push((0, BODY, t, Site::Head(0), true));
             }
             let n = code.blocks.len();
             let back = |s: Site| written(t, s, n, &code);

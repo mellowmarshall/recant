@@ -50,16 +50,27 @@ pub fn words(n: usize, seed: u64) -> Vec<u32> {
 /// inputs unchanged and every ancilla zero; the backward run from that end
 /// gives the start back.
 pub fn check(l: &Lifted, what: &str, args: &[u32], want: u32, budget: u32) {
+    check_words(l, what, args, &[want], budget);
+}
+
+/// [`check`] for a function of several result words `want`, under `l`'s
+/// contract: each word in its output variable, and every other variable
+/// as it started (copy) or 0 (consume).
+pub fn check_words(l: &Lifted, what: &str, args: &[u32], want: &[u32], budget: u32) {
     let start = l.store(args);
     let end = exec(l, Dir::Forward, &start, budget)
         .unwrap_or_else(|s| panic!("{what}{args:x?}: forward stopped with {s}"));
-    let mut expect = start.clone();
-    expect[l.out()] = want;
+    let mut expect = match l.contract {
+        recant_lift::Contract::Copy => start.clone(),
+        recant_lift::Contract::Consume => vec![0; start.len()],
+    };
+    for (o, w) in l.outputs.iter().zip(want) {
+        expect[*o] = *w;
+    }
     assert_eq!(
-        end,
-        expect,
-        "{what}{args:x?}: forward end (output at {})",
-        l.out()
+        end, expect,
+        "{what}{args:x?}: forward end (outputs at {:?})",
+        l.outputs
     );
     let back = exec(l, Dir::Backward, &end, budget)
         .unwrap_or_else(|s| panic!("{what}{args:x?}: backward stopped with {s}"));

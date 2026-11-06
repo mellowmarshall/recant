@@ -206,7 +206,7 @@ fn a_wrong_lift_claim_is_refuted_with_a_real_counterexample() {
     let f = llvm_ir::read(ir::ir(), qa).expect("read");
     let c = lb.checked().expect("checked");
     let wrong =
-        recant_smt::cert_lift::lift(&f, &c, &recant_smt::cert_lift::Io::of(&lb), "qr_a as qr_b")
+        recant_smt::cert_lift::lift(&f, &c, &recant_smt::cert_lift::Io::of(lb), "qr_a as qr_b")
             .expect("built");
     let Outcome::Refuted(cex) = cert::prove(&z3(), &wrong).expect("decided").outcome else {
         panic!("the wrong claim is not refuted");

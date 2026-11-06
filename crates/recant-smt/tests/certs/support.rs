@@ -339,8 +339,10 @@ pub const EXAMPLE_PROCEDURES: usize = 28;
 pub const EXAMPLE_LOOPS: usize = 9;
 /// The run lines of the examples (`// run:`), with their stated results.
 pub const RUN_LINES: usize = 29;
-/// Every function of the fixture that lifts.
-pub const LIFTED_FUNCTIONS: usize = 22;
+/// Every function of the fixture that lifts (since #263 the whole quarter
+/// round `qr` and the workloads' `chacha20::quarter_round` itself, both
+/// returning four words through a return slot, are among them).
+pub const LIFTED_FUNCTIONS: usize = 24;
 /// Of those, the ones with a loop: `qr_rounds_a`, `ops_loop`, `ops_loops`,
 /// `ops_join_loop`.
 pub const LIFTED_LOOPS: usize = 4;
@@ -484,10 +486,10 @@ pub fn real_programs() -> Vec<Real> {
 }
 
 /// The linear regions the pass finds in the real programs.
-pub const LINEAR_REGIONS: usize = 351;
+pub const LINEAR_REGIONS: usize = 359;
 /// The candidate rewrites it makes of them (by slots, and PMH for the
 /// word-aligned ones).
-pub const CANDIDATES: usize = 503;
+pub const CANDIDATES: usize = 511;
 /// The rewrites it keeps (the module's cost drops).
 pub const KEPT: usize = 23;
 /// The real programs it changes.
@@ -499,7 +501,7 @@ pub const RULES: usize = 84;
 pub const CONDITIONS: usize = 13;
 /// The update operands of the real programs that the e-graph pass
 /// saturates (every update whose operand is not a value alone).
-pub const OPERANDS: usize = 737;
+pub const OPERANDS: usize = 745;
 /// The well-formed candidates it makes of them.
 pub const EGRAPH_CANDIDATES: usize = 93;
 /// The rewrites it keeps (the module's cost drops).

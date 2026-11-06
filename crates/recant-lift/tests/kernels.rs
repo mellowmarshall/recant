@@ -21,10 +21,11 @@ use recant_lift_kernels as k;
 use recant_mir::interp::Stop;
 use recant_mir::ir::Dir;
 use std::collections::BTreeSet;
-use support::{check, exec, lifted, words};
+use support::{check, check_words, exec, lifted, words};
 
 /// Every function of the fixture that lifts.
 const LIFTED: &[&str] = &[
+    "kernels::qr",
     "kernels::qr_a",
     "kernels::qr_b",
     "kernels::qr_c",
@@ -191,17 +192,22 @@ fn quarter_round_loop_needs_its_budget() {
 }
 
 /// Every kernel's costs, printed for the record; the uncompute half
-/// mirrors the compute half step for step.
+/// mirrors the compute half step for step (none under the consuming
+/// contract).
 #[test]
 fn stats() {
     for name in LIFTED {
         let l = lifted(name);
         let s = &l.stats;
-        assert_eq!(s.compute, s.uncompute, "{name}");
+        let (unc, outs) = match l.contract {
+            recant_lift::Contract::Copy => (s.compute, l.outputs.len()),
+            recant_lift::Contract::Consume => (0, 0),
+        };
+        assert_eq!(s.uncompute, unc, "{name}");
         assert_eq!(s.ancillas, l.roles.len(), "{name}");
         assert_eq!(
             l.module.vars.len(),
-            l.inputs.len() + 1 + s.ancillas,
+            l.inputs.len() + outs + s.ancillas,
             "{name}"
         );
         println!("{name}: {s:?}");
@@ -402,6 +408,77 @@ fn quarter_round_lifts_to_the_native_updates() {
         );
         assert_eq!((l.stats.ancillas, body.len()), (0, 2 * n + 1), "{name}");
     }
+}
+
+/// The whole quarter round (#263) lifts once, consuming its inputs: the
+/// native kernel's twelve statements exactly (the same operators on the
+/// same words in the same order, `a b c d` as the four inputs), no
+/// ancilla, no copy and no uncompute half (u = 0), each result word in
+/// its own input's variable. Forward it gives native `qr`; the backward
+/// run gives the input back (`check_words`). Under the copy contract
+/// (`lift_copy`) it is the same twelve, four copies and the twelve
+/// undone.
+#[test]
+fn whole_quarter_round_lifts_once_in_place() {
+    use recant_syntax::ast::StmtKind;
+    let names = |p: &recant_syntax::ast::Program| -> Vec<String> {
+        p.vars.iter().map(|v| v.text.clone()).collect()
+    };
+    let shape = |s: &recant_syntax::ast::Stmt, vars: &[String]| match &s.kind {
+        StmtKind::Update { op, x, e } => {
+            let at = |n: &str| vars.iter().position(|v| v == n);
+            let e = match &e.kind {
+                recant_syntax::ast::ExprKind::Var(v) => at(&v.text).map(|i| i as u32),
+                recant_syntax::ast::ExprKind::Lit(k) => Some(100 + *k),
+                _ => None,
+            };
+            (format!("{op:?}"), at(&x.text), e)
+        }
+        k => panic!("not an update: {k:?}"),
+    };
+    let src = include_str!("../../../spec/lang/examples/chacha_quarter_round.rc");
+    let native = recant_syntax::parse_checked(src).expect("the native kernel parses");
+    let want: Vec<_> = native.procs[0]
+        .body
+        .iter()
+        .map(|s| shape(s, &names(&native)))
+        .collect();
+    let l = lifted("kernels::qr");
+    let body = &l.program.procs[0].body;
+    let got: Vec<_> = body.iter().map(|s| shape(s, &names(&l.program))).collect();
+    assert_eq!(got, want, "the lifted round is the native kernel");
+    assert_eq!(l.contract, recant_lift::Contract::Consume);
+    assert_eq!(l.outputs, [0, 1, 2, 3], "the output map");
+    assert_eq!(
+        (l.stats.ancillas, l.stats.compute, l.stats.uncompute),
+        (0, 12, 0)
+    );
+    assert_eq!(l.module.vars.len(), 4, "the store is the four words");
+    let copy = recant_lift::lift_copy(support::ir::ir(), "kernels::qr").expect("lifts");
+    assert_eq!(copy.contract, recant_lift::Contract::Copy);
+    assert_eq!(copy.outputs, [4, 5, 6, 7]);
+    assert_eq!((copy.stats.compute, copy.stats.uncompute), (12, 12));
+    let w = words(400, 31);
+    let rfc = [0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567];
+    let mut starts = vec![rfc];
+    starts.extend((0..w.len()).map(|i| {
+        [
+            w[i],
+            w[(i * 7 + 1) % w.len()],
+            w[(i * 13 + 2) % w.len()],
+            w[(i * 31 + 3) % w.len()],
+        ]
+    }));
+    for a in starts {
+        let (x, y, z, t) = k::qr(a[0], a[1], a[2], a[3]);
+        check_words(&l, "qr", &a, &[x, y, z, t], 1);
+        check_words(&copy, "qr (copy)", &a, &[x, y, z, t], 1);
+    }
+    let (x, y, z, t) = k::qr(rfc[0], rfc[1], rfc[2], rfc[3]);
+    assert_eq!(
+        [x, y, z, t],
+        [0xea2a_92f4, 0xcb1c_f8ce, 0x4581_472e, 0x5881_c4bb]
+    );
 }
 
 /// The near misses of straight-line updates in place: in
@@ -650,5 +727,87 @@ fn debug_info_does_not_change_the_lift() {
         let without = lifted(name);
         assert_eq!(with.module.main, without.module.main, "{name}");
         assert_eq!(with.stats, without.stats, "{name}");
+    }
+}
+
+// Functions of several result words (#263), from the third fixture
+// (`crates/recant-lift-kernels/src/outputs.rs`, compiled alone as the
+// crate `outputs`): the consuming contract for a bijection made of updates
+// in place (`recant_lift::consume`), and the near misses that keep the
+// copy contract. Each result matches native, and the backward run gives
+// the start back.
+
+#[path = "../../recant-lift-kernels/src/outputs.rs"]
+mod outputs_native;
+use outputs_native as native;
+use recant_lift::{Contract, Lifted};
+
+/// The fixture's IR, compiled once per test binary.
+fn outputs_ir() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        let src = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../recant-lift-kernels/src/outputs.rs"
+        );
+        support::ir::compile_crate(src, "outputs", 0)
+    })
+}
+
+fn outputs_lifted(name: &str) -> Lifted {
+    recant_lift::lift(outputs_ir(), name).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// `swap_add` (`{ i32, i32 }` in registers) is a bijection of updates in
+/// place: lifted consuming, with the output map `[1, 0]` (word 0 is `b`,
+/// held by `b`'s variable).
+#[test]
+fn a_bijection_in_registers_is_consumed_with_its_output_map() {
+    let l = outputs_lifted("outputs::swap_add");
+    assert_eq!(
+        (l.contract, l.outputs.clone()),
+        (Contract::Consume, vec![1, 0])
+    );
+    assert_eq!((l.stats.ancillas, l.stats.uncompute), (0, 0));
+    let w = words(300, 41);
+    for i in 0..w.len() {
+        let (a, b) = (w[i], w[(i * 7 + 1) % w.len()]);
+        let (x, y) = native::swap_add(a, b);
+        check_words(&l, "swap_add", &[a, b], &[x, y], 1);
+    }
+}
+
+/// The near misses keep the copy contract, and match native: a word that
+/// is a truncation (`drop_bits`: an ancilla), three words to two
+/// (`three_to_two`: every update in place, but no permutation), and an
+/// input returned twice through a return slot (`twice`).
+#[test]
+fn near_misses_keep_the_copy_contract() {
+    let w = words(200, 43);
+    let pick = |i: usize, k: usize| w[(i * (2 * k + 1) + k) % w.len()];
+    let l = outputs_lifted("outputs::drop_bits");
+    assert_eq!(
+        (l.contract, l.outputs.clone()),
+        (Contract::Copy, vec![2, 3])
+    );
+    for i in 0..w.len() {
+        let (a, b) = (pick(i, 0), pick(i, 1));
+        let (x, y) = native::drop_bits(a, b);
+        check_words(&l, "drop_bits", &[a, b], &[x, y], 1);
+    }
+    let l = outputs_lifted("outputs::three_to_two");
+    assert_eq!((l.contract, l.stats.ancillas), (Contract::Copy, 0));
+    for i in 0..w.len() {
+        let (a, b, c) = (pick(i, 0), pick(i, 1), pick(i, 2));
+        let (x, y) = native::three_to_two(a, b, c);
+        check_words(&l, "three_to_two", &[a, b, c], &[x, y], 1);
+    }
+    let l = outputs_lifted("outputs::twice");
+    assert_eq!((l.contract, l.stats.ancillas), (Contract::Copy, 0));
+    assert_eq!(l.outputs, [3, 4, 5]);
+    for i in 0..w.len() {
+        let (a, b, c) = (pick(i, 0), pick(i, 1), pick(i, 2));
+        let (x, y, z) = native::twice(a, b, c);
+        check_words(&l, "twice", &[a, b, c], &[x, y, z], 1);
     }
 }

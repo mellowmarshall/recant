@@ -3,8 +3,9 @@
 //! The kernels come from the workload suite's own source files (included
 //! with `#[path]`, so there is one source), wrapped as `pub fn`s on
 //! scalars: no pointer, no memory. The ChaCha20 quarter round returns four
-//! words, so it has one wrapper per output word (each a whole quarter
-//! round; LLVM drops what the word does not need). The lifter's tests
+//! words: `qr` returns all four (one lift, #263), and `qr_a`..`qr_d` one
+//! each (each a whole quarter round; LLVM drops what the word does not
+//! need). The lifter's tests
 //! compile this file with `rustc --emit=llvm-ir` and lift the wrappers by
 //! their Rust paths (`kernels::qr_a`).
 //!
@@ -24,6 +25,13 @@ pub mod chacha20;
 pub mod crc32;
 #[path = "../../recant-workloads/src/quant.rs"]
 pub mod quant;
+
+/// The whole ChaCha20 quarter round: four words in, four out (rustc
+/// returns them through a return slot, #263).
+#[inline(never)]
+pub fn qr(a: u32, b: u32, c: u32, d: u32) -> (u32, u32, u32, u32) {
+    chacha20::quarter_round(a, b, c, d)
+}
 
 /// Word `a` of the ChaCha20 quarter round.
 #[inline(never)]

@@ -254,6 +254,9 @@ pub(crate) fn last_two(s: &str) -> (Option<&str>, Option<&str>) {
     (t.next(), last)
 }
 
+/// A terminator, with the result widths when it is a return.
+type Ended = (Term, Option<Vec<u32>>);
+
 pub(crate) struct Reader {
     /// The name the caller gave.
     func: String,
@@ -342,12 +345,7 @@ impl Reader {
 
     /// A terminator of block `b` (with the result widths of a return), or
     /// `None` for any other instruction.
-    fn term(
-        &self,
-        line: usize,
-        s: &str,
-        b: &Open,
-    ) -> Result<Option<(Term, Option<Vec<u32>>)>, Error> {
+    fn term(&self, line: usize, s: &str, b: &Open) -> Result<Option<Ended>, Error> {
         let (op, rest) = s.split_once(' ').unwrap_or((s, ""));
         let label = |p: &str| {
             p.strip_prefix("label %")

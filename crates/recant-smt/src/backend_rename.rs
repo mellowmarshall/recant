@@ -23,7 +23,10 @@
 //! `i`'s), the meaning on the roles' registers, and every other register
 //! and data word unchanged. So `c`'s lemma, proved, is `i`'s. (The encoder,
 //! [`crate::pisa`], gives one more register a meaning: the stack register
-//! of a machine with a free stack base. A rule lemma's machine has none.)
+//! of a machine with a free stack base. Of the rule lemmas' machines only
+//! `exch`'s has one, its address register `a` (#252, `backend_consts`);
+//! `s` maps `c`'s `a` to `i`'s, so `i`'s words run on the permuted
+//! machine whose stack register is `i`'s `a`.)
 
 use crate::pisa_decode::decode;
 use crate::pisa_operands::operands;

@@ -152,8 +152,8 @@ fn cases(s: &mut Script) -> Vec<Built> {
             name,
             s,
             &|w| {
-                let t = w.rotate(&vx, left, 7);
-                (w.rotate(&t, !left, 7), some(&vx))
+                let t = w.rotate(&vx, left, &Val::C(7));
+                (w.rotate(&t, !left, &Val::C(7)), some(&vx))
             },
             rot(&rot(&x, left, 7), !left, 7),
         );
@@ -359,8 +359,8 @@ fn cases(s: &mut Script) -> Vec<Built> {
         "rotl(rotl(x,7),7)",
         s,
         &|w| {
-            let t = w.rotate(&vx, true, 7);
-            (w.rotate(&t, true, 7), None)
+            let t = w.rotate(&vx, true, &Val::C(7));
+            (w.rotate(&t, true, &Val::C(7)), None)
         },
         rot(&rot(&x, true, 7), true, 7),
     );
@@ -368,8 +368,8 @@ fn cases(s: &mut Script) -> Vec<Built> {
         "rotr(rotl(x,7),8)",
         s,
         &|w| {
-            let t = w.rotate(&vx, true, 7);
-            (w.rotate(&t, false, 8), None)
+            let t = w.rotate(&vx, true, &Val::C(7));
+            (w.rotate(&t, false, &Val::C(8)), None)
         },
         rot(&rot(&x, true, 7), false, 8),
     );
@@ -421,4 +421,32 @@ fn every_fold_equals_the_plain_term() {
         );
     }
     println!("words: {} folded words equal their plain terms", all.len());
+}
+
+/// A rotation by a free amount `n` below 32 (#252: the `sh` field of
+/// `ROTL`/`ROTR` free in a rule lemma) is, for each amount `k`, the
+/// solver's own rotation by `k`: the encoder's term and the R-MIR side
+/// share the shape of their formula, so this pins it to SMT-LIB's
+/// `rotate_left`/`rotate_right` instead (#252 review).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_rotation_by_a_free_amount_is_each_fixed_rotation() {
+    let mut q = String::new();
+    for left in [true, false] {
+        let mut s = Script::new();
+        let (v, n) = (s.declare("v", Sort::Bv(32)), s.declare("n", Sort::Bv(32)));
+        let r = Words::new(&mut s).rotate(&Val::T(v.clone()), left, &Val::T(n.clone()));
+        let each: Vec<String> = (0..32)
+            .map(|c| app("=>", &[&eq(&n, &k(c)), &eq(&r.term(), &rot(&v, left, c))]))
+            .collect();
+        q += &format!(
+            "{}(assert (bvult {n} {}))\n(assert (not (and {})))\n(check-sat)\n(reset)\n",
+            s.text(),
+            k(32),
+            each.join(" ")
+        );
+    }
+    let ans = solved(&q).unwrap_or_else(|e| panic!("{e}"));
+    let got: Vec<&str> = ans.stdout.lines().collect();
+    assert_eq!(got, ["unsat", "unsat"], "{}", ans.stdout);
 }

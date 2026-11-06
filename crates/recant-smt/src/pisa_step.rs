@@ -8,7 +8,8 @@
 //! one: the park instructions and the horizons (the backend emits neither),
 //! a data address or a `SWAPBR` value that is a term rather than a
 //! constant, a free field ([`Free`]) other than an `XORI` or `ADDI`
-//! immediate, and a machine without 32 registers.
+//! immediate or a shift's or rotation's amount, and a machine without 32
+//! registers.
 
 use crate::pisa::{Image, Mach, PisaError, Why};
 use crate::pisa_decode::Decoded;
@@ -187,6 +188,12 @@ fn plain(
     let f = |n: &str| i.field(n).map_err(PisaError::Spec);
     let back = dir == Dir::Backward;
     let add_or_sub = |back: bool| if back { Bin::Sub } else { Bin::Add };
+    // a field's bits: the word's, or a free term (`exec` checks that the
+    // step reads it, `reads_free`)
+    let field = |n: &str| match free {
+        Some(x) if x.field == n => Ok(Val::T(x.term.clone())),
+        _ => f(n).map(Val::C),
+    };
     // every word is read before the writes (`out` is the machine itself)
     // the target `d` and its new word, or a swap's two registers
     let (d, v) = match i.name {
@@ -218,11 +225,7 @@ fn plain(
             (d, w.neg(&out.reg(d)))
         }
         "IAddi" | "IXori" => {
-            // the field's bits: the word's, or a free term (`exec`)
-            let imm = match free {
-                Some(x) => Val::T(x.term.clone()),
-                None => Val::C(f("imm")?),
-            };
+            let imm = field("imm")?;
             let d = f("d")?;
             let (op, k) = match i.name {
                 "IAddi" => (add_or_sub(back), w.sext16(&imm)),
@@ -242,13 +245,13 @@ fn plain(
             (d, w.bin(into, &out.reg(d), &v))
         }
         "ISllx" | "ISrlx" => {
-            let (d, a, sh) = (f("d")?, f("a")?, f("sh")?);
-            let v = w.shift(&out.reg(a), i.name == "ISllx", sh);
+            let (d, a, sh) = (f("d")?, f("a")?, field("sh")?);
+            let v = w.shift(&out.reg(a), i.name == "ISllx", &sh);
             (d, w.bin(Bin::Xor, &out.reg(d), &v))
         }
         "IRotl" | "IRotr" => {
-            let (d, sh) = (f("d")?, f("sh")?);
-            (d, w.rotate(&out.reg(d), (i.name == "IRotl") != back, sh))
+            let (d, sh) = (f("d")?, field("sh")?);
+            (d, w.rotate(&out.reg(d), (i.name == "IRotl") != back, &sh))
         }
         "IExch" | "IMxor" => {
             let d = f("d")?;
@@ -279,9 +282,14 @@ fn plain(
 }
 
 /// Does the step read field `f` of instruction `name` as a word, so that
-/// it may be free ([`Free`])? Only the `XORI` and `ADDI` immediates.
+/// it may be free ([`Free`])? The `XORI` and `ADDI` immediates, and the
+/// shift amount `sh` of the shifts and rotations (#252).
 pub(crate) fn reads_free(name: &str, f: &str) -> bool {
-    matches!(name, "IXori" | "IAddi") && f == "imm"
+    match name {
+        "IXori" | "IAddi" => f == "imm",
+        "ISllx" | "ISrlx" | "IRotl" | "IRotr" => f == "sh",
+        _ => false,
+    }
 }
 
 /// One step of instruction `i` at the machine's PC, in direction `dir`

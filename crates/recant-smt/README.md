@@ -848,25 +848,30 @@ kept, and every other field (immediate, shift, offset) equal. Why that is
 sound is stated once, in `backend_rename`'s doc: the spec's meaning reads
 and writes registers only through those fields and gives no register but
 r0 a meaning of its own, and the lemma's claim is closed under the
-renaming. **One lemma per rule, not per immediate** (#237,
+renaming. **One lemma per rule, not per immediate** (#237, #252,
 `backend_consts`): a rule whose meaning takes its immediate as a word and
-whose code puts it only in an `XORI` or `ADDI` immediate field (`xori`,
-`xorhi`, `addi`) is proved once, with the immediate a free word `k` in
-its stated range (the field's width, zero- or sign-extended) and those
-fields its low bits, read by the encoder as a term (`pisa_word::Free`).
-Each instance is checked with no solver (`backend_consts::instance`): its
-canonical words are the rule's words at `k` = 0 with only those fields
-changed, and each holds bits whose extension is the instance's `k`. Why
-that is sound is stated once, in `backend_consts`'s doc. The shifts and
-rotations keep one lemma per amount (the encoder reads `sh` as a number,
-and R-MIR shifts by a number), and `exch` one per data address (the
-encoder's memory is exact only for constant addresses; #237 says why).
+whose code puts it only in an `XORI` or `ADDI` immediate field or a shift
+amount `sh` (`xori`, `xorhi`, `addi`, `sllx`, `srlx`, `rotl`, `rotr`) is
+proved once, with the immediate a free word `k` in its stated range (the
+field's width, zero- or sign-extended) and those fields its low bits,
+read by the encoder as a term (`pisa_word::Free`; a shift or rotation by
+a term below 32). A shift's meaning at a free `k` is the choice of the 32
+R-MIR shifts by a number (`rules::shifted_by`), which is the shift by
+`k`. Each instance is checked with no solver (`backend_consts::instance`):
+its canonical words are the rule's words at `k` = 0 with only those
+fields changed, and each holds bits whose extension is the instance's
+`k`. `exch` is proved once too: its address is base + 1 for a free base,
+its data words held as the encoder holds a stack above a free base
+(#144), with the premise 1 ≤ base + 1 < 2^31 − 1, which makes that model
+exact; each instance's address must be in that range. Why all of this is
+sound is stated once, in `backend_consts`'s doc.
 The test
 `the_renaming_check_passes_real_instances_and_refuses_near_misses` (Tier 1)
 checks every real instance and refuses a wrong register, a wrong constant,
 a wrong rule, and a renaming of two registers onto one, onto r0, or one
 that moves r0; `the_immediate_check_passes_real_instances_and_refuses_near_misses`
-(Tier 1) refuses a wrong immediate, one out of the range and a wrong rule.
+(Tier 1) refuses a wrong immediate or shift amount, one out of the range,
+an `exch` address out of its lemma's range and a wrong rule.
 Its code sits at program
 index `backend_rules::BASE` (64), not 0, so `rotlv`'s relative `BNZ`/`CBNZ`
 offsets are proved away from the start. From any machine (every register
@@ -972,7 +977,8 @@ shared fold table removes that work.
 **What still uses Z3, and why** (#183):
 - **The lemmas** (rule, flow): each proved once per
   canonical instance (rule: canonical registers, and a free immediate
-  for `xori`, `xorhi` and `addi`, #237; flow:
+  for `xori`, `xorhi` and `addi`, #237, a free amount for the shifts and
+  rotations and a free address for `exch`, #252; flow:
   canonical placement and registers, #216), cached. A long call's link
   lemmas stay at their real indices.
 - **The call summaries.** A call is replaced by the callee's entry and

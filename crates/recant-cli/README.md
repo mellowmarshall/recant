@@ -11,6 +11,7 @@ calls them; every rule, table and message is in its stage crate:
 | Run on R-MIR | `crates/recant-mir` | `interp::run` (core.bend's `exec`: fuel, budget, stops) |
 | Compile to PISA-T | `crates/recant-backend` | `compile` |
 | Run on the emulator | `crates/recant-backend`, `crates/recant-emu` | `Compiled::load`, `Compiled::run` (a hard step limit) |
+| Profile (`profile`) | `crates/recant-mir`, `crates/recant-backend`, `crates/recant-lift`, `crates/recant-meter` | `interp::run_seen`, `Compiled::run_seen` (each shows its own steps), `lift`, `measure` |
 | Run lines, words, stores | `crates/recant-syntax` | `runs::store`, `runs::word`, `runs::Outcome`, `runs::DEFAULT_FUEL`, `runs::DEFAULT_BUDGET` |
 
 This file is the crate's documentation (the library root includes it;
@@ -34,7 +35,17 @@ the synopsis, the flags with their defaults and the exit codes
   store `[w0, w1, ...]` in decimal, or `stop REASON`. `--backward` runs the
   inverse program, so from a run's final store it gives the start store.
 
-With `--opt`, `mir`, `build` and `run` first optimize the program
+- `recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N]
+  [--budget N] [--steps N] [--opt] [--json]` (issue #256, for #142's
+  estimates): run `main` forward once on each engine and count its steps
+  by class at R-MIR and PISA-T level, with u, the burn fraction, the
+  spills and the ancillas. `src/profile.rs` defines each measure and
+  which u #142's model uses; `src/profile_json.rs` states the `--json`
+  schema. With `--lift FUNC`, FILE is LLVM IR and FUNC a function in it,
+  lifted by `recant_lift::lift` (not with `--opt`). The exit is the R-MIR
+  run's, else the emulator's.
+
+With `--opt`, `mir`, `build`, `run` and `profile` first optimize the program
 (`src/certify.rs`, over `recant_opt::pipeline`): the e-graph pass
 rewrites update operands, then the linear-region pass rewrites the linear
 regions. A rewrite is kept
@@ -93,6 +104,13 @@ error; a closed stderr loses the message, never the exit code.
   assembles in `recant-emu`, `-o` writes the same text, and `mir` prints
   `recant_mir::print` of the lowered program; with `--opt`, of the
   optimized one.
+- `profile.rs`: `profile` on every run line of the examples, on lifted
+  suite algorithms (their IR made by the lift tests' rustc helper) and on
+  a program that calls inside inverted code: each level's classes add up
+  to the engine's own step count, measured around a plain run; the
+  measurements `src/profile.rs` states for `dot_product.rc` and the
+  quarter round; the whole JSON of `dot_product.rc`; the table; the usage
+  errors.
 - `diagnostics.rs`: `check --json` prints exactly the library's JSON for
   real examples with mistakes that give every code of
   `recant_syntax::diag::CODES`, and for the clean examples; the human form

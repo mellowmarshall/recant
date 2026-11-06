@@ -1,0 +1,399 @@
+//! `recant profile` (issue #256, for #142's estimates): what one real run
+//! of a program does, counted by class at two levels, R-MIR statements and
+//! PISA-T instructions, with the uncomputation overhead u, the burn
+//! fraction and the backend's ancillas and spills. This doc is the one
+//! place the measures are defined; the JSON form is in
+//! [`crate::profile_json`].
+//!
+//! **Two runs, counted by the engines themselves.** The program runs once
+//! forward on the R-MIR interpreter (`recant_mir::interp::run_seen`) and
+//! once forward, compiled, on the emulator (`Compiled::run_seen` over
+//! `recant_emu::step::run_seen`). Each engine shows every step it takes to
+//! an observer; the profile only sorts the steps into classes and never
+//! steps a program itself. A level's `steps` is the engine's own count,
+//! charged to recant-meter (`Unit::Interp`, `Unit::Emu`) and read with
+//! `recant_meter::measure`; when the classes do not add up to it, the
+//! profile fails as a profile bug (exit 8). The emulator's count includes
+//! the step that stops it (`HALT`).
+//!
+//! **Classes.** Every step is in exactly one:
+//! - `forward`: a data operation of the computation. R-MIR: an update or a
+//!   swap. PISA-T: an arithmetic, logic or register-exchange instruction.
+//! - `uncompute`: a data operation that runs in inverted code (below).
+//! - `burn`: PISA-T `BURN`. R-MIR has no burn.
+//! - `park`: `PARK`, `WAKE`, `PARKZ`, `WAKEZ`. R-MIR has no park.
+//! - `memory`: PISA-T `EXCH` and `MXOR` (spill moves and the saved links
+//!   of calls), `IN_EXCH` and `OUT_COMMIT`, and a write to the spill
+//!   address register of a spilled layout (`Layout::addr`), condition
+//!   code included: the spill moves are memory wherever they are. R-MIR
+//!   has no memory.
+//! - `control`: R-MIR: a `call` or `uncall`, and each block end (`end`,
+//!   `jump`, and the conditional jumps `if` and `loop`). PISA-T: a branch,
+//!   a come-from, `SWAPBR` and `HALT`; a write to the stack pointer or the
+//!   link register (call linkage, `regs::stack`, `regs::link`); and the
+//!   code of a condition, its temporaries included (the backend's head and
+//!   tail pieces, `At::Head` and `At::Tail`), except its memory steps.
+//!
+//! **u, the uncomputation overhead,** is uncompute / forward at each level
+//! (none when the run has no forward operation). A data operation is
+//! uncompute when it runs
+//! - in native code, under an inverted call: its activation, or one that
+//!   called it, runs backward in the forward run. That is an `uncall` and
+//!   everything the inverse code calls, in either direction. The language
+//!   writes inverted code only as `uncall` (spec/lang/README.md,
+//!   Inverses), so nothing else counts.
+//!   At PISA-T the same rule reads the call stack of the run at the
+//!   targets' entry and exit labels (`Target::entry`, `Target::exit`): a
+//!   step is uncompute while a `pI_inv` target is on it.
+//! - in lifted code (`--lift`), after the copy of the lifter's embedding
+//!   (crates/recant-lift/src/embed.rs: the compute half C, the copy
+//!   `out ^= r`, the uncompute half inv(C)): the steps of inv(C). The copy
+//!   is the one update of the output variable ([`copy_of`]); at PISA-T it
+//!   is that statement's code (`Target::step`). The copy is forward.
+//!
+//! **The limit of u.** The rule is structural: it reads where a step runs
+//! (inverted code, or past the copy), not whether the run computed the
+//! same code forward before. A program that writes its computation as an
+//! `uncall` (`procedure main` with only `uncall enc`) counts that
+//! computation as uncompute: forward 0, u none (`-`). For such a program
+//! u is not the overhead of uncomputation; read the per-operation counts.
+//!
+//! **The u of #142's model** (E_prog ≈ N·(1 + u)·E_rev + N_burn·E_burn)
+//! is the R-MIR u, over data operations ([`MODEL_LEVEL`]). The PISA-T u
+//! also counts what the backend adds to a statement, such as the `NEG`
+//! pair around an inverted `MAC` (#142, comment 6620056161). Memory and
+//! control steps are outside u and outside E_rev at both levels. The
+//! output shows both levels and names the model's.
+//!
+//! So an in-place kernel (`chacha_quarter_round.rc`) has u = 0. The
+//! compute-copy-uncompute kernel `dot_product.rc` has, at R-MIR, 4 forward
+//! updates (3 `+=` and the copy) and 3 uncompute: u = 0.75; at PISA-T,
+//! 3 `MAC` and 1 `XOR` forward and 3 `MAC` and 6 `NEG` uncompute (an
+//! inverted `MAC` is `NEG; MAC; NEG`): u = 2.25, and 1 in `MAC` terms
+//! (the per-operation counts).
+//!
+//! **Burn fraction** is burn / (forward + uncompute + burn) at each level.
+//! It is 0 for every program now, for the reason [`BURN_REASON`] states:
+//! the count is real, but no program can burn yet.
+//!
+//! **Ancillas and spills,** from the backend's layout (`regs::Layout`)
+//! and the emulator run: the variables in the frame, the temporary slots
+//! of the frame, and the ancilla registers, the most temporary registers
+//! the run named at once (the temporaries are a stack from
+//! `Layout::first_temp`; in a spilled layout the pool also holds loaded
+//! variables). A lifted program also has its store ancillas
+//! (`recant_lift::Stats::ancillas`: all are live at the copy, so this is
+//! their peak).
+//!
+//! **Lifted programs** (`--lift FUNC`): FILE is LLVM IR text
+//! (`rustc --emit=llvm-ir`) and FUNC a function in it, lifted by
+//! `recant_lift::lift`, the lifter's entry. `--store` then gives the
+//! function's arguments, one word each (`Lifted::store` cuts each to its
+//! width and adds the zero output and ancillas).
+
+use crate::args::{HINT, RunOpts};
+use crate::exit::Exit;
+use crate::profile_pisa;
+use crate::stages::{self, fail};
+use recant_mir::interp::{Ran, Seen, run_seen};
+use recant_mir::ir::{Dir, Instr, Link, Module, Region, Value};
+use recant_syntax::ast::Spelled;
+use std::collections::BTreeMap;
+
+/// The level whose u #142's model uses (module doc), its JSON name.
+pub const MODEL_LEVEL: &str = "rmir";
+
+/// Why the burn fraction is 0.
+pub const BURN_REASON: &str = "`burn` is not in the language until #93 part B (spec/lang/README.md), and the backend emits no BURN: no program can burn yet, so 0 is not a measurement";
+
+/// A class of step (module doc, Classes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    /// A data operation of the computation.
+    Forward,
+    /// A data operation in the inverse of code the run ran forward.
+    Uncompute,
+    /// `BURN`.
+    Burn,
+    /// A park or wake.
+    Park,
+    /// A data-memory access.
+    Memory,
+    /// Calls, branches, block ends, linkage and condition code.
+    Control,
+}
+
+/// Every class with its name, in the order of a [`Level`]'s counts.
+pub const CLASSES: [(Class, &str); 6] = [
+    (Class::Forward, "forward"),
+    (Class::Uncompute, "uncompute"),
+    (Class::Burn, "burn"),
+    (Class::Park, "park"),
+    (Class::Memory, "memory"),
+    (Class::Control, "control"),
+];
+
+/// The counts of one run at one level.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Level {
+    /// How the run ended, as `recant run` prints it.
+    pub outcome: String,
+    /// The engine's own step count (recant-meter).
+    pub steps: u64,
+    /// The steps of each class, in the order of [`CLASSES`].
+    pub classes: [u64; 6],
+    /// The steps of each operation (an R-MIR statement kind, a PISA-T
+    /// mnemonic), by class.
+    pub ops: BTreeMap<String, [u64; 6]>,
+}
+
+impl Level {
+    /// Count one step of operation `op` in class `c`.
+    pub fn add(&mut self, op: &str, c: Class) {
+        self.classes[c as usize] += 1;
+        self.ops.entry(op.to_string()).or_default()[c as usize] += 1;
+    }
+
+    /// The steps of class `c`.
+    pub fn get(&self, c: Class) -> u64 {
+        self.classes[c as usize]
+    }
+
+    /// The steps of every class.
+    pub fn total(&self) -> u64 {
+        self.classes.iter().sum()
+    }
+
+    /// u: uncompute / forward; `None` with no forward operation.
+    pub fn u(&self) -> Option<f64> {
+        let f = self.get(Class::Forward);
+        (f > 0).then(|| self.get(Class::Uncompute) as f64 / f as f64)
+    }
+
+    /// burn / (forward + uncompute + burn); 0 with no data operation.
+    pub fn burn_fraction(&self) -> f64 {
+        let b = self.get(Class::Burn);
+        let all = self.get(Class::Forward) + self.get(Class::Uncompute) + b;
+        if all == 0 { 0.0 } else { b as f64 / all as f64 }
+    }
+}
+
+/// The backend's layout and the ancillas of the run (module doc).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ancillas {
+    /// Store variables.
+    pub vars: usize,
+    /// Of those, in the frame (spilled).
+    pub spilled_vars: usize,
+    /// Temporary slots in the frame.
+    pub temp_slots: u32,
+    /// The most temporary registers the emulator run named at once.
+    pub registers: u32,
+    /// A lifted program's store ancillas.
+    pub store: Option<usize>,
+}
+
+/// A profile.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Profile {
+    /// The file.
+    pub file: String,
+    /// The lifted function, if any.
+    pub lift: Option<String>,
+    /// The R-MIR run.
+    pub rmir: Level,
+    /// The PISA-T run.
+    pub pisa: Level,
+    /// The layout and ancillas.
+    pub ancillas: Ancillas,
+}
+
+/// The lifted embedding's copy: the one update (or swap) of the output
+/// variable `out` in `main`, as its block, its statement and the value it
+/// consumes. Each block's head passes one value per variable, and an
+/// update passes its variable from the value it consumes to the one it
+/// defines; a lifted program writes the output only in the copy, so any
+/// other count is not a lifted embedding.
+pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> {
+    let mut found = Vec::new();
+    for (k, b) in m.main.blocks.iter().enumerate() {
+        let Some(mut cur) = b.head.values().get(out).copied() else {
+            continue;
+        };
+        for (j, i) in b.body.iter().enumerate() {
+            if !consumes(i, cur) {
+                continue;
+            }
+            found.push((k, j, cur));
+            cur = match i {
+                Instr::Update { dst, .. } => *dst,
+                Instr::Swap { dst, src } => [dst.0, dst.1][usize::from(src.1 == cur)],
+                Instr::Call { results, .. } => results.get(out).copied().unwrap_or(cur),
+            };
+        }
+    }
+    match found[..] {
+        [one] => Ok(one),
+        _ => Err(format!(
+            "{} statements write the output variable; a lifted program has one, the copy",
+            found.len()
+        )),
+    }
+}
+
+/// Does `i` consume the value `v`?
+fn consumes(i: &Instr, v: Value) -> bool {
+    match i {
+        Instr::Update { src, .. } => *src == v,
+        Instr::Swap { src, .. } => src.0 == v || src.1 == v,
+        Instr::Call { args, .. } => args.contains(&v),
+    }
+}
+
+/// The R-MIR name and class of a step; `after` is past a lifted copy.
+fn rmir_class(s: &Seen<'_>, after: bool) -> (&'static str, Class) {
+    let data = match s.uncalled || after {
+        true => Class::Uncompute,
+        false => Class::Forward,
+    };
+    match s.ran {
+        Ran::Instr(Instr::Update { op, .. }) => (op.text(), data),
+        Ran::Instr(Instr::Swap { .. }) => ("swap", data),
+        Ran::Instr(Instr::Call {
+            dir: Dir::Forward, ..
+        }) => ("call", Class::Control),
+        Ran::Instr(Instr::Call { .. }) => ("uncall", Class::Control),
+        Ran::End(Link::Ends(_)) => ("end", Class::Control),
+        Ran::End(Link::Jump(..)) => ("jump", Class::Control),
+        Ran::End(Link::Fork(f)) if f.region == Region::If => ("if", Class::Control),
+        Ran::End(Link::Fork(_)) => ("loop", Class::Control),
+    }
+}
+
+/// The program to profile: its module, start store and lifted parts.
+struct Input {
+    module: Module,
+    store: Vec<u32>,
+    copy: Option<(usize, usize, Value)>,
+    store_ancillas: Option<usize>,
+}
+
+/// The input of `profile FILE`: the native program, or with `lift`, the
+/// lifted function.
+fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input, Exit> {
+    let src = stages::read(file)?;
+    let Some(func) = lift else {
+        let module = stages::module(file, &src, opt)?;
+        let store = stages::start(&module, o)?;
+        return Ok(Input {
+            module,
+            store,
+            copy: None,
+            store_ancillas: None,
+        });
+    };
+    let l = recant_lift::lift(&src, func)
+        .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
+    let args = o.store.clone().unwrap_or_else(|| vec![0; l.inputs.len()]);
+    if args.len() != l.inputs.len() {
+        return Err(fail(
+            Exit::Usage,
+            format!(
+                "--store has {} words; {func} takes {} arguments {HINT}",
+                args.len(),
+                l.inputs.len()
+            ),
+        ));
+    }
+    // `--lift` with `--opt` is a usage error (`args::parse`)
+    let module = l.module.clone();
+    let copy = copy_of(&module, l.out())
+        .map_err(|e| fail(Exit::Internal, format!("{func}: the lifted program: {e}")))?;
+    Ok(Input {
+        module,
+        store: l.store(&args),
+        copy: Some(copy),
+        store_ancillas: Some(l.stats.ancillas),
+    })
+}
+
+/// A level whose classes do not add up to its engine's count is a bug.
+fn added(name: &str, l: Level) -> Result<Level, Exit> {
+    match l.total() == l.steps {
+        true => Ok(l),
+        false => Err(fail(
+            Exit::Internal,
+            format!(
+                "{name}: the classes add up to {}, the engine ran {} steps (a profile bug)",
+                l.total(),
+                l.steps
+            ),
+        )),
+    }
+}
+
+/// Profile `file` (or its lifted function `lift`) as `o` says; the exit
+/// is the R-MIR run's, else the emulator's.
+pub fn profile(
+    file: &str,
+    lift: Option<&str>,
+    o: &RunOpts,
+    opt: bool,
+) -> Result<(Profile, Exit), Exit> {
+    let i = input(file, lift, o, opt)?;
+    stages::checked(&i.module, |c| {
+        let mut rmir = Level::default();
+        let mut after = false;
+        let copy = i.copy.map(|(_, _, v)| v);
+        let (r, work) = recant_meter::measure(|| {
+            run_seen(c, Dir::Forward, o.fuel, o.budget, &i.store, |s| {
+                let (op, class) = rmir_class(&s, after);
+                rmir.add(op, class);
+                if let (Ran::Instr(i), Some(v)) = (s.ran, copy) {
+                    after |= consumes(i, v);
+                }
+            })
+        });
+        let (outcome, exit) = stages::result(r);
+        rmir.outcome = outcome;
+        rmir.steps = work.get(recant_meter::Unit::Interp);
+        let b = stages::build(c)?;
+        let at = i.copy.map(|(k, j, _)| (k, j));
+        let (pisa, emu_exit, registers) = profile_pisa::run(&b, c.module(), &i.store, o.steps, at);
+        let layout = b.layout;
+        let spilled_vars = (0..layout.vars())
+            .filter(|v| matches!(layout.home(*v), recant_backend::regs::Home::Word(_)))
+            .count();
+        let p = Profile {
+            file: file.to_string(),
+            lift: lift.map(String::from),
+            rmir: added("R-MIR", rmir)?,
+            pisa: added("PISA-T", pisa)?,
+            ancillas: Ancillas {
+                vars: layout.vars(),
+                spilled_vars,
+                temp_slots: layout.frame() - spilled_vars as u32,
+                registers,
+                store: i.store_ancillas,
+            },
+        };
+        Ok((p, [exit, emu_exit][usize::from(exit == Exit::Ok)]))
+    })
+}
+
+/// `recant profile`: print the profile as a table, or as JSON.
+pub fn command(
+    file: &str,
+    lift: Option<&str>,
+    o: &RunOpts,
+    opt: bool,
+    json: bool,
+) -> Result<Exit, Exit> {
+    let (p, exit) = profile(file, lift, o, opt)?;
+    let text = match json {
+        true => crate::profile_json::json(&p),
+        false => crate::profile_json::table(&p),
+    };
+    stages::say(&text)?;
+    Ok(exit)
+}

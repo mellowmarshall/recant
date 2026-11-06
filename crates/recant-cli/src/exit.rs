@@ -24,7 +24,9 @@ pub enum Exit {
     /// A file cannot be read or written.
     Io = 7,
     /// A compiler bug: the lowered R-MIR is not well formed, or an emulator
-    /// run finished with a register, BR or a data word not 0.
+    /// run finished with a register, BR or a data word not 0; or a profile
+    /// bug: its classes do not add up to an engine's step count, or a
+    /// lifted program does not write its output exactly once.
     Internal = 8,
 }
 
@@ -53,7 +55,7 @@ pub const EXITS: [(Exit, &str); 9] = [
     (Exit::Limit, "the emulator did not stop within --steps"),
     (
         Exit::Compile,
-        "the checked program does not compile (too many variables or temporaries, too long)",
+        "the checked program does not compile (too many variables or temporaries, too long), or `profile --lift` cannot lift the function",
     ),
     (
         Exit::Io,
@@ -61,7 +63,7 @@ pub const EXITS: [(Exit, &str); 9] = [
     ),
     (
         Exit::Internal,
-        "a compiler bug: the lowered R-MIR is not well formed, or the emulator finished `unclean`",
+        "a compiler bug: the lowered R-MIR is not well formed, or the emulator finished `unclean`; or a profile bug: the classes do not add up to an engine's steps, or a lifted program does not write its output exactly once",
     ),
 ];
 

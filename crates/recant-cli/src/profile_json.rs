@@ -1,0 +1,143 @@
+//! The two forms of a [`Profile`]: a table for people, and JSON
+//! (`--json`). [`crate::profile`] defines every measure; this is the one
+//! statement of the JSON schema, `recant-profile/1`. One object:
+//!
+//! ```text
+//! {
+//!   "schema": "recant-profile/1",
+//!   "file": STRING,
+//!   "lift": STRING | null,               the lifted function (--lift)
+//!   "levels": {
+//!     "rmir": LEVEL,                      the R-MIR interpreter's run
+//!     "pisa": LEVEL                       the emulator's run of the PISA-T program
+//!   },
+//!   "model_level": "rmir",                the level whose u #142's model uses (profile::MODEL_LEVEL)
+//!   "burn_reason": STRING,                why every burn fraction is 0 (profile::BURN_REASON)
+//!   "ancillas": {
+//!     "vars": N, "spilled_vars": N, "temp_slots": N,
+//!     "registers": N,                     the most temporary registers named at once
+//!     "store": N | null                   a lifted program's store ancillas
+//!   }
+//! }
+//! LEVEL = {
+//!   "outcome": STRING,                    as `recant run` prints it
+//!   "steps": N,                           the engine's own count
+//!   "classes": CLASSES,                   every class, adding up to "steps"
+//!   "ops": { OP: CLASSES, ... },          per operation (R-MIR kind, PISA-T mnemonic),
+//!                                         in name order, only the classes it has
+//!   "u": NUMBER | null,                   uncompute / forward
+//!   "burn_fraction": NUMBER
+//! }
+//! CLASSES = { "forward": N, "uncompute": N, "burn": N, "park": N,
+//!             "memory": N, "control": N }  (the names of profile::CLASSES)
+//! ```
+
+use crate::profile::{BURN_REASON, CLASSES, Level, MODEL_LEVEL, Profile};
+use recant_syntax::render::string;
+
+/// The schema's name and version.
+pub const SCHEMA: &str = "recant-profile/1";
+
+/// The classes in `cs` as a JSON object; with `all`, the zero ones too.
+fn classes(cs: &[u64; 6], all: bool) -> String {
+    let items: Vec<String> = CLASSES
+        .iter()
+        .zip(cs)
+        .filter(|(_, n)| all || **n > 0)
+        .map(|((_, name), n)| format!("{}:{n}", string(name)))
+        .collect();
+    format!("{{{}}}", items.join(","))
+}
+
+/// A number, or `null`.
+fn num(x: Option<f64>) -> String {
+    x.map_or("null".to_string(), |x| x.to_string())
+}
+
+fn level(l: &Level) -> String {
+    let ops: Vec<String> = l
+        .ops
+        .iter()
+        .map(|(op, cs)| format!("{}:{}", string(op), classes(cs, false)))
+        .collect();
+    format!(
+        "{{\"outcome\":{},\"steps\":{},\"classes\":{},\"ops\":{{{}}},\"u\":{},\"burn_fraction\":{}}}",
+        string(&l.outcome),
+        l.steps,
+        classes(&l.classes, true),
+        ops.join(","),
+        num(l.u()),
+        l.burn_fraction()
+    )
+}
+
+/// The profile as one JSON object, on lines of its own.
+pub fn json(p: &Profile) -> String {
+    let a = &p.ancillas;
+    format!(
+        "{{\"schema\":{},\"file\":{},\"lift\":{},\n\"levels\":{{\n\"rmir\":{},\n\"pisa\":{}}},\n\"model_level\":{},\n\"burn_reason\":{},\n\"ancillas\":{{\"vars\":{},\"spilled_vars\":{},\"temp_slots\":{},\"registers\":{},\"store\":{}}}}}\n",
+        string(SCHEMA),
+        string(&p.file),
+        p.lift.as_deref().map_or("null".to_string(), string),
+        level(&p.rmir),
+        level(&p.pisa),
+        string(MODEL_LEVEL),
+        string(BURN_REASON),
+        a.vars,
+        a.spilled_vars,
+        a.temp_slots,
+        a.registers,
+        a.store.map_or("null".to_string(), |n| n.to_string()),
+    )
+}
+
+/// u for people: three decimals, or `-` with no forward operation.
+fn u_text(l: &Level) -> String {
+    l.u().map_or("-".to_string(), |u| format!("{u:.3}"))
+}
+
+/// The profile as a table.
+pub fn table(p: &Profile) -> String {
+    let what = match &p.lift {
+        Some(f) => format!("{} (lifted {f})", p.file),
+        None => p.file.clone(),
+    };
+    let mut o = format!("profile of {what}\n{:<7}{:>9}", "level", "steps");
+    for (_, name) in CLASSES {
+        o += &format!("{name:>10}");
+    }
+    o += &format!("{:>8}{:>6}\n", "u", "burn");
+    for (name, l) in [("R-MIR", &p.rmir), ("PISA-T", &p.pisa)] {
+        o += &format!("{name:<7}{:>9}", l.steps);
+        for n in l.classes {
+            o += &format!("{n:>10}");
+        }
+        o += &format!("{:>8}{:>6}\n", u_text(l), l.burn_fraction());
+    }
+    for (name, l) in [("R-MIR", &p.rmir), ("PISA-T", &p.pisa)] {
+        o += &format!("{name} outcome: {}\n{name} ops:", l.outcome);
+        for (op, cs) in &l.ops {
+            let parts: Vec<String> = CLASSES
+                .iter()
+                .zip(cs)
+                .filter(|(_, n)| **n > 0)
+                .map(|((_, c), n)| format!("{c} {n}"))
+                .collect();
+            o += &format!(" {op} ({});", parts.join(", "));
+        }
+        o += "\n";
+    }
+    o += &format!(
+        "u for #142's model: the R-MIR u, {} (data operations only; src/profile.rs)\n",
+        u_text(&p.rmir)
+    );
+    let a = &p.ancillas;
+    o += &format!(
+        "burn: {BURN_REASON}\nlayout: {} variables, {} in the frame; {} temporary slots; the run named at most {} temporary registers at once",
+        a.vars, a.spilled_vars, a.temp_slots, a.registers
+    );
+    if let Some(s) = a.store {
+        o += &format!("; {s} store ancillas (lifted)");
+    }
+    o + "\n"
+}

@@ -338,6 +338,20 @@ fn table() -> Result<&'static [Format], String> {
         .map_err(|e| format!("spec/isa/isa.bend: {e}"))
 }
 
+/// The width in bits of field `f` of constructor `name`, as `encode`
+/// places it.
+pub fn width(name: &str, f: &str) -> Result<u32, String> {
+    let fmt = table()?
+        .iter()
+        .find(|x| x.name == name)
+        .ok_or_else(|| format!("`{name}` is not a constructor of spec/isa/isa.bend"))?;
+    fmt.fields
+        .iter()
+        .find(|(n, _, _)| *n == f)
+        .map(|(_, _, w)| *w)
+        .ok_or_else(|| format!("`{name}` has no field `{f}` in spec/isa/isa.bend"))
+}
+
 /// Decode a program word (the spec's `decode`): an error only when the
 /// spec's encoding cannot be read.
 pub fn decode(w: u32) -> Result<Decoded, String> {

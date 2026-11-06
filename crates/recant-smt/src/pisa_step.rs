@@ -7,11 +7,12 @@
 //! Not modelled, refused with [`PisaError::Unsupported`] when a run reaches
 //! one: the park instructions and the horizons (the backend emits neither),
 //! a data address or a `SWAPBR` value that is a term rather than a
-//! constant, and a machine without 32 registers.
+//! constant, a free field ([`Free`]) other than an `XORI` or `ADDI`
+//! immediate, and a machine without 32 registers.
 
-use crate::pisa::{Mach, PisaError, Why};
+use crate::pisa::{Image, Mach, PisaError, Why};
 use crate::pisa_decode::Decoded;
-use crate::pisa_word::{Bin, Cond, Val, Words};
+use crate::pisa_word::{Bin, Cond, Free, Val, Words, sext16};
 use crate::smtlib::{app, lit};
 use recant_mir::ir::Dir;
 
@@ -25,10 +26,6 @@ pub(crate) enum Effect {
 }
 
 type Outcomes = Vec<(Cond, Effect)>;
-
-fn sext16(v: u32) -> u32 {
-    i32::from(v as u16 as i16) as u32
-}
 
 fn sext26(v: u32) -> u32 {
     (((v << 6) as i32) >> 6) as u32
@@ -180,7 +177,13 @@ fn in_memory(m: &Mach, k: u32, mem: usize) -> Cond {
 
 /// The effect of a plain instruction that passed its checks: `apply`
 /// forward, `unapply` backward.
-fn plain(w: &mut Words, mut out: Mach, i: &Decoded, dir: Dir) -> Result<Mach, PisaError> {
+fn plain(
+    w: &mut Words,
+    mut out: Mach,
+    i: &Decoded,
+    dir: Dir,
+    free: Option<&Free>,
+) -> Result<Mach, PisaError> {
     let f = |n: &str| i.field(n).map_err(PisaError::Spec);
     let back = dir == Dir::Backward;
     let add_or_sub = |back: bool| if back { Bin::Sub } else { Bin::Add };
@@ -215,12 +218,17 @@ fn plain(w: &mut Words, mut out: Mach, i: &Decoded, dir: Dir) -> Result<Mach, Pi
             (d, w.neg(&out.reg(d)))
         }
         "IAddi" | "IXori" => {
-            let (d, imm) = (f("d")?, f("imm")?);
+            // the field's bits: the word's, or a free term (`exec`)
+            let imm = match free {
+                Some(x) => Val::T(x.term.clone()),
+                None => Val::C(f("imm")?),
+            };
+            let d = f("d")?;
             let (op, k) = match i.name {
-                "IAddi" => (add_or_sub(back), sext16(imm)),
+                "IAddi" => (add_or_sub(back), w.sext16(&imm)),
                 _ => (Bin::Xor, imm),
             };
-            (d, w.bin(op, &out.reg(d), &Val::C(k)))
+            (d, w.bin(op, &out.reg(d), &k))
         }
         "IAndx" | "IOrx" | "ISltux" | "IMac" => {
             let (d, a, b) = (f("d")?, f("a")?, f("b")?);
@@ -270,16 +278,31 @@ fn plain(w: &mut Words, mut out: Mach, i: &Decoded, dir: Dir) -> Result<Mach, Pi
     Ok(out)
 }
 
+/// Does the step read field `f` of instruction `name` as a word, so that
+/// it may be free ([`Free`])? Only the `XORI` and `ADDI` immediates.
+pub(crate) fn reads_free(name: &str, f: &str) -> bool {
+    matches!(name, "IXori" | "IAddi") && f == "imm"
+}
+
 /// One step of instruction `i` at the machine's PC, in direction `dir`
-/// (`fwd` or `bwd`), on a machine with `mem` data words.
+/// (`fwd` or `bwd`), in image `img` (its data words and free fields).
 pub(crate) fn exec(
     w: &mut Words,
     m: Mach,
     i: &Decoded,
     dir: Dir,
-    mem: usize,
+    img: Image,
 ) -> Result<(Outcomes, Option<Mach>), PisaError> {
+    let (mem, free) = (img.mem, img.free.iter().find(|f| f.at == m.pc));
     stack_use(&m, i)?;
+    if let Some(x) = free
+        && !reads_free(i.name, x.field)
+    {
+        return Err(PisaError::Unsupported {
+            at: m.pc,
+            what: format!("a free field `{}` of `{}`", x.field, i.name),
+        });
+    }
     if let Some(out) = control(w, &m, i, dir)? {
         return Ok((out, Some(m)));
     }
@@ -297,10 +320,10 @@ pub(crate) fn exec(
     Ok(match rel {
         Some(c) => {
             let pre = m.clone();
-            let run = Effect::Run(plain(w, m, i, dir)?);
+            let run = Effect::Run(plain(w, m, i, dir, free)?);
             (split(c, run, Effect::Stop(Why::TMem)), Some(pre))
         }
-        None => (one(Effect::Run(plain(w, m, i, dir)?)), None),
+        None => (one(Effect::Run(plain(w, m, i, dir, free)?)), None),
     })
 }
 

@@ -443,9 +443,10 @@ impl<'a> Check<'a> {
         // the meaning
         let d = n[0];
         match r.meaning {
-            Meaning::Update(op, e) => {
+            Meaning::Update(..) | Meaning::Shift(_) => {
+                let (op, e) = r.meaning.update(Expr::Lit(i.k)).ok_or("no update")?;
                 let read = |v: Value| n.get(v.0 as usize + 1).map(|r| st.regs[*r].clone());
-                let v = expr(&e(i.k), &read).ok_or("an operand the rule does not have")?;
+                let v = expr(&e, &read).ok_or("an operand the rule does not have")?;
                 st.regs[d] = update(op, &st.regs[d], &v);
             }
             Meaning::Negate => st.regs[d] = scale(&st.regs[d], u32::MAX),
@@ -468,11 +469,15 @@ impl<'a> Check<'a> {
             }
         }
         // the lemma of its canonical registers is its own
-        // (crate::backend_rename): its words, renamed, are these
+        // (crate::backend_rename): its words, renamed, are these; a
+        // general rule's lemma is for every k (crate::backend_consts)
         let (canon, pi) = crate::backend_rename::canonical(&lemma);
         crate::backend_rename::renamed(&words(&canon)?, &want, &pi)
             .map_err(|e| format!("{}: {e}", i.rule))?;
-        self.out.lemmas.insert(canon);
+        let general = crate::backend_consts::instance(r, &canon);
+        self.out
+            .lemmas
+            .insert(general.map_err(|e| format!("{}: {e}", i.rule))?);
         Ok(pc + want.len() as u32)
     }
 }

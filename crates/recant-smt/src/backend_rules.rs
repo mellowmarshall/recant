@@ -3,10 +3,13 @@
 //! its PISA-T words, read with the spec's encoding ([`crate::pisa`]),
 //! against its R-MIR meaning ([`crate::rmir_word`]).
 //!
-//! A lemma is about one **instance** as the programs use it: the rule, its
-//! registers and its immediate (an `exch` with the data address it uses as
-//! its `k`), deduplicated over the programs and cached, so no fact about
-//! renaming registers or moving addresses is taken on trust. Its code is
+//! A lemma is about one **instance**: the rule, its registers and its
+//! immediate (an `exch` with the data address it uses as its `k`). The
+//! structural check relies on the lemmas of canonical instances: registers
+//! renamed ([`crate::backend_rename`]), and for a general rule a free
+//! immediate ([`crate::backend_consts`]: the lemma does not read the
+//! instance's `k`; the immediate is a free word `k` with its range as a
+//! premise and the template's immediate fields its low bits). Its code is
 //! placed at [`BASE`], not 0, so a relative branch inside it (`rotlv`'s
 //! `BNZ`/`CBNZ`) is proved where code really sits: away from index 0.
 //!
@@ -19,6 +22,7 @@
 //! (an `exch`: its address + 1), all free: code that reaches past them stops with `TMem`, so its lemma
 //! fails. A template names no register but its roles' ([`words`]).
 
+use crate::backend_consts::{self as consts, holes, range};
 use crate::backend_flow::Placed;
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::{self, Image, Mach, Why};
@@ -29,7 +33,7 @@ use crate::smtlib::{Script, Sort, and, app, eq, not};
 use recant_backend::rules::flows::{Flow, When, flow};
 use recant_backend::rules::{Inst, Meaning, Rule, rule};
 use recant_emu::asm::assemble;
-use recant_mir::ir::{Dir, Value};
+use recant_mir::ir::{Dir, Expr, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The program index of a lemma's first word.
@@ -43,7 +47,7 @@ pub fn words(i: &Inst) -> Result<Vec<u32>, String> {
 }
 
 /// The program words of instance `i` under rule `r` ([`words`]).
-fn words_of(r: &Rule, i: &Inst) -> Result<Vec<u32>, String> {
+pub(crate) fn words_of(r: &Rule, i: &Inst) -> Result<Vec<u32>, String> {
     let literal =
         |w: &str| w.len() > 1 && w.starts_with('r') && w[1..].bytes().all(|b| b.is_ascii_digit());
     let named = r
@@ -69,7 +73,16 @@ pub fn lemma(i: &Inst) -> Result<Certificate, String> {
 /// The lemma of instance `i` under rule `r`: its code and its meaning
 /// (the table's rule, or a wrong one: a near miss).
 pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
-    let name = format!("rule {} {:?} k={}", i.rule, i.regs, i.k);
+    // a general rule's immediate is free (crate::backend_consts)
+    let holes = holes(r, i)?;
+    let name = match &holes {
+        Some(_) => format!("rule {} {:?} k free", i.rule, i.regs),
+        None => format!("rule {} {:?} k={}", i.rule, i.regs, i.k),
+    };
+    let i = &Inst {
+        k: if holes.is_some() { 0 } else { i.k },
+        ..i.clone()
+    };
     let halt = assemble("    HALT\n").map_err(|e| e.to_string())?;
     // the code at BASE, after words that never run
     let mut prog = vec![0; BASE as usize];
@@ -97,6 +110,22 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
         }
     }
     let at = |k: usize| i.regs[k].bits() as usize;
+    // a general rule's `k`: a free word in its range, read as `Value(2)`
+    let mut fields = Vec::new();
+    let mut env = HashMap::new();
+    let k = match &holes {
+        Some(hs) => {
+            let k = s.declare("k", Sort::Bv(32));
+            inputs.push(k.clone());
+            for h in hs {
+                s.assert(&range(&k, h, r.signed()));
+                fields.push(consts::free(BASE, h, &k));
+            }
+            env.insert(Value(2), k);
+            Expr::Val(Value(2))
+        }
+        None => Expr::Lit(i.k),
+    };
     let mut m = Mach::new(BASE, start.clone());
     // the data words: `exch`'s address (its `k`, at least 1), else 2
     let exch = matches!(r.meaning, Meaning::Exch);
@@ -115,8 +144,8 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
         mem_want.insert(a, x);
     }
     match r.meaning {
-        Meaning::Update(op, e) => {
-            let mut env = HashMap::new();
+        Meaning::Update(..) | Meaning::Shift(_) => {
+            let (op, e) = r.meaning.update(k).ok_or("a shift by a free k")?;
             for (k, v) in [(1, 0), (2, 1)] {
                 if let Some(reg) = i.regs.get(k) {
                     env.insert(Value(v), start[reg.bits() as usize].term());
@@ -128,7 +157,7 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
                 env: &env,
                 flags: &flags,
             };
-            let e = w.expr(&e(i.k)).map_err(|e| e.to_string())?;
+            let e = w.expr(&e).map_err(|e| e.to_string())?;
             want[at(0)] = update(op, &start[at(0)].term(), &e);
         }
         Meaning::Negate => want[at(0)] = app("bvneg", &[&start[at(0)].term()]),
@@ -148,6 +177,7 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     let img = Image {
         prog: &prog,
         mem: mem_words as usize,
+        free: &fields,
     };
     let stops = pisa::run(&mut w, img, Dir::Forward, vec![("true".into(), m)])
         .map_err(|e| e.to_string())?;
@@ -268,6 +298,7 @@ pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
         let img = Image {
             prog: &prog,
             mem: mem.len(),
+            free: &[],
         };
         let stops = pisa::run(&mut w, img, Dir::Forward, vec![(guard.clone(), m)])
             .map_err(|e| e.to_string())?;

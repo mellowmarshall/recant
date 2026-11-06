@@ -26,8 +26,12 @@ use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
 #[derive(Clone, Copy)]
 pub enum Meaning {
     /// `d op= e`: `e` reads `a` as `Value(0)` and `b` as `Value(1)`; the
-    /// function gives `e` for the immediate `k`.
-    Update(UpdateOp, fn(u32) -> Expr),
+    /// function gives `e` for the immediate `k` as an expression: its
+    /// literal in an instance, a free word in the rule's lemma (recant-smt
+    /// `backend_consts`).
+    Update(UpdateOp, fn(Expr) -> Expr),
+    /// `d ^= a` shifted by `k` (R-MIR shifts by a number, so `k` is one).
+    Shift(ShiftOp),
     /// `d := -d` (no R-MIR update: half of `x -= y * z`).
     Negate,
     /// `d, a := a, d`.
@@ -35,6 +39,19 @@ pub enum Meaning {
     /// `d, [a] := [a], d`: a spill move with the data word at the address
     /// in `a`.
     Exch,
+}
+
+impl Meaning {
+    /// `d op= e` for the immediate `k`, an expression (the literal of an
+    /// instance, or a free word in a lemma); `None` for a meaning that is
+    /// no update, and for a shift by a `k` that is not a literal.
+    pub fn update(&self, k: Expr) -> Option<(UpdateOp, Expr)> {
+        match (*self, k) {
+            (Meaning::Update(op, e), k) => Some((op, e(k))),
+            (Meaning::Shift(op), Expr::Lit(n)) => Some((UpdateOp::Xor, Expr::Shift(op, val(0), n))),
+            _ => None,
+        }
+    }
 }
 
 /// One lowering rule.
@@ -54,6 +71,12 @@ impl Rule {
     /// Is role `i` a temporary (0 before and after)?
     pub fn is_temp(&self, i: usize) -> bool {
         matches!(self.roles[i], "w" | "m" | "c")
+    }
+
+    /// Is its immediate written as a signed number (an `ADDI` immediate,
+    /// which an instance's `k` holds sign-extended to 32 bits)?
+    pub fn signed(&self) -> bool {
+        self.name == "addi"
     }
 }
 
@@ -112,19 +135,21 @@ pub const RULES: &[Rule] = &[
     Rule {
         name: "addi",
         roles: &["d"],
-        meaning: Meaning::Update(UpdateOp::Add, Expr::Lit),
+        meaning: Meaning::Update(UpdateOp::Add, |k| k),
         code: &["ADDI {d}, {k}"],
     },
     Rule {
         name: "xori",
         roles: &["d"],
-        meaning: Meaning::Update(UpdateOp::Xor, Expr::Lit),
+        meaning: Meaning::Update(UpdateOp::Xor, |k| k),
         code: &["XORI {d}, {k}"],
     },
     Rule {
         name: "xorhi",
         roles: &["d"],
-        meaning: Meaning::Update(UpdateOp::Xor, |k| Expr::Lit(k << 16)),
+        meaning: Meaning::Update(UpdateOp::Xor, |k| {
+            Expr::Shift(ShiftOp::Left, Box::new(k), 16)
+        }),
         code: &["ROTL {d}, 16", "XORI {d}, {k}", "ROTR {d}, 16"],
     },
     Rule {
@@ -154,25 +179,25 @@ pub const RULES: &[Rule] = &[
     Rule {
         name: "sllx",
         roles: &["d", "a"],
-        meaning: Meaning::Update(UpdateOp::Xor, |k| Expr::Shift(ShiftOp::Left, val(0), k)),
+        meaning: Meaning::Shift(ShiftOp::Left),
         code: &["SLLX {d}, {a}, {k}"],
     },
     Rule {
         name: "srlx",
         roles: &["d", "a"],
-        meaning: Meaning::Update(UpdateOp::Xor, |k| Expr::Shift(ShiftOp::Right, val(0), k)),
+        meaning: Meaning::Shift(ShiftOp::Right),
         code: &["SRLX {d}, {a}, {k}"],
     },
     Rule {
         name: "rotl",
         roles: &["d"],
-        meaning: Meaning::Update(UpdateOp::Rotl, Expr::Lit),
+        meaning: Meaning::Update(UpdateOp::Rotl, |k| k),
         code: &["ROTL {d}, {k}"],
     },
     Rule {
         name: "rotr",
         roles: &["d"],
-        meaning: Meaning::Update(UpdateOp::Rotr, Expr::Lit),
+        meaning: Meaning::Update(UpdateOp::Rotr, |k| k),
         code: &["ROTR {d}, {k}"],
     },
     Rule {
@@ -260,9 +285,9 @@ impl Inst {
         if r.roles.len() != self.regs.len() {
             return None;
         }
-        let k = match r.name {
-            "addi" => (self.k as i32).to_string(),
-            _ => self.k.to_string(),
+        let k = match r.signed() {
+            true => (self.k as i32).to_string(),
+            false => self.k.to_string(),
         };
         let mut out = String::new();
         for line in r.code.iter().flat_map(|c| c.lines()) {

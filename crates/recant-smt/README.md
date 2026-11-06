@@ -32,7 +32,7 @@ it).
 | `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow`, `backend_rename`, `backend_place`, `pisa_operands` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms; each instance renamed to its rule's canonical lemma (#214), with the spec's register fields; each placed pair moved to its canonical placement (#216) |
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
-| `sim_forward`, `sim_back` | A backend segment's forward claim, and its backward claim |
+| `sim_forward`, `sim_back`, `sim_jumps` | A backend segment's forward claim, and its backward claim; the branch pairs' paths, stops included, run by their flow lemmas both ways |
 | `lift_rules`, `lift_struct`, `lift_cfg` | The structural lift check (#178): the lifter-rule lemmas, the check of a loop-free lifted program against this crate's LLVM reading, its own post-dominators and `inv` |
 | `lift_div` | The division chain (#158): the checker's own composition of the step templates, and its step, floor and end lemmas on the Euclid reading |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
@@ -906,14 +906,16 @@ structural check first, and then each statement's code as its effect on
 the homes (`backend_struct::Span`): the `sim_call::Segment` hook replaces
 the words of a span by the R-MIR update when the machine meets the
 span's start (BR 0, every register and frame word but the homes, r30 and
-r31 0). It also runs each landing path of a branch pair (a `jump`, a
-`cond-jump`, `far-jump`, `far-jump-or`) as its flow lemma says
-(`backend_flow::jumps`): at the path's start with BR 0, the machine goes to
-the path's end, unchanged, under its case of the condition register. Z3
-is left with what needs a relation, not a template: the call summaries
-(the callee's entry and exit relation on r30, r31 and the stack, at every
-call depth), the come-froms of a conditional entry (their `TCome` stop is
-the claim's), and the claim itself at each block start.
+r31 0). It also runs each path of a branch pair as its flow lemma says
+(`sim_jumps`): at the path's start with BR 0, under its case of the
+condition register, the machine goes to the path's end unchanged, or, on
+a conditional entry's come-from path (`cond-entry`, `far-entry`,
+`far-entry-or`, #233), stops there with `TCome` as the run's own step
+would (`pisa_hook::Replaced::Stop`: the kind, the machine before the
+step, and the come-from's word). Z3 is left with what needs a relation,
+not a template: the call summaries (the callee's entry and exit relation
+on r30, r31 and the stack, at every call depth), and the claim itself at
+each block start.
 
 **Condition code as spans** (#183). The head and tail condition code is a
 span too (`Effect::Cond`): a tail's code takes the condition register from
@@ -968,16 +970,17 @@ shared fold table removes that work.
   `entry*` and `exit*` templates fix the words and operands, but no
   template can state the callee's whole relation. Z3 checks each site's
   entry obligation and the exit relation the claim assumes.
-- **The come-froms of a conditional entry** (`cond-entry`, `far-entry`,
-  `far-entry-or`). Their `TCome` stop is part of the claim, and the
-  backward claim starts from the stop's machine; the flow lemma states
-  only that a stop happens, not the instruction or the machine it stops
-  with, so these words run on the encoding.
-- **Backward, the come-froms' stops.** Since #231 the backward run takes
-  each landing path of a branch pair from its end to its start, by its
-  forward flow lemma and R-STEP (`sim_back`'s module doc, which also says
-  what happens to a case no path covers); an end whose cases overlap or
-  read two condition registers still runs word by word.
+- **Not the come-froms of a conditional entry** (#233). Their template
+  states each stop (the come-from's line, and the branch whose offset is
+  in BR there, or BR 0), and the flow lemma proves it: the run stops with
+  `TCome` at that come-from with that BR and every register and data word
+  unchanged. So the forward run takes the stop as the lemma says, and the
+  backward run takes each path, from a landing or a stop, from its end to
+  its start, by its forward flow lemma and R-STEP (since #231 for the
+  landings; `sim_jumps`'s module doc states the argument, and what
+  happens to a case no path covers). A start whose cases do not cover
+  every machine, and an end whose cases overlap or read two condition
+  registers, still run word by word.
 - **The claim at each block start** (the relation of the homes), and each
   segment's guards against the R-MIR run.
 
@@ -1026,7 +1029,9 @@ placed pair rests on a lemma (`backend_rules::flow_lemma`, claim
 `HALT` at each path's end, and from any machine at a path's start (BR 0,
 every register and two data words free) with the condition register as
 the path says, the run reaches the path's end with every register and
-data word unchanged, or stops with `TCome`. A long call's two link
+data word unchanged, or stops with `TCome` at the come-from the template
+states, with the BR it states, every register and data word unchanged
+(#233). A long call's two link
 stretches are lemmas too (`backend_link::link_lemma`, claim
 `BackendFlow`), proved at its real indices with its callee's real entry
 and exit: from any machine at the stretch's start, BR 0, the run reaches
@@ -1051,7 +1056,9 @@ changed so that only the composition can refuse them (a conditional jump
 whose condition and both landings are negated together: the landing
 check; one landing negated: the polarity check; a conditional entry and
 every jump to it negated together: the assertion check); and
-`flows::wrong_flow_templates_are_refuted` the lemma.
+`flows::wrong_flow_templates_are_refuted` the lemma (since #233 also a
+stop where the run goes on, a stop with the wrong BR, and a stop at the
+wrong come-from).
 
 **Flow lemmas once per relative shape** (`backend_place`, #216). A
 pair's lemma is proved once per template, relative shape and register
@@ -1074,8 +1081,7 @@ pins the check: every real pair passes; a piece one word off, another
 template of the same shape, another register, and a call moved one word
 or with its callee one word off are refused.
 
-**Left (#160).** The backward branch-pair paths as template data, and
-the come-froms with a lemma that states the stop's machine.
+**Left (#160).** The backward branch-pair paths as template data.
 
 ## The structural lift check (`lift_rules`, `lift_struct`, `lift_cfg`, issue #178)
 

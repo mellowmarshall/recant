@@ -1,10 +1,13 @@
 //! Hooks into a PISA-T path run ([`crate::pisa::run_hooked`]): before
 //! each step of each path, a hook may let the step run, stop the path at a
-//! cut point, or replace the step (a call by the callee's relation). The
-//! simulation certificates ([`crate::sim_backend`]) cut a run this way.
+//! cut point, or replace the step (a call by the callee's relation, a
+//! branch pair's path by its flow lemma). The simulation certificates
+//! ([`crate::sim_backend`]) cut a run this way.
 
-use crate::pisa::{Mach, PisaError, Stop};
+use crate::pisa::{Image, Mach, PisaError, Stop, Why};
+use crate::pisa_decode::{Decoded, decode};
 use crate::pisa_word::{Cond, Words};
+use recant_mir::ir::Dir;
 
 /// What a [`Hook`] says of a path before its next step.
 pub enum At {
@@ -23,6 +26,9 @@ pub enum Replaced {
     Run(Mach),
     /// The path stops with this note.
     Note(usize),
+    /// The path stops as a step would: why, and the machine before the
+    /// stopping step (forward, its PC at the stopping instruction).
+    Stop(Why, Mach),
 }
 
 /// A view of each path before each step: cut points and call summaries
@@ -53,4 +59,32 @@ pub struct Ends {
     pub cuts: Vec<Stop>,
     /// The paths a replaced step stopped: the guard and the note.
     pub notes: Vec<(String, usize)>,
+}
+
+impl Ends {
+    /// Add the stop of a replaced step ([`Replaced::Stop`]): the path
+    /// under `guard` stops with `why` at `m`, the instruction its next
+    /// index holds (as the run's own stops: the word at `m.next(dir)`).
+    pub(crate) fn stopped(
+        &mut self,
+        img: Image,
+        dir: Dir,
+        guard: String,
+        why: Why,
+        m: Mach,
+    ) -> Result<(), PisaError> {
+        let at = m.next(dir);
+        let word = img.prog.get(at as usize).ok_or(PisaError::Unsupported {
+            at,
+            what: "a replaced stop past the program".to_string(),
+        })?;
+        let instr: Decoded = decode(*word).map_err(PisaError::Spec)?;
+        self.stops.push(Stop {
+            guard,
+            why,
+            instr,
+            m,
+        });
+        Ok(())
+    }
 }

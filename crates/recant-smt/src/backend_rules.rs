@@ -25,7 +25,7 @@ use crate::pisa::{self, Image, Mach, Why};
 use crate::pisa_merge::merged;
 use crate::pisa_word::{Val, Words as PWords};
 use crate::rmir_word::{Words, update};
-use crate::smtlib::{Script, Sort, and, app, eq, not, or};
+use crate::smtlib::{Script, Sort, and, app, eq, not};
 use recant_backend::rules::flows::{Flow, When, flow};
 use recant_backend::rules::{Inst, Meaning, Rule, rule};
 use recant_emu::asm::assemble;
@@ -181,9 +181,10 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
 /// `HALT` at each path's end. For each path of its template, from any
 /// machine at the path's start (BR 0, every register and the data words
 /// free) whose condition register (`c`) is as the path says, the run
-/// reaches the path's end (its `HALT`, BR 0) with every register and data
-/// word unchanged, or, for a path that ends with a false assertion, stops
-/// with `TCome`.
+/// reaches the path's end (its `HALT`, BR 0), or, for a path that ends
+/// with a false assertion, stops with `TCome` at the come-from the
+/// template states, with the BR it states (#233); in both, with every
+/// register and data word unchanged.
 pub fn flow_lemma(pl: &Placed) -> Result<Certificate, String> {
     let f =
         flow(&pl.inst.flow).ok_or_else(|| format!("{}: not a flow of the table", pl.inst.flow))?;
@@ -199,10 +200,13 @@ pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
     let i = &pl.inst;
     let name = format!("flow {} {:?} at {:?}", i.flow, i.regs, pl.at);
     let words = crate::backend_flow::words(pl, &|_| None)?;
+    let reach = |p: &recant_backend::rules::flows::Path| crate::backend_flow::reach(pl, p.to);
     let ends: Vec<u32> = f
         .paths
         .iter()
-        .filter_map(|p| p.to.map(|(q, j)| pl.at[q] + j as u32))
+        .map(reach)
+        .filter(|r| !r.come)
+        .map(|r| r.pc)
         .collect();
     let top = words
         .iter()
@@ -226,7 +230,7 @@ pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
     }
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt backend flow lemma: {name}\nclaim: from any machine at a path's start with the condition register as the path says, the code reaches the path's end with every register and data word unchanged, or stops with TCome\nthe first check-sat must be sat, the second unsat"
+        "recant-smt backend flow lemma: {name}\nclaim: from any machine at a path's start with the condition register as the path says, the code reaches the path's end, or stops with TCome at the stated come-from with the stated BR, with every register and data word unchanged\nthe first check-sat must be sat, the second unsat"
     ));
     let c = f
         .roles
@@ -266,32 +270,31 @@ pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
         };
         let stops = pisa::run(&mut w, img, Dir::Forward, vec![(guard.clone(), m)])
             .map_err(|e| e.to_string())?;
-        let ok = match p.to {
-            Some((q, j)) => {
-                let end = pl.at[q] + j as u32;
-                let done: Vec<_> = stops
-                    .iter()
-                    .filter(|t| t.why == Why::THalt && t.m.pc == end && t.m.br == 0)
-                    .collect();
-                let fin = merged(&mut w, &done);
-                let mut all = vec![fin.any.clone()];
-                all.extend((1..32).map(|n| eq(&fin.regs[n], &start[n].term())));
-                let addrs: BTreeSet<u32> = mem.keys().chain(fin.mem.keys()).copied().collect();
-                for a in addrs {
-                    let got = fin.mem.get(&a).unwrap_or(&zero);
-                    all.push(eq(got, mem.get(&a).unwrap_or(&zero)));
-                }
-                and(&all)
+        // the path's end: a landing (its `HALT`) or a `TCome` stop at the
+        // come-from, before that step, with the PC and BR stated
+        let r = reach(p);
+        if r.come {
+            let word = words.iter().find(|(a, _)| *a == r.pc).map(|(_, w)| *w);
+            let instr = word.and_then(|w| crate::pisa_decode::decode(w).ok());
+            // a come-from: the two instructions whose step asserts BR
+            if !instr.is_some_and(|d| matches!(d.name, "ICbnz" | "ICbra")) {
+                return Err(format!("{name}: a stop at {}, not a come-from", r.pc));
             }
-            None => {
-                let come: Vec<String> = stops
-                    .iter()
-                    .filter(|t| t.why == Why::TCome)
-                    .map(|t| t.guard.clone())
-                    .collect();
-                or(&come)
-            }
-        };
+        }
+        let why = if r.come { Why::TCome } else { Why::THalt };
+        let done: Vec<_> = stops
+            .iter()
+            .filter(|t| t.why == why && t.m.pc == r.pc && t.m.br == r.br)
+            .collect();
+        let fin = merged(&mut w, &done);
+        let mut all = vec![fin.any.clone()];
+        all.extend((1..32).map(|n| eq(&fin.regs[n], &start[n].term())));
+        let addrs: BTreeSet<u32> = mem.keys().chain(fin.mem.keys()).copied().collect();
+        for a in addrs {
+            let got = fin.mem.get(&a).unwrap_or(&zero);
+            all.push(eq(got, mem.get(&a).unwrap_or(&zero)));
+        }
+        let ok = and(&all);
         claim.push(app("=>", &[&guard, &ok]));
     }
     let premises = s.clone();

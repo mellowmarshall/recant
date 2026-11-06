@@ -33,7 +33,6 @@
 //! end, nothing is claimed.
 
 use crate::backend_cert::{BackendError, image};
-use crate::backend_flow::Jumps;
 use crate::backend_struct::Span;
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::{self, Image, Stack};
@@ -41,6 +40,7 @@ use crate::pisa_word::{Val, Words};
 use crate::rmir_block::Blocks;
 use crate::rmir_word::Known;
 use crate::sim_call::{Callee, Cut, Made, Segment};
+use crate::sim_jumps::{Jumps, Landings};
 use crate::sim_relation::{Frame, Relation};
 use crate::smtlib::{Script, Sort, and, app, lit, not, or};
 use recant_backend::Compiled;
@@ -78,8 +78,8 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
 
 /// The certificate of `p` in `mode`, each statement's code run as its
 /// effect (backward: undone as its effect, [`crate::sim_back`]) and each
-/// landing path of a branch pair run forward as its lemma says, once the
-/// structural check passes. Its lemmas are the rule and flow lemmas the
+/// path of a branch pair, its come-from's stops included, run as its
+/// lemma says ([`crate::sim_jumps`]), once the structural check passes. Its lemmas are the rule and flow lemmas the
 /// check relies on, in both modes.
 fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certificate, BackendError> {
     let r = match crate::backend_struct::check(c, p) {
@@ -92,8 +92,8 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
         name,
         mode,
         &r.spans,
-        &crate::backend_flow::jumps(&r.flow_placed),
-        &crate::sim_back::landings(&r.flow_placed),
+        &crate::sim_jumps::jumps(&r.flow_placed),
+        &crate::sim_jumps::landings(&r.flow_placed),
     )?;
     let lemma = |l: Result<Certificate, String>| l.map_err(BackendError::Mismatch);
     for i in &r.lemmas {
@@ -115,8 +115,8 @@ pub fn backend_words(c: &Checked, p: &Compiled, name: &str) -> Result<Certificat
 /// The certificate of [`backend`] with the relation `rel`, every word run
 /// by the encoding.
 pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certificate, BackendError> {
-    let none = Jumps::new();
-    build(p, rel, name, Mode::Forward, &BTreeMap::new(), &none, &none)
+    let (none, back) = (Jumps::new(), Landings::new());
+    build(p, rel, name, Mode::Forward, &BTreeMap::new(), &none, &back)
 }
 
 /// The `backend-back` simulation certificate of `p`, compiled from `main`
@@ -127,8 +127,9 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
 /// can end or stop with `SAssert`.
 /// Each statement's code is undone as its effect (condition code
 /// included), by its rule instances' forward lemmas and the spec's law
-/// R-STEP ([`crate::sim_back`], the argument); the branch pairs and the
-/// come-froms run backward word by word.
+/// R-STEP ([`crate::sim_back`], the argument); the branch pairs' paths,
+/// from their landings and their come-froms' stops, by their flow lemmas
+/// and R-STEP too ([`crate::sim_jumps`]).
 pub fn backend_back(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     checked(c, p, name, Mode::Backward)
 }
@@ -148,7 +149,7 @@ pub fn backend_back_words(
         Mode::Backward,
         &BTreeMap::new(),
         &Jumps::new(),
-        &Jumps::new(),
+        &Landings::new(),
     )
 }
 
@@ -169,7 +170,7 @@ fn build(
     mode: Mode,
     spans: &BTreeMap<u32, Span>,
     jumps: &Jumps,
-    landings: &Jumps,
+    landings: &Landings,
 ) -> Result<Certificate, BackendError> {
     let (kind, claim, what) = match mode {
         Mode::Forward => ("backend", Claim::BackendSim, backend_sim_claim!()),
@@ -250,11 +251,12 @@ pub(crate) struct Query<'r> {
     pub(crate) blocks: Blocks,
     /// The statement spans run as their effect.
     pub(crate) spans: &'r BTreeMap<u32, Span>,
-    /// The branch pairs' landing paths run as their lemmas say.
+    /// The branch pairs' paths run as their lemmas say
+    /// ([`crate::sim_jumps::jumps`]).
     pub(crate) jumps: &'r Jumps,
-    /// Backward, the branch pairs' landing paths run from their ends
-    /// ([`crate::sim_back::landings`]).
-    pub(crate) landings: &'r Jumps,
+    /// Backward, the branch pairs' paths run from their ends
+    /// ([`crate::sim_jumps::landings`]).
+    pub(crate) landings: &'r Landings,
     pub(crate) inputs: Vec<String>,
     /// The stack bases' facts: at least the frame, in memory.
     pub(crate) facts: Vec<String>,

@@ -23,7 +23,7 @@
 
 use crate::cfg::Use;
 use crate::error::Error;
-use crate::llvm::{Bin, Intrinsic, Op, Operand, Pred, Term};
+use crate::llvm::{Bin, Op, Operand, Pred, Term};
 use crate::ops::{self, Arg};
 use crate::relation::Top;
 use crate::walk::{Bind, Role, Walk, stmt, update};
@@ -331,25 +331,13 @@ impl Walk<'_> {
         if inst.width != 32 {
             return Ok(None);
         }
-        let cands: Vec<(&Operand, &Operand, UpdateOp)> = match &inst.op {
-            Op::Bin(Bin::Add, x, y) => vec![(x, y, UpdateOp::Add), (y, x, UpdateOp::Add)],
-            Op::Bin(Bin::Xor, x, y) => vec![(x, y, UpdateOp::Xor), (y, x, UpdateOp::Xor)],
-            Op::Bin(Bin::Sub, x, y) => vec![(x, y, UpdateOp::Sub)],
-            Op::Intrinsic(Intrinsic::Fshl, a) if a[0] == a[1] => {
-                vec![(&a[0], &a[2], UpdateOp::Rotl)]
-            }
-            Op::Intrinsic(Intrinsic::Fshr, a) if a[0] == a[1] => {
-                vec![(&a[0], &a[2], UpdateOp::Rotr)]
-            }
-            // a phi even at the top, shifted: there `lshr u, 1` is
-            // `u rotr 1`
-            Op::Bin(Bin::Lshr, x @ Operand::Local(u), y @ Operand::Const(1))
-                if self.even_at_top(b).contains(u) =>
-            {
-                vec![(x, y, UpdateOp::Rotr)]
-            }
-            _ => Vec::new(),
-        };
+        let mut cands = crate::straight::candidates(&inst.op);
+        // a phi even at the top, shifted: there `lshr u, 1` is `u rotr 1`
+        if let Op::Bin(Bin::Lshr, x @ Operand::Local(u), y @ Operand::Const(1)) = &inst.op
+            && self.even_at_top(b).contains(u)
+        {
+            cands.push((x, y, UpdateOp::Rotr));
+        }
         for (u, e, op) in cands {
             let Operand::Local(u) = u else { continue };
             let Some(Loc::Version(x)) = ctx.loc.get(u) else {
@@ -368,7 +356,7 @@ impl Walk<'_> {
     }
 
     /// Is instruction `i` of block `b` the last reader of `u`?
-    fn dies_at(&self, u: &str, b: usize, i: usize) -> bool {
+    pub(crate) fn dies_at(&self, u: &str, b: usize, i: usize) -> bool {
         self.cfg.uses.get(u).is_none_or(|us| {
             us.iter()
                 .all(|x| matches!(*x, Use::Inst(bb, j) if bb == b && j <= i))

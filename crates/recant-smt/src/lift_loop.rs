@@ -425,22 +425,19 @@ impl St<'_> {
             return Ok(None);
         }
         let a = |k: usize| &m.args[k].0;
-        let step = |op, u, e| Step { op, u, e };
-        let cands = match m.rule.name {
-            "add" => vec![step(UpdateOp::Add, 0, 1), step(UpdateOp::Add, 1, 0)],
-            "xor" => vec![step(UpdateOp::Xor, 0, 1), step(UpdateOp::Xor, 1, 0)],
-            "sub" => vec![step(UpdateOp::Sub, 0, 1)],
-            "fshl" if m.args.len() == 3 && a(0) == a(1) => vec![step(UpdateOp::Rotl, 0, 2)],
-            "fshr" if m.args.len() == 3 && a(0) == a(1) => vec![step(UpdateOp::Rotr, 0, 2)],
-            // a phi even at the loop's top (`llvm_summary::even_at_top`),
-            // shifted while it still holds it: `u rotr 1` there
-            "lshr"
-                if *a(1) == LArg::Int(1) && matches!(a(0), LArg::Local(u) if even.contains(u)) =>
-            {
-                vec![step(UpdateOp::Rotr, 0, 1)]
-            }
-            _ => Vec::new(),
-        };
+        let mut cands = crate::lift_struct_update::steps(m);
+        // a phi even at the loop's top (`llvm_summary::even_at_top`),
+        // shifted while it still holds it: `u rotr 1` there
+        if m.rule.name == "lshr"
+            && *a(1) == LArg::Int(1)
+            && matches!(a(0), LArg::Local(u) if even.contains(u))
+        {
+            cands.push(Step {
+                op: UpdateOp::Rotr,
+                u: 0,
+                e: 1,
+            });
+        }
         for t in cands {
             let LArg::Local(u) = a(t.u) else { continue };
             let holds =

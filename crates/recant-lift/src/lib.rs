@@ -13,6 +13,7 @@ pub mod parse;
 pub mod parse_inst;
 pub mod relation;
 pub mod rules;
+pub mod straight;
 pub mod unroll;
 pub mod walk;
 

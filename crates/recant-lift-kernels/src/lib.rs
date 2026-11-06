@@ -49,6 +49,19 @@ pub fn qr_d(a: u32, b: u32, c: u32, d: u32) -> u32 {
     chacha20::quarter_round(a, b, c, d).3
 }
 
+/// The near misses of straight-line updates in place (#258), each a
+/// value that keeps its own ancilla: a rotation whose amount reads the
+/// rotated word (`fshl(a, a, a)`), an `and` and an even multiplication (no
+/// reversible update), and an `add` whose operands are both read again
+/// later. The last `xor`s are updates in place.
+#[inline(never)]
+pub fn ops_inplace(a: u32, b: u32) -> u32 {
+    let s = a.wrapping_add(b);
+    let r = a.rotate_left(a);
+    let m = b.wrapping_mul(6) & s;
+    (m ^ r) ^ (s.wrapping_add(b) ^ a)
+}
+
 /// Word `a` after `n` quarter rounds: a loop with a run-time trip count.
 #[inline(never)]
 pub fn qr_rounds_a(a: u32, b: u32, c: u32, d: u32, n: u32) -> u32 {

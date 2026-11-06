@@ -13,7 +13,7 @@ use recant_smt::lift_cfg::inv;
 use recant_smt::lift_rules::{self, matched_in};
 use recant_smt::lift_struct::{Found, check};
 use recant_smt::llvm_ir::{self, Func};
-use recant_syntax::ast::{Expr, ExprKind, StmtKind};
+use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 
 /// A hand-written loop-free function (rustc's form) for what the real
 /// fixtures lack in loop-free code: phis of the constants 0 and 1 (the
@@ -107,6 +107,11 @@ fn every_rule_the_lifter_names_is_in_the_table() {
 /// The first function whose program has a statement `pick` changes, the
 /// changed copy refused by the check.
 fn refuse(what: &str, change: &dyn Fn(&mut Lifted) -> bool) {
+    refuse_with(what, "", change);
+}
+
+/// [`refuse`], each refusal's message holding `why`.
+fn refuse_with(what: &str, why: &str, change: &dyn Fn(&mut Lifted) -> bool) {
     let all = loop_free();
     let mut tried = 0;
     for (n, f, l) in &all {
@@ -116,9 +121,50 @@ fn refuse(what: &str, change: &dyn Fn(&mut Lifted) -> bool) {
         }
         tried += 1;
         bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
-        assert!(check(f, &bad).is_err(), "{what}: {n} accepted");
+        match check(f, &bad) {
+            Ok(_) => panic!("{what}: {n} accepted"),
+            Err(e) => assert!(e.contains(why), "{what}: {n}: {e}"),
+        }
     }
     assert!(tried > 0, "{what}: no function to change");
+}
+
+/// The uncompute half rebuilt from the (changed) compute half.
+fn rebuild(l: &mut Lifted) {
+    let body = &mut l.program.procs[0].body;
+    let n = body.len() / 2;
+    let tail = inv(&body[..n]);
+    body.truncate(n + 1);
+    body.extend(tail);
+}
+
+/// `body` with every read of variable `from` reading `to`.
+fn renamed(body: &mut [Stmt], from: &str, to: &str) {
+    let sub = |e: &Expr| {
+        lift_rules::subst(e, &|v| (v == from).then(|| recant_lift::ops::var(to)))
+    };
+    for s in body {
+        match &mut s.kind {
+            StmtKind::Update { e, .. } => *e = sub(e),
+            StmtKind::If { c, t, f, d } => {
+                *c = sub(c);
+                *d = sub(d);
+                renamed(t, from, to);
+                renamed(f, from, to);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Does a statement of `body` read variable `x`?
+fn reads(body: &[Stmt], x: &str) -> bool {
+    let r = |e: &Expr| recant_lift::ops::reads(e, x);
+    body.iter().any(|s| match &s.kind {
+        StmtKind::Update { e, .. } => r(e),
+        StmtKind::If { c, t, f, d } => r(c) || r(d) || reads(t, x) || reads(f, x),
+        _ => false,
+    })
 }
 
 /// The expression of the first top-level `x ^= e` whose `e` `pick` changes.
@@ -196,14 +242,73 @@ fn near_misses_of_the_lift_are_refused() {
             _ => false,
         }
     });
-    // a value's ancilla the same as another's
+    // a value's ancilla the same as another's (the first two values in
+    // distinct variables: values updated in place share one)
     refuse("shared ancilla", &|l| {
         let vs: Vec<(String, String)> = l.values.clone().into_iter().collect();
-        let [(a, _), (_, vb), ..] = vs.as_slice() else {
+        let Some((a, vb)) = vs.iter().find_map(|(a, va)| {
+            vs.iter().find(|(_, vb)| vb != va).map(|(_, vb)| (a, vb))
+        }) else {
             return false;
         };
         l.values.insert(a.clone(), vb.clone());
         true
+    });
+    // an update in place with another operator (#258): `+=` as `-=`,
+    // `rotl=` as `rotr=` (a Bennett write is always `^=`)
+    refuse("in-place operator", &|l| {
+        let n = l.program.procs[0].body.len() / 2;
+        let c = &mut l.program.procs[0].body[..n];
+        let Some(op) = c.iter_mut().find_map(|s| match &mut s.kind {
+            StmtKind::Update { op, .. } if *op != UpdateOp::Xor => Some(op),
+            _ => None,
+        }) else {
+            return false;
+        };
+        *op = match *op {
+            UpdateOp::Add => UpdateOp::Sub,
+            UpdateOp::Sub => UpdateOp::Add,
+            UpdateOp::Rotl => UpdateOp::Rotr,
+            UpdateOp::Rotr => UpdateOp::Rotl,
+            UpdateOp::Xor => UpdateOp::Xor,
+        };
+        rebuild(l);
+        true
+    });
+    // a live predecessor overwritten (#258): the first Bennett `t ^= x +
+    // e` whose operand's variable `x` is read again later, made the update
+    // `x += e`, the value's later reads renamed to `x`
+    refuse_with("live predecessor", "was updated", &|l| {
+        let n = l.program.procs[0].body.len() / 2;
+        let body = &mut l.program.procs[0].body;
+        for i in 0..n {
+            let StmtKind::Update {
+                op: UpdateOp::Xor,
+                x: t,
+                e,
+            } = &body[i].kind
+            else {
+                continue;
+            };
+            let ExprKind::Bin(BinOp::Add, a, b) = &e.kind else {
+                continue;
+            };
+            let (ExprKind::Var(x), t) = (&a.kind, t.text.clone()) else {
+                continue;
+            };
+            let (x, b) = (x.text.clone(), (**b).clone());
+            if recant_lift::ops::reads(&b, &x) || !reads(&body[i + 1..n], &x) {
+                continue;
+            }
+            body[i] = recant_lift::walk::update(UpdateOp::Add, &x, b);
+            renamed(&mut body[i + 1..n], &t, &x);
+            for v in l.values.values_mut().filter(|v| **v == t) {
+                *v = x.clone();
+            }
+            rebuild(l);
+            return true;
+        }
+        false
     });
 }
 

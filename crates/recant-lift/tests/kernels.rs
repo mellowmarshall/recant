@@ -44,6 +44,7 @@ const LIFTED: &[&str] = &[
     "kernels::ops_branches",
     "kernels::ops_loops",
     "kernels::ops_join_loop",
+    "kernels::ops_inplace",
 ];
 
 /// A quarter-round wrapper: four words in, one out.
@@ -345,6 +346,83 @@ fn funnel_operators_match_native() {
         for n in [0, 1, 31, 32, 33, w[(i * 4) % w.len()]] {
             check(&l, "ops_funnel", &[a, b, n], k::ops_funnel(a, b, n), 1);
         }
+    }
+}
+
+/// The native quarter round (spec/lang/examples), parsed: its statements.
+fn native_quarter_round() -> Vec<recant_syntax::ast::Stmt> {
+    let src = include_str!("../../../spec/lang/examples/chacha_quarter_round.rc");
+    let p = recant_syntax::parse_checked(src).expect("the native kernel parses");
+    p.procs[0].body.clone()
+}
+
+/// Straight-line updates in place (#258): word `b` of the quarter round
+/// (the whole round) lifts to the native kernel's statements, in its
+/// order, on the inputs' variables, with no ancilla; then the copy and
+/// the same statements undone. The other words lift to a prefix of it.
+#[test]
+fn quarter_round_lifts_to_the_native_updates() {
+    use recant_syntax::ast::StmtKind;
+    let native = native_quarter_round();
+    let shape = |s: &recant_syntax::ast::Stmt, names: &[String]| match &s.kind {
+        StmtKind::Update { op, x, e } => {
+            let at = |n: &str| names.iter().position(|v| v == n);
+            let e = match &e.kind {
+                recant_syntax::ast::ExprKind::Var(v) => at(&v.text).map(|i| i as u32),
+                recant_syntax::ast::ExprKind::Lit(k) => Some(100 + *k),
+                _ => None,
+            };
+            (format!("{op:?}"), at(&x.text), e)
+        }
+        k => panic!("not an update: {k:?}"),
+    };
+    let abcd: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+    let want: Vec<_> = native.iter().map(|s| shape(s, &abcd)).collect();
+    for (name, n) in [
+        ("kernels::qr_a", 7),
+        ("kernels::qr_b", 12),
+        ("kernels::qr_c", 10),
+        ("kernels::qr_d", 9),
+    ] {
+        let l = lifted(name);
+        let vars: Vec<String> = l.program.vars.iter().map(|v| v.text.clone()).collect();
+        let body = &l.program.procs[0].body;
+        let got: Vec<_> = body[..n].iter().map(|s| shape(s, &vars)).collect();
+        assert_eq!(got, want[..n], "{name}");
+        assert_eq!((l.stats.ancillas, body.len()), (0, 2 * n + 1), "{name}");
+    }
+}
+
+/// The near misses of straight-line updates in place: in
+/// `ops_inplace`, the rotation whose amount reads the rotated word, the
+/// `and`, the even multiplication and the `add` whose operands are read
+/// again later each keep an ancilla of their own; the last updates are in
+/// place. The result matches native.
+#[test]
+fn in_place_near_misses_keep_their_ancillas() {
+    let l = lifted("kernels::ops_inplace");
+    let inputs: Vec<&str> = l.program.vars[..2].iter().map(|v| v.text.as_str()).collect();
+    let mut own = 0;
+    let mut shared = 0;
+    for (v, x) in &l.values {
+        let rule = l.rules[v];
+        let alone = l.values.values().filter(|y| *y == x).count() == 1;
+        if alone && !inputs.contains(&x.as_str()) {
+            own += 1;
+        } else {
+            shared += 1;
+            assert!(["xor", "add"].contains(&rule), "`%{v}` ({rule}) in place");
+        }
+        if ["mul", "and", "fshl"].contains(&rule) {
+            assert!(alone && !inputs.contains(&x.as_str()), "`%{v}` ({rule}) has no ancilla of its own");
+        }
+    }
+    println!("ops_inplace: {own} values with their own ancilla, {shared} sharing a variable");
+    assert!(own >= 4 && shared >= 2, "{own} own, {shared} shared");
+    let w = words(200, 21);
+    for i in 0..w.len() {
+        let (a, b) = (w[i], w[(i * 7 + 3) % w.len()]);
+        check(&l, "ops_inplace", &[a, b], k::ops_inplace(a, b), 1);
     }
 }
 

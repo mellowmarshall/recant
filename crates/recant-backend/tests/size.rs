@@ -98,7 +98,8 @@ fn each_case_that_may_change_the_rest_takes_the_whole_compile() {
             program(27, "v5 += v6", "skip", "call p"),
             program(27, "v0 += (v1 + v2) * (v3 + v4)", "skip", "call p"),
         ),
-        // the changed target is the first spilling one (`main` after `p`)
+        // the first spilling block (`p`'s, after `main`) now fits the
+        // registers: the next one is not known
         (
             Whole::Spill,
             program(
@@ -107,12 +108,7 @@ fn each_case_that_may_change_the_rest_takes_the_whole_compile() {
                 "skip",
                 "call p;\n  v9 += 1",
             ),
-            program(
-                27,
-                "v0 += (v1 + v2) * (v3 ^ v4)",
-                "skip",
-                "call p;\n  v9 += 1",
-            ),
+            program(27, "v0 += v1 + v2", "skip", "call p;\n  v9 += 1"),
         ),
         // more temporary slots than any target had: the frame changes
         (
@@ -256,11 +252,13 @@ fn a_change_of_the_shape_or_a_blocks_calls_takes_the_whole_compile() {
     );
 }
 
-/// In a spilled program, a block after the first that does not fit the
-/// registers is recounted locally; that block itself, or one before it,
-/// takes the whole compile.
+/// In a spilled program, a change at, before or after the first block
+/// that does not fit the registers is recounted locally (issue #226): the
+/// changed blocks at or before it are emitted under the registers to find
+/// it again. Where it now fits, the next one is not known: the whole
+/// compile.
 #[test]
-fn a_spilled_target_is_recounted_after_its_first_spilling_block() {
+fn a_spilled_target_finds_its_first_spilling_block_again() {
     let src = |first: &str, then: &str| {
         program(
             27,
@@ -277,18 +275,37 @@ fn a_spilled_target_is_recounted_after_its_first_spilling_block() {
             .layout
             .is_spilled()
     );
-    let after = src(spill, "v5 += 1 ^ v6");
-    assert_eq!(
-        recount_in(&a, &after, None).0.map(Ok),
-        Ok(whole(&after)),
-        "after the first spilling block"
-    );
-    let at = src("v0 += (v1 + v2) * (v3 ^ v4)", "v5 += 1");
-    assert_eq!(recount_in(&a, &at, None).0, Err(Whole::Spill), "at it");
+    for (what, b) in [
+        ("after it", src(spill, "v5 += 1 ^ v6")),
+        ("at it", src("v0 += (v1 + v2) * (v3 ^ v4)", "v5 += 1")),
+    ] {
+        assert_eq!(recount_in(&a, &b, None).0.map(Ok), Ok(whole(&b)), "{what}");
+    }
+    let fits = src("v0 += v1 + v2", "v5 += 1");
+    assert_eq!(recount_in(&a, &fits, None).0, Err(Whole::Spill), "it fits");
+    // a block after it that does not fit either leaves it where it is: so
+    // a later change that makes it fit takes the whole compile
+    let later = src(spill, spill);
+    let first = sizes(&a).local(&later, None).expect("local");
+    assert_eq!(Ok(first.len()), whole(&later), "a later spill");
+    let next = src("v0 += v1 + v2", spill);
+    assert_eq!(first.local(&next, None).map(|s| s.len()), Err(Whole::Spill));
     // `main` changed before `p`, the first spilling target
-    let before = |k: u32| program(27, spill, "skip", &format!("v9 += {k};\n  call p"));
-    let (x, y) = (before(1), before(2));
-    assert_eq!(recount_in(&x, &y, None).0, Err(Whole::Spill), "before it");
+    let before = |main: &str, p: &str| program(27, p, "skip", &format!("{main};\n  call p"));
+    let (x, y) = (before("v9 += 1", spill), before("v9 += 2", spill));
+    assert_eq!(
+        recount_in(&x, &y, None).0.map(Ok),
+        Ok(whole(&y)),
+        "before it"
+    );
+    // a block before it that no longer fits is the new first one: so a
+    // later change of `p`'s block, which now fits, is after it, and local
+    let main_spills = before("v9 += (v1 + v2) * (v3 + v4)", spill);
+    let moved = sizes(&x).local(&main_spills, None).expect("local");
+    assert_eq!(Ok(moved.len()), whole(&main_spills), "moved");
+    let p_fits = before("v9 += (v1 + v2) * (v3 + v4)", "v0 += v1 + v2");
+    let got = moved.local(&p_fits, Some(0)).map(|s| s.len());
+    assert_eq!(got.map(Ok), Ok(whole(&p_fits)), "after the new first one");
 }
 
 /// A change in the block whose own pair is far from the second pass on:

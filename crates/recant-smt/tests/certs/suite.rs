@@ -547,7 +547,7 @@ fn runs_as_native(x: &Accepted, m: &Module) {
 /// must be accepted (the test fails on a stale entry).
 const NOT_OPTIMIZED: &[(&str, &str)] = &[(
     "suite::arith::modexp16",
-    "824,553 PISA-T instructions: with per-block costing, the incremental check, the shared next base and one emission per changed block reused across the far passes (#185, #189, #192, #208) `pipeline::optimize` finishes in 354 s in a debug build (to 650,953 PISA-T; 465 s on the main before #208, run side by side), still more than 3 times this test's other programs together; every one of its 8,646 e-graph candidates is kept, and each still copies the whole module (`updates::rewrite`), emits the changed blocks of `main` again with their spilled slots, and diffs every block of `main`",
+    "824,553 PISA-T instructions: with per-block costing, the incremental check, the shared next base, one emission per changed block reused across the far passes, and the first spilled block found again (#185, #189, #192, #208, #226) `pipeline::optimize` finishes in 273 s in a debug build (to 650,953 PISA-T; 438 s on the main before #226), still more than 3 times this test's other programs together; every one of its 8,646 e-graph candidates is kept, and each still copies the whole module (`updates::rewrite`) and diffs every block of `main` (in the incremental check and in the recount)",
 )];
 
 /// The accepted algorithm whose `--opt` run has a test of its own, so the

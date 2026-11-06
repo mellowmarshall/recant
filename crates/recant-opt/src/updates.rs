@@ -138,8 +138,18 @@ pub enum Refused {
 /// and whether the pass's own checks keep it against the module it
 /// rewrites, costed as `before`: the sampled check, then the cost rule.
 pub fn admit(before: &Costed, c: &Candidate) -> (Option<Costed>, Result<(), Refused>) {
-    let Instr::Update { dst, src, e, .. } = &c.old else {
+    if !matches!(c.old, Instr::Update { .. }) {
         return (None, Err(Refused::Differs));
+    }
+    let after = before.changed(&c.module, c.place);
+    let verdict = verdict(before, c, after.as_ref());
+    (after, verdict)
+}
+
+/// [`admit`]'s verdict on candidate `c`, costed as `after`.
+fn verdict(before: &Costed, c: &Candidate, after: Option<&Costed>) -> Result<(), Refused> {
+    let Instr::Update { dst, src, e, .. } = &c.old else {
+        return Err(Refused::Differs);
     };
     let mut inputs = vec![*src];
     inputs.extend(reads(e));
@@ -147,8 +157,7 @@ pub fn admit(before: &Costed, c: &Candidate) -> (Option<Costed>, Result<(), Refu
     outputs[0] = *dst;
     let mut ends = inputs.clone();
     ends[0] = c.end;
-    let after = before.changed(&c.module, c.place);
-    let verdict = match (
+    match (
         sample::agrees(
             &inputs,
             &outputs,
@@ -156,15 +165,12 @@ pub fn admit(before: &Costed, c: &Candidate) -> (Option<Costed>, Result<(), Refu
             &c.code,
             &ends,
         ),
-        after
-            .as_ref()
-            .is_some_and(|a| a.cost.improves(&before.cost)),
+        after.is_some_and(|a| a.cost.improves(&before.cost)),
     ) {
         (false, _) => Err(Refused::Differs),
         (true, false) => Err(Refused::Costs),
         (true, true) => Ok(()),
-    };
-    (after, verdict)
+    }
 }
 
 /// [`optimize_with`] with no hook: the module, and what was done with each
@@ -234,18 +240,17 @@ fn run(
                     after: None,
                     accepted: false,
                 };
-                let cand = choice
-                    .as_ref()
-                    .and_then(|c| rewrite(&cur, place, k, at, c))
-                    .filter(|c| before.check(&c.module, c.place).0.is_ok());
-                if let Some(c) = cand {
+                let cand = choice.as_ref().and_then(|c| rewrite(&cur, place, k, at, c));
+                // costed once: `None` exactly where it is not well formed
+                let costed = cand.and_then(|c| Some((before.changed(&c.module, c.place)?, c)));
+                if let Some((after, c)) = costed {
                     seen(&cur, &c.module);
-                    let (after, verdict) = admit(&before, &c);
-                    entry.after = after.as_ref().map(|a| a.cost);
+                    let verdict = verdict(&before, &c, Some(&after));
+                    entry.after = Some(after.cost);
                     entry.accepted = verdict.is_ok() && accept(&cur, &c.module);
-                    if let (true, Some(a)) = (entry.accepted, after) {
+                    if entry.accepted {
                         cur = c.module;
-                        before = a;
+                        before = after;
                     }
                 }
                 log.push(entry);

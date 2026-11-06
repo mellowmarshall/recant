@@ -25,12 +25,14 @@
 //!   is used only when its header and its query text are exactly those
 //!   asked for, so an output is never given to another query, solver or
 //!   limit.
-//! - Every output is kept, an undecided one (`unknown`, `timeout`) too: a
-//!   query that did not decide within its limit is not run again, and
-//!   stays undecided until its text, the pin, the limit or the checker
-//!   version changes. An undecided answer is never a proof
+//! - Every output of a run that ends well is kept, an undecided one
+//!   (`unknown`) too: a query that did not decide within its rlimit is not
+//!   run again, and stays undecided until its text, the pin, the limit or
+//!   the checker version changes. An undecided answer is never a proof
 //!   ([`crate::cert::prove`] reads the answers the same, kept or not). A
-//!   run that fails (an error, the hang guard) is not kept.
+//!   run that fails (an error, a model that is not available, a non-zero
+//!   exit, the hang guard's `timeout`) is never kept ([`Z3::run_for`]
+//!   gives an error for each).
 //! - An entry is written to a temporary file and renamed, so tests that
 //!   run at once never read half an entry. An entry ends with the SHA-256
 //!   of the rest: one that does not match, or that holds an answer that is

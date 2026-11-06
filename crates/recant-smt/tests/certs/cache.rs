@@ -394,6 +394,34 @@ fn an_rlimit_gives_the_same_answer_every_time() {
 /// lemmas are decided at once, then read in order): with a refuted lemma
 /// after a proved one, the claim is undecided, and the refuted one is
 /// named; with every lemma proved, the claim proves.
+/// A run that fails is never kept (#223): an error in the query (a
+/// `get-value` of a name never declared), and a model asked for after the
+/// rlimit ran out (`unknown`, then Z3's "model is not available" error).
+/// Each gives an error from [`Cache::output`], and no entry: the next run
+/// asks the solver again.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_failed_run_is_not_kept() {
+    let (z3, dir) = (z3(), empty("failed"));
+    let c = Cache::at(&dir, PIN);
+    let undeclared = "(declare-const x (_ BitVec 8))\n(check-sat)\n(get-value (y))\n";
+    let spent = "(declare-const x (_ BitVec 64))(declare-const y (_ BitVec 64))\
+(assert (= (bvmul x y) #x0000000000fffffd))(assert (bvugt x #x0000000000000001))\
+(assert (bvugt y #x0000000000000001))(assert (bvult x #x0000000100000000))\
+(assert (bvult y #x0000000100000000))\n(check-sat)\n(get-value (x))\n";
+    for (what, q, r) in [
+        ("an undeclared name", undeclared, 1_000_000),
+        ("no model", spent, 2_000_000),
+    ] {
+        let got = c.output(&z3, q, r);
+        assert!(got.is_err(), "{what}: {got:?}");
+        assert!(!c.path(&c.key(q, r)).exists(), "{what}: kept");
+        assert_eq!(c.lookup(q, r), None, "{what}");
+    }
+    let kept = std::fs::read_dir(&dir).expect("the cache dir").count();
+    assert_eq!(kept, 0, "no entry and no temporary file left");
+}
+
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_claim_with_a_lemma_not_proved_is_not_proved() {

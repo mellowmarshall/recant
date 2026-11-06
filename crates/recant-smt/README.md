@@ -389,12 +389,11 @@ the ones asked for. The cache is bounded by `cert_cache::MAX_BYTES`
 recently used entries (a use touches an entry) down to 3/4 of it when it
 is past it; a removed entry costs a solver run, never an answer. The
 bound counts entries only, not the temporary files a writer leaves for an
-instant before its rename. An undecided answer (`unknown`, `timeout`) is kept
+instant before its rename. An undecided answer (`unknown`) is kept
 too, so a slow query is not paid for again: it stays undecided until its
 text, the pin, the limit or the checker version changes. A kept undecided
-answer is still no proof. A `timeout` kept from a loaded machine stays
-too: delete the entries whose output has `timeout` (or the whole
-directory) to solve them again. Each entry is written to a temporary file and
+answer is still no proof. A run that fails (an error, the hang guard's
+`timeout`, a non-zero exit) is never kept. Each entry is written to a temporary file and
 renamed, so tests that run at once are safe; it ends with the SHA-256 of
 the rest, and a corrupt entry is ignored and solved again. The normal
 run does not recheck. The audit run,

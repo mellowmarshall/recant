@@ -201,3 +201,37 @@ impl Z3 {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Z3;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A stand-in solver: a script that reads the query and prints `out`,
+    /// then exits with `code` (not the pinned binary: only `run_for`'s
+    /// reading of a run is tested here).
+    fn fake(name: &str, out: &str, code: i32) -> Z3 {
+        let dir = std::env::temp_dir().join(format!("recant-fake-z3-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a temporary dir");
+        let bin = dir.join(name);
+        let script = format!("#!/bin/sh\ncat > /dev/null\nprintf '{out}'\nexit {code}\n");
+        std::fs::write(&bin, script).expect("the script");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        Z3 { bin }
+    }
+
+    /// A run that does not end well is an error, so no cache keeps it
+    /// (#223): a non-zero exit after a well-formed answer (a solver killed
+    /// after it printed `sat`), and the hang guard's `timeout` with exit 0.
+    #[test]
+    fn a_run_that_does_not_end_well_is_an_error() {
+        let killed = fake("killed", "sat\\n", 137).run_for("(check-sat)\n", 10);
+        assert!(killed.is_err(), "{killed:?}");
+        let guard = fake("guard", "timeout\\n", 0).run_for("(check-sat)\n", 10);
+        assert!(guard.is_err(), "{guard:?}");
+        let fine = fake("fine", "sat\\n", 0).run_for("(check-sat)\n", 10);
+        assert_eq!(fine.expect("a clean run").stdout, "sat\n");
+        let dir = std::env::temp_dir().join(format!("recant-fake-z3-{}", std::process::id()));
+        std::fs::remove_dir_all(dir).ok();
+    }
+}

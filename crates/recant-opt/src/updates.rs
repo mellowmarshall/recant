@@ -167,10 +167,7 @@ pub(crate) fn agrees(old: &Instr, code: &[Instr], end: Value) -> bool {
 /// [`admit`]'s verdict on a candidate whose sampled check gave `agrees`,
 /// costed as `after`.
 fn verdict(before: &Costed, agrees: bool, after: Option<&Costed>) -> Result<(), Refused> {
-    match (
-        agrees,
-        after.is_some_and(|a| a.cost.improves(&before.cost)),
-    ) {
+    match (agrees, after.is_some_and(|a| a.cost.improves(&before.cost))) {
         (false, _) => Err(Refused::Differs),
         (true, false) => Err(Refused::Costs),
         (true, true) => Ok(()),

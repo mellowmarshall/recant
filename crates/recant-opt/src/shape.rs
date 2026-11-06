@@ -68,13 +68,20 @@ impl Shape {
                 names.push(v);
             }
         });
-        let to: HashMap<Value, Value> = (0u32..)
-            .zip(&names)
+        let mut shape = Shape {
+            expr: e.clone(),
+            names,
+        };
+        emit::rename_expr(&shape.to(), &mut shape.expr);
+        shape
+    }
+
+    /// The renaming: each value of the operand to its name.
+    fn to(&self) -> HashMap<Value, Value> {
+        (0u32..)
+            .zip(&self.names)
             .map(|(i, v)| (*v, Value(i)))
-            .collect();
-        let mut expr = e.clone();
-        emit::rename_expr(&to, &mut expr);
-        Shape { expr, names }
+            .collect()
     }
 
     /// The sampled check of the update `old`, whose operand has this
@@ -90,18 +97,18 @@ impl Shape {
             return None;
         }
         let n = self.names.len() as u32;
-        let mut to: HashMap<Value, Value> = (0u32..)
-            .zip(&self.names)
-            .map(|(i, v)| (*v, Value(i)))
-            .collect();
+        let mut to = self.to();
         to.insert(src, Value(n));
         to.insert(dst, Value(n + 1));
         let named = |v: Value| to.get(&v).copied();
         let update = |i: &Instr| match i {
             Instr::Update { op, dst, src, e } => {
-                let mut e = e.clone();
                 let mut whole = true;
                 e.each_value(&mut |v| whole &= to.contains_key(&v));
+                if !whole {
+                    return None;
+                }
+                let mut e = e.clone();
                 emit::rename_expr(&to, &mut e);
                 Some(Instr::Update {
                     op: *op,
@@ -109,7 +116,6 @@ impl Shape {
                     src: named(*src)?,
                     e,
                 })
-                .filter(|_| whole)
             }
             _ => None,
         };
@@ -125,10 +131,8 @@ impl Shape {
         match c {
             Choice::Drop => Choice::Drop,
             Choice::Operand(t) => {
-                let from: HashMap<Value, Value> = (0u32..)
-                    .zip(&self.names)
-                    .map(|(i, v)| (Value(i), *v))
-                    .collect();
+                let from: HashMap<Value, Value> =
+                    self.to().into_iter().map(|(v, i)| (i, v)).collect();
                 let mut t = t.clone();
                 emit::rename_expr(&from, &mut t);
                 Choice::Operand(t)

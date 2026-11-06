@@ -11,6 +11,7 @@ use recant_emu::step::run as emu_run;
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Instr as MirInstr, Link, Module};
 use recant_mir::{lower::lower, wf};
+use std::sync::Arc;
 
 fn module(src: &str) -> Module {
     lower(&recant_syntax::parse(src).expect("parses")).expect("lowers")
@@ -175,7 +176,7 @@ procedure main
 #[test]
 fn an_out_of_order_link_is_an_error() {
     let mut m = module("x y\nprocedure main\n  x += y\n");
-    let last = m.main.blocks.last_mut().expect("a block");
+    let last = Arc::make_mut(m.main.blocks.last_mut().expect("a block"));
     if let Link::Ends(vs) = &mut last.tail {
         vs.swap(0, 1);
     }
@@ -185,7 +186,13 @@ fn an_out_of_order_link_is_an_error() {
     };
     assert_eq!(err, main);
     let mut m = module("x y\nprocedure p\n  x += y\nprocedure main\n  call p\n");
-    for i in m.main.blocks.iter_mut().flat_map(|b| &mut b.body) {
+    for i in m
+        .main
+        .blocks
+        .iter_mut()
+        .map(Arc::make_mut)
+        .flat_map(|b| &mut b.body)
+    {
         if let MirInstr::Call { args, .. } = i {
             args.swap(0, 1);
         }

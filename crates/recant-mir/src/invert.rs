@@ -7,6 +7,7 @@
 //! definition.
 
 use crate::ir::{Block, Dir, Instr, Link, Module, Proc, UpdateOp};
+use std::sync::Arc;
 
 /// The operator that undoes `op` (core.bend `op_inv`).
 pub fn op(op: UpdateOp) -> UpdateOp {
@@ -70,7 +71,7 @@ pub fn block(b: &Block) -> Block {
 pub fn proc(p: &Proc) -> Proc {
     Proc {
         name: p.name.clone(),
-        blocks: p.blocks.iter().rev().map(block).collect(),
+        blocks: p.blocks.iter().rev().map(|b| Arc::new(block(b))).collect(),
     }
 }
 

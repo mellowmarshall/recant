@@ -9,6 +9,7 @@ use crate::ir::{
 use recant_syntax::ast::Spelled;
 use recant_syntax::grammar::Rule;
 use std::fmt;
+use std::sync::Arc;
 
 /// A reading error: the line (from 1) and what is wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -298,7 +299,7 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
             match (open.take(), indented) {
                 (None, false) => open = Some((line.head()?, Vec::new())),
                 (Some((head, mut body)), true) => match line.tail()? {
-                    Some(tail) => proc.blocks.push(Block { head, body, tail }),
+                    Some(tail) => proc.blocks.push(Arc::new(Block { head, body, tail })),
                     None => {
                         body.push(line.instr()?);
                         open = Some((head, body));

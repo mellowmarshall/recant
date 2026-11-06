@@ -11,7 +11,10 @@
 //! compiles the whole module where the counts kept may not be the whole
 //! compile's). The candidate's well-formedness is checked on its changed
 //! blocks only (`recant_mir::wf::Kept`, issue #189), with the whole
-//! check's verdict. A candidate's module is shared with its cost (an
+//! check's verdict. A candidate shares its unchanged blocks with the
+//! module it rewrites (`recant_mir::ir::Proc`, issue #250): it copies only
+//! the block it changes, and the checks find the shared blocks equal by
+//! their pointer. A candidate's module is shared with its cost (an
 //! `Arc`), so a kept candidate becomes the next base with no copy, and
 //! with the value indices of its check updated on its changed blocks
 //! only (`wf::Kept::next`, issue #192). Energy for the adiabatic target

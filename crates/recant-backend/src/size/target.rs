@@ -218,8 +218,7 @@ impl Part {
         )
         .map_err(|e| (e, failed))?;
         let calls = callees(&code).collect();
-        let blocks = code.blocks.into_iter().map(Arc::new).collect();
-        Ok(Part::new(t, blocks, calls, passes, slots))
+        Ok(Part::new(t, code.blocks, calls, passes, slots))
     }
 
     fn new(
@@ -273,7 +272,7 @@ impl Part {
         if callees(code).ne(self.calls.iter().copied()) {
             return Err(Whole::Calls);
         }
-        let (blocks, edited) = changed(&self.blocks, &code.blocks)?;
+        let blocks = changed(&self.blocks, &code.blocks)?;
         let no_far = (&self.passes[0].far, long::NONE);
         let pos = {
             let pc = ProcCode::new(code, self.target, layout, no_far);
@@ -327,20 +326,23 @@ impl Part {
             }
             passes.push(pass);
         }
-        // the blocks that did not change are shared, the others copied
-        let mut shared = self.blocks.clone();
-        for k in edited {
-            shared[k] = Arc::new(code.blocks[k].clone());
-        }
-        let part = Part::new(self.target, shared, self.calls.clone(), passes, slots);
+        // the code's blocks, shared with it (`recant_mir::ir::Proc`)
+        let part = Part::new(
+            self.target,
+            code.blocks.clone(),
+            self.calls.clone(),
+            passes,
+            slots,
+        );
         Ok((part, first))
     }
 }
 
 /// The R-MIR indices of the blocks of `new` whose code may differ from
 /// `old`'s (module docs): each changed block, and the other ends of the
-/// labels of its changed head or tail; and the changed blocks alone.
-fn changed(old: &[Arc<Block>], new: &[Block]) -> Result<(Vec<usize>, Vec<usize>), Whole> {
+/// labels of its changed head or tail. A block shared with `old` is equal
+/// at once (`Arc`'s `==` on the same pointer).
+fn changed(old: &[Arc<Block>], new: &[Arc<Block>]) -> Result<Vec<usize>, Whole> {
     let shape = |l: &Link| (std::mem::discriminant(l), l.labels().to_vec());
     if old.len() != new.len()
         || old
@@ -355,19 +357,18 @@ fn changed(old: &[Arc<Block>], new: &[Block]) -> Result<(Vec<usize>, Vec<usize>)
         from.extend(b.tail.labels().iter().map(|l| (*l, k)));
         to.extend(b.head.labels().iter().map(|l| (*l, k)));
     }
-    let calls = |b: &Block| -> Vec<Target> {
+    let calls = |b: &Arc<Block>| -> Vec<Target> {
         callees(&Proc {
             name: String::new(),
-            blocks: vec![b.clone()],
+            blocks: vec![Arc::clone(b)],
         })
         .collect()
     };
-    let (mut out, mut edited) = (Vec::new(), Vec::new());
+    let mut out = Vec::new();
     for (k, (a, b)) in old.iter().zip(new).enumerate() {
-        if **a == *b {
+        if a == b {
             continue;
         }
-        edited.push(k);
         if calls(a) != calls(b) {
             return Err(Whole::Calls);
         }
@@ -379,5 +380,5 @@ fn changed(old: &[Arc<Block>], new: &[Block]) -> Result<(Vec<usize>, Vec<usize>)
             out.extend(b.tail.labels().iter().filter_map(|l| to.get(l)));
         }
     }
-    Ok((out, edited))
+    Ok(out)
 }

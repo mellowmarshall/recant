@@ -25,6 +25,7 @@ use recant_smt::cert_split;
 use recant_smt::llvm_ir;
 use recant_smt::sim_lift;
 use recant_smt::solver::ATTEMPT_RLIMIT;
+use std::sync::Arc;
 
 /// The iteration budget of an interpreter run here: enough for the loop
 /// counts of [`confirm`]'s starts.
@@ -226,8 +227,8 @@ fn a_link_that_moves_out_is_refused() {
                 .expect("begin and end")
         };
         let (begin, end) = (ends(true), ends(false));
-        swap_words(&mut main.blocks[begin].tail, o, a);
-        swap_words(&mut main.blocks[end].tail, o, a);
+        swap_words(&mut Arc::make_mut(&mut main.blocks[begin]).tail, o, a);
+        swap_words(&mut Arc::make_mut(&mut main.blocks[end]).tail, o, a);
         let e = sim_lift::lift(&f, &bad, path).expect_err("the moved word is refused");
         assert!(e.to_string().contains("in its own place"), "{path}: {e}");
         let n = l.inputs.len();
@@ -260,7 +261,9 @@ fn a_module_that_is_not_well_formed_is_refused() {
             .iter()
             .position(|b| matches!(b.head, Link::Ends(_)))
             .expect("a begin block");
-        let Some(Instr::Update { src, e, .. }) = main.blocks[begin].body.first_mut() else {
+        let Some(Instr::Update { src, e, .. }) =
+            Arc::make_mut(&mut main.blocks[begin]).body.first_mut()
+        else {
             panic!("{path}: the begin block starts with an update");
         };
         let zero = Expr::Bin(
@@ -285,7 +288,7 @@ fn counter_steps(l: &Lifted, op: UpdateOp, by: u32) -> Lifted {
         matches!(e, Expr::Bin(BinOp::Eq, x, z)
             if **z == Expr::Lit(0) && counters.iter().any(|c| **x == Expr::Val(vals[*c])))
     };
-    for b in &mut bad.module.main.blocks {
+    for b in bad.module.main.blocks.iter_mut().map(Arc::make_mut) {
         let top = matches!(&b.head, Link::Fork(f) if is_k(&f.cond, &f.values));
         let bottom = matches!(&b.tail, Link::Fork(f) if is_k(&f.cond, &f.values));
         let (head, tail) = (b.head.values().to_vec(), b.tail.values().to_vec());

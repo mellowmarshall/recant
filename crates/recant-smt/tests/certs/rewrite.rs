@@ -17,6 +17,7 @@ use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::rewrite_cert::rewrite;
 use recant_smt::rmir::Target;
 use recant_smt::{sim_backend, sim_invert};
+use std::sync::Arc;
 
 /// The blocks of `after` that differ from those of `before`, counted
 /// here (not by the certificate).
@@ -162,7 +163,7 @@ fn one_outcome(file: &str, wrong: impl FnOnce(&mut Module)) -> Outcome {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn wrong_call_words_jumps_and_false_entries_are_refuted() {
     let call_word = one_outcome("dot_product.rc", |m| {
-        for i in &mut m.main.blocks[0].body {
+        for i in &mut Arc::make_mut(&mut m.main.blocks[0]).body {
             if let Instr::Update { e, .. } = i {
                 *e = Expr::Bin(BinOp::Xor, Box::new(e.clone()), Box::new(Expr::Lit(1)));
             }
@@ -172,6 +173,7 @@ fn wrong_call_words_jumps_and_false_entries_are_refuted() {
         let b = m.procs[0]
             .blocks
             .iter_mut()
+            .map(Arc::make_mut)
             .find(|b| matches!(b.tail, Link::Fork(_)))
             .expect("the if");
         if let Link::Fork(f) = &mut b.tail {
@@ -182,6 +184,7 @@ fn wrong_call_words_jumps_and_false_entries_are_refuted() {
         let b = m.procs[0]
             .blocks
             .iter_mut()
+            .map(Arc::make_mut)
             .find(|b| matches!(b.head, Link::Fork(_)))
             .expect("the join");
         let Link::Fork(f) = &b.head else {
@@ -218,7 +221,7 @@ fn a_rewrite_that_changes_a_call_is_refused() {
         .find(|p| p.name == "dot_product.rc")
         .expect("the example");
     let mut m = p.module.clone();
-    for i in &mut m.main.blocks[0].body {
+    for i in &mut Arc::make_mut(&mut m.main.blocks[0]).body {
         if let Instr::Call { dir, .. } = i {
             *dir = Dir::Forward;
         }
@@ -246,7 +249,13 @@ fn shift_off_by_one(original: &Module, m: &Module) -> Module {
         }
     }
     let mut out = m.clone();
-    for (b, ob) in out.main.blocks.iter_mut().zip(&original.main.blocks) {
+    for (b, ob) in out
+        .main
+        .blocks
+        .iter_mut()
+        .map(Arc::make_mut)
+        .zip(&original.main.blocks)
+    {
         for i in b.body.iter_mut().filter(|i| !ob.body.contains(i)) {
             if let Instr::Update { e, .. } = i
                 && bump(e)
@@ -297,7 +306,7 @@ fn a_rewrite_that_changes_a_head_is_refused() {
         .expect("the example");
     let (o, _) = optimize(&p.module);
     let mut wrong = o.clone();
-    let b = &mut wrong.main.blocks[0];
+    let b = Arc::make_mut(&mut wrong.main.blocks[0]);
     if let recant_mir::ir::Link::Ends(vs) = &mut b.head {
         vs.swap(0, 1);
     }

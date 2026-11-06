@@ -34,6 +34,7 @@ use recant_smt::smtlib::{Script, Sort, eq, lit};
 use recant_syntax::corebend::{Exec, exec_all};
 use recant_syntax::lower::CoreTerms;
 use recant_syntax::runs::Outcome as Run;
+use std::sync::Arc;
 
 /// The fuels and budgets of the runs against the interpreter: a budget
 /// equal to the fuel, below it and above it (a callee's loops get the
@@ -449,7 +450,7 @@ fn arms_swapped_with_their_labels_are_refuted() {
     };
     let p = proc_mut(&mut m, target);
     let mut swapped = 0;
-    for b in &mut p.blocks {
+    for b in p.blocks.iter_mut().map(Arc::make_mut) {
         swapped += usize::from(swap_fork(&mut b.tail, l.then_in, l.else_in));
         swapped += usize::from(swap_fork(&mut b.head, l.then_out, l.else_out));
     }
@@ -504,7 +505,11 @@ fn two_loops_renamed_together_are_proved_and_apart_refuted() {
             .unwrap_or(l)
     };
     let mut m = ex.module.clone();
-    for blk in &mut proc_mut(&mut m, target).blocks {
+    for blk in proc_mut(&mut m, target)
+        .blocks
+        .iter_mut()
+        .map(Arc::make_mut)
+    {
         for link in [&mut blk.head, &mut blk.tail] {
             match link {
                 Link::Jump(l, _) => *l = rename(*l),
@@ -720,7 +725,7 @@ fn rename_expr(e: &mut Expr, a: Value, b: Value) {
 /// update's source in place of its result. The program's words then differ
 /// only in what the second call is given.
 fn drop_between_calls(p: &mut Proc) -> bool {
-    for blk in &mut p.blocks {
+    for blk in p.blocks.iter_mut().map(Arc::make_mut) {
         for k in 1..blk.body.len().saturating_sub(1) {
             let calls = |i: &Instr| matches!(i, Instr::Call { .. });
             let (before, after) = (calls(&blk.body[k - 1]), calls(&blk.body[k + 1]));

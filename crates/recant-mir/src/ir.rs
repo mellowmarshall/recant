@@ -7,6 +7,7 @@
 //! operator list is restated here.
 
 pub use recant_syntax::ast::{BinOp, ShiftOp, UpdateOp};
+use std::sync::Arc;
 
 /// An SSA value of a procedure: defined once, consumed once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -186,7 +187,10 @@ pub struct Proc {
     /// The name.
     pub name: String,
     /// The blocks (the order is layout only; links give control flow).
-    pub blocks: Vec<Block>,
+    /// Each is shared (issue #250): a copy of the procedure shares its
+    /// blocks, and a change copies only the block it changes
+    /// (`Arc::make_mut`). `Debug` and `==` are those of the blocks.
+    pub blocks: Vec<Arc<Block>>,
 }
 
 /// A program: the store's variables, the procedure table and `main`.

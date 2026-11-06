@@ -121,7 +121,7 @@ impl<'a> ProcCode<'a> {
             .unwrap_or(0);
         let mut order = vec![begin];
         order.extend((0..p.blocks.len()).filter(|k| *k != begin));
-        let blocks: Vec<&Block> = order.iter().map(|k| &p.blocks[*k]).collect();
+        let blocks: Vec<&Block> = order.iter().map(|k| &*p.blocks[*k]).collect();
         let (mut src, mut dst) = (HashMap::new(), HashMap::new());
         let mut sites_before = vec![0];
         for (k, b) in blocks.iter().enumerate() {

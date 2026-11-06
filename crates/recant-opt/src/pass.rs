@@ -133,7 +133,8 @@ pub fn rewrite(m: &Module, place: Place, r: &Region, method: Method, steps: &[St
         .filter(|(a, b)| a != b)
         .map(|(a, b)| (*a, *b))
         .collect();
-    let b = &mut p.blocks[r.block];
+    // the one block it changes is copied; the others stay shared with `m`
+    let b = Arc::make_mut(&mut p.blocks[r.block]);
     let at = r.start + code.len();
     b.body.splice(r.start..r.end, code.iter().cloned());
     emit::rename_rest(b, at, &map);

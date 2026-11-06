@@ -2,7 +2,7 @@
 //! every decided output (answers and values) kept under the tools directory
 //! (`recant_smt::cert_cache`) is run again from its kept query, with no
 //! cache, and must be the same. It is its own test binary, so the solver
-//! suite (`--test certs -- --ignored --skip opt_in_`) never runs it; run it by hand after
+//! suite (its command: scripts/ship/tiers.md) never runs it; run it by hand after
 //! a solver run:
 //! `cargo test -p recant-smt --test audit -- --ignored --nocapture`.
 

@@ -333,18 +333,29 @@ fn gaps_claims(only_undecided: bool) {
             sim_backend::backend(&c, &p, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
             sim_backend::backend_back(&c, &p, &what).unwrap_or_else(|e| panic!("{what}: {e}")),
         ];
-        for (w, s) in wholes.iter().zip(&sims) {
-            let listed = UNDECIDED.iter().any(|(n, k)| *n == what && *k == s.claim);
-            if listed != only_undecided {
-                // the listed ones run only in the opt-in test, the rest only here
+        // each claim with whether it is listed UNDECIDED
+        let forms: Vec<(&Option<Certificate>, &Certificate, bool)> = (wholes.iter().zip(&sims))
+            .map(|(w, s)| {
+                let listed = UNDECIDED.iter().any(|(n, k)| *n == what && *k == s.claim);
+                (w, s, listed)
+            })
+            .collect();
+        // the three claims at once too (#218), read in order
+        let tried = recant_smt::cert_par::each(&forms, |(w, s, listed)| {
+            // the listed ones run only in the opt-in test, the rest only here;
+            // the simulation form first (#196): the whole-run form can help
+            // only where it is not proved, and is tried only there
+            (*listed == only_undecided)
+                .then(|| proved(&z3, s) || w.as_ref().is_some_and(|w| proved(&z3, w)))
+        });
+        for ((_, s, listed), ok) in forms.iter().zip(tried) {
+            let listed = *listed;
+            let Some(ok) = ok else {
                 if listed {
                     undecided.push(format!("{what} {:?}", s.claim));
                 }
                 continue;
-            }
-            // the simulation form first (#196): the whole-run form can help
-            // only where it is not proved, and is tried only there
-            let ok = proved(&z3, s) || w.as_ref().is_some_and(|w| proved(&z3, w));
+            };
             match (ok, listed) {
                 (true, false) => done += 1,
                 (false, true) => undecided.push(format!("{what} {:?}", s.claim)),

@@ -374,7 +374,7 @@ of the entry's header (the checker version
 SHA-256 from `scripts/smt/z3.pin`, and the limit) and the exact query
 text. An entry is used only when its header and its query are exactly
 the ones asked for. The cache is bounded by `cert_cache::MAX_BYTES`
-(1 GiB, #170): the first `Cache::standard` of a process removes the least
+(4 GiB, #170, #218): the first `Cache::standard` of a process removes the least
 recently used entries (a use touches an entry) down to 3/4 of it when it
 is past it; a removed entry costs a solver run, never an answer. The
 bound counts entries only, not the temporary files a writer leaves for an
@@ -399,7 +399,9 @@ seconds from being used.
 at once, and the tests' `prove_all` its certificates at once, on helper
 threads: a process holds at most its available parallelism of them (the
 cgroup's CPU quota included), and a caller that gets none runs the loop
-itself. Each lemma and certificate is still decided, every one; the
+itself. A running call takes more as they are given back (#218): each
+worker tries for one before each item, so a test that started while
+every helper was held does not stay one by one to its end. Each lemma and certificate is still decided, every one; the
 verdicts are read in their order, as one by one, so the first lemma that
 is not proved is the one reported. Within a process, one thread at a time
 runs the solver for a query (by its cache directory and key); a thread

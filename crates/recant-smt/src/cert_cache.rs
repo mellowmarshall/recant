@@ -40,8 +40,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// reads a query), so every older entry misses.
 pub const CHECKER_VERSION: u32 = 2;
 
-/// The most bytes of entries the cache keeps ([`Cache::trim`]).
-pub const MAX_BYTES: u64 = 1 << 30;
+/// The most bytes of entries the cache keeps ([`Cache::trim`]): room for
+/// a few cold runs of the solver suite, which keeps about 1.2 GB of
+/// entries (#218; at 1 GiB, every run after a cold one lost its oldest
+/// entries and ran about 1,300 queries again).
+pub const MAX_BYTES: u64 = 4 << 30;
 
 /// The answers an entry may hold: the decided ones, then the undecided.
 const ANSWERS: [&str; 4] = ["sat", "unsat", "unknown", "timeout"];

@@ -19,8 +19,9 @@
 //!   with free parameters and on every input meeting its preconditions,
 //!   never goes past the last unrolled iteration ([`crate::llvm_ir::Term::Beyond`]).
 //!   So no run that meets the preconditions reaches a stop.
-//! - **The bound, in pieces** ([`pieces`], #240): where the function
-//!   divides by a run-time value (`udiv`, `urem`, `sdiv`, `srem`), the
+//! - **The bound, in pieces** ([`pieces`], #240): where the function has
+//!   one parameter and divides by a run-time value (`udiv`, `urem`,
+//!   `sdiv`, `srem`), the
 //!   bound claim is checked once per piece of the first parameter `x`: `x
 //!   = 0`, or `x`'s top set bit is `k` and the [`SPLIT_BITS`] bits below it
 //!   (fewer when `k` is smaller) are `m`. Each word is in exactly one piece,
@@ -28,7 +29,11 @@
 //!   is the claim on all words. Each piece is its own fresh solve (a lemma
 //!   of the certificate, decided at once with the others): Z3 does not
 //!   decide the suite's `isqrt_newton` (five chained 32-bit `udiv`s) in one
-//!   query, and decides each piece within the attempt's limit.
+//!   query, and decides each piece within the attempt's limit. With more
+//!   parameters, the others are free in every piece, and each piece costs
+//!   about as much as the whole: the suite's `gcd_euclid` (46 chained
+//!   `urem`s) is decided whole, in a fresh solve, at rlimit 313,293,968,
+//!   and its piece of the worst case at 178,679,473.
 
 use crate::cert::{Certificate, Claim, each_check, two_checks};
 use crate::llvm_ir::Func;
@@ -160,6 +165,7 @@ pub fn bound(f: &Func, name: &str) -> Result<Certificate, String> {
     let premises = s.clone();
     if divides(f)
         && !multiplies(f)
+        && f.params.len() == 1
         && let Some((x, w)) = r.params.first().zip(f.params.first().map(|p| p.width))
     {
         let lemmas = pieces(x, w)

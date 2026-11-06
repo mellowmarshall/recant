@@ -79,13 +79,9 @@ pub const SLICE_2: &[Algo] = &[
         path: "suite::arith::gcd_euclid",
         native: Native::Two(arith::gcd_euclid),
         holds: Some(|a, out| out == euclid(a[0], a[1])),
-        // refused (#212): Lamé's bound (at most 46 remainder steps for
-        // 32-bit words) is no rule of the lifter, and its bound lemma
-        // would chain 46 run-time 32-bit remainders, which Z3 does not
-        // decide (one alone is undecided: `gaps::ops_divide`, #156)
-        expect: Expect::NotInPlace(
-            "the next value of `%u.sroa.0.06` is not an in-place update of it, and it has no trip-count bound the lifter can state (a constant trip count, a word shifted to zero, or a Newton step for the square root)",
-        ),
+        // its remainder loop is unrolled 46 times by bound rule 5
+        // (Lamé's bound, #240)
+        expect: Expect::Lifts,
     },
     Algo {
         path: "suite::compare::sign",

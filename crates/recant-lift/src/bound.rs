@@ -41,6 +41,14 @@
 //!    rule reads neither the first guess nor the loop's exit test: it is
 //!    a guess as rules 2 and 3 are, and the bound lemma decides it.
 //!
+//! 5. **A Euclid step.** Two phis `u`, `v` of the header that every back
+//!    edge gives as `v` and `u % v` (`urem`): Euclid's algorithm, whose
+//!    remainder steps on `w`-bit words are at most `n - 1` for `F(n)` the
+//!    largest Fibonacci number below `2^w` (Lamé; 46 for 32 bits, at the
+//!    pair `(F(46), F(47))`). Each iteration takes one remainder, so the
+//!    guess is `n - 1` iterations. It is a guess, and the bound lemma
+//!    decides it.
+//!
 //! Anything else has no bound the lifter can state, and the loop is
 //! refused.
 
@@ -58,6 +66,51 @@ pub(crate) fn bound(f: &Function, lp: &Loop) -> Option<usize> {
         .or_else(|| shifted(f, lp).map(|(_, n)| n).min())
         .or_else(|| inner(f, lp))
         .or_else(|| newton(f, lp))
+        .or_else(|| euclid(f, lp))
+}
+
+/// Rule 5: a header phi pair each back edge gives as a Euclid step.
+fn euclid(f: &Function, lp: &Loop) -> Option<usize> {
+    let header = &f.blocks[lp.header];
+    let from = |p: &crate::llvm::Phi, l: usize| {
+        p.incoming
+            .iter()
+            .find(|(_, from)| *from == f.blocks[l].label)
+            .map(|(o, _)| o.clone())
+    };
+    let rem = |n: &str| {
+        lp.blocks
+            .iter()
+            .flat_map(|&b| &f.blocks[b].insts)
+            .find(|i| i.name == n)
+            .map(|i| i.op.clone())
+    };
+    let step = |u: &crate::llvm::Phi, v: &crate::llvm::Phi| {
+        let (pu, pv) = (
+            Operand::Local(u.name.clone()),
+            Operand::Local(v.name.clone()),
+        );
+        u.width == v.width
+            && !lp.latches.is_empty()
+            && lp.latches.iter().all(|&l| {
+                from(u, l) == Some(pv.clone())
+                    && matches!(from(v, l), Some(Operand::Local(r))
+                        if rem(&r) == Some(Op::Div(Div::Urem, pu.clone(), pv.clone())))
+            })
+    };
+    let pair = header.phis.iter().find_map(|u| {
+        header
+            .phis
+            .iter()
+            .find(|v| v.name != u.name && step(u, v))
+            .map(|v| v.width)
+    })?;
+    // the index of the largest Fibonacci number below 2^w
+    let (mut a, mut b, mut n) = (0u64, 1u64, 1usize);
+    while a + b < 1u64 << pair {
+        (a, b, n) = (b, a + b, n + 1);
+    }
+    Some(n - 1)
 }
 
 /// Rule 4: a header phi each back edge gives as a Newton step for its

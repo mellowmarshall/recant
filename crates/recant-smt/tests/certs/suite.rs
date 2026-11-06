@@ -14,7 +14,7 @@
 use crate::rewrite::certs;
 use crate::support::suite::{Algo, Expect, algo, algos, sweep};
 use crate::support::suite_vectors::vectors;
-use crate::support::{Accepted, LIMIT, accepted, prove, z3};
+use crate::support::{Accepted, LIMIT, SIM_FIRST, accepted, prove, z3};
 use recant_backend::exec::Outcome as Emu;
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::FUEL;
@@ -37,7 +37,8 @@ fn name(a: &Algo) -> String {
 /// One claim about an accepted algorithm, in its two forms: the whole-run
 /// certificate (only for loop-free IR and R-MIR) and the simulation
 /// certificate (any program). The whole-run form is tried first; the
-/// simulation form when it has none or Z3 does not decide it.
+/// simulation form when it has none or Z3 does not decide it (the claims
+/// of [`SIM_FIRST`]: the other way round).
 struct Forms {
     whole: Option<Certificate>,
     sim: Certificate,
@@ -304,6 +305,16 @@ const UNDECIDED: &[(&str, Claim)] = &[
     ("suite::arith::fix16_div", Claim::BackendBackSim),
 ];
 
+/// Is `c`'s simulation form tried before its whole-run form
+/// ([`SIM_FIRST`])?
+fn sim_first(c: &Forms) -> bool {
+    c.whole.as_ref().is_some_and(|w| {
+        SIM_FIRST
+            .iter()
+            .any(|(n, k, _)| *n == w.name && *k == w.claim)
+    })
+}
+
 /// Every claim of every accepted algorithm is proved, in the whole-run
 /// form or, when Z3 does not decide that one (or there is none), in the
 /// simulation form; the [`UNDECIDED`] ones are only checked to exist here
@@ -316,49 +327,62 @@ fn suite_lift_and_backend_certificates() {
     let z3 = z3();
     // each algorithm's claims built when it is proved (the unrolled ones
     // are large); the algorithms at once (#194), but those with an
-    // undecided claim last and one at a time (their queries are the
-    // largest, and the memory they leave behind is the test's peak)
+    // undecided claim last and one at a time (their claims are the largest
+    // to build; the listed ones are not run here, so only their lift is)
     let has_undecided = |x: &&Accepted| UNDECIDED.iter().any(|(p, _)| *p == x.algo.path);
     let (late, early): (Vec<&Accepted>, Vec<&Accepted>) = all.iter().partition(has_undecided);
     let one = |x: &&Accepted| {
-        let (mut by_sim, mut undecided, mut total) = (Vec::new(), Vec::new(), 0);
-        for c in claims(&[*x], Which::All).0 {
-            let c = &c;
-            total += 1;
+        let cs = claims(&[*x], Which::All).0;
+        // an algorithm's claims at once too (#220), read in their order:
+        // `None` for a listed one, else whether the simulation form proved it
+        let by = recant_smt::cert_par::each(&cs, |c| {
             let listed = UNDECIDED
                 .iter()
                 .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
             if listed {
                 // not run here: it proves nothing, and its queries need not
                 // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided)
-                undecided.push(format!("{} {:?}", c.sim.name, c.sim.claim));
-                continue;
+                return None;
             }
-            if c.whole.as_ref().is_some_and(|w| proved(&z3, w, all)) {
-                continue;
+            let whole = || c.whole.as_ref().is_some_and(|w| proved(&z3, w, all));
+            let sim = || proved(&z3, &c.sim, all);
+            // either form, proved, proves the claim; the order is only cost
+            // (support::SIM_FIRST)
+            let (ok, by_sim) = match sim_first(c) {
+                true if sim() => (true, true),
+                true => (whole(), false),
+                false if whole() => (true, false),
+                false => (sim(), true),
+            };
+            assert!(ok, "{}: neither form proved", c.sim.name);
+            Some(by_sim)
+        });
+        let (mut by_sim, mut undecided) = (Vec::new(), Vec::new());
+        for (c, b) in cs.iter().zip(by) {
+            match b {
+                None => undecided.push(format!("{} {:?}", c.sim.name, c.sim.claim)),
+                Some(true) => by_sim.push(c.sim.name.clone()),
+                Some(false) => {}
             }
-            assert!(
-                proved(&z3, &c.sim, all),
-                "{}: neither form proved",
-                c.sim.name
-            );
-            by_sim.push(c.sim.name.clone());
         }
-        (by_sim, undecided, total)
+        let firsts = cs.iter().filter(|c| sim_first(c)).count();
+        (by_sim, undecided, cs.len(), firsts)
     };
     let mut parts = recant_smt::cert_par::each(&early, one);
     parts.extend(late.iter().map(one));
-    let (mut by_sim, mut undecided, mut total) = (Vec::new(), Vec::new(), 0);
-    for (s, u, t) in parts {
+    let (mut by_sim, mut undecided, mut total, mut firsts) = (Vec::new(), Vec::new(), 0, 0);
+    for (s, u, t, f) in parts {
         by_sim.extend(s);
         undecided.extend(u);
         total += t;
+        firsts += f;
     }
     assert_eq!(
         undecided.len(),
         UNDECIDED.len(),
         "every listed claim exists"
     );
+    assert_eq!(firsts, SIM_FIRST.len(), "every SIM_FIRST claim exists");
     println!(
         "suite: {} claims proved, {} of them in the simulation form: {by_sim:?}; undecided: {undecided:?}",
         total - undecided.len(),

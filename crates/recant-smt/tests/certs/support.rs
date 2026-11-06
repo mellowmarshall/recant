@@ -188,6 +188,25 @@ pub const EXACT_FIRST: &[(&str, Claim, &str)] = &[(
     "its exact form proves in 0.04 s (rlimit 35,982), its abstract form in about 119 s at the long limit",
 )];
 
+/// The suite's claims whose simulation form is tried before their
+/// whole-run form (#220): the whole-run form is undecided at the rlimit,
+/// and the simulation form proves. Either form, proved, proves the claim,
+/// and the whole-run form is still tried where the simulation form is
+/// not proved, so only the order, so the cost, changes. By the whole-run
+/// certificate's name and claim, with why (measured cold, #220).
+pub const SIM_FIRST: &[(&str, Claim, &str)] = &[
+    (
+        "suite suite::bits::nlz",
+        Claim::BackendBack,
+        "its whole-run form is undecided (sat, unknown) after 33.7 s; its simulation form proves in 0.36 s (rlimit 987)",
+    ),
+    (
+        "suite suite::bits::ilog2",
+        Claim::BackendBack,
+        "its whole-run form is undecided (sat, unknown) after 36.1 s; its simulation form proves in 0.13 s (rlimit 1,011)",
+    ),
+];
+
 /// Decide `c` as [`cert::prove`] does, but with the long limit when it is
 /// in [`LONG`], and its exact form first when it is in [`EXACT_FIRST`].
 pub fn prove(z3: &Z3, c: &Certificate) -> Result<Verdict, String> {

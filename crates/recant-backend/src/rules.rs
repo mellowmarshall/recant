@@ -30,7 +30,10 @@ pub enum Meaning {
     /// literal in an instance, a free word in the rule's lemma (recant-smt
     /// `backend_consts`).
     Update(UpdateOp, fn(Expr) -> Expr),
-    /// `d ^= a` shifted by `k` (R-MIR shifts by a number, so `k` is one).
+    /// `d ^= a` shifted by `k`. R-MIR shifts by a number: for the literal
+    /// `k` of an instance, the shift by it; for any other `k` (a free word
+    /// in the rule's lemma, recant-smt `backend_consts`), the 32 shifts by
+    /// a number, each kept where `k` is that number ([`shifted_by`]).
     Shift(ShiftOp),
     /// `d := -d` (no R-MIR update: half of `x -= y * z`).
     Negate,
@@ -44,14 +47,34 @@ pub enum Meaning {
 impl Meaning {
     /// `d op= e` for the immediate `k`, an expression (the literal of an
     /// instance, or a free word in a lemma); `None` for a meaning that is
-    /// no update, and for a shift by a `k` that is not a literal.
+    /// no update.
     pub fn update(&self, k: Expr) -> Option<(UpdateOp, Expr)> {
         match (*self, k) {
             (Meaning::Update(op, e), k) => Some((op, e(k))),
             (Meaning::Shift(op), Expr::Lit(n)) => Some((UpdateOp::Xor, Expr::Shift(op, val(0), n))),
+            (Meaning::Shift(op), k) => Some((UpdateOp::Xor, shifted_by(op, k))),
             _ => None,
         }
     }
+}
+
+/// `a` (`Value(0)`) shifted by the word `k`, in R-MIR, whose shift amount
+/// is a number: the `|` of the 32 products `(k == n) * (a shifted by n)`,
+/// n below 32. For every word `k` exactly one factor `k == n` is 1 when
+/// `k` < 32, and none is when `k` ≥ 32, so its value is `a` shifted by `k`
+/// (R-MIR's shift by 32 or more is 0).
+pub fn shifted_by(op: ShiftOp, k: Expr) -> Expr {
+    (0..32)
+        .map(|n| {
+            let is = Expr::Bin(BinOp::Eq, Box::new(k.clone()), Box::new(Expr::Lit(n)));
+            Expr::Bin(
+                BinOp::Mul,
+                Box::new(is),
+                Box::new(Expr::Shift(op, val(0), n)),
+            )
+        })
+        .reduce(|x, y| Expr::Bin(BinOp::Or, Box::new(x), Box::new(y)))
+        .expect("32 shifts")
 }
 
 /// One lowering rule.

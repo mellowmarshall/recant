@@ -152,8 +152,8 @@ fn cases(s: &mut Script) -> Vec<Built> {
             name,
             s,
             &|w| {
-                let t = w.rotate(&vx, left, 7);
-                (w.rotate(&t, !left, 7), some(&vx))
+                let t = w.rotate(&vx, left, &Val::C(7));
+                (w.rotate(&t, !left, &Val::C(7)), some(&vx))
             },
             rot(&rot(&x, left, 7), !left, 7),
         );
@@ -359,8 +359,8 @@ fn cases(s: &mut Script) -> Vec<Built> {
         "rotl(rotl(x,7),7)",
         s,
         &|w| {
-            let t = w.rotate(&vx, true, 7);
-            (w.rotate(&t, true, 7), None)
+            let t = w.rotate(&vx, true, &Val::C(7));
+            (w.rotate(&t, true, &Val::C(7)), None)
         },
         rot(&rot(&x, true, 7), true, 7),
     );
@@ -368,8 +368,8 @@ fn cases(s: &mut Script) -> Vec<Built> {
         "rotr(rotl(x,7),8)",
         s,
         &|w| {
-            let t = w.rotate(&vx, true, 7);
-            (w.rotate(&t, false, 8), None)
+            let t = w.rotate(&vx, true, &Val::C(7));
+            (w.rotate(&t, false, &Val::C(8)), None)
         },
         rot(&rot(&x, true, 7), false, 8),
     );

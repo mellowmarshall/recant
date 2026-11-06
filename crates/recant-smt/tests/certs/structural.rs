@@ -8,7 +8,7 @@ use crate::proofs::prove_all;
 use crate::support::{Built, compiled_examples, compiled_lifted};
 use recant_backend::rules::{Inst, Meaning, RULES, Rule, rule};
 use recant_backend::{At, Step};
-use recant_mir::ir::{BinOp, Expr, UpdateOp, Value};
+use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
 use recant_mir::wf;
 use recant_smt::backend_rules::{lemma, lemma_with};
 use recant_smt::backend_struct::{Report, check, check_steps};
@@ -151,8 +151,10 @@ fn backend_rule_lemmas_are_proved() {
 /// A wrong rule is refuted by its lemma:
 /// `ANDX` code with `ORX`'s meaning, `ADD` code with `SUB`'s, `rotlv` code
 /// (a rotation by a register) with a right rotation, `not` code that
-/// also changes a data word, and two general rules (a free `k`) with a
-/// wrong meaning.
+/// also changes a data word, four general rules (a free `k`) with a
+/// wrong meaning: `xori`, `xorhi`, and a shift and a rotation the other
+/// way (#252), and `exch` code (a free address, #252) at the word above
+/// its address, or that also changes that word.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn wrong_backend_rules_are_refuted() {
@@ -205,6 +207,28 @@ fn wrong_backend_rules_are_refuted() {
     let mut xorhi = *rule("xorhi").expect("in the table");
     xorhi.meaning = Meaning::Update(UpdateOp::Xor, |k| k);
     wrongs.push(("xorhi", vec![r(1)], xorhi));
+    // a free shift amount (#252): `sllx` code with a right shift, `rotl`
+    // code with a right rotation
+    let mut sllx = *rule("sllx").expect("in the table");
+    sllx.meaning = Meaning::Shift(ShiftOp::Right);
+    wrongs.push(("sllx", vec![r(1), r(2)], sllx));
+    let mut rotl = *rule("rotl").expect("in the table");
+    rotl.meaning = Meaning::Update(UpdateOp::Rotr, |k| k);
+    wrongs.push(("rotl", vec![r(1)], rotl));
+    // `exch` at a free address (#252): code that swaps with the word above
+    // its address, and code that also changes that word
+    let mut exch = *rule("exch").expect("in the table");
+    exch.code = &["ADDI {a}, 1", "EXCH {d}, [{a}]", "ADDI {a}, -1"];
+    wrongs.push(("exch", vec![r(1), r(2)], exch));
+    exch.code = &[
+        "EXCH {d}, [{a}]",
+        "ADDI {a}, 1",
+        "EXCH {d}, [{a}]",
+        "XORI {d}, 1",
+        "EXCH {d}, [{a}]",
+        "ADDI {a}, -1",
+    ];
+    wrongs.push(("exch", vec![r(1), r(2)], exch));
     for (name, regs, wrong) in wrongs {
         let i = Inst::of(name, regs, 0);
         let c = lemma_with(&wrong, &i).expect("built");
@@ -308,10 +332,12 @@ fn the_renaming_check_passes_real_instances_and_refuses_near_misses() {
     println!("refused: a register not renamed: {e}");
 }
 
-/// The immediate check (#237, `backend_consts`): `xori`, `xorhi` and
-/// `addi` are general (one lemma for every `k`), the shifts, rotations
-/// and `exch` are not; every real instance passes; and a wrong immediate,
-/// an immediate out of the range, and a wrong rule are refused.
+/// The immediate check (#237, #252, `backend_consts`): `xori`, `xorhi`,
+/// `addi`, the shifts and the rotations are general (one lemma for every
+/// `k`), `exch` is not (its address is free in its lemma, but is no
+/// field: #252); every real instance passes; and a wrong immediate or
+/// amount, one out of the range, an `exch` address out of its lemma's
+/// range, and a wrong rule are refused.
 #[test]
 fn the_immediate_check_passes_real_instances_and_refuses_near_misses() {
     use recant_smt::backend_consts::{filled, holes, instance};
@@ -325,17 +351,18 @@ fn the_immediate_check_passes_real_instances_and_refuses_near_misses() {
         let rl = rule(name).expect("in the table");
         holes(rl, &inst(name, regs, 0)).expect("read").is_some()
     };
-    for name in ["xori", "xorhi", "addi"] {
-        assert!(general(name, &[1]), "{name}: not general");
-    }
     for (name, regs) in [
-        ("sllx", &[1, 2][..]),
+        ("xori", &[1][..]),
+        ("xorhi", &[1]),
+        ("addi", &[1]),
+        ("sllx", &[1, 2]),
         ("srlx", &[1, 2]),
         ("rotl", &[1]),
         ("rotr", &[1]),
-        ("exch", &[1, 2]),
-        ("andx", &[1, 2, 3]),
     ] {
+        assert!(general(name, regs), "{name}: not general");
+    }
+    for (name, regs) in [("exch", &[1, 2][..]), ("andx", &[1, 2, 3])] {
         assert!(!general(name, regs), "{name}: general");
     }
     let mut seen = BTreeSet::new();
@@ -353,14 +380,16 @@ fn the_immediate_check_passes_real_instances_and_refuses_near_misses() {
         seen.len()
     );
     // the range's ends pass: unsigned for `xori`, signed for `addi`
-    for (name, k) in [
-        ("xori", 0xffff),
-        ("xorhi", 0x8000),
-        ("addi", -32768i32 as u32),
+    for (name, regs, k) in [
+        ("xori", &[1][..], 0xffff),
+        ("xorhi", &[1], 0x8000),
+        ("addi", &[1], -32768i32 as u32),
+        ("sllx", &[1, 2], 31),
+        ("rotr", &[1], 31),
     ] {
-        let c = inst(name, &[1], k);
+        let c = inst(name, regs, k);
         let got = instance(rule(name).expect("in the table"), &c);
-        assert_eq!(got, Ok(inst(name, &[1], 0)), "{name} k={k}");
+        assert_eq!(got, Ok(inst(name, regs, 0)), "{name} k={k}");
     }
     let refused = |what: &str, got: Result<(), String>| match got {
         Ok(()) => panic!("{what}: passed"),
@@ -386,6 +415,27 @@ fn the_immediate_check_passes_real_instances_and_refuses_near_misses() {
         "xori k sign-extended",
         filled(&w0, &wx, &hs, 0xffff_8000, false),
     );
+    // a shift amount (#252): a wrong one, and one past the 5-bit field
+    let sllx = rule("sllx").expect("in the table");
+    let hs = holes(sllx, &inst("sllx", &[1, 2], 0))
+        .expect("read")
+        .expect("general");
+    let w0 = words(&inst("sllx", &[1, 2], 0)).expect("words");
+    let w3 = words(&inst("sllx", &[1, 2], 3)).expect("words");
+    refused("a wrong amount", filled(&w0, &w3, &hs, 4, false));
+    refused("an amount past the field", filled(&w0, &w3, &hs, 35, false));
+    let got = instance(sllx, &inst("sllx", &[1, 2], 32)).map(|_| ());
+    refused("sllx k=32, out of the range", got);
+    // `exch`'s address: 1 .. 2^31 (#252)
+    let exch = rule("exch").expect("in the table");
+    for k in [1, (1 << 31) - 1] {
+        let got = instance(exch, &inst("exch", &[1, 2], k));
+        assert_eq!(got, Ok(inst("exch", &[1, 2], 0)), "exch k={k}");
+    }
+    for k in [0, 1 << 31] {
+        let got = instance(exch, &inst("exch", &[1, 2], k)).map(|_| ());
+        refused(&format!("exch k={k}, out of the range"), got);
+    }
     let (wa, wo) = (
         words(&inst("andx", &[1, 2, 3], 0)).expect("words"),
         words(&inst("orx", &[1, 2, 3], 0)).expect("words"),

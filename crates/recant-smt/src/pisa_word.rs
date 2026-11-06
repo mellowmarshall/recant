@@ -31,7 +31,7 @@ pub fn sext16(v: u32) -> u32 {
 }
 
 /// A field of one program word whose bits are a term: a 32-bit word below
-/// 2^width, the field's width (a rule lemma's immediate,
+/// 2^width, the field's width (a rule lemma's immediate or shift amount,
 /// `backend_consts`). The step reads it as it reads the field
 /// (`pisa_step`); a step that reads it otherwise is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -312,35 +312,52 @@ impl<'s> Words<'s> {
         w
     }
 
-    /// `v << k` (`left`) or `v >> k` (logical), `k` < 32 (`shlk`, `shrk`).
-    pub fn shift(&mut self, v: &Val, left: bool, k: u32) -> Val {
-        match (v, left) {
-            (_, _) if k == 0 => v.clone(),
-            (Val::C(x), true) => Val::C(x << k),
-            (Val::C(x), false) => Val::C(x >> k),
-            (Val::T(t), true) => self.def(&app("bvshl", &[t, &lit(32, u64::from(k))])),
-            (Val::T(t), false) => self.def(&app("bvlshr", &[t, &lit(32, u64::from(k))])),
+    /// `v << k` (`left`) or `v >> k` (logical), `k` < 32 (`shlk`, `shrk`):
+    /// a number, or a term below 32 (a free `sh` field, [`Free`]).
+    pub fn shift(&mut self, v: &Val, left: bool, k: &Val) -> Val {
+        let f = if left { "bvshl" } else { "bvlshr" };
+        match (v, k) {
+            (_, Val::C(0)) => v.clone(),
+            (Val::C(x), Val::C(k)) if left => Val::C(x << k),
+            (Val::C(x), Val::C(k)) => Val::C(x >> k),
+            _ => self.def(&app(f, &[&v.term(), &k.term()])),
         }
     }
 
-    /// `v` rotated left (`left`) or right by `k` < 32 (`rotlk`, `rotrk`).
-    pub fn rotate(&mut self, v: &Val, left: bool, k: u32) -> Val {
+    /// `v` rotated left (`left`) or right by `k` < 32 (`rotlk`, `rotrk`):
+    /// a number, or a term below 32 (a free `sh` field, [`Free`]).
+    pub fn rotate(&mut self, v: &Val, left: bool, k: &Val) -> Val {
         let (this, back) = if left { ('l', 'r') } else { ('r', 'l') };
-        if let Some(x) = self.undone(this, v, &Val::C(k)) {
+        if let Some(x) = self.undone(this, v, k) {
             return x;
         }
         let w = self.rotated(v, left, k);
-        self.remember(back, &w, &Val::C(k), v);
+        self.remember(back, &w, k, v);
         w
     }
 
-    fn rotated(&mut self, v: &Val, left: bool, k: u32) -> Val {
-        match (v, left) {
-            (_, _) if k == 0 => v.clone(),
-            (Val::C(x), true) => Val::C(x.rotate_left(k)),
-            (Val::C(x), false) => Val::C(x.rotate_right(k)),
-            (Val::T(t), true) => self.def(&format!("((_ rotate_left {k}) {t})")),
-            (Val::T(t), false) => self.def(&format!("((_ rotate_right {k}) {t})")),
+    fn rotated(&mut self, v: &Val, left: bool, k: &Val) -> Val {
+        match (v, k) {
+            (_, Val::C(0)) => v.clone(),
+            (Val::C(x), Val::C(k)) if left => Val::C(x.rotate_left(*k)),
+            (Val::C(x), Val::C(k)) => Val::C(x.rotate_right(*k)),
+            (Val::T(t), Val::C(k)) if left => self.def(&format!("((_ rotate_left {k}) {t})")),
+            (Val::T(t), Val::C(k)) => self.def(&format!("((_ rotate_right {k}) {t})")),
+            // by a term n < 32: the bits moved by n and by 32 - n (a shift
+            // by 32 is 0, so n = 0 gives `v`)
+            _ => {
+                let (v, n) = (v.term(), k.term());
+                let (there, wrap) = if left {
+                    ("bvshl", "bvlshr")
+                } else {
+                    ("bvlshr", "bvshl")
+                };
+                let rest = app("bvsub", &[&lit(32, 32), &n]);
+                self.def(&app(
+                    "bvor",
+                    &[&app(there, &[&v, &n]), &app(wrap, &[&v, &rest])],
+                ))
+            }
         }
     }
 

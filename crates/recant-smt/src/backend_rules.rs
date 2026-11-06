@@ -9,7 +9,8 @@
 //! renamed ([`crate::backend_rename`]), and for a general rule a free
 //! immediate ([`crate::backend_consts`]: the lemma does not read the
 //! instance's `k`; the immediate is a free word `k` with its range as a
-//! premise and the template's immediate fields its low bits). Its code is
+//! premise and the template's immediate or shift fields its low bits; for
+//! `exch`, its address is base + 1 for a free base). Its code is
 //! placed at [`BASE`], not 0, so a relative branch inside it (`rotlv`'s
 //! `BNZ`/`CBNZ`) is proved where code really sits: away from index 0.
 //!
@@ -18,15 +19,18 @@
 //! `c` 0), the run reaches the code's end (its `HALT`, BR 0) on every path,
 //! with `d` (for `swap`, `d` and `a`; for `exch`, `d` and the data word) as
 //! the meaning says and every other register, the temporaries included,
-//! and every other data word unchanged. The machine has two data words
-//! (an `exch`: its address + 1), all free: code that reaches past them stops with `TMem`, so its lemma
-//! fails. A template names no register but its roles' ([`words`]).
+//! and every other data word unchanged. The machine has two data words,
+//! both free: code that reaches past them stops with `TMem`, so its lemma
+//! fails. An `exch`'s machine has word 0 free and, above a free base, its
+//! address word and the next free ([`crate::backend_consts`]). A template
+//! names no register but its roles' ([`words`]).
 
 use crate::backend_consts::{self as consts, holes, range};
 use crate::backend_flow::Placed;
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::{self, Image, Mach, Why};
 use crate::pisa_merge::merged;
+use crate::pisa_stack::Stack;
 use crate::pisa_word::{Val, Words as PWords};
 use crate::rmir_word::{Words, update};
 use crate::smtlib::{Script, Sort, and, app, eq, not};
@@ -73,14 +77,16 @@ pub fn lemma(i: &Inst) -> Result<Certificate, String> {
 /// The lemma of instance `i` under rule `r`: its code and its meaning
 /// (the table's rule, or a wrong one: a near miss).
 pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
-    // a general rule's immediate is free (crate::backend_consts)
+    // a general rule's immediate, and `exch`'s address, is free
+    // (crate::backend_consts)
     let holes = holes(r, i)?;
-    let name = match &holes {
-        Some(_) => format!("rule {} {:?} k free", i.rule, i.regs),
-        None => format!("rule {} {:?} k={}", i.rule, i.regs, i.k),
+    let exch = matches!(r.meaning, Meaning::Exch);
+    let name = match holes.is_some() || exch {
+        true => format!("rule {} {:?} k free", i.rule, i.regs),
+        false => format!("rule {} {:?} k={}", i.rule, i.regs, i.k),
     };
     let i = &Inst {
-        k: if holes.is_some() { 0 } else { i.k },
+        k: if holes.is_some() || exch { 0 } else { i.k },
         ..i.clone()
     };
     let halt = assemble("    HALT\n").map_err(|e| e.to_string())?;
@@ -127,25 +133,42 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
         None => Expr::Lit(i.k),
     };
     let mut m = Mach::new(BASE, start.clone());
-    // the data words: `exch`'s address (its `k`, at least 1), else 2
-    let exch = matches!(r.meaning, Meaning::Exch);
-    if exch && i.k == 0 {
-        return Err(format!("{name}: an exch at data address 0"));
-    }
-    let mem_words = if exch { i.k + 1 } else { 2 };
     let mut want: Vec<String> = start.iter().map(Val::term).collect();
-    // free words at 0, 1 and the exch address; every other word 0
+    // free data words at 0 and 1, every other word 0; for `exch`, word 0
+    // and, above a free base, its address word and the next
     let mut mem_want: BTreeMap<u32, String> = BTreeMap::new();
-    let free: BTreeSet<u32> = [0, 1, i.k.min(mem_words - 1)].into_iter().collect();
-    for a in free {
+    for a in 0..if exch { 1 } else { 2 } {
         let x = s.declare(&format!("word{a}"), Sort::Bv(32));
         inputs.push(x.clone());
         m.mem.insert(a, Val::T(x.clone()));
         mem_want.insert(a, x);
     }
+    let mut above_want: BTreeMap<u32, String> = BTreeMap::new();
+    let mem_words = match exch {
+        true => {
+            let base = s.declare("base", Sort::Bv(32));
+            inputs.push(base.clone());
+            s.assert(&consts::exch_range(&base));
+            let mut words = BTreeMap::new();
+            for k in [1, 2] {
+                let x = s.declare(&format!("above{k}"), Sort::Bv(32));
+                inputs.push(x.clone());
+                words.insert(k, Val::T(x.clone()));
+                above_want.insert(k, x);
+            }
+            m.stack = Some(Stack {
+                reg: i.regs[1].bits(),
+                base,
+                frame: 0,
+                words,
+            });
+            consts::EXCH_MEM
+        }
+        false => 2,
+    };
     match r.meaning {
         Meaning::Update(..) | Meaning::Shift(_) => {
-            let (op, e) = r.meaning.update(k).ok_or("a shift by a free k")?;
+            let (op, e) = r.meaning.update(k).ok_or("no update")?;
             for (k, v) in [(1, 0), (2, 1)] {
                 if let Some(reg) = i.regs.get(k) {
                     env.insert(Value(v), start[reg.bits() as usize].term());
@@ -166,10 +189,11 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
             want[at(1)] = start[at(0)].term();
         }
         Meaning::Exch => {
-            m.regs[at(1)] = Val::C(i.k);
-            want[at(1)] = Val::C(i.k).term();
-            want[at(0)] = mem_want[&i.k].clone();
-            mem_want.insert(i.k, start[at(0)].term());
+            // the address register: offset 1 above the base
+            m.regs[at(1)] = Val::C(1);
+            want[at(1)] = Val::C(1).term();
+            want[at(0)] = above_want[&1].clone();
+            above_want.insert(1, start[at(0)].term());
         }
     }
     want[0] = Val::C(0).term();
@@ -194,6 +218,12 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     for a in addrs {
         let got = fin.mem.get(&a).unwrap_or(&zero);
         claim.push(eq(got, mem_want.get(&a).unwrap_or(&zero)));
+    }
+    // and every word above `exch`'s base, by offset
+    let offs: BTreeSet<u32> = above_want.keys().chain(fin.stack.keys()).copied().collect();
+    for k in offs {
+        let got = fin.stack.get(&k).unwrap_or(&zero);
+        claim.push(eq(got, above_want.get(&k).unwrap_or(&zero)));
     }
     let premises = s.clone();
     s.assert_named("rule_fails", &not(&and(&claim)));

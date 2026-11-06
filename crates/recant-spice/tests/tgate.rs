@@ -9,7 +9,7 @@
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::tgate::{self, Sweep};
 use recant_spice::tgate_sweep::{self, Bench, CORNERS, FLAVORS, TEMPS, VDDS};
-use recant_spice::{devices, pex_tg};
+use recant_spice::{devices, pex_tg, tgate_cap};
 
 fn bench(flavor: Flavor, corner: &str) -> Bench {
     Bench::load(&asap7::tools_dir(), flavor, corner).expect("bench")
@@ -274,9 +274,14 @@ fn cell_tgs_and_their_contacts() {
         for flavor in FLAVORS {
             let (cell, g) = pex_tg::reference(&t, flavor, nfin).expect("reference TG");
             println!(
-                "{cell}: {} / {} nfin {nfin}, nets {:?}, R_np {:.2?} Ω",
-                g.nmos.0, g.pmos.0, g.nets, g.r_np
+                "{cell}: {} / {} nfin {nfin}, nets {:?}, R_np {:.2?} Ω, C_net {:.4?} fF",
+                g.nmos.0,
+                g.pmos.0,
+                g.nets,
+                g.r_np,
+                g.c_net.map(|c| c * 1e15)
             );
+            assert!(g.c_net.iter().all(|&c| c > 0.01e-15 && c < 2e-15));
             assert!(cell.starts_with(base));
             let floor = if nfin == 1 { 2.0 * 19.37 } else { 10.0 };
             assert!(g.r_np.iter().all(|&r| r > floor && r < 500.0));
@@ -297,4 +302,41 @@ fn cell_tgs_and_their_contacts() {
         100.0 * up
     );
     assert!(up > 0.0 && up < 0.05);
+}
+
+/// (h) The TG's own output capacitance (issue #94, [`tgate_cap`]) is a
+/// capacitance: the same at 1 and 10 MHz within 0.1% (observed: equal to
+/// the printed digits), and
+/// it scales with the fins: the 3-fin cell TG's is 2 to 3.5 times the
+/// 1-fin's (observed 2.82–3.07×;
+/// LVT TT 25 °C, 0.70 V, both sides, V_in at 0, Vdd/2, Vdd).
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
+fn tg_output_capacitance() {
+    let t = asap7::tools_dir();
+    let b = bench(Flavor::Lvt, "TT");
+    let temp = b.liberty_temp();
+    let tools = &b.tools.tools;
+    let big = pex_tg::reference(&t, Flavor::Lvt, 3).expect("3-fin").1.tg();
+    for side in [0, 1] {
+        for v in [0.0, 0.35, 0.70] {
+            let c1 = tgate_cap::run(tools, &b.tg, 0.70, temp, v, side).expect("1 fin");
+            let deck = tgate_cap::deck(tools, &b.tg, 0.70, temp, v, side)
+                .replace("ac lin 1 1000000 1000000", "ac lin 1 10000000 10000000")
+                .replace("(2*pi*1000000)", "(2*pi*10000000)");
+            let out = recant_spice::ngspice::run(&tools.ngspice, &tools.lib_dir, &deck)
+                .expect("10 MHz run");
+            let c10 = recant_spice::ngspice::values(&out)["c_out"];
+            let c3 = tgate_cap::run(tools, &big, 0.70, temp, v, side).expect("3 fins");
+            println!(
+                "side {side}, V_in {v}: 1 fin {:.4} fF (10 MHz {:+.2e}), 3 fins {:.4} fF ({:.2}×)",
+                c1 * 1e15,
+                c10 / c1 - 1.0,
+                c3 * 1e15,
+                c3 / c1
+            );
+            assert!((c10 / c1 - 1.0).abs() < 1e-3);
+            assert!(c3 / c1 > 2.0 && c3 / c1 < 3.5);
+        }
+    }
 }

@@ -20,7 +20,7 @@ use recant_spice::tgate_sweep::{
     self, Bench, COLLAPSE_FACTOR, CORNERS, CaseResult, FLAVORS, TEMPS, VDDS,
 };
 use recant_spice::tgate_tau::{self, BARE, FIT, LVT_TT, Row, Values};
-use recant_spice::{s2lal_load, threshold};
+use recant_spice::{s2lal_load, tgate_cap, threshold};
 
 /// Absolute on-resistance levels the report lists the lowest supply for,
 /// ohms (reporting levels, not targets).
@@ -102,7 +102,10 @@ const TAU_HEAD: &str = "T-gate sweep summary (issue #94): real ngspice output of
 Each row: one flavor and corner at its Liberty temperature and Vdd 0.70 V. shift = fit: the \
 case's own dvtshift pair (Case::fit); lvt_tt: the #86 LVT TT pair. tg: the reference cell of \
 the TG (contacts from its PEX networks, R_np/2 per device and node), or bare 1-fin devices.\n\
-r_on over the signal swing V_in 0..Vdd; c_load: one S2LAL buffer (3 one-fin gates). \
+r_on over the signal swing V_in 0..Vdd. Load = c_gates (one S2LAL buffer, 3 one-fin gates) + \
+c_device (the TG's own output capacitance, .ac, largest at V_in 0, Vdd/2, Vdd) + c_net (the \
+node's extracted capacitance in the reference cell), on the TG side with the larger \
+c_device + c_net; no wiring between stages (#17). lvt_tt rows: gate-only load, as in #86. \
 Do not edit: rerun the sweep; scripts/generate/all.sh reads this file.";
 
 /// Run every flavor, corner and TG size, and the summary rows.
@@ -112,7 +115,7 @@ fn run(t: &Path) -> Result<(Vec<Size>, Vec<Row>), String> {
     let mut sizes: Vec<Size> = Vec::new();
     let mut rows = Vec::new();
     for flavor in FLAVORS {
-        let c_load = s2lal_load::BUFFER_GATES as f64 * s2lal_load::gate_cap(t, flavor, 3)?;
+        let c_gates = s2lal_load::BUFFER_GATES as f64 * s2lal_load::gate_cap(t, flavor, 3)?;
         for corner in CORNERS {
             let case = Case::load(t, flavor, corner)?;
             let shift = case.fit()?;
@@ -132,19 +135,41 @@ fn run(t: &Path) -> Result<(Vec<Size>, Vec<Row>), String> {
                     sizes[k].cases.push(tgate_sweep::run_case(&b, temp, &VDDS)?);
                 }
                 let name = sizes[k].cell.clone();
-                rows.push(summary_row(&b, FIT, &name, c_load)?);
+                rows.push(summary_row(&b, FIT, &name, c_gates, Some(tg.c_net))?);
             }
             let before = Bench::lvt_tt_bare(t, flavor, corner)?;
-            rows.push(summary_row(&before, LVT_TT, BARE, c_load)?);
+            rows.push(summary_row(&before, LVT_TT, BARE, c_gates, None)?);
         }
     }
     Ok((sizes, rows))
 }
 
 /// The summary row of bench `b` at its Liberty temperature and
-/// [`tgate_tau::VDD`].
-fn summary_row(b: &Bench, shift: &str, tg: &str, c_load: f64) -> Result<Row, String> {
+/// [`tgate_tau::VDD`]. With the cell's net capacitances `c_net` the load
+/// adds the TG's own capacitance and the net's on the output side (the
+/// side with the larger sum); without, it is the gate-only #86 load.
+fn summary_row(
+    b: &Bench,
+    shift: &str,
+    tg: &str,
+    c_gates: f64,
+    c_net: Option<[f64; 2]>,
+) -> Result<Row, String> {
     let temp = b.liberty_temp();
+    let (c_device, c_node) = match c_net {
+        Some(net) => {
+            let mut best = (0.0, 0.0);
+            for (side, cn) in net.iter().enumerate() {
+                let cd =
+                    tgate_cap::max_over_swing(&b.tools.tools, &b.tg, tgate_tau::VDD, temp, side)?;
+                if cd + cn > best.0 + best.1 {
+                    best = (cd, *cn);
+                }
+            }
+            best
+        }
+        None => (0.0, 0.0),
+    };
     let c = b.run(&b.sweep(tgate_tau::VDD, temp))?;
     let m = tgate_sweep::summary(&c);
     let g_max = c.chain[0].iter().copied().fold(0.0, f64::max);
@@ -154,7 +179,7 @@ fn summary_row(b: &Bench, shift: &str, tg: &str, c_load: f64) -> Result<Row, Str
         shift: b.shift,
         contact: b.tg.contact,
         r_on: (1.0 / g_max, m.r_mid, m.worst[0].r),
-        c_load,
+        c_load: (c_gates, c_device, c_node),
     };
     Ok(tgate_tau::row(b.flavor.lib(), &b.corner, shift, tg, &v))
 }
@@ -197,8 +222,12 @@ corner-temperature pairs use the models outside their library's characterization
 R_on exceeds {COLLAPSE_FACTOR}× the same case's value at 0.70 V (log-interpolated crossing \
 in brackets).\n\n\
 ## τ_stage = R_on · C_load per case (Liberty temperature, Vdd {:.2} V)\n\n\
-C_load: one S2LAL buffer (3 one-fin gates; no wire). #86: the LVT TT shifts on every case and \
-bare 1-fin devices. ΔR_on max: this row's highest R_on against #86's.\n\n{}",
+C_load = gates (one S2LAL buffer, 3 one-fin gates) + device (the TG's own capacitance on its \
+output node, largest over the swing) + net (the node's extracted capacitance in the reference \
+cell); NO wiring between stages (#17). The 3-fin rows use the same 3-gate fan-out: they are \
+not a speed-up, since a 3-fin TG serves larger loads. Split bound: the contact split puts each \
+device within ±R_np/2 per net of the value used. #86: the LVT TT shifts on every case, bare \
+1-fin devices and the gate-only load. ΔR_on max: this row's highest R_on against #86's.\n\n{}",
         cells.join(", "),
         sweep.dv * 1e3,
         sweep.step * 1e3,

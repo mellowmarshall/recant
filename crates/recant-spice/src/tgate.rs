@@ -119,7 +119,15 @@ fn parts(s: &Sweep) -> Vec<Part> {
 /// The TG devices of `p` between nodes `x` and `y` (drain toward `x` unless
 /// `swap`), named after `name`, each device behind its own contact
 /// resistors (none where the contact is 0).
-fn tg(p: &Tg, name: &str, x: &str, y: &str, swap: bool, nmos: bool, pmos: bool) -> String {
+pub(crate) fn tg(
+    p: &Tg,
+    name: &str,
+    x: &str,
+    y: &str,
+    swap: bool,
+    nmos: bool,
+    pmos: bool,
+) -> String {
     let mut out = String::new();
     let devs = [
         (nmos, &p.nmos, "n", "vdd", "0"),

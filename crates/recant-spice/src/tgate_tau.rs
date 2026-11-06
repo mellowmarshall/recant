@@ -9,11 +9,23 @@
 //! of the 1-fin cell TG into `crates/recant-sim/src/presets_tgate.rs`, so
 //! no value is copied by hand (PLAYBOOK §4).
 //!
-//! **Load.** One S2LAL buffer, [`s2lal_load::BUFFER_GATES`] 1-fin gates
-//! (a rail of the buffer drives the two T-gates' devices and one hold
-//! device), each the flavor's INVx1 pin capacitance over its fins
-//! ([`s2lal_load::gate_cap`]); no wire capacitance (#17). τ_stage over the
-//! swing runs from the lowest to the highest R_on times that load.
+//! **Load.** `C_load = C_gates + C_device + C_net` on the TG's output node:
+//!
+//! - `C_gates`: one S2LAL buffer, [`s2lal_load::BUFFER_GATES`] 1-fin gates
+//!   (a rail of the buffer drives the two T-gates' devices and one hold
+//!   device), each the flavor's INVx1 pin capacitance over its fins
+//!   ([`s2lal_load::gate_cap`]);
+//! - `C_device`: the TG's own capacitance on that node (junction, overlap,
+//!   channel; [`crate::tgate_cap`]), the largest over the signal swing;
+//! - `C_net`: the node's extracted capacitance in the reference cell
+//!   ([`crate::pex_tg::CellTg::c_net`]): the cell-internal wiring only.
+//!
+//! The output node is the TG side with the larger `C_device + C_net`. No
+//! wiring between stages (#17): `recant-sim` keeps that part separate. The
+//! 3-fin rows use the same 3-gate fan-out; they are not a speed-up, since a
+//! 3-fin TG is used where the load is larger. τ_stage over the swing runs
+//! from the lowest to the highest R_on times `C_load`. The #86 rows keep
+//! the gate-only load of that configuration (`C_device = C_net = 0`).
 
 use std::fmt::Write as _;
 
@@ -35,7 +47,7 @@ pub const FIT: &str = "fit";
 pub const LVT_TT: &str = "lvt_tt";
 
 /// The column names, in order.
-pub const COLUMNS: [&str; 15] = [
+pub const COLUMNS: [&str; 17] = [
     "flavor",
     "corner",
     "temp_c",
@@ -50,7 +62,9 @@ pub const COLUMNS: [&str; 15] = [
     "r_on_min_ohm",
     "r_on_mid_ohm",
     "r_on_max_ohm",
-    "c_load_f",
+    "c_gates_f",
+    "c_device_f",
+    "c_net_f",
 ];
 
 /// One summary row. Numbers are kept as written, so the generated
@@ -102,8 +116,8 @@ pub struct Values {
     pub contact: (f64, f64),
     /// R_on lowest, mid-swing and highest over `V_in`, ohms.
     pub r_on: (f64, f64, f64),
-    /// The load, farads.
-    pub c_load: f64,
+    /// The load parts `(C_gates, C_device, C_net)`, farads.
+    pub c_load: (f64, f64, f64),
 }
 
 /// One row's text from its names and values.
@@ -124,7 +138,9 @@ pub fn row(flavor: &str, corner: &str, shift: &str, tg: &str, v: &Values) -> Row
         e(v.r_on.0),
         e(v.r_on.1),
         e(v.r_on.2),
-        e(v.c_load),
+        e(v.c_load.0),
+        e(v.c_load.1),
+        e(v.c_load.2),
     ];
     Row {
         flavor: flavor.into(),
@@ -192,6 +208,11 @@ pub fn find<'a>(
         ))
 }
 
+/// The load of a row, `C_gates + C_device + C_net`, farads.
+pub fn c_load(r: &Row) -> Result<f64, String> {
+    Ok(r.num("c_gates_f")? + r.num("c_device_f")? + r.num("c_net_f")?)
+}
+
 /// The Rust source of `recant-sim`'s generated τ_stage file from the
 /// summary text `text` read from `source`: the `LVT`/`TT` row of `tg`
 /// with the fitted shifts.
@@ -200,13 +221,17 @@ pub fn preset_source(text: &str, source: &str, tg: &str) -> Result<String, Strin
     let r = find(&rows, "LVT", "TT", FIT, tg)?;
     let nfin = r.num("nfin")?;
     let temp = r.num("temp_c")?;
-    let vdd = r.num("vdd_v")?;
     Ok(format!(
         "// GENERATED from {source} by crates/recant-spice (recant-tau); do not edit\n\
-         //! The τ_stage of [`crate::presets::ASAP7`] from the T-gate sweep (issue #94):\n\
-         //! the {nfin}-fin TG of `{tg}` with its extracted contacts, on the LVT TT cards\n\
-         //! with their own fitted shifts, at {temp} °C and Vdd {vdd} V, driving one S2LAL\n\
-         //! buffer ({gates} one-fin gates, no wire capacitance).\n\
+         //! The device part of the stage time constant of [`crate::presets::ASAP7`]\n\
+         //! from the T-gate sweep (issue #94): the {nfin}-fin TG of `{tg}` with its\n\
+         //! extracted contacts, on the LVT TT cards with their own fitted shifts, at\n\
+         //! {temp} °C, driving one S2LAL buffer ({gates} one-fin gates) plus its own\n\
+         //! output capacitance and the node's cell-internal extracted capacitance.\n\
+         //! NO wiring between stages (#17).\n\
+         \n\
+         /// The supply the values were taken at (V).\n\
+         pub const VDD_V: f64 = {vdd};\n\
          \n\
          /// Lowest on-resistance over the signal swing (Ω).\n\
          pub const TG_R_ON_MIN_OHM: f64 = {rmin};\n\
@@ -214,47 +239,61 @@ pub fn preset_source(text: &str, source: &str, tg: &str) -> Result<String, Strin
          /// Highest on-resistance over the signal swing (Ω).\n\
          pub const TG_R_ON_MAX_OHM: f64 = {rmax};\n\
          \n\
-         /// The load of one stage (F).\n\
-         pub const STAGE_LOAD_F: f64 = {c};\n\
+         /// The fan-out gates of one stage (F).\n\
+         pub const STAGE_GATES_F: f64 = {cg};\n\
          \n\
-         /// τ_stage at the lowest on-resistance (s).\n\
+         /// The TG's own capacitance on its output node, largest over the swing (F).\n\
+         pub const TG_DEVICE_F: f64 = {cd};\n\
+         \n\
+         /// The output node's extracted capacitance inside the cell (F).\n\
+         pub const CELL_NET_F: f64 = {cn};\n\
+         \n\
+         /// The load of one stage, without wiring between stages (F).\n\
+         pub const STAGE_LOAD_F: f64 = STAGE_GATES_F + TG_DEVICE_F + CELL_NET_F;\n\
+         \n\
+         /// Device τ_stage at the lowest on-resistance (s).\n\
          pub const TAU_STAGE_LOW_S: f64 = TG_R_ON_MIN_OHM * STAGE_LOAD_F;\n\
          \n\
-         /// τ_stage at the highest on-resistance (s).\n\
+         /// Device τ_stage at the highest on-resistance (s).\n\
          pub const TAU_STAGE_HIGH_S: f64 = TG_R_ON_MAX_OHM * STAGE_LOAD_F;\n",
         gates = s2lal_load::BUFFER_GATES,
+        vdd = r.lit("vdd_v")?,
         rmin = r.lit("r_on_min_ohm")?,
         rmax = r.lit("r_on_max_ohm")?,
-        c = r.lit("c_load_f")?,
+        cg = r.lit("c_gates_f")?,
+        cd = r.lit("c_device_f")?,
+        cn = r.lit("c_net_f")?,
     ))
 }
 
 /// The markdown table of the summary: each fitted row against the #86 row
-/// (LVT TT shifts, bare 1-fin devices) of the same flavor and corner.
+/// (LVT TT shifts, bare 1-fin devices, gate-only load) of the same flavor
+/// and corner. Split bound: each device's resistance on a net is within
+/// `±R_np / 2` of the value used ([`crate::pex_tg`]), so one dominant
+/// device moves by up to the sum over the two nets.
 pub fn table(rows: &[Row]) -> Result<String, String> {
     let mut s = String::from(
         "| flavor | corner | T (°C) | TG | nfin | dvtshift n/p (mV) | R_contact a/b (Ω) | \
-R_on min/mid/max (kΩ) | C_load (fF) | τ_stage min–max (ps) | #86 R_on min/max (kΩ) | \
-#86 τ_stage (ps) | ΔR_on max (%) |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
+split bound (Ω; % of R_on min) | R_on min/mid/max (kΩ) | C gates/device/net (fF) | C_load (fF) | \
+τ_stage min–max (ps) | #86 R_on min/max (kΩ) | #86 τ_stage, gate-only (ps) | ΔR_on max (%) |\n\
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
     );
     for r in rows.iter().filter(|r| r.shift == FIT) {
         let b = find(rows, &r.flavor, &r.corner, LVT_TT, BARE)?;
         let g = |r: &Row, c: &str| r.num(c);
-        let c = g(r, "c_load_f")?;
+        let (c, bc) = (c_load(r)?, c_load(b)?);
         let (lo, mid, hi) = (
             g(r, "r_on_min_ohm")?,
             g(r, "r_on_mid_ohm")?,
             g(r, "r_on_max_ohm")?,
         );
-        let (blo, bhi, bc) = (
-            g(b, "r_on_min_ohm")?,
-            g(b, "r_on_max_ohm")?,
-            g(b, "c_load_f")?,
-        );
+        let (blo, bhi) = (g(b, "r_on_min_ohm")?, g(b, "r_on_max_ohm")?);
+        let (ra, rb) = (g(r, "r_contact_a_ohm")?, g(r, "r_contact_b_ohm")?);
+        let ff = |x: f64| x * 1e15;
         let _ = writeln!(
             s,
-            "| {} | {} | {} | {} | {} | {:+.1}/{:+.1} | {:.1}/{:.1} | {:.2}/{:.2}/{:.2} | {:.3} | \
-{:.2}–{:.2} | {:.2}/{:.2} | {:.2}–{:.2} | {:+.1} |",
+            "| {} | {} | {} | {} | {} | {:+.1}/{:+.1} | {:.1}/{:.1} | ±{:.0}; ±{:.1} | \
+{:.2}/{:.2}/{:.2} | {:.3}/{:.3}/{:.3} | {:.3} | {:.2}–{:.2} | {:.2}/{:.2} | {:.2}–{:.2} | {:+.1} |",
             r.flavor,
             r.corner,
             g(r, "temp_c")?,
@@ -262,12 +301,17 @@ R_on min/mid/max (kΩ) | C_load (fF) | τ_stage min–max (ps) | #86 R_on min/ma
             g(r, "nfin")?,
             g(r, "dvtshift_n_v")? * 1e3,
             g(r, "dvtshift_p_v")? * 1e3,
-            g(r, "r_contact_a_ohm")?,
-            g(r, "r_contact_b_ohm")?,
+            ra,
+            rb,
+            ra + rb,
+            100.0 * (ra + rb) / lo,
             lo / 1e3,
             mid / 1e3,
             hi / 1e3,
-            c * 1e15,
+            ff(g(r, "c_gates_f")?),
+            ff(g(r, "c_device_f")?),
+            ff(g(r, "c_net_f")?),
+            ff(c),
             lo * c * 1e12,
             hi * c * 1e12,
             blo / 1e3,
@@ -291,11 +335,12 @@ mod tests {
             shift: (-0.0161, -0.0062),
             contact: (56.35, 51.55),
             r_on: (9000.0, 12000.0, 12800.0),
-            c_load: 3.2e-16,
+            c_load: (3.2e-16, 1.5e-16, 1.3e-16),
         };
         let bare = Values {
             contact: (0.0, 0.0),
             r_on: (8900.0, 11900.0, 12700.0),
+            c_load: (3.2e-16, 0.0, 0.0),
             ..v
         };
         vec![
@@ -312,18 +357,30 @@ mod tests {
         assert_eq!(back, rows());
         let g = preset_source(&text, "x.tsv", "DFFHQNx1").expect("source");
         assert!(g.starts_with("// GENERATED from x.tsv by crates/recant-spice (recant-tau)"));
-        assert!(g.contains("TG_R_ON_MIN_OHM: f64 = 9000.0;"), "{g}");
-        assert!(g.contains("TG_R_ON_MAX_OHM: f64 = 12800.0;"), "{g}");
-        assert!(g.contains("STAGE_LOAD_F: f64 = 3.2e-16;"), "{g}");
-        assert!(g.contains("1-fin TG of `DFFHQNx1`") && g.contains("at 25 °C and Vdd 0.7 V"));
+        for want in [
+            "VDD_V: f64 = 0.7;",
+            "TG_R_ON_MIN_OHM: f64 = 9000.0;",
+            "TG_R_ON_MAX_OHM: f64 = 12800.0;",
+            "STAGE_GATES_F: f64 = 3.2e-16;",
+            "TG_DEVICE_F: f64 = 1.5e-16;",
+            "CELL_NET_F: f64 = 1.3e-16;",
+            "STAGE_LOAD_F: f64 = STAGE_GATES_F + TG_DEVICE_F + CELL_NET_F;",
+            "NO wiring between stages",
+        ] {
+            assert!(g.contains(want), "{want}: {g}");
+        }
+        assert!(
+            g.contains("1-fin TG of `DFFHQNx1`") && g.contains("at\n//! 25 °C"),
+            "{g}"
+        );
         assert!(preset_source(&text, "x", "SDFHx4").is_err());
         let t = table(&back).expect("table");
         assert!(
-            t.contains("| LVT | TT | 25 | DFFHQNx1 | 1 | -16.1/-6.2 | 56.4/51.5 |"),
+            t.contains("| LVT | TT | 25 | DFFHQNx1 | 1 | -16.1/-6.2 | 56.4/51.5 | ±108; ±1.2 |"),
             "{t}"
         );
         assert!(
-            t.contains("| 9.00/12.00/12.80 | 0.320 | 2.88–4.10 | 8.90/12.70 |"),
+            t.contains("| 9.00/12.00/12.80 | 0.320/0.150/0.130 | 0.600 | 5.40–7.68 | 8.90/12.70 | 2.85–4.06 |"),
             "{t}"
         );
         assert!(t.trim_end().ends_with("| +0.8 |"), "{t}");
@@ -333,9 +390,9 @@ mod tests {
     fn malformed_summaries_fail() {
         let text = tsv("h", &rows());
         assert!(parse("").is_err());
-        assert!(parse(&text.replace("c_load_f", "c")).is_err());
-        assert!(parse(&text.replace("3.200000e-16", "x")).is_err());
-        let short = text.replace("\t3.200000e-16", "");
+        assert!(parse(&text.replace("c_net_f", "c")).is_err());
+        assert!(parse(&text.replace("1.300000e-16", "x")).is_err());
+        let short = text.replace("\t1.300000e-16", "");
         assert!(parse(&short).unwrap_err().contains("fields"));
         let no_bare: Vec<Row> = rows().into_iter().take(1).collect();
         assert!(table(&no_bare).is_err());

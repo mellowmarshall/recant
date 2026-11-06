@@ -22,7 +22,8 @@
 //!   (issue #86); [`tgate_sweep`] runs them over supply, flavor and corner
 //!   (binary `recant-tgate`), with each case's own fitted shifts and the
 //!   cells' TGs of [`pex_tg`] (sizes and contact resistance from the PEX
-//!   netlists); [`tgate_tau`] writes the τ_stage summary that
+//!   netlists); [`tgate_cap`] measures a TG's own output capacitance;
+//!   [`tgate_tau`] writes the τ_stage summary that
 //!   `recant-sim`'s preset is generated from; [`threshold`] measures the
 //!   devices' |Vt|.
 //! - [`clocks`]: ideal 8-phase S2LAL power clocks and adiabatic data
@@ -101,6 +102,7 @@ pub mod s2lal_static;
 pub mod s2lal_sweep;
 pub mod s2lal_tran;
 pub mod tgate;
+pub mod tgate_cap;
 pub mod tgate_sweep;
 pub mod tgate_tau;
 pub mod threshold;

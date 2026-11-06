@@ -17,7 +17,14 @@
 //! network (capacitors open), and each device is given `R_np / 2` on that
 //! net: the TG terminal is taken at the electrical middle of the strap
 //! (where the net's other connections attach is cell-specific; the pair of
-//! paths always sums to `R_np`).
+//! paths always sums to `R_np`, so each device's resistance on a net is
+//! within `±R_np / 2` of the value used).
+//!
+//! **Net capacitance.** The extracted capacitance of each net: its
+//! capacitors to ground (`vss`) inside its `PM_` subcircuit plus every
+//! coupling capacitor of the cell between one of its nodes and another
+//! net or a rail (the other side taken as AC ground). A value without a
+//! unit suffix is in farads, with `f` in femtofarads.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -41,6 +48,8 @@ pub struct CellTg {
     /// The resistance between the NMOS and the PMOS contact on each net,
     /// ohms.
     pub r_np: [f64; 2],
+    /// The extracted capacitance of each net, farads.
+    pub c_net: [f64; 2],
 }
 
 impl CellTg {
@@ -55,10 +64,20 @@ impl CellTg {
     }
 }
 
-/// One subcircuit of a converted extract: its ports and its resistors.
+/// One subcircuit of a converted extract: its ports, resistors and
+/// capacitors.
 struct Sub {
     ports: Vec<String>,
     resistors: Vec<(String, String, f64)>,
+    caps: Vec<(String, String, f64)>,
+}
+
+/// A PEX capacitance value: farads, or femtofarads with an `f` suffix.
+fn farads(v: &str) -> Option<f64> {
+    match v.strip_suffix(['f', 'F']) {
+        Some(x) => x.parse::<f64>().ok().map(|x| x * 1e-15),
+        None => v.parse().ok(),
+    }
 }
 
 fn subckts(extract: &str) -> BTreeMap<String, Sub> {
@@ -72,6 +91,7 @@ fn subckts(extract: &str) -> BTreeMap<String, Sub> {
                 let sub = Sub {
                     ports,
                     resistors: Vec::new(),
+                    caps: Vec::new(),
                 };
                 cur = Some((w[1].to_string(), sub));
             }
@@ -83,6 +103,11 @@ fn subckts(extract: &str) -> BTreeMap<String, Sub> {
             Some(r) if r.starts_with(['r', 'R']) && w.len() >= 4 => {
                 if let (Some((_, s)), Ok(v)) = (cur.as_mut(), w[3].parse::<f64>()) {
                     s.resistors.push((w[1].to_string(), w[2].to_string(), v));
+                }
+            }
+            Some(c) if c.starts_with(['c', 'C']) && w.len() >= 4 => {
+                if let (Some((_, s)), Some(v)) = (cur.as_mut(), farads(w[3])) {
+                    s.caps.push((w[1].to_string(), w[2].to_string(), v));
                 }
             }
             _ => {}
@@ -206,6 +231,25 @@ pub fn find(extract: &str, cell: &str) -> Result<Vec<CellTg>, String> {
         }
     }
     let net = |n: &str| nodes.get(n).map(|x| x.0.clone());
+    let c_net = |x: &str| -> f64 {
+        let own = subs.get(&format!("{prefix}{x}")).map_or(0.0, |pm| {
+            pm.caps
+                .iter()
+                .filter(|c| c.0 == "vss" || c.1 == "vss")
+                .map(|c| c.2)
+                .sum()
+        });
+        let coupling: f64 = subs[cell]
+            .caps
+            .iter()
+            .filter(|c| {
+                let (a, b) = (net(&c.0), net(&c.1));
+                (a.as_deref() == Some(x)) != (b.as_deref() == Some(x))
+            })
+            .map(|c| c.2)
+            .sum();
+        own + coupling
+    };
     let pair_nets = |i: &Inst| -> Option<[String; 2]> {
         let mut v = [net(&i.d)?, net(&i.s)?];
         v.sort();
@@ -235,6 +279,7 @@ pub fn find(extract: &str, cell: &str) -> Result<Vec<CellTg>, String> {
             out.push(CellTg {
                 nmos: (n.name.clone(), n.dev.clone()),
                 pmos: (p.name.clone(), p.dev.clone()),
+                c_net: [c_net(&nn[0]), c_net(&nn[1])],
                 nets: nn.clone(),
                 r_np,
             });
@@ -297,7 +342,7 @@ mod tests {
 
     /// A converted cell with one TG (N1/N2 between nets x and y), a
     /// series pair that shares only one net (N3/N4), and a rail device.
-    const CELL: &str = ".subckt PM_C_x vss 1 2 3\nr1 1 9 10\nr2 9 2 30\nr3 9 3 5\nc1 9 vss 1f\n.ends\n\
+    const CELL: &str = ".subckt PM_C_x vss 1 2 3\nr1 1 9 10\nr2 9 2 30\nr3 9 3 5\nc1 9 vss 1f\nc2 1 vss 2e-16\nc3 1 9 5f\n.ends\n\
 .subckt PM_C_y vss 1 2\nr1 1 2 8\n.ends\n\
 .subckt PM_C_z vss 1 2\nr1 1 2 4\n.ends\n\
 .subckt C VSS VDD A\n\
@@ -307,7 +352,8 @@ N3 N_M3_d N_M3_g VSS VSS nmos_lvt L=2e-08 nfin=2\n\
 N4 N_M4_d N_M4_g N_M4_s VDD pmos_lvt L=2e-08 nfin=2\n\
 x_PM_C_x vss N_M1_d N_M2_s N_M3_d PM_C_x\n\
 x_PM_C_y vss N_M1_s N_M2_d PM_C_y\n\
-x_PM_C_z vss N_M4_d N_M4_s PM_C_z\n.ends\n";
+x_PM_C_z vss N_M4_d N_M4_s PM_C_z\n\
+cc_1 N_M1_d N_M4_d 0.5f\ncc_2 N_M1_s VDD 0.25f\ncc_3 N_M1_d N_M3_d 9f\n.ends\n";
 
     #[test]
     fn finds_the_tg_and_its_contacts() {
@@ -318,6 +364,11 @@ x_PM_C_z vss N_M4_d N_M4_s PM_C_z\n.ends\n";
         assert_eq!(g.nets, ["x".to_string(), "y".to_string()]);
         // net x: N1 at port 1, N2 at port 2: 10 + 30 Ω; net y: 8 Ω
         assert_eq!(g.r_np, [40.0, 8.0]);
+        // net x: 1 fF + 0.2 fF to ground (not the 5 fF inside the net),
+        // 0.5 fF coupling to net z (not the 9 fF between two x nodes);
+        // net y: 0.25 fF to VDD
+        let fx = |c: f64| (c * 1e15 * 1e9).round() / 1e9;
+        assert_eq!(g.c_net.map(fx), [1.7, 0.25]);
         let tg = g.tg();
         assert_eq!(tg.contact, (20.0, 4.0));
         assert_eq!(tg.nmos.nfin, 1);

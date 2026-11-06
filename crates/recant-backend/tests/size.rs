@@ -9,6 +9,8 @@
 
 use recant_backend::size::{Sizes, Whole};
 use recant_backend::{Error, compile};
+use recant_emu::encoding::decode;
+use recant_emu::isa::Instr;
 use recant_meter::Unit;
 use recant_mir::ir::Module;
 use recant_mir::{lower::lower, wf};
@@ -396,4 +398,42 @@ fn a_block_with_one_of_its_reads_changed_is_emitted_again() {
     };
     let (local, _) = recount_in(&src(3), &src(5), None);
     assert_eq!(local.map(Ok), Ok(whole(&src(5))), "the local path");
+}
+
+/// The count's own far fixpoint takes as many rounds as the whole
+/// compile's (#230): a far label can push another pair out of reach. The
+/// layout is that of `tests/far.rs`'s
+/// `a_far_label_can_push_another_pair_out_of_reach`: the join's far form
+/// lies inside the entry's span, and at `e` `else` statements the entry
+/// is pushed past its field by it, so it takes the far form in a second
+/// round.
+#[test]
+fn a_far_label_that_pushes_another_pair_out_is_counted_as_compiled() {
+    let laid_out = |e: usize| {
+        let mut m = module(&format!(
+            "v0 v1\nprocedure main\n  if v0 == 0 then v0 += 1 else {} fi v0 == 1\n",
+            fill(e)
+        ));
+        let b = std::mem::take(&mut m.main.blocks);
+        let [entry, then, other, join] = <[_; 4]>::try_from(b).expect("four blocks");
+        m.main.blocks = vec![entry, join, other, then];
+        m
+    };
+    let one = compile(&wf::check(&laid_out(1)).expect("checked")).expect("compiles");
+    let words = one.program.machine.prog.iter().map(|w| decode(*w));
+    let entry = words
+        .filter_map(|i| match i {
+            Instr::Bnz { off, .. } => Some(i64::from(off as i16)),
+            _ => None,
+        })
+        .max()
+        .expect("the entry's BNZ");
+    let m = laid_out(usize::try_from(32766 - entry + 1).expect("a count"));
+    let c = compile(&wf::check(&m).expect("checked")).expect("compiles");
+    let far = c.program.labels.keys().filter(|l| {
+        l.strip_prefix("main_h")
+            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+    });
+    assert_eq!(far.count(), 2, "the join, then the entry");
+    assert_eq!(Ok(sizes(&m).len()), whole(&m), "the count");
 }

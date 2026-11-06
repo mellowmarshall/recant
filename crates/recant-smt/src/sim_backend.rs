@@ -93,6 +93,7 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
         mode,
         &r.spans,
         &crate::backend_flow::jumps(&r.flow_placed),
+        &crate::sim_back::landings(&r.flow_placed),
     )?;
     let lemma = |l: Result<Certificate, String>| l.map_err(BackendError::Mismatch);
     for i in &r.lemmas {
@@ -114,7 +115,8 @@ pub fn backend_words(c: &Checked, p: &Compiled, name: &str) -> Result<Certificat
 /// The certificate of [`backend`] with the relation `rel`, every word run
 /// by the encoding.
 pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certificate, BackendError> {
-    build(p, rel, name, Mode::Forward, &BTreeMap::new(), &Jumps::new())
+    let none = Jumps::new();
+    build(p, rel, name, Mode::Forward, &BTreeMap::new(), &none, &none)
 }
 
 /// The `backend-back` simulation certificate of `p`, compiled from `main`
@@ -146,6 +148,7 @@ pub fn backend_back_words(
         Mode::Backward,
         &BTreeMap::new(),
         &Jumps::new(),
+        &Jumps::new(),
     )
 }
 
@@ -166,6 +169,7 @@ fn build(
     mode: Mode,
     spans: &BTreeMap<u32, Span>,
     jumps: &Jumps,
+    landings: &Jumps,
 ) -> Result<Certificate, BackendError> {
     let (kind, claim, what) = match mode {
         Mode::Forward => ("backend", Claim::BackendSim, backend_sim_claim!()),
@@ -201,6 +205,7 @@ fn build(
         blocks: Blocks::default(),
         spans,
         jumps,
+        landings,
         inputs: Vec::new(),
         facts: Vec::new(),
         runs: Vec::new(),
@@ -247,6 +252,9 @@ pub(crate) struct Query<'r> {
     pub(crate) spans: &'r BTreeMap<u32, Span>,
     /// The branch pairs' landing paths run as their lemmas say.
     pub(crate) jumps: &'r Jumps,
+    /// Backward, the branch pairs' landing paths run from their ends
+    /// ([`crate::sim_back::landings`]).
+    pub(crate) landings: &'r Jumps,
     pub(crate) inputs: Vec<String>,
     /// The stack bases' facts: at least the frame, in memory.
     pub(crate) facts: Vec<String>,

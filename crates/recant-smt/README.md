@@ -972,10 +972,11 @@ shared fold table removes that work.
   backward claim starts from the stop's machine; the flow lemma states
   only that a stop happens, not the instruction or the machine it stops
   with, so these words run on the encoding.
-- **Backward, the branch pairs.** The flow lemmas are forward paths. A
-  backward run of a pair enters it from its landing, where a `CBNZ` acts
-  as a branch and the `BNZ` as a come-from; the table does not state those
-  paths, so they run word by word.
+- **Backward, the come-froms' stops.** Since #231 the backward run takes
+  each landing path of a branch pair from its end to its start, by its
+  forward flow lemma and R-STEP (`sim_back`'s module doc); a case no path
+  covers (a cond-jump's landing with the condition register 0) and an end
+  whose cases overlap still run word by word.
 - **The claim at each block start** (the relation of the homes), and each
   segment's guards against the R-MIR run.
 

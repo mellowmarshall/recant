@@ -128,10 +128,8 @@ impl Hook for Segment<'_> {
             if !fresh && self.cuts.contains(&m.pc) {
                 return Ok(At::Cut);
             }
-            if let Some(j) = self.jumps.get(&m.pc)
-                && m.br == 0
-            {
-                return Ok(At::Replace(jumped(m, j)));
+            if let Some(r) = self.jumps.get(&m.pc).and_then(|j| jumped(m, j)) {
+                return Ok(At::Replace(r));
             }
             let place = Place {
                 homes: self.homes,
@@ -157,15 +155,23 @@ impl Hook for Segment<'_> {
     }
 }
 
-/// The outcomes of the landing paths `j` from `m` (BR 0): the machine at
-/// each path's end, under its case of the condition register.
-fn jumped(m: &Mach, j: &(Option<Reg>, Vec<(When, u32)>)) -> Vec<(Cond, Replaced)> {
+/// The outcomes of the landing paths `j` from `m`: the machine at each
+/// path's end (backward, [`crate::sim_back::landings`]: its start), under
+/// its case of the condition register. `None` unless BR is 0: a path
+/// starts (backward, ends) with BR 0.
+pub(crate) fn jumped(
+    m: &Mach,
+    j: &(Option<Reg>, Vec<(When, u32)>),
+) -> Option<Vec<(Cond, Replaced)>> {
+    if m.br != 0 {
+        return None;
+    }
     let zero = Val::C(0).term();
     let (c, paths) = j;
-    paths
+    let x = c.map(|c| m.regs[c.index()].term()).unwrap_or_default();
+    let out = paths
         .iter()
         .map(|(when, end)| {
-            let x = c.map(|c| m.regs[c.index()].term()).unwrap_or_default();
             let cond = match when {
                 When::Any => Cond::K(true),
                 When::NonZero => Cond::S(not(&eq(&x, &zero))),
@@ -175,7 +181,8 @@ fn jumped(m: &Mach, j: &(Option<Reg>, Vec<(When, u32)>)) -> Vec<(Cond, Replaced)
             out.pc = *end;
             (cond, Replaced::Run(out))
         })
-        .collect()
+        .collect();
+    Some(out)
 }
 
 /// Where a span runs: the variables' homes, the frame's last data word,

@@ -192,6 +192,16 @@ impl Case {
         f(&self.tools(shift)?.tools)
     }
 
+    /// The flavor.
+    pub fn flavor(&self) -> Flavor {
+        self.flavor
+    }
+
+    /// The corner (`TT`, `FF` or `SS`).
+    pub fn corner(&self) -> &str {
+        &self.corner
+    }
+
     /// The converted PEX netlist of the INVx1 cell (see [`pex::extract`]).
     pub fn extract(&self) -> &str {
         &self.dut.netlist

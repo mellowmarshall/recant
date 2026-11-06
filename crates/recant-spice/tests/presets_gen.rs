@@ -87,3 +87,29 @@ fn missing_or_malformed_sources_are_refused() {
         );
     }
 }
+
+/// The τ_stage file of `recant-sim` is fresh against the committed T-gate
+/// sweep summary (real ngspice output, #94), and a changed R_on in the
+/// summary shows up in it.
+#[test]
+fn tau_file_is_fresh_and_follows_the_summary() {
+    use recant_spice::{pex_tg::REFERENCE_CELLS, tgate_tau};
+    const SUMMARY: &str = include_str!("data/tgate_tau.tsv");
+    const TAU_SOURCE: &str = "crates/recant-spice/tests/data/tgate_tau.tsv";
+    const TAU_GENERATED: &str = include_str!("../../recant-sim/src/presets_tgate.rs");
+    let tg = REFERENCE_CELLS[0].0;
+    let g = tgate_tau::preset_source(SUMMARY, TAU_SOURCE, tg).expect("generates");
+    assert_eq!(g, TAU_GENERATED);
+    let rows = tgate_tau::parse(SUMMARY).expect("parse");
+    let r = tgate_tau::find(&rows, "LVT", "TT", tgate_tau::FIT, tg).expect("row");
+    let max = &r.fields[13];
+    assert!(g.contains(&format!(
+        "TG_R_ON_MAX_OHM: f64 = {};",
+        r.lit("r_on_max_ohm").unwrap()
+    )));
+    let line = r.fields.join("\t");
+    let edited = SUMMARY.replace(&line, &line.replace(max.as_str(), "1.234500e4"));
+    assert_ne!(edited, SUMMARY);
+    let e = tgate_tau::preset_source(&edited, TAU_SOURCE, tg).expect("generates");
+    assert!(e.contains("TG_R_ON_MAX_OHM: f64 = 12345.0;"), "{e}");
+}

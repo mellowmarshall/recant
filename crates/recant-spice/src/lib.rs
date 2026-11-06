@@ -20,7 +20,12 @@
 //!   bare-device inverter that cross-checks them against the INVx1 leakage.
 //! - [`tgate`]: transmission-gate on-resistance decks and their checks
 //!   (issue #86); [`tgate_sweep`] runs them over supply, flavor and corner
-//!   (binary `recant-tgate`); [`threshold`] measures the devices' |Vt|.
+//!   (binary `recant-tgate`), with each case's own fitted shifts and the
+//!   cells' TGs of [`pex_tg`] (sizes and contact resistance from the PEX
+//!   netlists); [`tgate_cap`] measures a TG's own output capacitance;
+//!   [`tgate_tau`] writes the τ_stage summary that
+//!   `recant-sim`'s preset is generated from; [`threshold`] measures the
+//!   devices' |Vt|.
 //! - [`clocks`]: ideal 8-phase S2LAL power clocks and adiabatic data
 //!   drivers as PWL sources (issue #88).
 //! - [`s2lal`]: the S2LAL quad-rail cells (design note from the paper),
@@ -51,7 +56,8 @@
 //!   [`breakeven_verdict`] (binary
 //!   `recant-clockgen --breakeven`).
 //! - [`presets`]: generate the ASAP7 node-preset values of `recant-sim`
-//!   from the Liberty file (binary `recant-presets`).
+//!   from the Liberty file (binary `recant-presets`); [`tgate_tau`] the
+//!   τ_stage values from the T-gate sweep summary (binary `recant-tau`).
 
 pub mod asap7;
 pub mod breakeven;
@@ -79,6 +85,7 @@ pub mod energy;
 pub mod liberty;
 pub mod ngspice;
 pub mod pex;
+pub mod pex_tg;
 pub mod presets;
 pub mod s2lal;
 pub mod s2lal_bench;
@@ -95,5 +102,7 @@ pub mod s2lal_static;
 pub mod s2lal_sweep;
 pub mod s2lal_tran;
 pub mod tgate;
+pub mod tgate_cap;
 pub mod tgate_sweep;
+pub mod tgate_tau;
 pub mod threshold;

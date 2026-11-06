@@ -2,8 +2,10 @@
 //! (issue #86), and the figures drawn from each curve.
 //!
 //! Each flavor and corner uses the converted ASAP7 cards of that corner with
-//! the #14 shifts ([`calibration::LVT_TT_PAIR`]) on the flavor's models. The
-//! supply is the swept Vdd, not the corner's nominal one (0.70, 0.77 and
+//! that case's own `dvtshift` pair on the flavor's models, fitted to its
+//! INVx1 Liberty leakage ([`Case::fit`]; issue #94; #86 carried the LVT TT
+//! pair, [`calibration::LVT_TT_PAIR`], to every case). The TG is a cell's
+//! own, sized and wired as extracted ([`pex_tg`]). The supply is the swept Vdd, not the corner's nominal one (0.70, 0.77 and
 //! 0.63 V). Every corner card is run at every temperature of [`TEMPS`], the
 //! industrial range −40 to 125 °C: near threshold a TG is weakest cold
 //! (temperature inversion), so the corners' Liberty temperatures (TT 25 °C,
@@ -18,8 +20,9 @@ use std::path::Path;
 
 use crate::asap7::{CalibratedTools, Case, Flavor};
 use crate::calibration;
-use crate::devices::{self, Pair};
-use crate::tgate::{self, Curve, Sweep, TG_NFIN};
+use crate::devices::{self, Pair, Tg};
+use crate::pex_tg;
+use crate::tgate::{self, Curve, Sweep};
 use crate::threshold::{self, Threshold};
 
 /// The swept supplies, volts.
@@ -48,26 +51,47 @@ pub struct Bench {
     pub corner: String,
     /// The INVx1 case of this flavor and corner (cards, Liberty, extract).
     pub case: Case,
-    /// The tools with the #14 shifts applied.
+    /// The `dvtshift` pair `(nmos, pmos)` on the cards, volts.
+    pub shift: (f64, f64),
+    /// The tools with [`Bench::shift`] applied.
     pub tools: CalibratedTools,
     /// The INVx1 devices as extracted (3 fins).
     pub cell: Pair,
-    /// The TG devices: the cell's, with [`TG_NFIN`] fins.
-    pub tg: Pair,
+    /// The TG devices with their contact resistance.
+    pub tg: Tg,
 }
 
 impl Bench {
-    /// Load `flavor` at `corner` from the tools directory `t`.
+    /// Load `flavor` at `corner` from the tools directory `t`, with the
+    /// case's own fitted shifts and the 1-fin cell TG with its contacts.
     pub fn load(t: &Path, flavor: Flavor, corner: &str) -> Result<Bench, String> {
         let case = Case::load(t, flavor, corner)?;
-        let tools = case.tools(calibration::LVT_TT_PAIR)?;
+        let shift = case.fit()?;
+        let tg = pex_tg::reference(t, flavor, 1)?.1.tg();
+        Bench::new(case, shift, tg)
+    }
+
+    /// The #86 configuration: the LVT TT shifts
+    /// ([`calibration::LVT_TT_PAIR`]) on every case and the bare 1-fin
+    /// INVx1 devices, no contacts. The S2LAL benches keep it (their results
+    /// on #15 were taken with it), and the τ summary compares with it.
+    pub fn lvt_tt_bare(t: &Path, flavor: Flavor, corner: &str) -> Result<Bench, String> {
+        let case = Case::load(t, flavor, corner)?;
         let cell =
             devices::from_extract(case.extract()).ok_or("no devices in the INVx1 extract")?;
-        let tg = cell.with_nfin(TG_NFIN);
+        Bench::new(case, calibration::LVT_TT_PAIR, Tg::bare(&cell.with_nfin(1)))
+    }
+
+    /// The bench of `case` with the shifts `shift` and the TG `tg`.
+    pub fn new(case: Case, shift: (f64, f64), tg: Tg) -> Result<Bench, String> {
+        let tools = case.tools(shift)?;
+        let cell =
+            devices::from_extract(case.extract()).ok_or("no devices in the INVx1 extract")?;
         Ok(Bench {
-            flavor,
-            corner: corner.to_string(),
+            flavor: case.flavor(),
+            corner: case.corner().to_string(),
             case,
+            shift,
             tools,
             cell,
             tg,

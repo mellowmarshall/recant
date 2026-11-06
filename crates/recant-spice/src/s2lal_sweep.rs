@@ -80,7 +80,8 @@ pub const CMOS_GATES: [usize; 2] = [2, s2lal_load::BUFFER_GATES];
 /// A flavor at TT, 25 °C, ready to run cells.
 #[derive(Debug)]
 pub struct Bench {
-    /// The T-gate bench of #86 (calibrated cards, INVx1 devices).
+    /// The T-gate bench in the #86 configuration (LVT TT shifts, bare
+    /// 1-fin INVx1 devices; see [`tgate_sweep::Bench::lvt_tt_bare`]).
     pub tg: tgate_sweep::Bench,
     /// Devices, temperature and the buffer load.
     pub setup: Setup,
@@ -89,10 +90,10 @@ pub struct Bench {
 impl Bench {
     /// Load `flavor` from the tools directory `t`.
     pub fn load(t: &Path, flavor: Flavor) -> Result<Bench, String> {
-        let tg = tgate_sweep::Bench::load(t, flavor, "TT")?;
+        let tg = tgate_sweep::Bench::lvt_tt_bare(t, flavor, "TT")?;
         let gate_cap = s2lal_load::gate_cap(t, flavor, tg.cell.nmos.nfin)?;
         let setup = Setup {
-            pair: tg.tg.clone(),
+            pair: tg.cell.with_nfin(1),
             temp: tg.liberty_temp(),
             gate_cap,
             fanout: Fanout::Buffer,

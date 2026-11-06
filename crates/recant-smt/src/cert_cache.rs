@@ -43,8 +43,9 @@
 //!   The bound counts entries only, not a writer's temporary file, which
 //!   lives for an instant before its rename.
 //! - The entry keeps the query, so the declared audit run
-//!   ([`crate::cert_cache_audit`]) runs every decided entry again, with no
-//!   cache and its own rlimit, and requires the same whole output. The
+//!   ([`crate::cert_cache_audit`]) runs every decided entry and every
+//!   model again, with no cache and its own rlimit, and requires the same
+//!   whole output. The
 //!   normal run does not recheck.
 
 use crate::cert_cache_entry::{self as entry, statuses};

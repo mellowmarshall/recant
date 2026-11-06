@@ -1,5 +1,6 @@
 //! The audit run of the cert cache ([`crate::cert_cache`]): every decided
-//! entry of this checker and pin, run again from its kept query with no
+//! entry of this checker and pin, and every entry that prints values (a
+//! model, whatever its answers), run again from its kept query with no
 //! cache and its own rlimit (from its header: the limit is deterministic,
 //! so any host gets the same output), must give its kept output again,
 //! whole: its answers and every value it printed.
@@ -12,7 +13,8 @@ use std::path::PathBuf;
 /// What [`audit`] found.
 #[derive(Clone, Debug, Default)]
 pub struct Audit {
-    /// The decided entries run again, each with the same output.
+    /// The entries run again (decided ones and models), each with the
+    /// same output.
     pub rerun: usize,
     /// Of those, the entries that print values (`(get-value)`).
     pub models: usize,

@@ -510,15 +510,15 @@ pub const EGRAPH_KEPT: usize = 91;
 pub const EGRAPH_CHANGED: usize = 12;
 /// How often saturation stops on the real programs' operands: saturated,
 /// at `MAX_ITERS`, at `MAX_NODES`, at `MAX_MATCHES`.
-pub const STOPS: [usize; 4] = [729, 4, 0, 4];
+pub const STOPS: [usize; 4] = [737, 4, 0, 4];
 /// The real programs both passes of `--opt` change.
 pub const PIPELINE_CHANGED: usize = 19;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [1117, 1114, 127_337, 37_048];
+pub const EGRAPH_COUNTS: [usize; 4] = [1141, 1138, 127_363, 37_074];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [1078, 36_997];
+pub const PIPELINE_COUNTS: [usize; 2] = [1102, 37_023];
 
 /// An accepted algorithm: its row, its LLVM function, lifted, compiled.
 pub struct Accepted {

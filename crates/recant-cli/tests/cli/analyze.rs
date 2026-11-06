@@ -104,6 +104,28 @@ fn sum_loop_is_control_dominated_at_its_loop_lines() {
     assert_eq!(control("procedure add"), 5);
     assert_eq!(control("procedure main"), 1);
     assert_eq!((forward("x0 += 1"), forward("x1 += x0")), (5, 5));
+    // PISA-T, main inclusive, by hand from `recant build sum_loop.rc`:
+    // `from`: the entry jump's tail code (3), the top's come-from and
+    // head code (1 + 3) on each of 5 entries, and the jump back's tail
+    // code and BRA (3 + 1) on each of 4 returns: 39. `until`: the exit
+    // test's tail code and BNZ (7 + 1) 5 times, the return part's head
+    // code (7) 4 times, the way out's CBRA and head code (1 + 7): 76.
+    // `call add`: two ADDI r31 and the SWAPBR, met twice, per call: 20.
+    // `procedure add`: its entry and exit SWAPBR, ADDI r31 and NEG r31,
+    // per call: 20. `procedure main`: HALT.
+    let pisa = |text: &str| {
+        let n = line_of(&src, text);
+        let cs = a.pisa.lines.get(&(None, n)).copied().unwrap_or_default();
+        class(&cs, Class::Control)
+    };
+    let lines = [
+        "from x0",
+        "until x0",
+        "call add",
+        "procedure add",
+        "procedure main",
+    ];
+    assert_eq!(lines.map(pisa), [39, 76, 20, 20, 1]);
 }
 
 /// The procedure `add` of sum_loop.rc and `dot` of dot_product.rc (one

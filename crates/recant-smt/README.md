@@ -430,11 +430,12 @@ algorithms (`accepted()`), and each backend claim of the two `LARGE`
 ones (`suite.rs`): the suite test reads them, and each Tier 2 test of a
 `LARGE` claim compares that build with one of its own (two builds, as
 before). An algorithm's three claims are built at once, the `LARGE`
-ones first. The warm solver suite is bound by its CPU work (about 330
-CPU-s at 8 cores after #222), not by one test: what is left is mostly
-work no kept answer saves (the optimizer; building and hashing the
-queries). Since #223 the cache keeps model runs too: a warm run starts no
-solver process for a query whose entry is kept.
+ones first. The warm solver suite is bound by its CPU work, not by one
+test: about 325 CPU-s at 8 cores after #222, 255 after #223, which keeps
+model runs in the cache too (2,543 solver processes in a warm run
+before, 11 after: the cache tests' own runs, each on an empty cache of
+its own). What is left is mostly work no kept output saves: the
+optimizer, and building and hashing the queries.
 
 **Made at test time, never committed.** The certificates come from the
 examples and from the IR that the toolchain's rustc emits for

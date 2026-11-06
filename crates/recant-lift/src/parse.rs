@@ -145,6 +145,7 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
     let panics = crate::panic::guard(&mut blocks, &panics, &|l, m| r.unsupported(l, m))?;
     Ok(Function {
         name: name.to_string(),
+        line: start + 1,
         params,
         rets,
         blocks,

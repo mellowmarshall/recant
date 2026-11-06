@@ -220,6 +220,8 @@ impl Block {
 pub struct Function {
     /// Its name (without the `@`).
     pub name: String,
+    /// Its `define` line.
+    pub line: usize,
     /// Its parameters: name and width.
     pub params: Vec<(String, u32)>,
     /// The width of each result word: one for `ret iN`, one per field of

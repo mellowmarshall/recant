@@ -307,7 +307,7 @@ fn json_schema() {
         "\"pisa\":{\"totals\":{\"forward\":10,\"uncompute\":0,\"burn\":0,\"park\":0,\"memory\":0,\"control\":156}",
         "\"tier\":\"depends\"",
         "\"sites\":[{\"line\":",
-        "\"text\":\"until x0 == x2\",\"kind\":\"loop control\",\"counts\":{",
+        "\"text\":\"until x0 == x2\",\"rust\":null,\"kind\":\"loop control\",\"counts\":{",
         "\"cost\":[{\"eta\":0.975,\"ratio\":[",
         "\"share\":",
     ];

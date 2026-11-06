@@ -13,6 +13,7 @@ pub mod panic;
 pub mod parse;
 pub mod parse_inst;
 pub mod parse_ret;
+pub mod position;
 pub mod relation;
 pub mod rules;
 pub mod straight;

@@ -2,11 +2,11 @@
 //! rules): a table for people, and JSON (`--json`). Every figure is
 //! labelled UNCALIBRATED with the tags that carry it, as
 //! `recant profile --energy` does. This is the one statement of the JSON
-//! schema, `recant-analyze/1`:
+//! schema, `recant-analyze/2` (2: each site's `rust` line, #266):
 //!
 //! ```text
 //! {
-//!   "schema": "recant-analyze/1",
+//!   "schema": "recant-analyze/2",
 //!   "calibration": "UNCALIBRATED",
 //!   "file": STRING, "lift": STRING | null,
 //!   "params": STRING,                      the parameter set's file
@@ -25,7 +25,9 @@
 //!   "sites": [SITE, ...]                   Tier B and depends only; the most costly first
 //! }
 //! FIGURE = profile_energy's FIGURE (recant-energy/1) of the inclusive counts
-//! SITE = { "line": N, "text": STRING, "kind": STRING, "counts": CLASSES,
+//! SITE = { "line": N, "text": STRING,       a lifted program's: its `.ll` line
+//!          "rust": STRING | null,          a lifted line's Rust FILE:LINE (debug info)
+//!          "kind": STRING, "counts": CLASSES,
 //!          "cost": [ { "eta": NUMBER, "ratio": RANGE }, ... ],
 //!          "share": NUMBER }               of the procedure's figure, high ends, lowest eta
 //! CLASSES = { "forward": N, ... }          every class (profile::CLASSES)
@@ -40,7 +42,7 @@ use recant_energy::{Estimate, Params, UNCALIBRATED};
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-analyze/1";
+pub const SCHEMA: &str = "recant-analyze/2";
 
 /// How many cost sites the table shows per procedure.
 const SHOWN: usize = 5;
@@ -176,9 +178,12 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
                 carried.join(", ")
             );
             for s in pf.sites.iter().take(SHOWN) {
-                let text = a.texts.get(&s.line).map_or("", |l| l.text.as_str());
+                let l = a.texts.get(&s.line);
+                let text = l.map_or("", |l| l.text.as_str());
+                let rust = l.and_then(|l| l.rust.as_deref());
+                let rust = rust.map_or(String::new(), |r| format!(" ({r})"));
                 o += &format!(
-                    "    site line {} `{text}`: {} {:.0}% ({})\n",
+                    "    site line {}{rust} `{text}`: {} {:.0}% ({})\n",
                     s.line,
                     s.kind,
                     100.0 * share(s, f),
@@ -223,9 +228,11 @@ fn proc_json(a: &Analysis, pf: &ProcFigure) -> String {
                     .iter()
                     .map(|x| format!("{{\"eta\":{},\"ratio\":[{},{}]}}", x.eta, x.ratio.lo, x.ratio.hi))
                     .collect();
-                let text = a.texts.get(&s.line).map_or("", |l| l.text.as_str());
+                let l = a.texts.get(&s.line);
+                let text = l.map_or("", |l| l.text.as_str());
+                let rust = l.and_then(|l| l.rust.as_deref()).map_or("null".into(), string);
                 format!(
-                    "{{\"line\":{},\"text\":{},\"kind\":{},\"counts\":{},\"cost\":[{}],\"share\":{}}}",
+                    "{{\"line\":{},\"text\":{},\"rust\":{rust},\"kind\":{},\"counts\":{},\"cost\":[{}],\"share\":{}}}",
                     s.line,
                     string(text),
                     string(s.kind),

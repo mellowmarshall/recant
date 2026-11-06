@@ -13,9 +13,10 @@ use crate::cfg::Cfg;
 use crate::consume::Contract;
 use crate::error::Error;
 use crate::llvm::Function;
+use crate::position::Positions;
 use crate::relation::Header;
 use crate::unroll::{self, Unrolled};
-use crate::walk::{Role, Walk, ident, stmt, update};
+use crate::walk::{Role, Walk, ident, update};
 use crate::{bound, parse};
 use recant_mir::ir::Module;
 use recant_mir::lower::lower;
@@ -158,6 +159,7 @@ pub fn lift_copy(ir: &str, name: &str) -> Result<Lifted, Error> {
 /// the function qualifies (`crate::consume`).
 fn lift_as(ir: &str, name: &str, most: Contract) -> Result<Lifted, Error> {
     let f = parse::function(ir, name)?;
+    let pos = Positions::of(ir);
     let mut plan = Vec::new();
     // the loops of more than one block, the outermost first: unrolling a
     // loop makes copies of the loops inside it loops of the result
@@ -189,7 +191,7 @@ fn lift_as(ir: &str, name: &str, most: Contract) -> Result<Lifted, Error> {
         // limit lifts nothing
         let insts = sized(&g, &f.name)?;
         recant_meter::charge(recant_meter::Unit::Lift, insts as u64);
-        let (e, at) = match build(&g, plan.clone(), most) {
+        let (e, at) = match build(&pos, &g, plan.clone(), most) {
             Ok(l) => return Ok(l),
             Err(failed) => failed,
         };
@@ -256,6 +258,7 @@ fn sized(g: &Function, func: &str) -> Result<usize, Error> {
 /// Lift `f`, whose loops in `unrolled` are unrolled already; on a failure,
 /// the loop block whose in-place lift failed, if one did.
 fn build(
+    pos: &Positions,
     f: &Function,
     unrolled: Vec<Unrolled>,
     most: Contract,
@@ -268,6 +271,7 @@ fn build(
         .map(|(i, (p, _))| format!("in{i}_{}", ident(p)))
         .collect();
     let mut w = Walk::new(f, cfg, &inputs);
+    w.at = pos;
     w.iterations = unrolled
         .iter()
         .flat_map(|u| {
@@ -292,7 +296,7 @@ fn build(
     let mut uncompute = Vec::new();
     if consume.is_none() {
         for (o, r) in outs.iter().zip(ret) {
-            body.push(update(UpdateOp::Xor, o, r));
+            body.push(w.at.place(update(UpdateOp::Xor, o, r), w.ret_line));
         }
         uncompute = invert(&compute);
         body.extend(uncompute.iter().cloned());
@@ -319,7 +323,10 @@ fn build(
     let program = Program {
         vars,
         procs: vec![Procedure {
-            name: name_of(MAIN),
+            name: Name {
+                text: MAIN.to_string(),
+                span: pos.line(f.line),
+            },
             body,
             span: Span::default(),
         }],
@@ -367,7 +374,7 @@ pub fn invert(body: &[Stmt]) -> Vec<Stmt> {
 }
 
 fn invert_stmt(s: &Stmt) -> Stmt {
-    stmt(match &s.kind {
+    let kind = match &s.kind {
         StmtKind::Update { op, x, e } => StmtKind::Update {
             op: match op {
                 UpdateOp::Add => UpdateOp::Sub,
@@ -394,7 +401,8 @@ fn invert_stmt(s: &Stmt) -> Stmt {
         StmtKind::Call(p) => StmtKind::Uncall(p.clone()),
         StmtKind::Uncall(p) => StmtKind::Call(p.clone()),
         k @ (StmtKind::Skip | StmtKind::Swap(..)) => k.clone(),
-    })
+    };
+    Stmt { kind, span: s.span }
 }
 
 /// The updates of a statement list, the bodies of `if`s and loops

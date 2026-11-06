@@ -1,0 +1,214 @@
+//! `recant analyze --lift` on real lifted kernels (#266): each lifted
+//! statement names the `.ll` line of the LLVM instruction it comes from
+//! (crates/recant-lift/src/position.rs states which), and, with debug
+//! info, its Rust file and line; without debug info, `.ll` lines only.
+
+use crate::profile::{LIFT_BUDGET, lift_ir, opts};
+use crate::support::Temp;
+use recant_cli::analyze::{analyze, sites};
+use recant_energy::stage1;
+use recant_lift::position::{Debug, RustLine};
+use recant_mir::lower::lower;
+use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
+use recant_syntax::print::print;
+use recant_syntax::runs::DEFAULT_FUEL;
+use recant_syntax::span::{Lines, Span};
+
+/// The kernels crate's root, compiled as the crate `kernels`.
+const KERNELS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../recant-lift-kernels/src/lib.rs"
+);
+
+/// The kernels' IR with debug info (`-C debuginfo=2`) and without,
+/// compiled once per test binary each.
+fn kernels_ir(debuginfo: u8) -> &'static str {
+    static WITH: recant_meter::Once<String> = recant_meter::Once::new();
+    static WITHOUT: recant_meter::Once<String> = recant_meter::Once::new();
+    let once = if debuginfo == 0 { &WITHOUT } else { &WITH };
+    once.get_or_init(|| lift_ir::compile_crate(KERNELS, "kernels", debuginfo))
+}
+
+/// The ChaCha source the kernels include.
+const CHACHA: &str = include_str!("../../../recant-workloads/src/chacha20.rs");
+
+/// A quarter-round input (the RFC 8439 §2.1.1 test vector).
+const QR_IN: [u32; 4] = [0x1111_1111, 0x0102_0304, 0x9b8d_6f43, 0x0123_4567];
+
+/// Every statement of `body`, those inside `if`s and loops included.
+fn all(body: &[Stmt]) -> Vec<&Stmt> {
+    let mut out = Vec::new();
+    for s in body {
+        out.push(s);
+        match &s.kind {
+            StmtKind::If { t, f, .. } => out.extend(all(t).into_iter().chain(all(f))),
+            StmtKind::Loop { b, r, .. } => out.extend(all(b).into_iter().chain(all(r))),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The 1-based lines of `ir` from `define ... @<sym of func>` to its `}`.
+fn body_lines(ir: &str, mangled_part: &str) -> std::ops::RangeInclusive<u32> {
+    let lines: Vec<&str> = ir.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| l.starts_with("define ") && l.contains(mangled_part))
+        .expect("the define line");
+    let end = start + lines[start..].iter().position(|l| *l == "}").expect("}");
+    (start as u32 + 1)..=(end as u32 + 1)
+}
+
+/// The LLVM opcode of an instruction line (`tail call @llvm.fshl` as
+/// `fshl`), or the terminator's name.
+fn opcode(line: &str) -> String {
+    let t = line.trim();
+    let rhs = t.split_once(" = ").map_or(t, |(_, r)| r);
+    let rhs = rhs
+        .trim_start_matches("tail call ")
+        .trim_start_matches("call ");
+    match rhs.find("@llvm.") {
+        Some(i) => rhs[i + 6..].split('.').next().unwrap_or("").to_string(),
+        None => rhs.split_whitespace().next().unwrap_or("").to_string(),
+    }
+}
+
+/// ChaCha's quarter round lifted from IR with debug info: every
+/// statement of the compute half sits on a line of `qr_a`'s body whose
+/// opcode is the statement's own (an in-place `rotl=` on an `fshl` line,
+/// `^=` on an `xor`, `+=` on an `add`); the first rotate names the IR's
+/// first `fshl` of `qr_a`, and its Rust line is the source's first
+/// `.rotate_left(` in chacha20.rs, both found here by text; without its
+/// positions the program prints and lowers alike.
+#[test]
+fn lifted_statements_name_their_llvm_and_rust_lines() {
+    let ir = kernels_ir(2);
+    let l = recant_lift::lift(ir, "kernels::qr_a").expect("qr_a lifts");
+    let index = Lines::new(ir);
+    let line = |s: &Span| index.pos(s.start).line;
+    let body = body_lines(ir, "7kernels4qr_a");
+    let stmts = all(&l.program.procs[0].body);
+    assert!(
+        stmts.iter().all(|s| s.span != Span::default()),
+        "a statement with no line"
+    );
+    let text = |n: u32| ir.lines().nth(n as usize - 1).expect("a line");
+    let mut rotates = Vec::new();
+    for s in &stmts {
+        let n = line(&s.span);
+        assert!(body.contains(&n), "line {n} is outside qr_a");
+        let StmtKind::Update { op, .. } = &s.kind else {
+            continue;
+        };
+        let want = match op {
+            UpdateOp::Rotl | UpdateOp::Rotr => &["fshl", "fshr"][..],
+            UpdateOp::Xor => &["xor", "ret", "add", "fshl"],
+            UpdateOp::Add | UpdateOp::Sub => &["add", "sub"],
+        };
+        let got = opcode(text(n));
+        assert!(
+            want.contains(&got.as_str()),
+            "{op:?} on line {n} `{}`",
+            text(n)
+        );
+        if matches!(op, UpdateOp::Rotl) {
+            rotates.push(n);
+        }
+    }
+    let first_fshl = body
+        .clone()
+        .find(|n| opcode(text(*n)) == "fshl")
+        .expect("an fshl in qr_a");
+    assert_eq!(rotates.first(), Some(&first_fshl), "the first rotate");
+    let rot = CHACHA
+        .lines()
+        .position(|t| t.contains(".rotate_left("))
+        .expect("a rotate");
+    let want = RustLine {
+        file: "crates/recant-workloads/src/chacha20.rs".to_string(),
+        line: rot as u32 + 1,
+    };
+    assert_eq!(Debug::of(ir).rust_line(first_fshl as usize), Some(want));
+    // positions are metadata: without them the program prints and
+    // lowers alike
+    let mut bare = l.program.clone();
+    bare.procs[0].name.span = Span::default();
+    strip(&mut bare.procs[0].body);
+    assert_ne!(bare, l.program, "the lift carries positions");
+    assert_eq!(print(&bare), print(&l.program));
+    assert_eq!(lower(&bare).expect("lowers"), l.module);
+}
+
+/// `body` with every statement's and condition's span removed.
+fn strip(body: &mut [Stmt]) {
+    for s in body {
+        s.span = Span::default();
+        match &mut s.kind {
+            StmtKind::If { c, t, f, d } => {
+                (c.span, d.span) = (Span::default(), Span::default());
+                strip(t);
+                strip(f);
+            }
+            StmtKind::Loop { a, b, r, c } => {
+                (a.span, c.span) = (Span::default(), Span::default());
+                strip(b);
+                strip(r);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The analyzer's sites of the lifted quarter round name `.ll` lines with
+/// their text and, with debug info, a Rust line in chacha20.rs (the
+/// `define` and `ret` lines: `qr_a`'s own lines in the kernels' lib.rs);
+/// the same
+/// function from IR without debug info names `.ll` lines only. N_CMOS 1
+/// makes the round Tier B, so every line is a site.
+#[test]
+fn lifted_sites_name_ll_lines_and_rust_lines_with_debug_info() {
+    for debuginfo in [2, 0] {
+        let ir = kernels_ir(debuginfo);
+        let file = Temp::with(&format!("qr-{debuginfo}.ll"), ir);
+        let f = file.path().to_str().expect("UTF-8 path");
+        let o = opts(&QR_IN, DEFAULT_FUEL, LIFT_BUDGET);
+        let (a, _) = analyze(f, Some("kernels::qr_a"), &o).expect("analyzes");
+        assert!(a.lines_of.contains(f), "{}", a.lines_of);
+        let ss = sites(&a.pisa, &a.texts, None, &stage1(), 1).expect("sites");
+        assert!(!ss.is_empty());
+        let body = body_lines(ir, "7kernels4qr_a");
+        let src = std::fs::read_to_string(KERNELS).expect("the kernels' source");
+        let wrapper = 1 + src
+            .lines()
+            .position(|l| l.starts_with("pub fn qr_a("))
+            .expect("qr_a");
+        for s in &ss {
+            assert!(body.contains(&s.line), "site line {} outside qr_a", s.line);
+            let t = &a.texts[&s.line];
+            let ll = ir.lines().nth(s.line as usize - 1).expect("a line").trim();
+            assert_eq!(t.text, ll, "the site's text is its .ll line");
+            match debuginfo {
+                0 => assert_eq!(t.rust, None, "no debug info, no Rust line"),
+                _ => {
+                    let r = t.rust.as_deref();
+                    let r = r.unwrap_or_else(|| panic!("line {} `{ll}`: no Rust line", s.line));
+                    // the `define` line (main's start and end) and the
+                    // `ret` (the result's copy) name the wrapper's own
+                    // lines, `fn` to `}`; every other, the ChaCha source
+                    let own = (wrapper..wrapper + 3)
+                        .map(|n| format!("crates/recant-lift-kernels/src/lib.rs:{n}"))
+                        .collect::<Vec<_>>();
+                    match ll.starts_with("define ") || ll.starts_with("ret ") {
+                        true => assert!(own.iter().any(|w| r == w), "line {}: {r}", s.line),
+                        false => assert!(
+                            r.starts_with("crates/recant-workloads/src/chacha20.rs:"),
+                            "line {}: {r}",
+                            s.line
+                        ),
+                    }
+                }
+            }
+        }
+    }
+}

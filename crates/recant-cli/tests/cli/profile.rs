@@ -24,7 +24,7 @@ use recant_syntax::runs::Outcome;
 /// The lift tests' IR compiler (one source: crates/recant-lift/tests).
 #[allow(dead_code)] // only `compile_crate` is used here
 #[path = "../../../recant-lift/tests/support/ir.rs"]
-mod lift_ir;
+pub(crate) mod lift_ir;
 
 /// The suite crate's root, compiled as the crate `suite` (the paths of
 /// crates/recant-lift/tests/support/suite.rs).

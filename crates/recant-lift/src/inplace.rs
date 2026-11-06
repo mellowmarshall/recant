@@ -121,7 +121,10 @@ impl Walk<'_> {
             self.rules
                 .insert(inst.name.clone(), crate::rules::name(&inst.op));
             if let Some(x) = self.guarded(b, i, &ctx, &frozen) {
-                back.push(update(UpdateOp::Rotr, &x, ops::lit(1)));
+                back.push(
+                    self.at
+                        .place(update(UpdateOp::Rotr, &x, ops::lit(1)), inst.line),
+                );
                 frozen.push(x.clone());
                 next.insert(x.clone(), inst.name.clone());
                 ctx.loc.insert(inst.name.clone(), Loc::Version(x));
@@ -136,7 +139,7 @@ impl Walk<'_> {
                     ));
                 }
                 Some((x, op, e)) => {
-                    body.push(update(op, &x, e));
+                    body.push(self.at.place(update(op, &x, e), inst.line));
                     ctx.cur.insert(x.clone(), inst.name.clone());
                     ctx.loc.insert(inst.name.clone(), Loc::Version(x));
                 }
@@ -183,6 +186,7 @@ impl Walk<'_> {
             r: back,
             c: until,
         });
+        let s = self.at.place(s, blk.term_line);
         // after the loop: each state variable holds the loop's last value,
         // and the counter the number of iterations
         for (x, v) in &ctx.cur {

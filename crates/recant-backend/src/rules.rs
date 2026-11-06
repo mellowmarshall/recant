@@ -328,3 +328,35 @@ impl Inst {
         Some(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::RULES;
+
+    /// Every brace in the rule table opens a placeholder of its rule: one
+    /// of its roles, or `k` (#248): `Inst::text_of` fills them in one pass,
+    /// which gives what filling `{k}`, then each role in turn, gives only
+    /// when no other brace is in a template.
+    #[test]
+    fn every_brace_in_the_rule_table_is_a_placeholder() {
+        for r in RULES {
+            for line in r.code {
+                let mut rest = *line;
+                while let Some(open) = rest.find('{') {
+                    let after = &rest[open + 1..];
+                    let close = after
+                        .find('}')
+                        .unwrap_or_else(|| panic!("{}: `{line}`: an open brace", r.name));
+                    let name = &after[..close];
+                    assert!(
+                        name == "k" || r.roles.contains(&name),
+                        "{}: `{line}`: `{{{name}}}` is no placeholder",
+                        r.name
+                    );
+                    rest = &after[close + 1..];
+                }
+                assert!(!rest.contains('}'), "{}: `{line}`: a close brace", r.name);
+            }
+        }
+    }
+}

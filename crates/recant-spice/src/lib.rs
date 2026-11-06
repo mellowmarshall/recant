@@ -84,6 +84,8 @@ pub mod devices;
 pub mod energy;
 pub mod harmonic;
 pub mod lal2;
+pub mod lal2_report;
+pub mod lal2_sweep;
 pub mod liberty;
 pub mod ngspice;
 pub mod pex;

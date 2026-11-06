@@ -1,10 +1,13 @@
-//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
+//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
 //!
 //! Runs the S2LAL slice-1 checks and the energy-vs-ramp sweep of issue #88
 //! (see `recant_spice::s2lal_sweep`), one ngspice run at a time, and writes
 //! the markdown report of `recant_spice::s2lal_report` to OUT.md. With
 //! CACHE.tsv, finished runs are kept there and a stopped sweep resumes
-//! (delete the file after changing the code). `--point`
+//! (delete the file after changing the code). `--slice2` runs the
+//! slice-2 sweep of issue #269 (`recant_spice::lal2_sweep`: 2LAL cells,
+//! harmonic clocks, the waveform/crowbar loss) and writes
+//! `recant_spice::lal2_report`. `--point`
 //! runs one cell and prints its result. Needs the tools of
 //! `scripts/spice/setup.sh` (`RECANT_TOOLS`, default in
 //! `config/tools-dir`). Exits 1 if a check fails.
@@ -21,13 +24,15 @@ use recant_spice::s2lal_cache::Cache;
 use recant_spice::s2lal_load::Fanout;
 use recant_spice::s2lal_report;
 use recant_spice::s2lal_sweep::{self, Bench};
+use recant_spice::{lal2_report, lal2_sweep};
 
-const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
+const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("--point") if args.len() >= 5 => point(&args[1..]),
+        Some("--slice2") if (2..=3).contains(&args.len()) => slice2(&args[1], args.get(2)),
         Some(p) if !p.starts_with('-') && args.len() <= 2 => report(p, args.get(1)),
         _ => {
             eprintln!("{USAGE}");
@@ -100,6 +105,14 @@ swing {:.4} ({}), track {:?}, devices {:?}, loads {:.3e}, {} points, {:.1} s",
         start.elapsed().as_secs_f64()
     );
     Ok(o.functional() && o.tracks())
+}
+
+fn slice2(path: &str, cache: Option<&String>) -> Result<bool, String> {
+    let mut c = Cache::open(cache.map(PathBuf::from))?;
+    eprintln!("{} cached results", c.len());
+    let r = lal2_sweep::run_all(&asap7::tools_dir(), &mut c, |line| eprintln!("{line}"))?;
+    std::fs::write(path, lal2_report::render(&r)).map_err(|e| format!("{path}: {e}"))?;
+    Ok(lal2_report::functional_pass(&r))
 }
 
 fn report(path: &str, cache: Option<&String>) -> Result<bool, String> {

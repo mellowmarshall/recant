@@ -22,6 +22,7 @@ use recant_opt::rules::rules;
 use recant_opt::saturate::{BOUNDS, Bounds, MAX_NODES, Stop, saturate, saturate_within};
 use recant_opt::updates::{self, Refused, admit, rewrite};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// The table of the e-graph pass, and of both passes in order, on every
 /// real program: operands saturated, rewrites kept, R-MIR word operations
@@ -347,7 +348,7 @@ fn with_operand(e: &dyn Fn(Expr, Expr, Expr) -> Expr) -> (crate::support::Real, 
         .into_iter()
         .find(|p| p.name == "expressions.rc")
         .expect("the example");
-    let b = &mut p.module.main.blocks[0];
+    let b = Arc::make_mut(&mut p.module.main.blocks[0]);
     let h = b.head.values().to_vec();
     let t = e(Expr::Val(h[0]), Expr::Val(h[1]), Expr::Val(h[3]));
     let Instr::Update { e: old, .. } = &mut b.body[0] else {

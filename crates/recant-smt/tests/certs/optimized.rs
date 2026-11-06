@@ -16,6 +16,7 @@ use recant_opt::cost;
 use recant_opt::gf2::Bits;
 use recant_opt::pass::{Place, optimize, optimize_with, regions};
 use recant_opt::{pipeline, updates};
+use std::sync::Arc;
 
 /// Fuel and budget for the interpreter's runs of the deterministic starts
 /// (a run that needs more stops with `SFuel` on both programs alike).
@@ -168,11 +169,11 @@ fn every_region_agrees_with_the_interpreter() {
                     procs: Vec::new(),
                     main: Proc {
                         name: "region".to_string(),
-                        blocks: vec![Block {
+                        blocks: vec![Arc::new(Block {
                             head: Link::Ends(r.inputs.clone()),
                             body,
                             tail: Link::Ends(r.outputs.clone()),
-                        }],
+                        })],
                     },
                 };
                 let c = wf::check(&alone).unwrap_or_else(|e| panic!("{}: {e:?}", p.name));

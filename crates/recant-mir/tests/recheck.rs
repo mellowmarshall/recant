@@ -9,6 +9,7 @@ mod support;
 use recant_mir::ir::{Block, Expr, Instr, Label, Link, Module, Proc, Region, Value};
 use recant_mir::lower::lower;
 use recant_mir::wf::{self, Kept, Path, Whole};
+use std::sync::Arc;
 use support::{examples, programs};
 
 fn module(src: &str) -> Module {
@@ -99,14 +100,14 @@ fn changes(m: &Module, proc: Option<usize>, k: usize) -> Vec<Module> {
     let mut out = Vec::new();
     let mut base = m.clone();
     let p = place(&mut base, proc);
-    let n = slots(&mut p.blocks[k]).len();
+    let n = slots(Arc::make_mut(&mut p.blocks[k])).len();
     let len = p.blocks.len();
-    let other = (len > 1).then(|| *slots(&mut p.blocks[(k + 1) % len])[0]);
-    let own = *slots(&mut p.blocks[k])[0];
+    let other = (len > 1).then(|| *slots(Arc::make_mut(&mut p.blocks[(k + 1) % len]))[0]);
+    let own = *slots(Arc::make_mut(&mut p.blocks[k]))[0];
     for j in 0..n {
         for v in [other, Some(own), Some(Value(9999))].into_iter().flatten() {
             let mut c = m.clone();
-            let s = &mut slots(&mut place(&mut c, proc).blocks[k])[j];
+            let s = &mut slots(Arc::make_mut(&mut place(&mut c, proc).blocks[k]))[j];
             if **s != v {
                 **s = v;
                 out.push(c);
@@ -115,13 +116,16 @@ fn changes(m: &Module, proc: Option<usize>, k: usize) -> Vec<Module> {
     }
     // each value of the block renamed throughout it: to a fresh value,
     // and to another block's
-    let mut values: Vec<Value> = slots(&mut p.blocks[k]).into_iter().map(|v| *v).collect();
+    let mut values: Vec<Value> = slots(Arc::make_mut(&mut p.blocks[k]))
+        .into_iter()
+        .map(|v| *v)
+        .collect();
     values.sort_unstable();
     values.dedup();
     for w in values {
         for v in [Some(Value(9000 + w.0)), other].into_iter().flatten() {
             let mut c = m.clone();
-            for s in slots(&mut place(&mut c, proc).blocks[k]) {
+            for s in slots(Arc::make_mut(&mut place(&mut c, proc).blocks[k])) {
                 if *s == w {
                     *s = v;
                 }
@@ -131,7 +135,9 @@ fn changes(m: &Module, proc: Option<usize>, k: usize) -> Vec<Module> {
     }
     for i in 0..p.blocks[k].body.len() {
         let mut c = m.clone();
-        place(&mut c, proc).blocks[k].body.remove(i);
+        Arc::make_mut(&mut place(&mut c, proc).blocks[k])
+            .body
+            .remove(i);
         out.push(c);
     }
     // each call's procedure out of the table or another one, and its
@@ -145,7 +151,7 @@ fn changes(m: &Module, proc: Option<usize>, k: usize) -> Vec<Module> {
                 args,
                 results,
                 ..
-            } = &mut place(&mut c, proc).blocks[k].body[i]
+            } = &mut Arc::make_mut(&mut place(&mut c, proc).blocks[k]).body[i]
             {
                 match what {
                     0 => *q = procs,
@@ -159,7 +165,7 @@ fn changes(m: &Module, proc: Option<usize>, k: usize) -> Vec<Module> {
     }
     for tail in [false, true] {
         let mut c = m.clone();
-        let b = &mut place(&mut c, proc).blocks[k];
+        let b = Arc::make_mut(&mut place(&mut c, proc).blocks[k]);
         let l = if tail { &mut b.tail } else { &mut b.head };
         match l {
             Link::Ends(vs) | Link::Jump(_, vs) => drop(vs.pop()),
@@ -236,7 +242,7 @@ fn a_renamed_value_is_local_and_passes() {
     let Some(Instr::Update { dst, .. }) = c.main.blocks[b].body.first().cloned() else {
         panic!("an update first")
     };
-    for s in slots(&mut c.main.blocks[b]) {
+    for s in slots(Arc::make_mut(&mut c.main.blocks[b])) {
         if *s == dst {
             *s = Value(500);
         }
@@ -257,7 +263,7 @@ fn a_value_defined_in_another_block_is_refused_locally() {
     let Some(Instr::Update { dst, .. }) = c.main.blocks[b].body.first().cloned() else {
         panic!("an update first")
     };
-    for s in slots(&mut c.main.blocks[b]) {
+    for s in slots(Arc::make_mut(&mut c.main.blocks[b])) {
         if *s == dst {
             *s = theirs;
         }
@@ -272,7 +278,7 @@ fn a_changed_link_arity_is_refused_locally() {
     let b = longest(&m);
     let mut c = m.clone();
     // the head defines one value more, and the body consumes it
-    let blk = &mut c.main.blocks[b];
+    let blk = Arc::make_mut(&mut c.main.blocks[b]);
     let extra = Value(700);
     match &mut blk.head {
         Link::Ends(vs) | Link::Jump(_, vs) => vs.push(extra),
@@ -297,7 +303,7 @@ fn a_removed_definition_leaves_the_kept_values() {
     let k = kept(&m);
     let b = longest(&m);
     let mut c = m.clone();
-    let blk = &mut c.main.blocks[b];
+    let blk = Arc::make_mut(&mut c.main.blocks[b]);
     let Instr::Update { dst, src, .. } = blk.body.remove(0) else {
         panic!("an update first")
     };
@@ -318,7 +324,7 @@ fn a_removed_definition_leaves_the_kept_values() {
     );
     // a use of the removed value is refused
     let mut d = m.clone();
-    d.main.blocks[b].body.remove(0);
+    Arc::make_mut(&mut d.main.blocks[b]).body.remove(0);
     assert_eq!(agree(&k, &d, None, "used"), (false, Path::Local(1)));
 }
 
@@ -342,7 +348,7 @@ fn each_whole_reason() {
     c.procs[0] = c.procs[1].clone();
     whole(&c, None, Whole::Others, true);
     let mut c = m.clone();
-    c.procs[1].blocks[0].body.clear();
+    Arc::make_mut(&mut c.procs[1].blocks[0]).body.clear();
     whole(&c, None, Whole::Others, false);
     whole(&m, Some(9), Whole::Procs, true);
     let mut c = m.clone();
@@ -354,7 +360,7 @@ fn each_whole_reason() {
     // a jump to another label, or a fork of another region
     let mut c = m.clone();
     let mut jumped = false;
-    for blk in &mut c.main.blocks {
+    for blk in c.main.blocks.iter_mut().map(Arc::make_mut) {
         if let (false, Link::Jump(l, _)) = (jumped, &mut blk.tail) {
             *l = Label(l.0 + 1000);
             jumped = true;
@@ -367,6 +373,7 @@ fn each_whole_reason() {
         .main
         .blocks
         .iter_mut()
+        .map(Arc::make_mut)
         .find_map(|blk| match &mut blk.head {
             Link::Fork(f) => Some(f),
             _ => None,
@@ -383,7 +390,7 @@ fn head_value(m: &Module, b: usize) -> Value {
 
 /// `w` renamed to `v` throughout block `b` of `main`.
 fn rename(m: &mut Module, b: usize, w: Value, v: Value) {
-    for s in slots(&mut m.main.blocks[b]) {
+    for s in slots(Arc::make_mut(&mut m.main.blocks[b])) {
         if *s == w {
             *s = v;
         }
@@ -504,7 +511,7 @@ fn the_next_base_after_a_whole_check_agrees() {
     let mut c = m.clone();
     rename(&mut c, b, head_value(&m, b), Value(8200));
     let first = c.procs[0].blocks[0].head.values()[0];
-    for s in slots(&mut c.procs[0].blocks[0]) {
+    for s in slots(Arc::make_mut(&mut c.procs[0].blocks[0])) {
         if *s == first {
             *s = Value(8300);
         }

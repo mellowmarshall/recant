@@ -12,6 +12,7 @@ use recant_mir::ir::{Expr, Instr, Module};
 use recant_mir::{lower::lower, print::print};
 use recant_opt::pipeline::{optimize, optimize_checked};
 use recant_smt::solver::Z3;
+use std::sync::Arc;
 
 /// The lowered example `file`.
 fn lowered(file: &str) -> Module {
@@ -75,6 +76,7 @@ fn literal_off_by_one(m: &mut Module) -> bool {
     m.main
         .blocks
         .iter_mut()
+        .map(Arc::make_mut)
         .flat_map(|b| &mut b.body)
         .any(|i| match i {
             Instr::Update { e, .. } => bump(e),

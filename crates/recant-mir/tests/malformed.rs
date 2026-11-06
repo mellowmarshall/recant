@@ -4,6 +4,7 @@
 
 use recant_mir::ir::{Block, Expr, Instr, Label, Link, Module, Region, Value};
 use recant_mir::{lower::lower, parse::parse, print::print, wf};
+use std::sync::Arc;
 
 fn example(file: &str) -> Module {
     let path = format!(
@@ -38,7 +39,7 @@ fn rejects(m: &Module, needle: &str) {
 }
 
 fn main_block(m: &mut Module, b: usize) -> &mut Block {
-    &mut m.main.blocks[b]
+    Arc::make_mut(&mut m.main.blocks[b])
 }
 
 /// The i-th instruction of `main`'s first block, which must be an update.
@@ -138,7 +139,7 @@ fn structure() {
     rejects(&m, "back edge comes from outside the loop");
     // an if fork used as a loop exit
     let mut m = example("call_swap.rc");
-    if let Link::Fork(f) = &mut m.procs[0].blocks[0].tail {
+    if let Link::Fork(f) = &mut Arc::make_mut(&mut m.procs[0].blocks[0]).tail {
         f.region = Region::Loop;
     }
     rejects(&m, "a loop exit outside a loop's body");
@@ -151,7 +152,7 @@ fn structure() {
     let exit = |m: &Module, b: usize| m.main.blocks[b].tail.labels()[0];
     let (a, b) = (exit(&m, 1), exit(&m, 4));
     for (blk, l) in [(1, b), (4, a)] {
-        if let Link::Jump(x, _) = &mut m.main.blocks[blk].tail {
+        if let Link::Jump(x, _) = &mut Arc::make_mut(&mut m.main.blocks[blk]).tail {
             *x = l;
         }
     }
@@ -159,18 +160,18 @@ fn structure() {
     // a block nothing reaches
     let mut m = example("shift_rotate.rc");
     let vs: Vec<Value> = (100..103).map(Value).collect();
-    m.main.blocks.push(Block {
+    m.main.blocks.push(Arc::new(Block {
         head: Link::Jump(Label(50), vs.clone()),
         body: Vec::new(),
         tail: Link::Jump(Label(50), vs),
-    });
+    }));
     rejects(&m, "not reached from `begin`");
 }
 
 /// Trade the targets of the tails that jump to `a` and to `b`.
 fn trade(m: &mut Module, a: u32, b: u32) {
     let mut n = 0;
-    for blk in &mut m.main.blocks {
+    for blk in m.main.blocks.iter_mut().map(Arc::make_mut) {
         if let Link::Jump(l, _) = &mut blk.tail {
             if *l == Label(a) {
                 *l = Label(b);

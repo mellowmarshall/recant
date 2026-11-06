@@ -164,7 +164,7 @@ fn same_shape(a: &Link, b: &Link) -> bool {
 
 /// The blocks of every procedure of `m` but the one at `proc` (the table,
 /// then `main`).
-fn others(m: &Module, proc: Option<usize>) -> impl Iterator<Item = &Vec<Block>> {
+fn others(m: &Module, proc: Option<usize>) -> impl Iterator<Item = &Vec<Arc<Block>>> {
     let i = proc.unwrap_or(m.procs.len());
     let all = m.procs.iter().chain([&m.main]).enumerate();
     all.filter(move |(j, _)| *j != i).map(|(_, p)| &p.blocks)

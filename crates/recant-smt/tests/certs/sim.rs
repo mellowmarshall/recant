@@ -27,6 +27,7 @@ use recant_smt::sim_invert::{self, Mirror};
 use recant_smt::sim_relation::Relation;
 use recant_smt::smtlib::{Script, Sort};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Fuel and budget for the interpreter: enough for every run line and
 /// deterministic start that ends.
@@ -457,6 +458,7 @@ fn wrong_mirrors_are_refuted() {
     let body = q
         .blocks
         .iter_mut()
+        .map(Arc::make_mut)
         .find(|b| looped(&b.head) && looped(&b.tail))
         .expect("the loop's block");
     for i in &mut body.body {
@@ -468,7 +470,12 @@ fn wrong_mirrors_are_refuted() {
 
     let (m, p, start, fb) = example("fibonacci.rc", "fib");
     let mut q = invert::proc(&p);
-    for i in q.blocks.iter_mut().flat_map(|b| &mut b.body) {
+    for i in q
+        .blocks
+        .iter_mut()
+        .map(Arc::make_mut)
+        .flat_map(|b| &mut b.body)
+    {
         if let Instr::Call { dir, .. } = i {
             *dir = Dir::Forward;
         }

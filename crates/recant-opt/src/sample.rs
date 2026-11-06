@@ -14,6 +14,7 @@
 use recant_mir::interp::run;
 use recant_mir::ir::{Block, Dir, Expr, Instr, Link, Module, Proc, Value};
 use recant_mir::wf;
+use std::sync::Arc;
 
 /// The sampled starts drawn at random (splitmix64).
 pub const SAMPLES: usize = 16;
@@ -100,11 +101,11 @@ fn alone(n: usize, inputs: &[Value], body: &[Instr], outputs: &[Value]) -> Modul
         procs: Vec::new(),
         main: Proc {
             name: "region".to_string(),
-            blocks: vec![Block {
+            blocks: vec![Arc::new(Block {
                 head: Link::Ends(inputs.to_vec()),
                 body: body.to_vec(),
                 tail: Link::Ends(outputs.to_vec()),
-            }],
+            })],
         },
     }
 }

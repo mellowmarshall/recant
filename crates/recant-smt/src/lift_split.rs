@@ -29,6 +29,7 @@
 
 use recant_mir::ir::{Block, Expr, Instr, Label, Link, Proc, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// The halves of a lifted `main`.
 #[derive(Clone, Debug)]
@@ -126,8 +127,11 @@ pub fn split(main: &Proc, out: usize) -> Result<Halves, String> {
     };
     let (c, u) = sides(main, k)?;
     let half = |blocks: &[usize], last: Block| {
-        let mut out: Vec<Block> = blocks.iter().map(|j| main.blocks[*j].clone()).collect();
-        out.push(last);
+        let mut out: Vec<Arc<Block>> = blocks
+            .iter()
+            .map(|j| Arc::clone(&main.blocks[*j]))
+            .collect();
+        out.push(Arc::new(last));
         Proc {
             name: main.name.clone(),
             blocks: out,
@@ -194,7 +198,7 @@ fn sides(main: &Proc, k: usize) -> Result<(Vec<usize>, Vec<usize>), String> {
 /// The label map of `c`'s blocks onto their mirrors in `u`, from the cut
 /// (`c`'s `end` block mirrors `u`'s `begin` block).
 fn mirror_labels(c: &Proc, u: &Proc) -> Result<HashMap<Label, Label>, String> {
-    let at = |p: &Proc, want: &dyn Fn(&Block) -> bool| p.blocks.iter().position(want);
+    let at = |p: &Proc, want: &dyn Fn(&Block) -> bool| p.blocks.iter().position(|b| want(b));
     let end = at(c, &|b| matches!(b.tail, Link::Ends(_))).ok_or("no end in the compute half")?;
     let begin =
         at(u, &|b| matches!(b.head, Link::Ends(_))).ok_or("no begin in the uncompute half")?;

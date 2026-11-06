@@ -24,6 +24,7 @@ use crate::ir::{Block, Dir, Expr, Fork, Instr, Label, Link, Module, Proc, Region
 use recant_syntax::ast::{self, Program, Stmt, StmtKind};
 use recant_syntax::check::{MAIN, Scope, check};
 use recant_syntax::diag::Diagnostic;
+use std::sync::Arc;
 
 /// The labels of an `if`: its arms' entries (`Lt`, `Lf`) and exits (`Lt'`,
 /// `Lf'`).
@@ -108,7 +109,7 @@ struct Builder<'s, 'a> {
     values: u32,
     /// The `if`s and loops met so far.
     forms: u32,
-    blocks: Vec<Block>,
+    blocks: Vec<Arc<Block>>,
     /// The open block's head and instructions.
     head: Link,
     body: Vec<Instr>,
@@ -157,7 +158,7 @@ impl<'s, 'a> Builder<'s, 'a> {
     fn close(&mut self, tail: Link) {
         let head = std::mem::replace(&mut self.head, Link::Ends(Vec::new()));
         let body = std::mem::take(&mut self.body);
-        self.blocks.push(Block { head, body, tail });
+        self.blocks.push(Arc::new(Block { head, body, tail }));
     }
 
     /// Open a block whose head defines new values for every variable.

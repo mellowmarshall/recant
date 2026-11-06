@@ -90,8 +90,9 @@ pub fn rewrite(
     at: usize,
     choice: &Choice,
 ) -> Option<Candidate> {
+    // the one block it changes is copied; the others stay shared with `m`
     let mut out = m.clone();
-    let b = &mut place.of_mut(&mut out).blocks[k];
+    let b = Arc::make_mut(&mut place.of_mut(&mut out).blocks[k]);
     let old = b.body.get(at).cloned()?;
     let Instr::Update { op, dst, src, .. } = old else {
         return None;

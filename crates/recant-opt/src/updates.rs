@@ -25,7 +25,8 @@ use crate::pass::Place;
 use crate::rules::rules;
 use crate::sample;
 use crate::saturate::{self, Stop};
-use recant_mir::ir::{Expr, Instr, Module, Value};
+use crate::shape::Shape;
+use recant_mir::ir::{Expr, Instr, Module, UpdateOp, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -199,7 +200,25 @@ pub fn optimize_checked(
     run(m, &mut |_, _| {}, accept)
 }
 
+/// What saturation and extraction give for an operand: why saturation
+/// stopped, the e-graph's size, and the choice.
+type Found = (Stop, usize, Option<Choice>);
+
+/// Saturation and extraction of the update `x op= e` in a module of
+/// `vars` store variables.
+fn saturated(op: UpdateOp, e: &Expr, vars: usize) -> Found {
+    let mut g = EGraph::new();
+    let root = g.add_expr(e);
+    let stop = saturate::saturate(&mut g, rules());
+    let choice = match stop {
+        Stop::Conflict => None,
+        _ => extract::best(&g, root, vars, op, e),
+    };
+    (stop, g.size(), choice)
+}
+
 /// The pass, with the hooks of [`optimize_with`] and [`optimize_checked`].
+/// Each operand's shape is saturated once (`crate::shape`).
 fn run(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Module),
@@ -212,6 +231,7 @@ fn run(
     // the module the candidates rewrite, shared with `before`'s check
     let mut cur = Arc::new(m.clone());
     let vars = m.vars.len();
+    let mut shapes: HashMap<(UpdateOp, Expr), Found> = HashMap::new();
     for place in Place::all(m) {
         for k in 0..place.of(m).blocks.len() {
             for at in (0..place.of(&cur).blocks[k].body.len()).rev() {
@@ -223,20 +243,19 @@ fn run(
                 if matches!(e, Expr::Val(_)) {
                     continue;
                 }
-                let mut g = EGraph::new();
-                let root = g.add_expr(&e);
-                let stop = saturate::saturate(&mut g, rules());
-                let choice = match stop {
-                    Stop::Conflict => None,
-                    _ => extract::best(&g, root, vars, op, &e),
-                };
+                let shape = Shape::of(&e);
+                let (stop, nodes, found) = shapes
+                    .entry((op, shape.expr.clone()))
+                    .or_insert_with(|| saturated(op, &shape.expr, vars));
+                let (stop, nodes) = (*stop, *nodes);
+                let choice = found.as_ref().map(|c| shape.back(c));
                 let mut entry = Saturated {
                     proc: place.of(&cur).name.clone(),
                     block: k,
                     at,
                     old: e.clone(),
                     stop,
-                    nodes: g.size(),
+                    nodes,
                     choice: choice.clone(),
                     before: before.cost,
                     after: None,

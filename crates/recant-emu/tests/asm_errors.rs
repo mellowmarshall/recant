@@ -56,3 +56,24 @@ fn raw_offsets_must_fit_their_signed_fields() {
     assert!(assemble("XORI r1, 65535").is_ok());
     assert!(assemble("ADDI r1, -32768").is_ok());
 }
+
+/// A mnemonic or a register, in any case, is not a label; the mnemonics
+/// are upper case, which the label check's lookup (`asm::strip_labels`)
+/// relies on.
+#[test]
+fn mnemonics_and_registers_are_not_labels() {
+    use recant_emu::isa::MNEMONICS;
+    for m in MNEMONICS {
+        assert_eq!(m, m.to_ascii_uppercase(), "{m}");
+        for name in [m.to_string(), m.to_ascii_lowercase()] {
+            let e = assemble(&format!("{name}: HALT\n")).expect_err(&name);
+            assert!(e.msg.contains("cannot be a label"), "{name}: {e:?}");
+        }
+    }
+    for name in ["r0", "R31"] {
+        let e = assemble(&format!("{name}: HALT\n")).expect_err(name);
+        assert!(e.msg.contains("cannot be a label"), "{name}: {e:?}");
+    }
+    assert!(assemble("r32: HALT\n").is_ok());
+    assert!(assemble("halted: HALT\n").is_ok());
+}

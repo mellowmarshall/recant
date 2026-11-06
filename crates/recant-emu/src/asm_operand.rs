@@ -20,11 +20,15 @@ pub fn is_ident(s: &str) -> bool {
 /// A register operand `r0`..`r31`.
 pub fn reg(s: &str) -> Result<Reg, String> {
     let s = s.trim();
+    reg_named(s).ok_or_else(|| format!("expected a register r0..r31, found `{s}`"))
+}
+
+/// The register `s` names exactly (`r0`..`r31`), if it names one.
+pub fn reg_named(s: &str) -> Option<Reg> {
     s.strip_prefix(['r', 'R'])
         .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|n| n.parse::<u32>().ok())
         .and_then(Reg::new)
-        .ok_or_else(|| format!("expected a register r0..r31, found `{s}`"))
 }
 
 /// A memory operand `[rN]`.

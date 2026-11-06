@@ -132,7 +132,7 @@ fn renamed(map: &HashMap<Value, Value>, v: Value) -> Value {
     map.get(&v).copied().unwrap_or(v)
 }
 
-fn rename_expr(map: &HashMap<Value, Value>, e: &mut Expr) {
+pub(crate) fn rename_expr(map: &HashMap<Value, Value>, e: &mut Expr) {
     match e {
         Expr::Lit(_) => {}
         Expr::Val(v) => *v = renamed(map, *v),

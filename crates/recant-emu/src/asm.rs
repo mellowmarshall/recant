@@ -32,7 +32,9 @@
 
 use std::fmt;
 
-use crate::asm_operand::{Labels, count, eval, field, is_ident, mem, reg, shamt, signed_field};
+use crate::asm_operand::{
+    Labels, count, eval, field, is_ident, mem, reg, reg_named, shamt, signed_field,
+};
 use crate::check::{Expect, parse_expect};
 use crate::encoding::encode;
 use crate::isa::{Instr, MNEMONICS, OFF16_BITS, Off26, Reg};
@@ -228,7 +230,9 @@ fn strip_labels<'a>(mut s: &'a str, here: u32, labels: &mut Labels) -> Result<&'
         if !is_ident(name) {
             break;
         }
-        if MNEMONICS.contains(&name.to_ascii_uppercase().as_str()) || reg(name).is_ok() {
+        // the mnemonics are upper case (`tests/asm_errors.rs`), so this is the
+        // upper-cased name's lookup, with no copy of the name
+        if MNEMONICS.iter().any(|m| m.eq_ignore_ascii_case(name)) || reg_named(name).is_some() {
             return Err(format!("`{name}` cannot be a label"));
         }
         if labels.insert(name.to_string(), here).is_some() {
@@ -241,8 +245,22 @@ fn strip_labels<'a>(mut s: &'a str, here: u32, labels: &mut Labels) -> Result<&'
 
 /// Pass 1: labels and statements.
 fn pass1(src: &str) -> Result<(Labels, Vec<Stmt<'_>>, u32), AsmError> {
-    let mut labels = Labels::new();
     let mut stmts = Vec::new();
+    let (labels, here) = scan(src, |line, head, args| {
+        let head = head.to_ascii_uppercase();
+        stmts.push(Stmt { line, head, args });
+    })?;
+    Ok((labels, stmts, here))
+}
+
+/// The lines of pass 1: the labels and the number of program words, each
+/// statement given to `stmt` (its line, its head as written, its
+/// operands).
+fn scan<'a>(
+    src: &'a str,
+    mut stmt: impl FnMut(usize, &'a str, &'a str),
+) -> Result<(Labels, u32), AsmError> {
+    let mut labels = Labels::new();
     let mut here: u32 = 0;
     for (k, raw) in src.lines().enumerate() {
         let line = k + 1;
@@ -253,15 +271,14 @@ fn pass1(src: &str) -> Result<(Labels, Vec<Stmt<'_>>, u32), AsmError> {
             continue;
         }
         let (head, args) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
-        let head = head.to_ascii_uppercase();
-        if !head.starts_with('.') || head == ".WORD" {
+        if !head.starts_with('.') || head.eq_ignore_ascii_case(".WORD") {
             here = here
                 .checked_add(1)
                 .ok_or_else(|| err("program too long".into()))?;
         }
-        stmts.push(Stmt { line, head, args });
+        stmt(line, head, args);
     }
-    Ok((labels, stmts, here))
+    Ok((labels, here))
 }
 
 /// The machine settings the directives collect.
@@ -361,14 +378,14 @@ fn build(st: Setup, prog: Vec<u32>) -> Result<Machine, String> {
 /// The labels of a source file and the program index each names, without
 /// assembling it (so an offset that does not fit its field is no error).
 pub fn labels(src: &str) -> Result<Labels, AsmError> {
-    pass1(src).map(|(labels, _, _)| labels)
+    scan(src, |_, _, _| {}).map(|(labels, _)| labels)
 }
 
 /// The labels of a source file and its number of instructions (and
 /// `.word`s), from the first pass alone: the operands are not read, so a
 /// part of a program that names labels of other parts reads too.
 pub fn extent(src: &str) -> Result<(Labels, u32), AsmError> {
-    pass1(src).map(|(labels, _, n)| (labels, n))
+    scan(src, |_, _, _| {})
 }
 
 /// Assemble a source file.

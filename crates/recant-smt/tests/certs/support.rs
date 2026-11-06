@@ -180,11 +180,6 @@ pub const LONG: &[(&str, Claim, &str)] = &[
         "its abstract form proves in about 56 s (its whole-run backend claim is undecided even at the long limit)",
     ),
     (
-        "lift-bound suite::arith::gcd_euclid",
-        Claim::LiftBound,
-        "46 chained run-time `urem`s (#240): proves whole in a fresh solve in about 49 s (rlimit 313,293,968)",
-    ),
-    (
         "suite suite::checksum::crc32c_word",
         Claim::BackendSim,
         "eight unrolled CRC rounds by bits: about 41 s",

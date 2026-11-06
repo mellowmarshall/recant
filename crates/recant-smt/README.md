@@ -1216,8 +1216,9 @@ piece. The suite's `isqrt_newton` (five chained 32-bit `udiv`s) is
 unknown whole at the long limit, and proves in pieces; the pieces are now
 its fallback. **The bound by per-step facts** (`lift_steps`, #241): where
 the lifter's rule states per-iteration levels (`recant_lift::Steps`,
-untrusted), the checker proves the entry, each step and the exit, each a
-query in the integer reading of the IR (`llvm_int`: each bit-vector
+untrusted), forward (Newton) or backward (Euclid, #243), the checker
+proves the entry, each step and the exit (backward: the base and the
+top), each a query in the integer reading of the IR (`llvm_int`: each bit-vector
 function by its SMT-LIB definition, one table; `llvm_int_walk`), and
 composes them (the `lift_steps` module doc). Each function and width the
 facts read has its own lemmas, `bv2nat` of the bit-vector function equal
@@ -1231,8 +1232,10 @@ no solver as well; it is a test, not part of the proof.
 each well under a second, against 166 pieces and about 727 solver-seconds
 (#240). When a fact or lemma is not proved, the bound lemma as before
 decides, so a near miss is still refuted with its counterexample. The suite's
-`gcd_euclid` (46 chained `urem`s, two parameters) proves whole at the
-long limit, and is in the solver suite's `LONG`. A division's lemmas are its chain's (#158,
+`gcd_euclid` (46 chained `urem`s, two parameters) proves backward, by its
+Fibonacci levels (Lamé): 48 facts and two reading lemmas (`bvurem`, `=`
+at 32 bits), in place of the whole query at the long limit (#240); the
+whole query is its fallback. A division's lemmas are its chain's (#158,
 next).
 
 ## The division chain (`lift_div`, issue #158)

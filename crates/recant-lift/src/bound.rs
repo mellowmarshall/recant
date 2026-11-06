@@ -49,7 +49,9 @@
 //!    largest Fibonacci number below `2^w` (Lamé; 46 for 32 bits, at the
 //!    pair `(F(46), F(47))`). Each iteration takes one remainder, so the
 //!    guess is `n - 1` iterations. It is a guess, and the bound lemma
-//!    decides it.
+//!    decides it. It also proposes the Fibonacci level at each header
+//!    entry counted from the last ([`Steps::Euclid`], #243), which the
+//!    checker proves one step at a time, backward.
 //!
 //! Anything else has no bound the lifter can state, and the loop is
 //! refused.
@@ -82,6 +84,22 @@ pub enum Steps {
         /// The level at each header entry, one per iteration.
         levels: Vec<Option<u32>>,
     },
+    /// Rule 5: header phis `u`, `v` that each back edge gives as `v` and
+    /// `u % v`. The level `(b, a)` is `v >= b`, and `u >= a` where
+    /// `u > v`; the `j`-th level holds at the `j`-th header entry counted
+    /// from the last: `(F(j + 1), F(j + 2))`, `F` the Fibonacci numbers
+    /// (`F(1) = F(2) = 1`). A step that takes the back edge from `(u, v)`
+    /// to `(v, u % v)` raises the level by one Fibonacci step (`u >= v +
+    /// u % v`), and the first level holds at every entry (`v != 0`).
+    Euclid {
+        /// The header phi of the dividend.
+        u: String,
+        /// The header phi of the divisor.
+        v: String,
+        /// The level `(b, a)` of the `j`-th entry from the last, `j` = 1
+        /// to one per iteration.
+        levels: Vec<(u128, u128)>,
+    },
 }
 
 /// The bound on the iterations of loop `lp` of `f`, if a rule gives one,
@@ -92,13 +110,14 @@ pub(crate) fn bound(f: &Function, lp: &Loop) -> Option<(usize, Option<Steps>)> {
         .or_else(|| inner(f, lp))
         .map(|n| (n, None))
         .or_else(|| newton(f, lp).map(|s| (levels(&s), Some(s))))
-        .or_else(|| euclid(f, lp).map(|n| (n, None)))
+        .or_else(|| euclid(f, lp).map(|s| (levels(&s), Some(s))))
 }
 
 /// The iterations the steps `s` give: one per level.
 fn levels(s: &Steps) -> usize {
     match s {
         Steps::Newton { levels, .. } => levels.len(),
+        Steps::Euclid { levels, .. } => levels.len(),
     }
 }
 
@@ -114,8 +133,9 @@ fn newton_levels(w: u32) -> Vec<Option<u32>> {
     out
 }
 
-/// Rule 5: a header phi pair each back edge gives as a Euclid step.
-fn euclid(f: &Function, lp: &Loop) -> Option<usize> {
+/// Rule 5: a header phi pair each back edge gives as a Euclid step, with
+/// its levels.
+fn euclid(f: &Function, lp: &Loop) -> Option<Steps> {
     let header = &f.blocks[lp.header];
     let from = |p: &crate::llvm::Phi, l: usize| {
         p.incoming
@@ -143,14 +163,19 @@ fn euclid(f: &Function, lp: &Loop) -> Option<usize> {
                         if rem(&r) == Some(Op::Div(Div::Urem, pu.clone(), pv.clone())))
             })
     };
-    let pair = header.phis.iter().find_map(|u| {
+    let (u, v) = header.phis.iter().find_map(|u| {
         header
             .phis
             .iter()
             .find(|v| v.name != u.name && step(u, v))
-            .map(|v| v.width)
+            .map(|v| (u, v))
     })?;
-    lame(pair)
+    let n = lame(v.width)?;
+    Some(Steps::Euclid {
+        u: u.name.clone(),
+        v: v.name.clone(),
+        levels: fib_levels(n),
+    })
 }
 
 /// Lamé's bound on Euclid's remainder steps on `w`-bit words: `n - 1` for
@@ -163,6 +188,18 @@ fn lame(w: u32) -> Option<usize> {
         (a, b, n) = (b, a + b, n + 1);
     }
     Some(n - 1)
+}
+
+/// The Euclid levels of `n` header entries ([`Steps::Euclid`]): the
+/// `j`-th is `(F(j + 1), F(j + 2))`.
+fn fib_levels(n: usize) -> Vec<(u128, u128)> {
+    let (mut b, mut a) = (1u128, 2u128);
+    let mut out = Vec::new();
+    for _ in 0..n {
+        out.push((b, a));
+        (b, a) = (a, a + b);
+    }
+    out
 }
 
 /// Rule 4: a header phi each back edge gives as a Newton step for its
@@ -377,6 +414,16 @@ mod tests {
         assert_eq!(super::lame(64), Some(92));
         assert_eq!(super::lame(127), None);
         assert_eq!(super::lame(200), None);
+    }
+
+    /// The Euclid levels: `(F(j + 1), F(j + 2))` at the `j`-th entry from
+    /// the last, to `(F(47), F(48))` for 32 bits' 46 entries.
+    #[test]
+    fn euclid_levels_are_fibonacci() {
+        let l = super::fib_levels(46);
+        assert_eq!(l[..3], [(1, 2), (2, 3), (3, 5)]);
+        assert_eq!(l[45], (2_971_215_073, 4_807_526_976));
+        assert!(l.windows(2).all(|p| p[1] == (p[0].1, p[0].0 + p[0].1)));
     }
 
     /// The Newton levels: 5 entries for 32 bits (#240's count), each one

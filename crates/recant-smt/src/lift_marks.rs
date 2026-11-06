@@ -25,8 +25,8 @@
 //!   that parameter, split where the solver leaves a piece undecided. With
 //!   more parameters, the others are free in every piece, and each piece
 //!   costs about as much as the whole: the suite's `gcd_euclid` (46
-//!   chained `urem`s) is decided whole, in a fresh solve (its cost is in
-//!   the solver suite's `LONG`, #240).
+//!   chained `urem`s) is decided whole, in a fresh solve (#240), where its
+//!   bound by steps (`crate::lift_steps`, #243) is not proved.
 
 use crate::cert::{Certificate, Claim, each_check, two_checks};
 use crate::llvm_ir::Func;

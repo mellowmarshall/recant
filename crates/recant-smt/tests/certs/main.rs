@@ -15,6 +15,7 @@ mod folds;
 mod gaps;
 mod lift_checker;
 mod lift_div;
+mod lift_euclid;
 mod lift_loops;
 mod lift_newton;
 mod lift_sim;

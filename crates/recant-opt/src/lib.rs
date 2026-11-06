@@ -13,5 +13,6 @@ pub mod region;
 pub mod rules;
 pub mod sample;
 pub mod saturate;
+pub mod shape;
 pub mod synth;
 pub mod updates;

@@ -100,3 +100,21 @@ fn signed_lone_label_offsets_are_rejected() {
     assert_eq!(w[2] & 0xffff, 0xffff); // relative: 1 - 2
     assert_eq!(w[3] & 0xffff, 2); // raw 1 + 1
 }
+
+/// A `.word` counts one word in either case (`.word`, `.WORD`), so a label
+/// after it is at the index past it (#254 review: the one-pass line scan's
+/// case test had no case in the tests).
+#[test]
+fn a_word_directive_counts_in_either_case() {
+    for word in [".word", ".WORD", ".Word"] {
+        let src = format!("    HALT\n    {word} 7\nafter:\n    HALT\n");
+        let (l, n) = recant_emu::asm::extent(&src).expect("reads");
+        assert_eq!(l.get("after"), Some(&2), "{word}");
+        assert_eq!(n, 3, "{word}");
+        assert_eq!(
+            recant_emu::asm::labels(&src).expect("reads").get("after"),
+            Some(&2),
+            "{word}"
+        );
+    }
+}

@@ -25,6 +25,14 @@
 //! coupling capacitor of the cell between one of its nodes and another
 //! net or a rail (the other side taken as AC ground). A value without a
 //! unit suffix is in farads, with `f` in femtofarads.
+//!
+//! **Coupling at 1× is a choice, not a bound.** A coupling capacitor's
+//! effective value is its value times a Miller factor between 0 (the far
+//! net moves with this node) and 2 (it moves opposite: the clock and the
+//! T-gate's own gate nets can). Here it counts once. For DFFHQNx1's net 10
+//! the coupling is 0.245 of its 0.441 fF, so the LVT TT 1-fin C_load is
+//! 0.56–1.05 fF over factors 0–2 and the device stage time 2.97–9.99 ps,
+//! around the 4.27–7.67 ps at 1× (#94 review).
 
 use std::collections::BTreeMap;
 use std::path::Path;

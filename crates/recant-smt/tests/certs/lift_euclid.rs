@@ -204,6 +204,19 @@ fn gcd_euclid_states_its_levels_and_its_facts_are_built() {
         assert!(got.ends_with(&tail), "{step}: {got}");
         assert!(got.contains(&format!(" {b}) (=> (> i")), "{step}: {got}");
     }
+    // the base concludes P_1 on each arrival's words, not on the start's
+    // (P_1 on the start is the fact's own hypothesis: a claim of it proves
+    // nothing, #243 review)
+    let base = c
+        .lemmas
+        .iter()
+        .find(|l| l.name.ends_with("(by steps: the base)"))
+        .expect("the base");
+    assert!(
+        !claim(base).contains(&on_start(lv[0])),
+        "the base claims the start's level: {}",
+        claim(base)
+    );
     // the same text on every build: the cache keys on it
     let again = steps_with(&f, &u, &levels(TIMES), never());
     let texts = |c: &Certificate| c.lemmas.iter().map(|l| l.query.clone()).collect::<Vec<_>>();
@@ -299,8 +312,9 @@ fn a_wrong_euclid_level_fails_its_own_facts() {
 /// query is the one #240 decided there), its exact form first: an exact
 /// `sat` is the refutation. Opt-in (the solver suite skips `opt_in_`):
 /// the whole query costs about 3 minutes cold on one solver thread, more
-/// than the rest of the suite's critical path (#243); in the suite, the
-/// same near miss is not proved (`every_loop_lemma_proves`).
+/// than the rest of the suite's critical path (#243). In the suite,
+/// `a_wrong_euclid_level_fails_its_own_facts` shows the same levels are
+/// not proved by their steps (the top refuted).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn opt_in_a_bound_one_too_small_falls_back_and_is_refuted() {

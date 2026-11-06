@@ -364,7 +364,10 @@ one, `solver::LONG_RLIMIT`, each listed with why in `LONG` of
 `tests/certs/support.rs`, so that no claim gets weaker. The claims whose
 exact form is far cheaper than their abstract one are tried exact first
 (`cert::First::Exact`), each listed with why in `EXACT_FIRST` there
-(#196).
+(#196). The suite's claims whose whole-run form is undecided and whose
+simulation form proves are tried in the simulation form first, each
+listed with why in `SIM_FIRST` there (#220); an algorithm's claims are
+proved at once, read in their order.
 
 **The cache (`cert_cache`).** Every answer `prove` gets is kept outside
 the repository, in `cert-cache/` under the tools directory

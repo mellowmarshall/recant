@@ -212,6 +212,16 @@ pub const SIM_FIRST: &[(&str, Claim, &str)] = &[
         Claim::BackendBack,
         "its whole-run form is undecided (sat, unknown) after 36.1 s; its simulation form proves in 0.13 s (rlimit 1,011)",
     ),
+    (
+        "suite suite::arith::fix16_mul",
+        Claim::BackendBack,
+        "its whole-run form is undecided (sat, unknown) after 102 s since its straight-line updates are in place (#258; 0.94 s before); its simulation form proves in 0.04 s (rlimit 2,099)",
+    ),
+    (
+        "suite suite::bits::ntz",
+        Claim::BackendBack,
+        "its whole-run form is undecided (sat, unknown) after 29.1 s since its straight-line updates are in place (#258; 12.3 s before); its simulation form proves in 0.04 s (rlimit 1,055)",
+    ),
 ];
 
 /// The name a table lists `c` by: a bound lemma's by its function's Rust

@@ -77,10 +77,10 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
 }
 
 /// The certificate of `p` in `mode`, each statement's code run as its
-/// effect (backward: undone as its effect) and each landing path of a
-/// branch pair run forward as its lemma says, once the structural check
-/// passes. Its lemmas are the rule and flow lemmas the check relies on,
-/// and backward, each rule instance's backward lemma as well.
+/// effect (backward: undone as its effect, [`crate::sim_back`]) and each
+/// landing path of a branch pair run forward as its lemma says, once the
+/// structural check passes. Its lemmas are the rule and flow lemmas the
+/// check relies on, in both modes.
 fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certificate, BackendError> {
     let r = match crate::backend_struct::check(c, p) {
         Ok(r) => r,
@@ -97,10 +97,6 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
     let lemma = |l: Result<Certificate, String>| l.map_err(BackendError::Mismatch);
     for i in &r.lemmas {
         cert.lemmas.push(lemma(crate::backend_rules::lemma(i))?);
-        if mode == Mode::Backward {
-            cert.lemmas
-                .push(lemma(crate::backend_rules::back_lemma(i))?);
-        }
     }
     for pl in &r.flow_lemmas {
         cert.lemmas
@@ -127,9 +123,9 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
 #[doc = backend_back_sim_claim!()]
 /// The premise, which must be `sat`, is that every segment's R-MIR run
 /// can end or stop with `SAssert`.
-/// Each statement's code is undone as its effect, by its rule instances'
-/// backward lemmas ([`crate::backend_rules::back_lemma`]) composed by the
-/// structural check (condition code included); the branch pairs and the
+/// Each statement's code is undone as its effect (condition code
+/// included), by its rule instances' forward lemmas and the spec's law
+/// R-STEP ([`crate::sim_back`], the argument); the branch pairs and the
 /// come-froms run backward word by word.
 pub fn backend_back(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     checked(c, p, name, Mode::Backward)

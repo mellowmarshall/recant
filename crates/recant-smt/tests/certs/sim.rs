@@ -147,6 +147,7 @@ fn simulation_queries_are_built_and_the_same_on_every_build() {
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{}", x.name);
     }
+    let forward = a;
     let ((a, looped), (b, _)) = (
         backend_back_certificates(&all),
         backend_back_certificates(&all),
@@ -160,6 +161,14 @@ fn simulation_queries_are_built_and_the_same_on_every_build() {
     for (x, y) in a.iter().zip(&b) {
         assert_eq!(x.query, y.query, "{}", x.name);
     }
+    // the backward undo of a span rests on the forward lemmas (#231,
+    // `sim_back`): each backward certificate carries exactly the forward
+    // certificate's rule and flow lemmas
+    let texts = |c: &Certificate| c.lemmas.iter().map(|l| l.query.clone()).collect::<Vec<_>>();
+    for (x, y) in forward.iter().zip(&a) {
+        assert_eq!(texts(x), texts(y), "{}: the backward lemmas", x.name);
+    }
+    assert!(forward.iter().any(|x| !x.lemmas.is_empty()), "no lemma");
 }
 
 #[test]

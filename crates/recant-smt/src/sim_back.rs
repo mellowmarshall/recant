@@ -19,6 +19,40 @@
 //! there. The forward summary is the callee's `backend-sim` claim, which
 //! holds when the R-MIR call ends: like `backend-sim`, this is partial
 //! correctness.
+//!
+//! **Spans undone without a lemma of their own (#231).** At a span's end,
+//! with the machine `E` as the span's start needs ([`crate::sim_call::effect`]),
+//! the hook puts the path at the span's start with `M`, the effect undone:
+//! the update `x op= e` becomes `x op' e` (`rmir_word::undoing`; `e` does
+//! not read `x`), a swap swaps again, and condition code takes the
+//! condition register the other way. That the backward run of the span's
+//! words from `E` reaches its start with exactly `M` needs no backward
+//! lemma and no solver:
+//! 1. The effect of `M` is `E`: `undoing` undoes the encoding's update
+//!    (the `folds` test), and the shared [`Known`] gives the word before
+//!    back as the same term. `M` meets the span's start, since it differs
+//!    from `E` only in a home or the condition register.
+//! 2. So the forward run of the span's words from `M` reaches the span's
+//!    end with `E`, on every path, every step running (no stop): the
+//!    forward claim `backend-sim` uses, from the forward rule lemmas that
+//!    this certificate carries ([`crate::backend_rules::lemma`]: each
+//!    instance's run reaches its end with BR 0 from any machine with its
+//!    temporaries 0) composed by the structural check.
+//! 3. None of those steps is a horizon: the encoder models none
+//!    (`pisa_step` refuses `BURN`, `IN_EXCH`, `OUT_COMMIT`), so a proved
+//!    lemma's run has none.
+//! 4. The spec's law R-STEP (`fwd_then_bwd`, spec/isa/LAWS.bend, proved
+//!    for every machine): a forward step that runs, from a machine whose
+//!    next instruction is not a horizon, followed by a backward step,
+//!    gives the machine back. The backward step is a function, so by
+//!    induction over the forward run `M = M0, ..., Mn = E`, the backward
+//!    run from `E` passes `M(n-1)`, ..., and reaches `M0 = M` at the span's
+//!    start, BR 0.
+//!
+//! This is what the backward rule lemmas (`rule-back`, #183) proved with
+//! Z3 for each instance; they followed from the forward lemmas, so they
+//! are gone. The backward run of every other word (the branch pairs, the
+//! come-froms, the call sites) is the encoding's.
 
 use crate::backend_cert::BackendError;
 use crate::backend_struct::Span;

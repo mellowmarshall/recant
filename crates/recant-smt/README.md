@@ -863,10 +863,11 @@ target and every other register and data word unchanged (free words at
 data addresses 0, 1 and `exch`'s address; code that reaches past the
 machine's memory stops with `TMem` and fails its lemma). A template names
 no register but by its roles. The test `backend_rule_lemmas_are_proved`
-proves the canonical lemmas the programs use, both directions. Over the
+proves the canonical lemmas the programs use. Over the
 whole cold solver suite the rule and backward rule lemmas went from
 16,002 distinct lemmas (one per instance) to 2,404 (one per rule,
-constant and register aliasing; #214).
+constant and register aliasing; #214); the backward ones are gone since
+#231 (`sim_back`).
 The lemmas a `backend-sim` certificate rests on travel with it
 (`Certificate::lemmas`): `cert::prove_in` proves them first, and the claim
 is not proved unless they all are.
@@ -936,15 +937,14 @@ and condition code clears or sets the condition register the other way.
 An update that reads the home it updates is not undone this way (every
 word runs). The forward and backward runs share `rmir_word::Known`, so an
 undo gives back the word before as the same term, and Z3 has no algebra to
-do. What makes it sound: each rule instance also has a **backward lemma**
-(`backend_rules::back_lemma`, claim `BackendRuleBack`): from the machine its
-meaning leaves at the code's end (from any machine with the temporaries
-0), the backward run reaches the code's first word, on every path, with
-that machine again. The structural check composes the forward meanings
-to the span's effect, so the backward run of a span's words from any
-machine at its end is the effect undone. A `backend-back-sim` certificate
-carries the backward lemmas, and the forward rule and flow lemmas of the
-forward run it starts from. The word-by-word form
+do. What makes it sound needs no backward lemma (#231): the forward
+rule lemmas and the spec's proved law R-STEP (`fwd_then_bwd`) give the
+backward run of a span's words from its effect back to its start; the
+argument is stated once, in `sim_back`'s module doc. (From #183 to #231,
+each rule instance also had a backward lemma, proved with Z3: 1,176
+queries and 65.7 s of solver time in a cold suite, all of it implied by
+the forward lemmas.) A `backend-back-sim` certificate carries the forward
+rule and flow lemmas. The word-by-word form
 (`sim_backend::backend_back_words`) runs in the audit. Before this,
 `qr_rounds_a` timed out when the backward run went word by word from a
 span's effect: each update's word was a new defined name, so the backward
@@ -953,8 +953,8 @@ words built `(x + e) - e` and the like as nested terms over the rotations
 shared fold table removes that work.
 
 **What still uses Z3, and why** (#183):
-- **The lemmas** (rule, backward rule, flow): each proved once per
-  canonical instance (rule and backward rule: canonical registers; flow:
+- **The lemmas** (rule, flow): each proved once per
+  canonical instance (rule: canonical registers; flow:
   canonical placement and registers, #216), cached. A long call's link
   lemmas stay at their real indices.
 - **The call summaries.** A call is replaced by the callee's entry and

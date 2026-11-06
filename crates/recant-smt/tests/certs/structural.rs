@@ -10,7 +10,7 @@ use recant_backend::rules::{Inst, Meaning, RULES, Rule, rule};
 use recant_backend::{At, Step};
 use recant_mir::ir::{BinOp, Expr, UpdateOp, Value};
 use recant_mir::wf;
-use recant_smt::backend_rules::{back_lemma, back_lemma_with, lemma, lemma_with};
+use recant_smt::backend_rules::{lemma, lemma_with};
 use recant_smt::backend_struct::{Report, check, check_steps};
 use recant_smt::cert::{self, Certificate, Outcome};
 use std::collections::BTreeSet;
@@ -142,14 +142,13 @@ fn backend_rule_lemmas_are_proved() {
     let l = lemmas();
     let certs: Vec<Certificate> = l
         .iter()
-        .flat_map(|i| [lemma(i), back_lemma(i)])
-        .map(|c| c.unwrap_or_else(|e| panic!("{e}")))
+        .map(|i| lemma(i).unwrap_or_else(|e| panic!("{e}")))
         .collect();
     let n = prove_all("backend-rule", &certs, &|_, _| String::new());
-    assert_eq!(n, 2 * l.len());
+    assert_eq!(n, l.len());
 }
 
-/// A wrong rule is refuted, by its lemma and by its backward lemma:
+/// A wrong rule is refuted by its lemma:
 /// `ANDX` code with `ORX`'s meaning, `ADD` code with `SUB`'s, `rotlv` code
 /// (a rotation by a register) with a right rotation, and `not` code that
 /// also changes a data word.
@@ -199,19 +198,15 @@ fn wrong_backend_rules_are_refuted() {
     wrongs.push(("not", vec![r(1), r(2), r(3)], flips));
     for (name, regs, wrong) in wrongs {
         let i = Inst::of(name, regs, 0);
-        // forward, and backward (#183): from the wrong meaning's machine,
-        // the backward run does not give the start back
-        for c in [lemma_with(&wrong, &i), back_lemma_with(&wrong, &i)] {
-            let c = c.expect("built");
-            let v = cert::prove(&z3, &c).expect("decided");
-            assert!(
-                matches!(v.outcome, Outcome::Refuted(_)),
-                "{}: {:?}",
-                c.name,
-                v.outcome
-            );
-            println!("refuted: {} with a wrong meaning or code", c.name);
-        }
+        let c = lemma_with(&wrong, &i).expect("built");
+        let v = cert::prove(&z3, &c).expect("decided");
+        assert!(
+            matches!(v.outcome, Outcome::Refuted(_)),
+            "{}: {:?}",
+            c.name,
+            v.outcome
+        );
+        println!("refuted: {} with a wrong meaning or code", c.name);
     }
 }
 

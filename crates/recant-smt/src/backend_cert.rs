@@ -79,6 +79,7 @@ pub fn image(p: &Compiled) -> Result<Image<'_>, BackendError> {
         true => Ok(Image {
             prog: &m.prog,
             mem: m.mem.len(),
+            free: &[],
         }),
         false => Err(BackendError::Mismatch(
             "the program's machine is not the one the encoding models (32 registers, registers, park flags and data 0, no input or output, PC 0, BR 0, forward)".to_string(),

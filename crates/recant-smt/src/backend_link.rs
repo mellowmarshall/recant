@@ -157,6 +157,7 @@ pub fn link_lemma(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
         let img = Image {
             prog: &prog,
             mem: mem.len(),
+            free: &[],
         };
         let stops = pisa::run(&mut w, img, Dir::Forward, vec![("true".into(), m)])
             .map_err(|e| e.to_string())?;

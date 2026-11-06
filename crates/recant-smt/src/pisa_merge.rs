@@ -24,7 +24,7 @@ pub struct Merged {
     /// Every data word any path changed, by address.
     pub mem: BTreeMap<u32, String>,
     /// Every word above a free stack base that any path changed, by offset
-    /// ([`crate::pisa::Stack`]).
+    /// ([`crate::pisa_stack::Stack`]).
     pub stack: BTreeMap<u32, String>,
 }
 

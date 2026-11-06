@@ -25,6 +25,25 @@
 use crate::smtlib::{Script, Sort, app, eq, ite, lit, mul, not};
 use std::collections::HashMap;
 
+/// A 16-bit field sign-extended to 32 bits.
+pub fn sext16(v: u32) -> u32 {
+    i32::from(v as u16 as i16) as u32
+}
+
+/// A field of one program word whose bits are a term: a 32-bit word below
+/// 2^width, the field's width (a rule lemma's immediate,
+/// `backend_consts`). The step reads it as it reads the field
+/// (`pisa_step`); a step that reads it otherwise is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Free {
+    /// The program index of the word.
+    pub at: u32,
+    /// The field's name.
+    pub field: &'static str,
+    /// Its bits, zero-extended to 32.
+    pub term: String,
+}
+
 /// A word of the machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Val {
@@ -270,6 +289,14 @@ impl<'s> Words<'s> {
             self.flags.insert(n.clone(), ite(g, &fa, &fb));
         }
         w
+    }
+
+    /// The low 16 bits of `v` sign-extended to 32 (`ADDI`'s immediate).
+    pub fn sext16(&mut self, v: &Val) -> Val {
+        match v {
+            Val::C(x) => Val::C(sext16(*x)),
+            Val::T(t) => self.def(&format!("((_ sign_extend 16) ((_ extract 15 0) {t}))")),
+        }
     }
 
     /// `-v` mod 2^32.

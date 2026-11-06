@@ -41,8 +41,9 @@
 
 use crate::pisa_decode::{Decoded, decode};
 use crate::pisa_hook::{At, Ends, Hook, Replaced, Whole};
+use crate::pisa_stack::Stack;
 use crate::pisa_step::{Effect, exec};
-use crate::pisa_word::{Cond, Val, Words};
+use crate::pisa_word::{Cond, Free, Val, Words};
 use crate::smtlib::{MAX_QUERY_BYTES, and, or};
 use recant_mir::ir::Dir;
 use std::cmp::Ordering;
@@ -57,14 +58,16 @@ pub const MAX_STEPS: usize = 120_000;
 /// The most paths of one run at once.
 pub const MAX_PATHS: usize = 256;
 
-/// A machine image: the program words and the data memory's size (its
-/// words start at 0).
+/// A machine image: the program words, the data memory's size (its words
+/// start at 0) and the fields whose bits are a free term ([`Free`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Image<'a> {
     /// The program words.
     pub prog: &'a [u32],
     /// The data memory's size in words.
     pub mem: usize,
+    /// The free fields.
+    pub free: &'a [Free],
 }
 
 /// The machine of one path: PC and BR known, registers and data words as
@@ -83,23 +86,6 @@ pub struct Mach {
     pub calls: Vec<u32>,
     /// The stack above a free base, when r30 is relative to it.
     pub stack: Option<Stack>,
-}
-
-/// The stack of a procedure proved for every call depth: the stack
-/// pointer `reg` holds the offset from a free base (a `(_ BitVec 32)`
-/// term), and the data words at base + k are `words[k]` (the rest 0). The
-/// absolute data words stay in [`Mach::mem`], up to `frame`, which lies
-/// below the base.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stack {
-    /// The stack pointer register.
-    pub reg: u32,
-    /// The base.
-    pub base: String,
-    /// The highest absolute data address the code may use.
-    pub frame: u32,
-    /// The words at base + k that may differ from 0, by k.
-    pub words: BTreeMap<u32, Val>,
 }
 
 impl Mach {
@@ -434,7 +420,7 @@ pub fn run_hooked(
         };
         let i = decode(*word).map_err(PisaError::Spec)?;
         // a stop gives back the PC before
-        let (outcomes, pre) = exec(w, here, &i, dir, img.mem)?;
+        let (outcomes, pre) = exec(w, here, &i, dir, img)?;
         for (c, e) in outcomes {
             let Some(guard) = within(w, &guard, c) else {
                 continue;

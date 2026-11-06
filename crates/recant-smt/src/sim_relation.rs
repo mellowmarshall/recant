@@ -4,8 +4,9 @@
 //! machine terms that relate a PISA-T machine to R-MIR words.
 
 use crate::backend_cert::BackendError;
-use crate::pisa::{Mach, Stack};
+use crate::pisa::Mach;
 use crate::pisa_merge::Merged;
+use crate::pisa_stack::Stack;
 use crate::pisa_word::Val;
 use crate::smtlib::{and, app, eq, lit};
 use recant_backend::regs::{Home, link, stack};

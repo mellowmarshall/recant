@@ -37,15 +37,16 @@
 use crate::emitted::{Ask, Emitted};
 use crate::far::{self, Far, Hop};
 use crate::long::{self, Long};
-use crate::op::{Op, inverse};
+use crate::op::{self, Op, inverse};
 use crate::regs::{LINK_WORDS, Layout, link, stack};
-use crate::rules::flows::FlowInst;
+use crate::rules::{Inst, flows::FlowInst};
 use crate::select::{Mode, Sel};
 use crate::spill::{V, assign};
 use crate::{At, Error, FlowStep, Step, Target};
 use recant_mir::ir::{Block, Expr, Fork, Instr, Label, Link, Proc, Value};
 use std::collections::HashMap;
 use std::fmt::Write;
+mod stmt;
 
 /// How a two-way link uses its labels: the label that branches (or jumps
 /// to the `CBNZ`), whether `X` is the negated condition, and the label that
@@ -329,15 +330,20 @@ impl<'a> ProcCode<'a> {
     /// label ([`Target::step`]), then the operations, recorded as rule
     /// instances.
     fn step(&mut self, at: At, ops: &[Op]) {
+        let insts: Vec<_> = ops.iter().map(|o| o.inst()).collect();
+        self.put(at, &op::lines(&insts), insts);
+    }
+
+    /// A step of the operations whose asm lines are `lines` and rule
+    /// instances `insts` ([`ProcCode::step`]).
+    fn put(&mut self, at: At, lines: &str, insts: Vec<Inst>) {
         _ = writeln!(self.out, "{}:", self.target.step(self.block, at));
-        for o in ops {
-            _ = writeln!(self.out, "{o}");
-        }
+        self.out += lines;
         self.steps.push(Step {
             target: self.target,
             block: self.block,
             at,
-            insts: ops.iter().map(|o| o.inst()).collect(),
+            insts,
         });
     }
 
@@ -459,14 +465,7 @@ impl<'a> ProcCode<'a> {
 
     fn instr(&mut self, j: usize, i: &Instr) -> Result<(), Error> {
         match i {
-            Instr::Update { op, dst, src, e } => {
-                let k = self.reg(*src);
-                let slots = self.slots.clone();
-                let reg = move |v: Value| V::Var(slots.iter().position(|w| *w == v).unwrap_or(0));
-                let code = self.select(&reg, |s| s.update(*op, V::Var(k), e))?;
-                self.step(At::Stmt(j), &code);
-                self.slots[k] = *dst;
-            }
+            Instr::Update { op, dst, src, e } => self.update(j, *op, (*dst, *src), e)?,
             Instr::Swap { dst, src } => {
                 let (a, b) = (self.reg(src.0), self.reg(src.1));
                 let code = self.assign(&[Op::Swap(V::Var(a), V::Var(b))])?;

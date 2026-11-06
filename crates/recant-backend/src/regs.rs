@@ -76,7 +76,7 @@ pub enum Home {
 }
 
 /// The layout of a module with `vars` store variables.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Layout {
     vars: usize,
     /// The variables in registers, r1 ..= r`resident`.

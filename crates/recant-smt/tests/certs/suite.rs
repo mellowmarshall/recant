@@ -548,11 +548,11 @@ fn runs_as_native(x: &Accepted, m: &Module) {
 const NOT_OPTIMIZED: &[(&str, &str)] = &[
     (
         "suite::arith::modexp16",
-        "824,553 PISA-T instructions: with per-block costing, the incremental check, the shared next base, one emission per changed block reused across the far passes, and the first spilled block found again (#185, #189, #192, #208, #226) `pipeline::optimize` finishes in 273 s in a debug build (to 650,953 PISA-T; 438 s on the main before #226), still more than 3 times this test's other programs together; every one of its 8,646 e-graph candidates is kept, and each still copies the whole module (`updates::rewrite`) and diffs every block of `main` (in the incremental check and in the recount)",
+        "824,553 PISA-T instructions: with per-block costing, the incremental check, the shared next base, one emission per changed block reused across the far passes, and the first spilled block found again (#185, #189, #192, #208, #226) `pipeline::optimize` finishes in 255 s in a debug build (to 650,953 PISA-T; 313 s on the main before #248, run side by side with it; 438 s before #226), still more than 3 times this test's other programs together; every one of its 8,646 e-graph candidates is kept, and each still copies the whole module (`updates::rewrite`) and diffs every block of `main` (in the incremental check and in the recount)",
     ),
     (
         "suite::arith::gcd_euclid",
-        "46 unrolled run-time remainders, each a restoring division (#240): `pipeline::optimize` takes 194 s in a debug build, alone (measured 2026-11-06), more than this test's other programs together",
+        "46 unrolled run-time remainders, each a restoring division (#240): `pipeline::optimize` takes 89 s in a debug build, alone, with each update statement's code kept across the recounts (#248; 187 s on the main before it), still about 10 times this test's other programs together; of its 6,078 e-graph candidates each still copies the whole module (`updates::rewrite`, about a quarter of the time) and saturates its operand",
     ),
 ];
 

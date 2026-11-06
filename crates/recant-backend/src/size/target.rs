@@ -281,14 +281,6 @@ impl Part {
             None => None,
         };
         let mut slots = self.slots.clone();
-        if layout.is_spilled() {
-            let zero = Layout::spilled(layout.vars(), 0).map_err(|_| Whole::Emit)?;
-            let none = Far::new();
-            let mut pc = ProcCode::new(code, self.target, zero, (&none, long::NONE));
-            for &k in &again {
-                slots[k] = pc.block(k).map_err(|_| Whole::Emit)?.slots;
-            }
-        }
         let mut last: HashMap<usize, Arc<Counted>> = HashMap::new();
         let mut passes = Vec::new();
         for (i, old) in self.passes.iter().enumerate() {
@@ -299,6 +291,12 @@ impl Part {
                     Some(e) if e.e.reads.hold(&old.far, long::NONE) => Arc::clone(e),
                     _ => {
                         let e = pc.block(k).map_err(|_| Whole::Emit)?;
+                        // a block's temporary slots are those of its first
+                        // spilled emission: the frame's size and the far
+                        // labels do not change them (`crate::compile`)
+                        if i == 0 && layout.is_spilled() {
+                            slots[k] = e.slots;
+                        }
                         let (labels, len) = count(&e).map_err(|_| Whole::Emit)?;
                         let c = Arc::new(Counted { e, labels, len });
                         last.insert(k, Arc::clone(&c));

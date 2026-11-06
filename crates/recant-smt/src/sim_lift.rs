@@ -162,6 +162,7 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
         name: name.to_string(),
         query: each_check(&premises, &s, &q.claims),
         inputs: q.inputs,
+        refine: None,
     })
 }
 

@@ -544,5 +544,6 @@ pub fn certificate(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, Stri
         query: "; recant-smt structural lift certificate: proved when its rule lemmas are\n(check-sat)\n(reset)\n(assert false)\n(check-sat)\n".into(),
         inputs: Vec::new(),
         lemmas: found.lemmas,
+        refine: None,
     })
 }

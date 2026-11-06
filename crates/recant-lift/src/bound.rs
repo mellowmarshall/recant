@@ -105,9 +105,16 @@ fn euclid(f: &Function, lp: &Loop) -> Option<usize> {
             .find(|v| v.name != u.name && step(u, v))
             .map(|v| v.width)
     })?;
-    // the index of the largest Fibonacci number below 2^w
-    let (mut a, mut b, mut n) = (0u64, 1u64, 1usize);
-    while a + b < 1u64 << pair {
+    lame(pair)
+}
+
+/// Lamé's bound on Euclid's remainder steps on `w`-bit words: `n - 1` for
+/// `F(n)` the largest Fibonacci number below `2^w`; `None` (no bound, so
+/// the loop's refusal) for a word too wide to count in.
+fn lame(w: u32) -> Option<usize> {
+    let top = 1u128.checked_shl(w).filter(|_| w < 127)?;
+    let (mut a, mut b, mut n) = (0u128, 1u128, 1usize);
+    while a + b < top {
         (a, b, n) = (b, a + b, n + 1);
     }
     Some(n - 1)
@@ -298,4 +305,17 @@ fn shifted<'a>(f: &'a Function, lp: &'a Loop) -> impl Iterator<Item = (usize, us
         ks.all(|x| x == Some(k))
             .then(|| (i, p.width.div_ceil(k) as usize + 1))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// 46 steps for 32 bits (`(F(46), F(47))`), 92 for 64 bits, none past
+    /// the counter's width.
+    #[test]
+    fn lames_bound_by_width() {
+        assert_eq!(super::lame(32), Some(46));
+        assert_eq!(super::lame(64), Some(92));
+        assert_eq!(super::lame(127), None);
+        assert_eq!(super::lame(200), None);
+    }
 }

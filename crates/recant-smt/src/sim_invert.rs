@@ -136,6 +136,7 @@ pub fn mirror(m: &Mirror, name: &str) -> Result<Certificate, InvertError> {
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs: q.inputs,
+        refine: None,
     })
 }
 

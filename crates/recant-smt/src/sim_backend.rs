@@ -235,6 +235,7 @@ fn build(
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs: q.inputs,
+        refine: None,
     })
 }
 

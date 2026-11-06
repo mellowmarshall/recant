@@ -184,5 +184,6 @@ pub fn link_lemma(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
         name,
         query: two_checks(&premises, &s),
         inputs,
+        refine: None,
     })
 }

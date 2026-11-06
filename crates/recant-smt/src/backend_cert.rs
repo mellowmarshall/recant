@@ -218,6 +218,7 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs: x,
+        refine: None,
     })
 }
 
@@ -258,6 +259,7 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs: x,
+        refine: None,
     })
 }
 

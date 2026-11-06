@@ -110,5 +110,6 @@ pub fn rule(r: &Rule, drop: Option<usize>) -> Result<Certificate, EncodeError> {
         name,
         query: two_checks(&premises, &s),
         inputs: vars.into_iter().chain(params).collect(),
+        refine: None,
     })
 }

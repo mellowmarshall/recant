@@ -188,7 +188,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "the_newton_loop_is_unrolled_five_times_and_its_bound_is_in_pieces",
         &[
-            (Unit::Query, 7_000_000),
+            (Unit::Query, 1_100_000),
             (Unit::Compile, 2_100_000),
             (Unit::Lift, 3_900),
         ],

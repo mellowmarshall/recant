@@ -184,5 +184,6 @@ fn block(p: &Proc, x: &Block, y: &Block, name: &str) -> Result<Certificate, Enco
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs,
+        refine: None,
     })
 }

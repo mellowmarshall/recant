@@ -6,7 +6,8 @@
 //!   is `k` and whose `len` bits below it are `m`. The top pieces are `x =
 //!   0` and each `k` with `len = 0`: one per bit of `x`'s sort.
 //! - **Refinement.** A piece's claim that is undecided at the solver's
-//!   limit (at most [`SPLIT_RLIMIT`] while it can be split) is split ([`split`]) into its two halves (the next bit below
+//!   limit (at most [`SPLIT_RLIMIT`] while it can be split) is split
+//!   ([`split`]) into its two halves (the next bit below
 //!   `len` is 0 or 1), each a piece of its own, recursively, until each is
 //!   decided or fixes [`MAX_SPLIT_BITS`] bits (it is then undecided, and so
 //!   is the claim). A refuted piece refutes the claim. So the solver's
@@ -247,19 +248,29 @@ pub(crate) fn by_halves(
         return Ok(v);
     };
     let verdicts = crate::cert_par::each(&parts, |p| prove(p));
-    let (mut secs, mut spent, mut outcome) = (v.secs, v.rlimit, Outcome::Proved);
+    let (mut secs, mut spent) = (v.secs, v.rlimit);
+    // a refuted half refutes the piece, whatever its sibling gives; else
+    // the first part not proved (a half or the coverage) leaves it undecided
+    let (mut refuted, mut undecided) = (None, None);
     for (p, r) in parts.iter().zip(verdicts) {
         let r = r?;
         secs += r.secs;
         spent = spent.max(r.rlimit);
-        if outcome != Outcome::Proved || r.outcome == Outcome::Proved {
-            continue;
+        match (r.outcome, &p.refine) {
+            (Outcome::Proved, _) => {}
+            (Outcome::Refuted(cex), Some(_)) => {
+                refuted.get_or_insert(cex);
+            }
+            (o, _) => {
+                undecided.get_or_insert_with(|| format!("{}: {o:?}", p.name));
+            }
         }
-        outcome = match (r.outcome, &p.refine) {
-            (Outcome::Refuted(cex), Some(_)) => Outcome::Refuted(cex),
-            (o, _) => Outcome::Unknown(format!("{}: {o:?}", p.name)),
-        };
     }
+    let outcome = match (refuted, undecided) {
+        (Some(cex), _) => Outcome::Refuted(cex),
+        (None, Some(why)) => Outcome::Unknown(why),
+        (None, None) => Outcome::Proved,
+    };
     Ok(Verdict {
         outcome,
         secs,
@@ -267,4 +278,79 @@ pub(crate) fn by_halves(
         query: cert.query.clone(),
         abstracted: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Piece, bound, by_halves};
+    use crate::cert::{Certificate, Outcome, Verdict};
+    use crate::smtlib::Script;
+
+    fn verdict(outcome: Outcome) -> Verdict {
+        Verdict {
+            outcome,
+            secs: 0.0,
+            rlimit: 0,
+            query: String::new(),
+            abstracted: false,
+        }
+    }
+
+    /// `by_halves` of the top-bit-3 piece of an 8-bit `x`, undecided, with
+    /// each of its parts (half 0, half 1, their coverage) given `got`.
+    fn combined(got: [Outcome; 3]) -> Outcome {
+        let c = bound(&Script::new(), "true", "x", 8, "t");
+        let piece = c
+            .lemmas
+            .iter()
+            .find(|l| {
+                l.refine
+                    .as_ref()
+                    .is_some_and(|r| r.piece == Piece::Top { k: 3, len: 0, m: 0 })
+            })
+            .expect("the piece");
+        let parts = super::split(piece).expect("halves");
+        let of = |p: &Certificate| {
+            let i = parts.iter().position(|q| q.name == p.name).expect("a part");
+            Ok(verdict(got[i].clone()))
+        };
+        by_halves(piece, verdict(Outcome::Unknown("u".into())), of)
+            .expect("combined")
+            .outcome
+    }
+
+    /// The combining rule (#240 review): proved only when both halves and
+    /// the coverage are; a refuted half refutes, even beside an undecided
+    /// sibling; any other part not proved leaves the piece undecided.
+    #[test]
+    fn a_piece_is_proved_only_when_both_halves_and_their_coverage_are() {
+        use Outcome::{Proved, Refuted, Unknown};
+        let u = || Unknown("u".into());
+        let r = || Refuted(vec![]);
+        assert_eq!(combined([Proved, Proved, Proved]), Proved);
+        assert!(
+            matches!(combined([u(), Proved, Proved]), Unknown(_)),
+            "half 0"
+        );
+        assert!(
+            matches!(combined([Proved, u(), Proved]), Unknown(_)),
+            "half 1"
+        );
+        assert!(
+            matches!(combined([Proved, Proved, u()]), Unknown(_)),
+            "coverage"
+        );
+        assert!(
+            matches!(combined([Proved, Proved, r()]), Unknown(_)),
+            "coverage refuted"
+        );
+        assert!(
+            matches!(combined([r(), Proved, Proved]), Refuted(_)),
+            "half 0 refuted"
+        );
+        assert!(
+            matches!(combined([u(), r(), Proved]), Refuted(_)),
+            "refuted beside undecided"
+        );
+    }
 }

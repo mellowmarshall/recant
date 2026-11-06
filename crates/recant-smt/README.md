@@ -1203,8 +1203,17 @@ Z3 leaves `gcd`'s bound unknown at the long limit (2,000,373,391 rlimit,
 418 s), and the fresh solve proves it in 12 s (56,406,536). The fresh
 solve bit-blasts `ops_pow`'s products and runs out of memory. The polarity
 of the claim is guarded by `every_loop_lemma_proves` (a flipped claim is
-refuted on `ops_const_loop`), not by the wrong-bound tests. A division's
-lemmas are its chain's (#158, next).
+refuted on `ops_const_loop`), not by the wrong-bound tests. A function of
+one parameter that divides by a run-time value has its bound checked in
+pieces of that parameter (`lift_marks::pieces`, #240): `x = 0`, or `x`'s
+top set bit and the `SPLIT_BITS` bits below it, each a fresh solve and a
+lemma of the bound. The pieces cover every word once (the Z3 test
+`the_pieces_cover_every_word_once`). The suite's `isqrt_newton` (five
+chained 32-bit `udiv`s) is unknown whole at the long limit, and each of
+its pieces proves within the attempt's limit. The suite's `gcd_euclid` (46
+chained `urem`s, two parameters) proves whole at the long limit, and is in
+the solver suite's `LONG`. A division's lemmas are its chain's (#158,
+next).
 
 ## The division chain (`lift_div`, issue #158)
 

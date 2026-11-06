@@ -183,7 +183,11 @@ inner loop is then a loop of the unrolled function (header `b~j`), lifted
 in turn, and each unrolled copy is a statement of its own, in order
 (`Lifted::unrolled`; iteration `i` of copy `j` is `b~j~i`). A third bound
 rule guesses the outer loop's bound from an inner loop that shifts a word
-the outer loop carries (`bound`, rule 3). Each iteration's top has its
+the outer loop carries (`bound`, rule 3). Two more rules guess the bound
+of a known iteration (#240): a Newton step for the square root,
+`g = (x / g + g) >> 1` (rule 4: `log2(w / 2) + 1` iterations, the suite's
+`isqrt_newton`), and a Euclid step, `(u, v) = (v, u % v)` (rule 5: Lamé's
+bound, the suite's `gcd_euclid`). Each iteration's top has its
 own mark and header, once. An unrolled function of more than
 `embed::MAX_UNROLLED` instructions is refused (`Unstructured`): the
 stated relation holds the whole store at every iteration's top, so a

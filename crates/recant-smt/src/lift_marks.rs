@@ -32,8 +32,8 @@
 //!   query, and decides each piece within the attempt's limit. With more
 //!   parameters, the others are free in every piece, and each piece costs
 //!   about as much as the whole: the suite's `gcd_euclid` (46 chained
-//!   `urem`s) is decided whole, in a fresh solve, at rlimit 313,293,968,
-//!   and its piece of the worst case at 178,679,473.
+//!   `urem`s) is decided whole, in a fresh solve (its cost is in the
+//!   solver suite's `LONG`, #240).
 
 use crate::cert::{Certificate, Claim, each_check, two_checks};
 use crate::llvm_ir::Func;

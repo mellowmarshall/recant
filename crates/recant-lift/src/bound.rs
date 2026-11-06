@@ -2,7 +2,7 @@
 //! the number of iterations it emits. The bound is the lifter's claim, not
 //! a fact it proves: a run that needs more iterations stops with `SAssert`
 //! (never a wrong word), and recant-smt's lift certificates prove that no
-//! run that meets the preconditions needs more. Two rules give one, the
+//! run that meets the preconditions needs more. Five rules give one, the
 //! first that applies:
 //!
 //! 1. **A constant trip count.** The loop's control is a function of

@@ -1,0 +1,35 @@
+# The default parameter set of recant-energy: #142's stage-1 inputs (comment
+# 6620056161) and the per-class step costs (issue #262). The format is
+# stated once, in crates/recant-energy/src/params.rs. Every value is in
+# units of E_CMOS (the CMOS energy of one operation) unless its line says
+# otherwise, and every value is UNCALIBRATED until the simulation gate (#23)
+# closes (#24's rule).
+#
+# Tags (#142): [P] primary source, [S] secondary source, [I] our inference or
+# estimate, [SIM] local Track 2 simulation, [P-sim] a published result from
+# simulation, not hardware.
+
+E_cell/E_CMOS  0.01..0.03  [I]  #142 comment 6620056161, Updated results 1: E_cell is about 1-3% of a static CMOS gate on mature planar high-Vt silicon at 25-80 ns ramps; its device inputs (R_on, I_off, C_L) are [I] until re-sourced
+
+D/E_CMOS  6..10  [I]  #142 comment 6620056161, Corrected or not verifiable: a rail circulates about C*V^2 per cycle against about a quarter of that for a CMOS gate, so D/E_CMOS is about 6-10; the range includes our [SIM] point 6.2 and does not rest on it
+
+eta  0.975,0.985,0.99,0.995  [I]  #142 comment 6618463133, Total clock-efficiency budget: eta about 0.975-0.995, central about 0.988; the points are the columns of #142 stage 2's table (comment 6694706208)
+
+# The class costs: one line per class `recant profile` counts
+# (crates/recant-cli/src/profile.rs, Classes). `data` classes are the data
+# operations of #142's model (E_prog ~ N*(1+u)*E_rev + N_burn*E_burn);
+# `step` classes are the steps that model left out (#142 stage 2, finding 4).
+# `rev K` costs K*E_rev, E_rev = E_cell/E_CMOS + (1 - eta)*D/E_CMOS; `cmos K`
+# costs K*E_CMOS, with no energy recovered.
+
+class forward  data rev 1  [I]  the definition of E_rev: one data operation (#142 comment 6620056161, Updated results 2)
+
+class uncompute  data rev 1  [I]  an uncompute operation is a data operation run backward on the same datapath: E_rev, as (1 + u)*E_rev in #142 comment 6620056161
+
+class burn  data cmos 1  [I]  no published or simulated source: a burned word is erased irreversibly, so it is priced as one CMOS operation with nothing recovered (E_burn = E_CMOS); the count is 0 until #93 part B
+
+class park  step rev 1  [I]  no published or simulated source: a park or wake moves a register's charge on the same adiabatic datapath, so it is priced as one data operation; the backend emits none yet
+
+class memory  step rev 1.14..1.29  [I]  from [P] Horowitz, ISSCC 2014, paper 1.1 (doi 10.1109/ISSCC.2014.6757323), 45 nm: an instruction costs about 70 pJ against a few pJ for its operation (Figure 1.1.9: 25 pJ I-cache, 6 pJ register file, control), and a cache access 10-20 pJ; a memory step is an instruction plus an access, (70 + 10..20)/70 of an instruction; assumes the memory is adiabatic like the logic (scales with E_rev), which no source shows yet
+
+class control  step rev 0.9..1  [I]  from [P] Horowitz, ISSCC 2014, paper 1.1, 45 nm: the instruction overhead (fetch, decode, registers, about 70 pJ) dwarfs the operation (a few pJ), so a branch, linkage or condition instruction with no data operation costs (70 - a few)/70 to 1 of a data instruction

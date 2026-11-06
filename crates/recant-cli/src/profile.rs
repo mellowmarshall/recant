@@ -100,7 +100,7 @@
 //! function's arguments, one word each (`Lifted::store` cuts each to its
 //! width and adds the zero output and ancillas).
 
-use crate::args::{HINT, RunOpts};
+use crate::args::{EnergyOpts, HINT, RunOpts};
 use crate::exit::Exit;
 use crate::profile_pisa;
 use crate::stages::{self, fail};
@@ -447,18 +447,23 @@ pub fn profile(
     })
 }
 
-/// `recant profile`: print the profile as a table, or as JSON.
+/// `recant profile`: print the profile as a table, or as JSON; with
+/// `energy`, its energy figure instead (`crate::profile_energy`).
 pub fn command(
     file: &str,
     lift: Option<&str>,
     o: &RunOpts,
     opt: bool,
     json: bool,
+    energy: Option<&EnergyOpts>,
 ) -> Result<Exit, Exit> {
+    let params = energy.map(crate::profile_energy::params).transpose()?;
     let (p, exit) = profile(file, lift, o, opt)?;
-    let text = match json {
-        true => crate::profile_json::json(&p),
-        false => crate::profile_json::table(&p),
+    let text = match (energy.zip(params), json) {
+        (Some((e, (ps, f))), true) => crate::profile_energy::json(&p, &ps, &f, e),
+        (Some((e, (ps, f))), false) => crate::profile_energy::table(&p, &ps, &f, e),
+        (None, true) => crate::profile_json::json(&p),
+        (None, false) => crate::profile_json::table(&p),
     };
     stages::say(&text)?;
     Ok(exit)

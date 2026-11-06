@@ -1,0 +1,252 @@
+//! The energy cost model (issue #262, part of #24; #142's reference
+//! design): a real program's measured step counts, by class, turned into
+//! an energy figure against CMOS, every input tagged by its source. Every
+//! figure is **UNCALIBRATED** until the simulation gate (#23) closes
+//! (#24's rule), and every output says so ([`UNCALIBRATED`]).
+//!
+//! This doc is the one statement of the model. The parameter set and its
+//! format are in [`params`]; the default set is the data file
+//! `params/stage1.params` ([`STAGE1`]). The counts come from
+//! `recant profile` (crates/recant-cli/src/profile.rs defines the
+//! classes), which prints the figures (`--energy`).
+//!
+//! **The model.** All energies are in units of E_CMOS, the CMOS energy of
+//! one operation. At a clock efficiency η, one data operation costs
+//!
+//! ```text
+//! E_rev = E_cell/E_CMOS + (1 − η) · D/E_CMOS        (#142, comment 6620056161)
+//! ```
+//!
+//! and one step of class c costs E_c = K_c · E_rev (`rev`) or K_c (`cmos`,
+//! nothing recovered). The system figure and the multiplier are
+//!
+//! ```text
+//! E_sys/E_CMOS = Σ_c count_c · E_c / N_CMOS,        M = 1 / (E_sys/E_CMOS)
+//! ```
+//!
+//! over every class the profile counts: the data operations (forward,
+//! uncompute, burn) and the steps #142's model left out (park, memory,
+//! control; #142 stage 2, finding 4). The **data-only** figure is the same
+//! sum over the `data` classes alone: #142's form,
+//! E_prog ≈ N·(1 + u)·E_rev + N_burn·E_burn. Each figure is a range: its
+//! low end takes every input at its low end, its high end every input at
+//! its high end (the sum rises with each input at a fixed η), and the
+//! multiplier's ends are the inverses, swapped.
+//!
+//! **N_CMOS**, the operation count of the CMOS program, is the program's
+//! forward data operations at the counted level, unless an explicit
+//! reference count is given (`--cmos-ops`). So the CMOS program is assumed
+//! to run the same data operations, each once, and nothing else: no
+//! uncompute, and no control or memory steps of its own. **Limits:** a
+//! lifted program's forward count is not the CMOS program's count (lifted
+//! ChaCha has 158 forward PISA-T operations for the round's 12, #142
+//! stage 2, finding 1), so a lifted figure needs the explicit count; and
+//! a real CMOS program has control and memory steps too, so pricing them
+//! on the reversible side only makes the figure conservative against
+//! Recant.
+//!
+//! **The tags that carry a figure** are the inputs it depends on: E_cell,
+//! D and η when a counted class is priced on E_rev, and the cost of each
+//! class with steps. A figure is **[SIM]-only** in an input when that
+//! input's only source is our own simulation ([`Tag::Sim`]); the output
+//! names each such input.
+
+pub mod params;
+
+pub use params::{Base, Cost, Params, Tag, Value, parse};
+
+/// The label of every figure.
+pub const UNCALIBRATED: &str = "UNCALIBRATED";
+
+/// The default parameter set (#142's stage-1 inputs and the class costs).
+pub const STAGE1: &str = include_str!("../params/stage1.params");
+
+/// Where the default parameter set is, for the outputs.
+pub const STAGE1_PATH: &str = "crates/recant-energy/params/stage1.params";
+
+/// A low–high range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Range {
+    /// The low end.
+    pub lo: f64,
+    /// The high end.
+    pub hi: f64,
+}
+
+impl Range {
+    /// The inverse range (the multiplier of a figure); `None` when the
+    /// figure can be 0.
+    pub fn inverse(self) -> Option<Range> {
+        (self.lo > 0.0).then(|| Range {
+            lo: 1.0 / self.hi,
+            hi: 1.0 / self.lo,
+        })
+    }
+}
+
+/// Where N_CMOS comes from (module doc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reference {
+    /// The program's forward data operations.
+    Forward,
+    /// An explicit reference count.
+    Given,
+}
+
+/// The figures at one η.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AtEta {
+    /// The η.
+    pub eta: f64,
+    /// E_sys/E_CMOS over every class.
+    pub ratio: Range,
+    /// E_sys/E_CMOS over the data classes alone.
+    pub data_only: Range,
+    /// Each class's part of `ratio`, in the order of the counts.
+    pub by_class: Vec<Range>,
+}
+
+/// An input that carries a figure, with its tag.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Carrier {
+    /// The input's name (`class NAME` for a class cost).
+    pub name: String,
+    /// Its tag.
+    pub tag: Tag,
+}
+
+/// The figures of one run's counts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Estimate {
+    /// N_CMOS.
+    pub n_cmos: u64,
+    /// Where it comes from.
+    pub reference: Reference,
+    /// The counts, by class.
+    pub counts: Vec<(String, u64)>,
+    /// The figures at each η of the set.
+    pub at: Vec<AtEta>,
+    /// The inputs that carry the figures.
+    pub carried_by: Vec<Carrier>,
+    /// Of those, the ones whose only source is our simulation.
+    pub sim_only: Vec<String>,
+}
+
+/// The cost line of each class in `classes` (every class the profile
+/// counts). Refused: a class with no cost, and a cost for a class not in
+/// `classes`.
+pub fn priced<'a>(p: &'a Params, classes: &[&str]) -> Result<Vec<&'a Cost>, String> {
+    if let Some(c) = p
+        .costs
+        .iter()
+        .find(|c| !classes.contains(&c.class.as_str()))
+    {
+        return Err(format!("class `{}` is priced but not counted", c.class));
+    }
+    classes
+        .iter()
+        .map(|name| {
+            p.costs
+                .iter()
+                .find(|c| c.class == *name)
+                .ok_or(format!("class `{name}` has no cost in the parameter set"))
+        })
+        .collect()
+}
+
+/// The cost of one step of `c` at η, in E_CMOS, with every input at its
+/// low (`hi` false) or high end: the model's E_c (module doc).
+fn per_step(p: &Params, c: &Cost, eta: f64, hi: bool) -> f64 {
+    let at = |v: &Value| if hi { v.hi } else { v.lo };
+    let e_rev = at(&p.e_cell) + (1.0 - eta) * at(&p.d);
+    match c.base {
+        Base::Rev => at(&c.k) * e_rev,
+        Base::Cmos => at(&c.k),
+    }
+}
+
+/// The figures of `counts` (class name and steps, each class the profile
+/// counts) under `p`. N_CMOS is `given`, else the count of the class
+/// `forward`. Refused: what [`priced`] refuses, and N_CMOS = 0.
+pub fn estimate(
+    p: &Params,
+    counts: &[(&str, u64)],
+    forward: &str,
+    given: Option<u64>,
+) -> Result<Estimate, String> {
+    let names: Vec<&str> = counts.iter().map(|(n, _)| *n).collect();
+    let costs = priced(p, &names)?;
+    let priced: Vec<(&Cost, u64)> = costs
+        .into_iter()
+        .zip(counts.iter().map(|(_, n)| *n))
+        .collect();
+    let fwd = counts.iter().find(|(n, _)| *n == forward).map(|(_, n)| *n);
+    let (n_cmos, reference) = match given {
+        Some(n) => (n, Reference::Given),
+        None => (fwd.unwrap_or(0), Reference::Forward),
+    };
+    if n_cmos == 0 {
+        return Err("N_CMOS is 0: no forward operation and no reference count".into());
+    }
+    let at = p.eta.0.iter().map(|&eta| {
+        let part = |c: &Cost, n: u64, hi| n as f64 * per_step(p, c, eta, hi) / n_cmos as f64;
+        let by_class: Vec<Range> = priced
+            .iter()
+            .map(|(c, n)| Range {
+                lo: part(c, *n, false),
+                hi: part(c, *n, true),
+            })
+            .collect();
+        let sum = |keep: &dyn Fn(&Cost) -> bool| {
+            let rs = priced.iter().zip(&by_class).filter(|((c, _), _)| keep(c));
+            let (lo, hi) = rs.fold((0.0, 0.0), |(l, h), (_, r)| (l + r.lo, h + r.hi));
+            Range { lo, hi }
+        };
+        AtEta {
+            eta,
+            ratio: sum(&|_| true),
+            data_only: sum(&|c| c.data),
+            by_class,
+        }
+    });
+    let stepped: Vec<&Cost> = priced
+        .iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(c, _)| *c)
+        .collect();
+    let mut carried_by = Vec::new();
+    if stepped.iter().any(|c| c.base == Base::Rev) {
+        for (name, v) in [
+            (params::E_CELL, &p.e_cell),
+            (params::D, &p.d),
+            (params::ETA, &p.eta.1),
+        ] {
+            carried_by.push(Carrier {
+                name: name.to_string(),
+                tag: v.tag,
+            });
+        }
+    }
+    carried_by.extend(stepped.iter().map(|c| Carrier {
+        name: format!("class {}", c.class),
+        tag: c.k.tag,
+    }));
+    let sim_only = carried_by
+        .iter()
+        .filter(|c| c.tag == Tag::Sim)
+        .map(|c| c.name.clone())
+        .collect();
+    Ok(Estimate {
+        n_cmos,
+        reference,
+        counts: counts.iter().map(|(n, c)| (n.to_string(), *c)).collect(),
+        at: at.collect(),
+        carried_by,
+        sim_only,
+    })
+}
+
+/// The default parameter set.
+pub fn stage1() -> Params {
+    parse(STAGE1).unwrap_or_else(|e| panic!("{STAGE1_PATH}: {e}"))
+}

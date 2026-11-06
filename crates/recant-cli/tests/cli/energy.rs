@@ -1,0 +1,466 @@
+//! `recant profile --energy` (src/profile_energy.rs, over crates/recant-energy)
+//! on real programs: every example's run lines and lifted suite
+//! algorithms, each figure against a hand calculation from the profile's
+//! own counts and the set's own values; #142 stage 2's multiplier table
+//! reproduced from data-only pricing; what pricing control and memory does
+//! to a loop kernel; a changed parameter; the [SIM]-only mark; the
+//! UNCALIBRATED label and the tags in both outputs; and the usage errors.
+
+use crate::profile::{LIFT_BUDGET, opts, suite_ir};
+use crate::support::{Temp, csv, examples, examples_dir, recant};
+use recant_cli::args::EnergyOpts;
+use recant_cli::exit::Exit;
+use recant_cli::profile::{Class, Level, Profile, profile};
+use recant_cli::profile_energy::{SCHEMA, figure, json, table};
+use recant_energy::{Base, Estimate, Params, Reference, STAGE1, STAGE1_PATH, Value, parse, stage1};
+use recant_syntax::runs::DEFAULT_FUEL;
+
+/// The default options: the stage-1 set, N_CMOS from the counts.
+const DEFAULT: EnergyOpts = EnergyOpts {
+    params: None,
+    cmos_ops: None,
+};
+
+/// #142's model by hand (crates/recant-energy/src/lib.rs), from `l`'s own
+/// counts and `p`'s own values, every input at its low or high end: E_sys
+/// over every class, and over the data classes alone.
+fn hand(l: &Level, p: &Params, eta: f64, hi: bool, n_cmos: f64) -> (f64, f64) {
+    let at = |v: &Value| if hi { v.hi } else { v.lo };
+    let e_rev = at(&p.e_cell) + (1.0 - eta) * at(&p.d);
+    let cost = |name: &str| p.costs.iter().find(|c| c.class == name).expect(name);
+    for (name, base) in [("burn", Base::Cmos), ("forward", Base::Rev)] {
+        assert_eq!(cost(name).base, base, "{name}: the hand form's base");
+    }
+    let rev = |c: Class, name: &str| l.get(c) as f64 * at(&cost(name).k) * e_rev;
+    let data = rev(Class::Forward, "forward")
+        + rev(Class::Uncompute, "uncompute")
+        + l.get(Class::Burn) as f64 * at(&cost("burn").k);
+    let steps =
+        rev(Class::Park, "park") + rev(Class::Memory, "memory") + rev(Class::Control, "control");
+    ((data + steps) / n_cmos, data / n_cmos)
+}
+
+/// Equal up to rounding.
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-12 * b.abs().max(1.0)
+}
+
+/// Each figure of `f` (level `l`) is the hand calculation, at both ends
+/// and every η.
+fn is_hand(f: &Estimate, l: &Level, p: &Params, what: &str) {
+    let n = f.n_cmos as f64;
+    for a in &f.at {
+        for (hi, all, data) in [
+            (false, a.ratio.lo, a.data_only.lo),
+            (true, a.ratio.hi, a.data_only.hi),
+        ] {
+            let (h_all, h_data) = hand(l, p, a.eta, hi, n);
+            assert!(
+                near(all, h_all),
+                "{what} eta {}: {all} against {h_all}",
+                a.eta
+            );
+            assert!(
+                near(data, h_data),
+                "{what} eta {}: {data} against {h_data}",
+                a.eta
+            );
+        }
+        let m = a.ratio.inverse().expect("a multiplier");
+        assert!(
+            near(m.lo, 1.0 / a.ratio.hi) && near(m.hi, 1.0 / a.ratio.lo),
+            "{what}"
+        );
+    }
+}
+
+/// Every run line of every example and five lifted algorithms: at both
+/// levels, N_CMOS is the forward count and each figure is the hand
+/// calculation; a level that stopped has no figure. A spilled program's
+/// memory steps and a loop's control steps are in the figure.
+#[test]
+fn every_figure_is_the_hand_calculation() {
+    let p = stage1();
+    let mut checked = Vec::new();
+    let mut check = |pr: &Profile, what: &str| {
+        for (name, l) in [("R-MIR", &pr.rmir), ("PISA-T", &pr.pisa)] {
+            let what = format!("{what} {name}");
+            match figure(l, &p, &DEFAULT) {
+                Ok(f) => {
+                    assert_eq!(f.reference, Reference::Forward, "{what}");
+                    assert_eq!(f.n_cmos, l.get(Class::Forward), "{what}: N_CMOS");
+                    is_hand(&f, l, &p, &what);
+                    checked.push((l.get(Class::Memory), l.get(Class::Control)));
+                }
+                Err(why) => assert!(
+                    l.stopped.is_some() && why.contains("stopped")
+                        || l.get(Class::Forward) == 0 && why.contains("N_CMOS is 0"),
+                    "{what}: {why}"
+                ),
+            }
+        }
+    };
+    for ex in examples() {
+        for r in &ex.runs {
+            let file = ex.path.to_str().expect("UTF-8 path");
+            let (pr, _) =
+                profile(file, None, &opts(&r.start, r.fuel, r.budget), false).expect(&ex.file);
+            check(&pr, &format!("{} {:?}", ex.file, r.start));
+        }
+    }
+    let ir = Temp::with("energy.ll", suite_ir());
+    let file = ir.path().to_str().expect("UTF-8 path");
+    for (func, args) in [
+        ("suite::bits::pop", &[0xdead_beef][..]),
+        ("suite::hash::xorshift32", &[12345]),
+        ("suite::checksum::crc32c_byte", &[0, 97]),
+        ("suite::arith::isqrt", &[1_000_000]),
+        ("suite::arith::gcd", &[12, 18]),
+    ] {
+        let o = opts(args, DEFAULT_FUEL, LIFT_BUDGET);
+        let (pr, exit) = profile(file, Some(func), &o, false).expect(func);
+        assert_eq!(exit, Exit::Ok, "{func}");
+        check(&pr, func);
+    }
+    assert!(checked.len() >= 40, "{} figures", checked.len());
+    assert!(
+        checked.iter().any(|(m, _)| *m > 0),
+        "a figure with memory steps"
+    );
+    assert!(
+        checked.iter().any(|(_, c)| *c > 100),
+        "a loop's control steps"
+    );
+}
+
+/// The profile of an example's first run line.
+fn first_line(name: &str) -> Profile {
+    let ex = examples().into_iter().find(|e| e.file == name).expect(name);
+    let r = &ex.runs[0];
+    let file = ex.path.to_str().expect("UTF-8 path");
+    profile(file, None, &opts(&r.start, r.fuel, r.budget), false)
+        .expect(name)
+        .0
+}
+
+/// #142 stage 2's table (comment 6694706208), "The multiplier depends
+/// only on u": its rows for u = 0 (the in-place quarter round), 0.75
+/// (dot_product.rc) and 0.857 (lifted xorshift32), at η 0.975, 0.985,
+/// 0.99, 0.995, as #142 printed them (one decimal).
+const TABLE_142: [(&str, [(f64, f64); 4]); 3] = [
+    ("u 0", [(3.6, 6.2), (5.6, 10.0), (7.7, 14.3), (12.5, 25.0)]),
+    ("u 0.75", [(2.0, 3.6), (3.2, 5.7), (4.4, 8.2), (7.1, 14.3)]),
+    ("u 0.857", [(1.9, 3.4), (3.0, 5.4), (4.1, 7.7), (6.7, 13.5)]),
+];
+
+/// With the stage-1 set, data-only pricing at R-MIR (#142's model level)
+/// gives #142's multipliers, to #142's rounding; pricing control and
+/// memory too lowers them, by the control steps for a loop kernel.
+#[test]
+fn data_only_pricing_reproduces_142s_table() {
+    let p = stage1();
+    let ir = Temp::with("energy142.ll", suite_ir());
+    let file = ir.path().to_str().expect("UTF-8 path");
+    let o = opts(&[0x1234_5678], DEFAULT_FUEL, LIFT_BUDGET);
+    let (xs, _) = profile(file, Some("suite::hash::xorshift32"), &o, false).expect("xorshift32");
+    let runs = [
+        first_line("chacha_quarter_round.rc"),
+        first_line("dot_product.rc"),
+        xs,
+    ];
+    for (pr, (row, want)) in runs.iter().zip(TABLE_142) {
+        let f = figure(&pr.rmir, &p, &DEFAULT).expect(row);
+        let u = pr.rmir.u().expect("u");
+        assert_eq!(format!("u {}", (u * 1000.0).round() / 1000.0), row);
+        assert_eq!(
+            f.at.iter().map(|a| a.eta).collect::<Vec<_>>(),
+            [0.975, 0.985, 0.99, 0.995]
+        );
+        for (a, (lo, hi)) in f.at.iter().zip(want) {
+            let m = a.data_only.inverse().expect("multiplier");
+            let ok = |x: f64, t: f64| (x - t).abs() <= 0.05 + 1e-9;
+            assert!(
+                ok(m.lo, lo) && ok(m.hi, hi),
+                "{row} eta {}: {m:?} against {lo}-{hi}",
+                a.eta
+            );
+            println!(
+                "{row} eta {}: data only {:.2}-{:.2}, all classes {:?}",
+                a.eta,
+                m.lo,
+                m.hi,
+                a.ratio.inverse()
+            );
+        }
+    }
+    // the loop kernel: at PISA-T, 10 data operations and 156 control steps
+    let sum = first_line("sum_loop.rc");
+    let l = &sum.pisa;
+    assert_eq!(
+        (l.get(Class::Forward), l.get(Class::Control)),
+        (10, 156),
+        "#142 stage 2"
+    );
+    let f = figure(l, &p, &DEFAULT).expect("sum_loop");
+    let ctl = &p
+        .costs
+        .iter()
+        .find(|c| c.class == "control")
+        .expect("control")
+        .k;
+    let per = |k: f64| 1.0 + l.get(Class::Control) as f64 * k / l.get(Class::Forward) as f64;
+    for a in &f.at {
+        assert!(
+            near(a.ratio.lo / a.data_only.lo, per(ctl.lo)),
+            "eta {}",
+            a.eta
+        );
+        assert!(
+            near(a.ratio.hi / a.data_only.hi, per(ctl.hi)),
+            "eta {}",
+            a.eta
+        );
+        println!(
+            "sum_loop PISA-T eta {}: data only {:?}, all classes {:?}",
+            a.eta,
+            a.data_only.inverse(),
+            a.ratio.inverse()
+        );
+    }
+}
+
+/// The stage-1 set with `from` replaced by `to` (the line must change).
+fn changed(from: &str, to: &str) -> Params {
+    assert!(STAGE1.contains(from), "{from}");
+    parse(&STAGE1.replacen(from, to, 1)).expect("parses")
+}
+
+/// A changed value changes the figure, as the hand calculation says: D
+/// moves both figures; a control cost moves only the all-class figure.
+#[test]
+fn a_changed_parameter_changes_the_figure() {
+    let base = stage1();
+    let pr = first_line("sum_loop.rc");
+    let l = &pr.pisa;
+    let f0 = figure(l, &base, &DEFAULT).expect("stage 1");
+    let d = changed("D/E_CMOS  6..10  [I]", "D/E_CMOS  12..20  [I]");
+    let f1 = figure(l, &d, &DEFAULT).expect("D");
+    is_hand(&f1, l, &d, "D 12..20");
+    let ctl = changed(
+        "class control  step rev 0.9..1",
+        "class control  step rev 2..3",
+    );
+    let f2 = figure(l, &ctl, &DEFAULT).expect("control");
+    is_hand(&f2, l, &ctl, "control 2..3");
+    for ((a0, a1), a2) in f0.at.iter().zip(&f1.at).zip(&f2.at) {
+        assert!(a1.ratio.lo > a0.ratio.lo && a1.data_only.hi > a0.data_only.hi);
+        assert!(a2.ratio.lo > a0.ratio.lo && a2.ratio.hi > a0.ratio.hi);
+        assert_eq!(a2.data_only, a0.data_only, "control is not a data class");
+    }
+}
+
+/// An input whose only source is our simulation marks every figure it
+/// carries, in the estimate and both outputs; one that carries nothing
+/// (a class with no steps) marks nothing.
+#[test]
+fn a_sim_only_input_is_marked() {
+    let pr = first_line("chacha_quarter_round.rc");
+    let sim = changed("D/E_CMOS  6..10  [I]", "D/E_CMOS  6.2  [SIM]");
+    let f = figure(&pr.rmir, &sim, &DEFAULT).expect("sim");
+    assert_eq!(f.sim_only, ["D/E_CMOS"]);
+    let t = table(&pr, &sim, "sim.params", &DEFAULT);
+    assert_eq!(t.matches("  [SIM]-only in: D/E_CMOS\n").count(), 2, "{t}");
+    assert!(t.contains("D/E_CMOS [SIM]"), "{t}");
+    let j = json(&pr, &sim, "sim.params", &DEFAULT);
+    assert_eq!(j.matches("\"sim_only\":[\"D/E_CMOS\"]").count(), 2, "{j}");
+    let park = changed(
+        "class park  step rev 1  [I]",
+        "class park  step rev 1  [SIM]",
+    );
+    assert_eq!(pr.rmir.get(Class::Park), 0);
+    let f = figure(&pr.rmir, &park, &DEFAULT).expect("park");
+    assert!(f.sim_only.is_empty(), "{:?}", f.sim_only);
+    assert!(!table(&pr, &park, "p", &DEFAULT).contains("[SIM]-only"));
+    assert!(
+        figure(&pr.rmir, &stage1(), &DEFAULT)
+            .expect("stage 1")
+            .sim_only
+            .is_empty()
+    );
+}
+
+/// Every output is labelled UNCALIBRATED, each η row and each figure, and
+/// lists exactly the inputs that carry it, each with its tag: a spilled
+/// program's memory cost, a loop's control cost, never a class with no
+/// steps. The binary prints the library's outputs.
+#[test]
+fn every_output_is_uncalibrated_and_tagged() {
+    let p = stage1();
+    let ex = examples()
+        .into_iter()
+        .find(|e| e.file == "spill_call.rc")
+        .expect("spill_call");
+    let r = &ex.runs[0];
+    let file = ex.path.to_str().expect("UTF-8 path");
+    let (pr, _) = profile(file, None, &opts(&r.start, r.fuel, r.budget), false).expect("spill");
+    assert!(pr.pisa.get(Class::Memory) > 0 && pr.rmir.get(Class::Memory) == 0);
+    let t = table(&pr, &p, STAGE1_PATH, &DEFAULT);
+    assert!(
+        t.starts_with(&format!("energy of {file}: UNCALIBRATED")),
+        "{t}"
+    );
+    let rows = t
+        .lines()
+        .filter(|l| l.starts_with("  0."))
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2 * p.eta.0.len(), "{t}");
+    assert!(rows.iter().all(|l| l.ends_with("UNCALIBRATED")), "{t}");
+    let inputs = "E_cell/E_CMOS [I], D/E_CMOS [I], eta [I], class forward [I]";
+    let want_r = format!("  carried by: {inputs}, class control [I]\n");
+    let want_p = format!("  carried by: {inputs}, class memory [I], class control [I]\n");
+    assert!(
+        t.contains(&format!(
+            "counts: forward 4, uncompute 0, burn 0, park 0, memory 0, control 5\n{}",
+            ""
+        )),
+        "{t}"
+    );
+    assert_eq!(
+        (t.matches(&want_r).count(), t.matches(&want_p).count()),
+        (1, 1),
+        "{t}"
+    );
+    let j = json(&pr, &p, STAGE1_PATH, &DEFAULT);
+    assert!(
+        j.starts_with(&format!(
+            "{{\"schema\":\"{SCHEMA}\",\"calibration\":\"UNCALIBRATED\","
+        )),
+        "{j}"
+    );
+    assert_eq!(
+        j.matches("\"figure\":{\"calibration\":\"UNCALIBRATED\",")
+            .count(),
+        2,
+        "{j}"
+    );
+    let tag = |n: &str| format!("{{\"name\":\"{n}\",\"tag\":\"I\"}}");
+    let carried = |extra: &str| {
+        let names = ["E_cell/E_CMOS", "D/E_CMOS", "eta", "class forward"]
+            .map(tag)
+            .join(",");
+        format!("\"carried_by\":[{names}{extra},{}]", tag("class control"))
+    };
+    assert!(j.contains(&carried("")), "{j}");
+    assert!(
+        j.contains(&carried(&format!(",{}", tag("class memory")))),
+        "{j}"
+    );
+    let store = csv(&r.start);
+    let args = ["profile", file, "--store", &store, "--energy"];
+    let b = recant(&args);
+    assert_eq!((b.code, b.out), (Exit::Ok, t));
+    let b = recant(&[&args[..], &["--json"]].concat());
+    assert_eq!((b.code, b.out), (Exit::Ok, j));
+}
+
+/// `--cmos-ops` gives N_CMOS for both levels (a lifted program's forward
+/// count is not the CMOS count); `--params` reads a set from a file; a
+/// level that stops has no figure, and says why.
+#[test]
+fn reference_count_params_file_and_stops() {
+    let ir = Temp::with("energy_ref.ll", suite_ir());
+    let file = ir.path().to_str().expect("UTF-8 path");
+    let lifted = [
+        "profile",
+        file,
+        "--lift",
+        "suite::hash::xorshift32",
+        "--store",
+        "7",
+    ];
+    let r = recant(&[&lifted[..], &["--energy", "--cmos-ops", "3", "--json"]].concat());
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    assert_eq!(
+        r.out
+            .matches("\"n_cmos\":3,\"n_cmos_from\":\"given\"")
+            .count(),
+        2,
+        "{r:?}"
+    );
+    let ex = examples_dir().join("sum_loop.rc");
+    let f = ex.to_str().expect("UTF-8 path");
+    let set = Temp::with(
+        "doubled.params",
+        &STAGE1.replacen("D/E_CMOS  6..10", "D/E_CMOS  12..20", 1),
+    );
+    let s = set.path().to_str().expect("UTF-8 path");
+    let r = recant(&[
+        "profile", f, "--store", "0,0,5", "--budget", "8", "--energy", "--params", s,
+    ]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    assert!(
+        r.out.contains(&format!("parameters: {s}\n")) && r.out.contains("12..20"),
+        "{r:?}"
+    );
+    let r = recant(&[
+        "profile", f, "--store", "0,0,5", "--budget", "3", "--energy",
+    ]);
+    assert_eq!(r.code, Exit::Stop, "{r:?}");
+    assert!(
+        r.out.contains("R-MIR: no figure: the run stopped (fuel)"),
+        "{r:?}"
+    );
+    assert!(r.out.contains("PISA-T: N_CMOS = 10 "), "{r:?}");
+}
+
+/// `--params` and `--cmos-ops` need `--energy`; a set that leaves a class
+/// unpriced, prices a class the profile does not count, or has a value
+/// with no tag or no source is a usage error, before anything runs.
+#[test]
+fn energy_usage_errors() {
+    let ex = examples_dir().join("chacha_quarter_round.rc");
+    let f = ex.to_str().expect("UTF-8 path");
+    for bad in [
+        &["--params", "x"][..],
+        &["--cmos-ops", "3"],
+        &["--energy", "--cmos-ops", "x"],
+    ] {
+        let r = recant(&[&["profile", f][..], bad].concat());
+        assert_eq!(r.code, Exit::Usage, "{bad:?}: {r:?}");
+    }
+    let memory = STAGE1
+        .lines()
+        .find(|l| l.starts_with("class memory"))
+        .expect("memory");
+    let cases = [
+        (STAGE1.replace(memory, ""), "class `memory` has no cost"),
+        (
+            format!("{STAGE1}\nclass spill step rev 1 [I] x\n"),
+            "class `spill` is priced but not counted",
+        ),
+        (
+            STAGE1.replace("[I]  #142 comment 6618463133", "#142 comment 6618463133"),
+            "is not a tag",
+        ),
+        (
+            STAGE1.replace(memory, "class memory step rev 1.14..1.29 [I]"),
+            "no source",
+        ),
+        (
+            STAGE1.replace("0.01..0.03", "0.03..0.01"),
+            "the low end is above the high end",
+        ),
+    ];
+    for (text, why) in cases {
+        let t = Temp::with("bad.params", &text);
+        let r = recant(&[
+            "profile",
+            f,
+            "--energy",
+            "--params",
+            t.path().to_str().expect("UTF-8"),
+        ]);
+        assert_eq!(r.code, Exit::Usage, "{why}: {r:?}");
+        assert!(r.err.contains(why) && r.out.is_empty(), "{why}: {r:?}");
+    }
+}

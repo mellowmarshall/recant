@@ -34,16 +34,16 @@ const SUITE: &str = concat!(
 );
 
 /// The iteration budget of a lifted run (crates/recant-lift/tests/suite.rs).
-const LIFT_BUDGET: u32 = 1 << 12;
+pub(crate) const LIFT_BUDGET: u32 = 1 << 12;
 
 /// The suite's IR, compiled once per test binary.
-fn suite_ir() -> &'static str {
+pub(crate) fn suite_ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| lift_ir::compile_crate(SUITE, "suite", 0))
 }
 
 /// The options of a forward profile from `store`.
-fn opts(store: &[u32], fuel: u32, budget: u32) -> RunOpts {
+pub(crate) fn opts(store: &[u32], fuel: u32, budget: u32) -> RunOpts {
     RunOpts {
         store: Some(store.to_vec()),
         backward: false,

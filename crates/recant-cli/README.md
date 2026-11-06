@@ -12,6 +12,7 @@ calls them; every rule, table and message is in its stage crate:
 | Compile to PISA-T | `crates/recant-backend` | `compile` |
 | Run on the emulator | `crates/recant-backend`, `crates/recant-emu` | `Compiled::load`, `Compiled::run` (a hard step limit) |
 | Profile (`profile`) | `crates/recant-mir`, `crates/recant-backend`, `crates/recant-lift`, `crates/recant-meter` | `interp::run_seen`, `Compiled::run_seen` (each shows its own steps), `lift`, `measure` |
+| Energy figure (`profile --energy`) | `crates/recant-energy` | `parse`, `priced`, `estimate`, `STAGE1` |
 | Run lines, words, stores | `crates/recant-syntax` | `runs::store`, `runs::word`, `runs::Outcome`, `runs::DEFAULT_FUEL`, `runs::DEFAULT_BUDGET` |
 
 This file is the crate's documentation (the library root includes it;
@@ -44,6 +45,12 @@ the synopsis, the flags with their defaults and the exit codes
   schema. With `--lift FUNC`, FILE is LLVM IR and FUNC a function in it,
   lifted by `recant_lift::lift` (not with `--opt`). The exit is the R-MIR
   run's, else the emulator's; a level that stopped has no u.
+  With `--energy [--params PARAMS] [--cmos-ops N]` (issue #262), instead
+  the energy figure of each level against CMOS, per η, as low–high
+  ranges, every figure UNCALIBRATED and with the tags that carry it:
+  `crates/recant-energy` states the model, N_CMOS and the parameter
+  format (default set `crates/recant-energy/params/stage1.params`);
+  `src/profile_energy.rs` states the `--json` schema.
 
 With `--opt`, `mir`, `build`, `run` and `profile` first optimize the program
 (`src/certify.rs`, over `recant_opt::pipeline`): the e-graph pass

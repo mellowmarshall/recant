@@ -1,0 +1,325 @@
+//! `recant profile --energy` (issue #262): the energy figure of a profile
+//! ([`crate::profile`]) against CMOS, at each level, under a parameter
+//! set. crates/recant-energy states the model, N_CMOS and the parameter
+//! format; this file prints it, as a table and as JSON. Every figure is
+//! labelled UNCALIBRATED (`recant_energy::UNCALIBRATED`), with the tags
+//! that carry it; a level that stopped has no figure (a part of a run is
+//! not a measurement). This is the one statement of the JSON schema,
+//! `recant-energy/1`:
+//!
+//! ```text
+//! {
+//!   "schema": "recant-energy/1",
+//!   "calibration": "UNCALIBRATED",
+//!   "file": STRING, "lift": STRING | null,
+//!   "params": {
+//!     "file": STRING,                      the set's file (--params, or the default set)
+//!     "values": [VALUE, ...],              E_cell/E_CMOS, D/E_CMOS, eta (its lowest and highest point)
+//!     "eta": [NUMBER, ...],                the η points
+//!     "costs": [COST, ...]                 one per class
+//!   },
+//!   "levels": { "rmir": LEVEL, "pisa": LEVEL }
+//! }
+//! VALUE = { "name": STRING, "low": NUMBER, "high": NUMBER, "tag": TAG, "source": STRING }
+//! COST  = { "class": STRING, "scope": "data" | "step", "base": "rev" | "cmos",
+//!           "low": NUMBER, "high": NUMBER, "tag": TAG, "source": STRING }
+//! LEVEL = { "figure": FIGURE | null, "why_none": STRING | null }
+//! FIGURE = {
+//!   "calibration": "UNCALIBRATED",
+//!   "n_cmos": N, "n_cmos_from": "forward" | "given",
+//!   "counts": { CLASS: N, ... },           every class (the names of profile::CLASSES)
+//!   "by_eta": [ { "eta": NUMBER,
+//!                 "ratio": RANGE,          E_sys/E_CMOS, every class
+//!                 "multiplier": RANGE | null,
+//!                 "data_only_ratio": RANGE,  the data classes alone (#142's form)
+//!                 "data_only_multiplier": RANGE | null,
+//!                 "by_class": { CLASS: RANGE, ... } }, ... ],
+//!   "carried_by": [ { "name": STRING, "tag": TAG }, ... ],
+//!   "sim_only": [ STRING, ... ]            carrying inputs whose only source is [SIM]
+//! }
+//! RANGE = [LOW, HIGH]; a multiplier is null when its figure can be 0
+//! TAG = "P" | "S" | "P-sim" | "I" | "SIM"
+//! ```
+
+use crate::args::EnergyOpts;
+use crate::exit::Exit;
+use crate::profile::{CLASSES, Class, Level, Profile};
+use crate::stages::{self, fail};
+use recant_energy::params::{D, E_CELL, ETA};
+use recant_energy::{
+    Base, Estimate, Params, Range, Reference, STAGE1, STAGE1_PATH, UNCALIBRATED, Value,
+};
+use recant_syntax::render::string;
+
+/// The schema's name and version.
+pub const SCHEMA: &str = "recant-energy/1";
+
+/// The parameter set of `e` and its file's name, read and checked against
+/// the classes the profile counts before anything runs.
+pub fn params(e: &EnergyOpts) -> Result<(Params, String), Exit> {
+    let (text, name) = match &e.params {
+        Some(f) => (stages::read(f)?, f.clone()),
+        None => (STAGE1.to_string(), STAGE1_PATH.to_string()),
+    };
+    let bad = |m: String| fail(Exit::Usage, format!("{name}: {m}"));
+    let p = recant_energy::parse(&text).map_err(bad)?;
+    let names: Vec<&str> = CLASSES.iter().map(|(_, n)| *n).collect();
+    recant_energy::priced(&p, &names).map_err(bad)?;
+    Ok((p, name))
+}
+
+/// The name of a class.
+fn name(c: Class) -> &'static str {
+    CLASSES
+        .iter()
+        .find(|(k, _)| *k == c)
+        .map_or("?", |(_, n)| n)
+}
+
+/// A level's figures, or why it has none.
+pub fn figure(l: &Level, p: &Params, e: &EnergyOpts) -> Result<Estimate, String> {
+    if let Some(s) = l.stopped {
+        return Err(format!(
+            "the run stopped ({}): a part of a run is not a measurement",
+            s.name()
+        ));
+    }
+    let counts: Vec<(&str, u64)> = CLASSES.iter().map(|(c, n)| (*n, l.get(*c))).collect();
+    recant_energy::estimate(p, &counts, name(Class::Forward), e.cmos_ops)
+}
+
+/// The two levels, named as the profile table names them.
+fn levels(p: &Profile) -> [(&'static str, &'static str, &Level); 2] {
+    [("R-MIR", "rmir", &p.rmir), ("PISA-T", "pisa", &p.pisa)]
+}
+
+/// A range for people.
+fn span(r: Range) -> String {
+    format!("{:.3}-{:.3}", r.lo, r.hi)
+}
+
+/// A multiplier for people.
+fn times(r: Option<Range>) -> String {
+    r.map_or("-".to_string(), |r| format!("{:.2}-{:.2}", r.lo, r.hi))
+}
+
+/// A value's range for people.
+fn ends(v: &Value) -> String {
+    match v.lo == v.hi {
+        true => v.lo.to_string(),
+        false => format!("{}..{}", v.lo, v.hi),
+    }
+}
+
+/// The model inputs with their names.
+fn inputs(p: &Params) -> [(&'static str, &Value); 3] {
+    [(E_CELL, &p.e_cell), (D, &p.d), (ETA, &p.eta.1)]
+}
+
+/// The figures of `p` as a table.
+pub fn table(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
+    let what = match &p.lift {
+        Some(f) => format!("{} (lifted {f})", p.file),
+        None => p.file.clone(),
+    };
+    let mut o = format!(
+        "energy of {what}: {UNCALIBRATED} (every figure, until the simulation gate #23 closes; #24)\nmodel: E_sys/E_CMOS = sum of count_c * E_c / N_CMOS; E_c = K_c * E_rev (rev) or K_c (cmos); E_rev = E_cell/E_CMOS + (1 - eta) * D/E_CMOS; M = 1 / (E_sys/E_CMOS) (crates/recant-energy/src/lib.rs)\nparameters: {file}\n"
+    );
+    for (n, v) in inputs(ps) {
+        let r = match n {
+            ETA => ps
+                .eta
+                .0
+                .iter()
+                .map(f64::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+            _ => ends(v),
+        };
+        o += &format!("  {n:<14} {r:<24} [{}]  {}\n", v.tag.name(), v.source);
+    }
+    for c in &ps.costs {
+        let (scope, base) = (["step", "data"][usize::from(c.data)], base(c.base));
+        let k = format!("{scope} {base} {}", ends(&c.k));
+        o += &format!(
+            "  class {:<9} {k:<18} [{}]  {}\n",
+            c.class,
+            c.k.tag.name(),
+            c.k.source
+        );
+    }
+    for (label, _, l) in levels(p) {
+        let f = match figure(l, ps, e) {
+            Ok(f) => f,
+            Err(why) => {
+                o += &format!("{label}: no figure: {why}\n");
+                continue;
+            }
+        };
+        let from = match f.reference {
+            Reference::Forward => {
+                "the forward count: the CMOS program runs the same data operations and nothing else; not the CMOS count of lifted code"
+            }
+            Reference::Given => "given (--cmos-ops)",
+        };
+        o += &format!("{label}: N_CMOS = {} ({from})\n  counts:", f.n_cmos);
+        let counts: Vec<String> = f.counts.iter().map(|(c, n)| format!("{c} {n}")).collect();
+        o += &format!(" {}\n", counts.join(", "));
+        o += &format!(
+            "  {:<7}{:<16}{:<16}{:<16}{:<16}\n",
+            "eta", "E_sys/E_CMOS", "M", "E (data only)", "M (data only)"
+        );
+        for a in &f.at {
+            o += &format!(
+                "  {:<7}{:<16}{:<16}{:<16}{:<16}{UNCALIBRATED}\n",
+                a.eta,
+                span(a.ratio),
+                times(a.ratio.inverse()),
+                span(a.data_only),
+                times(a.data_only.inverse()),
+            );
+        }
+        let carried: Vec<String> = f
+            .carried_by
+            .iter()
+            .map(|c| format!("{} [{}]", c.name, c.tag.name()))
+            .collect();
+        o += &format!("  carried by: {}\n", carried.join(", "));
+        if !f.sim_only.is_empty() {
+            o += &format!("  [SIM]-only in: {}\n", f.sim_only.join(", "));
+        }
+    }
+    o
+}
+
+/// A base's name in the file.
+fn base(b: Base) -> &'static str {
+    match b {
+        Base::Rev => "rev",
+        Base::Cmos => "cmos",
+    }
+}
+
+/// A range as JSON.
+fn pair(r: Range) -> String {
+    format!("[{},{}]", r.lo, r.hi)
+}
+
+/// A multiplier as JSON.
+fn pair_or_null(r: Option<Range>) -> String {
+    r.map_or("null".to_string(), pair)
+}
+
+/// A list of JSON strings.
+fn strings<'a>(xs: impl Iterator<Item = &'a str>) -> String {
+    xs.map(string).collect::<Vec<_>>().join(",")
+}
+
+/// One figure as JSON.
+fn figure_json(f: &Estimate) -> String {
+    let counts: Vec<String> = f
+        .counts
+        .iter()
+        .map(|(c, n)| format!("{}:{n}", string(c)))
+        .collect();
+    let by_eta: Vec<String> = f
+        .at
+        .iter()
+        .map(|a| {
+            let parts: Vec<String> = f
+                .counts
+                .iter()
+                .zip(&a.by_class)
+                .map(|((c, _), r)| format!("{}:{}", string(c), pair(*r)))
+                .collect();
+            format!(
+                "{{\"eta\":{},\"ratio\":{},\"multiplier\":{},\"data_only_ratio\":{},\"data_only_multiplier\":{},\"by_class\":{{{}}}}}",
+                a.eta,
+                pair(a.ratio),
+                pair_or_null(a.ratio.inverse()),
+                pair(a.data_only),
+                pair_or_null(a.data_only.inverse()),
+                parts.join(",")
+            )
+        })
+        .collect();
+    let carried: Vec<String> = f
+        .carried_by
+        .iter()
+        .map(|c| {
+            format!(
+                "{{\"name\":{},\"tag\":{}}}",
+                string(&c.name),
+                string(c.tag.name())
+            )
+        })
+        .collect();
+    let from = match f.reference {
+        Reference::Forward => "forward",
+        Reference::Given => "given",
+    };
+    format!(
+        "{{\"calibration\":{},\"n_cmos\":{},\"n_cmos_from\":{},\"counts\":{{{}}},\"by_eta\":[{}],\"carried_by\":[{}],\"sim_only\":[{}]}}",
+        string(UNCALIBRATED),
+        f.n_cmos,
+        string(from),
+        counts.join(","),
+        by_eta.join(","),
+        carried.join(","),
+        strings(f.sim_only.iter().map(String::as_str))
+    )
+}
+
+/// The figures of `p` as one JSON object (the module doc's schema).
+pub fn json(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
+    let value = |n: &str, v: &Value| {
+        format!(
+            "{{\"name\":{},\"low\":{},\"high\":{},\"tag\":{},\"source\":{}}}",
+            string(n),
+            v.lo,
+            v.hi,
+            string(v.tag.name()),
+            string(&v.source)
+        )
+    };
+    let values: Vec<String> = inputs(ps).iter().map(|(n, v)| value(n, v)).collect();
+    let costs: Vec<String> = ps
+        .costs
+        .iter()
+        .map(|c| {
+            format!(
+                "{{\"class\":{},\"scope\":{},\"base\":{},\"low\":{},\"high\":{},\"tag\":{},\"source\":{}}}",
+                string(&c.class),
+                string(["step", "data"][usize::from(c.data)]),
+                string(base(c.base)),
+                c.k.lo,
+                c.k.hi,
+                string(c.k.tag.name()),
+                string(&c.k.source)
+            )
+        })
+        .collect();
+    let eta: Vec<String> = ps.eta.0.iter().map(f64::to_string).collect();
+    let lv: Vec<String> = levels(p)
+        .iter()
+        .map(|(_, key, l)| {
+            let (fig, why) = match figure(l, ps, e) {
+                Ok(f) => (figure_json(&f), "null".to_string()),
+                Err(w) => ("null".to_string(), string(&w)),
+            };
+            format!("{}:{{\"figure\":{fig},\"why_none\":{why}}}", string(key))
+        })
+        .collect();
+    format!(
+        "{{\"schema\":{},\"calibration\":{},\"file\":{},\"lift\":{},\n\"params\":{{\"file\":{},\"values\":[{}],\"eta\":[{}],\"costs\":[{}]}},\n\"levels\":{{\n{}}}}}\n",
+        string(SCHEMA),
+        string(UNCALIBRATED),
+        string(&p.file),
+        p.lift.as_deref().map_or("null".to_string(), string),
+        string(file),
+        values.join(","),
+        eta.join(","),
+        costs.join(","),
+        lv.join(",\n")
+    )
+}

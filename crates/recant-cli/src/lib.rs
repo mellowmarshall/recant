@@ -12,6 +12,7 @@ pub mod args;
 pub mod certify;
 pub mod exit;
 pub mod profile;
+pub mod profile_energy;
 pub mod profile_json;
 pub mod profile_pisa;
 pub mod stages;
@@ -78,6 +79,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             opts,
             opt,
             json,
-        } => profile::command(&file, lift.as_deref(), &opts, opt, json),
+            energy,
+        } => profile::command(&file, lift.as_deref(), &opts, opt, json, energy.as_ref()),
     }
 }

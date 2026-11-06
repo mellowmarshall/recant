@@ -32,6 +32,7 @@ version = "0.1.0"
 dependencies = [
  "recant-backend",
  "recant-emu",
+ "recant-energy",
  "recant-lift",
  "recant-meter",
  "recant-mir",
@@ -46,6 +47,10 @@ version = "0.1.0"
 dependencies = [
  "recant-meter",
 ]
+
+[[package]]
+name = "recant-energy"
+version = "0.1.0"
 
 [[package]]
 name = "recant-engine"

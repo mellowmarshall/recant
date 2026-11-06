@@ -42,7 +42,7 @@ pub const EXITS: [(Exit, &str); 9] = [
     ),
     (
         Exit::Usage,
-        "usage error: a wrong command, flag, number or store",
+        "usage error: a wrong command, flag, number or store, or a wrong parameter set (`profile --energy --params`)",
     ),
     (
         Exit::Stop,

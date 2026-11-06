@@ -4,8 +4,9 @@
 //! With no solver: the stated levels, and the facts built from them (the
 //! entry, the base, one per step, the top) on the reading's lemmas at 32
 //! bits. With Z3: the bound proves by its steps; a wrong level fails its
-//! own fact; and a bound one too small falls back to the whole bound
-//! lemma, which is refuted by an input that needs 46 entries natively.
+//! own fact; and (opt-in, for its cost) a bound one too small falls back
+//! to the whole bound lemma, which is refuted by an input that needs 46
+//! entries natively.
 
 use crate::support::{accepted, z3};
 use recant_lift::{Steps, Unrolled};
@@ -294,14 +295,19 @@ fn a_wrong_euclid_level_fails_its_own_facts() {
 
 /// With Z3: the bound one too small (45 entries) is not proved by its
 /// steps, and its fallback, the whole bound lemma, refutes it with an
-/// input that needs 46 entries natively. At the long limit: the whole
-/// query is the one #240 decided there.
+/// input that needs 46 entries natively. At the long limit (the whole
+/// query is the one #240 decided there), its exact form first: an exact
+/// `sat` is the refutation. Opt-in (the solver suite skips `opt_in_`):
+/// the whole query costs about 3 minutes cold on one solver thread, more
+/// than the rest of the suite's critical path (#243); in the suite, the
+/// same near miss is not proved (`every_loop_lemma_proves`).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn a_bound_one_too_small_falls_back_and_is_refuted() {
+fn opt_in_a_bound_one_too_small_falls_back_and_is_refuted() {
     let (f, u) = fixture();
     let c = steps_with(&f, &u, &levels(TIMES - 1), whole(&f, &u.block, TIMES - 1));
-    let v = cert::prove_in(&z3(), &Cache::standard(), &c, solver::LONG_RLIMIT).expect("ran");
+    let (cache, first) = (Cache::standard(), cert::First::Exact);
+    let v = cert::prove_first(&z3(), &cache, &c, solver::LONG_RLIMIT, first).expect("ran");
     let Outcome::Refuted(cex) = v.outcome else {
         panic!("not refuted: {:?}", v.outcome);
     };

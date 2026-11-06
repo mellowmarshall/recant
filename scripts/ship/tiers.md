@@ -23,7 +23,9 @@ setup, not as a tier (#171).
 
       cargo test -p recant-smt --test certs -- --ignored --skip opt_in_ --skip audit_ --skip tier2_
 
-  The `opt_in_` tests run the undecided claims, under the hang guard; the
+  The `opt_in_` tests run the undecided claims, under the hang guard, and
+  gcd_euclid's near miss refuted by its whole fallback (about 3 minutes
+  cold on one solver thread, #243); the
   `audit_` test, the whole-compile costing audit, reached the 16 GB ulimit
   inside the suite (#194); the `tier2_` tests of `certs` are Tier 2's, and
   `ci()` runs them on every ship, so the suite does not run them again

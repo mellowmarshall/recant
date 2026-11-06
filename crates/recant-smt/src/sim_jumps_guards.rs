@@ -6,7 +6,8 @@
 //! the BR it ends with.
 
 use super::{Jumps, Landings, grouped, jumped, jumps, landings, undone};
-use crate::backend_flow::{Placed, Reach};
+use crate::backend_flow::Placed;
+use crate::backend_place::Reach;
 use crate::pisa::{Mach, Why};
 use crate::pisa_hook::Replaced;
 use crate::pisa_word::{Cond, Val};

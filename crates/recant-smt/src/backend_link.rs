@@ -18,7 +18,8 @@
 //! too. The lemma states the long call's own meaning once per instance,
 //! without that certificate, as the branch pairs' lemmas do.
 
-use crate::backend_flow::{Placed, words};
+use crate::backend_flow::Placed;
+use crate::backend_place::words_in;
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::pisa::{self, Image, Mach, Why};
 use crate::pisa_merge::merged;
@@ -43,7 +44,7 @@ fn line_of(f: &Flow, i: &FlowInst, role: &str) -> Result<(u32, u32), String> {
         .map(|k| &i.labels[k])
         .ok_or_else(|| format!("{}: no label role {role}", i.flow))?;
     let lines = i
-        .piece_with(0, &|_, _, n| n.to_string())
+        .piece_in(f, 0, &|_, _, n| n.to_string())
         .ok_or_else(|| format!("{}: operands", i.flow))?;
     let j = lines
         .iter()
@@ -104,7 +105,7 @@ pub fn link_lemma(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
         return Err(format!("{name}: not one piece"));
     };
     let outside: HashMap<&str, u32> = pl.outside.iter().map(|(n, a)| (n.as_str(), *a)).collect();
-    let all = words(pl, &|n| outside.get(n).copied())?;
+    let all = words_in(f, pl, &|n| outside.get(n).copied())?;
     let mut labels: Labels = pl.outside.iter().cloned().collect();
     let mut roles: Vec<(&str, &String)> = f.labels.iter().copied().zip(&i.labels).collect();
     roles.sort_by_key(|(r, _)| std::cmp::Reverse(r.len()));

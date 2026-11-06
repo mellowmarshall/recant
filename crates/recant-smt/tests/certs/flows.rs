@@ -7,14 +7,15 @@
 
 use crate::proofs::prove_all;
 use crate::support::{Built, compiled_examples, compiled_lifted};
-use recant_backend::rules::flows::{FLOWS, Flow, To};
+use recant_backend::rules::flows::{FLOWS, Flow, Path, To, When};
 use recant_backend::{Compiled, compile};
 use recant_emu::encoding::{decode, encode};
 use recant_emu::isa::{Instr, Off26};
 use recant_mir::ir::{Label, Link, Module};
 use recant_mir::lower::lower;
 use recant_mir::wf;
-use recant_smt::backend_flow::{Facts, Placed, check as flow_check, words};
+use recant_smt::backend_flow::{Facts, Placed, check as flow_check};
+use recant_smt::backend_place::words;
 use recant_smt::backend_rules::flow_lemma;
 use recant_smt::backend_struct::check;
 use recant_smt::cert::{self, Certificate, Outcome};
@@ -353,6 +354,51 @@ fn a_stop_at_a_word_that_is_not_a_come_from_is_refused() {
     }));
     let e = recant_smt::backend_rules::flow_lemma_with(wrong, pl).expect_err("refused");
     assert!(e.contains("not a come-from"), "{e}");
+}
+
+/// A stated stop leaves every register and data word as it was (#235): a
+/// `cond-entry` whose come-from piece negates the condition register
+/// first still stops at its come-from (a nonzero word negated is nonzero,
+/// and BR is 0), but the register changed, so its lemma is refuted. The
+/// lemma takes its words from the template it is given
+/// (`backend_place::words_in`), so the near miss is the template's code.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_stop_that_changes_a_register_is_refuted() {
+    let (_, lemmas) = near();
+    let z3 = crate::support::z3();
+    let pl = lemmas
+        .iter()
+        .find(|p| p.inst.flow == "cond-entry")
+        .expect("an instance");
+    let f = FLOWS
+        .iter()
+        .find(|f| f.name == "cond-entry")
+        .expect("in the table");
+    let negated: &'static Flow = Box::leak(Box::new(Flow {
+        pieces: &[&["{s}: BRA {t}"], &["NEG {c}", "{t}: CBNZ {c}, {s}"]],
+        paths: &[Path {
+            from: (1, 0),
+            when: When::NonZero,
+            to: To::Come {
+                at: (1, 1),
+                via: None,
+            },
+        }],
+        ..*f
+    }));
+    let c = recant_smt::backend_rules::flow_lemma_with(negated, pl).expect("built");
+    let v = cert::prove(&z3, &c).expect("decided");
+    assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
+    // the same template without the NEG: the stop leaves the machine as it
+    // was, so the lemma proves (the near miss is the register, nothing else)
+    let kept: &'static Flow = Box::leak(Box::new(Flow {
+        pieces: &[&["{s}: BRA {t}"], &["XORI {c}, 0", "{t}: CBNZ {c}, {s}"]],
+        ..*negated
+    }));
+    let c = recant_smt::backend_rules::flow_lemma_with(kept, pl).expect("built");
+    let v = cert::prove(&z3, &c).expect("decided");
+    assert!(matches!(v.outcome, Outcome::Proved), "{:?}", v.outcome);
 }
 
 /// Near misses of the composition alone: the straight-line check's facts

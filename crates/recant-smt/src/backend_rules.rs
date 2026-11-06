@@ -177,7 +177,7 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
 }
 
 /// The lemma of the placed flow instance `pl` (#176): its words at their
-/// real indices ([`crate::backend_flow::words`]), every other word 0 but a
+/// real indices ([`crate::backend_place::words`]), every other word 0 but a
 /// `HALT` at each path's end. For each path of its template, from any
 /// machine at the path's start (BR 0, every register and the data words
 /// free) whose condition register (`c`) is as the path says, the run
@@ -191,16 +191,17 @@ pub fn flow_lemma(pl: &Placed) -> Result<Certificate, String> {
     flow_lemma_with(f, pl)
 }
 
-/// The lemma of `pl` with the paths of template `f` (the table's, or a
-/// wrong one: a near miss).
+/// The lemma of `pl` with the paths and the code of template `f` (the
+/// table's, or a wrong one: a near miss); a call template's link lemma
+/// too ([`crate::backend_link::link_lemma`]).
 pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
     if !f.links.is_empty() {
         return crate::backend_link::link_lemma(f, pl);
     }
     let i = &pl.inst;
     let name = format!("flow {} {:?} at {:?}", i.flow, i.regs, pl.at);
-    let words = crate::backend_flow::words(pl, &|_| None)?;
-    let reach = |p: &recant_backend::rules::flows::Path| crate::backend_flow::reach(pl, p.to);
+    let words = crate::backend_place::words_in(f, pl, &|_| None)?;
+    let reach = |p: &recant_backend::rules::flows::Path| crate::backend_place::reach(pl, p.to);
     let ends: Vec<u32> = f
         .paths
         .iter()

@@ -412,7 +412,17 @@ impl FlowInst {
         i: usize,
         put: &dyn Fn(&str, usize, &str) -> String,
     ) -> Option<Vec<(Option<String>, String)>> {
-        let f = flow(&self.flow)?;
+        self.piece_in(flow(&self.flow)?, i, put)
+    }
+
+    /// [`FlowInst::piece_with`] of template `f`, not the table's template
+    /// of this name (a near miss can give a template of its own).
+    pub fn piece_in(
+        &self,
+        f: &Flow,
+        i: usize,
+        put: &dyn Fn(&str, usize, &str) -> String,
+    ) -> Option<Vec<(Option<String>, String)>> {
         if f.roles.len() != self.regs.len() || f.labels.len() != self.labels.len() {
             return None;
         }

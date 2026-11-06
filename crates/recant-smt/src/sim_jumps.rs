@@ -60,7 +60,8 @@
 //! it skips cannot make a claim hold of a run that does not happen; and
 //! forward the cases cover every machine, so no run is left out.
 
-use crate::backend_flow::{Placed, Reach, reach};
+use crate::backend_flow::Placed;
+use crate::backend_place::{Reach, reach};
 use crate::pisa::{Mach, Why};
 use crate::pisa_hook::Replaced;
 use crate::pisa_word::{Cond, Val};

@@ -133,6 +133,8 @@ impl Shape {
             Choice::Operand(t) => {
                 let from: HashMap<Value, Value> =
                     self.to().into_iter().map(|(v, i)| (i, v)).collect();
+                // a choice reads only the shape's own values (#254 review)
+                t.each_value(&mut |v| debug_assert!(from.contains_key(&v), "{v:?} unmapped"));
                 let mut t = t.clone();
                 emit::rename_expr(&from, &mut t);
                 Choice::Operand(t)

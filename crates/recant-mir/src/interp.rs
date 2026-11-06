@@ -95,6 +95,27 @@ pub struct Seen<'a> {
     /// the activations that called it, runs in the other direction from
     /// the run (an `uncall` in a forward run).
     pub uncalled: bool,
+    /// The procedure the step runs in: an index of the module's table, or
+    /// `None` for `main`.
+    pub proc: Option<usize>,
+    /// The activations under it: 0 in `main`, 1 in a procedure `main`
+    /// called, and so on.
+    pub depth: usize,
+    /// Where in its procedure's code (as written, forward) the step is.
+    pub site: Site,
+}
+
+/// A place in a procedure's code as written (forward), whichever way it
+/// runs: a backward run of block `b`'s instruction `k` is still `Instr(b,
+/// k)`, and its end there is the block's head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Site {
+    /// Instruction `k` of block `b`'s body.
+    Instr(usize, usize),
+    /// Block `b`'s head.
+    Head(usize),
+    /// Block `b`'s tail.
+    Tail(usize),
 }
 
 /// [`run`], showing `seen` each step it counts (each instruction and each
@@ -116,11 +137,12 @@ pub fn run_seen(
     // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
     let mut steps = 0u64;
     let r = loop {
+        let depth = stack.len().saturating_sub(1);
         let Some(act) = stack.last_mut() else {
             break Err(Stop::Check);
         };
         let under = act.uncalled;
-        let step = match act.step(c, &mut steps, &mut seen) {
+        let step = match act.step(c, &mut steps, &mut |s: Seen<'_>| seen(Seen { depth, ..s })) {
             Ok(s) => s,
             Err(e) => break Err(e),
         };
@@ -192,6 +214,8 @@ struct Act<'c, 'm> {
     waiting: Vec<Value>,
     /// It runs under an inverted call ([`Seen::uncalled`]).
     uncalled: bool,
+    /// Its procedure ([`Seen::proc`]).
+    proc: Option<usize>,
 }
 
 impl<'c, 'm> Act<'c, 'm> {
@@ -224,6 +248,7 @@ impl<'c, 'm> Act<'c, 'm> {
             pc: 0,
             waiting: Vec::new(),
             uncalled: false,
+            proc: None,
         };
         a.enter(None, args)?;
         Ok(a)
@@ -326,9 +351,16 @@ impl<'c, 'm> Act<'c, 'm> {
                         Cow::Owned(invert::instr(&block.body[block.body.len() - 1 - k]))
                     }
                 };
+                let k = match self.dir {
+                    Dir::Forward => k,
+                    Dir::Backward => block.body.len() - 1 - k,
+                };
                 seen(Seen {
                     ran: Ran::Instr(&i),
                     uncalled: self.uncalled,
+                    proc: self.proc,
+                    depth: 0,
+                    site: Site::Instr(self.block, k),
                 });
                 if let Some(callee) = self.instr(c, &i)? {
                     return Ok(Step::Call(callee));
@@ -339,6 +371,12 @@ impl<'c, 'm> Act<'c, 'm> {
             seen(Seen {
                 ran: Ran::End(tail),
                 uncalled: self.uncalled,
+                proc: self.proc,
+                depth: 0,
+                site: match self.dir {
+                    Dir::Forward => Site::Tail(self.block),
+                    Dir::Backward => Site::Head(self.block),
+                },
             });
             let label = match tail {
                 Link::Ends(vs) => return self.take_all(vs).map(Step::Return),
@@ -393,7 +431,10 @@ impl<'c, 'm> Act<'c, 'm> {
                 let ws = self.take_all(args)?;
                 let fuel = self.here().saturating_sub(1);
                 self.waiting.clone_from(results);
-                return Act::start(p, info, *dir, fuel, fuel, ws).map(Some);
+                return Act::start(p, info, *dir, fuel, fuel, ws).map(|mut a| {
+                    a.proc = Some(*proc);
+                    Some(a)
+                });
             }
         }
         Ok(None)

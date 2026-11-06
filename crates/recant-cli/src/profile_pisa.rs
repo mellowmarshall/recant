@@ -5,6 +5,7 @@
 
 use crate::exit::Exit;
 use crate::profile::{Class, Level, Stopped};
+use crate::profile_watch::Watch;
 use crate::stages;
 use recant_backend::exec::Outcome as Emu;
 use recant_backend::regs::{self, Layout};
@@ -101,10 +102,19 @@ fn written(i: Instr) -> Option<Reg> {
     }
 }
 
+/// Does `i` write the stack pointer or the link register (call linkage,
+/// `regs::stack`, `regs::link`)?
+pub fn linkage(i: Instr) -> bool {
+    let link = |r: Reg| r == regs::stack() || r == regs::link();
+    match i {
+        Instr::Swap { a, b } | Instr::Cswap { a, b, .. } => link(a) || link(b),
+        _ => written(i).is_some_and(link),
+    }
+}
+
 /// The class of `i`; `cond` says it is condition code, `data` is the
 /// class of a data operation here (forward or uncompute).
 fn class(i: Instr, l: Layout, cond: bool, data: Class) -> Class {
-    let linkage = |r: Reg| r == regs::stack() || r == regs::link();
     match i {
         Instr::Burn { .. } => Class::Burn,
         Instr::Park { .. } | Instr::Wake { .. } | Instr::Parkz { .. } | Instr::Wakez { .. } => {
@@ -122,24 +132,24 @@ fn class(i: Instr, l: Layout, cond: bool, data: Class) -> Class {
         | Instr::Cbra { .. }
         | Instr::Swapbr { .. }
         | Instr::Illegal => Class::Control,
-        Instr::Swap { a, b } | Instr::Cswap { a, b, .. } if linkage(a) || linkage(b) => {
-            Class::Control
-        }
+        Instr::Swap { .. } | Instr::Cswap { .. } if linkage(i) => Class::Control,
         _ if l.is_spilled() && written(i) == Some(l.addr()) => Class::Memory,
-        _ if written(i).is_some_and(linkage) || cond => Class::Control,
+        _ if linkage(i) || cond => Class::Control,
         _ => data,
     }
 }
 
 /// Run `b` forward from `store` for at most `limit` steps and count its
-/// steps; `copy` is a lifted copy's block and statement in `main`. The
-/// level, the run's exit, and the most temporary registers named at once.
+/// steps, showing each to `w`; `copy` is a lifted copy's block and
+/// statement in `main`. The level, the run's exit, and the most temporary
+/// registers named at once.
 pub fn run(
     b: &Compiled,
     m: &Module,
     store: &[u32],
     limit: u64,
     copy: Option<(usize, usize)>,
+    w: &mut dyn Watch,
 ) -> (Level, Exit, u32) {
     let p = Pieces::new(b, m, copy);
     let l = b.layout;
@@ -155,7 +165,7 @@ pub fn run(
                 .get(pc as usize)
                 .map_or(Instr::Illegal, |w| decode(*w));
             if let Some(&inv) = p.entries.get(&pc) {
-                stack.push(inv);
+                stack.push(pc);
                 under += usize::from(inv);
             }
             match p.copy.as_ref().is_some_and(|c| c.contains(&pc)) {
@@ -166,14 +176,17 @@ pub fn run(
                 true => Class::Uncompute,
                 false => Class::Forward,
             };
-            level.add(i.mnemonic(), class(i, l, p.cond.contains(&pc), data));
+            let c = class(i, l, p.cond.contains(&pc), data);
+            level.add(i.mnemonic(), c);
+            w.pisa(pc, c, &stack);
             for r in i.operands() {
                 if temps.contains(&r.bits()) {
                     peak = peak.max(r.bits() - temps.start + 1);
                 }
             }
             if p.exits.contains(&pc) {
-                under -= usize::from(stack.pop().unwrap_or(false));
+                let inv = stack.pop().and_then(|e| p.entries.get(&e).copied());
+                under -= usize::from(inv.unwrap_or(false));
             }
         })
     });

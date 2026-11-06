@@ -8,6 +8,9 @@ macro_rules! warn {
     }};
 }
 
+pub mod analyze;
+pub mod analyze_json;
+pub mod analyze_sites;
 pub mod args;
 pub mod certify;
 pub mod exit;
@@ -15,6 +18,7 @@ pub mod profile;
 pub mod profile_energy;
 pub mod profile_json;
 pub mod profile_pisa;
+pub mod profile_watch;
 pub mod stages;
 
 use args::{Cmd, HINT};
@@ -81,5 +85,12 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             json,
             energy,
         } => profile::command(&file, lift.as_deref(), &opts, opt, json, energy.as_ref()),
+        Cmd::Analyze {
+            file,
+            lift,
+            opts,
+            json,
+            energy,
+        } => analyze::command(&file, lift.as_deref(), &opts, json, &energy),
     }
 }

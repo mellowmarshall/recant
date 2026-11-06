@@ -232,7 +232,7 @@ impl<'a> ProcCode<'a> {
     }
 
     fn asm(&self, kind: char, l: Label) -> String {
-        format!("{}_{kind}{}", self.prefix, l.0)
+        self.target.link(kind, l)
     }
 
     /// The asm labels of `l` in the far form.

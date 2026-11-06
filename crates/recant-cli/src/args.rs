@@ -4,6 +4,7 @@
 //! error. After `--` every argument is a file; `-` is a file named `-`.
 
 use recant_emu::step::DEFAULT_STEPS;
+use recant_energy::STAGE1_PATH;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
 use std::path::Path;
 
@@ -43,7 +44,7 @@ pub fn usage() -> String {
   --energy   profile: instead, the energy figure against CMOS from the counts, per eta, as
              low-high ranges, UNCALIBRATED, with the tags that carry it (crates/recant-energy
              states the model; src/profile_energy.rs the --json schema)
-  --params P --energy: the parameter set file (default crates/recant-energy/params/stage1.params)
+  --params P --energy: the parameter set file (default {STAGE1_PATH})
   --cmos-ops N --energy: the CMOS program's operation count (default: the forward count of each level)
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0)
   --backward run the inverse program (from a final store back to the start)
@@ -286,9 +287,13 @@ fn energy_opts<'a>(
             return Err(format!("`{f}` is for --energy"));
         }
     }
-    let cmos_ops = val("--cmos-ops")
-        .map(|v| word(v).map_err(|e| format!("--cmos-ops: {e}")))
-        .transpose()?;
+    let cmos_ops = match val("--cmos-ops").map(word).transpose() {
+        Ok(Some(0)) => {
+            return Err("--cmos-ops: the CMOS program runs at least one operation".into());
+        }
+        Ok(n) => n,
+        Err(e) => return Err(format!("--cmos-ops: {e}")),
+    };
     Ok(energy.then(|| EnergyOpts {
         params: val("--params").map(String::from),
         cmos_ops: cmos_ops.map(u64::from),

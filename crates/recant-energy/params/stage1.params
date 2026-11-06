@@ -19,8 +19,7 @@ eta  0.975,0.985,0.99,0.995  [I]  #142 comment 6618463133, Total clock-efficienc
 # (crates/recant-cli/src/profile.rs, Classes). `data` classes are the data
 # operations of #142's model (E_prog ~ N*(1+u)*E_rev + N_burn*E_burn);
 # `step` classes are the steps that model left out (#142 stage 2, finding 4).
-# `rev K` costs K*E_rev, E_rev = E_cell/E_CMOS + (1 - eta)*D/E_CMOS; `cmos K`
-# costs K*E_CMOS, with no energy recovered.
+# `rev K` and `cmos K` are the two bases of the model (crates/recant-energy/src/lib.rs).
 
 class forward  data rev 1  [I]  the definition of E_rev: one data operation (#142 comment 6620056161, Updated results 2)
 
@@ -30,6 +29,6 @@ class burn  data cmos 1  [I]  no published or simulated source: a burned word is
 
 class park  step rev 1  [I]  no published or simulated source: a park or wake moves a register's charge on the same adiabatic datapath, so it is priced as one data operation; the backend emits none yet
 
-class memory  step rev 1.14..1.29  [I]  from [P] Horowitz, ISSCC 2014, paper 1.1 (doi 10.1109/ISSCC.2014.6757323), 45 nm: an instruction costs about 70 pJ against a few pJ for its operation (Figure 1.1.9: 25 pJ I-cache, 6 pJ register file, control), and a cache access 10-20 pJ; a memory step is an instruction plus an access, (70 + 10..20)/70 of an instruction; assumes the memory is adiabatic like the logic (scales with E_rev), which no source shows yet
+class memory  step rev 1.14..1.29  [I]  from [P] Horowitz, ISSCC 2014, paper 1.1 (doi 10.1109/ISSCC.2014.6757323), 45 nm: an instruction costs about 70 pJ against a few pJ for its operation (Figure 1.1.9: 25 pJ I-cache, 6 pJ register file, control), and a cache access 10-20 pJ; a memory step is an instruction plus an access, (70 + 10..20)/70 of an instruction; the ratios are of whole instructions, so they are step ratios when a data step costs one CMOS operation (the model's E_CMOS); assumes the memory is adiabatic like the logic (scales with E_rev), which no source shows yet
 
-class control  step rev 0.9..1  [I]  from [P] Horowitz, ISSCC 2014, paper 1.1, 45 nm: the instruction overhead (fetch, decode, registers, about 70 pJ) dwarfs the operation (a few pJ), so a branch, linkage or condition instruction with no data operation costs (70 - a few)/70 to 1 of a data instruction
+class control  step rev 0.9..1  [I]  from [P] Horowitz, ISSCC 2014, paper 1.1, 45 nm: the instruction overhead (fetch, decode, registers, about 70 pJ) dwarfs the operation (a few pJ), so a branch, linkage or condition instruction with no data operation costs (70 - a few)/70 to 1 of a data instruction (a ratio of whole instructions, as for memory)

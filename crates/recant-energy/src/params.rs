@@ -9,9 +9,11 @@
 //! ```
 //!
 //! TAG is one of [`Tag`]'s names and SOURCE is the rest of the line; both
-//! are required, so no value is a hidden constant. A range's low end is at
-//! most its high end; every value is finite and not negative. Each name
-//! is given once, and the three model inputs must all be there.
+//! are required, so no value is a hidden constant, and a SOURCE does not
+//! start with a second tag. A range's low end is at most its high end;
+//! every value is finite and not negative, with digits at both ends. Each
+//! name and each η point is given once, and the three model inputs must
+//! all be there.
 //! [`crate::estimate`] then refuses a class the profile counts with no
 //! `class` line, and a `class` line for a class it does not count.
 
@@ -105,10 +107,19 @@ pub const D: &str = "D/E_CMOS";
 /// See [`E_CELL`].
 pub const ETA: &str = "eta";
 
-/// A number: finite and not negative.
+/// A number: finite and not negative, its digits at both ends (so
+/// `0.01...5` is not read as `0.01..0.5`).
 fn number(s: &str) -> Result<f64, String> {
+    let digits = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
     match s.parse::<f64>() {
-        Ok(x) if x.is_finite() && x >= 0.0 => Ok(x),
+        Ok(x)
+            if x.is_finite()
+                && x >= 0.0
+                && digits(s.chars().next())
+                && digits(s.chars().last()) =>
+        {
+            Ok(x)
+        }
         _ => Err(format!("`{s}` is not a finite number >= 0")),
     }
 }
@@ -148,8 +159,10 @@ fn split(line: &str, n: usize) -> Result<(Vec<&str>, &str), String> {
         words.push(&rest[..end]);
         rest = rest[end..].trim_start();
     }
+    let first = rest.split_whitespace().next().unwrap_or_default();
     match rest.trim() {
         "" => Err("no source: every value states its source".into()),
+        _ if tag(first).is_ok() => Err(format!("a second tag `{first}`: one tag per value")),
         s => Ok((words, s)),
     }
 }
@@ -165,14 +178,17 @@ fn value(r: &str, t: &str, source: &str) -> Result<Value, String> {
     })
 }
 
-/// The η points: each in (0, 1].
+/// The η points: each in (0, 1], each once.
 fn etas(s: &str) -> Result<Vec<f64>, String> {
-    s.split(',')
-        .map(|x| match number(x)? {
-            e if e > 0.0 && e <= 1.0 => Ok(e),
-            _ => Err(format!("eta `{x}` is not in (0, 1]")),
-        })
-        .collect()
+    let mut points: Vec<f64> = Vec::new();
+    for x in s.split(',') {
+        match number(x)? {
+            e if points.contains(&e) => return Err(format!("eta `{x}` is given twice")),
+            e if e > 0.0 && e <= 1.0 => points.push(e),
+            _ => return Err(format!("eta `{x}` is not in (0, 1]")),
+        }
+    }
+    Ok(points)
 }
 
 /// One `class` line.

@@ -123,7 +123,7 @@ pub fn table(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         None => p.file.clone(),
     };
     let mut o = format!(
-        "energy of {what}: {UNCALIBRATED} (every figure, until the simulation gate #23 closes; #24)\nmodel: E_sys/E_CMOS = sum of count_c * E_c / N_CMOS; E_c = K_c * E_rev (rev) or K_c (cmos); E_rev = E_cell/E_CMOS + (1 - eta) * D/E_CMOS; M = 1 / (E_sys/E_CMOS) (crates/recant-energy/src/lib.rs)\nparameters: {file}\n"
+        "energy of {what}: {UNCALIBRATED} (every figure, until the simulation gate #23 closes; #24)\nmodel: crates/recant-energy/src/lib.rs (E_sys/E_CMOS over every class; data only: the data classes, #142's form; M = its inverse)\nparameters: {file}\n"
     );
     for (n, v) in inputs(ps) {
         let r = match n {
@@ -178,6 +178,11 @@ pub fn table(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
                 span(a.data_only),
                 times(a.data_only.inverse()),
             );
+        }
+        o += "  by class, the part of E_sys/E_CMOS at each eta:\n";
+        for (k, (c, n)) in f.counts.iter().enumerate().filter(|(_, (_, n))| *n > 0) {
+            let parts: Vec<String> = f.at.iter().map(|a| span(a.by_class[k])).collect();
+            o += &format!("    {c:<10} {n:>8} steps  {}\n", parts.join("  "));
         }
         let carried: Vec<String> = f
             .carried_by

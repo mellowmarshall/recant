@@ -145,12 +145,12 @@ fn first_line(name: &str) -> Profile {
 
 /// #142 stage 2's table (comment 6694706208), "The multiplier depends
 /// only on u": its rows for u = 0 (the in-place quarter round), 0.75
-/// (dot_product.rc) and 0.857 (lifted xorshift32), at η 0.975, 0.985,
-/// 0.99, 0.995, as #142 printed them (one decimal).
+/// (dot_product.rc) and 0.9 (lifted pcg_hash, the median lifted row), at
+/// η 0.975, 0.985, 0.99, 0.995, as #142 printed them (one decimal).
 const TABLE_142: [(&str, [(f64, f64); 4]); 3] = [
     ("u 0", [(3.6, 6.2), (5.6, 10.0), (7.7, 14.3), (12.5, 25.0)]),
     ("u 0.75", [(2.0, 3.6), (3.2, 5.7), (4.4, 8.2), (7.1, 14.3)]),
-    ("u 0.857", [(1.9, 3.4), (3.0, 5.4), (4.1, 7.7), (6.7, 13.5)]),
+    ("u 0.9", [(1.9, 3.3), (2.9, 5.3), (4.0, 7.5), (6.6, 13.2)]),
 ];
 
 /// With the stage-1 set, data-only pricing at R-MIR (#142's model level)
@@ -162,7 +162,7 @@ fn data_only_pricing_reproduces_142s_table() {
     let ir = Temp::with("energy142.ll", suite_ir());
     let file = ir.path().to_str().expect("UTF-8 path");
     let o = opts(&[0x1234_5678], DEFAULT_FUEL, LIFT_BUDGET);
-    let (xs, _) = profile(file, Some("suite::hash::xorshift32"), &o, false).expect("xorshift32");
+    let (xs, _) = profile(file, Some("suite::hash::pcg_hash"), &o, false).expect("pcg_hash");
     let runs = [
         first_line("chacha_quarter_round.rc"),
         first_line("dot_product.rc"),
@@ -330,6 +330,29 @@ fn every_output_is_uncalibrated_and_tagged() {
         (1, 1),
         "{t}"
     );
+    // each class with steps has its part per eta, from the estimate
+    let f = figure(&pr.pisa, &p, &DEFAULT).expect("PISA-T");
+    let k = f
+        .counts
+        .iter()
+        .position(|(c, _)| c == "memory")
+        .expect("memory");
+    let parts: Vec<String> =
+        f.at.iter()
+            .map(|a| format!("{:.3}-{:.3}", a.by_class[k].lo, a.by_class[k].hi))
+            .collect();
+    let line = format!(
+        "    {:<10} {:>8} steps  {}\n",
+        "memory",
+        f.counts[k].1,
+        parts.join("  ")
+    );
+    assert_eq!(t.matches(&line).count(), 1, "{line}{t}");
+    assert_eq!(
+        t.matches("    park ").count(),
+        0,
+        "no line for a class with no steps"
+    );
     let j = json(&pr, &p, STAGE1_PATH, &DEFAULT);
     assert!(
         j.starts_with(&format!(
@@ -424,6 +447,7 @@ fn energy_usage_errors() {
         &["--params", "x"][..],
         &["--cmos-ops", "3"],
         &["--energy", "--cmos-ops", "x"],
+        &["--energy", "--cmos-ops", "0"],
     ] {
         let r = recant(&[&["profile", f][..], bad].concat());
         assert_eq!(r.code, Exit::Usage, "{bad:?}: {r:?}");
@@ -449,6 +473,21 @@ fn energy_usage_errors() {
         (
             STAGE1.replace("0.01..0.03", "0.03..0.01"),
             "the low end is above the high end",
+        ),
+        (
+            STAGE1.replace("0.01..0.03", "0.01...5"),
+            "is not a finite number",
+        ),
+        (
+            STAGE1.replace(
+                "[I]  #142 comment 6618463133",
+                "[I] [SIM] #142 comment 6618463133",
+            ),
+            "a second tag `[SIM]`",
+        ),
+        (
+            STAGE1.replace("0.975,0.985", "0.985,0.985"),
+            "eta `0.985` is given twice",
         ),
     ];
     for (text, why) in cases {

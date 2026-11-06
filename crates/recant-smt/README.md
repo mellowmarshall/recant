@@ -1220,10 +1220,13 @@ untrusted), the checker proves the entry, each step and the exit, each a
 query in the integer reading of the IR (`llvm_int`: each bit-vector
 function by its SMT-LIB definition, one table; `llvm_int_walk`), and
 composes them (the `lift_steps` module doc). Each function and width the
-facts read has its own lemma, `bv2nat` of the bit-vector function equal
-to its integer meaning, decided by Z3's integer solver for bit-vectors;
-`bvshl` is decided at 8 and 16 bits only (no answer at 32 bits). A
-differential test pins the table against concrete words with no solver.
+facts read has its own lemmas, `bv2nat` of the bit-vector function equal
+to its integer meaning, decided by Z3's integer solver for bit-vectors
+(`llvm_int::lemmas`); a shift's lemma is split by its amount (`b = k` for
+each `k` below the width, and `b >= w`), since Z3 decides no whole 32-bit
+`bvshl` lemma, and each case decides at once. The bound rests on these
+lemmas. A differential test against concrete words checks the table with
+no solver as well; it is a test, not part of the proof.
 `isqrt_newton`'s bound proves this way: 6 facts and their reading lemmas,
 each well under a second, against 166 pieces and about 727 solver-seconds
 (#240). When a fact or lemma is not proved, the bound lemma as before

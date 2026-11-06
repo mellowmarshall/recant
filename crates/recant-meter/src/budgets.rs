@@ -290,7 +290,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
         &[
             (Unit::Interp, 3_200_000),
-            (Unit::Egraph, 1_700_000),
+            (Unit::Egraph, 800_000),
             (Unit::Parse, 15_000),
             (Unit::Compile, 6_500_000),
             (Unit::Lift, 770),
@@ -301,7 +301,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Emu, 150_000_000),
             (Unit::Interp, 6_700_000),
-            (Unit::Egraph, 3_300_000),
+            (Unit::Egraph, 1_600_000),
             (Unit::Parse, 44_000),
             (Unit::Compile, 3_300_000),
             (Unit::Lift, 2_300),
@@ -311,7 +311,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_the_egraph_pass_on_every_real_program",
         &[
             (Unit::Interp, 6_600_000),
-            (Unit::Egraph, 6_400_000),
+            (Unit::Egraph, 3_200_000),
             (Unit::Parse, 15_000),
             (Unit::Compile, 3_900_000),
             (Unit::Lift, 770),
@@ -379,7 +379,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Emu, 1_100_000_000),
             (Unit::Interp, 37_000_000),
             (Unit::Query, 830_000_000),
-            (Unit::Egraph, 13_000_000),
+            (Unit::Egraph, 7_000_000),
             (Unit::Parse, 17_000_000),
             (Unit::Compile, 23_000_000),
             (Unit::Lift, 22_000),

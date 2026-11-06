@@ -106,6 +106,8 @@ pub struct Certificate {
     /// [`crate::backend_rules`]): the claim is proved only when each of
     /// them is.
     pub lemmas: Vec<Certificate>,
+    /// A piece of a bound lemma, split when undecided (`crate::lift_pieces`).
+    pub refine: Option<Box<crate::lift_pieces::Refine>>,
 }
 
 /// The answer to a certificate's query.
@@ -231,6 +233,7 @@ pub fn invert(c: &Checked, target: Target, name: &str) -> Result<Certificate, En
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs: x,
+        refine: None,
     })
 }
 
@@ -299,6 +302,7 @@ pub fn lift(
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs: llvm.params,
+        refine: None,
     })
 }
 
@@ -352,8 +356,22 @@ pub enum First {
     Exact,
 }
 
-/// [`prove_in`], with the form tried first given by `first`.
+/// [`prove_in`], with the form tried first given by `first`; an undecided
+/// piece of a bound lemma by its halves (`crate::lift_pieces::by_halves`).
 pub fn prove_first(
+    z3: &Z3,
+    cache: &Cache,
+    cert: &Certificate,
+    rlimit: u64,
+    first: First,
+) -> Result<Verdict, String> {
+    let tried = crate::lift_pieces::limit(cert, rlimit);
+    let v = prove_once(z3, cache, cert, tried, first)?;
+    crate::lift_pieces::by_halves(cert, v, |p| prove_first(z3, cache, p, rlimit, first))
+}
+
+/// [`prove_first`] on `cert`'s own query, with no split.
+fn prove_once(
     z3: &Z3,
     cache: &Cache,
     cert: &Certificate,

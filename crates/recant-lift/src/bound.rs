@@ -2,7 +2,7 @@
 //! the number of iterations it emits. The bound is the lifter's claim, not
 //! a fact it proves: a run that needs more iterations stops with `SAssert`
 //! (never a wrong word), and recant-smt's lift certificates prove that no
-//! run that meets the preconditions needs more. Two rules give one, the
+//! run that meets the preconditions needs more. Five rules give one, the
 //! first that applies:
 //!
 //! 1. **A constant trip count.** The loop's control is a function of
@@ -29,10 +29,30 @@
 //!    at most 32 outer iterations on 32-bit words); the lift certificate's
 //!    bound lemma decides it.
 //!
+//! 4. **A Newton step for the integer square root.** A phi `g` of the
+//!    header (of width `w`) that every back edge gives as
+//!    `(x / g + g) >> 1` (`udiv`, `add` in either order, `lshr` by 1),
+//!    with `x` a value from outside the loop. From a first guess within
+//!    a factor 2 of the root (1 correct bit), each step doubles the
+//!    correct bits, so the root's `w / 2` bits take `log2(w / 2)` steps,
+//!    and one more iteration sees no decrease: the guess is
+//!    `log2(w / 2) + 1` iterations (5 for 32 bits, the suite's
+//!    `isqrt_newton`, counted by machine on every input in #240). The
+//!    rule reads neither the first guess nor the loop's exit test: it is
+//!    a guess as rules 2 and 3 are, and the bound lemma decides it.
+//!
+//! 5. **A Euclid step.** Two phis `u`, `v` of the header that every back
+//!    edge gives as `v` and `u % v` (`urem`): Euclid's algorithm, whose
+//!    remainder steps on `w`-bit words are at most `n - 1` for `F(n)` the
+//!    largest Fibonacci number below `2^w` (Lamé; 46 for 32 bits, at the
+//!    pair `(F(46), F(47))`). Each iteration takes one remainder, so the
+//!    guess is `n - 1` iterations. It is a guess, and the bound lemma
+//!    decides it.
+//!
 //! Anything else has no bound the lifter can state, and the loop is
 //! refused.
 
-use crate::llvm::{Bin, Function, Op, Operand, Term};
+use crate::llvm::{Bin, Div, Function, Op, Operand, Term};
 use crate::ops::{self, Arg};
 use crate::unroll::Loop;
 use std::collections::HashMap;
@@ -45,6 +65,113 @@ pub(crate) fn bound(f: &Function, lp: &Loop) -> Option<usize> {
     trips(f, lp)
         .or_else(|| shifted(f, lp).map(|(_, n)| n).min())
         .or_else(|| inner(f, lp))
+        .or_else(|| newton(f, lp))
+        .or_else(|| euclid(f, lp))
+}
+
+/// Rule 5: a header phi pair each back edge gives as a Euclid step.
+fn euclid(f: &Function, lp: &Loop) -> Option<usize> {
+    let header = &f.blocks[lp.header];
+    let from = |p: &crate::llvm::Phi, l: usize| {
+        p.incoming
+            .iter()
+            .find(|(_, from)| *from == f.blocks[l].label)
+            .map(|(o, _)| o.clone())
+    };
+    let rem = |n: &str| {
+        lp.blocks
+            .iter()
+            .flat_map(|&b| &f.blocks[b].insts)
+            .find(|i| i.name == n)
+            .map(|i| i.op.clone())
+    };
+    let step = |u: &crate::llvm::Phi, v: &crate::llvm::Phi| {
+        let (pu, pv) = (
+            Operand::Local(u.name.clone()),
+            Operand::Local(v.name.clone()),
+        );
+        u.width == v.width
+            && !lp.latches.is_empty()
+            && lp.latches.iter().all(|&l| {
+                from(u, l) == Some(pv.clone())
+                    && matches!(from(v, l), Some(Operand::Local(r))
+                        if rem(&r) == Some(Op::Div(Div::Urem, pu.clone(), pv.clone())))
+            })
+    };
+    let pair = header.phis.iter().find_map(|u| {
+        header
+            .phis
+            .iter()
+            .find(|v| v.name != u.name && step(u, v))
+            .map(|v| v.width)
+    })?;
+    lame(pair)
+}
+
+/// Lamé's bound on Euclid's remainder steps on `w`-bit words: `n - 1` for
+/// `F(n)` the largest Fibonacci number below `2^w`; `None` (no bound, so
+/// the loop's refusal) for a word too wide to count in.
+fn lame(w: u32) -> Option<usize> {
+    let top = 1u128.checked_shl(w).filter(|_| w < 127)?;
+    let (mut a, mut b, mut n) = (0u128, 1u128, 1usize);
+    while a + b < top {
+        (a, b, n) = (b, a + b, n + 1);
+    }
+    Some(n - 1)
+}
+
+/// Rule 4: a header phi each back edge gives as a Newton step for its
+/// square root.
+fn newton(f: &Function, lp: &Loop) -> Option<usize> {
+    let def = |n: &str| {
+        lp.blocks
+            .iter()
+            .flat_map(|&b| &f.blocks[b].insts)
+            .find(|i| i.name == n)
+    };
+    let local = |o: &Operand| match o {
+        Operand::Local(n) => Some(n.clone()),
+        _ => None,
+    };
+    // a phi of the loop: not the same in every iteration
+    let phi = |n: &str| {
+        lp.blocks
+            .iter()
+            .any(|&b| f.blocks[b].phis.iter().any(|p| p.name == n))
+    };
+    let header = &f.blocks[lp.header];
+    header
+        .phis
+        .iter()
+        .filter(|p| p.width >= 4 && p.width.is_power_of_two() && !lp.latches.is_empty())
+        .find(|p| {
+            let g = Operand::Local(p.name.clone());
+            lp.latches.iter().all(|&l| {
+                let step = p
+                    .incoming
+                    .iter()
+                    .find(|(_, from)| *from == f.blocks[l].label)
+                    .and_then(|(o, _)| def(&local(o)?));
+                let Some(Op::Bin(Bin::Lshr, Operand::Local(sum), Operand::Const(1))) =
+                    step.map(|i| &i.op)
+                else {
+                    return false;
+                };
+                let Some(Op::Bin(Bin::Add, a, b)) = def(sum).map(|i| &i.op) else {
+                    return false;
+                };
+                let quotient = |q: &Operand| {
+                    local(q).and_then(|q| def(&q)).is_some_and(|i| match &i.op {
+                        Op::Div(Div::Udiv, Operand::Local(x), d) => {
+                            *d == g && def(x).is_none() && !phi(x)
+                        }
+                        _ => false,
+                    })
+                };
+                (*b == g && quotient(a)) || (*a == g && quotient(b))
+            })
+        })
+        .map(|p| (p.width / 2).ilog2() as usize + 1)
 }
 
 /// Rule 3: an inner loop's rule-2 word, carried by the outer loop `lp`.
@@ -178,4 +305,17 @@ fn shifted<'a>(f: &'a Function, lp: &'a Loop) -> impl Iterator<Item = (usize, us
         ks.all(|x| x == Some(k))
             .then(|| (i, p.width.div_ceil(k) as usize + 1))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// 46 steps for 32 bits (`(F(46), F(47))`), 92 for 64 bits, none past
+    /// the counter's width.
+    #[test]
+    fn lames_bound_by_width() {
+        assert_eq!(super::lame(32), Some(46));
+        assert_eq!(super::lame(64), Some(92));
+        assert_eq!(super::lame(127), None);
+        assert_eq!(super::lame(200), None);
+    }
 }

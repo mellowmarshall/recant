@@ -138,6 +138,7 @@ fn cert(name: String, premises: &Script, s: &Script) -> Certificate {
         query: two_checks(premises, s),
         inputs,
         lemmas: Vec::new(),
+        refine: None,
     }
 }
 

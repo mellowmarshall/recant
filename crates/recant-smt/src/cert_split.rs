@@ -34,6 +34,7 @@ pub fn split(cert: &Certificate) -> Option<Vec<Certificate>> {
             query: format!("{head}(assert (not {claim}))\n(check-sat)\n"),
             inputs: cert.inputs.clone(),
             lemmas: Vec::new(),
+            refine: None,
         });
     }
     Some(out)

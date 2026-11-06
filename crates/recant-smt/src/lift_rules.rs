@@ -379,6 +379,7 @@ fn instance(i: &Ins, m: &Matched, step: Option<Step>, even: bool) -> Result<Cert
         query: two_checks(&premises, &s),
         inputs,
         lemmas: Vec::new(),
+        refine: None,
     })
 }
 

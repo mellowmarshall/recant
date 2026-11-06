@@ -203,6 +203,7 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
         name,
         query: two_checks(&premises, &s),
         inputs,
+        refine: None,
     })
 }
 
@@ -337,5 +338,6 @@ pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
         name,
         query: two_checks(&premises, &s),
         inputs,
+        refine: None,
     })
 }

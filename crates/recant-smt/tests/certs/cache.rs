@@ -59,6 +59,7 @@ fn small() -> Certificate {
             "{decl}(check-sat)\n(reset)\n{decl}(assert (not (= (bvxor x x) #x00)))\n(check-sat)\n"
         ),
         inputs: vec!["x".into()],
+        refine: None,
     }
 }
 

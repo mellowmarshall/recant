@@ -180,6 +180,11 @@ pub const LONG: &[(&str, Claim, &str)] = &[
         "its abstract form proves in about 56 s (its whole-run backend claim is undecided even at the long limit)",
     ),
     (
+        "lift-bound suite::arith::gcd_euclid",
+        Claim::LiftBound,
+        "46 chained run-time `urem`s (#240): proves whole in a fresh solve in about 49 s (rlimit 313,293,968)",
+    ),
+    (
         "suite suite::checksum::crc32c_word",
         Claim::BackendSim,
         "eight unrolled CRC rounds by bits: about 41 s",
@@ -214,12 +219,25 @@ pub const SIM_FIRST: &[(&str, Claim, &str)] = &[
     ),
 ];
 
-/// Decide `c` as [`cert::prove`] does, but with the long limit when it is
-/// in [`LONG`], and its exact form first when it is in [`EXACT_FIRST`].
+/// The name a table lists `c` by: a bound lemma's by its function's Rust
+/// path.
+fn listed_as(c: &Certificate) -> String {
+    match c.name.strip_prefix("lift-bound ") {
+        Some(sym) => format!("lift-bound {}", demangled(sym)),
+        None => c.name.clone(),
+    }
+}
+
+/// Decide `c` as [`cert::prove`] does, but with the long limit when it or
+/// one of its lemmas is in [`LONG`], and its exact form first when it is
+/// in [`EXACT_FIRST`].
 pub fn prove(z3: &Z3, c: &Certificate) -> Result<Verdict, String> {
-    let listed =
-        |t: &[(&str, Claim, &str)]| t.iter().any(|(n, k, _)| *n == c.name && *k == c.claim);
-    let secs = if listed(LONG) {
+    let is = |c: &Certificate, t: &[(&str, Claim, &str)]| {
+        t.iter()
+            .any(|(n, k, _)| *n == listed_as(c) && *k == c.claim)
+    };
+    let listed = |t: &[(&str, Claim, &str)]| is(c, t);
+    let secs = if listed(LONG) || c.lemmas.iter().any(|l| is(l, LONG)) {
         solver::LONG_RLIMIT
     } else {
         solver::ATTEMPT_RLIMIT

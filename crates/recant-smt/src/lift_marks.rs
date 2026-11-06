@@ -19,6 +19,14 @@
 //!   with free parameters and on every input meeting its preconditions,
 //!   never goes past the last unrolled iteration ([`crate::llvm_ir::Term::Beyond`]).
 //!   So no run that meets the preconditions reaches a stop.
+//! - **The bound, in pieces** (`crate::lift_pieces`, #240): where the
+//!   function has one parameter and divides by a run-time value (`udiv`,
+//!   `urem`, `sdiv`, `srem`), the bound claim is checked once per piece of
+//!   that parameter, split where the solver leaves a piece undecided. With
+//!   more parameters, the others are free in every piece, and each piece
+//!   costs about as much as the whole: the suite's `gcd_euclid` (46
+//!   chained `urem`s) is decided whole, in a fresh solve (its cost is in
+//!   the solver suite's `LONG`, #240).
 
 use crate::cert::{Certificate, Claim, each_check, two_checks};
 use crate::llvm_ir::Func;
@@ -55,6 +63,7 @@ fn certificate(s: &Script, premises: &Script, name: &str, inputs: Vec<String>) -
         query: two_checks(premises, s),
         inputs,
         lemmas: Vec::new(),
+        refine: None,
     }
 }
 
@@ -148,6 +157,14 @@ pub fn bound(f: &Func, name: &str) -> Result<Certificate, String> {
     // one, in its own push (`each_check`), since the fresh solve
     // bit-blasts `ops_pow`'s products and runs out of memory.
     let premises = s.clone();
+    if divides(f)
+        && !multiplies(f)
+        && let ([x], [p]) = (r.params.as_slice(), f.params.as_slice())
+    {
+        return Ok(crate::lift_pieces::bound(
+            &premises, &r.beyond, x, p.width, name,
+        ));
+    }
     let query = match multiplies(f) {
         true => each_check(&premises, &s, &[not(&r.beyond)]),
         false => {
@@ -162,6 +179,7 @@ pub fn bound(f: &Func, name: &str) -> Result<Certificate, String> {
         query,
         inputs: r.params,
         lemmas: Vec::new(),
+        refine: None,
     })
 }
 
@@ -171,4 +189,14 @@ fn multiplies(f: &Func) -> bool {
         .iter()
         .flat_map(|b| &b.insts)
         .any(|i| matches!(&i.kind, crate::llvm_ir::Kind::Bin { op, .. } if op == "mul"))
+}
+
+/// `f` divides by a run-time value: a division or remainder whose divisor
+/// is not a constant.
+fn divides(f: &Func) -> bool {
+    f.blocks.iter().flat_map(|b| &b.insts).any(|i| {
+        matches!(&i.kind, crate::llvm_ir::Kind::Bin { op, b, .. }
+            if matches!(op.as_str(), "udiv" | "urem" | "sdiv" | "srem")
+                && !matches!(b, crate::llvm_ir::Arg::Int(_)))
+    })
 }

@@ -155,7 +155,10 @@ pub const EXCH_MEM: u32 = 1 << 31;
 pub const EXCH_ADDRESSES: Range<u32> = 1..EXCH_MEM - 1;
 
 /// The premise of `exch`'s lemma on its free `base` (module doc): the
-/// address word, base + 1, is one of [`EXCH_ADDRESSES`].
+/// address word, base + 1, is one of [`EXCH_ADDRESSES`]. The lemma would
+/// also prove under a weaker lower bound (a proof under a weaker premise
+/// holds under this one); what keeps every real address in the range is
+/// the instance check ([`instance`]), not the solver (#252 review).
 pub fn exch_range(base: &str) -> String {
     let at = app("bvadd", &[base, &lit(32, 1)]);
     let (lo, hi) = (EXCH_ADDRESSES.start, EXCH_ADDRESSES.end);

@@ -3,13 +3,14 @@
 //! engine's own step count (read here with `recant_meter::measure` around
 //! a plain `interp::run` and `Compiled::run`, not through the profile),
 //! #142's hand measurement of `dot_product.rc`, u = 0 of the in-place
-//! quarter round, the JSON schema, and the usage errors.
+//! quarter round, stopped runs with no u, the JSON schema, and the usage
+//! errors.
 
 use crate::support::{Temp, csv, examples, examples_dir, recant};
 use recant_backend::compile;
 use recant_cli::args::{Engine, RunOpts};
 use recant_cli::exit::Exit;
-use recant_cli::profile::{BURN_REASON, CLASSES, Class, Level, Profile, profile};
+use recant_cli::profile::{BURN_REASON, CLASSES, Class, Level, Profile, Stopped, profile};
 use recant_cli::profile_json::{SCHEMA, json};
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::step::DEFAULT_STEPS;
@@ -74,7 +75,8 @@ fn adds_up(p: &Profile, (interp, emu): (u64, u64), what: &str) {
             assert_eq!(by_op, l.get(*c), "{what}: {name} {c:?} by operation");
         }
         assert_eq!(l.get(Class::Burn), 0, "{what}: {name}: no burn yet");
-        assert_eq!(l.burn_fraction(), 0.0, "{what}: {name}");
+        let burn = l.finished().then_some(0.0);
+        assert_eq!(l.burn_fraction(), burn, "{what}: {name}");
     }
     for c in [Class::Burn, Class::Park, Class::Memory] {
         assert_eq!(p.rmir.get(c), 0, "{what}: R-MIR has no {c:?}");
@@ -88,7 +90,8 @@ fn lowered(src: &str) -> Module {
 }
 
 /// Every run line of every example: the profile's classes add up to both
-/// engines' own counts, and a finished run's outcome is the line's.
+/// engines' own counts, a finished run's outcome is the line's, and a
+/// line that stops at R-MIR is a stopped level with no u.
 #[test]
 fn every_example_adds_up_to_both_engines() {
     let mut rows = 0;
@@ -97,13 +100,19 @@ fn every_example_adds_up_to_both_engines() {
         for r in &ex.runs {
             let what = format!("{} {:?}", ex.file, r.start);
             let file = ex.path.to_str().expect("UTF-8 path");
-            let (p, _) = profile(file, None, &opts(&r.start, r.fuel, r.budget), false)
+            let (p, exit) = profile(file, None, &opts(&r.start, r.fuel, r.budget), false)
                 .unwrap_or_else(|e| panic!("{what}: {e:?}"));
             adds_up(&p, engine_steps(&m, &r.start, r.fuel, r.budget), &what);
             assert_eq!(p.rmir.outcome, r.want.to_string(), "{what}");
-            if let Outcome::Ok(_) = r.want {
-                assert_eq!(p.pisa.outcome, r.want.to_string(), "{what}");
+            match r.want {
+                Outcome::Ok(_) => assert_eq!(p.pisa.outcome, r.want.to_string(), "{what}"),
+                Outcome::Stop(_) => {
+                    assert!(p.rmir.stopped.is_some(), "{what}");
+                    assert_eq!((p.rmir.u(), exit), (None, Exit::Stop), "{what}");
+                }
             }
+            let finished = p.rmir.finished() && p.pisa.finished();
+            assert_eq!(exit == Exit::Ok, finished, "{what}");
             println!(
                 "{what}: R-MIR {:?} u {:?}; PISA-T {:?} u {:?}",
                 p.rmir.classes,
@@ -273,6 +282,96 @@ fn lifted_algorithms_split_at_the_copy() {
     assert!(r.out.contains("\"lift\":\"suite::bits::pop\""), "{r:?}");
 }
 
+/// A lifted loop (#142 stage 2: `gcd` stopped at R-MIR with the default
+/// fuel and budget, and reported u = 0): with the defaults the R-MIR run
+/// stops and has no u, while the emulator, with no fuel, finishes; with a
+/// budget it finishes with u = (F - 1) / F, as every lifted run.
+#[test]
+fn a_stopped_lifted_loop_has_no_u() {
+    let ir = Temp::with("loop.ll", suite_ir());
+    let file = ir.path().to_str().expect("UTF-8 path");
+    let gcd = "suite::arith::gcd";
+    let base = ["profile", file, "--lift", gcd, "--store", "12,18"];
+    let r = recant(&[&base[..], &["--json"]].concat());
+    assert_eq!(r.code, Exit::Stop, "{r:?}");
+    let rmir = r
+        .out
+        .lines()
+        .find(|l| l.starts_with("\"rmir\""))
+        .expect("rmir");
+    assert!(
+        rmir.contains("\"outcome\":\"stop SFuel\",\"finished\":false,\"stopped\":\"fuel\""),
+        "{rmir}"
+    );
+    assert!(
+        rmir.ends_with("\"u\":null,\"burn_fraction\":null},"),
+        "{rmir}"
+    );
+    let fuel = recant_syntax::runs::DEFAULT_FUEL;
+    let (p, exit) = profile(file, Some(gcd), &opts(&[12, 18], fuel, 0), false).expect(gcd);
+    assert_eq!((exit, p.rmir.stopped), (Exit::Stop, Some(Stopped::Fuel)));
+    assert!(p.rmir.get(Class::Forward) > 0, "it ran forward steps");
+    assert_eq!((p.rmir.u(), p.rmir.burn_fraction()), (None, None));
+    assert!(p.pisa.finished() && p.pisa.u().is_some(), "{:?}", p.pisa);
+    assert_eq!(json(&p).lines().nth(2).expect("rmir"), rmir);
+    let t = recant(&base);
+    let line = t
+        .out
+        .lines()
+        .find(|l| l.starts_with("R-MIR  "))
+        .expect("row");
+    assert!(line.ends_with("    stop  stop"), "{t:?}");
+    assert!(
+        t.out
+            .contains("R-MIR outcome: stop SFuel (stopped: fuel; a part of the run, so no u)"),
+        "{t:?}"
+    );
+    assert!(
+        t.out.contains("the R-MIR u, none: the run stopped"),
+        "{t:?}"
+    );
+    // with a budget the loop finishes
+    let (p, exit) =
+        profile(file, Some(gcd), &opts(&[12, 18], fuel, LIFT_BUDGET), false).expect(gcd);
+    assert_eq!(exit, Exit::Ok);
+    let f = p.rmir.get(Class::Forward);
+    assert_eq!(p.rmir.u(), Some((f - 1) as f64 / f as f64));
+    assert_eq!(p.rmir.burn_fraction(), Some(0.0));
+}
+
+/// dot_product.rc with a step limit too short for the emulator: R-MIR
+/// finishes with its u, PISA-T stops at the limit with none, and the exit
+/// is the emulator's.
+#[test]
+fn a_level_stops_on_its_own() {
+    let file = examples_dir().join("dot_product.rc");
+    let f = file.to_str().expect("UTF-8 path");
+    let store = "1,2,3,4,5,6,0,0";
+    let r = recant(&["profile", f, "--store", store, "--steps", "10", "--json"]);
+    assert_eq!(r.code, Exit::Limit, "{r:?}");
+    let pisa = r
+        .out
+        .lines()
+        .find(|l| l.starts_with("\"pisa\""))
+        .expect("pisa");
+    assert!(
+        pisa.contains(
+            "\"outcome\":\"limit 10\",\"finished\":false,\"stopped\":\"limit\",\"steps\":10,"
+        ),
+        "{pisa}"
+    );
+    assert!(
+        pisa.ends_with("\"u\":null,\"burn_fraction\":null}},"),
+        "{pisa}"
+    );
+    assert!(
+        r.out
+            .contains("\"finished\":true,\"stopped\":null,\"steps\":12,"),
+        "{r:?}"
+    );
+    assert!(r.out.contains("\"u\":0.75,"), "{r:?}");
+}
+
 /// The JSON schema (src/profile_json.rs) of dot_product.rc, whole; and
 /// for every example, the binary prints the library's profile.
 #[test]
@@ -281,9 +380,9 @@ fn json_schema() {
     let f = file.to_str().expect("UTF-8 path");
     let r = recant(&["profile", f, "--store", "1,2,3,4,5,6,0,0", "--json"]);
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    let out = "\"outcome\":\"[1, 2, 3, 4, 5, 6, 0, 32]\"";
+    let out = "\"outcome\":\"[1, 2, 3, 4, 5, 6, 0, 32]\",\"finished\":true,\"stopped\":null";
     let want = format!(
-        "{{\"schema\":\"recant-profile/1\",\"file\":{},\"lift\":null,
+        "{{\"schema\":\"recant-profile/2\",\"file\":{},\"lift\":null,
 \"levels\":{{
 \"rmir\":{{{out},\"steps\":12,\"classes\":{{\"forward\":4,\"uncompute\":3,\"burn\":0,\"park\":0,\"memory\":0,\"control\":5}},\"ops\":{{\"+=\":{{\"forward\":3}},\"-=\":{{\"uncompute\":3}},\"^=\":{{\"forward\":1}},\"call\":{{\"control\":1}},\"end\":{{\"control\":3}},\"uncall\":{{\"control\":1}}}},\"u\":0.75,\"burn_fraction\":0}},
 \"pisa\":{{{out},\"steps\":30,\"classes\":{{\"forward\":4,\"uncompute\":9,\"burn\":0,\"park\":0,\"memory\":0,\"control\":17}},\"ops\":{{\"ADDI\":{{\"control\":6}},\"HALT\":{{\"control\":1}},\"MAC\":{{\"forward\":3,\"uncompute\":3}},\"NEG\":{{\"uncompute\":6,\"control\":2}},\"SWAPBR\":{{\"control\":8}},\"XOR\":{{\"forward\":1}}}},\"u\":2.25,\"burn_fraction\":0}}}},

@@ -34,7 +34,7 @@ pub enum Exit {
 pub const EXITS: [(Exit, &str); 9] = [
     (
         Exit::Ok,
-        "success: the program is clean, printed or built, or the run finished",
+        "success: the program is clean, printed or built, or the run finished (`profile`: both levels finished; a level that stopped gives its 3, 4 or 5)",
     ),
     (
         Exit::Diagnostics,

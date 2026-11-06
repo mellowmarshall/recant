@@ -1,10 +1,10 @@
 //! The two forms of a [`Profile`]: a table for people, and JSON
 //! (`--json`). [`crate::profile`] defines every measure; this is the one
-//! statement of the JSON schema, `recant-profile/1`. One object:
+//! statement of the JSON schema, `recant-profile/2`. One object:
 //!
 //! ```text
 //! {
-//!   "schema": "recant-profile/1",
+//!   "schema": "recant-profile/2",
 //!   "file": STRING,
 //!   "lift": STRING | null,               the lifted function (--lift)
 //!   "levels": {
@@ -21,13 +21,16 @@
 //! }
 //! LEVEL = {
 //!   "outcome": STRING,                    as `recant run` prints it
+//!   "finished": BOOL,                     the run reached its end
+//!   "stopped": STOPPED | null,            why it did not (profile::Stopped::name)
 //!   "steps": N,                           the engine's own count
 //!   "classes": CLASSES,                   every class, adding up to "steps"
 //!   "ops": { OP: CLASSES, ... },          per operation (R-MIR kind, PISA-T mnemonic),
 //!                                         in name order, only the classes it has
-//!   "u": NUMBER | null,                   uncompute / forward
-//!   "burn_fraction": NUMBER
+//!   "u": NUMBER | null,                   uncompute / forward; null when stopped
+//!   "burn_fraction": NUMBER | null        null when stopped
 //! }
+//! STOPPED = "fuel" | "assert" | "check" | "limit" | "trap"
 //! CLASSES = { "forward": N, "uncompute": N, "burn": N, "park": N,
 //!             "memory": N, "control": N }  (the names of profile::CLASSES)
 //! ```
@@ -36,7 +39,7 @@ use crate::profile::{BURN_REASON, CLASSES, Level, MODEL_LEVEL, Profile};
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-profile/1";
+pub const SCHEMA: &str = "recant-profile/2";
 
 /// The classes in `cs` as a JSON object; with `all`, the zero ones too.
 fn classes(cs: &[u64; 6], all: bool) -> String {
@@ -61,13 +64,15 @@ fn level(l: &Level) -> String {
         .map(|(op, cs)| format!("{}:{}", string(op), classes(cs, false)))
         .collect();
     format!(
-        "{{\"outcome\":{},\"steps\":{},\"classes\":{},\"ops\":{{{}}},\"u\":{},\"burn_fraction\":{}}}",
+        "{{\"outcome\":{},\"finished\":{},\"stopped\":{},\"steps\":{},\"classes\":{},\"ops\":{{{}}},\"u\":{},\"burn_fraction\":{}}}",
         string(&l.outcome),
+        l.finished(),
+        l.stopped.map_or("null".to_string(), |s| string(s.name())),
         l.steps,
         classes(&l.classes, true),
         ops.join(","),
         num(l.u()),
-        l.burn_fraction()
+        num(l.burn_fraction())
     )
 }
 
@@ -91,9 +96,13 @@ pub fn json(p: &Profile) -> String {
     )
 }
 
-/// u for people: three decimals, or `-` with no forward operation.
+/// u for people: three decimals, `-` with no forward operation, or
+/// `stop` when the run stopped.
 fn u_text(l: &Level) -> String {
-    l.u().map_or("-".to_string(), |u| format!("{u:.3}"))
+    match l.stopped {
+        Some(_) => "stop".to_string(),
+        None => l.u().map_or("-".to_string(), |u| format!("{u:.3}")),
+    }
 }
 
 /// The profile as a table.
@@ -112,10 +121,17 @@ pub fn table(p: &Profile) -> String {
         for n in l.classes {
             o += &format!("{n:>10}");
         }
-        o += &format!("{:>8}{:>6}\n", u_text(l), l.burn_fraction());
+        let burn = l
+            .burn_fraction()
+            .map_or("stop".to_string(), |b| b.to_string());
+        o += &format!("{:>8}{burn:>6}\n", u_text(l));
     }
     for (name, l) in [("R-MIR", &p.rmir), ("PISA-T", &p.pisa)] {
-        o += &format!("{name} outcome: {}\n{name} ops:", l.outcome);
+        o += &format!("{name} outcome: {}", l.outcome);
+        if let Some(s) = l.stopped {
+            o += &format!(" (stopped: {}; a part of the run, so no u)", s.name());
+        }
+        o += &format!("\n{name} ops:");
         for (op, cs) in &l.ops {
             let parts: Vec<String> = CLASSES
                 .iter()
@@ -129,7 +145,10 @@ pub fn table(p: &Profile) -> String {
     }
     o += &format!(
         "u for #142's model: the R-MIR u, {} (data operations only; src/profile.rs)\n",
-        u_text(&p.rmir)
+        match p.rmir.stopped {
+            Some(_) => "none: the run stopped".to_string(),
+            None => u_text(&p.rmir),
+        }
     );
     let a = &p.ancillas;
     o += &format!(

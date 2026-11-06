@@ -76,6 +76,16 @@
 //! It is 0 for every program now, for the reason [`BURN_REASON`] states:
 //! the count is real, but no program can burn yet.
 //!
+//! **Stopped runs** (issue #259). A level whose run does not reach its end
+//! is stopped, for one [`Stopped`] reason. Its counts are of the steps it
+//! ran, and it has no u and no burn fraction: a part of a run is not a
+//! measurement of the program. The levels stop separately: the emulator
+//! has no fuel, so a loop that stops at R-MIR can finish at PISA-T. A run
+//! that ends `unclean` reached its end (a compiler bug, exit 8). With a
+//! stopped level the exit is not 0 (`crate::exit::EXITS`). JSON schema
+//! `recant-profile/2` is `/1` with each level's `finished` and `stopped`
+//! added, and its u and burn fraction `null` when it stopped.
+//!
 //! **Ancillas and spills,** from the backend's layout (`regs::Layout`)
 //! and the emulator run: the variables in the frame, the temporary slots
 //! of the frame, and the ancilla registers, the most temporary registers
@@ -95,7 +105,7 @@ use crate::args::{HINT, RunOpts};
 use crate::exit::Exit;
 use crate::profile_pisa;
 use crate::stages::{self, fail};
-use recant_mir::interp::{Ran, Seen, run_seen};
+use recant_mir::interp::{Ran, Seen, Stop, run_seen};
 use recant_mir::ir::{Dir, Instr, Link, Module, Region, Value};
 use recant_syntax::ast::Spelled;
 use std::collections::BTreeMap;
@@ -133,11 +143,52 @@ pub const CLASSES: [(Class, &str); 6] = [
     (Class::Control, "control"),
 ];
 
+/// Why a level's run did not reach its end (module doc, Stopped runs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// R-MIR `stop SFuel`: the fuel, or a loop's iteration budget, ran out
+    /// (`--fuel`, `--budget`).
+    Fuel,
+    /// `stop SAssert`: an `if` exit or loop entry assertion is false (on
+    /// the emulator, its `TCome`).
+    Assert,
+    /// R-MIR `stop SCheck`: a run-time check refused the run (R-CHK).
+    Check,
+    /// The emulator did not stop within `--steps`.
+    Limit,
+    /// The emulator trapped.
+    Trap,
+}
+
+impl Stopped {
+    /// The reason's name in the table and the JSON.
+    pub fn name(self) -> &'static str {
+        match self {
+            Stopped::Fuel => "fuel",
+            Stopped::Assert => "assert",
+            Stopped::Check => "check",
+            Stopped::Limit => "limit",
+            Stopped::Trap => "trap",
+        }
+    }
+
+    /// The reason of an R-MIR stop.
+    pub fn of(s: Stop) -> Stopped {
+        match s {
+            Stop::Fuel => Stopped::Fuel,
+            Stop::Assert => Stopped::Assert,
+            Stop::Check => Stopped::Check,
+        }
+    }
+}
+
 /// The counts of one run at one level.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Level {
     /// How the run ended, as `recant run` prints it.
     pub outcome: String,
+    /// Why the run did not reach its end; `None` when it did.
+    pub stopped: Option<Stopped>,
     /// The engine's own step count (recant-meter).
     pub steps: u64,
     /// The steps of each class, in the order of [`CLASSES`].
@@ -164,17 +215,25 @@ impl Level {
         self.classes.iter().sum()
     }
 
-    /// u: uncompute / forward; `None` with no forward operation.
-    pub fn u(&self) -> Option<f64> {
-        let f = self.get(Class::Forward);
-        (f > 0).then(|| self.get(Class::Uncompute) as f64 / f as f64)
+    /// Did the run reach its end?
+    pub fn finished(&self) -> bool {
+        self.stopped.is_none()
     }
 
-    /// burn / (forward + uncompute + burn); 0 with no data operation.
-    pub fn burn_fraction(&self) -> f64 {
+    /// u: uncompute / forward; `None` with no forward operation, or when
+    /// the run stopped.
+    pub fn u(&self) -> Option<f64> {
+        let f = self.get(Class::Forward);
+        (f > 0 && self.finished()).then(|| self.get(Class::Uncompute) as f64 / f as f64)
+    }
+
+    /// burn / (forward + uncompute + burn), 0 with no data operation;
+    /// `None` when the run stopped.
+    pub fn burn_fraction(&self) -> Option<f64> {
         let b = self.get(Class::Burn);
         let all = self.get(Class::Forward) + self.get(Class::Uncompute) + b;
-        if all == 0 { 0.0 } else { b as f64 / all as f64 }
+        let f = if all == 0 { 0.0 } else { b as f64 / all as f64 };
+        self.finished().then_some(f)
     }
 }
 
@@ -354,6 +413,7 @@ pub fn profile(
                 }
             })
         });
+        rmir.stopped = r.as_ref().err().map(|s| Stopped::of(*s));
         let (outcome, exit) = stages::result(r);
         rmir.outcome = outcome;
         rmir.steps = work.get(recant_meter::Unit::Interp);

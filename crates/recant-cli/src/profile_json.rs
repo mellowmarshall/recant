@@ -11,6 +11,7 @@
 //!     "rmir": LEVEL,                      the R-MIR interpreter's run
 //!     "pisa": LEVEL                       the emulator's run of the PISA-T program
 //!   },
+//!   "model_level": "rmir",                the level whose u #142's model uses (profile::MODEL_LEVEL)
 //!   "burn_reason": STRING,                why every burn fraction is 0 (profile::BURN_REASON)
 //!   "ancillas": {
 //!     "vars": N, "spilled_vars": N, "temp_slots": N,
@@ -31,7 +32,7 @@
 //!             "memory": N, "control": N }  (the names of profile::CLASSES)
 //! ```
 
-use crate::profile::{BURN_REASON, CLASSES, Level, Profile};
+use crate::profile::{BURN_REASON, CLASSES, Level, MODEL_LEVEL, Profile};
 use recant_syntax::render::string;
 
 /// The schema's name and version.
@@ -74,12 +75,13 @@ fn level(l: &Level) -> String {
 pub fn json(p: &Profile) -> String {
     let a = &p.ancillas;
     format!(
-        "{{\"schema\":{},\"file\":{},\"lift\":{},\n\"levels\":{{\n\"rmir\":{},\n\"pisa\":{}}},\n\"burn_reason\":{},\n\"ancillas\":{{\"vars\":{},\"spilled_vars\":{},\"temp_slots\":{},\"registers\":{},\"store\":{}}}}}\n",
+        "{{\"schema\":{},\"file\":{},\"lift\":{},\n\"levels\":{{\n\"rmir\":{},\n\"pisa\":{}}},\n\"model_level\":{},\n\"burn_reason\":{},\n\"ancillas\":{{\"vars\":{},\"spilled_vars\":{},\"temp_slots\":{},\"registers\":{},\"store\":{}}}}}\n",
         string(SCHEMA),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_string(), string),
         level(&p.rmir),
         level(&p.pisa),
+        string(MODEL_LEVEL),
         string(BURN_REASON),
         a.vars,
         a.spilled_vars,
@@ -125,6 +127,10 @@ pub fn table(p: &Profile) -> String {
         }
         o += "\n";
     }
+    o += &format!(
+        "u for #142's model: the R-MIR u, {} (data operations only; src/profile.rs)\n",
+        u_text(&p.rmir)
+    );
     let a = &p.ancillas;
     o += &format!(
         "burn: {BURN_REASON}\nlayout: {} variables, {} in the frame; {} temporary slots; the run named at most {} temporary registers at once",

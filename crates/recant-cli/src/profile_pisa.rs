@@ -124,8 +124,8 @@ fn class(i: Instr, l: Layout, cond: bool, data: Class) -> Class {
         Instr::Swap { a, b } | Instr::Cswap { a, b, .. } if linkage(a) || linkage(b) => {
             Class::Control
         }
-        _ if written(i).is_some_and(linkage) || cond => Class::Control,
         _ if l.is_spilled() && written(i) == Some(l.addr()) => Class::Memory,
+        _ if written(i).is_some_and(linkage) || cond => Class::Control,
         _ => data,
     }
 }

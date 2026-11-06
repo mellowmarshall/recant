@@ -141,10 +141,8 @@ fn the_in_place_quarter_round_has_u_zero() {
     assert_eq!(p.pisa.get(Class::Forward), 12, "12 instructions (#142)");
 }
 
-/// #142's hand measurement of dot_product.rc (comment 6620056161): 3 MAC
-/// and 1 XOR forward, 3 MAC and 6 NEG to uncompute, 16 call and control
-/// instructions and the HALT; u = 1 in MAC terms. At R-MIR, 4 forward
-/// updates and 3 uncompute: u = 0.75.
+/// #142's hand measurement of dot_product.rc (comment 6620056161), as
+/// src/profile.rs states it.
 #[test]
 fn dot_product_has_the_hand_counts() {
     let p = first_line("dot_product.rc");
@@ -167,6 +165,57 @@ fn dot_product_has_the_hand_counts() {
     assert_eq!(p.rmir.get(Class::Uncompute), 3);
     assert_eq!(p.rmir.u(), Some(0.75));
     assert_eq!(l.u(), Some(2.25));
+}
+
+/// A call inside inverted code: `uncall q` runs the inverse of q, whose
+/// `call p` runs forward code, still under the `uncall`, so uncompute.
+/// main computes b from x with q (call p, b += a, uncall p), copies b to
+/// c and uncomputes with `uncall q`: forward a += x, b += a, c ^= b;
+/// uncompute the `uncall p` of q and all three updates of inv(q).
+const NESTED: &str = "x a b c
+
+procedure p
+  a += x
+
+procedure q
+  call p;
+  b += a;
+  uncall p
+
+procedure main
+  call q;
+  c ^= b;
+  uncall q
+";
+
+/// The nested program's classes, at both levels, add up to the engines'
+/// counts; 3 forward and 4 uncompute at both.
+#[test]
+fn a_call_inside_inverted_code_is_uncompute() {
+    let t = Temp::with("nested.rc", NESTED);
+    let file = t.path().to_str().expect("UTF-8 path");
+    let store = [5, 0, 0, 0];
+    let (p, exit) = profile(file, None, &opts(&store, 4, 0), false).expect("nested");
+    assert_eq!(exit, Exit::Ok);
+    adds_up(&p, engine_steps(&lowered(NESTED), &store, 4, 0), "nested");
+    for l in [&p.rmir, &p.pisa] {
+        assert_eq!(l.outcome, "[5, 0, 0, 5]");
+        assert_eq!((l.get(Class::Forward), l.get(Class::Uncompute)), (3, 4));
+    }
+}
+
+/// The limit of u (src/profile.rs): a computation written as an `uncall`
+/// counts as uncompute, with no forward operation and so no u.
+#[test]
+fn a_computation_written_as_uncall_has_no_u() {
+    let src = "x y\n\nprocedure enc\n  y += x;\n  y rotl= 3\n\nprocedure main\n  uncall enc\n";
+    let t = Temp::with("uncall_main.rc", src);
+    let file = t.path().to_str().expect("UTF-8 path");
+    let (p, _) = profile(file, None, &opts(&[1, 2], 4, 0), false).expect("uncall main");
+    for l in [&p.rmir, &p.pisa] {
+        assert_eq!((l.get(Class::Forward), l.get(Class::Uncompute)), (0, 2));
+        assert_eq!(l.u(), None);
+    }
 }
 
 /// Lifted suite algorithms (a straight line, a hash, branches, and a
@@ -238,6 +287,7 @@ fn json_schema() {
 \"levels\":{{
 \"rmir\":{{{out},\"steps\":12,\"classes\":{{\"forward\":4,\"uncompute\":3,\"burn\":0,\"park\":0,\"memory\":0,\"control\":5}},\"ops\":{{\"+=\":{{\"forward\":3}},\"-=\":{{\"uncompute\":3}},\"^=\":{{\"forward\":1}},\"call\":{{\"control\":1}},\"end\":{{\"control\":3}},\"uncall\":{{\"control\":1}}}},\"u\":0.75,\"burn_fraction\":0}},
 \"pisa\":{{{out},\"steps\":30,\"classes\":{{\"forward\":4,\"uncompute\":9,\"burn\":0,\"park\":0,\"memory\":0,\"control\":17}},\"ops\":{{\"ADDI\":{{\"control\":6}},\"HALT\":{{\"control\":1}},\"MAC\":{{\"forward\":3,\"uncompute\":3}},\"NEG\":{{\"uncompute\":6,\"control\":2}},\"SWAPBR\":{{\"control\":8}},\"XOR\":{{\"forward\":1}}}},\"u\":2.25,\"burn_fraction\":0}}}},
+\"model_level\":\"rmir\",
 \"burn_reason\":{},
 \"ancillas\":{{\"vars\":8,\"spilled_vars\":0,\"temp_slots\":0,\"registers\":0,\"store\":null}}}}
 ",
@@ -277,7 +327,7 @@ fn the_table_has_both_levels() {
 }
 
 /// `profile` takes no engine or direction; `--lift` needs one word per
-/// argument, and a function that is in the file.
+/// argument and a function that is in the file, and refuses `--opt`.
 #[test]
 fn profile_usage_errors() {
     let file = examples_dir().join("dot_product.rc");
@@ -292,4 +342,8 @@ fn profile_usage_errors() {
     assert_eq!(r.code, Exit::Usage, "{r:?}");
     let r = recant(&["profile", i, "--lift", "suite::no_such"]);
     assert_eq!(r.code, Exit::Compile, "{r:?}");
+    // the optimizer can rewrite the code around the copy (src/profile.rs)
+    let r = recant(&["profile", i, "--lift", "suite::bits::pop", "--opt"]);
+    assert_eq!(r.code, Exit::Usage, "{r:?}");
+    assert!(r.err.contains("`--lift` and `--opt` together"), "{r:?}");
 }

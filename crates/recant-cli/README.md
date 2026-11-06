@@ -37,17 +37,13 @@ the synopsis, the flags with their defaults and the exit codes
 
 - `recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N]
   [--budget N] [--steps N] [--opt] [--json]` (issue #256, for #142's
-  estimates): run `main` forward once on each engine and count every step
-  by class (forward, uncompute, burn, park, memory, control) at R-MIR and
-  PISA-T level, with u = uncompute / forward, the burn fraction (0 now,
-  printed with its reason), and the backend's spills and ancilla
-  registers. The engines show their own steps to the profile, and each
-  level's classes add up to the engine's own step count (recant-meter).
-  `src/profile.rs` defines the classes and u, once; `src/profile_json.rs`
-  states the `--json` schema, once. With `--lift FUNC`, FILE is LLVM IR
-  and FUNC a function in it, lifted by `recant_lift::lift`; `--store`
-  then gives its arguments. The exit is the R-MIR run's, else the
-  emulator's.
+  estimates): run `main` forward once on each engine and count its steps
+  by class at R-MIR and PISA-T level, with u, the burn fraction, the
+  spills and the ancillas. `src/profile.rs` defines each measure and
+  which u #142's model uses; `src/profile_json.rs` states the `--json`
+  schema. With `--lift FUNC`, FILE is LLVM IR and FUNC a function in it,
+  lifted by `recant_lift::lift` (not with `--opt`). The exit is the R-MIR
+  run's, else the emulator's.
 
 With `--opt`, `mir`, `build`, `run` and `profile` first optimize the program
 (`src/certify.rs`, over `recant_opt::pipeline`): the e-graph pass
@@ -108,14 +104,13 @@ error; a closed stderr loses the message, never the exit code.
   assembles in `recant-emu`, `-o` writes the same text, and `mir` prints
   `recant_mir::print` of the lowered program; with `--opt`, of the
   optimized one.
-- `profile.rs`: `profile` on every run line of the examples and on lifted
-  suite algorithms (their IR made by the lift tests' rustc helper): each
-  level's classes add up to the engine's own step count, measured around a
-  plain run; `dot_product.rc` gives #142's hand counts (3 `MAC` and 1
-  `XOR` forward, 3 `MAC` and 6 `NEG` uncompute, 16 call and control and
-  the `HALT`), the in-place quarter round u = 0, and a lifted program's
-  R-MIR forward is its uncompute plus the copy; the whole JSON of
-  `dot_product.rc`; the table; the usage errors.
+- `profile.rs`: `profile` on every run line of the examples, on lifted
+  suite algorithms (their IR made by the lift tests' rustc helper) and on
+  a program that calls inside inverted code: each level's classes add up
+  to the engine's own step count, measured around a plain run; the
+  measurements `src/profile.rs` states for `dot_product.rc` and the
+  quarter round; the whole JSON of `dot_product.rc`; the table; the usage
+  errors.
 - `diagnostics.rs`: `check --json` prints exactly the library's JSON for
   real examples with mistakes that give every code of
   `recant_syntax::diag::CODES`, and for the clean examples; the human form

@@ -32,13 +32,12 @@ pub fn usage() -> String {
   run        run main and print the result as a run line writes it: the final store
              [w0, w1, ...], or `stop REASON`; on the emulator also `trap TRAP`,
              `unclean [w0, ...]` or `limit N`
-  profile    run main forward on both engines and count each step by class (forward,
-             uncompute, burn, park, memory, control) at R-MIR and PISA-T level, with
-             u = uncompute / forward, the burn fraction (0, with its reason), and the
-             backend's spills and ancilla registers (crates/recant-cli/src/profile.rs
-             defines them; the --json schema is in src/profile_json.rs)
+  profile    run main forward on both engines and count each step by class at R-MIR
+             and PISA-T level, with u, the burn fraction, the spills and ancillas
+             (crates/recant-cli/src/profile.rs defines each; src/profile_json.rs
+             states the --json schema)
   --lift F   profile only: FILE is LLVM IR and F a function in it, lifted by
-             recant-lift; --store then gives F's arguments
+             recant-lift; --store then gives F's arguments; not with --opt
   --json     profile: the profile as JSON
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0)
   --backward run the inverse program (from a final store back to the start)
@@ -236,6 +235,9 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             out: val("-o").map(String::from),
             opt: get("--opt").is_some(),
         },
+        "profile" if get("--lift").is_some() && get("--opt").is_some() => {
+            return Err("`--lift` and `--opt` together: the optimizer can rewrite the code around the lifted copy, so the compute and uncompute halves cannot be told apart; profile a lifted function without --opt".into());
+        }
         "profile" => Cmd::Profile {
             file,
             lift: val("--lift").map(String::from),

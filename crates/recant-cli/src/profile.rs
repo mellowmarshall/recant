@@ -13,35 +13,35 @@
 //! steps a program itself. A level's `steps` is the engine's own count,
 //! charged to recant-meter (`Unit::Interp`, `Unit::Emu`) and read with
 //! `recant_meter::measure`; when the classes do not add up to it, the
-//! profile fails as a compiler bug (exit 8). The emulator's count includes
+//! profile fails as a profile bug (exit 8). The emulator's count includes
 //! the step that stops it (`HALT`).
 //!
 //! **Classes.** Every step is in exactly one:
 //! - `forward`: a data operation of the computation. R-MIR: an update or a
 //!   swap. PISA-T: an arithmetic, logic or register-exchange instruction.
-//! - `uncompute`: a data operation that runs in the inverse of code the run
-//!   ran forward (below).
+//! - `uncompute`: a data operation that runs in inverted code (below).
 //! - `burn`: PISA-T `BURN`. R-MIR has no burn.
 //! - `park`: `PARK`, `WAKE`, `PARKZ`, `WAKEZ`. R-MIR has no park.
 //! - `memory`: PISA-T `EXCH` and `MXOR` (spill moves and the saved links
 //!   of calls), `IN_EXCH` and `OUT_COMMIT`, and a write to the spill
-//!   address register of a spilled layout (`Layout::addr`). R-MIR has no
-//!   memory.
+//!   address register of a spilled layout (`Layout::addr`), condition
+//!   code included: the spill moves are memory wherever they are. R-MIR
+//!   has no memory.
 //! - `control`: R-MIR: a `call` or `uncall`, and each block end (`end`,
 //!   `jump`, and the conditional jumps `if` and `loop`). PISA-T: a branch,
 //!   a come-from, `SWAPBR` and `HALT`; a write to the stack pointer or the
 //!   link register (call linkage, `regs::stack`, `regs::link`); and the
 //!   code of a condition, its temporaries included (the backend's head and
-//!   tail pieces, `At::Head` and `At::Tail`).
+//!   tail pieces, `At::Head` and `At::Tail`), except its memory steps.
 //!
 //! **u, the uncomputation overhead,** is uncompute / forward at each level
 //! (none when the run has no forward operation). A data operation is
 //! uncompute when it runs
 //! - in native code, under an inverted call: its activation, or one that
 //!   called it, runs backward in the forward run. That is an `uncall` and
-//!   everything the inverse code calls, in either direction: all of it
-//!   undoes code that ran forward. The language writes inverted code only
-//!   as `uncall` (spec/lang/README.md, Inverses), so nothing else counts.
+//!   everything the inverse code calls, in either direction. The language
+//!   writes inverted code only as `uncall` (spec/lang/README.md,
+//!   Inverses), so nothing else counts.
 //!   At PISA-T the same rule reads the call stack of the run at the
 //!   targets' entry and exit labels (`Target::entry`, `Target::exit`): a
 //!   step is uncompute while a `pI_inv` target is on it.
@@ -50,6 +50,20 @@
 //!   `out ^= r`, the uncompute half inv(C)): the steps of inv(C). The copy
 //!   is the one update of the output variable ([`copy_of`]); at PISA-T it
 //!   is that statement's code (`Target::step`). The copy is forward.
+//!
+//! **The limit of u.** The rule is structural: it reads where a step runs
+//! (inverted code, or past the copy), not whether the run computed the
+//! same code forward before. A program that writes its computation as an
+//! `uncall` (`procedure main` with only `uncall enc`) counts that
+//! computation as uncompute: forward 0, u none (`-`). For such a program
+//! u is not the overhead of uncomputation; read the per-operation counts.
+//!
+//! **The u of #142's model** (E_prog ≈ N·(1 + u)·E_rev + N_burn·E_burn)
+//! is the R-MIR u, over data operations ([`MODEL_LEVEL`]). The PISA-T u
+//! also counts what the backend adds to a statement, such as the `NEG`
+//! pair around an inverted `MAC` (#142, comment 6620056161). Memory and
+//! control steps are outside u and outside E_rev at both levels. The
+//! output shows both levels and names the model's.
 //!
 //! So an in-place kernel (`chacha_quarter_round.rc`) has u = 0. The
 //! compute-copy-uncompute kernel `dot_product.rc` has, at R-MIR, 4 forward
@@ -85,6 +99,9 @@ use recant_mir::interp::{Ran, Seen, run_seen};
 use recant_mir::ir::{Dir, Instr, Link, Module, Region, Value};
 use recant_syntax::ast::Spelled;
 use std::collections::BTreeMap;
+
+/// The level whose u #142's model uses (module doc), its JSON name.
+pub const MODEL_LEVEL: &str = "rmir";
 
 /// Why the burn fraction is 0.
 pub const BURN_REASON: &str = "`burn` is not in the language until #93 part B (spec/lang/README.md), and the backend emits no BURN: no program can burn yet, so 0 is not a measurement";
@@ -288,10 +305,8 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
             ),
         ));
     }
-    let module = match opt {
-        true => crate::certify::optimized(&l.module),
-        false => l.module.clone(),
-    };
+    // `--lift` with `--opt` is a usage error (`args::parse`)
+    let module = l.module.clone();
     let copy = copy_of(&module, l.out())
         .map_err(|e| fail(Exit::Internal, format!("{func}: the lifted program: {e}")))?;
     Ok(Input {

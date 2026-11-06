@@ -174,26 +174,34 @@ fn drive(core: &Core, term: &Stmt, (fuel, budget): (u32, u32), start: Vec<u32>) 
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn chained_segments_give_the_stated_results() {
-    let mut n = 0;
+    // every run line, then the runs at once (#222)
+    let mut lines = Vec::new();
     for ex in examples() {
         let t = recant_syntax::lower::lower(&ex.program).expect("lowered");
         let core = core_terms::read(&t).expect("read");
-        for r in &ex.runs {
-            let fb = (r.fuel, r.budget);
-            let got = drive(&core, &core.main, fb, r.start.clone());
-            assert_eq!(got, r.want, "{} from {:?}", ex.file, r.start);
-            if let Run::Ok(end) = &got {
-                let back = drive(&core, &inv(&core.main), fb, end.clone());
-                assert_eq!(back, Run::Ok(r.start.clone()), "{}: the inverse", ex.file);
-            }
-            println!(
-                "segments chained: {} from {:?} -> {got:?}, as stated",
-                ex.file, r.start
-            );
-            n += 1;
-        }
+        lines.extend(
+            ex.runs
+                .iter()
+                .map(|r| (ex.file.clone(), core.clone(), r.clone())),
+        );
     }
-    assert_eq!(n, RUN_LINES, "the run lines");
+    let got = recant_smt::cert_par::each(&lines, |(file, core, r)| {
+        let fb = (r.fuel, r.budget);
+        let got = drive(core, &core.main, fb, r.start.clone());
+        assert_eq!(got, r.want, "{file} from {:?}", r.start);
+        if let Run::Ok(end) = &got {
+            let back = drive(core, &inv(&core.main), fb, end.clone());
+            assert_eq!(back, Run::Ok(r.start.clone()), "{file}: the inverse");
+        }
+        got
+    });
+    for ((file, _, r), got) in lines.iter().zip(&got) {
+        println!(
+            "segments chained: {file} from {:?} -> {got:?}, as stated",
+            r.start
+        );
+    }
+    assert_eq!(lines.len(), RUN_LINES, "the run lines");
 }
 
 /// Chained segments agree with the R-MIR interpreter on every procedure as
@@ -202,11 +210,14 @@ fn chained_segments_give_the_stated_results() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn chained_segments_agree_with_the_interpreter() {
-    let (mut runs, mut procs) = (0, 0);
-    let mut seen = std::collections::BTreeSet::new();
+    // every run, then the runs at once (#222)
+    let (mut runs, mut procs) = (Vec::new(), 0);
+    let mut cores = Vec::new();
     for ex in examples() {
         let t = recant_syntax::lower::lower(&ex.program).expect("lowered");
-        let core = core_terms::read(&t).expect("read");
+        cores.push((ex, core_terms::read(&t).expect("read")));
+    }
+    for (ex, core) in &cores {
         let c = wf::check(&ex.module).expect("checked");
         for (name, target) in targets(&c) {
             procs += 1;
@@ -224,24 +235,32 @@ fn chained_segments_agree_with_the_interpreter() {
             for (dir, term) in [(Dir::Forward, body.clone()), (Dir::Backward, inv(&body))] {
                 for fb in [(3, 2), (2, 0)] {
                     for st in &starts {
-                        let got = drive(&core, &term, fb, st.clone());
                         let want = match run(&ci, dir, fb.0, fb.1, st) {
                             Ok(ws) => Run::Ok(ws),
                             Err(why) => Run::Stop(why.name().to_string()),
                         };
-                        assert_eq!(got, want, "{} {name} {dir:?} {fb:?} from {st:?}", ex.file);
-                        seen.insert(match &got {
-                            Run::Ok(_) => "ends".to_string(),
-                            Run::Stop(why) => why.clone(),
-                        });
-                        runs += 1;
+                        let what = format!("{} {name} {dir:?} {fb:?} from {st:?}", ex.file);
+                        runs.push((core, term.clone(), fb, st.clone(), want, what));
                     }
                 }
             }
         }
     }
+    let got = recant_smt::cert_par::each(&runs, |(core, term, fb, st, want, what)| {
+        let got = drive(core, term, *fb, st.clone());
+        assert_eq!(&got, want, "{what}");
+        got
+    });
+    let seen: std::collections::BTreeSet<String> = got
+        .iter()
+        .map(|g| match g {
+            Run::Ok(_) => "ends".to_string(),
+            Run::Stop(why) => why.clone(),
+        })
+        .collect();
     println!(
-        "segments chained against the interpreter: {runs} runs of {procs} procedures agree; outcomes {seen:?}"
+        "segments chained against the interpreter: {} runs of {procs} procedures agree; outcomes {seen:?}",
+        runs.len()
     );
     assert_eq!(procs, EXAMPLE_PROCEDURES);
     assert_eq!(seen.len(), 3, "ends, SAssert and SFuel all occur");

@@ -79,15 +79,10 @@ fn the_spec_decoder_agrees_with_the_emulator_on_every_program_word() {
 type Dirty = Option<(usize, u32)>;
 
 /// Compare the encoded runs of `b` with the emulator on `starts`, in
-/// direction `dir`, with the start machine `dirty`; counts the runs
-/// compared by how they stop.
-fn agree(
-    b: &Built,
-    dir: Dir,
-    dirty: Dirty,
-    starts: &[Vec<u32>],
-    seen: &mut BTreeMap<String, usize>,
-) {
+/// direction `dir`, with the start machine `dirty`; gives how each run
+/// compared stops.
+fn agree(b: &Built, dir: Dir, dirty: Dirty, starts: &[Vec<u32>]) -> Vec<String> {
+    let mut seen = Vec::new();
     let p = &b.compiled;
     let emu_dir = match dir {
         Dir::Forward => EmuDir::Forward,
@@ -169,15 +164,17 @@ fn agree(
             mem[*k as usize] = word(got);
         }
         assert_eq!(mem, end.mem, "{what}: the data memory");
-        *seen.entry(format!("{dir:?} {trap}")).or_default() += 1;
+        seen.push(format!("{dir:?} {trap}"));
     }
+    seen
 }
 
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn pisa_encoding_agrees_with_the_emulator() {
     let (all, _) = built();
-    let mut seen = BTreeMap::new();
+    // every run, then each run's solver query at once (#222)
+    let mut runs: Vec<(&Built, Dir, Dirty, Vec<Vec<u32>>)> = Vec::new();
     for b in &all {
         let l = b.compiled.layout;
         let others: Vec<usize> = (1..32)
@@ -187,7 +184,7 @@ fn pisa_encoding_agrees_with_the_emulator() {
             .collect();
         let consts = words(b.starts.len(), 19);
         for dir in [Dir::Forward, Dir::Backward] {
-            agree(b, dir, None, &b.starts, &mut seen);
+            runs.push((b, dir, None, b.starts.clone()));
             // each start again with one other register set, in turn the
             // condition register (the first after the variables), the link
             // r31, the stack pointer r30 and a temporary; to a large word
@@ -204,9 +201,16 @@ fn pisa_encoding_agrees_with_the_emulator() {
                     true => consts[j] | 1,
                     false => j as u32 - 2,
                 };
-                agree(b, dir, Some((r, v)), std::slice::from_ref(st), &mut seen);
+                runs.push((b, dir, Some((r, v)), vec![st.clone()]));
             }
         }
+    }
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let stops = recant_smt::cert_par::each(&runs, |(b, dir, dirty, starts)| {
+        agree(b, *dir, *dirty, starts)
+    });
+    for k in stops.into_iter().flatten() {
+        *seen.entry(k).or_default() += 1;
     }
     let runs: usize = seen.values().sum();
     println!(

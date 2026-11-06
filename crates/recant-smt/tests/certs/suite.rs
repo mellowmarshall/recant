@@ -20,7 +20,7 @@ use recant_emu::machine::Dir as EmuDir;
 use recant_lift::FUEL;
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
-use recant_mir::wf;
+use recant_mir::wf::{self, Checked};
 use recant_opt::{cost, pipeline};
 use recant_smt::cert::{Certificate, Claim, Outcome};
 use recant_smt::solver::Z3;
@@ -39,6 +39,7 @@ fn name(a: &Algo) -> String {
 /// certificate (any program). The whole-run form is tried first; the
 /// simulation form when it has none or Z3 does not decide it (the claims
 /// of [`SIM_FIRST`]: the other way round).
+#[derive(Clone)]
 struct Forms {
     whole: Option<Certificate>,
     sim: Certificate,
@@ -76,59 +77,75 @@ enum Which {
     BackendBack,
 }
 
+/// One claim of an algorithm.
+#[derive(Clone, Copy)]
+enum Kind {
+    Lift,
+    Backend,
+    BackendBack,
+}
+
+impl Which {
+    /// The claims it names, in their order.
+    fn kinds(self) -> &'static [Kind] {
+        match self {
+            Which::Lift => &[Kind::Lift],
+            Which::All => &[Kind::Lift, Kind::Backend, Kind::BackendBack],
+            Which::Backend => &[Kind::Backend],
+            Which::BackendBack => &[Kind::BackendBack],
+        }
+    }
+}
+
 /// The claims of every accepted algorithm that `which` names: lift
 /// (`lift`, `lift-sim`), backend forward (`backend`, `backend-sim`) and
 /// backward (`backend-back`, `backend-back-sim`); how many have a loop;
 /// and how many loop-free claims have no whole-run form
-/// ([`TOO_MANY_PATHS`]).
+/// ([`TOO_MANY_PATHS`]). An algorithm's claims are built at once (#222),
+/// and kept in their order.
 fn claims(all: &[&Accepted], which: Which) -> (Vec<Forms>, usize, usize) {
-    let (mut out, mut looped, big) = (Vec::new(), 0, std::cell::Cell::new(0));
+    let (mut out, mut looped, mut big) = (Vec::new(), 0, 0);
     for &x in all {
-        let (l, p, n) = (&x.lifted, &x.compiled, name(x.algo));
-        let c = l.checked().expect("checked");
-        let free = l.headers.is_empty();
-        looped += usize::from(!free);
-        let or = |r: Result<Certificate, String>| r.unwrap_or_else(|e| panic!("{n}: {e}"));
-        // the whole-run forms only for a loop-free program (built lazily:
-        // the PISA-T path encoding of a program with loops is not refused
-        // at once)
-        let whole = |r: &dyn Fn() -> Result<Certificate, String>| match free {
-            false => None,
-            true => match r() {
-                Ok(c) => Some(c),
-                Err(e) if e.starts_with(TOO_MANY_PATHS) => {
-                    big.set(big.get() + 1);
-                    None
-                }
-                Err(e) => panic!("{n}: {e}"),
-            },
-        };
-        let s = |e: &dyn std::fmt::Display| e.to_string();
-        if matches!(which, Which::Lift | Which::All) {
-            // the structural check and its lemmas, loops included (#178,
-            // #180); the whole-function `lift` and `lift-sim` are the audit
-            // run's cross-checks (tests/backend_audit)
-            out.push(Forms {
-                whole: None,
-                sim: or(lift_struct::certificate(&x.func, l, &n)),
-            });
-        }
-        if matches!(which, Which::Backend | Which::All) {
-            // the structural form only: the whole-run form is the audit
-            // run's cross-check (tests/backend_audit.rs)
-            out.push(Forms {
-                whole: None,
-                sim: or(sim_backend::backend(&c, p, &n).map_err(|e| s(&e))),
-            });
-        }
-        if matches!(which, Which::BackendBack | Which::All) {
-            out.push(Forms {
-                whole: whole(&|| backend_cert::backend_back(p, &n).map_err(|e| s(&e))),
-                sim: or(sim_backend::backend_back(&c, p, &n).map_err(|e| s(&e))),
-            });
+        let c = x.lifted.checked().expect("checked");
+        looped += usize::from(!x.lifted.headers.is_empty());
+        for (f, refused) in recant_smt::cert_par::each(which.kinds(), |k| claim(x, &c, *k)) {
+            out.push(f);
+            big += usize::from(refused);
         }
     }
-    (out, looped, big.get())
+    (out, looped, big)
+}
+
+/// The claim `kind` of `x` (whose R-MIR, checked, is `c`), and whether
+/// its whole-run form was refused ([`TOO_MANY_PATHS`]).
+fn claim(x: &Accepted, c: &Checked, kind: Kind) -> (Forms, bool) {
+    let (l, p, n) = (&x.lifted, &x.compiled, name(x.algo));
+    let or = |r: Result<Certificate, String>| r.unwrap_or_else(|e| panic!("{n}: {e}"));
+    let s = |e: &dyn std::fmt::Display| e.to_string();
+    let sim = |sim| (Forms { whole: None, sim }, false);
+    match kind {
+        // the structural check and its lemmas, loops included (#178,
+        // #180); the whole-function `lift` and `lift-sim` are the audit
+        // run's cross-checks (tests/backend_audit)
+        Kind::Lift => sim(or(lift_struct::certificate(&x.func, l, &n))),
+        // the structural form only: the whole-run form is the audit
+        // run's cross-check (tests/backend_audit.rs)
+        Kind::Backend => sim(or(sim_backend::backend(c, p, &n).map_err(|e| s(&e)))),
+        Kind::BackendBack => {
+            // the whole-run form only for a loop-free program (the PISA-T
+            // path encoding of a program with loops is not refused at once)
+            let (whole, refused) = match l.headers.is_empty() {
+                false => (None, false),
+                true => match backend_cert::backend_back(p, &n).map_err(|e| s(&e)) {
+                    Ok(w) => (Some(w), false),
+                    Err(e) if e.starts_with(TOO_MANY_PATHS) => (None, true),
+                    Err(e) => panic!("{n}: {e}"),
+                },
+            };
+            let sim = or(sim_backend::backend_back(c, p, &n).map_err(|e| s(&e)));
+            (Forms { whole, sim }, refused)
+        }
+    }
 }
 
 /// The first sweep tuple of the algorithm named by a refuted certificate
@@ -268,26 +285,76 @@ fn tier2_the_largest_programs_backend_back_queries_are_the_same_on_every_build()
 
 /// The `which` claim of each [`LARGE`] algorithm, built twice at once (on
 /// two threads, so the slower claim's two builds take the time of one):
-/// the same text.
+/// the same text. The first build is the one the test binary shares
+/// ([`large`], #222); the second is this test's own.
 fn large_built_twice(which: Which) {
     let all = accepted();
-    let large: Vec<&Accepted> = all.iter().filter(|x| !routine(x)).collect();
+    let large_ones: Vec<&Accepted> = all.iter().filter(|x| !routine(x)).collect();
     assert_eq!(
-        large.len(),
+        large_ones.len(),
         LARGE.len(),
         "every LARGE algorithm is accepted"
     );
-    for x in &large {
-        let (first, second) = std::thread::scope(|s| {
-            let first = s.spawn(recant_meter::carry(|| digest(&claims(&[x], which).0)));
-            let second = digest(&claims(&[x], which).0);
-            (first.join().expect("the first build"), second)
-        });
-        assert_eq!(first.len(), 1, "{}", x.algo.path);
+    let (first, second) = std::thread::scope(|s| {
+        let first = s.spawn(recant_meter::carry(|| {
+            let built = large(all, which.kinds()[0]).expect("a backend claim");
+            built
+                .iter()
+                .map(|f| digest(std::slice::from_ref(f)))
+                .collect::<Vec<_>>()
+        }));
+        let second = recant_smt::cert_par::each(&large_ones, |x| digest(&claims(&[x], which).0));
+        (first.join().expect("the first build"), second)
+    });
+    for ((x, first), second) in large_ones.iter().zip(first).zip(second) {
+        assert_eq!(second.len(), 1, "{}", x.algo.path);
         assert_eq!(first, second, "{}", x.algo.path);
     }
-    let names: Vec<&str> = large.iter().map(|x| x.algo.path).collect();
+    let names: Vec<&str> = large_ones.iter().map(|x| x.algo.path).collect();
     println!("suite: backend queries built twice: {names:?}");
+}
+
+/// The [`LARGE`] algorithms' claims of `kind`, in the order of `all` (the
+/// [`accepted`] ones, which the caller has read: read again here, they
+/// would be charged twice), when it is a backend claim: built once per
+/// test binary (#222), at once, and shared by
+/// [`suite_lift_and_backend_certificates`] and the Tier 2 test of that
+/// kind (each reader is charged the whole build, `recant_meter::Once`).
+/// `None` for the lift claim, which is not shared.
+fn large(all: &'static [Accepted], kind: Kind) -> Option<&'static [Forms]> {
+    static SHARED: [recant_meter::Once<Vec<Forms>>; 2] =
+        [recant_meter::Once::new(), recant_meter::Once::new()];
+    let at = match kind {
+        Kind::Lift => return None,
+        Kind::Backend => 0,
+        Kind::BackendBack => 1,
+    };
+    Some(SHARED[at].get_or_init(|| {
+        let large_ones: Vec<&Accepted> = all.iter().filter(|x| !routine(x)).collect();
+        recant_smt::cert_par::each(&large_ones, |x| {
+            claim(x, &x.lifted.checked().expect("checked"), kind).0
+        })
+    }))
+}
+
+/// Every claim of `x`, one of `all` (the [`accepted`] ones), in
+/// [`Which::All`]'s order: a [`LARGE`] one's backend claims from
+/// [`large`], the rest built here, at once.
+fn all_claims(all: &'static [Accepted], x: &Accepted) -> Vec<Forms> {
+    if routine(x) {
+        return claims(&[x], Which::All).0;
+    }
+    let i = (all.iter().filter(|y| !routine(y)))
+        .position(|y| y.algo.path == x.algo.path)
+        .expect("a LARGE algorithm");
+    let c = x.lifted.checked().expect("checked");
+    recant_smt::cert_par::each(Which::All.kinds(), |k| match large(all, *k) {
+        Some(built) => {
+            assert_eq!(built[i].sim.name, name(x.algo), "the shared claim is x's");
+            built[i].clone()
+        }
+        None => claim(x, &c, *k).0,
+    })
 }
 
 /// The claims Z3 decides in neither form within its limits (the
@@ -326,13 +393,13 @@ fn suite_lift_and_backend_certificates() {
     let all = accepted();
     let z3 = z3();
     // each algorithm's claims built when it is proved (the unrolled ones
-    // are large); the algorithms at once (#194), but those with an
-    // undecided claim last and one at a time (their claims are the largest
-    // to build; the listed ones are not run here, so only their lift is)
-    let has_undecided = |x: &&Accepted| UNDECIDED.iter().any(|(p, _)| *p == x.algo.path);
-    let (late, early): (Vec<&Accepted>, Vec<&Accepted>) = all.iter().partition(has_undecided);
+    // are large); the algorithms at once (#194), the LARGE ones first
+    // (#222: their claims take the longest to build, so the others are
+    // proved around them; the listed ones are not run here)
+    let (large, rest): (Vec<&Accepted>, Vec<&Accepted>) = all.iter().partition(|x| !routine(x));
+    let order: Vec<&Accepted> = large.into_iter().chain(rest).collect();
     let one = |x: &&Accepted| {
-        let cs = claims(&[*x], Which::All).0;
+        let cs = all_claims(all, x);
         // an algorithm's claims at once too (#220), read in their order:
         // `None` for a listed one, else whether the simulation form proved it
         let by = recant_smt::cert_par::each(&cs, |c| {
@@ -368,8 +435,7 @@ fn suite_lift_and_backend_certificates() {
         let firsts = cs.iter().filter(|c| sim_first(c)).count();
         (by_sim, undecided, cs.len(), firsts)
     };
-    let mut parts = recant_smt::cert_par::each(&early, one);
-    parts.extend(late.iter().map(one));
+    let parts = recant_smt::cert_par::each(&order, one);
     let (mut by_sim, mut undecided, mut total, mut firsts) = (Vec::new(), Vec::new(), 0, 0);
     for (s, u, t, f) in parts {
         by_sim.extend(s);
@@ -427,7 +493,7 @@ fn opt_in_suite_undecided_claims_stay_undecided() {
 /// `m`, the program of `x` (or its optimized form), agrees with native
 /// code on the vectors' steps and on the sweep, on the interpreter and
 /// the emulator, forward and backward; and its outputs meet the
-/// algorithm's independent check.
+/// algorithm's independent check. The tuples at once (#222).
 fn runs_as_native(x: &Accepted, m: &Module) {
     let (c, l) = (wf::check(m).expect("checked"), &x.lifted);
     let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{e}"));
@@ -441,11 +507,11 @@ fn runs_as_native(x: &Accepted, m: &Module) {
         });
         assert_eq!(got, v.want, "{}", v.source);
     }
-    for args in tuples {
-        let start = l.store(&args);
-        let out = x.algo.native.call(&args);
+    recant_smt::cert_par::each(&tuples, |args| {
+        let start = l.store(args);
+        let out = x.algo.native.call(args);
         if let Some(holds) = x.algo.holds {
-            assert!(holds(&args, out), "{}{args:x?}", x.algo.path);
+            assert!(holds(args, out), "{}{args:x?}", x.algo.path);
         }
         let mut end = start.clone();
         end[l.out()] = out;
@@ -470,7 +536,7 @@ fn runs_as_native(x: &Accepted, m: &Module) {
             Emu::Done(start),
             "{what}"
         );
-    }
+    });
 }
 
 /// The accepted algorithms `--opt` is not run on, with the reason. Each

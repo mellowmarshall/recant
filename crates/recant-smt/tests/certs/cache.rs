@@ -241,13 +241,15 @@ fn the_audit_finds_a_kept_answer_the_solver_does_not_give() {
 
 /// The resource limit is deterministic (#170): a query that needs more
 /// than its rlimit is `unknown`, having spent exactly that budget, on every
-/// run; with a large enough rlimit it is decided.
+/// run; with a large enough rlimit it is decided. The query: the prime
+/// 2^24 - 3 has no factors over 1 (`unsat` at about 5M rlimit, under a
+/// second; #222: the 32-bit prime before took 58M, 16 s).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn an_rlimit_gives_the_same_answer_every_time() {
     let z3 = z3();
     let q = "(declare-const x (_ BitVec 64))(declare-const y (_ BitVec 64))\
-(assert (= (bvmul x y) #x00000000fffffffb))(assert (bvugt x #x0000000000000001))\
+(assert (= (bvmul x y) #x0000000000fffffd))(assert (bvugt x #x0000000000000001))\
 (assert (bvugt y #x0000000000000001))(assert (bvult x #x0000000100000000))\
 (assert (bvult y #x0000000100000000))\n(check-sat)\n";
     // the three runs at once (#194)

@@ -1,0 +1,116 @@
+//! The per-instruction rule match of the structural lift check
+//! ([`crate::lift_struct`]): each instruction matched to its rule
+//! ([`crate::lift_rules`]), the rule the lifter cites checked, its statement
+//! checked as the rule's template on the operands' reads into the value's
+//! fresh ancilla (a division: its steps on fresh scratch ancillas, the
+//! copy, the steps undone), and the instance's lemmas kept. Trusted code,
+//! with the rest of the check.
+
+use crate::lift_cfg::inv;
+use crate::lift_rules::{self, Matched, Template, scratch};
+use crate::lift_struct_path::{Loc, Path, St, xor};
+use crate::llvm_ir::Kind;
+use recant_lift::ops;
+use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
+
+fn renamed(s: &Stmt, to: &dyn Fn(&str) -> Option<Expr>) -> Result<Stmt, String> {
+    match &s.kind {
+        StmtKind::Update { op, x, e } => {
+            let x = match to(&x.text).map(|e| e.kind) {
+                Some(ExprKind::Var(v)) => v.text,
+                _ => return Err(format!("`{}` is not renamed", x.text)),
+            };
+            Ok(recant_lift::walk::update(*op, &x, lift_rules::subst(e, to)))
+        }
+        _ => Err("a template step is not an update".into()),
+    }
+}
+
+impl St<'_> {
+    /// Instruction `k` of block `b` against `stmts` (from `at`).
+    pub(crate) fn inst(
+        &mut self,
+        p: &mut Path,
+        b: usize,
+        k: usize,
+        stmts: &[Stmt],
+        at: &mut usize,
+    ) -> Result<(), String> {
+        let i = &self.f.blocks[b].insts[k];
+        if let Kind::NoPanic { c, on, callee } = &i.kind {
+            return crate::llvm_panic::stated(self.l, &self.f.blocks[b].label, (c, *on), callee);
+        }
+        let Some(name) = &i.name else {
+            return Ok(()); // llvm.assume: a precondition of the reading
+        };
+        let m: Matched = lift_rules::matched(i).map_err(|e| format!("`%{name}`: {e}"))?;
+        let cited = self.l.rules.get(name).copied();
+        if cited != Some(m.rule.name) {
+            return Err(format!(
+                "`%{name}`: the lifter cites {cited:?}, the rule is {}",
+                m.rule.name
+            ));
+        }
+        let t = self.fresh(p, name)?;
+        let mut map = self.operands(p, &m)?;
+        match &m.template {
+            Template::Expr(e) => {
+                let e = lift_rules::subst(e, &|x| map.get(x).cloned());
+                let ok = !ops::reads(&e, &t)
+                    && *self.next(stmts, at, &format!("`%{name}`"))? == xor(&t, e);
+                if !ok {
+                    return Err(format!(
+                        "`%{name}`: not its rule {}'s instance",
+                        m.rule.name
+                    ));
+                }
+            }
+            Template::Divide(steps, result) => {
+                let w = steps.len();
+                for (j, st) in stmts.get(*at..*at + w).unwrap_or(&[]).iter().enumerate() {
+                    let StmtKind::Update { x, .. } = &st.kind else {
+                        return Err(format!("`%{name}`: a division step is not an update"));
+                    };
+                    let s = &x.text;
+                    // an ancilla of no value, distinct from the operands
+                    // and from the other steps' (every division's steps
+                    // end with their scratch 0 again: their inverse)
+                    let bad = !self.ancillas.contains(s)
+                        || p.written.contains(s)
+                        || self.value_vars.contains(s)
+                        || map.values().any(|v| ops::reads(v, s));
+                    if bad {
+                        return Err(format!(
+                            "`%{name}`: scratch `{s}` is not a fresh scratch ancilla"
+                        ));
+                    }
+                    map.insert(scratch(w - 1 - j), ops::var(s));
+                    self.scratch.insert(s.clone());
+                }
+                let to = |x: &str| map.get(x).cloned();
+                let fwd: Vec<Stmt> = steps
+                    .iter()
+                    .map(|s| renamed(s, &to))
+                    .collect::<Result<_, _>>()?;
+                let mut want = fwd.clone();
+                want.push(xor(&t, lift_rules::subst(result, &to)));
+                want.extend(inv(&fwd));
+                if stmts.get(*at..*at + want.len()) != Some(&want[..]) {
+                    return Err(format!(
+                        "`%{name}`: not its rule {}'s instance",
+                        m.rule.name
+                    ));
+                }
+                *at += want.len();
+            }
+        }
+        self.instances += 1;
+        for c in lift_rules::lemmas(i, &m).map_err(|e| format!("`%{name}`: {e}"))? {
+            self.lemmas.entry(c.query.clone()).or_insert(c);
+        }
+        p.written.insert(t.clone());
+        p.held.insert(t.clone(), name.clone());
+        p.env.insert(name.clone(), Loc::Var(t));
+        Ok(())
+    }
+}

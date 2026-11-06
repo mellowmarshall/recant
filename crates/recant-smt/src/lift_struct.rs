@@ -37,7 +37,7 @@
 //! `C` neither reads nor writes `out` or the inputs, so `inv(C)` (core's
 //! inverse theorem) gives back the inputs and every ancilla 0.
 //!
-//! **Trusted beyond this file.** The lowering to R-MIR: the module must
+//! **Trusted beyond these files.** The lowering to R-MIR: the module must
 //! equal `recant_mir::lower` of the program (the `lower` certificates
 //! prove the lowering against core.bend).
 

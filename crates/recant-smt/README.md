@@ -33,7 +33,7 @@ it).
 | `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back`, `sim_jumps` | A backend segment's forward claim, and its backward claim; the branch pairs' paths, stops included, run by their flow lemmas both ways |
-| `lift_rules`, `lift_struct`, `lift_struct_path`, `lift_struct_match`, `lift_struct_region`, `lift_cfg` | The structural lift check (#178): the lifter-rule lemmas, the check of a loop-free lifted program against this crate's LLVM reading (the entry and the certificate; the walk's state and a path's reads; each instruction's rule match; the control-flow walk, #244), its own post-dominators and `inv` |
+| `lift_rules`, `lift_struct`, `lift_struct_path`, `lift_struct_match`, `lift_struct_region`, `lift_cfg` | The structural lift check (#178): the lifter-rule lemmas, the check of a loop-free lifted program against this crate's LLVM reading (its parts: `lift_struct`'s module doc), its own post-dominators and `inv` |
 | `lift_div` | The division chain (#158): the checker's own composition of the step templates, and its step, floor and end lemmas on the Euclid reading |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
@@ -1099,12 +1099,6 @@ or with its callee one word off are refused.
 **Left (#160).** The backward branch-pair paths as template data.
 
 ## The structural lift check (`lift_rules`, `lift_struct`, `lift_cfg`, issue #178)
-
-`lift_struct` is in four files (#244): `lift_struct` (the entry, the
-program's form, the certificate), `lift_struct_path` (the walk's state,
-the reads of a path's values, an edge's copies), `lift_struct_match`
-(each instruction's rule match) and `lift_struct_region` (the walk of the
-control flow).
 
 recant-lift states its instruction rules once, as data
 (`recant_lift::rules::RULES`: each rule's name, its form, an expression of

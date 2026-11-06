@@ -19,6 +19,8 @@ pub fn usage() -> String {
   recant build FILE.rc [-o OUT.s] [--opt]
   recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
                      [--fuel N] [--budget N] [--steps N] [--opt]
+  recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
+                      [--steps N] [--opt] [--json]
   recant --help
 
   After `--` every argument is a file; `-` is a file named `-`.
@@ -30,13 +32,21 @@ pub fn usage() -> String {
   run        run main and print the result as a run line writes it: the final store
              [w0, w1, ...], or `stop REASON`; on the emulator also `trap TRAP`,
              `unclean [w0, ...]` or `limit N`
+  profile    run main forward on both engines and count each step by class (forward,
+             uncompute, burn, park, memory, control) at R-MIR and PISA-T level, with
+             u = uncompute / forward, the burn fraction (0, with its reason), and the
+             backend's spills and ancilla registers (crates/recant-cli/src/profile.rs
+             defines them; the --json schema is in src/profile_json.rs)
+  --lift F   profile only: FILE is LLVM IR and F a function in it, lifted by
+             recant-lift; --store then gives F's arguments
+  --json     profile: the profile as JSON
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0)
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
-  --fuel N   mir only: core.bend fuel (default {DEFAULT_FUEL})
-  --budget N mir only: core.bend iteration budget (default {DEFAULT_BUDGET})
-  --steps N  emu only: the emulator's step limit, a word (default {DEFAULT_STEPS})
-  --opt      mir, build, run: first optimize the R-MIR (recant-opt: update operands by
+  --fuel N   R-MIR only (run --engine mir, profile): core.bend fuel (default {DEFAULT_FUEL})
+  --budget N R-MIR only (run --engine mir, profile): core.bend iteration budget (default {DEFAULT_BUDGET})
+  --steps N  emulator only (run --engine emu, profile): the step limit, a word (default {DEFAULT_STEPS})
+  --opt      mir, build, run, profile: first optimize the R-MIR (recant-opt: update operands by
              e-graph, then linear regions), each rewrite kept only when neither the
              R-MIR nor the PISA-T count rises and one falls;
              with the pinned Z3 (RECANT_TOOLS) each kept rewrite must be proved by the
@@ -107,6 +117,20 @@ pub enum Cmd {
         /// Rewrite the linear regions first.
         opt: bool,
     },
+    /// `profile FILE ...` (both engines, forward: `opts.engine` and
+    /// `opts.backward` are not used).
+    Profile {
+        /// The file.
+        file: String,
+        /// The lifted function, when FILE is LLVM IR.
+        lift: Option<String>,
+        /// The store, fuel, budget and step limit.
+        opts: RunOpts,
+        /// Rewrite the linear regions first.
+        opt: bool,
+        /// The profile as JSON.
+        json: bool,
+    },
 }
 
 /// The flags each command takes; those that take a value end in `=`.
@@ -115,6 +139,15 @@ fn flags(cmd: &str) -> &'static [&'static str] {
         "check" => &["--json"],
         "mir" => &["--opt"],
         "build" => &["-o=", "--opt"],
+        "profile" => &[
+            "--lift=",
+            "--store=",
+            "--fuel=",
+            "--budget=",
+            "--steps=",
+            "--opt",
+            "--json",
+        ],
         _ => &[
             "--opt",
             "--store=",
@@ -137,7 +170,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     match cmd {
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
-        "check" | "mir" | "build" | "run" => {}
+        "check" | "mir" | "build" | "run" | "profile" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
     }
     let mut file = None;
@@ -202,6 +235,13 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             file,
             out: val("-o").map(String::from),
             opt: get("--opt").is_some(),
+        },
+        "profile" => Cmd::Profile {
+            file,
+            lift: val("--lift").map(String::from),
+            opts: run_opts(&val, false)?,
+            opt: get("--opt").is_some(),
+            json: get("--json").is_some(),
         },
         _ => Cmd::Run {
             file,

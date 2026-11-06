@@ -328,12 +328,20 @@ pub const DEFAULT_STEPS: u64 = 1_000_000;
 
 /// `run`: at most `n` steps; a stopped machine stays stopped.
 pub fn run(n: u64, r: Res) -> Res {
+    run_seen(n, r, |_| {})
+}
+
+/// [`run`], showing `seen` the machine before each step it takes (the
+/// step that stops included), so a caller can count what the run does
+/// without stepping the machine itself (`recant profile`, issue #256).
+pub fn run_seen(n: u64, r: Res, mut seen: impl FnMut(&Machine)) -> Res {
     let mut m = match r {
         Res::Run(m) => m,
         stop @ Res::Stop(..) => return stop,
     };
     // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
     for i in 0..n {
+        seen(&m);
         if let Err(t) = step(&mut m) {
             recant_meter::charge(recant_meter::Unit::Emu, i + 1);
             return Res::Stop(t, m);

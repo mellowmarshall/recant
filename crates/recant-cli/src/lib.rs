@@ -11,6 +11,9 @@ macro_rules! warn {
 pub mod args;
 pub mod certify;
 pub mod exit;
+pub mod profile;
+pub mod profile_json;
+pub mod profile_pisa;
 pub mod stages;
 
 use args::{Cmd, HINT};
@@ -69,5 +72,12 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             let m = stages::module(&file, &stages::read(&file)?, opt)?;
             stages::run(&m, &opts)
         }
+        Cmd::Profile {
+            file,
+            lift,
+            opts,
+            opt,
+            json,
+        } => profile::command(&file, lift.as_deref(), &opts, opt, json),
     }
 }

@@ -53,7 +53,7 @@ pub const EXITS: [(Exit, &str); 9] = [
     (Exit::Limit, "the emulator did not stop within --steps"),
     (
         Exit::Compile,
-        "the checked program does not compile (too many variables or temporaries, too long)",
+        "the checked program does not compile (too many variables or temporaries, too long), or `profile --lift` cannot lift the function",
     ),
     (
         Exit::Io,

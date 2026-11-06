@@ -11,6 +11,7 @@ calls them; every rule, table and message is in its stage crate:
 | Run on R-MIR | `crates/recant-mir` | `interp::run` (core.bend's `exec`: fuel, budget, stops) |
 | Compile to PISA-T | `crates/recant-backend` | `compile` |
 | Run on the emulator | `crates/recant-backend`, `crates/recant-emu` | `Compiled::load`, `Compiled::run` (a hard step limit) |
+| Profile (`profile`) | `crates/recant-mir`, `crates/recant-backend`, `crates/recant-lift`, `crates/recant-meter` | `interp::run_seen`, `Compiled::run_seen` (each shows its own steps), `lift`, `measure` |
 | Run lines, words, stores | `crates/recant-syntax` | `runs::store`, `runs::word`, `runs::Outcome`, `runs::DEFAULT_FUEL`, `runs::DEFAULT_BUDGET` |
 
 This file is the crate's documentation (the library root includes it;
@@ -34,7 +35,21 @@ the synopsis, the flags with their defaults and the exit codes
   store `[w0, w1, ...]` in decimal, or `stop REASON`. `--backward` runs the
   inverse program, so from a run's final store it gives the start store.
 
-With `--opt`, `mir`, `build` and `run` first optimize the program
+- `recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N]
+  [--budget N] [--steps N] [--opt] [--json]` (issue #256, for #142's
+  estimates): run `main` forward once on each engine and count every step
+  by class (forward, uncompute, burn, park, memory, control) at R-MIR and
+  PISA-T level, with u = uncompute / forward, the burn fraction (0 now,
+  printed with its reason), and the backend's spills and ancilla
+  registers. The engines show their own steps to the profile, and each
+  level's classes add up to the engine's own step count (recant-meter).
+  `src/profile.rs` defines the classes and u, once; `src/profile_json.rs`
+  states the `--json` schema, once. With `--lift FUNC`, FILE is LLVM IR
+  and FUNC a function in it, lifted by `recant_lift::lift`; `--store`
+  then gives its arguments. The exit is the R-MIR run's, else the
+  emulator's.
+
+With `--opt`, `mir`, `build`, `run` and `profile` first optimize the program
 (`src/certify.rs`, over `recant_opt::pipeline`): the e-graph pass
 rewrites update operands, then the linear-region pass rewrites the linear
 regions. A rewrite is kept
@@ -93,6 +108,14 @@ error; a closed stderr loses the message, never the exit code.
   assembles in `recant-emu`, `-o` writes the same text, and `mir` prints
   `recant_mir::print` of the lowered program; with `--opt`, of the
   optimized one.
+- `profile.rs`: `profile` on every run line of the examples and on lifted
+  suite algorithms (their IR made by the lift tests' rustc helper): each
+  level's classes add up to the engine's own step count, measured around a
+  plain run; `dot_product.rc` gives #142's hand counts (3 `MAC` and 1
+  `XOR` forward, 3 `MAC` and 6 `NEG` uncompute, 16 call and control and
+  the `HALT`), the in-place quarter round u = 0, and a lifted program's
+  R-MIR forward is its uncompute plus the copy; the whole JSON of
+  `dot_product.rc`; the table; the usage errors.
 - `diagnostics.rs`: `check --json` prints exactly the library's JSON for
   real examples with mistakes that give every code of
   `recant_syntax::diag::CODES`, and for the clean examples; the human form

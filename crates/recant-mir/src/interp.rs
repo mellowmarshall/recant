@@ -73,6 +73,41 @@ impl fmt::Display for Stop {
 /// Run `main` of `c` in direction `dir` (backward runs the inverse program,
 /// core.bend `exec(ps, fuel, inv(main), budget, True, ROk{store})`).
 pub fn run(c: &Checked, dir: Dir, fuel: u32, budget: u32, store: &[u32]) -> Result<Vec<u32>, Stop> {
+    run_seen(c, dir, fuel, budget, store, |_| {})
+}
+
+/// What one step of a run ran (each step the interpreter counts).
+#[derive(Clone, Copy, Debug)]
+pub enum Ran<'a> {
+    /// An instruction, as it runs: inverted in a backward activation.
+    Instr(&'a Instr),
+    /// A block's end, as it runs: its tail in run order (`Ends`, a jump
+    /// or a conditional jump).
+    End(&'a Link),
+}
+
+/// One step of a run, as [`run_seen`] shows it.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen<'a> {
+    /// What the step ran.
+    pub ran: Ran<'a>,
+    /// The step runs under an inverted call: its activation, or one of
+    /// the activations that called it, runs in the other direction from
+    /// the run (an `uncall` in a forward run).
+    pub uncalled: bool,
+}
+
+/// [`run`], showing `seen` each step it counts (each instruction and each
+/// block end run), so a caller can count what the run does without a
+/// second interpreter (`recant profile`, issue #256).
+pub fn run_seen(
+    c: &Checked,
+    dir: Dir,
+    fuel: u32,
+    budget: u32,
+    store: &[u32],
+    mut seen: impl FnMut(Seen<'_>),
+) -> Result<Vec<u32>, Stop> {
     if store.len() != c.module.vars.len() {
         return Err(Stop::Check);
     }
@@ -84,12 +119,14 @@ pub fn run(c: &Checked, dir: Dir, fuel: u32, budget: u32, store: &[u32]) -> Resu
         let Some(act) = stack.last_mut() else {
             break Err(Stop::Check);
         };
-        let step = match act.step(c, &mut steps) {
+        let under = act.uncalled;
+        let step = match act.step(c, &mut steps, &mut seen) {
             Ok(s) => s,
             Err(e) => break Err(e),
         };
         match step {
-            Step::Call(callee) => {
+            Step::Call(mut callee) => {
+                callee.uncalled = under || callee.dir != dir;
                 // Each call runs its callee with one unit of fuel less, so the
                 // depth can never pass the starting fuel. Past it, fuel
                 // accounting is broken: fail at once, never grow without bound.
@@ -153,6 +190,8 @@ struct Act<'c, 'm> {
     pc: usize,
     /// The values a pending call's results go to.
     waiting: Vec<Value>,
+    /// It runs under an inverted call ([`Seen::uncalled`]).
+    uncalled: bool,
 }
 
 impl<'c, 'm> Act<'c, 'm> {
@@ -184,6 +223,7 @@ impl<'c, 'm> Act<'c, 'm> {
             block,
             pc: 0,
             waiting: Vec::new(),
+            uncalled: false,
         };
         a.enter(None, args)?;
         Ok(a)
@@ -266,8 +306,14 @@ impl<'c, 'm> Act<'c, 'm> {
     }
 
     /// Run on to the next call or to the end of the procedure; `steps`
-    /// counts each instruction and each block end run.
-    fn step(&mut self, c: &'c Checked<'m>, steps: &mut u64) -> Result<Step<'c, 'm>, Stop> {
+    /// counts each instruction and each block end run, and `seen` is
+    /// shown each.
+    fn step(
+        &mut self,
+        c: &'c Checked<'m>,
+        steps: &mut u64,
+        seen: &mut impl FnMut(Seen<'_>),
+    ) -> Result<Step<'c, 'm>, Stop> {
         loop {
             *steps += 1;
             let block = &self.p.blocks[self.block];
@@ -280,12 +326,20 @@ impl<'c, 'm> Act<'c, 'm> {
                         Cow::Owned(invert::instr(&block.body[block.body.len() - 1 - k]))
                     }
                 };
+                seen(Seen {
+                    ran: Ran::Instr(&i),
+                    uncalled: self.uncalled,
+                });
                 if let Some(callee) = self.instr(c, &i)? {
                     return Ok(Step::Call(callee));
                 }
                 continue;
             }
             let (_, tail) = invert::oriented(block, self.dir);
+            seen(Seen {
+                ran: Ran::End(tail),
+                uncalled: self.uncalled,
+            });
             let label = match tail {
                 Link::Ends(vs) => return self.take_all(vs).map(Step::Return),
                 Link::Jump(l, _) => *l,

@@ -74,7 +74,7 @@ pub fn build(c: &wf::Checked) -> Result<Compiled, Exit> {
 
 /// The start store of a run: the given one, which must have one word per
 /// variable, or all 0.
-fn start(m: &Module, o: &RunOpts) -> Result<Vec<u32>, Exit> {
+pub fn start(m: &Module, o: &RunOpts) -> Result<Vec<u32>, Exit> {
     let n = m.vars.len();
     match &o.store {
         None => Ok(vec![0; n]),
@@ -120,7 +120,7 @@ pub fn run(m: &Module, o: &RunOpts) -> Result<Exit, Exit> {
 }
 
 /// An R-MIR result as a run line writes it, and its exit.
-fn result(r: Result<Vec<u32>, Stop>) -> (String, Exit) {
+pub fn result(r: Result<Vec<u32>, Stop>) -> (String, Exit) {
     match r {
         Ok(ws) => (Outcome::Ok(ws).to_string(), Exit::Ok),
         Err(why) => (
@@ -132,7 +132,7 @@ fn result(r: Result<Vec<u32>, Stop>) -> (String, Exit) {
 
 /// An emulator outcome as the driver prints it (recant-backend README,
 /// Stops), and its exit; where it stopped goes to stderr.
-fn emulated(b: &Compiled, out: Emu, steps: u64) -> (String, Exit) {
+pub fn emulated(b: &Compiled, out: Emu, steps: u64) -> (String, Exit) {
     match out {
         Emu::Done(ws) => result(Ok(ws)),
         Emu::Assert(at) => {

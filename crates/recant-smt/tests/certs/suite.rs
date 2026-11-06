@@ -78,7 +78,7 @@ enum Which {
 }
 
 /// One claim of an algorithm.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Lift,
     Backend,
@@ -322,19 +322,23 @@ fn large_built_twice(which: Which) {
 /// kind (each reader is charged the whole build, `recant_meter::Once`).
 /// `None` for the lift claim, which is not shared.
 fn large(all: &'static [Accepted], kind: Kind) -> Option<&'static [Forms]> {
-    static SHARED: [recant_meter::Once<Vec<Forms>>; 2] =
+    static SHARED: [recant_meter::Once<(Kind, Vec<Forms>)>; 2] =
         [recant_meter::Once::new(), recant_meter::Once::new()];
     let at = match kind {
         Kind::Lift => return None,
         Kind::Backend => 0,
         Kind::BackendBack => 1,
     };
-    Some(SHARED[at].get_or_init(|| {
+    let (held, built) = SHARED[at].get_or_init(|| {
         let large_ones: Vec<&Accepted> = all.iter().filter(|x| !routine(x)).collect();
-        recant_smt::cert_par::each(&large_ones, |x| {
+        let built = recant_smt::cert_par::each(&large_ones, |x| {
             claim(x, &x.lifted.checked().expect("checked"), kind).0
-        })
-    }))
+        });
+        (kind, built)
+    });
+    // a place holds the claims of one kind only
+    assert_eq!(*held, kind, "the shared claims are of this kind");
+    Some(built)
 }
 
 /// Every claim of `x`, one of `all` (the [`accepted`] ones), in

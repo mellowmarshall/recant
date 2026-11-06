@@ -33,7 +33,7 @@ pub mod lift_struct;
 mod lift_struct_match;
 mod lift_struct_path;
 mod lift_struct_region;
-mod lift_struct_update;
+pub mod lift_struct_update;
 pub mod llvm_bv;
 pub mod llvm_int;
 mod llvm_int_walk;

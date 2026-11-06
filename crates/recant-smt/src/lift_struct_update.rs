@@ -40,7 +40,7 @@ const MIXED: &str = "#mixed";
 /// The reversible in-place forms of `m`'s rule, each a bijection of the
 /// updated word for every fixed operand (the loop check, `lift_loop`, adds
 /// its guarded shift).
-pub(crate) fn steps(m: &Matched) -> Vec<Step> {
+pub fn steps(m: &Matched) -> Vec<Step> {
     let a = |k: usize| &m.args[k].0;
     let step = |op, u, e| Step { op, u, e };
     match m.rule.name {

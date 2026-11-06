@@ -409,6 +409,89 @@ fn wrong_rules_are_refuted() {
     assert_eq!(refuted, 3, "every wrong rule tried");
 }
 
+/// With Z3: every entry of the structural check's in-place table (#258,
+/// `lift_struct_update::steps`) proves its update lemma on a 32-bit
+/// instruction of each rule of the real programs, and a wrong entry gives
+/// a refuted one, so a table that accepted it could not make a proved
+/// certificate: `and` as `x ^= e`, `add` as `x -= e`, `sub` of its second
+/// operand as `x -= e` (that is `e - x`), `fshl(u, u, n)` as `rotr=`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn wrong_in_place_steps_are_refuted() {
+    use lift_rules::Step;
+    let all = loop_free();
+    let z3 = crate::support::z3();
+    let insts: Vec<&llvm_ir::Ins> = all
+        .iter()
+        .flat_map(|(_, f, _)| f.blocks.iter().flat_map(|b| b.insts.iter()))
+        .filter(|i| i.width == 32)
+        .collect();
+    let step = |op, u, e| Step { op, u, e };
+    let cases = [
+        ("and", step(UpdateOp::Xor, 0, 1), None),
+        (
+            "add",
+            step(UpdateOp::Sub, 0, 1),
+            Some(step(UpdateOp::Add, 0, 1)),
+        ),
+        (
+            "sub",
+            step(UpdateOp::Sub, 1, 0),
+            Some(step(UpdateOp::Sub, 0, 1)),
+        ),
+        (
+            "fshl",
+            step(UpdateOp::Rotr, 0, 2),
+            Some(step(UpdateOp::Rotl, 0, 2)),
+        ),
+    ];
+    // the table's own entries, on the first 32-bit instruction of each rule
+    let mut first: std::collections::BTreeMap<&str, (&llvm_ir::Ins, lift_rules::Matched)> =
+        std::collections::BTreeMap::new();
+    for i in &insts {
+        if let Ok(m) = lift_rules::matched(i) {
+            first.entry(m.rule.name).or_insert((*i, m));
+        }
+    }
+    let mut table = 0;
+    for (rule, (i, m)) in &first {
+        for t in recant_smt::lift_struct_update::steps(m) {
+            let c = lift_rules::update_lemma(i, m, t).expect("built");
+            let v = cert::prove(&z3, &c).expect("ran");
+            assert_eq!(v.outcome, Outcome::Proved, "the table's {rule} as {t:?}");
+            table += 1;
+        }
+    }
+    assert!(table >= 4, "{table} table entries proved");
+    for (rule, wrong, right) in cases {
+        let (i, m) = insts
+            .iter()
+            .filter_map(|i| lift_rules::matched(i).ok().map(|m| (*i, m)))
+            .find(|(_, m)| match rule {
+                "fshl" => m.rule.name == rule && m.args[0].0 == m.args[1].0,
+                _ => {
+                    m.rule.name == rule
+                        && m.args
+                            .iter()
+                            .all(|(a, _)| matches!(a, llvm_ir::Arg::Local(_)))
+                }
+            })
+            .unwrap_or_else(|| panic!("no 32-bit {rule} to try"));
+        let c = lift_rules::update_lemma(i, &m, wrong).expect("built");
+        let v = cert::prove(&z3, &c).expect("ran");
+        assert!(
+            matches!(v.outcome, Outcome::Refuted(_)),
+            "{rule} as {wrong:?}: {:?}",
+            v.outcome
+        );
+        if let Some(right) = right {
+            let c = lift_rules::update_lemma(i, &m, right).expect("built");
+            let v = cert::prove(&z3, &c).expect("ran");
+            assert_eq!(v.outcome, Outcome::Proved, "{rule} as {right:?}");
+        }
+    }
+}
+
 /// `llvm.scmp` with its operands swapped: the sign of every nonzero
 /// answer flipped (a near miss of the #212 rule).
 static SCMP_SWAPPED: Rule = Rule {

@@ -6,6 +6,7 @@
 //! `None`, to come from a foundry PDK (under NDA) or our own SPICE runs.
 
 use crate::presets_asap7 as liberty;
+use crate::presets_tgate as tgate;
 
 /// The process-node numbers the model uses.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,8 +17,8 @@ pub struct NodePreset {
     pub vdd_nominal_v: f64,
     /// Supply range swept for the adiabatic domain, volts (up to nominal).
     pub vdd_sweep_v: (f64, f64),
-    /// Loaded time constant of one transmission-gate stage including wiring
-    /// (low, high), seconds.
+    /// Loaded time constant of one transmission-gate stage (low, high),
+    /// seconds.
     pub tau_stage_s: Option<(f64, f64)>,
     /// Capacitance of a parked storage node, farads.
     pub park_node_f: Option<f64>,
@@ -43,7 +44,13 @@ pub struct NodePreset {
 ///
 /// - `vdd_nominal_v`: `nom_voltage` of the ASAP7 7.5-track TT Liberty.
 /// - `vdd_sweep_v`: 0.4 V up to nominal, the Phase 2 sweep of #2 §4.4.
-/// - `tau_stage_s`: 15–30 ps, a pre-SPICE ESTIMATE (#2 §4.4).
+/// - `tau_stage_s`: R_on · C_load from the T-gate sweep (#94), generated
+///   from `crates/recant-spice/tests/data/tgate_tau.tsv` into
+///   [`crate::presets_tgate`]: the 1-fin cell TG with its extracted
+///   contacts on the fitted LVT TT cards at 25 °C and 0.70 V, lowest and
+///   highest R_on over the signal swing, driving one S2LAL buffer (three
+///   1-fin gates). No wire capacitance (#17): the pre-SPICE estimate of
+///   #2 §4.4, 15–30 ps, included wiring.
 /// - `park_node_f`, `switch_overlap_f`: 1.0 fF and 0.15 fF, a pre-SPICE
 ///   ESTIMATE (#2 §4.2).
 /// - `inverter_input_f`: pin A capacitance of `INVx1_ASAP7_75t_L`.
@@ -54,7 +61,7 @@ pub const ASAP7: NodePreset = NodePreset {
     name: "ASAP7 LVT TT 25 °C",
     vdd_nominal_v: liberty::NOM_VOLTAGE_V,
     vdd_sweep_v: (0.4, liberty::NOM_VOLTAGE_V),
-    tau_stage_s: Some((15e-12, 30e-12)),
+    tau_stage_s: Some((tgate::TAU_STAGE_LOW_S, tgate::TAU_STAGE_HIGH_S)),
     park_node_f: Some(1.0e-15),
     switch_overlap_f: Some(0.15e-15),
     inverter_input_f: Some(liberty::INVX1_INPUT_F),
@@ -64,6 +71,9 @@ pub const ASAP7: NodePreset = NodePreset {
 
 // The sweep must run upward from its floor to the generated nominal supply.
 const _: () = assert!(ASAP7.vdd_sweep_v.0 < ASAP7.vdd_sweep_v.1);
+// The generated τ_stage range must be ordered and positive.
+const _: () =
+    assert!(0.0 < tgate::TAU_STAGE_LOW_S && tgate::TAU_STAGE_LOW_S < tgate::TAU_STAGE_HIGH_S);
 /// The 16/12 nm FinFET class (TSMC 16FF/16FFC/12FFC, GlobalFoundries
 /// 14LPP/12LP), from public data only (#13 research, 2026-11-02).
 ///

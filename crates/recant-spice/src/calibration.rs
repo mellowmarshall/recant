@@ -41,7 +41,9 @@ pub const LVT_TT: [Shift<'static>; 2] = [
 ];
 
 /// The [`LVT_TT`] shifts as `(nmos, pmos)`, volts: the values #14 carries
-/// unchanged to every flavor and corner (see the module notes).
+/// unchanged to every flavor and corner (see the module notes). The T-gate
+/// sweep fits each case instead (#94, `Case::fit`); the S2LAL benches keep
+/// these.
 pub const LVT_TT_PAIR: (f64, f64) = (LVT_TT[0].dvtshift, LVT_TT[1].dvtshift);
 
 /// Apply `shifts` to a converted model library; `None` if a model is missing.

@@ -1,4 +1,6 @@
-//! Transmission-gate on-resistance on the calibrated ASAP7 cards (issue #86).
+//! Transmission-gate on-resistance on the calibrated ASAP7 cards (issues
+//! #86, #94: each case on its own fitted shifts, the cells' TGs with their
+//! extracted contacts).
 //!
 //! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
 //! default in `config/tools-dir`). Run with
@@ -7,7 +9,7 @@
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::tgate::{self, Sweep};
 use recant_spice::tgate_sweep::{self, Bench, CORNERS, FLAVORS, TEMPS, VDDS};
-use recant_spice::{calibration, devices};
+use recant_spice::{devices, pex_tg};
 
 fn bench(flavor: Flavor, corner: &str) -> Bench {
     Bench::load(&asap7::tools_dir(), flavor, corner).expect("bench")
@@ -119,10 +121,9 @@ fn conductance_split_at_the_rails() {
 /// reproduce the INVx1 leakage that #14 matches to the Liberty file: an
 /// inverter of the bare INVx1 devices (3 fins, from the extract) draws,
 /// with the input low (NMOS off) and high (PMOS off), within 1% of the PEX
-/// cell's simulated leakage (observed under 0.1%), and within the #14
-/// tolerances of the Liberty value (1% for LVT TT, the fitted case; 15% for
-/// RVT FF with the input high; 8% otherwise), at the corner's own supply
-/// and temperature.
+/// cell's simulated leakage (observed under 0.1%), both on the case's own
+/// fitted shifts, and within 1% of the Liberty value (the fit's tolerance
+/// is 0.2%), at the corner's own supply and temperature.
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn cross_check_invx1_leakage() {
@@ -131,10 +132,7 @@ fn cross_check_invx1_leakage() {
         for corner in CORNERS {
             let b = bench(flavor, corner);
             let c = b.case.conditions;
-            let pex = b
-                .case
-                .leakage(calibration::LVT_TT_PAIR)
-                .expect("PEX leakage");
+            let pex = b.case.leakage(b.shift).expect("PEX leakage");
             let bare = |high| {
                 devices::run_inverter_leakage(&b.tools.tools, &b.cell, c.temp, c.vdd, high)
                     .expect("bare leakage")
@@ -149,15 +147,10 @@ input high {hi:.2} pW (PEX {:+.3}%, Liberty {:+.2}%)",
                 pct(hi, pex.sim_in_high),
                 pct(hi, pex.lib_in_high)
             );
-            let lib_tol = |high: bool| match (flavor, corner, high) {
-                (Flavor::Lvt, "TT", _) => 1.0,
-                (Flavor::Rvt, "FF", true) => 15.0,
-                _ => 8.0,
-            };
             assert!(pct(lo, pex.sim_in_low).abs() < 1.0);
             assert!(pct(hi, pex.sim_in_high).abs() < 1.0);
-            assert!(pct(lo, pex.lib_in_low).abs() < lib_tol(false));
-            assert!(pct(hi, pex.lib_in_high).abs() < lib_tol(true));
+            assert!(pct(lo, pex.lib_in_low).abs() < 1.0);
+            assert!(pct(hi, pex.lib_in_high).abs() < 1.0);
         }
     }
 }
@@ -248,7 +241,7 @@ fn checks_catch_broken_decks() {
     let tools = &b.tools.tools;
     let deck = tgate::deck(tools, &b.tg, &s);
     assert!(tgate::run_deck(tools, &s, &deck).is_ok());
-    let typo = deck.replace("Nt1p0p t1p 0 t1pa vdd", "Nt1p0p t1p 0 t1pz vdd");
+    let typo = deck.replace("Nt1p0p t1p0px 0 t1p0py vdd", "Nt1p0p t1p0px 0 t1p0pz vdd");
     assert_ne!(typo, deck);
     let e = tgate::run_deck(tools, &s, &typo).unwrap_err();
     println!("typo: {}", e.lines().next().unwrap_or(""));
@@ -260,4 +253,48 @@ fn checks_catch_broken_decks() {
     assert!(e.contains("has 28 points, expected 56"));
     let no_model = deck.replace("pre_osdi ", "pre_osdi /nonexistent/");
     assert!(tgate::run_deck(tools, &s, &no_model).is_err());
+}
+
+/// (g) The cells' TGs from the real PEX netlists (issue #94): every
+/// reference cell has exactly one TG of its size in every flavor, the
+/// same layout in each (contact resistances equal across flavors up to
+/// the order of the two nets), each net's NMOS–PMOS resistance of the
+/// 1-fin TG includes at least the two 19.38 Ω `V0LISD` vias the extract
+/// states (on one net of the 3-fin TG the two contacts share a `LISD`
+/// strap and no via: 22.8 Ω), and the
+/// contacts raise R_on by a small amount (the cell TG against the bare
+/// 1-fin pair on the same fitted cards, LVT TT 0.70 V: observed +0.98% at
+/// the worst point; asserted between 0 and 5%).
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
+fn cell_tgs_and_their_contacts() {
+    let t = asap7::tools_dir();
+    for (base, nfin) in pex_tg::REFERENCE_CELLS {
+        let mut seen = Vec::new();
+        for flavor in FLAVORS {
+            let (cell, g) = pex_tg::reference(&t, flavor, nfin).expect("reference TG");
+            println!(
+                "{cell}: {} / {} nfin {nfin}, nets {:?}, R_np {:.2?} Ω",
+                g.nmos.0, g.pmos.0, g.nets, g.r_np
+            );
+            assert!(cell.starts_with(base));
+            let floor = if nfin == 1 { 2.0 * 19.37 } else { 10.0 };
+            assert!(g.r_np.iter().all(|&r| r > floor && r < 500.0));
+            let mut r = g.r_np;
+            r.sort_by(f64::total_cmp);
+            seen.push(r);
+        }
+        assert!(seen.windows(2).all(|w| w[0] == w[1]), "{seen:?}");
+    }
+    let b = bench(Flavor::Lvt, "TT");
+    let s = b.sweep(0.70, b.liberty_temp());
+    let cell = tgate_sweep::summary(&b.run(&s).expect("cell TG")).worst[0].r;
+    let bare = devices::Tg::bare(&b.cell.with_nfin(1));
+    let r0 = tgate_sweep::summary(&tgate::run(&b.tools.tools, &bare, &s).expect("bare")).worst[0].r;
+    let up = cell / r0 - 1.0;
+    println!(
+        "LVT TT 0.70 V worst R_on: cell TG {cell:.1} Ω, bare {r0:.1} Ω ({:+.2}%)",
+        100.0 * up
+    );
+    assert!(up > 0.0 && up < 0.05);
 }

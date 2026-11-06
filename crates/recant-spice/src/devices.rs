@@ -8,11 +8,11 @@
 //! 27 nm fin pitch; BSIM-CMG sizes by `nfin`). Bodies go to the rails, as in
 //! every ASAP7 cell (NMOS to VSS, PMOS to VDD).
 //!
-//! Bare devices omit the cell's extracted source/drain wiring: in the PEX
-//! netlists each source/drain contact is a 19.4 Ω `V0LISD` via plus `M1`
-//! and `LISD` segments, about 50–80 Ω per device in total, about 1% of a
-//! 1-fin TG's on-resistance at 0.70 V. The model's own source/drain
-//! resistance (the cards' `rdsw` = 200, `rdsmod` 0) is included.
+//! A [`Pair`] is bare: it omits the cell's extracted source/drain wiring.
+//! A [`Tg`] adds it as a series resistor at each terminal (issue #94; the
+//! values come from the cells' PEX networks, [`crate::pex_tg`]). The
+//! model's own source/drain resistance (the cards' `rdsw` = 200, `rdsmod`
+//! 0) is in both.
 
 use crate::deck::{GMIN, Tools};
 use crate::ngspice;
@@ -62,6 +62,36 @@ impl Pair {
             nmos: self.nmos.with_nfin(nfin),
             pmos: self.pmos.with_nfin(nfin),
         }
+    }
+}
+
+/// A transmission gate's devices with their source/drain contact
+/// resistance: every device has `contact.0` ohms between its terminal and
+/// the TG's first node and `contact.1` between its other terminal and the
+/// second (0 for none: bare devices).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tg {
+    /// The NMOS.
+    pub nmos: Device,
+    /// The PMOS.
+    pub pmos: Device,
+    /// Series resistance at the first and the second node, ohms.
+    pub contact: (f64, f64),
+}
+
+impl Tg {
+    /// The bare devices of `p`: no contact resistance.
+    pub fn bare(p: &Pair) -> Tg {
+        Tg {
+            nmos: p.nmos.clone(),
+            pmos: p.pmos.clone(),
+            contact: (0.0, 0.0),
+        }
+    }
+
+    /// The fins of the NMOS (the PMOS has the same in every cell TG).
+    pub fn nfin(&self) -> u32 {
+        self.nmos.nfin
     }
 }
 

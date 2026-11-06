@@ -240,9 +240,7 @@ fn run(
                     after: None,
                     accepted: false,
                 };
-                let cand = choice
-                    .as_ref()
-                    .and_then(|c| rewrite(&cur, place, k, at, c));
+                let cand = choice.as_ref().and_then(|c| rewrite(&cur, place, k, at, c));
                 // costed once: `None` exactly where it is not well formed
                 let costed = cand.and_then(|c| Some((before.changed(&c.module, c.place)?, c)));
                 if let Some((after, c)) = costed {

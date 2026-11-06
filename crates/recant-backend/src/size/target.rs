@@ -147,10 +147,18 @@ impl Fit {
     /// them at or before the old one is emitted under the registers, in
     /// order. The other blocks' code is the same, so they fit as before;
     /// an emission's errors do not depend on the far labels (module docs).
-    fn first(&self, code: &Proc, t: Target, again: &BTreeSet<usize>) -> Result<Option<usize>, Whole> {
+    fn first(
+        &self,
+        code: &Proc,
+        t: Target,
+        again: &BTreeSet<usize>,
+    ) -> Result<Option<usize>, Whole> {
         let none = Far::new();
         let mut pc = ProcCode::new(code, t, self.regs, (&none, long::NONE));
-        for &k in again.iter().take_while(|k| self.first.is_none_or(|f| **k <= f)) {
+        for &k in again
+            .iter()
+            .take_while(|k| self.first.is_none_or(|f| **k <= f))
+        {
             match pc.block(k).and_then(|e| count(&e)) {
                 Err(Error::TooManyTemporaries { .. }) => return Ok(Some(k)),
                 Err(_) => return Err(Whole::Emit),

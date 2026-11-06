@@ -293,7 +293,11 @@ fn a_spilled_target_finds_its_first_spilling_block_again() {
     // `main` changed before `p`, the first spilling target
     let before = |main: &str, p: &str| program(27, p, "skip", &format!("{main};\n  call p"));
     let (x, y) = (before("v9 += 1", spill), before("v9 += 2", spill));
-    assert_eq!(recount_in(&x, &y, None).0.map(Ok), Ok(whole(&y)), "before it");
+    assert_eq!(
+        recount_in(&x, &y, None).0.map(Ok),
+        Ok(whole(&y)),
+        "before it"
+    );
     // a block before it that no longer fits is the new first one: so a
     // later change of `p`'s block, which now fits, is after it, and local
     let main_spills = before("v9 += (v1 + v2) * (v3 + v4)", spill);

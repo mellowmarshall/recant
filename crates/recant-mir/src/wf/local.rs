@@ -67,14 +67,17 @@ pub struct Kept {
     index: Vec<Arc<Index>>,
 }
 
+/// The block that defines each value of a procedure.
+type Defs = Arc<HashMap<Value, usize>>;
+
 /// The block that defines each value of a procedure (fact 2), built when
 /// first needed ([`Index::get`]).
 #[derive(Default)]
 struct Index {
-    built: Once<Arc<HashMap<Value, usize>>>,
+    built: Once<Defs>,
     /// The built index of the procedure of the base this one is the next
     /// base of, with that procedure's info, to update it from ([`moved`]).
-    from: Option<(Arc<HashMap<Value, usize>>, Arc<ProcInfo>)>,
+    from: Option<(Defs, Arc<ProcInfo>)>,
 }
 
 impl Index {
@@ -251,7 +254,10 @@ impl Kept {
                 if Arc::ptr_eq(old, new) {
                     return Arc::clone(ix);
                 }
-                let from = ix.built.get().filter(|_| old.lifetimes.len() == new.lifetimes.len());
+                let from = ix
+                    .built
+                    .get()
+                    .filter(|_| old.lifetimes.len() == new.lifetimes.len());
                 Arc::new(Index {
                     built: Once::new(),
                     from: from.map(|ix| (Arc::clone(ix), Arc::clone(old))),

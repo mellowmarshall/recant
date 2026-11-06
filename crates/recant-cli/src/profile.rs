@@ -82,9 +82,8 @@
 //! measurement of the program. The levels stop separately: the emulator
 //! has no fuel, so a loop that stops at R-MIR can finish at PISA-T. A run
 //! that ends `unclean` reached its end (a compiler bug, exit 8). With a
-//! stopped level the exit is not 0 (`crate::exit::EXITS`). JSON schema
-//! `recant-profile/2` is `/1` with each level's `finished` and `stopped`
-//! added, and its u and burn fraction `null` when it stopped.
+//! stopped level the exit is not 0 (`crate::exit::EXITS`). The JSON
+//! schema is stated once, in `crate::profile_json`.
 //!
 //! **Ancillas and spills,** from the backend's layout (`regs::Layout`)
 //! and the emulator run: the variables in the frame, the temporary slots
@@ -437,7 +436,14 @@ pub fn profile(
                 store: i.store_ancillas,
             },
         };
-        Ok((p, [exit, emu_exit][usize::from(exit == Exit::Ok)]))
+        // an unclean PISA-T run (a compiler bug) wins over a stopped R-MIR
+        // level; otherwise R-MIR's code, then the emulator's
+        let code = match (exit, emu_exit) {
+            (_, Exit::Internal) => Exit::Internal,
+            (Exit::Ok, e) => e,
+            (e, _) => e,
+        };
+        Ok((p, code))
     })
 }
 

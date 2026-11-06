@@ -21,7 +21,9 @@
 //! }
 //! LEVEL = {
 //!   "outcome": STRING,                    as `recant run` prints it
-//!   "finished": BOOL,                     the run reached its end
+//!   "finished": BOOL,                     the run reached its end (an unclean
+//!                                         PISA-T end too: its outcome says
+//!                                         "unclean", and the exit is 8)
 //!   "stopped": STOPPED | null,            why it did not (profile::Stopped::name)
 //!   "steps": N,                           the engine's own count
 //!   "classes": CLASSES,                   every class, adding up to "steps"

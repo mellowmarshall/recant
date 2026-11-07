@@ -30,7 +30,7 @@ use crate::clocks::{self, TICKS, Timing};
 use crate::deck::Tools;
 use crate::devices::Pair;
 use crate::energy::{self, Flow, Table};
-use crate::lal2_chain::{Chain, Kind, Wiring, load_out, wire};
+use crate::lal2_chain::{Built, Chain, Kind, Wiring, load_out, wire};
 use crate::s2lal_bench::{STEPS_PER_RAMP, SWING_TOL, TRACK_TOL};
 use crate::s2lal_checks::{self, TRACK_SAMPLES};
 use crate::s2lal_tran::{col, source_flow, transient};
@@ -249,7 +249,8 @@ pub fn rule_at(
 /// stopped there ([`rule_at`]).
 pub const STOPPED: f64 = 0.01;
 
-fn vectors(chain: &Chain, t: &Timing, taps: &[(String, String, String)]) -> Vec<String> {
+/// The vectors the checks of [`check`] read.
+pub fn vectors(chain: &Chain, t: &Timing, taps: &[(String, String, String)]) -> Vec<String> {
     let mut v = vec!["v(vdd)".to_string(), "i(vdd)".to_string()];
     let mut src: Vec<String> = (0..TICKS).map(clocks::hat).collect();
     src.extend(chain.sources(t, 1).into_iter().map(|s| s.0));
@@ -302,10 +303,18 @@ pub fn run_deck(
         &vectors(chain, t, &built.taps),
     )?;
     s2lal_checks::rails(&tab, t, cycles)?;
-    let time = col(&tab, "time")?;
+    check(&tab, t, chain, &built)
+}
+
+/// The checks and the energy account of `chain` (built as `built`) on its
+/// waveform `tab` (the rails already checked).
+pub fn check(tab: &Table, t: &Timing, chain: &Chain, built: &Built) -> Result<Outcome, String> {
+    let cycles = chain.waves();
+    let tstop = cycles as f64 * t.cycle();
+    let time = col(tab, "time")?;
     let end = *time.last().unwrap_or(&0.0);
     let (t0, t1) = (t.cycle(), tstop);
-    let flow = |x: &str, a: f64, b: f64| source_flow(&tab, &format!("v{x}"), x, a, b);
+    let flow = |x: &str, a: f64, b: f64| source_flow(tab, &format!("v{x}"), x, a, b);
     let rail = |x: &String| built.taps.iter().any(|tp| tp.1 == *x);
     let others: Vec<String> = chain.sources(t, 1).into_iter().map(|s| s.0).collect();
     let group = |a: f64, b: f64| -> Result<[Flow; 5], String> {
@@ -323,7 +332,7 @@ pub fn run_deck(
             };
             g[k] = g[k] + flow(x, a, b)?;
         }
-        g[4] = source_flow(&tab, "vdd", "vdd", a, b)?;
+        g[4] = source_flow(tab, "vdd", "vdd", a, b)?;
         Ok(g)
     };
     let [clocks_f, clamps, gated_f, extra, supply] = group(t0, t1)?;
@@ -331,8 +340,8 @@ pub fn run_deck(
         let mut e = 0.0;
         for (_, rail, m) in built.taps.iter().filter(|x| x.0 == unit) {
             let (v, i) = (
-                col(&tab, &format!("v({rail})"))?,
-                col(&tab, &format!("i({m})"))?,
+                col(tab, &format!("v({rail})"))?,
+                col(tab, &format!("i({m})"))?,
             );
             e += energy::integrate(time, v, i, 1.0, a, b).net();
         }
@@ -376,7 +385,7 @@ pub fn run_deck(
             u.by_cycle[c - 1][1] = tap_energy(&s.name, a, b)?;
         }
         for l in 0..2u8 {
-            let v = col(&tab, &format!("v({})", wire(&s.name, l)))?;
+            let v = col(tab, &format!("v({})", wire(&s.name, l)))?;
             let want = |x: f64| chain.level_at(t, s, l, x);
             start = start.max((v[0] - want(0.0)).abs() / t.vdd);
             for c in 0..=cycles {
@@ -398,7 +407,7 @@ pub fn run_deck(
         }
         for (_, node, ph) in inputs.iter().filter(|i| i.0 == s.name) {
             let clock = clock_rail(chain, *ph);
-            u.rule = u.rule.max(rule_at(&tab, t, (node, &clock), *ph, cycles)?);
+            u.rule = u.rule.max(rule_at(tab, t, (node, &clock), *ph, cycles)?);
         }
         units.push((s.name.clone(), u));
     }

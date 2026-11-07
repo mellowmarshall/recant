@@ -475,16 +475,30 @@ fn a_pairs_ends_are_found_again_in_a_grown_block() {
                 .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
         })
     };
-    let (mut lo, mut hi) = (30_000usize, 34_000usize);
-    assert!(!far(&src("v1 += 2", lo)) && far(&src("v1 += 2", hi)));
-    while hi - lo > 1 {
-        let mid = (lo + hi) / 2;
-        if far(&src("v1 += 2", mid)) {
-            hi = mid
-        } else {
-            lo = mid
-        }
-    }
+    // the near branch's offset grows by one fill statement's code per
+    // statement: the edge count follows from two small compiles, and two
+    // compiles at the edge confirm it (a search took about 12 compiles)
+    let off = |n: usize| {
+        let c = compile(&wf::check(&src("v1 += 2", n)).expect("checked")).expect("compiles");
+        c.program
+            .machine
+            .prog
+            .iter()
+            .map(|w| decode(*w))
+            .filter_map(|i| match i {
+                Instr::Bnz { off, .. } => Some(i64::from(off as i16)),
+                _ => None,
+            })
+            .max()
+            .expect("the near BNZ")
+    };
+    let (o1, o2) = (off(1), off(2));
+    // near while the offset fits the BNZ's signed 16-bit field
+    let lo = usize::try_from(1 + (i64::from(i16::MAX) - o1) / (o2 - o1)).expect("a count");
+    assert!(
+        !far(&src("v1 += 2", lo)) && far(&src("v1 += 2", lo + 1)),
+        "the edge"
+    );
     let a = src("v1 += 2", lo);
     let b = src("v1 += 2;\n  v1 += 3;\n  v1 += 5 ^ v0", lo);
     let (local, _) = recount_in(&a, &b, None);

@@ -66,7 +66,7 @@ pub struct Layers {
 }
 
 /// The rules, lengths in database units.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[allow(missing_docs)] // each field is the rule file key of the same name
 pub struct Rules {
     /// nm per database unit.
@@ -137,6 +137,10 @@ pub struct Rules {
     pub m3_corner: i64,
     pub m3_track_offset: i64,
     pub m3_track_pitch: i64,
+    /// aF per um (not a length).
+    pub m2_c_per_um_af: f64,
+    /// aF per um (not a length).
+    pub m3_c_per_um_af: f64,
     /// Layer numbers.
     pub layers: Layers,
 }
@@ -213,6 +217,7 @@ pub fn parse(text: &str) -> Result<Rules, String> {
         Ok(top / bottom)
     };
     let int = |k: &str, v: String| v.parse::<i64>().map_err(|e| format!("{k}: {e}"));
+    let real = |k: &str, v: String| v.parse::<f64>().map_err(|e| format!("{k}: {e}"));
     let layer = |k: &str, v: String| -> Result<Layer, String> {
         let (a, b) = v
             .split_once('/')
@@ -320,6 +325,8 @@ pub fn parse(text: &str) -> Result<Rules, String> {
         m3_corner: l!("m3_corner"),
         m3_track_offset: l!("m3_track_offset"),
         m3_track_pitch: l!("m3_track_pitch"),
+        m2_c_per_um_af: real("m2_c_per_um_af", take("m2_c_per_um_af")?)?,
+        m3_c_per_um_af: real("m3_c_per_um_af", take("m3_c_per_um_af")?)?,
         layers,
     };
     if let Some(k) = map.keys().next() {

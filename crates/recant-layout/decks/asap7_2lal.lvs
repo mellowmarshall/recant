@@ -11,11 +11,17 @@
 # put them; ASAP7 cells have no taps (tap cells do).
 #
 # Run: klayout -b -r asap7_2lal.lvs -rd in_gds=CELL.gds -rd schematic=CELL.sp
-#      -rd report=CELL.lvsdb -rd netlist=CELL.ext.sp
-# Prints LVS-MATCH or LVS-MISMATCH as its last line.
+#      -rd report=CELL.lvsdb -rd netlist=CELL.ext.sp [-rd cell=TOP]
+#      [-rd geometry=CELL.geo]
+# Prints LVS-MATCH or LVS-MISMATCH as its last line (no schematic: no
+# comparison, "LVS-NONE"). With `geometry`, it also writes each net's
+# shapes as the extraction model needs them (crate::extract): per layer
+# area and perimeter, lateral coupling to other nets (sum of facing length
+# over distance, edges within GEO_RANGE), overlap with other nets' shapes
+# on the layers below, and every device with its position and terminals.
 
-source($in_gds)
-schematic($schematic)
+$cell ? source($in_gds, $cell) : source($in_gds)
+schematic($schematic) if $schematic
 report_lvs($report)
 target_netlist($netlist, write_spice(true), "extracted by KLayout LVS (recant-layout, issue #38)")
 deep
@@ -86,6 +92,81 @@ netlist.each_circuit do |c|
 end
 
 netlist.simplify
-schematic.simplify
-ok = compare
-puts(ok ? "LVS-MATCH" : "LVS-MISMATCH")
+
+GEO_RANGE = 60.0 # nm: lateral coupling beyond this is left out
+
+if $geometry
+  l2n = l2n_data
+  nm = 1000.0 * l2n.internal_layout.dbu
+  top = l2n.netlist.top_circuit
+  layers = { "nsd" => nsd, "psd" => psd, "poly" => poly, "lig" => lig, "lisd" => lisd,
+             "v0" => v0, "m1" => m1, "v1" => v1, "m2" => m2, "v2" => v2, "m3" => m3 }
+  # lateral pairs: conductors on one level
+  mol = %w(nsd psd poly lig lisd)
+  lateral = mol.combination(2).to_a + mol.map { |l| [l, l] } +
+            [%w(m1 m1), %w(m2 m2), %w(m3 m3)]
+  # overlaps: upper layer over the layers below it
+  overlap = (mol.map { |l| ["m1", l] }) + [%w(m2 m1), %w(m3 m2)]
+  nets = []
+  top.each_net { |n| nets << n }
+  shapes = {}
+  out = File.open($geometry, "w")
+  nets.each do |n|
+    name = n.expanded_name
+    layers.each do |ln, l|
+      r = l2n.shapes_of_net(n, l.data, true)
+      next if r.is_empty?
+      r = r.merged
+      shapes[[name, ln]] = r
+      out.puts("SHAPE\t#{ln}\t#{name}\t#{r.area * nm * nm}\t#{r.perimeter * nm}")
+    end
+  end
+  range = (GEO_RANGE / nm).round
+  names = nets.map(&:expanded_name)
+  names.each_with_index do |a, i|
+    names.each_with_index do |b, j|
+      next if j <= i
+      lateral.each do |la, lb|
+        [[la, lb], [lb, la]].uniq.each do |x, y|
+          ra = shapes[[a, x]]
+          rb = shapes[[b, y]]
+          next unless ra && rb
+          next unless ra.bbox.enlarged(range, range).overlaps?(rb.bbox)
+          f = 0.0
+          ra.separation_check(rb, range, false, RBA::Region::Projection).each do |ep|
+            d = ep.distance * nm
+            next if d <= 0
+            f += 0.5 * (ep.first.length + ep.second.length) * nm / d
+          end
+          out.puts("LAT\t#{x}\t#{y}\t#{a}\t#{b}\t#{f}") if f > 0
+        end
+      end
+      overlap.each do |up, lo|
+        [[a, b], [b, a]].each do |p, q|
+          ru = shapes[[p, up]]
+          rl = shapes[[q, lo]]
+          next unless ru && rl
+          area = (ru & rl).area * nm * nm
+          out.puts("OVL\t#{up}\t#{lo}\t#{p}\t#{q}\t#{area}") if area > 0
+        end
+      end
+    end
+  end
+  top.each_device do |d|
+    t = {}
+    d.device_class.terminal_definitions.each { |td| t[td.name] = d.net_for_terminal(td.id) }
+    term = %w(S G D B).map { |k| t[k] ? t[k].expanded_name : "-" }
+    p = d.trans.disp
+    out.puts("DEV\t#{d.device_class.name}\t#{p.x}\t#{p.y}\t#{term.join("\t")}\t" \
+             "#{d.parameter("W")}\t#{d.parameter("L")}")
+  end
+  out.close
+end
+
+if $schematic
+  schematic.simplify
+  ok = compare
+  puts(ok ? "LVS-MATCH" : "LVS-MISMATCH")
+else
+  puts("LVS-NONE")
+end

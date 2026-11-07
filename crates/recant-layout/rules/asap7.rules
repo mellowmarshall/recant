@@ -86,6 +86,10 @@ m3_corner = 20              # DRM M3.S.6
 m3_track_offset = 9         # TRACKS: make_tracks M3 -x_offset 0.009
 m3_track_pitch = 36         # TRACKS: make_tracks M3 -x_pitch 0.036
 
+# upper-metal capacitance per length (aF/um; not a length)
+m2_c_per_um_af = 174.942    # ORFS setRC.tcl: set_layer_rc -layer M2 -capacitance 1.74942E-01 (fF/um)
+m3_c_per_um_af = 155.554    # ORFS setRC.tcl: set_layer_rc -layer M3 -capacitance 1.55554E-01 (fF/um)
+
 # layers (GDS layer/datatype)
 layer.nwell = 1/0           # LYP
 layer.fin = 2/0             # LYP

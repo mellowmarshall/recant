@@ -11,6 +11,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use recant_spice::asap7::Flavor;
+
+use crate::calibrate::{self, Case};
+use crate::geometry::{self, Geometry};
+
 /// The LVS deck.
 pub const LVS_DECK: &str = include_str!("../decks/asap7_2lal.lvs");
 
@@ -38,6 +43,10 @@ pub struct Tools {
     pub klayout: PathBuf,
     /// The ORFS ASAP7 DRC deck.
     pub drc_deck: PathBuf,
+    /// The ORFS ASAP7 cell GDS directory.
+    pub gds_dir: PathBuf,
+    /// The ASAP7 library directory with the PEX netlists.
+    pub lib_dir: PathBuf,
 }
 
 impl Tools {
@@ -46,8 +55,10 @@ impl Tools {
         let t = Tools {
             klayout: dir.join("bin/klayout-batch"),
             drc_deck: dir.join("src/orfs/flow/platforms/asap7/drc/asap7.lydrc"),
+            gds_dir: dir.join("src/orfs/flow/platforms/asap7/gds"),
+            lib_dir: dir.join("asap7-lib"),
         };
-        for p in [&t.klayout, &t.drc_deck] {
+        for p in [&t.klayout, &t.drc_deck, &t.gds_dir, &t.lib_dir] {
             if !p.exists() {
                 return Err(format!(
                     "{}: missing (run scripts/layout/setup.sh)",
@@ -88,11 +99,13 @@ impl Tools {
     }
 
     /// LVS of `gds` against the subcircuit in `schematic`: whether the
-    /// netlists match, and the extracted netlist (`dir/extracted.sp`).
+    /// netlists match, the extracted netlist (`dir/extracted.sp`) and the
+    /// net geometry.
     pub fn lvs(&self, gds: &Path, schematic: &Path, dir: &Path) -> Result<Lvs, String> {
         let deck = dir.join("lvs.lvs");
         std::fs::write(&deck, LVS_DECK).map_err(|e| e.to_string())?;
         let netlist = dir.join("extracted.sp");
+        let geo = dir.join("geometry.geo");
         let log = self.run(
             &deck,
             &[
@@ -100,6 +113,7 @@ impl Tools {
                 ("schematic", schematic),
                 ("report", &dir.join("lvs.lvsdb")),
                 ("netlist", &netlist),
+                ("geometry", &geo),
             ],
         )?;
         let matched = match log.lines().rev().find(|l| l.starts_with("LVS-")) {
@@ -112,9 +126,43 @@ impl Tools {
         Ok(Lvs {
             matched,
             extracted,
+            geometry: read_geometry(&geo)?,
             log,
         })
     }
+
+    /// The net geometry of the official cell `<base>_ASAP7_75t_<suffix>`
+    /// from the ORFS GDS, matched to its PEX (a calibration case).
+    pub fn official(&self, base: &str, flavor: Flavor, dir: &Path) -> Result<Case, String> {
+        let sfx = flavor.suffix();
+        let cell = format!("{base}_ASAP7_75t_{sfx}");
+        let gds = self
+            .gds_dir
+            .join(format!("asap7sc7p5t_28_{sfx}_220121a.gds"));
+        let deck = dir.join("lvs.lvs");
+        std::fs::write(&deck, LVS_DECK).map_err(|e| e.to_string())?;
+        let geo = dir.join(format!("{cell}.geo"));
+        let cellp = PathBuf::from(&cell);
+        self.run(
+            &deck,
+            &[
+                ("in_gds", &gds),
+                ("cell", &cellp),
+                ("report", &dir.join(format!("{cell}.lvsdb"))),
+                ("netlist", &dir.join(format!("{cell}.sp"))),
+                ("geometry", &geo),
+            ],
+        )?;
+        let pex_path = self.lib_dir.join(format!("pex_{sfx}.sp"));
+        let text = std::fs::read_to_string(&pex_path)
+            .map_err(|e| format!("{}: {e}", pex_path.display()))?;
+        calibrate::case(&cell, &read_geometry(&geo)?, calibrate::pex(&text, &cell)?)
+    }
+}
+
+fn read_geometry(p: &Path) -> Result<Geometry, String> {
+    let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    geometry::parse(&text)
 }
 
 /// An LVS outcome.
@@ -124,6 +172,8 @@ pub struct Lvs {
     pub matched: bool,
     /// The extracted netlist (SPICE).
     pub extracted: String,
+    /// The net geometry for the extraction.
+    pub geometry: Geometry,
     /// KLayout's output.
     pub log: String,
 }

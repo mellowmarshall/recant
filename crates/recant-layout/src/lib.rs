@@ -16,10 +16,15 @@
 //! Dependency direction: `recant-layout` reads `recant-spice` (the cell
 //! netlists, flavors, benches); `recant-spice` knows nothing of layout.
 
+pub mod calibrate;
 pub mod draw;
+pub mod extract;
+pub mod fit;
 pub mod gds;
+pub mod geometry;
 pub mod klayout;
 pub mod place;
+pub mod postlayout;
 pub mod route;
 pub mod rules;
 pub mod schematic;
@@ -45,12 +50,47 @@ pub struct Generated {
     pub routing: route::Routing,
     /// Its height in rows.
     pub rows: i64,
+    /// The placement.
+    pub plan: place::Plan,
 }
 
 impl Generated {
     /// The GDS stream.
     pub fn gds(&self, r: &Rules) -> Vec<u8> {
         gds::write(&self.layout, r.dbu)
+    }
+
+    /// The schematic's devices where the layout puts them, for naming the
+    /// extracted nets.
+    pub fn sites(&self, r: &Rules) -> Vec<geometry::Site> {
+        let t = Template::new(r, self.rows);
+        let mut out = Vec::new();
+        for (row, nmos) in [(place::Row::N, true), (place::Row::P, false)] {
+            for (c, d) in self.plan.row(row).iter().enumerate() {
+                if let Some(d) = d {
+                    out.push(geometry::Site {
+                        nmos,
+                        x: r.dbu.nm(t.x_gate(c)) * 1e-3,
+                        g: d.gate.clone(),
+                        sd: [d.left.clone(), d.right.clone()],
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// The extracted geometry `g` with its nets named as the schematic's
+    /// (ports by their labels, the rest through the devices).
+    pub fn named(&self, r: &Rules, g: &geometry::Geometry) -> Result<geometry::Geometry, String> {
+        let seed = g
+            .nets()
+            .into_iter()
+            .filter(|n| self.schematic.is_port(n))
+            .map(|n| (n.clone(), n))
+            .collect();
+        let map = geometry::map_nets(&self.sites(r), &calibrate::sites(g), &seed, 0.002)?;
+        Ok(g.renamed(&map))
     }
 }
 
@@ -60,26 +100,31 @@ pub const MAX_ROWS: i64 = 3;
 /// Generate the 2LAL `cell` in `flavor` under the rules `r`, in the
 /// fewest rows (up to [`MAX_ROWS`]) that route.
 pub fn generate(r: &Rules, cell: Cell, flavor: Flavor) -> Result<Generated, String> {
-    let schematic = Schematic::lal2(r, cell, flavor);
-    let plan = place::place(&schematic, r.break_cols());
     let mut errors = Vec::new();
     for rows in 1..=MAX_ROWS {
-        let t = Template::new(r, rows);
-        let w = draw::width(&t, &plan);
-        match route::route(&t, &schematic, &plan, w) {
-            Ok(routing) => {
-                let layout = draw::draw(&t, &schematic, &plan, &routing);
-                return Ok(Generated {
-                    schematic,
-                    layout,
-                    routing,
-                    rows,
-                });
-            }
+        match generate_in(r, cell, flavor, rows) {
+            Ok(g) => return Ok(g),
             Err(e) => errors.push(format!("{rows} row(s): {e}")),
         }
     }
     Err(errors.join("; "))
+}
+
+/// Generate `cell` `rows` rows tall.
+pub fn generate_in(r: &Rules, cell: Cell, flavor: Flavor, rows: i64) -> Result<Generated, String> {
+    let schematic = Schematic::lal2(r, cell, flavor);
+    let plan = place::place(&schematic, r.break_cols());
+    let t = Template::new(r, rows);
+    let w = draw::width(&t, &plan);
+    let routing = route::route(&t, &schematic, &plan, w)?;
+    let layout = draw::draw(&t, &schematic, &plan, &routing);
+    Ok(Generated {
+        schematic,
+        layout,
+        routing,
+        rows,
+        plan,
+    })
 }
 
 #[cfg(test)]
@@ -94,7 +139,7 @@ mod tests {
             .replace("cpp = 54 ", "cpp = 58 ")
             .replace("fin_pitch = 27 ", "fin_pitch = 28 ");
         for r in [Rules::asap7(), rules::parse(&text).expect("rules")] {
-            let g = generate(&r, Cell::Buffer, Flavor::Sram).expect("buffer");
+            let g = generate_in(&r, Cell::Buffer, Flavor::Sram, 2).expect("buffer");
             let gates: Vec<_> = g.layout.on(r.layers.gate).collect();
             assert!(gates.len() >= 3);
             for (k, s) in gates.iter().enumerate() {
@@ -113,7 +158,7 @@ mod tests {
     #[test]
     fn buffer_shapes_on_their_layers() {
         let r = Rules::asap7();
-        let g = generate(&r, Cell::Buffer, Flavor::Sram).expect("buffer");
+        let g = generate_in(&r, Cell::Buffer, Flavor::Sram, 2).expect("buffer");
         // 8 devices on 6 device columns plus 2 dummies
         assert_eq!(g.layout.width, 8 * r.cpp);
         assert_eq!(g.layout.on(r.layers.active).count(), 2);

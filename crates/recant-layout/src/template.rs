@@ -63,7 +63,7 @@ pub struct AccessShapes {
 }
 
 /// The template's derived coordinates.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Template {
     /// The rules.
     pub r: Rules,

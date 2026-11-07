@@ -545,16 +545,10 @@ fn runs_as_native(x: &Accepted, m: &Module) {
 
 /// The accepted algorithms `--opt` is not run on, with the reason. Each
 /// must be accepted (the test fails on a stale entry).
-const NOT_OPTIMIZED: &[(&str, &str)] = &[
-    (
-        "suite::arith::modexp16",
-        "824,553 PISA-T instructions: with per-block costing, the incremental check, the shared next base, one emission per changed block reused across the far passes, the first spilled block found again (#185, #189, #192, #208, #226), each update statement's code kept (#248), the unchanged blocks shared between a candidate and its base (#250) and saturation and the sampled check run once per operand shape (#254), `pipeline::optimize` takes 27 s in a debug build at host load 4 (60 s alone before #254); every one of its 8,646 e-graph candidates is kept (over 8,986 update statements), and the recount (each changed block emitted again and its text measured) is now most of it",
-    ),
-    (
-        "suite::arith::gcd_euclid",
-        "46 unrolled run-time remainders, each a restoring division (#240): with saturation and the sampled check run once per operand shape (#254: 35 shapes for its 6,078 e-graph candidates), `pipeline::optimize` takes 20 s in a debug build at host load 4 (43 s alone before #254), but with it in this test the warm solver suite takes 39 s against 29 s without it, over its 30 s; the recount is most of what is left (each changed block's text measured again, the changed blocks emitted again, the far fixpoint check, and 6 whole compiles: 2 change the frame, 4 the far fixpoint)",
-    ),
-];
+const NOT_OPTIMIZED: &[(&str, &str)] = &[(
+    "suite::arith::modexp16",
+    "824,553 PISA-T instructions: `pipeline::optimize` takes 9.6 s in a debug build at host load 9 since the recount counts each block as it is emitted and runs the far fixpoint again by block (#185); every one of its 8,646 e-graph candidates is kept (over 8,986 update statements). In this test its two native runs (`runs_as_native`, the original and the optimized program: 267 tuples each on the interpreter and the emulator, forward and backward) add about 30 CPU-s, so with it the warm solver suite is over its 30 s (#160)",
+)];
 
 /// The accepted algorithm whose `--opt` run has a test of its own, so the
 /// suite's other programs run in parallel with it (#194): its pipeline

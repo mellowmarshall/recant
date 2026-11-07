@@ -17,8 +17,8 @@
 //! or offset names a step or body label (the labels the far fixpoint and
 //! the offsets read are the flow pieces' own: `P_sL`, `P_tL`, the far
 //! forms' labels, the entries, the exits and the call sites). The test
-//! `count::a_block_count_is_its_texts_extent` holds this against the
-//! assembler on every real program.
+//! `count::a_block_count_is_its_texts_extent` (`tests/count.rs`) holds
+//! this against the assembler.
 
 use crate::{Error, FlowStep, Step};
 use recant_emu::asm::extent;

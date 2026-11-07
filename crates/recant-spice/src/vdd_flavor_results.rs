@@ -21,11 +21,14 @@ pub struct Run {
     pub cond: Cond,
     /// The clocks.
     pub timing: Timing,
-    /// The result; `None` if the run failed.
+    /// The result; `None` if the run could not finish ([`Run::error`]).
     pub outcome: Option<Outcome>,
-    /// The tracking deviation over the measurement window, where it was
-    /// measured again (see [`crate::vdd_flavor`], warm-up).
+    /// The tracking deviation over the measurement window (the bench's
+    /// second pass; see [`crate::vdd_flavor_runs`]), fraction of `Vdd`.
     pub window: Option<f64>,
+    /// Why the run could not finish (a tool error, not a functional
+    /// result).
+    pub error: Option<String>,
 }
 
 /// The DC T-gate figures of one flavor, condition and supply.
@@ -37,10 +40,10 @@ pub struct Tgate {
     pub cond: Cond,
     /// Supply, volts.
     pub vdd: f64,
-    /// One T-gate's on-resistance at mid-swing, ohms.
-    pub r_mid: f64,
-    /// The worst-point on-resistance of 1, 2 and 3 T-gates in series, ohms.
-    pub r_worst: [f64; 3],
+    /// One T-gate's on-resistance at mid-swing and the worst-point
+    /// on-resistance of 1, 2 and 3 T-gates in series, ohms; `None` if the
+    /// DC sweep could not finish.
+    pub r: Option<(f64, [f64; 3])>,
     /// Thresholds `(Vtn, |Vtp|)` of the INVx1 devices, volts.
     pub vt: (f64, f64),
 }
@@ -56,7 +59,7 @@ pub struct ChainRun {
     pub timing: Timing,
     /// Depth and fan-out.
     pub chain: Chain,
-    /// The result; `None` if the run failed or the clock never arrived.
+    /// The result; `None` if the run could not finish.
     pub arrival: Option<Arrival>,
 }
 
@@ -71,18 +74,23 @@ pub struct Results {
     pub chain: Vec<ChainRun>,
     /// DC leakage at TT 25 °C of the picks: cell, flavor, supply.
     pub leak: Vec<(Cell, Flavor, f64, Leak)>,
+    /// The `dvtshift` pair (V) each flavor and corner ran with, and the
+    /// corner it was fitted at.
+    pub shifts: Vec<(Flavor, &'static str, &'static str, (f64, f64))>,
 }
 
 impl Results {
-    /// The run of `cell`, flavor `f`, condition `c`, supply and ramp.
+    /// The trapezoid run of `cell`, flavor `f`, condition `c`, supply and
+    /// ramp.
     pub fn run(&self, cell: Cell, f: Flavor, c: Cond, vdd: f64, ramp: f64) -> Option<&Run> {
-        self.runs.iter().find(|r| {
-            r.cell == cell
-                && r.flavor == f
-                && r.cond == c
-                && r.timing.vdd == vdd
-                && r.timing.ramp == ramp
-        })
+        self.run_with(cell, f, c, &Timing::new(vdd, ramp))
+    }
+
+    /// The run of `cell`, flavor `f`, condition `c` with the clocks `t`.
+    pub fn run_with(&self, cell: Cell, f: Flavor, c: Cond, t: &Timing) -> Option<&Run> {
+        self.runs
+            .iter()
+            .find(|r| r.cell == cell && r.flavor == f && r.cond == c && r.timing == *t)
     }
 
     /// The T-gate figures of `f`, `c` and `vdd`.

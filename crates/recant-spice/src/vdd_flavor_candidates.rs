@@ -1,0 +1,222 @@
+//! The candidate stage of the Vdd × flavor sweep (issue #16): from the grid
+//! of [`crate::vdd_flavor`], complete the best points of each clock at
+//! every corner and temperature until one passes the rule of
+//! [`crate::vdd_flavor_pick`], then measure the picks further.
+//!
+//! **Datapath**, per ramp of [`pick::PICK_RAMPS`]: for each grid candidate
+//! in rank order (at most [`CANDIDATES`]), the buffer, AND and latch at
+//! every corner and every temperature of [`TEMPS`], at the point and one
+//! supply step below; if those pass, the CSWAP the same way. **Clocked
+//! latch pair:** the latch alone at [`LATCH_RAMP`]. **At the picks:** the
+//! DC leakage at TT 25 °C, and the datapath cells once with the harmonic
+//! clock of #269 ([`HARMONIC_ORDER`], plain bank) at [`HARMONIC_CONDS`],
+//! as a check of the trapezoid results (the waveform loss itself is #269's).
+//!
+//! [`Selection`] splits the work across processes: the grid by flavor,
+//! then the candidates by clock (each clock's choices depend only on the
+//! grid and its own runs), then one pass over the joined caches.
+
+use std::path::Path;
+
+use crate::asap7::Flavor;
+use crate::clocks::{Shape, Timing};
+use crate::harmonic::Bank;
+use crate::s2lal::Cell;
+use crate::s2lal_cache::Cache;
+use crate::s2lal_leakage;
+use crate::vdd_flavor::{self as vf, Cond, FLAVORS, LATCH_RAMP};
+use crate::vdd_flavor_pick::{self as pick, Pick};
+use crate::vdd_flavor_results::Results;
+use crate::vdd_flavor_runs::{Job, Log, run_jobs};
+
+/// Most candidates tried per clock before the sweep gives up on a pick.
+pub const CANDIDATES: usize = 6;
+
+/// The order of the plain harmonic bank of the check at the picks.
+pub const HARMONIC_ORDER: usize = 9;
+
+/// The conditions of the harmonic check: typical and the weakest T-gate.
+pub const HARMONIC_CONDS: [Cond; 2] = [
+    Cond::TYPICAL,
+    Cond {
+        corner: "SS",
+        temp: -40.0,
+    },
+];
+
+/// What one process runs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Selection {
+    /// The grid of these flavors only.
+    Grid(Vec<Flavor>),
+    /// The grid (from the cache) and the candidates of these pick ramps
+    /// (the latch pair goes with [`LATCH_RAMP`]).
+    Ramps(Vec<f64>),
+    /// Everything.
+    All,
+}
+
+/// The harmonic clocks of the check at `vdd` and `ramp`.
+pub fn harmonic(vdd: f64, ramp: f64) -> Timing {
+    Timing::new(vdd, ramp).with_shape(Shape::Harmonic(Bank::ideal(HARMONIC_ORDER)))
+}
+
+/// Run `cells` of flavor `f` at `vdd` (and one supply step below, if
+/// `droop`) with `timing(v)` at `conds`, where not yet in `r`.
+#[allow(clippy::too_many_arguments)]
+fn fill(
+    tools: &Path,
+    cache: &mut Cache,
+    r: &mut Results,
+    f: Flavor,
+    vdds: &[f64],
+    conds: &[Cond],
+    cells: &[Cell],
+    timing: &dyn Fn(f64) -> Timing,
+    log: Log,
+) -> Result<(), String> {
+    let bs = vf::benches(tools, cache, f, conds)?;
+    let mut jobs = Vec::new();
+    for (b, &c) in bs.iter().zip(conds) {
+        for &v in vdds {
+            for &cell in cells {
+                let t = timing(v);
+                if r.run_with(cell, f, c, &t).is_none() {
+                    jobs.push(Job {
+                        bench: b,
+                        cell,
+                        flavor: f,
+                        cond: c,
+                        timing: t,
+                    });
+                }
+            }
+        }
+    }
+    r.runs.extend(run_jobs(cache, &jobs, log)?);
+    Ok(())
+}
+
+fn with_droop(vdd: f64) -> Vec<f64> {
+    [Some(vdd), pick::below(vdd)]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// Complete the candidates of `cells` at `ramp` until one passes.
+fn candidates(
+    tools: &Path,
+    cache: &mut Cache,
+    r: &mut Results,
+    cells: &[Cell],
+    ramp: f64,
+    log: Log,
+) -> Result<Option<Pick>, String> {
+    let (cheap, last) = match cells.split_last() {
+        Some((&Cell::Cswap, rest)) => (rest, Some(Cell::Cswap)),
+        _ => (cells, None),
+    };
+    let all = Cond::all();
+    let trap = |v: f64| Timing::new(v, ramp);
+    for (f, vdd) in pick::candidates(r, &cells[..1], ramp)
+        .into_iter()
+        .take(CANDIDATES)
+    {
+        let vdds = with_droop(vdd);
+        fill(tools, cache, r, f, &vdds, &all, cheap, &trap, log)?;
+        if let Some(c) = last
+            && pick::eligible(r, cheap, &all, f, vdd, ramp)
+        {
+            fill(tools, cache, r, f, &vdds, &all, &[c], &trap, log)?;
+        }
+        if let Some(p) = pick::best(r, cells, ramp) {
+            return Ok(Some(p));
+        }
+    }
+    Ok(pick::best(r, cells, ramp))
+}
+
+/// The leakage of `cell` at the pick `p`, TT 25 °C, into `r`.
+fn leak(
+    tools: &Path,
+    cache: &mut Cache,
+    r: &mut Results,
+    cell: Cell,
+    p: Pick,
+) -> Result<(), String> {
+    if r.leak
+        .iter()
+        .any(|l| (l.0, l.1, l.2) == (cell, p.flavor, p.vdd))
+    {
+        return Ok(());
+    }
+    let b = vf::bench(tools, cache, p.flavor, Cond::TYPICAL)?;
+    let k = format!("vf leak {} {} {}", cell.name(), p.flavor.lib(), p.vdd);
+    let l = cache.leak(&k, || s2lal_leakage::cell(b.tools(), &b.setup, cell, p.vdd))?;
+    r.leak.push((cell, p.flavor, p.vdd, l));
+    Ok(())
+}
+
+/// Run the selection `sel` (see [`Selection`]).
+pub fn run_all(
+    tools: &Path,
+    cache: &mut Cache,
+    sel: &Selection,
+    log: Log,
+) -> Result<Results, String> {
+    let mut r = Results::default();
+    let flavors = match sel {
+        Selection::Grid(fs) => fs.clone(),
+        _ => FLAVORS.to_vec(),
+    };
+    for f in flavors {
+        vf::run_grid(tools, cache, f, &mut r, log)?;
+    }
+    let ramps = match sel {
+        Selection::Grid(_) => return Ok(r),
+        Selection::Ramps(rs) => rs.clone(),
+        Selection::All => pick::PICK_RAMPS.to_vec(),
+    };
+    for &ramp in pick::PICK_RAMPS.iter().filter(|x| ramps.contains(x)) {
+        let Some(p) = candidates(tools, cache, &mut r, &pick::DATAPATH_CELLS, ramp, log)? else {
+            continue;
+        };
+        leak(tools, cache, &mut r, Cell::Buffer, p)?;
+        let h = |v: f64| harmonic(v, ramp);
+        let cells = &pick::DATAPATH_CELLS[..3];
+        fill(
+            tools,
+            cache,
+            &mut r,
+            p.flavor,
+            &[p.vdd],
+            &HARMONIC_CONDS,
+            cells,
+            &h,
+            log,
+        )?;
+    }
+    if ramps.contains(&LATCH_RAMP)
+        && let Some(p) = candidates(tools, cache, &mut r, &[Cell::Latch], LATCH_RAMP, log)?
+    {
+        leak(tools, cache, &mut r, Cell::Latch, p)?;
+    }
+    Ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tgate_sweep::TEMPS;
+
+    #[test]
+    fn selection_and_checks() {
+        assert!(HARMONIC_CONDS.iter().all(|c| Cond::all().contains(c)));
+        assert!(TEMPS.len() == 5 && pick::PICK_RAMPS.contains(&LATCH_RAMP));
+        assert_eq!(with_droop(0.4), [0.4]);
+        assert_eq!(with_droop(0.55), [0.55, 0.5]);
+        assert_eq!(harmonic(0.6, 1e-8).shape.label(), "N=9");
+        assert_eq!(pick::DATAPATH_CELLS.last(), Some(&Cell::Cswap));
+    }
+}

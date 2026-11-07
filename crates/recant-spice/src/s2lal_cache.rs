@@ -206,6 +206,18 @@ impl Cache {
         Ok(l)
     }
 
+    /// The reason a run `key` could not finish (a tool error, not a
+    /// result), if one was recorded.
+    pub fn error(&self, key: &str) -> Option<String> {
+        self.get("err", key).map(|v| v.join(" "))
+    }
+
+    /// Record why run `key` could not finish.
+    pub fn put_error(&mut self, key: &str, reason: &str) -> Result<(), String> {
+        let first = reason.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+        self.put("err", key, vec![clean(first)])
+    }
+
     /// The cached numbers `key` (RC flows, inverter leakage).
     pub fn numbers(
         &mut self,
@@ -271,6 +283,18 @@ mod tests {
             d.numbers("rc 1", || Err("no".into())).unwrap(),
             [0.1, 1.0 / 3.0]
         );
+        d.put_error("tg 1", "\nngspice: timestep too small\nmore")
+            .unwrap();
+        assert_eq!(
+            d.error("tg 1").as_deref(),
+            Some("ngspice: timestep too small")
+        );
+        let e = Cache::open(Some(path.clone())).unwrap();
+        assert_eq!(
+            e.error("tg 1").as_deref(),
+            Some("ngspice: timestep too small")
+        );
+        assert!(e.error("rc 1").is_none());
         let _ = std::fs::remove_file(&path);
     }
 }

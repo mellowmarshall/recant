@@ -1,7 +1,9 @@
 //! The Vdd × flavor benches of issue #16 on the calibrated ASAP7 cards:
 //! each flavor's bench carries its own cards (and SRAM's SS bench the SS
-//! cards), the buffer's slow-clock energy orders by threshold, and the
-//! clock arrives later through more T-gates in series and more fan-out.
+//! cards), each corner its own fitted shift, the swept temperature reaches
+//! every deck, the buffer's slow-clock energy orders by threshold, the
+//! clock arrives later through more T-gates in series and more fan-out,
+//! and the measurement window starts exactly at the bench's second pass.
 //!
 //! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
 //! default in `config/tools-dir`). Run with
@@ -9,11 +11,20 @@
 
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::Timing;
+use recant_spice::energy::{self, Table};
+use recant_spice::lal2::Family;
 use recant_spice::s2lal::Cell;
+use recant_spice::s2lal_bench;
 use recant_spice::s2lal_cache::Cache;
+use recant_spice::s2lal_checks::TRACK_SAMPLES;
 use recant_spice::s2lal_load::Fanout;
 use recant_spice::vdd_flavor::{self, Cond};
 use recant_spice::vdd_flavor_chain::{self as chain, Chain};
+use recant_spice::vdd_flavor_runs::{window_from, window_of};
+
+fn cond(corner: &'static str, temp: f64) -> Cond {
+    Cond { corner, temp }
+}
 
 /// Each flavor's bench has its own models and corner, and at 0.5 V with
 /// 100 ns ramps (1 MHz, leakage-dominated) the buffer's energy per
@@ -94,4 +105,121 @@ fn chain_lag_grows_with_depth_and_fanout() {
     assert!(n.windows(2).all(|w| w[1] > w[0]), "{n:?}");
     let slow = run(3, 1, 100e-9);
     assert!(slow.loss < 0.01, "{slow:?}");
+}
+
+/// Each corner of a flavor with a Liberty file there runs with the shift
+/// fitted at that corner (LVT SS differs from LVT TT); SRAM, with only a
+/// TT file, runs its SS cards with the TT shift.
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
+fn each_corner_has_its_own_fitted_shift() {
+    let t = asap7::tools_dir();
+    let mut cache = Cache::open(None).unwrap();
+    let b =
+        |cache: &mut Cache, f, corner| vdd_flavor::bench(&t, cache, f, cond(corner, 25.0)).unwrap();
+    assert_eq!(vdd_flavor::fit_corner(&t, Flavor::Lvt, "SS"), "SS");
+    assert_eq!(vdd_flavor::fit_corner(&t, Flavor::Sram, "SS"), "TT");
+    let (lvt_tt, lvt_ss) = (
+        b(&mut cache, Flavor::Lvt, "TT"),
+        b(&mut cache, Flavor::Lvt, "SS"),
+    );
+    eprintln!(
+        "LVT shifts: TT {:?}, SS {:?}",
+        lvt_tt.tg.shift, lvt_ss.tg.shift
+    );
+    assert_ne!(lvt_tt.tg.shift, lvt_ss.tg.shift);
+    assert_eq!(lvt_ss.tg.case.corner(), "SS");
+    let (sram_tt, sram_ss) = (
+        b(&mut cache, Flavor::Sram, "TT"),
+        b(&mut cache, Flavor::Sram, "SS"),
+    );
+    assert_eq!(sram_tt.tg.shift, sram_ss.tg.shift);
+    assert_eq!(sram_ss.tg.case.corner(), "SS");
+}
+
+/// The swept temperature reaches the T-gate sweep, the threshold run and
+/// the chain deck: on the same cards (LVT TT), −40 °C and 125 °C give
+/// different figures.
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
+fn the_swept_temperature_reaches_every_deck() {
+    let t = asap7::tools_dir();
+    let mut cache = Cache::open(None).unwrap();
+    let (cold, hot) = (cond("TT", -40.0), cond("TT", 125.0));
+    let bc = vdd_flavor::bench(&t, &mut cache, Flavor::Lvt, cold).unwrap();
+    let bh = vdd_flavor::bench(&t, &mut cache, Flavor::Lvt, hot).unwrap();
+    assert_eq!((bc.setup.temp, bh.setup.temp), (-40.0, 125.0));
+    let differ = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(x, y)| (x / y - 1.0).abs() > 1e-3);
+    let (tc, th) = (
+        vdd_flavor::tgate_figures(&bc, cold, 0.5).unwrap(),
+        vdd_flavor::tgate_figures(&bh, hot, 0.5).unwrap(),
+    );
+    assert!(differ(&tc, &th), "{tc:?} {th:?}");
+    let (vc, vh) = (
+        vdd_flavor::thresholds(&bc, cold).unwrap(),
+        vdd_flavor::thresholds(&bh, hot).unwrap(),
+    );
+    assert!(differ(&vc, &vh) && vc[0] > vh[0], "{vc:?} {vh:?}");
+    let ch = Chain {
+        depth: 2,
+        fanout: 1,
+    };
+    let tm = Timing::new(0.5, 1e-9);
+    let (ac, ah) = (
+        vdd_flavor::chain_arrival(&bc, cold, ch, &tm).unwrap(),
+        vdd_flavor::chain_arrival(&bh, hot, ch, &tm).unwrap(),
+    );
+    assert!(differ(&[ac.lag], &[ah.lag]), "{ac:?} {ah:?}");
+}
+
+/// `tab` with a point at time `x` where every column is interpolated and
+/// `node` is `v`.
+fn with_point(tab: &Table, x: f64, node: &str, v: f64) -> Table {
+    let time = &tab["time"];
+    let i = time.iter().position(|&y| y >= x).unwrap();
+    let mut out = tab.clone();
+    for (k, col) in out.iter_mut() {
+        let value = if k == node {
+            v
+        } else {
+            energy::interp(time, &tab[k], x)
+        };
+        if time[i] == x {
+            col[i] = value;
+        } else {
+            col.insert(i, value);
+        }
+    }
+    out
+}
+
+/// On a real waveform (SRAM SS −40 °C, 0.70 V, latch pair at 1 MHz: the
+/// largest DC start offset), the window value leaves out the start, and
+/// the cut is exactly at the second pass: a spike at `ops·cycle` counts,
+/// one a sample earlier does not. Observed 2026-11-06: whole run 7.2%,
+/// window under 1%.
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
+fn the_window_starts_exactly_at_the_second_pass() {
+    let tools = asap7::tools_dir();
+    let mut cache = Cache::open(None).unwrap();
+    let b = vdd_flavor::bench(&tools, &mut cache, Flavor::Sram, cond("SS", -40.0)).unwrap();
+    let t = Timing::new(0.7, 100e-9);
+    let s = b.setup.with_fanout(Fanout::Buffer);
+    let d = s2lal_bench::deck(&s, Cell::Latch, &t, false, false);
+    let (o, tab) = s2lal_bench::run_deck_with(b.tools(), &s, Cell::Latch, &t, &d, &[]).unwrap();
+    let win = |tab: &Table| window_of(tab, Family::Lal2, Cell::Latch, &t, &d.pattern).unwrap();
+    let w = win(&tab);
+    let whole = o.track.as_ref().unwrap().0;
+    eprintln!("whole run {whole}, window {w}");
+    assert!(whole > 0.05 && w < 0.5 * whole, "{whole} {w}");
+    let cut = window_from(d.pattern.len(), &t);
+    assert!((cut - d.pattern.len() as f64 * t.cycle()).abs() < 1e-18);
+    let node = format!(
+        "v({})",
+        Family::Lal2.wires(Cell::Latch.outputs()[0], 0)[0].0
+    );
+    let dt = t.tick() / TRACK_SAMPLES as f64;
+    assert!(win(&with_point(&tab, cut, &node, 10.0 * t.vdd)) > 9.0);
+    assert_eq!(win(&with_point(&tab, cut - dt, &node, 10.0 * t.vdd)), w);
 }

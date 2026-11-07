@@ -1,4 +1,4 @@
-//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [FLAVOR]` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
+//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
 //!
 //! Runs the S2LAL slice-1 checks and the energy-vs-ramp sweep of issue #88
 //! (see `recant_spice::s2lal_sweep`), one ngspice run at a time, and writes
@@ -9,9 +9,12 @@
 //! harmonic clocks, the waveform/crowbar loss) and writes
 //! `recant_spice::lal2_report`. `--vdd-flavor` runs the Vdd × flavor sweep
 //! of issue #16 (`recant_spice::vdd_flavor`) and writes
-//! `recant_spice::vdd_flavor_report`; with FLAVOR it runs only that
-//! flavor's grid into the cache and writes no report (run the flavors in
-//! parallel, each into its own cache, then join the caches). `--point`
+//! `recant_spice::vdd_flavor_report`. SEL splits it across processes
+//! (`recant_spice::vdd_flavor_candidates::Selection`): a comma list of
+//! flavors runs only their grid; a comma list of ramps (seconds) runs the
+//! candidates of those clocks from a cache holding the whole grid. Each
+//! process writes its own cache; join them, then run once without SEL for
+//! the report. `--point`
 //! runs one cell and prints its result. Needs the tools of
 //! `scripts/spice/setup.sh` (`RECANT_TOOLS`, default in
 //! `config/tools-dir`). Exits 1 if a check fails.
@@ -28,9 +31,10 @@ use recant_spice::s2lal_cache::Cache;
 use recant_spice::s2lal_load::Fanout;
 use recant_spice::s2lal_report;
 use recant_spice::s2lal_sweep::{self, Bench};
-use recant_spice::{lal2_report, lal2_sweep, vdd_flavor, vdd_flavor_report};
+use recant_spice::vdd_flavor_candidates::{self, Selection};
+use recant_spice::{lal2_report, lal2_sweep, vdd_flavor_report};
 
-const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [FLAVOR] | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
+const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -126,16 +130,24 @@ fn slice2(path: &str, cache: Option<&String>) -> Result<bool, String> {
     Ok(lal2_report::functional_pass(&r))
 }
 
-fn vdd_flavor(path: &str, cache: &str, only: Option<&String>) -> Result<bool, String> {
+fn vdd_flavor(path: &str, cache: &str, sel: Option<&String>) -> Result<bool, String> {
     let mut c = Cache::open(Some(PathBuf::from(cache)))?;
     eprintln!("{} cached results", c.len());
-    let flavors = match only {
-        Some(f) => vec![flavor(f)?],
-        None => vdd_flavor::FLAVORS.to_vec(),
+    let sel = match sel {
+        None => Selection::All,
+        Some(s) => {
+            let items: Vec<&str> = s.split(',').collect();
+            match items.iter().map(|x| x.parse::<f64>()).collect() {
+                Ok(ramps) => Selection::Ramps(ramps),
+                Err(_) => {
+                    Selection::Grid(items.iter().map(|x| flavor(x)).collect::<Result<_, _>>()?)
+                }
+            }
+        }
     };
     let log = |line: &str| eprintln!("{line}");
-    let r = vdd_flavor::run_all(&asap7::tools_dir(), &mut c, &flavors, &log)?;
-    if only.is_some() {
+    let r = vdd_flavor_candidates::run_all(&asap7::tools_dir(), &mut c, &sel, &log)?;
+    if sel != Selection::All {
         return Ok(true);
     }
     std::fs::write(path, vdd_flavor_report::render(&r)).map_err(|e| format!("{path}: {e}"))?;

@@ -53,10 +53,7 @@ impl Fanout {
 /// The 1-fin gate capacitance (F) for `flavor` from the INVx1 pin
 /// capacitance in the tools directory `t`, for INVx1 devices of `nfin` fins.
 pub fn gate_cap(t: &Path, flavor: Flavor, nfin: u32) -> Result<f64, String> {
-    let path = t.join(format!(
-        "asap7-lib/asap7sc7p5t_INVBUF_{}_TT_nldm_220122.lib",
-        flavor.lib()
-    ));
+    let path = crate::asap7::liberty_path(t, flavor, "TT");
     let lib = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     gate_cap_from_lib(&lib, flavor, nfin)
 }

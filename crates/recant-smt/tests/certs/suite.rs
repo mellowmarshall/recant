@@ -542,10 +542,6 @@ fn runs_as_native(x: &Accepted, c: &Checked, p: &recant_backend::Compiled) {
     });
 }
 
-/// The accepted algorithms `--opt` is not run on, with the reason. Each
-/// must be accepted (the test fails on a stale entry).
-const NOT_OPTIMIZED: &[(&str, &str)] = &[];
-
 /// The accepted algorithm whose `--opt` run has a test of its own, so the
 /// suite's other programs run in parallel with it (#194): its pipeline
 /// alone takes most of the whole run.
@@ -570,24 +566,17 @@ fn suite_op_counts_with_and_without_opt_alone() {
 /// printed as a table; every changed block proved against its original
 /// (`rewrite`) or, when Z3 does not decide it within its limits, listed
 /// (`--opt` with Z3 would refuse that rewrite); never refuted. Both
-/// programs run as native code. Not on the [`NOT_OPTIMIZED`] algorithms.
-/// The two tests' parts are every accepted algorithm, each once.
+/// programs run as native code. The two tests' parts are every accepted
+/// algorithm, each once, and each part prints a row for every algorithm
+/// in it: none is skipped (modexp16 was until #282).
 fn op_counts(part: fn(&str) -> bool) {
     let all = accepted();
     assert!(
         all.iter().any(|x| x.algo.path == OPT_ALONE),
         "{OPT_ALONE}: not accepted"
     );
-    for (p, why) in NOT_OPTIMIZED {
-        assert!(all.iter().any(|x| x.algo.path == *p), "{p}: not accepted");
-        println!("suite-opt: not optimized: {p}: {why}");
-    }
     let z3 = z3();
-    let listed = |x: &&Accepted| NOT_OPTIMIZED.iter().any(|(p, _)| *p == x.algo.path);
-    let these: Vec<&Accepted> = all
-        .iter()
-        .filter(|x| !listed(x) && part(x.algo.path))
-        .collect();
+    let these: Vec<&Accepted> = all.iter().filter(|x| part(x.algo.path)).collect();
     // the algorithms at once (#218: run one by one, they were the solver
     // suite's last test); the rows printed in the table's order
     let one = |x: &&Accepted| {
@@ -633,6 +622,11 @@ fn op_counts(part: fn(&str) -> bool) {
     let parts = recant_smt::cert_par::each(&order, |&i| one(&these[i]));
     let mut rows: Vec<_> = order.into_iter().zip(parts).collect();
     rows.sort_by_key(|(i, _)| *i);
+    let in_part = algos()
+        .iter()
+        .filter(|a| a.expect == Expect::Lifts && part(a.path))
+        .count();
+    assert_eq!(rows.len(), in_part, "a row for every accepted algorithm");
     let (mut sums, mut undecided) = ([0usize; 4], Vec::new());
     println!("| algorithm | R-MIR ops | PISA-T instructions |");
     println!("|---|---|---|");

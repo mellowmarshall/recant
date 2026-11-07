@@ -41,7 +41,9 @@
 //!   `WINDOW` cycles to `VCD` and stop (a `HASH` line).
 //!
 //! Every run first prints the FNV-1a hash of the memory it loaded (an
-//! `IMAGE` line), which ties the run to a firmware image.
+//! `IMAGE` line), which ties the run to a firmware image; a gate-level
+//! compile with `NETLIST` also prints the netlist key it was compiled
+//! with ([`crate::provenance`]).
 //!
 //! The core fetches one instruction more than it retires for each taken
 //! branch, so the retired count comes from the RTL run; the gate-level run
@@ -144,6 +146,9 @@ module tb;
 `endif
     for (i = 0; i < WORDS; i = i + 1) image_hash = (image_hash ^ {32'b0, mem[i]}) * 64'h100000001b3;
     $display("IMAGE hash=%h", image_hash);
+`ifdef NETLIST
+    $display("NETLIST hash=%h", `NETLIST);
+`endif
 `ifdef CKPT
     if ($value$plusargs("ckpts=%d", ckpts) && ckpts > 0) begin
       if (!$value$plusargs("ckpt=%s", path)) begin $display("ERROR no +ckpt="); $finish; end

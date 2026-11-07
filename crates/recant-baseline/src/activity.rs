@@ -1,0 +1,171 @@
+//! The power step's outputs (#276). For one gate-level run, OpenSTA's
+//! power report on the run's VCD ([`POWER`]) and the toggle counts of the
+//! same VCD ([`TOGGLES`]), each stamped with the netlist key
+//! ([`crate::provenance`]) of the netlist the run simulated; the VCD is
+//! deleted once both are written (a timed VCD of a full run is gigabytes).
+//! The report step reads a run back through [`read`], which refuses a
+//! log, report or toggle file made on another netlist.
+
+use crate::design::Gating;
+use crate::flow::{Flow, mkdir, write};
+use crate::netlist::ClockTree;
+use crate::reports::Power;
+use crate::vcd::Toggles;
+use crate::{pnr, provenance, vcd};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+/// The power report, in the run's power directory.
+pub const POWER: &str = "power.rpt";
+/// The toggle counts of the run's VCD, in its power directory.
+pub const TOGGLES: &str = "toggles.txt";
+
+/// What the power step needs of design `g`, read once per step: the
+/// clock network of its netlist (the toggle counts' clock nets) and its
+/// netlist key.
+pub struct Design {
+    /// The design option.
+    pub gating: Gating,
+    /// The clock network of the routed netlist.
+    pub clock: ClockTree,
+    /// [`provenance::current`] of the design.
+    pub key: u64,
+}
+
+impl Design {
+    /// Read design `g` of `flow`.
+    pub fn read(flow: &Flow, g: Gating) -> Result<Self, String> {
+        let netlist = flow.design_dir(g, "pnr").join(pnr::files::NETLIST);
+        let text =
+            std::fs::read_to_string(&netlist).map_err(|e| format!("{}: {e}", netlist.display()))?;
+        Ok(Design {
+            gating: g,
+            clock: ClockTree::trace(&text)?,
+            key: provenance::current(flow, g)?,
+        })
+    }
+}
+
+impl Flow {
+    /// The power analysis of the run whose output is `log` and `vcd`, in
+    /// `dir`: refused unless the run simulated design `d`'s current
+    /// netlist; then the stamped report and toggle counts, and the VCD
+    /// deleted.
+    pub(crate) fn power_of(
+        &self,
+        d: &Design,
+        (log, vcd): (&Path, &Path),
+        dir: &Path,
+    ) -> Result<(), String> {
+        let text = std::fs::read_to_string(log).map_err(|e| format!("{}: {e}", log.display()))?;
+        provenance::check(log, &text, d.key)?;
+        let dir = mkdir(dir)?;
+        let libs = self.libs();
+        let refs: Vec<&Path> = libs.iter().map(PathBuf::as_path).collect();
+        write(
+            &dir.join("power.tcl"),
+            &pnr::power_script(&self.design_dir(d.gating, "pnr"), &refs, vcd, &dir),
+        )?;
+        let mut c = self.tools.openroad();
+        c.arg("power.tcl").current_dir(&dir);
+        crate::flow::run(c, &dir.join("power.log"))?;
+        let report = dir.join(POWER);
+        let power =
+            std::fs::read_to_string(&report).map_err(|e| format!("{}: {e}", report.display()))?;
+        Power::parse(&power).map_err(|e| format!("{}: {e}", report.display()))?;
+        let stamp = provenance::line(d.key);
+        write(&report, &format!("{stamp}\n{power}"))?;
+        let file = std::fs::File::open(vcd).map_err(|e| format!("{}: {e}", vcd.display()))?;
+        let toggles = vcd::count(std::io::BufReader::new(file), &["tb", "dut"], &|n| {
+            d.clock.is_clock(n)
+        })
+        .map_err(|e| format!("{}: {e}", vcd.display()))?;
+        write(
+            &dir.join(TOGGLES),
+            &format!("{stamp}\n{}", toggles_text(&toggles)),
+        )?;
+        std::fs::remove_file(vcd).map_err(|e| format!("{}: {e}", vcd.display()))
+    }
+}
+
+/// The toggle counts as text, one quantity per line (each clock net's
+/// count as `clock NAME N`, by name); [`parse_toggles`] reads it back.
+pub fn toggles_text(t: &Toggles) -> String {
+    let mut s = String::new();
+    let _ = writeln!(s, "data_nets {}", t.data_nets);
+    let _ = writeln!(s, "data_toggles {}", t.data_toggles);
+    let _ = writeln!(s, "clock_nets {}", t.clock_nets);
+    let _ = writeln!(s, "clock_toggles {}", t.clock_toggles);
+    let _ = writeln!(s, "time {} {}", t.time.0, t.time.1);
+    let _ = writeln!(s, "timescale_s {:?}", t.timescale_s);
+    let mut nets: Vec<_> = t.clock_by_net.iter().collect();
+    nets.sort();
+    for (n, c) in nets {
+        let _ = writeln!(s, "clock {n} {c}");
+    }
+    s
+}
+
+/// The toggle counts of a [`toggles_text`]; the [`provenance`] line is
+/// skipped, and every quantity must be present.
+pub fn parse_toggles(text: &str) -> Result<Toggles, String> {
+    let mut t = Toggles::default();
+    let mut seen = Vec::new();
+    for l in text.lines().filter(|l| !l.starts_with(provenance::WORD)) {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        let num = |i: usize| -> Result<u64, String> {
+            f.get(i)
+                .and_then(|x| x.parse().ok())
+                .ok_or(format!("toggles line {l:?}"))
+        };
+        match f.first().copied() {
+            Some("data_nets") => t.data_nets = num(1)?,
+            Some("data_toggles") => t.data_toggles = num(1)?,
+            Some("clock_nets") => t.clock_nets = num(1)?,
+            Some("clock_toggles") => t.clock_toggles = num(1)?,
+            Some("time") => t.time = (num(1)?, num(2)?),
+            Some("timescale_s") => {
+                t.timescale_s = f
+                    .get(1)
+                    .and_then(|x| x.parse().ok())
+                    .ok_or(format!("toggles line {l:?}"))?;
+            }
+            Some("clock") => {
+                let name = f.get(1).ok_or(format!("toggles line {l:?}"))?;
+                t.clock_by_net.insert((*name).to_string(), num(2)?);
+                continue;
+            }
+            _ => return Err(format!("toggles line {l:?}")),
+        }
+        seen.push(f[0]);
+    }
+    for q in [
+        "data_nets",
+        "data_toggles",
+        "clock_nets",
+        "clock_toggles",
+        "time",
+        "timescale_s",
+    ] {
+        if !seen.contains(&q) {
+            return Err(format!("toggles: no {q}"));
+        }
+    }
+    Ok(t)
+}
+
+/// One run read back: its log, power report and toggle counts, each
+/// [`provenance::check`]ed against `current` (the design's netlist key).
+pub fn read(log: &Path, dir: &Path, current: u64) -> Result<(String, Power, Toggles), String> {
+    let get = |p: &Path| -> Result<String, String> {
+        let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        provenance::check(p, &text, current)?;
+        Ok(text)
+    };
+    let text = get(log)?;
+    let power = Power::parse(&get(&dir.join(POWER))?)
+        .map_err(|e| format!("{}: {e}", dir.join(POWER).display()))?;
+    let toggles = parse_toggles(&get(&dir.join(TOGGLES))?)
+        .map_err(|e| format!("{}: {e}", dir.join(TOGGLES).display()))?;
+    Ok((text, power, toggles))
+}

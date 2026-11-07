@@ -1,11 +1,11 @@
 //! Sampled runs in the summary (#272): each window of each sampled
-//! workload read, checked against the RTL run, and combined into the
-//! whole-run estimate ([`crate::sample`]); and their Markdown tables.
+//! workload read, timed and with zero delays (#276), checked against the
+//! RTL run, and combined into the whole-run estimates
+//! ([`crate::sample`]); and their Markdown tables.
 
 use crate::design::Gating;
 use crate::energy::Run;
-use crate::flow::{Flow, err_log};
-use crate::reports::Power;
+use crate::flow::{Flow, GATE_RUNS, err_log};
 use crate::sample::{self, HashLine};
 use crate::sim::SimRun;
 use crate::summary::{DesignSummary, Summary};
@@ -18,7 +18,7 @@ fn read(p: &Path) -> Result<String, String> {
 }
 
 /// One measured window.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct WindowRun {
     /// The window's `HASH` line.
     pub hash: HashLine,
@@ -37,20 +37,25 @@ pub struct SampledRuns {
     pub planned: u64,
     /// The RTL run's `HASH` lines, one per checkpoint.
     pub rtl_hashes: Vec<HashLine>,
-    /// The windows, in checkpoint order.
+    /// The timed windows, in checkpoint order.
     pub windows: Vec<WindowRun>,
-    /// The whole-run estimate ([`sample::estimate`]); `None` when the
-    /// windows are not the schedule's.
+    /// The whole-run estimate ([`sample::estimate`]) from the timed
+    /// windows; `None` when the windows are not the schedule's.
     pub estimate: Option<Run>,
+    /// The zero-delay windows, resumed from the same checkpoints.
+    pub zero: Vec<WindowRun>,
+    /// The estimate from the zero-delay windows.
+    pub zero_estimate: Option<Run>,
 }
 
 /// The sampled workloads of `flow` on design `g`, whose RTL runs are
-/// `rtl`, with each window VCD's toggles from `toggles_of`.
+/// `rtl`; every window's log, power report and toggle counts must carry
+/// the design's netlist key `key` ([`crate::activity::read`]).
 pub fn read_all(
     flow: &Flow,
     g: Gating,
+    key: u64,
     rtl: &[(usize, SimRun)],
-    toggles_of: &dyn Fn(&Path) -> Result<crate::vcd::Toggles, String>,
 ) -> Result<Vec<SampledRuns>, String> {
     let mut out = Vec::new();
     for (w, n) in flow.sampled_workloads() {
@@ -59,47 +64,48 @@ pub fn read_all(
         };
         let planned = flow.plan(w).map_or(0, |(c, _)| c);
         let rtl_hashes = HashLine::parse_all(&read(&flow.rtl_log(w))?)?;
-        let mut windows = Vec::new();
+        let mut runs: Vec<Vec<WindowRun>> = vec![Vec::new(); GATE_RUNS.len()];
         for k in 0..n {
             let dir = flow.window_dir(g, w, k);
-            let log = dir.join(windows::LOG);
-            let text = read(&log)?;
-            let hash = match HashLine::parse_all(&text)?.as_slice() {
-                [h] => h.clone(),
-                l => return Err(format!("{}: {} HASH lines", log.display(), l.len())),
-            };
-            let power = Power::parse(&read(&dir.join("power").join("power.rpt"))?)?;
-            let toggles = toggles_of(&dir.join(windows::VCD))?;
-            let messages = crate::sdf::sdf_messages(&(text + &read(&err_log(&log))?));
-            windows.push(WindowRun {
-                hash,
-                run: Run {
-                    power,
-                    toggles,
-                    cycles: sample::WINDOW_CYCLES,
-                    retired: 0,
-                },
-                messages,
-            });
+            for ((name, _), windows) in GATE_RUNS.iter().zip(&mut runs) {
+                let log = dir.join(windows::log(name));
+                let (text, power, toggles) =
+                    crate::activity::read(&log, &dir.join("power").join(name), key)?;
+                let hash = match HashLine::parse_all(&text)?.as_slice() {
+                    [h] => h.clone(),
+                    l => return Err(format!("{}: {} HASH lines", log.display(), l.len())),
+                };
+                let messages = crate::sdf::sdf_messages(&(text + &read(&err_log(&log))?));
+                windows.push(WindowRun {
+                    hash,
+                    run: Run {
+                        power,
+                        toggles,
+                        cycles: sample::WINDOW_CYCLES,
+                        retired: 0,
+                    },
+                    messages,
+                });
+            }
         }
-        let runs: Vec<Run> = windows.iter().map(|x| x.run.clone()).collect();
+        let estimate = |windows: &[WindowRun]| {
+            let runs: Vec<Run> = windows.iter().map(|x| x.run.clone()).collect();
+            sample::estimate(&runs, r.cycles, r.retired)
+        };
+        let [windows, zero]: [Vec<WindowRun>; 2] = runs
+            .try_into()
+            .map_err(|_| "two gate-level runs per window".to_string())?;
         out.push(SampledRuns {
             workload: w,
             planned,
             rtl_hashes,
-            estimate: sample::estimate(&runs, r.cycles, r.retired),
+            estimate: estimate(&windows),
+            zero_estimate: estimate(&zero),
             windows,
+            zero,
         });
     }
     Ok(out)
-}
-
-/// The window VCDs of the sampled workloads of `flow` on design `g`.
-pub fn vcd_paths(flow: &Flow, g: Gating) -> Vec<std::path::PathBuf> {
-    flow.sampled_workloads()
-        .into_iter()
-        .flat_map(|(w, n)| (0..n).map(move |k| flow.window_dir(g, w, k).join(windows::VCD)))
-        .collect()
 }
 
 /// The checks that tie a sampled workload's windows to its RTL run and
@@ -181,10 +187,11 @@ pub fn stratum_failures(at: &str, cycles: u64, rtl_hashes: &[HashLine]) -> Vec<S
     f
 }
 
-/// Every check of a sampled workload on design `d`: its trajectory
-/// ([`trajectory_failures`]), and each window's power report, VCD span,
-/// clock nets (`clock_nets` traced) and Icarus messages (`interconnects`
-/// SDF entries).
+/// Every check of a sampled workload on design `d`, for its timed and
+/// its zero-delay windows: their trajectory ([`trajectory_failures`]),
+/// and each window's power report, VCD span, clock nets and Icarus
+/// messages ([`window_failures`]); and that the timed estimate toggled
+/// more than the zero-delay one ([`crate::glitch::failure`]).
 pub fn failures(
     d: &DesignSummary,
     s: &SampledRuns,
@@ -193,53 +200,70 @@ pub fn failures(
     f: &mut Vec<String>,
 ) {
     let at = format!("{} {} sampled", d.gating.name(), suite::NAMES[s.workload]);
-    let hashes: Vec<HashLine> = s.windows.iter().map(|w| w.hash.clone()).collect();
-    f.extend(trajectory_failures(
-        &at,
-        rtl,
-        golden,
-        (s.planned, &s.rtl_hashes),
-        &hashes,
-    ));
+    for ((name, timed), windows) in GATE_RUNS.iter().zip([&s.windows, &s.zero]) {
+        let at = format!("{at} {name}");
+        let hashes: Vec<HashLine> = windows.iter().map(|w| w.hash.clone()).collect();
+        f.extend(trajectory_failures(
+            &at,
+            rtl,
+            golden,
+            (s.planned, &s.rtl_hashes),
+            &hashes,
+        ));
+        for (k, w) in windows.iter().enumerate() {
+            window_failures(d, &format!("{at} window {k}"), w, *timed, f);
+        }
+    }
+    match (&s.estimate, &s.zero_estimate) {
+        (Some(t), Some(z)) => f.extend(crate::glitch::failure(&at, t, z)),
+        _ => f.push(format!("{at}: no estimate")),
+    }
+}
+
+/// The checks of one window (`at` names it) on design `d`: VCD span,
+/// clock nets (as many as traced), power groups and reconciliation, and
+/// Icarus messages (`timed`: the allowed SDF messages only, for the
+/// design's SDF interconnect entries; zero-delay: none).
+fn window_failures(d: &DesignSummary, at: &str, w: &WindowRun, timed: bool, f: &mut Vec<String>) {
     let nets = d.clock.nets.len() as u64;
-    for (k, w) in s.windows.iter().enumerate() {
-        let at = format!("{at} window {k}");
-        let periods = w.run.periods();
-        if (periods - sample::WINDOW_CYCLES as f64).abs() > 0.01 {
-            f.push(format!(
-                "{at}: VCD spans {periods:.3} periods, not {}",
-                sample::WINDOW_CYCLES
-            ));
+    let periods = w.run.periods();
+    if (periods - sample::WINDOW_CYCLES as f64).abs() > 0.01 {
+        f.push(format!(
+            "{at}: VCD spans {periods:.3} periods, not {}",
+            sample::WINDOW_CYCLES
+        ));
+    }
+    if w.run.toggles.clock_nets != nets {
+        f.push(format!(
+            "{at}: {} clock nets in the VCD, {nets} traced",
+            w.run.toggles.clock_nets
+        ));
+    }
+    for g in ["Sequential", "Combinational", "Clock"] {
+        if w.run.power.group(g).is_none() {
+            f.push(format!("{at}: no {g} group in the power report"));
         }
-        if w.run.toggles.clock_nets != nets {
-            f.push(format!(
-                "{at}: {} clock nets in the VCD, {nets} traced",
-                w.run.toggles.clock_nets
-            ));
-        }
-        for g in ["Sequential", "Combinational", "Clock"] {
-            if w.run.power.group(g).is_none() {
-                f.push(format!("{at}: no {g} group in the power report"));
-            }
-        }
-        let err = w.run.power.reconcile_error();
-        if err > 1e-4 {
-            f.push(format!(
-                "{at}: power report does not reconcile: {err:.2e} relative"
-            ));
-        }
+    }
+    let err = w.run.power.reconcile_error();
+    if err > 1e-4 {
+        f.push(format!(
+            "{at}: power report does not reconcile: {err:.2e} relative"
+        ));
+    }
+    if timed {
         for m in crate::sdf::sdf_rejects(&w.messages, d.interconnects) {
             f.push(format!("{at}: Icarus message not allowed: {m}"));
         }
-    }
-    if s.estimate.is_none() {
-        f.push(format!("{at}: no estimate"));
+    } else {
+        for (msg, n) in &w.messages {
+            f.push(format!("{at}: {n} x {msg:?}"));
+        }
     }
 }
 
 /// The sampled workloads' table, and the validation table of those that
 /// also have a full timed run.
-pub fn sections(s: &mut String, all: &Summary) {
+pub fn sections<'a>(s: &mut String, all: &'a Summary) {
     for d in &all.designs {
         if d.sampled.is_empty() {
             continue;
@@ -274,12 +298,14 @@ pub fn sections(s: &mut String, all: &Summary) {
             .sampled
             .iter()
             .filter_map(|x| {
-                let full = d
-                    .runs
-                    .iter()
-                    .find(|r| r.workload == x.workload)?
-                    .get("sdf")?;
-                Some((x.workload, &full.run, x.estimate.as_ref()?))
+                let full = d.runs.iter().find(|r| r.workload == x.workload)?;
+                let pair =
+                    |name: &str, e: &'a Option<Run>| Some((&full.get(name)?.run, e.as_ref()?));
+                Some((
+                    x.workload,
+                    pair("sdf", &x.estimate)?,
+                    pair("zero", &x.zero_estimate),
+                ))
             })
             .collect();
         if validated.is_empty() {
@@ -287,14 +313,21 @@ pub fn sections(s: &mut String, all: &Summary) {
         }
         let _ = writeln!(
             s,
-            "\n## Sampling validation: {} (sampled estimate vs full timed run)\n\n| workload | energy/run full (nJ) | sampled (nJ) | error | pJ/instr full | sampled | error | α_CMOS full | sampled | error |\n|---|---|---|---|---|---|---|---|---|---|",
+            "\n## Sampling validation: {} (sampled estimate vs full timed run)\n\nGlitch share: as in \"Glitch share\" below; its error is the difference, in percentage points.\n\n| workload | energy/run full (nJ) | sampled (nJ) | error | pJ/instr full | sampled | error | α_CMOS full | sampled | error | glitch share full | sampled | error |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|",
             d.gating.name()
         );
         let pct = |a: f64, b: f64| format!("{:+.2} %", (a / b - 1.0) * 100.0);
-        for (w, full, e) in validated {
+        for (w, (full, e), zero) in validated {
+            let glitch = zero.map_or("- | - | -".into(), |(fz, ez)| {
+                let (a, b) = (
+                    crate::glitch::share(full, fz) * 100.0,
+                    crate::glitch::share(e, ez) * 100.0,
+                );
+                format!("{a:.2} % | {b:.2} % | {:+.2} pp", b - a)
+            });
             let _ = writeln!(
                 s,
-                "| {} | {:.3} | {:.3} | {} | {:.2} | {:.2} | {} | {:.5} | {:.5} | {} |",
+                "| {} | {:.3} | {:.3} | {} | {:.2} | {:.2} | {} | {:.5} | {:.5} | {} | {glitch} |",
                 suite::NAMES[w],
                 full.energy() * 1e9,
                 e.energy() * 1e9,

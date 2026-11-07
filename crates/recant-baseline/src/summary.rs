@@ -7,17 +7,19 @@
 //! gated design gates flops and the ungated one none; each power report
 //! reconciles (the groups sum to the total, and each row's components to
 //! its total); the timed runs read their delays. Timing closure is
-//! reported as found, met or not.
+//! reported as found, met or not. Reading refuses a gate-level log, power
+//! report or toggle file made on another netlist than the current
+//! place-and-route output ([`crate::provenance`]).
 
 use crate::design::Gating;
 use crate::energy::Run;
 use crate::flow::{Flow, GATE_RUNS, err_log};
 use crate::mix::{self, Class, Mix};
 use crate::netlist::ClockTree;
-use crate::reports::{self, Power, Slack};
+use crate::reports::{self, Slack};
 use crate::sample_report::SampledRuns;
 use crate::sim::SimRun;
-use crate::{pnr, sample, sdf, spef, suite, vcd, workload};
+use crate::{pnr, sample, sdf, spef, suite, workload};
 use std::path::Path;
 
 fn read(p: &Path) -> Result<String, String> {
@@ -203,32 +205,16 @@ impl DesignSummary {
         let pnr_dir = flow.design_dir(g, "pnr");
         let gate_dir = flow.design_dir(g, "gate");
         let clock = ClockTree::trace(&read(&pnr_dir.join(pnr::files::NETLIST))?)?;
-        let is_clock = |n: &str| clock.is_clock(n);
-        // every VCD of this design first, read in parallel
-        let mut paths = Vec::new();
-        for (w, _) in rtl.iter().filter(|(_, r)| mix::gate_level(r.cycles)) {
-            for (name, _) in GATE_RUNS {
-                paths.push(flow.run_dir(g, *w).join(format!("gate_{name}.vcd")));
-            }
-        }
-        paths.extend(crate::sample_report::vcd_paths(flow, g));
-        let toggles = vcd::count_files(&paths, flow.jobs, &is_clock)?;
-        let toggles_of = |p: &Path| {
-            toggles
-                .get(p)
-                .cloned()
-                .ok_or(format!("{}: not read", p.display()))
-        };
+        let key = crate::provenance::current(flow, g)?;
         let mut runs = Vec::new();
         for (w, rtl) in rtl.iter().filter(|(_, r)| mix::gate_level(r.cycles)) {
             let dir = flow.run_dir(g, *w);
             let mut gate = Vec::new();
             for (name, _) in GATE_RUNS {
                 let log = dir.join(format!("gate_{name}.log"));
-                let text = read(&log)?;
+                let (text, power, toggles) =
+                    crate::activity::read(&log, &dir.join("power").join(name), key)?;
                 let sim = SimRun::parse(&text)?;
-                let power = Power::parse(&read(&dir.join("power").join(name).join("power.rpt"))?)?;
-                let toggles = toggles_of(&dir.join(format!("gate_{name}.vcd")))?;
                 let run = Run {
                     power,
                     toggles,
@@ -254,12 +240,14 @@ impl DesignSummary {
             drc: reports::drc_violations(&log)?,
             dummy_loads: reports::cts_dummy_loads(&log),
             slack: Slack::parse(&read(&pnr_dir.join(pnr::files::SLACK))?)?,
-            rc: spef::summarize(&read(&pnr_dir.join(pnr::files::SPEF))?, &is_clock)?,
+            rc: spef::summarize(&read(&pnr_dir.join(pnr::files::SPEF))?, &|n| {
+                clock.is_clock(n)
+            })?,
             sdf_edits: read(&gate_dir.join(sdf::EDITS))?.trim().to_string(),
             interconnects: read(&gate_dir.join(sdf::ICARUS))?
                 .matches("(INTERCONNECT ")
                 .count(),
-            sampled: crate::sample_report::read_all(flow, g, rtl, &toggles_of)?,
+            sampled: crate::sample_report::read_all(flow, g, key, rtl)?,
             clock,
             runs,
         })
@@ -374,13 +362,11 @@ impl DesignSummary {
                 }
             }
             // and toggle more (glitches) than the zero-delay run
-            // (the sampled workloads' checks follow this loop)
-            let toggles = |n: &str| wr.get(n).map(|r| r.run.toggles.data_toggles);
-            if let (Some(timed), Some(zero)) = (toggles("sdf"), toggles("zero"))
-                && timed <= zero
-            {
-                f.push(format!(
-                    "{d} {name}: the SDF run toggled no more than the zero-delay run ({timed} <= {zero}): delays not applied?"
+            if let (Some(t), Some(z)) = (wr.get("sdf"), wr.get("zero")) {
+                f.extend(crate::glitch::failure(
+                    &format!("{d} {name}"),
+                    &t.run,
+                    &z.run,
                 ));
             }
         }

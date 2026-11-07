@@ -111,3 +111,51 @@ fn gzip_checkpoints_fill_every_stratum() {
         Vec::<String>::new()
     );
 }
+
+/// fft's sampled glitch share (#276) on the current netlist: the work
+/// directory (`RECANT_BASELINE_WORK`, as above) of a run with fft at gate
+/// level and sampled (`--workload fft --validate fft`) reads without a
+/// log, power report or toggle file of another netlist, fft's full runs
+/// and timed and zero-delay windows pass their checks, and the sampled
+/// glitch share is positive and within 1 percentage point of the full
+/// runs'. Reads the run; simulates nothing.
+#[test]
+#[ignore = "needs the Baseline A tools and a Baseline A run with fft sampled (scripts/baseline/setup.sh)"]
+fn fft_windows_measure_glitches_on_the_current_netlist() {
+    use recant_baseline::{design::Gating, glitch, workload};
+    let work = std::env::var_os("RECANT_BASELINE_WORK").map_or_else(
+        || PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("baseline"),
+        PathBuf::from,
+    );
+    let fft = workload::index("fft").unwrap();
+    let mut flow = Flow::all(Tools::from_env(), work);
+    flow.designs = vec![Gating::Gated];
+    flow.workloads = vec![fft];
+    flow.validate = vec![fft];
+    let summary = Summary::read(&flow).unwrap();
+    // one full run is too few for the instruction-level model
+    let failures: Vec<String> = summary
+        .failures()
+        .into_iter()
+        .filter(|f| !f.starts_with("instruction-level model"))
+        .collect();
+    assert_eq!(failures, Vec::<String>::new());
+    let d = &summary.designs[0];
+    let full = d.runs.iter().find(|r| r.workload == fft).unwrap();
+    let full = glitch::share(
+        &full.get("sdf").unwrap().run,
+        &full.get("zero").unwrap().run,
+    );
+    let x = d.sampled.iter().find(|x| x.workload == fft).unwrap();
+    assert_eq!((x.windows.len(), x.zero.len()), (12, 12));
+    let sampled = glitch::share(
+        x.estimate.as_ref().unwrap(),
+        x.zero_estimate.as_ref().unwrap(),
+    );
+    println!("fft glitch share: full {full:.4}, sampled {sampled:.4}");
+    assert!(sampled > 0.0, "sampled glitch share {sampled}");
+    assert!(
+        (sampled - full).abs() < 0.01,
+        "sampled {sampled}, full {full}"
+    );
+}

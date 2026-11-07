@@ -34,6 +34,7 @@ impl Summary {
         self.simulation(&mut s);
         self.model_sections(&mut s);
         crate::sample_report::sections(&mut s, self);
+        crate::glitch::section(&mut s, self);
         for d in &self.designs {
             gate_section(&mut s, d);
         }

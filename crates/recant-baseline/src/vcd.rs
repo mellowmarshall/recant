@@ -140,33 +140,6 @@ impl<R: BufRead> Words<R> {
     }
 }
 
-/// The toggles of every VCD file of `paths`, by path, as [`count`] gives
-/// them for the scope `tb.dut`, `jobs` files at a time (the summary reads
-/// tens of gigabytes). Every file must exist: none is read otherwise. A
-/// reader's panic reaches the caller through the thread scope.
-pub fn count_files(
-    paths: &[std::path::PathBuf],
-    jobs: usize,
-    is_clock: &(dyn Fn(&str) -> bool + Sync),
-) -> Result<HashMap<std::path::PathBuf, Toggles>, String> {
-    if let Some(p) = paths.iter().find(|p| !p.exists()) {
-        return Err(format!("{}: no such file", p.display()));
-    }
-    let out = std::sync::Mutex::new(HashMap::new());
-    crate::flow::each(jobs, paths, &|p| {
-        let file = std::fs::File::open(p).map_err(|e| format!("{}: {e}", p.display()))?;
-        let t = count(std::io::BufReader::new(file), &["tb", "dut"], is_clock)
-            .map_err(|e| format!("{}: {e}", p.display()))?;
-        out.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(p.clone(), t);
-        Ok(())
-    })?;
-    Ok(out
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner))
-}
-
 /// Count the toggles of the nets declared in `scope` (for example
 /// `["tb", "dut"]`) of a VCD stream; the supply nets `VDD` and `VSS` are
 /// left out, and a net whose name `is_clock` accepts is a clock net.

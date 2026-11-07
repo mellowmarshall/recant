@@ -2,7 +2,10 @@
 //! [`crate::vdd_flavor_wire`]): the binding runs (per cell, the worst
 //! condition at the point and at its droop step) run again with a longer
 //! output wire ([`max_length`]: the maximum stage wire a placer must keep)
-//! and with the coupling factor on its C ([`coupling`]).
+//! and with the coupling factor on its C ([`coupling`]). Where a binding
+//! run was chosen from a p90-bound value (a median pick whose own run at
+//! that condition was skipped), the whole rule runs again with the probe's
+//! wire on the pick's own runs ([`full_rule`], [`chosen_from_bounds`]).
 
 use crate::s2lal_cache::Cache;
 use crate::vdd_flavor::Cond;
@@ -33,6 +36,78 @@ pub fn binding(sets: &Sets, o: WireOpt, p: Pick, ramp: f64) -> Vec<(Want, f64)> 
         }
     }
     out
+}
+
+/// Whether a binding run of `p` with wire `o` was chosen from a bound (no
+/// own run of `o` there).
+pub fn chosen_from_bounds(sets: &Sets, o: WireOpt, p: Pick, ramp: f64) -> bool {
+    binding(sets, o, p, ramp)
+        .iter()
+        .any(|&(w, _)| sets.run(o, w).is_none())
+}
+
+/// The whole rule at the pick `p` (every cell of [`pick::DATAPATH_CELLS`],
+/// every condition, the point and the droop step) with wire `probe`, on
+/// own runs only.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FullRule {
+    /// The wire.
+    pub probe: WireOpt,
+    /// Runs judged (own, finished).
+    pub runs: usize,
+    /// The worst fraction of its limit (infinite if a run is missing or
+    /// could not finish).
+    pub worst: f64,
+    /// Where (cell, condition, supply).
+    pub at: String,
+}
+
+impl FullRule {
+    /// Whether the pick passes with this wire.
+    pub fn passes(&self) -> bool {
+        self.worst <= 1.0
+    }
+}
+
+/// Run [`FullRule`] at `p` (ramp `ramp`) with wire `probe`.
+pub fn full_rule(
+    ctx: &Ctx,
+    cache: &mut Cache,
+    sets: &mut Sets,
+    (p, ramp): (Pick, f64),
+    probe: WireOpt,
+    log: Log,
+) -> Result<FullRule, String> {
+    let steps = steps(p.vdd).ok_or("a pick at the lowest supply")?;
+    let mut out = FullRule {
+        probe,
+        runs: 0,
+        worst: 0.0,
+        at: String::new(),
+    };
+    for (v, limit) in steps {
+        let want: Vec<Want> = pick::DATAPATH_CELLS
+            .iter()
+            .flat_map(|&cell| {
+                Cond::all()
+                    .into_iter()
+                    .map(move |c| (cell, p.flavor, c, v, ramp))
+            })
+            .collect();
+        fill(ctx, cache, sets, probe, &want, f64::NEG_INFINITY, log)?;
+        for w in want {
+            let run = sets.run(probe, w);
+            let f = pick::used(run) / limit;
+            if run.is_some_and(|r| r.outcome.is_some()) {
+                out.runs += 1;
+            }
+            if f > out.worst || !f.is_finite() {
+                out.worst = f;
+                out.at = format!("{}, {}, {v:.2} V", w.0.name(), w.2.label());
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The binding runs of `p` with wire `o`, run again with `probe`: whether

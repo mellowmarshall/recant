@@ -13,7 +13,7 @@ use crate::vdd_flavor::{Cond, FLAVORS};
 use crate::vdd_flavor_pick::{self as pick, MARGIN, PICK_RAMPS, Pick};
 use crate::vdd_flavor_runs::Log;
 use crate::vdd_flavor_wire::{self as vw, Bound, CANDIDATES, Ctx, Search, Sets, WireOpt};
-use crate::vdd_flavor_wire_probe::{self as probe, Longest};
+use crate::vdd_flavor_wire_probe::{self as probe, FullRule, Longest};
 use crate::wire_nets;
 use crate::wire_preset;
 
@@ -30,6 +30,35 @@ pub struct Probes {
     /// The coupling probe: factor, within limits, worst fraction of the
     /// limit.
     pub coupling: (f64, bool, f64),
+    /// The whole rule with the longest passing wire and with the coupling
+    /// factor, where a binding run was chosen from a bound
+    /// ([`probe::chosen_from_bounds`]).
+    pub full: Vec<FullRule>,
+}
+
+/// A whole-rule probe ([`probe::full_rule`]) at a pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FullProbe {
+    /// With the longest passing wire of the maximum-wire search.
+    Length,
+    /// With the coupling factor on the pick's own wire.
+    Coupling,
+}
+
+impl FullProbe {
+    /// Both.
+    pub const ALL: [FullProbe; 2] = [FullProbe::Length, FullProbe::Coupling];
+
+    /// The probe's wire at the pick of wire `o`.
+    pub fn wire(self, o: WireOpt, longest: &Longest, coupling: f64) -> WireOpt {
+        match self {
+            FullProbe::Length => WireOpt {
+                length: longest.pass,
+                ..o
+            },
+            FullProbe::Coupling => WireOpt { coupling, ..o },
+        }
+    }
 }
 
 /// Everything the report shows.
@@ -47,14 +76,14 @@ pub struct WirePicks {
     pub rows: Vec<wire_nets::Row>,
 }
 
-/// Run the rule with wires at the ramps `ramps` (of [`PICK_RAMPS`]), the
-/// #16 results and benches from the cache `vf` (read only), the wired runs
-/// through `cache`.
+/// Run the rule with wires at the ramps `ramps` (of [`PICK_RAMPS`]) and
+/// the whole-rule probes `full` where they apply, the #16 results and
+/// benches from the cache `vf` (read only), the wired runs through `cache`.
 pub fn run_all(
     tools: &Path,
     vf: &mut Cache,
     cache: &mut Cache,
-    ramps: &[f64],
+    (ramps, full): (&[f64], &[FullProbe]),
     log: Log,
 ) -> Result<WirePicks, String> {
     let nowire = lal2_ring_report::picks(tools, vf, log)?;
@@ -84,10 +113,18 @@ pub fn run_all(
             };
             let longest = probe::max_length(&ctx, cache, &mut sets, (o, p, ramp), log)?;
             let coupling = probe::coupling(&ctx, cache, &mut sets, (o, p, ramp), log)?;
+            let mut fr = Vec::new();
+            if probe::chosen_from_bounds(&sets, o, p, ramp) {
+                for f in full {
+                    let w = f.wire(o, &longest, coupling.0);
+                    fr.push(probe::full_rule(&ctx, cache, &mut sets, (p, ramp), w, log)?);
+                }
+            }
             out.probes.push(Probes {
                 search: out.searches.len() - 1,
                 longest,
                 coupling,
+                full: fr,
             });
         }
     }
@@ -96,14 +133,20 @@ pub fn run_all(
 }
 
 /// The worst finished [`Bound::used`] of `cells` at (`p`, `vdd`, `ramp`)
-/// and where (`, partial` when some runs were not made).
-fn worst_at(b: Bound, cells: &[Cell], p: &Pick, vdd: f64, ramp: f64) -> (f64, String) {
+/// and where (`, partial` when some runs were not made); with `own`, the
+/// own runs only (no bounds).
+fn worst_at(b: Bound, own: bool, p: &Pick, vdd: f64, ramp: f64) -> (f64, String) {
+    let cells = &pick::DATAPATH_CELLS;
     let mut out = (f64::NEG_INFINITY, String::from("—"));
     let mut partial = false;
     for &cell in cells {
         for c in Cond::all() {
             let w = (cell, p.flavor, c, vdd, ramp);
-            let u = b.used(w);
+            let u = match b.0.run(b.1, w) {
+                Some(r) => pick::used(Some(r)),
+                None if own => f64::INFINITY,
+                None => b.used(w),
+            };
             if !u.is_finite() {
                 partial = true;
             } else if u > out.0 {
@@ -141,9 +184,14 @@ fn mhz(ramp: f64) -> String {
     )
 }
 
-/// Whether every searched clock and wire has a pick.
-pub fn picked(x: &WirePicks) -> bool {
-    !x.searches.is_empty() && x.searches.iter().all(|s| s.pick.is_some())
+/// The wired runs that could not finish (tool errors).
+pub fn errors(x: &WirePicks) -> usize {
+    x.sets
+        .sets
+        .iter()
+        .flat_map(|s| &s.1.runs)
+        .filter(|r| r.error.is_some())
+        .count()
 }
 
 /// The markdown report.
@@ -181,9 +229,9 @@ pub fn render(x: &WirePicks) -> String {
         let b = Bound(&x.sets, sr.opt);
         let row = match &sr.pick {
             Some(p) => {
-                let (u, at) = worst_at(b, &pick::DATAPATH_CELLS, p, p.vdd, sr.ramp);
+                let (u, at) = worst_at(b, false, p, p.vdd, sr.ramp);
                 let lo = pick::below(p.vdd).unwrap_or(p.vdd);
-                let (d, dat) = worst_at(b, &pick::DATAPATH_CELLS, p, lo, sr.ramp);
+                let (d, dat) = worst_at(b, false, p, lo, sr.ramp);
                 format!(
                     "**{}** | {:.2} | {} ({at}) | {} ({dat}, {lo:.2} V)",
                     point(p),
@@ -263,20 +311,64 @@ pub fn render(x: &WirePicks) -> String {
     }
     let _ = writeln!(
         s,
+        "\n## The whole rule at the probed wires\n\nWhere a binding run above was chosen \
+         from a p90-bound value, every cell at every condition, at the point and at the droop \
+         step, runs again with the probe's wire (own runs only). Elsewhere the probes are the \
+         binding runs only.\n\n| clock | wire | pick | probe | runs | worst fraction of the limit (where) | within |\n|---|---|---|---|---|---|---|"
+    );
+    for pr in &x.probes {
+        let sr = &x.searches[pr.search];
+        let Some(p) = sr.pick else { continue };
+        for f in &pr.full {
+            let yes = if f.passes() { "yes" } else { "NO" };
+            let _ = writeln!(
+                s,
+                "| {} | {} | {} | {} | {} | {:.3} ({}) | {yes} |",
+                mhz(sr.ramp),
+                sr.opt.q.name(),
+                point(&p),
+                f.probe.tag(),
+                f.runs,
+                f.worst,
+                f.at
+            );
+        }
+    }
+    let _ = writeln!(
+        s,
         "\n## Candidates tried\n\n| clock | wire | candidate | wired E/op TT 25 °C (aJ) | worst margin used (where) | droop step (where) |\n|---|---|---|---|---|---|"
     );
     for sr in &x.searches {
         let b = Bound(&x.sets, sr.opt);
-        for p in &sr.tried {
-            let (u, at) = worst_at(b, &pick::DATAPATH_CELLS, p, p.vdd, sr.ramp);
+        for t in &sr.tried {
+            let Some(p) = t.pick() else {
+                let e = t
+                    .energy
+                    .as_ref()
+                    .err()
+                    .map_or("", |e| e.lines().next().unwrap_or(""));
+                let _ = writeln!(
+                    s,
+                    "| {} | {} | {} {:.2} V | no result: {e} | — | — |",
+                    mhz(sr.ramp),
+                    sr.opt.q.name(),
+                    t.flavor.lib(),
+                    t.vdd
+                );
+                continue;
+            };
+            // a rejected candidate shows its own runs (the cause), the pick
+            // its bounded worst
+            let own = sr.pick != Some(p);
+            let (u, at) = worst_at(b, own, &p, p.vdd, sr.ramp);
             let lo = pick::below(p.vdd).unwrap_or(p.vdd);
-            let (d, dat) = worst_at(b, &pick::DATAPATH_CELLS, p, lo, sr.ramp);
+            let (d, dat) = worst_at(b, own, &p, lo, sr.ramp);
             let _ = writeln!(
                 s,
                 "| {} | {} | {} | {:.2} | {} ({at}) | {} ({dat}) |",
                 mhz(sr.ramp),
                 sr.opt.q.name(),
-                point(p),
+                point(&p),
                 p.energy * 1e18,
                 pct(u),
                 pct(d)
@@ -284,13 +376,7 @@ pub fn render(x: &WirePicks) -> String {
         }
     }
     let n: usize = x.sets.sets.iter().map(|s| s.1.runs.len()).sum();
-    let errs: usize = x
-        .sets
-        .sets
-        .iter()
-        .flat_map(|s| &s.1.runs)
-        .filter(|r| r.error.is_some())
-        .count();
+    let errs = errors(x);
     let _ = writeln!(
         s,
         "\nWired runs: {n} (could not finish: {errs}). `not run`: the search stopped at an earlier \

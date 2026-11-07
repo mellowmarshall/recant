@@ -125,6 +125,9 @@ fn window_known(o: &Outcome, t: &Timing) -> Option<f64> {
     (x >= window_from(o.ops, t)).then_some(*v)
 }
 
+/// A run's stage wire: its cache tag and load.
+pub type JobWire<'a> = (&'a str, &'a StageLoad);
+
 /// One cell run to do.
 #[derive(Debug, Clone, Copy)]
 pub struct Job<'a> {
@@ -140,7 +143,7 @@ pub struct Job<'a> {
     pub timing: Timing,
     /// The stage wires (issue #20): their cache tag and load; `None` on
     /// the #16 bench.
-    pub wire: Option<(&'a str, &'a StageLoad)>,
+    pub wire: Option<JobWire<'a>>,
 }
 
 impl Job<'_> {
@@ -301,6 +304,12 @@ mod tests {
         );
         let h = t.with_shape(Shape::Harmonic(crate::harmonic::Bank::ideal(9)));
         assert!(key(Cell::And, Flavor::Rvt, Cond::TYPICAL, &h).ends_with(" 1e-8 N=9"));
+        // the stage wire is part of the key; without one it is the #16 key
+        let w = |tag| key_with(Cell::And, Flavor::Rvt, Cond::TYPICAL, &t, tag);
+        assert_eq!(w(None), key(Cell::And, Flavor::Rvt, Cond::TYPICAL, &t));
+        assert_eq!(w(Some("w=p90")), "vf and RVT TT 25 0.45 1e-8 w=p90");
+        assert_ne!(w(Some("w=p90")), w(Some("w=median")));
+        assert_ne!(w(Some("w=p90")), w(Some("w=p90 L=2")));
         assert_eq!(window_from(2, &t), 2.0 * t.cycle());
         let o = |at: &str| Outcome {
             ops: 2,

@@ -43,7 +43,7 @@ use crate::tgate_tau::Row as TauRow;
 use crate::vdd_flavor::{self as vf, Cond, FLAVORS};
 use crate::vdd_flavor_pick::{self as pick, MARGIN, Pick};
 use crate::vdd_flavor_results::{Results, Run};
-use crate::vdd_flavor_runs::{Job, Log, run_jobs};
+use crate::vdd_flavor_runs::{Job, JobWire, Log, run_jobs};
 use crate::wire::{Rc, Wire};
 use crate::wire_nets::{self, DATA, Row};
 
@@ -51,8 +51,13 @@ use crate::wire_nets::{self, DATA, Row};
 /// rejection stops at its first run beyond the limit, so it is cheap).
 pub const CANDIDATES: usize = FLAVORS.len() * VDDS.len();
 
-/// The cells checked before the CSWAP (the CSWAP runs only where they pass).
-pub const CHEAP: [Cell; 3] = [Cell::Buffer, Cell::And, Cell::Latch];
+/// The datapath cells in the two groups a candidate runs: the cells before
+/// the last of [`pick::DATAPATH_CELLS`] (the CSWAP), then that one (only
+/// where the others pass).
+pub fn groups() -> [&'static [Cell]; 2] {
+    let (last, rest) = pick::DATAPATH_CELLS.split_last().expect("cells");
+    [rest, std::slice::from_ref(last)]
+}
 
 /// The stage wires of a run set.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -292,6 +297,49 @@ impl Bound<'_> {
     }
 }
 
+/// The runs of `want` that [`fill`] makes under the bounds `b` (those not
+/// yet known within `limit`), each with the stage wire it carries: its
+/// cell's load of `loads` under the cache tag `tag`, at the point and at
+/// the droop step alike.
+pub fn wired<'a>(
+    b: Bound,
+    want: &[Want],
+    limit: f64,
+    tag: &'a str,
+    loads: &'a [(Cell, StageLoad)],
+) -> Result<Vec<(Want, Option<JobWire<'a>>)>, String> {
+    want.iter()
+        .filter(|&&w| !b.known_within(w, limit))
+        .map(|&w| {
+            let l = &loads.iter().find(|l| l.0 == w.0).ok_or("no load")?.1;
+            Ok((w, Some((tag, l))))
+        })
+        .collect()
+}
+
+/// The run batches of a candidate (`f`, `vdd`, `ramp`) in the order
+/// [`check`] runs them, each with its limit: per cell group of [`groups`],
+/// per step of [`steps`], per chunk of [`cond_order`] (two, then four at a
+/// time); `None` at the lowest supply.
+pub fn batches(f: Flavor, vdd: f64, ramp: f64) -> Option<Vec<(Vec<Want>, f64)>> {
+    let steps = steps(vdd)?;
+    let order = cond_order();
+    let chunks = [&order[..2], &order[2..6], &order[6..10], &order[10..]];
+    let mut out = Vec::new();
+    for group in groups() {
+        for (v, limit) in steps {
+            for chunk in chunks {
+                let want: Vec<Want> = group
+                    .iter()
+                    .flat_map(|&cell| chunk.iter().map(move |&c| (cell, f, c, v, ramp)))
+                    .collect();
+                out.push((want, limit));
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Run the runs of `want` with wire `o` not yet known within `limit` into
 /// `sets`.
 pub fn fill(
@@ -311,19 +359,16 @@ pub fn fill(
     {
         loads.push((cell, load(cell, o, &ctx.row, &ctx.rows, &ctx.rc)?));
     }
-    let b = Bound(sets, o);
     let mut jobs = Vec::new();
-    for &w in want.iter().filter(|&&w| !b.known_within(w, limit)) {
+    for (w, wire) in wired(Bound(sets, o), want, limit, &tag, &loads)? {
         let (cell, flavor, cond, vdd, ramp) = w;
-        let bench = ctx.bench(flavor, cond).ok_or("no bench")?;
-        let l = &loads.iter().find(|l| l.0 == cell).ok_or("no load")?.1;
         jobs.push(Job {
-            bench,
+            bench: ctx.bench(flavor, cond).ok_or("no bench")?,
             cell,
             flavor,
             cond,
             timing: Timing::new(vdd, ramp),
-            wire: Some((&tag, l)),
+            wire,
         });
     }
     let runs = run_jobs(cache, &jobs, log)?;
@@ -348,27 +393,40 @@ pub fn check(
     (f, vdd, ramp): (Flavor, f64, f64),
     log: Log,
 ) -> Result<bool, String> {
-    let Some(steps) = steps(vdd) else {
+    let Some(batches) = batches(f, vdd, ramp) else {
         return Ok(false);
     };
-    let order = cond_order();
-    let chunks = [&order[..2], &order[2..6], &order[6..10], &order[10..]];
-    for group in [&CHEAP[..], &[Cell::Cswap]] {
-        for (v, limit) in steps {
-            for chunk in chunks {
-                let want: Vec<Want> = group
-                    .iter()
-                    .flat_map(|&cell| chunk.iter().map(move |&c| (cell, f, c, v, ramp)))
-                    .collect();
-                fill(ctx, cache, sets, o, &want, limit, log)?;
-                let b = Bound(sets, o);
-                if want.iter().any(|&w| b.misses(w, limit)) {
-                    return Ok(false);
-                }
-            }
+    for (want, limit) in batches {
+        fill(ctx, cache, sets, o, &want, limit, log)?;
+        let b = Bound(sets, o);
+        if want.iter().any(|&w| b.misses(w, limit)) {
+            return Ok(false);
         }
     }
     Ok(Bound(sets, o).eligible(f, vdd, ramp))
+}
+
+/// A candidate of a search.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tried {
+    /// The flavor.
+    pub flavor: Flavor,
+    /// Supply, volts.
+    pub vdd: f64,
+    /// Its wired TT 25 °C buffer energy per operation (J), or why there
+    /// is none (the run could not finish: the candidate is not ranked).
+    pub energy: Result<f64, String>,
+}
+
+impl Tried {
+    /// The candidate as a pick, if it has an energy.
+    pub fn pick(&self) -> Option<Pick> {
+        self.energy.as_ref().ok().map(|&energy| Pick {
+            flavor: self.flavor,
+            vdd: self.vdd,
+            energy,
+        })
+    }
 }
 
 /// One clock's search with one wire.
@@ -378,8 +436,9 @@ pub struct Search {
     pub ramp: f64,
     /// The wire.
     pub opt: WireOpt,
-    /// The candidates tried, in order, with their wired TT 25 °C energy.
-    pub tried: Vec<Pick>,
+    /// The candidates tried, in order: each with its wired TT 25 °C
+    /// energy, or why its TT 25 °C buffer run gave none.
+    pub tried: Vec<Tried>,
     /// The pick (the last tried, if it passed).
     pub pick: Option<Pick>,
 }
@@ -400,26 +459,37 @@ pub fn search(
         .map(|&(f, v)| (Cell::Buffer, f, Cond::TYPICAL, v, ramp))
         .collect();
     fill(ctx, cache, sets, o, &tt, f64::NEG_INFINITY, log)?;
-    let mut ranked: Vec<Pick> = cands
-        .iter()
-        .filter_map(|&(flavor, vdd)| {
-            let r = sets.run(o, (Cell::Buffer, flavor, Cond::TYPICAL, vdd, ramp))?;
-            Some(Pick {
-                flavor,
-                vdd,
-                energy: r.outcome.as_ref()?.per_op(),
-            })
-        })
-        .collect();
-    ranked.sort_by(|a, b| a.energy.total_cmp(&b.energy));
     let mut out = Search {
         ramp,
         opt: o,
         tried: Vec::new(),
         pick: None,
     };
+    let mut ranked = Vec::new();
+    for &(flavor, vdd) in &cands {
+        let r = sets.run(o, (Cell::Buffer, flavor, Cond::TYPICAL, vdd, ramp));
+        let energy = match r.map(|r| (&r.outcome, &r.error)) {
+            Some((Some(x), _)) => Ok(x.per_op()),
+            Some((None, e)) => Err(e.clone().unwrap_or_default()),
+            None => Err("not run (frozen cache)".into()),
+        };
+        let t = Tried {
+            flavor,
+            vdd,
+            energy,
+        };
+        match t.pick() {
+            Some(p) => ranked.push(p),
+            None => out.tried.push(t),
+        }
+    }
+    ranked.sort_by(|a, b| a.energy.total_cmp(&b.energy));
     for p in ranked.into_iter().take(CANDIDATES) {
-        out.tried.push(p);
+        out.tried.push(Tried {
+            flavor: p.flavor,
+            vdd: p.vdd,
+            energy: Ok(p.energy),
+        });
         log(&format!(
             "try {} {} V ramp {ramp:e} {}",
             p.flavor.lib(),
@@ -484,6 +554,33 @@ mod tests {
             .num("len_p90_um")
             .unwrap();
         assert!((len - p * s * 2.5).abs() < 1e-9);
+        // every run of a candidate carries its cell's wire under the tag,
+        // at the point and at the droop step: 4 cells × 15 × 2 steps
+        let loads: Vec<(Cell, StageLoad)> = pick::DATAPATH_CELLS
+            .iter()
+            .map(|&c| (c, load(c, p90, &row, &rows(), &rc).unwrap()))
+            .collect();
+        let sets = Sets::default();
+        let tag = p90.tag();
+        let mut all = Vec::new();
+        for (want, limit) in batches(Flavor::Sram, 0.7, 1e-8).unwrap() {
+            for (w, wire) in wired(Bound(&sets, p90), &want, limit, &tag, &loads).unwrap() {
+                let (t, l) = wire.expect("a wire on every run");
+                assert_eq!(t, "w=p90");
+                assert_eq!(l.mapping.cell, w.0);
+                assert!(l.out.c > 0.0 && l.cell_c > 0.0);
+                all.push((w.0, w.2, w.3, limit));
+            }
+        }
+        assert_eq!(all.len(), 4 * 15 * 2);
+        for cell in pick::DATAPATH_CELLS {
+            for c in Cond::all() {
+                assert!(all.contains(&(cell, c, 0.7, MARGIN)));
+                assert!(all.contains(&(cell, c, 0.65, 1.0)));
+            }
+        }
+        assert!(batches(Flavor::Sram, VDDS[0], 1e-8).is_none());
+        assert_eq!(groups()[1], [Cell::Cswap]);
         // the droop step: one swept supply lower, the plain tolerance
         assert_eq!(steps(0.7), Some([(0.7, MARGIN), (0.65, 1.0)]));
         assert_eq!(steps(VDDS[0]), None);

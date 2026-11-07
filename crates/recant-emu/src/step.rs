@@ -366,20 +366,28 @@ pub fn run(n: u64, r: Res) -> Res {
 /// step that stops included), so a caller can count what the run does
 /// without stepping the machine itself (`recant profile`, issue #256).
 pub fn run_seen(n: u64, r: Res, seen: impl FnMut(&Machine)) -> Res {
-    run_by(n, r, seen, &Words)
+    run_by(n, r, seen, None)
 }
 
 /// [`run_seen`], fetching from `code` when it is the table of the
 /// machine's program memory (#282); otherwise decoding each word, as
 /// [`run_seen`] does. Either way the steps are the same.
 pub fn run_code(n: u64, r: Res, code: &Code, seen: impl FnMut(&Machine)) -> Res {
-    match code.is_of(&r.machine().prog) {
-        true => run_by(n, r, seen, code),
-        false => run_by(n, r, seen, &Words),
+    let table = code.is_of(&r.machine().prog).then_some(code);
+    run_by(n, r, seen, table)
+}
+
+/// [`step`], fetching from `code` when there is one. Not generic, so its
+/// steps are compiled, inlined, in this crate even when the run around it
+/// is compiled in its caller's.
+fn step_in(m: &mut Machine, code: Option<&Code>) -> Result<(), Trap> {
+    match code {
+        Some(c) => step_by(m, c),
+        None => step_by(m, &Words),
     }
 }
 
-fn run_by(n: u64, r: Res, mut seen: impl FnMut(&Machine), f: &impl Fetch) -> Res {
+fn run_by(n: u64, r: Res, mut seen: impl FnMut(&Machine), code: Option<&Code>) -> Res {
     let mut m = match r {
         Res::Run(m) => m,
         stop @ Res::Stop(..) => return stop,
@@ -387,7 +395,7 @@ fn run_by(n: u64, r: Res, mut seen: impl FnMut(&Machine), f: &impl Fetch) -> Res
     // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
     for i in 0..n {
         seen(&m);
-        if let Err(t) = step_by(&mut m, f) {
+        if let Err(t) = step_in(&mut m, code) {
             recant_meter::charge(recant_meter::Unit::Emu, i + 1);
             return Res::Stop(t, m);
         }

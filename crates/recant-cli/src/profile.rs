@@ -109,6 +109,7 @@ use crate::profile_pisa;
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
 use recant_mir::interp::{Ran, Seen, Stop, run_seen};
+use recant_mir::invert::Oriented;
 use recant_mir::ir::{Dir, Instr, Link, Module, Region, Value};
 use recant_syntax::ast::{Program, Spelled};
 use std::collections::BTreeMap;
@@ -283,7 +284,7 @@ pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> 
             continue;
         };
         for (j, i) in b.body.iter().enumerate() {
-            if !consumes(i, cur) {
+            if !consumes(Oriented::of(i, Dir::Forward), cur) {
                 continue;
             }
             found.push((k, j, cur));
@@ -304,11 +305,11 @@ pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> 
 }
 
 /// Does `i` consume the value `v`?
-fn consumes(i: &Instr, v: Value) -> bool {
+fn consumes(i: Oriented<'_>, v: Value) -> bool {
     match i {
-        Instr::Update { src, .. } => *src == v,
-        Instr::Swap { src, .. } => src.0 == v || src.1 == v,
-        Instr::Call { args, .. } => args.contains(&v),
+        Oriented::Update { src, .. } => src == v,
+        Oriented::Swap { src, .. } => src.0 == v || src.1 == v,
+        Oriented::Call { args, .. } => args.contains(&v),
     }
 }
 
@@ -319,12 +320,12 @@ fn rmir_class(s: &Seen<'_>, after: bool) -> (&'static str, Class) {
         false => Class::Forward,
     };
     match s.ran {
-        Ran::Instr(Instr::Update { op, .. }) => (op.text(), data),
-        Ran::Instr(Instr::Swap { .. }) => ("swap", data),
-        Ran::Instr(Instr::Call {
+        Ran::Instr(Oriented::Update { op, .. }) => (op.text(), data),
+        Ran::Instr(Oriented::Swap { .. }) => ("swap", data),
+        Ran::Instr(Oriented::Call {
             dir: Dir::Forward, ..
         }) => ("call", Class::Control),
-        Ran::Instr(Instr::Call { .. }) => ("uncall", Class::Control),
+        Ran::Instr(Oriented::Call { .. }) => ("uncall", Class::Control),
         Ran::End(Link::Ends(_)) => ("end", Class::Control),
         Ran::End(Link::Jump(..)) => ("jump", Class::Control),
         Ran::End(Link::Fork(f)) if f.region == Region::If => ("if", Class::Control),

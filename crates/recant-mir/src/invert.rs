@@ -6,7 +6,7 @@
 //! [`instr`]), so the inverse program and the backward run have one
 //! definition.
 
-use crate::ir::{Block, Dir, Instr, Link, Module, Proc, UpdateOp};
+use crate::ir::{Block, Dir, Expr, Instr, Link, Module, Proc, UpdateOp, Value};
 use std::sync::Arc;
 
 /// The operator that undoes `op` (core.bend `op_inv`).
@@ -20,31 +20,125 @@ pub fn op(op: UpdateOp) -> UpdateOp {
     }
 }
 
+/// An instruction as a run in one direction meets it, borrowed from the
+/// instruction as written: forward the instruction, backward its inverse.
+/// [`instr`] is the owned inverse, so the backward interpreter and the
+/// inverse program share this one definition, and a backward step copies
+/// no expression (#282).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Oriented<'a> {
+    /// `dst := src op e` ([`Instr::Update`]).
+    Update {
+        /// The operator, as it runs.
+        op: UpdateOp,
+        /// The value it defines, as it runs.
+        dst: Value,
+        /// The value it consumes, as it runs.
+        src: Value,
+        /// The operand.
+        e: &'a Expr,
+    },
+    /// `dst := swap(src)` ([`Instr::Swap`]).
+    Swap {
+        /// The values it defines, as it runs.
+        dst: (Value, Value),
+        /// The values it consumes, as it runs.
+        src: (Value, Value),
+    },
+    /// `results := call proc(args)`, or `uncall` ([`Instr::Call`]).
+    Call {
+        /// `call` or `uncall`, as it runs.
+        dir: Dir,
+        /// The procedure's index in the table.
+        proc: usize,
+        /// The values it consumes, as it runs.
+        args: &'a [Value],
+        /// The values it defines, as it runs.
+        results: &'a [Value],
+    },
+}
+
+impl<'a> Oriented<'a> {
+    /// `i` as a run in direction `dir` meets it: backward, the values it
+    /// defines and consumes swapped, the operator or the call direction
+    /// inverted.
+    pub fn of(i: &'a Instr, dir: Dir) -> Oriented<'a> {
+        let back = dir == Dir::Backward;
+        match i {
+            Instr::Update { op: o, dst, src, e } => match back {
+                false => Oriented::Update {
+                    op: *o,
+                    dst: *dst,
+                    src: *src,
+                    e,
+                },
+                true => Oriented::Update {
+                    op: op(*o),
+                    dst: *src,
+                    src: *dst,
+                    e,
+                },
+            },
+            Instr::Swap { dst, src } => match back {
+                false => Oriented::Swap {
+                    dst: *dst,
+                    src: *src,
+                },
+                true => Oriented::Swap {
+                    dst: *src,
+                    src: *dst,
+                },
+            },
+            Instr::Call {
+                dir: d,
+                proc,
+                args,
+                results,
+            } => match back {
+                false => Oriented::Call {
+                    dir: *d,
+                    proc: *proc,
+                    args,
+                    results,
+                },
+                true => Oriented::Call {
+                    dir: d.flip(),
+                    proc: *proc,
+                    args: results,
+                    results: args,
+                },
+            },
+        }
+    }
+
+    /// The instruction it is, owned.
+    pub fn to_instr(self) -> Instr {
+        match self {
+            Oriented::Update { op, dst, src, e } => Instr::Update {
+                op,
+                dst,
+                src,
+                e: e.clone(),
+            },
+            Oriented::Swap { dst, src } => Instr::Swap { dst, src },
+            Oriented::Call {
+                dir,
+                proc,
+                args,
+                results,
+            } => Instr::Call {
+                dir,
+                proc,
+                args: args.to_vec(),
+                results: results.to_vec(),
+            },
+        }
+    }
+}
+
 /// The inverse of an instruction.
 pub fn instr(i: &Instr) -> Instr {
-    match i {
-        Instr::Update { op: o, dst, src, e } => Instr::Update {
-            op: op(*o),
-            dst: *src,
-            src: *dst,
-            e: e.clone(),
-        },
-        Instr::Swap { dst, src } => Instr::Swap {
-            dst: *src,
-            src: *dst,
-        },
-        Instr::Call {
-            dir,
-            proc,
-            args,
-            results,
-        } => Instr::Call {
-            dir: dir.flip(),
-            proc: *proc,
-            args: results.clone(),
-            results: args.clone(),
-        },
-    }
+    Oriented::of(i, Dir::Backward).to_instr()
 }
 
 /// A block's head and tail as a run in direction `dir` meets them: forward,

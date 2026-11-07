@@ -99,7 +99,37 @@ checked whole, with the reason (`wf::Whole`). The module docs
 Slice 1 has two charge states. A value is *live* from its definition to its
 one consumer, and *clean* after it: its word moved into the consumer's
 result. `charge::Lifetime` gives each value's block, definition and last
-use. Park, null-zero and burn wait for #93.
+use. A park flag is a property of the word a value holds, carried by the
+interpreter's store (`interp::Cell`), not a charge state.
+
+## Memory, park and burn (#315)
+
+`Instr::Mem` is `x' := x <=> mem e` (core `SExch`, PISA-T `EXCH`) or
+`x' := x ^= mem e` (`SMxor`, `MXOR`): it consumes `x`, defines `x'`, and
+`e`, the address, must not read `x` (R-CHK). The data memory is the run's,
+words `[0, msize)`, shared by every activation. `Instr::Flag` is `park`,
+`parkz`, `wake`, `wakez`, `burn`, and `unburn`, the inverse of `burn`,
+which only the inversion writes: it stops with `SHorizon`. Each consumes
+`x` and defines `x'` with the same word (0 after `burn`) and its new flag.
+The inverse of a memory instruction is itself with the values swapped;
+`park` and `wake` invert each other in the same mode.
+
+The interpreter's store (`interp::State`) is the variables, each a word
+and a park flag (`interp::Cell`), and the data memory. Every statement
+checks in core.bend's order: `SCheck`, then a read or write of a parked
+value or a wrong flag (`SParked`; also an `if` condition or assertion and
+a loop assertion or condition), then a nonzero NullZero word (`SNull`),
+then an address at or past `msize` (`SMem`). `interp::run` takes and gives
+the flat word list of a run line (the variables, then the memory) with
+every variable live; `interp::run_state` takes and gives the whole store.
+
+The order differs from PISA-T's with two faults at once (spec/core/README.md):
+aliasing with a parked operand cannot happen here (a checked module has no
+aliasing), and the inverse of a burn on a parked variable is `SHorizon`
+here, as in core.bend, where PISA-T's backward `BURN` traps `TPark` first
+(`tests/memory.rs`). The backend has no rule for these instructions yet
+(`recant_backend::Error::Unsupported`), and the SMT certificates do not
+encode them; the examples that use them are in spec/lang/examples/memory.
 
 ## Semantics
 

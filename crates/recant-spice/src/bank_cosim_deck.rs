@@ -141,3 +141,115 @@ pub fn vectors(d: &Design, ph: usize, s: &Split) -> Vec<String> {
     v.extend([format!("i(vph{ph})"), format!("i(vdrv{ph})")]);
     v
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bank::{C_REF, Load, PICKS, QModel};
+    use crate::bank_cosim::timing;
+    use crate::clocks::TICKS;
+    use crate::lal2_prefix as px;
+    use std::f64::consts::PI;
+
+    fn design() -> Design {
+        let data = Load {
+            c: C_REF,
+            tau: 1e-11,
+        };
+        let none = Load { c: 0.0, tau: 1e-11 };
+        Design::new(PICKS[1], (data, none), QModel::Equal)
+    }
+
+    fn split() -> Split {
+        Split {
+            c_block: 7e-15,
+            replicas: 1000,
+            rest: Load {
+                c: C_REF - 7e-12,
+                tau: 1e-11,
+            },
+        }
+    }
+
+    fn drive(d: &Design) -> Drive {
+        Drive {
+            j: d.bank
+                .harmonics()
+                .map(|k| Cx::new(1e-6 * k as f64, 2e-6))
+                .collect(),
+            dc: 3e-9,
+        }
+    }
+
+    /// The sum of the deck's sine sources into `dr<ph>` at time `x`.
+    fn sum_at(text: &str, ph: usize, x: f64) -> f64 {
+        let mut sum = 0.0;
+        for line in text.lines().filter(|l| {
+            l.starts_with(&format!("I{ph}_")) && l.contains(&format!(" 0 dr{ph} SIN("))
+        }) {
+            let args = line.split_once("SIN(").map_or("", |x| x.1);
+            let f: Vec<f64> = args
+                .split([')', ' '])
+                .filter_map(|w| w.parse().ok())
+                .collect();
+            // SIN(0 amp f 0 0 ph)
+            sum += f[1] * (2.0 * PI * f[2] * x + f[5].to_radians()).sin();
+        }
+        sum
+    }
+
+    #[test]
+    fn every_phase_has_its_bank_and_its_drive_in_phase() {
+        let d = design();
+        let t = timing(&px::PICKS[1]);
+        let (s, j) = (split(), drive(&d));
+        let body: String = (0..TICKS)
+            .map(|p| format!("Vph{p} ph{p} 0 PWL(0 0 1 1)\n"))
+            .chain(["Vin in 0 0\n".to_string()])
+            .collect();
+        let rails: Vec<Rail> = (0..TICKS)
+            .map(|ph| Rail {
+                ph,
+                split: &s,
+                drive: sines(&d, &t, ph, &j),
+            })
+            .collect();
+        let text = deck(&body, &d, &t, &rails).unwrap();
+        assert!(text.contains("Vin in 0 0\n"));
+        for p in 0..TICKS {
+            assert!(!text.contains(&format!("Vph{p} ph{p} 0 ")), "{p}");
+            assert!(text.contains(&format!(
+                "Vph{p} ph{p} bk{p} 0\nFblk{p} 0 bk{p} Vph{p} 999\n"
+            )));
+            assert!(text.contains(&format!("CS{p} bk{p} 0 {:e}\n", d.c0())));
+            assert!(text.contains(&format!("Vdrv{p} dr{p} bk{p} 0\n")));
+            for (m, r) in d.res.iter().enumerate() {
+                assert!(text.contains(&format!("R{p}_{m} bk{p} a{p}_{m} {:e}\n", r.rm)));
+                assert!(text.contains(&format!(
+                    "CX{p}_{m} x{p}_{m} 0 {:e}\n",
+                    r.lm * GYRATOR * GYRATOR
+                )));
+                assert!(text.contains(&format!("CM{p}_{m} b{p}_{m} 0 {:e}\n", r.cm)));
+            }
+            // each phase starts on its own target and its sines are
+            // Re{J e^{jkθ}} at its own bank phase
+            let th0 = theta(&t, p, 0.0);
+            assert!(text.contains(&format!("v(bk{p})={:e}", d.target_at(th0))));
+            for x in [0.0, 0.123 * t.cycle(), 0.77 * t.cycle()] {
+                let (got, want) = (sum_at(&text, p, x) + j.dc, j.at(&d, theta(&t, p, x)));
+                assert!(
+                    (got - want).abs() < 1e-9 * want.abs().max(1e-6),
+                    "{got} {want}"
+                );
+            }
+            assert!(text.contains(&format!("IDC{p} 0 dr{p} DC 3e-9")));
+        }
+        assert_eq!(text.matches("\nGL").count(), TICKS * d.res.len());
+        // a deck without one of the rails' sources is refused
+        assert!(deck("Vph2 ph2 0 0\n", &d, &t, &rails).is_err());
+        // the analysis reads every phase's bank
+        let v = vectors(&d, 5, &s);
+        assert_eq!(v[0], "v(bk5)");
+        assert_eq!(v.len(), 1 + 3 * d.res.len() + 3);
+    }
+}

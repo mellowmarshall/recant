@@ -74,6 +74,7 @@ pub mod bank_cosim_run;
 pub mod bank_cosim_wire;
 pub mod bank_eta_tsv;
 pub mod bank_lock;
+pub mod bank_phases;
 pub mod bank_report;
 pub mod bank_report_md;
 pub mod bank_sim;

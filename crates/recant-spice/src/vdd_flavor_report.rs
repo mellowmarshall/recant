@@ -218,7 +218,7 @@ fn energy(out: &mut String, r: &Results) {
 fn conduction(out: &mut String, r: &Results) {
     let _ = writeln!(
         out,
-        "## T-gate conduction against Vdd ≳ 2|Vt|\n\nDC sweep of #86 on the cell devices (bare 1-fin T-gate, the case's fitted shifts). Entry: worst over all corners and temperatures of the mid-swing on-resistance (kΩ) / `2·max(Vtn, |Vtp|)` (V, constant-current threshold, worst case); `✓` where Vdd ≥ that.\n"
+        "## T-gate conduction against Vdd ≳ 2|Vt|\n\nDC sweep of #86 on the cell devices (bare 1-fin T-gate, the case's fitted shifts). Entry: worst over the grid's corners and temperatures of the mid-swing on-resistance (kΩ) / `2·max(Vtn, |Vtp|)` (V, constant-current threshold, worst case); `✓` where Vdd ≥ that; `*`: the DC sweep failed its current-balance check (#86, relative 1e-5) at some corner–temperature pair, so the worst is over the others only.\n"
     );
     grid(out, "flavor", &|f, v| {
         let ts: Vec<_> = Cond::all()
@@ -234,11 +234,16 @@ fn conduction(out: &mut String, r: &Results) {
             .map(|t| 2.0 * t.vt.0.max(t.vt.1))
             .fold(0.0, f64::max);
         let ok = if v >= vt2 { " ✓" } else { "" };
-        format!("{:.1} / {vt2:.3}{ok}", rm * 1e-3)
+        let part = if ts.len() < Cond::grid().len() {
+            "*"
+        } else {
+            ""
+        };
+        format!("{:.1}{part} / {vt2:.3}{ok}", rm * 1e-3)
     });
     let _ = writeln!(
         out,
-        "Worst-point on-resistance of 1 / 2 / 3 T-gates in series (kΩ), worst over all corners and temperatures:\n"
+        "Worst-point on-resistance of 1 / 2 / 3 T-gates in series (kΩ), worst over the grid's corners and temperatures (the `*` pairs above omitted):\n"
     );
     grid(out, "flavor", &|f, v| {
         let w = |k: usize| {
@@ -343,7 +348,7 @@ fn candidates(out: &mut String, r: &Results) {
             let cswap: Vec<String> = CHAIN_CONDS
                 .iter()
                 .filter_map(|&c| r.run(Cell::Cswap, f, c, vdd, ramp))
-                .map(|x| used_entry(pick::used(x.outcome.as_ref())))
+                .map(|x| used_entry(pick::used(Some(x))))
                 .collect();
             let e = pick::typical_energy(r, Cell::Buffer, f, vdd, ramp).map_or("—".into(), aj);
             let _ = writeln!(

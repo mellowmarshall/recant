@@ -23,6 +23,9 @@ pub struct Run {
     pub timing: Timing,
     /// The result; `None` if the run failed.
     pub outcome: Option<Outcome>,
+    /// The tracking deviation over the measurement window, where it was
+    /// measured again (see [`crate::vdd_flavor`], warm-up).
+    pub window: Option<f64>,
 }
 
 /// The DC T-gate figures of one flavor, condition and supply.

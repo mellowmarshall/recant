@@ -3,8 +3,8 @@
 //!
 //! **Pass with margin.** A run passes with margin when it finished and its
 //! worst output deviation is at most [`MARGIN`] of the bench's tolerances,
-//! both at the sample times ([`SWING_TOL`]) and over the whole run
-//! ([`TRACK_TOL`]).
+//! both at the sample times ([`SWING_TOL`]) and over the run
+//! ([`TRACK_TOL`]; see [`used`]).
 //!
 //! **Supply margin.** A point (flavor, Vdd) is eligible only if the same
 //! cells also pass (plain tolerances) at the next lower swept supply, at
@@ -32,7 +32,7 @@ use crate::s2lal::Cell;
 use crate::s2lal_bench::{Outcome, SWING_TOL, TRACK_TOL};
 use crate::tgate_sweep::VDDS;
 use crate::vdd_flavor::{Cond, FLAVORS, GRID_RAMPS, RETENTION_RAMP, SPLIT_RAMP};
-use crate::vdd_flavor_results::Results;
+use crate::vdd_flavor_results::{Results, Run};
 
 /// The fraction of the tolerances a pass with margin may use.
 pub const MARGIN: f64 = 0.5;
@@ -47,22 +47,16 @@ pub const DATAPATH_CELLS: [Cell; 3] = [Cell::Buffer, Cell::And, Cell::Latch];
 /// The ramps of the energy split, seconds.
 pub const SPLIT_RAMPS: [f64; 3] = [GRID_RAMPS[1], SPLIT_RAMP, GRID_RAMPS[2]];
 
-/// Whether `o` passes within `frac` of the tolerances.
-pub fn passes(o: Option<&Outcome>, frac: f64) -> bool {
-    o.is_some_and(|o| {
-        o.swing_error <= frac * SWING_TOL
-            && o.track.as_ref().is_none_or(|t| t.0 <= frac * TRACK_TOL)
-    })
-}
-
-/// The worst output deviation of `o` as a fraction of the tracking
-/// tolerance (the larger of the two checks against their tolerances); 1
-/// or more fails; infinite for a failed run.
-pub fn used(o: Option<&Outcome>) -> f64 {
-    o.map_or(f64::INFINITY, |o| {
-        let tr = o.track.as_ref().map_or(0.0, |t| t.0 / TRACK_TOL);
-        (o.swing_error / SWING_TOL).max(tr)
-    })
+/// The worst output deviation of `run` as a fraction of its tolerance
+/// (the larger of the swing and the tracking check, the tracking check
+/// over the measurement window where [`Run::window`] has it); 1 or more
+/// fails; infinite for a missing or failed run.
+pub fn used(run: Option<&Run>) -> f64 {
+    let Some((o, run)) = run.and_then(|r| Some((r.outcome.as_ref()?, r))) else {
+        return f64::INFINITY;
+    };
+    let tr = run.window.or(o.track.as_ref().map(|t| t.0)).unwrap_or(0.0);
+    (o.swing_error / SWING_TOL).max(tr / TRACK_TOL)
 }
 
 /// The largest [`used`] of `cell` at flavor `f`, `vdd`, `ramp` over
@@ -70,12 +64,7 @@ pub fn used(o: Option<&Outcome>) -> f64 {
 pub fn worst_used(r: &Results, cell: Cell, conds: &[Cond], f: Flavor, vdd: f64, ramp: f64) -> f64 {
     conds
         .iter()
-        .map(|&c| {
-            used(
-                r.run(cell, f, c, vdd, ramp)
-                    .and_then(|x| x.outcome.as_ref()),
-            )
-        })
+        .map(|&c| used(r.run(cell, f, c, vdd, ramp)))
         .fold(0.0, f64::max)
 }
 
@@ -185,7 +174,6 @@ mod tests {
     use super::*;
     use crate::clocks::Timing;
     use crate::energy::Flow;
-    use crate::vdd_flavor_results::Run;
 
     fn outcome(per_op: f64, swing: f64) -> Outcome {
         Outcome {
@@ -217,6 +205,7 @@ mod tests {
                     cond: c,
                     timing: Timing::new(vdd, ramp),
                     outcome: Some(outcome(e, sw)),
+                    window: None,
                 });
             }
         }
@@ -288,11 +277,22 @@ mod tests {
     }
 
     #[test]
-    fn used_reads_both_checks() {
+    fn used_reads_both_checks_and_the_window() {
         assert_eq!(used(None), f64::INFINITY);
         let mut o = outcome(1e-18, 0.0);
         o.track = Some((0.05, String::new()));
-        assert!((used(Some(&o)) - 0.5).abs() < 1e-12);
-        assert!(passes(Some(&o), 0.5) && !passes(Some(&o), 0.4));
+        let mut run = Run {
+            cell: Cell::Latch,
+            flavor: Flavor::Sram,
+            cond: Cond::TYPICAL,
+            timing: Timing::new(0.6, 1e-7),
+            outcome: Some(o),
+            window: None,
+        };
+        assert!((used(Some(&run)) - 0.5).abs() < 1e-12);
+        run.window = Some(0.02);
+        assert!((used(Some(&run)) - 0.2).abs() < 1e-12);
+        run.outcome = None;
+        assert_eq!(used(Some(&run)), f64::INFINITY);
     }
 }

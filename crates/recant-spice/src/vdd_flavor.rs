@@ -38,6 +38,14 @@
 //! output deviation stays inside the tracking tolerance. The bench cannot
 //! stop the clocks at a level, so a clock-stopped hold is not measured.
 //!
+//! **Warm-up.** The bench's tracking check covers the whole run, the
+//! warm-up pass and its DC operating point at `t = 0` included. Cold SRAM
+//! latches start there up to 44 mV off (the same at 10 and 100 ns ramps,
+//! before any clock moves). A run whose worst tracking deviation lies in
+//! the warm-up pass and exceeds the margin is run again and checked over
+//! the measurement window only ([`Run::window`]); every other run keeps
+//! its whole-run value, which bounds the window's.
+//!
 //! A run that ngspice fails, or whose clock rails are off, counts as a
 //! functional failure (the outcome is `None`); the failure is cached.
 
@@ -48,8 +56,9 @@ use crate::clocks::Timing;
 use crate::devices::{self, Tg};
 use crate::lal2::Family;
 use crate::s2lal::Cell;
-use crate::s2lal_bench::Setup;
+use crate::s2lal_bench::{self, Outcome, Setup, TRACK_TOL};
 use crate::s2lal_cache::Cache;
+use crate::s2lal_checks;
 use crate::s2lal_leakage;
 use crate::s2lal_load::{self, Fanout};
 use crate::s2lal_sweep::Bench;
@@ -215,6 +224,7 @@ fn cell_run(
     let outcome = cached(cache, &k, log, |cache| {
         cache.outcome(&k, || b.run(cell, &t, Fanout::Buffer, false, false))
     })?;
+    let mut window = None;
     if let Some(o) = &outcome {
         log(&format!(
             "{k}: {:.4} aJ, swing {:.4}, track {:?}",
@@ -222,6 +232,14 @@ fn cell_run(
             o.swing_error,
             o.track.as_ref().map(|x| x.0)
         ));
+        if needs_window(o, &t) {
+            let wk = format!("window {k}");
+            window = cached(cache, &wk, log, |cache| {
+                cache.numbers(&wk, || Ok(vec![window_track(b, cell, &t)?]))
+            })?
+            .map(|v| v[0]);
+            log(&format!("{k}: window track {window:?}"));
+        }
     }
     Ok(Run {
         cell,
@@ -229,7 +247,29 @@ fn cell_run(
         cond: c,
         timing: t,
         outcome,
+        window,
     })
+}
+
+/// Whether the worst tracking deviation of `o` is in the warm-up pass and
+/// beyond the margin, so the measurement window decides the pass.
+fn needs_window(o: &Outcome, t: &Timing) -> bool {
+    o.track.as_ref().is_some_and(|(v, at)| {
+        *v > pick::MARGIN * TRACK_TOL
+            && s2lal_checks::track_time(at).is_some_and(|x| x < o.ops as f64 * t.cycle())
+    })
+}
+
+/// The tracking deviation of `cell` at `t` over the measurement window
+/// (the second pass) only.
+fn window_track(b: &Bench, cell: Cell, t: &Timing) -> Result<f64, String> {
+    let s = b.setup.with_fanout(Fanout::Buffer);
+    let d = s2lal_bench::deck(&s, cell, t, false, false);
+    let (_, tab) = s2lal_bench::run_deck_with(b.tools(), &s, cell, t, &d, &[])?;
+    let ops = d.pattern.len();
+    let from = ops as f64 * t.cycle();
+    let tr = s2lal_checks::track_from(&tab, s.family, cell, t, &d.pattern, 2 * ops, from)?;
+    tr.map(|x| x.0).ok_or("no tracking check".into())
 }
 
 /// The grid of flavor `f` (see the module notes) into `r`.

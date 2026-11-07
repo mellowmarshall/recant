@@ -12,7 +12,7 @@
 #
 # Run: klayout -b -r asap7_2lal.lvs -rd in_gds=CELL.gds -rd schematic=CELL.sp
 #      -rd report=CELL.lvsdb -rd netlist=CELL.ext.sp [-rd cell=TOP]
-#      [-rd geometry=CELL.geo] [-rd must_connect=vss]
+#      [-rd geometry=CELL.geo] [-rd must_connect=vss:2]
 #      -rd layers=nwell:L/D,gate:L/D,...
 # The deck names no layer number: `layers` is the rule file's layer table
 # (rules/asap7.rules, keys `layer.<key>`), which the runner builds from the
@@ -97,11 +97,16 @@ connect_global(nwell, "body_vdd")
 
 # Each body net joins the one rail labelled with its name (any case): the
 # cells have no taps, so the body and the rail are separate nets in the
-# layout. Two nets labelled with one rail's name (a broken rail) fail,
-# unless the rail is in `-rd must_connect=` (comma-separated): a placed
-# VSS-VDD-VSS cell's two VSS rails, joined by the power grid where the
-# cell is placed, as one pin.
-must = ($must_connect || "").split(",")
+# layout. A rail on more nets than the runner allows (a broken rail) fails.
+# The runner allows one net per rail, except the rails in
+# `-rd must_connect=rail:count,...`, from the cell's template: a placed
+# VSS-VDD-VSS cell's two VSS rails (vss:2), joined by the power grid where
+# the cell is placed, as one pin. Such a rail must have exactly that count.
+must = {}
+($must_connect || "").split(",").each do |e|
+  rail, count = e.split(":")
+  must[rail] = Integer(count)
+end
 $rail_errors = []
 netlist.each_circuit do |c|
   { "vss" => "body_vss", "vdd" => "body_vdd" }.each do |rail, body|
@@ -109,8 +114,9 @@ netlist.each_circuit do |c|
     next unless b
     rails = []
     c.each_net { |n| rails << n if n.name.casecmp(rail) == 0 }
-    if rails.size > 1 && !must.include?(rail)
-      $rail_errors << "#{c.name}: #{rails.size} nets labelled #{rail}"
+    allowed = must.fetch(rail, 1)
+    if rails.size > allowed || (must.key?(rail) && rails.size != allowed)
+      $rail_errors << "#{c.name}: #{rails.size} nets labelled #{rail}, #{allowed} allowed"
     elsif rails.size >= 1
       keep = rails[0]
       name = keep.name

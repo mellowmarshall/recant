@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use recant_layout::extract::Model;
 use recant_layout::klayout::{self, Tools};
 use recant_layout::rules::Rules;
-use recant_layout::shapes::Rect;
+use recant_layout::shapes::{Label, Layout, Rect};
 use recant_layout::{Generated, calibrate, gds, generate, generate_placed, postlayout};
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::lal2_prefix::PICKS;
@@ -30,7 +30,7 @@ fn check(tools: &Tools, r: &Rules, g: &Generated, name: &str) -> (usize, bool) {
     std::fs::write(&sp, g.schematic.spice(r)).expect("sp");
     let drc = tools.drc(&gds, &d).expect("drc run");
     let lvs = tools
-        .lvs(&gds, &sp, &g.must_connect(), &d)
+        .lvs(&gds, &sp, &g.must_connect(r), &d)
         .expect("lvs run");
     let bad = klayout::cell_violations(&drc);
     eprintln!("{name}: DRC {drc:?}, LVS match {}", lvs.matched);
@@ -66,19 +66,44 @@ fn other_cells_pass_drc_and_lvs() {
     }
 }
 
-/// DRC cell violations of `n` abutted copies of `g`.
-fn abutted(tools: &Tools, r: &Rules, g: &Generated, n: usize, name: &str) -> usize {
+/// DRC cell violations of the flat layout `l`.
+fn drc_of(tools: &Tools, r: &Rules, l: &Layout, name: &str) -> usize {
     let d = dir(name);
     let path = d.join("row.gds");
-    std::fs::write(&path, gds::write(&g.layout.row(n), r.dbu)).expect("gds");
+    std::fs::write(&path, gds::write(l, r.dbu)).expect("gds");
     let drc = tools.drc(&path, &d).expect("drc run");
-    eprintln!("{name}: {n} abutted, DRC {drc:?}");
+    eprintln!("{name}: DRC {drc:?}");
     std::fs::remove_dir_all(&d).expect("clean up");
     klayout::cell_violations(&drc).values().sum()
 }
 
+/// `l` and a second copy at `(dx, dy)`, mirrored in x (about its own
+/// vertical centre line) and/or in y as asked, flat.
+fn with_copy(l: &Layout, dx: i64, dy: i64, flip_x: bool, flip_y: bool) -> Layout {
+    let mut out = l.clone();
+    out.name = format!("{}_pair", l.name);
+    for (layer, x) in &l.rects {
+        let (x0, x1) = if flip_x {
+            (l.width - x.x1, l.width - x.x0)
+        } else {
+            (x.x0, x.x1)
+        };
+        let (y0, y1) = if flip_y {
+            (l.height - x.y1, l.height - x.y0)
+        } else {
+            (x.y0, x.y1)
+        };
+        out.rects
+            .push((*layer, Rect::new(x0 + dx, y0 + dy, x1 + dx, y1 + dy)));
+    }
+    out.width = l.width.max(dx + l.width);
+    out.height = l.height.max(dy + l.height);
+    out
+}
+
 /// The placed (VSS-VDD-VSS) cells: DRC clean and LVS matched alone, DRC
-/// clean as two abutted copies; an M1 pad at each side edge, clean alone,
+/// clean with a second copy abutted (as is and mirrored) and stacked above
+/// (as is and flipped, sharing the VSS rail); an M1 pad at each side edge, clean alone,
 /// fails once two copies abut.
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh)"]
@@ -101,7 +126,20 @@ fn placed_cells_abut() {
         );
         assert_eq!(g.layout.height, 2 * r.row_height);
         assert_eq!(check(&tools, &r, &g, &name), (0, true), "{name}");
-        assert_eq!(abutted(&tools, &r, &g, 2, &name), 0, "{name} abutted");
+        let (l, w, h) = (&g.layout, g.layout.width, g.layout.height);
+        for (how, pair) in [
+            ("abutted", l.row(2)),
+            ("abutted, mirrored", with_copy(l, w, 0, true, false)),
+            ("stacked", with_copy(l, 0, h, false, false)),
+            ("stacked, flipped", with_copy(l, 0, h, false, true)),
+        ] {
+            let tag = format!("{name} {how}");
+            assert_eq!(
+                drc_of(&tools, &r, &pair, &tag.replace(' ', "-")),
+                0,
+                "{tag}"
+            );
+        }
     }
     // a 40 nm M1 pad 1 nm inside each side edge, in the upper row: clean
     // alone, 2 nm apart across the boundary once abutted (pads, not
@@ -121,7 +159,7 @@ fn placed_cells_abut() {
         .push((r.layers.m1, Rect::new(w - one - pad, y0, w - one, y1)));
     assert_eq!(check(&tools, &r, &edged, "edged").0, 0, "edge strips alone");
     assert!(
-        abutted(&tools, &r, &edged, 2, "edged") > 0,
+        drc_of(&tools, &r, &edged.layout.row(2), "edged-abutted") > 0,
         "DRC passed M1 pads 2 nm apart across the boundary"
     );
 }
@@ -170,6 +208,43 @@ fn checks_catch_broken_cells() {
         bad == 0 && !matched,
         "LVS matched a cell with ph1 and cl1 swapped"
     );
+    // the VSS rail cut in two, both pieces labelled vss: a tall cell
+    // allows one vss net, a placed cell exactly two; LVS fails both
+    let placed = generate_placed(&r, Cell::Buffer, Flavor::Sram).expect("placed buffer");
+    for (cell, name) in [(&g, "broken-rail-tall"), (&placed, "broken-rail-placed")] {
+        let (_, matched) = check(&tools, &r, &cut_vss_rail(&r, cell), name);
+        assert!(
+            !matched,
+            "{name}: LVS matched a cut VSS rail labelled twice"
+        );
+    }
+}
+
+/// `g` with its bottom VSS rail cut a quarter of the way along, and the
+/// short piece labelled vss as well (the long piece keeps the label at the
+/// middle).
+fn cut_vss_rail(r: &Rules, g: &Generated) -> Generated {
+    let mut out = g.clone();
+    let w = g.layout.width;
+    let rail = Rect::new(0, -r.rail_w / 2, w, r.rail_w / 2);
+    let k = out
+        .layout
+        .rects
+        .iter()
+        .position(|(l, x)| *l == r.layers.m1 && *x == rail)
+        .expect("the VSS rail");
+    let gap = r.du(20.0);
+    out.layout.rects[k].1 = Rect::new(0, rail.y0, w / 4 - gap, rail.y1);
+    out.layout
+        .rects
+        .push((r.layers.m1, Rect::new(w / 4 + gap, rail.y0, w, rail.y1)));
+    out.layout.labels.push(Label {
+        layer: r.layers.m1_pin,
+        x: w / 8,
+        y: 0,
+        text: "vss".to_string(),
+    });
+    out
 }
 
 /// The extraction model fitted to the official cells of `flavor`, with
@@ -241,7 +316,7 @@ fn extracted_cells_match_their_schematics() {
             let sp = d.join("cell.sp");
             std::fs::write(&gds, g.gds(&r)).expect("gds");
             std::fs::write(&sp, g.schematic.spice(&r)).expect("sp");
-            let lvs = tools.lvs(&gds, &sp, &g.must_connect(), &d).expect("lvs");
+            let lvs = tools.lvs(&gds, &sp, &g.must_connect(&r), &d).expect("lvs");
             assert!(lvs.matched);
             let geo = g.named(&r, &lvs.geometry).expect("named nets");
             let para = model.extract(&geo);

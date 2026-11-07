@@ -292,3 +292,28 @@ impl Search<'_> {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Undoing to a mark restores the board exactly, on every layer.
+    #[test]
+    fn undo_restores_the_board() {
+        let mut b = Board::default();
+        b.put(Lay::M1, 0, Rect::new(0, 0, 10, 10));
+        b.put(Lay::V2, 1, Rect::new(5, 5, 7, 7));
+        let before = b.on.clone();
+        let m = b.mark();
+        b.put(Lay::M1, 2, Rect::new(20, 0, 30, 10));
+        for (k, l) in [Lay::V0, Lay::V1, Lay::Lig, Lay::M2, Lay::M3]
+            .into_iter()
+            .enumerate()
+        {
+            b.put(l, k, Rect::new(0, 0, 1, 1));
+        }
+        assert_ne!(b.on, before);
+        b.undo(&m);
+        assert_eq!(b.on, before);
+    }
+}

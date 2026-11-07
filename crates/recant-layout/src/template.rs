@@ -120,6 +120,22 @@ impl Template {
         }
     }
 
+    /// The rail nets on more than one rail, each with its rail count (a
+    /// placed cell's two VSS rails: one pin, joined by the power grid
+    /// where the cell is placed); LVS takes exactly these
+    /// ([`crate::klayout::Tools::lvs`]). Empty for a tall cell.
+    pub fn must_connect(&self) -> Vec<(String, usize)> {
+        let rails = self.rails();
+        let mut out: Vec<(String, usize)> = Vec::new();
+        for (_, net) in &rails {
+            let n = rails.iter().filter(|(_, m)| m == net).count();
+            if n > 1 && !out.iter().any(|(m, _)| m == net) {
+                out.push((net.to_string(), n));
+            }
+        }
+        out
+    }
+
     /// The rail a row's supply regions tie to: its centre y.
     pub fn tie_y(&self, row: Row) -> i64 {
         match (row, self.stack) {
@@ -365,5 +381,11 @@ mod tests {
             p.p_span(),
             (t.r.select_split, 2 * t.r.row_height - t.r.select_split)
         );
+        assert_eq!(p.must_connect(), [("vss".to_string(), 2)]);
+        assert!(t2.must_connect().is_empty());
+        // the placed buffer: 8 CPP (6 device columns and 2 dummies), 2 rows
+        use recant_spice::{asap7::Flavor, s2lal::Cell};
+        let g = crate::generate_placed(&t.r, Cell::Buffer, Flavor::Sram).expect("placed");
+        assert_eq!((g.layout.width / t.r.cpp, g.layout.height), (8, 2 * rh));
     }
 }

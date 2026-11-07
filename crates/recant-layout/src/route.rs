@@ -116,7 +116,7 @@ pub fn sites(s: &Schematic, plan: &Plan) -> (Sites, Vec<(Row, usize)>) {
 
 /// The searches, in order: the nearest 5 tracks of each access (it routes
 /// the AND in 2 rows), then 8 (the OR and the latch pair in 3; 5 do not),
-/// then 13 (a placed cell's gate contacts above its PMOS band). Each gives
+/// then every track (a placed cell's gate contacts above its PMOS band). Each gives
 /// up past its step bound.
 pub const SEARCHES: [Mode; 3] = [
     Mode {
@@ -128,7 +128,7 @@ pub const SEARCHES: [Mode; 3] = [
         steps: 200_000,
     },
     Mode {
-        tracks: 13,
+        tracks: usize::MAX,
         steps: 200_000,
     },
 ];
@@ -141,7 +141,9 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
     let (sites, ties) = sites(s, plan);
     let mut nets: Vec<(String, Vec<Site>)> = sites.into_iter().collect();
     nets.sort_by_key(|(n, v)| (std::cmp::Reverse(v.len()), n.clone()));
-    // the rails' index: past every routed net
+    // the rails' index: past every routed net ([`sites`] never gives a
+    // rail net a site: rail regions are ties, and no gate is a rail; the
+    // test `no_rail_is_routed` holds it)
     let rail = |net: &str| nets.len() + usize::from(net == VDD);
     let mut base = Board::default();
     for (y, net) in t.rails() {
@@ -181,4 +183,28 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
         t.tracks().len(),
         tried.join(", ")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::Rules;
+    use recant_spice::asap7::Flavor;
+    use recant_spice::s2lal::Cell;
+
+    /// The search's rail indices (past every routed net) assume no rail
+    /// net is routed: no cell gives a rail net an access site.
+    #[test]
+    fn no_rail_is_routed() {
+        let r = Rules::asap7();
+        for c in Cell::ALL {
+            let s = Schematic::lal2(&r, c, Flavor::Lvt);
+            let (sites, _) = sites(&s, &crate::place::place(&s, r.break_cols()));
+            assert!(
+                !sites.contains_key(VSS) && !sites.contains_key(VDD),
+                "{}",
+                s.name
+            );
+        }
+    }
 }

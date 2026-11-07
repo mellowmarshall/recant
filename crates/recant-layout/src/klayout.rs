@@ -66,6 +66,15 @@ pub fn layer_table(l: &Layers) -> String {
         .join(",")
 }
 
+/// The value of the LVS deck's `must_connect` variable: `rail:count`,
+/// comma-separated.
+pub fn must_table(must: &[(String, usize)]) -> String {
+    must.iter()
+        .map(|(n, k)| format!("{n}:{k}"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// The KLayout arguments to run `script` in batch mode with the `-rd`
 /// variables `vars` and, given `layers`, the layer table.
 fn args(script: &Path, vars: &[(&str, &Path)], layers: Option<&Layers>) -> Vec<String> {
@@ -138,13 +147,14 @@ impl Tools {
 
     /// LVS of `gds` against the subcircuit in `schematic`: whether the
     /// netlists match, the extracted netlist (`dir/extracted.sp`) and the
-    /// net geometry. `must_connect` names the rails labelled more than once
-    /// ([`crate::Generated::must_connect`]).
+    /// net geometry. `must_connect` gives each rail that must appear on
+    /// more than one net and how many ([`crate::Generated::must_connect`]):
+    /// the deck takes exactly that count, and one net for any other rail.
     pub fn lvs(
         &self,
         gds: &Path,
         schematic: &Path,
-        must_connect: &[String],
+        must_connect: &[(String, usize)],
         dir: &Path,
     ) -> Result<Lvs, String> {
         self.lvs_in(gds, None, schematic, must_connect, dir)
@@ -169,7 +179,7 @@ impl Tools {
         gds: &Path,
         cell: Option<&str>,
         schematic: &Path,
-        must_connect: &[String],
+        must_connect: &[(String, usize)],
         dir: &Path,
     ) -> Result<Lvs, String> {
         let deck = dir.join("lvs.lvs");
@@ -188,7 +198,7 @@ impl Tools {
         if let Some(t) = &top {
             vars.push(("cell", t));
         }
-        let must = PathBuf::from(must_connect.join(","));
+        let must = PathBuf::from(must_table(must_connect));
         if !must_connect.is_empty() {
             vars.push(("must_connect", &must));
         }
@@ -360,5 +370,10 @@ mod tests {
         assert_eq!(v.get("M1.S.1"), Some(&2));
         assert_eq!(v.get("V0.S.3"), Some(&1));
         assert!(violations("<report-database><items>\n</items></report-database>").is_empty());
+        // the ORFS deck writes M1.S.2 under a blank name ("  "): counted
+        // as a cell violation like any other
+        let blank = "<report-database><items><item><category>'  '</category></item>\
+                     </items></report-database>";
+        assert_eq!(cell_violations(&violations(blank)).get("  "), Some(&1));
     }
 }

@@ -49,7 +49,7 @@ fn main() -> Result<(), String> {
         "DRC: {} cell violations {bad:?} (all items: {drc:?})",
         bad.len()
     );
-    let lvs = tools.lvs(&gds, &sp, &g.must_connect(), &dir)?;
+    let lvs = tools.lvs(&gds, &sp, &g.must_connect(&r), &dir)?;
     println!("LVS: {}", if lvs.matched { "match" } else { "MISMATCH" });
     // extraction, calibrated on the official cells of this flavor
     use recant_layout::calibrate::{self as cal, FIT_CELLS};

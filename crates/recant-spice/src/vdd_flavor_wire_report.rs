@@ -227,7 +227,7 @@ pub fn render(x: &WirePicks) -> String {
         let tried: Vec<String> = l
             .tried
             .iter()
-            .map(|(k, w)| format!("{k}: {w:.2}"))
+            .map(|(k, w)| format!("{k}: {w:.3}"))
             .collect();
         let _ = writeln!(
             s,
@@ -255,7 +255,7 @@ pub fn render(x: &WirePicks) -> String {
         let yes = if ok { "yes" } else { "NO" };
         let _ = writeln!(
             s,
-            "| {} | {} | {} | {k:.3} | {w:.2} | {yes} |",
+            "| {} | {} | {} | {k:.3} | {w:.3} | {yes} |",
             mhz(sr.ramp),
             sr.opt.q.name(),
             point(&p)

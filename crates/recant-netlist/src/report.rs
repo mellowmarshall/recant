@@ -2,7 +2,7 @@
 //! pick of #290 (SRAM 0.60 V, [`recant_spice::lal2_prefix::PICKS`]) with
 //! the median #17 wire, through the chain deck's cache, and their report.
 //!
-//! **Runs.** Each kernel's vectors go in chunks of [`CHUNK`] waves, one
+//! **Runs.** Each kernel's vectors go in chunks ([`chunk`]), one
 //! deck per chunk, each followed by trailing waves (the next vectors) so
 //! its last vector's deepest pulse ends inside the run. Both kernels run
 //! at TT 25 °C; the adder also at SS −40 °C, the worst corner of #20's
@@ -32,8 +32,11 @@ use crate::kernels::{ADDER, KERNELS, Kernel};
 use crate::netlist::{Netlist, of_kernel};
 use crate::schedule::{MAX_DEPTH, Schedule, chain, halves, output_names, schedule};
 
-/// Waves per deck.
-pub const CHUNK: usize = 32;
+/// Vectors per deck: 32 for the adder, 16 for the butterfly (about twice
+/// its stages), so a run stays near 4 minutes.
+pub fn chunk(k: &Kernel) -> usize {
+    if k.name == ADDER.name { 32 } else { 16 }
+}
 
 /// The wire.
 pub const WIRE: Quantile = Quantile::Median;
@@ -89,8 +92,9 @@ pub fn plan(k: &Kernel) -> Result<Plan, String> {
         ));
     }
     let mut chains = Vec::new();
-    for (i, c) in vectors.chunks(CHUNK).enumerate() {
-        let ch = chain(&net, &sched, &waves(&vectors, i * CHUNK, c.len(), &sched));
+    let n = chunk(k);
+    for (i, c) in vectors.chunks(n).enumerate() {
+        let ch = chain(&net, &sched, &waves(&vectors, i * n, c.len(), &sched));
         ch.check()
             .map_err(|e| format!("{} chunk {i}: {e}", k.name))?;
         chains.push((ch, c.len()));

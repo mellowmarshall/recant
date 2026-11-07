@@ -8,8 +8,8 @@ use recant_spice::vdd_flavor::Cond;
 use recant_spice::vdd_flavor_pick::MARGIN;
 
 use crate::gates::Half;
-use crate::kernels::KERNELS;
-use crate::report::{CHUNK, Run, WIRE, conds, pick};
+use crate::kernels::{ADDER, BUTTERFLY, KERNELS};
+use crate::report::{Run, WIRE, chunk, conds, pick};
 
 fn aj(x: f64) -> String {
     format!("{:.1}", x * 1e18)
@@ -40,7 +40,7 @@ pub fn render(runs: &[Run]) -> String {
     let p = pick();
     let mut s = format!(
         "### Kernels in SPICE: function, margins, energy per operation\n\n\
-At the 1 MHz pick ({} {:.2} V, ramp {:e} s), {} wire. Each kernel runs in decks of {CHUNK} vectors. \
+At the 1 MHz pick ({} {:.2} V, ramp {:e} s), {} wire. Decks of {} (adder) and {} (butterfly) vectors. \
 \"Fwd outputs\" and \"returned inputs\" are the worst use of the tolerances by the output stages of the forward half \
 (the R-MIR interpreter's results) and of the reverse half (the inputs again). E/op is the netlist's own energy per operation \
 (its stages' rail taps with their rail wires, and the supply) per measured cycle, one vector each; \
@@ -50,7 +50,9 @@ it leaves out the ideal drivers (inputs and end copies) and the stage loads (loa
         p.flavor.lib(),
         p.vdd,
         p.ramp,
-        WIRE.name()
+        WIRE.name(),
+        chunk(&ADDER),
+        chunk(&BUTTERFLY),
     );
     for k in KERNELS {
         for &c in conds(&k) {

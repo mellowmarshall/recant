@@ -110,9 +110,13 @@ pub fn load(path: &Path, names: &[String]) -> Option<(Outcome, Table)> {
 }
 
 /// Store `bytes` at `path` (written beside it, then renamed: a stopped
-/// run leaves no partial file).
+/// run leaves no partial file). Each writer has its own temporary file
+/// (process id and a per-process counter), so concurrent writers of one
+/// run do not share a path (#307); the last complete write wins.
 pub fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension("part");
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("part-{}-{n}", std::process::id()));
     std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -120,6 +124,33 @@ pub fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Many writers of one run key at once: every save succeeds and the
+    /// stored file is one whole write (#307).
+    #[test]
+    fn concurrent_writers_of_one_key_all_succeed() {
+        let dir = std::env::temp_dir().join(format!("recant-store-race-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("run.bin");
+        let writers: Vec<_> = (0..16u8)
+            .map(|w| {
+                let path = path.clone();
+                std::thread::spawn(recant_meter::carry(move || {
+                    let bytes = vec![w; 1 << 16];
+                    (0..8)
+                        .map(|_| save(&path, &bytes))
+                        .collect::<Result<Vec<_>, _>>()
+                }))
+            })
+            .collect();
+        for w in writers {
+            w.join().expect("writer").expect("every save succeeds");
+        }
+        let got = std::fs::read(&path).expect("stored");
+        assert_eq!(got.len(), 1 << 16);
+        assert!(got.iter().all(|b| *b == got[0]), "one whole write");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     use crate::energy::Flow;
     use crate::lal2_chain_run::{CycleEnergy, Unit};
 

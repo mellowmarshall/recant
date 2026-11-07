@@ -3,8 +3,8 @@
 # ASAP7 has no open LVS deck (the PDK's are Calibre decks, downloaded
 # separately); this one recognizes the devices the generator draws:
 # FinFETs as gate (minus GCUT) over ACTIVE, NMOS under NSELECT, PMOS under
-# PSELECT and WELL, the flavor from the VT implant (LVT 98/0, SLVT 97/0,
-# SRAM 110/0, none = RVT), W = the channel's edge along the source/drain
+# PSELECT and WELL, the flavor from the VT implant (LVT, SLVT, SRAM;
+# none = RVT), W = the channel's edge along the source/drain
 # (27 nm per fin) and L = the gate width. Conductors: ACTIVE source/drain ->
 # LISD, gate -> LIG, LIG <-> LISD, LIG/LISD -> V0 -> M1 -> V1 -> M2 -> V2 -> M3. Bodies
 # go to the global nets vss (NMOS) and vdd (well), as the cells' schematics
@@ -12,7 +12,10 @@
 #
 # Run: klayout -b -r asap7_2lal.lvs -rd in_gds=CELL.gds -rd schematic=CELL.sp
 #      -rd report=CELL.lvsdb -rd netlist=CELL.ext.sp [-rd cell=TOP]
-#      [-rd geometry=CELL.geo]
+#      [-rd geometry=CELL.geo] -rd layers=nwell:L/D,gate:L/D,...
+# The deck names no layer number: `layers` is the rule file's layer table
+# (rules/asap7.rules, keys `layer.<key>`), which the runner builds from the
+# parsed file (crate::klayout::layer_table); a missing key fails the run.
 # Prints LVS-MATCH or LVS-MISMATCH as its last line (no schematic: no
 # comparison, "LVS-NONE"). A match needs the topology and the names: every
 # schematic pin and every net named on both sides pairs with a net of the
@@ -28,25 +31,33 @@ report_lvs($report)
 target_netlist($netlist, write_spice(true), "extracted by KLayout LVS (recant-layout, issue #38)")
 deep
 
-nwell   = input(1, 0)
-gate    = input(7, 0)
-gcut    = input(10, 0)
-active  = input(11, 0)
-nselect = input(12, 0)
-pselect = input(13, 0)
-lig     = input(16, 0)
-lisd    = input(17, 0)
-v0      = input(18, 0)
-m1      = input(19, 0)
-m2      = input(20, 0)
-v1      = input(21, 0)
-v2      = input(25, 0)
-m3      = input(30, 0)
-slvt    = input(97, 0)
-lvt     = input(98, 0)
-sram    = input(110, 0)
-m1_lbl  = labels(19, 251)
-m2_lbl  = labels(20, 251)
+$layers or raise("no -rd layers: run through recant-layout (crate::klayout)")
+table = {}
+$layers.split(",").each do |e|
+  key, ld = e.split(":")
+  table[key] = ld.split("/").map { |x| Integer(x) }
+end
+layer = lambda { |key| table.fetch(key) { raise("layer #{key}: not in -rd layers") } }
+
+nwell   = input(*layer.("nwell"))
+gate    = input(*layer.("gate"))
+gcut    = input(*layer.("gcut"))
+active  = input(*layer.("active"))
+nselect = input(*layer.("nselect"))
+pselect = input(*layer.("pselect"))
+lig     = input(*layer.("lig"))
+lisd    = input(*layer.("lisd"))
+v0      = input(*layer.("v0"))
+m1      = input(*layer.("m1"))
+m2      = input(*layer.("m2"))
+v1      = input(*layer.("v1"))
+v2      = input(*layer.("v2"))
+m3      = input(*layer.("m3"))
+slvt    = input(*layer.("slvt"))
+lvt     = input(*layer.("lvt"))
+sram    = input(*layer.("sram"))
+m1_lbl  = labels(*layer.("m1_pin"))
+m2_lbl  = labels(*layer.("m2_pin"))
 
 poly  = gate - gcut
 chan  = active & poly

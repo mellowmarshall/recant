@@ -1,0 +1,25 @@
+[package]
+name = "recant-core-model"
+description = "The Recant-Core cycle-accurate pipeline model (#36): 5 stages, barrel threads, multi-tick EXCH MEM, un-fetch from carried bits, #2's invariants checked at run time, energy per event from the measured tables; equal to the PISA-T emulator forward and backward"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+recant-emu = { path = "../recant-emu" }
+recant-energy = { path = "../recant-energy" }
+recant-meter = { path = "../recant-meter" }
+recant-spice = { path = "../recant-spice" }
+
+[dev-dependencies]
+recant-backend = { path = "../recant-backend" }
+recant-baseline = { path = "../recant-baseline" }
+recant-lift = { path = "../recant-lift" }
+recant-mir = { path = "../recant-mir" }
+recant-syntax = { path = "../recant-syntax" }
+recant-workloads = { path = "../recant-workloads" }
+
+[lints]
+workspace = true

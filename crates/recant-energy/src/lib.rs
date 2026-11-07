@@ -73,6 +73,17 @@ pub const DEFAULT_PATH: &str = "crates/recant-energy/params/stage2_10mhz.params"
 /// The class costs no simulation measures yet (all [I]).
 pub const ASSUMED: &str = include_str!("../params/assumed.params");
 
+/// The measured tables ([`measured`]) the stage-2 sets are made of, as
+/// committed, for a reader that prices events from the same sources
+/// (the Recant-Core model, #36): the #20 datapath runs.
+pub const DATAPATH_TSV: &str = include_str!("../data/lal2_datapath.tsv");
+
+/// Baseline A's energy per workload (#22).
+pub const BASELINE_A_TSV: &str = include_str!("../data/baseline_a.tsv");
+
+/// The #18 bank's η per locked run.
+pub const BANK_ETA_TSV: &str = include_str!("../data/bank_eta.tsv");
+
 /// A low–high range.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Range {

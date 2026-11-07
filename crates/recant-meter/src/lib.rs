@@ -52,10 +52,12 @@ pub enum Unit {
     /// A byte piped to or from an external tool (GNU gzip), counted by
     /// the test code that pipes it: the tool's own work is not metered.
     Extern,
+    /// A cycle of the Recant-Core pipeline model (`recant_core_model`).
+    Core,
 }
 
 /// Every unit, in the order of a [`Work`].
-pub const UNITS: [Unit; 9] = [
+pub const UNITS: [Unit; 10] = [
     Unit::Emu,
     Unit::Interp,
     Unit::Query,
@@ -65,6 +67,7 @@ pub const UNITS: [Unit; 9] = [
     Unit::Lift,
     Unit::Deflate,
     Unit::Extern,
+    Unit::Core,
 ];
 
 impl Unit {

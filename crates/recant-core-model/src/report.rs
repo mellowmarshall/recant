@@ -1,0 +1,249 @@
+//! A workload's energy against Baseline A's measured run of the same
+//! workload, as markdown. Every figure is computed here from the run's
+//! counts, the prices and Baseline A's row; every figure carries its
+//! stage-2 set's label.
+//!
+//! The per-run ratio M is the product of two separate figures, both
+//! stated: **instructions per workload** (PISA-T against RV32: the
+//! compiler's code, not the core) and **core energy per instruction**
+//! (the core). The **break-even code ratio** is Baseline A's energy per
+//! instruction over the core's: Recant wins a workload when its code is
+//! fewer than that many times Baseline A's instructions.
+
+use recant_energy::calibrate::Pair;
+
+use crate::energy::{Baseline, Gating, Hold, Ledger, Prices};
+use crate::events::{Bits, Events, IF_LATCH_BITS, STAGE_LATCH_BITS};
+use crate::uop::Class;
+
+/// What a workload ran on the core.
+pub struct Workload<'a> {
+    /// The workload's name (Baseline A's row).
+    pub name: &'a str,
+    /// How the run is laid out.
+    pub how: &'a str,
+    /// The workload runs it holds.
+    pub runs: f64,
+    /// The workload's units per run (e.g. 52 bytes) and their name.
+    pub units: (f64, &'a str),
+    /// The core's events.
+    pub events: &'a Events,
+    /// The bits it holds.
+    pub bits: Bits,
+}
+
+/// The core's figures at one price set, η, gating and hold, against
+/// Baseline A (joules; ratios low to high).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Row {
+    /// Core energy per workload run.
+    pub run: Pair,
+    /// Core energy per PISA-T instruction.
+    pub per_instr: Pair,
+    /// Core energy per cycle.
+    pub per_cycle: Pair,
+    /// M per run: Baseline A's energy per run over the core's.
+    pub m_run: Pair,
+    /// Baseline A's energy per instruction over the core's.
+    pub break_even: Pair,
+}
+
+fn per(x: Pair, n: f64) -> Pair {
+    (x.0 / n, x.1 / n)
+}
+
+/// `c` over the range `x`, low (over the high end) to high.
+fn over(c: f64, x: Pair) -> Pair {
+    (c / x.1, c / x.0)
+}
+
+impl Workload<'_> {
+    /// PISA-T instructions per workload run.
+    pub fn instrs_per_run(&self) -> f64 {
+        self.events.retired as f64 / self.runs
+    }
+
+    /// The barrel's use: issue slots used, in threads of N.
+    pub fn use_threads(&self) -> f64 {
+        let e = self.events;
+        e.retired as f64 * self.bits.contexts as f64 / e.cycles as f64
+    }
+
+    /// The figures at `p`, `eta`, `g` and `h`.
+    pub fn row(&self, b: &Baseline, p: &Prices, eta: f64, g: Gating, h: Hold) -> Row {
+        let e = self.events;
+        let core = Ledger::of(e, &self.bits, p, eta, g, h).core();
+        let per_instr = per(core, e.retired as f64);
+        Row {
+            run: per(core, self.runs),
+            per_instr,
+            per_cycle: per(core, e.cycles as f64),
+            m_run: over(b.energy, per(core, self.runs)),
+            break_even: over(b.per_instr(), per_instr),
+        }
+    }
+
+    /// The same code on a full barrel (CPI 1, every context held).
+    pub fn full_barrel(&self, b: &Baseline, p: &Prices, eta: f64) -> Row {
+        let per_instr = Ledger::full_barrel(&self.bits, p, eta);
+        let n = self.instrs_per_run();
+        let run = (per_instr.0 * n, per_instr.1 * n);
+        Row {
+            run,
+            per_instr,
+            per_cycle: per_instr,
+            m_run: over(b.energy, run),
+            break_even: over(b.per_instr(), per_instr),
+        }
+    }
+}
+
+fn r(x: Pair, scale: f64, places: usize) -> String {
+    format!("{:.p$}–{:.p$}", x.0 * scale, x.1 * scale, p = places)
+}
+
+/// The run's code and counts, and Baseline A's run.
+fn head(w: &Workload, b: &Baseline) -> String {
+    let e = w.events;
+    let units = w.runs * w.units.0;
+    let mix: Vec<String> = Class::ALL
+        .iter()
+        .filter(|c| e.passes[c.index()] > 0)
+        .map(|c| format!("{c:?} {:.0}", e.passes[c.index()] as f64 / units))
+        .collect();
+    format!(
+        "#### {} ({})\n\n\
+         - **Instructions per workload:** {:.0} PISA-T against Baseline A's {:.0} RV32 ({:.2}×). \
+         Per {}: {:.0} PISA-T, by class {}; {:.0} EXCH/MXOR per {}.\n\
+         - **Core run:** {} cycles, {} instructions retired for {} run(s); barrel use {:.2} of {} threads \
+         (issue slots used); live contexts {:.2} on average; aggregate CPI {:.2}.\n\
+         - **Bits:** core {} held every cycle ({} contexts × {} + {} stage-latch bits); data banks {} (the words \
+         the run reaches); IMEM {} (one copy; taken as an unclocked ROM, not held).\n\
+         - **Baseline A** (the PicoRV32 netlist: decoder and control included, no memory): {:.3} nJ, {} cycles, \
+         {} instructions per run at {} MHz (CPI {:.2}): {:.2} pJ per instruction.\n\n",
+        w.name,
+        w.how,
+        w.instrs_per_run(),
+        b.retired,
+        w.instrs_per_run() / b.retired,
+        w.units.1,
+        e.retired as f64 / units,
+        mix.join(", "),
+        e.mem_accesses as f64 / units,
+        w.units.1,
+        e.cycles,
+        e.retired,
+        w.runs,
+        w.use_threads(),
+        w.bits.contexts,
+        e.live_contexts as f64 / e.cycles as f64,
+        e.cycles as f64 / e.retired as f64,
+        w.bits.core(),
+        w.bits.contexts,
+        w.bits.context,
+        w.bits.latches,
+        w.bits.mem,
+        w.bits.imem,
+        b.energy * 1e9,
+        b.cycles,
+        b.retired,
+        b.hz / 1e6,
+        b.cpi(),
+        b.per_instr() * 1e12,
+    )
+}
+
+/// The figures at one price set.
+fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
+    let e = w.events;
+    let t = e.cycles as f64 / p.hz;
+    let ta = b.cycles / b.hz;
+    let mut s = format!(
+        "**{}** ({}). Run time: {:.1} ms for the run(s) at {} MHz against Baseline A's {:.1} µs per run \
+         ({:.0}× slower per run).\n\n\
+         | η | datapath | contexts held | core nJ per run | M per run | core pJ per PISA-T instruction | \
+         break-even code ratio | core pJ per cycle |\n|---|---|---|---|---|---|---|---|\n",
+        p.name,
+        p.label(),
+        t * 1e3,
+        p.hz / 1e6,
+        ta * 1e6,
+        t / w.runs / ta,
+    );
+    let cases = [
+        (Gating::Clocked, Hold::All, "clocked", "all N"),
+        (Gating::Ideal, Hold::All, "ideal", "all N"),
+        (Gating::Ideal, Hold::Live, "ideal", "live only"),
+    ];
+    for &eta in p.etas() {
+        for (g, h, gn, hn) in cases {
+            let x = w.row(b, p, eta, g, h);
+            s += &format!(
+                "| {eta} | {gn} | {hn} | {} | {} | {} | {}× | {} |\n",
+                r(x.run, 1e9, 1),
+                r(x.m_run, 1.0, 3),
+                r(x.per_instr, 1e12, 2),
+                r(x.break_even, 1.0, 1),
+                r(x.per_cycle, 1e12, 2),
+            );
+        }
+        let f = w.full_barrel(b, p, eta);
+        s += &format!(
+            "| {eta} | clocked | all N, full barrel (CPI 1) | {} | {} | {} | {}× | {} |\n",
+            r(f.run, 1e9, 1),
+            r(f.m_run, 1.0, 3),
+            r(f.per_instr, 1e12, 2),
+            r(f.break_even, 1.0, 1),
+            r(f.per_cycle, 1e12, 2),
+        );
+    }
+    s += "\nNot in the core figure and not compared with Baseline A (clocked, all contexts held), nJ per run:\n\n\
+          | η | data banks held | [I] MEM accesses | [I] IMEM reads (IF) | IMEM if held | ID PC add (share of core) |\n\
+          |---|---|---|---|---|---|\n";
+    for &eta in p.etas() {
+        let l = Ledger::of(e, &w.bits, p, eta, Gating::Clocked, Hold::All);
+        let core = l.core();
+        s += &format!(
+            "| {eta} | {} | {} | {} | {} | {} ({}%) |\n",
+            r(per(l.hold_mem, w.runs), 1e9, 1),
+            r(per(l.memory, w.runs), 1e9, 1),
+            r(per(l.imem_reads, w.runs), 1e9, 1),
+            r(per(l.imem_hold, w.runs), 1e9, 1),
+            r(per(l.pc_add, w.runs), 1e9, 1),
+            r((l.pc_add.0 / core.0, l.pc_add.1 / core.1), 100.0, 1),
+        );
+    }
+    s + "\n"
+}
+
+/// The report of `w` at every price set in `prices`, against `b`.
+pub fn markdown(w: &Workload, b: &Baseline, prices: &[Prices]) -> String {
+    let mut s = head(w, b);
+    for p in prices {
+        s += &pick(w, b, p);
+    }
+    s
+}
+
+/// What every figure of the report leaves out or assumes.
+pub fn assumptions(prices: &[Prices]) -> String {
+    let mut s = String::from(
+        "**Left out of the core figure (each favours Recant):** IF (the IMEM read), ID decode and its PC add, \
+         the WB un-fetch logic and the control logic; Baseline A's figure includes its decoder and control.\n\n\
+         **[I] assumptions of the model:**\n",
+    );
+    s += &format!(
+        "- latch widths: IF/ID {IF_LATCH_BITS} bits (word, PC), each later stage {STAGE_LATCH_BITS} bits \
+         (word, PC, three operand copies, two results);\n\
+         - IMEM is an unclocked ROM (its words are not held bits);\n\
+         - each barrel thread has a private data bank (a modelling choice, not a #2 decision);\n\
+         - a MEM access and an IMEM read cost the stage-2 `memory` class (K·E_CMOS, an upper bound).\n"
+    );
+    if let Some(p) = prices.first() {
+        s += &format!("\n**[I] assumptions of the stage-2 set ({}):**\n", p.name);
+        for (name, text) in &p.params.assumptions {
+            s += &format!("- `{name}`: {text}\n");
+        }
+    }
+    s
+}

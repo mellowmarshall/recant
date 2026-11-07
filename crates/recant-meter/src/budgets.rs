@@ -358,6 +358,24 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_unrolled_loops_match_native",
         &[(Unit::Interp, 340_000), (Unit::Lift, 3_800)],
     ),
+    (
+        "tier2_lifted_kernels_run_equal_there_and_back",
+        &[
+            (Unit::Emu, 1_300_000),
+            (Unit::Compile, 160_000),
+            (Unit::Lift, 610),
+            (Unit::Core, 2_900_000),
+        ],
+    ),
+    (
+        "tier2_crc32_workload_energy_against_baseline_a",
+        &[
+            (Unit::Emu, 310_000),
+            (Unit::Compile, 4_500),
+            (Unit::Lift, 210),
+            (Unit::Core, 1_100_000),
+        ],
+    ),
 ];
 
 /// Each tier's limit on the sum of its tests' budgets.
@@ -385,6 +403,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Lift, 22_000),
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),
+            (Unit::Core, 5_000_000),
         ],
     ),
 ];

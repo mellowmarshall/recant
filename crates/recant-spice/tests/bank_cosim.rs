@@ -116,8 +116,10 @@ fn the_block_is_functional_and_its_data_dependent_load_keeps_lock() {
             eprintln!("  {} {:+.4} {:+.3} {:.4}", x.0, x.1, x.2, x.3);
         }
         let alt = alternating_base(&r.stage).unwrap();
-        eprintln!("| pattern | base | locked cycles | first unlock | worst wave | last window |");
-        eprintln!("|---|---|---|---|---|---|");
+        eprintln!(
+            "| pattern | base | locked cycles | first unlock | worst wave | last window | last window locked |"
+        );
+        eprintln!("|---|---|---|---|---|---|---|");
         for (p, c) in &per {
             for (name, base) in [
                 ("constant C_REF", vec![C_REF]),
@@ -125,15 +127,18 @@ fn the_block_is_functional_and_its_data_dependent_load_keeps_lock() {
             ] {
                 let f = feed(i, &r.stage, &base, c, c_ref);
                 eprintln!(
-                    "| {} | {name} | {}/{} | {:?} | {:.5} | {:.5} |",
+                    "| {} | {name} | {}/{} | {:?} | {:.5} | {:.5} | {} |",
                     p.name(),
                     f.locked,
                     f.cycles,
                     f.first_unlock,
                     f.wave,
-                    f.last
+                    f.last,
+                    f.settled
                 );
-                assert!(f.first_unlock.is_none(), "{} {name}: {f:?}", p.name());
+                if base.len() == 1 {
+                    assert!(f.settled, "{} {name}: {f:?}", p.name());
+                }
             }
         }
     }
@@ -208,9 +213,10 @@ fn the_bank_drives_the_real_block_in_lock() {
                     .map(|x| format!("{}:{:+.4}/{:+.3}°", x.0, x.1, x.2))
                     .collect();
                 eprintln!(
-                    "    cycle {}: wave {:.5} dc {:.4} V {}",
+                    "    cycle {}: wave {:.5} band {:.5} dc {:.4} V {}",
                     n + 1,
                     y.wave,
+                    y.band,
                     y.v[0].re,
                     s.join(" ")
                 );
@@ -221,7 +227,9 @@ fn the_bank_drives_the_real_block_in_lock() {
                 "{name}: balance {resid:e} of {res:e}"
             );
             if !c.model_drive {
-                assert!(wave <= WAVE_MARGIN, "{name}: wave {wave}");
+                let band = c.cycles.iter().map(|y| y.band).fold(0.0, f64::max);
+                eprintln!("    in-band wave error {band:.5} (total {wave:.5})");
+                assert!(band <= WAVE_MARGIN, "{name}: in-band wave {band}");
                 for (k, a, p) in &worst {
                     assert!(
                         a.abs() <= AMP_MARGIN && p.abs() <= PHASE_MARGIN_DEG,

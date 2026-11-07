@@ -344,13 +344,16 @@ pub struct Feed {
     pub wave: f64,
     /// The largest wave error over the last estimator window.
     pub last: f64,
+    /// Whether every cycle of the last estimator window is locked.
+    pub settled: bool,
 }
 
 /// #18's lock model over four controller updates, its rail load each cycle
 /// the base load `base[c]` (stages' capacitance, repeated) scaled by the
 /// block's measured per-cycle capacitance `c` over the trim point `c_ref`
 /// (every stage carrying the block's data: the worst case), with #18's
-/// ballast on the base load (none: a constant base).
+/// ballast on the base load (none: a constant base); the bank trimmed for
+/// the base loads.
 pub fn feed(i: usize, stage: &Stage, base: &[f64], c: &[f64], c_ref: f64) -> Feed {
     let n = bank_report_cycles();
     let base: Vec<f64> = base.iter().cycle().take(n).copied().collect();
@@ -362,7 +365,9 @@ pub fn feed(i: usize, stage: &Stage, base: &[f64], c: &[f64], c_ref: f64) -> Fee
         .enumerate()
         .map(|(k, l)| (l.0 * c[k % c.len()] / c_ref, l.1))
         .collect();
-    let mean = |f: &dyn Fn(&(f64, f64)) -> f64| loads.iter().map(f).sum::<f64>() / n as f64;
+    // trimmed for the base loads (the data at the trim point): a pattern's
+    // offset from it is the controller's to correct
+    let mean = |f: &dyn Fn(&(f64, f64)) -> f64| plan.loads.iter().map(f).sum::<f64>() / n as f64;
     let load = |x: f64| Load {
         c: x,
         tau: stage.tau,
@@ -388,6 +393,7 @@ pub fn feed(i: usize, stage: &Stage, base: &[f64], c: &[f64], c_ref: f64) -> Fee
         first_unlock: r.iter().position(|x| !bl::locked(&d, x)),
         wave: waves.iter().copied().fold(0.0, f64::max),
         last: waves[waves.len() - w..].iter().copied().fold(0.0, f64::max),
+        settled: r[r.len() - w..].iter().all(|x| bl::locked(&d, x)),
     }
 }
 

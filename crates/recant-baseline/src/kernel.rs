@@ -30,7 +30,11 @@
 //!
 //! **Limits.** One core and one compiler: PicoRV32 RV32IM (no
 //! compressed instructions, no bit-manipulation extension, so a rotate
-//! is three instructions), rustc's RV32 code at the IR's opt level. The
+//! is three instructions; a `mul`, `div` or `rem` is one instruction,
+//! which PicoRV32's sequential multiplier and divider run over many
+//! cycles: the count does not weight them, so a lifted restoring division
+//! of 32 steps meets one CMOS instruction), rustc's RV32 code at the IR's
+//! opt level. The
 //! function is compiled in the harness crate, not its own, from the same
 //! source: rustc's choices may differ slightly from the IR's. The count is
 //! an instruction count, not energy: the energy per instruction class

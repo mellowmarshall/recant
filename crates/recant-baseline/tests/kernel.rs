@@ -106,6 +106,7 @@ fn quarter_round_count_is_checked_by_hand() {
 /// refused, named, with no count. The refusal comes from the RV32 build's
 /// code, before any simulation, so no simulator is needed.
 #[test]
+#[ignore = "needs the RV32IM Rust target (Baseline A's, scripts/baseline/setup.sh)"]
 fn a_function_that_calls_has_no_count() {
     let e = run(
         "call",
@@ -125,6 +126,7 @@ fn a_function_that_calls_has_no_count() {
 /// user may (the harness's `#[path]` is resolved from its own directory,
 /// so the count makes the root canonical first).
 #[test]
+#[ignore = "needs the RV32IM Rust target (Baseline A's, scripts/baseline/setup.sh)"]
 fn a_jump_table_has_no_count() {
     let e = run(
         "jump",
@@ -141,6 +143,7 @@ fn a_jump_table_has_no_count() {
 /// off(t1)`, a jump that does not link and leaves the code): refused,
 /// with the target named.
 #[test]
+#[ignore = "needs the RV32IM Rust target (Baseline A's, scripts/baseline/setup.sh)"]
 fn a_tail_call_has_no_count() {
     let e = run("tail", &near(), "near_misses::tail", &[1], 1).expect_err("refused");
     assert!(e.contains("tail` jumps out of its code to `"), "{e}");

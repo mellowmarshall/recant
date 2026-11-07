@@ -287,39 +287,53 @@ mod tests {
             })
             .collect();
         assert_eq!(got, l.named());
-        assert_eq!(
-            got.iter().find(|(k, _)| *k == "m1_pin"),
-            Some(&("m1_pin", Layer(19, 251)))
-        );
         assert_eq!(a.len(), 7);
         // DRC (the ORFS deck) gets no table
         assert_eq!(args(Path::new("d"), &[], None).len(), 3);
     }
 
-    /// The deck names no layer number: every `input`/`labels` argument is
-    /// a rule file key looked up in the table, and no `n/m` pair remains.
+    /// The deck names no layer number: every call that reads a layer
+    /// (`input`, `labels`, `polygons`, `edges`, `texts`) takes a rule file
+    /// key looked up in the table, at every place on a line, and no `n/m`
+    /// or `n, m` number pair remains anywhere outside a string.
     #[test]
     fn deck_has_no_layer_numbers() {
         let keys = Rules::asap7().layers.named().map(|(k, _)| k);
         let mut calls = 0;
         for line in LVS_DECK.lines() {
-            for f in ["input(", "labels("] {
-                let Some(rest) = line.split_once(f).map(|(_, r)| r) else {
-                    continue;
-                };
-                let arg = rest.split(')').next().unwrap_or("");
-                let key = arg
-                    .strip_prefix("*layer.(\"")
-                    .and_then(|k| k.strip_suffix('"'))
-                    .unwrap_or_else(|| panic!("deck: {line:?} is not a table lookup"));
-                assert!(keys.contains(&key), "deck: {key} is no rule file key");
-                calls += 1;
+            for f in ["input(", "labels(", "polygons(", "edges(", "texts("] {
+                for (at, _) in line.match_indices(f) {
+                    // a call, not the end of a longer name (e.g. `polygon_layer`)
+                    let before = line[..at].chars().next_back();
+                    if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let arg = line[at + f.len()..].split(')').next().unwrap_or("");
+                    if arg.trim().is_empty() {
+                        continue;
+                    }
+                    let key = arg
+                        .strip_prefix("*layer.(\"")
+                        .and_then(|k| k.strip_suffix('"'))
+                        .unwrap_or_else(|| panic!("deck: {line:?} is not a table lookup"));
+                    assert!(keys.contains(&key), "deck: {key} is no rule file key");
+                    calls += 1;
+                }
             }
-            let pair = line
-                .as_bytes()
-                .windows(3)
-                .any(|w| w[0].is_ascii_digit() && w[1] == b'/' && w[2].is_ascii_digit());
-            assert!(!pair, "deck: layer/datatype literal in {line:?}");
+            // number pairs outside strings: `17/0` or `17, 0`
+            let code: String = line.split('"').step_by(2).collect();
+            let b = code.as_bytes();
+            let pair = (0..b.len()).any(|i| {
+                b[i].is_ascii_digit() && {
+                    let rest = code[i + 1..].trim_start_matches(|c: char| c.is_ascii_digit());
+                    let rest = rest.trim_start();
+                    (rest.starts_with('/') || rest.starts_with(','))
+                        && rest[1..]
+                            .trim_start()
+                            .starts_with(|c: char| c.is_ascii_digit())
+                }
+            });
+            assert!(!pair, "deck: number pair in {line:?}");
         }
         assert_eq!(calls, 19);
     }

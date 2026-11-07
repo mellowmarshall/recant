@@ -190,13 +190,11 @@ impl Search<'_> {
     /// search drops the track at once. (Only touching: the spacing of a
     /// short piece is not that of the longer final segment.)
     fn segment_fits(&self, board: &Board, i: usize, start: usize, y: i64, x: i64) -> bool {
-        let mut xs: Vec<i64> = self.accesses[start..]
+        let (lo, hi) = self.accesses[start..]
             .iter()
             .filter(|a| a.track() == y)
-            .map(Access::x)
-            .collect();
-        xs.push(x);
-        !board.hits(Lay::M2, i, &self.t.track_segment(y, &xs))
+            .fold((x, x), |(lo, hi), a| (lo.min(a.x()), hi.max(a.x())));
+        !board.hits(Lay::M2, i, &self.t.track_segment(y, &[lo, hi]))
     }
 
     /// Place access `accesses.len() - start` of net `i`, then the rest,

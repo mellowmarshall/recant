@@ -155,7 +155,12 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
         base.put(Lay::V0, rail(net), v0);
     }
     let mut tried = Vec::new();
-    for mode in SEARCHES {
+    let n = t.tracks().len();
+    for (k, mode) in SEARCHES.into_iter().enumerate() {
+        // a search no wider than the cell's tracks repeats the one before
+        if k > 0 && SEARCHES[k - 1].tracks.min(n) == mode.tracks.min(n) {
+            continue;
+        }
         let mut search = Search {
             t,
             models: &models,

@@ -7,7 +7,7 @@
 //! M1 are fitted to the Calibre PEX of official ASAP7 cells
 //! ([`crate::calibrate`]); M2 and M3 (absent from those cells) take ORFS's
 //! per-length layer capacitance (`setRC.tcl`, in the rule file), all to
-//! ground. Resistance is not extracted: the netlist is C only.
+//! ground. Resistance is [`crate::resist`]'s; the netlist here is C only.
 
 use std::collections::BTreeMap;
 
@@ -211,6 +211,12 @@ pub fn netlist(g: &Geometry, p: &Parasitics, fin_w_um: f64) -> String {
             d.l * 1e-6
         );
     }
+    s + &capacitors(p)
+}
+
+/// The capacitors of `p`: each net's to ground, each pair's coupling.
+pub fn capacitors(p: &Parasitics) -> String {
+    let mut s = String::new();
     for (k, (n, c)) in p.ground.iter().enumerate() {
         s += &format!("Cg{k} {} 0 {c:e}\n", node(n));
     }

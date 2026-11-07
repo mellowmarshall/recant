@@ -5,7 +5,10 @@
 
 use std::path::PathBuf;
 
-use recant_layout::extract::Model;
+use std::collections::BTreeMap;
+
+use recant_layout::extract::{self, Model};
+use recant_layout::resist::{self, Sheet};
 use recant_layout::klayout::{self, Tools};
 use recant_layout::rules::Rules;
 use recant_layout::shapes::{Label, Layout, Rect};
@@ -55,8 +58,14 @@ fn buffer_passes_drc_and_lvs() {
 fn other_cells_pass_drc_and_lvs() {
     let tools = Tools::locate(&asap7::tools_dir()).expect("tools");
     let r = Rules::asap7();
-    for cell in [Cell::Inverter, Cell::And, Cell::Or, Cell::Latch] {
+    for cell in [Cell::Inverter, Cell::And, Cell::Or, Cell::Latch, Cell::Cswap] {
         let g = generate(&r, cell, Flavor::Sram).expect("cell");
+        eprintln!(
+            "{}: {} CPP x {} rows",
+            cell.name(),
+            g.layout.width / r.cpp,
+            g.rows
+        );
         assert_eq!(
             check(&tools, &r, &g, cell.name()),
             (0, true),
@@ -258,6 +267,13 @@ const FIT_MAX: f64 = 0.40;
 const CHECK_MEDIAN: f64 = 0.08;
 const CHECK_MAX: f64 = 0.75;
 
+/// Bounds on the per-net Elmore delay error of the R model against the
+/// PEX networks (median of |error|, max), fit cells and held-out cells:
+/// the measured 0.17/0.35 and 0.21/0.99 with a small margin. The signed
+/// median must also stay within the median bound.
+const ELMORE_FIT: (f64, f64) = (0.25, 0.45);
+const ELMORE_CHECK: (f64, f64) = (0.25, 1.10);
+
 fn calibrated(tools: &Tools, r: &Rules, flavor: Flavor) -> (Model, (f64, f64), (f64, f64)) {
     let d = dir(&format!("cal-{}", flavor.lib()));
     let cases = |names: &[&str]| -> Vec<calibrate::Case> {
@@ -309,6 +325,7 @@ fn extracted_cells_match_their_schematics() {
             Cell::And,
             Cell::Or,
             Cell::Latch,
+            Cell::Cswap,
         ] {
             let g = generate(&r, cell, pick.flavor).expect("cell");
             let d = dir(&format!("ext-{}-{}", cell.name(), pick.flavor.lib()));
@@ -333,14 +350,103 @@ fn extracted_cells_match_their_schematics() {
                 }
             }
             if cell != Cell::Inverter {
-                let runs = postlayout::run(&t, cell, pick, &geo, &para, fin_um).expect("runs");
+                let text = extract::netlist(&geo, &para, fin_um);
+                let runs = postlayout::run(&t, cell, pick, text, &para).expect("runs");
                 let m = postlayout::verdict(&runs);
                 eprintln!("{} at {} Hz: {m:?}", cell.name(), pick.hz);
                 assert!(m.is_ok(), "{}: {m:?}", cell.name());
             }
+            // at 100 MHz, again with R: the simulated netlist carries the
+            // model's Elmore delay on every net, and still matches
+            if pick.hz >= 1e8 && cell != Cell::Inverter {
+                let sheet = Sheet::new(&r);
+                let want = sheet.elmore(&geo, &para, &|n| g.schematic.is_port(n));
+                let branch: BTreeMap<String, f64> =
+                    want.iter().map(|(n, (b, _))| (n.clone(), *b)).collect();
+                let text = resist::netlist(&geo, &para, &branch, fin_um);
+                let back = resist::netlist_elmore(&text);
+                for (n, (_, tau)) in &want {
+                    let got = back.get(&extract::node(n)).copied().unwrap_or(0.0);
+                    assert!(
+                        *tau > 0.0 && (got / tau - 1.0).abs() < 1e-6,
+                        "{} {n}: netlist Elmore {got:e} s, model {tau:e} s",
+                        cell.name()
+                    );
+                }
+                let worst = want.values().fold(0.0f64, |a, b| a.max(b.1));
+                let runs = postlayout::run(&t, cell, pick, text, &para).expect("R+C runs");
+                let m = postlayout::verdict(&runs);
+                eprintln!(
+                    "{} at {} Hz with R+C (largest Elmore {:.3} ps): {m:?}",
+                    cell.name(),
+                    pick.hz,
+                    worst * 1e12
+                );
+                assert!(m.is_ok(), "{} R+C: {m:?}", cell.name());
+            }
             std::fs::remove_dir_all(&d).expect("clean up");
         }
     }
+}
+
+/// The (median, max) of `v`.
+fn median_max(mut v: Vec<f64>) -> (f64, f64) {
+    v.sort_by(f64::total_cmp);
+    let med = v.get(v.len() / 2).copied().unwrap_or(f64::INFINITY);
+    (med, v.last().copied().unwrap_or(f64::INFINITY))
+}
+
+/// The R model ([`Sheet`]: the rule file's PEX-fitted R per layer, the
+/// fitted C) against the PEX's own RC networks of the official cells, by
+/// each net's Elmore delay: the fit cells and the held-out cells.
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh)"]
+fn elmore_matches_the_pex() {
+    let tools = Tools::locate(&asap7::tools_dir()).expect("tools");
+    let r = Rules::asap7();
+    let flavor = Flavor::Sram;
+    let d = dir("elmore");
+    let cases = |names: &[&str]| -> Vec<calibrate::Case> {
+        names
+            .iter()
+            .map(|c| tools.official(c, flavor, &d).expect("official cell"))
+            .collect()
+    };
+    let (fit, check) = (cases(&calibrate::FIT_CELLS), cases(&calibrate::CHECK_CELLS));
+    let model = Model::new(&r, calibrate::fit(&fit));
+    let text = tools.official_pex(flavor).expect("pex");
+    let sheet = Sheet::new(&r);
+    for (set, cases, bound) in [("fit", &fit, ELMORE_FIT), ("held out", &check, ELMORE_CHECK)] {
+        let mut errs = Vec::new();
+        for c in cases {
+            let pex = resist::pex_elmore(&text, &c.name).expect("pex networks");
+            let ports = calibrate::ports(&text, &c.name).expect("ports");
+            let is_port = |n: &str| ports.iter().any(|p| p == n);
+            let ours = sheet.elmore(&c.geometry, &model.extract(&c.geometry), &is_port);
+            for (n, t) in &pex {
+                // a net with no wire (a diffusion node between series
+                // devices) has no model R: left out
+                if let (Some(&(b, m)), true) = (ours.get(n), *t > 0.0)
+                    && b > 0.0
+                {
+                    eprintln!("{} {n}: model {:.4} ps, PEX {:.4} ps", c.name, m * 1e12, t * 1e12);
+                    errs.push(m / t - 1.0);
+                }
+            }
+        }
+        assert!(!errs.is_empty(), "{set}: no net with a model R");
+        let bias = median_max(errs.clone()).0;
+        let (med, max) = median_max(errs.iter().map(|e| e.abs()).collect());
+        eprintln!(
+            "Elmore {set}: {} nets, error median {med:.3} max {max:.3}, signed median {bias:.3}",
+            errs.len()
+        );
+        assert!(
+            med <= bound.0 && max <= bound.1 && bias.abs() <= bound.0,
+            "{set}: Elmore error median {med:.3} max {max:.3} signed median {bias:.3}, bound {bound:?}"
+        );
+    }
+    std::fs::remove_dir_all(&d).expect("clean up");
 }
 
 /// One edit of an official cell's reference netlist that LVS must refuse.

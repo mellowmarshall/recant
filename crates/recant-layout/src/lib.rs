@@ -26,6 +26,7 @@ pub mod klayout;
 pub mod partition;
 pub mod place;
 pub mod postlayout;
+pub mod resist;
 pub mod route;
 pub mod rules;
 pub mod schematic;

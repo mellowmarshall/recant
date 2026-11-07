@@ -41,6 +41,30 @@ pub fn passes(r: &Results, shape: &Shape, p: &Pick, ramp: f64) -> bool {
     )
 }
 
+/// The rule's verdict on `p` with clock `shape`: `yes`, `no` (a finished
+/// run uses more than its limit, or could not finish), or `incomplete`
+/// (runs missing, none beyond its limit yet).
+pub fn verdict(r: &Results, shape: &Shape, p: &Pick, ramp: f64) -> &'static str {
+    if passes(r, shape, p, ramp) {
+        return "yes";
+    }
+    let steps = [Some((p.vdd, MARGIN)), pick::below(p.vdd).map(|v| (v, 1.0))];
+    let mut missing = false;
+    for (v, limit) in steps.into_iter().flatten() {
+        let t = pick::clocks(v, ramp, shape);
+        for &cell in &DATAPATH_CELLS {
+            for c in Cond::all() {
+                match r.run_with(cell, p.flavor, c, &t) {
+                    Some(x) if pick::used(Some(x)) > limit => return "no",
+                    Some(_) => {}
+                    None => missing = true,
+                }
+            }
+        }
+    }
+    if missing { "incomplete" } else { "no" }
+}
+
 /// The shapes of the check: the trapezoid, then each bank.
 fn shapes() -> Vec<Shape> {
     let mut v = vec![Shape::Trapezoid];
@@ -62,7 +86,7 @@ pub fn report(out: &mut String, r: &Results) {
     let labels: Vec<String> = banks.iter().map(Shape::label).collect();
     let _ = writeln!(
         out,
-        "## Harmonic-clock margins at the picks (#274)\n\nThe datapath picks re-checked under the same rule with the harmonic clocks of #269 (order {HARMONIC_ORDER}: {}) in place of the trapezoid: every datapath cell within {:.0}% of the bench tolerances over the measurement window at all {} corner × temperature pairs, and within the plain tolerances {} mV lower. If a pick fails with a bank, the rule goes on through the grid's candidates with that bank. Margins in %, `window / whole run`; `fail` beyond the plain tolerance or not run (the rule stops a point's runs at the first one beyond its limit).\n",
+        "## Harmonic-clock margins at the picks (#274)\n\nThe datapath picks re-checked under the same rule with the harmonic clocks of #269 (order {HARMONIC_ORDER}: {}) in place of the trapezoid: every datapath cell within {:.0}% of the bench tolerances over the measurement window at all {} corner × temperature pairs, and within the plain tolerances {} mV lower. If a pick fails with a bank, the rule goes on through the grid's candidates with that bank. Margins in %, `window / whole run`; `fail` beyond the plain tolerance or not run (the rule stops a point's runs at the first one beyond its limit); `incomplete`: runs missing and none beyond its limit yet.\n",
         labels.join(" and "),
         MARGIN * 100.0,
         Cond::all().len(),
@@ -93,20 +117,19 @@ pub fn report(out: &mut String, r: &Results) {
                     .fold(0.0, f64::max);
                 pct(u)
             });
-            let with = pick_with(r, shape, ramp).map_or("none".into(), |q| {
-                format!("{} ({} aJ)", point(&q), aj(q.energy))
-            });
+            let v = verdict(r, shape, &p, ramp);
+            let with = match pick_with(r, shape, ramp) {
+                Some(q) => format!("{} ({} aJ)", point(&q), aj(q.energy)),
+                None if v == "incomplete" => "—".into(),
+                None => "none".into(),
+            };
             let _ = writeln!(
                 out,
                 "| {} | {} | {} | {} | {} | {droop} | {with} |",
                 mhz(ramp),
                 point(&p),
                 shape.label(),
-                if passes(r, shape, &p, ramp) {
-                    "yes"
-                } else {
-                    "no"
-                },
+                v,
                 cells.join(" | ")
             );
         }

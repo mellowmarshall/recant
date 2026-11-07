@@ -95,7 +95,7 @@ pub fn render(r: &Results, rows: &[Row]) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "## Helper-clamp generators and data drivers (#274)\n\n**Helpers `č`:** an S2LAL constant-one ring of {STAGES} latch pairs (one per phase) whose active-low rails are the 8 helpers, each loaded by the helper clamp gates of {SHARE} 2LAL buffers, at TT 25 °C. Per gate: the generator's energy per cycle over the {} gates it serves. The ideal helper sources of the cell bench move the clamp gate charge back and forth at no loss of their own (their net per operation is shown). **Data drivers:** bounded by the measured latch pair of #16 at the pick (TT 25 °C), the stage that drives a cell input in a pipeline, per input. Added per operation of a cell: one gate's helper plus one latch pair per input. Energies in aJ.\n",
+        "## Helper-clamp generators and data drivers (#274)\n\n**Helpers `č`:** an S2LAL constant-one ring of {STAGES} latch pairs (one per phase) whose active-low rails are the 8 helpers, each loaded by the helper clamp gates of {SHARE} 2LAL buffers, at TT 25 °C. Per gate: the generator's energy per cycle over the {} gates it serves. The ideal helper sources of the cell bench move the clamp gate charge back and forth at no loss of their own (their net per operation is shown). **Data drivers:** bounded by the measured latch pair of #16 at the pick (TT 25 °C), the stage that drives a cell input in a pipeline, per input. Added per operation of a cell: one gate's helper plus one latch pair per driven input (the latch pair has two: its forward and reverse inputs). Energies in aJ.\n",
         STAGES * SHARE
     );
     let mut cols: Vec<String> = [
@@ -118,7 +118,7 @@ pub fn render(r: &Results, rows: &[Row]) -> String {
             .iter()
             .map(|&c| match (cell_energy(r, c, row), helper, latch) {
                 (Some(e), Some(h), Some(l)) => {
-                    format!("{} + {}", aj(e), aj(h + c.arity() as f64 * l))
+                    format!("{} + {}", aj(e), aj(h + c.inputs().len() as f64 * l))
                 }
                 _ => "—".into(),
             })

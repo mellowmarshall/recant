@@ -9,8 +9,12 @@
 
 use std::collections::BTreeMap;
 
-/// The ASAP7 rule file.
-pub const ASAP7: &str = include_str!("../rules/asap7.rules");
+/// The ASAP7 rule file, with its generated resistance section
+/// ([`crate::rfit`]).
+pub const ASAP7: &str = concat!(
+    include_str!("../rules/asap7.rules"),
+    include_str!("../rules/asap7_r.rules")
+);
 
 /// A GDS layer and datatype.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

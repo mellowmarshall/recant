@@ -90,20 +90,7 @@ m3_track_pitch = 36         # TRACKS: make_tracks M3 -x_pitch 0.036
 m2_c_per_um_af = 174.942    # ORFS setRC.tcl: set_layer_rc -layer M2 -capacitance 1.74942E-01 (fF/um)
 m3_c_per_um_af = 155.554    # ORFS setRC.tcl: set_layer_rc -layer M3 -capacitance 1.55554E-01 (fF/um)
 
-# resistance (not lengths): ohm per um of minimum-width wire, ohm per via. Each
-# is the median R/l (vias: R) of the Calibre PEX resistors of the fit cells
-# (PEX: pex_SRAM.sp of asap7sc7p5t_28, INVx1 and DFFHQNx1, by $layer; the
-# held-out cells give the same medians). ORFS setRC.tcl differs (M1 70.4,
-# M2 29.7 ohm/um, V1 17.2 ohm); the generator uses the PEX's. An LISD is a
-# contact (crate::resist): the PEX puts its R in the V0LISD via.
-r_gate_per_um = 340.1       # PEX: Gate_1, 77 resistors
-r_lig_per_um = 535.8        # PEX: LIG, 8 resistors
-r_m1_per_um = 233.2         # PEX: M1, 178 resistors
-r_m2_per_um = 233.2         # PEX: M2, 17 resistors
-r_m3_per_um = 233.2         # CHOICE: M2's PEX value (M3 has M2's width; no official cell uses M3)
-r_v0 = 19.38                # PEX: V0LIG and V0LISD, 29 vias
-r_v1 = 19.53                # PEX: V1, 10 vias (the median; a double-height one is 39.07)
-r_v2 = 19.53                # CHOICE: V1's PEX value (no official cell uses V2)
+# resistance: generated into rules/asap7_r.rules (crate::rfit), read after this file
 
 # layers (GDS layer/datatype)
 layer.nwell = 1/0           # LYP

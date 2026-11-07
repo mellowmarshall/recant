@@ -6,12 +6,17 @@
 //!
 //! **Model.** A net's resistance `R` is, over its wire layers (gate, LIG,
 //! M1–M3), R/l × length (length = area / the layer's minimum width), plus,
-//! over its vias, R × count (count = area / via area). An LISD is a
-//! contact on its active, not a wire: the PEX gives it no wire resistor
-//! (INVx1 has none) and puts its resistance in the V0. The net is taken
-//! as a star of `m` equal branches, one per terminal (device terminals,
-//! and its pin): the Elmore delay from one terminal to another is then
-//! `τ = R·C/m` (`R·C/2` for a line), with `C` the net's extracted total.
+//! over its vias, R × count (count = area / via area). LISD adds none, a
+//! CHOICE: a generated cell's LISD is a contact on its active, and the PEX
+//! gives such a contact no wire resistor (INVx1 has none; its R is in the
+//! V0LISD via). The PEX does give LISD used as a wire one (DFFHQNx1 has 21,
+//! median 506.5 Ω/µm; `rules/asap7_r.rules` records them). The net is
+//! taken as a star of `m` equal branches, one per terminal (device
+//! terminals, and its pin): the Elmore delay from one terminal to another
+//! is then `τ = R·C/m` (`R·C/2` for a line), with `C` the net's extracted
+//! total. The star was chosen after comparing `R·C/2` (2–4× too high) and
+//! `R·C/m` with the PEX on all six calibration cells, the held-out ones
+//! included.
 //!
 //! **PEX.** A net's network is its `PM_<cell>%<net>` subcircuit (its `r`
 //! and `c` elements) with the cell's coupling capacitors to ground at
@@ -21,7 +26,8 @@
 //!
 //! **Netlist.** Each device terminal on a signal net joins the net's node
 //! through `R/m` (so a terminal's delay is the model's `R·C/m`); the
-//! capacitors and the pin stay on the net's node.
+//! capacitors and the pin stay on the net's node. Reading the delay back
+//! from the netlist ([`netlist_elmore`]) checks the writer, not R.
 
 use std::collections::BTreeMap;
 

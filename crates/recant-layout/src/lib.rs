@@ -30,6 +30,7 @@ pub mod partition;
 pub mod place;
 pub mod postlayout;
 pub mod resist;
+pub mod rfit;
 pub mod route;
 pub mod rules;
 pub mod schematic;
@@ -188,13 +189,15 @@ mod tests {
         }
     }
 
-    /// The AND routes in 2 rows (the 5-track search finds it; 8 tracks
-    /// alone does not).
+    /// The AND and the OR route in 2 rows, 16 CPP (the 5-track search
+    /// finds them).
     #[test]
-    fn and_routes_in_two_rows() {
+    fn and_and_or_route_in_two_rows() {
         let r = Rules::asap7();
-        let g = generate(&r, Cell::And, Flavor::Sram).expect("and");
-        assert_eq!((g.rows, g.layout.width / r.cpp), (2, 16));
+        for cell in [Cell::And, Cell::Or] {
+            let g = generate(&r, cell, Flavor::Sram).expect("cell");
+            assert_eq!((g.rows, g.layout.width / r.cpp), (2, 16), "{}", cell.name());
+        }
     }
 
     /// The drawn M1 of the generated cells keeps the router's spacing

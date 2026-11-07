@@ -58,20 +58,18 @@ fn buffer_passes_drc_and_lvs() {
 fn other_cells_pass_drc_and_lvs() {
     let tools = Tools::locate(&asap7::tools_dir()).expect("tools");
     let r = Rules::asap7();
-    for cell in [
-        Cell::Inverter,
-        Cell::And,
-        Cell::Or,
-        Cell::Latch,
-        Cell::Cswap,
+    // each with its (rows, CPP): the CSWAP routes 3 rows tall in 70 columns
+    for (cell, size) in [
+        (Cell::Inverter, (2, 8)),
+        (Cell::And, (2, 16)),
+        (Cell::Or, (2, 16)),
+        (Cell::Latch, (3, 20)),
+        (Cell::Cswap, (3, 70)),
     ] {
         let g = generate(&r, cell, Flavor::Sram).expect("cell");
-        eprintln!(
-            "{}: {} CPP x {} rows",
-            cell.name(),
-            g.layout.width / r.cpp,
-            g.rows
-        );
+        let got = (g.rows, g.layout.width / r.cpp);
+        eprintln!("{}: {} CPP x {} rows", cell.name(), got.1, got.0);
+        assert_eq!(got, size, "{}", cell.name());
         assert_eq!(
             check(&tools, &r, &g, cell.name()),
             (0, true),
@@ -275,10 +273,13 @@ const CHECK_MAX: f64 = 0.75;
 
 /// Bounds on the per-net Elmore delay error of the R model against the
 /// PEX networks (median of |error|, max), fit cells and held-out cells:
-/// the measured 0.17/0.35 and 0.21/0.99 with a small margin. The signed
-/// median must also stay within the median bound.
-const ELMORE_FIT: (f64, f64) = (0.25, 0.45);
-const ELMORE_CHECK: (f64, f64) = (0.25, 1.10);
+/// the measured 0.175/0.358 and 0.132/0.978 with a small margin. The
+/// signed median must also stay within the median bound. The only check
+/// of R that does not use R's own numbers: the R+C read-back checks the
+/// netlist writer, and the R+C match cannot see R (0.96 ps at most
+/// against the 10 ns clock period).
+const ELMORE_FIT: (f64, f64) = (0.20, 0.40);
+const ELMORE_CHECK: (f64, f64) = (0.17, 1.00);
 
 fn calibrated(tools: &Tools, r: &Rules, flavor: Flavor) -> (Model, (f64, f64), (f64, f64)) {
     let d = dir(&format!("cal-{}", flavor.lib()));

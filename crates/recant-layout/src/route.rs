@@ -133,12 +133,49 @@ pub const SEARCHES: [Mode; 3] = [
     },
 ];
 
+/// The most nets that cross one source/drain boundary: those with an
+/// access on each side of it. Only M2 runs across columns for a signal
+/// net (M1 strips and M3 bridges are vertical, LIG stays in its column),
+/// so each such net needs its own track there: no routing exists in fewer.
+pub fn crossing(sites: &Sites) -> usize {
+    // positions in half columns: boundary k at 2k, gate column c at 2c + 1
+    let pos = |s: &Site| match s {
+        Site::Sd(_, k) => 2 * k,
+        Site::Gate(c, _) => 2 * c + 1,
+    };
+    let spans: Vec<(usize, usize)> = sites
+        .values()
+        .map(|v| {
+            let p = v.iter().map(pos);
+            (p.clone().min().unwrap_or(0), p.max().unwrap_or(0))
+        })
+        .collect();
+    let last = spans.iter().map(|s| s.1).max().unwrap_or(0);
+    (0..=last / 2)
+        .map(|k| {
+            spans
+                .iter()
+                .filter(|(lo, hi)| *lo < 2 * k && 2 * k < *hi)
+                .count()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// Route `s` placed as `plan`, cell width `w` (database units), with the
-/// first of [`SEARCHES`] that finds a routing.
+/// first of [`SEARCHES`] that finds a routing (none when more nets cross
+/// one boundary than the cell has tracks, [`crossing`]).
 pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing, String> {
     let r = &t.r;
     let models = Models::new(t);
     let (sites, ties) = sites(s, plan);
+    let (need, have) = (crossing(&sites), t.tracks().len());
+    if need > have {
+        return Err(format!(
+            "{}: {need} nets cross one column, {have} tracks",
+            s.name
+        ));
+    }
     let mut nets: Vec<(String, Vec<Site>)> = sites.into_iter().collect();
     nets.sort_by_key(|(n, v)| (std::cmp::Reverse(v.len()), n.clone()));
     // the rails' index: past every routed net ([`sites`] never gives a
@@ -219,5 +256,28 @@ mod tests {
                 s.name
             );
         }
+    }
+
+    /// Nets crossing a boundary: a net with accesses at boundaries 1 and 3,
+    /// and one at gate column 1 and boundary 3, both cross boundary 2 (a
+    /// net only at boundary 2 crosses none); the AND needs more than a
+    /// 1-row cell's 6 tracks, and its 1-row routing fails on that bound.
+    #[test]
+    fn crossing_bounds_the_tracks() {
+        let mut toy = Sites::new();
+        toy.insert("a".into(), vec![Site::Sd(Row::N, 1), Site::Sd(Row::N, 3)]);
+        toy.insert(
+            "b".into(),
+            vec![Site::Gate(1, Half::Whole), Site::Sd(Row::P, 3)],
+        );
+        toy.insert("c".into(), vec![Site::Sd(Row::N, 2)]);
+        assert_eq!(crossing(&toy), 2);
+        let r = Rules::asap7();
+        let s = Schematic::lal2(&r, Cell::And, Flavor::Sram);
+        let plan = crate::place::place(&s, r.break_cols());
+        assert!(crossing(&sites(&s, &plan).0) > Template::new(&r, 1).tracks().len());
+        let t = Template::new(&r, 1);
+        let e = route(&t, &s, &plan, crate::draw::width(&t, &plan)).expect_err("1 row");
+        assert!(e.contains("cross one column"), "{e}");
     }
 }

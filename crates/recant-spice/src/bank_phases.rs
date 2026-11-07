@@ -7,22 +7,31 @@
 //!
 //! **The split.** One set of `R` block copies carries every rail
 //! ([`crate::bank_cosim::Split::new`] on [`crate::bank_cosim::PHASE`], the
-//! busiest rail: half of it real cells); each copy is the whole block, so on
+//! busiest rail); each copy is the whole block, so on
 //! each other phase it is the same `R` copies of that phase's measured load
 //! ([`crate::bank_cosim::Split::sharing`]) and the rest of the rail is
-//! #18's R–C, `C_REF − R·C_blk,p`. Every bank sees #18's load in total.
+//! #18's R–C, `C_REF − R·C_blk,p` (`C_blk,p` the block's equivalent
+//! capacitance on phase `p`: its reactive current at the fundamental, for
+//! the random pattern). So every bank sees #18's load at the fundamental;
+//! the real cells are half of φ3's rail and less of the others.
 //!
 //! **The drives** are each phase's settled drive for the pattern's measured
 //! mean current on that phase ([`crate::bank_cosim::Drive::locked`]).
 //!
 //! **η** ([`of_rails`]): per phase, #18's account: motional loss plus the
 //! driver's loss on the energy that phase's sustainer replaces (the
-//! motional loss plus the rail load's net energy, `|·|` per phase: a phase
-//! that receives net energy needs its driver to take it back, at the same
-//! efficiency), plus the controller; summed over the eight phases, over
-//! eight `C_T V²` (#142's basis) and over the energy delivered to all eight
-//! rail loads. No net energy is counted twice or dropped: what leaves one
-//! rail and returns on another lowers the second rail's replaced energy.
+//! motional loss plus the rail load's net energy), plus the controller;
+//! summed over the eight phases, over eight `C_T V²` (#142's basis) and
+//! over the energy delivered to all eight rail loads. No net energy is
+//! counted twice or dropped: what leaves one rail and returns on another
+//! lowers the second rail's replaced energy. Three driver conventions
+//! ([`Drivers`]): one driver per phase charged `(1/e − 1)|x|` both ways
+//! (#304's, the conservative one), one driver per phase that takes energy
+//! back at `(1 − e)|x|`, and one driver shared by all phases (the phases'
+//! exchange is free: `(1/e − 1)|Σ x|`).
+//!
+//! **Ideal parts.** The helper clamps and the slice's inputs stay ideal
+//! sources on the bank's target wave.
 
 use crate::bank::{C_REF, Design};
 use crate::bank_cosim::{self as bc, CoCycle, Drive, Pattern, Split};
@@ -125,19 +134,47 @@ pub fn replaced(rails: &[Vec<CoCycle>]) -> Vec<f64> {
         .collect()
 }
 
-/// The 8-phase account (module notes): the sums over the phases of the
-/// motional loss, the delivered and the recovered energy per cycle, and η
-/// over eight `C_T V²` and over the delivered energy.
-pub fn of_rails(d: &Design, rails: &[Vec<CoCycle>]) -> Eta {
+/// How the phases' sustainers are driven (module notes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drivers {
+    /// One per phase, charged `(1/e − 1)|x|` for what it supplies or takes
+    /// back (#304's convention, the conservative one).
+    Each,
+    /// One per phase, taking energy back at `(1 − e)|x|`.
+    TakeBack,
+    /// One shared by all phases: their exchange is free.
+    Shared,
+}
+
+/// The 8-phase account with `drivers` (module notes): the sums over the
+/// phases of the motional loss, the delivered and the recovered energy per
+/// cycle, and η over eight `C_T V²` and over the delivered energy.
+pub fn of_rails(d: &Design, rails: &[Vec<CoCycle>], drivers: Drivers) -> Eta {
     let n = rails.len() as f64;
     let res: f64 = rails.iter().map(|c| mean(c, &|x| x.res)).sum();
     let del: f64 = rails.iter().map(|c| mean(c, &|x| x.delivered)).sum();
     let rec: f64 = rails.iter().map(|c| mean(c, &|x| x.recovered)).sum();
-    let moved: f64 = replaced(rails).iter().map(|x| x.abs()).sum();
+    let x = replaced(rails);
     let ctl = n * SUSTAINER.controller_per_cycle(d.res.len());
     let ct_v2 = n * (d.c0() + C_REF) * d.pick.vdd * d.pick.vdd;
     let effs = [SUSTAINER.drive_eff.0, SUSTAINER.drive_eff.1];
-    let loss = effs.map(|e| res + (1.0 / e - 1.0) * moved + ctl);
+    let driver = |e: f64| -> f64 {
+        match drivers {
+            Drivers::Each => (1.0 / e - 1.0) * x.iter().map(|v| v.abs()).sum::<f64>(),
+            Drivers::TakeBack => x
+                .iter()
+                .map(|&v| {
+                    if v >= 0.0 {
+                        (1.0 / e - 1.0) * v
+                    } else {
+                        (1.0 - e) * -v
+                    }
+                })
+                .sum(),
+            Drivers::Shared => (1.0 / e - 1.0) * x.iter().sum::<f64>().abs(),
+        }
+    };
+    let loss = effs.map(|e| res + driver(e) + ctl);
     Eta {
         res,
         delivered: del,
@@ -184,7 +221,7 @@ mod tests {
             vec![cycle(6e-14, 4.4e-12, 4.0e-12)],
             vec![cycle(6e-14, 1.0e-12, 1.3e-12)],
         ];
-        let e = of_rails(&d, &rails);
+        let e = of_rails(&d, &rails, Drivers::Each);
         let ctl = 2.0 * SUSTAINER.controller.per_update(5) / 4096.0;
         let ct_v2 = 2.0 * (d.c0() + 20e-12) * 0.36;
         // replaced: 6e-14 + 4e-13 and |6e-14 − 3e-13|
@@ -197,6 +234,77 @@ mod tests {
         // the account replaces what the sustainers supplied
         for (a, b) in replaced(&rails).iter().zip(sustained(&rails)) {
             assert!((a - b).abs() < 1e-24);
+        }
+        // taking back at (1 − e), and one shared driver: by hand
+        let back = of_rails(&d, &rails, Drivers::TakeBack);
+        let shared = of_rails(&d, &rails, Drivers::Shared);
+        for (k, eff) in [0.5, 0.8].into_iter().enumerate() {
+            let tb = 1.2e-13 + (1.0 / eff - 1.0) * 4.6e-13 + (1.0 - eff) * 2.4e-13 + ctl;
+            let sh = 1.2e-13 + (1.0 / eff - 1.0) * 2.2e-13 + ctl;
+            assert!((back.eta[k] - (1.0 - tb / ct_v2)).abs() < 1e-12, "{back:?}");
+            assert!(
+                (shared.eta[k] - (1.0 - sh / ct_v2)).abs() < 1e-12,
+                "{shared:?}"
+            );
+            assert!(shared.eta[k] > back.eta[k] && back.eta[k] > e.eta[k]);
+        }
+    }
+
+    fn outcome() -> Outcome {
+        let flow = crate::energy::Flow::default();
+        Outcome {
+            cycles: 1,
+            clocks: flow,
+            clamps: flow,
+            supply: flow,
+            gated: flow,
+            extra: flow,
+            loads: 0.0,
+            start: 0.0,
+            points: 0,
+            units: Vec::new(),
+            by_cycle: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn each_rail_carries_its_own_phases_load() {
+        // a block that is an R–C of a different capacitance on each phase:
+        // every rail's copies carry that phase's own load, and copies plus
+        // rest make C_REF
+        let stage = crate::bank_trace::Stage::of_data().unwrap();
+        let d = crate::bank_cosim_run::design(1, &stage);
+        let c = |ph: usize| (3.0 + ph as f64) * 1e-15;
+        let cycles = |ph: usize| {
+            let blk = crate::bank::Load {
+                c: c(ph),
+                tau: stage.tau,
+            };
+            let mut i = vec![Cx::default(); crate::bank::ORDER + 1];
+            for k in d.bank.harmonics() {
+                i[k] = blk.y(d.w(k)) * d.target(k);
+            }
+            vec![bc::BlockCycle {
+                i,
+                delivered: 0.0,
+                recovered: 0.0,
+            }]
+        };
+        let random = Block {
+            pattern: Pattern::Random,
+            outcome: outcome(),
+            cycles: cycles(bc::PHASE),
+            rails: (0..TICKS).map(cycles).collect(),
+        };
+        let r = rails(&d, &[random], Pattern::Random, stage.tau).unwrap();
+        let copies = (0.5 * C_REF / c(bc::PHASE)).round() as usize;
+        assert_eq!(r.len(), TICKS);
+        for (ph, b) in r.iter().enumerate() {
+            assert_eq!((b.ph, b.split.replicas), (ph, copies));
+            let cb = b.split.c_block;
+            assert!((cb / c(ph) - 1.0).abs() < 2e-3, "φ{ph}: {cb:e}");
+            let total = b.split.replicas as f64 * c(ph) + b.split.rest.c;
+            assert!((total / C_REF - 1.0).abs() < 2e-3, "φ{ph}: {total:e}");
         }
     }
 }

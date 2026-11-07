@@ -181,8 +181,17 @@ impl Eta {
     /// The account of `d` for the per-cycle motional loss `res`, delivered
     /// and recovered energy.
     pub fn of(d: &Design, res: f64, delivered: f64, recovered: f64) -> Eta {
-        let replaced = (res + delivered - recovered).abs();
         let ctl = SUSTAINER.controller_per_cycle(d.res.len());
+        Eta::with_controller(d, (res, delivered, recovered), ctl)
+    }
+
+    /// The same with the controller's energy per cycle `ctl`, J.
+    pub fn with_controller(
+        d: &Design,
+        (res, delivered, recovered): (f64, f64, f64),
+        ctl: f64,
+    ) -> Eta {
+        let replaced = (res + delivered - recovered).abs();
         let ct_v2 = (d.c0() + C_REF) * d.pick.vdd * d.pick.vdd;
         let effs = [SUSTAINER.drive_eff.0, SUSTAINER.drive_eff.1];
         let loss = effs.map(|e| res + (1.0 / e - 1.0) * replaced + ctl);

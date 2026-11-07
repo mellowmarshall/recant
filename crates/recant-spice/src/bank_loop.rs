@@ -36,9 +36,12 @@
 //! `alter` (six digits: a 20-bit DAC).
 //!
 //! **Its energy.** The sustainer's energy is its metered current
-//! ([`crate::bank_cosim_deck`]); the controller's own energy is #18's
-//! model per update ([`crate::bank_lock::Controller::per_update`]) with
-//! one conversion and one multiply-accumulate per sample, now every cycle.
+//! ([`crate::bank_cosim_deck`]). The controller's own energy is #18's
+//! model per update ([`crate::bank_lock::Controller::per_update`], 20
+//! conversions and their multiply-accumulates, about 302 pJ), and this
+//! loop updates every cycle: [`crate::bank_loop_run::eta`] counts one
+//! update per cycle, far above one phase's `C_T V²` (about 20 pJ). A
+//! per-cycle controller cheap enough for η is open (#295).
 
 use crate::bank::{C_REF, Cx, Design};
 use crate::bank_cosim::Drive;
@@ -57,8 +60,9 @@ pub struct Gains {
 }
 
 /// The gains of the measurements: the next cycle corrects a quarter of
-/// the error (the delayed loop's error then decays by half per cycle, a
-/// double root), and the integral a twentieth.
+/// the error, the integral a twentieth. (A one-pole model of the delayed
+/// loop would halve the error each cycle; the run shows a slow ring of the
+/// integral term instead, with a period longer than its 20 cycles.)
 pub const GAINS: Gains = Gains { p: 0.25, i: 0.05 };
 
 /// The knob sources' unit, A.
@@ -309,6 +313,74 @@ mod tests {
                 assert!((c * w.cos() + s * w.sin() - want).abs() < 1e-12);
             }
             assert!((phasor(&d, &t, 5, k, (c, s)) - x).abs() < 1e-12);
+        }
+    }
+
+    /// The value of the linear nutmeg expression `expr` (`a + c*x - …`)
+    /// with the variables `vars`.
+    fn eval(expr: &str, vars: &[(&str, f64)]) -> f64 {
+        let value = |t: &str| -> f64 {
+            let (c, v) = t
+                .split_once('*')
+                .map_or((1.0, t), |(c, v)| (c.parse().unwrap(), v));
+            let x = vars
+                .iter()
+                .find(|x| x.0 == v)
+                .unwrap_or_else(|| panic!("{v}"))
+                .1;
+            c * x
+        };
+        let mut sum = 0.0;
+        let mut sign = 1.0;
+        for tok in expr.split_whitespace() {
+            match tok {
+                "+" => sign = 1.0,
+                "-" => sign = -1.0,
+                t => sum += sign * value(t),
+            }
+        }
+        sum
+    }
+
+    #[test]
+    fn the_scripts_update_is_the_integral_plus_the_error_through_the_response() {
+        // evaluate the script's own update lines for a known error: the
+        // drive must be I + g_i K e + g_p e / H, per harmonic
+        let (d, t) = (design(), timing(&px::PICKS[0]));
+        let start = Drive {
+            j: d.bank.harmonics().map(|_| Cx::new(0.0, 0.0)).collect(),
+            dc: 0.0,
+        };
+        let (_, post) = script(&d, &t, &[(3, &start)], 2, GAINS);
+        let (kh, _) = envelope(&d);
+        let (ec, es) = (1.3e-3, -0.7e-3);
+        for (hk, k) in d.bank.harmonics().enumerate() {
+            let line = |head: &str| {
+                post.lines()
+                    .find_map(|l| l.strip_prefix(&format!("let zk = zi3{head}{k} + ")))
+                    .map(|r| format!("zi + {r}"))
+                    .unwrap_or_else(|| panic!("{head}{k}"))
+            };
+            // the integral state before this update's own step
+            let gi = GAINS.i * kh[hk];
+            let vars = [("zi", 0.0), ("zec", ec), ("zes", es)];
+            let (c, s) = (
+                eval(&line("c"), &vars) * UNIT,
+                eval(&line("s"), &vars) * UNIT,
+            );
+            // ΔJ = g_p E / H in phasor coordinates (J = c − j s)
+            let want = (Cx::new(ec, -es) / response(&d, kh[hk], k)).scale(GAINS.p);
+            assert!(
+                (c - want.re).abs() < 1e-9 * want.abs(),
+                "k={k} c {c} {want:?}"
+            );
+            assert!(
+                (s + want.im).abs() < 1e-9 * want.abs(),
+                "k={k} s {s} {want:?}"
+            );
+            // and the integral step is g_i K e on each coordinate
+            let step = format!("let zi3c{k} = zi3c{k} + {:e}*zec", gi / UNIT);
+            assert!(post.contains(&step), "{step}");
         }
     }
 

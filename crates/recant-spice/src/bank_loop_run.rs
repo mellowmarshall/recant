@@ -4,9 +4,11 @@
 //! split), its sustainer's controller in the ngspice loop from the settled
 //! drive of the pattern's measured mean current.
 
-use crate::bank::Design;
+use crate::bank::{C_REF, Design};
 use crate::bank_cosim::{self as bc, CoCycle, Drive, Pattern, Split};
 use crate::bank_cosim_jobs::{Banked, Block, Ctx, block_of, cosim_job, through};
+use crate::bank_cosim_run::Eta;
+use crate::bank_lock::SUSTAINER;
 use crate::bank_loop::{self as bl, Estimate, Gains};
 use crate::lal2_chain_run::Outcome;
 use std::path::Path;
@@ -92,4 +94,34 @@ pub fn estimate_error(d: &Design, est: &[Estimate], cycles: &[CoCycle]) -> (f64,
                 acc.1.max((e.mean - c.v[0].re).abs() / d.pick.vdd),
             )
         })
+}
+
+/// The per-cycle means of the motional loss, the delivered and the
+/// recovered energy of `c`.
+fn sums(c: &[CoCycle]) -> (f64, f64, f64) {
+    let n = c.len() as f64;
+    let m = |f: &dyn Fn(&CoCycle) -> f64| c.iter().map(f).sum::<f64>() / n;
+    (m(&|x| x.res), m(&|x| x.delivered), m(&|x| x.recovered))
+}
+
+/// The controller's energy per cycle of this loop: #18's model at one
+/// update per cycle, J.
+pub fn controller(d: &Design) -> f64 {
+    SUSTAINER.controller.per_update(d.res.len())
+}
+
+/// The closed loop's account: #18's (one phase as run), its controller at
+/// one update per cycle ([`controller`]).
+pub fn eta(d: &Design, c: &[CoCycle]) -> Eta {
+    Eta::with_controller(d, sums(c), controller(d))
+}
+
+/// The controller energy per update that a per-cycle controller may spend
+/// for the closed loop's η to equal `open`'s (at the driver's two
+/// efficiencies), J: arithmetic from the measured sums, `C_T V² (1 − η) −`
+/// the motional and the driver's loss of the closed-loop run.
+pub fn budget(d: &Design, c: &[CoCycle], open: &Eta) -> [f64; 2] {
+    let without = Eta::with_controller(d, sums(c), 0.0);
+    let ct_v2 = (d.c0() + C_REF) * d.pick.vdd * d.pick.vdd;
+    [0, 1].map(|k| ct_v2 * ((1.0 - open.eta[k]) - (1.0 - without.eta[k])))
 }

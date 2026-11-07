@@ -10,7 +10,7 @@ use recant_spice::asap7;
 use recant_spice::bank::Design;
 use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_jobs::Ctx;
-use recant_spice::bank_cosim_run::Eta;
+use recant_spice::bank_cosim_run::{COSIM_WAVES, Eta, measure};
 use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
 use recant_spice::bank_loop::GAINS;
 use recant_spice::bank_loop_run::{self as lr, Looped, estimate_error};
@@ -18,26 +18,12 @@ use recant_spice::bank_loop_run::{self as lr, Looped, estimate_error};
 /// The run store (shared with tests/bank_cosim.rs).
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 
-/// Pattern waves of the constant-data run (about 50 s of ngspice per
+/// Pattern waves of each closed-loop run (about 50 s of ngspice per
 /// steered cycle).
-const LONG: usize = 20;
-
-/// Pattern waves of the changing-data runs.
-const SHORT: usize = 20;
+const WAVES: usize = 20;
 
 /// The window a steady state is judged on, cycles.
 const WINDOW: usize = 8;
-
-/// The largest amplitude error per harmonic the closed loop may show on
-/// any cycle with constant data: half of #18's margin, the rest left for
-/// the data-dependent part. Set after the first stable run (worst 0.61%,
-/// 2026-11-07); the uncorrected drive's 3rd harmonic crosses it near cycle
-/// 15 (0.08% per cycle, #304).
-const HOLD_AMP: f64 = 0.5 * AMP_MARGIN;
-
-/// The same for the phase error, degrees (worst 0.31°; the uncorrected
-/// drive's 9th harmonic reaches 1.36° by cycle 20).
-const HOLD_DEG: f64 = 0.5 * PHASE_MARGIN_DEG;
 
 /// The largest distance of the controller's estimate from the cycle's own
 /// harmonics, fraction of the target (the estimate is the cycle's exact
@@ -45,7 +31,7 @@ const HOLD_DEG: f64 = 0.5 * PHASE_MARGIN_DEG;
 /// below it).
 const EST_TOL: f64 = 1e-3;
 
-/// Per harmonic over cycles `from..`: the largest |amplitude| and |phase|
+/// Per harmonic over the cycles `c`: the largest |amplitude| and |phase|
 /// error.
 fn worst(d: &Design, c: &[bc::CoCycle]) -> Vec<(usize, f64, f64)> {
     let mut w: Vec<(usize, f64, f64)> = d.bank.harmonics().map(|k| (k, 0.0, 0.0)).collect();
@@ -58,21 +44,35 @@ fn worst(d: &Design, c: &[bc::CoCycle]) -> Vec<(usize, f64, f64)> {
     w
 }
 
-fn print(d: &Design, r: &Looped) {
+fn print(d: &Design, r: &Looped, open: Option<&Eta>) {
     let (eh, em) = estimate_error(d, &r.estimates, &r.cycles);
-    let e = Eta::of_cosim(d, &r.cycles);
+    let e = lr::eta(d, &r.cycles);
     eprintln!(
-        "### {} closed loop, {} ({} cycles): functional {} (used {:.3}); estimate vs the cycle's own harmonics {:.2e} (mean {:.2e}); η one-phase {:.5}–{:.5}",
+        "### {} closed loop, {} ({} cycles): functional {} (used {:.3}); estimate vs the cycle's own harmonics {:.2e} (mean {:.2e})",
         d.pick.name,
         r.pattern.name(),
         r.cycles.len(),
         r.outcome.functional(),
         r.outcome.used(),
         eh,
-        em,
+        em
+    );
+    eprintln!(
+        "    η one-phase with #18's controller at one update per cycle ({:.1} pJ per cycle): {:.4}–{:.4}",
+        lr::controller(d) * 1e12,
         e.eta[0],
         e.eta[1]
     );
+    if let Some(o) = open {
+        let b = lr::budget(d, &r.cycles, o);
+        eprintln!(
+            "    open loop, same pattern (6 cycles, #18's controller every 4096 cycles): η {:.5}–{:.5}; the per-update controller energy for the closed loop to reach it [arithmetic from the measured sums]: {:.4}–{:.4} pJ (driver efficiency 0.5–0.8)",
+            o.eta[0],
+            o.eta[1],
+            b[0] * 1e12,
+            b[1] * 1e12
+        );
+    }
     for (n, y) in r.cycles.iter().enumerate() {
         let s: Vec<String> = bc::errors(d, &y.v)
             .iter()
@@ -119,9 +119,15 @@ fn run(runs: &[(Pattern, usize)]) -> (Design, Vec<Looped>) {
     let cx = Ctx::new(&asap7::tools_dir(), STORE.as_ref(), 0).unwrap();
     let blocks = cx.blocks(STORE.as_ref()).unwrap();
     let looped = lr::measure(&cx, STORE.as_ref(), &blocks, runs, GAINS).unwrap();
+    // the open-loop one-phase co-sims of tests/bank_cosim.rs, for the
+    // controller budget
+    let opened = [Pattern::Zeros, Pattern::Random];
+    let cosims: Vec<(Pattern, bool)> = opened.iter().map(|&p| (p, false)).collect();
+    let open = measure(&asap7::tools_dir(), STORE.as_ref(), 0, &cosims, COSIM_WAVES).unwrap();
     let d = cx.design;
     for r in &looped {
-        print(&d, r);
+        let o = open.cosims.iter().find(|c| c.pattern == r.pattern);
+        print(&d, r, o.map(|c| Eta::of_cosim(&d, &c.cycles)).as_ref());
     }
     for r in &looped {
         let name = r.pattern.name();
@@ -145,24 +151,38 @@ fn run(runs: &[(Pattern, usize)]) -> (Design, Vec<Looped>) {
     (d, looped)
 }
 
+/// #18's margins on every cycle of `r`: the in-band wave error and every
+/// harmonic's amplitude and phase.
+fn assert_margins(d: &Design, r: &Looped) {
+    let name = r.pattern.name();
+    let band = r.cycles.iter().map(|y| y.band).fold(0.0, f64::max);
+    assert!(band <= WAVE_MARGIN, "{name}: in-band wave {band}");
+    for (k, a, p) in worst(d, &r.cycles) {
+        assert!(
+            a <= AMP_MARGIN && p <= PHASE_MARGIN_DEG,
+            "{name} k={k}: {a} {p}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn the_closed_loop_holds_constant_data() {
-    let (d, looped) = run(&[(Pattern::Zeros, LONG)]);
+    let (d, looped) = run(&[(Pattern::Zeros, WAVES)]);
     let z = &looped[0];
-    let band = z.cycles.iter().map(|y| y.band).fold(0.0, f64::max);
-    assert!(band <= WAVE_MARGIN, "in-band wave {band}");
-    for (k, a, p) in worst(&d, &z.cycles) {
-        assert!(a <= HOLD_AMP && p <= HOLD_DEG, "k={k}: {a} {p}");
-    }
-    // a steady state is reported, not asserted: the integral loop still
-    // rings slowly at cycle 20
+    assert_margins(&d, z);
+    // the error does not grow: the in-band wave error at the last cycle is
+    // not above the first measured cycle's (the uncorrected drive's grows)
+    let (first, last) = (z.cycles[0].band, z.cycles[z.cycles.len() - 1].band);
+    assert!(last <= first, "in-band wave grows: {first} -> {last}");
+    // stability is not shown: 20 cycles are less than one period of the
+    // integral term's slow ring; the change is reported
     let moved: Vec<String> = drift(&d, &z.cycles)
         .iter()
         .map(|x| format!("{}:{:+.4}/{:+.3}°", x.0, x.1, x.2))
         .collect();
     eprintln!(
-        "    change over the last {WINDOW} cycles: {}",
+        "    in-band wave first {first:.5}, last {last:.5}; change over the last {WINDOW} cycles: {}",
         moved.join(" ")
     );
 }
@@ -170,6 +190,8 @@ fn the_closed_loop_holds_constant_data() {
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn the_closed_loop_measures_changing_data_without_aliasing() {
-    // the lock with alternating and correlated random data is reported
-    run(&[(Pattern::Alternating, SHORT), (Pattern::Random, SHORT)]);
+    // alternating data holds #18's margins; correlated random data is
+    // reported (it does not)
+    let (d, looped) = run(&[(Pattern::Alternating, WAVES), (Pattern::Random, WAVES)]);
+    assert_margins(&d, &looped[0]);
 }

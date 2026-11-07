@@ -4,7 +4,7 @@
 //! error. After `--` every argument is a file; `-` is a file named `-`.
 
 use recant_emu::step::DEFAULT_STEPS;
-use recant_energy::STAGE1_PATH;
+use recant_energy::DEFAULT_PATH;
 use recant_syntax::runs::{DEFAULT_BUDGET, DEFAULT_FUEL, store, word};
 use std::path::Path;
 
@@ -48,15 +48,17 @@ pub fn usage() -> String {
   analyze    profile's runs, each step given to the procedure it runs in: per procedure,
              the energy figure of its steps with its callees', its tier (A: pays over the
              parameters' ranges, B: never, or depends on eta) and, for B and depends, the
-             source lines that carry its cost; UNCALIBRATED (src/analyze.rs states the rules,
+             source lines that carry its cost; labelled by the parameter set (UNCALIBRATED while
+             the gate is open, with its [I] inputs; src/analyze.rs states the rules,
              src/analyze_json.rs the --json schema)
   --lift F   profile, analyze: FILE is LLVM IR and F a function in it, lifted by
              recant-lift; --store then gives F's arguments; not with --opt
   --json     profile: the profile as JSON
   --energy   profile: instead, the energy figure against CMOS from the counts, per eta, as
-             low-high ranges, UNCALIBRATED, with the tags that carry it (crates/recant-energy
+             low-high ranges, labelled by the parameter set, with the tags that carry it (crates/recant-energy
              states the model; src/profile_energy.rs the --json schema)
-  --params P --energy, analyze: the parameter set file (default {STAGE1_PATH})
+  --params P --energy, analyze: the parameter set file (default {DEFAULT_PATH}: the stage-2
+             set at the 10 MHz pick, UNCALIBRATED while the gate is open; crates/recant-energy/params/stage2_1mhz.params is the 1 MHz pick)
   --cmos-ops N --energy, analyze: the CMOS program's operation count (default: the forward count
              of each level; analyze: main's); with --lift, this or --cmos-rv32 is required:
              a lifted forward count is not the CMOS count

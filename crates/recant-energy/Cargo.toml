@@ -1,6 +1,6 @@
 [package]
 name = "recant-energy"
-description = "The energy cost model: measured step counts by class against CMOS, every input tagged by its source, UNCALIBRATED until the simulation gate"
+description = "The energy cost model: measured step counts by class against CMOS, every input tagged by its source, UNCALIBRATED until the simulation gate (#23) closes"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

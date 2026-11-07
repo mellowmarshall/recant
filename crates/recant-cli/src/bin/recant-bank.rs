@@ -1,10 +1,12 @@
-//! `recant-bank SUITE.ll OUT.md` (issue #18, slice 3): record the PISA-T
+//! `recant-bank SUITE.ll OUT.md [OUT.tsv]` (issue #18, slice 3): record the PISA-T
 //! class traces of the suite kernels [`KERNELS`] lifted from `SUITE.ll` (the
 //! suite crate's IR: `rustc --crate-type=lib --crate-name suite
 //! --emit=llvm-ir` with `recant_lift::llvm::RUSTC_FLAGS` on
 //! crates/recant-lift-suite/src/lib.rs), add the worst-case alternating
 //! trace, run the power-clock bank over them (`recant_spice::bank_report`)
-//! and write the report to `OUT.md`.
+//! and write the report to `OUT.md`; with `OUT.tsv`, also its η rows
+//! (`recant_spice::bank_eta_tsv`, an input of the stage-2 energy
+//! parameters of issue #23).
 
 use recant_cli::args::{Engine, RunOpts};
 use recant_cli::profile_trace::{LIFT_BUDGET, record};
@@ -27,9 +29,13 @@ fn fail(m: String) -> ! {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [suite, out] = args.as_slice() else {
-        eprintln!("usage: recant-bank SUITE.ll OUT.md");
-        std::process::exit(2);
+    let (suite, out, tsv) = match args.as_slice() {
+        [s, o] => (s, o, None),
+        [s, o, t] => (s, o, Some(t)),
+        _ => {
+            eprintln!("usage: recant-bank SUITE.ll OUT.md [OUT.tsv]");
+            std::process::exit(2);
+        }
     };
     let mut traces: Vec<(String, Vec<&str>)> = Vec::new();
     let mut about =
@@ -71,5 +77,9 @@ fn main() {
     let names: Vec<String> = traces.iter().map(|t| t.0.clone()).collect();
     let text = markdown(&names, &about, &rows);
     std::fs::write(out, &text).unwrap_or_else(|e| fail(format!("{out}: {e}")));
+    if let Some(t) = tsv {
+        let rows = recant_spice::bank_eta_tsv::table(&names, &rows);
+        std::fs::write(t, rows).unwrap_or_else(|e| fail(format!("{t}: {e}")));
+    }
     print!("{text}");
 }

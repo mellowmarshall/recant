@@ -11,12 +11,12 @@
 //! the bit it carries (crates/recant-spice/src/lal2.rs); what changes from
 //! cycle to cycle is how many stages carry a value, that is which units the
 //! step uses, under per-unit rail gating (a unit's rail tap is open while it
-//! idles, its outputs resting at 0). The load of a step is taken as
-//! proportional to its energy: the rail load of class `c` is
-//! `K_c · C_ref`, with `K_c` the class's step cost from recant-energy's
-//! parameter set (`crates/recant-energy/params/stage1.params`, every value
-//! [I] and uncalibrated until #23; its memory and control weights are CMOS
-//! whole-instruction ratios) and `C_ref` the
+//! idles, its outputs resting at 0). The rail load of class `c` is
+//! `K_c · C_ref` [I], with `K_c` the factor of the class's cost in
+//! recant-energy's assumed class costs
+//! (`crates/recant-energy/params/assumed.params`, every value [I]; its
+//! memory and control factors are CMOS whole-instruction ratios, priced
+//! there on the cmos base, read here as rail-load ratios) and `C_ref` the
 //! reference design's rail load of one data step ([`crate::bank::C_REF`]).
 //! Each end of a class's range gives one trace ([`End`]). Per-unit rail
 //! gating is an architecture assumption of this model, not a design of
@@ -100,13 +100,15 @@ impl Stage {
     }
 }
 
-/// The class costs `K_c` at `end`, by class name, for the classes on the
-/// adiabatic (rev) basis.
+/// The class costs `K_c` at `end`, by class name, as rail-load ratios: every
+/// step class (whatever base the energy model prices it on: each step is a
+/// cycle of the adiabatic core, so it loads the rail) and the data classes
+/// on the adiabatic (rev) basis; `burn` (erased, on the cmos basis) has no
+/// rail-load model.
 pub fn costs(end: End) -> Vec<(String, f64)> {
-    recant_energy::stage1()
-        .costs
+    recant_energy::assumed()
         .iter()
-        .filter(|c| c.base == Base::Rev)
+        .filter(|c| !(c.data && c.base == Base::Cmos))
         .map(|c| {
             let k = match end {
                 End::Lo => c.k.lo,

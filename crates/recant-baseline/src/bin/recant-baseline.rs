@@ -5,6 +5,8 @@
 //! recant-baseline [OPTIONS] report          read the outputs, check them, print the tables
 //! recant-baseline wires RUN OUT.tsv         the routed-net statistics of the run directory RUN
 //!                                           (one design's, holding pnr/), issue #17
+//! recant-baseline energy-tsv OUT.tsv LABEL=REPORT.md...  the energy per workload of the
+//!                                           reports (energy_tsv), issue #23
 //!
 //! OPTIONS: --work DIR        the work directory
 //!          --design NAME     only this design option (design::DESIGNS)
@@ -59,6 +61,22 @@ fn wires(tools: &Tools, run: &str, out: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+fn energy_tsv(out: &str, reports: &[String]) -> Result<bool, String> {
+    let texts = reports
+        .iter()
+        .map(|r| {
+            let (label, path) = r
+                .split_once('=')
+                .ok_or(format!("{r}: LABEL=REPORT.md expected"))?;
+            let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+            Ok((label.to_string(), text))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let text = recant_baseline::energy_tsv::table(&texts)?;
+    std::fs::write(out, text).map_err(|e| format!("{out}: {e}"))?;
+    Ok(true)
+}
+
 /// Read the options; the remaining arguments are the command.
 fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
     let mut flow = Flow::all(
@@ -108,7 +126,7 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
 }
 
 fn main() -> ExitCode {
-    let usage = "usage: recant-baseline [--work DIR] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | wires RUN OUT.tsv";
+    let usage = "usage: recant-baseline [--work DIR] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | wires RUN OUT.tsv | energy-tsv OUT.tsv LABEL=REPORT.md...";
     let result = parse(std::env::args().skip(1).collect()).and_then(|(flow, args)| {
         match args.first().map(String::as_str) {
             Some("run") => {
@@ -127,6 +145,7 @@ fn main() -> ExitCode {
             }
             Some("report") => report(&flow),
             Some("wires") if args.len() == 3 => wires(&flow.tools, &args[1], &args[2]),
+            Some("energy-tsv") if args.len() >= 3 => energy_tsv(&args[1], &args[2..]),
             _ => Err(usage.into()),
         }
     });

@@ -4,7 +4,9 @@
 //! own counts and the set's own values; #142 stage 2's multiplier table
 //! reproduced from data-only pricing; what pricing control and memory does
 //! to a loop kernel; a changed parameter; the [SIM]-only mark; the
-//! UNCALIBRATED label and the tags in both outputs; and the usage errors.
+//! set's label (CALIBRATED for the default stage-2 set, UNCALIBRATED for
+//! #142's stage-1 inputs) with its [I] inputs and the tags in both outputs;
+//! and the usage errors.
 
 use crate::profile::{LIFT_BUDGET, opts, suite_ir};
 use crate::support::{Temp, csv, examples, examples_dir, recant};
@@ -12,10 +14,36 @@ use recant_cli::args::{EnergyOpts, LIFT_NEEDS_CMOS_OPS};
 use recant_cli::exit::Exit;
 use recant_cli::profile::{Class, Level, Profile, profile};
 use recant_cli::profile_energy::{SCHEMA, figure, json, table};
-use recant_energy::{Base, Estimate, Params, Reference, STAGE1, STAGE1_PATH, Value, parse, stage1};
+use recant_energy::{
+    ASSUMED, Base, DEFAULT as SET, DEFAULT_PATH, Estimate, Params, Reference, Value, default_set,
+    parse,
+};
 use recant_syntax::runs::DEFAULT_FUEL;
 
-/// The default options: the stage-1 set, N_CMOS from the counts.
+/// #142's stage-1 inputs (comment 6620056161; η: the columns of #142
+/// stage 2's table, comment 6694706208) with the assumed class costs: an
+/// UNCALIBRATED set, the one #142's multiplier table was computed from.
+fn stage1_142() -> Params {
+    parse(&format!(
+        "calibration UNCALIBRATED stage1-142 gate-open #142's stage-1 inputs
+         E_cell/E_CMOS 0.01..0.03 [I] #142 comment 6620056161
+         D/E_CMOS 6..10 [I] #142 comment 6620056161
+         eta 0.975,0.985,0.99,0.995 [I] #142 comment 6694706208
+{ASSUMED}"
+    ))
+    .expect("#142's set")
+}
+
+/// The default set with its line starting `name ` replaced by `to`.
+fn with_line(name: &str, to: &str) -> String {
+    let from = SET
+        .lines()
+        .find(|l| l.starts_with(&format!("{name} ")))
+        .expect(name);
+    SET.replacen(from, to, 1)
+}
+
+/// The default options: the default set, N_CMOS from the counts.
 const DEFAULT: EnergyOpts = EnergyOpts {
     params: None,
     cmos_ops: None,
@@ -32,12 +60,20 @@ fn hand(l: &Level, p: &Params, eta: f64, hi: bool, n_cmos: f64) -> (f64, f64) {
     for (name, base) in [("burn", Base::Cmos), ("forward", Base::Rev)] {
         assert_eq!(cost(name).base, base, "{name}: the hand form's base");
     }
-    let rev = |c: Class, name: &str| l.get(c) as f64 * at(&cost(name).k) * e_rev;
-    let data = rev(Class::Forward, "forward")
-        + rev(Class::Uncompute, "uncompute")
-        + l.get(Class::Burn) as f64 * at(&cost("burn").k);
-    let steps =
-        rev(Class::Park, "park") + rev(Class::Memory, "memory") + rev(Class::Control, "control");
+    // each class on its own base: K x E_rev (rev) or K x E_CMOS (cmos)
+    let priced = |c: Class, name: &str| {
+        let per = match cost(name).base {
+            Base::Rev => e_rev,
+            Base::Cmos => 1.0,
+        };
+        l.get(c) as f64 * at(&cost(name).k) * per
+    };
+    let data = priced(Class::Forward, "forward")
+        + priced(Class::Uncompute, "uncompute")
+        + priced(Class::Burn, "burn");
+    let steps = priced(Class::Park, "park")
+        + priced(Class::Memory, "memory")
+        + priced(Class::Control, "control");
     ((data + steps) / n_cmos, data / n_cmos)
 }
 
@@ -81,7 +117,7 @@ fn is_hand(f: &Estimate, l: &Level, p: &Params, what: &str) {
 /// memory steps and a loop's control steps are in the figure.
 #[test]
 fn every_figure_is_the_hand_calculation() {
-    let p = stage1();
+    let p = default_set();
     let mut checked = Vec::new();
     let mut check = |pr: &Profile, what: &str| {
         for (name, l) in [("R-MIR", &pr.rmir), ("PISA-T", &pr.pisa)] {
@@ -154,12 +190,12 @@ const TABLE_142: [(&str, [(f64, f64); 4]); 3] = [
     ("u 0.9", [(1.9, 3.3), (2.9, 5.3), (4.0, 7.5), (6.6, 13.2)]),
 ];
 
-/// With the stage-1 set, data-only pricing at R-MIR (#142's model level)
+/// With #142's stage-1 inputs, data-only pricing at R-MIR (#142's model level)
 /// gives #142's multipliers, to #142's rounding; pricing control and
 /// memory too lowers them, by the control steps for a loop kernel.
 #[test]
 fn data_only_pricing_reproduces_142s_table() {
-    let p = stage1();
+    let p = stage1_142();
     let ir = Temp::with("energy142.ll", suite_ir());
     let file = ir.path().to_str().expect("UTF-8 path");
     let o = opts(&[0x1234_5678], DEFAULT_FUEL, LIFT_BUDGET);
@@ -203,21 +239,31 @@ fn data_only_pricing_reproduces_142s_table() {
         "#142 stage 2"
     );
     let f = figure(l, &p, &DEFAULT).expect("sum_loop");
-    let ctl = &p
+    let control = p
         .costs
         .iter()
         .find(|c| c.class == "control")
-        .expect("control")
-        .k;
-    let per = |k: f64| 1.0 + l.get(Class::Control) as f64 * k / l.get(Class::Forward) as f64;
+        .expect("control");
+    let n_ctl = l.get(Class::Control) as f64;
+    // the control steps' part of E_sys/E_CMOS, on the class's own base
+    let extra = |k: f64, data_only: f64| match control.base {
+        Base::Rev => data_only * n_ctl * k / l.get(Class::Forward) as f64,
+        Base::Cmos => n_ctl * k / f.n_cmos as f64,
+    };
     for a in &f.at {
         assert!(
-            near(a.ratio.lo / a.data_only.lo, per(ctl.lo)),
+            near(
+                a.ratio.lo - a.data_only.lo,
+                extra(control.k.lo, a.data_only.lo)
+            ),
             "eta {}",
             a.eta
         );
         assert!(
-            near(a.ratio.hi / a.data_only.hi, per(ctl.hi)),
+            near(
+                a.ratio.hi - a.data_only.hi,
+                extra(control.k.hi, a.data_only.hi)
+            ),
             "eta {}",
             a.eta
         );
@@ -230,27 +276,23 @@ fn data_only_pricing_reproduces_142s_table() {
     }
 }
 
-/// The stage-1 set with `from` replaced by `to` (the line must change).
-fn changed(from: &str, to: &str) -> Params {
-    assert!(STAGE1.contains(from), "{from}");
-    parse(&STAGE1.replacen(from, to, 1)).expect("parses")
+/// The default set with the line starting `name ` replaced by `to`.
+fn changed(name: &str, to: &str) -> Params {
+    parse(&with_line(name, to)).expect("parses")
 }
 
 /// A changed value changes the figure, as the hand calculation says: D
 /// moves both figures; a control cost moves only the all-class figure.
 #[test]
 fn a_changed_parameter_changes_the_figure() {
-    let base = stage1();
+    let base = default_set();
     let pr = first_line("sum_loop.rc");
     let l = &pr.pisa;
-    let f0 = figure(l, &base, &DEFAULT).expect("stage 1");
-    let d = changed("D/E_CMOS  6..10  [I]", "D/E_CMOS  12..20  [I]");
+    let f0 = figure(l, &base, &DEFAULT).expect("stage 2");
+    let d = changed("D/E_CMOS", "D/E_CMOS  12..20  [SIM]  test");
     let f1 = figure(l, &d, &DEFAULT).expect("D");
     is_hand(&f1, l, &d, "D 12..20");
-    let ctl = changed(
-        "class control  step rev 0.9..1",
-        "class control  step rev 2..3",
-    );
+    let ctl = changed("class control", "class control  step cmos 2..3  [I]  test");
     let f2 = figure(l, &ctl, &DEFAULT).expect("control");
     is_hand(&f2, l, &ctl, "control 2..3");
     for ((a0, a1), a2) in f0.at.iter().zip(&f1.at).zip(&f2.at) {
@@ -262,41 +304,44 @@ fn a_changed_parameter_changes_the_figure() {
 
 /// An input whose only source is our simulation marks every figure it
 /// carries, in the estimate and both outputs; one that carries nothing
-/// (a class with no steps) marks nothing.
+/// (a class with no steps) marks nothing; #142's set has no such input.
 #[test]
 fn a_sim_only_input_is_marked() {
     let pr = first_line("chacha_quarter_round.rc");
-    let sim = changed("D/E_CMOS  6..10  [I]", "D/E_CMOS  6.2  [SIM]");
+    let three = "E_cell/E_CMOS, D/E_CMOS, eta";
+    let sim = changed("D/E_CMOS", "D/E_CMOS  6.2  [SIM]  test");
     let f = figure(&pr.rmir, &sim, &DEFAULT).expect("sim");
-    assert_eq!(f.sim_only, ["D/E_CMOS"]);
+    assert_eq!(f.sim_only, ["E_cell/E_CMOS", "D/E_CMOS", "eta"]);
     let t = table(&pr, &sim, "sim.params", &DEFAULT);
-    assert_eq!(t.matches("  [SIM]-only in: D/E_CMOS\n").count(), 2, "{t}");
-    assert!(t.contains("D/E_CMOS [SIM]"), "{t}");
-    let j = json(&pr, &sim, "sim.params", &DEFAULT);
-    assert_eq!(j.matches("\"sim_only\":[\"D/E_CMOS\"]").count(), 2, "{j}");
-    let park = changed(
-        "class park  step rev 1  [I]",
-        "class park  step rev 1  [SIM]",
+    let mark = format!("  [SIM]-only in: {three}\n");
+    assert_eq!(t.matches(&mark).count(), 2, "{t}");
+    assert!(
+        t.contains("D/E_CMOS [SIM]") && t.contains("eta [SIM on I]"),
+        "{t}"
     );
+    let j = json(&pr, &sim, "sim.params", &DEFAULT);
+    let names = "\"sim_only\":[\"E_cell/E_CMOS\",\"D/E_CMOS\",\"eta\"]";
+    assert_eq!(j.matches(names).count(), 2, "{j}");
+    let park = changed("class park", "class park  step rev 1  [SIM]  test");
     assert_eq!(pr.rmir.get(Class::Park), 0);
     let f = figure(&pr.rmir, &park, &DEFAULT).expect("park");
+    assert_eq!(f.sim_only, ["E_cell/E_CMOS", "D/E_CMOS", "eta"]);
+    assert!(table(&pr, &park, "p", &DEFAULT).contains(&mark));
+    let f = figure(&pr.rmir, &stage1_142(), &DEFAULT).expect("#142");
     assert!(f.sim_only.is_empty(), "{:?}", f.sim_only);
-    assert!(!table(&pr, &park, "p", &DEFAULT).contains("[SIM]-only"));
-    assert!(
-        figure(&pr.rmir, &stage1(), &DEFAULT)
-            .expect("stage 1")
-            .sim_only
-            .is_empty()
-    );
 }
 
-/// Every output is labelled UNCALIBRATED, each η row and each figure, and
-/// lists exactly the inputs that carry it, each with its tag: a spilled
-/// program's memory cost, a loop's control cost, never a class with no
-/// steps. The binary prints the library's outputs.
+/// Every output of the default set is labelled UNCALIBRATED (stage2-10MHz,
+/// sim inputs; gate open), each η row and each figure, names the [I]
+/// inputs that still carry it (class costs and composition assumptions),
+/// states the set's omitted costs,
+/// and lists exactly the inputs that carry it, each with its tag: a
+/// spilled program's memory cost, a loop's control cost, never a class with
+/// no steps. #142's set is labelled UNCALIBRATED. The binary prints the
+/// library's outputs.
 #[test]
-fn every_output_is_uncalibrated_and_tagged() {
-    let p = stage1();
+fn every_output_is_labelled_and_tagged() {
+    let p = default_set();
     let ex = examples()
         .into_iter()
         .find(|e| e.file == "spill_call.rc")
@@ -305,9 +350,11 @@ fn every_output_is_uncalibrated_and_tagged() {
     let file = ex.path.to_str().expect("UTF-8 path");
     let (pr, _) = profile(file, None, &opts(&r.start, r.fuel, r.budget), false).expect("spill");
     assert!(pr.pisa.get(Class::Memory) > 0 && pr.rmir.get(Class::Memory) == 0);
-    let t = table(&pr, &p, STAGE1_PATH, &DEFAULT);
+    let t = table(&pr, &p, DEFAULT_PATH, &DEFAULT);
     assert!(
-        t.starts_with(&format!("energy of {file}: UNCALIBRATED")),
+        t.starts_with(&format!(
+            "energy of {file}: UNCALIBRATED (stage2-10MHz; gate open;"
+        )),
         "{t}"
     );
     let rows = t
@@ -315,10 +362,34 @@ fn every_output_is_uncalibrated_and_tagged() {
         .filter(|l| l.starts_with("  0."))
         .collect::<Vec<_>>();
     assert_eq!(rows.len(), 2 * p.eta.0.len(), "{t}");
-    assert!(rows.iter().all(|l| l.ends_with("UNCALIBRATED")), "{t}");
-    let inputs = "E_cell/E_CMOS [I], D/E_CMOS [I], eta [I], class forward [I]";
-    let want_r = format!("  carried by: {inputs}, class control [I]\n");
-    let want_p = format!("  carried by: {inputs}, class memory [I], class control [I]\n");
+    assert!(rows.iter().all(|l| l.ends_with(" UNCALIBRATED")), "{t}");
+    let omitted = "\nomitted from every figure: instruction fetch and decode";
+    assert!(t.contains(omitted), "{t}");
+    let names = recant_energy::calibrate::ASSUMPTIONS.map(|(n, _)| format!("assume {n}"));
+    let assumes: String = names.iter().map(|n| format!(", {n}")).collect();
+    let tagged: String = names.iter().map(|n| format!(", {n} [I]")).collect();
+    let label = "  label: UNCALIBRATED (stage2-10MHz, sim inputs; gate open); [I]: class forward";
+    let (label_r, label_p) = (
+        format!("{label}, class control{assumes}\n"),
+        format!("{label}, class memory, class control{assumes}\n"),
+    );
+    assert_eq!(
+        (t.matches(&label_r).count(), t.matches(&label_p).count()),
+        (1, 1),
+        "{t}"
+    );
+    let u = table(&pr, &stage1_142(), "142.params", &DEFAULT);
+    assert!(
+        u.starts_with(&format!("energy of {file}: UNCALIBRATED (stage1-142;")),
+        "{u}"
+    );
+    assert!(
+        u.contains("  label: UNCALIBRATED (stage1-142, assumed inputs; gate open); [I]: E_cell/E_CMOS, D/E_CMOS, eta, class forward, class control\n"),
+        "{u}"
+    );
+    let inputs = "E_cell/E_CMOS [SIM on I], D/E_CMOS [SIM on I], eta [SIM on I], class forward [I]";
+    let want_r = format!("  carried by: {inputs}, class control [I]{tagged}\n");
+    let want_p = format!("  carried by: {inputs}, class memory [I], class control [I]{tagged}\n");
     assert!(
         t.contains(&format!(
             "counts: forward 4, uncompute 0, burn 0, park 0, memory 0, control 5\n{}",
@@ -354,25 +425,28 @@ fn every_output_is_uncalibrated_and_tagged() {
         0,
         "no line for a class with no steps"
     );
-    let j = json(&pr, &p, STAGE1_PATH, &DEFAULT);
+    let j = json(&pr, &p, DEFAULT_PATH, &DEFAULT);
     assert!(
         j.starts_with(&format!(
-            "{{\"schema\":\"{SCHEMA}\",\"calibration\":\"UNCALIBRATED\","
+            "{{\"schema\":\"{SCHEMA}\",\"calibration\":\"UNCALIBRATED\",\"set\":\"stage2-10MHz\",\"gate\":\"open\",\"omitted\":\"instruction fetch"
         )),
         "{j}"
     );
-    assert_eq!(
-        j.matches("\"figure\":{\"calibration\":\"UNCALIBRATED\",")
-            .count(),
-        2,
-        "{j}"
-    );
+    let fig = "\"figure\":{\"calibration\":\"UNCALIBRATED\",\"assumed\":[\"class forward\",";
+    assert_eq!(j.matches(fig).count(), 2, "{j}");
     let tag = |n: &str| format!("{{\"name\":\"{n}\",\"tag\":\"I\"}}");
+    let sim = |n: &str| format!("{{\"name\":\"{n}\",\"tag\":\"SIM on I\"}}");
     let carried = |extra: &str| {
-        let names = ["E_cell/E_CMOS", "D/E_CMOS", "eta", "class forward"]
-            .map(tag)
-            .join(",");
-        format!("\"carried_by\":[{names}{extra},{}]", tag("class control"))
+        let names = ["E_cell/E_CMOS", "D/E_CMOS", "eta"].map(sim).join(",");
+        let assumed: String = recant_energy::calibrate::ASSUMPTIONS
+            .iter()
+            .map(|(n, _)| format!(",{}", tag(&format!("assume {n}"))))
+            .collect();
+        format!(
+            "\"carried_by\":[{names},{}{extra},{}{assumed}]",
+            tag("class forward"),
+            tag("class control")
+        )
     };
     assert!(j.contains(&carried("")), "{j}");
     assert!(
@@ -426,7 +500,7 @@ fn reference_count_params_file_and_stops() {
     let f = ex.to_str().expect("UTF-8 path");
     let set = Temp::with(
         "doubled.params",
-        &STAGE1.replacen("D/E_CMOS  6..10", "D/E_CMOS  12..20", 1),
+        &with_line("D/E_CMOS", "D/E_CMOS  12..20  [SIM]  test"),
     );
     let s = set.path().to_str().expect("UTF-8 path");
     let r = recant(&[
@@ -464,43 +538,54 @@ fn energy_usage_errors() {
         let r = recant(&[&["profile", f][..], bad].concat());
         assert_eq!(r.code, Exit::Usage, "{bad:?}: {r:?}");
     }
-    let memory = STAGE1
-        .lines()
-        .find(|l| l.starts_with("class memory"))
-        .expect("memory");
+    let e = "E_cell/E_CMOS";
     let cases = [
-        (STAGE1.replace(memory, ""), "class `memory` has no cost"),
+        (with_line("class memory", ""), "class `memory` has no cost"),
         (
-            format!("{STAGE1}\nclass spill step rev 1 [I] x\n"),
+            format!("{SET}\nclass spill step rev 1 [I] x\n"),
             "class `spill` is priced but not counted",
         ),
+        (with_line("eta", "eta  0.98  the bank"), "is not a tag"),
         (
-            STAGE1.replace("[I]  #142 comment 6618463133", "#142 comment 6618463133"),
-            "is not a tag",
-        ),
-        (
-            STAGE1.replace(memory, "class memory step rev 1.14..1.29 [I]"),
+            with_line("class memory", "class memory step rev 1.14..1.29 [I]"),
             "no source",
         ),
         (
-            STAGE1.replace("0.01..0.03", "0.03..0.01"),
+            with_line(e, "E_cell/E_CMOS  0.03..0.01  [SIM]  x"),
             "the low end is above the high end",
         ),
         (
-            STAGE1.replace("0.01..0.03", "0.01...5"),
+            with_line(e, "E_cell/E_CMOS  0.01...5  [SIM]  x"),
             "is not a finite number",
         ),
         (
-            STAGE1.replace(
-                "[I]  #142 comment 6618463133",
-                "[I] [SIM] #142 comment 6618463133",
-            ),
-            "a second tag `[SIM]`",
+            with_line(e, "E_cell/E_CMOS  0.01  [SIM] [I] x"),
+            "a second tag `[I]`",
         ),
         (
-            STAGE1.replace("0.975,0.985", "0.985,0.985"),
+            with_line("eta", "eta  0.985,0.985  [SIM]  x"),
             "eta `0.985` is given twice",
         ),
+        (
+            with_line(
+                "calibration",
+                "calibration  CALIBRATED  stage2-10MHz  gate-open  x",
+            ),
+            "a CALIBRATED set needs the simulation gate closed",
+        ),
+        (
+            with_line(
+                "calibration",
+                "calibration  CALIBRATED  closed-test  gate-closed  x",
+            )
+            .replacen(
+                SET.lines().find(|l| l.starts_with("D/E_CMOS ")).expect("D"),
+                "D/E_CMOS  1  [I]  x",
+                1,
+            ),
+            "`D/E_CMOS` is [I]: a CALIBRATED set takes",
+        ),
+        (with_line("calibration", ""), "no `calibration` line"),
     ];
     for (text, why) in cases {
         let t = Temp::with("bad.params", &text);

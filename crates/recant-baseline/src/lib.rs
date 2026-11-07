@@ -50,6 +50,7 @@ pub mod def_routes;
 pub mod design;
 pub mod elf;
 pub mod energy;
+pub mod energy_tsv;
 pub mod flow;
 pub mod glitch;
 pub mod kernel;

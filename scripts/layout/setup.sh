@@ -8,7 +8,9 @@
 #   KLayout 0.30.13     klayout.org Ubuntu 26.04 package, unpacked with
 #                       dpkg -x, with the Ubuntu 26.04 packages of the
 #                       libraries this host lacks (Qt 5 modules, libgit2,
-#                       Ruby 3.3); bin/klayout-batch runs it headless
+#                       Ruby 3.3); bin/klayout-batch runs it headless.
+#                       These packages are for Ubuntu 26.04 hosts only: on
+#                       another release the ldd check below fails.
 #   ASAP7 DRM           asap7_drm_201207a.pdf (the rule file's source)
 #
 # The DRC deck is ORFS's flow/platforms/asap7/drc/asap7.lydrc, from the
@@ -69,10 +71,10 @@ RUBY=$T/prefix/klayout-deps/usr/lib/ruby/3.3.0:$T/prefix/klayout-deps/usr/lib/x8
 cat > "$T/bin/klayout-batch" <<EOF
 #!/usr/bin/env bash
 # KLayout 0.30.13 headless, with its unpacked libraries (scripts/layout/setup.sh)
-export LD_LIBRARY_PATH=$LIBS
-export RUBYLIB=$RUBY
+export LD_LIBRARY_PATH="$LIBS"
+export RUBYLIB="$RUBY"
 export QT_QPA_PLATFORM=offscreen
-exec $T/prefix/klayout/usr/bin/klayout "\$@"
+exec "$T/prefix/klayout/usr/bin/klayout" "\$@"
 EOF
 chmod +x "$T/bin/klayout-batch"
 if missing=$(LD_LIBRARY_PATH=$LIBS ldd "$T/prefix/klayout/usr/bin/klayout" | grep "not found"); then

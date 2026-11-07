@@ -225,6 +225,61 @@ pub fn violations(lyrdb: &str) -> BTreeMap<String, usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::{Layer, Rules};
+
+    /// The LVS deck writes its layer numbers itself (KLayout reads them
+    /// before any variable); they must be the rule file's.
+    #[test]
+    fn deck_layers_are_the_rule_files() {
+        let l = Rules::asap7().layers;
+        let want = |name: &str| -> Option<Layer> {
+            Some(match name {
+                "nwell" => l.nwell,
+                "gate" => l.gate,
+                "gcut" => l.gcut,
+                "active" => l.active,
+                "nselect" => l.nselect,
+                "pselect" => l.pselect,
+                "lig" => l.lig,
+                "lisd" => l.lisd,
+                "v0" => l.v0,
+                "m1" => l.m1,
+                "m2" => l.m2,
+                "v1" => l.v1,
+                "v2" => l.v2,
+                "m3" => l.m3,
+                "slvt" => l.slvt,
+                "lvt" => l.lvt,
+                "sram" => l.sram,
+                "m1_lbl" => l.m1_pin,
+                "m2_lbl" => l.m2_pin,
+                _ => return None,
+            })
+        };
+        let mut seen = 0;
+        for line in LVS_DECK.lines() {
+            let Some((name, rhs)) = line.split_once('=') else {
+                continue;
+            };
+            let rhs = rhs.trim();
+            let Some(args) = rhs
+                .strip_prefix("input(")
+                .or_else(|| rhs.strip_prefix("labels("))
+                .and_then(|a| a.strip_suffix(')'))
+            else {
+                continue;
+            };
+            let (a, b) = args.split_once(',').expect("layer, datatype");
+            let got = Layer(
+                a.trim().parse().expect("layer"),
+                b.trim().parse().expect("dt"),
+            );
+            let name = name.trim();
+            assert_eq!(Some(got), want(name), "deck layer {name}");
+            seen += 1;
+        }
+        assert_eq!(seen, 19);
+    }
 
     #[test]
     fn counts_report_items() {

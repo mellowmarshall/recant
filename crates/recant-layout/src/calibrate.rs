@@ -11,6 +11,11 @@
 //! GDS. Nets are matched through devices at the same gate centre
 //! ([`crate::geometry::map_nets`]), seeded by the pin names.
 //!
+//! The SRAM and LVT fits are the same: the official cells of the two
+//! flavors differ only by the VT implant, which is no conductor, and their
+//! PEX capacitors are identical (checked on DFFHQNx1: every `cc_` and
+//! every net-10 capacitor).
+//!
 //! The fit is one non-negative least-squares problem over every matched
 //! net's total capacitance and every matched pair's coupling, each row
 //! divided by its target so that small nets weigh as much as large ones.

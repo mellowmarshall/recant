@@ -52,6 +52,22 @@ fn a_parked_operand_stops_before_the_bounds() {
     assert_eq!(ok.words(), vec![5, 0, 1]);
 }
 
+/// A park or wake in the wrong park state stops with SParked before the
+/// zero check (core.bend `wflag` before `zok`): on b = 7, parked by
+/// `park b`, both `parkz b` and `wakez b` are SParked, not SNull.
+#[test]
+fn a_wrong_park_state_stops_before_the_zero_check() {
+    for second in ["parkz b", "wakez b"] {
+        let m = module(&format!("a b\nprocedure main\n  park b;\n  {second}\n"));
+        let c = wf::check(&m).expect("checked");
+        assert_eq!(
+            run(&c, Dir::Forward, 1, 0, &[0, 7]),
+            Err(Stop::Parked),
+            "{second}"
+        );
+    }
+}
+
 /// The second double-fault case of spec/core/README.md: the inverse of a
 /// burn on a parked variable stops with SHorizon (core.bend `SUnburn`
 /// checks no park flag), where PISA-T's backward BURN traps TPark first.

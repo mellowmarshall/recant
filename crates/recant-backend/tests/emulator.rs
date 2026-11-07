@@ -140,9 +140,6 @@ fn every_example_run_line_holds_on_the_emulator() {
     assert_eq!((finished, asserts, fuel), (23, 6, 4));
 }
 
-/// The selection the spec/lang README states shows in the compiled
-/// examples: MAC, the inverted procedure for `uncall`, the rotation, the
-/// unsigned compare, and the loop top's `CBNZ`.
 /// The memory, park and burn statements have no backend rule yet (#315):
 /// each example that uses them is refused, by name, never miscompiled.
 #[test]
@@ -159,6 +156,9 @@ fn memory_park_and_burn_are_refused() {
     }
 }
 
+/// The selection the spec/lang README states shows in the compiled
+/// examples: MAC, the inverted procedure for `uncall`, the rotation, the
+/// unsigned compare, and the loop top's `CBNZ`.
 #[test]
 fn the_examples_use_the_stated_instructions() {
     let asm = |file: &str| {

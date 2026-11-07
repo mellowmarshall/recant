@@ -12,7 +12,8 @@ use crate::s2lal_cache::Cache;
 use crate::vdd_flavor::{Cond, FLAVORS};
 use crate::vdd_flavor_pick::{self as pick, MARGIN, PICK_RAMPS, Pick};
 use crate::vdd_flavor_runs::Log;
-use crate::vdd_flavor_wire::{self as vw, Bound, CANDIDATES, Ctx, Longest, Search, Sets, WireOpt};
+use crate::vdd_flavor_wire::{self as vw, Bound, CANDIDATES, Ctx, Search, Sets, WireOpt};
+use crate::vdd_flavor_wire_probe::{self as probe, Longest};
 use crate::wire_nets;
 use crate::wire_preset;
 
@@ -81,8 +82,8 @@ pub fn run_all(
             let Some(p) = s.pick.filter(|_| !seen) else {
                 continue;
             };
-            let longest = vw::max_length(&ctx, cache, &mut sets, (o, p, ramp), log)?;
-            let coupling = vw::coupling(&ctx, cache, &mut sets, (o, p, ramp), log)?;
+            let longest = probe::max_length(&ctx, cache, &mut sets, (o, p, ramp), log)?;
+            let coupling = probe::coupling(&ctx, cache, &mut sets, (o, p, ramp), log)?;
             out.probes.push(Probes {
                 search: out.searches.len() - 1,
                 longest,

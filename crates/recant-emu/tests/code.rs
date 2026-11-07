@@ -53,7 +53,7 @@ fn machine(s: &mut u64, prog: Vec<u32>) -> Machine {
         _ => 0,
     };
     m.pc = next(s) % (len + 2);
-    if next(s) % 2 == 0 {
+    if next(s).is_multiple_of(2) {
         m.dir = Dir::Backward;
     }
     m

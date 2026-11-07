@@ -404,7 +404,9 @@ fn suite_lift_and_backend_certificates() {
             .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
         if listed {
             // not run here: it proves nothing, and its queries need not
-            // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided)
+            // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided);
+            // a listed claim never counts as a SIM_FIRST claim (no claim is
+            // in both lists)
             return (c.sim.name, c.sim.claim, None, false);
         }
         let whole = || c.whole.as_ref().is_some_and(|w| proved(&z3, w, all));
@@ -648,7 +650,13 @@ fn op_counts(part: fn(&str) -> bool) {
             x.algo.path
         );
         if let Some(opt) = opt {
-            assert_eq!(opt, orig, "{}: both programs ran every tuple", x.algo.path);
+            // the tuple list depends only on `x`, so the counts agree by
+            // construction; `runs_as_native` checks each tuple
+            assert_eq!(
+                opt, orig,
+                "{}: both halves got the same tuple list",
+                x.algo.path
+            );
         }
         rows.push((row, counts, u));
     }

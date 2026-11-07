@@ -105,6 +105,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "recant-netlist"
+version = "0.1.0"
+dependencies = [
+ "recant-mir",
+ "recant-spice",
+ "recant-syntax",
+]
+
+[[package]]
 name = "recant-opt"
 version = "0.1.0"
 dependencies = [

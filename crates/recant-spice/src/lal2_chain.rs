@@ -30,6 +30,10 @@
 //! π-model stage wire; every unit's rails reach it through its own share
 //! (`<rail>_<unit>`), behind a 0 V source whose current meters the unit's
 //! energy ([`Built::taps`]). Ideal drivers sit at the far end.
+//!
+//! **Complements.** A stage input written `~x` reads the complement of
+//! `x`: its two wires swapped ([`control`]), the free NOT of a dual-rail
+//! signal.
 
 use crate::clocks::{TICKS, Timing};
 use crate::devices::Pair;
@@ -81,7 +85,7 @@ impl Op {
     /// Add output wire `l` of the gate on phase `ph` reading the signals
     /// `ins` (wire bases) to `n`, driving `q`.
     pub fn build(self, n: &mut Netlist, ph: usize, ins: &[String], l: u8, q: &Rails) {
-        let c = |i: usize, l: u8| Family::Lal2.control(&ins[i], l);
+        let c = |i: usize, l: u8| control(&ins[i], l);
         match (self, l) {
             (Op::Buf, _) => n.buffer(ph, &c(0, l), q),
             (Op::And, 1) => n.and2(ph, &c(0, 1), &c(1, 1), q),
@@ -239,6 +243,21 @@ pub fn wire(s: &str, l: u8) -> String {
     Rails::of(s, l).hat
 }
 
+/// The signal a stage input reads and whether it reads the complement
+/// (`~x`).
+pub fn polarity(input: &str) -> (&str, bool) {
+    input
+        .strip_prefix('~')
+        .map_or((input, false), |x| (x, true))
+}
+
+/// The gate-control pair of symbol `l` of a stage input (a complement:
+/// the other symbol's).
+pub fn control(input: &str, l: u8) -> Rails {
+    let (s, inv) = polarity(input);
+    Family::Lal2.control(s, l ^ u8::from(inv))
+}
+
 /// The forward and reverse gates' output bases of stage `s`.
 pub fn internals(s: &str) -> [String; 2] {
     [format!("{s}f"), format!("{s}v")]
@@ -311,7 +330,10 @@ impl Chain {
             if s.values.len() != n {
                 return Err(format!("{}: {} waves, not {n}", s.name, s.values.len()));
             }
-            let get = |x: &str| self.get(x).ok_or(format!("{}: no input {x}", s.name));
+            let get = |x: &str| {
+                self.get(polarity(x).0)
+                    .ok_or(format!("{}: no input {x}", s.name))
+            };
             match &s.kind {
                 Kind::Stage {
                     op,
@@ -337,7 +359,9 @@ impl Chain {
                             ));
                         }
                         for w in 0..n {
-                            let v: Option<Vec<bool>> = sig.iter().map(|x| x.values[w]).collect();
+                            let v: Option<Vec<bool>> = (sig.iter().zip(ins))
+                                .map(|(x, i)| x.values[w].map(|v| v != polarity(i).1))
+                                .collect();
                             let idle = gated.is_some() && s.values[w].is_none();
                             if !idle && v.map(|v| op.eval(&v)) != s.values[w] {
                                 return Err(format!(
@@ -419,7 +443,7 @@ impl Chain {
                                         hat: g[side].clone(),
                                         cup: String::new(),
                                     };
-                                    let c = Family::Lal2.control(&ins[0], l);
+                                    let c = control(&ins[0], l);
                                     n.buffer_with(&clk, ph, &c, r);
                                 }
                                 None => op.build(&mut n, ph, ins, l, r),
@@ -519,7 +543,7 @@ impl Chain {
         let mut add = |u: &str, ins: &[String], ph: usize| {
             for i in ins {
                 for l in 0..2u8 {
-                    v.push((u.to_string(), wire(i, l), ph % TICKS));
+                    v.push((u.to_string(), wire(polarity(i).0, l), ph % TICKS));
                 }
             }
         };
@@ -575,10 +599,11 @@ impl Chain {
         let at = |s: &Signal, l: u8| self.level_at(t, s, l, 0.0);
         let mut out = Vec::new();
         let up = |x: &str| -> Option<bool> {
+            let (x, inv) = polarity(x);
             let s = self.get(x)?;
             match (at(s, 0) > half, at(s, 1) > half) {
-                (false, true) => Some(true),
-                (true, false) => Some(false),
+                (false, true) => Some(!inv),
+                (true, false) => Some(inv),
                 _ => None,
             }
         };

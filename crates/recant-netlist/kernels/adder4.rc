@@ -1,0 +1,11 @@
+// The adder kernel of issue #37: a 4-bit add update, b += a. R-MIR words
+// are 32 bits; the generated netlist computes their low 4 bits, so the
+// netlist's b is (a + b) mod 16.
+//
+// run: [3, 5] -> [3, 8]
+// run: [15, 9] -> [15, 24]
+
+a b
+
+procedure main
+  b += a

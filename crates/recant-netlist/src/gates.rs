@@ -1,0 +1,262 @@
+//! The bit-level gate graph: inputs and 2LAL gates ([`Op::And`],
+//! [`Op::Xor`], [`Op::Mux`]) over [`Bit`]s, with constants folded and the
+//! NOT of a dual-rail signal free (a complemented [`Bit`] reads the
+//! signal's two wires swapped).
+
+use recant_spice::lal2_chain::Op;
+
+/// A bit of a word: a constant, or a node's output, possibly complemented.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Bit {
+    /// A constant.
+    Const(bool),
+    /// Node `id`'s output; `inv`: its complement.
+    Node {
+        /// The node.
+        id: usize,
+        /// Whether this is the complement.
+        inv: bool,
+    },
+}
+
+impl Bit {
+    /// The complement.
+    pub fn not(self) -> Bit {
+        match self {
+            Bit::Const(b) => Bit::Const(!b),
+            Bit::Node { id, inv } => Bit::Node { id, inv: !inv },
+        }
+    }
+
+    /// The value, from the node values `vals`.
+    pub fn value(self, vals: &[bool]) -> bool {
+        match self {
+            Bit::Const(b) => b,
+            Bit::Node { id, inv } => vals[id] != inv,
+        }
+    }
+}
+
+/// The half of the netlist a node belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Half {
+    /// The program (and the inputs).
+    Forward,
+    /// The program's inverse.
+    Reverse,
+}
+
+/// What a node is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Gate {
+    /// Bit `bit` of variable `var` at the start.
+    Input {
+        /// The variable's index in the store.
+        var: usize,
+        /// The bit.
+        bit: usize,
+    },
+    /// A gate; no input is a constant.
+    Op {
+        /// The function.
+        op: Op,
+        /// The inputs, in the order of [`Op::eval`].
+        ins: Vec<Bit>,
+    },
+}
+
+/// A node.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    /// What it is.
+    pub gate: Gate,
+    /// Its half.
+    pub half: Half,
+}
+
+/// A gate graph; new gates go to the half [`Graph::half`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Graph {
+    /// The nodes, each after its inputs.
+    pub nodes: Vec<Node>,
+    /// The half new nodes join.
+    pub half: Half,
+}
+
+impl Default for Graph {
+    fn default() -> Graph {
+        Graph {
+            nodes: Vec::new(),
+            half: Half::Forward,
+        }
+    }
+}
+
+impl Graph {
+    fn push(&mut self, gate: Gate) -> Bit {
+        self.nodes.push(Node {
+            gate,
+            half: self.half,
+        });
+        Bit::Node {
+            id: self.nodes.len() - 1,
+            inv: false,
+        }
+    }
+
+    /// Bit `bit` of variable `var` at the start.
+    pub fn input(&mut self, var: usize, bit: usize) -> Bit {
+        self.push(Gate::Input { var, bit })
+    }
+
+    /// `a ⊕ b`.
+    pub fn xor(&mut self, a: Bit, b: Bit) -> Bit {
+        match (a, b) {
+            (Bit::Const(x), y) | (y, Bit::Const(x)) => {
+                if x {
+                    y.not()
+                } else {
+                    y
+                }
+            }
+            _ if a == b => Bit::Const(false),
+            _ if a == b.not() => Bit::Const(true),
+            _ => self.push(Gate::Op {
+                op: Op::Xor,
+                ins: vec![a, b],
+            }),
+        }
+    }
+
+    /// `a ∧ b`.
+    pub fn and(&mut self, a: Bit, b: Bit) -> Bit {
+        match (a, b) {
+            (Bit::Const(x), y) | (y, Bit::Const(x)) => {
+                if x {
+                    y
+                } else {
+                    Bit::Const(false)
+                }
+            }
+            _ if a == b => a,
+            _ if a == b.not() => Bit::Const(false),
+            _ => self.push(Gate::Op {
+                op: Op::And,
+                ins: vec![a, b],
+            }),
+        }
+    }
+
+    /// `a ∨ b` (De Morgan: the complement of an AND of complements).
+    pub fn or(&mut self, a: Bit, b: Bit) -> Bit {
+        self.and(a.not(), b.not()).not()
+    }
+
+    /// `s ? x : y`.
+    pub fn mux(&mut self, s: Bit, x: Bit, y: Bit) -> Bit {
+        match (s, x, y) {
+            (Bit::Const(c), ..) => {
+                if c {
+                    x
+                } else {
+                    y
+                }
+            }
+            _ if x == y => x,
+            (_, Bit::Const(true), _) => self.or(s, y),
+            (_, Bit::Const(false), _) => self.and(s.not(), y),
+            (_, _, Bit::Const(true)) => self.or(s.not(), x),
+            (_, _, Bit::Const(false)) => self.and(s, x),
+            _ => self.push(Gate::Op {
+                op: Op::Mux,
+                ins: vec![s, x, y],
+            }),
+        }
+    }
+
+    /// Every node's value, with `input(var, bit)` for the inputs.
+    pub fn eval(&self, input: &dyn Fn(usize, usize) -> bool) -> Vec<bool> {
+        let mut vals = Vec::with_capacity(self.nodes.len());
+        for n in &self.nodes {
+            let v = match &n.gate {
+                Gate::Input { var, bit } => input(*var, *bit),
+                Gate::Op { op, ins } => {
+                    let x: Vec<bool> = ins.iter().map(|b| b.value(&vals)).collect();
+                    op.eval(&x)
+                }
+            };
+            vals.push(v);
+        }
+        vals
+    }
+
+    /// The nodes that `roots` depend on, flagged by index.
+    pub fn live(&self, roots: &[Bit]) -> Vec<bool> {
+        let mut live = vec![false; self.nodes.len()];
+        for b in roots {
+            if let Bit::Node { id, .. } = b {
+                live[*id] = true;
+            }
+        }
+        for id in (0..self.nodes.len()).rev() {
+            if let (true, Gate::Op { ins, .. }) = (live[id], &self.nodes[id].gate) {
+                for b in ins {
+                    if let Bit::Node { id: j, .. } = b {
+                        live[*j] = true;
+                    }
+                }
+            }
+        }
+        live
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every folded form agrees with the gate it stands for, on every
+    /// input value.
+    #[test]
+    fn folding_keeps_the_functions() {
+        let mut g = Graph::default();
+        let (a, b, c) = (g.input(0, 0), g.input(0, 1), g.input(0, 2));
+        let bits = [a, b, c, a.not(), Bit::Const(false), Bit::Const(true)];
+        let mut cases = Vec::new();
+        for &x in &bits {
+            for &y in &bits {
+                cases.push(([x, y, y], 0, g.xor(x, y)));
+                cases.push(([x, y, y], 1, g.and(x, y)));
+                cases.push(([x, y, y], 2, g.or(x, y)));
+                for &z in &bits {
+                    cases.push(([x, y, z], 3, g.mux(x, y, z)));
+                }
+            }
+        }
+        for v in 0..8u32 {
+            let vals = g.eval(&|_, bit| v >> bit & 1 == 1);
+            for (ins, f, out) in &cases {
+                let [x, y, z] = ins.map(|b| b.value(&vals));
+                let want = match f {
+                    0 => x != y,
+                    1 => x && y,
+                    2 => x || y,
+                    _ => {
+                        if x {
+                            y
+                        } else {
+                            z
+                        }
+                    }
+                };
+                assert_eq!(out.value(&vals), want, "{ins:?} f{f}");
+            }
+        }
+        // no gate reads a constant
+        for n in &g.nodes {
+            if let Gate::Op { ins, .. } = &n.gate {
+                assert!(ins.iter().all(|b| matches!(b, Bit::Node { .. })));
+            }
+        }
+    }
+}

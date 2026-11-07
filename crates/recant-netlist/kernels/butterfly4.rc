@@ -1,0 +1,16 @@
+// The FFT-butterfly kernel of issue #37: a radix-2 butterfly with the
+// twiddle W^0 = 1 (every butterfly of a decimation-in-time FFT's first
+// stage) on real 4-bit two's-complement Q3 words: (a, b) -> (a + b, a - b),
+// wrapping. The difference goes to d, an ancilla that starts at 0, and b is
+// kept, so the update is reversible. R-MIR words are 32 bits; the netlist
+// computes their low 4 bits.
+//
+// run: [3, 2, 0] -> [5, 2, 1]
+// run: [1, 2, 0] -> [3, 2, 0xffffffff]
+
+a b d
+
+procedure main
+  d += a;
+  d -= b;
+  a += b

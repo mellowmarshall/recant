@@ -27,6 +27,7 @@ n_fin = 2                   # CHOICE: fin index of the NMOS active
 p_fin = 7                   # CHOICE: fin index of the PMOS active
 active_fin_ext = 10         # DRM ACTIVE.FIN.EX.1
 active_gate_ext = 25        # DRM GATE.ACTIVE.EX.2
+active_break_space = 92     # DRM ACTIVE.S.2A (actives of different transistors)
 select_split = 135          # INVx1: NSELECT below, PSELECT and WELL above
 fin_w_per_fin = 27          # INVx1 PEX: W = nfin x 27 nm (W=8.1e-08 nfin=3)
 gate_l = 20                 # INVx1 PEX: L=2e-08

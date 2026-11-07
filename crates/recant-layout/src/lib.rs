@@ -61,7 +61,7 @@ pub const MAX_ROWS: i64 = 3;
 /// fewest rows (up to [`MAX_ROWS`]) that route.
 pub fn generate(r: &Rules, cell: Cell, flavor: Flavor) -> Result<Generated, String> {
     let schematic = Schematic::lal2(r, cell, flavor);
-    let plan = place::place(&schematic);
+    let plan = place::place(&schematic, r.break_cols());
     let mut errors = Vec::new();
     for rows in 1..=MAX_ROWS {
         let t = Template::new(r, rows);

@@ -99,11 +99,23 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
             );
         }
     }
-    // LISD (and SDT under it) on every contacted source/drain region
+    // LISD (and SDT under it) on every contacted source/drain region and
+    // on both ends of every run (ACTIVE.S.2A: the actives facing across a
+    // diffusion break carry LISD, as INVx1 draws them)
     let mut contacted: Vec<(Row, usize)> = routing.rail_ties.clone();
     for a in &routing.accesses {
         if let crate::template::Site::Sd(row, k) = a.site {
             contacted.push((row, k));
+        }
+    }
+    for row in [Row::N, Row::P] {
+        let devs = plan.row(row);
+        for k in 0..=devs.len() {
+            let left = k.checked_sub(1).is_some_and(|i| devs[i].is_some());
+            let right = devs.get(k).is_some_and(Option::is_some);
+            if left != right {
+                contacted.push((row, k));
+            }
         }
     }
     contacted.sort_by_key(|(row, k)| (*row == Row::P, *k));

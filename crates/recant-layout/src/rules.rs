@@ -83,6 +83,7 @@ pub struct Rules {
     pub p_fin: i64,
     pub active_fin_ext: i64,
     pub active_gate_ext: i64,
+    pub active_break_space: i64,
     pub select_split: i64,
     pub fin_w_per_fin: i64,
     pub gate_l: i64,
@@ -265,6 +266,7 @@ pub fn parse(text: &str) -> Result<Rules, String> {
         p_fin: int("p_fin", take("p_fin")?)?,
         active_fin_ext: l!("active_fin_ext"),
         active_gate_ext: l!("active_gate_ext"),
+        active_break_space: l!("active_break_space"),
         select_split: l!("select_split"),
         fin_w_per_fin: l!("fin_w_per_fin"),
         gate_l: l!("gate_l"),
@@ -337,6 +339,15 @@ impl Rules {
         (nm * self.dbu.den as f64 / self.dbu.num as f64).round() as i64
     }
 
+    /// The empty gate columns of a diffusion break: the fewest that keep
+    /// the two actives `active_break_space` apart.
+    pub fn break_cols(&self) -> usize {
+        let gap = |n: i64| (n + 1) * self.cpp - self.gate_w - 2 * self.active_gate_ext;
+        (1..)
+            .find(|&n| gap(n) >= self.active_break_space)
+            .unwrap_or(1) as usize
+    }
+
     /// The vertical span `[lo, hi)` of the active of a 1-fin device on fin
     /// index `k`.
     pub fn active_span(&self, k: i64) -> (i64, i64) {
@@ -356,6 +367,7 @@ mod tests {
         assert_eq!(r.cpp, 216);
         assert_eq!(r.row_height, 1080);
         assert_eq!(r.layers.gate, Layer(7, 0));
+        assert_eq!(r.break_cols(), 2);
         // a 1-fin active is 27 nm tall (ACTIVE.W.1)
         let (lo, hi) = r.active_span(r.n_fin);
         assert_eq!((r.dbu.nm(lo), r.dbu.nm(hi)), (54.0, 81.0));

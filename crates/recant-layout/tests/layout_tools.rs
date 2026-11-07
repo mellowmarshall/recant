@@ -47,6 +47,22 @@ fn buffer_passes_drc_and_lvs() {
 
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh)"]
+fn inverter_and_and_pass_drc_and_lvs() {
+    let tools = Tools::locate(&asap7::tools_dir()).expect("tools");
+    let r = Rules::asap7();
+    for cell in [Cell::Inverter, Cell::And] {
+        let g = generate(&r, cell, Flavor::Sram).expect("cell");
+        assert_eq!(
+            check(&tools, &r, &g, cell.name()),
+            (0, true),
+            "{}",
+            cell.name()
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs the layout tools (scripts/layout/setup.sh)"]
 fn checks_catch_broken_cells() {
     let tools = Tools::locate(&asap7::tools_dir()).expect("tools");
     let r = Rules::asap7();

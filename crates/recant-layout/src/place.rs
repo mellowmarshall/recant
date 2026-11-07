@@ -4,10 +4,11 @@
 //! A run is a chain of devices where each shares a source/drain net with
 //! the next (a greedy Euler path through the row's device graph, starting
 //! at a net of odd degree when there is one). Runs of one row are separated
-//! by an empty column (the diffusion break: GATE.ACTIVE.S.4 and
-//! ACTIVE.S.2B leave no room for two actives between adjacent gates), and
+//! by `breaks` empty columns (the diffusion break,
+//! [`crate::rules::Rules::break_cols`]: two in ASAP7, ACTIVE.S.2A), and
 //! the cell has a dummy gate column at each end (as the ASAP7 cells:
-//! INVx1 is one device column and two dummies, 3 CPP). The NMOS runs fill
+//! INVx1 is one device column and two dummies, 3 CPP; two abutted cells
+//! leave two dummies between their actives). The NMOS runs fill
 //! the columns from the left; each PMOS run takes the free offset and
 //! orientation where most of its gates share a column with an NMOS of the
 //! same gate net, so that column's gate stripe is not cut.
@@ -155,8 +156,9 @@ fn reversed(run: &[Placed]) -> Vec<Placed> {
         .collect()
 }
 
-/// Place `s` (see the module notes).
-pub fn place(s: &Schematic) -> Plan {
+/// Place `s` with `breaks` empty columns between runs of a row (see the
+/// module notes).
+pub fn place(s: &Schematic, breaks: usize) -> Plan {
     let idx = |nmos: bool| -> Vec<usize> {
         (0..s.fets.len())
             .filter(|&i| s.fets[i].nmos == nmos)
@@ -165,7 +167,7 @@ pub fn place(s: &Schematic) -> Plan {
     let mut n: Vec<Option<Placed>> = vec![None];
     for run in runs(&s.fets, &idx(true)) {
         if n.len() > 1 {
-            n.push(None);
+            n.extend(std::iter::repeat_n(None, breaks));
         }
         n.extend(run.into_iter().map(Some));
     }
@@ -174,9 +176,10 @@ pub fn place(s: &Schematic) -> Plan {
         let mut best: Option<(i64, usize, Vec<Placed>)> = None;
         for cand in [run.clone(), reversed(&run)] {
             let len = cand.len();
-            for start in 1..n.len() + len + 2 {
+            for start in 1..n.len() + len + breaks + 1 {
                 let free = |c: usize| p.get(c).is_none_or(Option::is_none);
-                if !(start - 1..start + len + 1).all(free) {
+                let lo = start.saturating_sub(breaks);
+                if !(lo..start + len + breaks).all(free) {
                     continue;
                 }
                 let matches = cand
@@ -249,7 +252,7 @@ mod tests {
     #[test]
     fn buffer_is_one_run_per_row() {
         let s = Schematic::lal2(&Rules::asap7(), Cell::Buffer, Flavor::Sram);
-        let plan = place(&s);
+        let plan = place(&s, 2);
         sound(&s, &plan);
         // six NMOS in one diffusion run, two dummies: 8 CPP
         assert_eq!(plan.cols(), 8);
@@ -266,7 +269,7 @@ mod tests {
         let r = Rules::asap7();
         for c in Cell::ALL {
             let s = Schematic::lal2(&r, c, Flavor::Lvt);
-            sound(&s, &place(&s));
+            sound(&s, &place(&s, 2));
         }
     }
 }

@@ -69,6 +69,7 @@
 pub mod asap7;
 pub mod bank;
 pub mod bank_cosim;
+pub mod bank_cosim_deck;
 pub mod bank_cosim_run;
 pub mod bank_cosim_wire;
 pub mod bank_eta_tsv;

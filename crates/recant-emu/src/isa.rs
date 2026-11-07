@@ -198,8 +198,12 @@ impl Instr {
     /// register.
     pub fn operands(self) -> Operands {
         match self {
-            Instr::Halt | Instr::Bra { .. } | Instr::Cbra { .. } | Instr::Illegal => Operands::of(&[]),
-            Instr::Add { d, s } | Instr::Sub { d, s } | Instr::Xor { d, s } => Operands::of(&[d, s]),
+            Instr::Halt | Instr::Bra { .. } | Instr::Cbra { .. } | Instr::Illegal => {
+                Operands::of(&[])
+            }
+            Instr::Add { d, s } | Instr::Sub { d, s } | Instr::Xor { d, s } => {
+                Operands::of(&[d, s])
+            }
             Instr::Andx { d, a, b }
             | Instr::Orx { d, a, b }
             | Instr::Mac { d, a, b }

@@ -50,6 +50,7 @@ fn chain(inv: bool, q: &[bool]) -> Chain {
         loads: Vec::new(),
         extras: Vec::new(),
         cycles: 2,
+        domain: String::new(),
     }
 }
 

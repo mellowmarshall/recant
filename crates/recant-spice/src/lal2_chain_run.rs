@@ -30,7 +30,7 @@ use crate::clocks::{self, TICKS, Timing};
 use crate::deck::Tools;
 use crate::devices::Pair;
 use crate::energy::{self, Flow, Table};
-use crate::lal2_chain::{Chain, Kind, Wave, Wiring, load_out, wire};
+use crate::lal2_chain::{Chain, Kind, Wiring, load_out, wire};
 use crate::s2lal_bench::{STEPS_PER_RAMP, SWING_TOL, TRACK_TOL};
 use crate::s2lal_checks::{self, TRACK_SAMPLES};
 use crate::s2lal_tran::{col, source_flow, transient};
@@ -75,7 +75,9 @@ pub struct Outcome {
     pub clamps: Flow,
     /// The constant supply.
     pub supply: Flow,
-    /// The gated clocks (rails of the units they feed).
+    /// The other rails a unit draws from: the gated clocks, a stopped
+    /// domain's clocks (issue #301; a stopped domain's helpers, `cl…`, are
+    /// clamps).
     pub gated: Flow,
     /// The driven signals and the other extras (the write port).
     pub extra: Flow,
@@ -203,29 +205,49 @@ pub fn deck(chain: &Chain, pair: &Pair, t: &Timing, wiring: Option<&Wiring>) -> 
     )
 }
 
+/// The rail that carries `φ_ph` to the units of `chain` (a stopped
+/// domain's own gated copy, [`Chain::domain`]).
+pub fn clock_rail(chain: &Chain, ph: usize) -> String {
+    format!("{}{}", clocks::hat(ph), chain.domain)
+}
+
 /// The worst distance of `node` from the nearer rail while `φ_ph` ramps
-/// (5, 50 and 95% of each ramp, from cycle 1), fraction of `Vdd`.
+/// (5, 50 and 95% of each ramp, from cycle 1), fraction of `Vdd`: only
+/// the ramps over which the rail `clock` that carries `φ_ph` to the gate
+/// moves by more than [`STOPPED`] (a stopped domain's clock does not ramp;
+/// issue #301). The samples are at the phase's own ramp times of `t`
+/// (ticks `ph` and `ph + 4`): a ramp at another time, such as a clock
+/// switched on inside its pulse, is not sampled.
 pub fn rule_at(
     tab: &Table,
     t: &Timing,
-    node: &str,
+    (node, clock): (&str, &str),
     ph: usize,
     cycles: usize,
 ) -> Result<f64, String> {
     let time = col(tab, "time")?;
     let v = col(tab, &format!("v({node})"))?;
+    let k = col(tab, &format!("v({clock})"))?;
     let mut out = 0.0f64;
     for c in 1..cycles {
         for tick in [ph, ph + TICKS / 2] {
+            let at = |f: f64| c as f64 * t.cycle() + (tick % TICKS) as f64 * t.tick() + f * t.ramp;
+            let moves = energy::interp(time, k, at(0.95)) - energy::interp(time, k, at(0.05));
+            if moves.abs() <= STOPPED * t.vdd {
+                continue;
+            }
             for f in [0.05, 0.5, 0.95] {
-                let x = c as f64 * t.cycle() + (tick % TICKS) as f64 * t.tick() + f * t.ramp;
-                let y = energy::interp(time, v, x);
+                let y = energy::interp(time, v, at(f));
                 out = out.max(y.abs().min((y - t.vdd).abs()) / t.vdd);
             }
         }
     }
     Ok(out)
 }
+
+/// A clock that moves by at most this fraction of `Vdd` over a ramp is
+/// stopped there ([`rule_at`]).
+pub const STOPPED: f64 = 0.01;
 
 fn vectors(chain: &Chain, t: &Timing, taps: &[(String, String, String)]) -> Vec<String> {
     let mut v = vec!["v(vdd)".to_string(), "i(vdd)".to_string()];
@@ -284,12 +306,7 @@ pub fn run_deck(
     let end = *time.last().unwrap_or(&0.0);
     let (t0, t1) = (t.cycle(), tstop);
     let flow = |x: &str, a: f64, b: f64| source_flow(&tab, &format!("v{x}"), x, a, b);
-    let gated: Vec<&String> = chain
-        .extras
-        .iter()
-        .filter(|e| matches!(e.1, Wave::Gated { .. }))
-        .map(|e| &e.0)
-        .collect();
+    let rail = |x: &String| built.taps.iter().any(|tp| tp.1 == *x);
     let others: Vec<String> = chain.sources(t, 1).into_iter().map(|s| s.0).collect();
     let group = |a: f64, b: f64| -> Result<[Flow; 5], String> {
         let mut g = [Flow::default(); 5];
@@ -299,7 +316,7 @@ pub fn run_deck(
         for x in &others {
             let k = if x.starts_with("cl") {
                 1
-            } else if gated.contains(&x) {
+            } else if rail(x) {
                 2
             } else {
                 3
@@ -380,7 +397,8 @@ pub fn run_deck(
             }
         }
         for (_, node, ph) in inputs.iter().filter(|i| i.0 == s.name) {
-            u.rule = u.rule.max(rule_at(&tab, t, node, *ph, cycles)?);
+            let clock = clock_rail(chain, *ph);
+            u.rule = u.rule.max(rule_at(&tab, t, (node, &clock), *ph, cycles)?);
         }
         units.push((s.name.clone(), u));
     }
@@ -424,4 +442,34 @@ pub fn run(
         (chain, wiring),
         &deck(chain, pair, t, wiring),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rule_samples_only_ramps_of_the_gates_own_rail() {
+        let t = Timing::new(0.6, 1e-9);
+        let n = 3;
+        let time: Vec<f64> = (0..=n * 800)
+            .map(|k| k as f64 * t.cycle() / 800.0)
+            .collect();
+        let mut tab = Table::new();
+        let col = |f: &dyn Fn(f64) -> f64| time.iter().map(|&x| f(x)).collect::<Vec<f64>>();
+        tab.insert("v(in)".into(), col(&|_| 0.3));
+        tab.insert("v(ph1)".into(), col(&|x| t.hat_at(1, x)));
+        tab.insert("v(ph1d)".into(), col(&|_| 0.0));
+        tab.insert("time".into(), time.clone());
+        // an input at mid-rail while its clock ramps breaks the rule ...
+        let moving = rule_at(&tab, &t, ("in", "ph1"), 1, n).unwrap();
+        assert!((moving - 0.5).abs() < 1e-9, "{moving}");
+        // ... while a stopped clock does not ramp
+        assert_eq!(rule_at(&tab, &t, ("in", "ph1d"), 1, n).unwrap(), 0.0);
+        // the rule reads the domain's own rail
+        let mut c = Chain::default();
+        assert_eq!(clock_rail(&c, 9), "ph1");
+        c.domain = "d".into();
+        assert_eq!(clock_rail(&c, 1), "ph1d");
+    }
 }

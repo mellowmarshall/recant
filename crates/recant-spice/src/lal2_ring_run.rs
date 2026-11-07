@@ -165,7 +165,13 @@ fn vectors(t: &Timing, stages: usize) -> Vec<String> {
 fn rule(tab: &Table, t: &Timing, stages: usize, cycles: usize) -> Result<[f64; 2], String> {
     let mut out = [0.0f64; 2];
     for (k, node, ph) in ring::inputs(stages) {
-        out[k] = out[k].max(lal2_chain_run::rule_at(tab, t, &node, ph, cycles)?);
+        out[k] = out[k].max(lal2_chain_run::rule_at(
+            tab,
+            t,
+            (&node, &clocks::hat(ph)),
+            ph,
+            cycles,
+        )?);
     }
     Ok(out)
 }

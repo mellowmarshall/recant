@@ -58,9 +58,9 @@
 //!   clock (the 1 MHz pick of #16) for the rings and their helper
 //!   generator ([`crate::lal2_clampgen`]). Datapath stages behind a parked
 //!   bit still cost their clocked energy, which is close to their leakage
-//!   only at that slow clock. Stopping a domain's clocks and helpers at the
-//!   low level, and restarting it (with both wires of a signal at 0 every
-//!   pass PMOS conducts), is **not simulated**.
+//!   only at that slow clock. An idle domain can stop instead: its clocks
+//!   at the low level and its helpers held high, restarted phase by phase
+//!   ([`crate::lal2_restart`], issue #301).
 //! - **The cost** is the ring's energy per held bit per cycle plus its
 //!   helpers' generator, times the retention clock
 //!   ([`crate::lal2_ring_report`]). At 1 MHz that energy is mostly leakage,

@@ -351,10 +351,11 @@ pub struct Feed {
 /// #18's lock model over four controller updates, its rail load each cycle
 /// the base load `base[c]` (stages' capacitance, repeated) scaled by the
 /// block's measured per-cycle capacitance `c` over the trim point `c_ref`
-/// (every stage carrying the block's data: the worst case), with #18's
+/// (every stage carrying the block's data: the worst case; the change from
+/// `c_ref` times `scale`, `1/√B` for `B` blocks with independent data), with #18's
 /// ballast on the base load (none: a constant base); the bank trimmed for
 /// the base loads.
-pub fn feed(i: usize, stage: &Stage, base: &[f64], c: &[f64], c_ref: f64) -> Feed {
+pub fn feed(i: usize, stage: &Stage, base: &[f64], c: &[f64], c_ref: f64, scale: f64) -> Feed {
     let n = bank_report_cycles();
     let base: Vec<f64> = base.iter().cycle().take(n).copied().collect();
     let ballast = (base.iter().any(|x| *x != base[0])).then_some(BALLAST);
@@ -363,7 +364,7 @@ pub fn feed(i: usize, stage: &Stage, base: &[f64], c: &[f64], c_ref: f64) -> Fee
         .loads
         .iter()
         .enumerate()
-        .map(|(k, l)| (l.0 * c[k % c.len()] / c_ref, l.1))
+        .map(|(k, l)| (l.0 * (1.0 + scale * (c[k % c.len()] / c_ref - 1.0)), l.1))
         .collect();
     // trimmed for the base loads (the data at the trim point): a pattern's
     // offset from it is the controller's to correct

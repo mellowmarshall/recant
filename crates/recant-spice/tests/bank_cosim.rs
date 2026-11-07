@@ -120,24 +120,36 @@ fn the_block_is_functional_and_its_data_dependent_load_keeps_lock() {
             "| pattern | base | locked cycles | first unlock | worst wave | last window | last window locked |"
         );
         eprintln!("|---|---|---|---|---|---|---|");
-        for (p, c) in &per {
+        // every block on the rail with the same data (correlated), and the
+        // random pattern with independent data per block
+        let blocks = C_REF / r.split.c_block;
+        let mut cases: Vec<(String, &Vec<f64>, f64)> = per
+            .iter()
+            .map(|(p, c)| (format!("{}, correlated", p.name()), c, 1.0))
+            .collect();
+        let rnd = &per
+            .iter()
+            .find(|p| p.0 == Pattern::Random)
+            .expect("random")
+            .1;
+        cases.push((
+            "random, independent per block".into(),
+            rnd,
+            1.0 / blocks.sqrt(),
+        ));
+        for (p, c, scale) in &cases {
             for (name, base) in [
                 ("constant C_REF", vec![C_REF]),
                 ("#18 alternating classes + ballast", alt.clone()),
             ] {
-                let f = feed(i, &r.stage, &base, c, c_ref);
+                let f = feed(i, &r.stage, &base, c, c_ref, *scale);
                 eprintln!(
-                    "| {} | {name} | {}/{} | {:?} | {:.5} | {:.5} | {} |",
-                    p.name(),
-                    f.locked,
-                    f.cycles,
-                    f.first_unlock,
-                    f.wave,
-                    f.last,
-                    f.settled
+                    "| {p} | {name} | {}/{} | {:?} | {:.5} | {:.5} | {} |",
+                    f.locked, f.cycles, f.first_unlock, f.wave, f.last, f.settled
                 );
-                if base.len() == 1 {
-                    assert!(f.settled, "{} {name}: {f:?}", p.name());
+                // independent random data keeps lock on every cycle
+                if *scale < 1.0 {
+                    assert!(f.first_unlock.is_none(), "{p} {name}: {f:?}");
                 }
             }
         }

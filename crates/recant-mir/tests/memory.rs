@@ -120,3 +120,21 @@ fn the_memory_is_shared_by_calls() {
         Ok(vec![9, 0, 10, 20])
     );
 }
+
+/// A swap touches both variables (core.bend's swap is three updates), so
+/// a parked one stops it with SParked, whichever side it is on.
+#[test]
+fn a_swap_of_a_parked_variable_stops() {
+    for src in [
+        "a b\nprocedure main\n  park a;\n  a <=> b\n",
+        "a b\nprocedure main\n  parkz b;\n  a <=> b\n",
+    ] {
+        let m = module(src);
+        let c = wf::check(&m).expect("checked");
+        assert_eq!(
+            run(&c, Dir::Forward, 1, 0, &[1, 0]),
+            Err(Stop::Parked),
+            "{src}"
+        );
+    }
+}

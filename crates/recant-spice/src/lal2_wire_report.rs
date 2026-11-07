@@ -53,13 +53,15 @@ fn layers(out: &mut String, rc: &Rc) -> Result<(), String> {
     out.push_str("| layer | R (Ω/µm) | C (fF/µm) | setRC.tcl line |\n|---|---|---|---|\n");
     for name in ["M1", "M2", "M3"] {
         let l = rc.layer(name)?;
-        let _ = writeln!(
-            out,
-            "| {name} | {:.2} | {:.4} | {} |",
-            l.r_per_um,
-            l.c_per_um * 1e15,
-            l.line
-        );
+        let ff = l.c_per_um * 1e15;
+        // a value this small is the file's placeholder for a layer it does
+        // not route signals on (see crate::wire)
+        let c = if ff < 1e-6 {
+            format!("{ff:.0e} (placeholder: not a signal layer)")
+        } else {
+            format!("{ff:.4}")
+        };
+        let _ = writeln!(out, "| {name} | {:.2} | {c} | {} |", l.r_per_um, l.line);
     }
     for name in ["V1", "V2"] {
         let v = rc.via(name)?;
@@ -267,4 +269,39 @@ pub fn render(x: &WireResults) -> Result<String, String> {
     out.push_str("\n### Margin with the wires at the picks and the next supply (buffer and AND, every corner and temperature)\n\n");
     corners(&mut out, x);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layer_table_and_preset_parts() {
+        let mut out = String::new();
+        layers(&mut out, &Rc::asap7()).expect("layers");
+        assert!(
+            out.contains("| M1 | 70.42 | 1e-10 (placeholder: not a signal layer) | 1 |"),
+            "{out}"
+        );
+        assert!(
+            out.contains("| M2 | 29.71 | 0.1749 | 2 |\n| M3 | 31.29 | 0.1556 | 3 |"),
+            "{out}"
+        );
+        assert!(out.contains("| V2 | 17.2 Ω per via | | 15 |"), "{out}");
+        let rows = wire_nets::parse(NETS).expect("committed net summary");
+        let (r, med, p90) = preset_parts(TAU, &rows, &Rc::asap7()).expect("parts");
+        assert!(med.c < p90.c && med.r < p90.r);
+        let (lo, hi) = preset_wire_tau(&r, &med, &p90).expect("wire term");
+        assert!(0.0 < lo && lo < hi);
+        // the clock share: Baseline A's clock wire over its data nets
+        let clk = clock_per_net(&rows).expect("clock share");
+        assert!(
+            clk > 0.0
+                && clk
+                    < wire_nets::find(&rows, CLOCK, wire_nets::ALL)
+                        .unwrap()
+                        .num("c_total_f")
+                        .unwrap()
+        );
+    }
 }

@@ -182,7 +182,7 @@ pub fn chains(out: &mut String, r: &Results) {
 pub fn harmonic(out: &mut String, r: &Results) {
     let _ = writeln!(
         out,
-        "## Harmonic-clock check at the picks\n\nThe datapath picks run once with the harmonic clock of #269 (plain bank, N = {HARMONIC_ORDER}) in place of the trapezoid, at {}. A check only: the rule and every other table use the trapezoid, and the harmonic waveform loss is #269's. Entry: energy per operation (aJ) / margin used, `window / whole run`.\n",
+        "## Harmonic-clock check at the picks\n\nThe datapath picks (provisional where the CSWAP runs are not complete) run once with the harmonic clock of #269 (plain bank, N = {HARMONIC_ORDER}) in place of the trapezoid, at {}. A check only: the rule and every other table use the trapezoid, and the harmonic waveform loss is #269's. Entry: energy per operation (aJ) / margin used, `window / whole run`.\n",
         HARMONIC_CONDS.map(|c| c.label()).join(" and ")
     );
     header(
@@ -198,7 +198,7 @@ pub fn harmonic(out: &mut String, r: &Results) {
         .map(String::from),
     );
     for ramp in PICK_RAMPS {
-        let Some(p) = pick::datapath(r, ramp) else {
+        let Some(p) = pick::datapath(r, ramp).or(pick::provisional(r, ramp)) else {
             continue;
         };
         for &cell in &DATAPATH_CELLS[..3] {

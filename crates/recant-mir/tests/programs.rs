@@ -136,7 +136,10 @@ fn no_fuel_stops_at_once() {
         assert_eq!(run(&c, dir, 0, 0, &[7]), Err(Stop::Fuel));
         assert_eq!(run(&c, dir, 1, 0, &[7]), Ok(vec![7]));
     }
-    assert_eq!(run(&c, Dir::Forward, 1, 0, &[7, 8]), Err(Stop::Check));
+    // fewer words than variables is a store of the wrong width; words past
+    // the variables are the data memory
+    assert_eq!(run(&c, Dir::Forward, 1, 0, &[]), Err(Stop::Check));
+    assert_eq!(run(&c, Dir::Forward, 1, 0, &[7, 8]), Ok(vec![7, 8]));
     assert!(examples().iter().any(|e| {
         e.runs
             .iter()

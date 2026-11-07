@@ -119,9 +119,13 @@ pub fn example(name: &str) -> String {
 pub struct Temp(pub PathBuf);
 
 impl Temp {
-    /// A new name; nothing is written.
+    /// A new name, unique in the process (tests run in parallel and may
+    /// use the same tag: a shared path let one test remove another's file,
+    /// #299); nothing is written.
     pub fn new(tag: &str) -> Temp {
-        let name = format!("recant-cli-{}-{tag}", std::process::id());
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = format!("recant-cli-{}-{n}-{tag}", std::process::id());
         Temp(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name))
     }
 
@@ -148,4 +152,14 @@ impl Drop for Temp {
 pub fn csv(ws: &[u32]) -> String {
     let ws: Vec<String> = ws.iter().map(u32::to_string).collect();
     ws.join(",")
+}
+
+/// Two `Temp`s with one tag get two paths (#299).
+#[test]
+fn temps_with_one_tag_do_not_share_a_path() {
+    let (a, b) = (Temp::with("same.ll", "a"), Temp::with("same.ll", "b"));
+    assert_ne!(a.path(), b.path());
+    assert_eq!(std::fs::read_to_string(a.path()).expect("a"), "a");
+    drop(b);
+    assert_eq!(std::fs::read_to_string(a.path()).expect("a stays"), "a");
 }

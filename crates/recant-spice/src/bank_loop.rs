@@ -17,18 +17,21 @@
 //!
 //! **The update** (every cycle, applied from the next cycle's start): #18's
 //! integral update with a proportional term, per harmonic and for the
-//! rail's mean, `I ← I + g_i K e`, `J = I + g_p K e`, `e` the target minus
-//! the estimate (the mean's target is `Vdd/2`), `I` from the start drive.
-//! `K` is the bank's envelope admittance: a current step `ΔJ` moves the
-//! harmonic by `ΔJ T/K`-worth in one cycle (for times well inside the
-//! envelope time, `K_k = 4 W_k/(|V_k|² T)` with `W_k` the harmonic's stored
-//! energy at the steady state; for the mean `K_0 = (C₀ + C_REF)/T`). So
-//! `g_p` is the share of the error the next cycle corrects, whatever the
-//! load's detuning: the proportional term damps the bank's envelope (its
-//! error decays in a few cycles instead of the envelope time), and the
-//! integral term removes the steady error. The gains are [`GAINS`]. The
-//! drive is a behavioral source `Bdrv<p>` reading knob sources (`Vk…`, in
-//! µA) that the script sets with `alter` (six digits: a 20-bit DAC).
+//! rail's mean, `I ← I + g_i K e`, `J = I + g_p e / H`, `e` the target
+//! minus the estimate (the mean's target is `Vdd/2`), `I` from the start
+//! drive. `K` is the bank's envelope admittance: for times well inside the
+//! envelope time a drive step `ΔJ` moves the harmonic by `ΔJ T/K` per
+//! cycle (`K_k = 4 W_k/(|V_k|² T)`, `W_k` the harmonic's stored energy at
+//! the steady state, Foster's `dB/dω`; for the mean `K_0 = (C₀ +
+//! C_REF)/T`). `H` is the whole one-cycle response, `T/K − j/(kω C_node)`:
+//! the node's capacitance answers a step at once, 90° behind, and at the
+//! 9th harmonic that part is several times the envelope's (a first run with
+//! `H = T/K` alone diverged on the 9th harmonic from cycle 1). So `g_p` is
+//! the share of the error the next cycle corrects; the proportional term
+//! damps the bank's envelope, and the integral term removes the steady
+//! error. The gains are [`GAINS`]. The drive is a behavioral source
+//! `Bdrv<p>` reading knob sources (`Vk…`, in µA) that the script sets with
+//! `alter` (six digits: a 20-bit DAC).
 //!
 //! **Its energy.** The sustainer's energy is its metered current
 //! ([`crate::bank_cosim_deck`]); the controller's own energy is #18's
@@ -69,6 +72,14 @@ pub fn envelope(d: &Design) -> (Vec<f64>, f64) {
         .map(|h| 4.0 * h.stored / (h.v.abs().powi(2) * t))
         .collect();
     (k, (d.c0() + C_REF) / t)
+}
+
+/// The one-cycle response of harmonic `k` (envelope admittance `kh`) to a
+/// drive step, V per A: the node's capacitance answers at once, 90° behind
+/// (`−j/(kω (C₀ + C_REF))`, it decays on the envelope time), and the
+/// bank's envelope moves by `T/K` per cycle.
+fn response(d: &Design, kh: f64, k: usize) -> Cx {
+    Cx::new(1.0 / (d.pick.f * kh), -1.0 / (d.w(k) * (d.c0() + C_REF)))
 }
 
 /// The absolute-time coordinates `(c, s)` of phase `ph`'s phasor `x` of
@@ -168,17 +179,24 @@ let ze = {:e} - zd{ph}d\nlet zi{ph}d = zi{ph}d + {:e}*ze\nlet zk = zi{ph}d + {:e
             );
             for (hk, k) in d.bank.harmonics().enumerate() {
                 let (tc, ts) = coords(d, t, *ph, k, d.target(k));
-                for (q, target) in [("c", tc), ("s", ts)] {
-                    let x = format!("{ph}{q}{k}");
-                    let _ = writeln!(
-                        post,
-                        "let zx = v(q{x})[zm]\nlet zd{x} = 2*(zx - zp{x})\nlet zp{x} = zx\n\
-let ze = {target:e} - zd{x}\nlet zi{x} = zi{x} + {:e}*ze\nlet zk = zi{x} + {:e}*ze\nalter vk{x} dc = $&zk",
-                        g.i * kh[hk] / UNIT,
-                        g.p * kh[hk] / UNIT
-                    );
-                    est.push_str(&format!(" $&zd{x}"));
-                }
+                // the error of both coordinates, then the update: the
+                // integral real, the proportional through the inverse of
+                // the one-cycle response (module notes)
+                let x = |q: &str| format!("{ph}{q}{k}");
+                let (xc, xs) = (x("c"), x("s"));
+                let gp = (Cx::new(1.0, 0.0) / response(d, kh[hk], k)).scale(g.p / UNIT);
+                let gi = g.i * kh[hk] / UNIT;
+                let _ = writeln!(
+                    post,
+                    "let zx = v(q{xc})[zm]\nlet zd{xc} = 2*(zx - zp{xc})\nlet zp{xc} = zx\n\
+let zx = v(q{xs})[zm]\nlet zd{xs} = 2*(zx - zp{xs})\nlet zp{xs} = zx\n\
+let zec = {tc:e} - zd{xc}\nlet zes = {ts:e} - zd{xs}\n\
+let zi{xc} = zi{xc} + {gi:e}*zec\nlet zi{xs} = zi{xs} + {gi:e}*zes\n\
+let zk = zi{xc} + {:e}*zec + {:e}*zes\nalter vk{xc} dc = $&zk\n\
+let zk = zi{xs} + {:e}*zes - {:e}*zec\nalter vk{xs} dc = $&zk",
+                    gp.re, gp.im, gp.re, gp.im
+                );
+                est.push_str(&format!(" $&zd{xc} $&zd{xs}"));
             }
             let _ = writeln!(post, "{est}");
         }

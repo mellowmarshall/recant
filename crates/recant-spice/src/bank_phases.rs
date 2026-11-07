@@ -26,7 +26,8 @@
 
 use crate::bank::{C_REF, Design};
 use crate::bank_cosim::{self as bc, CoCycle, Drive, Pattern, Split};
-use crate::bank_cosim_run::{Banked, Block, Ctx, Eta, block_of, cosim_job, through};
+use crate::bank_cosim_jobs::{Banked, Block, Ctx, block_of, cosim_job, through};
+use crate::bank_cosim_run::Eta;
 use crate::bank_lock::SUSTAINER;
 use crate::clocks::TICKS;
 use crate::lal2_chain_run::Outcome;
@@ -55,13 +56,16 @@ pub fn rails(d: &Design, blocks: &[Block], p: Pattern, tau: f64) -> Result<Vec<B
             let i1 = bc::mean_current(&random.rails[ph])[1];
             let split = Split::sharing(d, i1, tau, lead.replicas);
             if split.rest.c < 0.0 || split.rest.c > C_REF {
-                return Err(format!("phase {ph}: the block's copies do not fit: {split:?}"));
+                return Err(format!(
+                    "phase {ph}: the block's copies do not fit: {split:?}"
+                ));
             }
             let mean = bc::mean_current(&block_of(blocks, p).rails[ph]);
             Ok(Banked {
                 ph,
                 drive: Drive::locked(d, &split, &mean),
                 split,
+                control: None,
             })
         })
         .collect()
@@ -93,7 +97,9 @@ pub fn measure(
         .map(|((&pattern, rails), (outcome, tab))| {
             let cycles = rails
                 .iter()
-                .map(|r| bc::cosim_cycles(&tab, &cx.timing, &cx.design, (r.ph, &r.split), waves + 1))
+                .map(|r| {
+                    bc::cosim_cycles(&tab, &cx.timing, &cx.design, (r.ph, &r.split), waves + 1)
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Eight {
                 pattern,

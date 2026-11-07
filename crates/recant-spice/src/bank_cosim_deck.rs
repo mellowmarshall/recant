@@ -66,7 +66,10 @@ pub fn sines(d: &Design, t: &Timing, ph: usize, j: &Drive) -> String {
 /// The co-simulation deck: the chain deck `body` with every rail of
 /// `rails` banked (timing `t`).
 pub fn deck(body: &str, d: &Design, t: &Timing, rails: &[Rail]) -> Result<String, String> {
-    let srcs: Vec<String> = rails.iter().map(|r| format!("Vph{} ph{} 0 ", r.ph, r.ph)).collect();
+    let srcs: Vec<String> = rails
+        .iter()
+        .map(|r| format!("Vph{} ph{} 0 ", r.ph, r.ph))
+        .collect();
     for s in &srcs {
         if !body.lines().any(|l| l.starts_with(s.as_str())) {
             return Err(format!("no source `{s}` in the chain deck"));
@@ -95,7 +98,11 @@ fn bank(out: &mut String, ic: &mut Vec<(String, f64)>, d: &Design, t: &Timing, r
     let dc = d.pick.vdd / 2.0;
     let g = GYRATOR;
     ic.push((format!("bk{p}"), d.target_at(th0)));
-    let _ = writeln!(out, "Vph{p} ph{p} bk{p} 0\nFblk{p} 0 bk{p} Vph{p} {}", s.replicas - 1);
+    let _ = writeln!(
+        out,
+        "Vph{p} ph{p} bk{p} 0\nFblk{p} 0 bk{p} Vph{p} {}",
+        s.replicas - 1
+    );
     let _ = writeln!(out, "CS{p} bk{p} 0 {:e}", d.c0());
     for (m, res) in d.res.iter().enumerate() {
         let w = |k: usize| d.w(k);
@@ -116,7 +123,12 @@ fn bank(out: &mut String, ic: &mut Vec<(String, f64)>, d: &Design, t: &Timing, r
         ic.push((format!("b{p}_{m}"), dc + wave(d, &vc, th0)));
     }
     if s.rest.c > 0.0 {
-        let _ = writeln!(out, "RL{p} bk{p} l{p} {:e}\nCL{p} l{p} 0 {:e}", s.rest.r(), s.rest.c);
+        let _ = writeln!(
+            out,
+            "RL{p} bk{p} l{p} {:e}\nCL{p} l{p} 0 {:e}",
+            s.rest.r(),
+            s.rest.c
+        );
         let vl = |k: usize| d.target(k) / Cx::new(1.0, d.w(k) * s.rest.tau);
         ic.push((format!("l{p}"), dc + wave(d, &vl, th0)));
     }
@@ -184,9 +196,10 @@ mod tests {
     /// The sum of the deck's sine sources into `dr<ph>` at time `x`.
     fn sum_at(text: &str, ph: usize, x: f64) -> f64 {
         let mut sum = 0.0;
-        for line in text.lines().filter(|l| {
-            l.starts_with(&format!("I{ph}_")) && l.contains(&format!(" 0 dr{ph} SIN("))
-        }) {
+        for line in text
+            .lines()
+            .filter(|l| l.starts_with(&format!("I{ph}_")) && l.contains(&format!(" 0 dr{ph} SIN(")))
+        {
             let args = line.split_once("SIN(").map_or("", |x| x.1);
             let f: Vec<f64> = args
                 .split([')', ' '])

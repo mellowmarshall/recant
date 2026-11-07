@@ -8,7 +8,8 @@
 
 use recant_spice::asap7;
 use recant_spice::bank_cosim::{self as bc, Pattern};
-use recant_spice::bank_cosim_run::{COSIM_WAVES, Ctx, Eta, clock_ratio};
+use recant_spice::bank_cosim_jobs::Ctx;
+use recant_spice::bank_cosim_run::{COSIM_WAVES, Eta, clock_ratio};
 use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG};
 use recant_spice::bank_phases::{self as ph, Eight};
 
@@ -42,7 +43,9 @@ fn print(cx: &Ctx, e: &Eight) {
         let m = |f: &dyn Fn(&bc::CoCycle) -> f64| c.iter().map(f).sum::<f64>() / n;
         let res = m(&|x| x.res);
         let worst = c.iter().flat_map(|y| bc::errors(d, &y.v));
-        let (a, p) = worst.fold((0.0f64, 0.0f64), |acc, x| (acc.0.max(x.1.abs()), acc.1.max(x.2.abs())));
+        let (a, p) = worst.fold((0.0f64, 0.0f64), |acc, x| {
+            (acc.0.max(x.1.abs()), acc.1.max(x.2.abs()))
+        });
         eprintln!(
             "| φ{} | {} / {:.3} | {:.4} | {:.4} / {:.4} | {:+.4} | {:+.4} | {:+.2e} | {:+.5} | {:.5} | {:.4} / {:.3} |",
             r.ph,
@@ -54,7 +57,9 @@ fn print(cx: &Ctx, e: &Eight) {
             m(&|x| x.delivered - x.recovered) * 1e15,
             s * 1e15,
             m(&|x| x.residual()) / res,
-            c.iter().map(|y| y.v[0].re / d.pick.vdd - 0.5).fold(0.0, |a: f64, x| if x.abs() > a.abs() { x } else { a }),
+            c.iter()
+                .map(|y| y.v[0].re / d.pick.vdd - 0.5)
+                .fold(0.0, |a: f64, x| if x.abs() > a.abs() { x } else { a }),
             c.iter().map(|y| y.wave).fold(0.0, f64::max),
             a,
             p
@@ -96,7 +101,12 @@ fn eight_banked_phases_carry_the_real_block() {
                 1.0 - eta.recovered / eta.delivered,
                 clock_ratio(&e.outcome)
             );
-            assert!(e.outcome.functional(), "{}: {:?}", e.pattern.name(), e.outcome);
+            assert!(
+                e.outcome.functional(),
+                "{}: {:?}",
+                e.pattern.name(),
+                e.outcome
+            );
             // the η account replaces, on every phase, what that phase's
             // sustainer supplied: energy one rail gives back on another is
             // neither lost nor counted twice

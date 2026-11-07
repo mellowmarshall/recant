@@ -204,6 +204,21 @@ impl DesignSummary {
         let gate_dir = flow.design_dir(g, "gate");
         let clock = ClockTree::trace(&read(&pnr_dir.join(pnr::files::NETLIST))?)?;
         let is_clock = |n: &str| clock.is_clock(n);
+        // every VCD of this design first, read in parallel
+        let mut paths = Vec::new();
+        for (w, _) in rtl.iter().filter(|(_, r)| mix::gate_level(r.cycles)) {
+            for (name, _) in GATE_RUNS {
+                paths.push(flow.run_dir(g, *w).join(format!("gate_{name}.vcd")));
+            }
+        }
+        paths.extend(crate::sample_report::vcd_paths(flow, g));
+        let toggles = vcd::count_files(&paths, flow.jobs, &is_clock)?;
+        let toggles_of = |p: &Path| {
+            toggles
+                .get(p)
+                .cloned()
+                .ok_or(format!("{}: not read", p.display()))
+        };
         let mut runs = Vec::new();
         for (w, rtl) in rtl.iter().filter(|(_, r)| mix::gate_level(r.cycles)) {
             let dir = flow.run_dir(g, *w);
@@ -213,10 +228,7 @@ impl DesignSummary {
                 let text = read(&log)?;
                 let sim = SimRun::parse(&text)?;
                 let power = Power::parse(&read(&dir.join("power").join(name).join("power.rpt"))?)?;
-                let path = dir.join(format!("gate_{name}.vcd"));
-                let file =
-                    std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-                let toggles = vcd::count(std::io::BufReader::new(file), &["tb", "dut"], &is_clock)?;
+                let toggles = toggles_of(&dir.join(format!("gate_{name}.vcd")))?;
                 let run = Run {
                     power,
                     toggles,
@@ -247,7 +259,7 @@ impl DesignSummary {
             interconnects: read(&gate_dir.join(sdf::ICARUS))?
                 .matches("(INTERCONNECT ")
                 .count(),
-            sampled: crate::sample_report::read_all(flow, g, rtl, &is_clock)?,
+            sampled: crate::sample_report::read_all(flow, g, rtl, &toggles_of)?,
             clock,
             runs,
         })

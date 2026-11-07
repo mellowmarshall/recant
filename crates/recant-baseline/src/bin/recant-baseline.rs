@@ -8,7 +8,7 @@
 //!          --design NAME     only this design option (design::DESIGNS)
 //!          --workload NAME   only these workloads (suite::NAMES; repeatable)
 //!          --validate NAME   also sample this short workload (repeatable)
-//!          --jobs N          simulations and power analyses at once (default 1)
+//!          --jobs N          simulations, power analyses and VCD reads at once (default 1)
 //! ```
 //!
 //! The work directory defaults to `/data/Dev/recant/scratch/baseline/run`;

@@ -63,7 +63,7 @@ pub struct Flow {
     pub workloads: Vec<usize>,
     /// Short workloads also sampled, to validate the sampling.
     pub validate: Vec<usize>,
-    /// Simulations and power analyses run at once.
+    /// Simulations, power analyses and the summary's VCD reads run at once.
     pub jobs: usize,
 }
 

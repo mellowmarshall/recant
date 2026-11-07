@@ -9,7 +9,7 @@ use crate::reports::Power;
 use crate::sample::{self, HashLine};
 use crate::sim::SimRun;
 use crate::summary::{DesignSummary, Summary};
-use crate::{suite, vcd, windows};
+use crate::{suite, windows};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -45,12 +45,12 @@ pub struct SampledRuns {
 }
 
 /// The sampled workloads of `flow` on design `g`, whose RTL runs are
-/// `rtl`; a net is a clock net when `is_clock` accepts it.
+/// `rtl`, with each window VCD's toggles from `toggles_of`.
 pub fn read_all(
     flow: &Flow,
     g: Gating,
     rtl: &[(usize, SimRun)],
-    is_clock: &dyn Fn(&str) -> bool,
+    toggles_of: &dyn Fn(&Path) -> Result<crate::vcd::Toggles, String>,
 ) -> Result<Vec<SampledRuns>, String> {
     let mut out = Vec::new();
     for (w, n) in flow.sampled_workloads() {
@@ -69,10 +69,7 @@ pub fn read_all(
                 l => return Err(format!("{}: {} HASH lines", log.display(), l.len())),
             };
             let power = Power::parse(&read(&dir.join("power").join("power.rpt"))?)?;
-            let path = dir.join(windows::VCD);
-            let file =
-                std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let toggles = vcd::count(std::io::BufReader::new(file), &["tb", "dut"], is_clock)?;
+            let toggles = toggles_of(&dir.join(windows::VCD))?;
             let messages = crate::sdf::sdf_messages(&(text + &read(&err_log(&log))?));
             windows.push(WindowRun {
                 hash,
@@ -95,6 +92,14 @@ pub fn read_all(
         });
     }
     Ok(out)
+}
+
+/// The window VCDs of the sampled workloads of `flow` on design `g`.
+pub fn vcd_paths(flow: &Flow, g: Gating) -> Vec<std::path::PathBuf> {
+    flow.sampled_workloads()
+        .into_iter()
+        .flat_map(|(w, n)| (0..n).map(move |k| flow.window_dir(g, w, k).join(windows::VCD)))
+        .collect()
 }
 
 /// The checks that tie a sampled workload's windows to its RTL run and

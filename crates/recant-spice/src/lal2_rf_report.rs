@@ -85,6 +85,13 @@ pub fn run_all(tools: &Path, cache: &mut Cache, log: Log) -> Result<Vec<Run>, St
             out.push(Run { pick, cond, o });
         }
     }
+    let at = |r: &Run| {
+        (
+            PICKS.iter().position(|p| *p == r.pick),
+            CONDS.iter().position(|c| *c == r.cond),
+        )
+    };
+    out.sort_by_key(at);
     Ok(out)
 }
 

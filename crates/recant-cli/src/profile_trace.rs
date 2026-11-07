@@ -12,6 +12,10 @@ use recant_mir::interp::Seen;
 use recant_mir::ir::Module;
 use recant_syntax::ast::Program;
 
+/// The iteration budget of a lifted run (the suite's, as
+/// crates/recant-lift/tests/suite.rs runs it).
+pub const LIFT_BUDGET: u32 = 1 << 12;
+
 /// The class names of the PISA-T steps.
 struct Steps(Vec<&'static str>);
 

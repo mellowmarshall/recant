@@ -4,7 +4,7 @@
 //! `cargo test --release -p recant-spice --test bank -- --ignored --nocapture`.
 
 use recant_spice::asap7;
-use recant_spice::bank::{C_REF, Design, Load, PICKS};
+use recant_spice::bank::{C_REF, Design, Load, PICKS, QModel};
 use recant_spice::bank_lock::SUSTAINER;
 use recant_spice::bank_sim::{Plan, run};
 use recant_spice::bank_spice::{POINTS, deck, read};
@@ -17,7 +17,7 @@ const WINDOW: usize = 10;
 /// Our steps per cycle, and ngspice's (finer: its trapezoidal steps warp
 /// a resonator's frequency by about (ωh)²/12, which at 512 steps detunes
 /// the 9th harmonic by many bandwidths).
-const STEPS: usize = 512;
+const STEPS: usize = 640;
 const SPICE_STEPS: usize = 8192;
 
 #[test]
@@ -38,7 +38,7 @@ fn bank_steps_match_ngspice() {
         tau: stage.tau,
     };
     for pick in PICKS {
-        let d = Design::new(pick, (load, none));
+        let d = Design::new(pick, (load, none), QModel::Equal);
         let out = ngspice::run(&bin, &lib, &deck(&d, load, CYCLES, WINDOW, SPICE_STEPS))
             .expect("ngspice");
         let (res, pts) = read(&ngspice::values(&out), &d).expect("measures");
@@ -49,6 +49,7 @@ fn bank_steps_match_ngspice() {
             cycles: &loads,
             sustainer: &SUSTAINER,
             steps: STEPS,
+            drift_ppm: 0.0,
         });
         let ours: f64 = r[CYCLES - WINDOW..].iter().map(|c| c.res).sum();
         let last = &r[CYCLES - 1];

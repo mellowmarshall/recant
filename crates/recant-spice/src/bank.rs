@@ -14,19 +14,24 @@
 //! **Each resonator** is a Butterworth–Van Dyke circuit: the static
 //! capacitance `C₀` in parallel with the motional branch `R_m`–`L_m`–`C_m`,
 //! `C_m = C₀ k²/(1 − k²)` (#142 comment 6617474902, §2) and
-//! `R_m = √(L_m/C_m)/Q`. [`K2`] and [`q_of`] give every resonator the
-//! reference design's material (equal k²·Q, as #142's bank estimate).
+//! `R_m = √(L_m/C_m)/Q`. [`K2`] and [`QModel`] give every resonator the
+//! reference design's material. The measurements use equal k²·Q (as
+//! #142's bank estimate); #142's own row says higher harmonics have lower
+//! k²·Q, so that is a lower bound on the loss, and [`QModel`] has two
+//! sensitivity models.
 //!
 //! **Sizing.** Harmonic `k` of the node, amplitude `V_k`, needs the motional
 //! current `kω C_node V_k` from its resonator, which dissipates
 //! `π k C_node² V_k² / (Q_k C_m,k)` per cycle. With `Σ C₀,k` fixed, the sum
-//! is least for `C₀,k ∝ |V_k| √(k/Q_k)`, and its total is least for
-//! `Σ C₀,k` = the rest of the node's capacitance: so the bank's static
-//! capacitance is the reference load [`C_REF`] (#142's C_L = C₀), split by
-//! that rule ([`Design::new`]). The loss is then about
+//! is least for `C₀,k ∝ |V_k| √(k/Q_k)` (the closed-form rule), and its
+//! total is least for `Σ C₀,k` = the rest of the node's capacitance: so the
+//! bank's static capacitance is the reference load [`C_REF`] (#142's
+//! C_L = C₀). The rule's loss is about
 //! `4π C_L (Σ_k |V_k| √(k/Q_k))² / (k²/(1 − k²))` per cycle
-//! ([`loss_estimate`]; the trim and the cross-branch currents left out,
-//! the trimmed bank loses about 1.4× that).
+//! ([`loss_estimate`]; the trim and the cross-branch currents left out).
+//! The rule is only the start: [`Design::new`] then minimizes the trimmed
+//! bank's own loss over the split numerically (coordinate search on the
+//! shares, the total fixed).
 //!
 //! **Trim.** Each resonator's `L_m` is set so that the node's susceptance
 //! at its harmonic is zero with a stated load (the trim load): the bank then
@@ -58,9 +63,41 @@ pub const C_REF: f64 = 20e-12;
 /// Highest harmonic of the bank (plain series, #274).
 pub const ORDER: usize = 9;
 
-/// Unloaded Q of the resonator of harmonic `k` (every harmonic: [`Q`]).
-pub fn q_of(_k: usize) -> f64 {
-    Q
+/// The source resonator's frequency, Hz (the same source as [`Q`]).
+pub const F_SOURCE: f64 = 5.94e6;
+
+/// How the unloaded Q varies over the bank's harmonics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QModel {
+    /// Every harmonic at [`Q`] (equal k²·Q): the measurements' model.
+    Equal,
+    /// `Q/k`: Q falls with the harmonic.
+    InverseK,
+    /// Constant `f·Q` through the source point (`Q · F_SOURCE / f`).
+    ConstantFq,
+}
+
+impl QModel {
+    /// Every model.
+    pub const ALL: [QModel; 3] = [QModel::Equal, QModel::InverseK, QModel::ConstantFq];
+
+    /// Label.
+    pub fn name(self) -> &'static str {
+        match self {
+            QModel::Equal => "equal Q",
+            QModel::InverseK => "Q/k",
+            QModel::ConstantFq => "constant f·Q",
+        }
+    }
+
+    /// The unloaded Q of the resonator of harmonic `k` at clock `f`.
+    pub fn q(self, k: usize, f: f64) -> f64 {
+        match self {
+            QModel::Equal => Q,
+            QModel::InverseK => Q / k as f64,
+            QModel::ConstantFq => Q * F_SOURCE / (k as f64 * f),
+        }
+    }
 }
 
 /// One operating point: the #16 picks with #17's wires (#290).
@@ -225,6 +262,8 @@ pub struct Design {
     pub res: Vec<Resonator>,
     /// The loads the trim was made for: data load and ballast.
     pub trim: (Load, Load),
+    /// The Q model.
+    pub qm: QModel,
 }
 
 /// The steady state of one harmonic.
@@ -245,17 +284,35 @@ pub struct Harmonic {
 }
 
 impl Design {
-    /// The bank at `pick`, sized by the module rule and trimmed for the
-    /// loads `trim` (data, ballast).
-    pub fn new(pick: Pick, trim: (Load, Load)) -> Design {
+    /// The bank at `pick` with Q model `qm`, trimmed for the loads `trim`
+    /// (data, ballast), its static capacitance split by the closed-form
+    /// rule and then by the least trimmed loss.
+    pub fn new(pick: Pick, trim: (Load, Load), qm: QModel) -> Design {
+        let mut d = Design::rule(pick, trim, qm);
+        d.optimize();
+        d
+    }
+
+    /// The bank split by the closed-form rule alone.
+    pub fn rule(pick: Pick, trim: (Load, Load), qm: QModel) -> Design {
         let bank = Bank::ideal(ORDER);
         let rc = ramp_fraction();
-        let weight = |k: usize| harmonic::coefficient(rc, k).abs() * (k as f64 / q_of(k)).sqrt();
-        let total: f64 = bank.harmonics().map(weight).sum();
+        let weight =
+            |k: usize| harmonic::coefficient(rc, k).abs() * (k as f64 / qm.q(k, pick.f)).sqrt();
+        let shares: Vec<f64> = bank.harmonics().map(weight).collect();
+        Design::with_shares(pick, trim, qm, &shares)
+    }
+
+    /// The bank with its static capacitance split in proportion to
+    /// `shares`, trimmed.
+    pub fn with_shares(pick: Pick, trim: (Load, Load), qm: QModel, shares: &[f64]) -> Design {
+        let bank = Bank::ideal(ORDER);
+        let total: f64 = shares.iter().sum();
         let res = bank
             .harmonics()
-            .map(|k| {
-                let c0 = C_REF * weight(k) / total;
+            .zip(shares)
+            .map(|(k, sh)| {
+                let c0 = C_REF * sh / total;
                 let cm = c0 * K2 / (1.0 - K2);
                 let w = 2.0 * PI * pick.f * k as f64;
                 let lm = 1.0 / (w * w * cm);
@@ -264,7 +321,7 @@ impl Design {
                     c0,
                     cm,
                     lm,
-                    rm: (lm / cm).sqrt() / q_of(k),
+                    rm: (lm / cm).sqrt() / qm.q(k, pick.f),
                 }
             })
             .collect();
@@ -273,8 +330,52 @@ impl Design {
             bank,
             res,
             trim,
+            qm,
         };
         d.trim(trim);
+        d
+    }
+
+    /// The static capacitance shares (summing to 1).
+    pub fn shares(&self) -> Vec<f64> {
+        self.res.iter().map(|r| r.c0 / self.c0()).collect()
+    }
+
+    /// Minimize the trimmed loss over the split: each share scaled up and
+    /// down by a step that halves when no move helps, to 1e-4.
+    fn optimize(&mut self) {
+        let mut best = self.loss_per_cycle();
+        let mut step: f64 = 0.25;
+        while step > 1e-4 {
+            let mut moved = false;
+            for n in 0..self.res.len() {
+                for dir in [1.0f64, -1.0] {
+                    let mut sh = self.shares();
+                    sh[n] *= (dir * step).exp();
+                    let t = Design::with_shares(self.pick, self.trim, self.qm, &sh);
+                    let l = t.loss_per_cycle();
+                    if l < best {
+                        best = l;
+                        *self = t;
+                        moved = true;
+                    }
+                }
+            }
+            if !moved {
+                step /= 2.0;
+            }
+        }
+    }
+
+    /// The same bank after a temperature change: every series resonance
+    /// moved by `ppm` (parts per million), Q kept.
+    pub fn shifted(&self, ppm: f64) -> Design {
+        let mut d = self.clone();
+        let s = 1.0 + ppm * 1e-6;
+        for r in &mut d.res {
+            r.lm /= s * s;
+            r.rm = (r.lm / r.cm).sqrt() / self.qm.q(r.k, self.pick.f);
+        }
         d
     }
 
@@ -284,6 +385,7 @@ impl Design {
     pub fn trim(&mut self, t: (Load, Load)) {
         self.trim = t;
         for _ in 0..50 {
+            let mut change = 0.0f64;
             for n in 0..self.res.len() {
                 let w = self.w(self.res[n].k);
                 let rest = self.node_y(w, t) - self.branch_y(n, w);
@@ -293,8 +395,12 @@ impl Design {
                 let x = (1.0 + (1.0 - 4.0 * s * s * r * r).max(0.0).sqrt()) / (2.0 * s);
                 let cm = self.res[n].cm;
                 let lm = (x + 1.0 / (w * cm)) / w;
+                change = change.max((lm / self.res[n].lm - 1.0).abs());
                 self.res[n].lm = lm;
-                self.res[n].rm = (lm / cm).sqrt() / q_of(self.res[n].k);
+                self.res[n].rm = (lm / cm).sqrt() / self.qm.q(self.res[n].k, self.pick.f);
+            }
+            if change < 1e-13 {
+                break;
             }
         }
     }
@@ -410,7 +516,7 @@ mod tests {
     #[test]
     fn sizing_and_trim() {
         for p in PICKS {
-            let d = Design::new(p, load());
+            let d = Design::new(p, load(), QModel::Equal);
             assert!((d.c0() / C_REF - 1.0).abs() < 1e-12);
             // every harmonic's node susceptance is trimmed to zero; the
             // sustaining current is in phase with the target
@@ -429,19 +535,63 @@ mod tests {
 
     #[test]
     fn loss_against_the_estimate_from_the_stated_constants() {
-        // the motional loss of the trimmed bank against the module's
-        // closed form from K2 and Q alone: the bank loses more (1.40×),
-        // since the trim puts each series resonance below its harmonic
-        // (a larger R_m) and the other resonators' branches draw current
+        // the motional loss of the trimmed, optimized bank against the
+        // module's closed form from K2 and Q alone: the bank loses more,
+        // since the trim puts each series resonance below its harmonic (a
+        // larger R_m) and the other resonators' branches draw current
         for p in PICKS {
-            let d = Design::new(p, load());
+            let d = Design::new(p, load(), QModel::Equal);
             let ratio = d.loss_per_cycle() / loss_estimate(p.vdd, C_REF);
-            assert!(ratio > 1.3 && ratio < 1.5, "{}: {ratio}", p.name);
+            assert!(ratio > 1.31 && ratio < 1.35, "{}: {ratio}", p.name);
             // every resonator has the stated material's Q
             for r in &d.res {
                 let q = 2.0 * PI * r.fs() * r.lm / r.rm;
                 assert!((q / Q - 1.0).abs() < 1e-9, "{}: Q {q}", r.k);
             }
+        }
+    }
+
+    #[test]
+    fn the_split_is_a_least_loss_split() {
+        let p = PICKS[0];
+        let d = Design::new(p, load(), QModel::Equal);
+        let best = d.loss_per_cycle();
+        // below the closed-form rule and the rule without √(k/Q)
+        let rule = Design::rule(p, load(), QModel::Equal).loss_per_cycle();
+        let rc = ramp_fraction();
+        let plain: Vec<f64> = d
+            .bank
+            .harmonics()
+            .map(|k| harmonic::coefficient(rc, k).abs())
+            .collect();
+        let flat = Design::with_shares(p, load(), QModel::Equal, &plain).loss_per_cycle();
+        assert!(best < rule && best < flat, "{best:e} {rule:e} {flat:e}");
+        // and a local minimum: any share moved by ±1% loses more
+        for n in 0..d.res.len() {
+            for f in [1.01, 0.99] {
+                let mut sh = d.shares();
+                sh[n] *= f;
+                let l = Design::with_shares(p, load(), QModel::Equal, &sh).loss_per_cycle();
+                assert!(l > best, "share {n} × {f}");
+            }
+        }
+    }
+
+    #[test]
+    fn q_models_and_drift() {
+        let p = PICKS[1];
+        assert_eq!(QModel::InverseK.q(3, p.f), Q / 3.0);
+        assert!((QModel::ConstantFq.q(1, F_SOURCE) / Q - 1.0).abs() < 1e-12);
+        // lower Q on the harmonics loses more
+        let eq = Design::new(p, load(), QModel::Equal).loss_per_cycle();
+        let ik = Design::new(p, load(), QModel::InverseK).loss_per_cycle();
+        assert!(ik > eq);
+        // a drift moves every series resonance by its ppm and keeps Q
+        let d = Design::new(p, load(), QModel::Equal);
+        let s = d.shifted(-160.0);
+        for (a, b) in d.res.iter().zip(&s.res) {
+            assert!((b.fs() / a.fs() - (1.0 - 160e-6)).abs() < 1e-12);
+            assert!((2.0 * PI * b.fs() * b.lm / b.rm / Q - 1.0).abs() < 1e-9);
         }
     }
 

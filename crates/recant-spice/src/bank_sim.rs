@@ -72,8 +72,12 @@ pub struct Plan<'a> {
     pub cycles: &'a [Loads],
     /// The sustainer.
     pub sustainer: &'a Sustainer,
-    /// Time steps per cycle (even).
+    /// Time steps per cycle (a multiple of the controller's samples).
     pub steps: usize,
+    /// A drift of every resonator's series resonance from the trim, ppm
+    /// (a temperature change: LiNbO₃'s TCF is about −70 to −90 ppm/K [I]);
+    /// the controller keeps the trim's model.
+    pub drift_ppm: f64,
 }
 
 /// One exact step for one pair of loads.
@@ -239,10 +243,14 @@ pub fn start(d: &Design) -> Vec<f64> {
 /// Run the plan; one record per cycle.
 pub fn run(p: &Plan) -> Vec<Cycle> {
     let d = p.design;
-    let r = d.res.len();
-    let n = size(r);
-    let cycle_t = 1.0 / d.pick.f;
-    let h = cycle_t / p.steps as f64;
+    assert_eq!(
+        p.steps % p.sustainer.controller.samples,
+        0,
+        "samples on steps"
+    );
+    let plant = d.shifted(p.drift_ppm);
+    let n = size(d.res.len());
+    let h = 1.0 / d.pick.f / p.steps as f64;
     let harmonics: Vec<usize> = d.bank.harmonics().collect();
     let load = |c: f64| Load { c, tau: p.tau };
     let mut cache: HashMap<(u64, u64), Stepper> = HashMap::new();
@@ -250,6 +258,19 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
     let mut ctl = p.sustainer.start(d);
     let mut loads = (d.trim.0.c, d.trim.1.c);
     let mut out = Vec::with_capacity(p.cycles.len());
+    // the powers at a sample: motional, cell, ballast, into the data load,
+    // from the sustainer
+    let powers = |x: &[f64], l: Loads, i_s: f64| -> [f64; 5] {
+        let (gl, gb) = (conductance(load(l.0)), conductance(load(l.1)));
+        let (il, ib) = ((x[0] - x[n - 2]) * gl, (x[0] - x[n - 1]) * gb);
+        let res: f64 = plant
+            .res
+            .iter()
+            .enumerate()
+            .map(|(m, rr)| rr.rm * x[1 + 2 * m].powi(2))
+            .sum();
+        [res, joule(il, gl), joule(ib, gb), x[0] * il, x[0] * i_s]
+    };
     for (ci, &next) in p.cycles.iter().enumerate() {
         let mut c = Cycle {
             loads: next,
@@ -266,43 +287,39 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
             stored: 0.0,
             updated: false,
         };
-        let mut prev: Option<[f64; 4]> = None; // res, cell, ballast, p_load
-        let mut prev_ps = 0.0;
+        let mut prev: Option<[f64; 5]> = None;
         for s in 0..=p.steps {
             let theta = 2.0 * PI * s as f64 / p.steps as f64;
-            if s == p.steps / 2 && next != loads {
-                c.shared = switch(&mut x, d.c0(), loads, next);
-                loads = next;
-            }
             let i_s = ctl.current(&harmonics, theta);
-            let (gl, gb) = (conductance(load(loads.0)), conductance(load(loads.1)));
-            let (il, ib) = ((x[0] - x[n - 2]) * gl, (x[0] - x[n - 1]) * gb);
-            let res: f64 = d
-                .res
-                .iter()
-                .enumerate()
-                .map(|(m, rr)| rr.rm * x[1 + 2 * m].powi(2))
-                .sum();
-            let now = [res, joule(il, gl), joule(ib, gb), x[0] * il];
-            let ps = x[0] * i_s;
+            let mut now = powers(&x, loads, i_s);
             if let Some(pv) = prev {
-                c.res += 0.5 * h * (pv[0] + now[0]);
-                c.cell += 0.5 * h * (pv[1] + now[1]);
-                c.ballast_rc += 0.5 * h * (pv[2] + now[2]);
-                let pl = 0.5 * h * (pv[3] + now[3]);
+                let t = |q: usize| 0.5 * h * (pv[q] + now[q]);
+                c.res += t(0);
+                c.cell += t(1);
+                c.ballast_rc += t(2);
+                let pl = t(3);
                 if pl > 0.0 {
                     c.delivered += pl;
                 } else {
                     c.recovered -= pl;
                 }
-                c.sustained += 0.5 * h * (prev_ps + ps);
+                c.sustained += t(4);
+            }
+            // the load change closes the interval before it with the old
+            // state and opens the next with the new one
+            if s == p.steps / 2 && next != loads {
+                c.shared = switch(&mut x, d.c0(), loads, next);
+                loads = next;
+                now = powers(&x, loads, i_s);
             }
             prev = Some(now);
-            prev_ps = ps;
             if s == p.steps {
                 break;
             }
             // the cycle's samples (s = 0 .. steps − 1)
+            if let Some(j) = ctl.sample_at(ci, s, p.steps) {
+                ctl.record(j, x[0]);
+            }
             c.mean += x[0] / p.steps as f64;
             c.wave_err = c.wave_err.max((x[0] - d.target_at(theta)).abs());
             for (hv, &k) in c.v.iter_mut().zip(&harmonics) {
@@ -311,7 +328,7 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
             let key = (loads.0.to_bits(), loads.1.to_bits());
             let st = cache
                 .entry(key)
-                .or_insert_with(|| Stepper::new(d, (load(loads.0), load(loads.1)), h));
+                .or_insert_with(|| Stepper::new(&plant, (load(loads.0), load(loads.1)), h));
             let mut y: Vec<f64> = st
                 .phi
                 .chunks(n)
@@ -330,10 +347,10 @@ pub fn run(p: &Plan) -> Vec<Cycle> {
             x = y;
         }
         if (ci + 1) % p.sustainer.update_cycles == 0 {
-            c.sustained += ctl.update(d, &c, &mut x, loads);
+            ctl.update(d);
             c.updated = true;
         }
-        c.stored = stored(d, &x, loads);
+        c.stored = stored(&plant, &x, loads);
         out.push(c);
     }
     out
@@ -375,9 +392,9 @@ fn joule(i: f64, g: f64) -> f64 {
 }
 
 /// The stored energy at a run's start (the steady state with the trim
-/// loads), J.
-pub fn stored_at_start(d: &Design) -> f64 {
-    stored(d, &start(d), (d.trim.0.c, d.trim.1.c))
+/// loads) in the plant drifted by `drift_ppm`, J.
+pub fn stored_at_start(d: &Design, drift_ppm: f64) -> f64 {
+    stored(&d.shifted(drift_ppm), &start(d), (d.trim.0.c, d.trim.1.c))
 }
 
 #[cfg(test)]

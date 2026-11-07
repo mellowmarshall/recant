@@ -14,10 +14,16 @@
 //! idles, its outputs resting at 0). The load of a step is taken as
 //! proportional to its energy: the rail load of class `c` is
 //! `K_c · C_ref`, with `K_c` the class's step cost from recant-energy's
-//! parameter set (`crates/recant-energy/params/stage1.params`: forward and
-//! uncompute 1, memory 1.14–1.29, control 0.9–1, park 1) and `C_ref` the
+//! parameter set (`crates/recant-energy/params/stage1.params`, every value
+//! [I] and uncalibrated until #23; its memory and control weights are CMOS
+//! whole-instruction ratios) and `C_ref` the
 //! reference design's rail load of one data step ([`crate::bank::C_REF`]).
-//! Each end of a class's range gives one trace ([`End`]).
+//! Each end of a class's range gives one trace ([`End`]). Per-unit rail
+//! gating is an architecture assumption of this model, not a design of
+//! the chip, and the ballast must know the next step's class one cycle
+//! early. A class whose cost is on the CMOS basis (`burn`: nothing
+//! recovered) has no rail-load model and is refused; no trace has one (the
+//! backend emits no `BURN`).
 //!
 //! **The stage.** The clock load of one carrying stage is its active output
 //! wire (the next stage's gates, the T-gate's own capacitance, the in-cell
@@ -33,7 +39,7 @@ use crate::lal2_wire_report::{CAPS, NETS, TAU};
 use crate::s2lal::Cell;
 use crate::wire::Rc;
 use crate::wire_preset;
-use recant_energy::{Params, STAGE1};
+use recant_energy::Base;
 
 /// One end of the class costs' ranges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,11 +100,13 @@ impl Stage {
     }
 }
 
-/// The class costs `K_c` at `end`, by class name.
-pub fn costs(end: End) -> Result<Vec<(String, f64)>, String> {
-    let p: Params = recant_energy::parse(STAGE1)?;
-    Ok(p.costs
+/// The class costs `K_c` at `end`, by class name, for the classes on the
+/// adiabatic (rev) basis.
+pub fn costs(end: End) -> Vec<(String, f64)> {
+    recant_energy::stage1()
+        .costs
         .iter()
+        .filter(|c| c.base == Base::Rev)
         .map(|c| {
             let k = match end {
                 End::Lo => c.k.lo,
@@ -106,7 +114,7 @@ pub fn costs(end: End) -> Result<Vec<(String, f64)>, String> {
             };
             (c.class.clone(), k)
         })
-        .collect())
+        .collect()
 }
 
 /// The rail load of each cycle (F) for the recorded classes `steps`,
@@ -115,7 +123,7 @@ pub fn loads(steps: &[&str], cycles: usize, end: End, stage: &Stage) -> Result<V
     if steps.is_empty() {
         return Err("an empty trace".into());
     }
-    let k = costs(end)?;
+    let k = costs(end);
     let unit = stage.count() * stage.c;
     steps
         .iter()
@@ -125,9 +133,24 @@ pub fn loads(steps: &[&str], cycles: usize, end: End, stage: &Stage) -> Result<V
             k.iter()
                 .find(|(c, _)| c == s)
                 .map(|(_, k)| (k * stage.count()).round() / stage.count() * unit)
-                .ok_or(format!("no cost for class {s}"))
+                .ok_or(format!("no rail load for class {s}"))
         })
         .collect()
+}
+
+/// The worst-case trace at `end`: the cheapest and the dearest class in
+/// turn, every cycle (a synthetic bound, not a program).
+pub fn alternating(end: End) -> Vec<String> {
+    let k = costs(end);
+    let lo = k
+        .iter()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|c| c.0.clone());
+    let hi = k
+        .iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|c| c.0.clone());
+    vec![lo.unwrap_or_default(), hi.unwrap_or_default()]
 }
 
 #[cfg(test)]
@@ -148,17 +171,26 @@ mod tests {
     fn loads_follow_the_classes() {
         let s = Stage::of_data().expect("stage");
         let steps = ["forward", "memory", "control", "uncompute"];
+        let unit = s.count() * s.c;
         for end in End::ALL {
             let l = loads(&steps, 8, end, &s).expect("loads");
             assert_eq!(l.len(), 8);
             assert_eq!(l[0], l[4]); // the trace repeats
-            let unit = s.count() * s.c;
-            assert!((l[0] / unit - 1.0).abs() < 1e-12);
-            let mem = if end == End::Lo { 1.14 } else { 1.29 };
-            assert!((l[1] / unit - mem).abs() < 1e-4, "{end:?}");
-            assert!(l[2] <= unit && l[2] >= 0.9 * unit * 0.9999);
+            let k = costs(end);
+            for (load, step) in l.iter().zip(steps) {
+                let kc = k.iter().find(|c| c.0 == step).expect("class").1;
+                // whole stages
+                assert!((load / unit - kc).abs() < 1.0 / s.count(), "{end:?} {step}");
+                assert!((load / s.c - (load / s.c).round()).abs() < 1e-6);
+            }
+            let alt = alternating(end);
+            assert_ne!(alt[0], alt[1]);
         }
         assert!(loads(&["nonsense"], 1, End::Lo, &s).is_err());
+        assert!(
+            loads(&["burn"], 1, End::Lo, &s).is_err(),
+            "a CMOS-basis class"
+        );
         assert!(loads(&[], 1, End::Lo, &s).is_err());
     }
 }

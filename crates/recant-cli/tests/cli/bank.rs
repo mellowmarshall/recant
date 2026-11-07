@@ -10,14 +10,17 @@ use crate::support::Temp;
 use recant_cli::profile::{Class, profile};
 use recant_cli::profile_trace::record;
 use recant_spice::bank::PICKS;
-use recant_spice::bank_lock::BALLAST;
+use recant_spice::bank_lock::{BALLAST, SUSTAINER, Sustainer};
 use recant_spice::bank_report::{Case, case};
 use recant_spice::bank_trace::{End, Stage, loads};
 
 /// Cycles and time steps per cycle of the test's runs (the report runs
 /// longer and finer, `recant-bank`).
 const CYCLES: usize = 2048;
-const STEPS: usize = 128;
+const STEPS: usize = 160;
+
+/// The controller's interval here: the runs pass three updates.
+const UPDATE: usize = 512;
 
 #[test]
 fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
@@ -40,26 +43,18 @@ fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
     assert_eq!(distinct.len(), 3, "the load follows the classes");
     let pick = PICKS[0];
     let end = End::Lo;
+    let sus = Sustainer {
+        update_cycles: UPDATE,
+        ..SUSTAINER
+    };
     let with = case(
-        Case {
-            pick,
-            end,
-            ballast: Some(BALLAST),
-        },
+        Case::main(pick, end, Some(BALLAST)),
         &data,
         &stage,
+        &sus,
         STEPS,
     );
-    let without = case(
-        Case {
-            pick,
-            end,
-            ballast: None,
-        },
-        &data,
-        &stage,
-        STEPS,
-    );
+    let without = case(Case::main(pick, end, None), &data, &stage, &sus, STEPS);
     // with the ballast: every cycle locked, the energy balances, η near
     // #142's budget
     assert_eq!(with.locked, CYCLES, "{with:?}");
@@ -68,7 +63,14 @@ fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
         a.residual(with.enable).abs() < 1e-6 * a.clock_loss(),
         "{a:?}"
     );
-    assert!(a.eta() > 0.97 && a.eta() < 0.99, "{}", a.eta());
+    // η without the controller's share: the test updates 8× as often as the
+    // report, so its controller costs 8× as much
+    let ctl = a.controller / (a.ct_v2 * a.cycles as f64);
+    assert!(
+        a.eta() + ctl > 0.97 && a.eta() + ctl < 0.995,
+        "{} {ctl}",
+        a.eta()
+    );
     assert!(a.ballast > 0.0 && with.enable > 0.0, "the ballast switches");
     assert!(a.recovered < a.delivered && a.delivered - a.recovered > a.cell * 0.99);
     // without: lock is lost at once, and the fundamental's amplitude follows
@@ -76,6 +78,10 @@ fn bank_holds_lock_over_the_gcd_trace_only_with_ballast() {
     assert!(without.first_unlock.is_some_and(|c| c < 8), "{without:?}");
     let follows = without.follows.expect("a varying load");
     assert!(follows < -0.5, "{follows}");
+    // its energy balances too, charge sharing at the load changes included
+    let b = &without.account.0;
+    assert!(b.shared > 0.0);
+    assert!(b.residual(0.0).abs() < 1e-4 * b.clock_loss(), "{b:?}");
     println!(
         "with ballast: eta {:.4}, worst wave {:.4}%; without: first unlock {:?}, follows {follows:.3}",
         a.eta(),

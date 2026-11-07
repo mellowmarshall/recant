@@ -70,6 +70,7 @@ pub mod asap7;
 pub mod bank;
 pub mod bank_lock;
 pub mod bank_report;
+pub mod bank_report_md;
 pub mod bank_sim;
 pub mod bank_spice;
 pub mod bank_trace;

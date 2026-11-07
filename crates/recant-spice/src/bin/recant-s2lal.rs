@@ -13,7 +13,9 @@
 //! (`recant_spice::vdd_flavor_candidates::Selection`): a comma list of
 //! flavors runs only their grid; a comma list of ramps (seconds) runs the
 //! candidates of those clocks from a cache holding the whole grid (add
-//! `nocswap` to leave the CSWAP out: provisional picks). Each process
+//! `nocswap` to leave the CSWAP out: provisional picks; add `bank=<i>` to
+//! run the harmonic stage with bank `i` of
+//! `vdd_flavor_candidates::harmonic_banks` only). Each process
 //! writes its own cache; join them, then run once without SEL (or with
 //! `report`: from the cache only, simulating nothing) for the report.
 //! `--ring` runs the 2LAL retention ring of issue #274
@@ -152,9 +154,17 @@ fn vdd_flavor(path: &str, cache: &str, sel: Option<&String>) -> Result<bool, Str
         }
         Some(s) => {
             let cswap = !s.split(',').any(|x| x == "nocswap");
-            let items: Vec<&str> = s.split(',').filter(|x| *x != "nocswap").collect();
+            let bank = s
+                .split(',')
+                .find_map(|x| x.strip_prefix("bank="))
+                .map(|b| b.parse::<usize>().map_err(|e| format!("bank={b}: {e}")))
+                .transpose()?;
+            let items: Vec<&str> = s
+                .split(',')
+                .filter(|x| *x != "nocswap" && !x.starts_with("bank="))
+                .collect();
             match items.iter().map(|x| x.parse::<f64>()).collect() {
-                Ok(ramps) => Selection::Ramps(ramps, cswap),
+                Ok(ramps) => Selection::Ramps(ramps, cswap, bank),
                 Err(_) => {
                     Selection::Grid(items.iter().map(|x| flavor(x)).collect::<Result<_, _>>()?)
                 }

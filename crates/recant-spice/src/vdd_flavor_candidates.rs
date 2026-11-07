@@ -54,8 +54,10 @@ pub enum Selection {
     Grid(Vec<Flavor>),
     /// The grid (from the cache) and the candidates of these pick ramps
     /// (the latch pair goes with [`LATCH_RAMP`]); with `false`, without the
-    /// CSWAP (the picks are then provisional: [`pick::provisional`]).
-    Ramps(Vec<f64>, bool),
+    /// CSWAP (the picks are then provisional: [`pick::provisional`]); the
+    /// harmonic stage with the bank of [`harmonic_banks`] at this index
+    /// only (`None`: every bank), so two processes can share one pick.
+    Ramps(Vec<f64>, bool, Option<usize>),
     /// Everything.
     All,
 }
@@ -231,7 +233,7 @@ pub fn run_all(
     }
     let (ramps, cswap) = match sel {
         Selection::Grid(_) => return Ok(r),
-        Selection::Ramps(rs, cswap) => (rs.clone(), *cswap),
+        Selection::Ramps(rs, cswap, _) => (rs.clone(), *cswap),
         Selection::All => (pick::PICK_RAMPS.to_vec(), true),
     };
     for &ramp in pick::PICK_RAMPS.iter().filter(|x| ramps.contains(x)) {
@@ -259,7 +261,16 @@ pub fn run_all(
         } else {
             &cells[..cells.len() - 1]
         };
-        let shapes = harmonic_banks().map(Shape::Harmonic);
+        let only = match sel {
+            Selection::Ramps(_, _, b) => *b,
+            _ => None,
+        };
+        let shapes: Vec<Shape> = harmonic_banks()
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| only.is_none_or(|b| b == *i))
+            .map(|(_, b)| Shape::Harmonic(b))
+            .collect();
         for v in [Some(p.vdd), pick::below(p.vdd)].into_iter().flatten() {
             for shape in &shapes {
                 let t = |v: f64| pick::clocks(v, ramp, shape);

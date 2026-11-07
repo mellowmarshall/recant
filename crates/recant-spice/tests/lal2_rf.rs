@@ -3,7 +3,7 @@
 //! the median #17 wire: it is written twice, read after each write and
 //! holds within the tolerances; with the read made a direct connection
 //! (the ring node passed onto the bit line by an NMOS on the read clock)
-//! or with the write port left connected during hold, it fails.
+//! or with the write port left connected after the first write, it fails.
 //!
 //! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
 //! default in `config/tools-dir`). Run with
@@ -11,6 +11,7 @@
 
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::Timing;
+use recant_spice::lal2_chain::{Chain, Wave};
 use recant_spice::lal2_chain_run::{self as cr, Outcome};
 use recant_spice::lal2_prefix::PICKS;
 use recant_spice::lal2_rf::{self as rf, Ops, READ_CLOCKS};
@@ -30,13 +31,24 @@ fn timing() -> Timing {
     Timing::new(p.vdd, p.ramp)
 }
 
-/// The deck of the row, edited by `edit`, run and checked against the row.
-fn run(b: &Bench, edit: &dyn Fn(&str) -> String) -> Outcome {
+/// The deck of the row (its chain changed by `change`, its text by
+/// `edit`), run and checked against the row.
+fn run_with(
+    b: &Bench,
+    change: &dyn Fn(&mut Chain),
+    edit: &dyn Fn(&str) -> String,
+) -> Result<Outcome, String> {
     let (t, w) = (timing(), cr::wiring(Quantile::Median).unwrap());
     let c = rf::chain(&t);
-    let body = cr::deck(&c, &b.setup.pair, &t, Some(&w));
+    let mut built = c.clone();
+    change(&mut built);
+    let body = cr::deck(&built, &b.setup.pair, &t, Some(&w));
     let edited: String = body.lines().map(edit).collect();
-    cr::run_deck(b.tools(), &b.setup.pair, 25.0, &t, (&c, Some(&w)), &edited).unwrap()
+    cr::run_deck(b.tools(), &b.setup.pair, 25.0, &t, (&c, Some(&w)), &edited)
+}
+
+fn run(b: &Bench, edit: &dyn Fn(&str) -> String) -> Outcome {
+    run_with(b, &|_| (), edit).unwrap()
 }
 
 #[test]
@@ -74,17 +86,24 @@ fn rf_row_mutants_fail() {
     let bl = o.unit(&rf::bit_line(0)).unwrap();
     eprintln!("direct read: bit line {bl:?}, used {:.3}", o.used());
     assert!(!o.functional() && bl.used() > 1.0, "{o:?}");
-    // the write port left connected during hold
-    let held = |l: &str| {
-        if l.starts_with(&format!("V{WRITE_IN} ")) {
-            format!("V{WRITE_IN} {WRITE_IN} 0 {}\n", timing().vdd)
-        } else if l.starts_with(&format!("V{WRITE_IN}b ")) {
-            format!("V{WRITE_IN}b {WRITE_IN}b 0 0\n")
-        } else {
-            format!("{l}\n")
+    // the write port left connected during hold: the new-value control
+    // never opens again after the first write
+    let held = |c: &mut Chain| {
+        for (name, w) in &mut c.extras {
+            if name.starts_with(WRITE_IN)
+                && let Wave::Windows { windows, .. } = w
+            {
+                windows.truncate(1);
+                windows[0].1 = f64::INFINITY;
+            }
         }
     };
-    let o = run(&b, &held);
-    eprintln!("write port connected: used {:.3}", o.used());
-    assert!(!o.functional(), "{o:?}");
+    // with the port on its resting driver, both wires of the ring's input
+    // rest at 0 and both pass PMOSes conduct: either a check fails or
+    // ngspice cannot finish the run (observed 2026-11-07: "Timestep too
+    // small" at 5.3 µs, the first cycle the port should have been closed)
+    match run_with(&b, &held, &|l| format!("{l}\n")) {
+        Ok(o) => assert!(!o.functional(), "{o:?}"),
+        Err(e) => assert!(e.contains("Timestep too small"), "{e}"),
+    }
 }

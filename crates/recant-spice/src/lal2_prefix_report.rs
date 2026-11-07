@@ -200,6 +200,11 @@ and the fraction of the tolerances used. Energy per op is at TT 25 °C.\n\n"
     s
 }
 
+/// The runs planned: every pick's wires at every condition.
+pub fn planned() -> usize {
+    PICKS.iter().map(|p| p.wires.len()).sum::<usize>() * CONDS.len()
+}
+
 /// The runs that failed the checks or the tools.
 pub fn failures(runs: &[Run]) -> usize {
     runs.iter().filter(|r| !r.o.functional()).count()

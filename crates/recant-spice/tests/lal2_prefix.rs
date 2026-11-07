@@ -1,7 +1,7 @@
 //! The 2LAL prefix bit-slice of issue #20 on the calibrated ASAP7 cards,
 //! at the 1 MHz pick of #290 (SRAM 0.60 V, 100 ns ramps), TT 25 °C, with
 //! the median #17 wire: it computes every reachable input combination
-//! within the tolerances; with G2's mux arms swapped, or with G1's reverse
+//! within the tolerances; with G2's mux arms swapped (in both its gates), or with G1's reverse
 //! gate reading the live `p` instead of its Bennett copy `p″`, it fails.
 //!
 //! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
@@ -83,12 +83,13 @@ fn prefix_slice_is_functional_at_the_1mhz_pick() {
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn prefix_slice_mutants_fail() {
     let b = bench();
-    // G2's mux arms swapped in the netlist
+    // G2 a cell with the wrong function: both its gates' mux arms swapped
     let (c, _) = edited(&|k| {
-        if let Kind::Stage { fwd, .. } = k
+        if let Kind::Stage { fwd, rev, .. } = k
             && fwd.as_slice() == ["pp_", "ggn_", "gg_"]
         {
             fwd.swap(1, 2);
+            rev.swap(1, 2);
         }
     });
     let o = run(&b, &c);

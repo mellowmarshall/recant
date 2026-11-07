@@ -136,6 +136,11 @@ Wire: the {} stage wire on every ring stage and bit line.\n\n",
     s
 }
 
+/// The runs planned: every pick at every condition.
+pub fn planned() -> usize {
+    picks().len() * CONDS.len()
+}
+
 /// The runs that failed a check.
 pub fn failures(runs: &[Run]) -> usize {
     runs.iter().filter(|r| !r.o.functional()).count()

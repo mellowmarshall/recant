@@ -39,7 +39,8 @@
 //! of issue #20 (`recant_spice::lal2_prefix_report`,
 //! `recant_spice::lal2_rf_report`) at the #290 picks with their wires and
 //! writes their report; the runs and the #16 shifts are kept in CACHE.tsv
-//! (`report`: from the cache only); it fails if a run fails a check.
+//! (`report`: from the cache only); it fails if a run fails a check or
+//! could not finish.
 //! `--cmos-caps` measures the CMOS cells' capacitance of the total k_C
 //! (`recant_spice::cmos_cap`, issue #17) into OUT.tsv. `--point`
 //! runs one cell and prints its result. Needs the tools of
@@ -274,7 +275,9 @@ fn datapath(path: &str, cache: &str, sel: Option<&String>) -> Result<bool, Strin
     let runs = lal2_prefix_report::run_all(&asap7::tools_dir(), &mut c, &log)?;
     let text = lal2_prefix_report::render(&runs) + "\n" + &lal2_rf_report::render(&rows);
     std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
-    Ok(lal2_prefix_report::failures(&runs) + lal2_rf_report::failures(&rows) == 0)
+    let missing =
+        lal2_prefix_report::planned() - runs.len() + lal2_rf_report::planned() - rows.len();
+    Ok(missing + lal2_prefix_report::failures(&runs) + lal2_rf_report::failures(&rows) == 0)
 }
 
 /// The platform Liberty file (gzipped NLDM) of each CMOS cell's group.

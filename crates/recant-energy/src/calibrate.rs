@@ -283,9 +283,9 @@ pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
         .filter(|l| l.starts_with("class "))
         .collect();
     Ok(format!(
-        "# GENERATED from data/lal2_datapath.tsv, data/baseline_a.tsv, data/bank_eta.tsv and params/assumed.params\n\
-         # by recant-calibrate (crates/recant-energy/src/calibrate.rs states the composition); do not edit:\n\
-         # scripts/generate/all.sh regenerates it. The format: crates/recant-energy/src/params.rs.\n\n\
+        "# GENERATED from crates/recant-energy/data/lal2_datapath.tsv and crates/recant-energy/data/baseline_a.tsv and crates/recant-energy/data/bank_eta.tsv and crates/recant-energy/params/assumed.params by crates/recant-energy (recant-calibrate); do not edit\n\
+         # crates/recant-energy/src/calibrate.rs states the composition; scripts/generate/all.sh regenerates this file.\n\
+         # The format: crates/recant-energy/src/params.rs.\n\n\
          calibration  UNCALIBRATED  {name}  {GATE}  stage 2 of the simulation gate (#23) at the {mhz} MHz pick: E_cell, D and eta from our simulations; \
          UNCALIBRATED until the gate closes (#24), its criteria 3 and 4 being open\n\n\
          E_cell/E_CMOS  {}..{}  [SIM on I]  one PISA-T step at {mhz} MHz, TT 25 °C: E_cell {} = slice {:.1} aJ (median wire) .. {:.1} aJ \

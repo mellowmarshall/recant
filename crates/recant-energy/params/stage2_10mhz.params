@@ -1,6 +1,6 @@
-# GENERATED from data/lal2_datapath.tsv, data/baseline_a.tsv, data/bank_eta.tsv and params/assumed.params
-# by recant-calibrate (crates/recant-energy/src/calibrate.rs states the composition); do not edit:
-# scripts/generate/all.sh regenerates it. The format: crates/recant-energy/src/params.rs.
+# GENERATED from crates/recant-energy/data/lal2_datapath.tsv and crates/recant-energy/data/baseline_a.tsv and crates/recant-energy/data/bank_eta.tsv and crates/recant-energy/params/assumed.params by crates/recant-energy (recant-calibrate); do not edit
+# crates/recant-energy/src/calibrate.rs states the composition; scripts/generate/all.sh regenerates this file.
+# The format: crates/recant-energy/src/params.rs.
 
 calibration  UNCALIBRATED  stage2-10MHz  gate-open  stage 2 of the simulation gate (#23) at the 10 MHz pick: E_cell, D and eta from our simulations; UNCALIBRATED until the gate closes (#24), its criteria 3 and 4 being open
 

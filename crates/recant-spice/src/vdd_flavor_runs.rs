@@ -1,0 +1,280 @@
+//! Running and caching the cells and DC figures of the Vdd × flavor sweep
+//! (issue #16, [`crate::vdd_flavor`]).
+//!
+//! **Two tracking values per run.** The bench's tracking check covers the
+//! whole run: the warm-up pass and its DC operating point at `t = 0`,
+//! where the clocks are parked at their start levels. Every run here also
+//! gets the check over the measurement window only, the bench's second
+//! pass ([`window_of`], from [`window_from`]): the clocked behaviour the
+//! energy is measured on. The pick rule judges the window; the report
+//! shows both. A run whose whole-run worst point lies in the window has
+//! the same value in the window (the maximum over a subset that holds it),
+//! so only the others are run again. A wrong value that lasts to a sample
+//! time in the warm-up still fails the swing check, which covers every
+//! cycle.
+//!
+//! **Errors.** A run that cannot finish (ngspice error, a failed rail or
+//! static check, an aborted process) is recorded with its reason
+//! ([`Cache::put_error`]) and is not a functional result: the point is
+//! unproven, not failed.
+//!
+//! Cell runs go through [`run_jobs`], [`WORKERS`] at a time. With a frozen
+//! cache ([`Cache::freeze`]) nothing is simulated: missing runs are left
+//! out.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+
+use crate::asap7::Flavor;
+use crate::clocks::{Shape, Timing};
+use crate::energy::Table;
+use crate::lal2::Family;
+use crate::s2lal::{Cell, Inputs};
+use crate::s2lal_bench::{self, Outcome};
+use crate::s2lal_cache::Cache;
+use crate::s2lal_checks;
+use crate::s2lal_load::Fanout;
+use crate::s2lal_sweep::Bench;
+use crate::vdd_flavor::Cond;
+use crate::vdd_flavor_results::Run;
+
+/// Cell runs simulated at once (each holds one of the process's
+/// [`crate::ngspice::MAX_PARALLEL`] simulator slots).
+pub const WORKERS: usize = 2;
+
+/// A log sink (called from the thread that owns the cache).
+pub type Log<'a> = &'a dyn Fn(&str);
+
+/// The cache key of a cell run.
+pub fn key(cell: Cell, f: Flavor, c: Cond, t: &Timing) -> String {
+    let shape = match t.shape {
+        Shape::Trapezoid => String::new(),
+        _ => format!(" {}", t.shape.label()),
+    };
+    format!(
+        "vf {} {} {} {} {} {:e}{shape}",
+        cell.name(),
+        f.lib(),
+        c.corner,
+        c.temp,
+        t.vdd,
+        t.ramp
+    )
+}
+
+/// The start of the measurement window of a run of `ops` operations per
+/// pass, seconds (the bench's second pass).
+pub fn window_from(ops: usize, t: &Timing) -> f64 {
+    ops as f64 * t.cycle()
+}
+
+/// The tracking deviation (fraction of `Vdd`) of the waveform `tab` of
+/// `cell` over the measurement window, for the input pattern `pat`.
+pub fn window_of(
+    tab: &Table,
+    fam: Family,
+    cell: Cell,
+    t: &Timing,
+    pat: &[Inputs],
+) -> Result<f64, String> {
+    let ops = pat.len();
+    let from = window_from(ops, t);
+    let tr = s2lal_checks::track_from(tab, fam, cell, t, pat, 2 * ops, from)?;
+    tr.map(|x| x.0)
+        .ok_or("no tracking check for these clocks".into())
+}
+
+/// Simulate `cell` at `t` on bench `b`: the outcome and its window value.
+pub fn simulate(b: &Bench, cell: Cell, t: &Timing) -> Result<(Outcome, f64), String> {
+    let s = b.setup.with_fanout(Fanout::Buffer);
+    let d = s2lal_bench::deck(&s, cell, t, false, false);
+    let (o, tab) = s2lal_bench::run_deck_with(b.tools(), &s, cell, t, &d, &[])?;
+    let w = window_of(&tab, s.family, cell, t, &d.pattern)?;
+    Ok((o, w))
+}
+
+/// The window value of a cached outcome when its whole-run worst point
+/// lies in the window (then they are equal).
+fn window_known(o: &Outcome, t: &Timing) -> Option<f64> {
+    let (v, at) = o.track.as_ref()?;
+    let x = s2lal_checks::track_time(at)?;
+    (x >= window_from(o.ops, t)).then_some(*v)
+}
+
+/// One cell run to do.
+#[derive(Debug, Clone, Copy)]
+pub struct Job<'a> {
+    /// The bench (flavor, corner and temperature).
+    pub bench: &'a Bench,
+    /// The cell.
+    pub cell: Cell,
+    /// The flavor of the bench.
+    pub flavor: Flavor,
+    /// The corner and temperature of the bench.
+    pub cond: Cond,
+    /// The clocks.
+    pub timing: Timing,
+}
+
+fn run_of(j: &Job, outcome: Option<Outcome>, window: Option<f64>, error: Option<String>) -> Run {
+    Run {
+        cell: j.cell,
+        flavor: j.flavor,
+        cond: j.cond,
+        timing: j.timing,
+        outcome,
+        window,
+        error,
+    }
+}
+
+fn absent<T>() -> Result<T, String> {
+    Err(String::new())
+}
+
+/// Run `jobs` through the cache, [`WORKERS`] simulations at a time.
+pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, String> {
+    let mut out: Vec<Option<Run>> = vec![None; jobs.len()];
+    let mut todo = Vec::new();
+    for (i, j) in jobs.iter().enumerate() {
+        let k = key(j.cell, j.flavor, j.cond, &j.timing);
+        let wk = format!("window {k}");
+        if let Some(e) = cache.error(&k) {
+            out[i] = Some(run_of(j, None, None, Some(e)));
+            continue;
+        }
+        let o = cache.outcome(&k, absent).ok();
+        let w = cache.numbers(&wk, absent).ok().map(|v| v[0]);
+        let w = match (&o, w) {
+            (Some(o), None) => window_known(o, &j.timing),
+            (_, w) => w,
+        };
+        match (o, w) {
+            (Some(o), Some(w)) => {
+                if !cache.frozen() {
+                    cache.numbers(&wk, || Ok(vec![w]))?;
+                }
+                out[i] = Some(run_of(j, Some(o), Some(w), None));
+            }
+            _ => todo.push(i),
+        }
+    }
+    if cache.frozen() {
+        todo.clear();
+    }
+    let next = AtomicUsize::new(0);
+    let (tx, rx) = mpsc::channel();
+    // each result is stored as it arrives, so a stopped run resumes
+    std::thread::scope(|s| -> Result<(), String> {
+        for _ in 0..WORKERS {
+            let tx = tx.clone();
+            let (next, todo) = (&next, &todo);
+            s.spawn(recant_meter::carry(move || {
+                loop {
+                    let n = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&i) = todo.get(n) else { break };
+                    let j = &jobs[i];
+                    if tx.send((i, simulate(j.bench, j.cell, &j.timing))).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        drop(tx);
+        for (i, r) in rx {
+            let j = &jobs[i];
+            let k = key(j.cell, j.flavor, j.cond, &j.timing);
+            out[i] = Some(match r {
+                Ok((o, w)) => {
+                    log(&format!(
+                        "{k}: {:.4} aJ, swing {:.4}, track {:?}, window {w:.4}",
+                        o.per_op() * 1e18,
+                        o.swing_error,
+                        o.track.as_ref().map(|x| x.0)
+                    ));
+                    let o = cache.outcome(&k, || Ok(o))?;
+                    cache.numbers(&format!("window {k}"), || Ok(vec![w]))?;
+                    run_of(j, Some(o), Some(w), None)
+                }
+                Err(e) => {
+                    log(&format!("{k}: ERROR {}", e.lines().next().unwrap_or("")));
+                    cache.put_error(&k, &e)?;
+                    run_of(j, None, None, cache.error(&k))
+                }
+            });
+        }
+        Ok(())
+    })?;
+    Ok(out.into_iter().flatten().collect())
+}
+
+/// The numbers `key` through the cache: `None` (with the reason recorded
+/// and logged) if `run` fails.
+pub fn numbers(
+    cache: &mut Cache,
+    key: &str,
+    log: Log,
+    run: impl FnOnce() -> Result<Vec<f64>, String>,
+) -> Result<Option<Vec<f64>>, String> {
+    if cache.error(key).is_some() {
+        return Ok(None);
+    }
+    if let Ok(v) = cache.numbers(key, absent) {
+        return Ok(Some(v));
+    }
+    if cache.frozen() {
+        return Ok(None);
+    }
+    match run() {
+        Ok(v) => cache.numbers(key, || Ok(v)).map(Some),
+        Err(e) => {
+            log(&format!("{key}: ERROR {}", e.lines().next().unwrap_or("")));
+            cache.put_error(key, &e)?;
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::energy::Flow;
+
+    #[test]
+    fn keys_and_window_start() {
+        let t = Timing::new(0.45, 1e-8);
+        assert_eq!(
+            key(Cell::And, Flavor::Rvt, Cond::TYPICAL, &t),
+            "vf and RVT TT 25 0.45 1e-8"
+        );
+        let h = t.with_shape(Shape::Harmonic(crate::harmonic::Bank::ideal(9)));
+        assert!(key(Cell::And, Flavor::Rvt, Cond::TYPICAL, &h).ends_with(" 1e-8 N=9"));
+        assert_eq!(window_from(2, &t), 2.0 * t.cycle());
+        let o = |at: &str| Outcome {
+            ops: 2,
+            phases: vec![Flow::default(); 8],
+            data: Flow::default(),
+            supply: Flow::default(),
+            clamps: Flow::default(),
+            swing_error: 0.0,
+            worst: String::new(),
+            track: Some((0.07, at.into())),
+            devices: None,
+            loads: 0.0,
+            transistors: 0,
+            points: 0,
+        };
+        // in the window: the whole-run value; at t = 0 or just before the
+        // window: unknown, so the run is simulated again
+        let c = t.cycle();
+        assert_eq!(
+            window_known(&o(&format!("q0h at {:e} s", 2.0 * c)), &t),
+            Some(0.07)
+        );
+        assert_eq!(window_known(&o("q0h at 0e0 s"), &t), None);
+        assert_eq!(
+            window_known(&o(&format!("q0h at {:e} s", 1.99 * c)), &t),
+            None
+        );
+    }
+}

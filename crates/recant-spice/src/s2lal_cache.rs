@@ -21,6 +21,7 @@ use crate::s2lal_reference::Cmos;
 pub struct Cache {
     path: Option<PathBuf>,
     map: HashMap<String, Vec<String>>,
+    frozen: bool,
 }
 
 fn clean(s: &str) -> String {
@@ -111,7 +112,26 @@ impl Cache {
                 }
             }
         }
-        Ok(Cache { path, map })
+        Ok(Cache {
+            path,
+            map,
+            frozen: false,
+        })
+    }
+
+    /// From now on, compute nothing: a missing entry is an error
+    /// (a report from finished runs only).
+    pub fn freeze(&mut self) {
+        self.frozen = true;
+    }
+
+    /// Whether [`Cache::freeze`] was called.
+    pub fn frozen(&self) -> bool {
+        self.frozen
+    }
+
+    fn missing<T>(&self, key: &str) -> Result<T, String> {
+        Err(format!("{key}: not in the frozen cache"))
     }
 
     /// Entries held.
@@ -154,6 +174,9 @@ impl Cache {
         if let Some(Ok(o)) = self.get("cell", key).map(|v| outcome_from(v)) {
             return Ok(o);
         }
+        if self.frozen {
+            return self.missing(key);
+        }
         let o = run()?;
         self.put("cell", key, outcome_values(&o))?;
         Ok(o)
@@ -173,6 +196,9 @@ impl Cache {
                 supply,
                 swing_error,
             });
+        }
+        if self.frozen {
+            return self.missing(key);
         }
         let c = run()?;
         let v = [c.per_cycle, c.supply, c.swing_error]
@@ -198,12 +224,30 @@ impl Cache {
                 states: states as usize,
             });
         }
+        if self.frozen {
+            return self.missing(key);
+        }
         let l = run()?;
         let v = [l.power, l.range.0, l.range.1, l.states as f64]
             .map(|x| x.to_string())
             .to_vec();
         self.put("leak", key, v)?;
         Ok(l)
+    }
+
+    /// The reason a run `key` could not finish (a tool error, not a
+    /// result), if one was recorded.
+    pub fn error(&self, key: &str) -> Option<String> {
+        self.get("err", key).map(|v| v.join(" "))
+    }
+
+    /// Record why run `key` could not finish.
+    pub fn put_error(&mut self, key: &str, reason: &str) -> Result<(), String> {
+        if self.frozen {
+            return Ok(());
+        }
+        let first = reason.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+        self.put("err", key, vec![clean(first)])
     }
 
     /// The cached numbers `key` (RC flows, inverter leakage).
@@ -217,6 +261,9 @@ impl Cache {
             .map(|v| (0..v.len()).map(|k| num(v, k)).collect())
         {
             return Ok(x);
+        }
+        if self.frozen {
+            return self.missing(key);
         }
         let x = run()?;
         self.put("num", key, x.iter().map(|x| x.to_string()).collect())?;
@@ -269,6 +316,25 @@ mod tests {
         );
         assert_eq!(
             d.numbers("rc 1", || Err("no".into())).unwrap(),
+            [0.1, 1.0 / 3.0]
+        );
+        d.put_error("tg 1", "\nngspice: timestep too small\nmore")
+            .unwrap();
+        assert_eq!(
+            d.error("tg 1").as_deref(),
+            Some("ngspice: timestep too small")
+        );
+        let e = Cache::open(Some(path.clone())).unwrap();
+        assert_eq!(
+            e.error("tg 1").as_deref(),
+            Some("ngspice: timestep too small")
+        );
+        assert!(e.error("rc 1").is_none());
+        let mut f = Cache::open(Some(path.clone())).unwrap();
+        f.freeze();
+        assert!(f.frozen() && f.numbers("rc 2", || Ok(vec![1.0])).is_err());
+        assert_eq!(
+            f.numbers("rc 1", || Err("no".into())).unwrap(),
             [0.1, 1.0 / 3.0]
         );
         let _ = std::fs::remove_file(&path);

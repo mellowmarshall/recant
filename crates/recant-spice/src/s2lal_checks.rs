@@ -174,16 +174,33 @@ pub fn track(
     pat: &[Inputs],
     cycles: usize,
 ) -> Result<Option<(f64, String)>, String> {
+    track_from(tab, fam, cell, t, pat, cycles, 0.0)
+}
+
+/// [`track`] over the samples from time `from` on (issue #16: the
+/// measurement window, without the warm-up pass and its operating point
+/// at `t = 0`).
+pub fn track_from(
+    tab: &Table,
+    fam: Family,
+    cell: Cell,
+    t: &Timing,
+    pat: &[Inputs],
+    cycles: usize,
+    from: f64,
+) -> Result<Option<(f64, String)>, String> {
     if t.shape == Shape::FlatTopSine {
         return Ok(None);
     }
     let time = col(tab, "time")?;
     let end = *time.last().unwrap_or(&0.0);
-    let n = (end / t.tick() * TRACK_SAMPLES as f64).floor() as usize;
+    let dt = t.tick() / TRACK_SAMPLES as f64;
+    let n = (end / dt).floor() as usize;
+    let k0 = (from / dt - 1e-9).ceil().max(0.0) as usize;
     let (mut worst, mut at) = (0.0, String::new());
     for (node, is_hat, active) in output_rails(fam, cell, pat, cycles) {
         let v = col(tab, &format!("v({node})"))?;
-        for k in 0..=n {
+        for k in k0..=n {
             let x = k as f64 * t.tick() / TRACK_SAMPLES as f64;
             let hat = expected_hat(cell, t, &active, x);
             let want = if is_hat { hat } else { t.vdd - hat };
@@ -196,6 +213,11 @@ pub fn track(
         }
     }
     Ok(Some((worst, at)))
+}
+
+/// The time of a [`track`] location, seconds.
+pub fn track_time(at: &str) -> Option<f64> {
+    at.rsplit_once(" at ")?.1.strip_suffix(" s")?.parse().ok()
 }
 
 /// The expected output rails at time `x` of a run of `cell` with pattern
@@ -251,6 +273,59 @@ pub fn input_levels(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn track_from_leaves_out_the_start() {
+        // the expected 2LAL buffer waveform, 50 mV off at t = 0 only
+        let t = Timing::new(0.7, 1e-9);
+        let (fam, cell) = (Family::Lal2, Cell::Buffer);
+        let pat = s2lal::pattern(cell, false);
+        let cycles = 2 * pat.len();
+        let end = cycles as f64 * t.cycle();
+        let n = 40000;
+        let time: Vec<f64> = (0..=n).map(|k| k as f64 * end / n as f64).collect();
+        let mut tab = Table::new();
+        for (node, is_hat, active) in output_rails(fam, cell, &pat, cycles) {
+            let v: Vec<f64> = time
+                .iter()
+                .map(|&x| {
+                    let h = expected_hat(cell, &t, &active, x);
+                    if is_hat { h } else { t.vdd - h }
+                })
+                .collect();
+            tab.insert(format!("v({node})"), v);
+        }
+        for col in tab.values_mut() {
+            col[0] += 0.05;
+        }
+        tab.insert("time".into(), time);
+        let whole = track(&tab, fam, cell, &t, &pat, cycles).unwrap().unwrap();
+        let from = pat.len() as f64 * t.cycle();
+        let win = track_from(&tab, fam, cell, &t, &pat, cycles, from)
+            .unwrap()
+            .unwrap();
+        assert!(
+            whole.0 > 0.07 && track_time(&whole.1) == Some(0.0),
+            "{whole:?}"
+        );
+        assert!(
+            win.0 < 1e-3 && track_time(&win.1).unwrap() >= from,
+            "{win:?}"
+        );
+    }
+
+    #[test]
+    fn track_location_time() {
+        assert_eq!(
+            track_time("q0h = 0.0302 V (expected 0.0000 V) at 0e0 s"),
+            Some(0.0)
+        );
+        assert_eq!(
+            track_time("q1h = 0.1 V (expected 0 V) at 1.9375e-7 s"),
+            Some(1.9375e-7)
+        );
+        assert_eq!(track_time(""), None);
+    }
 
     #[test]
     fn expected_waveforms() {

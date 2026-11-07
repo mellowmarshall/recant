@@ -100,6 +100,15 @@ fn read(p: PathBuf) -> Result<String, String> {
         .map_err(|e| format!("{}: {e} (run scripts/spice/setup.sh)", p.display()))
 }
 
+/// The INVBUF Liberty file of `flavor` at `corner` in the tools directory
+/// `t`.
+pub fn liberty_path(t: &Path, flavor: Flavor, corner: &str) -> PathBuf {
+    t.join(format!(
+        "asap7-lib/asap7sc7p5t_INVBUF_{}_{corner}_nldm_220122.lib",
+        flavor.lib()
+    ))
+}
+
 /// The converted cards of `corner` (`TT`, `FF` or `SS`).
 pub fn cards(t: &Path, corner: &str) -> Result<String, String> {
     let valid = card::declared_params(&read(t.join("src/va/bsimcmg_parameters.include"))?);
@@ -113,10 +122,19 @@ pub fn cards(t: &Path, corner: &str) -> Result<String, String> {
 impl Case {
     /// Load `flavor` at `corner` (`TT`, `FF` or `SS`) from tools directory `t`.
     pub fn load(t: &Path, flavor: Flavor, corner: &str) -> Result<Case, String> {
-        let lib = read(t.join(format!(
-            "asap7-lib/asap7sc7p5t_INVBUF_{}_{corner}_nldm_220122.lib",
-            flavor.lib()
-        )))?;
+        Case::load_with(t, flavor, corner, corner)
+    }
+
+    /// Load `flavor` with the Liberty file of `lib_corner` and the cards of
+    /// `corner`: for a flavor with no Liberty file at `corner` (SRAM has
+    /// only TT; issue #16), whose shifts are then fitted at `lib_corner`.
+    pub fn load_with(
+        t: &Path,
+        flavor: Flavor,
+        lib_corner: &str,
+        corner: &str,
+    ) -> Result<Case, String> {
+        let lib = read(liberty_path(t, flavor, lib_corner))?;
         let name = format!("INVx1_ASAP7_75t_{}", flavor.suffix());
         let cell = liberty::cell(&lib, &name).ok_or(format!("no {name} in the Liberty file"))?;
         let waveform = |n: &Option<String>| {

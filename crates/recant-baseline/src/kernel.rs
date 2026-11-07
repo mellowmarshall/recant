@@ -15,8 +15,9 @@
 //! in the function's code** (its ELF symbol's bytes): its prologue and
 //! epilogue, every data operation, load, store (spills and a returned
 //! aggregate's words), branch and jump, and its return. The caller's
-//! argument set-up and the call itself are not counted. The words the
-//! run stores must be the function's result words, as many as it has.
+//! argument set-up and the call itself are not counted. The run must
+//! store as many words as the function has results (the harness stores
+//! each result word, zero-extended as the lifted program holds it).
 //!
 //! **Refused, with the reason, never with a guessed count:** a function
 //! whose code calls (a `jal` or `jalr` that links), jumps or branches out

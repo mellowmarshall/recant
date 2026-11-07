@@ -1,11 +1,13 @@
 //! `recant analyze --lift` on real lifted kernels (#266): each lifted
 //! statement names the `.ll` line of the LLVM instruction it comes from
 //! (crates/recant-lift/src/position.rs states which), and, with debug
-//! info, its Rust file and line; without debug info, `.ll` lines only.
+//! info, its Rust file and line; without debug info, `.ll` lines only;
+//! and N_CMOS measured on RV32IM (`--cmos-rv32`).
 
 use crate::profile::{LIFT_BUDGET, lift_ir, opts};
-use crate::support::Temp;
+use crate::support::{Temp, recant};
 use recant_cli::analyze::{analyze, sites};
+use recant_cli::exit::Exit;
 use recant_energy::stage1;
 use recant_lift::position::{Debug, RustLine};
 use recant_mir::lower::lower;
@@ -211,4 +213,60 @@ fn lifted_sites_name_ll_lines_and_rust_lines_with_debug_info() {
             }
         }
     }
+}
+
+/// `--cmos-rv32` against `--cmos-ops`, and without `--lift`: usage
+/// errors, before any build.
+#[test]
+fn cmos_rv32_usage_errors() {
+    let f = Temp::with("cmos-usage.ll", "");
+    let p = f.path().to_str().expect("UTF-8 path");
+    let both = recant(&[
+        "analyze",
+        p,
+        "--lift",
+        "f",
+        "--cmos-ops",
+        "3",
+        "--cmos-rv32",
+        KERNELS,
+    ]);
+    assert_eq!(both.code, Exit::Usage, "{both:?}");
+    assert!(both.err.contains("measured or given"), "{both:?}");
+    let native = recant(&["analyze", p, "--cmos-rv32", KERNELS]);
+    assert_eq!(native.code, Exit::Usage, "{native:?}");
+    assert!(native.err.contains("needs `--lift`"), "{native:?}");
+}
+
+/// The whole quarter round (`kernels::qr`, RFC 8439 §2.1.1's vector)
+/// with N_CMOS measured: 25, the count crates/recant-baseline's
+/// `quarter_round_count_is_checked_by_hand` checks by hand, in
+/// `analyze --json` (main's figure at both levels, `"cmos":"measured"`)
+/// and in `profile --energy` (both levels, with the measured source).
+#[test]
+#[ignore = "needs Icarus Verilog (Baseline A's tools, scripts/baseline/setup.sh)"]
+fn whole_quarter_round_uses_the_measured_count() {
+    let f = Temp::with("qr-measured.ll", kernels_ir(0));
+    let p = f.path().to_str().expect("UTF-8 path");
+    let store = "0x11111111,0x1020304,0x9b8d6f43,0x1234567";
+    let common = [
+        "--lift",
+        "kernels::qr",
+        "--store",
+        store,
+        "--cmos-rv32",
+        KERNELS,
+    ];
+    let a = recant(&[&["analyze", p, "--json"][..], &common].concat());
+    assert_eq!(a.code, Exit::Ok, "{a:?}");
+    assert!(a.out.contains("\"cmos\":\"measured\""), "{}", a.out);
+    assert_eq!(a.out.matches("\"n_cmos\":25,").count(), 2, "{}", a.out);
+    let e = recant(&[&["profile", p, "--energy"][..], &common].concat());
+    assert_eq!(e.code, Exit::Ok, "{e:?}");
+    assert_eq!(
+        e.out.matches("N_CMOS = 25 (measured").count(),
+        2,
+        "{}",
+        e.out
+    );
 }

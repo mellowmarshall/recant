@@ -21,6 +21,7 @@ use recant_syntax::runs::DEFAULT_FUEL;
 const DEFAULT: EnergyOpts = EnergyOpts {
     params: None,
     cmos_ops: None,
+    cmos_rv32: None,
 };
 
 /// The analysis of an example's first run line.

@@ -41,7 +41,7 @@
 //! writes their report; the runs and the #16 shifts are kept in CACHE.tsv
 //! (`report`: from the cache only); it fails if a run fails a check or
 //! could not finish. `--datapath-tsv` writes the same runs' measured
-//! summary (`recant_spice::lal2_datapath_tsv`, the input of the calibrated
+//! summary (`recant_spice::lal2_datapath_tsv`, the input of the stage-2
 //! energy parameters of issue #23) from the cache alone, simulating
 //! nothing; it fails if a planned run is not in the cache.
 //! `--cmos-caps` measures the CMOS cells' capacitance of the total k_C

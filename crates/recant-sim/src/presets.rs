@@ -1,8 +1,8 @@
 //! Node presets: the device and wiring numbers the model takes from a process
 //! node, each with its source. The stage time constant and k_C of ASAP7 are
 //! generated from our SPICE runs and Baseline A's routed nets (#94, #17);
-//! the calibrated energy figures are recant-energy's stage-2 sets (#23,
-//! crates/recant-energy/src/calibrate.rs). The Liberty-derived values
+//! the energy figures are recant-energy's stage-2 sets (UNCALIBRATED until
+//! the gate closes; #23, crates/recant-energy/src/calibrate.rs). The Liberty-derived values
 //! describe standard CMOS cells. Some values are the pre-SPICE estimates of
 //! #2, and each one's doc says so; a value with neither a source nor an
 //! estimate in #2 is `None`, to come from a foundry PDK (under NDA) or our

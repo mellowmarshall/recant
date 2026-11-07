@@ -5,7 +5,7 @@
 //! crates/recant-lift-suite/src/lib.rs), add the worst-case alternating
 //! trace, run the power-clock bank over them (`recant_spice::bank_report`)
 //! and write the report to `OUT.md`; with `OUT.tsv`, also its η rows
-//! (`recant_spice::bank_eta_tsv`, an input of the calibrated energy
+//! (`recant_spice::bank_eta_tsv`, an input of the stage-2 energy
 //! parameters of issue #23).
 
 use recant_cli::args::{Engine, RunOpts};

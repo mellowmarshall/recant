@@ -3,12 +3,14 @@
 //! labelled by its parameter set (`recant_energy::label`) with the tags
 //! that carry it, as `recant profile --energy` does. This is the one
 //! statement of the JSON schema, `recant-analyze/3` (2: each site's `rust`
-//! line and `cmos`, #266; 3: the set's own calibration and `"set"`, #23):
+//! line and `cmos`, #266; 3: the set's own calibration, `"set"`, `"gate"`
+//! and `"omitted"`, #23):
 //!
 //! ```text
 //! {
 //!   "schema": "recant-analyze/3",
 //!   "calibration": "CALIBRATED" | "UNCALIBRATED", "set": STRING,   the set's calibration line
+//!   "gate": "open" | "closed", "omitted": STRING | null,             as in profile_energy's schema
 //!   "file": STRING, "lift": STRING | null,
 //!   "params": STRING,                      the parameter set's file
 //!   "cmos": "measured" | "given" | "forward",   main's N_CMOS: --cmos-rv32, --cmos-ops, or none
@@ -39,7 +41,7 @@
 use crate::analyze::{Analysis, Attribution, CostSite, Counts, Tier, estimate, sites, tier};
 use crate::args::EnergyOpts;
 use crate::profile::{BURN_REASON, CLASSES, Level};
-use crate::profile_energy::{figure_json, word};
+use crate::profile_energy::{figure_json, gate, word};
 use recant_energy::{Estimate, Params};
 use recant_syntax::render::string;
 
@@ -145,9 +147,11 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         None => p.file.clone(),
     };
     let mut o = format!(
-        "analysis of {what}: {} ({}; every figure; #23, #24)\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nN_CMOS of main: {}\nerasure sites: none ({BURN_REASON})\n",
+        "analysis of {what}: {} ({}; {}; every figure; #23, #24)\nomitted from every figure: {}\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nN_CMOS of main: {}\nerasure sites: none ({BURN_REASON})\n",
         word(ps),
         ps.calibration.name,
+        gate(ps),
+        ps.omitted.as_deref().unwrap_or("nothing stated"),
         a.lines_of,
         cmos(e).1
     );
@@ -291,10 +295,12 @@ pub fn json(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         })
         .collect();
     format!(
-        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"file\":{},\"lift\":{},\"params\":{},\"cmos\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
+        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"gate\":{},\"omitted\":{},\"file\":{},\"lift\":{},\"params\":{},\"cmos\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
         string(SCHEMA),
         string(word(ps)),
         string(&ps.calibration.name),
+        string(&gate(ps)[5..]),
+        ps.omitted.as_deref().map_or("null".to_string(), string),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_string(), string),
         string(file),

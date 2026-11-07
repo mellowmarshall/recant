@@ -1,7 +1,7 @@
 //! The measured summary of the 2LAL datapath runs of issue #20 (the prefix
 //! bit-slice, [`crate::lal2_prefix_report`], and the register-file row,
 //! [`crate::lal2_rf_report`]) as one tab-separated table, the input of the
-//! calibrated energy parameters (issue #23, `recant-calibrate` in
+//! stage-2 energy parameters (issue #23, `recant-calibrate` in
 //! crates/recant-energy). `recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv`
 //! writes it from the run cache alone (nothing is simulated).
 //!

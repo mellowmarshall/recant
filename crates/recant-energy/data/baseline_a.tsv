@@ -1,33 +1,35 @@
-# Baseline A (issue #22; PRs #272, #276, #278): energy per workload, gated PicoRV32, ASAP7 TT,
-# timed gate-level activity, written by `recant-baseline energy-tsv OUT.tsv REPORT.md...` from the
-# tool's own reports (the run directories are deleted). Do not edit: rerun the command.
-# Columns: crates/recant-baseline/src/energy_tsv.rs. scripts/generate/all.sh reads this file.
-# report 1: /data/Dev/recant/scratch-272/report.md
-# report 2: /data/Dev/recant/scratch-276/report.md
+# Baseline A (issue #22): energy per workload, gated PicoRV32, ASAP7 TT, timed gate-level
+# activity, written by `recant-baseline energy-tsv OUT.tsv LABEL=REPORT.md...` from the tool's own
+# reports (the run directories and the report files are not kept; this table is the record).
+# Do not edit: rerun the command. Columns: crates/recant-baseline/src/energy_tsv.rs.
+# scripts/generate/all.sh reads this file.
+# report 1: #272 run (PR #277)
+# report 2: #276 run (PR #279)
 flops	1953
-workload	figure	cycles	retired	energy_nj	pj_per_instr	alpha_cmos	report
-crc32	measured	23459	3201	61.226	19.13	0.02231	1
-adler32	measured	15355	864	33.872	39.20	0.00856	1
-pid	measured	17826	3079	48.410	15.72	0.02777	1
-cordic	measured	62813	10160	170.100	16.74	0.02471	1
-sha256	measured	100430	17446	278.751	15.98	0.03078	1
-chacha20	measured	37297	6688	105.220	15.73	0.03099	1
-poly1305	measured	20292	1759	48.040	27.31	0.01572	1
-aead	measured	112917	14006	289.757	20.69	0.02255	1
-fir	measured	169052	15796	403.637	25.55	0.01675	1
-iir	measured	118755	9884	278.465	28.17	0.01489	1
-xcorr	measured	106399	11372	256.514	22.56	0.01748	1
-wavelet_d4	measured	52043	6750	133.772	19.82	0.02144	1
-wavelet_haar	measured	27941	4745	73.624	15.52	0.02521	1
-fft	measured	290430	36623	729.120	19.91	0.02151	2
-inflate	measured	262292	49580	750.720	15.14	0.03279	2
-ekf_q16	sampled	7569628	973297	18709.373	19.22	0.01955	2
-aes128	sampled	2249040	282201	5883.375	20.85	0.02416	2
-x25519	sampled	65842659	5144111	152813.273	29.71	0.01412	2
-xcorr_fft	sampled	874472	105823	2155.221	20.37	0.01989	2
-deflate	sampled	4205618	727685	11046.145	15.18	0.02604	2
-zlib	sampled	4243563	730024	11168.466	15.30	0.02623	2
-gzip	sampled	339339	60848	935.842	15.38	0.02995	2
-huffman	sampled	1246059	214693	3275.832	15.26	0.02575	2
-qcnn	sampled	5600471	776760	14251.558	18.35	0.02296	2
-qcnn_im2col	sampled	4123307	481346	10137.183	21.06	0.01944	2
+clock_hz	500000000
+workload	figure	cycles	retired	energy_nj	pj_per_instr	alpha_cmos	combinational_nj	report
+crc32	measured	23459	3201	61.226	19.13	0.02231	11.124	1
+adler32	measured	15355	864	33.872	39.20	0.00856	2.479	1
+pid	measured	17826	3079	48.410	15.72	0.02777	10.290	1
+cordic	measured	62813	10160	170.100	16.74	0.02471	30.497	1
+sha256	measured	100430	17446	278.751	15.98	0.03078	60.551	1
+chacha20	measured	37297	6688	105.220	15.73	0.03099	23.804	1
+poly1305	measured	20292	1759	48.040	27.31	0.01572	5.840	1
+aead	measured	112917	14006	289.757	20.69	0.02255	49.616	1
+fir	measured	169052	15796	403.637	25.55	0.01675	52.508	1
+iir	measured	118755	9884	278.465	28.17	0.01489	32.661	1
+xcorr	measured	106399	11372	256.514	22.56	0.01748	34.818	1
+wavelet_d4	measured	52043	6750	133.772	19.82	0.02144	21.522	1
+wavelet_haar	measured	27941	4745	73.624	15.52	0.02521	14.615	1
+fft	measured	290430	36623	729.120	19.91	0.02151	119.906	2
+inflate	measured	262292	49580	750.720	15.14	0.03279	166.219	2
+ekf_q16	sampled	7569628	973297	18709.373	19.22	0.01955	-	2
+aes128	sampled	2249040	282201	5883.375	20.85	0.02416	-	2
+x25519	sampled	65842659	5144111	152813.273	29.71	0.01412	-	2
+xcorr_fft	sampled	874472	105823	2155.221	20.37	0.01989	-	2
+deflate	sampled	4205618	727685	11046.145	15.18	0.02604	-	2
+zlib	sampled	4243563	730024	11168.466	15.30	0.02623	-	2
+gzip	sampled	339339	60848	935.842	15.38	0.02995	-	2
+huffman	sampled	1246059	214693	3275.832	15.26	0.02575	-	2
+qcnn	sampled	5600471	776760	14251.558	18.35	0.02296	-	2
+qcnn_im2col	sampled	4123307	481346	10137.183	21.06	0.01944	-	2

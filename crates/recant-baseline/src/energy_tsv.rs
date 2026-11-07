@@ -1,18 +1,24 @@
 //! Baseline A's measured energy per workload as one tab-separated table,
-//! the input of the calibrated energy parameters (issue #23,
+//! the input of the stage-2 energy parameters (issue #23,
 //! `recant-calibrate` in crates/recant-energy): read back from the "Every
 //! workload (gated)" tables of reports this crate wrote
 //! ([`crate::model_markdown::SUITE_HEAD`]), because a report outlives its
 //! run directory (the raw outputs are deleted for disk). A later report's
 //! row replaces an earlier one's for the same workload; the flop count is
-//! the last report's.
+//! the last report's. `combinational_nj` is the Combinational group's
+//! energy per run of the workload's "Power and energy" section (gated,
+//! timed), `-` where the report has none (sampled workloads). The clock is
+//! the design's ([`crate::design::PERIOD_PS`]).
 //!
-//! `recant-baseline energy-tsv OUT.tsv REPORT.md...` writes it.
+//! `recant-baseline energy-tsv OUT.tsv LABEL=REPORT.md...` writes it; each
+//! LABEL (for example `#272 run, PR #277`) names its report in the header,
+//! since the report files are not in the repository.
 
+use crate::design::PERIOD_PS;
 use crate::model_markdown::SUITE_HEAD;
 
 /// The column names, in order.
-pub const COLUMNS: [&str; 8] = [
+pub const COLUMNS: [&str; 9] = [
     "workload",
     "figure",
     "cycles",
@@ -20,6 +26,7 @@ pub const COLUMNS: [&str; 8] = [
     "energy_nj",
     "pj_per_instr",
     "alpha_cmos",
+    "combinational_nj",
     "report",
 ];
 
@@ -33,6 +40,8 @@ pub struct Row {
     /// The cells of the report's columns 3, 4, 6, 7 and 8 (cycles, retired,
     /// energy/run, energy/instr, α_CMOS), as written.
     pub cells: [String; 5],
+    /// The Combinational group's energy per run (nJ), as written, or `-`.
+    pub combinational: String,
     /// The report it was read from (its index in the inputs, from 1).
     pub report: usize,
 }
@@ -65,10 +74,24 @@ pub fn read(text: &str, report: usize) -> Result<(Vec<Row>, Option<u64>), String
             workload: c[0].to_string(),
             figure: c[1].to_string(),
             cells: [c[2], c[3], c[5], c[6], c[7]].map(String::from),
+            combinational: combinational(text, c[0]).unwrap_or_else(|| "-".into()),
             report,
         });
     }
     Ok((rows, flops))
+}
+
+/// The Combinational group's energy per run of `workload`'s gated, timed
+/// power section, as written.
+fn combinational(text: &str, workload: &str) -> Option<String> {
+    let head = format!("## Power and energy: {workload}, gated, gate-level sdf\n");
+    let at = text.find(&head)? + head.len();
+    let row = text[at..]
+        .lines()
+        .take_while(|l| !l.starts_with("## "))
+        .find(|l| l.starts_with("| Combinational |"))?;
+    let cell = row.trim_matches('|').split('|').map(str::trim).nth(5)?;
+    cell.parse::<f64>().ok().map(|_| cell.to_string())
 }
 
 /// The table of `reports` (each a name and its text), in order.
@@ -87,19 +110,22 @@ pub fn table(reports: &[(String, String)]) -> Result<String, String> {
     }
     let flops = flops.ok_or("no report states the gated design's flop count")?;
     let mut s = format!(
-        "# Baseline A (issue #22; PRs #272, #276, #278): energy per workload, gated PicoRV32, ASAP7 TT,\n\
-         # timed gate-level activity, written by `recant-baseline energy-tsv OUT.tsv REPORT.md...` from the\n\
-         # tool's own reports (the run directories are deleted). Do not edit: rerun the command.\n\
-         # Columns: crates/recant-baseline/src/energy_tsv.rs. scripts/generate/all.sh reads this file.\n\
-         {names}flops\t{flops}\n{}\n",
+        "# Baseline A (issue #22): energy per workload, gated PicoRV32, ASAP7 TT, timed gate-level\n\
+         # activity, written by `recant-baseline energy-tsv OUT.tsv LABEL=REPORT.md...` from the tool's own\n\
+         # reports (the run directories and the report files are not kept; this table is the record).\n\
+         # Do not edit: rerun the command. Columns: crates/recant-baseline/src/energy_tsv.rs.\n\
+         # scripts/generate/all.sh reads this file.\n\
+         {names}flops\t{flops}\nclock_hz\t{}\n{}\n",
+        1e12 / f64::from(PERIOD_PS),
         COLUMNS.join("\t")
     );
     for r in &rows {
         s += &format!(
-            "{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\n",
             r.workload,
             r.figure,
             r.cells.join("\t"),
+            r.combinational,
             r.report
         );
     }
@@ -125,14 +151,27 @@ mod tests {
         let t = table(&[("a".into(), a), ("b".into(), b)]).unwrap();
         assert!(t.contains("flops\t1953\n"), "{t}");
         assert!(
-            t.contains("crc32\tmeasured\t10\t2\t2.0\t1.0\t0.03\t1\n"),
+            t.contains("crc32\tmeasured\t10\t2\t2.0\t1.0\t0.03\t-\t1\n"),
             "{t}"
         );
         assert!(
-            t.contains("fft\tsampled\t10\t2\t3.0\t1.5\t0.04\t2\n"),
+            t.contains("fft\tsampled\t10\t2\t3.0\t1.5\t0.04\t-\t2\n"),
             "{t}"
         );
         assert!(!t.contains("fft\tmeasured"), "{t}");
+    }
+
+    #[test]
+    fn the_combinational_group_is_read_from_its_section() {
+        let mut a = report("| crc32 | measured | 10 | 2 | 5.0 | 2.0 | 1.0 | 0.03 | x |");
+        a += "## Power and energy: crc32, gated, gate-level sdf\n\n| group | a | b | c | d | e |\n\
+              | Sequential | 1 | 1 | 1 | 1 | 9.5 |\n| Combinational | 1 | 1 | 1 | 1 | 1.25 |\n";
+        let t = table(&[("a".into(), a)]).unwrap();
+        assert!(
+            t.contains("crc32\tmeasured\t10\t2\t2.0\t1.0\t0.03\t1.25\t1\n"),
+            "{t}"
+        );
+        assert!(t.contains("clock_hz\t500000000\n"), "{t}");
     }
 
     #[test]

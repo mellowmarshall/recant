@@ -2,9 +2,13 @@
 //! committed set is what `recant-calibrate` writes now (no hand edit); each
 //! pick's E_cell, D and η come from that pick's own rows, recomputed here
 //! from the tables by the composition `crates/recant-energy/src/calibrate.rs`
-//! states; and the class costs are the assumed set's, [I], exactly.
+//! states, and one 10 MHz row against literal values; the sets are
+//! UNCALIBRATED with the gate open, state every composition assumption,
+//! and their class costs are the assumed set's, [I], exactly.
 
-use recant_energy::calibrate::{Inputs, PICKS, REGISTERS, WORD_BITS, stage2};
+use recant_energy::calibrate::{
+    ASSUMPTIONS, Inputs, PICKS, REGISTERS, SLICE_LEVELS, WORD_BITS, WORD_LEVELS, pick, stage2,
+};
 use recant_energy::measured::Table;
 use recant_energy::{ASSUMED, Params, Tag, assumed, parse};
 
@@ -78,7 +82,8 @@ fn each_pick_takes_its_own_measurements() {
         };
         let (px, rf) = (row("prefix"), row("rf"));
         let slice = px.num("own_j").unwrap() + px.num("copies_j").unwrap();
-        let e_lo = WORD_BITS * slice + REGISTERS * WORD_BITS * rf.num("own_j").unwrap();
+        let e_lo = WORD_BITS * slice * WORD_LEVELS / SLICE_LEVELS
+            + REGISTERS * WORD_BITS * rf.num("own_j").unwrap();
         let pj = d.baseline.select(&[]).unwrap();
         let worst = pj
             .iter()
@@ -111,10 +116,61 @@ fn the_tags_say_what_is_measured() {
     assert!(costs.iter().all(|c| c.k.tag == Tag::I));
     for (_, _, file) in PICKS {
         let p = parse(&text(file)).expect(file);
-        assert!(p.calibration.calibrated, "{file}");
+        assert!(
+            !p.calibration.calibrated && !p.calibration.gate_closed,
+            "{file}: UNCALIBRATED while the gate is open (#24)"
+        );
+        let names: Vec<&str> = p.assumptions.iter().map(|(n, _)| n.as_str()).collect();
+        let want: Vec<&str> = ASSUMPTIONS.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, want, "{file}");
+        assert!(
+            p.omitted
+                .as_deref()
+                .is_some_and(|o| o.contains("fetch and decode")),
+            "{file}"
+        );
         for v in [&p.e_cell, &p.d, &p.eta.1] {
             assert_eq!(v.tag, Tag::SimOnI, "{file}: {}", v.source);
         }
         assert_eq!(p.costs, costs, "{file}");
     }
+}
+
+/// One 10 MHz row against literal values, worked by hand from the tables:
+/// E_cell = 32 x 7/4 x (154.86 + 94.88) aJ + 992 x 77.34 aJ = 90.7 fJ (median)
+/// and 32 x 7/4 x (269.97 + 210.57) aJ + 1953 x 77.34 aJ = 177.9 fJ (p90);
+/// D = r x E_dlv = 22.57 / 43.05 pJ; over E_CMOS 39.20 / 15.14 pJ.
+#[test]
+fn the_10mhz_row_by_literal_values() {
+    let d = data();
+    let i = Inputs {
+        datapath: &d.datapath,
+        baseline: &d.baseline,
+        bank: &d.bank,
+        assumed: ASSUMED,
+    };
+    let p = pick(&i, 10e6).expect("10 MHz");
+    let close = |x: f64, want: f64| (x - want).abs() <= 5e-4 * want;
+    assert!(
+        close(p.e_cell.0, 90.7e-15) && close(p.e_cell.1, 177.9e-15),
+        "E_cell {:?}",
+        p.e_cell
+    );
+    assert!(
+        close(p.d.0, 22.57e-12) && close(p.d.1, 43.05e-12),
+        "D {:?}",
+        p.d
+    );
+    let set = parse(&text("params/stage2_10mhz.params")).expect("set");
+    assert!(
+        close(set.d.lo, 0.5757) && close(set.d.hi, 2.844),
+        "D/E_CMOS {:?}",
+        set.d
+    );
+    assert!(
+        close(set.e_cell.lo, 2.314e-3) && close(set.e_cell.hi, 1.1753e-2),
+        "{:?}",
+        set.e_cell
+    );
+    assert_eq!(set.eta.0, [0.9457, 0.9779, 0.9858]);
 }

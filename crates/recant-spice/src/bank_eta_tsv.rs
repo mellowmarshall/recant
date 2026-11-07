@@ -1,5 +1,5 @@
 //! The clock efficiency rows of issue #18's slice 3 ([`crate::bank_report`])
-//! as one tab-separated table, the input of the calibrated energy
+//! as one tab-separated table, the input of the stage-2 energy
 //! parameters (issue #23, `recant-calibrate` in crates/recant-energy).
 //! `recant-bank SUITE.ll OUT.md OUT.tsv` writes it beside the report.
 //!

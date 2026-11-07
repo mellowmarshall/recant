@@ -1,4 +1,4 @@
-//! The measured tables the calibrated sets are generated from (issue #23):
+//! The measured tables the stage-2 sets are generated from (issue #23):
 //! tab-separated, `#` comment lines, a header row naming the columns, and
 //! named `KEY<TAB>VALUE` lines before the header where a table has them.
 //! Each table's writer states its columns:
@@ -104,7 +104,12 @@ pub struct Row<'a> {
     cells: &'a [String],
 }
 
-impl Row<'_> {
+impl<'a> Row<'a> {
+    /// The cell of column `name`, as written.
+    pub fn cell(&self, name: &str) -> Result<&'a str, String> {
+        Ok(self.cells[self.t.col(name)?].as_str())
+    }
+
     /// The cell of column `name`, as a number.
     pub fn num(&self, name: &str) -> Result<f64, String> {
         let c = &self.cells[self.t.col(name)?];

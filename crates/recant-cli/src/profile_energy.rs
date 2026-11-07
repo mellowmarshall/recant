@@ -2,23 +2,28 @@
 //! ([`crate::profile`]) against CMOS, at each level, under a parameter
 //! set. crates/recant-energy states the model, N_CMOS and the parameter
 //! format; this file prints it, as a table and as JSON. Every figure is
-//! labelled by its parameter set (`recant_energy::label`: CALIBRATED or
-//! UNCALIBRATED, the set's name and the [I] inputs that carry it), with
-//! the tags that carry it; a level that stopped has no figure (a part of a
-//! run is not a measurement). This is the one statement of the JSON schema,
-//! `recant-energy/3` (2: `"measured"`, #266; 3: the set's own calibration,
-//! `"set"` and `"assumed"`, #23):
+//! labelled by its parameter set (`recant_energy::label`: UNCALIBRATED while
+//! the gate is open, the set's name, whether its model inputs come from our
+//! simulations, and the [I] inputs that carry it), with the tags that carry
+//! it, and with the set's omitted costs; a level that stopped has no figure
+//! (a part of a run is not a measurement). This is the one statement of
+//! the JSON schema, `recant-energy/3` (2: `"measured"`, #266; 3: the set's
+//! own calibration, `"set"`, `"gate"`, `"omitted"`, `"assumptions"` and the
+//! figure's `"assumed"`, #23):
 //!
 //! ```text
 //! {
 //!   "schema": "recant-energy/3",
 //!   "calibration": CAL, "set": STRING,     the set's calibration line (word and name)
+//!   "gate": "open" | "closed",             the gate's state the set states
+//!   "omitted": STRING | null,              what no figure of the set includes
 //!   "file": STRING, "lift": STRING | null,
 //!   "params": {
 //!     "file": STRING,                      the set's file (--params, or the default set)
 //!     "values": [VALUE, ...],              E_cell/E_CMOS, D/E_CMOS, eta (its lowest and highest point)
 //!     "eta": [NUMBER, ...],                the η points
-//!     "costs": [COST, ...]                 one per class
+//!     "costs": [COST, ...],                one per class
+//!     "assumptions": [ { "name": STRING, "source": STRING }, ... ]   the set's [I] composition inputs
 //!   },
 //!   "levels": { "rmir": LEVEL, "pisa": LEVEL }
 //! }
@@ -28,7 +33,7 @@
 //! LEVEL = { "figure": FIGURE | null, "why_none": STRING | null }
 //! FIGURE = {
 //!   "calibration": CAL,
-//!   "assumed": [ STRING, ... ],            carrying inputs tagged [I]: what no simulation measures
+//!   "assumed": [ STRING, ... ],            carrying inputs tagged [I] (classes, `assume NAME`)
 //!   "n_cmos": N, "n_cmos_from": "forward" | "given" | "measured",   --cmos-ops, --cmos-rv32
 //!   "counts": { CLASS: N, ... },           every class (the names of profile::CLASSES)
 //!   "by_eta": [ { "eta": NUMBER,
@@ -58,6 +63,15 @@ use recant_syntax::render::string;
 
 /// The schema's name and version.
 pub const SCHEMA: &str = "recant-energy/3";
+
+/// The gate's state `p` states, in words.
+pub fn gate(p: &Params) -> &'static str {
+    if p.calibration.gate_closed {
+        "gate closed"
+    } else {
+        "gate open"
+    }
+}
 
 /// The calibration word of `p` (CALIBRATED or UNCALIBRATED).
 pub fn word(p: &Params) -> &'static str {
@@ -137,10 +151,14 @@ pub fn table(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         None => p.file.clone(),
     };
     let mut o = format!(
-        "energy of {what}: {} ({}; every figure; #23, #24)\nmodel: crates/recant-energy/src/lib.rs (E_sys/E_CMOS over every class; data only: the data classes, #142's form; M = its inverse)\nparameters: {file}\n",
+        "energy of {what}: {} ({}; {}; every figure; #23, #24)\nmodel: crates/recant-energy/src/lib.rs (E_sys/E_CMOS over every class; data only: the data classes, #142's form; M = its inverse)\nparameters: {file}\n",
         word(ps),
-        ps.calibration.name
+        ps.calibration.name,
+        gate(ps)
     );
+    if let Some(om) = &ps.omitted {
+        o += &format!("omitted from every figure: {om}\n");
+    }
     for (n, v) in inputs(ps) {
         let r = match n {
             ETA => ps
@@ -163,6 +181,9 @@ pub fn table(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
             c.k.tag.name(),
             c.k.source
         );
+    }
+    for (name, source) in &ps.assumptions {
+        o += &format!("  assume {name:<16} [I]  {source}\n");
     }
     for (label, _, l) in levels(p) {
         let f = match figure(l, ps, e) {
@@ -326,6 +347,11 @@ pub fn json(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         })
         .collect();
     let eta: Vec<String> = ps.eta.0.iter().map(f64::to_string).collect();
+    let assumptions: Vec<String> = ps
+        .assumptions
+        .iter()
+        .map(|(n, s)| format!("{{\"name\":{},\"source\":{}}}", string(n), string(s)))
+        .collect();
     let lv: Vec<String> = levels(p)
         .iter()
         .map(|(_, key, l)| {
@@ -337,16 +363,19 @@ pub fn json(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         })
         .collect();
     format!(
-        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"file\":{},\"lift\":{},\n\"params\":{{\"file\":{},\"values\":[{}],\"eta\":[{}],\"costs\":[{}]}},\n\"levels\":{{\n{}}}}}\n",
+        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"gate\":{},\"omitted\":{},\"file\":{},\"lift\":{},\n\"params\":{{\"file\":{},\"values\":[{}],\"eta\":[{}],\"costs\":[{}],\"assumptions\":[{}]}},\n\"levels\":{{\n{}}}}}\n",
         string(SCHEMA),
         string(word(ps)),
         string(&ps.calibration.name),
+        string(&gate(ps)[5..]),
+        ps.omitted.as_deref().map_or("null".to_string(), string),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_string(), string),
         string(file),
         values.join(","),
         eta.join(","),
         costs.join(","),
+        assumptions.join(","),
         lv.join(",\n")
     )
 }

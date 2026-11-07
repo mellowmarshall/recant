@@ -1,8 +1,10 @@
-//! `recant-calibrate CRATE_DIR [--check]` (issue #23): write the calibrated
-//! parameter sets of `recant_energy::calibrate::PICKS` under CRATE_DIR
-//! (crates/recant-energy) from its measured tables (`data/*.tsv`) and
-//! `params/assumed.params`. With `--check`, write nothing and fail if a set
-//! is stale. scripts/generate/all.sh runs it.
+//! `recant-calibrate CRATE_DIR [--check | --headline]` (issue #23): write
+//! the stage-2 parameter sets of `recant_energy::calibrate::PICKS` under
+//! CRATE_DIR (crates/recant-energy) from its measured tables (`data/*.tsv`)
+//! and `params/assumed.params`. With `--check`, write nothing and fail if a
+//! set is stale (scripts/generate/all.sh runs it so). With `--headline`,
+//! write nothing and print the gate report's comparisons
+//! (`recant_energy::headline`).
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -18,7 +20,7 @@ fn table(dir: &Path, file: &str, first: &str) -> Result<Table, String> {
     Table::parse(&read(dir, file)?, first).map_err(|e| format!("{file}: {e}"))
 }
 
-fn run(dir: &Path, check: bool) -> Result<bool, String> {
+fn run(dir: &Path, mode: Option<&str>) -> Result<bool, String> {
     let datapath = table(dir, "data/lal2_datapath.tsv", "unit")?;
     let baseline = table(dir, "data/baseline_a.tsv", "workload")?;
     let bank = table(dir, "data/bank_eta.tsv", "kind")?;
@@ -29,6 +31,11 @@ fn run(dir: &Path, check: bool) -> Result<bool, String> {
         bank: &bank,
         assumed: &assumed,
     };
+    if mode == Some("--headline") {
+        print!("{}", recant_energy::headline::headline(&i)?);
+        return Ok(true);
+    }
+    let check = mode == Some("--check");
     let mut fresh = true;
     for (hz, name, file) in PICKS {
         let text = stage2(&i, hz, name)?;
@@ -48,15 +55,15 @@ fn run(dir: &Path, check: bool) -> Result<bool, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (dir, check) = match args.as_slice() {
-        [d] => (d, false),
-        [d, c] if c == "--check" => (d, true),
+    let (dir, mode) = match args.as_slice() {
+        [d] => (d, None),
+        [d, c] if c == "--check" || c == "--headline" => (d, Some(c.as_str())),
         _ => {
-            eprintln!("usage: recant-calibrate CRATE_DIR [--check]");
+            eprintln!("usage: recant-calibrate CRATE_DIR [--check | --headline]");
             return ExitCode::from(2);
         }
     };
-    match run(Path::new(dir), check) {
+    match run(Path::new(dir), mode) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {

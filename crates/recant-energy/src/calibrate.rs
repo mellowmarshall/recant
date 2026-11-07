@@ -1,9 +1,11 @@
-//! The calibrated parameter sets (issue #23): the model inputs of
-//! [`crate`] (E_cell/E_CMOS, D/E_CMOS, η) computed from the measured tables
+//! The stage-2 parameter sets (issue #23): the model inputs of [`crate`]
+//! (E_cell/E_CMOS, D/E_CMOS, η) computed from the measured tables
 //! ([`crate::measured`]) at one clock pick, with the [I] class costs of
 //! `params/assumed.params` copied in. `recant-calibrate` writes one set
 //! per pick ([`PICKS`]); scripts/generate/all.sh runs it (`--check` fails
-//! on a stale set), so no calibrated value is written by hand.
+//! on a stale set), so no value is written by hand. Every set is
+//! UNCALIBRATED with `gate-open` ([`GATE`]): its model inputs come from our
+//! simulations, but the gate is not closed (#24's rule).
 //!
 //! **The operation.** One data operation is one PISA-T step: one cycle of a
 //! Recant-Core datapath, against one retired RV32 instruction of Baseline A
@@ -11,8 +13,8 @@
 //! the pick's supply and flavor, TT 25 °C:
 //!
 //! ```text
-//! E_cell = W·(E_slice + E_copies)·[1 .. L_word/L_slice] + B·E_hold
-//! E_dlv  = W·D_slice·(S + S_copy)/S·[1 .. L_word/L_slice] + B·D_hold
+//! E_cell = W·(E_slice + E_copies)·L + B·E_hold
+//! E_dlv  = W·D_slice·(S + S_copy)/S·L + B·D_hold
 //! E_CMOS = Baseline A's energy per instruction, lowest .. highest workload
 //! D      = r·E_dlv,  r = C_T·V² per energy delivered (the bank, #18)
 //! ```
@@ -22,32 +24,35 @@
 //!   its copy stages, its clocks' delivered energy); low end with the median
 //!   stage wire, high end with the 90th-percentile wire where the pick has
 //!   one. [SIM]
-//! - L_word/L_slice = 7/4 [I]: the slice has 4 levels (g/p, two prefix
-//!   rounds, sum); a 32-bit tree has 7 (five rounds). The high end scales
-//!   the slice by the level count; the low end does not. Every data
-//!   operation is priced as one adder pass [I] (XOR is cheaper; shifts and
-//!   MAC are not measured).
-//! - B held bits, each clocked every cycle (2LAL has no idle state):
-//!   low end the 31 writable registers × W (992), high end Baseline A's
-//!   flop count (the CMOS core's whole state, as a proxy for Recant-Core's
-//!   pipeline and control state) [I]. E_hold, D_hold: the #20 register-file
-//!   row's hold energy and clocks' delivered energy per bit per cycle,
-//!   median wire. [SIM]
-//! - Left out, so the figures lean toward Recant: instruction fetch and
-//!   decode, the data memory (its steps are the [I] class `memory`), the
-//!   ideal drivers of the decks, and every corner but TT 25 °C (the source
-//!   text of E_cell states the SS 125 °C factor).
+//! - L = 7/4 at both ends [I], not a bound: the slice has 4 levels (g/p, two
+//!   prefix rounds, sum), a 32-bit tree 7 (five rounds); the slice is scaled
+//!   by the level count.
+//! - B held bits, each clocked every cycle (2LAL has no idle state): low end
+//!   the 31 writable registers × W (992), high end Baseline A's flop count
+//!   [I]. E_hold, D_hold: the #20 register-file row's hold energy and
+//!   clocks' delivered energy per bit per cycle, median wire. [SIM]
+//! - r and η come from the #18 bank, which is sized for a 20 pF rail load
+//!   (`recant_spice::bank::C_REF`), not for the decks' load per step [I].
+//! - [`ASSUMPTIONS`] lists every [I] input of this composition; each set
+//!   states them as `assume` lines, so every figure lists them. [`omitted`]
+//!   states what no figure includes; each set states it as its `omitted`
+//!   line.
 //! - η points: the lowest η of any locked bank run at the pick (the Q models
 //!   and the alternating trace, its Q sensitivity), then the lowest and
 //!   highest of the main (gcd) runs. [SIM on I]
 
-use crate::measured::Table;
+use crate::measured::{Row, Table};
 
-/// The picks with a calibrated set: clock (Hz), the set's name and file.
+/// The picks with a set: clock (Hz), the set's name and file.
 pub const PICKS: [(f64, &str, &str); 2] = [
     (10e6, "stage2-10MHz", "params/stage2_10mhz.params"),
     (1e6, "stage2-1MHz", "params/stage2_1mhz.params"),
 ];
+
+/// The gate's state when the sets are made: criteria 3 (the power clock,
+/// model-level only, #295) and 4 (the restart of a stopped retention
+/// domain) of #2 §2 are open (#23).
+pub const GATE: &str = "gate-open";
 
 /// W, bits.
 pub const WORD_BITS: f64 = 32.0;
@@ -57,6 +62,43 @@ pub const REGISTERS: f64 = 31.0;
 pub const SLICE_LEVELS: f64 = 4.0;
 /// Levels of a 32-bit prefix tree.
 pub const WORD_LEVELS: f64 = 7.0;
+
+/// The [I] inputs of the composition: name and source.
+pub const ASSUMPTIONS: [(&str, &str); 9] = [
+    (
+        "levels-7/4",
+        "the 4-level #20 slice scaled by 7/4 to a 32-bit prefix tree's 7 levels, at both ends: a level count, not a bound",
+    ),
+    (
+        "held-bits",
+        "992 held bits (r1-r31 x 32) to Baseline A's 1953 flops, a proxy for Recant-Core's pipeline and control state",
+    ),
+    (
+        "adder-per-step",
+        "every data step priced as one 32-bit adder pass (XOR is cheaper; shifts and MAC are not measured)",
+    ),
+    (
+        "step-per-cycle",
+        "one PISA-T step per Recant-Core cycle, every held bit clocked each cycle",
+    ),
+    (
+        "bank-20pF",
+        "r and eta from the #18 bank sized for a 20 pF rail load (crates/recant-spice/src/bank.rs C_REF), transferred to the decks' load per step",
+    ),
+    ("bank-driver", "the bank's driver efficiency 0.5-0.8"),
+    (
+        "bank-controller",
+        "the bank's controller, 302 pJ per update every 4096 cycles",
+    ),
+    (
+        "bank-class-loads",
+        "the bank's class to rail-load mapping (the factors of params/assumed.params)",
+    ),
+    (
+        "ideal-drivers",
+        "the #20 decks' ideal drivers and stage loads, not counted",
+    ),
+];
 
 /// The inputs, by file name for the sources.
 pub struct Inputs<'a> {
@@ -71,28 +113,65 @@ pub struct Inputs<'a> {
 }
 
 /// A low–high pair.
-type Pair = (f64, f64);
+pub type Pair = (f64, f64);
+
+/// The composition's values at one pick (joules unless named otherwise).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pick {
+    /// Clock, Hz.
+    pub hz: f64,
+    /// E_cell per step.
+    pub e_cell: Pair,
+    /// Its datapath part, W·(E_slice + E_copies)·L.
+    pub e_dp: Pair,
+    /// E_hold per bit per cycle.
+    pub hold_bit: f64,
+    /// B, held bits.
+    pub bits: Pair,
+    /// E_dlv per step.
+    pub dlv: Pair,
+    /// Its datapath part.
+    pub dlv_dp: Pair,
+    /// r, C_T·V² per delivered energy.
+    pub r: Pair,
+    /// D per step, r·E_dlv.
+    pub d: Pair,
+    /// E_CMOS, per instruction, lowest and highest workload.
+    pub cmos: Pair,
+    /// E_cell at SS 125 °C over E_cell at TT 25 °C, low and high end.
+    pub hot: Pair,
+    /// The η points (rounded to 4 places): lowest locked run, main low,
+    /// main high.
+    pub eta: [f64; 3],
+    /// The slice per bit with copies, median and p90 wire.
+    pub slice: Pair,
+}
 
 fn n(x: f64) -> String {
     format!("{x:.4e}")
-}
-
-fn aj(x: f64) -> String {
-    format!("{:.1} aJ", x * 1e18)
 }
 
 fn fj(x: Pair) -> String {
     format!("{:.1}..{:.1} fJ", x.0 * 1e15, x.1 * 1e15)
 }
 
-/// The datapath row of `unit` at `hz`, `wire`, `corner` and `temp`.
+fn pj(x: Pair) -> String {
+    format!("{:.2}..{:.2} pJ", x.0 * 1e12, x.1 * 1e12)
+}
+
+/// A pair in rising order.
+fn rising(a: f64, b: f64) -> Pair {
+    (a.min(b), a.max(b))
+}
+
+/// The datapath row of `unit` at `hz`, `wire` and `corner`.
 fn dp<'t>(
     t: &'t Table,
     unit: &str,
     hz: &str,
     wire: &str,
     corner: (&str, &str),
-) -> Result<crate::measured::Row<'t>, String> {
+) -> Result<Row<'t>, String> {
     t.one(&[
         ("unit", unit),
         ("clock_hz", hz),
@@ -102,48 +181,34 @@ fn dp<'t>(
     ])
 }
 
-/// E_cell and E_dlv (joules, low and high) at `hz` and `corner`, the parts
-/// for the source text.
-fn parts(i: &Inputs, hz: &str, corner: (&str, &str)) -> Result<(Pair, Pair, String), String> {
+/// E_cell, E_dlv and their datapath parts at `hz` and `corner`, with the
+/// slice and the hold energy.
+fn parts(i: &Inputs, hz: &str, corner: (&str, &str)) -> Result<[Pair; 5], String> {
     let t = i.datapath;
     let lo = dp(t, "prefix", hz, "median", corner)?;
-    let wires = t.select(&[("unit", "prefix"), ("clock_hz", hz), ("wire", "p90")])?;
-    let hi = match wires.is_empty() {
+    let p90 = t.select(&[("unit", "prefix"), ("clock_hz", hz), ("wire", "p90")])?;
+    let hi = match p90.is_empty() {
         true => lo,
         false => dp(t, "prefix", hz, "p90", corner)?,
     };
     let rf = dp(t, "rf", hz, "median", corner)?;
-    let scale = WORD_LEVELS / SLICE_LEVELS;
-    let slice = |r: &crate::measured::Row| -> Result<f64, String> {
-        Ok(r.num("own_j")? + r.num("copies_j")?)
-    };
-    let dlv = |r: &crate::measured::Row| -> Result<f64, String> {
+    let l = WORD_LEVELS / SLICE_LEVELS;
+    let slice = |r: &Row| -> Result<f64, String> { Ok(r.num("own_j")? + r.num("copies_j")?) };
+    let dlv = |r: &Row| -> Result<f64, String> {
         let s = r.num("stages")?;
         Ok(r.num("clocks_delivered_j")? * (s + r.num("copy_stages")?) / s)
     };
     let bits = (REGISTERS * WORD_BITS, i.baseline.named_num("flops")?);
-    let dp_e = (WORD_BITS * slice(&lo)?, WORD_BITS * slice(&hi)? * scale);
-    let dp_d = (WORD_BITS * dlv(&lo)?, WORD_BITS * dlv(&hi)? * scale);
+    let e_dp = (WORD_BITS * slice(&lo)? * l, WORD_BITS * slice(&hi)? * l);
+    let d_dp = (WORD_BITS * dlv(&lo)? * l, WORD_BITS * dlv(&hi)? * l);
     let hold = (rf.num("own_j")?, rf.num("clocks_delivered_j")?);
-    let e = (dp_e.0 + bits.0 * hold.0, dp_e.1 + bits.1 * hold.0);
-    let d = (dp_d.0 + bits.0 * hold.1, dp_d.1 + bits.1 * hold.1);
-    let text = format!(
-        "slice {} (median wire) .. {} (p90 wire; = median where the pick has none) per bit with copies, \
-         × W {WORD_BITS} [× L {WORD_LEVELS}/{SLICE_LEVELS} at the high end] = {}; held bits {}..{} × hold {} \
-         per bit per cycle = {}",
-        aj(slice(&lo)?),
-        aj(slice(&hi)?),
-        fj(dp_e),
-        bits.0,
-        bits.1,
-        aj(hold.0),
-        fj((bits.0 * hold.0, bits.1 * hold.0)),
-    );
-    Ok((e, d, text))
+    let e = (e_dp.0 + bits.0 * hold.0, e_dp.1 + bits.1 * hold.0);
+    let d = (d_dp.0 + bits.0 * hold.1, d_dp.1 + bits.1 * hold.1);
+    Ok([e, d, e_dp, d_dp, (slice(&lo)?, slice(&hi)?)])
 }
 
-/// The lowest and highest of column `col` of `t`'s rows.
-fn span(t: &Table, col: &str, want: &[(&str, &str)]) -> Result<Pair, String> {
+/// The lowest and highest of column `col` of `t`'s rows matching `want`.
+pub fn span(t: &Table, col: &str, want: &[(&str, &str)]) -> Result<Pair, String> {
     let xs = t
         .select(want)?
         .iter()
@@ -158,63 +223,104 @@ fn span(t: &Table, col: &str, want: &[(&str, &str)]) -> Result<Pair, String> {
     }
 }
 
-/// The text of the set `name` at `hz`.
-pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
+/// The composition at `hz`.
+pub fn pick(i: &Inputs, hz: f64) -> Result<Pick, String> {
     let h = format!("{hz}");
-    let (e, dlv, text) = parts(i, &h, ("TT", "25"))?;
-    let (hot, _, _) = parts(i, &h, ("SS", "125"))?;
+    let [e, dlv, e_dp, dlv_dp, slice] = parts(i, &h, ("TT", "25"))?;
+    let [hot, ..] = parts(i, &h, ("SS", "125"))?;
     let pj = span(i.baseline, "pj_per_instr", &[])?;
-    let cmos = (pj.0 * 1e-12, pj.1 * 1e-12);
-    let workloads = i.baseline.rows.len();
     let r = span(i.bank, "ct_per_delivered", &[("pick_hz", &h)])?;
-    let d = (r.0 * dlv.0, r.1 * dlv.1);
     let low = span(i.bank, "eta_drive_lo", &[("pick_hz", &h)])?.0;
     let main = (
         span(i.bank, "eta_drive_lo", &[("pick_hz", &h), ("kind", "main")])?.0,
         span(i.bank, "eta_drive_hi", &[("pick_hz", &h), ("kind", "main")])?.1,
     );
+    let round = |x: f64| (x * 1e4).round() / 1e4;
+    Ok(Pick {
+        hz,
+        e_cell: e,
+        e_dp,
+        hold_bit: dp(i.datapath, "rf", &h, "median", ("TT", "25"))?.num("own_j")?,
+        bits: (REGISTERS * WORD_BITS, i.baseline.named_num("flops")?),
+        dlv,
+        dlv_dp,
+        r,
+        d: (r.0 * dlv.0, r.1 * dlv.1),
+        cmos: (pj.0 * 1e-12, pj.1 * 1e-12),
+        hot: rising(hot.0 / e.0, hot.1 / e.1),
+        eta: [round(low), round(main.0), round(main.1)],
+        slice,
+    })
+}
+
+/// What no figure of the set at `p` includes.
+pub fn omitted(p: &Pick) -> String {
+    format!(
+        "instruction fetch and decode and the control logic; the data memory beyond its [I] class cost; \
+         every corner but TT 25 °C (at SS 125 °C E_cell is {:.1}..{:.1}x); the 100 MHz pick (no bank run, no p90 pick)",
+        p.hot.0, p.hot.1
+    )
+}
+
+/// The text of the set `name` at `hz`.
+pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
+    let p = pick(i, hz)?;
+    let mhz = hz / 1e6;
     let mut etas: Vec<String> = Vec::new();
-    for x in [low, main.0, main.1] {
-        let s = format!("{x:.4}");
+    for x in p.eta {
+        let s = format!("{x}");
         if !etas.contains(&s) {
             etas.push(s);
         }
     }
-    let mhz = hz / 1e6;
+    let assumes: String = ASSUMPTIONS
+        .iter()
+        .map(|(a, s)| format!("assume  {a}  {s}\n"))
+        .collect();
+    let classes: Vec<&str> = i
+        .assumed
+        .lines()
+        .filter(|l| l.starts_with("class "))
+        .collect();
     Ok(format!(
-        "# GENERATED by recant-calibrate (crates/recant-energy/src/calibrate.rs states the composition)\n\
-         # from data/lal2_datapath.tsv, data/baseline_a.tsv, data/bank_eta.tsv and params/assumed.params;\n\
-         # do not edit: scripts/generate/all.sh regenerates it. The format: crates/recant-energy/src/params.rs.\n\n\
-         calibration  CALIBRATED  {name}  the simulation gate (#23) at the {mhz} MHz pick: E_cell, D and eta from our simulations, the class costs [I]\n\n\
-         E_cell/E_CMOS  {}..{}  [SIM on I]  one PISA-T step at {mhz} MHz, TT 25 °C: E_cell {} = {text} (#20 PR #294); \
-         over E_CMOS {:.2}..{:.2} pJ per RV32 instruction, the lowest and highest of Baseline A's {workloads} workloads \
-         (gated PicoRV32, #22 PRs #272/#276); the low end divides the low E_cell by the high E_CMOS; at SS 125 °C E_cell is {:.1}..{:.1}× this\n\n\
-         D/E_CMOS  {}..{}  [SIM on I]  the C_T·V² per step: clocks' delivered energy {} (#20 decks) × C_T·V² per delivered {:.3}..{:.3} \
-         (the #18 bank, PR #296); over the same E_CMOS\n\n\
-         eta  {}  [SIM on I]  the #18 bank at {mhz} MHz (PR #296, #142's basis): lowest locked run {low:.4} (Q models, alternating trace), \
-         main gcd runs {:.4}..{:.4} (class-cost ends, driver efficiency 0.5..0.8 [I])\n\n{}",
-        n(e.0 / cmos.1),
-        n(e.1 / cmos.0),
-        fj(e),
-        pj.0,
-        pj.1,
-        hot.0 / e.0,
-        hot.1 / e.1,
-        n(d.0 / cmos.1),
-        n(d.1 / cmos.0),
-        fj(dlv),
-        r.0,
-        r.1,
+        "# GENERATED from data/lal2_datapath.tsv, data/baseline_a.tsv, data/bank_eta.tsv and params/assumed.params\n\
+         # by recant-calibrate (crates/recant-energy/src/calibrate.rs states the composition); do not edit:\n\
+         # scripts/generate/all.sh regenerates it. The format: crates/recant-energy/src/params.rs.\n\n\
+         calibration  UNCALIBRATED  {name}  {GATE}  stage 2 of the simulation gate (#23) at the {mhz} MHz pick: E_cell, D and eta from our simulations; \
+         UNCALIBRATED until the gate closes (#24), its criteria 3 and 4 being open\n\n\
+         E_cell/E_CMOS  {}..{}  [SIM on I]  one PISA-T step at {mhz} MHz, TT 25 °C: E_cell {} = slice {:.1} aJ (median wire) .. {:.1} aJ \
+         (p90 wire; = median where the pick has none) per bit with copies x W {WORD_BITS} x L {WORD_LEVELS}/{SLICE_LEVELS} = {}; held bits {}..{} \
+         x hold {:.1} aJ per bit per cycle = {} (#20 PR #294); over E_CMOS {:.2}..{:.2} pJ per RV32 instruction, the lowest and highest of \
+         Baseline A's {} workloads (gated PicoRV32 at 500 MHz, #22 PRs #277/#279); the low end divides the low E_cell by the high E_CMOS\n\n\
+         D/E_CMOS  {}..{}  [SIM on I]  the C_T·V² per step: clocks' delivered energy {} (#20 decks) x C_T·V² per delivered {:.3}..{:.3} \
+         (the #18 bank, PR #296, sized for 20 pF: assume bank-20pF) = {}; over the same E_CMOS\n\n\
+         eta  {}  [SIM on I]  the #18 bank at {mhz} MHz (PR #296, #142's basis): lowest locked run {} (Q models, alternating trace), \
+         main gcd runs {}..{} (class-cost ends, driver efficiency 0.5..0.8 [I])\n\n\
+         omitted  {}\n\n{assumes}\n{}\n",
+        n(p.e_cell.0 / p.cmos.1),
+        n(p.e_cell.1 / p.cmos.0),
+        fj(p.e_cell),
+        p.slice.0 * 1e18,
+        p.slice.1 * 1e18,
+        fj(p.e_dp),
+        p.bits.0,
+        p.bits.1,
+        p.hold_bit * 1e18,
+        fj((p.bits.0 * p.hold_bit, p.bits.1 * p.hold_bit)),
+        p.cmos.0 * 1e12,
+        p.cmos.1 * 1e12,
+        i.baseline.rows.len(),
+        n(p.d.0 / p.cmos.1),
+        n(p.d.1 / p.cmos.0),
+        fj(p.dlv),
+        p.r.0,
+        p.r.1,
+        pj(p.d),
         etas.join(","),
-        main.0,
-        main.1,
-        i.assumed
-            .lines()
-            .filter(|l| l.starts_with("class "))
-            .map(|l| format!("{l}\n\n"))
-            .collect::<String>()
-            .trim_end()
-            .to_string()
-            + "\n",
+        p.eta[0],
+        p.eta[1],
+        p.eta[2],
+        omitted(&p),
+        classes.join("\n\n"),
     ))
 }

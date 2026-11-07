@@ -70,15 +70,17 @@ fn chacha_quarter_round_is_tier_a() {
     assert!(pf.iter().all(|f| f.sites.is_empty()), "Tier A has no sites");
 }
 
-/// sum_loop.rc: 10 data operations and 156 PISA-T control steps. At
-/// PISA-T `main` is not Tier A, and its two most costly lines are the
+/// sum_loop.rc: 10 data operations and 156 PISA-T control steps. With
+/// control steps priced as CMOS instructions (params/assumed.params, the
+/// upper bound), `main` is Tier B at R-MIR (21 control steps against
+/// N_CMOS 10) and not Tier A at PISA-T, and its two most costly lines are the
 /// loop's `until` and `from` lines, as loop control. At R-MIR every line
 /// has the steps the lowering's map gives it.
 #[test]
 fn sum_loop_is_control_dominated_at_its_loop_lines() {
     let (a, src) = first_line("sum_loop.rc");
     let t = tiers(&a, "main");
-    assert_eq!(t[0], Tier::A, "R-MIR: 10 data operations, 21 control");
+    assert_eq!(t[0], Tier::B, "R-MIR: 10 data operations, 21 control");
     assert!(matches!(t[1], Tier::B | Tier::Depends), "PISA-T: {t:?}");
     let p = default_set();
     let pf = procs(&a, &a.pisa, &a.profile.pisa, &p, &DEFAULT);
@@ -274,7 +276,8 @@ fn attribution_adds_up_to_the_profile() {
 
 /// The JSON schema (src/analyze_json.rs) of sum_loop.rc: the binary
 /// prints the library's analysis; the keys come in the schema's order;
-/// every figure says CALIBRATED with the default set's name; and `--lift` without `--cmos-ops` is
+/// every figure says UNCALIBRATED with the default set's name and the
+/// gate's state; and `--lift` without `--cmos-ops` is
 /// a usage error.
 #[test]
 fn json_schema() {
@@ -287,7 +290,7 @@ fn json_schema() {
     let keys = [
         "{\"schema\":",
         SCHEMA,
-        "\"calibration\":\"CALIBRATED\",\"set\":\"stage2-10MHz\"",
+        "\"calibration\":\"UNCALIBRATED\",\"set\":\"stage2-10MHz\",\"gate\":\"open\",\"omitted\":\"instruction fetch",
         "\"file\":",
         "\"lift\":null",
         "\"params\":",
@@ -298,15 +301,16 @@ fn json_schema() {
         "\"stopped\":null,\"procs\":[",
         "{\"name\":\"main\",\"own\":{",
         "\"inclusive\":{",
-        "\"figure\":{\"calibration\":\"CALIBRATED\",\"assumed\":[\"class forward\",\"class control\"],\"n_cmos\":10,",
-        "\"why_none\":null,\"tier\":\"A\",\"m_low\":",
+        "\"figure\":{\"calibration\":\"UNCALIBRATED\",\"assumed\":[\"class forward\",\"class control\",\"assume levels-7/4\",",
+        "\"n_cmos\":10,",
+        "\"why_none\":null,\"tier\":\"B\",\"m_low\":",
         "\"m_high\":",
-        "\"sites\":[]",
+        "\"sites\":[{\"line\":",
         "{\"name\":\"unused\"",
         "\"figure\":null,\"why_none\":\"N_CMOS is 0",
         "\"tier\":null",
         "\"pisa\":{\"totals\":{\"forward\":10,\"uncompute\":0,\"burn\":0,\"park\":0,\"memory\":0,\"control\":156}",
-        "\"tier\":\"depends\"",
+        "\"tier\":\"B\"",
         "\"sites\":[{\"line\":",
         "\"text\":\"until x0 == x2\",\"rust\":null,\"kind\":\"loop control\",\"counts\":{",
         "\"cost\":[{\"eta\":0.9457,\"ratio\":[",

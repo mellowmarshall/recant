@@ -1,15 +1,16 @@
 //! The energy cost model (issue #262, part of #24; #142's reference
 //! design): a real program's measured step counts, by class, turned into
 //! an energy figure against CMOS, every input tagged by its source. A
-//! figure is labelled by its parameter set: CALIBRATED only when the set's
-//! model inputs (E_cell, D, η) come from our simulations (the simulation
-//! gate, #23), and every label lists the [I] inputs that still carry the
-//! figure ([`label`]).
+//! figure is labelled by its parameter set ([`label`]): UNCALIBRATED until
+//! the simulation gate (#23) closes (#24's rule), whether or not the set's
+//! model inputs (E_cell, D, η) come from our simulations; the label says
+//! which, and lists the [I] inputs (class costs and composition
+//! assumptions) that carry the figure.
 //!
 //! This doc is the one statement of the model. The parameter set and its
 //! format are in [`params`]; the default set is the generated data file
 //! `params/stage2_10mhz.params` ([`DEFAULT`]; [`calibrate`] states how the
-//! calibrated sets are computed from the measured tables, [`measured`]).
+//! stage-2 sets are computed from the measured tables, [`measured`]).
 //! The counts come from
 //! `recant profile` (crates/recant-cli/src/profile.rs defines the
 //! classes), which prints the figures (`--energy`).
@@ -57,12 +58,13 @@
 //! names each such input.
 
 pub mod calibrate;
+pub mod headline;
 pub mod measured;
 pub mod params;
 
 pub use params::{Base, CALIBRATED, Calibration, Cost, Params, Tag, UNCALIBRATED, Value, parse};
 
-/// The default parameter set: the calibrated set at the 10 MHz pick.
+/// The default parameter set: the stage-2 set at the 10 MHz pick (UNCALIBRATED, gate open).
 pub const DEFAULT: &str = include_str!("../params/stage2_10mhz.params");
 
 /// Where the default parameter set is, for the outputs.
@@ -226,7 +228,8 @@ pub fn estimate(
         .map(|(c, _)| *c)
         .collect();
     let mut carried_by = Vec::new();
-    if stepped.iter().any(|c| c.base == Base::Rev) {
+    let rev = stepped.iter().any(|c| c.base == Base::Rev);
+    if rev {
         for (name, v) in [
             (params::E_CELL, &p.e_cell),
             (params::D, &p.d),
@@ -242,6 +245,12 @@ pub fn estimate(
         name: format!("class {}", c.class),
         tag: c.k.tag,
     }));
+    if rev {
+        carried_by.extend(p.assumptions.iter().map(|(n, _)| Carrier {
+            name: format!("assume {n}"),
+            tag: Tag::I,
+        }));
+    }
     let sim_only = carried_by
         .iter()
         .filter(|c| matches!(c.tag, Tag::Sim | Tag::SimOnI))
@@ -267,14 +276,18 @@ pub fn assumed() -> Vec<Cost> {
     params::classes(ASSUMED).unwrap_or_else(|e| panic!("params/assumed.params: {e}"))
 }
 
-/// The inputs carrying `e` that are [I]: the ones no simulation measures.
+/// The inputs carrying `e` that are [I]: the ones no simulation measures
+/// (class costs and the set's `assume` lines).
 pub fn assumed_inputs(e: &Estimate) -> Vec<&str> {
     let i = e.carried_by.iter().filter(|c| c.tag == Tag::I);
     i.map(|c| c.name.as_str()).collect()
 }
 
-/// The label of a figure of `e` under `p`: `CALIBRATED (NAME)` or
-/// `UNCALIBRATED (NAME)`, then the [I] inputs that carry it.
+/// The label of a figure of `e` under `p`, e.g. `UNCALIBRATED
+/// (stage2-10MHz, sim inputs; gate open); [I]: ...`: the set's word and
+/// name, whether its model inputs (E_cell, D, η) all come from our
+/// simulation, whether the gate is open, then the [I] inputs that carry
+/// the figure.
 pub fn label(p: &Params, e: &Estimate) -> String {
     let c = &p.calibration;
     let word = if c.calibrated {
@@ -282,8 +295,19 @@ pub fn label(p: &Params, e: &Estimate) -> String {
     } else {
         UNCALIBRATED
     };
+    let sim = |v: &Value| matches!(v.tag, Tag::Sim | Tag::SimOnI);
+    let inputs = match [&p.e_cell, &p.d, &p.eta.1].into_iter().all(sim) {
+        true => "sim inputs",
+        false => "assumed inputs",
+    };
+    let gate = if c.gate_closed {
+        "gate closed"
+    } else {
+        "gate open"
+    };
+    let head = format!("{word} ({}, {inputs}; {gate})", c.name);
     match assumed_inputs(e).as_slice() {
-        [] => format!("{word} ({}); no [I] input", c.name),
-        xs => format!("{word} ({}); [I]: {}", c.name, xs.join(", ")),
+        [] => format!("{head}; no [I] input"),
+        xs => format!("{head}; [I]: {}", xs.join(", ")),
     }
 }

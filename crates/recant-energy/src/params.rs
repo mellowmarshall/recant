@@ -2,7 +2,9 @@
 //! One value per line; `#` starts a comment line; blank lines are skipped:
 //!
 //! ```text
-//! calibration    CALIBRATED|UNCALIBRATED  NAME  SOURCE   (NAME has no spaces)
+//! calibration    CALIBRATED|UNCALIBRATED  NAME  gate-open|gate-closed  SOURCE
+//! assume         NAME  SOURCE        an [I] input of the set's composition (any number)
+//! omitted        SOURCE              what no figure of the set includes (at most one)
 //! E_cell/E_CMOS  LO..HI | X   [TAG]  SOURCE
 //! D/E_CMOS       LO..HI | X   [TAG]  SOURCE
 //! eta            X,X,...      [TAG]  SOURCE      the η points, each in (0, 1]
@@ -12,8 +14,10 @@
 //! TAG is one of [`Tag`]'s names (a name may hold spaces: `[SIM on I]`)
 //! and SOURCE is the rest of the line; both are required, so no value is a
 //! hidden constant, and a SOURCE does not start with a second tag. A set
-//! may say CALIBRATED only if none of E_cell, D and η is [I], [P] or [S]:
-//! each of the three must come from our simulation ([SIM] or [SIM on I]). A range's low end is at most its high end;
+//! may say CALIBRATED only if the simulation gate (#23) is closed
+//! (`gate-closed`; #24's rule: until then every result is UNCALIBRATED)
+//! and none of E_cell, D and η is [I], [P] or [S]: each of the three must
+//! come from our simulation ([SIM] or [SIM on I]). NAME has no spaces. A range's low end is at most its high end;
 //! every value is finite and not negative, with digits at both ends. Each
 //! name and each η point is given once, and the three model inputs must
 //! all be there.
@@ -99,6 +103,8 @@ pub struct Calibration {
     pub calibrated: bool,
     /// The set's name, e.g. `stage2-10MHz`.
     pub name: String,
+    /// Whether the simulation gate was closed when the set was made.
+    pub gate_closed: bool,
     /// Where the set comes from.
     pub source: String,
 }
@@ -108,6 +114,11 @@ pub struct Calibration {
 pub struct Params {
     /// What the set says of itself.
     pub calibration: Calibration,
+    /// The [I] inputs of the set's composition (`assume` lines): name and
+    /// source.
+    pub assumptions: Vec<(String, String)>,
+    /// What no figure of the set includes (the `omitted` line).
+    pub omitted: Option<String>,
     /// E_cell/E_CMOS: the cell's own loss per operation.
     pub e_cell: Value,
     /// D/E_CMOS: the energy the clock circulates per operation.
@@ -131,6 +142,10 @@ pub const CALIBRATION: &str = "calibration";
 pub const CALIBRATED: &str = "CALIBRATED";
 /// The label of a set that is not calibrated.
 pub const UNCALIBRATED: &str = "UNCALIBRATED";
+/// The name of an assumption line.
+pub const ASSUME: &str = "assume";
+/// The name of the omitted line.
+pub const OMITTED: &str = "omitted";
 
 /// A number: finite and not negative, its digits at both ends (so
 /// `0.01...5` is not read as `0.01..0.5`).
@@ -267,15 +282,26 @@ pub fn classes(text: &str) -> Result<Vec<Cost>, String> {
 
 /// One `calibration` line.
 fn calibration(line: &str) -> Result<Calibration, String> {
-    let (w, source) = split(line, 3)?;
+    let (w, source) = split(line, 4)?;
     let calibrated = match w[1] {
         CALIBRATED => true,
         UNCALIBRATED => false,
         x => return Err(format!("`{x}`: {CALIBRATED} or {UNCALIBRATED}")),
     };
+    let gate_closed = match w[3] {
+        "gate-closed" => true,
+        "gate-open" => false,
+        x => return Err(format!("`{x}`: gate-open or gate-closed")),
+    };
+    if calibrated && !gate_closed {
+        return Err(format!(
+            "a {CALIBRATED} set needs the simulation gate closed (#24): this one says gate-open"
+        ));
+    }
     Ok(Calibration {
         calibrated,
         name: w[2].to_string(),
+        gate_closed,
         source: source.to_string(),
     })
 }
@@ -283,6 +309,8 @@ fn calibration(line: &str) -> Result<Calibration, String> {
 /// Read a parameter set (the module doc states the format).
 pub fn parse(text: &str) -> Result<Params, String> {
     let (mut e_cell, mut d, mut eta, mut cal) = (None, None, None, None);
+    let (mut assumptions, mut omitted): (Vec<(String, String)>, Option<String>) =
+        (Vec::new(), None);
     let mut costs: Vec<Cost> = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let at = |e: String| format!("line {}: {e}", n + 1);
@@ -293,6 +321,19 @@ pub fn parse(text: &str) -> Result<Params, String> {
         let name = t.split_whitespace().next().unwrap_or_default();
         let twice = || at(format!("`{name}` is given twice"));
         match name {
+            ASSUME => {
+                let (w, source) = split(t, 2).map_err(at)?;
+                if assumptions.iter().any(|(n, _)| n == w[1]) {
+                    return Err(at(format!("assumption `{}` is given twice", w[1])));
+                }
+                assumptions.push((w[1].to_string(), source.to_string()));
+            }
+            OMITTED => {
+                if omitted.is_some() {
+                    return Err(twice());
+                }
+                omitted = Some(split(t, 1).map_err(at)?.1.to_string());
+            }
             CALIBRATION => {
                 if cal.is_some() {
                     return Err(twice());
@@ -331,6 +372,8 @@ pub fn parse(text: &str) -> Result<Params, String> {
     let need = |name: &str| format!("no `{name}` line");
     let p = Params {
         calibration: cal.ok_or_else(|| need(CALIBRATION))?,
+        assumptions,
+        omitted,
         e_cell: e_cell.ok_or_else(|| need(E_CELL))?,
         d: d.ok_or_else(|| need(D))?,
         eta: eta.ok_or_else(|| need(ETA))?,

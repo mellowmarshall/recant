@@ -84,13 +84,17 @@ pub fn window_of(
         .ok_or("no tracking check for these clocks".into())
 }
 
-/// Simulate `cell` at `t` on bench `b`: the outcome and its window value.
-pub fn simulate(b: &Bench, cell: Cell, t: &Timing) -> Result<(Outcome, f64), String> {
+/// Simulate `cell` at `t` on bench `b`: the outcome, its window value and
+/// the adiabatic rule over the window ([`s2lal_checks::adiabatic_rule`]).
+pub fn simulate(b: &Bench, cell: Cell, t: &Timing) -> Result<(Outcome, f64, f64), String> {
     let s = b.setup.with_fanout(Fanout::Buffer);
     let d = s2lal_bench::deck(&s, cell, t, false, false);
     let (o, tab) = s2lal_bench::run_deck_with(b.tools(), &s, cell, t, &d, &[])?;
     let w = window_of(&tab, s.family, cell, t, &d.pattern)?;
-    Ok((o, w))
+    let ops = d.pattern.len();
+    let from = window_from(ops, t);
+    let rule = s2lal_checks::adiabatic_rule(&tab, s.family, cell, t, 2 * ops, from)?;
+    Ok((o, w, rule))
 }
 
 /// The window value of a cached outcome when its whole-run worst point
@@ -116,7 +120,12 @@ pub struct Job<'a> {
     pub timing: Timing,
 }
 
-fn run_of(j: &Job, outcome: Option<Outcome>, window: Option<f64>, error: Option<String>) -> Run {
+fn run_of(
+    j: &Job,
+    outcome: Option<Outcome>,
+    (window, rule): (Option<f64>, Option<f64>),
+    error: Option<String>,
+) -> Run {
     Run {
         cell: j.cell,
         flavor: j.flavor,
@@ -124,6 +133,7 @@ fn run_of(j: &Job, outcome: Option<Outcome>, window: Option<f64>, error: Option<
         timing: j.timing,
         outcome,
         window,
+        rule,
         error,
     }
 }
@@ -140,7 +150,7 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
         let k = key(j.cell, j.flavor, j.cond, &j.timing);
         let wk = format!("window {k}");
         if let Some(e) = cache.error(&k) {
-            out[i] = Some(run_of(j, None, None, Some(e)));
+            out[i] = Some(run_of(j, None, (None, None), Some(e)));
             continue;
         }
         let o = cache.outcome(&k, absent).ok();
@@ -154,7 +164,11 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
                 if !cache.frozen() {
                     cache.numbers(&wk, || Ok(vec![w]))?;
                 }
-                out[i] = Some(run_of(j, Some(o), Some(w), None));
+                let rule = cache
+                    .numbers(&format!("rule {k}"), absent)
+                    .ok()
+                    .map(|v| v[0]);
+                out[i] = Some(run_of(j, Some(o), (Some(w), rule), None));
             }
             _ => todo.push(i),
         }
@@ -185,21 +199,22 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
             let j = &jobs[i];
             let k = key(j.cell, j.flavor, j.cond, &j.timing);
             out[i] = Some(match r {
-                Ok((o, w)) => {
+                Ok((o, w, rule)) => {
                     log(&format!(
-                        "{k}: {:.4} aJ, swing {:.4}, track {:?}, window {w:.4}",
+                        "{k}: {:.4} aJ, swing {:.4}, track {:?}, window {w:.4}, rule {rule:.4}",
                         o.per_op() * 1e18,
                         o.swing_error,
                         o.track.as_ref().map(|x| x.0)
                     ));
                     let o = cache.outcome(&k, || Ok(o))?;
                     cache.numbers(&format!("window {k}"), || Ok(vec![w]))?;
-                    run_of(j, Some(o), Some(w), None)
+                    cache.numbers(&format!("rule {k}"), || Ok(vec![rule]))?;
+                    run_of(j, Some(o), (Some(w), Some(rule)), None)
                 }
                 Err(e) => {
                     log(&format!("{k}: ERROR {}", e.lines().next().unwrap_or("")));
                     cache.put_error(&k, &e)?;
-                    run_of(j, None, None, cache.error(&k))
+                    run_of(j, None, (None, None), cache.error(&k))
                 }
             });
         }

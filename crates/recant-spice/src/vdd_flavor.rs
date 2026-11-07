@@ -30,8 +30,7 @@
 //! its stored symbol is valid for ticks 1–5 of each cycle, and the ideal
 //! drivers write its inputs again every cycle, so the bit lives in the
 //! drivers, not in the pair. A real 2LAL store is a recirculating ring of
-//! such stages; its cost per bit is a multiple of this pair's, plus the
-//! stages that regenerate the bit. That ring is not built here (open).
+//! such stages, measured in #274 ([`crate::lal2_ring`]).
 //! The bench cannot stop the clocks at a level, so a clock-stopped hold
 //! is not measured either.
 //!

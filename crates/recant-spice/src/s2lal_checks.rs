@@ -84,21 +84,63 @@ pub fn rails(tab: &Table, t: &Timing, cycles: usize) -> Result<(), String> {
 
 /// The expected active-high rail of an output symbol of `cell` that is
 /// active in the cycles `c` where `active[c]`, at time `x`: the activation
-/// clock `φ̂_1` over its pulse (ticks 1–5 of the cycle), or for the latch the
-/// Fig. 7 signal `S_1` (rising with `φ̂_1`, falling with `φ̂_3`).
+/// clock `φ̂_1` over the whole of its pulse (the half cycle on each side of
+/// its peak), or for the latch the Fig. 7 signal `S_1` (rising with `φ̂_1`,
+/// falling with `φ̂_3`). Both follow the clocks' own edges, so a harmonic
+/// bank's wave is expected where it is, not cut at the trapezoid's ticks
+/// (issue #274 review: a step at the tick edge read the bank's level there
+/// as a deviation).
 pub fn expected_hat(cell: Cell, t: &Timing, active: &[bool], x: f64) -> f64 {
     if cell == Cell::Latch {
         return t.data_hat(ACT + 1, active, x);
     }
-    let (lo, hi) = (ACT as f64 * t.tick(), (ACT + 5) as f64 * t.tick());
-    let c = (x / t.cycle()).floor();
-    let tau = x - c * t.cycle();
+    let half = 0.5 * t.cycle();
+    let c = ((x - t.peak(ACT) + half) / t.cycle()).floor();
     let on = c >= 0.0 && active.get(c as usize).copied().unwrap_or(false);
-    if on && tau >= lo && tau <= hi {
-        t.hat_at(ACT, x)
-    } else {
-        0.0
+    if on { t.hat_at(ACT, x) } else { 0.0 }
+}
+
+/// The adiabatic rule on the waveforms of a cell run (issue #274): the
+/// worst distance (fraction of `Vdd`) of a driven input wire, or of a 2LAL
+/// helper clamp, from the nearer rail while the clock of the stage it
+/// gates ramps (ticks `a` and `a + 4`, sampled at 5%, 50% and 95% of the
+/// ramp), from time `from` on. With the trapezoid every gate stands still
+/// then; with a harmonic bank whose edges spread, a real overlap shows.
+pub fn adiabatic_rule(
+    tab: &Table,
+    fam: Family,
+    cell: Cell,
+    t: &Timing,
+    cycles: usize,
+    from: f64,
+) -> Result<f64, String> {
+    let time = col(tab, "time")?;
+    let mut gates: Vec<(String, usize)> = Vec::new();
+    for inp in cell.inputs() {
+        for l in 0..2u8 {
+            gates.extend(fam.wires(inp.name, l).into_iter().map(|w| (w.0, inp.phase)));
+        }
     }
+    if !fam.quad() {
+        gates.extend(cell.stages().iter().map(|&a| (lal2::clamp(a), a)));
+    }
+    let mut worst = 0.0f64;
+    for (node, a) in gates {
+        let v = col(tab, &format!("v({node})"))?;
+        for c in 0..cycles {
+            for tick in [a, a + TICKS / 2] {
+                for f in [0.05, 0.5, 0.95] {
+                    let x = c as f64 * t.cycle() + (tick % TICKS) as f64 * t.tick() + f * t.ramp;
+                    if x < from {
+                        continue;
+                    }
+                    let y = energy::interp(time, v, x);
+                    worst = worst.max(y.abs().min((y - t.vdd).abs()) / t.vdd);
+                }
+            }
+        }
+    }
+    Ok(worst)
 }
 
 /// For each output rail of `cell`: its node, whether it is active-high, and
@@ -124,7 +166,9 @@ fn output_rails(
 }
 
 /// Worst deviation (fraction of `Vdd`) of an output rail from its logic
-/// level at the sample times of every cycle, and where.
+/// level at the sample times of every cycle, and where. The level is the
+/// expected waveform there ([`expected_hat`]): `Vdd` or 0 with the
+/// trapezoid, the bank's own level with a harmonic clock.
 pub fn swing(
     tab: &Table,
     fam: Family,
@@ -144,12 +188,15 @@ pub fn swing(
                 .iter()
                 .map(|s| (s, on))
                 .chain(inactive.iter().map(|s| (s, false)));
-            for (s, high) in times {
+            for (s, _) in times {
                 let x = c as f64 * t.cycle() + s;
                 if x > end {
                     continue;
                 }
-                let level = if high == is_hat { t.vdd } else { 0.0 };
+                // the expected waveform there: Vdd or 0 for the trapezoid;
+                // a harmonic bank's own level (issue #274 review)
+                let want = expected_hat(cell, t, &active, x);
+                let level = if is_hat { want } else { t.vdd - want };
                 let got = energy::interp(time, v, x);
                 let e = (got - level).abs() / t.vdd;
                 if e > worst {
@@ -312,6 +359,29 @@ mod tests {
             win.0 < 1e-3 && track_time(&win.1).unwrap() >= from,
             "{win:?}"
         );
+    }
+
+    #[test]
+    fn expected_output_follows_the_bank_edges() {
+        // with a harmonic bank the clock is above 0 at the start of its
+        // rising tick: the expected output of an active cycle is the clock
+        // there, of an inactive one 0
+        let b = crate::harmonic::Bank::lanczos(9);
+        let t = Timing::new(0.5, 1e-8).with_shape(Shape::Harmonic(b));
+        let at = ACT as f64 * t.tick();
+        let clk = t.hat_at(ACT, at);
+        assert!(clk > 0.01, "{clk}");
+        let e = expected_hat(Cell::Buffer, &t, &[true, false], at);
+        assert!((e - clk).abs() < 1e-15);
+        assert_eq!(expected_hat(Cell::Buffer, &t, &[false, true], at), 0.0);
+        // before the trapezoid's rising tick the bank already rises
+        let early = (ACT as f64 - 0.2) * t.tick();
+        let rising = t.hat_at(ACT, early);
+        assert!(rising > 1e-3, "{rising}");
+        assert!((expected_hat(Cell::Buffer, &t, &[true, false], early) - rising).abs() < 1e-15);
+        // the next cycle's pulse belongs to cycle 1
+        let x = at + t.cycle();
+        assert!((expected_hat(Cell::Buffer, &t, &[false, true], x) - clk).abs() < 1e-15);
     }
 
     #[test]

@@ -10,9 +10,13 @@
 //! before its droop step, skipped once a finished CSWAP run of the point
 //! misses the margin). **Clocked
 //! latch pair:** the latch alone at [`LATCH_RAMP`]. **At the picks:** the
-//! DC leakage at TT 25 °C, and the datapath cells once with the harmonic
-//! clock of #269 ([`HARMONIC_ORDER`], plain bank) at [`HARMONIC_CONDS`],
-//! as a check of the trapezoid results (the waveform loss itself is #269's).
+//! DC leakage at TT 25 °C. **With the harmonic clocks** (issue #274): the
+//! same rule and candidate stage once per bank of [`harmonic_banks`] (the
+//! N = 9 banks of #269, plain and Lanczos-windowed), starting from the
+//! trapezoid grid's rank order, so a pick that fails with a bank is
+//! replaced by the next point that passes with it; the trapezoid pick's
+//! whole run set (every cell, condition and the droop step) is run first
+//! with each bank, with no early stop.
 //!
 //! [`Selection`] splits the work across processes: the grid by flavor,
 //! then the candidates by clock (each clock's choices depend only on the
@@ -29,22 +33,19 @@ use crate::s2lal_leakage;
 use crate::vdd_flavor::{self as vf, Cond, FLAVORS, LATCH_RAMP};
 use crate::vdd_flavor_pick::{self as pick, Pick};
 use crate::vdd_flavor_results::Results;
-use crate::vdd_flavor_runs::{Job, Log, run_jobs};
+use crate::vdd_flavor_runs::{Job, Log, WORKERS, run_jobs};
 
 /// Most candidates tried per clock before the sweep gives up on a pick.
 pub const CANDIDATES: usize = 6;
 
-/// The order of the plain harmonic bank of the check at the picks.
+/// The order of the harmonic banks of the margin check (#269's N = 9).
 pub const HARMONIC_ORDER: usize = 9;
 
-/// The conditions of the harmonic check: typical and the weakest T-gate.
-pub const HARMONIC_CONDS: [Cond; 2] = [
-    Cond::TYPICAL,
-    Cond {
-        corner: "SS",
-        temp: -40.0,
-    },
-];
+/// The banks the datapath picks are re-checked with (issue #274): plain
+/// and Lanczos-windowed, both of order [`HARMONIC_ORDER`].
+pub fn harmonic_banks() -> [Bank; 2] {
+    [Bank::ideal(HARMONIC_ORDER), Bank::lanczos(HARMONIC_ORDER)]
+}
 
 /// What one process runs.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,15 +54,12 @@ pub enum Selection {
     Grid(Vec<Flavor>),
     /// The grid (from the cache) and the candidates of these pick ramps
     /// (the latch pair goes with [`LATCH_RAMP`]); with `false`, without the
-    /// CSWAP (the picks are then provisional: [`pick::provisional`]).
-    Ramps(Vec<f64>, bool),
+    /// CSWAP (the picks are then provisional: [`pick::provisional`]); the
+    /// harmonic stage with the bank of [`harmonic_banks`] at this index
+    /// only (`None`: every bank), so two processes can share one pick.
+    Ramps(Vec<f64>, bool, Option<usize>),
     /// Everything.
     All,
-}
-
-/// The harmonic clocks of the check at `vdd` and `ramp`.
-pub fn harmonic(vdd: f64, ramp: f64) -> Timing {
-    Timing::new(vdd, ramp).with_shape(Shape::Harmonic(Bank::ideal(HARMONIC_ORDER)))
 }
 
 /// Run `cells` of flavor `f` at `vdd` (and one supply step below, if
@@ -100,27 +98,61 @@ fn fill(
     Ok(())
 }
 
-fn with_droop(vdd: f64) -> Vec<f64> {
-    [Some(vdd), pick::below(vdd)]
-        .into_iter()
-        .flatten()
-        .collect()
-}
-
-/// Whether a finished run of `cell` at (`f`, `vdd`, `ramp`) already uses
-/// more than the margin, so the point cannot pass.
-fn misses(r: &Results, cell: Cell, f: Flavor, vdd: f64, ramp: f64) -> bool {
+/// Whether a finished run of `cell` at (`f`, `vdd`, `ramp`) with clock
+/// `shape` already uses more than `limit` of the tolerances, so the point
+/// cannot pass.
+fn misses(
+    r: &Results,
+    shape: &Shape,
+    cell: Cell,
+    f: Flavor,
+    vdd: f64,
+    ramp: f64,
+    limit: f64,
+) -> bool {
+    let t = pick::clocks(vdd, ramp, shape);
     Cond::all()
         .into_iter()
-        .filter_map(|c| r.run(cell, f, c, vdd, ramp))
-        .any(|x| x.outcome.is_some() && pick::used(Some(x)) > pick::MARGIN)
+        .filter_map(|c| r.run_with(cell, f, c, &t))
+        .any(|x| x.outcome.is_some() && pick::used(Some(x)) > limit)
 }
 
-/// Complete the candidates of `cells` at `ramp` until one passes.
+/// Run `cell` at (`f`, `vdd`, `ramp`) with clock `shape` at every
+/// condition, [`WORKERS`] conditions at a time, while no finished run
+/// uses more than `limit`; whether none does.
+#[allow(clippy::too_many_arguments)]
+fn fill_until(
+    tools: &Path,
+    cache: &mut Cache,
+    r: &mut Results,
+    shape: &Shape,
+    (f, vdd, ramp): (Flavor, f64, f64),
+    cell: Cell,
+    limit: f64,
+    log: Log,
+) -> Result<bool, String> {
+    let t = |v: f64| pick::clocks(v, ramp, shape);
+    for conds in Cond::all().chunks(WORKERS) {
+        if misses(r, shape, cell, f, vdd, ramp, limit) {
+            return Ok(false);
+        }
+        fill(tools, cache, r, f, &[vdd], conds, &[cell], &t, log)?;
+    }
+    Ok(!misses(r, shape, cell, f, vdd, ramp, limit))
+}
+
+/// Complete the candidates of `cells` at `ramp` with clock `shape` until
+/// one passes: per candidate in the grid's rank order, the cheap cells at
+/// the point (within [`pick::MARGIN`]) and at its droop step (within the
+/// plain tolerance), then the CSWAP the same way if the cheap cells are
+/// eligible; each run set stops at the first finished run beyond its
+/// limit.
+#[allow(clippy::too_many_arguments)]
 fn candidates(
     tools: &Path,
     cache: &mut Cache,
     r: &mut Results,
+    shape: &Shape,
     cells: &[Cell],
     ramp: f64,
     cswap: bool,
@@ -132,30 +164,35 @@ fn candidates(
     };
     let cells = if last.is_some() { cells } else { cheap };
     let all = Cond::all();
-    let trap = |v: f64| Timing::new(v, ramp);
     for (f, vdd) in pick::candidates(r, &cells[..1], ramp)
         .into_iter()
         .take(CANDIDATES)
     {
-        let vdds = with_droop(vdd);
-        fill(tools, cache, r, f, &vdds, &all, cheap, &trap, log)?;
-        if let Some(c) = last
-            && pick::eligible(r, cheap, &all, f, vdd, ramp)
-        {
-            // the point first, then its droop step, each only while no
-            // finished run of the point already misses the margin
-            for v in &vdds {
-                if misses(r, c, f, vdd, ramp) {
-                    break;
+        let steps: Vec<(f64, f64)> = [
+            Some((vdd, pick::MARGIN)),
+            pick::below(vdd).map(|v| (v, 1.0)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let groups = [cheap, last.as_slice()];
+        'point: for (k, group) in groups.iter().enumerate() {
+            if k > 0 && !pick::eligible(r, shape, cheap, &all, f, vdd, ramp) {
+                break;
+            }
+            for &(v, limit) in &steps {
+                for &cell in group.iter() {
+                    if !fill_until(tools, cache, r, shape, (f, v, ramp), cell, limit, log)? {
+                        break 'point;
+                    }
                 }
-                fill(tools, cache, r, f, &[*v], &all, &[c], &trap, log)?;
             }
         }
-        if let Some(p) = pick::best(r, cells, ramp) {
+        if let Some(p) = pick::best(r, shape, cells, ramp) {
             return Ok(Some(p));
         }
     }
-    Ok(pick::best(r, cells, ramp))
+    Ok(pick::best(r, shape, cells, ramp))
 }
 
 /// The leakage of `cell` at the pick `p`, TT 25 °C, into `r`.
@@ -196,32 +233,75 @@ pub fn run_all(
     }
     let (ramps, cswap) = match sel {
         Selection::Grid(_) => return Ok(r),
-        Selection::Ramps(rs, cswap) => (rs.clone(), *cswap),
+        Selection::Ramps(rs, cswap, _) => (rs.clone(), *cswap),
         Selection::All => (pick::PICK_RAMPS.to_vec(), true),
     };
     for &ramp in pick::PICK_RAMPS.iter().filter(|x| ramps.contains(x)) {
         let cells = &pick::DATAPATH_CELLS;
-        candidates(tools, cache, &mut r, cells, ramp, cswap, log)?;
+        candidates(
+            tools,
+            cache,
+            &mut r,
+            &Shape::Trapezoid,
+            cells,
+            ramp,
+            cswap,
+            log,
+        )?;
         let Some(p) = pick::datapath(&r, ramp).or(pick::provisional(&r, ramp)) else {
             continue;
         };
         leak(tools, cache, &mut r, Cell::Buffer, p)?;
-        let h = |v: f64| harmonic(v, ramp);
-        let cells = &pick::DATAPATH_CELLS[..3];
-        fill(
+        // with each bank, the trapezoid pick's whole run set first (every
+        // cell and condition: the point for both banks, then the droop
+        // step for both, no early stop), so each bank's verdict on it rests
+        // on runs made; then the rule's search
+        let full: &[Cell] = if cswap {
+            cells
+        } else {
+            &cells[..cells.len() - 1]
+        };
+        let only = match sel {
+            Selection::Ramps(_, _, b) => *b,
+            _ => None,
+        };
+        let shapes: Vec<Shape> = harmonic_banks()
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| only.is_none_or(|b| b == *i))
+            .map(|(_, b)| Shape::Harmonic(b))
+            .collect();
+        for v in [Some(p.vdd), pick::below(p.vdd)].into_iter().flatten() {
+            for shape in &shapes {
+                let t = |v: f64| pick::clocks(v, ramp, shape);
+                fill(
+                    tools,
+                    cache,
+                    &mut r,
+                    p.flavor,
+                    &[v],
+                    &Cond::all(),
+                    full,
+                    &t,
+                    log,
+                )?;
+            }
+        }
+        for shape in &shapes {
+            candidates(tools, cache, &mut r, shape, cells, ramp, cswap, log)?;
+        }
+    }
+    if ramps.contains(&LATCH_RAMP)
+        && let Some(p) = candidates(
             tools,
             cache,
             &mut r,
-            p.flavor,
-            &[p.vdd],
-            &HARMONIC_CONDS,
-            cells,
-            &h,
+            &Shape::Trapezoid,
+            &[Cell::Latch],
+            LATCH_RAMP,
+            true,
             log,
-        )?;
-    }
-    if ramps.contains(&LATCH_RAMP)
-        && let Some(p) = candidates(tools, cache, &mut r, &[Cell::Latch], LATCH_RAMP, true, log)?
+        )?
     {
         leak(tools, cache, &mut r, Cell::Latch, p)?;
     }
@@ -235,11 +315,9 @@ mod tests {
 
     #[test]
     fn selection_and_checks() {
-        assert!(HARMONIC_CONDS.iter().all(|c| Cond::all().contains(c)));
         assert!(TEMPS.len() == 5 && pick::PICK_RAMPS.contains(&LATCH_RAMP));
-        assert_eq!(with_droop(0.4), [0.4]);
-        assert_eq!(with_droop(0.55), [0.55, 0.5]);
-        assert_eq!(harmonic(0.6, 1e-8).shape.label(), "N=9");
+        let labels = harmonic_banks().map(|b| Shape::Harmonic(b).label());
+        assert_eq!(labels, ["N=9", "N=9 Lanczos"].map(String::from));
         assert_eq!(pick::DATAPATH_CELLS.last(), Some(&Cell::Cswap));
         // a point with one finished run beyond the margin misses; a
         // missing or within-margin run does not
@@ -265,12 +343,24 @@ mod tests {
             timing: Timing::new(0.65, 1e-9),
             outcome: Some(o(sw)),
             window: Some(0.0),
+            rule: None,
             error: None,
         };
+        let trap = Shape::Trapezoid;
+        let m = |r: &Results, s: &Shape, v: f64, lim: f64| {
+            misses(r, s, Cell::Cswap, Flavor::Rvt, v, 1e-9, lim)
+        };
         r.runs.push(run(Cond::TYPICAL, 0.01));
-        assert!(!misses(&r, Cell::Cswap, Flavor::Rvt, 0.65, 1e-9));
-        r.runs.push(run(HARMONIC_CONDS[1], 0.0162));
-        assert!(misses(&r, Cell::Cswap, Flavor::Rvt, 0.65, 1e-9));
-        assert!(!misses(&r, Cell::Cswap, Flavor::Rvt, 0.70, 1e-9));
+        assert!(!m(&r, &trap, 0.65, pick::MARGIN));
+        let ss = Cond {
+            corner: "SS",
+            temp: -40.0,
+        };
+        r.runs.push(run(ss, 0.0162));
+        assert!(m(&r, &trap, 0.65, pick::MARGIN) && !m(&r, &trap, 0.65, 1.0));
+        assert!(!m(&r, &trap, 0.70, pick::MARGIN));
+        // the trapezoid runs say nothing about a harmonic bank
+        let bank = Shape::Harmonic(harmonic_banks()[0]);
+        assert!(!m(&r, &bank, 0.65, pick::MARGIN));
     }
 }

@@ -31,6 +31,7 @@
 //! leakage part of an operation and `E − b·T` its dynamic part.
 
 use crate::asap7::Flavor;
+use crate::clocks::{Shape, Timing};
 use crate::energy;
 use crate::s2lal::Cell;
 use crate::s2lal_bench::{Outcome, SWING_TOL, TRACK_TOL};
@@ -80,12 +81,28 @@ pub fn errored(run: Option<&Run>) -> bool {
     run.is_some_and(|r| r.error.is_some())
 }
 
-/// The largest [`used`] of `cell` at flavor `f`, `vdd`, `ramp` over
-/// `conds` (infinite if any run is missing or failed).
-pub fn worst_used(r: &Results, cell: Cell, conds: &[Cond], f: Flavor, vdd: f64, ramp: f64) -> f64 {
+/// The clocks of a point: `vdd`, `ramp` and the clock `shape` (the rule
+/// of #16 uses the trapezoid; issue #274 applies it with the harmonic
+/// banks).
+pub fn clocks(vdd: f64, ramp: f64, shape: &Shape) -> Timing {
+    Timing::new(vdd, ramp).with_shape(*shape)
+}
+
+/// The largest [`used`] of `cell` at flavor `f`, `vdd`, `ramp` with clock
+/// `shape` over `conds` (infinite if any run is missing or failed).
+pub fn worst_used(
+    r: &Results,
+    shape: &Shape,
+    cell: Cell,
+    conds: &[Cond],
+    f: Flavor,
+    vdd: f64,
+    ramp: f64,
+) -> f64 {
+    let t = clocks(vdd, ramp, shape);
     conds
         .iter()
-        .map(|&c| used(r.run(cell, f, c, vdd, ramp)))
+        .map(|&c| used(r.run_with(cell, f, c, &t)))
         .fold(0.0, f64::max)
 }
 
@@ -94,10 +111,12 @@ pub fn below(vdd: f64) -> Option<f64> {
     VDDS.iter().rev().copied().find(|&v| v < vdd - 1e-9)
 }
 
-/// Whether `cells` at (`f`, `vdd`, `ramp`) pass with margin at every
-/// condition of `conds` and plainly there at the next lower supply.
+/// Whether `cells` at (`f`, `vdd`, `ramp`) with clock `shape` pass with
+/// margin at every condition of `conds` and plainly there at the next
+/// lower supply.
 pub fn eligible(
     r: &Results,
+    shape: &Shape,
     cells: &[Cell],
     conds: &[Cond],
     f: Flavor,
@@ -107,14 +126,22 @@ pub fn eligible(
     let all = |v: f64, frac: f64| {
         cells
             .iter()
-            .all(|&cell| worst_used(r, cell, conds, f, v, ramp) <= frac)
+            .all(|&cell| worst_used(r, shape, cell, conds, f, v, ramp) <= frac)
     };
     all(vdd, MARGIN) && below(vdd).is_some_and(|lo| all(lo, 1.0))
 }
 
-/// The energy per operation of `cell` at TT 25 °C, joules.
-pub fn typical_energy(r: &Results, cell: Cell, f: Flavor, vdd: f64, ramp: f64) -> Option<f64> {
-    let run = r.run(cell, f, Cond::TYPICAL, vdd, ramp)?;
+/// The energy per operation of `cell` at TT 25 °C with clock `shape`,
+/// joules.
+pub fn typical_energy(
+    r: &Results,
+    shape: &Shape,
+    cell: Cell,
+    f: Flavor,
+    vdd: f64,
+    ramp: f64,
+) -> Option<f64> {
+    let run = r.run_with(cell, f, Cond::TYPICAL, &clocks(vdd, ramp, shape))?;
     run.outcome.as_ref().map(Outcome::per_op)
 }
 
@@ -129,18 +156,18 @@ pub struct Pick {
     pub energy: f64,
 }
 
-/// The points eligible for `cells` at `ramp` over `conds`, lowest
-/// TT 25 °C energy of `cells[0]` first.
-fn ranked(r: &Results, cells: &[Cell], conds: &[Cond], ramp: f64) -> Vec<Pick> {
+/// The points eligible for `cells` at `ramp` with clock `shape` over
+/// `conds`, lowest TT 25 °C energy of `cells[0]` first.
+fn ranked(r: &Results, shape: &Shape, cells: &[Cell], conds: &[Cond], ramp: f64) -> Vec<Pick> {
     let mut v: Vec<Pick> = FLAVORS
         .iter()
         .flat_map(|&f| VDDS.map(|vdd| (f, vdd)))
-        .filter(|&(f, vdd)| eligible(r, cells, conds, f, vdd, ramp))
+        .filter(|&(f, vdd)| eligible(r, shape, cells, conds, f, vdd, ramp))
         .filter_map(|(f, vdd)| {
             Some(Pick {
                 flavor: f,
                 vdd,
-                energy: typical_energy(r, cells[0], f, vdd, ramp)?,
+                energy: typical_energy(r, shape, cells[0], f, vdd, ramp)?,
             })
         })
         .collect();
@@ -151,31 +178,37 @@ fn ranked(r: &Results, cells: &[Cell], conds: &[Cond], ramp: f64) -> Vec<Pick> {
 /// The points eligible for `cells` at `ramp` on the grid's conditions
 /// ([`Cond::grid`]), best first: the candidates the sweep completes.
 pub fn candidates(r: &Results, cells: &[Cell], ramp: f64) -> Vec<(Flavor, f64)> {
-    ranked(r, cells, &Cond::grid(), ramp)
+    ranked(r, &Shape::Trapezoid, cells, &Cond::grid(), ramp)
         .into_iter()
         .map(|p| (p.flavor, p.vdd))
         .collect()
 }
 
-/// The best point for `cells` at `ramp` over every corner and temperature.
-pub fn best(r: &Results, cells: &[Cell], ramp: f64) -> Option<Pick> {
-    ranked(r, cells, &Cond::all(), ramp).first().copied()
+/// The best point for `cells` at `ramp` with clock `shape` over every
+/// corner and temperature.
+pub fn best(r: &Results, shape: &Shape, cells: &[Cell], ramp: f64) -> Option<Pick> {
+    ranked(r, shape, cells, &Cond::all(), ramp).first().copied()
 }
 
 /// The datapath pick at `ramp` (see the module notes).
 pub fn datapath(r: &Results, ramp: f64) -> Option<Pick> {
-    best(r, &DATAPATH_CELLS, ramp)
+    best(r, &Shape::Trapezoid, &DATAPATH_CELLS, ramp)
 }
 
 /// The best point at `ramp` on the datapath cells without the CSWAP: the
 /// provisional pick where the CSWAP runs are not complete.
 pub fn provisional(r: &Results, ramp: f64) -> Option<Pick> {
-    best(r, &DATAPATH_CELLS[..DATAPATH_CELLS.len() - 1], ramp)
+    best(
+        r,
+        &Shape::Trapezoid,
+        &DATAPATH_CELLS[..DATAPATH_CELLS.len() - 1],
+        ramp,
+    )
 }
 
 /// The clocked latch pair pick (see the module notes).
 pub fn latch_pair(r: &Results) -> Option<Pick> {
-    best(r, &[Cell::Latch], LATCH_RAMP)
+    best(r, &Shape::Trapezoid, &[Cell::Latch], LATCH_RAMP)
 }
 
 /// The fit `E = a/T + b·T` (see the module notes).
@@ -253,6 +286,7 @@ mod tests {
                     timing: Timing::new(vdd, ramp),
                     outcome: Some(outcome(e, sw)),
                     window: None,
+                    rule: None,
                     error: None,
                 });
             }
@@ -272,7 +306,15 @@ mod tests {
         let p = datapath(&r, ramp).unwrap();
         assert_eq!((p.flavor, p.vdd), (Flavor::Rvt, 0.50));
         // RVT 0.45 V has no lower point, so no supply margin
-        assert!(!eligible(&r, &cells, &Cond::all(), Flavor::Rvt, 0.45, ramp));
+        assert!(!eligible(
+            &r,
+            &Shape::Trapezoid,
+            &cells,
+            &Cond::all(),
+            Flavor::Rvt,
+            0.45,
+            ramp
+        ));
         // one corner of the RVT 0.50 V AND fails: LVT 0.50 V wins
         let i = r
             .runs
@@ -337,6 +379,7 @@ mod tests {
             timing: Timing::new(0.6, 1e-7),
             outcome: Some(o),
             window: None,
+            rule: None,
             error: None,
         };
         assert!((used(Some(&run)) - 0.5).abs() < 1e-12);

@@ -6,7 +6,7 @@
 use std::fmt::Write;
 
 use crate::asap7::Flavor;
-use crate::clocks::Timing;
+use crate::clocks::{Shape, Timing};
 use crate::lal2_report::{aj, header, ns};
 use crate::s2lal::Cell;
 use crate::s2lal_bench::{SWING_TOL, TRACK_TOL};
@@ -318,7 +318,8 @@ fn energy(out: &mut String, r: &Results) {
     for ramp in GRID_RAMPS {
         let _ = writeln!(out, "### TT 25 °C, {} (ramp {} ns)\n", mhz(ramp), ns(ramp));
         grid(out, &|f, v| {
-            pick::typical_energy(r, Cell::Buffer, f, v, ramp).map_or("—".into(), aj)
+            pick::typical_energy(r, &Shape::Trapezoid, Cell::Buffer, f, v, ramp)
+                .map_or("—".into(), aj)
         });
     }
     let ramp = GRID_RAMPS[2];
@@ -345,7 +346,8 @@ fn energy(out: &mut String, r: &Results) {
         };
         let share = |ramp: f64| {
             let t = Timing::new(v, ramp).cycle();
-            let total = pick::typical_energy(r, Cell::Buffer, f, v, ramp).unwrap_or(f64::NAN);
+            let total = pick::typical_energy(r, &Shape::Trapezoid, Cell::Buffer, f, v, ramp)
+                .unwrap_or(f64::NAN);
             pick::parts(&l, total, t).1 / total * 100.0
         };
         format!(
@@ -375,7 +377,8 @@ fn candidates(out: &mut String, r: &Results) {
     for ramp in PICK_RAMPS {
         let cands = pick::candidates(r, &[Cell::Buffer], ramp);
         for (f, vdd) in cands.into_iter().take(CANDIDATES) {
-            let e = pick::typical_energy(r, Cell::Buffer, f, vdd, ramp).map_or("—".into(), aj);
+            let e = pick::typical_energy(r, &Shape::Trapezoid, Cell::Buffer, f, vdd, ramp)
+                .map_or("—".into(), aj);
             let cells: Vec<String> = DATAPATH_CELLS
                 .iter()
                 .map(|&c| both(r, &[c], &all, f, vdd, ramp))
@@ -396,12 +399,13 @@ fn latch_pair(out: &mut String, r: &Results) {
     let ramp = LATCH_RAMP;
     let _ = writeln!(
         out,
-        "## Clocked latch pair at {} (ramp {} ns): the retention proxy\n\nOne 2LAL latch pair (the forward/reverse pair of #269) clocked at the slowest clock with **ideal neighbours**: its stored symbol is valid in ticks 1–5 of each cycle and the ideal drivers write its inputs again every cycle, so the bit lives in the drivers, not in the pair. A real 2LAL store is a recirculating ring of such stages; its cost per bit is a multiple of this pair's, plus the stages that regenerate the bit. That ring is not measured (open). Entry: energy per cycle at TT 25 °C (aJ) / worst over the grid's pairs (aJ) / margin used over the grid's pairs, `window / whole run`.\n",
+        "## Clocked latch pair at {} (ramp {} ns): the retention proxy\n\nOne 2LAL latch pair (the forward/reverse pair of #269) clocked at the slowest clock with **ideal neighbours**: its stored symbol is valid in ticks 1–5 of each cycle and the ideal drivers write its inputs again every cycle, so the bit lives in the drivers, not in the pair. A real 2LAL store is a recirculating ring of such stages, measured in #274 (`recant-s2lal --ring`, `lal2_ring.rs`). Entry: energy per cycle at TT 25 °C (aJ) / worst over the grid's pairs (aJ) / margin used over the grid's pairs, `window / whole run`.\n",
         mhz(ramp),
         ns(ramp)
     );
     grid(out, &|f, v| {
-        let e = pick::typical_energy(r, Cell::Latch, f, v, ramp).map_or("—".into(), aj);
+        let e = pick::typical_energy(r, &Shape::Trapezoid, Cell::Latch, f, v, ramp)
+            .map_or("—".into(), aj);
         let w = Cond::grid()
             .into_iter()
             .filter_map(|c| {
@@ -434,7 +438,8 @@ fn latch_pair(out: &mut String, r: &Results) {
     header(out, &cols.map(String::from));
     for (cell, f, vdd, l) in &r.leak {
         let t = Timing::new(*vdd, ramp).cycle();
-        let e = pick::typical_energy(r, *cell, *f, *vdd, ramp).map_or("—".into(), aj);
+        let e = pick::typical_energy(r, &Shape::Trapezoid, *cell, *f, *vdd, ramp)
+            .map_or("—".into(), aj);
         let _ = writeln!(
             out,
             "| {} | {} {vdd:.2} V | {:.2} | {} | {e} |",
@@ -466,7 +471,7 @@ pub fn render(r: &Results) -> String {
     energy(&mut out, r);
     devices::conduction(&mut out, r);
     devices::chains(&mut out, r);
-    devices::harmonic(&mut out, r);
+    crate::vdd_flavor_harmonic::report(&mut out, r);
     candidates(&mut out, r);
     latch_pair(&mut out, r);
     out

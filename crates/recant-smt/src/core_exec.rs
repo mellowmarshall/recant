@@ -10,11 +10,20 @@
 //! and budget, and exact. `SCheck` cannot happen: the terms are checked
 //! (`crate::core_terms::read`).
 //!
+//! **The state** (Core v0d) is the store's words, a park flag per variable
+//! and the data memory (`crate::machine`), and a stopped state's reason is
+//! a stop code. The park checks of an `if`'s condition and exit assertion
+//! and of a loop's entry assertion and exit condition come before their
+//! value is used (`gate(flive(...), SParked, ...)`); the straight-line
+//! statements are `crate::core_state`'s.
+//!
 //! It shares no code with recant-mir; the words are `crate::core_word`.
 
+use crate::core_state::{Store, check};
 use crate::core_terms::{Core, Stmt, inv};
-use crate::core_word::{apply, eval, truth};
-use crate::smtlib::{Script, Sort, and, eq, ite, not};
+use crate::core_word::{eval, truth};
+use crate::machine::{self, Code, Event, Mem};
+use crate::smtlib::{Script, Sort, and, ite};
 use std::fmt;
 
 /// The state a statement runs on and produces (core.bend `Outcome`).
@@ -22,20 +31,37 @@ use std::fmt;
 pub struct Out {
     /// A `Bool`: the state is `ROk` (else `RStop`).
     pub ok: String,
-    /// A `Bool`: when stopped, the reason is `SAssert` (else `SFuel`).
-    pub assert: String,
+    /// When stopped, the reason's code (`crate::machine::Code`).
+    pub stop: String,
     /// The store's words, when `ok`.
     pub store: Vec<String>,
+    /// The store's park flags, when `ok` (`crate::machine`).
+    pub parks: Vec<String>,
+    /// The store's data memory (`None`: the store has no `StMem`).
+    pub mem: Option<Mem>,
 }
 
 impl Out {
-    /// `ROk{store}`.
+    /// `ROk{store}`, every variable live and no data memory.
     pub fn start(store: Vec<String>) -> Out {
+        let parks = vec![machine::live(); store.len()];
+        Out::with(store, parks, None)
+    }
+
+    /// `ROk{store}` with these park flags and data memory.
+    pub fn with(store: Vec<String>, parks: Vec<String>, mem: Option<Mem>) -> Out {
         Out {
             ok: "true".to_string(),
-            assert: "false".to_string(),
+            stop: Code::Assert.lit(),
             store,
+            parks,
+            mem,
         }
+    }
+
+    /// `ROk` of this state's store (its words, flags and memory).
+    fn fresh(&self) -> Out {
+        Out::with(self.store.clone(), self.parks.clone(), self.mem.clone())
     }
 }
 
@@ -101,19 +127,37 @@ impl<'c, 's> Exec<'c, 's> {
         eval(e, store).ok_or_else(|| ExecError::Unchecked(format!("{e:?} reads past the store")))
     }
 
+    /// `ite(g, a, b)` of two terms of sort `sort`, defined when they differ.
+    fn pick(&mut self, sort: Sort, g: &str, a: &str, b: &str) -> Result<String, ExecError> {
+        match a == b {
+            true => Ok(a.to_string()),
+            false => self.define(sort, ite(g, a, b)),
+        }
+    }
+
     /// `ite(g, a, b)` of two states.
     fn choose(&mut self, g: &str, a: &Out, b: &Out) -> Result<Out, ExecError> {
         let mut store = Vec::new();
         for (x, y) in a.store.iter().zip(&b.store) {
-            store.push(match x == y {
-                true => x.clone(),
-                false => self.word(ite(g, x, y))?,
-            });
+            store.push(self.pick(Sort::Bv(32), g, x, y)?);
         }
+        let mut parks = Vec::new();
+        for (x, y) in a.parks.iter().zip(&b.parks) {
+            parks.push(self.pick(machine::PARK, g, x, y)?);
+        }
+        let mem = match (&a.mem, &b.mem) {
+            (Some(x), Some(y)) => Some(Mem {
+                array: self.pick(Sort::Mem, g, &x.array, &y.array)?,
+                size: x.size.clone(),
+            }),
+            _ => a.mem.clone(),
+        };
         Ok(Out {
             ok: self.bool(ite(g, &a.ok, &b.ok))?,
-            assert: self.bool(ite(g, &a.assert, &b.assert))?,
+            stop: self.pick(machine::CODE, g, &a.stop, &b.stop)?,
             store,
+            parks,
+            mem,
         })
     }
 
@@ -124,18 +168,34 @@ impl<'c, 's> Exec<'c, 's> {
         }
         Ok(Out {
             ok: self.bool(and(&[st.ok.clone(), r.ok]))?,
-            assert: self.bool(ite(&st.ok, &r.assert, &st.assert))?,
-            store: r.store,
+            stop: self.pick(machine::CODE, &st.ok, &r.stop, &st.stop)?,
+            ..r
         })
     }
 
-    /// A stop for `why` (`SAssert` when true, else `SFuel`).
-    fn stop(&self, assert: bool, store: &[String]) -> Out {
+    /// A stop with `code` on the state `st`.
+    fn stop(&self, code: Code, st: &Out) -> Out {
         Out {
             ok: "false".to_string(),
-            assert: assert.to_string(),
-            store: store.to_vec(),
+            stop: code.lit(),
+            ..st.clone()
         }
+    }
+
+    /// The state `st` after the stop events `events` (in order), when none
+    /// holds `then`.
+    fn gate(&mut self, st: &Out, events: &[Event], then: Out) -> Result<Out, ExecError> {
+        let (stops, code) = machine::first(events);
+        if stops == "false" {
+            return Ok(then);
+        }
+        let stops = self.bool(stops)?;
+        let stopped = Out {
+            ok: "false".to_string(),
+            stop: code,
+            ..st.clone()
+        };
+        self.choose(&stops, &stopped, &then)
     }
 
     /// `exec(ps, k, c, it, first, st)`.
@@ -149,35 +209,30 @@ impl<'c, 's> Exec<'c, 's> {
     ) -> Result<Out, ExecError> {
         let Some(j) = k.checked_sub(1) else {
             // halt: an ok state stops with SFuel, a stopped one stays
+            let stop = self.pick(machine::CODE, &st.ok, &Code::Fuel.lit(), &st.stop)?;
             return Ok(Out {
                 ok: "false".to_string(),
-                assert: self.bool(and(&[not(&st.ok), st.assert.clone()]))?,
-                store: st.store.clone(),
+                stop,
+                ..st.clone()
             });
         };
         let s = &st.store;
+        let here = st.fresh();
         let r = match c {
             Stmt::Skip => return Ok(st.clone()),
             Stmt::Seq(a, b) => {
                 let one = self.exec(k, a, it, true, st)?;
                 return self.exec(k, b, it, true, &one);
             }
-            Stmt::Upd(op, x, e) => {
-                let v = self.eval(e, s)?;
-                let h = s
-                    .get(*x)
-                    .ok_or_else(|| ExecError::Unchecked(format!("variable {x}")))?;
-                let mut store = s.clone();
-                store[*x] = self.word(apply(*op, h, &v))?;
-                Out::start(store)
-            }
             Stmt::If { c, t, f, d, .. } => {
                 let cond = self.bool(truth(&self.eval(c, s)?))?;
-                let rt = self.exec(k, t, it, true, &Out::start(s.clone()))?;
+                let rt = self.exec(k, t, it, true, &here)?;
                 let rt = self.exit(true, d, &rt)?;
-                let rf = self.exec(k, f, it, true, &Out::start(s.clone()))?;
+                let rf = self.exec(k, f, it, true, &here)?;
                 let rf = self.exit(false, d, &rf)?;
-                self.choose(&cond, &rt, &rf)?
+                let picked = self.choose(&cond, &rt, &rf)?;
+                let events = self.check(c, &here, None)?;
+                self.gate(&here, &events, picked)?
             }
             Stmt::Call(p) | Stmt::Uncall(p) => {
                 let body = self
@@ -189,46 +244,78 @@ impl<'c, 's> Exec<'c, 's> {
                     Stmt::Uncall(_) => inv(body),
                     _ => body.clone(),
                 };
-                self.exec(j, &body, j, true, &Out::start(s.clone()))?
+                self.exec(j, &body, j, true, &here)?
             }
             Stmt::Loop {
                 a, b, r, c: cond, ..
             } => {
                 // entry: the assertion must have the value `first`
-                let pass = self.bool(eq(&truth(&self.eval(a, s)?), &first.to_string()))?;
-                let body = self.exec(j, b, j, true, &Out::start(s.clone()))?;
+                let body = self.exec(j, b, j, true, &here)?;
                 // lb: after the body, the exit condition ends the loop
-                let y = body.store.clone();
-                let done = self.bool(truth(&self.eval(cond, &y)?))?;
+                let y = body.fresh();
+                let done = self.bool(truth(&self.eval(cond, &y.store)?))?;
                 let again = match it.checked_sub(1) {
-                    None => self.stop(false, &y),
+                    None => self.stop(Code::Fuel, &y),
                     Some(i) => {
-                        let back = self.exec(j, r, j, true, &Out::start(y.clone()))?;
+                        let back = self.exec(j, r, j, true, &y)?;
                         self.exec(k, c, i, false, &back)?
                     }
                 };
-                let lb = self.choose(&done, &Out::start(y), &again)?;
+                let lb = self.choose(&done, &y, &again)?;
+                let events = self.check(cond, &y, None)?;
+                let lb = self.gate(&y, &events, lb)?;
                 let lb = self.choose(&body.ok, &lb, &body)?;
-                self.choose(&pass, &lb, &self.stop(true, s))?
+                let events = self.check(a, &here, Some(first))?;
+                self.gate(&here, &events, lb)?
+            }
+            _ => {
+                let store = Store {
+                    words: s,
+                    parks: &st.parks,
+                    mem: st.mem.as_ref(),
+                };
+                let fx = store
+                    .effect(c)
+                    .ok_or_else(|| ExecError::Unchecked(format!("{c:?} on the store")))?;
+                let mut next = here.clone();
+                if let Some((x, w, p)) = fx.set {
+                    next.store[x] = self.word(w)?;
+                    next.parks[x] = match p == st.parks[x] || p == machine::live() {
+                        true => p,
+                        false => self.define(machine::PARK, p)?,
+                    };
+                }
+                if let (Some(a), Some(m)) = (fx.mem, next.mem.as_mut()) {
+                    m.array = self.define(Sort::Mem, a)?;
+                }
+                self.gate(&here, &fx.events, next)?
             }
         };
         self.after(st, r)
     }
 
+    /// The events of a check of `e` on `st` (`crate::core_state::check`).
+    fn check(
+        &self,
+        e: &crate::core_terms::Exp,
+        st: &Out,
+        want: Option<bool>,
+    ) -> Result<Vec<Event>, ExecError> {
+        let want = want.map(|b| b.to_string());
+        check(e, &st.store, &st.parks, want.as_deref())
+            .ok_or_else(|| ExecError::Unchecked(format!("{e:?} reads past the store")))
+    }
+
     /// core.bend `exit(expect, d, r)`: after a branch, the exit assertion
-    /// must have the value `expect`.
+    /// reads no parked variable and must have the value `expect`.
     fn exit(
         &mut self,
         expect: bool,
         d: &crate::core_terms::Exp,
         r: &Out,
     ) -> Result<Out, ExecError> {
-        let holds = self.bool(eq(&truth(&self.eval(d, &r.store)?), &expect.to_string()))?;
-        let kept = Out {
-            ok: holds.clone(),
-            assert: not(&holds),
-            store: r.store.clone(),
-        };
+        let events = self.check(d, r, Some(expect))?;
+        let kept = self.gate(r, &events, r.fresh())?;
         self.choose(&r.ok, &kept, r)
     }
 
@@ -241,7 +328,14 @@ impl<'c, 's> Exec<'c, 's> {
 
     fn depth(&self, c: &Stmt, stack: &mut Vec<usize>) -> Option<u32> {
         match c {
-            Stmt::Skip | Stmt::Upd(..) => Some(0),
+            Stmt::Skip
+            | Stmt::Upd(..)
+            | Stmt::Exch(..)
+            | Stmt::Mxor(..)
+            | Stmt::Park(..)
+            | Stmt::Wake(..)
+            | Stmt::Burn(..)
+            | Stmt::Unburn(..) => Some(0),
             Stmt::Seq(a, b) | Stmt::If { t: a, f: b, .. } => {
                 Some(self.depth(a, stack)?.max(self.depth(b, stack)?))
             }
@@ -259,13 +353,14 @@ impl<'c, 's> Exec<'c, 's> {
     }
 }
 
-/// `exec(ps, k, c, it, True, ROk{store})` of `core`'s term `c` into `s`.
+/// `exec(ps, k, c, it, True, ROk{store})` of `core`'s term `c` into `s`,
+/// from the state `start` (`Out::start` or `Out::with`).
 pub fn run(
     s: &mut Script,
     core: &Core,
     (k, it): (u32, u32),
     c: &Stmt,
-    store: Vec<String>,
+    start: Out,
 ) -> Result<Out, ExecError> {
-    Exec::new(core, s).exec(k, c, it, true, &Out::start(store))
+    Exec::new(core, s).exec(k, c, it, true, &start)
 }

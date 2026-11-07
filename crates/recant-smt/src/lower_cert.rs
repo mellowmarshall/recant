@@ -11,10 +11,11 @@
 //! meets no loop, so the iteration budget plays no part.
 
 use crate::cert::{Certificate, Claim, two_checks};
-use crate::core_exec::{self, Exec};
+use crate::core_exec::{self, Exec, Out};
 use crate::core_terms::{inv, read};
-use crate::rmir::{self, Target};
-use crate::sim_lower::{LowerError, body};
+use crate::machine::{self, Code, Mem};
+use crate::rmir::{self, Start, Target};
+use crate::sim_lower::{LowerError, body, uses_machine};
 use crate::smtlib::{Script, Sort, and, app, eq, not};
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
@@ -23,14 +24,16 @@ use recant_syntax::lower::CoreTerms;
 /// The claim of [`lower`].
 macro_rules! lower_claim {
     () => {
-        "For every store x: the R-MIR run of the procedure from x ends exactly when core.bend's exec of its core terms from x (with the fuel the run needs, one plus one per level of calls) ends, with the same store, and the core run never stops with SFuel; and the same for the backward R-MIR run against exec of the terms' inverse (core.bend inv)."
+        "For every store x (its words, and in a program with memory or park flags its park flags, data memory and msize): the R-MIR run of the procedure from x ends exactly when core.bend's exec of its core terms from x (with the fuel the run needs, one plus one per level of calls) ends, with the same store (words, park flags and memory), and otherwise both stop for the same reason, never SFuel; and the same for the backward R-MIR run against exec of the terms' inverse (core.bend inv)."
     };
 }
 
 /// The `lower` certificate of `target`: its R-MIR in `c` against its core
 /// terms `terms`.
 #[doc = lower_claim!()]
-/// The premise, which must be `sat`, is that both R-MIR runs can end.
+/// The premise, which must be `sat`, is that both R-MIR runs can end (in a
+/// program with memory or park flags: end, or stop with a Core v0d stop,
+/// `crate::machine::possible`).
 /// A procedure with a loop or a recursive call (in it or a callee) is
 /// refused (`lower-sim` covers it).
 pub fn lower(
@@ -55,7 +58,27 @@ pub fn lower(
             .map(|i| s.declare(&format!("{tag}{i}"), Sort::Bv(32)))
             .collect();
         inputs.extend(x.iter().cloned());
-        let r = rmir::encode(&mut s, c, target, dir, &x)?;
+        let (r, start) = match uses_machine(c.module()) {
+            true => {
+                let parks: Vec<String> = (0..core.vars)
+                    .map(|i| s.declare(&format!("{tag}p{i}"), machine::PARK))
+                    .collect();
+                let size = s.declare(&format!("{tag}msize"), Sort::Bv(32));
+                inputs.extend(parks.iter().cloned());
+                inputs.push(size.clone());
+                // an array is not a model value the counterexample reader takes
+                let array = s.declare(&format!("{tag}m"), Sort::Mem);
+                let mem = Mem { array, size };
+                let st = Start {
+                    words: x.clone(),
+                    parks: parks.clone(),
+                    mem: mem.clone(),
+                };
+                let r = rmir::encode_machine(&mut s, c, target, dir, &st)?;
+                (r, Out::with(x, parks, Some(mem)))
+            }
+            false => (rmir::encode(&mut s, c, target, dir, &x)?, Out::start(x)),
+        };
         let need = Exec::new(&core, &mut s).need(&term).ok_or_else(|| {
             LowerError::Shape(format!(
                 "{name}: the core terms have a loop or a recursive call that the R-MIR has not"
@@ -67,17 +90,34 @@ pub fn lower(
                 r.fuel
             )));
         }
-        let o = core_exec::run(&mut s, &core, (need, 0), &term, x)?;
-        let mut same = vec![eq(&r.ok, &o.ok), app("=>", &[&not(&o.ok), &o.assert])];
-        let stores: Vec<String> = r
+        let o = core_exec::run(&mut s, &core, (need, 0), &term, start)?;
+        let mut same = vec![
+            eq(&r.ok, &o.ok),
+            app("=>", &[&not(&o.ok), &not(&eq(&o.stop, &Code::Fuel.lit()))]),
+            app("=>", &[&not(&r.ok), &eq(&r.stop, &o.stop)]),
+        ];
+        let mut stores: Vec<String> = r
             .store
             .iter()
             .zip(&o.store)
             .map(|(a, b)| eq(a, b))
             .collect();
+        stores.extend(
+            (r.parks.iter().zip(&o.parks))
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| eq(a, b)),
+        );
+        if let (Some(a), Some(b)) = (&r.mem, &o.mem)
+            && *a != b.array
+        {
+            stores.push(eq(a, &b.array));
+        }
         same.push(app("=>", &[&r.ok, &and(&stores)]));
         claims.push(and(&same));
-        ends.push(r.ok);
+        ends.push(match uses_machine(c.module()) {
+            true => machine::possible(&r.ok, &r.stop),
+            false => r.ok,
+        });
     }
     let mut premises = s.clone();
     premises.assert_named("both_runs_can_end", &and(&ends));

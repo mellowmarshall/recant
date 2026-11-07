@@ -164,6 +164,40 @@ impl Reader {
                 self.punct("}")?;
                 Stmt::Loop { a, b, r, c, form }
             }
+            "SExch" | "SMxor" => {
+                self.punct("{")?;
+                let x = self.nat()?;
+                self.punct(",")?;
+                let e = self.exp()?;
+                self.punct("}")?;
+                match name.as_str() {
+                    "SExch" => Stmt::Exch(x, e),
+                    _ => Stmt::Mxor(x, e),
+                }
+            }
+            "SPark" | "SWake" => {
+                self.punct("{")?;
+                let z = match self.ident()?.as_str() {
+                    "True" => true,
+                    "False" => false,
+                    b => return Err(ReadError(format!("`{b}` is not a `Bool`"))),
+                };
+                self.args(0, |_, _| Ok(()))?;
+                self.punct(",")?;
+                let x = self.nat()?;
+                self.punct("}")?;
+                match name.as_str() {
+                    "SPark" => Stmt::Park(z, x),
+                    _ => Stmt::Wake(z, x),
+                }
+            }
+            "SBurn" | "SUnburn" => {
+                let x = self.args(1, |r, _| r.nat())?[0];
+                match name.as_str() {
+                    "SBurn" => Stmt::Burn(x),
+                    _ => Stmt::Unburn(x),
+                }
+            }
             "SCall" | "SUncall" => {
                 let p = self.args(1, |r, _| r.nat())?[0];
                 match name.as_str() {

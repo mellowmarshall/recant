@@ -29,6 +29,7 @@ mod lift_steps;
 mod lift_summary;
 mod long_calls;
 mod lower;
+mod lower_memory;
 mod optimized;
 mod pisa;
 mod proofs;

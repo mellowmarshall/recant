@@ -36,7 +36,24 @@ pub struct Example {
 
 /// Every example, sorted by file name.
 pub fn examples() -> Vec<Example> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/examples");
+    let out = examples_in("");
+    assert!(out.len() >= 8, "the examples are there: {}", out.len());
+    out
+}
+
+/// Every example of spec/lang/examples/memory (memory, park and burn),
+/// sorted by file name.
+pub fn memory_examples() -> Vec<Example> {
+    let out = examples_in("memory");
+    assert_eq!(out.len(), MEMORY_EXAMPLES, "the memory examples");
+    out
+}
+
+/// The examples of the directory `sub` of spec/lang/examples.
+fn examples_in(sub: &str) -> Vec<Example> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/lang/examples")
+        .join(sub);
     let mut out: Vec<Example> = std::fs::read_dir(&dir)
         .expect("spec/lang/examples exists")
         .map(|e| e.expect("entry").path())
@@ -60,7 +77,6 @@ pub fn examples() -> Vec<Example> {
         })
         .collect();
     out.sort_by(|a, b| a.file.cmp(&b.file));
-    assert!(out.len() >= 8, "the examples are there: {}", out.len());
     out
 }
 
@@ -339,6 +355,10 @@ pub const EXAMPLE_PROCEDURES: usize = 28;
 pub const EXAMPLE_LOOPS: usize = 9;
 /// The run lines of the examples (`// run:`), with their stated results.
 pub const RUN_LINES: usize = 29;
+/// The examples of spec/lang/examples/memory (one procedure each, `main`).
+pub const MEMORY_EXAMPLES: usize = 7;
+/// Their run lines.
+pub const MEMORY_RUN_LINES: usize = 11;
 /// Every function of the fixture that lifts (since #263 the whole quarter
 /// round `qr` and the workloads' `chacha20::quarter_round` itself, both
 /// returning four words through a return slot, are among them).

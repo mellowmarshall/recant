@@ -18,6 +18,7 @@ use recant_mir::wf;
 use recant_smt::core_exec::Out;
 use recant_smt::core_seg::{Called, Calls, Cut, Exit, Role, Start};
 use recant_smt::core_terms::{self, Core, Stmt, inv};
+use recant_smt::machine::{self, Code, first};
 use recant_smt::model::{Response, Val, responses};
 use recant_smt::smtlib::{Script, Sort, lit};
 use recant_syntax::runs::Outcome as Run;
@@ -51,13 +52,12 @@ struct Driver<'c> {
     core: &'c Core,
     /// The fuel and budget a call made here runs its callee with.
     fuel: u32,
-    /// The stops of the calls made, in order (none: it ended).
-    stops: Vec<Option<String>>,
 }
 
 impl Calls for Driver<'_> {
-    fn call(&mut self, s: &mut Script, uncall: bool, proc: usize, args: &[String]) -> Called {
+    fn call(&mut self, s: &mut Script, uncall: bool, proc: usize, args: &Out) -> Called {
         let names: Vec<String> = args
+            .store
             .iter()
             .map(|a| s.define("a", Sort::Bv(32), a))
             .collect();
@@ -67,19 +67,20 @@ impl Calls for Driver<'_> {
             false => self.core.procs[proc].clone(),
         };
         let r = drive(self.core, &body, (self.fuel, self.fuel), ws.clone());
-        let (ok, assert, store) = match &r {
-            Run::Ok(end) => (true, false, end.clone()),
-            Run::Stop(why) => (false, why == "SAssert", ws),
+        let (ok, stop, store) = match &r {
+            Run::Ok(end) => (true, Code::Assert, end.clone()),
+            Run::Stop(why) => (
+                false,
+                *Code::ALL.iter().find(|c| c.name() == why).expect("a stop"),
+                ws,
+            ),
         };
-        self.stops.push(match r {
-            Run::Ok(_) => None,
-            Run::Stop(why) => Some(why),
-        });
+        let out = Out::start(store.iter().map(|w| lit(32, u64::from(*w))).collect());
         Called {
             out: Out {
                 ok: ok.to_string(),
-                assert: assert.to_string(),
-                store: store.iter().map(|w| lit(32, u64::from(*w))).collect(),
+                stop: stop.lit(),
+                ..out
             },
         }
     }
@@ -108,17 +109,32 @@ fn drive(core: &Core, term: &Stmt, (fuel, budget): (u32, u32), start: Vec<u32>) 
         let mut calls = Driver {
             core,
             fuel: here.saturating_sub(1),
-            stops: Vec::new(),
         };
-        let ran = cut.run(&mut s, &mut calls, &at, &ws).expect("a segment");
-        let mut names = vec![s.define("e", Sort::Bool, &ran.entered)];
+        let ran = cut
+            .run(&mut s, &mut calls, &at, &Out::start(ws))
+            .expect("a segment");
+        // a join's or a top's checks come first, before the fuel check
+        let k = match &at {
+            Start::Join(..) | Start::Top(..) => 2,
+            _ => 0,
+        };
+        let mut names = Vec::new();
+        for evs in [&ran.events[..k], &ran.events[k..]] {
+            let (stop, code) = first(evs);
+            names.push(s.define("e", Sort::Bool, &stop));
+            names.push(s.define("e", machine::CODE, &code));
+        }
         for (g, _, w) in &ran.exits {
             names.push(s.define("e", Sort::Bool, g));
-            names.extend(w.iter().map(|x| s.define("e", Sort::Bv(32), x)));
+            names.extend(w.store.iter().map(|x| s.define("e", Sort::Bv(32), x)));
         }
         let v = values(&s, &names);
-        if v[0] != Val::Bool(true) {
-            return Run::Stop("SAssert".to_string());
+        let stopped = |i: usize| match (v[i], v[i + 1]) {
+            (Val::Bool(true), Val::Bv(c)) => Some(Code::of(c).expect("a code").name().to_string()),
+            _ => None,
+        };
+        if let Some(why) = stopped(0) {
+            return Run::Stop(why);
         }
         if entering {
             let budget = match frames.is_empty() {
@@ -130,19 +146,22 @@ fn drive(core: &Core, term: &Stmt, (fuel, budget): (u32, u32), start: Vec<u32>) 
                 return Run::Stop("SFuel".to_string());
             }
         }
-        if let Some(why) = calls.stops.into_iter().flatten().next() {
+        if let Some(why) = stopped(2) {
             return Run::Stop(why);
         }
-        let mut i = 1;
+        let mut i = 4;
         let mut next = None;
         for (_, exit, w) in &ran.exits {
             if v[i] == Val::Bool(true) {
                 next = Some((
                     *exit,
-                    v[i + 1..i + 1 + w.len()].iter().map(|x| word(*x)).collect(),
+                    v[i + 1..i + 1 + w.store.len()]
+                        .iter()
+                        .map(|x| word(*x))
+                        .collect(),
                 ));
             }
-            i += 1 + w.len();
+            i += 1 + w.store.len();
         }
         let (exit, ws): (Exit, Vec<u32>) = next.expect("one exit is taken");
         words = ws;

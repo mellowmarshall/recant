@@ -16,11 +16,19 @@
 //! and budget, so the cut keeps the meaning). A call is not inlined: a
 //! [`Calls`] gives its outcome. Fuel and the iteration budget are not
 //! modelled here (the `lower-sim` documentation says how they agree).
+//!
+//! The state is `crate::core_exec`'s (words, park flags, data memory). A
+//! segment's stops are its events in run order: the start's checks (a
+//! parked read, then the assertion), each statement's (`crate::core_state`)
+//! and each call's, and the parked read of the `if` condition or exit
+//! condition it ends at.
 
 use crate::core_exec::Out;
+use crate::core_state::{Store, check};
 use crate::core_terms::{Exp, Form, Stmt};
-use crate::core_word::{apply, eval, truth};
-use crate::smtlib::{Script, Sort, eq, not};
+use crate::core_word::{eval, truth};
+use crate::machine::{self, Event};
+use crate::smtlib::{Script, Sort, not};
 use std::collections::HashMap;
 use std::fmt;
 
@@ -81,20 +89,20 @@ pub struct Called {
 /// The outcome of each call a segment makes, in order.
 pub trait Calls {
     /// The outcome of `call` (`uncall` when `uncall`) of procedure `proc`
-    /// on the store `args`.
-    fn call(&mut self, s: &mut Script, uncall: bool, proc: usize, args: &[String]) -> Called;
+    /// on the store `args` (its words, park flags and memory).
+    fn call(&mut self, s: &mut Script, uncall: bool, proc: usize, args: &Out) -> Called;
 }
 
 /// A segment's run.
 #[derive(Clone, Debug)]
 pub struct Ran {
-    /// A `Bool`: the start's assertion holds (true but at a join or a top).
-    pub entered: String,
+    /// Its stop events in run order (the module documentation).
+    pub events: Vec<Event>,
     /// Its calls, in order.
     pub calls: Vec<Called>,
     /// Each way it ends: the `Bool` that it ends there, where, and the
     /// store there.
-    pub exits: Vec<(String, Exit, Vec<String>)>,
+    pub exits: Vec<(String, Exit, Out)>,
 }
 
 /// Why a segment is not encoded.
@@ -214,83 +222,111 @@ impl<'t> Cut<'t> {
             .ok_or_else(|| SegError(format!("the term has no form {k}")))
     }
 
-    /// Run the segment from `start` with the store `words`; each call's
+    /// Run the segment from `start` with the store `st`; each call's
     /// outcome comes from `calls`.
     pub fn run(
         &self,
         s: &mut Script,
         calls: &mut dyn Calls,
         start: &Start,
-        words: &[String],
+        st: &Out,
     ) -> Result<Ran, SegError> {
-        let mut env = words.to_vec();
-        let check = |s: &mut Script, e: &Exp, env: &[String], want: &str| {
-            let w = word(e, env)?;
-            Ok::<_, SegError>(s.define("g", Sort::Bool, &eq(&truth(&w), want)))
+        let mut env = st.clone();
+        let checks = |s: &mut Script, e: &Exp, env: &Out, want: Option<&str>| {
+            let evs = check(e, &env.store, &env.parks, want)
+                .ok_or_else(|| SegError(format!("{e:?} reads past the store")))?;
+            Ok::<_, SegError>(
+                evs.into_iter()
+                    .map(|(c, k)| match c.as_str() {
+                        "true" | "false" => (c, k),
+                        _ => (s.define("g", Sort::Bool, &c), k),
+                    })
+                    .collect::<Vec<_>>(),
+            )
         };
-        let (entered, list, index) = match start {
-            Start::Begin => ("true".to_string(), 0, 0),
+        let (mut events, list, index) = match start {
+            Start::Begin => (Vec::new(), 0, 0),
             Start::Arm(k, then) => {
                 let p = self.place(*k)?;
-                ("true".to_string(), p.kids[usize::from(!then)], 0)
+                (Vec::new(), p.kids[usize::from(!then)], 0)
             }
             Start::Join(k, then) => {
                 let p = self.place(*k)?;
                 let Stmt::If { d, .. } = p.stmt else {
                     return Err(SegError(format!("form {k} is not an `if`")));
                 };
-                (check(s, d, &env, then)?, p.list, p.index + 1)
+                (checks(s, d, &env, Some(then))?, p.list, p.index + 1)
             }
             Start::Top(k, first) => {
                 let p = self.place(*k)?;
                 let Stmt::Loop { a, .. } = p.stmt else {
                     return Err(SegError(format!("form {k} is not a loop")));
                 };
-                (check(s, a, &env, first)?, p.kids[0], 0)
+                (checks(s, a, &env, Some(first))?, p.kids[0], 0)
             }
             Start::Out(k) => {
                 let p = self.place(*k)?;
-                ("true".to_string(), p.list, p.index + 1)
+                (Vec::new(), p.list, p.index + 1)
             }
-            Start::Ret(k) => ("true".to_string(), self.place(*k)?.kids[1], 0),
+            Start::Ret(k) => (Vec::new(), self.place(*k)?.kids[1], 0),
         };
         let mut done = Vec::new();
         let l = &self.lists[list];
         for item in l.items.iter().skip(index) {
             match item {
                 Stmt::Skip => {}
-                Stmt::Upd(op, x, e) => {
-                    let v = word(e, &env)?;
-                    let h = env
-                        .get(*x)
-                        .ok_or_else(|| SegError(format!("variable {x}")))?;
-                    env[*x] = s.define("k", Sort::Bv(32), &apply(*op, h, &v));
-                }
                 Stmt::Call(p) | Stmt::Uncall(p) => {
                     let c = calls.call(s, matches!(item, Stmt::Uncall(_)), *p, &env);
-                    env.clone_from(&c.out.store);
+                    events.push((not(&c.out.ok), c.out.stop.clone()));
+                    env = Out::with(c.out.store.clone(), c.out.parks.clone(), c.out.mem.clone());
                     done.push(c);
                 }
                 Stmt::If { c, form, .. } => {
-                    let cond = s.define("g", Sort::Bool, &truth(&word(c, &env)?));
+                    events.extend(checks(s, c, &env, None)?);
+                    let cond = s.define("g", Sort::Bool, &truth(&word(c, &env.store)?));
                     let exits = vec![
                         (cond.clone(), Exit::At(*form, Role::ThenIn), env.clone()),
                         (not(&cond), Exit::At(*form, Role::ElseIn), env),
                     ];
                     return Ok(Ran {
-                        entered,
+                        events,
                         calls: done,
                         exits,
                     });
                 }
                 Stmt::Loop { form, .. } => {
                     return Ok(Ran {
-                        entered,
+                        events,
                         calls: done,
                         exits: vec![("true".to_string(), Exit::At(*form, Role::Entry), env)],
                     });
                 }
                 Stmt::Seq(..) => return Err(SegError("a sequence after the cut".to_string())),
+                _ => {
+                    let fx = Store {
+                        words: &env.store,
+                        parks: &env.parks,
+                        mem: env.mem.as_ref(),
+                    }
+                    .effect(item)
+                    .ok_or_else(|| SegError(format!("{item:?} on the store")))?;
+                    for (c, k) in fx.events {
+                        events.push(match c.as_str() {
+                            "true" | "false" => (c, k),
+                            _ => (s.define("g", Sort::Bool, &c), k),
+                        });
+                    }
+                    if let Some((x, w, p)) = fx.set {
+                        env.store[x] = s.define("k", Sort::Bv(32), &w);
+                        env.parks[x] = match p == machine::live() {
+                            true => p,
+                            false => s.define("p", machine::PARK, &p),
+                        };
+                    }
+                    if let (Some(a), Some(m)) = (fx.mem, env.mem.as_mut()) {
+                        m.array = s.define("m", Sort::Mem, &a);
+                    }
+                }
             }
         }
         let to = |form, role, env| vec![("true".to_string(), Exit::At(form, role), env)];
@@ -303,7 +339,8 @@ impl<'t> Cut<'t> {
                 let Stmt::Loop { c, .. } = self.place(form.k)?.stmt else {
                     return Err(SegError(format!("form {} is not a loop", form.k)));
                 };
-                let done = s.define("g", Sort::Bool, &truth(&word(c, &env)?));
+                events.extend(checks(s, c, &env, None)?);
+                let done = s.define("g", Sort::Bool, &truth(&word(c, &env.store)?));
                 vec![
                     (done.clone(), Exit::At(form, Role::Out), env.clone()),
                     (not(&done), Exit::At(form, Role::Ret), env),
@@ -311,7 +348,7 @@ impl<'t> Cut<'t> {
             }
         };
         Ok(Ran {
-            entered,
+            events,
             calls: done,
             exits,
         })

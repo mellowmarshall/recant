@@ -33,6 +33,7 @@
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::rmir::{EncodeError, Target};
 use crate::rmir_block::{Blocks, Called, Calls, Exit, Via};
+use crate::rmir_state::Side;
 use crate::smtlib::{Script, Sort, and, app, eq, ite, not};
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Label, Link, Proc};
@@ -315,7 +316,7 @@ impl Calls for Record {
         s: &mut Script,
         dir: Dir,
         proc: usize,
-        args: &[String],
+        (args, _, _): (&[String], &[String], &Side),
     ) -> Result<Called, EncodeError> {
         let n = self.made.len();
         let mut decl = |name: String, sort| {
@@ -331,6 +332,7 @@ impl Calls for Record {
             assert: not(&ok),
             ok,
             results,
+            machine: None,
         };
         self.made.push((proc, dir, args.to_vec(), c.clone()));
         Ok(c)
@@ -353,7 +355,7 @@ impl Calls for Match<'_> {
         s: &mut Script,
         dir: Dir,
         proc: usize,
-        args: &[String],
+        (args, _, _): (&[String], &[String], &Side),
     ) -> Result<Called, EncodeError> {
         let n = self.inputs.len();
         let mut decl = |name: String, sort| {
@@ -383,6 +385,7 @@ impl Calls for Match<'_> {
             assert: not(&ok),
             ok,
             results,
+            machine: None,
         })
     }
 }

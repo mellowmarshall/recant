@@ -12,6 +12,13 @@
 //! [`recant_mir::invert::proc`], as the interpreter runs it); its stops
 //! are the caller's stops under the call's guard.
 //!
+//! **The state** (Core v0d) is the words, the park flag of each value and
+//! the data memory (`crate::rmir_state`); a run's stop is the first of its
+//! stop events in run order, with its code (`crate::machine`). [`encode`]
+//! is a run of words alone (every value live, no memory: a memory or flag
+//! instruction is [`EncodeError::Unencoded`]); [`encode_machine`] models
+//! both.
+//!
 //! **Not encoded.** A loop, and a recursive call, are refused with
 //! [`EncodeError`]: this slice does not unroll. Fuel is not modelled; a
 //! run of the encoding is a run with at least [`Run::fuel`] fuel, which a
@@ -19,8 +26,10 @@
 //! happen on a checked module (core law L3), so the encoder takes only
 //! [`Checked`] modules.
 
-use crate::rmir_word::{Known, Words, step, truth};
-use crate::smtlib::{Script, Sort, and, app, ite, not, or};
+use crate::machine::{self, Code, Event, Mem};
+use crate::rmir_state::Side;
+use crate::rmir_word::{Known, Words, truth};
+use crate::smtlib::{Script, Sort, and, app, ite, not};
 use recant_mir::invert;
 use recant_mir::ir::{Dir, Instr, Label, Link, Module, Proc, Region, Value};
 use recant_mir::wf::Checked;
@@ -93,22 +102,71 @@ impl std::error::Error for EncodeError {}
 /// An encoded run.
 #[derive(Clone, Debug)]
 pub struct Run {
-    /// A `Bool` term: the run ends without a stop.
+    /// A `Bool`: the run ends without a stop.
     pub ok: String,
+    /// When it stops, the reason's code (`crate::machine::Code`).
+    pub stop: String,
     /// The end store, one word term per store variable.
     pub store: Vec<String>,
+    /// The end park flags, one per store variable.
+    pub parks: Vec<String>,
+    /// The end data memory's array (`None` in a run of words alone).
+    pub mem: Option<String>,
     /// The fuel the run needs: one, plus one per level of calls.
     pub fuel: u32,
 }
 
-/// Encode a run of `target` of `c` in direction `dir` from the store
-/// `start` (one 32-bit term per store variable).
+/// A run's start in [`encode_machine`]: a word and a park flag per store
+/// variable, and the data memory.
+#[derive(Clone, Debug)]
+pub struct Start {
+    /// The words.
+    pub words: Vec<String>,
+    /// The park flags.
+    pub parks: Vec<String>,
+    /// The data memory.
+    pub mem: Mem,
+}
+
+/// Encode a run of words alone (the module documentation) of `target` of
+/// `c` in direction `dir` from the store `start` (one 32-bit term per
+/// store variable).
 pub fn encode(
     s: &mut Script,
     c: &Checked,
     target: Target,
     dir: Dir,
     start: &[String],
+) -> Result<Run, EncodeError> {
+    let parks = vec![machine::live(); start.len()];
+    run(s, c, (target, dir), start, (Side::words(), parks))
+}
+
+/// Encode a run of `target` of `c` in direction `dir` from `start`, with
+/// park flags and the data memory.
+pub fn encode_machine(
+    s: &mut Script,
+    c: &Checked,
+    target: Target,
+    dir: Dir,
+    start: &Start,
+) -> Result<Run, EncodeError> {
+    let side = Side::machine(&[], &[], Some(start.mem.clone()));
+    run(
+        s,
+        c,
+        (target, dir),
+        &start.words,
+        (side, start.parks.clone()),
+    )
+}
+
+fn run(
+    s: &mut Script,
+    c: &Checked,
+    (target, dir): (Target, Dir),
+    start: &[String],
+    (side, parks): (Side, Vec<String>),
 ) -> Result<Run, EncodeError> {
     let m = c.module();
     let (p, stack) = match target {
@@ -127,7 +185,13 @@ pub fn encode(
         stack,
         known: Known::default(),
     };
-    e.proc(p, dir, start.to_vec())
+    let at = Arrival {
+        guard: "true".to_string(),
+        words: start.to_vec(),
+        parks,
+        side,
+    };
+    e.proc(p, dir, at)
 }
 
 /// The run of a segment of a procedure ([`segment`]).
@@ -138,7 +202,8 @@ pub struct Segment {
     pub arrivals: Vec<(Label, String, Vec<String>)>,
     /// The run that reaches the procedure's `end`: its `Bool` and words.
     pub end: Option<(String, Vec<String>)>,
-    /// The `Bool` that the segment stops with `SAssert`.
+    /// The `Bool` that the segment stops (with `SAssert`: a segment is a
+    /// run of words alone).
     pub stops: String,
 }
 
@@ -185,24 +250,34 @@ pub fn segment(
             }
         }
     }
+    let at = |guard: String| Arrival {
+        guard,
+        words: words.to_vec(),
+        parks: vec![machine::live(); words.len()],
+        side: Side::words(),
+    };
     match &p.blocks[start].head {
         Link::Ends(_) => {}
-        Link::Jump(l, _) => drop(b.pending.insert(*l, ("true".to_string(), words.to_vec()))),
+        Link::Jump(l, _) => drop(b.pending.insert(*l, at("true".to_string()))),
         Link::Fork(f) => {
             b.need[start] = 2;
-            b.pending
-                .insert(f.labels[0], (first.to_string(), words.to_vec()));
-            b.pending.insert(f.labels[1], (not(first), words.to_vec()));
+            b.pending.insert(f.labels[0], at(first.to_string()));
+            b.pending.insert(f.labels[1], at(not(first)));
         }
     }
-    let (visited, end) = b.visit(&mut e, vec![start], words)?;
+    let (visited, end) = b.visit(&mut e, vec![start], &at("true".to_string()))?;
     if visited != runs.len() {
         return Err(b.malformed("a segment's blocks have a cycle that no cut label breaks"));
     }
+    let conds: Vec<String> = b.stops.into_iter().map(|(c, _)| c).collect();
     Ok(Segment {
-        arrivals: b.arrivals,
-        end,
-        stops: or(&b.stops),
+        arrivals: b
+            .arrivals
+            .into_iter()
+            .map(|(l, a)| (l, a.guard, a.words))
+            .collect(),
+        end: end.map(|a| (a.guard, a.words)),
+        stops: machine::any(&conds),
     })
 }
 
@@ -216,11 +291,18 @@ struct Enc<'a> {
     known: Known,
 }
 
-/// What reaches a label: the guard and the words passed.
-type Arrival = (String, Vec<String>);
+/// What reaches a label: the guard, the words and flags passed, and the
+/// memory (in the state `side`, whose flags of values are not used).
+#[derive(Clone)]
+struct Arrival {
+    guard: String,
+    words: Vec<String>,
+    parks: Vec<String>,
+    side: Side,
+}
 
 impl Enc<'_> {
-    fn proc(&mut self, p: &Proc, dir: Dir, args: Vec<String>) -> Result<Run, EncodeError> {
+    fn proc(&mut self, p: &Proc, dir: Dir, args: Arrival) -> Result<Run, EncodeError> {
         let p: Cow<Proc> = match dir {
             Dir::Forward => Cow::Borrowed(p),
             Dir::Backward => Cow::Owned(invert::proc(p)),
@@ -253,10 +335,10 @@ struct Body<'p> {
     need: Vec<usize>,
     /// The labels where a segment stops ([`segment`]).
     cuts: HashSet<Label>,
-    /// The runs that reached a cut label: the label, guard and words.
-    arrivals: Vec<(Label, String, Vec<String>)>,
-    /// The stop conditions.
-    stops: Vec<String>,
+    /// The runs that reached a cut label.
+    arrivals: Vec<(Label, Arrival)>,
+    /// The stop events, in an order that keeps each path's run order.
+    stops: Vec<Event>,
     /// The fuel the callees need, at most.
     callee_fuel: u32,
 }
@@ -303,7 +385,7 @@ impl<'p> Body<'p> {
             .get(&l)
             .ok_or_else(|| self.malformed(format!("label L{} lands nowhere", l.0)))?;
         if self.cuts.contains(&l) {
-            self.arrivals.push((l, a.0, a.1));
+            self.arrivals.push((l, a));
             return Ok(());
         }
         self.pending.insert(l, a);
@@ -314,7 +396,7 @@ impl<'p> Body<'p> {
         Ok(())
     }
 
-    fn run(mut self, e: &mut Enc, args: Vec<String>) -> Result<Run, EncodeError> {
+    fn run(mut self, e: &mut Enc, args: Arrival) -> Result<Run, EncodeError> {
         let begin = self
             .p
             .blocks
@@ -336,11 +418,19 @@ impl<'p> Body<'p> {
         if visited != self.p.blocks.len() {
             return Err(self.malformed("a block is never entered (a cycle)"));
         }
-        let (_, store) = end.ok_or_else(|| self.malformed("the run never ends"))?;
-        let ok = e.guard(not(&or(&self.stops)));
+        let end = end.ok_or_else(|| self.malformed("the run never ends"))?;
+        let (stops, code) = machine::first(&self.stops);
+        let ok = e.guard(not(&stops));
+        let stop = match code.starts_with("(_ bv") {
+            true => code,
+            false => e.s.define("k", machine::CODE, &code),
+        };
         Ok(Run {
             ok,
-            store,
+            stop,
+            store: end.words,
+            parks: end.parks,
+            mem: end.side.mem.map(|m| m.array),
             fuel: 1 + self.callee_fuel,
         })
     }
@@ -351,67 +441,83 @@ impl<'p> Body<'p> {
         &mut self,
         e: &mut Enc,
         mut queue: Vec<usize>,
-        args: &[String],
+        args: &Arrival,
     ) -> Result<(usize, Option<Arrival>), EncodeError> {
         let mut visited = 0;
         let mut end = None;
         while let Some(b) = queue.pop() {
             visited += 1;
             let block = &self.p.blocks[b];
-            let (guard, env) = self.enter(e, &block.head, args)?;
-            let mut env = env;
+            let (guard, mut env, mut side) = self.enter(e, &block.head, args)?;
             for i in &block.body {
-                self.instr(e, &guard, &mut env, i)?;
+                self.instr(e, &guard, (&mut env, &mut side), i)?;
             }
-            let words = block
-                .tail
-                .values()
+            let vals = block.tail.values();
+            let words = vals
                 .iter()
                 .map(|v| self.read(&env, *v))
                 .collect::<Result<Vec<_>, _>>()?;
+            if let Link::Fork(f) = &block.tail {
+                let ev = side.check(&f.cond);
+                self.stop(e, &guard, ev);
+            }
+            let parks = side.take(vals);
+            let at = |guard: String| Arrival {
+                guard,
+                words: words.clone(),
+                parks: parks.clone(),
+                side: side.clone(),
+            };
             match &block.tail {
-                Link::Ends(_) => end = Some((guard, words)),
-                Link::Jump(l, _) => self.reach(*l, (guard, words), &mut queue)?,
+                Link::Ends(_) => end = Some(at(guard)),
+                Link::Jump(l, _) => self.reach(*l, at(guard), &mut queue)?,
                 Link::Fork(f) => {
                     let c = truth(&self.words(&env, &e.known.flags).expr(&f.cond)?);
                     let t = e.guard(and(&[guard.clone(), c.clone()]));
                     let n = e.guard(and(&[guard, not(&c)]));
-                    self.reach(f.labels[0], (t, words.clone()), &mut queue)?;
-                    self.reach(f.labels[1], (n, words), &mut queue)?;
+                    self.reach(f.labels[0], at(t), &mut queue)?;
+                    self.reach(f.labels[1], at(n), &mut queue)?;
                 }
             }
         }
         Ok((visited, end))
     }
 
-    /// Enter a block at `head`: its guard and the words of its values.
+    /// The stop event `ev` under `guard`.
+    fn stop(&mut self, e: &mut Enc, guard: &str, (c, code): Event) {
+        if c != "false" {
+            let g = e.guard(and(&[guard.to_string(), c]));
+            self.stops.push((g, code));
+        }
+    }
+
+    /// Enter a block at `head`: its guard, the words of its values and
+    /// its state.
     fn enter(
         &mut self,
         e: &mut Enc,
         head: &Link,
-        args: &[String],
-    ) -> Result<(String, HashMap<Value, String>), EncodeError> {
-        let (guard, words, first) = match head {
-            Link::Ends(_) => ("true".to_string(), args.to_vec(), None),
-            Link::Jump(l, _) => {
-                let (g, w) = self.take(*l)?;
-                (g, w, None)
-            }
+        args: &Arrival,
+    ) -> Result<(String, HashMap<Value, String>, Side), EncodeError> {
+        let (a, first) = match head {
+            Link::Ends(_) => (args.clone(), None),
+            Link::Jump(l, _) => (self.take(*l)?, None),
             // a segment that reaches a join by one arm only
             Link::Fork(f) if self.need[self.heads[&f.labels[0]]] == 1 => {
                 let at = match self.pending.contains_key(&f.labels[0]) {
                     true => 0,
                     false => 1,
                 };
-                let (g, w) = self.take(f.labels[at])?;
-                (g, w, Some((at == 0).to_string()))
+                (self.take(f.labels[at])?, Some((at == 0).to_string()))
             }
             Link::Fork(f) => {
-                let (g0, w0) = self.take(f.labels[0])?;
-                let (g1, w1) = self.take(f.labels[1])?;
-                let words = w0
+                let a0 = self.take(f.labels[0])?;
+                let a1 = self.take(f.labels[1])?;
+                let g0 = a0.guard.clone();
+                let words = a0
+                    .words
                     .iter()
-                    .zip(&w1)
+                    .zip(&a1.words)
                     .map(|(a, b)| match a == b {
                         true => a.clone(),
                         false => {
@@ -426,21 +532,46 @@ impl<'p> Body<'p> {
                         }
                     })
                     .collect();
-                (e.guard(or(&[g0.clone(), g1])), words, Some(g0))
+                let join = |e: &mut Enc, sort, x: &String, y: &String| match x == y {
+                    true => x.clone(),
+                    false => e.s.define("w", sort, &ite(&g0, x, y)),
+                };
+                let parks = (a0.parks.iter().zip(&a1.parks))
+                    .map(|(x, y)| join(e, machine::PARK, x, y))
+                    .collect();
+                let mut side = a0.side.clone();
+                if let (Some(m), Some(m1)) = (&mut side.mem, &a1.side.mem) {
+                    m.array = join(e, Sort::Mem, &m.array, &m1.array);
+                }
+                let guard = e.guard(machine::any(&[g0.clone(), a1.guard]));
+                let a = Arrival {
+                    guard,
+                    words,
+                    parks,
+                    side,
+                };
+                (a, Some(g0))
             }
         };
         let vals = head.values();
-        if vals.len() != words.len() {
+        if vals.len() != a.words.len() || vals.len() != a.parks.len() {
             return Err(self.malformed("a link passes the wrong number of words"));
         }
-        let env: HashMap<Value, String> = vals.iter().copied().zip(words).collect();
+        let env: HashMap<Value, String> = vals.iter().copied().zip(a.words).collect();
+        let mut side = a.side;
+        side.parks.clear();
+        side.put(vals, &a.parks);
+        let guard = a.guard;
         if let (Link::Fork(f), Some(g0)) = (head, first) {
-            // the join's assertion must be true exactly after the true arm
+            // the join's assertion reads no parked value, and must be true
+            // exactly after the true arm
+            let ev = side.check(&f.cond);
+            self.stop(e, &guard, ev);
             let c = truth(&self.words(&env, &e.known.flags).expr(&f.cond)?);
             let wrong = app("xor", &[&g0, &c]);
-            self.stops.push(e.guard(and(&[guard.clone(), wrong])));
+            self.stop(e, &guard, (wrong, Code::Assert.lit()));
         }
-        Ok((guard, env))
+        Ok((guard, env, side))
     }
 
     fn read(&self, env: &HashMap<Value, String>, v: Value) -> Result<String, EncodeError> {
@@ -463,19 +594,10 @@ impl<'p> Body<'p> {
         &mut self,
         e: &mut Enc,
         guard: &str,
-        env: &mut HashMap<Value, String>,
+        (env, side): (&mut HashMap<Value, String>, &mut Side),
         i: &Instr,
     ) -> Result<(), EncodeError> {
         match i {
-            Instr::Update { .. } | Instr::Swap { .. } => {
-                step(e.s, &mut e.known, &self.p.name, env, i)?;
-            }
-            Instr::Mem { .. } | Instr::Flag { .. } => {
-                return Err(EncodeError::Unencoded {
-                    proc: self.p.name.clone(),
-                    what: recant_mir::print::instr_word(i),
-                });
-            }
             Instr::Call {
                 dir,
                 proc,
@@ -496,14 +618,31 @@ impl<'p> Body<'p> {
                     .map(|v| self.read(env, *v))
                     .collect::<Result<Vec<_>, _>>()?;
                 args.iter().for_each(|v| drop(env.remove(v)));
+                let at = Arrival {
+                    guard: "true".to_string(),
+                    words,
+                    parks: side.take(args),
+                    side: Side {
+                        parks: HashMap::new(),
+                        ..side.clone()
+                    },
+                };
                 e.stack.push(*proc);
-                let run = e.proc(callee, *dir, words);
+                let run = e.proc(callee, *dir, at);
                 e.stack.pop();
                 let run = run?;
                 self.callee_fuel = self.callee_fuel.max(run.fuel);
-                self.stops
-                    .push(e.guard(and(&[guard.to_string(), not(&run.ok)])));
+                self.stop(e, guard, (not(&run.ok), run.stop));
                 env.extend(results.iter().copied().zip(run.store));
+                side.put(results, &run.parks);
+                if let (Some(m), Some(a)) = (&mut side.mem, run.mem) {
+                    m.array = a;
+                }
+            }
+            _ => {
+                for ev in side.instr(e.s, &mut e.known, &self.p.name, env, i)? {
+                    self.stop(e, guard, ev);
+                }
             }
         }
         Ok(())

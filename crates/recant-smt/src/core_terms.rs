@@ -135,6 +135,18 @@ pub enum Stmt {
         /// Which form it is.
         form: Form,
     },
+    /// `SExch{x, e}`: `x <=> m[e]`.
+    Exch(usize, Exp),
+    /// `SMxor{x, e}`: `x ^= m[e]`.
+    Mxor(usize, Exp),
+    /// `SPark{z, x}`.
+    Park(bool, usize),
+    /// `SWake{z, x}`.
+    Wake(bool, usize),
+    /// `SBurn{x}`.
+    Burn(usize),
+    /// `SUnburn{x}`.
+    Unburn(usize),
 }
 
 /// A program read from its core terms.
@@ -228,5 +240,10 @@ pub fn inv(c: &Stmt) -> Stmt {
             c: a.clone(),
             form: flip(form),
         },
+        Stmt::Exch(..) | Stmt::Mxor(..) => c.clone(),
+        Stmt::Park(z, x) => Stmt::Wake(*z, *x),
+        Stmt::Wake(z, x) => Stmt::Park(*z, *x),
+        Stmt::Burn(x) => Stmt::Unburn(*x),
+        Stmt::Unburn(x) => Stmt::Burn(*x),
     }
 }

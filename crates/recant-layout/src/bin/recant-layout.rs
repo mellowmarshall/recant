@@ -110,6 +110,7 @@ fn calibrate(flavor: &str, dir: &str) -> Result<(), String> {
         .map(|c| tools.official(c, flavor, &dir))
         .collect::<Result<_, _>>()?;
     let theta = cal::fit(&fit);
+    let model = recant_layout::extract::Model::new(&Rules::asap7(), theta.clone());
     for (n, t) in recant_layout::extract::names().iter().zip(&theta) {
         println!("{n:24} {t:.6e}");
     }
@@ -120,13 +121,13 @@ fn calibrate(flavor: &str, dir: &str) -> Result<(), String> {
     for (label, cases) in [("fit", &fit), ("check", &check)] {
         let mut rel = Vec::new();
         for c in cases.iter() {
-            for (net, pex, model) in cal::errors(c, &theta) {
-                let e = model / pex - 1.0;
+            for (net, pex, ext) in cal::errors(c, &model) {
+                let e = ext / pex - 1.0;
                 println!(
                     "{label} {:28} {net:6} pex {:.4} fF model {:.4} fF ({:+.1}%)",
                     c.name,
                     pex * 1e15,
-                    model * 1e15,
+                    ext * 1e15,
                     100.0 * e
                 );
                 rel.push(e.abs());

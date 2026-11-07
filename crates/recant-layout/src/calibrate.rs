@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::extract::{self, Parasitics};
+use crate::extract::{self, Model, Parasitics};
 use crate::fit;
 use crate::geometry::{Geometry, Site, map_nets};
 
@@ -53,10 +53,10 @@ fn subckt(text: &str, name: &str) -> Option<String> {
     Some(text[start..end].replace("\n+", " "))
 }
 
-/// Parse the PEX of `cell` (full name, e.g. `INVx1_ASAP7_75t_SRAM`).
-pub fn pex(text: &str, cell: &str) -> Result<Pex, String> {
-    let body = subckt(text, cell).ok_or(format!("no {cell} in the PEX netlist"))?;
-    let mut owner: BTreeMap<String, String> = BTreeMap::new();
+/// The net of every node of a cell body (`PM_` instance nodes), and the
+/// `(PM subcircuit, net)` pairs.
+fn owners(body: &str) -> (BTreeMap<String, String>, Vec<(String, String)>) {
+    let mut owner = BTreeMap::new();
     let mut nets = Vec::new();
     for line in body.lines().filter(|l| l.starts_with("x_PM_")) {
         let w: Vec<&str> = line.split_whitespace().collect();
@@ -67,6 +67,48 @@ pub fn pex(text: &str, cell: &str) -> Result<Pex, String> {
         }
         nets.push((sub.to_string(), net));
     }
+    (owner, nets)
+}
+
+/// The LVS reference of the official `cell`: its devices from the PEX
+/// device lines (model, `L`, `W`), each terminal on its net, internal nets
+/// named `n<net>`.
+pub fn reference(text: &str, cell: &str) -> Result<String, String> {
+    let body = subckt(text, cell).ok_or(format!("no {cell} in the PEX netlist"))?;
+    let (owner, _) = owners(&body);
+    let head = body.lines().next().unwrap_or_default();
+    let ports: Vec<&str> = head.split_whitespace().skip(2).collect();
+    let net = |n: &str| match owner.get(n) {
+        Some(x) if ports.contains(&x.as_str()) => x.clone(),
+        Some(x) => format!("n{x}"),
+        None => n.to_string(),
+    };
+    let mut out = format!(".subckt {cell} {}\n", ports.join(" "));
+    for line in body.lines().filter(|l| l.starts_with('M')) {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        let keep: Vec<&str> = w[6..]
+            .iter()
+            .copied()
+            .filter(|x| x.starts_with("L=") || x.starts_with("W="))
+            .collect();
+        out += &format!(
+            "{} {} {} {} {} {} {}\n",
+            w[0],
+            net(w[1]),
+            net(w[2]),
+            net(w[3]),
+            net(w[4]),
+            w[5],
+            keep.join(" ")
+        );
+    }
+    Ok(out + ".ends\n")
+}
+
+/// Parse the PEX of `cell` (full name, e.g. `INVx1_ASAP7_75t_SRAM`).
+pub fn pex(text: &str, cell: &str) -> Result<Pex, String> {
+    let body = subckt(text, cell).ok_or(format!("no {cell} in the PEX netlist"))?;
+    let (owner, nets) = owners(&body);
     let net_of = |n: &str| owner.get(n).cloned().unwrap_or_else(|| n.to_string());
     let mut p = Pex::default();
     for line in body.lines().filter(|l| l.starts_with('M')) {
@@ -194,29 +236,31 @@ pub fn fit(cases: &[Case]) -> Vec<f64> {
     fit::nnls(&a, &b)
 }
 
-/// Per matched net of `c`: (net, PEX total, model total), farads.
-pub fn errors(c: &Case, theta: &[f64]) -> Vec<(String, f64, f64)> {
-    let g = &c.geometry;
-    let nets = g.nets();
-    let model = |n: &str| {
-        let mut f = extract::ground_features(g, n).to_vec();
-        for m in nets.iter().filter(|m| m.as_str() != n) {
-            for (x, y) in f.iter_mut().zip(extract::pair_features(g, n, m)) {
-                *x += y;
-            }
-        }
-        f.iter().zip(theta).map(|(x, t)| x * t).sum::<f64>() * 1e-18
-    };
+/// Per matched net of `c`: (net, PEX total, model total), farads, the
+/// model run as on a generated cell ([`Model::extract`]).
+pub fn errors(c: &Case, model: &Model) -> Vec<(String, f64, f64)> {
+    let ext = model.extract(&c.geometry).total();
     c.pex
         .caps
         .total()
         .into_iter()
-        .filter(|(n, t)| nets.contains(n) && *t > 0.0)
-        .map(|(n, t)| {
-            let m = model(&n);
-            (n, t, m)
-        })
+        .filter(|(n, t)| *t > 0.0 && !extract::is_rail(n))
+        .filter_map(|(n, t)| ext.get(&n).map(|m| (n, t, *m)))
         .collect()
+}
+
+/// The median and the largest relative error of [`errors`] over `cases`.
+pub fn error_stats(cases: &[Case], model: &Model) -> (f64, f64) {
+    let mut v: Vec<f64> = cases
+        .iter()
+        .flat_map(|c| errors(c, model))
+        .map(|(_, pex, m)| (m / pex - 1.0).abs())
+        .collect();
+    v.sort_by(f64::total_cmp);
+    (
+        v.get(v.len() / 2).copied().unwrap_or(f64::INFINITY),
+        v.last().copied().unwrap_or(f64::INFINITY),
+    )
 }
 
 #[cfg(test)]
@@ -232,6 +276,16 @@ cc_3 N_Y_7 N_A_3 0.0621639f $X=0.0935 $Y=0.0675\n\
 .ends\n\
 .subckt PM_INVx1_ASAP7_75t_SRAM%A vss 1 2 3\nc1 1 vss 0.01f\nr1 1 2 3.0\n.ends\n\
 .subckt PM_INVx1_ASAP7_75t_SRAM%Y vss 1 2 3\nc1 1 vss 0.02f\nc2 vss 3 0.005f\n.ends\n";
+
+    #[test]
+    fn reference_netlist() {
+        let r = reference(PEX, "INVx1_ASAP7_75t_SRAM").expect("reference");
+        assert_eq!(
+            r,
+            ".subckt INVx1_ASAP7_75t_SRAM VSS VDD A Y\n\
+             M0 Y A VSS VSS nmos_sram L=2e-08 W=8.1e-08\n.ends\n"
+        );
+    }
 
     #[test]
     fn parses_pex() {

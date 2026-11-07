@@ -14,7 +14,9 @@
 #      -rd report=CELL.lvsdb -rd netlist=CELL.ext.sp [-rd cell=TOP]
 #      [-rd geometry=CELL.geo]
 # Prints LVS-MATCH or LVS-MISMATCH as its last line (no schematic: no
-# comparison, "LVS-NONE"). With `geometry`, it also writes each net's
+# comparison, "LVS-NONE"). A match needs the topology and the names: every
+# schematic pin and every net named on both sides pairs with a net of the
+# same name (any case); mismatched names print as LVS-NAME lines. With `geometry`, it also writes each net's
 # shapes as the extraction model needs them (crate::extract): per layer
 # area and perimeter, lateral coupling to other nets (sum of facing length
 # over distance, edges within GEO_RANGE), overlap with other nets' shapes
@@ -78,16 +80,26 @@ connect(m2, v2)
 connect(v2, m3)
 connect(m1, m1_lbl)
 connect(m2, m2_lbl)
-connect_global(bulk, "vss")
-connect_global(nwell, "vdd")
+connect_global(bulk, "body_vss")
+connect_global(nwell, "body_vdd")
 
-# the body nets join the rails of the same name (the cells have no taps,
-# so the global body net and the labelled rail are two nets "vss")
+# Each body net joins the one rail labelled with its name (any case): the
+# cells have no taps, so the body and the rail are separate nets in the
+# layout. Two nets labelled with one rail's name (a broken rail) fail.
+$rail_errors = []
 netlist.each_circuit do |c|
-  ["vss", "vdd"].each do |name|
-    nets = []
-    c.each_net { |n| nets << n if n.name == name }
-    nets[1..-1].each { |n| c.join_nets(nets[0], n) } if nets.size > 1
+  { "vss" => "body_vss", "vdd" => "body_vdd" }.each do |rail, body|
+    b = c.net_by_name(body)
+    next unless b
+    rails = []
+    c.each_net { |n| rails << n if n.name.casecmp(rail) == 0 }
+    if rails.size > 1
+      $rail_errors << "#{c.name}: #{rails.size} nets labelled #{rail}"
+    elsif rails.size == 1
+      name = rails[0].name
+      c.join_nets(rails[0], b)
+      rails[0].name = name
+    end
   end
 end
 
@@ -166,7 +178,22 @@ end
 if $schematic
   schematic.simplify
   ok = compare
-  puts(ok ? "LVS-MATCH" : "LVS-MISMATCH")
+  # compare pairs nets by topology only: every pin, and every net named on
+  # both sides, must also carry the same name (any case)
+  names = []
+  xref = lvs_data.xref
+  xref.each_circuit_pair do |cp|
+    xref.each_net_pair(cp) do |np|
+      a, b = np.first, np.second
+      next unless a && b
+      port = b.pin_count > 0
+      next unless port || (!a.name.empty? && !b.name.empty?)
+      names << "#{a.expanded_name} <-> #{b.expanded_name}" if a.name.casecmp(b.name) != 0
+    end
+  end
+  (names + $rail_errors).each { |e| puts("LVS-NAME: #{e}") }
+  puts(ok && names.empty? && $rail_errors.empty? ? "LVS-MATCH" : "LVS-MISMATCH")
 else
+  $rail_errors.each { |e| puts("LVS-NAME: #{e}") }
   puts("LVS-NONE")
 end

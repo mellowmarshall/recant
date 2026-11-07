@@ -102,20 +102,47 @@ impl Tools {
     /// netlists match, the extracted netlist (`dir/extracted.sp`) and the
     /// net geometry.
     pub fn lvs(&self, gds: &Path, schematic: &Path, dir: &Path) -> Result<Lvs, String> {
+        self.lvs_in(gds, None, schematic, dir)
+    }
+
+    /// The ORFS GDS of the official cells of `flavor`.
+    pub fn official_gds(&self, flavor: Flavor) -> PathBuf {
+        self.gds_dir
+            .join(format!("asap7sc7p5t_28_{}_220121a.gds", flavor.suffix()))
+    }
+
+    /// The PEX netlist text of the official cells of `flavor`.
+    pub fn official_pex(&self, flavor: Flavor) -> Result<String, String> {
+        let p = self.lib_dir.join(format!("pex_{}.sp", flavor.suffix()));
+        std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))
+    }
+
+    /// [`Tools::lvs`] of the top cell `cell` of `gds` (`None`: its only
+    /// top cell).
+    pub fn lvs_in(
+        &self,
+        gds: &Path,
+        cell: Option<&str>,
+        schematic: &Path,
+        dir: &Path,
+    ) -> Result<Lvs, String> {
         let deck = dir.join("lvs.lvs");
         std::fs::write(&deck, LVS_DECK).map_err(|e| e.to_string())?;
         let netlist = dir.join("extracted.sp");
         let geo = dir.join("geometry.geo");
-        let log = self.run(
-            &deck,
-            &[
-                ("in_gds", gds),
-                ("schematic", schematic),
-                ("report", &dir.join("lvs.lvsdb")),
-                ("netlist", &netlist),
-                ("geometry", &geo),
-            ],
-        )?;
+        let top = cell.map(PathBuf::from);
+        let report = dir.join("lvs.lvsdb");
+        let mut vars: Vec<(&str, &Path)> = vec![
+            ("in_gds", gds),
+            ("schematic", schematic),
+            ("report", &report),
+            ("netlist", &netlist),
+            ("geometry", &geo),
+        ];
+        if let Some(t) = &top {
+            vars.push(("cell", t));
+        }
+        let log = self.run(&deck, &vars)?;
         let matched = match log.lines().rev().find(|l| l.starts_with("LVS-")) {
             Some("LVS-MATCH") => true,
             Some("LVS-MISMATCH") => false,
@@ -153,9 +180,7 @@ impl Tools {
                 ("geometry", &geo),
             ],
         )?;
-        let pex_path = self.lib_dir.join(format!("pex_{sfx}.sp"));
-        let text = std::fs::read_to_string(&pex_path)
-            .map_err(|e| format!("{}: {e}", pex_path.display()))?;
+        let text = self.official_pex(flavor)?;
         calibrate::case(&cell, &read_geometry(&geo)?, calibrate::pex(&text, &cell)?)
     }
 }

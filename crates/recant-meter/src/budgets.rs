@@ -370,10 +370,10 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "tier2_crc32_workload_energy_against_baseline_a",
         &[
-            (Unit::Emu, 240_000),
-            (Unit::Compile, 3_000),
-            (Unit::Lift, 140),
-            (Unit::Core, 640_000),
+            (Unit::Emu, 310_000),
+            (Unit::Compile, 4_500),
+            (Unit::Lift, 210),
+            (Unit::Core, 1_100_000),
         ],
     ),
 ];
@@ -403,7 +403,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Lift, 22_000),
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),
-            (Unit::Core, 4_500_000),
+            (Unit::Core, 5_000_000),
         ],
     ),
 ];

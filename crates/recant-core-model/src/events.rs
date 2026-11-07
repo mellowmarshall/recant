@@ -35,6 +35,9 @@ pub struct Events {
     pub traps: u64,
     /// Stage-cycles holding an instruction (IF to WB).
     pub occupied: u64,
+    /// Context-cycles of live threads: each cycle, the threads with work
+    /// left or an instruction in flight.
+    pub live_contexts: u64,
 }
 
 impl Events {
@@ -64,17 +67,40 @@ pub fn thread_bits(nregs: usize) -> u64 {
     regs * 32 + regs * 2 + 32 + 32 + 1
 }
 
-/// The bits the core holds every cycle (2LAL clocks every held bit each
-/// cycle): `threads` contexts of `nregs` registers and the stage latches.
-/// Data memory is counted apart ([`mem_bits`]).
-pub fn core_bits(t: &Timing, nregs: usize) -> u64 {
-    let stages = u64::from(t.depth() - 1);
-    t.threads as u64 * thread_bits(nregs) + IF_LATCH_BITS + stages * STAGE_LATCH_BITS
+/// The bits a run holds, by kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bits {
+    /// The stage latches (IF/ID and every later stage), held every cycle.
+    pub latches: u64,
+    /// One thread context's architectural bits.
+    pub context: u64,
+    /// The contexts the core has (N).
+    pub contexts: u64,
+    /// The data banks' live words (each thread's `touched` words), in bits.
+    pub mem: u64,
+    /// One copy of the program's IMEM words, in bits: not held (IMEM is
+    /// taken as an unclocked ROM), priced apart if it were.
+    pub imem: u64,
 }
 
-/// The data-memory bits of banks holding `words` live words each (the
-/// words a run reaches, `Thread::touched`: a bank's other words hold no
-/// live data and are left out, as a domain stop would).
-pub fn mem_bits(words: &[usize]) -> u64 {
-    words.iter().map(|w| *w as u64 * 32).sum()
+impl Bits {
+    /// The bits of a core of shape `t` running programs of `nregs`
+    /// registers and `prog_words` words whose threads reached `touched`
+    /// data words each.
+    pub fn of(t: &Timing, nregs: usize, touched: &[usize], prog_words: usize) -> Bits {
+        let stages = u64::from(t.depth() - 1);
+        Bits {
+            latches: IF_LATCH_BITS + stages * STAGE_LATCH_BITS,
+            context: thread_bits(nregs),
+            contexts: t.threads as u64,
+            mem: touched.iter().map(|w| *w as u64 * 32).sum(),
+            imem: prog_words as u64 * 32,
+        }
+    }
+
+    /// The core's bits held every cycle when every context is held (2LAL
+    /// clocks every held bit each cycle): N contexts and the latches.
+    pub fn core(&self) -> u64 {
+        self.latches + self.contexts * self.context
+    }
 }

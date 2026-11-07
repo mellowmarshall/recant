@@ -10,11 +10,12 @@ mod support;
 mod ir;
 
 use recant_backend::Compiled;
-use recant_core_model::energy::{Baseline, Prices, Tables};
-use recant_core_model::events::{core_bits, mem_bits};
+use recant_core_model::energy::{Baseline, Gating, Hold, Ledger, Prices, Tables};
+use recant_core_model::events::{Bits, Events};
 use recant_core_model::lockstep::there_and_back;
 use recant_core_model::pipeline::{Core, UnFetch};
-use recant_core_model::report::{Workload, markdown};
+use recant_core_model::report::{Workload, assumptions, markdown};
+use recant_core_model::timing::Timing;
 use recant_emu::machine::{Dir, Res, Trap};
 use recant_emu::step::run;
 use recant_lift::Lifted;
@@ -105,19 +106,19 @@ fn tier2_lifted_kernels_run_equal_there_and_back() {
 }
 
 /// Baseline A's crc32 workload (its inputs, `recant_baseline::suite`)
-/// through the lifted byte step, one run per byte, each input's bytes in
-/// a thread of its own, `copies` runs of the workload at once; every
-/// run's stop and machine equal to the emulator's. The core's events, the
-/// program's register count and data words.
-fn crc32_on_core(copies: usize) -> (recant_core_model::events::Events, usize, Vec<usize>) {
+/// through the lifted byte step on a core of shape `t`, one run per byte,
+/// each input's bytes in a thread of its own, `copies` runs of the
+/// workload at once; every run's stop and machine equal to the
+/// emulator's. The core's events and the bits it held.
+fn crc32_on_core(t: Timing, copies: usize) -> (Events, Bits) {
     let (l, c) = compiled("kernels::crc32_byte");
     let inputs = recant_baseline::suite::checksum::CRC32;
     let chains: Vec<&[u8]> = (0..copies).flat_map(|_| inputs.iter().copied()).collect();
-    assert!(chains.len() <= timing().threads);
+    assert!(chains.len() <= t.threads);
     let load = |crc: u32, b: u8| c.load(&l.store(&[crc, u32::from(b)]), Dir::Forward);
     let first: Vec<_> = chains.iter().map(|ch| load(0xffff_ffff, ch[0])).collect();
-    let nregs = first[0].regs.len();
-    let mut core = Core::new(timing(), UnFetch::Carried, first.clone());
+    let (nregs, words) = (first[0].regs.len(), first[0].prog.len());
+    let mut core = Core::new(t, UnFetch::Carried, first.clone());
     let mut crc = vec![0xffff_ffffu32; chains.len()];
     let mut start = first;
     let longest = chains.iter().map(|ch| ch.len()).max().unwrap_or(0);
@@ -145,8 +146,14 @@ fn crc32_on_core(copies: usize) -> (recant_core_model::events::Events, usize, Ve
     for (t, ch) in chains.iter().enumerate() {
         assert_eq!(!crc[t], recant_workloads::crc32::checksum(ch), "chain {t}");
     }
-    let touched = core.threads.iter().map(|t| t.touched).collect();
-    (core.events.clone(), nregs, touched)
+    let touched: Vec<usize> = core.threads.iter().map(|t| t.touched).collect();
+    (core.events.clone(), Bits::of(&t, nregs, &touched, words))
+}
+
+/// `x` is `want` within one part in 10^4, at both ends.
+fn near(x: (f64, f64), want: (f64, f64)) -> bool {
+    let close = |a: f64, b: f64| ((a - b) / b).abs() < 1e-4;
+    close(x.0, want.0) && close(x.1, want.1)
 }
 
 #[test]
@@ -156,22 +163,55 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
     let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
+    let bytes = recant_baseline::suite::checksum::CRC32
+        .iter()
+        .map(|i| i.len())
+        .sum::<usize>();
+    let p = &prices[0];
+    let top = p.etas().iter().copied().fold(0.0, f64::max);
+    let mut base = None;
     for (copies, how) in [
-        (1, "one run: each input a thread, 3 of 5 slots idle"),
-        (2, "two runs at once: 4 of 5 threads busy"),
+        (1, "one run: each input in a thread of its own"),
+        (2, "two runs at once: four threads"),
     ] {
-        let (ev, nregs, touched) = crc32_on_core(copies);
+        let (ev, bits) = crc32_on_core(timing(), copies);
         let w = Workload {
             name: "crc32",
             how,
             runs: copies as f64,
+            units: (bytes as f64, "byte"),
             events: &ev,
-            core_bits: core_bits(&timing(), nregs),
-            mem_bits: mem_bits(&touched),
+            bits,
         };
         let text = markdown(&w, &b, &prices);
         println!("{text}");
         assert!(text.contains("UNCALIBRATED"));
-        assert_eq!(ev.retired % (copies as u64), 0);
+        if copies == 1 {
+            // the figures of the #36 comment, pinned (stage2-10MHz, top η)
+            let row = w.row(&b, p, top, Gating::Clocked, Hold::All);
+            assert!(near(row.run, (585.163e-9, 617.945e-9)), "{:?}", row.run);
+            assert_eq!(ev.retired, 61_308);
+            base = Some(Ledger::of(&ev, &bits, p, top, Gating::Clocked, Hold::All).core());
+        }
     }
+    println!("{}", assumptions(&prices));
+    // the shape's sensitivity to D: one more EX cycle (P 7, N 6)
+    let mut t3 = Timing { ex: 3, ..timing() };
+    t3.threads = t3.min_threads();
+    let (ev3, bits3) = crc32_on_core(t3, 1);
+    let core3 = Ledger::of(&ev3, &bits3, p, top, Gating::Clocked, Hold::All).core();
+    let base = base.expect("the D = 2 run");
+    println!(
+        "D sensitivity ({}, η {top}): D = 3, P = {}, N = {}: {} cycles, {} core bits; core energy per run \
+         {:.1}–{:.1} nJ, {:.0}–{:.0}% above D = 2",
+        p.name,
+        t3.depth(),
+        t3.threads,
+        ev3.cycles,
+        bits3.core(),
+        core3.0 * 1e9,
+        core3.1 * 1e9,
+        (core3.0 / base.0 - 1.0) * 100.0,
+        (core3.1 / base.1 - 1.0) * 100.0,
+    );
 }

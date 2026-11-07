@@ -18,29 +18,39 @@
 //! - a MEM access: the set's `memory` class, K·E_CMOS [I] (an upper bound:
 //!   no simulation of an EXCH-RAM access exists), kept apart.
 //!
-//! **Not priced** (counted, no simulation exists): IF (IMEM read), ID
-//! decode, WB un-fetch, the control logic. The carried un-fetch's own cost
-//! is in the held bits (the word in every stage latch); the IMEM re-read's
-//! is not priced.
+//! **Not in the core figure** (counted, no simulation exists): IF (IMEM
+//! read; given apart at the [I] memory class), ID decode and its PC add
+//! (given apart as one adder pass), WB un-fetch, the control logic. The
+//! carried un-fetch's own cost is in the held bits (the word in every stage
+//! latch); the IMEM re-read's is not priced. IMEM is taken as an unclocked
+//! ROM: its words are not held bits (given apart as if they were).
 //!
 //! **2LAL clocks every held bit and every stage every cycle** (it has no
 //! idle state), so the datapath costs one pass per cycle whether a stage
 //! holds an instruction or a bubble ([`Gating::Clocked`]). [`Gating::Ideal`]
-//! prices only the passes that carry an instruction: a domain stop with no
-//! stop or restart cost, a lower bound.
+//! prices only the passes that carry an instruction. Neither is a bound:
+//! the held bits are most of the energy, and [`Hold::Live`] holds only the
+//! live contexts, with the park and restart cost (#301) excluded.
+//!
+//! **Against Baseline A**, the core figure is compared: Baseline A is the
+//! PicoRV32 netlist alone (its decoder and control included, no memory),
+//! while the core figure leaves out IF, ID and the control logic, which
+//! favours Recant. The data banks, the [I] MEM and IMEM classes, an IMEM
+//! held as bits and ID's PC add are stated apart, never compared.
 
 use recant_energy::calibrate::{Inputs, PICKS, Pair, pick, stage2};
 use recant_energy::measured::Table;
 use recant_energy::{Base, Params, Tag};
 
-use crate::events::Events;
+use crate::events::{Bits, Events};
 
 /// How idle datapath stages are priced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gating {
     /// 2LAL as simulated: every EX stage pulses every cycle.
     Clocked,
-    /// Only the passes that carry an instruction (a free domain stop).
+    /// Only the passes that carry an instruction (a free domain stop of
+    /// the datapath; not a bound).
     Ideal,
 }
 
@@ -184,17 +194,36 @@ impl Prices {
     }
 }
 
+/// Which thread contexts a run holds every cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hold {
+    /// All N contexts, every cycle (2LAL as simulated).
+    All,
+    /// Only the live contexts (`Events::live_contexts`): an idle context
+    /// parked or stopped at no cost. The park and restart energy (#301's
+    /// domain stop and restart) is excluded, so this is not a bound.
+    Live,
+}
+
 /// A run's energy at one η, by part (joules, low and high).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ledger {
     /// The EX datapath passes.
     pub datapath: Pair,
-    /// The core's held bits (contexts and stage latches), every cycle.
+    /// The core's held bits (contexts and stage latches).
     pub hold_core: Pair,
-    /// The data banks' held bits, every cycle.
+    /// The data banks' live words, held every cycle.
     pub hold_mem: Pair,
     /// The MEM accesses at the [I] memory class (upper bound), apart.
     pub memory: Pair,
+    /// The IMEM reads (IF) at the [I] memory class, apart: not in the core.
+    pub imem_reads: Pair,
+    /// The IMEM words if they were held bits (IMEM is taken as an
+    /// unclocked ROM), apart.
+    pub imem_hold: Pair,
+    /// ID's PC add (a separate adder, one pass per decode), apart: not
+    /// priced in the core.
+    pub pc_add: Pair,
 }
 
 fn scale(x: Pair, n: f64) -> Pair {
@@ -206,46 +235,53 @@ fn add(a: Pair, b: Pair) -> Pair {
 }
 
 impl Ledger {
-    /// The ledger of `ev` with `core_bits` and `mem_bits` held, at `p` and
-    /// `eta`, idle stages priced by `gating`.
+    /// The ledger of `ev` holding `bits`, at `p` and `eta`, idle datapath
+    /// stages priced by `gating` and contexts held by `hold`.
     pub fn of(
         ev: &Events,
-        core_bits: u64,
-        mem_bits: u64,
+        bits: &Bits,
         p: &Prices,
         eta: f64,
         gating: Gating,
+        hold: Hold,
     ) -> Ledger {
         let passes = match gating {
             Gating::Clocked => ev.cycles,
             Gating::Ideal => ev.data_passes(),
         };
-        let hold = p.hold_at(eta);
+        let held = match hold {
+            Hold::All => ev.cycles * bits.core(),
+            Hold::Live => ev.cycles * bits.latches + ev.live_contexts * bits.context,
+        };
+        let h = p.hold_at(eta);
         let cycles = ev.cycles as f64;
+        let class = |n: u64| {
+            (
+                n as f64 * p.memory_k.0 * p.cmos.0,
+                n as f64 * p.memory_k.1 * p.cmos.1,
+            )
+        };
         Ledger {
             datapath: scale(p.pass_at(eta), passes as f64),
-            hold_core: scale(hold, cycles * core_bits as f64),
-            hold_mem: scale(hold, cycles * mem_bits as f64),
-            memory: (
-                ev.mem_accesses as f64 * p.memory_k.0 * p.cmos.0,
-                ev.mem_accesses as f64 * p.memory_k.1 * p.cmos.1,
-            ),
+            hold_core: scale(h, held as f64),
+            hold_mem: scale(h, cycles * bits.mem as f64),
+            memory: class(ev.mem_accesses),
+            imem_reads: class(ev.fetches),
+            imem_hold: scale(h, cycles * bits.imem as f64),
+            pc_add: scale(p.pass_at(eta), ev.decodes as f64),
         }
     }
 
-    /// The simulated part: datapath and core hold ([SIM on I]).
+    /// The core: datapath and held bits ([SIM on I]). IF, ID and the
+    /// control logic are not in it.
     pub fn core(&self) -> Pair {
         add(self.datapath, self.hold_core)
     }
 
-    /// The core with its data banks' hold.
-    pub fn with_banks(&self) -> Pair {
-        add(self.core(), self.hold_mem)
-    }
-
-    /// Everything, the [I] memory class included.
-    pub fn total(&self) -> Pair {
-        add(self.with_banks(), self.memory)
+    /// The energy per instruction of a full barrel (every slot issues, CPI
+    /// 1): one cycle of the clocked core with every context held.
+    pub fn full_barrel(bits: &Bits, p: &Prices, eta: f64) -> Pair {
+        add(p.pass_at(eta), scale(p.hold_at(eta), bits.core() as f64))
     }
 }
 

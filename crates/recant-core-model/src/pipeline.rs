@@ -211,6 +211,11 @@ impl Core {
         if let Some(u) = self.stages[last].take() {
             self.writeback(u, retired)?;
         }
+        let live = self
+            .threads
+            .iter()
+            .filter(|t| t.runnable() || t.in_flight > 0);
+        self.events.live_contexts += live.count() as u64;
         let occupied =
             self.stages.iter().filter(|s| s.is_some()).count() + usize::from(self.fetch.is_some());
         self.events.occupied += occupied as u64;

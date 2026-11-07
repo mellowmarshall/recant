@@ -72,6 +72,13 @@ name = "recant-lawgen"
 version = "0.1.0"
 
 [[package]]
+name = "recant-layout"
+version = "0.1.0"
+dependencies = [
+ "recant-spice",
+]
+
+[[package]]
 name = "recant-lift"
 version = "0.1.0"
 dependencies = [

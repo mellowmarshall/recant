@@ -1,0 +1,91 @@
+# KLayout LVS for the generated 2LAL cells on ASAP7 layers (issue #38).
+#
+# ASAP7 has no open LVS deck (the PDK's are Calibre decks, downloaded
+# separately); this one recognizes the devices the generator draws:
+# FinFETs as gate (minus GCUT) over ACTIVE, NMOS under NSELECT, PMOS under
+# PSELECT and WELL, the flavor from the VT implant (LVT 98/0, SLVT 97/0,
+# SRAM 110/0, none = RVT), W = the channel's edge along the source/drain
+# (27 nm per fin) and L = the gate width. Conductors: ACTIVE source/drain ->
+# LISD, gate -> LIG, LIG <-> LISD, LIG/LISD -> V0 -> M1 -> V1 -> M2 -> V2 -> M3. Bodies
+# go to the global nets vss (NMOS) and vdd (well), as the cells' schematics
+# put them; ASAP7 cells have no taps (tap cells do).
+#
+# Run: klayout -b -r asap7_2lal.lvs -rd in_gds=CELL.gds -rd schematic=CELL.sp
+#      -rd report=CELL.lvsdb -rd netlist=CELL.ext.sp
+# Prints LVS-MATCH or LVS-MISMATCH as its last line.
+
+source($in_gds)
+schematic($schematic)
+report_lvs($report)
+target_netlist($netlist, write_spice(true), "extracted by KLayout LVS (recant-layout, issue #38)")
+deep
+
+nwell   = input(1, 0)
+gate    = input(7, 0)
+gcut    = input(10, 0)
+active  = input(11, 0)
+nselect = input(12, 0)
+pselect = input(13, 0)
+lig     = input(16, 0)
+lisd    = input(17, 0)
+v0      = input(18, 0)
+m1      = input(19, 0)
+m2      = input(20, 0)
+v1      = input(21, 0)
+v2      = input(25, 0)
+m3      = input(30, 0)
+slvt    = input(97, 0)
+lvt     = input(98, 0)
+sram    = input(110, 0)
+m1_lbl  = labels(19, 251)
+m2_lbl  = labels(20, 251)
+
+poly  = gate - gcut
+chan  = active & poly
+sd    = active - poly
+nchan = chan & nselect
+pchan = chan & pselect & nwell
+nsd   = sd & nselect
+psd   = sd & pselect
+bulk  = polygon_layer
+any_vt = lvt + slvt + sram
+
+{ "RVT" => nil, "LVT" => lvt, "SLVT" => slvt, "SRAM" => sram }.each do |name, vt|
+  ng = vt ? (nchan & vt) : (nchan - any_vt)
+  pg = vt ? (pchan & vt) : (pchan - any_vt)
+  extract_devices(mos4("NMOS_#{name}"), { "SD" => nsd, "G" => ng, "tS" => nsd, "tD" => nsd,
+                                         "tG" => poly, "W" => bulk, "tW" => bulk })
+  extract_devices(mos4("PMOS_#{name}"), { "SD" => psd, "G" => pg, "tS" => psd, "tD" => psd,
+                                         "tG" => poly, "W" => nwell, "tW" => nwell })
+end
+
+connect(nsd, lisd)
+connect(psd, lisd)
+connect(poly, lig)
+connect(lig, lisd)
+connect(lisd, v0)
+connect(lig, v0)
+connect(v0, m1)
+connect(m1, v1)
+connect(v1, m2)
+connect(m2, v2)
+connect(v2, m3)
+connect(m1, m1_lbl)
+connect(m2, m2_lbl)
+connect_global(bulk, "vss")
+connect_global(nwell, "vdd")
+
+# the body nets join the rails of the same name (the cells have no taps,
+# so the global body net and the labelled rail are two nets "vss")
+netlist.each_circuit do |c|
+  ["vss", "vdd"].each do |name|
+    nets = []
+    c.each_net { |n| nets << n if n.name == name }
+    nets[1..-1].each { |n| c.join_nets(nets[0], n) } if nets.size > 1
+  end
+end
+
+netlist.simplify
+schematic.simplify
+ok = compare
+puts(ok ? "LVS-MATCH" : "LVS-MISMATCH")

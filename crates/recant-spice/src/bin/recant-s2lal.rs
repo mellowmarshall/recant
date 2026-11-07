@@ -12,9 +12,10 @@
 //! `recant_spice::vdd_flavor_report`. SEL splits it across processes
 //! (`recant_spice::vdd_flavor_candidates::Selection`): a comma list of
 //! flavors runs only their grid; a comma list of ramps (seconds) runs the
-//! candidates of those clocks from a cache holding the whole grid. Each
-//! process writes its own cache; join them, then run once without SEL for
-//! the report. `--point`
+//! candidates of those clocks from a cache holding the whole grid (add
+//! `nocswap` to leave the CSWAP out: provisional picks). Each process
+//! writes its own cache; join them, then run once without SEL (or with
+//! `report`: from the cache only, simulating nothing) for the report. `--point`
 //! runs one cell and prints its result. Needs the tools of
 //! `scripts/spice/setup.sh` (`RECANT_TOOLS`, default in
 //! `config/tools-dir`). Exits 1 if a check fails.
@@ -133,12 +134,17 @@ fn slice2(path: &str, cache: Option<&String>) -> Result<bool, String> {
 fn vdd_flavor(path: &str, cache: &str, sel: Option<&String>) -> Result<bool, String> {
     let mut c = Cache::open(Some(PathBuf::from(cache)))?;
     eprintln!("{} cached results", c.len());
-    let sel = match sel {
+    let sel = match sel.map(String::as_str) {
         None => Selection::All,
+        Some("report") => {
+            c.freeze();
+            Selection::All
+        }
         Some(s) => {
-            let items: Vec<&str> = s.split(',').collect();
+            let cswap = !s.split(',').any(|x| x == "nocswap");
+            let items: Vec<&str> = s.split(',').filter(|x| *x != "nocswap").collect();
             match items.iter().map(|x| x.parse::<f64>()).collect() {
-                Ok(ramps) => Selection::Ramps(ramps),
+                Ok(ramps) => Selection::Ramps(ramps, cswap),
                 Err(_) => {
                     Selection::Grid(items.iter().map(|x| flavor(x)).collect::<Result<_, _>>()?)
                 }

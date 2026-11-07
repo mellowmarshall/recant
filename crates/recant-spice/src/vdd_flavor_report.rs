@@ -146,22 +146,50 @@ fn pick_line(
     );
 }
 
-/// The picks: point, cells, ramp.
-fn picks(r: &Results) -> Vec<(Pick, &'static [Cell], f64)> {
-    let mut v: Vec<(Pick, &'static [Cell], f64)> = PICK_RAMPS
+const CHEAP: &[Cell] = &[Cell::Buffer, Cell::And, Cell::Latch];
+
+/// The picks: point, the cells it passed, ramp, and whether it is the
+/// full rule's pick (else provisional: the CSWAP runs are not complete).
+fn picks(r: &Results) -> Vec<(Pick, &'static [Cell], f64, bool)> {
+    let mut v: Vec<(Pick, &'static [Cell], f64, bool)> = PICK_RAMPS
         .iter()
-        .filter_map(|&x| pick::datapath(r, x).map(|p| (p, &DATAPATH_CELLS[..], x)))
+        .filter_map(|&x| match pick::datapath(r, x) {
+            Some(p) => Some((p, &DATAPATH_CELLS[..], x, true)),
+            None => pick::provisional(r, x).map(|p| (p, CHEAP, x, false)),
+        })
         .collect();
     if let Some(p) = pick::latch_pair(r) {
-        v.push((p, &[Cell::Latch], LATCH_RAMP));
+        v.push((p, &[Cell::Latch], LATCH_RAMP, true));
     }
     v
+}
+
+/// The CSWAP runs of `p` at `ramp` (at the point and the droop step, all
+/// 15 pairs): finished or errored, expected, and the worst margin used
+/// among the finished ones (window, whole run).
+pub fn cswap_coverage(r: &Results, p: &Pick, ramp: f64) -> (usize, usize, f64, f64) {
+    let vdds: Vec<f64> = [Some(p.vdd), pick::below(p.vdd)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let all = Cond::all();
+    let runs: Vec<_> = vdds
+        .iter()
+        .flat_map(|&v| all.iter().map(move |&c| (v, c)))
+        .filter_map(|(v, c)| r.run(Cell::Cswap, p.flavor, c, v, ramp))
+        .collect();
+    let w = runs.iter().map(|x| pick::used(Some(x))).fold(0.0, f64::max);
+    let a = runs
+        .iter()
+        .map(|x| pick::used_whole(Some(x)))
+        .fold(0.0, f64::max);
+    (runs.len(), vdds.len() * all.len(), w, a)
 }
 
 /// The largest whole-run margin used at the picks, and where.
 pub fn parked_worst(r: &Results) -> Option<(f64, String)> {
     let mut best: Option<(f64, String)> = None;
-    for (p, cells, ramp) in picks(r) {
+    for (p, cells, ramp, _) in picks(r) {
         for &cell in cells {
             for c in Cond::all() {
                 let u = pick::used_whole(r.run(cell, p.flavor, c, p.vdd, ramp));
@@ -204,16 +232,48 @@ fn summary(out: &mut String, r: &Results) {
         "per cell, window / whole",
     ];
     header(out, &cols.map(String::from));
+    let mut notes = Vec::new();
     for ramp in PICK_RAMPS {
-        let what = if ramp == GRID_RAMPS[0] {
-            "datapath (fast point)"
+        let fast = if ramp == GRID_RAMPS[0] {
+            " (fast point)"
         } else {
-            "datapath"
+            ""
         };
-        pick_line(out, r, what, pick::datapath(r, ramp), &DATAPATH_CELLS, ramp);
+        if let Some(p) = pick::datapath(r, ramp) {
+            pick_line(
+                out,
+                r,
+                &format!("datapath{fast}"),
+                Some(p),
+                &DATAPATH_CELLS,
+                ramp,
+            );
+            continue;
+        }
+        let p = pick::provisional(r, ramp);
+        let what = format!("datapath{fast}, **provisional**");
+        pick_line(out, r, &what, p, CHEAP, ramp);
+        if let Some(p) = p {
+            let (n, of, w, a) = cswap_coverage(r, &p, ramp);
+            notes.push(format!(
+                "- {} {} {:.2} V: CSWAP {n} of {of} runs done (15 pairs at the point and at the droop step); worst margin used among them {} / {} (window / whole run).",
+                mhz(ramp),
+                p.flavor.lib(),
+                p.vdd,
+                pct(w),
+                pct(a)
+            ));
+        }
     }
     let l = pick::latch_pair(r);
     pick_line(out, r, "clocked latch pair", l, &[Cell::Latch], LATCH_RAMP);
+    if !notes.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n**Provisional:** the rule includes the CSWAP at all 15 pairs and at the droop step; those runs are not complete (about 1.3–2.5 min each), so these picks pass buffer, AND and latch only. The cache resumes them.\n\n{}",
+            notes.join("\n")
+        );
+    }
     if let Some((u, at)) = parked_worst(r) {
         let _ = writeln!(
             out,

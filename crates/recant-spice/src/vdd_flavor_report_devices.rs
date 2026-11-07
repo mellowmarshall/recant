@@ -45,7 +45,7 @@ pub fn calibration(out: &mut String, r: &Results) {
         .collect();
     let _ = writeln!(
         out,
-        "## Calibration\n\nEach flavor and corner uses the PDK's cards of that corner with a `dvtshift` pair fitted to its INVx1 Liberty leakage (#94). {} = the PDK cards of that corner with the TT-fitted shift; for the other flavors the corner-fitted shift differs from TT by ≤ {:.1} mV; no Liberty file exists for those to check against.\n",
+        "## Calibration\n\nEach flavor and corner uses the PDK's cards of that corner with a `dvtshift` pair fitted to its INVx1 Liberty leakage (#94). {} = the PDK cards of that corner with the TT-fitted shift (no Liberty file exists for them to check against); for the other flavors the corner-fitted shift differs from TT by ≤ {:.1} mV.\n",
         if borrowed.is_empty() {
             "None".into()
         } else {

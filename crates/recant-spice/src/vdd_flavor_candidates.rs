@@ -50,8 +50,9 @@ pub enum Selection {
     /// The grid of these flavors only.
     Grid(Vec<Flavor>),
     /// The grid (from the cache) and the candidates of these pick ramps
-    /// (the latch pair goes with [`LATCH_RAMP`]).
-    Ramps(Vec<f64>),
+    /// (the latch pair goes with [`LATCH_RAMP`]); with `false`, without the
+    /// CSWAP (the picks are then provisional: [`pick::provisional`]).
+    Ramps(Vec<f64>, bool),
     /// Everything.
     All,
 }
@@ -111,12 +112,14 @@ fn candidates(
     r: &mut Results,
     cells: &[Cell],
     ramp: f64,
+    cswap: bool,
     log: Log,
 ) -> Result<Option<Pick>, String> {
     let (cheap, last) = match cells.split_last() {
-        Some((&Cell::Cswap, rest)) => (rest, Some(Cell::Cswap)),
+        Some((&Cell::Cswap, rest)) => (rest, cswap.then_some(Cell::Cswap)),
         _ => (cells, None),
     };
+    let cells = if last.is_some() { cells } else { cheap };
     let all = Cond::all();
     let trap = |v: f64| Timing::new(v, ramp);
     for (f, vdd) in pick::candidates(r, &cells[..1], ramp)
@@ -173,13 +176,15 @@ pub fn run_all(
     for f in flavors {
         vf::run_grid(tools, cache, f, &mut r, log)?;
     }
-    let ramps = match sel {
+    let (ramps, cswap) = match sel {
         Selection::Grid(_) => return Ok(r),
-        Selection::Ramps(rs) => rs.clone(),
-        Selection::All => pick::PICK_RAMPS.to_vec(),
+        Selection::Ramps(rs, cswap) => (rs.clone(), *cswap),
+        Selection::All => (pick::PICK_RAMPS.to_vec(), true),
     };
     for &ramp in pick::PICK_RAMPS.iter().filter(|x| ramps.contains(x)) {
-        let Some(p) = candidates(tools, cache, &mut r, &pick::DATAPATH_CELLS, ramp, log)? else {
+        let cells = &pick::DATAPATH_CELLS;
+        candidates(tools, cache, &mut r, cells, ramp, cswap, log)?;
+        let Some(p) = pick::datapath(&r, ramp).or(pick::provisional(&r, ramp)) else {
             continue;
         };
         leak(tools, cache, &mut r, Cell::Buffer, p)?;
@@ -198,7 +203,7 @@ pub fn run_all(
         )?;
     }
     if ramps.contains(&LATCH_RAMP)
-        && let Some(p) = candidates(tools, cache, &mut r, &[Cell::Latch], LATCH_RAMP, log)?
+        && let Some(p) = candidates(tools, cache, &mut r, &[Cell::Latch], LATCH_RAMP, true, log)?
     {
         leak(tools, cache, &mut r, Cell::Latch, p)?;
     }

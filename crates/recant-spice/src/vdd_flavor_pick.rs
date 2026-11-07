@@ -167,6 +167,12 @@ pub fn datapath(r: &Results, ramp: f64) -> Option<Pick> {
     best(r, &DATAPATH_CELLS, ramp)
 }
 
+/// The best point at `ramp` on the datapath cells without the CSWAP: the
+/// provisional pick where the CSWAP runs are not complete.
+pub fn provisional(r: &Results, ramp: f64) -> Option<Pick> {
+    best(r, &DATAPATH_CELLS[..DATAPATH_CELLS.len() - 1], ramp)
+}
+
 /// The clocked latch pair pick (see the module notes).
 pub fn latch_pair(r: &Results) -> Option<Pick> {
     best(r, &[Cell::Latch], LATCH_RAMP)

@@ -18,10 +18,12 @@
 //! ([`Cache::put_error`]) and is not a functional result: the point is
 //! unproven, not failed.
 //!
-//! Cell runs go through [`run_jobs`], [`WORKERS`] at a time.
+//! Cell runs go through [`run_jobs`], [`WORKERS`] at a time. With a frozen
+//! cache ([`Cache::freeze`]) nothing is simulated: missing runs are left
+//! out.
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
 
 use crate::asap7::Flavor;
 use crate::clocks::{Shape, Timing};
@@ -40,8 +42,8 @@ use crate::vdd_flavor_results::Run;
 /// [`crate::ngspice::MAX_PARALLEL`] simulator slots).
 pub const WORKERS: usize = 2;
 
-/// A log sink shared by the workers.
-pub type Log<'a> = &'a (dyn Fn(&str) + Sync);
+/// A log sink (called from the thread that owns the cache).
+pub type Log<'a> = &'a dyn Fn(&str);
 
 /// The cache key of a cell run.
 pub fn key(cell: Cell, f: Flavor, c: Cond, t: &Timing) -> String {
@@ -149,54 +151,60 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
         };
         match (o, w) {
             (Some(o), Some(w)) => {
-                cache.numbers(&wk, || Ok(vec![w]))?;
+                if !cache.frozen() {
+                    cache.numbers(&wk, || Ok(vec![w]))?;
+                }
                 out[i] = Some(run_of(j, Some(o), Some(w), None));
             }
             _ => todo.push(i),
         }
     }
+    if cache.frozen() {
+        todo.clear();
+    }
     let next = AtomicUsize::new(0);
-    let done = Mutex::new(Vec::new());
-    std::thread::scope(|s| {
+    let (tx, rx) = mpsc::channel();
+    // each result is stored as it arrives, so a stopped run resumes
+    std::thread::scope(|s| -> Result<(), String> {
         for _ in 0..WORKERS {
-            s.spawn(|| {
+            let tx = tx.clone();
+            let (next, todo) = (&next, &todo);
+            s.spawn(move || {
                 loop {
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&i) = todo.get(n) else { break };
                     let j = &jobs[i];
-                    let r = simulate(j.bench, j.cell, &j.timing);
-                    let k = key(j.cell, j.flavor, j.cond, &j.timing);
-                    match &r {
-                        Ok((o, w)) => log(&format!(
-                            "{k}: {:.4} aJ, swing {:.4}, track {:?}, window {w:.4}",
-                            o.per_op() * 1e18,
-                            o.swing_error,
-                            o.track.as_ref().map(|x| x.0)
-                        )),
-                        Err(e) => log(&format!("{k}: ERROR {}", e.lines().next().unwrap_or(""))),
-                    }
-                    if let Ok(mut d) = done.lock() {
-                        d.push((i, r));
+                    if tx.send((i, simulate(j.bench, j.cell, &j.timing))).is_err() {
+                        break;
                     }
                 }
             });
         }
-    });
-    for (i, r) in done.into_inner().map_err(|e| e.to_string())? {
-        let j = &jobs[i];
-        let k = key(j.cell, j.flavor, j.cond, &j.timing);
-        out[i] = Some(match r {
-            Ok((o, w)) => {
-                let o = cache.outcome(&k, || Ok(o))?;
-                cache.numbers(&format!("window {k}"), || Ok(vec![w]))?;
-                run_of(j, Some(o), Some(w), None)
-            }
-            Err(e) => {
-                cache.put_error(&k, &e)?;
-                run_of(j, None, None, cache.error(&k))
-            }
-        });
-    }
+        drop(tx);
+        for (i, r) in rx {
+            let j = &jobs[i];
+            let k = key(j.cell, j.flavor, j.cond, &j.timing);
+            out[i] = Some(match r {
+                Ok((o, w)) => {
+                    log(&format!(
+                        "{k}: {:.4} aJ, swing {:.4}, track {:?}, window {w:.4}",
+                        o.per_op() * 1e18,
+                        o.swing_error,
+                        o.track.as_ref().map(|x| x.0)
+                    ));
+                    let o = cache.outcome(&k, || Ok(o))?;
+                    cache.numbers(&format!("window {k}"), || Ok(vec![w]))?;
+                    run_of(j, Some(o), Some(w), None)
+                }
+                Err(e) => {
+                    log(&format!("{k}: ERROR {}", e.lines().next().unwrap_or("")));
+                    cache.put_error(&k, &e)?;
+                    run_of(j, None, None, cache.error(&k))
+                }
+            });
+        }
+        Ok(())
+    })?;
     Ok(out.into_iter().flatten().collect())
 }
 
@@ -213,6 +221,9 @@ pub fn numbers(
     }
     if let Ok(v) = cache.numbers(key, absent) {
         return Ok(Some(v));
+    }
+    if cache.frozen() {
+        return Ok(None);
     }
     match run() {
         Ok(v) => cache.numbers(key, || Ok(v)).map(Some),

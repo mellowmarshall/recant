@@ -268,7 +268,7 @@ impl<'a> ProcCode<'a> {
     /// recorded with its piece 0.
     fn flow(&mut self, f: FlowInst, i: usize) -> Result<(), Error> {
         let piece = f.piece(i).unwrap_or_default();
-        let step = (i == 0).then(|| FlowStep {
+        let step = (i == 0).then_some(FlowStep {
             target: self.target,
             inst: f,
         });

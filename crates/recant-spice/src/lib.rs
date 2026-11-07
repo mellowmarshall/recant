@@ -68,6 +68,8 @@
 
 pub mod asap7;
 pub mod bank;
+pub mod bank_cosim;
+pub mod bank_cosim_run;
 pub mod bank_eta_tsv;
 pub mod bank_lock;
 pub mod bank_report;

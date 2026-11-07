@@ -2,6 +2,8 @@
 //! (issue #295; src/bank_cosim.rs, src/bank_cosim_run.rs) at both #290
 //! picks, TT 25 °C, SRAM devices, the median #17 wire. Run with
 //! `cargo test --release -p recant-spice --test bank_cosim -- --ignored --nocapture`.
+//! The runs go through a run cache in cargo's test scratch directory
+//! ([`CACHE`]), keyed by each deck's fingerprint: a stopped run resumes.
 
 use recant_spice::asap7;
 use recant_spice::bank::C_REF;
@@ -10,11 +12,20 @@ use recant_spice::bank_cosim_run::{
     self as run, Eta, PickRun, alternating_base, feed, measure, open_loop, per_cycle_c,
 };
 use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
+use recant_spice::s2lal_cache::Cache;
 
 /// The smallest data dependence the test accepts: the spread of the
 /// block's per-cycle load over every pattern's cycles, fraction of its
 /// mean (measured 2026-11-07, see the PR).
 const MIN_SPREAD: f64 = 0.005;
+
+/// The run cache.
+const CACHE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim.tsv");
+
+fn run_pick(i: usize, cosims: &[(Pattern, bool)]) -> PickRun {
+    let mut cache = Cache::open(Some(CACHE.into())).unwrap();
+    measure(&asap7::tools_dir(), &mut cache, i, cosims).unwrap()
+}
 
 fn mean(v: &[f64]) -> f64 {
     v.iter().sum::<f64>() / v.len() as f64
@@ -89,7 +100,7 @@ fn print_blocks(r: &PickRun) {
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn the_block_is_functional_and_its_data_dependent_load_keeps_lock() {
     for i in 0..2 {
-        let r = measure(&asap7::tools_dir(), i, &[]).unwrap();
+        let r = run_pick(i, &[]);
         print_blocks(&r);
         for b in &r.blocks {
             assert!(
@@ -166,7 +177,7 @@ fn the_bank_drives_the_real_block_in_lock() {
         (Pattern::Random, true),
     ];
     for i in 0..2 {
-        let r = measure(&asap7::tools_dir(), i, &cosims).unwrap();
+        let r = run_pick(i, &cosims);
         print_blocks(&r);
         let d = &r.design;
         let (m, m_wave, m_worst) = run::model(d, &r.stage, 64);

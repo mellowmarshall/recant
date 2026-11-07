@@ -25,10 +25,13 @@
 
 use crate::bank::{self, C_REF, Cx, Design, Load, QModel};
 use crate::bank_cosim::{self as bc, BlockCycle, CoCycle, Drive, Pattern, Split};
+use crate::bank_cosim_wire as wire;
 use crate::bank_lock::{self as bl, BALLAST, Ballast, SUSTAINER};
 use crate::bank_sim::{self, Plan};
 use crate::bank_trace::{self, End, Stage};
+use crate::clocks::Timing;
 use crate::lal2_chain::Wiring;
+use crate::lal2_chain_jobs::fingerprint;
 use crate::lal2_chain_jobs::wiring;
 use crate::lal2_chain_run::{self as cr, Outcome};
 use crate::lal2_prefix as px;
@@ -106,102 +109,167 @@ pub fn design(i: usize, stage: &Stage) -> Design {
     Design::new(bank::PICKS[i], (data, none), QModel::Equal)
 }
 
-/// Run `jobs`, [`WORKERS`] at a time, results in order.
-fn parallel<T: Send>(jobs: Vec<Box<dyn FnOnce() -> T + Send + '_>>) -> Vec<T> {
-    let mut out = Vec::new();
-    let mut jobs = jobs.into_iter();
-    loop {
-        let batch: Vec<_> = jobs.by_ref().take(WORKERS).collect();
-        if batch.is_empty() {
-            break out;
+/// The version of the cached numbers (part of every key, with the deck's
+/// fingerprint): raise it when the analysis or the checks change.
+pub const CACHE_VERSION: u32 = 1;
+
+/// Decoding cached numbers for a chain's units.
+type Decode<T> = dyn Fn(&[f64], &[String]) -> Option<T>;
+
+/// One run: its cache key, its chain's checked units, the run.
+struct Job<'a, T> {
+    key: String,
+    names: Vec<String>,
+    run: Box<dyn FnOnce() -> Result<T, String> + Send + 'a>,
+}
+
+/// Run `jobs` through `cache` (`enc`/`dec` its numbers), [`WORKERS`] at a
+/// time, each batch stored as it ends: a stopped run resumes from there.
+fn through<'a, T: Send>(
+    cache: &mut Cache,
+    jobs: Vec<Job<'a, T>>,
+    enc: &dyn Fn(&T) -> Vec<f64>,
+    dec: &Decode<T>,
+) -> Result<Vec<T>, String> {
+    let mut out: Vec<Option<T>> = Vec::new();
+    let mut todo = Vec::new();
+    for (i, j) in jobs.into_iter().enumerate() {
+        let hit = cache.numbers(&j.key, || Err(String::new()));
+        let hit = hit.ok().and_then(|v| dec(&v, &j.names));
+        if hit.is_none() {
+            todo.push((i, j.key, j.run));
         }
-        std::thread::scope(|s| {
-            let hs: Vec<_> = batch
+        out.push(hit);
+    }
+    let mut todo = todo.into_iter();
+    loop {
+        let batch: Vec<_> = todo.by_ref().take(WORKERS).collect();
+        if batch.is_empty() {
+            break;
+        }
+        let (keys, runs): (Vec<_>, Vec<_>) = batch.into_iter().map(|(i, k, r)| ((i, k), r)).unzip();
+        let done: Vec<Result<T, String>> = std::thread::scope(|s| {
+            let hs: Vec<_> = runs
                 .into_iter()
                 .map(|f| s.spawn(recant_meter::carry(f)))
                 .collect();
-            out.extend(hs.into_iter().map(|h| h.join().expect("a run thread")));
+            hs.into_iter()
+                .map(|h| h.join().expect("a run thread"))
+                .collect()
         });
+        for ((i, k), r) in keys.into_iter().zip(done) {
+            let x = r?;
+            cache.numbers(&k, || Ok(enc(&x)))?;
+            out[i] = Some(x);
+        }
+    }
+    Ok(out.into_iter().map(|x| x.expect("every job ran")).collect())
+}
+
+/// The block job of pattern `p`.
+fn block_job<'a>(
+    b: &'a Bench,
+    t: &'a Timing,
+    w: &'a Wiring,
+    p: Pattern,
+) -> Job<'a, (Outcome, Vec<BlockCycle>)> {
+    let chain = px::chain(&p.waves(BLOCK_WAVES));
+    let body = cr::deck(&chain, &b.setup.pair, t, Some(w));
+    Job {
+        key: format!(
+            "bank-cosim {CACHE_VERSION} block {} {:016x}",
+            p.name(),
+            fingerprint(&body)
+        ),
+        names: cr::unit_names(&chain),
+        run: Box::new(move || {
+            chain.check()?;
+            let pair = &b.setup.pair;
+            let built = chain.build(pair, Some(w));
+            let n = chain.waves();
+            let v = cr::vectors(&chain, t, &built.taps);
+            let title = format!("bank co-sim block, {}", p.name());
+            let stop = n as f64 * t.cycle();
+            let tab = transient(
+                b.tools(),
+                &title,
+                b.setup.temp,
+                t.vdd,
+                &body,
+                stop,
+                cr::tmax(t),
+                &v,
+            )?;
+            s2lal_checks::rails(&tab, t, n)?;
+            Ok((
+                cr::check(&tab, t, &chain, &built)?,
+                bc::block_cycles(&tab, t, n)?,
+            ))
+        }),
     }
 }
 
-fn run_block(
-    b: &Bench,
-    t: &crate::clocks::Timing,
-    w: &Wiring,
-    p: Pattern,
-) -> Result<Block, String> {
-    let chain = px::chain(&p.waves(BLOCK_WAVES));
-    chain.check()?;
-    let pair = &b.setup.pair;
-    let built = chain.build(pair, Some(w));
-    let body = cr::deck(&chain, pair, t, Some(w));
-    let n = chain.waves();
-    let v = cr::vectors(&chain, t, &built.taps);
-    let title = format!("bank co-sim block, {}", p.name());
-    let tab = transient(
-        b.tools(),
-        &title,
-        b.setup.temp,
-        t.vdd,
-        &body,
-        n as f64 * t.cycle(),
-        cr::tmax(t),
-        &v,
-    )?;
-    s2lal_checks::rails(&tab, t, n)?;
-    Ok(Block {
-        pattern: p,
-        outcome: cr::check(&tab, t, &chain, &built)?,
-        cycles: bc::block_cycles(&tab, t, n)?,
-    })
-}
-
+/// The co-simulation job of pattern `p` with `drive`.
 #[allow(clippy::too_many_arguments)]
-fn run_cosim(
-    b: &Bench,
-    t: &crate::clocks::Timing,
-    w: &Wiring,
-    d: &Design,
-    s: &Split,
+fn cosim_job<'a>(
+    b: &'a Bench,
+    t: &'a Timing,
+    w: &'a Wiring,
+    d: &'a Design,
+    s: &'a Split,
     p: Pattern,
-    drive: Drive,
-    model_drive: bool,
-) -> Result<Cosim, String> {
+    drive: &Drive,
+    model: bool,
+) -> Result<Job<'a, (Outcome, Vec<CoCycle>)>, String> {
     let chain = px::chain(&p.waves(COSIM_WAVES));
     let pair = &b.setup.pair;
-    let built = chain.build(pair, Some(w));
-    let body = bc::deck(&cr::deck(&chain, pair, t, Some(w)), d, s, &drive, t)?;
-    let n = chain.waves();
-    let mut v = cr::vectors(&chain, t, &built.taps);
-    v.extend(bc::vectors(d, s));
-    let tmax = cr::tmax(t).min(t.cycle() / bc::STEPS as f64);
-    let title = format!("bank co-sim, {}", p.name());
-    let tab = transient(
-        b.tools(),
-        &title,
-        b.setup.temp,
-        t.vdd,
-        &body,
-        n as f64 * t.cycle(),
-        tmax,
-        &v,
-    )?;
-    Ok(Cosim {
-        pattern: p,
-        model_drive,
-        outcome: cr::check(&tab, t, &chain, &built)?,
-        cycles: bc::cosim_cycles(&tab, t, d, s, &drive, n)?,
-        drive,
+    let body = bc::deck(&cr::deck(&chain, pair, t, Some(w)), d, s, drive, t)?;
+    let drive = drive.clone();
+    let tag = if model { "feed-forward" } else { "locked" };
+    Ok(Job {
+        key: format!(
+            "bank-cosim {CACHE_VERSION} cosim {} {tag} {:016x}",
+            p.name(),
+            fingerprint(&body)
+        ),
+        names: cr::unit_names(&chain),
+        run: Box::new(move || {
+            let built = chain.build(pair, Some(w));
+            let n = chain.waves();
+            let mut v = cr::vectors(&chain, t, &built.taps);
+            v.extend(bc::vectors(d, s));
+            let tmax = cr::tmax(t).min(t.cycle() / bc::STEPS as f64);
+            let title = format!("bank co-sim, {}", p.name());
+            let stop = n as f64 * t.cycle();
+            let tab = transient(
+                b.tools(),
+                &title,
+                b.setup.temp,
+                t.vdd,
+                &body,
+                stop,
+                tmax,
+                &v,
+            )?;
+            Ok((
+                cr::check(&tab, t, &chain, &built)?,
+                bc::cosim_cycles(&tab, t, d, s, &drive, n)?,
+            ))
+        }),
     })
 }
 
-/// Measure pick `i` (0: 10 MHz, 1: 1 MHz) with the tools at `tools`:
-/// every pattern on the target wave, then the co-simulations `cosims`
-/// (pattern, #18's feed-forward drive).
-pub fn measure(tools: &Path, i: usize, cosims: &[(Pattern, bool)]) -> Result<PickRun, String> {
+/// Measure pick `i` (0: 10 MHz, 1: 1 MHz) with the tools at `tools`,
+/// through the run cache `cache`: every pattern on the target wave, then
+/// the co-simulations `cosims` (pattern, #18's feed-forward drive).
+pub fn measure(
+    tools: &Path,
+    cache: &mut Cache,
+    i: usize,
+    cosims: &[(Pattern, bool)],
+) -> Result<PickRun, String> {
     let pk = px::PICKS[i];
-    let b = vf::bench(tools, &mut Cache::open(None)?, pk.flavor, Cond::TYPICAL)?;
+    let b = vf::bench(tools, cache, pk.flavor, Cond::TYPICAL)?;
     let w = wiring(Quantile::Median)?;
     let t = bc::timing(&pk);
     let stage = Stage::of_data()?;
@@ -209,14 +277,20 @@ pub fn measure(tools: &Path, i: usize, cosims: &[(Pattern, bool)]) -> Result<Pic
     if (d.pick.f - pk.hz).abs() > 1e-6 * pk.hz || (d.pick.vdd - pk.vdd).abs() > 1e-9 {
         return Err("the bank's pick is not the chain's".into());
     }
-    let jobs: Vec<Box<dyn FnOnce() -> Result<Block, String> + Send>> = Pattern::ALL
+    let jobs = Pattern::ALL
         .iter()
-        .map(|&p| {
-            let (b, t, w) = (&b, &t, &w);
-            Box::new(move || run_block(b, t, w, p)) as Box<dyn FnOnce() -> _ + Send>
+        .map(|&p| block_job(&b, &t, &w, p))
+        .collect();
+    let runs = through(cache, jobs, &|x| wire::block(&x.0, &x.1), &wire::unblock)?;
+    let blocks: Vec<Block> = Pattern::ALL
+        .iter()
+        .zip(runs)
+        .map(|(&pattern, (outcome, cycles))| Block {
+            pattern,
+            outcome,
+            cycles,
         })
         .collect();
-    let blocks = parallel(jobs).into_iter().collect::<Result<Vec<_>, _>>()?;
     let mean = |p: Pattern| -> Vec<Cx> {
         let blk = blocks
             .iter()
@@ -225,21 +299,37 @@ pub fn measure(tools: &Path, i: usize, cosims: &[(Pattern, bool)]) -> Result<Pic
         bc::mean_current(&blk.cycles)
     };
     let split = Split::new(&d, mean(Pattern::Random)[1], stage.tau);
-    let jobs: Vec<Box<dyn FnOnce() -> Result<Cosim, String> + Send>> = cosims
+    let drives: Vec<Drive> = cosims
         .iter()
         .map(|&(p, model)| {
             let locked = Drive::locked(&d, &split, &mean(p));
-            let drive = if model {
+            if model {
                 Drive::model(&d, &locked)
             } else {
                 locked
-            };
-            let (b, t, w, d, s) = (&b, &t, &w, &d, &split);
-            Box::new(move || run_cosim(b, t, w, d, s, p, drive, model))
-                as Box<dyn FnOnce() -> _ + Send>
+            }
         })
         .collect();
-    let cosims = parallel(jobs).into_iter().collect::<Result<Vec<_>, _>>()?;
+    let jobs = cosims
+        .iter()
+        .zip(&drives)
+        .map(|(&(p, model), dr)| cosim_job(&b, &t, &w, &d, &split, p, dr, model))
+        .collect::<Result<Vec<_>, _>>()?;
+    let runs = through(cache, jobs, &|x| wire::cosim(&x.0, &x.1), &wire::uncosim)?;
+    let cosims = cosims
+        .iter()
+        .zip(drives)
+        .zip(runs)
+        .map(
+            |((&(pattern, model_drive), drive), (outcome, cycles))| Cosim {
+                pattern,
+                model_drive,
+                drive,
+                outcome,
+                cycles,
+            },
+        )
+        .collect();
     Ok(PickRun {
         design: d,
         stage,

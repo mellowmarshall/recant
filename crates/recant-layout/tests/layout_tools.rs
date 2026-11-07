@@ -50,10 +50,10 @@ fn buffer_passes_drc_and_lvs() {
 
 #[test]
 #[ignore = "needs the layout tools (scripts/layout/setup.sh)"]
-fn inverter_and_and_pass_drc_and_lvs() {
+fn other_cells_pass_drc_and_lvs() {
     let tools = Tools::locate(&asap7::tools_dir()).expect("tools");
     let r = Rules::asap7();
-    for cell in [Cell::Inverter, Cell::And] {
+    for cell in [Cell::Inverter, Cell::And, Cell::Or, Cell::Latch] {
         let g = generate(&r, cell, Flavor::Sram).expect("cell");
         assert_eq!(
             check(&tools, &r, &g, cell.name()),
@@ -144,7 +144,13 @@ fn extracted_cells_match_their_schematics() {
             check[check.len() - 1]
         );
         assert!(median(&fit) < 0.10 && median(&check) < 0.15);
-        for cell in [Cell::Buffer, Cell::Inverter, Cell::And] {
+        for cell in [
+            Cell::Buffer,
+            Cell::Inverter,
+            Cell::And,
+            Cell::Or,
+            Cell::Latch,
+        ] {
             let g = generate(&r, cell, pick.flavor).expect("cell");
             let d = dir(&format!("ext-{}-{}", cell.name(), pick.flavor.lib()));
             let gds = d.join("cell.gds");

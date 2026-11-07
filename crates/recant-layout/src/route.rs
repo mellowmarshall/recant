@@ -208,10 +208,11 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
 
 /// The search's bound on placement attempts: past it the cell is reported
 /// unroutable rather than searched longer.
-const MAX_STEPS: usize = 100_000;
+const MAX_STEPS: usize = 1_000_000;
 
-/// How many of the nearest tracks an access tries.
-const TRACK_CHOICES: usize = 5;
+/// How many of the nearest tracks an access tries (8 routes the OR and
+/// the latch pair in 3 rows; 5 did not).
+const TRACK_CHOICES: usize = 8;
 
 struct Search<'a> {
     t: &'a Template,

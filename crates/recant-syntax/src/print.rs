@@ -7,10 +7,12 @@
 //! prints as `skip`: the source must have a statement there, and `skip`
 //! lowers to the same R-MIR as nothing.
 
-use crate::ast::{Expr, ExprKind, Program, Spelled, Stmt, StmtKind};
+use crate::ast::{Expr, ExprKind, MemOp, Program, Spelled, Stmt, StmtKind};
 use crate::grammar::{
-    KW_CALL, KW_DO, KW_ELSE, KW_FI, KW_FROM, KW_IF, KW_LOOP, KW_PROCEDURE, KW_THEN, KW_UNCALL,
-    KW_UNTIL, LEFT_PARENTHESIS, NOT, RIGHT_PARENTHESIS, SEMICOLON, SKIP_STATEMENT, SWAP_OPERATOR,
+    KW_BURN, KW_CALL, KW_DO, KW_ELSE, KW_FI, KW_FROM, KW_IF, KW_LOOP, KW_PROCEDURE, KW_THEN,
+    KW_UNCALL, KW_UNTIL, LEFT_BRACKET, LEFT_PARENTHESIS, MEMORY, NOT, PARK, PARK_ZERO,
+    RIGHT_BRACKET, RIGHT_PARENTHESIS, SEMICOLON, SKIP_STATEMENT, SWAP_OPERATOR, WAKE, WAKE_ZERO,
+    XOR_ASSIGN,
 };
 use crate::levels::{Level, levels};
 
@@ -66,6 +68,25 @@ fn stmt(s: &Stmt, depth: usize, o: &mut String) {
             line(depth, o, &format!("{} {} {}", x.text, op.text(), expr(e)))
         }
         StmtKind::Swap(x, y) => line(depth, o, &format!("{} {SWAP_OPERATOR} {}", x.text, y.text)),
+        StmtKind::Mem { op, x, e } => {
+            let op = match op {
+                MemOp::Exch => SWAP_OPERATOR,
+                MemOp::Xor => XOR_ASSIGN,
+            };
+            let word = format!("{MEMORY}{LEFT_BRACKET}{}{RIGHT_BRACKET}", expr(e));
+            line(depth, o, &format!("{} {op} {word}", x.text))
+        }
+        StmtKind::Park { z, x } => line(
+            depth,
+            o,
+            &format!("{} {}", [PARK, PARK_ZERO][usize::from(*z)], x.text),
+        ),
+        StmtKind::Wake { z, x } => line(
+            depth,
+            o,
+            &format!("{} {}", [WAKE, WAKE_ZERO][usize::from(*z)], x.text),
+        ),
+        StmtKind::Burn(x) => line(depth, o, &format!("{KW_BURN} {}", x.text)),
         StmtKind::If { c, t, f, d } => block(
             format!("{KW_IF} {} {KW_THEN}", expr(c)),
             t,

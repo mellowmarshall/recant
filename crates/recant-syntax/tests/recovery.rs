@@ -48,7 +48,7 @@ fn three_mistakes_in_three_procedures() {
     );
     assert_eq!(
         human_all(&ds, &src),
-        "21:1: R-SYN-001 syntax: expected \"call\", \"from\", \"if\", \"skip\", \"uncall\" or identifier, found `procedure`\n\
+        "21:1: R-SYN-001 syntax: expected \"burn\", \"call\", \"from\", \"if\", \"park\", \"parkz\", \"skip\", \"uncall\", \"wake\", \"wakez\" or identifier, found `procedure`\n\
          22:9: R-SYN-001 syntax: expected \"!\", \"(\", identifier or number, found `+=`\n\
          28:3: R-SYN-001 syntax: expected identifier, found `loop`\n"
     );
@@ -70,7 +70,7 @@ fn missing_fi_then_a_later_error() {
                 Code::Syntax,
                 At::Edit(1, 0, 9),
                 "",
-                "expected identifier, found the end of input",
+                "expected \"m\" or identifier, found the end of input",
             ),
         ],
     );

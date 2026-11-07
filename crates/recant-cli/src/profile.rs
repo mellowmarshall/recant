@@ -108,7 +108,7 @@ use crate::exit::Exit;
 use crate::profile_pisa;
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
-use recant_mir::interp::{Ran, Seen, Stop, run_seen};
+use recant_mir::interp::{Ran, Seen, State, Stop, run_seen};
 use recant_mir::invert::Oriented;
 use recant_mir::ir::{Dir, Instr, Link, Module, Region, Value};
 use recant_syntax::ast::{Program, Spelled};
@@ -182,6 +182,8 @@ impl Stopped {
             Stop::Fuel => Stopped::Fuel,
             Stop::Assert => Stopped::Assert,
             Stop::Check => Stopped::Check,
+            // the core's trap stops are PISA-T's traps (spec/core/README.md)
+            Stop::Mem | Stop::Parked | Stop::Null | Stop::Horizon => Stopped::Trap,
         }
     }
 }
@@ -289,7 +291,9 @@ pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> 
             }
             found.push((k, j, cur));
             cur = match i {
-                Instr::Update { dst, .. } => *dst,
+                Instr::Update { dst, .. } | Instr::Mem { dst, .. } | Instr::Flag { dst, .. } => {
+                    *dst
+                }
                 Instr::Swap { dst, src } => [dst.0, dst.1][usize::from(src.1 == cur)],
                 Instr::Call { results, .. } => results.get(out).copied().unwrap_or(cur),
             };
@@ -307,7 +311,9 @@ pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> 
 /// Does `i` consume the value `v`?
 fn consumes(i: Oriented<'_>, v: Value) -> bool {
     match i {
-        Oriented::Update { src, .. } => src == v,
+        Oriented::Update { src, .. } | Oriented::Mem { src, .. } | Oriented::Flag { src, .. } => {
+            src == v
+        }
         Oriented::Swap { src, .. } => src.0 == v || src.1 == v,
         Oriented::Call { args, .. } => args.contains(&v),
     }
@@ -322,6 +328,8 @@ fn rmir_class(s: &Seen<'_>, after: bool) -> (&'static str, Class) {
     match s.ran {
         Ran::Instr(Oriented::Update { op, .. }) => (op.text(), data),
         Ran::Instr(Oriented::Swap { .. }) => ("swap", data),
+        Ran::Instr(Oriented::Mem { op, .. }) => (recant_mir::print::mem_op(op), data),
+        Ran::Instr(Oriented::Flag { op, .. }) => (recant_mir::print::flag_op(op), data),
         Ran::Instr(Oriented::Call {
             dir: Dir::Forward, ..
         }) => ("call", Class::Control),
@@ -430,7 +438,8 @@ pub fn watched(
         let mut after = false;
         let copy = i.copy.map(|(_, _, v)| v);
         let (r, work) = recant_meter::measure(|| {
-            run_seen(c, Dir::Forward, o.fuel, o.budget, &i.store, |s| {
+            let start = State::flat(c.module().vars.len(), &i.store).ok_or(Stop::Check)?;
+            run_seen(c, Dir::Forward, o.fuel, o.budget, start, |s| {
                 let (op, class) = rmir_class(&s, after);
                 rmir.add(op, class);
                 w.rmir(&s, class);
@@ -438,6 +447,7 @@ pub fn watched(
                     after |= consumes(i, v);
                 }
             })
+            .map(|s| s.words())
         });
         rmir.stopped = r.as_ref().err().map(|s| Stopped::of(*s));
         let (outcome, exit) = stages::result(r);

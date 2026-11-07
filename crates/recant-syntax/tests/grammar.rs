@@ -47,9 +47,9 @@ fn an_undefined_name_is_refused() {
 #[test]
 fn an_unused_production_is_refused() {
     refuses(
-        "swap = identifier, swap operator, identifier ;",
-        "swap = identifier, \"<=>\", identifier ;",
-        "swap operator is never used",
+        "park operator = park | park zero ;",
+        "park operator = park ;",
+        "park zero is never used",
     );
 }
 

@@ -13,11 +13,13 @@
 mod support;
 
 use recant_mir::charge::{Charge, Pos};
+use recant_mir::interp::{Ran, State, run_seen};
 use recant_mir::interp::{Stop, run};
-use recant_mir::ir::{Dir, Module};
+use recant_mir::invert::Oriented;
+use recant_mir::ir::{Dir, FlagOp, Module};
 use recant_mir::{invert, lower::lower, parse::parse, print::print, wf};
 use recant_syntax::runs::Outcome;
-use support::{examples, outcome, programs};
+use support::{all_examples, examples, outcome, programs};
 
 fn module(name: &str, src: &str) -> Module {
     let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
@@ -77,10 +79,27 @@ fn form_holds(name: &str, m: &Module) {
     }
 }
 
+/// Did the forward run from `start` run a burn? (Its inverse then stops
+/// at that horizon, core.bend R-HORIZON; a burn the run never reached
+/// does not.)
+fn burned(c: &wf::Checked, fuel: u32, budget: u32, start: &[u32]) -> bool {
+    let mut seen = false;
+    let st = State::flat(c.module().vars.len(), start).expect("the program's width");
+    let _ = run_seen(c, Dir::Forward, fuel, budget, st, |s| {
+        if let Ran::Instr(Oriented::Flag {
+            op: FlagOp::Burn, ..
+        }) = s.ran
+        {
+            seen = true;
+        }
+    });
+    seen
+}
+
 #[test]
 fn every_example_runs_to_its_stated_result_and_back() {
     let mut count = 0;
-    for ex in examples() {
+    for ex in all_examples() {
         let m = module(&ex.file, &ex.src);
         form_holds(&ex.file, &m);
         let c = wf::check(&m).expect("checked");
@@ -94,13 +113,22 @@ fn every_example_runs_to_its_stated_result_and_back() {
                 r.start
             );
             if let Ok(end) = fwd {
-                let back = run(&c, Dir::Backward, r.fuel, r.budget, &end);
+                // back to the start, or, past a burn, to its horizon
+                // (core.bend R-HORIZON: the inverse of a burn stops)
+                // the run line's `with horizon` is whether the run burned
                 assert_eq!(
-                    back,
-                    Ok(r.start.clone()),
-                    "{}: backward to the start",
-                    ex.file
+                    r.horizon,
+                    burned(&c, r.fuel, r.budget, &r.start),
+                    "{}: `with horizon` from {:?}",
+                    ex.file,
+                    r.start
                 );
+                let want = match r.horizon {
+                    false => Ok(r.start.clone()),
+                    true => Err(Stop::Horizon),
+                };
+                let back = run(&c, Dir::Backward, r.fuel, r.budget, &end);
+                assert_eq!(back, want, "{}: backward to the start", ex.file);
             }
             count += 1;
         }
@@ -118,7 +146,10 @@ fn no_fuel_stops_at_once() {
         assert_eq!(run(&c, dir, 0, 0, &[7]), Err(Stop::Fuel));
         assert_eq!(run(&c, dir, 1, 0, &[7]), Ok(vec![7]));
     }
-    assert_eq!(run(&c, Dir::Forward, 1, 0, &[7, 8]), Err(Stop::Check));
+    // fewer words than variables is a store of the wrong width; words past
+    // the variables are the data memory
+    assert_eq!(run(&c, Dir::Forward, 1, 0, &[]), Err(Stop::Check));
+    assert_eq!(run(&c, Dir::Forward, 1, 0, &[7, 8]), Ok(vec![7, 8]));
     assert!(examples().iter().any(|e| {
         e.runs
             .iter()
@@ -142,7 +173,7 @@ fn deep_recursion_stops_without_overflow() {
 
 #[test]
 fn generated_programs_keep_the_laws() {
-    let mut stops = [0usize; 3];
+    let mut stops = [0usize; 7];
     for (i, case) in programs(0x5eed_0113, 400).iter().enumerate() {
         let name = format!("program {i}:\n{}", case.src);
         let m = module(&name, &case.src);

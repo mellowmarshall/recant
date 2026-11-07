@@ -6,7 +6,7 @@
 //! (one statement is itself), names become indices in declaration order,
 //! and `x <=> y` is core.bend's derived form `swap(x, y)`.
 
-use crate::ast::{BinOp, Expr, ExprKind, Program, ShiftOp, Stmt, StmtKind, UpdateOp};
+use crate::ast::{BinOp, Expr, ExprKind, MemOp, Program, ShiftOp, Stmt, StmtKind, UpdateOp};
 use crate::check::{MAIN, Scope, check};
 use crate::diag::Diagnostic;
 
@@ -41,6 +41,14 @@ pub fn lower(p: &Program) -> Result<CoreTerms, Vec<Diagnostic>> {
         prog,
         vars: p.vars.len(),
     })
+}
+
+/// A park mode as a core `Bool` term.
+fn flag(z: bool) -> &'static str {
+    match z {
+        true => "True{}",
+        false => "False{}",
+    }
 }
 
 /// The scope, as the writer of core terms.
@@ -78,6 +86,16 @@ impl Terms<'_, '_> {
                 format!("SUpd{{{op}{{}}, {}, {}}}", self.var(&x.text), self.expr(e))
             }
             StmtKind::Swap(x, y) => format!("swap({}, {})", self.var(&x.text), self.var(&y.text)),
+            StmtKind::Mem { op, x, e } => {
+                let c = match op {
+                    MemOp::Exch => "SExch",
+                    MemOp::Xor => "SMxor",
+                };
+                format!("{c}{{{}, {}}}", self.var(&x.text), self.expr(e))
+            }
+            StmtKind::Park { z, x } => format!("SPark{{{}, {}}}", flag(*z), self.var(&x.text)),
+            StmtKind::Wake { z, x } => format!("SWake{{{}, {}}}", flag(*z), self.var(&x.text)),
+            StmtKind::Burn(x) => format!("SBurn{{{}}}", self.var(&x.text)),
             StmtKind::If { c, t, f, d } => format!(
                 "SIf{{{}, {}, {}, {}}}",
                 self.expr(c),

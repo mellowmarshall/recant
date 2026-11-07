@@ -1,0 +1,14 @@
+// The stops of park and wake (R-PARK): a read of a parked variable stops
+// with SParked, as a wake in the other mode does, and parkz of a nonzero
+// word stops with SNull. Which one happens depends on the start: b = 0
+// lets parkz b pass, then a += b reads the parked b; b = 7 stops at
+// parkz b.
+//
+// run: [1, 0] -> stop SParked
+// run: [1, 7] -> stop SNull
+
+a b
+
+procedure main
+  parkz b;
+  a += b

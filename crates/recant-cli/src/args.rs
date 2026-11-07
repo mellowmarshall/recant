@@ -66,7 +66,8 @@ pub fn usage() -> String {
              on RV32IM (Baseline A's PicoRV32 in Icarus Verilog), F built from the crate root
              C.rs that FILE was made from (crates/recant-baseline/src/kernel.rs states the
              method and its limits); a function it cannot count is refused, with no figure
-  --store    the start store, one word (decimal or 0x hex) per variable (default all 0)
+  --store    the start store, one word (decimal or 0x hex) per variable (default all 0);
+             a program that uses the data memory may add its words: W,W m W,W
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
   --fuel N   R-MIR only (run --engine mir, profile): core.bend fuel (default {DEFAULT_FUEL})

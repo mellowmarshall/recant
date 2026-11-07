@@ -56,6 +56,13 @@ pub enum Error {
         /// What does not fit.
         msg: String,
     },
+    /// An instruction the backend has no rule for yet.
+    Unsupported {
+        /// The procedure's asm prefix.
+        proc: String,
+        /// The instruction's word.
+        what: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -74,6 +81,9 @@ impl fmt::Display for Error {
                 "{proc}: a link or call passes the store out of register order"
             ),
             Error::TooFar { msg } => write!(f, "the program is too long: {msg}"),
+            Error::Unsupported { proc, what } => {
+                write!(f, "{proc}: the backend has no rule for `{what}`")
+            }
         }
     }
 }

@@ -124,7 +124,21 @@ pub fn inv(body: &[Stmt]) -> Vec<Stmt> {
                 },
                 StmtKind::Call(p) => StmtKind::Uncall(p.clone()),
                 StmtKind::Uncall(p) => StmtKind::Call(p.clone()),
-                k @ (StmtKind::Skip | StmtKind::Swap(..)) => k.clone(),
+                StmtKind::Park { z, x } => StmtKind::Wake {
+                    z: *z,
+                    x: x.clone(),
+                },
+                StmtKind::Wake { z, x } => StmtKind::Park {
+                    z: *z,
+                    x: x.clone(),
+                },
+                // a memory access is its own inverse; lifted code holds no
+                // burn (the lifter emits none, and a burn has no surface
+                // inverse)
+                k @ (StmtKind::Skip
+                | StmtKind::Swap(..)
+                | StmtKind::Mem { .. }
+                | StmtKind::Burn(_)) => k.clone(),
             },
         })
         .collect()

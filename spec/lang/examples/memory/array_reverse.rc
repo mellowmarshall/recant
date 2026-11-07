@@ -1,0 +1,22 @@
+// Reverse an array in place in the data memory (core.bend's memory
+// example, PISA-T EXCH). The variables are i, j, t and h; the data memory
+// holds the array. Each iteration swaps m[i] and m[j] through t, which is
+// 0 again after the three exchanges. An address at or past the end of the
+// memory stops with SMem (R-MEM): with j = 5 the first exchange of m[j]
+// is past the 4 words.
+//
+// run: [0, 3, 0, 2] m [10, 20, 30, 40] -> [2, 1, 0, 2] m [40, 30, 20, 10] with budget 8
+// run: [0, 5, 0, 2] m [10, 20, 30, 40] -> stop SMem with budget 8
+
+i j t h
+
+procedure main
+  from i == 0 do
+    t <=> m[i];
+    t <=> m[j];
+    t <=> m[i];
+    i += 1;
+    j -= 1
+  loop
+    skip
+  until i == h

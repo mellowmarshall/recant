@@ -5,7 +5,9 @@
 //! place that consumes it (an instruction or the block's tail). Between the
 //! two it is [`Charge::Live`]; after its consumer it is [`Charge::Clean`]:
 //! its word moved into the consumer's result and its own wire holds zero.
-//! Slice 1 has these two states only; park, null-zero and burn wait for #93.
+//! These are the two states of a value's wire. A park flag (park,
+//! null-zero, #315) is a property of the word a value holds, carried by
+//! the interpreter's store (`interp::Cell`), not a charge state here.
 
 /// A place in a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

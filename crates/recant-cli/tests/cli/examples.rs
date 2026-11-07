@@ -207,3 +207,26 @@ fn defaults_are_a_zero_store_and_the_run_line_defaults() {
         assert_eq!(outcome(&bare.out), Ok(stated), "{}: {bare:?}", ex.file);
     }
 }
+
+/// A store with a data memory (`--store W,W m W,W`) runs on the R-MIR
+/// engine; the emulator refuses the program, which has no backend rule
+/// yet (#315); a program without memory takes no extra words.
+#[test]
+fn a_memory_store_runs_on_r_mir() {
+    let dir = crate::support::examples_dir();
+    let file = dir.join("memory/array_reverse.rc");
+    let p = file.to_str().expect("UTF-8 path");
+    let store = "0,3,0,2 m 10,20,30,40";
+    let r = recant(&["run", p, "--store", store, "--budget", "8"]);
+    assert_eq!(
+        (r.code, r.out.as_str()),
+        (Exit::Ok, "[2, 1, 0, 2, 40, 30, 20, 10]\n"),
+        "{r:?}"
+    );
+    let emu = recant(&["run", p, "--store", store, "--engine", "emu"]);
+    assert_eq!(emu.code, Exit::Compile, "{emu:?}");
+    let plain = dir.join("sum_loop.rc");
+    let q = plain.to_str().expect("UTF-8 path");
+    let wide = recant(&["run", q, "--store", "0,0,5 m 1"]);
+    assert_eq!(wide.code, Exit::Usage, "{wide:?}");
+}

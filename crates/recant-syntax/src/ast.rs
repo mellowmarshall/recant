@@ -68,6 +68,31 @@ pub enum StmtKind {
     },
     /// `x <=> y`: `swap(x, y)`
     Swap(Name, Name),
+    /// `x <=> m[e]`: `SExch{x, e}`; `x ^= m[e]`: `SMxor{x, e}`
+    Mem {
+        /// The operator.
+        op: MemOp,
+        /// The variable.
+        x: Name,
+        /// The address.
+        e: Expr,
+    },
+    /// `park x`, `parkz x` (`z`): `SPark{z, x}`
+    Park {
+        /// NullZero.
+        z: bool,
+        /// The variable.
+        x: Name,
+    },
+    /// `wake x`, `wakez x` (`z`): `SWake{z, x}`
+    Wake {
+        /// NullZero.
+        z: bool,
+        /// The variable.
+        x: Name,
+    },
+    /// `burn x`: `SBurn{x}`
+    Burn(Name),
     /// `if c then t else f fi d`: `SIf{c, t, f, d}`
     If {
         /// The entry condition.
@@ -94,6 +119,15 @@ pub enum StmtKind {
         /// The exit condition.
         c: Expr,
     },
+}
+
+/// A data-memory statement: core `SExch` or `SMxor`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MemOp {
+    /// `x <=> m[e]` (PISA-T `EXCH`).
+    Exch,
+    /// `x ^= m[e]` (PISA-T `MXOR`).
+    Xor,
 }
 
 /// An update operator: core `Op`.
@@ -266,6 +300,11 @@ fn unspan_body(body: &mut [Stmt]) {
                 x.unspan();
                 y.unspan();
             }
+            StmtKind::Mem { x, e, .. } => {
+                x.unspan();
+                unspan_expr(e);
+            }
+            StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => x.unspan(),
             StmtKind::If { c, t, f, d } => {
                 unspan_expr(c);
                 unspan_body(t);

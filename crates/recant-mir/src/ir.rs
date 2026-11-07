@@ -3,10 +3,10 @@
 //! [`Link`]. The crate documentation (README.md) gives the meaning.
 //!
 //! The operators are the ones of the syntax ([`UpdateOp`], [`BinOp`],
-//! [`ShiftOp`]), which are core.bend's `Op` and `Exp` constructors, so no
+//! [`ShiftOp`], [`MemOp`]), which are core.bend's `Op` and `Exp` constructors, so no
 //! operator list is restated here.
 
-pub use recant_syntax::ast::{BinOp, ShiftOp, UpdateOp};
+pub use recant_syntax::ast::{BinOp, MemOp, ShiftOp, UpdateOp};
 use std::sync::Arc;
 
 /// An SSA value of a procedure: defined once, consumed once.
@@ -111,6 +111,54 @@ pub enum Instr {
         /// The values defined, in store order.
         results: Vec<Value>,
     },
+    /// `dst := src <=> m[addr]` or `dst := src ^ m[addr]`: consumes `src`,
+    /// defines `dst`; `addr` is read and must not read `src` (core R-CHK).
+    /// The data memory is the run's, words `[0, msize)`.
+    Mem {
+        /// `EXCH` or `MXOR`.
+        op: MemOp,
+        /// The value defined.
+        dst: Value,
+        /// The value consumed.
+        src: Value,
+        /// The address.
+        addr: Expr,
+    },
+    /// `dst := park(src)`, `wake`, `burn` or `unburn`: consumes `src`,
+    /// defines `dst` with the same word (0 after `burn`) and the new park
+    /// flag.
+    Flag {
+        /// What it does.
+        op: FlagOp,
+        /// The value defined.
+        dst: Value,
+        /// The value consumed.
+        src: Value,
+    },
+}
+
+/// A park-flag instruction (core.bend `SPark`, `SWake`, `SBurn`,
+/// `SUnburn`; rules R-PARK, R-BURN, R-HORIZON).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FlagOp {
+    /// `park x` (`z` false: at the peak, PISA-T `PARK`) or `parkz x` (`z`
+    /// true: NullZero, `PARKZ`, which needs the word 0).
+    Park {
+        /// NullZero.
+        z: bool,
+    },
+    /// `wake x` or `wakez x`: needs the value parked in the same mode.
+    Wake {
+        /// NullZero.
+        z: bool,
+    },
+    /// `burn x`: the value becomes 0 (a horizon, PISA-T `BURN`).
+    Burn,
+    /// The inverse of `burn x`: it stops with `SHorizon`. The surface
+    /// syntax has no form for it, so the lowering never writes it; the
+    /// inversion does, and the R-MIR text form reads it, so an inverted
+    /// module prints and reads back.
+    Unburn,
 }
 
 /// The control structure a [`Fork`] belongs to.

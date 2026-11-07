@@ -1,0 +1,14 @@
+// Park and wake (core.bend's park example, PISA-T PARK, PARKZ, WAKE,
+// WAKEZ): c is parked NullZero (it holds 0) and b at the peak while a
+// changes; each is woken in its own mode.
+//
+// run: [1, 7, 0] -> [6, 7, 0]
+
+a b c
+
+procedure main
+  parkz c;
+  park b;
+  a += 5;
+  wake b;
+  wakez c

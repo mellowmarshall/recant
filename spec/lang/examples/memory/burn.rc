@@ -1,0 +1,18 @@
+// burn (core.bend's burn example, PISA-T BURN): the priced erasure x := 0,
+// a horizon. When a is not 0, the program moves a into b and burns a; the
+// inverse then stops at the horizon with SHorizon (R-HORIZON), so it
+// reverses no further. When a is 0 the burn does not run, and the inverse
+// gives back the start.
+//
+// run: [3, 0] -> [0, 3] with horizon
+// run: [0, 0] -> [0, 0]
+
+a b
+
+procedure main
+  if a == 0 then
+    skip
+  else
+    b += a;
+    burn a
+  fi b == 0

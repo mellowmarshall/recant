@@ -5,6 +5,8 @@
 //! store order.
 //!
 //! - `x op= e`: `x' := x op e`. `x <=> y`: `(x', y') := swap(x, y)`.
+//! - `x <=> m[e]`, `x ^= m[e]`: `x' := x <=> mem e`, `x' := x ^= mem e`.
+//!   `park x` (and `parkz`, `wake`, `wakez`, `burn`): `x' := park x`.
 //! - `call p`, `uncall p`: new values for every variable.
 //! - `if c then t else f fi d`: the block ends `if c -> Lt Lf`; the arms
 //!   start at `Lt`, `Lf` and end `-> Lt'`, `-> Lf'`; the join block starts
@@ -30,7 +32,7 @@
 //! A procedure's first head and last tail come from its name.
 
 use crate::interp::Site;
-use crate::ir::{Block, Dir, Expr, Fork, Instr, Label, Link, Module, Proc, Region, Value};
+use crate::ir::{Block, Dir, Expr, FlagOp, Fork, Instr, Label, Link, Module, Proc, Region, Value};
 use recant_syntax::ast::{self, Program, Stmt, StmtKind};
 use recant_syntax::check::{MAIN, Scope, check};
 use recant_syntax::diag::Diagnostic;
@@ -340,6 +342,14 @@ impl<'s, 'a> Builder<'s, 'a> {
         self.push(call, at);
     }
 
+    /// `x' := op x`, from `at`.
+    fn flag(&mut self, op: FlagOp, x: &ast::Name, at: Src) {
+        let i = self.var(x);
+        let (src, dst) = (self.env[i], self.fresh());
+        self.env[i] = dst;
+        self.push(Instr::Flag { op, dst, src }, at);
+    }
+
     fn stmt(&mut self, s: &Stmt) {
         let of = |span: Span, form| Src { span, form };
         let here = of(s.span, Form::Stmt);
@@ -364,6 +374,21 @@ impl<'s, 'a> Builder<'s, 'a> {
                 (self.env[i], self.env[j]) = dst;
                 self.push(Instr::Swap { dst, src }, here);
             }
+            StmtKind::Mem { op, x, e } => {
+                let (i, addr) = (self.var(x), self.expr(e));
+                let (src, dst) = (self.env[i], self.fresh());
+                self.env[i] = dst;
+                let m = Instr::Mem {
+                    op: *op,
+                    dst,
+                    src,
+                    addr,
+                };
+                self.push(m, here);
+            }
+            StmtKind::Park { z, x } => self.flag(FlagOp::Park { z: *z }, x, here),
+            StmtKind::Wake { z, x } => self.flag(FlagOp::Wake { z: *z }, x, here),
+            StmtKind::Burn(x) => self.flag(FlagOp::Burn, x, here),
             StmtKind::Call(p) => self.call(Dir::Forward, p, of(s.span, Form::Call)),
             StmtKind::Uncall(p) => self.call(Dir::Backward, p, of(s.span, Form::Call)),
             StmtKind::If { c, t, f, d } => {

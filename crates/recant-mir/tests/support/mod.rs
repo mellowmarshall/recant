@@ -16,9 +16,32 @@ pub struct Example {
     pub runs: Vec<Run>,
 }
 
-/// Every example, sorted by file name.
+/// Every example of spec/lang/examples, sorted by file name.
 pub fn examples() -> Vec<Example> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/examples");
+    read("")
+}
+
+/// The examples of spec/lang/examples/memory: the data memory, park and
+/// burn statements, which R-MIR runs and the backend does not compile yet
+/// (#315).
+#[allow(dead_code)]
+pub fn memory_examples() -> Vec<Example> {
+    read("memory")
+}
+
+/// [`examples`] and [`memory_examples`].
+#[allow(dead_code)]
+pub fn all_examples() -> Vec<Example> {
+    let mut all = examples();
+    all.extend(memory_examples());
+    all
+}
+
+/// The examples of directory `sub` of spec/lang/examples.
+fn read(sub: &str) -> Vec<Example> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/lang/examples")
+        .join(sub);
     let mut out: Vec<Example> = std::fs::read_dir(&dir)
         .expect("spec/lang/examples exists")
         .map(|e| e.expect("entry").path())
@@ -34,7 +57,7 @@ pub fn examples() -> Vec<Example> {
         })
         .collect();
     out.sort_by(|a, b| a.file.cmp(&b.file));
-    assert!(out.len() >= 8, "the examples are there: {}", out.len());
+    assert!(out.len() >= 6, "the examples are there: {}", out.len());
     out
 }
 
@@ -91,11 +114,21 @@ impl Rng {
     }
 }
 
+/// The words of a generated program's data memory (with [`Gen::mem`]).
+const MEM_WORDS: u32 = 4;
+
 /// The program generator.
 struct Gen {
     rng: Rng,
     vars: usize,
     procs: usize,
+    /// Also memory, park and burn statements, and a data memory of
+    /// [`MEM_WORDS`] words in each store.
+    mem: bool,
+    /// The variable parked last, which memory statements pick often, so a
+    /// parked operand meets an address past the end (SParked must come
+    /// before SMem).
+    parked: Option<String>,
 }
 
 impl Gen {
@@ -140,7 +173,39 @@ impl Gen {
         stmts.join(";\n")
     }
 
+    /// A memory, park or burn statement: an address is mostly in range
+    /// (a small word, or a variable that often holds one), parks and
+    /// wakes pick their mode at random, so every stop of R-MEM, R-PARK and
+    /// R-HORIZON occurs.
+    fn mem_stmt(&mut self) -> String {
+        let x = match (self.parked.clone(), self.rng.chance(50)) {
+            (Some(p), true) => p,
+            _ => self.var(),
+        };
+        match self.rng.below(8) {
+            0..=2 => {
+                let op = ["<=>", "^="][self.rng.below(2) as usize];
+                // msize itself often: the first address past the end
+                let a = match self.rng.below(10) {
+                    0..=3 => MEM_WORDS.to_string(),
+                    4..=6 => self.rng.below(MEM_WORDS).to_string(),
+                    _ => self.expr(Some(&x), 1),
+                };
+                format!("{x} {op} m[{a}]")
+            }
+            3 | 4 => {
+                self.parked = Some(x.clone());
+                format!("{} {x}", ["park", "parkz"][self.rng.below(2) as usize])
+            }
+            5 | 6 => format!("{} {x}", ["wake", "wakez"][self.rng.below(2) as usize]),
+            _ => format!("burn {x}"),
+        }
+    }
+
     fn stmt(&mut self, depth: u32) -> String {
+        if self.mem && self.rng.chance(30) {
+            return self.mem_stmt();
+        }
         let nested = depth < 3;
         match self.rng.below(100) {
             0..=39 => {
@@ -201,7 +266,8 @@ impl Gen {
     }
 
     fn store(&mut self) -> Vec<u32> {
-        (0..self.vars).map(|_| self.rng.word()).collect()
+        let words = self.vars + if self.mem { MEM_WORDS as usize } else { 0 };
+        (0..words).map(|_| self.rng.word()).collect()
     }
 }
 
@@ -209,6 +275,17 @@ impl Gen {
 /// procedures (which may call each other and themselves), nested `if`s and
 /// loops, fuel 0 to 5 and budget 0 to 4, so every stop occurs.
 pub fn programs(seed: u64, count: usize) -> Vec<Case> {
+    generate(seed, count, false)
+}
+
+/// [`programs`] that also exchange and xor with a data memory, park, wake
+/// and burn (each store holds the memory after its variables).
+#[allow(dead_code)]
+pub fn memory_programs(seed: u64, count: usize) -> Vec<Case> {
+    generate(seed, count, true)
+}
+
+fn generate(seed: u64, count: usize, mem: bool) -> Vec<Case> {
     let mut rng = Rng(seed);
     (0..count)
         .map(|_| {
@@ -218,6 +295,8 @@ pub fn programs(seed: u64, count: usize) -> Vec<Case> {
                 rng: Rng(rng.next()),
                 vars,
                 procs,
+                mem,
+                parked: None,
             };
             let src = g.program();
             Case {

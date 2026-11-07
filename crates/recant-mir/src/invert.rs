@@ -6,7 +6,7 @@
 //! [`instr`]), so the inverse program and the backward run have one
 //! definition.
 
-use crate::ir::{Block, Dir, Expr, Instr, Link, Module, Proc, UpdateOp, Value};
+use crate::ir::{Block, Dir, Expr, FlagOp, Instr, Link, MemOp, Module, Proc, UpdateOp, Value};
 use std::sync::Arc;
 
 /// The operator that undoes `op` (core.bend `op_inv`).
@@ -17,6 +17,18 @@ pub fn op(op: UpdateOp) -> UpdateOp {
         UpdateOp::Xor => UpdateOp::Xor,
         UpdateOp::Rotl => UpdateOp::Rotr,
         UpdateOp::Rotr => UpdateOp::Rotl,
+    }
+}
+
+/// The flag instruction that undoes `op` (core.bend `inv`: `park` and
+/// `wake` undo each other in the same mode; the inverse of `burn` is
+/// `unburn`, which stops with `SHorizon`, and the reverse).
+pub fn flag(op: FlagOp) -> FlagOp {
+    match op {
+        FlagOp::Park { z } => FlagOp::Wake { z },
+        FlagOp::Wake { z } => FlagOp::Park { z },
+        FlagOp::Burn => FlagOp::Unburn,
+        FlagOp::Unburn => FlagOp::Burn,
     }
 }
 
@@ -55,6 +67,27 @@ pub enum Oriented<'a> {
         args: &'a [Value],
         /// The values it defines, as it runs.
         results: &'a [Value],
+    },
+    /// `dst := src <=> m[addr]` or `^=` ([`Instr::Mem`]; its own inverse,
+    /// with the values swapped).
+    Mem {
+        /// `EXCH` or `MXOR`.
+        op: MemOp,
+        /// The value it defines, as it runs.
+        dst: Value,
+        /// The value it consumes, as it runs.
+        src: Value,
+        /// The address.
+        addr: &'a Expr,
+    },
+    /// `dst := park src` and the others ([`Instr::Flag`]).
+    Flag {
+        /// What it does, as it runs.
+        op: FlagOp,
+        /// The value it defines, as it runs.
+        dst: Value,
+        /// The value it consumes, as it runs.
+        src: Value,
     },
 }
 
@@ -108,6 +141,32 @@ impl<'a> Oriented<'a> {
                     results: args,
                 },
             },
+            Instr::Mem { op, dst, src, addr } => match back {
+                false => Oriented::Mem {
+                    op: *op,
+                    dst: *dst,
+                    src: *src,
+                    addr,
+                },
+                true => Oriented::Mem {
+                    op: *op,
+                    dst: *src,
+                    src: *dst,
+                    addr,
+                },
+            },
+            Instr::Flag { op, dst, src } => match back {
+                false => Oriented::Flag {
+                    op: *op,
+                    dst: *dst,
+                    src: *src,
+                },
+                true => Oriented::Flag {
+                    op: flag(*op),
+                    dst: *src,
+                    src: *dst,
+                },
+            },
         }
     }
 
@@ -132,6 +191,13 @@ impl<'a> Oriented<'a> {
                 args: args.to_vec(),
                 results: results.to_vec(),
             },
+            Oriented::Mem { op, dst, src, addr } => Instr::Mem {
+                op,
+                dst,
+                src,
+                addr: addr.clone(),
+            },
+            Oriented::Flag { op, dst, src } => Instr::Flag { op, dst, src },
         }
     }
 }

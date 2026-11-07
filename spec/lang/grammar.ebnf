@@ -59,8 +59,13 @@ semicolon = ";" ;
 (* ---------------------------------------------------------------- *)
 
 statement = skip statement
+          | memory exchange
+          | memory xor
           | update
           | swap
+          | park statement
+          | wake statement
+          | burn statement
           | if statement
           | call statement
           | uncall statement
@@ -84,6 +89,39 @@ rotate right assign = "rotr=" ;
 swap = identifier, swap operator, identifier ;
 
 swap operator = "<=>" ;
+
+(* x <=> m[e]: core SExch{x, e}, the exchange of x and data-memory word
+   e (PISA-T EXCH). x ^= m[e]: core SMxor{x, e} (PISA-T MXOR). Each comes
+   before the update and the swap that share its first two tokens. *)
+memory exchange = identifier, swap operator, memory word ;
+
+memory xor = identifier, xor assign, memory word ;
+
+memory word = memory, left bracket, expression, right bracket ;
+
+memory = "m" ;
+left bracket = "[" ;
+right bracket = "]" ;
+
+(* park x, parkz x: core SPark{False, x}, SPark{True, x}; wake x, wakez x:
+   core SWake{False, x}, SWake{True, x} (PISA-T PARK, PARKZ, WAKE, WAKEZ) *)
+park statement = park operator, identifier ;
+
+park operator = park | park zero ;
+
+park = "park" ;
+park zero = "parkz" ;
+
+wake statement = wake operator, identifier ;
+
+wake operator = wake | wake zero ;
+
+wake = "wake" ;
+wake zero = "wakez" ;
+
+(* burn x: core SBurn{x}, the priced erasure x := 0, a horizon (PISA-T
+   BURN). Its inverse stops with SHorizon and has no surface form. *)
+burn statement = "burn", identifier ;
 
 (* if c then t else f fi d: core SIf{c, t, f, d} *)
 if statement = "if", expression, "then", statements,

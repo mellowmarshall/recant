@@ -235,6 +235,10 @@ fn mentions(body: &[Stmt], x: &str, reads: &dyn Fn(&Expr) -> bool) -> bool {
             reads(a) || reads(c) || mentions(b, x, reads) || mentions(r, x, reads)
         }
         StmtKind::Swap(a, b) => a.text == x || b.text == x,
+        StmtKind::Mem { x: y, e, .. } => y.text == x || reads(e),
+        StmtKind::Park { x: y, .. } | StmtKind::Wake { x: y, .. } | StmtKind::Burn(y) => {
+            y.text == x
+        }
         _ => false,
     })
 }

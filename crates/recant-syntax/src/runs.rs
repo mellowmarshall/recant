@@ -3,7 +3,9 @@
 //! the one place an example's results are written; every test that checks
 //! them (on core.bend, on R-MIR) reads them with [`runs`].
 //!
-//! RESULT is a store or `stop REASON` (a core.bend `Stop` name). Fuel and
+//! RESULT is a store or `stop REASON` (a core.bend `Stop` name). `with
+//! horizon` states that the run passes a burn, so its inverse stops with
+//! `SHorizon` (R-HORIZON). Fuel and
 //! budget default to core.bend's `there_back` values, [`DEFAULT_FUEL`] and
 //! [`DEFAULT_BUDGET`].
 
@@ -59,6 +61,9 @@ pub struct Run {
     pub fuel: u32,
     /// The iteration budget.
     pub budget: u32,
+    /// The run passes a burn (`with horizon`), so the inverse after it
+    /// stops with `SHorizon` (R-HORIZON) instead of giving back START.
+    pub horizon: bool,
 }
 
 /// A 32-bit word, decimal or `0x` hexadecimal.
@@ -71,14 +76,24 @@ pub fn word(s: &str) -> Result<u32, String> {
     v.map_err(|e| format!("{s:?} is not a word: {e}"))
 }
 
-/// A store, `[w0, w1, ...]`.
+/// The word that starts a store's data memory in a run line: `[i, j] m
+/// [10, 20]` is the variables `[i, j]` with the memory `[10, 20]`.
+pub const MEMORY: &str = " m ";
+
+/// A store, `[w0, w1, ...]`, optionally followed by its data memory, `m
+/// [m0, m1, ...]`: the flat words, the variables' then the memory's (the
+/// program's variable count splits them).
 pub fn store(s: &str) -> Result<Vec<u32>, String> {
-    let inner = s.trim().trim_start_matches('[').trim_end_matches(']');
-    inner
-        .split(',')
-        .filter(|w| !w.trim().is_empty())
-        .map(word)
-        .collect()
+    let (vars, mem) = s.split_once(MEMORY).unwrap_or((s, ""));
+    let words = |s: &str| -> Result<Vec<u32>, String> {
+        let inner = s.trim().trim_start_matches('[').trim_end_matches(']');
+        inner
+            .split(',')
+            .filter(|w| !w.trim().is_empty())
+            .map(word)
+            .collect()
+    };
+    Ok([words(vars)?, words(mem)?].concat())
 }
 
 /// The run lines of a program's source, in order.
@@ -90,8 +105,12 @@ pub fn runs(src: &str) -> Result<Vec<Run>, String> {
             .ok_or_else(|| format!("{line:?}: want `START -> RESULT`"))?;
         let mut parts = rest.split(" with ");
         let result = parts.next().unwrap_or_default();
-        let (mut fuel, mut budget) = (DEFAULT_FUEL, DEFAULT_BUDGET);
+        let (mut fuel, mut budget, mut horizon) = (DEFAULT_FUEL, DEFAULT_BUDGET, false);
         for opt in parts {
+            if opt.trim() == "horizon" {
+                horizon = true;
+                continue;
+            }
             let n = |n: &str| n.trim().parse().map_err(|e| format!("{opt:?}: {e}"));
             match opt.trim().split_once(' ') {
                 Some(("fuel", v)) => fuel = n(v)?,
@@ -105,6 +124,7 @@ pub fn runs(src: &str) -> Result<Vec<Run>, String> {
             want,
             fuel,
             budget,
+            horizon,
         });
     }
     Ok(out)

@@ -9,7 +9,7 @@
 
 use crate::code::Code;
 use crate::encoding::decode;
-use crate::isa::{Instr, Reg, sext16, zext16};
+use crate::isa::{Instr, Operands, Reg, sext16, zext16};
 use crate::machine::{Dir, LIVE, Machine, NULL_ZERO, PEAK, Res, Trap};
 
 /// Fail with `why` unless `ok`.
@@ -282,33 +282,33 @@ fn bwd(i: Instr, m: &mut Machine) -> Result<(), Trap> {
 /// `opchk` (`skip_park` = `wakes(i)`) and `bopchk` (`skip_park` =
 /// `bwakes(i)`): every operand exists (`TReg`), then none is parked
 /// (`TPark`) unless the step wakes it.
-fn opchk(m: &Machine, i: Instr, skip_park: bool) -> Result<(), Trap> {
-    let ops = i.operands();
+fn opchk(m: &Machine, ops: Operands, skip_park: bool) -> Result<(), Trap> {
     chk(ops.iter().all(|&r| m.exists(r)), Trap::TReg)?;
     chk(skip_park || ops.iter().all(|&r| m.unparked(r)), Trap::TPark)
 }
 
 /// Where a step fetches the instruction at a PC from (`fetch` with
-/// `pc_ok`): the instruction, or `TPc` if the PC is past the end of
-/// program memory.
+/// `pc_ok`): the instruction and its operands, or `TPc` if the PC is past
+/// the end of program memory.
 trait Fetch {
-    fn fetch(&self, m: &Machine, pc: u32) -> Result<Instr, Trap>;
+    fn fetch(&self, m: &Machine, pc: u32) -> Result<(Instr, Operands), Trap>;
 }
 
 /// The canonical decoding of the word at the PC, at each step.
 struct Words;
 
 impl Fetch for Words {
-    fn fetch(&self, m: &Machine, pc: u32) -> Result<Instr, Trap> {
+    fn fetch(&self, m: &Machine, pc: u32) -> Result<(Instr, Operands), Trap> {
         let w = m.prog.get(pc as usize).copied().ok_or(Trap::TPc)?;
-        Ok(decode(w))
+        let i = decode(w);
+        Ok((i, i.operands()))
     }
 }
 
 /// The table of the machine's program words ([`run_code`] checks that it
 /// is).
 impl Fetch for Code {
-    fn fetch(&self, _: &Machine, pc: u32) -> Result<Instr, Trap> {
+    fn fetch(&self, _: &Machine, pc: u32) -> Result<(Instr, Operands), Trap> {
         self.at(pc).ok_or(Trap::TPc)
     }
 }
@@ -319,8 +319,8 @@ pub fn fstep(m: &mut Machine) -> Result<(), Trap> {
 }
 
 fn fstep_by(m: &mut Machine, f: &impl Fetch) -> Result<(), Trap> {
-    let i = f.fetch(m, m.pc)?;
-    opchk(m, i, i.wakes())?;
+    let (i, ops) = f.fetch(m, m.pc)?;
+    opchk(m, ops, i.wakes())?;
     fwd(i, m)?;
     m.pc = m.pc.wrapping_add(delta(m.br));
     Ok(())
@@ -334,8 +334,8 @@ pub fn bstep(m: &mut Machine) -> Result<(), Trap> {
 
 fn bstep_by(m: &mut Machine, f: &impl Fetch) -> Result<(), Trap> {
     let pc = m.pc.wrapping_sub(delta(m.br));
-    let i = f.fetch(m, pc)?;
-    opchk(m, i, i.bwakes())?;
+    let (i, ops) = f.fetch(m, pc)?;
+    opchk(m, ops, i.bwakes())?;
     bwd(i, m)?;
     m.pc = pc;
     Ok(())

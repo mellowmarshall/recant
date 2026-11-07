@@ -96,7 +96,7 @@ impl Compiled {
     /// their decoded table (`recant_emu::step::run_code`).
     pub fn run_seen(&self, m: Machine, limit: u64, seen: impl FnMut(&Machine)) -> Outcome {
         let halt = self.program.labels.get(&Target::Main.exit()).copied();
-        let (trap, m) = match run_code(limit, Res::Run(m), &self.program.code, seen) {
+        let (trap, m) = match run_code(limit, Res::Run(m), self.program.code(), seen) {
             Res::Run(_) => return Outcome::Limit,
             Res::Stop(t, m) => (t, m),
         };

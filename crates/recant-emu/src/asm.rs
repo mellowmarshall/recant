@@ -36,7 +36,7 @@ use crate::asm_operand::{
     Labels, count, eval, field, is_ident, mem, reg, reg_named, shamt, signed_field,
 };
 use crate::check::{Expect, parse_expect};
-use crate::code::Code;
+use crate::code::{Code, Lazy};
 use crate::encoding::encode;
 use crate::isa::{Instr, MNEMONICS, OFF16_BITS, Off26, Reg};
 use crate::machine::{Dir, Machine};
@@ -69,8 +69,16 @@ pub struct Program {
     pub lines: Vec<usize>,
     /// The `.expect` directives, in source order.
     pub expects: Vec<Expect>,
-    /// The program words decoded, for [`crate::step::run_code`].
-    pub code: Code,
+    /// The program words decoded, for [`crate::step::run_code`]: built
+    /// at the first run ([`Program::code`]).
+    code: Lazy,
+}
+
+impl Program {
+    /// The decoded table of the program words, built on the first call.
+    pub fn code(&self) -> &Code {
+        self.code.get(&self.machine.prog)
+    }
 }
 
 /// One statement after label stripping.
@@ -432,7 +440,7 @@ pub fn assemble(src: &str) -> Result<Program, AsmError> {
         msg,
     })?;
     Ok(Program {
-        code: Code::new(&machine.prog),
+        code: Lazy::default(),
         machine,
         labels,
         lines,

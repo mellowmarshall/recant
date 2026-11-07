@@ -12,6 +12,7 @@ use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_cosim_run::{COSIM_WAVES, Eta, clock_ratio};
 use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG};
 use recant_spice::bank_phases::{self as ph, Eight};
+use recant_spice::clocks::TICKS;
 
 /// The run store (shared with tests/bank_cosim.rs).
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
@@ -106,6 +107,12 @@ fn eight_banked_phases_carry_the_real_block() {
                 "{}: {:?}",
                 e.pattern.name(),
                 e.outcome
+            );
+            // every phase is banked
+            assert!(
+                e.rails.iter().map(|r| r.ph).eq(0..TICKS),
+                "banked phases {:?}",
+                e.rails.iter().map(|r| r.ph).collect::<Vec<_>>()
             );
             // the η account replaces, on every phase, what that phase's
             // sustainer supplied: energy one rail gives back on another is

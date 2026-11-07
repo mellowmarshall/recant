@@ -206,7 +206,11 @@ pub fn record(out: &str, d: &Design, ph: usize, tab: &mut Table) -> Result<(), S
     let names = columns(d, ph);
     let mut cols = vec![Vec::new(); names.len()];
     let head = format!("est {ph} ");
-    for line in out.lines().filter_map(|l| l.strip_prefix(&head)) {
+    // ngspice's progress lines end in carriage returns
+    for line in out
+        .split(['\n', '\r'])
+        .filter_map(|l| l.strip_prefix(&head))
+    {
         let v: Vec<f64> = line
             .split_whitespace()
             .map(|w| w.parse::<f64>().map_err(|e| format!("{line}: {e}")))
@@ -316,7 +320,7 @@ mod tests {
             line.push_str(&format!(" {a:e} {b:e}"));
         }
         let mut tab = Table::new();
-        record(&format!("noise\n{line}\n"), &d, 3, &mut tab).unwrap();
+        record(&format!("noise\rnoise\r{line}\n"), &d, 3, &mut tab).unwrap();
         let e = estimates(&tab, &d, &t, 3).unwrap();
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].cycle, 1);

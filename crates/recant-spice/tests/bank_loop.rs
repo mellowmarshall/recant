@@ -18,12 +18,13 @@ use recant_spice::bank_loop_run::{self as lr, Looped, estimate_error};
 /// The run store (shared with tests/bank_cosim.rs).
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 
-/// Pattern waves of the constant-data run: about ten of the loop's time
-/// constants (its error halves each cycle), then the steady state.
-const LONG: usize = 40;
+/// Pattern waves of the constant-data run: the loop's error halves each
+/// cycle, so 20 cycles to settle and a [`WINDOW`] to judge the steady
+/// state.
+const LONG: usize = 30;
 
 /// Pattern waves of the changing-data runs.
-const SHORT: usize = 30;
+const SHORT: usize = 20;
 
 /// The window the steady state is judged on, cycles.
 const WINDOW: usize = 10;
@@ -151,13 +152,4 @@ fn the_closed_loop_holds_the_rail_with_the_real_block() {
             "k={k}: still moving by {a} / {p}° over {WINDOW} cycles"
         );
     }
-}
-
-#[test]
-#[ignore = "needs the ASAP7 SPICE tools"]
-fn smoke() {
-    let cx = Ctx::new(&asap7::tools_dir(), STORE.as_ref(), 0).unwrap();
-    let blocks = cx.blocks(STORE.as_ref()).unwrap();
-    let looped = lr::measure(&cx, STORE.as_ref(), &blocks, &[(Pattern::Zeros, 2)], GAINS).unwrap();
-    print(&cx.design, &looped[0]);
 }

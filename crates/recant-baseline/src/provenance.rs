@@ -266,6 +266,11 @@ mod tests {
             spef: a.clone(),
         };
         let k = base.key().unwrap();
+        // the key is every file, then the script: not the files alone
+        let mut parts: Vec<Vec<u8>> = base.files().iter().map(|p| read(p).unwrap()).collect();
+        assert_ne!(key(&parts), k);
+        parts.push(base.script().into_bytes());
+        assert_eq!(key(&parts), k);
         let mut variants = Vec::new();
         for i in 0..base.files().len() {
             let mut v = base.clone();

@@ -30,7 +30,7 @@
 //! samples a short workload too, to compare the estimate with its full
 //! run. Independent simulations and power analyses run [`Flow::jobs`] at
 //! a time. The power step keeps the power report and the toggle counts
-//! of each VCD, tied to the netlist the run simulated, and deletes the
+//! of each VCD, tied to the files they were made from, and deletes the
 //! VCD ([`crate::activity`], [`crate::provenance`]).
 
 use crate::design::{self, Gating};
@@ -424,7 +424,7 @@ impl Flow {
         let mut defines = vec![
             "PARAMS=".to_string(),
             format!("VCD=\"gate_{name}.vcd\""),
-            crate::provenance::define(crate::provenance::current(self, g)?),
+            crate::provenance::define(crate::provenance::PowerInputs::of(self, g).netlist_key()?),
         ];
         let mut extra: Vec<&str> = Vec::new();
         if with_sdf {

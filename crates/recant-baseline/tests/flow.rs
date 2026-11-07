@@ -159,3 +159,71 @@ fn fft_windows_measure_glitches_on_the_current_netlist() {
         "sampled {sampled}, full {full}"
     );
 }
+
+/// The power key covers the parasitics and the constraints (#278): the
+/// committed window fixture (`tests/data/netlist_window`, ekf_q16's
+/// window 0 on the gated design) reads on the current keys of the work
+/// directory (`RECANT_BASELINE_WORK`, as above) of the run that made it,
+/// and its power reports are refused when the SPEF or the SDC is another
+/// real one: the ungated design's (slice 2), with the gated netlist, SDF,
+/// routed database and Liberty set. The ungated SDC differs from the
+/// gated one in its `write_sdc` date line only, and is refused all the
+/// same: the key covers the bytes. Reads files; simulates nothing.
+#[test]
+#[ignore = "needs a Baseline A work directory with both designs placed and routed (scripts/baseline/setup.sh)"]
+fn a_power_report_of_another_spef_or_sdc_is_refused() {
+    use recant_baseline::activity::{self, POWER};
+    use recant_baseline::design::Gating;
+    use recant_baseline::provenance::{self, Keys, PowerInputs};
+    let work = std::env::var_os("RECANT_BASELINE_WORK").map_or_else(
+        || PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("baseline"),
+        PathBuf::from,
+    );
+    let flow = Flow::all(Tools::from_env(), work);
+    let window = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/netlist_window");
+    let read = |name: &str, keys: Keys| {
+        activity::read(
+            &window.join(format!("window_{name}.log")),
+            &window.join(name),
+            keys,
+        )
+    };
+    let keys = provenance::current(&flow, Gating::Gated).unwrap();
+    println!("current: {keys:x?}");
+    let gated = PowerInputs::of(&flow, Gating::Gated);
+    let ungated = PowerInputs::of(&flow, Gating::Ungated);
+    let others = [
+        (
+            "SPEF",
+            PowerInputs {
+                spef: ungated.spef.clone(),
+                ..gated.clone()
+            },
+        ),
+        (
+            "SDC",
+            PowerInputs {
+                sdc: ungated.sdc.clone(),
+                ..gated.clone()
+            },
+        ),
+    ];
+    for name in ["sdf", "zero"] {
+        read(name, keys).unwrap();
+        for (what, inputs) in &others {
+            let other = Keys {
+                power: inputs.key().unwrap(),
+                ..keys
+            };
+            println!("{name}, another {what}: {:016x}", other.power);
+            assert_ne!(other.power, keys.power, "{what}");
+            let e = read(name, other).unwrap_err();
+            assert!(
+                e.contains(POWER)
+                    && e.contains(&format!("power script) {:016x}", keys.power))
+                    && e.contains(&format!("hash to {:016x}", other.power)),
+                "{what}: {e}"
+            );
+        }
+    }
+}

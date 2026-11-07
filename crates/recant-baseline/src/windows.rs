@@ -119,7 +119,7 @@ impl Flow {
                 "PARAMS=".to_string(),
                 "RESUME".to_string(),
                 format!("VCD=\"{}\"", vcd(name)),
-                provenance::define(design.key),
+                provenance::define(design.keys.netlist),
             ];
             let mut extra: &[&str] = &[];
             if with_sdf {

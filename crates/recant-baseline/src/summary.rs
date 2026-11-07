@@ -205,7 +205,7 @@ impl DesignSummary {
         let pnr_dir = flow.design_dir(g, "pnr");
         let gate_dir = flow.design_dir(g, "gate");
         let clock = ClockTree::trace(&read(&pnr_dir.join(pnr::files::NETLIST))?)?;
-        let key = crate::provenance::current(flow, g)?;
+        let keys = crate::provenance::current(flow, g)?;
         let mut runs = Vec::new();
         for (w, rtl) in rtl.iter().filter(|(_, r)| mix::gate_level(r.cycles)) {
             let dir = flow.run_dir(g, *w);
@@ -213,7 +213,7 @@ impl DesignSummary {
             for (name, _) in GATE_RUNS {
                 let log = dir.join(format!("gate_{name}.log"));
                 let (text, power, toggles) =
-                    crate::activity::read(&log, &dir.join("power").join(name), key)?;
+                    crate::activity::read(&log, &dir.join("power").join(name), keys)?;
                 let sim = SimRun::parse(&text)?;
                 let run = Run {
                     power,
@@ -247,7 +247,7 @@ impl DesignSummary {
             interconnects: read(&gate_dir.join(sdf::ICARUS))?
                 .matches("(INTERCONNECT ")
                 .count(),
-            sampled: crate::sample_report::read_all(flow, g, key, rtl)?,
+            sampled: crate::sample_report::read_all(flow, g, keys, rtl)?,
             clock,
             runs,
         })

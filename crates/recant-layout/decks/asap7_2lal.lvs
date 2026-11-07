@@ -1,0 +1,199 @@
+# KLayout LVS for the generated 2LAL cells on ASAP7 layers (issue #38).
+#
+# ASAP7 has no open LVS deck (the PDK's are Calibre decks, downloaded
+# separately); this one recognizes the devices the generator draws:
+# FinFETs as gate (minus GCUT) over ACTIVE, NMOS under NSELECT, PMOS under
+# PSELECT and WELL, the flavor from the VT implant (LVT 98/0, SLVT 97/0,
+# SRAM 110/0, none = RVT), W = the channel's edge along the source/drain
+# (27 nm per fin) and L = the gate width. Conductors: ACTIVE source/drain ->
+# LISD, gate -> LIG, LIG <-> LISD, LIG/LISD -> V0 -> M1 -> V1 -> M2 -> V2 -> M3. Bodies
+# go to the global nets vss (NMOS) and vdd (well), as the cells' schematics
+# put them; ASAP7 cells have no taps (tap cells do).
+#
+# Run: klayout -b -r asap7_2lal.lvs -rd in_gds=CELL.gds -rd schematic=CELL.sp
+#      -rd report=CELL.lvsdb -rd netlist=CELL.ext.sp [-rd cell=TOP]
+#      [-rd geometry=CELL.geo]
+# Prints LVS-MATCH or LVS-MISMATCH as its last line (no schematic: no
+# comparison, "LVS-NONE"). A match needs the topology and the names: every
+# schematic pin and every net named on both sides pairs with a net of the
+# same name (any case); mismatched names print as LVS-NAME lines. With `geometry`, it also writes each net's
+# shapes as the extraction model needs them (crate::extract): per layer
+# area and perimeter, lateral coupling to other nets (sum of facing length
+# over distance, edges within GEO_RANGE), overlap with other nets' shapes
+# on the layers below, and every device with its position and terminals.
+
+$cell ? source($in_gds, $cell) : source($in_gds)
+schematic($schematic) if $schematic
+report_lvs($report)
+target_netlist($netlist, write_spice(true), "extracted by KLayout LVS (recant-layout, issue #38)")
+deep
+
+nwell   = input(1, 0)
+gate    = input(7, 0)
+gcut    = input(10, 0)
+active  = input(11, 0)
+nselect = input(12, 0)
+pselect = input(13, 0)
+lig     = input(16, 0)
+lisd    = input(17, 0)
+v0      = input(18, 0)
+m1      = input(19, 0)
+m2      = input(20, 0)
+v1      = input(21, 0)
+v2      = input(25, 0)
+m3      = input(30, 0)
+slvt    = input(97, 0)
+lvt     = input(98, 0)
+sram    = input(110, 0)
+m1_lbl  = labels(19, 251)
+m2_lbl  = labels(20, 251)
+
+poly  = gate - gcut
+chan  = active & poly
+sd    = active - poly
+nchan = chan & nselect
+pchan = chan & pselect & nwell
+nsd   = sd & nselect
+psd   = sd & pselect
+bulk  = polygon_layer
+any_vt = lvt + slvt + sram
+
+{ "RVT" => nil, "LVT" => lvt, "SLVT" => slvt, "SRAM" => sram }.each do |name, vt|
+  ng = vt ? (nchan & vt) : (nchan - any_vt)
+  pg = vt ? (pchan & vt) : (pchan - any_vt)
+  extract_devices(mos4("NMOS_#{name}"), { "SD" => nsd, "G" => ng, "tS" => nsd, "tD" => nsd,
+                                         "tG" => poly, "W" => bulk, "tW" => bulk })
+  extract_devices(mos4("PMOS_#{name}"), { "SD" => psd, "G" => pg, "tS" => psd, "tD" => psd,
+                                         "tG" => poly, "W" => nwell, "tW" => nwell })
+end
+
+connect(nsd, lisd)
+connect(psd, lisd)
+connect(poly, lig)
+connect(lig, lisd)
+connect(lisd, v0)
+connect(lig, v0)
+connect(v0, m1)
+connect(m1, v1)
+connect(v1, m2)
+connect(m2, v2)
+connect(v2, m3)
+connect(m1, m1_lbl)
+connect(m2, m2_lbl)
+connect_global(bulk, "body_vss")
+connect_global(nwell, "body_vdd")
+
+# Each body net joins the one rail labelled with its name (any case): the
+# cells have no taps, so the body and the rail are separate nets in the
+# layout. Two nets labelled with one rail's name (a broken rail) fail.
+$rail_errors = []
+netlist.each_circuit do |c|
+  { "vss" => "body_vss", "vdd" => "body_vdd" }.each do |rail, body|
+    b = c.net_by_name(body)
+    next unless b
+    rails = []
+    c.each_net { |n| rails << n if n.name.casecmp(rail) == 0 }
+    if rails.size > 1
+      $rail_errors << "#{c.name}: #{rails.size} nets labelled #{rail}"
+    elsif rails.size == 1
+      name = rails[0].name
+      c.join_nets(rails[0], b)
+      rails[0].name = name
+    end
+  end
+end
+
+netlist.simplify
+
+GEO_RANGE = 60.0 # nm: lateral coupling beyond this is left out
+
+if $geometry
+  l2n = l2n_data
+  nm = 1000.0 * l2n.internal_layout.dbu
+  top = l2n.netlist.top_circuit
+  layers = { "nsd" => nsd, "psd" => psd, "poly" => poly, "lig" => lig, "lisd" => lisd,
+             "v0" => v0, "m1" => m1, "v1" => v1, "m2" => m2, "v2" => v2, "m3" => m3 }
+  # lateral pairs: conductors on one level
+  mol = %w(nsd psd poly lig lisd)
+  lateral = mol.combination(2).to_a + mol.map { |l| [l, l] } +
+            [%w(m1 m1), %w(m2 m2), %w(m3 m3)]
+  # overlaps: upper layer over the layers below it
+  overlap = (mol.map { |l| ["m1", l] }) + [%w(m2 m1), %w(m3 m2)]
+  nets = []
+  top.each_net { |n| nets << n }
+  shapes = {}
+  out = File.open($geometry, "w")
+  nets.each do |n|
+    name = n.expanded_name
+    layers.each do |ln, l|
+      r = l2n.shapes_of_net(n, l.data, true)
+      next if r.is_empty?
+      r = r.merged
+      shapes[[name, ln]] = r
+      out.puts("SHAPE\t#{ln}\t#{name}\t#{r.area * nm * nm}\t#{r.perimeter * nm}")
+    end
+  end
+  range = (GEO_RANGE / nm).round
+  names = nets.map(&:expanded_name)
+  names.each_with_index do |a, i|
+    names.each_with_index do |b, j|
+      next if j <= i
+      lateral.each do |la, lb|
+        [[la, lb], [lb, la]].uniq.each do |x, y|
+          ra = shapes[[a, x]]
+          rb = shapes[[b, y]]
+          next unless ra && rb
+          next unless ra.bbox.enlarged(range, range).overlaps?(rb.bbox)
+          f = 0.0
+          ra.separation_check(rb, range, false, RBA::Region::Projection).each do |ep|
+            d = ep.distance * nm
+            next if d <= 0
+            f += 0.5 * (ep.first.length + ep.second.length) * nm / d
+          end
+          out.puts("LAT\t#{x}\t#{y}\t#{a}\t#{b}\t#{f}") if f > 0
+        end
+      end
+      overlap.each do |up, lo|
+        [[a, b], [b, a]].each do |p, q|
+          ru = shapes[[p, up]]
+          rl = shapes[[q, lo]]
+          next unless ru && rl
+          area = (ru & rl).area * nm * nm
+          out.puts("OVL\t#{up}\t#{lo}\t#{p}\t#{q}\t#{area}") if area > 0
+        end
+      end
+    end
+  end
+  top.each_device do |d|
+    t = {}
+    d.device_class.terminal_definitions.each { |td| t[td.name] = d.net_for_terminal(td.id) }
+    term = %w(S G D B).map { |k| t[k] ? t[k].expanded_name : "-" }
+    p = d.trans.disp
+    out.puts("DEV\t#{d.device_class.name}\t#{p.x}\t#{p.y}\t#{term.join("\t")}\t" \
+             "#{d.parameter("W")}\t#{d.parameter("L")}")
+  end
+  out.close
+end
+
+if $schematic
+  schematic.simplify
+  ok = compare
+  # compare pairs nets by topology only: every pin, and every net named on
+  # both sides, must also carry the same name (any case)
+  names = []
+  xref = lvs_data.xref
+  xref.each_circuit_pair do |cp|
+    xref.each_net_pair(cp) do |np|
+      a, b = np.first, np.second
+      next unless a && b
+      port = b.pin_count > 0
+      next unless port || (!a.name.empty? && !b.name.empty?)
+      names << "#{a.expanded_name} <-> #{b.expanded_name}" if a.name.casecmp(b.name) != 0
+    end
+  end
+  (names + $rail_errors).each { |e| puts("LVS-NAME: #{e}") }
+  puts(ok && names.empty? && $rail_errors.empty? ? "LVS-MATCH" : "LVS-MISMATCH")
+else
+  $rail_errors.each { |e| puts("LVS-NAME: #{e}") }
+  puts("LVS-NONE")
+end

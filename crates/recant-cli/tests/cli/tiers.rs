@@ -34,6 +34,10 @@ const OPT_IN: &[(&str, &str)] = &[
         "a rustup target (Baseline A's, scripts/baseline/setup.sh) that CI hosts do not install",
     ),
     (
+        "needs the layout tools",
+        "an external tool (KLayout, scripts/layout/setup.sh), not a declared CI tool",
+    ),
+    (
         "needs the Baseline A tools",
         "an external flow of several hours",
     ),

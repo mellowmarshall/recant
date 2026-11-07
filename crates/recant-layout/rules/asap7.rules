@@ -1,0 +1,115 @@
+# ASAP7 rules for the 2LAL cell generator (crates/recant-layout, issue #38).
+#
+# The only place the generator reads a dimension or a layer number from: a
+# new PDK is a new file with the same keys. Lengths in nm. Each value names
+# its source:
+#   DRM      ASAP7 design rule manual asap7_drm_201207a.pdf (asap7_pdk_r1p7
+#            58d72c9d, docs/), by rule name
+#   LEF      ORFS flow/platforms/asap7/lef/asap7sc7p5t_28_R_1x_220121a.lef
+#   TRACKS   ORFS flow/platforms/asap7/openRoad/make_tracks.tcl
+#   LYP      ORFS flow/platforms/asap7/KLayout/asap7.lyp (layer numbers)
+#   INVx1    INVx1_ASAP7_75t_R in ORFS gds/asap7sc7p5t_28_R_220121a.gds, as
+#            drawn (a library convention, not a DRM rule)
+#   CHOICE   this generator's template, not a PDK fact
+# ORFS = OpenROAD-flow-scripts 202c7fcc (scripts/baseline/setup.sh).
+
+# grid and row
+dbu = 0.25                  # INVx1: GDS database unit 0.00025 um
+row_height = 270            # LEF: SITE asap7sc7p5t SIZE 0.054 BY 0.270
+cpp = 54                    # DRM GATE.S.1 (exact gate pitch)
+gate_w = 20                 # DRM GATE.W.1 (exact gate width)
+fin_pitch = 27              # DRM FIN.S.1 (exact fin pitch)
+fin_w = 7                   # DRM FIN.W.1 (exact fin width)
+fin_y0 = 10                 # INVx1: lower edge of the row's first fin
+
+# devices: one fin each (the 2LAL netlists of crates/recant-spice/src/lal2.rs)
+n_fin = 2                   # CHOICE: fin index of the NMOS active
+p_fin = 7                   # CHOICE: fin index of the PMOS active
+active_fin_ext = 10         # DRM ACTIVE.FIN.EX.1
+active_gate_ext = 25        # DRM GATE.ACTIVE.EX.2
+active_break_space = 92     # DRM ACTIVE.S.2A (actives of different transistors)
+select_split = 135          # INVx1: NSELECT below, PSELECT and WELL above
+fin_w_per_fin = 27          # INVx1 PEX: W = nfin x 27 nm (W=8.1e-08 nfin=3)
+gate_l = 20                 # INVx1 PEX: L=2e-08
+
+# middle of line
+lisd_w = 24                 # DRM LISD.W.1
+v0_w = 18                   # DRM V0.W.1
+v0_m1_end = 5               # DRM V0.M1.EN.1 (5 & 0)
+v0_lisd_enc = 3             # DRM V0.LISD.EN.2 (V0 inside LISD)
+v0_space = 18               # DRM V0.S.1 (aligned)
+v0_corner = 30              # DRM V0.S.3 (corner, no end-cap)
+lig_w = 16                  # DRM LIG.W.1
+lig_tip_space = 31          # DRM LIG.S.4 (both edges < 24 nm)
+lig_v0_inset = 1            # DRM V0.LIG.EN.4 (V0 past LIG on two sides)
+lig_gate_ext = 1            # DRM LIG.GATE.EX.1
+lig_gate_space = 17         # DRM LIG.GATE.S.9B
+lig_lisd_space = 14         # DRM LIG.LISD.S.6
+lig_gcut_space = 5          # DRM LIG.GCUT.S.11
+gcut_w = 17                 # DRM GCUT.W.1
+gcut_gate_ext = 17          # DRM GCUT.GATE.EX.1
+gcut_rail = 22              # INVx1: GCUT half-height at the row edges
+
+# metals
+m1_w = 18                   # DRM M1.W.1
+m1_space = 18               # DRM M1.S.1 (both edges > 36 nm)
+m1_long = 36                # DRM M1.S.1-3 (long-edge threshold)
+m1_tip_side = 25            # DRM M1.S.2 (one edge > 36 nm)
+m1_tip_space = 31           # DRM M1.S.4-5 (both edges <= 36 nm, taking the larger)
+m1_corner = 20              # DRM M1.S.6
+rail_w = 18                 # INVx1: M1 VSS and VDD rails
+v1_w = 18                   # DRM V1.W.1
+v1_space = 18               # DRM V1.S.1 (aligned)
+v1_corner = 30              # DRM V1.S.3 (corner, no end-cap)
+v1_m1_end = 5               # DRM V1.M1.EN.1 (5 & 2)
+v1_m1_end_short = 2         # DRM V1.M1.EN.1 (5 & 2)
+v1_m2_end = 5.25            # DRM V1.M2.EN.2 is 5 (5 & 0); the ORFS deck passes only above 5
+m2_w = 18                   # DRM M2.W.1
+m2_space = 18               # DRM M2.S.1 (both edges > 36 nm)
+m2_long = 36                # DRM M2.S.1-3 (long-edge threshold)
+m2_tip_side = 25            # DRM M2.S.2 (one edge > 36 nm)
+m2_tip_space = 31           # DRM M2.S.4-5 (both edges <= 36 nm, taking the larger)
+m2_corner = 20              # DRM M2.S.6
+m2_track_offset = 45        # TRACKS: make_tracks M2 -y_offset 0.045
+m2_track_pitch = 36         # TRACKS: M2 offsets 0.045 0.081 ... 0.225
+v2_w = 18                   # DRM V2.W.1
+v2_space = 18               # DRM V2.S.1 (aligned)
+v2_corner = 30              # DRM V2.S.3 (corner, no end-cap)
+v2_m2_end = 5               # DRM V2.M2.EN.1 (5 & 5)
+v2_m3_end = 5               # DRM V2.M3.EN.2 (5 & 0)
+m3_w = 18                   # DRM M3.W.1
+m3_space = 18               # DRM M3.S.1 (both edges > 36 nm)
+m3_long = 36                # DRM M3.S.1-3 (long-edge threshold)
+m3_tip_side = 25            # DRM M3.S.2 (one edge > 36 nm)
+m3_tip_space = 31           # DRM M3.S.4-5 (both edges <= 36 nm, taking the larger)
+m3_corner = 20              # DRM M3.S.6
+m3_track_offset = 9         # TRACKS: make_tracks M3 -x_offset 0.009
+m3_track_pitch = 36         # TRACKS: make_tracks M3 -x_pitch 0.036
+
+# upper-metal capacitance per length (aF/um; not a length)
+m2_c_per_um_af = 174.942    # ORFS setRC.tcl: set_layer_rc -layer M2 -capacitance 1.74942E-01 (fF/um)
+m3_c_per_um_af = 155.554    # ORFS setRC.tcl: set_layer_rc -layer M3 -capacitance 1.55554E-01 (fF/um)
+
+# layers (GDS layer/datatype)
+layer.nwell = 1/0           # LYP
+layer.fin = 2/0             # LYP
+layer.gate = 7/0            # LYP
+layer.gcut = 10/0           # LYP
+layer.active = 11/0         # LYP
+layer.nselect = 12/0        # LYP
+layer.pselect = 13/0        # LYP
+layer.lig = 16/0            # LYP
+layer.lisd = 17/0           # LYP
+layer.v0 = 18/0             # LYP
+layer.m1 = 19/0             # LYP
+layer.m2 = 20/0             # LYP
+layer.v1 = 21/0             # LYP
+layer.m3 = 30/0             # LYP
+layer.v2 = 25/0             # LYP
+layer.sdt = 88/0            # INVx1 (SDT = LISD over ACTIVE)
+layer.boundary = 100/0      # INVx1
+layer.m1_pin = 19/251       # LYP (INVx1 labels its pins here)
+layer.m2_pin = 20/251       # LYP
+layer.lvt = 98/0            # INVx1_ASAP7_75t_L: whole cell
+layer.slvt = 97/0           # DRM: SLVT implant
+layer.sram = 110/0          # INVx1_ASAP7_75t_SRAM: whole cell

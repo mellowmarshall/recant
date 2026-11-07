@@ -160,6 +160,24 @@ fn fill(n: usize) -> String {
     vec!["v1 += 1"; n].join(";\n  ")
 }
 
+/// The largest forward BNZ offset in `m`'s compiled code: the near
+/// branch over the long arm in the edge-of-reach tests. A branch is near
+/// while its offset fits the BNZ's signed 16-bit field (`i16::MAX`).
+fn max_bnz(m: &Module) -> i64 {
+    let c = compile(&wf::check(m).expect("checked")).expect("compiles");
+    c.program
+        .machine
+        .prog
+        .iter()
+        .map(|w| decode(*w))
+        .filter_map(|i| match i {
+            Instr::Bnz { off, .. } => Some(i64::from(off as i16)),
+            _ => None,
+        })
+        .max()
+        .expect("a BNZ")
+}
+
 /// A change in one block of `main`, a target of several blocks, emits
 /// that block alone: local, with fewer instructions emitted than `main`
 /// has.
@@ -438,16 +456,8 @@ fn a_far_label_that_pushes_another_pair_out_is_counted_as_compiled() {
         m.main.blocks = vec![entry, join, other, then];
         m
     };
-    let one = compile(&wf::check(&laid_out(1)).expect("checked")).expect("compiles");
-    let words = one.program.machine.prog.iter().map(|w| decode(*w));
-    let entry = words
-        .filter_map(|i| match i {
-            Instr::Bnz { off, .. } => Some(i64::from(off as i16)),
-            _ => None,
-        })
-        .max()
-        .expect("the entry's BNZ");
-    let m = laid_out(usize::try_from(32766 - entry + 1).expect("a count"));
+    let entry = max_bnz(&laid_out(1));
+    let m = laid_out(usize::try_from(i64::from(i16::MAX) - entry).expect("a count"));
     let c = compile(&wf::check(&m).expect("checked")).expect("compiles");
     let far = c.program.labels.keys().filter(|l| {
         l.strip_prefix("main_h")
@@ -478,20 +488,7 @@ fn a_pairs_ends_are_found_again_in_a_grown_block() {
     // the near branch's offset grows by one fill statement's code per
     // statement: the edge count follows from two small compiles, and two
     // compiles at the edge confirm it (a search took about 12 compiles)
-    let off = |n: usize| {
-        let c = compile(&wf::check(&src("v1 += 2", n)).expect("checked")).expect("compiles");
-        c.program
-            .machine
-            .prog
-            .iter()
-            .map(|w| decode(*w))
-            .filter_map(|i| match i {
-                Instr::Bnz { off, .. } => Some(i64::from(off as i16)),
-                _ => None,
-            })
-            .max()
-            .expect("the near BNZ")
-    };
+    let off = |n: usize| max_bnz(&src("v1 += 2", n));
     let (o1, o2) = (off(1), off(2));
     // near while the offset fits the BNZ's signed 16-bit field
     let lo = usize::try_from(1 + (i64::from(i16::MAX) - o1) / (o2 - o1)).expect("a count");
@@ -519,20 +516,8 @@ fn a_recount_takes_the_far_cascade_to_its_fixpoint() {
         m.main.blocks = vec![entry, join, other, then];
         m
     };
-    let one = compile(&wf::check(&laid_out(1)).expect("checked")).expect("compiles");
-    let entry = one
-        .program
-        .machine
-        .prog
-        .iter()
-        .map(|w| decode(*w))
-        .filter_map(|i| match i {
-            Instr::Bnz { off, .. } => Some(i64::from(off as i16)),
-            _ => None,
-        })
-        .max()
-        .expect("the entry's BNZ");
-    let m = laid_out(usize::try_from(32766 - entry + 1).expect("a count"));
+    let entry = max_bnz(&laid_out(1));
+    let m = laid_out(usize::try_from(i64::from(i16::MAX) - entry).expect("a count"));
     let (local, _) = recount_in(&laid_out(1), &m, None);
     assert_eq!(local.map(Ok), Ok(whole(&m)), "the local path");
 }

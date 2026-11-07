@@ -7,11 +7,14 @@
 //! one rule file ([`rules`]; ASAP7 in `rules/asap7.rules`), so a new PDK is
 //! a new rule file.
 //!
-//! The flow: [`place`] the devices in diffusion runs on gate columns,
+//! The flow: order the devices so each local net stays together
+//! ([`partition`]), [`place`] them in diffusion runs on gate columns,
 //! [`route`] every net on an M2 track with M1 strips down to its source/
 //! drain and gate contacts (the [`template`]'s geometry, kept apart by the
 //! spacing model of [`shapes`]), [`draw`] the cell and write it as GDS
-//! ([`gds`]). [`klayout`] runs the checks on the real tools.
+//! ([`gds`]). [`klayout`] runs the checks on the real tools; [`extract`]
+//! gives each net's capacitance and [`resist`] its resistance and Elmore
+//! delay, both checked against the official cells' PEX.
 //!
 //! Dependency direction: `recant-layout` reads `recant-spice` (the cell
 //! netlists, flavors, benches); `recant-spice` knows nothing of layout.

@@ -310,7 +310,7 @@ so a toolchain whose optimizer folds one away fails loudly.
   CRC-32C examples, the FNV draft's test strings, pcg-c's outputs, OEIS
   A006577, ...; and two Adler-32 runs against the workloads' Adler-32) and a seeded
   sweep (the edge tuples, then `SWEEP` random tuples); the three give the
-  same words. recant-smt certifies them (`tests/certs/suite.rs`).
+  same words. recant-smt certifies them (`tests/certs/algorithms.rs`).
 
 ## Open design points
 

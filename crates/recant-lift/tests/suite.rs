@@ -8,7 +8,7 @@
 //! random tuples after the edge tuples), the three give the same word,
 //! every ancilla ends 0, and each backward run gives the start back.
 //! Every refusal is the one the table states, with its exact reason.
-//! The solver certificates are recant-smt's (`tests/certs/suite.rs`).
+//! The solver certificates are recant-smt's (`tests/certs/algorithms.rs`).
 
 #[path = "support/ir.rs"]
 mod ir;

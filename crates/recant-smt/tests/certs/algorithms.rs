@@ -77,8 +77,9 @@ enum Which {
     BackendBack,
 }
 
-/// One claim of an algorithm.
-#[derive(Clone, Copy)]
+/// One claim of an algorithm, in the order of its build's cost (the
+/// order [`longest_first`] reads).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     Lift,
     Backend,
@@ -297,11 +298,10 @@ fn large_built_twice(which: Which) {
     );
     let (first, second) = std::thread::scope(|s| {
         let first = s.spawn(recant_meter::carry(|| {
-            let built = large(all, which.kinds()[0]).expect("a backend claim");
-            built
-                .iter()
-                .map(|f| digest(std::slice::from_ref(f)))
-                .collect::<Vec<_>>()
+            recant_smt::cert_par::each(&large_ones, |x| {
+                let built = large(x, which.kinds()[0]).expect("a backend claim");
+                digest(std::slice::from_ref(built))
+            })
         }));
         let second = recant_smt::cert_par::each(&large_ones, |x| digest(&claims(&[x], which).0));
         (first.join().expect("the first build"), second)
@@ -316,49 +316,35 @@ fn large_built_twice(which: Which) {
     println!("suite: backend queries built twice: {names:?}");
 }
 
-/// The [`LARGE`] algorithms' claims of `kind`, in the order of `all` (the
-/// [`accepted`] ones, which the caller has read: read again here, they
-/// would be charged twice), when it is a backend claim: built once per
-/// test binary (#222), at once, and shared by
+/// The [`LARGE`] algorithm `x`'s claim of `kind`, when it is a backend
+/// claim: built once per test binary (#222) and shared by
 /// [`suite_lift_and_backend_certificates`] and the Tier 2 test of that
-/// kind (each reader is charged the whole build, `recant_meter::Once`).
+/// kind (each reader is charged the whole build, `recant_meter::Once`);
+/// one build a claim (#288), so a long one is one item of its own.
 /// `None` for the lift claim, which is not shared.
-fn large(all: &'static [Accepted], kind: Kind) -> Option<&'static [Forms]> {
-    static SHARED: [recant_meter::Once<Vec<Forms>>; 2] =
-        [recant_meter::Once::new(), recant_meter::Once::new()];
+fn large(x: &Accepted, kind: Kind) -> Option<&'static Forms> {
+    static SHARED: [[recant_meter::Once<Forms>; 2]; LARGE.len()] =
+        [const { [const { recant_meter::Once::new() }; 2] }; LARGE.len()];
     let at = match kind {
         Kind::Lift => return None,
         Kind::Backend => 0,
         Kind::BackendBack => 1,
     };
-    // each place is filled by the one kind that reads it
-    let built = SHARED[at].get_or_init(|| {
-        let large_ones: Vec<&Accepted> = all.iter().filter(|x| !routine(x)).collect();
-        recant_smt::cert_par::each(&large_ones, |x| {
-            claim(x, &x.lifted.checked().expect("checked"), kind).0
-        })
-    });
+    let i = (LARGE.iter().position(|p| *p == x.algo.path)).expect("a LARGE algorithm");
+    // each place is filled by the one claim that reads it
+    let built =
+        SHARED[i][at].get_or_init(|| claim(x, &x.lifted.checked().expect("checked"), kind).0);
     Some(built)
 }
 
-/// Every claim of `x`, one of `all` (the [`accepted`] ones), in
-/// [`Which::All`]'s order: a [`LARGE`] one's backend claims from
-/// [`large`], the rest built here, at once.
-fn all_claims(all: &'static [Accepted], x: &Accepted) -> Vec<Forms> {
-    if routine(x) {
-        return claims(&[x], Which::All).0;
+/// The claim `kind` of `x`: a [`LARGE`] one's backend claims from
+/// [`large`], the rest built here.
+fn one_claim(x: &Accepted, kind: Kind) -> Forms {
+    if let Some(built) = (!routine(x)).then(|| large(x, kind)).flatten() {
+        assert_eq!(built.sim.name, name(x.algo), "the shared claim is x's");
+        return built.clone();
     }
-    let i = (all.iter().filter(|y| !routine(y)))
-        .position(|y| y.algo.path == x.algo.path)
-        .expect("a LARGE algorithm");
-    let c = x.lifted.checked().expect("checked");
-    recant_smt::cert_par::each(Which::All.kinds(), |k| match large(all, *k) {
-        Some(built) => {
-            assert_eq!(built[i].sim.name, name(x.algo), "the shared claim is x's");
-            built[i].clone()
-        }
-        None => claim(x, &c, *k).0,
-    })
+    claim(x, &x.lifted.checked().expect("checked"), kind).0
 }
 
 /// The claims Z3 decides in neither form within its limits (the
@@ -396,57 +382,63 @@ fn sim_first(c: &Forms) -> bool {
 fn suite_lift_and_backend_certificates() {
     let all = accepted();
     let z3 = z3();
-    // each algorithm's claims built when it is proved (the unrolled ones
-    // are large); the algorithms at once (#194), the LARGE ones first
-    // (#222: their claims take the longest to build, so the others are
-    // proved around them; the listed ones are not run here)
+    // one item a claim (#288), each built when it is proved (the unrolled
+    // ones are large), not nested in its algorithm's item: a long claim
+    // never waits there for a helper thread that the other items hold
+    // (`cert_par::each`), and it is taken first (#222: those take the
+    // longest to build, so the others are proved around them). The
+    // results are read in the items' order: the LARGE algorithms first,
+    // each algorithm's claims in their order. The listed ones are not run
+    // here.
     let (large, rest): (Vec<&Accepted>, Vec<&Accepted>) = all.iter().partition(|x| !routine(x));
-    let order: Vec<&Accepted> = large.into_iter().chain(rest).collect();
-    let one = |x: &&Accepted| {
-        let cs = all_claims(all, x);
-        // an algorithm's claims at once too (#220), read in their order:
-        // `None` for a listed one, else whether the simulation form proved it
-        let by = recant_smt::cert_par::each(&cs, |c| {
-            let listed = UNDECIDED
-                .iter()
-                .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
-            if listed {
-                // not run here: it proves nothing, and its queries need not
-                // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided)
-                return None;
-            }
-            let whole = || c.whole.as_ref().is_some_and(|w| proved(&z3, w, all));
-            let sim = || proved(&z3, &c.sim, all);
-            // either form, proved, proves the claim; the order is only cost
-            // (support::SIM_FIRST)
-            let (ok, by_sim) = match sim_first(c) {
-                true if sim() => (true, true),
-                true => (whole(), false),
-                false if whole() => (true, false),
-                false => (sim(), true),
-            };
-            assert!(ok, "{}: neither form proved", c.sim.name);
-            Some(by_sim)
-        });
-        let (mut by_sim, mut undecided) = (Vec::new(), Vec::new());
-        for (c, b) in cs.iter().zip(by) {
-            match b {
-                None => undecided.push(format!("{} {:?}", c.sim.name, c.sim.claim)),
-                Some(true) => by_sim.push(c.sim.name.clone()),
-                Some(false) => {}
-            }
+    let items: Vec<(&Accepted, Kind)> = (large.into_iter().chain(rest))
+        .flat_map(|x| Which::All.kinds().iter().map(move |k| (x, *k)))
+        .collect();
+    let size = |(x, k): &(&Accepted, Kind)| (x.compiled.program.machine.prog.len(), *k);
+    // each claim's name and kind, and `None` for a listed one, else
+    // whether the simulation form proved it
+    let by = longest_first(&items, size, |(x, k)| {
+        let c = one_claim(x, *k);
+        let listed = UNDECIDED
+            .iter()
+            .any(|(p, k)| c.sim.name == format!("suite {p}") && c.sim.claim == *k);
+        if listed {
+            // not run here: it proves nothing, and its queries need not
+            // stop at their rlimit (opt_in_suite_undecided_claims_stay_undecided);
+            // a listed claim never counts as a SIM_FIRST claim (no claim is
+            // in both lists)
+            return (c.sim.name, c.sim.claim, None, false);
         }
-        let firsts = cs.iter().filter(|c| sim_first(c)).count();
-        (by_sim, undecided, cs.len(), firsts)
-    };
-    let parts = recant_smt::cert_par::each(&order, one);
-    let (mut by_sim, mut undecided, mut total, mut firsts) = (Vec::new(), Vec::new(), 0, 0);
-    for (s, u, t, f) in parts {
-        by_sim.extend(s);
-        undecided.extend(u);
-        total += t;
-        firsts += f;
+        let whole = || c.whole.as_ref().is_some_and(|w| proved(&z3, w, all));
+        let sim = || proved(&z3, &c.sim, all);
+        // either form, proved, proves the claim; the order is only cost
+        // (support::SIM_FIRST)
+        let first = sim_first(&c);
+        let (ok, by_sim) = match first {
+            true if sim() => (true, true),
+            true => (whole(), false),
+            false if whole() => (true, false),
+            false => (sim(), true),
+        };
+        assert!(ok, "{}: neither form proved", c.sim.name);
+        (c.sim.name, c.sim.claim, Some(by_sim), first)
+    });
+    let (mut by_sim, mut undecided) = (Vec::new(), Vec::new());
+    for (n, k, b, _) in &by {
+        match b {
+            None => undecided.push(format!("{n} {k:?}")),
+            Some(true) => by_sim.push(n.clone()),
+            Some(false) => {}
+        }
     }
+    let (total, firsts) = (by.len(), by.iter().filter(|b| b.3).count());
+    let each_once: std::collections::BTreeSet<String> =
+        (by.iter()).map(|(n, k, ..)| format!("{n} {k:?}")).collect();
+    assert_eq!(
+        each_once.len(),
+        Which::All.kinds().len() * all.len(),
+        "every claim of every accepted algorithm, once"
+    );
     assert_eq!(
         undecided.len(),
         UNDECIDED.len(),
@@ -498,7 +490,8 @@ fn opt_in_suite_undecided_claims_stay_undecided() {
 /// agrees with native code on the vectors' steps and on the sweep, on the
 /// interpreter and the emulator, forward and backward; and its outputs
 /// meet the algorithm's independent check. The tuples at once (#222).
-fn runs_as_native(x: &Accepted, c: &Checked, p: &recant_backend::Compiled) {
+/// Gives how many tuples ran.
+fn runs_as_native(x: &Accepted, c: &Checked, p: &recant_backend::Compiled) -> usize {
     let l = &x.lifted;
     let mut tuples = sweep(x.algo.native.arity(), 41);
     for v in vectors() {
@@ -540,6 +533,7 @@ fn runs_as_native(x: &Accepted, c: &Checked, p: &recant_backend::Compiled) {
             "{what}"
         );
     });
+    tuples.len()
 }
 
 /// The accepted algorithm whose `--opt` run has a test of its own, so the
@@ -561,14 +555,33 @@ fn suite_op_counts_with_and_without_opt_alone() {
     op_counts(|p| p == OPT_ALONE);
 }
 
+/// One item of [`op_counts`] for an algorithm (#288): its `--opt` run, or
+/// its original program run as native code. The two at once, so the
+/// longest algorithm's native run of its original is not after its
+/// pipeline. In [`longest_first`]'s order: the pipeline is the longer.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Half {
+    Original,
+    Opt,
+}
+
+/// What an item of [`op_counts`] gave.
+enum Ran {
+    /// The original program: how many tuples ran ([`runs_as_native`]).
+    Original(usize),
+    /// The `--opt` run: the row, the counts, the undecided blocks, and how
+    /// many tuples the optimized program ran (`None`: unchanged).
+    Opt(String, [usize; 4], Vec<String>, Option<usize>),
+}
+
 /// `--opt` on the suite's algorithms whose path `part` keeps: R-MIR word
 /// operations and PISA-T instructions before and after both passes,
 /// printed as a table; every changed block proved against its original
 /// (`rewrite`) or, when Z3 does not decide it within its limits, listed
 /// (`--opt` with Z3 would refuse that rewrite); never refuted. Both
-/// programs run as native code. The two tests' parts are every accepted
-/// algorithm, each once, and each part prints a row for every algorithm
-/// in it: none is skipped (modexp16 was until #282).
+/// programs run as native code, on as many tuples. The two tests' parts
+/// are every accepted algorithm, each once, and each part prints a row
+/// for every algorithm in it: none is skipped (modexp16 was until #282).
 fn op_counts(part: fn(&str) -> bool) {
     let all = accepted();
     assert!(
@@ -578,8 +591,8 @@ fn op_counts(part: fn(&str) -> bool) {
     let z3 = z3();
     let these: Vec<&Accepted> = all.iter().filter(|x| part(x.algo.path)).collect();
     // the algorithms at once (#218: run one by one, they were the solver
-    // suite's last test); the rows printed in the table's order
-    let one = |x: &&Accepted| {
+    // suite's last test), each one's two halves too (#288)
+    let one = |x: &Accepted| {
         let m = &x.lifted.module;
         let (o, _) = pipeline::optimize(m);
         let (before, after) = (cost::of(m).expect("costed"), cost::of(&o).expect("costed"));
@@ -592,13 +605,11 @@ fn op_counts(part: fn(&str) -> bool) {
             "| {} | {} → {} | {bp} → {ap} |",
             x.algo.path, before.rmir, after.rmir
         );
-        // the original as `accepted` compiled it
-        runs_as_native(x, &wf::check(m).expect("checked"), &x.compiled);
-        let mut undecided = Vec::new();
+        let (mut undecided, mut ran) = (Vec::new(), None);
         if o != *m {
             let c = wf::check(&o).expect("checked");
             let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{e}"));
-            runs_as_native(x, &c, &p);
+            ran = Some(runs_as_native(x, &c, &p));
             // the changed blocks at once too
             let cs = certs(m, &o, &name(x.algo));
             for (c, ok) in cs
@@ -610,18 +621,45 @@ fn op_counts(part: fn(&str) -> bool) {
                 }
             }
         }
-        (row, [before.rmir, after.rmir, bp, ap], undecided)
+        Ran::Opt(row, [before.rmir, after.rmir, bp, ap], undecided, ran)
     };
-    // the longest programs first (#282): each algorithm's run is one
-    // item, so the last item taken bounds the test; a long one taken last
-    // (modexp16 is 824,553 PISA-T instructions, most are under 3,000)
-    // would run alone at the end. The rows are printed in the table's
-    // order.
-    let mut order: Vec<usize> = (0..these.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(these[i].compiled.program.machine.prog.len()));
-    let parts = recant_smt::cert_par::each(&order, |&i| one(&these[i]));
-    let mut rows: Vec<_> = order.into_iter().zip(parts).collect();
-    rows.sort_by_key(|(i, _)| *i);
+    let items: Vec<(&Accepted, Half)> = (these.iter())
+        .flat_map(|x| [(*x, Half::Opt), (*x, Half::Original)])
+        .collect();
+    // the longest programs first (#282): the last item taken bounds the
+    // test, and a long one taken last (modexp16 is 824,553 PISA-T
+    // instructions, most are under 3,000) would run alone at the end
+    let size = |(x, h): &(&Accepted, Half)| (x.compiled.program.machine.prog.len(), *h);
+    let done = longest_first(&items, size, |(x, h)| match h {
+        // the original as `accepted` compiled it
+        Half::Original => Ran::Original(runs_as_native(
+            x,
+            &wf::check(&x.lifted.module).expect("checked"),
+            &x.compiled,
+        )),
+        Half::Opt => one(x),
+    });
+    let mut rows = Vec::new();
+    for (x, pair) in these.iter().zip(done.chunks(2)) {
+        let [Ran::Opt(row, counts, u, opt), Ran::Original(orig)] = pair else {
+            panic!("{}: its two halves", x.algo.path);
+        };
+        assert!(
+            *orig > 0,
+            "{}: the original ran as native code",
+            x.algo.path
+        );
+        if let Some(opt) = opt {
+            // the tuple list depends only on `x`, so the counts agree by
+            // construction; `runs_as_native` checks each tuple
+            assert_eq!(
+                opt, orig,
+                "{}: both halves got the same tuple list",
+                x.algo.path
+            );
+        }
+        rows.push((row, counts, u));
+    }
     let in_part = algos()
         .iter()
         .filter(|a| a.expect == Expect::Lifts && part(a.path))
@@ -630,16 +668,33 @@ fn op_counts(part: fn(&str) -> bool) {
     let (mut sums, mut undecided) = ([0usize; 4], Vec::new());
     println!("| algorithm | R-MIR ops | PISA-T instructions |");
     println!("|---|---|---|");
-    for (_, (row, counts, u)) in rows {
+    for (row, counts, u) in rows {
         println!("{row}");
         for (s, v) in sums.iter_mut().zip(counts) {
             *s += v;
         }
-        undecided.extend(u);
+        undecided.extend(u.iter().cloned());
     }
     println!(
         "| all (this part) | {} → {} | {} → {} |",
         sums[0], sums[1], sums[2], sums[3]
     );
     println!("suite-opt: undecided: {undecided:?}");
+}
+
+/// `f` of every item of `items`, at once (`cert_par::each`), in the items'
+/// order, taken largest `size` first (#282, #288): the last item taken
+/// bounds the run, so it is a short one, never a long one alone at the
+/// end. Items of the same size keep their order.
+fn longest_first<T: Sync, R: Send, K: Ord>(
+    items: &[T],
+    size: impl Fn(&T) -> K,
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(size(&items[i])));
+    let out = recant_smt::cert_par::each(&order, |&i| f(&items[i]));
+    let mut done: Vec<_> = order.into_iter().zip(out).collect();
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, r)| r).collect()
 }

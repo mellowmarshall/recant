@@ -13,7 +13,7 @@ use recant_mir::interp::{Stop, run};
 use recant_mir::ir::{Dir, Module, Proc};
 use recant_mir::{lower::lower, wf};
 use recant_syntax::runs::Outcome as Want;
-use support::{examples, outcome, programs};
+use support::{examples, memory_examples, outcome, programs};
 
 /// The hard step limit of every emulator run.
 const LIMIT: u64 = 2_000_000;
@@ -143,6 +143,22 @@ fn every_example_run_line_holds_on_the_emulator() {
 /// The selection the spec/lang README states shows in the compiled
 /// examples: MAC, the inverted procedure for `uncall`, the rotation, the
 /// unsigned compare, and the loop top's `CBNZ`.
+/// The memory, park and burn statements have no backend rule yet (#315):
+/// each example that uses them is refused, by name, never miscompiled.
+#[test]
+fn memory_park_and_burn_are_refused() {
+    let exs = memory_examples();
+    assert!(exs.len() >= 6, "{}", exs.len());
+    for ex in exs {
+        let m = module(&ex.file, &ex.src);
+        let c = wf::check(&m).unwrap_or_else(|e| panic!("{}: {e:?}", ex.file));
+        match compile(&c) {
+            Err(recant_backend::Error::Unsupported { .. }) => {}
+            other => panic!("{}: {:?}", ex.file, other.map(|_| "compiled")),
+        }
+    }
+}
+
 #[test]
 fn the_examples_use_the_stated_instructions() {
     let asm = |file: &str| {

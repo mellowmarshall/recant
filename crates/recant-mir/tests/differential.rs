@@ -16,7 +16,7 @@ use recant_mir::ir::Dir;
 use recant_mir::{lower::lower, wf};
 use recant_syntax::corebend::{Exec, exec_all};
 use recant_syntax::runs::Outcome;
-use support::{examples, memory_programs, outcome, programs};
+use support::{all_examples, memory_programs, outcome, programs};
 
 /// How many generated programs run, without and with memory, park and
 /// burn statements.
@@ -78,7 +78,7 @@ fn execs(j: &Job) -> [Exec; 2] {
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn interpreter_equals_core_bend() {
     let mut jobs = Vec::new();
-    for ex in examples() {
+    for ex in all_examples() {
         for (i, r) in ex.runs.iter().enumerate() {
             jobs.push(Job {
                 name: format!("{} run {i}", ex.file),

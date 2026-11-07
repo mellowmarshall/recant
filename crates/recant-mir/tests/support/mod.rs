@@ -16,9 +16,32 @@ pub struct Example {
     pub runs: Vec<Run>,
 }
 
-/// Every example, sorted by file name.
+/// Every example of spec/lang/examples, sorted by file name.
 pub fn examples() -> Vec<Example> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spec/lang/examples");
+    read("")
+}
+
+/// The examples of spec/lang/examples/memory: the data memory, park and
+/// burn statements, which R-MIR runs and the backend does not compile yet
+/// (#315).
+#[allow(dead_code)]
+pub fn memory_examples() -> Vec<Example> {
+    read("memory")
+}
+
+/// [`examples`] and [`memory_examples`].
+#[allow(dead_code)]
+pub fn all_examples() -> Vec<Example> {
+    let mut all = examples();
+    all.extend(memory_examples());
+    all
+}
+
+/// The examples of directory `sub` of spec/lang/examples.
+fn read(sub: &str) -> Vec<Example> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../spec/lang/examples")
+        .join(sub);
     let mut out: Vec<Example> = std::fs::read_dir(&dir)
         .expect("spec/lang/examples exists")
         .map(|e| e.expect("entry").path())
@@ -34,7 +57,7 @@ pub fn examples() -> Vec<Example> {
         })
         .collect();
     out.sort_by(|a, b| a.file.cmp(&b.file));
-    assert!(out.len() >= 8, "the examples are there: {}", out.len());
+    assert!(out.len() >= 6, "the examples are there: {}", out.len());
     out
 }
 

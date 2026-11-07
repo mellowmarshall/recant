@@ -54,7 +54,11 @@ impl State {
     /// The flat word list: the variables' words, then the memory (park
     /// flags are not in it).
     pub fn words(&self) -> Vec<u32> {
-        self.vars.iter().map(|c| c.w).chain(self.mem.iter().copied()).collect()
+        self.vars
+            .iter()
+            .map(|c| c.w)
+            .chain(self.mem.iter().copied())
+            .collect()
     }
 }
 
@@ -68,7 +72,10 @@ fn gate(ok: bool, why: Stop) -> Result<(), Stop> {
 /// `SParked`; the caller has checked the address's reads.
 pub fn mem(op: MemOp, x: Cell, a: u32, m: &mut [u32]) -> Result<Cell, Stop> {
     gate(x.park.is_none(), Stop::Parked)?;
-    let word = usize::try_from(a).ok().and_then(|i| m.get_mut(i)).ok_or(Stop::Mem)?;
+    let word = usize::try_from(a)
+        .ok()
+        .and_then(|i| m.get_mut(i))
+        .ok_or(Stop::Mem)?;
     Ok(Cell::live(match op {
         MemOp::Exch => std::mem::replace(word, x.w),
         MemOp::Xor => x.w ^ *word,

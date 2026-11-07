@@ -76,12 +76,16 @@ fn stmt(s: &Stmt, depth: usize, o: &mut String) {
             let word = format!("{MEMORY}{LEFT_BRACKET}{}{RIGHT_BRACKET}", expr(e));
             line(depth, o, &format!("{} {op} {word}", x.text))
         }
-        StmtKind::Park { z, x } => {
-            line(depth, o, &format!("{} {}", [PARK, PARK_ZERO][usize::from(*z)], x.text))
-        }
-        StmtKind::Wake { z, x } => {
-            line(depth, o, &format!("{} {}", [WAKE, WAKE_ZERO][usize::from(*z)], x.text))
-        }
+        StmtKind::Park { z, x } => line(
+            depth,
+            o,
+            &format!("{} {}", [PARK, PARK_ZERO][usize::from(*z)], x.text),
+        ),
+        StmtKind::Wake { z, x } => line(
+            depth,
+            o,
+            &format!("{} {}", [WAKE, WAKE_ZERO][usize::from(*z)], x.text),
+        ),
         StmtKind::Burn(x) => line(depth, o, &format!("{KW_BURN} {}", x.text)),
         StmtKind::If { c, t, f, d } => block(
             format!("{KW_IF} {} {KW_THEN}", expr(c)),

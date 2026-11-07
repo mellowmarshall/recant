@@ -138,7 +138,9 @@ impl Scope<'_> {
         match &s.kind {
             StmtKind::Skip => {}
             StmtKind::Update { x, e, .. } => self.update(x, e, "expression of its own update", out),
-            StmtKind::Mem { x, e, .. } => self.update(x, e, "address of its own memory access", out),
+            StmtKind::Mem { x, e, .. } => {
+                self.update(x, e, "address of its own memory access", out)
+            }
             StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => {
                 self.var(x, out)
             }

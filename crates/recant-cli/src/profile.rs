@@ -311,9 +311,9 @@ pub fn copy_of(m: &Module, out: usize) -> Result<(usize, usize, Value), String> 
 /// Does `i` consume the value `v`?
 fn consumes(i: Oriented<'_>, v: Value) -> bool {
     match i {
-        Oriented::Update { src, .. }
-        | Oriented::Mem { src, .. }
-        | Oriented::Flag { src, .. } => src == v,
+        Oriented::Update { src, .. } | Oriented::Mem { src, .. } | Oriented::Flag { src, .. } => {
+            src == v
+        }
         Oriented::Swap { src, .. } => src.0 == v || src.1 == v,
         Oriented::Call { args, .. } => args.contains(&v),
     }

@@ -32,9 +32,7 @@
 //! A procedure's first head and last tail come from its name.
 
 use crate::interp::Site;
-use crate::ir::{
-    Block, Dir, Expr, FlagOp, Fork, Instr, Label, Link, Module, Proc, Region, Value,
-};
+use crate::ir::{Block, Dir, Expr, FlagOp, Fork, Instr, Label, Link, Module, Proc, Region, Value};
 use recant_syntax::ast::{self, Program, Stmt, StmtKind};
 use recant_syntax::check::{MAIN, Scope, check};
 use recant_syntax::diag::Diagnostic;

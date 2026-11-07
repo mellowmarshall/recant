@@ -58,7 +58,9 @@ pub fn store(words: &[u32], vars: usize) -> String {
         true => String::from("StNil{}"),
         false => format!(
             "StMem{{{}MNil{{}}{}}}",
-            mem.iter().map(|v| format!("MCon{{lit({v}), ")).collect::<String>(),
+            mem.iter()
+                .map(|v| format!("MCon{{lit({v}), "))
+                .collect::<String>(),
             "}".repeat(mem.len())
         ),
     };

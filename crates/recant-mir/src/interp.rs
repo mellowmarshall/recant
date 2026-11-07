@@ -103,7 +103,13 @@ pub fn run(c: &Checked, dir: Dir, fuel: u32, budget: u32, store: &[u32]) -> Resu
 }
 
 /// [`run`] on a whole store, park flags included.
-pub fn run_state(c: &Checked, dir: Dir, fuel: u32, budget: u32, start: State) -> Result<State, Stop> {
+pub fn run_state(
+    c: &Checked,
+    dir: Dir,
+    fuel: u32,
+    budget: u32,
+    start: State,
+) -> Result<State, Stop> {
     run_seen(c, dir, fuel, budget, start, |_| {})
 }
 
@@ -174,7 +180,9 @@ pub fn run_seen(
             break Err(Stop::Check);
         };
         let under = act.uncalled;
-        let step = match act.step(c, &mut mem, &mut steps, &mut |s: Seen<'_>| seen(Seen { depth, ..s })) {
+        let step = match act.step(c, &mut mem, &mut steps, &mut |s: Seen<'_>| {
+            seen(Seen { depth, ..s })
+        }) {
             Ok(s) => s,
             Err(e) => break Err(e),
         };

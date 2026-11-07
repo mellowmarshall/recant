@@ -15,8 +15,10 @@ use std::path::{Path, PathBuf};
 
 /// The run lines of every example, with the example's name and core terms.
 fn examples(dir: &Path) -> Vec<(String, Run, Exec)> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
-        .expect("examples")
+    // the examples and those of memory/ (#315)
+    let mut files: Vec<PathBuf> = [dir.to_path_buf(), dir.join("memory")]
+        .iter()
+        .flat_map(|d| std::fs::read_dir(d).expect("examples"))
         .map(|e| e.expect("entry").path())
         .filter(|p| p.extension().is_some_and(|x| x == "rc"))
         .collect();
@@ -60,10 +62,13 @@ fn stated_results_hold_on_core_bend() {
     let core = std::fs::read_to_string(root.join("spec/core/core.bend")).expect("core.bend");
     let execs: Vec<Exec> = all.iter().map(|(_, _, x)| x.clone()).collect();
     let got = exec_all(&core, &execs, "recant-syntax-bend").unwrap_or_else(|e| panic!("{e}"));
-    for ((file, r, _), got) in all.iter().zip(&got) {
+    for ((file, r, x), got) in all.iter().zip(&got) {
         let (fwd, back) = (&got[0], &got[1]);
         assert_eq!(fwd, &r.want, "{file}: forward run from {:?}", r.start);
+        // past a burn the inverse stops at its horizon (R-HORIZON)
+        let burns = x.prog.contains("SBurn") || x.procs.contains("SBurn");
         let want_back = match fwd {
+            Outcome::Ok(_) if burns => Outcome::Stop("SHorizon".to_string()),
             Outcome::Ok(_) => Outcome::Ok(r.start.clone()),
             Outcome::Stop(why) => Outcome::Stop(why.clone()),
         };

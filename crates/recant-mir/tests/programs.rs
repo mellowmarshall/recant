@@ -17,7 +17,7 @@ use recant_mir::interp::{Stop, run};
 use recant_mir::ir::{Dir, FlagOp, Instr, Module};
 use recant_mir::{invert, lower::lower, parse::parse, print::print, wf};
 use recant_syntax::runs::Outcome;
-use support::{examples, outcome, programs};
+use support::{all_examples, examples, outcome, programs};
 
 fn module(name: &str, src: &str) -> Module {
     let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
@@ -97,7 +97,7 @@ fn horizons(m: &Module) -> bool {
 #[test]
 fn every_example_runs_to_its_stated_result_and_back() {
     let mut count = 0;
-    for ex in examples() {
+    for ex in all_examples() {
         let m = module(&ex.file, &ex.src);
         form_holds(&ex.file, &m);
         let c = wf::check(&m).expect("checked");

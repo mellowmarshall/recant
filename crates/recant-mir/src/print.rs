@@ -121,7 +121,13 @@ fn instr(m: &Module, i: &Instr) -> String {
             format!("{} := {word} {name}{}", values(results), values(args))
         }
         Instr::Mem { op, dst, src, addr } => {
-            format!("%{} := %{} {} {MEM} {}", dst.0, src.0, mem_op(*op), expr(addr))
+            format!(
+                "%{} := %{} {} {MEM} {}",
+                dst.0,
+                src.0,
+                mem_op(*op),
+                expr(addr)
+            )
         }
         Instr::Flag { op, dst, src } => format!("%{} := {} %{}", dst.0, flag_op(*op), src.0),
     }
@@ -133,8 +139,12 @@ pub fn instr_word(i: &Instr) -> &'static str {
     match i {
         Instr::Update { .. } => "update",
         Instr::Swap { .. } => "swap",
-        Instr::Call { dir: Dir::Forward, .. } => "call",
-        Instr::Call { dir: Dir::Backward, .. } => "uncall",
+        Instr::Call {
+            dir: Dir::Forward, ..
+        } => "call",
+        Instr::Call {
+            dir: Dir::Backward, ..
+        } => "uncall",
         Instr::Mem { op, .. } => mem_op(*op),
         Instr::Flag { op, .. } => flag_op(*op),
     }

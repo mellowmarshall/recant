@@ -38,8 +38,8 @@ The lexical productions of `grammar.ebnf` read characters; the syntactic product
 - **Layout.** Spaces, tabs, line feeds and carriage returns separate tokens. A comment starts with `//` and runs to the end of the line. There are no block comments.
 - **Longest token.** At each point the lexer takes the longest token that matches: a terminal of the grammar, an identifier or a number. So `rotl=` is one token, `x0<=>x1` is `x0`, `<=>`, `x1`, and `iffy` is an identifier.
 - **Identifiers.** A letter or `_`, then letters, digits and `_` (ASCII only; case matters). A keyword is not an identifier.
-- **Keywords.** `procedure`, `skip`, `if`, `then`, `else`, `fi`, `call`, `uncall`, `from`, `do`, `loop`, `until`. The word parts of `rotl=` and `rotr=` are not keywords: `rotl` alone is an identifier. But by the longest-token rule `rotl==` is `rotl=` then `=`, so `x ^= rotl==1` (with a variable `rotl`) is an error at `rotl=`; write `rotl == 1`.
-- **Symbols.** `+=`, `-=`, `^=`, `rotl=`, `rotr=`, `<=>`, `==`, `<`, `<<`, `>>`, `+`, `-`, `*`, `&`, `|`, `^`, `!`, `(`, `)`, `;`.
+- **Keywords.** `procedure`, `skip`, `if`, `then`, `else`, `fi`, `call`, `uncall`, `from`, `do`, `loop`, `until`, `m`, `park`, `parkz`, `wake`, `wakez`, `burn`. The word parts of `rotl=` and `rotr=` are not keywords: `rotl` alone is an identifier. But by the longest-token rule `rotl==` is `rotl=` then `=`, so `x ^= rotl==1` (with a variable `rotl`) is an error at `rotl=`; write `rotl == 1`.
+- **Symbols.** `+=`, `-=`, `^=`, `rotl=`, `rotr=`, `<=>`, `==`, `<`, `<<`, `>>`, `+`, `-`, `*`, `&`, `|`, `^`, `!`, `(`, `)`, `[`, `]`, `;`.
 - (The keyword and symbol lists are checked against the terminals of `grammar.ebnf` by `tests/readme.rs`.)
 - **Lines.** A line ends at a line feed, a carriage return and line feed, or a lone carriage return (for the positions in diagnostics).
 - **Numbers.** Decimal (`12`) or hexadecimal (`0xff`, `0XFF`; digits in either case). A number is a 32-bit word (core `Word(32n)`, written `lit(v)`), so its value must be below 2^32. A number that runs into a letter, a digit or `_` (`12ab`, `0x`, `0xfg`) is a bad literal. There are no negative literals: write `x -= 1`, not `x += -1`.
@@ -57,6 +57,11 @@ The lexical productions of `grammar.ebnf` read characters; the syntactic product
 | `x rotl= e` | Rotate `x` left by the low 5 bits of `e` (R-ROT). | `SUpd{ORotl{}, x, e}` | as `+=` | `ROTL x, k mod 32` (`e` a literal `k`); an amount from a variable is about 35 instructions (core README) |
 | `x rotr= e` | Rotate `x` right by the low 5 bits of `e`. | `SUpd{ORotr{}, x, e}` | as `+=` | `ROTR x, k mod 32` |
 | `x <=> y` | Exchange `x` and `y` (R-SWAP). | `swap(x, y)`, the derived form `SSeq{SUpd{OXor{}, x, EVar{y}}, SSeq{SUpd{OXor{}, y, EVar{x}}, SUpd{OXor{}, x, EVar{y}}}}` | `x`, `y` declared; `x` ≠ `y` (else `x ^= x` fails R-CHK) | `SWAP x, y` |
+| `x <=> m[e]` | Exchange `x` and data-memory word `e` (R-EXCH, R-MEM). `x` and the variables of `e` must be unparked (else `SParked`), and the address below the memory's size `msize` (else `SMem`). | `SExch{x, e}` | as `+=` | `EXCH x, [ra]`, with the bounds guard when `e` is not proven below `msize` (core README). Not compiled yet (#315) |
+| `x ^= m[e]` | Exclusive-or data-memory word `e` into `x` (R-MXOR). The same stops. | `SMxor{x, e}` | as `+=` | `MXOR x, [ra]`, as `EXCH` |
+| `park x`, `parkz x` | Park `x` at the peak, or NullZero (R-PARK): a parked `x` keeps its word, and a statement that reads or writes it stops with `SParked`; `parkz` of a nonzero word stops with `SNull`. | `SPark{False{}, x}`, `SPark{True{}, x}` | `x` declared | `PARK x`, `PARKZ x`. Not compiled yet (#315) |
+| `wake x`, `wakez x` | Make a parked `x` live again; the mode must be the one it was parked with (else `SParked`); `wakez` needs the word 0 (else `SNull`). | `SWake{False{}, x}`, `SWake{True{}, x}` | `x` declared | `WAKE x`, `WAKEZ x` |
+| `burn x` | The priced erasure `x := 0`, a horizon (R-BURN): its inverse stops with `SHorizon` (R-HORIZON), so a program reverses up to its last burn. | `SBurn{x}` | `x` declared | `BURN x` |
 | `if c then t else f fi d` | The entry condition `c` picks a branch; after it the exit assertion `d` must be true after `t` and false after `f`, else the run stops with `SAssert` (R-IF, R-IF-EXIT). | `SIf{c, t, f, d}` | every variable of `c` and `d` declared; `t`, `f` well-formed | paired branches: a `BNZ` on `c` (computed into a zero temporary) and, at the join, a `CBNZ` come-from on `d`, so the backward run takes the same branch. The exact sequence belongs to the backend (#30) |
 | `call p` | Run procedure `p` (R-CALL). | `SCall{i}`, `i` the index of `p` | `p` is a procedure other than `main` (`lt(i, np)`) | the `SWAPBR r31` calling convention (ISA README, R-CALL) |
 | `uncall p` | Run the inverse of `p` (R-UNCALL): `inv` of its body. | `SUncall{i}` | as `call` | statically inverted code of `p` (ISA README: uncall in v0) |
@@ -133,7 +138,7 @@ cargo run -p recant-syntax -- --json spec/lang/examples/*.rc      # diagnostics 
 
 ## Examples
 
-Each example states its results in `// run: START -> RESULT` lines (with `with fuel N` or `with budget N` when the run needs more than core.bend's defaults, fuel 4 and budget 0). Those lines are the one place the results are written. `tests/bend.rs` runs each one in Bend 2 with core.bend's `exec` on the example's lowered terms, and checks the result and that the inverse run after it gives back the start. For the core.bend examples, the results are the ones core.bend states.
+Each example states its results in `// run: START -> RESULT` lines (a store is `[w0, w1, ...]`, the variables in order, optionally followed by `m [m0, m1, ...]`, its data memory; the examples that use the memory, park and burn are in `examples/memory/`) (with `with fuel N` or `with budget N` when the run needs more than core.bend's defaults, fuel 4 and budget 0). Those lines are the one place the results are written. `tests/bend.rs` runs each one in Bend 2 with core.bend's `exec` on the example's lowered terms, and checks the result and that the inverse run after it gives back the start. For the core.bend examples, the results are the ones core.bend states.
 
 | File | Constructs |
 |---|---|

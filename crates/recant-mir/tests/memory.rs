@@ -91,7 +91,9 @@ fn park_flags_end_a_run_and_come_back() {
 /// another is parked, and its read of a parked one stops.
 #[test]
 fn park_flags_pass_through_calls() {
-    let src = |body: &str| format!("a b\nprocedure p\n  {body}\nprocedure main\n  park b;\n  call p;\n  wake b\n");
+    let src = |body: &str| {
+        format!("a b\nprocedure p\n  {body}\nprocedure main\n  park b;\n  call p;\n  wake b\n")
+    };
     let c_ok = module(&src("a += 1"));
     let c = wf::check(&c_ok).expect("checked");
     assert_eq!(run(&c, Dir::Forward, 2, 0, &[1, 2]), Ok(vec![2, 2]));

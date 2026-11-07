@@ -75,10 +75,7 @@ fn slots(b: &mut Block) -> Vec<&mut Value> {
         match i {
             Instr::Update { dst, src, e, .. }
             | Instr::Mem {
-                dst,
-                src,
-                addr: e,
-                ..
+                dst, src, addr: e, ..
             } => {
                 out.push(dst);
                 out.push(src);

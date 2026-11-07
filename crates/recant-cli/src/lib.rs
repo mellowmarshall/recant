@@ -19,6 +19,7 @@ pub mod profile_cmos;
 pub mod profile_energy;
 pub mod profile_json;
 pub mod profile_pisa;
+pub mod profile_trace;
 pub mod profile_watch;
 pub mod stages;
 

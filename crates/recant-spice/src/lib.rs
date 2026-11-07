@@ -67,6 +67,11 @@
 //!   generates the τ_stage wire term and the total k_C.
 
 pub mod asap7;
+pub mod bank;
+pub mod bank_lock;
+pub mod bank_report;
+pub mod bank_sim;
+pub mod bank_trace;
 pub mod breakeven;
 pub mod breakeven_followup;
 pub mod breakeven_gate;

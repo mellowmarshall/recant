@@ -14,12 +14,12 @@
 //! ([`crate::flow::Graph`]), so its end is in the same block in a
 //! recount whose graph is the same. Only a branch end is found again: a
 //! come-from label is in its block's head (`flow/link.rs`), after only
-//! the fixed pair pieces (jump, cond-entry and the far forms, each of a
-//! fixed length set by the graph and the far labels), and a recount has
-//! the old pass's graph and far labels, so the label keeps its index in
-//! a block emitted again (#285; a debug assertion checks it). A pass
-//! under far labels no old pass had ([`Pass::redone`]) has other pairs:
-//! its ends are found again from every block's labels.
+//! the fixed pair pieces (jump, cond-jump, cond-entry and the far forms,
+//! each of a fixed length set by the graph and the far labels), and a
+//! recount has the old pass's graph and far labels, so the label keeps
+//! its index in a block emitted again (#285; a debug assertion checks
+//! it). A pass under far labels no old pass had ([`Pass::redone`]) has
+//! other pairs: its ends are found again from every block's labels.
 
 use crate::emitted::{Emitted, Reads};
 use crate::far::{self, Far};
@@ -182,13 +182,15 @@ impl Pass {
         };
         // a come-from end never moves in its block (module docs): checked
         // in debug builds, not found again
-        debug_assert!(
-            spans.iter().all(|sp| {
-                let t = &pieces[sp.pair.0].shorts[sp.pair.1].1;
-                !again[sp.t.block] || pieces[sp.t.block].at(t) == Some(sp.t.at)
-            }),
-            "a come-from label moved in its re-emitted block"
-        );
+        #[cfg(debug_assertions)]
+        for sp in spans.iter() {
+            let t = &pieces[sp.pair.0].shorts[sp.pair.1].1;
+            debug_assert!(
+                !again[sp.t.block] || pieces[sp.t.block].at(t) == Some(sp.t.at),
+                "{t} moved in its re-emitted block {}",
+                sp.t.block
+            );
+        }
         if spans.iter().any(|sp| again[sp.s.block]) {
             for sp in Arc::make_mut(spans) {
                 let s = &pieces[sp.pair.0].shorts[sp.pair.1].0;

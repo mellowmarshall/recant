@@ -15,16 +15,27 @@
 //!   are gated by the ring node `S_0` and pass the read clock `rd1` (a
 //!   gated `φ1` that pulses only in read cycles) onto the bit line
 //!   `bl<k>`; its reverse gate on `rd3` (a gated `φ3`) reads `S_2`, the
-//!   ring's own Bennett copy of the bit, and takes the bit line back. No
-//!   charge moves out of the ring: its nodes only see the read gates'
-//!   inputs. A plain gate would not do: its output falls one tick too
+//!   ring's own Bennett copy of the bit, and takes the bit line back. There
+//!   is no conductive path from the ring: its nodes only drive the read
+//!   gates' inputs. A plain gate would not do: its output falls one tick too
 //!   early for any stage to read it (the rule of #274's ring), and a sense
 //!   stage on it strands its charge. Each bit line has the stage wire and
 //!   one stage load (a sense stage on `φ2`).
 //!
 //! Energies ([`Ops`]): a hold cycle's net energy over the row's bits; a
 //! write's and a read's net energy above the hold energy, over the cycles
-//! they touch (`w − 1` and `w`; `r`), per row of [`BITS`].
+//! they touch (`w − 1` and `w`; `r`), per row of [`BITS`], split by where
+//! it goes ([`GROUPS`]). Two effects make these small, and at some points
+//! negative (both measured per unit, deterministic):
+//!
+//! - In a write, the ideal drivers carry the port load that `S_7` and
+//!   `S_0` carry in a hold cycle: the ring stages take less energy and the
+//!   write port more.
+//! - Outside the reads the bit line rests with both wires at 0 (no value),
+//!   so the pass PMOSes of the sense stage on it, each gated by the other
+//!   wire, conduct and its outputs follow its clock part way: a hold cycle
+//!   costs the sense stage more than a read cycle does. A real reader of
+//!   the bit line has the same problem unless its clock is gated too.
 
 use crate::clocks::Timing;
 use crate::lal2_chain::{Chain, Kind, Load, Op, Signal, Wave};

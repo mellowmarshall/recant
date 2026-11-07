@@ -18,12 +18,12 @@ use crate::s2lal_cache::Cache;
 use crate::vdd_flavor::Cond;
 use crate::vdd_flavor_runs::Log;
 
-/// The picks the row runs at: 1 and 10 MHz (SRAM).
+/// The picks the row runs at: every pick that holds with [`WIRE`].
 pub fn picks() -> Vec<Pick> {
     PICKS
         .iter()
         .copied()
-        .filter(|p| p.flavor == Flavor::Sram)
+        .filter(|p| p.wires.contains(&WIRE))
         .collect()
 }
 
@@ -179,4 +179,16 @@ pub fn planned() -> usize {
 /// The runs that failed a check.
 pub fn failures(runs: &[Run]) -> usize {
     runs.iter().filter(|r| !r.o.functional()).count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_row_runs_at_every_pick_with_the_median_wire() {
+        let hz: Vec<f64> = picks().iter().map(|p| p.hz).collect();
+        assert_eq!(hz, [10e6, 1e6, 100e6]);
+        assert_eq!(planned(), 9);
+    }
 }

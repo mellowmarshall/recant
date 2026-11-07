@@ -39,7 +39,11 @@
 //! [`defining_blocks`] of the new procedure exactly (both are well formed,
 //! so each value is defined in one block). The update is made when the
 //! index is first needed, not when the next base is made (issue #226:
-//! every costed candidate makes one, and most are not kept).
+//! every costed candidate makes one, and most are not kept). It is updated
+//! in place when the next base holds the old index alone, as it does once
+//! the old base and its other candidates are dropped; else on a copy
+//! (issue #288: a pass that keeps most candidates copied the whole index
+//! for each).
 //!
 //! So the candidate is well formed exactly when each changed block passes
 //! the per-block rules and its links' arity, the changed blocks define no
@@ -51,7 +55,7 @@ use crate::ir::{Block, Link, Module, Proc, Value};
 use recant_meter::Once;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// What the check of a well-formed module found out, kept to check a
 /// candidate that changes some blocks of one procedure ([`Kept::recheck`]).
@@ -76,8 +80,9 @@ type Defs = Arc<HashMap<Value, usize>>;
 struct Index {
     built: Once<Defs>,
     /// The built index of the procedure of the base this one is the next
-    /// base of, with that procedure's info, to update it from ([`moved`]).
-    from: Option<(Defs, Arc<ProcInfo>)>,
+    /// base of, with that procedure's info, to update it from ([`moved`]);
+    /// taken when this index is built.
+    from: Mutex<Option<(Defs, Arc<ProcInfo>)>>,
 }
 
 impl Index {
@@ -85,8 +90,14 @@ impl Index {
     /// built from its lifetimes.
     fn get(&self, info: &ProcInfo) -> &HashMap<Value, usize> {
         self.built.get_or_init(|| {
-            Arc::new(match &self.from {
-                Some((ix, old)) => moved(ix, old, info),
+            let from = self
+                .from
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            Arc::new(match from {
+                // in place when no other index shares it (module docs)
+                Some((ix, old)) => moved(Arc::unwrap_or_clone(ix), &old, info),
                 None => defining_blocks(info),
             })
         })
@@ -210,16 +221,15 @@ fn defining_blocks(info: &ProcInfo) -> HashMap<Value, usize> {
     out
 }
 
-/// [`defining_blocks`] of `new`, from `ix`, that of `old`: the two are
+/// [`defining_blocks`] of `new`, from `out`, that of `old`: the two are
 /// well formed, with as many blocks, and each block whose lifetimes are
 /// the same `Arc` in both defines the same values.
-fn moved(ix: &HashMap<Value, usize>, old: &ProcInfo, new: &ProcInfo) -> HashMap<Value, usize> {
+fn moved(mut out: HashMap<Value, usize>, old: &ProcInfo, new: &ProcInfo) -> HashMap<Value, usize> {
     let pairs = old.lifetimes.iter().zip(&new.lifetimes).enumerate();
     let differ: Vec<(usize, _, _)> = pairs
         .filter(|(_, (a, b))| !Arc::ptr_eq(a, b))
         .map(|(k, (a, b))| (k, a, b))
         .collect();
-    let mut out = ix.clone();
     for (k, a, _) in &differ {
         for v in a.keys() {
             if out.get(v) == Some(k) {
@@ -260,7 +270,7 @@ impl Kept {
                     .filter(|_| old.lifetimes.len() == new.lifetimes.len());
                 Arc::new(Index {
                     built: Once::new(),
-                    from: from.map(|ix| (Arc::clone(ix), Arc::clone(old))),
+                    from: Mutex::new(from.map(|ix| (Arc::clone(ix), Arc::clone(old)))),
                 })
             })
             .collect();

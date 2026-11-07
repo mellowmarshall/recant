@@ -3,6 +3,20 @@
 //! zero-extended), with the instructions below. The parser (`crate::parse`)
 //! refuses everything else.
 
+/// The rustc flags of the IR the lifter reads, after `--emit=llvm-ir`:
+/// the lift tests' IR is made with them
+/// (`crates/recant-lift/tests/support/ir.rs`), and the measured CMOS
+/// count builds the same functions for RV32IM with them
+/// (recant-baseline's `kernel`). The one statement of them.
+pub const RUSTC_FLAGS: [&str; 6] = [
+    "-C",
+    "opt-level=1",
+    "-C",
+    "overflow-checks=off",
+    "-C",
+    "codegen-units=1",
+];
+
 /// An operand: a local value, an integer constant, or `poison`/`undef`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operand {

@@ -160,6 +160,7 @@ pub fn table(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
             Reference::Forward => {
                 "the forward count: the CMOS program runs the same data operations and nothing else; not the CMOS count of lifted code"
             }
+            Reference::Given if e.cmos_rv32.is_some() => crate::profile_cmos::MEASURED,
             Reference::Given => "given (--cmos-ops)",
         };
         o += &format!("{label}: N_CMOS = {} ({from})\n  counts:", f.n_cmos);

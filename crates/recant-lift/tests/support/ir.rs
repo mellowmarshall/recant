@@ -1,6 +1,6 @@
 //! The LLVM IR of the fixture (and of the differential suite,
 //! `suite.rs`), made at test time by the toolchain's own rustc
-//! (`rustc --emit=llvm-ir -C opt-level=1`), so no IR is ever written by
+//! (`rustc --emit=llvm-ir` with `recant_lift::llvm::RUSTC_FLAGS`), so no IR is ever written by
 //! hand.
 
 use std::path::Path;
@@ -28,8 +28,8 @@ pub fn compile_crate(source: &str, name: &str, debuginfo: u8) -> String {
     let status = Command::new(rustc)
         .args(["--edition", "2024", "--crate-type=lib"])
         .args(["--crate-name", name, "--emit=llvm-ir"])
-        .args(["-C", "opt-level=1", "-C", &format!("debuginfo={debuginfo}")])
-        .args(["-C", "overflow-checks=off", "-C", "codegen-units=1", "-o"])
+        .args(recant_lift::llvm::RUSTC_FLAGS)
+        .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])
         .arg(&out)
         .arg(source)
         .status()

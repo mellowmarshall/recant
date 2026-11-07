@@ -24,7 +24,7 @@
 
 use crate::design::{self, Gating};
 use crate::tools::Tools;
-use crate::{memory_map, mix, pnr, sdf, sim, suite, synth, workload};
+use crate::{mix, pnr, sdf, sim, suite, synth, workload};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -57,7 +57,7 @@ pub fn err_log(log: &Path) -> PathBuf {
 
 /// Run `c` with its standard output in `log` and its standard error in
 /// [`err_log`], kept apart so that tool messages cannot split result lines.
-fn run(mut c: Command, log: &Path) -> Result<(), String> {
+pub(crate) fn run(mut c: Command, log: &Path) -> Result<(), String> {
     let create = |p: &Path| std::fs::File::create(p).map_err(|e| format!("{}: {e}", p.display()));
     let out = create(log)?;
     let err = create(&err_log(log))?;
@@ -78,7 +78,7 @@ fn run(mut c: Command, log: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn write(path: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write(path: &Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -259,20 +259,7 @@ impl Flow {
     ) -> Command {
         let mut c = self.tools.iverilog();
         c.args(["-g2012", "-o", vvp]).args(extra);
-        let words = (memory_map::MEMORY_BYTES / 4).to_string();
-        let image = format!("\"{}\"", self.image().display());
-        let in_delay = (design::IO_DELAY * f64::from(design::PERIOD_PS)).round();
-        let base = [
-            format!("PERIOD={}", design::PERIOD_PS),
-            format!("IN_DELAY={in_delay}"),
-            format!("WORDS={words}"),
-            format!("RESULT=32'h{:08x}", memory_map::RESULT),
-            format!("RESULT_WORDS={}", memory_map::RESULT_WORDS),
-            format!("DONE=32'h{:08x}", memory_map::DONE),
-            format!("SELECT=32'h{:08x}", memory_map::SELECT),
-            format!("IMAGE={image}"),
-            format!("MAX_CYCLES={}", mix::SIM_MAX_CYCLES),
-        ];
+        let base = sim::base_defines(&self.image(), mix::SIM_MAX_CYCLES);
         for d in base.iter().chain(defines) {
             c.arg(format!("-D{d}"));
         }
@@ -307,14 +294,7 @@ impl Flow {
 
     fn rtl(&self) -> Result<(), String> {
         let dir = self.testbench(&self.dir("rtl"))?;
-        let params: Vec<String> = design::CORE_PARAMS
-            .iter()
-            .map(|(k, v)| format!(".{k}({v})"))
-            .collect();
-        let defines = [
-            format!("PARAMS=#({})", params.join(",")),
-            "RISCV_FORMAL".to_string(),
-        ];
+        let defines = [sim::rtl_params(), "RISCV_FORMAL".to_string()];
         let c = self.iverilog(&dir, "rtl.vvp", &defines, &[self.tools.picorv32()], &[]);
         let rtl_dir = |w| self.dir("rtl").join(suite::NAMES[w]);
         self.simulate(&dir, c, "rtl.vvp", (&self.workloads, &rtl_dir), "rtl.log")

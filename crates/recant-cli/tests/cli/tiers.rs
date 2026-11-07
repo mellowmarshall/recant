@@ -26,6 +26,10 @@ const OPT_IN: &[(&str, &str)] = &[
         "an external tool, not a declared CI tool",
     ),
     (
+        "needs Icarus Verilog",
+        "an external tool (Baseline A's, scripts/baseline/setup.sh), not a declared CI tool",
+    ),
+    (
         "needs the Baseline A tools",
         "an external flow of several hours",
     ),

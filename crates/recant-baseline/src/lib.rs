@@ -31,11 +31,15 @@
 //!   instruction-level energy model to the gate-level runs (with
 //!   [`nnls`]), validates it on held-out workloads and applies it to the
 //!   long ones; [`model_markdown`] writes its tables.
+//! - [`kernel`]: the measured CMOS count of one lifted function (#266),
+//!   built by [`kernel_harness`] and run in the RTL testbench.
 
 pub mod design;
 pub mod elf;
 pub mod energy;
 pub mod flow;
+pub mod kernel;
+pub mod kernel_harness;
 pub mod markdown;
 #[path = "../firmware/src/memory_map.rs"]
 pub mod memory_map;

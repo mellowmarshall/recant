@@ -1,6 +1,7 @@
 //! The firmware's memory image: the loadable segments of a little-endian
 //! ELF32 RISC-V executable, laid out as the 32-bit words that the
-//! testbench loads with `$readmemh`.
+//! testbench loads with `$readmemh`; and its function symbols, where
+//! the measured CMOS count finds a function's code ([`crate::kernel`]).
 
 use std::fmt::Write as _;
 
@@ -88,4 +89,60 @@ pub fn readmemh(image: &[u8]) -> String {
         let _ = writeln!(out, "{:08x}", u32::from_le_bytes(w));
     }
     out
+}
+
+/// A function symbol of an ELF: its name, address and size in bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FuncSym {
+    /// The symbol's name, as the linker wrote it (mangled).
+    pub name: String,
+    /// Its first byte's address.
+    pub addr: u32,
+    /// Its size in bytes.
+    pub size: u32,
+}
+
+const SHT_SYMTAB: u32 = 2;
+const STT_FUNC: u8 = 2;
+
+/// The function symbols (`STT_FUNC`) of the RV32 ELF's symbol table.
+pub fn functions(elf: &[u8]) -> Result<Vec<FuncSym>, ElfError> {
+    if elf.get(0..6) != Some(&[0x7f, b'E', b'L', b'F', 1, 1][..]) || u16_at(elf, 18)? != EM_RISCV {
+        return Err(ElfError::NotRv32);
+    }
+    let shoff = u32_at(elf, 32)? as usize;
+    let shentsize = u16_at(elf, 46)? as usize;
+    let shnum = u16_at(elf, 48)? as usize;
+    let section = |i: usize| shoff + i * shentsize;
+    let mut out = Vec::new();
+    for i in 0..shnum {
+        let sh = section(i);
+        if u32_at(elf, sh + 4)? != SHT_SYMTAB {
+            continue;
+        }
+        let (off, size) = (
+            u32_at(elf, sh + 16)? as usize,
+            u32_at(elf, sh + 20)? as usize,
+        );
+        let strtab = section(u32_at(elf, sh + 24)? as usize);
+        let str_off = u32_at(elf, strtab + 16)? as usize;
+        for e in (off..off + size).step_by(16) {
+            let info = *elf.get(e + 12).ok_or(ElfError::Truncated)?;
+            if info & 0xf != STT_FUNC {
+                continue;
+            }
+            let at = str_off + u32_at(elf, e)? as usize;
+            let tail = elf.get(at..).ok_or(ElfError::Truncated)?;
+            let end = tail
+                .iter()
+                .position(|b| *b == 0)
+                .ok_or(ElfError::Truncated)?;
+            out.push(FuncSym {
+                name: String::from_utf8_lossy(&tail[..end]).into_owned(),
+                addr: u32_at(elf, e + 4)?,
+                size: u32_at(elf, e + 8)?,
+            });
+        }
+    }
+    Ok(out)
 }

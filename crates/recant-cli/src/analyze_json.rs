@@ -2,7 +2,7 @@
 //! rules): a table for people, and JSON (`--json`). Every figure is
 //! labelled UNCALIBRATED with the tags that carry it, as
 //! `recant profile --energy` does. This is the one statement of the JSON
-//! schema, `recant-analyze/2` (2: each site's `rust` line, #266):
+//! schema, `recant-analyze/2` (2: each site's `rust` line and `cmos`, #266):
 //!
 //! ```text
 //! {
@@ -10,6 +10,7 @@
 //!   "calibration": "UNCALIBRATED",
 //!   "file": STRING, "lift": STRING | null,
 //!   "params": STRING,                      the parameter set's file
+//!   "cmos": "measured" | "given" | "forward",   main's N_CMOS: --cmos-rv32, --cmos-ops, or none
 //!   "lines_of": STRING,                    the file whose lines the sites name
 //!   "erasure_sites": STRING,               why there are none (profile::BURN_REASON)
 //!   "levels": { "rmir": LEVEL, "pisa": LEVEL }
@@ -126,6 +127,15 @@ fn share(s: &CostSite, f: &Estimate) -> f64 {
     s.cost.at[0].ratio.hi / f.at[0].ratio.hi
 }
 
+/// Where main's N_CMOS comes from: its JSON name and its text.
+fn cmos(e: &EnergyOpts) -> (&'static str, &'static str) {
+    match (&e.cmos_rv32, e.cmos_ops) {
+        (Some(_), _) => ("measured", crate::profile_cmos::MEASURED),
+        (None, Some(_)) => ("given", "given (--cmos-ops)"),
+        (None, None) => ("forward", "its forward count"),
+    }
+}
+
 /// The analysis as a table.
 pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
     let p = &a.profile;
@@ -134,8 +144,9 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         None => p.file.clone(),
     };
     let mut o = format!(
-        "analysis of {what}: {UNCALIBRATED} (every figure, until the simulation gate #23 closes; #24)\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nerasure sites: none ({BURN_REASON})\n",
-        a.lines_of
+        "analysis of {what}: {UNCALIBRATED} (every figure, until the simulation gate #23 closes; #24)\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nN_CMOS of main: {}\nerasure sites: none ({BURN_REASON})\n",
+        a.lines_of,
+        cmos(e).1
     );
     for (label, _, at, l) in levels(a) {
         o += &format!("{label}: totals {}\n", counts_text(&l.classes));
@@ -276,12 +287,13 @@ pub fn json(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         })
         .collect();
     format!(
-        "{{\"schema\":{},\"calibration\":{},\"file\":{},\"lift\":{},\"params\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
+        "{{\"schema\":{},\"calibration\":{},\"file\":{},\"lift\":{},\"params\":{},\"cmos\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
         string(SCHEMA),
         string(UNCALIBRATED),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_string(), string),
         string(file),
+        string(cmos(e).0),
         string(&a.lines_of),
         string(BURN_REASON),
         lv.join(",\n")

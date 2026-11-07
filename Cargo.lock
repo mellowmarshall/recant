@@ -16,6 +16,7 @@ dependencies = [
 name = "recant-baseline"
 version = "0.1.0"
 dependencies = [
+ "recant-lift",
  "recant-workloads",
 ]
 
@@ -31,6 +32,7 @@ name = "recant-cli"
 version = "0.1.0"
 dependencies = [
  "recant-backend",
+ "recant-baseline",
  "recant-emu",
  "recant-energy",
  "recant-lift",

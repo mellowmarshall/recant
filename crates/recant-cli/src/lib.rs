@@ -15,6 +15,7 @@ pub mod args;
 pub mod certify;
 pub mod exit;
 pub mod profile;
+pub mod profile_cmos;
 pub mod profile_energy;
 pub mod profile_json;
 pub mod profile_pisa;
@@ -84,13 +85,20 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             opt,
             json,
             energy,
-        } => profile::command(&file, lift.as_deref(), &opts, opt, json, energy.as_ref()),
+        } => {
+            let resolve = |e| profile_cmos::resolve(&file, lift.as_deref(), &opts, e);
+            let energy = energy.map(resolve).transpose()?;
+            profile::command(&file, lift.as_deref(), &opts, opt, json, energy.as_ref())
+        }
         Cmd::Analyze {
             file,
             lift,
             opts,
             json,
             energy,
-        } => analyze::command(&file, lift.as_deref(), &opts, json, &energy),
+        } => {
+            let energy = profile_cmos::resolve(&file, lift.as_deref(), &opts, energy)?;
+            analyze::command(&file, lift.as_deref(), &opts, json, &energy)
+        }
     }
 }

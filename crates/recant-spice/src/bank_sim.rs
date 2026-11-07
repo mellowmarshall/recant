@@ -208,8 +208,10 @@ fn stored(d: &Design, x: &[f64], l: Loads) -> f64 {
     w + 0.5 * l.0 * x[n - 2].powi(2) + 0.5 * l.1 * x[n - 1].powi(2)
 }
 
-/// The start: the steady state with the trim loads, at `θ = 0`.
-fn start(d: &Design) -> Vec<f64> {
+/// The start: the steady state with the trim loads, at `θ = 0` (node,
+/// then each resonator's motional current and capacitor voltage, then the
+/// data load's and the ballast's capacitor voltages).
+pub fn start(d: &Design) -> Vec<f64> {
     let r = d.res.len();
     let n = size(r);
     let dc = d.pick.vdd / 2.0;

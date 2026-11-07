@@ -71,6 +71,7 @@ pub mod bank;
 pub mod bank_lock;
 pub mod bank_report;
 pub mod bank_sim;
+pub mod bank_spice;
 pub mod bank_trace;
 pub mod breakeven;
 pub mod breakeven_followup;

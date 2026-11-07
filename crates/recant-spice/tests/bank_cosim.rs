@@ -67,9 +67,9 @@ fn print_blocks(r: &PickRun) {
         r.blocks[0].cycles.len()
     );
     eprintln!(
-        "| pattern | functional | tolerance used | C_blk per cycle, fF (mean, min–max) | delivered / recovered per cycle, fJ | net charge per cycle, fC |"
+        "| pattern | functional | tolerance used | C_blk per cycle, fF (mean, min–max) | delivered / recovered per cycle, fJ | net charge per cycle, fC | net / delivered: φ3, all eight clocks |"
     );
-    eprintln!("|---|---|---|---|---|---|");
+    eprintln!("|---|---|---|---|---|---|---|");
     for b in &r.blocks {
         let c = per_cycle_c(d, &b.cycles);
         let (lo, hi) = c
@@ -79,7 +79,7 @@ fn print_blocks(r: &PickRun) {
         let rec = mean(&b.cycles.iter().map(|x| x.recovered).collect::<Vec<_>>());
         let q = mean(&b.cycles.iter().map(|x| x.i[0].re).collect::<Vec<_>>()) / d.pick.f;
         eprintln!(
-            "| {} | {} | {:.3} | {:.4} ({:.4}–{:.4}) | {:.4} / {:.4} | {:+.5} |",
+            "| {} | {} | {:.3} | {:.4} ({:.4}–{:.4}) | {:.4} / {:.4} | {:+.5} | {:.4}, {:.4} |",
             b.pattern.name(),
             b.outcome.functional(),
             b.outcome.used(),
@@ -88,7 +88,9 @@ fn print_blocks(r: &PickRun) {
             hi * 1e15,
             del * 1e15,
             rec * 1e15,
-            q * 1e15
+            q * 1e15,
+            1.0 - rec / del,
+            clock_ratio(&b.outcome)
         );
     }
     let s = r.split;

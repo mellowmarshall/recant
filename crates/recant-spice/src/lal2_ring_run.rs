@@ -25,6 +25,7 @@ use crate::clocks::{self, TICKS, Timing};
 use crate::deck::Tools;
 use crate::devices::Pair;
 use crate::energy::{self, Flow, Table};
+use crate::lal2_chain_run;
 use crate::lal2_ring::{self as ring, HOLD_CYCLES, VALUES};
 use crate::s2lal_bench::{STEPS_PER_RAMP, SWING_TOL, TRACK_TOL};
 use crate::s2lal_cache::Cache;
@@ -131,20 +132,16 @@ pub fn tmax(t: &Timing) -> f64 {
 /// `stages` stages and the `.nodeset`; with `settle`, the cell bench's
 /// corner-settling source too ([`clocks::settle_source`]).
 pub fn deck(pair: &Pair, t: &Timing, stages: usize, cycles: usize, settle: bool) -> String {
-    let knots = t.knots(cycles);
-    let mut out = clocks::sources(&knots, &|i, x| t.hat_at(i, x));
-    if settle {
-        out += &clocks::settle_source(&knots);
-    }
-    for (name, f) in ring::sources(t, stages, cycles) {
-        out += &format!("V{name} {name} 0 {}\n", clocks::pwl(&knots, f));
-    }
-    out += ring::netlist(pair, stages).text();
-    for chunk in ring::nodeset(t, stages, cycles).chunks(16) {
-        let v: Vec<String> = chunk.iter().map(|(n, x)| format!("v({n})={x}")).collect();
-        out += &format!(".nodeset {}\n", v.join(" "));
-    }
-    out
+    let ns = ring::nodeset(t, stages, cycles);
+    let src = ring::sources(t, stages, cycles);
+    lal2_chain_run::deck_text(
+        t,
+        cycles,
+        settle,
+        src,
+        ring::netlist(pair, stages).text(),
+        &ns,
+    )
 }
 
 fn vectors(t: &Timing, stages: usize) -> Vec<String> {
@@ -166,19 +163,9 @@ fn vectors(t: &Timing, stages: usize) -> Vec<String> {
 
 /// The worst [`RingOutcome::rule`] of a finished run, per ring.
 fn rule(tab: &Table, t: &Timing, stages: usize, cycles: usize) -> Result<[f64; 2], String> {
-    let time = col(tab, "time")?;
     let mut out = [0.0f64; 2];
     for (k, node, ph) in ring::inputs(stages) {
-        let v = col(tab, &format!("v({node})"))?;
-        for c in 1..cycles {
-            for tick in [ph, ph + TICKS / 2] {
-                for f in [0.05, 0.5, 0.95] {
-                    let x = c as f64 * t.cycle() + (tick % TICKS) as f64 * t.tick() + f * t.ramp;
-                    let y = energy::interp(time, v, x);
-                    out[k] = out[k].max(y.abs().min((y - t.vdd).abs()) / t.vdd);
-                }
-            }
-        }
+        out[k] = out[k].max(lal2_chain_run::rule_at(tab, t, &node, ph, cycles)?);
     }
     Ok(out)
 }

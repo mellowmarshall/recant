@@ -226,8 +226,15 @@ impl Mapping {
 
     /// One rail's share at the 2LAL cell with quantile `q` under `rc`.
     pub fn rail(&self, rc: &Rc, q: Quantile) -> Result<Wire, String> {
-        Ok(Wire::on(rc.layer(RAIL_LAYER)?, self.width_um(q)))
+        Ok(rail_wire(rc.layer(RAIL_LAYER)?, self.lal2_transistors, q))
     }
+}
+
+/// One rail's share at a 2LAL cell of `transistors` with quantile `q` on
+/// `layer` (the rail runs the cell's width: the rule width times the
+/// quantile's factor).
+pub fn rail_wire(layer: &crate::wire::Layer, transistors: usize, q: Quantile) -> Wire {
+    Wire::on(layer, cell_width_um(transistors) * Mapping::factor(q))
 }
 
 /// The wires of one 2LAL stage.

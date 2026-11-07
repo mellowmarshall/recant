@@ -49,7 +49,7 @@ const ROUNDS: usize = 3000;
 
 /// The real program: the quarter round of the spec/lang example
 /// `chacha_quarter_round.rc` (its `main`'s statements), [`ROUNDS`] times
-/// when the mode `m` is not 0, with the blocks laid out entry, join,
+/// when the variable `mode` is not 0 (`m` is the memory's keyword), with the blocks laid out entry, join,
 /// else, then (block order is layout only): neither label falls through,
 /// and the conditional jump to `then` crosses the rounds, so it is far
 /// with the other label's stub.
@@ -62,7 +62,7 @@ fn real_far() -> (Module, Compiled) {
     let (_, body) = text.split_once("procedure main\n").expect("its main");
     let round = body.split_whitespace().collect::<Vec<_>>().join(" ");
     let src = format!(
-        "a b c d m\nprocedure main\n  if m == 0 then skip else {} fi m == 0\n",
+        "a b c d mode\nprocedure main\n  if mode == 0 then skip else {} fi mode == 0\n",
         vec![round.as_str(); ROUNDS].join("; ")
     );
     let mut m = lower(&recant_syntax::parse(&src).expect("parses")).expect("lowers");

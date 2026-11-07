@@ -172,6 +172,21 @@ fn a_change_in_one_block_emits_that_block_alone() {
     assert!(work > 0 && work < 20, "{work} instructions emitted again");
 }
 
+/// A statement removed from a block (here `main`'s only block, so no
+/// other block's values change with it) is recounted: the block is
+/// emitted again and counts fewer instructions.
+#[test]
+fn a_removed_statement_is_recounted() {
+    let src = |body: &str| module(&format!("v0 v1\nprocedure main\n  {body}\n"));
+    let (a, b) = (src("v1 += 1;\n  v1 += v0 * 3"), src("v1 += 1"));
+    let (local, _) = recount_in(&a, &b, None);
+    assert_eq!(local.map(Ok), Ok(whole(&b)), "the local path");
+    assert!(
+        whole(&b).expect("compiles") < whole(&a).expect("compiles"),
+        "fewer instructions"
+    );
+}
+
 /// A changed condition or assertion changes the code of the blocks at the
 /// other end of its labels (a landing computes the jump's condition again,
 /// a jump the entry's): they are emitted again too.

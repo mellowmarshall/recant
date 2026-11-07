@@ -4,8 +4,8 @@
 
 // The test harness starts the tests in the order of their names, so the
 // published algorithms' tests, the solver suite's longest (#288), are in
-// the module whose name sorts first: started last, they ran alone at the
-// end of the suite.
+// the module whose name sorts first, so they start first (before #288
+// they started last and ran alone at the end of the suite).
 mod algorithms;
 mod backend;
 mod cache;

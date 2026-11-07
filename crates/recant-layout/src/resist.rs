@@ -213,11 +213,13 @@ pub fn first_moment(
             return Err(format!("node not joined to {root} by resistors"));
         }
         g.swap(col, piv);
-        for row in col + 1..n {
-            let f = g[row][col] / g[col][col];
+        let (top, rest) = g.split_at_mut(col + 1);
+        let pivot = &top[col];
+        for r in rest {
+            let f = r[col] / pivot[col];
             if f != 0.0 {
-                for k in col..=n {
-                    g[row][k] -= f * g[col][k];
+                for (x, p) in r[col..].iter_mut().zip(&pivot[col..]) {
+                    *x -= f * p;
                 }
             }
         }
@@ -248,7 +250,10 @@ pub fn netlist(
     for (k, d) in g.devices.iter().enumerate() {
         let nfin = (d.w / fin_w_um).round() as u32;
         let mut pin = |t: &str, net: &str| -> String {
-            match branch.get(net).filter(|x| **x > 0.0 && !extract::is_rail(net)) {
+            match branch
+                .get(net)
+                .filter(|x| **x > 0.0 && !extract::is_rail(net))
+            {
                 Some(x) => {
                     let inner = format!("{}_n{k}{t}", extract::node(net));
                     res += &format!("R{k}{t} {inner} {} {x:e}\n", extract::node(net));

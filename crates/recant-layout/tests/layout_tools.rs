@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::collections::BTreeMap;
 
 use recant_layout::extract::{self, Model};
-use recant_layout::resist::{self, Sheet};
 use recant_layout::klayout::{self, Tools};
+use recant_layout::resist::{self, Sheet};
 use recant_layout::rules::Rules;
 use recant_layout::shapes::{Label, Layout, Rect};
 use recant_layout::{Generated, calibrate, gds, generate, generate_placed, postlayout};
@@ -58,7 +58,13 @@ fn buffer_passes_drc_and_lvs() {
 fn other_cells_pass_drc_and_lvs() {
     let tools = Tools::locate(&asap7::tools_dir()).expect("tools");
     let r = Rules::asap7();
-    for cell in [Cell::Inverter, Cell::And, Cell::Or, Cell::Latch, Cell::Cswap] {
+    for cell in [
+        Cell::Inverter,
+        Cell::And,
+        Cell::Or,
+        Cell::Latch,
+        Cell::Cswap,
+    ] {
         let g = generate(&r, cell, Flavor::Sram).expect("cell");
         eprintln!(
             "{}: {} CPP x {} rows",
@@ -416,7 +422,10 @@ fn elmore_matches_the_pex() {
     let model = Model::new(&r, calibrate::fit(&fit));
     let text = tools.official_pex(flavor).expect("pex");
     let sheet = Sheet::new(&r);
-    for (set, cases, bound) in [("fit", &fit, ELMORE_FIT), ("held out", &check, ELMORE_CHECK)] {
+    for (set, cases, bound) in [
+        ("fit", &fit, ELMORE_FIT),
+        ("held out", &check, ELMORE_CHECK),
+    ] {
         let mut errs = Vec::new();
         for c in cases {
             let pex = resist::pex_elmore(&text, &c.name).expect("pex networks");
@@ -429,7 +438,12 @@ fn elmore_matches_the_pex() {
                 if let (Some(&(b, m)), true) = (ours.get(n), *t > 0.0)
                     && b > 0.0
                 {
-                    eprintln!("{} {n}: model {:.4} ps, PEX {:.4} ps", c.name, m * 1e12, t * 1e12);
+                    eprintln!(
+                        "{} {n}: model {:.4} ps, PEX {:.4} ps",
+                        c.name,
+                        m * 1e12,
+                        t * 1e12
+                    );
                     errs.push(m / t - 1.0);
                 }
             }

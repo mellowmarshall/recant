@@ -193,7 +193,11 @@ pub fn span(plan: &Plan) -> usize {
 pub fn crowd(plan: &Plan) -> usize {
     let ends = ends(plan);
     (0..plan.cols())
-        .map(|c| ends.values().filter(|(lo, hi)| (*lo..=*hi).contains(&c)).count())
+        .map(|c| {
+            ends.values()
+                .filter(|(lo, hi)| (*lo..=*hi).contains(&c))
+                .count()
+        })
         .max()
         .unwrap_or(0)
 }

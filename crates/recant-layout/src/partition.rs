@@ -219,7 +219,10 @@ mod tests {
                     .collect();
                 on.sort();
                 on.dedup();
-                assert!(on.len() <= 2 && on[on.len() - 1] - on[0] < 2, "{net}: {on:?}");
+                assert!(
+                    on.len() <= 2 && on[on.len() - 1] - on[0] < 2,
+                    "{net}: {on:?}"
+                );
                 seen += 1;
             }
         }

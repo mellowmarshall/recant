@@ -30,6 +30,7 @@ use recant_mir::interp::Site;
 use recant_mir::ir::{Dir, Instr, Link, Module};
 use recant_mir::lower::{Form, SourceMap, lower_mapped};
 use recant_syntax::ast::Program;
+use recant_syntax::span::Span;
 use std::collections::{BTreeMap, HashMap};
 
 /// The source lines of a module's sites.
@@ -56,12 +57,13 @@ impl Lines {
         Ok(Lines::of(m, &map, src))
     }
 
-    /// The map of a lifted program `p`, read from its printed form, which
-    /// must lower to `m`, the module the profile runs.
-    pub fn printed(p: &Program, m: &Module) -> Lines {
-        let text = recant_syntax::print::print(p);
-        match Lines::native(&text) {
-            Ok(l) if l.module.as_ref() == Some(m) => l,
+    /// The map of a lifted program `p`, whose statements carry the spans
+    /// of their LLVM lines in `ll`, the IR it was lifted from
+    /// (`recant_lift::position`); it must lower to `m`, the module the
+    /// profile runs.
+    pub fn lifted(p: &Program, m: &Module, ll: &str) -> Lines {
+        match lower_mapped(p) {
+            Ok((lm, map)) if lm == *m => Lines::of(lm, &map, ll),
             _ => Lines {
                 mismatch: true,
                 ..Lines::default()
@@ -86,6 +88,12 @@ impl Lines {
                     .enumerate()
                     .map(|(k, s)| (Site::Instr(b, k), *s));
                 for (site, src) in sites.into_iter().chain(body) {
+                    // the empty span at 0 names no line: a lifted
+                    // statement built from no instruction
+                    // (`recant_lift::position`); a parsed one has tokens
+                    if src.span == Span::default() {
+                        continue;
+                    }
                     let n = index.pos(src.span.start).line;
                     l.line.insert((p, site), n);
                     let f = l.form.entry(n).or_insert(src.form);

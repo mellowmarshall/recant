@@ -55,6 +55,7 @@ use crate::llvm_unroll::label;
 use recant_lift::ops;
 use recant_lift::{Contract, Lifted};
 use recant_syntax::ast::{Expr, Stmt, StmtKind};
+use recant_syntax::span::Span;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What a check found.
@@ -133,7 +134,7 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
         facts: Vec::new(),
         stopped: false,
     };
-    let body = &main.body;
+    let body = &bare(&main.body);
     let mut at = 0;
     let ret = st
         .region(&mut p, 0, None, body, &mut at)?
@@ -189,6 +190,38 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
         lemmas: st.lemmas.into_values().collect(),
         instances: st.instances,
     })
+}
+
+/// `body` without positions: the spans the lifter puts on its statements
+/// and their conditions (recant-lift's `position`) are metadata that no
+/// lowering reads, so the check compares statements without them.
+fn bare(body: &[Stmt]) -> Vec<Stmt> {
+    let e = |x: &Expr| Expr {
+        span: Span::default(),
+        ..x.clone()
+    };
+    let one = |s: &Stmt| {
+        let kind = match &s.kind {
+            StmtKind::If { c, t, f, d } => StmtKind::If {
+                c: e(c),
+                t: bare(t),
+                f: bare(f),
+                d: e(d),
+            },
+            StmtKind::Loop { a, b, r, c } => StmtKind::Loop {
+                a: e(a),
+                b: bare(b),
+                r: bare(r),
+                c: e(c),
+            },
+            k => k.clone(),
+        };
+        Stmt {
+            kind,
+            span: Span::default(),
+        }
+    };
+    body.iter().map(one).collect()
 }
 
 /// Does a statement of `body` write `x`, or read it (`reads`)?

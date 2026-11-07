@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 recant-backend = { path = "../recant-backend" }
 recant-emu = { path = "../recant-emu" }
+recant-baseline = { path = "../recant-baseline" }
 recant-energy = { path = "../recant-energy" }
 recant-lift = { path = "../recant-lift" }
 recant-meter = { path = "../recant-meter" }

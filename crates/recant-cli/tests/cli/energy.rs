@@ -19,6 +19,7 @@ use recant_syntax::runs::DEFAULT_FUEL;
 const DEFAULT: EnergyOpts = EnergyOpts {
     params: None,
     cmos_ops: None,
+    cmos_rv32: None,
 };
 
 /// #142's model by hand (crates/recant-energy/src/lib.rs), from `l`'s own

@@ -23,6 +23,9 @@
 //!   is other than PC + 4 (`rvfi_pc_wdata`);
 //!   printed as `INSN key count` lines (the testbench knows no instruction
 //!   class: [`crate::mix`] classifies the keys);
+//! - `SPAN_LO`, `SPAN_HI` (with `RISCV_FORMAL`): also count the retired
+//!   instructions whose PC is in `[SPAN_LO, SPAN_HI)`, printed as
+//!   `SPAN retired=N` (one function's code: [`crate::kernel`]);
 //! - `MAX_CYCLES`: the run fails after this many cycles;
 //! - `VCD`: dump to this file (relative to the run's directory), from
 //!   reset release to the end;
@@ -86,6 +89,9 @@ module tb;
   integer cycles = 0, fetches = 0, retired = 0, start_ps = 0, i;
   integer workload = -1;
   reg running = 1'b0;
+`ifdef SPAN_LO
+  integer span = 0;
+`endif
 
   initial begin
     for (i = 0; i < WORDS; i = i + 1) mem[i] = 32'b0;
@@ -120,6 +126,9 @@ module tb;
 `ifdef RISCV_FORMAL
         for (i = 0; i < @KEY_COUNT@; i = i + 1) if (insn_count[i] != 0) $display("INSN %0d %0d", i, insn_count[i]);
 `endif
+`ifdef SPAN_LO
+        $display("SPAN retired=%0d", span);
+`endif
         $display("WINDOW start_ps=%0d end_ps=%0d", start_ps, $time);
         $finish;
       end else begin
@@ -137,6 +146,10 @@ module tb;
     retired <= retired + 1;
     insn_count[insn_key] <= insn_count[insn_key] + 1;
   end
+`endif
+`ifdef SPAN_LO
+  always @(posedge clk)
+    if (rvfi_valid && rvfi_pc_rdata >= `SPAN_LO && rvfi_pc_rdata < `SPAN_HI) span <= span + 1;
 `endif
 
   initial begin
@@ -168,6 +181,34 @@ pub fn testbench() -> String {
         .replace("@KEY_COUNT@", &(1u32 << mix::KEY_BITS).to_string())
 }
 
+/// The defines every compile of the testbench takes: the clock, the
+/// memory map, the image to load and the cycle limit.
+pub fn base_defines(image: &std::path::Path, max_cycles: u64) -> Vec<String> {
+    use crate::{design, memory_map};
+    let in_delay = (design::IO_DELAY * f64::from(design::PERIOD_PS)).round();
+    vec![
+        format!("PERIOD={}", design::PERIOD_PS),
+        format!("IN_DELAY={in_delay}"),
+        format!("WORDS={}", memory_map::MEMORY_BYTES / 4),
+        format!("RESULT=32'h{:08x}", memory_map::RESULT),
+        format!("RESULT_WORDS={}", memory_map::RESULT_WORDS),
+        format!("DONE=32'h{:08x}", memory_map::DONE),
+        format!("SELECT=32'h{:08x}", memory_map::SELECT),
+        format!("IMAGE=\"{}\"", image.display()),
+        format!("MAX_CYCLES={max_cycles}"),
+    ]
+}
+
+/// The RTL run's `PARAMS` define: the core's parameters
+/// ([`crate::design::CORE_PARAMS`]).
+pub fn rtl_params() -> String {
+    let params: Vec<String> = crate::design::CORE_PARAMS
+        .iter()
+        .map(|(k, v)| format!(".{k}({v})"))
+        .collect();
+    format!("PARAMS=#({})", params.join(","))
+}
+
 /// What one simulation run reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimRun {
@@ -187,6 +228,9 @@ pub struct SimRun {
     /// The retired instructions by [`crate::mix::key`], ascending; empty
     /// when not counted (gate-level runs).
     pub insns: Vec<(u16, u64)>,
+    /// The retired instructions in the `SPAN_LO`..`SPAN_HI` range, when
+    /// the run counted them.
+    pub span: Option<u64>,
 }
 
 fn field(line: &str, key: &str) -> Option<u64> {
@@ -239,6 +283,11 @@ impl SimRun {
             results,
             window_ps: (get(window, "start_ps")?, get(window, "end_ps")?),
             insns,
+            span: log
+                .lines()
+                .find(|l| l.starts_with("SPAN "))
+                .map(|l| get(l, "retired"))
+                .transpose()?,
         })
     }
 }

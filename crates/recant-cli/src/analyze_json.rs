@@ -2,14 +2,15 @@
 //! rules): a table for people, and JSON (`--json`). Every figure is
 //! labelled UNCALIBRATED with the tags that carry it, as
 //! `recant profile --energy` does. This is the one statement of the JSON
-//! schema, `recant-analyze/1`:
+//! schema, `recant-analyze/2` (2: each site's `rust` line and `cmos`, #266):
 //!
 //! ```text
 //! {
-//!   "schema": "recant-analyze/1",
+//!   "schema": "recant-analyze/2",
 //!   "calibration": "UNCALIBRATED",
 //!   "file": STRING, "lift": STRING | null,
 //!   "params": STRING,                      the parameter set's file
+//!   "cmos": "measured" | "given" | "forward",   main's N_CMOS: --cmos-rv32, --cmos-ops, or none
 //!   "lines_of": STRING,                    the file whose lines the sites name
 //!   "erasure_sites": STRING,               why there are none (profile::BURN_REASON)
 //!   "levels": { "rmir": LEVEL, "pisa": LEVEL }
@@ -24,8 +25,10 @@
 //!   "m_low": NUMBER | null, "m_high": NUMBER | null,   lowest and highest M over every eta
 //!   "sites": [SITE, ...]                   Tier B and depends only; the most costly first
 //! }
-//! FIGURE = profile_energy's FIGURE (recant-energy/1) of the inclusive counts
-//! SITE = { "line": N, "text": STRING, "kind": STRING, "counts": CLASSES,
+//! FIGURE = profile_energy's FIGURE (its schema, profile_energy::SCHEMA) of the inclusive counts
+//! SITE = { "line": N, "text": STRING,       a lifted program's: its `.ll` line
+//!          "rust": STRING | null,          a lifted line's Rust FILE:LINE (debug info)
+//!          "kind": STRING, "counts": CLASSES,
 //!          "cost": [ { "eta": NUMBER, "ratio": RANGE }, ... ],
 //!          "share": NUMBER }               of the procedure's figure, high ends, lowest eta
 //! CLASSES = { "forward": N, ... }          every class (profile::CLASSES)
@@ -40,7 +43,7 @@ use recant_energy::{Estimate, Params, UNCALIBRATED};
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-analyze/1";
+pub const SCHEMA: &str = "recant-analyze/2";
 
 /// How many cost sites the table shows per procedure.
 const SHOWN: usize = 5;
@@ -72,7 +75,7 @@ pub fn procs(
         .map(|(p, name)| {
             let own = at.own.get(p).copied().unwrap_or_default();
             let inclusive = at.inclusive.get(p).copied().unwrap_or_default();
-            let given = e.cmos_ops.filter(|_| p.is_none());
+            let given = e.given().filter(|_| p.is_none());
             let figure = match l.stopped {
                 Some(s) => Err(format!(
                     "the run stopped ({}): a part of a run is not a measurement",
@@ -82,7 +85,7 @@ pub fn procs(
             };
             let sites = match &figure {
                 Ok(f) if tier(f).is_some_and(|t| t.0 != Tier::A) => {
-                    sites(at, &a.texts, *p, ps, f.n_cmos).unwrap_or_default()
+                    sites(at, &a.texts, *p, ps, (f.n_cmos, f.reference)).unwrap_or_default()
                 }
                 _ => Vec::new(),
             };
@@ -124,6 +127,15 @@ fn share(s: &CostSite, f: &Estimate) -> f64 {
     s.cost.at[0].ratio.hi / f.at[0].ratio.hi
 }
 
+/// Where main's N_CMOS comes from: its JSON name and its text.
+fn cmos(e: &EnergyOpts) -> (&'static str, &'static str) {
+    match (&e.cmos_rv32, e.cmos_ops) {
+        (Some(_), _) => ("measured", crate::profile_cmos::MEASURED),
+        (None, Some(_)) => ("given", "given (--cmos-ops)"),
+        (None, None) => ("forward", "its forward count"),
+    }
+}
+
 /// The analysis as a table.
 pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
     let p = &a.profile;
@@ -132,8 +144,9 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         None => p.file.clone(),
     };
     let mut o = format!(
-        "analysis of {what}: {UNCALIBRATED} (every figure, until the simulation gate #23 closes; #24)\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nerasure sites: none ({BURN_REASON})\n",
-        a.lines_of
+        "analysis of {what}: {UNCALIBRATED} (every figure, until the simulation gate #23 closes; #24)\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nN_CMOS of main: {}\nerasure sites: none ({BURN_REASON})\n",
+        a.lines_of,
+        cmos(e).1
     );
     for (label, _, at, l) in levels(a) {
         o += &format!("{label}: totals {}\n", counts_text(&l.classes));
@@ -176,9 +189,12 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
                 carried.join(", ")
             );
             for s in pf.sites.iter().take(SHOWN) {
-                let text = a.texts.get(&s.line).map_or("", |l| l.text.as_str());
+                let l = a.texts.get(&s.line);
+                let text = l.map_or("", |l| l.text.as_str());
+                let rust = l.and_then(|l| l.rust.as_deref());
+                let rust = rust.map_or(String::new(), |r| format!(" ({r})"));
                 o += &format!(
-                    "    site line {} `{text}`: {} {:.0}% ({})\n",
+                    "    site line {}{rust} `{text}`: {} {:.0}% ({})\n",
                     s.line,
                     s.kind,
                     100.0 * share(s, f),
@@ -223,9 +239,11 @@ fn proc_json(a: &Analysis, pf: &ProcFigure) -> String {
                     .iter()
                     .map(|x| format!("{{\"eta\":{},\"ratio\":[{},{}]}}", x.eta, x.ratio.lo, x.ratio.hi))
                     .collect();
-                let text = a.texts.get(&s.line).map_or("", |l| l.text.as_str());
+                let l = a.texts.get(&s.line);
+                let text = l.map_or("", |l| l.text.as_str());
+                let rust = l.and_then(|l| l.rust.as_deref()).map_or("null".into(), string);
                 format!(
-                    "{{\"line\":{},\"text\":{},\"kind\":{},\"counts\":{},\"cost\":[{}],\"share\":{}}}",
+                    "{{\"line\":{},\"text\":{},\"rust\":{rust},\"kind\":{},\"counts\":{},\"cost\":[{}],\"share\":{}}}",
                     s.line,
                     string(text),
                     string(s.kind),
@@ -269,12 +287,13 @@ pub fn json(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         })
         .collect();
     format!(
-        "{{\"schema\":{},\"calibration\":{},\"file\":{},\"lift\":{},\"params\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
+        "{{\"schema\":{},\"calibration\":{},\"file\":{},\"lift\":{},\"params\":{},\"cmos\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
         string(SCHEMA),
         string(UNCALIBRATED),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_string(), string),
         string(file),
+        string(cmos(e).0),
         string(&a.lines_of),
         string(BURN_REASON),
         lv.join(",\n")

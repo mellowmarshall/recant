@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// Why `profile --energy --lift` needs `--cmos-ops`: the default N_CMOS
 /// (crates/recant-energy/src/lib.rs) is known to be wrong for lifted code.
-pub const LIFT_NEEDS_CMOS_OPS: &str = "an energy figure (`profile --energy`, `analyze`) with `--lift` needs `--cmos-ops N`: a lifted program's forward count is not the CMOS program's operation count (lifted ChaCha has 158 forward operations for the round's 12, #142 stage 2), so the CMOS count must be given";
+pub const LIFT_NEEDS_CMOS_OPS: &str = "an energy figure (`profile --energy`, `analyze`) with `--lift` needs `--cmos-rv32 CRATE.rs` (the count measured on RV32IM) or `--cmos-ops N`: a lifted program's forward count is not the CMOS program's operation count (lifted ChaCha has 158 forward operations for the round's 12, #142 stage 2), so the CMOS count must be measured or given";
 
 /// What a usage error message ends with.
 pub const HINT: &str = "(`recant --help` prints the usage)";
@@ -26,9 +26,10 @@ pub fn usage() -> String {
                      [--fuel N] [--budget N] [--steps N] [--opt]
   recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
-                      [--energy [--params PARAMS] [--cmos-ops N]]
+                      [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
   recant analyze FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
-                      [--steps N] [--json] [--params PARAMS] [--cmos-ops N]
+                      [--steps N] [--json] [--params PARAMS]
+                      [--cmos-ops N | --cmos-rv32 CRATE.rs]
   recant --help
 
   After `--` every argument is a file; `-` is a file named `-`.
@@ -57,8 +58,12 @@ pub fn usage() -> String {
              states the model; src/profile_energy.rs the --json schema)
   --params P --energy, analyze: the parameter set file (default {STAGE1_PATH})
   --cmos-ops N --energy, analyze: the CMOS program's operation count (default: the forward count
-             of each level; analyze: main's); required with --lift, whose forward count is not
-             the CMOS count
+             of each level; analyze: main's); with --lift, this or --cmos-rv32 is required:
+             a lifted forward count is not the CMOS count
+  --cmos-rv32 C --energy, analyze, with --lift: N_CMOS measured, the instructions F retires
+             on RV32IM (Baseline A's PicoRV32 in Icarus Verilog), F built from the crate root
+             C.rs that FILE was made from (crates/recant-baseline/src/kernel.rs states the
+             method and its limits); a function it cannot count is refused, with no figure
   --store    the start store, one word (decimal or 0x hex) per variable (default all 0)
   --backward run the inverse program (from a final store back to the start)
   --engine   mir: the R-MIR interpreter (default); emu: the compiled program on recant-emu
@@ -175,6 +180,21 @@ pub struct EnergyOpts {
     /// The CMOS program's operation count; `None` is each level's forward
     /// count.
     pub cmos_ops: Option<u64>,
+    /// The crate root to measure the lifted function's count from
+    /// (`--cmos-rv32`, `crate::profile_cmos`); it fills `cmos_ops`.
+    pub cmos_rv32: Option<String>,
+}
+
+impl EnergyOpts {
+    /// The reference count and where it comes from: measured with
+    /// `--cmos-rv32`, else given with `--cmos-ops`; `None`: neither.
+    pub fn given(&self) -> Option<(u64, recant_energy::Reference)> {
+        let from = match self.cmos_rv32 {
+            Some(_) => recant_energy::Reference::Measured,
+            None => recant_energy::Reference::Given,
+        };
+        self.cmos_ops.map(|n| (n, from))
+    }
 }
 
 /// The flags each command takes; those that take a value end in `=`.
@@ -194,6 +214,7 @@ fn flags(cmd: &str) -> &'static [&'static str] {
             "--energy",
             "--params=",
             "--cmos-ops=",
+            "--cmos-rv32=",
         ],
         "analyze" => &[
             "--lift=",
@@ -204,6 +225,7 @@ fn flags(cmd: &str) -> &'static [&'static str] {
             "--json",
             "--params=",
             "--cmos-ops=",
+            "--cmos-rv32=",
         ],
         _ => &[
             "--opt",
@@ -299,7 +321,8 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         "profile"
             if get("--energy").is_some()
                 && get("--lift").is_some()
-                && get("--cmos-ops").is_none() =>
+                && get("--cmos-ops").is_none()
+                && get("--cmos-rv32").is_none() =>
         {
             return Err(LIFT_NEEDS_CMOS_OPS.into());
         }
@@ -311,7 +334,11 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             json: get("--json").is_some(),
             energy: energy_opts(&val, get("--energy").is_some())?,
         },
-        "analyze" if get("--lift").is_some() && get("--cmos-ops").is_none() => {
+        "analyze"
+            if get("--lift").is_some()
+                && get("--cmos-ops").is_none()
+                && get("--cmos-rv32").is_none() =>
+        {
             return Err(LIFT_NEEDS_CMOS_OPS.into());
         }
         "analyze" => Cmd::Analyze {
@@ -322,6 +349,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             energy: energy_opts(&val, true)?.unwrap_or(EnergyOpts {
                 params: None,
                 cmos_ops: None,
+                cmos_rv32: None,
             }),
         },
         _ => Cmd::Run {
@@ -338,10 +366,18 @@ fn energy_opts<'a>(
     val: &impl Fn(&str) -> Option<&'a str>,
     energy: bool,
 ) -> Result<Option<EnergyOpts>, String> {
-    for f in ["--params", "--cmos-ops"] {
+    for f in ["--params", "--cmos-ops", "--cmos-rv32"] {
         if val(f).is_some() && !energy {
             return Err(format!("`{f}` is for --energy"));
         }
+    }
+    if val("--cmos-rv32").is_some() && val("--cmos-ops").is_some() {
+        return Err(
+            "`--cmos-rv32` and `--cmos-ops` together: N_CMOS is measured or given, not both".into(),
+        );
+    }
+    if val("--cmos-rv32").is_some() && val("--lift").is_none() {
+        return Err("`--cmos-rv32` measures a lifted function: it needs `--lift`".into());
     }
     let cmos_ops = match val("--cmos-ops").map(word).transpose() {
         Ok(Some(0)) => {
@@ -353,6 +389,7 @@ fn energy_opts<'a>(
     Ok(energy.then(|| EnergyOpts {
         params: val("--params").map(String::from),
         cmos_ops: cmos_ops.map(u64::from),
+        cmos_rv32: val("--cmos-rv32").map(String::from),
     }))
 }
 

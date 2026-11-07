@@ -18,6 +18,7 @@ use crate::cfg::Cfg;
 use crate::error::Error;
 use crate::llvm::{Function, Inst, Op, Operand, Term};
 use crate::ops::{self, Arg};
+use crate::position::Positions;
 use crate::relation::{Path, Top};
 use recant_syntax::ast::{Expr, ExprKind, Name, Stmt, StmtKind, UpdateOp};
 use recant_syntax::span::Span;
@@ -87,6 +88,10 @@ pub struct Walk<'f> {
     /// The unrolled loops' header copies: each block's LLVM header and
     /// iteration (`crate::unroll`).
     pub(crate) iterations: HashMap<String, (String, usize)>,
+    /// The span of each line of the IR (`crate::position`).
+    pub(crate) at: &'f Positions,
+    /// The line of the `ret` the walk reached.
+    pub(crate) ret_line: usize,
 }
 
 /// `x op= e`.
@@ -145,6 +150,8 @@ impl<'f> Walk<'f> {
             tops: Vec::new(),
             retry: std::cell::Cell::new(None),
             iterations: HashMap::new(),
+            at: &crate::position::NONE,
+            ret_line: 0,
         }
     }
 
@@ -266,30 +273,35 @@ impl<'f> Walk<'f> {
             }
             let blk = &self.f.blocks[cur];
             if let Some((head, j)) = self.iterations.get(&blk.label).cloned() {
-                out.push(self.mark(head, j));
+                let first = blk.phis.first().map(|p| p.line);
+                let first = first.or(blk.insts.first().map(|i| i.line));
+                let s = self.mark(head, j);
+                out.push(self.at.place(s, first.unwrap_or(blk.term_line)));
             }
             for (i, inst) in blk.insts.iter().enumerate() {
                 self.rules
                     .insert(inst.name.clone(), crate::rules::name(&inst.op));
                 if let Some((x, op, e)) = self.straight(cur, i)? {
-                    out.push(update(op, &x, e));
+                    out.push(self.at.place(update(op, &x, e), inst.line));
                     self.var_of.insert(inst.name.clone(), x.clone());
                     self.path.wrote(&x, &inst.name);
                     self.env.insert(inst.name.clone(), Bind::Var(x));
                     continue;
                 }
                 let v = self.var_for(&inst.name, Role::Value);
+                let n = out.len();
                 match &inst.op {
                     Op::Div(d, a, b) => out.extend(self.divide(*d, inst.width, (a, b), &v)?),
                     _ => out.push(update(UpdateOp::Xor, &v, self.expr(inst, None)?)),
                 }
+                self.at.place_all(&mut out[n..], inst.line);
                 self.path.wrote(&v, &inst.name);
                 self.env.insert(inst.name.clone(), Bind::Var(v));
             }
             match &blk.term {
                 Term::Stop => {
                     let s = self.var_for("stop", Role::Stop);
-                    out.push(crate::rules::stop(&s));
+                    out.push(self.at.place(crate::rules::stop(&s), blk.term_line));
                     self.path.dead();
                     return Ok(out);
                 }
@@ -300,6 +312,7 @@ impl<'f> Walk<'f> {
                     }
                     let reads = vs.iter().map(|v| self.read(v, None).map(|a| a.e));
                     self.ret = Some(reads.collect::<Result<_, _>>()?);
+                    self.ret_line = blk.term_line;
                     return Ok(out);
                 }
                 Term::Br(t) => {
@@ -317,7 +330,9 @@ impl<'f> Walk<'f> {
                         Operand::Local(n) => Some(n.clone()),
                         _ => None,
                     };
+                    let n = out.len();
                     let c = self.cond(c, &mut out)?;
+                    self.at.place_all(&mut out[n..], blk.term_line);
                     let before = self.path.clone();
                     let (mut arms, mut ends) = (Vec::new(), Vec::new());
                     for (s, taken) in [(t, true), (f, false)] {
@@ -333,12 +348,13 @@ impl<'f> Walk<'f> {
                     self.path = before.join(&ends[0], &ends[1]);
                     let f_arm = arms.pop().unwrap_or_default();
                     let t_arm = arms.pop().unwrap_or_default();
-                    out.push(stmt(StmtKind::If {
+                    let s = stmt(StmtKind::If {
                         c: c.clone(),
                         t: t_arm,
                         f: f_arm,
                         d: c,
-                    }));
+                    });
+                    out.push(self.at.place(s, blk.term_line));
                     cur = join;
                 }
             }
@@ -419,7 +435,7 @@ impl<'f> Walk<'f> {
             let v = self.var_for(&p.name, role);
             let e = self.read(o, None)?;
             if e.k != Some(0) {
-                out.push(update(UpdateOp::Xor, &v, e.e));
+                out.push(self.at.place(update(UpdateOp::Xor, &v, e.e), p.line));
             }
             self.path.wrote(&v, &p.name);
             self.env.insert(p.name.clone(), Bind::Var(v));

@@ -47,9 +47,11 @@
 //! ranked by the high end of their cost at the set's lowest η, and each
 //! is named by the class with the largest part ([`kind`]). Erasure sites
 //! are not available: no program can burn until #93 part B
-//! ([`crate::profile::BURN_REASON`]). A lifted program's lines are those
-//! of its printed form (`recant_syntax::print`), each shown with its
-//! text: the lifter keeps no LLVM line on its statements yet.
+//! ([`crate::profile::BURN_REASON`]). A lifted program's lines are the
+//! `.ll` lines of the LLVM instructions its statements come from, each
+//! with its text and, when the IR has debug info, its Rust file and
+//! line (`recant_lift::position` states which statement carries which
+//! line); a step of a statement built from no instruction has no line.
 
 use crate::analyze_sites::{Lines, PcSites};
 use crate::args::{EnergyOpts, RunOpts};
@@ -58,7 +60,7 @@ use crate::profile::{CLASSES, Class, Profile, watched};
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
 use recant_backend::Compiled;
-use recant_energy::{Estimate, Params};
+use recant_energy::{Estimate, Params, Reference};
 use recant_mir::interp::Seen;
 use recant_mir::ir::Module;
 use recant_mir::lower::Form;
@@ -100,6 +102,7 @@ impl Attribution {
 /// The watcher that attributes both runs' steps.
 struct Analyzer {
     lines: Lines,
+    ll: String,
     rmir: Attribution,
     pisa: Attribution,
     chain: Vec<ProcId>,
@@ -116,7 +119,7 @@ impl Watch for Analyzer {
 
     fn start(&mut self, m: &Module, lifted: Option<&Program>) {
         match lifted {
-            Some(p) => self.lines = Lines::printed(p, m),
+            Some(p) => self.lines = Lines::lifted(p, m, &self.ll),
             None => self.lines.check(m),
         }
     }
@@ -141,6 +144,10 @@ pub struct SrcLine {
     pub text: String,
     /// The form it holds (its control form, when it has one).
     pub form: Option<Form>,
+    /// A lifted line's Rust source position, from its debug info
+    /// (`recant_lift::position`; `None` without debug info, and for
+    /// native code).
+    pub rust: Option<String>,
 }
 
 /// An analysis: the profile and its attribution at both levels.
@@ -167,8 +174,13 @@ pub fn analyze(file: &str, lift: Option<&str>, o: &RunOpts) -> Result<(Analysis,
         Some(_) => Lines::empty(),
         None => Lines::native(&src).map_err(|e| fail(Exit::Internal, format!("{file}: {e}")))?,
     };
+    let ll = match lift {
+        Some(_) => src.clone(),
+        None => String::new(),
+    };
     let mut a = Analyzer {
         lines,
+        ll,
         rmir: Attribution::default(),
         pisa: Attribution::default(),
         chain: Vec::new(),
@@ -177,11 +189,13 @@ pub fn analyze(file: &str, lift: Option<&str>, o: &RunOpts) -> Result<(Analysis,
     let (profile, exit) = watched(file, lift, o, false, &mut a)?;
     let names = a.lines.names();
     let used = a.rmir.lines.keys().chain(a.pisa.lines.keys());
+    let debug = recant_lift::position::Debug::of(&a.ll);
     let texts = used
         .map(|(_, l)| {
             let line = SrcLine {
                 text: a.lines.text(*l),
                 form: a.lines.form(*l),
+                rust: debug.rust_line(*l as usize).map(|r| r.to_string()),
             };
             (*l, line)
         })
@@ -193,7 +207,7 @@ pub fn analyze(file: &str, lift: Option<&str>, o: &RunOpts) -> Result<(Analysis,
         ));
     }
     let lines_of = match lift {
-        Some(f) => format!("the printed lifted program of {f}"),
+        Some(f) => format!("{file}, the LLVM lines of {f}"),
         None => file.to_string(),
     };
     let an = Analysis {
@@ -246,7 +260,11 @@ pub fn tier(e: &Estimate) -> Option<(Tier, f64, f64)> {
 
 /// recant-energy's estimate of `cs` against `n_cmos` (`None`: their own
 /// forward count).
-pub fn estimate(p: &Params, cs: &Counts, n_cmos: Option<u64>) -> Result<Estimate, String> {
+pub fn estimate(
+    p: &Params,
+    cs: &Counts,
+    n_cmos: Option<(u64, Reference)>,
+) -> Result<Estimate, String> {
     let counts: Vec<(&str, u64)> = CLASSES.iter().map(|(c, n)| (*n, cs[*c as usize])).collect();
     recant_energy::estimate(p, &counts, CLASSES[Class::Forward as usize].1, n_cmos)
 }
@@ -291,7 +309,7 @@ pub fn sites(
     texts: &BTreeMap<u32, SrcLine>,
     p: ProcId,
     ps: &Params,
-    n_cmos: u64,
+    n_cmos: (u64, Reference),
 ) -> Result<Vec<CostSite>, String> {
     let mut out = Vec::new();
     for ((q, line), cs) in at.lines.range((p, 0)..=(p, u32::MAX)) {

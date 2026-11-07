@@ -23,6 +23,7 @@ includes it).
 | `bound` | The bound the lifter states on a loop it unrolls |
 | `relation` | The relation the lifter states at each loop's top |
 | `embed` | The store, compute–copy–uncompute, the lowering to R-MIR, the costs |
+| `position` | Each statement's LLVM line (its span in the `.ll`) and the Rust line from debug info |
 | `error` | Why a function does not lift |
 
 `lift(ir, name)` finds `name` (a symbol, or a Rust path such as

@@ -13,9 +13,15 @@ use crate::llvm::{Block, Function, Inst, Operand, Phi, Term};
 fn symbol<'l>(l: &'l str, name: &str) -> Option<&'l str> {
     let at = l.find(" @")? + 2;
     let raw = &l[at..at + l[at..].find('(')?];
-    let sym = raw.trim_matches('"');
+    names(raw.trim_matches('"'), name).then_some(raw)
+}
+
+/// Is `sym` the symbol of function `name`: `name` itself, or for a Rust
+/// path its legacy or v0 mangling ([`symbol`])? The CMOS count finds a
+/// function's code in an ELF by it (recant-baseline's `kernel`).
+pub fn names(sym: &str, name: &str) -> bool {
     if sym == name {
-        return Some(raw);
+        return true;
     }
     let segs: Vec<&str> = name.split("::").collect();
     let path: String = segs.iter().map(|s| format!("{}{s}", s.len())).collect();
@@ -39,7 +45,7 @@ fn symbol<'l>(l: &'l str, name: &str) -> Option<&'l str> {
                     .map_or(r, |(_, r)| r)
             })
             .is_some_and(|r| r == path);
-    (legacy || v0).then_some(raw)
+    legacy || v0
 }
 
 /// Read function `name` of the IR text `ir`: a symbol, or a Rust path
@@ -145,6 +151,7 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
     let panics = crate::panic::guard(&mut blocks, &panics, &|l, m| r.unsupported(l, m))?;
     Ok(Function {
         name: name.to_string(),
+        line: start + 1,
         params,
         rets,
         blocks,

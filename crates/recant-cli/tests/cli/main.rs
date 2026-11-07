@@ -6,6 +6,7 @@
 //! (`budgets`).
 
 mod analyze;
+mod analyze_lifted;
 mod budgets;
 mod diagnostics;
 mod energy;

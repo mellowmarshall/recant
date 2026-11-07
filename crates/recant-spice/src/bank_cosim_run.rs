@@ -134,7 +134,7 @@ fn through(dir: &Path, jobs: Vec<Job<'_>>) -> Result<Vec<(Outcome, Table)>, Stri
         let path = dir.join(format!("{}.bin", j.key));
         let hit = wire::load(&path, &j.names);
         if hit.is_none() {
-            todo.push((i, path, j.cols, j.run));
+            todo.push((i, path, j.cols, j.names, j.run));
         }
         out.push(hit);
     }
@@ -144,8 +144,10 @@ fn through(dir: &Path, jobs: Vec<Job<'_>>) -> Result<Vec<(Outcome, Table)>, Stri
         if batch.is_empty() {
             break;
         }
-        let (meta, runs): (Vec<_>, Vec<_>) =
-            batch.into_iter().map(|(i, p, c, r)| ((i, p, c), r)).unzip();
+        let (meta, runs): (Vec<_>, Vec<_>) = batch
+            .into_iter()
+            .map(|(i, p, c, n, r)| ((i, p, c, n), r))
+            .unzip();
         let done: Vec<Result<(Outcome, Table), String>> = std::thread::scope(|s| {
             let hs: Vec<_> = runs
                 .into_iter()
@@ -155,15 +157,13 @@ fn through(dir: &Path, jobs: Vec<Job<'_>>) -> Result<Vec<(Outcome, Table)>, Stri
                 .map(|h| h.join().expect("a run thread"))
                 .collect()
         });
-        for ((i, path, cols), r) in meta.into_iter().zip(done) {
+        for ((i, path, cols, names), r) in meta.into_iter().zip(done) {
             let (o, tab) = r?;
-            wire::save(&path, &wire::encode(&o, &tab, &cols)?)?;
-            let kept: Table = cols
-                .iter()
-                .filter_map(|c| tab.get_key_value(c))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            out[i] = Some((o, kept));
+            let bytes = wire::encode(&o, &tab, &cols)?;
+            wire::save(&path, &bytes)?;
+            // the analysis reads what the store holds, new or stored, so a
+            // drive built from it (and the deck it goes into) is the same
+            out[i] = wire::decode(&bytes, &names);
         }
     }
     Ok(out.into_iter().map(|x| x.expect("every job ran")).collect())

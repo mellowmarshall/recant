@@ -197,6 +197,46 @@ impl Layout {
             .filter(move |(l, _)| *l == layer)
             .map(|(_, r)| r)
     }
+
+    /// The pairs of rectangles on `layer` closer than `sp` allows (touching
+    /// pairs are one polygon and are not checked): the router's spacing
+    /// model run over the drawn cell. The ORFS deck does not check M1
+    /// spacing between short edges (its M1 space checks drop every marker
+    /// that touches an edge of 36 nm or less), so this is the check that
+    /// can fail on the generator's M1.
+    pub fn clashes(&self, layer: Layer, sp: &Spacing) -> Vec<(Rect, Rect)> {
+        let on: Vec<&Rect> = self.on(layer).collect();
+        let mut out = Vec::new();
+        for (i, a) in on.iter().enumerate() {
+            for b in &on[i + 1..] {
+                if sp.clash(a, b) {
+                    out.push((**a, **b));
+                }
+            }
+        }
+        out
+    }
+
+    /// `n` copies abutted left to right, one cell width apart (a placed
+    /// row, flat, for the abutment check), with the first copy's labels.
+    pub fn row(&self, n: usize) -> Layout {
+        let mut out = Layout {
+            name: format!("{}_x{n}", self.name),
+            labels: self.labels.clone(),
+            width: n as i64 * self.width,
+            height: self.height,
+            ..Layout::default()
+        };
+        for k in 0..n as i64 {
+            let dx = k * self.width;
+            out.rects.extend(
+                self.rects
+                    .iter()
+                    .map(|(l, r)| (*l, Rect::new(r.x0 + dx, r.y0, r.x1 + dx, r.y1))),
+            );
+        }
+        out
+    }
 }
 
 #[cfg(test)]

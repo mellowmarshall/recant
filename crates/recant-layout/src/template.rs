@@ -15,10 +15,28 @@
 //!   the cut.
 //! - Nets run on the M2 tracks of the row (`m2_track_offset`,
 //!   `m2_track_pitch`), one track segment per net.
+//!
+//! Two stacks ([`Stack`]): **tall** cells (1–3 rows, VSS at the bottom,
+//! VDD at the top, the PMOS band in the top row) are for characterization;
+//! they do not fit ASAP7 rows. **Placed** cells are 2 rows, VSS–VDD–VSS
+//! as two abutting ASAP7 rows (the upper row flipped): the NMOS band in the
+//! lower row, the PMOS band in the upper row next to VDD (the same fin as
+//! in the lower row, mirrored), well and selects as the rows' own. Their
+//! gate contacts sit below the VDD tie's LISD or above the PMOS band.
 
 use crate::place::Row;
 use crate::rules::Rules;
+use crate::schematic::{VDD, VSS};
 use crate::shapes::Rect;
+
+/// How a cell's rows stack (module notes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Stack {
+    /// VSS at the bottom, VDD at the top, 1–3 rows.
+    Tall,
+    /// VSS–VDD–VSS, 2 rows: fits two abutting ASAP7 rows.
+    Placed,
+}
 
 /// Which side of a gate its contact's V0 sits on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -71,22 +89,102 @@ pub struct Template {
     /// PMOS band moves to the top row, and the gate band between them
     /// grows.
     pub rows: i64,
+    /// The stack.
+    pub stack: Stack,
 }
 
 impl Template {
-    /// The template of `r`, `rows` rows tall.
+    /// The tall template of `r`, `rows` rows tall.
     pub fn new(r: &Rules, rows: i64) -> Template {
-        Template { r: r.clone(), rows }
+        Template {
+            r: r.clone(),
+            rows,
+            stack: Stack::Tall,
+        }
+    }
+
+    /// The placed (VSS–VDD–VSS) template of `r`.
+    pub fn placed(r: &Rules) -> Template {
+        Template {
+            r: r.clone(),
+            rows: 2,
+            stack: Stack::Placed,
+        }
+    }
+
+    /// The M1 rails: (centre y, net).
+    pub fn rails(&self) -> Vec<(i64, &'static str)> {
+        match self.stack {
+            Stack::Tall => vec![(0, VSS), (self.height(), VDD)],
+            Stack::Placed => vec![(0, VSS), (self.r.row_height, VDD), (self.height(), VSS)],
+        }
+    }
+
+    /// The rail nets on more than one rail, each with its rail count (a
+    /// placed cell's two VSS rails: one pin, joined by the power grid
+    /// where the cell is placed); LVS takes exactly these
+    /// ([`crate::klayout::Tools::lvs`]). Empty for a tall cell.
+    pub fn must_connect(&self) -> Vec<(String, usize)> {
+        let rails = self.rails();
+        let mut out: Vec<(String, usize)> = Vec::new();
+        for (_, net) in &rails {
+            let n = rails.iter().filter(|(_, m)| m == net).count();
+            if n > 1 && !out.iter().any(|(m, _)| m == net) {
+                out.push((net.to_string(), n));
+            }
+        }
+        out
+    }
+
+    /// The rail a row's supply regions tie to: its centre y.
+    pub fn tie_y(&self, row: Row) -> i64 {
+        match (row, self.stack) {
+            (Row::N, _) => 0,
+            (Row::P, Stack::Tall) => self.height(),
+            (Row::P, Stack::Placed) => self.r.row_height,
+        }
+    }
+
+    /// The PMOS select and well span `[lo, hi)`; NSELECT covers the rest.
+    pub fn p_span(&self) -> (i64, i64) {
+        let s = self.r.select_split;
+        match self.stack {
+            Stack::Tall => (self.rows * s, self.height()),
+            Stack::Placed => (s, self.height() - s),
+        }
+    }
+
+    /// The LISD of a rail tie reaches this far past the tie's V0 centre
+    /// (V0.LISD.EN.2).
+    pub fn tie_reach(&self) -> i64 {
+        self.r.v0_w / 2 + self.r.v0_lisd_enc
+    }
+
+    /// The vertical span between the NMOS band and the nearest LISD above
+    /// it (the PMOS band, or a placed cell's VDD ties).
+    pub fn gate_band(&self) -> (i64, i64) {
+        let hi = match self.stack {
+            Stack::Tall => self.band(Row::P).0,
+            Stack::Placed => self.tie_y(Row::P) - self.tie_reach(),
+        };
+        (self.band(Row::N).1, hi)
+    }
+
+    /// A placed cell's LIG centres above the PMOS band (to the top row
+    /// edge's gate cut).
+    pub fn upper_lig(&self) -> Option<(i64, i64)> {
+        let r = &self.r;
+        (self.stack == Stack::Placed).then(|| {
+            (
+                self.band(Row::P).1 + r.lig_lisd_space + r.lig_w / 2,
+                self.height() - r.gcut_rail - r.lig_gcut_space - r.lig_w / 2,
+            )
+        })
     }
 
     /// Cell height.
     pub fn height(&self) -> i64 {
         self.rows * self.r.row_height
-    }
-
-    /// The boundary between the NMOS select and the PMOS select and well.
-    pub fn select_split(&self) -> i64 {
-        self.rows * self.r.select_split
     }
 
     /// The M2 track centres of the cell.
@@ -114,7 +212,11 @@ impl Template {
             Row::N => self.r.active_span(self.r.n_fin),
             Row::P => {
                 let per_row = self.r.row_height / self.r.fin_pitch;
-                self.r.active_span(self.r.p_fin + (self.rows - 1) * per_row)
+                let fin = match self.stack {
+                    Stack::Tall => self.r.p_fin + (self.rows - 1) * per_row,
+                    Stack::Placed => per_row + (per_row - 1 - self.r.p_fin),
+                };
+                self.r.active_span(fin)
             }
         }
     }
@@ -127,15 +229,17 @@ impl Template {
 
     /// The middle gate cut `[lo, hi)` (vertical).
     pub fn mid_cut(&self) -> (i64, i64) {
-        let m = (self.band(Row::N).1 + self.band(Row::P).0) / 2;
+        let (lo, hi) = self.gate_band();
+        let m = (lo + hi) / 2;
         (m - self.r.gcut_w / 2, m - self.r.gcut_w / 2 + self.r.gcut_w)
     }
 
     /// The allowed range of LIG centres on a stripe part.
     pub fn lig_range(&self, half: Half) -> (i64, i64) {
         let r = &self.r;
-        let lo = self.band(Row::N).1 + r.lig_lisd_space + r.lig_w / 2;
-        let hi = self.band(Row::P).0 - r.lig_lisd_space - r.lig_w / 2;
+        let (band_lo, band_hi) = self.gate_band();
+        let lo = band_lo + r.lig_lisd_space + r.lig_w / 2;
+        let hi = band_hi - r.lig_lisd_space - r.lig_w / 2;
         let (c0, c1) = self.mid_cut();
         match half {
             Half::Whole => (lo, hi),
@@ -170,7 +274,10 @@ impl Template {
         let (y_v0, lig) = match site {
             Site::Sd(row, _) => (self.band_centre(row), None),
             Site::Gate(c, half) => {
-                let (lo, hi) = self.lig_range(half);
+                let (lo, hi) = match self.upper_lig() {
+                    Some(up) if half != Half::N && y_track > self.band(Row::P).1 => up,
+                    _ => self.lig_range(half),
+                };
                 let y = y_track.clamp(lo, hi);
                 let g = self.x_gate(c);
                 let (gl, gr) = (g - r.gate_w / 2, g + r.gate_w / 2);
@@ -260,5 +367,25 @@ mod tests {
         let t2 = Template::new(&t.r, 2);
         assert_eq!(nm(t2.band(Row::P).0), 459.0);
         assert_eq!(t2.tracks().len(), 13);
+        // placed: the PMOS fin two fins above VDD (as two below it in the
+        // lower row), gate contacts below the VDD tie's LISD
+        let p = Template::placed(&t.r);
+        assert_eq!(nm(p.band(Row::P).0), 324.0);
+        let rh = p.r.row_height;
+        assert_eq!(p.band(Row::P).0 - rh, rh - t.band(Row::P).1);
+        assert_eq!(p.band(Row::P).1 - rh, rh - t.band(Row::P).0);
+        assert_eq!(p.rails().len(), 3);
+        let (_, hi) = p.lig_range(Half::Whole);
+        assert_eq!(nm(hi), 236.0);
+        assert_eq!(
+            p.p_span(),
+            (t.r.select_split, 2 * t.r.row_height - t.r.select_split)
+        );
+        assert_eq!(p.must_connect(), [("vss".to_string(), 2)]);
+        assert!(t2.must_connect().is_empty());
+        // the placed buffer: 8 CPP (6 device columns and 2 dummies), 2 rows
+        use recant_spice::{asap7::Flavor, s2lal::Cell};
+        let g = crate::generate_placed(&t.r, Cell::Buffer, Flavor::Sram).expect("placed");
+        assert_eq!((g.layout.width / t.r.cpp, g.layout.height), (8, 2 * rh));
     }
 }

@@ -28,6 +28,7 @@ pub mod postlayout;
 pub mod route;
 pub mod rules;
 pub mod schematic;
+pub mod search;
 pub mod shapes;
 pub mod template;
 
@@ -50,6 +51,8 @@ pub struct Generated {
     pub routing: route::Routing,
     /// Its height in rows.
     pub rows: i64,
+    /// Its stack (tall or placed).
+    pub stack: template::Stack,
     /// The placement.
     pub plan: place::Plan,
 }
@@ -60,10 +63,24 @@ impl Generated {
         gds::write(&self.layout, r.dbu)
     }
 
+    /// Its template.
+    pub fn template(&self, r: &Rules) -> Template {
+        match self.stack {
+            template::Stack::Tall => Template::new(r, self.rows),
+            template::Stack::Placed => Template::placed(r),
+        }
+    }
+
+    /// The rails LVS must accept on more than one net, each with its
+    /// count: its template's ([`Template::must_connect`]), not its labels.
+    pub fn must_connect(&self, r: &Rules) -> Vec<(String, usize)> {
+        self.template(r).must_connect()
+    }
+
     /// The schematic's devices where the layout puts them, for naming the
     /// extracted nets.
     pub fn sites(&self, r: &Rules) -> Vec<geometry::Site> {
-        let t = Template::new(r, self.rows);
+        let t = self.template(r);
         let mut out = Vec::new();
         for (row, nmos) in [(place::Row::N, true), (place::Row::P, false)] {
             for (c, d) in self.plan.row(row).iter().enumerate() {
@@ -110,11 +127,20 @@ pub fn generate(r: &Rules, cell: Cell, flavor: Flavor) -> Result<Generated, Stri
     Err(errors.join("; "))
 }
 
-/// Generate `cell` `rows` rows tall.
+/// Generate `cell` `rows` rows tall (a tall cell).
 pub fn generate_in(r: &Rules, cell: Cell, flavor: Flavor, rows: i64) -> Result<Generated, String> {
+    generate_on(Template::new(r, rows), cell, flavor)
+}
+
+/// Generate `cell` as a placed cell: VSS–VDD–VSS, two ASAP7 rows.
+pub fn generate_placed(r: &Rules, cell: Cell, flavor: Flavor) -> Result<Generated, String> {
+    generate_on(Template::placed(r), cell, flavor)
+}
+
+fn generate_on(t: Template, cell: Cell, flavor: Flavor) -> Result<Generated, String> {
+    let r = &t.r;
     let schematic = Schematic::lal2(r, cell, flavor);
     let plan = place::place(&schematic, r.break_cols());
-    let t = Template::new(r, rows);
     let w = draw::width(&t, &plan);
     let routing = route::route(&t, &schematic, &plan, w)?;
     let layout = draw::draw(&t, &schematic, &plan, &routing);
@@ -122,7 +148,8 @@ pub fn generate_in(r: &Rules, cell: Cell, flavor: Flavor, rows: i64) -> Result<G
         schematic,
         layout,
         routing,
-        rows,
+        rows: t.rows,
+        stack: t.stack,
         plan,
     })
 }
@@ -130,6 +157,7 @@ pub fn generate_in(r: &Rules, cell: Cell, flavor: Flavor, rows: i64) -> Result<G
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shapes::{Rect, Spacing};
 
     /// The generated geometry follows the rule file: change the gate pitch
     /// and the fin pitch, and every gate stripe and fin moves with them.
@@ -153,6 +181,51 @@ mod tests {
             }
             assert_eq!(g.layout.height, g.rows * r.row_height);
         }
+    }
+
+    /// The AND routes in 2 rows (the 5-track search finds it; 8 tracks
+    /// alone does not).
+    #[test]
+    fn and_routes_in_two_rows() {
+        let r = Rules::asap7();
+        let g = generate(&r, Cell::And, Flavor::Sram).expect("and");
+        assert_eq!((g.rows, g.layout.width / r.cpp), (2, 16));
+    }
+
+    /// The drawn M1 of the generated cells keeps the router's spacing
+    /// model (the check the ORFS deck cannot make), and the check fails on
+    /// two access strips one database unit closer than the long-edge
+    /// spacing.
+    #[test]
+    fn drawn_m1_keeps_its_spacing() {
+        let r = Rules::asap7();
+        let m1 = Spacing::m1(&r);
+        let cells = [
+            generate_in(&r, Cell::Buffer, Flavor::Sram, 2),
+            generate_in(&r, Cell::And, Flavor::Sram, 2),
+            generate_placed(&r, Cell::Buffer, Flavor::Sram),
+            generate_placed(&r, Cell::Inverter, Flavor::Sram),
+        ];
+        for g in cells {
+            let g = g.expect("cell");
+            assert_eq!(
+                g.layout.clashes(r.layers.m1, &m1),
+                [],
+                "{}",
+                g.schematic.name
+            );
+        }
+        let g = generate_in(&r, Cell::Buffer, Flavor::Sram, 2).expect("buffer");
+        let a = g.routing.accesses[0].shapes.m1;
+        assert!(a.h() > r.m1_long);
+        let beside = |gap: i64| {
+            let mut l = g.layout.clone();
+            l.rects.retain(|(y, _)| *y != r.layers.m1);
+            let b = Rect::new(a.x1 + gap, a.y0, a.x1 + gap + a.w(), a.y1);
+            l.rects.extend([(r.layers.m1, a), (r.layers.m1, b)]);
+            l.clashes(r.layers.m1, &m1).len()
+        };
+        assert_eq!((beside(r.m1_space), beside(r.m1_space - 1)), (0, 1));
     }
 
     #[test]

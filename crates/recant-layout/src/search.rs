@@ -1,0 +1,319 @@
+//! The routing search ([`crate::route`]): a depth-first search over every
+//! access of a net (its M2 track and, for a gate, its side), then the net's
+//! M2 segments and M3 bridge, then the next net; a net that does not fit
+//! backtracks into the earlier ones. It rejects any shape too close to
+//! another (the conservative spacing model of [`crate::shapes`]) or
+//! touching another net's shape on the same layer.
+//!
+//! The board keeps every placed shape with its net's index; a step undoes
+//! its shapes by truncating the board to a mark, so no step copies it.
+
+use std::collections::BTreeMap;
+
+use crate::route::{Access, Bridge};
+use crate::shapes::{Rect, Spacing};
+use crate::template::{AccessShapes, Side, Site, Template};
+
+/// The routed layers, in board order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lay {
+    /// Metal 1.
+    M1 = 0,
+    /// V0.
+    V0,
+    /// V1.
+    V1,
+    /// LIG.
+    Lig,
+    /// Metal 2.
+    M2,
+    /// V2.
+    V2,
+    /// Metal 3.
+    M3,
+}
+
+const LAYS: usize = 7;
+
+/// Shapes placed so far, per layer, each with its net's index.
+#[derive(Debug, Clone, Default)]
+pub struct Board {
+    on: [Vec<(usize, Rect)>; LAYS],
+}
+
+/// A board's size, to undo back to.
+type Mark = [usize; LAYS];
+
+impl Board {
+    /// Place `r` of net `net` on `l`.
+    pub fn put(&mut self, l: Lay, net: usize, r: Rect) {
+        self.on[l as usize].push((net, r));
+    }
+
+    fn mark(&self) -> Mark {
+        std::array::from_fn(|k| self.on[k].len())
+    }
+
+    fn undo(&mut self, m: &Mark) {
+        for (v, n) in self.on.iter_mut().zip(m) {
+            v.truncate(*n);
+        }
+    }
+
+    fn fits(&self, sp: &Models, l: Lay, net: usize, r: &Rect) -> bool {
+        let via = matches!(l, Lay::V0 | Lay::V1 | Lay::V2);
+        let model = &sp.0[l as usize];
+        self.on[l as usize].iter().all(|(n, o)| {
+            if o.touches(r) {
+                // a via touching another via is never wanted; metal and
+                // LIG may touch their own net only
+                !via && *n == net
+            } else {
+                !model.clash(o, r)
+            }
+        })
+    }
+
+    fn fits_access(&self, sp: &Models, net: usize, a: &AccessShapes) -> bool {
+        self.fits(sp, Lay::M1, net, &a.m1)
+            && self.fits(sp, Lay::V0, net, &a.v0)
+            && self.fits(sp, Lay::V1, net, &a.v1)
+            && a.lig.is_none_or(|g| self.fits(sp, Lay::Lig, net, &g))
+    }
+
+    fn add_access(&mut self, net: usize, a: &AccessShapes) {
+        self.put(Lay::M1, net, a.m1);
+        self.put(Lay::V0, net, a.v0);
+        self.put(Lay::V1, net, a.v1);
+        if let Some(g) = a.lig {
+            self.put(Lay::Lig, net, g);
+        }
+    }
+}
+
+/// The spacing model of each routed layer, in board order.
+pub struct Models([Spacing; LAYS]);
+
+impl Models {
+    /// The models of the template's rules.
+    pub fn new(t: &Template) -> Models {
+        let r = &t.r;
+        Models([
+            Spacing::m1(r),
+            Spacing::via(r.v0_space, r.v0_corner),
+            Spacing::via(r.v1_space, r.v1_corner),
+            Spacing::lig(r),
+            Spacing::m2(r),
+            Spacing::via(r.v2_space, r.v2_corner),
+            Spacing::m3(r),
+        ])
+    }
+}
+
+/// How a search runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mode {
+    /// How many of the nearest tracks an access tries.
+    pub tracks: usize,
+    /// The bound on placement attempts: past it the search gives up.
+    pub steps: usize,
+}
+
+/// One search over `nets` (each with its access sites; a net's index in
+/// the board is its position here).
+pub struct Search<'a> {
+    /// The template.
+    pub t: &'a Template,
+    /// The spacing models.
+    pub models: &'a Models,
+    /// The nets and their access sites.
+    pub nets: &'a [(String, Vec<Site>)],
+    /// The cell's M2 tracks.
+    pub tracks: Vec<i64>,
+    /// How it runs.
+    pub mode: Mode,
+    /// Placement attempts so far.
+    pub steps: usize,
+    /// The accesses placed.
+    pub accesses: Vec<Access>,
+    /// Each routed net's M2 segments.
+    pub segments: BTreeMap<String, Vec<Rect>>,
+    /// Each routed net's bridge.
+    pub bridges: BTreeMap<String, Bridge>,
+}
+
+impl Search<'_> {
+    /// Route net `i` and the nets after it on `board`.
+    pub fn net(&mut self, i: usize, board: &mut Board) -> bool {
+        let Some((_, sites)) = self.nets.get(i) else {
+            return true;
+        };
+        let start = self.accesses.len();
+        self.access(i, sites, start, board)
+    }
+
+    /// The tracks an access at `site` tries, nearest its own height first.
+    fn choices(&self, site: Site) -> Vec<i64> {
+        let natural = match site {
+            Site::Sd(row, _) => self.t.band_centre(row),
+            Site::Gate(_, h) => {
+                let (lo, hi) = self.t.lig_range(h);
+                (lo + hi) / 2
+            }
+        };
+        let mut order = self.tracks.clone();
+        order.sort_by_key(|y| (y - natural).abs());
+        order.truncate(self.mode.tracks);
+        order
+    }
+
+    /// Place access `accesses.len() - start` of net `i`, then the rest,
+    /// its M2 segments and bridge, then the next nets.
+    fn access(&mut self, i: usize, sites: &[Site], start: usize, board: &mut Board) -> bool {
+        self.steps += 1;
+        if self.steps > self.mode.steps {
+            return false;
+        }
+        let j = self.accesses.len() - start;
+        if j == sites.len() {
+            return self.finish(i, start, board);
+        }
+        let site = sites[j];
+        let sides: &[Side] = match site {
+            Site::Sd(..) => &[Side::Left],
+            Site::Gate(..) => &[Side::Left, Side::Right],
+        };
+        let nets = self.nets;
+        let net = &nets[i].0;
+        for y in self.choices(site) {
+            for &side in sides {
+                let shapes = self.t.access(site, side, y);
+                if !board.fits_access(self.models, i, &shapes) {
+                    continue;
+                }
+                let m = board.mark();
+                board.add_access(i, &shapes);
+                self.accesses.push(Access {
+                    net: net.clone(),
+                    site,
+                    side,
+                    shapes,
+                });
+                if self.access(i, sites, start, board) {
+                    return true;
+                }
+                self.accesses.pop();
+                board.undo(&m);
+                if self.steps > self.mode.steps {
+                    return false;
+                }
+            }
+        }
+        false
+    }
+
+    /// The M2 segments of net `i`'s accesses `start..`, joined by an M3
+    /// bridge when they use more than one track; then the next nets.
+    fn finish(&mut self, i: usize, start: usize, board: &mut Board) -> bool {
+        let r = &self.t.r;
+        let net = self.nets[i].0.clone();
+        let mut by_track: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for a in &self.accesses[start..] {
+            by_track.entry(a.track()).or_default().push(a.x());
+        }
+        let mut bridge_xs: Vec<Option<i64>> = vec![None];
+        if by_track.len() > 1 {
+            let xs: Vec<i64> = by_track.values().flatten().copied().collect();
+            let (lo, hi) = (
+                *xs.iter().min().unwrap_or(&0),
+                *xs.iter().max().unwrap_or(&0),
+            );
+            let mid = (lo + hi) / 2;
+            let mut cands: Vec<i64> = (0..)
+                .map(|k| r.m3_track_offset + k * r.m3_track_pitch)
+                .skip_while(|x| *x < lo - r.cpp)
+                .take_while(|x| *x <= hi + r.cpp)
+                .collect();
+            cands.sort_by_key(|x| (x - mid).abs());
+            bridge_xs = cands.into_iter().map(Some).collect();
+        }
+        for bx in bridge_xs {
+            let m = board.mark();
+            let mut segs = Vec::new();
+            let mut v2s = Vec::new();
+            let mut ok = true;
+            for (&y, xs) in &by_track {
+                let mut xs = xs.clone();
+                if let Some(bx) = bx {
+                    xs.push(bx);
+                    v2s.push(Rect::square(bx, y, r.v2_w));
+                }
+                let seg = self.t.track_segment(y, &xs);
+                if !board.fits(self.models, Lay::M2, i, &seg) {
+                    ok = false;
+                    break;
+                }
+                board.put(Lay::M2, i, seg);
+                segs.push(seg);
+            }
+            let m3 = bx.map(|bx| {
+                let (y0, y1) = (by_track.keys().min(), by_track.keys().max());
+                let (y0, y1) = (*y0.unwrap_or(&0), *y1.unwrap_or(&0));
+                let ext = r.v2_w / 2 + r.v2_m3_end;
+                Rect::new(bx - r.m3_w / 2, y0 - ext, bx + r.m3_w / 2, y1 + ext)
+            });
+            if let (true, Some(m3)) = (ok, m3) {
+                ok = board.fits(self.models, Lay::M3, i, &m3)
+                    && v2s.iter().all(|v| board.fits(self.models, Lay::V2, i, v));
+            }
+            if ok {
+                if let Some(m3) = m3 {
+                    board.put(Lay::M3, i, m3);
+                    for v in &v2s {
+                        board.put(Lay::V2, i, *v);
+                    }
+                    self.bridges.insert(
+                        net.clone(),
+                        Bridge {
+                            m3,
+                            v2: v2s.clone(),
+                        },
+                    );
+                }
+                self.segments.insert(net.clone(), segs);
+                if self.net(i + 1, board) {
+                    return true;
+                }
+                self.segments.remove(&net);
+                self.bridges.remove(&net);
+            }
+            board.undo(&m);
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Undoing to a mark restores the board exactly, on every layer.
+    #[test]
+    fn undo_restores_the_board() {
+        let mut b = Board::default();
+        b.put(Lay::M1, 0, Rect::new(0, 0, 10, 10));
+        b.put(Lay::V2, 1, Rect::new(5, 5, 7, 7));
+        let before = b.on.clone();
+        let m = b.mark();
+        b.put(Lay::M1, 2, Rect::new(20, 0, 30, 10));
+        for (k, l) in [Lay::V0, Lay::V1, Lay::Lig, Lay::M2, Lay::M3]
+            .into_iter()
+            .enumerate()
+        {
+            b.put(l, k, Rect::new(0, 0, 1, 1));
+        }
+        assert_ne!(b.on, before);
+        b.undo(&m);
+        assert_eq!(b.on, before);
+    }
+}

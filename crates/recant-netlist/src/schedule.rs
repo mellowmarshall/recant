@@ -1,0 +1,277 @@
+//! A [`Netlist`] scheduled into the latch-pair stages of
+//! [`recant_spice::lal2_chain`]: every gate a stage, every signal on its
+//! level, and the copies its readers need.
+//!
+//! **Levels.** A gate's level is one more than its latest input's (ASAP),
+//! so each stage is one tick after its inputs. An input enters (an ideal
+//! driver) one level before its first reader.
+//!
+//! **Copies.** A stage of level `r` reads each input `x` at level `r − 1`
+//! (forward gate) and its Bennett copy at level `r + 1` (reverse gate). So
+//! `x`, of level `L`, has an instance at every level its readers need.
+//! Let `M` be its latest reader's level. If every reader is at `L + 1`,
+//! the reverse gates read one copy at `L + 2`; otherwise `x` runs on as a
+//! chain of buffer stages at `L + 1 … M`, each reading the one below
+//! (forward) and the one above (reverse). The last instance, at `M + 1`,
+//! has no reader of its own: it is an ideal **end copy**, as the ideal
+//! copies of #20's slice. The outputs of both halves each carry one more
+//! stage load, the forward buffer of a reader.
+//!
+//! **Waves.** Every wave carries a vector, wave −1 too: a 2LAL gate whose
+//! input rests (both wires at 0) while its clock ramps passes the clock
+//! through both pass PMOS devices, so an empty wave is not a valid state.
+//! A signal of level `k` carries wave −2 at `t = 0` when `k > 10`, which a
+//! chain cannot state, so the deepest level is at most [`MAX_DEPTH`].
+
+use recant_spice::clocks::TICKS;
+use recant_spice::lal2_chain::{Chain, Kind, Load, Op, Signal};
+
+use crate::gates::{Bit, Gate, Half};
+use crate::netlist::Netlist;
+
+/// The deepest level a chain can start with (see the module notes).
+pub const MAX_DEPTH: isize = 10;
+
+/// The levels and copies of a netlist's live nodes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Schedule {
+    /// Whether each node is live (an output depends on it).
+    pub live: Vec<bool>,
+    /// Each node's level.
+    pub level: Vec<isize>,
+    /// Each node's latest reader's level (`None`: no reader).
+    pub last: Vec<Option<isize>>,
+}
+
+impl Schedule {
+    /// The instances of node `n` other than itself: `(level, end copy)`.
+    pub fn instances(&self, n: usize) -> Vec<(isize, bool)> {
+        let (l, Some(m)) = (self.level[n], self.last[n]) else {
+            return Vec::new();
+        };
+        let mut v: Vec<(isize, bool)> = if m >= l + 2 {
+            (l + 1..=m).map(|j| (j, false)).collect()
+        } else {
+            Vec::new()
+        };
+        v.push((m + 1, true));
+        v
+    }
+
+    /// The deepest level of any signal.
+    pub fn depth(&self) -> isize {
+        let n = self.level.len();
+        (0..n)
+            .filter(|&i| self.live[i])
+            .map(|i| self.last[i].map_or(self.level[i], |m| m + 1))
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// The signal name of node `n`'s instance at level `j` (its own level:
+/// the node).
+pub fn name(net: &Netlist, s: &Schedule, n: usize, j: isize) -> String {
+    let base = match net.graph.nodes[n].gate {
+        Gate::Input { var, bit } => format!("{}_{bit}", net.vars[var]),
+        Gate::Op { .. } => format!("g{n}"),
+    };
+    if j == s.level[n] {
+        format!("{base}_")
+    } else {
+        format!("{base}l{j}_")
+    }
+}
+
+/// The stage input reading bit `b` at level `j` (`~`: its complement).
+fn input(net: &Netlist, s: &Schedule, b: Bit, j: isize) -> String {
+    match b {
+        Bit::Node { id, inv } => format!("{}{}", if inv { "~" } else { "" }, name(net, s, id, j)),
+        Bit::Const(_) => unreachable!("gates read no constants"),
+    }
+}
+
+fn reads(net: &Netlist, n: usize) -> Vec<usize> {
+    match &net.graph.nodes[n].gate {
+        Gate::Op { ins, .. } => ins
+            .iter()
+            .filter_map(|b| match b {
+                Bit::Node { id, .. } => Some(*id),
+                Bit::Const(_) => None,
+            })
+            .collect(),
+        Gate::Input { .. } => Vec::new(),
+    }
+}
+
+/// The levels and copies of `net`.
+pub fn schedule(net: &Netlist) -> Schedule {
+    let nodes = &net.graph.nodes;
+    let live = net.graph.live(&net.outputs());
+    let mut level = vec![0isize; nodes.len()];
+    let mut last: Vec<Option<isize>> = vec![None; nodes.len()];
+    for n in (0..nodes.len()).filter(|&n| live[n]) {
+        if let Gate::Op { .. } = nodes[n].gate {
+            level[n] = 1 + reads(net, n).iter().map(|&i| level[i]).max().unwrap_or(0);
+            for i in reads(net, n) {
+                last[i] = Some(last[i].map_or(level[n], |m| m.max(level[n])));
+            }
+        }
+    }
+    for n in (0..nodes.len()).filter(|&n| live[n]) {
+        if let Gate::Input { .. } = nodes[n].gate {
+            let first = (0..nodes.len())
+                .filter(|&r| live[r] && reads(net, r).contains(&n))
+                .map(|r| level[r])
+                .min();
+            level[n] = first.map_or(0, |f| f - 1);
+        }
+    }
+    Schedule { live, level, last }
+}
+
+/// The units of `net` in each half: `(signal, half)` for every stage.
+pub fn halves(net: &Netlist, s: &Schedule) -> Vec<(String, Half)> {
+    let mut v = Vec::new();
+    for n in (0..net.graph.nodes.len()).filter(|&n| s.live[n]) {
+        let half = net.graph.nodes[n].half;
+        if let Gate::Op { .. } = net.graph.nodes[n].gate {
+            v.push((name(net, s, n, s.level[n]), half));
+        }
+        for (j, end) in s.instances(n) {
+            if !end {
+                v.push((name(net, s, n, j), half));
+            }
+        }
+    }
+    v
+}
+
+/// The signals of the gate outputs among `bits` (each node once).
+pub fn output_names(net: &Netlist, s: &Schedule, bits: &[Bit]) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for b in bits {
+        if let Bit::Node { id, .. } = *b
+            && matches!(net.graph.nodes[id].gate, Gate::Op { .. })
+        {
+            let x = name(net, s, id, s.level[id]);
+            if !v.contains(&x) {
+                v.push(x);
+            }
+        }
+    }
+    v
+}
+
+/// The chain of `net` over the waves `waves` (one store each, wave −1
+/// first), every output loaded.
+pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
+    let vals: Vec<Vec<bool>> = waves.iter().map(|x| net.values(x)).collect();
+    let values = |n: usize| -> Vec<Option<bool>> { vals.iter().map(|v| Some(v[n])).collect() };
+    let mut signals = Vec::new();
+    for n in (0..net.graph.nodes.len()).filter(|&n| s.live[n]) {
+        let l = s.level[n];
+        let kind = match &net.graph.nodes[n].gate {
+            Gate::Input { .. } => Kind::Driven,
+            Gate::Op { op, ins } => Kind::Stage {
+                op: *op,
+                fwd: ins.iter().map(|b| input(net, s, *b, l - 1)).collect(),
+                rev: ins.iter().map(|b| input(net, s, *b, l + 1)).collect(),
+                gated: None,
+            },
+        };
+        let mut push = |j: isize, kind: Kind| {
+            signals.push(Signal {
+                name: name(net, s, n, j),
+                level: j,
+                kind,
+                values: values(n),
+            });
+        };
+        push(l, kind);
+        for (j, end) in s.instances(n) {
+            let kind = if end {
+                Kind::Driven
+            } else {
+                Kind::Stage {
+                    op: Op::Buf,
+                    fwd: vec![name(net, s, n, j - 1)],
+                    rev: vec![name(net, s, n, j + 1)],
+                    gated: None,
+                }
+            };
+            push(j, kind);
+        }
+    }
+    signals.sort_by_key(|x| x.level);
+    let loads = output_names(net, s, &net.outputs())
+        .into_iter()
+        .map(|from| {
+            let lv = signals
+                .iter()
+                .find(|x| x.name == from)
+                .map_or(0, |x| x.level);
+            Load {
+                from,
+                ph: (lv + 1).rem_euclid(TICKS as isize) as usize,
+            }
+        })
+        .collect();
+    Chain {
+        signals,
+        loads,
+        extras: Vec::new(),
+        cycles: waves.len() - 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernels::{ADDER, KERNELS};
+    use crate::netlist::of_kernel;
+
+    /// Every kernel's chain follows the timing rule and the values (the
+    /// reverse gates read Bennett copies one level after the stage); the
+    /// adder's counts.
+    #[test]
+    fn the_chains_follow_the_timing_rule() {
+        let mut depths = Vec::new();
+        for k in KERNELS {
+            let (_, net) = of_kernel(&k).unwrap();
+            let s = schedule(&net);
+            depths.push(s.depth());
+            let c = chain(&net, &s, &(k.vectors)());
+            c.check().unwrap_or_else(|e| panic!("{}: {e}", k.name));
+            for x in &c.signals {
+                if let Kind::Stage { rev, .. } = &x.kind {
+                    for r in rev {
+                        let lv = c.get(r.trim_start_matches('~')).unwrap().level;
+                        assert_eq!(lv, x.level + 1, "{}: {} reads {r}", k.name, x.name);
+                    }
+                }
+            }
+        }
+        // the complex butterfly's two parts run side by side
+        assert_eq!(depths, [7, 9, 9]);
+        let (_, net) = of_kernel(&ADDER).unwrap();
+        let s = schedule(&net);
+        let c = chain(&net, &s, &(ADDER.vectors)());
+        let stages = c.signals.iter().filter(|x| x.kind != Kind::Driven).count();
+        assert_eq!(halves(&net, &s).len(), stages);
+        assert_eq!((c.signals.len() - stages, s.depth()), (32, 7));
+        // the 4 sum bits and the 4 bits of b again
+        assert_eq!(c.loads.len(), 8);
+        // a Bennett copy missing: a reverse gate reads its live input
+        let mut bad = c.clone();
+        let x = bad
+            .signals
+            .iter_mut()
+            .find(|x| matches!(&x.kind, Kind::Stage { op: Op::Mux, .. }))
+            .unwrap();
+        if let Kind::Stage { fwd, rev, .. } = &mut x.kind {
+            rev[0] = fwd[0].clone();
+        }
+        assert!(bad.check().unwrap_err().contains("reverse input"));
+    }
+}

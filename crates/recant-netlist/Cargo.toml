@@ -1,0 +1,16 @@
+[package]
+name = "recant-netlist"
+description = "Structural 2LAL netlists from R-MIR (#37): the bit-level expansion of a straight-line block of word updates and of its inverse, scheduled into the latch-pair chain deck of recant-spice, with a structural-Verilog form"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+recant-mir = { path = "../recant-mir" }
+recant-spice = { path = "../recant-spice" }
+recant-syntax = { path = "../recant-syntax" }
+
+[lints]
+workspace = true

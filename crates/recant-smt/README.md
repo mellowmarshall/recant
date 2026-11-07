@@ -426,7 +426,7 @@ is a cache hit after.
 
 **Built once per test binary (#194, #222).** The suite's accepted
 algorithms (`accepted()`), and each backend claim of the two `LARGE`
-ones (`suite.rs`): the suite test reads them, and each Tier 2 test of a
+ones (`algorithms.rs`): the suite test reads them, and each Tier 2 test of a
 `LARGE` claim compares that build with one of its own (two builds, as
 before). An algorithm's three claims are built at once, the `LARGE`
 ones first. The warm solver suite is bound by its CPU work, not by one

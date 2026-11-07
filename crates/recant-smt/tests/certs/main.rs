@@ -2,6 +2,11 @@
 //! run the solver are `#[ignore]`: run them with `--ignored` once
 //! scripts/smt/setup.sh has fetched Z3.
 
+// The test harness starts the tests in the order of their names, so the
+// published algorithms' tests, the solver suite's longest (#288), are in
+// the module whose name sorts first: started last, they ran alone at the
+// end of the suite.
+mod algorithms;
 mod backend;
 mod cache;
 mod checker;
@@ -34,6 +39,5 @@ mod rules;
 mod segments;
 mod sim;
 mod structural;
-mod suite;
 mod support;
 mod words;

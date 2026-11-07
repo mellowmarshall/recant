@@ -112,3 +112,8 @@ pub mod tgate_cap;
 pub mod tgate_sweep;
 pub mod tgate_tau;
 pub mod threshold;
+pub mod vdd_flavor;
+pub mod vdd_flavor_chain;
+pub mod vdd_flavor_pick;
+pub mod vdd_flavor_report;
+pub mod vdd_flavor_results;

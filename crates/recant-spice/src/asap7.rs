@@ -113,8 +113,20 @@ pub fn cards(t: &Path, corner: &str) -> Result<String, String> {
 impl Case {
     /// Load `flavor` at `corner` (`TT`, `FF` or `SS`) from tools directory `t`.
     pub fn load(t: &Path, flavor: Flavor, corner: &str) -> Result<Case, String> {
+        Case::load_with(t, flavor, corner, corner)
+    }
+
+    /// Load `flavor` with the Liberty file of `lib_corner` and the cards of
+    /// `corner`: for a flavor with no Liberty file at `corner` (SRAM has
+    /// only TT; issue #16), whose shifts are then fitted at `lib_corner`.
+    pub fn load_with(
+        t: &Path,
+        flavor: Flavor,
+        lib_corner: &str,
+        corner: &str,
+    ) -> Result<Case, String> {
         let lib = read(t.join(format!(
-            "asap7-lib/asap7sc7p5t_INVBUF_{}_{corner}_nldm_220122.lib",
+            "asap7-lib/asap7sc7p5t_INVBUF_{}_{lib_corner}_nldm_220122.lib",
             flavor.lib()
         )))?;
         let name = format!("INVx1_ASAP7_75t_{}", flavor.suffix());

@@ -471,10 +471,10 @@ mod tests {
         tab.insert("v(ph1d)".into(), col(&|_| 0.0));
         tab.insert("time".into(), time.clone());
         // an input at mid-rail while its clock ramps breaks the rule ...
-        let moving = rule_at(tab, &t, ("in", "ph1"), 1, n).unwrap();
+        let moving = rule_at(&tab, &t, ("in", "ph1"), 1, n).unwrap();
         assert!((moving - 0.5).abs() < 1e-9, "{moving}");
         // ... while a stopped clock does not ramp
-        assert_eq!(rule_at(tab, &t, ("in", "ph1d"), 1, n).unwrap(), 0.0);
+        assert_eq!(rule_at(&tab, &t, ("in", "ph1d"), 1, n).unwrap(), 0.0);
         // the rule reads the domain's own rail
         let mut c = Chain::default();
         assert_eq!(clock_rail(&c, 9), "ph1");

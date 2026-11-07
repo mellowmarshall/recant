@@ -13,8 +13,10 @@
 mod support;
 
 use recant_mir::charge::{Charge, Pos};
+use recant_mir::interp::{Ran, State, run_seen};
 use recant_mir::interp::{Stop, run};
-use recant_mir::ir::{Dir, FlagOp, Instr, Module};
+use recant_mir::invert::Oriented;
+use recant_mir::ir::{Dir, FlagOp, Module};
 use recant_mir::{invert, lower::lower, parse::parse, print::print, wf};
 use recant_syntax::runs::Outcome;
 use support::{all_examples, examples, outcome, programs};
@@ -77,21 +79,21 @@ fn form_holds(name: &str, m: &Module) {
     }
 }
 
-/// Does the module burn (core.bend `hfree` is false)?
-fn horizons(m: &Module) -> bool {
-    m.procs.iter().chain([&m.main]).any(|p| {
-        p.blocks.iter().any(|b| {
-            b.body.iter().any(|i| {
-                matches!(
-                    i,
-                    Instr::Flag {
-                        op: FlagOp::Burn | FlagOp::Unburn,
-                        ..
-                    }
-                )
-            })
-        })
-    })
+/// Did the forward run from `start` run a burn? (Its inverse then stops
+/// at that horizon, core.bend R-HORIZON; a burn the run never reached
+/// does not.)
+fn burned(c: &wf::Checked, fuel: u32, budget: u32, start: &[u32]) -> bool {
+    let mut seen = false;
+    let st = State::flat(c.module().vars.len(), start).expect("the program's width");
+    let _ = run_seen(c, Dir::Forward, fuel, budget, st, |s| {
+        if let Ran::Instr(Oriented::Flag {
+            op: FlagOp::Burn, ..
+        }) = s.ran
+        {
+            seen = true;
+        }
+    });
+    seen
 }
 
 #[test]
@@ -113,7 +115,15 @@ fn every_example_runs_to_its_stated_result_and_back() {
             if let Ok(end) = fwd {
                 // back to the start, or, past a burn, to its horizon
                 // (core.bend R-HORIZON: the inverse of a burn stops)
-                let want = match horizons(&m) {
+                // the run line's `with horizon` is whether the run burned
+                assert_eq!(
+                    r.horizon,
+                    burned(&c, r.fuel, r.budget, &r.start),
+                    "{}: `with horizon` from {:?}",
+                    ex.file,
+                    r.start
+                );
+                let want = match r.horizon {
                     false => Ok(r.start.clone()),
                     true => Err(Stop::Horizon),
                 };

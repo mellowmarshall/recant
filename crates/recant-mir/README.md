@@ -109,7 +109,8 @@ interpreter's store (`interp::Cell`), not a charge state.
 `e`, the address, must not read `x` (R-CHK). The data memory is the run's,
 words `[0, msize)`, shared by every activation. `Instr::Flag` is `park`,
 `parkz`, `wake`, `wakez`, `burn`, and `unburn`, the inverse of `burn`,
-which only the inversion writes: it stops with `SHorizon`. Each consumes
+which stops with `SHorizon` (the lowering never writes it, the inversion
+does, and the text form reads it so an inverted module reads back). Each consumes
 `x` and defines `x'` with the same word (0 after `burn`) and its new flag.
 The inverse of a memory instruction is itself with the values swapped;
 `park` and `wake` invert each other in the same mode.

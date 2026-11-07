@@ -51,8 +51,13 @@ impl State {
         })
     }
 
+    /// The park flags of the variables, in order (`Cell::park`).
+    pub fn parks(&self) -> Vec<Option<bool>> {
+        self.vars.iter().map(|c| c.park).collect()
+    }
+
     /// The flat word list: the variables' words, then the memory (park
-    /// flags are not in it).
+    /// flags are not in it: [`State::parks`]).
     pub fn words(&self) -> Vec<u32> {
         self.vars
             .iter()
@@ -67,11 +72,11 @@ fn gate(ok: bool, why: Stop) -> Result<(), Stop> {
     ok.then_some(()).ok_or(why)
 }
 
-/// `x <=> m[a]` or `x ^= m[a]` on the live cell `x` and the address `a`
-/// (core.bend `mexch`, `mmxor`): the cell defined. A parked `x` is
-/// `SParked`; the caller has checked the address's reads.
+/// `x <=> m[a]` or `x ^= m[a]` on the cell `x` and the address `a`
+/// (core.bend `mexch`, `mmxor`): the cell defined, or `SMem` past the end.
+/// The caller has made core.bend's earlier checks (`upd_ok`, then `rlive`:
+/// `x` and the address's reads live and unparked), so `x` is live here.
 pub fn mem(op: MemOp, x: Cell, a: u32, m: &mut [u32]) -> Result<Cell, Stop> {
-    gate(x.park.is_none(), Stop::Parked)?;
     let word = usize::try_from(a)
         .ok()
         .and_then(|i| m.get_mut(i))

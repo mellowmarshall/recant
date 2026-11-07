@@ -138,7 +138,7 @@ cargo run -p recant-syntax -- --json spec/lang/examples/*.rc      # diagnostics 
 
 ## Examples
 
-Each example states its results in `// run: START -> RESULT` lines (a store is `[w0, w1, ...]`, the variables in order, optionally followed by `m [m0, m1, ...]`, its data memory; the examples that use the memory, park and burn are in `examples/memory/`) (with `with fuel N` or `with budget N` when the run needs more than core.bend's defaults, fuel 4 and budget 0). Those lines are the one place the results are written. `tests/bend.rs` runs each one in Bend 2 with core.bend's `exec` on the example's lowered terms, and checks the result and that the inverse run after it gives back the start. For the core.bend examples, the results are the ones core.bend states.
+Each example states its results in `// run: START -> RESULT` lines (a store is `[w0, w1, ...]`, the variables in order, optionally followed by `m [m0, m1, ...]`, its data memory; the examples that use the memory, park and burn are in `examples/memory/`) (with `with fuel N` or `with budget N` when the run needs more than core.bend's defaults, fuel 4 and budget 0, and `with horizon` when the run passes a `burn`). Those lines are the one place the results are written. `tests/bend.rs` runs each one in Bend 2 with core.bend's `exec` on the example's lowered terms, and checks the result and that the inverse run after it gives back the start (or, `with horizon`, stops with `SHorizon`). For the core.bend examples, the results are the ones core.bend states.
 
 | File | Constructs |
 |---|---|

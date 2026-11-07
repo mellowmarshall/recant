@@ -1,0 +1,17 @@
+// A parked operand stops before the bounds check (core.bend: rlive, then
+// mexch): x is parked and the address a is msize, the first word past the
+// end, yet the run stops with SParked, not SMem. With x live the same
+// address stops with SMem.
+//
+// run: [0, 4, 1] m [10, 20, 30, 40] -> stop SParked
+// run: [0, 4, 0] m [10, 20, 30, 40] -> stop SMem
+
+x a p
+
+procedure main
+  if p == 1 then
+    park x
+  else
+    skip
+  fi p == 1;
+  x ^= m[a]

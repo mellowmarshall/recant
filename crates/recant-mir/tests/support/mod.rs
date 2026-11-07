@@ -125,6 +125,10 @@ struct Gen {
     /// Also memory, park and burn statements, and a data memory of
     /// [`MEM_WORDS`] words in each store.
     mem: bool,
+    /// The variable parked last, which memory statements pick often, so a
+    /// parked operand meets an address past the end (SParked must come
+    /// before SMem).
+    parked: Option<String>,
 }
 
 impl Gen {
@@ -174,17 +178,25 @@ impl Gen {
     /// wakes pick their mode at random, so every stop of R-MEM, R-PARK and
     /// R-HORIZON occurs.
     fn mem_stmt(&mut self) -> String {
-        let x = self.var();
+        let x = match (self.parked.clone(), self.rng.chance(50)) {
+            (Some(p), true) => p,
+            _ => self.var(),
+        };
         match self.rng.below(8) {
             0..=2 => {
                 let op = ["<=>", "^="][self.rng.below(2) as usize];
-                let a = match self.rng.chance(50) {
-                    true => self.rng.below(MEM_WORDS + 1).to_string(),
-                    false => self.expr(Some(&x), 1),
+                // msize itself often: the first address past the end
+                let a = match self.rng.below(10) {
+                    0..=3 => MEM_WORDS.to_string(),
+                    4..=6 => self.rng.below(MEM_WORDS).to_string(),
+                    _ => self.expr(Some(&x), 1),
                 };
                 format!("{x} {op} m[{a}]")
             }
-            3 | 4 => format!("{} {x}", ["park", "parkz"][self.rng.below(2) as usize]),
+            3 | 4 => {
+                self.parked = Some(x.clone());
+                format!("{} {x}", ["park", "parkz"][self.rng.below(2) as usize])
+            }
             5 | 6 => format!("{} {x}", ["wake", "wakez"][self.rng.below(2) as usize]),
             _ => format!("burn {x}"),
         }
@@ -284,6 +296,7 @@ fn generate(seed: u64, count: usize, mem: bool) -> Vec<Case> {
                 vars,
                 procs,
                 mem,
+                parked: None,
             };
             let src = g.program();
             Case {

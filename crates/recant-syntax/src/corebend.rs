@@ -115,14 +115,32 @@ pub fn source(core: &str, execs: &[Exec]) -> String {
 /// word), then its data memory's, so a store ends at `StNil` or at the
 /// `MNil` of its memory.
 pub fn outcomes(text: &str) -> Vec<Outcome> {
+    flagged(text).into_iter().map(|(o, _)| o).collect()
+}
+
+/// The park flags of a store's variables, in order: `None` for a live
+/// variable (`StCon`), `Some(z)` for one parked with mode `z` (`StPark`);
+/// empty for a stop.
+pub type Parks = Vec<Option<bool>>;
+
+/// [`outcomes`], each with the park flags of its store.
+pub fn flagged(text: &str) -> Vec<(Outcome, Parks)> {
     let (mut out, mut bits, mut words) = (Vec::new(), Vec::new(), Vec::new());
+    let mut parks = Vec::new();
     // a parked cell's mode, the Bool before its word, is no bit of it
     let mut mode = false;
     for tok in text.split(|c: char| !c.is_ascii_alphanumeric()) {
         match tok {
-            "ROk" => words.clear(),
+            "ROk" => {
+                words.clear();
+                parks.clear();
+            }
+            "StCon" => parks.push(None),
             "StPark" => mode = true,
-            "True" | "False" if mode => mode = false,
+            "True" | "False" if mode => {
+                mode = false;
+                parks.push(Some(tok == "True"));
+            }
             "True" | "False" => bits.push(tok == "True"),
             "WNil" => {
                 let w = bits
@@ -132,9 +150,12 @@ pub fn outcomes(text: &str) -> Vec<Outcome> {
                 words.push(w);
                 bits.clear();
             }
-            "StNil" | "MNil" => out.push(Outcome::Ok(std::mem::take(&mut words))),
+            "StNil" | "MNil" => out.push((
+                Outcome::Ok(std::mem::take(&mut words)),
+                std::mem::take(&mut parks),
+            )),
             "SFuel" | "SAssert" | "SCheck" | "SMem" | "SParked" | "SNull" | "SHorizon" => {
-                out.push(Outcome::Stop(tok.to_string()))
+                out.push((Outcome::Stop(tok.to_string()), Vec::new()))
             }
             _ => {}
         }
@@ -157,17 +178,30 @@ pub fn bend(dir: &Path, file: &str) -> std::io::Result<String> {
 /// file: the outcomes of each exec ([`Exec::arity`] of them), or Bend's
 /// output when it printed a different number of outcomes.
 pub fn exec_all(core: &str, execs: &[Exec], tag: &str) -> Result<Vec<Vec<Outcome>>, String> {
+    let all = exec_all_flagged(core, execs, tag)?;
+    Ok(all
+        .into_iter()
+        .map(|x| x.into_iter().map(|(o, _)| o).collect())
+        .collect())
+}
+
+/// [`exec_all`], each outcome with the park flags of its store.
+pub fn exec_all_flagged(
+    core: &str,
+    execs: &[Exec],
+    tag: &str,
+) -> Result<Vec<Vec<(Outcome, Parks)>>, String> {
     let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("scratch directory: {e}"))?;
     let text = std::fs::write(dir.join("run.bend"), source(core, execs))
         .and_then(|()| bend(&dir, "run.bend"));
     let _ = std::fs::remove_dir_all(&dir);
     let text = text.map_err(|e| format!("Bend 2: `bend` on PATH, or bun and the checkout: {e}"))?;
-    let mut got = outcomes(&text).into_iter();
+    let mut got = flagged(&text).into_iter();
     let want: usize = execs.iter().map(Exec::arity).sum();
     let mut out = Vec::new();
     for x in execs {
-        let one: Vec<Outcome> = got.by_ref().take(x.arity()).collect();
+        let one: Vec<(Outcome, Parks)> = got.by_ref().take(x.arity()).collect();
         if one.len() < x.arity() {
             break;
         }

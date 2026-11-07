@@ -11,10 +11,10 @@
 
 mod support;
 
-use recant_mir::interp::{State, Stop, run, run_state};
+use recant_mir::interp::{State, Stop, run_state};
 use recant_mir::ir::Dir;
 use recant_mir::{lower::lower, wf};
-use recant_syntax::corebend::{Exec, exec_all};
+use recant_syntax::corebend::{Exec, Parks, exec_all_flagged};
 use recant_syntax::runs::Outcome;
 use support::{all_examples, memory_programs, outcome, programs};
 
@@ -35,9 +35,9 @@ struct Job {
     other: Vec<u32>,
 }
 
-/// The R-MIR outcomes of a job: forward, backward after it, backward from
-/// the other store.
-fn mir(j: &Job) -> Vec<Outcome> {
+/// The R-MIR outcomes of a job, each with the park flags of its store:
+/// forward, backward after it, backward from the other store.
+fn mir(j: &Job) -> Vec<(Outcome, Parks)> {
     let p = recant_syntax::parse(&j.src).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
     let m = lower(&p).unwrap_or_else(|d| panic!("{}: {d:?}", j.name));
     let c = wf::check(&m).unwrap_or_else(|e| panic!("{}: {e:?}", j.name));
@@ -52,9 +52,13 @@ fn mir(j: &Job) -> Vec<Outcome> {
         // a stopped state stays stopped (core.bend law stop_kept)
         Err(why) => Err(*why),
     };
-    let other = run(&c, Dir::Backward, f, b, &j.other);
-    let words = |r: Result<State, Stop>| outcome(r.map(|s| s.words()));
-    vec![words(fwd), words(back), outcome(other)]
+    let other = State::flat(n, &j.other).expect("a store of the program's width");
+    let other = run_state(&c, Dir::Backward, f, b, other);
+    let flagged = |r: Result<State, Stop>| {
+        let parks = r.as_ref().map_or(Vec::new(), State::parks);
+        (outcome(r.map(|s| s.words())), parks)
+    };
+    vec![flagged(fwd), flagged(back), flagged(other)]
 }
 
 /// The core.bend runs of a job.
@@ -116,9 +120,10 @@ fn interpreter_equals_core_bend() {
     let mut tally = std::collections::BTreeMap::new();
     for batch in jobs.chunks(BATCH) {
         let xs: Vec<Exec> = batch.iter().flat_map(execs).collect();
-        let got = exec_all(core, &xs, "recant-mir-differential").unwrap_or_else(|e| panic!("{e}"));
+        let got = exec_all_flagged(core, &xs, "recant-mir-differential")
+            .unwrap_or_else(|e| panic!("{e}"));
         for (j, pair) in batch.iter().zip(got.chunks(2)) {
-            let want: Vec<Outcome> = pair.iter().flatten().cloned().collect();
+            let want: Vec<(Outcome, Parks)> = pair.iter().flatten().cloned().collect();
             assert_eq!(
                 mir(j),
                 want,
@@ -127,7 +132,12 @@ fn interpreter_equals_core_bend() {
                 j.fuel,
                 j.budget
             );
-            for o in &want {
+            for (o, parks) in &want {
+                if parks.iter().any(Option::is_some) {
+                    *tally
+                        .entry("ok, parked at the end".to_string())
+                        .or_insert(0) += 1;
+                }
                 let key = match o {
                     Outcome::Ok(_) => "ok",
                     Outcome::Stop(why) => why.as_str(),
@@ -146,4 +156,7 @@ fn interpreter_equals_core_bend() {
         assert!(tally.get(why.name()).is_some_and(|&n| n > 10), "{tally:?}");
     }
     assert!(tally.get("ok").is_some_and(|&n| n > 200), "{tally:?}");
+    // the park flags of an end store are compared too (core.bend StPark)
+    let parked = tally.get("ok, parked at the end");
+    assert!(parked.is_some_and(|&n| n > 20), "{tally:?}");
 }

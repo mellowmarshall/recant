@@ -154,8 +154,10 @@ pub enum FlagOp {
     },
     /// `burn x`: the value becomes 0 (a horizon, PISA-T `BURN`).
     Burn,
-    /// The inverse of `burn x`: it stops with `SHorizon`. Only the
-    /// inversion writes it.
+    /// The inverse of `burn x`: it stops with `SHorizon`. The surface
+    /// syntax has no form for it, so the lowering never writes it; the
+    /// inversion does, and the R-MIR text form reads it, so an inverted
+    /// module prints and reads back.
     Unburn,
 }
 

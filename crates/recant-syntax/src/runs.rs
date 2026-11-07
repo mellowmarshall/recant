@@ -3,7 +3,9 @@
 //! the one place an example's results are written; every test that checks
 //! them (on core.bend, on R-MIR) reads them with [`runs`].
 //!
-//! RESULT is a store or `stop REASON` (a core.bend `Stop` name). Fuel and
+//! RESULT is a store or `stop REASON` (a core.bend `Stop` name). `with
+//! horizon` states that the run passes a burn, so its inverse stops with
+//! `SHorizon` (R-HORIZON). Fuel and
 //! budget default to core.bend's `there_back` values, [`DEFAULT_FUEL`] and
 //! [`DEFAULT_BUDGET`].
 
@@ -59,6 +61,9 @@ pub struct Run {
     pub fuel: u32,
     /// The iteration budget.
     pub budget: u32,
+    /// The run passes a burn (`with horizon`), so the inverse after it
+    /// stops with `SHorizon` (R-HORIZON) instead of giving back START.
+    pub horizon: bool,
 }
 
 /// A 32-bit word, decimal or `0x` hexadecimal.
@@ -100,8 +105,12 @@ pub fn runs(src: &str) -> Result<Vec<Run>, String> {
             .ok_or_else(|| format!("{line:?}: want `START -> RESULT`"))?;
         let mut parts = rest.split(" with ");
         let result = parts.next().unwrap_or_default();
-        let (mut fuel, mut budget) = (DEFAULT_FUEL, DEFAULT_BUDGET);
+        let (mut fuel, mut budget, mut horizon) = (DEFAULT_FUEL, DEFAULT_BUDGET, false);
         for opt in parts {
+            if opt.trim() == "horizon" {
+                horizon = true;
+                continue;
+            }
             let n = |n: &str| n.trim().parse().map_err(|e| format!("{opt:?}: {e}"));
             match opt.trim().split_once(' ') {
                 Some(("fuel", v)) => fuel = n(v)?,
@@ -115,6 +124,7 @@ pub fn runs(src: &str) -> Result<Vec<Run>, String> {
             want,
             fuel,
             budget,
+            horizon,
         });
     }
     Ok(out)

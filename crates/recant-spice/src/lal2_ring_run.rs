@@ -496,5 +496,12 @@ mod tests {
             points: 1,
         };
         assert!(!o.holds() && RingOutcome { start: 0.0, ..o }.holds());
+        // an input moving while its clock ramps fails the ring
+        let late = RingOutcome {
+            start: 0.0,
+            rule: [0.0, 0.5],
+            ..o
+        };
+        assert!(!late.holds() && late.used(1) > 1.0);
     }
 }

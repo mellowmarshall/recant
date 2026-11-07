@@ -128,7 +128,6 @@ struct Job<'a> {
 /// batch stored as it ends: a stopped test resumes from there. The
 /// analysis runs on what comes back, stored or new.
 fn through(dir: &Path, jobs: Vec<Job<'_>>) -> Result<Vec<(Outcome, Table)>, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut out = Vec::new();
     let mut todo = Vec::new();
     for (i, j) in jobs.into_iter().enumerate() {
@@ -260,6 +259,7 @@ pub fn measure(
     waves: usize,
 ) -> Result<PickRun, String> {
     let pk = px::PICKS[i];
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut cache = Cache::open(Some(dir.join("bench.tsv")))?;
     let b = vf::bench(tools, &mut cache, pk.flavor, Cond::TYPICAL)?;
     let w = wiring(Quantile::Median)?;

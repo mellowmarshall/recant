@@ -169,7 +169,7 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
         for _ in 0..WORKERS {
             let tx = tx.clone();
             let (next, todo) = (&next, &todo);
-            s.spawn(move || {
+            s.spawn(recant_meter::carry(move || {
                 loop {
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&i) = todo.get(n) else { break };
@@ -178,7 +178,7 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
                         break;
                     }
                 }
-            });
+            }));
         }
         drop(tx);
         for (i, r) in rx {

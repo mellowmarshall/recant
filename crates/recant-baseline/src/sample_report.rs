@@ -190,8 +190,9 @@ pub fn stratum_failures(at: &str, cycles: u64, rtl_hashes: &[HashLine]) -> Vec<S
 /// Every check of a sampled workload on design `d`, for its timed and
 /// its zero-delay windows: their trajectory ([`trajectory_failures`]),
 /// and each window's power report, VCD span, clock nets and Icarus
-/// messages ([`window_failures`]); and that the timed estimate toggled
-/// more than the zero-delay one ([`crate::glitch::failure`]).
+/// messages ([`window_failures`]); and that each timed window, and the
+/// timed estimate, toggled more than the zero-delay one
+/// ([`crate::glitch::failure`]).
 pub fn failures(
     d: &DesignSummary,
     s: &SampledRuns,
@@ -213,6 +214,13 @@ pub fn failures(
         for (k, w) in windows.iter().enumerate() {
             window_failures(d, &format!("{at} window {k}"), w, *timed, f);
         }
+    }
+    for (k, (t, z)) in s.windows.iter().zip(&s.zero).enumerate() {
+        f.extend(crate::glitch::failure(
+            &format!("{at} window {k}"),
+            &t.run,
+            &z.run,
+        ));
     }
     match (&s.estimate, &s.zero_estimate) {
         (Some(t), Some(z)) => f.extend(crate::glitch::failure(&at, t, z)),

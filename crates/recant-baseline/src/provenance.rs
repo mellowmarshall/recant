@@ -8,7 +8,11 @@
 //! VCD whose log has another key, and stamps the same line at the top of
 //! the power report and of the toggle counts ([`crate::activity`]). The
 //! report step reads each run through [`check`], which refuses a log,
-//! report or toggle file without the current key.
+//! report or toggle file without the current key. The key does not cover
+//! the routed database, parasitics and constraints the power analysis
+//! also reads (`final.{odb,spef,sdc}`): the `pnr` step writes them with
+//! the netlist and SDF, but a parasitic extraction or constraint edit on
+//! its own would not change the key.
 
 use crate::design::Gating;
 use crate::flow::Flow;

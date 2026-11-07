@@ -50,16 +50,35 @@ impl Flow {
     /// The power analysis of the run whose output is `log` and `vcd`, in
     /// `dir`: refused unless the run simulated design `d`'s current
     /// netlist; then the stamped report and toggle counts, and the VCD
-    /// deleted.
+    /// deleted. Neither output of an earlier analysis stays: both are
+    /// removed first and written only when both are made. A run whose
+    /// VCD is gone is done when both outputs read back on the current
+    /// netlist ([`read`]); otherwise it is an error.
     pub(crate) fn power_of(
         &self,
         d: &Design,
         (log, vcd): (&Path, &Path),
         dir: &Path,
     ) -> Result<(), String> {
+        if !vcd.exists() {
+            return read(log, dir, d.key).map(|_| ()).map_err(|e| {
+                format!(
+                    "{}: no such file, and no power analysis of it on the current netlist ({e}): run the simulation again",
+                    vcd.display()
+                )
+            });
+        }
         let text = std::fs::read_to_string(log).map_err(|e| format!("{}: {e}", log.display()))?;
         provenance::check(log, &text, d.key)?;
         let dir = mkdir(dir)?;
+        for name in [POWER, TOGGLES] {
+            match std::fs::remove_file(dir.join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!("{}: {e}", dir.join(name).display()));
+                }
+                _ => {}
+            }
+        }
         let libs = self.libs();
         let refs: Vec<&Path> = libs.iter().map(PathBuf::as_path).collect();
         write(
@@ -73,17 +92,18 @@ impl Flow {
         let power =
             std::fs::read_to_string(&report).map_err(|e| format!("{}: {e}", report.display()))?;
         Power::parse(&power).map_err(|e| format!("{}: {e}", report.display()))?;
-        let stamp = provenance::line(d.key);
-        write(&report, &format!("{stamp}\n{power}"))?;
         let file = std::fs::File::open(vcd).map_err(|e| format!("{}: {e}", vcd.display()))?;
         let toggles = vcd::count(std::io::BufReader::new(file), &["tb", "dut"], &|n| {
             d.clock.is_clock(n)
         })
         .map_err(|e| format!("{}: {e}", vcd.display()))?;
+        // OpenSTA's unstamped report is refused until both are written
+        let stamp = provenance::line(d.key);
         write(
             &dir.join(TOGGLES),
             &format!("{stamp}\n{}", toggles_text(&toggles)),
         )?;
+        write(&report, &format!("{stamp}\n{power}"))?;
         std::fs::remove_file(vcd).map_err(|e| format!("{}: {e}", vcd.display()))
     }
 }
@@ -175,10 +195,12 @@ mod tests {
     use super::*;
 
     /// The key of the post-route gated netlist and SDF the #276 run
-    /// measured on (slice 3's place and route), as the flow stamped it.
+    /// measured on (slice 3's place and route), as the flow stamped it in
+    /// the fixture (checked below).
     const MEASURED: u64 = 0x1c82_7165_5b40_10d9;
-    /// The key of another real netlist: slice 2's post-route ungated
-    /// netlist and SDF.
+    /// Another key: that of slice 2's post-route ungated netlist and SDF
+    /// (computed with [`provenance::key`]'s FNV-1a outside the tests; the
+    /// netlist is too large to commit), so any key but [`MEASURED`].
     const OTHER: u64 = 0x93d4_d34c_6de5_a318;
 
     /// ekf_q16's window 0 of the #276 run, timed and zero-delay: the logs
@@ -200,6 +222,8 @@ mod tests {
     #[test]
     fn a_run_of_another_netlist_is_refused() {
         for name in ["sdf", "zero"] {
+            let stamped = std::fs::read_to_string(window().join(name).join(POWER)).unwrap();
+            assert_eq!(provenance::of(&stamped), Some(MEASURED));
             let (_, power, toggles) = read_run(name, MEASURED).unwrap();
             assert!(power.total.total > 0.0 && toggles.data_toggles > 0);
             let e = read_run(name, OTHER).unwrap_err();

@@ -9,7 +9,7 @@
 //! | `synth` | yosys | per D | `D/synth/synth.v` |
 //! | `pnr` | OpenROAD | per D | `D/pnr/final.{odb,v,spef,sdc,sdf}`, reports |
 //! | `rtl` | Icarus | per W | `rtl/W/rtl.log` (retired instructions by key) |
-//! | `gate` | Icarus | per D and short W | `D/W/gate_sdf.{log,vcd}`, `D/W/gate_zero.{log,vcd}` |
+//! | `gate` | Icarus | per D and short W | `D/W/gate_{sdf,zero}.{log,vcd}` (the power step deletes the VCD) |
 //! | `power` | OpenROAD (OpenSTA) | per D and short W | `D/W/power/{sdf,zero}/{power.rpt,toggles.txt}` |
 //! | `windows` | Icarus, OpenSTA | per D, sampled W and window k | `D/W/window_k/window_{sdf,zero}.log`, `D/W/window_k/power/{sdf,zero}/` |
 //!
@@ -28,11 +28,10 @@
 //! each on the netlist, timed and with zero delays ([`crate::windows`]);
 //! with no previous log the `rtl` step must run twice. `--validate W`
 //! samples a short workload too, to compare the estimate with its full
-//! run. Independent
-//! simulations and power analyses run [`Flow::jobs`] at a time. The
-//! power step keeps the power report and the toggle counts of each VCD,
-//! tied to the netlist the run simulated, and deletes the VCD
-//! ([`crate::activity`], [`crate::provenance`]).
+//! run. Independent simulations and power analyses run [`Flow::jobs`] at
+//! a time. The power step keeps the power report and the toggle counts
+//! of each VCD, tied to the netlist the run simulated, and deletes the
+//! VCD ([`crate::activity`], [`crate::provenance`]).
 
 use crate::design::{self, Gating};
 use crate::tools::Tools;
@@ -445,6 +444,13 @@ impl Flow {
             &sources,
             &extra,
         );
+        // a new log must not sit beside the power analysis of an old one
+        for &w in short {
+            let old = self.run_dir(g, w).join("power").join(name);
+            if old.exists() {
+                std::fs::remove_dir_all(&old).map_err(|e| format!("{}: {e}", old.display()))?;
+            }
+        }
         let run_dir = |w| self.run_dir(g, w);
         self.simulate(
             &dir,

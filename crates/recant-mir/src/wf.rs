@@ -19,6 +19,7 @@
 //! (`local`), with the same verdict.
 
 use crate::charge::{Lifetime, Pos};
+use crate::ids::IdMap;
 use crate::ir::{Instr, Label, Link, Module, Proc, Value};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -29,7 +30,7 @@ mod local;
 pub use local::{Kept, Path, Whole};
 
 /// The block on one side of each label.
-type Landing = HashMap<Label, usize>;
+type Landing = IdMap<Label, usize>;
 
 /// A well-formedness error.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,9 +56,9 @@ impl fmt::Display for WfError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProcInfo {
     /// The block each label lands on (its head).
-    pub heads: HashMap<Label, usize>,
+    pub heads: Landing,
     /// The block that jumps to each label (its tail).
-    pub tails: HashMap<Label, usize>,
+    pub tails: Landing,
     /// The block with the `begin` head.
     pub begin: usize,
     /// The block with the `end` tail.
@@ -200,7 +201,7 @@ impl<'a> Walk<'a> {
 
     /// The label maps and the `begin` and `end` blocks.
     fn links(&mut self) -> (Landing, Landing, [Option<usize>; 2]) {
-        let (mut heads, mut tails) = (HashMap::new(), HashMap::new());
+        let (mut heads, mut tails) = (Landing::default(), Landing::default());
         let mut ends = [Vec::new(), Vec::new()];
         for (b, block) in self.p.blocks.iter().enumerate() {
             self.block = b;

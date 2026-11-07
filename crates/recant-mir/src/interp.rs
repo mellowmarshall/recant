@@ -34,11 +34,11 @@
 //! any fuel runs without exhausting the thread's stack.
 
 use crate::eval::{apply, eval};
+use crate::ids::IdMap;
 use crate::invert;
 use crate::ir::{Dir, Expr, Instr, Label, Link, Proc, Region, Value};
 use crate::wf::{Checked, ProcInfo};
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::fmt;
 
 /// Why a run stopped (core.bend `Stop`).
@@ -204,7 +204,7 @@ struct Act<'c, 'm> {
     /// The budget for a loop outside every loop.
     budget: u32,
     /// The words of the live values.
-    env: HashMap<Value, u32>,
+    env: IdMap<Value, u32>,
     /// The loops the run is in, innermost last.
     loops: Vec<Frame>,
     /// The block the run is in, and the next instruction in run order.
@@ -242,7 +242,7 @@ impl<'c, 'm> Act<'c, 'm> {
             dir,
             fuel,
             budget,
-            env: HashMap::new(),
+            env: IdMap::default(),
             loops: Vec::new(),
             block,
             pc: 0,

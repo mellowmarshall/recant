@@ -7,6 +7,7 @@
 //! operand checks (`TReg` for every operand, then `TPark`), then the
 //! instruction's own checks.
 
+use crate::code::Code;
 use crate::encoding::decode;
 use crate::isa::{Instr, Reg, sext16, zext16};
 use crate::machine::{Dir, LIVE, Machine, NULL_ZERO, PEAK, Res, Trap};
@@ -287,16 +288,38 @@ fn opchk(m: &Machine, i: Instr, skip_park: bool) -> Result<(), Trap> {
     chk(skip_park || ops.iter().all(|&r| m.unparked(r)), Trap::TPark)
 }
 
-/// `fetch` with `pc_ok`: the instruction at `pc`, or `TPc` if `pc` is past
-/// the end of program memory.
-fn fetch(m: &Machine, pc: u32) -> Result<Instr, Trap> {
-    let w = m.prog.get(pc as usize).copied().ok_or(Trap::TPc)?;
-    Ok(decode(w))
+/// Where a step fetches the instruction at a PC from (`fetch` with
+/// `pc_ok`): the instruction, or `TPc` if the PC is past the end of
+/// program memory.
+trait Fetch {
+    fn fetch(&self, m: &Machine, pc: u32) -> Result<Instr, Trap>;
+}
+
+/// The canonical decoding of the word at the PC, at each step.
+struct Words;
+
+impl Fetch for Words {
+    fn fetch(&self, m: &Machine, pc: u32) -> Result<Instr, Trap> {
+        let w = m.prog.get(pc as usize).copied().ok_or(Trap::TPc)?;
+        Ok(decode(w))
+    }
+}
+
+/// The table of the machine's program words ([`run_code`] checks that it
+/// is).
+impl Fetch for Code {
+    fn fetch(&self, _: &Machine, pc: u32) -> Result<Instr, Trap> {
+        self.at(pc).ok_or(Trap::TPc)
+    }
 }
 
 /// `fstep`: one forward step. On a stop, `m` is unchanged.
 pub fn fstep(m: &mut Machine) -> Result<(), Trap> {
-    let i = fetch(m, m.pc)?;
+    fstep_by(m, &Words)
+}
+
+fn fstep_by(m: &mut Machine, f: &impl Fetch) -> Result<(), Trap> {
+    let i = f.fetch(m, m.pc)?;
     opchk(m, i, i.wakes())?;
     fwd(i, m)?;
     m.pc = m.pc.wrapping_add(delta(m.br));
@@ -306,8 +329,12 @@ pub fn fstep(m: &mut Machine) -> Result<(), Trap> {
 /// `bstep`: one backward step: PC := PC - delta(BR), then the backward form
 /// of the instruction there. On a stop, `m` is unchanged.
 pub fn bstep(m: &mut Machine) -> Result<(), Trap> {
+    bstep_by(m, &Words)
+}
+
+fn bstep_by(m: &mut Machine, f: &impl Fetch) -> Result<(), Trap> {
     let pc = m.pc.wrapping_sub(delta(m.br));
-    let i = fetch(m, pc)?;
+    let i = f.fetch(m, pc)?;
     opchk(m, i, i.bwakes())?;
     bwd(i, m)?;
     m.pc = pc;
@@ -316,9 +343,13 @@ pub fn bstep(m: &mut Machine) -> Result<(), Trap> {
 
 /// `step`: one step in the machine's direction. On a stop, `m` is unchanged.
 pub fn step(m: &mut Machine) -> Result<(), Trap> {
+    step_by(m, &Words)
+}
+
+fn step_by(m: &mut Machine, f: &impl Fetch) -> Result<(), Trap> {
     match m.dir {
-        Dir::Forward => fstep(m),
-        Dir::Backward => bstep(m),
+        Dir::Forward => fstep_by(m, f),
+        Dir::Backward => bstep_by(m, f),
     }
 }
 
@@ -334,7 +365,21 @@ pub fn run(n: u64, r: Res) -> Res {
 /// [`run`], showing `seen` the machine before each step it takes (the
 /// step that stops included), so a caller can count what the run does
 /// without stepping the machine itself (`recant profile`, issue #256).
-pub fn run_seen(n: u64, r: Res, mut seen: impl FnMut(&Machine)) -> Res {
+pub fn run_seen(n: u64, r: Res, seen: impl FnMut(&Machine)) -> Res {
+    run_by(n, r, seen, &Words)
+}
+
+/// [`run_seen`], fetching from `code` when it is the table of the
+/// machine's program memory (#282); otherwise decoding each word, as
+/// [`run_seen`] does. Either way the steps are the same.
+pub fn run_code(n: u64, r: Res, code: &Code, seen: impl FnMut(&Machine)) -> Res {
+    match code.is_of(&r.machine().prog) {
+        true => run_by(n, r, seen, code),
+        false => run_by(n, r, seen, &Words),
+    }
+}
+
+fn run_by(n: u64, r: Res, mut seen: impl FnMut(&Machine), f: &impl Fetch) -> Res {
     let mut m = match r {
         Res::Run(m) => m,
         stop @ Res::Stop(..) => return stop,
@@ -342,7 +387,7 @@ pub fn run_seen(n: u64, r: Res, mut seen: impl FnMut(&Machine)) -> Res {
     // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
     for i in 0..n {
         seen(&m);
-        if let Err(t) = step(&mut m) {
+        if let Err(t) = step_by(&mut m, f) {
             recant_meter::charge(recant_meter::Unit::Emu, i + 1);
             return Res::Stop(t, m);
         }

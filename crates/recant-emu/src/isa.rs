@@ -196,23 +196,23 @@ impl Instr {
     /// exist (`TReg`) and, except as [`Instr::wakes`] says, be unparked
     /// (`TPark`). The shift amount of `SLLX`/`SRLX`/`ROTL`/`ROTR` is not a
     /// register.
-    pub fn operands(self) -> Vec<Reg> {
+    pub fn operands(self) -> Operands {
         match self {
-            Instr::Halt | Instr::Bra { .. } | Instr::Cbra { .. } | Instr::Illegal => vec![],
-            Instr::Add { d, s } | Instr::Sub { d, s } | Instr::Xor { d, s } => vec![d, s],
+            Instr::Halt | Instr::Bra { .. } | Instr::Cbra { .. } | Instr::Illegal => Operands::of(&[]),
+            Instr::Add { d, s } | Instr::Sub { d, s } | Instr::Xor { d, s } => Operands::of(&[d, s]),
             Instr::Andx { d, a, b }
             | Instr::Orx { d, a, b }
             | Instr::Mac { d, a, b }
-            | Instr::Sltux { d, a, b } => vec![d, a, b],
-            Instr::Sllx { d, a, .. } | Instr::Srlx { d, a, .. } => vec![d, a],
-            Instr::Swap { a, b } => vec![a, b],
-            Instr::Cswap { c, a, b } => vec![c, a, b],
-            Instr::Exch { d, a } | Instr::Mxor { d, a } => vec![d, a],
+            | Instr::Sltux { d, a, b } => Operands::of(&[d, a, b]),
+            Instr::Sllx { d, a, .. } | Instr::Srlx { d, a, .. } => Operands::of(&[d, a]),
+            Instr::Swap { a, b } => Operands::of(&[a, b]),
+            Instr::Cswap { c, a, b } => Operands::of(&[c, a, b]),
+            Instr::Exch { d, a } | Instr::Mxor { d, a } => Operands::of(&[d, a]),
             Instr::Bnz { s, .. }
             | Instr::Cbnz { s, .. }
             | Instr::Bgtz { s, .. }
             | Instr::Cbgtz { s, .. }
-            | Instr::Out { s } => vec![s],
+            | Instr::Out { s } => Operands::of(&[s]),
             Instr::Neg { d }
             | Instr::Addi { d, .. }
             | Instr::Xori { d, .. }
@@ -224,7 +224,7 @@ impl Instr {
             | Instr::Burn { d }
             | Instr::In { d }
             | Instr::Rotl { d, .. }
-            | Instr::Rotr { d, .. } => vec![d],
+            | Instr::Rotr { d, .. } => Operands::of(&[d]),
         }
     }
 
@@ -286,3 +286,41 @@ pub const MNEMONICS: [&str; 33] = [
     "ROTR",
     "SLTUX",
 ];
+
+/// The registers an instruction names ([`Instr::operands`]), in order: at
+/// most three, kept in place, so a step reads them without allocating
+/// (#282).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Operands {
+    regs: [Reg; 3],
+    len: u8,
+}
+
+impl Operands {
+    /// The operands `regs` (at most three).
+    fn of(regs: &[Reg]) -> Operands {
+        let mut o = Operands {
+            regs: [Reg::ZERO; 3],
+            len: regs.len() as u8,
+        };
+        o.regs[..regs.len()].copy_from_slice(regs);
+        o
+    }
+}
+
+impl std::ops::Deref for Operands {
+    type Target = [Reg];
+
+    fn deref(&self) -> &[Reg] {
+        &self.regs[..usize::from(self.len)]
+    }
+}
+
+impl IntoIterator for Operands {
+    type Item = Reg;
+    type IntoIter = std::iter::Take<std::array::IntoIter<Reg, 3>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.regs.into_iter().take(usize::from(self.len))
+    }
+}

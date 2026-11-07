@@ -68,6 +68,7 @@
 
 pub mod asap7;
 pub mod bank;
+pub mod bank_eta_tsv;
 pub mod bank_lock;
 pub mod bank_report;
 pub mod bank_report_md;
@@ -104,6 +105,7 @@ pub mod lal2_chain_jobs;
 pub mod lal2_chain_run;
 pub mod lal2_clampgen;
 pub mod lal2_clampgen_report;
+pub mod lal2_datapath_tsv;
 pub mod lal2_prefix;
 pub mod lal2_prefix_report;
 pub mod lal2_report;

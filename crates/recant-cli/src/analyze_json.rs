@@ -1,13 +1,14 @@
 //! The two forms of `recant analyze` ([`crate::analyze`] states the
 //! rules): a table for people, and JSON (`--json`). Every figure is
-//! labelled UNCALIBRATED with the tags that carry it, as
-//! `recant profile --energy` does. This is the one statement of the JSON
-//! schema, `recant-analyze/2` (2: each site's `rust` line and `cmos`, #266):
+//! labelled by its parameter set (`recant_energy::label`) with the tags
+//! that carry it, as `recant profile --energy` does. This is the one
+//! statement of the JSON schema, `recant-analyze/3` (2: each site's `rust`
+//! line and `cmos`, #266; 3: the set's own calibration and `"set"`, #23):
 //!
 //! ```text
 //! {
-//!   "schema": "recant-analyze/2",
-//!   "calibration": "UNCALIBRATED",
+//!   "schema": "recant-analyze/3",
+//!   "calibration": "CALIBRATED" | "UNCALIBRATED", "set": STRING,   the set's calibration line
 //!   "file": STRING, "lift": STRING | null,
 //!   "params": STRING,                      the parameter set's file
 //!   "cmos": "measured" | "given" | "forward",   main's N_CMOS: --cmos-rv32, --cmos-ops, or none
@@ -38,12 +39,12 @@
 use crate::analyze::{Analysis, Attribution, CostSite, Counts, Tier, estimate, sites, tier};
 use crate::args::EnergyOpts;
 use crate::profile::{BURN_REASON, CLASSES, Level};
-use crate::profile_energy::figure_json;
-use recant_energy::{Estimate, Params, UNCALIBRATED};
+use crate::profile_energy::{figure_json, word};
+use recant_energy::{Estimate, Params};
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-analyze/2";
+pub const SCHEMA: &str = "recant-analyze/3";
 
 /// How many cost sites the table shows per procedure.
 const SHOWN: usize = 5;
@@ -144,7 +145,9 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         None => p.file.clone(),
     };
     let mut o = format!(
-        "analysis of {what}: {UNCALIBRATED} (every figure, until the simulation gate #23 closes; #24)\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nN_CMOS of main: {}\nerasure sites: none ({BURN_REASON})\n",
+        "analysis of {what}: {} ({}; every figure; #23, #24)\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nN_CMOS of main: {}\nerasure sites: none ({BURN_REASON})\n",
+        word(ps),
+        ps.calibration.name,
         a.lines_of,
         cmos(e).1
     );
@@ -183,9 +186,10 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
                 .map(|c| format!("{} [{}]", c.name, c.tag.name()))
                 .collect();
             o += &format!(
-                "    {t}, N_CMOS {}: {}  {UNCALIBRATED}; carried by {}\n",
+                "    {t}, N_CMOS {}: {}  {}; carried by {}\n",
                 f.n_cmos,
                 ms.join("; "),
+                recant_energy::label(ps, f),
                 carried.join(", ")
             );
             for s in pf.sites.iter().take(SHOWN) {
@@ -222,9 +226,9 @@ fn num(x: Option<f64>) -> String {
 }
 
 /// One procedure as JSON.
-fn proc_json(a: &Analysis, pf: &ProcFigure) -> String {
+fn proc_json(a: &Analysis, pf: &ProcFigure, ps: &Params) -> String {
     let (fig, why) = match &pf.figure {
-        Ok(f) => (figure_json(f), "null".to_string()),
+        Ok(f) => (figure_json(f, ps), "null".to_string()),
         Err(w) => ("null".to_string(), string(w)),
     };
     let t = pf.figure.as_ref().ok().and_then(tier);
@@ -275,7 +279,7 @@ pub fn json(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         .map(|(_, key, at, l)| {
             let procs: Vec<String> = procs(a, at, l, ps, e)
                 .iter()
-                .map(|pf| proc_json(a, pf))
+                .map(|pf| proc_json(a, pf, ps))
                 .collect();
             format!(
                 "{}:{{\"totals\":{},\"stopped\":{},\"procs\":[\n{}]}}",
@@ -287,9 +291,10 @@ pub fn json(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         })
         .collect();
     format!(
-        "{{\"schema\":{},\"calibration\":{},\"file\":{},\"lift\":{},\"params\":{},\"cmos\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
+        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"file\":{},\"lift\":{},\"params\":{},\"cmos\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
         string(SCHEMA),
-        string(UNCALIBRATED),
+        string(word(ps)),
+        string(&ps.calibration.name),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_string(), string),
         string(file),

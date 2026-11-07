@@ -4,7 +4,8 @@
 //! measured counts. This doc is the one statement of the rules; the
 //! counts and classes are `recant profile`'s ([`crate::profile`]), the
 //! model, N_CMOS and the tags are crates/recant-energy's, and the JSON
-//! schema is in [`crate::analyze_json`]. Every figure is UNCALIBRATED.
+//! schema is in [`crate::analyze_json`]. Every figure carries its parameter set's label
+//! (`recant_energy::label`).
 //!
 //! **Attribution.** The analyzer watches the profile's own two runs
 //! ([`crate::profile_watch`]) and gives each step, with the class the

@@ -8,7 +8,7 @@ use crate::profile::{LIFT_BUDGET, lift_ir, opts};
 use crate::support::{Temp, recant, recant_in};
 use recant_cli::analyze::{analyze, sites};
 use recant_cli::exit::Exit;
-use recant_energy::{Reference, stage1};
+use recant_energy::{Reference, default_set};
 use recant_lift::position::{Debug, RustLine};
 use recant_mir::lower::lower;
 use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
@@ -177,7 +177,14 @@ fn lifted_sites_name_ll_lines_and_rust_lines_with_debug_info() {
         let o = opts(&QR_IN, DEFAULT_FUEL, LIFT_BUDGET);
         let (a, _) = analyze(f, Some("kernels::qr_a"), &o).expect("analyzes");
         assert!(a.lines_of.contains(f), "{}", a.lines_of);
-        let ss = sites(&a.pisa, &a.texts, None, &stage1(), (1, Reference::Given)).expect("sites");
+        let ss = sites(
+            &a.pisa,
+            &a.texts,
+            None,
+            &default_set(),
+            (1, Reference::Given),
+        )
+        .expect("sites");
         assert!(!ss.is_empty());
         let body = body_lines(ir, "7kernels4qr_a");
         let src = std::fs::read_to_string(KERNELS).expect("the kernels' source");

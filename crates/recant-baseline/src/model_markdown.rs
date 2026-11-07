@@ -9,6 +9,10 @@ use crate::suite;
 use crate::summary::{DesignSummary, Summary};
 use std::fmt::Write as _;
 
+/// The header row of the "Every workload" table, which
+/// [`crate::energy_tsv`] reads back from a report.
+pub const SUITE_HEAD: &str = "| workload | figure | cycles | retired | CPI | energy/run (nJ) | energy/instr (pJ) | α_CMOS | held-out error (one out; group out), mix range, or model vs sampled |";
+
 /// The design the model is fitted on: the clock-gated one if it ran,
 /// else the first.
 fn model_design(s: &Summary) -> Option<&DesignSummary> {
@@ -119,11 +123,11 @@ impl Summary {
         self.mix_table(s);
     }
 
-    /// Every workload: measured at gate level or modeled.
+    /// Every workload: measured at gate level or modeled ([`SUITE_HEAD`]).
     fn suite_table(&self, s: &mut String, d: &DesignSummary, m: &Fitted) {
         let _ = writeln!(
             s,
-            "\n## Every workload ({})\n\n| workload | figure | cycles | retired | CPI | energy/run (nJ) | energy/instr (pJ) | α_CMOS | held-out error (one out; group out), mix range, or model vs sampled |\n|---|---|---|---|---|---|---|---|---|",
+            "\n## Every workload ({})\n\n{SUITE_HEAD}\n|---|---|---|---|---|---|---|---|---|",
             d.gating.name()
         );
         for (w, rtl) in &self.rtl {

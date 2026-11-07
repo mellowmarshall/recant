@@ -1,12 +1,16 @@
 //! The energy cost model (issue #262, part of #24; #142's reference
 //! design): a real program's measured step counts, by class, turned into
-//! an energy figure against CMOS, every input tagged by its source. Every
-//! figure is **UNCALIBRATED** until the simulation gate (#23) closes
-//! (#24's rule), and every output says so ([`UNCALIBRATED`]).
+//! an energy figure against CMOS, every input tagged by its source. A
+//! figure is labelled by its parameter set: CALIBRATED only when the set's
+//! model inputs (E_cell, D, η) come from our simulations (the simulation
+//! gate, #23), and every label lists the [I] inputs that still carry the
+//! figure ([`label`]).
 //!
 //! This doc is the one statement of the model. The parameter set and its
-//! format are in [`params`]; the default set is the data file
-//! `params/stage1.params` ([`STAGE1`]). The counts come from
+//! format are in [`params`]; the default set is the generated data file
+//! `params/stage2_10mhz.params` ([`DEFAULT`]; [`calibrate`] states how the
+//! calibrated sets are computed from the measured tables, [`measured`]).
+//! The counts come from
 //! `recant profile` (crates/recant-cli/src/profile.rs defines the
 //! classes), which prints the figures (`--energy`).
 //!
@@ -52,18 +56,20 @@
 //! input's only source is our own simulation ([`Tag::Sim`]); the output
 //! names each such input.
 
+pub mod calibrate;
+pub mod measured;
 pub mod params;
 
-pub use params::{Base, Cost, Params, Tag, Value, parse};
+pub use params::{Base, CALIBRATED, Calibration, Cost, Params, Tag, UNCALIBRATED, Value, parse};
 
-/// The label of every figure.
-pub const UNCALIBRATED: &str = "UNCALIBRATED";
-
-/// The default parameter set (#142's stage-1 inputs and the class costs).
-pub const STAGE1: &str = include_str!("../params/stage1.params");
+/// The default parameter set: the calibrated set at the 10 MHz pick.
+pub const DEFAULT: &str = include_str!("../params/stage2_10mhz.params");
 
 /// Where the default parameter set is, for the outputs.
-pub const STAGE1_PATH: &str = "crates/recant-energy/params/stage1.params";
+pub const DEFAULT_PATH: &str = "crates/recant-energy/params/stage2_10mhz.params";
+
+/// The class costs no simulation measures yet (all [I]).
+pub const ASSUMED: &str = include_str!("../params/assumed.params");
 
 /// A low–high range.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -238,7 +244,7 @@ pub fn estimate(
     }));
     let sim_only = carried_by
         .iter()
-        .filter(|c| c.tag == Tag::Sim)
+        .filter(|c| matches!(c.tag, Tag::Sim | Tag::SimOnI))
         .map(|c| c.name.clone())
         .collect();
     Ok(Estimate {
@@ -252,6 +258,32 @@ pub fn estimate(
 }
 
 /// The default parameter set.
-pub fn stage1() -> Params {
-    parse(STAGE1).unwrap_or_else(|e| panic!("{STAGE1_PATH}: {e}"))
+pub fn default_set() -> Params {
+    parse(DEFAULT).unwrap_or_else(|e| panic!("{DEFAULT_PATH}: {e}"))
+}
+
+/// The class costs of `params/assumed.params`.
+pub fn assumed() -> Vec<Cost> {
+    params::classes(ASSUMED).unwrap_or_else(|e| panic!("params/assumed.params: {e}"))
+}
+
+/// The inputs carrying `e` that are [I]: the ones no simulation measures.
+pub fn assumed_inputs(e: &Estimate) -> Vec<&str> {
+    let i = e.carried_by.iter().filter(|c| c.tag == Tag::I);
+    i.map(|c| c.name.as_str()).collect()
+}
+
+/// The label of a figure of `e` under `p`: `CALIBRATED (NAME)` or
+/// `UNCALIBRATED (NAME)`, then the [I] inputs that carry it.
+pub fn label(p: &Params, e: &Estimate) -> String {
+    let c = &p.calibration;
+    let word = if c.calibrated {
+        CALIBRATED
+    } else {
+        UNCALIBRATED
+    };
+    match assumed_inputs(e).as_slice() {
+        [] => format!("{word} ({}); no [I] input", c.name),
+        xs => format!("{word} ({}); [I]: {}", c.name, xs.join(", ")),
+    }
 }

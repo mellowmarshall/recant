@@ -14,9 +14,9 @@
 //! idles, its outputs resting at 0). The load of a step is taken as
 //! proportional to its energy: the rail load of class `c` is
 //! `K_c · C_ref`, with `K_c` the class's step cost from recant-energy's
-//! parameter set (`crates/recant-energy/params/stage1.params`, every value
-//! [I] and uncalibrated until #23; its memory and control weights are CMOS
-//! whole-instruction ratios) and `C_ref` the
+//! assumed class costs (`crates/recant-energy/params/assumed.params`, every
+//! value [I]; its memory and control weights are CMOS whole-instruction
+//! ratios) and `C_ref` the
 //! reference design's rail load of one data step ([`crate::bank::C_REF`]).
 //! Each end of a class's range gives one trace ([`End`]). Per-unit rail
 //! gating is an architecture assumption of this model, not a design of
@@ -103,8 +103,7 @@ impl Stage {
 /// The class costs `K_c` at `end`, by class name, for the classes on the
 /// adiabatic (rev) basis.
 pub fn costs(end: End) -> Vec<(String, f64)> {
-    recant_energy::stage1()
-        .costs
+    recant_energy::assumed()
         .iter()
         .filter(|c| c.base == Base::Rev)
         .map(|c| {

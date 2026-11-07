@@ -25,7 +25,12 @@ pub fn compile_crate(source: &str, name: &str, debuginfo: u8) -> String {
     std::fs::create_dir_all(&dir).expect("temporary directory");
     let out = dir.join(format!("{name}.ll"));
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
+    // rustc writes a source file's debug-info name relative to its
+    // working directory: run it from the workspace root, so the names do
+    // not depend on where the test binary runs (cargo: the package root)
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let status = Command::new(rustc)
+        .current_dir(root)
         .arg("--crate-type=lib")
         .args(["--crate-name", name, "--emit=llvm-ir"])
         .args(recant_lift::llvm::RUSTC_FLAGS)

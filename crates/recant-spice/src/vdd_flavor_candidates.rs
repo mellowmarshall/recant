@@ -6,7 +6,9 @@
 //! **Datapath**, per ramp of [`pick::PICK_RAMPS`]: for each grid candidate
 //! in rank order (at most [`CANDIDATES`]), the buffer, AND and latch at
 //! every corner and every temperature of [`TEMPS`], at the point and one
-//! supply step below; if those pass, the CSWAP the same way. **Clocked
+//! supply step below; if those pass, the CSWAP the same way (the point
+//! before its droop step, skipped once a finished CSWAP run of the point
+//! misses the margin). **Clocked
 //! latch pair:** the latch alone at [`LATCH_RAMP`]. **At the picks:** the
 //! DC leakage at TT 25 °C, and the datapath cells once with the harmonic
 //! clock of #269 ([`HARMONIC_ORDER`], plain bank) at [`HARMONIC_CONDS`],
@@ -105,6 +107,15 @@ fn with_droop(vdd: f64) -> Vec<f64> {
         .collect()
 }
 
+/// Whether a finished run of `cell` at (`f`, `vdd`, `ramp`) already uses
+/// more than the margin, so the point cannot pass.
+fn misses(r: &Results, cell: Cell, f: Flavor, vdd: f64, ramp: f64) -> bool {
+    Cond::all()
+        .into_iter()
+        .filter_map(|c| r.run(cell, f, c, vdd, ramp))
+        .any(|x| x.outcome.is_some() && pick::used(Some(x)) > pick::MARGIN)
+}
+
 /// Complete the candidates of `cells` at `ramp` until one passes.
 fn candidates(
     tools: &Path,
@@ -131,7 +142,14 @@ fn candidates(
         if let Some(c) = last
             && pick::eligible(r, cheap, &all, f, vdd, ramp)
         {
-            fill(tools, cache, r, f, &vdds, &all, &[c], &trap, log)?;
+            // the point first, then its droop step, each only while no
+            // finished run of the point already misses the margin
+            for v in &vdds {
+                if misses(r, c, f, vdd, ramp) {
+                    break;
+                }
+                fill(tools, cache, r, f, &[*v], &all, &[c], &trap, log)?;
+            }
         }
         if let Some(p) = pick::best(r, cells, ramp) {
             return Ok(Some(p));
@@ -223,5 +241,36 @@ mod tests {
         assert_eq!(with_droop(0.55), [0.55, 0.5]);
         assert_eq!(harmonic(0.6, 1e-8).shape.label(), "N=9");
         assert_eq!(pick::DATAPATH_CELLS.last(), Some(&Cell::Cswap));
+        // a point with one finished run beyond the margin misses; a
+        // missing or within-margin run does not
+        let mut r = Results::default();
+        let o = |sw: f64| crate::s2lal_bench::Outcome {
+            ops: 1,
+            phases: vec![crate::energy::Flow::default(); 8],
+            data: Default::default(),
+            supply: Default::default(),
+            clamps: Default::default(),
+            swing_error: sw,
+            worst: String::new(),
+            track: Some((0.0, String::new())),
+            devices: None,
+            loads: 0.0,
+            transistors: 0,
+            points: 0,
+        };
+        let run = |c: Cond, sw: f64| crate::vdd_flavor_results::Run {
+            cell: Cell::Cswap,
+            flavor: Flavor::Rvt,
+            cond: c,
+            timing: Timing::new(0.65, 1e-9),
+            outcome: Some(o(sw)),
+            window: Some(0.0),
+            error: None,
+        };
+        r.runs.push(run(Cond::TYPICAL, 0.01));
+        assert!(!misses(&r, Cell::Cswap, Flavor::Rvt, 0.65, 1e-9));
+        r.runs.push(run(HARMONIC_CONDS[1], 0.0162));
+        assert!(misses(&r, Cell::Cswap, Flavor::Rvt, 0.65, 1e-9));
+        assert!(!misses(&r, Cell::Cswap, Flavor::Rvt, 0.70, 1e-9));
     }
 }

@@ -138,6 +138,8 @@ pub mod vdd_flavor_report;
 pub mod vdd_flavor_report_devices;
 pub mod vdd_flavor_results;
 pub mod vdd_flavor_runs;
+pub mod vdd_flavor_wire;
+pub mod vdd_flavor_wire_report;
 pub mod wire;
 pub mod wire_nets;
 pub mod wire_preset;

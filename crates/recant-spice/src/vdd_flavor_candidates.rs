@@ -89,6 +89,7 @@ fn fill(
                         flavor: f,
                         cond: c,
                         timing: t,
+                        wire: None,
                     });
                 }
             }

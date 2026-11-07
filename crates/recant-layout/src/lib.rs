@@ -28,6 +28,7 @@ pub mod postlayout;
 pub mod route;
 pub mod rules;
 pub mod schematic;
+pub mod search;
 pub mod shapes;
 pub mod template;
 

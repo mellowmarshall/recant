@@ -19,15 +19,19 @@ pub enum Bit {
     },
 }
 
-impl Bit {
-    /// The complement.
-    pub fn not(self) -> Bit {
+/// The complement.
+impl std::ops::Not for Bit {
+    type Output = Bit;
+
+    fn not(self) -> Bit {
         match self {
             Bit::Const(b) => Bit::Const(!b),
             Bit::Node { id, inv } => Bit::Node { id, inv: !inv },
         }
     }
+}
 
+impl Bit {
     /// The value, from the node values `vals`.
     pub fn value(self, vals: &[bool]) -> bool {
         match self {
@@ -114,13 +118,13 @@ impl Graph {
         match (a, b) {
             (Bit::Const(x), y) | (y, Bit::Const(x)) => {
                 if x {
-                    y.not()
+                    !y
                 } else {
                     y
                 }
             }
             _ if a == b => Bit::Const(false),
-            _ if a == b.not() => Bit::Const(true),
+            _ if a == !b => Bit::Const(true),
             _ => self.push(Gate::Op {
                 op: Op::Xor,
                 ins: vec![a, b],
@@ -139,7 +143,7 @@ impl Graph {
                 }
             }
             _ if a == b => a,
-            _ if a == b.not() => Bit::Const(false),
+            _ if a == !b => Bit::Const(false),
             _ => self.push(Gate::Op {
                 op: Op::And,
                 ins: vec![a, b],
@@ -149,7 +153,7 @@ impl Graph {
 
     /// `a ∨ b` (De Morgan: the complement of an AND of complements).
     pub fn or(&mut self, a: Bit, b: Bit) -> Bit {
-        self.and(a.not(), b.not()).not()
+        !self.and(!a, !b)
     }
 
     /// `s ? x : y`.
@@ -164,8 +168,8 @@ impl Graph {
             }
             _ if x == y => x,
             (_, Bit::Const(true), _) => self.or(s, y),
-            (_, Bit::Const(false), _) => self.and(s.not(), y),
-            (_, _, Bit::Const(true)) => self.or(s.not(), x),
+            (_, Bit::Const(false), _) => self.and(!s, y),
+            (_, _, Bit::Const(true)) => self.or(!s, x),
             (_, _, Bit::Const(false)) => self.and(s, x),
             _ => self.push(Gate::Op {
                 op: Op::Mux,
@@ -221,7 +225,7 @@ mod tests {
     fn folding_keeps_the_functions() {
         let mut g = Graph::default();
         let (a, b, c) = (g.input(0, 0), g.input(0, 1), g.input(0, 2));
-        let bits = [a, b, c, a.not(), Bit::Const(false), Bit::Const(true)];
+        let bits = [a, b, c, !a, Bit::Const(false), Bit::Const(true)];
         let mut cases = Vec::new();
         for &x in &bits {
             for &y in &bits {

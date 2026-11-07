@@ -96,7 +96,7 @@ impl Expand<'_> {
                 };
                 match op {
                     BinOp::Add => ripple(g, &a, &b, false),
-                    BinOp::Sub => ripple(g, &a, &b.iter().map(|x| x.not()).collect::<Word>(), true),
+                    BinOp::Sub => ripple(g, &a, &b.iter().map(|x| !*x).collect::<Word>(), true),
                     BinOp::Xor => each(g, Graph::xor),
                     BinOp::And => each(g, Graph::and),
                     BinOp::Or => each(g, Graph::or),
@@ -125,7 +125,7 @@ impl Expand<'_> {
                         match op {
                             UpdateOp::Add => ripple(self.g, &h, &k, false),
                             UpdateOp::Sub => {
-                                let nk: Word = k.iter().map(|x| x.not()).collect();
+                                let nk: Word = k.iter().map(|x| !*x).collect();
                                 ripple(self.g, &h, &nk, true)
                             }
                             _ => h.iter().zip(&k).map(|(x, y)| self.g.xor(*x, *y)).collect(),
@@ -215,7 +215,7 @@ mod tests {
         let mut g = Graph::default();
         let (x, y) = (word(&mut g, 0, 4), word(&mut g, 1, 4));
         let sum = ripple(&mut g, &x, &y, false);
-        let ny: Word = y.iter().map(|b| b.not()).collect();
+        let ny: Word = y.iter().map(|b| !*b).collect();
         let diff = ripple(&mut g, &x, &ny, true);
         for a in 0..16u32 {
             for b in 0..16u32 {

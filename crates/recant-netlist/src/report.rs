@@ -71,7 +71,7 @@ pub struct Plan {
 /// vectors from `from`, then the next ones until the last of the `n` has
 /// left the deepest level.
 pub fn waves(vectors: &[Vec<u32>], from: usize, n: usize, s: &Schedule) -> Vec<Vec<u32>> {
-    let (len, trail) = (vectors.len(), (s.depth() as usize + 7) / 8 + 1);
+    let (len, trail) = (vectors.len(), (s.depth() as usize).div_ceil(8) + 1);
     (from + len - 1..from + len + n + trail)
         .map(|j| vectors[j % len].clone())
         .collect()

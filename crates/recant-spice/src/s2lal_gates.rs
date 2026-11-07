@@ -18,6 +18,12 @@
 //! - [`Netlist::mux`]: `(S0 ∧ X) ∨ (S1 ∧ Y)` for the CSWAP, which the paper
 //!   does not draw; see its notes for the construction (36 transistors).
 //!
+//! **2LAL** ([`Family::Lal2`], issue #269; see [`crate::lal2`]): the same
+//! builders keep only the active-high side, take the control pairs of
+//! [`Family::control`] (the other symbol's wire in place of `Š`), and add
+//! the helper clamps ([`Netlist::idle`]): buffer 4, AND 9, OR 10, mux 22
+//! transistors per output wire.
+//!
 //! With metering on, each device terminal connects through a 0 V source
 //! `Vm<n><k>` (`k` = d, g, s, b), whose current is the current into the
 //! device, so the power into every device can be summed for the energy
@@ -25,6 +31,7 @@
 
 use crate::clocks;
 use crate::devices::Pair;
+use crate::lal2::{self, Family};
 
 /// A dual-rail pair: active-high and active-low node names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +74,7 @@ impl Rails {
 pub struct Netlist {
     pair: Pair,
     meter: bool,
+    family: Family,
     text: String,
     devices: Vec<[String; 4]>,
 }
@@ -81,9 +89,20 @@ impl Netlist {
         Netlist {
             pair: pair.clone(),
             meter,
+            family: Family::S2lal,
             text: String::new(),
             devices: Vec::new(),
         }
+    }
+
+    /// The same (empty) netlist building cells of `family`.
+    pub fn of_family(self, family: Family) -> Netlist {
+        Netlist { family, ..self }
+    }
+
+    /// The family of the cells it builds.
+    pub fn family(&self) -> Family {
+        self.family
     }
 
     /// The netlist text.
@@ -145,14 +164,33 @@ impl Netlist {
         self.pfet(x, &c.cup, y);
     }
 
-    /// The unlatched static adiabatic buffer (Fig. 4): `Q̂ = φ̂` through a
-    /// T-gate on `A`, else held at 0 by an NMOS on `Ǎ`; `Q̌ = φ̌` through a
-    /// T-gate on `A`, else held at `vdd` by a PMOS on `Â`.
-    pub fn buffer(&mut self, clk: &Rails, a: &Rails, q: &Rails) {
+    /// 2LAL only: the helper clamps of an output `q` of a stage on phase
+    /// `a`, an NMOS on `č_{a−1}` ([`lal2::clamp`]) from `q` to ground and
+    /// one from each internal node in `inner` to `q`, so that no node floats
+    /// while both wires of every input rest at 0.
+    pub fn idle(&mut self, a: usize, q: &str, inner: &[&str]) {
+        if self.family.quad() {
+            return;
+        }
+        let cl = lal2::clamp(a);
+        for x in inner {
+            self.nfet(x, &cl, q);
+        }
+        self.nfet(q, &cl, "0");
+    }
+
+    /// The unlatched static adiabatic buffer on phase `a` (Fig. 4): `Q̂ = φ̂`
+    /// through a T-gate on `A`, else held at 0 by an NMOS on `Ǎ`; `Q̌ = φ̌`
+    /// through a T-gate on `A`, else held at `vdd` by a PMOS on `Â`.
+    pub fn buffer(&mut self, a_ph: usize, a: &Rails, q: &Rails) {
+        let clk = Rails::clock(a_ph);
         self.tg(&clk.hat, &q.hat, a);
         self.nfet(&q.hat, &a.cup, "0");
-        self.pfet("vdd", &a.hat, &q.cup);
-        self.tg(&q.cup, &clk.cup, a);
+        if self.family.quad() {
+            self.pfet("vdd", &a.hat, &q.cup);
+            self.tg(&q.cup, &clk.cup, a);
+        }
+        self.idle(a_ph, &q.hat, &[]);
     }
 
     /// The static AND (Fig. 8). Active-high side: `φ̂ –TG(A)– x –TG(B)– Q̂`,
@@ -160,13 +198,18 @@ impl Netlist {
     /// by NMOSes on `Ǎ` and `B̌` in parallel. Active-low side mirrored:
     /// PMOSes on `Â` and `B̂` from `vdd` to `Q̌`, `Q̌ –TG(B)– z –TG(A)– φ̌`, and
     /// `z` tied to `Q̌` by a PMOS on `Â`.
-    pub fn and2(&mut self, clk: &Rails, a: &Rails, b: &Rails, q: &Rails) {
+    pub fn and2(&mut self, a_ph: usize, a: &Rails, b: &Rails, q: &Rails) {
+        let clk = Rails::clock(a_ph);
         let (x, z) = (format!("{}_x", q.hat), format!("{}_z", q.cup));
         self.tg(&clk.hat, &x, a);
         self.tg(&x, &q.hat, b);
         self.nfet(&x, &a.cup, &q.hat);
         self.nfet(&q.hat, &a.cup, "0");
         self.nfet(&q.hat, &b.cup, "0");
+        self.idle(a_ph, &q.hat, &[&x]);
+        if !self.family.quad() {
+            return;
+        }
         self.pfet("vdd", &a.hat, &q.cup);
         self.pfet("vdd", &b.hat, &q.cup);
         self.tg(&q.cup, &z, b);
@@ -179,13 +222,18 @@ impl Netlist {
     /// –NMOS(B̌)– 0` (the T-gate keeps `y` from floating when both inputs are
     /// active). Active-low side mirrored: `vdd –PMOS(B̂)– w –[PMOS(Â) ∥
     /// TG(B)]– Q̌`, and T-gates on `A` and `B` from `Q̌` to `φ̌`.
-    pub fn or2(&mut self, clk: &Rails, a: &Rails, b: &Rails, q: &Rails) {
+    pub fn or2(&mut self, a_ph: usize, a: &Rails, b: &Rails, q: &Rails) {
+        let clk = Rails::clock(a_ph);
         let (y, w) = (format!("{}_y", q.hat), format!("{}_w", q.cup));
         self.tg(&clk.hat, &q.hat, a);
         self.tg(&clk.hat, &q.hat, b);
         self.nfet(&q.hat, &a.cup, &y);
         self.tg(&q.hat, &y, b);
         self.nfet(&y, &b.cup, "0");
+        self.idle(a_ph, &q.hat, &[&y]);
+        if !self.family.quad() {
+            return;
+        }
         self.pfet("vdd", &b.hat, &w);
         self.pfet(&w, &a.hat, &q.cup);
         self.tg(&w, &q.cup, b);
@@ -194,10 +242,13 @@ impl Netlist {
     }
 
     /// The output T-gates of the latching buffer (Fig. 5): `q_int` to `q` on
-    /// both rails, conducting while the enable clock pair `en` is active.
+    /// both rails (2LAL: the one wire), conducting while the enable clock
+    /// pair `en` is active.
     pub fn enable(&mut self, en: &Rails, q_int: &Rails, q: &Rails) {
         self.tg(&q_int.hat, &q.hat, en);
-        self.tg(&q_int.cup, &q.cup, en);
+        if self.family.quad() {
+            self.tg(&q_int.cup, &q.cup, en);
+        }
     }
 
     /// `Q = (S0 ∧ X) ∨ (S1 ∧ Y)` for select pairs `S0`, `S1` that are never
@@ -221,9 +272,14 @@ impl Netlist {
     /// conducts only while its half of the hold network is off. The
     /// active-low side is the mirror (PMOSes on `Ŝ1`, `Ŷ` from `vdd`, and
     /// `φ̌`). 18 transistors per side.
-    pub fn mux(&mut self, clk: &Rails, s0: &Rails, x: &Rails, s1: &Rails, y: &Rails, q: &Rails) {
+    pub fn mux(&mut self, a_ph: usize, s0: &Rails, x: &Rails, s1: &Rails, y: &Rails, q: &Rails) {
+        let clk = Rails::clock(a_ph);
         self.mux_side(&clk.hat, &q.hat, "0", true, [s0, x, s1, y]);
-        self.mux_side(&clk.cup, &q.cup, "vdd", false, [s0, x, s1, y]);
+        let inner = ["p", "r", "m"].map(|k| format!("{}_{k}", q.hat));
+        self.idle(a_ph, &q.hat, &inner.each_ref().map(String::as_str));
+        if self.family.quad() {
+            self.mux_side(&clk.cup, &q.cup, "vdd", false, [s0, x, s1, y]);
+        }
     }
 
     fn mux_side(
@@ -272,29 +328,53 @@ mod tests {
 
     #[test]
     fn transistor_counts_match_the_paper() {
-        let (clk, a, b, q) = (
-            Rails::clock(1),
-            Rails::of("a", 1),
-            Rails::of("b", 1),
-            Rails::of("q", 1),
-        );
+        let (clk, a, b, q) = (1, Rails::of("a", 1), Rails::of("b", 1), Rails::of("q", 1));
         let count = |f: &dyn Fn(&mut Netlist)| {
             let mut n = Netlist::new(&pair(), false);
             f(&mut n);
             n.transistors()
         };
-        assert_eq!(count(&|n| n.buffer(&clk, &a, &q)), 6);
-        assert_eq!(count(&|n| n.and2(&clk, &a, &b, &q)), 14);
-        assert_eq!(count(&|n| n.or2(&clk, &a, &b, &q)), 16);
+        assert_eq!(count(&|n| n.buffer(clk, &a, &q)), 6);
+        assert_eq!(count(&|n| n.and2(clk, &a, &b, &q)), 14);
+        assert_eq!(count(&|n| n.or2(clk, &a, &b, &q)), 16);
         assert_eq!(count(&|n| n.enable(&Rails::clock(0), &a, &q)), 4);
         let (s0, s1) = (Rails::of("c", 0), Rails::of("c", 1));
-        assert_eq!(count(&|n| n.mux(&clk, &s0, &a, &s1, &b, &q)), 36);
+        assert_eq!(count(&|n| n.mux(clk, &s0, &a, &s1, &b, &q)), 36);
+        // 2LAL: the active-high side and the helper clamps (ZF009: buffer
+        // 4, AND 9, NAND/OR 10 per output wire)
+        let count2 = |f: &dyn Fn(&mut Netlist)| {
+            let mut n = Netlist::new(&pair(), false).of_family(Family::Lal2);
+            f(&mut n);
+            n.transistors()
+        };
+        let (a2, b2) = (Family::Lal2.control("a", 1), Family::Lal2.control("b", 1));
+        assert_eq!(count2(&|n| n.buffer(clk, &a2, &q)), 4);
+        assert_eq!(count2(&|n| n.and2(clk, &a2, &b2, &q)), 9);
+        assert_eq!(count2(&|n| n.or2(clk, &a2, &b2, &q)), 10);
+        assert_eq!(count2(&|n| n.enable(&Rails::clock(0), &a2, &q)), 2);
+        let (t0, t1) = (Family::Lal2.control("c", 0), Family::Lal2.control("c", 1));
+        assert_eq!(count2(&|n| n.mux(clk, &t0, &a2, &t1, &b2, &q)), 22);
+    }
+
+    #[test]
+    fn lal2_buffer_text() {
+        // ZF009's QAAmp, one output wire: pass T-gate (PMOS on the other
+        // wire), clamp on the other wire, clamp on č_0
+        let mut n = Netlist::new(&pair(), false).of_family(Family::Lal2);
+        n.buffer(1, &Family::Lal2.control("a", 0), &Rails::of("q", 0));
+        assert_eq!(
+            n.text(),
+            "N0 ph1 a0h q0h 0 nmos_lvt L=2e-8 nfin=1\n\
+N1 ph1 a1h q0h vdd pmos_lvt L=2e-8 nfin=1\n\
+N2 q0h a1h 0 0 nmos_lvt L=2e-8 nfin=1\n\
+N3 q0h cl1 0 0 nmos_lvt L=2e-8 nfin=1\n"
+        );
     }
 
     #[test]
     fn buffer_text() {
         let mut n = Netlist::new(&pair(), false);
-        n.buffer(&Rails::clock(1), &Rails::of("a", 0), &Rails::of("q", 0));
+        n.buffer(1, &Rails::of("a", 0), &Rails::of("q", 0));
         assert_eq!(
             n.text(),
             "N0 ph1 a0h q0h 0 nmos_lvt L=2e-8 nfin=1\n\

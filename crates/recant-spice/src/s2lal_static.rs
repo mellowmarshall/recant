@@ -16,11 +16,14 @@
 //! hold network joins a high clock to ground. The voltage samples of the
 //! transient cannot see these: a floating node keeps its last level on its
 //! capacitance. The input pattern is every combination, each followed by a
-//! null cycle (no symbol active; [`s2lal::pattern`]).
+//! null cycle (no symbol active; [`s2lal::pattern`]) in S2LAL; 2LAL signals
+//! have no null state (issue #269), and its helper clamps `č` count as
+//! references ([`s2lal_checks::input_levels`]).
 
 use std::collections::BTreeMap;
 
 use crate::clocks::{self, TICKS, Timing};
+use crate::lal2::Family;
 use crate::s2lal::{self, Cell, Inputs};
 use crate::s2lal_checks;
 
@@ -37,6 +40,7 @@ fn root(parent: &mut [usize], mut x: usize) -> usize {
 /// time `x`, for the input pattern `pat` repeated over `cycles` cycles.
 /// Fails if a rail is not at 0 or `Vdd` (within 1e-9 of `Vdd`).
 fn levels(
+    fam: Family,
     cell: Cell,
     t: &Timing,
     pat: &[Inputs],
@@ -45,7 +49,7 @@ fn levels(
 ) -> Result<BTreeMap<String, bool>, String> {
     let mut out = BTreeMap::from([("0".to_string(), false), ("vdd".to_string(), true)]);
     let clocks = (0..TICKS).map(|i| (clocks::hat(i), t.hat_at(i, x)));
-    for (node, v) in clocks.chain(s2lal_checks::input_levels(cell, t, pat, cycles, x)) {
+    for (node, v) in clocks.chain(s2lal_checks::input_levels(fam, cell, t, pat, cycles, x)) {
         let hi = v > 0.5 * t.vdd;
         if (v - if hi { t.vdd } else { 0.0 }).abs() > 1e-9 * t.vdd {
             return Err(format!("{node} at {v} V at {x:e} s, not at a level"));
@@ -56,11 +60,16 @@ fn levels(
 }
 
 /// Check the devices `devices` (`[d, g, s, b]` per device; the body tells
-/// the type: `0` NMOS, `vdd` PMOS) of `cell` at every tick plateau of every
-/// cycle of the pattern (see the module notes) with the trapezoidal clocks
-/// `t`. Returns the number of instants checked.
-pub fn check(cell: Cell, t: &Timing, devices: &[[String; 4]]) -> Result<usize, String> {
-    let pat = s2lal::pattern(cell, true);
+/// the type: `0` NMOS, `vdd` PMOS) of `cell` in `fam` at every tick plateau
+/// of every cycle of the pattern (see the module notes) with the
+/// trapezoidal clocks `t`. Returns the number of instants checked.
+pub fn check(
+    fam: Family,
+    cell: Cell,
+    t: &Timing,
+    devices: &[[String; 4]],
+) -> Result<usize, String> {
+    let pat = s2lal::pattern(cell, fam.has_null());
     let mut index: BTreeMap<&str, usize> = BTreeMap::new();
     for d in devices {
         for node in [&d[0], &d[2]] {
@@ -81,7 +90,7 @@ pub fn check(cell: Cell, t: &Timing, devices: &[[String; 4]]) -> Result<usize, S
     for c in 0..2 * pat.len() {
         for k in 0..TICKS {
             let x = c as f64 * t.cycle() + k as f64 * t.tick() + t.ramp + 0.5 * t.flat;
-            let lv = levels(cell, t, &pat, 2 * pat.len(), x)?;
+            let lv = levels(fam, cell, t, &pat, 2 * pat.len(), x)?;
             let mut parent: Vec<usize> = (0..names.len()).collect();
             for d in devices {
                 let nmos = d[3] == "0";
@@ -130,6 +139,10 @@ mod tests {
     use crate::s2lal_gates::Netlist;
 
     fn devices(cell: Cell) -> Vec<[String; 4]> {
+        devices_of(Family::S2lal, cell)
+    }
+
+    fn devices_of(fam: Family, cell: Cell) -> Vec<[String; 4]> {
         let d = |m: &str| Device {
             model: m.into(),
             l: 2e-8,
@@ -141,7 +154,8 @@ mod tests {
                 pmos: d("pmos_lvt"),
             },
             false,
-        );
+        )
+        .of_family(fam);
         cell.build(&mut n);
         n.devices().to_vec()
     }
@@ -156,10 +170,33 @@ mod tests {
             },
         ] {
             for cell in Cell::ALL {
-                let n = check(cell, &t, &devices(cell)).unwrap_or_else(|e| panic!("{e}"));
+                let n = check(Family::S2lal, cell, &t, &devices(cell))
+                    .unwrap_or_else(|e| panic!("{e}"));
                 assert_eq!(n, 2 * TICKS * 2 * s2lal::combinations(cell.arity()).len());
+                let d2 = devices_of(Family::Lal2, cell);
+                let n2 = check(Family::Lal2, cell, &t, &d2).unwrap_or_else(|e| panic!("2LAL {e}"));
+                assert_eq!(n2, 2 * TICKS * s2lal::combinations(cell.arity()).len());
             }
         }
+    }
+
+    #[test]
+    fn lal2_needs_its_holds() {
+        // without the buffer's hold on the other wire (device 2) the inactive
+        // output floats while the input is valid. (Removing a helper clamp č
+        // passes this switch-level check: between pulses the pass PMOSes,
+        // gated by wires at 0, tie the node to the low clock; but a PMOS
+        // cannot hold a node below |V_tp|, which only the transient sees.)
+        let t = Timing::new(0.7, 1e-10);
+        let mut d = devices_of(Family::Lal2, Cell::Buffer);
+        d.remove(2);
+        let e = check(Family::Lal2, Cell::Buffer, &t, &d).unwrap_err();
+        assert!(e.contains("q0h floats"), "{e}");
+        // a hold on the symbol's own wire instead joins φ̂_1 to ground
+        let mut d = devices_of(Family::Lal2, Cell::Buffer);
+        d[2][1] = "a0h".into();
+        let e = check(Family::Lal2, Cell::Buffer, &t, &d).unwrap_err();
+        assert!(e.contains("joins"), "{e}");
     }
 
     #[test]
@@ -168,7 +205,7 @@ mod tests {
         let without = |cell: Cell, k: usize| {
             let mut d = devices(cell);
             d.remove(k);
-            check(cell, &t, &d).unwrap_err()
+            check(Family::S2lal, cell, &t, &d).unwrap_err()
         };
         // buffer device 2: the NMOS hold of q0h
         assert!(without(Cell::Buffer, 2).contains("node q0h floats"));
@@ -178,12 +215,20 @@ mod tests {
         // R's enable of symbol 0): q0h floats after F's enable turns off
         let mut d = devices(Cell::Latch);
         d.drain(16..20);
-        assert!(check(Cell::Latch, &t, &d).unwrap_err().contains("q0"));
+        assert!(
+            check(Family::S2lal, Cell::Latch, &t, &d)
+                .unwrap_err()
+                .contains("q0")
+        );
         // a hold NMOS on the active-high rail instead of the active-low one
         // of A: q0h joins φ̂_1 to ground when A^0 is active
         let mut d = devices(Cell::Buffer);
         d[2][1] = "a0h".into();
-        assert!(check(Cell::Buffer, &t, &d).unwrap_err().contains("joins"));
+        assert!(
+            check(Family::S2lal, Cell::Buffer, &t, &d)
+                .unwrap_err()
+                .contains("joins")
+        );
         // the CSWAP without any one switch (a T-gate or a single FET)
         let full = devices(Cell::Cswap);
         let mut k = 0;
@@ -197,7 +242,7 @@ mod tests {
             let mut d = full.clone();
             d.drain(k..k + w);
             assert!(
-                check(Cell::Cswap, &t, &d).is_err(),
+                check(Family::S2lal, Cell::Cswap, &t, &d).is_err(),
                 "CSWAP still static without device {k}"
             );
             k += w;

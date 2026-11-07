@@ -8,12 +8,16 @@
 //!   ([`expected_hat`]) every [`TRACK_SAMPLES`]th of a tick over the whole
 //!   run, ramps included, to catch glitches between the samples (with
 //!   trapezoidal clocks; an active output follows its clock with the stage's
-//!   lag, about `τ/T` of `Vdd` during a ramp).
+//!   lag, about `τ/T` of `Vdd` during a ramp; also with the harmonic clocks
+//!   of issue #269, against the harmonic waveform).
+//!
+//! Every check takes the [`Family`] (issue #269): a 2LAL output symbol is
+//! one active-high wire.
 
 use crate::clocks::{self, Shape, TICKS, Timing};
 use crate::energy::{self, Table};
+use crate::lal2::{self, Family};
 use crate::s2lal::{self, ACT, Cell, Inputs};
-use crate::s2lal_gates::Rails;
 
 /// Largest deviation of a clock rail or the supply node from its level, as
 /// a fraction of `Vdd`.
@@ -28,7 +32,13 @@ fn col<'a>(t: &'a Table, name: &str) -> Result<&'a [f64], String> {
         .ok_or(format!("no {name} in the waveform"))
 }
 
-/// Check the clock rails and the supply node over `cycles` cycles.
+/// Check the clock rails and the supply node over `cycles` cycles: each
+/// clock at the value of its waveform (`Vdd` or 0 for the trapezoid) at its
+/// peaks and troughs, and, independently of the waveform code, at `Vdd/2`
+/// at the midpoint of each of its ramps in tick `i` and `i + 4` (exact for
+/// the trapezoid, the ω + 3ω sinusoid and any odd-harmonic bank without
+/// phase errors, whose odd cosines vanish there; issue #269 review: a phase
+/// skewed in the waveform code moves this crossing).
 pub fn rails(tab: &Table, t: &Timing, cycles: usize) -> Result<(), String> {
     let time = col(tab, "time")?;
     let tol = RAIL_TOL * t.vdd;
@@ -42,13 +52,28 @@ pub fn rails(tab: &Table, t: &Timing, cycles: usize) -> Result<(), String> {
         let v = col(tab, &format!("v({})", clocks::hat(i)))?;
         for c in 0..cycles {
             let base = c as f64 * t.cycle();
-            for (at, want) in [(t.peak(i), t.vdd), (t.peak(i) + 4.0 * t.tick(), 0.0)] {
+            for at in [t.peak(i), t.peak(i) + 4.0 * t.tick()] {
                 let at = base + at.rem_euclid(t.cycle());
+                let want = t.hat_at(i, at);
                 let got = energy::interp(time, v, at);
                 if (got - want).abs() > tol {
                     return Err(format!(
                         "clock {} at {got} V at {at:e} s, expected {want} V",
                         clocks::hat(i)
+                    ));
+                }
+            }
+            if matches!(t.shape, Shape::Harmonic(b) if b.has_phase_error()) {
+                continue;
+            }
+            for k in [i, i + TICKS / 2] {
+                let at = base + (k as f64 * t.tick() + 0.5 * t.ramp).rem_euclid(t.cycle());
+                let got = energy::interp(time, v, at);
+                if (got - 0.5 * t.vdd).abs() > tol {
+                    return Err(format!(
+                        "clock {} at {got} V at {at:e} s, the midpoint of its ramp in tick {}",
+                        clocks::hat(i),
+                        k % TICKS
                     ));
                 }
             }
@@ -78,16 +103,21 @@ pub fn expected_hat(cell: Cell, t: &Timing, active: &[bool], x: f64) -> f64 {
 
 /// For each output rail of `cell`: its node, whether it is active-high, and
 /// whether it is active in each cycle of `pat`.
-fn output_rails(cell: Cell, pat: &[Inputs], cycles: usize) -> Vec<(String, bool, Vec<bool>)> {
+fn output_rails(
+    fam: Family,
+    cell: Cell,
+    pat: &[Inputs],
+    cycles: usize,
+) -> Vec<(String, bool, Vec<bool>)> {
     let mut out = Vec::new();
     for (k, o) in cell.outputs().iter().enumerate() {
         for l in 0..2u8 {
             let active: Vec<bool> = (0..cycles)
                 .map(|c| cell.outputs_of(&pat[c % pat.len()])[k] == Some(l == 1))
                 .collect();
-            let r = Rails::of(o, l);
-            out.push((r.hat, true, active.clone()));
-            out.push((r.cup, false, active));
+            for (x, hat) in fam.wires(o, l) {
+                out.push((x, hat, active.clone()));
+            }
         }
     }
     out
@@ -97,6 +127,7 @@ fn output_rails(cell: Cell, pat: &[Inputs], cycles: usize) -> Vec<(String, bool,
 /// level at the sample times of every cycle, and where.
 pub fn swing(
     tab: &Table,
+    fam: Family,
     cell: Cell,
     t: &Timing,
     pat: &[Inputs],
@@ -106,7 +137,7 @@ pub fn swing(
     let end = *time.last().unwrap_or(&0.0);
     let (valid, inactive) = cell.samples(t);
     let (mut worst, mut at) = (0.0, String::new());
-    for (node, is_hat, active) in output_rails(cell, pat, cycles) {
+    for (node, is_hat, active) in output_rails(fam, cell, pat, cycles) {
         let v = col(tab, &format!("v({node})"))?;
         for (c, &on) in active.iter().enumerate() {
             let times = valid
@@ -137,19 +168,20 @@ pub fn swing(
 /// clocks.
 pub fn track(
     tab: &Table,
+    fam: Family,
     cell: Cell,
     t: &Timing,
     pat: &[Inputs],
     cycles: usize,
 ) -> Result<Option<(f64, String)>, String> {
-    if t.shape != Shape::Trapezoid {
+    if t.shape == Shape::FlatTopSine {
         return Ok(None);
     }
     let time = col(tab, "time")?;
     let end = *time.last().unwrap_or(&0.0);
     let n = (end / t.tick() * TRACK_SAMPLES as f64).floor() as usize;
     let (mut worst, mut at) = (0.0, String::new());
-    for (node, is_hat, active) in output_rails(cell, pat, cycles) {
+    for (node, is_hat, active) in output_rails(fam, cell, pat, cycles) {
         let v = col(tab, &format!("v({node})"))?;
         for k in 0..=n {
             let x = k as f64 * t.tick() / TRACK_SAMPLES as f64;
@@ -169,13 +201,14 @@ pub fn track(
 /// The expected output rails at time `x` of a run of `cell` with pattern
 /// `pat` over `cycles` cycles: `(node, volts)`.
 pub fn expected_outputs(
+    fam: Family,
     cell: Cell,
     t: &Timing,
     pat: &[Inputs],
     cycles: usize,
     x: f64,
 ) -> Vec<(String, f64)> {
-    output_rails(cell, pat, cycles)
+    output_rails(fam, cell, pat, cycles)
         .into_iter()
         .map(|(node, is_hat, active)| {
             let hat = expected_hat(cell, t, &active, x);
@@ -184,9 +217,10 @@ pub fn expected_outputs(
         .collect()
 }
 
-/// The input rails at time `x` of a run with pattern `pat` over `cycles`
-/// cycles: `(node, volts)`.
+/// The input rails and (2LAL) the helper clamps at time `x` of a run with
+/// pattern `pat` over `cycles` cycles: `(node, volts)`.
 pub fn input_levels(
+    fam: Family,
     cell: Cell,
     t: &Timing,
     pat: &[Inputs],
@@ -200,9 +234,15 @@ pub fn input_levels(
                 .map(|c| s2lal::input_active(&pat[c % pat.len()], inp.value, l))
                 .collect();
             let v = t.data_hat(inp.phase, &active, x);
-            let r = Rails::of(inp.name, l);
-            out.push((r.hat, v));
-            out.push((r.cup, t.vdd - v));
+            for (w, hat) in fam.wires(inp.name, l) {
+                out.push((w, if hat { v } else { t.vdd - v }));
+            }
+        }
+    }
+    if !fam.quad() {
+        let wave = |i: usize, y: f64| t.hat_at(i, y);
+        for &a in cell.stages() {
+            out.push((lal2::clamp(a), lal2::clamp_at(t, a, cycles, x, &wave)));
         }
     }
     out
@@ -233,13 +273,19 @@ mod tests {
             [0.0, 0.35, 0.7, 0.35, 0.0]
         ));
         let pat = s2lal::pattern(Cell::Buffer, true);
-        let outs = expected_outputs(Cell::Buffer, &t, &pat, 4, 3.0 * tick);
+        let outs = expected_outputs(Family::S2lal, Cell::Buffer, &t, &pat, 4, 3.0 * tick);
         // cycle 0 has A = 0: q0 active, q1 inactive
         assert!(outs.contains(&("q0h".into(), 0.7)) && outs.contains(&("q1c".into(), 0.7)));
-        let ins = input_levels(Cell::Buffer, &t, &pat, 4, 3.0 * tick);
+        let ins = input_levels(Family::S2lal, Cell::Buffer, &t, &pat, 4, 3.0 * tick);
         assert!(ins.contains(&("a0h".into(), 0.7)) && ins.contains(&("a1h".into(), 0.0)));
+        // 2LAL: hat wires and the helper clamp of φ_1 (low in tick 3)
+        let ins2 = input_levels(Family::Lal2, Cell::Buffer, &t, &pat, 4, 3.0 * tick);
+        assert_eq!(ins2.len(), 3);
+        assert!(ins2.contains(&("cl1".into(), 0.0)) && ins2.contains(&("a0h".into(), 0.7)));
+        let outs2 = expected_outputs(Family::Lal2, Cell::Buffer, &t, &pat, 4, 3.0 * tick);
+        assert_eq!(outs2, [("q0h".into(), 0.7), ("q1h".into(), 0.0)]);
         // the null cycle 1: every output inactive
-        let outs = expected_outputs(Cell::Buffer, &t, &pat, 4, (8.0 + 3.0) * tick);
+        let outs = expected_outputs(Family::S2lal, Cell::Buffer, &t, &pat, 4, (8.0 + 3.0) * tick);
         assert!(
             outs.iter()
                 .all(|(n, v)| (n.ends_with('h') && *v == 0.0) || (n.ends_with('c') && *v == 0.7))

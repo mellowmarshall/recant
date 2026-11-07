@@ -8,6 +8,11 @@
 //! [`energy::rc_ramp_loss`]; over one cycle (a rise and a fall) the source
 //! delivers `½CV² + E` and gets back `½CV² − E`.
 //!
+//! **Harmonic RC check** (issue #269, [`rc_harmonic`]): the phase-0 clock
+//! of a resonator bank ([`crate::harmonic`]) on the same RC, with the
+//! bench's PWL sampling and step; the steady-state loss per cycle has the
+//! closed form [`harmonic::rc_loss`].
+//!
 //! **Conventional CMOS.** An inverter of the same 1-fin devices drives a
 //! load of a whole number of 1-fin gates ([`crate::s2lal_load`]; fan-out 1
 //! is 2 gates, one inverter's NMOS and PMOS) from the constant supply; its
@@ -22,6 +27,7 @@ use crate::clocks::{self, Shape, Timing};
 use crate::deck::Tools;
 use crate::devices::Pair;
 use crate::energy::{self, Flow};
+use crate::harmonic::{self, Bank};
 use crate::s2lal_bench;
 use crate::s2lal_tran::{self, col};
 
@@ -60,6 +66,38 @@ pub fn rc(tools: &Tools, vdd: f64, r: f64, c: f64, ramp: f64) -> Result<(Flow, f
     )?;
     let f = s2lal_tran::source_flow(&tab, "vph0", "ph0", t.cycle(), 2.0 * t.cycle())?;
     Ok((f, energy::rc_ramp_loss(c, vdd, tau, ramp)))
+}
+
+/// The harmonic RC check at `ramp` (cycle = 8 ticks of [`Timing::new`]):
+/// `(measured flow over the third cycle, closed-form loss per cycle)`,
+/// joules.
+pub fn rc_harmonic(
+    tools: &Tools,
+    vdd: f64,
+    r: f64,
+    c: f64,
+    ramp: f64,
+    bank: &Bank,
+) -> Result<(Flow, f64), String> {
+    let t = Timing::new(vdd, ramp).with_shape(Shape::Harmonic(*bank));
+    let body = format!(
+        "Vph0 ph0 0 {}\nR1 ph0 x {r:e}\nC1 x 0 {c:e}\n",
+        clocks::pwl(&t.knots(3), |x| t.hat_at(0, x)),
+    );
+    let vectors = ["v(ph0)", "i(vph0)", "v(x)"].map(String::from);
+    let tab = s2lal_tran::transient(
+        tools,
+        &format!("harmonic RC check, ramp {ramp:e} s"),
+        25.0,
+        vdd,
+        &body,
+        3.0 * t.cycle(),
+        s2lal_bench::tmax(&t),
+        &vectors,
+    )?;
+    let f = s2lal_tran::source_flow(&tab, "vph0", "ph0", 2.0 * t.cycle(), 3.0 * t.cycle())?;
+    let rc = t.ramp / t.cycle();
+    Ok((f, harmonic::rc_loss(bank, rc, t.cycle(), vdd, r, c)))
 }
 
 /// The activity of random data (output `0 → 1` transitions per operation)

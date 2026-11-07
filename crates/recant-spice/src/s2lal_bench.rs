@@ -18,6 +18,11 @@
 //! metering on, the power into every transistor terminal and every load is
 //! also integrated and must equal the sources' net (the conservation check).
 //!
+//! **Families** (issue #269): [`Setup::family`] selects S2LAL or 2LAL
+//! ([`crate::lal2`]); a 2LAL bench drives only the active-high wires, adds
+//! the helper clamp sources `č` ([`lal2::clamp_at`], metered as
+//! [`Outcome::clamps`]) and runs no null cycles.
+//!
 //! **Checks.** Before simulating, [`run_deck`] checks the netlist's fully
 //! static rules on the switch graph ([`crate::s2lal_static`]; trapezoidal
 //! clocks). ngspice can end a run early or fail without an error, so it
@@ -34,9 +39,10 @@ use crate::clocks::{self, Shape, TICKS, Timing};
 use crate::deck::Tools;
 use crate::devices::Pair;
 use crate::energy::{self, Flow, Table};
+use crate::lal2::{self, Family};
 use crate::s2lal::{self, Cell, Inputs};
 use crate::s2lal_checks;
-use crate::s2lal_gates::{Netlist, Rails, TERMINALS};
+use crate::s2lal_gates::{Netlist, TERMINALS};
 use crate::s2lal_load::{self, Fanout};
 use crate::s2lal_tran::{col, source_flow, transient};
 
@@ -60,6 +66,15 @@ pub const STEPS_PER_RAMP: f64 = 40.0;
 /// throughout instead of [`clocks::settle_source`].
 pub const SINE_TMAX: f64 = 2e-12;
 
+/// Simulator steps per tick with the harmonic clocks (issue #269). Unlike
+/// the trapezoid, whose `v·i` is linear on each ramp and zero on the flats,
+/// the smooth harmonic wave makes the step-mean integration of `v·i` err by
+/// the step squared; the net (a small difference of the delivered and
+/// returned energies) needs about this many steps per tick to stay within
+/// 5e-4 of the circulated energy over the swept ramps (checked against the
+/// closed form of an RC driven by the bank, [`crate::harmonic::rc_loss`]).
+pub const HARMONIC_STEPS_PER_TICK: f64 = 400.0;
+
 /// Devices, temperature and load of a bench.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Setup {
@@ -71,6 +86,8 @@ pub struct Setup {
     pub gate_cap: f64,
     /// The output load.
     pub fanout: Fanout,
+    /// The logic family.
+    pub family: Family,
 }
 
 impl Setup {
@@ -84,7 +101,7 @@ impl Setup {
 
     /// The load of every output rail of `cell`, farads.
     pub fn loads(&self, cell: Cell) -> BTreeMap<String, f64> {
-        s2lal_load::rail_loads(cell, &self.pair, self.gate_cap, self.fanout)
+        s2lal_load::rail_loads(self.family, cell, &self.pair, self.gate_cap, self.fanout)
     }
 }
 
@@ -99,6 +116,8 @@ pub struct Outcome {
     pub data: Flow,
     /// The constant supply.
     pub supply: Flow,
+    /// The 2LAL helper clamp sources (zero for S2LAL).
+    pub clamps: Flow,
     /// Worst output deviation from its logic level, fraction of `Vdd`.
     pub swing_error: f64,
     /// Where the worst deviation was.
@@ -124,9 +143,15 @@ impl Outcome {
         self.phases.iter().fold(Flow::default(), |a, &b| a + b)
     }
 
+    /// The power-clock sources: the 8 phases and the 2LAL helper clamps
+    /// (clock-derived, data-independent waveforms).
+    pub fn power_clock(&self) -> Flow {
+        self.clocks() + self.clamps
+    }
+
     /// Net energy from all sources over the window, joules.
     pub fn net(&self) -> f64 {
-        self.clocks().net() + self.data.net() + self.supply.net()
+        self.power_clock().net() + self.data.net() + self.supply.net()
     }
 
     /// Net energy per operation, joules.
@@ -146,10 +171,12 @@ impl Outcome {
     }
 }
 
-fn tmax(t: &Timing) -> f64 {
+/// The transient's largest step for the clocks `t`, seconds.
+pub fn tmax(t: &Timing) -> f64 {
     match t.shape {
         Shape::Trapezoid => t.ramp / STEPS_PER_RAMP,
         Shape::FlatTopSine => (t.tick() / STEPS_PER_RAMP).min(SINE_TMAX),
+        Shape::Harmonic(_) => t.tick() / HARMONIC_STEPS_PER_TICK,
     }
 }
 
@@ -173,9 +200,9 @@ pub struct Deck {
 }
 
 /// The bench deck for `cell` (see the module notes); `null` adds a null
-/// cycle after each combination.
+/// cycle after each combination (S2LAL only: ignored for 2LAL).
 pub fn deck(s: &Setup, cell: Cell, t: &Timing, meter: bool, null: bool) -> Deck {
-    let cycles = 2 * s2lal::pattern(cell, null).len();
+    let cycles = 2 * s2lal::pattern(cell, null && s.family.has_null()).len();
     let mut d = deck_with(s, cell, t, meter, null, &t.knots(cycles), &|i, x| {
         t.hat_at(i, x)
     });
@@ -196,7 +223,8 @@ pub fn deck_with(
     knots: &[f64],
     wave: &dyn Fn(usize, f64) -> f64,
 ) -> Deck {
-    let pat = s2lal::pattern(cell, null);
+    let fam = s.family;
+    let pat = s2lal::pattern(cell, null && fam.has_null());
     let cycles = 2 * pat.len();
     let mut out = clocks::sources(knots, wave);
     if t.shape == Shape::Trapezoid {
@@ -204,17 +232,22 @@ pub fn deck_with(
     }
     for inp in cell.inputs() {
         for l in 0..2u8 {
-            let r = Rails::of(inp.name, l);
             let active: Vec<bool> = (0..cycles)
                 .map(|c| s2lal::input_active(&pat[c % pat.len()], inp.value, l))
                 .collect();
             let hat = |x: f64| t.data_with(inp.phase, &active, x, wave);
-            out += &format!("V{} {} 0 {}\n", r.hat, r.hat, clocks::pwl(knots, hat));
-            let cup = clocks::pwl(knots, |x| t.vdd - hat(x));
-            out += &format!("V{} {} 0 {cup}\n", r.cup, r.cup);
+            for (w, is_hat) in fam.wires(inp.name, l) {
+                let v = clocks::pwl(knots, |x| if is_hat { hat(x) } else { t.vdd - hat(x) });
+                out += &format!("V{w} {w} 0 {v}\n");
+            }
         }
     }
-    let mut n = Netlist::new(&s.pair, meter);
+    for &a in clamp_stages(fam, cell) {
+        let cl = lal2::clamp(a);
+        let v = clocks::pwl(knots, |x| lal2::clamp_at(t, a, cycles, x, wave));
+        out += &format!("V{cl} {cl} 0 {v}\n");
+    }
+    let mut n = Netlist::new(&s.pair, meter).of_family(fam);
     cell.build(&mut n);
     out += n.text();
     let loads = s.loads(cell);
@@ -226,7 +259,7 @@ pub fn deck_with(
             out += &format!("C{x} {x} 0 {c:e}\n");
         }
     }
-    let nodeset: Vec<String> = s2lal_checks::expected_outputs(cell, t, &pat, cycles, 0.0)
+    let nodeset: Vec<String> = s2lal_checks::expected_outputs(fam, cell, t, &pat, cycles, 0.0)
         .iter()
         .map(|(x, v)| format!("v({x})={v}"))
         .collect();
@@ -240,26 +273,41 @@ pub fn deck_with(
     }
 }
 
+/// The stages whose 2LAL helper clamps a bench of `cell` drives (none for
+/// S2LAL).
+fn clamp_stages(fam: Family, cell: Cell) -> &'static [usize] {
+    if fam.quad() { &[] } else { cell.stages() }
+}
+
+/// The driven input wires of `cell` in `fam`.
+fn input_wires(fam: Family, cell: Cell) -> Vec<String> {
+    let mut out = Vec::new();
+    for inp in cell.inputs() {
+        for l in 0..2 {
+            out.extend(fam.wires(inp.name, l).into_iter().map(|w| w.0));
+        }
+    }
+    out
+}
+
 fn vectors(cell: Cell, n: &Netlist) -> Vec<String> {
+    let fam = n.family();
     let mut v = vec!["v(vdd)".to_string(), "i(vdd)".to_string()];
     for i in 0..TICKS {
         let ph = clocks::hat(i);
         v.extend([format!("v({ph})"), format!("i(v{ph})")]);
     }
-    for inp in cell.inputs() {
-        for l in 0..2 {
-            let r = Rails::of(inp.name, l);
-            for x in [&r.hat, &r.cup] {
-                v.extend([format!("v({x})"), format!("i(v{x})")]);
-            }
-        }
+    let clamps = clamp_stages(fam, cell).iter().map(|&a| lal2::clamp(a));
+    for x in input_wires(fam, cell).into_iter().chain(clamps) {
+        v.extend([format!("v({x})"), format!("i(v{x})")]);
     }
     for o in cell.outputs() {
         for l in 0..2 {
-            let r = Rails::of(o, l);
-            v.extend([format!("v({})", r.hat), format!("v({})", r.cup)]);
-            if n.metered() {
-                v.extend([format!("i(vml{})", r.hat), format!("i(vml{})", r.cup)]);
+            for (x, _) in fam.wires(o, l) {
+                v.push(format!("v({x})"));
+                if n.metered() {
+                    v.push(format!("i(vml{x})"));
+                }
             }
         }
     }
@@ -316,8 +364,9 @@ pub fn run_deck_with(
 ) -> Result<(Outcome, Table), String> {
     let n = &d.netlist;
     let meter = n.metered();
+    let fam = n.family();
     if t.shape == Shape::Trapezoid {
-        crate::s2lal_static::check(cell, t, n.devices())?;
+        crate::s2lal_static::check(fam, cell, t, n.devices())?;
     }
     let ops = d.pattern.len();
     let cycles = 2 * ops;
@@ -344,13 +393,13 @@ pub fn run_deck_with(
         })
         .collect::<Result<Vec<Flow>, String>>()?;
     let mut data = Flow::default();
-    for inp in cell.inputs() {
-        for l in 0..2 {
-            let r = Rails::of(inp.name, l);
-            for x in [&r.hat, &r.cup] {
-                data = data + source_flow(&tab, &format!("v{x}"), x, t0, t1)?;
-            }
-        }
+    for x in input_wires(fam, cell) {
+        data = data + source_flow(&tab, &format!("v{x}"), &x, t0, t1)?;
+    }
+    let mut clamps = Flow::default();
+    for &a in clamp_stages(fam, cell) {
+        let x = lal2::clamp(a);
+        clamps = clamps + source_flow(&tab, &format!("v{x}"), &x, t0, t1)?;
     }
     let supply = source_flow(&tab, "vdd", "vdd", t0, t1)?;
     let time = col(&tab, "time")?;
@@ -381,14 +430,15 @@ pub fn run_deck_with(
     } else {
         None
     };
-    let (swing_error, worst) = s2lal_checks::swing(&tab, cell, t, &d.pattern, cycles)?;
-    let track = s2lal_checks::track(&tab, cell, t, &d.pattern, cycles)?;
+    let (swing_error, worst) = s2lal_checks::swing(&tab, fam, cell, t, &d.pattern, cycles)?;
+    let track = s2lal_checks::track(&tab, fam, cell, t, &d.pattern, cycles)?;
     let points = time.len();
     let o = Outcome {
         ops,
         phases,
         data,
         supply,
+        clamps,
         swing_error,
         worst,
         track,
@@ -420,6 +470,7 @@ mod tests {
             temp: 25.0,
             gate_cap: 1e-16,
             fanout: Fanout::Buffer,
+            family: Family::S2lal,
         };
         let t = Timing::new(0.7, 1e-10);
         let d = deck(&s, Cell::And, &t, false, false);

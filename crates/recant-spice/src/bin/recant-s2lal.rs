@@ -1,4 +1,4 @@
-//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv` | `recant-s2lal --wires OUT.md VF_CACHE.tsv` | `recant-s2lal --cmos-caps OUT.tsv` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
+//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv` | `recant-s2lal --wires OUT.md VF_CACHE.tsv` | `recant-s2lal --pick-wires OUT.md VF_CACHE.tsv CACHE.tsv [SEL]` | `recant-s2lal --cmos-caps OUT.tsv` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
 //!
 //! Runs the S2LAL slice-1 checks and the energy-vs-ramp sweep of issue #88
 //! (see `recant_spice::s2lal_sweep`), one ngspice run at a time, and writes
@@ -28,6 +28,13 @@
 //! issue #17 (`recant_spice::lal2_wire_run`) at the #16 picks read from
 //! VF_CACHE.tsv (not written) and writes `recant_spice::lal2_wire_report`;
 //! it reports the margins and fails only if a run fails (a tool error).
+//! `--pick-wires` runs the #16 pick rule with the #17 stage wires (issue
+//! #20, `recant_spice::vdd_flavor_wire`), the #16 results read from
+//! VF_CACHE.tsv (not written), its runs kept in CACHE.tsv, and writes
+//! `recant_spice::vdd_flavor_wire_report`. SEL is a comma list: ramps in
+//! seconds (default every pick ramp), `full=length` or `full=coupling`
+//! (only that whole-rule probe), `report` (from the cache only). A clock
+//! without a pick is a result; it fails only if a run could not finish.
 //! `--cmos-caps` measures the CMOS cells' capacitance of the total k_C
 //! (`recant_spice::cmos_cap`, issue #17) into OUT.tsv. `--point`
 //! runs one cell and prints its result. Needs the tools of
@@ -47,13 +54,15 @@ use recant_spice::s2lal_load::Fanout;
 use recant_spice::s2lal_report;
 use recant_spice::s2lal_sweep::{self, Bench};
 use recant_spice::vdd_flavor_candidates::{self, Selection};
+use recant_spice::vdd_flavor_wire_report::FullProbe;
 use recant_spice::wire::Rc;
 use recant_spice::{
     cmos_cap, lal2_clampgen_report, lal2_report, lal2_ring_report, lal2_sweep, lal2_wire_report,
-    lal2_wire_run, vdd_flavor_report, wire_nets, wire_preset,
+    lal2_wire_run, vdd_flavor_pick, vdd_flavor_report, vdd_flavor_wire_report, wire_nets,
+    wire_preset,
 };
 
-const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv | recant-s2lal --wires OUT.md VF_CACHE.tsv | recant-s2lal --cmos-caps OUT.tsv | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
+const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv | recant-s2lal --wires OUT.md VF_CACHE.tsv | recant-s2lal --pick-wires OUT.md VF_CACHE.tsv CACHE.tsv [SEL] | recant-s2lal --cmos-caps OUT.tsv | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -65,6 +74,9 @@ fn main() -> ExitCode {
         }
         Some("--ring") if args.len() == 4 => ring(&args[1], &args[2], &args[3]),
         Some("--wires") if args.len() == 3 => wires(&args[1], &args[2]),
+        Some("--pick-wires") if (4..=5).contains(&args.len()) => {
+            pick_wires(&args[1], &args[2], &args[3], args.get(4))
+        }
         Some("--cmos-caps") if args.len() == 2 => cmos_caps(&args[1]),
         Some(p) if !p.starts_with('-') && args.len() <= 2 => report(p, args.get(1)),
         _ => {
@@ -212,6 +224,36 @@ fn wires(path: &str, vf: &str) -> Result<bool, String> {
     let x = lal2_wire_run::run_all(&tools, &r, &mut v, &rows, &Rc::asap7(), &log)?;
     std::fs::write(path, lal2_wire_report::render(&x)?).map_err(|e| format!("{path}: {e}"))?;
     Ok(x.runs.len() == x.jobs)
+}
+
+fn pick_wires(path: &str, vf: &str, cache: &str, sel: Option<&String>) -> Result<bool, String> {
+    let mut v = Cache::open(Some(PathBuf::from(vf)))?;
+    let mut c = Cache::open(Some(PathBuf::from(cache)))?;
+    let mut ramps = vdd_flavor_pick::PICK_RAMPS.to_vec();
+    let mut full = FullProbe::ALL.to_vec();
+    for x in sel
+        .map_or("", String::as_str)
+        .split(',')
+        .filter(|x| !x.is_empty())
+    {
+        match x {
+            "report" => c.freeze(),
+            "full=length" => full = vec![FullProbe::Length],
+            "full=coupling" => full = vec![FullProbe::Coupling],
+            _ => {
+                let r = x.parse::<f64>().map_err(|e| format!("{x}: {e}"))?;
+                if ramps.len() == vdd_flavor_pick::PICK_RAMPS.len() {
+                    ramps.clear();
+                }
+                ramps.push(r);
+            }
+        }
+    }
+    let log = |line: &str| eprintln!("{line}");
+    let tools = asap7::tools_dir();
+    let x = vdd_flavor_wire_report::run_all(&tools, &mut v, &mut c, (&ramps, &full), &log)?;
+    std::fs::write(path, vdd_flavor_wire_report::render(&x)).map_err(|e| format!("{path}: {e}"))?;
+    Ok(vdd_flavor_wire_report::errors(&x) == 0)
 }
 
 /// The platform Liberty file (gzipped NLDM) of each CMOS cell's group.

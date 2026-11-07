@@ -76,6 +76,11 @@ pub const STAGE_FANOUT: &str = "1";
 pub const CMOS_CELLS: [(Cell, &str, usize); 2] =
     [(Cell::Buffer, "BUFx2", 6), (Cell::And, "AND2x2", 8)];
 
+/// The cell whose output wire the cells without a CMOS cell of their own
+/// take ([`Mapping::like`]): the AND, the longer of the two mapped stage
+/// wires (issue #20).
+pub const WIRE_LIKE: Cell = Cell::And;
+
 /// The cells the width rule misses most (the T-gate flip-flop and latch,
 /// the 5-input AND): base name, transistors (PEX) and LEF width (µm), RVT.
 pub const WIDE_CELLS: [(&str, usize, f64); 3] = [
@@ -148,6 +153,22 @@ impl Mapping {
     /// The 2LAL cell `cell` against its CMOS cell (the netlist's topology
     /// only: the devices' models do not matter here).
     pub fn of(cell: Cell) -> Result<Mapping, String> {
+        let &(_, name, n) = CMOS_CELLS
+            .iter()
+            .find(|c| c.0 == cell)
+            .ok_or(format!("no CMOS cell for the {}", cell.name()))?;
+        Ok(Mapping::topology(cell, (name, n)))
+    }
+
+    /// The 2LAL cell `cell` (its own transistors, width and rails) against
+    /// the CMOS cell of `like` ([`CMOS_CELLS`]): for the cells without a
+    /// CMOS cell of the same function (the latch pair and the CSWAP, issue
+    /// #20), whose output wire is `like`'s ([`WIRE_LIKE`]).
+    pub fn like(cell: Cell, like: Cell) -> Result<Mapping, String> {
+        Ok(Mapping::topology(cell, Mapping::of(like)?.cmos))
+    }
+
+    fn topology(cell: Cell, (name, n): (&'static str, usize)) -> Mapping {
         let d = |model: &str| Device {
             model: model.into(),
             l: 0.0,
@@ -157,10 +178,6 @@ impl Mapping {
             nmos: d("nmos"),
             pmos: d("pmos"),
         };
-        let &(_, name, n) = CMOS_CELLS
-            .iter()
-            .find(|c| c.0 == cell)
-            .ok_or(format!("no CMOS cell for the {}", cell.name()))?;
         let mut net = Netlist::new(&pair, false).of_family(Family::Lal2);
         cell.build(&mut net);
         let rail_names: Vec<String> = (0..TICKS)
@@ -174,13 +191,13 @@ impl Mapping {
             .cloned()
             .collect();
         let k = net.transistors();
-        Ok(Mapping {
+        Mapping {
             cell,
             lal2_transistors: k,
             cmos: (name, n),
             widths_um: (cell_width_um(k), cell_width_um(n)),
             rails: rails.into_iter().collect(),
-        })
+        }
     }
 
     /// The width factor of the 2LAL cell with quantile `q`.
@@ -305,6 +322,10 @@ pub(crate) mod tests {
         assert!((m.scale(Quantile::P90) - (w * hi / 0.27).sqrt()).abs() < 1e-12);
         assert!(m.rule_scale() < m.scale(Quantile::Median));
         assert!(Mapping::of(Cell::Latch).is_err());
+        let latch = Mapping::like(Cell::Latch, WIRE_LIKE).expect("latch");
+        assert_eq!(latch.cmos, ("AND2x2", 8));
+        assert_eq!(latch.rails, ["cl1", "cl3", "ph0", "ph1", "ph3", "ph4"]);
+        assert!(latch.lal2_transistors > m.lal2_transistors);
         let rc = Rc::asap7();
         let l = stage_load(&rows(), &m, Quantile::Median, &rc, 4e-16).expect("load");
         let s = m.scale(Quantile::Median);

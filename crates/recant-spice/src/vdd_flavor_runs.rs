@@ -29,6 +29,8 @@ use crate::asap7::Flavor;
 use crate::clocks::{Shape, Timing};
 use crate::energy::Table;
 use crate::lal2::Family;
+use crate::lal2_wire::StageLoad;
+use crate::lal2_wire_deck;
 use crate::s2lal::{Cell, Inputs};
 use crate::s2lal_bench::{self, Outcome};
 use crate::s2lal_cache::Cache;
@@ -45,14 +47,21 @@ pub const WORKERS: usize = 2;
 /// A log sink (called from the thread that owns the cache).
 pub type Log<'a> = &'a dyn Fn(&str);
 
-/// The cache key of a cell run.
+/// The cache key of a cell run on the #16 bench (no wires).
 pub fn key(cell: Cell, f: Flavor, c: Cond, t: &Timing) -> String {
+    key_with(cell, f, c, t, None)
+}
+
+/// The cache key of a cell run, with the tag of its stage wires (issue
+/// #20) if any.
+pub fn key_with(cell: Cell, f: Flavor, c: Cond, t: &Timing, wire: Option<&str>) -> String {
+    let wire = wire.map(|w| format!(" {w}")).unwrap_or_default();
     let shape = match t.shape {
         Shape::Trapezoid => String::new(),
         _ => format!(" {}", t.shape.label()),
     };
     format!(
-        "vf {} {} {} {} {} {:e}{shape}",
+        "vf {} {} {} {} {} {:e}{shape}{wire}",
         cell.name(),
         f.lib(),
         c.corner,
@@ -84,11 +93,22 @@ pub fn window_of(
         .ok_or("no tracking check for these clocks".into())
 }
 
-/// Simulate `cell` at `t` on bench `b`: the outcome, its window value and
-/// the adiabatic rule over the window ([`s2lal_checks::adiabatic_rule`]).
-pub fn simulate(b: &Bench, cell: Cell, t: &Timing) -> Result<(Outcome, f64, f64), String> {
+/// Simulate `cell` at `t` on bench `b`, with the stage wires `load` if
+/// any ([`lal2_wire_deck::wired`]: every check reads the far end): the
+/// outcome, its window value and the adiabatic rule over the window
+/// ([`s2lal_checks::adiabatic_rule`]).
+pub fn simulate(
+    b: &Bench,
+    cell: Cell,
+    t: &Timing,
+    load: Option<&StageLoad>,
+) -> Result<(Outcome, f64, f64), String> {
     let s = b.setup.with_fanout(Fanout::Buffer);
     let d = s2lal_bench::deck(&s, cell, t, false, false);
+    let d = match load {
+        Some(l) => lal2_wire_deck::wired(&d, l)?,
+        None => d,
+    };
     let (o, tab) = s2lal_bench::run_deck_with(b.tools(), &s, cell, t, &d, &[])?;
     let w = window_of(&tab, s.family, cell, t, &d.pattern)?;
     let ops = d.pattern.len();
@@ -105,6 +125,9 @@ fn window_known(o: &Outcome, t: &Timing) -> Option<f64> {
     (x >= window_from(o.ops, t)).then_some(*v)
 }
 
+/// A run's stage wire: its cache tag and load.
+pub type JobWire<'a> = (&'a str, &'a StageLoad);
+
 /// One cell run to do.
 #[derive(Debug, Clone, Copy)]
 pub struct Job<'a> {
@@ -118,6 +141,22 @@ pub struct Job<'a> {
     pub cond: Cond,
     /// The clocks.
     pub timing: Timing,
+    /// The stage wires (issue #20): their cache tag and load; `None` on
+    /// the #16 bench.
+    pub wire: Option<JobWire<'a>>,
+}
+
+impl Job<'_> {
+    /// The cache key.
+    pub fn key(&self) -> String {
+        key_with(
+            self.cell,
+            self.flavor,
+            self.cond,
+            &self.timing,
+            self.wire.map(|w| w.0),
+        )
+    }
 }
 
 fn run_of(
@@ -147,7 +186,7 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
     let mut out: Vec<Option<Run>> = vec![None; jobs.len()];
     let mut todo = Vec::new();
     for (i, j) in jobs.iter().enumerate() {
-        let k = key(j.cell, j.flavor, j.cond, &j.timing);
+        let k = j.key();
         let wk = format!("window {k}");
         if let Some(e) = cache.error(&k) {
             out[i] = Some(run_of(j, None, (None, None), Some(e)));
@@ -188,7 +227,8 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     let Some(&i) = todo.get(n) else { break };
                     let j = &jobs[i];
-                    if tx.send((i, simulate(j.bench, j.cell, &j.timing))).is_err() {
+                    let r = simulate(j.bench, j.cell, &j.timing, j.wire.map(|w| w.1));
+                    if tx.send((i, r)).is_err() {
                         break;
                     }
                 }
@@ -196,8 +236,8 @@ pub fn run_jobs(cache: &mut Cache, jobs: &[Job], log: Log) -> Result<Vec<Run>, S
         }
         drop(tx);
         for (i, r) in rx {
+            let k = jobs[i].key();
             let j = &jobs[i];
-            let k = key(j.cell, j.flavor, j.cond, &j.timing);
             out[i] = Some(match r {
                 Ok((o, w, rule)) => {
                     log(&format!(
@@ -264,6 +304,12 @@ mod tests {
         );
         let h = t.with_shape(Shape::Harmonic(crate::harmonic::Bank::ideal(9)));
         assert!(key(Cell::And, Flavor::Rvt, Cond::TYPICAL, &h).ends_with(" 1e-8 N=9"));
+        // the stage wire is part of the key; without one it is the #16 key
+        let w = |tag| key_with(Cell::And, Flavor::Rvt, Cond::TYPICAL, &t, tag);
+        assert_eq!(w(None), key(Cell::And, Flavor::Rvt, Cond::TYPICAL, &t));
+        assert_eq!(w(Some("w=p90")), "vf and RVT TT 25 0.45 1e-8 w=p90");
+        assert_ne!(w(Some("w=p90")), w(Some("w=median")));
+        assert_ne!(w(Some("w=p90")), w(Some("w=p90 L=2")));
         assert_eq!(window_from(2, &t), 2.0 * t.cycle());
         let o = |at: &str| Outcome {
             ops: 2,

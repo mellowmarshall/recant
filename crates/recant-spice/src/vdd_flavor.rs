@@ -215,6 +215,7 @@ pub fn run_grid(
                 flavor: f,
                 cond: c,
                 timing: Timing::new(vdd, ramp),
+                wire: None,
             };
             jobs.extend(ramps.into_iter().map(|x| job(Cell::Buffer, x)));
             jobs.push(job(Cell::Latch, LATCH_RAMP));

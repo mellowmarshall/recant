@@ -220,11 +220,7 @@ mod tests {
         let text = std::fs::read_to_string(window().join("sdf").join(TOGGLES)).unwrap();
         let t = parse_toggles(&text).unwrap();
         assert!(!t.clock_by_net.is_empty());
-        let body: String = text
-            .lines()
-            .skip(1)
-            .map(|l| format!("{l}\n"))
-            .collect();
+        let body: String = text.lines().skip(1).map(|l| format!("{l}\n")).collect();
         assert_eq!(toggles_text(&t), body);
         // a missing quantity is an error, not a zero
         let short: String = body

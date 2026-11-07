@@ -5,7 +5,7 @@
 //! certificate does not prove is refused. The two solver tests are
 //! `#[ignore]` (scripts/smt/setup.sh fetches Z3).
 
-use crate::support::{examples, examples_dir, no_tools, recant, recant_tools};
+use crate::support::{Temp, examples, examples_dir, no_tools, recant, recant_tools};
 use recant_cli::certify::{NO_Z3, proves};
 use recant_cli::exit::Exit;
 use recant_mir::ir::{Expr, Instr, Module};
@@ -36,6 +36,23 @@ fn without_the_solver_opt_warns_and_rewrites_by_sampling() {
     );
     assert_eq!(r.out, print(&optimize(&m).0));
     assert_ne!(r.out, print(&m), "the region is rewritten");
+}
+
+/// A read of a parked value is a stop the passes do not model: without Z3,
+/// the sampled check once let the e-graph delete `a += b ^ b`, and the run
+/// gave [1, 2] for SParked (#319). A module that parks is not rewritten.
+#[test]
+fn without_the_solver_opt_keeps_a_read_of_a_parked_value() {
+    let src = "a b\nprocedure main\n  park b;\n  a += b ^ b;\n  wake b\n";
+    let m = lower(&recant_syntax::parse(src).expect("parses")).expect("checks");
+    assert_eq!(optimize(&m).0, m, "a module that parks is not rewritten");
+    let file = Temp::with("park-read.rc", src);
+    let p = file.path().to_str().expect("UTF-8 path");
+    for opt in [&[][..], &["--opt"][..]] {
+        let args = [&["run", p, "--store", "1,2"][..], opt].concat();
+        let r = recant_tools(&args, &no_tools());
+        assert_eq!(r.out, "stop SParked\n", "{opt:?}: {r:?}");
+    }
 }
 
 #[test]

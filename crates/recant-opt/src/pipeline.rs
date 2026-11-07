@@ -10,10 +10,18 @@
 //! e-graph prefers (`^` of shifted, masked words), so running the e-graph
 //! again after it finds nothing more on the real programs (issue #152's
 //! results).
+//!
+//! **Park flags.** Neither pass models them: the e-graph's sample check
+//! runs each update alone from live start words, and a linear region is a
+//! GF(2) form of words. So a rewrite could delete a read of a parked value
+//! (`a += b ^ b` to nothing), and with it the run's `SParked` stop (#319).
+//! A module with any park-flag instruction ([`Instr::Flag`]) is not
+//! rewritten at all: parked values reach callees through calls, so no
+//! procedure of it is safe alone.
 
 use crate::pass::{self, Rewrite};
 use crate::updates::{self, Saturated};
-use recant_mir::ir::Module;
+use recant_mir::ir::{Instr, Module};
 
 /// What the passes did.
 #[derive(Clone, Debug)]
@@ -30,9 +38,25 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Report) {
+    if has_flags(m) {
+        let none = Report {
+            updates: Vec::new(),
+            regions: Vec::new(),
+        };
+        return (m.clone(), none);
+    }
     let (a, updates) = updates::optimize_checked(m, accept);
     let (b, regions) = pass::optimize_checked(&a, &mut |before, c| accept(before, &c.module));
     (b, Report { updates, regions })
+}
+
+/// Does any procedure of `m` (the table or `main`) park, wake or burn?
+pub fn has_flags(m: &Module) -> bool {
+    m.procs.iter().chain([&m.main]).any(|p| {
+        p.blocks
+            .iter()
+            .any(|b| b.body.iter().any(|i| matches!(i, Instr::Flag { .. })))
+    })
 }
 
 /// Both passes, with no check but their own.

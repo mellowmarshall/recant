@@ -114,6 +114,20 @@ fn rule_worst(r: &Results, t: &Timing, f: Flavor) -> String {
     }
 }
 
+/// How far the swing check's reference moved at the sample times when it
+/// came to follow the bank (issue #274 review): the largest difference,
+/// over the sample times of `cell` in an always-active cycle, between the
+/// ideal level (`Vdd` or 0) and the expected waveform, fraction of `Vdd`.
+/// It bounds the change of a run's swing value between the two references.
+pub fn sample_shift(cell: Cell, t: &Timing) -> f64 {
+    let (valid, inactive) = cell.samples(t);
+    let on = [true; 3];
+    let at = |s: f64| crate::s2lal_checks::expected_hat(cell, t, &on, t.cycle() + s);
+    let v = valid.iter().map(|&s| (at(s) - t.vdd).abs());
+    let i = inactive.iter().map(|&s| at(s).abs());
+    v.chain(i).fold(0.0, f64::max) / t.vdd
+}
+
 /// The clock's level at the start of its rising tick, fraction of `Vdd`.
 pub fn edge_level(t: &Timing) -> f64 {
     t.hat_at(ACT, ACT as f64 * t.tick()) / t.vdd
@@ -193,6 +207,26 @@ pub fn report(out: &mut String, r: &Results) {
         }
     }
     out.push('\n');
+    let shift = |c: Cell, b: &Shape| {
+        let t = pick::clocks(1.0, PICK_RAMPS[0], b);
+        format!("{:.1}%", 100.0 * sample_shift(c, &t))
+    };
+    let lines: Vec<String> = banks
+        .iter()
+        .map(|b| {
+            format!(
+                "{}: buffer {}, latch {}",
+                b.label(),
+                shift(Cell::Buffer, b),
+                shift(Cell::Latch, b)
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        out,
+        "The swing check's samples sit at the trapezoid's plateau centres; its reference there is the expected waveform, which with a bank differs from the ideal level by ({}) of Vdd: a clock-spec item for #269 with the edge level.\n",
+        lines.join("; ")
+    );
     energy_table(out, r, &picks);
     for (ramp, p) in &picks {
         pairs_table(out, r, &banks, *ramp, p);

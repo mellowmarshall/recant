@@ -166,7 +166,9 @@ fn output_rails(
 }
 
 /// Worst deviation (fraction of `Vdd`) of an output rail from its logic
-/// level at the sample times of every cycle, and where.
+/// level at the sample times of every cycle, and where. The level is the
+/// expected waveform there ([`expected_hat`]): `Vdd` or 0 with the
+/// trapezoid, the bank's own level with a harmonic clock.
 pub fn swing(
     tab: &Table,
     fam: Family,
@@ -186,12 +188,15 @@ pub fn swing(
                 .iter()
                 .map(|s| (s, on))
                 .chain(inactive.iter().map(|s| (s, false)));
-            for (s, high) in times {
+            for (s, _) in times {
                 let x = c as f64 * t.cycle() + s;
                 if x > end {
                     continue;
                 }
-                let level = if high == is_hat { t.vdd } else { 0.0 };
+                // the expected waveform there: Vdd or 0 for the trapezoid;
+                // a harmonic bank's own level (issue #274 review)
+                let want = expected_hat(cell, t, &active, x);
+                let level = if is_hat { want } else { t.vdd - want };
                 let got = energy::interp(time, v, x);
                 let e = (got - level).abs() / t.vdd;
                 if e > worst {

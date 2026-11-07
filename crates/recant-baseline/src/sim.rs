@@ -112,11 +112,9 @@ module tb;
   reg [8*1024-1:0] path;
 `ifdef CKPT
   // checkpoint k at the first jump or taken-branch target fetched after
-  // cycle ckpt_at[k] (the core prefetches during other instructions, but
-  // resolves a jump before the next fetch, as after the resume stub's jal;
-  // a taken branch's prefetch of the next word is dropped before the
-  // target's fetch), written one cycle later (the jump's register write is
-  // done), confirmed when the fetched instruction retires
+  // cycle ckpt_at[k] (why these: crate::sample), written one cycle later
+  // (the jump's register write is done), confirmed when the fetched
+  // instruction retires
   reg [63:0] ckpt_at [0:63];
   reg [31:0] ckpt_state [0:31];
   integer ckpts = 0, ck = 0;

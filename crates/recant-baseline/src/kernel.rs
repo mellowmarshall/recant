@@ -173,8 +173,8 @@ fn straight_in(image: &[u8], code: &FuncSym, funcs: &[FuncSym]) -> Result<(), St
     // the last `auipc`: its register and value (a call is `auipc ra;
     // jalr ra, off(ra)`)
     let mut upper: Option<(u32, u32)> = None;
-    for (k, w) in bytes.chunks_exact(4).enumerate() {
-        let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
+    for (k, w) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        let w = u32::from_le_bytes(*w);
         let pc = lo + 4 * k as u32;
         let (op, rd, rs1) = (w & 0x7f, (w >> 7) & 0x1f, (w >> 15) & 0x1f);
         let via = upper.take().filter(|(r, _)| *r == rs1);

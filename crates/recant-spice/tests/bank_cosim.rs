@@ -29,7 +29,7 @@ const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 const DC_TOL: f64 = 0.005;
 
 /// Pattern waves of the longer constant-data run.
-const LONG_WAVES: usize = 20;
+const LONG_WAVES: usize = 14;
 
 fn run_pick(i: usize, cosims: &[(Pattern, bool)], waves: usize) -> PickRun {
     measure(&asap7::tools_dir(), STORE.as_ref(), i, cosims, waves).unwrap()

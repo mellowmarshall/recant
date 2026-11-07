@@ -4,7 +4,8 @@
 //! The normative definition is `spec/isa/isa.bend`; this crate follows it
 //! definition for definition: [`isa`] (instructions), [`encoding`]
 //! (`encode`, canonical `decode`), [`machine`] (state and traps), [`step`]
-//! (`fstep`, `bstep`, `run`). [`asm`] and [`disasm`] read and write the
+//! (`fstep`, `bstep`, `run`), and [`code`] keeps a program's words
+//! decoded for runs that fetch from a table. [`asm`] and [`disasm`] read and write the
 //! README's assembly syntax, [`trace`] prints one line per step, and
 //! [`check`] runs a program forward and back against its `.expect`
 //! directives.
@@ -12,6 +13,7 @@
 pub mod asm;
 pub mod asm_operand;
 pub mod check;
+pub mod code;
 pub mod disasm;
 pub mod encoding;
 pub mod isa;

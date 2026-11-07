@@ -2,6 +2,7 @@
 
 pub mod charge;
 pub mod eval;
+pub mod ids;
 pub mod interp;
 pub mod invert;
 pub mod ir;

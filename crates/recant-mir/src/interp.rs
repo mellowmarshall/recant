@@ -34,11 +34,10 @@
 //! any fuel runs without exhausting the thread's stack.
 
 use crate::eval::{apply, eval};
-use crate::invert;
-use crate::ir::{Dir, Expr, Instr, Label, Link, Proc, Region, Value};
+use crate::ids::IdMap;
+use crate::invert::{self, Oriented};
+use crate::ir::{Dir, Expr, Label, Link, Proc, Region, Value};
 use crate::wf::{Checked, ProcInfo};
-use std::borrow::Cow;
-use std::collections::HashMap;
 use std::fmt;
 
 /// Why a run stopped (core.bend `Stop`).
@@ -80,7 +79,7 @@ pub fn run(c: &Checked, dir: Dir, fuel: u32, budget: u32, store: &[u32]) -> Resu
 #[derive(Clone, Copy, Debug)]
 pub enum Ran<'a> {
     /// An instruction, as it runs: inverted in a backward activation.
-    Instr(&'a Instr),
+    Instr(Oriented<'a>),
     /// A block's end, as it runs: its tail in run order (`Ends`, a jump
     /// or a conditional jump).
     End(&'a Link),
@@ -204,7 +203,7 @@ struct Act<'c, 'm> {
     /// The budget for a loop outside every loop.
     budget: u32,
     /// The words of the live values.
-    env: HashMap<Value, u32>,
+    env: IdMap<Value, u32>,
     /// The loops the run is in, innermost last.
     loops: Vec<Frame>,
     /// The block the run is in, and the next instruction in run order.
@@ -242,7 +241,7 @@ impl<'c, 'm> Act<'c, 'm> {
             dir,
             fuel,
             budget,
-            env: HashMap::new(),
+            env: IdMap::default(),
             loops: Vec::new(),
             block,
             pc: 0,
@@ -345,24 +344,19 @@ impl<'c, 'm> Act<'c, 'm> {
             let k = self.pc;
             if k < block.body.len() {
                 self.pc += 1;
-                let i = match self.dir {
-                    Dir::Forward => Cow::Borrowed(&block.body[k]),
-                    Dir::Backward => {
-                        Cow::Owned(invert::instr(&block.body[block.body.len() - 1 - k]))
-                    }
-                };
                 let k = match self.dir {
                     Dir::Forward => k,
                     Dir::Backward => block.body.len() - 1 - k,
                 };
+                let i = Oriented::of(&block.body[k], self.dir);
                 seen(Seen {
-                    ran: Ran::Instr(&i),
+                    ran: Ran::Instr(i),
                     uncalled: self.uncalled,
                     proc: self.proc,
                     depth: 0,
                     site: Site::Instr(self.block, k),
                 });
-                if let Some(callee) = self.instr(c, &i)? {
+                if let Some(callee) = self.instr(c, i)? {
                     return Ok(Step::Call(callee));
                 }
                 continue;
@@ -404,35 +398,37 @@ impl<'c, 'm> Act<'c, 'm> {
     }
 
     /// Run an instruction; a call gives the callee's activation.
-    fn instr(&mut self, c: &'c Checked<'m>, i: &Instr) -> Result<Option<Act<'c, 'm>>, Stop> {
+    fn instr(&mut self, c: &'c Checked<'m>, i: Oriented<'_>) -> Result<Option<Act<'c, 'm>>, Stop> {
         match i {
-            Instr::Update { op, dst, src, e } => {
-                if e.reads(*src) {
-                    return Err(Stop::Check);
-                }
-                let k = eval(e, &|v| self.env.get(&v).copied()).ok_or(Stop::Check)?;
-                let h = self.take(*src)?;
-                self.put(*dst, apply(*op, h, k))?;
+            Oriented::Update { op, dst, src, e } => {
+                // a read of the source fails the evaluation, as a read of a
+                // value that is not live does: `SCheck` either way, in one
+                // walk of the expression (#282)
+                let read = |v| (v != src).then(|| self.env.get(&v).copied()).flatten();
+                let k = eval(e, &read).ok_or(Stop::Check)?;
+                let h = self.take(src)?;
+                self.put(dst, apply(op, h, k))?;
             }
-            Instr::Swap { dst, src } => {
+            Oriented::Swap { dst, src } => {
                 let (a, b) = (self.take(src.0)?, self.take(src.1)?);
                 self.put(dst.0, b)?;
                 self.put(dst.1, a)?;
             }
-            Instr::Call {
+            Oriented::Call {
                 dir,
                 proc,
                 args,
                 results,
             } => {
-                let (Some(p), Some(info)) = (c.module.procs.get(*proc), c.procs.get(*proc)) else {
+                let (Some(p), Some(info)) = (c.module.procs.get(proc), c.procs.get(proc)) else {
                     return Err(Stop::Check);
                 };
                 let ws = self.take_all(args)?;
                 let fuel = self.here().saturating_sub(1);
-                self.waiting.clone_from(results);
-                return Act::start(p, info, *dir, fuel, fuel, ws).map(|mut a| {
-                    a.proc = Some(*proc);
+                self.waiting.clear();
+                self.waiting.extend_from_slice(results);
+                return Act::start(p, info, dir, fuel, fuel, ws).map(|mut a| {
+                    a.proc = Some(proc);
                     Some(a)
                 });
             }

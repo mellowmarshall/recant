@@ -6,7 +6,7 @@ use crate::{Compiled, Target};
 use recant_emu::encoding::decode;
 use recant_emu::isa::{Instr, Reg};
 use recant_emu::machine::{Dir, Machine, Res, Trap};
-use recant_emu::step::run_seen;
+use recant_emu::step::run_code;
 use recant_emu::trace::step_pc;
 use std::collections::HashSet;
 
@@ -92,10 +92,11 @@ impl Compiled {
     }
 
     /// [`Compiled::run`], showing `seen` the machine before each step
-    /// (`recant_emu::step::run_seen`).
+    /// (`recant_emu::step::run_seen`); the program words are fetched from
+    /// their decoded table (`recant_emu::step::run_code`).
     pub fn run_seen(&self, m: Machine, limit: u64, seen: impl FnMut(&Machine)) -> Outcome {
         let halt = self.program.labels.get(&Target::Main.exit()).copied();
-        let (trap, m) = match run_seen(limit, Res::Run(m), seen) {
+        let (trap, m) = match run_code(limit, Res::Run(m), self.program.code(), seen) {
             Res::Run(_) => return Outcome::Limit,
             Res::Stop(t, m) => (t, m),
         };

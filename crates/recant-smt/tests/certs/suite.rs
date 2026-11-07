@@ -19,7 +19,7 @@ use recant_backend::exec::Outcome as Emu;
 use recant_emu::machine::Dir as EmuDir;
 use recant_lift::FUEL;
 use recant_mir::interp::run;
-use recant_mir::ir::{Dir, Module};
+use recant_mir::ir::Dir;
 use recant_mir::wf::{self, Checked};
 use recant_opt::{cost, pipeline};
 use recant_smt::cert::{Certificate, Claim, Outcome};
@@ -494,13 +494,12 @@ fn opt_in_suite_undecided_claims_stay_undecided() {
     assert_eq!(seen, UNDECIDED.len(), "every listed claim exists");
 }
 
-/// `m`, the program of `x` (or its optimized form), agrees with native
-/// code on the vectors' steps and on the sweep, on the interpreter and
-/// the emulator, forward and backward; and its outputs meet the
-/// algorithm's independent check. The tuples at once (#222).
-fn runs_as_native(x: &Accepted, m: &Module) {
-    let (c, l) = (wf::check(m).expect("checked"), &x.lifted);
-    let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{e}"));
+/// `c`, the program of `x` (or its optimized form), compiled as `p`,
+/// agrees with native code on the vectors' steps and on the sweep, on the
+/// interpreter and the emulator, forward and backward; and its outputs
+/// meet the algorithm's independent check. The tuples at once (#222).
+fn runs_as_native(x: &Accepted, c: &Checked, p: &recant_backend::Compiled) {
+    let l = &x.lifted;
     let mut tuples = sweep(x.algo.native.arity(), 41);
     for v in vectors() {
         let got = (v.run)(&mut |path, args| {
@@ -521,12 +520,12 @@ fn runs_as_native(x: &Accepted, m: &Module) {
         end[l.out()] = out;
         let what = format!("{}{args:x?}", x.algo.path);
         assert_eq!(
-            run(&c, Dir::Forward, FUEL, BUDGET, &start).as_ref(),
+            run(c, Dir::Forward, FUEL, BUDGET, &start).as_ref(),
             Ok(&end),
             "{what}"
         );
         assert_eq!(
-            run(&c, Dir::Backward, FUEL, BUDGET, &end).as_ref(),
+            run(c, Dir::Backward, FUEL, BUDGET, &end).as_ref(),
             Ok(&start),
             "{what}"
         );
@@ -542,13 +541,6 @@ fn runs_as_native(x: &Accepted, m: &Module) {
         );
     });
 }
-
-/// The accepted algorithms `--opt` is not run on, with the reason. Each
-/// must be accepted (the test fails on a stale entry).
-const NOT_OPTIMIZED: &[(&str, &str)] = &[(
-    "suite::arith::modexp16",
-    "824,553 PISA-T instructions: `pipeline::optimize` takes 9.6 s in a debug build at host load 9 since the recount counts each block as it is emitted and runs the far fixpoint again by block (#185); every one of its 8,646 e-graph candidates is kept (over 8,986 update statements). In this test its two native runs (`runs_as_native`, the original and the optimized program: 267 tuples each on the interpreter and the emulator, forward and backward) add about 30 CPU-s, so with it the warm solver suite is over its 30 s (#160)",
-)];
 
 /// The accepted algorithm whose `--opt` run has a test of its own, so the
 /// suite's other programs run in parallel with it (#194): its pipeline
@@ -574,24 +566,17 @@ fn suite_op_counts_with_and_without_opt_alone() {
 /// printed as a table; every changed block proved against its original
 /// (`rewrite`) or, when Z3 does not decide it within its limits, listed
 /// (`--opt` with Z3 would refuse that rewrite); never refuted. Both
-/// programs run as native code. Not on the [`NOT_OPTIMIZED`] algorithms.
-/// The two tests' parts are every accepted algorithm, each once.
+/// programs run as native code. The two tests' parts are every accepted
+/// algorithm, each once, and each part prints a row for every algorithm
+/// in it: none is skipped (modexp16 was until #282).
 fn op_counts(part: fn(&str) -> bool) {
     let all = accepted();
     assert!(
         all.iter().any(|x| x.algo.path == OPT_ALONE),
         "{OPT_ALONE}: not accepted"
     );
-    for (p, why) in NOT_OPTIMIZED {
-        assert!(all.iter().any(|x| x.algo.path == *p), "{p}: not accepted");
-        println!("suite-opt: not optimized: {p}: {why}");
-    }
     let z3 = z3();
-    let listed = |x: &&Accepted| NOT_OPTIMIZED.iter().any(|(p, _)| *p == x.algo.path);
-    let these: Vec<&Accepted> = all
-        .iter()
-        .filter(|x| !listed(x) && part(x.algo.path))
-        .collect();
+    let these: Vec<&Accepted> = all.iter().filter(|x| part(x.algo.path)).collect();
     // the algorithms at once (#218: run one by one, they were the solver
     // suite's last test); the rows printed in the table's order
     let one = |x: &&Accepted| {
@@ -607,10 +592,13 @@ fn op_counts(part: fn(&str) -> bool) {
             "| {} | {} → {} | {bp} → {ap} |",
             x.algo.path, before.rmir, after.rmir
         );
-        runs_as_native(x, m);
+        // the original as `accepted` compiled it
+        runs_as_native(x, &wf::check(m).expect("checked"), &x.compiled);
         let mut undecided = Vec::new();
         if o != *m {
-            runs_as_native(x, &o);
+            let c = wf::check(&o).expect("checked");
+            let p = recant_backend::compile(&c).unwrap_or_else(|e| panic!("{e}"));
+            runs_as_native(x, &c, &p);
             // the changed blocks at once too
             let cs = certs(m, &o, &name(x.algo));
             for (c, ok) in cs
@@ -624,10 +612,25 @@ fn op_counts(part: fn(&str) -> bool) {
         }
         (row, [before.rmir, after.rmir, bp, ap], undecided)
     };
+    // the longest programs first (#282): each algorithm's run is one
+    // item, so the last item taken bounds the test; a long one taken last
+    // (modexp16 is 824,553 PISA-T instructions, most are under 3,000)
+    // would run alone at the end. The rows are printed in the table's
+    // order.
+    let mut order: Vec<usize> = (0..these.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(these[i].compiled.program.machine.prog.len()));
+    let parts = recant_smt::cert_par::each(&order, |&i| one(&these[i]));
+    let mut rows: Vec<_> = order.into_iter().zip(parts).collect();
+    rows.sort_by_key(|(i, _)| *i);
+    let in_part = algos()
+        .iter()
+        .filter(|a| a.expect == Expect::Lifts && part(a.path))
+        .count();
+    assert_eq!(rows.len(), in_part, "a row for every accepted algorithm");
     let (mut sums, mut undecided) = ([0usize; 4], Vec::new());
     println!("| algorithm | R-MIR ops | PISA-T instructions |");
     println!("|---|---|---|");
-    for (row, counts, u) in recant_smt::cert_par::each(&these, one) {
+    for (_, (row, counts, u)) in rows {
         println!("{row}");
         for (s, v) in sums.iter_mut().zip(counts) {
             *s += v;

@@ -1586,8 +1586,8 @@ has fetched Z3 (add `--nocapture` to see each claim's verdict). The
   program is proved against its original (`rewrite`), and the original
   and the optimized program run as native code on the vectors
   and the sweep, forward and backward, on the interpreter and the
-  emulator; not on the `NOT_OPTIMIZED` algorithms, each listed with its measured
-  reason (#25).
+  emulator, on every accepted algorithm: each has its row, the longest
+  run first (#25, #282).
 
 **Mutation check.** A wrong rewrite in the real inverter, lifter, backend
 or the passes of `recant-opt` makes its certificate fail with a counterexample.

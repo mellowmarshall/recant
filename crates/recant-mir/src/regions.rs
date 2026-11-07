@@ -20,8 +20,8 @@
 //! unit of iteration budget: a run of a checked procedure ends. The
 //! interpreter's loop frames are this stack's `Loop` entries.
 
+use crate::ids::IdMap;
 use crate::ir::{Label, Link, Proc, Region};
-use std::collections::HashMap;
 
 /// The part of a loop a block is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,12 +74,7 @@ fn enter(head: &Link, via: Option<Label>, arrival: Vec<Scope>) -> Result<[Vec<Sc
 
 /// Check the structure of `p`, whose labels land on the blocks `heads`
 /// gives, from the `begin` block. Each error names a block.
-pub fn check(
-    p: &Proc,
-    heads: &HashMap<Label, usize>,
-    begin: usize,
-    errs: &mut Vec<(usize, String)>,
-) {
+pub fn check(p: &Proc, heads: &IdMap<Label, usize>, begin: usize, errs: &mut Vec<(usize, String)>) {
     let mut key: Vec<Option<Vec<Scope>>> = vec![None; p.blocks.len()];
     let mut work: Vec<(usize, Option<Label>, Vec<Scope>)> = vec![(begin, None, Vec::new())];
     while let Some((b, via, arrival)) = work.pop() {

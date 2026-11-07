@@ -85,3 +85,29 @@ fn pid_measured_on_the_current_firmware() {
         );
     }
 }
+
+/// gzip's RTL run (#272) takes a checkpoint in every stratum: its run
+/// has a jump-free loop of about 40 k cycles, so checkpoints taken only
+/// at jump targets left a stratum without a window; taken-branch targets
+/// fill it. Builds the firmware and runs gzip in RTL twice in a scratch
+/// work directory (the first run gives the cycles the checkpoints are
+/// planned from).
+#[test]
+#[ignore = "needs Icarus Verilog and the RV32IM Rust target (scripts/baseline/setup.sh)"]
+fn gzip_checkpoints_fill_every_stratum() {
+    use recant_baseline::{sample::HashLine, sample_report, sim::SimRun, workload};
+    let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gzip-strata");
+    let mut flow = Flow::all(Tools::from_env(), work);
+    flow.workloads = vec![workload::index("gzip").unwrap()];
+    for s in ["firmware", "rtl", "rtl"] {
+        flow.step(s).unwrap_or_else(|e| panic!("step {s}: {e}"));
+    }
+    let log = std::fs::read_to_string(flow.rtl_log(flow.workloads[0])).unwrap();
+    let rtl = SimRun::parse(&log).unwrap();
+    assert_eq!(rtl.results, workload::golden(flow.workloads[0]));
+    let hashes = HashLine::parse_all(&log).unwrap();
+    assert_eq!(
+        sample_report::stratum_failures("gzip", rtl.cycles, &hashes),
+        Vec::<String>::new()
+    );
+}

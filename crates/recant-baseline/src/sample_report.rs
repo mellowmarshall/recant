@@ -7,7 +7,7 @@ use crate::energy::Run;
 use crate::flow::{Flow, err_log};
 use crate::reports::Power;
 use crate::sample::{self, HashLine};
-use crate::sim::{self, SimRun};
+use crate::sim::SimRun;
 use crate::summary::{DesignSummary, Summary};
 use crate::{suite, vcd, windows};
 use std::fmt::Write as _;
@@ -73,7 +73,7 @@ pub fn read_all(
             let file =
                 std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             let toggles = vcd::count(std::io::BufReader::new(file), &["tb", "dut"], is_clock)?;
-            let messages = sim::sdf_messages(&(text + &read(&err_log(&log))?));
+            let messages = crate::sdf::sdf_messages(&(text + &read(&err_log(&log))?));
             windows.push(WindowRun {
                 hash,
                 run: Run {
@@ -123,30 +123,15 @@ pub fn trajectory_failures(
             rtl.cycles
         ));
     }
-    let n = sample::windows(rtl.cycles);
-    if rtl_hashes.len() as u64 != n || windows.len() as u64 != n {
+    f.extend(stratum_failures(at, rtl.cycles, rtl_hashes));
+    if windows.len() != rtl_hashes.len() {
         f.push(format!(
-            "{at}: {} RTL checkpoints and {} windows, schedule {n}",
-            rtl_hashes.len(),
-            windows.len()
+            "{at}: {} windows for {} RTL checkpoints",
+            windows.len(),
+            rtl_hashes.len()
         ));
     }
-    let mut stratum = 0;
-    for (k, (&l, r)) in sample::strata(rtl.cycles, n)
-        .iter()
-        .zip(rtl_hashes)
-        .enumerate()
-    {
-        if r.k != k as u64 || r.start < stratum || r.start + r.cycles > stratum + l {
-            f.push(format!(
-                "{at}: checkpoint {} at cycle {} ({} cycles) leaves stratum {k} [{stratum}, {})",
-                r.k,
-                r.start,
-                r.cycles,
-                stratum + l
-            ));
-        }
-        stratum += l;
+    for (k, r) in rtl_hashes.iter().enumerate() {
         match windows.get(k) {
             Some(g) if (g.k, g.cycles, g.fetches, g.hash) == (r.k, r.cycles, r.fetches, r.hash) => {
             }
@@ -156,6 +141,37 @@ pub fn trajectory_failures(
             )),
             None => {}
         }
+    }
+    f
+}
+
+/// The checks that every stratum of a `cycles`-cycle RTL run has its
+/// window: the run took the scheduled number of checkpoints
+/// ([`sample::windows`]), and checkpoint `k`, with its warm-up and window
+/// (`rtl_hashes[k]`), lies inside stratum `k` ([`sample::strata`]). A
+/// checkpoint that waited past its stratum leaves that stratum without a
+/// window.
+pub fn stratum_failures(at: &str, cycles: u64, rtl_hashes: &[HashLine]) -> Vec<String> {
+    let mut f = Vec::new();
+    let n = sample::windows(cycles);
+    if rtl_hashes.len() as u64 != n {
+        f.push(format!(
+            "{at}: {} RTL checkpoints, schedule {n}",
+            rtl_hashes.len()
+        ));
+    }
+    let mut stratum = 0;
+    for (k, (&l, r)) in sample::strata(cycles, n).iter().zip(rtl_hashes).enumerate() {
+        if r.k != k as u64 || r.start < stratum || r.start + r.cycles > stratum + l {
+            f.push(format!(
+                "{at}: checkpoint {} at cycle {} ({} cycles) leaves stratum {k} [{stratum}, {}) without a window",
+                r.k,
+                r.start,
+                r.cycles,
+                stratum + l
+            ));
+        }
+        stratum += l;
     }
     f
 }
@@ -207,7 +223,7 @@ pub fn failures(
                 "{at}: power report does not reconcile: {err:.2e} relative"
             ));
         }
-        for m in sim::sdf_rejects(&w.messages, d.interconnects) {
+        for m in crate::sdf::sdf_rejects(&w.messages, d.interconnects) {
             f.push(format!("{at}: Icarus message not allowed: {m}"));
         }
     }
@@ -225,7 +241,7 @@ pub fn sections(s: &mut String, all: &Summary) {
         }
         let _ = writeln!(
             s,
-            "\n## Sampled workloads: {} (timed gate-level windows)\n\nUp to {} windows of {} cycles, each after {} warm-up cycles, one per equal stratum of the run, resumed from RTL checkpoints taken at a jump target; each window's bus transactions equal the RTL run's. Standard error: the spread of the windows' energy per cycle over √n (an approximation).\n\n| workload | windows | cycles | retired | energy/run (nJ) | energy/instr (pJ) | α_CMOS | std. error | sampled share |\n|---|---|---|---|---|---|---|---|---|",
+            "\n## Sampled workloads: {} (timed gate-level windows)\n\nUp to {} windows of {} cycles, each after {} warm-up cycles, one per equal stratum of the run, resumed from RTL checkpoints taken at a jump or taken-branch target; each window's bus transactions equal the RTL run's. Standard error: the spread of the windows' energy per cycle over √n (an approximation).\n\n| workload | windows | cycles | retired | energy/run (nJ) | energy/instr (pJ) | α_CMOS | std. error | sampled share |\n|---|---|---|---|---|---|---|---|---|",
             d.gating.name(),
             sample::WINDOWS,
             sample::WINDOW_CYCLES,
@@ -336,5 +352,24 @@ mod tests {
             trajectory_failures("fft", &rtl, &golden, (planned + 1, &rh), &gh).len(),
             1
         );
+    }
+
+    #[test]
+    fn a_stratum_without_a_window_is_caught() {
+        let (rtl, rh, _, _) = real();
+        assert_eq!(
+            stratum_failures("fft", rtl.cycles, &rh),
+            Vec::<String>::new()
+        );
+        // checkpoint 3 taken late, in stratum 4: stratum 3 has no window
+        let strata = sample::strata(rtl.cycles, rh.len() as u64);
+        let stratum_4: u64 = strata[..4].iter().sum();
+        let mut late = rh.clone();
+        late[3].start = stratum_4 + 10;
+        let f = stratum_failures("fft", rtl.cycles, &late);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].contains("stratum 3"), "{f:?}");
+        // a checkpoint never taken
+        assert_eq!(stratum_failures("fft", rtl.cycles, &rh[..11]).len(), 1);
     }
 }

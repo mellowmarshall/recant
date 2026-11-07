@@ -4,11 +4,12 @@
 //!
 //! Method. A workload of `T` RTL cycles is cut into [`WINDOWS`] equal
 //! strata. The RTL run (`rtl` step) takes one checkpoint per stratum: at
-//! the first jump target fetched after cycle [`triggers`]`[k]` (the
-//! stratum's centre less half of warm-up and window) it writes the memory,
-//! the registers and the PC; PicoRV32 prefetches during other
-//! instructions, but resolves a jump before its next fetch, as after the
-//! stub's `jal`. Each
+//! the first jump or taken-branch target fetched after cycle
+//! [`triggers`]`[k]` (the stratum's centre less half of warm-up and
+//! window) it writes the memory, the registers and the PC; PicoRV32
+//! prefetches during other instructions, but resolves a jump before its
+//! next fetch, as after the stub's `jal`, and drops a taken branch's
+//! prefetch before the target's fetch. Each
 //! checkpoint is resumed on the post-route netlist with SDF delays: the
 //! testbench serves a stub ([`stub`]) that loads the registers from the
 //! state port [`STATE`] and jumps to the PC; from that fetch on the core
@@ -37,7 +38,7 @@ pub const WINDOW_CYCLES: u64 = 5_000;
 /// Cycles run before each window, not measured.
 pub const WARMUP_CYCLES: u64 = 1_000;
 /// Cycles a stratum needs beyond warm-up and window: the checkpoint waits
-/// for the next jump target after its trigger.
+/// for the next jump or taken-branch target after its trigger.
 const STRATUM_SLACK: u64 = 2_000;
 
 /// The testbench's register-state port (resume runs only): a load from

@@ -16,7 +16,7 @@ use crate::mix::{self, Class, Mix};
 use crate::netlist::ClockTree;
 use crate::reports::{self, Power, Slack};
 use crate::sample_report::SampledRuns;
-use crate::sim::{self, SimRun};
+use crate::sim::SimRun;
 use crate::{pnr, sample, sdf, spef, suite, vcd, workload};
 use std::path::Path;
 
@@ -223,7 +223,7 @@ impl DesignSummary {
                     cycles: sim.cycles,
                     retired: rtl.retired,
                 };
-                let messages = sim::sdf_messages(&(text + &read(&err_log(&log))?));
+                let messages = sdf::sdf_messages(&(text + &read(&err_log(&log))?));
                 gate.push(GateRun {
                     name: name.to_string(),
                     sim,
@@ -352,7 +352,7 @@ impl DesignSummary {
                 if r.name == "sdf" {
                     // the timed run must have read its delays: no parse
                     // or matching failures
-                    for m in sim::sdf_rejects(&r.messages, self.interconnects) {
+                    for m in sdf::sdf_rejects(&r.messages, self.interconnects) {
                         f.push(format!("{at}: Icarus message not allowed: {m}"));
                     }
                 } else {

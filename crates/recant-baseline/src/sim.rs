@@ -111,15 +111,17 @@ module tb;
   integer hash_k = 0, hash_start = 0, hash_fetches = 0;
   reg [8*1024-1:0] path;
 `ifdef CKPT
-  // checkpoint k at the first jump target fetched after cycle ckpt_at[k]
-  // (the fetch after a jal or jalr: the core prefetches during other
-  // instructions, but resolves a jump before the next fetch, as after the
-  // resume stub's jal), written one cycle later (the jump's register
-  // write is done), confirmed when the fetched instruction retires
+  // checkpoint k at the first jump or taken-branch target fetched after
+  // cycle ckpt_at[k] (the core prefetches during other instructions, but
+  // resolves a jump before the next fetch, as after the resume stub's jal;
+  // a taken branch's prefetch of the next word is dropped before the
+  // target's fetch), written one cycle later (the jump's register write is
+  // done), confirmed when the fetched instruction retires
   reg [63:0] ckpt_at [0:63];
   reg [31:0] ckpt_state [0:31];
   integer ckpts = 0, ck = 0;
-  reg ck_armed = 1'b0, ck_write = 1'b0, after_jump = 1'b0;
+  reg ck_armed = 1'b0, ck_write = 1'b0, after_jump = 1'b0, after_branch = 1'b0, branch_fetched = 1'b0;
+  reg [31:0] prev_fetch = 32'b0;
   reg [31:0] ck_pc = 32'b0;
 `endif
 `ifdef RESUME
@@ -197,7 +199,10 @@ module tb;
       mem_ready <= #(`IN_DELAY) 1'b1;
       if (mem_instr) fetches <= fetches + 1;
 `ifdef CKPT
-      if (ck < ckpts && !ck_armed && !hashing && mem_instr && after_jump && cycles >= ckpt_at[ck]) begin
+      // a taken branch's target is the second fetch after the branch, not
+      // at the word after the first (a target 8 bytes on looks not taken)
+      if (ck < ckpts && !ck_armed && !hashing && mem_instr && cycles >= ckpt_at[ck]
+          && (after_jump || after_branch && mem_addr != prev_fetch + 4)) begin
         ck_armed = 1'b1;
         ck_pc = mem_addr;
         ck_write <= 1'b1;
@@ -207,9 +212,16 @@ module tb;
         hash_fetches = 0;
         hash = 64'hcbf29ce484222325;
       end
-      // jal 1101111, jalr 1100111
-      if (mem_instr) after_jump = mem_addr < 4*WORDS && mem[mem_addr >> 2][6:0] == 7'b1101111
-                                  || mem_addr < 4*WORDS && mem[mem_addr >> 2][6:0] == 7'b1100111;
+      // after_jump: the last fetch was a jal (1101111) or jalr (1100111);
+      // after_branch: the one before it was a branch (1100011) and the last
+      // its next word
+      if (mem_instr) begin
+        after_branch = branch_fetched && mem_addr == prev_fetch + 4;
+        branch_fetched = mem_addr < 4*WORDS && mem[mem_addr >> 2][6:0] == 7'b1100011;
+        after_jump = mem_addr < 4*WORDS && (mem[mem_addr >> 2][6:0] == 7'b1101111
+                                            || mem[mem_addr >> 2][6:0] == 7'b1100111);
+        prev_fetch = mem_addr;
+      end
 `endif
 `ifdef RESUME
       if (in_stub && mem_instr && jal_fetched && mem_addr == state[0]) begin
@@ -425,72 +437,4 @@ impl SimRun {
                 .transpose()?,
         })
     }
-}
-
-/// Icarus's SDF, VPI and other error or warning messages in a simulation
-/// log (stdout and stderr), counted by message, in first-seen order. An
-/// SDF message keeps its severity and drops its file position
-/// (`SDF ERROR: f.sdf:17: text` counts as `SDF ERROR: text`); the
-/// indented detail lines after a VPI error are not messages.
-pub fn sdf_messages(log: &str) -> Vec<(String, usize)> {
-    let mut out: Vec<(String, usize)> = Vec::new();
-    for l in log.lines() {
-        let msg = if let Some(k) = l.find("VPI error:") {
-            l[k..].to_string()
-        } else if let Some(rest) = l.strip_prefix("SDF ") {
-            let (severity, text) = rest.split_once(": ").unwrap_or((rest, ""));
-            format!(
-                "SDF {severity}: {}",
-                text.rsplit(": ").next().unwrap_or(text)
-            )
-        } else if ["Error", "ERROR:", "Warning", "WARNING:", "VPI"]
-            .iter()
-            .any(|p| l.starts_with(p))
-        {
-            l.to_string()
-        } else {
-            continue;
-        };
-        match out.iter_mut().find(|(m, _)| *m == msg) {
-            Some((_, n)) => *n += 1,
-            None => out.push((msg, 1)),
-        }
-    }
-    out
-}
-
-/// The share of the SDF's `INTERCONNECT` delays Icarus may fail to attach
-/// (nets of top-level ports, which Icarus cannot hold a delay on).
-pub const MAX_INTERCONNECT_MISSES: f64 = 0.02;
-
-/// The messages of an SDF-annotated run that are not on the allowlist, as
-/// failure texts; `interconnects` is the SDF's `INTERCONNECT` count.
-/// Allowed: at most two `Chosen value not defined` (the SDF header's
-/// `VOLTAGE` and `TEMPERATURE` lines have no typical value), and the two
-/// intermodpath messages each up to [`MAX_INTERCONNECT_MISSES`] of the
-/// interconnects. Each missed interconnect is reported either with a VPI
-/// insert error or, for a net Icarus has no handle on (a tie cell driving
-/// an output port), with `Error: Could not find net`; that error is allowed
-/// as often as it explains a miss (find misses minus insert errors), and a
-/// stray one rejects the run. Anything else rejects the run.
-pub fn sdf_rejects(messages: &[(String, usize)], interconnects: usize) -> Vec<String> {
-    const FIND_MISS: &str = "SDF ERROR: Could not find intermodpath!";
-    const INSERT_MISS: &str = "VPI error: Could not insert intermodpath!";
-    const NET_MISS: &str = "Error: Could not find net. Did you run iverilog with '-ginterconnect'?";
-    let limit = (MAX_INTERCONNECT_MISSES * interconnects as f64).floor() as usize;
-    let count = |m: &str| messages.iter().find(|(k, _)| k == m).map_or(0, |&(_, n)| n);
-    let net_misses = count(FIND_MISS).saturating_sub(count(INSERT_MISS));
-    let mut out = Vec::new();
-    for (msg, n) in messages {
-        let allowed = match msg.as_str() {
-            "SDF ERROR: Chosen value not defined." => 2,
-            FIND_MISS | INSERT_MISS => limit,
-            NET_MISS => net_misses,
-            _ => 0,
-        };
-        if *n > allowed {
-            out.push(format!("{n} x {msg:?} (allowed {allowed})"));
-        }
-    }
-    out
 }

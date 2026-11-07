@@ -9,6 +9,8 @@
 //! first when it has one (MAJ, AO cells); for cells whose arcs are all
 //! conditional (XOR2, XNOR2) the first condition's delays stand for the
 //! arc. `(TIMINGCHECK ...)` lists are removed: Icarus does not check timing.
+//! [`sdf_messages`] and [`sdf_rejects`] read what Icarus reported about
+//! the annotation in a simulation log.
 
 use std::collections::HashSet;
 
@@ -115,6 +117,74 @@ pub fn for_icarus(sdf: &str) -> (String, Edits) {
     }
     out.push_str(&sdf[kept_from..]);
     (out, edits)
+}
+
+/// Icarus's SDF, VPI and other error or warning messages in a simulation
+/// log (stdout and stderr), counted by message, in first-seen order. An
+/// SDF message keeps its severity and drops its file position
+/// (`SDF ERROR: f.sdf:17: text` counts as `SDF ERROR: text`); the
+/// indented detail lines after a VPI error are not messages.
+pub fn sdf_messages(log: &str) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for l in log.lines() {
+        let msg = if let Some(k) = l.find("VPI error:") {
+            l[k..].to_string()
+        } else if let Some(rest) = l.strip_prefix("SDF ") {
+            let (severity, text) = rest.split_once(": ").unwrap_or((rest, ""));
+            format!(
+                "SDF {severity}: {}",
+                text.rsplit(": ").next().unwrap_or(text)
+            )
+        } else if ["Error", "ERROR:", "Warning", "WARNING:", "VPI"]
+            .iter()
+            .any(|p| l.starts_with(p))
+        {
+            l.to_string()
+        } else {
+            continue;
+        };
+        match out.iter_mut().find(|(m, _)| *m == msg) {
+            Some((_, n)) => *n += 1,
+            None => out.push((msg, 1)),
+        }
+    }
+    out
+}
+
+/// The share of the SDF's `INTERCONNECT` delays Icarus may fail to attach
+/// (nets of top-level ports, which Icarus cannot hold a delay on).
+pub const MAX_INTERCONNECT_MISSES: f64 = 0.02;
+
+/// The messages of an SDF-annotated run that are not on the allowlist, as
+/// failure texts; `interconnects` is the SDF's `INTERCONNECT` count.
+/// Allowed: at most two `Chosen value not defined` (the SDF header's
+/// `VOLTAGE` and `TEMPERATURE` lines have no typical value), and the two
+/// intermodpath messages each up to [`MAX_INTERCONNECT_MISSES`] of the
+/// interconnects. Each missed interconnect is reported either with a VPI
+/// insert error or, for a net Icarus has no handle on (a tie cell driving
+/// an output port), with `Error: Could not find net`; that error is allowed
+/// as often as it explains a miss (find misses minus insert errors), and a
+/// stray one rejects the run. Anything else rejects the run.
+pub fn sdf_rejects(messages: &[(String, usize)], interconnects: usize) -> Vec<String> {
+    const FIND_MISS: &str = "SDF ERROR: Could not find intermodpath!";
+    const INSERT_MISS: &str = "VPI error: Could not insert intermodpath!";
+    const NET_MISS: &str = "Error: Could not find net. Did you run iverilog with '-ginterconnect'?";
+    let limit = (MAX_INTERCONNECT_MISSES * interconnects as f64).floor() as usize;
+    let count = |m: &str| messages.iter().find(|(k, _)| k == m).map_or(0, |&(_, n)| n);
+    let net_misses = count(FIND_MISS).saturating_sub(count(INSERT_MISS));
+    let mut out = Vec::new();
+    for (msg, n) in messages {
+        let allowed = match msg.as_str() {
+            "SDF ERROR: Chosen value not defined." => 2,
+            FIND_MISS | INSERT_MISS => limit,
+            NET_MISS => net_misses,
+            _ => 0,
+        };
+        if *n > allowed {
+            out.push(format!("{n} x {msg:?} (allowed {allowed})"));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

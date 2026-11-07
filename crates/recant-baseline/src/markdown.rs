@@ -142,7 +142,7 @@ impl Summary {
         let _ = writeln!(
             s,
             "- Icarus cannot attach every SDF interconnect delay (top-level port nets); up to {:.0} % of the INTERCONNECT entries may miss, and state-dependent (COND) delays are reduced to one per arc.\n",
-            crate::sim::MAX_INTERCONNECT_MISSES * 100.0,
+            crate::sdf::MAX_INTERCONNECT_MISSES * 100.0,
         );
     }
 

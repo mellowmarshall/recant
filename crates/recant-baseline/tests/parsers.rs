@@ -13,8 +13,8 @@
 use recant_baseline::elf::{self, ElfError};
 use recant_baseline::netlist::ClockTree;
 use recant_baseline::reports::{self, Power, Slack};
-use recant_baseline::sim::{self, SimRun};
-use recant_baseline::{memory_map, spef, vcd, workload};
+use recant_baseline::sim::SimRun;
+use recant_baseline::{memory_map, sdf, spef, vcd, workload};
 
 const ELF: &[u8] = include_bytes!("data/crc32.elf");
 
@@ -120,7 +120,7 @@ fn simulation_logs() {
     let gate = SimRun::parse(log).unwrap();
     assert_eq!((gate.cycles, gate.fetches, gate.retired), (23081, 3187, 0));
     assert_eq!(gate.results, golden);
-    let msgs = sim::sdf_messages(log);
+    let msgs = sdf::sdf_messages(log);
     assert!(
         msgs.contains(&("SDF ERROR: Could not find intermodpath!".to_string(), 439)),
         "{msgs:?}"
@@ -175,7 +175,7 @@ fn sdf_message_allowlist() {
         include_str!("data/gate_sdf.log.err"),
     ]
     .concat();
-    let msgs = sim::sdf_messages(&log);
+    let msgs = sdf::sdf_messages(&log);
     let net = "Error: Could not find net. Did you run iverilog with '-ginterconnect'?";
     assert_eq!(
         msgs,
@@ -186,22 +186,22 @@ fn sdf_message_allowlist() {
             (net.to_string(), 1),
         ]
     );
-    assert_eq!(sim::sdf_rejects(&msgs, 31878), Vec::<String>::new());
+    assert_eq!(sdf::sdf_rejects(&msgs, 31878), Vec::<String>::new());
     // with fewer interconnects the same misses exceed 2 %
-    assert_eq!(sim::sdf_rejects(&msgs, 20000).len(), 2);
+    assert_eq!(sdf::sdf_rejects(&msgs, 20000).len(), 2);
     // rejected: lines Icarus printed in earlier runs of this flow, a
     // one-interconnect SDF elaborated without -ginterconnect and an SDF
     // with COND entries
-    let bad = sim::sdf_messages(include_str!("data/sdf_rejected.log"));
+    let bad = sdf::sdf_messages(include_str!("data/sdf_rejected.log"));
     assert_eq!(bad.len(), 4, "{bad:?}");
-    let rejects = sim::sdf_rejects(&bad, 1);
+    let rejects = sdf::sdf_rejects(&bad, 1);
     assert_eq!(rejects.len(), 3, "{rejects:?}");
     assert!(rejects.iter().any(|r| r.contains("intermodpath")));
     assert!(rejects.iter().any(|r| r.contains("malformed")));
     assert!(rejects.iter().any(|r| r.contains("syntax error")));
     // a "Could not find net" that explains no interconnect miss is stray
-    let stray = sim::sdf_messages(&format!("{net}\n"));
-    assert_eq!(sim::sdf_rejects(&stray, 31878).len(), 1);
+    let stray = sdf::sdf_messages(&format!("{net}\n"));
+    assert_eq!(sdf::sdf_rejects(&stray, 31878).len(), 1);
 }
 
 #[test]

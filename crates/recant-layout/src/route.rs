@@ -115,9 +115,9 @@ pub fn sites(s: &Schematic, plan: &Plan) -> (Sites, Vec<(Row, usize)>) {
 }
 
 /// The searches, in order: the nearest 5 tracks of each access (it routes
-/// the AND in 2 rows), then 8 (the OR and the latch pair in 3; 5 do not),
-/// then every track (a placed cell's gate contacts above its PMOS band). Each gives
-/// up past its step bound.
+/// the AND and the OR in 2 rows), then 8 (the CSWAP in 3 rows; 5 do not),
+/// then every track (a placed cell's gate contacts above its PMOS band).
+/// Each gives up past its step bound.
 pub const SEARCHES: [Mode; 3] = [
     Mode {
         tracks: 5,
@@ -163,6 +163,7 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
             tracks: t.tracks(),
             mode,
             steps: 0,
+            deepest: 0,
             accesses: Vec::new(),
             segments: BTreeMap::new(),
             bridges: BTreeMap::new(),
@@ -175,7 +176,14 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
                 rail_ties: ties,
             });
         }
-        tried.push(format!("{} tracks: {} steps", mode.tracks, search.steps));
+        tried.push(format!(
+            "{} tracks: {} steps, {} of {} nets, not {}",
+            mode.tracks,
+            search.steps,
+            search.deepest,
+            nets.len(),
+            nets[search.deepest.min(nets.len() - 1)].0
+        ));
     }
     Err(format!(
         "{}: no routing on {} tracks ({})",

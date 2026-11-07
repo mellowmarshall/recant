@@ -8,12 +8,20 @@
 //! [`crate::rules::Rules::break_cols`]: two in ASAP7, ACTIVE.S.2A), and
 //! the cell has a dummy gate column at each end (as the ASAP7 cells:
 //! INVx1 is one device column and two dummies, 3 CPP; two abutted cells
-//! leave two dummies between their actives). The NMOS runs fill
-//! the columns from the left; each PMOS run takes the free offset and
-//! orientation where most of its gates share a column with an NMOS of the
-//! same gate net, so that column's gate stripe is not cut.
+//! leave two dummies between their actives).
+//!
+//! The devices come in leaves ([`crate::partition`]: groups that keep each
+//! local net's devices together), placed left to right. A leaf's NMOS runs
+//! fill the next columns (sharing a diffusion with the previous leaf's
+//! last run when the nets allow); each of its PMOS runs takes the free
+//! offset and orientation where most of its gates share a column with an
+//! NMOS of the same gate net (so that column's gate stripe is not cut),
+//! nearest the leaf's own columns. Cells up to the latch are one leaf.
 
-use crate::schematic::{Fet, Schematic};
+use std::collections::BTreeMap;
+
+use crate::partition;
+use crate::schematic::{Fet, Schematic, VDD, VSS};
 
 /// One device on a column: the schematic index, its left and right
 /// source/drain nets, and its gate net.
@@ -157,59 +165,140 @@ fn reversed(run: &[Placed]) -> Vec<Placed> {
 }
 
 /// Place `s` with `breaks` empty columns between runs of a row (see the
-/// module notes).
+/// module notes): its leaves ([`crate::partition`]) left to right, each
+/// split's halves in the order that gives the shorter nets ([`span`]).
 pub fn place(s: &Schematic, breaks: usize) -> Plan {
-    let idx = |nmos: bool| -> Vec<usize> {
-        (0..s.fets.len())
+    let mut tree = partition::tree(s);
+    let mut best = place_leaves(s, breaks, &tree.leaves());
+    for k in 0..tree.splits() {
+        tree.flip(k);
+        let plan = place_leaves(s, breaks, &tree.leaves());
+        if span(&plan) < span(&best) {
+            best = plan;
+        } else {
+            tree.flip(k);
+        }
+    }
+    best
+}
+
+/// The summed column span of every non-rail net over the devices on it
+/// (source, drain or gate).
+pub fn span(plan: &Plan) -> usize {
+    ends(plan).values().map(|(lo, hi)| hi - lo).sum()
+}
+
+/// The most nets whose span ([`span`]) covers one column: the M2 tracks a
+/// routing needs there at the least, with one segment per net.
+pub fn crowd(plan: &Plan) -> usize {
+    let ends = ends(plan);
+    (0..plan.cols())
+        .map(|c| ends.values().filter(|(lo, hi)| (*lo..=*hi).contains(&c)).count())
+        .max()
+        .unwrap_or(0)
+}
+
+/// Each non-rail net's first and last column.
+fn ends(plan: &Plan) -> BTreeMap<&str, (usize, usize)> {
+    let mut ends: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for row in [&plan.n, &plan.p] {
+        for (c, d) in row.iter().enumerate() {
+            let Some(d) = d else { continue };
+            for n in [&d.left, &d.right, &d.gate] {
+                if n != VSS && n != VDD {
+                    let e = ends.entry(n.as_str()).or_insert((c, c));
+                    *e = (e.0.min(c), e.1.max(c));
+                }
+            }
+        }
+    }
+    ends
+}
+
+/// Place the `leaves` (device indices) left to right: each leaf's NMOS
+/// runs after the previous leaf's (sharing a diffusion with it when the
+/// nets allow, else after `breaks` empty columns), then its PMOS runs
+/// over its own columns where they can.
+fn place_leaves(s: &Schematic, breaks: usize, leaves: &[Vec<usize>]) -> Plan {
+    let of = |leaf: &[usize], nmos: bool| -> Vec<usize> {
+        leaf.iter()
+            .copied()
             .filter(|&i| s.fets[i].nmos == nmos)
             .collect()
     };
     let mut n: Vec<Option<Placed>> = vec![None];
-    for run in runs(&s.fets, &idx(true)) {
-        if n.len() > 1 {
-            n.extend(std::iter::repeat_n(None, breaks));
+    let mut ranges = Vec::new();
+    for leaf in leaves {
+        let lo = n.len();
+        for run in runs(&s.fets, &of(leaf, true)) {
+            let last = n.last().and_then(Option::as_ref).map(|d| d.right.clone());
+            let run = match last {
+                None if n.len() == 1 => run,
+                Some(net) if run[0].left == net => run,
+                Some(net) if run[run.len() - 1].right == net => reversed(&run),
+                _ => {
+                    n.extend(std::iter::repeat_n(None, breaks));
+                    run
+                }
+            };
+            n.extend(run.into_iter().map(Some));
         }
-        n.extend(run.into_iter().map(Some));
+        ranges.push((lo, n.len()));
     }
     let mut p: Vec<Option<Placed>> = Vec::new();
-    for run in runs(&s.fets, &idx(false)) {
-        let mut best: Option<(i64, usize, Vec<Placed>)> = None;
-        for cand in [run.clone(), reversed(&run)] {
-            let len = cand.len();
-            for start in 1..n.len() + len + breaks + 1 {
-                let free = |c: usize| p.get(c).is_none_or(Option::is_none);
-                let lo = start.saturating_sub(breaks);
-                if !(lo..start + len + breaks).all(free) {
-                    continue;
-                }
-                let matches = cand
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, d)| {
-                        n.get(start + j)
-                            .and_then(Option::as_ref)
-                            .is_some_and(|x| x.gate == d.gate)
-                    })
-                    .count() as i64;
-                let overhang = (start + len).saturating_sub(n.len()) as i64;
-                let score = 4 * matches - 4 * overhang - start as i64 / 64;
-                if best.as_ref().is_none_or(|b| score > b.0) {
-                    best = Some((score, start, cand.clone()));
-                }
-            }
-        }
-        let (_, start, cand) = best.expect("a free offset");
-        if p.len() < start + cand.len() {
-            p.resize(start + cand.len(), None);
-        }
-        for (j, d) in cand.into_iter().enumerate() {
-            p[start + j] = Some(d);
+    for (leaf, &(lo, hi)) in leaves.iter().zip(&ranges) {
+        for run in runs(&s.fets, &of(leaf, false)) {
+            put_p(&mut p, &n, breaks, (lo, hi), run);
         }
     }
     let cols = n.len().max(p.len()) + 1;
     n.resize(cols, None);
     p.resize(cols, None);
     Plan { n, p }
+}
+
+/// Put a PMOS `run` at the free offset and orientation where most of its
+/// gates share a column with an NMOS of the same gate net, nearest its
+/// leaf's columns `[lo, hi)`.
+fn put_p(
+    p: &mut Vec<Option<Placed>>,
+    n: &[Option<Placed>],
+    breaks: usize,
+    (lo, hi): (usize, usize),
+    run: Vec<Placed>,
+) {
+    let mut best: Option<(i64, usize, Vec<Placed>)> = None;
+    for cand in [run.clone(), reversed(&run)] {
+        let len = cand.len();
+        for start in 1..n.len() + len + breaks + 1 {
+            let free = |c: usize| p.get(c).is_none_or(Option::is_none);
+            if !(start.saturating_sub(breaks)..start + len + breaks).all(free) {
+                continue;
+            }
+            let matches = cand
+                .iter()
+                .enumerate()
+                .filter(|(j, d)| {
+                    n.get(start + j)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|x| x.gate == d.gate)
+                })
+                .count() as i64;
+            let overhang = (start + len).saturating_sub(n.len()) as i64;
+            let away = (lo.saturating_sub(start) + (start + len).saturating_sub(hi)) as i64;
+            let score = 4 * matches - 4 * overhang - away;
+            if best.as_ref().is_none_or(|b| score > b.0) {
+                best = Some((score, start, cand.clone()));
+            }
+        }
+    }
+    let (_, start, cand) = best.expect("a free offset");
+    if p.len() < start + cand.len() {
+        p.resize(start + cand.len(), None);
+    }
+    for (j, d) in cand.into_iter().enumerate() {
+        p[start + j] = Some(d);
+    }
 }
 
 #[cfg(test)]
@@ -271,5 +360,15 @@ mod tests {
             let s = Schematic::lal2(&r, c, Flavor::Lvt);
             sound(&s, &place(&s, 2));
         }
+    }
+
+    /// The CSWAP keeps each net's devices together: at most 12 nets span
+    /// one column (the old builder-order placement had 23), in 70 columns.
+    #[test]
+    fn cswap_keeps_nets_together() {
+        let s = Schematic::lal2(&Rules::asap7(), Cell::Cswap, Flavor::Sram);
+        let plan = place(&s, 2);
+        sound(&s, &plan);
+        assert_eq!((crowd(&plan), plan.cols()), (12, 70));
     }
 }

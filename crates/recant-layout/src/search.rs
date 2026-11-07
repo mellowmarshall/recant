@@ -7,6 +7,9 @@
 //!
 //! The board keeps every placed shape with its net's index; a step undoes
 //! its shapes by truncating the board to a mark, so no step copies it.
+//! An access tries the tracks its net already uses first, and drops a
+//! track where its net's M2 would touch another net's at once, not after
+//! the net's last access.
 
 use std::collections::BTreeMap;
 
@@ -74,6 +77,13 @@ impl Board {
         })
     }
 
+    /// Whether `r` on `l` touches a shape of another net than `net`.
+    fn hits(&self, l: Lay, net: usize, r: &Rect) -> bool {
+        self.on[l as usize]
+            .iter()
+            .any(|(n, o)| *n != net && o.touches(r))
+    }
+
     fn fits_access(&self, sp: &Models, net: usize, a: &AccessShapes) -> bool {
         self.fits(sp, Lay::M1, net, &a.m1)
             && self.fits(sp, Lay::V0, net, &a.v0)
@@ -134,6 +144,8 @@ pub struct Search<'a> {
     pub mode: Mode,
     /// Placement attempts so far.
     pub steps: usize,
+    /// The most nets routed at once (how far a failed search got).
+    pub deepest: usize,
     /// The accesses placed.
     pub accesses: Vec<Access>,
     /// Each routed net's M2 segments.
@@ -145,6 +157,7 @@ pub struct Search<'a> {
 impl Search<'_> {
     /// Route net `i` and the nets after it on `board`.
     pub fn net(&mut self, i: usize, board: &mut Board) -> bool {
+        self.deepest = self.deepest.max(i);
         let Some((_, sites)) = self.nets.get(i) else {
             return true;
         };
@@ -152,8 +165,10 @@ impl Search<'_> {
         self.access(i, sites, start, board)
     }
 
-    /// The tracks an access at `site` tries, nearest its own height first.
-    fn choices(&self, site: Site) -> Vec<i64> {
+    /// The tracks an access at `site` tries: of the nearest
+    /// [`Mode::tracks`] to its own height, the tracks its net's accesses
+    /// `start..` already use first (fewer segments), then nearest first.
+    fn choices(&self, site: Site, start: usize) -> Vec<i64> {
         let natural = match site {
             Site::Sd(row, _) => self.t.band_centre(row),
             Site::Gate(_, h) => {
@@ -164,7 +179,24 @@ impl Search<'_> {
         let mut order = self.tracks.clone();
         order.sort_by_key(|y| (y - natural).abs());
         order.truncate(self.mode.tracks);
+        let used = |y: &i64| !self.accesses[start..].iter().any(|a| a.track() == *y);
+        order.sort_by_key(used);
         order
+    }
+
+    /// Whether net `i`'s M2 segment on track `y` over its accesses
+    /// `start..` and one more at `x` touches no other net's M2. The final
+    /// segment covers it, so a touch here fails [`Search::finish`]; the
+    /// search drops the track at once. (Only touching: the spacing of a
+    /// short piece is not that of the longer final segment.)
+    fn segment_fits(&self, board: &Board, i: usize, start: usize, y: i64, x: i64) -> bool {
+        let mut xs: Vec<i64> = self.accesses[start..]
+            .iter()
+            .filter(|a| a.track() == y)
+            .map(Access::x)
+            .collect();
+        xs.push(x);
+        !board.hits(Lay::M2, i, &self.t.track_segment(y, &xs))
     }
 
     /// Place access `accesses.len() - start` of net `i`, then the rest,
@@ -185,10 +217,13 @@ impl Search<'_> {
         };
         let nets = self.nets;
         let net = &nets[i].0;
-        for y in self.choices(site) {
+        for y in self.choices(site, start) {
             for &side in sides {
                 let shapes = self.t.access(site, side, y);
-                if !board.fits_access(self.models, i, &shapes) {
+                let x = (shapes.v1.x0 + shapes.v1.x1) / 2;
+                if !board.fits_access(self.models, i, &shapes)
+                    || !self.segment_fits(board, i, start, y, x)
+                {
                     continue;
                 }
                 let m = board.mark();

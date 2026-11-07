@@ -23,6 +23,7 @@ pub mod fit;
 pub mod gds;
 pub mod geometry;
 pub mod klayout;
+pub mod partition;
 pub mod place;
 pub mod postlayout;
 pub mod route;

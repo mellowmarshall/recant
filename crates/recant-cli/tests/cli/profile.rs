@@ -33,8 +33,8 @@ const SUITE: &str = concat!(
     "/../recant-lift-suite/src/lib.rs"
 );
 
-/// The iteration budget of a lifted run (crates/recant-lift/tests/suite.rs).
-pub(crate) const LIFT_BUDGET: u32 = 1 << 12;
+/// The iteration budget of a lifted run (stated once, in the library).
+pub(crate) use recant_cli::profile_trace::LIFT_BUDGET;
 
 /// The suite's IR, compiled once per test binary.
 pub(crate) fn suite_ir() -> &'static str {

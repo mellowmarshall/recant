@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "recant"
 path = "src/main.rs"
 
+[[bin]]
+name = "recant-bank"
+path = "src/bin/recant-bank.rs"
+
 [dependencies]
 recant-backend = { path = "../recant-backend" }
 recant-emu = { path = "../recant-emu" }
@@ -24,6 +28,7 @@ recant-meter = { path = "../recant-meter" }
 recant-mir = { path = "../recant-mir" }
 recant-opt = { path = "../recant-opt" }
 recant-smt = { path = "../recant-smt" }
+recant-spice = { path = "../recant-spice" }
 recant-syntax = { path = "../recant-syntax" }
 
 [lints]

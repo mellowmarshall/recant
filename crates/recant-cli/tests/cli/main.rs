@@ -7,6 +7,7 @@
 
 mod analyze;
 mod analyze_lifted;
+mod bank;
 mod budgets;
 mod diagnostics;
 mod energy;

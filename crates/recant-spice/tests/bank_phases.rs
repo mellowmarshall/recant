@@ -10,16 +10,11 @@ use recant_spice::asap7;
 use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_cosim_run::{COSIM_WAVES, Eta, clock_ratio};
-use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG};
 use recant_spice::bank_phases::{self as ph, Eight};
 use recant_spice::clocks::TICKS;
 
 /// The run store (shared with tests/bank_cosim.rs).
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
-
-/// The largest distance of a rail's mean from `Vdd/2`, fraction of `Vdd`
-/// (as tests/bank_cosim.rs).
-const DC_TOL: f64 = 0.005;
 
 /// The largest distance between a phase's replaced energy in the η account
 /// and what its sustainer supplied, fraction of the energy delivered to its

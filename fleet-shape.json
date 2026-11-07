@@ -5,6 +5,11 @@
   "apps": {},
   "roles": {},
   "env": {
+    "LD_LIBRARY_PATH": {
+      "why": "read in bin/host-env, which scripts/host-deps/setup.sh writes (#318): the wrapper appends the bundled host libraries to the library path its caller set (bin/klayout-batch and bin/openroad set the tools' own directories first); the dynamic loader's variable, not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
     "OUT_DIR": {
       "why": "read in crates/recant-workloads/build.rs, which writes the Q15 FFT twiddle table there, and in crates/recant-workloads/src/fft.rs, which includes it with env!(\"OUT_DIR\") (#135): cargo's output directory for build scripts, set by cargo, not by the fleet",
       "apps": [],

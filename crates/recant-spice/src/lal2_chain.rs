@@ -209,6 +209,10 @@ pub struct Chain {
     /// and may cover one more (a signal of negative level, such as a ring's
     /// link port, pulses for the next wave inside the run).
     pub cycles: usize,
+    /// The suffix of the rails the units draw from (issue #301: a domain
+    /// whose clocks and helpers stop, `ph<i><suffix>` and `cl<a><suffix>`,
+    /// sources in [`Chain::extras`]); empty: the 8 clocks and the clamps.
+    pub domain: String,
 }
 
 /// The wire model of a chain: the stage output wire, the in-cell C at its
@@ -512,16 +516,17 @@ impl Chain {
         let count = n.transistors() - from;
         for r in &used {
             let m = format!("vt_{r}_{unit}");
+            let src = format!("{r}{}", self.domain);
             match wiring {
                 Some(w) => {
                     let mid = format!("{}_m", tap(r));
-                    b.wires += &format!("{m} {r} {mid} 0\n");
+                    b.wires += &format!("{m} {src} {mid} 0\n");
                     let rail = lal2_wire::rail_wire(&w.layer, count, w.q);
                     b.wires += &rail.pi(&format!("{r}_{unit}"), &mid, &tap(r)).0;
                 }
-                None => b.wires += &format!("{m} {r} {} 0\n", tap(r)),
+                None => b.wires += &format!("{m} {src} {} 0\n", tap(r)),
             }
-            b.taps.push((unit.to_string(), r.clone(), m));
+            b.taps.push((unit.to_string(), src, m));
         }
         if let (true, Some(w)) = (wired, wiring) {
             for l in 0..2u8 {

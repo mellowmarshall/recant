@@ -566,6 +566,10 @@ mod tests {
             .collect();
         let flat = Design::with_shares(p, load(), QModel::Equal, &plain).loss_per_cycle();
         assert!(best < rule && best < flat, "{best:e} {rule:e} {flat:e}");
+        // the closed-form rule itself: its loss against its own estimate
+        // (1.40×: the trim and the cross-branch currents)
+        let r = rule / loss_estimate(p.vdd, C_REF);
+        assert!(r > 1.39 && r < 1.41, "{r}");
         // and a local minimum: any share moved by ±1% loses more
         for n in 0..d.res.len() {
             for f in [1.01, 0.99] {

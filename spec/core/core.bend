@@ -5,14 +5,14 @@
 # properties every core program has (the built-in laws of #56); PROOF.bend
 # proves them, once, for all programs.
 #
-# v0d covers: skip, x += e, x -= e, x ^= e and the rotations x rotl= e and
-# x rotr= e (one statement form, SUpd), sequencing, if ... fi with an exit
-# assertion, procedure call / uncall, and loops (from ... do ... loop ...
-# until). The expressions include the product (for PISA-T MAC) and constant
-# shifts (SLLX, SRLX). The PISA-T targets are in README.md. The data memory,
-# park and burn statements are a proposal (PROPOSED_LAWS.md), because they
-# need changes to LAWS.bend. Bit order: a Word's head is its least
-# significant bit.
+# v0d covers: skip, x += e, x -= e, x ^= e and the rotations x rotl= e, x
+# rotr= e (one statement form, SUpd), sequencing, if ... fi with an exit
+# assertion, procedure call / uncall, loops (from ... do ... loop ...
+# until), the data memory (x <=> m[e], x ^= m[e]), the park annotations
+# (park, parkz, wake, wakez) and the priced erasure burn, a horizon. The
+# expressions include the MAC product and constant shifts. The PISA-T v0.1
+# target of each primitive is in README.md. Bit order: a Word's head is its
+# least significant bit.
 #
 # Two mechanisms come from Bend's rule that every definition terminates:
 # - Fuel. exec takes a fuel count k and an iteration budget it. Fuel bounds
@@ -37,6 +37,13 @@
 #   (law no_check_stop). A failed exit assertion is a different stop,
 #   SAssert: a legitimate run-time event, not a static error. So is a loop
 #   whose entry assertion has the wrong value.
+# - [R-PARK] [R-MEM] Run-time conditions that wf cannot rule out have their
+#   own stops, as the PISA-T traps: a statement that reads or writes a
+#   parked variable, or a park or wake with the wrong flag, stops with
+#   SParked (TPark); a parkz or wakez of a nonzero word with SNull (TNull);
+#   a memory address at or past the end of the data memory with SMem
+#   (TMem); the inverse of a burn with SHorizon (THorizon). (SParked, not
+#   SPark: SPark is the park statement.)
 
 import Base
 
@@ -86,19 +93,42 @@ type Stmt is Data:
   SCall{p: Nat}
   SUncall{p: Nat}
   SLoop{a: Exp, b: Stmt, r: Stmt, c: Exp}
+  SExch{x: Nat, e: Exp}
+  SMxor{x: Nat, e: Exp}
+  SPark{z: Bool, x: Nat}
+  SWake{z: Bool, x: Nat}
+  SBurn{x: Nat}
+  SUnburn{x: Nat}
 
-# The store: one 32-bit word per variable, variable i at position i.
+# [R-MEM] The data memory: word i at position i (PISA-T's data memory).
+type Mem is Data:
+  MNil{}
+  MCon{head: Word(32n), tail: Mem}
+
+# The store: one 32-bit word per variable, variable i at position i, and
+# then the data memory. A variable cell is live (StCon) or [R-PARK] parked
+# (StPark): z = False is parked at the peak (PISA-T park flag 1), z = True
+# is NullZero (flag 2). A parked variable keeps its word. StNil ends a store
+# with an empty data memory, StMem{m} one with data memory m.
 type Store is Data:
   StNil{}
   StCon{head: Word(32n), tail: Store}
+  StPark{z: Bool, head: Word(32n), tail: Store}
+  StMem{m: Mem}
 
 # Why a run stopped: a failed run-time check [R-CHK] (a static error that wf
 # rules out), a failed if exit assertion [R-IF-EXIT] or loop entry assertion
-# [R-LOOP-ENTRY], or no fuel or iteration budget left.
+# [R-LOOP-ENTRY], no fuel or iteration budget left, a horizon [R-HORIZON],
+# a memory address past the end [R-MEM], a parked variable [R-PARK] or a
+# nonzero NullZero word [R-PARK].
 type Stop is Data:
   SCheck{}
   SAssert{}
   SFuel{}
+  SHorizon{}
+  SMem{}
+  SParked{}
+  SNull{}
 
 # The state a statement runs on and produces. A stopped state stays stopped.
 type Outcome is Data:
@@ -271,6 +301,14 @@ def get(s: Store, x: Nat) -> Word(32n):
           h
         case 1n+p:
           get(t, p)
+    case StPark{z, h, t}:
+      match x:
+        case 0n:
+          h
+        case 1n+p:
+          get(t, p)
+    case StMem{m}:
+      Word.zero(32n)
 
 def len(s: Store) -> Nat:
   match s:
@@ -278,6 +316,10 @@ def len(s: Store) -> Nat:
       0n
     case StCon{h, t}:
       1n+len(t)
+    case StPark{z, h, t}:
+      1n+len(t)
+    case StMem{m}:
+      0n
 
 def apply(op: Op, h: Word(32n), k: Word(32n)) -> Word(32n):
   match op:
@@ -317,6 +359,14 @@ def upd(+op: Op, s: Store, x: Nat, +k: Word(32n)) -> Store:
           StCon{apply(op, h, k), t}
         case 1n+p:
           StCon{h, upd(op, t, p, k)}
+    case StPark{z, h, t}:
+      match x:
+        case 0n:
+          StPark{z, apply(op, h, k), t}
+        case 1n+p:
+          StPark{z, h, upd(op, t, p, k)}
+    case StMem{m}:
+      StMem{m}
 
 def eval(e: Exp, +s: Store) -> Word(32n):
   match e:
@@ -346,6 +396,248 @@ def eval(e: Exp, +s: Store) -> Word(32n):
       shlk(k, eval(a, s))
     case EShr{a, k}:
       shrk(k, eval(a, s))
+
+# The data memory and the park flags
+# ----------------------------------
+
+# [R-MEM] the data memory is addressed by a 32-bit word. An access walks the
+# memory one word at a time and steps the address down by 1, so no number is
+# built for an address and an address past the end costs at most the size of
+# the memory. nz is truth(w), passed so that the walk stays structural.
+def dec(+w: Word(32n)) -> Word(32n):
+  Word.sub(32n, w, lit(1))
+
+# is address w inside memory m?
+def mfits(m: Mem, +w: Word(32n), nz: Bool) -> Bool:
+  match m:
+    case MNil{}:
+      False{}
+    case MCon{h, t}:
+      match nz:
+        case False{}:
+          True{}
+        case True{}:
+          mfits(t, dec(w), truth(dec(w)))
+
+# word w of memory m (0 past the end), and m with word w set to v (no
+# change past the end)
+def mread(m: Mem, +w: Word(32n), nz: Bool) -> Word(32n):
+  match m:
+    case MNil{}:
+      Word.zero(32n)
+    case MCon{h, t}:
+      match nz:
+        case False{}:
+          h
+        case True{}:
+          mread(t, dec(w), truth(dec(w)))
+
+def mwrite(m: Mem, +w: Word(32n), nz: Bool, +v: Word(32n)) -> Mem:
+  match m:
+    case MNil{}:
+      MNil{}
+    case MCon{h, t}:
+      match nz:
+        case False{}:
+          MCon{v, t}
+        case True{}:
+          MCon{h, mwrite(t, dec(w), truth(dec(w)), v)}
+
+# the same on a store's data memory
+def inmem(s: Store, +w: Word(32n)) -> Bool:
+  match s:
+    case StNil{}:
+      False{}
+    case StCon{h, t}:
+      inmem(t, w)
+    case StPark{z, h, t}:
+      inmem(t, w)
+    case StMem{m}:
+      mfits(m, w, truth(w))
+
+def mget(s: Store, +w: Word(32n)) -> Word(32n):
+  match s:
+    case StNil{}:
+      Word.zero(32n)
+    case StCon{h, t}:
+      mget(t, w)
+    case StPark{z, h, t}:
+      mget(t, w)
+    case StMem{m}:
+      mread(m, w, truth(w))
+
+def mset(s: Store, +w: Word(32n), +v: Word(32n)) -> Store:
+  match s:
+    case StNil{}:
+      StNil{}
+    case StCon{h, t}:
+      StCon{h, mset(t, w, v)}
+    case StPark{z, h, t}:
+      StPark{z, h, mset(t, w, v)}
+    case StMem{m}:
+      StMem{mwrite(m, w, truth(w), v)}
+
+# the store with variable x set to w (unchanged if x is missing)
+def vset(s: Store, x: Nat, +w: Word(32n)) -> Store:
+  match s:
+    case StNil{}:
+      StNil{}
+    case StCon{h, t}:
+      match x:
+        case 0n:
+          StCon{w, t}
+        case 1n+p:
+          StCon{h, vset(t, p, w)}
+    case StPark{z, h, t}:
+      match x:
+        case 0n:
+          StPark{z, w, t}
+        case 1n+p:
+          StPark{z, h, vset(t, p, w)}
+    case StMem{m}:
+      StMem{m}
+
+# [R-EXCH] x <=> m[w]: variable x and memory word w exchange their words
+def xch(+s: Store, +x: Nat, +w: Word(32n)) -> Store:
+  mset(vset(s, x, mget(s, w)), w, get(s, x))
+
+# [R-PARK] the park flags of a store: True for a parked variable
+type Flags is Data:
+  FNil{}
+  FCon{p: Bool, tail: Flags}
+
+def pf(s: Store) -> Flags:
+  match s:
+    case StNil{}:
+      FNil{}
+    case StCon{h, t}:
+      FCon{False{}, pf(t)}
+    case StPark{z, h, t}:
+      FCon{True{}, pf(t)}
+    case StMem{m}:
+      FNil{}
+
+# is variable y parked? (a missing variable is not)
+def fparked(f: Flags, y: Nat) -> Bool:
+  match f:
+    case FNil{}:
+      False{}
+    case FCon{p, t}:
+      match y:
+        case 0n:
+          p
+        case 1n+q:
+          fparked(t, q)
+
+# does e read only variables that are not parked?
+def flive(+f: Flags, e: Exp) -> Bool:
+  match e:
+    case ELit{v}:
+      True{}
+    case EVar{y}:
+      Bool.not(fparked(f, y))
+    case EAdd{a, b}:
+      Bool.and(flive(f, a), flive(f, b))
+    case ESub{a, b}:
+      Bool.and(flive(f, a), flive(f, b))
+    case EXor{a, b}:
+      Bool.and(flive(f, a), flive(f, b))
+    case EAnd{a, b}:
+      Bool.and(flive(f, a), flive(f, b))
+    case EOr{a, b}:
+      Bool.and(flive(f, a), flive(f, b))
+    case ENot{a}:
+      flive(f, a)
+    case EEq{a, b}:
+      Bool.and(flive(f, a), flive(f, b))
+    case ELt{a, b}:
+      Bool.and(flive(f, a), flive(f, b))
+    case EMul{a, b}:
+      Bool.and(flive(f, a), flive(f, b))
+    case EShl{a, k}:
+      flive(f, a)
+    case EShr{a, k}:
+      flive(f, a)
+
+# [R-PARK] a statement that writes x and reads e needs both unparked
+def rlive(+s: Store, +x: Nat, +e: Exp) -> Bool:
+  Bool.and(Bool.not(fparked(pf(s), x)), flive(pf(s), e))
+
+# no variable is parked
+def fnone(f: Flags) -> Bool:
+  match f:
+    case FNil{}:
+      True{}
+    case FCon{p, t}:
+      Bool.and(Bool.not(p), fnone(t))
+
+# [R-PARK] the zero check of a NullZero park: z = True needs the word 0
+def zok(z: Bool, +h: Word(32n)) -> Bool:
+  match z:
+    case True{}:
+      Bool.not(truth(h))
+    case False{}:
+      True{}
+
+# park x (z = True: parkz x): the cell becomes parked with mode z
+def park(+z: Bool, s: Store, x: Nat) -> Store:
+  match s:
+    case StNil{}:
+      StNil{}
+    case StCon{h, t}:
+      match x:
+        case 0n:
+          StPark{z, h, t}
+        case 1n+p:
+          StCon{h, park(z, t, p)}
+    case StPark{y, h, t}:
+      match x:
+        case 0n:
+          StPark{y, h, t}
+        case 1n+p:
+          StPark{y, h, park(z, t, p)}
+    case StMem{m}:
+      StMem{m}
+
+# wake x (z = True: wakez x) needs x parked with the same mode z (flag 1
+# for wake, flag 2 for wakez; a cross-mode wake fails)
+def wflag(+z: Bool, s: Store, x: Nat) -> Bool:
+  match s:
+    case StNil{}:
+      False{}
+    case StCon{h, t}:
+      match x:
+        case 0n:
+          False{}
+        case 1n+p:
+          wflag(z, t, p)
+    case StPark{y, h, t}:
+      match x:
+        case 0n:
+          beq(y, z)
+        case 1n+p:
+          wflag(z, t, p)
+    case StMem{m}:
+      False{}
+
+def wake(+z: Bool, s: Store, x: Nat) -> Store:
+  match s:
+    case StNil{}:
+      StNil{}
+    case StCon{h, t}:
+      match x:
+        case 0n:
+          StCon{h, t}
+        case 1n+p:
+          StCon{h, wake(z, t, p)}
+    case StPark{y, h, t}:
+      match x:
+        case 0n:
+          StCon{h, t}
+        case 1n+p:
+          StPark{y, h, wake(z, t, p)}
+    case StMem{m}:
+      StMem{m}
 
 # Checks
 # ------
@@ -444,6 +736,56 @@ def wf(+n: Nat, +np: Nat, +c: Stmt) -> Bool:
       lt(p, np)
     case SLoop{a, b, r, c}:
       Bool.and(Bool.and(vars_in(n, a), vars_in(n, c)), Bool.and(wf(n, np, b), wf(n, np, r)))
+    case SExch{x, e}:
+      Bool.and(Bool.not(occurs(x, e)), Bool.and(lt(x, n), vars_in(n, e)))
+    case SMxor{x, e}:
+      Bool.and(Bool.not(occurs(x, e)), Bool.and(lt(x, n), vars_in(n, e)))
+    case SPark{z, x}:
+      lt(x, n)
+    case SWake{z, x}:
+      lt(x, n)
+    case SBurn{x}:
+      lt(x, n)
+    case SUnburn{x}:
+      lt(x, n)
+
+# [R-HORIZON] Is a statement free of horizons (burn and its inverse)? Law L1
+# holds for horizon-free code.
+def hfree(c: Stmt) -> Bool:
+  match c:
+    case SSkip{}:
+      True{}
+    case SUpd{op, x, e}:
+      True{}
+    case SSeq{a, b}:
+      Bool.and(hfree(a), hfree(b))
+    case SIf{c, t, f, d}:
+      Bool.and(hfree(t), hfree(f))
+    case SCall{p}:
+      True{}
+    case SUncall{p}:
+      True{}
+    case SLoop{a, b, r, c}:
+      Bool.and(hfree(b), hfree(r))
+    case SExch{x, e}:
+      True{}
+    case SMxor{x, e}:
+      True{}
+    case SPark{z, x}:
+      True{}
+    case SWake{z, x}:
+      True{}
+    case SBurn{x}:
+      False{}
+    case SUnburn{x}:
+      False{}
+
+def hfree_procs(ps: Procs) -> Bool:
+  match ps:
+    case PNil{}:
+      True{}
+    case PCon{h, t}:
+      Bool.and(hfree(h), hfree_procs(t))
 
 # [R-WF] Static well-formedness of a procedure table: every body is wf.
 def wf_procs(+n: Nat, +np: Nat, ps: Procs) -> Bool:
@@ -485,6 +827,18 @@ def inv(c: Stmt) -> Stmt:
       SCall{p}
     case SLoop{a, b, r, c}:
       SLoop{c, inv(b), inv(r), a}
+    case SExch{x, e}:
+      SExch{x, e}
+    case SMxor{x, e}:
+      SMxor{x, e}
+    case SPark{z, x}:
+      SWake{z, x}
+    case SWake{z, x}:
+      SPark{z, x}
+    case SBurn{x}:
+      SUnburn{x}
+    case SUnburn{x}:
+      SBurn{x}
 
 # no fuel left: an ok state stops
 def halt(st: Outcome) -> Outcome:
@@ -494,11 +848,20 @@ def halt(st: Outcome) -> Outcome:
     case RStop{w}:
       RStop{w}
 
+# [R-PARK] [R-MEM] pass the result on if a run-time condition holds, stop
+# with w otherwise
+def gate(ok: Bool, +w: Stop, +r: Outcome) -> Outcome:
+  match ok:
+    case True{}:
+      r
+    case False{}:
+      RStop{w}
+
 # [R-UPD] the update if its check passed, a trap otherwise
 def upsel(ok: Bool, +op: Op, +s: Store, +x: Nat, +e: Exp) -> Outcome:
   match ok:
     case True{}:
-      ROk{upd(op, s, x, eval(e, s))}
+      gate(rlive(s, x, e), SParked{}, ROk{upd(op, s, x, eval(e, s))})
     case False{}:
       RStop{SCheck{}}
 
@@ -523,7 +886,7 @@ def keep(ok: Bool, s: Store) -> Outcome:
 def exit(expect: Bool, +d: Exp, +r: Outcome) -> Outcome:
   match r:
     case ROk{s1}:
-      chk(vars_in(len(s1), d), keep(beq(truth(eval(d, s1)), expect), s1))
+      chk(vars_in(len(s1), d), gate(flive(pf(s1), d), SParked{}, keep(beq(truth(eval(d, s1)), expect), s1)))
     case RStop{w}:
       RStop{w}
 
@@ -547,7 +910,7 @@ def pass(ok: Bool, +r: Outcome) -> Outcome:
       RStop{SAssert{}}
 
 def entry(+s: Store, +a: Exp, first: Bool, +r: Outcome) -> Outcome:
-  chk(vars_in(len(s), a), pass(beq(truth(eval(a, s)), first), r))
+  chk(vars_in(len(s), a), gate(flive(pf(s), a), SParked{}, pass(beq(truth(eval(a, s)), first), r)))
 
 # [R-LOOP] after the body gave r1: the exit condition c may read only
 # existing variables [R-CHK]; if it holds the loop ends, otherwise the loop
@@ -563,9 +926,18 @@ def csel(b: Bool, y: Store, rc: Store -> Outcome) -> Outcome:
 def lb(+c: Exp, +r1: Outcome, rc: Store -> Outcome) -> Outcome:
   match r1:
     case ROk{y}:
-      chk(vars_in(len(y), c), csel(truth(eval(c, y)), y, rc))
+      chk(vars_in(len(y), c), gate(flive(pf(y), c), SParked{}, csel(truth(eval(c, y)), y, rc)))
     case RStop{w}:
       RStop{w}
+
+# [R-EXCH] x <=> m[w] once x's checks passed: an address past the end of
+# the data memory stops with SMem (PISA-T TMem)
+def mexch(+s: Store, +x: Nat, +w: Word(32n)) -> Outcome:
+  gate(inmem(s, w), SMem{}, ROk{xch(s, x, w)})
+
+# [R-MXOR] x ^= m[w] once x's checks passed
+def mmxor(+s: Store, +x: Nat, +w: Word(32n)) -> Outcome:
+  gate(inmem(s, w), SMem{}, ROk{upd(OXor{}, s, x, mget(s, w))})
 
 # [R-TRAP] Run statement c with procedures ps, fuel k and iteration budget
 # it; first is True except on a loop's return to its top. A stopped state
@@ -596,7 +968,7 @@ def exec(+ps: Procs, +k: Nat, +c: Stmt, +it: Nat, first: Bool, +st: Outcome) -> 
         case SIf{c, t, f, d}:
           match st:
             case ROk{s}:
-              chk(vars_in(len(s), c), ifsel(truth(eval(c, s)), d, s, x => exec(ps, 1n+j, t, it, True{}, ROk{x}), x => exec(ps, 1n+j, f, it, True{}, ROk{x})))
+              chk(vars_in(len(s), c), gate(flive(pf(s), c), SParked{}, ifsel(truth(eval(c, s)), d, s, x => exec(ps, 1n+j, t, it, True{}, ROk{x}), x => exec(ps, 1n+j, f, it, True{}, ROk{x}))))
             case RStop{w}:
               RStop{w}
         # [R-CALL] a call of a missing procedure stops [R-CHK]
@@ -630,6 +1002,49 @@ def exec(+ps: Procs, +k: Nat, +c: Stmt, +it: Nat, first: Bool, +st: Outcome) -> 
                     y => exec(ps, 1n+j, SLoop{a, b, r, c}, i, False{}, exec(ps, j, r, j, True{}, ROk{y}))))
                 case RStop{w}:
                   RStop{w}
+        # [R-EXCH] the update check of x and e [R-CHK], then the bounds check
+        case SExch{x, e}:
+          match st:
+            case ROk{s}:
+              chk(upd_ok(x, e, s), gate(rlive(s, x, e), SParked{}, mexch(s, x, eval(e, s))))
+            case RStop{w}:
+              RStop{w}
+        # [R-MXOR]
+        case SMxor{x, e}:
+          match st:
+            case ROk{s}:
+              chk(upd_ok(x, e, s), gate(rlive(s, x, e), SParked{}, mmxor(s, x, eval(e, s))))
+            case RStop{w}:
+              RStop{w}
+        # [R-PARK] x must exist [R-CHK]; a wrong park flag stops with
+        # SParked (TPark), a nonzero NullZero word with SNull (TNull)
+        case SPark{z, x}:
+          match st:
+            case ROk{s}:
+              chk(lt(x, len(s)), gate(Bool.not(fparked(pf(s), x)), SParked{}, gate(zok(z, get(s, x)), SNull{}, ROk{park(z, s, x)})))
+            case RStop{w}:
+              RStop{w}
+        case SWake{z, x}:
+          match st:
+            case ROk{s}:
+              chk(lt(x, len(s)), gate(wflag(z, s, x), SParked{}, gate(zok(z, get(s, x)), SNull{}, ROk{wake(z, s, x)})))
+            case RStop{w}:
+              RStop{w}
+        # [R-BURN] the priced erasure: x := 0
+        case SBurn{x}:
+          match st:
+            case ROk{s}:
+              chk(lt(x, len(s)), gate(Bool.not(fparked(pf(s), x)), SParked{}, ROk{vset(s, x, Word.zero(32n))}))
+            case RStop{w}:
+              RStop{w}
+        # [R-HORIZON] the inverse of a burn stops: a program reverses up to
+        # its last horizon and no further
+        case SUnburn{x}:
+          match st:
+            case ROk{s}:
+              chk(lt(x, len(s)), RStop{SHorizon{}})
+            case RStop{w}:
+              RStop{w}
 
 # [R-SWAP] x <=> y is a derived form: x ^= y; y ^= x; x ^= y (well-formed
 # when x and y differ), so it inherits every law of the core.
@@ -709,10 +1124,61 @@ def sprog() -> Stmt:
 def sstart() -> Outcome:
   ROk{StCon{lit(2147483649), StCon{lit(0), StCon{lit(0), StNil{}}}}}
 
+# Memory example: reverse an array in place with PISA-T EXCH. The variables
+# are [i, j, t, h] and the data memory holds the array. The program `from i
+# == 0 do t <=> m[i]; t <=> m[j]; t <=> m[i]; i += 1; j -= 1 loop skip until
+# i == h` (a swap of m[i] and m[j] through t, which ends at 0 again) on [0,
+# 3, 0, 2] with memory [10, 20, 30, 40] gives [2, 1, 0, 2] with memory [40,
+# 30, 20, 10]; its inverse gives back the start. mswap(t, i, j) swaps m[i]
+# and m[j] only when the addresses differ (with i == j it moves m[i] into
+# t); here i < j in every iteration.
+def mswap(+t: Nat, +i: Nat, +j: Nat) -> Stmt:
+  SSeq{SExch{t, EVar{i}}, SSeq{SExch{t, EVar{j}}, SExch{t, EVar{i}}}}
+
+def aprog() -> Stmt:
+  SLoop{EEq{EVar{0n}, ELit{lit(0)}},
+    SSeq{mswap(2n, 0n, 1n), SSeq{SUpd{OAdd{}, 0n, ELit{lit(1)}}, SUpd{OSub{}, 1n, ELit{lit(1)}}}},
+    SSkip{}, EEq{EVar{0n}, EVar{3n}}}
+
+def astart() -> Outcome:
+  ROk{StCon{lit(0), StCon{lit(3), StCon{lit(0), StCon{lit(2),
+    StMem{MCon{lit(10), MCon{lit(20), MCon{lit(30), MCon{lit(40), MNil{}}}}}}}}}}}
+
+# Park example: `parkz x2; park x1; x0 += 5; wake x1; wakez x2` on [1, 7,
+# 0] gives [6, 7, 0], and its inverse gives back [1, 7, 0]. A cross-mode
+# wake, `parkz x2; wake x2`, stops with SParked; `parkz x1` on the nonzero
+# x1 stops with SNull; `park x1; x0 += x1` reads the parked x1 and stops
+# with SParked.
+def pprog() -> Stmt:
+  SSeq{SPark{True{}, 2n}, SSeq{SPark{False{}, 1n}, SSeq{SUpd{OAdd{}, 0n, ELit{lit(5)}},
+    SSeq{SWake{False{}, 1n}, SWake{True{}, 2n}}}}}
+
+def pbad() -> Stmt:
+  SSeq{SPark{True{}, 2n}, SWake{False{}, 2n}}
+
+def pnull() -> Stmt:
+  SPark{True{}, 1n}
+
+def pread() -> Stmt:
+  SSeq{SPark{False{}, 1n}, SUpd{OAdd{}, 0n, EVar{1n}}}
+
+def pstart() -> Outcome:
+  ROk{StCon{lit(1), StCon{lit(7), StCon{lit(0), StNil{}}}}}
+
+# Burn example: `x1 += x0; burn x0` on [3, 0] gives [0, 3]; its inverse
+# `unburn x0; x1 -= x0` stops at the horizon with SHorizon.
+def bprog() -> Stmt:
+  SSeq{SUpd{OAdd{}, 1n, EVar{0n}}, SBurn{0n}}
+
+def bstart() -> Outcome:
+  ROk{StCon{lit(3), StCon{lit(0), StNil{}}}}
+
 # Run a program, and its inverse after it.
 def there_back(+ps: Procs, +c: Stmt, +it: Nat, +st: Outcome) -> Outcome & Outcome:
   (exec(ps, 4n, c, it, True{}, st), exec(ps, 4n, inv(c), it, True{}, exec(ps, 4n, c, it, True{}, st)))
 
-def main() -> ((Outcome & Outcome) & (Outcome & Outcome)) & ((Outcome & Outcome) & ((Outcome & Outcome) & (Outcome & Outcome))):
+def main() -> ((Outcome & Outcome) & (Outcome & Outcome)) & (((Outcome & Outcome) & ((Outcome & Outcome) & (Outcome & Outcome))) & (((Outcome & Outcome) & (Outcome & Outcome)) & ((Outcome & Outcome) & (Outcome & Outcome)))):
   ((there_back(procs(), prog(), 0n, start()), there_back(lprocs(), lprog(), 8n, lstart())),
-   (there_back(dprocs(), dprog(), 0n, dstart()), (there_back(PNil{}, qround(), 0n, qstart()), there_back(PNil{}, sprog(), 0n, sstart()))))
+   ((there_back(dprocs(), dprog(), 0n, dstart()), (there_back(PNil{}, qround(), 0n, qstart()), there_back(PNil{}, sprog(), 0n, sstart()))),
+    ((there_back(PNil{}, aprog(), 8n, astart()), there_back(PNil{}, pprog(), 0n, pstart())),
+     (there_back(PNil{}, pbad(), 0n, pstart()), there_back(PNil{}, bprog(), 0n, bstart())))))

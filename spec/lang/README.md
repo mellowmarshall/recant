@@ -174,7 +174,7 @@ The owner did not decide these points. The choices below follow Janus and the sp
 
 **Deferred** (not in slice 1, because the core does not define them yet):
 
-- Types beyond 32-bit words (`i8` ... `u64`, `bool`, fixed point), structs, arrays and slices. They wait for the data memory of the #93 proposal (`spec/core/PROPOSED_LAWS.md` part B: `EXCH`, `MXOR`, `x <=> m[e]`).
+- Types beyond 32-bit words (`i8` ... `u64`, `bool`, fixed point), structs, arrays and slices. The core has the data memory now (`spec/core`, #93: `x <=> m[e]`, `x ^= m[e]`, compiled to `EXCH` and `MXOR`); the surface syntax for it is not designed yet.
 - Borrow rules and the 4-state charge lifecycle (#11).
 - Symmetric `fn` entry points (`cant f(...)`, `recant f(...)`) and procedure parameters.
 - I/O horizons (`IN_EXCH`, `OUT_COMMIT`), `burn` and the park annotations. They wait for #93 part B, because `burn` changes law L1.

@@ -47,9 +47,11 @@
 //! `--restart` runs the 2LAL domain stop and restart of issue #301
 //! (`recant_spice::lal2_restart_report`): the candidate sequences at TT
 //! 25 °C (`candidates`: only these), then the chosen one and the
-//! reference at every corner and temperature, kept in CACHE.tsv
+//! reference at every corner and temperature and the chosen one at the
+//! pick rule's droop (one supply step lower), kept in CACHE.tsv
 //! (`report`: from the cache only); it fails if a run of the chosen
-//! sequence fails a check or a planned run is missing.
+//! sequence is not functional or over the pick rule's margin (at the
+//! droop: not functional), or a planned run is missing.
 //! `--cmos-caps` measures the CMOS cells' capacitance of the total k_C
 //! (`recant_spice::cmos_cap`, issue #17) into OUT.tsv. `--point`
 //! runs one cell and prints its result. Needs the tools of

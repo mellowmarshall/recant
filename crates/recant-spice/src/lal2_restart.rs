@@ -38,7 +38,9 @@
 //! - **R3** each gate pulse has its enable pulse (an enable pulse alone
 //!   joins two nodes at 0 and is allowed);
 //! - **R4** the helper of a gate's phase is high over the rest after each
-//!   gate pulse and low while the gate's inputs are valid.
+//!   gate pulse and low while the gate's inputs are valid; held helpers
+//!   ([`Helpers::Held`]) are high without a gap from each rest to the next
+//!   input (or the end of the run).
 //!
 //! The values the deck is checked against follow from the pulses: a stage
 //! carries a value in a wave only if its forward gate pulses then with
@@ -421,10 +423,22 @@ impl Plan {
         }
         for a in Plan::helper_phases() {
             let hw = self.helper(a);
-            for x in pulses.iter().copied().filter(|x| x.rem_euclid(T) == a) {
-                if !hw.iter().any(|&(on, off)| on <= x + 5 && off >= x + 7) {
+            let mut own: Vec<isize> = pulses
+                .iter()
+                .copied()
+                .filter(|x| x.rem_euclid(T) == a)
+                .collect();
+            own.sort();
+            for (i, &x) in own.iter().enumerate() {
+                // held: high without a gap until the next input (or the end)
+                let until = match (self.helpers, own.get(i + 1)) {
+                    (Helpers::Held, Some(n)) => n - 1,
+                    (Helpers::Held, None) => T * chain.cycles as isize,
+                    _ => x + 7,
+                };
+                if !hw.iter().any(|&(on, off)| on <= x + 5 && off >= until) {
                     return Err(format!(
-                        "R4: helper {a} not high after the pulse at tick {x}"
+                        "R4: helper {a} not high from the pulse at tick {x} to tick {until}"
                     ));
                 }
                 if hw.iter().any(|&(on, off)| off > x - 1 && on < x + 5) {

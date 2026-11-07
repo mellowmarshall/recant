@@ -205,11 +205,19 @@ pub fn deck(chain: &Chain, pair: &Pair, t: &Timing, wiring: Option<&Wiring>) -> 
     )
 }
 
+/// The rail that carries `φ_ph` to the units of `chain` (a stopped
+/// domain's own gated copy, [`Chain::domain`]).
+pub fn clock_rail(chain: &Chain, ph: usize) -> String {
+    format!("{}{}", clocks::hat(ph), chain.domain)
+}
+
 /// The worst distance of `node` from the nearer rail while `φ_ph` ramps
 /// (5, 50 and 95% of each ramp, from cycle 1), fraction of `Vdd`: only
 /// the ramps over which the rail `clock` that carries `φ_ph` to the gate
 /// moves by more than [`STOPPED`] (a stopped domain's clock does not ramp;
-/// issue #301).
+/// issue #301). The samples are at the phase's own ramp times of `t`
+/// (ticks `ph` and `ph + 4`): a ramp at another time, such as a clock
+/// switched on inside its pulse, is not sampled.
 pub fn rule_at(
     tab: &Table,
     t: &Timing,
@@ -389,7 +397,7 @@ pub fn run_deck(
             }
         }
         for (_, node, ph) in inputs.iter().filter(|i| i.0 == s.name) {
-            let clock = format!("{}{}", clocks::hat(*ph), chain.domain);
+            let clock = clock_rail(chain, *ph);
             u.rule = u.rule.max(rule_at(&tab, t, (node, &clock), *ph, cycles)?);
         }
         units.push((s.name.clone(), u));
@@ -434,4 +442,34 @@ pub fn run(
         (chain, wiring),
         &deck(chain, pair, t, wiring),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rule_samples_only_ramps_of_the_gates_own_rail() {
+        let t = Timing::new(0.6, 1e-9);
+        let n = 3;
+        let time: Vec<f64> = (0..=n * 800)
+            .map(|k| k as f64 * t.cycle() / 800.0)
+            .collect();
+        let mut tab = Table::new();
+        let col = |f: &dyn Fn(f64) -> f64| time.iter().map(|&x| f(x)).collect::<Vec<f64>>();
+        tab.insert("v(in)".into(), col(&|_| 0.3));
+        tab.insert("v(ph1)".into(), col(&|x| t.hat_at(1, x)));
+        tab.insert("v(ph1d)".into(), col(&|_| 0.0));
+        tab.insert("time".into(), time.clone());
+        // an input at mid-rail while its clock ramps breaks the rule ...
+        let moving = rule_at(&tab, &t, ("in", "ph1"), 1, n).unwrap();
+        assert!((moving - 0.5).abs() < 1e-9, "{moving}");
+        // ... while a stopped clock does not ramp
+        assert_eq!(rule_at(&tab, &t, ("in", "ph1d"), 1, n).unwrap(), 0.0);
+        // the rule reads the domain's own rail
+        let mut c = Chain::default();
+        assert_eq!(clock_rail(&c, 9), "ph1");
+        c.domain = "d".into();
+        assert_eq!(clock_rail(&c, 1), "ph1d");
+    }
 }

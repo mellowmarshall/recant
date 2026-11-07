@@ -52,6 +52,10 @@ fn the_chosen_restart_is_functional_and_cheap() {
     let after = track_after(&o, &Plan::CHOSEN);
     eprintln!("used {:.3}, after {after:.4}, {a:?}", o.used());
     assert!(o.functional() && o.used() <= MARGIN, "{o:?}");
+    // the rule reads the domain's own clock rails: on the master clocks it
+    // would count the stopped cycles' floating inputs (about 0.011)
+    let rule = o.units.iter().map(|u| u.1.rule).fold(0.0, f64::max);
+    assert!(rule < 0.005, "rule {rule}");
     assert!(after <= MARGIN * TRACK_TOL);
     // the restart costs under 1% of a clocked cycle above an ideal stop
     // and start, and the stopped domain (helpers held) draws energy

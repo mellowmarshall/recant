@@ -209,9 +209,10 @@ pub struct Chain {
     /// and may cover one more (a signal of negative level, such as a ring's
     /// link port, pulses for the next wave inside the run).
     pub cycles: usize,
-    /// The suffix of the rails the units draw from (issue #301: a domain
+    /// The suffix of every rail the units draw from (issue #301: a domain
     /// whose clocks and helpers stop, `ph<i><suffix>` and `cl<a><suffix>`,
-    /// sources in [`Chain::extras`]); empty: the 8 clocks and the clamps.
+    /// and any gated clock, sources in [`Chain::extras`]); empty: the 8
+    /// clocks, the clamps and the gated clocks as named.
     pub domain: String,
 }
 

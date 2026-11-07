@@ -56,7 +56,9 @@ fn current(b: &Block, n: usize) -> Vec<Value> {
     let at = |now: &[Value], v: &Value| now.iter().position(|x| x == v);
     for i in &b.body[..n] {
         match i {
-            Instr::Update { dst, src, .. } => {
+            Instr::Update { dst, src, .. }
+            | Instr::Mem { dst, src, .. }
+            | Instr::Flag { dst, src, .. } => {
                 if let Some(x) = at(&now, src) {
                     now[x] = *dst;
                 }
@@ -133,7 +135,7 @@ pub fn split(main: &Proc, outputs: &[usize]) -> Result<Halves, String> {
                 }
                 Instr::Update { src, e, .. } => outs.contains(src) || reads(e, &outs),
                 Instr::Swap { src, .. } => outs.contains(&src.0) || outs.contains(&src.1),
-                Instr::Call { .. } => true,
+                Instr::Call { .. } | Instr::Mem { .. } | Instr::Flag { .. } => true,
             };
             if touches {
                 return Err(format!(

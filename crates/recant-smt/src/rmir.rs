@@ -60,6 +60,13 @@ pub enum EncodeError {
         /// What is wrong.
         msg: String,
     },
+    /// The procedure holds an instruction this encoding does not model.
+    Unencoded {
+        /// The procedure.
+        proc: String,
+        /// The instruction's word.
+        what: &'static str,
+    },
 }
 
 impl fmt::Display for EncodeError {
@@ -74,6 +81,9 @@ impl fmt::Display for EncodeError {
                 "procedure `{proc}` is recursive: slice 1 inlines calls and does not unroll recursion"
             ),
             EncodeError::Malformed { proc, msg } => write!(f, "procedure `{proc}`: {msg}"),
+            EncodeError::Unencoded { proc, what } => {
+                write!(f, "procedure `{proc}`: `{what}` is not encoded")
+            }
         }
     }
 }
@@ -459,6 +469,12 @@ impl<'p> Body<'p> {
         match i {
             Instr::Update { .. } | Instr::Swap { .. } => {
                 step(e.s, &mut e.known, &self.p.name, env, i)?;
+            }
+            Instr::Mem { .. } | Instr::Flag { .. } => {
+                return Err(EncodeError::Unencoded {
+                    proc: self.p.name.clone(),
+                    what: recant_mir::print::instr_word(i),
+                });
             }
             Instr::Call {
                 dir,

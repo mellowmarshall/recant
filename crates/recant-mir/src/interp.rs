@@ -30,6 +30,12 @@
 //! missing procedure, a store of the wrong width) cannot fail on a checked
 //! module (core law L3, `no_check_stop`); they keep the interpreter total.
 //!
+//! **The store** ([`State`], module `store`) holds a park flag per variable
+//! and the data memory. Each statement checks as core.bend does, in its
+//! order: `SCheck` first, then a read or write of a parked value
+//! (`SParked`, also for `if` conditions and assertions and loop
+//! assertions and conditions), then the instruction's own stops (`store`).
+//!
 //! Calls do not nest Rust calls: the activations are an explicit stack, so
 //! any fuel runs without exhausting the thread's stack.
 
@@ -39,6 +45,10 @@ use crate::invert::{self, Oriented};
 use crate::ir::{Dir, Expr, Label, Link, Proc, Region, Value};
 use crate::wf::{Checked, ProcInfo};
 use std::fmt;
+
+mod store;
+
+pub use store::{Cell, State};
 
 /// Why a run stopped (core.bend `Stop`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +60,15 @@ pub enum Stop {
     /// No fuel, or no iteration budget for a loop that must return to its
     /// top.
     Fuel,
+    /// A memory address at or past `msize` (R-MEM).
+    Mem,
+    /// A read or write of a parked value, or a park or wake with the wrong
+    /// flag (R-PARK).
+    Parked,
+    /// A `parkz` or `wakez` of a nonzero word (R-PARK).
+    Null,
+    /// The inverse of a `burn` (R-HORIZON).
+    Horizon,
 }
 
 impl Stop {
@@ -59,6 +78,10 @@ impl Stop {
             Stop::Check => "SCheck",
             Stop::Assert => "SAssert",
             Stop::Fuel => "SFuel",
+            Stop::Mem => "SMem",
+            Stop::Parked => "SParked",
+            Stop::Null => "SNull",
+            Stop::Horizon => "SHorizon",
         }
     }
 }
@@ -70,9 +93,18 @@ impl fmt::Display for Stop {
 }
 
 /// Run `main` of `c` in direction `dir` (backward runs the inverse program,
-/// core.bend `exec(ps, fuel, inv(main), budget, True, ROk{store})`).
+/// core.bend `exec(ps, fuel, inv(main), budget, True, ROk{store})`) on the
+/// flat word list `store`: the variables, all live, then the data memory
+/// ([`State::flat`]). It gives the flat words of the end store; a run that
+/// must start or end with a parked variable is [`run_state`]'s.
 pub fn run(c: &Checked, dir: Dir, fuel: u32, budget: u32, store: &[u32]) -> Result<Vec<u32>, Stop> {
-    run_seen(c, dir, fuel, budget, store, |_| {})
+    let start = State::flat(c.module.vars.len(), store).ok_or(Stop::Check)?;
+    run_seen(c, dir, fuel, budget, start, |_| {}).map(|s| s.words())
+}
+
+/// [`run`] on a whole store, park flags included.
+pub fn run_state(c: &Checked, dir: Dir, fuel: u32, budget: u32, start: State) -> Result<State, Stop> {
+    run_seen(c, dir, fuel, budget, start, |_| {})
 }
 
 /// What one step of a run ran (each step the interpreter counts).
@@ -125,13 +157,14 @@ pub fn run_seen(
     dir: Dir,
     fuel: u32,
     budget: u32,
-    store: &[u32],
+    start: State,
     mut seen: impl FnMut(Seen<'_>),
-) -> Result<Vec<u32>, Stop> {
-    if store.len() != c.module.vars.len() {
+) -> Result<State, Stop> {
+    if start.vars.len() != c.module.vars.len() {
         return Err(Stop::Check);
     }
-    let main = Act::start(&c.module.main, &c.main, dir, fuel, budget, store.to_vec())?;
+    let mut mem = start.mem;
+    let main = Act::start(&c.module.main, &c.main, dir, fuel, budget, start.vars)?;
     let mut stack = vec![main];
     // the steps run, charged once (recant-meter, scripts/ship/tiers.md)
     let mut steps = 0u64;
@@ -141,7 +174,7 @@ pub fn run_seen(
             break Err(Stop::Check);
         };
         let under = act.uncalled;
-        let step = match act.step(c, &mut steps, &mut |s: Seen<'_>| seen(Seen { depth, ..s })) {
+        let step = match act.step(c, &mut mem, &mut steps, &mut |s: Seen<'_>| seen(Seen { depth, ..s })) {
             Ok(s) => s,
             Err(e) => break Err(e),
         };
@@ -167,7 +200,12 @@ pub fn run_seen(
                             break Err(e);
                         }
                     }
-                    None => break Ok(ws),
+                    None => {
+                        break Ok(State {
+                            vars: ws,
+                            mem: std::mem::take(&mut mem),
+                        });
+                    }
                 }
             }
         }
@@ -180,8 +218,8 @@ pub fn run_seen(
 enum Step<'c, 'm> {
     /// Run this callee, then give its words to the caller's waiting values.
     Call(Act<'c, 'm>),
-    /// The activation ended with these words.
-    Return(Vec<u32>),
+    /// The activation ended with these cells.
+    Return(Vec<Cell>),
 }
 
 /// A loop the run is in.
@@ -202,8 +240,8 @@ struct Act<'c, 'm> {
     fuel: u32,
     /// The budget for a loop outside every loop.
     budget: u32,
-    /// The words of the live values.
-    env: IdMap<Value, u32>,
+    /// The cells of the live values.
+    env: IdMap<Value, Cell>,
     /// The loops the run is in, innermost last.
     loops: Vec<Frame>,
     /// The block the run is in, and the next instruction in run order.
@@ -226,7 +264,7 @@ impl<'c, 'm> Act<'c, 'm> {
         dir: Dir,
         fuel: u32,
         budget: u32,
-        args: Vec<u32>,
+        args: Vec<Cell>,
     ) -> Result<Self, Stop> {
         if fuel == 0 {
             return Err(Stop::Fuel);
@@ -258,27 +296,46 @@ impl<'c, 'm> Act<'c, 'm> {
         self.fuel.saturating_sub(self.loops.len() as u32)
     }
 
-    fn take(&mut self, v: Value) -> Result<u32, Stop> {
+    fn take(&mut self, v: Value) -> Result<Cell, Stop> {
         self.env.remove(&v).ok_or(Stop::Check)
     }
 
-    fn put(&mut self, v: Value, w: u32) -> Result<(), Stop> {
+    fn put(&mut self, v: Value, w: Cell) -> Result<(), Stop> {
         match self.env.insert(v, w) {
             None => Ok(()),
             Some(_) => Err(Stop::Check),
         }
     }
 
-    fn truth(&self, e: &Expr) -> Result<bool, Stop> {
-        let w = eval(e, &|v| self.env.get(&v).copied()).ok_or(Stop::Check)?;
-        Ok(w != 0)
+    /// The value of `e`, which must not read `not` (core.bend's order:
+    /// a read of a value that is not live, or of `not`, is `SCheck`; then
+    /// a read of a parked value is `SParked`).
+    fn word(&self, e: &Expr, not: Option<Value>) -> Result<u32, Stop> {
+        let get = |v| (Some(v) != not).then(|| self.env.get(&v)).flatten();
+        // one walk of the expression when every value it reads is live
+        // and unparked (#282)
+        let live = |v| get(v).filter(|c| c.park.is_none()).map(|c| c.w);
+        if let Some(w) = eval(e, &live) {
+            return Ok(w);
+        }
+        let mut why = Stop::Parked;
+        e.each_value(&mut |v| {
+            if get(v).is_none() {
+                why = Stop::Check;
+            }
+        });
+        Err(why)
     }
 
-    fn take_all(&mut self, vs: &[Value]) -> Result<Vec<u32>, Stop> {
+    fn truth(&self, e: &Expr) -> Result<bool, Stop> {
+        Ok(self.word(e, None)? != 0)
+    }
+
+    fn take_all(&mut self, vs: &[Value]) -> Result<Vec<Cell>, Stop> {
         vs.iter().map(|v| self.take(*v)).collect()
     }
 
-    fn put_all(&mut self, vs: &[Value], ws: Vec<u32>) -> Result<(), Stop> {
+    fn put_all(&mut self, vs: &[Value], ws: Vec<Cell>) -> Result<(), Stop> {
         if vs.len() != ws.len() {
             return Err(Stop::Check);
         }
@@ -287,7 +344,7 @@ impl<'c, 'm> Act<'c, 'm> {
 
     /// Enter the current block at its head by label `via` (none for the
     /// procedure's start) with the words `ws`.
-    fn enter(&mut self, via: Option<Label>, ws: Vec<u32>) -> Result<(), Stop> {
+    fn enter(&mut self, via: Option<Label>, ws: Vec<Cell>) -> Result<(), Stop> {
         let (head, _) = invert::oriented(&self.p.blocks[self.block], self.dir);
         self.pc = 0;
         self.put_all(head.values(), ws)?;
@@ -335,6 +392,7 @@ impl<'c, 'm> Act<'c, 'm> {
     fn step(
         &mut self,
         c: &'c Checked<'m>,
+        mem: &mut [u32],
         steps: &mut u64,
         seen: &mut impl FnMut(Seen<'_>),
     ) -> Result<Step<'c, 'm>, Stop> {
@@ -356,7 +414,7 @@ impl<'c, 'm> Act<'c, 'm> {
                     depth: 0,
                     site: Site::Instr(self.block, k),
                 });
-                if let Some(callee) = self.instr(c, i)? {
+                if let Some(callee) = self.instr(c, mem, i)? {
                     return Ok(Step::Call(callee));
                 }
                 continue;
@@ -397,22 +455,53 @@ impl<'c, 'm> Act<'c, 'm> {
         }
     }
 
+    /// The value of `e` for an instruction that consumes `src` (core.bend
+    /// `upd_ok` then `rlive`): `SCheck` when `e` reads `src` or a value
+    /// that is not live, or `src` is not live; then `SParked` when `src` or
+    /// a value `e` reads is parked.
+    fn word_of(&self, e: &Expr, src: Value) -> Result<u32, Stop> {
+        let x = self.env.get(&src).ok_or(Stop::Check)?;
+        let k = self.word(e, Some(src))?;
+        match x.park {
+            None => Ok(k),
+            Some(_) => Err(Stop::Parked),
+        }
+    }
+
     /// Run an instruction; a call gives the callee's activation.
-    fn instr(&mut self, c: &'c Checked<'m>, i: Oriented<'_>) -> Result<Option<Act<'c, 'm>>, Stop> {
+    fn instr(
+        &mut self,
+        c: &'c Checked<'m>,
+        mem: &mut [u32],
+        i: Oriented<'_>,
+    ) -> Result<Option<Act<'c, 'm>>, Stop> {
         match i {
             Oriented::Update { op, dst, src, e } => {
-                // a read of the source fails the evaluation, as a read of a
-                // value that is not live does: `SCheck` either way, in one
-                // walk of the expression (#282)
-                let read = |v| (v != src).then(|| self.env.get(&v).copied()).flatten();
-                let k = eval(e, &read).ok_or(Stop::Check)?;
+                // a read of the source is `SCheck`, as a read of a value
+                // that is not live; the source must be live (SCheck), then
+                // unparked, as every value e reads (SParked)
+                let k = self.word_of(e, src)?;
                 let h = self.take(src)?;
-                self.put(dst, apply(op, h, k))?;
+                self.put(dst, Cell::live(apply(op, h.w, k)))?;
             }
             Oriented::Swap { dst, src } => {
+                // core.bend's swap is x ^= y; y ^= x; x ^= y: its first
+                // update stops with SParked if either is parked
                 let (a, b) = (self.take(src.0)?, self.take(src.1)?);
+                if a.park.is_some() || b.park.is_some() {
+                    return Err(Stop::Parked);
+                }
                 self.put(dst.0, b)?;
                 self.put(dst.1, a)?;
+            }
+            Oriented::Mem { op, dst, src, addr } => {
+                let a = self.word_of(addr, src)?;
+                let x = self.take(src)?;
+                self.put(dst, store::mem(op, x, a, mem)?)?;
+            }
+            Oriented::Flag { op, dst, src } => {
+                let x = self.take(src)?;
+                self.put(dst, store::flag(op, x)?)?;
             }
             Oriented::Call {
                 dir,

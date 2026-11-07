@@ -102,7 +102,9 @@ fn max_value(p: &Proc) -> u32 {
         b.head.values().iter().for_each(|v| see(*v));
         for i in &b.body {
             match i {
-                Instr::Update { dst, .. } => see(*dst),
+                Instr::Update { dst, .. } | Instr::Mem { dst, .. } | Instr::Flag { dst, .. } => {
+                    see(*dst)
+                }
                 Instr::Swap { dst, .. } => {
                     see(dst.0);
                     see(dst.1);

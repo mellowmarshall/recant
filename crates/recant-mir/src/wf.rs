@@ -8,9 +8,10 @@
 //! - **SSA.** Each value is defined once in the procedure.
 //! - **Linearity.** In each block, every value is consumed exactly once: an
 //!   update consumes its source, a swap its two sources, a call its
-//!   arguments, the tail all values still live, which are exactly the
-//!   values it passes. Expressions read live values only, and an update's
-//!   expression does not read its source (core R-CHK).
+//!   arguments, a memory or flag instruction its source, the tail all
+//!   values still live, which are exactly the values it passes.
+//!   Expressions read live values only, and neither an update's expression
+//!   nor a memory instruction's address reads its source (core R-CHK).
 //! - **Structure.** Control flow is structured ([`crate::regions`]).
 //!
 //! A checked module is a [`Checked`]: the interpreter runs only these, and
@@ -312,6 +313,15 @@ impl<'a> Walk<'a> {
                     for v in [dst.0, dst.1] {
                         self.define(v, at);
                     }
+                }
+                Instr::Mem { dst, src, addr, .. } => {
+                    self.read(addr, Some(*src));
+                    self.consume(*src, at);
+                    self.define(*dst, at);
+                }
+                Instr::Flag { dst, src, .. } => {
+                    self.consume(*src, at);
+                    self.define(*dst, at);
                 }
                 Instr::Call {
                     proc,

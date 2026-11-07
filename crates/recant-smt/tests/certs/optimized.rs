@@ -240,7 +240,10 @@ fn no_region_holds_a_nonlinear_instruction() {
                             e,
                             ..
                         } => !matches!(e, Expr::Lit(_)),
-                        Instr::Update { .. } | Instr::Call { .. } => true,
+                        Instr::Update { .. }
+                        | Instr::Call { .. }
+                        | Instr::Mem { .. }
+                        | Instr::Flag { .. } => true,
                         Instr::Swap { .. } => false,
                     };
                     assert!(!bad, "{}: {i:?} in a region", p.name);

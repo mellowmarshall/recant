@@ -179,10 +179,13 @@ pub(crate) fn step(
             env.insert(dst.0, b);
             env.insert(dst.1, a);
         }
-        Instr::Call { .. } => {
+        Instr::Call { .. } | Instr::Mem { .. } | Instr::Flag { .. } => {
             return Err(EncodeError::Malformed {
                 proc: proc.to_string(),
-                msg: "a call is not an update or a swap".to_string(),
+                msg: format!(
+                    "`{}` is not an update or a swap",
+                    recant_mir::print::instr_word(i)
+                ),
             });
         }
     }

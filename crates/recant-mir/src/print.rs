@@ -23,7 +23,7 @@
 //! expression is in parentheses; `!` is logical not. Operators are spelled
 //! as in the surface syntax (the grammar's terminals).
 
-use crate::ir::{Block, Dir, Expr, Fork, Instr, Link, Module, Region, Value};
+use crate::ir::{Block, Dir, Expr, FlagOp, Fork, Instr, Link, MemOp, Module, Region, Value};
 use recant_syntax::ast::Spelled;
 use recant_syntax::grammar::Rule;
 
@@ -120,5 +120,56 @@ fn instr(m: &Module, i: &Instr) -> String {
             let name = m.procs.get(*proc).map_or("?", |p| p.name.as_str());
             format!("{} := {word} {name}{}", values(results), values(args))
         }
+        Instr::Mem { op, dst, src, addr } => {
+            format!("%{} := %{} {} {MEM} {}", dst.0, src.0, mem_op(*op), expr(addr))
+        }
+        Instr::Flag { op, dst, src } => format!("%{} := {} %{}", dst.0, flag_op(*op), src.0),
     }
 }
+
+/// The word that names an instruction's kind: `update`, `swap`, `call`,
+/// `uncall`, the memory operator or the flag word.
+pub fn instr_word(i: &Instr) -> &'static str {
+    match i {
+        Instr::Update { .. } => "update",
+        Instr::Swap { .. } => "swap",
+        Instr::Call { dir: Dir::Forward, .. } => "call",
+        Instr::Call { dir: Dir::Backward, .. } => "uncall",
+        Instr::Mem { op, .. } => mem_op(*op),
+        Instr::Flag { op, .. } => flag_op(*op),
+    }
+}
+
+/// The word that marks a data-memory operand: `%1 := %0 <=> mem %2`.
+pub const MEM: &str = "mem";
+
+/// The operator of a memory instruction, spelled as in the surface syntax.
+pub fn mem_op(op: MemOp) -> &'static str {
+    match op {
+        MemOp::Exch => Rule::SwapOperator.terminal().unwrap_or_default(),
+        MemOp::Xor => Rule::XorAssign.terminal().unwrap_or_default(),
+    }
+}
+
+/// The word of a flag instruction (`unburn` is R-MIR's own: the surface
+/// syntax has no inverse of `burn`).
+pub fn flag_op(op: FlagOp) -> &'static str {
+    match op {
+        FlagOp::Park { z: false } => "park",
+        FlagOp::Park { z: true } => "parkz",
+        FlagOp::Wake { z: false } => "wake",
+        FlagOp::Wake { z: true } => "wakez",
+        FlagOp::Burn => "burn",
+        FlagOp::Unburn => "unburn",
+    }
+}
+
+/// Every flag instruction, for the reader.
+pub const FLAG_OPS: [FlagOp; 6] = [
+    FlagOp::Park { z: false },
+    FlagOp::Park { z: true },
+    FlagOp::Wake { z: false },
+    FlagOp::Wake { z: true },
+    FlagOp::Burn,
+    FlagOp::Unburn,
+];

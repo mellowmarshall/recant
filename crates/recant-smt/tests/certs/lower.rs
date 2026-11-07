@@ -752,6 +752,11 @@ fn drop_between_calls(p: &mut Proc) -> bool {
                         swap(y);
                     }
                     Instr::Call { args, .. } => args.iter_mut().for_each(swap),
+                    Instr::Mem { src: s, addr, .. } => {
+                        swap(s);
+                        rename_expr(addr, dst, src);
+                    }
+                    Instr::Flag { src: s, .. } => swap(s),
                 }
             }
             match &mut blk.tail {

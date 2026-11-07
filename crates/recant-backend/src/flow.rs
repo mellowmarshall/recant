@@ -385,6 +385,12 @@ impl<'a> ProcCode<'a> {
                 self.calls_out.push(labels);
                 self.slots.clone_from(results);
             }
+            Instr::Mem { .. } | Instr::Flag { .. } => {
+                return Err(Error::Unsupported {
+                    proc: self.prefix.clone(),
+                    what: recant_mir::print::instr_word(i),
+                });
+            }
         }
         Ok(())
     }

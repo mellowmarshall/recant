@@ -149,6 +149,8 @@ impl Expand<'_> {
                 self.words.insert(dst.1, a);
             }
             Instr::Call { .. } => return Err("calls are not expanded".into()),
+            Instr::Mem { .. } => return Err("memory accesses are not expanded".into()),
+            Instr::Flag { .. } => return Err("park flags are not expanded".into()),
         }
         Ok(())
     }

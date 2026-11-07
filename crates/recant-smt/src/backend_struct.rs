@@ -266,7 +266,10 @@ impl<'a> Check<'a> {
                     slots.clone_from(results);
                     continue;
                 }
-                Instr::Update { .. } | Instr::Swap { .. } => {}
+                Instr::Update { .. }
+                | Instr::Swap { .. }
+                | Instr::Mem { .. }
+                | Instr::Flag { .. } => {}
             }
             let s = self.step(t, k, At::Stmt(j))?;
             if self.label(&t.step(k, At::Stmt(j)))? != pc {
@@ -338,6 +341,12 @@ impl<'a> Check<'a> {
                 Effect::Swap(a, b)
             }
             Instr::Call { .. } => return Err("a call is not a step".into()),
+            Instr::Mem { .. } | Instr::Flag { .. } => {
+                return Err(format!(
+                    "`{}` has no structural rule yet",
+                    recant_mir::print::instr_word(i)
+                ));
+            }
         };
         let (end, got) = self.run(s, pc, self.start(T::Const(0)))?;
         if got != want {

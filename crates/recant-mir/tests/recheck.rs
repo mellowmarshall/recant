@@ -73,11 +73,18 @@ fn slots(b: &mut Block) -> Vec<&mut Value> {
     link_slots(&mut b.head, &mut out);
     for i in &mut b.body {
         match i {
-            Instr::Update { dst, src, e, .. } => {
+            Instr::Update { dst, src, e, .. }
+            | Instr::Mem {
+                dst,
+                src,
+                addr: e,
+                ..
+            } => {
                 out.push(dst);
                 out.push(src);
                 expr_slots(e, &mut out);
             }
+            Instr::Flag { dst, src, .. } => out.extend([dst, src]),
             Instr::Swap { dst, src } => {
                 out.extend([&mut dst.0, &mut dst.1, &mut src.0, &mut src.1])
             }

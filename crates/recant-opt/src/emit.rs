@@ -156,6 +156,11 @@ pub fn rename_rest(b: &mut Block, from: usize, map: &HashMap<Value, Value>) {
             }
             Instr::Swap { src, .. } => *src = (renamed(map, src.0), renamed(map, src.1)),
             Instr::Call { args, .. } => args.iter_mut().for_each(|a| *a = renamed(map, *a)),
+            Instr::Mem { src, addr, .. } => {
+                *src = renamed(map, *src);
+                rename_expr(map, addr);
+            }
+            Instr::Flag { src, .. } => *src = renamed(map, *src),
         }
     }
     match &mut b.tail {

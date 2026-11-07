@@ -103,7 +103,9 @@ fn in_block(k: usize, b: &Block, vars: usize) -> Option<Vec<Region>> {
         }
         // the variables of the values the instruction defines
         match ins {
-            Instr::Update { dst, src, .. } => {
+            Instr::Update { dst, src, .. }
+            | Instr::Mem { dst, src, .. }
+            | Instr::Flag { dst, src, .. } => {
                 let s = slot[src];
                 slot.insert(*dst, s);
                 live[s] = *dst;
@@ -152,7 +154,9 @@ fn step(run: &mut Open, ins: &Instr, slot: &HashMap<Value, usize>, n: usize) -> 
             run.touched[a] = true;
             run.touched[c] = true;
         }
-        Instr::Call { .. } => return false,
+        // a call, a memory access and a park flag end a region: their
+        // effects are not GF(2)-linear forms of the variables
+        Instr::Call { .. } | Instr::Mem { .. } | Instr::Flag { .. } => return false,
     }
     true
 }

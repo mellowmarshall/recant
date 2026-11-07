@@ -14,6 +14,8 @@
 //! sampling, which aliases a period-2 load.) The script reads the
 //! integrators when ngspice stops at the cycle's end (`stop when time =`,
 //! a breakpoint), and prints its estimates (`est …` lines, six digits).
+//! ngspice does not meet the last scheduled stop: the update after the
+//! last cycle, which acts on no measured cycle, is not made.
 //!
 //! **The update** (every cycle, applied from the next cycle's start): #18's
 //! integral update with a proportional term, per harmonic and for the

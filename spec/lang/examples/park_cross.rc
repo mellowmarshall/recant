@@ -1,0 +1,10 @@
+// A wake in the other mode stops with SParked (R-PARK): b is parked
+// NullZero, so wake b (the peak mode) fails.
+//
+// run: [0, 0] -> stop SParked
+
+a b
+
+procedure main
+  parkz b;
+  wake b

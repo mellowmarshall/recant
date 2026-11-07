@@ -62,6 +62,7 @@ fn execs(j: &Job) -> [Exec; 2] {
         fuel: j.fuel,
         budget: j.budget,
         start: start.to_vec(),
+        vars: t.vars,
     };
     [exec(false, true, &j.start), exec(true, false, &j.other)]
 }

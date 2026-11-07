@@ -39,6 +39,7 @@ fn examples(dir: &Path) -> Vec<(String, Run, Exec)> {
                 fuel: r.fuel,
                 budget: r.budget,
                 start: r.start.clone(),
+                vars: t.vars,
             };
             out.push((file.clone(), r, x));
         }

@@ -117,22 +117,30 @@ impl Scope<'_> {
         }
     }
 
+    /// An update `x op= e`, or a memory access `x <=> m[e]` or `x ^= m[e]`
+    /// (core R-CHK: `x` must not occur in `e`, which `what` names).
+    fn update(&self, x: &Name, e: &Expr, what: &str, out: &mut Vec<Diagnostic>) {
+        self.var(x, out);
+        self.expr(e, out);
+        if let Some(at) = occurrence(&x.text, e) {
+            out.push(Diagnostic::new(
+                Code::SelfUpdate,
+                at,
+                format!(
+                    "`{}` occurs in the {what}, so it could not be undone (R-CHK)",
+                    x.text
+                ),
+            ));
+        }
+    }
+
     fn stmt(&self, s: &Stmt, out: &mut Vec<Diagnostic>) {
         match &s.kind {
             StmtKind::Skip => {}
-            StmtKind::Update { x, e, .. } => {
-                self.var(x, out);
-                self.expr(e, out);
-                if let Some(at) = occurrence(&x.text, e) {
-                    out.push(Diagnostic::new(
-                        Code::SelfUpdate,
-                        at,
-                        format!(
-                            "`{}` occurs in the expression of its own update, so the update could not be undone (R-CHK)",
-                            x.text
-                        ),
-                    ));
-                }
+            StmtKind::Update { x, e, .. } => self.update(x, e, "expression of its own update", out),
+            StmtKind::Mem { x, e, .. } => self.update(x, e, "address of its own memory access", out),
+            StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => {
+                self.var(x, out)
             }
             StmtKind::Swap(x, y) => {
                 self.var(x, out);

@@ -71,14 +71,24 @@ pub fn word(s: &str) -> Result<u32, String> {
     v.map_err(|e| format!("{s:?} is not a word: {e}"))
 }
 
-/// A store, `[w0, w1, ...]`.
+/// The word that starts a store's data memory in a run line: `[i, j] m
+/// [10, 20]` is the variables `[i, j]` with the memory `[10, 20]`.
+pub const MEMORY: &str = " m ";
+
+/// A store, `[w0, w1, ...]`, optionally followed by its data memory, `m
+/// [m0, m1, ...]`: the flat words, the variables' then the memory's (the
+/// program's variable count splits them).
 pub fn store(s: &str) -> Result<Vec<u32>, String> {
-    let inner = s.trim().trim_start_matches('[').trim_end_matches(']');
-    inner
-        .split(',')
-        .filter(|w| !w.trim().is_empty())
-        .map(word)
-        .collect()
+    let (vars, mem) = s.split_once(MEMORY).unwrap_or((s, ""));
+    let words = |s: &str| -> Result<Vec<u32>, String> {
+        let inner = s.trim().trim_start_matches('[').trim_end_matches(']');
+        inner
+            .split(',')
+            .filter(|w| !w.trim().is_empty())
+            .map(word)
+            .collect()
+    };
+    Ok([words(vars)?, words(mem)?].concat())
 }
 
 /// The run lines of a program's source, in order.

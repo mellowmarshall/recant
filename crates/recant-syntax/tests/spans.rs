@@ -45,6 +45,13 @@ impl<'a> Nodes<'a> {
                     self.expr(e);
                 }
                 StmtKind::Swap(x, y) => self.names.extend([x, y]),
+                StmtKind::Mem { x, e, .. } => {
+                    self.names.push(x);
+                    self.expr(e);
+                }
+                StmtKind::Park { x, .. } | StmtKind::Wake { x, .. } | StmtKind::Burn(x) => {
+                    self.names.push(x)
+                }
                 StmtKind::Call(p) | StmtKind::Uncall(p) => self.names.push(p),
                 StmtKind::If {
                     c: a,

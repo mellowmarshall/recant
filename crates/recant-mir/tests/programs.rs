@@ -14,7 +14,7 @@ mod support;
 
 use recant_mir::charge::{Charge, Pos};
 use recant_mir::interp::{Stop, run};
-use recant_mir::ir::{Dir, Module};
+use recant_mir::ir::{Dir, FlagOp, Instr, Module};
 use recant_mir::{invert, lower::lower, parse::parse, print::print, wf};
 use recant_syntax::runs::Outcome;
 use support::{examples, outcome, programs};
@@ -77,6 +77,23 @@ fn form_holds(name: &str, m: &Module) {
     }
 }
 
+/// Does the module burn (core.bend `hfree` is false)?
+fn horizons(m: &Module) -> bool {
+    m.procs.iter().chain([&m.main]).any(|p| {
+        p.blocks.iter().any(|b| {
+            b.body.iter().any(|i| {
+                matches!(
+                    i,
+                    Instr::Flag {
+                        op: FlagOp::Burn | FlagOp::Unburn,
+                        ..
+                    }
+                )
+            })
+        })
+    })
+}
+
 #[test]
 fn every_example_runs_to_its_stated_result_and_back() {
     let mut count = 0;
@@ -94,13 +111,14 @@ fn every_example_runs_to_its_stated_result_and_back() {
                 r.start
             );
             if let Ok(end) = fwd {
+                // back to the start, or, past a burn, to its horizon
+                // (core.bend R-HORIZON: the inverse of a burn stops)
+                let want = match horizons(&m) {
+                    false => Ok(r.start.clone()),
+                    true => Err(Stop::Horizon),
+                };
                 let back = run(&c, Dir::Backward, r.fuel, r.budget, &end);
-                assert_eq!(
-                    back,
-                    Ok(r.start.clone()),
-                    "{}: backward to the start",
-                    ex.file
-                );
+                assert_eq!(back, want, "{}: backward to the start", ex.file);
             }
             count += 1;
         }
@@ -142,7 +160,7 @@ fn deep_recursion_stops_without_overflow() {
 
 #[test]
 fn generated_programs_keep_the_laws() {
-    let mut stops = [0usize; 3];
+    let mut stops = [0usize; 7];
     for (i, case) in programs(0x5eed_0113, 400).iter().enumerate() {
         let name = format!("program {i}:\n{}", case.src);
         let m = module(&name, &case.src);

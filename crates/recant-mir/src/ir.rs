@@ -3,10 +3,10 @@
 //! [`Link`]. The crate documentation (README.md) gives the meaning.
 //!
 //! The operators are the ones of the syntax ([`UpdateOp`], [`BinOp`],
-//! [`ShiftOp`]), which are core.bend's `Op` and `Exp` constructors, so no
+//! [`ShiftOp`], [`MemOp`]), which are core.bend's `Op` and `Exp` constructors, so no
 //! operator list is restated here.
 
-pub use recant_syntax::ast::{BinOp, ShiftOp, UpdateOp};
+pub use recant_syntax::ast::{BinOp, MemOp, ShiftOp, UpdateOp};
 use std::sync::Arc;
 
 /// An SSA value of a procedure: defined once, consumed once.
@@ -135,17 +135,6 @@ pub enum Instr {
         /// The value consumed.
         src: Value,
     },
-}
-
-/// A data-memory instruction (core.bend `SExch`, `SMxor`; rule R-MEM).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MemOp {
-    /// `x <=> m[e]`: the value and the memory word exchange their words
-    /// (PISA-T `EXCH`).
-    Exch,
-    /// `x ^= m[e]`: the value is xored with the memory word (PISA-T
-    /// `MXOR`).
-    Xor,
 }
 
 /// A park-flag instruction (core.bend `SPark`, `SWake`, `SBurn`,

@@ -346,6 +346,7 @@ fn confirm(cert: &Certificate, cex: &[(String, Val)]) -> String {
                 fuel: f,
                 budget: b,
                 start: s.clone(),
+                vars: t.vars,
             });
             mir.push((s.clone(), dir, outcome(run(&ci, dir, fb.0, fb.1, s))));
         }
@@ -660,6 +661,7 @@ fn bend_runs(t: &CoreTerms, starts: &[Vec<u32>], tag: &str) -> Vec<Run> {
                 fuel: 4,
                 budget: 4,
                 start: s.clone(),
+                vars: t.vars,
             })
         })
         .collect();

@@ -8,7 +8,8 @@
 //! associativity.
 
 use crate::ast::{
-    BinOp, Expr, ExprKind, Name, Procedure, Program, ShiftOp, Spelled, Stmt, StmtKind, UpdateOp,
+    BinOp, Expr, ExprKind, MemOp, Name, Procedure, Program, ShiftOp, Spelled, Stmt, StmtKind,
+    UpdateOp,
 };
 use crate::diag::{Code, Diagnostic};
 use crate::engine::{Cst, MAX_DEPTH};
@@ -155,6 +156,35 @@ impl Reader<'_> {
                 }
             }
             (Rule::Swap, [], [], [x, y]) => StmtKind::Swap(self.name(x)?, self.name(y)?),
+            (Rule::MemoryExchange | Rule::MemoryXor, [], [], [x]) => {
+                let word = kids(s, Rule::MemoryWord);
+                let [w] = word.as_slice() else {
+                    return Err(self.odd(s));
+                };
+                let [e] = kids(w, Rule::Expression)[..] else {
+                    return Err(self.odd(w));
+                };
+                StmtKind::Mem {
+                    op: match s.rule {
+                        Rule::MemoryExchange => MemOp::Exch,
+                        _ => MemOp::Xor,
+                    },
+                    x: self.name(x)?,
+                    e: self.expr(e)?,
+                }
+            }
+            (Rule::ParkStatement | Rule::WakeStatement, [], [], [x]) => {
+                let z = [Rule::ParkOperator, Rule::WakeOperator]
+                    .iter()
+                    .flat_map(|r| kids(s, *r))
+                    .any(|o| matches!(leaf(o).rule, Rule::ParkZero | Rule::WakeZero));
+                let x = self.name(x)?;
+                match s.rule {
+                    Rule::ParkStatement => StmtKind::Park { z, x },
+                    _ => StmtKind::Wake { z, x },
+                }
+            }
+            (Rule::BurnStatement, [], [], [x]) => StmtKind::Burn(self.name(x)?),
             (Rule::IfStatement, [c, d], [t, f], []) => StmtKind::If {
                 c: self.expr(c)?,
                 t: self.stmts(t)?,

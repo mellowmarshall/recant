@@ -35,8 +35,11 @@ pub struct Exec {
     pub fuel: u32,
     /// The iteration budget.
     pub budget: u32,
-    /// The start store.
+    /// The start store: the `vars` variables, then the data memory (the
+    /// run-line form, [`crate::runs::store`]).
     pub start: Vec<u32>,
+    /// The number of variables.
+    pub vars: usize,
 }
 
 impl Exec {
@@ -46,6 +49,23 @@ impl Exec {
     }
 }
 
+/// A `Store` term: the first `vars` words are live variables, the rest the
+/// data memory (`StNil{}` when there is none, as core.bend's examples
+/// write a store without memory).
+pub fn store(words: &[u32], vars: usize) -> String {
+    let (vs, mem) = words.split_at(vars.min(words.len()));
+    let end = match mem.is_empty() {
+        true => String::from("StNil{}"),
+        false => format!(
+            "StMem{{{}MNil{{}}{}}}",
+            mem.iter().map(|v| format!("MCon{{lit({v}), ")).collect::<String>(),
+            "}".repeat(mem.len())
+        ),
+    };
+    let cons: String = vs.iter().map(|v| format!("StCon{{lit({v}), ")).collect();
+    format!("{cons}{end}{}", "}".repeat(vs.len()))
+}
+
 /// A Bend file that runs every exec: `core` is the text of core.bend.
 pub fn source(core: &str, execs: &[Exec]) -> String {
     // core.bend's own main is its last definition; the file brings its own
@@ -53,14 +73,7 @@ pub fn source(core: &str, execs: &[Exec]) -> String {
     let mut src = format!("{core}\n");
     let (mut tys, mut vals) = (Vec::new(), Vec::new());
     for (i, x) in execs.iter().enumerate() {
-        let st = format!(
-            "ROk{{{}StNil{{}}{}}}",
-            x.start
-                .iter()
-                .map(|v| format!("StCon{{lit({v}), "))
-                .collect::<String>(),
-            "}".repeat(x.start.len())
-        );
+        let st = format!("ROk{{{}}}", store(&x.start, x.vars));
         let (f, b) = (x.fuel, x.budget);
         let (there, back) = match x.inverse {
             false => (format!("c{i}()"), format!("inv(c{i}())")),
@@ -95,12 +108,19 @@ pub fn source(core: &str, execs: &[Exec]) -> String {
     src + &format!("\ndef main() -> {ty}:\n  {val}\n")
 }
 
-/// The outcomes in Bend's printed result, in order.
+/// The outcomes in Bend's printed result, in order. A store's words come
+/// out flat: its variables' words (a parked one's too: `StPark` keeps its
+/// word), then its data memory's, so a store ends at `StNil` or at the
+/// `MNil` of its memory.
 pub fn outcomes(text: &str) -> Vec<Outcome> {
     let (mut out, mut bits, mut words) = (Vec::new(), Vec::new(), Vec::new());
+    // a parked cell's mode, the Bool before its word, is no bit of it
+    let mut mode = false;
     for tok in text.split(|c: char| !c.is_ascii_alphanumeric()) {
         match tok {
             "ROk" => words.clear(),
+            "StPark" => mode = true,
+            "True" | "False" if mode => mode = false,
             "True" | "False" => bits.push(tok == "True"),
             "WNil" => {
                 let w = bits
@@ -110,8 +130,10 @@ pub fn outcomes(text: &str) -> Vec<Outcome> {
                 words.push(w);
                 bits.clear();
             }
-            "StNil" => out.push(Outcome::Ok(std::mem::take(&mut words))),
-            "SFuel" | "SAssert" | "SCheck" => out.push(Outcome::Stop(tok.to_string())),
+            "StNil" | "MNil" => out.push(Outcome::Ok(std::mem::take(&mut words))),
+            "SFuel" | "SAssert" | "SCheck" | "SMem" | "SParked" | "SNull" | "SHorizon" => {
+                out.push(Outcome::Stop(tok.to_string()))
+            }
             _ => {}
         }
     }

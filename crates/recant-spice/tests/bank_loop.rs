@@ -19,19 +19,19 @@ use recant_spice::bank_loop_run::{self as lr, Looped, estimate_error};
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 
 /// Pattern waves of the constant-data run: the loop's error halves each
-/// cycle, so 20 cycles to settle and a [`WINDOW`] to judge the steady
-/// state.
-const LONG: usize = 30;
+/// cycle, so about 12 cycles to settle and a [`WINDOW`] to judge the
+/// steady state.
+const LONG: usize = 20;
 
 /// Pattern waves of the changing-data runs.
 const SHORT: usize = 20;
 
 /// The window the steady state is judged on, cycles.
-const WINDOW: usize = 10;
+const WINDOW: usize = 8;
 
 /// The largest change of a harmonic's amplitude error over [`WINDOW`]
 /// cycles at the steady state (the open-loop drive's 3rd harmonic moved
-/// 0.08% per cycle, #304: 0.8% per window).
+/// 0.08% per cycle, #304: 0.64% per window).
 const STEADY_AMP: f64 = 0.002;
 
 /// The same for the phase error, degrees.

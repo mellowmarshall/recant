@@ -210,9 +210,11 @@ impl Layout {
         };
         for k in 0..n as i64 {
             let dx = k * self.width;
-            out.rects.extend(self.rects.iter().map(|(l, r)| {
-                (*l, Rect::new(r.x0 + dx, r.y0, r.x1 + dx, r.y1))
-            }));
+            out.rects.extend(
+                self.rects
+                    .iter()
+                    .map(|(l, r)| (*l, Rect::new(r.x0 + dx, r.y0, r.x1 + dx, r.y1))),
+            );
         }
         out
     }

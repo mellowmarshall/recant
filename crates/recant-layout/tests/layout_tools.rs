@@ -9,7 +9,7 @@ use recant_layout::extract::Model;
 use recant_layout::klayout::{self, Tools};
 use recant_layout::rules::Rules;
 use recant_layout::shapes::Rect;
-use recant_layout::{Generated, calibrate, generate, generate_placed, gds, postlayout};
+use recant_layout::{Generated, calibrate, gds, generate, generate_placed, postlayout};
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::lal2_prefix::PICKS;
 use recant_spice::s2lal::Cell;
@@ -111,8 +111,14 @@ fn placed_cells_abut() {
     let mut edged = g.clone();
     let (y0, y1) = (r.du(460.0), r.du(500.0));
     let (w, one, pad) = (g.layout.width, r.du(1.0), r.du(40.0));
-    edged.layout.rects.push((r.layers.m1, Rect::new(one, y0, one + pad, y1)));
-    edged.layout.rects.push((r.layers.m1, Rect::new(w - one - pad, y0, w - one, y1)));
+    edged
+        .layout
+        .rects
+        .push((r.layers.m1, Rect::new(one, y0, one + pad, y1)));
+    edged
+        .layout
+        .rects
+        .push((r.layers.m1, Rect::new(w - one - pad, y0, w - one, y1)));
     assert_eq!(check(&tools, &r, &edged, "edged").0, 0, "edge strips alone");
     assert!(
         abutted(&tools, &r, &edged, 2, "edged") > 0,
@@ -235,9 +241,7 @@ fn extracted_cells_match_their_schematics() {
             let sp = d.join("cell.sp");
             std::fs::write(&gds, g.gds(&r)).expect("gds");
             std::fs::write(&sp, g.schematic.spice(&r)).expect("sp");
-            let lvs = tools
-                .lvs(&gds, &sp, &g.must_connect(), &d)
-                .expect("lvs");
+            let lvs = tools.lvs(&gds, &sp, &g.must_connect(), &d).expect("lvs");
             assert!(lvs.matched);
             let geo = g.named(&r, &lvs.geometry).expect("named nets");
             let para = model.extract(&geo);
@@ -341,7 +345,9 @@ fn lvs_deck_on_official_cells() {
             let d = dir(&format!("off-{base}-{}", name.replace(' ', "-")));
             let sp = d.join("ref.sp");
             std::fs::write(&sp, netlist).expect("sp");
-            let out = tools.lvs_in(&gds, Some(&cell), &sp, &[], &d).expect("lvs run");
+            let out = tools
+                .lvs_in(&gds, Some(&cell), &sp, &[], &d)
+                .expect("lvs run");
             std::fs::remove_dir_all(&d).expect("clean up");
             out.matched
         };

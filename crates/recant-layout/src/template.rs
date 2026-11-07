@@ -361,6 +361,9 @@ mod tests {
         assert_eq!(p.rails().len(), 3);
         let (_, hi) = p.lig_range(Half::Whole);
         assert_eq!(nm(hi), 236.0);
-        assert_eq!(p.p_span(), (t.r.select_split, 2 * t.r.row_height - t.r.select_split));
+        assert_eq!(
+            p.p_span(),
+            (t.r.select_split, 2 * t.r.row_height - t.r.select_split)
+        );
     }
 }

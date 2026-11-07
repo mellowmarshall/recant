@@ -264,9 +264,7 @@ impl Search<'_> {
             });
             if let (true, Some(m3)) = (ok, m3) {
                 ok = board.fits(self.models, Lay::M3, i, &m3)
-                    && v2s
-                        .iter()
-                        .all(|v| board.fits(self.models, Lay::V2, i, v));
+                    && v2s.iter().all(|v| board.fits(self.models, Lay::V2, i, v));
             }
             if ok {
                 if let Some(m3) = m3 {

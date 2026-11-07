@@ -11,6 +11,7 @@
 //! | `rtl` | Icarus | per W | `rtl/W/rtl.log` (retired instructions by key) |
 //! | `gate` | Icarus | per D and short W | `D/W/gate_sdf.{log,vcd}`, `D/W/gate_zero.{log,vcd}` |
 //! | `power` | OpenROAD (OpenSTA) | per D and short W | `D/W/power/{sdf,zero}/power.rpt` |
+//! | `windows` | Icarus, OpenSTA | per D, sampled W and window k | `D/W/window_k/{window.log,power/power.rpt}` |
 //!
 //! One firmware image holds every workload; the testbench tells it which
 //! one to run (`+workload=N`), so each simulation is compiled once (`rtl/`,
@@ -20,7 +21,14 @@
 //! energy numbers, which includes glitches) and with zero delays
 //! (functional activity only). Only the short workloads run at gate level:
 //! those whose RTL run took at most [`mix::GATE_MAX_CYCLES`] cycles
-//! ([`Flow::gate_workloads`]); the others are modeled ([`crate::model`]).
+//! ([`Flow::gate_workloads`]). The others are sampled ([`crate::sample`]):
+//! the `rtl` step takes their checkpoints (`rtl/W/ckptK.{mem,state}`, the
+//! plan in `rtl/W/`[`PLAN`]), scheduled from the cycles of the workload's
+//! previous RTL log in the work directory, and the `windows` step resumes
+//! each on the timed netlist ([`crate::windows`]); with no previous log
+//! the `rtl` step must run twice. `--validate W` samples a short workload
+//! too, to compare the estimate with its full run. Independent
+//! simulations and power analyses run [`Flow::jobs`] at a time.
 
 use crate::design::{self, Gating};
 use crate::tools::Tools;
@@ -29,7 +37,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The flow steps, in order.
-pub const STEPS: [&str; 6] = ["firmware", "synth", "pnr", "rtl", "gate", "power"];
+pub const STEPS: [&str; 7] = [
+    "firmware", "synth", "pnr", "rtl", "gate", "power", "windows",
+];
+
+/// The checkpoint plan of a sampled workload, in its RTL directory: the
+/// RTL cycles the schedule was made from, then the trigger cycles
+/// ([`crate::sample::triggers`]).
+pub const PLAN: &str = "plan.txt";
 
 /// The two gate-level simulation variants: name and whether SDF delays
 /// are annotated.
@@ -46,6 +61,38 @@ pub struct Flow {
     pub designs: Vec<Gating>,
     /// The workloads to run: indices of [`suite::NAMES`].
     pub workloads: Vec<usize>,
+    /// Short workloads also sampled, to validate the sampling.
+    pub validate: Vec<usize>,
+    /// Simulations, power analyses and the summary's VCD reads run at once.
+    pub jobs: usize,
+}
+
+/// Run `f` on every item, at most `jobs` at once; the first error, if any.
+pub fn each<T: Sync>(
+    jobs: usize,
+    items: &[T],
+    f: &(dyn Fn(&T) -> Result<(), String> + Sync),
+) -> Result<(), String> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let errors = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..jobs.clamp(1, items.len().max(1)) {
+            s.spawn(recant_meter::carry(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let Some(item) = items.get(i) else { break };
+                    if let Err(e) = f(item) {
+                        errors.lock().map(|mut v| v.push(e)).ok();
+                    }
+                }
+            }));
+        }
+    });
+    let errors = errors.into_inner().unwrap_or_default();
+    match errors.first() {
+        None => Ok(()),
+        Some(_) => Err(errors.join("; ")),
+    }
 }
 
 /// The file a step's standard error goes to: `log` with `.err` appended.
@@ -82,7 +129,7 @@ pub(crate) fn write(path: &Path, text: &str) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn mkdir(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn mkdir(path: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path.to_path_buf())
 }
@@ -95,6 +142,8 @@ impl Flow {
             work,
             designs: design::DESIGNS.to_vec(),
             workloads: (0..suite::NAMES.len()).collect(),
+            validate: Vec::new(),
+            jobs: 1,
         }
     }
 
@@ -153,11 +202,14 @@ impl Flow {
             "power" => {
                 let short = self.gate_workloads()?;
                 each_design(&|g| {
-                    short.iter().try_for_each(|&w| {
-                        GATE_RUNS.iter().try_for_each(|&(n, _)| self.power(g, w, n))
-                    })
+                    let jobs: Vec<(usize, &str)> = short
+                        .iter()
+                        .flat_map(|&w| GATE_RUNS.iter().map(move |&(n, _)| (w, n)))
+                        .collect();
+                    each(self.jobs, &jobs, &|&(w, n)| self.power(g, w, n))
                 })
             }
+            "windows" => each_design(&|g| self.windows(g)),
             s => Err(format!("unknown step {s:?}; steps: {}", STEPS.join(" "))),
         }
     }
@@ -249,17 +301,19 @@ impl Flow {
         Ok(dir)
     }
 
-    fn iverilog(
+    /// The compile of the testbench in `dir` with `sources`; the run fails
+    /// after `max_cycles` cycles.
+    pub(crate) fn iverilog(
         &self,
         dir: &Path,
-        vvp: &str,
+        (vvp, max_cycles): (&str, u64),
         defines: &[String],
         sources: &[PathBuf],
         extra: &[&str],
     ) -> Command {
         let mut c = self.tools.iverilog();
         c.args(["-g2012", "-o", vvp]).args(extra);
-        let base = sim::base_defines(&self.image(), mix::SIM_MAX_CYCLES);
+        let base = sim::base_defines(&self.image(), max_cycles);
         for d in base.iter().chain(defines) {
             c.arg(format!("-D{d}"));
         }
@@ -268,41 +322,71 @@ impl Flow {
     }
 
     /// Compile in `dir`, then run the compiled `vvp` once per workload of
-    /// `workloads`, each in `run_dir(w)` with its output in `log` there.
+    /// `workloads` ([`Flow::jobs`] at a time), each in `run_dir(w)` with
+    /// its output in `log` there and the extra arguments `args(w)`.
     fn simulate(
         &self,
         dir: &Path,
         compile: Command,
         vvp: &str,
-        (workloads, run_dir): (&[usize], &dyn Fn(usize) -> PathBuf),
-        log: &str,
+        (workloads, run_dir): (&[usize], &(dyn Fn(usize) -> PathBuf + Sync)),
+        (log, args): (&str, &(dyn Fn(usize) -> Result<Vec<String>, String> + Sync)),
     ) -> Result<(), String> {
         run(compile, &dir.join(format!("{vvp}.iverilog.log")))?;
-        for &w in workloads {
+        each(self.jobs, workloads, &|&w| {
             let out = mkdir(&run_dir(w))?;
             let mut c = self.tools.vvp();
             c.arg("-n")
                 .arg(dir.join(vvp))
                 .arg(format!("+workload={w}"))
+                .args(args(w)?)
                 .current_dir(&out);
             run(c, &out.join(log))?;
             let text = std::fs::read_to_string(out.join(log)).map_err(|e| e.to_string())?;
             sim::SimRun::parse(&text).map_err(|e| format!("{}: {e}", out.join(log).display()))?;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     fn rtl(&self) -> Result<(), String> {
         let dir = self.testbench(&self.dir("rtl"))?;
-        let defines = [sim::rtl_params(), "RISCV_FORMAL".to_string()];
-        let c = self.iverilog(&dir, "rtl.vvp", &defines, &[self.tools.picorv32()], &[]);
+        let defines = [
+            sim::rtl_params(),
+            "RISCV_FORMAL".to_string(),
+            "CKPT".to_string(),
+        ];
+        let c = self.iverilog(
+            &dir,
+            ("rtl.vvp", mix::SIM_MAX_CYCLES),
+            &defines,
+            &[self.tools.picorv32()],
+            &[],
+        );
         let rtl_dir = |w| self.dir("rtl").join(suite::NAMES[w]);
-        self.simulate(&dir, c, "rtl.vvp", (&self.workloads, &rtl_dir), "rtl.log")
+        // the plans first: each reads the previous log, which its run replaces
+        let mut args = Vec::new();
+        for &w in &self.workloads {
+            args.push((w, self.checkpoints(w)?));
+        }
+        let args_of = |w: usize| {
+            Ok(args
+                .iter()
+                .find(|(x, _)| *x == w)
+                .map(|(_, a)| a.clone())
+                .unwrap_or_default())
+        };
+        self.simulate(
+            &dir,
+            c,
+            "rtl.vvp",
+            (&self.workloads, &rtl_dir),
+            ("rtl.log", &args_of),
+        )
     }
 
     /// The cell models with a 1 ps time precision (they declare 10 ps,
     /// which would round the SDF delays to 10 ps steps).
-    fn cell_models(&self, dir: &Path) -> Result<Vec<PathBuf>, String> {
+    pub(crate) fn cell_models(&self, dir: &Path) -> Result<Vec<PathBuf>, String> {
         let cells = mkdir(&dir.join("cells"))?;
         let mut out = Vec::new();
         for src in self.tools.cell_models() {
@@ -335,26 +419,41 @@ impl Flow {
             extra.extend(["-gspecify", "-ginterconnect"]);
         }
         let vvp = format!("gate_{name}.vvp");
-        let c = self.iverilog(&dir, &vvp, &defines, &sources, &extra);
+        let c = self.iverilog(
+            &dir,
+            (&vvp, mix::SIM_MAX_CYCLES),
+            &defines,
+            &sources,
+            &extra,
+        );
         let run_dir = |w| self.run_dir(g, w);
         self.simulate(
             &dir,
             c,
             &vvp,
             (short, &run_dir),
-            &format!("gate_{name}.log"),
+            (&format!("gate_{name}.log"), &|_| Ok(Vec::new())),
         )
     }
 
     fn power(&self, g: Gating, w: usize, name: &str) -> Result<(), String> {
         let run_dir = self.run_dir(g, w);
-        let dir = mkdir(&run_dir.join("power").join(name))?;
+        self.power_of(
+            g,
+            &run_dir.join(format!("gate_{name}.vcd")),
+            &run_dir.join("power").join(name),
+        )
+    }
+
+    /// OpenSTA's power analysis of design `g` with the activity of `vcd`,
+    /// in `dir`.
+    pub(crate) fn power_of(&self, g: Gating, vcd: &Path, dir: &Path) -> Result<(), String> {
+        let dir = mkdir(dir)?;
         let libs = self.libs();
         let refs: Vec<&Path> = libs.iter().map(PathBuf::as_path).collect();
-        let vcd = run_dir.join(format!("gate_{name}.vcd"));
         write(
             &dir.join("power.tcl"),
-            &pnr::power_script(&self.design_dir(g, "pnr"), &refs, &vcd, &dir),
+            &pnr::power_script(&self.design_dir(g, "pnr"), &refs, vcd, &dir),
         )?;
         let mut c = self.tools.openroad();
         c.arg("power.tcl").current_dir(&dir);

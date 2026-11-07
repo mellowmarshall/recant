@@ -123,7 +123,7 @@ impl Summary {
     fn suite_table(&self, s: &mut String, d: &DesignSummary, m: &Fitted) {
         let _ = writeln!(
             s,
-            "\n## Every workload ({})\n\n| workload | figure | cycles | retired | CPI | energy/run (nJ) | energy/instr (pJ) | α_CMOS | held-out error (one out; group out) or mix range |\n|---|---|---|---|---|---|---|---|---|",
+            "\n## Every workload ({})\n\n| workload | figure | cycles | retired | CPI | energy/run (nJ) | energy/instr (pJ) | α_CMOS | held-out error (one out; group out), mix range, or model vs sampled |\n|---|---|---|---|---|---|---|---|---|",
             d.gating.name()
         );
         for (w, rtl) in &self.rtl {
@@ -132,8 +132,29 @@ impl Summary {
                 .iter()
                 .find(|r| r.workload == *w)
                 .and_then(|r| r.get("sdf"));
-            let (label, energy, alpha, err) = match measured {
-                Some(r) => {
+            let sampled = d
+                .sampled
+                .iter()
+                .find(|x| x.workload == *w)
+                .and_then(|x| x.estimate.as_ref());
+            let (label, energy, alpha, err) = match (measured, sampled) {
+                (None, Some(e)) => {
+                    let mix = Mix::of(&rtl.insns);
+                    let err = m.fit.predict(&mix, rtl.cycles).map_or("-".into(), |p| {
+                        format!(
+                            "model {:.3} nJ, {:+.1} %",
+                            p * 1e9,
+                            (p / e.energy() - 1.0) * 100.0
+                        )
+                    });
+                    (
+                        "sampled",
+                        Some(e.energy()),
+                        format!("{:.5}", e.alpha()),
+                        err,
+                    )
+                }
+                (Some(r), _) => {
                     let pct = |h: &[HeldOut]| {
                         h.iter()
                             .find(|h| h.workload == *w)
@@ -146,7 +167,7 @@ impl Summary {
                         format!("{}; {}", pct(&m.held), pct(&m.grouped)),
                     )
                 }
-                None => {
+                (None, None) => {
                     let mix = Mix::of(&rtl.insns);
                     let out = model::out_of_range(&m.samples, &mix);
                     let e = if out.is_empty() {

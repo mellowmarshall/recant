@@ -33,6 +33,7 @@ impl Summary {
         self.implementation(&mut s);
         self.simulation(&mut s);
         self.model_sections(&mut s);
+        crate::sample_report::sections(&mut s, self);
         for d in &self.designs {
             gate_section(&mut s, d);
         }
@@ -141,7 +142,7 @@ impl Summary {
         let _ = writeln!(
             s,
             "- Icarus cannot attach every SDF interconnect delay (top-level port nets); up to {:.0} % of the INTERCONNECT entries may miss, and state-dependent (COND) delays are reduced to one per arc.\n",
-            crate::sim::MAX_INTERCONNECT_MISSES * 100.0,
+            crate::sdf::MAX_INTERCONNECT_MISSES * 100.0,
         );
     }
 
@@ -295,7 +296,7 @@ impl Summary {
         }
         let _ = writeln!(
             s,
-            "\nGolden: the workload suite (firmware/src/suite.rs) run on the host over the recant-workloads crate; each workload's inputs are documented with it in firmware/src/suite/. Gate-level rows exist for the workloads short enough for gate-level simulation (at most {} cycles in RTL); the others are modeled (\"Instruction-level model\").",
+            "\nGolden: the workload suite (firmware/src/suite.rs) run on the host over the recant-workloads crate; each workload's inputs are documented with it in firmware/src/suite/. Gate-level rows exist for the workloads short enough for gate-level simulation (at most {} cycles in RTL); the others are sampled (\"Sampled workloads\"), or modeled (\"Instruction-level model\") when no window ran.",
             crate::mix::GATE_MAX_CYCLES
         );
         for d in &self.designs {
@@ -319,29 +320,44 @@ impl Summary {
 /// The share of cycles gate `g` passes the clock in the timed run of
 /// `wr`: its gated clock's toggles over two per period.
 fn duty(wr: &WorkloadRuns, g: &Gate) -> Option<f64> {
-    let r = &wr.get("sdf")?.run;
+    run_duty(&wr.get("sdf")?.run, g)
+}
+
+/// The duty of gate `g` in run `r`: its gated clock's toggles over two
+/// per period.
+fn run_duty(r: &Run, g: &Gate) -> Option<f64> {
     let t = *r.toggles.clock_by_net.get(&g.gclk)?;
     Some(t as f64 / (2.0 * r.periods()))
 }
 
-/// Each clock gate of a design: flops behind it and its duty per workload.
+/// Each clock gate of a design: flops behind it and its duty per workload,
+/// full timed runs first, then the sampled estimates.
 fn gate_section(s: &mut String, d: &DesignSummary) {
     if d.clock.per_gate.is_empty() {
         return;
     }
-    let names: Vec<&str> = d.runs.iter().map(|wr| suite::NAMES[wr.workload]).collect();
+    let mut cols: Vec<(String, &Run)> = d
+        .runs
+        .iter()
+        .filter_map(|wr| Some((suite::NAMES[wr.workload].to_string(), &wr.get("sdf")?.run)))
+        .collect();
+    for x in &d.sampled {
+        if let Some(e) = &x.estimate {
+            cols.push((format!("{} (sampled)", suite::NAMES[x.workload]), e));
+        }
+    }
+    let names: Vec<&str> = cols.iter().map(|(n, _)| n.as_str()).collect();
     let _ = writeln!(
         s,
-        "\n## Clock gates: {}\n\nDuty: the share of cycles the gate passes the clock (its gated clock's toggles over two per period, timed run).\n\n| gate | gated clock | flops | duty: {} |\n|---|---|---|{}",
+        "\n## Clock gates: {}\n\nDuty: the share of cycles the gate passes the clock (its gated clock's toggles over two per period, timed run; sampled: the stratum-weighted windows).\n\n| gate | gated clock | flops | duty: {} |\n|---|---|---|{}",
         d.gating.name(),
         names.join(" | "),
         "---|".repeat(names.len())
     );
     for g in &d.clock.per_gate {
-        let cols: Vec<String> = d
-            .runs
+        let duties: Vec<String> = cols
             .iter()
-            .map(|wr| duty(wr, g).map_or("-".into(), |x| format!("{:.1} %", x * 100.0)))
+            .map(|(_, r)| run_duty(r, g).map_or("-".into(), |x| format!("{:.1} %", x * 100.0)))
             .collect();
         let _ = writeln!(
             s,
@@ -349,7 +365,7 @@ fn gate_section(s: &mut String, d: &DesignSummary) {
             g.name,
             g.gclk,
             g.flops,
-            cols.join(" | ")
+            duties.join(" | ")
         );
     }
 }

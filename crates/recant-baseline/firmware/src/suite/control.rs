@@ -1,7 +1,7 @@
 //! The control and navigation workloads: the closed-loop PID (#109), the
 //! CORDIC polar form, and the fixed-point EKF on its integer model.
 
-use super::{Emit, emit_i32};
+use super::{Emit, emit_halves, emit_i32};
 use core::hint::black_box;
 use recant_workloads::cordic::vector;
 use recant_workloads::ekf_q16::{EkfQ16, RangeBearingQ16};
@@ -38,19 +38,15 @@ pub fn pid(emit: Emit) {
     let (lo, hi) = PID_OUTPUT;
     let mut c = pid::PidQ15::new(pid::GainsQ16 { kp, ki, kd }, lo, hi);
     let mut y = 0i16;
-    let mut low = None;
-    for n in 0..PID_SAMPLES {
-        let u = c.step(black_box(setpoint(n)), y);
-        let step = (i32::from(u) - i32::from(y)) >> PID_PLANT_SHIFT;
-        y = (i32::from(y) + step) as i16;
-        match low.take() {
-            None => low = Some(u),
-            Some(l) => emit(u32::from(l as u16) | (u32::from(u as u16) << 16)),
-        }
-    }
-    if let Some(l) = low {
-        emit(u32::from(l as u16));
-    }
+    emit_halves(
+        emit,
+        (0..PID_SAMPLES).map(|n| {
+            let u = c.step(black_box(setpoint(n)), y);
+            let step = (i32::from(u) - i32::from(y)) >> PID_PLANT_SHIFT;
+            y = (i32::from(y) + step) as i16;
+            u
+        }),
+    );
 }
 
 /// Points of the CORDIC workload, Q16.16: one in each quadrant and on each

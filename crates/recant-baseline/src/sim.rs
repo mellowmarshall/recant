@@ -29,13 +29,25 @@
 //! - `MAX_CYCLES`: the run fails after this many cycles;
 //! - `VCD`: dump to this file (relative to the run's directory), from
 //!   reset release to the end;
-//! - `SDF`: annotate the netlist with this SDF file.
+//! - `SDF`: annotate the netlist with this SDF file;
+//! - `CKPT` (RTL): take the checkpoints of [`crate::sample`] after the
+//!   cycles listed in the `+ckpt=FILE` argument (`+ckpts=N` of them):
+//!   `ckptK.mem` (the memory), `ckptK.state` (the PC, then x1 to x31), a
+//!   `CKPT` line, and a `HASH` line over the next `WARMUP` + `WINDOW`
+//!   cycles;
+//! - `RESUME` (gate level): load checkpoint `+mem=`, `+state=`, serve the
+//!   stub `+stub=` from the reset address and the registers from the
+//!   `STATE` port, then hash the same span as the RTL run, dump the last
+//!   `WINDOW` cycles to `VCD` and stop (a `HASH` line).
+//!
+//! Every run first prints the FNV-1a hash of the memory it loaded (an
+//! `IMAGE` line), which ties the run to a firmware image.
 //!
 //! The core fetches one instruction more than it retires for each taken
 //! branch, so the retired count comes from the RTL run; the gate-level run
 //! must then match the RTL run cycle for cycle and fetch for fetch.
 
-use crate::mix;
+use crate::{mix, sample};
 
 /// The testbench source, with the instruction key's width, expression and
 /// count still to fill in ([`testbench`]).
@@ -92,10 +104,52 @@ module tb;
 `ifdef SPAN_LO
   integer span = 0;
 `endif
+  // crate::sample: the transactions of a checkpoint's warm-up and window
+  reg [63:0] image_hash = 64'hcbf29ce484222325;
+  reg [63:0] hash = 64'hcbf29ce484222325;
+  reg hashing = 1'b0;
+  integer hash_k = 0, hash_start = 0, hash_fetches = 0;
+  reg [8*1024-1:0] path;
+`ifdef CKPT
+  // checkpoint k at the first jump or taken-branch target fetched after
+  // cycle ckpt_at[k] (why these: crate::sample), written one cycle later
+  // (the jump's register write is done), confirmed when the fetched
+  // instruction retires
+  reg [63:0] ckpt_at [0:63];
+  reg [31:0] ckpt_state [0:31];
+  integer ckpts = 0, ck = 0;
+  reg ck_armed = 1'b0, ck_write = 1'b0, after_jump = 1'b0, after_branch = 1'b0, branch_fetched = 1'b0;
+  reg [31:0] prev_fetch = 32'b0;
+  reg [31:0] ck_pc = 32'b0;
+`endif
+`ifdef RESUME
+  // the checkpoint's PC and registers (state[0] is the PC) and the stub
+  // that loads them from the STATE port and jumps to the PC
+  reg [31:0] state [0:31];
+  reg [31:0] stub [0:@STUB_WORDS@-1];
+  reg in_stub = 1'b1, jal_fetched = 1'b0;
+`endif
 
   initial begin
     for (i = 0; i < WORDS; i = i + 1) mem[i] = 32'b0;
+`ifdef RESUME
+    if (!$value$plusargs("mem=%s", path)) begin $display("ERROR no +mem="); $finish; end
+    $readmemh(path, mem);
+    if (!$value$plusargs("state=%s", path)) begin $display("ERROR no +state="); $finish; end
+    $readmemh(path, state);
+    if (!$value$plusargs("stub=%s", path)) begin $display("ERROR no +stub="); $finish; end
+    $readmemh(path, stub);
+`else
     $readmemh(`IMAGE, mem);
+`endif
+    for (i = 0; i < WORDS; i = i + 1) image_hash = (image_hash ^ {32'b0, mem[i]}) * 64'h100000001b3;
+    $display("IMAGE hash=%h", image_hash);
+`ifdef CKPT
+    if ($value$plusargs("ckpts=%d", ckpts) && ckpts > 0) begin
+      if (!$value$plusargs("ckpt=%s", path)) begin $display("ERROR no +ckpt="); $finish; end
+      $readmemh(path, ckpt_at);
+    end
+`endif
     if (!$value$plusargs("workload=%d", workload)) begin
       $display("ERROR no +workload=N argument");
       $finish;
@@ -105,10 +159,90 @@ module tb;
   always @(posedge clk) begin
     mem_ready <= #(`IN_DELAY) 1'b0;
     if (running) cycles <= cycles + 1;
+    if (hashing && cycles - hash_start == `WARMUP) begin
+`ifdef RESUME
+      $dumpfile(`VCD);
+      $dumpvars(2, dut);
+`endif
+    end
+    if (hashing && cycles - hash_start == `WARMUP + `WINDOW) begin
+      hashing = 1'b0;
+      $display("HASH k=%0d start=%0d cycles=%0d fetches=%0d hash=%h", hash_k, hash_start, cycles - hash_start, hash_fetches, hash);
+`ifdef RESUME
+      #1 $finish;
+`endif
+    end
+`ifdef CKPT
+    if (ck_write) begin
+      ck_write <= 1'b0;
+      for (i = 1; i < 32; i = i + 1) ckpt_state[i] = dut.cpuregs[i];
+      ckpt_state[0] = ck_pc;
+      $sformat(path, "ckpt%0d.state", ck);
+      $writememh(path, ckpt_state);
+      $sformat(path, "ckpt%0d.mem", ck);
+      $writememh(path, mem);
+    end
+    if (ck_armed && rvfi_valid) begin
+      if (rvfi_pc_rdata == ck_pc) begin
+        $display("CKPT k=%0d cycle=%0d pc=%08x", ck, hash_start, ck_pc);
+        ck_armed = 1'b0;
+        ck = ck + 1;
+      end else if (rvfi_pc_wdata != ck_pc) begin
+        ck_armed = 1'b0;
+        hashing = 1'b0;
+      end
+    end
+`endif
     if (resetn && mem_valid && !mem_ready) begin
       mem_ready <= #(`IN_DELAY) 1'b1;
       if (mem_instr) fetches <= fetches + 1;
-      if (mem_addr < 4*WORDS) begin
+`ifdef CKPT
+      // a taken branch's target is the second fetch after the branch, not
+      // at the word after the first (a target 8 bytes on looks not taken)
+      if (ck < ckpts && !ck_armed && !hashing && mem_instr && cycles >= ckpt_at[ck]
+          && (after_jump || after_branch && mem_addr != prev_fetch + 4)) begin
+        ck_armed = 1'b1;
+        ck_pc = mem_addr;
+        ck_write <= 1'b1;
+        hashing = 1'b1;
+        hash_k = ck;
+        hash_start = cycles;
+        hash_fetches = 0;
+        hash = 64'hcbf29ce484222325;
+      end
+      // after_jump: the last fetch was a jal (1101111) or jalr (1100111);
+      // after_branch: the one before it was a branch (1100011) and the last
+      // its next word
+      if (mem_instr) begin
+        after_branch = branch_fetched && mem_addr == prev_fetch + 4;
+        branch_fetched = mem_addr < 4*WORDS && mem[mem_addr >> 2][6:0] == 7'b1100011;
+        after_jump = mem_addr < 4*WORDS && (mem[mem_addr >> 2][6:0] == 7'b1101111
+                                            || mem[mem_addr >> 2][6:0] == 7'b1100111);
+        prev_fetch = mem_addr;
+      end
+`endif
+`ifdef RESUME
+      if (in_stub && mem_instr && jal_fetched && mem_addr == state[0]) begin
+        in_stub = 1'b0;
+        hashing = 1'b1;
+        hash_start = cycles;
+        if (!$value$plusargs("k=%d", hash_k)) hash_k = -1;
+      end
+`endif
+      if (hashing) begin
+        hash = (hash ^ {cycles - hash_start, mem_addr}) * 64'h100000001b3;
+        hash = (hash ^ {27'b0, mem_instr, mem_wstrb, (mem_wstrb != 4'b0 ? mem_wdata : 32'b0)}) * 64'h100000001b3;
+        if (mem_instr) hash_fetches = hash_fetches + 1;
+      end
+      if (0) begin
+`ifdef RESUME
+      end else if (in_stub && mem_instr) begin
+        mem_rdata <= #(`IN_DELAY) stub[mem_addr >> 2];
+        if (mem_addr >> 2 == @STUB_WORDS@ - 1) jal_fetched = 1'b1;
+      end else if (mem_wstrb == 4'h0 && mem_addr >= `STATE && mem_addr < `STATE + 128) begin
+        mem_rdata <= #(`IN_DELAY) state[(mem_addr - `STATE) >> 2];
+`endif
+      end else if (mem_addr < 4*WORDS) begin
         mem_rdata <= #(`IN_DELAY) mem[mem_addr >> 2];
         if (mem_wstrb[0]) mem[mem_addr >> 2][ 7: 0] <= mem_wdata[ 7: 0];
         if (mem_wstrb[1]) mem[mem_addr >> 2][15: 8] <= mem_wdata[15: 8];
@@ -119,6 +253,10 @@ module tb;
       end else if (mem_wstrb == 4'h0 && mem_addr == `SELECT) begin
         mem_rdata <= #(`IN_DELAY) workload;
       end else if (mem_wstrb == 4'hf && mem_addr == `DONE) begin
+`ifdef RESUME
+        $display("ERROR the workload ended in window %0d", hash_k);
+        $finish;
+`endif
         running <= 1'b0;
         #1; // the counters' updates of this edge are done
         $display("DONE workload=%0d results=%0d cycles=%0d fetches=%0d retired=%0d", workload, mem_wdata, cycles, fetches, retired);
@@ -159,8 +297,10 @@ module tb;
     running = 1'b1;
     start_ps = $time;
 `ifdef VCD
+`ifndef RESUME
     $dumpfile(`VCD);
     $dumpvars(2, dut);
+`endif
 `endif
     repeat (`MAX_CYCLES) @(posedge clk);
     $display("ERROR timeout after %0d cycles", `MAX_CYCLES);
@@ -179,10 +319,12 @@ pub fn testbench() -> String {
             &mix::key_verilog("rvfi_insn", "rvfi_pc_wdata != rvfi_pc_rdata + 32'd4"),
         )
         .replace("@KEY_COUNT@", &(1u32 << mix::KEY_BITS).to_string())
+        .replace("@STUB_WORDS@", &sample::STUB_WORDS.to_string())
 }
 
 /// The defines every compile of the testbench takes: the clock, the
-/// memory map, the image to load and the cycle limit.
+/// memory map, the image to load, the cycle limit, and the sampling
+/// window ([`crate::sample`]).
 pub fn base_defines(image: &std::path::Path, max_cycles: u64) -> Vec<String> {
     use crate::{design, memory_map};
     let in_delay = (design::IO_DELAY * f64::from(design::PERIOD_PS)).round();
@@ -196,6 +338,9 @@ pub fn base_defines(image: &std::path::Path, max_cycles: u64) -> Vec<String> {
         format!("SELECT=32'h{:08x}", memory_map::SELECT),
         format!("IMAGE=\"{}\"", image.display()),
         format!("MAX_CYCLES={max_cycles}"),
+        format!("WARMUP={}", crate::sample::WARMUP_CYCLES),
+        format!("WINDOW={}", crate::sample::WINDOW_CYCLES),
+        format!("STATE=32'h{:08x}", crate::sample::STATE),
     ]
 }
 
@@ -290,72 +435,4 @@ impl SimRun {
                 .transpose()?,
         })
     }
-}
-
-/// Icarus's SDF, VPI and other error or warning messages in a simulation
-/// log (stdout and stderr), counted by message, in first-seen order. An
-/// SDF message keeps its severity and drops its file position
-/// (`SDF ERROR: f.sdf:17: text` counts as `SDF ERROR: text`); the
-/// indented detail lines after a VPI error are not messages.
-pub fn sdf_messages(log: &str) -> Vec<(String, usize)> {
-    let mut out: Vec<(String, usize)> = Vec::new();
-    for l in log.lines() {
-        let msg = if let Some(k) = l.find("VPI error:") {
-            l[k..].to_string()
-        } else if let Some(rest) = l.strip_prefix("SDF ") {
-            let (severity, text) = rest.split_once(": ").unwrap_or((rest, ""));
-            format!(
-                "SDF {severity}: {}",
-                text.rsplit(": ").next().unwrap_or(text)
-            )
-        } else if ["Error", "ERROR:", "Warning", "WARNING:", "VPI"]
-            .iter()
-            .any(|p| l.starts_with(p))
-        {
-            l.to_string()
-        } else {
-            continue;
-        };
-        match out.iter_mut().find(|(m, _)| *m == msg) {
-            Some((_, n)) => *n += 1,
-            None => out.push((msg, 1)),
-        }
-    }
-    out
-}
-
-/// The share of the SDF's `INTERCONNECT` delays Icarus may fail to attach
-/// (nets of top-level ports, which Icarus cannot hold a delay on).
-pub const MAX_INTERCONNECT_MISSES: f64 = 0.02;
-
-/// The messages of an SDF-annotated run that are not on the allowlist, as
-/// failure texts; `interconnects` is the SDF's `INTERCONNECT` count.
-/// Allowed: at most two `Chosen value not defined` (the SDF header's
-/// `VOLTAGE` and `TEMPERATURE` lines have no typical value), and the two
-/// intermodpath messages each up to [`MAX_INTERCONNECT_MISSES`] of the
-/// interconnects. Each missed interconnect is reported either with a VPI
-/// insert error or, for a net Icarus has no handle on (a tie cell driving
-/// an output port), with `Error: Could not find net`; that error is allowed
-/// as often as it explains a miss (find misses minus insert errors), and a
-/// stray one rejects the run. Anything else rejects the run.
-pub fn sdf_rejects(messages: &[(String, usize)], interconnects: usize) -> Vec<String> {
-    const FIND_MISS: &str = "SDF ERROR: Could not find intermodpath!";
-    const INSERT_MISS: &str = "VPI error: Could not insert intermodpath!";
-    const NET_MISS: &str = "Error: Could not find net. Did you run iverilog with '-ginterconnect'?";
-    let limit = (MAX_INTERCONNECT_MISSES * interconnects as f64).floor() as usize;
-    let count = |m: &str| messages.iter().find(|(k, _)| k == m).map_or(0, |&(_, n)| n);
-    let net_misses = count(FIND_MISS).saturating_sub(count(INSERT_MISS));
-    let mut out = Vec::new();
-    for (msg, n) in messages {
-        let allowed = match msg.as_str() {
-            "SDF ERROR: Chosen value not defined." => 2,
-            FIND_MISS | INSERT_MISS => limit,
-            NET_MISS => net_misses,
-            _ => 0,
-        };
-        if *n > allowed {
-            out.push(format!("{n} x {msg:?} (allowed {allowed})"));
-        }
-    }
-    out
 }

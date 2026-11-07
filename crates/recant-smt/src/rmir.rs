@@ -19,6 +19,8 @@
 //! instruction is [`EncodeError::Unencoded`]); [`encode_machine`] models
 //! both.
 //!
+//! A segment of a procedure (for `lift-sim`) is `crate::rmir_segment`'s.
+//!
 //! **Not encoded.** A loop, and a recursive call, are refused with
 //! [`EncodeError`]: this slice does not unroll. Fuel is not modelled; a
 //! run of the encoding is a run with at least [`Run::fuel`] fuel, which a
@@ -194,111 +196,24 @@ fn run(
     e.proc(p, dir, at)
 }
 
-/// The run of a segment of a procedure ([`segment`]).
-#[derive(Clone, Debug)]
-pub struct Segment {
-    /// The runs that reach a cut label: the label, the `Bool` that the run
-    /// gets there, and the words it passes.
-    pub arrivals: Vec<(Label, String, Vec<String>)>,
-    /// The run that reaches the procedure's `end`: its `Bool` and words.
-    pub end: Option<(String, Vec<String>)>,
-    /// The `Bool` that the segment stops (with `SAssert`: a segment is a
-    /// run of words alone).
-    pub stops: String,
-}
-
-/// Encode the segment of `p` (of module `m`) that starts at block `start`
-/// with `words` and runs until a label of `cuts` or the procedure's end.
-/// When the start block's head is a conditional entry, `first` is the
-/// `Bool` that the run enters by its first label (its entry assertion is
-/// checked as a join's is); a cut label is never followed, so the
-/// segment's blocks have no cycle (else it is refused). A join reached by
-/// one arm only checks its assertion against that arm.
-pub fn segment(
-    s: &mut Script,
-    m: &Module,
-    p: &Proc,
-    (start, first): (usize, &str),
-    words: &[String],
-    cuts: &HashSet<Label>,
-) -> Result<Segment, EncodeError> {
-    let mut e = Enc {
-        m,
-        s,
-        stack: vec![],
-        known: Known::default(),
-    };
-    let mut b = Body::new(p);
-    b.cuts.clone_from(cuts);
-    // the blocks the segment runs, and how many of their labels it reaches
-    let (mut runs, mut todo) = (HashSet::from([start]), vec![start]);
-    b.need = vec![0; p.blocks.len()];
-    while let Some(k) = todo.pop() {
-        for l in p.blocks[k]
-            .tail
-            .labels()
-            .iter()
-            .filter(|l| !cuts.contains(l))
-        {
-            let t = *b
-                .heads
-                .get(l)
-                .ok_or_else(|| b.malformed(format!("label L{} lands nowhere", l.0)))?;
-            b.need[t] += 1;
-            if runs.insert(t) {
-                todo.push(t);
-            }
-        }
-    }
-    let at = |guard: String| Arrival {
-        guard,
-        words: words.to_vec(),
-        parks: vec![machine::live(); words.len()],
-        side: Side::words(),
-    };
-    match &p.blocks[start].head {
-        Link::Ends(_) => {}
-        Link::Jump(l, _) => drop(b.pending.insert(*l, at("true".to_string()))),
-        Link::Fork(f) => {
-            b.need[start] = 2;
-            b.pending.insert(f.labels[0], at(first.to_string()));
-            b.pending.insert(f.labels[1], at(not(first)));
-        }
-    }
-    let (visited, end) = b.visit(&mut e, vec![start], &at("true".to_string()))?;
-    if visited != runs.len() {
-        return Err(b.malformed("a segment's blocks have a cycle that no cut label breaks"));
-    }
-    let conds: Vec<String> = b.stops.into_iter().map(|(c, _)| c).collect();
-    Ok(Segment {
-        arrivals: b
-            .arrivals
-            .into_iter()
-            .map(|(l, a)| (l, a.guard, a.words))
-            .collect(),
-        end: end.map(|a| (a.guard, a.words)),
-        stops: machine::any(&conds),
-    })
-}
-
 /// The encoder's state: the module, the script, the procedures being
 /// inlined.
-struct Enc<'a> {
-    m: &'a Module,
-    s: &'a mut Script,
-    stack: Vec<usize>,
+pub(crate) struct Enc<'a> {
+    pub(crate) m: &'a Module,
+    pub(crate) s: &'a mut Script,
+    pub(crate) stack: Vec<usize>,
     /// What is known of the words.
-    known: Known,
+    pub(crate) known: Known,
 }
 
 /// What reaches a label: the guard, the words and flags passed, and the
 /// memory (in the state `side`, whose flags of values are not used).
 #[derive(Clone)]
-struct Arrival {
-    guard: String,
-    words: Vec<String>,
-    parks: Vec<String>,
-    side: Side,
+pub(crate) struct Arrival {
+    pub(crate) guard: String,
+    pub(crate) words: Vec<String>,
+    pub(crate) parks: Vec<String>,
+    pub(crate) side: Side,
 }
 
 impl Enc<'_> {
@@ -323,28 +238,28 @@ impl Enc<'_> {
 }
 
 /// One procedure's blocks, visited in control-flow order.
-struct Body<'p> {
+pub(crate) struct Body<'p> {
     p: &'p Proc,
     /// The block each label lands on.
-    heads: HashMap<Label, usize>,
+    pub(crate) heads: HashMap<Label, usize>,
     /// What has reached each label and is not yet consumed.
-    pending: HashMap<Label, Arrival>,
+    pub(crate) pending: HashMap<Label, Arrival>,
     /// How many of each block's entry labels have been reached.
     reached: Vec<usize>,
     /// How many of them the run reaches (all, but in a segment).
-    need: Vec<usize>,
+    pub(crate) need: Vec<usize>,
     /// The labels where a segment stops ([`segment`]).
-    cuts: HashSet<Label>,
+    pub(crate) cuts: HashSet<Label>,
     /// The runs that reached a cut label.
-    arrivals: Vec<(Label, Arrival)>,
+    pub(crate) arrivals: Vec<(Label, Arrival)>,
     /// The stop events, in an order that keeps each path's run order.
-    stops: Vec<Event>,
+    pub(crate) stops: Vec<Event>,
     /// The fuel the callees need, at most.
     callee_fuel: u32,
 }
 
 impl<'p> Body<'p> {
-    fn new(p: &'p Proc) -> Self {
+    pub(crate) fn new(p: &'p Proc) -> Self {
         let mut heads = HashMap::new();
         for (i, b) in p.blocks.iter().enumerate() {
             for l in b.head.labels() {
@@ -364,7 +279,7 @@ impl<'p> Body<'p> {
         }
     }
 
-    fn malformed(&self, msg: impl Into<String>) -> EncodeError {
+    pub(crate) fn malformed(&self, msg: impl Into<String>) -> EncodeError {
         EncodeError::Malformed {
             proc: self.p.name.clone(),
             msg: msg.into(),
@@ -437,7 +352,7 @@ impl<'p> Body<'p> {
 
     /// Run the queued blocks and every block they reach, in control-flow
     /// order: how many blocks ran, and the guard and words of the `end`.
-    fn visit(
+    pub(crate) fn visit(
         &mut self,
         e: &mut Enc,
         mut queue: Vec<usize>,

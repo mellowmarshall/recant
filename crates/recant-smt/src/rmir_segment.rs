@@ -1,0 +1,100 @@
+//! A segment of a loop-free piece of R-MIR, for the `lift-sim`
+//! certificate (crate README, The R-MIR encoding): the blocks from a given
+//! block, entered with given words, up to a set of cut labels or the
+//! procedure's end, in control-flow order, with `crate::rmir`'s encoder. A
+//! segment is a run of words alone (`crate::rmir_state`).
+
+use crate::machine;
+use crate::rmir::{Arrival, Body, Enc, EncodeError};
+use crate::rmir_state::Side;
+use crate::rmir_word::Known;
+use crate::smtlib::{Script, not};
+use recant_mir::ir::{Label, Link, Module, Proc};
+use std::collections::HashSet;
+
+/// The run of a segment of a procedure ([`segment`]).
+#[derive(Clone, Debug)]
+pub struct Segment {
+    /// The runs that reach a cut label: the label, the `Bool` that the run
+    /// gets there, and the words it passes.
+    pub arrivals: Vec<(Label, String, Vec<String>)>,
+    /// The run that reaches the procedure's `end`: its `Bool` and words.
+    pub end: Option<(String, Vec<String>)>,
+    /// The `Bool` that the segment stops (with `SAssert`: a segment is a
+    /// run of words alone).
+    pub stops: String,
+}
+
+/// Encode the segment of `p` (of module `m`) that starts at block `start`
+/// with `words` and runs until a label of `cuts` or the procedure's end.
+/// When the start block's head is a conditional entry, `first` is the
+/// `Bool` that the run enters by its first label (its entry assertion is
+/// checked as a join's is); a cut label is never followed, so the
+/// segment's blocks have no cycle (else it is refused). A join reached by
+/// one arm only checks its assertion against that arm.
+pub fn segment(
+    s: &mut Script,
+    m: &Module,
+    p: &Proc,
+    (start, first): (usize, &str),
+    words: &[String],
+    cuts: &HashSet<Label>,
+) -> Result<Segment, EncodeError> {
+    let mut e = Enc {
+        m,
+        s,
+        stack: vec![],
+        known: Known::default(),
+    };
+    let mut b = Body::new(p);
+    b.cuts.clone_from(cuts);
+    // the blocks the segment runs, and how many of their labels it reaches
+    let (mut runs, mut todo) = (HashSet::from([start]), vec![start]);
+    b.need = vec![0; p.blocks.len()];
+    while let Some(k) = todo.pop() {
+        for l in p.blocks[k]
+            .tail
+            .labels()
+            .iter()
+            .filter(|l| !cuts.contains(l))
+        {
+            let t = *b
+                .heads
+                .get(l)
+                .ok_or_else(|| b.malformed(format!("label L{} lands nowhere", l.0)))?;
+            b.need[t] += 1;
+            if runs.insert(t) {
+                todo.push(t);
+            }
+        }
+    }
+    let at = |guard: String| Arrival {
+        guard,
+        words: words.to_vec(),
+        parks: vec![machine::live(); words.len()],
+        side: Side::words(),
+    };
+    match &p.blocks[start].head {
+        Link::Ends(_) => {}
+        Link::Jump(l, _) => drop(b.pending.insert(*l, at("true".to_string()))),
+        Link::Fork(f) => {
+            b.need[start] = 2;
+            b.pending.insert(f.labels[0], at(first.to_string()));
+            b.pending.insert(f.labels[1], at(not(first)));
+        }
+    }
+    let (visited, end) = b.visit(&mut e, vec![start], &at("true".to_string()))?;
+    if visited != runs.len() {
+        return Err(b.malformed("a segment's blocks have a cycle that no cut label breaks"));
+    }
+    let conds: Vec<String> = b.stops.into_iter().map(|(c, _)| c).collect();
+    Ok(Segment {
+        arrivals: b
+            .arrivals
+            .into_iter()
+            .map(|(l, a)| (l, a.guard, a.words))
+            .collect(),
+        end: end.map(|a| (a.guard, a.words)),
+        stops: machine::any(&conds),
+    })
+}

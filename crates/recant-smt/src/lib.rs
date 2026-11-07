@@ -63,6 +63,7 @@ pub mod pisa_word;
 pub mod rewrite_cert;
 pub mod rmir;
 mod rmir_block;
+pub mod rmir_segment;
 mod rmir_state;
 mod rmir_word;
 pub mod rule_cert;

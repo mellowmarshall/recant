@@ -273,7 +273,8 @@ const CHECK_MAX: f64 = 0.75;
 
 /// Bounds on the per-net Elmore delay error of the R model against the
 /// PEX networks (median of |error|, max), fit cells and held-out cells:
-/// the measured 0.175/0.358 and 0.132/0.978 with a small margin. The
+/// the measured 0.175/0.358 and 0.132/0.978 with a small margin: a
+/// regression limit set from today's result, not an accuracy claim. The
 /// signed median must also stay within the median bound. The only check
 /// of R that does not use R's own numbers: the R+C read-back checks the
 /// netlist writer, and the R+C match cannot see R (0.96 ps at most

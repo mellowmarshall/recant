@@ -5,10 +5,12 @@
 //! ([`calibrate::FIT_CELLS`] and [`calibrate::CHECK_CELLS`]) from the PEX
 //! netlist (`pex_SRAM.sp`, the tools directory) into the committed TSV
 //! `tests/data/pex_r_sram.tsv` (`recant-pex-r extract`, run by hand when
-//! the PEX changes). [`section`] turns that TSV into
+//! the PEX changes), with the PEX's licence; it leaves out the resistors
+//! with no `$layer` (shorts) and the wire resistors with no length
+//! ([`Skipped`], counted in the TSV header). [`section`] turns that TSV into
 //! `rules/asap7_r.rules` (`recant-pex-r`, from `scripts/generate/all.sh`):
 //! each value is the median over the fit cells' resistors of its PEX
-//! layer, R/l for wires (Ω per µm of wire, every width), R for vias; a
+//! layer, R/l for wires (Ω per µm of wire, all widths pooled), R for vias; a
 //! comment gives the held-out cells' median beside it.
 
 use std::collections::BTreeMap;
@@ -32,9 +34,21 @@ pub struct Resistor {
     pub l_nm: Option<f64>,
 }
 
-/// The resistors of `cells` (base names) in the SRAM PEX `text`.
-pub fn records(text: &str, cells: &[&str]) -> Result<Vec<Resistor>, String> {
+/// The PEX resistors [`records`] leaves out of R/l (the Elmore check still
+/// sees them in the PEX networks).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Skipped {
+    /// Resistors with no `$layer` (the 1e-5 Ω shorts).
+    pub no_layer: usize,
+    /// Wire resistors with a `$w` but no `$l` (some LIG and Gate_1).
+    pub no_length: usize,
+}
+
+/// The resistors of `cells` (base names) in the SRAM PEX `text`, and the
+/// ones left out: no `$layer`, or a width with no length.
+pub fn records(text: &str, cells: &[&str]) -> Result<(Vec<Resistor>, Skipped), String> {
     let mut out = Vec::new();
+    let mut skipped = Skipped::default();
     for base in cells {
         let cell = format!("{base}_ASAP7_75t_SRAM");
         let body = subckt(text, &cell).ok_or(format!("no {cell} in the PEX netlist"))?;
@@ -44,7 +58,9 @@ pub fn records(text: &str, cells: &[&str]) -> Result<Vec<Resistor>, String> {
                 let w: Vec<&str> = line.split_whitespace().collect();
                 let kv = |k: &str| w.iter().find_map(|x| x.strip_prefix(k));
                 let ohm = w.get(3).and_then(|v| farads(v));
-                let (Some(ohm), Some(layer)) = (ohm, kv("$layer=")) else {
+                let Some(ohm) = ohm else { continue };
+                let Some(layer) = kv("$layer=") else {
+                    skipped.no_layer += 1;
                     continue;
                 };
                 let wire = kv("$w=").is_some();
@@ -53,6 +69,7 @@ pub fn records(text: &str, cells: &[&str]) -> Result<Vec<Resistor>, String> {
                     .and_then(|v| v.parse::<f64>().ok())
                     .map(|l| l * 1e9);
                 if wire && l_nm.is_none() {
+                    skipped.no_length += 1;
                     continue;
                 }
                 out.push(Resistor {
@@ -64,16 +81,34 @@ pub fn records(text: &str, cells: &[&str]) -> Result<Vec<Resistor>, String> {
             }
         }
     }
-    Ok(out)
+    Ok((out, skipped))
 }
 
-/// The TSV of `rs`, with a header naming `source`.
-pub fn tsv(rs: &[Resistor], source: &str) -> String {
+/// The leading `*` comment block of the PEX `text` (its licence), as `#`
+/// lines.
+pub fn licence(text: &str) -> String {
+    text.lines()
+        .map_while(|l| l.strip_prefix('*'))
+        .map(|l| format!("#{l}\n"))
+        .collect()
+}
+
+/// The TSV of `rs`, with a header naming `source`, the resistors left out,
+/// and the source's `licence` (from [`licence`]).
+pub fn tsv(rs: &[Resistor], skipped: Skipped, source: &str, licence: &str) -> String {
+    let Skipped {
+        no_layer,
+        no_length,
+    } = skipped;
     let mut s = format!(
         "# PEX resistors of the calibration cells, written by recant-pex-r extract from\n\
-         # {source} (asap7sc7p5t_28; BSD 3-Clause, Copyright 2022 Lawrence T. Clark,\n\
-         # Vinay Vashishtha, or Arizona State University). l_nm '-' = a via.\n\
-         cell\tlayer\tohm\tl_nm\n"
+         # {source} (asap7sc7p5t_28): {} resistors. Left out: {no_length} wire resistors\n\
+         # with a width but no length (LIG, Gate_1) and {no_layer} with no $layer (shorts);\n\
+         # the Elmore check still sees them in the PEX networks. l_nm '-' = a via.\n\
+         # The source's licence:\n\
+         {licence}\
+         cell\tlayer\tohm\tl_nm\n",
+        rs.len()
     );
     for r in rs {
         let l = r.l_nm.map_or("-".to_string(), |l| format!("{l}"));
@@ -147,9 +182,9 @@ pub fn section(rs: &[Resistor], source: &str) -> Result<String, String> {
     let mut s = format!(
         "# GENERATED from {source} by crates/recant-layout (recant-pex-r); do not edit\n\
          #\n\
-         # Resistance (not lengths): ohm per um of minimum-width wire, ohm per via. Each\n\
-         # value is the median R/l (vias: R) of the Calibre PEX resistors of the fit\n\
-         # cells ({}) by PEX $layer, every width; the held-out cells' ({})\n\
+         # Resistance (not lengths): ohm per um of wire, ohm per via. Each value is the\n\
+         # median R/l (vias: R) of the Calibre PEX resistors of the fit cells ({})\n\
+         # by PEX $layer, all widths pooled (no width scaling); the held-out cells' ({})\n\
          # median follows it. ORFS setRC.tcl gives other values (recant-spice wire.rs,\n\
          # SETRC_SOURCE); the generator uses the PEX's.\n",
         fit.join(", "),
@@ -205,7 +240,7 @@ c1 1 vss 0.01f\n\
     /// Records round-trip through the TSV, and the medians are R/l.
     #[test]
     fn records_and_medians() {
-        let rs = records(PEX, &["INVx1"]).expect("records");
+        let (rs, skipped) = records(PEX, &["INVx1"]).expect("records");
         let want = [
             Resistor {
                 cell: "INVx1".into(),
@@ -224,7 +259,8 @@ c1 1 vss 0.01f\n\
         assert_eq!(rs[0].layer, want[0].layer);
         assert!((rs[0].l_nm.unwrap_or(0.0) - 50.0).abs() < 1e-9 && rs[1] == want[1]);
         assert!(records(PEX, &["NAND2xp5"]).is_err());
-        let back = parse(&tsv(&rs, "x")).expect("tsv");
+        assert_eq!(skipped, Skipped::default());
+        let back = parse(&tsv(&rs, skipped, "x", &licence("* L\n*\n* M\nr1"))).expect("tsv");
         assert_eq!(back, rs);
         assert_eq!(pooled(&rs, &["INVx1"], &["M1"], true), Some((200.0, 1)));
         assert_eq!(pooled(&rs, &["INVx1"], &["V0LIG"], false), Some((19.38, 1)));

@@ -27,8 +27,10 @@ fn main() -> ExitCode {
                     .chain(&calibrate::CHECK_CELLS)
                     .copied()
                     .collect();
-                let rs = rfit::records(&read(pex)?, &cells)?;
-                (rfit::tsv(&rs, "pex_SRAM.sp"), out)
+                let text = read(pex)?;
+                let (rs, skipped) = rfit::records(&text, &cells)?;
+                let licence = rfit::licence(&text);
+                (rfit::tsv(&rs, skipped, "pex_SRAM.sp", &licence), out)
             }
             [tsv, out] => (
                 rfit::section(&rfit::parse(&read(tsv)?)?, rfit::SOURCE)?,

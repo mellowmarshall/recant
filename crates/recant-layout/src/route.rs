@@ -135,8 +135,10 @@ pub const SEARCHES: [Mode; 3] = [
 
 /// The most nets that cross one source/drain boundary: those with an
 /// access on each side of it. Only M2 runs across columns for a signal
-/// net (M1 strips and M3 bridges are vertical, LIG stays in its column),
-/// so each such net needs its own track there: no routing exists in fewer.
+/// net (M1 strips and M3 bridges are vertical; a LIG spans its gate column
+/// and half of the source/drain column beside it, reaching a boundary line
+/// without crossing it), so each such net needs its own track there: no
+/// routing exists in fewer.
 pub fn crossing(sites: &Sites) -> usize {
     // positions in half columns: boundary k at 2k, gate column c at 2c + 1
     let pos = |s: &Site| match s {
@@ -220,8 +222,8 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
         }
         tried.push(format!(
             "{} tracks: {} steps, {} of {} nets, not {}",
-            if mode.tracks == usize::MAX {
-                "all".to_string()
+            if mode.tracks >= n {
+                format!("all {n}")
             } else {
                 mode.tracks.to_string()
             },

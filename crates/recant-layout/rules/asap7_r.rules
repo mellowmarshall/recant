@@ -1,8 +1,8 @@
 # GENERATED from crates/recant-layout/tests/data/pex_r_sram.tsv by crates/recant-layout (recant-pex-r); do not edit
 #
-# Resistance (not lengths): ohm per um of minimum-width wire, ohm per via. Each
-# value is the median R/l (vias: R) of the Calibre PEX resistors of the fit
-# cells (INVx1, DFFHQNx1) by PEX $layer, every width; the held-out cells' (BUFx2, NAND2xp5, DHLx1, SDFHx1)
+# Resistance (not lengths): ohm per um of wire, ohm per via. Each value is the
+# median R/l (vias: R) of the Calibre PEX resistors of the fit cells (INVx1, DFFHQNx1)
+# by PEX $layer, all widths pooled (no width scaling); the held-out cells' (BUFx2, NAND2xp5, DHLx1, SDFHx1)
 # median follows it. ORFS setRC.tcl gives other values (recant-spice wire.rs,
 # SETRC_SOURCE); the generator uses the PEX's.
 r_gate_per_um = 340.1     # PEX Gate_1: median of 77; held out 340.1 over 175

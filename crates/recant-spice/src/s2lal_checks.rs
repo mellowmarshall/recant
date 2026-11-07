@@ -275,6 +275,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn track_from_leaves_out_the_start() {
+        // the expected 2LAL buffer waveform, 50 mV off at t = 0 only
+        let t = Timing::new(0.7, 1e-9);
+        let (fam, cell) = (Family::Lal2, Cell::Buffer);
+        let pat = s2lal::pattern(cell, false);
+        let cycles = 2 * pat.len();
+        let end = cycles as f64 * t.cycle();
+        let n = 40000;
+        let time: Vec<f64> = (0..=n).map(|k| k as f64 * end / n as f64).collect();
+        let mut tab = Table::new();
+        for (node, is_hat, active) in output_rails(fam, cell, &pat, cycles) {
+            let v: Vec<f64> = time
+                .iter()
+                .map(|&x| {
+                    let h = expected_hat(cell, &t, &active, x);
+                    if is_hat { h } else { t.vdd - h }
+                })
+                .collect();
+            tab.insert(format!("v({node})"), v);
+        }
+        for col in tab.values_mut() {
+            col[0] += 0.05;
+        }
+        tab.insert("time".into(), time);
+        let whole = track(&tab, fam, cell, &t, &pat, cycles).unwrap().unwrap();
+        let from = pat.len() as f64 * t.cycle();
+        let win = track_from(&tab, fam, cell, &t, &pat, cycles, from)
+            .unwrap()
+            .unwrap();
+        assert!(
+            whole.0 > 0.07 && track_time(&whole.1) == Some(0.0),
+            "{whole:?}"
+        );
+        assert!(
+            win.0 < 1e-3 && track_time(&win.1).unwrap() >= from,
+            "{win:?}"
+        );
+    }
+
+    #[test]
     fn track_location_time() {
         assert_eq!(
             track_time("q0h = 0.0302 V (expected 0.0000 V) at 0e0 s"),

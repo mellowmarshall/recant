@@ -11,20 +11,24 @@
 //! static), only symbol 1 is built: the generator is a ring of [`STAGES`]
 //! S2LAL latch pairs, one per phase (20 transistors each), with no input:
 //! it starts from the DC operating point holding the pulses. Each `Š_j`
-//! drives [`SHARE`] gates' helper clamps (ZF009: one helper per phase
-//! shared by up to about 10 gates), loaded as the clamp gates of that many
-//! 2LAL buffers ([`clamp_gates`]); its active-high rail drives only the
-//! ring's own stages. The energy of the generator (its clocks and the
+//! drives [`SHARE`] gates' helper clamps, loaded as the clamp gates of
+//! that many 2LAL buffers ([`clamp_gates`]); its active-high rail drives
+//! only the ring's own stages. The sharing factor is ZF009's ("shared by
+//! up to about 10 gates"), not the result of a load analysis here; the
+//! helper's tracking error grows with the load and the clock rate, so the
+//! report also runs 2-fin generator devices ([`FINS`]). The energy of the generator (its clocks and the
 //! supply) per cycle, divided by the [`STAGES`] × [`SHARE`] gates it
 //! serves, is what one gate's helper costs per operation; the ideal
 //! helpers of the cell bench deliver and take back the clamp gate charge
 //! with no loss of their own.
 //!
 //! **Data drivers.** In a pipeline a cell's input is the output of a
-//! 2LAL latch pair one phase earlier. Its cost is bounded by the measured
-//! latch pair of the #16 sweep (the forward/reverse pair with ideal
-//! neighbours, at the pick, TT 25 °C), per input
-//! ([`crate::lal2_ring_report`]).
+//! 2LAL latch pair one phase earlier. Its cost is estimated (not bounded:
+//! a ring stage, whose neighbours are real, costs more than the pair with
+//! ideal neighbours) by the measured latch pair of the #16 sweep at the
+//! pick, TT 25 °C, per driven input. It applies only where the driving
+//! latch is not already counted as a stage of the datapath, so that no
+//! stage is counted twice ([`crate::lal2_clampgen_report`]).
 
 use crate::clocks::{self, TICKS, Timing};
 use crate::devices::Pair;
@@ -41,6 +45,9 @@ pub const STAGES: usize = TICKS;
 
 /// Gates sharing one helper (ZF009: "shared by up to about 10 gates").
 pub const SHARE: usize = 10;
+
+/// Generator device fins run by the report: the datapath's 1 fin, and 2.
+pub const FINS: [u32; 2] = [1, 2];
 
 /// Cycles measured after the first.
 pub const HOLD: usize = 4;
@@ -157,18 +164,23 @@ impl Generator {
     }
 }
 
-/// Run the generator at `t` with each helper loaded by [`SHARE`] buffers'
-/// clamp gates of `gate_cap` each.
+/// Run the generator of `fins`-fin devices at `t`, each helper loaded by
+/// `share` buffers' clamp gates (of the 1-fin datapath `pair`, `gate_cap`
+/// each; [`SHARE`] in the report, 0 for the unloaded check).
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     tools: &crate::deck::Tools,
     pair: &Pair,
     temp: f64,
     gate_cap: f64,
     t: &Timing,
+    fins: u32,
+    share: usize,
 ) -> Result<Generator, String> {
     let cycles = 1 + HOLD;
     let tstop = cycles as f64 * t.cycle();
-    let load = (SHARE * clamp_gates(pair)) as f64 * gate_cap;
+    let load = (share * clamp_gates(pair)) as f64 * gate_cap;
+    let pair = &pair.with_nfin(fins);
     let mut vecs = vec!["v(vdd)".to_string(), "i(vdd)".to_string()];
     for i in 0..TICKS {
         let ph = clocks::hat(i);

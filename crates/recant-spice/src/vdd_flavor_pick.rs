@@ -286,6 +286,7 @@ mod tests {
                     timing: Timing::new(vdd, ramp),
                     outcome: Some(outcome(e, sw)),
                     window: None,
+                    rule: None,
                     error: None,
                 });
             }
@@ -378,6 +379,7 @@ mod tests {
             timing: Timing::new(0.6, 1e-7),
             outcome: Some(o),
             window: None,
+            rule: None,
             error: None,
         };
         assert!((used(Some(&run)) - 0.5).abs() < 1e-12);

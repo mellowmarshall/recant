@@ -399,7 +399,7 @@ fn latch_pair(out: &mut String, r: &Results) {
     let ramp = LATCH_RAMP;
     let _ = writeln!(
         out,
-        "## Clocked latch pair at {} (ramp {} ns): the retention proxy\n\nOne 2LAL latch pair (the forward/reverse pair of #269) clocked at the slowest clock with **ideal neighbours**: its stored symbol is valid in ticks 1–5 of each cycle and the ideal drivers write its inputs again every cycle, so the bit lives in the drivers, not in the pair. A real 2LAL store is a recirculating ring of such stages; its cost per bit is a multiple of this pair's, plus the stages that regenerate the bit. That ring is not measured (open). Entry: energy per cycle at TT 25 °C (aJ) / worst over the grid's pairs (aJ) / margin used over the grid's pairs, `window / whole run`.\n",
+        "## Clocked latch pair at {} (ramp {} ns): the retention proxy\n\nOne 2LAL latch pair (the forward/reverse pair of #269) clocked at the slowest clock with **ideal neighbours**: its stored symbol is valid in ticks 1–5 of each cycle and the ideal drivers write its inputs again every cycle, so the bit lives in the drivers, not in the pair. A real 2LAL store is a recirculating ring of such stages, measured in #274 (`recant-s2lal --ring`, `lal2_ring.rs`). Entry: energy per cycle at TT 25 °C (aJ) / worst over the grid's pairs (aJ) / margin used over the grid's pairs, `window / whole run`.\n",
         mhz(ramp),
         ns(ramp)
     );

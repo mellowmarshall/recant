@@ -13,13 +13,14 @@
 
 use std::fmt::Write;
 
-use crate::clocks::Shape;
+use crate::asap7::Flavor;
+use crate::clocks::{Shape, Timing};
 use crate::lal2_report::{aj, header};
-use crate::s2lal::Cell;
+use crate::s2lal::{ACT, Cell};
 use crate::vdd_flavor::Cond;
 use crate::vdd_flavor_candidates::{HARMONIC_ORDER, harmonic_banks};
 use crate::vdd_flavor_pick::{self as pick, DATAPATH_CELLS, MARGIN, PICK_RAMPS, Pick};
-use crate::vdd_flavor_report::{both_at, mhz, pct, step_mv};
+use crate::vdd_flavor_report::{mhz, pct, step_mv};
 use crate::vdd_flavor_results::Results;
 
 /// The pick of the rule at `ramp` with clock `shape` (`None`: no point
@@ -65,6 +66,59 @@ pub fn verdict(r: &Results, shape: &Shape, p: &Pick, ramp: f64) -> &'static str 
     if missing { "incomplete" } else { "no" }
 }
 
+/// The margin used by `cells` over `conds` at (`f`, `vdd`, `ramp`) with
+/// clock `shape`, accounting for runs not made (see [`report`]).
+fn entry(
+    r: &Results,
+    shape: &Shape,
+    cells: &[Cell],
+    conds: &[Cond],
+    f: Flavor,
+    vdd: f64,
+    ramp: f64,
+) -> String {
+    let t = pick::clocks(vdd, ramp, shape);
+    let runs: Vec<_> = cells
+        .iter()
+        .flat_map(|&c| conds.iter().map(move |&k| (c, k)))
+        .map(|(c, k)| r.run_with(c, f, k, &t))
+        .collect();
+    let missing = runs.iter().filter(|x| x.is_none()).count();
+    if missing == runs.len() {
+        return "not run".into();
+    }
+    let worst = runs
+        .iter()
+        .flatten()
+        .map(|x| pick::used(Some(x)))
+        .fold(0.0, f64::max);
+    match (pct(worst), missing) {
+        (w, 0) => w,
+        (w, _) if w == "fail" => w,
+        (w, m) => format!("{w} ({m} not run)"),
+    }
+}
+
+/// The worst adiabatic rule over the runs of the datapath cells with
+/// clocks `t` at flavor `f` (% of Vdd), `—` if none measured it.
+fn rule_worst(r: &Results, t: &Timing, f: Flavor) -> String {
+    let v: Vec<f64> = DATAPATH_CELLS
+        .iter()
+        .flat_map(|&c| Cond::all().into_iter().map(move |k| (c, k)))
+        .filter_map(|(c, k)| r.run_with(c, f, k, t)?.rule)
+        .collect();
+    if v.is_empty() {
+        "—".into()
+    } else {
+        format!("{:.1}", 100.0 * v.iter().fold(0.0f64, |a, b| a.max(*b)))
+    }
+}
+
+/// The clock's level at the start of its rising tick, fraction of `Vdd`.
+pub fn edge_level(t: &Timing) -> f64 {
+    t.hat_at(ACT, ACT as f64 * t.tick()) / t.vdd
+}
+
 /// The shapes of the check: the trapezoid, then each bank.
 fn shapes() -> Vec<Shape> {
     let mut v = vec![Shape::Trapezoid];
@@ -86,17 +140,21 @@ pub fn report(out: &mut String, r: &Results) {
     let labels: Vec<String> = banks.iter().map(Shape::label).collect();
     let _ = writeln!(
         out,
-        "## Harmonic-clock margins at the picks (#274)\n\nThe datapath picks re-checked under the same rule with the harmonic clocks of #269 (order {HARMONIC_ORDER}: {}) in place of the trapezoid: every datapath cell within {:.0}% of the bench tolerances over the measurement window at all {} corner × temperature pairs, and within the plain tolerances {} mV lower. If a pick fails with a bank, the rule goes on through the grid's candidates with that bank. Margins in %, `window / whole run`; `fail` beyond the plain tolerance or not run (the rule stops a point's runs at the first one beyond its limit); `incomplete`: runs missing and none beyond its limit yet.\n",
+        "## Harmonic-clock margins at the picks (#274)\n\nThe datapath picks re-checked under the same rule with the harmonic clocks of #269 (order {HARMONIC_ORDER}: {}) in place of the trapezoid: every datapath cell within {:.0}% of the bench tolerances over the measurement window at all {} corner × temperature pairs, and within the plain tolerances {} mV lower. If a pick fails with a bank, the rule goes on through the grid's candidates with that bank. The tracking check follows each bank's own edges (the clock over its whole pulse). Margins: the worst over the 15 pairs over the measurement window, % of the tolerances; `fail` beyond the plain tolerance; `not run` where no run was made (the rule's search stops a candidate's runs at the first one beyond its limit; the trapezoid pick's whole set is run); `(k not run)` where some were not. **Edge level:** the bank's clock at the start of its rising tick, % of Vdd (0 for the trapezoid): a clock-spec item for #269. **Adiabatic rule:** the worst distance of a driven input or helper from a rail while the clock it gates ramps (% of Vdd, over the point's runs; reported, not part of the rule). `incomplete`: runs missing and none beyond its limit yet.\n",
         labels.join(" and "),
         MARGIN * 100.0,
         Cond::all().len(),
         step_mv()
     );
-    let mut cols: Vec<String> = ["clock", "trapezoid pick", "bank", "passes"]
+    let mut cols: Vec<String> = ["clock", "trapezoid pick", "bank", "edge level %", "passes"]
         .map(String::from)
         .to_vec();
     cols.extend(DATAPATH_CELLS.map(|c| c.name().to_string()));
-    cols.extend([format!("−{} mV", step_mv()), "pick with the bank".into()]);
+    cols.extend([
+        format!("−{} mV", step_mv()),
+        "adiabatic rule".into(),
+        "pick with the bank".into(),
+    ]);
     header(out, &cols);
     let mut picks = Vec::new();
     for ramp in PICK_RAMPS {
@@ -106,17 +164,16 @@ pub fn report(out: &mut String, r: &Results) {
         picks.push((ramp, p));
         for shape in &banks {
             let t = pick::clocks(p.vdd, ramp, shape);
+            let all = Cond::all();
             let cells: Vec<String> = DATAPATH_CELLS
                 .iter()
-                .map(|&c| both_at(r, &[c], &Cond::all(), p.flavor, &t))
+                .map(|&c| entry(r, shape, &[c], &all, p.flavor, p.vdd, ramp))
                 .collect();
             let droop = pick::below(p.vdd).map_or("—".into(), |v| {
-                let u = DATAPATH_CELLS
-                    .iter()
-                    .map(|&c| pick::worst_used(r, shape, c, &Cond::all(), p.flavor, v, ramp))
-                    .fold(0.0, f64::max);
-                pct(u)
+                entry(r, shape, &DATAPATH_CELLS, &all, p.flavor, v, ramp)
             });
+            let rule = rule_worst(r, &t, p.flavor);
+            let edge = edge_level(&t);
             let v = verdict(r, shape, &p, ramp);
             let with = match pick_with(r, shape, ramp) {
                 Some(q) => format!("{} ({} aJ)", point(&q), aj(q.energy)),
@@ -125,10 +182,11 @@ pub fn report(out: &mut String, r: &Results) {
             };
             let _ = writeln!(
                 out,
-                "| {} | {} | {} | {} | {} | {droop} | {with} |",
+                "| {} | {} | {} | {:.1} | {} | {} | {droop} | {rule} | {with} |",
                 mhz(ramp),
                 point(&p),
                 shape.label(),
+                edge * 100.0,
                 v,
                 cells.join(" | ")
             );
@@ -201,25 +259,103 @@ fn pairs_table(out: &mut String, r: &Results, banks: &[Shape], ramp: f64, p: &Pi
         let mut row = Vec::new();
         for s in banks {
             for &cell in &DATAPATH_CELLS {
-                row.push(pct(pick::worst_used(
-                    r,
-                    s,
-                    cell,
-                    &[c],
-                    p.flavor,
-                    p.vdd,
-                    ramp,
-                )));
+                row.push(entry(r, s, &[cell], &[c], p.flavor, p.vdd, ramp));
             }
             row.push(pick::below(p.vdd).map_or("—".into(), |v| {
-                let u = DATAPATH_CELLS
-                    .iter()
-                    .map(|&cell| pick::worst_used(r, s, cell, &[c], p.flavor, v, ramp))
-                    .fold(0.0, f64::max);
-                pct(u)
+                entry(r, s, &DATAPATH_CELLS, &[c], p.flavor, v, ramp)
             }));
         }
         let _ = writeln!(out, "| {} | {} |", c.label(), row.join(" | "));
     }
     out.push('\n');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_runs_are_incomplete_not_failed() {
+        let r = Results::default();
+        let p = Pick {
+            flavor: Flavor::Sram,
+            vdd: 0.55,
+            energy: 1e-18,
+        };
+        let bank = Shape::Harmonic(harmonic_banks()[0]);
+        assert_eq!(verdict(&r, &bank, &p, 1e-7), "incomplete");
+        assert!(!passes(&r, &bank, &p, 1e-7) && pick_with(&r, &bank, 1e-7).is_none());
+        assert_eq!(
+            entry(
+                &r,
+                &bank,
+                &[Cell::And],
+                &Cond::all(),
+                Flavor::Sram,
+                0.55,
+                1e-7
+            ),
+            "not run"
+        );
+    }
+
+    fn run(cell: Cell, c: Cond, t: Timing, window: f64) -> crate::vdd_flavor_results::Run {
+        crate::vdd_flavor_results::Run {
+            cell,
+            flavor: Flavor::Sram,
+            cond: c,
+            timing: t,
+            outcome: Some(crate::s2lal_bench::Outcome {
+                ops: 2,
+                phases: vec![crate::energy::Flow::default(); 8],
+                data: Default::default(),
+                supply: Default::default(),
+                clamps: Default::default(),
+                swing_error: 0.0,
+                worst: String::new(),
+                track: Some((window, String::new())),
+                devices: None,
+                loads: 0.0,
+                transistors: 0,
+                points: 0,
+            }),
+            window: Some(window),
+            rule: None,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn a_bank_can_fail_at_its_droop_step_only() {
+        let bank = Shape::Harmonic(harmonic_banks()[1]);
+        let (ramp, vdd) = (1e-7, 0.55);
+        let p = Pick {
+            flavor: Flavor::Sram,
+            vdd,
+            energy: 1e-18,
+        };
+        let lo = pick::below(vdd).unwrap();
+        let mut r = Results::default();
+        for &cell in &DATAPATH_CELLS {
+            for c in Cond::all() {
+                r.runs
+                    .push(run(cell, c, pick::clocks(vdd, ramp, &bank), 0.02));
+                r.runs
+                    .push(run(cell, c, pick::clocks(lo, ramp, &bank), 0.05));
+            }
+        }
+        assert_eq!(verdict(&r, &bank, &p, ramp), "yes");
+        // one droop-step run beyond the plain tolerance: the point fails
+        let i = r
+            .runs
+            .iter()
+            .position(|x| x.timing.vdd == lo && x.cell == Cell::Cswap)
+            .unwrap();
+        r.runs[i] = run(Cell::Cswap, r.runs[i].cond, r.runs[i].timing, 0.11);
+        assert_eq!(verdict(&r, &bank, &p, ramp), "no");
+        assert!(pick_with(&r, &bank, ramp).is_none());
+        // the trapezoid knows nothing of these runs
+        assert_eq!(verdict(&r, &Shape::Trapezoid, &p, ramp), "incomplete");
+        assert!((edge_level(&Timing::new(0.5, 1e-7))).abs() < 1e-12);
+    }
 }

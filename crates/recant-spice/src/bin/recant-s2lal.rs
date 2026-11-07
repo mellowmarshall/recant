@@ -178,7 +178,8 @@ fn ring(path: &str, vf: &str, cache: &str) -> Result<bool, String> {
     let r = lal2_ring_report::picks(&tools, &mut v, &log)?;
     let ring = lal2_ring_report::run_all(&tools, &r, &mut c, &log)?;
     let gens = lal2_clampgen_report::run_all(&tools, &r, &mut c, &log)?;
-    let text = lal2_ring_report::render(&ring) + &lal2_clampgen_report::render(&r, &gens);
+    let gate = lal2_clampgen_report::per_clamp_gate(&r, &gens);
+    let text = lal2_ring_report::render(&ring, gate) + &lal2_clampgen_report::render(&r, &gens);
     std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
     Ok(ring.holds_everywhere() && gens.iter().all(|g| g.generator.is_some()))
 }

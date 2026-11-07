@@ -7,6 +7,7 @@ use std::path::Path;
 
 use crate::asap7::Flavor;
 use crate::clocks::{Shape, Timing};
+use crate::lal2_clampgen::SHARE;
 use crate::lal2_report::{aj, header};
 use crate::lal2_ring::{HOLD_CYCLES, STAGES, VALUES};
 use crate::lal2_ring_run::{self as rr, Job, RingOutcome};
@@ -31,6 +32,8 @@ pub struct Retention {
     pub proxy: Option<f64>,
     /// The ring runs.
     pub runs: Vec<(Job, RingOutcome)>,
+    /// Helper clamp gates per held bit.
+    pub clamp_gates: usize,
 }
 
 impl Retention {
@@ -49,11 +52,23 @@ impl Retention {
             .all(|c| self.at(c).is_some_and(RingOutcome::holds))
     }
 
-    fn short(&self, settle: bool) -> Option<&RingOutcome> {
+    fn short(&self, c: Cond, settle: bool) -> Option<&RingOutcome> {
         self.runs
             .iter()
-            .find(|(j, _)| j.0 == Cond::TYPICAL && j.3 == SETTLE_CYCLES && j.4 == settle)
+            .find(|(j, _)| j.0 == c && j.3 == SETTLE_CYCLES && j.4 == settle)
             .map(|x| &x.1)
+    }
+
+    /// The settling correction at `c`: the short run's energy per bit per
+    /// cycle with the settling source over that without.
+    pub fn correction(&self, c: Cond) -> Option<f64> {
+        Some(self.short(c, true)?.per_bit_cycle() / self.short(c, false)?.per_bit_cycle())
+    }
+
+    /// The full run's energy per bit per cycle at `c` with the settling
+    /// correction measured there, joules.
+    pub fn settled(&self, c: Cond) -> Option<f64> {
+        Some(self.at(c)?.per_bit_cycle() * self.correction(c)?)
     }
 }
 
@@ -86,10 +101,12 @@ pub fn run_all(
         &rr::jobs(p.vdd, LATCH_RAMP, SETTLE_CYCLES),
         log,
     )?;
+    let b = crate::vdd_flavor::bench(tools, cache, p.flavor, Cond::TYPICAL)?;
     Ok(Retention {
         pick: p,
         proxy,
         runs,
+        clamp_gates: crate::lal2_ring::clamp_gates_per_bit(&b.setup.pair),
     })
 }
 
@@ -97,8 +114,9 @@ fn flavor_point(f: Flavor, vdd: f64) -> String {
     format!("{} {vdd:.2} V", f.lib())
 }
 
-/// The report section.
-pub fn render(x: &Retention) -> String {
+/// The report section; `gate` is the helper generator's energy per clamp
+/// gate per cycle at the pick ([`crate::lal2_clampgen_report::per_clamp_gate`]).
+pub fn render(x: &Retention, gate: Option<f64>) -> String {
     let mut out = String::new();
     let p = &x.pick;
     let point = flavor_point(p.flavor, p.vdd);
@@ -110,18 +128,32 @@ pub fn render(x: &Retention) -> String {
         .into_iter()
         .filter(|&c| x.at(c).is_some_and(RingOutcome::holds))
         .count();
+    let settled = x.settled(Cond::TYPICAL);
+    let stage_ratio = match (settled, x.proxy) {
+        (Some(s), Some(q)) => format!("{:.2}", s / STAGES as f64 / q),
+        _ => "—".into(),
+    };
+    let gen_bit = gate.map(|g| g * x.clamp_gates as f64);
+    let total = settled.zip(gen_bit).map(|(s, g)| s + g);
+    let t = Timing::new(p.vdd, LATCH_RAMP);
+    let pw = |e: f64| format!("{:.1}", e / t.cycle() * 1e12);
     let _ = writeln!(
         out,
-        "## 2LAL retention ring (#274)\n\nA recirculating 2LAL ring of {STAGES} latch-pair stages (one per phase: the bit returns to the first stage every cycle) at the #16 retention pick, {point} at {} (trapezoid, ramp {:e} s), written once through a one-cycle write port and then free-running for {HOLD_CYCLES} cycles, no ideal driver after the write. Two rings per deck, written {} and {}, share the clocks.\n\n**Energy per held bit per cycle at TT 25 °C: {e} aJ ({per_stage} aJ per stage); the clocked latch pair (the #16 proxy, ideal neighbours) at the same point: {proxy} aJ per cycle. Holds both values at {held} of {} corner × temperature pairs.**\n",
+        "## 2LAL retention ring (#274)\n\nA recirculating 2LAL ring of {STAGES} latch-pair stages (one per phase: the bit returns to the first stage every cycle) at the #16 retention pick, {point} at {} (trapezoid, ramp {:e} s), written once through a one-cycle write port and then free-running for {HOLD_CYCLES} cycles, no ideal driver after the write. Two rings per deck, written {} and {}, share the clocks.\n\n**Holds both values at {held} of {} corner × temperature pairs. Energy per held bit per cycle at TT 25 °C: {e} aJ ({per_stage} aJ per stage) without the corner-settling source; {} aJ with the settling correction measured at TT 25 °C. Settled against settled, a ring stage costs {stage_ratio}× the clocked latch pair (the #16 proxy, {proxy} aJ per cycle). With the real helper generator ({} helper clamp gates per bit, {} aJ per bit per cycle at {SHARE} gates per helper): {} aJ per bit per cycle, {} pW per held bit at TT 25 °C.**\n",
         mhz(LATCH_RAMP),
         LATCH_RAMP,
         VALUES[0] as u8,
         VALUES[1] as u8,
-        Cond::all().len()
+        Cond::all().len(),
+        settled.map_or("—".into(), aj),
+        x.clamp_gates,
+        gen_bit.map_or("—".into(), aj),
+        total.map_or("—".into(), aj),
+        total.map_or("—".into(), pw),
     );
     let _ = writeln!(
         out,
-        "Per pair: energy per held bit per cycle and per stage (aJ), the sources' net energy per bit per cycle (aJ: clocks / helper clamps / supply / write port), the margin used by the bit checks of the ring written 0 and 1 (% of the bench tolerances, every cycle from the first after the write; `fail` beyond them; within {:.0}% is the #16 margin), and the worst deviation of a ring wire at `t = 0` from the old value (% of Vdd: the operating point held the old value).\n",
+        "Per pair: energy per held bit per cycle and per stage (aJ, without the settling source), the sources' net energy per bit per cycle (aJ: clocks / helper clamps / supply / write port), the margin used by the bit checks of the ring written 0 and 1 (% of the bench tolerances: swing at the sample times, tracking, and the adiabatic rule on every buffer input; every cycle from the first after the write; `fail` beyond them; within {:.0}% is the #16 margin), and the worst deviation of a ring wire at `t = 0` from the old value (% of Vdd: the operating point held the old value, so the ring was written).\n",
         MARGIN * 100.0
     );
     header(
@@ -161,26 +193,51 @@ pub fn render(x: &Retention) -> String {
         );
     }
     out.push('\n');
-    if let (Some(a), Some(b)) = (x.short(false), x.short(true)) {
-        let (ea, eb) = (a.per_bit_cycle(), b.per_bit_cycle());
-        let _ = writeln!(
-            out,
-            "**Step check** (TT 25 °C, {SETTLE_CYCLES} cycles after the write): {} aJ per bit per cycle without the cell bench's corner-settling source, {} aJ with it ({:+.2}%).\n",
-            aj(ea),
-            aj(eb),
-            100.0 * (ea - eb) / eb
-        );
-    }
-    let t = Timing::new(p.vdd, LATCH_RAMP);
     let _ = writeln!(
         out,
-        "Tier 0 cost of a parked bit at this point: {} aJ per cycle × {:.0} cycles per second = {} pW per bit (TT 25 °C).\n",
-        e,
-        1.0 / t.cycle(),
-        typ.map_or("—".into(), |o| format!(
-            "{:.2}",
-            o.per_bit_cycle() / t.cycle() * 1e12
-        ))
+        "### Settling correction\n\nThe 100-cycle runs leave out the cell bench's corner-settling source (it would add about 75 steps per corner). At {} pairs a {SETTLE_CYCLES}-cycle run with and without it gives the correction (with / without), applied to the full run there; the other {} pairs are not settled.\n",
+        rr::SETTLE_CONDS.len(),
+        Cond::all().len() - rr::SETTLE_CONDS.len()
+    );
+    header(
+        &mut out,
+        &[
+            "condition",
+            "without (short)",
+            "with (short)",
+            "correction",
+            "full run settled",
+        ]
+        .map(String::from),
+    );
+    for c in rr::SETTLE_CONDS {
+        let f = |b: bool| x.short(c, b).map_or("—".into(), |o| aj(o.per_bit_cycle()));
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} | {} | {} |",
+            c.label(),
+            f(false),
+            f(true),
+            x.correction(c)
+                .map_or("—".into(), |k| format!("{:+.1}%", 100.0 * (k - 1.0))),
+            x.settled(c).map_or("—".into(), aj)
+        );
+    }
+    out.push('\n');
+    let _ = writeln!(
+        out,
+        "### Parking in 2LAL (against #2's tiers)\n\n#2 §4.2's Tier 0 is null parking: idle signals sit at their null and only the activity factor α falls; live data is Tier 1 (park at the peak). 2LAL has no null and α = 1 (every wire pair pulses every cycle), so there is no Tier 0 equivalent; the ring replaces Tier 1 for a live bit, at the cost above ({} pW per held bit at TT 25 °C, generator included). The ring's energy at 1 MHz is mostly leakage (it grows with temperature as leakage does: {} aJ at TT −40 °C, {} aJ at TT 125 °C), so a slower retention clock lowers the cost per bit per second little. Datapath stages behind a parked bit still cost their clocked energy; that is close to their leakage only at the 1 MHz clock. Stopping a domain's clocks and helpers at the low level and restarting it (both wires at 0, so every pass PMOS conducts) is not simulated.\n",
+        total.map_or("—".into(), pw),
+        x.at(Cond {
+            corner: "TT",
+            temp: -40.0
+        })
+        .map_or("—".into(), |o| aj(o.per_bit_cycle())),
+        x.at(Cond {
+            corner: "TT",
+            temp: 125.0
+        })
+        .map_or("—".into(), |o| aj(o.per_bit_cycle())),
     );
     out
 }

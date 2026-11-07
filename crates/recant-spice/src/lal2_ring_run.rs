@@ -26,16 +26,12 @@ use crate::deck::Tools;
 use crate::devices::Pair;
 use crate::energy::{self, Flow, Table};
 use crate::lal2_ring::{self as ring, HOLD_CYCLES, VALUES};
-use crate::s2lal_bench::{SWING_TOL, TRACK_TOL};
+use crate::s2lal_bench::{STEPS_PER_RAMP, SWING_TOL, TRACK_TOL};
 use crate::s2lal_cache::Cache;
 use crate::s2lal_checks::{self, TRACK_SAMPLES};
 use crate::s2lal_tran::{col, source_flow, transient};
 use crate::vdd_flavor::{self as vf, Cond};
 use crate::vdd_flavor_runs::{Log, WORKERS};
-
-/// Simulator steps per ramp: the cell bench's
-/// ([`crate::s2lal_bench::STEPS_PER_RAMP`]); the flats get the same step.
-pub const STEPS_PER_RAMP: f64 = crate::s2lal_bench::STEPS_PER_RAMP;
 
 /// One ring run.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,9 +80,10 @@ impl RingOutcome {
         (self.swing[k].max(self.rule[k]) / SWING_TOL).max(self.track[k] / TRACK_TOL)
     }
 
-    /// Whether both rings held their bits within the tolerances.
+    /// Whether the operating point held the old value (so the write
+    /// replaced it) and both rings held their bits within the tolerances.
     pub fn holds(&self) -> bool {
-        (0..VALUES.len()).all(|k| self.used(k) <= 1.0)
+        self.start <= SWING_TOL && (0..VALUES.len()).all(|k| self.used(k) <= 1.0)
     }
 
     fn to_numbers(self) -> Vec<f64> {
@@ -124,7 +121,8 @@ impl RingOutcome {
     }
 }
 
-/// The largest step of a ring run, seconds.
+/// The largest step of a ring run, seconds: the cell bench's
+/// [`STEPS_PER_RAMP`] per ramp, the flats with the same step.
 pub fn tmax(t: &Timing) -> f64 {
     t.ramp / STEPS_PER_RAMP
 }
@@ -206,10 +204,12 @@ fn checks(
         let rise_end = j as f64 * t.tick() + t.ramp;
         let valid = 0.5 * (rise_end + (j + 6) as f64 * t.tick());
         let rest = 0.5 * ((j + 6) as f64 * t.tick() + t.ramp + (j + 8) as f64 * t.tick());
-        for c in 1..cycles {
+        // every pulse sampled from the first cycle after the write on,
+        // including the write cycle's pulses whose samples fall there
+        for c in 0..cycles {
             for (s, high) in [(valid, on), (rest, false)] {
                 let x = c as f64 * t.cycle() + s;
-                if x <= end {
+                if x >= t.cycle() && x <= end {
                     let level = if high { t.vdd } else { 0.0 };
                     let e = (energy::interp(time, v, x) - level).abs() / t.vdd;
                     swing[k] = swing[k].max(e);
@@ -377,17 +377,34 @@ pub fn run_jobs(
     Ok(out)
 }
 
+/// The pairs of the settling check: the coldest weak corner, typical and
+/// the hottest fast corner.
+pub const SETTLE_CONDS: [Cond; 3] = [
+    Cond {
+        corner: "SS",
+        temp: -40.0,
+    },
+    Cond::TYPICAL,
+    Cond {
+        corner: "FF",
+        temp: 125.0,
+    },
+];
+
 /// The jobs of the retention check at the point (`vdd`, `ramp`): the full
-/// ring at every corner and temperature for [`HOLD_CYCLES`], and at TT
-/// 25 °C a short run with and without the settling source.
+/// ring at every corner and temperature for [`HOLD_CYCLES`], and at each
+/// pair of [`SETTLE_CONDS`] a short run with and without the settling
+/// source.
 pub fn jobs(vdd: f64, ramp: f64, settle_cycles: usize) -> Vec<Job> {
     let t = Timing::new(vdd, ramp);
     let mut v: Vec<Job> = Cond::all()
         .into_iter()
         .map(|c| (c, t, ring::STAGES, HOLD_CYCLES, false))
         .collect();
-    for settle in [false, true] {
-        v.push((Cond::TYPICAL, t, ring::STAGES, settle_cycles, settle));
+    for c in SETTLE_CONDS {
+        for settle in [false, true] {
+            v.push((c, t, ring::STAGES, settle_cycles, settle));
+        }
     }
     v
 }
@@ -432,7 +449,52 @@ mod tests {
             "ring SRAM TT 25 0.55 1e-7 8 100"
         );
         let j = jobs(0.55, 1e-7, 6);
-        assert_eq!(j.len(), Cond::all().len() + 2);
+        assert_eq!(j.len(), Cond::all().len() + 2 * SETTLE_CONDS.len());
         assert!(j.iter().all(|x| x.2 == ring::STAGES));
+    }
+
+    #[test]
+    fn checks_catch_a_lost_bit_at_cycle_1_stage_5() {
+        // the expected waveforms of both rings over the write cycle and two
+        // more, then ring 0's bit dropped at stage 5 for cycle 1 only
+        let t = Timing::new(0.55, 1e-7);
+        let cycles = 3;
+        let end = cycles as f64 * t.cycle();
+        let n = cycles * TICKS * 40;
+        let time: Vec<f64> = (0..=n).map(|k| k as f64 * end / n as f64).collect();
+        let mut tab = Table::new();
+        for (k, j, l, node) in ring::signal_wires(ring::STAGES) {
+            let v: Vec<f64> = time
+                .iter()
+                .map(|&x| {
+                    let lost = k == 0 && j == 5 && (l == 1) == VALUES[0];
+                    let in_cycle_1 = (t.cycle()..2.0 * t.cycle()).contains(&x);
+                    if lost && in_cycle_1 {
+                        0.0
+                    } else {
+                        ring::expected(&t, j, VALUES[k], l, cycles, x)
+                    }
+                })
+                .collect();
+            tab.insert(format!("v({node})"), v);
+        }
+        tab.insert("time".into(), time);
+        let (swing, track, start) = checks(&tab, &t, ring::STAGES, cycles).unwrap();
+        assert!(swing[0] > 0.9 && track[0] > 0.9, "{swing:?} {track:?}");
+        assert!(swing[1] < 1e-9 && track[1] < 1e-9 && start < 1e-9);
+        // the operating point must hold the old value
+        let o = RingOutcome {
+            cycles: 2,
+            clocks: Flow::default(),
+            clamps: Flow::default(),
+            supply: Flow::default(),
+            write: Flow::default(),
+            swing: [0.0; 2],
+            track: [0.0; 2],
+            rule: [0.0; 2],
+            start: 0.5,
+            points: 1,
+        };
+        assert!(!o.holds() && RingOutcome { start: 0.0, ..o }.holds());
     }
 }

@@ -14,7 +14,9 @@
 //! same rule and candidate stage once per bank of [`harmonic_banks`] (the
 //! N = 9 banks of #269, plain and Lanczos-windowed), starting from the
 //! trapezoid grid's rank order, so a pick that fails with a bank is
-//! replaced by the next point that passes with it.
+//! replaced by the next point that passes with it; the trapezoid pick's
+//! whole run set (every cell, condition and the droop step) is run first
+//! with each bank, with no early stop.
 //!
 //! [`Selection`] splits the work across processes: the grid by flavor,
 //! then the candidates by clock (each clock's choices depend only on the
@@ -248,9 +250,34 @@ pub fn run_all(
             continue;
         };
         leak(tools, cache, &mut r, Cell::Buffer, p)?;
-        for bank in harmonic_banks() {
-            let shape = Shape::Harmonic(bank);
-            candidates(tools, cache, &mut r, &shape, cells, ramp, cswap, log)?;
+        // with each bank, the trapezoid pick's whole run set first (every
+        // cell and condition: the point for both banks, then the droop
+        // step for both, no early stop), so each bank's verdict on it rests
+        // on runs made; then the rule's search
+        let full: &[Cell] = if cswap {
+            cells
+        } else {
+            &cells[..cells.len() - 1]
+        };
+        let shapes = harmonic_banks().map(Shape::Harmonic);
+        for v in [Some(p.vdd), pick::below(p.vdd)].into_iter().flatten() {
+            for shape in &shapes {
+                let t = |v: f64| pick::clocks(v, ramp, shape);
+                fill(
+                    tools,
+                    cache,
+                    &mut r,
+                    p.flavor,
+                    &[v],
+                    &Cond::all(),
+                    full,
+                    &t,
+                    log,
+                )?;
+            }
+        }
+        for shape in &shapes {
+            candidates(tools, cache, &mut r, shape, cells, ramp, cswap, log)?;
         }
     }
     if ramps.contains(&LATCH_RAMP)
@@ -305,6 +332,7 @@ mod tests {
             timing: Timing::new(0.65, 1e-9),
             outcome: Some(o(sw)),
             window: Some(0.0),
+            rule: None,
             error: None,
         };
         let trap = Shape::Trapezoid;

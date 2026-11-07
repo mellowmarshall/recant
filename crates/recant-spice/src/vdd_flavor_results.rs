@@ -26,6 +26,10 @@ pub struct Run {
     /// The tracking deviation over the measurement window (the bench's
     /// second pass; see [`crate::vdd_flavor_runs`]), fraction of `Vdd`.
     pub window: Option<f64>,
+    /// The adiabatic rule over the window
+    /// ([`crate::s2lal_checks::adiabatic_rule`], fraction of `Vdd`; issue
+    /// #274), where measured.
+    pub rule: Option<f64>,
     /// Why the run could not finish (a tool error, not a functional
     /// result).
     pub error: Option<String>,

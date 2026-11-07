@@ -42,29 +42,29 @@
 //! per corner for 100 cycles); a short run at TT 25 °C with and without it
 //! measures the difference ([`crate::lal2_ring_run::jobs`]).
 //!
-//! # Parking 2LAL against #2's Tier 0
+//! # Parking 2LAL against #2's tiers
 //!
-//! #2's Tier 0 parks a quiet datapath by holding every signal at its null
-//! (NullZero) with the clocks stopped: no stored charge, no clock
-//! energy. 2LAL has no null: a signal always carries a value as a pulse
-//! on one of its two wires, and a stage's output is only valid while its
-//! clocks run, so nothing holds a bit with the clocks stopped. The 2LAL
-//! scheme here is:
+//! #2 §4.2's Tier 0 is null parking: a quiet signal sits at its null and
+//! only the activity factor α falls; live data is Tier 1, parked at the
+//! clock's peak. 2LAL has no null: every signal carries a value as a pulse
+//! on one of its two wires every cycle (α = 1), and a stage's output is
+//! only valid while its clocks run. So 2LAL has no Tier 0 equivalent, and
+//! the retention ring replaces Tier 1 for a live bit:
 //!
-//! - **What holds the bit:** a retention ring per bit. On parking, each
-//!   live value is moved into a ring by a one-cycle write as above (a
-//!   swap: the ring's old value leaves on the other port, so parking stays
-//!   reversible); the datapath stages behind it then carry a constant
-//!   value (any value, e.g. the last one) and cost only their clocked
-//!   leakage.
+//! - **What holds the bit:** a ring per live bit, entered by a one-cycle
+//!   write as above (a swap: the ring's old value leaves on the other port,
+//!   so parking stays reversible).
 //! - **What the clocks do:** the 8 phases keep running at the retention
-//!   clock (the 1 MHz pick of #16, SRAM 0.55 V) for the rings; a
-//!   datapath domain that holds no live value can have its clocks and its
-//!   helper clamps stopped at the low level (all its wires rest at 0, every
-//!   node is held by the clamps `č`, which are high in the rest phase).
-//!   Restarting that domain needs one write per live input from the rings.
-//! - **Tier 0's cost** is then the rings' energy per held bit per cycle
-//!   ([`crate::lal2_ring_run`]) times the retention clock, not zero.
+//!   clock (the 1 MHz pick of #16) for the rings and their helper
+//!   generator ([`crate::lal2_clampgen`]). Datapath stages behind a parked
+//!   bit still cost their clocked energy, which is close to their leakage
+//!   only at that slow clock. Stopping a domain's clocks and helpers at the
+//!   low level, and restarting it (with both wires of a signal at 0 every
+//!   pass PMOS conducts), is **not simulated**.
+//! - **The cost** is the ring's energy per held bit per cycle plus its
+//!   helpers' generator, times the retention clock
+//!   ([`crate::lal2_ring_report`]). At 1 MHz that energy is mostly leakage,
+//!   so a slower retention clock lowers the cost per bit per second little.
 
 use crate::clocks::{TICKS, Timing};
 use crate::devices::Pair;
@@ -126,27 +126,58 @@ fn link(k: usize) -> [String; 2] {
     [format!("r{k}in_"), format!("r{k}out_")]
 }
 
+/// The helper clamp gates per held bit (devices gated by a helper `č`),
+/// counted on the netlist: what a real helper generator must drive.
+pub fn clamp_gates_per_bit(pair: &Pair) -> usize {
+    let n = netlist(pair, STAGES);
+    let cl: Vec<String> = (0..TICKS).map(lal2::clamp).collect();
+    n.devices().iter().filter(|d| cl.contains(&d[1])).count() / VALUES.len()
+}
+
+/// What drives a ring buffer's input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feed {
+    /// Stage `j`'s signal.
+    Stage(usize),
+    /// The link input of `F_0` (its driver in the write cycle, then
+    /// `S_{n−1}`).
+    In,
+    /// The link input of `R_{n−1}` (its driver, then `S_0`).
+    Out,
+}
+
+/// The inputs of stage `j` of a ring of `stages` stages and the phases of
+/// the clocks they gate: `F_j` reads `S_{j−1}` (the link input for `j =
+/// 0`) on `φ_j`, `R_j` reads `S_{j+1}` (the link output for the last
+/// stage) on `φ_{j+2}`. The one place the ring's wiring is stated.
+pub fn feeds(stages: usize, j: usize) -> [(Feed, usize); 2] {
+    let prev = if j == 0 { Feed::In } else { Feed::Stage(j - 1) };
+    let next = if j + 1 == stages {
+        Feed::Out
+    } else {
+        Feed::Stage(j + 1)
+    };
+    [(prev, j), (next, j + 2)]
+}
+
+fn feed_base(k: usize, f: Feed) -> String {
+    match f {
+        Feed::Stage(i) => signal(k, i),
+        Feed::In => link(k)[0].clone(),
+        Feed::Out => link(k)[1].clone(),
+    }
+}
+
 /// Every buffer input wire of the rings and the phase of the clock it
-/// gates: `(ring, node, phase)` (`F_j`: `S_{j−1}` or the link input on
-/// `φ_j`; `R_j`: `S_{j+1}` or the link output on `φ_{j+2}`).
+/// gates: `(ring, node, phase)` ([`feeds`]).
 pub fn inputs(stages: usize) -> Vec<(usize, String, usize)> {
     let mut v = Vec::new();
     for k in 0..VALUES.len() {
-        let [inp, out] = link(k);
         for j in 0..stages {
-            let prev = if j == 0 {
-                inp.clone()
-            } else {
-                signal(k, j - 1)
-            };
-            let next = if j + 1 == stages {
-                out.clone()
-            } else {
-                signal(k, j + 1)
-            };
-            for l in 0..2u8 {
-                v.push((k, node(&prev, l), j));
-                v.push((k, node(&next, l), j + 2));
+            for (f, ph) in feeds(stages, j) {
+                for l in 0..2u8 {
+                    v.push((k, node(&feed_base(k, f), l), ph));
+                }
             }
         }
     }
@@ -161,24 +192,16 @@ pub fn netlist(pair: &Pair, stages: usize) -> Netlist {
     for k in 0..VALUES.len() {
         let [inp, out] = link(k);
         for j in 0..stages {
-            let prev = if j == 0 {
-                inp.clone()
-            } else {
-                signal(k, j - 1)
-            };
-            let next = if j + 1 == stages {
-                out.clone()
-            } else {
-                signal(k, j + 1)
-            };
+            let [(fin, fph), (rin, rph)] = feeds(stages, j);
+            let (prev, next) = (feed_base(k, fin), feed_base(k, rin));
             let (f, v) = (format!("r{k}f{j}_"), format!("r{k}v{j}_"));
             for l in 0..2u8 {
                 let s = Rails::of(&signal(k, j), l);
                 let (rf, rv) = (Rails::of(&f, l), Rails::of(&v, l));
-                n.buffer(j, &fam.control(&prev, l), &rf);
-                n.enable(&Rails::clock(j + TICKS - 1), &rf, &s);
-                n.buffer(j + 2, &fam.control(&next, l), &rv);
-                n.enable(&Rails::clock(j + 3), &rv, &s);
+                n.buffer(fph, &fam.control(&prev, l), &rf);
+                n.enable(&Rails::clock(fph + TICKS - 1), &rf, &s);
+                n.buffer(rph, &fam.control(&next, l), &rv);
+                n.enable(&Rails::clock(rph + 1), &rv, &s);
             }
         }
         let [di, dout] = drivers(k);
@@ -294,22 +317,22 @@ pub fn nodeset(t: &Timing, stages: usize, cycles: usize) -> Vec<(String, f64)> {
     for (k, &v) in VALUES.iter().enumerate() {
         let at = |j: usize, l: u8| expected(t, j, v, l, cycles, 0.0);
         let [inp, port] = link(k);
+        let value = |f: Feed, l: u8| match f {
+            Feed::Stage(i) => at(i, l),
+            Feed::In => driver_in(t, stages, k, l, 0.0),
+            Feed::Out => driver_out(t, k, l, 0.0),
+        };
         for j in 0..stages {
+            let [(fin, fph), (rin, rph)] = feeds(stages, j);
             for l in 0..2u8 {
                 out.push((node(&signal(k, j), l), at(j, l)));
-                let prev = if j == 0 {
-                    driver_in(t, stages, k, l, 0.0)
+                let f = if value(fin, l) > half {
+                    t.hat_at(fph, 0.0)
                 } else {
-                    at(j - 1, l)
+                    0.0
                 };
-                let next = if j + 1 == stages {
-                    driver_out(t, k, l, 0.0)
-                } else {
-                    at(j + 1, l)
-                };
-                let f = if prev > half { t.hat_at(j, 0.0) } else { 0.0 };
-                let r = if next > half {
-                    t.hat_at(j + 2, 0.0)
+                let r = if value(rin, l) > half {
+                    t.hat_at(rph, 0.0)
                 } else {
                     0.0
                 };
@@ -347,6 +370,8 @@ mod tests {
         let n = netlist(&pair(), STAGES);
         // 24 per stage and 2 wires × 2 ports × 2 T-gates per ring
         assert_eq!(n.transistors(), VALUES.len() * (STAGES * 24 + 16));
+        // one helper clamp per buffer output wire: 2 buffers × 2 wires
+        assert_eq!(clamp_gates_per_bit(&pair()), STAGES * 4);
         let text = n.text();
         // F_0 reads the link node, R_7 the other one; S_7 and S_0 reach
         // them through T-gates on the complement of the write controls

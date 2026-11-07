@@ -1,4 +1,4 @@
-//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv` | `recant-s2lal --wires OUT.md VF_CACHE.tsv` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
+//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv` | `recant-s2lal --wires OUT.md VF_CACHE.tsv` | `recant-s2lal --cmos-caps OUT.tsv` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
 //!
 //! Runs the S2LAL slice-1 checks and the energy-vs-ramp sweep of issue #88
 //! (see `recant_spice::s2lal_sweep`), one ngspice run at a time, and writes
@@ -27,7 +27,9 @@
 //! generator run finishes. `--wires` runs the wire-loaded 2LAL stages of
 //! issue #17 (`recant_spice::lal2_wire_run`) at the #16 picks read from
 //! VF_CACHE.tsv (not written) and writes `recant_spice::lal2_wire_report`;
-//! it fails if a run fails. `--point`
+//! it reports the margins and fails only if a run fails (a tool error).
+//! `--cmos-caps` measures the CMOS cells' capacitance of the total k_C
+//! (`recant_spice::cmos_cap`, issue #17) into OUT.tsv. `--point`
 //! runs one cell and prints its result. Needs the tools of
 //! `scripts/spice/setup.sh` (`RECANT_TOOLS`, default in
 //! `config/tools-dir`). Exits 1 if a check fails.
@@ -47,11 +49,11 @@ use recant_spice::s2lal_sweep::{self, Bench};
 use recant_spice::vdd_flavor_candidates::{self, Selection};
 use recant_spice::wire::Rc;
 use recant_spice::{
-    lal2_clampgen_report, lal2_report, lal2_ring_report, lal2_sweep, lal2_wire_report,
-    lal2_wire_run, vdd_flavor_report, wire_nets,
+    cmos_cap, lal2_clampgen_report, lal2_report, lal2_ring_report, lal2_sweep, lal2_wire_report,
+    lal2_wire_run, vdd_flavor_report, wire_nets, wire_preset,
 };
 
-const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv | recant-s2lal --wires OUT.md VF_CACHE.tsv | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
+const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv | recant-s2lal --wires OUT.md VF_CACHE.tsv | recant-s2lal --cmos-caps OUT.tsv | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -63,6 +65,7 @@ fn main() -> ExitCode {
         }
         Some("--ring") if args.len() == 4 => ring(&args[1], &args[2], &args[3]),
         Some("--wires") if args.len() == 3 => wires(&args[1], &args[2]),
+        Some("--cmos-caps") if args.len() == 2 => cmos_caps(&args[1]),
         Some(p) if !p.starts_with('-') && args.len() <= 2 => report(p, args.get(1)),
         _ => {
             eprintln!("{USAGE}");
@@ -209,6 +212,73 @@ fn wires(path: &str, vf: &str) -> Result<bool, String> {
     let x = lal2_wire_run::run_all(&tools, &r, &mut v, &rows, &Rc::asap7(), &log)?;
     std::fs::write(path, lal2_wire_report::render(&x)?).map_err(|e| format!("{path}: {e}"))?;
     Ok(x.runs.len() == x.jobs)
+}
+
+/// The platform Liberty file (gzipped NLDM) of each CMOS cell's group.
+const CMOS_LIBERTY: [(&str, &str); 2] = [
+    ("BUFx2", "INVBUF_{f}_TT_nldm_220122"),
+    ("AND2x2", "SIMPLE_{f}_TT_nldm_211120"),
+];
+
+fn cmos_caps(path: &str) -> Result<bool, String> {
+    let t = asap7::tools_dir();
+    let r = wire_preset::tau_row(lal2_wire_report::TAU)?;
+    let shift = (r.num("dvtshift_n_v")?, r.num("dvtshift_p_v")?);
+    let (f, vdd, temp) = (
+        wire_preset::FLAVOR,
+        recant_spice::tgate_tau::VDD,
+        r.num("temp_c")?,
+    );
+    let case = asap7::Case::load(&t, f, "TT")?;
+    let tools = case.tools(shift)?;
+    let pex = format!("asap7-lib/pex_{}.sp", f.suffix());
+    let netlist = std::fs::read_to_string(t.join(&pex)).map_err(|e| format!("{pex}: {e}"))?;
+    let mut rows = Vec::new();
+    let mut libs = Vec::new();
+    for (base, group) in CMOS_LIBERTY {
+        let cell = wire_preset::cmos_cell(base, f);
+        let rel = format!(
+            "src/orfs/flow/platforms/asap7/lib/NLDM/asap7sc7p5t_{}.lib.gz",
+            group.replace("{f}", f.lib())
+        );
+        let gz = std::process::Command::new("gzip")
+            .arg("-dc")
+            .arg(t.join(&rel))
+            .output()
+            .map_err(|e| format!("gzip {rel}: {e}"))?;
+        let lib = String::from_utf8(gz.stdout).map_err(|e| format!("{rel}: {e}"))?;
+        if !gz.status.success() || !lib.contains("capacitive_load_unit (1,ff);") {
+            return Err(format!("{rel}: not a Liberty file in fF"));
+        }
+        let c_in: f64 = recant_spice::liberty::pin_capacitance(&lib, &cell, "A")
+            .and_then(|c| c.parse().ok())
+            .ok_or(format!("no pin A capacitance of {cell} in {rel}"))?;
+        let c_self = cmos_cap::measure_self(&tools.tools, &netlist, &cell, vdd, temp)?;
+        eprintln!(
+            "{cell}: C_in {c_in:.4} fF (Liberty), C_self {:.4} fF",
+            c_self * 1e15
+        );
+        rows.push(cmos_cap::row(
+            &cell,
+            f.lib(),
+            "TT",
+            temp,
+            vdd,
+            (c_in * 1e-15, c_self),
+        ));
+        libs.push(rel);
+    }
+    let head = format!(
+        "CMOS cell capacitance (issue #17), written by recant-s2lal --cmos-caps: c_in_f the pin A\n\
+         capacitance of {}; c_self_f ngspice .ac on the ASAP7 PEX cells ({pex}),\n\
+         {} TT cards with the #94 fitted shifts ({:.4} / {:.4} V)",
+        libs.join(" and "),
+        f.lib(),
+        shift.0,
+        shift.1
+    );
+    std::fs::write(path, cmos_cap::tsv(&head, &rows)).map_err(|e| format!("{path}: {e}"))?;
+    Ok(true)
 }
 
 fn report(path: &str, cache: Option<&String>) -> Result<bool, String> {

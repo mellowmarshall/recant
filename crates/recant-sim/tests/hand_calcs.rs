@@ -21,6 +21,9 @@ fn assert_close(actual: f64, expected: f64, rel: f64) {
 }
 
 /// #2 §4.1 ceiling table at α_CMOS = 0.15, k_C = 2, Q = 100 (hand arithmetic, unrounded).
+/// k_C = 2 is #2's pre-SPICE value, kept to check that record; the ASAP7
+/// node's generated k_C and stage time constant enter through
+/// `recant_sim::advantage::node_range` (#17).
 #[test]
 fn tank_limited_ceiling_table() {
     for (alpha_tank, m2, m1) in [

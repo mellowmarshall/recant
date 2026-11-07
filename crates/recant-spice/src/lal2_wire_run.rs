@@ -6,7 +6,10 @@
 //! `recant-sim`'s τ_stage preset (LVT TT, [`tgate_tau::VDD`], the fast
 //! ramp). Each run gives the energy per operation, the margin used (the
 //! #16 rule: the larger of the swing and window tracking deviations over
-//! their tolerances) and the stage lag from its clock ([`lal2_wire::lag`]).
+//! their tolerances) and the stage lag from its clock
+//! ([`lal2_wire_deck::lag`]), both read at the far end of the output wires.
+//! The wired runs carry the in-cell extracted capacitance of the #94 row at
+//! the near end; the runs without wires are the #16 bench (none).
 //! At each pick, and at the next swept supply above it, the wired cells
 //! also run at every corner and temperature, for the pick rule's margin
 //! ([`pick::MARGIN`]) with the wires: the rule's other cells (latch,
@@ -18,7 +21,8 @@ use std::sync::mpsc;
 
 use crate::asap7::Flavor;
 use crate::clocks::{Shape, Timing};
-use crate::lal2_wire::{self, Mapping, Quantile, StageLoad};
+use crate::lal2_wire::{Quantile, StageLoad};
+use crate::lal2_wire_deck;
 use crate::s2lal::Cell;
 use crate::s2lal_bench::{self, Outcome, SWING_TOL, TRACK_TOL};
 use crate::s2lal_cache::Cache;
@@ -31,6 +35,7 @@ use crate::vdd_flavor_results::Results;
 use crate::vdd_flavor_runs::window_of;
 use crate::wire::Rc;
 use crate::wire_nets::Row;
+use crate::wire_preset;
 
 /// The cells run.
 pub const CELLS: [Cell; 2] = [Cell::Buffer, Cell::And];
@@ -182,16 +187,16 @@ pub fn simulate(
     let s = &b.setup;
     let d = s2lal_bench::deck(s, cell, t, false, false);
     let d = match load {
-        Some(l) => lal2_wire::wired(&d, l)?,
+        Some(l) => lal2_wire_deck::wired(&d, l)?,
         None => d,
     };
-    let outs = lal2_wire::outputs(&d, load.is_some());
-    let extra: Vec<String> = outs.iter().map(|x| format!("v({x})")).collect();
-    let (o, tab) = s2lal_bench::run_deck_with(b.tools(), s, cell, t, &d, &extra)?;
+    let outs: Vec<String> = d.loads.keys().cloned().collect();
+    // the outputs keep their names at the far end: the bench reads them already
+    let (o, tab) = s2lal_bench::run_deck_with(b.tools(), s, cell, t, &d, &[])?;
     let w = window_of(&tab, s.family, cell, t, &d.pattern)?;
     let ops = d.pattern.len();
     let (t0, t1) = (ops as f64 * t.cycle(), 2.0 * ops as f64 * t.cycle());
-    let lag = lal2_wire::lag(&tab, t, &outs, t0, t1)?;
+    let lag = lal2_wire_deck::lag(&tab, t, &outs, t0, t1)?;
     Ok(WireRun {
         point: 0,
         cond: Cond::TYPICAL,
@@ -225,11 +230,11 @@ pub fn run_all(
             .collect();
         benches.push(b?);
     }
+    let row = wire_preset::tau_row(crate::lal2_wire_report::TAU)?;
     let mut loads = Vec::new();
     for cell in CELLS {
-        let m = Mapping::of(cell)?;
         for q in Quantile::ALL {
-            loads.push((cell, q, lal2_wire::stage_load(rows, &m, q, rc)?));
+            loads.push((cell, q, wire_preset::load(cell, q, &row, rows, rc)?));
         }
     }
     let wires = [None, Some(Quantile::Median), Some(Quantile::P90)];

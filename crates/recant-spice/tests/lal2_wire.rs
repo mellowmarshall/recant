@@ -11,13 +11,14 @@
 
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::Timing;
-use recant_spice::lal2_wire::{self, CMOS_CELLS, CPP_UM, Mapping, Quantile};
-use recant_spice::lal2_wire_report::{self as report, NETS, TAU};
+use recant_spice::lal2_wire::{self, CMOS_CELLS, CPP_UM, Quantile, WIDE_CELLS};
+use recant_spice::lal2_wire_report::{NETS, TAU};
 use recant_spice::lal2_wire_run::simulate;
 use recant_spice::s2lal::Cell;
 use recant_spice::s2lal_cache::Cache;
 use recant_spice::vdd_flavor::{self, Cond, GRID_RAMPS};
 use recant_spice::wire::{Rc, SETRC, SETRC_SOURCE};
+use recant_spice::wire_preset;
 use recant_spice::{tgate_tau, wire_nets};
 
 fn read(rel: &str) -> String {
@@ -28,6 +29,7 @@ fn read(rel: &str) -> String {
 /// The committed `setRC.tcl` is the platform file, in the Liberty units
 /// [`recant_spice::wire`] reads it in; the CMOS cells have the stated
 /// transistors in the RVT PEX netlist and the rule's width in the RVT LEF,
+/// the wide cells their stated transistors and LEF widths,
 /// whose site is one [`CPP_UM`] wide (defined in the platform's SRAM cell
 /// LEF).
 #[test]
@@ -47,7 +49,11 @@ fn platform_files_match_the_model() {
         .skip_while(|w| *w != "SIZE")
         .collect();
     assert_eq!(size[1].parse::<f64>().unwrap(), CPP_UM, "{:?}", &size[..4]);
-    for (_, name, n) in CMOS_CELLS {
+    let cells = CMOS_CELLS
+        .iter()
+        .map(|&(_, b, n)| (b, n, lal2_wire::cell_width_um(n)));
+    for (base, n, width) in cells.chain(WIDE_CELLS) {
+        let name = format!("{base}_ASAP7_75t_R");
         let sub = pex
             .split(&format!(".subckt {name} "))
             .nth(1)
@@ -63,10 +69,7 @@ fn platform_files_match_the_model() {
             .unwrap()
             .parse()
             .unwrap();
-        assert!(
-            (w - lal2_wire::cell_width_um(n)).abs() < 1e-9,
-            "{name}: {w} µm"
-        );
+        assert!((w - width).abs() < 1e-9, "{name}: {w} µm");
         println!("{name}: {k} transistors, {w} µm");
     }
 }
@@ -82,17 +85,18 @@ fn wire_lag_inside_the_preset_range() {
     let t = Timing::new(tgate_tau::VDD, GRID_RAMPS[0]);
     let rows = wire_nets::parse(NETS).unwrap();
     let rc = Rc::asap7();
-    let (r, _, _) = report::preset_parts(TAU, &rows, &rc).unwrap();
+    let r = wire_preset::tau_row(TAU).unwrap();
     let (lo, hi) = (
         r.num("r_on_min_ohm").unwrap(),
         r.num("r_on_max_ohm").unwrap(),
     );
     let gates = r.num("c_gates_f").unwrap();
-    let m = Mapping::of(Cell::Buffer).unwrap();
     let bare = simulate(&b, Cell::Buffer, &t, None).unwrap();
     let mut energy = bare.outcome.per_op();
     for q in Quantile::ALL {
-        let l = lal2_wire::stage_load(&rows, &m, q, &rc).unwrap();
+        // the wire alone, as the preset's term (no in-cell C added)
+        let mut l = wire_preset::load(Cell::Buffer, q, &r, &rows, &rc).unwrap();
+        l.cell_c = 0.0;
         let run = simulate(&b, Cell::Buffer, &t, Some(&l)).unwrap();
         let wire = run.lag.unwrap() - bare.lag.unwrap();
         let range = (l.out.added_tau(lo, gates), l.out.added_tau(hi, gates));

@@ -1,6 +1,6 @@
 //! Per-net figures of an OpenRCX SPEF (`PIN_CAP NONE`; issue #17): each
 //! net's total wire capacitance (the `*D_NET` total: ground and coupling),
-//! the sum of its resistors and its load pins (`*I … I`, and top-level
+//! the coupling part of it, the sum of its resistors and its load pins (`*I … I`, and top-level
 //! `*P … O` ports). [`crate::spef`] keeps the set totals of the energy
 //! estimate; this reads every net for the wire statistics.
 
@@ -13,6 +13,8 @@ pub struct SpefNet {
     pub c: f64,
     /// Sum of the net's resistors, ohms.
     pub r: f64,
+    /// The capacitors between this net and another (coupling), farads.
+    pub cc: f64,
     /// Load pins.
     pub loads: usize,
 }
@@ -69,6 +71,17 @@ pub fn parse(spef: &str) -> Result<HashMap<String, SpefNet>, String> {
                     cur.as_mut().ok_or("*CONN outside a *D_NET")?.1.loads += 1;
                 }
             }
+            _ if section == "*CAP" => {
+                // `n node c` to ground, `n node other c` coupling
+                let f: Vec<&str> = line.split_whitespace().collect();
+                if f.len() == 4 {
+                    let c: f64 = f[3]
+                        .parse()
+                        .map_err(|_| format!("bad capacitor {line:?}"))?;
+                    cur.as_mut().ok_or("*CAP outside a *D_NET")?.1.cc +=
+                        c * cu.ok_or("*CAP before *C_UNIT")?;
+                }
+            }
             _ if section == "*RES" => {
                 let r: f64 = f
                     .nth(2)
@@ -108,6 +121,7 @@ mod tests {
         let a = n["alu_out\\[0\\]"];
         assert!((a.c - 9.24986e-17).abs() < 1e-28);
         assert!((a.r - 88.1141).abs() < 1e-9);
+        assert!((a.cc - 9.67723e-18).abs() < 1e-29);
         assert_eq!(a.loads, 2);
         assert!(parse(&SPEF.replace("*C_UNIT 1 PF\n", "")).is_err());
         assert!(parse(&SPEF.replace("1 OHM", "1 MOHM")).is_err());

@@ -26,6 +26,11 @@ pub struct NodePreset {
     /// seconds. A consumer takes the stage time constant from
     /// [`NodePreset::tau_stage_s`], never from this field alone.
     pub tau_stage_wire_s: Option<(f64, f64)>,
+    /// Adiabatic-to-CMOS switched capacitance per logical bit (low, high),
+    /// the `k_c` of [`crate::advantage::AdvantageInputs`]: gates, devices,
+    /// in-cell wiring and routed wire, the clocks left out (they are the
+    /// tank load and the CMOS activity).
+    pub k_c_total: Option<(f64, f64)>,
     /// Capacitance of a parked storage node, farads.
     pub park_node_f: Option<f64>,
     /// Gate overlap capacitance of a park/wake isolation switch, farads.
@@ -79,6 +84,11 @@ impl NodePreset {
 ///   low = lowest R_on with the median net, high = highest R_on with the
 ///   90th-percentile net. The ngspice lag of the wired 2LAL buffer at this
 ///   point falls inside the range (`recant-s2lal --wires`, #17).
+/// - `k_c_total`: generated into [`crate::presets_tgate`] (#17): the 2LAL
+///   buffer and AND against BUFx2 and AND2x2 (their Liberty input pin and
+///   their output capacitance measured on the PEX cell,
+///   `crates/recant-spice/tests/data/cmos_caps.tsv`), both with the same
+///   median and 90th-percentile routed nets; lowest and highest of the four.
 /// - `park_node_f`, `switch_overlap_f`: 1.0 fF and 0.15 fF, a pre-SPICE
 ///   ESTIMATE (#2 §4.2).
 /// - `inverter_input_f`: pin A capacitance of `INVx1_ASAP7_75t_L`.
@@ -91,6 +101,7 @@ pub const ASAP7: NodePreset = NodePreset {
     vdd_sweep_v: (0.4, liberty::NOM_VOLTAGE_V),
     tau_stage_device_s: Some((tgate::TAU_STAGE_LOW_S, tgate::TAU_STAGE_HIGH_S)),
     tau_stage_wire_s: Some((tgate::TAU_STAGE_WIRE_LOW_S, tgate::TAU_STAGE_WIRE_HIGH_S)),
+    k_c_total: Some((tgate::K_C_TOTAL_LOW, tgate::K_C_TOTAL_HIGH)),
     park_node_f: Some(1.0e-15),
     switch_overlap_f: Some(0.15e-15),
     inverter_input_f: Some(liberty::INVX1_INPUT_F),
@@ -108,6 +119,7 @@ const _: () =
 const _: () = assert!(
     0.0 < tgate::TAU_STAGE_WIRE_LOW_S && tgate::TAU_STAGE_WIRE_LOW_S < tgate::TAU_STAGE_WIRE_HIGH_S
 );
+const _: () = assert!(0.0 < tgate::K_C_TOTAL_LOW && tgate::K_C_TOTAL_LOW < tgate::K_C_TOTAL_HIGH);
 /// The 16/12 nm FinFET class (TSMC 16FF/16FFC/12FFC, GlobalFoundries
 /// 14LPP/12LP), from public data only (#13 research, 2026-11-02).
 ///
@@ -132,6 +144,7 @@ pub const FINFET_16_12: NodePreset = NodePreset {
     vdd_sweep_v: (0.4, 0.80),
     tau_stage_device_s: None,
     tau_stage_wire_s: None,
+    k_c_total: None,
     park_node_f: None,
     switch_overlap_f: None,
     inverter_input_f: None,

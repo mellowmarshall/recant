@@ -61,7 +61,13 @@ pub struct Skipped {
 }
 
 /// One joined net with the `setRC.tcl` prediction from its routes.
+/// A net with wire on M1 is refused: the platform's M1 capacitance is a
+/// placeholder, so its `setRC.tcl` prediction would be meaningless (the
+/// Baseline A routes have none: M1 is pin access only, at a via).
 fn joined(r: &NetRoute, s: &SpefNet, rc: &Rc) -> Result<Net, String> {
+    if r.len_um.get("M1").is_some_and(|&l| l > 0.0) {
+        return Err(format!("{:.3} µm of wire on M1", r.len_um["M1"]));
+    }
     let (mut c_setrc, mut r_setrc) = (0.0, 0.0);
     for (layer, len) in &r.len_um {
         let l = rc.layer(layer)?;
@@ -79,6 +85,7 @@ fn joined(r: &NetRoute, s: &SpefNet, rc: &Rc) -> Result<Net, String> {
         c_setrc,
         r_setrc,
         vias: r.via_count(),
+        c_coupling: s.cc,
     })
 }
 
@@ -109,7 +116,7 @@ pub fn summarize(
             skipped.no_load += 1;
             continue;
         }
-        set.push(joined(r, s, rc)?);
+        set.push(joined(r, s, rc).map_err(|e| format!("net {name}: {e}"))?);
     }
     if data.is_empty() || clock.is_empty() {
         return Err("no data or no clock nets joined".into());
@@ -155,7 +162,12 @@ mod tests {
             ("e".to_string(), route("SIGNAL", 1.0, 0)),
             ("f".to_string(), route("SIGNAL", 1.0, 0)),
         ];
-        let net = |c: f64, loads: usize| SpefNet { c, r: 100.0, loads };
+        let net = |c: f64, loads: usize| SpefNet {
+            c,
+            r: 100.0,
+            cc: 0.25 * c,
+            loads,
+        };
         let spef = HashMap::from([
             ("a".to_string(), net(1e-15, 1)),
             ("b".to_string(), net(2e-15, 1)),
@@ -174,6 +186,7 @@ mod tests {
         let one = wire_nets::find(&rows, DATA, "1").unwrap();
         assert_eq!(one.num("nets").unwrap(), 2.0);
         assert_eq!(one.num("len_total_um").unwrap(), 8.0);
+        assert!((one.num("c_coupling_f").unwrap() - 0.75e-15).abs() < 1e-27);
         let (m2, m3) = (rc.layer("M2").unwrap(), rc.layer("M3").unwrap());
         let want = 6.0 * m2.c_per_um + 2.0 * m3.c_per_um;
         assert!((one.num("c_setrc_f").unwrap() - want).abs() < 1e-27);
@@ -182,6 +195,13 @@ mod tests {
         let clk = wire_nets::find(&rows, CLOCK, wire_nets::ALL).unwrap();
         assert_eq!(clk.num("loads").unwrap(), 7.0);
         assert!(head("run", &sk).contains("1 nets not in the SPEF"));
+        let mut on_m1 = route("SIGNAL", 1.0, 0);
+        on_m1.len_um.insert("M1".into(), 0.1);
+        let m1 = vec![
+            ("a".to_string(), on_m1),
+            ("c".to_string(), route("CLOCK", 1.0, 0)),
+        ];
+        assert!(summarize(&m1, &spef, &rc).unwrap_err().contains("M1"));
         let only_clock = vec![("c".to_string(), route("CLOCK", 1.0, 0))];
         assert!(summarize(&only_clock, &spef, &rc).is_err());
     }

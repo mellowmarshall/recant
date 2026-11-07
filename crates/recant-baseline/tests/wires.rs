@@ -3,9 +3,16 @@
 //! committed summary `crates/recant-spice/tests/data/wire_nets.tsv`, and
 //! the platform's `setRC.tcl` predicts each data bucket's extracted wire C
 //! and R within 3% from the routed lengths and vias (the check of its
-//! units and of the layer values). Reads the run directory under
-//! `RECANT_BASELINE_WORK` (as the flow tests), writes `pnr/final.def` there.
-//! `cargo test --release -p recant-baseline --test wires -- --ignored --nocapture`.
+//! units, the join and the layer mix: setRC is a fit to OpenRCX SPEFs, so
+//! this is not an independent check of the extraction). Reads the run
+//! directory under `RECANT_BASELINE_WORK` (as the flow tests) and writes
+//! `gated/pnr/final.def` and `gated/pnr/wires.tcl` there.
+//!
+//! Setup: a work directory whose `gated/pnr/` holds the routed design's
+//! `final.odb` and `final.spef` (a Baseline A run, `recant-baseline run`,
+//! or links to one: the committed summary is of the #135 gated run,
+//! `/data/Dev/recant/scratch-135/run/gated/pnr`); then
+//! `RECANT_BASELINE_WORK=<work> cargo test --release -p recant-baseline --test wires -- --ignored --nocapture`.
 
 use recant_baseline::design::Gating;
 use recant_baseline::flow::Flow;

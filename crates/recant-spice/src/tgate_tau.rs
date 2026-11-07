@@ -215,39 +215,39 @@ pub fn c_load(r: &Row) -> Result<f64, String> {
 
 /// The Rust source of `recant-sim`'s generated τ_stage file from the
 /// summary text `text` read from `source`: the `LVT`/`TT` row of `tg`
-/// with the fitted shifts; and the wire part (issue #17) from the routed-
-/// net summary `nets` read from `nets_source`
-/// ([`crate::lal2_wire_report::preset_parts`]).
+/// with the fitted shifts; and the interconnect terms (issue #17,
+/// [`crate::wire_preset::block`]) from the routed-net summary `nets` and
+/// the CMOS capacitance summary `caps`, read from `others`.
 pub fn preset_source(
     text: &str,
     source: &str,
     tg: &str,
-    nets: &str,
-    nets_source: &str,
+    (nets, caps): (&str, &str),
+    others: &str,
 ) -> Result<String, String> {
     let rows = parse(text)?;
     let r = find(&rows, "LVT", "TT", FIT, tg)?;
     let nfin = r.num("nfin")?;
     let temp = r.num("temp_c")?;
-    let net_rows = crate::wire_nets::parse(nets)?;
-    let (wr, med, p90) =
-        crate::lal2_wire_report::preset_parts(text, &net_rows, &crate::wire::Rc::asap7())?;
-    if wr.fields != r.fields {
-        return Err(format!("the wire term is not of the {tg} row"));
+    if crate::wire_preset::tau_row(text)?.fields != r.fields {
+        return Err(format!("the interconnect terms are not of the {tg} row"));
     }
-    let (wlo, whi) = crate::lal2_wire_report::preset_wire_tau(&wr, &med, &p90)?;
-    let scale = crate::lal2_wire::Mapping::of(crate::s2lal::Cell::Buffer)?.scale();
+    let tail = crate::wire_preset::block(text, nets, caps)?;
+    let m = crate::lal2_wire::Mapping::of(crate::s2lal::Cell::Buffer)?;
+    let [q0, q1] = crate::lal2_wire::Quantile::ALL;
+    let (slo, shi) = (m.scale(q0), m.scale(q1));
     Ok(format!(
-        "// GENERATED from {source} and {nets_source} by crates/recant-spice (recant-tau); do not edit\n\
+        "// GENERATED from {source} and {others} by crates/recant-spice (recant-tau); do not edit\n\
          //! The stage time constant of [`crate::presets::ASAP7`]: the device part\n\
          //! from the T-gate sweep (issue #94), the {nfin}-fin TG of `{tg}` with its\n\
          //! extracted contacts, on the LVT TT cards with their own fitted shifts, at\n\
          //! {temp} °C, driving one S2LAL buffer ({gates} one-fin gates) plus its own\n\
          //! output capacitance and the node's cell-internal extracted capacitance;\n\
-         //! and the wire part (issue #17): the 2LAL buffer's output wire from\n\
-         //! {nets_source} (Baseline A's routed fan-out-1 nets,\n\
-         //! OpenRCX SPEF, median and 90th percentile) times the 2LAL length scale\n\
-         //! {scale:.4} (`recant_spice::lal2_wire`), with the stage's gates at its far end.\n\
+         //! and the interconnect terms (issue #17, `recant_spice::wire_preset`): the\n\
+         //! 2LAL buffer's output wire from Baseline A's routed fan-out-1 nets (OpenRCX\n\
+         //! SPEF, median and 90th percentile) times the 2LAL length scale\n\
+         //! {slo:.4}–{shi:.4} (`recant_spice::lal2_wire`), and the total k_C against the\n\
+         //! CMOS cells measured on their PEX netlists.\n\
          \n\
          /// The supply the values were taken at (V).\n\
          pub const VDD_V: f64 = {vdd};\n\
@@ -274,30 +274,7 @@ pub fn preset_source(
          pub const TAU_STAGE_LOW_S: f64 = TG_R_ON_MIN_OHM * STAGE_LOAD_F;\n\
          \n\
          /// Device τ_stage at the highest on-resistance (s).\n\
-         pub const TAU_STAGE_HIGH_S: f64 = TG_R_ON_MAX_OHM * STAGE_LOAD_F;\n\
-         \n\
-         /// The 2LAL stage's output wire on the median routed net: capacitance (F).\n\
-         pub const WIRE_MEDIAN_F: f64 = {wmc:?};\n\
-         \n\
-         /// The same wire's resistance (Ω).\n\
-         pub const WIRE_MEDIAN_OHM: f64 = {wmr:?};\n\
-         \n\
-         /// The 2LAL stage's output wire on the 90th-percentile routed net: capacitance (F).\n\
-         pub const WIRE_P90_F: f64 = {wpc:?};\n\
-         \n\
-         /// The same wire's resistance (Ω).\n\
-         pub const WIRE_P90_OHM: f64 = {wpr:?};\n\
-         \n\
-         /// The wire part of τ_stage at the lowest on-resistance with the median wire (s):\n\
-         /// the Elmore term the wire adds, `R_on C_w + R_w (C_w / 2 + C_gates)`.\n\
-         pub const TAU_STAGE_WIRE_LOW_S: f64 = {wlo:?};\n\
-         \n\
-         /// The wire part of τ_stage at the highest on-resistance with the 90th-percentile wire (s).\n\
-         pub const TAU_STAGE_WIRE_HIGH_S: f64 = {whi:?};\n",
-        wmc = med.c,
-        wmr = med.r,
-        wpc = p90.c,
-        wpr = p90.r,
+         pub const TAU_STAGE_HIGH_S: f64 = TG_R_ON_MAX_OHM * STAGE_LOAD_F;\n{tail}",
         gates = s2lal_load::BUFFER_GATES,
         vdd = r.lit("vdd_v")?,
         rmin = r.lit("r_on_min_ohm")?,
@@ -398,7 +375,8 @@ mod tests {
         let back = parse(&text).expect("parse");
         assert_eq!(back, rows());
         let nets = crate::lal2_wire_report::NETS;
-        let g = preset_source(&text, "x.tsv", "DFFHQNx1", nets, "n.tsv").expect("source");
+        let caps = crate::lal2_wire_report::CAPS;
+        let g = preset_source(&text, "x.tsv", "DFFHQNx1", (nets, caps), "n.tsv").expect("source");
         assert!(
             g.starts_with("// GENERATED from x.tsv and n.tsv by crates/recant-spice (recant-tau)")
         );
@@ -410,8 +388,9 @@ mod tests {
             "TG_DEVICE_F: f64 = 1.5e-16;",
             "CELL_NET_F: f64 = 1.3e-16;",
             "STAGE_LOAD_F: f64 = STAGE_GATES_F + TG_DEVICE_F + CELL_NET_F;",
-            "from\n//! n.tsv (Baseline A",
+            "from Baseline A's routed fan-out-1 nets",
             "pub const TAU_STAGE_WIRE_LOW_S: f64 = ",
+            "pub const K_C_TOTAL_HIGH: f64 = ",
         ] {
             assert!(g.contains(want), "{want}: {g}");
         }
@@ -419,8 +398,9 @@ mod tests {
             g.contains("1-fin TG of `DFFHQNx1`") && g.contains("at\n//! 25 °C"),
             "{g}"
         );
-        assert!(preset_source(&text, "x", "SDFHx4", nets, "n").is_err());
-        assert!(preset_source(&text, "x", "DFFHQNx1", "", "n").is_err());
+        assert!(preset_source(&text, "x", "SDFHx4", (nets, caps), "n").is_err());
+        assert!(preset_source(&text, "x", "DFFHQNx1", ("", caps), "n").is_err());
+        assert!(preset_source(&text, "x", "DFFHQNx1", (nets, ""), "n").is_err());
         let t = table(&back).expect("table");
         assert!(
             t.contains("| LVT | TT | 25 | DFFHQNx1 | 1 | -16.1/-6.2 | 56.4/51.5 | ±108; ±1.2 |"),

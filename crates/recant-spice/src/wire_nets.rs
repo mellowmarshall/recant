@@ -11,7 +11,7 @@
 //! capacitance and SPEF resistance (the sum of the net's resistors), the
 //! totals, the totals the platform's `setRC.tcl` predicts from the
 //! per-layer lengths and via counts ([`crate::wire::Rc`]; M1's C is its
-//! placeholder), and the via count.
+//! placeholder), the via count, and the coupling part of the wire C.
 
 use std::fmt::Write as _;
 
@@ -35,7 +35,7 @@ pub const BUCKETS: [(&str, usize, usize); 6] = [
 ];
 
 /// The column names, in order.
-pub const COLUMNS: [&str; 16] = [
+pub const COLUMNS: [&str; 17] = [
     "set",
     "fanout",
     "nets",
@@ -52,6 +52,7 @@ pub const COLUMNS: [&str; 16] = [
     "c_setrc_f",
     "r_setrc_ohm",
     "vias",
+    "c_coupling_f",
 ];
 
 /// One routed net.
@@ -71,6 +72,8 @@ pub struct Net {
     pub r_setrc: f64,
     /// Vias.
     pub vias: usize,
+    /// The coupling part of `c` (SPEF capacitors between two nets), farads.
+    pub c_coupling: f64,
 }
 
 /// One summary row.
@@ -136,6 +139,7 @@ pub fn row(set: &str, fanout: &str, nets: &[Net]) -> Row {
         sum(&|n| n.c_setrc),
         sum(&|n| n.r_setrc),
         sum(&|n| n.vias as f64),
+        sum(&|n| n.c_coupling),
     ];
     Row {
         set: set.into(),
@@ -228,6 +232,7 @@ mod tests {
             c_setrc: len_um * 0.17e-15,
             r_setrc: len_um * 30.0,
             vias: 4,
+            c_coupling: len_um * 0.1e-15,
         }
     }
 
@@ -250,6 +255,7 @@ mod tests {
         assert_eq!(one.num("len_med_um").unwrap(), 6.0);
         assert_eq!(one.num("len_p90_um").unwrap(), 10.0);
         assert_eq!(one.num("vias").unwrap(), 20.0);
+        assert!((one.num("c_coupling_f").unwrap() - 3e-15).abs() < 1e-27);
         assert!((one.c_per_um().unwrap() - 0.2e-15).abs() < 1e-27);
         assert!((one.r_per_um().unwrap() - 40.0).abs() < 1e-9);
         let all = find(&r, DATA, ALL).unwrap();

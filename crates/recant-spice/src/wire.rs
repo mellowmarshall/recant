@@ -8,12 +8,17 @@
 //! OpenROAD's parasitic estimates use for this PDK (`set_layer_rc -layer`
 //! and `-via`). The values are in the ASAP7 Liberty units
 //! (`pulling_resistance_unit : "1kohm"`, `capacitive_load_unit (1,ff)`) per
-//! micron ([`R_UNIT_OHM`], [`C_UNIT_F`]); the Baseline A cross-check
-//! against the OpenRCX-extracted SPEF of the routed PicoRV32
-//! (`recant-baseline --wires`) checks the scale. The tech LEF carries no
-//! R or C. M1's capacitance in the file is `1e-10`, a placeholder: M1 is
-//! not a signal routing layer of the platform (Baseline A routes signals
-//! on M2–M7), and M1 inside a cell is in the PEX netlists ([`crate::pex_tg`]).
+//! micron ([`R_UNIT_OHM`], [`C_UNIT_F`]). The tech LEF carries no R or C.
+//! The file is not independent of OpenRCX: ORFS fitted it to OpenRCX SPEFs
+//! extracted with the same rules (ORFS commits a3ea4d0a and 4a0a713a). So
+//! the Baseline A cross-check (`recant-baseline wires`: setRC from the
+//! routed lengths against the routed PicoRV32's SPEF, within 2%) confirms
+//! the units, the join of routes to nets and the layer mix, not the
+//! extraction itself. M1's capacitance in the file is `1e-10`, a
+//! placeholder: its fitted value was negative (−4.85e-2), M1 is not a
+//! signal routing layer of the platform (Baseline A routes signals on
+//! M2–M7, with no wire on M1), and M1 inside a cell is in the PEX netlists
+//! ([`crate::pex_tg`]).
 //!
 //! **π-model.** A wire of total `R`, `C` is `n` sections in series, each
 //! `R/n` with `C/(2n)` at both ends ([`Wire::pi`]). Its Elmore time
@@ -24,7 +29,8 @@
 use std::fmt::Write as _;
 
 /// The ORFS platform file of the layer values, relative to the tools
-/// directory (ORFS commit of `scripts/spice/setup.sh`).
+/// directory (ORFS commit 202c7fccbce32e86db899c54b0a0f0484f869cc3, that of
+/// `scripts/spice/setup.sh`; BSD-3-Clause, see `tests/data/NOTICE`).
 pub const SETRC_SOURCE: &str = "src/orfs/flow/platforms/asap7/setRC.tcl";
 
 /// The committed copy of [`SETRC_SOURCE`].

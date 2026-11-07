@@ -99,10 +99,12 @@ fn tau_file_is_fresh_and_follows_the_summary() {
     const TAU_SOURCE: &str = "crates/recant-spice/tests/data/tgate_tau.tsv";
     const TAU_GENERATED: &str = include_str!("../../recant-sim/src/presets_tgate.rs");
     const NETS: &str = include_str!("data/wire_nets.tsv");
-    const NETS_SOURCE: &str = "crates/recant-spice/tests/data/wire_nets.tsv";
+    const CAPS: &str = include_str!("data/cmos_caps.tsv");
+    const OTHERS: &str = "crates/recant-spice/tests/data/wire_nets.tsv and \
+crates/recant-spice/tests/data/cmos_caps.tsv";
     let tg = REFERENCE_CELLS[0].0;
     let generate = |summary: &str, nets: &str| {
-        tgate_tau::preset_source(summary, TAU_SOURCE, tg, nets, NETS_SOURCE).expect("generates")
+        tgate_tau::preset_source(summary, TAU_SOURCE, tg, (nets, CAPS), OTHERS).expect("generates")
     };
     let g = generate(SUMMARY, NETS);
     assert_eq!(g, TAU_GENERATED);

@@ -115,7 +115,7 @@ pub fn example(name: &str) -> String {
 }
 
 /// A file of this test's own in the test target's temporary directory, removed when
-/// dropped: the process id and `tag` make its name unique.
+/// dropped: the process id, a per-process counter and `tag` make its name unique.
 pub struct Temp(pub PathBuf);
 
 impl Temp {

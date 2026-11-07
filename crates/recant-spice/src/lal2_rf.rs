@@ -11,11 +11,15 @@
 //!   both sides rest: `r<k>in` takes the new value and `r<k>out` the old
 //!   one, which the last stage's reverse gate takes back (the swap of
 //!   #274, now any number of times).
-//! - **Read.** The ring node `S_0` gates a 2LAL buffer (the read T-gates
-//!   and hold) on the read clock `rd`, a gated `φ1` that pulses only in
-//!   read cycles, so the bit line `bl<k>` carries `φ1`'s pulse on the wire
-//!   of the held value and no charge moves out of the ring: the ring node
-//!   only sees the read gates' inputs. Each bit line has the stage wire and
+//! - **Read.** A latch-pair stage of level 1 whose forward gate's T-gates
+//!   are gated by the ring node `S_0` and pass the read clock `rd1` (a
+//!   gated `φ1` that pulses only in read cycles) onto the bit line
+//!   `bl<k>`; its reverse gate on `rd3` (a gated `φ3`) reads `S_2`, the
+//!   ring's own Bennett copy of the bit, and takes the bit line back. No
+//!   charge moves out of the ring: its nodes only see the read gates'
+//!   inputs. A plain gate would not do: its output falls one tick too
+//!   early for any stage to read it (the rule of #274's ring), and a sense
+//!   stage on it strands its charge. Each bit line has the stage wire and
 //!   one stage load (a sense stage on `φ2`).
 //!
 //! Energies ([`Ops`]): a hold cycle's net energy over the row's bits; a
@@ -23,7 +27,7 @@
 //! they touch (`w − 1` and `w`; `r`), per row of [`BITS`].
 
 use crate::clocks::Timing;
-use crate::lal2_chain::{Chain, Kind, Load, Signal, Wave};
+use crate::lal2_chain::{Chain, Kind, Load, Op, Signal, Wave};
 use crate::lal2_chain_run::Outcome;
 use crate::lal2_ring as ring;
 
@@ -48,8 +52,9 @@ pub const WRITES: [(usize, [bool; BITS]); 2] = [
 /// The read cycles.
 pub const READS: [usize; 2] = [6, 11];
 
-/// The read clock node.
-pub const READ_CLOCK: &str = "rd";
+/// The read port's gated clocks: its forward gate's (`φ1`) and its reverse
+/// gate's (`φ3`).
+pub const READ_CLOCKS: [&str; 2] = ["rd1", "rd3"];
 
 /// Ring `k`'s stage `j` signal.
 pub fn stage(k: usize, j: usize) -> String {
@@ -96,7 +101,7 @@ pub fn spans() -> (Vec<usize>, Vec<Vec<usize>>, Vec<Vec<usize>>) {
 /// The row over [`CYCLES`] cycles at `t` (the control windows need the
 /// tick).
 pub fn chain(t: &Timing) -> Chain {
-    let waves: Vec<isize> = (-1..CYCLES as isize).collect();
+    let waves: Vec<isize> = (-1..=CYCLES as isize).collect();
     let mut signals = Vec::new();
     let n = ring::STAGES;
     for k in 0..BITS {
@@ -140,9 +145,10 @@ pub fn chain(t: &Timing) -> Chain {
                 name: stage(k, j),
                 level: j as isize,
                 kind: Kind::Stage {
-                    op: crate::lal2_chain::Op::Buf,
+                    op: Op::Buf,
                     fwd: vec![base(f)],
                     rev: vec![base(r)],
+                    gated: None,
                 },
                 values: at(&h),
             });
@@ -150,9 +156,11 @@ pub fn chain(t: &Timing) -> Chain {
         signals.push(Signal {
             name: bit_line(k),
             level: READ_PH as isize,
-            kind: Kind::Read {
-                from: stage(k, READ_STAGE),
-                clock: READ_CLOCK.into(),
+            kind: Kind::Stage {
+                op: Op::Buf,
+                fwd: vec![stage(k, READ_STAGE)],
+                rev: vec![stage(k, READ_STAGE + 2)],
+                gated: Some(READ_CLOCKS.map(String::from)),
             },
             values: at(&|c| {
                 if READS.contains(&(c.max(0) as usize)) && c >= 0 {
@@ -196,17 +204,20 @@ pub fn chain(t: &Timing) -> Chain {
             ));
         }
     }
-    extras.push((
-        READ_CLOCK.into(),
-        Wave::Gated {
-            ph: READ_PH,
-            cycles: READS.to_vec(),
-        },
-    ));
+    for (name, ph) in READ_CLOCKS.iter().zip([READ_PH, READ_PH + 2]) {
+        extras.push((
+            name.to_string(),
+            Wave::Gated {
+                ph,
+                cycles: READS.to_vec(),
+            },
+        ));
+    }
     Chain {
         signals,
         loads,
         extras,
+        cycles: CYCLES,
     }
 }
 
@@ -274,8 +285,8 @@ mod tests {
                 }
             }
         }
-        // the read clock pulses on φ1 in read cycles only
-        let rd = &c.extras.iter().find(|e| e.0 == READ_CLOCK).unwrap().1;
+        // the read port's forward clock pulses on φ1 in read cycles only
+        let rd = &c.extras.iter().find(|e| e.0 == READ_CLOCKS[0]).unwrap().1;
         let peak = |cy: usize| cy as f64 * t.cycle() + t.peak(READ_PH);
         assert!((rd.at(&t, peak(6)) - 0.6).abs() < 1e-12 && rd.at(&t, peak(5)).abs() < 1e-12);
     }

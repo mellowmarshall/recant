@@ -265,12 +265,11 @@ fn vectors(chain: &Chain, t: &Timing, taps: &[(String, String, String)]) -> Vec<
     v
 }
 
-/// The plateau and rest centres of a wave of a signal of `level` (a read:
-/// of its clock's pulse, 4 ticks long, not 6), seconds after its wave's
-/// cycle start.
-fn centres(t: &Timing, level: isize, read: bool) -> [f64; 2] {
+/// The plateau and rest centres of a wave of a signal of `level`, seconds
+/// after its wave's cycle start.
+fn centres(t: &Timing, level: isize) -> [f64; 2] {
     let k = level as f64 * t.tick();
-    let fall = k + if read { 4.0 } else { 6.0 } * t.tick();
+    let fall = k + 6.0 * t.tick();
     [
         0.5 * (k + t.ramp + fall),
         0.5 * (fall + t.ramp + k + TICKS as f64 * t.tick()),
@@ -353,13 +352,12 @@ pub fn run_deck(
             energy: tap_energy(&s.name)?,
             ..Unit::default()
         };
-        let read = matches!(s.kind, Kind::Read { .. });
         for l in 0..2u8 {
             let v = col(&tab, &format!("v({})", wire(&s.name, l)))?;
             let want = |x: f64| chain.level_at(t, s, l, x);
             start = start.max((v[0] - want(0.0)).abs() / t.vdd);
             for c in 0..=cycles {
-                for at in centres(t, s.level, read) {
+                for at in centres(t, s.level) {
                     let x = c as f64 * t.cycle() + at;
                     if x >= t.cycle() && x <= end {
                         let e = (energy::interp(time, v, x) - want(x)).abs() / t.vdd;

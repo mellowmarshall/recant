@@ -216,6 +216,7 @@ pub fn chain(w: &[Combo]) -> Chain {
                 op,
                 fwd: s(fwd),
                 rev: s(rev),
+                gated: None,
             },
             values: values(name),
         });
@@ -234,6 +235,7 @@ pub fn chain(w: &[Combo]) -> Chain {
         signals,
         loads,
         extras: Vec::new(),
+        cycles: w.len() - 1,
     }
 }
 

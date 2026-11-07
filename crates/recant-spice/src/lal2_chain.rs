@@ -104,6 +104,11 @@ pub enum Kind {
         fwd: Vec<String>,
         /// The reverse gate's inputs (Bennett copies).
         rev: Vec<String>,
+        /// Gated clock nodes of the forward and reverse gates (a buffer
+        /// stage only: the gate-coupled read port, whose gates' clocks
+        /// pulse only in read cycles; the enables keep their clocks, so the
+        /// output never floats); `None`: `φ_k` and `φ_{k+2}`.
+        gated: Option<[String; 2]>,
     },
     /// An ideal source at the node.
     Driven,
@@ -117,15 +122,6 @@ pub enum Kind {
         driver: String,
         /// The control node (its complement is `<ctl>b`).
         ctl: String,
-    },
-    /// A gate-coupled read: a 2LAL buffer on the clock node `clock` (a
-    /// gated `φ_level`) reading `from`; it is a plain gate, so its output
-    /// is the clock's pulse where the value is 1.
-    Read {
-        /// The signal read.
-        from: String,
-        /// The read clock node.
-        clock: String,
     },
 }
 
@@ -190,7 +186,7 @@ impl Wave {
                 let n = cycles.iter().max().map_or(0, |m| m + 2);
                 let active: Vec<bool> =
                     (0..n).map(|i| i > 0 && cycles.contains(&(i - 1))).collect();
-                expected_read(t, *ph, &active, x)
+                gated(t, *ph, &active, x)
             }
         }
     }
@@ -205,6 +201,10 @@ pub struct Chain {
     pub loads: Vec<Load>,
     /// The other ideal sources: `(node, wave)`.
     pub extras: Vec<(String, Wave)>,
+    /// The cycles of the run: the values cover waves −1 … `cycles − 1`,
+    /// and may cover one more (a signal of negative level, such as a ring's
+    /// link port, pulses for the next wave inside the run).
+    pub cycles: usize,
 }
 
 /// The wire model of a chain: the stage output wire, the in-cell C at its
@@ -258,9 +258,9 @@ pub fn expected(t: &Timing, level: isize, active: &[bool], x: f64) -> f64 {
     t.data_hat(a as usize, active, x + (1 - m) as f64 * t.cycle())
 }
 
-/// The expected level of a read output active in `active` (wave −1 first)
-/// on phase `ph` at `x`: `φ_ph`'s pulse of each active cycle.
-pub fn expected_read(t: &Timing, ph: usize, active: &[bool], x: f64) -> f64 {
+/// A gated clock active in `active` (wave −1 first) on phase `ph` at `x`:
+/// `φ_ph`'s pulse of each active cycle.
+pub fn gated(t: &Timing, ph: usize, active: &[bool], x: f64) -> f64 {
     let c = (x / t.cycle()).floor();
     let mut out = 0.0f64;
     for k in [c - 1.0, c, c + 1.0] {
@@ -281,9 +281,9 @@ impl Chain {
         self.signals.iter().find(|x| x.name == s)
     }
 
-    /// The waves of the run (wave −1 excluded).
+    /// The cycles of the run.
     pub fn waves(&self) -> usize {
-        self.signals.first().map_or(0, |s| s.values.len() - 1)
+        self.cycles
     }
 
     /// Whether wire `l` of `s` pulses in each wave (wave −1 first).
@@ -293,11 +293,7 @@ impl Chain {
 
     /// The expected level of wire `l` of `s` at `x`.
     pub fn level_at(&self, t: &Timing, s: &Signal, l: u8, x: f64) -> f64 {
-        let a = self.active(s, l);
-        match s.kind {
-            Kind::Read { .. } => expected_read(t, s.level as usize, &a, x),
-            _ => expected(t, s.level, &a, x),
-        }
+        expected(t, s.level, &self.active(s, l), x)
     }
 
     /// Check the timing rule and the values: every forward input one level
@@ -307,14 +303,25 @@ impl Chain {
     /// link's value its driver's where the driver pulses, else its ring
     /// signal's, a read's its source's.
     pub fn check(&self) -> Result<(), String> {
-        let n = self.waves() + 1;
+        let n = self.signals.first().map_or(0, |s| s.values.len());
+        if n < self.cycles + 1 {
+            return Err(format!("{n} waves for {} cycles", self.cycles));
+        }
         for s in &self.signals {
             if s.values.len() != n {
                 return Err(format!("{}: {} waves, not {n}", s.name, s.values.len()));
             }
             let get = |x: &str| self.get(x).ok_or(format!("{}: no input {x}", s.name));
             match &s.kind {
-                Kind::Stage { op, fwd, rev } => {
+                Kind::Stage {
+                    op,
+                    fwd,
+                    rev,
+                    gated,
+                } => {
+                    if gated.is_some() && *op != Op::Buf {
+                        return Err(format!("{}: gated clocks on a {op:?} stage", s.name));
+                    }
                     for (ins, lv, side) in
                         [(fwd, s.level - 1, "forward"), (rev, s.level + 1, "reverse")]
                     {
@@ -331,7 +338,8 @@ impl Chain {
                         }
                         for w in 0..n {
                             let v: Option<Vec<bool>> = sig.iter().map(|x| x.values[w]).collect();
-                            if v.map(|v| op.eval(&v)) != s.values[w] {
+                            let idle = gated.is_some() && s.values[w].is_none();
+                            if !idle && v.map(|v| op.eval(&v)) != s.values[w] {
                                 return Err(format!(
                                     "{}: {side} value in wave {}",
                                     s.name,
@@ -352,18 +360,6 @@ impl Chain {
                                 w as isize - 1
                             ));
                         }
-                    }
-                }
-                Kind::Read { from, .. } => {
-                    let f = get(from)?;
-                    if f.level + 1 != s.level {
-                        return Err(format!(
-                            "{}: reads level {} on phase {}",
-                            s.name, f.level, s.level
-                        ));
-                    }
-                    if (0..n).any(|w| s.values[w].is_some_and(|v| f.values[w] != Some(v))) {
-                        return Err(format!("{}: read values", s.name));
                     }
                 }
                 Kind::Driven => {}
@@ -403,7 +399,12 @@ impl Chain {
             let from = n.transistors();
             let k = s.level.rem_euclid(TICKS as isize) as usize;
             match &s.kind {
-                Kind::Stage { op, fwd, rev } => {
+                Kind::Stage {
+                    op,
+                    fwd,
+                    rev,
+                    gated,
+                } => {
                     let [f, v] = internals(&s.name);
                     for l in 0..2u8 {
                         let q = Rails {
@@ -411,23 +412,21 @@ impl Chain {
                             cup: String::new(),
                         };
                         let (rf, rv) = (Rails::of(&f, l), Rails::of(&v, l));
-                        op.build(&mut n, k, fwd, l, &rf);
+                        for (ph, ins, r, side) in [(k, fwd, &rf, 0), (k + 2, rev, &rv, 1)] {
+                            match gated {
+                                Some(g) => {
+                                    let clk = Rails {
+                                        hat: g[side].clone(),
+                                        cup: String::new(),
+                                    };
+                                    let c = Family::Lal2.control(&ins[0], l);
+                                    n.buffer_with(&clk, ph, &c, r);
+                                }
+                                None => op.build(&mut n, ph, ins, l, r),
+                            }
+                        }
                         n.enable(&Rails::clock(k + TICKS - 1), &rf, &q);
-                        op.build(&mut n, k + 2, rev, l, &rv);
                         n.enable(&Rails::clock(k + 3), &rv, &q);
-                    }
-                }
-                Kind::Read { from: src, clock } => {
-                    for l in 0..2u8 {
-                        let q = Rails {
-                            hat: out_node(&wire(&s.name, l)),
-                            cup: String::new(),
-                        };
-                        let clk = Rails {
-                            hat: clock.clone(),
-                            cup: String::new(),
-                        };
-                        n.buffer_with(&clk, k, &Family::Lal2.control(src, l), &q);
                     }
                 }
                 Kind::Link { ring, driver, ctl } => {
@@ -442,7 +441,7 @@ impl Chain {
                 }
                 Kind::Driven => {}
             }
-            if matches!(s.kind, Kind::Stage { .. } | Kind::Read { .. }) {
+            if matches!(s.kind, Kind::Stage { .. }) {
                 self.finish(&mut n, &mut b, &s.name, from, &rail_set, wiring, true);
             }
         }
@@ -531,7 +530,6 @@ impl Chain {
                     add(&s.name, fwd, k);
                     add(&s.name, rev, k + 2);
                 }
-                Kind::Read { from, .. } => add(&s.name, std::slice::from_ref(from), k),
                 _ => {}
             }
         }
@@ -542,7 +540,8 @@ impl Chain {
     }
 
     /// The ideal sources besides the clocks: the driven signals, the
-    /// extras and the helper clamps over `cycles` cycles.
+    /// extras and the helper clamps over `cycles` cycles (the clamps one
+    /// cycle further, so the last cycle's are periodic too).
     #[allow(clippy::type_complexity)]
     pub fn sources<'a>(
         &'a self,
@@ -565,7 +564,7 @@ impl Chain {
         for a in 0..TICKS {
             v.push((
                 lal2::clamp(a),
-                Box::new(move |x| lal2::clamp_at(t, a, cycles, x, &wave)),
+                Box::new(move |x| lal2::clamp_at(t, a, cycles + 1, x, &wave)),
             ));
         }
         v
@@ -595,16 +594,28 @@ impl Chain {
                     out.extend(ns.iter().map(|n| (n.clone(), v)));
                 }
             }
-            if let Kind::Stage { op, fwd, rev } = &s.kind {
+            if let Kind::Stage {
+                op,
+                fwd,
+                rev,
+                gated,
+            } = &s.kind
+            {
                 let k = s.level.rem_euclid(TICKS as isize) as usize;
-                for (base, ins, ph) in [
-                    (&internals(&s.name)[0], fwd, k),
-                    (&internals(&s.name)[1], rev, k + 2),
-                ] {
+                let clock = |side: usize, ph: usize| match gated {
+                    Some(g) => self
+                        .extras
+                        .iter()
+                        .find(|e| e.0 == g[side])
+                        .map_or(0.0, |e| e.1.at(t, 0.0)),
+                    None => t.hat_at(ph, 0.0),
+                };
+                for (side, ins, ph) in [(0, fwd, k), (1, rev, k + 2)] {
                     let x: Option<Vec<bool>> = ins.iter().map(|i| up(i)).collect();
                     for l in 0..2u8 {
                         let on = x.as_ref().is_some_and(|x| op.eval(x) == (l == 1));
-                        out.push((wire(base, l), if on { t.hat_at(ph, 0.0) } else { 0.0 }));
+                        let base = &internals(&s.name)[side];
+                        out.push((wire(base, l), if on { clock(side, ph) } else { 0.0 }));
                     }
                 }
             }

@@ -97,7 +97,7 @@ pub fn render(runs: &[Run]) -> String {
     let aj = |x: f64| format!("{:.1}", x * 1e18);
     let mut s = format!(
         "### Register-file row\n\n{BITS} bits, each a retention ring of {STAGES} stages with the shared link-swap write port and a gate-coupled read \
-(the ring node gates the read T-gates; the read clock is φ{} in read cycles only). {} cycles: writes in cycles {} (each a swap: both values in the row), \
+(a latch-pair read stage of level {}: the ring node S_0 gates its forward T-gates, which pass a gated φ1 onto the bit line; its reverse gate reads the ring's S_2 on a gated φ3). {} cycles: writes in cycles {} (each a swap: both values in the row), \
 reads in cycles {:?}; every ring node, port and bit line is checked in every cycle from cycle 1, the read node during each read. \
 Energies are per row of {BITS} bits (per bit: divide by {BITS}); write and read are above the hold energy over the cycles they touch. \
 Wire: the {} stage wire on every ring stage and bit line.\n\n",

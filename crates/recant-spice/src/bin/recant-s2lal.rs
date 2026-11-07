@@ -270,8 +270,8 @@ fn datapath(path: &str, cache: &str, sel: Option<&String>) -> Result<bool, Strin
         c.freeze();
     }
     let log = |line: &str| eprintln!("{line}");
-    let runs = lal2_prefix_report::run_all(&asap7::tools_dir(), &mut c, &log)?;
     let rows = lal2_rf_report::run_all(&asap7::tools_dir(), &mut c, &log)?;
+    let runs = lal2_prefix_report::run_all(&asap7::tools_dir(), &mut c, &log)?;
     let text = lal2_prefix_report::render(&runs) + "\n" + &lal2_rf_report::render(&rows);
     std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
     Ok(lal2_prefix_report::failures(&runs) + lal2_rf_report::failures(&rows) == 0)

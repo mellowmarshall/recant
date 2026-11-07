@@ -6,6 +6,10 @@
 //! `bin/klayout-batch` that sets its library paths; this module only calls
 //! the wrapper. Each run works in its own directory, which the caller
 //! owns.
+//!
+//! The LVS deck names no layer number: the runner passes the rule file's
+//! layers ([`Tools::layers`]) as one `-rd layers=key:layer/datatype,...`
+//! variable ([`layer_table`]), keyed by the rule file's `layer.*` keys.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,6 +19,7 @@ use recant_spice::asap7::Flavor;
 
 use crate::calibrate::{self, Case};
 use crate::geometry::{self, Geometry};
+use crate::rules::{Layers, Rules};
 
 /// The LVS deck.
 pub const LVS_DECK: &str = include_str!("../decks/asap7_2lal.lvs");
@@ -47,6 +52,33 @@ pub struct Tools {
     pub gds_dir: PathBuf,
     /// The ASAP7 library directory with the PEX netlists.
     pub lib_dir: PathBuf,
+    /// The layers the LVS deck reads (from `rules/asap7.rules`).
+    pub layers: Layers,
+}
+
+/// The value of the LVS deck's `layers` variable: `key:layer/datatype`
+/// for each layer of `l`, comma-separated.
+pub fn layer_table(l: &Layers) -> String {
+    l.named()
+        .iter()
+        .map(|(k, y)| format!("{k}:{}/{}", y.0, y.1))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The KLayout arguments to run `script` in batch mode with the `-rd`
+/// variables `vars` and, given `layers`, the layer table.
+fn args(script: &Path, vars: &[(&str, &Path)], layers: Option<&Layers>) -> Vec<String> {
+    let mut a = vec!["-b".into(), "-r".into(), script.display().to_string()];
+    for (k, v) in vars {
+        a.push("-rd".into());
+        a.push(format!("{k}={}", v.display()));
+    }
+    if let Some(l) = layers {
+        a.push("-rd".into());
+        a.push(format!("layers={}", layer_table(l)));
+    }
+    a
 }
 
 impl Tools {
@@ -57,6 +89,7 @@ impl Tools {
             drc_deck: dir.join("src/orfs/flow/platforms/asap7/drc/asap7.lydrc"),
             gds_dir: dir.join("src/orfs/flow/platforms/asap7/gds"),
             lib_dir: dir.join("asap7-lib"),
+            layers: Rules::asap7().layers,
         };
         for p in [&t.klayout, &t.drc_deck, &t.gds_dir, &t.lib_dir] {
             if !p.exists() {
@@ -69,15 +102,16 @@ impl Tools {
         Ok(t)
     }
 
-    /// Run the batch wrapper on `script` with the `-rd` variables `vars`;
-    /// its combined output.
-    fn run(&self, script: &Path, vars: &[(&str, &Path)]) -> Result<String, String> {
-        let mut cmd = Command::new(&self.klayout);
-        cmd.arg("-b").arg("-r").arg(script);
-        for (k, v) in vars {
-            cmd.arg("-rd").arg(format!("{k}={}", v.display()));
-        }
-        let out = cmd
+    /// Run the batch wrapper on `script` with the `-rd` variables `vars`
+    /// (and, given `layers`, the layer table); its combined output.
+    fn run(
+        &self,
+        script: &Path,
+        vars: &[(&str, &Path)],
+        layers: Option<&Layers>,
+    ) -> Result<String, String> {
+        let out = Command::new(&self.klayout)
+            .args(args(script, vars, layers))
             .output()
             .map_err(|e| format!("{}: {e}", self.klayout.display()))?;
         let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -92,7 +126,11 @@ impl Tools {
     /// (empty when clean). The report goes to `dir/drc.lyrdb`.
     pub fn drc(&self, gds: &Path, dir: &Path) -> Result<BTreeMap<String, usize>, String> {
         let report = dir.join("drc.lyrdb");
-        self.run(&self.drc_deck, &[("in_gds", gds), ("report_file", &report)])?;
+        self.run(
+            &self.drc_deck,
+            &[("in_gds", gds), ("report_file", &report)],
+            None,
+        )?;
         let text =
             std::fs::read_to_string(&report).map_err(|e| format!("{}: {e}", report.display()))?;
         Ok(violations(&text))
@@ -142,7 +180,7 @@ impl Tools {
         if let Some(t) = &top {
             vars.push(("cell", t));
         }
-        let log = self.run(&deck, &vars)?;
+        let log = self.run(&deck, &vars, Some(&self.layers))?;
         let matched = match log.lines().rev().find(|l| l.starts_with("LVS-")) {
             Some("LVS-MATCH") => true,
             Some("LVS-MISMATCH") => false,
@@ -179,6 +217,7 @@ impl Tools {
                 ("netlist", &dir.join(format!("{cell}.sp"))),
                 ("geometry", &geo),
             ],
+            Some(&self.layers),
         )?;
         let text = self.official_pex(flavor)?;
         calibrate::case(&cell, &read_geometry(&geo)?, calibrate::pex(&text, &cell)?)
@@ -225,60 +264,78 @@ pub fn violations(lyrdb: &str) -> BTreeMap<String, usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::{Layer, Rules};
+    use crate::rules::Layer;
 
-    /// The LVS deck writes its layer numbers itself (KLayout reads them
-    /// before any variable); they must be the rule file's.
+    /// The runner's `layers` variable is the rule file's layer table.
     #[test]
-    fn deck_layers_are_the_rule_files() {
+    fn lvs_args_carry_the_rule_files_layers() {
         let l = Rules::asap7().layers;
-        let want = |name: &str| -> Option<Layer> {
-            Some(match name {
-                "nwell" => l.nwell,
-                "gate" => l.gate,
-                "gcut" => l.gcut,
-                "active" => l.active,
-                "nselect" => l.nselect,
-                "pselect" => l.pselect,
-                "lig" => l.lig,
-                "lisd" => l.lisd,
-                "v0" => l.v0,
-                "m1" => l.m1,
-                "m2" => l.m2,
-                "v1" => l.v1,
-                "v2" => l.v2,
-                "m3" => l.m3,
-                "slvt" => l.slvt,
-                "lvt" => l.lvt,
-                "sram" => l.sram,
-                "m1_lbl" => l.m1_pin,
-                "m2_lbl" => l.m2_pin,
-                _ => return None,
+        let a = args(
+            Path::new("d.lvs"),
+            &[("in_gds", Path::new("c.gds"))],
+            Some(&l),
+        );
+        assert_eq!(&a[..5], ["-b", "-r", "d.lvs", "-rd", "in_gds=c.gds"]);
+        assert_eq!(a[5], "-rd");
+        let table = a[6].strip_prefix("layers=").expect("layers variable");
+        let got: Vec<(&str, Layer)> = table
+            .split(',')
+            .map(|e| {
+                let (k, v) = e.split_once(':').expect("key:layer/datatype");
+                let (x, y) = v.split_once('/').expect("layer/datatype");
+                (k, Layer(x.parse().unwrap(), y.parse().unwrap()))
             })
-        };
-        let mut seen = 0;
+            .collect();
+        assert_eq!(got, l.named());
+        assert_eq!(a.len(), 7);
+        // DRC (the ORFS deck) gets no table
+        assert_eq!(args(Path::new("d"), &[], None).len(), 3);
+    }
+
+    /// The deck names no layer number: every call that reads a layer
+    /// (`input`, `labels`, `polygons`, `edges`, `texts`) takes a rule file
+    /// key looked up in the table, at every place on a line, and no `n/m`
+    /// or `n, m` number pair remains anywhere outside a string.
+    #[test]
+    fn deck_has_no_layer_numbers() {
+        let keys = Rules::asap7().layers.named().map(|(k, _)| k);
+        let mut calls = 0;
         for line in LVS_DECK.lines() {
-            let Some((name, rhs)) = line.split_once('=') else {
-                continue;
-            };
-            let rhs = rhs.trim();
-            let Some(args) = rhs
-                .strip_prefix("input(")
-                .or_else(|| rhs.strip_prefix("labels("))
-                .and_then(|a| a.strip_suffix(')'))
-            else {
-                continue;
-            };
-            let (a, b) = args.split_once(',').expect("layer, datatype");
-            let got = Layer(
-                a.trim().parse().expect("layer"),
-                b.trim().parse().expect("dt"),
-            );
-            let name = name.trim();
-            assert_eq!(Some(got), want(name), "deck layer {name}");
-            seen += 1;
+            for f in ["input(", "labels(", "polygons(", "edges(", "texts("] {
+                for (at, _) in line.match_indices(f) {
+                    // a call, not the end of a longer name (e.g. `polygon_layer`)
+                    let before = line[..at].chars().next_back();
+                    if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let arg = line[at + f.len()..].split(')').next().unwrap_or("");
+                    if arg.trim().is_empty() {
+                        continue;
+                    }
+                    let key = arg
+                        .strip_prefix("*layer.(\"")
+                        .and_then(|k| k.strip_suffix('"'))
+                        .unwrap_or_else(|| panic!("deck: {line:?} is not a table lookup"));
+                    assert!(keys.contains(&key), "deck: {key} is no rule file key");
+                    calls += 1;
+                }
+            }
+            // number pairs outside strings: `17/0` or `17, 0`
+            let code: String = line.split('"').step_by(2).collect();
+            let b = code.as_bytes();
+            let pair = (0..b.len()).any(|i| {
+                b[i].is_ascii_digit() && {
+                    let rest = code[i + 1..].trim_start_matches(|c: char| c.is_ascii_digit());
+                    let rest = rest.trim_start();
+                    (rest.starts_with('/') || rest.starts_with(','))
+                        && rest[1..]
+                            .trim_start()
+                            .starts_with(|c: char| c.is_ascii_digit())
+                }
+            });
+            assert!(!pair, "deck: number pair in {line:?}");
         }
-        assert_eq!(seen, 19);
+        assert_eq!(calls, 19);
     }
 
     #[test]

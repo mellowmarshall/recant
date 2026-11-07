@@ -65,6 +65,36 @@ pub struct Layers {
     pub sram: Layer,
 }
 
+impl Layers {
+    /// Each layer with its rule file key (`layer.<key>`), in file order.
+    pub fn named(&self) -> [(&'static str, Layer); 22] {
+        [
+            ("nwell", self.nwell),
+            ("fin", self.fin),
+            ("gate", self.gate),
+            ("gcut", self.gcut),
+            ("active", self.active),
+            ("nselect", self.nselect),
+            ("pselect", self.pselect),
+            ("lig", self.lig),
+            ("lisd", self.lisd),
+            ("v0", self.v0),
+            ("m1", self.m1),
+            ("m2", self.m2),
+            ("v1", self.v1),
+            ("m3", self.m3),
+            ("v2", self.v2),
+            ("sdt", self.sdt),
+            ("boundary", self.boundary),
+            ("m1_pin", self.m1_pin),
+            ("m2_pin", self.m2_pin),
+            ("lvt", self.lvt),
+            ("slvt", self.slvt),
+            ("sram", self.sram),
+        ]
+    }
+}
+
 /// The rules, lengths in database units.
 #[derive(Debug, Clone, PartialEq)]
 #[allow(missing_docs)] // each field is the rule file key of the same name
@@ -378,6 +408,27 @@ mod tests {
         // a 1-fin active is 27 nm tall (ACTIVE.W.1)
         let (lo, hi) = r.active_span(r.n_fin);
         assert_eq!((r.dbu.nm(lo), r.dbu.nm(hi)), (54.0, 81.0));
+    }
+
+    /// `named` lists every `layer.*` key of the file, each with its value.
+    #[test]
+    fn named_layers_are_the_files() {
+        let named = Rules::asap7().layers.named();
+        let mut keys = 0;
+        for line in ASAP7.lines() {
+            let line = line.split('#').next().unwrap_or("");
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let Some(k) = k.trim().strip_prefix("layer.") else {
+                continue;
+            };
+            let (a, b) = v.trim().split_once('/').expect("layer/datatype");
+            let want = Layer(a.parse().unwrap(), b.parse().unwrap());
+            assert_eq!(named.iter().find(|(n, _)| *n == k), Some(&(k, want)), "{k}");
+            keys += 1;
+        }
+        assert_eq!(keys, named.len());
     }
 
     #[test]

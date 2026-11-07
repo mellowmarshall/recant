@@ -1,6 +1,6 @@
 //! One target's size by block ([`super`]): every pass of its far
-//! fixpoint, each block's count in it, and the recount that emits again
-//! only the blocks whose code may change.
+//! fixpoint ([`super::pass`]), and the recount that emits again only the
+//! blocks whose code may change.
 
 use super::Whole;
 use super::pass::{Pass, Piece, charge};
@@ -147,10 +147,11 @@ impl Part {
     /// This target with R-MIR code `code`, its blocks emitted again only
     /// where their code may change (module docs), and, where `fit` is
     /// given, the emission position of its first block that does not fit
-    /// the registers ([`Fit::first`]). Each block is emitted once, and that
-    /// emission is reused in each later pass whose far labels answer its
-    /// reads the same ([`crate::emitted::Reads::hold`]; the passes have no
-    /// long calls).
+    /// the registers ([`Fit::first`]). The far fixpoint runs again (module
+    /// docs): each block is emitted again once, and that emission is
+    /// reused in each later pass whose far labels answer its reads the
+    /// same ([`crate::emitted::Reads::hold`]; the passes have no long
+    /// calls).
     pub(super) fn again(
         &self,
         code: &Proc,
@@ -167,19 +168,26 @@ impl Part {
         };
         let mut slots = self.slots.clone();
         let mut last: HashMap<usize, Arc<Emitted>> = HashMap::new();
-        let mut passes = Vec::new();
-        for (i, old) in self.passes.iter().enumerate() {
-            let mut pc = ProcCode::counting(
-                code,
-                &self.graph,
-                self.target,
-                layout,
-                (&old.far, long::NONE),
-            );
+        let mut passes: Vec<Pass> = Vec::new();
+        let mut far = Arc::clone(&self.passes[0].far);
+        for i in 0.. {
+            let mut pc =
+                ProcCode::counting(code, &self.graph, self.target, layout, (&far, long::NONE));
+            // the old pass under these far labels, where each block that
+            // does not change keeps its piece; where there is none, a block
+            // keeps its piece of the pass before where that piece's reads
+            // hold (`crate::emitted::Reads`), and is emitted again where
+            // they do not
+            let old = self.passes.get(i).filter(|o| o.far == far);
+            let mut redo = again.clone();
+            if let (None, Some(p)) = (old, passes.last()) {
+                let stale = |k: &usize| !p.pieces[*k].reads.hold(&far, long::NONE);
+                redo.extend((0..p.pieces.len()).filter(stale));
+            }
             let mut new = Vec::new();
-            for &k in &again {
+            for &k in &redo {
                 let e = match last.get(&k) {
-                    Some(e) if e.reads.hold(&old.far, long::NONE) => Arc::clone(e),
+                    Some(e) if e.reads.hold(&far, long::NONE) => Arc::clone(e),
                     _ => {
                         let e = pc.block(k).map_err(|_| Whole::Emit)?;
                         // a block's temporary slots are those of its first
@@ -194,22 +202,27 @@ impl Part {
                         e
                     }
                 };
-                // a guard: the shape and calls checks give the same pairs
-                // and offsets, so the labels they name (`named`) are the same
-                if e.shorts != old.pieces[k].shorts || e.links != old.pieces[k].links {
+                // a guard: under the old pass's far labels, the shape and
+                // calls checks give the same pairs and offsets
+                if let Some(o) = old
+                    && (e.shorts != o.pieces[k].shorts || e.links != o.pieces[k].links)
+                {
                     return Err(Whole::Far);
                 }
-                new.push((k, Arc::new(Piece::of(&e, &old.named))));
+                new.push((k, Arc::new(Piece::of(&e))));
             }
-            let pass = old.with(new).ok_or(Whole::Far)?;
-            let want: Far = match self.passes.get(i + 1) {
-                Some(next) => next.far.difference(&old.far).cloned().collect(),
-                None => Far::new(),
+            let pass = match (old, passes.last()) {
+                (Some(o), _) => o.with(new).ok_or(Whole::Far)?,
+                (None, Some(p)) => p.redone(Arc::clone(&far), new),
+                // the first pass has no far labels, as the old first pass
+                (None, None) => return Err(Whole::Far),
             };
-            if pass.grows().ok() != Some(want) {
-                return Err(Whole::Far);
-            }
+            let add = pass.grows().map_err(|_| Whole::Far)?;
             passes.push(pass);
+            if add.is_empty() {
+                break;
+            }
+            far = Arc::new(far.union(&add).cloned().collect());
         }
         // the code's blocks, shared with it (`recant_mir::ir::Proc`)
         let part = Part::new(

@@ -12,16 +12,18 @@
 //! a pair names is defined once in a target's code (the assembler refuses
 //! a label defined twice), in the block the graph puts it in
 //! ([`crate::flow::Graph`]), so its end is in the same block in a
-//! recount whose graph is the same.
+//! recount whose graph is the same. A pass under far labels no old pass
+//! had ([`Pass::redone`]) has other pairs: its ends are found again from
+//! every block's labels.
 
-use crate::emitted::Emitted;
+use crate::emitted::{Emitted, Reads};
 use crate::far::{self, Far};
 use crate::flow::{Graph, ProcCode};
 use crate::long;
 use crate::regs::Layout;
 use crate::{Error, Target};
 use recant_mir::ir::Proc;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// One block's emitted code, counted.
@@ -29,28 +31,26 @@ use std::sync::Arc;
 pub(super) struct Piece {
     /// Its instructions.
     pub(super) len: u32,
-    /// Where each label a pair or offset of its target names is, from the
-    /// block's start.
+    /// Where each label its flow pieces define is, from the block's start
+    /// ([`Emitted::labels`]).
     pub(super) labels: Vec<(String, u32)>,
     /// Its near conditional pairs ([`Emitted::shorts`]).
     pub(super) shorts: Vec<(String, String)>,
     /// Its call and return offsets ([`Emitted::links`]).
     pub(super) links: Vec<(String, String)>,
+    /// The far labels it read ([`Emitted::reads`]).
+    pub(super) reads: Reads,
 }
 
 impl Piece {
-    /// The piece of `e` in a pass whose pairs and offsets name `named`.
-    pub(super) fn of(e: &Emitted, named: &HashSet<String>) -> Piece {
+    /// The piece of `e`.
+    pub(super) fn of(e: &Emitted) -> Piece {
         Piece {
             len: e.len,
-            labels: e
-                .labels
-                .iter()
-                .filter(|(l, _)| named.contains(l))
-                .cloned()
-                .collect(),
+            labels: e.labels.clone(),
             shorts: e.shorts.clone(),
             links: e.links.clone(),
+            reads: e.reads.clone(),
         }
     }
 
@@ -88,9 +88,6 @@ struct Span {
 pub(super) struct Pass {
     /// The far labels it is emitted with.
     pub(super) far: Arc<Far>,
-    /// The labels its pairs and offsets name, and the target's entry and
-    /// exit.
-    pub(super) named: Arc<HashSet<String>>,
     /// Its blocks, in emission order.
     pub(super) pieces: Vec<Arc<Piece>>,
     /// Its near pairs' ends, or a pair one of whose labels is not there.
@@ -115,19 +112,24 @@ impl Pass {
             charge(&e);
             raw.push(e);
         }
-        let mut named: HashSet<String> = HashSet::from([t.entry(), t.exit()]);
-        for e in &raw {
-            let pairs = e.shorts.iter().chain(&e.links);
-            named.extend(pairs.flat_map(|(a, b)| [a, b]).cloned());
-        }
-        let pieces: Vec<Arc<Piece>> = raw.iter().map(|e| Arc::new(Piece::of(e, &named))).collect();
+        let pieces = raw.iter().map(|e| Arc::new(Piece::of(e))).collect();
+        Ok(Pass::new(Arc::new(far.clone()), pieces))
+    }
+
+    /// The pass under `far` of the blocks `pieces`.
+    fn new(far: Arc<Far>, pieces: Vec<Arc<Piece>>) -> Pass {
         let spans = spans(&pieces).map(Arc::new);
-        Ok(Pass {
-            far: Arc::new(far.clone()),
-            named: Arc::new(named),
-            pieces,
-            spans,
-        })
+        Pass { far, pieces, spans }
+    }
+
+    /// The pass under `far` (other far labels than this pass's) whose
+    /// blocks are this pass's, but at the emission positions of `new`.
+    pub(super) fn redone(&self, far: Arc<Far>, new: Vec<(usize, Arc<Piece>)>) -> Pass {
+        let mut pieces = self.pieces.clone();
+        for (k, p) in new {
+            pieces[k] = p;
+        }
+        Pass::new(far, pieces)
     }
 
     /// The labels this pass adds to its far labels ([`far::grows`] on its

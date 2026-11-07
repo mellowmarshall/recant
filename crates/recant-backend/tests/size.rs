@@ -218,20 +218,24 @@ fn a_change_with_far_labels_is_recounted_locally() {
 }
 
 /// A change that puts a pair out of reach, or back in reach, makes the far
-/// fixpoint take other passes: the whole compile.
+/// fixpoint take other passes: the recount takes them too, locally, and
+/// emits again under the new far labels only the changed block and the
+/// blocks whose far reads change (here the changed block, whose landing
+/// reads its own label, is emitted twice, under each far set).
 #[test]
-fn a_change_of_the_far_labels_takes_the_whole_compile() {
+fn a_change_of_the_far_labels_is_recounted_locally() {
     let (near, far) = (branch(&fill(32_000), "skip"), branch(&fill(33_000), "skip"));
-    assert_eq!(
-        recount_in(&near, &far, None).0,
-        Err(Whole::Far),
-        "out of reach"
-    );
-    assert_eq!(
-        recount_in(&far, &near, None).0,
-        Err(Whole::Far),
-        "back in reach"
-    );
+    for (what, a, b) in [
+        ("out of reach", &near, &far),
+        ("back in reach", &far, &near),
+    ] {
+        let (local, work) = recount_in(a, b, None);
+        assert_eq!(local.map(Ok), Ok(whole(b)), "{what}: the local path");
+        assert!(
+            work < 2 * 33_100,
+            "{what}: {work} instructions emitted again"
+        );
+    }
 }
 
 /// A change of the blocks or their links, or of the calls a block makes,

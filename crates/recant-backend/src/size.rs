@@ -25,7 +25,9 @@
 //! labels), once, and keeps the other blocks' counts. A block's emission
 //! is reused in each later pass of the far fixpoint whose far labels answer
 //! its reads the same ([`crate::emitted::Reads::hold`]), and emitted again
-//! in a pass where they do not. It gives the
+//! in a pass where they do not. Each block is counted as it is emitted
+//! ([`crate::emitted::Emitted::len`]), not measured from its text, and the
+//! blocks' graph ([`crate::flow::Graph`]) is the old one. It gives the
 //! count of a whole compile only where that count is the same, and else
 //! takes the whole compile ([`Whole`] names each case; `tests/size.rs`
 //! drives each one):
@@ -42,10 +44,15 @@
 //!   too, in emission order, and the first that does not fit is the new
 //!   one; when all of them fit, it is the old one, unless the old one is
 //!   among them (then the next one is not known).
-//! - **The far labels.** Each block emitted again has the same pairs and
-//!   offsets, and each pass of the fixpoint, with the new counts, adds the
-//!   labels it added before ([`crate::far::grows`]) and the last adds none: then
-//!   the fixpoint takes the same passes.
+//! - **The far labels.** The recount runs the target's far fixpoint
+//!   ([`crate::far::fixpoint_by`]) again: each pass adds the labels that
+//!   its pairs, with the new counts, put out of reach
+//!   (`size::pass`, [`crate::far::grows`] by block). A pass under the far
+//!   labels of an old pass keeps the old pass's other blocks, whose
+//!   emission under them is the same, where each block emitted again has
+//!   the same pairs and offsets. A pass under other far labels keeps each
+//!   block's emission of the pass before where its reads hold, and emits
+//!   it again where they do not.
 //! - **The errors.** [`Sizes::of`] runs each target's whole fixpoint
 //!   before the next target, where [`crate::compile`] emits every target
 //!   in each pass; both find the same first error because an emission's
@@ -93,8 +100,8 @@ pub enum Whole {
     Spill,
     /// The largest number of temporary slots changes.
     Slots,
-    /// A block's pairs or offsets differ, or a pass of the far fixpoint
-    /// adds other labels than before.
+    /// Under an old pass's far labels, a block emitted again has other
+    /// pairs or offsets; or a pair's label is not where it was.
     Far,
     /// A call or return offset does not fit, or the program is longer
     /// than [`NEAR`].

@@ -36,3 +36,48 @@ fn flow_matches_golden_and_reconciles() {
         );
     }
 }
+
+/// pid's measured runs (#272) were made with the firmware the current
+/// source builds: the image each run loaded (the testbench's `IMAGE`
+/// hash) equals the image of a fresh build, and the results equal the
+/// golden values. A change to pid's code changes the image, so the
+/// measured figure no longer belongs to the source and this fails until
+/// pid is re-measured. Reads the work directory of a flow run
+/// (`RECANT_BASELINE_WORK`, as above) that ran pid at gate level.
+#[test]
+#[ignore = "needs the RV32IM Rust target and a Baseline A run of pid (scripts/baseline/setup.sh)"]
+fn pid_measured_on_the_current_firmware() {
+    use recant_baseline::{sample, sim::SimRun, workload};
+    let work = std::env::var_os("RECANT_BASELINE_WORK").map_or_else(
+        || PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("baseline"),
+        PathBuf::from,
+    );
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pid-current-firmware");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let hex = tmp.join("image.hex");
+    workload::build(&tmp.join("target"), &hex).unwrap();
+    let words = sample::hex_words(&std::fs::read_to_string(&hex).unwrap()).unwrap();
+    let current = sample::image_hash(&words);
+    let pid = workload::index("pid").unwrap();
+    let golden = workload::golden(pid);
+    for log in [
+        work.join("rtl/pid/rtl.log"),
+        work.join("gated/pid/gate_sdf.log"),
+        work.join("gated/pid/gate_zero.log"),
+    ] {
+        let text =
+            std::fs::read_to_string(&log).unwrap_or_else(|e| panic!("{}: {e}", log.display()));
+        assert_eq!(
+            sample::image_line(&text),
+            Some(current),
+            "{}: measured on another firmware image",
+            log.display()
+        );
+        assert_eq!(
+            SimRun::parse(&text).unwrap().results,
+            golden,
+            "{}",
+            log.display()
+        );
+    }
+}

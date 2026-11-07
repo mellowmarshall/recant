@@ -15,8 +15,9 @@ use crate::flow::{Flow, GATE_RUNS, err_log};
 use crate::mix::{self, Class, Mix};
 use crate::netlist::ClockTree;
 use crate::reports::{self, Power, Slack};
+use crate::sample_report::SampledRuns;
 use crate::sim::{self, SimRun};
-use crate::{pnr, sdf, spef, suite, vcd, workload};
+use crate::{pnr, sample, sdf, spef, suite, vcd, workload};
 use std::path::Path;
 
 fn read(p: &Path) -> Result<String, String> {
@@ -80,6 +81,8 @@ pub struct DesignSummary {
     pub interconnects: usize,
     /// The workloads' gate-level runs.
     pub runs: Vec<WorkloadRuns>,
+    /// The sampled workloads' windows ([`crate::sample`]).
+    pub sampled: Vec<SampledRuns>,
 }
 
 /// Everything a flow run measured.
@@ -89,20 +92,42 @@ pub struct Summary {
     pub rtl: Vec<(usize, SimRun)>,
     /// The design options.
     pub designs: Vec<DesignSummary>,
+    /// The hash of the firmware image in the work directory
+    /// ([`sample::image_hash`]), and the hash each simulation log reports
+    /// having loaded (`IMAGE` line), by log; resumed windows load
+    /// checkpoints and are tied to the RTL run by their hashes instead.
+    pub images: (u64, Vec<(String, Option<u64>)>),
 }
 
 impl Summary {
     /// Read the outputs of `flow` (its designs and workloads).
     pub fn read(flow: &Flow) -> Result<Self, String> {
         let mut rtl = Vec::new();
+        let mut logs = Vec::new();
         for &w in &flow.workloads {
-            rtl.push((w, SimRun::parse(&read(&flow.rtl_log(w))?)?));
+            let text = read(&flow.rtl_log(w))?;
+            logs.push((
+                flow.rtl_log(w).display().to_string(),
+                sample::image_line(&text),
+            ));
+            rtl.push((w, SimRun::parse(&text)?));
         }
         let mut designs = Vec::new();
         for &g in &flow.designs {
             designs.push(DesignSummary::read(flow, g, &rtl)?);
+            for (w, _) in rtl.iter().filter(|(_, r)| mix::gate_level(r.cycles)) {
+                for (name, _) in GATE_RUNS {
+                    let log = flow.run_dir(g, *w).join(format!("gate_{name}.log"));
+                    logs.push((log.display().to_string(), sample::image_line(&read(&log)?)));
+                }
+            }
         }
-        Ok(Summary { rtl, designs })
+        let image = sample::image_hash(&sample::hex_words(&read(&flow.image())?)?);
+        Ok(Summary {
+            rtl,
+            designs,
+            images: (image, logs),
+        })
     }
 
     /// The RTL run of workload `w`.
@@ -150,6 +175,15 @@ impl Summary {
                     suite::NAMES[*w],
                     r.fetches,
                     mix::START_END_FETCHES
+                ));
+            }
+        }
+        // every simulation ran the firmware image of the work directory
+        let (image, logs) = &self.images;
+        for (log, h) in logs {
+            if *h != Some(*image) {
+                f.push(format!(
+                    "{log}: loaded image {h:016x?}, the work directory's is {image:016x}"
                 ));
             }
         }
@@ -213,6 +247,7 @@ impl DesignSummary {
             interconnects: read(&gate_dir.join(sdf::ICARUS))?
                 .matches("(INTERCONNECT ")
                 .count(),
+            sampled: crate::sample_report::read_all(flow, g, rtl, &is_clock)?,
             clock,
             runs,
         })
@@ -220,6 +255,14 @@ impl DesignSummary {
 
     fn failures(&self, all: &Summary, f: &mut Vec<String>) {
         let d = self.gating.name();
+        for x in &self.sampled {
+            match all.rtl_run(x.workload) {
+                Some(rtl) => {
+                    crate::sample_report::failures(self, x, rtl, &workload::golden(x.workload), f)
+                }
+                None => f.push(format!("{d} {}: no RTL run", suite::NAMES[x.workload])),
+            }
+        }
         match self.gating {
             Gating::Ungated if self.clock.gated_flops != 0 => f.push(format!(
                 "{d}: {} flops behind clock gates",
@@ -319,6 +362,7 @@ impl DesignSummary {
                 }
             }
             // and toggle more (glitches) than the zero-delay run
+            // (the sampled workloads' checks follow this loop)
             let toggles = |n: &str| wr.get(n).map(|r| r.run.toggles.data_toggles);
             if let (Some(timed), Some(zero)) = (toggles("sdf"), toggles("zero"))
                 && timed <= zero

@@ -1,7 +1,8 @@
 //! The instruction mix of a run: the testbench's histogram of retired
 //! instructions by key (`sim.rs`), classified here into the classes of the
 //! energy model ([`crate::model`]), and the line between the workloads
-//! that are simulated at gate level and those that are modeled.
+//! that are simulated at gate level and those that are sampled
+//! ([`crate::sample`]).
 //!
 //! A key is a few bits of a retired instruction, from PicoRV32's formal
 //! interface: the instruction fields of [`KEY_FIELDS`] (the major opcode,
@@ -11,7 +12,7 @@
 //! specification, chapter "RV32/64G Instruction Set Listings").
 
 /// The most RTL cycles a workload may take to be simulated at gate level;
-/// longer ones are modeled. On the Baseline A host one workload's `gate`
+/// longer ones are sampled ([`crate::sample`]). On the Baseline A host one workload's `gate`
 /// and `power` steps (timed and zero-delay runs, two power analyses) took
 /// about 5.3 ms of wall time per cycle in the slice 3 run (#135), and the
 /// timed VCD about 33 kB per cycle, so this bounds a workload at about
@@ -29,7 +30,7 @@ pub fn gate_level(cycles: u64) -> bool {
 /// each run against it.
 pub const START_END_FETCHES: u64 = 2;
 
-/// The cycle limit of every simulation: the longest modeled workload
+/// The cycle limit of every simulation: the longest sampled workload
 /// must finish within it in RTL.
 pub const SIM_MAX_CYCLES: u64 = 400_000_000;
 

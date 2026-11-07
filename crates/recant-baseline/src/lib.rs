@@ -33,6 +33,9 @@
 //!   long ones; [`model_markdown`] writes its tables.
 //! - [`kernel`]: the measured CMOS count of one lifted function (#266),
 //!   built by [`kernel_harness`] and run in the RTL testbench.
+//! - [`sample`]: slice 4 (#272) measures the long workloads from sampled
+//!   windows, resumed from RTL checkpoints on the timed netlist
+//!   ([`windows`]); [`sample_report`] reads and checks them.
 
 pub mod design;
 pub mod elf;
@@ -50,6 +53,8 @@ pub mod netlist;
 pub mod nnls;
 pub mod pnr;
 pub mod reports;
+pub mod sample;
+pub mod sample_report;
 pub mod sdf;
 pub mod sim;
 pub mod spef;
@@ -59,4 +64,5 @@ pub mod summary;
 pub mod synth;
 pub mod tools;
 pub mod vcd;
+pub mod windows;
 pub mod workload;

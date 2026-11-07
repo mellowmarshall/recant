@@ -6,7 +6,9 @@
 //!
 //! OPTIONS: --work DIR        the work directory
 //!          --design NAME     only this design option (design::DESIGNS)
-//!          --workload NAME   only this workload (suite::NAMES)
+//!          --workload NAME   only these workloads (suite::NAMES; repeatable)
+//!          --validate NAME   also sample this short workload (repeatable)
+//!          --jobs N          simulations and power analyses at once (default 1)
 //! ```
 //!
 //! The work directory defaults to `/data/Dev/recant/scratch/baseline/run`;
@@ -43,6 +45,7 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
         Tools::from_env(),
         PathBuf::from("/data/Dev/recant/scratch/baseline/run"),
     );
+    let mut chosen = false;
     while args.first().is_some_and(|a| a.starts_with("--")) {
         let opt = args.remove(0);
         let value = (!args.is_empty())
@@ -55,8 +58,19 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
                     vec![Gating::from_name(&value).ok_or(format!("no design {value:?}"))?];
             }
             "--workload" => {
-                flow.workloads =
-                    vec![workload::index(&value).ok_or(format!("no workload {value:?}"))?];
+                let w = workload::index(&value).ok_or(format!("no workload {value:?}"))?;
+                if !std::mem::replace(&mut chosen, true) {
+                    flow.workloads.clear();
+                }
+                flow.workloads.push(w);
+            }
+            "--validate" => flow
+                .validate
+                .push(workload::index(&value).ok_or(format!("no workload {value:?}"))?),
+            "--jobs" => {
+                flow.jobs = value
+                    .parse()
+                    .map_err(|_| format!("--jobs {value:?}: not a count"))?;
             }
             _ => return Err(format!("unknown option {opt}")),
         }
@@ -65,7 +79,7 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
 }
 
 fn main() -> ExitCode {
-    let usage = "usage: recant-baseline [--work DIR] [--design NAME] [--workload NAME] run [STEP...] | report";
+    let usage = "usage: recant-baseline [--work DIR] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report";
     let result = parse(std::env::args().skip(1).collect()).and_then(|(flow, args)| {
         match args.first().map(String::as_str) {
             Some("run") => {

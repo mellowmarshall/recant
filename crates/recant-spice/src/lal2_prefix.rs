@@ -17,9 +17,9 @@
 //! the reachable ones: `(g, p)` and `(G1, P1)` of a lower bit are never
 //! both 1 ([`neighbour_pairs`]).
 
+use crate::asap7::Flavor;
 use crate::lal2_chain::{Chain, Kind, Load, Op, Signal};
 use crate::lal2_wire::Quantile;
-use crate::asap7::Flavor;
 
 /// One of the picks of #290 (issue #20 slice 1, the #16 pick rule with
 /// #17's wires): clock, flavor, supply, ramp, the wires it holds with.
@@ -69,7 +69,8 @@ pub const INPUTS: [&str; 2] = ["a_", "b_"];
 
 /// The neighbour signals and their levels: `g_{i−1}`, `p_{i−1}`,
 /// `G1_{i−2}`, `P1_{i−2}`, `G2_{i−1}`.
-pub const NEIGHBOURS: [(&str, isize); 5] = [("gn_", 1), ("pn_", 1), ("ggn_", 2), ("ppn_", 2), ("hn_", 3)];
+pub const NEIGHBOURS: [(&str, isize); 5] =
+    [("gn_", 1), ("pn_", 1), ("ggn_", 2), ("ppn_", 2), ("hn_", 3)];
 
 /// The reverse gates' copies from ideal drivers: `(copy, original,
 /// level)`.
@@ -92,10 +93,22 @@ pub const COPIES: [(&str, &str, isize); 12] = [
 pub const STAGES: [(&str, isize, Op, &[&str], &[&str]); 9] = [
     ("g_", 1, Op::And, &["a_", "b_"], &["a2_", "b2_"]),
     ("p_", 1, Op::Xor, &["a_", "b_"], &["a2_", "b2_"]),
-    ("gg_", 2, Op::Mux, &["p_", "gn_", "g_"], &["pb_", "gn3_", "g3_"]),
+    (
+        "gg_",
+        2,
+        Op::Mux,
+        &["p_", "gn_", "g_"],
+        &["pb_", "gn3_", "g3_"],
+    ),
     ("pp_", 2, Op::And, &["p_", "pn_"], &["pb_", "pn3_"]),
     ("pa_", 2, Op::Buf, &["p_"], &["pb_"]),
-    ("hh_", 3, Op::Mux, &["pp_", "ggn_", "gg_"], &["pp4_", "ggn4_", "gg4_"]),
+    (
+        "hh_",
+        3,
+        Op::Mux,
+        &["pp_", "ggn_", "gg_"],
+        &["pp4_", "ggn4_", "gg4_"],
+    ),
     ("qq_", 3, Op::And, &["pp_", "ppn_"], &["pp4_", "ppn4_"]),
     ("pb_", 3, Op::Buf, &["pa_"], &["pa4_"]),
     ("s_", 4, Op::Xor, &["pb_", "hn_"], &["pb5_", "hn5_"]),
@@ -236,7 +249,8 @@ mod tests {
         let mut l2: Vec<(bool, bool)> = Vec::new();
         let mut g2 = Vec::new();
         let mut s = 0u8;
-        let at = |v: &Vec<(bool, bool)>, i: isize| if i < 0 { (false, false) } else { v[i as usize] };
+        let at =
+            |v: &Vec<(bool, bool)>, i: isize| if i < 0 { (false, false) } else { v[i as usize] };
         for i in 0..4isize {
             let (ai, bi) = (a >> i & 1 == 1, b >> i & 1 == 1);
             gp.push((ai && bi, ai != bi));
@@ -286,7 +300,11 @@ mod tests {
         if let Kind::Stage { rev, .. } = &mut g1.kind {
             rev[0] = "p_".into();
         }
-        assert!(bad.check().unwrap_err().contains("reverse input p_ at level 1, not 3"));
+        assert!(
+            bad.check()
+                .unwrap_err()
+                .contains("reverse input p_ at level 1, not 3")
+        );
     }
 
     #[test]
@@ -306,7 +324,10 @@ mod tests {
         for (s, ..) in STAGES {
             for l in 0..2 {
                 let x = crate::lal2_chain::wire(s, l);
-                assert!(b.wires.contains(&format!("Cn{x} {x}_n 0 ")), "{x} near-end C");
+                assert!(
+                    b.wires.contains(&format!("Cn{x} {x}_n 0 ")),
+                    "{x} near-end C"
+                );
                 assert!(b.wires.contains(&format!("Rw{x}_0 {x}_n ")), "{x} wire");
             }
         }
@@ -316,7 +337,10 @@ mod tests {
         // every unit's rails are tapped, none reached directly
         for line in b.netlist.text().lines() {
             for w in line.split(' ').skip(1).take(4) {
-                assert!(!(w.starts_with("ph") || w.starts_with("cl")) || w.contains('_'), "{line}");
+                assert!(
+                    !(w.starts_with("ph") || w.starts_with("cl")) || w.contains('_'),
+                    "{line}"
+                );
             }
         }
         // a slice of 9 stages: 2 mux pairs of 22 per wire, 2 xor, 3 and/or
@@ -329,6 +353,9 @@ mod tests {
                 Op::Xor | Op::Mux => 2 * 22,
             })
             .sum();
-        assert_eq!(b.netlist.transistors(), 2 * gates + 9 * 8 + LOADED.len() * 8);
+        assert_eq!(
+            b.netlist.transistors(),
+            2 * gates + 9 * 8 + LOADED.len() * 8
+        );
     }
 }

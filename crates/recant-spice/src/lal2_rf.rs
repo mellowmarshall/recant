@@ -1,0 +1,303 @@
+//! One 2LAL register-file row (issue #20): [`BITS`] retention rings of
+//! #274 as the cells, the ring's link-swap write port shared by the row,
+//! and a gate-coupled read, as a [`crate::lal2_chain`].
+//!
+//! - **Cells.** Ring `k` is [`ring::STAGES`] buffer stages `r<k>s<j>`, the
+//!   first reading the link port `r<k>in` (level −1), the last's reverse
+//!   gate the port `r<k>out` (level 8).
+//! - **Write.** In a write cycle `w` the row's controls join each port to
+//!   its ideal driver ([`ring::SWITCH_TICKS`]: `wa` from tick 6 of cycle
+//!   `w − 1` to tick 6 of cycle `w`, `wb` from tick 7 to tick 7), while
+//!   both sides rest: `r<k>in` takes the new value and `r<k>out` the old
+//!   one, which the last stage's reverse gate takes back (the swap of
+//!   #274, now any number of times).
+//! - **Read.** The ring node `S_0` gates a 2LAL buffer (the read T-gates
+//!   and hold) on the read clock `rd`, a gated `φ1` that pulses only in
+//!   read cycles, so the bit line `bl<k>` carries `φ1`'s pulse on the wire
+//!   of the held value and no charge moves out of the ring: the ring node
+//!   only sees the read gates' inputs. Each bit line has the stage wire and
+//!   one stage load (a sense stage on `φ2`).
+//!
+//! Energies ([`Ops`]): a hold cycle's net energy over the row's bits; a
+//! write's and a read's net energy above the hold energy, over the cycles
+//! they touch (`w − 1` and `w`; `r`), per row of [`BITS`].
+
+use crate::clocks::Timing;
+use crate::lal2_chain::{Chain, Kind, Load, Signal, Wave};
+use crate::lal2_chain_run::Outcome;
+use crate::lal2_ring as ring;
+
+/// Bits in the row.
+pub const BITS: usize = 4;
+
+/// The ring stage the read port reads.
+pub const READ_STAGE: usize = 0;
+
+/// The phase of the read clock (the stage after [`READ_STAGE`]).
+pub const READ_PH: usize = READ_STAGE + 1;
+
+/// Cycles of a run.
+pub const CYCLES: usize = 14;
+
+/// The write cycles and the values written.
+pub const WRITES: [(usize, [bool; BITS]); 2] = [
+    (4, [false, true, false, true]),
+    (9, [true, false, true, false]),
+];
+
+/// The read cycles.
+pub const READS: [usize; 2] = [6, 11];
+
+/// The read clock node.
+pub const READ_CLOCK: &str = "rd";
+
+/// Ring `k`'s stage `j` signal.
+pub fn stage(k: usize, j: usize) -> String {
+    ring::signal(k, j)
+}
+
+/// Ring `k`'s ports `(in, out)` and drivers `(new, old)`.
+fn ports(k: usize) -> [String; 4] {
+    [
+        format!("r{k}in_"),
+        format!("r{k}out_"),
+        format!("r{k}di_"),
+        format!("r{k}do_"),
+    ]
+}
+
+/// Bit line `k`.
+pub fn bit_line(k: usize) -> String {
+    format!("bl{k}_")
+}
+
+/// The value held by bit `k` in wave `c` (wave −1 included): the last
+/// write at or before `c`, before the first the complement of the first.
+pub fn held(k: usize, c: isize) -> bool {
+    let mut v = !WRITES[0].1[k];
+    for (w, x) in WRITES {
+        if w as isize <= c {
+            v = x[k];
+        }
+    }
+    v
+}
+
+/// The cycles each operation touches: hold reference cycles (from cycle
+/// 1, touched by no write or read), each write's, each read's.
+pub fn spans() -> (Vec<usize>, Vec<Vec<usize>>, Vec<Vec<usize>>) {
+    let writes: Vec<Vec<usize>> = WRITES.iter().map(|w| vec![w.0 - 1, w.0]).collect();
+    let reads: Vec<Vec<usize>> = READS.iter().map(|&r| vec![r]).collect();
+    let busy: Vec<usize> = writes.iter().chain(&reads).flatten().copied().collect();
+    let hold = (1..CYCLES).filter(|c| !busy.contains(c)).collect();
+    (hold, writes, reads)
+}
+
+/// The row over [`CYCLES`] cycles at `t` (the control windows need the
+/// tick).
+pub fn chain(t: &Timing) -> Chain {
+    let waves: Vec<isize> = (-1..CYCLES as isize).collect();
+    let mut signals = Vec::new();
+    let n = ring::STAGES;
+    for k in 0..BITS {
+        let [inp, out, di, dout] = ports(k);
+        let h = |c: isize| Some(held(k, c));
+        let at =
+            |f: &dyn Fn(isize) -> Option<bool>| waves.iter().map(|&c| f(c)).collect::<Vec<_>>();
+        let writes = |c: isize| WRITES.iter().any(|w| w.0 as isize == c);
+        signals.push(Signal {
+            name: di.clone(),
+            level: -1,
+            kind: Kind::Driven,
+            values: at(&|c| if writes(c) { h(c) } else { None }),
+        });
+        signals.push(Signal {
+            name: dout.clone(),
+            level: n as isize,
+            kind: Kind::Driven,
+            values: at(&|c| if writes(c + 1) { h(c) } else { None }),
+        });
+        let link = |name: &str, level: isize, ring: String, driver: &str, ctl: &str| Signal {
+            name: name.into(),
+            level,
+            kind: Kind::Link {
+                ring,
+                driver: driver.into(),
+                ctl: ctl.into(),
+            },
+            values: at(&h),
+        };
+        signals.push(link(&inp, -1, stage(k, n - 1), &di, ring::WRITE_IN));
+        signals.push(link(&out, n as isize, stage(k, 0), &dout, ring::WRITE_OUT));
+        for j in 0..n {
+            let [(f, _), (r, _)] = ring::feeds(n, j);
+            let base = |x: ring::Feed| match x {
+                ring::Feed::Stage(i) => stage(k, i),
+                ring::Feed::In => inp.clone(),
+                ring::Feed::Out => out.clone(),
+            };
+            signals.push(Signal {
+                name: stage(k, j),
+                level: j as isize,
+                kind: Kind::Stage {
+                    op: crate::lal2_chain::Op::Buf,
+                    fwd: vec![base(f)],
+                    rev: vec![base(r)],
+                },
+                values: at(&h),
+            });
+        }
+        signals.push(Signal {
+            name: bit_line(k),
+            level: READ_PH as isize,
+            kind: Kind::Read {
+                from: stage(k, READ_STAGE),
+                clock: READ_CLOCK.into(),
+            },
+            values: at(&|c| {
+                if READS.contains(&(c.max(0) as usize)) && c >= 0 {
+                    h(c)
+                } else {
+                    None
+                }
+            }),
+        });
+    }
+    let loads = (0..BITS)
+        .map(|k| Load {
+            from: bit_line(k),
+            ph: READ_PH + 1,
+        })
+        .collect();
+    let mut extras = Vec::new();
+    for (ctl, tick) in [ring::WRITE_IN, ring::WRITE_OUT]
+        .iter()
+        .zip(ring::SWITCH_TICKS)
+    {
+        let windows: Vec<(f64, f64)> = WRITES
+            .iter()
+            .map(|w| {
+                let edge = |c: usize| c as f64 * t.cycle() + tick as f64 * t.tick();
+                (edge(w.0 - 1), edge(w.0))
+            })
+            .collect();
+        for invert in [false, true] {
+            let name = if invert {
+                format!("{ctl}b")
+            } else {
+                ctl.to_string()
+            };
+            extras.push((
+                name,
+                Wave::Windows {
+                    windows: windows.clone(),
+                    invert,
+                },
+            ));
+        }
+    }
+    extras.push((
+        READ_CLOCK.into(),
+        Wave::Gated {
+            ph: READ_PH,
+            cycles: READS.to_vec(),
+        },
+    ));
+    Chain {
+        signals,
+        loads,
+        extras,
+    }
+}
+
+/// The row's operation energies from a run, joules.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ops {
+    /// Per held bit per cycle.
+    pub hold_bit: f64,
+    /// Per write of the row, each write.
+    pub write: [f64; 2],
+    /// Per read of the row, each read.
+    pub read: [f64; 2],
+}
+
+impl Ops {
+    /// The energies of `o` (its per-cycle totals start at cycle 1).
+    pub fn of(o: &Outcome) -> Ops {
+        let (hold, writes, reads) = spans();
+        let e = |c: usize| o.per_cycle[c - 1];
+        let h = hold.iter().map(|&c| e(c)).sum::<f64>() / hold.len() as f64;
+        let above = |s: &Vec<usize>| s.iter().map(|&c| e(c) - h).sum::<f64>();
+        Ops {
+            hold_bit: h / BITS as f64,
+            write: [above(&writes[0]), above(&writes[1])],
+            read: [above(&reads[0]), above(&reads[1])],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_schedule_and_rules() {
+        let t = Timing::new(0.6, 100e-9);
+        let c = chain(&t);
+        c.check().unwrap();
+        assert_eq!(c.waves(), CYCLES);
+        // every bit holds both values over the run and is read as each
+        for k in 0..BITS {
+            let r: Vec<bool> = READS.iter().map(|&r| held(k, r as isize)).collect();
+            assert_eq!(r, [WRITES[0].1[k], WRITES[1].1[k]]);
+            assert_eq!(held(k, -1), !WRITES[0].1[k]);
+        }
+        let (hold, writes, reads) = spans();
+        assert_eq!(hold, [1, 2, 5, 7, 10, 12, 13]);
+        assert_eq!((writes[1].clone(), reads[0].clone()), (vec![8, 9], vec![6]));
+        // the write controls switch while both sides of each port rest:
+        // `in` (level −1) rests in tick 6, `out` (level 8) in tick 7
+        let get = |n: &str| c.get(n).unwrap();
+        for (port, ctl) in [("r1in_", "wa"), ("r1out_", "wb")] {
+            let w = &c.extras.iter().find(|e| e.0 == ctl).unwrap().1;
+            let Wave::Windows { windows, .. } = w else {
+                panic!()
+            };
+            for &(on, off) in windows {
+                for x in [on, on + 0.5 * t.ramp, off, off + 0.99 * t.ramp] {
+                    for l in 0..2 {
+                        assert!(
+                            c.level_at(&t, get(port), l, x).abs() < 1e-12,
+                            "{port} at {x:e}"
+                        );
+                    }
+                }
+            }
+        }
+        // the read clock pulses on φ1 in read cycles only
+        let rd = &c.extras.iter().find(|e| e.0 == READ_CLOCK).unwrap().1;
+        let peak = |cy: usize| cy as f64 * t.cycle() + t.peak(READ_PH);
+        assert!((rd.at(&t, peak(6)) - 0.6).abs() < 1e-12 && rd.at(&t, peak(5)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn ops_subtract_the_hold_energy() {
+        let mut per_cycle = vec![4.0; CYCLES - 1];
+        per_cycle[2] = 6.0; // cycle 3, in write 0's span
+        per_cycle[5] = 5.0; // cycle 6, read 0
+        let o = Outcome {
+            cycles: CYCLES - 1,
+            clocks: Default::default(),
+            clamps: Default::default(),
+            supply: Default::default(),
+            extra: Default::default(),
+            loads: 0.0,
+            start: 0.0,
+            points: 0,
+            units: Vec::new(),
+            per_cycle,
+        };
+        let x = Ops::of(&o);
+        assert_eq!((x.hold_bit, x.write, x.read), (1.0, [2.0, 0.0], [1.0, 0.0]));
+    }
+}

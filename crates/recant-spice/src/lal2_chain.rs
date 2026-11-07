@@ -180,12 +180,16 @@ impl Wave {
         match self {
             Wave::Windows { windows, invert } => {
                 let ramp = |a: f64| ((x - a) / t.ramp).clamp(0.0, 1.0);
-                let v = windows.iter().map(|&(a, b)| ramp(a) - ramp(b)).fold(0.0, f64::max);
+                let v = windows
+                    .iter()
+                    .map(|&(a, b)| ramp(a) - ramp(b))
+                    .fold(0.0, f64::max);
                 t.vdd * if *invert { 1.0 - v } else { v }
             }
             Wave::Gated { ph, cycles } => {
                 let n = cycles.iter().max().map_or(0, |m| m + 2);
-                let active: Vec<bool> = (0..n).map(|i| i > 0 && cycles.contains(&(i - 1))).collect();
+                let active: Vec<bool> =
+                    (0..n).map(|i| i > 0 && cycles.contains(&(i - 1))).collect();
                 expected_read(t, *ph, &active, x)
             }
         }
@@ -311,11 +315,14 @@ impl Chain {
             let get = |x: &str| self.get(x).ok_or(format!("{}: no input {x}", s.name));
             match &s.kind {
                 Kind::Stage { op, fwd, rev } => {
-                    for (ins, lv, side) in [(fwd, s.level - 1, "forward"), (rev, s.level + 1, "reverse")] {
+                    for (ins, lv, side) in
+                        [(fwd, s.level - 1, "forward"), (rev, s.level + 1, "reverse")]
+                    {
                         if ins.len() != op.arity() {
                             return Err(format!("{}: {side} arity", s.name));
                         }
-                        let sig: Vec<&Signal> = ins.iter().map(|x| get(x)).collect::<Result<_, _>>()?;
+                        let sig: Vec<&Signal> =
+                            ins.iter().map(|x| get(x)).collect::<Result<_, _>>()?;
                         if let Some(x) = sig.iter().find(|x| x.level != lv) {
                             return Err(format!(
                                 "{}: {side} input {} at level {}, not {lv}",
@@ -325,7 +332,11 @@ impl Chain {
                         for w in 0..n {
                             let v: Option<Vec<bool>> = sig.iter().map(|x| x.values[w]).collect();
                             if v.map(|v| op.eval(&v)) != s.values[w] {
-                                return Err(format!("{}: {side} value in wave {}", s.name, w as isize - 1));
+                                return Err(format!(
+                                    "{}: {side} value in wave {}",
+                                    s.name,
+                                    w as isize - 1
+                                ));
                             }
                         }
                     }
@@ -335,14 +346,21 @@ impl Chain {
                     for w in 0..n {
                         let want = d.values[w].or(r.values[w]);
                         if want != s.values[w] {
-                            return Err(format!("{}: link value in wave {}", s.name, w as isize - 1));
+                            return Err(format!(
+                                "{}: link value in wave {}",
+                                s.name,
+                                w as isize - 1
+                            ));
                         }
                     }
                 }
                 Kind::Read { from, .. } => {
                     let f = get(from)?;
                     if f.level + 1 != s.level {
-                        return Err(format!("{}: reads level {} on phase {}", s.name, f.level, s.level));
+                        return Err(format!(
+                            "{}: reads level {} on phase {}",
+                            s.name, f.level, s.level
+                        ));
                     }
                     if (0..n).any(|w| s.values[w].is_some_and(|v| f.values[w] != Some(v))) {
                         return Err(format!("{}: read values", s.name));
@@ -374,7 +392,13 @@ impl Chain {
             .flat_map(|i| [crate::clocks::hat(i), lal2::clamp(i)])
             .collect();
         rail_set.extend(rails.iter().cloned());
-        let out_node = |x: &str| if wiring.is_some() { near(x) } else { x.to_string() };
+        let out_node = |x: &str| {
+            if wiring.is_some() {
+                near(x)
+            } else {
+                x.to_string()
+            }
+        };
         for s in &self.signals {
             let from = n.transistors();
             let k = s.level.rem_euclid(TICKS as isize) as usize;
@@ -382,7 +406,10 @@ impl Chain {
                 Kind::Stage { op, fwd, rev } => {
                     let [f, v] = internals(&s.name);
                     for l in 0..2u8 {
-                        let q = Rails { hat: out_node(&wire(&s.name, l)), cup: String::new() };
+                        let q = Rails {
+                            hat: out_node(&wire(&s.name, l)),
+                            cup: String::new(),
+                        };
                         let (rf, rv) = (Rails::of(&f, l), Rails::of(&v, l));
                         op.build(&mut n, k, fwd, l, &rf);
                         n.enable(&Rails::clock(k + TICKS - 1), &rf, &q);
@@ -392,13 +419,22 @@ impl Chain {
                 }
                 Kind::Read { from: src, clock } => {
                     for l in 0..2u8 {
-                        let q = Rails { hat: out_node(&wire(&s.name, l)), cup: String::new() };
-                        let clk = Rails { hat: clock.clone(), cup: String::new() };
+                        let q = Rails {
+                            hat: out_node(&wire(&s.name, l)),
+                            cup: String::new(),
+                        };
+                        let clk = Rails {
+                            hat: clock.clone(),
+                            cup: String::new(),
+                        };
                         n.buffer_with(&clk, k, &Family::Lal2.control(src, l), &q);
                     }
                 }
                 Kind::Link { ring, driver, ctl } => {
-                    let on = Rails { hat: ctl.clone(), cup: format!("{ctl}b") };
+                    let on = Rails {
+                        hat: ctl.clone(),
+                        cup: format!("{ctl}b"),
+                    };
                     for l in 0..2u8 {
                         n.tg(&wire(driver, l), &wire(&s.name, l), &on);
                         n.tg(&wire(ring, l), &wire(&s.name, l), &on.inactive());
@@ -416,7 +452,15 @@ impl Chain {
                 let q = Rails::of(&load_out(&ld.from), l);
                 n.buffer(ld.ph, &Family::Lal2.control(&ld.from, l), &q);
             }
-            self.finish(&mut n, &mut b, &load_out(&ld.from), from, &rail_set, wiring, false);
+            self.finish(
+                &mut n,
+                &mut b,
+                &load_out(&ld.from),
+                from,
+                &rail_set,
+                wiring,
+                false,
+            );
         }
         b.netlist = n;
         b
@@ -500,11 +544,18 @@ impl Chain {
     /// The ideal sources besides the clocks: the driven signals, the
     /// extras and the helper clamps over `cycles` cycles.
     #[allow(clippy::type_complexity)]
-    pub fn sources<'a>(&'a self, t: &'a Timing, cycles: usize) -> Vec<(String, Box<dyn Fn(f64) -> f64 + 'a>)> {
+    pub fn sources<'a>(
+        &'a self,
+        t: &'a Timing,
+        cycles: usize,
+    ) -> Vec<(String, Box<dyn Fn(f64) -> f64 + 'a>)> {
         let mut v: Vec<(String, Box<dyn Fn(f64) -> f64 + 'a>)> = Vec::new();
         for s in self.signals.iter().filter(|s| s.kind == Kind::Driven) {
             for l in 0..2u8 {
-                v.push((wire(&s.name, l), Box::new(move |x| self.level_at(t, s, l, x))));
+                v.push((
+                    wire(&s.name, l),
+                    Box::new(move |x| self.level_at(t, s, l, x)),
+                ));
             }
         }
         for (name, w) in &self.extras {
@@ -512,7 +563,10 @@ impl Chain {
         }
         let wave = |i: usize, y: f64| t.hat_at(i, y);
         for a in 0..TICKS {
-            v.push((lal2::clamp(a), Box::new(move |x| lal2::clamp_at(t, a, cycles, x, &wave))));
+            v.push((
+                lal2::clamp(a),
+                Box::new(move |x| lal2::clamp_at(t, a, cycles, x, &wave)),
+            ));
         }
         v
     }
@@ -543,7 +597,10 @@ impl Chain {
             }
             if let Kind::Stage { op, fwd, rev } = &s.kind {
                 let k = s.level.rem_euclid(TICKS as isize) as usize;
-                for (base, ins, ph) in [(&internals(&s.name)[0], fwd, k), (&internals(&s.name)[1], rev, k + 2)] {
+                for (base, ins, ph) in [
+                    (&internals(&s.name)[0], fwd, k),
+                    (&internals(&s.name)[1], rev, k + 2),
+                ] {
                     let x: Option<Vec<bool>> = ins.iter().map(|i| up(i)).collect();
                     for l in 0..2u8 {
                         let on = x.as_ref().is_some_and(|x| op.eval(x) == (l == 1));

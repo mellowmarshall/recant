@@ -30,17 +30,17 @@ use crate::deck::Tools;
 use crate::devices::Pair;
 use crate::energy::{self, Flow, Table};
 use crate::lal2_chain::{Chain, Kind, Wiring, load_out, wire};
-use crate::s2lal_bench::{STEPS_PER_RAMP, SWING_TOL, TRACK_TOL};
-use crate::s2lal_checks::{self, TRACK_SAMPLES};
 use crate::lal2_wire::{Quantile, RAIL_LAYER, WIRE_LIKE};
 use crate::lal2_wire_report::{NETS, TAU};
+use crate::s2lal_bench::{STEPS_PER_RAMP, SWING_TOL, TRACK_TOL};
 use crate::s2lal_cache::Cache;
-use crate::vdd_flavor_wire as vfw;
-use crate::wire::Rc;
-use crate::{wire_nets, wire_preset};
+use crate::s2lal_checks::{self, TRACK_SAMPLES};
 use crate::s2lal_tran::{col, source_flow, transient};
 use crate::vdd_flavor::{self as vf, Cond};
 use crate::vdd_flavor_runs::{Log, WORKERS};
+use crate::vdd_flavor_wire as vfw;
+use crate::wire::Rc;
+use crate::{wire_nets, wire_preset};
 
 /// The checks and energy of one unit (a stage, read or link).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -214,12 +214,25 @@ pub fn deck(chain: &Chain, pair: &Pair, t: &Timing, wiring: Option<&Wiring>) -> 
     let b = chain.build(pair, wiring);
     let text = format!("{}{}", b.netlist.text(), b.wires);
     let ns = chain.nodeset(t, &b);
-    deck_text(t, chain.waves(), false, chain.sources(t, chain.waves()), &text, &ns)
+    deck_text(
+        t,
+        chain.waves(),
+        false,
+        chain.sources(t, chain.waves()),
+        &text,
+        &ns,
+    )
 }
 
 /// The worst distance of `node` from the nearer rail while `φ_ph` ramps
 /// (5, 50 and 95% of each ramp, from cycle 1), fraction of `Vdd`.
-pub fn rule_at(tab: &Table, t: &Timing, node: &str, ph: usize, cycles: usize) -> Result<f64, String> {
+pub fn rule_at(
+    tab: &Table,
+    t: &Timing,
+    node: &str,
+    ph: usize,
+    cycles: usize,
+) -> Result<f64, String> {
     let time = col(tab, "time")?;
     let v = col(tab, &format!("v({node})"))?;
     let mut out = 0.0f64;
@@ -278,7 +291,16 @@ pub fn run_deck(
     let tstop = cycles as f64 * t.cycle();
     let built = chain.build(pair, wiring);
     let title = format!("2LAL chain at {} V, ramp {:e} s", t.vdd, t.ramp);
-    let tab = transient(tools, &title, temp, t.vdd, body, tstop, tmax(t), &vectors(chain, t, &built.taps))?;
+    let tab = transient(
+        tools,
+        &title,
+        temp,
+        t.vdd,
+        body,
+        tstop,
+        tmax(t),
+        &vectors(chain, t, &built.taps),
+    )?;
     s2lal_checks::rails(&tab, t, cycles)?;
     let time = col(&tab, "time")?;
     let end = *time.last().unwrap_or(&0.0);
@@ -309,7 +331,10 @@ pub fn run_deck(
     let tap_energy = |unit: &str| -> Result<f64, String> {
         let mut e = 0.0;
         for (_, rail, m) in built.taps.iter().filter(|x| x.0 == unit) {
-            let (v, i) = (col(&tab, &format!("v({rail})"))?, col(&tab, &format!("i({m})"))?);
+            let (v, i) = (
+                col(&tab, &format!("v({rail})"))?,
+                col(&tab, &format!("i({m})"))?,
+            );
             e += energy::integrate(time, v, i, 1.0, t0, t1).net();
         }
         Ok(e)
@@ -344,7 +369,9 @@ pub fn run_deck(
             }
             for n in k0..=k1 {
                 let x = n as f64 * dt;
-                u.track = u.track.max((energy::interp(time, v, x) - want(x)).abs() / t.vdd);
+                u.track = u
+                    .track
+                    .max((energy::interp(time, v, x) - want(x)).abs() / t.vdd);
             }
         }
         for (_, node, ph) in inputs.iter().filter(|i| i.0 == s.name) {
@@ -367,8 +394,22 @@ pub fn run_deck(
 }
 
 /// Build the deck of `chain` and run it.
-pub fn run(tools: &Tools, pair: &Pair, temp: f64, t: &Timing, chain: &Chain, wiring: Option<&Wiring>) -> Result<Outcome, String> {
-    run_deck(tools, pair, temp, t, (chain, wiring), &deck(chain, pair, t, wiring))
+pub fn run(
+    tools: &Tools,
+    pair: &Pair,
+    temp: f64,
+    t: &Timing,
+    chain: &Chain,
+    wiring: Option<&Wiring>,
+) -> Result<Outcome, String> {
+    run_deck(
+        tools,
+        pair,
+        temp,
+        t,
+        (chain, wiring),
+        &deck(chain, pair, t, wiring),
+    )
 }
 
 /// One chain run to do: its cache key, chain, condition, clocks and wires.
@@ -418,7 +459,14 @@ pub fn run_jobs(
                     let n = next.fetch_add(1, Ordering::Relaxed);
                     let Some((i, b)) = todo.get(n) else { break };
                     let j = &jobs[*i];
-                    let r = run(b.tools(), &b.setup.pair, j.cond.temp, &j.t, j.chain, j.wiring.as_ref());
+                    let r = run(
+                        b.tools(),
+                        &b.setup.pair,
+                        j.cond.temp,
+                        &j.t,
+                        j.chain,
+                        j.wiring.as_ref(),
+                    );
                     if tx.send((*i, r)).is_err() {
                         break;
                     }

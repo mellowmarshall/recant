@@ -33,7 +33,15 @@ fn run(b: &Bench, built: &Chain) -> Outcome {
     let w = cr::wiring(Quantile::Median).unwrap();
     let good = px::chain(&px::waves());
     let body = cr::deck(built, &b.setup.pair, &timing(), Some(&w));
-    cr::run_deck(b.tools(), &b.setup.pair, 25.0, &timing(), (&good, Some(&w)), &body).unwrap()
+    cr::run_deck(
+        b.tools(),
+        &b.setup.pair,
+        25.0,
+        &timing(),
+        (&good, Some(&w)),
+        &body,
+    )
+    .unwrap()
 }
 
 fn edited(f: &dyn Fn(&mut Kind)) -> (Chain, String) {
@@ -65,7 +73,10 @@ fn prefix_slice_is_functional_at_the_1mhz_pick() {
     // the taps account for the clocks and clamps
     let taps = o.units.iter().map(|u| u.1.energy).sum::<f64>() + o.loads;
     let src = (o.clocks + o.clamps).net();
-    assert!((taps - src).abs() < 0.02 * src.abs(), "taps {taps:e} vs sources {src:e}");
+    assert!(
+        (taps - src).abs() < 0.02 * src.abs(),
+        "taps {taps:e} vs sources {src:e}"
+    );
 }
 
 #[test]
@@ -82,7 +93,10 @@ fn prefix_slice_mutants_fail() {
     });
     let o = run(&b, &c);
     eprintln!("G2 arms swapped: used {:.3}", o.used());
-    assert!(!o.functional() && o.unit("hh_").unwrap().used() > 1.0, "{o:?}");
+    assert!(
+        !o.functional() && o.unit("hh_").unwrap().used() > 1.0,
+        "{o:?}"
+    );
     // G1's reverse gate reads the live p, not its copy p″
     let (c, _) = edited(&|k| {
         if let Kind::Stage { rev, .. } = k
@@ -93,5 +107,8 @@ fn prefix_slice_mutants_fail() {
     });
     let o = run(&b, &c);
     eprintln!("Bennett copy missing: used {:.3}", o.used());
-    assert!(!o.functional() && o.unit("gg_").unwrap().used() > 1.0, "{o:?}");
+    assert!(
+        !o.functional() && o.unit("gg_").unwrap().used() > 1.0,
+        "{o:?}"
+    );
 }

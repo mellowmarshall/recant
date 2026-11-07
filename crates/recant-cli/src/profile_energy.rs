@@ -5,11 +5,11 @@
 //! labelled UNCALIBRATED (`recant_energy::UNCALIBRATED`), with the tags
 //! that carry it; a level that stopped has no figure (a part of a run is
 //! not a measurement). This is the one statement of the JSON schema,
-//! `recant-energy/1`:
+//! `recant-energy/2` (2: `"measured"`, #266):
 //!
 //! ```text
 //! {
-//!   "schema": "recant-energy/1",
+//!   "schema": "recant-energy/2",
 //!   "calibration": "UNCALIBRATED",
 //!   "file": STRING, "lift": STRING | null,
 //!   "params": {
@@ -26,7 +26,7 @@
 //! LEVEL = { "figure": FIGURE | null, "why_none": STRING | null }
 //! FIGURE = {
 //!   "calibration": "UNCALIBRATED",
-//!   "n_cmos": N, "n_cmos_from": "forward" | "given",
+//!   "n_cmos": N, "n_cmos_from": "forward" | "given" | "measured",   --cmos-ops, --cmos-rv32
 //!   "counts": { CLASS: N, ... },           every class (the names of profile::CLASSES)
 //!   "by_eta": [ { "eta": NUMBER,
 //!                 "ratio": RANGE,          E_sys/E_CMOS, every class
@@ -52,7 +52,7 @@ use recant_energy::{
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-energy/1";
+pub const SCHEMA: &str = "recant-energy/2";
 
 /// The parameter set of `e` and its file's name, read and checked against
 /// the classes the profile counts before anything runs.
@@ -85,7 +85,7 @@ pub fn figure(l: &Level, p: &Params, e: &EnergyOpts) -> Result<Estimate, String>
         ));
     }
     let counts: Vec<(&str, u64)> = CLASSES.iter().map(|(c, n)| (*n, l.get(*c))).collect();
-    recant_energy::estimate(p, &counts, name(Class::Forward), e.cmos_ops)
+    recant_energy::estimate(p, &counts, name(Class::Forward), e.given())
 }
 
 /// The two levels, named as the profile table names them.
@@ -160,8 +160,8 @@ pub fn table(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
             Reference::Forward => {
                 "the forward count: the CMOS program runs the same data operations and nothing else; not the CMOS count of lifted code"
             }
-            Reference::Given if e.cmos_rv32.is_some() => crate::profile_cmos::MEASURED,
             Reference::Given => "given (--cmos-ops)",
+            Reference::Measured => crate::profile_cmos::MEASURED,
         };
         o += &format!("{label}: N_CMOS = {} ({from})\n  counts:", f.n_cmos);
         let counts: Vec<String> = f.counts.iter().map(|(c, n)| format!("{c} {n}")).collect();
@@ -263,6 +263,7 @@ pub fn figure_json(f: &Estimate) -> String {
     let from = match f.reference {
         Reference::Forward => "forward",
         Reference::Given => "given",
+        Reference::Measured => "measured",
     };
     format!(
         "{{\"calibration\":{},\"n_cmos\":{},\"n_cmos_from\":{},\"counts\":{{{}}},\"by_eta\":[{}],\"carried_by\":[{}],\"sim_only\":[{}]}}",

@@ -25,7 +25,7 @@
 //!   "m_low": NUMBER | null, "m_high": NUMBER | null,   lowest and highest M over every eta
 //!   "sites": [SITE, ...]                   Tier B and depends only; the most costly first
 //! }
-//! FIGURE = profile_energy's FIGURE (recant-energy/1) of the inclusive counts
+//! FIGURE = profile_energy's FIGURE (its schema, profile_energy::SCHEMA) of the inclusive counts
 //! SITE = { "line": N, "text": STRING,       a lifted program's: its `.ll` line
 //!          "rust": STRING | null,          a lifted line's Rust FILE:LINE (debug info)
 //!          "kind": STRING, "counts": CLASSES,
@@ -75,7 +75,7 @@ pub fn procs(
         .map(|(p, name)| {
             let own = at.own.get(p).copied().unwrap_or_default();
             let inclusive = at.inclusive.get(p).copied().unwrap_or_default();
-            let given = e.cmos_ops.filter(|_| p.is_none());
+            let given = e.given().filter(|_| p.is_none());
             let figure = match l.stopped {
                 Some(s) => Err(format!(
                     "the run stopped ({}): a part of a run is not a measurement",
@@ -85,7 +85,7 @@ pub fn procs(
             };
             let sites = match &figure {
                 Ok(f) if tier(f).is_some_and(|t| t.0 != Tier::A) => {
-                    sites(at, &a.texts, *p, ps, f.n_cmos).unwrap_or_default()
+                    sites(at, &a.texts, *p, ps, (f.n_cmos, f.reference)).unwrap_or_default()
                 }
                 _ => Vec::new(),
             };

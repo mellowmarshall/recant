@@ -26,7 +26,7 @@ pub fn compile_crate(source: &str, name: &str, debuginfo: u8) -> String {
     let out = dir.join(format!("{name}.ll"));
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
     let status = Command::new(rustc)
-        .args(["--edition", "2024", "--crate-type=lib"])
+        .arg("--crate-type=lib")
         .args(["--crate-name", name, "--emit=llvm-ir"])
         .args(recant_lift::llvm::RUSTC_FLAGS)
         .args(["-C", &format!("debuginfo={debuginfo}"), "-o"])

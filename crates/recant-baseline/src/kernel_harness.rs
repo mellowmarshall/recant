@@ -98,13 +98,7 @@ fn workspace() -> PathBuf {
 pub fn build(src: &Path, elf: &Path) -> Result<(), String> {
     let link = crate::workload::firmware_dir().join("link.x");
     let out = Command::new("rustc")
-        .args([
-            "--edition",
-            "2024",
-            "--crate-type=bin",
-            "--crate-name",
-            CRATE,
-        ])
+        .args(["--crate-type=bin", "--crate-name", CRATE])
         .args(["--target", crate::workload::TARGET])
         .args(recant_lift::llvm::RUSTC_FLAGS)
         .args(["-C", "debuginfo=0", "-C"])

@@ -47,6 +47,14 @@ pub fn recant_tools<S: AsRef<std::ffi::OsStr>>(args: &[S], tools: &Path) -> Ran 
         .env("RECANT_TOOLS", tools))
 }
 
+/// Run `recant` with `args` in the working directory `dir` (relative
+/// paths in `args` are read from there).
+pub fn recant_in<S: AsRef<std::ffi::OsStr>>(dir: &Path, args: &[S]) -> Ran {
+    ran(Command::new(env!("CARGO_BIN_EXE_recant"))
+        .args(args)
+        .current_dir(dir))
+}
+
 /// What the command gave.
 fn ran(c: &mut Command) -> Ran {
     let o = c.output().expect("the binary runs");

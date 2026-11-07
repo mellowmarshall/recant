@@ -5,10 +5,10 @@
 //! and N_CMOS measured on RV32IM (`--cmos-rv32`).
 
 use crate::profile::{LIFT_BUDGET, lift_ir, opts};
-use crate::support::{Temp, recant};
+use crate::support::{Temp, recant, recant_in};
 use recant_cli::analyze::{analyze, sites};
 use recant_cli::exit::Exit;
-use recant_energy::stage1;
+use recant_energy::{Reference, stage1};
 use recant_lift::position::{Debug, RustLine};
 use recant_mir::lower::lower;
 use recant_syntax::ast::{Stmt, StmtKind, UpdateOp};
@@ -177,7 +177,7 @@ fn lifted_sites_name_ll_lines_and_rust_lines_with_debug_info() {
         let o = opts(&QR_IN, DEFAULT_FUEL, LIFT_BUDGET);
         let (a, _) = analyze(f, Some("kernels::qr_a"), &o).expect("analyzes");
         assert!(a.lines_of.contains(f), "{}", a.lines_of);
-        let ss = sites(&a.pisa, &a.texts, None, &stage1(), 1).expect("sites");
+        let ss = sites(&a.pisa, &a.texts, None, &stage1(), (1, Reference::Given)).expect("sites");
         assert!(!ss.is_empty());
         let body = body_lines(ir, "7kernels4qr_a");
         let src = std::fs::read_to_string(KERNELS).expect("the kernels' source");
@@ -238,16 +238,60 @@ fn cmos_rv32_usage_errors() {
     assert!(native.err.contains("needs `--lift`"), "{native:?}");
 }
 
+/// The IR must be of the `--cmos-rv32` crate root (src/profile_cmos.rs):
+/// the kernels' IR with debug info names its root, so the suite's root is
+/// refused; the kernels' IR without debug info names its crate,
+/// `kernels`, so a `suite::` function is refused. Both usage errors come
+/// before any build.
+#[test]
+fn cmos_rv32_refuses_ir_of_another_crate() {
+    let suite = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../recant-lift-suite/src/lib.rs"
+    );
+    let dbg = Temp::with("qr-other-root.ll", kernels_ir(2));
+    let p = dbg.path().to_str().expect("UTF-8 path");
+    let r = recant(&["analyze", p, "--lift", "kernels::qr", "--cmos-rv32", suite]);
+    assert_eq!(r.code, Exit::Usage, "{r:?}");
+    assert!(
+        r.err.contains("was compiled from") && r.err.contains("recant-lift-kernels"),
+        "{r:?}"
+    );
+    let plain = Temp::with("qr-other-crate.ll", kernels_ir(0));
+    let p = plain.path().to_str().expect("UTF-8 path");
+    let r = recant(&[
+        "analyze",
+        p,
+        "--lift",
+        "suite::bits::pop",
+        "--cmos-rv32",
+        suite,
+    ]);
+    assert_eq!(r.code, Exit::Usage, "{r:?}");
+    assert!(
+        r.err
+            .contains("of the crate Some(\"kernels\"), not `suite`"),
+        "{r:?}"
+    );
+}
+
 /// The whole quarter round (`kernels::qr`, RFC 8439 §2.1.1's vector)
 /// with N_CMOS measured: 25, the count crates/recant-baseline's
-/// `quarter_round_count_is_checked_by_hand` checks by hand, in
-/// `analyze --json` (main's figure at both levels, `"cmos":"measured"`)
-/// and in `profile --energy` (both levels, with the measured source).
+/// `quarter_round_count_is_checked_by_hand` checks by hand, its source
+/// `"measured"` at both levels in `analyze --json` (and `"cmos"`) and in
+/// `profile --energy --json`, and in `profile --energy`'s text. The crate
+/// root is given relative to the working directory, as a user may.
 #[test]
 #[ignore = "needs Icarus Verilog (Baseline A's tools, scripts/baseline/setup.sh)"]
 fn whole_quarter_round_uses_the_measured_count() {
     let f = Temp::with("qr-measured.ll", kernels_ir(0));
     let p = f.path().to_str().expect("UTF-8 path");
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = std::path::Path::new(KERNELS)
+        .strip_prefix(here)
+        .expect("under the crate");
+    let root = root.to_str().expect("UTF-8 path");
+    assert!(root.starts_with(".."), "{root}");
     let store = "0x11111111,0x1020304,0x9b8d6f43,0x1234567";
     let common = [
         "--lift",
@@ -255,13 +299,18 @@ fn whole_quarter_round_uses_the_measured_count() {
         "--store",
         store,
         "--cmos-rv32",
-        KERNELS,
+        root,
     ];
-    let a = recant(&[&["analyze", p, "--json"][..], &common].concat());
+    let run = |head: &[&str]| recant_in(here, &[head, &common[..]].concat());
+    let measured = "\"n_cmos\":25,\"n_cmos_from\":\"measured\"";
+    let a = run(&["analyze", p, "--json"]);
     assert_eq!(a.code, Exit::Ok, "{a:?}");
     assert!(a.out.contains("\"cmos\":\"measured\""), "{}", a.out);
-    assert_eq!(a.out.matches("\"n_cmos\":25,").count(), 2, "{}", a.out);
-    let e = recant(&[&["profile", p, "--energy"][..], &common].concat());
+    assert_eq!(a.out.matches(measured).count(), 2, "{}", a.out);
+    let j = run(&["profile", p, "--energy", "--json"]);
+    assert_eq!(j.code, Exit::Ok, "{j:?}");
+    assert_eq!(j.out.matches(measured).count(), 2, "{}", j.out);
+    let e = run(&["profile", p, "--energy"]);
     assert_eq!(e.code, Exit::Ok, "{e:?}");
     assert_eq!(
         e.out.matches("N_CMOS = 25 (measured").count(),

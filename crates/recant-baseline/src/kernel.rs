@@ -22,7 +22,9 @@
 //! **Refused, with the reason, never with a guessed count:** a function
 //! whose code calls (a `jal` or `jalr` that links), jumps or branches out
 //! of its code, or jumps indirectly other than its return, since then the
-//! address range is not the function's whole work; a harness that does not
+//! address range is not the function's whole work, or runs a system
+//! instruction (`ecall`, `ebreak`, a CSR access: a trap is no count); a
+//! harness that does not
 //! build (a type the harness cannot pass or return: integers of 1, 8, 16
 //! or 32 bits and tuples of them); no code or two codes for the
 //! function; a run that does not finish, never enters the code, or
@@ -82,11 +84,13 @@ pub struct Count {
 /// Count `call` (module doc), with the build and run files in `dir`.
 pub fn count(tools: &Tools, call: &Call, dir: &Path) -> Result<Count, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    // the harness's `#[path]` is read from its own directory
+    let root = call
+        .root
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", call.root.display()))?;
     let src = dir.join("harness.rs");
-    write(
-        &src,
-        &kernel_harness::source(call.root, call.path, call.args),
-    )?;
+    write(&src, &kernel_harness::source(&root, call.path, call.args))?;
     let elf_path = dir.join("harness.elf");
     kernel_harness::build(&src, &elf_path)?;
     let bytes = std::fs::read(&elf_path).map_err(|e| format!("{}: {e}", elf_path.display()))?;
@@ -198,8 +202,15 @@ fn straight_in(image: &[u8], code: &FuncSym, funcs: &[FuncSym]) -> Result<(), St
                 }
                 None => "calls through a register".to_string(),
             }),
+            // `auipc r; jr off(r)`: a jump to a known address (a tail
+            // call when it leaves the code)
+            0x67 if via.is_some() => via
+                .map(|(_, v)| v.wrapping_add((w as i32 >> 20) as u32))
+                .filter(|t| !(lo..hi).contains(t))
+                .map(|t| format!("jumps out of its code to `{}`", named(t))),
             0x67 if rs1 != 1 || (w as i32 >> 20) != 0 => Some("jumps indirectly".to_string()),
             0x63 => out(branch(w)).map(|t| format!("branches out of its code to {t:#x}")),
+            0x73 => Some("runs a system instruction (`ecall`, `ebreak`, a CSR access)".to_string()),
             _ => None,
         };
         if let Some(why) = why {

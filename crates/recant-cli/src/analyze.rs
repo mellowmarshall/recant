@@ -60,7 +60,7 @@ use crate::profile::{CLASSES, Class, Profile, watched};
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
 use recant_backend::Compiled;
-use recant_energy::{Estimate, Params};
+use recant_energy::{Estimate, Params, Reference};
 use recant_mir::interp::Seen;
 use recant_mir::ir::Module;
 use recant_mir::lower::Form;
@@ -260,7 +260,11 @@ pub fn tier(e: &Estimate) -> Option<(Tier, f64, f64)> {
 
 /// recant-energy's estimate of `cs` against `n_cmos` (`None`: their own
 /// forward count).
-pub fn estimate(p: &Params, cs: &Counts, n_cmos: Option<u64>) -> Result<Estimate, String> {
+pub fn estimate(
+    p: &Params,
+    cs: &Counts,
+    n_cmos: Option<(u64, Reference)>,
+) -> Result<Estimate, String> {
     let counts: Vec<(&str, u64)> = CLASSES.iter().map(|(c, n)| (*n, cs[*c as usize])).collect();
     recant_energy::estimate(p, &counts, CLASSES[Class::Forward as usize].1, n_cmos)
 }
@@ -305,7 +309,7 @@ pub fn sites(
     texts: &BTreeMap<u32, SrcLine>,
     p: ProcId,
     ps: &Params,
-    n_cmos: u64,
+    n_cmos: (u64, Reference),
 ) -> Result<Vec<CostSite>, String> {
     let mut out = Vec::new();
     for ((q, line), cs) in at.lines.range((p, 0)..=(p, u32::MAX)) {

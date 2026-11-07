@@ -185,6 +185,18 @@ pub struct EnergyOpts {
     pub cmos_rv32: Option<String>,
 }
 
+impl EnergyOpts {
+    /// The reference count and where it comes from: measured with
+    /// `--cmos-rv32`, else given with `--cmos-ops`; `None`: neither.
+    pub fn given(&self) -> Option<(u64, recant_energy::Reference)> {
+        let from = match self.cmos_rv32 {
+            Some(_) => recant_energy::Reference::Measured,
+            None => recant_energy::Reference::Given,
+        };
+        self.cmos_ops.map(|n| (n, from))
+    }
+}
+
 /// The flags each command takes; those that take a value end in `=`.
 fn flags(cmd: &str) -> &'static [&'static str] {
     match cmd {

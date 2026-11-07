@@ -158,6 +158,20 @@ impl<'a> Debug<'a> {
         None
     }
 
+    /// The crate root the IR was compiled from, from its compile unit's
+    /// file (`DIFile(filename: "<root>/@/<cgu>", directory: ...)`); `None`
+    /// without debug info.
+    pub fn crate_root(&self) -> Option<std::path::PathBuf> {
+        let unit = self
+            .nodes
+            .values()
+            .find(|n| n.contains("!DICompileUnit("))?;
+        let file = self.nodes.get(field(unit, "file")?.strip_prefix('!')?)?;
+        let name = quoted(file, "filename")?;
+        let root = name.split_once("/@/").map_or(name, |(r, _)| r);
+        Some(std::path::Path::new(quoted(file, "directory")?).join(root))
+    }
+
     /// The directory and file name of scope `s` (`!N`), from its own
     /// `file:` or its parent scope's.
     fn file(&self, s: &str, depth: u32) -> Option<(&'a str, &'a str)> {

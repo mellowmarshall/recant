@@ -35,7 +35,7 @@
 //!
 //! **N_CMOS**, the operation count of the CMOS program, is the program's
 //! forward data operations at the counted level, unless an explicit
-//! reference count is given (`--cmos-ops`). So the CMOS program is assumed
+//! reference count is given (`--cmos-ops`) or measured (`--cmos-rv32`). So the CMOS program is assumed
 //! to run the same data operations, each once, and nothing else: no
 //! uncompute, and no control or memory steps of its own. **Limits:** a
 //! lifted program's forward count is not the CMOS program's count (lifted
@@ -90,8 +90,11 @@ impl Range {
 pub enum Reference {
     /// The program's forward data operations.
     Forward,
-    /// An explicit reference count.
+    /// An explicit reference count (`--cmos-ops`).
     Given,
+    /// A count measured on a CMOS core (`--cmos-rv32`,
+    /// crates/recant-baseline/src/kernel.rs).
+    Measured,
 }
 
 /// The figures at one η.
@@ -167,13 +170,14 @@ fn per_step(p: &Params, c: &Cost, eta: f64, hi: bool) -> f64 {
 }
 
 /// The figures of `counts` (class name and steps, each class the profile
-/// counts) under `p`. N_CMOS is `given`, else the count of the class
-/// `forward`. Refused: what [`priced`] refuses, and N_CMOS = 0.
+/// counts) under `p`. N_CMOS is `given` (a reference count and where it
+/// comes from), else the count of the class `forward`. Refused: what
+/// [`priced`] refuses, and N_CMOS = 0.
 pub fn estimate(
     p: &Params,
     counts: &[(&str, u64)],
     forward: &str,
-    given: Option<u64>,
+    given: Option<(u64, Reference)>,
 ) -> Result<Estimate, String> {
     let names: Vec<&str> = counts.iter().map(|(n, _)| *n).collect();
     let costs = priced(p, &names)?;
@@ -183,7 +187,7 @@ pub fn estimate(
         .collect();
     let fwd = counts.iter().find(|(n, _)| *n == forward).map(|(_, n)| *n);
     let (n_cmos, reference) = match given {
-        Some(n) => (n, Reference::Given),
+        Some(g) => g,
         None => (fwd.unwrap_or(0), Reference::Forward),
     };
     if n_cmos == 0 {

@@ -8,7 +8,9 @@
 /// (`crates/recant-lift/tests/support/ir.rs`), and the measured CMOS
 /// count builds the same functions for RV32IM with them
 /// (recant-baseline's `kernel`). The one statement of them.
-pub const RUSTC_FLAGS: [&str; 6] = [
+pub const RUSTC_FLAGS: [&str; 8] = [
+    "--edition",
+    "2024",
     "-C",
     "opt-level=1",
     "-C",

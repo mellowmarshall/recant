@@ -58,6 +58,13 @@
 //! - [`presets`]: generate the ASAP7 node-preset values of `recant-sim`
 //!   from the Liberty file (binary `recant-presets`); [`tgate_tau`] the
 //!   τ_stage values from the T-gate sweep summary (binary `recant-tau`).
+//! - Interconnect (issue #17): [`wire`] holds the ASAP7 layer and via RC
+//!   of the platform's `setRC.tcl` and the π-model; [`wire_nets`] the
+//!   routed-net statistics of Baseline A; [`lal2_wire`] maps them onto a
+//!   2LAL stage, [`lal2_wire_deck`] wires the bench, [`lal2_wire_run`] and
+//!   [`lal2_wire_report`] (with [`wire_tables`]) run and report it;
+//!   [`cmos_cap`] measures the CMOS cells' capacitance and [`wire_preset`]
+//!   generates the τ_stage wire term and the total k_C.
 
 pub mod asap7;
 pub mod breakeven;
@@ -78,6 +85,7 @@ pub mod clockgen_run;
 pub mod clockgen_sweep;
 pub mod clockgen_wave;
 pub mod clocks;
+pub mod cmos_cap;
 pub mod compare;
 pub mod deck;
 pub mod devices;
@@ -93,6 +101,10 @@ pub mod lal2_ring_report;
 pub mod lal2_ring_run;
 pub mod lal2_split;
 pub mod lal2_sweep;
+pub mod lal2_wire;
+pub mod lal2_wire_deck;
+pub mod lal2_wire_report;
+pub mod lal2_wire_run;
 pub mod liberty;
 pub mod ngspice;
 pub mod pex;
@@ -126,3 +138,7 @@ pub mod vdd_flavor_report;
 pub mod vdd_flavor_report_devices;
 pub mod vdd_flavor_results;
 pub mod vdd_flavor_runs;
+pub mod wire;
+pub mod wire_nets;
+pub mod wire_preset;
+pub mod wire_tables;

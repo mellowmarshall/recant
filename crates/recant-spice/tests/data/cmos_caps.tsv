@@ -1,0 +1,6 @@
+# CMOS cell capacitance (issue #17), written by recant-s2lal --cmos-caps: c_in_f the pin A
+# capacitance of src/orfs/flow/platforms/asap7/lib/NLDM/asap7sc7p5t_INVBUF_LVT_TT_nldm_220122.lib.gz and src/orfs/flow/platforms/asap7/lib/NLDM/asap7sc7p5t_SIMPLE_LVT_TT_nldm_211120.lib.gz; c_self_f ngspice .ac on the ASAP7 PEX cells (asap7-lib/pex_L.sp),
+# LVT TT cards with the #94 fitted shifts (-0.0160 / -0.0062 V)
+cell	flavor	corner	temp_c	vdd_v	c_in_f	c_self_f
+BUFx2_ASAP7_75t_L	LVT	TT	25	0.70	5.504460e-16	4.060860e-16
+AND2x2_ASAP7_75t_L	LVT	TT	25	0.70	5.034070e-16	4.050011e-16

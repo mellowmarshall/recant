@@ -221,6 +221,28 @@ pub fn chain(t: &Timing) -> Chain {
     }
 }
 
+/// The groups an operation's energy is split into: the ring stages' taps,
+/// the read stages' taps (their gated clocks included), the stage loads'
+/// taps, the write port's sources (controls and drivers), the supply.
+pub const GROUPS: [&str; 5] = [
+    "ring stages",
+    "read stages",
+    "loads",
+    "write port",
+    "supply",
+];
+
+/// The energy of each of [`GROUPS`] in cycle `c` (from 1), joules; their
+/// sum is every source's energy in the cycle.
+pub fn groups(o: &Outcome, c: usize) -> [f64; 5] {
+    let taps = |p: &str| -> f64 {
+        let u = o.units.iter().filter(|u| u.0.starts_with(p));
+        u.map(|u| u.1.by_cycle[c - 1][1]).sum()
+    };
+    let e = &o.by_cycle[c - 1];
+    [taps("r"), taps("bl"), e.loads, e.extra, e.supply]
+}
+
 /// The row's operation energies from a run, joules.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ops {
@@ -230,19 +252,54 @@ pub struct Ops {
     pub write: [f64; 2],
     /// Per read of the row, each read.
     pub read: [f64; 2],
+    /// A write's energy above hold, per group ([`GROUPS`]), the mean of
+    /// the writes.
+    pub write_groups: [f64; 5],
+    /// A read's energy above hold, per group, the mean of the reads.
+    pub read_groups: [f64; 5],
+    /// Per bit, the read node's worst tracking in the read cycles and in
+    /// the hold cycles, fraction of `Vdd`.
+    pub node: [[f64; 2]; BITS],
 }
 
 impl Ops {
-    /// The energies of `o` (its per-cycle totals start at cycle 1).
+    /// The energies of `o` (its per-cycle values start at cycle 1).
     pub fn of(o: &Outcome) -> Ops {
         let (hold, writes, reads) = spans();
-        let e = |c: usize| o.per_cycle[c - 1];
-        let h = hold.iter().map(|&c| e(c)).sum::<f64>() / hold.len() as f64;
+        let per = o.per_cycle();
+        let e = |c: usize| per[c - 1];
+        let mean = |cs: &[usize], f: &dyn Fn(usize) -> f64| {
+            cs.iter().map(|&c| f(c)).sum::<f64>() / cs.len() as f64
+        };
+        let h = mean(&hold, &e);
         let above = |s: &Vec<usize>| s.iter().map(|&c| e(c) - h).sum::<f64>();
+        let split = |ops: &[Vec<usize>]| {
+            let mut g = [0.0; 5];
+            for (k, x) in g.iter_mut().enumerate() {
+                let hg = mean(&hold, &|c| groups(o, c)[k]);
+                let per_op: f64 = ops
+                    .iter()
+                    .map(|s| s.iter().map(|&c| groups(o, c)[k] - hg).sum::<f64>())
+                    .sum();
+                *x = per_op / ops.len() as f64;
+            }
+            g
+        };
+        let mut node = [[0.0; 2]; BITS];
+        for (k, n) in node.iter_mut().enumerate() {
+            if let Some(u) = o.unit(&stage(k, READ_STAGE)) {
+                let worst =
+                    |cs: &[usize]| cs.iter().map(|&c| u.by_cycle[c - 1][0]).fold(0.0, f64::max);
+                *n = [worst(&READS), worst(&hold)];
+            }
+        }
         Ops {
             hold_bit: h / BITS as f64,
             write: [above(&writes[0]), above(&writes[1])],
             read: [above(&reads[0]), above(&reads[1])],
+            write_groups: split(&writes),
+            read_groups: split(&reads),
+            node,
         }
     }
 }
@@ -293,22 +350,36 @@ mod tests {
 
     #[test]
     fn ops_subtract_the_hold_energy() {
-        let mut per_cycle = vec![4.0; CYCLES - 1];
-        per_cycle[2] = 6.0; // cycle 3, in write 0's span
-        per_cycle[5] = 5.0; // cycle 6, read 0
+        use crate::lal2_chain_run::{CycleEnergy, Unit};
+        let cyc = |x: f64| CycleEnergy {
+            supply: x,
+            ..CycleEnergy::default()
+        };
+        let mut by_cycle = vec![cyc(4.0); CYCLES - 1];
+        by_cycle[2] = cyc(6.0); // cycle 3, in write 0's span
+        by_cycle[5] = cyc(5.0); // cycle 6, read 0
+        let mut track = vec![[0.01, 0.0]; CYCLES - 1];
+        track[5][0] = 0.02; // bit 0's read node in read 0
+        let unit = Unit {
+            by_cycle: track,
+            ..Unit::default()
+        };
         let o = Outcome {
             cycles: CYCLES - 1,
             clocks: Default::default(),
             clamps: Default::default(),
+            gated: Default::default(),
             supply: Default::default(),
             extra: Default::default(),
             loads: 0.0,
             start: 0.0,
             points: 0,
-            units: Vec::new(),
-            per_cycle,
+            units: vec![(stage(0, READ_STAGE), unit)],
+            by_cycle,
         };
         let x = Ops::of(&o);
         assert_eq!((x.hold_bit, x.write, x.read), (1.0, [2.0, 0.0], [1.0, 0.0]));
+        assert_eq!((x.write_groups[4], x.read_groups[4]), (1.0, 0.5));
+        assert_eq!(x.node[0], [0.02, 0.01]);
     }
 }

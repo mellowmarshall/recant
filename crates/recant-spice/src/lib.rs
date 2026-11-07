@@ -93,6 +93,7 @@ pub mod energy;
 pub mod harmonic;
 pub mod lal2;
 pub mod lal2_chain;
+pub mod lal2_chain_jobs;
 pub mod lal2_chain_run;
 pub mod lal2_clampgen;
 pub mod lal2_clampgen_report;

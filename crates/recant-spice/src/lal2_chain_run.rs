@@ -1,6 +1,8 @@
 //! Running a multi-stage 2LAL deck of [`crate::lal2_chain`] (issue #20):
-//! the deck text (shared with the retention ring), the checks, the energy
-//! account per unit and per cycle, and the runs through the cache.
+//! the deck text and the rule check (both shared with the retention ring of
+//! [`crate::lal2_ring_run`]), the checks, and the energy account per unit
+//! and per cycle; the runs through the cache are
+//! [`crate::lal2_chain_jobs`].
 //!
 //! **Checks.** The run fails (an error, not a result) unless the waveform
 //! reaches the stop time and the clocks and the supply are at their levels
@@ -17,33 +19,29 @@
 //! clamps, supply, the other ideal sources), and each unit's: the power
 //! into its rail taps ([`crate::lal2_chain::Built::taps`]), its rail
 //! wires included. The stage loads' own energy is metered apart
-//! ([`Outcome::loads`]); the per-cycle totals give the RF row's operation
-//! energies.
+//! ([`Outcome::loads`]). The taps must account for the rail sources (the
+//! clocks, the clamps and the gated clocks) within [`TAP_TOL`] of what
+//! those deliver, or the run fails: a device left on a rail directly would
+//! escape the per-unit account. Each unit's tracking and energy, and each
+//! source group's energy, are kept per cycle ([`Unit::by_cycle`],
+//! [`Outcome::by_cycle`]).
 
-use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
-
-use crate::asap7::Flavor;
 use crate::clocks::{self, TICKS, Timing};
 use crate::deck::Tools;
 use crate::devices::Pair;
 use crate::energy::{self, Flow, Table};
-use crate::lal2_chain::{Chain, Kind, Wiring, load_out, wire};
-use crate::lal2_wire::{Quantile, RAIL_LAYER, WIRE_LIKE};
-use crate::lal2_wire_report::{NETS, TAU};
+use crate::lal2_chain::{Chain, Kind, Wave, Wiring, load_out, wire};
 use crate::s2lal_bench::{STEPS_PER_RAMP, SWING_TOL, TRACK_TOL};
-use crate::s2lal_cache::Cache;
 use crate::s2lal_checks::{self, TRACK_SAMPLES};
 use crate::s2lal_tran::{col, source_flow, transient};
-use crate::vdd_flavor::{self as vf, Cond};
-use crate::vdd_flavor_runs::{Log, WORKERS};
-use crate::vdd_flavor_wire as vfw;
-use crate::wire::Rc;
-use crate::{wire_nets, wire_preset};
 
-/// The checks and energy of one unit (a stage, read or link).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// How far the rail taps' net energy may be from the rail sources' net
+/// energy, as a fraction of the energy those deliver (the same samples and
+/// nodes on both sides: only the solver's current tolerance differs).
+pub const TAP_TOL: f64 = 1e-4;
+
+/// The checks and energy of one unit (a stage or link).
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Unit {
     /// Worst deviation of its output from the expected waveform, fraction
     /// of `Vdd`.
@@ -55,6 +53,8 @@ pub struct Unit {
     pub rule: f64,
     /// Net energy into its rail taps, joules.
     pub energy: f64,
+    /// Per cycle from cycle 1: `[track, energy]`.
+    pub by_cycle: Vec<[f64; 2]>,
 }
 
 impl Unit {
@@ -75,7 +75,9 @@ pub struct Outcome {
     pub clamps: Flow,
     /// The constant supply.
     pub supply: Flow,
-    /// The driven signals and the extras.
+    /// The gated clocks (rails of the units they feed).
+    pub gated: Flow,
+    /// The driven signals and the other extras (the write port).
     pub extra: Flow,
     /// Net energy into the stage loads' taps, joules.
     pub loads: f64,
@@ -85,14 +87,44 @@ pub struct Outcome {
     pub points: usize,
     /// Each unit, in chain order.
     pub units: Vec<(String, Unit)>,
-    /// Net energy of every source per cycle, from cycle 1, joules.
-    pub per_cycle: Vec<f64>,
+    /// Net energy per cycle from cycle 1, joules.
+    pub by_cycle: Vec<CycleEnergy>,
+}
+
+/// The net energy of each source group, and of the stage loads' taps, in
+/// one cycle, joules.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CycleEnergy {
+    /// The 8 clocks.
+    pub clocks: f64,
+    /// The helper clamps.
+    pub clamps: f64,
+    /// The gated clocks.
+    pub gated: f64,
+    /// The driven signals and the other extras.
+    pub extra: f64,
+    /// The supply.
+    pub supply: f64,
+    /// The stage loads' taps (part of the rail sources).
+    pub loads: f64,
+}
+
+impl CycleEnergy {
+    /// Every source.
+    pub fn total(&self) -> f64 {
+        self.clocks + self.clamps + self.gated + self.extra + self.supply
+    }
 }
 
 impl Outcome {
     /// Net energy of every source over the window, joules.
     pub fn net(&self) -> f64 {
-        (self.clocks + self.clamps + self.supply + self.extra).net()
+        (self.clocks + self.clamps + self.gated + self.supply + self.extra).net()
+    }
+
+    /// Net energy of every source per cycle, from cycle 1, joules.
+    pub fn per_cycle(&self) -> Vec<f64> {
+        self.by_cycle.iter().map(CycleEnergy::total).collect()
     }
 
     /// The chain's own energy: its units' taps and the supply, joules
@@ -114,59 +146,6 @@ impl Outcome {
     /// The unit named `n`.
     pub fn unit(&self, n: &str) -> Option<&Unit> {
         self.units.iter().find(|u| u.0 == n).map(|u| &u.1)
-    }
-
-    /// The numbers stored in the cache.
-    pub fn to_numbers(&self) -> Vec<f64> {
-        let mut v = vec![self.cycles as f64, self.units.len() as f64];
-        for f in [self.clocks, self.clamps, self.supply, self.extra] {
-            v.extend([f.delivered, f.returned]);
-        }
-        v.extend([self.loads, self.start, self.points as f64]);
-        for (_, u) in &self.units {
-            v.extend([u.track, u.swing, u.rule, u.energy]);
-        }
-        v.extend(&self.per_cycle);
-        v
-    }
-
-    /// The outcome of the units `names` from cached numbers.
-    pub fn from_numbers(v: &[f64], names: &[String]) -> Option<Outcome> {
-        let (cycles, n) = (*v.first()? as usize, *v.get(1)? as usize);
-        let head = 13;
-        if n != names.len() || v.len() != head + 4 * n + cycles {
-            return None;
-        }
-        let f = |k: usize| Flow {
-            delivered: v[k],
-            returned: v[k + 1],
-        };
-        let units = names
-            .iter()
-            .enumerate()
-            .map(|(i, name)| {
-                let u = &v[head + 4 * i..];
-                let unit = Unit {
-                    track: u[0],
-                    swing: u[1],
-                    rule: u[2],
-                    energy: u[3],
-                };
-                (name.clone(), unit)
-            })
-            .collect();
-        Some(Outcome {
-            cycles,
-            clocks: f(2),
-            clamps: f(4),
-            supply: f(6),
-            extra: f(8),
-            loads: v[10],
-            start: v[11],
-            points: v[12] as usize,
-            units,
-            per_cycle: v[head + 4 * n..].to_vec(),
-        })
     }
 }
 
@@ -305,42 +284,64 @@ pub fn run_deck(
     let end = *time.last().unwrap_or(&0.0);
     let (t0, t1) = (t.cycle(), tstop);
     let flow = |x: &str, a: f64, b: f64| source_flow(&tab, &format!("v{x}"), x, a, b);
-    let sources: Vec<String> = chain.sources(t, 1).into_iter().map(|s| s.0).collect();
-    let (mut clocks_f, mut clamps, mut extra) = (Flow::default(), Flow::default(), Flow::default());
-    for i in 0..TICKS {
-        clocks_f = clocks_f + flow(&clocks::hat(i), t0, t1)?;
-    }
-    for x in &sources {
-        if x.starts_with("cl") {
-            clamps = clamps + flow(x, t0, t1)?;
-        } else {
-            extra = extra + flow(x, t0, t1)?;
+    let gated: Vec<&String> = chain
+        .extras
+        .iter()
+        .filter(|e| matches!(e.1, Wave::Gated { .. }))
+        .map(|e| &e.0)
+        .collect();
+    let others: Vec<String> = chain.sources(t, 1).into_iter().map(|s| s.0).collect();
+    let group = |a: f64, b: f64| -> Result<[Flow; 5], String> {
+        let mut g = [Flow::default(); 5];
+        for i in 0..TICKS {
+            g[0] = g[0] + flow(&clocks::hat(i), a, b)?;
         }
-    }
-    let supply = source_flow(&tab, "vdd", "vdd", t0, t1)?;
-    let mut per_cycle = Vec::new();
-    for c in 1..cycles {
-        let (a, b) = (c as f64 * t.cycle(), (c + 1) as f64 * t.cycle());
-        let mut e = source_flow(&tab, "vdd", "vdd", a, b)?.net();
-        for x in (0..TICKS).map(clocks::hat).chain(sources.iter().cloned()) {
-            e += flow(&x, a, b)?.net();
+        for x in &others {
+            let k = if x.starts_with("cl") {
+                1
+            } else if gated.contains(&x) {
+                2
+            } else {
+                3
+            };
+            g[k] = g[k] + flow(x, a, b)?;
         }
-        per_cycle.push(e);
-    }
-    let tap_energy = |unit: &str| -> Result<f64, String> {
+        g[4] = source_flow(&tab, "vdd", "vdd", a, b)?;
+        Ok(g)
+    };
+    let [clocks_f, clamps, gated_f, extra, supply] = group(t0, t1)?;
+    let tap_energy = |unit: &str, a: f64, b: f64| -> Result<f64, String> {
         let mut e = 0.0;
         for (_, rail, m) in built.taps.iter().filter(|x| x.0 == unit) {
             let (v, i) = (
                 col(&tab, &format!("v({rail})"))?,
                 col(&tab, &format!("i({m})"))?,
             );
-            e += energy::integrate(time, v, i, 1.0, t0, t1).net();
+            e += energy::integrate(time, v, i, 1.0, a, b).net();
         }
         Ok(e)
     };
-    let mut loads = 0.0;
-    for ld in &chain.loads {
-        loads += tap_energy(&load_out(&ld.from))?;
+    let window = |c: usize| (c as f64 * t.cycle(), (c + 1) as f64 * t.cycle());
+    let loads_in = |a: f64, b: f64| -> Result<f64, String> {
+        let mut e = 0.0;
+        for ld in &chain.loads {
+            e += tap_energy(&load_out(&ld.from), a, b)?;
+        }
+        Ok(e)
+    };
+    let loads = loads_in(t0, t1)?;
+    let mut by_cycle = Vec::new();
+    for c in 1..cycles {
+        let (a, b) = window(c);
+        let g = group(a, b)?;
+        by_cycle.push(CycleEnergy {
+            clocks: g[0].net(),
+            clamps: g[1].net(),
+            gated: g[2].net(),
+            extra: g[3].net(),
+            supply: g[4].net(),
+            loads: loads_in(a, b)?,
+        });
     }
     let inputs = chain.gate_inputs();
     let mut start = 0.0f64;
@@ -349,9 +350,14 @@ pub fn run_deck(
     let (k0, k1) = (TRACK_SAMPLES * TICKS, (end / dt).floor() as usize);
     for s in chain.signals.iter().filter(|s| s.kind != Kind::Driven) {
         let mut u = Unit {
-            energy: tap_energy(&s.name)?,
+            energy: tap_energy(&s.name, t0, t1)?,
+            by_cycle: vec![[0.0; 2]; cycles - 1],
             ..Unit::default()
         };
+        for c in 1..cycles {
+            let (a, b) = window(c);
+            u.by_cycle[c - 1][1] = tap_energy(&s.name, a, b)?;
+        }
         for l in 0..2u8 {
             let v = col(&tab, &format!("v({})", wire(&s.name, l)))?;
             let want = |x: f64| chain.level_at(t, s, l, x);
@@ -367,9 +373,10 @@ pub fn run_deck(
             }
             for n in k0..=k1 {
                 let x = n as f64 * dt;
-                u.track = u
-                    .track
-                    .max((energy::interp(time, v, x) - want(x)).abs() / t.vdd);
+                let e = (energy::interp(time, v, x) - want(x)).abs() / t.vdd;
+                u.track = u.track.max(e);
+                let c = ((x / t.cycle()) as usize).clamp(1, cycles - 1);
+                u.by_cycle[c - 1][0] = u.by_cycle[c - 1][0].max(e);
             }
         }
         for (_, node, ph) in inputs.iter().filter(|i| i.0 == s.name) {
@@ -377,17 +384,26 @@ pub fn run_deck(
         }
         units.push((s.name.clone(), u));
     }
+    let taps = units.iter().map(|u| u.1.energy).sum::<f64>() + loads;
+    let rails = clocks_f + clamps + gated_f;
+    if (taps - rails.net()).abs() > TAP_TOL * rails.delivered {
+        return Err(format!(
+            "the rail taps take {taps:e} J, the rail sources give {:e} J: a device is not on a tap",
+            rails.net()
+        ));
+    }
     Ok(Outcome {
         cycles: cycles - 1,
         clocks: clocks_f,
         clamps,
+        gated: gated_f,
         supply,
         extra,
         loads,
         start,
         points: time.len(),
         units,
-        per_cycle,
+        by_cycle,
     })
 }
 
@@ -408,109 +424,4 @@ pub fn run(
         (chain, wiring),
         &deck(chain, pair, t, wiring),
     )
-}
-
-/// One chain run to do: its cache key, chain, condition, clocks and wires.
-pub struct Job<'a> {
-    /// The cache key.
-    pub key: String,
-    /// The chain.
-    pub chain: &'a Chain,
-    /// Corner and temperature.
-    pub cond: Cond,
-    /// The clocks.
-    pub t: Timing,
-    /// The wires.
-    pub wiring: Option<Wiring>,
-}
-
-/// Run `jobs` of flavor `f` through the cache, [`WORKERS`] at a time; a
-/// run that cannot finish is recorded with its reason and left out. The
-/// outcomes come back with their job's index.
-pub fn run_jobs(
-    tools: &Path,
-    cache: &mut Cache,
-    f: Flavor,
-    jobs: &[Job],
-    log: Log,
-) -> Result<Vec<(usize, Outcome)>, String> {
-    let mut out = Vec::new();
-    let mut todo = Vec::new();
-    for (i, j) in jobs.iter().enumerate() {
-        if cache.error(&j.key).is_some() {
-            continue;
-        }
-        let names = unit_names(j.chain);
-        match cache.numbers(&j.key, || Err(String::new())) {
-            Ok(v) => out.extend(Outcome::from_numbers(&v, &names).map(|o| (i, o))),
-            Err(_) if !cache.frozen() => todo.push((i, vf::bench(tools, cache, f, j.cond)?)),
-            Err(_) => {}
-        }
-    }
-    let next = AtomicUsize::new(0);
-    let (tx, rx) = mpsc::channel();
-    std::thread::scope(|s| -> Result<(), String> {
-        for _ in 0..WORKERS {
-            let (tx, next, todo) = (tx.clone(), &next, &todo);
-            s.spawn(recant_meter::carry(move || {
-                loop {
-                    let n = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((i, b)) = todo.get(n) else { break };
-                    let j = &jobs[*i];
-                    let r = run(
-                        b.tools(),
-                        &b.setup.pair,
-                        j.cond.temp,
-                        &j.t,
-                        j.chain,
-                        j.wiring.as_ref(),
-                    );
-                    if tx.send((*i, r)).is_err() {
-                        break;
-                    }
-                }
-            }));
-        }
-        drop(tx);
-        for (i, r) in rx {
-            let k = &jobs[i].key;
-            match r {
-                Ok(o) => {
-                    log(&format!(
-                        "{k}: own {:.3} aJ/cycle, used {:.3}, start {:.4}, {} points",
-                        o.own() / o.cycles as f64 * 1e18,
-                        o.used(),
-                        o.start,
-                        o.points
-                    ));
-                    cache.numbers(k, || Ok(o.to_numbers()))?;
-                    out.push((i, o));
-                }
-                Err(e) => {
-                    log(&format!("{k}: ERROR {}", e.lines().next().unwrap_or("")));
-                    cache.put_error(k, &e)?;
-                }
-            }
-        }
-        Ok(())
-    })?;
-    out.sort_by_key(|x| x.0);
-    Ok(out)
-}
-
-/// The #17 wires of a chain with quantile `q`: every output takes the
-/// AND's stage wire (as the latch pair and the CSWAP do in #290's pick
-/// rule) with the #94 in-cell C at its near end; every rail share runs its
-/// unit's width.
-pub fn wiring(q: Quantile) -> Result<Wiring, String> {
-    let rows = wire_nets::parse(NETS)?;
-    let row = wire_preset::tau_row(TAU)?;
-    let rc = Rc::asap7();
-    let l = vfw::load(WIRE_LIKE, vfw::WireOpt::of(q), &row, &rows, &rc)?;
-    Ok(Wiring {
-        out: l.out,
-        cell_c: l.cell_c,
-        layer: rc.layer(RAIL_LAYER)?.clone(),
-        q,
-    })
 }

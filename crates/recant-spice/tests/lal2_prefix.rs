@@ -1,8 +1,10 @@
 //! The 2LAL prefix bit-slice of issue #20 on the calibrated ASAP7 cards,
 //! at the 1 MHz pick of #290 (SRAM 0.60 V, 100 ns ramps), TT 25 °C, with
-//! the median #17 wire: it computes every reachable input combination
-//! within the tolerances; with G2's mux arms swapped (in both its gates), or with G1's reverse
-//! gate reading the live `p` instead of its Bennett copy `p″`, it fails.
+//! the median #17 wire: it computes every applied input combination (a
+//! superset of the reachable ones) within the tolerances, its rail taps
+//! accounting for the rail sources (checked in every run); with G2's mux
+//! arms swapped (in both its gates), or with G1's reverse gate reading the
+//! live `p` instead of its Bennett copy `p″`, it fails.
 //!
 //! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
 //! default in `config/tools-dir`). Run with
@@ -11,6 +13,7 @@
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::Timing;
 use recant_spice::lal2_chain::{Chain, Kind};
+use recant_spice::lal2_chain_jobs::wiring;
 use recant_spice::lal2_chain_run::{self as cr, Outcome};
 use recant_spice::lal2_prefix::{self as px, PICKS};
 use recant_spice::lal2_wire::Quantile;
@@ -30,7 +33,7 @@ fn timing() -> Timing {
 
 /// Run the deck of `built` checked against the slice.
 fn run(b: &Bench, built: &Chain) -> Outcome {
-    let w = cr::wiring(Quantile::Median).unwrap();
+    let w = wiring(Quantile::Median).unwrap();
     let good = px::chain(&px::waves());
     let body = cr::deck(built, &b.setup.pair, &timing(), Some(&w));
     cr::run_deck(
@@ -60,7 +63,13 @@ fn prefix_slice_is_functional_at_the_1mhz_pick() {
     let b = bench();
     let o = run(&b, &px::chain(&px::waves()));
     for (n, u) in &o.units {
-        eprintln!("{n}: {u:?} used {:.3}", u.used());
+        eprintln!(
+            "{n}: track {:.4} rule {:.5} energy {:.3e} J used {:.3}",
+            u.track,
+            u.rule,
+            u.energy,
+            u.used()
+        );
     }
     eprintln!(
         "own {:.3} aJ/op, loads {:.3} aJ, extra {:?}, start {:.4}",
@@ -70,13 +79,6 @@ fn prefix_slice_is_functional_at_the_1mhz_pick() {
         o.start
     );
     assert!(o.functional(), "{o:?}");
-    // the taps account for the clocks and clamps
-    let taps = o.units.iter().map(|u| u.1.energy).sum::<f64>() + o.loads;
-    let src = (o.clocks + o.clamps).net();
-    assert!(
-        (taps - src).abs() < 0.02 * src.abs(),
-        "taps {taps:e} vs sources {src:e}"
-    );
 }
 
 #[test]

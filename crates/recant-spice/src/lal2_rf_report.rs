@@ -1,5 +1,5 @@
-//! The register-file row runs of issue #20 ([`crate::lal2_rf`]) at the 1
-//! and 10 MHz picks of #290 with the median wire, at the prefix slice's
+//! The register-file row runs of issue #20 ([`crate::lal2_rf`]) at the
+//! three picks of #290 with the median wire, at the prefix slice's
 //! conditions ([`CONDS`]), and their report.
 
 use std::path::Path;
@@ -7,10 +7,11 @@ use std::path::Path;
 use crate::asap7::Flavor;
 use crate::clocks::Timing;
 use crate::lal2_chain::Chain;
-use crate::lal2_chain_run::{self as cr, Job, Outcome};
+use crate::lal2_chain_jobs::{self as cj, Job};
+use crate::lal2_chain_run::Outcome;
 use crate::lal2_prefix::{PICKS, Pick};
 use crate::lal2_prefix_report::CONDS;
-use crate::lal2_rf::{self as rf, BITS, Ops, READS, WRITES};
+use crate::lal2_rf::{self as rf, BITS, GROUPS, Ops, READS, WRITES};
 use crate::lal2_ring::STAGES;
 use crate::lal2_wire::Quantile;
 use crate::s2lal_cache::Cache;
@@ -67,20 +68,24 @@ pub fn run_all(tools: &Path, cache: &mut Cache, log: Log) -> Result<Vec<Run>, St
                 chain,
                 cond: c,
                 t: Timing::new(p.vdd, p.ramp),
-                wiring: Some(cr::wiring(WIRE)?),
+                wiring: Some(cj::wiring(WIRE)?),
             });
             what.push((*p, c));
         }
     }
-    let runs = cr::run_jobs(tools, cache, Flavor::Sram, &jobs, log)?;
-    Ok(runs
-        .into_iter()
-        .map(|(i, o)| Run {
-            pick: what[i].0,
-            cond: what[i].1,
-            o,
-        })
-        .collect())
+    let mut out = Vec::new();
+    for f in Flavor::ALL {
+        let idx: Vec<usize> = (0..jobs.len()).filter(|&i| what[i].0.flavor == f).collect();
+        if idx.is_empty() {
+            continue;
+        }
+        let mine: Vec<Job> = idx.iter().map(|&i| jobs[i].clone()).collect();
+        for (i, o) in cj::run_jobs(tools, cache, f, &mine, log)? {
+            let (pick, cond) = what[idx[i]];
+            out.push(Run { pick, cond, o });
+        }
+    }
+    Ok(out)
 }
 
 /// The worst unit of `o` among those whose name starts with `prefix`.
@@ -95,11 +100,22 @@ fn worst<'a>(o: &'a Outcome, prefix: &str) -> (&'a str, f64) {
 /// The report section.
 pub fn render(runs: &[Run]) -> String {
     let aj = |x: f64| format!("{:.1}", x * 1e18);
+    let ops: Vec<Ops> = runs.iter().map(|r| Ops::of(&r.o)).collect();
+    let spread = ops
+        .iter()
+        .map(|x| {
+            (x.write[0] - x.write[1])
+                .abs()
+                .max((x.read[0] - x.read[1]).abs())
+        })
+        .fold(0.0, f64::max);
     let mut s = format!(
         "### Register-file row\n\n{BITS} bits, each a retention ring of {STAGES} stages with the shared link-swap write port and a gate-coupled read \
-(a latch-pair read stage of level {}: the ring node S_0 gates its forward T-gates, which pass a gated φ1 onto the bit line; its reverse gate reads the ring's S_2 on a gated φ3). {} cycles: writes in cycles {} (each a swap: both values in the row), \
-reads in cycles {:?}; every ring node, port and bit line is checked in every cycle from cycle 1, the read node during each read. \
-Energies are per row of {BITS} bits (per bit: divide by {BITS}); write and read are above the hold energy over the cycles they touch. \
+(a latch-pair read stage of level {}: the ring node S_0 gates its forward T-gates, which pass a gated φ1 onto the bit line; its reverse gate reads the ring's S_2 on a gated φ3). \
+{} cycles: writes in cycles {} (each a swap: both values in the row), reads in cycles {:?}; every ring node, port and bit line is checked in every cycle from cycle 1. \
+Energies are per row of {BITS} bits and include every source: the clocks, the clamps, the gated read clocks, the write port's ideal controls and drivers, the supply. \
+Write and read are the energy above the mean hold cycle over the cycles they touch, the mean of the {} writes and of the {} reads (they differ by at most {} aJ). \
+The read-node column is the worst tracking of S_0 over the {BITS} bits in the read cycles and in the hold cycles. \
 Wire: the {} stage wire on every ring stage and bit line.\n\n",
         rf::READ_PH,
         rf::CYCLES,
@@ -109,29 +125,48 @@ Wire: the {} stage wire on every ring stage and bit line.\n\n",
             .collect::<Vec<_>>()
             .join(" and "),
         READS,
+        WRITES.len(),
+        READS.len(),
+        aj(spread),
         WIRE.name()
     );
-    s += "| clock | pick | condition | functional | worst ring stage used | read node used | worst bit line used | hold (aJ/bit/cycle) | write (aJ/row) | read (aJ/row) |\n|---|---|---|---|---|---|---|---|---|---|\n";
-    for r in runs {
-        let x = Ops::of(&r.o);
+    s += "| clock | pick | condition | functional | worst ring stage used | worst bit line used | read node track, read / hold cycles | hold (aJ/bit/cycle) | write (aJ/row) | read (aJ/row) |\n|---|---|---|---|---|---|---|---|---|---|\n";
+    for (r, x) in runs.iter().zip(&ops) {
         let (rs, ru) = worst(&r.o, "r");
-        let node =
-            r.o.unit(&rf::stage(0, rf::READ_STAGE))
-                .map_or(0.0, |u| u.used());
         let (_, bu) = worst(&r.o, "bl");
+        let node = |k: usize| x.node.iter().map(|n| n[k]).fold(0.0, f64::max);
+        let mean = |v: [f64; 2]| 0.5 * (v[0] + v[1]);
         s += &format!(
-            "| {} MHz | {} {:.2} V | {} | {} | {ru:.3} ({rs}) | {node:.3} | {bu:.3} | {} | {} / {} | {} / {} |\n",
+            "| {} MHz | {} {:.2} V | {} | {} | {ru:.3} ({rs}) | {bu:.3} | {:.4} / {:.4} | {} | {} | {} |\n",
             r.pick.hz / 1e6,
             r.pick.flavor.lib(),
             r.pick.vdd,
             r.cond.label(),
             if r.o.functional() { "yes" } else { "NO" },
+            node(0),
+            node(1),
             aj(x.hold_bit),
-            aj(x.write[0]),
-            aj(x.write[1]),
-            aj(x.read[0]),
-            aj(x.read[1]),
+            aj(mean(x.write)),
+            aj(mean(x.read)),
         );
+    }
+    s += &format!(
+        "\nThe write and read energies split by where they go (aJ per row, above hold): {}.\n\n| clock | condition | operation | {} | sum |\n|---|---|---|{}---|\n",
+        GROUPS.join(", "),
+        GROUPS.join(" | "),
+        "---|".repeat(GROUPS.len())
+    );
+    for (r, x) in runs.iter().zip(&ops) {
+        for (op, g) in [("write", x.write_groups), ("read", x.read_groups)] {
+            let cells: Vec<String> = g.iter().map(|&v| aj(v)).collect();
+            s += &format!(
+                "| {} MHz | {} | {op} | {} | {} |\n",
+                r.pick.hz / 1e6,
+                r.cond.label(),
+                cells.join(" | "),
+                aj(g.iter().sum())
+            );
+        }
     }
     s
 }

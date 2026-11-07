@@ -11,11 +11,19 @@
 //!
 //! **Ideal drivers.** The inputs `a`, `b` and the neighbour signals
 //! ([`NEIGHBOURS`]) are ideal latched drivers; so are the reverse gates'
-//! copies that are not in the slice ([`COPIES`]: a real array makes each
-//! one with a buffer stage like `p′`). Each slice output that leaves the
-//! bit carries one more stage load ([`LOADED`]). The neighbour values are
-//! the reachable ones: `(g, p)` and `(G1, P1)` of a lower bit are never
-//! both 1 ([`neighbour_pairs`]).
+//! copies that are not in the slice ([`COPIES`]). Each slice output that
+//! leaves the bit carries one more stage load ([`LOADED`]); the loads of
+//! the copy stages an array adds on `g`, `p`, `G1`, `P1` and `G2` are not
+//! in the deck, so they are not in the margins either.
+//!
+//! **Copies in an array.** Each copy sits two levels after its original,
+//! so a bit makes two buffer stages per copied signal, shared with the
+//! neighbours that read them: [`COPY_STAGES_PER_BIT`].
+//!
+//! **Inputs.** The runs apply [`combos`]: every `(a, b)` with every
+//! neighbour tuple in which `(g, p)` and `(G1, P1)` of a lower bit are not
+//! both 1 ([`neighbour_pairs`]). That is a superset of the tuples a bit can
+//! see in an adder ([`reachable`]).
 
 use crate::asap7::Flavor;
 use crate::lal2_chain::{Chain, Kind, Load, Op, Signal};
@@ -37,9 +45,13 @@ pub struct Pick {
     pub wires: &'static [Quantile],
 }
 
-/// The picks with wires (#290): 10 MHz SRAM 0.70 V and 1 MHz SRAM 0.60 V
-/// for the median and the p90 wire; 100 MHz LVT 0.65 V for the median
-/// wire only (no swept point passes with the p90 wire there).
+/// The picks with wires: 10 MHz SRAM 0.70 V and 1 MHz SRAM 0.60 V for
+/// the median and the p90 wire; 100 MHz LVT 0.65 V for the median wire
+/// only (no swept point passes with the p90 wire there). These are the
+/// results of the `recant-s2lal --pick-wires` run of #290 (PR #292, its
+/// report in the #20 comment of 2026-11-07), copied here as constants: the
+/// pick rule needs its full run cache to compute them, and this is the one
+/// place in the code they are written.
 pub const PICKS: [Pick; 3] = [
     Pick {
         hz: 10e6,
@@ -150,7 +162,13 @@ pub fn neighbour_pairs() -> [(bool, bool); 3] {
 /// [`NEIGHBOURS`] order.
 pub type Combo = [bool; 7];
 
-/// Every reachable combination of the slice's inputs (72).
+/// The buffer stages per bit that the copies need in an array: two per
+/// copied signal (each copy is two levels after its original), shared
+/// between bits: `a` and `b` 4, `g` 2, `P1` 2, `G1` 2, `p` at L4 and L5 2,
+/// `G2` 2. The slice's ideal reverse copies ([`COPIES`]) stand for these.
+pub const COPY_STAGES_PER_BIT: usize = 14;
+
+/// The applied combinations of the slice's inputs (see the module notes).
 pub fn combos() -> Vec<Combo> {
     let mut v = Vec::new();
     for ab in 0..4u8 {
@@ -160,6 +178,35 @@ pub fn combos() -> Vec<Combo> {
                     v.push([ab & 1 == 1, ab & 2 == 2, gn, pn, ggn, ppn, hn]);
                 }
             }
+        }
+    }
+    v
+}
+
+/// The neighbour tuples (in [`NEIGHBOURS`] order) a bit can see in an
+/// adder: from every value of the 4 bits below it (`G2_{i−1}` spans them;
+/// lower bits do not change the tuple), by the prefix definitions.
+pub fn reachable() -> Vec<[bool; 5]> {
+    let mut v = Vec::new();
+    for x in 0..256u16 {
+        // bit j = 3 is i − 1, … j = 0 is i − 4; a in the low nibble
+        let gp = |j: i32| {
+            if j < 0 {
+                (false, false)
+            } else {
+                let (a, b) = (x >> j & 1 == 1, x >> (j + 4) & 1 == 1);
+                (a && b, a != b)
+            }
+        };
+        let l2 = |j: i32| {
+            let ((g, p), (gn, pn)) = (gp(j), gp(j - 1));
+            (g || p && gn, p && pn)
+        };
+        let (g, p) = gp(3);
+        let ((gg2, pp2), (gg3, pp3), (gg1, _)) = (l2(2), l2(3), l2(1));
+        let t = [g, p, gg2, pp2, gg3 || pp3 && gg1];
+        if !v.contains(&t) {
+            v.push(t);
         }
     }
     v
@@ -291,6 +338,16 @@ mod tests {
         }
         assert_eq!(combos().len(), 72);
         assert_eq!(waves().len(), 75);
+        // the applied combinations cover every reachable one
+        let r = reachable();
+        assert_eq!(r.len(), 10);
+        let c = combos();
+        for t in &r {
+            for ab in 0..4u8 {
+                let x = [ab & 1 == 1, ab & 2 == 2, t[0], t[1], t[2], t[3], t[4]];
+                assert!(c.contains(&x), "{x:?}");
+            }
+        }
     }
 
     #[test]
@@ -329,7 +386,7 @@ mod tests {
             nmos: d("nmos_sram"),
             pmos: d("pmos_sram"),
         };
-        let w = crate::lal2_chain_run::wiring(Quantile::Median).unwrap();
+        let w = crate::lal2_chain_jobs::wiring(Quantile::Median).unwrap();
         let c = chain(&waves());
         let b = c.build(&pair, Some(&w));
         for (s, ..) in STAGES {

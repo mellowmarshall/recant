@@ -12,6 +12,7 @@
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::Timing;
 use recant_spice::lal2_chain::{Chain, Wave};
+use recant_spice::lal2_chain_jobs::wiring;
 use recant_spice::lal2_chain_run::{self as cr, Outcome};
 use recant_spice::lal2_prefix::PICKS;
 use recant_spice::lal2_rf::{self as rf, Ops, READ_CLOCKS};
@@ -38,7 +39,7 @@ fn run_with(
     change: &dyn Fn(&mut Chain),
     edit: &dyn Fn(&str) -> String,
 ) -> Result<Outcome, String> {
-    let (t, w) = (timing(), cr::wiring(Quantile::Median).unwrap());
+    let (t, w) = (timing(), wiring(Quantile::Median).unwrap());
     let c = rf::chain(&t);
     let mut built = c.clone();
     change(&mut built);
@@ -59,9 +60,11 @@ fn rf_row_writes_reads_and_holds() {
     let x = Ops::of(&o);
     eprintln!("used {:.3}, start {:.4}, {x:?}", o.used(), o.start);
     assert!(o.functional(), "{o:?}");
-    // the read node is checked during each read
-    let node = o.unit(&rf::stage(0, rf::READ_STAGE)).unwrap();
-    assert!(node.used() < 1.0, "{node:?}");
+    // every bit's read node tracks as well in the read cycles as in the
+    // hold cycles, within a tenth of the tracking tolerance
+    for (k, [read, hold]) in x.node.iter().enumerate() {
+        assert!(*read < hold + 0.01, "bit {k}: read {read} hold {hold}");
+    }
 }
 
 #[test]
@@ -104,6 +107,24 @@ fn rf_row_mutants_fail() {
     // small" at 5.3 µs, the first cycle the port should have been closed)
     match run_with(&b, &held, &|l| format!("{l}\n")) {
         Ok(o) => assert!(!o.functional(), "{o:?}"),
-        Err(e) => assert!(e.contains("Timestep too small"), "{e}"),
+        Err(e) => {
+            // the run stops in a ring's input port, after the first write
+            // ends (tick 6 of cycle 4), not anywhere else
+            let at = e
+                .split("Timestep too small; time = ")
+                .nth(1)
+                .and_then(|x| x.split(',').next())
+                .and_then(|x| x.parse::<f64>().ok())
+                .expect(&e);
+            let t = timing();
+            let closed = rf::WRITES[0].0 as f64 * t.cycle() + 6.0 * t.tick();
+            assert!(at > closed, "stopped at {at:e} s, before {closed:e} s");
+            let node = e
+                .split("trouble with node \"")
+                .nth(1)
+                .and_then(|x| x.split('"').next())
+                .expect(&e);
+            assert!(node.starts_with('r') && node.contains("in_"), "{node}");
+        }
     }
 }

@@ -9,7 +9,7 @@ use recant_mir::ir::{Dir, Module};
 
 use crate::bits::{Word, expand};
 use crate::gates::{Bit, Graph, Half};
-use crate::kernels::{Kernel, interpret};
+use crate::kernels::{Kernel, checked, interpret};
 
 /// A generated netlist.
 #[derive(Debug, Clone)]
@@ -106,6 +106,7 @@ impl Netlist {
     /// are the start again, which the interpreter's backward run from the
     /// forward result gives too.
     pub fn verify(&self, m: &Module, vectors: &[Vec<u32>]) -> Result<(), String> {
+        let c = checked(m)?;
         for x in vectors {
             if x.iter().any(|w| w & !self.mask() != 0) {
                 return Err(format!("{x:?}: wider than {} bits", self.width));
@@ -119,12 +120,12 @@ impl Netlist {
             if &start != x {
                 return Err(format!("{x:?}: an ancilla does not start at 0"));
             }
-            let fwd = interpret(m, Dir::Forward, x)?;
+            let fwd = interpret(&c, Dir::Forward, x)?;
             let want: Vec<u32> = fwd.iter().map(|w| w & self.mask()).collect();
             if mid != want {
                 return Err(format!("{x:?}: forward half {mid:?}, interpreter {want:?}"));
             }
-            let back = interpret(m, Dir::Backward, &fwd)?;
+            let back = interpret(&c, Dir::Backward, &fwd)?;
             if end != *x || back != *x {
                 return Err(format!(
                     "{x:?}: reverse half {end:?}, interpreter backward {back:?}"
@@ -139,17 +140,38 @@ impl Netlist {
 mod tests {
     use super::*;
     use crate::gates::Gate;
-    use crate::kernels::KERNELS;
+    use crate::kernels::{ADDER, KERNELS};
 
-    /// Both kernels' netlists agree with the interpreter on all their
-    /// vectors; the adder has one XOR per bit and a mux or AND per carry.
+    fn module(src: &str) -> Module {
+        let p = recant_syntax::parse_checked(src).unwrap();
+        recant_mir::lower::lower(&p).unwrap()
+    }
+
+    /// Check `n` on `inputs` with `verify`, and directly: the forward
+    /// half's words are the interpreter's, the reverse half's the inputs.
+    fn agrees(m: &Module, n: &Netlist, inputs: &[Vec<u32>]) {
+        n.verify(m, inputs).unwrap();
+        let c = checked(m).unwrap();
+        for x in inputs {
+            let vals = n.values(x);
+            let fwd = interpret(&c, Dir::Forward, x).unwrap();
+            let want: Vec<u32> = fwd.iter().map(|w| w & n.mask()).collect();
+            assert_eq!(n.words(&n.mid, &vals), want, "{x:?}");
+            assert_eq!(&n.words(&n.end, &vals), x, "{x:?}");
+        }
+    }
+
+    /// Every kernel's netlist agrees with the interpreter on every input
+    /// of its Boolean check (all 256 pairs of the adder and the W⁰
+    /// butterfly, the 4096 of the complex one, each part on all its pairs); the adder has one
+    /// XOR per bit and a mux or AND per carry.
     #[test]
     fn kernels_agree_with_the_interpreter() {
         for k in KERNELS {
             let (m, n) = of_kernel(&k).unwrap();
-            n.verify(&m, &(k.vectors)()).unwrap();
+            agrees(&m, &n, &(k.every)());
         }
-        let (_, n) = of_kernel(&crate::kernels::ADDER).unwrap();
+        let (_, n) = of_kernel(&ADDER).unwrap();
         let ops = |h: Half| {
             let g = n.graph.nodes.iter().filter(|x| x.half == h);
             g.filter(|x| matches!(x.gate, Gate::Op { .. })).count()
@@ -158,6 +180,38 @@ mod tests {
         assert_eq!((ops(Half::Forward), ops(Half::Reverse)), (10, 10));
     }
 
+    /// `verify` refuses a netlist whose reverse half does not give the
+    /// inputs back, and one whose forward half is wrong.
+    #[test]
+    fn verify_refuses_bad_netlists() {
+        let (m, n) = of_kernel(&ADDER).unwrap();
+        let x = (ADDER.every)();
+        let mut bad = n.clone();
+        bad.end = bad.mid.clone();
+        assert!(bad.verify(&m, &x).unwrap_err().contains("reverse half"));
+        let mut bad = n.clone();
+        bad.mid[1].swap(0, 1);
+        assert!(bad.verify(&m, &x).unwrap_err().contains("forward half"));
+    }
+
+    /// Literals: their bits are constants folded into the gates (0x13 at
+    /// 4 bits is 3), on all 16 values.
+    #[test]
+    fn literals_expand_on_every_value() {
+        let m = module("x\n\nprocedure main\n  x += 5;\n  x ^= 0x13;\n  x -= 3\n");
+        let n = generate(&m, 4, &[]).unwrap();
+        agrees(&m, &n, &(0..16).map(|x| vec![x]).collect::<Vec<_>>());
+    }
+
+    /// A right shift moves high bits down: refused below 32 bits, expanded
+    /// at 32.
+    #[test]
+    fn right_shifts_need_32_bits() {
+        let m = module("x y\n\nprocedure main\n  x ^= y >> 1\n");
+        assert!(generate(&m, 4, &[]).unwrap_err().contains("width 32"));
+        let n = generate(&m, 32, &[]).unwrap();
+        agrees(&m, &n, &[vec![0x1234_5678, 0x8000_0003]]);
+    }
     /// The ChaCha quarter round of spec/lang/examples at 32 bits: adds,
     /// XORs and rotations by 16, 12, 8 and 7, as wiring, against its run
     /// line; at 4 bits the rotations are refused.

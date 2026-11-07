@@ -2,11 +2,11 @@
 //! pick of #290 (SRAM 0.60 V, [`recant_spice::lal2_prefix::PICKS`]) with
 //! the median #17 wire, through the chain deck's cache, and their report.
 //!
-//! **Runs.** Each kernel's vectors go in chunks ([`chunk`]), one
+//! **Runs.** Each kernel's vectors go in chunks ([`Kernel::deck`]), one
 //! deck per chunk, each followed by trailing waves (the next vectors) so
-//! its last vector's deepest pulse ends inside the run. Both kernels run
-//! at TT 25 °C; the adder also at SS −40 °C, the worst corner of #20's
-//! slice ([`conds`]).
+//! its last vector's deepest pulse ends inside the run, at the kernel's
+//! conditions ([`Kernel::conds`]: TT 25 °C, and for the adder also
+//! SS −40 °C, the worst corner of #20's slice).
 //!
 //! **Energy per operation** is the netlist's own energy (its stages' rail
 //! taps with their rail wires, and the supply) per measured cycle (one
@@ -21,22 +21,15 @@ use recant_spice::lal2_chain::{Chain, Kind};
 use recant_spice::lal2_chain_jobs::{self as cj, Job};
 use recant_spice::lal2_chain_run::Outcome;
 use recant_spice::lal2_prefix::{PICKS, Pick};
-use recant_spice::lal2_prefix_report::CONDS;
 use recant_spice::lal2_wire::Quantile;
 use recant_spice::s2lal_cache::Cache;
 use recant_spice::vdd_flavor::Cond;
 use recant_spice::vdd_flavor_runs::Log;
 
 use crate::gates::Half;
-use crate::kernels::{ADDER, KERNELS, Kernel};
+use crate::kernels::{KERNELS, Kernel};
 use crate::netlist::{Netlist, of_kernel};
 use crate::schedule::{MAX_DEPTH, Schedule, chain, halves, output_names, schedule};
-
-/// Vectors per deck: 32 for the adder, 16 for the butterfly (about twice
-/// its stages), so a run stays near 4 minutes.
-pub fn chunk(k: &Kernel) -> usize {
-    if k.name == ADDER.name { 32 } else { 16 }
-}
 
 /// The wire.
 pub const WIRE: Quantile = Quantile::Median;
@@ -44,15 +37,6 @@ pub const WIRE: Quantile = Quantile::Median;
 /// The pick: 1 MHz, SRAM 0.60 V.
 pub fn pick() -> Pick {
     PICKS[1]
-}
-
-/// The conditions of kernel `k`: TT 25 °C, and SS −40 °C for the adder.
-pub fn conds(k: &Kernel) -> &'static [Cond] {
-    if k.name == ADDER.name {
-        &CONDS[..2]
-    } else {
-        &CONDS[..1]
-    }
 }
 
 /// A kernel's scheduled netlist and its chunk decks.
@@ -92,7 +76,7 @@ pub fn plan(k: &Kernel) -> Result<Plan, String> {
         ));
     }
     let mut chains = Vec::new();
-    let n = chunk(k);
+    let n = k.deck;
     for (i, c) in vectors.chunks(n).enumerate() {
         let ch = chain(&net, &sched, &waves(&vectors, i * n, c.len(), &sched));
         ch.check()
@@ -239,7 +223,7 @@ pub fn run_all(
     let mut what = Vec::new();
     for pl in &plans {
         for (i, (ch, n)) in pl.chains.iter().enumerate() {
-            for &cond in conds(&pl.kernel) {
+            for &cond in pl.kernel.conds {
                 if !sel.takes(&pl.kernel, cond, i) {
                     continue;
                 }

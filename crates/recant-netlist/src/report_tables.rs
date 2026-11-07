@@ -8,8 +8,8 @@ use recant_spice::vdd_flavor::Cond;
 use recant_spice::vdd_flavor_pick::MARGIN;
 
 use crate::gates::Half;
-use crate::kernels::{ADDER, BUTTERFLY, KERNELS};
-use crate::report::{Run, WIRE, chunk, conds, pick};
+use crate::kernels::KERNELS;
+use crate::report::{Run, WIRE, pick};
 
 fn aj(x: f64) -> String {
     format!("{:.1}", x * 1e18)
@@ -40,22 +40,23 @@ pub fn render(runs: &[Run]) -> String {
     let p = pick();
     let mut s = format!(
         "### Kernels in SPICE: function, margins, energy per operation\n\n\
-At the 1 MHz pick ({} {:.2} V, ramp {:e} s), {} wire. Decks of {} (adder) and {} (butterfly) vectors. \
+At the 1 MHz pick ({} {:.2} V, ramp {:e} s), {} wire. \
 \"Fwd outputs\" and \"returned inputs\" are the worst use of the tolerances by the output stages of the forward half \
-(the R-MIR interpreter's results) and of the reverse half (the inputs again). E/op is the netlist's own energy per operation \
+and of the reverse half (the program's inverse). Each stage follows its expected wave, whose values come from the gate graph; \
+the generator's check proves, on every input, that the graph's forward outputs are the R-MIR interpreter's results and its reverse outputs the inputs. \
+An input bit that the program leaves unchanged (the adder's a) is an input wire, not an output stage. \
+Deepest level: the level of the last end copies. E/op is the netlist's own energy per operation \
 (its stages' rail taps with their rail wires, and the supply) per measured cycle, one vector each; \
 it leaves out the ideal drivers (inputs and end copies) and the stage loads (loads/op). Margin: the pick rule's {MARGIN}.\n\n\
-| kernel | condition | stages | ideal drivers | loads | levels | vectors (decks) | functional | fwd outputs used | returned inputs used | worst used (stage) | within {MARGIN} | E/op (aJ) | fwd half (aJ) | reverse half (aJ) | loads/op (aJ) |\n\
+| kernel | condition | stages | ideal drivers | loads | deepest level | vectors (decks × size) | functional | fwd outputs used | returned inputs used | worst used (stage) | within {MARGIN} | E/op (aJ) | fwd half (aJ) | reverse half (aJ) | loads/op (aJ) |\n\
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
         p.flavor.lib(),
         p.vdd,
         p.ramp,
         WIRE.name(),
-        chunk(&ADDER),
-        chunk(&BUTTERFLY),
     );
     for k in KERNELS {
-        for &c in conds(&k) {
+        for &c in k.conds {
             let rs = group(runs, k.name, c);
             let Some(r0) = rs.first() else {
                 s += &format!(
@@ -70,14 +71,15 @@ it leaves out the ideal drivers (inputs and end copies) and the stage loads (loa
             let func = rs.iter().all(|r| r.o.functional()) && done == all;
             let (wn, wu) = worst(&rs, &|_| Vec::new());
             s += &format!(
-                "| {} | {} | {} | {} | {} | {} | {done} of {all} ({}) | {} | {:.3} | {:.3} | {wu:.3} ({wn}) | {} | {} | {} | {} | {} |\n",
+                "| {} | {} | {} | {} | {} | {} | {done} of {all} ({} × {}) | {} | {:.3} | {:.3} | {wu:.3} ({wn}) | {} | {} | {} | {} | {} |\n",
                 k.name,
                 c.label(),
                 r0.o.units.len(),
                 r0.sources[0],
                 r0.sources[1],
-                r0.depth + 1,
+                r0.depth,
                 rs.len(),
+                k.deck,
                 if func { "yes" } else { "NO" },
                 worst(&rs, &|r| r.outs[0].clone()).1,
                 worst(&rs, &|r| r.outs[1].clone()).1,
@@ -94,7 +96,7 @@ it leaves out the ideal drivers (inputs and end copies) and the stage loads (loa
 the adiabatic rule (tolerance {SWING_TOL}) and the fraction of the tolerances used.\n\n"
     );
     for k in KERNELS {
-        let cs = conds(&k);
+        let cs = k.conds;
         let Some(r0) = runs.iter().find(|r| r.kernel == k.name) else {
             continue;
         };

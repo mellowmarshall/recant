@@ -5,7 +5,7 @@
 //! pick (`recant_netlist::report`) and writes the report
 //! (`recant_netlist::report_tables`) to OUT.md; finished runs are kept in
 //! CACHE.tsv, keyed by each deck's text. SEL
-//! (`KERNEL[:CORNER[:FIRST-LAST]]`, `recant_netlist::report::Sel`) runs a
+//! (`KERNEL[:CORNER[:FIRST-LAST]]`, e.g. `adder4:SS:0-3`, chunks 0 to 3, `recant_netlist::report::Sel`) runs a
 //! part, so processes with their own caches can run side by side (join
 //! the caches after); `report` simulates nothing and reports from the
 //! cache. The exit status is 0 when every planned run is there and
@@ -30,8 +30,7 @@ use recant_spice::lal2_chain_run::deck;
 use recant_spice::s2lal_cache::Cache;
 use recant_spice::vdd_flavor::{self, Cond};
 
-const USAGE: &str =
-    "usage: recant-netlist --sim OUT.md CACHE.tsv [KERNEL|report] | recant-netlist --emit DIR";
+const USAGE: &str = "usage: recant-netlist --sim OUT.md CACHE.tsv [KERNEL[:CORNER[:FIRST-LAST]]|report] | recant-netlist --emit DIR";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

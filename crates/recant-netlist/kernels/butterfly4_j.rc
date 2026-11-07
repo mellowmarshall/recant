@@ -1,0 +1,23 @@
+// The complex FFT-butterfly kernel of issue #37: a radix-2 butterfly with
+// the twiddle W_4^1 = -j, the other twiddle of a 4-point FFT, on complex
+// 4-bit two's-complement Q3 words a = ar + j ai, b = br + j bi:
+//   a + b(-j) = (ar + bi) + j (ai - br)
+//   a - b(-j) = (ar - bi) + j (ai + br)
+// The multiply by -j only exchanges b's parts and negates one, so no
+// multiplier is needed. The real and imaginary parts are independent:
+// (ar, bi) -> (ar + bi, bi, ar - bi) in (ar, bi, dr), and
+// (ai, br) -> (ai - br, br, ai + br) in (ai, br, di); dr and di are
+// ancillas that start at 0. R-MIR words are 32 bits; the netlist computes
+// their low 4 bits.
+//
+// run: [3, 1, 2, 1, 0, 0] -> [4, 0xffffffff, 2, 1, 2, 3]
+
+ar ai br bi dr di
+
+procedure main
+  dr += ar;
+  dr -= bi;
+  ar += bi;
+  di += ai;
+  di += br;
+  ai -= br

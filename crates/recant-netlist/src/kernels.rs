@@ -1,11 +1,17 @@
 //! The kernels of issue #37, Recant programs lowered to R-MIR and run by
-//! its interpreter: a 4-bit add update ([`ADDER`], `kernels/adder4.rc`)
-//! and a radix-2 FFT butterfly on 4-bit Q3 words ([`BUTTERFLY`],
-//! `kernels/butterfly4.rc`), each with its input vectors.
+//! its interpreter: a 4-bit add update ([`ADDER`], `kernels/adder4.rc`),
+//! a radix-2 FFT butterfly with W⁰ = 1 on 4-bit Q3 words ([`BUTTERFLY`],
+//! `kernels/butterfly4.rc`) and the complex one with W₄¹ = −j
+//! ([`BUTTERFLY_J`], `kernels/butterfly4_j.rc`), each with the vectors of
+//! its SPICE runs, the inputs of its Boolean check, its deck size and its
+//! conditions.
 
 use recant_mir::interp::run;
 use recant_mir::ir::{Dir, Module};
-use recant_mir::{lower::lower, wf};
+use recant_mir::lower::lower;
+use recant_mir::wf::{self, Checked};
+use recant_spice::lal2_prefix_report::CONDS;
+use recant_spice::vdd_flavor::Cond;
 
 /// A kernel: its program, the netlist width, its ancillas and inputs.
 #[derive(Debug, Clone, Copy)]
@@ -18,8 +24,16 @@ pub struct Kernel {
     pub width: usize,
     /// The variables that start at 0 (constant bits in the netlist).
     pub zero: &'static [&'static str],
-    /// The input vectors: one word per store variable (an ancilla's 0).
+    /// The input vectors of the SPICE runs: one word per store variable
+    /// (an ancilla's 0).
     pub vectors: fn() -> Vec<Vec<u32>>,
+    /// Every input of the Boolean check against the interpreter (a
+    /// superset of `vectors`).
+    pub every: fn() -> Vec<Vec<u32>>,
+    /// Vectors per SPICE deck, so a run stays near 5 minutes.
+    pub deck: usize,
+    /// The conditions of the SPICE runs.
+    pub conds: &'static [Cond],
 }
 
 /// Every `(a, b)` of 4 bits.
@@ -31,13 +45,51 @@ fn every_pair() -> Vec<Vec<u32>> {
 /// ±1, and the values next to the ends.
 pub const Q3_SAMPLE: [i32; 8] = [-8, -7, -2, -1, 0, 1, 6, 7];
 
+/// A Q3 value as a 4-bit word.
+fn w4(x: i32) -> u32 {
+    (x & 15) as u32
+}
+
+/// Every `(a, b, 0)` of 4 bits.
+fn every_triple() -> Vec<Vec<u32>> {
+    (0..256).map(|x| vec![x & 15, x >> 4, 0]).collect()
+}
+
+/// 4096 inputs `(ar, ai, br, bi, 0, 0)` of 4 bits in which each part
+/// sees every pair: `(ar, bi)` all 256 (16 times), and with
+/// `br = ar + bi + ai`, `(ai, br)` all 256 too; then the SPICE sample.
+fn every_complex() -> Vec<Vec<u32>> {
+    let mut v: Vec<Vec<u32>> = (0..1 << 12)
+        .map(|x: u32| {
+            let (ar, bi, ai) = (x & 15, x >> 4 & 15, x >> 8);
+            vec![ar, ai, (ar + bi + ai) & 15, bi, 0, 0]
+        })
+        .collect();
+    v.extend(q3_complex());
+    v
+}
+
+/// The complex butterfly's sample, 32 vectors: `ar` over all of
+/// [`Q3_SAMPLE`], `bi` over its corners −8, −1, 0 and 7, and the
+/// imaginary parts mirrored (`ai`, `br` the values at the other end of
+/// [`Q3_SAMPLE`]), so both parts see −8 and 7 against −8 and 7.
+fn q3_complex() -> Vec<Vec<u32>> {
+    let s = |i: usize| w4(Q3_SAMPLE[i]);
+    let mut v = Vec::new();
+    for y in [0, 3, 4, 7] {
+        for x in 0..8 {
+            v.push(vec![s(x), s(7 - x), s(7 - y), s(y), 0, 0]);
+        }
+    }
+    v
+}
+
 /// Every pair of [`Q3_SAMPLE`] as 4-bit words, with the ancilla `d` = 0.
 fn q3_pairs() -> Vec<Vec<u32>> {
-    let w = |x: i32| (x & 15) as u32;
     let mut v = Vec::new();
     for a in Q3_SAMPLE {
         for b in Q3_SAMPLE {
-            v.push(vec![w(a), w(b), 0]);
+            v.push(vec![w4(a), w4(b), 0]);
         }
     }
     v
@@ -50,6 +102,9 @@ pub const ADDER: Kernel = Kernel {
     width: 4,
     zero: &[],
     vectors: every_pair,
+    every: every_pair,
+    deck: 32,
+    conds: &[CONDS[0], CONDS[1]],
 };
 
 /// The butterfly: `(a, b, 0) → (a + b, b, a − b)` at 4 bits, the pairs of
@@ -60,10 +115,26 @@ pub const BUTTERFLY: Kernel = Kernel {
     width: 4,
     zero: &["d"],
     vectors: q3_pairs,
+    every: every_triple,
+    deck: 16,
+    conds: &[CONDS[0]],
+};
+
+/// The complex butterfly with W₄¹ = −j: `(a, b) → (a − j b, a + j b)` on
+/// complex 4-bit Q3 words, the 32 vectors of [`q3_complex`].
+pub const BUTTERFLY_J: Kernel = Kernel {
+    name: "butterfly4_j",
+    source: include_str!("../kernels/butterfly4_j.rc"),
+    width: 4,
+    zero: &["dr", "di"],
+    vectors: q3_complex,
+    every: every_complex,
+    deck: 8,
+    conds: &[CONDS[0]],
 };
 
 /// The kernels.
-pub const KERNELS: [Kernel; 2] = [ADDER, BUTTERFLY];
+pub const KERNELS: [Kernel; 3] = [ADDER, BUTTERFLY, BUTTERFLY_J];
 
 impl Kernel {
     /// The program lowered to R-MIR.
@@ -87,10 +158,14 @@ impl Kernel {
     }
 }
 
-/// The interpreter's result of running `m` from `store` in `dir`.
-pub fn interpret(m: &Module, dir: Dir, store: &[u32]) -> Result<Vec<u32>, String> {
-    let c = wf::check(m).map_err(|e| format!("{e:?}"))?;
-    run(&c, dir, 1 << 16, 1 << 16, store).map_err(|s| s.name().to_string())
+/// `m` checked for the interpreter.
+pub fn checked(m: &Module) -> Result<Checked<'_>, String> {
+    wf::check(m).map_err(|e| format!("{e:?}"))
+}
+
+/// The interpreter's result of running `c` from `store` in `dir`.
+pub fn interpret(c: &Checked, dir: Dir, store: &[u32]) -> Result<Vec<u32>, String> {
+    run(c, dir, 1 << 16, 1 << 16, store).map_err(|s| s.name().to_string())
 }
 
 #[cfg(test)]
@@ -103,17 +178,37 @@ mod tests {
     fn the_kernels_run_as_stated() {
         for k in KERNELS {
             let m = k.module().unwrap();
+            let c = checked(&m).unwrap();
             let rs = runs(k.source).unwrap();
             assert!(!rs.is_empty(), "{}", k.name);
             for r in rs {
                 let Outcome::Ok(want) = &r.want else {
                     panic!("{}: a run that stops", k.name)
                 };
-                assert_eq!(&interpret(&m, Dir::Forward, &r.start).unwrap(), want);
-                assert_eq!(interpret(&m, Dir::Backward, want).unwrap(), r.start);
+                assert_eq!(&interpret(&c, Dir::Forward, &r.start).unwrap(), want);
+                assert_eq!(interpret(&c, Dir::Backward, want).unwrap(), r.start);
             }
         }
         assert_eq!((ADDER.vectors)().len(), 256);
         assert_eq!((BUTTERFLY.vectors)().len(), 64);
+        assert_eq!((BUTTERFLY_J.vectors)().len(), 32);
+        // each part of the complex check sees every pair
+        let pairs = |i: usize, j: usize| {
+            let mut p: Vec<(u32, u32)> =
+                (BUTTERFLY_J.every)().iter().map(|v| (v[i], v[j])).collect();
+            p.sort();
+            p.dedup();
+            p.len()
+        };
+        assert_eq!((pairs(0, 3), pairs(1, 2)), (256, 256));
+        // each SPICE vector is in the Boolean check's inputs
+        for k in KERNELS {
+            let every = (k.every)();
+            assert!(
+                (k.vectors)().iter().all(|v| every.contains(v)),
+                "{}",
+                k.name
+            );
+        }
     }
 }

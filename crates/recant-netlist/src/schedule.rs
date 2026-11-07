@@ -236,9 +236,11 @@ mod tests {
     /// adder's counts.
     #[test]
     fn the_chains_follow_the_timing_rule() {
+        let mut depths = Vec::new();
         for k in KERNELS {
             let (_, net) = of_kernel(&k).unwrap();
             let s = schedule(&net);
+            depths.push(s.depth());
             let c = chain(&net, &s, &(k.vectors)());
             c.check().unwrap_or_else(|e| panic!("{}: {e}", k.name));
             for x in &c.signals {
@@ -250,6 +252,8 @@ mod tests {
                 }
             }
         }
+        // the complex butterfly's two parts run side by side
+        assert_eq!(depths, [7, 9, 9]);
         let (_, net) = of_kernel(&ADDER).unwrap();
         let s = schedule(&net);
         let c = chain(&net, &s, &(ADDER.vectors)());

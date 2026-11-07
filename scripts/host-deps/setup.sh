@@ -68,3 +68,16 @@ export KLAYOUT_PYTHONHOME="$H/usr"
 exec "\$@"
 EOF
 chmod +x "$T/bin/host-env"
+# host-env must exec its command, so a kill of the pid a caller started (a
+# wall-limit kill of ngspice) reaches the tool itself: the command's pid is
+# the one the caller started.
+pidfile=$(mktemp)
+"$T/bin/host-env" bash -c 'echo $$' > "$pidfile" &
+started=$!
+wait "$started"
+seen=$(cat "$pidfile")
+rm -f "$pidfile"
+if [ "$seen" != "$started" ]; then
+  echo "bin/host-env does not exec its command (pid $started, command pid $seen)" >&2
+  exit 1
+fi

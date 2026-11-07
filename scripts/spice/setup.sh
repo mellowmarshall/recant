@@ -14,8 +14,9 @@
 #   ASAP7 7.5T library  INVBUF Liberty files (all flavors and corners) and
 #                       the extracted netlists of the four flavors
 #
-# OpenVAF runs only when bsimcmg.osdi is missing or older than its sources
-# (it needs the host's libLLVM 18).
+# OpenVAF runs only when bsimcmg.osdi is missing or its pinned sources
+# changed (it needs the host's libLLVM 18; without it the script says what
+# to do).
 #
 # Usage: scripts/spice/setup.sh
 set -euo pipefail
@@ -75,10 +76,26 @@ c23f3ce6bb9e9052c07f174cd0a543e09216f093ee8ab3e68d081fd7449e02ba bsimcmg_macros.
 33eed6409965c9584f7362bc4e64c9f54a10fff513bc78f43c10741310350697 bsimcmg_parameters.include
 a686d7b0213b3f978d9077358bcaa801a6a1e50e38d80aaa5529853758947385 bsimcmg_variables.include
 SUMS
+# bsimcmg.osdi.src records the SHA-256 of the sources the .osdi was built
+# from; OpenVAF reruns when the .osdi is missing or the pinned sources
+# changed (a copied .osdi with no record is taken as built from them).
 osdi=$T/src/va/bsimcmg.osdi
-if [ ! -f "$osdi" ] || [ -n "$(find "$T/src/va" -name 'bsimcmg*' ! -name '*.osdi' -newer "$osdi")" ]; then
+srcsum=$(cd "$T/src/va" && sha256sum bsimcmg.va bsimcmg_*.include | sha256sum | cut -d' ' -f1)
+if [ -f "$osdi" ] && [ ! -f "$osdi.src" ]; then
+  echo "$srcsum" > "$osdi.src"
+fi
+if [ ! -f "$osdi" ] || [ "$(cat "$osdi.src")" != "$srcsum" ]; then
   tar -xzf "$T/dl/openvaf.tar.gz" -C "$T/prefix/openvaf"
-  "$T/prefix/openvaf/openvaf-r-v24.0.2mob-linux-x86_64/bin/openvaf-r" "$T/src/va/bsimcmg.va" -o "$osdi"
+  openvaf=$T/prefix/openvaf/openvaf-r-v24.0.2mob-linux-x86_64/bin/openvaf-r
+  if missing=$(ldd "$openvaf" | grep "not found"); then
+    echo "OpenVAF needs these host libraries to build bsimcmg.osdi:" >&2
+    echo "$missing" >&2
+    echo "Install libLLVM 18 (Ubuntu 24.04: apt install libllvm18), or copy" >&2
+    echo "$osdi from a host that has it, then rerun this script." >&2
+    exit 1
+  fi
+  "$openvaf" "$T/src/va/bsimcmg.va" -o "$osdi"
+  echo "$srcsum" > "$osdi.src"
 fi
 
 while read -r sum file; do

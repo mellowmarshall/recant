@@ -92,6 +92,12 @@ pub fn fixpoint_by<E>(
     }
 }
 
+/// Whether a near pair's distance `off` (its come-from's instruction index
+/// less its branch's) fits the `BNZ`/`CBNZ` offset field.
+pub fn fits(off: i64) -> bool {
+    signed_field(off, OFF16_BITS, "offset").is_ok()
+}
+
 /// The labels an emission under `far` adds: the branch label of each near
 /// pair in `shorts` whose distance (its labels' instruction indices,
 /// `at`) does not fit the `BNZ`/`CBNZ` offset field, and that is not far
@@ -108,8 +114,7 @@ pub fn grows(
                 msg: format!("no label {s} or {t}"),
             });
         };
-        let off = i64::from(b) - i64::from(a);
-        if signed_field(off, OFF16_BITS, "offset").is_err() && !far.contains(s) {
+        if !fits(i64::from(b) - i64::from(a)) && !far.contains(s) {
             add.insert(s.clone());
         }
     }

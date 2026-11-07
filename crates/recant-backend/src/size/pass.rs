@@ -1,0 +1,218 @@
+//! One pass of a target's far fixpoint ([`super::target`]): each block's
+//! count in it, and the labels the pass adds to its far labels.
+//!
+//! **The far check by block** (issue #185). [`Pass::grows`] is
+//! [`far::grows`] on the pass's code: a near pair's distance is its
+//! come-from's instruction index less its branch's, and a label's index
+//! is its block's start (the counts of the blocks before it) plus its
+//! index in its block. Each pair's ends are kept as (block, index in the
+//! block) ([`Span`]), found once from the labels when the pass is
+//! emitted; a recount ([`Pass::with`]) finds again only the ends in the
+//! blocks it emits again, and the starts come from the counts. Each label
+//! a pair names is defined once in a target's code (the assembler refuses
+//! a label defined twice), in the block the graph puts it in
+//! ([`crate::flow::Graph`]), so its end is in the same block in a
+//! recount whose graph is the same. A pass under far labels no old pass
+//! had ([`Pass::redone`]) has other pairs: its ends are found again from
+//! every block's labels.
+
+use crate::emitted::{Emitted, Reads};
+use crate::far::{self, Far};
+use crate::flow::{Graph, ProcCode};
+use crate::long;
+use crate::regs::Layout;
+use crate::{Error, Target};
+use recant_mir::ir::Proc;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// One block's emitted code, counted.
+#[derive(Debug)]
+pub(super) struct Piece {
+    /// Its instructions.
+    pub(super) len: u32,
+    /// Where each label its flow pieces define is, from the block's start
+    /// ([`Emitted::labels`]).
+    pub(super) labels: Vec<(String, u32)>,
+    /// Its near conditional pairs ([`Emitted::shorts`]).
+    pub(super) shorts: Vec<(String, String)>,
+    /// Its call and return offsets ([`Emitted::links`]).
+    pub(super) links: Vec<(String, String)>,
+    /// The far labels it read ([`Emitted::reads`]).
+    pub(super) reads: Reads,
+}
+
+impl Piece {
+    /// The piece of `e`.
+    pub(super) fn of(e: &Emitted) -> Piece {
+        Piece {
+            len: e.len,
+            labels: e.labels.clone(),
+            shorts: e.shorts.clone(),
+            links: e.links.clone(),
+            reads: e.reads.clone(),
+        }
+    }
+
+    /// The index of label `l` from the block's start.
+    fn at(&self, l: &str) -> Option<u32> {
+        self.labels.iter().find(|(m, _)| m == l).map(|(_, o)| *o)
+    }
+}
+
+/// A block emitted under a pass's far labels, charged as compiled
+/// instructions (so a target with far labels is charged once a pass).
+pub(super) fn charge(e: &Emitted) {
+    recant_meter::charge(recant_meter::Unit::Compile, u64::from(e.len));
+}
+
+/// One end of a near pair: its block's emission position and its label's
+/// index in the block.
+#[derive(Clone, Copy, Debug)]
+struct End {
+    block: usize,
+    at: u32,
+}
+
+/// A near pair of a pass: where it is among the pieces' pairs (the
+/// emission position, its index in the block's pairs), and its ends.
+#[derive(Clone, Copy, Debug)]
+struct Span {
+    pair: (usize, usize),
+    s: End,
+    t: End,
+}
+
+/// One emission of a target, a pass of its far fixpoint.
+#[derive(Clone, Debug)]
+pub(super) struct Pass {
+    /// The far labels it is emitted with.
+    pub(super) far: Arc<Far>,
+    /// Its blocks, in emission order.
+    pub(super) pieces: Vec<Arc<Piece>>,
+    /// Its near pairs' ends, or a pair one of whose labels is not there.
+    spans: Result<Arc<Vec<Span>>, (String, String)>,
+}
+
+impl Pass {
+    /// Target `t`'s code `code` (graph `graph`) under `layout` and `far`,
+    /// by block (the error, with the emission position of the block that
+    /// fails).
+    pub(super) fn emit(
+        code: &Proc,
+        graph: &Graph,
+        t: Target,
+        layout: Layout,
+        far: &Far,
+    ) -> Result<Pass, (Error, usize)> {
+        let mut pc = ProcCode::counting(code, graph, t, layout, (far, long::NONE));
+        let mut raw = Vec::new();
+        for k in 0..graph.order().len() {
+            let e = pc.block(k).map_err(|e| (e, k))?;
+            charge(&e);
+            raw.push(e);
+        }
+        let pieces = raw.iter().map(|e| Arc::new(Piece::of(e))).collect();
+        Ok(Pass::new(Arc::new(far.clone()), pieces))
+    }
+
+    /// The pass under `far` of the blocks `pieces`.
+    fn new(far: Arc<Far>, pieces: Vec<Arc<Piece>>) -> Pass {
+        let spans = spans(&pieces).map(Arc::new);
+        Pass { far, pieces, spans }
+    }
+
+    /// The pass under `far` (other far labels than this pass's) whose
+    /// blocks are this pass's, but at the emission positions of `new`.
+    pub(super) fn redone(&self, far: Arc<Far>, new: Vec<(usize, Arc<Piece>)>) -> Pass {
+        let mut pieces = self.pieces.clone();
+        for (k, p) in new {
+            pieces[k] = p;
+        }
+        Pass::new(far, pieces)
+    }
+
+    /// The labels this pass adds to its far labels ([`far::grows`] on its
+    /// code: module docs).
+    pub(super) fn grows(&self) -> Result<Far, Error> {
+        let spans = self.spans.as_ref().map_err(|(s, t)| Error::TooFar {
+            msg: format!("no label {s} or {t}"),
+        })?;
+        let mut start = Vec::with_capacity(self.pieces.len());
+        let mut n = 0u32;
+        for p in &self.pieces {
+            start.push(n);
+            n += p.len;
+        }
+        let at = |e: End| i64::from(start[e.block] + e.at);
+        let mut add = Far::new();
+        for sp in spans.iter() {
+            let s = &self.pieces[sp.pair.0].shorts[sp.pair.1].0;
+            if !far::fits(at(sp.t) - at(sp.s)) && !self.far.contains(s) {
+                add.insert(s.clone());
+            }
+        }
+        Ok(add)
+    }
+
+    /// This pass with the blocks at the emission positions of `new`
+    /// emitted again, each with the same pairs (`None`: a pair's label is
+    /// not in the block it was in; module docs).
+    pub(super) fn with(&self, new: Vec<(usize, Arc<Piece>)>) -> Option<Pass> {
+        let mut pass = self.clone();
+        let mut again = vec![false; pass.pieces.len()];
+        for (k, p) in new {
+            again[k] = true;
+            pass.pieces[k] = p;
+        }
+        let Ok(spans) = &mut pass.spans else {
+            return Some(pass);
+        };
+        let pieces = &pass.pieces;
+        let find = |e: &mut End, l: &str| -> Option<()> {
+            if again[e.block] {
+                e.at = pieces[e.block].at(l)?;
+            }
+            Some(())
+        };
+        if self
+            .spans
+            .iter()
+            .flat_map(|s| s.iter())
+            .any(|s| again[s.s.block] || again[s.t.block])
+        {
+            for sp in Arc::make_mut(spans) {
+                let (s, t) = &pieces[sp.pair.0].shorts[sp.pair.1];
+                find(&mut sp.s, s)?;
+                find(&mut sp.t, t)?;
+            }
+        }
+        Some(pass)
+    }
+}
+
+/// The ends of every near pair of `pieces` (a target's code by block), or
+/// a pair one of whose labels is not there. A label defined twice is
+/// taken at its last definition, as [`far::grows`]'s caller reads it.
+fn spans(pieces: &[Arc<Piece>]) -> Result<Vec<Span>, (String, String)> {
+    let mut end = HashMap::new();
+    for (block, p) in pieces.iter().enumerate() {
+        for (l, at) in &p.labels {
+            end.insert(l.as_str(), End { block, at: *at });
+        }
+    }
+    let mut out = Vec::new();
+    for (k, p) in pieces.iter().enumerate() {
+        for (i, (s, t)) in p.shorts.iter().enumerate() {
+            let (Some(a), Some(b)) = (end.get(s.as_str()), end.get(t.as_str())) else {
+                return Err((s.clone(), t.clone()));
+            };
+            out.push(Span {
+                pair: (k, i),
+                s: *a,
+                t: *b,
+            });
+        }
+    }
+    Ok(out)
+}

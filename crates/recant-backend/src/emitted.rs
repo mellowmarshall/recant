@@ -10,8 +10,16 @@ use crate::{FlowStep, Step};
 /// ([`crate::flow::ProcCode::block`]).
 #[derive(Default)]
 pub struct Emitted {
-    /// The assembly text.
+    /// The assembly text (empty from a counting emitter,
+    /// [`crate::flow::ProcCode::counting`]).
     pub text: String,
+    /// Its instructions: the text's [`recant_emu::asm::extent`]
+    /// (`crate::flow::out`).
+    pub len: u32,
+    /// The labels its flow pieces define, at their instruction index from
+    /// its start: those of the text's extent that a pair or an offset can
+    /// name (`crate::flow::out`).
+    pub labels: Vec<(String, u32)>,
     /// The label pairs `(a, b)` of every `ADDI r31, a - b` (call and return
     /// offsets), whose distance must fit a signed 16-bit immediate.
     pub links: Vec<(String, String)>,
@@ -34,6 +42,10 @@ impl Emitted {
     /// `e`'s code after this code.
     pub fn push(&mut self, e: Emitted) {
         self.text += &e.text;
+        let at = self.len;
+        self.labels
+            .extend(e.labels.into_iter().map(|(l, o)| (l, at + o)));
+        self.len += e.len;
         self.links.extend(e.links);
         self.calls.extend(e.calls);
         self.slots = self.slots.max(e.slots);

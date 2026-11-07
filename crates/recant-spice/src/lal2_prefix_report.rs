@@ -125,7 +125,7 @@ fn aj(x: f64) -> String {
 pub fn render(runs: &[Run]) -> String {
     let mut s = String::from("### Prefix bit-slice: energy per operation per clock\n\n");
     s += &format!(
-        "One bit of a 4-bit carry tree, 9 latch-pair stages, every reachable input combination ({} waves, {} measured cycles). \
+        "One bit of a 4-bit carry tree, 9 latch-pair stages, every reachable input combination ({} combinations, {} measured cycles). \
 E/op is the slice's own energy per operation (its stages' rail taps with their rail wires, and the supply), per bit. \
 The {} reverse copies from ideal drivers stand for buffer stages in an array: + copies is E/op plus that many times the copy stage p′.\n\n",
         px::combos().len(),

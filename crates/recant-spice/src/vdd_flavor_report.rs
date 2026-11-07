@@ -156,6 +156,11 @@ fn functional(out: &mut String, r: &Results) {
         "## Functional margin over corners and temperatures (grid)\n\nThe worst deviation over the grid's 9 corner–temperature pairs (TT, FF, SS × −40, 25, 125 °C; the candidates in the next sections add 0 and 100 °C) as % of its tolerance (the larger of swing and tracking); `fail`: a run outside a tolerance, or one ngspice could not finish. Pass with margin: ≤ {:.0}.\n",
         MARGIN * 100.0
     );
+    let windows = r.runs.iter().filter(|x| x.window.is_some()).count();
+    let _ = writeln!(
+        out,
+        "{windows} runs had their worst tracking deviation in the warm-up pass (the DC operating point at t = 0 included) and beyond the margin; they were run again and judged on the measurement window only (see `vdd_flavor`, warm-up). Every other run keeps its whole-run value.\n"
+    );
     let mut cases: Vec<(Cell, f64)> = GRID_RAMPS.map(|x| (Cell::Buffer, x)).to_vec();
     cases.push((Cell::Latch, RETENTION_RAMP));
     for (cell, ramp) in cases {
@@ -194,12 +199,15 @@ fn energy(out: &mut String, r: &Results) {
     });
     let _ = writeln!(
         out,
-        "### Split at TT 25 °C\n\nLine `E = a + b·T_cycle` through the buffer's energies at 10, 30 and 100 ns ramps: `a` dynamic per operation (aJ), `b` leakage power (pW); the leakage share of an operation at 10 MHz / 1 MHz. Entry: `a / b / share10 / share1`.\n"
+        "### Split at TT 25 °C\n\nLine `E = a + b·T_cycle` through the buffer's energies at 10, 30 and 100 ns ramps: `a` dynamic per operation (aJ), `b` leakage power (pW); the leakage share of an operation at 10 MHz / 1 MHz. Entry: `a / b / share10 / share1`. `unsettled`: the fit's leakage slope is not positive, because the cell's dynamic part still changes over these ramps (it has not settled at 10 ns), so the line does not split it.\n"
     );
     grid(out, "flavor", &|f, v| {
         let Some(l) = pick::split(r, f, v) else {
             return "—".into();
         };
+        if l.b <= 0.0 {
+            return format!("unsettled ({} / {:.1})", aj(l.a), l.b * 1e12);
+        }
         let share = |ramp: f64| {
             let t = Timing::new(v, ramp).cycle();
             let total = pick::typical_energy(r, Cell::Buffer, f, v, ramp).unwrap_or(f64::NAN);

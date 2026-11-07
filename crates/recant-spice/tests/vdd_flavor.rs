@@ -18,7 +18,7 @@ use recant_spice::vdd_flavor_chain::{self as chain, Chain};
 /// Each flavor's bench has its own models and corner, and at 0.5 V with
 /// 100 ns ramps (1 MHz, leakage-dominated) the buffer's energy per
 /// operation falls with the threshold: SLVT > LVT > RVT > SRAM. Observed
-/// 2026-11-06 (TT 25 °C): about 110, 7, 0.9 and 0.4 aJ... see the report.
+/// 2026-11-06 (TT 25 °C): 1929, 189, 17.0 and 2.38 aJ.
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn bench_carries_its_flavor_and_energy_orders_by_threshold() {

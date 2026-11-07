@@ -138,9 +138,16 @@ impl Tools {
 
     /// LVS of `gds` against the subcircuit in `schematic`: whether the
     /// netlists match, the extracted netlist (`dir/extracted.sp`) and the
-    /// net geometry.
-    pub fn lvs(&self, gds: &Path, schematic: &Path, dir: &Path) -> Result<Lvs, String> {
-        self.lvs_in(gds, None, schematic, dir)
+    /// net geometry. `must_connect` names the rails labelled more than once
+    /// ([`crate::Generated::must_connect`]).
+    pub fn lvs(
+        &self,
+        gds: &Path,
+        schematic: &Path,
+        must_connect: &[String],
+        dir: &Path,
+    ) -> Result<Lvs, String> {
+        self.lvs_in(gds, None, schematic, must_connect, dir)
     }
 
     /// The ORFS GDS of the official cells of `flavor`.
@@ -162,6 +169,7 @@ impl Tools {
         gds: &Path,
         cell: Option<&str>,
         schematic: &Path,
+        must_connect: &[String],
         dir: &Path,
     ) -> Result<Lvs, String> {
         let deck = dir.join("lvs.lvs");
@@ -179,6 +187,10 @@ impl Tools {
         ];
         if let Some(t) = &top {
             vars.push(("cell", t));
+        }
+        let must = PathBuf::from(must_connect.join(","));
+        if !must_connect.is_empty() {
+            vars.push(("must_connect", &must));
         }
         let log = self.run(&deck, &vars, Some(&self.layers))?;
         let matched = match log.lines().rev().find(|l| l.starts_with("LVS-")) {

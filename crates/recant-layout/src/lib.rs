@@ -51,6 +51,8 @@ pub struct Generated {
     pub routing: route::Routing,
     /// Its height in rows.
     pub rows: i64,
+    /// Its stack (tall or placed).
+    pub stack: template::Stack,
     /// The placement.
     pub plan: place::Plan,
 }
@@ -61,10 +63,32 @@ impl Generated {
         gds::write(&self.layout, r.dbu)
     }
 
+    /// Its template.
+    pub fn template(&self, r: &Rules) -> Template {
+        match self.stack {
+            template::Stack::Tall => Template::new(r, self.rows),
+            template::Stack::Placed => Template::placed(r),
+        }
+    }
+
+    /// The rails labelled more than once (a placed cell's two VSS rails):
+    /// one pin, joined where the cell is placed, as LVS must be told.
+    pub fn must_connect(&self) -> Vec<String> {
+        let mut seen: Vec<&str> = Vec::new();
+        let mut out = Vec::new();
+        for l in &self.layout.labels {
+            if seen.contains(&l.text.as_str()) {
+                out.push(l.text.clone());
+            }
+            seen.push(&l.text);
+        }
+        out
+    }
+
     /// The schematic's devices where the layout puts them, for naming the
     /// extracted nets.
     pub fn sites(&self, r: &Rules) -> Vec<geometry::Site> {
-        let t = Template::new(r, self.rows);
+        let t = self.template(r);
         let mut out = Vec::new();
         for (row, nmos) in [(place::Row::N, true), (place::Row::P, false)] {
             for (c, d) in self.plan.row(row).iter().enumerate() {
@@ -111,11 +135,20 @@ pub fn generate(r: &Rules, cell: Cell, flavor: Flavor) -> Result<Generated, Stri
     Err(errors.join("; "))
 }
 
-/// Generate `cell` `rows` rows tall.
+/// Generate `cell` `rows` rows tall (a tall cell).
 pub fn generate_in(r: &Rules, cell: Cell, flavor: Flavor, rows: i64) -> Result<Generated, String> {
+    generate_on(Template::new(r, rows), cell, flavor)
+}
+
+/// Generate `cell` as a placed cell: VSS–VDD–VSS, two ASAP7 rows.
+pub fn generate_placed(r: &Rules, cell: Cell, flavor: Flavor) -> Result<Generated, String> {
+    generate_on(Template::placed(r), cell, flavor)
+}
+
+fn generate_on(t: Template, cell: Cell, flavor: Flavor) -> Result<Generated, String> {
+    let r = &t.r;
     let schematic = Schematic::lal2(r, cell, flavor);
     let plan = place::place(&schematic, r.break_cols());
-    let t = Template::new(r, rows);
     let w = draw::width(&t, &plan);
     let routing = route::route(&t, &schematic, &plan, w)?;
     let layout = draw::draw(&t, &schematic, &plan, &routing);
@@ -123,7 +156,8 @@ pub fn generate_in(r: &Rules, cell: Cell, flavor: Flavor, rows: i64) -> Result<G
         schematic,
         layout,
         routing,
-        rows,
+        rows: t.rows,
+        stack: t.stack,
         plan,
     })
 }

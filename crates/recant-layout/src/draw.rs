@@ -7,7 +7,7 @@ use recant_spice::asap7::Flavor;
 use crate::place::{Plan, Row};
 use crate::route::{self, Routing};
 use crate::rules::Layer;
-use crate::schematic::{Schematic, VDD, VSS};
+use crate::schematic::Schematic;
 use crate::shapes::{Label, Layout, Rect};
 use crate::template::Template;
 
@@ -40,10 +40,13 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
     };
     let mut put = |layer: Layer, rect: Rect| out.rects.push((layer, rect));
     put(l.boundary, Rect::new(0, 0, w, h));
-    let split = t.select_split();
-    put(l.nselect, Rect::new(0, 0, w, split));
-    put(l.pselect, Rect::new(0, split, w, h));
-    put(l.nwell, Rect::new(0, split, w, h));
+    let (p0, p1) = t.p_span();
+    put(l.nselect, Rect::new(0, 0, w, p0));
+    if p1 < h {
+        put(l.nselect, Rect::new(0, p1, w, h));
+    }
+    put(l.pselect, Rect::new(0, p0, w, p1));
+    put(l.nwell, Rect::new(0, p0, w, p1));
     if let Some(v) = vt(t, s.flavor) {
         put(v, Rect::new(0, 0, w, h));
     }
@@ -125,11 +128,11 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
         let (y0, y1) = t.band(row);
         let tie = routing.rail_ties.contains(&(row, k));
         // a rail tie's LISD reaches past the rail's V0 (V0.LISD.EN.2)
-        let past = r.v0_w / 2 + r.v0_lisd_enc;
-        let (ly0, ly1) = match (row, tie) {
-            (Row::N, true) => (-past, y1),
-            (Row::P, true) => (y0, h + past),
-            _ => (y0, y1),
+        let (ty, past) = (t.tie_y(row), t.tie_reach());
+        let (ly0, ly1) = if tie {
+            (y0.min(ty - past), y1.max(ty + past))
+        } else {
+            (y0, y1)
         };
         put(
             l.lisd,
@@ -137,8 +140,7 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
         );
         put(l.sdt, Rect::new(x - r.lisd_w / 2, y0, x + r.lisd_w / 2, y1));
         if tie {
-            let yr = if row == Row::N { 0 } else { h };
-            put(l.v0, Rect::square(x, yr, r.v0_w));
+            put(l.v0, Rect::square(x, ty, r.v0_w));
         }
     }
     for a in &routing.accesses {
@@ -158,8 +160,9 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
             put(l.v2, *v);
         }
     }
-    put(l.m1, t.rail(0, w));
-    put(l.m1, t.rail(h, w));
+    for (y, _) in t.rails() {
+        put(l.m1, t.rail(y, w));
+    }
     for (net, segs) in &routing.segments {
         if let (true, Some(seg)) = (s.is_port(net), segs.first()) {
             out.labels.push(Label {
@@ -170,7 +173,7 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
             });
         }
     }
-    for (net, y) in [(VSS, 0), (VDD, h)] {
+    for (y, net) in t.rails() {
         out.labels.push(Label {
             layer: l.m1_pin,
             x: w / 2,

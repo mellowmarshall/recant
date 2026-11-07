@@ -115,15 +115,20 @@ pub fn sites(s: &Schematic, plan: &Plan) -> (Sites, Vec<(Row, usize)>) {
 }
 
 /// The searches, in order: the nearest 5 tracks of each access (it routes
-/// the AND in 2 rows), then 8 (the OR and the latch pair in 3; 5 do not).
-/// Each gives up past its step bound.
-pub const SEARCHES: [Mode; 2] = [
+/// the AND in 2 rows), then 8 (the OR and the latch pair in 3; 5 do not),
+/// then 13 (a placed cell's gate contacts above its PMOS band). Each gives
+/// up past its step bound.
+pub const SEARCHES: [Mode; 3] = [
     Mode {
         tracks: 5,
         steps: 200_000,
     },
     Mode {
         tracks: 8,
+        steps: 200_000,
+    },
+    Mode {
+        tracks: 13,
         steps: 200_000,
     },
 ];
@@ -137,17 +142,15 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
     let mut nets: Vec<(String, Vec<Site>)> = sites.into_iter().collect();
     nets.sort_by_key(|(n, v)| (std::cmp::Reverse(v.len()), n.clone()));
     // the rails' index: past every routed net
-    let (vss, vdd) = (nets.len(), nets.len() + 1);
+    let rail = |net: &str| nets.len() + usize::from(net == VDD);
     let mut base = Board::default();
-    base.put(Lay::M1, vss, t.rail(0, w));
-    base.put(Lay::M1, vdd, t.rail(t.height(), w));
+    for (y, net) in t.rails() {
+        base.put(Lay::M1, rail(net), t.rail(y, w));
+    }
     for &(row, k) in &ties {
-        let (y, net) = if row == Row::N {
-            (0, vss)
-        } else {
-            (t.height(), vdd)
-        };
-        base.put(Lay::V0, net, Rect::square(t.x_sd(k), y, r.v0_w));
+        let net = if row == Row::N { VSS } else { VDD };
+        let v0 = Rect::square(t.x_sd(k), t.tie_y(row), r.v0_w);
+        base.put(Lay::V0, rail(net), v0);
     }
     let mut tried = Vec::new();
     for mode in SEARCHES {

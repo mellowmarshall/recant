@@ -169,3 +169,69 @@ pub fn read(log: &Path, dir: &Path, current: u64) -> Result<(String, Power, Togg
         .map_err(|e| format!("{}: {e}", dir.join(TOGGLES).display()))?;
     Ok((text, power, toggles))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The key of the post-route gated netlist and SDF the #276 run
+    /// measured on (slice 3's place and route), as the flow stamped it.
+    const MEASURED: u64 = 0x1c82_7165_5b40_10d9;
+    /// The key of another real netlist: slice 2's post-route ungated
+    /// netlist and SDF.
+    const OTHER: u64 = 0x93d4_d34c_6de5_a318;
+
+    /// ekf_q16's window 0 of the #276 run, timed and zero-delay: the logs
+    /// (without the timed log's `SDF` lines), and the power reports and
+    /// toggle counts the power step wrote.
+    fn window() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/netlist_window")
+    }
+
+    fn read_run(name: &str, current: u64) -> Result<(String, Power, Toggles), String> {
+        let dir = window();
+        read(
+            &dir.join(format!("window_{name}.log")),
+            &dir.join(name),
+            current,
+        )
+    }
+
+    #[test]
+    fn a_run_of_another_netlist_is_refused() {
+        for name in ["sdf", "zero"] {
+            let (_, power, toggles) = read_run(name, MEASURED).unwrap();
+            assert!(power.total.total > 0.0 && toggles.data_toggles > 0);
+            let e = read_run(name, OTHER).unwrap_err();
+            assert!(
+                e.contains("made on netlist 1c8271655b4010d9")
+                    && e.contains("hash to 93d4d34c6de5a318"),
+                "{e}"
+            );
+        }
+        // a power report made before #276 carries no key
+        let old = include_str!("../tests/data/power_sdf.rpt");
+        let e = provenance::check(Path::new("power_sdf.rpt"), old, MEASURED).unwrap_err();
+        assert!(e.contains("carries no NETLIST hash line"), "{e}");
+    }
+
+    #[test]
+    fn toggle_counts_read_back_as_written() {
+        let text = std::fs::read_to_string(window().join("sdf").join(TOGGLES)).unwrap();
+        let t = parse_toggles(&text).unwrap();
+        assert!(!t.clock_by_net.is_empty());
+        let body: String = text
+            .lines()
+            .skip(1)
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_eq!(toggles_text(&t), body);
+        // a missing quantity is an error, not a zero
+        let short: String = body
+            .lines()
+            .filter(|l| !l.starts_with("data_nets"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert!(parse_toggles(&short).is_err());
+    }
+}

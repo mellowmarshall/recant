@@ -82,3 +82,35 @@ pub fn section(s: &mut String, all: &Summary) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// ekf_q16's window 0 of the #276 run, timed or zero-delay.
+    fn window(name: &str) -> Run {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/netlist_window");
+        let text = std::fs::read_to_string(dir.join(name).join(crate::activity::POWER)).unwrap();
+        let toggles =
+            std::fs::read_to_string(dir.join(name).join(crate::activity::TOGGLES)).unwrap();
+        Run {
+            power: crate::reports::Power::parse(&text).unwrap(),
+            toggles: crate::activity::parse_toggles(&toggles).unwrap(),
+            cycles: crate::sample::WINDOW_CYCLES,
+            retired: 0,
+        }
+    }
+
+    #[test]
+    fn real_window_glitches() {
+        let (t, z) = (window("sdf"), window("zero"));
+        let g = share(&t, &z);
+        assert!((g - (t.energy() - z.energy()) / t.energy()).abs() < 1e-12);
+        assert!(g > 0.0 && toggle_share(&t, &z) > 0.0, "{g}");
+        assert_eq!(failure("ekf_q16 window 0", &t, &z), None);
+        // a zero-delay run with delays toggles as much as the timed one
+        assert!(failure("ekf_q16 window 0", &t, &t).is_some());
+        assert!(failure("ekf_q16 window 0", &z, &t).is_some());
+    }
+}

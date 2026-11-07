@@ -58,7 +58,7 @@ impl Flow {
     /// deleted. Neither output of an earlier analysis stays: both are
     /// removed first and written only when both are made. A run whose
     /// VCD is gone is done when both outputs read back on the current
-    /// netlist ([`read`]); otherwise it is an error.
+    /// keys ([`read`]); otherwise it is an error.
     pub(crate) fn power_of(
         &self,
         d: &Design,
@@ -68,7 +68,7 @@ impl Flow {
         if !vcd.exists() {
             return read(log, dir, d.keys).map(|_| ()).map_err(|e| {
                 format!(
-                    "{}: no such file, and no power analysis of it on the current netlist ({e}): run the simulation again",
+                    "{}: no such file, and no power analysis of it on the current keys ({e}): run the simulation again",
                     vcd.display()
                 )
             });
@@ -263,7 +263,10 @@ mod tests {
             let e = read_run(name, other).unwrap_err();
             assert!(
                 e.contains(POWER)
-                    && e.contains(&format!("power script) {:016x}", MEASURED.power))
+                    && e.contains(&format!(
+                        "inputs (PowerInputs and the power script) {:016x}",
+                        MEASURED.power
+                    ))
                     && e.contains(&format!("hash to {OTHER_SPEF:016x}")),
                 "{e}"
             );

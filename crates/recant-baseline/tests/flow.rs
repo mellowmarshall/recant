@@ -170,7 +170,7 @@ fn fft_windows_measure_glitches_on_the_current_netlist() {
 /// gated one in its `write_sdc` date line only, and is refused all the
 /// same: the key covers the bytes. Reads files; simulates nothing.
 #[test]
-#[ignore = "needs a Baseline A work directory with both designs placed and routed (scripts/baseline/setup.sh)"]
+#[ignore = "needs the Baseline A tools and a Baseline A run with both designs placed and routed (scripts/baseline/setup.sh)"]
 fn a_power_report_of_another_spef_or_sdc_is_refused() {
     use recant_baseline::activity::{self, POWER};
     use recant_baseline::design::Gating;
@@ -220,7 +220,10 @@ fn a_power_report_of_another_spef_or_sdc_is_refused() {
             let e = read(name, other).unwrap_err();
             assert!(
                 e.contains(POWER)
-                    && e.contains(&format!("power script) {:016x}", keys.power))
+                    && e.contains(&format!(
+                        "made on power-analysis inputs (PowerInputs and the power script) {:016x}",
+                        keys.power
+                    ))
                     && e.contains(&format!("hash to {:016x}", other.power)),
                 "{what}: {e}"
             );

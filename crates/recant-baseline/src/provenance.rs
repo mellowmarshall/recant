@@ -9,12 +9,10 @@
 //!   it in, and the testbench prints it (`NETLIST hash=…`) in the log of
 //!   each run. The toggle counts of a run's VCD carry it too: they are
 //!   counted from the VCD and the netlist's clock network only.
-//! - The power key covers every input of the power analysis
-//!   ([`PowerInputs`]): the files OpenSTA's `report_power` opens (the
-//!   routed database, the Liberty set, the constraints and the
-//!   parasitics; found with `strace` on a power run, #278), the power
-//!   script's commands, and the netlist and SDF, as the run's VCD
-//!   (OpenSTA's last input) comes from a simulation of them. The power
+//! - The power key covers every input of the power analysis: the files
+//!   of [`PowerInputs`] (what OpenSTA's `report_power` opens, found with
+//!   `strace` on a power run, #278, and the netlist and SDF the run's VCD
+//!   was simulated on), then the power script's commands. The power
 //!   report carries it (`POWER hash=…`).
 //!
 //! The power step refuses a VCD whose log has another netlist key, and
@@ -24,7 +22,10 @@
 //! extraction, a constraint edit, another Liberty set or another power
 //! script each change the power key. The tools themselves are not
 //! hashed: the OpenROAD binary and its shared libraries, and the system
-//! Tcl library and locale files it also opens.
+//! Tcl library and locale files it also opens. The keys tie a run's
+//! outputs to the design, not to the run: the gate and windows steps
+//! clear a run's power directory before it simulates, so a report of an
+//! earlier run does not stay beside a new log.
 
 use crate::design::Gating;
 use crate::flow::Flow;
@@ -61,9 +62,7 @@ impl Kind {
     const fn what(self) -> &'static str {
         match self {
             Kind::Netlist => "post-route netlist and SDF",
-            Kind::Power => {
-                "power-analysis inputs (netlist, SDF, routed database, Liberty set, SDC, SPEF, power script)"
-            }
+            Kind::Power => "power-analysis inputs (PowerInputs and the power script)",
         }
     }
 }
@@ -253,7 +252,8 @@ mod tests {
     /// Each input of the power analysis moves the power key: inputs that
     /// all name one file, and for each input the same inputs with that one
     /// replaced by another file of the same name (so the power script, which
-    /// names the files, stays the same).
+    /// names the files, stays the same). As many Liberty files as the flow
+    /// reads.
     #[test]
     fn every_power_input_moves_the_power_key() {
         let (a, b) = pair();
@@ -261,7 +261,7 @@ mod tests {
             netlist: a.clone(),
             sdf: a.clone(),
             odb: a.clone(),
-            libs: vec![a.clone(), a.clone()],
+            libs: vec![a.clone(); crate::design::LIBS.len()],
             sdc: a.clone(),
             spef: a.clone(),
         };
@@ -271,32 +271,42 @@ mod tests {
         assert_ne!(key(&parts), k);
         parts.push(base.script().into_bytes());
         assert_eq!(key(&parts), k);
-        let mut variants = Vec::new();
-        for i in 0..base.files().len() {
+        let n = base.files().len();
+        assert_eq!(n, 6 + crate::design::LIBS.len() - 1);
+        for i in 0..n {
             let mut v = base.clone();
-            let (l0, l1) = v.libs.split_at_mut(1);
-            let f = [
-                &mut v.netlist,
-                &mut v.sdf,
-                &mut v.odb,
-                &mut l0[0],
-                &mut l1[0],
-                &mut v.sdc,
-                &mut v.spef,
-            ];
-            *f.into_iter().nth(i).unwrap() = b.clone();
-            variants.push(v);
-        }
-        assert_eq!(variants.len(), 7);
-        for v in &variants {
+            let mut slots: Vec<&mut PathBuf> = vec![&mut v.netlist, &mut v.sdf, &mut v.odb];
+            slots.extend(v.libs.iter_mut());
+            slots.extend([&mut v.sdc, &mut v.spef]);
+            *slots.swap_remove(i) = b.clone();
             assert_eq!(v.script(), base.script());
-            assert_ne!(v.key().unwrap(), k, "{v:?}");
+            assert_ne!(v.key().unwrap(), k, "input {i}: {v:?}");
+            // the netlist key covers the netlist and the SDF only
+            let moved = v.netlist_key().unwrap() != base.netlist_key().unwrap();
+            assert_eq!(moved, i < 2, "input {i}");
         }
-        // the netlist key covers the netlist and the SDF only
-        let n = base.netlist_key().unwrap();
-        assert_ne!(variants[0].netlist_key().unwrap(), n);
-        assert_ne!(variants[1].netlist_key().unwrap(), n);
-        assert_eq!(variants[6].netlist_key().unwrap(), n);
+    }
+
+    /// Each input of a design is the file of its name in the design's
+    /// place-and-route directory, and the Liberty set is the flow's.
+    #[test]
+    fn the_power_inputs_of_a_design_are_its_files() {
+        let flow = Flow::all(crate::tools::Tools::from_env(), PathBuf::from("w"));
+        for g in [Gating::Gated, Gating::Ungated] {
+            let i = PowerInputs::of(&flow, g);
+            let pnr = flow.design_dir(g, "pnr");
+            let named = [
+                (&i.netlist, pnr::files::NETLIST),
+                (&i.sdf, pnr::files::SDF),
+                (&i.odb, pnr::files::ODB),
+                (&i.sdc, pnr::files::SDC),
+                (&i.spef, pnr::files::SPEF),
+            ];
+            for (path, name) in named {
+                assert_eq!(*path, pnr.join(name));
+            }
+            assert_eq!(i.libs, flow.libs());
+        }
     }
 
     /// The power script reads exactly the inputs, but the netlist and SDF

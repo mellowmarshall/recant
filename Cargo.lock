@@ -47,6 +47,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "recant-core-model"
+version = "0.1.0"
+dependencies = [
+ "recant-backend",
+ "recant-baseline",
+ "recant-emu",
+ "recant-energy",
+ "recant-lift",
+ "recant-meter",
+ "recant-mir",
+ "recant-spice",
+ "recant-syntax",
+ "recant-workloads",
+]
+
+[[package]]
 name = "recant-emu"
 version = "0.1.0"
 dependencies = [

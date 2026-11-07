@@ -220,7 +220,11 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
         }
         tried.push(format!(
             "{} tracks: {} steps, {} of {} nets, not {}",
-            mode.tracks,
+            if mode.tracks == usize::MAX {
+                "all".to_string()
+            } else {
+                mode.tracks.to_string()
+            },
             search.steps,
             search.deepest,
             nets.len(),

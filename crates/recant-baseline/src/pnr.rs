@@ -6,8 +6,9 @@
 //! fillers, RC extraction with OpenRCX).
 
 use crate::design::{self, Gating};
+use crate::provenance::PowerInputs;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// File names inside the P&R directory.
 pub mod files {
@@ -163,14 +164,17 @@ pub fn script(gating: Gating, platform: &Path, libs: &[&Path], netlist: &Path) -
 }
 
 /// The power script: the routed design with its extracted parasitics and
-/// the activity of `vcd` (instance `tb/dut`), at the libraries' corner.
-pub fn power_script(pnr: &Path, libs: &[&Path], vcd: &Path, out: &Path) -> String {
+/// the activity of `vcd` (instance `tb/dut`), at the libraries' corner;
+/// it reads the files of `inputs` (the netlist and SDF only through the
+/// VCD).
+pub fn power_script(inputs: &PowerInputs, vcd: &Path, out: &Path) -> String {
     let mut s = String::new();
-    let _ = writeln!(s, "read_db {}", pnr.join(files::ODB).display());
-    read_libs(&mut s, libs);
-    let _ = writeln!(s, "read_sdc {}", pnr.join(files::SDC).display());
+    let _ = writeln!(s, "read_db {}", inputs.odb.display());
+    let libs: Vec<&Path> = inputs.libs.iter().map(PathBuf::as_path).collect();
+    read_libs(&mut s, &libs);
+    let _ = writeln!(s, "read_sdc {}", inputs.sdc.display());
     s.push_str("set_propagated_clock [all_clocks]\n");
-    let _ = writeln!(s, "read_spef {}", pnr.join(files::SPEF).display());
+    let _ = writeln!(s, "read_spef {}", inputs.spef.display());
     let _ = writeln!(s, "read_vcd -scope tb/dut {}", vcd.display());
     report(
         &mut s,
@@ -179,7 +183,7 @@ pub fn power_script(pnr: &Path, libs: &[&Path], vcd: &Path, out: &Path) -> Strin
     );
     report(
         &mut s,
-        &out.join("power.rpt").display().to_string(),
+        &out.join(crate::activity::POWER).display().to_string(),
         "report_power -digits 6",
     );
     s

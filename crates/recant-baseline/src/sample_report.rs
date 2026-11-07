@@ -50,11 +50,11 @@ pub struct SampledRuns {
 
 /// The sampled workloads of `flow` on design `g`, whose RTL runs are
 /// `rtl`; every window's log, power report and toggle counts must carry
-/// the design's netlist key `key` ([`crate::activity::read`]).
+/// the design's keys `keys` ([`crate::activity::read`]).
 pub fn read_all(
     flow: &Flow,
     g: Gating,
-    key: u64,
+    keys: crate::provenance::Keys,
     rtl: &[(usize, SimRun)],
 ) -> Result<Vec<SampledRuns>, String> {
     let mut out = Vec::new();
@@ -70,7 +70,7 @@ pub fn read_all(
             for ((name, _), windows) in GATE_RUNS.iter().zip(&mut runs) {
                 let log = dir.join(windows::log(name));
                 let (text, power, toggles) =
-                    crate::activity::read(&log, &dir.join("power").join(name), key)?;
+                    crate::activity::read(&log, &dir.join("power").join(name), keys)?;
                 let hash = match HashLine::parse_all(&text)?.as_slice() {
                     [h] => h.clone(),
                     l => return Err(format!("{}: {} HASH lines", log.display(), l.len())),

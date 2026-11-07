@@ -39,7 +39,8 @@
 //! - #276: [`glitch`] states the glitch share, for full runs and for the
 //!   sampled windows, timed and with zero delays; [`provenance`] ties
 //!   every log, power report and toggle file ([`activity`]) to the
-//!   netlist it was made on.
+//!   netlist it was made on, and (#278) each power report to every input
+//!   of its power analysis.
 
 pub mod activity;
 pub mod design;

@@ -1,19 +1,21 @@
-//! The power step's outputs (#276). For one gate-level run, OpenSTA's
-//! power report on the run's VCD ([`POWER`]) and the toggle counts of the
-//! same VCD ([`TOGGLES`]), each stamped with the netlist key
-//! ([`crate::provenance`]) of the netlist the run simulated; the VCD is
+//! The power step's outputs (#276, #278). For one gate-level run,
+//! OpenSTA's power report on the run's VCD ([`POWER`]), stamped with the
+//! power key of the design (every input of the analysis), and the toggle
+//! counts of the same VCD ([`TOGGLES`]), stamped with the netlist key of
+//! the netlist the run simulated ([`crate::provenance`]); the VCD is
 //! deleted once both are written (a timed VCD of a full run is gigabytes).
 //! The report step reads a run back through [`read`], which refuses a
-//! log, report or toggle file made on another netlist.
+//! log, report or toggle file made from other files.
 
 use crate::design::Gating;
 use crate::flow::{Flow, mkdir, write};
 use crate::netlist::ClockTree;
+use crate::provenance::{self, Keys, Kind, PowerInputs};
 use crate::reports::Power;
 use crate::vcd::Toggles;
-use crate::{pnr, provenance, vcd};
+use crate::{pnr, vcd};
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The power report, in the run's power directory.
 pub const POWER: &str = "power.rpt";
@@ -21,15 +23,17 @@ pub const POWER: &str = "power.rpt";
 pub const TOGGLES: &str = "toggles.txt";
 
 /// What the power step needs of design `g`, read once per step: the
-/// clock network of its netlist (the toggle counts' clock nets) and its
-/// netlist key.
+/// clock network of its netlist (the toggle counts' clock nets), the
+/// inputs of its power analysis and its keys.
 pub struct Design {
     /// The design option.
     pub gating: Gating,
     /// The clock network of the routed netlist.
     pub clock: ClockTree,
+    /// The files its power analysis reads.
+    pub inputs: PowerInputs,
     /// [`provenance::current`] of the design.
-    pub key: u64,
+    pub keys: Keys,
 }
 
 impl Design {
@@ -41,7 +45,8 @@ impl Design {
         Ok(Design {
             gating: g,
             clock: ClockTree::trace(&text)?,
-            key: provenance::current(flow, g)?,
+            inputs: PowerInputs::of(flow, g),
+            keys: provenance::current(flow, g)?,
         })
     }
 }
@@ -53,7 +58,7 @@ impl Flow {
     /// deleted. Neither output of an earlier analysis stays: both are
     /// removed first and written only when both are made. A run whose
     /// VCD is gone is done when both outputs read back on the current
-    /// netlist ([`read`]); otherwise it is an error.
+    /// keys ([`read`]); otherwise it is an error.
     pub(crate) fn power_of(
         &self,
         d: &Design,
@@ -61,15 +66,15 @@ impl Flow {
         dir: &Path,
     ) -> Result<(), String> {
         if !vcd.exists() {
-            return read(log, dir, d.key).map(|_| ()).map_err(|e| {
+            return read(log, dir, d.keys).map(|_| ()).map_err(|e| {
                 format!(
-                    "{}: no such file, and no power analysis of it on the current netlist ({e}): run the simulation again",
+                    "{}: no such file, and no power analysis of it on the current keys ({e}): run the simulation again",
                     vcd.display()
                 )
             });
         }
         let text = std::fs::read_to_string(log).map_err(|e| format!("{}: {e}", log.display()))?;
-        provenance::check(log, &text, d.key)?;
+        provenance::check(Kind::Netlist, log, &text, d.keys.netlist)?;
         let dir = mkdir(dir)?;
         for name in [POWER, TOGGLES] {
             match std::fs::remove_file(dir.join(name)) {
@@ -79,11 +84,9 @@ impl Flow {
                 _ => {}
             }
         }
-        let libs = self.libs();
-        let refs: Vec<&Path> = libs.iter().map(PathBuf::as_path).collect();
         write(
             &dir.join("power.tcl"),
-            &pnr::power_script(&self.design_dir(d.gating, "pnr"), &refs, vcd, &dir),
+            &pnr::power_script(&d.inputs, vcd, &dir),
         )?;
         let mut c = self.tools.openroad();
         c.arg("power.tcl").current_dir(&dir);
@@ -98,11 +101,15 @@ impl Flow {
         })
         .map_err(|e| format!("{}: {e}", vcd.display()))?;
         // OpenSTA's unstamped report is refused until both are written
-        let stamp = provenance::line(d.key);
         write(
             &dir.join(TOGGLES),
-            &format!("{stamp}\n{}", toggles_text(&toggles)),
+            &format!(
+                "{}\n{}",
+                provenance::line(Kind::Netlist, d.keys.netlist),
+                toggles_text(&toggles)
+            ),
         )?;
+        let stamp = provenance::line(Kind::Power, d.keys.power);
         write(&report, &format!("{stamp}\n{power}"))?;
         std::fs::remove_file(vcd).map_err(|e| format!("{}: {e}", vcd.display()))
     }
@@ -131,7 +138,7 @@ pub fn toggles_text(t: &Toggles) -> String {
 pub fn parse_toggles(text: &str) -> Result<Toggles, String> {
     let mut t = Toggles::default();
     let mut seen = Vec::new();
-    for l in text.lines().filter(|l| !l.starts_with(provenance::WORD)) {
+    for l in text.lines().filter(|l| !provenance::is_line(l)) {
         let f: Vec<&str> = l.split_whitespace().collect();
         let num = |i: usize| -> Result<u64, String> {
             f.get(i)
@@ -175,17 +182,19 @@ pub fn parse_toggles(text: &str) -> Result<Toggles, String> {
 }
 
 /// One run read back: its log, power report and toggle counts, each
-/// [`provenance::check`]ed against `current` (the design's netlist key).
-pub fn read(log: &Path, dir: &Path, current: u64) -> Result<(String, Power, Toggles), String> {
-    let get = |p: &Path| -> Result<String, String> {
+/// [`provenance::check`]ed against `current` (the design's keys): the log
+/// and toggle counts against the netlist key, the report against the
+/// power key.
+pub fn read(log: &Path, dir: &Path, current: Keys) -> Result<(String, Power, Toggles), String> {
+    let get = |p: &Path, kind: Kind, key: u64| -> Result<String, String> {
         let text = std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
-        provenance::check(p, &text, current)?;
+        provenance::check(kind, p, &text, key)?;
         Ok(text)
     };
-    let text = get(log)?;
-    let power = Power::parse(&get(&dir.join(POWER))?)
+    let text = get(log, Kind::Netlist, current.netlist)?;
+    let power = Power::parse(&get(&dir.join(POWER), Kind::Power, current.power)?)
         .map_err(|e| format!("{}: {e}", dir.join(POWER).display()))?;
-    let toggles = parse_toggles(&get(&dir.join(TOGGLES))?)
+    let toggles = parse_toggles(&get(&dir.join(TOGGLES), Kind::Netlist, current.netlist)?)
         .map_err(|e| format!("{}: {e}", dir.join(TOGGLES).display()))?;
     Ok((text, power, toggles))
 }
@@ -193,24 +202,32 @@ pub fn read(log: &Path, dir: &Path, current: u64) -> Result<(String, Power, Togg
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
-    /// The key of the post-route gated netlist and SDF the #276 run
-    /// measured on (slice 3's place and route), as the flow stamped it in
-    /// the fixture (checked below).
-    const MEASURED: u64 = 0x1c82_7165_5b40_10d9;
-    /// Another key: that of slice 2's post-route ungated netlist and SDF
-    /// (computed with [`provenance::key`]'s FNV-1a outside the tests; the
-    /// netlist is too large to commit), so any key but [`MEASURED`].
-    const OTHER: u64 = 0x93d4_d34c_6de5_a318;
+    /// The keys of the gated design the fixture was measured on (slice
+    /// 3's place and route, with the Liberty set and power script of
+    /// #278), as the flow stamped them (checked below); the opt-in test
+    /// `tests/flow.rs::a_power_report_of_another_spef_or_sdc_is_refused`
+    /// checks that they are the keys of that design's files.
+    const MEASURED: Keys = Keys {
+        netlist: 0x1c82_7165_5b40_10d9,
+        power: 0x17b7_d2bc_fb8c_2250,
+    };
+    /// Another netlist key: that of slice 2's post-route ungated netlist
+    /// and SDF (the netlist is too large to commit).
+    const OTHER_NETLIST: u64 = 0x93d4_d34c_6de5_a318;
+    /// Another power key: that of the same inputs with slice 2's ungated
+    /// SPEF (printed by the opt-in test above).
+    const OTHER_SPEF: u64 = 0xff57_bc01_27ca_14a9;
 
-    /// ekf_q16's window 0 of the #276 run, timed and zero-delay: the logs
+    /// ekf_q16's window 0, timed and zero-delay (#278's run): the logs
     /// (without the timed log's `SDF` lines), and the power reports and
     /// toggle counts the power step wrote.
     fn window() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/netlist_window")
     }
 
-    fn read_run(name: &str, current: u64) -> Result<(String, Power, Toggles), String> {
+    fn read_run(name: &str, current: Keys) -> Result<(String, Power, Toggles), String> {
         let dir = window();
         read(
             &dir.join(format!("window_{name}.log")),
@@ -220,23 +237,53 @@ mod tests {
     }
 
     #[test]
-    fn a_run_of_another_netlist_is_refused() {
+    fn a_run_of_other_files_is_refused() {
         for name in ["sdf", "zero"] {
             let stamped = std::fs::read_to_string(window().join(name).join(POWER)).unwrap();
-            assert_eq!(provenance::of(&stamped), Some(MEASURED));
+            assert_eq!(provenance::of(Kind::Power, &stamped), Some(MEASURED.power));
             let (_, power, toggles) = read_run(name, MEASURED).unwrap();
             assert!(power.total.total > 0.0 && toggles.data_toggles > 0);
-            let e = read_run(name, OTHER).unwrap_err();
+            // another netlist: the log is refused first
+            let other = Keys {
+                netlist: OTHER_NETLIST,
+                ..MEASURED
+            };
+            let e = read_run(name, other).unwrap_err();
             assert!(
-                e.contains("made on netlist 1c8271655b4010d9")
-                    && e.contains("hash to 93d4d34c6de5a318"),
+                e.contains("window_")
+                    && e.contains(&format!("netlist and SDF {:016x}", MEASURED.netlist))
+                    && e.contains(&format!("hash to {OTHER_NETLIST:016x}")),
+                "{e}"
+            );
+            // the same netlist, another SPEF: only the power report
+            let other = Keys {
+                power: OTHER_SPEF,
+                ..MEASURED
+            };
+            let e = read_run(name, other).unwrap_err();
+            assert!(
+                e.contains(POWER)
+                    && e.contains(&format!(
+                        "inputs (PowerInputs and the power script) {:016x}",
+                        MEASURED.power
+                    ))
+                    && e.contains(&format!("hash to {OTHER_SPEF:016x}")),
                 "{e}"
             );
         }
-        // a power report made before #276 carries no key
-        let old = include_str!("../tests/data/power_sdf.rpt");
-        let e = provenance::check(Path::new("power_sdf.rpt"), old, MEASURED).unwrap_err();
-        assert!(e.contains("carries no NETLIST hash line"), "{e}");
+        // a power report of #276 carries only the netlist key, and one
+        // made before #276 no key
+        for (file, old) in [
+            (
+                "power_netlist_key.rpt",
+                include_str!("../tests/data/power_netlist_key.rpt"),
+            ),
+            ("power_sdf.rpt", include_str!("../tests/data/power_sdf.rpt")),
+        ] {
+            let e =
+                provenance::check(Kind::Power, Path::new(file), old, MEASURED.power).unwrap_err();
+            assert!(e.contains("carries no POWER hash line"), "{e}");
+        }
     }
 
     #[test]

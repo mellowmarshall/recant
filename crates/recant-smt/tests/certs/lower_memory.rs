@@ -410,3 +410,13 @@ fn an_unburn_that_does_not_stop_is_refuted() {
     });
     refuted("burn main, burn as unburn", &t, &flipped, true);
 }
+
+/// The lifter's checker inverts no burn: core.bend's inverse of a burn
+/// stops with `SHorizon` and has no statement, so `lift_cfg::inv` of a
+/// list that burns is an error, not the burn (#319 re-review).
+#[test]
+fn the_checkers_inverse_of_a_burn_is_an_error() {
+    let p = recant_syntax::parse("a\n\nprocedure main\n  burn a\n").expect("parses");
+    let e = recant_smt::lift_cfg::inv(&p.procs[0].body).expect_err("a burn has no inverse");
+    assert!(e.contains("SHorizon"), "{e}");
+}

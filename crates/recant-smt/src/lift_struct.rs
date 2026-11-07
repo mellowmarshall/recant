@@ -162,7 +162,7 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
             if body.get(at..at + k) != Some(&copies[..]) {
                 return Err("the copies of the result words into the outputs are not there".into());
             }
-            if body[at + k..] != inv(c)[..] {
+            if body[at + k..] != inv(c)?[..] {
                 return Err("the uncompute half is not the compute half inverted".into());
             }
             for out in outs {

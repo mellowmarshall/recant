@@ -112,6 +112,14 @@ fn every_example_runs_to_its_stated_result_and_back() {
                 ex.file,
                 r.start
             );
+            // `with horizon` belongs to a run that ends (`runs` refuses it on
+            // a stop; checked here too)
+            assert!(
+                fwd.is_ok() || !r.horizon,
+                "{}: `with horizon` on a run that stops, from {:?}",
+                ex.file,
+                r.start
+            );
             if let Ok(end) = fwd {
                 // back to the start, or, past a burn, to its horizon
                 // (core.bend R-HORIZON: the inverse of a burn stops)

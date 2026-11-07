@@ -55,6 +55,22 @@ fn without_the_solver_opt_keeps_a_read_of_a_parked_value() {
     }
 }
 
+/// Each pass's own entry points give a module that parks back as it is,
+/// not only the pipeline's (#319 re-review): neither models park flags.
+#[test]
+fn each_pass_alone_keeps_a_read_of_a_parked_value() {
+    let src = "a b\nprocedure main\n  park b;\n  a += b ^ b;\n  wake b\n";
+    let m = lower(&recant_syntax::parse(src).expect("parses")).expect("checks");
+    assert_eq!(recant_opt::updates::optimize(&m).0, m, "the e-graph pass");
+    assert_eq!(recant_opt::pass::optimize(&m).0, m, "the linear pass");
+    let all = &mut |_: &_, _: &_| true;
+    assert_eq!(recant_opt::updates::optimize_checked(&m, all).0, m);
+    assert_eq!(
+        recant_opt::pass::optimize_checked(&m, &mut |_, _| true).0,
+        m
+    );
+}
+
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn with_the_solver_every_kept_rewrite_is_proved() {

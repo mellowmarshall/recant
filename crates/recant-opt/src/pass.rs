@@ -4,6 +4,7 @@
 
 use crate::cost::{self, Cost, Costed};
 use crate::emit;
+use crate::pipeline;
 use crate::region::{self, Region};
 use crate::sample;
 use crate::synth::{self, Step};
@@ -202,7 +203,9 @@ fn run(
     seen: &mut dyn FnMut(&Module, &Candidate),
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    if recant_mir::wf::check(m).is_err() {
+    // the pass models no park flags: a module that parks is given back as
+    // it is, by every entry point (`crate::pipeline`, #319)
+    if recant_mir::wf::check(m).is_err() || pipeline::has_flags(m) {
         return (m.clone(), Vec::new());
     }
     let mut log = Vec::new();

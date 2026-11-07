@@ -298,7 +298,7 @@ fn build(
         for (o, r) in outs.iter().zip(ret) {
             body.push(w.at.place(update(UpdateOp::Xor, o, r), w.ret_line));
         }
-        uncompute = invert(&compute);
+        uncompute = invert(&compute).map_err(|e| (Error::Internal(e), None))?;
         body.extend(uncompute.iter().cloned());
     }
     let (contract, outputs) = match consume {
@@ -368,12 +368,14 @@ fn build(
 }
 
 /// The inverse of a statement list (core.bend `inv`): the inverted
-/// statements in reverse order.
-pub fn invert(body: &[Stmt]) -> Vec<Stmt> {
+/// statements in reverse order. A burn has none: its inverse stops with
+/// `SHorizon` (core.bend `SUnburn`), and the surface language has no form
+/// for it, so a list with a burn is an error (the lifter emits no burn).
+pub fn invert(body: &[Stmt]) -> Result<Vec<Stmt>, String> {
     body.iter().rev().map(invert_stmt).collect()
 }
 
-fn invert_stmt(s: &Stmt) -> Stmt {
+fn invert_stmt(s: &Stmt) -> Result<Stmt, String> {
     let kind = match &s.kind {
         StmtKind::Update { op, x, e } => StmtKind::Update {
             op: match op {
@@ -388,14 +390,14 @@ fn invert_stmt(s: &Stmt) -> Stmt {
         },
         StmtKind::If { c, t, f, d } => StmtKind::If {
             c: d.clone(),
-            t: invert(t),
-            f: invert(f),
+            t: invert(t)?,
+            f: invert(f)?,
             d: c.clone(),
         },
         StmtKind::Loop { a, b, r, c } => StmtKind::Loop {
             a: c.clone(),
-            b: invert(b),
-            r: invert(r),
+            b: invert(b)?,
+            r: invert(r)?,
             c: a.clone(),
         },
         StmtKind::Call(p) => StmtKind::Uncall(p.clone()),
@@ -408,13 +410,16 @@ fn invert_stmt(s: &Stmt) -> Stmt {
             z: *z,
             x: x.clone(),
         },
-        // a memory access is its own inverse; lifted code holds no burn
-        // (the lifter emits none, and a burn has no surface inverse)
-        k @ (StmtKind::Skip | StmtKind::Swap(..) | StmtKind::Mem { .. } | StmtKind::Burn(_)) => {
-            k.clone()
+        // a memory access is its own inverse
+        k @ (StmtKind::Skip | StmtKind::Swap(..) | StmtKind::Mem { .. }) => k.clone(),
+        StmtKind::Burn(x) => {
+            return Err(format!(
+                "`burn {}` has no inverse statement: its inverse stops with SHorizon",
+                x.text
+            ));
         }
     };
-    Stmt { kind, span: s.span }
+    Ok(Stmt { kind, span: s.span })
 }
 
 /// The updates of a statement list, the bodies of `if`s and loops

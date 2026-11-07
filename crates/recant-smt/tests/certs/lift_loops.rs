@@ -138,7 +138,7 @@ fn changed(f: &Func, l: &Lifted, change: &mut dyn FnMut(&mut Stmt)) -> Result<Fo
     let out = body[n].clone();
     *body = c.clone();
     body.push(out);
-    body.extend(inv(&c));
+    body.extend(inv(&c).expect("no burn"));
     bad.module = recant_mir::lower::lower(&bad.program).map_err(|d| format!("{d:?}"))?;
     check(f, &bad)
 }
@@ -589,7 +589,7 @@ fn changed_with(
     let out = body[n].clone();
     *body = c.clone();
     body.push(out);
-    body.extend(inv(&c));
+    body.extend(inv(&c).expect("no burn"));
     bad.module = recant_mir::lower::lower(&bad.program).map_err(|d| format!("{d:?}"))?;
     check(f, &bad)
 }

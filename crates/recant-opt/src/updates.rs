@@ -22,6 +22,7 @@ use crate::egraph::EGraph;
 use crate::emit;
 use crate::extract::{self, Choice};
 use crate::pass::Place;
+use crate::pipeline;
 use crate::rules::rules;
 use crate::sample;
 use crate::saturate::{self, Stop};
@@ -251,6 +252,11 @@ fn run(
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Vec<Saturated>) {
     let mut log = Vec::new();
+    // the pass models no park flags: a module that parks is given back as
+    // it is, by every entry point (`crate::pipeline`, #319)
+    if pipeline::has_flags(m) {
+        return (m.clone(), log);
+    }
     let Some(mut before) = cost::costed(m) else {
         return (m.clone(), log);
     };

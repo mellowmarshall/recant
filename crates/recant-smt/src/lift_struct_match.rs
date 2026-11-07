@@ -99,7 +99,7 @@ impl St<'_> {
                     .collect::<Result<_, _>>()?;
                 let mut want = fwd.clone();
                 want.push(xor(&t, lift_rules::subst(result, &to)));
-                want.extend(inv(&fwd));
+                want.extend(inv(&fwd)?);
                 if stmts.get(*at..*at + want.len()) != Some(&want[..]) {
                     return Err(format!(
                         "`%{name}`: not its rule {}'s instance",

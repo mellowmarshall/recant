@@ -38,7 +38,7 @@
 //! - `RESUME` (gate level): load checkpoint `+mem=`, `+state=`, serve the
 //!   stub `+stub=` from the reset address and the registers from the
 //!   `STATE` port, then hash the same span as the RTL run, dump the last
-//!   `WINDOW` cycles to `VCD` and stop (a `HASH` and a `WINDOW` line).
+//!   `WINDOW` cycles to `VCD` and stop (a `HASH` line).
 //!
 //! Every run first prints the FNV-1a hash of the memory it loaded (an
 //! `IMAGE` line), which ties the run to a firmware image.
@@ -169,9 +169,7 @@ module tb;
       hashing = 1'b0;
       $display("HASH k=%0d start=%0d cycles=%0d fetches=%0d hash=%h", hash_k, hash_start, cycles - hash_start, hash_fetches, hash);
 `ifdef RESUME
-      #1;
-      $display("WINDOW start_ps=%0d end_ps=%0d", start_ps, $time);
-      $finish;
+      #1 $finish;
 `endif
     end
 `ifdef CKPT

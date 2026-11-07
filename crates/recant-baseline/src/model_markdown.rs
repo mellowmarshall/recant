@@ -154,43 +154,41 @@ impl Summary {
                         err,
                     )
                 }
-                (measured, _) => match measured {
-                    Some(r) => {
-                        let pct = |h: &[HeldOut]| {
-                            h.iter()
-                                .find(|h| h.workload == *w)
-                                .map_or("-".into(), |h| format!("{:+.1} %", h.error() * 100.0))
-                        };
-                        (
-                            "measured",
-                            Some(r.run.energy()),
-                            format!("{:.5}", r.run.alpha()),
-                            format!("{}; {}", pct(&m.held), pct(&m.grouped)),
-                        )
-                    }
-                    None => {
-                        let mix = Mix::of(&rtl.insns);
-                        let out = model::out_of_range(&m.samples, &mix);
-                        let e = if out.is_empty() {
-                            "within the measured mix range".to_string()
-                        } else {
-                            let parts: Vec<String> = out
-                                .iter()
-                                .map(|o| {
-                                    format!(
-                                        "{} {:.1} % (measured {:.1}–{:.1} %)",
-                                        o.class,
-                                        o.share * 100.0,
-                                        o.range.0 * 100.0,
-                                        o.range.1 * 100.0
-                                    )
-                                })
-                                .collect();
-                            format!("EXTRAPOLATED: {}", parts.join(", "))
-                        };
-                        ("modeled", m.fit.predict(&mix, rtl.cycles), "-".into(), e)
-                    }
-                },
+                (Some(r), _) => {
+                    let pct = |h: &[HeldOut]| {
+                        h.iter()
+                            .find(|h| h.workload == *w)
+                            .map_or("-".into(), |h| format!("{:+.1} %", h.error() * 100.0))
+                    };
+                    (
+                        "measured",
+                        Some(r.run.energy()),
+                        format!("{:.5}", r.run.alpha()),
+                        format!("{}; {}", pct(&m.held), pct(&m.grouped)),
+                    )
+                }
+                (None, None) => {
+                    let mix = Mix::of(&rtl.insns);
+                    let out = model::out_of_range(&m.samples, &mix);
+                    let e = if out.is_empty() {
+                        "within the measured mix range".to_string()
+                    } else {
+                        let parts: Vec<String> = out
+                            .iter()
+                            .map(|o| {
+                                format!(
+                                    "{} {:.1} % (measured {:.1}–{:.1} %)",
+                                    o.class,
+                                    o.share * 100.0,
+                                    o.range.0 * 100.0,
+                                    o.range.1 * 100.0
+                                )
+                            })
+                            .collect();
+                        format!("EXTRAPOLATED: {}", parts.join(", "))
+                    };
+                    ("modeled", m.fit.predict(&mix, rtl.cycles), "-".into(), e)
+                }
             };
             let (run, instr) = energy.map_or(("no model".into(), "-".into()), |e| {
                 (

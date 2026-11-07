@@ -64,9 +64,10 @@ pub fn read_all(
             let dir = flow.window_dir(g, w, k);
             let log = dir.join(windows::LOG);
             let text = read(&log)?;
-            let hash = HashLine::parse_all(&text)?
-                .pop()
-                .ok_or(format!("{}: no HASH line", log.display()))?;
+            let hash = match HashLine::parse_all(&text)?.as_slice() {
+                [h] => h.clone(),
+                l => return Err(format!("{}: {} HASH lines", log.display(), l.len())),
+            };
             let power = Power::parse(&read(&dir.join("power").join("power.rpt"))?)?;
             let path = dir.join(windows::VCD);
             let file =

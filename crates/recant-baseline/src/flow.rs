@@ -77,7 +77,7 @@ pub fn each<T: Sync>(
     let errors = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for _ in 0..jobs.clamp(1, items.len().max(1)) {
-            s.spawn(|| {
+            s.spawn(recant_meter::carry(|| {
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let Some(item) = items.get(i) else { break };
@@ -85,7 +85,7 @@ pub fn each<T: Sync>(
                         errors.lock().map(|mut v| v.push(e)).ok();
                     }
                 }
-            });
+            }));
         }
     });
     let errors = errors.into_inner().unwrap_or_default();
@@ -301,17 +301,19 @@ impl Flow {
         Ok(dir)
     }
 
+    /// The compile of the testbench in `dir` with `sources`; the run fails
+    /// after `max_cycles` cycles.
     pub(crate) fn iverilog(
         &self,
         dir: &Path,
-        vvp: &str,
+        (vvp, max_cycles): (&str, u64),
         defines: &[String],
         sources: &[PathBuf],
         extra: &[&str],
     ) -> Command {
         let mut c = self.tools.iverilog();
         c.args(["-g2012", "-o", vvp]).args(extra);
-        let base = sim::base_defines(&self.image(), mix::SIM_MAX_CYCLES);
+        let base = sim::base_defines(&self.image(), max_cycles);
         for d in base.iter().chain(defines) {
             c.arg(format!("-D{d}"));
         }
@@ -353,7 +355,13 @@ impl Flow {
             "RISCV_FORMAL".to_string(),
             "CKPT".to_string(),
         ];
-        let c = self.iverilog(&dir, "rtl.vvp", &defines, &[self.tools.picorv32()], &[]);
+        let c = self.iverilog(
+            &dir,
+            ("rtl.vvp", mix::SIM_MAX_CYCLES),
+            &defines,
+            &[self.tools.picorv32()],
+            &[],
+        );
         let rtl_dir = |w| self.dir("rtl").join(suite::NAMES[w]);
         // the plans first: each reads the previous log, which its run replaces
         let mut args = Vec::new();
@@ -411,7 +419,13 @@ impl Flow {
             extra.extend(["-gspecify", "-ginterconnect"]);
         }
         let vvp = format!("gate_{name}.vvp");
-        let c = self.iverilog(&dir, &vvp, &defines, &sources, &extra);
+        let c = self.iverilog(
+            &dir,
+            (&vvp, mix::SIM_MAX_CYCLES),
+            &defines,
+            &sources,
+            &extra,
+        );
         let run_dir = |w| self.run_dir(g, w);
         self.simulate(
             &dir,

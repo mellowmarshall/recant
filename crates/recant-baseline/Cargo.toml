@@ -10,6 +10,7 @@ default-run = "recant-baseline"
 
 [dependencies]
 recant-lift = { path = "../recant-lift" }
+recant-meter = { path = "../recant-meter" }
 recant-workloads = { path = "../recant-workloads" }
 
 [lints]

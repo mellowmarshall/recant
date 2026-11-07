@@ -17,6 +17,7 @@ name = "recant-baseline"
 version = "0.1.0"
 dependencies = [
  "recant-lift",
+ "recant-meter",
  "recant-workloads",
 ]
 

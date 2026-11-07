@@ -35,11 +35,18 @@ impl Flow {
             .ok()
             .and_then(|t| sim::SimRun::parse(&t).ok())
             .map(|r| r.cycles);
+        // a plan left from an earlier run would bring back its checkpoints
+        let unplanned = || match std::fs::remove_file(dir.join(PLAN)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(format!("{}: {e}", dir.join(PLAN).display()))
+            }
+            _ => Ok(Vec::new()),
+        };
         let Some(cycles) = previous else {
-            return Ok(Vec::new());
+            return unplanned();
         };
         if !sample::by_default(cycles) && !self.validate.contains(&w) {
-            return Ok(Vec::new());
+            return unplanned();
         }
         let triggers = sample::triggers(cycles);
         let plan: Vec<String> = std::iter::once(cycles)
@@ -104,7 +111,7 @@ impl Flow {
         let vvp = "window_sdf.vvp";
         let c = self.iverilog(
             &dir,
-            vvp,
+            (vvp, sample::RESUME_MAX_CYCLES),
             &defines,
             &sources,
             &["-gspecify", "-ginterconnect"],
@@ -116,7 +123,12 @@ impl Flow {
     }
 
     fn window(&self, g: Gating, vvp: &std::path::Path, w: usize, k: usize) -> Result<(), String> {
-        let out = mkdir(&self.window_dir(g, w, k))?;
+        // no log, VCD or power report of an earlier run stays beside this one
+        let dir = self.window_dir(g, w, k);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        let out = mkdir(&dir)?;
         let state_path = self.checkpoint(w, k, "state");
         let state = std::fs::read_to_string(&state_path)
             .map_err(|e| format!("{}: {e} (run the rtl step again)", state_path.display()))?;

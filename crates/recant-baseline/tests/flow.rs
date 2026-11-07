@@ -47,7 +47,7 @@ fn flow_matches_golden_and_reconciles() {
 #[test]
 #[ignore = "needs the RV32IM Rust target and a Baseline A run of pid (scripts/baseline/setup.sh)"]
 fn pid_measured_on_the_current_firmware() {
-    use recant_baseline::{sample, sim::SimRun, workload};
+    use recant_baseline::{design::Gating, sample, sim::SimRun, workload};
     let work = std::env::var_os("RECANT_BASELINE_WORK").map_or_else(
         || PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("baseline"),
         PathBuf::from,
@@ -60,11 +60,15 @@ fn pid_measured_on_the_current_firmware() {
     let current = sample::image_hash(&words);
     let pid = workload::index("pid").unwrap();
     let golden = workload::golden(pid);
-    for log in [
-        work.join("rtl/pid/rtl.log"),
-        work.join("gated/pid/gate_sdf.log"),
-        work.join("gated/pid/gate_zero.log"),
-    ] {
+    let flow = Flow::all(Tools::from_env(), work);
+    let mut logs = vec![flow.rtl_log(pid)];
+    for (name, _) in recant_baseline::flow::GATE_RUNS {
+        logs.push(
+            flow.run_dir(Gating::Gated, pid)
+                .join(format!("gate_{name}.log")),
+        );
+    }
+    for log in logs {
         let text =
             std::fs::read_to_string(&log).unwrap_or_else(|e| panic!("{}: {e}", log.display()));
         assert_eq!(

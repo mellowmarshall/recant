@@ -62,6 +62,9 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
                 if !std::mem::replace(&mut chosen, true) {
                     flow.workloads.clear();
                 }
+                if flow.workloads.contains(&w) {
+                    return Err(format!("--workload {value} given twice"));
+                }
                 flow.workloads.push(w);
             }
             "--validate" => flow
@@ -74,6 +77,12 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
             }
             _ => return Err(format!("unknown option {opt}")),
         }
+    }
+    if let Some(&w) = flow.validate.iter().find(|w| !flow.workloads.contains(w)) {
+        return Err(format!(
+            "--validate {}: not a workload of this run",
+            recant_baseline::suite::NAMES[w]
+        ));
     }
     Ok((flow, args))
 }

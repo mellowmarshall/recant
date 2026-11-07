@@ -4,9 +4,11 @@
 //!
 //! Method. A workload of `T` RTL cycles is cut into [`WINDOWS`] equal
 //! strata. The RTL run (`rtl` step) takes one checkpoint per stratum: at
-//! the first retired instruction that is not a branch or jump after cycle
-//! [`triggers`]`[k]` (the stratum's centre less half a window), at the next
-//! instruction fetch, it writes the memory, the registers and the PC. Each
+//! the first jump target fetched after cycle [`triggers`]`[k]` (the
+//! stratum's centre less half of warm-up and window) it writes the memory,
+//! the registers and the PC; PicoRV32 prefetches during other
+//! instructions, but resolves a jump before its next fetch, as after the
+//! stub's `jal`. Each
 //! checkpoint is resumed on the post-route netlist with SDF delays: the
 //! testbench serves a stub ([`stub`]) that loads the registers from the
 //! state port [`STATE`] and jumps to the PC; from that fetch on the core
@@ -34,8 +36,8 @@ pub const WINDOWS: u64 = 12;
 pub const WINDOW_CYCLES: u64 = 5_000;
 /// Cycles run before each window, not measured.
 pub const WARMUP_CYCLES: u64 = 1_000;
-/// Cycles a stratum needs beyond warm-up and window: the trigger waits for
-/// a non-branch instruction, and the stub runs before the window.
+/// Cycles a stratum needs beyond warm-up and window: the checkpoint waits
+/// for the next jump target after its trigger.
 const STRATUM_SLACK: u64 = 2_000;
 
 /// The testbench's register-state port (resume runs only): a load from
@@ -44,6 +46,10 @@ const STRATUM_SLACK: u64 = 2_000;
 pub const STATE: u32 = 0x1000_1000;
 /// The words of the stub: `lui`, 31 loads, `jal`.
 pub const STUB_WORDS: usize = 33;
+/// The cycle limit of a resumed window: the stub (about 230 cycles in the
+/// slice 4 runs), warm-up and window, with room to spare; a resume that
+/// never reaches the checkpoint's PC fails here.
+pub const RESUME_MAX_CYCLES: u64 = 2 * (WARMUP_CYCLES + WINDOW_CYCLES);
 
 /// The windows of a workload of `cycles` RTL cycles: [`WINDOWS`], or fewer
 /// when a stratum would be shorter than warm-up, window and slack.

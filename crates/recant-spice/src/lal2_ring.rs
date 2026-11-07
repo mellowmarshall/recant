@@ -291,8 +291,7 @@ pub fn sources(
 pub fn nodeset(t: &Timing, stages: usize, cycles: usize) -> Vec<(String, f64)> {
     let mut out = Vec::new();
     let half = 0.5 * t.vdd;
-    for k in 0..VALUES.len() {
-        let v = VALUES[k];
+    for (k, &v) in VALUES.iter().enumerate() {
         let at = |j: usize, l: u8| expected(t, j, v, l, cycles, 0.0);
         let [inp, port] = link(k);
         for j in 0..stages {

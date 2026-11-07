@@ -90,6 +90,8 @@ m3_track_pitch = 36         # TRACKS: make_tracks M3 -x_pitch 0.036
 m2_c_per_um_af = 174.942    # ORFS setRC.tcl: set_layer_rc -layer M2 -capacitance 1.74942E-01 (fF/um)
 m3_c_per_um_af = 155.554    # ORFS setRC.tcl: set_layer_rc -layer M3 -capacitance 1.55554E-01 (fF/um)
 
+# resistance: generated into rules/asap7_r.rules (crate::rfit), read after this file
+
 # layers (GDS layer/datatype)
 layer.nwell = 1/0           # LYP
 layer.fin = 2/0             # LYP

@@ -147,7 +147,8 @@ pub struct Site {
 /// gate position and type (within `tol` µm), starting from `seed` (nets
 /// known by name on both sides); devices without a partner are skipped.
 /// A gate maps its gate nets; a device with
-/// one source/drain net mapped maps the other. Returns `b -> a`.
+/// one source/drain net mapped maps the other. Every pair must agree on
+/// its nets once mapped (else an error). Returns `b -> a`.
 pub fn map_nets(
     a: &[Site],
     b: &[Site],
@@ -201,6 +202,25 @@ pub fn map_nets(
             break;
         }
     }
+    // every pair must agree once mapped: a merged device pairs with one of
+    // the fingers it stands for, and any pair the mapping contradicts (a
+    // wrong partner) fails here instead of renaming a net wrongly
+    for (da, db) in &pairs {
+        let sd = |x: &[String; 2]| {
+            let mut v = x.clone();
+            v.sort();
+            v
+        };
+        let mapped: Option<Vec<String>> = db.sd.iter().map(|n| map.get(n).cloned()).collect();
+        let bad = map.get(&db.g) != Some(&da.g)
+            || mapped.is_some_and(|m| sd(&[m[0].clone(), m[1].clone()]) != sd(&da.sd));
+        if bad {
+            return Err(format!(
+                "device at x {:.4} µm: gate {} and {:?} map onto gate {} and {:?}",
+                db.x, db.g, db.sd, da.g, da.sd
+            ));
+        }
+    }
     Ok(map)
 }
 
@@ -234,5 +254,21 @@ mod tests {
         assert_eq!(m["$3"], "x");
         assert_eq!(m["A"], "a");
         assert!(parse("BOGUS\t1\n").is_err());
+        // a partner whose source/drain the mapping contradicts: an error
+        let other = Site {
+            x: 0.135,
+            ..site("a", "x", "y")
+        };
+        let twin = Site {
+            x: 0.135,
+            ..site("A", "$3", "VSS")
+        };
+        let err = map_nets(
+            &[site("a", "x", "vss"), other],
+            &[site("A", "VSS", "$3"), twin],
+            &seed,
+            0.002,
+        );
+        assert!(err.is_err(), "{err:?}");
     }
 }

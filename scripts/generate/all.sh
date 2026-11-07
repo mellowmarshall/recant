@@ -4,7 +4,7 @@
 #   scripts/generate/all.sh          regenerate every generated file
 #   scripts/generate/all.sh --check  write nothing; fail if any is stale
 #
-# emits: [spec/isa/DEFS.bend, spec/isa/DEFS_PROOF.bend, crates/recant-sim/src/presets_asap7.rs, crates/recant-sim/src/presets_tgate.rs, crates/recant-baseline/firmware/link.x, crates/recant-syntax/src/grammar.rs, spec/lang/DIAGNOSTICS.md, spec/engine/MODEL.md, crates/recant-energy/params/stage2_10mhz.params, crates/recant-energy/params/stage2_1mhz.params]
+# emits: [spec/isa/DEFS.bend, spec/isa/DEFS_PROOF.bend, crates/recant-sim/src/presets_asap7.rs, crates/recant-sim/src/presets_tgate.rs, crates/recant-baseline/firmware/link.x, crates/recant-syntax/src/grammar.rs, spec/lang/DIAGNOSTICS.md, spec/engine/MODEL.md, crates/recant-energy/params/stage2_10mhz.params, crates/recant-energy/params/stage2_1mhz.params, crates/recant-layout/rules/asap7_r.rules]
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # run every generator, so --check reports every stale file
@@ -17,4 +17,5 @@ cargo run --quiet --locked -p recant-syntax --bin recant-grammar -- spec/lang/gr
 cargo run --quiet --locked -p recant-syntax --bin recant-codes -- spec/lang/DIAGNOSTICS.md "$@" || status=1
 cargo run --quiet --locked -p recant-engine --bin recant-engine-report -- spec/engine/MODEL.md "$@" || status=1
 cargo run --quiet --locked -p recant-energy --bin recant-calibrate -- crates/recant-energy "$@" || status=1
+cargo run --quiet --locked -p recant-layout --bin recant-pex-r -- crates/recant-layout/tests/data/pex_r_sram.tsv crates/recant-layout/rules/asap7_r.rules "$@" || status=1
 exit "$status"

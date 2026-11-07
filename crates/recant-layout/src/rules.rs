@@ -9,8 +9,12 @@
 
 use std::collections::BTreeMap;
 
-/// The ASAP7 rule file.
-pub const ASAP7: &str = include_str!("../rules/asap7.rules");
+/// The ASAP7 rule file, with its generated resistance section
+/// ([`crate::rfit`]).
+pub const ASAP7: &str = concat!(
+    include_str!("../rules/asap7.rules"),
+    include_str!("../rules/asap7_r.rules")
+);
 
 /// A GDS layer and datatype.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -171,6 +175,22 @@ pub struct Rules {
     pub m2_c_per_um_af: f64,
     /// aF per um (not a length).
     pub m3_c_per_um_af: f64,
+    /// Ohm per um of minimum-width gate (not a length).
+    pub r_gate_per_um: f64,
+    /// Ohm per um of LIG (not a length).
+    pub r_lig_per_um: f64,
+    /// Ohm per um of M1 (not a length).
+    pub r_m1_per_um: f64,
+    /// Ohm per um of M2 (not a length).
+    pub r_m2_per_um: f64,
+    /// Ohm per um of M3 (not a length).
+    pub r_m3_per_um: f64,
+    /// Ohm per V0 (not a length).
+    pub r_v0: f64,
+    /// Ohm per V1 (not a length).
+    pub r_v1: f64,
+    /// Ohm per V2 (not a length).
+    pub r_v2: f64,
     /// Layer numbers.
     pub layers: Layers,
 }
@@ -357,6 +377,14 @@ pub fn parse(text: &str) -> Result<Rules, String> {
         m3_track_pitch: l!("m3_track_pitch"),
         m2_c_per_um_af: real("m2_c_per_um_af", take("m2_c_per_um_af")?)?,
         m3_c_per_um_af: real("m3_c_per_um_af", take("m3_c_per_um_af")?)?,
+        r_gate_per_um: real("r_gate_per_um", take("r_gate_per_um")?)?,
+        r_lig_per_um: real("r_lig_per_um", take("r_lig_per_um")?)?,
+        r_m1_per_um: real("r_m1_per_um", take("r_m1_per_um")?)?,
+        r_m2_per_um: real("r_m2_per_um", take("r_m2_per_um")?)?,
+        r_m3_per_um: real("r_m3_per_um", take("r_m3_per_um")?)?,
+        r_v0: real("r_v0", take("r_v0")?)?,
+        r_v1: real("r_v1", take("r_v1")?)?,
+        r_v2: real("r_v2", take("r_v2")?)?,
         layers,
     };
     if let Some(k) = map.keys().next() {

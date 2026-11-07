@@ -6,7 +6,8 @@
 //! Three runs of one bench deck, differing only in the cell's netlist:
 //! - **schematic**: the `lal2.rs` devices, no parasitics;
 //! - **extracted**: the layout's devices (from LVS) and the extracted
-//!   capacitors, ground and coupling ([`crate::extract`]);
+//!   capacitors, ground and coupling ([`crate::extract`]), with or without
+//!   the nets' resistance ([`crate::resist`]);
 //! - **lumped**: the schematic plus each net's extracted total as one
 //!   capacitor to ground.
 //!
@@ -32,7 +33,6 @@ use recant_spice::s2lal_bench::{self, Outcome};
 use recant_spice::s2lal_sweep::Bench;
 
 use crate::extract::{self, Parasitics};
-use crate::geometry::Geometry;
 
 /// Largest relative difference of the extracted cell's dissipated energy
 /// per operation from the lumped run's.
@@ -96,15 +96,15 @@ pub fn lumped(schematic: &str, p: &Parasitics) -> String {
     s
 }
 
-/// Run `cell` at `pick`: its geometry `g` (nets named as the schematic's)
-/// with parasitics `p`, against the schematic.
+/// Run `cell` at `pick`: its `extracted` netlist (nets named as the
+/// schematic's; [`extract::netlist`], or [`crate::resist::netlist`] with
+/// R) with parasitics `p`, against the schematic.
 pub fn run(
     tools_dir: &Path,
     cell: Cell,
     pick: &Pick,
-    g: &Geometry,
+    extracted: String,
     p: &Parasitics,
-    fin_w_um: f64,
 ) -> Result<Runs, String> {
     let bench = Bench::load(tools_dir, pick.flavor)?.of_family(Family::Lal2);
     let t = Timing::new(pick.vdd, pick.ramp);
@@ -117,7 +117,7 @@ pub fn run(
     };
     Ok(Runs {
         schematic: s2lal_bench::run_deck(bench.tools(), &bench.setup, cell, &t, &deck)?,
-        extracted: with(extract::netlist(g, p, fin_w_um))?,
+        extracted: with(extracted)?,
         lumped: with(lumped(&cell_text, p))?,
     })
 }

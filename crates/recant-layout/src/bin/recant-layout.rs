@@ -68,8 +68,8 @@ fn main() -> Result<(), String> {
         .iter()
         .filter(|p| p.flavor == flavor && p.hz != 10e6)
     {
-        let runs =
-            recant_layout::postlayout::run(&asap7::tools_dir(), cell, pick, &geo, &para, fin_um)?;
+        let text = recant_layout::extract::netlist(&geo, &para, fin_um);
+        let runs = recant_layout::postlayout::run(&asap7::tools_dir(), cell, pick, text, &para)?;
         let e = |o: &recant_spice::s2lal_bench::Outcome| {
             (
                 o.per_op(),

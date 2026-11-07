@@ -43,7 +43,8 @@ pub struct Pex {
     pub caps: Parasitics,
 }
 
-fn farads(v: &str) -> Option<f64> {
+/// A SPICE value (`f` suffix: femto): farads, or ohms without a suffix.
+pub(crate) fn farads(v: &str) -> Option<f64> {
     match v.strip_suffix('f') {
         Some(x) => x.parse::<f64>().ok().map(|x| x * 1e-15),
         None => v.parse().ok(),
@@ -52,7 +53,7 @@ fn farads(v: &str) -> Option<f64> {
 
 /// The text of `.subckt NAME ...` through `.ends`, continuation lines
 /// joined.
-fn subckt(text: &str, name: &str) -> Option<String> {
+pub(crate) fn subckt(text: &str, name: &str) -> Option<String> {
     let start = text.find(&format!(".subckt {name} "))?;
     let end = start + text[start..].find(".ends")?;
     Some(text[start..end].replace("\n+", " "))
@@ -60,7 +61,7 @@ fn subckt(text: &str, name: &str) -> Option<String> {
 
 /// The net of every node of a cell body (`PM_` instance nodes), and the
 /// `(PM subcircuit, net)` pairs.
-fn owners(body: &str) -> (BTreeMap<String, String>, Vec<(String, String)>) {
+pub(crate) fn owners(body: &str) -> (BTreeMap<String, String>, Vec<(String, String)>) {
     let mut owner = BTreeMap::new();
     let mut nets = Vec::new();
     for line in body.lines().filter(|l| l.starts_with("x_PM_")) {
@@ -75,16 +76,22 @@ fn owners(body: &str) -> (BTreeMap<String, String>, Vec<(String, String)>) {
     (owner, nets)
 }
 
+/// The ports of the official `cell` in the PEX `text`, in order.
+pub fn ports(text: &str, cell: &str) -> Result<Vec<String>, String> {
+    let body = subckt(text, cell).ok_or(format!("no {cell} in the PEX netlist"))?;
+    let head = body.lines().next().unwrap_or_default();
+    Ok(head.split_whitespace().skip(2).map(String::from).collect())
+}
+
 /// The LVS reference of the official `cell`: its devices from the PEX
 /// device lines (model, `L`, `W`), each terminal on its net, internal nets
 /// named `n<net>`.
 pub fn reference(text: &str, cell: &str) -> Result<String, String> {
     let body = subckt(text, cell).ok_or(format!("no {cell} in the PEX netlist"))?;
     let (owner, _) = owners(&body);
-    let head = body.lines().next().unwrap_or_default();
-    let ports: Vec<&str> = head.split_whitespace().skip(2).collect();
+    let ports = ports(text, cell)?;
     let net = |n: &str| match owner.get(n) {
-        Some(x) if ports.contains(&x.as_str()) => x.clone(),
+        Some(x) if ports.contains(x) => x.clone(),
         Some(x) => format!("n{x}"),
         None => n.to_string(),
     };

@@ -1,0 +1,18 @@
+# GENERATED from crates/recant-layout/tests/data/pex_r_sram.tsv by crates/recant-layout (recant-pex-r); do not edit
+#
+# Resistance (not lengths): ohm per um of wire, ohm per via. Each value is the
+# median R/l (vias: R) of the Calibre PEX resistors of the fit cells (INVx1, DFFHQNx1)
+# by PEX $layer, all widths pooled (no width scaling); the held-out cells' (BUFx2, NAND2xp5, DHLx1, SDFHx1)
+# median follows it. ORFS setRC.tcl gives other values (recant-spice wire.rs,
+# SETRC_SOURCE); the generator uses the PEX's.
+r_gate_per_um = 340.1     # PEX Gate_1: median of 77; held out 340.1 over 175
+r_lig_per_um = 535.8     # PEX LIG: median of 8; held out 572.4 over 17
+r_m1_per_um = 233.2     # PEX M1: median of 178; held out 233.2 over 388
+r_m2_per_um = 233.2     # PEX M2: median of 17; held out 233.2 over 54
+r_v0 = 19.38     # PEX V0LIG and V0LISD: median of 29; held out 19.38 over 66
+r_v1 = 19.53     # PEX V1: median of 10; held out 19.53 over 30
+r_m3_per_um = 233.2     # CHOICE: r_m2_per_um (M3 has M2's width; no official cell uses M3)
+r_v2 = 19.53     # CHOICE: r_v1 (no official cell uses V2)
+# LISD wire resistors: fit median 506.5 ohm/um of 21; held out median 506.5 ohm/um of 34.
+# CHOICE: no LISD wire R (crate::resist): a generated cell's LISD is a contact
+# on its active, its R in the V0.

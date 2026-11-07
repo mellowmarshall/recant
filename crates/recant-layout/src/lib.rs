@@ -7,11 +7,14 @@
 //! one rule file ([`rules`]; ASAP7 in `rules/asap7.rules`), so a new PDK is
 //! a new rule file.
 //!
-//! The flow: [`place`] the devices in diffusion runs on gate columns,
+//! The flow: order the devices so each local net stays together
+//! ([`partition`]), [`place`] them in diffusion runs on gate columns,
 //! [`route`] every net on an M2 track with M1 strips down to its source/
 //! drain and gate contacts (the [`template`]'s geometry, kept apart by the
 //! spacing model of [`shapes`]), [`draw`] the cell and write it as GDS
-//! ([`gds`]). [`klayout`] runs the checks on the real tools.
+//! ([`gds`]). [`klayout`] runs the checks on the real tools; [`extract`]
+//! gives each net's capacitance and [`resist`] its resistance and Elmore
+//! delay, both checked against the official cells' PEX.
 //!
 //! Dependency direction: `recant-layout` reads `recant-spice` (the cell
 //! netlists, flavors, benches); `recant-spice` knows nothing of layout.
@@ -23,8 +26,11 @@ pub mod fit;
 pub mod gds;
 pub mod geometry;
 pub mod klayout;
+pub mod partition;
 pub mod place;
 pub mod postlayout;
+pub mod resist;
+pub mod rfit;
 pub mod route;
 pub mod rules;
 pub mod schematic;
@@ -183,13 +189,15 @@ mod tests {
         }
     }
 
-    /// The AND routes in 2 rows (the 5-track search finds it; 8 tracks
-    /// alone does not).
+    /// The AND and the OR route in 2 rows, 16 CPP (the 5-track search
+    /// finds them).
     #[test]
-    fn and_routes_in_two_rows() {
+    fn and_and_or_route_in_two_rows() {
         let r = Rules::asap7();
-        let g = generate(&r, Cell::And, Flavor::Sram).expect("and");
-        assert_eq!((g.rows, g.layout.width / r.cpp), (2, 16));
+        for cell in [Cell::And, Cell::Or] {
+            let g = generate(&r, cell, Flavor::Sram).expect("cell");
+            assert_eq!((g.rows, g.layout.width / r.cpp), (2, 16), "{}", cell.name());
+        }
     }
 
     /// The drawn M1 of the generated cells keeps the router's spacing

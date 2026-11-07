@@ -1,4 +1,4 @@
-//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
+//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv` | `recant-s2lal --wires OUT.md VF_CACHE.tsv` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
 //!
 //! Runs the S2LAL slice-1 checks and the energy-vs-ramp sweep of issue #88
 //! (see `recant_spice::s2lal_sweep`), one ngspice run at a time, and writes
@@ -24,7 +24,10 @@
 //! and writes `recant_spice::lal2_ring_report`, then the helper-clamp
 //! generators at the picks (`recant_spice::lal2_clampgen_report`); it
 //! fails unless the ring holds at every corner and temperature and every
-//! generator run finishes. `--point`
+//! generator run finishes. `--wires` runs the wire-loaded 2LAL stages of
+//! issue #17 (`recant_spice::lal2_wire_run`) at the #16 picks read from
+//! VF_CACHE.tsv (not written) and writes `recant_spice::lal2_wire_report`;
+//! it fails if a run fails. `--point`
 //! runs one cell and prints its result. Needs the tools of
 //! `scripts/spice/setup.sh` (`RECANT_TOOLS`, default in
 //! `config/tools-dir`). Exits 1 if a check fails.
@@ -42,11 +45,13 @@ use recant_spice::s2lal_load::Fanout;
 use recant_spice::s2lal_report;
 use recant_spice::s2lal_sweep::{self, Bench};
 use recant_spice::vdd_flavor_candidates::{self, Selection};
+use recant_spice::wire::Rc;
 use recant_spice::{
-    lal2_clampgen_report, lal2_report, lal2_ring_report, lal2_sweep, vdd_flavor_report,
+    lal2_clampgen_report, lal2_report, lal2_ring_report, lal2_sweep, lal2_wire_report,
+    lal2_wire_run, vdd_flavor_report, wire_nets,
 };
 
-const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
+const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv | recant-s2lal --wires OUT.md VF_CACHE.tsv | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -57,6 +62,7 @@ fn main() -> ExitCode {
             vdd_flavor(&args[1], &args[2], args.get(3))
         }
         Some("--ring") if args.len() == 4 => ring(&args[1], &args[2], &args[3]),
+        Some("--wires") if args.len() == 3 => wires(&args[1], &args[2]),
         Some(p) if !p.starts_with('-') && args.len() <= 2 => report(p, args.get(1)),
         _ => {
             eprintln!("{USAGE}");
@@ -192,6 +198,17 @@ fn ring(path: &str, vf: &str, cache: &str) -> Result<bool, String> {
     let text = lal2_ring_report::render(&ring, gate) + &lal2_clampgen_report::render(&r, &gens);
     std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
     Ok(ring.holds_everywhere() && gens.iter().all(|g| g.generator.is_some()))
+}
+
+fn wires(path: &str, vf: &str) -> Result<bool, String> {
+    let mut v = Cache::open(Some(PathBuf::from(vf)))?;
+    let log = |line: &str| eprintln!("{line}");
+    let tools = asap7::tools_dir();
+    let r = lal2_ring_report::picks(&tools, &mut v, &log)?;
+    let rows = wire_nets::parse(lal2_wire_report::NETS)?;
+    let x = lal2_wire_run::run_all(&tools, &r, &mut v, &rows, &Rc::asap7(), &log)?;
+    std::fs::write(path, lal2_wire_report::render(&x)?).map_err(|e| format!("{path}: {e}"))?;
+    Ok(x.runs.len() == x.jobs)
 }
 
 fn report(path: &str, cache: Option<&String>) -> Result<bool, String> {

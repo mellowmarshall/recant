@@ -11,7 +11,7 @@ cd "$(dirname "$0")/../.."
 status=0
 cargo run --quiet --locked -p recant-lawgen -- spec/isa/isa.bend spec/isa/DEFS.bend spec/isa/DEFS_PROOF.bend "$@" || status=1
 cargo run --quiet --locked -p recant-spice --bin recant-presets -- crates/recant-spice/tests/data/invx1_lvt_tt.lib crates/recant-sim/src/presets_asap7.rs "$@" || status=1
-cargo run --quiet --locked -p recant-spice --bin recant-tau -- crates/recant-spice/tests/data/tgate_tau.tsv crates/recant-sim/src/presets_tgate.rs "$@" || status=1
+cargo run --quiet --locked -p recant-spice --bin recant-tau -- crates/recant-spice/tests/data/tgate_tau.tsv crates/recant-spice/tests/data/wire_nets.tsv crates/recant-sim/src/presets_tgate.rs "$@" || status=1
 cargo run --quiet --locked -p recant-baseline --bin recant-link-script -- crates/recant-baseline/firmware/link.x "$@" || status=1
 cargo run --quiet --locked -p recant-syntax --bin recant-grammar -- spec/lang/grammar.ebnf crates/recant-syntax/src/grammar.rs "$@" || status=1
 cargo run --quiet --locked -p recant-syntax --bin recant-codes -- spec/lang/DIAGNOSTICS.md "$@" || status=1

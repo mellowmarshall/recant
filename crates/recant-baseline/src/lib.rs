@@ -41,8 +41,12 @@
 //!   every log, power report and toggle file ([`activity`]) to the
 //!   netlist it was made on, and (#278) each power report to every input
 //!   of its power analysis.
+//! - #17: [`wire_routes`] summarizes the routed nets for the interconnect
+//!   model, from the DEF routes ([`def_routes`]) and the SPEF nets
+//!   ([`spef_nets`]).
 
 pub mod activity;
+pub mod def_routes;
 pub mod design;
 pub mod elf;
 pub mod energy;
@@ -66,6 +70,7 @@ pub mod sample_report;
 pub mod sdf;
 pub mod sim;
 pub mod spef;
+pub mod spef_nets;
 #[path = "../firmware/src/suite.rs"]
 pub mod suite;
 pub mod summary;
@@ -73,4 +78,5 @@ pub mod synth;
 pub mod tools;
 pub mod vcd;
 pub mod windows;
+pub mod wire_routes;
 pub mod workload;

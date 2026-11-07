@@ -3,6 +3,8 @@
 //! ```text
 //! recant-baseline [OPTIONS] run [STEP...]   run the steps (default: all), then report
 //! recant-baseline [OPTIONS] report          read the outputs, check them, print the tables
+//! recant-baseline wires RUN OUT.tsv         the routed-net statistics of the run directory RUN
+//!                                           (one design's, holding pnr/), issue #17
 //!
 //! OPTIONS: --work DIR        the work directory
 //!          --design NAME     only this design option (design::DESIGNS)
@@ -20,7 +22,7 @@ use recant_baseline::design::Gating;
 use recant_baseline::flow::{Flow, STEPS};
 use recant_baseline::summary::Summary;
 use recant_baseline::tools::Tools;
-use recant_baseline::workload;
+use recant_baseline::{wire_routes, workload};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -37,6 +39,24 @@ fn report(flow: &Flow) -> Result<bool, String> {
     std::fs::write(flow.work.join("summary.md"), &text).map_err(|e| e.to_string())?;
     print!("{text}");
     Ok(failures.is_empty())
+}
+
+fn wires(tools: &Tools, run: &str, out: &str) -> Result<bool, String> {
+    let (rows, skipped) = wire_routes::run(tools, std::path::Path::new(run))?;
+    // the run the routed database belongs to (links resolved)
+    let odb = std::path::Path::new(run)
+        .join("pnr")
+        .join(recant_baseline::pnr::files::ODB);
+    let real = std::fs::canonicalize(&odb).map_err(|e| format!("{}: {e}", odb.display()))?;
+    let shown = real
+        .ancestors()
+        .nth(2)
+        .unwrap_or(&real)
+        .display()
+        .to_string();
+    let text = recant_spice::wire_nets::tsv(&wire_routes::head(&shown, &skipped), &rows);
+    std::fs::write(out, text).map_err(|e| format!("{out}: {e}"))?;
+    Ok(true)
 }
 
 /// Read the options; the remaining arguments are the command.
@@ -88,7 +108,7 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
 }
 
 fn main() -> ExitCode {
-    let usage = "usage: recant-baseline [--work DIR] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report";
+    let usage = "usage: recant-baseline [--work DIR] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | wires RUN OUT.tsv";
     let result = parse(std::env::args().skip(1).collect()).and_then(|(flow, args)| {
         match args.first().map(String::as_str) {
             Some("run") => {
@@ -106,6 +126,7 @@ fn main() -> ExitCode {
                     .and_then(|()| report(&flow))
             }
             Some("report") => report(&flow),
+            Some("wires") if args.len() == 3 => wires(&flow.tools, &args[1], &args[2]),
             _ => Err(usage.into()),
         }
     });

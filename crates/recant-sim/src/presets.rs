@@ -22,9 +22,10 @@ pub struct NodePreset {
     /// between stages. A consumer takes the stage time constant from
     /// [`NodePreset::tau_stage_s`], never from this field alone.
     pub tau_stage_device_s: Option<(f64, f64)>,
-    /// The time constant the wiring between stages adds, seconds: `None`
-    /// until a sourced wire value exists (#17).
-    pub tau_stage_wire_s: Option<f64>,
+    /// The time constant the wiring between stages adds (low, high),
+    /// seconds. A consumer takes the stage time constant from
+    /// [`NodePreset::tau_stage_s`], never from this field alone.
+    pub tau_stage_wire_s: Option<(f64, f64)>,
     /// Capacitance of a parked storage node, farads.
     pub park_node_f: Option<f64>,
     /// Gate overlap capacitance of a park/wake isolation switch, farads.
@@ -43,13 +44,13 @@ pub struct NodePreset {
 
 impl NodePreset {
     /// The stage time constant (low, high), seconds: the device part plus
-    /// the wire part. `None` while either is unknown, so a model where
-    /// wiring matters cannot run on the device part alone (it must refuse
-    /// `None`, not substitute the device value).
+    /// the wire part, low with low and high with high. `None` while either
+    /// is unknown, so a model where wiring matters cannot run on the device
+    /// part alone (it must refuse `None`, not substitute the device value).
     pub fn tau_stage_s(&self) -> Option<(f64, f64)> {
         let (lo, hi) = self.tau_stage_device_s?;
-        let w = self.tau_stage_wire_s?;
-        Some((lo + w, hi + w))
+        let (wlo, whi) = self.tau_stage_wire_s?;
+        Some((lo + wlo, hi + whi))
     }
 }
 
@@ -69,8 +70,15 @@ impl NodePreset {
 ///   buffer (three 1-fin gates), the TG's own capacitance at its output and
 ///   the extracted capacitance of that node inside its cell. No wiring
 ///   between stages.
-/// - `tau_stage_wire_s`: `None` (#17). The pre-SPICE estimate of #2 §4.4,
-///   15–30 ps, included wiring and is not a source.
+/// - `tau_stage_wire_s`: the wire part (#17), generated into
+///   [`crate::presets_tgate`] from the same T-gate row and
+///   `crates/recant-spice/tests/data/wire_nets.tsv` (Baseline A's routed,
+///   OpenRCX-extracted PicoRV32: the fan-out-1 data nets' median and
+///   90th-percentile wire C and R, times the 2LAL buffer's length scale):
+///   the Elmore term the wire adds with the stage's gates at its far end,
+///   low = lowest R_on with the median net, high = highest R_on with the
+///   90th-percentile net. The ngspice lag of the wired 2LAL buffer at this
+///   point falls inside the range (`recant-s2lal --wires`, #17).
 /// - `park_node_f`, `switch_overlap_f`: 1.0 fF and 0.15 fF, a pre-SPICE
 ///   ESTIMATE (#2 §4.2).
 /// - `inverter_input_f`: pin A capacitance of `INVx1_ASAP7_75t_L`.
@@ -82,7 +90,7 @@ pub const ASAP7: NodePreset = NodePreset {
     vdd_nominal_v: liberty::NOM_VOLTAGE_V,
     vdd_sweep_v: (0.4, liberty::NOM_VOLTAGE_V),
     tau_stage_device_s: Some((tgate::TAU_STAGE_LOW_S, tgate::TAU_STAGE_HIGH_S)),
-    tau_stage_wire_s: None,
+    tau_stage_wire_s: Some((tgate::TAU_STAGE_WIRE_LOW_S, tgate::TAU_STAGE_WIRE_HIGH_S)),
     park_node_f: Some(1.0e-15),
     switch_overlap_f: Some(0.15e-15),
     inverter_input_f: Some(liberty::INVX1_INPUT_F),
@@ -94,9 +102,12 @@ pub const ASAP7: NodePreset = NodePreset {
 const _: () = assert!(ASAP7.vdd_sweep_v.0 < ASAP7.vdd_sweep_v.1);
 // The generated T-gate values were taken at the preset's nominal supply.
 const _: () = assert!(tgate::VDD_V == liberty::NOM_VOLTAGE_V);
-// The generated τ_stage range must be ordered and positive.
+// The generated τ_stage ranges must be ordered and positive.
 const _: () =
     assert!(0.0 < tgate::TAU_STAGE_LOW_S && tgate::TAU_STAGE_LOW_S < tgate::TAU_STAGE_HIGH_S);
+const _: () = assert!(
+    0.0 < tgate::TAU_STAGE_WIRE_LOW_S && tgate::TAU_STAGE_WIRE_LOW_S < tgate::TAU_STAGE_WIRE_HIGH_S
+);
 /// The 16/12 nm FinFET class (TSMC 16FF/16FFC/12FFC, GlobalFoundries
 /// 14LPP/12LP), from public data only (#13 research, 2026-11-02).
 ///
@@ -133,16 +144,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stage_time_constant_needs_the_wire_part() {
-        assert!(ASAP7.tau_stage_device_s.is_some());
-        assert_eq!(ASAP7.tau_stage_s(), None);
+    fn stage_time_constant_adds_the_wire_part() {
+        let (lo, hi) = ASAP7.tau_stage_s().expect("both parts are generated");
+        assert_eq!(lo, tgate::TAU_STAGE_LOW_S + tgate::TAU_STAGE_WIRE_LOW_S);
+        assert_eq!(hi, tgate::TAU_STAGE_HIGH_S + tgate::TAU_STAGE_WIRE_HIGH_S);
         let wired = NodePreset {
             tau_stage_device_s: Some((0.25, 0.75)),
-            tau_stage_wire_s: Some(2.0),
+            tau_stage_wire_s: Some((2.0, 4.0)),
             ..ASAP7
         };
         // binary-exact values, so the sums compare exactly
-        assert_eq!(wired.tau_stage_s(), Some((2.25, 2.75)));
+        assert_eq!(wired.tau_stage_s(), Some((2.25, 4.75)));
+        let no_wire = NodePreset {
+            tau_stage_wire_s: None,
+            ..ASAP7
+        };
+        assert_eq!(no_wire.tau_stage_s(), None);
         assert_eq!(FINFET_16_12.tau_stage_s(), None);
     }
 }

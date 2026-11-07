@@ -89,16 +89,22 @@ fn missing_or_malformed_sources_are_refused() {
 }
 
 /// The τ_stage file of `recant-sim` is fresh against the committed T-gate
-/// sweep summary (real ngspice output, #94), and a changed R_on in the
-/// summary shows up in it.
+/// sweep summary (real ngspice output, #94) and routed-net summary (real
+/// OpenROAD/OpenRCX output, #17), and a changed R_on or net capacitance
+/// shows up in it.
 #[test]
 fn tau_file_is_fresh_and_follows_the_summary() {
     use recant_spice::{pex_tg::REFERENCE_CELLS, tgate_tau};
     const SUMMARY: &str = include_str!("data/tgate_tau.tsv");
     const TAU_SOURCE: &str = "crates/recant-spice/tests/data/tgate_tau.tsv";
     const TAU_GENERATED: &str = include_str!("../../recant-sim/src/presets_tgate.rs");
+    const NETS: &str = include_str!("data/wire_nets.tsv");
+    const NETS_SOURCE: &str = "crates/recant-spice/tests/data/wire_nets.tsv";
     let tg = REFERENCE_CELLS[0].0;
-    let g = tgate_tau::preset_source(SUMMARY, TAU_SOURCE, tg).expect("generates");
+    let generate = |summary: &str, nets: &str| {
+        tgate_tau::preset_source(summary, TAU_SOURCE, tg, nets, NETS_SOURCE).expect("generates")
+    };
+    let g = generate(SUMMARY, NETS);
     assert_eq!(g, TAU_GENERATED);
     let rows = tgate_tau::parse(SUMMARY).expect("parse");
     let r = tgate_tau::find(&rows, "LVT", "TT", tgate_tau::FIT, tg).expect("row");
@@ -110,6 +116,27 @@ fn tau_file_is_fresh_and_follows_the_summary() {
     let line = r.fields.join("\t");
     let edited = SUMMARY.replace(&line, &line.replace(max.as_str(), "1.234500e4"));
     assert_ne!(edited, SUMMARY);
-    let e = tgate_tau::preset_source(&edited, TAU_SOURCE, tg).expect("generates");
+    let e = generate(&edited, NETS);
     assert!(e.contains("TG_R_ON_MAX_OHM: f64 = 12345.0;"), "{e}");
+    let wire_high = |g: &str| {
+        let v = g
+            .split("TAU_STAGE_WIRE_HIGH_S: f64 = ")
+            .nth(1)
+            .expect("wire term");
+        v[..v.find(';').unwrap()].parse::<f64>().unwrap()
+    };
+    // the wire term is mostly R_on · C_wire: it follows R_on
+    let ratio = wire_high(&e) / wire_high(&g);
+    let r_ratio = 12345.0 / r.num("r_on_max_ohm").unwrap();
+    assert!((ratio / r_ratio - 1.0).abs() < 0.05, "{ratio} vs {r_ratio}");
+    // and the 90th-percentile net's capacitance
+    let data1 = NETS
+        .lines()
+        .find(|l| l.starts_with("data\t1\t"))
+        .expect("fan-out 1");
+    let f: Vec<&str> = data1.split('\t').collect();
+    let c_p90: f64 = f[7].parse().unwrap();
+    let doubled = NETS.replace(data1, &data1.replace(f[7], &format!("{:.6e}", 2.0 * c_p90)));
+    let d = generate(SUMMARY, &doubled);
+    assert!((wire_high(&d) / wire_high(&g) - 2.0).abs() < 0.05, "{d}");
 }

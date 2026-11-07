@@ -58,6 +58,9 @@
 //! - [`presets`]: generate the ASAP7 node-preset values of `recant-sim`
 //!   from the Liberty file (binary `recant-presets`); [`tgate_tau`] the
 //!   τ_stage values from the T-gate sweep summary (binary `recant-tau`).
+//! - Interconnect (issue #17): [`wire`] holds the ASAP7 layer and via RC
+//!   of the platform's `setRC.tcl` and the π-model; [`wire_nets`] the
+//!   routed-net statistics of Baseline A.
 
 pub mod asap7;
 pub mod breakeven;
@@ -93,6 +96,9 @@ pub mod lal2_ring_report;
 pub mod lal2_ring_run;
 pub mod lal2_split;
 pub mod lal2_sweep;
+pub mod lal2_wire;
+pub mod lal2_wire_report;
+pub mod lal2_wire_run;
 pub mod liberty;
 pub mod ngspice;
 pub mod pex;
@@ -126,3 +132,5 @@ pub mod vdd_flavor_report;
 pub mod vdd_flavor_report_devices;
 pub mod vdd_flavor_results;
 pub mod vdd_flavor_runs;
+pub mod wire;
+pub mod wire_nets;

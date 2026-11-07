@@ -116,8 +116,9 @@ and targets' instruction counts are kept (`recant_backend::size`). That
 count is the whole compile's: a block's code depends only on its own
 R-MIR block, the other ends of its labels, the labels' shape, the layout
 and the far labels, and the backend's `size` module replays each far
-fixpoint pass and takes the whole compile wherever the shape, the
-layout, the calls, the far labels or a call offset could change (its
+fixpoint pass, recounts a change of a target's far labels locally (that
+target's far fixpoint run again), and takes the whole compile wherever
+the shape, the layout, the calls or a call offset could change (its
 docs, `size::Whole`). The test `costing` in recant-smt compares the two
 on every candidate of the real programs (Tier 2) and of the suite (an
 audit). The candidate's well-formedness is checked on its changed blocks

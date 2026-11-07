@@ -89,8 +89,17 @@ pub const COPIES: [(&str, &str, isize); 12] = [
     ("hn5_", "hn_", 5),
 ];
 
-/// The slice's stages: name, level, function, forward and reverse inputs.
-pub const STAGES: [(&str, isize, Op, &[&str], &[&str]); 9] = [
+/// A stage of the slice: name, level, function, forward and reverse inputs.
+pub type StageSpec = (
+    &'static str,
+    isize,
+    Op,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
+/// The slice's stages.
+pub const STAGES: [StageSpec; 9] = [
     ("g_", 1, Op::And, &["a_", "b_"], &["a2_", "b2_"]),
     ("p_", 1, Op::Xor, &["a_", "b_"], &["a2_", "b2_"]),
     (

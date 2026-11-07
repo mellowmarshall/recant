@@ -525,12 +525,9 @@ impl Chain {
         };
         for s in &self.signals {
             let k = s.level.rem_euclid(TICKS as isize) as usize;
-            match &s.kind {
-                Kind::Stage { fwd, rev, .. } => {
-                    add(&s.name, fwd, k);
-                    add(&s.name, rev, k + 2);
-                }
-                _ => {}
+            if let Kind::Stage { fwd, rev, .. } = &s.kind {
+                add(&s.name, fwd, k);
+                add(&s.name, rev, k + 2);
             }
         }
         for ld in &self.loads {

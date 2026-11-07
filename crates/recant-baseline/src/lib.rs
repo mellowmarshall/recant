@@ -36,11 +36,17 @@
 //! - [`sample`]: slice 4 (#272) measures the long workloads from sampled
 //!   windows, resumed from RTL checkpoints on the timed netlist
 //!   ([`windows`]); [`sample_report`] reads and checks them.
+//! - #276: [`glitch`] states the glitch share, for full runs and for the
+//!   sampled windows, timed and with zero delays; [`provenance`] ties
+//!   every log, power report and toggle file ([`activity`]) to the
+//!   netlist it was made on.
 
+pub mod activity;
 pub mod design;
 pub mod elf;
 pub mod energy;
 pub mod flow;
+pub mod glitch;
 pub mod kernel;
 pub mod kernel_harness;
 pub mod markdown;
@@ -52,6 +58,7 @@ pub mod model_markdown;
 pub mod netlist;
 pub mod nnls;
 pub mod pnr;
+pub mod provenance;
 pub mod reports;
 pub mod sample;
 pub mod sample_report;

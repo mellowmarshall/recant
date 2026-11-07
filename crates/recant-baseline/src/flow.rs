@@ -9,9 +9,9 @@
 //! | `synth` | yosys | per D | `D/synth/synth.v` |
 //! | `pnr` | OpenROAD | per D | `D/pnr/final.{odb,v,spef,sdc,sdf}`, reports |
 //! | `rtl` | Icarus | per W | `rtl/W/rtl.log` (retired instructions by key) |
-//! | `gate` | Icarus | per D and short W | `D/W/gate_sdf.{log,vcd}`, `D/W/gate_zero.{log,vcd}` |
-//! | `power` | OpenROAD (OpenSTA) | per D and short W | `D/W/power/{sdf,zero}/power.rpt` |
-//! | `windows` | Icarus, OpenSTA | per D, sampled W and window k | `D/W/window_k/{window.log,power/power.rpt}` |
+//! | `gate` | Icarus | per D and short W | `D/W/gate_{sdf,zero}.{log,vcd}` (the power step deletes the VCD) |
+//! | `power` | OpenROAD (OpenSTA) | per D and short W | `D/W/power/{sdf,zero}/{power.rpt,toggles.txt}` |
+//! | `windows` | Icarus, OpenSTA | per D, sampled W and window k | `D/W/window_k/window_{sdf,zero}.log`, `D/W/window_k/power/{sdf,zero}/` |
 //!
 //! One firmware image holds every workload; the testbench tells it which
 //! one to run (`+workload=N`), so each simulation is compiled once (`rtl/`,
@@ -25,10 +25,13 @@
 //! the `rtl` step takes their checkpoints (`rtl/W/ckptK.{mem,state}`, the
 //! plan in `rtl/W/`[`PLAN`]), scheduled from the cycles of the workload's
 //! previous RTL log in the work directory, and the `windows` step resumes
-//! each on the timed netlist ([`crate::windows`]); with no previous log
-//! the `rtl` step must run twice. `--validate W` samples a short workload
-//! too, to compare the estimate with its full run. Independent
-//! simulations and power analyses run [`Flow::jobs`] at a time.
+//! each on the netlist, timed and with zero delays ([`crate::windows`]);
+//! with no previous log the `rtl` step must run twice. `--validate W`
+//! samples a short workload too, to compare the estimate with its full
+//! run. Independent simulations and power analyses run [`Flow::jobs`] at
+//! a time. The power step keeps the power report and the toggle counts
+//! of each VCD, tied to the netlist the run simulated, and deletes the
+//! VCD ([`crate::activity`], [`crate::provenance`]).
 
 use crate::design::{self, Gating};
 use crate::tools::Tools;
@@ -63,7 +66,7 @@ pub struct Flow {
     pub workloads: Vec<usize>,
     /// Short workloads also sampled, to validate the sampling.
     pub validate: Vec<usize>,
-    /// Simulations, power analyses and the summary's VCD reads run at once.
+    /// Simulations and power analyses run at once.
     pub jobs: usize,
 }
 
@@ -202,11 +205,22 @@ impl Flow {
             "power" => {
                 let short = self.gate_workloads()?;
                 each_design(&|g| {
+                    let d = crate::activity::Design::read(self, g)?;
                     let jobs: Vec<(usize, &str)> = short
                         .iter()
                         .flat_map(|&w| GATE_RUNS.iter().map(move |&(n, _)| (w, n)))
                         .collect();
-                    each(self.jobs, &jobs, &|&(w, n)| self.power(g, w, n))
+                    each(self.jobs, &jobs, &|&(w, n)| {
+                        let run = self.run_dir(g, w);
+                        self.power_of(
+                            &d,
+                            (
+                                &run.join(format!("gate_{n}.log")),
+                                &run.join(format!("gate_{n}.vcd")),
+                            ),
+                            &run.join("power").join(n),
+                        )
+                    })
                 })
             }
             "windows" => each_design(&|g| self.windows(g)),
@@ -407,7 +421,11 @@ impl Flow {
         let pnr = self.design_dir(g, "pnr");
         let mut sources = vec![pnr.join(pnr::files::NETLIST)];
         sources.extend(self.cell_models(&dir)?);
-        let mut defines = vec!["PARAMS=".to_string(), format!("VCD=\"gate_{name}.vcd\"")];
+        let mut defines = vec![
+            "PARAMS=".to_string(),
+            format!("VCD=\"gate_{name}.vcd\""),
+            crate::provenance::define(crate::provenance::current(self, g)?),
+        ];
         let mut extra: Vec<&str> = Vec::new();
         if with_sdf {
             let text =
@@ -426,6 +444,13 @@ impl Flow {
             &sources,
             &extra,
         );
+        // a new log must not sit beside the power analysis of an old one
+        for &w in short {
+            let old = self.run_dir(g, w).join("power").join(name);
+            if old.exists() {
+                std::fs::remove_dir_all(&old).map_err(|e| format!("{}: {e}", old.display()))?;
+            }
+        }
         let run_dir = |w| self.run_dir(g, w);
         self.simulate(
             &dir,
@@ -434,29 +459,5 @@ impl Flow {
             (short, &run_dir),
             (&format!("gate_{name}.log"), &|_| Ok(Vec::new())),
         )
-    }
-
-    fn power(&self, g: Gating, w: usize, name: &str) -> Result<(), String> {
-        let run_dir = self.run_dir(g, w);
-        self.power_of(
-            g,
-            &run_dir.join(format!("gate_{name}.vcd")),
-            &run_dir.join("power").join(name),
-        )
-    }
-
-    /// OpenSTA's power analysis of design `g` with the activity of `vcd`,
-    /// in `dir`.
-    pub(crate) fn power_of(&self, g: Gating, vcd: &Path, dir: &Path) -> Result<(), String> {
-        let dir = mkdir(dir)?;
-        let libs = self.libs();
-        let refs: Vec<&Path> = libs.iter().map(PathBuf::as_path).collect();
-        write(
-            &dir.join("power.tcl"),
-            &pnr::power_script(&self.design_dir(g, "pnr"), &refs, vcd, &dir),
-        )?;
-        let mut c = self.tools.openroad();
-        c.arg("power.tcl").current_dir(&dir);
-        run(c, &dir.join("power.log"))
     }
 }

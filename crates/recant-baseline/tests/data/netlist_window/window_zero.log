@@ -1,0 +1,5 @@
+IMAGE hash=d7610e857f19c27f
+NETLIST hash=1c8271655b4010d9
+VCD info: dumpfile window_zero.vcd opened for output.
+HASH k=0 start=227 cycles=6000 fetches=519 hash=52bae9ee010c903e
+/data/Dev/recant/scratch-276/run/gated/gate/tb.v:122: $finish called at 12471001 (1ps)

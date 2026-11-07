@@ -148,6 +148,27 @@ impl Netlist {
         self.devices.push(nodes);
     }
 
+    /// Rename the nodes of the devices from index `from` on by `map`
+    /// (`None`: keep), e.g. a unit's rails to its own taps (issue #20).
+    /// Only for netlists without metering sources (one line per device).
+    pub fn retap(&mut self, from: usize, map: &dyn Fn(&str) -> Option<String>) {
+        assert!(!self.meter, "retap needs an unmetered netlist");
+        let mut lines: Vec<String> = self.text.lines().map(String::from).collect();
+        for (k, line) in lines.iter_mut().enumerate().skip(from) {
+            let mut w: Vec<String> = line.split(' ').map(String::from).collect();
+            for x in &mut w[1..5] {
+                if let Some(y) = map(x) {
+                    *x = y;
+                }
+            }
+            *line = w.join(" ");
+            for (d, x) in self.devices[k].iter_mut().zip(&w[1..5]) {
+                *d = x.clone();
+            }
+        }
+        self.text = lines.iter().map(|l| format!("{l}\n")).collect();
+    }
+
     /// An NMOS between `x` and `y`, gate `g`.
     pub fn nfet(&mut self, x: &str, g: &str, y: &str) {
         self.device(true, x, g, y);
@@ -183,7 +204,12 @@ impl Netlist {
     /// through a T-gate on `A`, else held at 0 by an NMOS on `Ǎ`; `Q̌ = φ̌`
     /// through a T-gate on `A`, else held at `vdd` by a PMOS on `Â`.
     pub fn buffer(&mut self, a_ph: usize, a: &Rails, q: &Rails) {
-        let clk = Rails::clock(a_ph);
+        self.buffer_with(&Rails::clock(a_ph), a_ph, a, q);
+    }
+
+    /// [`Netlist::buffer`] on the clock pair `clk` (the clock of phase
+    /// `a_ph`, or a gated copy of it: issue #20's read port).
+    pub fn buffer_with(&mut self, clk: &Rails, a_ph: usize, a: &Rails, q: &Rails) {
         self.tg(&clk.hat, &q.hat, a);
         self.nfet(&q.hat, &a.cup, "0");
         if self.family.quad() {

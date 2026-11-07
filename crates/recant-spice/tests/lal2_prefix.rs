@@ -1,0 +1,97 @@
+//! The 2LAL prefix bit-slice of issue #20 on the calibrated ASAP7 cards,
+//! at the 1 MHz pick of #290 (SRAM 0.60 V, 100 ns ramps), TT 25 °C, with
+//! the median #17 wire: it computes every reachable input combination
+//! within the tolerances; with G2's mux arms swapped, or with G1's reverse
+//! gate reading the live `p` instead of its Bennett copy `p″`, it fails.
+//!
+//! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
+//! default in `config/tools-dir`). Run with
+//! `cargo test --release -p recant-spice --test lal2_prefix -- --ignored --nocapture`.
+
+use recant_spice::asap7::{self, Flavor};
+use recant_spice::clocks::Timing;
+use recant_spice::lal2_chain::{Chain, Kind};
+use recant_spice::lal2_chain_run::{self as cr, Outcome};
+use recant_spice::lal2_prefix::{self as px, PICKS};
+use recant_spice::lal2_wire::Quantile;
+use recant_spice::s2lal_cache::Cache;
+use recant_spice::s2lal_sweep::Bench;
+use recant_spice::vdd_flavor::{self, Cond};
+
+fn bench() -> Bench {
+    let mut cache = Cache::open(None).unwrap();
+    vdd_flavor::bench(&asap7::tools_dir(), &mut cache, Flavor::Sram, Cond::TYPICAL).unwrap()
+}
+
+fn timing() -> Timing {
+    let p = PICKS[1];
+    Timing::new(p.vdd, p.ramp)
+}
+
+/// Run the deck of `built` checked against the slice.
+fn run(b: &Bench, built: &Chain) -> Outcome {
+    let w = cr::wiring(Quantile::Median).unwrap();
+    let good = px::chain(&px::waves());
+    let body = cr::deck(built, &b.setup.pair, &timing(), Some(&w));
+    cr::run_deck(b.tools(), &b.setup.pair, 25.0, &timing(), (&good, Some(&w)), &body).unwrap()
+}
+
+fn edited(f: &dyn Fn(&mut Kind)) -> (Chain, String) {
+    let mut c = px::chain(&px::waves());
+    let before = format!("{c:?}");
+    for s in &mut c.signals {
+        f(&mut s.kind);
+    }
+    assert_ne!(format!("{c:?}"), before);
+    (c, String::new())
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
+fn prefix_slice_is_functional_at_the_1mhz_pick() {
+    let b = bench();
+    let o = run(&b, &px::chain(&px::waves()));
+    for (n, u) in &o.units {
+        eprintln!("{n}: {u:?} used {:.3}", u.used());
+    }
+    eprintln!(
+        "own {:.3} aJ/op, loads {:.3} aJ, extra {:?}, start {:.4}",
+        o.own() / o.cycles as f64 * 1e18,
+        o.loads * 1e18,
+        o.extra,
+        o.start
+    );
+    assert!(o.functional(), "{o:?}");
+    // the taps account for the clocks and clamps
+    let taps = o.units.iter().map(|u| u.1.energy).sum::<f64>() + o.loads;
+    let src = (o.clocks + o.clamps).net();
+    assert!((taps - src).abs() < 0.02 * src.abs(), "taps {taps:e} vs sources {src:e}");
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
+fn prefix_slice_mutants_fail() {
+    let b = bench();
+    // G2's mux arms swapped in the netlist
+    let (c, _) = edited(&|k| {
+        if let Kind::Stage { fwd, .. } = k
+            && fwd.as_slice() == ["pp_", "ggn_", "gg_"]
+        {
+            fwd.swap(1, 2);
+        }
+    });
+    let o = run(&b, &c);
+    eprintln!("G2 arms swapped: used {:.3}", o.used());
+    assert!(!o.functional() && o.unit("hh_").unwrap().used() > 1.0, "{o:?}");
+    // G1's reverse gate reads the live p, not its copy p″
+    let (c, _) = edited(&|k| {
+        if let Kind::Stage { rev, .. } = k
+            && rev.as_slice() == ["pb_", "gn3_", "g3_"]
+        {
+            rev[0] = "p_".into();
+        }
+    });
+    let o = run(&b, &c);
+    eprintln!("Bennett copy missing: used {:.3}", o.used());
+    assert!(!o.functional() && o.unit("gg_").unwrap().used() > 1.0, "{o:?}");
+}

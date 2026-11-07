@@ -109,20 +109,18 @@ fn drift(d: &Design, c: &[bc::CoCycle]) -> Vec<(usize, f64, f64)> {
         .collect()
 }
 
-#[test]
-#[ignore = "needs the ASAP7 SPICE tools"]
-fn the_closed_loop_holds_the_rail_with_the_real_block() {
+/// The closed-loop runs `runs` at the 10 MHz pick, printed and checked
+/// alike: function, the energy balance, an update per cycle measured from
+/// that cycle's own wave.
+fn run(runs: &[(Pattern, usize)]) -> (Design, Vec<Looped>) {
     let cx = Ctx::new(&asap7::tools_dir(), STORE.as_ref(), 0).unwrap();
     let blocks = cx.blocks(STORE.as_ref()).unwrap();
-    let runs = [
-        (Pattern::Zeros, LONG),
-        (Pattern::Alternating, SHORT),
-        (Pattern::Random, SHORT),
-    ];
-    let looped = lr::measure(&cx, STORE.as_ref(), &blocks, &runs, GAINS).unwrap();
-    let d = &cx.design;
+    let looped = lr::measure(&cx, STORE.as_ref(), &blocks, runs, GAINS).unwrap();
+    let d = cx.design;
     for r in &looped {
-        print(d, r);
+        print(&d, r);
+    }
+    for r in &looped {
         let name = r.pattern.name();
         assert!(r.outcome.functional(), "{name}: {:?}", r.outcome);
         for y in &r.cycles {
@@ -130,7 +128,7 @@ fn the_closed_loop_holds_the_rail_with_the_real_block() {
         }
         // every cycle is measured from its own wave: no aliasing, also when
         // the data changes every cycle
-        let (eh, em) = estimate_error(d, &r.estimates, &r.cycles);
+        let (eh, em) = estimate_error(&d, &r.estimates, &r.cycles);
         assert!(eh < EST_TOL && em < EST_TOL, "{name}: estimate {eh} {em}");
         assert_eq!(
             r.estimates.len(),
@@ -138,18 +136,31 @@ fn the_closed_loop_holds_the_rail_with_the_real_block() {
             "{name}: an update per cycle"
         );
     }
-    // constant data: the loop reaches a steady state inside every margin
+    (d, looped)
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn the_closed_loop_reaches_a_steady_state_with_constant_data() {
+    let (d, looped) = run(&[(Pattern::Zeros, LONG)]);
     let z = &looped[0];
     let tail = &z.cycles[z.cycles.len() - WINDOW..];
     let band = tail.iter().map(|y| y.band).fold(0.0, f64::max);
     assert!(band <= WAVE_MARGIN, "in-band wave {band}");
-    for (k, a, p) in worst(d, tail) {
+    for (k, a, p) in worst(&d, tail) {
         assert!(a <= AMP_MARGIN && p <= PHASE_MARGIN_DEG, "k={k}: {a} {p}");
     }
-    for (k, a, p) in drift(d, &z.cycles) {
+    for (k, a, p) in drift(&d, &z.cycles) {
         assert!(
             a.abs() <= STEADY_AMP && p.abs() <= STEADY_DEG,
             "k={k}: still moving by {a} / {p}° over {WINDOW} cycles"
         );
     }
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn the_closed_loop_measures_changing_data_without_aliasing() {
+    // the lock with alternating and correlated random data is reported
+    run(&[(Pattern::Alternating, SHORT), (Pattern::Random, SHORT)]);
 }

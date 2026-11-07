@@ -50,7 +50,7 @@ pub fn deck(d: &Design, load: Load, cycles: usize, window: usize, steps: usize) 
     for (m, r) in d.res.iter().enumerate() {
         let _ = writeln!(
             s,
-            ".meas tran eres{m} integ par('i(L{m})*i(L{m})*{:e}') from={t1:e} to={t2:e}",
+            ".meas tran eres{m} integ par('(v(n)-v(a{m}))*(v(n)-v(a{m}))/{:e}') from={t1:e} to={t2:e}",
             r.rm
         );
     }

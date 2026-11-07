@@ -14,7 +14,11 @@ use std::f64::consts::PI;
 
 const CYCLES: usize = 20;
 const WINDOW: usize = 10;
+/// Our steps per cycle, and ngspice's (finer: its trapezoidal steps warp
+/// a resonator's frequency by about (ωh)²/12, which at 512 steps detunes
+/// the 9th harmonic by many bandwidths).
 const STEPS: usize = 512;
+const SPICE_STEPS: usize = 8192;
 
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
@@ -35,8 +39,8 @@ fn bank_steps_match_ngspice() {
     };
     for pick in PICKS {
         let d = Design::new(pick, (load, none));
-        let out =
-            ngspice::run(&bin, &lib, &deck(&d, load, CYCLES, WINDOW, STEPS)).expect("ngspice");
+        let out = ngspice::run(&bin, &lib, &deck(&d, load, CYCLES, WINDOW, SPICE_STEPS))
+            .expect("ngspice");
         let (res, pts) = read(&ngspice::values(&out), &d).expect("measures");
         let loads = vec![(C_REF, 0.0); CYCLES];
         let r = run(&Plan {

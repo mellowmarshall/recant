@@ -381,6 +381,9 @@ pub struct CoCycle {
     pub delivered: f64,
     /// Energy back from the rail load.
     pub recovered: f64,
+    /// The replicated block's part of `delivered` and `recovered` (the
+    /// rest is the R–C part's), J.
+    pub block: (f64, f64),
     /// Net energy from the sustainer.
     pub sustained: f64,
     /// The bank's stored energy (and the rest's) at the cycle's start and
@@ -444,6 +447,11 @@ pub fn cosim_cycles(
             let pl = |_: f64, y: &[f64]| y[0] * load_i(y);
             let pos = sum(&pts, &|x, y| pl(x, y).max(0.0));
             let neg = sum(&pts, &|x, y| (-pl(x, y)).max(0.0));
+            let pb = |y: &[f64]| y[0] * r * y[y.len() - 1];
+            let block = (
+                sum(&pts, &|_, y| pb(y).max(0.0)),
+                sum(&pts, &|_, y| (-pb(y)).max(0.0)),
+            );
             let res = sum(&pts, &|_, y| {
                 (0..nr)
                     .map(|m| (y[0] - y[1 + 3 * m]).powi(2) / d.res[m].rm)
@@ -476,6 +484,7 @@ pub fn cosim_cycles(
                 res,
                 delivered: pos,
                 recovered: neg,
+                block,
                 sustained: sus,
                 stored: (stored(first), stored(last)),
             })
@@ -539,8 +548,8 @@ mod tests {
             i[k] = blk.y(d.w(k)) * d.target(k);
         }
         let s = Split::new(&d, i[1], 1e-11);
-        let n = (REAL_SHARE * C_REF / s.c_block).round();
-        assert_eq!(s.replicas as f64, n);
+        // half of 20 pF in blocks of 7 fF
+        assert_eq!(s.replicas, 1429);
         assert!((s.c_block / 7e-15 - 1.0).abs() < 1e-3, "{s:?}");
         let locked = Drive::locked(&d, &s, &i);
         let model = Drive::model(&d, &locked);

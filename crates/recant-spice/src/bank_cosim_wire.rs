@@ -1,95 +1,120 @@
-//! The numbers the bank co-simulation's runs keep in the run cache
-//! ([`crate::bank_cosim_run`]; issue #295): a block run's chain outcome and
-//! its cycles, a co-simulation's outcome and its cycles.
+//! The run store of the bank co-simulation ([`crate::bank_cosim_run`];
+//! issue #295): per ngspice run, the chain checks' outcome and the waveform
+//! columns the analysis reads, one file per run. The key carries the deck's
+//! fingerprint and the chain checks' source fingerprint, so a changed deck
+//! or check never reuses a run. The analysis ([`crate::bank_cosim`]) runs
+//! on every read: no analysed number is stored.
+//!
+//! **Format.** A magic word, the outcome's numbers (f64), then each column:
+//! its name, its width (time as f64, the node voltages and branch currents
+//! as f32: 6e-8 relative, far below the energy balance's 1e-3 test), its
+//! values. Little-endian.
 
-use crate::bank::{Cx, ORDER};
-use crate::bank_cosim::{BlockCycle, CoCycle};
-use crate::lal2_chain_jobs::{from_numbers, to_numbers};
+use crate::energy::Table;
+use crate::lal2_chain_jobs::{fingerprint, from_numbers, to_numbers};
 use crate::lal2_chain_run::Outcome;
+use std::path::Path;
 
-/// Numbers per block cycle: the harmonics, delivered, recovered.
-const BLOCK: usize = 2 * (ORDER + 1) + 2;
+/// The format's version (part of every key).
+pub const VERSION: u32 = 2;
 
-/// Numbers per co-simulated cycle: the harmonics and eight energies.
-const COSIM: usize = 2 * (ORDER + 1) + 8;
+const MAGIC: &[u8; 8] = b"rcbank02";
 
-fn head(o: &Outcome) -> Vec<f64> {
+/// The store key of a run: `kind` (block or co-sim), its label, the deck
+/// `deck`.
+pub fn key(kind: &str, label: &str, deck: &str) -> String {
+    let checks = fingerprint(include_str!("lal2_chain_run.rs"));
+    format!(
+        "{VERSION}-{kind}-{}-{:016x}-{checks:016x}",
+        label.replace(' ', "_"),
+        fingerprint(deck)
+    )
+}
+
+fn put(b: &mut Vec<u8>, x: u64) {
+    b.extend(x.to_le_bytes());
+}
+
+/// The bytes of the outcome `o` and the columns `cols` of `tab`.
+pub fn encode(o: &Outcome, tab: &Table, cols: &[String]) -> Result<Vec<u8>, String> {
+    let mut b = MAGIC.to_vec();
     let n = to_numbers(o);
-    let mut v = vec![n.len() as f64];
-    v.extend(n);
-    v
-}
-
-/// The outcome (units `names`) and the rest, each of `per` numbers.
-fn split<'a>(v: &'a [f64], names: &[String], per: usize) -> Option<(Outcome, Vec<&'a [f64]>)> {
-    let n = *v.first()? as usize;
-    let o = from_numbers(v.get(1..1 + n)?, names)?;
-    let rest = v.get(1 + n..)?;
-    (rest.len() % per == 0).then(|| (o, rest.chunks(per).collect()))
-}
-
-fn phasors(v: &mut Vec<f64>, x: &[Cx]) {
-    v.extend(x.iter().flat_map(|c| [c.re, c.im]));
-}
-
-fn unphasors(x: &[f64]) -> Vec<Cx> {
-    x.chunks(2).map(|c| Cx::new(c[0], c[1])).collect()
-}
-
-/// A block run's numbers.
-pub fn block(o: &Outcome, c: &[BlockCycle]) -> Vec<f64> {
-    let mut v = head(o);
-    for x in c {
-        phasors(&mut v, &x.i);
-        v.extend([x.delivered, x.recovered]);
+    put(&mut b, n.len() as u64);
+    n.iter().for_each(|x| b.extend(x.to_le_bytes()));
+    put(&mut b, cols.len() as u64);
+    for c in cols {
+        let v = tab.get(c).ok_or(format!("no {c} in the waveform"))?;
+        put(&mut b, c.len() as u64);
+        b.extend(c.as_bytes());
+        let wide = c == "time";
+        put(&mut b, v.len() as u64);
+        b.push(if wide { 8 } else { 4 });
+        for x in v {
+            if wide {
+                b.extend(x.to_le_bytes());
+            } else {
+                b.extend((*x as f32).to_le_bytes());
+            }
+        }
     }
-    v
+    Ok(b)
 }
 
-/// A block run from its numbers.
-pub fn unblock(v: &[f64], names: &[String]) -> Option<(Outcome, Vec<BlockCycle>)> {
-    let (o, rows) = split(v, names, BLOCK)?;
-    let n = 2 * (ORDER + 1);
-    let cycles = rows
-        .iter()
-        .map(|r| BlockCycle {
-            i: unphasors(&r[..n]),
-            delivered: r[n],
-            recovered: r[n + 1],
-        })
-        .collect();
-    Some((o, cycles))
-}
+/// A reader over bytes.
+struct Rd<'a>(&'a [u8]);
 
-/// A co-simulation's numbers.
-pub fn cosim(o: &Outcome, c: &[CoCycle]) -> Vec<f64> {
-    let mut v = head(o);
-    for x in c {
-        phasors(&mut v, &x.v);
-        v.extend([x.wave, x.band, x.res, x.delivered, x.recovered]);
-        v.extend([x.sustained, x.stored.0, x.stored.1]);
+impl Rd<'_> {
+    fn take(&mut self, n: usize) -> Option<&[u8]> {
+        let (a, b) = (self.0.get(..n)?, self.0.get(n..)?);
+        self.0 = b;
+        Some(a)
     }
-    v
+    fn u64(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+    fn f64(&mut self) -> Option<f64> {
+        Some(f64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+    fn f32(&mut self) -> Option<f64> {
+        Some(f64::from(f32::from_le_bytes(
+            self.take(4)?.try_into().ok()?,
+        )))
+    }
 }
 
-/// A co-simulation from its numbers.
-pub fn uncosim(v: &[f64], names: &[String]) -> Option<(Outcome, Vec<CoCycle>)> {
-    let (o, rows) = split(v, names, COSIM)?;
-    let n = 2 * (ORDER + 1);
-    let cycles = rows
-        .iter()
-        .map(|r| CoCycle {
-            v: unphasors(&r[..n]),
-            wave: r[n],
-            band: r[n + 1],
-            res: r[n + 2],
-            delivered: r[n + 3],
-            recovered: r[n + 4],
-            sustained: r[n + 5],
-            stored: (r[n + 6], r[n + 7]),
-        })
-        .collect();
-    Some((o, cycles))
+/// The outcome (units `names`) and the columns from bytes (`None`: not a
+/// whole run).
+pub fn decode(b: &[u8], names: &[String]) -> Option<(Outcome, Table)> {
+    let mut r = Rd(b);
+    (r.take(8)? == MAGIC).then_some(())?;
+    let n = r.u64()? as usize;
+    let nums = (0..n).map(|_| r.f64()).collect::<Option<Vec<_>>>()?;
+    let o = from_numbers(&nums, names)?;
+    let mut tab = Table::new();
+    for _ in 0..r.u64()? {
+        let len = r.u64()? as usize;
+        let name = String::from_utf8(r.take(len)?.to_vec()).ok()?;
+        let rows = r.u64()? as usize;
+        let wide = r.take(1)?[0] == 8;
+        let v = (0..rows)
+            .map(|_| if wide { r.f64() } else { r.f32() })
+            .collect::<Option<Vec<_>>>()?;
+        tab.insert(name, v);
+    }
+    r.0.is_empty().then_some((o, tab))
+}
+
+/// The run stored at `path`, if whole.
+pub fn load(path: &Path, names: &[String]) -> Option<(Outcome, Table)> {
+    decode(&std::fs::read(path).ok()?, names)
+}
+
+/// Store `bytes` at `path` (written beside it, then renamed: a stopped
+/// run leaves no partial file).
+pub fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("part");
+    std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -111,7 +136,7 @@ mod tests {
             extra: Flow::default(),
             loads: 0.25,
             start: 0.01,
-            points: 100,
+            points: 3,
             units: vec![(
                 "g_".into(),
                 Unit {
@@ -129,31 +154,26 @@ mod tests {
     #[test]
     fn runs_round_trip() {
         let names = vec!["g_".to_string()];
-        let h: Vec<Cx> = (0..=ORDER)
-            .map(|k| Cx::new(k as f64, -0.5 * k as f64))
-            .collect();
-        let b = vec![BlockCycle {
-            i: h.clone(),
-            delivered: 2e-15,
-            recovered: 1.5e-15,
-        }];
-        let (o, back) = unblock(&block(&outcome(), &b), &names).unwrap();
-        assert_eq!((o, back), (outcome(), b));
-        let c = vec![CoCycle {
-            v: h,
-            wave: 0.01,
-            band: 0.009,
-            res: 6e-14,
-            delivered: 4e-12,
-            recovered: 3.9e-12,
-            sustained: 3e-13,
-            stored: (1e-9, 1.1e-9),
-        }];
-        let (o, back) = uncosim(&cosim(&outcome(), &c), &names).unwrap();
-        assert_eq!((o, back), (outcome(), c.clone()));
-        // a truncated entry is a miss
-        let v = cosim(&outcome(), &c);
-        assert!(uncosim(&v[..v.len() - 1], &names).is_none());
-        assert!(unblock(&v, &["x".to_string()]).is_none());
+        let mut tab = Table::new();
+        tab.insert("time".into(), vec![0.0, 1.234_567_890_123e-9, 7e-6]);
+        tab.insert("v(bk)".into(), vec![0.35, 0.312_5, 0.7]);
+        tab.insert("i(vph3)".into(), vec![1e-6, -2e-7, 0.0]);
+        let cols: Vec<String> = ["time", "v(bk)", "i(vph3)"].map(String::from).to_vec();
+        let b = encode(&outcome(), &tab, &cols).unwrap();
+        let (o, back) = decode(&b, &names).unwrap();
+        assert_eq!(o, outcome());
+        // time exact, the rest to f32
+        assert_eq!(back["time"], tab["time"]);
+        for c in ["v(bk)", "i(vph3)"] {
+            for (a, x) in back[c].iter().zip(&tab[c]) {
+                assert!((a - x).abs() <= 1e-7 * x.abs(), "{c}");
+            }
+        }
+        // a truncated or foreign entry is a miss
+        assert!(decode(&b[..b.len() - 1], &names).is_none());
+        assert!(decode(&b, &["g_".to_string(), "p_".to_string()]).is_none());
+        assert!(encode(&outcome(), &tab, &["v(l)".to_string()]).is_err());
+        // the key follows the deck
+        assert_ne!(key("cosim", "all-0", "a"), key("cosim", "all-0", "b"));
     }
 }

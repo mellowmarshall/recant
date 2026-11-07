@@ -2,29 +2,37 @@
 //! (issue #295; src/bank_cosim.rs, src/bank_cosim_run.rs) at both #290
 //! picks, TT 25 °C, SRAM devices, the median #17 wire. Run with
 //! `cargo test --release -p recant-spice --test bank_cosim -- --ignored --nocapture`.
-//! The runs go through a run cache in cargo's test scratch directory
-//! ([`CACHE`]), keyed by each deck's fingerprint: a stopped run resumes.
+//! The ngspice runs go through a run store in cargo's test scratch
+//! directory ([`STORE`]), keyed by each deck's fingerprint: a stopped test
+//! resumes. The store keeps waveform columns; every analysis runs again.
 
 use recant_spice::asap7;
 use recant_spice::bank::C_REF;
 use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_run::{
-    self as run, Eta, PickRun, alternating_base, feed, measure, open_loop, per_cycle_c,
+    self as run, COSIM_WAVES, Eta, PickRun, alternating_base, clock_ratio, feed, measure,
+    open_loop, per_cycle_c, rail_ratio,
 };
 use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
-use recant_spice::s2lal_cache::Cache;
 
 /// The smallest data dependence the test accepts: the spread of the
 /// block's per-cycle load over every pattern's cycles, fraction of its
 /// mean (measured 2026-11-07, see the PR).
 const MIN_SPREAD: f64 = 0.005;
 
-/// The run cache.
-const CACHE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim.tsv");
+/// The run store.
+const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 
-fn run_pick(i: usize, cosims: &[(Pattern, bool)]) -> PickRun {
-    let mut cache = Cache::open(Some(CACHE.into())).unwrap();
-    measure(&asap7::tools_dir(), &mut cache, i, cosims).unwrap()
+/// The largest distance of the rail's mean from `Vdd/2` the locked drives
+/// may show, fraction of `Vdd` (the sustainer's DC term holds it; without
+/// it the block's net charge moves the mean by about 3% per cycle).
+const DC_TOL: f64 = 0.005;
+
+/// Pattern waves of the longer constant-data run.
+const LONG_WAVES: usize = 20;
+
+fn run_pick(i: usize, cosims: &[(Pattern, bool)], waves: usize) -> PickRun {
+    measure(&asap7::tools_dir(), STORE.as_ref(), i, cosims, waves).unwrap()
 }
 
 fn mean(v: &[f64]) -> f64 {
@@ -100,7 +108,7 @@ fn print_blocks(r: &PickRun) {
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn the_block_is_functional_and_its_data_dependent_load_keeps_lock() {
     for i in 0..2 {
-        let r = run_pick(i, &[]);
+        let r = run_pick(i, &[], COSIM_WAVES);
         print_blocks(&r);
         for b in &r.blocks {
             assert!(
@@ -177,7 +185,7 @@ fn the_bank_drives_the_real_block_in_lock() {
         (Pattern::Random, true),
     ];
     for i in 0..2 {
-        let r = run_pick(i, &cosims);
+        let r = run_pick(i, &cosims, COSIM_WAVES);
         print_blocks(&r);
         let d = &r.design;
         let (m, m_wave, m_worst) = run::model(d, &r.stage, 64);
@@ -229,6 +237,27 @@ fn the_bank_drives_the_real_block_in_lock() {
             );
             let f = format!("{} ({:.3})", c.outcome.functional(), c.outcome.used());
             row(&name, f, wave, &worst, format!("{:+.2e}", resid / res), &e);
+            let (all, rail) = (clock_ratio(&c.outcome), rail_ratio(&c.cycles));
+            let b = Eta::balanced(d, &c.cycles, all);
+            eprintln!(
+                "    net / delivered: φ3 {:.4}, all eight clocks {:.4}; η balanced-rail {:.5}–{:.5} (one-phase {:.5}–{:.5}); clock loss / delivered balanced {:.4}–{:.4}",
+                rail,
+                all,
+                b.eta[0],
+                b.eta[1],
+                e.eta[0],
+                e.eta[1],
+                b.per_delivered[1],
+                b.per_delivered[0]
+            );
+            let dc = c
+                .cycles
+                .iter()
+                .map(|y| (y.v[0].re / d.pick.vdd - 0.5).abs())
+                .fold(0.0, f64::max);
+            if !c.model_drive {
+                assert!(dc <= DC_TOL, "{name}: the rail's mean is off by {dc}");
+            }
             for (n, y) in c.cycles.iter().enumerate() {
                 let e = bc::errors(d, &y.v);
                 let s: Vec<String> = e
@@ -268,4 +297,35 @@ fn the_bank_drives_the_real_block_in_lock() {
             }
         }
     }
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn the_settled_drive_with_constant_data_over_more_cycles() {
+    // 10 MHz, all-0, the locked drive, LONG_WAVES cycles: whether the
+    // harmonics' slow movement levels off (reported)
+    let r = run_pick(0, &[(Pattern::Zeros, false)], LONG_WAVES);
+    let d = &r.design;
+    let c = &r.cosims[0];
+    eprintln!(
+        "{}: all-0, locked drive, {} cycles, functional {} ({:.3})",
+        d.pick.name,
+        c.cycles.len(),
+        c.outcome.functional(),
+        c.outcome.used()
+    );
+    for (n, y) in c.cycles.iter().enumerate() {
+        let s: Vec<String> = bc::errors(d, &y.v)
+            .iter()
+            .map(|x| format!("{}:{:+.4}/{:+.3}°", x.0, x.1, x.2))
+            .collect();
+        eprintln!(
+            "    cycle {}: wave {:.5} band {:.5} {}",
+            n + 1,
+            y.wave,
+            y.band,
+            s.join(" ")
+        );
+    }
+    assert!(c.outcome.functional(), "{:?}", c.outcome);
 }

@@ -21,7 +21,15 @@
 //! motional loss plus the load's net energy, at the driver's two
 //! efficiencies) + the controller; on #142's basis over `C_T V²` with
 //! `C_T` = the bank's `C₀` + `C_REF`, and over the energy delivered to
-//! the rail load.
+//! the rail load. Two bounds of the load's net energy: one phase as run
+//! ([`Eta::of_cosim`]: all the block does not give back on `φ3`; a design
+//! with one-way drivers whose rails do not balance can lose more) and the
+//! balanced-rail estimate ([`Eta::balanced`]: the block's net over all
+//! eight clocks). The final value waits on the 8-phase item.
+//!
+//! **Store.** Every ngspice run keeps its chain outcome and the columns the
+//! analysis reads ([`crate::bank_cosim_wire`]); the analysis runs again on
+//! every read.
 
 use crate::bank::{self, C_REF, Cx, Design, Load, QModel};
 use crate::bank_cosim::{self as bc, BlockCycle, CoCycle, Drive, Pattern, Split};
@@ -30,8 +38,8 @@ use crate::bank_lock::{self as bl, BALLAST, Ballast, SUSTAINER};
 use crate::bank_sim::{self, Plan};
 use crate::bank_trace::{self, End, Stage};
 use crate::clocks::Timing;
+use crate::energy::Table;
 use crate::lal2_chain::Wiring;
-use crate::lal2_chain_jobs::fingerprint;
 use crate::lal2_chain_jobs::wiring;
 use crate::lal2_chain_run::{self as cr, Outcome};
 use crate::lal2_prefix as px;
@@ -41,6 +49,7 @@ use crate::s2lal_checks;
 use crate::s2lal_sweep::Bench;
 use crate::s2lal_tran::transient;
 use crate::vdd_flavor::{self as vf, Cond};
+use crate::vdd_flavor_runs::WORKERS;
 use std::path::Path;
 
 /// Pattern waves of a block run.
@@ -48,9 +57,6 @@ pub const BLOCK_WAVES: usize = 16;
 
 /// Pattern waves of a co-simulation.
 pub const COSIM_WAVES: usize = 6;
-
-/// ngspice processes at once.
-pub const WORKERS: usize = 2;
 
 /// Time steps per cycle of the model runs (#18's report).
 pub const MODEL_STEPS: usize = 320;
@@ -109,35 +115,27 @@ pub fn design(i: usize, stage: &Stage) -> Design {
     Design::new(bank::PICKS[i], (data, none), QModel::Equal)
 }
 
-/// The version of the cached numbers (part of every key, with the deck's
-/// fingerprint): raise it when the analysis or the checks change.
-pub const CACHE_VERSION: u32 = 1;
-
-/// Decoding cached numbers for a chain's units.
-type Decode<T> = dyn Fn(&[f64], &[String]) -> Option<T>;
-
-/// One run: its cache key, its chain's checked units, the run.
-struct Job<'a, T> {
+/// One run: its store key, its chain's checked units, the waveform
+/// columns the analysis reads, the run.
+struct Job<'a> {
     key: String,
     names: Vec<String>,
-    run: Box<dyn FnOnce() -> Result<T, String> + Send + 'a>,
+    cols: Vec<String>,
+    run: Box<dyn FnOnce() -> Result<(Outcome, Table), String> + Send + 'a>,
 }
 
-/// Run `jobs` through `cache` (`enc`/`dec` its numbers), [`WORKERS`] at a
-/// time, each batch stored as it ends: a stopped run resumes from there.
-fn through<'a, T: Send>(
-    cache: &mut Cache,
-    jobs: Vec<Job<'a, T>>,
-    enc: &dyn Fn(&T) -> Vec<f64>,
-    dec: &Decode<T>,
-) -> Result<Vec<T>, String> {
-    let mut out: Vec<Option<T>> = Vec::new();
+/// Run `jobs` through the run store `dir`, [`WORKERS`] at a time, each
+/// batch stored as it ends: a stopped test resumes from there. The
+/// analysis runs on what comes back, stored or new.
+fn through(dir: &Path, jobs: Vec<Job<'_>>) -> Result<Vec<(Outcome, Table)>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut out = Vec::new();
     let mut todo = Vec::new();
     for (i, j) in jobs.into_iter().enumerate() {
-        let hit = cache.numbers(&j.key, || Err(String::new()));
-        let hit = hit.ok().and_then(|v| dec(&v, &j.names));
+        let path = dir.join(format!("{}.bin", j.key));
+        let hit = wire::load(&path, &j.names);
         if hit.is_none() {
-            todo.push((i, j.key, j.run));
+            todo.push((i, path, j.cols, j.run));
         }
         out.push(hit);
     }
@@ -147,8 +145,9 @@ fn through<'a, T: Send>(
         if batch.is_empty() {
             break;
         }
-        let (keys, runs): (Vec<_>, Vec<_>) = batch.into_iter().map(|(i, k, r)| ((i, k), r)).unzip();
-        let done: Vec<Result<T, String>> = std::thread::scope(|s| {
+        let (meta, runs): (Vec<_>, Vec<_>) =
+            batch.into_iter().map(|(i, p, c, r)| ((i, p, c), r)).unzip();
+        let done: Vec<Result<(Outcome, Table), String>> = std::thread::scope(|s| {
             let hs: Vec<_> = runs
                 .into_iter()
                 .map(|f| s.spawn(recant_meter::carry(f)))
@@ -157,31 +156,28 @@ fn through<'a, T: Send>(
                 .map(|h| h.join().expect("a run thread"))
                 .collect()
         });
-        for ((i, k), r) in keys.into_iter().zip(done) {
-            let x = r?;
-            cache.numbers(&k, || Ok(enc(&x)))?;
-            out[i] = Some(x);
+        for ((i, path, cols), r) in meta.into_iter().zip(done) {
+            let (o, tab) = r?;
+            wire::save(&path, &wire::encode(&o, &tab, &cols)?)?;
+            let kept: Table = cols
+                .iter()
+                .filter_map(|c| tab.get_key_value(c))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            out[i] = Some((o, kept));
         }
     }
     Ok(out.into_iter().map(|x| x.expect("every job ran")).collect())
 }
 
 /// The block job of pattern `p`.
-fn block_job<'a>(
-    b: &'a Bench,
-    t: &'a Timing,
-    w: &'a Wiring,
-    p: Pattern,
-) -> Job<'a, (Outcome, Vec<BlockCycle>)> {
+fn block_job<'a>(b: &'a Bench, t: &'a Timing, w: &'a Wiring, p: Pattern) -> Job<'a> {
     let chain = px::chain(&p.waves(BLOCK_WAVES));
     let body = cr::deck(&chain, &b.setup.pair, t, Some(w));
     Job {
-        key: format!(
-            "bank-cosim {CACHE_VERSION} block {} {:016x}",
-            p.name(),
-            fingerprint(&body)
-        ),
+        key: wire::key("block", p.name(), &body),
         names: cr::unit_names(&chain),
+        cols: ["time", "v(ph3)", "i(vph3)"].map(String::from).to_vec(),
         run: Box::new(move || {
             chain.check()?;
             let pair = &b.setup.pair;
@@ -201,15 +197,12 @@ fn block_job<'a>(
                 &v,
             )?;
             s2lal_checks::rails(&tab, t, n)?;
-            Ok((
-                cr::check(&tab, t, &chain, &built)?,
-                bc::block_cycles(&tab, t, n)?,
-            ))
+            Ok((cr::check(&tab, t, &chain, &built)?, tab))
         }),
     }
 }
 
-/// The co-simulation job of pattern `p` with `drive`.
+/// The co-simulation job of pattern `p` over `waves` waves with `drive`.
 #[allow(clippy::too_many_arguments)]
 fn cosim_job<'a>(
     b: &'a Bench,
@@ -217,22 +210,21 @@ fn cosim_job<'a>(
     w: &'a Wiring,
     d: &'a Design,
     s: &'a Split,
-    p: Pattern,
+    (p, waves): (Pattern, usize),
     drive: &Drive,
     model: bool,
-) -> Result<Job<'a, (Outcome, Vec<CoCycle>)>, String> {
-    let chain = px::chain(&p.waves(COSIM_WAVES));
+) -> Result<Job<'a>, String> {
+    let chain = px::chain(&p.waves(waves));
     let pair = &b.setup.pair;
     let body = bc::deck(&cr::deck(&chain, pair, t, Some(w)), d, s, drive, t)?;
-    let drive = drive.clone();
     let tag = if model { "feed-forward" } else { "locked" };
+    let mut cols = vec!["time".to_string()];
+    cols.extend(bc::vectors(d, s));
+    cols.push("i(vph3)".into());
     Ok(Job {
-        key: format!(
-            "bank-cosim {CACHE_VERSION} cosim {} {tag} {:016x}",
-            p.name(),
-            fingerprint(&body)
-        ),
+        key: wire::key("cosim", &format!("{} {tag} {waves}", p.name()), &body),
         names: cr::unit_names(&chain),
+        cols,
         run: Box::new(move || {
             let built = chain.build(pair, Some(w));
             let n = chain.waves();
@@ -251,25 +243,25 @@ fn cosim_job<'a>(
                 tmax,
                 &v,
             )?;
-            Ok((
-                cr::check(&tab, t, &chain, &built)?,
-                bc::cosim_cycles(&tab, t, d, s, &drive, n)?,
-            ))
+            Ok((cr::check(&tab, t, &chain, &built)?, tab))
         }),
     })
 }
 
 /// Measure pick `i` (0: 10 MHz, 1: 1 MHz) with the tools at `tools`,
-/// through the run cache `cache`: every pattern on the target wave, then
-/// the co-simulations `cosims` (pattern, #18's feed-forward drive).
+/// through the run store `dir`: every pattern on the target wave, then the
+/// co-simulations `cosims` (pattern, #18's feed-forward drive) over
+/// `waves` pattern waves.
 pub fn measure(
     tools: &Path,
-    cache: &mut Cache,
+    dir: &Path,
     i: usize,
     cosims: &[(Pattern, bool)],
+    waves: usize,
 ) -> Result<PickRun, String> {
     let pk = px::PICKS[i];
-    let b = vf::bench(tools, cache, pk.flavor, Cond::TYPICAL)?;
+    let mut cache = Cache::open(Some(dir.join("bench.tsv")))?;
+    let b = vf::bench(tools, &mut cache, pk.flavor, Cond::TYPICAL)?;
     let w = wiring(Quantile::Median)?;
     let t = bc::timing(&pk);
     let stage = Stage::of_data()?;
@@ -281,16 +273,18 @@ pub fn measure(
         .iter()
         .map(|&p| block_job(&b, &t, &w, p))
         .collect();
-    let runs = through(cache, jobs, &|x| wire::block(&x.0, &x.1), &wire::unblock)?;
-    let blocks: Vec<Block> = Pattern::ALL
+    let blocks = Pattern::ALL
         .iter()
-        .zip(runs)
-        .map(|(&pattern, (outcome, cycles))| Block {
-            pattern,
-            outcome,
-            cycles,
+        .zip(through(dir, jobs)?)
+        .map(|(&pattern, (outcome, tab))| {
+            let cycles = bc::block_cycles(&tab, &t, BLOCK_WAVES + 1)?;
+            Ok(Block {
+                pattern,
+                outcome,
+                cycles,
+            })
         })
-        .collect();
+        .collect::<Result<Vec<_>, String>>()?;
     let mean = |p: Pattern| -> Vec<Cx> {
         let blk = blocks
             .iter()
@@ -313,23 +307,23 @@ pub fn measure(
     let jobs = cosims
         .iter()
         .zip(&drives)
-        .map(|(&(p, model), dr)| cosim_job(&b, &t, &w, &d, &split, p, dr, model))
+        .map(|(&(p, model), dr)| cosim_job(&b, &t, &w, &d, &split, (p, waves), dr, model))
         .collect::<Result<Vec<_>, _>>()?;
-    let runs = through(cache, jobs, &|x| wire::cosim(&x.0, &x.1), &wire::uncosim)?;
     let cosims = cosims
         .iter()
         .zip(drives)
-        .zip(runs)
-        .map(
-            |((&(pattern, model_drive), drive), (outcome, cycles))| Cosim {
+        .zip(through(dir, jobs)?)
+        .map(|((&(pattern, model_drive), drive), (outcome, tab))| {
+            let cycles = bc::cosim_cycles(&tab, &t, &d, &split, &drive, waves + 1)?;
+            Ok(Cosim {
                 pattern,
                 model_drive,
                 drive,
                 outcome,
                 cycles,
-            },
-        )
-        .collect();
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(PickRun {
         design: d,
         stage,
@@ -372,12 +366,41 @@ impl Eta {
         }
     }
 
-    /// The account of co-simulated cycles (per-cycle means).
+    /// The account of co-simulated cycles (per-cycle means): the one-phase
+    /// bound, every joule the block does not give back on the bank's rail
+    /// counted as the sustainer's to replace.
     pub fn of_cosim(d: &Design, c: &[CoCycle]) -> Eta {
         let n = c.len() as f64;
         let m = |f: &dyn Fn(&CoCycle) -> f64| c.iter().map(f).sum::<f64>() / n;
         Eta::of(d, m(&|x| x.res), m(&|x| x.delivered), m(&|x| x.recovered))
     }
+
+    /// The balanced-rail estimate: the block's net energy on the bank's
+    /// rail replaced by its delivered energy times `ratio`, its net over
+    /// delivered energy on all eight clocks ([`clock_ratio`]): what a rail
+    /// keeps when every phase is banked alike and the energy one rail
+    /// passes on comes back on the others. The R–C part is kept as run.
+    pub fn balanced(d: &Design, c: &[CoCycle], ratio: f64) -> Eta {
+        let n = c.len() as f64;
+        let m = |f: &dyn Fn(&CoCycle) -> f64| c.iter().map(f).sum::<f64>() / n;
+        let (del, rec, bd) = (m(&|x| x.delivered), m(&|x| x.recovered), m(&|x| x.block.0));
+        let net = (del - rec) - (bd - m(&|x| x.block.1)) + bd * ratio;
+        Eta::of(d, m(&|x| x.res), del, del - net)
+    }
+}
+
+/// Net over delivered energy of a chain run's clocks: all eight
+/// (`clocks`), the energy one rail passes to another cancelling.
+pub fn clock_ratio(o: &Outcome) -> f64 {
+    o.clocks.net() / o.clocks.delivered
+}
+
+/// Net over delivered energy of the block on the bank's rail alone.
+pub fn rail_ratio(c: &[CoCycle]) -> f64 {
+    let (d, r) = c
+        .iter()
+        .fold((0.0, 0.0), |a, x| (a.0 + x.block.0, a.1 + x.block.1));
+    (d - r) / d
 }
 
 /// #18's model at its own R–C rail: its account and its largest wave and
@@ -446,7 +469,7 @@ pub struct Feed {
 /// ballast on the base load (none: a constant base); the bank trimmed for
 /// the base loads.
 pub fn feed(i: usize, stage: &Stage, base: &[f64], c: &[f64], c_ref: f64, scale: f64) -> Feed {
-    let n = bank_report_cycles();
+    let n = crate::bank_report::CYCLES;
     let base: Vec<f64> = base.iter().cycle().take(n).copied().collect();
     let ballast = (base.iter().any(|x| *x != base[0])).then_some(BALLAST);
     let plan = Ballast::plan(ballast, &base, stage, bank::PICKS[i].vdd);
@@ -488,11 +511,6 @@ pub fn feed(i: usize, stage: &Stage, base: &[f64], c: &[f64], c_ref: f64, scale:
     }
 }
 
-/// Cycles of a lock-model run: #18's report's (four controller updates).
-pub fn bank_report_cycles() -> usize {
-    crate::bank_report::CYCLES
-}
-
 /// #18's worst-case class trace at the high end (cheapest and dearest
 /// class in turn), as stage capacitances per cycle.
 pub fn alternating_base(stage: &Stage) -> Result<Vec<f64>, String> {
@@ -520,4 +538,29 @@ pub fn open_loop(d: &Design, s: &Split, mean: &[Cx]) -> Vec<(usize, f64, f64, f6
             (k, r.abs() - 1.0, r.arg().to_degrees(), dj)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eta_by_hand() {
+        // one bank, literal energies: clock loss = motional + driver loss on
+        // (motional + net load) + controller
+        let stage = Stage::of_data().unwrap();
+        let d = design(1, &stage);
+        let (res, del, rec) = (6.0e-14, 4.4e-12, 4.1e-12);
+        let e = Eta::of(&d, res, del, rec);
+        let ctl = SUSTAINER.controller.per_update(5) / 4096.0;
+        let ct_v2 = (d.c0() + 20e-12) * 0.36;
+        for (k, eff) in [0.5, 0.8].into_iter().enumerate() {
+            let loss = res + (1.0 / eff - 1.0) * (res + 3.0e-13) + ctl;
+            assert!((e.eta[k] - (1.0 - loss / ct_v2)).abs() < 1e-12, "{e:?}");
+            assert!((e.per_delivered[k] - loss / del).abs() < 1e-12, "{e:?}");
+        }
+        // a load that gives everything back costs only the motional part
+        let lossless = Eta::of(&d, res, del, del);
+        assert!(lossless.eta[0] > e.eta[0] && lossless.eta[1] > e.eta[1]);
+    }
 }

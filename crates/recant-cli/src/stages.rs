@@ -11,7 +11,7 @@ use recant_backend::{Compiled, compile};
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::trace::step_pc;
 use recant_mir::interp::{Stop, run as interp};
-use recant_mir::ir::{Dir, Module};
+use recant_mir::ir::{Dir, Instr, Module};
 use recant_mir::{lower::lower, wf};
 use recant_syntax::diag::Diagnostic;
 use recant_syntax::render::human_all;
@@ -73,12 +73,13 @@ pub fn build(c: &wf::Checked) -> Result<Compiled, Exit> {
 }
 
 /// The start store of a run: the given one, which must have one word per
-/// variable, or all 0.
+/// variable (and, for a program that uses the data memory, may go on with
+/// the memory's words: `--store W,W m W,W`), or all 0.
 pub fn start(m: &Module, o: &RunOpts) -> Result<Vec<u32>, Exit> {
     let n = m.vars.len();
     match &o.store {
         None => Ok(vec![0; n]),
-        Some(s) if s.len() == n => Ok(s.clone()),
+        Some(s) if s.len() == n || (s.len() > n && uses_memory(m)) => Ok(s.clone()),
         Some(s) => Err(fail(
             Exit::Usage,
             format!(
@@ -88,6 +89,15 @@ pub fn start(m: &Module, o: &RunOpts) -> Result<Vec<u32>, Exit> {
             ),
         )),
     }
+}
+
+/// Does any procedure of `m` exchange or xor with the data memory?
+fn uses_memory(m: &Module) -> bool {
+    m.procs.iter().chain([&m.main]).any(|p| {
+        p.blocks
+            .iter()
+            .any(|b| b.body.iter().any(|i| matches!(i, Instr::Mem { .. })))
+    })
 }
 
 /// Write `text` to stdout; a closed or failing stdout is [`Exit::Io`].

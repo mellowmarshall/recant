@@ -1,4 +1,4 @@
-//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
+//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
 //!
 //! Runs the S2LAL slice-1 checks and the energy-vs-ramp sweep of issue #88
 //! (see `recant_spice::s2lal_sweep`), one ngspice run at a time, and writes
@@ -15,7 +15,14 @@
 //! candidates of those clocks from a cache holding the whole grid (add
 //! `nocswap` to leave the CSWAP out: provisional picks). Each process
 //! writes its own cache; join them, then run once without SEL (or with
-//! `report`: from the cache only, simulating nothing) for the report. `--point`
+//! `report`: from the cache only, simulating nothing) for the report.
+//! `--ring` runs the 2LAL retention ring of issue #274
+//! (`recant_spice::lal2_ring`) at the retention pick read from the Vdd ×
+//! flavor cache VF_CACHE.tsv (not written), keeps its runs in CACHE.tsv
+//! and writes `recant_spice::lal2_ring_report`, then the helper-clamp
+//! generators at the picks (`recant_spice::lal2_clampgen_report`); it
+//! fails unless the ring holds at every corner and temperature and every
+//! generator run finishes. `--point`
 //! runs one cell and prints its result. Needs the tools of
 //! `scripts/spice/setup.sh` (`RECANT_TOOLS`, default in
 //! `config/tools-dir`). Exits 1 if a check fails.
@@ -33,9 +40,11 @@ use recant_spice::s2lal_load::Fanout;
 use recant_spice::s2lal_report;
 use recant_spice::s2lal_sweep::{self, Bench};
 use recant_spice::vdd_flavor_candidates::{self, Selection};
-use recant_spice::{lal2_report, lal2_sweep, vdd_flavor_report};
+use recant_spice::{
+    lal2_clampgen_report, lal2_report, lal2_ring_report, lal2_sweep, vdd_flavor_report,
+};
 
-const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
+const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -45,6 +54,7 @@ fn main() -> ExitCode {
         Some("--vdd-flavor") if (3..=4).contains(&args.len()) => {
             vdd_flavor(&args[1], &args[2], args.get(3))
         }
+        Some("--ring") if args.len() == 4 => ring(&args[1], &args[2], &args[3]),
         Some(p) if !p.starts_with('-') && args.len() <= 2 => report(p, args.get(1)),
         _ => {
             eprintln!("{USAGE}");
@@ -158,6 +168,19 @@ fn vdd_flavor(path: &str, cache: &str, sel: Option<&String>) -> Result<bool, Str
     }
     std::fs::write(path, vdd_flavor_report::render(&r)).map_err(|e| format!("{path}: {e}"))?;
     Ok(vdd_flavor_report::picked(&r))
+}
+
+fn ring(path: &str, vf: &str, cache: &str) -> Result<bool, String> {
+    let mut v = Cache::open(Some(PathBuf::from(vf)))?;
+    let mut c = Cache::open(Some(PathBuf::from(cache)))?;
+    let log = |line: &str| eprintln!("{line}");
+    let tools = asap7::tools_dir();
+    let r = lal2_ring_report::picks(&tools, &mut v, &log)?;
+    let ring = lal2_ring_report::run_all(&tools, &r, &mut c, &log)?;
+    let gens = lal2_clampgen_report::run_all(&tools, &r, &mut c, &log)?;
+    let text = lal2_ring_report::render(&ring) + &lal2_clampgen_report::render(&r, &gens);
+    std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
+    Ok(ring.holds_everywhere() && gens.iter().all(|g| g.generator.is_some()))
 }
 
 fn report(path: &str, cache: Option<&String>) -> Result<bool, String> {

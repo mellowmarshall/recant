@@ -1,19 +1,16 @@
 //! The device sections of the Vdd × flavor report (issue #16,
 //! [`crate::vdd_flavor_report`]): the calibration each flavor ran with,
-//! the T-gate conduction rule, the RC chains and the harmonic check at
-//! the picks.
+//! the T-gate conduction rule and the RC chains (the harmonic-clock
+//! margins at the picks are [`crate::vdd_flavor_harmonic`]'s).
 
 use std::fmt::Write;
 
 use crate::asap7::Flavor;
-use crate::clocks::Timing;
-use crate::lal2_report::{aj, header, ns};
+use crate::lal2_report::{header, ns};
 use crate::tgate_sweep::VDDS;
 use crate::vdd_flavor::{CHAIN_CONDS, CHAIN_RAMPS, Cond, FLAVORS};
-use crate::vdd_flavor_candidates::{HARMONIC_CONDS, HARMONIC_ORDER, harmonic as harmonic_clock};
 use crate::vdd_flavor_chain::{self as chain, Chain};
-use crate::vdd_flavor_pick::{self as pick, DATAPATH_CELLS, PICK_RAMPS};
-use crate::vdd_flavor_report::{both_at, grid, mhz};
+use crate::vdd_flavor_report::{grid, mhz};
 use crate::vdd_flavor_results::Results;
 
 /// The largest difference (V) between a flavor's corner-fitted shift and
@@ -176,53 +173,4 @@ pub fn chains(out: &mut String, r: &Results) {
         }
         out.push('\n');
     }
-}
-
-/// The harmonic check at the datapath picks.
-pub fn harmonic(out: &mut String, r: &Results) {
-    let _ = writeln!(
-        out,
-        "## Harmonic-clock check at the picks\n\nThe datapath picks (provisional where the CSWAP runs are not complete) run once with the harmonic clock of #269 (plain bank, N = {HARMONIC_ORDER}) in place of the trapezoid, at {}. A check only: the rule and every other table use the trapezoid, and the harmonic waveform loss is #269's. Entry: energy per operation (aJ) / margin used, `window / whole run`.\n",
-        HARMONIC_CONDS.map(|c| c.label()).join(" and ")
-    );
-    header(
-        out,
-        &[
-            "clock",
-            "pick",
-            "cell",
-            "condition",
-            "trapezoid",
-            "harmonic",
-        ]
-        .map(String::from),
-    );
-    for ramp in PICK_RAMPS {
-        let Some(p) = pick::datapath(r, ramp).or(pick::provisional(r, ramp)) else {
-            continue;
-        };
-        for &cell in &DATAPATH_CELLS[..3] {
-            for c in HARMONIC_CONDS {
-                let entry = |t: &Timing| {
-                    let e = r
-                        .run_with(cell, p.flavor, c, t)
-                        .and_then(|x| x.outcome.as_ref())
-                        .map_or("—".into(), |o| aj(o.per_op()));
-                    format!("{e} / {}", both_at(r, &[cell], &[c], p.flavor, t))
-                };
-                let _ = writeln!(
-                    out,
-                    "| {} | {} {:.2} V | {} | {} | {} | {} |",
-                    mhz(ramp),
-                    p.flavor.lib(),
-                    p.vdd,
-                    cell.name(),
-                    c.label(),
-                    entry(&Timing::new(p.vdd, ramp)),
-                    entry(&harmonic_clock(p.vdd, ramp))
-                );
-            }
-        }
-    }
-    out.push('\n');
 }

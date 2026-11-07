@@ -1,0 +1,216 @@
+//! A block's head and tail ([`super::ProcCode::block`]): the
+//! branch/come-from pair of each of its labels that does not fall
+//! through, the condition code of a two-way link and its far forms
+//! ([`super`]'s module docs, [`crate::far`]).
+
+use super::ProcCode;
+use crate::far::{self, Hop};
+use crate::op::{Op, inverse};
+use crate::regs::{LINK_WORDS, link, stack};
+use crate::rules::flows::FlowInst;
+use crate::spill::V;
+use crate::{At, Error, Target};
+use recant_mir::ir::{Block, Expr, Fork, Label, Link, Value};
+
+/// How a two-way link uses its labels: the label that branches (or jumps
+/// to the `CBNZ`), whether `X` is the negated condition, and the label that
+/// needs a separate `BRA`/`CBRA` (neither label falls through).
+struct Plan {
+    jump: Label,
+    negate: bool,
+    other: Option<Label>,
+}
+
+impl<'a> ProcCode<'a> {
+    /// The instance that carries label `l` (which does not fall through),
+    /// with the piece at its jump and the piece at its landing.
+    fn pair(&mut self, l: Label) -> (FlowInst, usize, usize) {
+        let cond = self.layout.cond();
+        let (s, t) = (self.asm('s', l), self.asm('t', l));
+        let near = |name| FlowInst::of(name, vec![cond], vec![s.clone(), t.clone()], 0);
+        let (to, from): (&'a Block, _) = (self.at(self.graph.dst[&l]), self.graph.src.get(&l));
+        let (link, entry) = match &to.head {
+            Link::Fork(g) => (g, true),
+            _ => match &from.map(|k| self.at(*k)).expect("a source").tail {
+                Link::Fork(f) => (f, false),
+                _ => return (FlowInst::of("jump", vec![], vec![s, t], 0), 0, 1),
+            },
+        };
+        let plan = self.plan(link.labels);
+        let js = self.asm('s', plan.jump);
+        if self.ask.far(&js) {
+            let other = plan.other.map(|o| (self.asm('s', o), self.asm('t', o)));
+            let f = far::inst(cond, &self.hop(plan.jump), other, entry);
+            return match (l == plan.jump, entry) {
+                (true, _) => (f, 0, 1),
+                (false, false) => (f, 0, 2),
+                (false, true) => (f, 2, 1),
+            };
+        }
+        match (l == plan.jump, entry) {
+            (true, false) => (near("cond-jump"), 0, 1),
+            (true, true) => (near("cond-entry"), 0, 1),
+            (false, _) => (FlowInst::of("jump", vec![], vec![s, t], 0), 0, 1),
+        }
+    }
+
+    fn asm(&self, kind: char, l: Label) -> String {
+        self.target.link(kind, l)
+    }
+
+    /// The asm labels of `l` in the far form.
+    fn hop(&self, l: Label) -> Hop {
+        let a = |kind| self.asm(kind, l);
+        Hop {
+            s: a('s'),
+            t: a('t'),
+            n: a('n'),
+            h: a('h'),
+            k: a('k'),
+            f: a('f'),
+        }
+    }
+
+    fn falls(&self, l: Label) -> bool {
+        match (self.graph.src.get(&l), self.graph.dst.get(&l)) {
+            (Some(s), Some(d)) => *d == s + 1,
+            _ => false,
+        }
+    }
+
+    /// The plan of a conditional jump or entry with these labels.
+    fn plan(&self, labels: [Label; 2]) -> Plan {
+        let [l1, l2] = labels;
+        match (self.falls(l1), self.falls(l2)) {
+            (_, true) => Plan {
+                jump: l1,
+                negate: false,
+                other: None,
+            },
+            (true, false) => Plan {
+                jump: l2,
+                negate: true,
+                other: None,
+            },
+            (false, false) => Plan {
+                jump: l1,
+                negate: false,
+                other: Some(l2),
+            },
+        }
+    }
+
+    /// The code that computes `X` (the condition of `f`, negated as `plan`
+    /// says) into the condition register, reading `f`'s values from their
+    /// variables' homes.
+    fn cond_code(&mut self, f: &Fork, plan: &Plan) -> Result<Vec<Op>, Error> {
+        let x = match plan.negate {
+            true => Expr::Not(Box::new(f.cond.clone())),
+            false => f.cond.clone(),
+        };
+        let vals = f.values.clone();
+        let reg = move |v: Value| V::Var(vals.iter().position(|w| *w == v).unwrap_or(0));
+        self.select(&reg, |s| s.xor_into(V::Cond, &x))
+    }
+
+    pub(super) fn head(&mut self, head: &Link) -> Result<(), Error> {
+        self.slots = head.values().to_vec();
+        let (lk, sp) = (link(), stack());
+        match head {
+            Link::Ends(_) if self.target == Target::Main => {
+                // the stack starts past the frame (regs)
+                if self.layout.stack_start() > 0 {
+                    let f = self.layout.stack_start();
+                    self.flow(FlowInst::of("main-start", vec![sp], vec![], f), 0)?;
+                }
+            }
+            Link::Ends(_) => {
+                let entry = vec![self.target.entry()];
+                let f = match self.calls() {
+                    true => FlowInst::of("entry-save", vec![lk, sp], entry, LINK_WORDS),
+                    false => FlowInst::of("entry", vec![lk], entry, 0),
+                };
+                self.flow(f, 0)?;
+            }
+            Link::Jump(l, _) => {
+                if !self.falls(*l) {
+                    let (f, _, at) = self.pair(*l);
+                    self.flow(f, at)?;
+                }
+                if let Link::Fork(f) = &self.at(self.graph.src[l]).tail {
+                    let plan = self.plan(f.labels);
+                    let code = self.cond_code(f, &plan)?;
+                    self.step(At::Head, &inverse(&code))?;
+                }
+            }
+            Link::Fork(g) => {
+                let plan = self.plan(g.labels);
+                let (t, s) = (self.asm('t', plan.jump), self.asm('s', plan.jump));
+                let code = self.cond_code(g, &plan)?;
+                if !self.ask.far(&s) {
+                    if let Some(o) = plan.other {
+                        let (f, _, at) = self.pair(o);
+                        self.flow(f, at)?;
+                    }
+                    self.shorts.push((s, t));
+                }
+                let (f, _, at) = self.pair(plan.jump);
+                self.flow(f, at)?;
+                self.step(At::Head, &inverse(&code))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn tail(&mut self, tail: &Link) -> Result<(), Error> {
+        self.in_order(tail.values())?;
+        let (lk, sp) = (link(), stack());
+        match tail {
+            Link::Ends(_) if self.target == Target::Main => {
+                let exit = vec![Target::Main.exit()];
+                let f = match self.layout.stack_start() {
+                    0 => FlowInst::of("main-halt", vec![], exit, 0),
+                    f => FlowInst::of("main-end", vec![sp], exit, f),
+                };
+                self.flow(f, 0)?;
+            }
+            Link::Ends(_) => {
+                let (entry, exit) = (self.target.entry(), self.target.exit());
+                self.links.push((exit.clone(), entry.clone()));
+                let labels = vec![exit, entry];
+                let f = match self.calls() {
+                    true => FlowInst::of("exit-save", vec![lk, sp], labels, LINK_WORDS),
+                    false => FlowInst::of("exit", vec![lk], labels, 0),
+                };
+                self.flow(f, 0)?;
+            }
+            Link::Jump(l, _) => {
+                if let Link::Fork(g) = &self.at(self.graph.dst[l]).head {
+                    let plan = self.plan(g.labels);
+                    let code = self.cond_code(g, &plan)?;
+                    self.step(At::Tail, &code)?;
+                }
+                if !self.falls(*l) {
+                    let (f, at, _) = self.pair(*l);
+                    self.flow(f, at)?;
+                }
+            }
+            Link::Fork(f) => {
+                let plan = self.plan(f.labels);
+                let code = self.cond_code(f, &plan)?;
+                self.step(At::Tail, &code)?;
+                let (s, t) = (self.asm('s', plan.jump), self.asm('t', plan.jump));
+                let (f, at, _) = self.pair(plan.jump);
+                self.flow(f, at)?;
+                if !self.ask.far(&s) {
+                    self.shorts.push((s, t));
+                    if let Some(o) = plan.other {
+                        let (f, at, _) = self.pair(o);
+                        self.flow(f, at)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}

@@ -40,6 +40,8 @@ struct Key {
 struct Code {
     /// Its operations' asm lines.
     lines: String,
+    /// Their instructions ([`super::out::measure`]).
+    len: u32,
     /// Their rule instances.
     insts: Vec<Inst>,
     /// Its temporary slots.
@@ -94,7 +96,7 @@ impl ProcCode<'_> {
             }
         };
         self.temp_slots = self.temp_slots.max(code.slots);
-        self.put(At::Stmt(j), &code.lines, code.insts.clone());
+        self.put(At::Stmt(j), (&code.lines, code.len), &code.insts);
         self.slots[d] = dst;
         Ok(())
     }
@@ -106,8 +108,11 @@ impl ProcCode<'_> {
         let ops = self.select(&reg, |s| s.update(op, V::Var(d), e));
         let slots = std::mem::replace(&mut self.temp_slots, before);
         let insts: Vec<Inst> = ops?.iter().map(|o| o.inst()).collect();
+        let lines = op::lines(&insts);
+        let (_, len) = super::out::measure(&lines)?;
         Ok(Code {
-            lines: op::lines(&insts),
+            lines,
+            len,
             insts,
             slots,
         })

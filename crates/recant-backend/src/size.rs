@@ -59,10 +59,11 @@
 //!   than their field reaches. The immediates the selection emits are typed
 //!   to their fields ([`crate::op`]).
 
+mod pass;
 mod target;
 
 use crate::far::Far;
-use crate::flow::ProcCode;
+use crate::flow::{Graph, ProcCode};
 use crate::long;
 use crate::regs::Layout;
 use crate::{Error, Target, callees, compile};
@@ -136,7 +137,8 @@ impl Sizes {
         let none = Far::new();
         let mut slots = Vec::new();
         for (t, code) in &targets {
-            let mut pc = ProcCode::new(code, *t, zero, (&none, long::NONE));
+            let graph = Graph::of(code);
+            let mut pc = ProcCode::counting(code, &graph, *t, zero, (&none, long::NONE));
             let s: Result<Vec<u32>, Error> = (0..pc.order().len())
                 .map(|k| pc.block(k).map(|e| e.slots))
                 .collect();

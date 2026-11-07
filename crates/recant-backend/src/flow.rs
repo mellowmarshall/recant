@@ -35,45 +35,33 @@
 //! ([`crate::far`]).
 
 use crate::emitted::{Ask, Emitted};
-use crate::far::{self, Far, Hop};
+use crate::far::Far;
 use crate::long::{self, Long};
-use crate::op::{self, Op, inverse};
-use crate::regs::{LINK_WORDS, Layout, link, stack};
+use crate::op::{self, Op};
+use crate::regs::{Layout, link};
 use crate::rules::{Inst, flows::FlowInst};
 use crate::select::{Mode, Sel};
 use crate::spill::{V, assign};
 use crate::{At, Error, FlowStep, Step, Target};
-use recant_mir::ir::{Block, Expr, Fork, Instr, Label, Link, Proc, Value};
+use out::Out;
+use recant_mir::ir::{Block, Instr, Label, Link, Proc, Value};
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fmt::Write;
+mod link;
+mod out;
 mod stmt;
-
-/// How a two-way link uses its labels: the label that branches (or jumps
-/// to the `CBNZ`), whether `X` is the negated condition, and the label that
-/// needs a separate `BRA`/`CBRA` (neither label falls through).
-struct Plan {
-    jump: Label,
-    negate: bool,
-    other: Option<Label>,
-}
 
 /// The code of one procedure.
 pub struct ProcCode<'a> {
     prefix: String,
     target: Target,
-    blocks: Vec<&'a Block>,
-    /// The R-MIR index of each block, in emission order.
-    order: Vec<usize>,
-    /// The calls before each block, in emission order.
-    sites_before: Vec<usize>,
-    src: HashMap<Label, usize>,
-    dst: HashMap<Label, usize>,
+    p: &'a Proc,
+    graph: Cow<'a, Graph>,
     layout: Layout,
     /// The temporary slots used so far.
     temp_slots: u32,
-    calls: bool,
     sites: usize,
-    out: String,
+    out: Out,
     links: Vec<(String, String)>,
     /// The labels emitted in the far form ([`crate::far`]) and the long
     /// call sites ([`crate::long`]), each read recorded.
@@ -84,8 +72,67 @@ pub struct ProcCode<'a> {
     slots: Vec<Value>,
     /// The R-MIR index of the block being emitted.
     block: usize,
-    steps: Vec<Step>,
-    flows: Vec<FlowStep>,
+}
+
+/// How a procedure's blocks are joined: their emission order, the block
+/// at each end of every label, and the calls before each block. It is a
+/// function of the blocks' heads' and tails' kinds and labels and of each
+/// block's number of calls only, so a recount (`crate::size`) whose blocks
+/// keep these shares it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Graph {
+    /// The R-MIR index of each block, in emission order.
+    order: Vec<usize>,
+    /// The emission position of each block, by R-MIR index.
+    pos: Vec<usize>,
+    /// The calls before each block, in emission order (one more entry:
+    /// all the calls).
+    sites_before: Vec<usize>,
+    /// The emission position of the block each label jumps from.
+    src: HashMap<Label, usize>,
+    /// The emission position of the block each label lands on.
+    dst: HashMap<Label, usize>,
+}
+
+impl Graph {
+    /// The graph of `p`.
+    pub fn of(p: &Proc) -> Graph {
+        let order = emission_order(p);
+        let mut pos = vec![0; order.len()];
+        let (mut src, mut dst) = (HashMap::new(), HashMap::new());
+        let mut sites_before = vec![0];
+        for (k, b) in order.iter().map(|b| &p.blocks[*b]).enumerate() {
+            pos[order[k]] = k;
+            src.extend(b.tail.labels().iter().map(|l| (*l, k)));
+            dst.extend(b.head.labels().iter().map(|l| (*l, k)));
+            let calls = b.body.iter().filter(|i| matches!(i, Instr::Call { .. }));
+            sites_before.push(sites_before[k] + calls.count());
+        }
+        Graph {
+            order,
+            pos,
+            sites_before,
+            src,
+            dst,
+        }
+    }
+
+    /// The R-MIR index of each block, in emission order.
+    pub fn order(&self) -> &[usize] {
+        &self.order
+    }
+
+    /// The emission position of the block with R-MIR index `b`.
+    pub fn pos(&self, b: usize) -> usize {
+        self.pos[b]
+    }
+
+    /// The emission positions of the blocks at the other ends of the
+    /// labels `ls` of a tail (`tail`) or of a head.
+    pub fn ends(&self, ls: &[Label], tail: bool) -> impl Iterator<Item = usize> {
+        let to = if tail { &self.dst } else { &self.src };
+        ls.iter().filter_map(|l| to.get(l).copied())
+    }
 }
 
 /// The R-MIR index of each block of `p` in emission order: the `begin`
@@ -115,7 +162,7 @@ impl<'a> ProcCode<'a> {
     ) -> Result<Emitted, Error> {
         let mut c = ProcCode::new(p, target, layout, far);
         let mut all = Emitted::default();
-        for k in 0..c.order.len() {
+        for k in 0..c.order().len() {
             all.push(c.block(k)?);
         }
         Ok(all)
@@ -126,45 +173,63 @@ impl<'a> ProcCode<'a> {
         p: &'a Proc,
         target: Target,
         layout: Layout,
-        (far, long): (&'a Far, &'a Long),
+        far: (&'a Far, &'a Long),
     ) -> ProcCode<'a> {
-        let order = emission_order(p);
-        let blocks: Vec<&Block> = order.iter().map(|k| &*p.blocks[*k]).collect();
-        let (mut src, mut dst) = (HashMap::new(), HashMap::new());
-        let mut sites_before = vec![0];
-        for (k, b) in blocks.iter().enumerate() {
-            src.extend(b.tail.labels().iter().map(|l| (*l, k)));
-            dst.extend(b.head.labels().iter().map(|l| (*l, k)));
-            let calls = b.body.iter().filter(|i| matches!(i, Instr::Call { .. }));
-            sites_before.push(sites_before[k] + calls.count());
-        }
+        ProcCode::on(p, Cow::Owned(Graph::of(p)), target, layout, far, true)
+    }
+
+    /// The emitter of `p`, whose graph is `graph` ([`Graph::of`]), that
+    /// only counts each block's code ([`Emitted::len`]; issue #185): no
+    /// text, rule instances or flow template instances.
+    pub fn counting(
+        p: &'a Proc,
+        graph: &'a Graph,
+        target: Target,
+        layout: Layout,
+        far: (&'a Far, &'a Long),
+    ) -> ProcCode<'a> {
+        ProcCode::on(p, Cow::Borrowed(graph), target, layout, far, false)
+    }
+
+    fn on(
+        p: &'a Proc,
+        graph: Cow<'a, Graph>,
+        target: Target,
+        layout: Layout,
+        (far, long): (&'a Far, &'a Long),
+        write: bool,
+    ) -> ProcCode<'a> {
         ProcCode {
             prefix: target.prefix(),
             target,
-            blocks,
-            order,
-            calls: sites_before.last().is_some_and(|n| *n > 0),
-            sites_before,
-            src,
-            dst,
+            p,
+            graph,
             layout,
             temp_slots: 0,
             sites: 0,
-            out: String::new(),
+            out: Out::new(write),
             links: Vec::new(),
             ask: Ask::new(far, long),
             calls_out: Vec::new(),
             shorts: Vec::new(),
             slots: Vec::new(),
             block: 0,
-            steps: Vec::new(),
-            flows: Vec::new(),
         }
     }
 
     /// The R-MIR index of each block, in emission order.
     pub fn order(&self) -> &[usize] {
-        &self.order
+        self.graph.order()
+    }
+
+    /// The block at emission position `k`.
+    fn at(&self, k: usize) -> &'a Block {
+        &self.p.blocks[self.graph.order[k]]
+    }
+
+    /// Whether the procedure calls.
+    fn calls(&self) -> bool {
+        self.graph.sites_before.last().is_some_and(|n| *n > 0)
     }
 
     /// The code of the block at emission position `k` alone: what
@@ -173,129 +238,41 @@ impl<'a> ProcCode<'a> {
     /// on its own ([`crate::spill::assign`]), and the call sites before it
     /// are counted from the blocks before it.
     pub fn block(&mut self, k: usize) -> Result<Emitted, Error> {
-        let b = self.blocks[k];
-        self.block = self.order[k];
-        self.sites = self.sites_before[k];
+        let b = self.at(k);
+        self.block = self.graph.order[k];
+        self.sites = self.graph.sites_before[k];
         self.head(&b.head)?;
         // where the block's own code starts (cut points, crate README)
-        _ = writeln!(self.out, "{}:", self.target.body(self.block));
+        let body = self.target.body(self.block);
+        self.out.label(|| body);
         for (j, i) in b.body.iter().enumerate() {
             self.instr(j, i)?;
         }
         self.tail(&b.tail)?;
+        let (len, labels, w) = self.out.take();
         Ok(Emitted {
-            text: std::mem::take(&mut self.out),
+            text: w.text,
+            len,
+            labels,
             links: std::mem::take(&mut self.links),
             calls: std::mem::take(&mut self.calls_out),
             slots: std::mem::take(&mut self.temp_slots),
             shorts: std::mem::take(&mut self.shorts),
-            steps: std::mem::take(&mut self.steps),
-            flows: std::mem::take(&mut self.flows),
+            steps: w.steps,
+            flows: w.flows,
             reads: self.ask.take(),
         })
     }
 
     /// Piece `i` of the flow template instance `f`; the instance is
     /// recorded with its piece 0.
-    fn flow(&mut self, f: FlowInst, i: usize) {
-        self.out += &f.piece(i).unwrap_or_default();
-        if i == 0 {
-            self.flows.push(FlowStep {
-                target: self.target,
-                inst: f,
-            });
-        }
-    }
-
-    /// The instance that carries label `l` (which does not fall through),
-    /// with the piece at its jump and the piece at its landing.
-    fn pair(&mut self, l: Label) -> (FlowInst, usize, usize) {
-        let cond = self.layout.cond();
-        let (s, t) = (self.asm('s', l), self.asm('t', l));
-        let near = |name| FlowInst::of(name, vec![cond], vec![s.clone(), t.clone()], 0);
-        let (to, from): (&'a Block, _) = (self.blocks[self.dst[&l]], self.src.get(&l));
-        let (link, entry) = match &to.head {
-            Link::Fork(g) => (g, true),
-            _ => match &from.map(|k| self.blocks[*k]).expect("a source").tail {
-                Link::Fork(f) => (f, false),
-                _ => return (FlowInst::of("jump", vec![], vec![s, t], 0), 0, 1),
-            },
-        };
-        let plan = self.plan(link.labels);
-        let js = self.asm('s', plan.jump);
-        if self.ask.far(&js) {
-            let other = plan.other.map(|o| (self.asm('s', o), self.asm('t', o)));
-            let f = far::inst(cond, &self.hop(plan.jump), other, entry);
-            return match (l == plan.jump, entry) {
-                (true, _) => (f, 0, 1),
-                (false, false) => (f, 0, 2),
-                (false, true) => (f, 2, 1),
-            };
-        }
-        match (l == plan.jump, entry) {
-            (true, false) => (near("cond-jump"), 0, 1),
-            (true, true) => (near("cond-entry"), 0, 1),
-            (false, _) => (FlowInst::of("jump", vec![], vec![s, t], 0), 0, 1),
-        }
-    }
-
-    fn asm(&self, kind: char, l: Label) -> String {
-        self.target.link(kind, l)
-    }
-
-    /// The asm labels of `l` in the far form.
-    fn hop(&self, l: Label) -> Hop {
-        let a = |kind| self.asm(kind, l);
-        Hop {
-            s: a('s'),
-            t: a('t'),
-            n: a('n'),
-            h: a('h'),
-            k: a('k'),
-            f: a('f'),
-        }
-    }
-
-    fn falls(&self, l: Label) -> bool {
-        match (self.src.get(&l), self.dst.get(&l)) {
-            (Some(s), Some(d)) => *d == s + 1,
-            _ => false,
-        }
-    }
-
-    /// The plan of a conditional jump or entry with these labels.
-    fn plan(&self, labels: [Label; 2]) -> Plan {
-        let [l1, l2] = labels;
-        match (self.falls(l1), self.falls(l2)) {
-            (_, true) => Plan {
-                jump: l1,
-                negate: false,
-                other: None,
-            },
-            (true, false) => Plan {
-                jump: l2,
-                negate: true,
-                other: None,
-            },
-            (false, false) => Plan {
-                jump: l1,
-                negate: false,
-                other: Some(l2),
-            },
-        }
-    }
-
-    /// The code that computes `X` (the condition of `f`, negated as `plan`
-    /// says) into the condition register, reading `f`'s values from their
-    /// variables' homes.
-    fn cond_code(&mut self, f: &Fork, plan: &Plan) -> Result<Vec<Op>, Error> {
-        let x = match plan.negate {
-            true => Expr::Not(Box::new(f.cond.clone())),
-            false => f.cond.clone(),
-        };
-        let vals = f.values.clone();
-        let reg = move |v: Value| V::Var(vals.iter().position(|w| *w == v).unwrap_or(0));
-        self.select(&reg, |s| s.xor_into(V::Cond, &x))
+    fn flow(&mut self, f: FlowInst, i: usize) -> Result<(), Error> {
+        let piece = f.piece(i).unwrap_or_default();
+        let step = (i == 0).then(|| FlowStep {
+            target: self.target,
+            inst: f,
+        });
+        self.out.piece(&piece, step)
     }
 
     /// The code `sel` selects, on PISA-T registers: in
@@ -337,22 +314,29 @@ impl<'a> ProcCode<'a> {
     /// The code of a step at `at` of the block being emitted: its asm
     /// label ([`Target::step`]), then the operations, recorded as rule
     /// instances.
-    fn step(&mut self, at: At, ops: &[Op]) {
+    fn step(&mut self, at: At, ops: &[Op]) -> Result<(), Error> {
         let insts: Vec<_> = ops.iter().map(|o| o.inst()).collect();
-        self.put(at, &op::lines(&insts), insts);
+        let lines = op::lines(&insts);
+        let (_, len) = out::measure(&lines)?;
+        self.put(at, (&lines, len), &insts);
+        Ok(())
     }
 
-    /// A step of the operations whose asm lines are `lines` and rule
-    /// instances `insts` ([`ProcCode::step`]).
-    fn put(&mut self, at: At, lines: &str, insts: Vec<Inst>) {
-        _ = writeln!(self.out, "{}:", self.target.step(self.block, at));
-        self.out += lines;
-        self.steps.push(Step {
-            target: self.target,
-            block: self.block,
-            at,
-            insts,
-        });
+    /// A step of the operations whose asm lines are `lines` (of `len`
+    /// instructions, their extent) and rule instances `insts`
+    /// ([`ProcCode::step`]).
+    fn put(&mut self, at: At, (lines, len): (&str, u32), insts: &[Inst]) {
+        let (target, block) = (self.target, self.block);
+        self.out.step(
+            || target.step(block, at),
+            (lines, len),
+            || Step {
+                target,
+                block,
+                at,
+                insts: insts.to_vec(),
+            },
+        );
     }
 
     /// The register of a live value.
@@ -370,114 +354,13 @@ impl<'a> ProcCode<'a> {
         }
     }
 
-    fn head(&mut self, head: &Link) -> Result<(), Error> {
-        self.slots = head.values().to_vec();
-        let (lk, sp) = (link(), stack());
-        match head {
-            Link::Ends(_) if self.target == Target::Main => {
-                // the stack starts past the frame (regs)
-                if self.layout.stack_start() > 0 {
-                    let f = self.layout.stack_start();
-                    self.flow(FlowInst::of("main-start", vec![sp], vec![], f), 0);
-                }
-            }
-            Link::Ends(_) => {
-                let entry = vec![self.target.entry()];
-                let f = match self.calls {
-                    true => FlowInst::of("entry-save", vec![lk, sp], entry, LINK_WORDS),
-                    false => FlowInst::of("entry", vec![lk], entry, 0),
-                };
-                self.flow(f, 0);
-            }
-            Link::Jump(l, _) => {
-                if !self.falls(*l) {
-                    let (f, _, at) = self.pair(*l);
-                    self.flow(f, at);
-                }
-                if let Link::Fork(f) = &self.blocks[self.src[l]].tail {
-                    let plan = self.plan(f.labels);
-                    let code = self.cond_code(f, &plan)?;
-                    self.step(At::Head, &inverse(&code));
-                }
-            }
-            Link::Fork(g) => {
-                let plan = self.plan(g.labels);
-                let (t, s) = (self.asm('t', plan.jump), self.asm('s', plan.jump));
-                let code = self.cond_code(g, &plan)?;
-                if !self.ask.far(&s) {
-                    if let Some(o) = plan.other {
-                        let (f, _, at) = self.pair(o);
-                        self.flow(f, at);
-                    }
-                    self.shorts.push((s, t));
-                }
-                let (f, _, at) = self.pair(plan.jump);
-                self.flow(f, at);
-                self.step(At::Head, &inverse(&code));
-            }
-        }
-        Ok(())
-    }
-
-    fn tail(&mut self, tail: &Link) -> Result<(), Error> {
-        self.in_order(tail.values())?;
-        let (lk, sp) = (link(), stack());
-        match tail {
-            Link::Ends(_) if self.target == Target::Main => {
-                let exit = vec![Target::Main.exit()];
-                let f = match self.layout.stack_start() {
-                    0 => FlowInst::of("main-halt", vec![], exit, 0),
-                    f => FlowInst::of("main-end", vec![sp], exit, f),
-                };
-                self.flow(f, 0);
-            }
-            Link::Ends(_) => {
-                let (entry, exit) = (self.target.entry(), self.target.exit());
-                self.links.push((exit.clone(), entry.clone()));
-                let labels = vec![exit, entry];
-                let f = match self.calls {
-                    true => FlowInst::of("exit-save", vec![lk, sp], labels, LINK_WORDS),
-                    false => FlowInst::of("exit", vec![lk], labels, 0),
-                };
-                self.flow(f, 0);
-            }
-            Link::Jump(l, _) => {
-                if let Link::Fork(g) = &self.blocks[self.dst[l]].head {
-                    let plan = self.plan(g.labels);
-                    let code = self.cond_code(g, &plan)?;
-                    self.step(At::Tail, &code);
-                }
-                if !self.falls(*l) {
-                    let (f, at, _) = self.pair(*l);
-                    self.flow(f, at);
-                }
-            }
-            Link::Fork(f) => {
-                let plan = self.plan(f.labels);
-                let code = self.cond_code(f, &plan)?;
-                self.step(At::Tail, &code);
-                let (s, t) = (self.asm('s', plan.jump), self.asm('t', plan.jump));
-                let (f, at, _) = self.pair(plan.jump);
-                self.flow(f, at);
-                if !self.ask.far(&s) {
-                    self.shorts.push((s, t));
-                    if let Some(o) = plan.other {
-                        let (f, at, _) = self.pair(o);
-                        self.flow(f, at);
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn instr(&mut self, j: usize, i: &Instr) -> Result<(), Error> {
         match i {
             Instr::Update { op, dst, src, e } => self.update(j, *op, (*dst, *src), e)?,
             Instr::Swap { dst, src } => {
                 let (a, b) = (self.reg(src.0), self.reg(src.1));
                 let code = self.assign(&[Op::Swap(V::Var(a), V::Var(b))])?;
-                self.step(At::Stmt(j), &code);
+                self.step(At::Stmt(j), &code)?;
                 self.slots[a] = dst.0;
                 self.slots[b] = dst.1;
             }
@@ -498,7 +381,7 @@ impl<'a> ProcCode<'a> {
                     self.links.push((callee.exit(), site.clone()));
                 }
                 let labels = [callee.entry(), callee.exit(), site];
-                self.flow(long::inst(lk, &labels, k), 0);
+                self.flow(long::inst(lk, &labels, k), 0)?;
                 self.calls_out.push(labels);
                 self.slots.clone_from(results);
             }

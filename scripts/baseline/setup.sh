@@ -10,7 +10,9 @@
 #   OpenROAD 26Q2-1164-g08f67ee5ec  Ubuntu 24.04 package (Precision
 #                       Innovations), with OpenSTA; unpacked with dpkg -x,
 #                       with the Ubuntu packages of the libraries this host
-#                       lacks (Qt 5, yaml-cpp, tclreadline 2.3.8, Python 3.12)
+#                       lacks (Qt 5, yaml-cpp, tclreadline 2.3.8, Python 3.12);
+#                       bin/openroad runs it headless with them and the
+#                       host libraries of scripts/host-deps/setup.sh
 #   ORFS 202c7fcc       flow/platforms/asap7 (LEF, Liberty, RC, PDN, tracks);
 #                       the commit scripts/spice/setup.sh also uses
 #   asap7sc7p5t_28      e5bd25da: cell Verilog models (RVT, TT)
@@ -20,8 +22,10 @@
 # Usage: scripts/baseline/setup.sh
 set -euo pipefail
 
-T=${RECANT_TOOLS:-$(cat "$(dirname "${BASH_SOURCE[0]}")/../../config/tools-dir")}
-mkdir -p "$T"/dl/baseline "$T"/prefix "$T"/src/asap7-verilog
+here=$(dirname "${BASH_SOURCE[0]}")
+T=${RECANT_TOOLS:-$(cat "$here/../../config/tools-dir")}
+"$here/../host-deps/setup.sh"
+mkdir -p "$T"/dl/baseline "$T"/prefix "$T"/bin "$T"/src/asap7-verilog
 
 CAD=oss-cad-suite-20261101
 CAD_URL=https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-11-01/oss-cad-suite-linux-x64-20261101.tgz
@@ -75,8 +79,17 @@ b178176ba18a499a35dc1cc3b5258e16da0791872fc96c16934cd747425ae892 libdouble-conve
 0d29f4763eb95b8a4283a4aca3ef1d9658629c618be1778def41bdc31be12b46 libpython3.12t64_3.12.3-1ubuntu0.17_amd64.deb
 SUMS
 OR_LIBS=$T/prefix/or-deps/usr/lib/x86_64-linux-gnu:$T/prefix/openroad/opt/or-tools/lib
-# the unpacked binary uses the host's other shared libraries (Tcl, OpenGL)
-if missing=$(LD_LIBRARY_PATH=$OR_LIBS ldd "$T/prefix/openroad/usr/bin/openroad" | grep "not found"); then
+cat > "$T/bin/openroad" <<EOF
+#!/usr/bin/env bash
+# OpenROAD $OR_VERSION headless, with its unpacked libraries and the host
+# libraries of scripts/host-deps/setup.sh (scripts/baseline/setup.sh)
+export LD_LIBRARY_PATH="$OR_LIBS"
+export QT_QPA_PLATFORM=offscreen
+exec "$T/bin/host-env" "$T/prefix/openroad/usr/bin/openroad" "\$@"
+EOF
+chmod +x "$T/bin/openroad"
+# the unpacked binary uses the host's other shared libraries (X11, readline)
+if missing=$(LD_LIBRARY_PATH=$OR_LIBS "$T/bin/host-env" ldd "$T/prefix/openroad/usr/bin/openroad" | grep "not found"); then
   echo "openroad needs these host libraries:" >&2
   echo "$missing" >&2
   exit 1
@@ -113,8 +126,8 @@ rustup target add --toolchain 1.99.1 riscv32im-unknown-none-elf
 {
   "$T/prefix/$CAD/oss-cad-suite/bin/yosys" -V
   ("$T/prefix/$CAD/oss-cad-suite/bin/iverilog" -V 2>&1 || true) | sed -n 1p
-  echo "OpenROAD $(LD_LIBRARY_PATH=$OR_LIBS QT_QPA_PLATFORM=offscreen "$T/prefix/openroad/usr/bin/openroad" -version)"
-  echo "OpenSTA $(LD_LIBRARY_PATH=$OR_LIBS "$T/prefix/openroad/usr/bin/sta" -version)"
+  echo "OpenROAD $("$T/bin/openroad" -version)"
+  echo "OpenSTA $(LD_LIBRARY_PATH=$OR_LIBS "$T/bin/host-env" "$T/prefix/openroad/usr/bin/sta" -version)"
   echo "ORFS $ORFS_COMMIT, PicoRV32 $PICO_COMMIT"
 } | tee "$T/baseline-versions.txt"
 echo "Baseline A tools ready in $T"

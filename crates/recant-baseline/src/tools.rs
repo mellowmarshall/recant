@@ -62,22 +62,12 @@ impl Tools {
         niced(self.cad_bin("vvp"))
     }
 
-    /// OpenROAD (the Ubuntu 24.04 package, unpacked), with the libraries
-    /// it needs from the unpacked dependency packages; no GUI;
+    /// OpenROAD (the Ubuntu 24.04 package, unpacked), through the setup
+    /// script's `bin/openroad`, which gives it its libraries and no GUI;
     /// [`OPENROAD_THREADS`] threads.
     pub fn openroad(&self) -> Command {
-        let p = self.root.join("prefix");
-        let libs = [
-            p.join("or-deps/usr/lib/x86_64-linux-gnu"),
-            p.join("openroad/opt/or-tools/lib"),
-        ];
-        let mut c = niced(p.join("openroad/usr/bin/openroad"));
-        c.env(
-            "LD_LIBRARY_PATH",
-            std::env::join_paths(libs).expect("paths have no separator"),
-        )
-        .env("QT_QPA_PLATFORM", "offscreen")
-        .args([
+        let mut c = niced(self.root.join("bin/openroad"));
+        c.args([
             "-no_init",
             "-no_splash",
             "-threads",

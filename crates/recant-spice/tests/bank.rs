@@ -24,10 +24,7 @@ const SPICE_STEPS: usize = 8192;
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn bank_steps_match_ngspice() {
     let t = asap7::tools_dir();
-    let (bin, lib) = (
-        t.join("prefix/usr/bin/ngspice"),
-        t.join("prefix/usr/share/ngspice"),
-    );
+    let (bin, lib) = (t.join("bin/ngspice"), t.join("prefix/usr/share/ngspice"));
     let stage = Stage::of_data().expect("stage");
     let load = Load {
         c: C_REF,

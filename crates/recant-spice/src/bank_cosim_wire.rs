@@ -117,21 +117,36 @@ pub fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_extension(format!("part-{}-{n}", std::process::id()));
-    std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    let stored = std::fs::write(&tmp, bytes)
+        .map_err(|e| format!("{}: {e}", tmp.display()))
+        .and_then(|()| std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display())));
+    if stored.is_err() {
+        std::fs::remove_file(&tmp).ok();
+    }
+    stored
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::energy::Flow;
+    use crate::lal2_chain_run::{CycleEnergy, Unit};
 
     /// Many writers of one run key at once: every save succeeds and the
     /// stored file is one whole write (#307).
     #[test]
     fn concurrent_writers_of_one_key_all_succeed() {
-        let dir = std::env::temp_dir().join(format!("recant-store-race-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
-        let path = dir.join("run.bin");
+        // removed on drop, so a failed run leaves nothing behind
+        struct Dir(std::path::PathBuf);
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                std::fs::remove_dir_all(&self.0).ok();
+            }
+        }
+        let dir =
+            Dir(std::env::temp_dir().join(format!("recant-store-race-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0).expect("dir");
+        let path = dir.0.join("run.bin");
         let writers: Vec<_> = (0..16u8)
             .map(|w| {
                 let path = path.clone();
@@ -149,10 +164,7 @@ mod tests {
         let got = std::fs::read(&path).expect("stored");
         assert_eq!(got.len(), 1 << 16);
         assert!(got.iter().all(|b| *b == got[0]), "one whole write");
-        let _ = std::fs::remove_dir_all(&dir);
     }
-    use crate::energy::Flow;
-    use crate::lal2_chain_run::{CycleEnergy, Unit};
 
     fn outcome() -> Outcome {
         Outcome {

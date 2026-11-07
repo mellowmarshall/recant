@@ -369,6 +369,11 @@ mod tests {
         let e = expected_hat(Cell::Buffer, &t, &[true, false], at);
         assert!((e - clk).abs() < 1e-15);
         assert_eq!(expected_hat(Cell::Buffer, &t, &[false, true], at), 0.0);
+        // before the trapezoid's rising tick the bank already rises
+        let early = (ACT as f64 - 0.2) * t.tick();
+        let rising = t.hat_at(ACT, early);
+        assert!(rising > 1e-3, "{rising}");
+        assert!((expected_hat(Cell::Buffer, &t, &[true, false], early) - rising).abs() < 1e-15);
         // the next cycle's pulse belongs to cycle 1
         let x = at + t.cycle();
         assert!((expected_hat(Cell::Buffer, &t, &[false, true], x) - clk).abs() < 1e-15);

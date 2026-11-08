@@ -42,7 +42,9 @@ use std::sync::{Arc, OnceLock};
 pub enum Unit {
     /// A PISA-T instruction run by `recant_emu::step::run`.
     Emu,
-    /// An activation step of the R-MIR interpreter (`recant_mir::interp::run`).
+    /// An activation step of the R-MIR interpreter (`recant_mir::interp::run`);
+    /// recant-lift's division sweeps (`tests/divisions.rs`, #377) count each
+    /// statement their own runner runs, and each result they evaluate, the same way.
     Interp,
     /// A byte of SMT-LIB query text built by recant-smt (`smtlib::query`).
     Query,

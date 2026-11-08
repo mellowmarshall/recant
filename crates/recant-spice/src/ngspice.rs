@@ -436,6 +436,9 @@ mod tests {
         let (made, bad) = audit();
         assert!(made >= 1 && bad.is_empty(), "{made} {bad:?}");
         assert!(BUDGET.peaks().iter().any(|p| p.estimate == 3 << 20));
+        // the default estimate is at least 10% over the largest peak
+        // measured (191 076 KiB, module notes)
+        assert!(RUN >= 191_076 * 1024 * 11 / 10);
     }
 
     /// The peak memory of a waited child is the sum of its own high-water

@@ -1,0 +1,53 @@
+// CRC-32 by table, in place and garbage-free (#388): one lookup in T2 per
+// byte does the byte, and one lookup in INV takes its index back, because
+// the CRC-32 table's top byte is a permutation of its index.
+//
+// Data memory (768 words; tests/table_crc.rs builds it from
+// recant_workloads::crc32::TABLE): m[0..256] the input, one byte per word;
+// m[256..512] T2, T2[x] = TABLE[x] ^ (x << 24); m[512..768] INV, the
+// inverse of x -> TABLE[x] >> 24.
+//
+// Start: n the byte count, every other variable 0.
+// End: crc the CRC-32 of the input, n as it was, every other variable 0,
+// the memory unchanged.
+//
+// n must be at most 256: the program reads m[0..n] whatever n is. With
+// n = 257 the last byte read is T2[0], which is 0, so crc is the CRC of
+// the input and one zero byte; with n from 258 to 768 it reads table words
+// as bytes and gives a wrong CRC, in a run that is still clean and
+// reversible; from n = 769 the bounds guard stops it (SMem).
+//
+// t and u hold the bases of T2 and INV, so each lookup's address is one
+// variable. j runs from 2^31 - n to 2^31, so the loop ends on its top bit;
+// with n = 0 the loop body never runs.
+
+crc t u k i j n
+
+procedure main
+  crc -= 1;
+  k += 0xff;
+  t += 256;
+  u += 512;
+  j += 1;
+  j rotr= 1;
+  j -= n;
+  from !i do
+    skip
+  loop
+    crc ^= m[i];       // the byte into the low byte: t below is crc ^ byte
+    t ^= crc & k;      // t = 256 + x, x = (crc ^ byte) & 0xff
+    crc rotr= 8;       // x moves to the top byte
+    crc ^= m[t];       // (crc >> 8) ^ TABLE[x]: T2's x << 24 clears the top
+    u ^= crc >> 24;    // u = 512 + (TABLE[x] >> 24)
+    t ^= m[u];         // INV gives x back: t = 256
+    u ^= crc >> 24;    // u = 512
+    i += 1;
+    j += 1
+  until j >> 31;
+  j rotl= 1;
+  j -= 1;
+  i -= n;
+  u -= 512;
+  t -= 256;
+  k -= 0xff;
+  crc ^= 0xffffffff

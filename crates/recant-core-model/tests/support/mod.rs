@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use recant_core_model::energy::Baseline;
 use recant_core_model::timing::Timing;
 use recant_emu::asm::assemble;
 use recant_emu::machine::{Dir, Machine};
@@ -62,4 +63,25 @@ pub fn examples() -> Vec<(String, Machine)> {
         }
     }
     out
+}
+
+/// The table-driven crc32's byte loop in RV32 instructions per byte: `lbu
+/// xor zext.b slli add lw srli addi xor bne`, read from the firmware's
+/// disassembly (the #341 review). Baseline A's report gives class shares,
+/// not this count; it agrees with them: its 50 taken branches are the
+/// loop's back edges (8 + 42 for the inputs' 9 and 43 bytes).
+pub const TABLE_LOOP_PER_BYTE: f64 = 10.0;
+
+/// Baseline A's table-driven crc32 row (#341, `Baseline::crc32_table`)
+/// cut to its byte loop: [`TABLE_LOOP_PER_BYTE`] instructions per byte at
+/// the run's mean energy and cycles per instruction (the loop's own share
+/// of the run's energy is not measured apart).
+pub fn table_loop(tb: &Baseline, bytes: f64) -> Baseline {
+    let k = TABLE_LOOP_PER_BYTE * bytes / tb.retired;
+    Baseline {
+        energy: tb.energy * k,
+        cycles: tb.cycles * k,
+        retired: tb.retired * k,
+        hz: tb.hz,
+    }
 }

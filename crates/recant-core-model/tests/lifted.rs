@@ -33,7 +33,7 @@ use recant_smt::cert_lift::{self, Io};
 use recant_smt::solver::Z3;
 use recant_smt::{llvm_ir, llvm_unroll};
 use std::cmp::Ordering;
-use support::{groups, timing};
+use support::{TABLE_LOOP_PER_BYTE, groups, table_loop, timing};
 
 /// The step limit of each leg.
 const LIMIT: u64 = 2_000_000;
@@ -323,27 +323,6 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
 /// the loop-only ratio is 6.0×. Both are read ([`idle_stopped_rows`]).
 fn table_driven() -> Baseline {
     Baseline::crc32_table().expect("Baseline A's crc32_table row")
-}
-
-/// The table-driven crc32's byte loop in RV32 instructions per byte: `lbu
-/// xor zext.b slli add lw srli addi xor bne`, read from the firmware's
-/// disassembly (the #341 review). Baseline A's report gives class shares,
-/// not this count; it agrees with them: its 50 taken branches are the
-/// loop's back edges (8 + 42 for the inputs' 9 and 43 bytes).
-const TABLE_LOOP_PER_BYTE: f64 = 10.0;
-
-/// [`table_driven`]'s row cut to its byte loop: [`TABLE_LOOP_PER_BYTE`]
-/// instructions per byte at the run's mean energy and cycles per
-/// instruction (the loop's own share of the run's energy is not measured
-/// apart).
-fn table_loop(tb: &Baseline, bytes: f64) -> Baseline {
-    let k = TABLE_LOOP_PER_BYTE * bytes / tb.retired;
-    Baseline {
-        energy: tb.energy * k,
-        cycles: tb.cycles * k,
-        retired: tb.retired * k,
-        hz: tb.hz,
-    }
 }
 
 /// The lifted function `name` (its last path segment names the symbol)

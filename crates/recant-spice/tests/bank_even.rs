@@ -236,10 +236,12 @@ fn the_even_harmonics_from_the_load_and_their_knobs() {
     }
     // 4. the knobs: residual, ΔE/D on the bench, cost
     let replicas = pe[0].rails[0].split.replicas;
+    let rb_n = br[0].rails[0].split.replicas;
     let rp = &block_of(&pb, Pattern::Random).rails;
     let rb = &block_of(&bb, Pattern::Random).rails;
-    let paired = be::paired(rp);
-    let paired_bal = be::paired(rb);
+    const HALF: &[usize] = &[0, 4];
+    const QUARTER: &[usize] = &[0, 2, 4, 6];
+    let quarter = be::rotated(rp, QUARTER);
     let mut knobs: Vec<(String, Knob, Residual)> = vec![
         (
             "none".into(),
@@ -247,19 +249,24 @@ fn the_even_harmonics_from_the_load_and_their_knobs() {
             residual(&plain, rp, replicas, &[]),
         ),
         (
-            "paired".into(),
-            Knob::Paired,
-            residual(&plain, &paired, replicas, &[]),
+            "copies at 0, 4 phases".into(),
+            Knob::Rotated(HALF),
+            residual(&plain, &be::rotated(rp, HALF), replicas, &[]),
+        ),
+        (
+            "copies at 0, 2, 4, 6 phases".into(),
+            Knob::Rotated(QUARTER),
+            residual(&plain, &quarter, replicas, &[]),
         ),
         (
             "balanced".into(),
             Knob::Balanced,
-            residual(&bal, rb, replicas, &[]),
+            residual(&bal, rb, rb_n, &[]),
         ),
         (
-            "balanced + paired".into(),
+            "balanced, copies at 0, 2, 4, 6".into(),
             Knob::Balanced,
-            residual(&bal, &paired_bal, replicas, &[]),
+            residual(&bal, &be::rotated(rb, QUARTER), rb_n, &[]),
         ),
     ];
     for cm in TRAPS {
@@ -270,6 +277,11 @@ fn the_even_harmonics_from_the_load_and_their_knobs() {
             residual(&plain, rp, replicas, &ts),
         ));
     }
+    knobs.push((
+        "copies at 0, 2, 4, 6 + traps 20 fF".into(),
+        Knob::Traps(TRAPS[0]),
+        residual(&plain, &quarter, replicas, &be::traps(d, TRAPS[0])),
+    ));
     let worst_even = |r: &[([Cx; 3], f64)]| {
         let p = (0..TICKS)
             .max_by(|&a, &b| {
@@ -376,9 +388,11 @@ fn the_even_harmonics_from_the_load_and_their_knobs() {
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn the_joint_margin_budget() {
-    const S: [f64; 6] = [0.25, 0.5, 0.75, 1.0, -0.5, -1.0];
+    // every sign pattern (bit n turns harmonic n's sign; 3rd = bit 0), at
+    // half and the whole of every margin
+    const S: [f64; 2] = [0.5, 1.0];
     let mut jobs: Vec<(f64, Option<Error>)> = Vec::new();
-    let joint = |s: f64, phase: bool, alt: bool| Error::Joint { s, phase, alt };
+    let joint = |s: f64, phase: bool, flip: u8| Error::Joint { s, phase, flip };
     for ramp in RAMPS {
         jobs.extend([
             (ramp, None),
@@ -386,8 +400,8 @@ fn the_joint_margin_budget() {
             (ramp, Some(Error::Phase(3, 2.0))),
         ]);
         for phase in [true, false] {
-            for alt in [false, true] {
-                jobs.extend(S.map(|s| (ramp, Some(joint(s, phase, alt)))));
+            for flip in 0..16u8 {
+                jobs.extend(S.map(|s| (ramp, Some(joint(s, phase, flip)))));
             }
         }
     }
@@ -407,35 +421,40 @@ fn the_joint_margin_budget() {
         };
         let cost = r(Error::Phase(3, 2.0));
         eprintln!(
-            "### {:.0} ns ramp: the 3rd's +2° costs {:+.3} points; every harmonic of DERIVED at s × its margin at once:",
+            "### {:.0} ns ramp: the 3rd's +2° costs {:+.3} points; every harmonic of DERIVED at s × its margin at once (signs of 3rd/5th/7th/9th; rise in points and × the cost at s = 0.5, 1):",
             ramp * 1e9,
             100.0 * cost
         );
         for phase in [true, false] {
-            for alt in [false, true] {
-                for sign in [1.0, -1.0] {
-                    let mut c: Vec<(f64, f64)> = S
-                        .iter()
-                        .filter(|s| **s * sign > 0.0)
-                        .map(|&s| (s.abs(), r(joint(s, phase, alt))))
-                        .collect();
-                    c.sort_by(|a, b| a.0.total_cmp(&b.0));
-                    let at = bm::margin(&c, cost);
-                    budget = budget.min(at.unwrap_or(1.0));
-                    let pts: Vec<String> = c
-                        .iter()
-                        .map(|(s, x)| format!("{s}: {:+.3} ({:.2}×)", 100.0 * x, x / cost))
-                        .collect();
-                    eprintln!(
-                        "    {} {}{}: {}; the 2° cost reached at s = {}",
-                        if phase { "phase" } else { "amplitude" },
-                        if sign > 0.0 { "+" } else { "−" },
-                        if alt { " (signs alternating)" } else { "" },
-                        pts.join(", "),
-                        at.map_or("> 1".into(), |x| format!("{x:.2}"))
-                    );
-                }
+            let mut worst = (0.0f64, 0u8);
+            for flip in 0..16u8 {
+                let c: Vec<(f64, f64)> = S.iter().map(|&s| (s, r(joint(s, phase, flip)))).collect();
+                let at = bm::margin(&c, cost);
+                budget = budget.min(at.unwrap_or(1.0));
+                worst = if c[1].1 > worst.0 {
+                    (c[1].1, flip)
+                } else {
+                    worst
+                };
+                let signs: String = (0..4)
+                    .map(|n| if flip >> n & 1 == 1 { '−' } else { '+' })
+                    .collect();
+                eprintln!(
+                    "    {} {signs}: {:+.3} ({:.2}×), {:+.3} ({:.2}×); the cost reached at s = {}",
+                    if phase { "phase" } else { "amplitude" },
+                    100.0 * c[0].1,
+                    c[0].1 / cost,
+                    100.0 * c[1].1,
+                    c[1].1 / cost,
+                    at.map_or("> 1".into(), |x| format!("{x:.2}"))
+                );
             }
+            eprintln!(
+                "    worst {} pattern at s = 1: flip {:04b}, {:.2}× the cost",
+                if phase { "phase" } else { "amplitude" },
+                worst.1,
+                worst.0 / cost
+            );
         }
     }
     eprintln!(

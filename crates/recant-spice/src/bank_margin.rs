@@ -120,15 +120,16 @@ pub enum Error {
     /// Several harmonics' phases at once, degrees ([`BOTH`]).
     Phases(&'static [(usize, f64)]),
     /// Every harmonic of [`DERIVED`] at once at `s` times its margin
-    /// (issue #383, item 4): its phase (`true`) or its amplitude, the sign
-    /// of `s`, or (`alt`) the signs alternating from the 3rd's.
+    /// (issue #383, item 4): its phase (`true`) or its amplitude, with the
+    /// sign of `s` turned for each harmonic `n` whose bit `n` of `flip` is
+    /// set (bit 0: the 3rd).
     Joint {
         /// The fraction of each margin.
         s: f64,
         /// Phase (else amplitude).
         phase: bool,
-        /// The signs alternate: +, −, +, − from the 3rd.
-        alt: bool,
+        /// The harmonics whose sign is turned.
+        flip: u8,
     },
 }
 
@@ -163,12 +164,12 @@ impl Error {
             Error::Amp(k, e) => b.with_amplitude(k, e),
             Error::Even(_) => b,
             Error::Phases(p) => p.iter().fold(b, |b, &(k, e)| b.with_phase(k, e)),
-            Error::Joint { s, phase, alt } => {
+            Error::Joint { s, phase, flip } => {
                 DERIVED
                     .iter()
                     .enumerate()
                     .fold(b, |b, (n, &(k, deg, amp))| {
-                        let sg = if alt && n % 2 == 1 { -s } else { s };
+                        let sg = if flip >> n & 1 == 1 { -s } else { s };
                         if phase {
                             b.with_phase(k, sg * deg)
                         } else {
@@ -388,7 +389,7 @@ mod tests {
         let ph = Error::Joint {
             s: 0.5,
             phase: true,
-            alt: true,
+            flip: 0b1010,
         }
         .bank();
         assert_eq!(ph.phase_deg[0], 0.0);
@@ -399,7 +400,7 @@ mod tests {
         let am = Error::Joint {
             s: -1.0,
             phase: false,
-            alt: false,
+            flip: 0,
         }
         .bank();
         for (got, want) in am.amp_pct[1..].iter().zip([-2.0, -4.2, -9.9, -20.0]) {

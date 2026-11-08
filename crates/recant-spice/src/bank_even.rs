@@ -5,26 +5,27 @@
 //! harmonics only, so the even content on a rail is the block's own even
 //! current through the rail's impedance at `kω` (`k` = 2, 4, 6):
 //! `V_k = −R I_k / Y(kω)` ([`voltage`], [`rail_y`]; `R` the block copies on
-//! the rail, `I_k` one copy's current drawn from the rail). A load whose
-//! current is `C(V) dV/dt` with `C` the same at `V` and at `Vdd − V` draws
-//! no even current: the rail's half-wave symmetry `V(θ + π) = Vdd − V(θ)`
-//! makes its current half-wave antisymmetric. A 2LAL T-gate's NMOS draws
-//! from `φ̂_p` and its PMOS from `φ̌_p = φ̂_{p+4}`; each sees the rail on one
-//! side of `Vdd/2` only (its channel conducts below `Vdd − V_th`, or above
-//! `V_th`), so each rail's current breaks the symmetry. Mirror loads (one
-//! to ground, one to `Vdd`) cancel ([`paired`]).
+//! the rail, `I_k` one copy's current drawn from the rail). A load that
+//! takes its charge on a rail's rise and gives it back on the same rail's
+//! fall draws no even current (the rail's half-wave symmetry
+//! `V(θ + π) = Vdd − V(θ)` makes such a current half-wave antisymmetric).
+//! A 2LAL stage at level `l` does not: its forward gate charges the output
+//! from `φ̂_l` on that rail's rise, and its reverse gate returns the charge
+//! to `φ̂_{l+2}` on that rail's fall ([`crate::bank_even_taps`]). So rail
+//! `p` carries a rise-only current from the stages at level `p` and a
+//! fall-only current from those at level `p − 2`, and its even current is
+//! about their difference: static (the same for every data pattern), set
+//! by how the block's load is spread over the levels.
 //!
 //! **The knobs.**
 //! - [`Knob::Traps`]: one BVD resonator per even harmonic on each rail,
 //!   not driven ([`trap`]): at `kω` its motional branch is `R_m`, which
 //!   shorts the even current. Its static and motional capacitances load
 //!   the rail at the odd harmonics ([`trap_cost`]).
-//! - [`Knob::Paired`]: half the block copies start four phases later (half
-//!   a cycle), so each rail carries copies of its own current and of the
-//!   rail four phases away, time-shifted by half a cycle ([`paired`]). At
-//!   an even harmonic half a cycle is a whole number of periods, so their
-//!   even currents add in phase; they cancel as far as the NMOS and PMOS
-//!   halves mirror each other.
+//! - [`Knob::Rotated`]: the block copies start on different phases
+//!   ([`rotated`]): with copies at 0, 2, 4 and 6 phases each rail carries
+//!   every level's rise and fall once, and the differences cancel. Copies
+//!   at 0 and 4 phases (half a cycle) cancel only in part.
 //! - [`Knob::Balanced`]: #370's data-balanced cells (measured).
 
 use crate::bank::{Cx, Design, Load, Resonator};
@@ -42,8 +43,8 @@ pub enum Knob {
     /// Undriven BVD resonators at 2ω, 4ω and 6ω on each rail, each of
     /// motional capacitance `cm`, F.
     Traps(f64),
-    /// Half the copies four phases later.
-    Paired,
+    /// The copies spread over these phase offsets.
+    Rotated(&'static [usize]),
     /// #370's data-balanced cells.
     Balanced,
 }
@@ -106,26 +107,32 @@ pub fn size(e: &Even) -> (f64, f64) {
     )
 }
 
-/// Half the copies four phases later: per rail `p` and cycle, the mean of
-/// rail `p`'s current and rail `p + 4`'s, each in its own rail's
-/// reference (the later copies' current on rail `p` is the first copies'
-/// on rail `p + 4`, half a cycle later). `rails`: per phase, per cycle.
-pub fn paired(rails: &[Vec<BlockCycle>]) -> Vec<Vec<BlockCycle>> {
+/// The copies spread evenly over the phase offsets `shifts`: per rail `p`
+/// and cycle, the mean of the currents of rails `p − s`, each in its own
+/// rail's reference (a copy that starts `s` phases later draws on rail `p`
+/// what the first draws on rail `p − s`, `s` ticks later). `rails`: per
+/// phase, per cycle.
+pub fn rotated(rails: &[Vec<BlockCycle>], shifts: &[usize]) -> Vec<Vec<BlockCycle>> {
     let n = rails.len();
+    let w = 1.0 / shifts.len() as f64;
     (0..n)
         .map(|p| {
-            let q = (p + n / 2) % n;
-            rails[p]
-                .iter()
-                .zip(&rails[q])
-                .map(|(a, b)| BlockCycle {
-                    i: a.i
-                        .iter()
-                        .zip(&b.i)
-                        .map(|(x, y)| (*x + *y).scale(0.5))
-                        .collect(),
-                    delivered: 0.5 * (a.delivered + b.delivered),
-                    recovered: 0.5 * (a.recovered + b.recovered),
+            (0..rails[p].len())
+                .map(|c| {
+                    let mut y = BlockCycle {
+                        i: vec![Cx::default(); rails[p][c].i.len()],
+                        delivered: 0.0,
+                        recovered: 0.0,
+                    };
+                    for s in shifts {
+                        let x = &rails[(p + n - s % n) % n][c];
+                        for (a, b) in y.i.iter_mut().zip(&x.i) {
+                            *a = *a + b.scale(w);
+                        }
+                        y.delivered += w * x.delivered;
+                        y.recovered += w * x.recovered;
+                    }
+                    y
                 })
                 .collect()
         })
@@ -231,25 +238,34 @@ mod tests {
     }
 
     #[test]
-    fn pairing_cancels_mirror_currents_and_keeps_shared_ones() {
-        // rail 1's even current is the negative of rail 5's (mirror
-        // loads): the pairs cancel it; rail 2's equals rail 6's: kept
-        let cyc = |x: f64| BlockCycle {
-            i: (0..10).map(|k| Cx::new(x * k as f64, 0.5)).collect(),
-            delivered: 1.0,
-            recovered: x,
-        };
-        let mut rails: Vec<Vec<BlockCycle>> = (0..8).map(|_| vec![cyc(0.0)]).collect();
-        rails[1] = vec![cyc(2.0)];
-        rails[5] = vec![cyc(-2.0)];
-        rails[2] = vec![cyc(3.0)];
-        rails[6] = vec![cyc(3.0)];
-        let p = paired(&rails);
-        assert_eq!(p[1][0].i[2], Cx::new(0.0, 0.5));
-        assert_eq!(p[5][0].i[4], Cx::new(0.0, 0.5));
-        assert_eq!(p[2][0].i[2], Cx::new(6.0, 0.5));
-        assert_eq!(p[6][0].i[6], Cx::new(18.0, 0.5));
-        assert_eq!(p[1][0].recovered, 0.0);
+    fn rotation_cancels_a_rise_against_the_fall_two_phases_on() {
+        // rail p draws +x(p) on its rise for level p and −x(p − 2) on its
+        // fall for level p − 2: the even current x(p) − x(p − 2)
+        let x = [3.0, 1.0, 4.0, 1.0, 5.0, 9.0, 2.0, 6.0];
+        let rails: Vec<Vec<BlockCycle>> = (0..8)
+            .map(|p| {
+                let e = x[p] - x[(p + 6) % 8];
+                vec![BlockCycle {
+                    i: (0..10).map(|k| Cx::new(e * k as f64, 0.5)).collect(),
+                    delivered: x[p],
+                    recovered: 0.0,
+                }]
+            })
+            .collect();
+        // four copies at 0, 2, 4, 6: every difference cancels
+        let q = rotated(&rails, &[0, 2, 4, 6]);
+        for (p, r) in q.iter().enumerate() {
+            assert!(r[0].i[2].re.abs() < 1e-12, "φ{p}: {:?}", r[0].i[2]);
+            assert_eq!(r[0].i[2].im, 0.5);
+        }
+        // two copies at 0 and 4, by hand: rail 1 is the mean of rails 1 and
+        // 5: ((1 − 6) + (9 − 1)) / 2 = 1.5, times k
+        let h = rotated(&rails, &[0, 4]);
+        assert!((h[1][0].i[4].re - 1.5 * 4.0).abs() < 1e-12);
+        assert!((h[1][0].delivered - 5.0).abs() < 1e-12);
+        // a copy two phases later draws on rail 3 what the first draws on 1
+        let s = rotated(&rails, &[2]);
+        assert_eq!(s[3][0].i, rails[1][0].i);
     }
 
     #[test]

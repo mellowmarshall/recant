@@ -1,25 +1,31 @@
-//! The 7th and 9th harmonics' margins, derived again (issue #370, item 1)
-//! by #269's method: the waveform/crowbar loss `ΔE/D` of a 2LAL cell on
-//! the harmonic clock ([`crate::lal2_sweep`]'s bench, cell, flavor and
-//! supply) against one resonator's phase or amplitude error.
+//! The harmonic margins, derived again (issue #370, item 1) by #269's
+//! method: the waveform/crowbar loss `ΔE/D` of a 2LAL cell on the
+//! harmonic clock ([`crate::lal2_sweep`]'s bench, cell, flavor and supply)
+//! against one resonator's phase or amplitude error, and against the even
+//! harmonics a real block puts on a rail.
 //!
 //! **The bank** is #18's: the plain series to the 9th harmonic
 //! ([`crate::bank::ORDER`]), at the two #290 picks' cycles (10 and
 //! 1 MHz). Each run gives harmonic `k` one error from [`PHASE_ERRORS`] or
-//! [`AMP_ERRORS`]; the 3rd harmonic's runs are the reference.
+//! [`AMP_ERRORS`] (both signs); the 3rd harmonic's runs are the reference.
+//! The even runs add the measured even harmonics ([`EVEN`], [`evens`]).
 //!
 //! **The rule.** #18's 2° is #269's smallest measured step on the 3rd
-//! harmonic (2° raised `ΔE/D` from 6.4 to 7.8% at N = 7), and its 2% is
-//! "the same 2%" (a +2% amplitude error on the 3rd lowers `ΔE/D` here, so
-//! it is not a cost to match). Here a harmonic's margin, in phase and in
-//! amplitude, is the error that raises `ΔE/D` above the error-free bank by
-//! as much as the 3rd harmonic's 2° does in the same runs ([`margin`]:
-//! linear between the measured errors, from 0 at no error); none if no
-//! measured error reaches it. A run that breaks the cell's function is
-//! past every margin. The
-//! in-band wave margin ([`crate::bank_lock::WAVE_MARGIN`]) bounds an error
-//! too: [`wave_bound`] gives the error that alone moves the wave by it.
-//! The harness resolves `ΔE/D` to about ±5e-4 ([`crate::lal2_sweep`]).
+//! harmonic (2° raised `ΔE/D` from 6.4 to 7.8% at N = 7). Here a
+//! harmonic's margin, in phase and in amplitude and for each sign, is the
+//! error that raises `ΔE/D` above the error-free bank by as much as the
+//! 3rd harmonic's +2° does in the same runs ([`margin`]: linear between
+//! the measured errors, from 0 at no error); none if no measured error
+//! reaches it. A run that breaks the cell's function is past every margin.
+//! The in-band wave margin ([`crate::bank_lock::WAVE_MARGIN`]) bounds an
+//! error too: [`wave_bound`] gives the error that alone moves the wave by
+//! it. The harness resolves `ΔE/D` to about ±5e-4 ([`crate::lal2_sweep`]).
+//!
+//! **The costs are per harmonic, and they add.** Each margin is for one
+//! harmonic in error alone. With the 7th and the 9th each at its phase
+//! margin at once ([`BOTH`]), the rise is 1.3–1.4 times the sum of the two
+//! single rises: harmonics at their margins together cost more than the
+//! 3rd's 2°.
 
 use crate::bank::{Cx, Design};
 use crate::clocks::{Shape, Timing};
@@ -33,12 +39,18 @@ use crate::s2lal_sweep::Bench;
 use std::path::Path;
 use std::sync::Mutex;
 
-/// The margins this rule gives the 7th and 9th harmonics at the 10 MHz
-/// pick (`tests/bank_margin.rs`, printed; the 1 MHz pick's are within
-/// 1°): harmonic, phase (degrees), amplitude (fraction). The 9th's
-/// amplitude never reached the cost: 20% is the largest measured error
-/// below it either way. The other harmonics keep #18's 2° and 2%.
-pub const DERIVED: [(usize, f64, f64); 2] = [(7, 11.0, 0.10), (9, 36.0, 0.20)];
+/// The margins this rule gives (`tests/bank_margin.rs`, printed): per
+/// harmonic, phase (degrees) and amplitude (fraction), the smaller of the
+/// two signs and of the two picks. The 3rd's are its own by the rule
+/// (±2.0°; +4.5–4.8% / −2.1–2.2%: #18's 2° and 2%); the 9th's amplitude
+/// never reached the cost, and 20% is the largest measured error below it
+/// either way. The 1st keeps #18's 2° and 2% (not measured).
+pub const DERIVED: [(usize, f64, f64); 4] = [
+    (3, 2.0, 0.02),
+    (5, 4.2, 0.042),
+    (7, 10.7, 0.099),
+    (9, 34.7, 0.20),
+];
 
 /// The amplitude (fraction) and phase (degrees) margins of harmonic `k`:
 /// [`DERIVED`]'s, else #18's 2% and 2°.

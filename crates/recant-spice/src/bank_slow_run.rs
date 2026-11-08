@@ -347,8 +347,8 @@ pub fn run(
     })
 }
 
-/// Whether cycle `y` is within #18's margins (`derived`: with the 7th
-/// and 9th harmonics' margins of [`crate::bank_margin::DERIVED`]).
+/// Whether cycle `y` is within #18's margins (`derived`: with the
+/// harmonics' margins of [`crate::bank_margin::DERIVED`]).
 pub fn locked(d: &Design, y: &Cycle, derived: bool) -> bool {
     use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
     let margin = |k: usize| {

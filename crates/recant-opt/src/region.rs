@@ -8,10 +8,24 @@
 //! holds the word of `src.1`), and a call's results take the variables in
 //! store order. A block whose tail does not pass each variable's value in
 //! its own place is left alone (the backend refuses such a block too).
+//!
+//! **Under an entry contract** ([`find_under`], issue #336): the caller
+//! may say which bits of each variable's word are 0 when the procedure
+//! starts (a lifted program's start store: each input below `2^width`,
+//! every other variable 0). In the entry block (a `begin` head), a slot
+//! whose word is still its head value reads those bits as 0, and its map
+//! keeps them in place (the identity on them, which is any value of a bit
+//! that is 0). The region's map is then its meaning on the starts that
+//! meet the contract only, and the rewrite is right on those only: the
+//! `rewrite` certificate, which proves a block from every entry, cannot
+//! prove it, and the caller must prove the program under the same
+//! contract (recant-core-model's `tests/lifted.rs` proves the optimized
+//! lifted program with the `lift` certificate, whose start store is the
+//! lifter's).
 
 use crate::gf2::{Affine, Bits, Mat, Mat32};
 use crate::linear::{self, Form};
-use recant_mir::ir::{Block, Instr, Proc, Value};
+use recant_mir::ir::{Block, Instr, Link, Proc, Value};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -32,6 +46,9 @@ pub struct Region {
     pub outputs: Vec<Value>,
     /// The region's meaning on its slots' bits (32 per slot, in slot order).
     pub map: Affine,
+    /// The bits of each slot's start word known to be 0 (the entry
+    /// contract of [`find_under`]; all 0 without one).
+    pub zero: Vec<u32>,
 }
 
 impl Region {
@@ -55,6 +72,8 @@ struct Open {
     forms: Vec<Option<Form>>,
     inputs: Vec<Value>,
     touched: Vec<bool>,
+    /// The bits of each variable's start word known to be 0.
+    zero: Vec<u32>,
 }
 
 impl Open {
@@ -62,16 +81,25 @@ impl Open {
     fn form(&self, s: usize, n: usize) -> Cow<'_, Form> {
         match &self.forms[s] {
             Some(f) => Cow::Borrowed(f),
-            None => Cow::Owned(Form::input(n, s)),
+            None => Cow::Owned(Form::input_under(n, s, self.zero[s])),
         }
     }
 }
 
 /// Every linear region of `p`, whose module has `vars` store variables.
 pub fn find(p: &Proc, vars: usize) -> Vec<Region> {
+    find_under(p, vars, &[])
+}
+
+/// Every linear region of `p` when bit `r` of variable `s` is 0 at the
+/// procedure's start wherever `zero[s]` has bit `r` (the entry contract,
+/// module documentation; `zero` empty: none).
+pub fn find_under(p: &Proc, vars: usize, zero: &[u32]) -> Vec<Region> {
     let mut out = Vec::new();
     for (k, b) in p.blocks.iter().enumerate() {
-        if let Some(rs) = in_block(k, b, vars) {
+        let entry = matches!(b.head, Link::Ends(_)) && zero.len() == vars;
+        let z = if entry { zero } else { &[] };
+        if let Some(rs) = in_block(k, b, vars, z) {
             out.extend(rs);
         }
     }
@@ -79,13 +107,15 @@ pub fn find(p: &Proc, vars: usize) -> Vec<Region> {
 }
 
 /// The regions of block `k`, or `None` when its tail does not pass each
-/// variable's value in its place.
-fn in_block(k: usize, b: &Block, vars: usize) -> Option<Vec<Region>> {
+/// variable's value in its place; `zero` is the entry contract of its
+/// head values (empty: none).
+fn in_block(k: usize, b: &Block, vars: usize, zero: &[u32]) -> Option<Vec<Region>> {
     let n = 32 * vars;
     let mut live: Vec<Value> = b.head.values().to_vec();
     if live.len() != vars {
         return None;
     }
+    let head = live.clone();
     let mut slot: HashMap<Value, usize> = live.iter().enumerate().map(|(i, v)| (*v, i)).collect();
     let mut out = Vec::new();
     let mut open: Option<Open> = None;
@@ -95,6 +125,13 @@ fn in_block(k: usize, b: &Block, vars: usize) -> Option<Vec<Region>> {
             forms: vec![None; vars],
             inputs: live.clone(),
             touched: vec![false; vars],
+            // a word still its head value keeps the contract's zero bits
+            zero: (0..vars)
+                .map(|s| match zero.get(s) {
+                    Some(z) if live[s] == head[s] => *z,
+                    _ => 0,
+                })
+                .collect(),
         });
         if step(&mut run, ins, &slot, n) {
             open = Some(run);
@@ -175,6 +212,10 @@ fn close(block: usize, run: Open, end: usize, live: &[Value]) -> Region {
             for (j, t) in slots.iter().enumerate() {
                 row.set_word(j, f.rows[r].word(*t));
             }
+            // a start bit known to be 0 is read nowhere: kept in place
+            if run.zero[*s] >> r & 1 == 1 {
+                row.flip(32 * i + r);
+            }
             rows.push(row);
         }
         c.set_word(i, f.k);
@@ -185,6 +226,7 @@ fn close(block: usize, run: Open, end: usize, live: &[Value]) -> Region {
         end,
         inputs: slots.iter().map(|s| run.inputs[*s]).collect(),
         outputs: slots.iter().map(|s| live[*s]).collect(),
+        zero: slots.iter().map(|s| run.zero[*s]).collect(),
         slots,
         map: Affine { m: Mat { rows }, c },
     }

@@ -50,6 +50,27 @@ pub fn optimize_checked(
     (b, Report { updates, regions })
 }
 
+/// Both passes under `main`'s entry contract `zero` (bit `r` of variable
+/// `s` is 0 when `main` starts wherever `zero[s]` has bit `r`): the
+/// e-graph pass as always (each rewrite right from every entry), then the
+/// linear pass under the contract (`crate::pass::optimize_under`), whose
+/// rewrites are right on the starts that meet it only. The caller proves
+/// the program under the same contract (a lifted program: the `lift`
+/// certificate, from the lifter's start store). Not used by `recant ...
+/// --opt`.
+pub fn optimize_under(m: &Module, zero: &[u32]) -> (Module, Report) {
+    if has_flags(m) {
+        let none = Report {
+            updates: Vec::new(),
+            regions: Vec::new(),
+        };
+        return (m.clone(), none);
+    }
+    let (a, updates) = updates::optimize_checked(m, &mut |_, _| true);
+    let (b, regions) = pass::optimize_under(&a, zero);
+    (b, Report { updates, regions })
+}
+
 /// Does any procedure of `m` (the table or `main`) park, wake or burn?
 pub fn has_flags(m: &Module) -> bool {
     m.procs.iter().chain([&m.main]).any(|p| {

@@ -2,7 +2,8 @@
 //! LLVM IR and compiled by the backend) on the core model: equal to the
 //! emulator forward and backward, and Baseline A's crc32 workload run
 //! through the lifted byte step, with its energy against Baseline A's
-//! measured run.
+//! measured run: as lifted, and optimized by `recant-opt` under the
+//! lifter's entry contract (#336), proved by the `lift` certificate.
 
 mod support;
 
@@ -19,6 +20,11 @@ use recant_core_model::timing::Timing;
 use recant_emu::machine::{Dir, Res, Trap};
 use recant_emu::step::run;
 use recant_lift::Lifted;
+use recant_opt::pipeline::{Report, optimize_under};
+use recant_smt::cert::{self, Outcome, Verdict};
+use recant_smt::cert_lift::{self, Io};
+use recant_smt::solver::Z3;
+use recant_smt::{llvm_ir, llvm_unroll};
 use support::{groups, timing};
 
 /// The step limit of each leg.
@@ -56,6 +62,29 @@ fn compiled(name: &str) -> (Lifted, Compiled) {
     let c = recant_backend::compile(&l.checked().expect("checked"))
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     (l, c)
+}
+
+/// The lifter's entry contract for `l`, as `recant_opt::pipeline::
+/// optimize_under` reads it: the bits of each variable known to be 0 when
+/// `main` starts (each input below `2^width`, every other variable 0;
+/// `Lifted::store`).
+fn contract(l: &Lifted) -> Vec<u32> {
+    let mut zero = vec![u32::MAX; l.module.vars.len()];
+    for (z, w) in zero.iter_mut().zip(&l.inputs) {
+        *z = u32::MAX.checked_shl(*w).unwrap_or(0);
+    }
+    zero
+}
+
+/// `name` lifted, optimized under the lifter's entry contract
+/// ([`contract`]) and compiled, with what the passes did.
+fn optimized(name: &str) -> (Lifted, Compiled, Report) {
+    let mut l = recant_lift::lift(ir::ir(), name).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let (m, report) = optimize_under(&l.module, &contract(&l));
+    l.module = m;
+    let c = recant_backend::compile(&l.checked().expect("checked"))
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    (l, c, report)
 }
 
 /// `n` deterministic words (splitmix64 from `seed`) after edge words; a
@@ -109,9 +138,9 @@ fn tier2_lifted_kernels_run_equal_there_and_back() {
 /// through the lifted byte step on a core of shape `t`, one run per byte,
 /// each input's bytes in a thread of its own, `copies` runs of the
 /// workload at once; every run's stop and machine equal to the
-/// emulator's. The core's events and the bits it held.
-fn crc32_on_core(t: Timing, copies: usize) -> (Events, Bits) {
-    let (l, c) = compiled("kernels::crc32_byte");
+/// emulator's; `(l, c)` is the byte step. The core's events and the bits
+/// it held.
+fn crc32_on_core(t: Timing, copies: usize, (l, c): (&Lifted, &Compiled)) -> (Events, Bits) {
     let inputs = recant_baseline::suite::checksum::CRC32;
     let chains: Vec<&[u8]> = (0..copies).flat_map(|_| inputs.iter().copied()).collect();
     assert!(chains.len() <= t.threads);
@@ -170,11 +199,12 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
     let p = &prices[0];
     let top = p.etas().iter().copied().fold(0.0, f64::max);
     let mut base = None;
+    let (l, c) = compiled("kernels::crc32_byte");
     for (copies, how) in [
         (1, "one run: each input in a thread of its own"),
         (2, "two runs at once: four threads"),
     ] {
-        let (ev, bits) = crc32_on_core(timing(), copies);
+        let (ev, bits) = crc32_on_core(timing(), copies, (&l, &c));
         let w = Workload {
             name: "crc32",
             how,
@@ -198,7 +228,7 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
     // the shape's sensitivity to D: one more EX cycle (P 7, N 6)
     let mut t3 = Timing { ex: 3, ..timing() };
     t3.threads = t3.min_threads();
-    let (ev3, bits3) = crc32_on_core(t3, 1);
+    let (ev3, bits3) = crc32_on_core(t3, 1, (&l, &c));
     let core3 = Ledger::of(&ev3, &bits3, p, top, Gating::Clocked, Hold::All).core();
     let base = base.expect("the D = 2 run");
     println!(
@@ -214,4 +244,91 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
         (core3.0 / base.0 - 1.0) * 100.0,
         (core3.1 / base.1 - 1.0) * 100.0,
     );
+}
+
+/// A table-driven (Sarwate) RV32I crc32, in instructions per byte: an
+/// estimate, not a build. Its basis is the loop `lbu; xor; andi 0xff;
+/// slli 2; add; lw; srli 8; xor; addi; bne`, counted by hand: ten
+/// instructions per byte, one `lw` of them from a 1 KiB table in data
+/// memory. Baseline A (`recant-baseline`) runs the bitwise loop (eight
+/// steps per byte), so it is not the best RV32 code for crc32; this is the
+/// figure an optimizer win must also be read against (#336).
+const SARWATE_RV32_PER_BYTE: f64 = 10.0;
+
+/// The lifted function `name` (its last path segment names the symbol)
+/// proved for `l`'s module by the `lift` certificate: from the lifter's
+/// start store (the inputs zero-extended, every other variable 0), the
+/// forward run ends with the inputs unchanged, every ancilla 0 and the
+/// LLVM result in `out`. The verdict.
+fn proved(l: &Lifted, name: &str) -> Verdict {
+    let ir = ir::ir();
+    let tail = name.rsplit("::").next().expect("a name");
+    let syms: Vec<String> = llvm_ir::defines(ir)
+        .into_iter()
+        .filter(|s| s.contains(tail))
+        .collect();
+    assert_eq!(syms.len(), 1, "{name}: {syms:?}");
+    let f = llvm_ir::read(ir, &syms[0]).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let f = llvm_unroll::by(&f, &l.unrolled).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let c = l.checked().expect("checked");
+    let lift = cert_lift::lift(&f, &c, &Io::of(l), name).unwrap_or_else(|e| panic!("{e}"));
+    let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
+    let v = cert::prove(&z3, &lift).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(v.outcome, Outcome::Proved, "{name}");
+    v
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_crc32_optimized_on_core_against_baseline_a() {
+    let _budget = recant_meter::budget!();
+    let name = "kernels::crc32_byte";
+    let (l, c, report) = optimized(name);
+    // under the contract the whole byte update is one linear region, and
+    // its rewrite is kept (the one region of the block)
+    let kept: Vec<_> = report.regions.iter().filter(|r| r.accepted).collect();
+    assert_eq!((report.regions.len(), kept.len()), (1, 1), "{report:?}");
+    let (r, best) = (&kept[0].region, kept[0].best.expect("kept").1);
+    println!(
+        "{name} under the lifter's contract: one linear region of {} instructions on {} slots; \
+         R-MIR operations {} -> {}, PISA-T instructions {:?} -> {:?}",
+        r.end - r.start,
+        r.slots.len(),
+        kept[0].before.rmir,
+        best.rmir,
+        kept[0].before.pisa,
+        best.pisa,
+    );
+    let v = proved(&l, name);
+    println!("lift certificate of the optimized {name}: proved, rlimit {}", v.rlimit);
+    let t = Tables::committed().expect("the committed tables");
+    let prices = Prices::all(&t).expect("prices at every pick");
+    let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
+    let bytes = recant_baseline::suite::checksum::CRC32
+        .iter()
+        .map(|i| i.len())
+        .sum::<usize>();
+    let (ev, bits) = crc32_on_core(timing(), 1, (&l, &c));
+    let w = Workload {
+        name: "crc32, --opt under the lifter's contract",
+        how: "one run: each input in a thread of its own",
+        runs: 1.0,
+        units: (bytes as f64, "byte"),
+        events: &ev,
+        bits,
+    };
+    let text = markdown(&w, &b, &prices);
+    println!("{text}");
+    assert!(text.contains("UNCALIBRATED"));
+    let per_byte = ev.retired as f64 / bytes as f64;
+    let a_per_byte = b.retired / bytes as f64;
+    println!(
+        "code ratio: {per_byte:.1} PISA-T instructions per byte; against Baseline A as built \
+         (bitwise, {a_per_byte:.1} RV32 per byte) {:.2}×; against a table-driven RV32I estimate \
+         ({SARWATE_RV32_PER_BYTE} per byte, not built) {:.1}×",
+        per_byte / a_per_byte,
+        per_byte / SARWATE_RV32_PER_BYTE,
+    );
+    // the figures of the #36 comment, pinned (#311's run: 61,308)
+    assert_eq!(ev.retired, 14_924);
 }

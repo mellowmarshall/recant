@@ -18,6 +18,8 @@ recant-backend = { path = "../recant-backend" }
 recant-baseline = { path = "../recant-baseline" }
 recant-lift = { path = "../recant-lift" }
 recant-mir = { path = "../recant-mir" }
+recant-opt = { path = "../recant-opt" }
+recant-smt = { path = "../recant-smt" }
 recant-syntax = { path = "../recant-syntax" }
 recant-workloads = { path = "../recant-workloads" }
 

@@ -12,15 +12,18 @@
 //! | `a \| b` with `a` or `b` constant | sets the constant's bits |
 //! | `a \| b` with no bit that both can set | then `a \| b` is `a ^ b` |
 //! | any operator on constants only | a constant (`recant_mir::eval`) |
+//! | any operator, `!` and `e < 2^j` on words that depend on one bit | a function of one bit (`crate::onebit`) |
 //! | `x ^= e` with `e` affine | sum |
 //! | `x rotl= k`, `x rotr= k` with `k` constant | a bit permutation (low 5 bits of `k`) |
 //! | `swap(a, b)` | a word permutation |
 //!
-//! Everything else (`+`, `-`, `*`, compares, logical not, an `|` whose
-//! operands can share a set bit, a rotation by a variable amount, `+=`,
+//! Everything else (`+`, `-`, `*`, compares and logical not on words that
+//! depend on more than one bit, an `|` whose operands can share a set bit
+//! and depend on more than one bit, a rotation by a variable amount, `+=`,
 //! `-=`, a call) is not read: it ends a region.
 
 use crate::gf2::Bits;
+use crate::onebit;
 use recant_mir::eval::eval;
 use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp};
 
@@ -45,8 +48,19 @@ impl Form {
 
     /// Input slot `j` itself, over `n` input bits.
     pub fn input(n: usize, j: usize) -> Form {
+        Form::input_under(n, j, 0)
+    }
+
+    /// Input slot `j` when the bits of `zero` are known to be 0 (an entry
+    /// contract, `crate::region::find_under`): those rows are 0.
+    pub fn input_under(n: usize, j: usize, zero: u32) -> Form {
         Form {
-            rows: (0..32).map(|r| Bits::unit(n, 32 * j + r)).collect(),
+            rows: (0..32)
+                .map(|r| match zero >> r & 1 {
+                    0 => Bits::unit(n, 32 * j + r),
+                    _ => Bits::zero(n),
+                })
+                .collect(),
             k: 0,
         }
     }
@@ -150,15 +164,16 @@ pub fn expr(e: &Expr, n: usize, read: &impl Fn(recant_mir::ir::Value) -> Form) -
                     let lits = Expr::Bin(*op, Box::new(Expr::Lit(fa.k)), Box::new(Expr::Lit(fb.k)));
                     Some(Form::constant(n, eval(&lits, &|_| None)?))
                 }
-                _ => None,
+                _ => onebit::bin(*op, &fa, &fb),
             }
         }
         Expr::Not(a) => {
             let fa = expr(a, n, read)?;
+            if !fa.is_constant() {
+                return onebit::not(&fa);
+            }
             let lit = Expr::Not(Box::new(Expr::Lit(fa.k)));
-            fa.is_constant()
-                .then(|| eval(&lit, &|_| None).map(|k| Form::constant(n, k)))
-                .flatten()
+            eval(&lit, &|_| None).map(|k| Form::constant(n, k))
         }
         Expr::Shift(op, a, k) => Some(expr(a, n, read)?.shift(*op, *k)),
     }

@@ -6,6 +6,7 @@ pub mod emit;
 pub mod extract;
 pub mod gf2;
 pub mod linear;
+pub mod onebit;
 pub mod pass;
 pub mod pattern;
 pub mod pipeline;

@@ -18,7 +18,7 @@ use crate::rmir::EncodeError;
 use crate::rmir_state::Side;
 use crate::rmir_word::{Known, Words, truth};
 use crate::smtlib::{Script, Sort, eq, not};
-use recant_mir::ir::{Block, Dir, Instr, Label, Link, Region, Value};
+use recant_mir::ir::{Block, Dir, Expr, Instr, Label, Link, Region, Value};
 use std::collections::HashMap;
 
 /// How a run enters a block.
@@ -104,6 +104,83 @@ pub struct Ran {
     pub parks: Vec<String>,
     /// The memory's array at its tail.
     pub mem: Option<String>,
+    /// For each event, the state before the statement (or condition) it
+    /// belongs to ([`Snap`]).
+    pub before: Vec<Snap>,
+    /// For each call, the index of its event.
+    pub call_events: Vec<usize>,
+}
+
+/// The state of a run before a statement, a call or a condition, in store
+/// order: each variable's word and flag, the memory's array, and the
+/// positions the statement reads or writes.
+#[derive(Clone, Debug)]
+pub struct Snap {
+    /// The words.
+    pub words: Vec<String>,
+    /// The park flags.
+    pub parks: Vec<String>,
+    /// The memory's array.
+    pub mem: Option<String>,
+    /// The positions it reads or writes.
+    pub touches: Vec<usize>,
+}
+
+/// The state of a run at `slots` (the live value of each position).
+fn snap(env: &HashMap<Value, String>, side: &Side, slots: &[Value], touched: &[Value]) -> Snap {
+    Snap {
+        words: slots
+            .iter()
+            .map(|v| env.get(v).cloned().unwrap_or_default())
+            .collect(),
+        parks: slots.iter().map(|v| side.park(*v)).collect(),
+        mem: side.mem.as_ref().map(|m| m.array.clone()),
+        touches: (0..slots.len())
+            .filter(|k| touched.contains(&slots[*k]))
+            .collect(),
+    }
+}
+
+/// The values instruction `i` reads or writes (its consumed values and
+/// those its expression reads).
+fn touched(i: &Instr) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut add = |e: &Expr| e.each_value(&mut |v| out.push(v));
+    match i {
+        Instr::Update { src, e, .. } => {
+            add(e);
+            out.push(*src);
+        }
+        Instr::Mem { src, addr, .. } => {
+            add(addr);
+            out.push(*src);
+        }
+        Instr::Swap { src, .. } => out.extend([src.0, src.1]),
+        Instr::Flag { src, .. } => out.push(*src),
+        Instr::Call { args, .. } => out.extend(args),
+    }
+    out
+}
+
+/// The positions' values after instruction `i`.
+fn advance(slots: &mut [Value], i: &Instr) {
+    let mut set = |from: Value, to: Value| {
+        if let Some(k) = slots.iter().position(|v| *v == from) {
+            slots[k] = to;
+        }
+    };
+    match i {
+        Instr::Update { src, dst, .. }
+        | Instr::Mem { src, dst, .. }
+        | Instr::Flag { src, dst, .. } => set(*src, *dst),
+        Instr::Swap { src, dst } => {
+            set(src.0, dst.0);
+            set(src.1, dst.1);
+        }
+        Instr::Call { args, results, .. } => {
+            args.iter().zip(results).for_each(|(a, r)| set(*a, *r))
+        }
+    }
 }
 
 /// The encoder of single blocks in one script: it keeps what is known of
@@ -202,7 +279,10 @@ impl Blocks {
         let mut env = values(proc, &b.head, words)?;
         let mut done = Vec::new();
         let mut events = Vec::new();
+        let (mut before, mut call_events) = (Vec::new(), Vec::new());
+        let mut slots = b.head.values().to_vec();
         for i in &b.body {
+            let at = snap(&env, &side, &slots, &touched(i));
             match i {
                 Instr::Call {
                     dir,
@@ -231,15 +311,22 @@ impl Blocks {
                         }
                         None => Code::Assert.lit(),
                     };
+                    call_events.push(events.len());
                     events.push((not(&c.ok), stop));
                     done.push(c);
                 }
                 _ => events.extend(side.instr(s, &mut self.known, proc, &mut env, i)?),
             }
+            before.resize(events.len(), at);
+            advance(&mut slots, i);
         }
         let words = read_all(proc, &env, b.tail.values())?;
         if let Link::Fork(f) = &b.tail {
+            let mut reads = Vec::new();
+            f.cond.each_value(&mut |v| reads.push(v));
+            let at = snap(&env, &side, &slots, &reads);
             events.push(side.check(&f.cond));
+            before.resize(events.len(), at);
         }
         let parks = side.take(b.tail.values());
         let exit = match &b.tail {
@@ -266,6 +353,8 @@ impl Blocks {
             events,
             parks,
             mem: side.mem.map(|m| m.array),
+            before,
+            call_events,
         })
     }
 }

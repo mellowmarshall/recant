@@ -2,19 +2,18 @@
 //! `backend` and `backend-back` of every memory example that the R-MIR
 //! encoder takes (loop-free), compiled at its run lines' memory size and,
 //! when it still uses park flags, with none; built twice to the same text
-//! (no solver), then proved. The certificates that stay refused for a
-//! program that uses the memory or flags (the simulation forms, the
-//! structural check, the memory rules' lemmas) say so with one reason.
+//! (no solver), then proved. The simulation forms, the structural check
+//! and the memory rules' lemmas are tests/certs/backend_memory_sim.rs and
+//! backend_memory_rules.rs (#334).
 
 use crate::proofs::prove_all;
 use crate::support::memory_examples;
-use recant_backend::{Compiled, MEMORY_REFUSED, compile, compile_mem};
+use recant_backend::{Compiled, compile, compile_mem};
 use recant_mir::ir::Module;
 use recant_mir::wf;
 use recant_smt::backend_cert::{BackendError, backend, backend_back, backend_backward};
 use recant_smt::cert::Certificate;
 use recant_smt::rmir::EncodeError;
-use recant_smt::{backend_struct, sim_backend};
 
 /// Every memory example compiled at its memory size and with none, when
 /// that program uses the memory or park flags: its name, module and code.
@@ -51,8 +50,7 @@ fn certificates() -> Vec<Certificate> {
     out
 }
 
-/// Each certificate is built, twice to the same text; the simulation
-/// forms and the structural check still refuse, with the one reason.
+/// Each certificate is built, twice to the same text.
 #[test]
 fn every_memory_program_builds_its_backend_certificates() {
     let (a, b) = (certificates(), certificates());
@@ -64,19 +62,6 @@ fn every_memory_program_builds_its_backend_certificates() {
     // 8 loop-free examples, 11 programs: the three with a memory size
     // twice (at it and at 0)
     assert_eq!(a.len(), 3 * 11);
-    for (name, m, p) in memory_programs() {
-        let c = wf::check(&m).expect("checked");
-        let sim = sim_backend::backend(&c, &p, "m")
-            .err()
-            .map(|e| e.to_string());
-        assert!(sim.is_some_and(|e| e.contains(MEMORY_REFUSED)), "{name}");
-        let back = sim_backend::backend_back(&c, &p, "m")
-            .err()
-            .map(|e| e.to_string());
-        assert!(back.is_some_and(|e| e.contains(MEMORY_REFUSED)), "{name}");
-        let s = backend_struct::check(&c, &p).err();
-        assert_eq!(s.as_deref(), Some(MEMORY_REFUSED), "{name}");
-    }
 }
 
 /// Every certificate proves.

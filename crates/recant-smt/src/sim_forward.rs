@@ -10,10 +10,11 @@ use crate::pisa_hook::Ends;
 use crate::pisa_merge::{Merged, merged};
 use crate::pisa_stack::Stack;
 use crate::pisa_word::{Val, Words};
-use crate::rmir_block::{Called, Exit, Via};
+use crate::rmir_block::{Called, Exit, Snap, Via};
 use crate::sim_backend::Query;
 use crate::sim_call::{Made, Note};
 use crate::sim_relation::Frame;
+use crate::sim_state::CutState;
 use crate::smtlib::{and, app, lit, not, or};
 use recant_backend::regs::{LINK_WORDS, stack};
 use recant_mir::ir::{Instr, Proc};
@@ -27,8 +28,12 @@ pub(crate) enum Goes {
     End(Vec<String>),
     /// A false assertion at the next block's entry.
     Assert,
-    /// Call `j` stops with `SAssert`.
+    /// Call `j` stops with `SAssert` (with flags and memory: with any
+    /// core stop).
     CalleeAssert(usize),
+    /// With flags and memory: the block's own stop, its code and the state
+    /// before its statement ([`crate::sim_state`]).
+    Stop(String, Snap),
 }
 
 impl Query<'_> {
@@ -41,9 +46,18 @@ impl Query<'_> {
         w: &mut Words,
         ci: usize,
         (ends, made): (&Ends, Made),
-        goes: Vec<(String, Goes)>,
+        (goes, state): (Vec<(String, Goes)>, &CutState),
         (entry, body): (&Frame, Option<&Frame>),
     ) -> Vec<String> {
+        // with flags and memory, a cut holds the R-MIR run's too
+        let with = |m: &Merged, r: String| match state {
+            None => r,
+            Some((parks, mem)) => {
+                let mut all = vec![r];
+                all.extend(self.cut_state(m, parks, mem));
+                and(&all)
+            }
+        };
         let code = &self.rel.codes[ci];
         let p = &code.proc;
         let calls = p
@@ -57,7 +71,7 @@ impl Query<'_> {
                 Goes::Reach(j, ws) => {
                     let arrived = self.arrived(w, ends, code.starts[j]);
                     match (arrived, body) {
-                        (Some(m), Some(f)) => self.rel.related(self.img.mem, &m, &ws, f),
+                        (Some(m), Some(f)) => with(&m, self.rel.related(self.img.mem, &m, &ws, f)),
                         _ => "false".to_string(),
                     }
                 }
@@ -75,8 +89,8 @@ impl Query<'_> {
                                 link: Val::C(0),
                                 stack: None,
                             };
-                            self.rel
-                                .related(self.img.mem, &merged(w, &halt), &ws, &clean)
+                            let m = merged(w, &halt);
+                            with(&m, self.rel.related(self.img.mem, &m, &ws, &clean))
                         }
                     }
                 }
@@ -92,7 +106,7 @@ impl Query<'_> {
                                     ..st.clone()
                                 }),
                             };
-                            self.rel.related(self.img.mem, &m, &ws, &exit)
+                            with(&m, self.rel.related(self.img.mem, &m, &ws, &exit))
                         }
                         _ => "false".to_string(),
                     }
@@ -104,6 +118,7 @@ impl Query<'_> {
                     .filter(|t| t.instr.field("s") == Ok(self.cond))
                     .map(|t| t.guard.clone())
                     .collect::<Vec<_>>()),
+                Goes::Stop(code, snap) => self.stops_as(&ends.stops, &code, &snap),
                 Goes::CalleeAssert(j) => or(&ends
                     .notes
                     .iter()

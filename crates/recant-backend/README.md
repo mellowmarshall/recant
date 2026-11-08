@@ -512,9 +512,8 @@ counts; they bound them rather than restate them.
 frame (Park and burn). For a program that uses the data memory or park
 flags (`Compiled::uses_memory`), recant-smt's whole-run `backend` (both
 directions) and `backend-back` certificates model the memory, the flags
-and the stops (#332, recant-smt README); its simulation backend
-certificates, structural check and memory rules' lemmas still refuse such
-a program (`MEMORY_REFUSED`, #334).
+and the stops (#332, recant-smt README), and so do its simulation backend
+certificates, its structural check and the memory rules' lemmas (#334).
 
 ## Open design points
 

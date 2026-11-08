@@ -75,6 +75,30 @@ pub fn memory(m: &Merged, end: &Option<String>) -> Vec<String> {
     }
 }
 
+/// The indices of every `BURN` of a `burn` statement's code (its rule
+/// instance's two words, by its step's label): the only `BURN`s a
+/// backward step may meet as a horizon in a simulation claim.
+pub fn burns(p: &Compiled) -> std::collections::BTreeSet<u32> {
+    let mut out = std::collections::BTreeSet::new();
+    for s in &p.steps {
+        let Some(&start) = p.program.labels.get(&s.target.step(s.block, s.at)) else {
+            continue;
+        };
+        let mut at = start;
+        for i in &s.insts {
+            let Some(r) = recant_backend::rules::rule(&i.rule) else {
+                break;
+            };
+            let n = r.code.iter().flat_map(|c| c.lines()).count() as u32;
+            if i.rule == "burn" {
+                out.extend(at..at + n);
+            }
+            at += n;
+        }
+    }
+    out
+}
+
 /// Is the PISA-T stop `t` of a run in direction `dir` the core stop
 /// `code`? `cond` is the condition register.
 pub fn matches(stubs: &[u32], cond: u32, t: &Stop, dir: Dir, code: Code) -> bool {

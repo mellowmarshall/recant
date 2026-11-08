@@ -243,17 +243,11 @@ pub struct Compiled {
     pub flows: Vec<FlowStep>,
 }
 
-/// Why the simulation backend certificates, the structural check and the
-/// memory rules' lemmas refuse a program that uses the data memory or park
-/// flags ([`Compiled::uses_memory`]). The whole-run `backend` and
-/// `backend-back` certificates cover such a program (#332).
-pub const MEMORY_REFUSED: &str = "the program uses the data memory or park flags (a memory size, or a memory, park or burn statement); the simulation certificates, the structural check and the memory rules' lemmas with memory are not made yet (#334), the whole-run backend certificates cover it";
-
 impl Compiled {
     /// Does the program use the data memory or park flags: a memory size
     /// (`msize` > 0), or a rule instance of a memory, park or burn
-    /// statement ([`rules::Meaning::is_memory`])? The backend
-    /// certificates refuse such a program ([`MEMORY_REFUSED`]).
+    /// statement ([`rules::Meaning::is_memory`])? recant-smt's backend
+    /// certificates then model the memory, the flags and the stop codes.
     pub fn uses_memory(&self) -> bool {
         let memory = |i: &rules::Inst| rules::rule(&i.rule).is_some_and(|r| r.meaning.is_memory());
         self.layout.msize() > 0 || self.steps.iter().flat_map(|s| &s.insts).any(memory)

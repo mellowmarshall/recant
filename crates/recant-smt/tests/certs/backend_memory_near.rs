@@ -35,7 +35,7 @@ use recant_smt::pisa_word::{Val, Words};
 use recant_smt::smtlib::{Script, Sort, and, eq, lit};
 
 /// The memory example `file`'s module.
-fn module(file: &str) -> recant_mir::ir::Module {
+pub fn module(file: &str) -> recant_mir::ir::Module {
     memory_examples()
         .into_iter()
         .find(|e| e.file == file)
@@ -44,7 +44,7 @@ fn module(file: &str) -> recant_mir::ir::Module {
 }
 
 /// `p` with its assembly text changed by `edit` and assembled again.
-fn changed(p: &Compiled, edit: &dyn Fn(&str) -> String) -> Compiled {
+pub fn changed(p: &Compiled, edit: &dyn Fn(&str) -> String) -> Compiled {
     let asm = edit(&p.asm);
     assert_ne!(asm, p.asm, "the edit changes the code");
     let program = recant_emu::asm::assemble(&asm).expect("assembles");
@@ -56,7 +56,7 @@ fn changed(p: &Compiled, edit: &dyn Fn(&str) -> String) -> Compiled {
 }
 
 /// Each line of `asm` that is `from` replaced by `to`.
-fn lines(asm: &str, from: &str, to: &str) -> String {
+pub fn lines(asm: &str, from: &str, to: &str) -> String {
     asm.lines()
         .map(|l| match l.trim() == from {
             true => format!("    {to}"),
@@ -67,13 +67,13 @@ fn lines(asm: &str, from: &str, to: &str) -> String {
         + "\n"
 }
 
-fn outcome(c: &Certificate) -> Outcome {
+pub fn outcome(c: &Certificate) -> Outcome {
     prove(&z3(), c)
         .unwrap_or_else(|e| panic!("{}: {e}", c.name))
         .outcome
 }
 
-fn refuted(c: &Certificate) {
+pub fn refuted(c: &Certificate) {
     let o = outcome(c);
     assert!(matches!(o, Outcome::Refuted(_)), "{}: {o:?}", c.name);
 }

@@ -5,8 +5,9 @@
 //! recant-baseline [OPTIONS] report          read the outputs, check them, print the tables
 //! recant-baseline wires RUN OUT.tsv         the routed-net statistics of the run directory RUN
 //!                                           (one design's, holding pnr/), issue #17
-//! recant-baseline energy-tsv OUT.tsv LABEL=REPORT.md...  the energy per workload of the
-//!                                           reports (energy_tsv), issue #23
+//! recant-baseline energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...  the energy per
+//!                                           workload of the reports (energy_tsv), issue #23;
+//!                                           WHO reads the table (the header names it)
 //!
 //! OPTIONS: --work DIR        the work directory
 //!          --design NAME     only this design option (design::DESIGNS)
@@ -61,7 +62,16 @@ fn wires(tools: &Tools, run: &str, out: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-fn energy_tsv(out: &str, reports: &[String]) -> Result<bool, String> {
+fn energy_tsv(out: &str, mut reports: &[String]) -> Result<bool, String> {
+    let mut read_by = recant_baseline::energy_tsv::READ_BY;
+    if let [flag, who, rest @ ..] = reports
+        && flag == "--read-by"
+    {
+        (read_by, reports) = (who.as_str(), rest);
+    }
+    if reports.is_empty() {
+        return Err("energy-tsv: no LABEL=REPORT.md".into());
+    }
     let texts = reports
         .iter()
         .map(|r| {
@@ -72,7 +82,7 @@ fn energy_tsv(out: &str, reports: &[String]) -> Result<bool, String> {
             Ok((label.to_string(), text))
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let text = recant_baseline::energy_tsv::table(&texts)?;
+    let text = recant_baseline::energy_tsv::table(&texts, read_by)?;
     std::fs::write(out, text).map_err(|e| format!("{out}: {e}"))?;
     Ok(true)
 }
@@ -126,7 +136,7 @@ fn parse(mut args: Vec<String>) -> Result<(Flow, Vec<String>), String> {
 }
 
 fn main() -> ExitCode {
-    let usage = "usage: recant-baseline [--work DIR] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | wires RUN OUT.tsv | energy-tsv OUT.tsv LABEL=REPORT.md...";
+    let usage = "usage: recant-baseline [--work DIR] [--design NAME] [--workload NAME]... [--validate NAME]... [--jobs N] run [STEP...] | report | wires RUN OUT.tsv | energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...";
     let result = parse(std::env::args().skip(1).collect()).and_then(|(flow, args)| {
         match args.first().map(String::as_str) {
             Some("run") => {

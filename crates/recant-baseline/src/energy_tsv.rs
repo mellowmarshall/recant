@@ -10,9 +10,12 @@
 //! timed), `-` where the report has none (sampled workloads). The clock is
 //! the design's ([`crate::design::PERIOD_PS`]).
 //!
-//! `recant-baseline energy-tsv OUT.tsv LABEL=REPORT.md...` writes it; each
-//! LABEL (for example `#272 run, PR #277`) names its report in the header,
-//! since the report files are not in the repository.
+//! `recant-baseline energy-tsv OUT.tsv [--read-by WHO] LABEL=REPORT.md...`
+//! writes it; each LABEL (for example `#272 run, PR #277`) names its
+//! report in the header, since the report files are not in the
+//! repository, and WHO (default [`READ_BY`]) names the table's reader. A
+//! run of a few workloads gets a table of its own (#341's
+//! `data/baseline_a_crc32_table.tsv`), not rows added to another run's.
 
 use crate::design::PERIOD_PS;
 use crate::model_markdown::SUITE_HEAD;
@@ -29,6 +32,9 @@ pub const COLUMNS: [&str; 9] = [
     "combinational_nj",
     "report",
 ];
+
+/// The reader of `data/baseline_a.tsv`, the header's default.
+pub const READ_BY: &str = "scripts/generate/all.sh";
 
 /// One workload's row.
 #[derive(Debug, Clone, PartialEq)]
@@ -94,8 +100,9 @@ fn combinational(text: &str, workload: &str) -> Option<String> {
     cell.parse::<f64>().ok().map(|_| cell.to_string())
 }
 
-/// The table of `reports` (each a name and its text), in order.
-pub fn table(reports: &[(String, String)]) -> Result<String, String> {
+/// The table of `reports` (each a name and its text), in order, read by
+/// `read_by` (the header says so).
+pub fn table(reports: &[(String, String)], read_by: &str) -> Result<String, String> {
     let mut rows: Vec<Row> = Vec::new();
     let mut flops = None;
     let mut names = String::new();
@@ -114,7 +121,7 @@ pub fn table(reports: &[(String, String)]) -> Result<String, String> {
          # activity, written by `recant-baseline energy-tsv OUT.tsv LABEL=REPORT.md...` from the tool's own\n\
          # reports (the run directories and the report files are not kept; this table is the record).\n\
          # Do not edit: rerun the command. Columns: crates/recant-baseline/src/energy_tsv.rs.\n\
-         # scripts/generate/all.sh reads this file.\n\
+         # {read_by} reads this file.\n\
          {names}flops\t{flops}\nclock_hz\t{}\n{}\n",
         1e12 / f64::from(PERIOD_PS),
         COLUMNS.join("\t")
@@ -148,8 +155,9 @@ mod tests {
             "| fft | measured | 10 | 2 | 5.0 | 1.0 | 0.5 | 0.02 | x |\n| crc32 | measured | 10 | 2 | 5.0 | 2.0 | 1.0 | 0.03 | x |",
         );
         let b = report("| fft | sampled | 10 | 2 | 5.0 | 3.0 | 1.5 | 0.04 | x |");
-        let t = table(&[("a".into(), a), ("b".into(), b)]).unwrap();
+        let t = table(&[("a".into(), a), ("b".into(), b)], READ_BY).unwrap();
         assert!(t.contains("flops\t1953\n"), "{t}");
+        assert!(t.contains("\n# scripts/generate/all.sh reads this file.\n"), "{t}");
         assert!(
             t.contains("crc32\tmeasured\t10\t2\t2.0\t1.0\t0.03\t-\t1\n"),
             "{t}"
@@ -166,7 +174,8 @@ mod tests {
         let mut a = report("| crc32 | measured | 10 | 2 | 5.0 | 2.0 | 1.0 | 0.03 | x |");
         a += "## Power and energy: crc32, gated, gate-level sdf\n\n| group | a | b | c | d | e |\n\
               | Sequential | 1 | 1 | 1 | 1 | 9.5 |\n| Combinational | 1 | 1 | 1 | 1 | 1.25 |\n";
-        let t = table(&[("a".into(), a)]).unwrap();
+        let t = table(&[("a".into(), a)], "crates/x").unwrap();
+        assert!(t.contains("\n# crates/x reads this file.\n"), "{t}");
         assert!(
             t.contains("crc32\tmeasured\t10\t2\t2.0\t1.0\t0.03\t1.25\t1\n"),
             "{t}"
@@ -177,7 +186,7 @@ mod tests {
     #[test]
     fn a_foreign_table_is_refused() {
         let bad = report("| fft | measured | 10 | 2 |");
-        assert!(table(&[("a".into(), bad)]).is_err());
+        assert!(table(&[("a".into(), bad)], READ_BY).is_err());
         let head = report("").replace(SUITE_HEAD, "| workload | figure |");
         assert!(read(&head, 1).is_err());
     }

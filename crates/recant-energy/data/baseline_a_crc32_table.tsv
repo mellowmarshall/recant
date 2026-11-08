@@ -1,0 +1,11 @@
+# Baseline A (issue #22): energy per workload, gated PicoRV32, ASAP7 TT, timed gate-level
+# activity, written by `recant-baseline energy-tsv OUT.tsv LABEL=REPORT.md...` from the tool's own
+# reports (the run directories and the report files are not kept; this table is the record).
+# Do not edit: rerun the command. Columns: crates/recant-baseline/src/energy_tsv.rs.
+# crates/recant-energy (BASELINE_A_CRC32_TABLE_TSV, for the core model's crc32 tests) reads this file.
+# report 1: #341 run (crc32_table, and crc32 as a check)
+flops	1953
+clock_hz	500000000
+workload	figure	cycles	retired	energy_nj	pj_per_instr	alpha_cmos	combinational_nj	report
+crc32	measured	23459	3201	61.299	19.15	0.02233	11.156	1
+crc32_table	measured	3387	643	9.841	15.30	0.03499	2.448	1

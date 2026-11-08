@@ -358,6 +358,29 @@ impl Drop for TempPool {
     }
 }
 
+/// The readings a test takes of a pool just after a release before it
+/// fails (#371). A slot released can look held for a moment: a child that
+/// another thread of the test binary forks meanwhile holds a copy of the
+/// slot's file, and so its lock, until its `exec` closes it.
+#[cfg(test)]
+pub(crate) const READINGS: usize = 200;
+
+/// The reading `read` takes again, 10 ms apart, until `free` holds of it,
+/// at most [`READINGS`] times; the last reading. A slot that stays held (a
+/// leak) gives its held reading, and the test fails on it.
+#[cfg(test)]
+pub(crate) fn settled<T>(mut read: impl FnMut() -> T, free: impl Fn(&T) -> bool) -> T {
+    let mut r = read();
+    for _ in 1..READINGS {
+        if free(&r) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        r = read();
+    }
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,9 +410,10 @@ mod tests {
     }
 
     /// A run starts only first in line and where it fits; it sees the
-    /// other runs' estimates and threads; a slot dropped is free again at
-    /// once (its entry left behind does not count), and so is a slot
-    /// whose file was closed without a drop running (a process that died).
+    /// other runs' estimates and threads; a slot dropped is free again
+    /// (its entry left behind does not count), and so is a slot whose file
+    /// was closed without a drop running (a process that died). Each
+    /// reading after a release is [`settled`].
     #[test]
     fn slots_are_held_while_open() {
         let t = TempPool::new("pool-held");
@@ -411,15 +435,18 @@ mod tests {
         let mut c = None;
         assert!(!p.start(&mut c, (1, 1), |_| true).expect("c behind b"));
         drop(a);
-        assert!(p.start(&mut b, (50, 2), |o| o.bytes == 0).expect("b"));
-        assert!(p.start(&mut c, (1, 1), |o| o.threads == 2).expect("c"));
+        let start = |s: &mut Option<Slot>, run, fits: fn(&Others) -> bool| {
+            settled(|| p.start(s, run, fits).expect("start"), |ok| *ok)
+        };
+        assert!(start(&mut b, (50, 2), |o| o.bytes == 0), "b");
+        assert!(start(&mut c, (1, 1), |o| o.threads == 2), "c");
         // a slot's file closed by the kernel: as a dead process's
         let Some(Slot { file, .. }) = b.take() else {
             panic!("b holds a slot")
         };
         drop(file);
         let mut d = None;
-        assert!(p.start(&mut d, (1, 1), |o| o.threads == 1).expect("d"));
+        assert!(start(&mut d, (1, 1), |o| o.threads == 1), "d");
     }
 
     /// The oldest waiting run's process dies (its file closed by the
@@ -437,7 +464,11 @@ mod tests {
             panic!("a slot")
         };
         drop(file);
-        assert!(p.start(&mut next, (1, 1), |o| !o.ahead).expect("next"));
+        let next = settled(
+            || p.start(&mut next, (1, 1), |o| !o.ahead).expect("next"),
+            |ok| *ok,
+        );
+        assert!(next, "next");
     }
 
     /// A counter lost (a writer killed between truncating and writing
@@ -473,6 +504,10 @@ mod tests {
         .expect("b");
         assert_eq!((seen.bytes, seen.threads), (100, 4));
         drop(copy);
-        assert!(p.start(&mut b, (1, 1), |o| o.threads == 0).expect("b"));
+        let b = settled(
+            || p.start(&mut b, (1, 1), |o| o.threads == 0).expect("b"),
+            |ok| *ok,
+        );
+        assert!(b, "b");
     }
 }

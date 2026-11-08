@@ -557,7 +557,7 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ngspice_pool::TempPool;
+    use crate::ngspice_pool::{TempPool, settled};
 
     /// The budget is at most what the host has available less the
     /// reserve; what the held runs use now counts back in.
@@ -613,7 +613,8 @@ mod tests {
     }
 
     /// A share of a budget on a pool holds its slot, with its estimate and
-    /// threads, while it lives, and returns it when dropped.
+    /// threads, while it lives, and returns it when dropped (the reading
+    /// [`settled`]).
     #[test]
     fn a_share_holds_its_slot_until_dropped() {
         let t = TempPool::new("budget-slot");
@@ -623,13 +624,15 @@ mod tests {
         let o = others(&t.pool());
         assert_eq!((o.bytes, o.threads, o.ahead), (MIB, 8, false));
         drop(share);
-        assert_eq!(others(&t.pool()), Others::default());
+        let free = |o: &Others| *o == Others::default();
+        assert_eq!(settled(|| others(&t.pool()), free), Others::default());
     }
 
     /// The memory a pooled run's process uses now counts back in for the
     /// others while its parent is the process in the slot: a child of
     /// this one counts, init (pid 1, no parent here) does not, and nothing
-    /// once the process is cleared or the share is returned.
+    /// once the process is cleared or the share is returned (the reading
+    /// [`settled`]).
     #[test]
     fn a_runs_process_memory_counts_for_the_others() {
         let t = TempPool::new("budget-live");
@@ -650,7 +653,7 @@ mod tests {
         let cleared = others(&t.pool()).live;
         share.live.child(child.id());
         drop(share);
-        let returned = others(&t.pool()).live;
+        let returned = settled(|| others(&t.pool()).live, |l| *l == 0);
         child.kill().ok();
         child.wait().ok();
         assert!(counted > 0 && again > 0, "{counted} {again}");

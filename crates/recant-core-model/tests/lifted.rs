@@ -2,14 +2,15 @@
 //! LLVM IR and compiled by the backend) on the core model: equal to the
 //! emulator forward and backward, and Baseline A's crc32 workload run
 //! through the lifted byte step, with its energy against Baseline A's
-//! measured run.
+//! measured run: as lifted, and optimized by `recant-opt` under the
+//! lifter's entry contract (#336), proved by the `lift` certificate.
 
 mod support;
 
 #[path = "../../recant-lift/tests/support/ir.rs"]
 mod ir;
 
-use recant_backend::Compiled;
+use recant_backend::{At, Compiled, Target};
 use recant_core_model::energy::{Baseline, Gating, Hold, Ledger, Prices, Tables};
 use recant_core_model::events::{Bits, Events};
 use recant_core_model::lockstep::there_and_back;
@@ -19,6 +20,13 @@ use recant_core_model::timing::Timing;
 use recant_emu::machine::{Dir, Res, Trap};
 use recant_emu::step::run;
 use recant_lift::Lifted;
+use recant_mir::ir::Instr;
+use recant_opt::pipeline::{Report, optimize, optimize_under};
+use recant_smt::cert::{self, Outcome, Verdict};
+use recant_smt::cert_lift::{self, Io};
+use recant_smt::solver::Z3;
+use recant_smt::{llvm_ir, llvm_unroll};
+use std::cmp::Ordering;
 use support::{groups, timing};
 
 /// The step limit of each leg.
@@ -56,6 +64,76 @@ fn compiled(name: &str) -> (Lifted, Compiled) {
     let c = recant_backend::compile(&l.checked().expect("checked"))
         .unwrap_or_else(|e| panic!("{name}: {e}"));
     (l, c)
+}
+
+/// The lifter's entry contract for `l`, as `recant_opt::pipeline::
+/// optimize_under` reads it: the bits of each variable known to be 0 when
+/// `main` starts, the bits of `Lifted::store` that no input can set (its
+/// start store from all-ones inputs, complemented).
+fn contract(l: &Lifted) -> Vec<u32> {
+    let ones = vec![u32::MAX; l.inputs.len()];
+    l.store(&ones).iter().map(|w| !w).collect()
+}
+
+/// `name` lifted, optimized (under the lifter's entry contract,
+/// [`contract`], when `under`; else as `recant ... --opt` does, from every
+/// entry) and compiled, with what the passes did.
+fn optimized(name: &str, under: bool) -> (Lifted, Compiled, Report) {
+    let mut l = recant_lift::lift(ir::ir(), name).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let (m, report) = match under {
+        true => optimize_under(&l.module, &contract(&l)),
+        false => optimize(&l.module),
+    };
+    l.module = m;
+    let c = recant_backend::compile(&l.checked().expect("checked"))
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    (l, c, report)
+}
+
+/// Where the PISA-T instructions of a straight-line lifted `main` come
+/// from (its one block runs once per run, so these are per run too).
+#[derive(Debug, Default)]
+struct Split {
+    /// The statements before the copy out (`out ^= ...`).
+    compute: usize,
+    /// The copy out.
+    copy: usize,
+    /// The statements after it (the uncompute).
+    uncompute: usize,
+    /// Of all of them, `EXCH` and `MXOR` (moves to and from data memory).
+    mem: usize,
+    /// Of all of them, `MAC` (the selects' products).
+    mac: usize,
+}
+
+/// `c`'s rule instances in `main`'s block 0 by statement, split at `l`'s
+/// copy out (the update of `out`'s head value).
+fn split(l: &Lifted, c: &Compiled) -> Split {
+    let b = &l.module.main.blocks[0];
+    let out = b.head.values()[l.out()];
+    let copy = b
+        .body
+        .iter()
+        .position(|i| matches!(i, Instr::Update { src, .. } if *src == out))
+        .expect("a copy out");
+    let mut sp = Split::default();
+    for st in c
+        .steps
+        .iter()
+        .filter(|s| s.target == Target::Main && s.block == 0)
+    {
+        let At::Stmt(j) = st.at else { continue };
+        let n = st.insts.len();
+        match j.cmp(&copy) {
+            Ordering::Less => sp.compute += n,
+            Ordering::Equal => sp.copy += n,
+            Ordering::Greater => sp.uncompute += n,
+        }
+        let named = |p: &str| st.insts.iter().filter(|i| i.rule.starts_with(p)).count();
+        sp.mem += named("exch") + named("mxor");
+        sp.mac += named("mac");
+    }
+    sp
 }
 
 /// `n` deterministic words (splitmix64 from `seed`) after edge words; a
@@ -109,9 +187,9 @@ fn tier2_lifted_kernels_run_equal_there_and_back() {
 /// through the lifted byte step on a core of shape `t`, one run per byte,
 /// each input's bytes in a thread of its own, `copies` runs of the
 /// workload at once; every run's stop and machine equal to the
-/// emulator's. The core's events and the bits it held.
-fn crc32_on_core(t: Timing, copies: usize) -> (Events, Bits) {
-    let (l, c) = compiled("kernels::crc32_byte");
+/// emulator's; `(l, c)` is the byte step. The core's events and the bits
+/// it held.
+fn crc32_on_core(t: Timing, copies: usize, (l, c): (&Lifted, &Compiled)) -> (Events, Bits) {
     let inputs = recant_baseline::suite::checksum::CRC32;
     let chains: Vec<&[u8]> = (0..copies).flat_map(|_| inputs.iter().copied()).collect();
     assert!(chains.len() <= t.threads);
@@ -170,11 +248,12 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
     let p = &prices[0];
     let top = p.etas().iter().copied().fold(0.0, f64::max);
     let mut base = None;
+    let (l, c) = compiled("kernels::crc32_byte");
     for (copies, how) in [
         (1, "one run: each input in a thread of its own"),
         (2, "two runs at once: four threads"),
     ] {
-        let (ev, bits) = crc32_on_core(timing(), copies);
+        let (ev, bits) = crc32_on_core(timing(), copies, (&l, &c));
         let w = Workload {
             name: "crc32",
             how,
@@ -198,7 +277,7 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
     // the shape's sensitivity to D: one more EX cycle (P 7, N 6)
     let mut t3 = Timing { ex: 3, ..timing() };
     t3.threads = t3.min_threads();
-    let (ev3, bits3) = crc32_on_core(t3, 1);
+    let (ev3, bits3) = crc32_on_core(t3, 1, (&l, &c));
     let core3 = Ledger::of(&ev3, &bits3, p, top, Gating::Clocked, Hold::All).core();
     let base = base.expect("the D = 2 run");
     println!(
@@ -214,4 +293,125 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
         (core3.0 / base.0 - 1.0) * 100.0,
         (core3.1 / base.1 - 1.0) * 100.0,
     );
+}
+
+/// A table-driven (Sarwate) RV32I crc32, in instructions per byte: an
+/// estimate, not a build. Its basis is the loop `lbu; xor; andi 0xff;
+/// slli 2; add; lw; srli 8; xor; addi; bne`, counted by hand: ten
+/// instructions per byte, one `lw` of them from a 1 KiB table in data
+/// memory. Baseline A (`recant-baseline`) runs the bitwise loop (eight
+/// steps per byte), so it is not the best RV32 code for crc32; this is the
+/// figure an optimizer win must also be read against (#336).
+const SARWATE_RV32_PER_BYTE: f64 = 10.0;
+
+/// The lifted function `name` (its last path segment names the symbol)
+/// proved for `l`'s module by the `lift` certificate: from the lifter's
+/// start store (the inputs zero-extended, every other variable 0), the
+/// forward run ends with the inputs unchanged, every ancilla 0 and the
+/// LLVM result in `out`. The verdict.
+fn proved(l: &Lifted, name: &str) -> Verdict {
+    let ir = ir::ir();
+    let tail = name.rsplit("::").next().expect("a name");
+    let syms: Vec<String> = llvm_ir::defines(ir)
+        .into_iter()
+        .filter(|s| s.contains(tail))
+        .collect();
+    assert_eq!(syms.len(), 1, "{name}: {syms:?}");
+    let f = llvm_ir::read(ir, &syms[0]).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let f = llvm_unroll::by(&f, &l.unrolled).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let c = l.checked().expect("checked");
+    let lift = cert_lift::lift(&f, &c, &Io::of(l), name).unwrap_or_else(|e| panic!("{e}"));
+    let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
+    let v = cert::prove(&z3, &lift).unwrap_or_else(|e| panic!("{name}: {e}"));
+    assert_eq!(v.outcome, Outcome::Proved, "{name}");
+    v
+}
+
+/// crc32 on the core for the byte step `(l, c)`: its table against
+/// Baseline A printed, and its events, bits and the clocked row's core
+/// energy per run at the top η of the first pick.
+fn crc32_report(what: &str, (l, c): (&Lifted, &Compiled)) -> (Events, (f64, f64)) {
+    let t = Tables::committed().expect("the committed tables");
+    let prices = Prices::all(&t).expect("prices at every pick");
+    let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
+    let bytes = recant_baseline::suite::checksum::CRC32
+        .iter()
+        .map(|i| i.len())
+        .sum::<usize>();
+    let (ev, bits) = crc32_on_core(timing(), 1, (l, c));
+    let w = Workload {
+        name: what,
+        how: "one run: each input in a thread of its own",
+        runs: 1.0,
+        units: (bytes as f64, "byte"),
+        events: &ev,
+        bits,
+    };
+    let text = markdown(&w, &b, &prices);
+    println!("{text}");
+    assert!(text.contains("UNCALIBRATED"));
+    let p = &prices[0];
+    let top = p.etas().iter().copied().fold(0.0, f64::max);
+    let row = w.row(&b, p, top, Gating::Clocked, Hold::All);
+    let per_byte = ev.retired as f64 / bytes as f64;
+    let a_per_byte = b.retired / bytes as f64;
+    println!(
+        "{what}: {per_byte:.1} PISA-T instructions per byte; against Baseline A as built \
+         (bitwise, {a_per_byte:.1} RV32 per byte) {:.2}×; against a table-driven RV32I estimate \
+         ({SARWATE_RV32_PER_BYTE} per byte, not built) {:.1}×; core energy per run {:?} J",
+        per_byte / a_per_byte,
+        per_byte / SARWATE_RV32_PER_BYTE,
+        row.run,
+    );
+    (ev, row.run)
+}
+
+#[test]
+#[ignore = "tier2"]
+fn tier2_crc32_optimized_on_core_against_baseline_a() {
+    let _budget = recant_meter::budget!();
+    let name = "kernels::crc32_byte";
+    // as lifted: where each run's instructions come from (#311's run)
+    let (l0, c0) = compiled(name);
+    let sp = split(&l0, &c0);
+    println!("{name} as lifted, PISA-T instructions per byte by statement: {sp:?}");
+    assert_eq!(
+        (sp.compute, sp.copy, sp.uncompute, sp.mem, sp.mac),
+        (570, 5, 570, 326, 32)
+    );
+    // `--opt` as `recant ... --opt` runs it (every entry): the e-graph's
+    // rewrites only; the selects end every linear region
+    let (lp, cp, rp) = optimized(name, false);
+    assert!(rp.regions.iter().all(|r| !r.accepted));
+    let kept = rp.updates.iter().filter(|u| u.accepted).count();
+    println!("--opt from every entry: {kept} operands rewritten, no region kept");
+    let (evp, runp) = crc32_report("crc32, --opt from every entry", (&lp, &cp));
+    assert!(near(runp, (577.229e-9, 609.566e-9)), "{runp:?}");
+    assert_eq!(evp.retired, 60_476);
+    // under the contract the whole byte update is one linear region, and
+    // its rewrite is kept (the one region of the block)
+    let (l, c, report) = optimized(name, true);
+    let kept: Vec<_> = report.regions.iter().filter(|r| r.accepted).collect();
+    assert_eq!((report.regions.len(), kept.len()), (1, 1), "{report:?}");
+    let (r, best) = (&kept[0].region, kept[0].best.expect("kept").1);
+    let figures = (
+        r.end - r.start,
+        r.slots.len(),
+        (kept[0].before.rmir, best.rmir),
+        (kept[0].before.pisa, best.pisa),
+    );
+    println!(
+        "{name} under the lifter's contract: (region instructions, slots, R-MIR operations, \
+         PISA-T instructions) {figures:?}"
+    );
+    assert_eq!(figures, (109, 57, (109, 1), (Some(1164), Some(288))));
+    let v = proved(&l, name);
+    println!(
+        "lift certificate of the optimized {name}: proved, rlimit {}",
+        v.rlimit
+    );
+    let (ev, run) = crc32_report("crc32, --opt under the lifter's contract", (&l, &c));
+    // the figures of the #36 comment, pinned (#311's run: 61,308)
+    assert!(near(run, (142.823e-9, 150.824e-9)), "{run:?}");
+    assert_eq!(ev.retired, 14_924);
 }

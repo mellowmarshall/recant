@@ -38,6 +38,29 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Report) {
+    both(m, &[], accept)
+}
+
+/// Both passes under `main`'s entry contract `zero` (bit `r` of variable
+/// `s` is 0 when `main` starts wherever `zero[s]` has bit `r`): the
+/// e-graph pass as always (each rewrite right from every entry), then the
+/// linear pass under the contract (`crate::pass::optimize_under`), whose
+/// rewrites are right on the starts that meet it only. The caller proves
+/// the program under the same contract (a lifted program: the `lift`
+/// certificate, from the lifter's start store). Not used by `recant ...
+/// --opt`.
+pub fn optimize_under(m: &Module, zero: &[u32]) -> (Module, Report) {
+    both(m, zero, &mut |_, _| true)
+}
+
+/// Both passes, the linear one under `zero` (empty: none), keeping a
+/// rewrite only when `accept` takes it; a module that parks is given back
+/// as it is.
+fn both(
+    m: &Module,
+    zero: &[u32],
+    accept: &mut dyn FnMut(&Module, &Module) -> bool,
+) -> (Module, Report) {
     if has_flags(m) {
         let none = Report {
             updates: Vec::new(),
@@ -46,7 +69,8 @@ pub fn optimize_checked(
         return (m.clone(), none);
     }
     let (a, updates) = updates::optimize_checked(m, accept);
-    let (b, regions) = pass::optimize_checked(&a, &mut |before, c| accept(before, &c.module));
+    let (b, regions) =
+        pass::optimize_under_checked(&a, zero, &mut |before, c| accept(before, &c.module));
     (b, Report { updates, regions })
 }
 

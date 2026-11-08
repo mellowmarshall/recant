@@ -57,6 +57,8 @@ dependencies = [
  "recant-lift",
  "recant-meter",
  "recant-mir",
+ "recant-opt",
+ "recant-smt",
  "recant-spice",
  "recant-syntax",
  "recant-workloads",

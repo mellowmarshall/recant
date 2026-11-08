@@ -10,6 +10,8 @@
 //! certificate does, at test time, for the real programs); it keeps the
 //! pass from emitting code its linear reading or its synthesis got wrong
 //! in a file no certificate has seen, as `recant ... --opt` may.
+//! Under an entry contract (`crate::region::find_under`), each start has
+//! the contract's zero bits cleared ([`agrees_under`]).
 
 use recant_mir::interp::run;
 use recant_mir::ir::{Block, Dir, Expr, Instr, Link, Module, Proc, Value};
@@ -121,12 +123,26 @@ pub fn agrees(
     code: &[Instr],
     ends: &[Value],
 ) -> bool {
+    agrees_under(inputs, outputs, old, code, ends, &[])
+}
+
+/// [`agrees`] from the starts where slot `j`'s bits of `zero[j]` are 0
+/// (a region's entry contract, `crate::region::Region::zero`; empty: none).
+pub fn agrees_under(
+    inputs: &[Value],
+    outputs: &[Value],
+    old: &[Instr],
+    code: &[Instr],
+    ends: &[Value],
+    zero: &[u32],
+) -> bool {
     let n = inputs.len();
     let (a, b) = (alone(n, inputs, old, outputs), alone(n, inputs, code, ends));
     let (Ok(ca), Ok(cb)) = (wf::check(&a), wf::check(&b)) else {
         return false;
     };
-    starts(n, &literals(old)).iter().all(|st| {
+    starts(n, &literals(old)).iter_mut().all(|st| {
+        st.iter_mut().zip(zero).for_each(|(w, z)| *w &= !z);
         let x = run(&ca, Dir::Forward, 1, 0, st);
         x.is_ok() && x == run(&cb, Dir::Forward, 1, 0, st)
     })

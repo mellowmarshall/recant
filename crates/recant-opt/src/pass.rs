@@ -174,7 +174,16 @@ pub fn candidates(m: &Module, place: Place, r: &Region) -> Vec<Candidate> {
 /// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
 /// refuse a module that parks.
 pub fn regions(m: &Module, place: Place) -> Vec<Region> {
-    region::find(place.of(m), m.vars.len())
+    regions_under(m, place, &[])
+}
+
+/// [`regions`] under `main`'s entry contract `zero`
+/// (`crate::region::find_under`). The table's procedures have none: the
+/// contract is about the start store, and a procedure starts with the
+/// words its callers pass, not with that store.
+pub fn regions_under(m: &Module, place: Place, zero: &[u32]) -> Vec<Region> {
+    let z = if place == Place::Main { zero } else { &[] };
+    region::find_under(place.of(m), m.vars.len(), z)
 }
 
 /// Optimize `m`: for every region, of the well-formed candidates that
@@ -194,7 +203,27 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    run(m, &mut |_, _| {}, accept)
+    run(m, &[], &mut |_, _| {}, accept)
+}
+
+/// [`optimize`] under `main`'s entry contract: bit `r` of variable `s` is
+/// 0 when `main` starts wherever `zero[s]` has bit `r`
+/// (`crate::region::find_under`). The rewrites are right on the starts
+/// that meet the contract only: the `rewrite` certificate (every entry)
+/// cannot prove them, and the caller must prove the program under the
+/// same contract. Not used by `recant ... --opt`.
+pub fn optimize_under(m: &Module, zero: &[u32]) -> (Module, Vec<Rewrite>) {
+    optimize_under_checked(m, zero, &mut |_, _| true)
+}
+
+/// [`optimize_under`], keeping a candidate only when `accept` also takes
+/// it, as [`optimize_checked`] (`zero` empty: that function).
+pub fn optimize_under_checked(
+    m: &Module,
+    zero: &[u32],
+    accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
+) -> (Module, Vec<Rewrite>) {
+    run(m, zero, &mut |_, _| {}, accept)
 }
 
 /// [`optimize`], showing `seen` every candidate with the module it
@@ -203,12 +232,13 @@ pub fn optimize_with(
     m: &Module,
     seen: &mut dyn FnMut(&Module, &Candidate),
 ) -> (Module, Vec<Rewrite>) {
-    run(m, seen, &mut |_, _| true)
+    run(m, &[], seen, &mut |_, _| true)
 }
 
 /// The pass, with the hooks of [`optimize_with`] and [`optimize_checked`].
 fn run(
     m: &Module,
+    zero: &[u32],
     seen: &mut dyn FnMut(&Module, &Candidate),
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
@@ -225,14 +255,17 @@ fn run(
     let mut cur = Arc::new(m.clone());
     for place in Place::all(m) {
         // the last region first, so the earlier ones keep their indices
-        for r in regions(&cur, place).into_iter().rev() {
+        for r in regions_under(&cur, place, zero).into_iter().rev() {
             let before = base.cost;
             let all = candidates(&cur, place, &r);
             all.iter().for_each(|c| seen(&cur, c));
             let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
             let mut scored: Vec<(Costed, Candidate)> = all
                 .into_iter()
-                .filter(|c| sample::agrees(&r.inputs, &r.outputs, old, &c.code, &c.ends))
+                .filter(|c| {
+                    let (i, o) = (&r.inputs, &r.outputs);
+                    sample::agrees_under(i, o, old, &c.code, &c.ends, &r.zero)
+                })
                 .filter_map(|c| base.changed(&c.module, place).map(|k| (k, c)))
                 .collect();
             let key = |k: &Cost| (k.pisa.unwrap_or(usize::MAX), k.rmir);

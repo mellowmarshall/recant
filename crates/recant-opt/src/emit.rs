@@ -8,7 +8,7 @@
 //! (32 - k))`, which PISA-T selects as `SLLX` and `SRLX` into the target.
 
 use crate::gf2::Mat32;
-use crate::synth::Step;
+use crate::synth::{Mask, Step};
 use recant_mir::ir::{BinOp, Block, Expr, Instr, Link, ShiftOp, UpdateOp, Value};
 use std::collections::HashMap;
 
@@ -76,40 +76,55 @@ pub fn operand(terms: &[(usize, Mat32)], k: u32, cur: &[Value]) -> Option<Expr> 
     }
 }
 
-/// One step as an instruction on the slots' current values `cur`, defining
-/// fresh values from `fresh`; `cur` then holds the values it defines.
-/// `None` for a step that does nothing.
-pub fn instr(s: &Step, cur: &mut [Value], fresh: &mut impl FnMut() -> Value) -> Option<Instr> {
-    Some(match s {
-        Step::Xor { slot, terms, k } => {
-            let e = operand(terms, *k, cur)?;
-            let dst = fresh();
-            let src = std::mem::replace(&mut cur[*slot], dst);
-            Instr::Update {
-                op: UpdateOp::Xor,
-                dst,
-                src,
-                e,
-            }
-        }
-        Step::Rot { slot, k } => {
-            let dst = fresh();
-            let src = std::mem::replace(&mut cur[*slot], dst);
-            Instr::Update {
-                op: UpdateOp::Rotl,
-                dst,
-                src,
-                e: Expr::Lit(*k),
-            }
-        }
+/// `cur[slot] op= e`, defining a fresh value; `cur` then holds it.
+fn update(
+    cur: &mut [Value],
+    slot: usize,
+    op: UpdateOp,
+    e: Expr,
+    fresh: &mut impl FnMut() -> Value,
+) -> Instr {
+    let dst = fresh();
+    let src = std::mem::replace(&mut cur[slot], dst);
+    Instr::Update { op, dst, src, e }
+}
+
+/// One step as instructions on the slots' current values `cur`, defining
+/// fresh values from `fresh`; `cur` then holds the values they define.
+/// Empty for a step that does nothing. A [`Step::Masked`] is three:
+/// `t ^= x >> 31; x ^= (0 - t) & mask; t ^= x >> 31`.
+pub fn instr(s: &Step, cur: &mut [Value], fresh: &mut impl FnMut() -> Value) -> Vec<Instr> {
+    match s {
+        Step::Xor { slot, terms, k } => operand(terms, *k, cur)
+            .map(|e| update(cur, *slot, UpdateOp::Xor, e, fresh))
+            .into_iter()
+            .collect(),
+        Step::Rot { slot, k } => vec![update(cur, *slot, UpdateOp::Rotl, Expr::Lit(*k), fresh)],
         Step::Swap(a, b) => {
             let dst = (fresh(), fresh());
             let src = (cur[*a], cur[*b]);
             cur[*a] = dst.0;
             cur[*b] = dst.1;
-            Instr::Swap { dst, src }
+            vec![Instr::Swap { dst, src }]
         }
-    })
+        Step::Masked { slot, temp, mask } => {
+            let top = |cur: &[Value]| shift(ShiftOp::Right, Expr::Val(cur[*slot]), 31);
+            let first = update(cur, *temp, UpdateOp::Xor, top(cur), fresh);
+            let m = match mask {
+                Mask::Lit(k) => Expr::Lit(*k),
+                Mask::Slot(h) => Expr::Val(cur[*h]),
+            };
+            let all = Expr::Bin(
+                BinOp::Sub,
+                Box::new(Expr::Lit(0)),
+                Box::new(Expr::Val(cur[*temp])),
+            );
+            let e = Expr::Bin(BinOp::And, Box::new(all), Box::new(m));
+            let step = update(cur, *slot, UpdateOp::Xor, e, fresh);
+            let last = update(cur, *temp, UpdateOp::Xor, top(cur), fresh);
+            vec![first, step, last]
+        }
+    }
 }
 
 /// The steps as instructions from the region's start values `inputs`;
@@ -122,7 +137,7 @@ pub fn instrs(
     let mut cur = inputs.to_vec();
     let out = steps
         .iter()
-        .filter_map(|s| instr(s, &mut cur, fresh))
+        .flat_map(|s| instr(s, &mut cur, fresh))
         .collect();
     (out, cur)
 }

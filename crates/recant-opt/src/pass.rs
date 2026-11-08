@@ -1,5 +1,6 @@
 //! The pass: every linear region of every procedure, its candidate
-//! rewrites (by slots, and PMH when it is word-aligned), and the one kept
+//! rewrites (by slots, PMH when it is word-aligned, and the step form when
+//! an entry contract leaves a clean slot), and the one kept
 //! when the module's cost drops (`crate::cost::Cost::improves`).
 
 use crate::cost::{self, Cost, Costed};
@@ -7,6 +8,7 @@ use crate::emit;
 use crate::pipeline;
 use crate::region::{self, Region};
 use crate::sample;
+use crate::serial;
 use crate::synth::{self, Step};
 use recant_mir::ir::{Instr, Module, Proc, Value};
 use std::collections::HashMap;
@@ -62,6 +64,9 @@ pub enum Method {
     Slots,
     /// Patel–Markov–Hayes on the word matrix.
     Pmh,
+    /// The step form under an entry contract: rotations and masked steps
+    /// of one slot through a clean slot (`crate::serial`).
+    Serial,
 }
 
 /// A candidate rewrite of one region: the module with it.
@@ -165,6 +170,9 @@ pub fn candidates(m: &Module, place: Place, r: &Region) -> Vec<Candidate> {
     }
     if let Some(steps) = (n <= 64).then(|| synth::pmh(&r.map, n)).flatten() {
         out.push(rewrite(m, place, r, Method::Pmh, &steps));
+    }
+    for steps in serial::steps(&r.map, &r.zero, est) {
+        out.push(rewrite(m, place, r, Method::Serial, &steps));
     }
     out
 }

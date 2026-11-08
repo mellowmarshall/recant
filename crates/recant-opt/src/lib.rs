@@ -13,6 +13,7 @@ pub mod pipeline;
 pub mod region;
 pub mod rules;
 pub mod sample;
+pub mod serial;
 pub mod saturate;
 pub mod shape;
 pub mod synth;

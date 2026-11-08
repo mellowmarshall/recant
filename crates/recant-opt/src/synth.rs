@@ -45,6 +45,27 @@ pub enum Step {
     },
     /// `swap(x_a, x_b)`.
     Swap(usize, usize),
+    /// `x_slot ^= mask * bit 31 of x_slot`, through the clean slot `temp`
+    /// (`crate::serial`): `t ^= x >> 31; x ^= (0 - t) & mask; t ^= x >>
+    /// 31`. Right only when `temp` holds 0 before and the mask's bit 31
+    /// is 0 (then bit 31 of `x` is unchanged, and `t` is 0 again).
+    Masked {
+        /// The slot written.
+        slot: usize,
+        /// The clean slot that holds the control bit for the step.
+        temp: usize,
+        /// The mask.
+        mask: Mask,
+    },
+}
+
+/// The mask of a [`Step::Masked`]: a literal, or a slot that holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mask {
+    /// The literal.
+    Lit(u32),
+    /// The slot that holds it (loaded and unloaded by `^=` steps).
+    Slot(usize),
 }
 
 /// The estimated cost of one step, from the caller (the backend's

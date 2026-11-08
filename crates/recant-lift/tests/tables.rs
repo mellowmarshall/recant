@@ -8,6 +8,8 @@
 
 #[allow(dead_code)] // the first fixture's helpers serve kernels.rs
 mod support;
+#[path = "support/tables_ir.rs"]
+mod tables_ir;
 
 use recant_backend::exec::Outcome;
 use recant_emu::machine::Dir as EmuDir;
@@ -15,8 +17,8 @@ use recant_lift::wrap::{FUEL, Wrapped};
 use recant_lift::{Contract, Error, Lifted};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
-use support::tables_ir::{NOT_DEFINITIVE, global_def, global_ir, lookup_ir, stored_ir};
 use support::words;
+use tables_ir::{NOT_DEFINITIVE, global_def, global_ir, lookup_ir, stored_ir};
 
 #[path = "../../recant-workloads/src/crc32.rs"]
 #[allow(dead_code)]

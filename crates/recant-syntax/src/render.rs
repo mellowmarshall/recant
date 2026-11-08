@@ -83,7 +83,8 @@ pub fn codes_markdown() -> String {
         "<!-- GENERATED from crates/recant-syntax/src/diag.rs by crates/recant-syntax (recant-codes); do not edit -->\n\
          # Recant diagnostic codes\n\n\
          The codes of the Recant v0 front end (`crates/recant-syntax`), from its one table \
-         (`CODES` in `src/diag.rs`). An identifier is `R-<family>-<number>` and is stable: \
+         (`CODES` in `src/diag.rs`). The `charge` family is reported by the park-flag check on R-MIR \
+         (`crates/recant-mir`, module `park`), which runs on every program the other checks accept. An identifier is `R-<family>-<number>` and is stable: \
          a new code takes the next number of its family, and a number is never reused. \
          Every diagnostic is an error. The reference (README.md, Diagnostics) describes \
          the renderings and the recovery.\n\n\

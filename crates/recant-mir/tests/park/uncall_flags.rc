@@ -1,0 +1,12 @@
+// An uncall checks the inverted summary (R-UNCALL, R-PARK): p parks a,
+// so its inverse wakes a and needs it parked; main uncalls p with a live,
+// and the inverse's wake would stop with SParked.
+
+a b
+
+procedure p
+  park a
+
+procedure main
+  b += 1;
+  uncall p               // R-CHG-007

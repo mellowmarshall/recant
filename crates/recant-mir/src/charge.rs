@@ -1,4 +1,4 @@
-//! Value lifetimes and charge states, for a future charge checker (#11).
+//! Value lifetimes and charge states, for the charge checker (#11).
 //!
 //! Every link passes all live values, so a value lives inside one block:
 //! from its definition (the block's head or an instruction) to the one
@@ -7,7 +7,8 @@
 //! its word moved into the consumer's result and its own wire holds zero.
 //! These are the two states of a value's wire. A park flag (park,
 //! null-zero, #315) is a property of the word a value holds, carried by
-//! the interpreter's store (`interp::Cell`), not a charge state here.
+//! the interpreter's store (`interp::Cell`), not a charge state here;
+//! `crate::park` checks the flags statically (slice 1 of #11).
 
 /// A place in a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

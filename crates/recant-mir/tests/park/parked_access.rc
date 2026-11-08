@@ -1,0 +1,33 @@
+// Every kind of access to a parked variable (R-PARK, design point 5;
+// R-EXCH, R-MXOR, R-BURN): b is parked at the peak from the first
+// statement to the last, and each line marked R-CHG-001 reads or writes
+// it, so a run would stop there with SParked. The park-flag check
+// (crates/recant-mir, module park) names each line once.
+
+a b c
+
+procedure main
+  park b;
+  a += b;                // R-CHG-001 an update's expression
+  b += a;                // R-CHG-001 an update's variable
+  a <=> b;               // R-CHG-001 a swap
+  b <=> m[a];            // R-CHG-001 the variable of a memory exchange
+  a <=> m[b];            // R-CHG-001 the address of a memory exchange
+  b ^= m[0];             // R-CHG-001 the variable of a memory read
+  burn b;                // R-CHG-001 a burn
+  if b == 0 then         // R-CHG-001 an if condition
+    c += 1
+  else
+    skip
+  fi c == 1;             // no access
+  if a == 0 then
+    skip
+  else
+    skip
+  fi b == 0;             // R-CHG-001 an if exit assertion
+  from b == 0 do         // R-CHG-001 a loop's entry assertion
+    skip
+  loop
+    skip
+  until b == 0;          // R-CHG-001 a loop's exit condition
+  wake b

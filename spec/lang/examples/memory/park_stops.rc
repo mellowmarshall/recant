@@ -2,7 +2,7 @@
 // with SParked, as a wake in the other mode does, and parkz of a nonzero
 // word stops with SNull. Which one happens depends on the start: b = 0
 // lets parkz b pass, then a += b reads the parked b; b = 7 stops at
-// parkz b.
+// parkz b. recant check: R-CHG-001, R-CHG-008.
 //
 // run: [1, 0] -> stop SParked
 // run: [1, 7] -> stop SNull

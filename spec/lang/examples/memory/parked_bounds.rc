@@ -1,7 +1,7 @@
 // A parked operand stops before the bounds check (core.bend: rlive, then
 // mexch): x is parked and the address a is msize, the first word past the
 // end, yet the run stops with SParked, not SMem. With x live the same
-// address stops with SMem.
+// address stops with SMem. recant check: R-CHG-005.
 //
 // run: [0, 4, 1] m [10, 20, 30, 40] -> stop SParked
 // run: [0, 4, 0] m [10, 20, 30, 40] -> stop SMem

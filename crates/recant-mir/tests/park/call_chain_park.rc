@@ -1,0 +1,17 @@
+// Accepted: q parks a, p only calls q, so p gives a parked as well; main
+// calls p, works on b, and uncalls p, whose inverse uncalls q and wakes a.
+//
+// run: [3, 4] -> [3, 5]
+
+a b
+
+procedure q
+  park a
+
+procedure p
+  call q
+
+procedure main
+  call p;
+  b += 1;
+  uncall p

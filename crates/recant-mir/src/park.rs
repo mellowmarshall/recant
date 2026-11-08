@@ -1,0 +1,294 @@
+//! The park-flag check (slice 1 of the charge check, #11 and #350): it
+//! rules out, before any run, every `SParked` stop of a checked module.
+//!
+//! **The flags.** Each value has a flag at each place of its block: live,
+//! parked at the peak, or parked NullZero (core.bend `StCon`,
+//! `StPark{False}`, `StPark{True}`; `interp::Cell::park`). A head gives
+//! its values the flags its link passed, in store order; an instruction
+//! gives its result a flag from its source's; a tail passes its values'
+//! flags on. The rules are core.bend's run-time checks, made static
+//! (spec/core/README.md, R-PARK, R-EXCH, R-MXOR, R-BURN, design point 5):
+//!
+//! - an update, a swap and `<=> m[e]`, `^= m[e]` need their source, and
+//!   every value their expression or address reads, live; so does `burn`,
+//!   and an `if` condition or exit assertion and a loop entry assertion or
+//!   exit condition need every value they read live (`parked-access`);
+//! - `park x`, `parkz x` need `x` live (`park-parked`); `wake x`, `wakez x`
+//!   need `x` parked in the same mode (`wake-live`, `wake-mode`);
+//! - `unburn`, which only an inverted module has, needs its value live as
+//!   `burn` does (it stops with `SHorizon` whatever the flag, so this is
+//!   stricter than the run, and keeps a procedure's backward walk the
+//!   mirror of its forward one).
+//!
+//! **Joins, loops, calls, ends.** The flags at a place do not depend on
+//! the path to it:
+//!
+//! - an `if`'s two arms must leave the same flags at the join
+//!   (`join-flags`);
+//! - a loop's top must have the same flags on a return as on entry
+//!   (`loop-flags`): the flags are a finite state with equality at the top,
+//!   so the walk meets the top once from the entry and compares the back
+//!   edge's flags, and needs no further iteration;
+//! - each procedure has a summary for `call` and one for `uncall` (its
+//!   backward walk): for each variable, the flag it needs at the start (or
+//!   none, when the procedure never looks at it) and the flag it ends with
+//!   (a fixed one, or the start flag of a variable it never looked at). A
+//!   call checks the flags it passes against the summary of its direction
+//!   (`call-flags`), so `uncall` uses the inverted summary. The summaries
+//!   are a fixed point over the procedure table (recursion included),
+//!   computed from the identity. The backward walks are checked too: a
+//!   procedure whose inverse would stop is refused even when its forward
+//!   walk is clean (procedures that uncall each other);
+//! - `main` starts with every variable live and must end so (`end-parked`):
+//!   a run line's store has no flags (`interp::run` gives every variable
+//!   live), and a backward run starts from the end with every variable live.
+//!   A procedure other than `main` may end with a parked variable; its
+//!   summary carries the flag to the caller.
+//!
+//! A module this check accepts never stops with `SParked`, forward or
+//! backward, from a store with every variable live (tests/park.rs). `SNull`
+//! depends on the words and stays a run-time stop.
+//!
+//! The check runs on R-MIR, not on the syntax tree, because lifted
+//! programs (crates/recant-lift) and optimized ones reach R-MIR without a
+//! tree; a lowered program maps each fault back to its source through the
+//! lowering's [`SourceMap`].
+
+use crate::interp::Site;
+use crate::ir::Dir;
+use crate::lower::SourceMap;
+use crate::wf::Checked;
+use recant_syntax::diag::{Code, Diagnostic};
+use recant_syntax::span::Span;
+use std::fmt;
+
+mod walk;
+
+/// A flag: `None` live, `Some(z)` parked (`z` true: NullZero), as
+/// `interp::Cell::park`.
+pub type Flag = Option<bool>;
+
+/// What a procedure needs of a variable's flag at its start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// Any flag: the procedure never looks at it.
+    Any,
+    /// This flag.
+    Is(Flag),
+}
+
+/// The flag a variable has at a procedure's end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gives {
+    /// This flag.
+    Is(Flag),
+    /// The start flag of this variable, which the procedure never looked at.
+    Keeps(usize),
+}
+
+/// A procedure's flags in one direction: what it needs at its start and
+/// what it gives at its end, per variable in store order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// The start.
+    pub needs: Vec<Need>,
+    /// The end.
+    pub gives: Vec<Gives>,
+}
+
+impl Summary {
+    /// The summary of a procedure that looks at no flag.
+    fn identity(n: usize) -> Summary {
+        Summary {
+            needs: vec![Need::Any; n],
+            gives: (0..n).map(Gives::Keeps).collect(),
+        }
+    }
+}
+
+/// The summaries of the procedure table, for `call` and for `uncall`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sums {
+    /// `call`: each procedure walked forward.
+    pub call: Vec<Summary>,
+    /// `uncall`: each procedure walked backward.
+    pub uncall: Vec<Summary>,
+}
+
+impl Sums {
+    /// The summary of `proc` run in direction `dir`.
+    fn of(&self, dir: Dir, proc: usize) -> &Summary {
+        match dir {
+            Dir::Forward => &self.call[proc],
+            Dir::Backward => &self.uncall[proc],
+        }
+    }
+}
+
+/// One violation: its code, where it is and what it says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fault {
+    /// The code (family `R-CHG`).
+    pub code: Code,
+    /// The procedure (`None`: `main`).
+    pub proc: Option<usize>,
+    /// The place in the procedure.
+    pub site: Site,
+    /// The procedure's name.
+    pub name: String,
+    /// The explanation.
+    pub message: String,
+}
+
+impl Fault {
+    /// The diagnostic of a lowered program: the span is the one `map`
+    /// gives the site (the statement, the condition or assertion, or the
+    /// procedure's name).
+    pub fn diagnostic(&self, map: &SourceMap) -> Diagnostic {
+        let span = map
+            .at(self.proc, self.site)
+            .map_or(Span::point(0), |s| s.span);
+        Diagnostic {
+            code: self.code,
+            span,
+            message: self.message.clone(),
+            expected: Vec::new(),
+        }
+    }
+}
+
+/// Without a source (a lifted program) there is no line: the code, the
+/// procedure, the R-MIR site and the message.
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let at = match self.site {
+            Site::Instr(b, k) => format!("block {b}, instruction {k}"),
+            Site::Head(b) => format!("block {b}, head"),
+            Site::Tail(b) => format!("block {b}, tail"),
+        };
+        let (id, name) = (self.code.id(), self.code.name());
+        write!(f, "{id} {name}: {} {at}: {}", self.name, self.message)
+    }
+}
+
+/// The most rounds of the summaries' fixed point beyond the table's size
+/// (a call chain settles in its depth plus one; recursion in a few more).
+const EXTRA_ROUNDS: usize = 8;
+
+/// One round of the summaries' fixed point: each procedure walked forward
+/// (its `call` summary) and backward (its `uncall` summary) with `sums`.
+pub fn round(c: &Checked, sums: &Sums) -> Sums {
+    let np = c.module().procs.len();
+    let walk = |dir| -> Vec<Summary> {
+        (0..np)
+            .map(|p| walk::proc(c, Some(p), dir, sums).1)
+            .collect()
+    };
+    Sums {
+        call: walk(Dir::Forward),
+        uncall: walk(Dir::Backward),
+    }
+}
+
+/// The summaries of `c`'s procedure table: the fixed point from the
+/// identity, and the procedures whose summary (for `call` or `uncall`)
+/// still changed in the last round (none when it settled: then one more
+/// [`round`] gives the same summaries).
+pub fn summaries(c: &Checked) -> (Sums, Vec<usize>) {
+    let m = c.module();
+    let (n, np) = (m.vars.len(), m.procs.len());
+    let mut sums = Sums {
+        call: vec![Summary::identity(n); np],
+        uncall: vec![Summary::identity(n); np],
+    };
+    let mut moved = Vec::new();
+    for _ in 0..np + EXTRA_ROUNDS {
+        let next = round(c, &sums);
+        moved = (0..np)
+            .filter(|&p| next.call[p] != sums.call[p] || next.uncall[p] != sums.uncall[p])
+            .collect();
+        sums = next;
+        if moved.is_empty() {
+            break;
+        }
+    }
+    (sums, moved)
+}
+
+/// The faults of the backward walks (every procedure, then `main` from
+/// every variable live at its end) with the settled summaries: the walks
+/// the `uncall` summaries rest on.
+pub fn mirror(c: &Checked) -> Vec<Fault> {
+    backward(c, &summaries(c).0)
+}
+
+/// [`mirror`] with the summaries `sums`. `main`'s walk (from every
+/// variable live at its end, as `recant run --backward` starts) is kept
+/// although no test has a fault that only it finds: in every generated
+/// program so far, a fault there came with one in a procedure's backward
+/// walk. It states the rule for `main` directly instead of resting on that.
+fn backward(c: &Checked, sums: &Sums) -> Vec<Fault> {
+    let np = c.module().procs.len();
+    (0..np)
+        .map(Some)
+        .chain([None])
+        .flat_map(|p| walk::proc(c, p, Dir::Backward, sums).0)
+        .collect()
+}
+
+/// Check `c`: every procedure walked forward with the settled summaries,
+/// then `main` from every variable live. When those find no fault, the
+/// backward walks ([`mirror`]) too: most of their faults mirror a forward
+/// one, but not all (procedures that uncall each other: one's forward
+/// walk uses the other's `uncall` summary, whose walk is backward). The
+/// faults are in the order the walks find them: the table's procedures,
+/// then `main`.
+pub fn check(c: &Checked) -> Result<(), Vec<Fault>> {
+    let m = c.module();
+    let (sums, moved) = summaries(c);
+    let mut faults = Vec::new();
+    for p in 0..m.procs.len() {
+        faults.extend(walk::proc(c, Some(p), Dir::Forward, &sums).0);
+        if moved.contains(&p) {
+            faults.push(Fault {
+                code: Code::CallFlags,
+                proc: Some(p),
+                site: Site::Head(c.procs[p].begin),
+                name: m.procs[p].name.clone(),
+                message: "the park flags of this recursive procedure do not settle: its calls of \
+                          itself see other flags at each round of the summary"
+                    .to_string(),
+            });
+        }
+    }
+    faults.extend(walk::proc(c, None, Dir::Forward, &sums).0);
+    if faults.is_empty() {
+        faults = backward(c, &sums);
+        for f in &mut faults {
+            let run = match f.proc {
+                Some(_) => format!("the inverse of `{}`, which an `uncall` runs", f.name),
+                None => format!("the backward run of `{}` (`recant run --backward`)", f.name),
+            };
+            f.message = format!(
+                "in {run} (its statements run backward, `call` and `uncall` swapped): {}",
+                f.message
+            );
+        }
+    }
+    match faults.is_empty() {
+        true => Ok(()),
+        false => Err(faults),
+    }
+}
+
+/// [`check`] on a lowered program: the diagnostics, in source order.
+pub fn diagnostics(c: &Checked, map: &SourceMap) -> Vec<Diagnostic> {
+    let mut ds: Vec<Diagnostic> = check(c)
+        .err()
+        .unwrap_or_default()
+        .iter()
+        .map(|f| f.diagnostic(map))
+        .collect();
+    ds.sort_by_key(|d| (d.span.start, d.span.end));
+    recant_syntax::diag::bound(ds, false)
+}

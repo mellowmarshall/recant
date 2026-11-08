@@ -1,0 +1,22 @@
+// Accepted: a recursive procedure that never looks at x keeps whatever
+// flag x has (its summary keeps x's start flag), so main can call it with
+// x parked; r's recursive call sees the flags r starts with.
+//
+// run: [3, 7, 0] -> [3, 7, 3] with fuel 8
+
+n x s
+
+procedure r
+  if n == 0 then
+    skip
+  else
+    n -= 1;
+    s += 1;
+    call r;
+    n += 1
+  fi (n == 0) | (s == 0)
+
+procedure main
+  park x;
+  call r;
+  wake x

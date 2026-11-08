@@ -1,0 +1,15 @@
+// Accepted: p parks a and leaves it parked for its caller; main calls p,
+// works on b, and uncalls p, whose inverse wakes a. The uncall uses p's
+// inverted summary (needs a parked, gives it live).
+//
+// run: [3, 4] -> [3, 5]
+
+a b
+
+procedure p
+  park a
+
+procedure main
+  call p;
+  b += 1;
+  uncall p

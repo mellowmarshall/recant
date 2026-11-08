@@ -1,0 +1,13 @@
+// A loop that changes a flag (R-LOOP, R-PARK): the return part parks x,
+// so the second time round the body's update of x would stop with
+// SParked. The diagnostic is at the entry assertion, the loop's top.
+
+i n x
+
+procedure main
+  from i == 0 do         // R-CHG-006
+    i += 1;
+    x += i
+  loop
+    park x
+  until i == n

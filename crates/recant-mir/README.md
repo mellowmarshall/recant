@@ -12,6 +12,7 @@ crate root includes it).
 | `lower` | Lowering from the recant-syntax AST |
 | `wf`, `regions` | The well-formedness check |
 | `charge` | Value lifetimes and charge states (live, clean) |
+| `park` | The park-flag check: no run stops with `SParked` (#350) |
 | `invert` | The inverse of an instruction, a block, a procedure, a program |
 | `eval`, `interp` | The interpreter, forward and backward, with core.bend's semantics |
 | `print`, `parse` | The textual form, and its reader |
@@ -140,6 +141,42 @@ here, as in core.bend, where PISA-T's backward `BURN` traps `TPark` first
 (`recant_backend::Error::Unsupported`), and the SMT certificates do not
 encode them; the examples that use them are in spec/lang/examples/memory.
 
+## The park-flag check (#350)
+
+`park::check` rules out every `SParked` stop before a run (slice 1 of
+the charge check, #11, law 1's charge states). It walks each procedure
+as the interpreter runs it and gives each value a flag (live, parked,
+parked NullZero), with core.bend's run-time rules made static (R-PARK,
+R-EXCH, R-MXOR, R-BURN, design point 5 of spec/core/README.md). The
+module documentation (`src/park.rs`) states the rules; in short:
+
+- every read or write needs a live value; `park` needs it live, `wake`
+  parked in the same mode; only park and wake change a flag;
+- the arms of an `if` must leave the same flags; a loop's top must have
+  the same flags on a return as on entry;
+- each procedure has a summary for `call` and one for `uncall` (its
+  backward walk): the flag it needs of each variable at its start (none
+  for a variable it never looks at) and the one it ends with (fixed, or
+  the start flag kept). A call checks the summary of its direction. The
+  summaries are a fixed point over the table, from the identity, so
+  recursion is checked too. The backward walks are checked as well (a
+  procedure's inverse can stop where its forward walk is clean, when
+  procedures uncall each other);
+- `main` starts and ends with every variable live (a run line's store has
+  no flags); another procedure may end with a parked variable.
+
+Each violation is a `Fault` with a code of family `R-CHG` in
+recant-syntax's code table (spec/lang/DIAGNOSTICS.md); a lowered program
+maps it to its source through the lowering's `SourceMap`
+(`park::diagnostics`), and a lifted one, with no source, prints the
+procedure and the R-MIR site. The check lives here, not on the syntax
+tree, because lifted programs (crates/recant-lift) reach R-MIR without
+one. `SNull` depends on the words and stays a run-time stop. Three
+examples of spec/lang/examples/memory (`park_cross.rc`, `park_stops.rc`,
+`parked_bounds.rc`) are written to stop with `SParked`: the check
+refuses them, each with its code, and the interpreter, the backend and
+the certificates still run them as stops through the library.
+
 ## Semantics
 
 `interp::run` runs `main` forward, or backward (the inverse program, as
@@ -162,6 +199,19 @@ program are one definition (`invert`).
   (`tests/support/mod.rs`, a deterministic generator), where backward
   running also equals running the inverse program. Deep recursion stops
   with `SFuel` at fuel 200000 without exhausting the stack.
+- `tests/park.rs`: the park-flag check accepts every example but the
+  three written to stop with `SParked` (each refused with its codes),
+  and every run line of an accepted one runs without `SParked`, forward
+  and backward. Each fixture of `tests/park` gets exactly the
+  diagnostics its comments name (a statement line whose comment starts
+  with a code), one fixture or more per code, and the accepted fixtures
+  run their run lines. On every accepted program the backward walks find
+  no fault and the settled summaries are a fixed point; generated
+  programs whose summaries do not settle are refused. 3000 generated
+  programs with paired parks, 1500 with random parks and 400 with none
+  (`tests/support/mod.rs`): no run
+  of an accepted one stops with `SParked`, forward from two random
+  stores and backward from those and from the forward result.
 - `tests/malformed.rs`: lowered examples with one mistake each (a value
   defined twice, consumed twice or never, an update that reads its own
   source, a link of the wrong width, a call of a missing procedure, label

@@ -1,0 +1,15 @@
+// The arms of an if leave different flags (R-IF, R-PARK): the then arm
+// parks a and the else arm does not, so whether the wake after fi stops
+// depends on the arm taken. The diagnostic is at the exit assertion,
+// where the arms meet (spec/lang/examples/memory/parked_bounds.rc is
+// another such program).
+
+a b
+
+procedure main
+  if b == 0 then
+    park a
+  else
+    b -= 1
+  fi b == 0;             // R-CHG-005
+  wake a

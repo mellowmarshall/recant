@@ -1,6 +1,6 @@
 //! The stages a command goes through, each one a call of its crate: read
-//! the file, parse and check it (recant-syntax), lower it to R-MIR and
-//! check the form (recant-mir), compile it (recant-backend), and run it on
+//! the file, parse and check it (recant-syntax), lower it to R-MIR, check
+//! the form and the park flags (recant-mir), compile it (recant-backend), and run it on
 //! the R-MIR interpreter or on the emulator. A stage that fails says why on
 //! stderr and gives the [`Exit`] of the command.
 
@@ -12,7 +12,7 @@ use recant_emu::machine::Dir as EmuDir;
 use recant_emu::trace::step_pc;
 use recant_mir::interp::{Stop, run as interp};
 use recant_mir::ir::{Dir, Instr, Module};
-use recant_mir::{lower::lower, wf};
+use recant_mir::{lower::lower_mapped, park, wf};
 use recant_syntax::diag::Diagnostic;
 use recant_syntax::render::human_all;
 use recant_syntax::runs::Outcome;
@@ -35,19 +35,69 @@ pub fn report(file: &str, ds: &[Diagnostic], src: &str) {
     }
 }
 
+/// The diagnostics of `src`: the syntax tree's (recant-syntax), then, on
+/// a program with none, the park-flag check's on its R-MIR
+/// (`recant_mir::park`, codes `R-CHG`); with none at all, the lowered
+/// module.
+pub fn diagnose(src: &str) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
+    diagnosed(src, true)
+}
+
+/// [`diagnose`]; the park flags only with `flags`.
+fn diagnosed(src: &str, flags: bool) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
+    let lowered = recant_syntax::parse(src).and_then(|p| lower_mapped(&p));
+    let (m, map) = match lowered {
+        Ok(x) => x,
+        Err(ds) => return Ok(Err(ds)),
+    };
+    if !flags {
+        return Ok(Ok(m));
+    }
+    let ds = checked(&m, |c| Ok(park::diagnostics(c, &map)))?;
+    Ok(if ds.is_empty() { Ok(m) } else { Err(ds) })
+}
+
 /// The checked program of `src`, lowered to R-MIR; with `opt`, optimized
 /// (`crate::certify::optimized`).
 pub fn module(file: &str, src: &str, opt: bool) -> Result<Module, Exit> {
-    let ds = match recant_syntax::parse(src) {
-        Ok(p) => match lower(&p) {
-            Ok(m) if opt => return Ok(crate::certify::optimized(&m)),
-            Ok(m) => return Ok(m),
-            Err(ds) => ds,
-        },
+    finish(file, src, opt, diagnosed(src, true)?)
+}
+
+/// [`module`] without the park-flag check: `recant mir`, a view of the
+/// lowering, prints a program the check refuses too.
+pub fn lowered(file: &str, src: &str, opt: bool) -> Result<Module, Exit> {
+    finish(file, src, opt, diagnosed(src, false)?)
+}
+
+/// The module of a diagnosed program (optimized with `opt`), or its
+/// diagnostics reported.
+fn finish(
+    file: &str,
+    src: &str,
+    opt: bool,
+    r: Result<Module, Vec<Diagnostic>>,
+) -> Result<Module, Exit> {
+    let ds = match r {
+        Ok(m) if opt => return Ok(crate::certify::optimized(&m)),
+        Ok(m) => return Ok(m),
         Err(ds) => ds,
     };
     report(file, &ds, src);
     Err(Exit::Diagnostics)
+}
+
+/// The park-flag check of a lifted program `m` (function `func` of
+/// `file`): it has no source, so each fault names its procedure and R-MIR
+/// site, with no line.
+pub fn lifted_flags(file: &str, func: &str, m: &Module) -> Result<(), Exit> {
+    let faults = checked(m, |c| Ok(park::check(c).err().unwrap_or_default()))?;
+    for f in &faults {
+        warn!("{file}: {func}: {f}");
+    }
+    match faults.is_empty() {
+        true => Ok(()),
+        false => Err(Exit::Diagnostics),
+    }
 }
 
 /// Run `f` on the checked form of `m`; a lowered module that is not well

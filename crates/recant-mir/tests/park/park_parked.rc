@@ -1,0 +1,10 @@
+// A park of a parked variable (R-PARK): the second park of a would stop
+// with SParked.
+
+a b
+
+procedure main
+  park a;
+  b += 1;
+  parkz a;               // R-CHG-004
+  wakez a

@@ -1,0 +1,12 @@
+// A call whose flags do not match the callee's (R-CALL, R-PARK): p adds
+// a into b, so it needs a live, and main calls it with a parked.
+
+a b
+
+procedure p
+  b += a
+
+procedure main
+  park a;
+  call p;                // R-CHG-007
+  wake a

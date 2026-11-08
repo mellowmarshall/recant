@@ -1,0 +1,9 @@
+// main ends with a parked variable (R-PARK): a run line's store has no
+// flags, so a run ends with every variable live, and a backward run from
+// the end would meet a live and stop at the inverse of the park.
+
+a b
+
+procedure main           // R-CHG-008
+  b += 1;
+  park a

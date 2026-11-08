@@ -52,7 +52,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
     match cmd {
         Cmd::Check { file, json } => {
             let src = stages::read(&file)?;
-            let ds = recant_syntax::parse_checked(&src).err().unwrap_or_default();
+            let ds = stages::diagnose(&src)?.err().unwrap_or_default();
             if json {
                 stages::say(&format!("{}\n", json_all(&ds, &src)))?;
             } else {
@@ -61,7 +61,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             Ok([Exit::Ok, Exit::Diagnostics][usize::from(!ds.is_empty())])
         }
         Cmd::Mir { file, opt } => {
-            let m = stages::module(&file, &stages::read(&file)?, opt)?;
+            let m = stages::lowered(&file, &stages::read(&file)?, opt)?;
             stages::checked(&m, |_| Ok(()))?;
             stages::say(&recant_mir::print::print(&m))?;
             Ok(Exit::Ok)

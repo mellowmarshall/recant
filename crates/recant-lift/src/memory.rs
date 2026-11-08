@@ -45,9 +45,9 @@
 //! parameter, or a constant global table, `crate::table`), `T` a step of
 //! `N / 8` bytes (`i8`, `[2 x i8]`, `[4 x i8]`), where `%k` is `zext
 //! [nneg] iK %x to i64`. The lifter bounds `%x` on its form alone: below
-//! `2^K`, and at most `C` when `%x` is `and %y, C` or at most `(2^K - 1)
-//! >> C` when `%x` is `lshr %y, C` (the defining line read before the
-//! index); the load is refused by name unless the access is of the
+//! `2^K`, and at most `C` when `%x` is `and %y, C` or at most
+//! `(2^K - 1) >> C` when `%x` is `lshr %y, C` (the defining line read
+//! before the index); the load is refused by name unless the access is of the
 //! array's one width, aligned, and that bound is below the array's words
 //! left from the element `k` the pointer steps from. The load is then the
 //! instruction [`Op::Load`]: the lifter emits `v ^= m[base + k + x]`

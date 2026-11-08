@@ -135,12 +135,12 @@ fn every_division_by_a_constant_agrees_with_the_reference() {
                         ("q".to_string(), 0),
                     ]);
                     for s in &steps {
-                        run(s, &mut env);
+                        run(s, &mut env, &mut work);
                     }
                     let got = eval(&e, &env);
+                    work += 1;
                     assert_eq!(got, reference(d, a, c), "{d:?} {a} by {c} at {w} bits");
                     n += 1;
-                    work += steps.len() as u64 + 1;
                 }
             }
         }
@@ -182,16 +182,16 @@ fn every_restoring_division_agrees_with_the_reference_and_undoes() {
                         ("q".to_string(), 0),
                     ]);
                     for s in &steps {
-                        run(s, &mut env);
+                        run(s, &mut env, &mut work);
                     }
                     let got = eval(&e, &env);
+                    work += 1;
                     assert_eq!(got, reference(d, a, c), "{d:?} {a} by {c} at {w} bits");
                     for s in &undo {
-                        run(s, &mut env);
+                        run(s, &mut env, &mut work);
                     }
                     assert_eq!((env["r"], env["q"]), (0, 0), "{a} by {c} at {w}: undone");
                     n += 1;
-                    work += (steps.len() + 1 + undo.len()) as u64;
                 }
             }
         }
@@ -200,8 +200,10 @@ fn every_restoring_division_agrees_with_the_reference_and_undoes() {
     println!("divisions: {n} restoring divisions agree and undo ({work} steps)");
 }
 
-/// `x op= e` on the words in `env` (R-MIR's wrapping `+=`, `-=`, `^=`).
-fn run(s: &recant_syntax::ast::Stmt, env: &mut HashMap<String, u32>) {
+/// `x op= e` on the words in `env` (R-MIR's wrapping `+=`, `-=`, `^=`),
+/// counted in `work` (one step per statement run).
+fn run(s: &recant_syntax::ast::Stmt, env: &mut HashMap<String, u32>, work: &mut u64) {
+    *work += 1;
     let StmtKind::Update { op, x, e } = &s.kind else {
         panic!("a division step is not an update");
     };

@@ -1,0 +1,19 @@
+// Procedures that uncall each other (R-UNCALL, R-PARK): p runs the
+// inverse of q, which is parkz a, then uncall p, which is call q, which
+// calls p again, so a call of p reaches parkz a a second time and stops
+// with SParked. Every procedure is checked, called or not. Every forward
+// walk is clean; the fault is in the inverse of q, whose uncall of p
+// (written `call p` in q) needs a live, where a is parked NullZero. (A
+// main that calls p is refused by its own walk: tests/park.rs runs one.)
+
+a b
+
+procedure p
+  uncall q
+
+procedure q
+  call p;                // R-CHG-007
+  wakez a
+
+procedure main
+  b += 1

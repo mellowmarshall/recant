@@ -1,0 +1,17 @@
+// A loop whose body changes the park mode (R-LOOP, R-PARK): x enters the
+// loop parked at the peak and leaves the body parked NullZero, so on the
+// second time round the body's wake (the peak mode) would stop with
+// SParked.
+
+i n x
+
+procedure main
+  park x;
+  from i == 0 do         // R-CHG-006
+    i += 1;
+    wake x;
+    parkz x
+  loop
+    skip
+  until i == n;
+  wakez x

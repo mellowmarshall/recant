@@ -1,0 +1,15 @@
+// A need passed through a middle procedure (R-CALL, R-PARK): q wakes a,
+// so it needs a parked; p only calls q, so p needs a parked too; main
+// calls p with a live, and q's wake would stop with SParked. The
+// diagnostic is at main's call of p.
+
+a b
+
+procedure q
+  wake a
+
+procedure p
+  call q
+
+procedure main
+  call p                 // R-CHG-007

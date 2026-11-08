@@ -1,5 +1,7 @@
 // A wake in the other mode stops with SParked (R-PARK): b is parked
-// NullZero, so wake b (the peak mode) fails.
+// NullZero, so wake b (the peak mode) fails. The park-flag check
+// refuses it before a run (recant check: R-CHG-003 wake-mode); its run
+// line is checked through the libraries (spec/lang/README.md, Examples).
 //
 // run: [0, 0] -> stop SParked
 

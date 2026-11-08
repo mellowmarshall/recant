@@ -1,0 +1,14 @@
+// The arms of an if park in different modes (R-IF, R-PARK): the then arm
+// parks x NullZero and the else arm at the peak, so the wake after fi
+// (the peak mode) would stop with SParked after the then arm. Parked and
+// parked NullZero are different flags at a join.
+
+x c
+
+procedure main
+  if c == 1 then
+    parkz x
+  else
+    park x
+  fi c == 1;             // R-CHG-005
+  wake x

@@ -1,13 +1,13 @@
 //! `recant check` against recant-syntax's renderings: real examples with
 //! mistakes that, together, give every code of the one code table (the
 //! park-flag codes from recant-mir's check of the lowered program), and
-//! the clean examples. `mir`, `build` and `run` stop at the same
-//! diagnostics.
+//! the clean examples. `build` and `run` stop at the same diagnostics,
+//! and `mir` at recant-syntax's.
 
 use crate::support::{Temp, example, examples, recant};
 use recant_cli::exit::Exit;
 use recant_mir::{lower::lower_mapped, park, wf};
-use recant_syntax::diag::{CODES, Code, Diagnostic};
+use recant_syntax::diag::{CODES, Code, Diagnostic, Kind};
 use recant_syntax::parse_checked;
 use recant_syntax::render::{human_all, json_all};
 use std::collections::BTreeSet;
@@ -128,8 +128,15 @@ fn every_stage_reports_the_diagnostics_for_people() {
             &["run", p],
             &["run", p, "--engine", "emu"],
         ];
+        // `mir` prints a program only the park-flag check refuses
+        let flags = ds.iter().all(|d| d.code.kind() == Kind::Charge);
         for args in commands {
             let r = recant(args);
+            if flags && args[0] == "mir" {
+                assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{tag}");
+                assert!(r.out.contains("begin("), "{tag}: {r:?}");
+                continue;
+            }
             assert_eq!(
                 (r.code, r.out.as_str()),
                 (Exit::Diagnostics, ""),

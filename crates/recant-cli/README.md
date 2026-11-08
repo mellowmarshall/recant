@@ -29,8 +29,9 @@ the synopsis, the flags with their defaults and the exit codes
   (`recant_mir::park`: a program that could stop with `SParked` is refused
   before any run). Diagnostics go to
   stderr as `FILE:LINE:COL: ID NAME: MESSAGE`, with the codes of
-  `spec/lang/DIAGNOSTICS.md`. `mir`, `build`, `run`, `profile` and
-  `analyze` stop at the same diagnostics. A lifted program (`--lift`) has
+  `spec/lang/DIAGNOSTICS.md`. `build`, `run`, `profile` and `analyze`
+  stop at the same diagnostics; `mir`, a view of the lowering, stops at
+  recant-syntax's only and prints a program the park-flag check refuses. A lifted program (`--lift`) has
   no source: a park-flag fault names its procedure and R-MIR site, with no
   line, and the command exits as for diagnostics. With `--json`, stdout gets exactly
   `recant_syntax::render::json_all` of the diagnostics (`[]` for a clean
@@ -155,8 +156,9 @@ error; a closed stderr loses the message, never the exit code.
 - `diagnostics.rs`: `check --json` prints exactly the library's JSON for
   real examples with mistakes that give every code of
   `recant_syntax::diag::CODES`, and for the clean examples; the human form
-  and the exit codes; `mir`, `build` and `run` stop at diagnostics. The
-  park-flag codes come from edits of the memory examples.
+  and the exit codes; `build` and `run` stop at diagnostics, `mir` at
+  recant-syntax's. The park-flag codes come from edits of the memory
+  examples.
 - `examples.rs` also has the examples written to stop with `SParked`
   refused by `check`, `build` and `run` on both engines.
 - `opt.rs`: `--opt` without Z3 (the warning, and the sampled rewrites)

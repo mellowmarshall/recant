@@ -40,11 +40,19 @@ pub fn report(file: &str, ds: &[Diagnostic], src: &str) {
 /// (`recant_mir::park`, codes `R-CHG`); with none at all, the lowered
 /// module.
 pub fn diagnose(src: &str) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
+    diagnosed(src, true)
+}
+
+/// [`diagnose`]; the park flags only with `flags`.
+fn diagnosed(src: &str, flags: bool) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
     let lowered = recant_syntax::parse(src).and_then(|p| lower_mapped(&p));
     let (m, map) = match lowered {
         Ok(x) => x,
         Err(ds) => return Ok(Err(ds)),
     };
+    if !flags {
+        return Ok(Ok(m));
+    }
     let ds = checked(&m, |c| Ok(park::diagnostics(c, &map)))?;
     Ok(if ds.is_empty() { Ok(m) } else { Err(ds) })
 }
@@ -52,7 +60,24 @@ pub fn diagnose(src: &str) -> Result<Result<Module, Vec<Diagnostic>>, Exit> {
 /// The checked program of `src`, lowered to R-MIR; with `opt`, optimized
 /// (`crate::certify::optimized`).
 pub fn module(file: &str, src: &str, opt: bool) -> Result<Module, Exit> {
-    let ds = match diagnose(src)? {
+    finish(file, src, opt, diagnosed(src, true)?)
+}
+
+/// [`module`] without the park-flag check: `recant mir`, a view of the
+/// lowering, prints a program the check refuses too.
+pub fn lowered(file: &str, src: &str, opt: bool) -> Result<Module, Exit> {
+    finish(file, src, opt, diagnosed(src, false)?)
+}
+
+/// The module of a diagnosed program (optimized with `opt`), or its
+/// diagnostics reported.
+fn finish(
+    file: &str,
+    src: &str,
+    opt: bool,
+    r: Result<Module, Vec<Diagnostic>>,
+) -> Result<Module, Exit> {
+    let ds = match r {
         Ok(m) if opt => return Ok(crate::certify::optimized(&m)),
         Ok(m) => return Ok(m),
         Err(ds) => ds,

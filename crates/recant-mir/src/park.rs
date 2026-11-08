@@ -36,7 +36,9 @@
 //!   call checks the flags it passes against the summary of its direction
 //!   (`call-flags`), so `uncall` uses the inverted summary. The summaries
 //!   are a fixed point over the procedure table (recursion included),
-//!   computed from the identity;
+//!   computed from the identity. The backward walks are checked too: a
+//!   procedure whose inverse would stop is refused even when its forward
+//!   walk is clean (procedures that uncall each other);
 //! - `main` starts with every variable live and must end so (`end-parked`):
 //!   a run line's store has no flags (`interp::run` gives every variable
 //!   live), and a backward run starts from the end with every variable live.
@@ -173,9 +175,25 @@ impl fmt::Display for Fault {
 /// (a call chain settles in its depth plus one; recursion in a few more).
 const EXTRA_ROUNDS: usize = 8;
 
+/// One round of the summaries' fixed point: each procedure walked forward
+/// (its `call` summary) and backward (its `uncall` summary) with `sums`.
+pub fn round(c: &Checked, sums: &Sums) -> Sums {
+    let np = c.module().procs.len();
+    let walk = |dir| -> Vec<Summary> {
+        (0..np)
+            .map(|p| walk::proc(c, Some(p), dir, sums).1)
+            .collect()
+    };
+    Sums {
+        call: walk(Dir::Forward),
+        uncall: walk(Dir::Backward),
+    }
+}
+
 /// The summaries of `c`'s procedure table: the fixed point from the
 /// identity, and the procedures whose summary (for `call` or `uncall`)
-/// still changed in the last round (none when it settled).
+/// still changed in the last round (none when it settled: then one more
+/// [`round`] gives the same summaries).
 pub fn summaries(c: &Checked) -> (Sums, Vec<usize>) {
     let m = c.module();
     let (n, np) = (m.vars.len(), m.procs.len());
@@ -185,15 +203,7 @@ pub fn summaries(c: &Checked) -> (Sums, Vec<usize>) {
     };
     let mut moved = Vec::new();
     for _ in 0..np + EXTRA_ROUNDS {
-        let walk = |dir| -> Vec<Summary> {
-            (0..np)
-                .map(|p| walk::proc(c, Some(p), dir, &sums).1)
-                .collect()
-        };
-        let next = Sums {
-            call: walk(Dir::Forward),
-            uncall: walk(Dir::Backward),
-        };
+        let next = round(c, &sums);
         moved = (0..np)
             .filter(|&p| next.call[p] != sums.call[p] || next.uncall[p] != sums.uncall[p])
             .collect();
@@ -205,9 +215,30 @@ pub fn summaries(c: &Checked) -> (Sums, Vec<usize>) {
     (sums, moved)
 }
 
+/// The faults of the backward walks (every procedure, then `main` from
+/// every variable live at its end) with the settled summaries: the walks
+/// the `uncall` summaries rest on.
+pub fn mirror(c: &Checked) -> Vec<Fault> {
+    backward(c, &summaries(c).0)
+}
+
+/// [`mirror`] with the summaries `sums`.
+fn backward(c: &Checked, sums: &Sums) -> Vec<Fault> {
+    let np = c.module().procs.len();
+    (0..np)
+        .map(Some)
+        .chain([None])
+        .flat_map(|p| walk::proc(c, p, Dir::Backward, sums).0)
+        .collect()
+}
+
 /// Check `c`: every procedure walked forward with the settled summaries,
-/// then `main` from every variable live. The faults are in the order the
-/// walks find them: the table's procedures, then `main`.
+/// then `main` from every variable live. When those find no fault, the
+/// backward walks ([`mirror`]) too: most of their faults mirror a forward
+/// one, but not all (procedures that uncall each other: one's forward
+/// walk uses the other's `uncall` summary, whose walk is backward). The
+/// faults are in the order the walks find them: the table's procedures,
+/// then `main`.
 pub fn check(c: &Checked) -> Result<(), Vec<Fault>> {
     let m = c.module();
     let (sums, moved) = summaries(c);
@@ -227,6 +258,16 @@ pub fn check(c: &Checked) -> Result<(), Vec<Fault>> {
         }
     }
     faults.extend(walk::proc(c, None, Dir::Forward, &sums).0);
+    if faults.is_empty() {
+        faults = backward(c, &sums);
+        for f in &mut faults {
+            f.message = format!(
+                "in the inverse of `{}`, which an `uncall` runs (its statements run backward, \
+                 `call` and `uncall` swapped): {}",
+                f.name, f.message
+            );
+        }
+    }
     match faults.is_empty() {
         true => Ok(()),
         false => Err(faults),

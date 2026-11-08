@@ -159,7 +159,9 @@ module documentation (`src/park.rs`) states the rules; in short:
   for a variable it never looks at) and the one it ends with (fixed, or
   the start flag kept). A call checks the summary of its direction. The
   summaries are a fixed point over the table, from the identity, so
-  recursion is checked too;
+  recursion is checked too. The backward walks are checked as well (a
+  procedure's inverse can stop where its forward walk is clean, when
+  procedures uncall each other);
 - `main` starts and ends with every variable live (a run line's store has
   no flags); another procedure may end with a parked variable.
 
@@ -203,7 +205,9 @@ program are one definition (`invert`).
   and backward. Each fixture of `tests/park` gets exactly the
   diagnostics its comments name (a statement line whose comment starts
   with a code), one fixture or more per code, and the accepted fixtures
-  run their run lines. 3000 generated programs with paired parks, 1500
+  run their run lines. On every accepted program the backward walks find
+  no fault and the settled summaries are a fixed point; generated
+  programs whose summaries do not settle are refused. 3000 generated programs with paired parks, 1500
   with random parks and 400 with none (`tests/support/mod.rs`): no run
   of an accepted one stops with `SParked`, forward from two random
   stores and backward from those and from the forward result.

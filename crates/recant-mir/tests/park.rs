@@ -11,6 +11,11 @@
 //! - Generated programs with park, wake and burn: for each one the check
 //!   accepts, no run stops with `SParked`, forward or backward, from
 //!   random stores.
+//! - On every accepted program (examples, fixtures, generated ones) the
+//!   backward walks, on which the `uncall` summaries rest, find no fault
+//!   (`park::mirror`); and summaries that settled are a fixed point (one
+//!   more `park::round` keeps them). Generated programs whose summaries do
+//!   not settle are refused with `call-flags`.
 
 mod support;
 
@@ -45,12 +50,25 @@ fn diagnosed(name: &str, src: &str) -> Vec<(usize, Code)> {
         .collect()
 }
 
+/// Summaries that settled are a fixed point (one more round keeps them);
+/// on a module the check accepts, the backward walks find no fault.
+fn summaries_hold(name: &str, c: &wf::Checked, accepted: bool) {
+    let (sums, moved) = park::summaries(c);
+    if moved.is_empty() {
+        assert_eq!(park::round(c, &sums), sums, "{name}: a fixed point");
+    }
+    if accepted {
+        assert_eq!(park::mirror(c), [], "{name}: the backward walks");
+    }
+}
+
 /// Run `src` as each run line says, forward and (when it finishes) back,
 /// and say each outcome is the stated one and none is `SParked`.
 fn runs_hold(name: &str, src: &str) {
     let p = recant_syntax::parse(src).unwrap_or_else(|d| panic!("{name}: {d:?}"));
     let (m, _) = lower_mapped(&p).unwrap_or_else(|d| panic!("{name}: {d:?}"));
     let c = wf::check(&m).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    summaries_hold(name, &c, true);
     for r in runs(src).unwrap_or_else(|e| panic!("{name}: {e}")) {
         let start = r.start.clone();
         let got = run(&c, Dir::Forward, r.fuel, r.budget, &start);
@@ -134,7 +152,7 @@ fn marked(src: &str) -> Vec<(usize, Code)> {
 #[test]
 fn each_fixture_gives_the_diagnostics_its_comments_name() {
     let all = fixtures();
-    assert!(all.len() >= 12, "the fixtures are there: {}", all.len());
+    assert!(all.len() >= 16, "the fixtures are there: {}", all.len());
     let mut classes = std::collections::BTreeSet::new();
     for (name, src) in &all {
         let want = marked(src);
@@ -206,7 +224,9 @@ fn tally(cases: &[Case]) -> Tally {
             outs.push(go(Dir::Backward, &end));
         }
         let parked = outs.contains(&Err(Stop::Parked));
-        match park::check(&c) {
+        let verdict = park::check(&c);
+        summaries_hold(&format!("{i}:\n{}", k.src), &c, verdict.is_ok());
+        match verdict {
             Ok(()) => {
                 t.accepted += 1;
                 assert!(
@@ -238,4 +258,51 @@ fn accepted_generated_programs_never_stop_parked() {
     assert!(random.accepted >= 100, "{random:?}");
     // the check rejects programs that do stop with SParked
     assert!(paired.rejected_parked >= 100 && random.rejected_parked >= 100);
+}
+
+/// Summaries that do not settle are refused: generated recursive programs
+/// reach the round bound, and each such procedure gets `call-flags`.
+#[test]
+fn unsettled_summaries_are_refused() {
+    let mut unsettled = 0;
+    for (i, k) in memory_programs(0x350_0002, 1500).iter().enumerate() {
+        let p = recant_syntax::parse(&k.src).unwrap_or_else(|d| panic!("{i}: {d:?}"));
+        let (m, _) = lower_mapped(&p).unwrap_or_else(|d| panic!("{i}: {d:?}"));
+        let c = wf::check(&m).unwrap_or_else(|e| panic!("{i}: {e:?}"));
+        let (_, moved) = park::summaries(&c);
+        if moved.is_empty() {
+            continue;
+        }
+        unsettled += 1;
+        let faults = park::check(&c).expect_err("refused");
+        for q in moved {
+            let named = faults.iter().any(|f| {
+                f.code == Code::CallFlags
+                    && f.proc == Some(q)
+                    && f.message.contains("do not settle")
+            });
+            assert!(named, "{i}: procedure {q} does not settle:\n{}", k.src);
+        }
+    }
+    assert!(unsettled >= 1, "a generated program reaches the bound");
+}
+
+/// The mutual uncall of tests/park/uncall_mutual.rc, called from `main`:
+/// the check refuses it, and the run does stop with `SParked`, forward
+/// and backward, once the fuel reaches the second `parkz`.
+#[test]
+fn a_called_mutual_uncall_is_refused_and_stops_parked() {
+    let src = &fixtures()
+        .into_iter()
+        .find(|(n, _)| n == "uncall_mutual.rc")
+        .expect("uncall_mutual.rc")
+        .1
+        .replace("  b += 1\n", "  call p;\n  uncall p\n");
+    let p = recant_syntax::parse(src).expect("parses");
+    let (m, _) = lower_mapped(&p).expect("lowers");
+    let c = wf::check(&m).expect("checked");
+    assert!(park::check(&c).is_err());
+    for dir in [Dir::Forward, Dir::Backward] {
+        assert_eq!(run(&c, dir, 8, 0, &[0, 0]), Err(Stop::Parked), "{dir:?}");
+    }
 }

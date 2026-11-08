@@ -80,17 +80,26 @@ impl Built<'_> {
     }
 
     /// The emulator's run from `s` in direction `dir`, read as [`Got`];
-    /// with the trap it stopped on. At an `SMem` or `SParked` stop, the
-    /// statement must not have done its access ([`effect::untouched`]).
+    /// with the trap it stopped on. No access may pass `msize` outside a
+    /// trap stub ([`effect::Trace`]), and at an `SMem` or `SParked` stop
+    /// the statement must not have done its access ([`effect::untouched`]).
     fn emulate(&self, s: &State, dir: Dir) -> (Got, Trap) {
         let m = self.machine(s, emu(dir));
         let mut last = None;
         let mut before = effect::Before::new(&self.p);
+        let mut trace = effect::Trace::new(&self.p);
         let out = self.p.run_seen(m, LIMIT, |m| {
             last = Some(m.pc);
             before.see(m);
+            trace.see(m);
         });
         let name = &self.name;
+        if let Some(e) = trace.broken {
+            panic!(
+                "{name}: an access past msize outside a trap stub: {e}\n{}",
+                self.p.asm
+            );
+        }
         match out {
             Outcome::Done(_) => {
                 // run again to read the end machine's flags

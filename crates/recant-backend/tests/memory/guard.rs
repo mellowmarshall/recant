@@ -122,6 +122,53 @@ fn the_frame_and_the_stack_lie_above_msize() {
     }
 }
 
+/// An access past `msize` whose address is a frame word (a variable's own
+/// home, or another's), with its target in the frame: without a trap
+/// stub it would change only frame words and pool registers, which the
+/// effect check leaves out; the trace rule (`effect::Trace`) still sees
+/// it. Each stops with `SMem`, both ways (review round 2).
+#[test]
+fn an_access_at_a_frame_word_stops_before_it() {
+    let vars: Vec<String> = (0..30).map(|i| format!("v{i}")).collect();
+    for st in ["v25 <=> m[v0]", "v25 ^= m[v0]", "v25 <=> m[v0 + 0]"] {
+        let src = format!("{}\nprocedure main\n  {st}", vars.join(" "));
+        let m = module(st, &src);
+        let b = build(st, &m, 2);
+        let home = |i| match b.p.layout.home(i) {
+            Home::Word(a) => a,
+            Home::Reg(r) => panic!("v{i} in {r}"),
+        };
+        for addr in [home(25), home(26), 2] {
+            let mut w = vec![0u32; 30];
+            w[0] = addr;
+            w[25] = 111;
+            w[26] = 222;
+            w.extend([7, 8]);
+            let s = State::flat(30, &w).expect("a store");
+            for dir in [Dir::Forward, Dir::Backward] {
+                assert_eq!(b.agrees(&s, dir), Err(Stop::Mem), "{st} at {addr} {dir:?}");
+            }
+        }
+    }
+}
+
+/// An access at address 0xFFFFFFFF stops on a trap stub, which
+/// `Compiled::core_stop` tells from an access by its position, not by
+/// the address: without the guard the access itself traps `TMem` there,
+/// which the trace rule and `core_stop` both refuse.
+#[test]
+fn an_access_at_all_ones_stops_on_a_stub() {
+    for st in ["x <=> m[a]", "x <=> m[a + 0]", "x ^= m[a]"] {
+        let src = format!("x a\nprocedure main\n  {st}");
+        let m = module(st, &src);
+        let b = build(st, &m, 4);
+        let s = State::flat(2, &[5, 0xFFFF_FFFF, 1, 2, 3, 4]).expect("a store");
+        for dir in [Dir::Forward, Dir::Backward] {
+            assert_eq!(b.agrees(&s, dir), Err(Stop::Mem), "{st} {dir:?}");
+        }
+    }
+}
+
 /// A burn of a variable in the frame compiles and runs as R-MIR's, both
 /// ways (backward it stops at the horizon).
 #[test]

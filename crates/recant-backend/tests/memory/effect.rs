@@ -1,3 +1,11 @@
+//! What the code may touch, step by step ([`Trace`]): no `EXCH` or
+//! `MXOR` runs with an address at or past `msize` but a spill move
+//! (r29 in a spilled layout), the call stack (r30), or a trap stub's
+//! `EXCH`, found by its position (`Compiled::stubs`). This sees a missing
+//! stub whatever the address: a backward run without its stub that
+//! exchanges with a frame word, then traps on the other stub, changes only
+//! words the effect check below leaves out.
+//!
 //! What a stop leaves: at an `SMem` or `SParked` stop the compiled code
 //! must not have done the access, so every data word but the frame's (the
 //! program's memory, the unused word `msize` and the stack) is as it was
@@ -8,10 +16,13 @@
 //! stub with the same `TMem`.
 
 use recant_backend::Compiled;
-use recant_backend::regs::Home;
+use recant_backend::regs::{Home, stack};
+use recant_emu::encoding::decode;
+use recant_emu::isa::Instr;
 use recant_emu::machine::Machine;
 use recant_emu::trace::step_pc;
 use recant_mir::interp::Stop;
+use std::collections::HashSet;
 
 /// The program indices of the code of each step (statement or condition
 /// code, `Compiled::steps`): from its label to the next label after it.
@@ -30,6 +41,42 @@ fn ranges(p: &Compiled) -> Vec<(u32, u32)> {
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// The trace rule of the module doc, checked on the machine before each
+/// step ([`Trace::see`]); the first access that breaks it is kept.
+pub struct Trace<'p> {
+    p: &'p Compiled,
+    stubs: HashSet<u32>,
+    pub broken: Option<String>,
+}
+
+impl<'p> Trace<'p> {
+    pub fn new(p: &'p Compiled) -> Trace<'p> {
+        Trace {
+            p,
+            stubs: p.stubs(),
+            broken: None,
+        }
+    }
+
+    /// The machine before a step.
+    pub fn see(&mut self, m: &Machine) {
+        let pc = step_pc(m);
+        let Some(w) = m.prog.get(pc as usize) else {
+            return;
+        };
+        let ins = decode(*w);
+        let (Instr::Exch { a, .. } | Instr::Mxor { a, .. }) = ins else {
+            return;
+        };
+        let l = self.p.layout;
+        let spill = l.is_spilled() && a == l.addr();
+        let allowed = spill || a == stack() || self.stubs.contains(&pc);
+        if m.reg(a) >= l.msize() && !allowed && self.broken.is_none() {
+            self.broken = Some(format!("{ins:?} at {pc} with address {}", m.reg(a)));
+        }
+    }
 }
 
 /// The machine before the code of each statement a run enters, the last

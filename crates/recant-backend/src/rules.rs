@@ -120,6 +120,18 @@ impl Rule {
         matches!(self.roles[i], "w" | "m" | "c" | "t")
     }
 
+    /// The lines of its code (one instruction each) that are a trap
+    /// stub's `EXCH` (`exch-guarded`, `mxor-guarded`; none for another
+    /// rule).
+    pub fn stub_lines(&self) -> Vec<usize> {
+        let lines = self.code.iter().flat_map(|c| c.lines());
+        lines
+            .enumerate()
+            .filter(|(_, l)| *l == "EXCH {d}, [{t}]")
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     /// Is its immediate written as a signed number (an `ADDI` immediate,
     /// which an instance's `k` holds sign-extended to 32 bits)?
     pub fn signed(&self) -> bool {

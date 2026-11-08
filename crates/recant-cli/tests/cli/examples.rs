@@ -270,7 +270,7 @@ fn a_stopping_memory_run_is_the_same_stop_on_both_engines() {
 }
 
 /// `recant build` of a program that uses the data memory needs `--msize`
-/// and names it when it is missing; with it, the program has the bounds
+/// and names it when it is missing or 0; with it, the program has the bounds
 /// guard and a data memory past `msize`. A program without memory needs
 /// no `--msize`.
 #[test]
@@ -281,6 +281,9 @@ fn build_of_a_memory_program_needs_msize() {
     let bare = recant(&["build", p]);
     assert_eq!(bare.code, Exit::Usage, "{bare:?}");
     assert!(bare.err.contains("--msize"), "{bare:?}");
+    let zero = recant(&["build", p, "--msize", "0"]);
+    assert_eq!(zero.code, Exit::Usage, "{zero:?}");
+    assert!(zero.err.contains("--msize must be at least 1"), "{zero:?}");
     let sized = recant(&["build", p, "--msize", "4"]);
     assert_eq!(sized.code, Exit::Ok, "{sized:?}");
     assert!(

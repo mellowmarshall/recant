@@ -21,7 +21,7 @@ This file is the crate's documentation (the crate root includes it).
 | `flow` | Block layout, branch/come-from pairs, calls; `flow::mem` the memory and park-flag statements |
 | `far` | Long branches: the far forms of the `BNZ` and `CBNZ` pairs |
 | `long` | Long calls, and the fixpoint that chooses the far labels and long calls |
-| `exec` | Running a compiled program on the emulator, its outcome, and the core stop of each trap (`exec::core_stop`) |
+| `exec` | Running a compiled program on the emulator, its outcome, and the core stop of each trap (`Compiled::core_stop`) |
 | `size` | A compiled program's instruction count by target and block, recounted when one procedure changes (the optimizer's cost, #185) |
 | `emitted` | The emitted code of a procedure or a block, and the parts the far fixpoint and the program checks read |
 
@@ -382,8 +382,11 @@ core.bend's `exec` with unbounded fuel and budget:
   limit; a recursion that never ends stops with `TMem` when the stack
   passes the data memory).
 - **`SCheck`** cannot happen on a checked module (core law L3).
-- **The memory and park stops**, each the trap `exec::core_stop` maps
-  it to, in both directions (`tests/memory`):
+- **The memory and park stops**, each the trap `Compiled::core_stop`
+  maps it to, in both directions (`tests/memory`). `TMem` is `SMem` only
+  on a trap stub's `EXCH`, which `core_stop` finds by its position (each
+  guarded rule instance's stub lines, `Compiled::stubs`), never by the
+  address; any other `TMem` is the stack past its end:
 
   | Core stop | Emulator, forward | Emulator, backward |
   |---|---|---|
@@ -446,7 +449,12 @@ counts; they bound them rather than restate them.
   calls, so main's callee saves its link on the stack above the frame; its
   run lines hold on the emulator like every example's, and it has backend
   certificates (crates/recant-smt).
-- `tests/memory`: every run line of `spec/lang/examples/memory` (11
+- `tests/memory`: in every emulator run, no `EXCH` or `MXOR` runs with
+  an address at or past `msize` but a spill move (r29), the call stack
+  (r30) or a trap stub's `EXCH` (by position); at each `SMem` and
+  `SParked` stop every data word but the frame's, and at `SMem` every
+  variable register, is as before the statement. Every run line of
+  `spec/lang/examples/memory` (11
   procedures in 9 examples), compiled with its line's `msize`: R-MIR gives
   the stated outcome, and the emulator gives R-MIR's (end words and park
   flags, or the stop of the table above) from the start forward and

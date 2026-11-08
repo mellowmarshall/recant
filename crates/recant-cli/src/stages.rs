@@ -78,9 +78,14 @@ pub fn build_mem(c: &wf::Checked, msize: u32) -> Result<Compiled, Exit> {
 }
 
 /// The data memory's size for `recant build`: `--msize`, which a program
-/// that uses the data memory must give, else 0.
+/// that uses the data memory must give, at least 1 (with none, every
+/// access would stop), else 0.
 pub fn msize(m: &Module, given: Option<u32>) -> Result<u32, Exit> {
     match (given, uses_memory(m)) {
+        (Some(0), true) => Err(fail(
+            Exit::Usage,
+            format!("--msize must be at least 1 for a module that uses memory {HINT}"),
+        )),
         (Some(n), _) => Ok(n),
         (None, false) => Ok(0),
         (None, true) => Err(fail(

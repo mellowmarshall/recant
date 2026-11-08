@@ -11,11 +11,6 @@ use recant_emu::trace::step_pc;
 use recant_mir::interp::Stop;
 use std::collections::HashSet;
 
-/// The address a trap stub of the bounds guard exchanges with: past the
-/// end of every data memory the backend makes (`rules::RULES`,
-/// `exch-guarded`).
-pub const STUB_ADDRESS: u32 = u32::MAX;
-
 /// How an emulator run of a compiled program ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -123,23 +118,42 @@ impl Compiled {
             .collect()
     }
 
+    /// The program indices of every trap stub's `EXCH` (the bounds guard,
+    /// crate README, The data memory), found by position: each guarded
+    /// rule instance of a step, at its offset from the step's label, and
+    /// its rule's stub lines ([`crate::rules::Rule::stub_lines`]).
+    pub fn stubs(&self) -> HashSet<u32> {
+        let mut out = HashSet::new();
+        for s in &self.steps {
+            let label = s.target.step(s.block, s.at);
+            let Some(&start) = self.program.labels.get(&label) else {
+                continue;
+            };
+            let mut at = start;
+            for i in &s.insts {
+                let Some(r) = crate::rules::rule(&i.rule) else {
+                    break;
+                };
+                out.extend(r.stub_lines().into_iter().map(|k| at + k as u32));
+                at += r.code.iter().flat_map(|c| c.lines()).count() as u32;
+            }
+        }
+        out
+    }
+
     /// The core stop that the trap `t`, with the machine `m` before the
     /// trapping step, stands for (crate README, Stops): `TPark` is
     /// `SParked`, `TNull` `SNull` and `THorizon` `SHorizon`; `TMem` is
-    /// `SMem` only on a trap stub of the bounds guard, an `EXCH` whose
-    /// address register holds [`STUB_ADDRESS`]. Any other `TMem` (the call
-    /// stack past the data memory) and any other trap stand for none.
-    /// (`TCome` on the condition register is `SAssert`: [`Outcome::Assert`].)
+    /// `SMem` only on a trap stub's `EXCH` of the bounds guard, by its
+    /// position ([`Compiled::stubs`]). Any other `TMem` (the call stack
+    /// past the data memory) and any other trap stand for none. (`TCome`
+    /// on the condition register is `SAssert`: [`Outcome::Assert`].)
     pub fn core_stop(&self, t: Trap, m: &Machine) -> Option<Stop> {
         match t {
             Trap::TPark => Some(Stop::Parked),
             Trap::TNull => Some(Stop::Null),
             Trap::THorizon => Some(Stop::Horizon),
-            Trap::TMem => {
-                let at = m.prog.get(step_pc(m) as usize).map(|w| decode(*w));
-                let stub = matches!(at, Some(Instr::Exch { a, .. }) if m.reg(a) == STUB_ADDRESS);
-                stub.then_some(Stop::Mem)
-            }
+            Trap::TMem => self.stubs().contains(&step_pc(m)).then_some(Stop::Mem),
             _ => None,
         }
     }

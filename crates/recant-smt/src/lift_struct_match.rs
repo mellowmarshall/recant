@@ -3,12 +3,12 @@
 //! ([`crate::lift_rules`]), the rule the lifter cites checked, its statement
 //! checked as the rule's template on the operands' reads into the value's
 //! fresh ancilla, or as an update in place (`crate::lift_struct_update`;
-//! a division: its steps on fresh scratch ancillas, the
+//! a division: its steps on two fresh scratch ancillas, the
 //! copy, the steps undone), and the instance's lemmas kept. Trusted code,
 //! with the rest of the check.
 
 use crate::lift_cfg::inv;
-use crate::lift_rules::{self, Matched, Template, scratch};
+use crate::lift_rules::{self, Matched, Template};
 use crate::lift_struct_path::{Loc, Path, St, xor};
 use crate::llvm_ir::Kind;
 use recant_lift::ops;
@@ -71,14 +71,23 @@ impl St<'_> {
                 }
             }
             Template::Divide(steps, result) => {
-                let w = steps.len();
-                for (j, st) in stmts.get(*at..*at + w).unwrap_or(&[]).iter().enumerate() {
-                    let StmtKind::Update { x, .. } = &st.kind else {
+                let n = steps.len();
+                let got = stmts.get(*at..*at + n).unwrap_or(&[]);
+                for (st, tm) in got.iter().zip(steps) {
+                    let (StmtKind::Update { x, .. }, StmtKind::Update { x: px, .. }) =
+                        (&st.kind, &tm.kind)
+                    else {
                         return Err(format!("`%{name}`: a division step is not an update"));
                     };
                     let s = &x.text;
+                    if let Some(v) = map.get(&px.text) {
+                        if *v != ops::var(s) {
+                            return Err(format!("`%{name}`: scratch `{s}` is not its step's"));
+                        }
+                        continue;
+                    }
                     // an ancilla of no value, distinct from the operands
-                    // and from the other steps' (every division's steps
+                    // and from the other scratch (every division's steps
                     // end with their scratch 0 again: their inverse)
                     let bad = !self.ancillas.contains(s)
                         || p.written.contains(s)
@@ -89,7 +98,7 @@ impl St<'_> {
                             "`%{name}`: scratch `{s}` is not a fresh scratch ancilla"
                         ));
                     }
-                    map.insert(scratch(w - 1 - j), ops::var(s));
+                    map.insert(px.text.clone(), ops::var(s));
                     self.scratch.insert(s.clone());
                 }
                 let to = |x: &str| map.get(x).cloned();

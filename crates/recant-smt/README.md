@@ -39,7 +39,7 @@ it).
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back`, `sim_jumps` | A backend segment's forward claim, and its backward claim; the branch pairs' paths, stops included, run by their flow lemmas both ways |
 | `lift_rules`, `lift_struct`, `lift_struct_path`, `lift_struct_match`, `lift_struct_region`, `lift_cfg` | The structural lift check (#178): the lifter-rule lemmas, the check of a loop-free lifted program against this crate's LLVM reading (its parts: `lift_struct`'s module doc), its own post-dominators and `inv` |
-| `lift_div` | The division chain (#158): the checker's own composition of the step templates, and its step, floor and end lemmas on the Euclid reading |
+| `lift_div` | The division chain (#158, #366): the checker's own composition of the step templates, and its step, floor and end lemmas on the Euclid reading; a division by a constant's one lemma |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
 | `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
@@ -1422,38 +1422,61 @@ lemma. The proof is given and checked:
   today, so no claim gets weaker; the flags are stated once for both
   (`llvm_ops::division`).
 - **The templates** are the lifter's rule table's
-  (`recant_lift::rules::div_shifted`, `div_carry`, `div_step`,
-  `div_end`); `recant_lift::divide` composes them, and the checker
-  composes them again itself (`lift_div::chain`): step `i`, from `w - 1`
-  down to 0, writes scratch `s_i` from 0 and reads `s_{i+1}` (0 above the
-  top). The structural check refuses a division that is not this chain on
-  distinct fresh scratch ancillas, so each step's index and operands
-  chain by construction.
+  (`recant_lift::rules::div_load`, `div_carry`, `div_take`, `div_end`,
+  #366); `recant_lift::divide` composes them, and the checker composes
+  them again itself (`lift_div::chain`): the load `R ^= a` on scratch
+  `s0`, then for each bit `i` from `w - 1` down the carry `Q ^= c_i` on
+  scratch `s1` and the take `R -= t_i`. The structural check refuses a
+  division that is not this chain on two distinct fresh scratch
+  ancillas, so each step's index and operands chain by construction. A
+  constant divisor (`div_const`: a power of two at any width, or at 16
+  bits or fewer a constant whose reciprocal's product `(2^w - 1) * M`
+  fits in the word)
+  is one expression with no step. A `udiv` and a power of two's `urem`
+  have one lemma (`by a constant`): the end lemma with no chain. A `urem`
+  by a reciprocal, `a - qe * k` as the template states it, has two: its
+  quotient lemma (`quotient by a constant`: `qe` is the Euclid quotient of
+  the dividend's word, any word below `2^w`, so poison too) and its end
+  lemma with that quotient as `c0` (`by a constant from its quotient`).
+  The claim of the one and the premise of the other are one term
+  (`lift_div::word_quotient`). As one
+  lemma, `urem i16` by 19 took 80,934,240 (81% of `ATTEMPT_RLIMIT`); split,
+  the opt-in sweep (`lift_div_sweep`: every divisor up to 256 at 8 and 16
+  bits and 13 larger 16-bit ones, 1,224 lemmas) has its worst at 14,750,832
+  (14.8%, `urem i16` by 9's quotient), and every lemma at 8 bits is below
+  210,000. The reciprocal whose product passes the word (its high word
+  from 16-bit products) is not used: at 32 bits Z3 answers `unknown` on
+  its lemma at `ATTEMPT_RLIMIT`.
 - **Floor** at `i` for a 64-bit `P`: `P <= zext(a >> i)` and
   `zext(a >> i) - P < b`. With `P_i = (q >> i)*b`: `P_w = 0`, `P_i = 2
   P_{i+1} + q_i b`, and floor at 0 is the reading's equation.
 - **Floor lemmas** (`floor i/w`, the reading only): floor at `i` with
   `2P + q_i b`, and `P <= zext(a)`, give floor at `i + 1` with `P`. So floor
   holds at every bit, bottom up.
-- **Step lemmas** (`step i/w`, the template at `i`): from `zext(a >>
-  (i+1)) = P + zext(R)` and floor at `i`, the step's word `R'` is
-  `zext(a >> i) - P_i`, and its carry's word is `q_i`. Top down from `R =
-  0`, `P_w = 0`, each `s_i` holds `zext(a >> i) - P_i`: `s_0 = r < b`,
-  and the carries are `q`'s bits.
-- **The end lemma** (the instruction): from those facts, the end
-  template's word is the reading's bits unless poison, below `2^w`, and
-  floor at 0 holds for the reading.
+- **Step lemmas** (`step i/w`, the carry and the take at `i`, applied as
+  the template states them, `rmir_word::update`): from
+  `zext(R) = zext(a) - P 2^(i+1)` (`P <= zext(a >> (i+1))`), floor at `i`
+  with `2P + q_i b` and bit `i` of `Q` clear, the carry sets bit `i` of
+  `Q` to `q_i` and the take leaves `zext(R') = zext(a) - P_i 2^i`. Top
+  down from the load (`R = a`, `Q = 0`, `P_w = 0`), after the last step
+  `R = r < b` and `Q = q`.
+- **The end lemma** (the instruction): from those facts on `R` and `Q`
+  (`Q` below `2^w`), the end template's word is the reading's bits unless
+  poison, below `2^w`, and floor at 0 holds for the reading.
 
 The composition is the checker's induction over `i`; the lemmas are its
 instances, each proved once through the cache. With a poison operand the
 chain holds for the operands' words and their own Euclid pair (it gives
-the bounds). Cold, the 96 chain lemmas of the looped functions
-(`modexp16`'s 32-bit `urem` and a 16-bit one) took 27.1 s of solver time
-and 102,000,950 rlimit in all; the largest is `urem step 0/32`,
-6,891,790 (1.9 s), far below `ATTEMPT_RLIMIT`. The near misses
+the bounds). Cold (#366), the largest 32-bit step lemma is `step 2/32`,
+7,931,518 rlimit and the end lemmas 986,998, far below `ATTEMPT_RLIMIT`;
+the divisions by a constant are swept above. The
+near misses
 (`lift_div::near_misses_of_the_division_chain_are_refused`): a step
-missing, a step at the bit above its own, a step on the scratch two above,
-`S > b` for `S >= b`, `udiv`'s end as `urem`'s, two steps swapped.
+missing, a carry at the bit above its own, a take of the bit above its
+own, `b > R >> i` for `R >> i >= b`, `udiv`'s end as `urem`'s, two steps
+swapped. A `udiv` whose end reads the remainder, a take of the whole
+quotient word (refuted by its step lemma, the only proof of the
+remainder) and a magic number off by one are refuted by their lemmas.
 
 **`lift_struct` (with `lift_struct_path`, `lift_struct_match` and `lift_struct_region`), `lift_loop`, `llvm_summary` and `lift_cfg` are trusted code.** The tests pin them:
 `lift_checker::near_misses_of_the_lift_are_refused` (a wrong rule cited,

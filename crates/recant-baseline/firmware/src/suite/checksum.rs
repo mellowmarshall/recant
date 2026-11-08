@@ -1,4 +1,5 @@
-//! The checksum workloads (#101, #109): CRC-32 and Adler-32.
+//! The checksum workloads (#101, #109): CRC-32, bitwise and by table
+//! (#341), and Adler-32.
 
 use super::Emit;
 use core::hint::black_box;
@@ -19,6 +20,15 @@ pub const ADLER32: [&[u8]; 2] = [b"Wikipedia", b"The quick brown fox jumps over 
 pub fn crc32(emit: Emit) {
     for i in CRC32 {
         emit(crc::checksum(black_box(i)));
+    }
+}
+
+/// The CRC-32 of each [`CRC32`] input by table lookups (#341): one `lw`
+/// from the 1 KiB `crc32::TABLE` in data memory per byte, the best RV32
+/// code for crc32 that the bitwise [`crc32`] workload is read against.
+pub fn crc32_table(emit: Emit) {
+    for i in CRC32 {
+        emit(crc::checksum_table(black_box(i)));
     }
 }
 

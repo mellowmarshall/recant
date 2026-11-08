@@ -81,6 +81,11 @@ pub const DATAPATH_TSV: &str = include_str!("../data/lal2_datapath.tsv");
 /// Baseline A's energy per workload (#22).
 pub const BASELINE_A_TSV: &str = include_str!("../data/baseline_a.tsv");
 
+/// Baseline A's table-driven crc32 (#341), in a table of its own: its
+/// run's `crc32_table` row and that run's bitwise `crc32` row (a check
+/// against [`BASELINE_A_TSV`]'s). The stage-2 sets are not made from it.
+pub const BASELINE_A_CRC32_TABLE_TSV: &str = include_str!("../data/baseline_a_crc32_table.tsv");
+
 /// The #18 bank's η per locked run.
 pub const BANK_ETA_TSV: &str = include_str!("../data/bank_eta.tsv");
 

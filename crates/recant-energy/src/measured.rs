@@ -6,6 +6,8 @@
 //!   (`recant-s2lal --datapath-tsv`, the #20 runs);
 //! - `data/baseline_a.tsv`: crates/recant-baseline/src/energy_tsv.rs
 //!   (`recant-baseline energy-tsv`, Baseline A);
+//!   `data/baseline_a_crc32_table.tsv` (#341, the table-driven crc32, read
+//!   by the core model's crc32 tests only) is written the same way;
 //! - `data/bank_eta.tsv`: crates/recant-spice/src/bank_eta_tsv.rs
 //!   (`recant-bank`, the #18 bank);
 //! - `data/lal2_restart.tsv`: crates/recant-spice/src/lal2_restart_tsv.rs

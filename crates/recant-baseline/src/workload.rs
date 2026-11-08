@@ -123,6 +123,8 @@ mod tests {
             .map(|i| adler32::checksum(i))
             .collect();
         assert_eq!(golden(index("crc32").unwrap()), crc);
+        // the table workload checksums the same inputs (#341)
+        assert_eq!(golden(index("crc32_table").unwrap()), crc);
         assert_eq!(golden(index("adler32").unwrap()), adler);
     }
 

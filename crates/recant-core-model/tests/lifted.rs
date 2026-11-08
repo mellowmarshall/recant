@@ -3,7 +3,9 @@
 //! emulator forward and backward, and Baseline A's crc32 workload run
 //! through the lifted byte step, with its energy against Baseline A's
 //! measured run: as lifted, and optimized by `recant-opt` under the
-//! lifter's entry contract (#336), proved by the `lift` certificate.
+//! lifter's entry contract (#336), proved by the `lift` certificate; and
+//! against Baseline A's measured table-driven crc32 (#341), with the
+//! lifter's table kernel on the core too.
 
 mod support;
 
@@ -300,14 +302,47 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
     );
 }
 
-/// A table-driven (Sarwate) RV32I crc32, in instructions per byte: an
-/// estimate, not a build. Its basis is the loop `lbu; xor; andi 0xff;
-/// slli 2; add; lw; srli 8; xor; addi; bne`, counted by hand: ten
-/// instructions per byte, one `lw` of them from a 1 KiB table in data
-/// memory. Baseline A (`recant-baseline`) runs the bitwise loop (eight
-/// steps per byte), so it is not the best RV32 code for crc32; this is the
-/// figure an optimizer win must also be read against (#336).
-const SARWATE_RV32_PER_BYTE: f64 = 10.0;
+/// Baseline A's table-driven crc32, `crc32_table` (#341): the `crc32`
+/// workload's inputs through `recant_workloads::crc32::checksum_table`,
+/// one `lw` from the 1 KiB `TABLE` in data memory per byte, built for
+/// PicoRV32 and run through Baseline A's flow (RTL, timed gate-level
+/// simulation, power), so the table's reads are priced as every load is.
+/// Its row is in its own table ([`Baseline::crc32_table`]). It replaces
+/// #336's hand count of a Sarwate loop (10 RV32I per byte, not built).
+/// Baseline A's `crc32` runs the bitwise loop (eight steps per byte);
+/// this is the best RV32 code for crc32, which a Recant win must also be
+/// read against.
+///
+/// Its 643 instructions are the whole run: the byte loop
+/// ([`TABLE_LOOP_PER_BYTE`] × 52 = 520) and 123 of call, setup and emit.
+/// Recant's 3,120 are the byte step alone (60 × 52: the start value, the
+/// final inversion and the byte loop are the host's, `crc32_on_core`).
+/// So the whole-run code ratio, 4.85×, counts overhead on one side only;
+/// the loop-only ratio is 6.0×. Both are read ([`idle_stopped_rows`]).
+fn table_driven() -> Baseline {
+    Baseline::crc32_table().expect("Baseline A's crc32_table row")
+}
+
+/// The table-driven crc32's byte loop in RV32 instructions per byte: `lbu
+/// xor zext.b slli add lw srli addi xor bne`, read from the firmware's
+/// disassembly (the #341 review). Baseline A's report gives class shares,
+/// not this count; it agrees with them: its 50 taken branches are the
+/// loop's back edges (8 + 42 for the inputs' 9 and 43 bytes).
+const TABLE_LOOP_PER_BYTE: f64 = 10.0;
+
+/// [`table_driven`]'s row cut to its byte loop: [`TABLE_LOOP_PER_BYTE`]
+/// instructions per byte at the run's mean energy and cycles per
+/// instruction (the loop's own share of the run's energy is not measured
+/// apart).
+fn table_loop(tb: &Baseline, bytes: f64) -> Baseline {
+    let k = TABLE_LOOP_PER_BYTE * bytes / tb.retired;
+    Baseline {
+        energy: tb.energy * k,
+        cycles: tb.cycles * k,
+        retired: tb.retired * k,
+        hz: tb.hz,
+    }
+}
 
 /// The lifted function `name` (its last path segment names the symbol)
 /// proved for `l`'s module by the `lift` certificate: from the lifter's
@@ -361,21 +396,32 @@ fn crc32_report(what: &str, (l, c): (&Lifted, &Compiled)) -> (Events, Row, Row) 
     let barrel = w.full_barrel(&b, p, top);
     let per_byte = ev.retired as f64 / bytes as f64;
     let a_per_byte = b.retired / bytes as f64;
+    let tb = table_driven();
+    let t_per_byte = tb.retired / bytes as f64;
+    let (t_row, t_barrel) = (
+        w.row(&tb, p, top, Gating::Clocked, Hold::All),
+        w.full_barrel(&tb, p, top),
+    );
     let classes: Vec<String> = Class::ALL
         .iter()
         .map(|k| format!("{k:?} {:.1}", ev.passes[k.index()] as f64 / bytes as f64))
         .collect();
     println!(
         "{what}: {per_byte:.1} PISA-T instructions per byte ({}); against Baseline A as built \
-         (bitwise, {a_per_byte:.1} RV32 per byte) {:.2}×; against a table-driven RV32I estimate \
-         ({SARWATE_RV32_PER_BYTE} per byte, not built) {:.1}×; core energy per run {:?} J; \
-         M as run {:?}, full barrel {:?}",
+         (bitwise, {a_per_byte:.1} RV32 per byte) {:.2}×; core energy per run {:?} J; \
+         M as run {:?}, full barrel {:?}; against Baseline A's table-driven crc32 (measured, \
+         {t_per_byte:.2} RV32 per byte, {:.3} nJ per run) {:.2}× (its byte loop alone, \
+         {TABLE_LOOP_PER_BYTE} per byte: {:.2}×), M as run {:?}, full barrel {:?}",
         classes.join(", "),
         per_byte / a_per_byte,
-        per_byte / SARWATE_RV32_PER_BYTE,
         row.run,
         row.m_run,
         barrel.m_run,
+        tb.energy * 1e9,
+        per_byte / t_per_byte,
+        per_byte / TABLE_LOOP_PER_BYTE,
+        t_row.m_run,
+        t_barrel.m_run,
     );
     (ev, row, barrel)
 }
@@ -467,10 +513,13 @@ const M_BARREL: (f64, f64) = (8.05667, 8.50802);
 /// held and with the idle contexts stopped (#363, #301's stop and
 /// restart), and M with a full barrel (no context idle, so the row leaves
 /// it as it is), printed and checked against [`STOPPED`]; the share of the
-/// gap from M as run to the full barrel the row closes.
+/// gap from M as run to the full barrel the row closes. Then the same
+/// rows against Baseline A's measured table-driven crc32 (#341,
+/// [`table_driven`]), checked against [`AGAINST_TABLE`].
 fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
     let t = Tables::committed().expect("the committed tables");
     let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
+    let tb = table_driven();
     let (ev, bits) = crc32_on_core(timing(), 1, (l, c));
     let idle = ev.cycles * bits.contexts - ev.live_contexts;
     let released: u64 = ev.released_intervals().sum();
@@ -493,6 +542,7 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
         ev.cycles * bits.contexts,
     );
     let mut got = Vec::new();
+    let mut against = Vec::new();
     for p in Prices::all(&t).expect("prices at every pick") {
         for &eta in p.etas() {
             let clocked = w.row(&b, &p, eta, Gating::Clocked, Hold::All);
@@ -519,7 +569,94 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
                 closed(1) * 100.0,
             );
             got.push((stopped.run, stopped.m_run, clocked.run));
+            let m = |h: Hold| w.row(&tb, &p, eta, Gating::Clocked, h).m_run;
+            against.push((
+                p.name.clone(),
+                eta,
+                (
+                    m(Hold::All),
+                    m(Hold::Stopped),
+                    w.full_barrel(&tb, &p, eta).m_run,
+                ),
+            ));
         }
+    }
+    // against the table-driven RV32 crc32, as built and run (#341)
+    let bytes: f64 = recant_baseline::suite::checksum::CRC32
+        .iter()
+        .map(|i| i.len() as f64)
+        .sum();
+    println!(
+        "\ncrc32 as run against Baseline A's table-driven crc32 (#341, measured): {} PISA-T against \
+         {} RV32 per run ({:.2} against {:.2} per byte, {:.2}×); Baseline A's run {:.3} nJ, {} cycles \
+         (bitwise crc32: {} RV32, {:.3} nJ, {} cycles)\n\n\
+         | pick | η | M as run, clocked | M as run, idle stopped | M full barrel |\n|---|---|---|---|---|",
+        ev.retired,
+        tb.retired,
+        ev.retired as f64 / bytes,
+        tb.retired / bytes,
+        ev.retired as f64 / tb.retired,
+        tb.energy * 1e9,
+        tb.cycles,
+        b.retired,
+        b.energy * 1e9,
+        b.cycles,
+    );
+    for (name, eta, (all, stopped, barrel)) in &against {
+        println!(
+            "| {name} | {eta} | {:.3}–{:.3} | {:.3}–{:.3} | {:.3}–{:.3} |",
+            all.0, all.1, stopped.0, stopped.1, barrel.0, barrel.1,
+        );
+    }
+    // the loop only (#341 review): the run's overhead off the RV32 side
+    let lb = table_loop(&tb, bytes);
+    println!(
+        "\nagainst the table-driven byte loop alone ({} RV32 per byte, {} per run, at the run's mean energy \
+         per instruction): {:.2}× (whole run {:.2}×)\n\n\
+         | pick | η | M as run, clocked | M as run, idle stopped | M full barrel |\n|---|---|---|---|---|",
+        TABLE_LOOP_PER_BYTE,
+        lb.retired,
+        ev.retired as f64 / lb.retired,
+        ev.retired as f64 / tb.retired,
+    );
+    let mut looped = Vec::new();
+    for p in Prices::all(&t).expect("prices at every pick") {
+        for &eta in p.etas() {
+            let m = |h: Hold| w.row(&lb, &p, eta, Gating::Clocked, h).m_run;
+            let (all, stopped, barrel) = (
+                m(Hold::All),
+                m(Hold::Stopped),
+                w.full_barrel(&lb, &p, eta).m_run,
+            );
+            println!(
+                "| {} | {eta} | {:.3}–{:.3} | {:.3}–{:.3} | {:.3}–{:.3} |",
+                p.name, all.0, all.1, stopped.0, stopped.1, barrel.0, barrel.1,
+            );
+            // as run it loses on this basis too, at every pick and η
+            assert!(all.1 < 1.0 && stopped.1 < 1.0, "{all:?} {stopped:?}");
+            looped.push(barrel);
+        }
+    }
+    println!("pinned against the loop, full barrel: {looped:?}");
+    assert_eq!(looped.len(), LOOP_BARREL.len(), "{looped:?}");
+    for (x, want) in looped.iter().zip(LOOP_BARREL) {
+        assert!(near(*x, want), "{looped:?}");
+    }
+    // the full barrel's wins: the whole run's top η of each pick and
+    // stage2-1MHz η 0.9777; the loop's, the top η of each pick only
+    let wins = |m: &[(f64, f64)]| m.iter().map(|x| x.0 > 1.0).collect::<Vec<_>>();
+    let whole: Vec<(f64, f64)> = against.iter().map(|(_, _, x)| x.2).collect();
+    assert_eq!(wins(&whole), [false, false, true, false, true, true]);
+    assert_eq!(wins(&looped), [false, false, true, false, false, true]);
+    let against: Vec<_> = against.into_iter().map(|(_, _, x)| x).collect();
+    println!("pinned against the table: {against:?}");
+    assert_eq!((tb.retired, tb.cycles), TABLE_RUN, "{tb:?}");
+    assert_eq!(against.len(), AGAINST_TABLE.len(), "{against:?}");
+    for (x, want) in against.iter().zip(AGAINST_TABLE) {
+        assert!(
+            near(x.0, want.0) && near(x.1, want.1) && near(x.2, want.2),
+            "{against:?}"
+        );
     }
     // what the row leaves at the top η of the first pick, nJ per run
     let p = &Prices::all(&t).expect("prices at every pick")[0];
@@ -595,4 +732,269 @@ const STOPPED: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
         (4.67714, 4.91788),
         (30.7030e-9, 31.9337e-9),
     ),
+];
+
+/// Baseline A's table-driven crc32 run (#341): RV32 instructions retired
+/// and cycles, as its table states them.
+const TABLE_RUN: (f64, f64) = (643.0, 3387.0);
+
+/// crc32 as run (#338's step form) against Baseline A's table-driven
+/// crc32 (#341), the whole run, by pick and η as [`STOPPED`]: M as run
+/// (clocked, every context held), M as run with the idle contexts
+/// stopped, and M with a full barrel, low and high.
+#[allow(clippy::type_complexity)]
+const AGAINST_TABLE: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
+    // stage2-10MHz, η 0.9457
+    (
+        (0.096712, 0.102775),
+        (0.237471, 0.256681),
+        (0.406593, 0.432081),
+    ),
+    // stage2-10MHz, η 0.9779
+    (
+        (0.215331, 0.228022),
+        (0.527077, 0.56858),
+        (0.905289, 0.958643),
+    ),
+    // stage2-10MHz, η 0.9858
+    (
+        (0.30802, 0.325276),
+        (0.752114, 0.810081),
+        (1.29497, 1.36751),
+    ),
+    // stage2-1MHz, η 0.9631
+    (
+        (0.166559, 0.175179),
+        (0.407862, 0.434605),
+        (0.700242, 0.736482),
+    ),
+    // stage2-1MHz, η 0.9777
+    (
+        (0.241601, 0.252603),
+        (0.590429, 0.624697),
+        (1.01573, 1.06198),
+    ),
+    // stage2-1MHz, η 0.9847
+    ((0.30817, 0.320522), (0.751768, 0.790462), (1.2956, 1.34753)),
+];
+
+/// The lifter's table kernel (#361), `arrays::crc32::update_block` (eight
+/// lookups in `crc32::TABLE`), lifted from recant-lift-kernels' arrays
+/// fixture and compiled with the data memory (the block's 8 words, then
+/// the table's 256).
+fn table_block() -> (Lifted, Compiled) {
+    let src = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../recant-lift-kernels/src/arrays.rs"
+    );
+    let name = "arrays::crc32::update_block";
+    let l = recant_lift::lift(&ir::compile_crate(src, "arrays", 0), name)
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    let w = l.memory.as_ref().expect("a program with the data memory");
+    let checked = recant_mir::wf::check(&w.module).expect("checked");
+    let c = recant_backend::compile_mem(&checked, w.msize()).expect("compiles");
+    (l, c)
+}
+
+/// The full 8-byte blocks of Baseline A's crc32 inputs through the lifted
+/// table kernel `(l, c)` on the core, one run per block, each input's
+/// blocks in a thread of its own (the tail bytes, under 8 per input, are
+/// left out); every run's stop and machine equal to the emulator's and
+/// its result to `crc32::update_block`'s. The core's events, the bits it
+/// held and the bytes the runs fed.
+fn table_blocks_on_core((l, c): (&Lifted, &Compiled)) -> (Events, Bits, usize) {
+    let w = l.memory.as_ref().expect("a program with the data memory");
+    let (base, table) = w.memory.tables()[0];
+    let chains: Vec<Vec<[u8; 8]>> = recant_baseline::suite::checksum::CRC32
+        .iter()
+        .map(|i| i.as_chunks::<8>().0.to_vec())
+        .collect();
+    let load = |crc: u32, block: &[u8; 8]| {
+        let mut s = w.store(l, &[crc]);
+        let mut mem = vec![0u32; w.msize() as usize];
+        for (k, b) in block.iter().enumerate() {
+            mem[k] = u32::from(*b);
+        }
+        mem[base as usize..][..table.len()].copy_from_slice(table);
+        s.extend_from_slice(&mem);
+        c.load(&s, Dir::Forward)
+    };
+    let t = timing();
+    let first: Vec<_> = chains.iter().map(|ch| load(0xffff_ffff, &ch[0])).collect();
+    let (nregs, words) = (first[0].regs.len(), first[0].prog.len());
+    let mut core = Core::new(t, UnFetch::Carried, first.clone());
+    let mut crc = vec![0xffff_ffffu32; chains.len()];
+    let mut start = first;
+    let longest = chains.iter().map(Vec::len).max().unwrap_or(0);
+    for k in 0..longest {
+        if k > 0 {
+            for (t, ch) in chains.iter().enumerate() {
+                if let Some(b) = ch.get(k) {
+                    start[t] = load(crc[t], b);
+                    core.load(t, start[t].clone()).expect("a drained thread");
+                }
+            }
+        }
+        core.run(LIMIT, |_, _| {}).expect("no invariant fails");
+        for (t, ch) in chains.iter().enumerate() {
+            let Some(b) = ch.get(k) else { continue };
+            let model = core.take(t);
+            let emu = run(LIMIT, Res::Run(start[t].clone()));
+            assert_eq!(model.trap(), Some(Trap::THalt), "block {k} of chain {t}");
+            assert_eq!(model, emu, "block {k} of chain {t}");
+            let next = c.store(model.machine())[l.outputs[0]];
+            assert_eq!(next, recant_workloads::crc32::update_block(crc[t], b));
+            crc[t] = next;
+        }
+    }
+    let touched: Vec<usize> = core.threads.iter().map(|t| t.touched).collect();
+    let bytes = 8 * chains.iter().map(Vec::len).sum::<usize>();
+    (
+        core.events.clone(),
+        Bits::of(&t, nregs, &touched, words),
+        bytes,
+    )
+}
+
+/// Recant with a table (#341's optional row): the lifter's table kernel,
+/// as lifted, without recant-opt, on the core, per byte, against crc32 on
+/// the core in #338's step form and against Baseline A's measured
+/// table-driven crc32, per byte (its run's energy over its 52 bytes, so
+/// its call and loop overhead is spread over the bytes too), at every
+/// pick and η.
+#[test]
+#[ignore = "tier2"]
+fn tier2_crc32_table_block_on_core_against_baseline_a() {
+    let _budget = recant_meter::budget!();
+    let t = Tables::committed().expect("the committed tables");
+    let prices = Prices::all(&t).expect("prices at every pick");
+    let tb = table_driven();
+    let all: usize = recant_baseline::suite::checksum::CRC32
+        .iter()
+        .map(|i| i.len())
+        .sum();
+    let (l, c) = table_block();
+    let (ev, bits, bytes) = table_blocks_on_core((&l, &c));
+    let w = Workload {
+        name: "crc32 by table on the core (full blocks)",
+        how: "each input's full 8-byte blocks in a thread of its own",
+        runs: 1.0,
+        units: (bytes as f64, "byte"),
+        events: &ev,
+        bits,
+    };
+    // Baseline A's table-driven run scaled to the bytes the blocks feed
+    let per_byte = Baseline {
+        energy: tb.energy * bytes as f64 / all as f64,
+        cycles: tb.cycles * bytes as f64 / all as f64,
+        retired: tb.retired * bytes as f64 / all as f64,
+        hz: tb.hz,
+    };
+    let text = markdown(&w, &per_byte, &prices);
+    println!("{text}");
+    let mut got = Vec::new();
+    for p in &prices {
+        for &eta in p.etas() {
+            let row = w.row(&per_byte, p, eta, Gating::Clocked, Hold::All);
+            let stopped = w.row(&per_byte, p, eta, Gating::Clocked, Hold::Stopped);
+            let barrel = w.full_barrel(&per_byte, p, eta);
+            println!(
+                "{} η {eta}: core nJ per byte {:.3}–{:.3}; M as run {:.3}–{:.3}, idle stopped {:.3}–{:.3}, \
+                 full barrel {:.3}–{:.3}",
+                p.name,
+                row.run.0 * 1e9 / bytes as f64,
+                row.run.1 * 1e9 / bytes as f64,
+                row.m_run.0,
+                row.m_run.1,
+                stopped.m_run.0,
+                stopped.m_run.1,
+                barrel.m_run.0,
+                barrel.m_run.1,
+            );
+            got.push((row.m_run, stopped.m_run, barrel.m_run));
+        }
+    }
+    let pisa = ev.retired as f64 / bytes as f64;
+    println!(
+        "table kernel on the core: {} PISA-T for {bytes} bytes ({pisa:.2} per byte; step form {:.2}); \
+         {} EXCH/MXOR; Baseline A's table-driven crc32 {:.2} RV32 per byte ({:.2}×)\npinned: {got:?}",
+        ev.retired,
+        RETIRED as f64 / all as f64,
+        ev.mem_ticks / 5,
+        tb.retired / all as f64,
+        pisa / (tb.retired / all as f64),
+    );
+    assert_eq!((ev.retired, bytes), TABLE_BLOCK_RUN);
+    assert_eq!(got.len(), TABLE_BLOCK.len(), "{got:?}");
+    for (x, want) in got.iter().zip(TABLE_BLOCK) {
+        assert!(
+            near(x.0, want.0) && near(x.1, want.1) && near(x.2, want.2),
+            "{got:?}"
+        );
+    }
+}
+
+/// The table kernel's run on the core: PISA-T retired and bytes fed (6
+/// blocks: 100.1 PISA-T per byte, against the step form's 60).
+const TABLE_BLOCK_RUN: (u64, usize) = (4_806, 48);
+
+/// The table kernel on the core against Baseline A's table-driven crc32
+/// per byte, by pick and η as [`STOPPED`]: M as run (clocked, all held),
+/// with the idle contexts stopped, and with a full barrel, low and high.
+#[allow(clippy::type_complexity)]
+const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
+    // stage2-10MHz, η 0.9457
+    (
+        (0.0583976, 0.0620584),
+        (0.143993, 0.155665),
+        (0.243651, 0.258925),
+    ),
+    // stage2-10MHz, η 0.9779
+    (
+        (0.130024, 0.137687),
+        (0.319817, 0.345074),
+        (0.542495, 0.574467),
+    ),
+    // stage2-10MHz, η 0.9858
+    (
+        (0.185992, 0.196411),
+        (0.456605, 0.491925),
+        (0.77601, 0.819484),
+    ),
+    // stage2-1MHz, η 0.9631
+    (
+        (0.100573, 0.105778),
+        (0.247345, 0.263597),
+        (0.419621, 0.441338),
+    ),
+    // stage2-1MHz, η 0.9777
+    (
+        (0.145886, 0.152529),
+        (0.358173, 0.379012),
+        (0.608677, 0.636395),
+    ),
+    // stage2-1MHz, η 0.9847
+    (
+        (0.186082, 0.193541),
+        (0.456172, 0.479717),
+        (0.776388, 0.807508),
+    ),
+];
+
+/// crc32 as run (#338's step form) with a full barrel against the
+/// table-driven crc32's byte loop alone ([`table_loop`]), by pick and η
+/// as [`STOPPED`], low and high.
+const LOOP_BARREL: [(f64, f64); 6] = [
+    // stage2-10MHz, η 0.9457
+    (0.328816, 0.349428),
+    // stage2-10MHz, η 0.9779
+    (0.732116, 0.775263),
+    // stage2-10MHz, η 0.9858
+    (1.04725, 1.10592),
+    // stage2-1MHz, η 0.9631
+    (0.566292, 0.5956),
+    // stage2-1MHz, η 0.9777
+    (0.821431, 0.858836),
+    // stage2-1MHz, η 0.9847
+    (1.04776, 1.08976),
 ];

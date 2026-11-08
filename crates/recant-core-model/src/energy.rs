@@ -338,13 +338,26 @@ pub struct Baseline {
 impl Baseline {
     /// Workload `name`'s row of Baseline A.
     pub fn of(t: &Tables, name: &str) -> Result<Baseline, String> {
-        let r = t.baseline.one(&[("workload", name)])?;
+        Baseline::in_table(&t.baseline, name)
+    }
+
+    /// Workload `name`'s row of `table`, a table `recant-baseline
+    /// energy-tsv` wrote.
+    pub fn in_table(table: &Table, name: &str) -> Result<Baseline, String> {
+        let r = table.one(&[("workload", name)])?;
         Ok(Baseline {
             energy: r.num("energy_nj")? * 1e-9,
             cycles: r.num("cycles")?,
             retired: r.num("retired")?,
-            hz: t.baseline.named_num("clock_hz")?,
+            hz: table.named_num("clock_hz")?,
         })
+    }
+
+    /// Baseline A's table-driven crc32, `crc32_table` (#341), from its own
+    /// table ([`recant_energy::BASELINE_A_CRC32_TABLE_TSV`]).
+    pub fn crc32_table() -> Result<Baseline, String> {
+        let t = Table::parse(recant_energy::BASELINE_A_CRC32_TABLE_TSV, "workload")?;
+        Baseline::in_table(&t, "crc32_table")
     }
 
     /// Energy per cycle.

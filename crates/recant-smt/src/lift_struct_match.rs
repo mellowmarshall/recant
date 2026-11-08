@@ -4,7 +4,9 @@
 //! checked as the rule's template on the operands' reads into the value's
 //! fresh ancilla, or as an update in place (`crate::lift_struct_update`;
 //! a division: its steps on two fresh scratch ancillas, the
-//! copy, the steps undone), and the instance's lemmas kept. Trusted code,
+//! copy, the steps undone; a shift by a value: its steps into the
+//! value's ancilla and one of no value, `crate::lift_shift`), and the
+//! instance's lemmas kept. Trusted code,
 //! with the rest of the check.
 
 use crate::lift_cfg::inv;
@@ -14,7 +16,8 @@ use crate::llvm_ir::Kind;
 use recant_lift::ops;
 use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
 
-fn renamed(s: &Stmt, to: &dyn Fn(&str) -> Option<Expr>) -> Result<Stmt, String> {
+/// Template step `s` with its placeholders renamed by `to`.
+pub(crate) fn renamed(s: &Stmt, to: &dyn Fn(&str) -> Option<Expr>) -> Result<Stmt, String> {
     match &s.kind {
         StmtKind::Update { op, x, e } => {
             let x = match to(&x.text).map(|e| e.kind) {
@@ -69,6 +72,9 @@ impl St<'_> {
                         m.rule.name
                     ));
                 }
+            }
+            Template::Shift(steps) => {
+                self.shifted(p, (name, &m), steps, (&t, map), (stmts, at))?;
             }
             Template::Divide(steps, result) => {
                 let n = steps.len();

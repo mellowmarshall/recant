@@ -38,7 +38,8 @@ pub fn operand(i: usize) -> String {
     format!("x{i}")
 }
 
-/// The placeholder of scratch ancilla `i` of a division template.
+/// The placeholder of scratch ancilla `i` of a division template (and of
+/// a shift's words, `crate::lift_shift`).
 pub fn scratch(i: usize) -> String {
     format!("s{i}")
 }
@@ -50,6 +51,9 @@ pub enum Template {
     Expr(Expr),
     /// A restoring division: its steps and the expression of its result.
     Divide(Vec<Stmt>, Expr),
+    /// A shift by a value (`crate::lift_shift`): its steps, the result in
+    /// placeholder `s1`.
+    Shift(Vec<Stmt>),
 }
 
 /// An instruction matched to its rule.
@@ -128,6 +132,10 @@ pub fn matched_in(
     let xs = placeholders(&args);
     let template = match r.form {
         Form::Expr(f) => Template::Expr(f(i.width, aw, &xs)),
+        Form::Shift(op) => match ops::shifted(op, i.width, &xs[0], &xs[1]) {
+            Some(e) => Template::Expr(e),
+            None => Template::Shift(crate::lift_shift::template(op, i.width, &xs[0], &xs[1])),
+        },
         Form::Divide(d) => {
             let (steps, result) = crate::lift_div::chain(d, i.width, &xs[0], &xs[1]);
             Template::Divide(steps, result)
@@ -193,11 +201,12 @@ pub(crate) fn word(e: &Expr, env: &HashMap<Value, String>) -> Result<String, Str
     w.expr(&mir(e, &placeholder)?).map_err(|e| e.to_string())
 }
 
-/// The lemmas of instruction `i` matched as `m`: [`lemma`], or a
-/// division's step, floor and end lemmas (`crate::lift_div`).
+/// The lemmas of instruction `i` matched as `m`: [`lemma`] (a shift by a
+/// value's word after its steps, `crate::lift_shift`), or a division's
+/// step, floor and end lemmas (`crate::lift_div`).
 pub fn lemmas(i: &Ins, m: &Matched) -> Result<Vec<Certificate>, String> {
     match m.template {
-        Template::Expr(_) => Ok(vec![lemma(i, m)?]),
+        Template::Expr(_) | Template::Shift(..) => Ok(vec![lemma(i, m)?]),
         Template::Divide(..) => crate::lift_div::lemmas(i, m),
     }
 }
@@ -353,6 +362,7 @@ fn instance(i: &Ins, m: &Matched, step: Option<Step>, even: bool) -> Result<Cert
             crate::rmir_word::update(t.op, &at(t.u), &at(t.e))
         }
         (Template::Expr(e), None) => word(e, &words)?,
+        (Template::Shift(steps), None) => crate::lift_shift::word(&mut s, steps, &words)?,
         (Template::Divide(..), None) => {
             return Err(format!(
                 "{}: a division's lemmas are lift_div's",

@@ -197,6 +197,9 @@ struct Check<'a> {
     /// Each instance of the step being run: its first index and the
     /// machine at its start ([`park`]).
     trace: Vec<(u32, Inst, State)>,
+    /// Does the program use the memory or park flags
+    /// (`Compiled::uses_memory`, read once: it scans every step)?
+    memory: bool,
 }
 
 /// Check `p`, compiled from `c`, against its own steps.
@@ -229,6 +232,7 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
         calls: crate::backend_link::call_ends(p)?,
         touched: Vec::new(),
         trace: Vec::new(),
+        memory: p.uses_memory(),
     };
     let targets = targets(m, p);
     for &t in &targets {
@@ -481,7 +485,7 @@ impl<'a> Check<'a> {
         self.touched.clear();
         self.trace.clear();
         // the stop discipline's trace, only where it runs ([`park`])
-        let traced = self.p.uses_memory();
+        let traced = self.memory;
         for i in &s.insts {
             if traced {
                 self.trace.push((pc, i.clone(), st.clone()));
@@ -570,7 +574,7 @@ impl<'a> Check<'a> {
             .map_err(|e| format!("{}: {e}", i.rule))?;
         let general = crate::backend_consts::instance(r, &canon);
         let general = general.map_err(|e| format!("{}: {e}", i.rule))?;
-        if self.p.uses_memory() {
+        if self.memory {
             self.out.parked.insert(general.clone());
         }
         self.out.lemmas.insert(general);

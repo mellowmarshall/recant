@@ -53,7 +53,7 @@ impl Check<'_> {
     /// or writes the variables at the positions `touched`; empty in a
     /// module of words alone.
     pub(super) fn stops(&mut self, touched: &[usize]) -> Result<Stops, String> {
-        if !self.p.uses_memory() {
+        if !self.memory {
             return Ok(Stops::default());
         }
         let l = self.p.layout;

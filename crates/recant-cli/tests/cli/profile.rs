@@ -426,7 +426,8 @@ fn the_table_has_both_levels() {
 }
 
 /// `profile` takes no engine or direction; `--lift` needs one word per
-/// argument and a function that is in the file, and refuses `--opt`.
+/// argument and a function that is in the file (with `--opt` too:
+/// tests/cli/lifted_opt.rs).
 #[test]
 fn profile_usage_errors() {
     let file = examples_dir().join("dot_product.rc");
@@ -441,8 +442,6 @@ fn profile_usage_errors() {
     assert_eq!(r.code, Exit::Usage, "{r:?}");
     let r = recant(&["profile", i, "--lift", "suite::no_such"]);
     assert_eq!(r.code, Exit::Compile, "{r:?}");
-    // the optimizer can rewrite the code around the copy (src/profile.rs)
-    let r = recant(&["profile", i, "--lift", "suite::bits::pop", "--opt"]);
-    assert_eq!(r.code, Exit::Usage, "{r:?}");
-    assert!(r.err.contains("`--lift` and `--opt` together"), "{r:?}");
+    let r = recant(&["profile", i, "--lift", "suite::no_such", "--opt"]);
+    assert_eq!(r.code, Exit::Compile, "{r:?}");
 }

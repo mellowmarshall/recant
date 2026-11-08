@@ -52,7 +52,7 @@ fn chain_scales_with_its_load() {
         .collect();
     let ratio = e[1] / e[0];
     assert!((8.0..12.0).contains(&ratio), "ratio {ratio}");
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 /// The flying inductor (Q 20, 3000-fin transfer gate, 1000-fin clamps):
@@ -106,7 +106,7 @@ fn flying_inductor_against_its_bounds() {
         "circulated {}",
         r.circulated
     );
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 /// The stepwise driver (N = 4, 3000 fins): below the ideal bound
@@ -149,7 +149,7 @@ fn stepwise_below_its_bound() {
         lo.abs() < 0.01 * VDD && (hi - VDD).abs() < 0.01 * VDD,
         "{lo} {hi}"
     );
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 /// The flying inductor driving the buffer with replicas
@@ -197,12 +197,5 @@ fn replicas_load_like_the_capacitance() {
     assert!((a - z).abs() < 0.03, "eta {a} vs {z}");
     assert!((r.circulated / st.run.circulated - 1.0).abs() < 0.05);
     assert!(o.swing_error <= s2lal_bench::SWING_TOL, "{}", o.worst);
-    budget_kept();
-}
-
-/// Every ngspice run of the process so far was admitted by its budget and
-/// stayed within its estimate (issue #330).
-fn budget_kept() {
-    let (made, bad) = recant_spice::ngspice::audit();
-    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
+    recant_spice::ngspice::assert_budget_kept();
 }

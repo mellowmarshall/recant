@@ -1,7 +1,16 @@
-//! The budget of the process's ngspice runs (issues #326, #330): every
+//! The budget of the host's ngspice runs (issues #326, #330, #342): every
 //! run is admitted while the estimated peaks of the runs it joins stay
 //! within a memory budget and their threads within the host's cores. Its
 //! measured peak is recorded against its estimate.
+//!
+//! **The host.** The runs it joins are every recant process's: the
+//! process's budget ([`BUDGET`]) admits each run through the host's pool
+//! ([`crate::ngspice_pool`]: slot files under the tools directory, held by
+//! `flock`, first come first started), which every process reads and
+//! writes, so two test binaries started at once share the host's threads
+//! instead of each taking them all. Within the process, a run's end wakes
+//! its waiting runs at once; another process's is seen within
+//! [`crate::ngspice_pool::POLL`].
 //!
 //! Two kinds of caller share the one budget ([`BUDGET`]):
 //! - the bank co-simulation's scheduler ([`crate::bank_cosim_sched`])
@@ -11,8 +20,9 @@
 //!
 //! **The memory budget** ([`limit`]) is [`MEMORY`] of estimates, and at
 //! most [`RESERVE`] less than what the host has available
-//! (`/proc/meminfo`'s `MemAvailable`). A run larger than the budget runs
-//! alone. Each run holds as many of the host's threads as its deck runs:
+//! (`/proc/meminfo`'s `MemAvailable`, plus what the host's ngspice runs use
+//! now: their own growth is in their estimates already). A run larger
+//! than the budget runs alone on the host. Each run holds as many of the host's threads as its deck runs:
 //! [`crate::s2lal_tran::NGSPICE_THREADS`] for the transient decks, the
 //! tools' `spinit` default of 8 for the others
 //! ([`crate::ngspice::threads`]). They are counted as they run, not run at
@@ -24,20 +34,25 @@
 //! never wait for the budget while its own caller holds a share:
 //! - on the holder's thread, a nested [`crate::ngspice::run`] reuses the
 //!   holder's share ([`crate::ngspice::admitted`]);
-//! - a nested admission on that thread fails at once ([`Budget::admit`]);
-//! - a run on a thread spawned inside a share is admitted on its own and
-//!   can wait for that share forever: the threads carry no lineage to tell.
-//!   A store run ([`crate::bank_cosim_sched::Job`]) must not spawn threads
+//! - a nested admission on that thread, or on a thread spawned inside the
+//!   share, fails at once ([`Budget::admit`]): a share marks its thread
+//!   ([`recant_meter::hold_share`]), and every spawn carries the mark
+//!   ([`recant_meter::carry`]). A store run
+//!   ([`crate::bank_cosim_sched::Job`]) must therefore not spawn threads
 //!   that run ngspice.
 
-use std::cell::{Cell, RefCell};
+use crate::ngspice_pool::{self as pool, Others, Pool, Slot};
+use std::cell::RefCell;
+use std::fs::File;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 const MIB: u64 = 1 << 20;
 
-/// The most memory the ngspice runs of one process may hold at once by
-/// their estimates, bytes. It is 6 GiB, so that three closed-loop runs of
+/// The most memory the host's ngspice runs may hold at once by their
+/// estimates, bytes. It is 6 GiB, so that three closed-loop runs of
 /// 20 waves fit as they did before their save lists (#326, 3 × 1974 MiB
 /// estimated). With the save lists (#330) all five runs of
 /// `tests/bank_loop.rs` take 4081 MiB by their estimates, so on MSIGaming
@@ -87,7 +102,6 @@ impl Ledger {
 
 thread_local! {
     static LEDGER: RefCell<Option<Ledger>> = const { RefCell::new(None) };
-    static HOLDS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Run `f` with every store run that a scheduler call on this thread
@@ -159,6 +173,31 @@ impl<S> Gate<S> {
         f(&mut s)
     }
 
+    /// Wait until `f` changes the state and returns a result, trying it
+    /// again at each change, and every `poll` if any (a change this
+    /// process is not told of).
+    pub(crate) fn until<R>(
+        &self,
+        poll: Option<Duration>,
+        mut f: impl FnMut(&mut S) -> Option<R>,
+    ) -> R {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(r) = f(&mut s) {
+                return r;
+            }
+            s = match poll {
+                Some(p) => {
+                    self.changed
+                        .wait_timeout(s, p)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                }
+                None => self.changed.wait(s).unwrap_or_else(|e| e.into_inner()),
+            };
+        }
+    }
+
     /// Change the state by `f`, and wake every waiter.
     pub(crate) fn change(&self, f: impl FnOnce(&mut S)) {
         f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()));
@@ -171,31 +210,71 @@ impl<S> Gate<S> {
     }
 }
 
-/// What the admitted runs share: the budget held, each held run's memory
-/// in use now, the memory available when the first held run was
-/// admitted, the peaks of the runs made. It holds no run's result, so no
-/// work escapes a test's account.
+/// What the process's admitted runs share: the budget they hold, each
+/// held run's memory in use now, the memory available (with what the
+/// counted runs used) when the first held run was admitted, the peaks of
+/// the runs made. It holds no run's result, so no work escapes a test's
+/// account.
 pub(crate) struct State {
     held: Held,
-    live: Vec<Arc<AtomicU64>>,
+    live: Vec<Arc<Live>>,
     since: u64,
     peaks: Vec<Peak>,
 }
 
+/// A held run's memory in use now (`VmRSS`, bytes; kept by
+/// [`crate::ngspice`]'s poller), its slot in the host's pool, if any,
+/// where its ngspice process is written for other processes to read, and
+/// a copy of the slot's file for its ngspice's standard input
+/// ([`crate::ngspice_pool`], A process that dies).
+#[derive(Default)]
+pub(crate) struct Live {
+    pub(crate) rss: AtomicU64,
+    slot: Option<(Pool, usize)>,
+    stdin: Mutex<Option<File>>,
+}
+
+impl Live {
+    /// Another copy of the slot's file, for an ngspice process's standard
+    /// input: the slot then stays held until that process exits, whatever
+    /// happens to this one. None without a slot (or once the share is
+    /// returned).
+    pub(crate) fn stdin(&self) -> std::io::Result<Option<File>> {
+        let held = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
+        held.as_ref().map(File::try_clone).transpose()
+    }
+
+    /// Write `pid` as the run's ngspice process (0: none) in its slot. A
+    /// write that fails only hides the process's memory from the others,
+    /// whose budget is then the smaller.
+    pub(crate) fn child(&self, pid: u32) {
+        if let Some((pool, index)) = &self.slot {
+            let _ = pool.child(*index, pid);
+        }
+    }
+}
+
 /// A budget: its shared state, what it reads of the host (cores,
-/// available memory; passed in, so a test owns its budget), and the runs
-/// of [`crate::ngspice::run`] that ended and that a caller admitted
+/// available memory, the pool's directory if it shares the host's pool;
+/// passed in, so a test owns its budget), and the runs of
+/// [`crate::ngspice::run`] that ended and that a caller admitted
 /// ([`Budget::audit`]).
 pub(crate) struct Budget {
     gate: Gate<State>,
     cores: fn() -> usize,
     available: fn() -> Option<u64>,
+    pool: Option<fn() -> PathBuf>,
     ended: AtomicUsize,
     by_caller: AtomicUsize,
 }
 
-/// The process's budget.
-pub(crate) static BUDGET: Budget = Budget::new(host_cores, mem_available);
+/// The process's budget, on the host's pool.
+pub(crate) static BUDGET: Budget = Budget::pooled(host_cores, mem_available, Some(pool_dir));
+
+/// The host's pool: `ngspice-pool` in the tools directory.
+fn pool_dir() -> PathBuf {
+    crate::asap7::tools_dir().join("ngspice-pool")
+}
 
 /// The host's threads.
 fn host_cores() -> usize {
@@ -218,8 +297,8 @@ fn mem_available() -> Option<u64> {
 
 /// The memory budget, bytes: [`MEMORY`], and at most [`RESERVE`] less
 /// than both what was available when the first held run was admitted
-/// (`since`) and what is available `now` plus what the held runs use now
-/// (`live`, their `VmRSS`). The held runs' own growth then moves `now` and
+/// (`since`, with what the counted runs used then) and what is available
+/// `now` plus what the counted runs use now (`live`, their `VmRSS`). The held runs' own growth then moves `now` and
 /// `live` alike and is not counted twice; anything else that takes memory
 /// meanwhile (other processes, the test's own waveforms) lowers the
 /// budget at once.
@@ -236,18 +315,29 @@ fn fits(held: Held, (bytes, threads): (u64, usize), cores: usize, budget: u64) -
     held.threads == 0 || (held.bytes + bytes <= budget && held.threads + threads <= cores)
 }
 
-/// An admitted run's share of the budget and its memory in use now (kept
-/// by [`crate::ngspice`]'s poller), returned when dropped.
+/// An admitted run's share of the budget, its slot in the host's pool and
+/// its memory in use now, returned when dropped; its thread is marked as
+/// holding it while it lives (it stays on its thread).
 pub(crate) struct Share<'a> {
     budget: &'a Budget,
     bytes: u64,
     threads: usize,
-    pub(crate) live: Arc<AtomicU64>,
+    pub(crate) live: Arc<Live>,
+    slot: Option<Slot>,
+    _held: recant_meter::ShareHeld,
 }
 
 impl Drop for Share<'_> {
     fn drop(&mut self) {
-        HOLDS.with(|h| h.set(h.get() - 1));
+        // the slot and its copy first, so the threads it wakes see it free
+        drop(
+            self.live
+                .stdin
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
+        );
+        drop(self.slot.take());
         self.budget.gate.change(|s| {
             s.held.bytes -= self.bytes;
             s.held.threads -= self.threads;
@@ -257,9 +347,22 @@ impl Drop for Share<'_> {
 }
 
 impl Budget {
-    /// A budget with nothing held, reading the host's threads and
-    /// available memory by `cores` and `available`.
+    /// A budget of this process only (a test's own), with nothing held,
+    /// reading the host's threads and available memory by `cores` and
+    /// `available`.
+    #[cfg(test)]
     pub(crate) const fn new(cores: fn() -> usize, available: fn() -> Option<u64>) -> Budget {
+        Budget::pooled(cores, available, None)
+    }
+
+    /// A budget with nothing held, reading the host's threads and
+    /// available memory by `cores` and `available`, sharing the host's
+    /// pool in the directory `pool` (else of this process only).
+    pub(crate) const fn pooled(
+        cores: fn() -> usize,
+        available: fn() -> Option<u64>,
+        pool: Option<fn() -> PathBuf>,
+    ) -> Budget {
         Budget {
             gate: Gate::new(State {
                 held: Held {
@@ -272,58 +375,104 @@ impl Budget {
             }),
             cores,
             available,
+            pool,
             ended: AtomicUsize::new(0),
             by_caller: AtomicUsize::new(0),
         }
     }
 
-    /// The memory budget for the state `s`, available memory read now.
-    fn budget(&self, s: &State) -> u64 {
-        match (self.available)() {
+    /// Whether a run of estimated peak `bytes` and `threads` fits beside
+    /// the runs counted (`held`, using `live` now) for the state `s`, with
+    /// the host's threads and available memory read now.
+    fn room(&self, s: &State, held: Held, live: u64, run: (u64, usize)) -> bool {
+        let budget = match (self.available)() {
             None => MEMORY,
-            Some(now) if s.held.threads == 0 => limit(now, now, 0),
-            Some(now) => limit(
-                now,
-                s.since,
-                s.live.iter().map(|l| l.load(Ordering::SeqCst)).sum(),
-            ),
+            Some(now) if s.held.threads == 0 => limit(now, now + live, live),
+            Some(now) => limit(now, s.since, live),
+        };
+        fits(held, run, (self.cores)(), budget)
+    }
+
+    /// Take a share of a run of estimated peak `bytes` and `threads` for
+    /// the state `s` if it fits: beside every run of the host's pool, in
+    /// the slot `slot` (taken in line first, if none), or beside this
+    /// process's runs on a budget without a pool.
+    fn take(
+        &self,
+        s: &mut State,
+        pool: Option<&Pool>,
+        slot: &mut Option<Slot>,
+        run: (u64, usize),
+    ) -> Result<Option<Arc<Live>>, String> {
+        let mut counted = 0;
+        let started = match pool {
+            Some(p) => {
+                let room = |o: &Others| {
+                    counted = o.live;
+                    let held = Held {
+                        bytes: o.bytes,
+                        threads: o.threads,
+                    };
+                    self.room(s, held, o.live, run)
+                };
+                p.start(slot, run, room).map_err(|e| e.to_string())?
+            }
+            None => {
+                counted = s.live.iter().map(|l| l.rss.load(Ordering::SeqCst)).sum();
+                self.room(s, s.held, counted, run)
+            }
+        };
+        if !started {
+            return Ok(None);
         }
+        if s.held.threads == 0 {
+            s.since = (self.available)().map_or(MEMORY + RESERVE, |now| now + counted);
+        }
+        s.held.bytes += run.0;
+        s.held.threads += run.1;
+        let stdin = slot.as_ref().map(Slot::dup).transpose();
+        let live = Arc::new(Live {
+            rss: AtomicU64::new(0),
+            slot: pool
+                .zip(slot.as_ref())
+                .map(|(p, sl)| (p.clone(), sl.index())),
+            stdin: Mutex::new(stdin.map_err(|e| e.to_string())?),
+        });
+        s.live.push(live.clone());
+        Ok(Some(live))
     }
 
     /// Wait until a run of estimated peak `bytes` and `threads` fits, and
     /// take its share. Fails at once on a thread that holds a share
-    /// already: it could wait for its own share, which it releases only
-    /// after this run (module notes).
+    /// already, or that was spawned inside one: it could wait for that
+    /// share, which is released only after this run (module notes).
     pub(crate) fn admit(&self, bytes: u64, threads: usize) -> Result<Share<'_>, String> {
-        if HOLDS.with(Cell::get) > 0 {
+        if recant_meter::share_held() {
             return Err(
-                "a nested ngspice run: this thread already holds a share of the \
-                        ngspice budget, which it cannot release while it waits; run it \
-                        through the holder's own share (ngspice::admitted)"
+                "a nested ngspice run: this thread, or the thread it was spawned from, \
+                        holds a share of the ngspice budget, which it cannot release while \
+                        this run waits; run it on the holder's thread, through its share \
+                        (ngspice::admitted)"
                     .into(),
             );
         }
-        let cores = (self.cores)();
-        let live = self.gate.when(
-            |s| fits(s.held, (bytes, threads), cores, self.budget(s)),
-            |_, _| {},
-            |s| {
-                if s.held.threads == 0 {
-                    s.since = (self.available)().unwrap_or(MEMORY + RESERVE);
-                }
-                s.held.bytes += bytes;
-                s.held.threads += threads;
-                let live = Arc::new(AtomicU64::new(0));
-                s.live.push(live.clone());
-                live
-            },
-        );
-        HOLDS.with(|h| h.set(h.get() + 1));
+        let pool = match self.pool {
+            Some(dir) => Some(Pool::open(dir()).map_err(|e| e.to_string())?),
+            None => None,
+        };
+        let mut slot = None;
+        let poll = pool.as_ref().map(|_| pool::POLL);
+        let live = self.gate.until(poll, |s| {
+            self.take(s, pool.as_ref(), &mut slot, (bytes, threads))
+                .transpose()
+        })?;
         Ok(Share {
             budget: self,
             bytes,
             threads,
             live,
+            slot,
+            _held: recant_meter::hold_share(),
         })
     }
 
@@ -408,6 +557,7 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ngspice_pool::TempPool;
 
     /// The budget is at most what the host has available less the
     /// reserve; what the held runs use now counts back in.
@@ -438,24 +588,104 @@ mod tests {
         assert!(!fits(held(MIB, 3 * t), (MIB, 2 * t), 4 * t, m));
     }
 
-    /// A nested admission on a thread that holds a share fails at once,
-    /// with the reason, even where it would fit (so a full budget cannot
-    /// hang it on its own share); another thread is admitted meanwhile,
-    /// and the same thread once its share is released.
+    /// A pool of this test's own.
+    fn slot_pool() -> PathBuf {
+        std::env::temp_dir().join(format!("recant-budget-slot-{}", std::process::id()))
+    }
+
+    fn live_pool() -> PathBuf {
+        std::env::temp_dir().join(format!("recant-budget-live-{}", std::process::id()))
+    }
+
+    fn eight() -> usize {
+        8
+    }
+
+    /// What the pool `p`'s slots hold, seen by a run that asks to start.
+    fn others(p: &Pool) -> Others {
+        let mut seen = Others::default();
+        p.start(&mut None, (1, 1), |o| {
+            seen = *o;
+            false
+        })
+        .expect("start");
+        seen
+    }
+
+    /// A share of a budget on a pool holds its slot, with its estimate and
+    /// threads, while it lives, and returns it when dropped.
+    #[test]
+    fn a_share_holds_its_slot_until_dropped() {
+        let t = TempPool::new("budget-slot");
+        assert_eq!(t.0, slot_pool());
+        let b = Budget::pooled(eight, || None, Some(slot_pool));
+        let share = b.admit(MIB, 8).expect("admitted");
+        let o = others(&t.pool());
+        assert_eq!((o.bytes, o.threads, o.ahead), (MIB, 8, false));
+        drop(share);
+        assert_eq!(others(&t.pool()), Others::default());
+    }
+
+    /// The memory a pooled run's process uses now counts back in for the
+    /// others while its parent is the process in the slot: a child of
+    /// this one counts, init (pid 1, no parent here) does not, and nothing
+    /// once the process is cleared or the share is returned.
+    #[test]
+    fn a_runs_process_memory_counts_for_the_others() {
+        let t = TempPool::new("budget-live");
+        assert_eq!(t.0, live_pool());
+        let b = Budget::pooled(eight, || None, Some(live_pool));
+        let share = b.admit(MIB, 8).expect("admitted");
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep");
+        share.live.child(child.id());
+        let counted = others(&t.pool()).live;
+        share.live.child(1);
+        let init = others(&t.pool()).live;
+        share.live.child(child.id());
+        let again = others(&t.pool()).live;
+        share.live.child(0);
+        let cleared = others(&t.pool()).live;
+        share.live.child(child.id());
+        drop(share);
+        let returned = others(&t.pool()).live;
+        child.kill().ok();
+        child.wait().ok();
+        assert!(counted > 0 && again > 0, "{counted} {again}");
+        assert_eq!((init, cleared, returned), (0, 0, 0));
+    }
+
+    /// A nested admission fails at once, with the reason, even where it
+    /// would fit (so a full budget cannot hang it on its own share): on a
+    /// thread that holds a share, and on a thread spawned inside it.
+    /// Another thread (spawned before the share) is admitted meanwhile,
+    /// and the same thread once its share is released. The thread spawned
+    /// inside comes last, so a guard that lets it through fails the test
+    /// instead of hanging it.
     #[test]
     fn a_nested_admission_fails_fast() {
         fn two_runs() -> usize {
             8
         }
         let b = Budget::new(two_runs, || None);
-        let outer = b.admit(MIB, 4).expect("first");
-        let err = b.admit(MIB, 4).map(|_| ()).unwrap_err();
-        assert!(err.contains("nested ngspice run"), "{err}");
+        let go = std::sync::Barrier::new(2);
         std::thread::scope(|s| {
-            let other = s.spawn(recant_meter::carry(|| b.admit(MIB, 4).map(|_| ())));
+            let other = s.spawn(recant_meter::carry(|| {
+                go.wait();
+                b.admit(MIB, 4).map(|_| ())
+            }));
+            let outer = b.admit(MIB, 4).expect("first");
+            let err = b.admit(MIB, 4).map(|_| ()).unwrap_err();
+            assert!(err.contains("nested ngspice run"), "{err}");
+            go.wait();
             other.join().expect("thread").expect("another thread");
+            let inner = s.spawn(recant_meter::carry(|| b.admit(MIB, 4).map(|_| ())));
+            let err = inner.join().expect("inner").unwrap_err();
+            assert!(err.contains("spawned from"), "{err}");
+            drop(outer);
         });
-        drop(outer);
         drop(b.admit(MIB, 4).expect("released"));
     }
 }

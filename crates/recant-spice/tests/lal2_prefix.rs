@@ -17,6 +17,7 @@ use recant_spice::lal2_chain_jobs::wiring;
 use recant_spice::lal2_chain_run::{self as cr, Outcome};
 use recant_spice::lal2_prefix::{self as px, PICKS};
 use recant_spice::lal2_wire::Quantile;
+use recant_spice::ngspice;
 use recant_spice::s2lal_cache::Cache;
 use recant_spice::s2lal_sweep::Bench;
 use recant_spice::vdd_flavor::{self, Cond};
@@ -31,19 +32,21 @@ fn timing() -> Timing {
     Timing::new(p.vdd, p.ramp)
 }
 
+/// The estimated peak memory of a run of the slice (74 waves), bytes:
+/// 15% over the largest measured, 307.5 MiB (MSIGaming, 2026-11-08, every
+/// ngspice process's `VmHWM` polled every 20 ms: 298.7–307.5 MiB over 3
+/// runs). The chain's default of 17 MiB per wave would be 1258 MiB (#342).
+const RUN: u64 = 354 << 20;
+
 /// Run the deck of `built` checked against the slice.
 fn run(b: &Bench, built: &Chain) -> Outcome {
     let w = wiring(Quantile::Median).unwrap();
     let good = px::chain(&px::waves());
     let body = cr::deck(built, &b.setup.pair, &timing(), Some(&w));
-    cr::run_deck(
-        b.tools(),
-        &b.setup.pair,
-        25.0,
-        &timing(),
-        (&good, Some(&w)),
-        &body,
-    )
+    let pair = &b.setup.pair;
+    ngspice::sized(RUN, || {
+        cr::run_deck(b.tools(), pair, 25.0, &timing(), (&good, Some(&w)), &body)
+    })
     .unwrap()
 }
 
@@ -79,6 +82,7 @@ fn prefix_slice_is_functional_at_the_1mhz_pick() {
         o.start
     );
     assert!(o.functional(), "{o:?}");
+    ngspice::assert_budget_kept();
 }
 
 #[test]
@@ -114,4 +118,5 @@ fn prefix_slice_mutants_fail() {
         !o.functional() && o.unit("gg_").unwrap().used() > 1.0,
         "{o:?}"
     );
+    ngspice::assert_budget_kept();
 }

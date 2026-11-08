@@ -279,15 +279,21 @@ fn centres(t: &Timing, level: isize) -> [f64; 2] {
     ]
 }
 
-/// A chain run's peak memory per simulated cycle, bytes: ngspice keeps
-/// every node's vector. The bank's block deck, this deck on the prefix
-/// slice, peaked at 253–254 MiB over 17 cycles (15.0 MiB per cycle;
-/// MSIGaming, issue #326); 17 MiB is 13% over.
+/// A chain run's peak memory per simulated cycle, bytes, for a caller
+/// that gives no estimate of its own: ngspice keeps every node's vector.
+/// The bank's block deck, this deck on the prefix slice, peaked at
+/// 253–254 MiB over 17 cycles (15.0 MiB per cycle; MSIGaming, issue #326);
+/// 17 MiB is 13% over. It is an upper bound, not a fit: a run's peak per
+/// cycle depends on its chain and its time points (#342, MSIGaming,
+/// 2026-11-08: the 74-wave prefix slice 4.2 MiB, the 14-wave register file
+/// row 12.7 MiB), so the tests that measured their runs give their own
+/// estimates ([`crate::ngspice::sized`]).
 pub const CHAIN_CYCLE: u64 = 17 << 20;
 
 /// Run `body` (built by [`deck`], possibly edited) and check it against
-/// `chain`, admitted by the larger of [`crate::ngspice::RUN`] and
-/// [`CHAIN_CYCLE`] per cycle.
+/// `chain`, admitted by its caller's estimate if it gave one
+/// ([`crate::ngspice::sized`]), else by the larger of
+/// [`crate::ngspice::RUN`] and [`CHAIN_CYCLE`] per cycle.
 pub fn run_deck(
     tools: &Tools,
     pair: &Pair,
@@ -302,7 +308,7 @@ pub fn run_deck(
     let title = format!("2LAL chain at {} V, ramp {:e} s", t.vdd, t.ramp);
     let v = vectors(chain, t, &built.taps);
     let bytes = ngspice::RUN.max(cycles as u64 * CHAIN_CYCLE);
-    let tab = ngspice::sized(bytes, || {
+    let tab = ngspice::sized_by_default(bytes, || {
         transient(tools, &title, temp, t.vdd, body, tstop, tmax(t), &v)
     })?;
     s2lal_checks::rails(&tab, t, cycles)?;

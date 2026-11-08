@@ -1409,7 +1409,9 @@ the same lemma. Outside such loops the lifter emits the step form
 (`recant_lift::rules::shift_steps`: `m ^= 1; m rotl= n`, then `t ^= a *
 m`, or `t ^= a & (0 - m); t rotr= n` and, for `ashr`, the sign word), and
 `lift_struct_match` takes it (`lift_shift::chosen`) when the statement is
-not the expression's. The match (`St::shifted`) wants exactly the steps,
+not the expression's (the lifter never emits the sum there; accepting
+it is defensive, each form with its own lemma, and a Tier 1 test passes
+it). The match (`St::shifted`) wants exactly the steps,
 `t` the value's fresh ancilla and `m` a fresh ancilla of no value, read by
 no operand and written on no path before; `m` is then written, so nothing
 writes it again, and the loop relation must state it as no LLVM value at
@@ -1419,7 +1421,9 @@ both words 0, each step R-MIR's update (`rmir_word::update`: a rotation by
 the low five bits). Z3 decides each instance at once (882,780 rlimit at
 most, the 32-bit `shl`). Tests (`tests/certs/lift_shift.rs`): near misses
 of the steps refused (a turn the wrong way, the low mask for the high one,
-the sign word dropped, a turn missing, a value's ancilla for `2^n`), the
+the sign word dropped, a turn missing, a value's ancilla for `2^n`,
+another shift's `2^n` word for this one's, a later write from 0 into a
+used one: the lemma's premise that `m` starts at 0), the
 loop fixture checked (Tier 1), and with Z3 every shift lemma proved and
 each op's lemma refuting a changed template.
 

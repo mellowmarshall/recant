@@ -46,7 +46,10 @@ pub fn template(op: Bin, w: u32, a: &Arg, n: &Arg) -> Vec<Stmt> {
 
 /// `m` with its step form as its template ([`template`]) when its rule is
 /// a shift and its amount a value, and `next` is not `expr`, the statement
-/// of its one expression: else `m` as it is.
+/// of its one expression: else `m` as it is. The lifter emits the sum only
+/// in loops lifted in place (which `lift_loop` checks), so outside them
+/// the sum is a defensive case: either form is checked with its own lemma
+/// (`the_sum_in_straight_code_is_its_rule_instance`).
 pub(crate) fn chosen(mut m: Matched, w: u32, next: Option<&Stmt>, expr: &Stmt) -> Matched {
     let by_value = matches!(m.args.get(1), Some((LArg::Local(_), _)));
     if let (Form::Shift(op), true, false) = (m.rule.form, by_value, next == Some(expr)) {

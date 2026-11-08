@@ -57,7 +57,8 @@ fn every_lemma_of_the_loop_fixture_proves() {
 }
 
 /// A loop-free function with each shift by a value at each width the
-/// lifter takes, and one by a constant (one expression, no steps).
+/// lifter takes, one by a constant (one expression, no steps), and a
+/// run-time `urem` after them (its steps write two scratch words from 0).
 const SHIFTS: &str = r#"
 define noundef i32 @shifts(i32 noundef %a, i32 noundef %n, i16 noundef %h, i16 noundef %k, i8 noundef %b, i8 noundef %j, i1 noundef %c, i1 noundef %d) unnamed_addr {
 start:
@@ -74,6 +75,7 @@ start:
   %v0 = shl i1 %c, %d
   %v1 = lshr i1 %c, %d
   %v2 = ashr i1 %c, %d
+  %q = urem i32 %a, %n
   %x0 = xor i32 %s0, %s1
   %x1 = xor i32 %x0, %s2
   %x2 = xor i32 %x1, %s3
@@ -89,7 +91,8 @@ start:
   %r0 = xor i32 %x2, %e0
   %r1 = xor i32 %r0, %e1
   %r2 = xor i32 %r1, %e2
-  ret i32 %r2
+  %r3 = xor i32 %r2, %q
+  ret i32 %r3
 }
 "#;
 
@@ -112,6 +115,15 @@ fn refuse(what: &str, change: &dyn Fn(&mut Vec<Stmt>)) {
 
 /// [`refuse`], the refusal naming `why`.
 fn refuse_for(what: &str, why: &str, change: &dyn Fn(&mut Vec<Stmt>)) {
+    let (f, l) = changed(change);
+    let e = check(&f, &l).expect_err(what);
+    assert!(e.contains(why), "{what}: {e}");
+    println!("lift-shift: {what}: refused: {e}");
+}
+
+/// `shifts` with its compute half changed by `change`, the body rebuilt
+/// `C; out ^= r; inv(C)` and the module lowered again.
+fn changed(change: &dyn Fn(&mut Vec<Stmt>)) -> (Func, Lifted) {
     let (f, mut l) = shifts();
     assert!(check(&f, &l).is_ok(), "shifts passes");
     let body = &l.program.procs[0].body;
@@ -124,9 +136,28 @@ fn refuse_for(what: &str, why: &str, change: &dyn Fn(&mut Vec<Stmt>)) {
     body.extend(inv(&c).expect("no burn"));
     l.program.procs[0].body = body;
     l.module = recant_mir::lower::lower(&l.program).expect("lowers");
-    let e = check(&f, &l).expect_err(what);
-    assert!(e.contains(why), "{what}: {e}");
-    println!("lift-shift: {what}: refused: {e}");
+    (f, l)
+}
+
+/// The variable step `k` of `c` writes.
+fn target(c: &[Stmt], k: usize) -> String {
+    match &c[k].kind {
+        StmtKind::Update { x, .. } => x.text.clone(),
+        _ => panic!("not an update"),
+    }
+}
+
+/// Every write and read of `from` in `c` made one of `to`.
+fn renamed(c: &mut [Stmt], from: &str, to: &str) {
+    let by = |x: &str| (x == from).then(|| recant_lift::ops::var(to));
+    for s in c {
+        if let StmtKind::Update { x, e, .. } = &mut s.kind {
+            if x.text == from {
+                x.text = to.to_string();
+            }
+            *e = lift_rules::subst(e, &by);
+        }
+    }
 }
 
 fn op_of(s: &mut Stmt) -> &mut UpdateOp {
@@ -175,6 +206,26 @@ fn near_misses_of_a_shift_are_refused() {
     refuse("the ashr's sign word left out", &|c| {
         c.remove(ASHR + 4);
     });
+    // `m` starts at 0 (the lemma's premise): the shl's 2^n word taken
+    // again for the lshr's (`%s1` would shift by `n + k`), refused at the
+    // lshr; and the urem's remainder scratch written from that word (its
+    // remainder would start at 2^n), refused at the urem
+    refuse_for("another shift's 2^n word for this one's", "`%s1`:", &|c| {
+        let (m0, m1) = (target(c, 0), target(c, LSHR));
+        renamed(&mut c[LSHR..ASHR], &m1, &m0);
+    });
+    refuse_for(
+        "a later write from 0 into a used 2^n word",
+        "`%q`: scratch",
+        &|c| {
+            let m0 = target(c, 0);
+            let k = (0..c.len())
+                .find(|&k| target(c, k).contains("div_0"))
+                .expect("the urem's remainder scratch");
+            let r = target(c, k);
+            renamed(c, &r, &m0);
+        },
+    );
     refuse("the lshr's turn missing", &|c| {
         c.remove(LSHR + 3);
     });
@@ -200,6 +251,34 @@ fn near_misses_of_a_shift_are_refused() {
             }
         }
     });
+}
+
+/// The sum over every amount, a shift by a value's one expression, is
+/// checked in straight-line code too (`lift_shift::chosen` takes the steps
+/// only when the statement is not it): the lshr's steps replaced by the
+/// sum into its ancilla pass, with the sum's own lemma. The lifter emits
+/// the sum only in loops lifted in place; this keeps the check of the two
+/// forms the same everywhere.
+#[test]
+fn the_sum_in_straight_code_is_its_rule_instance() {
+    let (f, l) = changed(&|c| {
+        let t = target(c, LSHR + 2);
+        let (a, n) = match (&c[LSHR + 2].kind, &c[LSHR + 3].kind) {
+            (StmtKind::Update { e: and, .. }, StmtKind::Update { e: n, .. }) => match &and.kind {
+                ExprKind::Bin(BinOp::And, a, _) => ((**a).clone(), n.clone()),
+                _ => panic!("not the lshr's mask"),
+            },
+            _ => panic!("not updates"),
+        };
+        let arg = |e: Expr| recant_lift::ops::Arg { e, k: None };
+        let sum = recant_lift::ops::shifted(recant_lift::llvm::Bin::Lshr, 32, &arg(a), &arg(n));
+        let s = recant_lift::walk::update(UpdateOp::Xor, &t, sum);
+        c.splice(LSHR..ASHR, [s]);
+    });
+    let found = check(&f, &l).unwrap_or_else(|e| panic!("{e}"));
+    let lshr = |c: &&Certificate| c.name == "lift-rule lshr";
+    // the i32 sum's, the i16, i8 and i1 steps', the shift by 7's
+    assert_eq!(found.lemmas.iter().filter(lshr).count(), 5);
 }
 
 /// The shift lemmas of `shifts`, sorted by query and deduplicated.

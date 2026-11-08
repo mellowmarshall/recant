@@ -82,7 +82,7 @@ fn prefix_slice_is_functional_at_the_1mhz_pick() {
         o.start
     );
     assert!(o.functional(), "{o:?}");
-    budget_kept();
+    ngspice::assert_budget_kept();
 }
 
 #[test]
@@ -118,12 +118,5 @@ fn prefix_slice_mutants_fail() {
         !o.functional() && o.unit("gg_").unwrap().used() > 1.0,
         "{o:?}"
     );
-    budget_kept();
-}
-
-/// Every ngspice run of the process so far was admitted by its budget and
-/// stayed within its estimate (issues #330, #342).
-fn budget_kept() {
-    let (made, bad) = ngspice::audit();
-    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
+    ngspice::assert_budget_kept();
 }

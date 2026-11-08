@@ -6,17 +6,38 @@
 //!
 //! **Slots.** A run waiting or running holds one of [`SLOTS`] files under
 //! an exclusive `flock`, and writes its entry in it: waiting, with its
-//! place in line; or running, with its estimate, its threads and its
-//! ngspice process. A slot is held while its file is open, so the kernel
-//! releases it when the holder closes it or dies: a process that crashes
-//! leaks nothing. A slot that can be locked is free, whatever it holds.
-//! Within a process every slot is opened on its own, so the threads of
-//! one process take slots from each other just as processes do.
+//! place in line; or running, with its estimate, its threads, its
+//! process and its ngspice process. A slot is held while its file is open
+//! (its open file description, shared by every copy of it), and a slot
+//! that can be locked is free, whatever it holds. Within a process every
+//! slot is opened on its own, so the threads of one process take slots
+//! from each other just as processes do.
+//!
+//! **A process that dies.** The kernel closes its files, so a waiting run
+//! leaves the line at once. A running run's ngspice has a copy of the
+//! slot's file as its standard input ([`Slot::dup`]; `ngspice -b` does
+//! not read it), so the slot, with its estimate and threads, stays held
+//! until ngspice itself exits, also when its parent is killed and it runs
+//! on (until it next writes to its closed pipe). Its memory then no
+//! longer counts back in ([`Others`]): its parent is not the process
+//! written in the slot.
+//!
+//! **Stalls.** A stopped process (SIGSTOP, Ctrl-Z) keeps its slots: as
+//! the oldest waiting run, it stalls every recant process on the host
+//! until it is continued or killed. A large oldest run that waits for
+//! room holds back every run behind it, small or not: that is the line
+//! working, so the large run is not passed forever.
+//!
+//! **Per user.** The pool's files are made with the process's `umask`, as
+//! the tools directory they live in: the pool is per user, and another
+//! user's process gets an error from its first run, not a bypass.
 //!
 //! **The pool lock.** Every read of the slots, and every entry written,
 //! happens under an exclusive `flock` on the pool's `lock` file, which
 //! also holds the line's counter: a run is admitted in the same lock as
-//! it sees what the others hold.
+//! it sees what the others hold. A new place in line is past both the
+//! counter and every place still held, so a counter lost to a writer
+//! killed mid-write gives no place twice.
 //!
 //! **The line.** Only the oldest waiting run of the host may start, so a
 //! large run is not passed forever by small ones, and the threads of a
@@ -41,11 +62,13 @@ pub const POLL: Duration = Duration::from_millis(100);
 pub(crate) enum Entry {
     /// A run waiting, `seq`-th in the host's line.
     Waiting { seq: u64 },
-    /// A run going: its estimated peak (bytes), its threads and its
-    /// ngspice process (0 between ngspice processes).
+    /// A run going: its estimated peak (bytes), its threads, the process
+    /// that runs it and its ngspice process (0 between ngspice
+    /// processes).
     Running {
         bytes: u64,
         threads: usize,
+        holder: u32,
         child: u32,
     },
 }
@@ -57,8 +80,9 @@ impl Entry {
             Entry::Running {
                 bytes,
                 threads,
+                holder,
                 child,
-            } => format!("running {bytes} {threads} {child}\n"),
+            } => format!("running {bytes} {threads} {holder} {child}\n"),
         }
     }
 
@@ -68,9 +92,10 @@ impl Entry {
             ["waiting", seq] => Some(Entry::Waiting {
                 seq: seq.parse().ok()?,
             }),
-            ["running", bytes, threads, child] => Some(Entry::Running {
+            ["running", bytes, threads, holder, child] => Some(Entry::Running {
                 bytes: bytes.parse().ok()?,
                 threads: threads.parse().ok()?,
+                holder: holder.parse().ok()?,
                 child: child.parse().ok()?,
             }),
             _ => None,
@@ -79,7 +104,9 @@ impl Entry {
 }
 
 /// What the other slots of the host hold: the running runs' estimates and
-/// threads, the memory their ngspice processes use now (`VmRSS`, bytes),
+/// threads, the memory their ngspice processes use now (`VmRSS`, bytes;
+/// a process counts only while its parent is the process written in its
+/// slot, so neither a reused pid nor an ngspice whose parent died counts),
 /// and whether a run waiting longer than this one is in line.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Others {
@@ -95,8 +122,8 @@ pub(crate) struct Pool {
     dir: PathBuf,
 }
 
-/// A slot held by this thread, released when dropped (its file closed),
-/// and its entry.
+/// A slot held by this thread, released when dropped (its file closed)
+/// and every copy of its file is closed ([`Slot::dup`]), and its entry.
 pub(crate) struct Slot {
     file: File,
     index: usize,
@@ -123,6 +150,22 @@ fn read(file: &mut File) -> std::io::Result<String> {
     file.seek(SeekFrom::Start(0))?;
     file.read_to_string(&mut s)?;
     Ok(s)
+}
+
+/// The memory process `child` uses now (`VmRSS` with its descendants,
+/// bytes), if its parent is `holder`; else 0.
+fn live(child: u32, holder: u32) -> u64 {
+    let ppid = std::fs::read_to_string(format!("/proc/{child}/status"))
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("PPid:"))
+                .and_then(|p| p.trim().parse::<u32>().ok())
+        });
+    if ppid != Some(holder) {
+        return 0;
+    }
+    crate::ngspice::memory(child).map_or(0, |m| m.1)
 }
 
 impl Pool {
@@ -168,6 +211,12 @@ impl Pool {
         Ok(out)
     }
 
+    /// The entries of every held slot (a test's view of the pool).
+    #[cfg(test)]
+    pub(crate) fn entries(&self) -> std::io::Result<Vec<Entry>> {
+        self.locked(|_| self.held(None))
+    }
+
     /// Take a free slot as the last in line, if there is one.
     fn wait(&self, seq: &mut u64) -> std::io::Result<Option<Slot>> {
         for index in 0..SLOTS {
@@ -196,7 +245,13 @@ impl Pool {
         fits: impl FnOnce(&Others) -> bool,
     ) -> std::io::Result<bool> {
         self.locked(|seq| {
+            let held = self.held(mine.as_ref().map(|m| m.index))?;
             if mine.is_none() {
+                for e in &held {
+                    if let Entry::Waiting { seq: q } = e {
+                        *seq = (*seq).max(*q);
+                    }
+                }
                 *mine = self.wait(seq)?;
             }
             let Some(slot) = mine else {
@@ -206,18 +261,19 @@ impl Pool {
                 return Err(std::io::Error::other("a run started twice"));
             };
             let mut others = Others::default();
-            for e in self.held(Some(slot.index))? {
+            for e in held {
                 match e {
                     Entry::Waiting { seq } => others.ahead |= seq < place,
                     Entry::Running {
                         bytes,
                         threads,
+                        holder,
                         child,
                     } => {
                         others.bytes += bytes;
                         others.threads += threads;
                         if child != 0 {
-                            others.live += crate::ngspice::memory(child).map_or(0, |m| m.1);
+                            others.live += live(child, holder);
                         }
                     }
                 }
@@ -228,6 +284,7 @@ impl Pool {
             slot.entry = Entry::Running {
                 bytes,
                 threads,
+                holder: std::process::id(),
                 child: 0,
             };
             rewrite(&mut slot.file, &slot.entry.text())?;
@@ -240,10 +297,17 @@ impl Pool {
     pub(crate) fn child(&self, index: usize, child: u32) -> std::io::Result<()> {
         self.locked(|_| {
             let mut f = open(&self.slot_path(index))?;
-            if let Some(Entry::Running { bytes, threads, .. }) = Entry::parse(&read(&mut f)?) {
+            if let Some(Entry::Running {
+                bytes,
+                threads,
+                holder,
+                ..
+            }) = Entry::parse(&read(&mut f)?)
+            {
                 let e = Entry::Running {
                     bytes,
                     threads,
+                    holder,
                     child,
                 };
                 rewrite(&mut f, &e.text())?;
@@ -258,16 +322,51 @@ impl Slot {
     pub(crate) fn index(&self) -> usize {
         self.index
     }
+
+    /// A copy of the slot's file, sharing its open file description and
+    /// so its lock: the slot stays held while any copy is open (ngspice's
+    /// standard input, so the slot outlives a holder that dies).
+    pub(crate) fn dup(&self) -> std::io::Result<File> {
+        self.file.try_clone()
+    }
+}
+
+/// A pool directory of a test's own, removed when dropped (a test that
+/// fails leaves nothing behind).
+#[cfg(test)]
+pub(crate) struct TempPool(pub(crate) PathBuf);
+
+#[cfg(test)]
+impl TempPool {
+    /// The pool `recant-<name>-<pid>` in the temporary directory, empty.
+    pub(crate) fn new(name: &str) -> TempPool {
+        let dir = std::env::temp_dir().join(format!("recant-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        TempPool(dir)
+    }
+
+    /// The pool, made.
+    pub(crate) fn pool(&self) -> Pool {
+        Pool::open(self.0.clone()).expect("pool")
+    }
+}
+
+#[cfg(test)]
+impl Drop for TempPool {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn pool(name: &str) -> (Pool, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("recant-pool-{name}-{}", std::process::id()));
-        std::fs::remove_dir_all(&dir).ok();
-        (Pool::open(dir.clone()).expect("pool"), dir)
+    fn seq(slot: &Option<Slot>) -> u64 {
+        match slot.as_ref().map(|s| s.entry) {
+            Some(Entry::Waiting { seq }) => seq,
+            e => panic!("not waiting: {e:?}"),
+        }
     }
 
     /// Entries read back as written.
@@ -278,6 +377,7 @@ mod tests {
             Entry::Running {
                 bytes: 1 << 30,
                 threads: 4,
+                holder: 12,
                 child: 99,
             },
         ] {
@@ -292,7 +392,8 @@ mod tests {
     /// whose file was closed without a drop running (a process that died).
     #[test]
     fn slots_are_held_while_open() {
-        let (p, dir) = pool("held");
+        let t = TempPool::new("pool-held");
+        let p = t.pool();
         let mut a = None;
         assert!(
             p.start(&mut a, (100, 4), |o| *o == Others::default())
@@ -319,6 +420,59 @@ mod tests {
         drop(file);
         let mut d = None;
         assert!(p.start(&mut d, (1, 1), |o| o.threads == 1).expect("d"));
-        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The oldest waiting run's process dies (its file closed by the
+    /// kernel): its place, left in the free slot, holds no one back, and
+    /// the next run starts.
+    #[test]
+    fn a_dead_waiting_run_leaves_the_line() {
+        let t = TempPool::new("pool-dead-waiting");
+        let p = t.pool();
+        let mut oldest = None;
+        assert!(!p.start(&mut oldest, (1, 1), |_| false).expect("waits"));
+        let mut next = None;
+        assert!(!p.start(&mut next, (1, 1), |_| true).expect("behind"));
+        let Some(Slot { file, .. }) = oldest.take() else {
+            panic!("a slot")
+        };
+        drop(file);
+        assert!(p.start(&mut next, (1, 1), |o| !o.ahead).expect("next"));
+    }
+
+    /// A counter lost (a writer killed between truncating and writing
+    /// it) gives no place twice: a new place is past every held one.
+    #[test]
+    fn a_lost_counter_gives_no_place_twice() {
+        let t = TempPool::new("pool-counter");
+        let p = t.pool();
+        let (mut a, mut b, mut c) = (None, None, None);
+        assert!(!p.start(&mut a, (1, 1), |_| false).expect("a"));
+        assert!(!p.start(&mut b, (1, 1), |_| false).expect("b"));
+        std::fs::write(t.0.join("lock"), "").expect("lost counter");
+        assert!(!p.start(&mut c, (1, 1), |_| true).expect("c behind"));
+        assert_eq!((seq(&a), seq(&b), seq(&c)), (1, 2, 3));
+    }
+
+    /// A copy of a slot's file (ngspice's standard input) holds the slot,
+    /// with its entry, after the slot itself is dropped, until it closes.
+    #[test]
+    fn a_copy_of_a_slot_holds_it() {
+        let t = TempPool::new("pool-copy");
+        let p = t.pool();
+        let mut a = None;
+        assert!(p.start(&mut a, (100, 4), |_| true).expect("a"));
+        let copy = a.as_ref().expect("a slot").dup().expect("dup");
+        drop(a);
+        let mut seen = Others::default();
+        let mut b = None;
+        p.start(&mut b, (1, 1), |o| {
+            seen = *o;
+            false
+        })
+        .expect("b");
+        assert_eq!((seen.bytes, seen.threads), (100, 4));
+        drop(copy);
+        assert!(p.start(&mut b, (1, 1), |o| o.threads == 0).expect("b"));
     }
 }

@@ -43,6 +43,7 @@
 
 use crate::ngspice_pool::{self as pool, Others, Pool, Slot};
 use std::cell::RefCell;
+use std::fs::File;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -222,15 +223,27 @@ pub(crate) struct State {
 }
 
 /// A held run's memory in use now (`VmRSS`, bytes; kept by
-/// [`crate::ngspice`]'s poller) and its slot in the host's pool, if any,
-/// where its ngspice process is written for other processes to read.
+/// [`crate::ngspice`]'s poller), its slot in the host's pool, if any,
+/// where its ngspice process is written for other processes to read, and
+/// a copy of the slot's file for its ngspice's standard input
+/// ([`crate::ngspice_pool`], A process that dies).
 #[derive(Default)]
 pub(crate) struct Live {
     pub(crate) rss: AtomicU64,
     slot: Option<(Pool, usize)>,
+    stdin: Mutex<Option<File>>,
 }
 
 impl Live {
+    /// Another copy of the slot's file, for an ngspice process's standard
+    /// input: the slot then stays held until that process exits, whatever
+    /// happens to this one. None without a slot (or once the share is
+    /// returned).
+    pub(crate) fn stdin(&self) -> std::io::Result<Option<File>> {
+        let held = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
+        held.as_ref().map(File::try_clone).transpose()
+    }
+
     /// Write `pid` as the run's ngspice process (0: none) in its slot. A
     /// write that fails only hides the process's memory from the others,
     /// whose budget is then the smaller.
@@ -316,7 +329,14 @@ pub(crate) struct Share<'a> {
 
 impl Drop for Share<'_> {
     fn drop(&mut self) {
-        // the slot first, so the threads it wakes see it free
+        // the slot and its copy first, so the threads it wakes see it free
+        drop(
+            self.live
+                .stdin
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take(),
+        );
         drop(self.slot.take());
         self.budget.gate.change(|s| {
             s.held.bytes -= self.bytes;
@@ -410,11 +430,13 @@ impl Budget {
         }
         s.held.bytes += run.0;
         s.held.threads += run.1;
+        let stdin = slot.as_ref().map(Slot::dup).transpose();
         let live = Arc::new(Live {
             rss: AtomicU64::new(0),
             slot: pool
                 .zip(slot.as_ref())
                 .map(|(p, sl)| (p.clone(), sl.index())),
+            stdin: Mutex::new(stdin.map_err(|e| e.to_string())?),
         });
         s.live.push(live.clone());
         Ok(Some(live))
@@ -535,6 +557,7 @@ impl Budget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ngspice_pool::TempPool;
 
     /// The budget is at most what the host has available less the
     /// reserve; what the held runs use now counts back in.
@@ -566,15 +589,22 @@ mod tests {
     }
 
     /// A pool of this test's own.
-    fn test_pool() -> PathBuf {
-        std::env::temp_dir().join(format!("recant-budget-pool-{}", std::process::id()))
+    fn slot_pool() -> PathBuf {
+        std::env::temp_dir().join(format!("recant-budget-slot-{}", std::process::id()))
     }
 
-    /// What the pool's other slots hold, seen by a run that asks to start.
-    fn others() -> Others {
-        let pool = Pool::open(test_pool()).expect("pool");
+    fn live_pool() -> PathBuf {
+        std::env::temp_dir().join(format!("recant-budget-live-{}", std::process::id()))
+    }
+
+    fn eight() -> usize {
+        8
+    }
+
+    /// What the pool `p`'s slots hold, seen by a run that asks to start.
+    fn others(p: &Pool) -> Others {
         let mut seen = Others::default();
-        pool.start(&mut None, (1, 1), |o| {
+        p.start(&mut None, (1, 1), |o| {
             seen = *o;
             false
         })
@@ -586,17 +616,45 @@ mod tests {
     /// threads, while it lives, and returns it when dropped.
     #[test]
     fn a_share_holds_its_slot_until_dropped() {
-        fn eight() -> usize {
-            8
-        }
-        std::fs::remove_dir_all(test_pool()).ok();
-        let b = Budget::pooled(eight, || None, Some(test_pool));
+        let t = TempPool::new("budget-slot");
+        assert_eq!(t.0, slot_pool());
+        let b = Budget::pooled(eight, || None, Some(slot_pool));
         let share = b.admit(MIB, 8).expect("admitted");
-        let o = others();
+        let o = others(&t.pool());
         assert_eq!((o.bytes, o.threads, o.ahead), (MIB, 8, false));
         drop(share);
-        assert_eq!(others(), Others::default());
-        std::fs::remove_dir_all(test_pool()).ok();
+        assert_eq!(others(&t.pool()), Others::default());
+    }
+
+    /// The memory a pooled run's process uses now counts back in for the
+    /// others while its parent is the process in the slot: a child of
+    /// this one counts, init (pid 1, no parent here) does not, and nothing
+    /// once the process is cleared or the share is returned.
+    #[test]
+    fn a_runs_process_memory_counts_for_the_others() {
+        let t = TempPool::new("budget-live");
+        assert_eq!(t.0, live_pool());
+        let b = Budget::pooled(eight, || None, Some(live_pool));
+        let share = b.admit(MIB, 8).expect("admitted");
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep");
+        share.live.child(child.id());
+        let counted = others(&t.pool()).live;
+        share.live.child(1);
+        let init = others(&t.pool()).live;
+        share.live.child(child.id());
+        let again = others(&t.pool()).live;
+        share.live.child(0);
+        let cleared = others(&t.pool()).live;
+        share.live.child(child.id());
+        drop(share);
+        let returned = others(&t.pool()).live;
+        child.kill().ok();
+        child.wait().ok();
+        assert!(counted > 0 && again > 0, "{counted} {again}");
+        assert_eq!((init, cleared, returned), (0, 0, 0));
     }
 
     /// A nested admission fails at once, with the reason, even where it

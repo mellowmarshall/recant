@@ -83,6 +83,16 @@ fn note_child(pid: u32) {
     });
 }
 
+/// A copy of the pool slot's file of this thread's admitted run, for its
+/// ngspice's standard input ([`crate::ngspice_pool`], A process that
+/// dies); None outside a pooled run.
+fn slot_stdin() -> std::io::Result<Option<std::fs::File>> {
+    LIVE.with(|l| match l.borrow().as_ref() {
+        Some(live) => live.stdin(),
+        None => Ok(None),
+    })
+}
+
 /// Keep `bytes` as a peak memory of this thread's admitted run, if above
 /// the one kept ([`admitted`] returns it).
 pub(crate) fn note_peak(bytes: u64) {
@@ -163,6 +173,14 @@ pub fn threads(deck: &str) -> usize {
 /// estimate. Every run is counted as it ends, whichever way it went.
 pub fn audit() -> (usize, Vec<String>) {
     BUDGET.audit()
+}
+
+/// Panic unless this process has made a run of [`run`] and every one so
+/// far was admitted by its budget and stayed within its estimate
+/// ([`audit`]): the end of every real-tool test.
+pub fn assert_budget_kept() {
+    let (made, bad) = audit();
+    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
 }
 
 /// The marker of the error [`run`] returns when a run passes the limit of
@@ -253,13 +271,19 @@ fn run_on(budget: &Budget, ngspice: &Path, lib_dir: &Path, deck: &str) -> std::i
     std::fs::write(&path, deck)?;
     let limit = WALL.with(Cell::get);
     let go = || {
-        let out = Command::new(ngspice)
-            .args(["-b", "-n"])
+        let mut cmd = Command::new(ngspice);
+        cmd.args(["-b", "-n"])
             .arg(&path)
             .env("SPICE_LIB_DIR", lib_dir)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .stderr(Stdio::piped());
+        let out = slot_stdin()
+            .and_then(|stdin| {
+                if let Some(f) = stdin {
+                    cmd.stdin(f);
+                }
+                cmd.spawn()
+            })
             .and_then(|c| wait(c, limit));
         if let Ok((_, _, peak)) = &out {
             note_peak(*peak);
@@ -514,6 +538,38 @@ mod tests {
                 1,
                 vec!["1 runs ended, 0 admitted by the budget and 0 by their caller".to_string()]
             )
+        );
+    }
+
+    fn written_pool() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("recant-ngspice-written-{}", std::process::id()))
+    }
+
+    /// A run on a pooled share (as a store run, through [`admitted`])
+    /// clears its ngspice process from its slot when it ends, so the slot
+    /// names no process that a reused pid could stand for; the slot names
+    /// this process as the holder.
+    #[test]
+    fn a_pooled_run_clears_its_process_from_its_slot() {
+        use crate::ngspice_pool::{Entry, TempPool};
+        fn one_run() -> usize {
+            SPINIT_THREADS
+        }
+        let t = TempPool::new("ngspice-written");
+        assert_eq!(t.0, written_pool());
+        let b = Budget::pooled(one_run, || None, Some(written_pool));
+        let share = b.admit(1, 4).expect("held");
+        let deck = "* deck\n.control\nset num_threads=4\n.endc\n";
+        let (out, _) = admitted(share.live.clone(), || {
+            run_on(&b, "true".as_ref(), "lib".as_ref(), deck)
+        });
+        out.expect("true runs");
+        let after = t.pool().entries().expect("entries");
+        drop(share);
+        let me = std::process::id();
+        assert!(
+            matches!(after[..], [Entry::Running { holder, child: 0, .. }] if holder == me),
+            "{after:?}"
         );
     }
 

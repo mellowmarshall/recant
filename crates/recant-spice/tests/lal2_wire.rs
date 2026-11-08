@@ -27,7 +27,7 @@ fn read(rel: &str) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
-/// The estimated peak memory of a wired buffer run, bytes: 15% over the
+/// The estimated peak memory of a wired buffer run, bytes: 14% over the
 /// largest measured, 29.8 MiB (MSIGaming, 2026-11-08, every ngspice
 /// process's `VmHWM` polled every 20 ms: 26.9–29.8 MiB over 3 runs).
 const RUN: u64 = 34 << 20;
@@ -119,12 +119,5 @@ fn wire_lag_inside_the_preset_range() {
         assert!(run.outcome.per_op() > energy && run.used < 1.0);
         energy = run.outcome.per_op();
     }
-    budget_kept();
-}
-
-/// Every ngspice run of the process so far was admitted by its budget and
-/// stayed within its estimate (issues #330, #342).
-fn budget_kept() {
-    let (made, bad) = ngspice::audit();
-    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
+    ngspice::assert_budget_kept();
 }

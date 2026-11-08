@@ -192,7 +192,8 @@ pub fn measure<R>(f: impl FnOnce() -> R) -> (R, Work) {
 
 /// `f`, to run on another thread: it charges the account of the thread
 /// that calls `carry` (`s.spawn(carry(|| ..))`), and holds its share mark
-/// ([`share_held`]).
+/// ([`share_held`]). Both are taken when `carry` is called, not when the
+/// thread starts.
 pub fn carry<R>(f: impl FnOnce() -> R + Send) -> impl FnOnce() -> R + Send {
     let acct = ACCOUNT.with(|a| a.borrow().clone());
     let share = share_held();

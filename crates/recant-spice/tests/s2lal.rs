@@ -62,42 +62,42 @@ fn functional(flavor: Flavor, vdd: f64) {
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn functional_lvt_0v5() {
     functional(Flavor::Lvt, 0.5);
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn functional_lvt_0v6() {
     functional(Flavor::Lvt, 0.6);
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn functional_lvt_0v7() {
     functional(Flavor::Lvt, 0.7);
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn functional_slvt_0v5() {
     functional(Flavor::Slvt, 0.5);
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn functional_slvt_0v6() {
     functional(Flavor::Slvt, 0.6);
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn functional_slvt_0v7() {
     functional(Flavor::Slvt, 0.7);
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 /// (b) The harness reproduces the closed-form RC ramp loss `2E` per cycle
@@ -125,7 +125,7 @@ fn energy_harness_matches_the_rc_closed_form() {
             assert!((f.returned / (half - e) - 1.0).abs() < 1e-3);
         }
     }
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 /// (c) Energy conservation: the sources' net energy over the window equals
@@ -154,7 +154,7 @@ fn energy_is_conserved() {
             assert!(res.abs() < 1e-6);
         }
     }
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 /// (d) The adiabatic signature on the buffer (LVT and SLVT, 0.7 V) over the
@@ -224,7 +224,7 @@ A {:?}, C {:?}; model min {:?}, measured min {:?}; CMOS {:.2} aJ",
         let ratio = e[0] / cmos.per_cycle;
         assert!(ratio > 1.0 / 3.0 && ratio < 3.0, "ratio {ratio}");
     }
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 /// (e) The conventional inverter switches full swing at fan-out 1 (2 gates)
@@ -245,7 +245,7 @@ fn conventional_reference() {
         assert!(c.swing_error < SWING_TOL);
         assert!(c.per_cycle > analytic && c.per_cycle < 2.0 * analytic);
     }
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 /// (f) The ω + 3ω sinusoidal clocks drive the buffer correctly at 1 ns.
@@ -264,7 +264,7 @@ fn sinusoidal_clock_option() {
         o.worst
     );
     assert!(o.functional() && o.per_op() > 0.0);
-    budget_kept();
+    recant_spice::ngspice::assert_budget_kept();
 }
 
 /// (g) The checks reject broken decks: a T-gate device removed (the output
@@ -357,12 +357,5 @@ fn checks_reject_broken_decks() {
     let e = run(&good, renamed).unwrap_err();
     println!("missing node: {e}");
     assert!(e.contains("q1c"));
-    budget_kept();
-}
-
-/// Every ngspice run of the process so far was admitted by its budget and
-/// stayed within its estimate (issue #330).
-fn budget_kept() {
-    let (made, bad) = recant_spice::ngspice::audit();
-    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
+    recant_spice::ngspice::assert_budget_kept();
 }

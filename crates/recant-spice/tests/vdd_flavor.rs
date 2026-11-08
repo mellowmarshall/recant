@@ -79,7 +79,7 @@ fn bench_carries_its_flavor_and_energy_orders_by_threshold() {
         e.push(o.per_op());
     }
     assert!(e.windows(2).all(|w| w[0] > w[1]), "{e:?}");
-    budget_kept();
+    ngspice::assert_budget_kept();
 }
 
 /// The clock reaches the end of the chain later through more T-gates and
@@ -113,7 +113,7 @@ fn chain_lag_grows_with_depth_and_fanout() {
     assert!(n.windows(2).all(|w| w[1] > w[0]), "{n:?}");
     let slow = run(3, 1, 100e-9);
     assert!(slow.loss < 0.01, "{slow:?}");
-    budget_kept();
+    ngspice::assert_budget_kept();
 }
 
 /// Each corner of a flavor with a Liberty file there runs with the shift
@@ -144,7 +144,7 @@ fn each_corner_has_its_own_fitted_shift() {
     );
     assert_eq!(sram_tt.tg.shift, sram_ss.tg.shift);
     assert_eq!(sram_ss.tg.case.corner(), "SS");
-    budget_kept();
+    ngspice::assert_budget_kept();
 }
 
 /// The swept temperature reaches the T-gate sweep, the threshold run and
@@ -180,7 +180,7 @@ fn the_swept_temperature_reaches_every_deck() {
         vdd_flavor::chain_arrival(&bh, hot, ch, &tm).unwrap(),
     );
     assert!(differ(&[ac.lag], &[ah.lag]), "{ac:?} {ah:?}");
-    budget_kept();
+    ngspice::assert_budget_kept();
 }
 
 /// `tab` with a point at time `x` where every column is interpolated and
@@ -236,12 +236,5 @@ fn the_window_starts_exactly_at_the_second_pass() {
     let dt = t.tick() / TRACK_SAMPLES as f64;
     assert!(win(&with_point(&tab, cut, &node, 10.0 * t.vdd)) > 9.0);
     assert_eq!(win(&with_point(&tab, cut - dt, &node, 10.0 * t.vdd)), w);
-    budget_kept();
-}
-
-/// Every ngspice run of the process so far was admitted by its budget and
-/// stayed within its estimate (issues #330, #342).
-fn budget_kept() {
-    let (made, bad) = ngspice::audit();
-    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
+    ngspice::assert_budget_kept();
 }

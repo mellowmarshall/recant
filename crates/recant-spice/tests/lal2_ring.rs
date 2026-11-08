@@ -60,7 +60,7 @@ fn ring_is_written_once_and_holds() {
         "the operating point did not hold the old value: {o:?}"
     );
     assert!(o.write.net().abs() < 0.01 * o.net(), "{o:?}");
-    budget_kept();
+    ngspice::assert_budget_kept();
 }
 
 /// One stage fewer: the bit comes back to the first stage one tick late,
@@ -76,7 +76,7 @@ fn ring_one_stage_short_loses_the_bit() {
     let o = run(&b, n, &body);
     eprintln!("{o:?}");
     assert!(!o.holds(), "{o:?}");
-    budget_kept();
+    ngspice::assert_budget_kept();
 }
 
 /// The write driver left connected (its T-gates kept on): the resting
@@ -104,12 +104,5 @@ fn write_driver_left_connected_loses_the_bit() {
     let o = run(&b, STAGES, &edited);
     eprintln!("{o:?}");
     assert!(!o.holds(), "{o:?}");
-    budget_kept();
-}
-
-/// Every ngspice run of the process so far was admitted by its budget and
-/// stayed within its estimate (issues #330, #342).
-fn budget_kept() {
-    let (made, bad) = ngspice::audit();
-    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
+    ngspice::assert_budget_kept();
 }

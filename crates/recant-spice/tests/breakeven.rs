@@ -71,7 +71,7 @@ fn gate_capacitance_scales_with_the_fins() {
         assert!((0.85..1.15).contains(&ratio), "ratio {ratio}");
         assert!(big > 1e-13 && big < 1e-12, "{big:e}");
     });
-    budget_kept();
+    ngspice::assert_budget_kept();
 }
 
 /// The tank alone: its current's zero lies near its half period, and its
@@ -111,7 +111,7 @@ fn tank_recovers_most_of_the_gate_charge() {
             .expect("chains");
         assert!(loss > 0.0 && loss < 0.5 * chain, "{loss:e} vs {chain:e}");
     });
-    budget_kept();
+    ngspice::assert_budget_kept();
 }
 
 /// The clock generator (Q 50, 10⁴ fins) with the tank: its efficiency lies
@@ -172,12 +172,5 @@ fn resonant_drive_between_its_bounds() {
         assert!(eta > chain && eta < ideal, "{chain} < {eta} < {ideal}");
         assert!((res.run.circulated / pwl.circulated - 1.0).abs() < 0.05);
     });
-    budget_kept();
-}
-
-/// Every ngspice run of the process so far was admitted by its budget and
-/// stayed within its estimate (issues #330, #342).
-fn budget_kept() {
-    let (made, bad) = ngspice::audit();
-    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
+    ngspice::assert_budget_kept();
 }

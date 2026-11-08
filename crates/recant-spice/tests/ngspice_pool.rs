@@ -5,19 +5,89 @@
 //! logs its start and end and sleeps), in a tools directory of the test's
 //! own, so the host's pool is not touched.
 //!
-//! The parent test runs this binary twice more, each on one of the two
-//! child tests, with `RECANT_TOOLS` set to its directory; the child tests
-//! do nothing outside one (no `pool-children` file in the tools
-//! directory).
+//! A process killed while its run goes leaves its ngspice running: the
+//! run's slot, with its threads, stays held until that process exits.
+//!
+//! The parent tests run this binary again on the child tests, with
+//! `RECANT_TOOLS` set to their directory; the child tests do nothing
+//! outside one (no `pool-children` file in the tools directory).
 
 use recant_spice::asap7;
 use recant_spice::ngspice;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Each run's sleep, seconds.
 const RUN_S: &str = "0.2";
+
+/// The orphaned run's sleep, seconds.
+const ORPHAN_S: &str = "1.5";
+
+/// A tools directory of a test's own: the stand-in for ngspice (logging
+/// its start and end to `log`, sleeping `sleep` seconds in between) and
+/// the children's marker; removed when dropped.
+struct Tools(PathBuf);
+
+impl Tools {
+    fn new(name: &str, sleep: &str) -> Tools {
+        let dir = std::env::temp_dir().join(format!("recant-pool-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).expect("dir");
+        let t = Tools(dir);
+        let fake = t.0.join("fake-ngspice");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\necho \"$PPID start $(date +%s%N)\" >> {log}\nsleep {sleep}\n\
+                 echo \"$PPID end $(date +%s%N)\" >> {log}\n",
+                log = t.log().display()
+            ),
+        )
+        .expect("fake");
+        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("chmod");
+        std::fs::write(t.0.join("pool-children"), "").expect("marker");
+        t
+    }
+
+    fn log(&self) -> PathBuf {
+        self.0.join("log")
+    }
+
+    /// Wait (at most a minute) until the log has an event that `want`
+    /// holds of.
+    fn until(&self, want: impl Fn(&Event) -> bool) {
+        let start = Instant::now();
+        while !events(&self.log()).iter().any(&want) && start.elapsed() < Duration::from_secs(60) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The held slots of the pool whose entry is a running run.
+    fn running(&self) -> usize {
+        (0..64)
+            .filter(|i| {
+                let path = self.0.join(format!("ngspice-pool/slot-{i:02}"));
+                let Ok(f) = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&path)
+                else {
+                    return false;
+                };
+                f.try_lock().is_err()
+                    && std::fs::read_to_string(&path).is_ok_and(|e| e.starts_with("running"))
+            })
+            .count()
+    }
+}
+
+impl Drop for Tools {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
 
 /// The busy child's threads and the runs of each, one after another.
 const BUSY: (usize, usize) = (4, 3);
@@ -47,11 +117,6 @@ fn runs(dir: &Path, runs: usize) {
     }
 }
 
-fn audit_clean() {
-    let (made, bad) = ngspice::audit();
-    assert!(bad.is_empty(), "{made} runs: {bad:?}");
-}
-
 /// The busy child: [`BUSY`] threads, each making its runs back to back.
 #[test]
 fn pool_child_busy() {
@@ -61,7 +126,7 @@ fn pool_child_busy() {
             s.spawn(recant_meter::carry(|| runs(&dir, BUSY.1)));
         }
     });
-    audit_clean();
+    ngspice::assert_budget_kept();
 }
 
 /// The late child: [`LATE`] runs, one after another.
@@ -69,7 +134,41 @@ fn pool_child_busy() {
 fn pool_child_late() {
     let Some(dir) = child_dir() else { return };
     runs(&dir, LATE);
-    audit_clean();
+    ngspice::assert_budget_kept();
+}
+
+/// The orphan child: one run, killed by the parent while it goes.
+#[test]
+fn pool_child_orphan() {
+    let Some(dir) = child_dir() else { return };
+    runs(&dir, 1);
+}
+
+/// A process killed (SIGKILL) while its run goes: the stand-in runs on,
+/// and the run's slot stays held, as running, until the stand-in exits;
+/// then it is free.
+#[test]
+fn a_killed_process_run_holds_its_slot_until_ngspice_exits() {
+    let t = Tools::new("orphan", ORPHAN_S);
+    let mut c = child(&t.0, "pool_child_orphan");
+    t.until(|e| e.1);
+    c.kill().expect("kill");
+    c.wait().expect("reaped");
+    let held = t.running();
+    let checked = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("time")
+        .as_nanos();
+    t.until(|e| !e.1);
+    let start = Instant::now();
+    while t.running() > 0 && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let ev = events(&t.log());
+    let end = ev.iter().find(|e| !e.1).expect("the stand-in ended").2;
+    assert!(checked < end, "the stand-in ended before the check: {ev:?}");
+    assert_eq!(held, 1, "the killed process's run left its slot");
+    assert_eq!(t.running(), 0, "the slot outlived the stand-in");
 }
 
 /// One run's start or end: its process, whether it starts, when (ns).
@@ -106,30 +205,15 @@ fn child(dir: &Path, name: &str) -> Child {
 /// it is in line before the busy process's later runs.
 #[test]
 fn two_processes_share_one_pool() {
-    let dir = std::env::temp_dir().join(format!("recant-pool-two-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).ok();
-    std::fs::create_dir_all(&dir).expect("dir");
-    let log = dir.join("log");
-    let fake = dir.join("fake-ngspice");
-    std::fs::write(
-        &fake,
-        format!(
-            "#!/bin/sh\necho \"$PPID start $(date +%s%N)\" >> {log}\nsleep {RUN_S}\n\
-             echo \"$PPID end $(date +%s%N)\" >> {log}\n",
-            log = log.display()
-        ),
-    )
-    .expect("fake");
-    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("chmod");
-    std::fs::write(dir.join("pool-children"), "").expect("marker");
-    let mut busy = child(&dir, "pool_child_busy");
+    let t = Tools::new("two", RUN_S);
+    let (dir, log) = (&t.0, t.log());
+    let mut busy = child(dir, "pool_child_busy");
     // the late process comes once the busy one runs
     let start = Instant::now();
     while events(&log).is_empty() && start.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    let mut late = child(&dir, "pool_child_late");
+    let mut late = child(dir, "pool_child_late");
     assert!(
         busy.wait().expect("busy").success(),
         "the busy child failed"
@@ -175,5 +259,4 @@ fn two_processes_share_one_pool() {
         first_late < last_busy,
         "the late process waited for every busy run: {ev:?}"
     );
-    std::fs::remove_dir_all(&dir).ok();
 }

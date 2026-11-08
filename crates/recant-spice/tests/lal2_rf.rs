@@ -74,7 +74,7 @@ fn rf_row_writes_reads_and_holds() {
     for (k, [read, hold]) in x.node.iter().enumerate() {
         assert!(*read < hold + 0.01, "bit {k}: read {read} hold {hold}");
     }
-    budget_kept();
+    ngspice::assert_budget_kept();
 }
 
 #[test]
@@ -137,12 +137,5 @@ fn rf_row_mutants_fail() {
             assert!(node.starts_with('r') && node.contains("in_"), "{node}");
         }
     }
-    budget_kept();
-}
-
-/// Every ngspice run of the process so far was admitted by its budget and
-/// stayed within its estimate (issues #330, #342).
-fn budget_kept() {
-    let (made, bad) = ngspice::audit();
-    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
+    ngspice::assert_budget_kept();
 }

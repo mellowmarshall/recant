@@ -78,17 +78,10 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             },
         ));
     }
-    // the cause of a failing loop: the gear alone, and the gear with the
-    // proportional step
-    runs.push((CASES[0], Slow { gears: 0, ..SLOW }));
-    runs.push((
-        CASES[0],
-        Slow {
-            gears: 0,
-            p: 0.0,
-            ..SLOW
-        },
-    ));
+    // the causes of a failing loop: a gear on the integral step (doubled
+    // while the sign repeats, up to 16 times), and no proportional step
+    runs.push((CASES[0], Slow { gears: 4, ..SLOW }));
+    runs.push((CASES[0], Slow { p: 0.0, ..SLOW }));
     let done: Vec<_> = std::thread::scope(|s| {
         let hs: Vec<_> = runs
             .iter()

@@ -66,10 +66,11 @@ pub struct Slow {
 }
 
 /// The defaults: an update moves a harmonic by a tenth of its margin, the
-/// proportional step is two of them, up to 2⁴ times the integral step
-/// while the sign repeats; 1 mV of offset, chopped; 1 mV of noise (a
-/// comparator at the energy of [`crate::bank_slow_cost`]'s defaults sits
-/// above its kT floor [I]).
+/// proportional step is two of them, no gear (in ngspice a gear of up to
+/// 2⁴ made the loop diverge at M = 32: the errors grew to 40% within 1000
+/// cycles); 1 mV of offset, chopped; 1 mV of noise (a comparator at the
+/// energy of [`crate::bank_slow_cost`]'s defaults sits above its kT floor
+/// [I]).
 pub const SLOW: Slow = Slow {
     m: 32,
     offset: 1e-3,
@@ -77,7 +78,7 @@ pub const SLOW: Slow = Slow {
     noise: 1e-3,
     step: 0.1,
     p: 2.0,
-    gears: 4,
+    gears: 0,
 };
 
 /// The bank phase of strobe `j` in cycle `n`.
@@ -300,7 +301,8 @@ mod tests {
             k: vec![[3, -2], [0, 0], [-1, 1], [0, 0], [0, 0]],
         };
         let (d0, dh) = SLOW.deltas(&d);
-        let out = SLOW.update(&d, &mut st, &acc);
+        let geared = Slow { gears: 4, ..SLOW };
+        let out = geared.update(&d, &mut st, &acc);
         // integral g δ (gear 0 → 1 on a first sign: a turn from none),
         // proportional p δ
         assert!((st.i.dc - d0).abs() < 1e-18 * d0.abs().max(1.0));
@@ -312,10 +314,10 @@ mod tests {
         assert_eq!(out.j[1], start.j[1]);
         // the same sign again: the gear doubles the integral step; a turn
         // halves it back
-        SLOW.update(&d, &mut st, &acc);
+        geared.update(&d, &mut st, &acc);
         assert!((st.i.dc - 3.0 * d0).abs() < 1e-9 * d0);
         acc.dc = -1;
-        SLOW.update(&d, &mut st, &acc);
+        geared.update(&d, &mut st, &acc);
         assert!((st.i.dc - 2.0 * d0).abs() < 1e-9 * d0, "{}", st.i.dc / d0);
         // the step moves a harmonic by its share of the margin over M
         // cycles of envelope growth

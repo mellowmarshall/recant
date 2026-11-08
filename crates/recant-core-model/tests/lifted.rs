@@ -3,7 +3,9 @@
 //! emulator forward and backward, and Baseline A's crc32 workload run
 //! through the lifted byte step, with its energy against Baseline A's
 //! measured run: as lifted, and optimized by `recant-opt` under the
-//! lifter's entry contract (#336), proved by the `lift` certificate.
+//! lifter's entry contract (#336), proved by the `lift` certificate; and
+//! against Baseline A's measured table-driven crc32 (#341), with the
+//! lifter's table kernel on the core too.
 
 mod support;
 
@@ -539,9 +541,13 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
             got.push((stopped.run, stopped.m_run, clocked.run));
             let m = |h: Hold| w.row(&tb, &p, eta, Gating::Clocked, h).m_run;
             against.push((
-                p.name,
+                p.name.clone(),
                 eta,
-                (m(Hold::All), m(Hold::Stopped), w.full_barrel(&tb, &p, eta).m_run),
+                (
+                    m(Hold::All),
+                    m(Hold::Stopped),
+                    w.full_barrel(&tb, &p, eta).m_run,
+                ),
             ));
         }
     }
@@ -660,14 +666,47 @@ const STOPPED: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
 
 /// Baseline A's table-driven crc32 run (#341): RV32 instructions retired
 /// and cycles, as its table states them.
-const TABLE_RUN: (f64, f64) = (0.0, 0.0);
+const TABLE_RUN: (f64, f64) = (643.0, 3387.0);
 
 /// crc32 as run (#338's step form) against Baseline A's table-driven
 /// crc32 (#341), by pick and η as [`STOPPED`]: M as run (clocked, every
 /// context held), M as run with the idle contexts stopped, and M with a
 /// full barrel, low and high.
 #[allow(clippy::type_complexity)]
-const AGAINST_TABLE: [((f64, f64), (f64, f64), (f64, f64)); 6] = [((1.0, 1.0), (1.0, 1.0), (1.0, 1.0)); 6];
+const AGAINST_TABLE: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
+    // stage2-10MHz, η 0.9457
+    (
+        (0.096712, 0.102775),
+        (0.237471, 0.256681),
+        (0.406593, 0.432081),
+    ),
+    // stage2-10MHz, η 0.9779
+    (
+        (0.215331, 0.228022),
+        (0.527077, 0.56858),
+        (0.905289, 0.958643),
+    ),
+    // stage2-10MHz, η 0.9858
+    (
+        (0.30802, 0.325276),
+        (0.752114, 0.810081),
+        (1.29497, 1.36751),
+    ),
+    // stage2-1MHz, η 0.9631
+    (
+        (0.166559, 0.175179),
+        (0.407862, 0.434605),
+        (0.700242, 0.736482),
+    ),
+    // stage2-1MHz, η 0.9777
+    (
+        (0.241601, 0.252603),
+        (0.590429, 0.624697),
+        (1.01573, 1.06198),
+    ),
+    // stage2-1MHz, η 0.9847
+    ((0.30817, 0.320522), (0.751768, 0.790462), (1.2956, 1.34753)),
+];
 
 /// The lifter's table kernel (#361), `arrays::crc32::update_block` (eight
 /// lookups in `crc32::TABLE`), lifted from recant-lift-kernels' arrays
@@ -698,7 +737,11 @@ fn table_blocks_on_core((l, c): (&Lifted, &Compiled)) -> (Events, Bits, usize) {
     let (base, table) = w.memory.tables()[0];
     let chains: Vec<Vec<[u8; 8]>> = recant_baseline::suite::checksum::CRC32
         .iter()
-        .map(|i| i.chunks_exact(8).map(|b| b.try_into().expect("8")).collect())
+        .map(|i| {
+            i.chunks_exact(8)
+                .map(|b| b.try_into().expect("8"))
+                .collect()
+        })
         .collect();
     let load = |crc: u32, block: &[u8; 8]| {
         let mut s = w.store(l, &[crc]);
@@ -740,7 +783,11 @@ fn table_blocks_on_core((l, c): (&Lifted, &Compiled)) -> (Events, Bits, usize) {
     }
     let touched: Vec<usize> = core.threads.iter().map(|t| t.touched).collect();
     let bytes = 8 * chains.iter().map(Vec::len).sum::<usize>();
-    (core.events.clone(), Bits::of(&t, nregs, &touched, words), bytes)
+    (
+        core.events.clone(),
+        Bits::of(&t, nregs, &touched, words),
+        bytes,
+    )
 }
 
 /// Recant with a table (#341's optional row): the lifter's table kernel
@@ -820,11 +867,49 @@ fn tier2_crc32_table_block_on_core_against_baseline_a() {
     }
 }
 
-/// The table kernel's run on the core: PISA-T retired and bytes fed.
-const TABLE_BLOCK_RUN: (u64, usize) = (0, 0);
+/// The table kernel's run on the core: PISA-T retired and bytes fed (6
+/// blocks: 100.1 PISA-T per byte, against the step form's 60).
+const TABLE_BLOCK_RUN: (u64, usize) = (4_806, 48);
 
 /// The table kernel on the core against Baseline A's table-driven crc32
 /// per byte, by pick and η as [`STOPPED`]: M as run (clocked, all held),
 /// with the idle contexts stopped, and with a full barrel, low and high.
 #[allow(clippy::type_complexity)]
-const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [((1.0, 1.0), (1.0, 1.0), (1.0, 1.0)); 6];
+const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
+    // stage2-10MHz, η 0.9457
+    (
+        (0.0583976, 0.0620584),
+        (0.143993, 0.155665),
+        (0.243651, 0.258925),
+    ),
+    // stage2-10MHz, η 0.9779
+    (
+        (0.130024, 0.137687),
+        (0.319817, 0.345074),
+        (0.542495, 0.574467),
+    ),
+    // stage2-10MHz, η 0.9858
+    (
+        (0.185992, 0.196411),
+        (0.456605, 0.491925),
+        (0.77601, 0.819484),
+    ),
+    // stage2-1MHz, η 0.9631
+    (
+        (0.100573, 0.105778),
+        (0.247345, 0.263597),
+        (0.419621, 0.441338),
+    ),
+    // stage2-1MHz, η 0.9777
+    (
+        (0.145886, 0.152529),
+        (0.358173, 0.379012),
+        (0.608677, 0.636395),
+    ),
+    // stage2-1MHz, η 0.9847
+    (
+        (0.186082, 0.193541),
+        (0.456172, 0.479717),
+        (0.776388, 0.807508),
+    ),
+];

@@ -157,7 +157,10 @@ mod tests {
         let b = report("| fft | sampled | 10 | 2 | 5.0 | 3.0 | 1.5 | 0.04 | x |");
         let t = table(&[("a".into(), a), ("b".into(), b)], READ_BY).unwrap();
         assert!(t.contains("flops\t1953\n"), "{t}");
-        assert!(t.contains("\n# scripts/generate/all.sh reads this file.\n"), "{t}");
+        assert!(
+            t.contains("\n# scripts/generate/all.sh reads this file.\n"),
+            "{t}"
+        );
         assert!(
             t.contains("crc32\tmeasured\t10\t2\t2.0\t1.0\t0.03\t-\t1\n"),
             "{t}"

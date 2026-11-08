@@ -33,7 +33,9 @@ fn the_crc32_table_run_repeats_the_main_tables_bitwise_crc32() {
     let shift = (e(&b) / e(&a) - 1.0).abs();
     println!("bitwise crc32: {} against {} nJ ({shift:e})", e(&a), e(&b));
     assert!(shift <= IMAGE_SHIFT, "{shift}");
-    let t = own.one(&[("workload", "crc32_table")]).expect("crc32_table");
+    let t = own
+        .one(&[("workload", "crc32_table")])
+        .expect("crc32_table");
     assert_eq!(t.cell("figure"), Ok("measured"));
     // the same inputs as crc32 by table: far fewer instructions
     assert!(t.num("retired").unwrap() * 4.0 < a.num("retired").unwrap());

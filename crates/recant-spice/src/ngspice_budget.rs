@@ -557,6 +557,40 @@ mod tests {
         assert!(!fits(held(MIB, 3 * t), (MIB, 2 * t), 4 * t, m));
     }
 
+    /// A pool of this test's own.
+    fn test_pool() -> PathBuf {
+        std::env::temp_dir().join(format!("recant-budget-pool-{}", std::process::id()))
+    }
+
+    /// What the pool's other slots hold, seen by a run that asks to start.
+    fn others() -> Others {
+        let pool = Pool::open(test_pool()).expect("pool");
+        let mut seen = Others::default();
+        pool.start(&mut None, (1, 1), |o| {
+            seen = *o;
+            false
+        })
+        .expect("start");
+        seen
+    }
+
+    /// A share of a budget on a pool holds its slot, with its estimate and
+    /// threads, while it lives, and returns it when dropped.
+    #[test]
+    fn a_share_holds_its_slot_until_dropped() {
+        fn eight() -> usize {
+            8
+        }
+        std::fs::remove_dir_all(test_pool()).ok();
+        let b = Budget::new(eight, || None, Some(test_pool));
+        let share = b.admit(MIB, 8).expect("admitted");
+        let o = others();
+        assert_eq!((o.bytes, o.threads, o.ahead), (MIB, 8, false));
+        drop(share);
+        assert_eq!(others(), Others::default());
+        std::fs::remove_dir_all(test_pool()).ok();
+    }
+
     /// A nested admission fails at once, with the reason, even where it
     /// would fit (so a full budget cannot hang it on its own share): on a
     /// thread that holds a share, and on a thread spawned inside it.

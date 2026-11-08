@@ -122,6 +122,7 @@ pub mod lal2_report;
 pub mod lal2_report_split;
 pub mod lal2_restart;
 pub mod lal2_restart_report;
+pub mod lal2_restart_tsv;
 pub mod lal2_rf;
 pub mod lal2_rf_report;
 pub mod lal2_ring;

@@ -350,7 +350,7 @@ fn lifted_tier_runs_under_the_contract() {
     assert!(fall.iter().all(|r| matches!(r.proof, Proof::Proved { .. })));
     let beyond = fall.iter().filter(|r| !r.name.contains("crc32"));
     let tenth = beyond.filter(|r| r.before * 10 >= r.after * 11).count();
-    assert_eq!(tenth, 12, "runs past crc32 that fall by 1.1x or more");
+    assert_eq!(tenth, 13, "runs past crc32 that fall by 1.1x or more");
     let serial: Vec<&str> = rows
         .iter()
         .filter(|r| r.after < r.before && r.kept.contains_key("step form"))
@@ -369,10 +369,10 @@ fn lifted_tier_runs_under_the_contract() {
         let r = rows.iter().find(|r| r.name == name).expect(name);
         (r.before, r.after)
     };
-    assert_eq!(at("kernels::crc32_byte #0"), (1180, 61));
+    assert_eq!(at("kernels::crc32_byte #0"), (1168, 61));
     assert_eq!(at("suite::checksum::crc32c_byte #0"), (818, 61));
     assert_eq!(at("suite::bits::rev #0"), (1710, 333));
-    assert_eq!(at("suite::arith::fix16_sadd #0"), (250, 151));
+    assert_eq!(at("suite::arith::fix16_sadd #0"), (154, 94));
 }
 
 /// Without Z3, `profile --lift --opt` runs the optimized program with the

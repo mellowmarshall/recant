@@ -261,8 +261,8 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
         if copies == 1 {
             // the figures of the #36 comment, pinned (stage2-10MHz, top η)
             let row = w.row(&b, p, top, Gating::Clocked, Hold::All);
-            assert!(near(row.run, (585.163e-9, 617.945e-9)), "{:?}", row.run);
-            assert_eq!(ev.retired, 61_308);
+            assert!(near(row.run, (579.212e-9, 611.661e-9)), "{:?}", row.run);
+            assert_eq!(ev.retired, 60_684);
             base = Some(Ledger::of(&ev, &bits, p, top, Gating::Clocked, Hold::All).core());
         }
     }
@@ -393,7 +393,7 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
     println!("{name} as lifted, PISA-T instructions per byte by statement: {sp:?}");
     assert_eq!(
         (sp.compute, sp.copy, sp.uncompute, sp.mem, sp.mac),
-        (570, 5, 570, 326, 32)
+        (564, 5, 564, 326, 32)
     );
     // `--opt` as `recant ... --opt` runs it (every entry): the e-graph's
     // rewrites only; the selects end every linear region
@@ -402,8 +402,8 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
     let kept = rp.updates.iter().filter(|u| u.accepted).count();
     println!("--opt from every entry: {kept} operands rewritten, no region kept");
     let (evp, rowp, _) = crc32_report("crc32, --opt from every entry", (&lp, &cp));
-    assert!(near(rowp.run, (577.229e-9, 609.566e-9)), "{:?}", rowp.run);
-    assert_eq!(evp.retired, 60_476);
+    assert!(near(rowp.run, (571.278e-9, 603.282e-9)), "{:?}", rowp.run);
+    assert_eq!(evp.retired, 59_852);
     // under the contract the whole byte update is one linear region (#336),
     // and its rewrite in the step form is kept (#338): rotations and masked
     // steps of `out` through a clean ancilla, the polynomial held in another
@@ -423,7 +423,7 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
          PISA-T instructions) {figures:?}"
     );
     // #336's by-slots rewrite was (109, 1) R-MIR, (1164, 288) PISA-T
-    assert_eq!(figures, (109, 57, (109, 35), (Some(1164), Some(61))));
+    assert_eq!(figures, (109, 57, (109, 35), (Some(1152), Some(61))));
     let v = proved(&l, name);
     println!(
         "lift certificate of the optimized {name}: proved, rlimit {}",

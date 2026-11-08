@@ -11,15 +11,17 @@
 //!   disjoint words) over every amount `k < w` of `(n == k) * shift_k`.
 //!   An amount of `w` or more is poison in LLVM; the sum gives 0.
 //! - `icmp`: `==`, `<` and `!`, with the operands swapped for `>` and `≤`;
-//!   a signed compare flips both sign bits first (`a ^ 2^(w-1)`).
+//!   a signed `<` is the unsigned one xor both sign bits, and `≤`, `≥`
+//!   are xored with 1.
 //! - `select c, a, b`: `b ^ (c * (a ^ b))`, with `c` 0 or 1.
 //! - `zext`, `freeze`: the operand. `trunc`: masked. `sext` from `v`:
 //!   `((a ^ s) - s)` masked to `w`, `s = 2^(v-1)`.
 //! - `llvm.fshl(a, b, k)`: `(a << k) | (b >> (w - k))`, masked; `fshr`
 //!   the mirror; `umin`/`umax`/`smin`/`smax`: a select on a compare;
-//!   `llvm.abs`: `(a ^ m) - m` with `m` the sign word; `llvm.bitreverse`:
-//!   one masked shift per bit; `llvm.scmp`: `(a >s b) - (a <s b)`,
-//!   masked; `llvm.ctpop`: the sum of the `w` bits.
+//!   `llvm.abs`: `(a - s) ^ m` with `s` the sign bit and `m` the sign
+//!   word; `llvm.bitreverse`: one masked shift per bit; `llvm.scmp`:
+//!   `(a >s b) ^ (0 - (a <s b))`, masked; `llvm.ctpop`: the top quarter
+//!   by shifts, `t - (t >> 1) - …`, plus each lower bit by two shifts.
 //! - `udiv`, `urem`: no single expression; `crate::divide` steps them.
 
 use crate::llvm::{Bin, Inst, Intrinsic, Pred};
@@ -134,22 +136,61 @@ pub fn binary(op: Bin, w: u32, a: &Arg, b: &Arg) -> Expr {
     }
 }
 
-/// `icmp p a, b` on operands of width `w`: 1 or 0.
+/// `icmp p a, b` on operands of width `w`: 1 or 0. `==`, `<` and `!`,
+/// with the operands swapped for `>` and `≤`. A signed `<` is the
+/// unsigned one xor both sign bits ([`less`]), and `≤`, `≥` are xored
+/// with 1: the backend selects each part of an xor into its target at
+/// once, where flipped operands and `!` take temporaries.
 pub fn icmp(p: Pred, w: u32, a: &Arg, b: &Arg) -> Expr {
     let signed = matches!(p, Pred::Sgt | Pred::Sge | Pred::Slt | Pred::Sle);
-    let flip = |e: &Expr| match signed {
-        true => bin(BinOp::Xor, e.clone(), lit(1 << (w - 1))),
-        false => e.clone(),
-    };
-    let (x, y) = (flip(&a.e), flip(&b.e));
+    let lt = |x: &Arg, y: &Arg| less(signed, w, x, y);
+    let eq = || bin(BinOp::Eq, a.e.clone(), b.e.clone());
     match p {
-        Pred::Eq => bin(BinOp::Eq, x, y),
-        Pred::Ne => not(bin(BinOp::Eq, x, y)),
-        Pred::Ult | Pred::Slt => bin(BinOp::Lt, x, y),
-        Pred::Ugt | Pred::Sgt => bin(BinOp::Lt, y, x),
-        Pred::Ule | Pred::Sle => not(bin(BinOp::Lt, y, x)),
-        Pred::Uge | Pred::Sge => not(bin(BinOp::Lt, x, y)),
+        Pred::Eq => eq(),
+        Pred::Ne => not(eq()),
+        Pred::Ult | Pred::Slt => lt(a, b),
+        Pred::Ugt | Pred::Sgt => lt(b, a),
+        Pred::Ule | Pred::Sle => xors(vec![lt(b, a), lit(1)]),
+        Pred::Uge | Pred::Sge => xors(vec![lt(a, b), lit(1)]),
     }
+}
+
+/// `x < y` on operands of width `w`, unsigned or `signed`: the signed
+/// order is the unsigned one where the sign bits agree and its opposite
+/// where they differ, so `(x < y) ^ (x >> (w-1)) ^ (y >> (w-1))`. A
+/// constant's sign bit is a literal, and the unsigned `<` of a constant
+/// `y` of 0 or a constant `x` of `2^w - 1` (never less) is 0 ([`xors`]
+/// folds the literals).
+fn less(signed: bool, w: u32, x: &Arg, y: &Arg) -> Expr {
+    let sign = |v: &Arg| match (v.k, w) {
+        (Some(k), _) => lit(k >> (w - 1)),
+        (None, 1) => v.e.clone(),
+        (None, _) => shift(ShiftOp::Right, v.e.clone(), w - 1),
+    };
+    let lt = match (x.k, y.k) {
+        (Some(a), Some(b)) => lit(u32::from(a < b)),
+        (_, Some(0)) => lit(0),
+        (Some(a), _) if a == mask(w) => lit(0),
+        _ => bin(BinOp::Lt, x.e.clone(), y.e.clone()),
+    };
+    let terms = match signed {
+        true => vec![lt, sign(x), sign(y)],
+        false => vec![lt],
+    };
+    xors(terms)
+}
+
+/// The xor of `terms`, its literals folded into one, last, and left out
+/// when 0.
+fn xors(terms: Vec<Expr>) -> Expr {
+    let (lits, rest): (Vec<Expr>, Vec<Expr>) = terms
+        .into_iter()
+        .partition(|t| matches!(t.kind, ExprKind::Lit(_)));
+    let k = lits.iter().filter_map(eval).fold(0, |k, v| k ^ v);
+    rest.into_iter()
+        .chain((k != 0).then(|| lit(k)))
+        .reduce(|x, y| bin(BinOp::Xor, x, y))
+        .unwrap_or_else(|| lit(0))
 }
 
 /// `select c, a, b`: `b ^ (c * (a ^ b))`, with `c` 0 or 1 (Z3 decides the
@@ -185,18 +226,15 @@ pub fn intrinsic(f: Intrinsic, w: u32, args: &[Arg]) -> Expr {
     }
 }
 
-/// `llvm.abs` at width `w`: `(a ^ m) - m` masked, `m` the sign word
-/// (`0 - (a >> (w - 1))`, masked). At INT_MIN it gives INT_MIN, the
-/// wrapped negation, which `is_int_min_poison` true also allows.
+/// `llvm.abs` at width `w`: `(a - s) ^ m`, `s = a >> (w - 1)` the sign
+/// bit and `m` the sign word `0 - s` masked (HD §2-4's `(a + m) ^ m`,
+/// `a + m` being `a - s`, below `2^w`). Each part of the xor goes into its
+/// target at once. At INT_MIN it gives INT_MIN, the wrapped negation,
+/// which `is_int_min_poison` true also allows.
 fn abs(a: &Expr, w: u32) -> Expr {
-    let sign = fit(
-        bin(BinOp::Sub, lit(0), shift(ShiftOp::Right, a.clone(), w - 1)),
-        w,
-    );
-    fit(
-        bin(BinOp::Sub, bin(BinOp::Xor, a.clone(), sign.clone()), sign),
-        w,
-    )
+    let s = shift(ShiftOp::Right, a.clone(), w - 1);
+    let m = fit(bin(BinOp::Sub, lit(0), s.clone()), w);
+    bin(BinOp::Xor, bin(BinOp::Sub, a.clone(), s), m)
 }
 
 /// `llvm.bitreverse` at width `w`: bit `i` moved to bit `w - 1 - i`, one
@@ -211,14 +249,23 @@ fn bitreverse(a: &Expr, w: u32) -> Expr {
         .unwrap_or_else(|| lit(0))
 }
 
-/// `llvm.ctpop` at width `w`: the sum of the bits `(a >> i) & 1`. The
-/// sum is at most `w`, below `2^w`, so it needs no mask.
+/// `llvm.ctpop` at width `w`: the count of the top `h = w / 4` bits by
+/// HD §5-1's `pop(x) = x - Σ ⌊x / 2^i⌋` (each bit `i` adds `2^i` to `x`
+/// and `2^i - 1` to the shifts), `t - (t >> 1) - … - (t >> (h - 1))` for
+/// `t = a >> (w - h)`, each term the plain shift `a >> (w - h + i)`; plus
+/// each lower bit `i` as `(a << (31 - i)) >> 31`. A shift costs the
+/// backend less than a masked bit. Z3's work on the count by shifts grows
+/// fast with `h`: the lemma does not decide at `h = w`, and the lift of
+/// is_pow2 takes 13M rlimit at `h = 8`, 53M at 12 and 57M at 16 (#356).
+/// The sum is at most `w`, below `2^w`, so it needs no mask.
 fn ctpop(a: &Expr, w: u32) -> Expr {
-    (0..w)
-        .map(|i| match i {
-            0 => bin(BinOp::And, a.clone(), lit(1)),
-            i => bin(BinOp::And, shift(ShiftOp::Right, a.clone(), i), lit(1)),
-        })
+    let low = w - w / 4;
+    let top = (low..w)
+        .map(|i| shift(ShiftOp::Right, a.clone(), i))
+        .reduce(|x, y| bin(BinOp::Sub, x, y));
+    let bits = (0..low).map(|i| shift(ShiftOp::Right, shift(ShiftOp::Left, a.clone(), 31 - i), 31));
+    top.into_iter()
+        .chain(bits)
         .reduce(|x, y| bin(BinOp::Add, x, y))
         .unwrap_or_else(|| lit(0))
 }
@@ -253,14 +300,11 @@ fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Exp
         (Intrinsic::Umax, _) => pick(Pred::Ugt),
         (Intrinsic::Smin, _) => pick(Pred::Slt),
         (Intrinsic::Smax, _) => pick(Pred::Sgt),
-        // 1 - 0, 0 - 0 or 0 - 1, masked: 1, 0 or all ones
-        (Intrinsic::Scmp, _) => fit(
-            bin(
-                BinOp::Sub,
-                icmp(Pred::Sgt, w, a, b),
-                icmp(Pred::Slt, w, a, b),
-            ),
-            w,
+        // 1 ^ 0, 0 ^ 0 or 0 ^ all ones (the two are never both set)
+        (Intrinsic::Scmp, _) => bin(
+            BinOp::Xor,
+            icmp(Pred::Sgt, w, a, b),
+            fit(bin(BinOp::Sub, lit(0), icmp(Pred::Slt, w, a, b)), w),
         ),
         _ => lit(0),
     }

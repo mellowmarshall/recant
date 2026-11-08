@@ -638,8 +638,9 @@ static SCMP_SWAPPED: Rule = Rule {
     pre: &[],
 };
 
-/// `llvm.ctpop` that counts the bits below the top one only (a near miss
-/// of the #212 rule).
+/// `llvm.ctpop` built at width `w - 1` (a near miss of the #212 rule):
+/// on a 32-bit word its shift count reaches bit `w - 1` too, which it
+/// counts twice (refuted at `0xd0000000`).
 static CTPOP_SHORT: Rule = Rule {
     name: "ctpop",
     form: Form::Expr(|w, _, x| {
@@ -651,8 +652,8 @@ static CTPOP_SHORT: Rule = Rule {
 
 /// With Z3 (#212): the `llvm.scmp` and `llvm.ctpop` lemmas of the suite's
 /// real instances (`sign_bth`, `cmp3`, `is_pow2`) are refuted for a rule
-/// with the operands swapped (the wrong sign) and for a count that drops
-/// the top bit; each real rule's lemma is proved.
+/// with the operands swapped (the wrong sign) and for a count built at
+/// one bit less; each real rule's lemma is proved.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn wrong_scmp_and_ctpop_rules_are_refuted() {

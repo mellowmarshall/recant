@@ -509,10 +509,10 @@ pub fn real_programs() -> Vec<Real> {
 }
 
 /// The linear regions the pass finds in the real programs.
-pub const LINEAR_REGIONS: usize = 359;
+pub const LINEAR_REGIONS: usize = 361;
 /// The candidate rewrites it makes of them (by slots, and PMH for the
 /// word-aligned ones).
-pub const CANDIDATES: usize = 511;
+pub const CANDIDATES: usize = 513;
 /// The rewrites it keeps (the module's cost drops).
 pub const KEPT: usize = 23;
 /// The real programs it changes.
@@ -526,9 +526,9 @@ pub const CONDITIONS: usize = 13;
 /// saturates (every update whose operand is not a value alone).
 pub const OPERANDS: usize = 745;
 /// The well-formed candidates it makes of them.
-pub const EGRAPH_CANDIDATES: usize = 93;
+pub const EGRAPH_CANDIDATES: usize = 89;
 /// The rewrites it keeps (the module's cost drops).
-pub const EGRAPH_KEPT: usize = 91;
+pub const EGRAPH_KEPT: usize = 87;
 /// The real programs it changes.
 pub const EGRAPH_CHANGED: usize = 12;
 /// How often saturation stops on the real programs' operands: saturated,
@@ -538,10 +538,10 @@ pub const STOPS: [usize; 4] = [737, 4, 0, 4];
 pub const PIPELINE_CHANGED: usize = 19;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [1141, 1138, 127_363, 37_074];
+pub const EGRAPH_COUNTS: [usize; 4] = [1141, 1138, 126_653, 36_388];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [1102, 37_023];
+pub const PIPELINE_COUNTS: [usize; 2] = [1102, 36_337];
 
 /// An accepted algorithm: its row, its LLVM function, lifted, compiled.
 pub struct Accepted {

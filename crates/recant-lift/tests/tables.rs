@@ -6,8 +6,6 @@
 //! the backend and the emulator, forward and backward, against the
 //! suite's golden model; and the near misses.
 
-extern crate alloc;
-
 #[allow(dead_code)] // the first fixture's helpers serve kernels.rs
 mod support;
 

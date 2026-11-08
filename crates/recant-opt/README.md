@@ -19,6 +19,7 @@ This file is the crate's documentation (the crate root includes it).
 |---|---|
 | `gf2` | Bit vectors and bit matrices over GF(2); 32 × 32 word maps (rotations) |
 | `linear` | The linear reading: which expressions and instructions are affine, and which maps they are |
+| `onebit` | Words that depend on one bit: the lifter's selects and bit tests, read under an entry contract |
 | `region` | The linear regions of a procedure, each with its map on its slots |
 | `synth` | Resynthesis: by slots (rotations allowed), and Patel–Markov–Hayes for word-aligned maps |
 | `emit` | Steps as R-MIR instructions; renaming the values the rest of the block reads |
@@ -58,6 +59,45 @@ region's start and `y` those at its end. The map is *word-aligned* when
 every 32 × 32 block of `M` is 0 or the identity; then it is an `n × n`
 matrix over GF(2) on whole words. A block whose tail passes a variable's
 value out of its place is left alone (the backend refuses it too).
+
+## Under an entry contract (issue #336)
+
+From every entry, a lifted program is not affine where it selects: the
+lifter writes `b ? x : y` as `y ^ b * (x ^ y)` in Bennett form (compute,
+copy out, uncompute), and with its ancillas free, `b` and `x ^ y` are
+free words, so the product is a 32 × 32 multiply. Under the lifter's own
+start store (each input below `2^width`, `out` and every ancilla 0),
+`b` is one bit and `x ^ y` the polynomial, and the step is affine.
+
+`pipeline::optimize_under(m, zero)` runs the e-graph pass as always, then
+the linear pass with `zero[s]`, the bits of variable `s` known to be 0
+when `main` starts (`region::find_under`). In `main`'s entry block a slot
+still at its head value reads those bits as 0 (`linear::Form::input_under`),
+the map keeps them in place (the identity, which is any value of a bit
+that is 0), the sampled check clears them in every start
+(`sample::agrees_under`), and the reading takes the **one-bit forms**
+(`onebit`): any operator on words that are constants or depend on one
+parity `s` of the inputs is the function of one bit
+`f0 ^ (s ? f0 ^ f1 : 0)`, computed by R-MIR's evaluator, so it is exact
+on every word; `e < 2^j` is read as `(e >> j) == 0`. This takes the
+select, the bit tests `!(x & 2^k == 0)` and `!!x`, `(0 - b) & k`, the
+sign extension `0 - (x >> 31)`, and the signed byte test
+`(x ^ 128) < 128` when `x < 256`.
+
+The rewrites are right on the starts that meet the contract only, so the
+`rewrite` certificate (every entry) cannot prove them; `recant ... --opt`
+never runs this. recant-core-model's `tests/lifted.rs` proves the
+optimized lifted program with the `lift` certificate, whose start store
+is the lifter's (`tier2_crc32_optimized_on_core_against_baseline_a`):
+the whole byte update of `kernels::crc32_byte` is one region of 109
+instructions on 57 slots, rewritten as one update of `out`, 1,164 PISA-T
+instructions to 288.
+
+**From every entry, the one-bit forms are not read yet**, though each is
+exact: they lengthen regions of other real programs (`ops_signed`'s sign
+extension, among others), whose regions and candidates recant-smt's
+tests pin and certify. Reading them from every entry waits on those
+tests (the follow-up of #336).
 
 ## Resynthesis
 
@@ -294,3 +334,9 @@ rotations by 0, 32 and more, and operators on constants.
    or two updates together; it removes an update only when the operand's
    word leaves the target as it is (`expressions.rc` has three such
    updates, for the tests).
+10. **One write per slot, under a contract.** crc32's byte map is
+    `crc' = (crc >> 8) ^ T(crc ^ byte)`, with `T` linear on 8 bits; by
+    slots writes `out` once, with `T`'s 23 diagonals once for `crc` and
+    once for `byte` (46 masked, shifted terms, 288 PISA-T instructions).
+    Folding `byte ^= crc & 255` first and undoing it after would read `T`
+    once (design point 1).

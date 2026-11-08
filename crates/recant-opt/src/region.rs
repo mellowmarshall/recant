@@ -12,7 +12,8 @@
 //! **Under an entry contract** ([`find_under`], issue #336): the caller
 //! may say which bits of each variable's word are 0 when the procedure
 //! starts (a lifted program's start store: each input below `2^width`,
-//! every other variable 0). In the entry block (a `begin` head), a slot
+//! every other variable 0). In the entry block (a `begin` head), the
+//! linear reading takes the one-bit forms (`crate::onebit`), and a slot
 //! whose word is still its head value reads those bits as 0, and its map
 //! keeps them in place (the identity on them, which is any value of a bit
 //! that is 0). The region's map is then its meaning on the starts that
@@ -74,6 +75,9 @@ struct Open {
     touched: Vec<bool>,
     /// The bits of each variable's start word known to be 0.
     zero: Vec<u32>,
+    /// Under an entry contract: the one-bit forms are read
+    /// (`crate::linear::expr_under`).
+    one_bit: bool,
 }
 
 impl Open {
@@ -132,6 +136,7 @@ fn in_block(k: usize, b: &Block, vars: usize, zero: &[u32]) -> Option<Vec<Region
                     _ => 0,
                 })
                 .collect(),
+            one_bit: !zero.is_empty(),
         });
         if step(&mut run, ins, &slot, n) {
             open = Some(run);
@@ -176,7 +181,7 @@ fn step(run: &mut Open, ins: &Instr, slot: &HashMap<Value, usize>, n: usize) -> 
         Instr::Update { op, src, e, .. } => {
             let s = slot[src];
             let Some(f) =
-                linear::expr(e, n, &read).and_then(|fe| linear::update(*op, &run.form(s, n), &fe))
+                linear::expr_under(e, n, &read, run.one_bit).and_then(|fe| linear::update(*op, &run.form(s, n), &fe))
             else {
                 return false;
             };

@@ -290,6 +290,7 @@ fn certificates(c: &Checked, p: &Compiled) -> Vec<Certificate> {
 
 #[test]
 fn its_certificates_build() {
+    let _budget = recant_meter::budget!();
     let m = module();
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);

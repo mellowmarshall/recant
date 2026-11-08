@@ -17,8 +17,17 @@ use crate::ngspice;
 pub const TRAN_ABSTOL: f64 = 1e-15;
 
 /// OpenMP threads of the transient runs (the tools' `spinit` sets 8, which
-/// ignores `OMP_NUM_THREADS`; the host is shared).
-pub const NGSPICE_THREADS: usize = 2;
+/// ignores `OMP_NUM_THREADS`). Measured on MSIGaming (i7-12700KF, 20
+/// threads; issue #326, 2026-11-07), one run alone, other agents' load
+/// 5–16: the 8-phase co-sim (10 MHz, random, 7 cycles) takes 4:16 at 2
+/// threads, 2:34 at 4, 3:06 at 8 and 6:19 at 16; the closed loop's cycle
+/// about 41 s, 20–26 s, 24 s and 53 s. Several runs at once: four 8-phase
+/// runs take 324 s at 4 threads and 363 s at 2; the eight block runs take
+/// 226 s at 4 threads (five at a time) and 206 s at 2 (all eight at once).
+/// Every count gives the same waveform, byte for byte. KLU (`option klu`)
+/// is not used: it stops the block, the 8-phase and the closed-loop decks
+/// with "timestep too small".
+pub const NGSPICE_THREADS: usize = 4;
 
 static SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -99,21 +108,7 @@ fn steered_once(
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    let deck = format!(
-        "{}.options abstol={TRAN_ABSTOL:e}\n{body}{}",
-        devices::header(tools, title, r.temp, r.vdd),
-        devices::control(
-            tools,
-            &format!(
-                "set num_threads={NGSPICE_THREADS}\nreset\nset wr_singlescale\nset wr_vecnames\n\
-option numdgt=12\n{}tran {tmax:e} {tstop:e} 0 {tmax:e}\n{}wrdata {} {}\n",
-                steer.0,
-                steer.1,
-                path.display(),
-                vectors.join(" ")
-            )
-        )
-    );
+    let deck = deck(tools, r, tmax, body, steer, &path, vectors);
     let out = ngspice::run(&tools.ngspice, &tools.lib_dir, &deck).map_err(|e| e.to_string());
     let text = std::fs::read_to_string(&path);
     let _ = std::fs::remove_file(&path);
@@ -126,6 +121,36 @@ option numdgt=12\n{}tran {tmax:e} {tstop:e} 0 {tmax:e}\n{}wrdata {} {}\n",
         ));
     }
     Ok((table, out))
+}
+
+/// The deck of one run of [`steered`] with largest step `tmax`, writing
+/// `vectors` to `wave`: the run settings ([`NGSPICE_THREADS`]) in its
+/// `.control` lines before `tran`.
+fn deck(
+    tools: &Tools,
+    r: &Run,
+    tmax: f64,
+    body: &str,
+    steer: (&str, &str),
+    wave: &std::path::Path,
+    vectors: &[String],
+) -> String {
+    format!(
+        "{}.options abstol={TRAN_ABSTOL:e}\n{body}{}",
+        devices::header(tools, r.title, r.temp, r.vdd),
+        devices::control(
+            tools,
+            &format!(
+                "set num_threads={NGSPICE_THREADS}\nreset\nset wr_singlescale\nset wr_vecnames\n\
+option numdgt=12\n{}tran {tmax:e} {:e} 0 {tmax:e}\n{}wrdata {} {}\n",
+                steer.0,
+                r.tstop,
+                steer.1,
+                wave.display(),
+                vectors.join(" ")
+            )
+        )
+    )
 }
 
 /// A column of `t`, or an error naming it.
@@ -141,4 +166,66 @@ pub fn source_flow(t: &Table, name: &str, node: &str, t0: f64, t1: f64) -> Resul
     let time = col(t, "time")?;
     let v = col(t, &format!("v({node})"))?;
     Ok(energy::integrate(time, v, i, -1.0, t0, t1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The run settings reach the deck: the threads before `reset` and
+    /// `tran`, the steering around `tran`, the waveform written last.
+    #[test]
+    fn the_run_settings_reach_the_deck() {
+        let tools = Tools {
+            ngspice: "ngspice".into(),
+            lib_dir: "lib".into(),
+            osdi: "b.osdi".into(),
+            models: "m.lib".into(),
+        };
+        let r = Run {
+            title: "t",
+            temp: 25.0,
+            vdd: 0.7,
+            tstop: 1e-6,
+            tmax: 2e-9,
+        };
+        let steer = ("stop when time = 1e-7\n", "resume\n");
+        let v = ["v(a)".to_string()];
+        let d = deck(&tools, &r, 1e-9, "R1 a 0 1\n", steer, "w.txt".as_ref(), &v);
+        assert!(d.contains(".options abstol=1e-15\nR1 a 0 1\n.control\npre_osdi b.osdi\n"));
+        let lines: Vec<&str> = d.lines().collect();
+        let at = |p: &str| {
+            lines
+                .iter()
+                .position(|l| l.starts_with(p))
+                .unwrap_or_else(|| panic!("no {p}"))
+        };
+        assert_eq!(
+            lines[at("set num_threads")],
+            format!("set num_threads={NGSPICE_THREADS}")
+        );
+        assert!(at("set num_threads") < at("reset") && at("reset") < at("tran "));
+        assert_eq!(lines[at("tran ")], "tran 1e-9 1e-6 0 1e-9");
+        assert!(at("stop when") < at("tran ") && at("tran ") < at("resume"));
+        assert_eq!(lines[at("wrdata")], "wrdata w.txt v(a)");
+        assert!(at("resume") < at("wrdata"));
+        // the transient path ([`transient`]) steers nothing: the same
+        // settings, `tran` right after them
+        let d = deck(
+            &tools,
+            &r,
+            1e-9,
+            "R1 a 0 1\n",
+            ("", ""),
+            "w.txt".as_ref(),
+            &v,
+        );
+        let c = &d[d.find(".control\n").expect("control")..];
+        let want = format!(
+            ".control\npre_osdi b.osdi\nset num_threads={NGSPICE_THREADS}\nreset\n\
+set wr_singlescale\nset wr_vecnames\noption numdgt=12\ntran 1e-9 1e-6 0 1e-9\n\
+wrdata w.txt v(a)\n.endc\n.end\n"
+        );
+        assert_eq!(c, want);
+    }
 }

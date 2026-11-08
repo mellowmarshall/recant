@@ -2,18 +2,20 @@
 //! at a pick shares ([`Ctx`]), the block on the target wave, the
 //! co-simulation decks run with their banked rails (open loop or with the
 //! controller in the loop, [`crate::bank_loop`]), all through the run store
-//! ([`crate::bank_cosim_wire`]): each batch stored as it ends, the analysis
+//! ([`crate::bank_cosim_wire`]) by the scheduler
+//! ([`crate::bank_cosim_sched`]): each run stored as it ends, the analysis
 //! run on what the store holds.
 
 use crate::bank::Design;
 use crate::bank_cosim::{self as bc, BlockCycle, Drive, Pattern, Split};
 use crate::bank_cosim_deck::{self as deck, Rail};
 use crate::bank_cosim_run::{BLOCK_WAVES, design};
+use crate::bank_cosim_sched as sched;
+pub(crate) use crate::bank_cosim_sched::{Job, through};
 use crate::bank_cosim_wire as wire;
 use crate::bank_loop::{self, Gains};
 use crate::bank_trace::Stage;
 use crate::clocks::{TICKS, Timing};
-use crate::energy::Table;
 use crate::lal2_chain::Wiring;
 use crate::lal2_chain_jobs::wiring;
 use crate::lal2_chain_run::{self as cr, Outcome};
@@ -24,7 +26,6 @@ use crate::s2lal_checks;
 use crate::s2lal_sweep::Bench;
 use crate::s2lal_tran::{Run, steered, transient};
 use crate::vdd_flavor::{self as vf, Cond};
-use crate::vdd_flavor_runs::WORKERS;
 use std::path::Path;
 
 /// The block on the target wave.
@@ -40,62 +41,6 @@ pub struct Block {
     pub rails: Vec<Vec<BlockCycle>>,
 }
 
-/// One run: its store key, its chain's checked units, the waveform
-/// columns the analysis reads, the run.
-pub(crate) struct Job<'a> {
-    pub(crate) key: String,
-    pub(crate) names: Vec<String>,
-    pub(crate) cols: Vec<String>,
-    pub(crate) run: Box<dyn FnOnce() -> Result<(Outcome, Table), String> + Send + 'a>,
-}
-
-/// Run `jobs` through the run store `dir`, [`WORKERS`] at a time, each
-/// batch stored as it ends: a stopped test resumes from there. The
-/// analysis runs on what comes back, stored or new.
-pub(crate) fn through(dir: &Path, jobs: Vec<Job<'_>>) -> Result<Vec<(Outcome, Table)>, String> {
-    let mut out = Vec::new();
-    let mut todo = Vec::new();
-    for (i, j) in jobs.into_iter().enumerate() {
-        let path = dir.join(format!("{}.bin", j.key));
-        // a stored run without every column this job reads is a miss
-        let hit = wire::load(&path, &j.names)
-            .filter(|(_, tab)| j.cols.iter().all(|c| tab.contains_key(c)));
-        if hit.is_none() {
-            todo.push((i, path, j.cols, j.names, j.run));
-        }
-        out.push(hit);
-    }
-    let mut todo = todo.into_iter();
-    loop {
-        let batch: Vec<_> = todo.by_ref().take(WORKERS).collect();
-        if batch.is_empty() {
-            break;
-        }
-        let (meta, runs): (Vec<_>, Vec<_>) = batch
-            .into_iter()
-            .map(|(i, p, c, n, r)| ((i, p, c, n), r))
-            .unzip();
-        let done: Vec<Result<(Outcome, Table), String>> = std::thread::scope(|s| {
-            let hs: Vec<_> = runs
-                .into_iter()
-                .map(|f| s.spawn(recant_meter::carry(f)))
-                .collect();
-            hs.into_iter()
-                .map(|h| h.join().expect("a run thread"))
-                .collect()
-        });
-        for ((i, path, cols, names), r) in meta.into_iter().zip(done) {
-            let (o, tab) = r?;
-            let bytes = wire::encode(&o, &tab, &cols)?;
-            wire::save(&path, &bytes)?;
-            // the analysis reads what the store holds, new or stored, so a
-            // drive built from it (and the deck it goes into) is the same
-            out[i] = wire::decode(&bytes, &names);
-        }
-    }
-    Ok(out.into_iter().map(|x| x.expect("every job ran")).collect())
-}
-
 /// The block job of pattern `p`.
 pub(crate) fn block_job<'a>(b: &'a Bench, t: &'a Timing, w: &'a Wiring, p: Pattern) -> Job<'a> {
     let chain = px::chain(&p.waves(BLOCK_WAVES));
@@ -103,6 +48,7 @@ pub(crate) fn block_job<'a>(b: &'a Bench, t: &'a Timing, w: &'a Wiring, p: Patte
     Job {
         key: wire::key("block", p.name(), &body),
         names: cr::unit_names(&chain),
+        bytes: sched::block_peak(chain.waves()),
         cols: std::iter::once("time".to_string())
             .chain((0..TICKS).flat_map(|p| [format!("v(ph{p})"), format!("i(vph{p})")]))
             .collect(),
@@ -197,6 +143,7 @@ pub(crate) fn cosim_job<'a>(
         key: wire::key("cosim", &format!("{} {tag} {waves}", p.name()), &all),
         names: cr::unit_names(&chain),
         cols: cols.iter().chain(&est).cloned().collect(),
+        bytes: sched::cosim_peak(rails.len(), n),
         run: Box::new(move || {
             let built = chain.build(pair, Some(w));
             let mut v = cr::vectors(&chain, t, &built.taps);

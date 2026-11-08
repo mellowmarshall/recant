@@ -11,6 +11,7 @@ use recant_spice::bank::Design;
 use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_cosim_run::{COSIM_WAVES, Eta, measure};
+use recant_spice::bank_cosim_sched as sched;
 use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
 use recant_spice::bank_loop::GAINS;
 use recant_spice::bank_loop_run::{self as lr, Looped, estimate_error};
@@ -156,13 +157,30 @@ fn drift(d: &Design, c: &[bc::CoCycle]) -> Vec<(usize, f64, f64)> {
 /// that cycle's own wave.
 fn run(runs: &[(Pattern, usize)]) -> (Design, Vec<Looped>) {
     let cx = Ctx::new(&asap7::tools_dir(), STORE.as_ref(), 0).unwrap();
-    let blocks = cx.blocks(STORE.as_ref()).unwrap();
-    let looped = lr::measure(&cx, STORE.as_ref(), &blocks, runs, GAINS).unwrap();
     // the open-loop one-phase co-sims of tests/bank_cosim.rs, for the
-    // controller budget
+    // controller budget, run with the closed loop (the runs share the
+    // co-simulation's ngspice pool)
     let opened = [Pattern::Zeros, Pattern::Random];
     let cosims: Vec<(Pattern, bool)> = opened.iter().map(|&p| (p, false)).collect();
-    let open = measure(&asap7::tools_dir(), STORE.as_ref(), 0, &cosims, COSIM_WAVES).unwrap();
+    // the runs this test makes (the other test in this process makes its own)
+    let ledger = sched::Ledger::default();
+    let (looped, open) = std::thread::scope(|s| {
+        let open = s.spawn(recant_meter::carry(|| {
+            sched::recording(&ledger, || {
+                measure(&asap7::tools_dir(), STORE.as_ref(), 0, &cosims, COSIM_WAVES)
+            })
+        }));
+        let (blocks, looped) = sched::recording(&ledger, || {
+            let blocks = cx.blocks(STORE.as_ref()).unwrap();
+            let looped = lr::measure(&cx, STORE.as_ref(), &blocks, runs, GAINS);
+            (blocks, looped)
+        });
+        drop(blocks);
+        (
+            looped.unwrap(),
+            open.join().expect("the open loop").unwrap(),
+        )
+    });
     let d = cx.design;
     for r in &looped {
         let o = open.cosims.iter().find(|c| c.pattern == r.pattern);
@@ -187,6 +205,20 @@ fn run(runs: &[(Pattern, usize)]) -> (Design, Vec<Looped>) {
             "{name}: updates after cycles {measured:?}"
         );
     }
+    // every run this test made stays within the peak memory it was
+    // admitted by, and above half of it (else the measurement, or the
+    // estimate, is off)
+    let (peaks, bad) = sched::check(&ledger);
+    for p in peaks {
+        let mib = |b: u64| b as f64 / (1 << 20) as f64;
+        eprintln!(
+            "    peak {}: {:.0} MiB of {:.0} MiB",
+            p.key,
+            mib(p.measured),
+            mib(p.estimate)
+        );
+    }
+    assert!(bad.is_empty(), "{bad:?}");
     (d, looped)
 }
 

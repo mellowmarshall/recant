@@ -113,34 +113,14 @@ impl Memory {
 }
 
 /// Declare the data memory [`DATA`] for `f`, when a load of `f` reads at a
-/// run-time index: the premises, each table's words at its base, named
-/// `pre_table_<array>`, and each word of a narrower array (of width `w`
-/// below 32, not a table) that a run-time load reads below `2^w`, named
-/// `pre_narrow_<array>`: the layout puts each element zero-extended in its
-/// data word, so the word a load reads is its element (#368).
+/// run-time index: the premises, each narrow array's words (#368,
+/// [`narrow`]) and each table's words at its base, named
+/// `pre_table_<array>`.
 pub fn declare(s: &mut Script, f: &crate::llvm_ir::Func) -> Option<Vec<(String, String)>> {
     let m = f.memory.as_ref().filter(|m| m.indexed)?;
     s.declare(DATA, Sort::Mem);
-    let mut pre = Vec::new();
-    let read: Vec<usize> = f
-        .blocks
-        .iter()
-        .flat_map(|b| &b.insts)
-        .filter_map(|i| match i.kind {
-            Kind::Load { array, .. } => Some(array),
-            _ => None,
-        })
-        .collect();
+    let mut pre = narrow(f, DATA);
     for (k, a) in m.arrays.iter().enumerate() {
-        if a.width < 32 && a.init.is_none() && read.contains(&k) {
-            let below = (0..a.bytes / (a.width / 8)).map(|i| {
-                let addr = lit(32, u64::from(a.base + i));
-                let word = app("select", &[DATA, &addr]);
-                app("bvult", &[&word, &lit(32, 1 << a.width)])
-            });
-            let below: Vec<String> = below.collect();
-            pre.push((format!("pre_narrow_{k}"), crate::smtlib::and(&below)));
-        }
         let Some(ws) = &a.init else { continue };
         let at = ws.iter().enumerate().map(|(i, w)| {
             let addr = lit(32, u64::from(a.base) + i as u64);
@@ -152,6 +132,42 @@ pub fn declare(s: &mut Script, f: &crate::llvm_ir::Func) -> Option<Vec<(String, 
         ));
     }
     Some(pre)
+}
+
+/// The caller's precondition on a narrow array read at a run-time index
+/// (#368): each word of an array of width `w` below 32, not a table, that
+/// a run-time load of `f` reads is below `2^w` in the data memory `mem`,
+/// named `pre_narrow_<array>`. The layout puts each element zero-extended
+/// in its data word, so the word a load reads is its element; the caller
+/// (the loader, for its arguments) must keep that layout. `lift-mem`
+/// states it beside `pre_word_*` (`crate::lift_mem`), and the `lift` and
+/// `lift-sim` certificates assume it ([`declare`]).
+pub fn narrow(f: &crate::llvm_ir::Func, mem: &str) -> Vec<(String, String)> {
+    let Some(m) = f.memory.as_ref().filter(|m| m.indexed) else {
+        return Vec::new();
+    };
+    let read: Vec<usize> = f
+        .blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .filter_map(|i| match i.kind {
+            Kind::Load { array, .. } => Some(array),
+            _ => None,
+        })
+        .collect();
+    let mut pre = Vec::new();
+    for (k, a) in m.arrays.iter().enumerate() {
+        if a.width < 32 && a.init.is_none() && read.contains(&k) {
+            let below = (0..a.bytes / (a.width / 8)).map(|i| {
+                let addr = lit(32, u64::from(a.base + i));
+                let word = app("select", &[mem, &addr]);
+                app("bvult", &[&word, &lit(32, 1 << a.width)])
+            });
+            let below: Vec<String> = below.collect();
+            pre.push((format!("pre_narrow_{k}"), crate::smtlib::and(&below)));
+        }
+    }
+    pre
 }
 
 impl Memory {

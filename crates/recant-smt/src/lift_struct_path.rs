@@ -82,8 +82,12 @@ impl St<'_> {
             Loc::Pure(b, i) => {
                 let i = &self.f.blocks[*b].insts[*i];
                 let m = lift_rules::matched(i).map_err(|e| format!("`%{n}`: {e}"))?;
-                let Template::Expr(e) = &m.template else {
-                    return Err(format!("`%{n}`: a division in a loop"));
+                let e = match &m.template {
+                    Template::Expr(e) => e,
+                    Template::Load(_) => {
+                        return Err(format!("`%{n}`: a run-time load in an in-place loop"));
+                    }
+                    _ => return Err(format!("`%{n}`: a division in a loop")),
                 };
                 let map = self.operands(p, &m)?;
                 Ok(lift_rules::subst(e, &|x| map.get(x).cloned()))

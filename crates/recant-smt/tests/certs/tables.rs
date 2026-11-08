@@ -14,11 +14,14 @@ use crate::support::tables_ir::{
 };
 use crate::support::{arrays_ir, demangled, prove, z3};
 use recant_lift::Lifted;
-use recant_smt::cert::{Certificate, LiftError, Outcome};
+use recant_lift::ops;
+use recant_smt::cert::{Certificate, Claim, LiftError, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
+use recant_smt::llvm_mem;
+use recant_smt::smtlib::{Script, Sort};
 use recant_smt::{lift_mem, lift_struct, sim_lift};
-use recant_syntax::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
+use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, Stmt, StmtKind};
 
 /// The checker's reading and the lifted program of `path` in `text`
 /// (a Rust path of the fixture, or a symbol).
@@ -335,6 +338,18 @@ fn near_misses_of_the_scalar_certificates_are_refuted() {
         other => panic!("exch: {other:?}"),
     }
     let out = m7.program.vars[m7.outputs[0]].text.clone();
+    // the address reads the output: 0 in the compute half, so it reads
+    // the right word, but `r` in the uncompute half, so its ancilla is not
+    // cleared (`m[x + r]`): refused at the split, refuted by `lift`
+    let plus_out = readdressed(&m7, false, |e| {
+        *e = ops::bin(BinOp::Add, e.clone(), ops::var(&out));
+    });
+    assert_ne!(plus_out.module, m7.module, "the address changed");
+    match sim_lift::lift(&g7, &plus_out, "x + out") {
+        Err(LiftError::Refused(e)) => assert!(e.contains("outside its copy"), "{e}"),
+        other => panic!("x + out: {other:?}"),
+    }
+    refuted(&lift(&g7, &plus_out, "x + out"), "lift x + out");
     let into_out = remem(&m7, |_, x| *x = out.clone());
     assert!(lift_struct::check(&g7, &into_out).is_err());
     match sim_lift::lift(&g7, &into_out, "out") {
@@ -405,4 +420,92 @@ fn narrow_and_offset_loads_are_certified() {
         .iter()
         .find(|c| c.name == "lift-rule load bound");
     refuted(bound.expect("a bound lemma"), "the bound lemma past");
+}
+
+/// `t[(i +nuw j) & 7] ^ u[0]`: the index is poison when `i + j` wraps.
+fn poison_ir() -> String {
+    "define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i, i32 noundef %j) {\nstart:\n  %y = load i32, ptr %u, align 4\n  %s = add nuw i32 %i, %j\n  %m = and i32 %s, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %r = xor i32 %x, %y\n  ret i32 %r\n}\n".into()
+}
+
+/// A load at a poison index (#368 review): the structural lemmas prove it
+/// (a load at a poison index is undefined behaviour, a precondition of
+/// that reading), while `lift` and `lift-sim` refute it by the poison half
+/// of their `oob` claim (the index wraps when `i + j` does).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_poison_index_is_refuted_by_the_whole_run_certificates() {
+    let (f, l) = both_in(&poison_ir(), "f");
+    let z3 = z3();
+    let found = lift_struct::check(&f, &l).expect("the structure holds");
+    for c in &found.lemmas {
+        let v = prove(&z3, c).expect("ran");
+        assert!(
+            matches!(v.outcome, Outcome::Proved),
+            "{}: {:?}",
+            c.name,
+            v.outcome
+        );
+    }
+    refuted(&lift(&f, &l, "poison index"), "lift at a poison index");
+    let sim = sim_lift::lift(&f, &l, "poison index").expect("lift-sim");
+    refuted(&sim, "lift-sim at a poison index");
+}
+
+/// A check of the premises `pre` with the last byte word of `t` (data word
+/// 31) equal to `word`: when `allowed`, it is proved when the premises with
+/// that word are satisfiable; else, when no memory meeting them has it.
+fn word_check(pre: &[(String, String)], word: u32, allowed: bool) -> Certificate {
+    let mut s = Script::new();
+    s.declare(llvm_mem::DATA, Sort::Mem);
+    let w = s.declare("w", Sort::Bv(32));
+    s.assert(&format!("(= w (select {} (_ bv31 32)))", llvm_mem::DATA));
+    for (n, t) in pre {
+        s.assert_named(n, t);
+    }
+    let at = format!("(= w (_ bv{word} 32))");
+    if allowed {
+        s.assert(&at);
+    }
+    let premises = s.clone();
+    s.assert(if allowed { "false" } else { &at });
+    Certificate {
+        claim: Claim::LiftMem,
+        name: format!("narrow premise at {word}"),
+        query: format!(
+            "{}(check-sat)\n(reset)\n{}(check-sat)\n",
+            premises.text(),
+            s.text()
+        ),
+        inputs: vec![w],
+        lemmas: Vec::new(),
+        refine: None,
+    }
+}
+
+/// The narrow premise (#368 review) bounds each word of a narrow array
+/// read at a run-time index at exactly `2^w`: a byte array's word may be
+/// 255 (the premises with it are satisfiable), and may not be 256. The
+/// same premise is in `lift-mem`'s premises and claim text, beside
+/// `pre_word_*`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn the_narrow_premise_is_the_layout_bound() {
+    let (f, l) = both_in(&narrow_ir("i8", "i8", 1, 15), "f");
+    let pre = llvm_mem::narrow(&f, llvm_mem::DATA);
+    assert_eq!(pre.len(), 1);
+    let z3 = z3();
+    // 255 allowed: the premises with it are sat (the check's `false` is unsat)
+    let v = prove(&z3, &word_check(&pre, 255, true)).expect("ran");
+    assert!(matches!(v.outcome, Outcome::Proved), "255: {:?}", v.outcome);
+    // 256 not allowed
+    let v = prove(&z3, &word_check(&pre, 256, false)).expect("ran");
+    assert!(matches!(v.outcome, Outcome::Proved), "256: {:?}", v.outcome);
+    let c = lift_mem::wrapper(&f, &l, "narrow").expect("lift-mem");
+    assert!(c.query.contains("pre_narrow_0") && c.query.contains("pre_narrow_, the caller's"));
+    let v = prove(&z3, &c).expect("ran");
+    assert!(
+        matches!(v.outcome, Outcome::Proved),
+        "lift-mem: {:?}",
+        v.outcome
+    );
 }

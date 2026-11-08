@@ -76,13 +76,26 @@ R-MIR module, the store layout and the costs.
   once, stores are in the block that returns, and no load of a word
   follows its store. The touched words are then inputs and the stored
   words results of a scalar function (below, The data memory).
+- Run-time loads (#361, #368): a `load iN` through `getelementptr T, ptr
+  %q, i64 (zext iK %x)`, `%q` at a constant byte offset into an array the
+  function never stores (a read-only parameter, or a constant global
+  table, `table`), `T` a step of `N / 8` bytes (`i8`, `[2 x i8]`, `[4 x
+  i8]`). The lifter bounds `%x` on its form (below `2^K`, at most `C`
+  for `and %y, C`, at most `(2^K - 1) >> C` for `lshr %y, C`) and needs
+  the bound below the words left from the element `k` the pointer steps
+  from; the load is `Op::Load`, emitted `v ^= m[base + k + x]` (MXOR).
+  The certificates prove the bound again on the checker's reading.
 - Anything else is `Error::Unsupported` naming the construct and its line:
-  a load or store at a run-time index (`a run-time index into an array`),
-  past an array, at an offset of 2^32 bytes or more, or of two widths in
-  one array, a store outside the block that returns (a panic block's
-  included), a word loaded twice, a load of a word after its store, any
-  other pointer parameter (refused before the body is read),
-  `alloca`, globals, any other call, any float instruction or type, `i64`
+  a store at a run-time index, a run-time index the lifter cannot bound
+  below the words left (`a run-time index into an array`), a step that is
+  not the load's width, a run-time index into an array the function
+  stores, a store into a constant global, a global that is not `constant`
+  or whose initializer is not definitive, an access past an array, at an
+  offset of 2^32 bytes or more, or of two widths in one array, a store
+  outside the block that returns (a panic block's included), a word
+  loaded twice, a load of a word after its store, any other pointer
+  parameter (refused before the body is read), `alloca`, any other
+  call, any float instruction or type, `i64`
   and wider, `switch`, `invoke`, `unreachable` but after a `noreturn`
   call.
 
@@ -439,9 +452,13 @@ The owner did not decide these. The choices below can be reversed.
 7. **One output.** A function returns one word, so the four-word quarter
    round has four wrappers; multi-word results (an `sret` buffer) need
    memory.
-8. **Arrays by constant index only (#360).** A load at a run-time index
-   (a table lookup, `t[i & 7]`) is refused: as MXOR on the data memory
-   inside the compute half it would need the scalar certificates to
-   model the memory. Globals and `alloca`s are refused too (rustc's SROA
-   removes the `alloca`s at `-C opt-level=1`; a constant table would need
-   the data memory loaded before the run).
+8. **Arrays: loads at a run-time index, stores at constant ones (#360,
+   #361, #368).** Loads at a run-time index the lifter can bound (a table
+   lookup, `t[i & 7]`, a byte table, a load from a constant offset) are
+   MXOR on the data memory, and the scalar certificates model the memory
+   for them; constant global tables are in the start memory. A store at a
+   run-time index, a store outside the block that returns, a load after a
+   store of the same word, a run-time load in an in-place loop, and
+   `alloca` arrays are refused (#387: the design for run-time stores is
+   two exchanges and a history word per store; `alloca`s that survive
+   SROA are written at run-time indexes, so they wait for those stores).

@@ -8,10 +8,14 @@
 //! and the words it stores, and the wrapped program, whose `main` is
 //! `call load_words; C'; call store_words`. The scalar program is
 //! certified against the checker's scalar reading of the function (the
-//! `lift`, `lift-sim` and structural certificates, unchanged: they
-//! encode words alone and refuse a memory instruction, so a scalar
-//! program they prove has none, and runs leave the data memory as they
-//! find it). This certificate proves the rest:
+//! `lift`, `lift-sim` and structural certificates). Without a run-time
+//! load they encode words alone and refuse a memory instruction, so a
+//! scalar program they prove has none, and runs leave the data memory as
+//! they find it; with one, the scalar program reads the memory by MXOR
+//! only (below), and each of them shows it ends with the memory it found
+//! (`lift` by its claim, `lift-sim` by its no-`EXCH` rule, the structural
+//! check because no rule's statement is an `EXCH`). This certificate
+//! proves the rest:
 //!
 //! - **The layout** (checked here, no solver): the lifter's arrays
 //!   (parameter, bytes, width, base) and touched words (array, element,
@@ -59,6 +63,17 @@
 //! precondition of the wrapped program's run: the data memory holds each
 //! table's words at its base, and the run leaves them there.
 //!
+//! **Narrow arrays at a run-time index (#368).** A run-time load of an
+//! array of width `w` below 32 reads its whole data word, so the `lift`
+//! and `lift-sim` certificates assume that every word of such an array
+//! (not only the touched ones) is below `2^w`: `pre_narrow_<array>`
+//! ([`crate::llvm_mem::narrow`]). Nothing in the program makes it true:
+//! it is the caller's precondition, as `pre_word_*` is for the touched
+//! words, and this certificate states it beside them in its premises and
+//! its claim. So the composition stands under it too: the wrapped
+//! program's run starts from a data memory whose narrow arrays hold their
+//! elements zero-extended.
+//!
 //! **Poison.** Where an LLVM result word is poison the scalar
 //! certificates waive it, so `r_j` is any word: `store_words` may then
 //! write a word of `2^w` or more into a narrow element's data word. The
@@ -75,6 +90,10 @@ use recant_lift::wrap::{LOAD, STORE};
 use recant_mir::ir::Dir;
 use recant_syntax::ast::StmtKind;
 use recant_syntax::check::MAIN;
+
+/// The claim's added part for a narrow array read at a run-time index
+/// (the module documentation, Run-time loads and tables).
+const NARROW_CLAIM: &str = "; from any data memory whose words of a narrow array read at a run-time index are below 2^w (pre_narrow_, the caller's zero-extended elements, beside pre_word_), the precondition the lift and lift-sim certificates assume";
 
 /// The claim, for the query's comment.
 const CLAIM: &str = "load_words moves each touched word M[a_k] into its input variable (each stored word's data word left 0, every other variable and data word unchanged), and store_words, from the end the scalar program's contract gives, moves each stored result r_j to its data word (its output variable left 0, every other variable and data word unchanged); neither stops";
@@ -174,8 +193,16 @@ pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftErro
     let scalars = f.params.len() - m.words.len();
     let rets = f.rets.len() - m.words.iter().filter(|x| x.stored).count();
     let mut s = Script::new();
+    // the narrow premise's sentence only where it is made: the comment is
+    // part of the query text, so every other query stays as it was
+    let array = "m";
+    let narrow = crate::llvm_mem::narrow(f, array);
+    let narrow_claim = match narrow.is_empty() {
+        true => "",
+        false => NARROW_CLAIM,
+    };
     s.comment(&format!(
-        "recant-smt lift-mem certificate: {name}\nclaim: {CLAIM}\nthe first check-sat (the premises) must be sat, the second unsat"
+        "recant-smt lift-mem certificate: {name}\nclaim: {CLAIM}{narrow_claim}\nthe first check-sat (the premises) must be sat, the second unsat"
     ));
     let mut inputs = Vec::new();
     let mut start = Vec::new();
@@ -185,7 +212,7 @@ pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftErro
         inputs.push(x);
     }
     start.resize(vars, lit(32, 0));
-    let array = s.declare("m", Sort::Mem);
+    let array = s.declare(array, Sort::Mem);
     let size = lit(32, u64::from(m.msize));
     let at = |x: &crate::llvm_mem::Word| lit(32, u64::from(m.address(x)));
     let sel = |a: &str, x: &crate::llvm_mem::Word| app("select", &[a, &at(x)]);
@@ -207,6 +234,7 @@ pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftErro
             ));
         }
     }
+    pre.extend(narrow);
     let encoded = |e: rmir::EncodeError| refused(e.to_string());
     let live = vec![machine::live(); vars];
     let begin = Start {

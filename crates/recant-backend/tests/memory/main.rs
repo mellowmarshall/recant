@@ -17,7 +17,7 @@ use recant_backend::regs::Home;
 use recant_backend::{Compiled, compile_mem};
 use recant_emu::check::check;
 use recant_emu::machine::{Dir as EmuDir, Machine, NULL_ZERO, PEAK, Trap};
-use recant_mir::interp::{State, Stop, run_state};
+use recant_mir::interp::{Before, State, Stop, run_before_stop};
 use recant_mir::ir::{Dir, Module};
 use recant_mir::wf::Checked;
 use recant_mir::{lower::lower, wf};
@@ -83,7 +83,9 @@ impl Built<'_> {
     /// with the trap it stopped on. No access may pass `msize` outside a
     /// trap stub ([`effect::Trace`]), and at an `SMem` or `SParked` stop
     /// the statement must not have done its access ([`effect::untouched`]).
-    fn emulate(&self, s: &State, dir: Dir) -> (Got, Trap) {
+    /// At every stop, the variables the stopping statement does not write
+    /// are R-MIR's before it (`kept`, [`effect::kept`]).
+    fn emulate(&self, s: &State, dir: Dir, kept: Option<&Before>) -> (Got, Trap) {
         let m = self.machine(s, emu(dir));
         let mut last = None;
         let mut before = effect::Before::new(&self.p);
@@ -112,10 +114,18 @@ impl Built<'_> {
                 };
                 (Got::Done(self.p.store(&m), self.p.parks(&m)), t)
             }
-            Outcome::Assert(_) => (Got::Stop(Stop::Assert), Trap::TCome),
+            Outcome::Assert(m) => {
+                if let Some(k) = kept {
+                    effect::kept(&self.p, k, &m, name);
+                }
+                (Got::Stop(Stop::Assert), Trap::TCome)
+            }
             Outcome::Trap(t, m) => match self.p.core_stop(t, &m) {
                 Some(why) => {
                     effect::untouched(&self.p, why, before.machine.as_ref(), &m, name);
+                    if let Some(k) = kept {
+                        effect::kept(&self.p, k, &m, name);
+                    }
                     (Got::Stop(why), t)
                 }
                 None => panic!("{name}: trap {t:?} stands for no core stop\n{}", self.p.asm),
@@ -128,13 +138,13 @@ impl Built<'_> {
     /// emulator's run retraces step for step back to its start (or to a
     /// horizon it passed). Gives R-MIR's outcome.
     fn agrees(&self, s: &State, dir: Dir) -> Result<State, Stop> {
-        let mir = run_state(&self.c, dir, GENEROUS, GENEROUS, s.clone());
-        let want = match &mir {
-            Ok(end) => Got::Done(end.words(), end.parks()),
-            Err(why) => Got::Stop(*why),
+        let mir = run_before_stop(&self.c, dir, GENEROUS, GENEROUS, s.clone());
+        let (want, kept) = match &mir {
+            Ok(end) => (Got::Done(end.words(), end.parks()), None),
+            Err((why, b)) => (Got::Stop(*why), Some(b)),
         };
         assert_ne!(want, Got::Stop(Stop::Fuel), "{}: SFuel", self.name);
-        let (got, trap) = self.emulate(s, dir);
+        let (got, trap) = self.emulate(s, dir, kept);
         assert_eq!(
             got,
             want,
@@ -145,7 +155,7 @@ impl Built<'_> {
             self.p.asm
         );
         self.retraces(s, dir, trap);
-        mir
+        mir.map_err(|(why, _)| why)
     }
 
     /// recant_emu's check: the run stops with `trap` and its back run

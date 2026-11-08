@@ -63,7 +63,7 @@ fn each_core_stop_is_its_pisa_t_trap_both_ways() {
         let b = build(&format!("row {k}"), &m, r.msize);
         let s = State::flat(m.vars.len(), r.start).expect("a store");
         assert_eq!(b.agrees(&s, r.dir), Err(r.stop), "row {k}");
-        let (got, trap) = b.emulate(&s, r.dir);
+        let (got, trap) = b.emulate(&s, r.dir, None);
         assert_eq!(got, super::Got::Stop(r.stop), "row {k}");
         let dir = ["forward", "backward"][r.dir as usize];
         table.insert((r.stop.name(), dir), trap);
@@ -96,7 +96,7 @@ fn a_backward_step_onto_a_parked_burn_stops_at_the_horizon() {
     // inverse of the burn
     assert_eq!(b.agrees(&s, Dir::Forward), Err(Stop::Parked));
     assert_eq!(b.agrees(&s, Dir::Backward), Err(Stop::Horizon));
-    let (_, trap) = b.emulate(&s, Dir::Backward);
+    let (_, trap) = b.emulate(&s, Dir::Backward, None);
     assert_eq!(trap, Trap::THorizon);
     assert!(b.p.asm.contains("BURN r1\n    BURN r4\n"), "{}", b.p.asm);
 }
@@ -162,4 +162,41 @@ fn a_parked_variable_that_code_would_not_name_still_stops() {
         assert_eq!(b.agrees(&s, dir), Err(Stop::Parked), "case {k}");
         assert!(b.p.asm.contains(", 0\n"), "case {k}: {}", b.p.asm);
     }
+}
+
+/// Code moved across a statement that always stops: `a += 1` moved above
+/// `wake b` (b is live, so the wake stops with `SParked`) gives the same
+/// stop, but `a` at the stop is not R-MIR's before the wake. The effect
+/// check sees it ([`super::effect::kept`]); the real code passes.
+#[test]
+fn code_moved_above_a_stop_is_seen_at_the_stop() {
+    let src = "a b\nprocedure main\n  wake b;\n  a += 1";
+    let m = module("moved", src);
+    let b = build("moved", &m, 0);
+    let s = State::flat(2, &[3, 4]).expect("a store");
+    assert_eq!(b.agrees(&s, Dir::Forward), Err(Stop::Parked));
+    let asm = b.p.asm.replace("    WAKE r2\n", "    @W\n");
+    let asm = asm
+        .replace("    ADDI r1, 1\n", "    WAKE r2\n")
+        .replace("    @W\n", "    ADDI r1, 1\n");
+    assert_ne!(asm, b.p.asm);
+    let program = recant_emu::asm::assemble(&asm).expect("assembles");
+    let moved = super::Built {
+        name: "moved, a += 1 above the wake".to_string(),
+        c: b.c.clone(),
+        p: recant_backend::Compiled {
+            asm,
+            program,
+            ..b.p.clone()
+        },
+    };
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        moved.agrees(&s, Dir::Forward)
+    }));
+    let why = caught.expect_err("the moved code is caught");
+    let msg = why.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(
+        msg.contains("not R-MIR's before the stopping statement"),
+        "{msg}"
+    );
 }

@@ -11,7 +11,12 @@
 //! program's memory, the unused word `msize` and the stack) is as it was
 //! before the statement whose code the run stopped in, and at `SMem` so is
 //! every variable register (the guard runs before the access, in both
-//! directions). The stop code alone would not show a missing trap stub: a
+//! directions). At every stop, each variable in a register that the
+//! stopping statement does not write holds its word and park flag of the
+//! R-MIR state before that statement ([`kept`], from
+//! `recant_mir::interp::run_before_stop`): code moved across a statement
+//! that stops changes no stop code but shows here. A spilled variable is
+//! left out: a statement that reads it has its frame word swapped out. The stop code alone would not show a missing trap stub: a
 //! backward run without its stub does the access, then traps on the other
 //! stub with the same `TMem`.
 
@@ -21,7 +26,7 @@ use recant_emu::encoding::decode;
 use recant_emu::isa::Instr;
 use recant_emu::machine::Machine;
 use recant_emu::trace::step_pc;
-use recant_mir::interp::Stop;
+use recant_mir::interp::{self, Stop};
 use std::collections::HashSet;
 
 /// The program indices of the code of each step (statement or condition
@@ -142,5 +147,30 @@ pub fn untouched(p: &Compiled, why: Stop, before: Option<&Machine>, after: &Mach
                 );
             }
         }
+    }
+}
+
+/// The check of [`kept`]: at a stop, every variable in a register that the
+/// stopping statement does not write (`before.writes`) has its word and
+/// flag of `before.state`, the R-MIR state before the statement.
+pub fn kept(p: &Compiled, before: &interp::Before, at: &Machine, name: &str) {
+    let state = before
+        .state
+        .as_ref()
+        .unwrap_or_else(|| panic!("{name}: no R-MIR state before the stop"));
+    let parks = p.parks(at);
+    for (i, cell) in state.vars.iter().enumerate() {
+        let Home::Reg(r) = p.layout.home(i) else {
+            continue;
+        };
+        if before.writes.contains(&i) {
+            continue;
+        }
+        assert_eq!(
+            (at.reg(r), parks[i]),
+            (cell.w, cell.park),
+            "{name}: variable {i} at the stop is not R-MIR's before the stopping statement\n{}",
+            p.asm
+        );
     }
 }

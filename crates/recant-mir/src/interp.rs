@@ -46,8 +46,10 @@ use crate::ir::{Dir, Expr, Label, Link, Proc, Region, Value};
 use crate::wf::{Checked, ProcInfo};
 use std::fmt;
 
+mod before;
 mod store;
 
+pub use before::Before;
 pub use store::{Cell, State};
 
 /// Why a run stopped (core.bend `Stop`).
@@ -164,7 +166,36 @@ pub fn run_seen(
     fuel: u32,
     budget: u32,
     start: State,
+    seen: impl FnMut(Seen<'_>),
+) -> Result<State, Stop> {
+    run_with(c, dir, fuel, budget, start, seen, &mut None)
+}
+
+/// [`run_state`], and on a stop the store before the step of `main` it
+/// stopped at, with what that step writes ([`Before`]; a stop in a callee
+/// gives the store before `main`'s call): the reference of the backend's
+/// memory test for what a compiled program holds at a stop (#332).
+pub fn run_before_stop(
+    c: &Checked,
+    dir: Dir,
+    fuel: u32,
+    budget: u32,
+    start: State,
+) -> Result<State, (Stop, Before)> {
+    let mut b = Before::new(&c.module.main, c.module.vars.len());
+    run_with(c, dir, fuel, budget, start, |_| {}, &mut Some(&mut b)).map_err(|e| (e, b))
+}
+
+/// [`run_seen`], keeping the store before each step of `main` in `snap`
+/// when given.
+fn run_with(
+    c: &Checked,
+    dir: Dir,
+    fuel: u32,
+    budget: u32,
+    start: State,
     mut seen: impl FnMut(Seen<'_>),
+    snap: &mut Option<&mut Before>,
 ) -> Result<State, Stop> {
     if start.vars.len() != c.module.vars.len() {
         return Err(Stop::Check);
@@ -180,7 +211,11 @@ pub fn run_seen(
             break Err(Stop::Check);
         };
         let under = act.uncalled;
-        let step = match act.step(c, &mut mem, &mut steps, &mut |s: Seen<'_>| {
+        let mut here = match depth {
+            0 => snap.as_deref_mut(),
+            _ => None,
+        };
+        let step = match act.step(c, &mut mem, &mut steps, &mut here, &mut |s: Seen<'_>| {
             seen(Seen { depth, ..s })
         }) {
             Ok(s) => s,
@@ -402,6 +437,7 @@ impl<'c, 'm> Act<'c, 'm> {
         c: &'c Checked<'m>,
         mem: &mut [u32],
         steps: &mut u64,
+        snap: &mut Option<&mut Before>,
         seen: &mut impl FnMut(Seen<'_>),
     ) -> Result<Step<'c, 'm>, Stop> {
         loop {
@@ -415,6 +451,9 @@ impl<'c, 'm> Act<'c, 'm> {
                     Dir::Backward => block.body.len() - 1 - k,
                 };
                 let i = Oriented::of(&block.body[k], self.dir);
+                if let Some(b) = snap.as_deref_mut() {
+                    b.keep(&self.env, mem, Some(i));
+                }
                 seen(Seen {
                     ran: Ran::Instr(i),
                     uncalled: self.uncalled,
@@ -428,6 +467,9 @@ impl<'c, 'm> Act<'c, 'm> {
                 continue;
             }
             let (_, tail) = invert::oriented(block, self.dir);
+            if let Some(b) = snap.as_deref_mut() {
+                b.keep(&self.env, mem, None);
+            }
             seen(Seen {
                 ran: Ran::End(tail),
                 uncalled: self.uncalled,

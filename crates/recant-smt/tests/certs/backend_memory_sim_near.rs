@@ -40,7 +40,7 @@ use recant_smt::cert::Outcome;
 use recant_smt::sim_backend::{backend, backend_back, backend_back_words, backend_words};
 
 /// The module of the program text `src`.
-fn parsed(src: &str) -> Module {
+pub fn parsed(src: &str) -> Module {
     let prog = recant_syntax::parse(src).expect("parses");
     recant_mir::lower::lower(&prog).expect("lowers")
 }
@@ -66,7 +66,7 @@ fn near(c: &Checked, p: &Compiled, near: &Compiled, back: bool, what: &str) {
 }
 
 /// The two instruction lines `a` and `b` of `asm` exchanged.
-fn swapped(asm: &str, a: &str, b: &str) -> String {
+pub fn swapped(asm: &str, a: &str, b: &str) -> String {
     let swap = |l: &str| match l.trim() {
         t if t == a => l.replace(a, b),
         t if t == b => l.replace(b, a),

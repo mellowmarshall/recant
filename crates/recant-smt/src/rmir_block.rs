@@ -126,8 +126,28 @@ pub struct Snap {
     pub touches: Vec<usize>,
 }
 
+/// A stop event of a whole run ([`crate::rmir::Run::sites`]): the `Bool`
+/// that the run stops there (on its path, not yet knowing whether an
+/// earlier event stopped it), the code, and the state before the
+/// statement it belongs to, in the positions of the procedure it runs in
+/// (a callee's own, for a stop inside a callee).
+#[derive(Clone, Debug)]
+pub struct Site {
+    /// The `Bool`.
+    pub when: String,
+    /// The code term.
+    pub code: String,
+    /// The state before its statement.
+    pub before: Snap,
+}
+
 /// The state of a run at `slots` (the live value of each position).
-fn snap(env: &HashMap<Value, String>, side: &Side, slots: &[Value], touched: &[Value]) -> Snap {
+pub(crate) fn snap(
+    env: &HashMap<Value, String>,
+    side: &Side,
+    slots: &[Value],
+    touched: &[Value],
+) -> Snap {
     Snap {
         words: slots
             .iter()
@@ -143,7 +163,7 @@ fn snap(env: &HashMap<Value, String>, side: &Side, slots: &[Value], touched: &[V
 
 /// The values instruction `i` reads or writes (its consumed values and
 /// those its expression reads).
-fn touched(i: &Instr) -> Vec<Value> {
+pub(crate) fn touched(i: &Instr) -> Vec<Value> {
     let mut out = Vec::new();
     let mut add = |e: &Expr| e.each_value(&mut |v| out.push(v));
     match i {
@@ -163,7 +183,7 @@ fn touched(i: &Instr) -> Vec<Value> {
 }
 
 /// The positions' values after instruction `i`.
-fn advance(slots: &mut [Value], i: &Instr) {
+pub(crate) fn advance(slots: &mut [Value], i: &Instr) {
     let mut set = |from: Value, to: Value| {
         if let Some(k) = slots.iter().position(|v| *v == from) {
             slots[k] = to;

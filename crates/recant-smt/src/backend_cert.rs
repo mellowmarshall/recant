@@ -19,6 +19,7 @@ use crate::pisa_merge::{Merged, merged};
 use crate::pisa_state::Data;
 use crate::pisa_word::{Val, Words};
 use crate::rmir::{self, EncodeError, Target};
+use crate::rmir_block::Site;
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or};
 use recant_backend::Compiled;
 use recant_backend::regs::Home;
@@ -328,7 +329,9 @@ fn backend_memory(
     ends.extend(bm::flags(p, &m, &r.parks));
     ends.extend(bm::memory(&m, &r.mem));
     let stopped = bm::stopped(p, cond(p), &stops, dir, &r.stop);
-    let claim = and(&[implies(&r.ok, &and(&ends)), implies(&not(&r.ok), &stopped)]);
+    let mut claim = vec![implies(&r.ok, &and(&ends)), implies(&not(&r.ok), &stopped)];
+    claim.extend(at_sites(&mut w, p, (&stops, dir), &r.sites));
+    let claim = and(&claim);
     let mut premises = s.clone();
     let codes: Vec<String> = machine::Code::ALL
         .iter()
@@ -442,9 +445,11 @@ fn backend_back_memory(p: &Compiled, name: &str) -> Result<Certificate, BackendE
         .iter()
         .filter(|t| t.why == Why::TPc && t.m.pc == 0 && t.m.br == 0)
         .collect();
+    // only at a `burn` statement's own `BURN` (`bm::burns`)
+    let burns = bm::burns(p);
     let horizons: Vec<String> = back
         .iter()
-        .filter(|t| t.why == Why::THorizon)
+        .filter(|t| t.why == Why::THorizon && burns.contains(&t.m.next(Dir::Backward)))
         .map(|t| t.guard.clone())
         .collect();
     let m = merged(&mut w, &done);
@@ -470,6 +475,34 @@ fn backend_back_memory(p: &Compiled, name: &str) -> Result<Certificate, BackendE
         inputs: x,
         refine: None,
     })
+}
+
+/// The claims on the state at a stop: where the R-MIR run's first stop
+/// is the site `k` (`sites[k].when`, and no earlier site's), the PISA-T
+/// run in direction `dir` stops at a trap that stands for its code, with
+/// the state before its statement ([`bm::stops_as`]).
+fn at_sites(
+    w: &mut Words,
+    p: &Compiled,
+    (stops, dir): (&[Stop], Dir),
+    sites: &[Site],
+) -> Vec<String> {
+    let (homes, stubs) = (homes(p), p.stubs().into_iter().collect::<Vec<u32>>());
+    let mut none = "true".to_string();
+    let mut out = Vec::new();
+    for (k, site) in sites.iter().enumerate() {
+        let first = match none.as_str() {
+            "true" => site.when.clone(),
+            _ => and(&[none.clone(), site.when.clone()]),
+        };
+        let how = (stubs.as_slice(), cond(p), dir);
+        let holds = bm::stops_as(&homes, how, stops, &site.code, &site.before);
+        out.push(implies(&first, &holds));
+        if k + 1 < sites.len() {
+            none = w.s.define("n", Sort::Bool, &and(&[none, not(&site.when)]));
+        }
+    }
+    out
 }
 
 /// `a ⇒ b`.

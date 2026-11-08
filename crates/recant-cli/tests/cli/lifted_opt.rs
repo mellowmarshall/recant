@@ -259,9 +259,10 @@ fn lifted_tier_runs_under_the_contract() {
     let mut rows = Vec::new();
     // RECANT_344_RUNS=FROM..TO measures a part (a long run split by hand)
     let part = std::env::var("RECANT_344_RUNS").ok();
-    let range = part.as_deref().and_then(|p| p.split_once("..")).map(|(a, b)| {
-        (a.parse().expect("FROM"), b.parse().expect("TO"))
-    });
+    let range = part
+        .as_deref()
+        .and_then(|p| p.split_once(".."))
+        .map(|(a, b)| (a.parse().expect("FROM"), b.parse().expect("TO")));
     let (from, to) = range.unwrap_or((0, RUNS.len()));
     for (k, (func, given)) in RUNS.iter().enumerate() {
         let n = seen.entry(func).or_insert(0);
@@ -328,18 +329,31 @@ fn without_the_solver_lift_opt_is_labelled_not_certified() {
     let base = ["profile", file, "--lift", "kernels::crc32_step", "--store"];
     let lifted = recant_tools(&[&base[..], &["0xffffffff,1"]].concat(), &no_tools());
     assert_eq!(lifted.code, Exit::Ok, "{lifted:?}");
-    assert!(lifted.out.contains("PISA-T        52        26        25"), "{lifted:?}");
+    assert!(
+        lifted.out.contains("PISA-T        52        26        25"),
+        "{lifted:?}"
+    );
     let args = [&base[..], &["0xffffffff,1", "--opt"]].concat();
     let r = recant_tools(&args, &no_tools());
     assert_eq!(r.code, Exit::Ok, "{r:?}");
-    assert!(r.err.starts_with(NO_Z3) && r.err.contains("not certified"), "{r:?}");
+    assert!(
+        r.err.starts_with(NO_Z3) && r.err.contains("not certified"),
+        "{r:?}"
+    );
     assert!(
         r.out.contains("(lifted kernels::crc32_step; --opt under the lifter's entry contract: NOT certified (no Z3)"),
         "{r:?}"
     );
-    assert!(r.out.contains("PISA-T        17        16         0"), "{r:?}");
+    assert!(
+        r.out.contains("PISA-T        17        16         0"),
+        "{r:?}"
+    );
     let j = recant_tools(&[&args[..], &["--json"]].concat(), &no_tools());
-    assert!(j.out.contains("\"opt\":{\"proof\":\"unproved\",\"rlimit\":null,\"why\":"), "{j:?}");
+    assert!(
+        j.out
+            .contains("\"opt\":{\"proof\":\"unproved\",\"rlimit\":null,\"why\":"),
+        "{j:?}"
+    );
     assert!(j.out.contains("\"u\":0,"), "{j:?}");
 }
 
@@ -351,7 +365,16 @@ fn a_lifted_program_with_no_rewrite_runs_as_lifted() {
     let file = ir.path().to_str().expect("UTF-8 path");
     let store = "0x11111111,0x01020304,0x9b8d6f43,0x01234567";
     let r = recant_tools(
-        &["profile", file, "--lift", "kernels::qr", "--store", store, "--opt", "--json"],
+        &[
+            "profile",
+            file,
+            "--lift",
+            "kernels::qr",
+            "--store",
+            store,
+            "--opt",
+            "--json",
+        ],
         &no_tools(),
     );
     assert_eq!(r.code, Exit::Ok, "{r:?}");
@@ -369,15 +392,26 @@ fn analyze_takes_opt_with_lift_only() {
     let file = ir.path().to_str().expect("UTF-8 path");
     let r = recant_tools(
         &[
-            "analyze", file, "--lift", "kernels::crc32_step", "--store", "0xffffffff,1",
-            "--cmos-ops", "9", "--opt", "--json",
+            "analyze",
+            file,
+            "--lift",
+            "kernels::crc32_step",
+            "--store",
+            "0xffffffff,1",
+            "--cmos-ops",
+            "9",
+            "--opt",
+            "--json",
         ],
         &no_tools(),
     );
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     assert!(r.out.contains("\"opt\":{\"proof\":\"unproved\""), "{r:?}");
     let pisa = r.out.split("\"pisa\":").nth(1).expect("the PISA-T level");
-    assert!(pisa.contains("\"name\":\"main\""), "main has a figure: {r:?}");
+    assert!(
+        pisa.contains("\"name\":\"main\""),
+        "main has a figure: {r:?}"
+    );
     // 17 steps against N_CMOS 9 (#266's count): Tier A, where the 52
     // steps as lifted are depends
     assert!(pisa.contains("\"tier\":\"A\""), "{r:?}");

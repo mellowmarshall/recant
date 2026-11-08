@@ -112,7 +112,11 @@ fn last_masks(t: &Mat32, q: &Mat32, d: usize) -> Vec<u32> {
     }
     let cols = basis(transpose32(&e));
     (1u32..1 << cols.len())
-        .map(|b| (0..cols.len()).filter(|i| b >> i & 1 == 1).fold(0, |k, i| k ^ cols[i]))
+        .map(|b| {
+            (0..cols.len())
+                .filter(|i| b >> i & 1 == 1)
+                .fold(0, |k, i| k ^ cols[i])
+        })
         .filter(|k| k >> 31 & 1 == 0)
         .filter(|k| rank((0..32).map(|i| e[i] ^ if k >> i & 1 == 1 { g } else { 0 })) + 1 == d)
         .collect()
@@ -166,8 +170,10 @@ fn unchanged(map: &Affine, zero: &[u32], i: usize) -> bool {
 /// The cheapest word map on slot `j`'s word that agrees with `t` on the
 /// bits `free` does not make 0: `t`, the identity, a rotation or a shift.
 fn completed(t: &Mat32, free: u32, cost: &dyn Fn(&Mat32) -> u32) -> Mat32 {
-    let left = |d: u32| -> Mat32 { std::array::from_fn(|r| (1u32 << r).checked_shr(d).unwrap_or(0)) };
-    let right = |d: u32| -> Mat32 { std::array::from_fn(|r| (1u32 << r).checked_shl(d).unwrap_or(0)) };
+    let left =
+        |d: u32| -> Mat32 { std::array::from_fn(|r| (1u32 << r).checked_shr(d).unwrap_or(0)) };
+    let right =
+        |d: u32| -> Mat32 { std::array::from_fn(|r| (1u32 << r).checked_shl(d).unwrap_or(0)) };
     (1..32)
         .flat_map(|d| [rotl32(d), left(d), right(d)])
         .chain([identity32()])
@@ -246,7 +252,11 @@ fn form(
     }
     let mut out = Vec::new();
     if let Mask::Slot(h) = mask {
-        out.push(Step::Xor { slot: h, terms: Vec::new(), k: f.k });
+        out.push(Step::Xor {
+            slot: h,
+            terms: Vec::new(),
+            k: f.k,
+        });
     }
     out.extend(synth::merge(before));
     let first = (f.q + f.r) % 32;
@@ -255,11 +265,19 @@ fn form(
         if k != 0 {
             out.push(Step::Rot { slot: x, k });
         }
-        out.push(Step::Masked { slot: x, temp, mask });
+        out.push(Step::Masked {
+            slot: x,
+            temp,
+            mask,
+        });
     }
     out.extend(synth::merge(after));
     if let Mask::Slot(h) = mask {
-        out.push(Step::Xor { slot: h, terms: Vec::new(), k: f.k });
+        out.push(Step::Xor {
+            slot: h,
+            terms: Vec::new(),
+            k: f.k,
+        });
     }
     out
 }

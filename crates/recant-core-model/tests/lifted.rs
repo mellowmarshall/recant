@@ -16,8 +16,8 @@ use recant_core_model::events::{Bits, Events};
 use recant_core_model::lockstep::there_and_back;
 use recant_core_model::pipeline::{Core, UnFetch};
 use recant_core_model::report::{Row, Workload, assumptions, markdown};
-use recant_core_model::uop::Class;
 use recant_core_model::timing::Timing;
+use recant_core_model::uop::Class;
 use recant_emu::machine::{Dir, Res, Trap};
 use recant_emu::step::run;
 use recant_lift::Lifted;
@@ -383,7 +383,11 @@ fn per_byte(ev: &Events) -> [u64; 6] {
         .iter()
         .map(|i| i.len())
         .sum();
-    assert!(ev.passes.iter().all(|p| p % bytes as u64 == 0), "{:?}", ev.passes);
+    assert!(
+        ev.passes.iter().all(|p| p % bytes as u64 == 0),
+        "{:?}",
+        ev.passes
+    );
     std::array::from_fn(|k| ev.passes[k] / bytes as u64)
 }
 

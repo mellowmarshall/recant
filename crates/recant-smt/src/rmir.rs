@@ -18,6 +18,9 @@
 //! is a run of words alone (every value live, no memory: a memory or flag
 //! instruction is [`EncodeError::Unencoded`]); [`encode_machine`] models
 //! both.
+//! Each stop event keeps the state before its statement ([`Run::sites`],
+//! #345), a call's replaced by its callee's, for the backend claims' state
+//! at a stop.
 //!
 //! A segment of a procedure (for `lift-sim`) is `crate::rmir_segment`'s.
 //!

@@ -207,8 +207,9 @@ program are one definition (`invert`).
   with a code), one fixture or more per code, and the accepted fixtures
   run their run lines. On every accepted program the backward walks find
   no fault and the settled summaries are a fixed point; generated
-  programs whose summaries do not settle are refused. 3000 generated programs with paired parks, 1500
-  with random parks and 400 with none (`tests/support/mod.rs`): no run
+  programs whose summaries do not settle are refused. 3000 generated
+  programs with paired parks, 1500 with random parks and 400 with none
+  (`tests/support/mod.rs`): no run
   of an accepted one stops with `SParked`, forward from two random
   stores and backward from those and from the forward result.
 - `tests/malformed.rs`: lowered examples with one mistake each (a value

@@ -222,7 +222,11 @@ pub fn mirror(c: &Checked) -> Vec<Fault> {
     backward(c, &summaries(c).0)
 }
 
-/// [`mirror`] with the summaries `sums`.
+/// [`mirror`] with the summaries `sums`. `main`'s walk (from every
+/// variable live at its end, as `recant run --backward` starts) is kept
+/// although no test has a fault that only it finds: in every generated
+/// program so far, a fault there came with one in a procedure's backward
+/// walk. It states the rule for `main` directly instead of resting on that.
 fn backward(c: &Checked, sums: &Sums) -> Vec<Fault> {
     let np = c.module().procs.len();
     (0..np)
@@ -261,10 +265,13 @@ pub fn check(c: &Checked) -> Result<(), Vec<Fault>> {
     if faults.is_empty() {
         faults = backward(c, &sums);
         for f in &mut faults {
+            let run = match f.proc {
+                Some(_) => format!("the inverse of `{}`, which an `uncall` runs", f.name),
+                None => format!("the backward run of `{}` (`recant run --backward`)", f.name),
+            };
             f.message = format!(
-                "in the inverse of `{}`, which an `uncall` runs (its statements run backward, \
-                 `call` and `uncall` swapped): {}",
-                f.name, f.message
+                "in {run} (its statements run backward, `call` and `uncall` swapped): {}",
+                f.message
             );
         }
     }

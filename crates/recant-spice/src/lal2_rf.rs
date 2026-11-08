@@ -230,6 +230,7 @@ pub fn chain(t: &Timing) -> Chain {
         extras,
         cycles: CYCLES,
         domain: String::new(),
+        balanced: false,
     }
 }
 

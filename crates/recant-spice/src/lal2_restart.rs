@@ -367,6 +367,7 @@ impl Plan {
             extras,
             cycles,
             domain: DOMAIN.into(),
+            balanced: false,
         }
     }
 

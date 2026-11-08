@@ -214,6 +214,11 @@ pub struct Chain {
     /// and any gated clock, sources in [`Chain::extras`]); empty: the 8
     /// clocks, the clamps and the gated clocks as named.
     pub domain: String,
+    /// Data-balanced cells (issue #370): every AND/OR and mux gate gets a
+    /// dummy of its own networks reading its inputs' other wires, so that
+    /// its clock charges the same internal nodes and channels whatever the
+    /// data ([`crate::lal2_balance::dummy`]).
+    pub balanced: bool,
 }
 
 /// The wire model of a chain: the stage output wire, the in-cell C at its
@@ -452,6 +457,11 @@ impl Chain {
                                     n.buffer_with(&clk, ph, &c, r);
                                 }
                                 None => op.build(&mut n, ph, ins, l, r),
+                            }
+                            if self.balanced && gated.is_none() && *op != Op::Buf {
+                                let base = if side == 0 { &f } else { &v };
+                                let (ins, out) = crate::lal2_balance::dummy(ins, base, l);
+                                op.build(&mut n, ph, &ins, l, &out);
                             }
                         }
                         n.enable(&Rails::clock(k + TICKS - 1), &rf, &q);

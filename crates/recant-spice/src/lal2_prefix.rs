@@ -293,6 +293,7 @@ pub fn chain(w: &[Combo]) -> Chain {
         extras: Vec::new(),
         cycles: w.len() - 1,
         domain: String::new(),
+        balanced: false,
     }
 }
 

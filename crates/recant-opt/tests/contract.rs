@@ -221,7 +221,8 @@ fn the_lifted_crc_step_is_one_region_under_the_contract() {
     // (#338: rotate, then the masked step through a clean ancilla) it is
     // cheaper, and kept; the program runs as the original under the contract
     let (o, log) = pass::optimize_under(&m, &contract());
-    let kept: Vec<(bool, Option<Method>, Option<usize>, Option<usize>)> = log
+    type Kept = (bool, Option<Method>, Option<usize>, Option<usize>);
+    let kept: Vec<Kept> = log
         .iter()
         .map(|r| {
             let best = r.best.map(|b| b.0);

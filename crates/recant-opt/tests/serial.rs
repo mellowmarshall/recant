@@ -64,10 +64,10 @@ fn on_three(t: &Mat32) -> (Affine, Vec<u32>) {
     let n = 96;
     let mut rows = Vec::new();
     for s in 0..3 {
-        for r in 0..32 {
+        for (r, word) in t.iter().enumerate() {
             let mut row = Bits::zero(n);
             match s {
-                0 => row.set_word(0, t[r]),
+                0 => row.set_word(0, *word),
                 _ => row.flip(32 * s + r),
             }
             rows.push(row);

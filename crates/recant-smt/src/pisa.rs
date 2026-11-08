@@ -154,36 +154,41 @@ pub enum Why {
     TZero,
     /// A data address past the memory.
     TMem,
+    /// BR is wrong for the instruction.
+    TCome,
     /// A register named that does not exist (never: 32 exist).
     TReg,
     /// A register named is parked, or a wake finds the wrong flag.
     TPark,
-    /// BR is wrong for the instruction.
-    TCome,
     /// `PARKZ` or `WAKEZ` of a nonzero word.
     TNull,
     /// A backward step onto a horizon (`BURN`).
     THorizon,
     /// Not the spec's: an access at a term address past the program's
     /// memory but inside the physical one (a frame or stack word the
-    /// encoding does not know, [`crate::pisa_state`]). No claim allows it.
+    /// encoding does not know, [`crate::pisa_state`]). The `backend`
+    /// claims (both directions) allow no such stop; `backend-back`, which
+    /// runs back from every forward stop, can still prove from one, so it
+    /// relies on `backend` to exclude it.
     Unmodelled,
 }
 
 impl Why {
-    /// Every reason, in the order of `type Why` (but `TIn`, which the
-    /// encoding never reaches), then [`Why::Unmodelled`]; [`Why::code`] is
-    /// the index.
+    /// Every reason; [`Why::code`] is the index. The first seven are the
+    /// ones the encoding had before park flags (#332), in the order of
+    /// `type Why`, so their codes, and the queries that print them, stay
+    /// as they were; the park and horizon reasons follow in the spec's
+    /// order (`TIn` is never reached), then [`Why::Unmodelled`].
     pub const ALL: [Why; 12] = [
         Why::THalt,
         Why::TPc,
         Why::TDecode,
         Why::TAlias,
         Why::TZero,
-        Why::TReg,
-        Why::TPark,
         Why::TMem,
         Why::TCome,
+        Why::TReg,
+        Why::TPark,
         Why::TNull,
         Why::THorizon,
         Why::Unmodelled,

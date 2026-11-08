@@ -1,5 +1,6 @@
 //! PISA-T's park flags and the program's data memory in the encoding
-//! (#332): the operand check of every instruction (`opchk`, `bopchk`),
+//! (#332): the operand check of every instruction (`opchk`, `bopchk`, on
+//! the registers the spec's `operands` names, [`crate::pisa_operands`]),
 //! the park instructions and `BURN` forward and backward (`fwd`, `bwd`),
 //! and an access to the program's memory at an address that is a term, all
 //! read from `spec/isa/isa.bend`.
@@ -17,8 +18,11 @@
 //!   address `a` is the array's word when `a <ᵤ size`, `TMem` when `a` is
 //!   past the physical memory, and [`crate::pisa::Why::Unmodelled`] between
 //!   the two: a frame or stack word at an address the encoding does not
-//!   know. No claim allows that stop, so a certificate is refuted wherever
-//!   a run can reach it (the guard `a ≤ msize` reaches it at `a = msize`).
+//!   know. The `backend` claims, forward and backward, allow no such stop,
+//!   so they are refuted wherever a run can reach it (the guard `a ≤ msize`
+//!   reaches it at `a = msize`). `backend-back` is not: it runs back from
+//!   every forward stop, an `Unmodelled` one too, and proves the guard
+//!   `a ≤ msize`; it relies on `backend` to exclude that stop.
 
 use crate::machine;
 use crate::pisa::{Mach, PisaError, Why};
@@ -51,20 +55,11 @@ fn cond(t: String) -> Cond {
     }
 }
 
-/// The registers instruction `i` names (the spec's `operands`).
+/// The registers instruction `i` names: the fields the spec's `operands`
+/// lists for it ([`crate::pisa_operands`]).
 pub(crate) fn operands(i: &Decoded) -> Result<Vec<u32>, PisaError> {
-    let names: &[&str] = match i.name {
-        "IAdd" | "ISub" | "IXor" => &["d", "s"],
-        "INeg" | "IAddi" | "IXori" | "IRotl" | "IRotr" | "ISwapbr" => &["d"],
-        "IPark" | "IWake" | "IParkz" | "IWakez" | "IBurn" | "IIn" => &["d"],
-        "IAndx" | "IOrx" | "IMac" | "ISltux" => &["d", "a", "b"],
-        "ISllx" | "ISrlx" | "IExch" | "IMxor" => &["d", "a"],
-        "ISwap" => &["a", "b"],
-        "ICswap" => &["c", "a", "b"],
-        "IBnz" | "ICbnz" | "IBgtz" | "ICbgtz" | "IOut" => &["s"],
-        _ => &[],
-    };
-    names
+    crate::pisa_operands::operands(i.name)
+        .map_err(PisaError::Spec)?
         .iter()
         .map(|n| i.field(n).map_err(PisaError::Spec))
         .collect()

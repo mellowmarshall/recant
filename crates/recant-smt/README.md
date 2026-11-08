@@ -268,8 +268,12 @@ so the PISA-T side shares no code with `recant-emu` or `recant-backend`.
   term (the bounds guard's access); the frame and the stack stay the
   constant map past it. An access at a term address is the array's word
   below `msize`, `TMem` past the physical memory, and the stop
-  `Why::Unmodelled` (not the spec's) between the two, which no claim
-  allows.
+  `Why::Unmodelled` (not the spec's) between the two. The `backend`
+  claims (both directions) allow no such stop; `backend-back` runs back
+  from every forward stop, an `Unmodelled` one too, and so proves the
+  guard `a ≤ msize` that `backend` refutes: it relies on `backend` to
+  exclude that stop. The new reasons' codes (`Why::code`) follow the seven
+  older ones, whose codes are unchanged.
 - **Not modelled**, refused when a run reaches one: `IN_EXCH` and
   `OUT_COMMIT` (the backend emits neither). The 32 registers exist, so
   `TReg` cannot happen. A run of more than `pisa::MAX_STEPS` steps or
@@ -868,7 +872,7 @@ events in run order (`machine::first`).
   whole state (Slice 4 of #315, below); the simulation backend
   certificates, the structural check and the memory rules' lemmas refuse a
   compiled program that uses the data memory or park flags first, with
-  `recant_backend::MEMORY_REFUSED` (tests/certs/backend_memory.rs).
+  `recant_backend::MEMORY_REFUSED` (#334; tests/certs/backend_memory.rs).
 - **The claims.** `lower`: the two runs end together with the same words,
   park flags and memory, or stop for the same reason, never `SFuel`.
   `lower-sim`: each block and its core segment stop together for the same
@@ -1778,7 +1782,8 @@ line's start), a variable's flag its home register's.
   start with the exact start machine (the memory `m0`, every flag live),
   or stops with `THorizon` (a backward step onto a `BURN`: the forward run
   burned, and the core's inverse stops with `SHorizon` there). The premise
-  is that the forward run can halt or make a core stop.
+  is that the forward run can halt or make a core stop. It holds from an
+  `Unmodelled` forward stop too, so it relies on `backend` to exclude one.
 - **`invert-sim`** (`sim_invert`, `Mirror::machine`), in a module with a
   memory, park or burn statement: each block entered with a free flag per
   value and a free memory and size; if it runs without a stop, the
@@ -1792,23 +1797,34 @@ line's start), a variable's flag its home register's.
 whole-run backend certificate (the R-MIR encoder refuses them), and the
 simulation backend certificates, the structural check and the memory
 rules' lemmas still refuse a program that uses memory or flags
-(`MEMORY_REFUSED`): `array_reverse.rc` has `invert-sim` and the emulator
-test, but no backend certificate. The backend's own refusals stay: an
-`uncall` of a procedure that burns, and a park of a frame variable. The
-stopped machine is not compared with the R-MIR's at a stop (only the stop
-code; the emulator test checks that the access was not done). The start
-flags are live, so a parked start is not covered by the whole-run claims
+(`MEMORY_REFUSED`; they are #334): `array_reverse.rc` has `invert-sim`
+and the emulator test, but no backend certificate. The backend's own
+refusals stay: an `uncall` of a procedure that burns, and a park of a
+frame variable. **At a stop, the certificates compare the stop code only,
+not the machine:** code moved across a statement that always stops (`a
++= 1` moved above `wake b` in `wake b; a += 1`) proves all three claims,
+though `a` at the stop differs from the core's. The memory emulator test
+catches it (at every stop, each variable in a register that the stopping
+statement does not write must hold R-MIR's word and flag before that
+statement, `recant_mir::interp::run_before_stop`), but no certificate
+does yet; the R-MIR encodings keep no state at a stop. The start flags
+are live, so a parked start is not covered by the whole-run claims
 (`invert-sim` takes free flags). A call stack placed in the program's
 memory is refused, not refuted: the link word read back from the array is
 a term, and the encoding takes a `SWAPBR` of a constant only.
 
 **Checked.** The 11 loop-free memory programs (the 8 loop-free examples,
 the three with a memory size also at 0) prove `backend`, `backend
-backward` and `backend-back` (33 certificates, the largest
-524,272 rlimit), and the 11 procedures prove `invert-sim`
+backward` and `backend-back` (33 certificates, the largest 362,792
+rlimit), and the 11 procedures prove `invert-sim` (the largest 524,272)
 (tests/certs/backend_memory.rs, invert_memory.rs). Near misses refuted
 (tests/certs/backend_memory_near.rs): the guard `a ≤ msize`, the second
 trap stub left out (the forward claim still proves; `backend backward`
 refutes it), `MXOR` for an `EXCH` (no write-back), `PARK`/`WAKE` for
-`PARKZ`/`WAKEZ` (no zero check), a spill slot below `msize`; and an
-inverse whose exchanges read, by `invert-sim`.
+`PARKZ`/`WAKEZ` (no zero check), a spill slot below `msize`, a `TMem`
+outside a trap stub (an instruction put before the guard moves the
+trapping `EXCH` off its recorded position), double-fault (b) without its
+`BURN w` (`burn a; wake a`: backward `TPark` where the core stops with
+`SHorizon`; `backend backward` refutes it); an inverse whose exchanges
+read, by `invert-sim`; and on the encoding, an access at a term address
+between `msize` and the physical end stops with `Unmodelled`.

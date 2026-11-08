@@ -8,12 +8,12 @@
 //! the park instructions, `BURN` and an access to the program's memory are
 //! [`crate::pisa_state`]'s.
 //!
-//! Not modelled, refused with [`PisaError::Unsupported`] when a run reaches
-//! one: `IN_EXCH` and `OUT_COMMIT` (the backend emits neither), a data
-//! address that is a term on a machine without the program's memory, a
-//! `SWAPBR` value that is a term rather than a constant, a free field ([`Free`]) other than an `XORI` or `ADDI`
-//! immediate or a shift's or rotation's amount, and a machine without 32
-//! registers.
+//! Not modelled, refused with [`PisaError::Unsupported`] when a run
+//! reaches one: `IN_EXCH` and `OUT_COMMIT` (the backend emits neither), a
+//! data address that is a term on a machine without the program's memory,
+//! a `SWAPBR` value that is a term rather than a constant, a free field
+//! ([`Free`]) other than an `XORI` or `ADDI` immediate or a shift's or
+//! rotation's amount, and a machine without 32 registers.
 
 use crate::pisa::{Image, Mach, PisaError, Why};
 use crate::pisa_decode::Decoded;
@@ -279,8 +279,9 @@ fn plain(
             let (words, old) = match (addr, out.stack.as_mut()) {
                 (Addr::Rel(k), Some(st)) => (&mut st.words, k),
                 (Addr::Abs(at), _) => (&mut out.mem, at),
-                (Addr::Rel(_), None) | (Addr::Data(_), _) => {
-                    unreachable!("a relative address needs a stack")
+                (Addr::Rel(_), None) => unreachable!("a relative address needs a stack"),
+                (Addr::Data(_), _) => {
+                    unreachable!("an address in the program's memory returned above")
                 }
             };
             let word = words.get(&old).cloned().unwrap_or(Val::C(0));

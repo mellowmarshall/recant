@@ -12,13 +12,27 @@
 //! - the frame below `msize` (a spill slot moved into the program's
 //!   memory). A call stack moved there is refused rather than refuted: the
 //!   link word read back from the array is a term, and the encoding takes a
-//!   `SWAPBR` of a constant only.
+//!   `SWAPBR` of a constant only;
+//! - a `TMem` outside a trap stub (an instruction put before the guard, so
+//!   the stubs' recorded positions miss the trapping `EXCH`): `SMem` is a
+//!   `TMem` on a stub only;
+//! - double-fault (b) without its `BURN w` (`burn a; wake a`): a backward
+//!   run meets `BURN a` with `a` parked and stops with `TPark` where the
+//!   core stops with `SHorizon`; the backward claim refutes it;
+//! - and, on the encoding itself, an access at a term address between
+//!   `msize` and the physical end stops with `Unmodelled` and reads no
+//!   array word.
 
-use crate::support::{memory_examples, prove, z3};
-use recant_backend::{Compiled, compile_mem};
+use crate::support::{memory_examples, prove, solved, z3};
+use recant_backend::{Compiled, compile, compile_mem};
+use recant_mir::ir::Dir;
 use recant_mir::wf;
-use recant_smt::backend_cert::{backend, backend_backward};
+use recant_smt::backend_cert::{backend, backend_back, backend_backward};
 use recant_smt::cert::{Certificate, Outcome};
+use recant_smt::pisa::{self, Image, Mach, Why};
+use recant_smt::pisa_state::Data;
+use recant_smt::pisa_word::{Val, Words};
+use recant_smt::smtlib::{Script, Sort, and, eq, lit};
 
 /// The memory example `file`'s module.
 fn module(file: &str) -> recant_mir::ir::Module {
@@ -145,4 +159,90 @@ fn a_frame_below_msize_is_refuted() {
     assert_eq!(outcome(&good), Outcome::Proved, "the real code proves");
     let near = changed(&p, &|a| lines(a, "XORI r29, 11", "XORI r29, 0"));
     refuted(&backend(&c, &near, "near: frame below msize").expect("built"));
+}
+
+/// `PISA-T traps TMem outside a stub`: an `XORI r7, 0` before
+/// parked_bounds' guarded `MXOR` moves every line of the guard one down,
+/// so the trapping `EXCH` is no longer at a recorded stub position.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_tmem_outside_a_trap_stub_is_refuted() {
+    let m = module("parked_bounds.rc");
+    let c = wf::check(&m).expect("checked");
+    let p = compile_mem(&c, 4).expect("compiles");
+    let near = changed(&p, &|a| {
+        a.replacen("    XORI r6, 4\n", "    XORI r7, 0\n    XORI r6, 4\n", 1)
+    });
+    refuted(&backend(&c, &near, "near: TMem outside a stub").expect("built"));
+}
+
+/// Double-fault (b): without `BURN w`, a backward run meets `BURN a` with
+/// `a` parked (the inverse of `wake a` parks it): `TPark`, where the core's
+/// inverse of `burn` stops with `SHorizon`. The real code proves.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn double_fault_b_without_its_second_burn_is_refuted() {
+    let prog = recant_syntax::parse("a b\nprocedure main\n  burn a;\n  wake a").expect("parses");
+    let m = recant_mir::lower::lower(&prog).expect("lowers");
+    let c = wf::check(&m).expect("checked");
+    let p = compile(&c).expect("compiles");
+    assert!(p.asm.contains("    BURN r1\n    BURN r4\n"), "{}", p.asm);
+    for cert in [
+        backend(&c, &p, "double fault (b)"),
+        backend_backward(&c, &p, "double fault (b)"),
+        backend_back(&p, "double fault (b)"),
+    ] {
+        let cert = cert.expect("built");
+        assert_eq!(outcome(&cert), Outcome::Proved, "{}", cert.name);
+    }
+    let near = changed(&p, &|a| a.replace("    BURN r4\n", ""));
+    refuted(&backend_backward(&c, &near, "near: double fault (b), no BURN w").expect("built"));
+}
+
+/// The encoding of an access at a term address `a`, the program's memory 4
+/// words of 8: at `a = 5` it stops with `Unmodelled` (the array is not
+/// read: no path runs on), at `a = 3` it reads the array, at `a = 9` it
+/// stops with `TMem`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_access_between_msize_and_the_physical_end_is_unmodelled() {
+    let prog = recant_emu::asm::assemble("    MXOR r1, [r2]\n    HALT\n").expect("assembles");
+    let mut s = Script::new();
+    let a = s.declare("a", Sort::Bv(32));
+    let array = s.declare("arr", Sort::Mem);
+    let mut w = Words::new(&mut s);
+    let mut regs = vec![Val::C(0); 32];
+    regs[2] = Val::T(a.clone());
+    let mut m = Mach::new(0, regs);
+    m.data = Some(Data { array, size: 4 });
+    let img = Image {
+        prog: &prog.machine.prog,
+        mem: 8,
+        free: &[],
+    };
+    let stops =
+        pisa::run(&mut w, img, Dir::Forward, vec![("true".to_string(), m)]).expect("encoded");
+    let guard = |why: Why| {
+        let g: Vec<String> = stops
+            .iter()
+            .filter(|t| t.why == why)
+            .map(|t| t.guard.clone())
+            .collect();
+        assert_eq!(g.len(), 1, "one {why:?} stop");
+        g[0].clone()
+    };
+    let (unmodelled, mem, halt) = (guard(Why::Unmodelled), guard(Why::TMem), guard(Why::THalt));
+    let mut q = s.text().to_string();
+    for (at, want) in [(3, &halt), (5, &unmodelled), (7, &unmodelled), (9, &mem)] {
+        q.push_str(&format!(
+            "(push 1)\n(assert {})\n(check-sat)\n(pop 1)\n",
+            and(&[eq(&a, &lit(32, at)), format!("(not {want})")])
+        ));
+    }
+    let out = solved(&q).expect("solved").stdout;
+    let answers: Vec<&str> = out.lines().filter(|l| l.ends_with("sat")).collect();
+    assert_eq!(
+        answers, ["unsat"; 4],
+        "each address takes its outcome: {out}"
+    );
 }

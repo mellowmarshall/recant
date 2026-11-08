@@ -154,6 +154,8 @@ impl Calls for Match<'_> {
                 }
             }
             let same = and(&same);
+            // an undoing call given the first call's end ends (the callee's
+            // own invert-sim claim, by induction over depth)
             ok = ite(&same, "true", &ok);
             results = results
                 .iter()

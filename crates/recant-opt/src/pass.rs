@@ -243,6 +243,43 @@ pub fn optimize_with(
     run(m, &[], seen, &mut |_, _| true)
 }
 
+/// The acceptance rule on one region's candidates, each with its
+/// module's cost (`cost`): those that improve on `before` first, each
+/// kind cheapest by PISA-T instructions, then R-MIR operations (a stable
+/// sort: ties keep the candidates' order). They are sampled in that
+/// order (`agrees`, #340), and the first that agrees and improves and
+/// `accept` takes is kept: the cheapest of those, with no sampling of a
+/// costlier one; `accept` is asked only for those that agree and
+/// improve, in that order. When none is, the first that agrees is given
+/// (for the log) and the region stays; none after it improves when it
+/// does not.
+/// The candidate, and whether it is kept.
+pub fn pick<T>(
+    mut scored: Vec<T>,
+    cost: impl Fn(&T) -> Cost,
+    before: &Cost,
+    agrees: &mut dyn FnMut(&T) -> bool,
+    accept: &mut dyn FnMut(&T) -> bool,
+) -> (Option<T>, bool) {
+    let key = |k: &Cost| (!k.improves(before), k.pisa.unwrap_or(usize::MAX), k.rmir);
+    scored.sort_by_key(|t| key(&cost(t)));
+    let mut best = None;
+    for t in scored {
+        if !agrees(&t) {
+            continue;
+        }
+        let improves = cost(&t).improves(before);
+        if improves && accept(&t) {
+            return (Some(t), true);
+        }
+        best = best.or(Some(t));
+        if !improves {
+            break;
+        }
+    }
+    (best, false)
+}
+
 /// The pass, with the hooks of [`optimize_with`] and [`optimize_checked`].
 fn run(
     m: &Module,
@@ -268,25 +305,18 @@ fn run(
             let all = candidates(&cur, place, &r);
             all.iter().for_each(|c| seen(&cur, c));
             let old = &place.of(&cur).blocks[r.block].body[r.start..r.end];
-            let mut scored: Vec<(Costed, Candidate)> = all
+            let scored: Vec<(Costed, Candidate)> = all
                 .into_iter()
-                .filter(|c| {
-                    let (i, o) = (&r.inputs, &r.outputs);
-                    sample::agrees_under(i, o, old, &c.code, &c.ends, &r.zero)
-                })
                 .filter_map(|c| base.changed(&c.module, place).map(|k| (k, c)))
                 .collect();
-            let key = |k: &Cost| (k.pisa.unwrap_or(usize::MAX), k.rmir);
-            // the cheapest that improves, else the cheapest (for the log)
-            scored.sort_by_key(|(k, _)| (!k.cost.improves(&before), key(&k.cost)));
-            let take = scored
-                .iter()
-                .position(|(k, c)| k.cost.improves(&before) && accept(&cur, c));
-            let accepted = take.is_some();
-            let best = match take {
-                Some(i) => Some(scored.swap_remove(i)),
-                None => scored.into_iter().next(),
-            };
+            let (i, o) = (&r.inputs, &r.outputs);
+            let (best, accepted) = pick(
+                scored,
+                |(k, _)| k.cost,
+                &before,
+                &mut |(_, c)| sample::agrees_under(i, o, old, &c.code, &c.ends, &r.zero),
+                &mut |(_, c)| accept(&cur, c),
+            );
             log.push(Rewrite {
                 proc: place.of(&cur).name.clone(),
                 aligned: synth::word_matrix(&r.map, r.slots.len()).is_some(),

@@ -161,7 +161,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "the_pass_on_every_real_program",
         &[
-            (Unit::Interp, 2_900_000),
+            (Unit::Interp, 2_200_000),
             (Unit::Parse, 15_000),
             (Unit::Compile, 1_800_000),
             (Unit::Lift, 770),
@@ -289,7 +289,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
         &[
-            (Unit::Interp, 3_200_000),
+            (Unit::Interp, 2_300_000),
             (Unit::Egraph, 800_000),
             (Unit::Parse, 15_000),
             (Unit::Compile, 6_500_000),
@@ -300,7 +300,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_optimized_programs_run_as_the_originals",
         &[
             (Unit::Emu, 150_000_000),
-            (Unit::Interp, 6_700_000),
+            (Unit::Interp, 4_800_000),
             (Unit::Egraph, 1_600_000),
             (Unit::Parse, 44_000),
             (Unit::Compile, 3_300_000),
@@ -310,7 +310,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "tier2_the_egraph_pass_on_every_real_program",
         &[
-            (Unit::Interp, 6_600_000),
+            (Unit::Interp, 4_600_000),
             (Unit::Egraph, 3_200_000),
             (Unit::Parse, 15_000),
             (Unit::Compile, 3_900_000),
@@ -371,7 +371,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_crc32_optimized_on_core_against_baseline_a",
         &[
             (Unit::Emu, 95_000),
-            (Unit::Interp, 8_200_000),
+            (Unit::Interp, 3_200_000),
             (Unit::Query, 28_000),
             (Unit::Egraph, 410),
             (Unit::Compile, 89_000),
@@ -408,7 +408,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
         1,
         &[
             (Unit::Emu, 6_500_000),
-            (Unit::Interp, 7_100_000),
+            (Unit::Interp, 6_400_000),
             (Unit::Query, 570_000_000),
             (Unit::Parse, 4_900_000),
             (Unit::Compile, 71_000_000),
@@ -419,7 +419,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
         2,
         &[
             (Unit::Emu, 1_100_000_000),
-            (Unit::Interp, 47_000_000),
+            (Unit::Interp, 35_000_000),
             (Unit::Query, 830_000_000),
             (Unit::Egraph, 7_000_000),
             (Unit::Parse, 17_000_000),

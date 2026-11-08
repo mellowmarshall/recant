@@ -163,17 +163,23 @@ The cost of a module (`cost::Cost`) is two counts: the R-MIR word
 operations (updates and swaps, in every procedure), and the PISA-T
 instructions the backend emits for the whole program (`main`, each
 procedure and each inverted procedure it reaches). For each region the
-pass builds each candidate and drops it unless the rewritten module is
-well formed (`wf`) and the region's old and new instructions give the
+pass builds each candidate, drops it unless the rewritten module is
+well formed (`wf`), and compiles the rest. It keeps the one with the
+fewest PISA-T instructions (then R-MIR operations; a tie, the first
+built) among those where neither count rises and one falls
+(`Cost::improves`) and the region's old and new instructions give the
 same words on the R-MIR interpreter from `sample::SAMPLES` sampled starts
-per slot (`sample::agrees`). It compiles the rest, and keeps the one with
-the fewest PISA-T instructions (then R-MIR operations) among those where
-neither count rises and one falls (`Cost::improves`); if there is none,
-the region stays. The sampled check proves nothing (the certificates do,
-for the real programs); it stops `--opt` from keeping code that a fault
-in the reading or the synthesis made wrong in a file no certificate has
-seen. Regions are rewritten from the last to the first, so
-the indices of the others stay.
+per slot (`sample::agrees`); if there is none, the region stays. The
+candidates are sampled in that order, cheapest first, and the first that
+passes, improves and the caller's check takes (the `rewrite` certificate
+under `recant ... --opt`, asked only for those) is kept (`pass::pick`,
+#340): the same one as sampling them all, with no interpreter runs on the
+costlier ones. Every well-formed candidate is compiled before it is
+sampled, a wrong one too. The sampled check proves nothing (the
+certificates do, for the real programs); it stops `--opt` from keeping
+code that a fault in the reading or the synthesis made wrong in a file no
+certificate has seen. Regions are rewritten from the last to the first,
+so the indices of the others stay.
 
 **Costing by block (#185).** A candidate changes one procedure, so
 each pass costs it against the module it rewrites (`cost::Costed`):

@@ -84,6 +84,10 @@ pub const BASELINE_A_TSV: &str = include_str!("../data/baseline_a.tsv");
 /// The #18 bank's η per locked run.
 pub const BANK_ETA_TSV: &str = include_str!("../data/bank_eta.tsv");
 
+/// The #301 2LAL domain's stop and restart energies at TT 25 °C (the
+/// switches' part [I]).
+pub const RESTART_TSV: &str = include_str!("../data/lal2_restart.tsv");
+
 /// A low–high range.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Range {

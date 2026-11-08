@@ -38,6 +38,13 @@ pub struct Events {
     /// Context-cycles of live threads: each cycle, the threads with work
     /// left or an instruction in flight.
     pub live_contexts: u64,
+    /// The idle intervals that ended: for each of the N contexts, each
+    /// run of consecutive cycles in which it had no live thread (a context
+    /// with no thread loaded is idle every cycle), in cycles.
+    pub idle_ended: Vec<u64>,
+    /// Each context's idle run still open at the last cycle counted (0 if
+    /// it was live then), by context.
+    pub idle_open: Vec<u64>,
 }
 
 impl Events {
@@ -48,6 +55,26 @@ impl Events {
             .filter(|c| **c != Class::Control)
             .map(|c| self.passes[c.index()])
             .sum()
+    }
+
+    /// Every idle interval of the run, ended or still open, in cycles:
+    /// together they cover the N · cycles − live context-cycles.
+    pub fn idle_intervals(&self) -> impl Iterator<Item = u64> + '_ {
+        let open = self.idle_open.iter().filter(|n| **n > 0);
+        self.idle_ended.iter().chain(open).copied()
+    }
+
+    /// Count one cycle of the N contexts, `live[t]` whether context `t`
+    /// had a live thread in it.
+    pub fn count_idle(&mut self, live: &[bool]) {
+        self.idle_open.resize(live.len(), 0);
+        for (run, &l) in self.idle_open.iter_mut().zip(live) {
+            match l {
+                false => *run += 1,
+                true if *run > 0 => self.idle_ended.push(std::mem::take(run)),
+                true => {}
+            }
+        }
     }
 }
 

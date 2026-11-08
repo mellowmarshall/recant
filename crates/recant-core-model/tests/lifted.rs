@@ -263,6 +263,18 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
             let row = w.row(&b, p, top, Gating::Clocked, Hold::All);
             assert!(near(row.run, (579.212e-9, 611.661e-9)), "{:?}", row.run);
             assert_eq!(ev.retired, 60_684);
+            // with the idle contexts stopped (#363)
+            let stopped = w.row(&b, p, top, Gating::Clocked, Hold::Stopped);
+            assert!(
+                near(stopped.run, (231.335e-9, 249.259e-9)),
+                "{:?}",
+                stopped.run
+            );
+            assert!(
+                near(stopped.m_run, (0.245632, 0.264664)),
+                "{:?}",
+                stopped.m_run
+            );
             base = Some(Ledger::of(&ev, &bits, p, top, Gating::Clocked, Hold::All).core());
         }
     }
@@ -437,6 +449,7 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
     assert!(near(row.run, RUN), "{:?}", row.run);
     assert!(near(row.m_run, M_RUN), "{:?}", row.m_run);
     assert!(near(barrel.m_run, M_BARREL), "{:?}", barrel.m_run);
+    idle_stopped_rows((&l, &c));
 }
 
 /// The optimized crc32 run's figures (#338), pinned: PISA-T instructions
@@ -448,3 +461,134 @@ const CLASSES: [u64; 6] = [18, 14, 28, 0, 0, 0];
 const RUN: (f64, f64) = (30.2543e-9, 31.9492e-9);
 const M_RUN: (f64, f64) = (1.91635, 2.02371);
 const M_BARREL: (f64, f64) = (8.05667, 8.50802);
+
+/// crc32 as run (the optimized byte step `(l, c)`, one run) at every pick
+/// and η: core energy per run and M as run, clocked with every context
+/// held and with the idle contexts stopped (#363, #301's stop and
+/// restart), and M with a full barrel (no context idle, so the row leaves
+/// it as it is), printed and checked against [`STOPPED`]; the share of the
+/// gap from M as run to the full barrel the row closes.
+fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
+    let t = Tables::committed().expect("the committed tables");
+    let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
+    let (ev, bits) = crc32_on_core(timing(), 1, (l, c));
+    let idle: u64 = ev.idle_intervals().sum();
+    assert_eq!(idle, ev.cycles * bits.contexts - ev.live_contexts);
+    let w = Workload {
+        name: "crc32",
+        how: "one run",
+        runs: 1.0,
+        units: (1.0, "run"),
+        events: &ev,
+        bits,
+    };
+    println!(
+        "crc32 as run, idle stopped (#363): {} idle intervals over {idle} of {} context-cycles\n\n\
+         | pick | η | core nJ, clocked all held | core nJ, idle stopped | M as run, clocked | \
+         M as run, idle stopped | M full barrel | gap closed |\n|---|---|---|---|---|---|---|---|",
+        ev.idle_intervals().count(),
+        ev.cycles * bits.contexts,
+    );
+    let mut got = Vec::new();
+    for p in Prices::all(&t).expect("prices at every pick") {
+        for &eta in p.etas() {
+            let clocked = w.row(&b, &p, eta, Gating::Clocked, Hold::All);
+            let stopped = w.row(&b, &p, eta, Gating::Clocked, Hold::Stopped);
+            let barrel = w.full_barrel(&b, &p, eta);
+            let closed = |i: usize| {
+                let m = |x: (f64, f64)| [x.0, x.1][i];
+                (m(stopped.m_run) - m(clocked.m_run)) / (m(barrel.m_run) - m(clocked.m_run))
+            };
+            println!(
+                "| {} | {eta} | {:.2}–{:.2} | {:.2}–{:.2} | {:.3}–{:.3} | {:.3}–{:.3} | {:.3}–{:.3} | {:.0}–{:.0}% |",
+                p.name,
+                clocked.run.0 * 1e9,
+                clocked.run.1 * 1e9,
+                stopped.run.0 * 1e9,
+                stopped.run.1 * 1e9,
+                clocked.m_run.0,
+                clocked.m_run.1,
+                stopped.m_run.0,
+                stopped.m_run.1,
+                barrel.m_run.0,
+                barrel.m_run.1,
+                closed(0) * 100.0,
+                closed(1) * 100.0,
+            );
+            got.push((stopped.run, stopped.m_run, clocked.run));
+        }
+    }
+    // what the row leaves at the top η of the first pick, nJ per run
+    let p = &Prices::all(&t).expect("prices at every pick")[0];
+    let top = p.etas().iter().copied().fold(0.0, f64::max);
+    let l = Ledger::of(&ev, &bits, p, top, Gating::Clocked, Hold::Stopped);
+    let h = p.hold_at(top);
+    let latches = |i: usize| [h.0, h.1][i] * (ev.cycles * bits.latches) as f64;
+    let live = |i: usize| [h.0, h.1][i] * (ev.live_contexts * bits.context) as f64;
+    let rest = |i: usize| [l.hold_core.0, l.hold_core.1][i] - latches(i) - live(i);
+    println!(
+        "\nidle stopped, {} η {top}, nJ per run: datapath (a pass every cycle) {:.2}–{:.2}; stage latches \
+         {:.2}–{:.2}; live contexts' bits {:.2}–{:.2}; idle contexts (short intervals clocked, stopped \
+         energy, stop charge) {:.3}–{:.3}",
+        p.name,
+        l.datapath.0 * 1e9,
+        l.datapath.1 * 1e9,
+        latches(0) * 1e9,
+        latches(1) * 1e9,
+        live(0) * 1e9,
+        live(1) * 1e9,
+        rest(0) * 1e9,
+        rest(1) * 1e9,
+    );
+    assert_eq!(got.len(), STOPPED.len(), "{got:?}");
+    for (x, want) in got.iter().zip(STOPPED) {
+        assert!(
+            near(x.0, want.0) && near(x.1, want.1) && near(x.2, want.2),
+            "{got:?}"
+        );
+    }
+}
+
+/// crc32 as run (#338's step form) with the idle contexts stopped, by
+/// pick (stage2-10MHz, then stage2-1MHz) and η in the sets' order: core
+/// energy per run (J) and M as run with the row, and the clocked core
+/// energy per run with every context held, low and high.
+#[allow(clippy::type_complexity)]
+const STOPPED: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
+    // stage2-10MHz, η 0.9457
+    (
+        (38.3374e-9, 41.4388e-9),
+        (1.47750, 1.59703),
+        (95.7533e-9, 101.7558e-9),
+    ),
+    // stage2-10MHz, η 0.9779
+    (
+        (17.3073e-9, 18.6701e-9),
+        (3.27935, 3.53758),
+        (43.1581e-9, 45.7016e-9),
+    ),
+    // stage2-10MHz, η 0.9858
+    (
+        (12.1478e-9, 13.0840e-9),
+        (4.67945, 5.04010),
+        (30.2543e-9, 31.9492e-9),
+    ),
+    // stage2-1MHz, η 0.9631
+    (
+        (22.6418e-9, 24.1265e-9),
+        (2.53771, 2.70411),
+        (56.1768e-9, 59.0842e-9),
+    ),
+    // stage2-1MHz, η 0.9777
+    (
+        (15.7519e-9, 16.6662e-9),
+        (3.67366, 3.88689),
+        (38.9584e-9, 40.7325e-9),
+    ),
+    // stage2-1MHz, η 0.9847
+    (
+        (12.4486e-9, 13.0893e-9),
+        (4.67755, 4.91832),
+        (30.7030e-9, 31.9337e-9),
+    ),
+];

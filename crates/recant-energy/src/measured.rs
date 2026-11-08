@@ -7,7 +7,10 @@
 //! - `data/baseline_a.tsv`: crates/recant-baseline/src/energy_tsv.rs
 //!   (`recant-baseline energy-tsv`, Baseline A);
 //! - `data/bank_eta.tsv`: crates/recant-spice/src/bank_eta_tsv.rs
-//!   (`recant-bank`, the #18 bank).
+//!   (`recant-bank`, the #18 bank);
+//! - `data/lal2_restart.tsv`: copied from the report of
+//!   crates/recant-spice/src/lal2_restart_report.rs (`recant-s2lal
+//!   --restart`, the #301 runs; its header says why).
 
 /// A table: its named values, its columns and its rows.
 #[derive(Clone, Debug, PartialEq)]

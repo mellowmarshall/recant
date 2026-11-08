@@ -211,11 +211,15 @@ impl Core {
         if let Some(u) = self.stages[last].take() {
             self.writeback(u, retired)?;
         }
-        let live = self
-            .threads
-            .iter()
-            .filter(|t| t.runnable() || t.in_flight > 0);
-        self.events.live_contexts += live.count() as u64;
+        let live: Vec<bool> = (0..self.timing.threads)
+            .map(|t| {
+                self.threads
+                    .get(t)
+                    .is_some_and(|t| t.runnable() || t.in_flight > 0)
+            })
+            .collect();
+        self.events.live_contexts += live.iter().filter(|l| **l).count() as u64;
+        self.events.count_idle(&live);
         let occupied =
             self.stages.iter().filter(|s| s.is_some()).count() + usize::from(self.fetch.is_some());
         self.events.occupied += occupied as u64;

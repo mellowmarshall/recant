@@ -1,0 +1,14 @@
+# 2LAL domain stop and restart of issue #301 (PR #303, merged as f4f6d3b): the chosen sequence
+# (phases restart in tick order, helpers held high) at TT 25 °C at each pick, 8 stages (two chains
+# of 4 buffer latch pairs fed by ideal stand-ins for retention rings, all 8 phases), median wire.
+# Copied from the "Measurements" table of the report `recant-s2lal --restart OUT.md CACHE.tsv report`
+# printed in PR #303, at the precision printed there: the run cache was not committed, so this table
+# cannot be rewritten without the SPICE runs (#363). Rerun the command to regenerate it.
+# Columns: stages (the domain's), clocked_j and stopped_j (the domain's energy per cycle, clocked and
+# stopped; rail taps and supply, no bank loss) [SIM], restart_j (energy above an ideal stop and start,
+# own stages, ideal enable switches) [SIM], switches_j (the enable switches' gate energy per stop,
+# crates/recant-spice/src/lal2_enable.rs) [I]: series resistance, off-state leakage and the
+# sequencing control are not in it.
+clock_hz	flavor	vdd_v	corner	temp_c	stages	clocked_j	stopped_j	restart_j	switches_j
+1000000	SRAM	0.60	TT	25	8	115.9e-18	3.46e-18	0.33e-18	11.1e-15
+10000000	SRAM	0.70	TT	25	8	62.1e-18	0.87e-18	0.15e-18	15.2e-15

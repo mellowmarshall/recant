@@ -17,6 +17,19 @@
 //! BR and the PC, so the rest of the machine (the stack, the calls in
 //! progress) is free too, as the simulation uses it.
 //!
+//! **With park flags** (#386). A program with memory or park flags
+//! carries each pair's lemma with park flags instead
+//! ([`crate::backend_rules::parked_flow_lemma`]): from a free flag on
+//! every register, the condition register's live, the same ends, with
+//! every flag unchanged too. Its words name no register but the condition
+//! register, so no other flag is checked on the path. So a path is taken,
+//! forward and backward, only where the condition register's flag is the
+//! live literal (it is: the condition register is a temporary, never a
+//! home, and no step parks it); elsewhere its words run, counted
+//! ([`crate::sim_backend::fallbacks`]). With the flag live, the R-STEP
+//! argument below is the same, and the machine handed on keeps its
+//! flags, as the lemma says the run does.
+//!
 //! **Forward** ([`jumps`], [`jumped`]). At a path's start with BR 0, the
 //! hook ([`crate::sim_call::Segment`]) puts the path at each end of that
 //! start, under its case of the condition register, with the start's

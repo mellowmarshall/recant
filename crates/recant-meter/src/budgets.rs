@@ -27,6 +27,10 @@ use crate::Unit;
 pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     // Tier 1
     (
+        "every_shift_as_one_expression_agrees_with_the_reference",
+        &[(Unit::Sweep, 25_000)],
+    ),
+    (
         "every_division_by_a_constant_agrees_with_the_reference",
         &[(Unit::Sweep, 6_600_000)],
     ),
@@ -171,7 +175,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Interp, 2_200_000),
             (Unit::Parse, 15_000),
-            (Unit::Compile, 1_800_000),
+            (Unit::Compile, 350_000),
             (Unit::Lift, 1_100),
         ],
     ),
@@ -244,7 +248,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Interp, 2_500_000),
             (Unit::Parse, 15_000),
-            (Unit::Compile, 4_400_000),
+            (Unit::Compile, 1_200_000),
             (Unit::Lift, 1_100),
         ],
     ),
@@ -298,9 +302,9 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
         &[
             (Unit::Interp, 2_300_000),
-            (Unit::Egraph, 800_000),
+            (Unit::Egraph, 46_000),
             (Unit::Parse, 15_000),
-            (Unit::Compile, 6_500_000),
+            (Unit::Compile, 2_900_000),
             (Unit::Lift, 1_100),
         ],
     ),
@@ -309,9 +313,9 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Emu, 150_000_000),
             (Unit::Interp, 4_800_000),
-            (Unit::Egraph, 1_600_000),
+            (Unit::Egraph, 91_000),
             (Unit::Parse, 44_000),
-            (Unit::Compile, 3_300_000),
+            (Unit::Compile, 830_000),
             (Unit::Lift, 3_100),
         ],
     ),
@@ -319,9 +323,9 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_the_egraph_pass_on_every_real_program",
         &[
             (Unit::Interp, 4_600_000),
-            (Unit::Egraph, 3_200_000),
+            (Unit::Egraph, 190_000),
             (Unit::Parse, 15_000),
-            (Unit::Compile, 3_900_000),
+            (Unit::Compile, 980_000),
             (Unit::Lift, 1_100),
         ],
     ),
@@ -349,7 +353,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_near_misses_of_the_far_flows_are_refused",
         &[
             (Unit::Parse, 1_000_000),
-            (Unit::Compile, 290_000),
+            (Unit::Compile, 160_000),
             (Unit::Lift, 1_100),
         ],
     ),
@@ -369,10 +373,10 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "tier2_lifted_kernels_run_equal_there_and_back",
         &[
-            (Unit::Emu, 1_300_000),
-            (Unit::Compile, 160_000),
+            (Unit::Emu, 260_000),
+            (Unit::Compile, 30_000),
             (Unit::Lift, 610),
-            (Unit::Core, 2_900_000),
+            (Unit::Core, 400_000),
         ],
     ),
     (
@@ -419,9 +423,9 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Interp, 6_400_000),
             (Unit::Query, 570_000_000),
             (Unit::Parse, 4_900_000),
-            (Unit::Compile, 29_000_000),
+            (Unit::Compile, 23_000_000),
             (Unit::Lift, 160_000),
-            (Unit::Sweep, 27_000_000),
+            (Unit::Sweep, 28_000_000),
         ],
     ),
     (
@@ -430,13 +434,13 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Emu, 460_000_000),
             (Unit::Interp, 42_000_000),
             (Unit::Query, 830_000_000),
-            (Unit::Egraph, 7_000_000),
+            (Unit::Egraph, 410_000),
             (Unit::Parse, 13_000_000),
-            (Unit::Compile, 22_000_000),
+            (Unit::Compile, 9_700_000),
             (Unit::Lift, 29_000),
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),
-            (Unit::Core, 5_000_000),
+            (Unit::Core, 2_400_000),
             (Unit::Route, 110_000_000),
         ],
     ),

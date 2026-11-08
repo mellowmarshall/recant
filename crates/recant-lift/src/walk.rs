@@ -16,7 +16,7 @@
 
 use crate::cfg::Cfg;
 use crate::error::Error;
-use crate::llvm::{Function, Inst, Op, Operand, Term};
+use crate::llvm::{Bin, Function, Inst, Op, Operand, Term};
 use crate::ops::{self, Arg};
 use crate::position::Positions;
 use crate::relation::{Path, Top};
@@ -44,6 +44,10 @@ pub enum Role {
     Counter,
     /// A branch condition that is not already an unchanged variable.
     Cond,
+    /// The power of two `2^n` of a shift by a value `n`
+    /// (`crate::rules::shift_steps`): set by its two steps, then never
+    /// changed again before the uncompute half (Bennett).
+    Power,
     /// A step of a division (`crate::divide`): 0 again once the division's
     /// result is copied out, so every division shares them.
     Scratch,
@@ -211,7 +215,10 @@ impl<'f> Walk<'f> {
 
     /// The expression that computes `inst` from its operands. A division
     /// has none: outside loops [`Walk::region`] steps it
-    /// (`crate::divide`); in a loop it is no in-place step.
+    /// (`crate::divide`); in a loop it is no in-place step. A shift by a
+    /// value has one (the sum over every amount), which a loop lifted in
+    /// place takes; outside loops [`Walk::region`] steps it instead
+    /// (`crate::rules::shift_steps`).
     pub(crate) fn expr(
         &self,
         inst: &Inst,
@@ -292,6 +299,9 @@ impl<'f> Walk<'f> {
                 let n = out.len();
                 match &inst.op {
                     Op::Div(d, a, b) => out.extend(self.divide(*d, inst.width, (a, b), &v)?),
+                    Op::Bin(op @ (Bin::Shl | Bin::Lshr | Bin::Ashr), a, n @ Operand::Local(_)) => {
+                        out.extend(self.shift((*op, inst.width, &inst.name), (a, n), &v)?)
+                    }
                     Op::Load(a, x) => {
                         let m = self.f.memory.as_ref().ok_or_else(|| {
                             Error::Internal(format!("the load `%{}` of no array", inst.name))
@@ -404,6 +414,22 @@ impl<'f> Walk<'f> {
         steps.push(update(UpdateOp::Xor, v, result));
         steps.extend(undo);
         Ok(steps)
+    }
+
+    /// The steps of the shift `op` of `a` by the value `n` at width `w` into
+    /// the ancilla `v`, with an ancilla of its own for `2^n` (`m`,
+    /// `crate::rules::shift_steps`, #367).
+    fn shift(
+        &mut self,
+        (op, w, name): (Bin, u32, &str),
+        (a, n): (&Operand, &Operand),
+        v: &str,
+    ) -> Result<Vec<Stmt>, Error> {
+        let (a, n) = (self.read(a, None)?, self.read(n, None)?);
+        let m = self.var_for(&format!("shift.{name}"), Role::Power);
+        // `m` holds `2^n`, no LLVM value, at every loop top after here
+        self.path.lost(&m);
+        Ok(crate::rules::shift_steps(op, w, &a, &n, &m, v))
     }
 
     /// A branch condition no arm changes: a literal, an unchanged variable,

@@ -35,6 +35,11 @@ pub enum Form {
     /// A restoring division (`crate::divide`): steps into the scratch
     /// ancillas, the copy of the result, the steps undone.
     Divide(Div),
+    /// A shift (`shl`, `lshr` or `ashr`): one expression (`ops::shifted`:
+    /// by a value, the sum over every amount), the form of a loop lifted in
+    /// place; outside those loops a shift by a value is [`shift_steps`]
+    /// into the value's ancilla and an ancilla of its own.
+    Shift(Bin),
     /// A load at a run-time index (`crate::memory`): `v ^= m[base + x]`
     /// (MXOR) into the value's fresh ancilla, `base` the array's first
     /// data word.
@@ -60,6 +65,14 @@ const fn ex(name: &'static str, f: fn(u32, u32, &[Arg]) -> Expr) -> Rule {
     }
 }
 
+const fn sh(name: &'static str, op: Bin) -> Rule {
+    Rule {
+        name,
+        form: Form::Shift(op),
+        pre: &[],
+    }
+}
+
 fn a(args: &[Arg], i: usize) -> Arg {
     args.get(i).cloned().unwrap_or(Arg {
         e: ops::lit(0),
@@ -67,8 +80,8 @@ fn a(args: &[Arg], i: usize) -> Arg {
     })
 }
 
-fn bin(op: Bin) -> impl Fn(u32, u32, &[Arg]) -> Expr {
-    move |w, _, x| ops::binary(op, w, &a(x, 0), &a(x, 1))
+fn bin(op: BinOp) -> impl Fn(u32, u32, &[Arg]) -> Expr {
+    move |w, _, x| ops::word(op, w, &a(x, 0), &a(x, 1))
 }
 
 fn cmp(p: Pred) -> impl Fn(u32, u32, &[Arg]) -> Expr {
@@ -81,15 +94,15 @@ fn call(f: Intrinsic) -> impl Fn(u32, u32, &[Arg]) -> Expr {
 
 /// The table.
 pub const RULES: &[Rule] = &[
-    ex("add", |w, aw, x| bin(Bin::Add)(w, aw, x)),
-    ex("sub", |w, aw, x| bin(Bin::Sub)(w, aw, x)),
-    ex("mul", |w, aw, x| bin(Bin::Mul)(w, aw, x)),
-    ex("xor", |w, aw, x| bin(Bin::Xor)(w, aw, x)),
-    ex("and", |w, aw, x| bin(Bin::And)(w, aw, x)),
-    ex("or", |w, aw, x| bin(Bin::Or)(w, aw, x)),
-    ex("shl", |w, aw, x| bin(Bin::Shl)(w, aw, x)),
-    ex("lshr", |w, aw, x| bin(Bin::Lshr)(w, aw, x)),
-    ex("ashr", |w, aw, x| bin(Bin::Ashr)(w, aw, x)),
+    ex("add", |w, aw, x| bin(BinOp::Add)(w, aw, x)),
+    ex("sub", |w, aw, x| bin(BinOp::Sub)(w, aw, x)),
+    ex("mul", |w, aw, x| bin(BinOp::Mul)(w, aw, x)),
+    ex("xor", |w, aw, x| bin(BinOp::Xor)(w, aw, x)),
+    ex("and", |w, aw, x| bin(BinOp::And)(w, aw, x)),
+    ex("or", |w, aw, x| bin(BinOp::Or)(w, aw, x)),
+    sh("shl", Bin::Shl),
+    sh("lshr", Bin::Lshr),
+    sh("ashr", Bin::Ashr),
     ex("icmp.eq", |w, aw, x| cmp(Pred::Eq)(w, aw, x)),
     ex("icmp.ne", |w, aw, x| cmp(Pred::Ne)(w, aw, x)),
     ex("icmp.ugt", |w, aw, x| cmp(Pred::Ugt)(w, aw, x)),
@@ -310,6 +323,46 @@ fn shift_left(e: Expr, k: u32) -> Expr {
         0 => e,
         k => ops::shift(ShiftOp::Left, e, k),
     }
+}
+
+/// The steps of a shift `op` (`shl`, `lshr` or `ashr`) of `a` by the
+/// value `n` at width `w` (#367), on two words that are 0 before: `m`,
+/// its own ancilla, and `t`, the value's, which holds the result after
+/// them. R-MIR has no shift by a value, but it turns a word by one
+/// (`rotl=`, `rotr=`: the backend's five-stage rotation), so:
+///
+/// ```text
+/// m ^= 1; m rotl= n                      m = 2^n
+/// shl:  t ^= a * m                       one multiply-accumulate, masked
+/// lshr: t ^= a & (0 - m); t rotr= n      a's bits from n up, turned down
+/// ashr: the lshr of a ^ s, then t ^= s   s the sign word
+/// ```
+///
+/// For `n < w` each is the shift (a `w`-bit value below `2^w` keeps its
+/// result below `2^w`); `n >= w` is poison in LLVM, and the word is still
+/// below `2^w`. Both words keep their values to the end of the compute
+/// half, Bennett style. A shift template of the table, proved for each
+/// instance (recant-smt's `lift_shift`).
+pub fn shift_steps(op: Bin, w: u32, a: &Arg, n: &Arg, m: &str, t: &str) -> Vec<Stmt> {
+    let mut steps = vec![
+        update(UpdateOp::Xor, m, ops::lit(1)),
+        update(UpdateOp::Rotl, m, n.e.clone()),
+    ];
+    if op == Bin::Shl {
+        let word = ops::bin(BinOp::Mul, a.e.clone(), ops::var(m));
+        steps.push(update(UpdateOp::Xor, t, ops::fit(word, w)));
+        return steps;
+    }
+    let sign = (op == Bin::Ashr).then(|| ops::sign_word(&a.e, w));
+    let x = match &sign {
+        Some(s) => ops::bin(BinOp::Xor, a.e.clone(), s.clone()),
+        None => a.e.clone(),
+    };
+    let high = ops::bin(BinOp::Sub, ops::lit(0), ops::var(m));
+    steps.push(update(UpdateOp::Xor, t, ops::bin(BinOp::And, x, high)));
+    steps.push(update(UpdateOp::Rotr, t, n.e.clone()));
+    steps.extend(sign.map(|s| update(UpdateOp::Xor, t, s)));
+    steps
 }
 
 /// The mark of an unrolled iteration's start (`crate::unroll`), on its

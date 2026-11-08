@@ -43,7 +43,7 @@ R-MIR module, the store layout and the costs.
   `Lifted::store` cuts them; a caller that loads the store itself (the
   backend, `recant_mir::interp::run`) must do the same.
 - `add sub mul xor and or shl lshr ashr` (shifts by constants and by
-  run-time amounts), `icmp` (all ten predicates), `select`, `zext sext
+  run-time amounts, below: Shifts by a value), `icmp` (all ten predicates), `select`, `zext sext
   trunc freeze`, `phi`, `br`, `ret`; the intrinsics `llvm.fshl`/`fshr`
   (rotations and funnel shifts), `llvm.umin/umax/smin/smax`,
   `llvm.abs`, `llvm.bitreverse`, `llvm.scmp` (operands of the result's
@@ -159,6 +159,33 @@ next division reuses them (compute, copy, uncompute, in place). Two
 scratch words, where one per bit (#158) spilled the store. A 32-bit
 run-time `urem` or `udiv` alone in a function is now 2,672 PISA-T (10,806
 and 14,648 before).
+
+**Shifts by a value** (#367). R-MIR's expressions shift only by a
+constant, but its updates turn a word by a run-time amount (`rotl=`,
+`rotr=`; the backend's five-stage rotation), and turning 1 left by `n`
+gives `2^n`. Outside loops lifted in place a shift by a value is
+`rules::shift_steps`, on the value's own ancilla `t` and an ancilla of its
+own, `m` (`Role::Power`):
+
+```text
+m ^= 1; m rotl= n                      m = 2^n
+shl:  t ^= a * m                       one multiply-accumulate, masked
+lshr: t ^= a & (0 - m); t rotr= n      a's bits from n up, turned down
+ashr: the lshr of a ^ s, then t ^= s   s the sign word
+```
+
+Both words keep their values to the end of the compute half (Bennett, no
+copy and no undo: cheaper than shared scratch with an undo, 286 against
+460 PISA-T on pcg_hash), and `m`, which holds no LLVM value, is stated so
+at every loop top after it (`Walk::shift`, `relation::Holds`, never
+`Zero`). For `n < w` the word is the shift; `n >= w` is poison, and the
+word stays below `2^w`. pcg_hash fell from 2,364 PISA-T to 286 and
+pcg_rxs_m_xs from 2,294 to 230. In a loop lifted in place the shift is
+still its one expression (`ops::shifted`): the `|` over every `k < w` of
+`(n == k) * shift_k`, the loop's pure value, exactly as before #367, so no
+loop that lifted in place is refused (`tests/shifts.rs`'s fixture,
+`tests/support/shift_loop.rs`). Funnel shifts by a value keep that sum
+everywhere.
 
 **Loops (in place).** A block that jumps to itself is a loop:
 

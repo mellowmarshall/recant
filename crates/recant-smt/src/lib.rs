@@ -33,6 +33,7 @@ pub mod lift_marks;
 pub mod lift_mem;
 pub mod lift_pieces;
 pub mod lift_rules;
+pub mod lift_shift;
 pub mod lift_split;
 pub mod lift_steps;
 pub mod lift_struct;

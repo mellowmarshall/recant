@@ -8,8 +8,11 @@
 //! - `ashr` by `k`: the logical shift, or the sign word `0 - (a >> (w-1))`
 //!   shifted left by `w - k`, masked.
 //! - a shift or funnel shift by a variable amount `n`: the sum (an `|` of
-//!   disjoint words) over every amount `k < w` of `(n == k) * shift_k`.
-//!   An amount of `w` or more is poison in LLVM; the sum gives 0.
+//!   disjoint words) over every amount `k < w` of `(n == k) * shift_k`
+//!   (`n & (w - 1)` for a funnel shift). An amount of `w` or more is
+//!   poison in LLVM; the sum gives 0. Outside loops lifted in place the
+//!   walk steps a shift by a value instead (`crate::rules::shift_steps`,
+//!   #367); in such a loop it is this expression, as before.
 //! - `icmp`: `==`, `<` and `!`, with the operands swapped for `>` and `≤`;
 //!   a signed `<` is the unsigned one xor both sign bits, and `≤`, `≥`
 //!   are xored with 1.
@@ -102,6 +105,16 @@ fn by_amount(w: u32, amt: &Arg, wrap: bool, f: impl Fn(u32) -> Expr) -> Expr {
         .unwrap_or_else(|| lit(0))
 }
 
+/// The sign word of `a` at width `w`: `0 - (a >> (w - 1))`, masked (0 or
+/// `2^w - 1`).
+pub(crate) fn sign_word(a: &Expr, w: u32) -> Expr {
+    let s = match w {
+        1 => a.clone(),
+        w => shift(ShiftOp::Right, a.clone(), w - 1),
+    };
+    fit(bin(BinOp::Sub, lit(0), s), w)
+}
+
 fn ashr(a: &Expr, w: u32, k: u32) -> Expr {
     match k {
         0 => a.clone(),
@@ -114,26 +127,27 @@ fn ashr(a: &Expr, w: u32, k: u32) -> Expr {
     }
 }
 
-/// `a op b` at width `w`.
-pub fn binary(op: Bin, w: u32, a: &Arg, b: &Arg) -> Expr {
-    let word = |o| fit(bin(o, a.e.clone(), b.e.clone()), w);
+/// `a op b` at width `w` for the word operators (`+ - * ^ & |`): `+ - *`
+/// masked to `w`.
+pub fn word(op: BinOp, w: u32, a: &Arg, b: &Arg) -> Expr {
+    let e = bin(op, a.e.clone(), b.e.clone());
     match op {
-        Bin::Add => word(BinOp::Add),
-        Bin::Sub => word(BinOp::Sub),
-        Bin::Mul => word(BinOp::Mul),
-        Bin::Xor => bin(BinOp::Xor, a.e.clone(), b.e.clone()),
-        Bin::And => bin(BinOp::And, a.e.clone(), b.e.clone()),
-        Bin::Or => bin(BinOp::Or, a.e.clone(), b.e.clone()),
-        Bin::Shl => by_amount(w, b, false, |k| match k {
-            k if k >= w => lit(0),
-            k => fit(shift(ShiftOp::Left, a.e.clone(), k), w),
-        }),
-        Bin::Lshr => by_amount(w, b, false, |k| match k {
-            k if k >= w => lit(0),
-            k => shift(ShiftOp::Right, a.e.clone(), k),
-        }),
-        Bin::Ashr => by_amount(w, b, false, |k| ashr(&a.e, w, k)),
+        BinOp::Add | BinOp::Sub | BinOp::Mul => fit(e, w),
+        _ => e,
     }
+}
+
+/// The shift `op` (`shl`, `lshr` or `ashr`) of `a` by `n` at width `w` as
+/// one expression: by a constant, the shift (0 from `w` up); by a value,
+/// the sum of [`by_amount`]. Outside loops lifted in place the walk steps a
+/// shift by a value instead (`crate::rules::shift_steps`).
+pub fn shifted(op: Bin, w: u32, a: &Arg, n: &Arg) -> Expr {
+    by_amount(w, n, false, |k| match op {
+        Bin::Ashr => ashr(&a.e, w, k),
+        _ if k >= w => lit(0),
+        Bin::Shl => fit(shift(ShiftOp::Left, a.e.clone(), k), w),
+        _ => shift(ShiftOp::Right, a.e.clone(), k),
+    })
 }
 
 /// `icmp p a, b` on operands of width `w`: 1 or 0. `==`, `<` and `!`,
@@ -311,11 +325,12 @@ fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Exp
 }
 
 /// The expression of `inst` on its operands `args` (in order), by its rule
-/// (`crate::rules`), or `None` for a division, which is no single
-/// expression (`crate::divide`).
+/// (`crate::rules`), or `None` for a division (`crate::divide`) or a
+/// load, which are no single expression.
 pub fn of(inst: &Inst, args: &[Arg]) -> Option<Expr> {
     match crate::rules::of(inst)?.form {
         crate::rules::Form::Expr(f) => Some(f(inst.width, inst.arg_width, args)),
+        crate::rules::Form::Shift(op) => Some(shifted(op, inst.width, args.first()?, args.get(1)?)),
         crate::rules::Form::Divide(_) | crate::rules::Form::Load => None,
     }
 }

@@ -155,6 +155,8 @@ type ArrayRead = (String, u32, Option<u32>, Option<Vec<u8>>);
 pub(crate) struct Reading<'a> {
     /// The module text (for its constant globals, `crate::table`).
     ir: &'a str,
+    /// The function's own lines (its `getelementptr`s).
+    body: &'a str,
     /// The arrays, in parameter order, then the globals (widths set by
     /// the first access; a global's bytes).
     arrays: Vec<ArrayRead>,
@@ -178,10 +180,11 @@ pub(crate) struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
-    /// The reading of a function of module `ir`.
-    pub(crate) fn new(ir: &'a str) -> Self {
+    /// The reading of the function `body` (its lines) of module `ir`.
+    pub(crate) fn new(ir: &'a str, body: &'a str) -> Self {
         Reading {
             ir,
+            body,
             ..Default::default()
         }
     }
@@ -219,7 +222,7 @@ impl<'a> Reading<'a> {
     /// the reader, which refuses its type.
     fn indexes_ptr(&self, name: &str) -> bool {
         let at = format!("i64 %{name}");
-        self.ir
+        self.body
             .lines()
             .filter(|l| l.contains("getelementptr"))
             .any(|l| l.split(", ").any(|t| t.trim() == at))

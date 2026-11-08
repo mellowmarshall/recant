@@ -9,7 +9,7 @@
 //! (a store lifted as MXOR, an index one past the array, a load from the
 //! wrong array) and a layout that is not the checker's is refused.
 
-use crate::support::{demangled, ir, prove, z3};
+use crate::support::{arrays_ir, demangled, prove, z3};
 use recant_lift::Lifted;
 use recant_lift::wrap::{LOAD, STORE};
 use recant_smt::cert::{Certificate, Outcome};
@@ -17,17 +17,6 @@ use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::{lift_mem, lift_struct, sim_lift};
 use recant_syntax::ast::{ExprKind, MemOp, StmtKind};
-
-/// The fourth fixture's source.
-const ARRAYS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../recant-lift-kernels/src/arrays.rs"
-);
-
-fn arrays_ir() -> &'static str {
-    static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| ir::compile_crate(ARRAYS, "arrays", 0))
-}
 
 /// The checker's reading and the lifted program of `path`.
 fn both(path: &str) -> (Func, Lifted) {

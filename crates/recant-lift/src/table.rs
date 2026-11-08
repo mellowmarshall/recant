@@ -5,14 +5,32 @@
 //! form of a `static` or `const` array: its bytes) or `constant [N x iK]
 //! [iK v, ...]` (`K` 8, 16 or 32). `constant` says no store ever changes
 //! it (LLVM Language Reference, Global Variables), so every load of it
-//! reads its initializer. A global that is not `constant`, or whose
-//! initializer is any other form, is refused by name.
+//! reads its initializer, when that initializer is definitive: a global
+//! whose linkage lets another definition replace it (`weak`, `linkonce`,
+//! `common`, `extern_weak`, `available_externally`, ...) or that is
+//! `externally_initialized` is refused by name. A global that is not
+//! `constant`, or whose initializer is any other form, is refused by name.
 //!
 //! **Its bytes**, in the module's byte order: little-endian only (the
 //! `target datalayout` starts with `e`); a big-endian module is refused.
 //! The words of an array accessed at width `w` are its bytes in groups of
 //! `w / 8`, little-endian, each zero-extended to the data word
 //! ([`words`]).
+
+/// The linkages (and `externally_initialized`) whose initializer is not
+/// definitive: another definition may replace it at link time, or the
+/// program's loader may write it (LLVM Language Reference, Linkage Types).
+const NOT_DEFINITIVE: [&str; 9] = [
+    "weak",
+    "weak_odr",
+    "linkonce",
+    "linkonce_odr",
+    "common",
+    "extern_weak",
+    "available_externally",
+    "appending",
+    "externally_initialized",
+];
 
 /// The bytes of constant global `name` (without the `@`) of module `ir`,
 /// or why it is refused.
@@ -30,9 +48,14 @@ pub(crate) fn bytes(ir: &str, name: &str) -> Result<Vec<u8>, String> {
         .ok_or_else(|| format!("no definition of global `@{name}`"))?;
     let def = def.split(", align").next().unwrap_or(def);
     let def = format!(" {def}");
-    let (_, init) = def
+    let (head, init) = def
         .split_once(" constant ")
         .ok_or_else(|| format!("a global `@{name}` that is not `constant`"))?;
+    if let Some(t) = head.split_whitespace().find(|t| NOT_DEFINITIVE.contains(t)) {
+        return Err(format!(
+            "a global `@{name}` with `{t}`: its initializer is not the one every run reads"
+        ));
+    }
     let refused = || format!("global `@{name}` with initializer `{init}`");
     let (ty, rest) = init
         .strip_prefix('[')

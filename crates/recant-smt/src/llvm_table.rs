@@ -6,7 +6,12 @@
 //! `<init>` is `[N x i8] c"..."` (a string constant: printable bytes, and
 //! `\HH` or `\\` escapes) or `[N x iK] [iK v, ...]`, `K` in 8, 16, 32;
 //! `constant` makes every load of it read its initializer (LLVM Language
-//! Reference, Global Variables). Its bytes are little-endian (the module's
+//! Reference, Global Variables) when that initializer is definitive: each
+//! word before `constant` must be `private`, `internal`, `external`, a
+//! preemption specifier, an `unnamed_addr` or a visibility, so a linkage
+//! that lets another definition replace it (`weak`, `linkonce`, `common`,
+//! `extern_weak`, `available_externally`, ...) and `externally_initialized`
+//! are refused. Its bytes are little-endian (the module's
 //! `target datalayout` must begin with `e`). Any other global, or a global
 //! with any other initializer, is refused.
 
@@ -33,6 +38,26 @@ pub(crate) fn read(ir: &str, g: &str) -> Result<Vec<u8>, String> {
         .iter()
         .position(|t| *t == "constant")
         .ok_or(format!("global @{g} is not `constant`"))?;
+    // only a definitive initializer is what every run reads: the words
+    // before `constant` must each be one of these (no linkage that lets
+    // another definition replace it, no `externally_initialized`)
+    const DEFINITIVE: [&str; 10] = [
+        "private",
+        "internal",
+        "external",
+        "dso_local",
+        "dso_preemptable",
+        "unnamed_addr",
+        "local_unnamed_addr",
+        "hidden",
+        "protected",
+        "default",
+    ];
+    if let Some(t) = toks[..at].iter().find(|t| !DEFINITIVE.contains(t)) {
+        return Err(format!(
+            "global @{g} has `{t}`: its initializer is not definitive"
+        ));
+    }
     let init = toks[at + 1..].join(" ");
     let init = init
         .rsplit_once(", align ")

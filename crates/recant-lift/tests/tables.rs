@@ -15,6 +15,7 @@ use recant_lift::wrap::{FUEL, Wrapped};
 use recant_lift::{Contract, Error, Lifted};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
+use support::tables_ir::{NOT_DEFINITIVE, global_def, global_ir, lookup_ir, stored_ir};
 use support::words;
 
 #[path = "../../recant-workloads/src/crc32.rs"]
@@ -157,18 +158,12 @@ fn hand_refused(ir: &str, want: &str) {
     }
 }
 
-/// The lookup `t[i & m]` into 8 words, hand-written in rustc's form (the
-/// twin of recant-smt's `tests/certs/tables.rs`).
-pub fn lookup_ir(mask: u32) -> String {
-    format!(
-        "define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, i32 noundef %i) {{\nstart:\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  ret i32 %x\n}}\n"
-    )
-}
-
 /// The near misses: an index bound one too large (`i & 8` may be 8, past
 /// the 8 words), an unmasked index, a store at a run-time index, a
-/// run-time index into an array the function stores, a store into a
-/// constant global, a global that is not `constant`.
+/// run-time index into an array the function stores (`t[7]` stored after
+/// `t[i & 7]` is read), a store into a constant global, a global that is
+/// not `constant`, and one whose linkage or `externally_initialized`
+/// makes its initializer not the one every run reads.
 #[test]
 fn near_misses_of_the_index_rules_are_refused() {
     assert!(recant_lift::lift(&lookup_ir(7), "f").is_ok());
@@ -179,28 +174,21 @@ fn near_misses_of_the_index_rules_are_refused() {
     );
     let c = refused_fixture("arrays::refused_store_index");
     assert!(c.contains("a store at a run-time index"), "{c}");
-    let rw = lookup_ir(7).replace("readonly ", "").replace(
-        "  ret i32 %x",
-        "  store i32 1, ptr %t, align 4\n  ret i32 %x",
-    );
-    hand_refused(&rw, "which the function stores");
-    let global = "@G = constant [32 x i8] zeroinitializer, align 4\n";
-    let g = |def: &str| {
-        format!(
-            "{def}define noundef i32 @f(i32 noundef %i) {{\nstart:\n  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr @G, i64 %k\n  %x = load i32, ptr %p, align 4\n  ret i32 %x\n}}\n"
-        )
-    };
-    hand_refused(&g(global), "with initializer");
-    let bytes = format!(
-        "@G = constant [32 x i8] c\"{}\", align 4\n",
-        "\\01".repeat(32)
-    );
-    assert!(recant_lift::lift(&g(&bytes), "f").is_ok());
+    hand_refused(&stored_ir(), "which the function stores");
     hand_refused(
-        &g(&bytes.replace(" constant ", " global ")),
+        &global_ir("@G = constant [32 x i8] zeroinitializer, align 4\n"),
+        "with initializer",
+    );
+    let bytes = global_def("");
+    assert!(recant_lift::lift(&global_ir(&bytes), "f").is_ok());
+    hand_refused(
+        &global_ir(&bytes.replace(" constant ", " global ")),
         "that is not `constant`",
     );
-    let stores = g(&bytes).replace(
+    for attr in NOT_DEFINITIVE {
+        hand_refused(&global_ir(&global_def(attr)), &format!("`{attr}`"));
+    }
+    let stores = global_ir(&bytes).replace(
         "  ret i32 %x",
         "  store i32 1, ptr @G, align 4\n  ret i32 %x",
     );

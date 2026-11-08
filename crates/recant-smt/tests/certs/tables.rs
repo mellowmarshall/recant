@@ -8,7 +8,8 @@
 //! are refuted, a changed table entry is refused by the layout rule, and a
 //! store at a run-time index is refused by both readers.
 
-use crate::support::{demangled, ir, prove, z3};
+use crate::support::tables_ir::{NOT_DEFINITIVE, global_def, global_ir, lookup_ir};
+use crate::support::{arrays_ir, demangled, prove, z3};
 use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, LiftError, Outcome};
 use recant_smt::cert_lift::{self, Io};
@@ -16,16 +17,6 @@ use recant_smt::llvm_ir::{self, Func};
 use recant_smt::llvm_mem::UNMODELLED;
 use recant_smt::{lift_mem, lift_struct, sim_lift};
 use recant_syntax::ast::{Expr, ExprKind, StmtKind};
-
-const ARRAYS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../recant-lift-kernels/src/arrays.rs"
-);
-
-fn arrays_ir() -> &'static str {
-    static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| ir::compile_crate(ARRAYS, "arrays", 0))
-}
 
 /// The checker's reading and the lifted program of `path` in `text`
 /// (a Rust path of the fixture, or a symbol).
@@ -42,14 +33,6 @@ fn both_in(text: &str, path: &str) -> (Func, Lifted) {
 fn lift(f: &Func, l: &Lifted, what: &str) -> Certificate {
     let c = l.checked().expect("checked");
     cert_lift::lift(f, &c, &Io::of(l), what).unwrap_or_else(|e| panic!("{what}: {e}"))
-}
-
-/// The lookup `t[i & mask]` into 8 words, hand-written in rustc's form
-/// (the twin of recant-lift's `tests/tables.rs`).
-fn lookup_ir(mask: u32) -> String {
-    format!(
-        "define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, i32 noundef %i) {{\nstart:\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  ret i32 %x\n}}\n"
-    )
 }
 
 /// `t[i & mask] ^ u[0]`: the lookup with a second array after it, so an

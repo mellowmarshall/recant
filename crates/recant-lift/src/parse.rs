@@ -66,7 +66,12 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
     };
     // the return shape first (the body's result writes need it); a
     // refused signature is reported after the body's own refusals
-    let mut mem = crate::memory::Reading::new(ir);
+    let body_lines = lines[start..]
+        .iter()
+        .position(|l| l.starts_with('}'))
+        .map_or(&lines[start..], |n| &lines[start..=start + n]);
+    let body = body_lines.join("\n");
+    let mut mem = crate::memory::Reading::new(ir, &body);
     let params = r.signature(start + 1, lines[start], &mut mem);
     if let Some(e) = mem.refusal() {
         return Err(e);

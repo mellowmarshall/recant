@@ -9,6 +9,8 @@ pub mod ir;
 pub mod suite;
 #[path = "../../../recant-lift/tests/support/suite_vectors.rs"]
 pub mod suite_vectors;
+#[path = "../../../recant-lift/tests/support/tables_ir.rs"]
+pub mod tables_ir;
 
 use recant_lift::Lifted;
 use recant_mir::ir::Module;
@@ -98,6 +100,21 @@ pub fn as_main(m: &Module, target: Target) -> Module {
         out.main = m.procs[i].clone();
     }
     out
+}
+
+/// The lifter's fourth fixture's source (#360,
+/// `crates/recant-lift-kernels/src/arrays.rs`).
+const ARRAYS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../recant-lift-kernels/src/arrays.rs"
+);
+
+/// Its IR, compiled once per test binary as the crate `arrays`: every
+/// test of the binary reads this one copy (two compiles of one crate in
+/// one process would share `ir::compile_crate`'s temporary directory).
+pub fn arrays_ir() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| ir::compile_crate(ARRAYS, "arrays", 0))
 }
 
 /// The lifter's second fixture's source (#156,

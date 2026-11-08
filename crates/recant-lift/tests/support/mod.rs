@@ -2,6 +2,7 @@
 //! interpreter.
 
 pub mod ir;
+pub mod tables_ir;
 
 use recant_lift::{FUEL, Lifted};
 use recant_mir::interp::{Stop, run};

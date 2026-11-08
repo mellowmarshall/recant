@@ -304,6 +304,22 @@ pub(crate) fn parens(s: &str, open: usize) -> Result<&str, String> {
     Err("unbalanced parentheses".to_string())
 }
 
+/// The text of the function whose `define` is line `at` of `ir`, up to
+/// its closing `}`.
+fn function_text(ir: &str, at: usize) -> &str {
+    let (mut off, mut start) = (0, 0);
+    for (k, l) in ir.split_inclusive('\n').enumerate() {
+        if k == at {
+            start = off;
+        }
+        off += l.len();
+        if k > at && l.starts_with('}') {
+            break;
+        }
+    }
+    &ir[start..off]
+}
+
 /// Read function `@symbol` of `ir`.
 pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
     let lines: Vec<&str> = ir.lines().collect();
@@ -319,7 +335,8 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
     let params_text = split_top(parens(head, open)?);
     let shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
-    let mut mem = crate::llvm_mem::Reader::new(ir);
+    let body = function_text(ir, at);
+    let mut mem = crate::llvm_mem::Reader::new(ir, body);
     let mut params = Vec::new();
     for p in params_text.into_iter().skip(usize::from(slot)) {
         if !mem.param(p)? {

@@ -153,6 +153,8 @@ type ArrayRead = (String, u32, Option<u32>, Option<Vec<u8>>);
 pub(crate) struct Reader<'a> {
     /// The module (its constant globals).
     ir: &'a str,
+    /// The function's own lines (its `getelementptr`s).
+    body: &'a str,
     /// Each `zext` to `i64`: its operand and that operand's width.
     index: HashMap<String, (Arg, u32)>,
     /// Each pointer at a run-time index: array, index, index width.
@@ -175,10 +177,11 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// The reader of a function of module `ir`.
-    pub(crate) fn new(ir: &'a str) -> Self {
+    /// The reader of the function `body` (its lines) of module `ir`.
+    pub(crate) fn new(ir: &'a str, body: &'a str) -> Self {
         Reader {
             ir,
+            body,
             ..Reader::default()
         }
     }
@@ -217,7 +220,7 @@ impl<'a> Reader<'a> {
     /// which refuses `i64`.
     fn gep_reads(&self, n: &str) -> bool {
         let want = format!("i64 %{n}");
-        self.ir
+        self.body
             .lines()
             .any(|l| l.contains(" getelementptr ") && split_top(l).iter().any(|t| t.trim() == want))
     }
@@ -289,7 +292,6 @@ impl<'a> Reader<'a> {
                 }) else {
                     return Ok(false);
                 };
-                let ty = ps[0].split_whitespace().last().unwrap_or_default();
                 let dynamic = ps
                     .get(2)
                     .and_then(|k| k.trim().strip_prefix("i64 %"))
@@ -297,7 +299,6 @@ impl<'a> Reader<'a> {
                 if let (Some((x, w)), true, 0, 3, Some(n)) =
                     (dynamic, ps[0].ends_with("[4 x i8]"), at.1, ps.len(), name)
                 {
-                    let _ = ty;
                     self.at_index.insert(n.to_string(), (at.0, x, w));
                     return Ok(true);
                 }

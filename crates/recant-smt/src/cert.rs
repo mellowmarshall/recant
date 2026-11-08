@@ -78,6 +78,10 @@ pub enum Claim {
     /// The LLVM function, unrolled as the lifter states, never goes past
     /// its last unrolled iteration ([`crate::lift_marks::bound`]).
     LiftBound,
+    /// A lifted function's moves between the data memory and the store
+    /// are the checker's layout and reading of its arrays
+    /// ([`crate::lift_mem::wrapper`]).
+    LiftMem,
 }
 
 /// A certificate's query, before it is proved.

@@ -174,6 +174,9 @@ pub struct Func {
     pub ret_range: Option<Range>,
     /// Its blocks, the entry first.
     pub blocks: Vec<Blk>,
+    /// Its arrays and the words it touches ([`crate::llvm_mem`]): the
+    /// words are its last parameters, the stored ones its last results.
+    pub memory: Option<crate::llvm_mem::Memory>,
 }
 
 /// The symbol a `define` line defines.
@@ -297,14 +300,16 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
     let ret_range = range(&head[..sym_at])?;
     let open =
         sym_at + 1 + symbol_name.len() + usize::from(head[sym_at + 1..].starts_with('"')) * 2;
-    let params = split_top(parens(head, open)?);
-    let shape = crate::llvm_ret::shape(&head[..sym_at], params.first().copied())?;
+    let params_text = split_top(parens(head, open)?);
+    let shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
-    let params = params
-        .into_iter()
-        .skip(usize::from(slot))
-        .map(param)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut mem = crate::llvm_mem::Reader::default();
+    let mut params = Vec::new();
+    for p in params_text.into_iter().skip(usize::from(slot)) {
+        if !mem.param(p)? {
+            params.push(param(p)?);
+        }
+    }
     let (mut writes, mut rets) = (crate::llvm_ret::Writes::default(), None::<Vec<u32>>);
     let mut blocks = Vec::new();
     let mut cur: Option<(String, Vec<Phi>, Vec<Ins>)> = None;
@@ -318,12 +323,21 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
             if cur.is_some() {
                 return Err(format!("line {n}: a block without a terminator"));
             }
+            let memory = std::mem::take(&mut mem).end().map(|(m, words)| {
+                params.extend(words);
+                m
+            });
+            let rets = rets.ok_or("the function never returns")?;
+            if rets.is_empty() {
+                return Err("a function that returns nothing".to_string());
+            }
             return Ok(Func {
                 name: symbol_name.to_string(),
                 params,
-                rets: rets.ok_or("the function never returns")?,
+                rets,
                 ret_range,
                 blocks: crate::llvm_panic::guard(blocks, &panics)?,
+                memory,
             });
         }
         let text = clean(raw);
@@ -339,6 +353,11 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
                     "line {n}: {w} in a block that ends with no return (a panic block)"
                 ));
             }
+            if mem.storing() {
+                return Err(format!(
+                    "line {n}: a store into an array in a block that ends with no return (a panic block)"
+                ));
+            }
             cur = Some((label.trim_matches('"').to_string(), Vec::new(), Vec::new()));
             continue;
         }
@@ -349,17 +368,30 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
             _ => (None, text.as_str()),
         };
         let (op, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+        if mem.line(name, op, tail).map_err(line_err)? {
+            continue;
+        }
         if writes.line(&shape, name, op, tail).map_err(line_err)? {
             continue;
         }
         let read = match (name, op) {
             (None, "ret") => {
-                let (t, ws) = writes.ret(&shape, tail).map_err(line_err)?;
+                let (mut t, mut ws) = writes.ret(&shape, tail).map_err(line_err)?;
+                let (more, more_ws) = mem.ret().map_err(line_err)?;
+                if let Term::Ret(vs) = &mut t {
+                    vs.extend(more);
+                }
+                ws.extend(more_ws);
                 if rets.replace(ws.clone()).is_some_and(|old| old != ws) {
                     return Err(format!("line {n}: two returns of different widths"));
                 }
                 writes = Default::default();
                 crate::llvm_line::Line::Term(t)
+            }
+            _ if mem.storing() && op == "br" => {
+                return Err(format!(
+                    "line {n}: a store into an array in a block that branches, not the block that returns"
+                ));
             }
             _ if writes.what().is_some() && op == "br" => {
                 let w = writes.what().unwrap_or_default();
@@ -385,6 +417,11 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
                 let f = called
                     .take()
                     .ok_or(format!("line {n}: `unreachable` after no `noreturn` call"))?;
+                if mem.storing() {
+                    return Err(format!(
+                        "line {n}: a store into an array in a block that ends with no return (a panic block)"
+                    ));
+                }
                 if blocks.is_empty() {
                     return Err(format!(
                         "line {n}: the entry block calls @{f}: every run panics"

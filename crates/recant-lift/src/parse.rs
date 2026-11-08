@@ -66,7 +66,11 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
     };
     // the return shape first (the body's result writes need it); a
     // refused signature is reported after the body's own refusals
-    let params = r.signature(start + 1, lines[start]);
+    let mut mem = crate::memory::Reading::default();
+    let params = r.signature(start + 1, lines[start], &mut mem);
+    if let Some(e) = mem.refusal() {
+        return Err(e);
+    }
     let mut rets: Option<Vec<u32>> = None;
     let mut panics: Vec<(String, String)> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
@@ -114,11 +118,26 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
                 // no branch can guard the entry: every run panics
                 return Err(r.unsupported(line, format!("an unguarded call to `@{callee}`")));
             }
+            if !b.stores.is_empty() {
+                // as a result write: a store must reach the return
+                return Err(r.unsupported(
+                    line,
+                    "a store into an array in a block that ends with no return (a panic block)"
+                        .into(),
+                ));
+            }
             panics.push((b.label.clone(), callee));
             open = None;
             continue;
         }
-        if let Some((term, ws)) = r.term(line, text, b)? {
+        if let Some((mut term, mut ws)) = r.term(line, text, b)? {
+            if let (Term::Ret(vs), Some(ws)) = (&mut term, ws.as_mut()) {
+                let (more_ws, more) = mem.ret(&r, line, &b.stores)?;
+                ws.extend(more_ws);
+                vs.extend(more);
+            } else if !b.stores.is_empty() {
+                return Err(r.unsupported(line, "a store outside the block that returns".into()));
+            }
             if let Some(ws) = ws
                 && rets.replace(ws.clone()).is_some_and(|old| old != ws)
             {
@@ -138,7 +157,7 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
                 term,
                 term_line: line,
             });
-        } else if !r.write(line, text, b)? {
+        } else if !mem.line(&r, line, text, &mut b.stores)? && !r.write(line, text, b)? {
             r.inst(line, text, b)?;
         }
     }
@@ -146,8 +165,15 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
     if open.is_some() {
         return Err(r.syntax(end, "a block ends without a terminator"));
     }
-    let params = params?;
+    let mut params = params?;
+    let memory = mem.finish(&r)?.map(|(m, words)| {
+        params.extend(words);
+        m
+    });
     let rets = rets.ok_or_else(|| r.syntax(end, "the function never returns"))?;
+    if rets.is_empty() {
+        return Err(r.unsupported(start + 1, "a function that returns nothing".into()));
+    }
     let panics = crate::panic::guard(&mut blocks, &panics, &|l, m| r.unsupported(l, m))?;
     Ok(Function {
         name: name.to_string(),
@@ -157,6 +183,7 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
         blocks,
         instructions,
         panics,
+        memory,
     })
 }
 
@@ -188,6 +215,8 @@ pub(crate) struct Open {
     pub(crate) panic: Option<String>,
     /// Its writes of result words (`crate::parse_ret`).
     pub(crate) writes: crate::parse_ret::Writes,
+    /// Its stores into arrays (`crate::memory`).
+    pub(crate) stores: Vec<crate::memory::Store>,
 }
 
 impl Open {
@@ -198,6 +227,7 @@ impl Open {
             insts: Vec::new(),
             panic: None,
             writes: Default::default(),
+            stores: Vec::new(),
         }
     }
 }
@@ -330,7 +360,12 @@ impl Reader {
 
     /// The parameters of a `define` line; its return shape is kept in
     /// `self.ret` (`crate::parse_ret`).
-    fn signature(&mut self, line: usize, def: &str) -> Result<Vec<(String, u32)>, Error> {
+    fn signature(
+        &mut self,
+        line: usize,
+        def: &str,
+        mem: &mut crate::memory::Reading,
+    ) -> Result<Vec<(String, u32)>, Error> {
         let at = def
             .find(&format!("@{}(", self.sym))
             .ok_or_else(|| self.syntax(line, "expected `@name(`"))?;
@@ -341,6 +376,9 @@ impl Reader {
         let slot = matches!(self.ret, crate::parse_ret::Shape::Slot(..));
         let mut params = Vec::new();
         for p in args.into_iter().skip(usize::from(slot)) {
+            if mem.param(self, line, p)? {
+                continue;
+            }
             let (w, op) = self.typed(line, p)?;
             let Operand::Local(n) = op else {
                 return Err(self.syntax(line, "expected a named parameter"));

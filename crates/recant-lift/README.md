@@ -1,8 +1,8 @@
 # recant-lift: the LLVM-IR lifter
 
-recant-lift (issues #132, #156 and #212, part of #51) takes the LLVM IR that rustc emits
-(`rustc --emit=llvm-ir`, no other LLVM tool) for scalar, memory-free
-functions and lifts it to reversible R-MIR (`crates/recant-mir`). The
+recant-lift (issues #132, #156, #212 and #360, part of #51) takes the LLVM IR that rustc emits
+(`rustc --emit=llvm-ir`, no other LLVM tool) for scalar functions and
+functions on fixed arrays passed by reference and lifts it to reversible R-MIR (`crates/recant-mir`). The
 lifted program computes the function's result into an output variable and
 cleans every other variable it used, so it runs forward and backward on
 R-MIR's interpreter. This file is the crate's documentation (the crate root
@@ -23,6 +23,8 @@ includes it).
 | `bound` | The bound the lifter states on a loop it unrolls |
 | `relation` | The relation the lifter states at each loop's top |
 | `embed` | The store, compute–copy–uncompute, the lowering to R-MIR, the costs |
+| `memory` | Arrays and scalars passed by reference: the words a function loads and stores, the bound of each index, the data-memory layout (#360) |
+| `wrap` | The program with the data memory: the touched words moved in, the scalar program, the stored words moved out (#360) |
 | `position` | Each statement's LLVM line (its span in the `.ll`) and the Rust line from debug info |
 | `error` | Why a function does not lift |
 
@@ -65,10 +67,24 @@ R-MIR module, the store layout and the costs.
   jump to a panic block with no guard, a branch whose both targets panic,
   a phi of a panic block, a panic in the entry block and a panic block
   no branch reaches are refused.
+- Arrays and scalars passed by reference (#360, `src/memory.rs`): a
+  parameter `ptr noalias ... dereferenceable(N)` (rustc's `&mut [T; n]`,
+  `&[T; n]`, `&mut T`), `load` and `store` of words at constant byte
+  offsets into it (through `getelementptr [inbounds] [nuw] i8` or `[S x
+  i8]` with a constant index). The lifter proves each index bound on
+  constants (aligned, `offset + w / 8 <= N`); each word is loaded at most
+  once, stores are in the block that returns, and no load of a word
+  follows its store. The touched words are then inputs and the stored
+  words results of a scalar function (below, The data memory).
 - Anything else is `Error::Unsupported` naming the construct and its line:
-  `load`, `store`, `alloca`, `getelementptr`, any other call, any float
-  instruction or type, `i64` and wider, `ptr`, `switch`, `invoke`,
-  `unreachable` but after a `noreturn` call.
+  a load or store at a run-time index (`a run-time index into an array`),
+  past an array, at an offset of 2^32 bytes or more, or of two widths in
+  one array, a store outside the block that returns (a panic block's
+  included), a word loaded twice, a load of a word after its store, any
+  other pointer parameter (refused before the body is read),
+  `alloca`, globals, any other call, any float instruction or type, `i64`
+  and wider, `switch`, `invoke`, `unreachable` but after a `noreturn`
+  call.
 
 ## The reversible embedding
 
@@ -228,6 +244,31 @@ top against its own walk, and its `lift-sim` certificate (the audit's)
 proves that every segment between two loop tops keeps it
 (crates/recant-smt/README.md).
 
+**The data memory (#360).** A function that touches arrays is lifted
+twice over. `Lifted::module` is the scalar program of the embedding
+above, whose inputs are the integer parameters and then the touched words
+(array, then element order; a load's value is its word's input), and
+whose results are the returned words and then the stored words. The
+layout puts the arrays in parameter order, each from its own base word,
+one data word per word of the array's access width (zero-extended), not
+per element of its Rust type, with no gap (callers and functions sharing
+an array must agree on its width); `msize` is the sum of their lengths,
+and every address is a constant below it.
+`Lifted::memory` (`src/wrap.rs`) is the program with the data memory:
+`call load_words; C'; call store_words`, where `load_words` moves each
+stored word into its input variable with EXCH (leaving its data word 0)
+and copies each read-only word with MXOR, `C'` is the scalar program's
+statements inline (a call would cap a loop's iterations by the fuel), and
+`store_words` moves each result into its zeroed data word with EXCH. The
+backend compiles it with the layout's `msize` (`compile_mem`). The
+certificates: the scalar program against recant-smt's scalar reading (its
+own reading of the memory, `llvm_mem`) by the existing `lift`, `lift-sim`
+and structural checks, and the moves by `lift-mem` (recant-smt README).
+The kernel is the workload suite's own ChaCha20 rounds
+(`chacha20::rounds`, `&mut [u32; 16]`): rustc keeps the state in
+registers across its loop, so it lifts as 16 loads, the loop of 10 double
+rounds in place and 16 stores (`tests/arrays.rs`).
+
 **Costs.** `Stats` gives, per function: the IR instructions; the ancillas
 (nothing is uncomputed before the copy, so every ancilla may hold a word
 there: the count is also the peak), the loop state and counters among
@@ -288,6 +329,16 @@ so a toolchain whose optimizer folds one away fails loudly.
   forward and backward.
 - `tests/refused.rs`: each `refused_*` function gives the error that names
   its construct.
+- `tests/arrays.rs` (#360): the hand-written near misses of each memory
+  rule (the twins of recant-smt's `tests/certs/mem_reader.rs`); the
+  kernel's program with the data memory on core.bend
+  (`chacha20_rounds_runs_on_core_bend`, needs Bend 2); and the fourth fixture,
+  `crates/recant-lift-kernels/src/arrays.rs`, compiled alone as the crate
+  `arrays`: the ChaCha20 rounds against the suite's golden model on the
+  inputs of its RFC 8439 vectors (§2.3.2, A.1) and a seeded sweep, a
+  `&mut` scalar, two arrays with a returned word, `u8` elements, each on
+  the interpreter, the backend and the emulator, forward and backward;
+  and the accesses refused by name.
 - `tests/gaps.rs` (#156): the second fixture (`gaps.rs`): `llvm.abs`,
   `llvm.bitreverse` and the divisions against native code (an 8-bit
   run-time division on a grid of every divisor), each unrolled loop with
@@ -346,3 +397,9 @@ The owner did not decide these. The choices below can be reversed.
 7. **One output.** A function returns one word, so the four-word quarter
    round has four wrappers; multi-word results (an `sret` buffer) need
    memory.
+8. **Arrays by constant index only (#360).** A load at a run-time index
+   (a table lookup, `t[i & 7]`) is refused: as MXOR on the data memory
+   inside the compute half it would need the scalar certificates to
+   model the memory. Globals and `alloca`s are refused too (rustc's SROA
+   removes the `alloca`s at `-C opt-level=1`; a constant table would need
+   the data memory loaded before the run).

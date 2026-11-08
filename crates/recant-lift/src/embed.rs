@@ -98,6 +98,10 @@ pub struct Lifted {
     pub panics: Vec<crate::panic::Panic>,
     /// The costs.
     pub stats: Stats,
+    /// The program with the data memory, for a function that touches
+    /// arrays (`crate::memory`, `crate::wrap`): then [`Lifted::module`] is
+    /// the scalar program on the words it touches.
+    pub memory: Option<crate::wrap::Wrapped>,
 }
 
 impl Lifted {
@@ -356,7 +360,7 @@ fn build(
         uncompute: updates(&uncompute),
         rmir_instructions: module.main.blocks.iter().map(|b| b.body.len()).sum(),
     };
-    Ok(Lifted {
+    let mut l = Lifted {
         program,
         module,
         inputs: f.params.iter().map(|(_, w)| *w).collect(),
@@ -374,7 +378,12 @@ fn build(
             .collect(),
         panics: f.panics.clone(),
         stats,
-    })
+        memory: None,
+    };
+    if let Some(m) = f.memory.clone() {
+        l.memory = Some(crate::wrap::wrap(&l, m).map_err(|e| (Error::Internal(e), None))?);
+    }
+    Ok(l)
 }
 
 /// The inverse of a statement list (core.bend `inv`): the inverted

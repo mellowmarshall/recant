@@ -154,7 +154,14 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
 fn lift_preconditions_exclude_no_valid_input() {
     let mut checked = 0;
     for sym in llvm_ir::defines(ir::ir()) {
-        let Ok(l) = recant_lift::lift(ir::ir(), &sym) else {
+        // a function on arrays is arrays.rs's
+        let Ok(l) = recant_lift::lift(ir::ir(), &sym)
+            .map_err(drop)
+            .and_then(|l| match l.memory {
+                None => Ok(l),
+                Some(_) => Err(()),
+            })
+        else {
             continue;
         };
         let f = llvm_ir::read(ir::ir(), &sym).expect("read");

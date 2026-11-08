@@ -8,6 +8,7 @@ pub mod embed;
 pub mod error;
 pub mod inplace;
 pub mod llvm;
+pub mod memory;
 pub mod ops;
 pub mod panic;
 pub mod parse;
@@ -19,6 +20,7 @@ pub mod rules;
 pub mod straight;
 pub mod unroll;
 pub mod walk;
+pub mod wrap;
 
 pub use bound::Steps;
 pub use consume::Contract;

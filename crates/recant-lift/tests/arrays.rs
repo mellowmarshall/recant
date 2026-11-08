@@ -1,0 +1,339 @@
+//! Arrays and scalars passed by reference (#360, `recant_lift::memory`,
+//! `recant_lift::wrap`): the fourth fixture (`recant-lift-kernels/src/arrays.rs`)
+//! lifted, run with its data memory on the R-MIR interpreter, the backend
+//! and the emulator, forward and backward, against native code; the
+//! workload suite's ChaCha20 rounds against the suite's golden model; and
+//! the refusals.
+
+extern crate alloc;
+
+#[allow(dead_code)] // the first fixture's helpers serve kernels.rs
+mod support;
+
+use recant_backend::exec::Outcome;
+use recant_emu::machine::Dir as EmuDir;
+use recant_lift::wrap::{FUEL, Wrapped};
+use recant_lift::{Contract, Error, Lifted};
+use recant_lift_kernels::chacha20;
+use recant_mir::interp::run;
+use recant_mir::ir::Dir;
+use support::words;
+
+fn ir() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        let src = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../recant-lift-kernels/src/arrays.rs"
+        );
+        support::ir::compile_crate(src, "arrays", 0)
+    })
+}
+
+fn lifted(name: &str) -> Lifted {
+    recant_lift::lift(ir(), name).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn wrapped(l: &Lifted) -> &Wrapped {
+    l.memory.as_ref().expect("a program with the data memory")
+}
+
+/// The end of the wrapped program's forward run from the integer inputs
+/// `args` and the data memory `mem`, and the end it must have: `mem`
+/// with each stored word `stored[k]`, the returned words `rets` in their
+/// outputs and, under the copy contract, each touched word in its input
+/// variable. Both directions run on the interpreter, the backend and the
+/// emulator; the backward run from the end gives the start back.
+fn check(l: &Lifted, args: &[u32], mem: &[u32], rets: &[u32], stored: &[u32]) -> Vec<u32> {
+    let w = wrapped(l);
+    assert_eq!(mem.len() as u32, w.msize());
+    let mut start = w.store(l, args);
+    start.extend_from_slice(mem);
+    let vars = w.module.vars.len();
+    let mut end = start.clone();
+    let mut k = 0;
+    for (word, x) in w.memory.words.iter().zip(&w.inputs) {
+        let a = w.memory.address(word) as usize;
+        if l.contract == Contract::Copy {
+            end[*x] = mem[a];
+        }
+        if word.stored {
+            end[vars + a] = stored[k];
+            k += 1;
+        }
+    }
+    assert_eq!(k, stored.len());
+    for (j, r) in rets.iter().enumerate() {
+        end[l.outputs[j]] = *r;
+    }
+    let c = recant_mir::wf::check(&w.module).expect("checked");
+    assert_eq!(recant_mir::park::check(&c), Ok(()), "the park-flag check");
+    assert_eq!(run(&c, Dir::Forward, FUEL, 64, &start), Ok(end.clone()));
+    assert_eq!(run(&c, Dir::Backward, FUEL, 64, &end), Ok(start.clone()));
+    let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    for (from, to, dir) in [
+        (&start, &end, EmuDir::Forward),
+        (&end, &start, EmuDir::Backward),
+    ] {
+        match b.run(b.load(from, dir), 1_000_000) {
+            Outcome::Done(m) => assert_eq!(&m, to, "{dir:?}"),
+            o => panic!("{dir:?}: {o:?}"),
+        }
+    }
+    end
+}
+
+/// The kernel: the workload suite's own ChaCha20 rounds
+/// (`chacha20::rounds`, the 20 rounds on the state in place), lifted
+/// from its `&mut [u32; 16]`: rustc keeps the state in registers across
+/// the loop, so the lift has 16 loads, an in-place loop of 10 double
+/// rounds and 16 stores. On the suite's golden vectors' inputs (RFC 8439
+/// §2.3.2 and A.1: the rounds plus the initial state are the block the
+/// suite checks against those vectors) and a seeded sweep, the lifted
+/// rounds give the golden model's words on all three machines.
+#[test]
+fn chacha20_rounds_lift_and_match_the_golden_model() {
+    let l = lifted("arrays::chacha20::rounds");
+    let w = wrapped(&l);
+    assert_eq!((w.msize(), w.memory.words.len()), (16, 16));
+    assert!(w.memory.words.iter().all(|w| w.stored));
+    println!("rounds: {:?} {:?}", l.contract, l.stats);
+    let key: [u8; 32] = core::array::from_fn(|i| i as u8);
+    let nonce = [0, 0, 0, 9, 0, 0, 0, 0x4a, 0, 0, 0, 0];
+    let mut states = vec![chacha20::initial_state(&key, 1, &nonce)];
+    for counter in 0..3 {
+        states.push(chacha20::initial_state(&[0; 32], counter, &[0; 12]));
+    }
+    let sweep = words(16 * 6, 360);
+    states.extend(
+        sweep
+            .chunks(16)
+            .map(|c| <[u32; 16]>::try_from(c).expect("16")),
+    );
+    for (i, init) in states.iter().enumerate() {
+        let mut want = *init;
+        chacha20::rounds(&mut want);
+        check(&l, &[], init, &[], &want);
+        if i < 4 {
+            let (k, n, c) = if i == 0 {
+                (key, nonce, 1)
+            } else {
+                ([0; 32], [0; 12], i as u32 - 1)
+            };
+            let block: Vec<u32> = want
+                .iter()
+                .zip(init)
+                .map(|(x, y)| x.wrapping_add(*y))
+                .collect();
+            assert_eq!(block, chacha20::block_words(&k, c, &n).to_vec());
+        }
+    }
+}
+
+/// A result through a `&mut` scalar (#263): `*x += y`.
+#[test]
+fn a_mut_scalar_is_written_back() {
+    let l = lifted("arrays::accumulate");
+    for (x, y) in words(40, 1).into_iter().zip(words(40, 2)) {
+        check(&l, &[y], &[x], &[], &[x.wrapping_add(y)]);
+    }
+}
+
+/// Two arrays (the written `a` at words 0..4, the read `b` at 4..8) and a
+/// returned word; `a[2]` is never touched and stays in memory.
+#[test]
+fn two_arrays_and_a_returned_word() {
+    let l = lifted("arrays::mix");
+    let w = wrapped(&l);
+    let bases: Vec<u32> = w.memory.arrays.iter().map(|a| a.base).collect();
+    assert_eq!((bases, w.msize()), (vec![0, 4], 8));
+    let ws = words(8 * 20, 3);
+    for m in ws.chunks(8) {
+        let (mut a, b) = ([m[0], m[1], m[2], m[3]], [m[4], m[5], m[6], m[7]]);
+        let r = native_mix(&mut a, &b);
+        check(&l, &[], m, &[r], &[a[0], a[3]]);
+    }
+}
+
+/// `u8` elements, each zero-extended in its own data word.
+#[test]
+fn narrow_elements() {
+    let l = lifted("arrays::bytes");
+    for m in words(4 * 20, 4).chunks(4) {
+        let mut s = [m[0] as u8, m[1] as u8, m[2] as u8, m[3] as u8];
+        let mem: Vec<u32> = s.iter().map(|b| u32::from(*b)).collect();
+        native_bytes(&mut s);
+        check(
+            &l,
+            &[],
+            &mem,
+            &[],
+            &[u32::from(s[0]), u32::from(s[1]), u32::from(s[3])],
+        );
+    }
+}
+
+#[path = "../../recant-lift-kernels/src/arrays.rs"]
+// the fixture's own `extern crate alloc` is this crate root's here
+#[allow(dead_code, unused_extern_crates)]
+mod native;
+
+fn native_mix(a: &mut [u32; 4], b: &[u32; 4]) -> u32 {
+    native::mix(a, b)
+}
+
+fn native_bytes(s: &mut [u8; 4]) {
+    native::bytes(s)
+}
+
+fn refusal(name: &str) -> String {
+    match recant_lift::lift(ir(), name) {
+        Err(Error::Unsupported { construct, .. }) => construct,
+        Err(e) => panic!("{name}: not an unsupported construct: {e}"),
+        Ok(_) => panic!("{name} lifted"),
+    }
+}
+
+/// What the lifter cannot bound or order is refused by name.
+#[test]
+fn unbounded_or_unordered_accesses_are_refused() {
+    let c = refusal("arrays::refused_index");
+    assert!(c.contains("run-time index"), "{c}");
+    let c = refusal("arrays::refused_loop_store");
+    assert!(
+        c.contains("store outside the block that returns") || c.contains("run-time index"),
+        "{c}"
+    );
+}
+
+/// A function `@f` on the arrays `a` (8 bytes, written) and `b` (8
+/// bytes, read) and the word `y`, with the body `body` (hand-written, in
+/// rustc's form: the twins of recant-smt's `tests/certs/mem_reader.rs`).
+fn hand(body: &str) -> String {
+    format!(
+        "define void @f(ptr noalias noundef align 4 dereferenceable(8) %a, ptr noalias noundef readonly align 4 dereferenceable(8) %b, i32 noundef %y) {{\n{body}}}\n\ndeclare void @panic() noreturn\n"
+    )
+}
+
+fn hand_refused(ir: &str, want: &str) {
+    match recant_lift::lift(ir, "f") {
+        Err(Error::Unsupported { construct, .. }) => {
+            assert!(construct.contains(want), "{want:?} not in {construct:?}")
+        }
+        Err(e) => panic!("{want:?}: not an unsupported construct: {e}"),
+        Ok(_) => panic!("{want:?}: lifted"),
+    }
+}
+
+/// Each memory rule's near miss is refused by name: a load after its
+/// store, a word loaded twice, a store in a block that branches, a
+/// panic block's store (never carried into the return), two returns
+/// storing different words, a pointer that may alias (no `noalias`), an
+/// offset past 2^32 bytes, an access past the array.
+#[test]
+fn near_misses_of_the_memory_rules_are_refused() {
+    let gep = |v: &str, p: &str, k: u64| {
+        format!("  %{v} = getelementptr inbounds nuw i8, ptr %{p}, i64 {k}\n")
+    };
+    hand_refused(
+        &hand(
+            "start:\n  store i32 %y, ptr %a, align 4\n  %x = load i32, ptr %a, align 4\n  ret void\n",
+        ),
+        "a load of a word after its store",
+    );
+    hand_refused(
+        &hand(
+            "start:\n  %x = load i32, ptr %b, align 4\n  %z = load i32, ptr %b, align 4\n  store i32 %x, ptr %a, align 4\n  ret void\n",
+        ),
+        "a word loaded twice",
+    );
+    hand_refused(
+        &hand(
+            "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %t, label %done\nt:\n  store i32 %y, ptr %a, align 4\n  br label %done\ndone:\n  ret void\n",
+        ),
+        "a store outside the block that returns",
+    );
+    hand_refused(
+        &hand(&format!(
+            "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %bad, label %ok\nbad:\n{}  store i32 7, ptr %p, align 4\n  call void @panic()\n  unreachable\nok:\n  store i32 %y, ptr %a, align 4\n  ret void\n",
+            gep("p", "a", 4)
+        )),
+        "a store into an array in a block that ends with no return (a panic block)",
+    );
+    hand_refused(
+        &hand(&format!(
+            "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %t, label %e\nt:\n  store i32 %y, ptr %a, align 4\n  ret void\ne:\n{}  store i32 %y, ptr %q, align 4\n  ret void\n",
+            gep("q", "a", 4)
+        )),
+        "two returns that store different words",
+    );
+    hand_refused(
+        "define void @f(ptr noundef align 4 dereferenceable(8) %a, ptr noundef align 4 dereferenceable(8) %b) {\nstart:\n  store i32 1, ptr %a, align 4\n  %x = load i32, ptr %b, align 4\n  ret void\n}\n",
+        "that is not `noalias` and `dereferenceable`",
+    );
+    hand_refused(
+        &hand(&format!(
+            "start:\n{}{}  %x = load i32, ptr %q, align 4\n  store i32 %x, ptr %a, align 4\n  ret void\n",
+            gep("p", "a", 4_294_967_292),
+            gep("q", "p", 8)
+        )),
+        "at an offset of 2^32 bytes or more",
+    );
+    hand_refused(
+        &hand(&format!(
+            "start:\n{}  %x = load i32, ptr %p, align 4\n  store i32 %x, ptr %a, align 4\n  ret void\n",
+            gep("p", "b", 8)
+        )),
+        "misaligned or past the array",
+    );
+}
+
+/// The kernel's program with the data memory on core.bend's `exec`
+/// (Bend 2): the wrapped ChaCha20 rounds, lowered by recant-syntax to core
+/// terms, run forward from each start (then backward from its outcome)
+/// and backward from the golden model's end, give the same stores as the
+/// R-MIR interpreter, the backend and the emulator (`check`): the golden
+/// model's words in the data memory, and the start back. Run it with
+/// `cargo test -p recant-lift --test arrays -- --ignored core_bend`.
+#[test]
+#[ignore = "needs Bend 2 (bun); run with --ignored"]
+fn chacha20_rounds_runs_on_core_bend() {
+    use recant_syntax::corebend::{Exec, exec_all};
+    use recant_syntax::runs::Outcome;
+    let l = lifted("arrays::chacha20::rounds");
+    let w = wrapped(&l);
+    let t = recant_syntax::lower::lower(&w.program).expect("core terms");
+    let key: [u8; 32] = core::array::from_fn(|i| i as u8);
+    let nonce = [0, 0, 0, 9, 0, 0, 0, 0x4a, 0, 0, 0, 0];
+    let swept = words(16, 361);
+    let inits = [
+        chacha20::initial_state(&key, 1, &nonce),
+        <[u32; 16]>::try_from(&swept[..16]).expect("16"),
+    ];
+    let mut execs = Vec::new();
+    let mut want = Vec::new();
+    for init in &inits {
+        let mut rounds = *init;
+        chacha20::rounds(&mut rounds);
+        let end = check(&l, &[], init, &[], &rounds);
+        let mut start = w.store(&l, &[]);
+        start.extend_from_slice(init);
+        let exec = |inverse, and_back, from: &[u32]| Exec {
+            procs: t.procs.clone(),
+            prog: t.prog.clone(),
+            inverse,
+            and_back,
+            fuel: FUEL,
+            budget: 64,
+            start: from.to_vec(),
+            vars: t.vars,
+        };
+        execs.push(exec(false, true, &start));
+        execs.push(exec(true, false, &end));
+        want.push(vec![Outcome::Ok(end.clone()), Outcome::Ok(start.clone())]);
+        want.push(vec![Outcome::Ok(start)]);
+    }
+    let core = include_str!("../../../spec/core/core.bend");
+    let got = exec_all(core, &execs, "recant-lift-arrays").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(got, want);
+}

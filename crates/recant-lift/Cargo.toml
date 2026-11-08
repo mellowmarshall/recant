@@ -1,6 +1,6 @@
 [package]
 name = "recant-lift"
-description = "The LLVM-IR lifter, slice 1: scalar, memory-free rustc LLVM IR to reversible R-MIR (compute, copy, uncompute), checked against the native functions"
+description = "The LLVM-IR lifter: scalar rustc LLVM IR, and fixed arrays passed by reference, to reversible R-MIR (compute, copy, uncompute; the data memory through EXCH and MXOR), checked against the native functions"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

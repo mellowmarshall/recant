@@ -41,6 +41,7 @@ it).
 | `lift_rules`, `lift_struct`, `lift_struct_path`, `lift_struct_match`, `lift_struct_region`, `lift_cfg` | The structural lift check (#178): the lifter-rule lemmas, the check of a loop-free lifted program against this crate's LLVM reading (its parts: `lift_struct`'s module doc), its own post-dominators and `inv` |
 | `lift_div` | The division chain (#158): the checker's own composition of the step templates, and its step, floor and end lemmas on the Euclid reading |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
+| `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
 | `core_word` | The core terms' words in QF_BV, from core.bend |
 | `core_exec`, `core_seg` | core.bend's `exec` in QF_BV (fuel, budget and stops); a term cut at its `if`s and loops, one segment |
@@ -212,6 +213,25 @@ value zero-extended in a 32-bit word and ignores the flags.
   (refused), a branch fact flipped is refuted, and a wrong bound guess
   (`wrong_bound`) is refuted by the whole-function bound claim
   (`tests/certs/gaps.rs`). The checker never counts iterations itself.
+- **Arrays passed by reference** (`llvm_mem`, #360). A pointer
+  parameter must be `noalias` with `dereferenceable(N)`: bytes that no
+  other pointer reaches while the function runs. Loads and stores of a
+  word at a constant byte offset (the parameter, or `getelementptr i8` /
+  `[S x i8]` chains with constant indices), one width per array, aligned
+  and inside it; each word loaded at most once, no load of a word after
+  its store, every store in a block that returns (each storing the same
+  words). Then each load reads the caller's word and the stores are seen
+  only by the caller, so the function is read as a scalar one: after the
+  integer parameters one `noundef` parameter per touched word (array and
+  element order; a load is no instruction, its value is that
+  parameter), after the returned words one result word per stored word.
+  Everything else (a run-time index, an access past an array, another
+  pointer parameter) is refused. The reading also gives the layout: the
+  arrays in parameter order, one data word per word of the access width
+  (not per Rust element: callers and functions sharing an array must
+  agree on the width), no gap. `llvm_mem` is written apart from the
+  lifter's `memory` (no shared code), but it follows the same algorithm
+  and rules, so an error in that design would be in both.
 - **Segments** (`llvm_walk::walk`, for `lift-sim`): from a block with given
   values (a loop header, its phis and the values read from before it
   free) to the cut blocks (the loop headers, its own back edge included)
@@ -327,6 +347,32 @@ the solver's own model of each query).
   LLVM result in `out` (`lift_differs`). The parameter and result widths
   must be the lifted program's.
 
+- **`lift-mem`** (`lift_mem::wrapper`, #360), for each lifted function
+  that touches arrays. The lifter gives the scalar program on the
+  touched words (`Lifted::module`, certified by `lift`, `lift-sim` and
+  the structural check against the scalar reading above, which encode
+  words alone and so prove it has no memory instruction) and the wrapped
+  program `call load_words; <the scalar main>; call store_words`
+  (`Lifted::memory`). Checked without the solver: the lifter's layout and
+  words are the checker's, the wrapped `main` has that shape over the
+  scalar `main`'s very statements, and both modules are the lowering of
+  their syntax trees. The query, on R-MIR's encoding with the data memory
+  (`encode_machine`, `msize` the layout's): from the integer inputs and
+  any memory `M` (touched words below `2^w`, `pre_word_<k>`),
+  `load_words` ends with each word's input variable (the checker's) at
+  `M[a_k]` and each stored word's data word 0, nothing else changed; from
+  the end the scalar contract gives (results `r_j` free), `store_words`
+  ends with each stored `r_j` at its data word and its output variable
+  0, nothing else changed. A store lifted as MXOR, an index one past an
+  array and a load from the wrong array are refuted
+  (`tests/certs/arrays.rs`). The wrapped module, which the backend
+  compiles, is certified against its own syntax tree by `lower-sim`
+  (every procedure, the data memory included). The reading's refusals
+  are tested on hand-written IR (`tests/certs/mem_reader.rs`): a load
+  after its store, a word loaded twice, a store in a block that branches
+  or panics (a panic block's store is never carried into a return), two
+  returns storing different words, a pointer without `noalias`, an
+  offset past 2^32 bytes, an access past an array.
 - **`backend`** and **`backend-back`**, for each program the backend
   compiles from a procedure that the R-MIR encoder takes. Their claims are
   stated once, in the documentation of `backend_cert::backend` and
@@ -868,7 +914,9 @@ events in run order (`machine::first`).
   keeps the claims of words alone (every value live, no memory), as before.
   The lift certificates encode R-MIR as words alone and refuse a memory or
   flag instruction (`EncodeError::Unencoded`): their other side models no
-  memory. `invert-sim` and the whole-run backend certificates model the
+  memory. A lifted function on arrays (#360) keeps them so: its scalar
+  program has no memory instruction, and `lift-mem` proves its moves
+  through the data memory with the whole state. `invert-sim` and the whole-run backend certificates model the
   whole state (Slice 4 of #315, below), and so do the simulation backend
   certificates, the structural check and the memory rules' lemmas (Slice
   5, #334, below).

@@ -428,7 +428,7 @@ fn operands(k: &mut llvm_ir::Kind) -> Vec<&mut Arg> {
         Kind::Bin { a, b, .. } | Kind::Icmp { a, b, .. } => vec![a, b],
         Kind::Select(c, a, b) => vec![c, a, b],
         Kind::Cast { a, .. } | Kind::Freeze(a) | Kind::Assume(a) => vec![a],
-        Kind::NoPanic { c, .. } => vec![c],
+        Kind::NoPanic { c, .. } | Kind::Load { idx: c, .. } => vec![c],
         Kind::Intrinsic(_, args) => args.iter_mut().map(|(a, _)| a).collect(),
     }
 }

@@ -50,6 +50,7 @@ mod llvm_ops;
 mod llvm_panic;
 pub mod llvm_ret;
 pub mod llvm_summary;
+pub mod llvm_table;
 pub mod llvm_unroll;
 pub mod llvm_walk;
 pub mod lower_cert;

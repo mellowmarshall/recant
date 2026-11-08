@@ -9,7 +9,7 @@
 //! (a store lifted as MXOR, an index one past the array, a load from the
 //! wrong array) and a layout that is not the checker's is refused.
 
-use crate::support::{demangled, ir, prove, z3};
+use crate::support::{arrays_ir, demangled, prove, z3};
 use recant_lift::Lifted;
 use recant_lift::wrap::{LOAD, STORE};
 use recant_smt::cert::{Certificate, Outcome};
@@ -17,17 +17,6 @@ use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::{lift_mem, lift_struct, sim_lift};
 use recant_syntax::ast::{ExprKind, MemOp, StmtKind};
-
-/// The fourth fixture's source.
-const ARRAYS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../recant-lift-kernels/src/arrays.rs"
-);
-
-fn arrays_ir() -> &'static str {
-    static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| ir::compile_crate(ARRAYS, "arrays", 0))
-}
 
 /// The checker's reading and the lifted program of `path`.
 fn both(path: &str) -> (Func, Lifted) {
@@ -190,7 +179,13 @@ fn layouts_that_are_not_the_checkers_are_refused() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn the_wrapped_programs_are_certified_against_their_source() {
     let z3 = z3();
-    for path in PATHS {
+    let mut paths: Vec<&str> = PATHS.to_vec();
+    for (p, ..) in TABLE_RLIMITS {
+        if !paths.contains(&p) {
+            paths.push(p);
+        }
+    }
+    for path in paths {
         let (_, l) = both(path);
         let w = l.memory.as_ref().expect("arrays");
         let t = recant_syntax::lower::lower(&w.program).expect("core terms");
@@ -209,6 +204,30 @@ fn the_wrapped_programs_are_certified_against_their_source() {
                 "{what}: {:?}",
                 v.outcome
             );
+            // the table kernels' (#361) work ceilings (a cache hit reads 0)
+            if let Some((.., limit)) = TABLE_RLIMITS
+                .iter()
+                .find(|(p, n, _)| *p == path && *n == name)
+            {
+                assert!(
+                    v.rlimit <= *limit,
+                    "{what}: rlimit {} past {limit}",
+                    v.rlimit
+                );
+            }
         }
     }
 }
+
+/// The table kernels of #361 (`tests/certs/tables.rs`) in the `lower-sim`
+/// check above, each procedure's rlimit ceiling: the measured rlimit on an
+/// empty cache times 1.25, rounded up to two significant digits
+/// (measured 73, 73, 6,544; 2,341, 225, 67,111).
+const TABLE_RLIMITS: [(&str, &str, u64); 6] = [
+    ("arrays::lookup", LOAD, 92),
+    ("arrays::lookup", STORE, 92),
+    ("arrays::lookup", "main", 8_200),
+    ("arrays::crc32::update_block", LOAD, 3_000),
+    ("arrays::crc32::update_block", STORE, 290),
+    ("arrays::crc32::update_block", "main", 84_000),
+];

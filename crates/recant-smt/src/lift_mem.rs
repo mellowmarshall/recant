@@ -44,6 +44,21 @@
 //! stored word replaced by the LLVM result word (the scalar certificates
 //! give `r_j`, unless poison), and each returned word to its output.
 //!
+//! **Run-time loads and tables (#361).** A scalar program may also read
+//! the data memory, with MXOR at a run-time index, where the checker's
+//! reading has a run-time load (`crate::llvm_mem`, `Kind::Load`). Then the
+//! lift certificate encodes it with the data memory, and proves that it
+//! ends with the memory it started from, from any memory whose constant
+//! tables hold their words. The layout check here covers the tables too:
+//! each table's words are the checker's reading of the global's
+//! initializer, at the checker's base. The checker's reading refuses a
+//! store into a table or into an array read at a run-time index, so
+//! `load_words`, which zeroes only stored words, leaves every word the
+//! scalar program reads at a run-time index as the caller (or the loader,
+//! for a table) left it. So the composition stands as above, under one more
+//! precondition of the wrapped program's run: the data memory holds each
+//! table's words at its base, and the run leaves them there.
+//!
 //! **Poison.** Where an LLVM result word is poison the scalar
 //! certificates waive it, so `r_j` is any word: `store_words` may then
 //! write a word of `2^w` or more into a narrow element's data word. The
@@ -64,21 +79,32 @@ use recant_syntax::check::MAIN;
 /// The claim, for the query's comment.
 const CLAIM: &str = "load_words moves each touched word M[a_k] into its input variable (each stored word's data word left 0, every other variable and data word unchanged), and store_words, from the end the scalar program's contract gives, moves each stored result r_j to its data word (its output variable left 0, every other variable and data word unchanged); neither stops";
 
+/// An array's layout: name, bytes, width, base, a table's words.
+type Layout<'a> = (&'a str, u32, u32, u32, Option<&'a [u32]>);
+
 /// The layout and shape rules (the module documentation).
 fn rules(f: &Func, l: &Lifted) -> Result<(), String> {
     let (Some(m), Some(w)) = (&f.memory, &l.memory) else {
         return Err("the reading and the lifted program do not both touch arrays".into());
     };
-    let theirs: Vec<(&str, u32, u32, u32)> = w
+    let theirs: Vec<Layout> = w
         .memory
         .arrays
         .iter()
-        .map(|a| (a.param.as_str(), a.bytes, a.width, a.base))
+        .map(|a| {
+            (
+                a.param.as_str(),
+                a.bytes,
+                a.width,
+                a.base,
+                a.init.as_deref(),
+            )
+        })
         .collect();
-    let ours: Vec<(&str, u32, u32, u32)> = m
+    let ours: Vec<Layout> = m
         .arrays
         .iter()
-        .map(|a| (a.name.as_str(), a.bytes, a.width, a.base))
+        .map(|a| (a.name.as_str(), a.bytes, a.width, a.base, a.init.as_deref()))
         .collect();
     let their_words: Vec<(usize, u32, bool)> = w
         .memory

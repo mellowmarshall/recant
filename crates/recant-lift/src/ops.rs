@@ -316,7 +316,7 @@ fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Exp
 pub fn of(inst: &Inst, args: &[Arg]) -> Option<Expr> {
     match crate::rules::of(inst)?.form {
         crate::rules::Form::Expr(f) => Some(f(inst.width, inst.arg_width, args)),
-        crate::rules::Form::Divide(_) => None,
+        crate::rules::Form::Divide(_) | crate::rules::Form::Load => None,
     }
 }
 

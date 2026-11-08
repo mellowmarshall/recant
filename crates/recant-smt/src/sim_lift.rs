@@ -72,6 +72,9 @@ macro_rules! lift_sim_claim {
 /// checked alone ([`crate::cert`]'s `each_check`).
 pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> {
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
+    if f.memory.as_ref().is_some_and(|m| m.indexed) {
+        return Err(refused(crate::llvm_mem::UNMODELLED.into()));
+    }
     // the loops the lifter states it unrolled, unrolled by the checker
     let unrolled = crate::llvm_unroll::by(f, &l.unrolled).map_err(refused)?;
     let f = &unrolled;

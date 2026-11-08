@@ -35,6 +35,10 @@ pub enum Form {
     /// A restoring division (`crate::divide`): steps into the scratch
     /// ancillas, the copy of the result, the steps undone.
     Divide(Div),
+    /// A load at a run-time index (`crate::memory`): `v ^= m[base + x]`
+    /// (MXOR) into the value's fresh ancilla, `base` the array's first
+    /// data word.
+    Load,
 }
 
 /// One rule.
@@ -125,6 +129,11 @@ pub const RULES: &[Rule] = &[
         form: Form::Divide(Div::Urem),
         pre: &[Pre::DivisorNonzero],
     },
+    Rule {
+        name: "load",
+        form: Form::Load,
+        pre: &[],
+    },
 ];
 
 /// The rule named `name`.
@@ -177,6 +186,7 @@ pub fn name(op: &Op) -> &'static str {
         },
         Op::Div(Div::Udiv, _, _) => "udiv",
         Op::Div(Div::Urem, _, _) => "urem",
+        Op::Load(..) => "load",
     }
 }
 
@@ -184,6 +194,23 @@ pub fn name(op: &Op) -> &'static str {
 /// a name the table lacks, which a Tier 1 test refuses).
 pub fn of(inst: &Inst) -> Option<&'static Rule> {
     rule(name(&inst.op))
+}
+
+/// The statement of rule `load`: `v ^= m[base + x]` (MXOR), the address
+/// `x` alone at base 0.
+pub fn load(v: &str, base: u32, x: Expr) -> Stmt {
+    let e = match base {
+        0 => x,
+        b => ops::bin(BinOp::Add, ops::lit(b), x),
+    };
+    stmt(StmtKind::Mem {
+        op: recant_syntax::ast::MemOp::Xor,
+        x: recant_syntax::ast::Name {
+            text: v.to_string(),
+            span: recant_syntax::span::Span::default(),
+        },
+        e,
+    })
 }
 
 /// The shifted remainder of restoring-division step `i` (`crate::divide`):

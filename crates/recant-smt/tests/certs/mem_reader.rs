@@ -105,11 +105,20 @@ fn near_misses_of_the_memory_rules_are_refused() {
         )),
         "an `i32` access at byte 8 of `%b` (8 bytes)",
     );
-    // a run-time index: its `i64` widening is outside the reading first
+    // a store at a run-time index (#361: a load at one is read, its bound
+    // claimed by the lift certificate)
     refused(
         &arrays(
-            "start:\n  %i = zext i32 %y to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %b, i64 %i\n  %x = load i32, ptr %p, align 4\n  ret void\n",
+            "start:\n  %i = zext i32 %y to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %a, i64 %i\n  store i32 %y, ptr %p, align 4\n  ret void\n",
         ),
-        "type `i64` is outside the subset",
+        "a store at a run-time index",
+    );
+    // a widening to `i64` that no `getelementptr` reads is outside the
+    // subset
+    refused(
+        &arrays(
+            "start:\n  %i = zext i32 %y to i64\n  %t = trunc i64 %i to i32\n  store i32 %t, ptr %a, align 4\n  ret void\n",
+        ),
+        "i64",
     );
 }

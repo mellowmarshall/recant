@@ -24,6 +24,23 @@ fn crc32_check_value() {
     );
 }
 
+/// The table-driven CRC-32 (#361) on the same vectors, and equal to the
+/// bitwise one byte by byte over every byte and a sweep of registers.
+#[test]
+fn crc32_table_check_value() {
+    assert_eq!(crc32::checksum_table(b"123456789"), 0xCBF4_3926);
+    assert_eq!(crc32::checksum_table(b""), 0);
+    assert_eq!(
+        crc32::checksum_table(b"The quick brown fox jumps over the lazy dog"),
+        0x414F_A339
+    );
+    let mut crc = 0x1234_5678u32;
+    for b in 0..=255u8 {
+        assert_eq!(crc32::update_byte_table(crc, b), crc32::update_byte(crc, b));
+        crc = crc.rotate_left(5) ^ u32::from(b).wrapping_mul(0x9E37_79B9);
+    }
+}
+
 /// RFC 8439 §2.1.1 quarter-round test vector (identical in RFC 7539).
 #[test]
 fn chacha20_quarter_round_rfc7539() {

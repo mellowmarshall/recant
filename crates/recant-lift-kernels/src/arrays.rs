@@ -4,13 +4,17 @@
 //! crate `arrays` (it is no module of the fixture crate, so the
 //! fixture's functions and counts stay as they are). The kernel is the
 //! workload suite's own ChaCha20 rounds (`chacha20::rounds`, from the
-//! workloads' source file), lifted by its path `arrays::chacha20::rounds`.
+//! workloads' source file), lifted by its path `arrays::chacha20::rounds`;
+//! the table kernel (#361) is the suite's table-driven CRC-32 of a block,
+//! `arrays::crc32::update_block`.
 
 // the workloads' sources name `alloc::vec::Vec`
 extern crate alloc;
 
 #[path = "../../recant-workloads/src/chacha20.rs"]
 pub mod chacha20;
+#[path = "../../recant-workloads/src/crc32.rs"]
+pub mod crc32;
 
 /// A result written through a `&mut` scalar (#263): a load, an add and a
 /// store back.
@@ -35,16 +39,23 @@ pub fn bytes(s: &mut [u8; 4]) {
     s[1] = s[1].wrapping_add(s[2]);
 }
 
-/// Refused: a load at a run-time index.
-#[inline(never)]
-pub fn refused_index(t: &[u32; 8], i: u32) -> u32 {
-    t[(i & 7) as usize]
-}
-
 /// Refused: a store in a loop (not in the block that returns).
 #[inline(never)]
 pub fn refused_loop_store(s: &mut [u32; 4], n: u32) {
     for k in 0..n {
         s[(k & 3) as usize] = k;
     }
+}
+
+/// A load at a run-time index the lifter bounds (`i & 7` below 8, #361):
+/// MXOR from the read-only array.
+#[inline(never)]
+pub fn lookup(t: &[u32; 8], i: u32) -> u32 {
+    t[(i & 7) as usize]
+}
+
+/// Refused: a store at a run-time index.
+#[inline(never)]
+pub fn refused_store_index(t: &mut [u32; 8], i: u32, v: u32) {
+    t[(i & 7) as usize] = v;
 }

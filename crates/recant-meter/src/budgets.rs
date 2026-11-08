@@ -164,7 +164,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
             (Unit::Interp, 2_200_000),
             (Unit::Parse, 15_000),
             (Unit::Compile, 1_800_000),
-            (Unit::Lift, 770),
+            (Unit::Lift, 1_100),
         ],
     ),
     (
@@ -237,7 +237,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
             (Unit::Interp, 2_500_000),
             (Unit::Parse, 15_000),
             (Unit::Compile, 4_400_000),
-            (Unit::Lift, 770),
+            (Unit::Lift, 1_100),
         ],
     ),
     // Tier 2
@@ -293,7 +293,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
             (Unit::Egraph, 800_000),
             (Unit::Parse, 15_000),
             (Unit::Compile, 6_500_000),
-            (Unit::Lift, 770),
+            (Unit::Lift, 1_100),
         ],
     ),
     (
@@ -304,7 +304,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
             (Unit::Egraph, 1_600_000),
             (Unit::Parse, 44_000),
             (Unit::Compile, 3_300_000),
-            (Unit::Lift, 2_300),
+            (Unit::Lift, 3_100),
         ],
     ),
     (
@@ -314,7 +314,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
             (Unit::Egraph, 3_200_000),
             (Unit::Parse, 15_000),
             (Unit::Compile, 3_900_000),
-            (Unit::Lift, 770),
+            (Unit::Lift, 1_100),
         ],
     ),
     (
@@ -342,7 +342,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Parse, 1_000_000),
             (Unit::Compile, 290_000),
-            (Unit::Lift, 770),
+            (Unit::Lift, 1_100),
         ],
     ),
     (
@@ -424,7 +424,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Egraph, 7_000_000),
             (Unit::Parse, 13_000_000),
             (Unit::Compile, 23_000_000),
-            (Unit::Lift, 22_000),
+            (Unit::Lift, 29_000),
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),
             (Unit::Core, 5_000_000),

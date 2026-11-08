@@ -44,6 +44,11 @@ pub struct Reading {
     /// A precondition `pre_*panic_*` excludes it, and a lift certificate
     /// claims it false too, so a lost precondition is refuted.
     pub panic: String,
+    /// A `Bool` term: the run reaches a run-time load
+    /// ([`Kind::Load`]) whose index is poison or not below its array's
+    /// length. No precondition excludes it: the lift certificate claims
+    /// it false, which proves each index's bound.
+    pub oob: String,
 }
 
 /// Encode `f`, declaring its parameters as `<prefix>0`, `<prefix>1`, ...
@@ -86,6 +91,12 @@ pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmErr
     }
     let beyond = s.define("beyond", Sort::Bool, &or(&w.beyond));
     let panic = s.define("panic", Sort::Bool, &or(&w.panics));
+    // defined only with a run-time load, so every other query's text is
+    // as before
+    let oob = match w.oob.is_empty() {
+        true => "false".to_string(),
+        false => s.define("oob", Sort::Bool, &or(&w.oob)),
+    };
     Ok(Reading {
         params,
         rets,
@@ -93,6 +104,7 @@ pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmErr
         pre,
         beyond,
         panic,
+        oob,
     })
 }
 
@@ -127,6 +139,9 @@ pub(crate) struct Walked {
     /// The guards of its runs that take a guarded panic
     /// ([`Kind::NoPanic`]).
     pub(crate) panics: Vec<String>,
+    /// The guards of its runs that reach a run-time load out of its
+    /// array ([`Reading::oob`]).
+    pub(crate) oob: Vec<String>,
 }
 
 /// The successors of block `b` of `f`.
@@ -218,6 +233,7 @@ pub(crate) fn walk(
     let mut rets: Vec<(String, Vec<V>, Vec<String>)> = Vec::new();
     let mut beyond = Vec::new();
     let mut panics = Vec::new();
+    let mut oob = Vec::new();
     for &b in &order {
         let blk = &f.blocks[b];
         let into: Vec<String> = edges
@@ -294,6 +310,17 @@ pub(crate) fn walk(
                     not(&and(&[g.clone(), zero])),
                 ));
             }
+            if let Kind::Load { len, idx, from, .. } = &i.kind {
+                let x = operand(&env, idx, *from)?;
+                let past = crate::smtlib::app(
+                    "bvuge",
+                    &[
+                        &crate::smtlib::zext(32 - from, &x.bits),
+                        &lit(32, u64::from(*len)),
+                    ],
+                );
+                oob.push(and(&[g.clone(), or(&[x.poison.clone(), past])]));
+            }
             let v = inst(s, &env, i)?;
             if let Some(n) = &i.name {
                 env.insert(n.clone(), v);
@@ -347,6 +374,7 @@ pub(crate) fn walk(
         pre,
         beyond,
         panics,
+        oob,
     })
 }
 

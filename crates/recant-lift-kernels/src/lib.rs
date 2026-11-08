@@ -190,11 +190,12 @@ pub fn ops_join_loop(a: u32, b: u32, n: u32) -> u32 {
     x ^ i
 }
 
-/// Refused: reads memory at a run-time index (a load the lifter cannot
-/// bound, `recant_lift::memory`).
+/// Refused: reads memory at a run-time index the lifter cannot bound
+/// (`recant_lift::memory`): `i >> 27` may be 31, past the 16 words, and
+/// the lifter does not read rustc's bounds check as a bound.
 #[inline(never)]
 pub fn refused_load(s: &chacha20::State, i: u32) -> u32 {
-    s[0] ^ s[(i & 15) as usize]
+    s[0] ^ s[(i >> 27) as usize]
 }
 
 #[inline(never)]

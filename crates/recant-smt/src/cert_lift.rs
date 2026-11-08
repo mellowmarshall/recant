@@ -16,6 +16,16 @@
 //!   with the start again: the program maps the inputs to the results
 //!   and the results back to the inputs.
 //!
+//! **The data memory (#361).** When the function reads at a run-time
+//! index ([`crate::llvm_mem`], `Kind::Load`), both runs read one data
+//! memory, the array [`crate::llvm_mem::DATA`]: any memory whose tables
+//! hold their words (`pre_table_*`), the R-MIR run on R-MIR's encoding
+//! with the data memory ([`rmir::encode_machine`], `msize` the checker's).
+//! The claim adds that the run ends with the memory as it found it, and
+//! that no run reaches a load whose index is poison or not below its
+//! array's length (`oob`): the bound of every run-time index, proven
+//! here on the checker's reading, never assumed.
+//!
 //! **The backward part is a stated redundancy.** R-MIR's inverse law
 //! (core's inverse theorem; the `invert` certificate proves it for every
 //! lifted program, `proofs::invert_certificates_on_the_real_programs`)
@@ -30,7 +40,8 @@ use crate::cert::{Certificate, Claim, LiftError, two_checks};
 use crate::llvm_bv::LlvmError;
 use crate::llvm_ir::Func;
 use crate::llvm_walk;
-use crate::rmir::{self, EncodeError, Target};
+use crate::machine::Mem;
+use crate::rmir::{self, EncodeError, Run, Start, Target};
 use crate::smtlib::{Script, and, app, eq, lit, not, zext};
 use recant_lift::{Contract, Lifted};
 use recant_mir::ir::Dir;
@@ -69,6 +80,10 @@ fn claim(contract: Contract) -> &'static str {
         }
     }
 }
+
+/// The claim's added part for a function with a run-time load (the
+/// module documentation, The data memory).
+const MEMORY_CLAIM: &str = "; both runs read one data memory, any memory whose constant tables hold their words (the pre_table_ premises), the R-MIR run ends with that memory unchanged (and so does the backward run), and no run reaches a run-time load whose index is poison or not below its array's length (not oob)";
 
 /// The rule of the store and output map, for both lift certificates
 /// (this one and `lift-sim`, [`crate::sim_lift`]): the inputs have the
@@ -110,10 +125,17 @@ pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, L
     let vars = c.module().vars.len();
     io_rule(f, io, vars).map_err(refused)?;
     let mut s = Script::new();
+    // the memory's part of the claim only where it is made: the comment is
+    // part of the query text, so every other query stays as it was
+    let memory = match f.memory.as_ref().is_some_and(|m| m.indexed) {
+        true => MEMORY_CLAIM,
+        false => "",
+    };
     s.comment(&format!(
-        "recant-smt lift certificate: {name}\nclaim: {}\nthe first check-sat (the premises) must be sat, the second unsat",
+        "recant-smt lift certificate: {name}\nclaim: {}{memory}\nthe first check-sat (the premises) must be sat, the second unsat",
         claim(io.contract)
     ));
+    let tables = crate::llvm_mem::declare(&mut s, f);
     let llvm = llvm_walk::encode(&mut s, f, "p").map_err(|e| match e {
         LlvmError::Loop(m) => LiftError::Loop(m),
         LlvmError::Unreachable(m) | LlvmError::Refused(m) => LiftError::Refused(m),
@@ -129,19 +151,43 @@ pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, L
         EncodeError::Loop { .. } => LiftError::Loop(e.to_string()),
         _ => LiftError::Refused(e.to_string()),
     };
-    let run = rmir::encode(&mut s, c, Target::Main, Dir::Forward, &start).map_err(encoded)?;
+    // with a run-time load, both runs read the data memory `DATA`
+    let msize = f.memory.as_ref().map_or(0, |m| m.msize);
+    let encode = |s: &mut Script, dir: Dir, words: &[String], mem: Option<&String>| {
+        match (&tables, mem) {
+            (Some(_), Some(m)) => {
+                let start = Start {
+                    words: words.to_vec(),
+                    parks: vec![crate::machine::live(); words.len()],
+                    mem: Mem {
+                        array: m.clone(),
+                        size: lit(32, u64::from(msize)),
+                    },
+                };
+                rmir::encode_machine(s, c, Target::Main, dir, &start)
+            }
+            _ => rmir::encode(s, c, Target::Main, dir, words),
+        }
+        .map_err(encoded)
+    };
+    let data = crate::llvm_mem::DATA.to_string();
+    let run: Run = encode(&mut s, Dir::Forward, &start, Some(&data))?;
     let back = match io.contract {
-        Contract::Consume => Some(
-            rmir::encode(&mut s, c, Target::Main, Dir::Backward, &run.store).map_err(encoded)?,
-        ),
+        Contract::Consume => Some(encode(&mut s, Dir::Backward, &run.store, run.mem.as_ref())?),
         Contract::Copy => None,
     };
-    for (n, t) in &llvm.pre {
+    for (n, t) in llvm.pre.iter().chain(tables.iter().flatten()) {
         s.assert_named(n, t);
     }
     let premises = s.clone();
     // a run past a stated unrolling has no LLVM result here: it fails
-    let mut goal = vec![run.ok, not(&llvm.beyond), not(&llvm.panic)];
+    let mut goal = vec![run.ok.clone(), not(&llvm.beyond), not(&llvm.panic)];
+    if tables.is_some() {
+        goal.push(not(&llvm.oob));
+    }
+    if let Some(m) = &run.mem {
+        goal.push(eq(m, &data));
+    }
     for (j, o) in io.outputs.iter().enumerate() {
         let w = f.rets[j];
         let word = eq(&run.store[*o], &zext(32 - w, &llvm.rets[j]));
@@ -157,6 +203,9 @@ pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, L
         });
     }
     if let Some(b) = back {
+        if let Some(m) = &b.mem {
+            goal.push(eq(m, &data));
+        }
         goal.push(b.ok);
         goal.extend(b.store.iter().zip(&start).map(|(a, x)| eq(a, x)));
     }

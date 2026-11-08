@@ -188,6 +188,22 @@ pub(crate) fn parts(env: &HashMap<String, V>, i: &Ins) -> Result<(String, String
         }
         Kind::Assume(_) => return Err("llvm.assume has no value".to_string()),
         Kind::NoPanic { .. } => return Err("a guarded panic has no value".to_string()),
+        // the word of the data memory at `base + zext(idx)`; its poison is
+        // the index's (a load from a poison address is undefined behaviour,
+        // which the lift certificate's `oob` claim refutes)
+        Kind::Load {
+            base, idx, from, ..
+        } => {
+            let x = operand(env, idx, *from)?;
+            let addr = app(
+                "bvadd",
+                &[
+                    &lit(32, u64::from(*base)),
+                    &crate::smtlib::zext(32 - from, &x.bits),
+                ],
+            );
+            (app("select", &[crate::llvm_mem::DATA, &addr]), x.poison)
+        }
     })
 }
 

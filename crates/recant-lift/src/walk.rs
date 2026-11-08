@@ -229,7 +229,7 @@ impl<'f> Walk<'f> {
                 return Err(self.not_in_place(
                     c.block,
                     inst.line,
-                    format!("the division `%{}` is no in-place step", inst.name),
+                    format!("the division or load `%{}` is no in-place step", inst.name),
                 ));
             }
             (None, None) => {
@@ -292,6 +292,16 @@ impl<'f> Walk<'f> {
                 let n = out.len();
                 match &inst.op {
                     Op::Div(d, a, b) => out.extend(self.divide(*d, inst.width, (a, b), &v)?),
+                    Op::Load(a, x) => {
+                        let m = self.f.memory.as_ref().ok_or_else(|| {
+                            Error::Internal(format!("the load `%{}` of no array", inst.name))
+                        })?;
+                        out.push(crate::rules::load(
+                            &v,
+                            m.arrays[*a].base,
+                            self.read(x, None)?.e,
+                        ));
+                    }
                     _ => out.push(update(UpdateOp::Xor, &v, self.expr(inst, None)?)),
                 }
                 self.at.place_all(&mut out[n..], inst.line);

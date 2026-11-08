@@ -39,12 +39,31 @@
 //! caller, and every function that shares an array, must agree on its
 //! width.
 //!
-//! **Coverage.** In a function with an array, any `zext` or `sext` to
-//! `i64` is refused as a run-time index (rustc widens an index so); one
-//! that is not an index is refused with it, by the same name.
+//! **Run-time indexes (#361).** A `load i32` through `getelementptr
+//! [inbounds] [nuw] [4 x i8], ptr %t, i64 %k` straight from an array that
+//! the function never stores (a read-only parameter, or a constant global
+//! table, `crate::table`), where `%k` is `zext [nneg] iK %x to i64`. The
+//! lifter bounds `%x` on its form alone: below `2^K`, and at most `C`
+//! when `%x` is `and %y, C` or at most `(2^K - 1) >> C` when `%x` is
+//! `lshr %y, C` (the defining line read before the index); the load is
+//! refused by name unless that bound is below the array's length. The load
+//! is then the instruction [`Op::Load`]: the lifter emits `v ^= m[base +
+//! x]` (MXOR, the memory unchanged) into a fresh ancilla, and the uncompute
+//! half's copy of it clears `v` again. The bound is the lifter's claim;
+//! the lift certificate proves it again on the checker's own reading
+//! (recant-smt `llvm_mem`), and the backend keeps its bounds guard on the
+//! access (its rule omits the guard only on a literal address). A `zext`
+//! or `sext` to `i64` used any other way, a `sext`, a store at a run-time
+//! index and a run-time index into an array the function stores are
+//! refused by name.
+//!
+//! **Constant global arrays** (`crate::table`) are arrays too, after the
+//! parameters in the order the function first names them, each with its
+//! initializer ([`Array::init`]): the data memory must hold it when the
+//! program starts (`crate::wrap`), and nothing stores into it.
 
 use crate::error::Error;
-use crate::llvm::Operand;
+use crate::llvm::{Inst, Op, Operand};
 use crate::parse::{Reader, last_two, parts};
 use std::collections::HashMap;
 
@@ -59,6 +78,9 @@ pub struct Array {
     pub width: u32,
     /// Its first data word.
     pub base: u32,
+    /// The words of a constant global table (`crate::table`, the
+    /// parameter `@<name>`), which the data memory must hold at the start.
+    pub init: Option<Vec<u32>>,
 }
 
 impl Array {
@@ -108,6 +130,14 @@ impl Memory {
     pub fn address(&self, w: &Word) -> u32 {
         self.arrays[w.array].base + w.index
     }
+
+    /// The constant global tables: each one's base and words.
+    pub fn tables(&self) -> Vec<(u32, &[u32])> {
+        self.arrays
+            .iter()
+            .filter_map(|a| Some((a.base, a.init.as_deref()?)))
+            .collect()
+    }
 }
 
 /// A store of the block being read: array, byte offset, width, word, line.
@@ -116,11 +146,29 @@ pub(crate) type Store = (usize, u32, u32, Operand, usize);
 /// The memory of a function, and the input parameters of its words.
 pub(crate) type Read = (Memory, Vec<(String, u32)>);
 
+/// An array as read: its name, bytes, width (once accessed) and a
+/// global's bytes.
+type ArrayRead = (String, u32, Option<u32>, Option<Vec<u8>>);
+
 /// The memory reading of a function, as its lines are read.
 #[derive(Debug, Default)]
-pub(crate) struct Reading {
-    /// The arrays, in parameter order (widths set by the first access).
-    arrays: Vec<(String, u32, Option<u32>)>,
+pub(crate) struct Reading<'a> {
+    /// The module text (for its constant globals, `crate::table`).
+    ir: &'a str,
+    /// The function's own lines (its `getelementptr`s).
+    body: &'a str,
+    /// The arrays, in parameter order, then the globals (widths set by
+    /// the first access; a global's bytes).
+    arrays: Vec<ArrayRead>,
+    /// The bound of each value of an `and` or `lshr` by a constant.
+    maxes: HashMap<String, u32>,
+    /// Each `zext` to `i64`: its operand and its bound.
+    indexes: HashMap<String, (Operand, u32, u32)>,
+    /// Each pointer at a run-time index: the array, the index, its source
+    /// width and its bound.
+    dynamic: HashMap<String, (usize, Operand, u32, u32)>,
+    /// The arrays read at a run-time index.
+    read_at: Vec<(usize, usize)>,
     /// Each pointer into an array: the array and the byte offset.
     ptrs: HashMap<String, (usize, u32)>,
     /// Each load: array, offset, width, value, line.
@@ -131,7 +179,16 @@ pub(crate) struct Reading {
     refused: Option<Error>,
 }
 
-impl Reading {
+impl<'a> Reading<'a> {
+    /// The reading of the function `body` (its lines) of module `ir`.
+    pub(crate) fn new(ir: &'a str, body: &'a str) -> Self {
+        Reading {
+            ir,
+            body,
+            ..Default::default()
+        }
+    }
+
     /// Parameter `p` (its text) as an array: `None` when it is no pointer.
     pub(crate) fn param(&mut self, r: &Reader, line: usize, p: &str) -> Result<bool, Error> {
         if p.split_whitespace().next() != Some("ptr") {
@@ -156,8 +213,19 @@ impl Reading {
             return Ok(true);
         };
         self.ptrs.insert(name.clone(), (self.arrays.len(), 0));
-        self.arrays.push((name, bytes, None));
+        self.arrays.push((name, bytes, None, None));
         Ok(true)
+    }
+
+    /// Does a `getelementptr` of the module take `%name` as its index? A
+    /// `zext` to `i64` is read as an index only then; any other is left to
+    /// the reader, which refuses its type.
+    fn indexes_ptr(&self, name: &str) -> bool {
+        let at = format!("i64 %{name}");
+        self.body
+            .lines()
+            .filter(|l| l.contains("getelementptr"))
+            .any(|l| l.split(", ").any(|t| t.trim() == at))
     }
 
     /// The refusal of a pointer parameter, if one was refused: the reader
@@ -166,11 +234,29 @@ impl Reading {
         self.refused.take()
     }
 
-    /// The array and byte offset of pointer operand `p` (`ptr %q`), if it
-    /// points into an array.
-    fn ptr(&self, p: &str) -> Option<(usize, u32)> {
-        let q = p.strip_prefix("ptr")?.trim().strip_prefix('%')?;
-        self.ptrs.get(q.trim_matches('"')).copied()
+    /// The array and byte offset of pointer operand `p` (`ptr %q`, or
+    /// `ptr @G` of a constant global, `crate::table`), if it points into
+    /// an array.
+    fn ptr(&mut self, r: &Reader, line: usize, p: &str) -> Result<Option<(usize, u32)>, Error> {
+        let Some(q) = p.strip_prefix("ptr") else {
+            return Ok(None);
+        };
+        if let Some(g) = q.trim().strip_prefix('@') {
+            let g = g.trim_matches('"');
+            let name = format!("@{g}");
+            if let Some(a) = self.arrays.iter().position(|a| a.0 == name) {
+                return Ok(Some((a, 0)));
+            }
+            let bytes = crate::table::bytes(self.ir, g).map_err(|m| r.unsupported(line, m))?;
+            let n = u32::try_from(bytes.len())
+                .map_err(|_| r.unsupported(line, format!("a global `{name}` of 2^32 bytes")))?;
+            self.arrays.push((name, n, None, Some(bytes)));
+            return Ok(Some((self.arrays.len() - 1, 0)));
+        }
+        let Some(q) = q.trim().strip_prefix('%') else {
+            return Ok(None);
+        };
+        Ok(self.ptrs.get(q.trim_matches('"')).copied())
     }
 
     /// The element of an access of width `w` at `(a, off)`: the bound
@@ -183,7 +269,7 @@ impl Reading {
         (a, off): (usize, u32),
         w: u32,
     ) -> Result<u32, Error> {
-        let (name, bytes, width) = &mut self.arrays[a];
+        let (name, bytes, width, _) = &mut self.arrays[a];
         if w < 8 {
             return Err(r.unsupported(line, format!("an `i{w}` access to `%{name}`")));
         }
@@ -200,14 +286,14 @@ impl Reading {
         Ok(off / size)
     }
 
-    /// Instruction `s` of block `stores`' block as a pointer or memory
-    /// access: `true` when it is one.
+    /// Instruction `s` of the block of `stores` and `insts` as a pointer
+    /// or memory access: `true` when it is one.
     pub(crate) fn line(
         &mut self,
         r: &Reader,
         line: usize,
         s: &str,
-        stores: &mut Vec<Store>,
+        (stores, insts): (&mut Vec<Store>, &mut Vec<Inst>),
     ) -> Result<bool, Error> {
         let (name, rhs) = match s.split_once(" = ") {
             Some((n, x)) if n.starts_with('%') => (n[1..].trim_matches('"').to_string(), x.trim()),
@@ -221,9 +307,16 @@ impl Reading {
                 let [ty, base, k] = ps.as_slice() else {
                     return Ok(false);
                 };
-                let Some((a, off)) = self.ptr(base) else {
+                let Some((a, off)) = self.ptr(r, line, base)? else {
                     return Ok(false);
                 };
+                if let Some(ix) = k.strip_prefix("i64 %").map(|k| k.trim_matches('"'))
+                    && let Some((x, from, max)) = self.indexes.get(ix).cloned()
+                    && (*ty, off) == ("[4 x i8]", 0)
+                {
+                    self.dynamic.insert(name, (a, x, from, max));
+                    return Ok(true);
+                }
                 let stride = match *ty {
                     "i8" => Some(1),
                     t => t
@@ -252,7 +345,30 @@ impl Reading {
                 let [ty, p, ..] = ps.as_slice() else {
                     return Ok(false);
                 };
-                let Some(at) = self.ptr(p) else {
+                if let Some((a, x, from, max)) = p
+                    .strip_prefix("ptr %")
+                    .and_then(|q| self.dynamic.get(q.trim_matches('"')).cloned())
+                {
+                    let w = r.ty(line, Some(ty))?;
+                    self.element(r, line, (a, 0), w)?;
+                    let (array, bytes, ..) = &self.arrays[a];
+                    if w != 32 || max >= bytes / 4 {
+                        return Err(r.unsupported(
+                            line,
+                            format!("a run-time index into an array (`%{array}`, {bytes} bytes, an `i{w}` load) that the lifter bounds at {max}: only `i32` words below the array's length"),
+                        ));
+                    }
+                    self.read_at.push((a, line));
+                    insts.push(Inst {
+                        name,
+                        width: 32,
+                        arg_width: from,
+                        op: Op::Load(a, x),
+                        line,
+                    });
+                    return Ok(true);
+                }
+                let Some(at) = self.ptr(r, line, p)? else {
                     return Ok(false);
                 };
                 if stores.iter().any(|st| (st.0, st.1) == at) {
@@ -268,20 +384,61 @@ impl Reading {
                 let [v, p, ..] = ps.as_slice() else {
                     return Ok(false);
                 };
-                let Some(at) = self.ptr(p) else {
+                if let Some(&(a, ..)) = p
+                    .strip_prefix("ptr %")
+                    .and_then(|q| self.dynamic.get(q.trim_matches('"')))
+                {
+                    return Err(r.unsupported(
+                        line,
+                        format!("a store at a run-time index into `%{}`", self.arrays[a].0),
+                    ));
+                }
+                let Some(at) = self.ptr(r, line, p)? else {
                     return Ok(false);
                 };
                 let (w, v) = r.typed(line, v)?;
+                if self.arrays[at.0].3.is_some() {
+                    return Err(r.unsupported(
+                        line,
+                        format!("a store into constant global `{}`", self.arrays[at.0].0),
+                    ));
+                }
                 self.element(r, line, at, w)?;
                 stores.push((at.0, at.1, w, v, line));
                 Ok(true)
             }
-            // a word widened to an `i64` index: arrays take constant
-            // indices only, so it can only be a run-time index
+            // a word widened to an `i64` index, bounded on its form (the
+            // module documentation); its uses must be run-time indexes
+            "zext" if rest.trim_end().ends_with(" to i64") && self.indexes_ptr(&name) => {
+                let src = rest.trim_start_matches("nneg ").trim_end().trim_end_matches(" to i64");
+                let (from, x) = r.typed(line, src)?;
+                let max = match &x {
+                    Operand::Local(v) => self.maxes.get(v).copied().unwrap_or(u32::MAX),
+                    Operand::Const(c) => *c,
+                    Operand::Undef => u32::MAX,
+                }
+                .min(crate::ops::mask(from));
+                self.indexes.insert(name, (x, from, max));
+                Ok(true)
+            }
             "zext" | "sext" if !self.arrays.is_empty() && rest.trim_end().ends_with(" to i64") => Err(r.unsupported(
                 line,
-                format!("a run-time index into an array (`%{name}`, widened to `i64`): the lifter bounds constant indices only"),
+                format!("a run-time index into an array (`%{name}`, widened to `i64`): the lifter bounds a `zext` that a `getelementptr` reads only"),
             )),
+            "and" | "lshr" => {
+                let ps = parts(rest);
+                if let [a, c] = ps.as_slice()
+                    && let Ok((w, _)) = r.typed(line, a)
+                    && let Some(c) = c.trim().parse::<u32>().ok().filter(|c| *c < 1 << 31)
+                {
+                    let max = match op {
+                        "and" => c,
+                        _ => crate::ops::mask(w).checked_shr(c).unwrap_or(0),
+                    };
+                    self.maxes.insert(name, max);
+                }
+                Ok(false)
+            }
             _ => Ok(false),
         }
     }
@@ -316,17 +473,31 @@ impl Reading {
         }
         let mut arrays = Vec::new();
         let mut base = 0;
-        for (param, bytes, width) in &self.arrays {
+        for (param, bytes, width, init) in &self.arrays {
+            let width = width.unwrap_or(32);
             let a = Array {
                 param: param.clone(),
                 bytes: *bytes,
-                width: width.unwrap_or(32),
+                width,
                 base,
+                init: init.as_ref().map(|b| crate::table::words(b, width)),
             };
             base += a.len();
             arrays.push(a);
         }
         let stored = self.stored.unwrap_or_default();
+        for (a, _) in &stored {
+            let read_at = self.read_at.iter().find(|(b, _)| b == a);
+            if let Some((_, line)) = read_at {
+                return Err(r.unsupported(
+                    *line,
+                    format!(
+                        "a run-time index into `%{}`, which the function stores",
+                        arrays[*a].param
+                    ),
+                ));
+            }
+        }
         let mut touched: Vec<(usize, u32, u32, String, bool)> = Vec::new();
         for (a, off, w, name, line) in &self.loads {
             if touched.iter().any(|t| (t.0, t.1) == (*a, *off)) {

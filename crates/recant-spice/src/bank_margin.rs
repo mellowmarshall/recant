@@ -32,6 +32,13 @@ use crate::s2lal_sweep::Bench;
 use std::path::Path;
 use std::sync::Mutex;
 
+/// The margins this rule gives the 7th and 9th harmonics at the 10 MHz
+/// pick (`tests/bank_margin.rs`, printed; the 1 MHz pick's are within
+/// 1°): harmonic, phase (degrees), amplitude (fraction). The 9th's
+/// amplitude never reached the cost: 20% is the largest measured error
+/// below it either way. The other harmonics keep #18's 2° and 2%.
+pub const DERIVED: [(usize, f64, f64); 2] = [(7, 11.0, 0.10), (9, 36.0, 0.20)];
+
 /// The harmonics measured: the 3rd (the reference), the 7th and the 9th.
 pub const HARMONICS: [usize; 3] = [3, 7, 9];
 

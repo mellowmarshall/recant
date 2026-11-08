@@ -14,7 +14,6 @@ use recant_spice::bank_lock::WAVE_MARGIN;
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_cost::{self as cost, COST};
 use recant_spice::bank_slow_run::{self as sr, CASES, Case, Cycle, Plant};
-use recant_spice::ngspice_budget as budget;
 
 /// The bench's store (shared with tests/bank_cosim.rs).
 const BENCH: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
@@ -79,17 +78,25 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             },
         ));
     }
-    let ledger = budget::Ledger::default();
+    // the cause of a failing loop: the gear alone, and the gear with the
+    // proportional step
+    runs.push((CASES[0], Slow { gears: 0, ..SLOW }));
+    runs.push((
+        CASES[0],
+        Slow {
+            gears: 0,
+            p: 0.0,
+            ..SLOW
+        },
+    ));
     let done: Vec<_> = std::thread::scope(|s| {
         let hs: Vec<_> = runs
             .iter()
             .enumerate()
             .map(|(i, (c, sl))| {
-                let (p, ledger) = (&p, &ledger);
+                let p = &p;
                 s.spawn(recant_meter::carry(move || {
-                    budget::recording(ledger, || {
-                        sr::run(p, c, sl, (CYCLES, 0x370 + i as u64), STORE.as_ref())
-                    })
+                    sr::run(p, c, sl, (CYCLES, 0x370 + i as u64), STORE.as_ref())
                 }))
             })
             .collect();
@@ -107,12 +114,16 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             }
         };
         let cy = &r.cycles;
-        let out = cy.iter().filter(|y| !sr::locked(d, y)).count();
-        let relock = sr::relock(d, cy);
+        let out = cy.iter().filter(|y| !sr::locked(d, y, false)).count();
+        let relock = sr::relock(d, cy, false);
+        let out_d = cy.iter().filter(|y| !sr::locked(d, y, true)).count();
+        let relock_d = sr::relock(d, cy, true);
         eprintln!(
-            "### {}, M {}, offset {} mV{}, noise {} mV ({} cycles, {} updates): out of #18's margins on {} cycles; locked from cycle {}",
+            "### {}, M {}, gears {}, p {}, offset {} mV{}, noise {} mV ({} cycles, {} updates): out of #18's margins on {} cycles; locked from cycle {}",
             c.name,
             sl.m,
+            sl.gears,
+            sl.p,
             sl.offset * 1e3,
             if sl.chop { " chopped" } else { "" },
             sl.noise * 1e3,
@@ -120,6 +131,11 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             r.drives.len() - 1,
             out,
             relock.map_or("never (the last cycle is out)".into(), |n| n.to_string())
+        );
+        eprintln!(
+            "    with the 7th and 9th harmonics' derived margins: out on {} cycles; locked from cycle {}",
+            out_d,
+            relock_d.map_or("never".into(), |n| n.to_string())
         );
         for (i, w) in cy.chunks(sl.m.max(64)).enumerate() {
             eprintln!(
@@ -166,13 +182,10 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             .collect();
         eprintln!("    kT floor: {}", f.join("; "));
     }
-    let (peaks, bad) = budget::check(&ledger);
-    let top = peaks.iter().map(|p| p.measured).max().unwrap_or(0);
-    eprintln!(
-        "    segments run {}, largest peak {:.0} MiB",
-        peaks.len(),
-        top as f64 / (1 << 20) as f64
-    );
-    fails.extend(bad);
+    // the segments are admitted by the process's budget one ngspice run
+    // at a time; every run ended within its estimate
+    let (ended, wrong) = recant_spice::ngspice::audit();
+    eprintln!("    ngspice segments run in this process: {ended}");
+    fails.extend(wrong);
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }

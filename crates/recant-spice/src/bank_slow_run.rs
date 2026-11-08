@@ -340,19 +340,27 @@ pub fn run(
     })
 }
 
-/// Whether cycle `y` is within #18's margins.
-pub fn locked(d: &Design, y: &Cycle) -> bool {
+/// Whether cycle `y` is within #18's margins (`derived`: with the 7th
+/// and 9th harmonics' margins of [`crate::bank_margin::DERIVED`]).
+pub fn locked(d: &Design, y: &Cycle, derived: bool) -> bool {
     use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
-    y.band <= WAVE_MARGIN
-        && bc::errors(d, &y.v)
+    let margin = |k: usize| {
+        crate::bank_margin::DERIVED
             .iter()
-            .all(|x| x.1.abs() <= AMP_MARGIN && x.2.abs() <= PHASE_MARGIN_DEG)
+            .find(|m| derived && m.0 == k)
+            .map_or((AMP_MARGIN, PHASE_MARGIN_DEG), |m| (m.2, m.1))
+    };
+    y.band <= WAVE_MARGIN
+        && bc::errors(d, &y.v).iter().all(|x| {
+            let (a, p) = margin(x.0);
+            x.1.abs() <= a && x.2.abs() <= p
+        })
 }
 
-/// The first cycle from which every cycle of `c` is within #18's margins
-/// (`None`: the last is not).
-pub fn relock(d: &Design, c: &[Cycle]) -> Option<usize> {
-    let bad = c.iter().rposition(|y| !locked(d, y));
+/// The first cycle from which every cycle of `c` is within the margins of
+/// [`locked`] (`None`: the last is not).
+pub fn relock(d: &Design, c: &[Cycle], derived: bool) -> Option<usize> {
+    let bad = c.iter().rposition(|y| !locked(d, y, derived));
     match bad {
         None => Some(0),
         Some(n) if n + 1 < c.len() => Some(n + 1),
@@ -475,10 +483,16 @@ mod tests {
         };
         let mut off = on.clone();
         off.v[9] = off.v[9].scale(1.05);
-        assert!(locked(&d, &on) && !locked(&d, &off));
+        assert!(locked(&d, &on, false) && !locked(&d, &off, false));
+        // 5% on the 9th is inside its derived margin, 25% is not
+        assert!(locked(&d, &off, true));
+        let mut far = on.clone();
+        far.v[9] = far.v[9].scale(1.25);
+        assert!(!locked(&d, &far, true));
         let c = vec![off.clone(), on.clone(), off.clone(), on.clone(), on.clone()];
-        assert_eq!(relock(&d, &c), Some(3));
-        assert_eq!(relock(&d, std::slice::from_ref(&on)), Some(0));
-        assert_eq!(relock(&d, &[on, off]), None);
+        assert_eq!(relock(&d, &c, false), Some(3));
+        assert_eq!(relock(&d, &c, true), Some(0));
+        assert_eq!(relock(&d, std::slice::from_ref(&on), false), Some(0));
+        assert_eq!(relock(&d, &[on, off], false), None);
     }
 }

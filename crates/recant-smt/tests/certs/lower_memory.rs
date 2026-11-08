@@ -12,8 +12,8 @@
 //!   procedure, built twice to the same text (no solver), then proved.
 //! - Near misses of the R-MIR, each refuted: a wrong stop order (two
 //!   instructions whose only difference is which stop comes first), an
-//!   EXCH without its write-back, a dropped park flag, and a burn whose
-//!   inverse does not stop.
+//!   EXCH without its write-back, a dropped park flag, a burn whose
+//!   inverse does not stop, and a different memory handed to a call.
 
 use crate::proofs::prove_all;
 use crate::support::z3;
@@ -336,6 +336,32 @@ fn a_wrong_stop_order_is_refuted() {
         }
     });
     refuted("parkz b; x ^= m[a], swapped", &t, &swapped, true);
+}
+
+/// A different memory handed to a call: between two calls of `p`, the
+/// core exchanges t with m[a], m[a+1], m[a] (m[a] and m[a+1] swap through
+/// t), and the near miss exchanges with m[a] twice and m[a+1] twice (memory
+/// unchanged). Words, stop codes and bounds checks agree; only the memory
+/// the second call reads differs, so `lower-sim` must compare the memory a
+/// call summary is given (#323 re-review: dropping that comparison proved
+/// this program). A call on both sides of the difference is needed: with
+/// one call, the inverse block shows the difference after the `uncall`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_call_given_a_different_memory_is_refuted() {
+    let callee = "x a t\n\nprocedure p\n  x ^= m[a]\n\nprocedure main\n  call p;\n";
+    let (t, _) = program(&format!(
+        "{callee}  t <=> m[a];\n  t <=> m[a + 1];\n  t <=> m[a];\n  call p\n"
+    ));
+    let (_, m) = program(&format!(
+        "{callee}  t <=> m[a];\n  t <=> m[a];\n  t <=> m[a + 1];\n  t <=> m[a + 1];\n  call p\n"
+    ));
+    refuted(
+        "two calls of p, a different memory between them",
+        &t,
+        &m,
+        true,
+    );
 }
 
 /// An EXCH without its write-back: `array_reverse.rc`'s exchanges read

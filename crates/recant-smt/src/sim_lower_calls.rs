@@ -141,6 +141,11 @@ fn same_outcome(made: &[Made], (proc, dir, args): (usize, Dir, &Args), free: Cal
             continue;
         }
         let mut all: Vec<String> = a.0.iter().zip(&args.0).map(|(x, y)| eq(x, y)).collect();
+        // The flags given to the call. No near miss pins this part: a flag
+        // that differs before a call becomes a different flag check after
+        // the `uncall` in the inverse block, which the summary does not
+        // hide (#323 re-review). The memory part is pinned by
+        // `a_call_given_a_different_memory_is_refuted`.
         all.extend(
             (a.1.iter().zip(&args.1))
                 .filter(|(x, y)| x != y)

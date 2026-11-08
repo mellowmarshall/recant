@@ -242,15 +242,24 @@ fn bitreverse(a: &Expr, w: u32) -> Expr {
         .unwrap_or_else(|| lit(0))
 }
 
-/// `llvm.ctpop` at width `w`: `a - (a >> 1) - (a >> 2) - … - (a >> (w -
-/// 1))` (HD §5-1: `pop(x) = x - Σ ⌊x / 2^i⌋`, as each bit `i` adds `2^i`
-/// to `a` and `2^i - 1` to the shifts). One term of a sum per bit, each
-/// a plain shift, where the sum of the bits `(a >> i) & 1` masks each.
-/// The sum is at most `w`, below `2^w`, so it needs no mask.
+/// `llvm.ctpop` at width `w`: the count of the top `h = w / 2` bits by
+/// HD §5-1's `pop(x) = x - Σ ⌊x / 2^i⌋` (each bit `i` adds `2^i` to `x`
+/// and `2^i - 1` to the shifts), `t - (t >> 1) - … - (t >> (h - 1))` for
+/// `t = a >> (w - h)`, each term the plain shift `a >> (w - h + i)`; plus
+/// each lower bit `i` as `(a << (31 - i)) >> 31`. A shift costs the
+/// backend less than a masked bit, and Z3 decides the count of `h` bits
+/// at once, where the count of all `w` by shifts it does not. The sum is
+/// at most `w`, below `2^w`, so it needs no mask.
 fn ctpop(a: &Expr, w: u32) -> Expr {
-    (1..w).fold(a.clone(), |x, i| {
-        bin(BinOp::Sub, x, shift(ShiftOp::Right, a.clone(), i))
-    })
+    let low = w - w / 2;
+    let top = (low..w)
+        .map(|i| shift(ShiftOp::Right, a.clone(), i))
+        .reduce(|x, y| bin(BinOp::Sub, x, y));
+    let bits = (0..low).map(|i| shift(ShiftOp::Right, shift(ShiftOp::Left, a.clone(), 31 - i), 31));
+    top.into_iter()
+        .chain(bits)
+        .reduce(|x, y| bin(BinOp::Add, x, y))
+        .unwrap_or_else(|| lit(0))
 }
 
 /// The funnel shifts, the min/max intrinsics and `llvm.scmp`.

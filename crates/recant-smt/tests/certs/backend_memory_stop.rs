@@ -15,6 +15,9 @@
 //!   backward run meets the `PARK`, a `WAKE` of a live b, before it undoes
 //!   `a += 1`), and the same with `park b` in a callee (a stop inside an
 //!   `uncall`ed callee).
+//! - Forward, `a += 1` moved above the whole call sequence of a call whose
+//!   callee always stops (#334's own near miss exchanges two lines, so it
+//!   also moves the call's link setup).
 //! - `backend-back`: a `BURN` that no `burn` statement made (a temporary
 //!   holding 0, after `park b`): a backward `THorizon` counts only at a
 //!   `burn` statement's own `BURN`.
@@ -115,15 +118,32 @@ fn the_stop_state_near_misses_of_334_are_refuted_by_the_whole_run_backend() {
     refuted(&backend(&c, &n, "near: update above a swapped-out stop").expect("built"));
 }
 
+/// `a += 1` moved above the whole call sequence of `call f; a += 1`,
+/// where f always stops: nothing else changes, so only the state at the
+/// stop inside the callee (a callee's own sites, under the call's guard)
+/// refutes it.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn code_moved_above_a_call_whose_callee_stops_is_refuted_by_the_whole_run_backend() {
+    let m = parsed("a b\nprocedure f\n  wake b\nprocedure main\n  call f;\n  a += 1");
+    let c = wf::check(&m).expect("checked");
+    let p = compile(&c).expect("compiles");
+    let n = changed(&p, &above_call);
+    real(&c, &p, "call f; a += 1");
+    refuted(&backend(&c, &n, "near: above a call, moved alone").expect("built"));
+}
+
+/// `a += 1` (`ADDI r1, 1`, after `main_b0_s1:`) moved above the whole call
+/// sequence at `main_b0:`.
+fn above_call(a: &str) -> String {
+    a.replace("main_b0_s1:\n    ADDI r1, 1\n", "main_b0_s1:\n")
+        .replace("main_b0:\n", "main_b0:\n    ADDI r1, 1\n")
+}
+
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn code_moved_below_a_backward_stop_is_refuted_by_the_backward_backend() {
     let below_park = |a: &str| swapped(a, "PARK r2", "ADDI r1, 1");
-    // `a += 1` moved above the whole call sequence
-    let below_call = |a: &str| {
-        a.replace("main_b0_s1:\n    ADDI r1, 1\n", "main_b0_s1:\n")
-            .replace("main_b0:\n", "main_b0:\n    ADDI r1, 1\n")
-    };
     let cases: [(&str, &dyn Fn(&str) -> String, &str); 2] = [
         (
             "a b\nprocedure main\n  park b;\n  a += 1",
@@ -132,7 +152,7 @@ fn code_moved_below_a_backward_stop_is_refuted_by_the_backward_backend() {
         ),
         (
             "a b\nprocedure f\n  park b\nprocedure main\n  call f;\n  a += 1",
-            &below_call,
+            &above_call,
             "below a call whose undoing stops",
         ),
     ];

@@ -2043,7 +2043,8 @@ Slice 6 of #315.
 - **Of words alone:** a program without memory or park flags kept its
   claims as before: at an `SAssert` stop they compared the stop code
   only, as `backend-sim` did for such a program. #358 compares the state
-  there too (below).
+  there in `backend-sim` (below); the whole-run form still compares the
+  stop code only.
 
 **Checked** (tests/certs/backend_memory_stop.rs; the 11 loop-free memory
 programs still prove all three whole-run claims, backend_memory.rs). The
@@ -2184,13 +2185,20 @@ code still run by the encoding (the flow lemmas take every flag live).
   A backward run that starts at a stop the effect made inside a span
   starts from the span's start: the words before the stop ran forward
   without one, none a horizon, so R-STEP gives that machine back.
-- **The state at an `SAssert` stop, words alone.** A program without
-  memory or flags now compares it as at every other stop: `backend-sim`
-  where the R-MIR run's next entry assertion is false (the words at the
+- **The state at an `SAssert` stop, words alone.** In a program without
+  memory or flags, `backend-sim` now compares it as at every other stop,
+  where the R-MIR run's next entry assertion is false: the words at the
   block's end, a frame variable the condition reads by `at_stop`'s
-  relaxation), and the whole-run `backend` at each assertion site of
-  `rmir::Run::sites` (`backend_cert::at_sites`, as for memory programs).
-  `at_stop` compares no flag in a run of words alone (every flag live).
+  relaxation (`at_stop` compares no flag in a run of words alone: every
+  flag is live). **Left: the whole-run `backend` of words alone** still
+  compares the stop code only. Measured: comparing it at each assertion
+  site of `rmir::Run::sites` (`backend_cert::at_sites`, as for memory
+  programs) pairs every site with every `TCome` stop of the run, and the
+  Tier 1 test that builds the algorithm suite's queries twice
+  (`algorithms::suite_certificate_queries_are_built_and_the_same_on_every_build`)
+  went from 20 s on main to over 25 minutes unfinished, so it is not
+  added. A site would need its join (in `rmir_block::Site`), to be paired
+  with that join's come-from alone.
 
 **Checked** (tests/certs/backend_memory_effect.rs, and #334's tests): all
 13 memory programs prove both simulation forms as effects; every parked
@@ -2200,8 +2208,9 @@ after a write), `park c; a += b + c` without `XORI c, 0` (passes the
 structural check, refuted by `backend-sim` as effects: the stop's machine
 is the one the check found), and the words-alone program `if a == 0 then
 a += 1; b += 5 else b += 2 fi a == 1; b += 1` edited to add 3, 0 and 3
-to b, which differs only at the join's come-from trap (refuted by the
-whole-run `backend` and by `backend-sim`'s words; main proves it).
+to b, which differs only at the join's come-from trap (refuted by
+`backend-sim`'s words, which main proves; the whole-run `backend` still
+proves it).
 Refused by the structural check: an operand check of a variable the
 statement does not read, and `x ^= m[a]` with `XORI x, 5` around its
 guarded `MXOR` (the access must find x's own word; the words refute it).

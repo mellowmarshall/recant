@@ -17,8 +17,8 @@
 //!   `MXOR`, `XORI x, 5`), which the simulation's words refute.
 //! - **The state at an `SAssert` stop, words alone**: an edit that changes
 //!   b only on the path that stops at the join's come-from is refuted by
-//!   the whole-run `backend` and by `backend-sim`'s words; the real
-//!   program proves both.
+//!   `backend-sim`'s words; the real program proves `backend-sim`. The
+//!   whole-run `backend` of words alone still proves the edit.
 
 use crate::backend_memory::memory_programs;
 use crate::backend_memory_near::{changed, lines, outcome, refuted};
@@ -214,8 +214,10 @@ fn a_write_moved_around_an_access_is_refuted() {
 /// A program of words alone, `if a == 0 then a += 1; b += 5 else b += 2
 /// fi a == 1; b += 1`, edited to add 3, 0 and 3 to b: every run that ends
 /// ends with the same b, but where the join's assertion is false (a = 1,
-/// the else arm) b at the stop is b, not b + 2. The whole-run `backend`
-/// and `backend-sim`'s words refute it; the real program proves both.
+/// the else arm) b at the stop is b, not b + 2. `backend-sim`'s words
+/// refute it, and the real program proves `backend-sim`. The whole-run
+/// `backend` of words alone still compares the stop code only, so it
+/// proves the edit (the README's #358 section: left, by its cost).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn an_assertion_stop_of_words_alone_holds_the_state_before_it() {
@@ -230,13 +232,12 @@ fn an_assertion_stop_of_words_alone_holds_the_state_before_it() {
         lines(&a, "ADDI r2, 2", "ADDI r2, 0")
     };
     let near = changed(&p, &edit);
-    let whole = recant_smt::backend_cert::backend(&c, &p, src).expect("built");
-    assert_eq!(outcome(&whole), Outcome::Proved);
     assert_eq!(
         outcome(&backend(&c, &p, src).expect("built")),
         Outcome::Proved
     );
     let name = "near: b changed only on the stopping path";
-    refuted(&recant_smt::backend_cert::backend(&c, &near, name).expect("built"));
     refuted(&backend_words(&c, &near, name).expect("built"));
+    let whole = recant_smt::backend_cert::backend(&c, &near, name).expect("built");
+    assert_eq!(outcome(&whole), Outcome::Proved);
 }

@@ -78,7 +78,7 @@ macro_rules! backend_back_memory_claim {
 /// The claim of [`backend`].
 macro_rules! backend_claim {
     () => {
-        "For every store x, the PISA-T program run forward from the machine holding x in the variables' homes (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes and every other register and data word 0, when the R-MIR run ends; and stops with TCome on a CBNZ on the condition register (a false assertion) when the R-MIR run stops with SAssert, there with the words before the false assertion (in a callee, the callee's): each variable's word in its register, a variable in the frame its word (where the condition reads it, its frame word, or that word 0 and the word in a pool register)."
+        "For every store x, the PISA-T program run forward from the machine holding x in the variables' homes (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes and every other register and data word 0, when the R-MIR run ends; and stops with TCome on a CBNZ on the condition register (a false assertion) when the R-MIR run stops with SAssert."
     };
 }
 
@@ -245,13 +245,10 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
             .map(|(h, v)| eq(&at_home(&m, h), v)),
     );
     ends.extend(clean(p, &m));
-    let mut claim = vec![
+    let claim = and(&[
         implies(&r.ok, &and(&ends)),
         implies(&not(&r.ok), &crate::smtlib::or(&asserts)),
-    ];
-    // the state at the first false assertion (#358)
-    claim.extend(at_sites(&mut w, p, (&stops, Dir::Forward), &r.sites)?);
-    let claim = and(&claim);
+    ]);
     let mut premises = s.clone();
     premises.assert_named("rmir_run_can_end", &r.ok);
     s.assert_named("backend_differs", &not(&claim));

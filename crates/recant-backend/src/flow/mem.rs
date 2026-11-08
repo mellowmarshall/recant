@@ -33,11 +33,9 @@ impl ProcCode<'_> {
         let guard = (!proven(addr, msize)).then_some(msize as u16);
         let slots = self.slots.clone();
         let reg = move |v: Value| V::Var(slots.iter().position(|w| *w == v).unwrap_or(0));
-        let parks = self.layout.parks();
+        let layout = self.layout;
         let code = self.select(&reg, |s| {
-            if parks {
-                s.names(Some(V::Var(d)), addr);
-            }
+            s.names(layout, Some(V::Var(d)), addr);
             s.mem(op, V::Var(d), addr, guard)
         })?;
         self.step(At::Stmt(j), &code)?;

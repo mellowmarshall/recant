@@ -38,12 +38,18 @@
 //!
 //! **Parked variables.** In a module that parks or wakes
 //! ([`crate::regs::Layout::parks`]), a statement's or condition's code
-//! names every variable it reads or writes on every path: PISA-T traps
+//! names every variable in a register that it reads or writes (one in the
+//! frame is never parked) on every path: PISA-T traps
 //! (`TPark`) only on an instruction that names a parked register, and the
 //! core stops (`SParked`) on a statement that reads or writes one. Code
 //! that would not name one on every path ([`Op::named`]: `x += 0`, `x ^=
 //! y << 32`, `x rotl= y`, whose `ROTL x` the clear bits of `y` skip)
 //! starts with `XORI v, 0` for each such variable `v` ([`Sel::names`]).
+//! A statement that stops does so before any effect (#347): code that
+//! writes a variable before an instruction that names another one (`x +=
+//! y + z`: `ADD x, y` before `ADD x, z`) starts with `XORI z, 0`, and
+//! code that names one only before its last write (`y`) ends with `XORI
+//! y, 0`, as a backward run meets that write first ([`Sel::finish`]).
 //!
 //! Registers are named with [`V`]; temporaries are a stack whose depth
 //! names them. [`crate::spill::assign`] gives each name a PISA-T register.
@@ -62,6 +68,7 @@
 //! their inverse gives every temporary back its 0 and leaves the result.
 
 use crate::op::{Op, inverse};
+use crate::regs::{Home, Layout};
 use crate::spill::V;
 use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, UpdateOp, Value};
 
@@ -112,12 +119,19 @@ impl<'a> Sel<'a> {
         }
     }
 
-    /// The code must name `d` and every variable `e` reads (module doc,
-    /// Parked variables): [`Sel::finish`] puts `XORI v, 0` first for each
-    /// one it does not name.
-    pub fn names(&mut self, d: Option<V>, e: &Expr) {
-        self.named.extend(d);
-        e.each_value(&mut |v| self.named.push((self.reg)(v)));
+    /// In a module that parks (`layout`), the code must name `d` and
+    /// every variable `e` reads (module doc, Parked variables):
+    /// [`Sel::finish`] adds `XORI v, 0` where it does not. A variable in the
+    /// frame is left out: it is never parked (a park or wake of one is
+    /// refused), and its check would cost spill moves too.
+    pub fn names(&mut self, layout: Layout, d: Option<V>, e: &Expr) {
+        if !layout.parks() {
+            return;
+        }
+        let mut vars: Vec<V> = d.into_iter().collect();
+        e.each_value(&mut |v| vars.push((self.reg)(v)));
+        let parkable = |v: &V| !matches!(v, V::Var(i) if matches!(layout.home(*i), Home::Word(_)));
+        self.named.extend(vars.into_iter().filter(parkable));
     }
 
     /// The code: in [`Mode::Keep`] with the inverse of every operation that
@@ -125,28 +139,54 @@ impl<'a> Sel<'a> {
     /// the cap were live, the temporaries the code needs at that point
     /// (the cap + 1).
     pub fn finish(mut self) -> Result<Vec<Op<V>>, u32> {
-        let mut touch: Vec<Op<V>> = Vec::new();
+        if let Mode::Uncompute { cap } = self.mode
+            && self.over
+        {
+            return Err(cap + 1);
+        }
+        if self.mode == Mode::Keep {
+            let temps: Vec<Op<V>> = self
+                .out
+                .iter()
+                .filter(|o| matches!(o.dst(), V::Temp(_)))
+                .copied()
+                .collect();
+            self.out.extend(inverse(&temps));
+        }
+        let (first, last) = self.checks();
+        self.out.extend(last);
+        self.out.splice(0..0, first);
+        Ok(self.out)
+    }
+
+    /// The `XORI v, 0` that go first and last (module doc, Parked
+    /// variables), for each variable `v` [`Sel::names`] listed: one first
+    /// when no operation up to the first that writes another variable
+    /// names `v` (a forward run meets that one first), and one last when
+    /// none from the last such operation on names it (a backward run meets
+    /// that one first). With no such operation (`v` is the target, which
+    /// is written only by an instruction that names it), one first when
+    /// none names it.
+    fn checks(&mut self) -> (Vec<Op<V>>, Vec<Op<V>>) {
+        let (mut first, mut last): (Vec<Op<V>>, Vec<Op<V>>) = (Vec::new(), Vec::new());
         for v in std::mem::take(&mut self.named) {
             let named = |o: &Op<V>| o.named().contains(&v);
-            if !self.out.iter().chain(&touch).any(named) {
-                touch.push(Op::Xori(v, 0));
+            let other = |o: &Op<V>| matches!(o.dst(), V::Var(_)) && o.dst() != v;
+            let upto = self
+                .out
+                .iter()
+                .position(other)
+                .map_or(self.out.len(), |i| i + 1);
+            if !self.out[..upto].iter().chain(&first).any(named) {
+                first.push(Op::Xori(v, 0));
+            }
+            if let Some(from) = self.out.iter().rposition(other)
+                && !self.out[from..].iter().chain(&last).any(named)
+            {
+                last.push(Op::Xori(v, 0));
             }
         }
-        self.out.splice(0..0, touch);
-        match self.mode {
-            Mode::Uncompute { cap } if self.over => Err(cap + 1),
-            Mode::Uncompute { .. } => Ok(self.out),
-            Mode::Keep => {
-                let temps: Vec<Op<V>> = self
-                    .out
-                    .iter()
-                    .filter(|o| matches!(o.dst(), V::Temp(_)))
-                    .copied()
-                    .collect();
-                self.out.extend(inverse(&temps));
-                Ok(self.out)
-            }
-        }
+        (first, last)
     }
 
     fn push(&mut self, o: Op<V>) {

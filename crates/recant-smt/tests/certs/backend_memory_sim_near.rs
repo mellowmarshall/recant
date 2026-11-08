@@ -26,9 +26,8 @@
 //!   word out and stops (`v29 += 1` above `v29 += v0`, v0 parked).
 //! - The structural check's own holes: a `PARK` in an update's step, and a
 //!   park on a register that holds the variable's word but is not its home.
-//! - Not a near miss but a backend bug (#347): `a += b + c` with c parked
-//!   runs `ADD a, b` before the trap, so the simulation refutes the real
-//!   program until #347 lands.
+//! - Not a near miss: `a += b + c` with c parked checks c before `ADD a,
+//!   b` (#347), so both forms prove the real program.
 
 use crate::backend_memory_near::{changed, lines, module, outcome, refuted};
 use recant_backend::rules::Inst;
@@ -275,22 +274,33 @@ fn an_update_moved_above_a_stop_that_swaps_its_word_out_is_refuted() {
     );
 }
 
-/// #347 (a backend bug, not this slice's): `a += b + c` with c parked runs
-/// `ADD r1, r2` before `ADD r1, r3` traps, so `a` at the stop is not the
-/// core's. The simulation refutes the real program; when #347 lands, this
-/// test must be turned around (the real program proves).
+/// #347: a statement that stops does so before any effect. `a += b + c`
+/// with c parked checks c (`XORI r3, 0`) before `ADD r1, r2`, so `a` at
+/// the stop is the core's. Both simulation forms prove `park c; a += b +
+/// c`, and `a += b + c; wake b`, whose run ends only with b parked at the
+/// start (the claim's start flags are free, so a parked c, which stops
+/// it, is covered too).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn a_statement_that_writes_before_its_trap_is_refuted_until_347() {
-    let m = parsed("a b c\nprocedure main\n  park c;\n  a += b + c");
-    let c = wf::check(&m).expect("checked");
-    let p = compile(&c).expect("compiles");
-    assert!(
-        p.asm.contains("    ADD r1, r2\n    ADD r1, r3\n"),
-        "{}",
-        p.asm
-    );
-    refuted(&backend(&c, &p, "#347: a += b + c, c parked").expect("built"));
+fn a_statement_that_stops_checks_its_operands_before_any_effect() {
+    for src in [
+        "a b c\nprocedure main\n  park c;\n  a += b + c",
+        "a b c\nprocedure main\n  a += b + c;\n  wake b",
+    ] {
+        let m = parsed(src);
+        let c = wf::check(&m).expect("checked");
+        let p = compile(&c).expect("compiles");
+        assert!(
+            p.asm
+                .contains("    XORI r3, 0\n    ADD r1, r2\n    ADD r1, r3\n"),
+            "{}",
+            p.asm
+        );
+        for cert in [backend(&c, &p, src), backend_back(&c, &p, src)] {
+            let cert = cert.expect("built");
+            assert_eq!(outcome(&cert), Outcome::Proved, "{src}");
+        }
+    }
 }
 
 /// `p` with the instances of statement `j` of `main`'s block 0 replaced by

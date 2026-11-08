@@ -28,8 +28,11 @@
 //! C_REF)/T`). `H` is the one-cycle response, `1/K − j/(kω C_node)`:
 //! the node's capacitance answers a step at once, 90° behind, and at the
 //! 9th harmonic that part is several times the envelope's (a first run with
-//! `H = 1/K` alone diverged on the 9th harmonic from cycle 1). So `g_p` is
-//! the share of the error the next cycle corrects; the proportional term
+//! `H = 1/K` alone diverged on the 9th harmonic from cycle 1). `1/K` is
+//! the envelope's growth per cycle; the next measured cycle sees the
+//! first-cycle average, which is 0.69-1.05 of `H` with up to 15° of
+//! rotation (RK4 of the bank's circuit, k = 1-9), so at `g_p` = 0.25 the
+//! next cycle corrects 0.17-0.26 of the error, not exactly `g_p`. The proportional term
 //! damps the bank's envelope, and the integral term removes the steady
 //! error. The gains are [`GAINS`]. The drive is a behavioral source
 //! `Bdrv<p>` reading knob sources (`Vk…`, in µA) that the script sets with
@@ -85,8 +88,9 @@ pub fn envelope(d: &Design) -> (Vec<f64>, f64) {
 /// behind (`−j/(kω (C₀ + C_REF))`, it decays on the envelope time), and the
 /// bank's envelope moves by `1/K` per cycle. (Checked against the bank's
 /// circuit integrated independently. Until #321's re-review the envelope
-/// term was `T/K`, a unit slip that made it about 1e-7 of the capacitive
-/// term.)
+/// term was `T/K`, a unit slip that made it 1.5e-8 to 5e-8 of the
+/// capacitive term. Both this and the RK4 check take `C_node = C₀ + C_REF`;
+/// a ballast trim would need its capacitance here too.)
 fn response(d: &Design, kh: f64, k: usize) -> Cx {
     Cx::new(1.0 / kh, -1.0 / (d.w(k) * (d.c0() + C_REF)))
 }
@@ -295,9 +299,14 @@ mod tests {
     use crate::bank_cosim::{theta, timing};
     use crate::lal2_prefix as px;
 
-    /// How far the controller's H may be from the bank's own response
-    /// (it is a model: one fast capacitance and one envelope).
-    const TOL_H: f64 = 0.3;
+    /// How far H's capacitive term may be from the bank's own one-cycle
+    /// response: the model has one fast capacitance, and the RK4 circuit
+    /// differs by 3-14% at k = 3-9 and 27% at k = 1.
+    const TOL_CAP: f64 = 0.3;
+    /// How far H's envelope term (1/K, the growth per cycle) may be from the
+    /// circuit's: they agree within about 0.5%, so a wrong K (a 1.3x
+    /// scaling) fails.
+    const TOL_ENV: f64 = 0.02;
 
     fn design() -> Design {
         let data = Load {
@@ -477,12 +486,12 @@ mod tests {
                 second - first
             );
             assert!(
-                (cap / h.im - 1.0).abs() < TOL_H,
+                (cap / h.im - 1.0).abs() < TOL_CAP,
                 "k={k}: capacitive {cap:e} vs {:e}",
                 h.im
             );
             assert!(
-                (grow / h.re - 1.0).abs() < TOL_H,
+                (grow / h.re - 1.0).abs() < TOL_ENV,
                 "k={k}: envelope {grow:e} vs {:e}",
                 h.re
             );

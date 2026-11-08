@@ -12,7 +12,7 @@ use recant_spice::bank::C_REF;
 use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_jobs::{Ctx, block_of};
 use recant_spice::bank_cosim_run::{self as run, COSIM_WAVES, Eta, clock_ratio, per_cycle_c};
-use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG};
+use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
 use recant_spice::bank_phases::{self as ph, Drivers, Eight};
 use recant_spice::clocks::TICKS;
 
@@ -105,6 +105,8 @@ fn summary(cx: &Ctx, e: &Eight) {
                 }
                 bad |= a.abs() > AMP_MARGIN || p.abs() > PHASE_MARGIN_DEG;
             }
+            // every #18 margin counts, the in-band wave included (bank_lock::locked)
+            bad |= y.band > WAVE_MARGIN;
             let m = (y.v[0].re / d.pick.vdd - 0.5).abs();
             if m > mean.0 {
                 mean = (m, r.ph);

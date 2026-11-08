@@ -78,6 +78,15 @@ pub fn eta(d: &Design, open: &Eta, per_cycle: f64) -> [f64; 2] {
     open.eta.map(|e| e - (per_cycle - old) / ct_v2)
 }
 
+/// #142's loss per operation, `E_cell + (1 − η) D` (J; `kept` the energy
+/// the block keeps and `delivered` the clock energy it takes per
+/// operation, `eta` at the driver's two efficiencies). #142's gain over
+/// CMOS is `G = E_CMOS / loss`: at the same η, a block that keeps and
+/// takes more energy per operation has the lower G.
+pub fn loss_per_op(kept: f64, delivered: f64, eta: [f64; 2]) -> [f64; 2] {
+    eta.map(|e| kept + (1.0 - e) * delivered)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +122,12 @@ mod tests {
         assert!(lo > 0.25e-12 && hi < 0.7e-12, "{lo:e} {hi:e}");
         // and the 1st's about 0.1 fJ
         assert!(f[0].1 < 0.2e-15, "{:e}", f[0].1);
+    }
+
+    #[test]
+    fn the_loss_per_operation_is_142s() {
+        let l = loss_per_op(0.2e-15, 10e-15, [0.98, 0.99]);
+        assert!((l[0] - 0.4e-15).abs() < 1e-27 && (l[1] - 0.3e-15).abs() < 1e-27);
     }
 
     #[test]

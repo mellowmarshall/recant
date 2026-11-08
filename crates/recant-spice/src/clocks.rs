@@ -36,7 +36,7 @@
 
 use std::f64::consts::PI;
 
-use crate::harmonic::Bank;
+use crate::harmonic::{Bank, Even};
 
 /// Ticks per clock cycle (and number of phases).
 pub const TICKS: usize = 8;
@@ -72,6 +72,9 @@ pub enum Shape {
     /// The trapezoid's odd harmonics up to `Nω` from a resonator bank
     /// ([`crate::harmonic`]; issue #269).
     Harmonic(Bank),
+    /// The bank's wave plus even harmonics a real load adds
+    /// ([`crate::harmonic::Even`]; issue #370).
+    Even(Bank, Even),
 }
 
 impl Shape {
@@ -81,7 +84,7 @@ impl Shape {
         match self {
             Shape::Trapezoid => None,
             Shape::FlatTopSine => Some(SINE_SAMPLES_PER_TICK),
-            Shape::Harmonic(_) => Some(HARMONIC_SAMPLES_PER_TICK),
+            Shape::Harmonic(_) | Shape::Even(..) => Some(HARMONIC_SAMPLES_PER_TICK),
         }
     }
 
@@ -94,6 +97,7 @@ impl Shape {
             Shape::Harmonic(b) if b.is_ideal() => format!("N={}", b.n),
             Shape::Harmonic(b) if b.is_lanczos() => format!("N={} Lanczos", b.n),
             Shape::Harmonic(b) => format!("N={} err", b.n),
+            Shape::Even(b, _) => format!("N={} even", b.n),
         }
     }
 }
@@ -177,6 +181,10 @@ impl Timing {
             Shape::Harmonic(b) => {
                 let theta = 2.0 * PI * (tau - self.peak(0)) / c;
                 b.value(self.ramp / c, theta) * self.vdd
+            }
+            Shape::Even(b, e) => {
+                let theta = 2.0 * PI * (tau - self.peak(0)) / c;
+                (b.value(self.ramp / c, theta) + e.value(theta)) * self.vdd
             }
         }
     }

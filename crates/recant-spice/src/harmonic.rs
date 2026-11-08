@@ -144,6 +144,57 @@ impl Bank {
     }
 }
 
+/// Even harmonics on a rail (issue #370): a bank drives only the mean and
+/// the odd harmonics, and the load of a real block adds harmonics 2, 4 and
+/// 6. Each has an amplitude (fraction of the swing) and a phase (radians,
+/// in the rail's own reference `θ`, 0 at its plateau centre).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Even {
+    /// Amplitudes of harmonics 2, 4 and 6.
+    pub amp: [f64; 3],
+    /// Phases of harmonics 2, 4 and 6, radians.
+    pub phase: [f64; 3],
+}
+
+impl Even {
+    /// The harmonics.
+    pub const K: [usize; 3] = [2, 4, 6];
+
+    /// Their part of the normalized wave at `θ`.
+    pub fn value(&self, theta: f64) -> f64 {
+        (0..3)
+            .map(|i| self.amp[i] * (Self::K[i] as f64 * theta + self.phase[i]).cos())
+            .sum()
+    }
+
+    /// The same with every amplitude times `s`.
+    pub fn scale(self, s: f64) -> Even {
+        Even {
+            amp: self.amp.map(|a| a * s),
+            ..self
+        }
+    }
+
+    /// The same with harmonic `i` (0: the 2nd) alone.
+    pub fn only(self, i: usize) -> Even {
+        let mut e = self;
+        for (j, a) in e.amp.iter_mut().enumerate() {
+            if j != i {
+                *a = 0.0;
+            }
+        }
+        e
+    }
+
+    /// The same with every phase turned by `rad`.
+    pub fn turned(self, rad: f64) -> Even {
+        Even {
+            phase: self.phase.map(|p| p + rad),
+            ..self
+        }
+    }
+}
+
 /// The trapezoid's coefficient of odd harmonic `k` for ramp fraction
 /// `rc = r/c` (see the module notes).
 pub fn coefficient(rc: f64, k: usize) -> f64 {

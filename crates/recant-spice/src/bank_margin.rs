@@ -21,8 +21,9 @@
 //! too: [`wave_bound`] gives the error that alone moves the wave by it.
 //! The harness resolves `ΔE/D` to about ±5e-4 ([`crate::lal2_sweep`]).
 
+use crate::bank::{Cx, Design};
 use crate::clocks::{Shape, Timing};
-use crate::harmonic::{self, Bank};
+use crate::harmonic::{self, Bank, Even};
 use crate::lal2::Family;
 use crate::lal2_sweep::{CELL, FLAVOR, VDD};
 use crate::s2lal_bench::Outcome;
@@ -39,14 +40,56 @@ use std::sync::Mutex;
 /// below it either way. The other harmonics keep #18's 2° and 2%.
 pub const DERIVED: [(usize, f64, f64); 2] = [(7, 11.0, 0.10), (9, 36.0, 0.20)];
 
-/// The harmonics measured: the 3rd (the reference), the 7th and the 9th.
-pub const HARMONICS: [usize; 3] = [3, 7, 9];
+/// The amplitude (fraction) and phase (degrees) margins of harmonic `k`:
+/// [`DERIVED`]'s, else #18's 2% and 2°.
+pub fn margin_of(k: usize) -> (f64, f64) {
+    use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG};
+    DERIVED
+        .iter()
+        .find(|m| m.0 == k)
+        .map_or((AMP_MARGIN, PHASE_MARGIN_DEG), |m| (m.2, m.1))
+}
+
+/// The harmonics measured: the 3rd (the reference), the 5th, the 7th and
+/// the 9th.
+pub const HARMONICS: [usize; 4] = [3, 5, 7, 9];
 
 /// Phase errors, degrees of the harmonic.
-pub const PHASE_ERRORS: [f64; 5] = [2.0, 5.0, 10.0, 20.0, 45.0];
+pub const PHASE_ERRORS: [f64; 10] = [-45.0, -20.0, -10.0, -5.0, -2.0, 2.0, 5.0, 10.0, 20.0, 45.0];
 
 /// Amplitude errors, percent.
-pub const AMP_ERRORS: [f64; 6] = [-20.0, -5.0, 2.0, 5.0, 20.0, 50.0];
+pub const AMP_ERRORS: [f64; 7] = [-20.0, -5.0, -2.0, 2.0, 5.0, 20.0, 50.0];
+
+/// The even harmonics measured on a rail: the plain block's φ5 in the
+/// 8-phase run of `tests/bank_balance.rs` (the largest; the mean over its
+/// 20 cycles, printed): 8.664 mV ∠96.7°, 5.124 mV ∠−82.4° and 2.199 mV
+/// ∠94.4° at harmonics 2, 4 and 6, fractions of its 0.7 V. The balanced
+/// block's largest (φ5) is 0.79–0.85 of them.
+pub const EVEN: Even = Even {
+    amp: [8.664e-3 / 0.7, 5.124e-3 / 0.7, 2.199e-3 / 0.7],
+    phase: [
+        96.7 * std::f64::consts::PI / 180.0,
+        -82.4 * std::f64::consts::PI / 180.0,
+        94.4 * std::f64::consts::PI / 180.0,
+    ],
+};
+
+/// The even-harmonic runs: each harmonic alone and all three, at 1× and
+/// 2× [`EVEN`], and all three at 1× with every phase turned by 90°, 180°
+/// and 270°.
+pub fn evens() -> Vec<Even> {
+    let mut v = Vec::new();
+    for s in [1.0, 2.0] {
+        v.extend((0..3).map(|i| EVEN.only(i).scale(s)));
+        v.push(EVEN.scale(s));
+    }
+    v.extend([1.0, 2.0, 3.0].map(|q| EVEN.turned(q * std::f64::consts::FRAC_PI_2)));
+    v
+}
+
+/// The errors of the combined run: the 7th and 9th harmonics at once, each
+/// at its phase margin (do the costs add?).
+pub const BOTH: [(usize, f64); 2] = [(7, 11.0), (9, 36.0)];
 
 /// The ramps of the two #290 picks (10 and 1 MHz), seconds.
 pub const RAMPS: [f64; 2] = [10e-9, 100e-9];
@@ -60,6 +103,10 @@ pub enum Error {
     Phase(usize, f64),
     /// Harmonic `k`'s amplitude, percent.
     Amp(usize, f64),
+    /// The plain bank plus even harmonics.
+    Even(Even),
+    /// Several harmonics' phases at once, degrees ([`BOTH`]).
+    Phases(&'static [(usize, f64)]),
 }
 
 impl Error {
@@ -71,7 +118,17 @@ impl Error {
             v.extend(PHASE_ERRORS.map(|e| Error::Phase(k, e)));
             v.extend(AMP_ERRORS.map(|e| Error::Amp(k, e)));
         }
+        v.extend(evens().into_iter().map(Error::Even));
+        v.push(Error::Phases(&BOTH));
         v
+    }
+
+    /// The clock shape with this error.
+    pub fn shape(self) -> Shape {
+        match self {
+            Error::Even(e) => Shape::Even(self.bank(), e),
+            _ => Shape::Harmonic(self.bank()),
+        }
     }
 
     /// The bank with this error.
@@ -81,6 +138,8 @@ impl Error {
             Error::None => b,
             Error::Phase(k, e) => b.with_phase(k, e),
             Error::Amp(k, e) => b.with_amplitude(k, e),
+            Error::Even(_) => b,
+            Error::Phases(p) => p.iter().fold(b, |b, &(k, e)| b.with_phase(k, e)),
         }
     }
 }
@@ -129,7 +188,7 @@ pub fn measure(tools: &Path, dir: &Path, ramps: &[f64]) -> Result<Vec<Point>, St
             .map(|&(ramp, error)| {
                 let (b, cache) = (&b, &cache);
                 s.spawn(recant_meter::carry(move || {
-                    let shape = error.map_or(Shape::Trapezoid, |e| Shape::Harmonic(e.bank()));
+                    let shape = error.map_or(Shape::Trapezoid, Error::shape);
                     let t = Timing::new(VDD, ramp).with_shape(shape);
                     let k = key(&t);
                     let lock = || cache.lock().expect("the cache");
@@ -190,6 +249,31 @@ pub fn margin(curve: &[(f64, f64)], cost: f64) -> Option<f64> {
     None
 }
 
+/// Points per cycle of [`band`].
+const BAND_POINTS: usize = 4096;
+
+/// The in-band wave error of a cycle with harmonics `v` (`0 ..= ORDER`,
+/// [`crate::bank_cosim::CoCycle::v`]) against the target, fraction of
+/// `Vdd`: all harmonics, or (`odd`) the mean and the odd ones only. The
+/// bank drives only the mean and the odd harmonics; the even ones on a
+/// rail come from its load.
+pub fn band(d: &Design, v: &[Cx], odd: bool) -> f64 {
+    (0..BAND_POINTS)
+        .map(|j| {
+            let th = 2.0 * std::f64::consts::PI * j as f64 / BAND_POINTS as f64;
+            let y: f64 = v
+                .iter()
+                .enumerate()
+                .skip(1)
+                .filter(|(k, _)| !odd || k % 2 == 1)
+                .map(|(k, h)| (*h * Cx::polar(1.0, k as f64 * th)).re)
+                .sum();
+            (v[0].re + y - d.target_at(th)).abs()
+        })
+        .fold(0.0, f64::max)
+        / d.pick.vdd
+}
+
 /// The error of harmonic `k` alone that moves the wave by `wave` (fraction
 /// of the swing), for ramp fraction `rc`: a phase error `φ` moves it by up
 /// to `2 a_k sin(φ/2)`, an amplitude error `e` by `a_k e` (`a_k` the
@@ -237,7 +321,12 @@ mod tests {
     #[test]
     fn every_error_is_one_resonator_of_the_banks_order() {
         let all = Error::all();
-        assert_eq!(all.len(), 1 + HARMONICS.len() * (5 + 6));
+        assert_eq!(all.len(), 1 + HARMONICS.len() * (10 + 7) + 11 + 1);
+        assert!(
+            matches!(Error::Even(EVEN).shape(), Shape::Even(b, e) if b.is_ideal() && e == EVEN)
+        );
+        let both = Error::Phases(&BOTH).bank();
+        assert_eq!((both.phase_deg[3], both.phase_deg[4]), (11.0, 36.0));
         assert!(all[0].bank().is_ideal());
         let b = Error::Phase(9, 5.0).bank();
         assert_eq!(b.n, crate::bank::ORDER);

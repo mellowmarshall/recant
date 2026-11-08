@@ -87,4 +87,94 @@ mod tests {
             "{gates:?}"
         );
     }
+
+    /// The nodes the clock of `unit`'s gate on phase `ph` charges, by
+    /// switch level, with the input signals `ins` at the values `x`: the
+    /// devices gated by those inputs' wires conduct (an NMOS on a high
+    /// wire, a PMOS on a low one); the enables and clamps are left out.
+    fn charged(devs: &[[String; 4]], unit: &str, ph: usize, ins: &[&str], x: &[bool]) -> usize {
+        use crate::lal2_chain::wire;
+        let high: Vec<String> = ins
+            .iter()
+            .zip(x)
+            .map(|(s, v)| wire(s, u8::from(*v)))
+            .collect();
+        let gated: Vec<String> = ins.iter().flat_map(|s| [wire(s, 0), wire(s, 1)]).collect();
+        let mut nodes: Vec<String> = vec![format!("{}_{unit}", crate::clocks::hat(ph))];
+        // grow the clock's component over the conducting channels
+        loop {
+            let before = nodes.len();
+            for d in devs.iter().filter(|d| gated.contains(&d[1])) {
+                let on = (d[3] == "0") == high.contains(&d[1]);
+                if !on {
+                    continue;
+                }
+                for (a, b) in [(&d[0], &d[2]), (&d[2], &d[0])] {
+                    if nodes.contains(a) && !nodes.contains(b) {
+                        nodes.push(b.clone());
+                    }
+                }
+            }
+            if nodes.len() == before {
+                break;
+            }
+        }
+        assert!(!nodes.iter().any(|n| n == "0"), "{unit}: a path to ground");
+        nodes.len() - 1
+    }
+
+    #[test]
+    fn balanced_gates_charge_the_same_nodes_for_every_tuple_on_both_sides() {
+        use crate::devices::{Device, Pair};
+        use crate::lal2_chain::{Kind, Op, polarity};
+        use crate::lal2_prefix as px;
+        let d = |m: &str| Device {
+            model: m.into(),
+            l: 2e-8,
+            nfin: 1,
+        };
+        let pair = Pair {
+            nmos: d("nmos_lvt"),
+            pmos: d("pmos_lvt"),
+        };
+        for balanced in [false, true] {
+            let mut chain = px::chain(&[[false; 7]; 2]);
+            chain.balanced = balanced;
+            let built = chain.build(&pair, None);
+            let devs = built.netlist.devices();
+            let mut uneven = 0;
+            let mut ops = Vec::new();
+            for sig in &chain.signals {
+                let Kind::Stage { op, fwd, rev, .. } = &sig.kind else {
+                    continue;
+                };
+                if *op == Op::Buf {
+                    continue;
+                }
+                ops.push(*op);
+                let k = sig.level.rem_euclid(8) as usize;
+                for (ph, ins) in [(k, fwd), (k + 2, rev)] {
+                    let names: Vec<&str> = ins.iter().map(|i| polarity(i).0).collect();
+                    let counts: Vec<usize> = (0..1usize << names.len())
+                        .map(|t| {
+                            let x: Vec<bool> = (0..names.len()).map(|b| t >> b & 1 == 1).collect();
+                            charged(devs, &sig.name, ph, &names, &x)
+                        })
+                        .collect();
+                    assert!(counts.iter().all(|c| *c > 0), "{}: {counts:?}", sig.name);
+                    let same = counts.iter().all(|c| *c == counts[0]);
+                    if balanced {
+                        assert!(same, "{} on φ{ph}: {counts:?}", sig.name);
+                    }
+                    uneven += usize::from(!same);
+                }
+            }
+            // the slice has AND/OR, XOR and mux stages; without the
+            // dummies every one of them charges a tuple-dependent set
+            assert!(ops.contains(&Op::And) && ops.contains(&Op::Xor) && ops.contains(&Op::Mux));
+            if !balanced {
+                assert_eq!(uneven, 2 * ops.len(), "plain gates");
+            }
+        }
+    }
 }

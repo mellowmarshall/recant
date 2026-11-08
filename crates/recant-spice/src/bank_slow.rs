@@ -333,4 +333,58 @@ mod tests {
         let v = dh[4] * SLOW.m as f64 / kh[4];
         assert!((v / (AMP_MARGIN * d.target(9).abs()) - SLOW.step).abs() < 1e-12);
     }
+
+    #[test]
+    fn the_counters_of_a_pure_harmonic_error_read_its_phasor() {
+        // a noise-free error at harmonic k only: each harmonic's cosine
+        // counter has the sign of Re E and its sine counter that of −Im E
+        // (E the phasor of target − v)
+        let d = design();
+        let quiet = Slow {
+            noise: 0.0,
+            offset: 0.0,
+            ..SLOW
+        };
+        for (n, k) in d.bank.harmonics().enumerate() {
+            for e in [
+                Cx::new(1e-3, 0.6e-3),
+                Cx::new(-0.8e-3, 0.9e-3),
+                Cx::new(0.5e-3, -1.1e-3),
+            ] {
+                let mut acc = Acc::default();
+                for c in 0..ROTATIONS {
+                    for j in 0..STROBES {
+                        let th = strobe(c, j);
+                        let v = d.target_at(th) - (e * Cx::polar(1.0, k as f64 * th)).re;
+                        let s = quiet.decide(&d, 0, c, j, v);
+                        quiet.count(&d, &mut acc, c, j, s);
+                    }
+                }
+                let a = acc.k[n];
+                assert_eq!(a[0].signum(), e.re.signum() as i64, "k={k} {e:?}: {a:?}");
+                assert_eq!(a[1].signum(), (-e.im).signum() as i64, "k={k} {e:?}: {a:?}");
+                assert_eq!(acc.dc, 0, "k={k}: the mean sees no odd harmonic");
+            }
+        }
+    }
+
+    #[test]
+    fn the_steps_are_the_formula_written_out() {
+        // δ₀ = step · 1.1% · Vdd · (C₀ + C_REF) f / M; δ_k = step · 2% ·
+        // |T_k| · 4 W_k / (|T_k|² T) / M
+        let d = design();
+        for m in [32, 128] {
+            let s = Slow { m, ..SLOW };
+            let (d0, dh) = s.deltas(&d);
+            let want0 = s.step * 0.011 * d.pick.vdd * (d.c0() + C_REF) * d.pick.f / m as f64;
+            assert!((d0 / want0 - 1.0).abs() < 1e-12, "{d0} {want0}");
+            for (h, k) in d.steady().iter().zip(d.bank.harmonics()) {
+                let t = d.target(k).abs();
+                let kk = 4.0 * h.stored / (t * t / d.pick.f);
+                let want = s.step * 0.02 * t * kk / m as f64;
+                let got = dh[(k - 1) / 2];
+                assert!((got / want - 1.0).abs() < 1e-12, "k={k}: {got} {want}");
+            }
+        }
+    }
 }

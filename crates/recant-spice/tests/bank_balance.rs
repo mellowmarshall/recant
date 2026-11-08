@@ -9,11 +9,12 @@
 //! ([`STORE`]); every analysis runs again on read.
 
 use recant_spice::asap7;
-use recant_spice::bank::Design;
+use recant_spice::bank::{Cx, Design};
 use recant_spice::bank_cosim::{self as bc, CoCycle, Pattern};
 use recant_spice::bank_cosim_jobs::{Block, Ctx, block_of};
 use recant_spice::bank_cosim_run::per_cycle_c;
 use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
+use recant_spice::bank_margin as bm;
 use recant_spice::bank_phases::{self as ph, Drivers, Eight};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_cost::{self as cost, COST};
@@ -54,6 +55,80 @@ fn energy(blocks: &[Block]) -> (f64, f64) {
         let rec = r.iter().map(|x| x.recovered).sum::<f64>() / n;
         (a.0 + del, a.1 + del - rec)
     })
+}
+
+/// Per phase, cycle 1 and the last: the even harmonics on the rail, the
+/// odd harmonics' distance from their targets, the mean's from `Vdd/2`
+/// (mV), and the in-band wave error with all harmonics and with the mean
+/// and the odd ones only.
+fn breakdown(d: &Design, label: &str, e: &Eight) {
+    eprintln!(
+        "### {label}: the rail's harmonics, cycle 1 → cycle {}",
+        e.cycles[0].len()
+    );
+    let mv = |x: f64| format!("{:.2}", x * 1e3);
+    for (r, c) in e.rails.iter().zip(&e.cycles) {
+        for (n, y) in [(1, &c[0]), (c.len(), &c[c.len() - 1])] {
+            let even: Vec<String> = [2, 4, 6, 8]
+                .iter()
+                .map(|&k| format!("{k}:{}", mv(y.v[k].abs())))
+                .collect();
+            let odd: Vec<String> = d
+                .bank
+                .harmonics()
+                .map(|k| format!("{k}:{}", mv((y.v[k] - d.target(k)).abs())))
+                .collect();
+            eprintln!(
+                "    φ{} cycle {n}: even |V_k| mV {}; odd |V_k − T_k| mV {}; mean − Vdd/2 {} mV; in-band wave {:.4} (as run {:.4}), odd only {:.4}",
+                r.ph,
+                even.join(" "),
+                odd.join(" "),
+                mv(y.v[0].re - d.pick.vdd / 2.0),
+                bm::band(d, &y.v, false),
+                y.band,
+                bm::band(d, &y.v, true)
+            );
+        }
+    }
+    // the even content averaged over the cycles, per phase: the phasors a
+    // bench run injects (src/bank_margin.rs, EVEN)
+    for (r, c) in e.rails.iter().zip(&e.cycles) {
+        let m: Vec<String> = [2, 4, 6]
+            .iter()
+            .map(|&k| {
+                let s = c
+                    .iter()
+                    .fold(Cx::default(), |a, y| a + y.v[k])
+                    .scale(1.0 / c.len() as f64);
+                format!("{k}: {:.3} mV ∠{:.1}°", s.abs() * 1e3, s.arg().to_degrees())
+            })
+            .collect();
+        eprintln!("    φ{} mean even phasors: {}", r.ph, m.join(", "));
+    }
+    // #18's margins with the in-band wave of the mean and the odd
+    // harmonics only, and the derived 7th and 9th margins
+    let odd_out: Vec<String> = e
+        .rails
+        .iter()
+        .zip(&e.cycles)
+        .map(|(r, c)| {
+            let n = c
+                .iter()
+                .filter(|y| {
+                    bm::band(d, &y.v, true) > WAVE_MARGIN
+                        || bc::errors(d, &y.v).iter().any(|x| {
+                            let (a, p) = bm::margin_of(x.0);
+                            x.1.abs() > a || x.2.abs() > p
+                        })
+                })
+                .count();
+            format!("φ{} {n}", r.ph)
+        })
+        .collect();
+    eprintln!(
+        "    cycles out with the odd-only wave margin and the derived harmonic margins: {}",
+        odd_out.join(", ")
+    );
 }
 
 /// Whether cycle `y` is out of any of #18's margins.
@@ -220,8 +295,38 @@ fn balanced_cells_flatten_the_per_cycle_load() {
         eb.1 * 1e15,
         100.0 * (eb.1 / ep.1 - 1.0)
     );
-    report(d, "plain cells", &pr[0]);
+    report(
+        d,
+        "plain cells (not functional: tracking margin used 1.014)",
+        &pr[0],
+    );
     report(d, "balanced cells", &br[0]);
+    breakdown(d, "plain cells", &pr[0]);
+    breakdown(d, "balanced cells", &br[0]);
+    // #142's loss per operation (one copy's cycle) and G, plain → balanced
+    for dr in [Drivers::Each, Drivers::Shared] {
+        let (a, b) = (
+            ph::of_rails(d, &pr[0].cycles, dr),
+            ph::of_rails(d, &br[0].cycles, dr),
+        );
+        let (la, lb) = (
+            cost::loss_per_op(ep.1, ep.0, a.eta),
+            cost::loss_per_op(eb.1, eb.0, b.eta),
+        );
+        eprintln!(
+            "    loss per operation, {dr:?} driver(s): plain {:.4}–{:.4} fJ → balanced {:.4}–{:.4} fJ (×{:.2}–{:.2}); G falls by the same factor (η {:.5}–{:.5} → {:.5}–{:.5})",
+            la[1] * 1e15,
+            la[0] * 1e15,
+            lb[1] * 1e15,
+            lb[0] * 1e15,
+            lb[1] / la[1],
+            lb[0] / la[0],
+            a.eta[0],
+            a.eta[1],
+            b.eta[0],
+            b.eta[1]
+        );
+    }
     let mut fails = Vec::new();
     for (name, blocks, runs) in [("plain", &pb, &pr), ("balanced", &bb, &br)] {
         for b in blocks {

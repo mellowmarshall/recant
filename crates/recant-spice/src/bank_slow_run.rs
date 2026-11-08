@@ -352,10 +352,11 @@ pub fn run(
 pub fn locked(d: &Design, y: &Cycle, derived: bool) -> bool {
     use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
     let margin = |k: usize| {
-        crate::bank_margin::DERIVED
-            .iter()
-            .find(|m| derived && m.0 == k)
-            .map_or((AMP_MARGIN, PHASE_MARGIN_DEG), |m| (m.2, m.1))
+        if derived {
+            crate::bank_margin::margin_of(k)
+        } else {
+            (AMP_MARGIN, PHASE_MARGIN_DEG)
+        }
     };
     y.band <= WAVE_MARGIN
         && bc::errors(d, &y.v).iter().all(|x| {

@@ -21,23 +21,63 @@ const BENCH: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 /// The segments' store.
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-slow");
 
-/// Cycles of every run, but [`LONG`]'s.
-const CYCLES: usize = 1024;
-
-/// The runs that relock needs longer for (the integral steps to the
-/// case's drive, printed): the drifts at M = 32 and the trim offset at
-/// M = 128, cycles. (The drifts at M = 128 need 62,000–119,000.)
-const LONG: [(usize, usize, usize); 3] = [(1, 32, 8192), (2, 32, 8192), (0, 128, 4096)];
-
-/// The cycles of case `c` (index in [`CASES`]) with `M = m`.
-fn cycles(c: &Case, m: usize, plain: bool) -> usize {
-    LONG.iter()
-        .find(|x| plain && CASES[x.0] == *c && x.1 == m)
-        .map_or(CYCLES, |x| x.2)
-}
+/// Noise seeds per case (the comparators' noise decides the relock).
+const SEEDS: usize = 3;
 
 /// The window the settled error is judged on, cycles.
 const TAIL: usize = 256;
+
+/// The runs: case, loop, cycles. The drifts at M = 32 and the trim offset
+/// at M = 128 run as long as relock needs (the integral steps to the case's
+/// drive, printed); the drifts at M = 128 need 62,000–119,000 and run 1024.
+/// `M = 128, step 0.4` has M = 32's drive step per update (`δ ∝ step/M`).
+fn groups() -> Vec<(Case, Slow, usize)> {
+    let mut g = Vec::new();
+    for (c, n) in CASES.iter().zip([1024, 8192, 8192]) {
+        g.push((*c, SLOW, n));
+    }
+    for (c, n) in CASES.iter().zip([4096, 1024, 1024]) {
+        g.push((*c, Slow { m: 128, ..SLOW }, n));
+    }
+    for c in CASES {
+        g.push((
+            c,
+            Slow {
+                m: 128,
+                step: 0.4,
+                ..SLOW
+            },
+            2048,
+        ));
+    }
+    // the comparators' offset at the top of its range, with and without
+    // chopping
+    for chop in [true, false] {
+        let s = Slow {
+            offset: 5e-3,
+            chop,
+            ..SLOW
+        };
+        g.push((CASES[0], s, 1024));
+    }
+    // the causes of a failing loop: a gear on the integral step (doubled
+    // while the sign repeats, up to 16 times), and no proportional step
+    g.push((CASES[0], Slow { gears: 4, ..SLOW }, 1024));
+    g.push((CASES[0], Slow { p: 0.0, ..SLOW }, 1024));
+    g
+}
+
+/// The noise seed `n` of a run: from its own settings, not its place
+/// (seed 0 is the first slice's).
+fn seed(c: &Case, s: &Slow, n: usize) -> u64 {
+    let text = match n {
+        0 => format!("{} {s:?}", c.name),
+        _ => format!("{} {s:?} seed {n}", c.name),
+    };
+    text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    })
+}
 
 /// The worst |amplitude| and |phase| error of each harmonic over `c`.
 fn worst(d: &Design, c: &[Cycle]) -> String {
@@ -72,42 +112,18 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
         ph: bc::PHASE,
         tau: cx.stage.tau,
     };
-    let mut runs: Vec<(Case, Slow)> = Vec::new();
-    for m in [32, 128] {
-        for c in CASES {
-            runs.push((c, Slow { m, ..SLOW }));
-        }
-    }
-    // the comparators' offset at the top of its range, with and without
-    // chopping
-    for chop in [true, false] {
-        runs.push((
-            CASES[0],
-            Slow {
-                offset: 5e-3,
-                chop,
-                ..SLOW
-            },
-        ));
-    }
-    // the causes of a failing loop: a gear on the integral step (doubled
-    // while the sign repeats, up to 16 times), and no proportional step
-    runs.push((CASES[0], Slow { gears: 4, ..SLOW }));
-    runs.push((CASES[0], Slow { p: 0.0, ..SLOW }));
+    let runs: Vec<(Case, Slow, usize, usize)> = groups()
+        .into_iter()
+        .flat_map(|(c, sl, n)| (0..SEEDS).map(move |k| (c, sl, n, k)))
+        .collect();
     let done: Vec<_> = std::thread::scope(|s| {
         let hs: Vec<_> = runs
             .iter()
-            .map(|(c, sl)| {
+            .map(|(c, sl, n, k)| {
                 let p = &p;
-                // each run's noise from its own settings, not its place
-                let seed = format!("{} {sl:?}", c.name)
-                    .bytes()
-                    .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-                        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-                    });
+                let sd = seed(c, sl, *k);
                 s.spawn(recant_meter::carry(move || {
-                    let n = cycles(c, sl.m, *sl == Slow { m: sl.m, ..SLOW });
-                    sr::run(p, c, sl, (n, seed), STORE.as_ref())
+                    sr::run(p, c, sl, (*n, sd), STORE.as_ref())
                 }))
             })
             .collect();
@@ -116,7 +132,7 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             .collect()
     });
     let mut fails = Vec::new();
-    for ((c, sl), r) in runs.iter().zip(done) {
+    for ((c, sl, n, k), r) in runs.iter().zip(done) {
         let r = match r {
             Ok(r) => r,
             Err(e) => {
@@ -125,43 +141,39 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             }
         };
         let cy = &r.cycles;
+        let never = |x: Option<usize>| x.map_or("never".into(), |n| n.to_string());
         let out = cy.iter().filter(|y| !sr::locked(d, y, false)).count();
-        let relock = sr::relock(d, cy, false);
         let out_d = cy.iter().filter(|y| !sr::locked(d, y, true)).count();
-        let relock_d = sr::relock(d, cy, true);
-        eprintln!(
-            "### {}, M {}, gears {}, p {}, offset {} mV{}, noise {} mV ({} cycles, {} updates): out of #18's margins on {} cycles; locked from cycle {}",
-            c.name,
-            sl.m,
-            sl.gears,
-            sl.p,
-            sl.offset * 1e3,
-            if sl.chop { " chopped" } else { "" },
-            sl.noise * 1e3,
-            cy.len(),
-            r.drives.len() - 1,
-            out,
-            relock.map_or("never (the last cycle is out)".into(), |n| n.to_string())
-        );
-        eprintln!(
-            "    with the 7th and 9th harmonics' derived margins: out on {} cycles; locked from cycle {}",
-            out_d,
-            relock_d.map_or("never".into(), |n| n.to_string())
-        );
-        for (i, w) in cy.chunks(sl.m.max(cy.len() / 16)).enumerate() {
+        if *k == 0 {
             eprintln!(
-                "    cycles {}–{}: {}",
-                i * w.len(),
-                (i + 1) * w.len() - 1,
-                worst(d, w)
+                "### {}, M {}, step {}, gears {}, p {}, offset {} mV{}, noise {} mV ({} cycles, {} updates per seed)",
+                c.name,
+                sl.m,
+                sl.step,
+                sl.gears,
+                sl.p,
+                sl.offset * 1e3,
+                if sl.chop { " chopped" } else { "" },
+                sl.noise * 1e3,
+                cy.len(),
+                r.drives.len() - 1
             );
+            for (i, w) in cy.chunks(sl.m.max(cy.len() / 16)).enumerate() {
+                eprintln!(
+                    "    seed 0, cycles {}–{}: {}",
+                    i * w.len(),
+                    (i + 1) * w.len() - 1,
+                    worst(d, w)
+                );
+            }
         }
         eprintln!(
-            "    last {TAIL} cycles: {}",
+            "    seed {k}: out of #18's margins on {out} cycles, locked from {}; out of the derived margins on {out_d}, locked from {}; last {TAIL} cycles: {}",
+            never(sr::relock(d, cy, false)),
+            never(sr::relock(d, cy, true)),
             worst(d, &cy[cy.len() - TAIL..])
         );
-        let n = cycles(c, sl.m, *sl == Slow { m: sl.m, ..SLOW });
-        if cy.len() != n || cy.iter().any(|y| !y.band.is_finite()) {
+        if cy.len() != *n || cy.iter().any(|y| !y.band.is_finite()) {
             fails.push(format!("{}: {} cycles", c.name, cy.len()));
         }
     }

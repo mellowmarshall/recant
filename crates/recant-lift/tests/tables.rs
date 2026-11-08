@@ -141,7 +141,15 @@ fn crc32_table_block_lifts_and_matches_the_golden_model() {
     for (k, (crc, data)) in blocks.iter().enumerate() {
         let want = crc32::update_block(*crc, data);
         let bytes: Vec<u32> = data.iter().map(|b| u32::from(*b)).collect();
-        check(&l, &[*crc], &image(w, &[&bytes]), &[want]);
+        let mem = image(w, &[&bytes]);
+        // the start memory's table is the suite's, word for word: the runs
+        // below read only the entries the blocks index
+        assert_eq!(
+            &mem[8..],
+            &crc32::TABLE[..],
+            "the table in the start memory"
+        );
+        check(&l, &[*crc], &mem, &[want]);
         if k == 0 {
             assert_eq!(!crc32::update_byte(want, b'9'), 0xCBF4_3926);
         }

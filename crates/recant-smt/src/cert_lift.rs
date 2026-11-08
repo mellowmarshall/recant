@@ -81,6 +81,10 @@ fn claim(contract: Contract) -> &'static str {
     }
 }
 
+/// The claim's added part for a function with a run-time load (the
+/// module documentation, The data memory).
+const MEMORY_CLAIM: &str = "; both runs read one data memory, any memory whose constant tables hold their words (the pre_table_ premises), the R-MIR run ends with that memory unchanged (and so does the backward run), and no run reaches a run-time load whose index is poison or not below its array's length (not oob)";
+
 /// The rule of the store and output map, for both lift certificates
 /// (this one and `lift-sim`, [`crate::sim_lift`]): the inputs have the
 /// LLVM parameters' widths; there is one output variable per LLVM result
@@ -121,8 +125,14 @@ pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, L
     let vars = c.module().vars.len();
     io_rule(f, io, vars).map_err(refused)?;
     let mut s = Script::new();
+    // the memory's part of the claim only where it is made: the comment is
+    // part of the query text, so every other query stays as it was
+    let memory = match f.memory.as_ref().is_some_and(|m| m.indexed) {
+        true => MEMORY_CLAIM,
+        false => "",
+    };
     s.comment(&format!(
-        "recant-smt lift certificate: {name}\nclaim: {}\nthe first check-sat (the premises) must be sat, the second unsat",
+        "recant-smt lift certificate: {name}\nclaim: {}{memory}\nthe first check-sat (the premises) must be sat, the second unsat",
         claim(io.contract)
     ));
     let tables = crate::llvm_mem::declare(&mut s, f);

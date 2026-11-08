@@ -8,7 +8,7 @@
 //! are refuted, a changed table entry is refused by the layout rule, and a
 //! store at a run-time index is refused by both readers.
 
-use crate::support::tables_ir::{NOT_DEFINITIVE, global_def, global_ir, lookup_ir};
+use crate::support::tables_ir::{NOT_DEFINITIVE, global_def, global_ir, lookup_ir, stored_ir};
 use crate::support::{arrays_ir, demangled, prove, z3};
 use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, LiftError, Outcome};
@@ -16,7 +16,7 @@ use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::llvm_mem::UNMODELLED;
 use recant_smt::{lift_mem, lift_struct, sim_lift};
-use recant_syntax::ast::{Expr, ExprKind, StmtKind};
+use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
 
 /// The checker's reading and the lifted program of `path` in `text`
 /// (a Rust path of the fixture, or a symbol).
@@ -41,6 +41,46 @@ fn two_ir(mask: u32) -> String {
     format!(
         "define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i) {{\nstart:\n  %y = load i32, ptr %u, align 4\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %r = xor i32 %x, %y\n  ret i32 %r\n}}\n"
     )
+}
+
+/// The two-array lookup with the load on one arm of a branch
+/// (`branch`), or after a phi of the index (`phi`), so the out-of-bounds
+/// load is in no entry block.
+fn shaped_ir(shape: &str, mask: u32) -> String {
+    let head = "define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i) {\nstart:\n  %y = load i32, ptr %u, align 4\n  %c = icmp ult i32 %i, 100\n  br i1 %c, label %a, label %j\n";
+    let load = |q: &str| {
+        format!(
+            "  %m = and i32 %{q}, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n"
+        )
+    };
+    let body = match shape {
+        "branch" => format!(
+            "a:\n{}  br label %j\nj:\n  %v = phi i32 [ %x, %a ], [ 0, %start ]\n  %r = xor i32 %v, %y\n  ret i32 %r\n",
+            load("i")
+        ),
+        _ => format!(
+            "a:\n  %h = add i32 %i, 1\n  br label %j\nj:\n  %q = phi i32 [ %h, %a ], [ %i, %start ]\n{}  %r = xor i32 %x, %y\n  ret i32 %r\n",
+            load("q")
+        ),
+    };
+    format!("{head}{body}}}\n")
+}
+
+/// The checker's own refusals of #361: a run-time index into an array the
+/// function stores (`t[i & 7]` read, then `t[7]` stored: `load_words`
+/// would zero the stored word before the body reads it), and a constant
+/// global whose initializer is not definitive.
+#[test]
+fn the_checker_refuses_stored_and_non_definitive_arrays() {
+    let e = llvm_ir::read(&stored_ir(), "f").expect_err("refused");
+    assert!(e.contains("which the function stores"), "{e}");
+    let f = llvm_ir::read(&global_ir(&global_def("")), "f").expect("a definitive table");
+    let init = f.memory.and_then(|m| m.arrays[0].init.clone());
+    assert_eq!(init, Some(vec![0x0101_0101; 8]));
+    for attr in NOT_DEFINITIVE {
+        let e = llvm_ir::read(&global_ir(&global_def(attr)), "f").expect_err(attr);
+        assert!(e.contains(&format!("`{attr}`")), "{attr}: {e}");
+    }
 }
 
 const KERNELS: [&str; 2] = ["arrays::lookup", "arrays::crc32::update_block"];
@@ -97,15 +137,22 @@ fn table_kernels_are_certified() {
 /// so.
 fn readdressed(l: &Lifted, updates: bool, change: impl Fn(&mut Expr)) -> Lifted {
     let mut l = l.clone();
+    fn stmts(body: &mut [Stmt], updates: bool, change: &dyn Fn(&mut Expr)) {
+        for s in body {
+            match &mut s.kind {
+                StmtKind::Mem { e, .. } if !matches!(e.kind, ExprKind::Lit(_)) => change(e),
+                StmtKind::Update { e, .. } if updates => change(e),
+                StmtKind::If { t, f, .. } => {
+                    stmts(t, updates, change);
+                    stmts(f, updates, change);
+                }
+                _ => {}
+            }
+        }
+    }
     let edit = |p: &mut recant_syntax::ast::Program| {
         for proc in p.procs.iter_mut().filter(|p| p.name.text == "main") {
-            for s in &mut proc.body {
-                match &mut s.kind {
-                    StmtKind::Mem { e, .. } if !matches!(e.kind, ExprKind::Lit(_)) => change(e),
-                    StmtKind::Update { e, .. } if updates => change(e),
-                    _ => {}
-                }
-            }
+            stmts(&mut proc.body, updates, &change);
         }
     };
     edit(&mut l.program);
@@ -164,6 +211,24 @@ fn near_misses_of_run_time_loads_are_refuted() {
     );
     let v = prove(&z3(), &lift(&g7, &m7, "two")).expect("ran");
     assert!(matches!(v.outcome, Outcome::Proved), "two: {:?}", v.outcome);
+    // the same overflow with the load on a branch, and after a phi: the
+    // bound is claimed wherever the load runs, not only in the entry
+    for shape in ["branch", "phi"] {
+        let (s7, n7) = both_in(&shaped_ir(shape, 7), "f");
+        let v = prove(&z3(), &lift(&s7, &n7, shape)).expect("ran");
+        assert!(
+            matches!(v.outcome, Outcome::Proved),
+            "{shape}: {:?}",
+            v.outcome
+        );
+        let s8 = llvm_ir::read(&shaped_ir(shape, 8), "f").expect("the checker reads it");
+        let into = readdressed(&n7, true, |e| relit(e, 7, 8));
+        assert_ne!(into.module, n7.module, "{shape}: the mask changed");
+        refuted(
+            &lift(&s8, &into, &format!("{shape} into the next array")),
+            shape,
+        );
+    }
     refuted(&lift(&f7, &wide, "bound 8 on mask 7"), "bound 8 on mask 7");
     assert_ne!(wide.module, l7.module, "the mask changed");
     let (f, l) = both_in(arrays_ir(), "arrays::crc32::update_block");

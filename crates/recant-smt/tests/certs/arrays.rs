@@ -179,7 +179,13 @@ fn layouts_that_are_not_the_checkers_are_refused() {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn the_wrapped_programs_are_certified_against_their_source() {
     let z3 = z3();
-    for path in PATHS {
+    let mut paths: Vec<&str> = PATHS.to_vec();
+    for (p, ..) in TABLE_RLIMITS {
+        if !paths.contains(&p) {
+            paths.push(p);
+        }
+    }
+    for path in paths {
         let (_, l) = both(path);
         let w = l.memory.as_ref().expect("arrays");
         let t = recant_syntax::lower::lower(&w.program).expect("core terms");
@@ -198,6 +204,30 @@ fn the_wrapped_programs_are_certified_against_their_source() {
                 "{what}: {:?}",
                 v.outcome
             );
+            // the table kernels' (#361) work ceilings (a cache hit reads 0)
+            if let Some((.., limit)) = TABLE_RLIMITS
+                .iter()
+                .find(|(p, n, _)| *p == path && *n == name)
+            {
+                assert!(
+                    v.rlimit <= *limit,
+                    "{what}: rlimit {} past {limit}",
+                    v.rlimit
+                );
+            }
         }
     }
 }
+
+/// The table kernels of #361 (`tests/certs/tables.rs`) in the `lower-sim`
+/// check above, each procedure's rlimit ceiling: the measured rlimit on an
+/// empty cache times 1.25, rounded up to two significant digits
+/// (measured 73, 73, 6,544; 2,341, 225, 67,111).
+const TABLE_RLIMITS: [(&str, &str, u64); 6] = [
+    ("arrays::lookup", LOAD, 92),
+    ("arrays::lookup", STORE, 92),
+    ("arrays::lookup", "main", 8_200),
+    ("arrays::crc32::update_block", LOAD, 3_000),
+    ("arrays::crc32::update_block", STORE, 290),
+    ("arrays::crc32::update_block", "main", 84_000),
+];

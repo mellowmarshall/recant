@@ -824,8 +824,9 @@ fn phis_changed(
 
 /// The review's near misses (#178): a phi copy of another value, an `if`
 /// whose exit assertion is not its condition, a division whose scratch
-/// ancillas alias each other or a value's ancilla (an operand's alias is
-/// refused by the lowering already: a self-update).
+/// ancillas alias a value's ancilla (an operand's alias, or the two
+/// scratch words' alias, is refused by the lowering already: a
+/// self-update).
 #[test]
 fn near_misses_of_copies_assertions_and_scratch_are_refused() {
     let is_p = |st: &recant_syntax::ast::Stmt, l: &Lifted, k: u32| {
@@ -866,16 +867,18 @@ fn near_misses_of_copies_assertions_and_scratch_are_refused() {
             steps.push(x.text.clone());
         }
     });
-    assert!(steps.len() >= 3, "{steps:?}");
+    // the remainder's and the quotient's (#366): one on the other is a
+    // self-update, refused by the lowering already
+    assert_eq!(steps.len(), 2, "{steps:?}");
     for (what, from, to) in [
         (
-            "a step on another step's scratch",
+            "the remainder on a value's ancilla",
             steps[0].clone(),
-            steps[2].clone(),
+            l.values["c"].clone(),
         ),
         (
-            "a step on a value's ancilla",
-            steps[0].clone(),
+            "the quotient on a value's ancilla",
+            steps[1].clone(),
             l.values["c"].clone(),
         ),
     ] {

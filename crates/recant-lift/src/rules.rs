@@ -213,50 +213,102 @@ pub fn load(v: &str, base: u32, x: Expr) -> Stmt {
     })
 }
 
-/// The shifted remainder of restoring-division step `i` (`crate::divide`):
-/// `S = (R << 1) | ((a >> i) & 1)`, `R` the remainder `before` it. A step
-/// template of the table, proved once for each `i` (recant-smt's
-/// `lift_div`).
-pub fn div_shifted(i: u32, a: &Arg, before: Expr) -> Expr {
-    let bit = match i {
-        0 => a.e.clone(),
-        i => ops::shift(ShiftOp::Right, a.e.clone(), i),
-    };
-    let bit = ops::bin(BinOp::And, bit, ops::lit(1));
-    ops::bin(BinOp::Or, ops::shift(ShiftOp::Left, before, 1), bit)
+/// The load of a division (`crate::divide`): scratch `R` (0 before) gets
+/// the dividend, `R ^= a`. A step template of the table, as are
+/// [`div_carry`], [`div_take`] and [`div_end`] (recant-smt's `lift_div`
+/// proves each).
+pub fn div_load(a: &Arg) -> Expr {
+    a.e.clone()
 }
 
-/// The carry of step `i`, bit `i` of the quotient: `c = !(S < b)`.
-pub fn div_carry(i: u32, a: &Arg, b: &Arg, before: Expr) -> Expr {
-    ops::not(ops::bin(BinOp::Lt, div_shifted(i, a, before), b.e.clone()))
+/// The carry of step `i`, bit `i` of the quotient, in place in the
+/// quotient's scratch `Q` (`Q ^= c`): `c = ((R >> i) < b) << i ^ 2^i`, so
+/// `2^i` when `R >= b * 2^i`, with no carry out of the word. (Not `!(..)
+/// << i`: the backend gives `!` a temporary and a literal, #366.)
+pub fn div_carry(i: u32, b: &Arg, r: Expr) -> Expr {
+    let below = ops::bin(BinOp::Lt, shift_right(r, i), b.e.clone());
+    ops::bin(BinOp::Xor, shift_left(below, i), ops::lit(1 << i))
 }
 
-/// The remainder after step `i`: `R' = S - (b & (0 - c))`.
-pub fn div_step(i: u32, a: &Arg, b: &Arg, before: Expr) -> Expr {
-    let c = div_carry(i, a, b, before.clone());
-    let take = ops::bin(
-        BinOp::And,
+/// What step `i` takes from the remainder `R` (`R -= t`), read from bit
+/// `i` of the quotient `q` once [`div_carry`] set it: `t = b * (q & 2^i)`,
+/// `b 2^i` or 0 (one multiply-accumulate in the backend).
+pub fn div_take(i: u32, b: &Arg, q: Expr) -> Expr {
+    ops::bin(
+        BinOp::Mul,
         b.e.clone(),
-        ops::bin(BinOp::Sub, ops::lit(0), c),
-    );
-    ops::bin(BinOp::Sub, div_shifted(i, a, before), take)
+        ops::bin(BinOp::And, q, ops::lit(1 << i)),
+    )
 }
 
-/// The end template of a division: the quotient, the or of each carry
-/// `carries[i]` shifted to bit `i` (`Udiv`), or the last remainder `rem`
-/// (`Urem`).
-pub fn div_end(d: Div, carries: Vec<Expr>, rem: Expr) -> Expr {
+/// The end template of a division: the quotient's scratch `q` (`Udiv`)
+/// or the remainder's `r` (`Urem`).
+pub fn div_end(d: Div, q: Expr, r: Expr) -> Expr {
     match d {
-        Div::Urem => rem,
-        Div::Udiv => carries
-            .into_iter()
-            .enumerate()
-            .map(|(i, c)| match i {
-                0 => c,
-                i => ops::shift(ShiftOp::Left, c, i as u32),
-            })
-            .reduce(|x, y| ops::bin(BinOp::Or, x, y))
-            .unwrap_or_else(|| ops::lit(0)),
+        Div::Udiv => q,
+        Div::Urem => r,
+    }
+}
+
+/// A division by the constant `c` (masked to `w`) as one expression, or
+/// `None` for the steps. A power of two is a shift or a mask. Any other
+/// constant is a multiply by its reciprocal (Granlund and Montgomery, PLDI
+/// 1994, as in Hacker's Delight §10-8), `q = (a * M) >> s` and
+/// `r = a - q * c`, when that product fits in the word for every
+/// `a < 2^w`: one 32-bit multiply and one shift, at 16 bits or fewer (the
+/// widths recant-smt's `lift_div_sweep` measures). Otherwise the steps:
+/// the product's high word, built from 16-bit products, has lemmas Z3 does
+/// not decide at 32 bits (#366). And for 0, LLVM's undefined behaviour.
+pub fn div_const(d: Div, w: u32, a: &Arg, c: u32) -> Option<Expr> {
+    let c = c & ops::mask(w);
+    if c == 0 {
+        return None;
+    }
+    if c.is_power_of_two() {
+        return Some(match d {
+            Div::Udiv => shift_right(a.e.clone(), c.trailing_zeros()),
+            Div::Urem => ops::bin(BinOp::And, a.e.clone(), ops::lit(c - 1)),
+        });
+    }
+    let (s, m) = reciprocal(w, c)?;
+    let q = shift_right(ops::bin(BinOp::Mul, a.e.clone(), ops::lit(m)), s);
+    Some(match d {
+        Div::Udiv => q,
+        Div::Urem => ops::bin(
+            BinOp::Sub,
+            a.e.clone(),
+            ops::bin(BinOp::Mul, q, ops::lit(c)),
+        ),
+    })
+}
+
+/// The reciprocal `(s, M)` of `c` at width `w <= 16`, if one fits: the
+/// least `s < 32` whose `M = ceil(2^s / c)` is exact on every `a < 2^w`
+/// (`(2^w - 1) * (M c - 2^s) < 2^s`, so `floor(a M / 2^s) = floor(a / c)`)
+/// and whose product `(2^w - 1) * M` stays below `2^32`.
+pub fn reciprocal(w: u32, c: u32) -> Option<(u32, u32)> {
+    if w > 16 {
+        return None;
+    }
+    let top = (1u64 << w.min(32)) - 1;
+    (0..32).find_map(|s| {
+        let m = (1u64 << s).div_ceil(u64::from(c));
+        let exact = top * (m * u64::from(c) - (1 << s)) < 1 << s;
+        (exact && top * m < 1 << 32).then_some((s, m as u32))
+    })
+}
+
+fn shift_right(e: Expr, k: u32) -> Expr {
+    match k {
+        0 => e,
+        k => ops::shift(ShiftOp::Right, e, k),
+    }
+}
+
+fn shift_left(e: Expr, k: u32) -> Expr {
+    match k {
+        0 => e,
+        k => ops::shift(ShiftOp::Left, e, k),
     }
 }
 

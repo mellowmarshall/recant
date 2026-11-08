@@ -167,8 +167,9 @@ pub(crate) fn placeholders(args: &[(LArg, u32)]) -> Vec<Arg> {
         .collect()
 }
 
-/// The value of placeholder `n`: operand `x<k>`, scratch `s<k>`, or a
-/// division's carry `c<k>` (`crate::lift_div`).
+/// The value of placeholder `n`: operand `x<k>`, a division's scratch
+/// `s<k>`, or the quotient `c0` a `urem` by a constant's end lemma takes
+/// from its quotient lemma (`crate::lift_div`).
 pub(crate) fn placeholder(n: &str) -> Result<Value, String> {
     let (p, k) = n.split_at(1);
     let k: u32 = k.parse().map_err(|_| format!("`{n}` is no placeholder"))?;

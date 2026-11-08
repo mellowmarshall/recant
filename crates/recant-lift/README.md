@@ -135,15 +135,30 @@ function, in total); its ancillas are
 shared (a loop's counter excepted: each loop emitted has its own), and
 only one copy runs.
 
-**Divisions.** `udiv` and `urem` are no R-MIR expression. `divide` steps
-a restoring division, one bit of the dividend at a time from the top,
-each partial remainder into its own zero scratch ancilla (Bennett: no
-step overwrites a word); the quotient is the or of the steps' carries,
-the remainder the last step's word. The result is copied into the value's
-own ancilla, then the steps run inverted, so every scratch ancilla is 0
-again and the next division reuses them (compute, copy, uncompute, in
-place). A step's shifted remainder never carries out of the word: before
-step `i` the remainder is below `2^(w - 1 - i)`.
+**Divisions.** `udiv` and `urem` are no R-MIR expression, with two
+exceptions (`rules::div_const`, #366): a constant power of two is a shift
+or a mask, and at 16 bits or fewer any other constant whose reciprocal
+fits is a multiply by it, `q = (a * M) >> s` (Granlund and Montgomery) and
+`r = a - q * c`, when `(2^w - 1) * M` stays below `2^32`: one 32-bit multiply and one shift
+(every constant at 8 bits; at 16 bits 45,228 of the 65,519 that are no
+power of two, 255 among them, not 7). That is one statement, as for any
+operator. The rest take the steps: the product's high word built from
+16-bit products, which they would need, has lemmas Z3 does not decide at
+32 bits, and only the form whose product fits is swept at 16 (recant-smt
+`lift_div_sweep`, worst 14.8% of the attempt limit).
+
+Every other division is a restoring division in place on two scratch
+ancillas, the remainder `R` and the quotient `Q`. First `R ^= a`; then
+for each bit `i` of the dividend, from the top, `Q ^= ((R >> i) < b) << i
+^ 2^i` sets bit `i` of the quotient when `R >= b 2^i`, and `R -= b * (Q &
+2^i)` takes `b 2^i` when it is set. No update reads the word it changes.
+The compare shifts `R` down, never `b` up, so nothing carries out of the
+word. The result (`Q` or `R`) is copied into the value's own ancilla,
+then the steps run inverted, so both scratch ancillas are 0 again and the
+next division reuses them (compute, copy, uncompute, in place). Two
+scratch words, where one per bit (#158) spilled the store. A 32-bit
+run-time `urem` or `udiv` alone in a function is now 2,672 PISA-T (10,806
+and 14,648 before).
 
 **Loops (in place).** A block that jumps to itself is a loop:
 

@@ -29,6 +29,7 @@ mod gaps;
 mod invert_memory;
 mod lift_checker;
 mod lift_div;
+mod lift_div_sweep;
 mod lift_euclid;
 mod lift_loops;
 mod lift_newton;

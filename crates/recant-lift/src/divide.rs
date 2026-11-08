@@ -1,58 +1,60 @@
-//! `udiv` and `urem` as a reversible restoring division. A division is no
-//! single R-MIR expression, so it is stepped: for each bit `i` of the
-//! dividend `a`, from the top (`w - 1`) down, the partial remainder of the
-//! bits above it, `R`, becomes
+//! `udiv` and `urem` as reversible steps. A division is no single R-MIR
+//! expression unless its divisor is a constant power of two (a shift or a
+//! mask), or, at 16 bits or fewer, a constant whose reciprocal's product
+//! fits in the word (a multiply and a shift, [`crate::rules::div_const`]):
+//! then it is one, with no step and no scratch.
+//!
+//! Any other divisor `b` is a restoring division in place on two scratch
+//! ancillas, the remainder `R` and the quotient `Q` (both 0 before): `R ^=
+//! a`, then for each bit `i` from the top (`w - 1`) down
 //!
 //! ```text
-//! S  = (R << 1) | ((a >> i) & 1)
-//! c  = !(S < b)
-//! R' = S - (b & (0 - c))
+//! Q ^= ((R >> i) < b) << i ^ 2^i     (bit i of the quotient: R >= b 2^i)
+//! R -= b * (Q & 2^i)                 (b 2^i taken when it is set)
 //! ```
 //!
-//! and `c` is bit `i` of the quotient. Each `R'` goes into its own zero
-//! scratch ancilla (`R'` is no in-place update of `R`), so the steps are
-//! reversible however lossy the division. The quotient is the or of the
-//! carries (each an expression of the step's `R`), the remainder the last
-//! `R'`. The caller copies the result into the value's own ancilla and
-//! then emits the steps inverted ([`crate::embed::invert`]): every scratch
-//! ancilla is 0 again, so the next division reuses them (compute, copy,
-//! uncompute, in place of the division).
-//!
-//! **No carry.** Before step `i` the remainder is that of `a >> (i + 1)`,
-//! so it is below `2^(w - 1 - i)`, and `S` below `2^(w - i)`: at `w = 32`
-//! too, `S` fits in the word.
+//! No update reads the word it changes, so each is reversible. Before step
+//! `i`, `R` is `a` less the quotient's bits above `i` times `b`, so it is
+//! below `b * 2^(i + 1)`, and the carry is bit `i` of `a / b`. The compare
+//! shifts `R` down, never `b` up, so nothing carries out of the word, and
+//! `b 2^i` is taken only when it is at most `R`. After the last step `R`
+//! is the remainder and `Q` the quotient. The caller copies the result
+//! into the value's own ancilla and then emits the steps inverted
+//! ([`crate::embed::invert`]): both scratch ancillas are 0 again, so the
+//! next division reuses them (compute, copy, uncompute, in place of the
+//! division). Two scratch words, where one per bit spilled the store.
 //!
 //! **Division by zero** is immediate undefined behaviour in LLVM: the
-//! steps give some word (every `c` is 1), and the checker states `b != 0`
-//! as a precondition of the function (recant-smt `llvm_bv`). It is never
+//! steps give some word (every carry is 1), and the checker states `b !=
+//! 0` as a precondition of the function (recant-smt `llvm_bv`). It is never
 //! hidden: a run that divides by zero is outside the claim, by name.
 
 use crate::llvm::Div;
 use crate::ops::{self, Arg};
-use crate::rules::{div_carry, div_end, div_step};
+use crate::rules::{div_carry, div_const, div_end, div_load, div_take};
 use crate::walk::update;
 use recant_syntax::ast::{Expr, Stmt, UpdateOp};
 
-/// A restoring division `a / b` (`Udiv`) or `a % b` (`Urem`) at width `w`
-/// into the scratch ancillas `scratch` (at least `w`, each 0): the steps,
-/// and the expression of the result after them. Each step and the end are
-/// the rule table's templates (`crate::rules`).
-pub fn divide(d: Div, w: u32, a: &Arg, b: &Arg, scratch: &[String]) -> (Vec<Stmt>, Expr) {
-    // the remainder before step `i`: 0 above the top bit
-    let before = |i: u32| match i + 1 {
-        n if n >= w => ops::lit(0),
-        n => ops::var(&scratch[n as usize]),
-    };
-    let steps = (0..w)
-        .rev()
-        .map(|i| {
-            update(
-                UpdateOp::Xor,
-                &scratch[i as usize],
-                div_step(i, a, b, before(i)),
-            )
-        })
-        .collect();
-    let carries = (0..w).map(|i| div_carry(i, a, b, before(i))).collect();
-    (steps, div_end(d, carries, ops::var(&scratch[0])))
+/// The division `a / b` (`Udiv`) or `a % b` (`Urem`) at width `w`: the
+/// steps, on the scratch ancillas `scratch` gives by index (each 0, asked
+/// for only when there are steps: 0 the remainder, 1 the quotient), and the expression of the result after
+/// them. Each step and the end are the rule table's templates
+/// (`crate::rules`).
+pub fn divide(
+    d: Div,
+    w: u32,
+    a: &Arg,
+    b: &Arg,
+    mut scratch: impl FnMut(usize) -> String,
+) -> (Vec<Stmt>, Expr) {
+    if let Some(e) = b.k.and_then(|c| div_const(d, w, a, c)) {
+        return (Vec::new(), e);
+    }
+    let (r, q) = (scratch(0), scratch(1));
+    let mut steps = vec![update(UpdateOp::Xor, &r, div_load(a))];
+    for i in (0..w).rev() {
+        steps.push(update(UpdateOp::Xor, &q, div_carry(i, b, ops::var(&r))));
+        steps.push(update(UpdateOp::Sub, &r, div_take(i, b, ops::var(&q))));
+    }
+    (steps, div_end(d, ops::var(&q), ops::var(&r)))
 }

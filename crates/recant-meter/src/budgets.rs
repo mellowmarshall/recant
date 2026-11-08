@@ -30,7 +30,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "every_lifted_loop_passes_the_structural_check",
         &[
             (Unit::Query, 49_000_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 7_800),
         ],
     ),
@@ -38,7 +38,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "near_misses_of_reads_and_back_edges_are_refused",
         &[
             (Unit::Query, 9_100_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 7_800),
         ],
     ),
@@ -46,7 +46,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "near_misses_of_freshness_joins_and_stops_are_refused",
         &[
             (Unit::Query, 1_500_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 7_800),
         ],
     ),
@@ -54,7 +54,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "near_misses_of_guarded_rotations_are_refused",
         &[
             (Unit::Query, 1_200_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 8_400),
         ],
     ),
@@ -62,7 +62,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "near_misses_of_nested_loops_are_refused",
         &[
             (Unit::Query, 1_100_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 7_800),
         ],
     ),
@@ -70,7 +70,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "near_misses_of_in_place_loops_are_refused",
         &[
             (Unit::Query, 77_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 7_800),
         ],
     ),
@@ -78,7 +78,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "near_misses_of_the_stated_relation_are_refused",
         &[
             (Unit::Query, 8_500_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 7_800),
         ],
     ),
@@ -86,19 +86,19 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "near_misses_of_unrolled_loops_are_refused",
         &[
             (Unit::Query, 3_200_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 7_800),
         ],
     ),
     (
         "a_rule_with_the_wrong_precondition_is_refused",
-        &[(Unit::Compile, 2_100_000), (Unit::Lift, 5_000)],
+        &[(Unit::Compile, 620_000), (Unit::Lift, 5_000)],
     ),
     (
         "every_loop_free_lifted_function_passes_the_structural_check",
         &[
             (Unit::Query, 3_200_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 5_000),
         ],
     ),
@@ -106,7 +106,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "near_misses_of_the_lift_are_refused",
         &[
             (Unit::Query, 8_600_000),
-            (Unit::Compile, 17_000_000),
+            (Unit::Compile, 4_900_000),
             (Unit::Lift, 40_000),
         ],
     ),
@@ -130,7 +130,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     ),
     (
         "every_algorithm_lifts_or_is_refused_as_the_table_states",
-        &[(Unit::Compile, 2_100_000), (Unit::Lift, 3_500)],
+        &[(Unit::Compile, 620_000), (Unit::Lift, 3_500)],
     ),
     (
         "generated_programs_agree_with_r_mir",
@@ -146,7 +146,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "suite_certificate_queries_are_built_and_the_same_on_every_build",
         &[
             (Unit::Query, 440_000_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 3_800),
         ],
     ),
@@ -172,7 +172,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Emu, 25_000),
             (Unit::Interp, 580),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 3_800),
         ],
     ),
@@ -181,7 +181,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Emu, 210_000),
             (Unit::Interp, 12_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 3_500),
         ],
     ),
@@ -189,7 +189,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "isqrt_newton_states_its_levels_and_its_facts_are_built",
         &[
             (Unit::Query, 270_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 4_200),
         ],
     ),
@@ -197,7 +197,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "gcd_euclid_states_its_levels_and_its_facts_are_built",
         &[
             (Unit::Query, 130_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 4_200),
         ],
     ),
@@ -205,7 +205,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "the_newton_loop_is_unrolled_five_times_and_its_bound_is_in_pieces",
         &[
             (Unit::Query, 1_100_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 3_900),
         ],
     ),
@@ -225,9 +225,9 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "vectors_on_the_three_engines",
         &[
-            (Unit::Emu, 3_900_000),
+            (Unit::Emu, 2_400_000),
             (Unit::Interp, 150_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 3_800),
         ],
     ),
@@ -275,9 +275,9 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "tier2_every_accepted_algorithm_agrees_on_the_sweep",
         &[
-            (Unit::Emu, 660_000_000),
-            (Unit::Interp, 11_000_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Emu, 200_000_000),
+            (Unit::Interp, 17_000_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 3_800),
         ],
     ),
@@ -321,7 +321,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_the_largest_programs_backend_back_queries_are_the_same_on_every_build",
         &[
             (Unit::Query, 390_000_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 3_800),
         ],
     ),
@@ -329,7 +329,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_the_largest_programs_backend_queries_are_the_same_on_every_build",
         &[
             (Unit::Query, 360_000_000),
-            (Unit::Compile, 2_100_000),
+            (Unit::Compile, 620_000),
             (Unit::Lift, 3_800),
         ],
     ),
@@ -407,23 +407,23 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
     (
         1,
         &[
-            (Unit::Emu, 6_500_000),
+            (Unit::Emu, 4_600_000),
             (Unit::Interp, 6_400_000),
             (Unit::Query, 570_000_000),
             (Unit::Parse, 4_900_000),
-            (Unit::Compile, 71_000_000),
+            (Unit::Compile, 29_000_000),
             (Unit::Lift, 160_000),
         ],
     ),
     (
         2,
         &[
-            (Unit::Emu, 1_100_000_000),
-            (Unit::Interp, 35_000_000),
+            (Unit::Emu, 460_000_000),
+            (Unit::Interp, 42_000_000),
             (Unit::Query, 830_000_000),
             (Unit::Egraph, 7_000_000),
             (Unit::Parse, 13_000_000),
-            (Unit::Compile, 23_000_000),
+            (Unit::Compile, 22_000_000),
             (Unit::Lift, 29_000),
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),

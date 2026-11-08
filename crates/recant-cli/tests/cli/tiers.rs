@@ -2,7 +2,8 @@
 //! test of every crate is a Tier 2 test, which the ship step runs, or is
 //! in the declared opt-in set [`OPT_IN`]; no ignored test is left with no
 //! trigger. Read from the sources and from the ship step itself, so the
-//! Tier 2 set is never written down twice.
+//! Tier 2 set is never written down twice. It also checks both ship
+//! steps' hang guards (the `timeout` of the Tier 1 and Tier 2 lines).
 
 use std::path::{Path, PathBuf};
 
@@ -51,6 +52,10 @@ const OPT_IN: &[(&str, &str)] = &[
 /// the tier (#170), never the tier's bound.
 const HANG_GUARD_SECS: u32 = 900;
 
+/// The Tier 1 step's `timeout`: a hang guard of 5 times the tier's 60 s
+/// target (§15, #379), never the tier's bound.
+const TIER1_HANG_GUARD_SECS: u32 = 300;
+
 /// The ignore reason of every Tier 2 test.
 const TIER2: &str = "tier2";
 
@@ -75,6 +80,24 @@ pub(crate) fn tier2_step() -> (String, u32) {
     };
     let secs = after("timeout").parse().expect("timeout seconds");
     (after("--ignored"), secs)
+}
+
+/// The `timeout` in seconds of the ship step that runs Tier 1, the
+/// `--name tier1` line of `ci()` in ship-steps.sh.
+fn tier1_guard() -> u32 {
+    let path = root().join("scripts/ship/ship-steps.sh");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("--name tier1 "))
+        .collect();
+    assert_eq!(lines.len(), 1, "one Tier 1 line in {path:?}: {lines:?}");
+    let words: Vec<&str> = lines[0].split_whitespace().collect();
+    let at = words.iter().position(|w| *w == "timeout");
+    at.and_then(|i| words.get(i + 1))
+        .unwrap_or_else(|| panic!("no timeout on the Tier 1 line {:?}", lines[0]))
+        .parse()
+        .expect("timeout seconds")
 }
 
 /// A `#[test]` function: where it is, its name, and its ignore reason
@@ -198,13 +221,18 @@ pub(crate) fn tier(t: &Test, filter: &str) -> Option<u8> {
 
 /// Every ignored test is a Tier 2 test (named with the ship step's
 /// filter and ignored as [`TIER2`]) or is in [`OPT_IN`]; every test named
-/// with the filter is a Tier 2 test; and the step's `timeout` is the hang
-/// guard [`HANG_GUARD_SECS`], not the tier's bound (the tiers are bounded by
-/// deterministic work, scripts/ship/tiers.md).
+/// with the filter is a Tier 2 test; and the steps' `timeout`s are the hang
+/// guards [`HANG_GUARD_SECS`] and [`TIER1_HANG_GUARD_SECS`], not the tiers'
+/// bounds (the tiers are bounded by deterministic work, scripts/ship/tiers.md).
 #[test]
 fn every_ignored_test_has_a_tier() {
     let (filter, secs) = tier2_step();
     assert_eq!(secs, HANG_GUARD_SECS, "the Tier 2 hang guard");
+    assert_eq!(
+        tier1_guard(),
+        TIER1_HANG_GUARD_SECS,
+        "the Tier 1 hang guard"
+    );
     let all = tests();
     let wrong: Vec<&Test> = all.iter().filter(|t| tier(t, &filter).is_none()).collect();
     assert!(

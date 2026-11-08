@@ -39,22 +39,14 @@ pub fn transient(
     tmax: f64,
     vectors: &[String],
 ) -> Result<Table, String> {
-    let once = |tmax: f64| {
-        let r = Run {
-            title,
-            temp,
-            vdd,
-            tstop,
-            tmax,
-        };
-        steered(tools, &r, body, ("", ""), vectors).map(|x| x.0)
+    let r = Run {
+        title,
+        temp,
+        vdd,
+        tstop,
+        tmax,
     };
-    match once(tmax) {
-        Err(e) if e.contains("Timestep too small") => {
-            once(0.5 * tmax).map_err(|e2| format!("{e2}\n(after a first failure: {e})"))
-        }
-        r => r,
-    }
+    steered(tools, &r, body, ("", ""), vectors).map(|x| x.0)
 }
 
 /// One transient run's settings.
@@ -71,10 +63,11 @@ pub struct Run<'a> {
     pub tmax: f64,
 }
 
-/// Run a transient deck as [`transient`] (once), with the `.control` lines
+/// Run a transient deck as [`transient`], with the `.control` lines
 /// `steer.0` before the `tran` command and `steer.1` after it (a paused run
 /// steered by `stop`, `alter` and `resume`): the waveform and ngspice's
-/// output.
+/// output. After "timestep too small" the run is repeated once with half
+/// the largest step.
 pub fn steered(
     tools: &Tools,
     r: &Run,
@@ -82,7 +75,25 @@ pub fn steered(
     steer: (&str, &str),
     vectors: &[String],
 ) -> Result<(Table, String), String> {
-    let (title, tstop, tmax) = (r.title, r.tstop, r.tmax);
+    match steered_once(tools, r, r.tmax, body, steer, vectors) {
+        Err(e) if e.contains("Timestep too small") => {
+            steered_once(tools, r, 0.5 * r.tmax, body, steer, vectors)
+                .map_err(|e2| format!("{e2}\n(after a first failure: {e})"))
+        }
+        out => out,
+    }
+}
+
+/// One run of [`steered`] with largest step `tmax`.
+fn steered_once(
+    tools: &Tools,
+    r: &Run,
+    tmax: f64,
+    body: &str,
+    steer: (&str, &str),
+    vectors: &[String],
+) -> Result<(Table, String), String> {
+    let (title, tstop) = (r.title, r.tstop);
     let path = std::env::temp_dir().join(format!(
         "recant-s2lal-{}-{}.txt",
         std::process::id(),

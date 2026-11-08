@@ -72,7 +72,46 @@ fn print(d: &Design, r: &Looped, open: Option<&Eta>) {
             b[0] * 1e12,
             b[1] * 1e12
         );
+        eprintln!(
+            "    #18's controller per update over that budget: {:.0}–{:.0} times",
+            lr::controller(d) / b[1],
+            lr::controller(d) / b[0]
+        );
     }
+    // the cycles out of each of #18's margins, and out of any
+    let out = |f: &dyn Fn(&bc::CoCycle) -> bool| -> Vec<usize> {
+        (0..r.cycles.len())
+            .filter(|&n| f(&r.cycles[n]))
+            .map(|n| n + 1)
+            .collect()
+    };
+    let band = out(&|y| y.band > WAVE_MARGIN);
+    let any = out(&|y| {
+        y.band > WAVE_MARGIN
+            || bc::errors(d, &y.v)
+                .iter()
+                .any(|x| x.1.abs() > AMP_MARGIN || x.2.abs() > PHASE_MARGIN_DEG)
+    });
+    let per: Vec<String> = d
+        .bank
+        .harmonics()
+        .map(|k| {
+            let c = out(&|y| {
+                bc::errors(d, &y.v)
+                    .iter()
+                    .any(|x| x.0 == k && (x.1.abs() > AMP_MARGIN || x.2.abs() > PHASE_MARGIN_DEG))
+            });
+            format!("k={k} {:?}", c)
+        })
+        .collect();
+    eprintln!(
+        "    cycles out of #18's margins: any {} of {} {:?}; in-band wave {:?}; {}",
+        any.len(),
+        r.cycles.len(),
+        any,
+        band,
+        per.join("; ")
+    );
     for (n, y) in r.cycles.iter().enumerate() {
         let s: Vec<String> = bc::errors(d, &y.v)
             .iter()

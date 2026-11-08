@@ -292,6 +292,10 @@ mod tests {
     use crate::bank_cosim::{theta, timing};
     use crate::lal2_prefix as px;
 
+    /// How far the controller's H may be from the bank's own response
+    /// (it is a model: one fast capacitance and one envelope).
+    const TOL_H: f64 = 0.3;
+
     fn design() -> Design {
         let data = Load {
             c: C_REF,
@@ -379,8 +383,106 @@ mod tests {
                 "k={k} s {s} {want:?}"
             );
             // and the integral step is g_i K e on each coordinate
-            let step = format!("let zi3c{k} = zi3c{k} + {:e}*zec", gi / UNIT);
-            assert!(post.contains(&step), "{step}");
+            for (q, e, var) in [("c", ec, "zec"), ("s", es, "zes")] {
+                let head = format!("let zi3{q}{k} = ");
+                let expr = post
+                    .lines()
+                    .find_map(|l| l.strip_prefix(&head))
+                    .unwrap_or_else(|| panic!("{head}"));
+                let name = format!("zi3{q}{k}");
+                let vars = [(name.as_str(), 0.0), (var, e)];
+                let got = eval(expr, &vars) * UNIT;
+                assert!(
+                    (got - gi * e).abs() < 1e-9 * (gi * e).abs(),
+                    "k={k} {q}: {got}"
+                );
+            }
+        }
+        // the rail mean: I ← I + g_i K₀ e, J = I + g_p K₀ e
+        let k0 = (d.c0() + C_REF) * d.pick.f;
+        let e0 = 2.1e-3;
+        let first = |head: &str| {
+            post.lines()
+                .find_map(|l| l.strip_prefix(head))
+                .unwrap_or_else(|| panic!("{head}"))
+        };
+        let i0 = eval(first("let zi3d = "), &[("zi3d", 0.0), ("ze", e0)]) * UNIT;
+        let j0 = eval(first("let zk = "), &[("zi3d", 0.0), ("ze", e0)]) * UNIT;
+        assert!((i0 - GAINS.i * k0 * e0).abs() < 1e-9 * i0.abs(), "{i0}");
+        assert!((j0 - GAINS.p * k0 * e0).abs() < 1e-9 * j0.abs(), "{j0}");
+    }
+
+    /// The node's harmonic `k` over the first two cycles after a unit drive
+    /// step at harmonic `k` from rest (the response is linear, so it adds
+    /// to any steady state): the bank's BVD branches, its static
+    /// capacitance and #18's load as a capacitance, integrated by RK4.
+    fn simulated(d: &Design, k: usize) -> (Cx, Cx) {
+        let (w, t) = (d.w(k), 1.0 / d.pick.f);
+        let c_node = d.c0() + C_REF;
+        let steps = 40_000;
+        let h = 2.0 * t / steps as f64;
+        // state: v, then per resonator the motional current and its
+        // capacitor's voltage
+        let deriv = |time: f64, x: &[f64]| -> Vec<f64> {
+            let mut dx = vec![0.0; x.len()];
+            let mut i = (w * time).cos();
+            for (m, r) in d.res.iter().enumerate() {
+                let (im, vc) = (x[1 + 2 * m], x[2 + 2 * m]);
+                i -= im;
+                dx[1 + 2 * m] = (x[0] - r.rm * im - vc) / r.lm;
+                dx[2 + 2 * m] = im / r.cm;
+            }
+            dx[0] = i / c_node;
+            dx
+        };
+        let mut x = vec![0.0; 1 + 2 * d.res.len()];
+        let mut v = [Cx::default(); 2];
+        for n in 0..steps {
+            let time = n as f64 * h;
+            let k1 = deriv(time, &x);
+            let step = |a: &[f64], b: &[f64], s: f64| -> Vec<f64> {
+                a.iter().zip(b).map(|(p, q)| p + s * q).collect()
+            };
+            let k2 = deriv(time + 0.5 * h, &step(&x, &k1, 0.5 * h));
+            let k3 = deriv(time + 0.5 * h, &step(&x, &k2, 0.5 * h));
+            let k4 = deriv(time + h, &step(&x, &k3, h));
+            let v0 = x[0];
+            for j in 0..x.len() {
+                x[j] += h / 6.0 * (k1[j] + 2.0 * k2[j] + 2.0 * k3[j] + k4[j]);
+            }
+            // (2/T) ∫ v e^{−jkωt} over each cycle, trapezoid
+            let mid = |a: f64, ta: f64| Cx::polar(a, -w * ta);
+            let c = (mid(v0, time) + mid(x[0], time + h)).scale(h / t);
+            v[(time / t) as usize % 2] = v[(time / t) as usize % 2] + c;
+        }
+        (v[0], v[1])
+    }
+
+    #[test]
+    fn the_one_cycle_response_matches_the_banks_own_response() {
+        // the controller's H against the bank's circuit integrated
+        // independently: its capacitive part is the first cycle's
+        // immediate answer, its envelope part the next cycle's growth
+        let d = design();
+        let (kh, _) = envelope(&d);
+        for (hk, k) in d.bank.harmonics().enumerate() {
+            let h = response(&d, kh[hk], k);
+            let (first, second) = simulated(&d, k);
+            let (cap, grow) = (first.im, (second - first).re);
+            eprintln!(
+                "k={k}: H {h:?}; first cycle {first:?}, growth {:?}",
+                second - first
+            );
+            assert!(
+                (cap / h.im - 1.0).abs() < TOL_H,
+                "k={k}: capacitive {cap:e} vs {:e}",
+                h.im
+            );
+            assert!(
+                (grow / h.re - 1.0).abs() < TOL_H,
+                "k={k}: envelope {grow:e} vs {:e}",
+                h.re
+            );
         }
     }
 

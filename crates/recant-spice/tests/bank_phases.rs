@@ -12,6 +12,7 @@ use recant_spice::bank::C_REF;
 use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_jobs::{Ctx, block_of};
 use recant_spice::bank_cosim_run::{self as run, COSIM_WAVES, Eta, clock_ratio, per_cycle_c};
+use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG};
 use recant_spice::bank_phases::{self as ph, Drivers, Eight};
 use recant_spice::clocks::TICKS;
 
@@ -39,7 +40,7 @@ fn print(cx: &Ctx, e: &Eight) {
         e.outcome.used()
     );
     eprintln!(
-        "| phase | copies / rest pF | real share | motional fJ | delivered / recovered fJ | net fJ | sustained − Δstored fJ | balance / motional | rail mean − Vdd/2 | worst wave | worst |amp| / |phase| ° |"
+        "| phase | copies / rest pF | real share | motional fJ | delivered / recovered fJ | net fJ | sustained − Δstored fJ | balance / motional | rail mean − Vdd/2 | worst wave | worst |amp| (k) / |phase| ° (k) |"
     );
     eprintln!("|---|---|---|---|---|---|---|---|---|---|---|");
     let sus = ph::sustained(&e.cycles);
@@ -47,12 +48,19 @@ fn print(cx: &Ctx, e: &Eight) {
         let n = c.len() as f64;
         let m = |f: &dyn Fn(&bc::CoCycle) -> f64| c.iter().map(f).sum::<f64>() / n;
         let res = m(&|x| x.res);
-        let worst = c.iter().flat_map(|y| bc::errors(d, &y.v));
-        let (a, p) = worst.fold((0.0f64, 0.0f64), |acc, x| {
-            (acc.0.max(x.1.abs()), acc.1.max(x.2.abs()))
-        });
+        // the worst amplitude and phase error over every harmonic, with the
+        // harmonic that has it
+        let errs: Vec<(usize, f64, f64)> = c.iter().flat_map(|y| bc::errors(d, &y.v)).collect();
+        let (ka, a) = errs
+            .iter()
+            .map(|x| (x.0, x.1.abs()))
+            .fold((0, 0.0f64), |m, x| if x.1 > m.1 { x } else { m });
+        let (kp, p) = errs
+            .iter()
+            .map(|x| (x.0, x.2.abs()))
+            .fold((0, 0.0f64), |m, x| if x.1 > m.1 { x } else { m });
         eprintln!(
-            "| φ{} | {} / {:.3} | {:.3} | {:.4} | {:.4} / {:.4} | {:+.4} | {:+.4} | {:+.2e} | {:+.5} | {:.5} | {:.4} / {:.3} |",
+            "| φ{} | {} / {:.3} | {:.3} | {:.4} | {:.4} / {:.4} | {:+.4} | {:+.4} | {:+.2e} | {:+.5} | {:.5} | {:.4} (k={}) / {:.3} (k={}) |",
             r.ph,
             r.split.replicas,
             r.split.rest.c * 1e12,
@@ -68,9 +76,61 @@ fn print(cx: &Ctx, e: &Eight) {
                 .fold(0.0, |a: f64, x| if x.abs() > a.abs() { x } else { a }),
             c.iter().map(|y| y.wave).fold(0.0, f64::max),
             a,
-            p
+            ka,
+            p,
+            kp
         );
     }
+}
+
+/// The worst values over every phase of `e` (value, phase, harmonic):
+/// amplitude error, phase error, rail mean from `Vdd/2`, wave error; and
+/// the phases out of #18's margins (any harmonic over 2% or 2°).
+fn summary(cx: &Ctx, e: &Eight) {
+    let d = &cx.design;
+    let mut amp = (0.0f64, 0, 0);
+    let mut deg = (0.0f64, 0, 0);
+    let mut mean = (0.0f64, 0);
+    let mut wave = (0.0f64, 0);
+    let mut out = Vec::new();
+    for (r, c) in e.rails.iter().zip(&e.cycles) {
+        let mut bad = false;
+        for y in c {
+            for (k, a, p) in bc::errors(d, &y.v) {
+                if a.abs() > amp.0 {
+                    amp = (a.abs(), r.ph, k);
+                }
+                if p.abs() > deg.0 {
+                    deg = (p.abs(), r.ph, k);
+                }
+                bad |= a.abs() > AMP_MARGIN || p.abs() > PHASE_MARGIN_DEG;
+            }
+            let m = (y.v[0].re / d.pick.vdd - 0.5).abs();
+            if m > mean.0 {
+                mean = (m, r.ph);
+            }
+            if y.wave > wave.0 {
+                wave = (y.wave, r.ph);
+            }
+        }
+        if bad {
+            out.push(format!("φ{}", r.ph));
+        }
+    }
+    eprintln!(
+        "    worst over the phases: amplitude {:.4} (φ{}, k={}), phase {:.3}° (φ{}, k={}), rail mean {:.5} of Vdd (φ{}), wave {:.5} (φ{}); out of #18's margins: {}",
+        amp.0,
+        amp.1,
+        amp.2,
+        deg.0,
+        deg.1,
+        deg.2,
+        mean.0,
+        mean.1,
+        wave.0,
+        wave.1,
+        out.join(" ")
+    );
 }
 
 #[test]
@@ -92,6 +152,7 @@ fn eight_banked_phases_carry_the_real_block() {
         let d = &cx.design;
         for e in &runs {
             print(&cx, e);
+            summary(&cx, e);
             let eta = |dr: Drivers| ph::of_rails(d, &e.cycles, dr);
             let (each, back, shared) = (
                 eta(Drivers::Each),

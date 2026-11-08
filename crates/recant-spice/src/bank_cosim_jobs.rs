@@ -201,26 +201,14 @@ pub(crate) fn cosim_job<'a>(
             let built = chain.build(pair, Some(w));
             let mut v = cr::vectors(&chain, t, &built.taps);
             extend_new(&mut v, cols);
-            let title = format!("bank co-sim, {}", p.name());
-            let once = |tmax: f64| {
-                let r = Run {
-                    title: &title,
-                    temp: b.setup.temp,
-                    vdd: t.vdd,
-                    tstop: n as f64 * t.cycle(),
-                    tmax,
-                };
-                steered(b.tools(), &r, &body, (&steer.0, &steer.1), &v)
+            let r = Run {
+                title: &format!("bank co-sim, {}", p.name()),
+                temp: b.setup.temp,
+                vdd: t.vdd,
+                tstop: n as f64 * t.cycle(),
+                tmax: cr::tmax(t).min(t.cycle() / bc::STEPS as f64),
             };
-            // as `transient`: one retry at half the step after "timestep
-            // too small"
-            let tmax = cr::tmax(t).min(t.cycle() / bc::STEPS as f64);
-            let (mut tab, out) = match once(tmax) {
-                Err(e) if e.contains("Timestep too small") => {
-                    once(0.5 * tmax).map_err(|e2| format!("{e2}\n(after a first failure: {e})"))?
-                }
-                r => r?,
-            };
+            let (mut tab, out) = steered(b.tools(), &r, &body, (&steer.0, &steer.1), &v)?;
             for ph in phs {
                 bank_loop::record(&out, d, ph, &mut tab)?;
             }

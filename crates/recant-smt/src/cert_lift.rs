@@ -171,12 +171,10 @@ pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, L
     }
     let premises = s.clone();
     // a run past a stated unrolling has no LLVM result here: it fails
-    let mut goal = vec![
-        run.ok.clone(),
-        not(&llvm.beyond),
-        not(&llvm.panic),
-        not(&llvm.oob),
-    ];
+    let mut goal = vec![run.ok.clone(), not(&llvm.beyond), not(&llvm.panic)];
+    if tables.is_some() {
+        goal.push(not(&llvm.oob));
+    }
     if let Some(m) = &run.mem {
         goal.push(eq(m, &data));
     }

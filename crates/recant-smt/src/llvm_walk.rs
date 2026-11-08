@@ -91,7 +91,12 @@ pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmErr
     }
     let beyond = s.define("beyond", Sort::Bool, &or(&w.beyond));
     let panic = s.define("panic", Sort::Bool, &or(&w.panics));
-    let oob = s.define("oob", Sort::Bool, &or(&w.oob));
+    // defined only with a run-time load, so every other query's text is
+    // as before
+    let oob = match w.oob.is_empty() {
+        true => "false".to_string(),
+        false => s.define("oob", Sort::Bool, &or(&w.oob)),
+    };
     Ok(Reading {
         params,
         rets,

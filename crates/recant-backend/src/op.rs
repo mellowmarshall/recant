@@ -9,6 +9,7 @@ use crate::rules::Inst;
 use recant_emu::asm::assemble;
 use recant_emu::encoding::decode;
 use recant_emu::isa::{Instr, Reg};
+use recant_mir::ir::{FlagOp, MemOp};
 use std::fmt;
 
 /// One straight-line operation: one rule instance ([`Op::inst`]). Spilling
@@ -60,6 +61,29 @@ pub enum Op<R = Reg> {
     /// `EXCH d, [a]`: exchange `d` and the data word at the address in
     /// `a` (a spill or reload, [`crate::spill`]).
     Exch(R, R),
+    /// `MXOR d, [a]`: the program's `d ^= m[a]`, `a` proven below `msize`.
+    Mxor(R, R),
+    /// The program's `d <=> m[a]` or `d ^= m[a]` behind the bounds guard
+    /// against `k` = `msize`, with the temporaries `t` and `m` (0 before
+    /// and after): rules `exch-guarded`, `mxor-guarded`.
+    Guarded {
+        /// `EXCH` or `MXOR`.
+        op: MemOp,
+        /// The register exchanged or changed.
+        d: R,
+        /// The address.
+        a: R,
+        /// The guard's compare temporary.
+        t: R,
+        /// The temporary that holds `msize`.
+        m: R,
+        /// `msize`.
+        k: u16,
+    },
+    /// R-MIR's `Flag` instruction on `d`: `PARK`, `PARKZ`, `WAKE` or
+    /// `WAKEZ`, or `BURN d; BURN w` with `w` a zero temporary (`burn`; an
+    /// `Unburn` has no rule).
+    Flag(FlagOp, R, R),
     /// `d ^= k << 16`: `ROTL d, 16; XORI d, k; ROTR d, 16`.
     XorHi(R, u16),
     /// `d ^= !a`, with the temporary `w` (0 before and after).
@@ -91,6 +115,7 @@ impl<R: Copy> Op<R> {
             Op::Addi(d, k) => vec![Op::Addi(d, -k)],
             Op::Mac(d, a, b) => vec![Op::Neg(d), Op::Mac(d, a, b), Op::Neg(d)],
             Op::Rot { d, left, sh } => vec![Op::Rot { d, left: !left, sh }],
+            Op::Flag(op, d, w) => vec![Op::Flag(recant_mir::invert::flag(op), d, w)],
             Op::RotV { d, a, m, c, left } => vec![Op::RotV {
                 d,
                 a,
@@ -107,6 +132,8 @@ impl<R: Copy> Op<R> {
             | Op::Shift { .. }
             | Op::Swap(..)
             | Op::Exch(..)
+            | Op::Mxor(..)
+            | Op::Guarded { .. }
             | Op::XorHi(..)
             | Op::Not(..) => vec![self],
         }
@@ -118,9 +145,17 @@ impl<R: Copy> Op<R> {
             Op::Neg(d) | Op::Addi(d, _) | Op::Xori(d, _) | Op::XorHi(d, _) | Op::Rot { d, .. } => {
                 vec![d]
             }
-            Op::Add(d, s) | Op::Sub(d, s) | Op::Xor(d, s) | Op::Swap(d, s) | Op::Exch(d, s) => {
+            Op::Add(d, s)
+            | Op::Sub(d, s)
+            | Op::Xor(d, s)
+            | Op::Swap(d, s)
+            | Op::Exch(d, s)
+            | Op::Mxor(d, s) => {
                 vec![d, s]
             }
+            Op::Guarded { d, a, t, m, .. } => vec![d, a, t, m],
+            Op::Flag(FlagOp::Burn, d, w) => vec![d, w],
+            Op::Flag(_, d, _) => vec![d],
             Op::Shift { d, a, .. } => vec![d, a],
             Op::RotV { d, a, m, c, .. } => vec![d, a, m, c],
             Op::Andx(d, a, b)
@@ -161,6 +196,16 @@ impl<R: Copy> Op<R> {
             Op::Rot { d, left, sh } => Op::Rot { d: f(d), left, sh },
             Op::Swap(a, b) => Op::Swap(f(a), f(b)),
             Op::Exch(d, a) => Op::Exch(f(d), f(a)),
+            Op::Mxor(d, a) => Op::Mxor(f(d), f(a)),
+            Op::Guarded { op, d, a, t, m, k } => Op::Guarded {
+                op,
+                d: f(d),
+                a: f(a),
+                t: f(t),
+                m: f(m),
+                k,
+            },
+            Op::Flag(op, d, w) => Op::Flag(op, f(d), f(w)),
             Op::XorHi(d, k) => Op::XorHi(f(d), k),
             Op::Not(d, a, w) => Op::Not(f(d), f(a), f(w)),
             Op::RotV { d, a, m, c, left } => Op::RotV {
@@ -196,6 +241,12 @@ impl Op {
             Op::Rot { sh, .. } => ("rotr", sh),
             Op::Swap(..) => ("swap", 0),
             Op::Exch(..) => ("exch", 0),
+            Op::Mxor(..) => ("mxor", 0),
+            Op::Guarded {
+                op: MemOp::Exch, k, ..
+            } => ("exch-guarded", k.into()),
+            Op::Guarded { k, .. } => ("mxor-guarded", k.into()),
+            Op::Flag(op, ..) => (flag_rule(op), 0),
             Op::Not(..) => ("not", 0),
             Op::RotV { left: true, .. } => ("rotlv", 0),
             Op::RotV { .. } => ("rotrv", 0),
@@ -213,6 +264,20 @@ impl Op {
     pub fn instrs(self) -> Vec<Instr> {
         let p = assemble(&self.text()).expect("a rule's template assembles");
         p.machine.prog.iter().map(|w| decode(*w)).collect()
+    }
+}
+
+/// The rule of a `Flag` operation. `Unburn` has none: no PISA-T
+/// instruction stops a forward run with `THorizon`, so the backend
+/// refuses it before selection (crate README, Burn).
+fn flag_rule(op: FlagOp) -> &'static str {
+    match op {
+        FlagOp::Park { z: false } => "park",
+        FlagOp::Park { z: true } => "parkz",
+        FlagOp::Wake { z: false } => "wake",
+        FlagOp::Wake { z: true } => "wakez",
+        FlagOp::Burn => "burn",
+        FlagOp::Unburn => "unburn",
     }
 }
 

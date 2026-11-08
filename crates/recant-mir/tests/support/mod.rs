@@ -22,8 +22,8 @@ pub fn examples() -> Vec<Example> {
 }
 
 /// The examples of spec/lang/examples/memory: the data memory, park and
-/// burn statements, which R-MIR runs and the backend does not compile yet
-/// (#315).
+/// burn statements (#315), which R-MIR runs and the backend compiles
+/// (#329).
 #[allow(dead_code)]
 pub fn memory_examples() -> Vec<Example> {
     read("memory")

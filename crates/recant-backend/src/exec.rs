@@ -8,7 +8,23 @@ use recant_emu::isa::{Instr, Reg};
 use recant_emu::machine::{Dir, Machine, Res, Trap};
 use recant_emu::step::run_code;
 use recant_emu::trace::step_pc;
+use recant_mir::interp::Stop;
 use std::collections::HashSet;
+
+/// The core stop a PISA-T trap of a compiled program stands for (crate
+/// README, Stops): `TPark` is `SParked`, `TNull` `SNull`, `TMem` `SMem`
+/// (the bounds guard's trap stub, or the stack past its end) and
+/// `THorizon` `SHorizon`. `TCome` on the condition register is `SAssert`
+/// ([`Outcome::Assert`]); any other trap stands for no stop.
+pub fn core_stop(t: Trap) -> Option<Stop> {
+    match t {
+        Trap::TPark => Some(Stop::Parked),
+        Trap::TNull => Some(Stop::Null),
+        Trap::TMem => Some(Stop::Mem),
+        Trap::THorizon => Some(Stop::Horizon),
+        _ => None,
+    }
+}
 
 /// How an emulator run of a compiled program ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,8 +43,8 @@ pub enum Outcome {
     /// jump that the inverse program has as its entry). The machine is as
     /// it was before the step.
     Assert(Machine),
-    /// It stopped with another trap (`TMem`: the call stack passed the data
-    /// memory; anything else is a compiler bug).
+    /// It stopped with another trap: one of [`core_stop`]'s (`TMem` also
+    /// when the call stack passed the data memory), or a compiler bug.
     Trap(Trap, Machine),
     /// It did not stop within the step limit.
     Limit,
@@ -37,16 +53,23 @@ pub enum Outcome {
 impl Compiled {
     /// The machine that runs `main` in direction `dir` on `store`: forward
     /// from program index 0, backward from `main`'s `HALT`. The store is
-    /// in its homes (a register, or a frame word); every other register and
-    /// data word is 0.
+    /// R-MIR's flat words (`recant_mir::interp::run`): the variables, in
+    /// their homes (a register, or a frame word), then the program's data
+    /// memory, in words 0 .. `msize`; every other register and data word
+    /// is 0.
     pub fn load(&self, store: &[u32], dir: Dir) -> Machine {
         let p = &self.program;
         let mut m = p.machine.clone();
-        for (i, w) in store.iter().enumerate().take(self.layout.vars()) {
+        let n = self.layout.vars();
+        for (i, w) in store.iter().enumerate().take(n) {
             match self.layout.home(i) {
                 Home::Reg(r) => m.set_reg(r, *w),
                 Home::Word(a) => m.mem[a as usize] = *w,
             }
+        }
+        let msize = self.layout.msize() as usize;
+        for (a, w) in store.iter().skip(n).take(msize).enumerate() {
+            m.mem[a] = *w;
         }
         m.dir = dir;
         m.pc = match dir {
@@ -56,18 +79,22 @@ impl Compiled {
         m
     }
 
-    /// The store the variables' homes in `m` hold.
+    /// The flat store `m` holds: the variables' homes, then the program's
+    /// data memory.
     pub fn store(&self, m: &Machine) -> Vec<u32> {
+        let word = |a: u32| m.mem.get(a as usize).copied().unwrap_or(0);
         (0..self.layout.vars())
             .map(|i| match self.layout.home(i) {
                 Home::Reg(r) => m.reg(r),
-                Home::Word(a) => m.mem.get(a as usize).copied().unwrap_or(0),
+                Home::Word(a) => word(a),
             })
+            .chain((0..self.layout.msize()).map(word))
             .collect()
     }
 
-    /// Is every register and data word other than the variables' homes 0,
-    /// and BR?
+    /// Is every register and data word other than the variables' homes and
+    /// the program's memory 0, and BR, and the park flag of every register
+    /// but the variables'?
     pub fn clean(&self, m: &Machine) -> bool {
         let homes: HashSet<Home> = (0..self.layout.vars())
             .map(|i| self.layout.home(i))
@@ -78,12 +105,31 @@ impl Compiled {
             .enumerate()
             .skip(1)
             .all(|(r, w)| *w == 0 || homes.contains(&Home::Reg(Reg::from_bits(r as u32))));
+        let msize = self.layout.msize() as usize;
         let words = m
             .mem
             .iter()
             .enumerate()
+            .skip(msize)
             .all(|(a, w)| *w == 0 || homes.contains(&Home::Word(a as u32)));
-        regs && words && m.br == 0
+        let home = |r: usize| homes.contains(&Home::Reg(Reg::from_bits(r as u32)));
+        let flags = m.park.iter().enumerate().all(|(r, f)| *f == 0 || home(r));
+        regs && words && flags && m.br == 0
+    }
+
+    /// The park flag of each variable's home in `m`, as R-MIR's
+    /// (`recant_mir::interp::State::parks`): `None` live, `Some(false)` at
+    /// the peak, `Some(true)` NullZero (a frame variable is never parked).
+    pub fn parks(&self, m: &Machine) -> Vec<Option<bool>> {
+        (0..self.layout.vars())
+            .map(|i| match self.layout.home(i) {
+                Home::Reg(r) => match m.park_flag(r) {
+                    0 => None,
+                    f => Some(f == recant_emu::machine::NULL_ZERO),
+                },
+                Home::Word(_) => None,
+            })
+            .collect()
     }
 
     /// Run `m` for at most `limit` steps and read the outcome.

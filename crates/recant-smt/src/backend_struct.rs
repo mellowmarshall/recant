@@ -145,6 +145,9 @@ pub fn check(c: &Checked, p: &Compiled) -> Result<Report, String> {
 /// Check `p`, compiled from `c`, against `steps` (the program's own, or
 /// a changed copy: a near miss).
 pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, String> {
+    if p.uses_memory() {
+        return Err(recant_backend::MEMORY_REFUSED.into());
+    }
     let m = c.module();
     if m.vars.len() != p.layout.vars() {
         return Err("the module and the program have different variables".into());
@@ -465,6 +468,9 @@ impl<'a> Check<'a> {
                     return Err("swap: r0".into());
                 }
                 st.regs.swap(d, n[1]);
+            }
+            Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_) => {
+                return Err(format!("{}: {}", i.rule, recant_backend::MEMORY_REFUSED));
             }
             Meaning::Exch => {
                 let frame = self.p.layout.frame();

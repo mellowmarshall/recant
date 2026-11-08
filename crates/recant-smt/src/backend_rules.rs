@@ -77,6 +77,13 @@ pub fn lemma(i: &Inst) -> Result<Certificate, String> {
 /// The lemma of instance `i` under rule `r`: its code and its meaning
 /// (the table's rule, or a wrong one: a near miss).
 pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
+    if r.meaning.is_memory() {
+        return Err(format!(
+            "rule {}: {}",
+            r.name,
+            recant_backend::MEMORY_REFUSED
+        ));
+    }
     // a general rule's immediate, and `exch`'s address, is free
     // (crate::backend_consts)
     let holes = holes(r, i)?;
@@ -187,6 +194,13 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
         Meaning::Swap => {
             want[at(0)] = start[at(1)].term();
             want[at(1)] = start[at(0)].term();
+        }
+        Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_) => {
+            return Err(format!(
+                "rule {}: {}",
+                r.name,
+                recant_backend::MEMORY_REFUSED
+            ));
         }
         Meaning::Exch => {
             // the address register: offset 1 above the base

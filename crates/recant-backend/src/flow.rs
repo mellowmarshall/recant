@@ -48,6 +48,7 @@ use recant_mir::ir::{Block, Instr, Label, Link, Proc, Value};
 use std::borrow::Cow;
 use std::collections::HashMap;
 mod link;
+pub mod mem;
 mod out;
 mod stmt;
 
@@ -385,12 +386,8 @@ impl<'a> ProcCode<'a> {
                 self.calls_out.push(labels);
                 self.slots.clone_from(results);
             }
-            Instr::Mem { .. } | Instr::Flag { .. } => {
-                return Err(Error::Unsupported {
-                    proc: self.prefix.clone(),
-                    what: recant_mir::print::instr_word(i),
-                });
-            }
+            Instr::Mem { op, dst, src, addr } => self.mem(j, *op, (*dst, *src), addr)?,
+            Instr::Flag { op, dst, src } => self.flag(j, *op, (*dst, *src))?,
         }
         Ok(())
     }

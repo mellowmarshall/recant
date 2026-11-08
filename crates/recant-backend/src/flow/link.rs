@@ -110,7 +110,13 @@ impl<'a> ProcCode<'a> {
         };
         let vals = f.values.clone();
         let reg = move |v: Value| V::Var(vals.iter().position(|w| *w == v).unwrap_or(0));
-        self.select(&reg, |s| s.xor_into(V::Cond, &x))
+        let parks = self.layout.parks();
+        self.select(&reg, |s| {
+            if parks {
+                s.names(None, &x);
+            }
+            s.xor_into(V::Cond, &x)
+        })
     }
 
     pub(super) fn head(&mut self, head: &Link) -> Result<(), Error> {

@@ -62,10 +62,16 @@ macro_rules! backend_back_claim {
     };
 }
 
-/// The image of a compiled program. Its machine must be the one the
-/// encoding models: 32 registers and park flags, the registers, the flags
+/// The image of a compiled program. A program that uses the data memory
+/// or park flags is refused ([`recant_backend::MEMORY_REFUSED`]). Its
+/// machine must be the one the encoding models: 32 registers and park flags, the registers, the flags
 /// and the data memory 0, no input or output, PC 0, BR 0, forward.
 pub fn image(p: &Compiled) -> Result<Image<'_>, BackendError> {
+    if p.uses_memory() {
+        return Err(BackendError::Mismatch(
+            recant_backend::MEMORY_REFUSED.into(),
+        ));
+    }
     let m = &p.program.machine;
     let modelled = m.regs.len() == 32
         && m.park.len() == 32
@@ -172,6 +178,7 @@ fn halted<'a>(p: &Compiled, stops: &'a [Stop]) -> Vec<&'a Stop> {
 #[doc = backend_claim!()]
 /// The premise, which must be `sat`, is that the R-MIR run can end.
 pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
+    image(p)?;
     if c.module().vars.len() != p.layout.vars() {
         return Err(BackendError::Mismatch(format!(
             "{name}: {} variables in R-MIR, {} in the program",

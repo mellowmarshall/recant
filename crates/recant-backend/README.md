@@ -1,11 +1,15 @@
-# recant-backend: R-MIR to PISA-T v0.1, slices 1 and 2
+# recant-backend: R-MIR to PISA-T v0.1, slices 1 and 2 and the data memory
 
 The first code generator of Recant (issues #115 and #141, part of #30). It compiles a
 checked R-MIR module (`crates/recant-mir`) to PISA-T v0.1 assembly text
 (`spec/isa/README.md`) that `recant_emu::asm` accepts, and runs it on the
 emulator. Slice 1 covers the v0 constructs: updates with every operator,
 swap, `if`/`fi`, `from`/`until` loops, `call`, `uncall` and procedures.
-Slice 2 spills what does not fit in registers to data memory.
+Slice 2 spills what does not fit in registers to data memory. The
+memory slice (#329, part of #315) compiles the data memory, park and burn
+statements (`x <=> m[e]`, `x ^= m[e]`, `park`, `parkz`, `wake`, `wakez`,
+`burn`) with the program's memory size `msize` as a compile parameter
+(`compile_mem`; `compile` is `msize` 0).
 This file is the crate's documentation (the crate root includes it).
 
 | Module | Role |
@@ -14,10 +18,10 @@ This file is the crate's documentation (the crate root includes it).
 | `select` | Instruction selection for updates and expressions |
 | `spill` | Register assignment of straight-line code, with reversible spilling |
 | `op` | Straight-line operations and their static inverses |
-| `flow` | Block layout, branch/come-from pairs, calls |
+| `flow` | Block layout, branch/come-from pairs, calls; `flow::mem` the memory and park-flag statements |
 | `far` | Long branches: the far forms of the `BNZ` and `CBNZ` pairs |
 | `long` | Long calls, and the fixpoint that chooses the far labels and long calls |
-| `exec` | Running a compiled program on the emulator, and its outcome |
+| `exec` | Running a compiled program on the emulator, its outcome, and the core stop of each trap (`exec::core_stop`) |
 | `size` | A compiled program's instruction count by target and block, recounted when one procedure changes (the optimizer's cost, #185) |
 | `emitted` | The emitted code of a procedure or a block, and the parts the far fixpoint and the program checks read |
 
@@ -39,7 +43,8 @@ of its store position, an update keeps it, a swap is one `SWAP`.
   `regs::MAX_RESIDENT` (21) variables in r1..r21, the condition register
   r22, the pool r23..r28, and r29 the address register (fewer variables:
   the same roles from r(n + 1)). The other variables live in the frame,
-  data words 1 ..= n − 21, in store order; the temporary slots follow.
+  data words B + 1 ..= B + n − 21 (B = `msize`, 0 with no memory), in
+  store order; the temporary slots follow.
   `main` starts with `ADDI r30, F` and ends with `ADDI r30, -F` before its
   `HALT` (F the frame's words), so the stack lies above the frame and holds
   as many calls as without one. The data memory is `regs::DATA_WORDS` + F
@@ -260,6 +265,92 @@ link in the next stack slot after its entry (`ADDI r30, 1; EXCH r31,
 data memory has `regs::DATA_WORDS` words; a recursion deeper than that
 stops with `TMem`.
 
+## The data memory
+
+`compile_mem(c, msize)` compiles for a core data memory of `msize` words
+(core R-MEM: addresses 0 .. `msize`), held in PISA-T data words 0 ..
+`msize`. Word `msize`, the frame, its temporary slots and the stack lie at
+or above `msize` (`regs::Layout::with_memory`): `main` starts with `ADDI
+r30, msize + F` and ends with `ADDI r30, -(msize + F)` whenever that is
+not 0, so the stack starts past both. No address below `msize` reaches
+them. `msize` plus the frame is at most `regs::MAX_BASE` (32767, the
+16-bit stack start), else `Error::TooMuchMemory`. A run's flat store
+(`recant_mir::interp::run`: the variables, then the memory) is what
+`Compiled::load` loads and `Compiled::store` reads.
+
+| Statement | Code (rule) |
+|---|---|
+| `x <=> m[e]`, `x ^= m[e]`, `e` a literal below `msize` | `EXCH x, [ra]`, `MXOR x, [ra]` (`exch`, `mxor`), `ra` the literal built in a zero temporary |
+| `x <=> m[e]`, `x ^= m[e]`, any other `e` | the guarded access (`exch-guarded`, `mxor-guarded`), `ra` the register of `e` when `e` is a variable, else a temporary computed before and uncomputed after |
+| `park x`, `parkz x`, `wake x`, `wakez x` | `PARK x`, `PARKZ x`, `WAKE x`, `WAKEZ x` |
+| `burn x` | `BURN x; BURN w`, `w` a zero temporary (Burn below) |
+
+**The bounds guard.** With `t` and `m` zero temporaries (the selection's
+next two, `select::Sel::mem`):
+
+```text
+    XORI m, msize
+    SLTUX t, ra, m      ; t = 1 when ra <u msize
+    BNZ t, 4            ; in bounds: over the trap stub
+    ADDI t, -1          ; trap stub: t = 0xFFFFFFFF
+    EXCH x, [t]         ;   TPark if x is parked, else TMem
+    ADDI t, 1
+    CBNZ t, 4
+    EXCH x, [ra]        ; the access (MXOR for x ^= m[e])
+    BNZ t, 4            ; the second trap stub, the same five lines
+    ADDI t, -1
+    EXCH x, [t]
+    ADDI t, 1
+    CBNZ t, 4
+    SLTUX t, ra, m      ; t = 0 again
+    XORI m, msize
+```
+
+This is the core README's trap-stub form (`SLTUX t, a, rm`, a branch to a
+trap stub when `t` is 0, `SLTUX t, a, rm` again to clear `t`), with what
+PISA-T needs around it. PISA-T has no branch on zero, so the `BNZ` on
+`t` = 1 jumps over the stub and control falls into it when `t` is 0. The
+stub enters with `t` = 0 from either side and makes `t` 0xFFFFFFFF, past
+the end of every data memory the backend makes, so its `EXCH` stops in
+both directions: first the operand check (`TPark` when `x` is parked, the
+core's `SParked` before `SMem`), then `TMem`. A backward run meets the code
+in reverse, so the access comes before the first stub; the second stub
+is the backward run's check before the access. Every path is a branch and
+its come-from with one offset, as the rotation by a variable is
+(`rotlv`), and the stub template is the `trap_stub!` macro of `rules`, so
+spill moves never come inside. It is 15 instructions with the access.
+
+**When it is left out** (`flow::mem::proven`): when `e` is a literal below
+`msize`. Every run then addresses the same word, inside the memory, so
+the guard could never stop. Every other address is guarded, however it is
+computed (`x <=> m[a & 3]` too). A branch-free guard is not used: the one
+proposed on #315 was unsound for addresses near 2^32.
+
+## Park and burn
+
+A park flag is a register's (PISA-T): a variable that is parked or woken
+must be in a register. A module that parks or wakes a variable in the
+frame is refused (`Error::Unsupported`); a burn of a frame variable
+compiles (`BURN` on its pool register, which goes back to its word as 0).
+
+**Parked variables.** In a module that parks or wakes
+(`regs::Layout::parks`), each statement's and condition's code names every
+variable it reads or writes: PISA-T traps (`TPark`) only on an
+instruction that names a parked register, and the core stops (`SParked`)
+on any statement or condition that reads or writes one. Code that would
+not name a variable (`x += 0`, `x ^= y << 32`, an address `y >> 40`)
+starts with `XORI v, 0` for it (`select`, Parked variables). A call names
+no variable, as the core's call reads no park flag; the callee's code
+traps where the core stops.
+
+**Burn.** `burn x` is `BURN x; BURN w` with `w` a zero temporary.
+Forward, `BURN w` changes nothing (`w` is 0 before and after). Backward,
+it is the first horizon the run meets, so a backward run stops there with
+`THorizon`, the core's `SHorizon` for the inverse of `burn`, whatever `x`'s
+flag (double-fault (b), Stops). The inverse of `burn` (`Unburn`, in the
+statically inverted code of an `uncall` of a procedure that burns) is
+refused: no PISA-T instruction stops a forward run with `THorizon`.
+
 ## Stops: fuel, budget and assertions
 
 PISA-T has no fuel and no iteration budget. A compiled program is
@@ -289,6 +380,29 @@ core.bend's `exec` with unbounded fuel and budget:
   limit; a recursion that never ends stops with `TMem` when the stack
   passes the data memory).
 - **`SCheck`** cannot happen on a checked module (core law L3).
+- **The memory and park stops**, each the trap `exec::core_stop` maps
+  it to, in both directions (`tests/memory`):
+
+  | Core stop | Emulator, forward | Emulator, backward |
+  |---|---|---|
+  | `SMem` | `TMem` on the guard's trap stub (the first stub) | `TMem` on the second stub |
+  | `SParked` | `TPark` on the first instruction that names the parked register (an `XORI v, 0`, the access, the stub's `EXCH`, a `WAKE` in the other mode) | the same, in the code run backward (`PARK`/`PARKZ` run backward wake) |
+  | `SNull` | `TNull` on `PARKZ` or `WAKEZ` of a nonzero register | `TNull` on `WAKEZ` or `PARKZ` run backward |
+  | `SHorizon` | none: the inverse of `burn` is refused in forward code | `THorizon` on the burn's `BURN w` |
+
+  The stop is the same; the machine at it is as before the trapping
+  step, which may be inside the statement's code (a sum `x += y + z`
+  with `z` parked traps on `ADD x, z` after `ADD x, y`). The back run from
+  the trap retraces to the start, or to a horizon the run passed. A
+  recursion past the stack is `TMem` too (Finished runs).
+- **Double-fault (b).** The core's inverse of `burn x` stops with
+  `SHorizon` without reading `x`'s flag; PISA-T's backward `BURN x`
+  checks the flag first (`TPark`). The backend makes the core's stop: the
+  backward run meets `BURN w` (never parked) before `BURN x` (Burn). This
+  costs one instruction per burn and no erasure (`w` is 0), and keeps the
+  stop table exact, which a hardware difference would not.
+- **Double-fault (a)** (aliasing and a parked operand) cannot happen in a
+  checked module (`wf`).
 
 ## Tests
 
@@ -330,6 +444,19 @@ counts; they bound them rather than restate them.
   calls, so main's callee saves its link on the stack above the frame; its
   run lines hold on the emulator like every example's, and it has backend
   certificates (crates/recant-smt).
+- `tests/memory`: every run line of `spec/lang/examples/memory` (11
+  procedures in 9 examples), compiled with its line's `msize`: R-MIR gives
+  the stated outcome, and the emulator gives R-MIR's (end words and park
+  flags, or the stop of the table above) from the start forward and
+  backward, and from each finished end back the other way, each run
+  retracing step for step. The stop table, one program per stop and
+  direction. The guard at addresses 0, 3, 4, 5, 2^31 − 1, 2^31, 2^32 − 5,
+  2^32 − 4 and 2^32 − 1 with `msize` 4, both ways; a literal below
+  `msize` unguarded, at `msize` guarded. Thirty variables with a memory of
+  8 words: the frame and the stack above `msize`, through a call and an
+  uncall. Double-fault (b). The parked variables code would not name. The
+  refusals (an `uncall` of a burning procedure, a park in the frame, a
+  memory past `regs::MAX_BASE`).
 - `tests/limits.rs`: 28 variables stay in registers, 29 spill and run as
   in R-MIR both ways; `regs::MAX_VARS` variables compile and run with the
   last in the frame's last word, one more is `TooManyVariables`; two
@@ -359,6 +486,15 @@ counts; they bound them rather than restate them.
   offset of a far label's instructions moved by one, either way, is
   caught on the emulator. The suite's `modexp16`
   (`crates/recant-lift`) is the first real program with far labels.
+
+## What is refused
+
+`Error::Unsupported` names what this backend does not compile: an
+`Unburn` in forward code (Burn), and a park or wake of a variable in the
+frame (Park and burn). The backend certificates of recant-smt refuse every
+program that uses the data memory or park flags (`Compiled::uses_memory`,
+`MEMORY_REFUSED`): they encode words alone; the certificates with memory
+are the next slice of #315.
 
 ## Open design points
 
@@ -396,3 +532,8 @@ The owner did not decide these. The choices below can be reversed.
    the far form (Long branches), and a call past it the long form (Long
    calls); a procedure's own exit offset is checked, not lengthened: a
    procedure longer than about 32 K instructions is `Error::TooFar`.
+10. **The bounds guard's cost.** Each guarded access builds `msize` in a
+   temporary and has two trap stubs (15 instructions with the access);
+   only a literal address below `msize` is proven. A register that holds
+   `msize` for the whole program, one shared stub per procedure, or a
+   range analysis would each cost less; none is proved yet.

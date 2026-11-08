@@ -28,8 +28,21 @@
 //! | `x rotl= k`, `x rotr= k` | `rotl`, `rotr` by k mod 32 (nothing for k mod 32 = 0) |
 //! | `x rotl= e`, `x rotr= e` | `rotlv`, `rotrv` (temporaries m and c) |
 //!
+//! | `x <=> m[e]`, `x ^= m[e]` | `exch`, `mxor` when `e` is a literal below `msize`; else `exch-guarded`, `mxor-guarded` (the bounds guard, temporaries t and m) |
+//! | `park x`, `parkz x`, `wake x`, `wakez x` | `park`, `parkz`, `wake`, `wakez` |
+//! | `burn x` | `burn` (`BURN x; BURN w`, w a zero temporary) |
+//!
 //! An operand that is not a variable is computed into a temporary first;
-//! any other `x += e` computes `e` into a temporary and adds it.
+//! any other `x += e` computes `e` into a temporary and adds it. A memory
+//! address is computed as an operand.
+//!
+//! **Parked variables.** In a module that parks or wakes
+//! ([`crate::regs::Layout::parks`]), a statement's or condition's code
+//! names every variable it reads or writes: PISA-T traps (`TPark`) only on
+//! an instruction that names a parked register, and the core stops
+//! (`SParked`) on a statement that reads or writes one. Code that would
+//! not name one (`x += 0`, `x ^= y << 32`) starts with `XORI v, 0` for each
+//! such variable `v` ([`Sel::names`]).
 //!
 //! Registers are named with [`V`]; temporaries are a stack whose depth
 //! names them. [`crate::spill::assign`] gives each name a PISA-T register.
@@ -49,7 +62,7 @@
 
 use crate::op::{Op, inverse};
 use crate::spill::V;
-use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
+use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, UpdateOp, Value};
 
 /// An `ADDI` immediate for `v`, if it fits with its negation.
 fn imm(v: u32) -> Option<i16> {
@@ -81,6 +94,8 @@ pub struct Sel<'a> {
     over: bool,
     reg: &'a dyn Fn(Value) -> V,
     out: Vec<Op<V>>,
+    /// The variables the code must name ([`Sel::names`]).
+    named: Vec<V>,
 }
 
 impl<'a> Sel<'a> {
@@ -92,7 +107,16 @@ impl<'a> Sel<'a> {
             over: false,
             reg,
             out: Vec::new(),
+            named: Vec::new(),
         }
+    }
+
+    /// The code must name `d` and every variable `e` reads (module doc,
+    /// Parked variables): [`Sel::finish`] puts `XORI v, 0` first for each
+    /// one it does not name.
+    pub fn names(&mut self, d: Option<V>, e: &Expr) {
+        self.named.extend(d);
+        e.each_value(&mut |v| self.named.push((self.reg)(v)));
     }
 
     /// The code: in [`Mode::Keep`] with the inverse of every operation that
@@ -100,6 +124,14 @@ impl<'a> Sel<'a> {
     /// the cap were live, the temporaries the code needs at that point
     /// (the cap + 1).
     pub fn finish(mut self) -> Result<Vec<Op<V>>, u32> {
+        let mut touch: Vec<Op<V>> = Vec::new();
+        for v in std::mem::take(&mut self.named) {
+            let named = |o: &Op<V>| o.regs().contains(&v);
+            if !self.out.iter().chain(&touch).any(named) {
+                touch.push(Op::Xori(v, 0));
+            }
+        }
+        self.out.splice(0..0, touch);
         match self.mode {
             Mode::Uncompute { cap } if self.over => Err(cap + 1),
             Mode::Uncompute { .. } => Ok(self.out),
@@ -310,6 +342,37 @@ impl<'a> Sel<'a> {
                 }
             }),
             _ => self.with_temp(|s, t| s.xor_into(t, e), add),
+        }
+    }
+
+    /// `d <=> m[e]` or `d ^= m[e]` (`op`), behind the bounds guard against
+    /// `msize` unless `guard` is `None` (the address is proven below it).
+    pub fn mem(&mut self, op: MemOp, d: V, e: &Expr, guard: Option<u16>) {
+        self.with1(e, |s, a| match guard {
+            Some(k) => {
+                let t = s.alloc();
+                let m = s.alloc();
+                s.push(Op::Guarded { op, d, a, t, m, k });
+                s.free();
+                s.free();
+            }
+            None => s.push(match op {
+                MemOp::Exch => Op::Exch(d, a),
+                MemOp::Xor => Op::Mxor(d, a),
+            }),
+        })
+    }
+
+    /// The `Flag` instruction `op` on `d` (a burn's second `BURN` on a
+    /// zero temporary).
+    pub fn flag(&mut self, op: FlagOp, d: V) {
+        let w = match op {
+            FlagOp::Burn => self.alloc(),
+            _ => V::Zero,
+        };
+        self.push(Op::Flag(op, d, w));
+        if op == FlagOp::Burn {
+            self.free();
         }
     }
 

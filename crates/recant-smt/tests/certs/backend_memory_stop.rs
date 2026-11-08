@@ -144,19 +144,19 @@ fn above_call(a: &str) -> String {
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn code_moved_below_a_backward_stop_is_refuted_by_the_backward_backend() {
     let below_park = |a: &str| swapped(a, "PARK r2", "ADDI r1, 1");
-    let cases: [(&str, &dyn Fn(&str) -> String, &str); 2] = [
+    let below_call = |a: &str| above_call(a);
+    for (src, edit, what) in [
         (
             "a b\nprocedure main\n  park b;\n  a += 1",
-            &below_park,
+            &below_park as &dyn Fn(&str) -> String,
             "below park b",
         ),
         (
             "a b\nprocedure f\n  park b\nprocedure main\n  call f;\n  a += 1",
-            &above_call,
+            &below_call,
             "below a call whose undoing stops",
         ),
-    ];
-    for (src, edit, what) in cases {
+    ] {
         let m = parsed(src);
         let c = wf::check(&m).expect("checked");
         let p = compile(&c).expect("compiles");

@@ -56,14 +56,14 @@ impl std::error::Error for BackendError {}
 /// park flags.
 macro_rules! backend_memory_claim {
     () => {
-        "For every store x and program memory m0 (its msize words), the PISA-T program run forward from the machine holding x in the variables' homes, m0 in data words 0 .. msize and every park flag live (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes, its end park flags in their home registers (every other flag live, and a variable in the frame live), its end memory in data words 0 .. msize and every other register and data word 0, when the R-MIR run (from x, m0, every flag live) ends; and when it stops, stops with the trap that stands for its stop: SAssert a TCome on a CBNZ on the condition register, SMem a TMem on a trap stub's EXCH (by position), SParked TPark, SNull TNull, SHorizon THorizon. No run reaches an access the encoding does not model."
+        "For every store x and program memory m0 (its msize words), the PISA-T program run forward from the machine holding x in the variables' homes, m0 in data words 0 .. msize and every park flag live (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes, its end park flags in their home registers (every other flag live, and a variable in the frame live), its end memory in data words 0 .. msize and every other register and data word 0, when the R-MIR run (from x, m0, every flag live) ends; and when it stops, stops with the trap that stands for its stop: SAssert a TCome on a CBNZ on the condition register, SMem a TMem on a trap stub's EXCH (by position), SParked TPark, SNull TNull, SHorizon THorizon. There it holds the state before the R-MIR run's stopping statement (in a callee, the callee's statement): each variable's word and flag in its register; a variable in the frame its word (where the statement swaps it out, its frame word, or that word 0 and the word in a pool register); and the program's memory. No run reaches an access the encoding does not model."
     };
 }
 
 /// The claim of [`backend_backward`].
 macro_rules! backend_backward_claim {
     () => {
-        "For every store x and program memory m0, the PISA-T program run backward from main's HALT (the index recant_backend::exec starts a backward run at) with x in the variables' homes, m0 in data words 0 .. msize and every flag live stops at the start (TPc before index 0) with BR 0, the R-MIR backward run's end store in the homes, its end flags in their home registers (every other flag live), its end memory in data words 0 .. msize and every other register and data word 0, when the R-MIR backward run of main (from x, m0, every flag live) ends; and when it stops, stops with the trap that stands for its stop: SAssert a TCome on a BNZ on the condition register, SMem a TMem on a trap stub's EXCH (by position), SParked TPark, SNull TNull, SHorizon THorizon. No run reaches an access the encoding does not model."
+        "For every store x and program memory m0, the PISA-T program run backward from main's HALT (the index recant_backend::exec starts a backward run at) with x in the variables' homes, m0 in data words 0 .. msize and every flag live stops at the start (TPc before index 0) with BR 0, the R-MIR backward run's end store in the homes, its end flags in their home registers (every other flag live), its end memory in data words 0 .. msize and every other register and data word 0, when the R-MIR backward run of main (from x, m0, every flag live) ends; and when it stops, stops with the trap that stands for its stop: SAssert a TCome on a BNZ on the condition register, SMem a TMem on a trap stub's EXCH (by position), SParked TPark, SNull TNull, SHorizon THorizon. There it holds the state before the R-MIR backward run's stopping statement (in a callee, the callee's statement): each variable's word and flag in its register; a variable in the frame its word (where the statement swaps it out, its frame word, or that word 0 and the word in a pool register); and the program's memory. No run reaches an access the encoding does not model."
     };
 }
 
@@ -71,7 +71,7 @@ macro_rules! backend_backward_claim {
 /// or park flags.
 macro_rules! backend_back_memory_claim {
     () => {
-        "For every store x and program memory m0, the PISA-T program run backward from wherever its forward run from x, m0 and every flag live stops either ends at the start (TPc before index 0) with the exact start machine: PC 0, BR 0, x in the variables' homes, m0 in data words 0 .. msize, every flag live, every other register and data word 0; or stops with THorizon (a backward step onto a BURN: the forward run burned)."
+        "For every store x and program memory m0, the PISA-T program run backward from wherever its forward run from x, m0 and every flag live stops either ends at the start (TPc before index 0) with the exact start machine: PC 0, BR 0, x in the variables' homes, m0 in data words 0 .. msize, every flag live, every other register and data word 0; or stops with THorizon at a burn statement's own BURN (a backward step onto it: the forward run burned)."
     };
 }
 

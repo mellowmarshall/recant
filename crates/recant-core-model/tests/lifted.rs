@@ -312,8 +312,36 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
 /// Baseline A's `crc32` runs the bitwise loop (eight steps per byte);
 /// this is the best RV32 code for crc32, which a Recant win must also be
 /// read against.
+///
+/// Its 643 instructions are the whole run: the byte loop
+/// ([`TABLE_LOOP_PER_BYTE`] × 52 = 520) and 123 of call, setup and emit.
+/// Recant's 3,120 are the byte step alone (60 × 52: the start value, the
+/// final inversion and the byte loop are the host's, `crc32_on_core`).
+/// So the whole-run code ratio, 4.85×, counts overhead on one side only;
+/// the loop-only ratio is 6.0×. Both are read ([`idle_stopped_rows`]).
 fn table_driven() -> Baseline {
     Baseline::crc32_table().expect("Baseline A's crc32_table row")
+}
+
+/// The table-driven crc32's byte loop in RV32 instructions per byte: `lbu
+/// xor zext.b slli add lw srli addi xor bne`, read from the firmware's
+/// disassembly (the #341 review). Baseline A's report gives class shares,
+/// not this count; it agrees with them: its 50 taken branches are the
+/// loop's back edges (8 + 42 for the inputs' 9 and 43 bytes).
+const TABLE_LOOP_PER_BYTE: f64 = 10.0;
+
+/// [`table_driven`]'s row cut to its byte loop: [`TABLE_LOOP_PER_BYTE`]
+/// instructions per byte at the run's mean energy and cycles per
+/// instruction (the loop's own share of the run's energy is not measured
+/// apart).
+fn table_loop(tb: &Baseline, bytes: f64) -> Baseline {
+    let k = TABLE_LOOP_PER_BYTE * bytes / tb.retired;
+    Baseline {
+        energy: tb.energy * k,
+        cycles: tb.cycles * k,
+        retired: tb.retired * k,
+        hz: tb.hz,
+    }
 }
 
 /// The lifted function `name` (its last path segment names the symbol)
@@ -382,7 +410,8 @@ fn crc32_report(what: &str, (l, c): (&Lifted, &Compiled)) -> (Events, Row, Row) 
         "{what}: {per_byte:.1} PISA-T instructions per byte ({}); against Baseline A as built \
          (bitwise, {a_per_byte:.1} RV32 per byte) {:.2}×; core energy per run {:?} J; \
          M as run {:?}, full barrel {:?}; against Baseline A's table-driven crc32 (measured, \
-         {t_per_byte:.2} RV32 per byte, {:.3} nJ per run) {:.2}×, M as run {:?}, full barrel {:?}",
+         {t_per_byte:.2} RV32 per byte, {:.3} nJ per run) {:.2}× (its byte loop alone, \
+         {TABLE_LOOP_PER_BYTE} per byte: {:.2}×), M as run {:?}, full barrel {:?}",
         classes.join(", "),
         per_byte / a_per_byte,
         row.run,
@@ -390,6 +419,7 @@ fn crc32_report(what: &str, (l, c): (&Lifted, &Compiled)) -> (Events, Row, Row) 
         barrel.m_run,
         tb.energy * 1e9,
         per_byte / t_per_byte,
+        per_byte / TABLE_LOOP_PER_BYTE,
         t_row.m_run,
         t_barrel.m_run,
     );
@@ -578,6 +608,46 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
             all.0, all.1, stopped.0, stopped.1, barrel.0, barrel.1,
         );
     }
+    // the loop only (#341 review): the run's overhead off the RV32 side
+    let lb = table_loop(&tb, bytes);
+    println!(
+        "\nagainst the table-driven byte loop alone ({} RV32 per byte, {} per run, at the run's mean energy \
+         per instruction): {:.2}× (whole run {:.2}×)\n\n\
+         | pick | η | M as run, clocked | M as run, idle stopped | M full barrel |\n|---|---|---|---|---|",
+        TABLE_LOOP_PER_BYTE,
+        lb.retired,
+        ev.retired as f64 / lb.retired,
+        ev.retired as f64 / tb.retired,
+    );
+    let mut looped = Vec::new();
+    for p in Prices::all(&t).expect("prices at every pick") {
+        for &eta in p.etas() {
+            let m = |h: Hold| w.row(&lb, &p, eta, Gating::Clocked, h).m_run;
+            let (all, stopped, barrel) = (
+                m(Hold::All),
+                m(Hold::Stopped),
+                w.full_barrel(&lb, &p, eta).m_run,
+            );
+            println!(
+                "| {} | {eta} | {:.3}–{:.3} | {:.3}–{:.3} | {:.3}–{:.3} |",
+                p.name, all.0, all.1, stopped.0, stopped.1, barrel.0, barrel.1,
+            );
+            // as run it loses on this basis too, at every pick and η
+            assert!(all.1 < 1.0 && stopped.1 < 1.0, "{all:?} {stopped:?}");
+            looped.push(barrel);
+        }
+    }
+    println!("pinned against the loop, full barrel: {looped:?}");
+    assert_eq!(looped.len(), LOOP_BARREL.len(), "{looped:?}");
+    for (x, want) in looped.iter().zip(LOOP_BARREL) {
+        assert!(near(*x, want), "{looped:?}");
+    }
+    // the full barrel's wins: the whole run's top η of each pick and
+    // stage2-1MHz η 0.9777; the loop's, the top η of each pick only
+    let wins = |m: &[(f64, f64)]| m.iter().map(|x| x.0 > 1.0).collect::<Vec<_>>();
+    let whole: Vec<(f64, f64)> = against.iter().map(|(_, _, x)| x.2).collect();
+    assert_eq!(wins(&whole), [false, false, true, false, true, true]);
+    assert_eq!(wins(&looped), [false, false, true, false, false, true]);
     let against: Vec<_> = against.into_iter().map(|(_, _, x)| x).collect();
     println!("pinned against the table: {against:?}");
     assert_eq!((tb.retired, tb.cycles), TABLE_RUN, "{tb:?}");
@@ -669,9 +739,9 @@ const STOPPED: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
 const TABLE_RUN: (f64, f64) = (643.0, 3387.0);
 
 /// crc32 as run (#338's step form) against Baseline A's table-driven
-/// crc32 (#341), by pick and η as [`STOPPED`]: M as run (clocked, every
-/// context held), M as run with the idle contexts stopped, and M with a
-/// full barrel, low and high.
+/// crc32 (#341), the whole run, by pick and η as [`STOPPED`]: M as run
+/// (clocked, every context held), M as run with the idle contexts
+/// stopped, and M with a full barrel, low and high.
 #[allow(clippy::type_complexity)]
 const AGAINST_TABLE: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
     // stage2-10MHz, η 0.9457
@@ -786,11 +856,12 @@ fn table_blocks_on_core((l, c): (&Lifted, &Compiled)) -> (Events, Bits, usize) {
     )
 }
 
-/// Recant with a table (#341's optional row): the lifter's table kernel
-/// on the core, per byte, against crc32 on the core in #338's step form
-/// and against Baseline A's measured table-driven crc32, per byte (its
-/// run's energy over its 52 bytes, so its call and loop overhead is
-/// spread over the bytes too), at the top η of the first pick.
+/// Recant with a table (#341's optional row): the lifter's table kernel,
+/// as lifted, without recant-opt, on the core, per byte, against crc32 on
+/// the core in #338's step form and against Baseline A's measured
+/// table-driven crc32, per byte (its run's energy over its 52 bytes, so
+/// its call and loop overhead is spread over the bytes too), at every
+/// pick and η.
 #[test]
 #[ignore = "tier2"]
 fn tier2_crc32_table_block_on_core_against_baseline_a() {
@@ -908,4 +979,22 @@ const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
         (0.456172, 0.479717),
         (0.776388, 0.807508),
     ),
+];
+
+/// crc32 as run (#338's step form) with a full barrel against the
+/// table-driven crc32's byte loop alone ([`table_loop`]), by pick and η
+/// as [`STOPPED`], low and high.
+const LOOP_BARREL: [(f64, f64); 6] = [
+    // stage2-10MHz, η 0.9457
+    (0.328816, 0.349428),
+    // stage2-10MHz, η 0.9779
+    (0.732116, 0.775263),
+    // stage2-10MHz, η 0.9858
+    (1.04725, 1.10592),
+    // stage2-1MHz, η 0.9631
+    (0.566292, 0.5956),
+    // stage2-1MHz, η 0.9777
+    (0.821431, 0.858836),
+    // stage2-1MHz, η 0.9847
+    (1.04776, 1.08976),
 ];

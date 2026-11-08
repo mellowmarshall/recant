@@ -116,9 +116,14 @@ pub fn table(reports: &[(String, String)], read_by: &str) -> Result<String, Stri
         names += &format!("# report {}: {name}\n", k + 1);
     }
     let flops = flops.ok_or("no report states the gated design's flop count")?;
+    // the command as run: `--read-by` shown when it was given
+    let reader = match read_by {
+        READ_BY => "",
+        _ => " --read-by WHO",
+    };
     let mut s = format!(
         "# Baseline A (issue #22): energy per workload, gated PicoRV32, ASAP7 TT, timed gate-level\n\
-         # activity, written by `recant-baseline energy-tsv OUT.tsv LABEL=REPORT.md...` from the tool's own\n\
+         # activity, written by `recant-baseline energy-tsv OUT.tsv{reader} LABEL=REPORT.md...` from the tool's own\n\
          # reports (the run directories and the report files are not kept; this table is the record).\n\
          # Do not edit: rerun the command. Columns: crates/recant-baseline/src/energy_tsv.rs.\n\
          # {read_by} reads this file.\n\
@@ -162,6 +167,10 @@ mod tests {
             "{t}"
         );
         assert!(
+            t.contains("`recant-baseline energy-tsv OUT.tsv LABEL=REPORT.md...`"),
+            "{t}"
+        );
+        assert!(
             t.contains("crc32\tmeasured\t10\t2\t2.0\t1.0\t0.03\t-\t1\n"),
             "{t}"
         );
@@ -179,6 +188,10 @@ mod tests {
               | Sequential | 1 | 1 | 1 | 1 | 9.5 |\n| Combinational | 1 | 1 | 1 | 1 | 1.25 |\n";
         let t = table(&[("a".into(), a)], "crates/x").unwrap();
         assert!(t.contains("\n# crates/x reads this file.\n"), "{t}");
+        assert!(
+            t.contains("`recant-baseline energy-tsv OUT.tsv --read-by WHO LABEL=REPORT.md...`"),
+            "{t}"
+        );
         assert!(
             t.contains("crc32\tmeasured\t10\t2\t2.0\t1.0\t0.03\t1.25\t1\n"),
             "{t}"

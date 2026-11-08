@@ -3,9 +3,9 @@
 //! (`crc32_table` and the bitwise `crc32`, as a check). That run's design
 //! is the main table's: the same flop count and clock, and its bitwise
 //! crc32 repeats the main table's cycles and instructions exactly. Its
-//! energy differs only by the change to the firmware image
-//! (`crc32_table`'s code and table move the other workloads' addresses):
-//! within [`IMAGE_SHIFT`].
+//! energy differs within [`IMAGE_SHIFT`], a difference attributed to the
+//! change to the firmware image (`crc32_table`'s code and table move the
+//! other workloads' addresses).
 
 use recant_energy::measured::Table;
 use recant_energy::{BASELINE_A_CRC32_TABLE_TSV, BASELINE_A_TSV};

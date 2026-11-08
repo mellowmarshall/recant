@@ -40,10 +40,13 @@ fn flow_matches_golden_and_reconciles() {
 /// pid's measured runs (#272) were made with the firmware the current
 /// source builds: the image each run loaded (the testbench's `IMAGE`
 /// hash) equals the image of a fresh build, and the results equal the
-/// golden values. A change to pid's code changes the image, so the
-/// measured figure no longer belongs to the source and this fails until
-/// pid is re-measured. Reads the work directory of a flow run
-/// (`RECANT_BASELINE_WORK`, as above) that ran pid at gate level.
+/// golden values. A change to any workload's code, or a new workload,
+/// changes the one image and moves every workload's addresses (#341's
+/// control run: the bitwise crc32's energy +0.12 % from the layout
+/// alone), so the measured figures no longer belong to the source and
+/// this fails until the suite is re-measured. Reads the work directory
+/// of a flow run (`RECANT_BASELINE_WORK`, as above) that ran pid at gate
+/// level.
 #[test]
 #[ignore = "needs the RV32IM Rust target and a Baseline A run of pid (scripts/baseline/setup.sh)"]
 fn pid_measured_on_the_current_firmware() {

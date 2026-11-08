@@ -39,23 +39,26 @@
 //! caller, and every function that shares an array, must agree on its
 //! width.
 //!
-//! **Run-time indexes (#361).** A `load i32` through `getelementptr
-//! [inbounds] [nuw] [4 x i8], ptr %t, i64 %k` straight from an array that
-//! the function never stores (a read-only parameter, or a constant global
-//! table, `crate::table`), where `%k` is `zext [nneg] iK %x to i64`. The
-//! lifter bounds `%x` on its form alone: below `2^K`, and at most `C`
-//! when `%x` is `and %y, C` or at most `(2^K - 1) >> C` when `%x` is
-//! `lshr %y, C` (the defining line read before the index); the load is
-//! refused by name unless that bound is below the array's length. The load
-//! is then the instruction [`Op::Load`]: the lifter emits `v ^= m[base +
-//! x]` (MXOR, the memory unchanged) into a fresh ancilla, and the uncompute
+//! **Run-time indexes (#361, #368).** A `load iN` through `getelementptr
+//! [inbounds] [nuw] T, ptr %q, i64 %k`, `%q` a pointer at a constant byte
+//! offset into an array that the function never stores (a read-only
+//! parameter, or a constant global table, `crate::table`), `T` a step of
+//! `N / 8` bytes (`i8`, `[2 x i8]`, `[4 x i8]`), where `%k` is `zext
+//! [nneg] iK %x to i64`. The lifter bounds `%x` on its form alone: below
+//! `2^K`, and at most `C` when `%x` is `and %y, C` or at most `(2^K - 1)
+//! >> C` when `%x` is `lshr %y, C` (the defining line read before the
+//! index); the load is refused by name unless the access is of the
+//! array's one width, aligned, and that bound is below the array's words
+//! left from the element `k` the pointer steps from. The load is then the
+//! instruction [`Op::Load`]: the lifter emits `v ^= m[base + k + x]`
+//! (MXOR, the memory unchanged) into a fresh ancilla, and the uncompute
 //! half's copy of it clears `v` again. The bound is the lifter's claim;
-//! the lift certificate proves it again on the checker's own reading
-//! (recant-smt `llvm_mem`), and the backend keeps its bounds guard on the
-//! access (its rule omits the guard only on a literal address). A `zext`
-//! or `sext` to `i64` used any other way, a `sext`, a store at a run-time
-//! index and a run-time index into an array the function stores are
-//! refused by name.
+//! the certificates prove it again on the checker's own reading
+//! (recant-smt `llvm_mem`, `lift_load`), and the backend keeps its bounds
+//! guard on the access (its rule omits the guard only on a literal
+//! address). A `zext` or `sext` to `i64` used any other way, a `sext`, a
+//! step that is not the load's width, a store at a run-time index and a
+//! run-time index into an array the function stores are refused by name.
 //!
 //! **Constant global arrays** (`crate::table`) are arrays too, after the
 //! parameters in the order the function first names them, each with its

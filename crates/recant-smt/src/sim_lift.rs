@@ -35,6 +35,14 @@
 //! copy of the header for that iteration, so the segments are one
 //! iteration long.
 //!
+//! **The data memory (#368).** For a function with a run-time load
+//! (`crate::llvm_mem`), every segment and block runs with the data memory
+//! [`crate::llvm_mem::DATA`] of the checker's `msize` (R-MIR's machine
+//! state: a segment may not stop at all, so no address reaches `msize`),
+//! under its tables' and narrow arrays' premises; each segment claims that
+//! no LLVM run reaches a run-time load out of its array (`oob`), and the
+//! lifted program may exchange no word with the memory ([`data_memory`]).
+//!
 //! **Preconditions**, each a named assertion: the LLVM function's
 //! (`pre_*branch_*`, `pre_*assume_*`, `pre_*divide_*`, parameters in their
 //! `range`), and

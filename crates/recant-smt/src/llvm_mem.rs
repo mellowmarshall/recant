@@ -40,16 +40,23 @@
 //! **Run-time indexes and tables (#361).** A constant global array
 //! ([`crate::llvm_table`]) is an array too, after the parameters in the
 //! order the function first names it, with its words ([`Array::init`]).
-//! A `load i32` through `getelementptr [inbounds] [nuw] [4 x i8], ptr
-//! %t, i64 %k` straight from an array, with `%k` a `zext [nneg] iK %x to
-//! i64`, is the instruction [`Kind::Load`]: the word at data address
-//! `base + zext(%x)` of the data memory [`DATA`], which the certificates
-//! that read it declare ([`declare`]), with each table's words at its
-//! base as premises. Such a load must be of an array of width 32 that
-//! the function never stores, and the index's bound is not assumed: the
-//! lift certificate claims `%x < len` (and not poison) wherever the load
-//! runs (`crate::llvm_walk`'s `oob`). Any other run-time index, a `sext`
-//! index and a store at a run-time index are refused.
+//! A `load iN` through `getelementptr [inbounds] [nuw] T, ptr %q, i64
+//! %k`, `%q` a pointer at a constant byte offset into an array (the array
+//! itself, or a constant `getelementptr` from it), `T` a step of `N / 8`
+//! bytes (`i8`, `[2 x i8]`, `[4 x i8]`, #368) and `%k` a `zext [nneg] iK
+//! %x to i64`, is the instruction [`Kind::Load`]: the word at data address
+//! `base + zext(%x)` of the data memory [`DATA`], `base` the data word of
+//! the element the pointer steps from, which the certificates that read
+//! it declare ([`declare`]), with each table's words at its base and each
+//! narrow array's words below `2^N` as premises. Such a load must be of
+//! the array's one width, aligned, from an array the function never
+//! stores, and the index's bound is not assumed: the
+//! lift and lift-sim certificates claim `%x` below the words left from
+//! that element (and not poison) wherever the load runs
+//! (`crate::llvm_walk`'s `oob`), and the structural check proves it by a
+//! lemma on the index's definition (`crate::lift_load`). Any other
+//! run-time index, a step that is not the load's width, a `sext` index and
+//! a store at a run-time index are refused.
 
 use crate::llvm_ir::{Arg, Blk, Ins, Kind, Param, arg, split_top, width};
 use crate::smtlib::{Script, Sort, app, eq, lit};

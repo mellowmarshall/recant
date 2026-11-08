@@ -158,16 +158,19 @@ pub fn icmp(p: Pred, w: u32, a: &Arg, b: &Arg) -> Expr {
 /// `x < y` on operands of width `w`, unsigned or `signed`: the signed
 /// order is the unsigned one where the sign bits agree and its opposite
 /// where they differ, so `(x < y) ^ (x >> (w-1)) ^ (y >> (w-1))`. A
-/// constant's sign bit is a literal; a 0 term is left out, and so is
-/// `x < 0`.
+/// constant's sign bit is a literal, and the unsigned `<` of a constant
+/// `y` of 0 or a constant `x` of `2^w - 1` (never less) is 0 ([`xors`]
+/// folds the literals).
 fn less(signed: bool, w: u32, x: &Arg, y: &Arg) -> Expr {
     let sign = |v: &Arg| match (v.k, w) {
         (Some(k), _) => lit(k >> (w - 1)),
         (None, 1) => v.e.clone(),
         (None, _) => shift(ShiftOp::Right, v.e.clone(), w - 1),
     };
-    let lt = match y.k {
-        Some(0) => lit(0),
+    let lt = match (x.k, y.k) {
+        (Some(a), Some(b)) => lit(u32::from(a < b)),
+        (_, Some(0)) => lit(0),
+        (Some(a), _) if a == mask(w) => lit(0),
         _ => bin(BinOp::Lt, x.e.clone(), y.e.clone()),
     };
     let terms = match signed {
@@ -177,11 +180,15 @@ fn less(signed: bool, w: u32, x: &Arg, y: &Arg) -> Expr {
     xors(terms)
 }
 
-/// The xor of `terms`, a literal 0 left out.
+/// The xor of `terms`, its literals folded into one, last, and left out
+/// when 0.
 fn xors(terms: Vec<Expr>) -> Expr {
-    terms
+    let (lits, rest): (Vec<Expr>, Vec<Expr>) = terms
         .into_iter()
-        .filter(|t| !matches!(t.kind, ExprKind::Lit(0)))
+        .partition(|t| matches!(t.kind, ExprKind::Lit(_)));
+    let k = lits.iter().filter_map(eval).fold(0, |k, v| k ^ v);
+    rest.into_iter()
+        .chain((k != 0).then(|| lit(k)))
         .reduce(|x, y| bin(BinOp::Xor, x, y))
         .unwrap_or_else(|| lit(0))
 }

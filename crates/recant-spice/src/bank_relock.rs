@@ -8,11 +8,7 @@
 //! [`crate::bank_slow::Slow::step`] of its own derived margin
 //! ([`crate::bank_margin::margin_of`]), not of #18's 2%. The bound is that
 //! margin: the 9th's step is 10 times #370's, the 7th's 4.95 times, the
-//! 5th's 2.1 times; the 1st's and the 3rd's do not change. The
-//! proportional step then moves each harmonic by `p · step` of its own
-//! margin, so the limit cycle stays the same fraction of every margin
-//! (#370's step 0.4 at M = 128 moved the 7th by 0.8 of #18's margin, and
-//! did not hold the trim offset).
+//! 5th's 2.1 times; the 1st's and the 3rd's do not change.
 //!
 //! **A drift feed-forward** ([`Law::ff`]): a temperature reading gives the
 //! drift, with an error (a fraction of the drift); the loop's integral
@@ -20,6 +16,15 @@
 //! ([`crate::bank_slow_run::needed`], a table of the trimmed design [I]),
 //! and the loop relocks only the reading's error. The reading cannot see a
 //! trim offset, so the feed-forward's plant has none.
+//!
+//! **In ngspice** (`tests/bank_relock.rs`, 3 seeds, readings 25% high and
+//! low): both together relock −143 ppm at M = 32 in 472–846 cycles (#370:
+//! 7873–8161) and keep the trim offset within the derived margins. They do
+//! not relock −286 ppm; at M = 128 the larger step leaves a limit cycle
+//! (the 9th at 17–24%) even on the trim offset; and without the
+//! feed-forward the larger step does not relock −143 ppm: a detuned 9th
+//! turns its response by about 45–63° [I], and its envelope is longer than
+//! M = 32 cycles.
 
 use crate::bank::Design;
 use crate::bank_cosim::Drive;

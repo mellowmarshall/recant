@@ -1,0 +1,167 @@
+//! The lemmas of the `load` rule (#368): a run-time load
+//! ([`crate::llvm_mem`], `Kind::Load`) in the structural lift check
+//! ([`crate::lift_struct`]), whose statement is `v ^= m[base + x]` (MXOR)
+//! into the value's fresh ancilla, `x` the index's read and `base` the
+//! array's first data word in the checker's own layout.
+//!
+//! **The memory.** The lifted program's data memory is the LLVM data
+//! memory [`crate::llvm_mem::DATA`]: the R-MIR run starts with the words
+//! the caller and the loader left (`crate::lift_mem` proves the wrapper
+//! puts them there), and no statement of the checked program writes it:
+//! every statement of the compute half is matched to a rule, no rule's
+//! statement is an `EXCH`, and the uncompute half is the compute half
+//! inverted (an MXOR's inverse is itself). So every MXOR reads the memory
+//! the LLVM load reads.
+//!
+//! **The value lemma.** From the index word `x0` (below `2^from`, the
+//! zero extension of the index bits unless poison), the R-MIR word
+//! `select data (base + x0)` is the reading's `select data (base +
+//! zext(idx))` unless the index is poison. A load at a poison index is
+//! undefined behaviour: a precondition of the reading, as a branch on
+//! poison is (the `lift` and `lift-sim` certificates refute it instead,
+//! `oob`).
+//!
+//! **The bound lemma.** The index, unless poison, is below the array's
+//! length: on the reading of the instruction that defines it, its
+//! operands free (or on free bits of its width, for a parameter or a phi;
+//! or on the constant). So the index word of every run that reaches the
+//! load and has no undefined behaviour is below the length: the LLVM load
+//! reads inside its array, which the reading's `select` stands for, and
+//! the MXOR's address `base + x0` is below `base + len <= msize` (the
+//! layout: no `SMem` stop).
+
+use crate::cert::{Certificate, Claim, two_checks};
+use crate::lift_rules::{self, below, rename_operands};
+use crate::llvm_bv::{self, V};
+use crate::llvm_ir::{Arg, Func, Ins, Kind};
+use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
+use std::collections::HashMap;
+
+/// The value and bound lemmas of run-time load `i` of `f`.
+pub fn lemmas(f: &Func, i: &Ins) -> Result<Vec<Certificate>, String> {
+    Ok(vec![value(i)?, bound(f, i)?])
+}
+
+/// The load's base, length, index and index width.
+fn parts(i: &Ins) -> Result<(u32, u32, &Arg, u32), String> {
+    match &i.kind {
+        Kind::Load {
+            base,
+            len,
+            idx,
+            from,
+            ..
+        } => Ok((*base, *len, idx, *from)),
+        _ => Err("not a run-time load".into()),
+    }
+}
+
+/// The value lemma (the module documentation).
+fn value(i: &Ins) -> Result<Certificate, String> {
+    let (base, _, idx, from) = parts(i)?;
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt lift-rule lemma: load at base {base}\nclaim: the R-MIR word of m[base + x0] in the data memory is the LLVM reading's load, unless its index is poison"
+    ));
+    s.declare(crate::llvm_mem::DATA, Sort::Mem);
+    let (x, env) = match idx {
+        Arg::Local(_) => {
+            let b = s.declare("b0", Sort::Bv(from));
+            let p = s.declare("p0", Sort::Bool);
+            let x = s.declare("x0", Sort::Bv(32));
+            let held = app("=>", &[&not(&p), &eq(&x, &zext(32 - from, &b))]);
+            s.assert_named("operand_0", &and(&[held, below(&x, from)]));
+            (
+                x,
+                HashMap::from([("a0".to_string(), llvm_bv::value(&b, &p, from))]),
+            )
+        }
+        Arg::Int(v) => (lit(32, *v), HashMap::new()),
+        Arg::Poison | Arg::Undef => return Err("a load at a poison or undef index".into()),
+    };
+    let mut renamed = i.clone();
+    rename_operands(&mut renamed.kind);
+    renamed.name = Some("r".into());
+    let v = llvm_bv::inst(&mut s, &env, &renamed)?;
+    let addr = app("bvadd", &[&lit(32, u64::from(base)), &x]);
+    let got = app("select", &[crate::llvm_mem::DATA, &addr]);
+    let premises = s.clone();
+    let exact = app("=>", &[&not(&v.poison), &eq(&got, &v.bits)]);
+    s.assert_named("rule_differs", &not(&exact));
+    Ok(Certificate {
+        claim: Claim::LiftRule,
+        name: "lift-rule load".into(),
+        query: two_checks(&premises, &s),
+        inputs: vec![x],
+        lemmas: Vec::new(),
+        refine: None,
+    })
+}
+
+/// The bound lemma (the module documentation).
+fn bound(f: &Func, i: &Ins) -> Result<Certificate, String> {
+    let (_, len, idx, from) = parts(i)?;
+    let mut s = Script::new();
+    s.declare(crate::llvm_mem::DATA, Sort::Mem);
+    let def = match idx {
+        Arg::Local(n) => f
+            .blocks
+            .iter()
+            .flat_map(|b| &b.insts)
+            .find(|d| d.name.as_deref() == Some(n.as_str())),
+        _ => None,
+    };
+    let (what, v) = match (idx, def) {
+        (Arg::Int(k), _) => (
+            "a constant".to_string(),
+            llvm_bv::value(&lit(from, *k), "false", from),
+        ),
+        (Arg::Local(_), Some(d)) => (
+            format!("its definition `{}`", lift_rules::matched(d)?.rule.name),
+            defined(&mut s, d)?,
+        ),
+        (Arg::Local(_), None) => {
+            let b = s.declare("b", Sort::Bv(from));
+            let p = s.declare("p", Sort::Bool);
+            (
+                "free bits (a parameter or a phi)".to_string(),
+                llvm_bv::value(&b, &p, from),
+            )
+        }
+        _ => return Err("a load at a poison or undef index".into()),
+    };
+    s.comment(&format!(
+        "recant-smt lift-rule lemma: load bound below {len} on {what}\nclaim: the index of the run-time load, unless poison, is below its array's length"
+    ));
+    let premises = s.clone();
+    let inside = app(
+        "bvult",
+        &[&zext(32 - from, &v.bits), &lit(32, u64::from(len))],
+    );
+    s.assert_named("bound_fails", &not(&app("=>", &[&not(&v.poison), &inside])));
+    Ok(Certificate {
+        claim: Claim::LiftRule,
+        name: "lift-rule load bound".into(),
+        query: two_checks(&premises, &s),
+        inputs: vec![v.bits],
+        lemmas: Vec::new(),
+        refine: None,
+    })
+}
+
+/// The reading of instruction `d` on free operands (bits and poison).
+fn defined(s: &mut Script, d: &Ins) -> Result<V, String> {
+    let m = lift_rules::matched(d)?;
+    let mut env = HashMap::new();
+    for (k, (a, w)) in m.args.iter().enumerate() {
+        if let Arg::Local(_) = a {
+            let b = s.declare(&format!("b{k}"), Sort::Bv(*w));
+            let p = s.declare(&format!("p{k}"), Sort::Bool);
+            env.insert(format!("a{k}"), llvm_bv::value(&b, &p, *w));
+        }
+    }
+    let mut renamed = d.clone();
+    rename_operands(&mut renamed.kind);
+    renamed.name = Some("r".into());
+    llvm_bv::inst(s, &env, &renamed)
+}

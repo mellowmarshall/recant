@@ -79,9 +79,6 @@ pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
 
 /// [`check`] on `f` already unrolled as `l` states.
 pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
-    if f.memory.as_ref().is_some_and(|m| m.indexed) {
-        return Err(crate::llvm_mem::UNMODELLED.into());
-    }
     let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
     if widths != l.inputs || f.rets != l.out_widths || f.params.iter().any(|p| !p.noundef) {
         return Err("the signature is not the function's".into());

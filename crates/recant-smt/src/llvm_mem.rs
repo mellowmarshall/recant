@@ -57,10 +57,6 @@ use crate::smtlib::{Script, Sort, app, eq, lit};
 /// The data memory a run-time index reads, an SMT array of words.
 pub const DATA: &str = "data";
 
-/// The refusal of the certificates that do not model the data memory
-/// yet (the structural check and `lift-sim`, #361) for a function with a
-/// run-time load: the whole-program `lift` certificate covers it.
-pub const UNMODELLED: &str = "a run-time load reads the data memory, which this certificate does not model (the lift certificate does)";
 use std::collections::HashMap;
 
 /// An array passed by reference.

@@ -132,9 +132,23 @@ impl St<'_> {
                 }
                 *at += want.len();
             }
+            Template::Load(base) => {
+                let x = lift_rules::placeholders(&m.args).remove(0).e;
+                let x = lift_rules::subst(&x, &|v| map.get(v).cloned());
+                let want = recant_lift::rules::load(&t, *base, x.clone());
+                let ok =
+                    !ops::reads(&x, &t) && *self.next(stmts, at, &format!("`%{name}`"))? == want;
+                if !ok {
+                    return Err(format!("`%{name}`: not its rule load's instance"));
+                }
+            }
         }
         self.instances += 1;
-        for c in lift_rules::lemmas(i, &m).map_err(|e| format!("`%{name}`: {e}"))? {
+        let lemmas = match m.template {
+            Template::Load(_) => crate::lift_load::lemmas(self.f, i),
+            _ => lift_rules::lemmas(i, &m),
+        };
+        for c in lemmas.map_err(|e| format!("`%{name}`: {e}"))? {
             self.lemmas.entry(c.query.clone()).or_insert(c);
         }
         p.written.insert(t.clone());

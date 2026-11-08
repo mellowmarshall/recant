@@ -135,7 +135,12 @@ pub fn split(main: &Proc, outputs: &[usize]) -> Result<Halves, String> {
                 }
                 Instr::Update { src, e, .. } => outs.contains(src) || reads(e, &outs),
                 Instr::Swap { src, .. } => outs.contains(&src.0) || outs.contains(&src.1),
-                Instr::Call { .. } | Instr::Mem { .. } | Instr::Flag { .. } => true,
+                // a run-time load (#368): `dst = src ^ m[addr]`, or an
+                // exchange; it touches an output only through `src` or
+                // `addr` (the memory holds no output's word: no other
+                // instruction puts one there)
+                Instr::Mem { src, addr, .. } => outs.contains(src) || reads(addr, &outs),
+                Instr::Call { .. } | Instr::Flag { .. } => true,
             };
             if touches {
                 return Err(format!(

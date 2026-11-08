@@ -2,8 +2,9 @@
 //! side: the fixture's `lookup` (`t[i & 7]`) and the workload suite's
 //! table-driven CRC-32 of a block (`crc32::update_block`) are certified by
 //! the whole-program `lift` certificate with the data memory (the index
-//! bounds proven by its `oob` claim) and by `lift-mem` (the table's words
-//! and base); the structural check and `lift-sim` refuse them by name.
+//! bounds proven by its `oob` claim), by `lift-mem` (the table's words
+//! and base), and (#368) by the structural check (a value and a bound
+//! lemma per load) and `lift-sim` (segments with the data memory).
 //! The near misses: an index bound one too large and an MXOR one word off
 //! are refuted, a changed table entry is refused by the layout rule, and a
 //! store at a run-time index is refused by both readers.
@@ -14,9 +15,8 @@ use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, LiftError, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
-use recant_smt::llvm_mem::UNMODELLED;
 use recant_smt::{lift_mem, lift_struct, sim_lift};
-use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
+use recant_syntax::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
 
 /// The checker's reading and the lifted program of `path` in `text`
 /// (a Rust path of the fixture, or a symbol).
@@ -85,19 +85,21 @@ fn the_checker_refuses_stored_and_non_definitive_arrays() {
 
 const KERNELS: [&str; 2] = ["arrays::lookup", "arrays::crc32::update_block"];
 
-/// The structural check and `lift-sim` refuse a run-time load by name.
+/// The structural check and `lift-sim` model the data memory (#368): each
+/// kernel passes the structural check with a value and a bound lemma per
+/// run-time load (one per distinct query), and its `lift-sim` query reads the data memory.
 #[test]
-fn unmodelled_certificates_refuse_run_time_loads() {
+fn the_scalar_certificates_take_run_time_loads() {
     for path in KERNELS {
         let (f, l) = both_in(arrays_ir(), path);
         let m = f.memory.as_ref().expect("memory");
         assert!(m.indexed, "{path}");
-        let e = lift_struct::certificate(&f, &l, path).expect_err("refused");
-        assert!(e.contains(UNMODELLED), "{e}");
-        match sim_lift::lift(&f, &l, path) {
-            Err(LiftError::Refused(e)) => assert!(e.contains(UNMODELLED), "{e}"),
-            other => panic!("{path}: {other:?}"),
-        }
+        let found = lift_struct::check(&f, &l).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let named = |n: &str| found.lemmas.iter().filter(|c| c.name == n).count();
+        assert!(named("lift-rule load bound") >= 1, "{path}");
+        assert!(named("lift-rule load") >= 1, "{path}");
+        let c = sim_lift::lift(&f, &l, path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(c.query.contains("(declare-const data "), "{path}");
     }
     let (f, _) = both_in(arrays_ir(), "arrays::crc32::update_block");
     let m = f.memory.expect("memory");
@@ -112,19 +114,25 @@ fn table_kernels_are_certified() {
     let z3 = z3();
     for path in KERNELS {
         let (f, l) = both_in(arrays_ir(), path);
+        let structural = lift_struct::certificate(&f, &l, path).expect("structural");
         for c in [
             lift(&f, &l, path),
             lift_mem::wrapper(&f, &l, path).expect("lift-mem"),
-        ] {
+            sim_lift::lift(&f, &l, path).expect("lift-sim"),
+        ]
+        .into_iter()
+        .chain(structural.lemmas)
+        {
             let v = prove(&z3, &c).unwrap_or_else(|e| panic!("{path}: {e}"));
             println!(
-                "{path} {:?}: {:?} in {:.2} s, rlimit {}",
-                c.claim, v.outcome, v.secs, v.rlimit
+                "{path} {:?} {}: {:?} in {:.2} s, rlimit {}",
+                c.claim, c.name, v.outcome, v.secs, v.rlimit
             );
             assert!(
                 matches!(v.outcome, Outcome::Proved),
-                "{path} {:?}: {:?}",
+                "{path} {:?} {}: {:?}",
                 c.claim,
+                c.name,
                 v.outcome
             );
         }
@@ -255,4 +263,76 @@ fn near_misses_of_run_time_loads_are_refuted() {
     let e = llvm_ir::read(&store, "f").expect_err("refused");
     assert!(e.contains("a store at a run-time index"), "{e}");
     assert!(recant_lift::lift(&store, "f").is_err());
+}
+
+/// `l` with each run-time MXOR of its scalar `main` changed by `change`
+/// (its operator and variable): a lifter that wrote it so.
+fn remem(l: &Lifted, change: impl Fn(&mut MemOp, &mut String)) -> Lifted {
+    let mut l = l.clone();
+    for proc in l.program.procs.iter_mut().filter(|p| p.name.text == "main") {
+        for s in &mut proc.body {
+            if let StmtKind::Mem { op, x, .. } = &mut s.kind {
+                change(op, &mut x.text);
+            }
+        }
+    }
+    l.module = recant_mir::lower::lower(&l.program).expect("lowers");
+    l
+}
+
+/// The near misses of the structural check and `lift-sim` with the data
+/// memory (#368). The overflow into the next array (the checker's reading
+/// of `t[i & 8]`, a program reading `m[i & 8]`, inside msize): the
+/// structural check's bound lemma and `lift-sim`'s `oob` claim are refuted,
+/// while every other lemma proves. The MXOR one word off: the structural
+/// check refuses it (not the rule's instance), `lift-sim` is refuted. An
+/// EXCH for the MXOR, and an MXOR into the output variable: both refused.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn near_misses_of_the_scalar_certificates_are_refuted() {
+    let (_, m7) = both_in(&two_ir(7), "f");
+    let g8 = llvm_ir::read(&two_ir(8), "f").expect("the checker reads it");
+    let into = readdressed(&m7, true, |e| relit(e, 7, 8));
+    let found = lift_struct::check(&g8, &into).expect("the structure holds");
+    let z3 = z3();
+    for c in &found.lemmas {
+        let v = prove(&z3, c).expect("ran");
+        let bound = c.name == "lift-rule load bound";
+        let ok = match bound {
+            true => matches!(v.outcome, Outcome::Refuted(_)),
+            false => matches!(v.outcome, Outcome::Proved),
+        };
+        assert!(ok, "{}: {:?}", c.name, v.outcome);
+    }
+    assert!(
+        found
+            .lemmas
+            .iter()
+            .any(|c| c.name == "lift-rule load bound")
+    );
+    let sim = sim_lift::lift(&g8, &into, "into").expect("lift-sim");
+    refuted(&sim, "lift-sim into the next array");
+    let (f, l) = both_in(arrays_ir(), "arrays::crc32::update_block");
+    let off = readdressed(&l, false, |e| relit(e, 8, 9));
+    let e = lift_struct::check(&f, &off).expect_err("refused");
+    assert!(e.contains("not its rule load's instance"), "{e}");
+    refuted(
+        &sim_lift::lift(&f, &off, "off").expect("lift-sim"),
+        "lift-sim off by one",
+    );
+    let (g7, _) = both_in(&two_ir(7), "f");
+    let exch = remem(&m7, |op, _| *op = MemOp::Exch);
+    let e = lift_struct::check(&g7, &exch).expect_err("refused");
+    assert!(e.contains("not its rule load's instance"), "{e}");
+    match sim_lift::lift(&g7, &exch, "exch") {
+        Err(LiftError::Refused(e)) => assert!(e.contains("exchanges a word"), "{e}"),
+        other => panic!("exch: {other:?}"),
+    }
+    let out = m7.program.vars[m7.outputs[0]].text.clone();
+    let into_out = remem(&m7, |_, x| *x = out.clone());
+    assert!(lift_struct::check(&g7, &into_out).is_err());
+    match sim_lift::lift(&g7, &into_out, "out") {
+        Err(LiftError::Refused(e)) => assert!(e.contains("outside its copy"), "{e}"),
+        other => panic!("out: {other:?}"),
+    }
 }

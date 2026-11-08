@@ -31,9 +31,9 @@
 //! prices only the passes that carry an instruction. Neither is a bound:
 //! the held bits are most of the energy, and [`Hold::Live`] holds only the
 //! live contexts, with the park and restart cost (#301) excluded.
-//! [`Hold::Stopped`] stops the idle contexts' rings and pays #301's stop
-//! and restart for each idle interval at least the break-even long
-//! ([`crate::stop`]).
+//! [`Hold::Stopped`] stops the rings of idle contexts whose state is
+//! released and pays #301's stop and restart for each such interval at
+//! least the break-even long ([`crate::stop`]).
 //!
 //! **Against Baseline A**, the core figure is compared: Baseline A is the
 //! PicoRV32 netlist alone (its decoder and control included, no memory),
@@ -46,7 +46,7 @@ use recant_energy::measured::Table;
 use recant_energy::{Base, Params, Tag};
 
 use crate::events::{Bits, Events};
-use crate::stop::{self, Restart};
+use crate::stop::{self, Restart, Stopped};
 
 /// How idle datapath stages are priced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,7 +154,13 @@ impl Prices {
             r: p.r,
             memory_k: (mem.k.lo, mem.k.hi),
             cmos: p.cmos,
-            restart: Restart::at(&t.restart, hz, rf.num("stages")?)?,
+            restart: Restart::at(
+                &t.restart,
+                hz,
+                rf.cell("flavor")?,
+                rf.cell("vdd_v")?,
+                rf.num("stages")?,
+            )?,
             params,
         })
     }
@@ -213,10 +219,13 @@ pub enum Hold {
     /// parked or stopped at no cost. The park and restart energy (#301's
     /// domain stop and restart) is excluded, so this is not a bound.
     Live,
-    /// The idle contexts' rings stopped for each idle interval at least
-    /// the break-even long, each paying #301's stop and restart (the
-    /// switches [I]) and stopped energy; shorter ones clocked; the latches
-    /// held every cycle ([`crate::stop`]: their state is not kept).
+    /// The rings of contexts whose state is released (no thread loaded,
+    /// or its result taken by the host) stopped for each such idle
+    /// interval at least the break-even long, each paying #301's stop and
+    /// restart (the switches [I]) and stopped energy; shorter ones, and
+    /// every idle context whose state is still needed, clocked. The stage
+    /// latches and the live contexts are held every cycle
+    /// ([`crate::stop`]).
     Stopped,
 }
 
@@ -239,6 +248,9 @@ pub struct Ledger {
     /// ID's PC add (a separate adder, one pass per decode), apart: not
     /// priced in the core.
     pub pc_add: Pair,
+    /// With [`Hold::Stopped`]: the contexts' bits as priced at the low and
+    /// the high end (the break-even and the intervals stopped).
+    pub stopped: Option<(Stopped, Stopped)>,
 }
 
 fn scale(x: Pair, n: f64) -> Pair {
@@ -267,13 +279,17 @@ impl Ledger {
         let h = p.hold_at(eta);
         let cycles = ev.cycles as f64;
         let latches = scale(h, cycles * bits.latches as f64);
-        let hold_core = match hold {
-            Hold::All => scale(h, (ev.cycles * bits.core()) as f64),
-            Hold::Live => add(latches, scale(h, (ev.live_contexts * bits.context) as f64)),
+        let stopped = match hold {
             Hold::Stopped => {
                 let ctx = |h: f64| stop::contexts(ev, bits, &p.restart, h);
-                add(latches, (ctx(h.0), ctx(h.1)))
+                Some((ctx(h.0), ctx(h.1)))
             }
+            Hold::All | Hold::Live => None,
+        };
+        let hold_core = match (hold, stopped) {
+            (Hold::Live, _) => add(latches, scale(h, (ev.live_contexts * bits.context) as f64)),
+            (_, Some((lo, hi))) => add(latches, (lo.energy, hi.energy)),
+            _ => scale(h, (ev.cycles * bits.core()) as f64),
         };
         let class = |n: u64| {
             (
@@ -289,6 +305,7 @@ impl Ledger {
             imem_reads: class(ev.fetches),
             imem_hold: scale(h, cycles * bits.imem as f64),
             pc_add: scale(p.pass_at(eta), ev.decodes as f64),
+            stopped,
         }
     }
 

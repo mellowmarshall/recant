@@ -38,13 +38,14 @@ pub struct Events {
     /// Context-cycles of live threads: each cycle, the threads with work
     /// left or an instruction in flight.
     pub live_contexts: u64,
-    /// The idle intervals that ended: for each of the N contexts, each
-    /// run of consecutive cycles in which it had no live thread (a context
-    /// with no thread loaded is idle every cycle), in cycles.
-    pub idle_ended: Vec<u64>,
-    /// Each context's idle run still open at the last cycle counted (0 if
-    /// it was live then), by context.
-    pub idle_open: Vec<u64>,
+    /// The released intervals that ended: for each of the N contexts, each
+    /// run of consecutive cycles in which it had no live thread and its
+    /// state was released (no thread loaded, or the host took its result
+    /// and has not loaded or restarted it: `Core::take`), in cycles.
+    pub released_ended: Vec<u64>,
+    /// Each context's released run still open at the last cycle counted
+    /// (0 if it was not released then), by context.
+    pub released_open: Vec<u64>,
 }
 
 impl Events {
@@ -57,22 +58,22 @@ impl Events {
             .sum()
     }
 
-    /// Every idle interval of the run, ended or still open, in cycles:
-    /// together they cover the N · cycles − live context-cycles.
-    pub fn idle_intervals(&self) -> impl Iterator<Item = u64> + '_ {
-        let open = self.idle_open.iter().filter(|n| **n > 0);
-        self.idle_ended.iter().chain(open).copied()
+    /// Every released interval of the run, ended or still open, in
+    /// cycles: a part of the N · cycles − live idle context-cycles.
+    pub fn released_intervals(&self) -> impl Iterator<Item = u64> + '_ {
+        let open = self.released_open.iter().filter(|n| **n > 0);
+        self.released_ended.iter().chain(open).copied()
     }
 
-    /// Count one cycle of the N contexts, `live[t]` whether context `t`
-    /// had a live thread in it.
-    pub fn count_idle(&mut self, live: &[bool]) {
-        self.idle_open.resize(live.len(), 0);
-        for (run, &l) in self.idle_open.iter_mut().zip(live) {
-            match l {
-                false => *run += 1,
-                true if *run > 0 => self.idle_ended.push(std::mem::take(run)),
-                true => {}
+    /// Count one cycle of the N contexts, `released[t]` whether context
+    /// `t` was idle with its state released.
+    pub fn count_released(&mut self, released: &[bool]) {
+        self.released_open.resize(released.len(), 0);
+        for (run, &r) in self.released_open.iter_mut().zip(released) {
+            match r {
+                true => *run += 1,
+                false if *run > 0 => self.released_ended.push(std::mem::take(run)),
+                false => {}
             }
         }
     }

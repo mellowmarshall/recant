@@ -13,10 +13,15 @@
 //!   clocked row ([`crate::energy::Hold::All`]). Its slot in the shared
 //!   stages is a bubble of one cycle (N − 1 with one live thread), shorter
 //!   than every break-even #301 measured, so those stay clocked too.
-//! - **With its state not needed** (a context with no thread loaded, or
-//!   whose thread stopped and whose result the host has read: every idle
-//!   interval of crc32 as run, whose host reads each byte's result and
-//!   loads the next byte's start), its rings stop. This is the row.
+//! - **With its state released**, its rings stop. This is the row. A
+//!   context's state is released when no thread was loaded in it, or when
+//!   the host has taken its thread's result (`Core::take`) and has not yet
+//!   loaded a new machine or restarted it; the core counts those idle
+//!   runs (`Events::released_intervals`) and the row stops only them. An
+//!   idle context whose state is still needed (before the host reads it,
+//!   or a stopped thread that will run back) stays clocked at any length.
+//!   In crc32 as run the host takes each byte's result and loads the next
+//!   byte's start, so a finished chain is released after its last byte.
 //!
 //! **Mapping [I].** One held bit is one ring of 8 latch-pair stages, one
 //! per phase; #301's domain is 8 latch-pair stages on all 8 phases (two
@@ -37,9 +42,12 @@
 //!
 //! **Left out:** the switches' series resistance (a loss in every clocked
 //! cycle), their leakage while stopped and the control that sequences
-//! them (#301's limits); the bank's detuning when a load leaves it; the
-//! helper generator and the master bank's load step (ideal in #301); and
-//! #301's domain is a buffer chain, not a ring with its write port.
+//! them (#301's limits); the stored energy the domain returns to the bank
+//! at the stop and takes back at the restart (#301's `returned`), of which
+//! the bank loses 1 − η each way; the bank's detuning when a load leaves
+//! it; the helper generator and the master bank's load step (ideal in
+//! #301); and #301's domain is a buffer chain, not a ring with its write
+//! port.
 
 use recant_energy::measured::Table;
 
@@ -61,12 +69,15 @@ pub struct Restart {
 }
 
 impl Restart {
-    /// The figures at clock `hz` from the committed table `t`
-    /// (`recant_energy::RESTART_TSV`), checked to be a domain of `stages`
-    /// stages (one held bit's ring).
-    pub fn at(t: &Table, hz: f64, stages: f64) -> Result<Restart, String> {
+    /// The figures of the pick at clock `hz`, flavor `flavor` and supply
+    /// `vdd` (as the tables write it) from the committed table `t`
+    /// (`recant_energy::RESTART_TSV`), TT 25 °C, checked to be a domain of
+    /// `stages` stages (one held bit's ring).
+    pub fn at(t: &Table, hz: f64, flavor: &str, vdd: &str, stages: f64) -> Result<Restart, String> {
         let r = t.one(&[
             ("clock_hz", &format!("{hz}")),
+            ("flavor", flavor),
+            ("vdd_v", vdd),
             ("corner", "TT"),
             ("temp_c", "25"),
         ])?;
@@ -104,7 +115,7 @@ pub fn breakeven(r: &Restart, hold: f64) -> f64 {
     r.charge() / (hold - r.stopped)
 }
 
-/// The idle intervals the contexts stop for and the cycles they cover.
+/// The released intervals the contexts stop for and the cycles they cover.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stops {
     /// Intervals stopped (one stop and restart each).
@@ -114,9 +125,9 @@ pub struct Stops {
 }
 
 impl Stops {
-    /// The idle intervals of `ev` no shorter than `breakeven` cycles.
+    /// The released intervals of `ev` no shorter than `breakeven` cycles.
     pub fn of(ev: &Events, breakeven: f64) -> Stops {
-        let long = ev.idle_intervals().filter(|n| *n as f64 >= breakeven);
+        let long = ev.released_intervals().filter(|n| *n as f64 >= breakeven);
         long.fold(Stops::default(), |s, n| Stops {
             stops: s.stops + 1,
             cycles: s.cycles + n,
@@ -124,11 +135,28 @@ impl Stops {
     }
 }
 
-/// The N contexts' bits over the run `ev` (joules) with idle contexts
-/// stopped, a held bit costing `hold` per cycle.
-pub fn contexts(ev: &Events, bits: &Bits, r: &Restart, hold: f64) -> f64 {
-    let s = Stops::of(ev, breakeven(r, hold));
+/// The N contexts' bits over a run with released contexts stopped, as the
+/// ledger prices them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stopped {
+    /// Their energy, joules.
+    pub energy: f64,
+    /// The break-even used, cycles.
+    pub breakeven: f64,
+    /// The intervals stopped.
+    pub stops: Stops,
+}
+
+/// The N contexts' bits over the run `ev` with released contexts stopped,
+/// a held bit costing `hold` per cycle.
+pub fn contexts(ev: &Events, bits: &Bits, r: &Restart, hold: f64) -> Stopped {
+    let breakeven = breakeven(r, hold);
+    let s = Stops::of(ev, breakeven);
     let clocked = (ev.cycles * bits.contexts - s.cycles) as f64;
     let stopped = s.cycles as f64 * r.stopped + s.stops as f64 * r.charge();
-    bits.context as f64 * (clocked * hold + stopped)
+    Stopped {
+        energy: bits.context as f64 * (clocked * hold + stopped),
+        breakeven,
+        stops: s,
+    }
 }

@@ -97,15 +97,20 @@ fn the_idle_intervals_cover_the_idle_context_cycles() {
 }
 
 #[test]
-fn the_restart_figures_are_301s_and_its_break_even() {
+fn the_restart_figures_are_read_from_301s_table() {
     let t = Tables::committed().expect("the committed tables");
-    for (hz, name, own) in [(1e6, "stage2-1MHz", 99.0), (10e6, "stage2-10MHz", 248.0)] {
+    for (hz, name) in [(1e6, "stage2-1MHz"), (10e6, "stage2-10MHz")] {
         let p = Prices::at(&t, hz, name).expect("the prices");
         let r = p.restart;
         assert_eq!(r.stages, 8);
         assert!(eq(r.charge(), r.restart + r.switches));
-        // PR #303's printed break-even with the switches, to its precision
-        assert_eq!(r.breakeven_own().round(), own, "{name}");
+        // the writer's break-even (`recant-s2lal --restart-tsv`, to 0.1 cycle)
+        let row = t
+            .restart
+            .one(&[("clock_hz", &format!("{hz}")), ("corner", "TT"), ("temp_c", "25")])
+            .expect("the TT row");
+        let written = row.num("breakeven_cycles").expect("a break-even");
+        assert!((r.breakeven_own() - written).abs() <= 0.05, "{name}");
     }
 }
 

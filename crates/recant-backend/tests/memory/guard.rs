@@ -66,6 +66,14 @@ fn only_a_literal_below_msize_leaves_the_guard_out() {
     assert_eq!(var.matches("SLTUX r4, r2, r5").count(), 2, "{var}");
     let sum = asm("x a\nprocedure main\n  x <=> m[a & 1]", 3);
     assert!(sum.contains("SLTUX"), "{sum}");
+    // an unguarded exchange writes the word back, both ways
+    let m = module("lit", "x\nprocedure main\n  x <=> m[1]");
+    let b = build("lit", &m, 3);
+    assert!(!b.p.asm.contains("SLTUX") && b.p.asm.contains("EXCH r1, ["));
+    let s = State::flat(1, &[9, 1, 2, 3]).expect("a store");
+    assert_eq!(b.agrees_both_ways(&s), 4);
+    let end = b.agrees(&s, Dir::Forward).expect("ends");
+    assert_eq!(end.words(), [2, 1, 9, 3]);
     // the literal past the end stops
     let m = module("past", "x\nprocedure main\n  x ^= m[3]");
     let b = build("past", &m, 3);

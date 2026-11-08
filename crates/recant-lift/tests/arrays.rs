@@ -197,8 +197,8 @@ fn refusal(name: &str) -> String {
 /// What the lifter cannot bound or order is refused by name.
 #[test]
 fn unbounded_or_unordered_accesses_are_refused() {
-    let c = refusal("arrays::refused_index");
-    assert!(c.contains("run-time index"), "{c}");
+    let c = refusal("arrays::refused_store_index");
+    assert!(c.contains("a store at a run-time index"), "{c}");
     let c = refusal("arrays::refused_loop_store");
     assert!(
         c.contains("store outside the block that returns") || c.contains("run-time index"),

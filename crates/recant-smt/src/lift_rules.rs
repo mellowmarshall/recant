@@ -126,6 +126,11 @@ pub fn matched_in(
             let (steps, result) = crate::lift_div::chain(d, i.width, &xs[0], &xs[1]);
             Template::Divide(steps, result)
         }
+        Form::Load => {
+            return Err(format!(
+                "`{name}`: a load reads the data memory, which the structural check does not model"
+            ));
+        }
     };
     Ok(Matched {
         rule: r,

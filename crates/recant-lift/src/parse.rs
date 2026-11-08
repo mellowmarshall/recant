@@ -66,7 +66,7 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
     };
     // the return shape first (the body's result writes need it); a
     // refused signature is reported after the body's own refusals
-    let mut mem = crate::memory::Reading::default();
+    let mut mem = crate::memory::Reading::new(ir);
     let params = r.signature(start + 1, lines[start], &mut mem);
     if let Some(e) = mem.refusal() {
         return Err(e);
@@ -157,7 +157,9 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
                 term,
                 term_line: line,
             });
-        } else if !mem.line(&r, line, text, &mut b.stores)? && !r.write(line, text, b)? {
+        } else if !mem.line(&r, line, text, (&mut b.stores, &mut b.insts))?
+            && !r.write(line, text, b)?
+        {
             r.inst(line, text, b)?;
         }
     }

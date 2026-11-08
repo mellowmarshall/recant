@@ -448,7 +448,7 @@ fn rename_op(op: &mut crate::llvm::Op, ren: &dyn Fn(&Operand) -> Operand) {
             *a = ren(a);
             *b = ren(b);
         }
-        Op::Zext(a) | Op::Sext(a) | Op::Trunc(a) | Op::Freeze(a) => *a = ren(a),
+        Op::Zext(a) | Op::Sext(a) | Op::Trunc(a) | Op::Freeze(a) | Op::Load(_, a) => *a = ren(a),
         Op::Intrinsic(_, args) => args.iter_mut().for_each(|a| *a = ren(a)),
     }
 }

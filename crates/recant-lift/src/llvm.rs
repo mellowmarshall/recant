@@ -147,6 +147,12 @@ pub enum Op {
     /// `udiv a, b` or `urem a, b`: not one expression, but a reversible
     /// restoring division (`crate::divide`).
     Div(Div, Operand, Operand),
+    /// A `load i32` at a run-time index (`crate::memory`): word `x` of
+    /// array `a` ([`crate::memory::Memory::arrays`]), `x` of the
+    /// instruction's `arg_width`, which the lifter bounds below the
+    /// array's length. Not one expression either: the statement `v ^=
+    /// m[base + x]` (MXOR).
+    Load(usize, Operand),
 }
 
 impl Op {
@@ -155,7 +161,7 @@ impl Op {
         match self {
             Op::Bin(_, a, b) | Op::Icmp(_, a, b) | Op::Div(_, a, b) => vec![a, b],
             Op::Select(c, a, b) => vec![c, a, b],
-            Op::Zext(a) | Op::Sext(a) | Op::Trunc(a) | Op::Freeze(a) => vec![a],
+            Op::Zext(a) | Op::Sext(a) | Op::Trunc(a) | Op::Freeze(a) | Op::Load(_, a) => vec![a],
             Op::Intrinsic(_, args) => args.iter().collect(),
         }
     }

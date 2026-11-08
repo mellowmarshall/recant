@@ -18,6 +18,7 @@ pub mod position;
 pub mod relation;
 pub mod rules;
 pub mod straight;
+pub mod table;
 pub mod unroll;
 pub mod walk;
 pub mod wrap;

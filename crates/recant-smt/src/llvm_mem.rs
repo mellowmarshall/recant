@@ -212,6 +212,16 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Is `%n` the index of a `getelementptr` of the module? Only such a
+    /// `zext` to `i64` is read here; any other is left to the line reader,
+    /// which refuses `i64`.
+    fn gep_reads(&self, n: &str) -> bool {
+        let want = format!("i64 %{n}");
+        self.ir
+            .lines()
+            .any(|l| l.contains(" getelementptr ") && split_top(l).iter().any(|t| t.trim() == want))
+    }
+
     fn pointer(&mut self, t: &str) -> Result<Option<(usize, u32)>, String> {
         let Some(n) = t.trim().strip_prefix("ptr ").map(str::trim) else {
             return Ok(None);
@@ -259,7 +269,10 @@ impl<'a> Reader<'a> {
         tail: &str,
     ) -> Result<bool, String> {
         match op {
-            "zext" if tail.trim_end().ends_with(" to i64") => {
+            "zext"
+                if tail.trim_end().ends_with(" to i64")
+                    && name.is_some_and(|n| self.gep_reads(n)) =>
+            {
                 let src = tail.trim_end().trim_end_matches(" to i64");
                 let src = src.strip_prefix("nneg ").unwrap_or(src).trim();
                 let (ty, v) = src.split_once(' ').ok_or("zext operand")?;

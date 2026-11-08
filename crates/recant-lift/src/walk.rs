@@ -428,6 +428,8 @@ impl<'f> Walk<'f> {
     ) -> Result<Vec<Stmt>, Error> {
         let (a, n) = (self.read(a, None)?, self.read(n, None)?);
         let m = self.var_for(&format!("shift.{name}"), Role::Power);
+        // `m` holds `2^n`, no LLVM value, at every loop top after here
+        self.path.lost(&m);
         Ok(crate::rules::shift_steps(op, w, &a, &n, &m, v))
     }
 

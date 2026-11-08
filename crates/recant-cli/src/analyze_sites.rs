@@ -71,6 +71,16 @@ impl Lines {
         }
     }
 
+    /// The procedures of `m` with no line for any step: a lifted program
+    /// optimized under `--opt` (`crate::profile_opt`), whose statements
+    /// come from no one LLVM instruction.
+    pub fn unmapped(m: &Module) -> Lines {
+        Lines {
+            module: Some(m.clone()),
+            ..Lines::default()
+        }
+    }
+
     fn of(m: Module, map: &SourceMap, src: &str) -> Lines {
         let index = recant_syntax::span::Lines::new(src);
         let mut l = Lines {

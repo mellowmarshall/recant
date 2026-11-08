@@ -18,6 +18,7 @@ pub mod profile;
 pub mod profile_cmos;
 pub mod profile_energy;
 pub mod profile_json;
+pub mod profile_opt;
 pub mod profile_pisa;
 pub mod profile_trace;
 pub mod profile_watch;
@@ -100,12 +101,13 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         Cmd::Analyze {
             file,
             lift,
+            opt,
             opts,
             json,
             energy,
         } => {
             let energy = profile_cmos::resolve(&file, lift.as_deref(), &opts, energy)?;
-            analyze::command(&file, lift.as_deref(), &opts, json, &energy)
+            analyze::command(&file, lift.as_deref(), opt, &opts, json, &energy)
         }
     }
 }

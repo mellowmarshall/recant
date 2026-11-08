@@ -24,7 +24,7 @@ const KERNELS: &str = concat!(
 
 /// The kernels' IR with debug info (`-C debuginfo=2`) and without,
 /// compiled once per test binary each.
-fn kernels_ir(debuginfo: u8) -> &'static str {
+pub(crate) fn kernels_ir(debuginfo: u8) -> &'static str {
     static WITH: recant_meter::Once<String> = recant_meter::Once::new();
     static WITHOUT: recant_meter::Once<String> = recant_meter::Once::new();
     let once = if debuginfo == 0 { &WITHOUT } else { &WITH };
@@ -175,7 +175,7 @@ fn lifted_sites_name_ll_lines_and_rust_lines_with_debug_info() {
         let file = Temp::with(&format!("qr-{debuginfo}.ll"), ir);
         let f = file.path().to_str().expect("UTF-8 path");
         let o = opts(&QR_IN, DEFAULT_FUEL, LIFT_BUDGET);
-        let (a, _) = analyze(f, Some("kernels::qr_a"), &o).expect("analyzes");
+        let (a, _) = analyze(f, Some("kernels::qr_a"), false, &o).expect("analyzes");
         assert!(a.lines_of.contains(f), "{}", a.lines_of);
         let ss = sites(
             &a.pisa,

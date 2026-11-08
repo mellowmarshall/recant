@@ -145,6 +145,20 @@ fn crc32_byte_matches_native() {
     }
 }
 
+/// The entry contract of `crc32_byte(crc: u32, byte: u8)`: no bit of
+/// `crc` is known 0, `byte`'s bits from 8 up are, and every other
+/// variable (the output and the ancillas) is 0.
+#[test]
+fn crc32_byte_entry_contract() {
+    let l = lifted("kernels::crc32_byte");
+    let want: Vec<u32> = [0, 0xffff_ff00]
+        .into_iter()
+        .chain(std::iter::repeat(u32::MAX))
+        .take(l.module.vars.len())
+        .collect();
+    assert_eq!(l.contract(), want);
+}
+
 /// CRC-32 of "123456789" is 0xCBF43926 (the catalogue check value), with
 /// every byte through the lifted program, forward.
 #[test]

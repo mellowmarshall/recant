@@ -2,16 +2,17 @@
 //! rules): a table for people, and JSON (`--json`). Every figure is
 //! labelled by its parameter set (`recant_energy::label`) with the tags
 //! that carry it, as `recant profile --energy` does. This is the one
-//! statement of the JSON schema, `recant-analyze/3` (2: each site's `rust`
+//! statement of the JSON schema, `recant-analyze/4` (2: each site's `rust`
 //! line and `cmos`, #266; 3: the set's own calibration, `"set"`, `"gate"`
-//! and `"omitted"`, #23):
+//! and `"omitted"`, #23; 4: `"opt"`, #344):
 //!
 //! ```text
 //! {
-//!   "schema": "recant-analyze/3",
+//!   "schema": "recant-analyze/4",
 //!   "calibration": "CALIBRATED" | "UNCALIBRATED", "set": STRING,   the set's calibration line
 //!   "gate": "open" | "closed", "omitted": STRING | null,             as in profile_energy's schema
 //!   "file": STRING, "lift": STRING | null,
+//!   "opt": OPT | null,                     --lift with --opt (profile_json's OPT)
 //!   "params": STRING,                      the parameter set's file
 //!   "cmos": "measured" | "given" | "forward",   main's N_CMOS: --cmos-rv32, --cmos-ops, or none
 //!   "lines_of": STRING,                    the file whose lines the sites name
@@ -29,7 +30,7 @@
 //!   "sites": [SITE, ...]                   Tier B and depends only; the most costly first
 //! }
 //! FIGURE = profile_energy's FIGURE (its schema, profile_energy::SCHEMA) of the inclusive counts
-//! SITE = { "line": N, "text": STRING,       a lifted program's: its `.ll` line
+//! SITE = { "line": N, "text": STRING,       a lifted program's: its `.ll` line (0: no line)
 //!          "rust": STRING | null,          a lifted line's Rust FILE:LINE (debug info)
 //!          "kind": STRING, "counts": CLASSES,
 //!          "cost": [ { "eta": NUMBER, "ratio": RANGE }, ... ],
@@ -46,7 +47,7 @@ use recant_energy::{Estimate, Params};
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-analyze/3";
+pub const SCHEMA: &str = "recant-analyze/4";
 
 /// How many cost sites the table shows per procedure.
 const SHOWN: usize = 5;
@@ -142,10 +143,7 @@ fn cmos(e: &EnergyOpts) -> (&'static str, &'static str) {
 /// The analysis as a table.
 pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
     let p = &a.profile;
-    let what = match &p.lift {
-        Some(f) => format!("{} (lifted {f})", p.file),
-        None => p.file.clone(),
-    };
+    let what = crate::profile::heading(p);
     let mut o = format!(
         "analysis of {what}: {} ({}; {}; every figure; #23, #24)\nomitted from every figure: {}\nrules: crates/recant-cli/src/analyze.rs (attribution, the tier rule `tier` and the cost sites)\nmodel: crates/recant-energy/src/lib.rs; parameters: {file}; lines of {}\nN_CMOS of main: {}\nerasure sites: none ({BURN_REASON})\n",
         word(ps),
@@ -201,9 +199,12 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
                 let text = l.map_or("", |l| l.text.as_str());
                 let rust = l.and_then(|l| l.rust.as_deref());
                 let rust = rust.map_or(String::new(), |r| format!(" ({r})"));
+                let at = match s.line {
+                    0 => "site (no line)".to_string(),
+                    n => format!("site line {n}{rust} `{text}`"),
+                };
                 o += &format!(
-                    "    site line {}{rust} `{text}`: {} {:.0}% ({})\n",
-                    s.line,
+                    "    {at}: {} {:.0}% ({})\n",
                     s.kind,
                     100.0 * share(s, f),
                     counts_text(&s.counts)
@@ -295,7 +296,7 @@ pub fn json(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         })
         .collect();
     format!(
-        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"gate\":{},\"omitted\":{},\"file\":{},\"lift\":{},\"params\":{},\"cmos\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
+        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"gate\":{},\"omitted\":{},\"file\":{},\"lift\":{},\"opt\":{},\"params\":{},\"cmos\":{},\"lines_of\":{},\"erasure_sites\":{},\n\"levels\":{{\n{}}}}}\n",
         string(SCHEMA),
         string(word(ps)),
         string(&ps.calibration.name),
@@ -303,6 +304,7 @@ pub fn json(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         ps.omitted.as_deref().map_or("null".to_string(), string),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_string(), string),
+        crate::profile_opt::json(p.opt.as_ref()),
         string(file),
         string(cmos(e).0),
         string(&a.lines_of),

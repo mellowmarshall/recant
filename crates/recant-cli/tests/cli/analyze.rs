@@ -29,7 +29,7 @@ fn first_line(name: &str) -> (Analysis, String) {
     let ex = examples().into_iter().find(|e| e.file == name).expect(name);
     let r = &ex.runs[0];
     let file = ex.path.to_str().expect("UTF-8 path");
-    let (a, exit) = analyze(file, None, &opts(&r.start, r.fuel, r.budget)).expect(name);
+    let (a, exit) = analyze(file, None, false, &opts(&r.start, r.fuel, r.budget)).expect(name);
     assert_eq!(exit, Exit::Ok, "{name}");
     (a, ex.src)
 }
@@ -253,7 +253,7 @@ fn attribution_adds_up_to_the_profile() {
             let file = ex.path.to_str().expect("UTF-8 path");
             let o = opts(&r.start, r.fuel, r.budget);
             let what = format!("{} {:?}", ex.file, r.start);
-            let (a, _) = analyze(file, None, &o).expect(&what);
+            let (a, _) = analyze(file, None, false, &o).expect(&what);
             check(&a, file, None, &o, &what);
         }
     }
@@ -266,7 +266,7 @@ fn attribution_adds_up_to_the_profile() {
         ("suite::arith::gcd", &[12, 18]),
     ] {
         let o = opts(args, DEFAULT_FUEL, LIFT_BUDGET);
-        let (a, exit) = analyze(file, Some(func), &o).expect(func);
+        let (a, exit) = analyze(file, Some(func), false, &o).expect(func);
         assert_eq!(exit, Exit::Ok, "{func}");
         assert!(a.lines_of.contains(func), "{func}: {}", a.lines_of);
         check(&a, file, Some(func), &o, func);

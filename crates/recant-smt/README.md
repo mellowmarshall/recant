@@ -1906,14 +1906,10 @@ state their claims with the whole state (`sim_state`), loops and
 recursion included, and the structural check and each memory rule's lemma
 cover the memory and flag statements.
 
-- **Every word runs by the encoding.** In such a program the simulation
-  runs no statement span as its effect and no branch pair by its flow
-  lemma: every word runs through the PISA-T encoding with park flags and
-  the program's memory (`pisa_state`), as the audit forms
-  (`backend_words`) do. The structural check must still pass, and the
-  certificate carries the rule, memory-rule and flow lemmas the check
-  relies on, but its claim rests on the encoding alone. (Running spans as
-  their effect needs a span's stops, not only its words: a later slice.)
+- **Every word ran by the encoding** in such a program until #358
+  (below): no statement span as its effect and no branch pair by its flow
+  lemma. Since #358 each statement runs as its effect, stops included;
+  the branch pairs still run by the encoding.
 - **A block start** holds a free flag per variable in its home register
   (a variable in the frame live), every other flag live, and a free array
   of `msize` words, on both sides. A cut reached must hold the R-MIR run's
@@ -1994,10 +1990,9 @@ a register that holds the variable's word but is not its home. The second trap s
 `backend backward` refutes; the simulation forms state no backward run of
 the program.
 
-**Not covered**: a statement is not run as its effect in such a program
-(every word runs by the encoding, so the claim does not rest on the
-structural check's lemmas), and neither simulation form models a backward
-run of the program; both are stated in the #345 section below.
+**Not covered**: neither simulation form models a backward run of the
+program (stated in the #345 section below). Statements run as their
+effect since #358 (below).
 
 **A statement that stops before any effect (#347).** A statement whose
 code wrote a variable's home before the instruction that traps on a
@@ -2045,9 +2040,10 @@ Slice 6 of #315.
   R-STEP (each backward step undoes a forward one up to the horizon); when
   the forward run ended, `backend backward` from its end store states the
   same stop against the R-MIR backward run.
-- **Still of words alone:** a program without memory or park flags keeps
-  its claims (and queries) as before: at an `SAssert` stop they compare
-  the stop code only, as `backend-sim` does for such a program.
+- **Of words alone:** a program without memory or park flags kept its
+  claims as before: at an `SAssert` stop they compared the stop code
+  only, as `backend-sim` did for such a program. #358 compares the state
+  there too (below).
 
 **Checked** (tests/certs/backend_memory_stop.rs; the 11 loop-free memory
 programs still prove all three whole-run claims, backend_memory.rs). The
@@ -2078,7 +2074,7 @@ real program proves all three claims, and the edited one is refuted:
 `backend_machine::at_stop` is an error, not a skipped comparison, when
 one side holds the program's memory at a stop and the other none.
 
-**Not done here** (left for a new issue):
+**Not done here** (the first item is done by #358, below):
 
 - **A statement as its effect in a program with memory or flags.** In
   such a program no statement runs as its effect in `backend-sim` or
@@ -2127,3 +2123,91 @@ memory changed. Their largest went from 124,121 to 139,793 (`backend
 call_memory.rc msize 3`); `backend-back` spends the same as before. The 50
 new queries (backend_memory_stop.rs) spend at most 3,708.
 
+
+## Statements as their effect with memory and park flags (#358)
+
+Slice 7 of #315. In a program that uses the data memory or park flags,
+`backend-sim` and `backend-back-sim` now run every statement's code as
+its effect, its stops included, as they do in a program of words alone;
+the claim rests on the structural check and its lemmas, not on running
+each word. The branch pairs, the call sequences and the entry and exit
+code still run by the encoding (the flow lemmas take every flag live).
+
+- **The word rules' lemmas with park flags**
+  (`backend_rules::parked_lemma`, `backend_rules_park`; name suffix
+  ` parked`). Each canonical word instance of such a program, from any
+  machine with a free flag on every register but the temporaries (0 and
+  live): with no register the code names (the spec's operands, but the
+  temporaries) parked, the run reaches the code's end with the meaning of
+  its words' lemma and every flag unchanged; when the first line of its
+  straight-line prefix (the lines before its first branch or come-from)
+  that names a parked register is line `j`, it stops with `TPark` at line
+  `j`, every register but the temporaries, every flag and every data word
+  as at the start. A register named only past a branch (`rotlv`'s `d`) is
+  in neither case. The certificate carries these lemmas in place of the
+  words' lemmas, whose claim they state too. No backward lemma: from a
+  span's end with no named register parked, R-STEP undoes the forward run.
+- **The stop discipline** (`backend_struct_park`), part of the structural
+  check in such a program. Walking each step's instances on terms: a line
+  of an instance's prefix that names a home register no earlier line
+  named is an operand check, which #347's `XORI v, 0` is, as is any
+  instruction that names `v` first (`Stops::park`: its index, the
+  registers, and the term machine there). A home register named only past
+  a prefix must have been checked before. The memory or flag instance
+  comes after every check (`Stops::inst`, its lemma's lines: the guard's
+  `SLTUX`, the forward stub's `EXCH`, the access), and no later line names
+  a register whose flag it changed. The home registers the code names are
+  exactly those of the variables the statement reads or writes (as R-MIR
+  checks them): one fewer would run where the core stops, one more would
+  stop where it runs.
+- **The effect** (`sim_effect`). Forward, each operand check's `TPark`
+  (under its registers' flags and no earlier check's), then the memory or
+  flag instance's stops as its lemma states them (`TPark` at the `SLTUX`
+  for a parked address register, `TPark` or `TMem` at the forward stub for
+  an address at or past `msize`, `TPark` at the access for a parked `d`;
+  for a flag, `TPark` for a parked `d` or a wake's wrong flag, `TNull` for
+  a nonzero `PARKZ`/`WAKEZ` word), then the effect: an access `x ^= m[e]`
+  or `x <=> m[e]` on the memory's array, a park or wake on `x`'s flag, a
+  burn making `x` 0. A stop's machine is the span's start with the
+  registers and words the check found changed there (encoded by R-MIR's
+  words: `backend_terms::to_expr`), its flags and memory unchanged; so the
+  state at a stop is compared on the machine the code really has, not
+  assumed. It differs from the real one only in the stopping instance's
+  temporaries, 0 here; where `at_stop` holds of it through such a pool
+  register, the frame word and the word are 0, so it holds of the real
+  machine too. Backward, at a span's end, the effect undone when the
+  forward run from there runs without a stop (no named register parked
+  but a flag instance's own, an undone park finding its flag, an undone
+  wake finding it live, a zero `PARKZ`/`WAKEZ` word, a guarded address
+  below `msize`); else a path the forward run cannot take, which no
+  backward claim allows; a burn's span gives `THorizon` at its `BURN w`.
+  A backward run that starts at a stop the effect made inside a span
+  starts from the span's start: the words before the stop ran forward
+  without one, none a horizon, so R-STEP gives that machine back.
+- **The state at an `SAssert` stop, words alone.** A program without
+  memory or flags now compares it as at every other stop: `backend-sim`
+  where the R-MIR run's next entry assertion is false (the words at the
+  block's end, a frame variable the condition reads by `at_stop`'s
+  relaxation), and the whole-run `backend` at each assertion site of
+  `rmir::Run::sites` (`backend_cert::at_sites`, as for memory programs).
+  `at_stop` compares no flag in a run of words alone (every flag live).
+
+**Checked** (tests/certs/backend_memory_effect.rs, and #334's tests): all
+13 memory programs prove both simulation forms as effects; every parked
+lemma of the memory programs proves; refuted: the parked lemma of `sub`
+as `NEG d; ADD d, a; NEG d` (its words' lemma proves: the `TPark` comes
+after a write), `park c; a += b + c` without `XORI c, 0` (passes the
+structural check, refuted by `backend-sim` as effects: the stop's machine
+is the one the check found), and the words-alone program `if a == 0 then
+a += 1; b += 5 else b += 2 fi a == 1; b += 1` edited to add 3, 0 and 3
+to b, which differs only at the join's come-from trap (refuted by the
+whole-run `backend` and by `backend-sim`'s words; main proves it).
+Refused by the structural check: an operand check of a variable the
+statement does not read, and `x ^= m[a]` with `XORI x, 5` around its
+guarded `MXOR` (the access must find x's own word; the words refute it).
+All of #334's simulation near misses are still refuted and its real
+programs prove.
+
+**A backward simulation form** stays stated, not added (the #345 section
+above has the measured cost): its coverage is only `array_reverse.rc`'s
+backward run.

@@ -5,6 +5,7 @@
 //! stops with `SAssert`, or fill the stack).
 
 use crate::backend_cert::BackendError;
+use crate::machine::{self, Code};
 use crate::pisa::Why;
 use crate::pisa_hook::Ends;
 use crate::pisa_merge::{Merged, merged};
@@ -17,7 +18,7 @@ use crate::sim_relation::Frame;
 use crate::sim_state::CutState;
 use crate::smtlib::{and, app, lit, not, or};
 use recant_backend::regs::{LINK_WORDS, stack};
-use recant_mir::ir::{Instr, Proc};
+use recant_mir::ir::{Instr, Link, Proc};
 use std::collections::BTreeMap;
 
 /// Where an R-MIR segment goes.
@@ -26,8 +27,9 @@ pub(crate) enum Goes {
     Reach(usize, Vec<String>),
     /// The code's end with these words.
     End(Vec<String>),
-    /// A false assertion at the next block's entry.
-    Assert,
+    /// A false assertion at the next block's entry, with the state
+    /// before it (a run of words alone).
+    Assert(Snap),
     /// Call `j` stops with `SAssert` (with flags and memory: with any
     /// core stop).
     CalleeAssert(usize),
@@ -111,13 +113,7 @@ impl Query<'_> {
                         _ => "false".to_string(),
                     }
                 }
-                Goes::Assert => or(&ends
-                    .stops
-                    .iter()
-                    .filter(|t| t.why == Why::TCome && t.instr.name == "ICbnz")
-                    .filter(|t| t.instr.field("s") == Ok(self.cond))
-                    .map(|t| t.guard.clone())
-                    .collect::<Vec<_>>()),
+                Goes::Assert(snap) => self.stops_as(&ends.stops, &Code::Assert.lit(), &snap)?,
                 Goes::Stop(code, snap) => self.stops_as(&ends.stops, &code, &snap)?,
                 Goes::CalleeAssert(j) => or(&ends
                     .notes
@@ -166,7 +162,22 @@ impl Query<'_> {
                 .assertion(w.s, &p.name, &p.blocks[j].head, &Via::Label(l), &words)
                 .map_err(BackendError::Rmir)?;
             out.push((and(&[g.clone(), a.clone()]), Goes::Reach(j, words.clone())));
-            out.push((and(&[g, not(&a)]), Goes::Assert));
+            // the state before it: the words, each live, no memory
+            let head = &p.blocks[j].head;
+            let touches = match head {
+                Link::Fork(f) => crate::rmir_block::reads(&f.cond)
+                    .into_iter()
+                    .filter_map(|v| head.values().iter().position(|x| *x == v))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let snap = Snap {
+                words: words.clone(),
+                parks: vec![machine::live(); words.len()],
+                mem: None,
+                touches,
+            };
+            out.push((and(&[g, not(&a)]), Goes::Assert(snap)));
             Ok::<_, BackendError>(())
         };
         match exit {

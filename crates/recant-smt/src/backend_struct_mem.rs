@@ -23,7 +23,7 @@
 //! program's `msize` ([`crate::backend_rules_mem`]): the words it covers,
 //! renamed, must be the instance's ([`crate::backend_rename`]).
 
-use super::{Check, State};
+use super::{Check, Effect, Span, State};
 use crate::backend_rules::words;
 use crate::backend_terms::{T, expr, xor};
 use recant_backend::Step;
@@ -135,6 +135,21 @@ impl Check<'_> {
         let pos = |v: Value| slots.iter().position(|w| *w == v);
         let read = |v: Value| pos(v).map(|i| T::Atom(i as u32));
         let mut want = self.start(T::Const(0));
+        let touched: Vec<usize> = crate::rmir_block::touched(i)
+            .into_iter()
+            .filter_map(pos)
+            .collect();
+        let effect = match i {
+            Instr::Mem { op, src, addr, .. } => {
+                let k = pos(*src).ok_or("the source is not live")?;
+                let e = super::by_position(addr, slots).ok_or("not live")?;
+                Effect::Access(*op, k, e)
+            }
+            Instr::Flag { op, src, .. } => {
+                Effect::Flag(*op, pos(*src).ok_or("the source is not live")?)
+            }
+            _ => return Err("not a memory or flag statement".into()),
+        };
         let (k, dst, touch) = match i {
             Instr::Mem { op, dst, src, addr } => {
                 let k = pos(*src).ok_or("the source is not live")?;
@@ -183,6 +198,8 @@ impl Check<'_> {
                 s.at
             ));
         }
+        let stops = self.stops(&touched)?;
+        self.out.spans.insert(pc, Span { end, effect, stops });
         slots[k] = dst;
         Ok(end)
     }

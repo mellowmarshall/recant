@@ -143,15 +143,20 @@ pub fn stopped(p: &Compiled, cond: u32, stops: &[Stop], dir: Dir, stop: &str) ->
 /// word, and where the statement reads or writes it (it swaps the word
 /// out) its frame word, or that word 0 and the word in a pool register (no
 /// variable's home; the pool is assigned per statement); the program's
-/// memory.
+/// memory. A run of words alone has no memory and every flag live, so
+/// only its words are compared (#358).
 pub fn at_stop(homes: &[Home], t: &Stop, snap: &Snap) -> Result<String, BackendError> {
     let mut out = Vec::new();
+    // a run of words alone (no memory on either side) has every flag live
+    let words_alone = t.m.data.is_none() && snap.mem.is_none();
     for (i, h) in homes.iter().enumerate() {
         let (word, park) = (&snap.words[i], &snap.parks[i]);
         match h {
             Home::Reg(r) => {
                 out.push(eq(&t.m.reg(r.bits()).term(), word));
-                out.push(eq(&t.m.park[r.index()], park));
+                if !words_alone {
+                    out.push(eq(&t.m.park[r.index()], park));
+                }
             }
             // a word the statement swaps out: in its frame word, or that
             // word 0 and the word in a pool register (no variable's home)

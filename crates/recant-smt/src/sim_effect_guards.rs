@@ -21,6 +21,7 @@ fn place(homes: &[Home]) -> Place<'_> {
         homes,
         frame: 0,
         cond: 5,
+        flags: false,
     }
 }
 
@@ -31,6 +32,7 @@ fn run(m: &Mach, effect_: Effect, dir: Dir) -> Option<Mach> {
     let sp = Span {
         end: 9,
         effect: effect_,
+        stops: Default::default(),
     };
     let homes = [Home::Reg(Reg::from_bits(1))];
     match effect(
@@ -41,8 +43,11 @@ fn run(m: &Mach, effect_: Effect, dir: Dir) -> Option<Mach> {
         (4, &sp),
         dir,
     ) {
-        Some(Replaced::Run(out)) => Some(out),
-        _ => None,
+        Some(outs) => match outs.into_iter().next() {
+            Some((_, Replaced::Run(out))) => Some(out),
+            _ => None,
+        },
+        None => None,
     }
 }
 

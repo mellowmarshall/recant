@@ -77,6 +77,24 @@ pub fn lemma(i: &Inst) -> Result<Certificate, String> {
 /// The lemma of instance `i` under rule `r`: its code and its meaning
 /// (the table's rule, or a wrong one: a near miss).
 pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
+    build(r, i, false)
+}
+
+/// The lemma of instance `i` with park flags ([`crate::backend_rules_park`]),
+/// for a module with memory or park flags.
+pub fn parked_lemma(i: &Inst) -> Result<Certificate, String> {
+    let r = rule(&i.rule).ok_or_else(|| format!("{}: not a rule of the table", i.rule))?;
+    parked_lemma_with(r, i)
+}
+
+/// [`parked_lemma`] under rule `r` (the table's, or a wrong one: a near
+/// miss).
+pub fn parked_lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
+    build(r, i, true)
+}
+
+/// The lemma of `i` under `r`, with free park flags when `parked`.
+fn build(r: &Rule, i: &Inst, parked: bool) -> Result<Certificate, String> {
     if r.meaning.is_memory() {
         return Err(format!(
             "rule {}: a memory or flag rule (its lemma: crate::backend_rules_mem)",
@@ -91,6 +109,10 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
         true => format!("rule {} {:?} k free", i.rule, i.regs),
         false => format!("rule {} {:?} k={}", i.rule, i.regs, i.k),
     };
+    let name = match parked {
+        true => format!("{name} parked"),
+        false => name,
+    };
     let i = &Inst {
         k: if holes.is_some() || exch { 0 } else { i.k },
         ..i.clone()
@@ -102,7 +124,14 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     let end = prog.len() as u32;
     prog.extend(halt.machine.prog);
     let mut s = Script::new();
-    let what = "from any machine with the temporaries 0, the code reaches its end with the rule's meaning in its target and every other register unchanged";
+    let what = match parked {
+        false => {
+            "from any machine with the temporaries 0, the code reaches its end with the rule's meaning in its target and every other register unchanged"
+        }
+        true => {
+            "from any machine with the temporaries 0 and live and every other flag free: with no register the code names parked, the code reaches its end with the rule's meaning in its target and every other register and flag unchanged; else it stops with TPark at the first line of its straight-line prefix that names a parked register, with the machine unchanged but the temporaries"
+        }
+    };
     s.comment(&format!(
         "recant-smt backend rule lemma: {name}\nclaim: {what}\nthe first check-sat must be sat, the second unsat"
     ));
@@ -139,6 +168,9 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
         None => Expr::Lit(i.k),
     };
     let mut m = Mach::new(BASE, start.clone());
+    if parked {
+        m.park = crate::backend_rules_park::flags(&mut s, &temps, &mut inputs);
+    }
     let mut want: Vec<String> = start.iter().map(Val::term).collect();
     // free data words at 0 and 1, every other word 0; for `exch`, word 0
     // and, above a free base, its address word and the next
@@ -212,6 +244,7 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
         mem: mem_words as usize,
         free: &fields,
     };
+    let m0 = parked.then(|| m.clone());
     let stops = pisa::run(&mut w, img, Dir::Forward, vec![("true".into(), m)])
         .map_err(|e| e.to_string())?;
     let done: Vec<_> = stops
@@ -233,6 +266,16 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     for k in offs {
         let got = fin.stack.get(&k).unwrap_or(&zero);
         claim.push(eq(got, above_want.get(&k).unwrap_or(&zero)));
+    }
+    if parked {
+        let start = &m0.ok_or("no start")?;
+        claim = crate::backend_rules_park::claims(
+            &prog[BASE as usize..end as usize],
+            BASE,
+            (start, &temps),
+            (claim, &fin),
+            &stops,
+        )?;
     }
     let premises = s.clone();
     s.assert_named("rule_fails", &not(&and(&claim)));

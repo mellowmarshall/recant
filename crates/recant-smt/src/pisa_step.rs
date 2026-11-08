@@ -11,9 +11,9 @@
 //! Not modelled, refused with [`PisaError::Unsupported`] when a run
 //! reaches one: `IN_EXCH` and `OUT_COMMIT` (the backend emits neither), a
 //! data address that is a term on a machine without the program's memory,
-//! a `SWAPBR` value that is a term rather than a constant, a free field
-//! ([`Free`]) other than an `XORI` or `ADDI` immediate or a shift's or
-//! rotation's amount, and a machine without 32 registers.
+//! a free field ([`Free`]) other than an `XORI` or `ADDI` immediate or a
+//! shift's or rotation's amount, and a machine without 32 registers. A
+//! `SWAPBR` of a word that is a term stops with [`Why::Unmodelled`].
 
 use crate::pisa::{Image, Mach, PisaError, Why};
 use crate::pisa_decode::Decoded;
@@ -107,7 +107,7 @@ fn guard(m: &Mach, i: &Decoded, mem: usize) -> Result<Option<Why>, PisaError> {
     } else if matches!(i.name, "ISwap" | "ICswap") && f("b")? == 0 {
         Some(Why::TZero)
     } else if matches!(i.name, "IExch" | "IMxor") {
-        match address(m, f("a")?)? {
+        match address(m, f("a")?, mem)? {
             Addr::Abs(at) => (at as usize >= mem).then_some(Why::TMem),
             // decided by the base, or by the address term (`exec`)
             Addr::Rel(_) | Addr::Data(_) => None,
@@ -130,8 +130,10 @@ enum Addr {
 /// The data address in register `a`: a constant, or, on a machine with a
 /// free stack base, r30's offset above it (at least 1: the words at and
 /// below the base are the callers'). Anything else is refused, and so is
-/// an absolute address above the frame there, which may meet the stack.
-fn address(m: &Mach, a: u32) -> Result<Addr, PisaError> {
+/// an absolute address above the frame there, which may meet the stack,
+/// unless it is past the physical memory of `mem` words (a trap stub's
+/// address): no stack word is.
+fn address(m: &Mach, a: u32, mem: usize) -> Result<Addr, PisaError> {
     let refuse = |what: String| Err(PisaError::Unsupported { at: m.pc, what });
     match (m.reg(a), &m.stack) {
         (Val::C(k), Some(st)) if a == st.reg && (1..1 << 31).contains(&k) => Ok(Addr::Rel(k)),
@@ -139,7 +141,7 @@ fn address(m: &Mach, a: u32) -> Result<Addr, PisaError> {
             "the stack word at the base + {k}, at or below the base, which the callers own"
         )),
         (Val::C(v), _) if m.in_data(v) => Ok(Addr::Data(Val::C(v))),
-        (Val::C(v), Some(st)) if v > st.frame => refuse(format!(
+        (Val::C(v), Some(st)) if v > st.frame && (v as usize) < mem => refuse(format!(
             "the data word {v}, above the frame (it may be a stack word)"
         )),
         (Val::C(v), _) => Ok(Addr::Abs(v)),
@@ -265,7 +267,8 @@ fn plain(
         }
         "IExch" | "IMxor" => {
             let d = f("d")?;
-            let (addr, rd) = (address(&out, f("a")?)?, out.reg(d));
+            // the check before passed: an absolute address is in memory
+            let (addr, rd) = (address(&out, f("a")?, usize::MAX)?, out.reg(d));
             if let Addr::Data(a) = addr {
                 let put = (i.name == "IExch").then_some(&rd);
                 let word = pisa_state::access(w, &mut out, &a, put);
@@ -367,7 +370,7 @@ fn checked(
         return Ok((stop(why), Some(m)));
     }
     let rel = match matches!(i.name, "IExch" | "IMxor") {
-        true => match address(&m, i.field("a").map_err(PisaError::Spec)?)? {
+        true => match address(&m, i.field("a").map_err(PisaError::Spec)?, mem)? {
             Addr::Rel(k) => Some(in_memory(&m, k, mem)),
             Addr::Abs(_) => None,
             Addr::Data(a) => {
@@ -419,11 +422,11 @@ fn control(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Option<Outc
             if d == 0 {
                 return Ok(Some(stop(Why::TZero)));
             }
+            // a jump by a word that depends on the start (a link word read
+            // back from the program's memory) is a run the encoding does
+            // not model: no backend claim allows it (#334)
             let Val::C(v) = m.reg(d) else {
-                return Err(PisaError::Unsupported {
-                    at: m.pc,
-                    what: format!("`SWAPBR r{d}` of a word that depends on the start store"),
-                });
+                return Ok(Some(stop(Why::Unmodelled)));
             };
             let mut out = m.clone();
             out.regs[d as usize] = Val::C(m.br);

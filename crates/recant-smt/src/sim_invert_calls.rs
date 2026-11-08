@@ -27,7 +27,7 @@ pub(crate) struct Made {
 /// A call's free outcome in a run with flags and memory; its words and
 /// flags are counterexample inputs, its memory (an array, which the model
 /// reader does not read) is not.
-fn free_outcome(
+pub(crate) fn free_outcome(
     s: &mut Script,
     inputs: &mut Vec<String>,
     name: &str,

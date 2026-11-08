@@ -72,6 +72,7 @@ use crate::sim_backend::Query;
 use crate::sim_call::{Callee, Made, Place, Summary, effect};
 use crate::sim_jumps::{Landings, undone};
 use crate::sim_relation::Frame;
+use crate::sim_state::CutState;
 use crate::smtlib::{and, app, eq};
 use recant_mir::ir::Dir;
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,7 +87,7 @@ impl Query<'_> {
         ci: usize,
         k: usize,
         (ends, made, known): (Ends, Made, Known),
-        (words, start): (&[String], &Frame),
+        (words, start, state): (&[String], &Frame, &CutState),
     ) -> Result<Vec<String>, BackendError> {
         let code = &self.rel.codes[ci];
         let at = code.starts[k];
@@ -137,16 +138,48 @@ impl Query<'_> {
             exits: &exits,
             summaries: &made.summaries,
             obligations: Vec::new(),
+            burns: &self.burns,
         };
         let back = pisa::run_hooked(w, self.img, Dir::Backward, starts, &mut hook)
             .map_err(BackendError::Pisa)?;
         arrived.extend(back.cuts.into_iter().filter(|c| c.m.pc == at));
         let mut claims = hook.obligations;
-        claims.push(match arrived.is_empty() {
+        let back_at = match arrived.is_empty() {
             true => "false".to_string(),
             false => {
                 let m = merged(w, &arrived.iter().collect::<Vec<_>>());
-                self.rel.related(self.img.mem, &m, words, start)
+                let r = self.rel.related(self.img.mem, &m, words, start);
+                match state {
+                    None => r,
+                    Some((parks, mem)) => {
+                        let mut all = vec![r];
+                        all.extend(self.cut_state(&m, parks, mem));
+                        and(&all)
+                    }
+                }
+            }
+        };
+        // with flags and memory: or a backward step onto a `BURN` (the
+        // forward run burned), here or in a callee that may burn
+        let horizons = back
+            .stops
+            .iter()
+            // only at a `burn` statement's own `BURN` (the forward run burned)
+            .filter(|t| t.why == crate::pisa::Why::THorizon)
+            .filter(|t| self.burn_at.contains(&t.m.next(Dir::Backward)))
+            .map(|t| t.guard.clone())
+            .chain(
+                back.notes
+                    .iter()
+                    .filter(|(_, n)| *n == HORIZON)
+                    .map(|(g, _)| g.clone()),
+            );
+        claims.push(match state {
+            None => back_at,
+            Some(_) => {
+                let mut either: Vec<String> = horizons.collect();
+                either.push(back_at);
+                crate::smtlib::or(&either)
             }
         });
         Ok(claims)
@@ -173,6 +206,60 @@ struct Back<'a> {
     summaries: &'a [Summary],
     /// What each undone call must meet (each `guard ⇒ the forward exit`).
     obligations: Vec<String>,
+    /// The return `SWAPBR` of each code whose run may burn.
+    burns: &'a BTreeSet<u32>,
+}
+
+/// The note of an undone call whose callee may burn: its backward run may
+/// stop with `THorizon` (its own `backend-back-sim` claim allows it).
+const HORIZON: usize = 1;
+
+/// The return `SWAPBR` of each code of `rel` whose run may burn: its own
+/// R-MIR burns, or a code it calls does.
+pub(crate) fn burning(rel: &crate::sim_relation::Relation) -> BTreeSet<u32> {
+    use recant_mir::ir::{FlagOp, Instr};
+    let body = |c: &crate::sim_relation::Code| {
+        c.proc
+            .blocks
+            .iter()
+            .flat_map(|b| b.body.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut burns: BTreeSet<usize> = (0..rel.codes.len())
+        .filter(|i| {
+            body(&rel.codes[*i]).iter().any(|x| {
+                matches!(
+                    x,
+                    Instr::Flag {
+                        op: FlagOp::Burn,
+                        ..
+                    }
+                )
+            })
+        })
+        .collect();
+    loop {
+        let more: Vec<usize> = (0..rel.codes.len())
+            .filter(|i| !burns.contains(i))
+            .filter(|i| {
+                body(&rel.codes[*i]).iter().any(|x| match x {
+                    Instr::Call { dir, proc, .. } => rel.codes.iter().enumerate().any(|(j, c)| {
+                        burns.contains(&j) && c.target == recant_backend::Target::Proc(*proc, *dir)
+                    }),
+                    _ => false,
+                })
+            })
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        burns.extend(more);
+    }
+    burns
+        .iter()
+        .filter(|i| rel.codes[**i].entry.is_some())
+        .map(|i| rel.codes[*i].exit)
+        .collect()
 }
 
 impl Hook for Back<'_> {
@@ -222,10 +309,18 @@ impl Hook for Back<'_> {
         here.pc = pc;
         self.obligations
             .push(app("=>", &[guard, &same(&here, &s.exit)]));
-        Ok(At::Replace(vec![(
-            Cond::K(true),
-            Replaced::Run(s.entry.clone()),
-        )]))
+        let run = Replaced::Run(s.entry.clone());
+        if self.burns.contains(&pc) {
+            let h = w.s.declare(
+                &format!("horizon{}", self.obligations.len()),
+                crate::smtlib::Sort::Bool,
+            );
+            return Ok(At::Replace(vec![
+                (Cond::S(h.clone()), Replaced::Note(HORIZON)),
+                (Cond::S(crate::smtlib::not(&h)), run),
+            ]));
+        }
+        Ok(At::Replace(vec![(Cond::K(true), run)]))
     }
 }
 
@@ -239,6 +334,19 @@ fn same(a: &Mach, b: &Mach) -> String {
         keys.iter()
             .map(|k| eq(&a.word(*k).term(), &b.word(*k).term())),
     );
+    // the flags and the program's memory, where they may differ
+    out.extend(
+        a.park
+            .iter()
+            .zip(&b.park)
+            .filter(|(x, y)| x != y)
+            .map(|(x, y)| eq(x, y)),
+    );
+    match (&a.data, &b.data) {
+        (Some(x), Some(y)) if x.array != y.array => out.push(eq(&x.array, &y.array)),
+        (Some(_), None) | (None, Some(_)) => out.push("false".to_string()),
+        _ => {}
+    }
     match (&a.stack, &b.stack) {
         (None, None) => {}
         (Some(x), Some(y)) => {

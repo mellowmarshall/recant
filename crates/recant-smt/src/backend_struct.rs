@@ -76,6 +76,10 @@ pub struct Report {
     pub facts: Facts,
     /// The codes checked.
     pub targets: Vec<Target>,
+    /// The canonical memory and flag instances (their `k` the program's
+    /// `msize`), whose lemmas the check relies on
+    /// ([`crate::backend_rules_mem::lemma`]).
+    pub memory: BTreeSet<Inst>,
 }
 
 /// The code of one statement, checked: from its first word, with BR 0,
@@ -121,7 +125,7 @@ const LINK: u32 = u32::MAX;
 
 /// A machine on terms: 32 registers and the data words that are not 0.
 #[derive(Clone, Debug, PartialEq)]
-struct State {
+pub(crate) struct State {
     regs: Vec<T>,
     mem: BTreeMap<u32, T>,
 }
@@ -135,6 +139,9 @@ struct Check<'a> {
     facts: Facts,
     /// Where each call's code ends, by its start ([`crate::backend_link`]).
     calls: HashMap<u32, u32>,
+    /// The memory and flag instances of the step being run, in order
+    /// ([`mem`]).
+    touched: Vec<mem::Touch>,
 }
 
 /// Check `p`, compiled from `c`, against its own steps.
@@ -145,9 +152,6 @@ pub fn check(c: &Checked, p: &Compiled) -> Result<Report, String> {
 /// Check `p`, compiled from `c`, against `steps` (the program's own, or
 /// a changed copy: a near miss).
 pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, String> {
-    if p.uses_memory() {
-        return Err(recant_backend::MEMORY_REFUSED.into());
-    }
     let m = c.module();
     if m.vars.len() != p.layout.vars() {
         return Err("the module and the program have different variables".into());
@@ -168,6 +172,7 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
         out: Report::default(),
         facts: Facts::new(),
         calls: crate::backend_link::call_ends(p)?,
+        touched: Vec::new(),
     };
     let targets = targets(m, p);
     for &t in &targets {
@@ -344,14 +349,10 @@ impl<'a> Check<'a> {
                 Effect::Swap(a, b)
             }
             Instr::Call { .. } => return Err("a call is not a step".into()),
-            Instr::Mem { .. } | Instr::Flag { .. } => {
-                return Err(format!(
-                    "`{}` has no structural rule yet",
-                    recant_mir::print::instr_word(i)
-                ));
-            }
+            Instr::Mem { .. } | Instr::Flag { .. } => return self.mem_stmt(s, pc, i, slots),
         };
         let (end, got) = self.run(s, pc, self.start(T::Const(0)))?;
+        self.untouched()?;
         if got != want {
             return Err(format!(
                 "{:?}: the instances do not compose to the statement: {got:?}, want {want:?}",
@@ -393,6 +394,7 @@ impl<'a> Check<'a> {
                 false => (T::Const(0), want.clone()),
             };
             let (end, got) = self.run(s, pc, self.start(from))?;
+            self.untouched()?;
             if got == self.start(to) {
                 if end > pc {
                     let effect = Effect::Cond(e, !clear);
@@ -410,6 +412,7 @@ impl<'a> Check<'a> {
     /// Run the instances of `s` from `st`, the code at `pc`: the end and
     /// the machine there.
     fn run(&mut self, s: &Step, mut pc: u32, mut st: State) -> Result<(u32, State), String> {
+        self.touched.clear();
         for i in &s.insts {
             pc = self.inst(i, pc, &mut st)?;
         }
@@ -470,12 +473,15 @@ impl<'a> Check<'a> {
                 st.regs.swap(d, n[1]);
             }
             Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_) => {
-                return Err(format!("{}: {}", i.rule, recant_backend::MEMORY_REFUSED));
+                return self.mem_inst(r, i, &n, st, pc + want.len() as u32);
             }
             Meaning::Exch => {
-                let frame = self.p.layout.frame();
+                let (frame, msize) = (self.p.layout.frame(), self.p.layout.msize());
                 let a = match st.regs[n[1]] {
-                    T::Const(a) if (1..=frame).contains(&a) => a,
+                    T::Const(a) if a > msize && a <= msize + frame => a,
+                    T::Const(a) if a < msize => {
+                        return self.mem_inst(r, i, &n, st, pc + want.len() as u32);
+                    }
                     ref other => return Err(format!("exch: address {other:?}")),
                 };
                 let w = st.mem.remove(&a).unwrap_or(T::Const(0));
@@ -497,3 +503,6 @@ impl<'a> Check<'a> {
         Ok(pc + want.len() as u32)
     }
 }
+
+#[path = "backend_struct_mem.rs"]
+mod mem;

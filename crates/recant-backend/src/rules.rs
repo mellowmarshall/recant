@@ -43,10 +43,9 @@ pub enum Meaning {
     /// in `a`, or the program's `d <=> m[a]` with `a` proven below
     /// `msize` (crate README, The data memory). Its lemma (recant-smt
     /// `backend_consts`) is a local claim, true of one `EXCH` at any
-    /// address it covers, so not refused with the memory meanings: the
-    /// structural check takes an instance only at a frame address, and a
-    /// program-memory exchange exists only with `msize` > 0, which every
-    /// backend certificate refuses first ([`crate::MEMORY_REFUSED`]).
+    /// frame address; the structural check takes a program-memory exchange
+    /// only at a literal address below `msize`, which rests on its own
+    /// lemma over the program's memory (recant-smt `backend_rules_mem`).
     Exch,
     /// `d ^= [a]`: the program's `d ^= m[a]` with `a` proven below `msize`.
     Mxor,
@@ -63,8 +62,8 @@ pub enum Meaning {
 
 impl Meaning {
     /// Is it a meaning on the program's data memory or a park flag (a
-    /// memory, park or burn statement)? The backend certificates of
-    /// recant-smt do not cover these yet (#315) and refuse them.
+    /// memory, park or burn statement)? Its lemma is over the program's
+    /// memory and the park flags (recant-smt `backend_rules_mem`).
     pub fn is_memory(&self) -> bool {
         matches!(self, Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_))
     }

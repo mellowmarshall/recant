@@ -39,6 +39,7 @@ use crate::pisa::{self, Image};
 use crate::pisa_stack::Stack;
 use crate::pisa_word::{Val, Words};
 use crate::rmir_block::Blocks;
+use crate::rmir_state::Side;
 use crate::rmir_word::Known;
 use crate::sim_call::{Callee, Cut, Made, Segment};
 use crate::sim_jumps::{Jumps, Landings};
@@ -64,6 +65,22 @@ macro_rules! backend_back_sim_claim {
     };
 }
 
+/// The claim of [`backend`] for a program that uses the data memory or
+/// park flags ([`crate::sim_state`]).
+macro_rules! backend_sim_memory_claim {
+    () => {
+        "As backend-sim, with the program's memory and park flags: each block start holds a free flag per variable in its home register (a variable in the frame live; every other flag live) and a free program memory of msize words, on both sides, and a cut reached holds the R-MIR run's flags and memory too. Where the R-MIR block stops with a core stop, the PISA-T run stops at the trap that stands for it (SMem a TMem on a trap stub's EXCH, SParked TPark, SNull TNull, SAssert a TCome on the condition register's CBNZ) with the state before the stopping statement: each variable's word and flag in its register, a variable in the frame its word (where the statement swaps it out, its frame word, or that word 0 and the word in a pool register), and the program's memory. Each segment's premise is that its R-MIR run can reach a cut or the code's end without a stop, unless it must stop. A call site gives the callee the call's flags and memory, and the callee's exit puts its end flags and memory; a callee may stop with any core stop. Every word runs by the encoding. No run reaches an access or a jump the encoding does not model."
+    };
+}
+
+/// The claim of [`backend_back`] for a program that uses the data memory
+/// or park flags.
+macro_rules! backend_back_sim_memory_claim {
+    () => {
+        "As backend-back-sim, with the program's memory and park flags (as backend-sim states them for such a program): the PISA-T run backward from wherever b's forward segment ends reaches b's start again with exactly its machine, flags and memory included, or stops with THorizon (a backward step onto a burn statement's own BURN, here or in a callee that may burn)."
+    };
+}
+
 /// The `backend` simulation certificate of `p`, compiled from `main` of
 /// `c`, with the relation the backend states ([`Relation::of`]).
 #[doc = backend_sim_claim!()]
@@ -71,6 +88,8 @@ macro_rules! backend_back_sim_claim {
 /// can end or stop with `SAssert`.
 /// Each statement's code runs as its effect, once the structural check
 /// passes ([`crate::backend_struct::check`]).
+/// For a program that uses the data memory or park flags:
+#[doc = backend_sim_memory_claim!()]
 /// The certificate's lemmas are the rule and flow lemmas the check relies
 /// on.
 pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
@@ -99,6 +118,9 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
     let lemma = |l: Result<Certificate, String>| l.map_err(BackendError::Mismatch);
     for i in &r.lemmas {
         cert.lemmas.push(lemma(crate::backend_rules::lemma(i))?);
+    }
+    for i in &r.memory {
+        cert.lemmas.push(lemma(crate::backend_rules_mem::lemma(i))?);
     }
     for pl in &r.flow_lemmas {
         cert.lemmas
@@ -131,6 +153,8 @@ pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certific
 /// R-STEP ([`crate::sim_back`], the argument); the branch pairs' paths,
 /// from their landings and their come-froms' stops, by their flow lemmas
 /// and R-STEP too ([`crate::sim_jumps`]).
+/// For a program that uses the data memory or park flags:
+#[doc = backend_back_sim_memory_claim!()]
 pub fn backend_back(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     checked(c, p, name, Mode::Backward)
 }
@@ -173,17 +197,24 @@ fn build(
     jumps: &Jumps,
     landings: &Landings,
 ) -> Result<Certificate, BackendError> {
-    if p.uses_memory() {
-        return Err(BackendError::Mismatch(
-            recant_backend::MEMORY_REFUSED.into(),
-        ));
-    }
-    let (kind, claim, what) = match mode {
-        Mode::Forward => ("backend", Claim::BackendSim, backend_sim_claim!()),
-        Mode::Backward => (
+    // with memory or flags, every word runs by the encoding (crate::sim_state)
+    let none = (BTreeMap::new(), Jumps::new(), Landings::new());
+    let (spans, jumps, landings) = match p.uses_memory() {
+        true => (&none.0, &none.1, &none.2),
+        false => (spans, jumps, landings),
+    };
+    let (kind, claim, what) = match (mode, p.uses_memory()) {
+        (Mode::Forward, false) => ("backend", Claim::BackendSim, backend_sim_claim!()),
+        (Mode::Forward, true) => ("backend", Claim::BackendSim, backend_sim_memory_claim!()),
+        (Mode::Backward, false) => (
             "backend-back",
             Claim::BackendBackSim,
             backend_back_sim_claim!(),
+        ),
+        (Mode::Backward, true) => (
+            "backend-back",
+            Claim::BackendBackSim,
+            backend_back_sim_memory_claim!(),
         ),
     };
     let mut s = Script::new();
@@ -194,8 +225,12 @@ fn build(
         mode,
         img: image(p)?,
         rel,
-        frame: p.layout.frame(),
+        frame: p.layout.stack_start(),
         start: p.layout.stack_start(),
+        msize: p.uses_memory().then(|| p.layout.msize()),
+        stubs: p.stubs().into_iter().collect(),
+        burns: crate::sim_back::burning(rel),
+        burn_at: crate::backend_machine::burns(p),
         cond: p.layout.cond().bits(),
         callees: rel
             .codes
@@ -249,10 +284,21 @@ pub(crate) struct Query<'r> {
     pub(crate) mode: Mode,
     pub(crate) img: Image<'r>,
     pub(crate) rel: &'r Relation,
+    /// The frame's last data word: the stack lies above it.
     pub(crate) frame: u32,
     /// `main`'s stack pointer at its calls (`Layout::stack_start`).
     pub(crate) start: u32,
     pub(crate) cond: u32,
+    /// The program's memory size, when it uses the memory or park flags
+    /// ([`crate::sim_state`]).
+    pub(crate) msize: Option<u32>,
+    /// The trap stubs' `EXCH` indices (`Compiled::stubs`).
+    pub(crate) stubs: Vec<u32>,
+    /// The return `SWAPBR` of each code whose run may burn.
+    pub(crate) burns: BTreeSet<u32>,
+    /// The indices of the `BURN`s of `burn` statements' code
+    /// ([`crate::backend_machine::burns`]).
+    pub(crate) burn_at: BTreeSet<u32>,
     /// Each code by the index after its entry `SWAPBR`.
     pub(crate) callees: BTreeMap<u32, Callee>,
     pub(crate) blocks: Blocks,
@@ -352,12 +398,24 @@ impl Query<'_> {
             calls: Vec::new(),
             inputs: Vec::new(),
         };
-        let ran = self
-            .blocks
-            .run(w.s, &mut cut, &p.name, blk, &words)
-            .map_err(BackendError::Rmir)?;
+        let st = self
+            .msize
+            .map(|n| crate::sim_state::entry(self, w, &tag, n));
+        let ran = match &st {
+            None => self.blocks.run(w.s, &mut cut, &p.name, blk, &words),
+            Some(e) => {
+                let side = Side::machine(blk.head.values(), &e.parks, Some(e.mem.clone()));
+                self.blocks
+                    .run_in(w.s, &mut cut, &p.name, blk, &words, side)
+            }
+        }
+        .map_err(BackendError::Rmir)?;
         self.inputs.append(&mut cut.inputs);
-        let goes = self.goes(w, p, &ran.calls, &ran.exit, ran.words)?;
+        let state = st.as_ref().map(|_| (ran.parks.clone(), ran.mem.clone()));
+        let goes = match &st {
+            None => self.goes(w, p, &ran.calls, &ran.exit, ran.words)?,
+            Some(_) => self.goes_machine(w, p, &ran)?,
+        };
         // the PISA-T side
         let cuts: BTreeSet<u32> = code
             .starts
@@ -389,12 +447,16 @@ impl Query<'_> {
             start: self.start,
             mem: self.img.mem,
             cond: self.cond,
+            msize: self.msize,
             made: Made::default(),
             spans: self.spans,
             jumps: self.jumps,
             known: Known::default(),
         };
-        let m = self.rel.machine(at, &words, start);
+        let mut m = self.rel.machine(at, &words, start);
+        if let Some(e) = &st {
+            crate::sim_state::put(&self.rel.homes, &mut m, &e.parks, &e.data);
+        }
         let ends = pisa::run_hooked(
             w,
             self.img,
@@ -416,10 +478,17 @@ impl Query<'_> {
                 });
         }
         // the claims
-        let runs: Vec<String> = goes.iter().map(|(g, _)| g.clone()).collect();
+        let runs = self.premise(w, &tag, &goes, st.as_ref().map(|_| &ran.events));
         let claims = match self.mode {
-            Mode::Forward => self.forward(w, ci, (&ends, made), goes, (entry, body.as_ref())),
-            Mode::Backward => self.backward(w, ci, k, (ends, made, known), (&words, start))?,
+            Mode::Forward => {
+                self.forward(w, ci, (&ends, made), (goes, &state), (entry, body.as_ref()))
+            }
+            Mode::Backward => {
+                let back = st
+                    .as_ref()
+                    .map(|e| (e.parks.clone(), Some(e.data.array.clone())));
+                self.backward(w, ci, k, (ends, made, known), (&words, start, &back))?
+            }
         };
         // a block start's frame: its stack words are in the memory
         let begin = matches!(blk.head, Link::Ends(_));

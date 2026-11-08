@@ -79,9 +79,8 @@ pub fn lemma(i: &Inst) -> Result<Certificate, String> {
 pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
     if r.meaning.is_memory() {
         return Err(format!(
-            "rule {}: {}",
-            r.name,
-            recant_backend::MEMORY_REFUSED
+            "rule {}: a memory or flag rule (its lemma: crate::backend_rules_mem)",
+            r.name
         ));
     }
     // a general rule's immediate, and `exch`'s address, is free
@@ -196,11 +195,7 @@ pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
             want[at(1)] = start[at(0)].term();
         }
         Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_) => {
-            return Err(format!(
-                "rule {}: {}",
-                r.name,
-                recant_backend::MEMORY_REFUSED
-            ));
+            return Err(format!("rule {}: a memory or flag rule", r.name));
         }
         Meaning::Exch => {
             // the address register: offset 1 above the base

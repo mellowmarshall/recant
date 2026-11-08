@@ -15,6 +15,7 @@
 //! (when the R-MIR call runs out of fuel) anyhow.
 
 use crate::backend_struct::{Effect, Span};
+use crate::machine::Code;
 use crate::pisa::{Mach, PisaError};
 use crate::pisa_hook::{At, Hook, Replaced};
 use crate::pisa_stack::Stack;
@@ -49,6 +50,9 @@ pub(crate) struct Call {
     pub(crate) args: Vec<String>,
     pub(crate) called: Called,
     pub(crate) full: String,
+    /// In a run with flags and memory: the flags and the memory's array
+    /// it is given.
+    pub(crate) state: Option<(Vec<String>, Option<String>)>,
 }
 
 /// How a replaced call stopped.
@@ -82,6 +86,9 @@ pub(crate) struct Segment<'a> {
     pub(crate) mem: usize,
     /// The condition register.
     pub(crate) cond: u32,
+    /// The program's memory size, in a program with memory or flags
+    /// ([`crate::sim_state`]).
+    pub(crate) msize: Option<u32>,
     /// What the hook made of the calls it replaced.
     pub(crate) made: Made,
     /// The statements' code the structural check covers, by its first
@@ -322,6 +329,9 @@ impl Segment<'_> {
         for (_, v) in m.mem.iter().filter(|(a, _)| !home_word(**a)) {
             pre.push(eq(&v.term(), &zero));
         }
+        if let Some((parks, mem)) = &call.state {
+            pre.extend(crate::sim_state::given(self.homes, m, parks, mem));
+        }
         // the callee's base: `main`'s stack start, or the caller's base
         // plus its own link words; at least the frame, in memory
         let Val::C(k) = m.reg(sp) else {
@@ -360,6 +370,9 @@ impl Segment<'_> {
                 Home::Reg(x) => out.regs[x.index()] = v,
                 Home::Word(a) => _ = out.mem.insert(*a, v),
             }
+        }
+        if let (Some(o), Some(size)) = (&call.called.machine, self.msize) {
+            crate::sim_state::gives(self.homes, &mut out, o, size);
         }
         let (ok, assert, full) = (&call.called.ok, &call.called.assert, &call.full);
         let fuel = and(&[not(ok), not(assert), not(full)]);
@@ -405,7 +418,7 @@ impl Calls for Cut {
         s: &mut Script,
         dir: Dir,
         proc: usize,
-        (args, _, _): (&[String], &[String], &Side),
+        (args, parks, side): (&[String], &[String], &Side),
     ) -> Result<Called, EncodeError> {
         let j = self.calls.len();
         let mut decl = |name: String, sort| {
@@ -419,17 +432,29 @@ impl Calls for Cut {
         let results = (0..args.len())
             .map(|i| decl(format!("{}_c{j}_r{i}", self.tag), Sort::Bv(32)))
             .collect();
+        let name = format!("{}_c{j}", self.tag);
+        let machine =
+            crate::sim_invert_calls::free_outcome(s, &mut self.inputs, &name, args.len(), side);
+        // with flags and memory: `assert` is any core stop (`SFuel` claims nothing)
+        let assert = match &machine {
+            Some(o) => and(&[not(&ok), not(&eq(&o.stop, &Code::Fuel.lit()))]),
+            None => and(&[not(&ok), stops]),
+        };
+        let state = side
+            .machine
+            .then(|| (parks.to_vec(), side.mem.as_ref().map(|m| m.array.clone())));
         let called = Called {
-            assert: and(&[not(&ok), stops]),
+            assert,
             ok,
             results,
-            machine: None,
+            machine,
         };
         self.calls.push(Call {
             target: Target::Proc(proc, dir),
             args: args.to_vec(),
             called: called.clone(),
             full,
+            state,
         });
         Ok(called)
     }

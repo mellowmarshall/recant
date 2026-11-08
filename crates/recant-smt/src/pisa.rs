@@ -166,7 +166,8 @@ pub enum Why {
     THorizon,
     /// Not the spec's: an access at a term address past the program's
     /// memory but inside the physical one (a frame or stack word the
-    /// encoding does not know, [`crate::pisa_state`]). The `backend`
+    /// encoding does not know, [`crate::pisa_state`]), or a `SWAPBR` of a
+    /// word that is a term (a jump the encoding does not follow). The `backend`
     /// claims (both directions) allow no such stop; `backend-back`, which
     /// runs back from every forward stop, can still prove from one, so it
     /// relies on `backend` to exclude it.

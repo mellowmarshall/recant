@@ -869,10 +869,9 @@ events in run order (`machine::first`).
   The lift certificates encode R-MIR as words alone and refuse a memory or
   flag instruction (`EncodeError::Unencoded`): their other side models no
   memory. `invert-sim` and the whole-run backend certificates model the
-  whole state (Slice 4 of #315, below); the simulation backend
-  certificates, the structural check and the memory rules' lemmas refuse a
-  compiled program that uses the data memory or park flags first, with
-  `recant_backend::MEMORY_REFUSED` (#334; tests/certs/backend_memory.rs).
+  whole state (Slice 4 of #315, below), and so do the simulation backend
+  certificates, the structural check and the memory rules' lemmas (Slice
+  5, #334, below).
 - **The claims.** `lower`: the two runs end together with the same words,
   park flags and memory, or stop for the same reason, never `SFuel`.
   `lower-sim`: each block and its core segment stop together for the same
@@ -1794,27 +1793,22 @@ line's start), a variable's flag its home register's.
   gives back its start ones.
 
 **What they do not cover.** Programs with a loop or recursion have no
-whole-run backend certificate (the R-MIR encoder refuses them), and the
-simulation backend certificates, the structural check and the memory
-rules' lemmas still refuse a program that uses memory or flags
-(`MEMORY_REFUSED`; they are #334): `array_reverse.rc` has `invert-sim`
-and the emulator test, but no backend certificate. The backend's own
-refusals stay: an `uncall` of a procedure that burns, and a park of a
-frame variable. **At a stop, the certificates compare the stop code only,
-not the machine:** code moved across a statement that always stops (`a
-+= 1` moved above `wake b` in `wake b; a += 1`) proves all three claims,
-though `a` at the stop differs from the core's. The memory emulator test
-catches it, but no certificate does yet (#334); the R-MIR encodings keep
-no state at a stop. At every stop of its runs, each variable must hold
+whole-run backend certificate (the R-MIR encoder refuses them); the
+simulation forms cover them (Slice 5, below). The backend's own refusals
+stay: an `uncall` of a procedure that burns, and a park of a frame
+variable. **At a stop, the whole-run certificates compare the stop code
+only, not the machine:** code moved across a statement that always stops
+(`a += 1` moved above `wake b` in `wake b; a += 1`) proves all three
+whole-run claims, though `a` at the stop differs from the core's; the
+simulation forms refute it (Slice 5), and so does the memory emulator
+test; the whole-run R-MIR encoding keeps no state at a stop. At every stop of its runs, each variable must hold
 the R-MIR state before the stopping statement
 (`recant_mir::interp::run_before_stop`): a register its word and flag, a
 spilled variable its frame word unless the statement reads or writes it.
 Only a call that stops in its callee is let off, for the variables the
 callee can write. The start flags
 are live, so a parked start is not covered by the whole-run claims
-(`invert-sim` takes free flags). A call stack placed in the program's
-memory is refused, not refuted: the link word read back from the array is
-a term, and the encoding takes a `SWAPBR` of a constant only.
+(`invert-sim` and the simulation forms take free flags).
 
 **Checked.** The 11 loop-free memory programs (the 8 loop-free examples,
 the three with a memory size also at 0) prove `backend`, `backend
@@ -1831,3 +1825,115 @@ trapping `EXCH` off its recorded position), double-fault (b) without its
 `SHorizon`; `backend backward` refutes it); an inverse whose exchanges
 read, by `invert-sim`; and on the encoding, an access at a term address
 between `msize` and the physical end stops with `Unmodelled`.
+
+## The simulation backend certificates with memory and park flags (#334)
+
+Slice 5 of #315. For a compiled program that uses the data memory or
+park flags (`Compiled::uses_memory`), `backend-sim` and `backend-back-sim`
+state their claims with the whole state (`sim_state`), loops and
+recursion included, and the structural check and each memory rule's lemma
+cover the memory and flag statements.
+
+- **Every word runs by the encoding.** In such a program the simulation
+  runs no statement span as its effect and no branch pair by its flow
+  lemma: every word runs through the PISA-T encoding with park flags and
+  the program's memory (`pisa_state`), as the audit forms
+  (`backend_words`) do. The structural check must still pass, and the
+  certificate carries the rule, memory-rule and flow lemmas the check
+  relies on, but its claim rests on the encoding alone. (Running spans as
+  their effect needs a span's stops, not only its words: a later slice.)
+- **A block start** holds a free flag per variable in its home register
+  (a variable in the frame live), every other flag live, and a free array
+  of `msize` words, on both sides. A cut reached must hold the R-MIR run's
+  flags and memory too (`backend_machine::flags`, `memory`).
+- **Stops and the state at a stop.** The R-MIR block's stop events, in run
+  order (each statement's, its tail condition's, the next block's entry:
+  a parked read, then the assertion), each carry the state before their
+  statement (`rmir_block::Snap`). Where the R-MIR run stops with code `c`,
+  the PISA-T run must stop at a trap that stands for `c`
+  (`Compiled::core_stop`: `SMem` a `TMem` on a trap stub's `EXCH` by
+  position, `SParked` `TPark`, `SNull` `TNull`, `SAssert` a `TCome` on the
+  condition register's `CBNZ`), and there hold that state: each variable's
+  word and flag in its register; a variable in the frame its word, and
+  where the statement reads or writes it (it swaps the word out), its frame
+  word, or that word 0 and the word in a pool register (one that is no
+  variable's home: the pool is assigned per statement, so the claim names
+  no one register); and the program's memory as before the statement (as
+  the emulator test's `untouched`).
+- **The premise** asks each segment to reach a cut or the code's end
+  without a stop, unless it must stop (`machine::must_stop`, or an access
+  with `msize` 0, which always stops with `SMem`; the query names it with a
+  `must stop:` line), when it asks it to stop with a park or horizon code
+  (or `SMem`). A stop path alone does not satisfy it.
+- **Calls.** A call site must give the callee the R-MIR call's flags and
+  memory as well as its words (an obligation), and the callee's exit puts
+  its end flags and memory; a callee may stop with any core stop, which
+  its own segments cover, their stop state included (`SFuel` claims
+  nothing). So at a stop inside a callee, the caller's variables are as
+  the callee's own claim says. Backward, a call whose callee may burn
+  (its R-MIR burns, or a code it calls does) is undone or stops with
+  `THorizon`, as the callee's own `backend-back-sim` claim allows;
+  `backend-back-sim` allows `THorizon` only at a `burn` statement's own
+  `BURN` (`backend_machine::burns`, by its step's position): a `BURN` that
+  no `burn` statement emitted is refuted.
+- **The structural check** (`backend_struct_mem`) takes each memory or
+  flag statement's step: exactly one access or flag instance, on the
+  variable's word (a park or wake on its home register), an access's
+  address register holding the statement's address by position, an
+  unguarded access only at a literal address below `msize` and a guarded
+  one only against `msize`; no other step has a memory or flag instance.
+- **The memory rules' lemmas** (`backend_rules_mem`), one per canonical
+  instance and `msize`, forward from the code's start and backward from
+  its end: from free registers and flags (the temporaries 0 and live) and
+  a free program memory, the run reaches the other end with the rule's
+  meaning, or stops at the stated instruction with the trap of the core
+  stop and every register but the temporaries, every flag and every data
+  word unchanged: both paths of the bounds guard, `TPark` for a parked
+  address (at the `SLTUX`) or a parked `d` (at the stub or the access),
+  `TNull` for `PARKZ`/`WAKEZ` of a nonzero word, `THorizon` at `BURN w`
+  backward.
+- **A `SWAPBR` of a term** (a jump by a word that depends on the start)
+  stops with `Unmodelled`, which no claim allows; it was refused.
+
+**Checked.** All 13 memory programs (the 9 examples, the four with a
+memory size also at 0) prove `backend-sim` and `backend-back-sim`,
+`array_reverse.rc` (a loop) included: 26 certificates, the largest
+307,719 rlimit (tests/certs/backend_memory_sim.rs). The 13 memory rule
+lemmas prove, the largest 68,916 (backend_memory_rules.rs, which also
+proves the unguarded `exch`, which no example uses); the solver suite
+proves a 14th, `mxor msize 2`, a lemma of the spilled-variable near
+miss's real program. Near misses
+(backend_memory_sim_near.rs), each refused by the structural check and
+refuted by the simulation query, the real program proved: the guard `a ≤
+msize`, a `TMem` outside a trap stub, an `EXCH` without write-back, a
+`PARKZ` without its zero check, a spill slot below `msize`, a guard
+against another `msize` (each word its step's instance), an `EXCH` read as
+`MXOR` after `burn t` (the memory alone differs); the state at a stop:
+`a += 1` moved above `wake b`, above `wake a`, above `a += b` with b
+parked, above a call whose callee stops, and a frame variable's update
+moved above a stopping `wake` in a 30-variable layout, and `v29 += 1`
+moved above `v29 += v0` (v0 parked), a stop in a statement that swaps
+v29's frame word out; a `BURN` of a zero temporary that no `burn`
+statement emitted (`backend-back-sim`); and the call stack moved below
+`msize`, refuted by `backend-sim` and by the whole-run `backend`. The
+structural check also refuses a `PARK` in an update's step and a park on
+a register that holds the variable's word but is not its home. The second trap stub left out and double-fault (b) without
+`BURN w` change only a backward run of the program, which the whole-run
+`backend backward` refutes; the simulation forms state no backward run of
+the program.
+
+**Not covered** (#345): the whole-run certificates still compare only the
+stop code at a stop (above); a memory or flag statement is not run as its
+effect (every word runs by the encoding, so the claim does not rest on the
+structural check's lemmas); and neither simulation form models a backward
+run of the program, so the second trap stub left out and double-fault (b)
+without `BURN w` are refuted only by the whole-run `backend backward`.
+
+**A backend bug the simulation forms refute (#347).** A statement whose
+code writes a variable's home before the instruction that traps on a
+parked operand (`a += b + c` with c parked: `ADD a, b` runs, then `ADD a,
+c` stops with `TPark`) leaves `a` at the stop unlike the core. The
+simulation forms refute such a program, rightly, until #347 changes the
+backend (test `a_statement_that_writes_before_its_trap_is_refuted_until_347`).
+So "all 13 memory programs prove" is about those programs, not about every
+memory program.

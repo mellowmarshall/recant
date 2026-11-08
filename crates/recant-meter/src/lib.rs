@@ -67,10 +67,16 @@ pub enum Unit {
     /// (`recant_layout::negotiate`) a way an access tries, a bridge place
     /// tried or a shape priced against the other nets.
     Route,
+    /// A step of a test's own exhaustive runner (a statement it runs or a
+    /// result it evaluates, without `recant_mir::interp`), counted and
+    /// charged by the test code: recant-lift's division sweeps
+    /// (`tests/divisions.rs`, #377). Kept apart from `Interp` so the sweeps do
+    /// not widen the interpreter's tier limit.
+    Sweep,
 }
 
 /// Every unit, in the order of a [`Work`].
-pub const UNITS: [Unit; 11] = [
+pub const UNITS: [Unit; 12] = [
     Unit::Emu,
     Unit::Interp,
     Unit::Query,
@@ -82,6 +88,7 @@ pub const UNITS: [Unit; 11] = [
     Unit::Extern,
     Unit::Core,
     Unit::Route,
+    Unit::Sweep,
 ];
 
 impl Unit {

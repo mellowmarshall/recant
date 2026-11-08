@@ -58,8 +58,10 @@ place of §15's seconds:
   emulator steps (`Emu`), R-MIR interpreter steps (`Interp`), SMT query
   bytes (`Query`), e-graph nodes and matches (`Egraph`), Recant source
   bytes parsed (`Parse`), PISA-T instructions compiled (`Compile`), LLVM
-  instructions lifted (`Lift`), bytes deflated (`Deflate`) and bytes piped
-  to an external tool (`Extern`). An engine counts in a local integer and
+  instructions lifted (`Lift`), bytes deflated (`Deflate`), bytes piped
+  to an external tool (`Extern`), Recant-Core model cycles (`Core`), layout
+  router attempts (`Route`) and steps of a test's own exhaustive runner
+  (`Sweep`, charged by that test's code). An engine counts in a local integer and
   charges its thread's account once a run. What each unit bounds: the
   crate's docs.
 - **Budgets.** Every Tier 2 test, and each heavy Tier 1 test, starts its

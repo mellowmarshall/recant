@@ -8,6 +8,13 @@
 //! instance only; widths and constants no real program has are checked
 //! here. Each expression is evaluated by `recant_lift::ops::eval`, on
 //! operands zero-extended below `2^w`.
+//!
+//! **Work.** Both sweeps run under a budget (`recant_meter::budgets`,
+//! #377). The steps here are run by this file's own runner, not by
+//! `recant_mir::interp`, so each sweep counts them as they run and charges
+//! them once, at its end, as `Unit::Sweep`: one per statement run (forward
+//! and, for a run-time divisor, undone) and one per result expression
+//! evaluated.
 
 use recant_lift::divide::divide;
 use recant_lift::embed::invert;
@@ -103,12 +110,13 @@ const DIVS: [Div; 2] = [Div::Udiv, Div::Urem];
 /// Either is `/` or `%` on every dividend checked.
 #[test]
 fn every_division_by_a_constant_agrees_with_the_reference() {
+    let _budget = recant_meter::budget!();
     let mut g = Words(0x9e37_79b9);
     let x = Arg {
         e: ops::var("a"),
         k: None,
     };
-    let mut n = 0;
+    let (mut n, mut work) = (0, 0u64);
     for w in WIDTHS {
         for c in divisors(w, 40, &mut g) {
             let b = Arg {
@@ -128,16 +136,18 @@ fn every_division_by_a_constant_agrees_with_the_reference() {
                         ("q".to_string(), 0),
                     ]);
                     for s in &steps {
-                        run(s, &mut env);
+                        run(s, &mut env, &mut work);
                     }
                     let got = eval(&e, &env);
+                    work += 1;
                     assert_eq!(got, reference(d, a, c), "{d:?} {a} by {c} at {w} bits");
                     n += 1;
                 }
             }
         }
     }
-    println!("divisions: {n} divisions by a constant agree");
+    recant_meter::charge(recant_meter::Unit::Sweep, work);
+    println!("divisions: {n} divisions by a constant agree ({work} steps)");
 }
 
 /// A division by a run-time divisor is the in-place steps on two scratch
@@ -145,6 +155,7 @@ fn every_division_by_a_constant_agrees_with_the_reference() {
 /// leave both scratch words 0 again.
 #[test]
 fn every_restoring_division_agrees_with_the_reference_and_undoes() {
+    let _budget = recant_meter::budget!();
     let mut g = Words(0x2545_f491);
     let (x, b) = (
         Arg {
@@ -156,7 +167,7 @@ fn every_restoring_division_agrees_with_the_reference_and_undoes() {
             k: None,
         },
     );
-    let mut n = 0;
+    let (mut n, mut work) = (0, 0u64);
     for w in WIDTHS {
         for d in DIVS {
             let names = ["r", "q"];
@@ -172,12 +183,13 @@ fn every_restoring_division_agrees_with_the_reference_and_undoes() {
                         ("q".to_string(), 0),
                     ]);
                     for s in &steps {
-                        run(s, &mut env);
+                        run(s, &mut env, &mut work);
                     }
                     let got = eval(&e, &env);
+                    work += 1;
                     assert_eq!(got, reference(d, a, c), "{d:?} {a} by {c} at {w} bits");
                     for s in &undo {
-                        run(s, &mut env);
+                        run(s, &mut env, &mut work);
                     }
                     assert_eq!((env["r"], env["q"]), (0, 0), "{a} by {c} at {w}: undone");
                     n += 1;
@@ -185,11 +197,14 @@ fn every_restoring_division_agrees_with_the_reference_and_undoes() {
             }
         }
     }
-    println!("divisions: {n} restoring divisions agree and undo");
+    recant_meter::charge(recant_meter::Unit::Sweep, work);
+    println!("divisions: {n} restoring divisions agree and undo ({work} steps)");
 }
 
-/// `x op= e` on the words in `env` (R-MIR's wrapping `+=`, `-=`, `^=`).
-fn run(s: &recant_syntax::ast::Stmt, env: &mut HashMap<String, u32>) {
+/// `x op= e` on the words in `env` (R-MIR's wrapping `+=`, `-=`, `^=`),
+/// counted in `work` (one step per statement run).
+fn run(s: &recant_syntax::ast::Stmt, env: &mut HashMap<String, u32>, work: &mut u64) {
+    *work += 1;
     let StmtKind::Update { op, x, e } = &s.kind else {
         panic!("a division step is not an update");
     };

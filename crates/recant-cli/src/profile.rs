@@ -52,7 +52,9 @@
 //!   ([`copy_of`]); at PISA-T it is that statement's code
 //!   (`Target::step`). The copies are forward. A program lifted under the
 //!   consuming contract (crates/recant-lift/src/consume.rs) is C alone:
-//!   no step is uncompute.
+//!   no step is uncompute. A lifted program optimized under `--opt`
+//!   (`crate::profile_opt`) has no halves: every data step is forward
+//!   and u is 0 (that module states why, and what u = 0 means there).
 //!
 //! **The limit of u.** The rule is structural: it reads where a step runs
 //! (inverted code, or past the copy), not whether the run computed the
@@ -101,10 +103,15 @@
 //! (`rustc --emit=llvm-ir`) and FUNC a function in it, lifted by
 //! `recant_lift::lift`, the lifter's entry. `--store` then gives the
 //! function's arguments, one word each (`Lifted::store` cuts each to its
-//! width and adds the zero output and ancillas).
+//! width and adds the zero output and ancillas). With `--opt`, the
+//! lifted program is optimized under the lifter's entry contract and
+//! proved by the `lift` certificate (`crate::profile_opt` states the
+//! pair); every output names the verdict after the function
+//! ([`heading`]).
 
 use crate::args::{EnergyOpts, HINT, RunOpts};
 use crate::exit::Exit;
+use crate::profile_opt::{self, Proof};
 use crate::profile_pisa;
 use crate::profile_watch::Watch;
 use crate::stages::{self, fail};
@@ -271,6 +278,18 @@ pub struct Profile {
     pub pisa: Level,
     /// The layout and ancillas.
     pub ancillas: Ancillas,
+    /// Under `--lift --opt`, what became of the optimized program.
+    pub opt: Option<Proof>,
+}
+
+/// What the text forms name a profile by: its file, the lifted function
+/// and, under `--lift --opt`, the verdict's label.
+pub fn heading(p: &Profile) -> String {
+    match (&p.lift, &p.opt) {
+        (Some(f), Some(o)) => format!("{} (lifted {f}; {})", p.file, crate::profile_opt::label(o)),
+        (Some(f), None) => format!("{} (lifted {f})", p.file),
+        (None, _) => p.file.clone(),
+    }
 }
 
 /// The lifted embedding's copy: the one update (or swap) of the output
@@ -348,6 +367,7 @@ struct Input {
     copy: Option<(usize, usize, Value)>,
     store_ancillas: Option<usize>,
     lifted: Option<Program>,
+    opt: Option<Proof>,
 }
 
 /// The input of `profile FILE`: the native program, or with `lift`, the
@@ -363,6 +383,7 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
             copy: None,
             store_ancillas: None,
             lifted: None,
+            opt: None,
         });
     };
     let l = recant_lift::lift(&src, func)
@@ -378,22 +399,31 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
             ),
         ));
     }
-    // `--lift` with `--opt` is a usage error (`args::parse`)
-    let module = l.module.clone();
+    let (module, proof) = match opt {
+        true => {
+            let (m, p) = profile_opt::optimized(&src, func, &l);
+            (m, Some(p))
+        }
+        false => (l.module.clone(), None),
+    };
+    // an optimized program has no halves (crate::profile_opt) and its
+    // statements name no LLVM line
+    let optimized = proof.as_ref().is_some_and(Proof::optimized);
     let last = l.outputs.last().copied().unwrap_or_default();
     let copy = match l.contract {
-        recant_lift::Contract::Copy => Some(
+        recant_lift::Contract::Copy if !optimized => Some(
             copy_of(&module, last)
                 .map_err(|e| fail(Exit::Internal, format!("{func}: the lifted program: {e}")))?,
         ),
-        recant_lift::Contract::Consume => None,
+        _ => None,
     };
     Ok(Input {
         module,
         store: l.store(&args),
         copy,
         store_ancillas: Some(l.stats.ancillas),
-        lifted: Some(l.program),
+        lifted: (!optimized).then_some(l.program),
+        opt: proof,
     })
 }
 
@@ -474,6 +504,7 @@ pub fn watched(
                 registers,
                 store: i.store_ancillas,
             },
+            opt: i.opt.clone(),
         };
         // an unclean PISA-T run (a compiler bug) wins over a stopped R-MIR
         // level; otherwise R-MIR's code, then the emulator's

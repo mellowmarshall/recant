@@ -12,6 +12,7 @@ mod budgets;
 mod diagnostics;
 mod energy;
 mod examples;
+mod lifted_opt;
 mod opt;
 mod profile;
 mod support;

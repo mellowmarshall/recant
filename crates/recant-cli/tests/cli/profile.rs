@@ -382,7 +382,7 @@ fn json_schema() {
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     let out = "\"outcome\":\"[1, 2, 3, 4, 5, 6, 0, 32]\",\"finished\":true,\"stopped\":null";
     let want = format!(
-        "{{\"schema\":\"recant-profile/2\",\"file\":{},\"lift\":null,
+        "{{\"schema\":\"recant-profile/3\",\"file\":{},\"lift\":null,\"opt\":null,
 \"levels\":{{
 \"rmir\":{{{out},\"steps\":12,\"classes\":{{\"forward\":4,\"uncompute\":3,\"burn\":0,\"park\":0,\"memory\":0,\"control\":5}},\"ops\":{{\"+=\":{{\"forward\":3}},\"-=\":{{\"uncompute\":3}},\"^=\":{{\"forward\":1}},\"call\":{{\"control\":1}},\"end\":{{\"control\":3}},\"uncall\":{{\"control\":1}}}},\"u\":0.75,\"burn_fraction\":0}},
 \"pisa\":{{{out},\"steps\":30,\"classes\":{{\"forward\":4,\"uncompute\":9,\"burn\":0,\"park\":0,\"memory\":0,\"control\":17}},\"ops\":{{\"ADDI\":{{\"control\":6}},\"HALT\":{{\"control\":1}},\"MAC\":{{\"forward\":3,\"uncompute\":3}},\"NEG\":{{\"uncompute\":6,\"control\":2}},\"SWAPBR\":{{\"control\":8}},\"XOR\":{{\"forward\":1}}}},\"u\":2.25,\"burn_fraction\":0}}}},

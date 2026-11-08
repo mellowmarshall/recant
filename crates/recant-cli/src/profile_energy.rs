@@ -7,17 +7,18 @@
 //! simulations, and the [I] inputs that carry it), with the tags that carry
 //! it, and with the set's omitted costs; a level that stopped has no figure
 //! (a part of a run is not a measurement). This is the one statement of
-//! the JSON schema, `recant-energy/3` (2: `"measured"`, #266; 3: the set's
+//! the JSON schema, `recant-energy/4` (2: `"measured"`, #266; 3: the set's
 //! own calibration, `"set"`, `"gate"`, `"omitted"`, `"assumptions"` and the
-//! figure's `"assumed"`, #23):
+//! figure's `"assumed"`, #23; 4: `"opt"`, #344):
 //!
 //! ```text
 //! {
-//!   "schema": "recant-energy/3",
+//!   "schema": "recant-energy/4",
 //!   "calibration": CAL, "set": STRING,     the set's calibration line (word and name)
 //!   "gate": "open" | "closed",             the gate's state the set states
 //!   "omitted": STRING | null,              what no figure of the set includes
 //!   "file": STRING, "lift": STRING | null,
+//!   "opt": OPT | null,                     --lift with --opt (profile_json's OPT)
 //!   "params": {
 //!     "file": STRING,                      the set's file (--params, or the default set)
 //!     "values": [VALUE, ...],              E_cell/E_CMOS, D/E_CMOS, eta (its lowest and highest point)
@@ -62,7 +63,7 @@ use recant_energy::{
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-energy/3";
+pub const SCHEMA: &str = "recant-energy/4";
 
 /// The gate's state `p` states, in words.
 pub fn gate(p: &Params) -> &'static str {
@@ -146,10 +147,7 @@ fn inputs(p: &Params) -> [(&'static str, &Value); 3] {
 
 /// The figures of `p` as a table.
 pub fn table(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
-    let what = match &p.lift {
-        Some(f) => format!("{} (lifted {f})", p.file),
-        None => p.file.clone(),
-    };
+    let what = crate::profile::heading(p);
     let mut o = format!(
         "energy of {what}: {} ({}; {}; every figure; #23, #24)\nmodel: crates/recant-energy/src/lib.rs (E_sys/E_CMOS over every class; data only: the data classes, #142's form; M = its inverse)\nparameters: {file}\n",
         word(ps),
@@ -363,7 +361,7 @@ pub fn json(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         })
         .collect();
     format!(
-        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"gate\":{},\"omitted\":{},\"file\":{},\"lift\":{},\n\"params\":{{\"file\":{},\"values\":[{}],\"eta\":[{}],\"costs\":[{}],\"assumptions\":[{}]}},\n\"levels\":{{\n{}}}}}\n",
+        "{{\"schema\":{},\"calibration\":{},\"set\":{},\"gate\":{},\"omitted\":{},\"file\":{},\"lift\":{},\"opt\":{},\n\"params\":{{\"file\":{},\"values\":[{}],\"eta\":[{}],\"costs\":[{}],\"assumptions\":[{}]}},\n\"levels\":{{\n{}}}}}\n",
         string(SCHEMA),
         string(word(ps)),
         string(&ps.calibration.name),
@@ -371,6 +369,7 @@ pub fn json(p: &Profile, ps: &Params, file: &str, e: &EnergyOpts) -> String {
         ps.omitted.as_deref().map_or("null".to_string(), string),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_string(), string),
+        crate::profile_opt::json(p.opt.as_ref()),
         string(file),
         values.join(","),
         eta.join(","),

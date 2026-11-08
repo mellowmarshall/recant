@@ -121,6 +121,10 @@ impl Watch for Analyzer {
     fn start(&mut self, m: &Module, lifted: Option<&Program>) {
         match lifted {
             Some(p) => self.lines = Lines::lifted(p, m, &self.ll),
+            // a lifted program optimized under `--opt` (crate::profile_opt):
+            // its statements come from no one LLVM instruction, so its
+            // steps name no line
+            None if !self.ll.is_empty() => {}
             None => self.lines.check(m),
         }
     }
@@ -168,8 +172,14 @@ pub struct Analysis {
     pub lines_of: String,
 }
 
-/// Analyze `file` (or its lifted function `lift`) as `o` says.
-pub fn analyze(file: &str, lift: Option<&str>, o: &RunOpts) -> Result<(Analysis, Exit), Exit> {
+/// Analyze `file` (or its lifted function `lift`, optimized under its
+/// entry contract with `opt`: `crate::profile_opt`) as `o` says.
+pub fn analyze(
+    file: &str,
+    lift: Option<&str>,
+    opt: bool,
+    o: &RunOpts,
+) -> Result<(Analysis, Exit), Exit> {
     let src = stages::read(file)?;
     let lines = match lift {
         Some(_) => Lines::empty(),
@@ -187,7 +197,7 @@ pub fn analyze(file: &str, lift: Option<&str>, o: &RunOpts) -> Result<(Analysis,
         chain: Vec::new(),
         sites: None,
     };
-    let (profile, exit) = watched(file, lift, o, false, &mut a)?;
+    let (profile, exit) = watched(file, lift, o, opt, &mut a)?;
     let names = a.lines.names();
     let used = a.rmir.lines.keys().chain(a.pisa.lines.keys());
     let debug = recant_lift::position::Debug::of(&a.ll);
@@ -332,12 +342,13 @@ pub fn sites(
 pub fn command(
     file: &str,
     lift: Option<&str>,
+    opt: bool,
     o: &RunOpts,
     json: bool,
     e: &EnergyOpts,
 ) -> Result<Exit, Exit> {
     let (ps, pfile) = crate::profile_energy::params(e)?;
-    let (a, exit) = analyze(file, lift, o)?;
+    let (a, exit) = analyze(file, lift, opt, o)?;
     let text = match json {
         true => crate::analyze_json::json(&a, &ps, &pfile, e),
         false => crate::analyze_json::table(&a, &ps, &pfile, e),

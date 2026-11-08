@@ -1,12 +1,14 @@
 //! The two forms of a [`Profile`]: a table for people, and JSON
 //! (`--json`). [`crate::profile`] defines every measure; this is the one
-//! statement of the JSON schema, `recant-profile/2`. One object:
+//! statement of the JSON schema, `recant-profile/3` (3: `"opt"`, #344).
+//! One object:
 //!
 //! ```text
 //! {
-//!   "schema": "recant-profile/2",
+//!   "schema": "recant-profile/3",
 //!   "file": STRING,
 //!   "lift": STRING | null,               the lifted function (--lift)
+//!   "opt": OPT | null,                   --lift with --opt (crate::profile_opt::json)
 //!   "levels": {
 //!     "rmir": LEVEL,                      the R-MIR interpreter's run
 //!     "pisa": LEVEL                       the emulator's run of the PISA-T program
@@ -32,6 +34,8 @@
 //!   "u": NUMBER | null,                   uncompute / forward; null when stopped
 //!   "burn_fraction": NUMBER | null        null when stopped
 //! }
+//! OPT = { "proof": "proved" | "unproved" | "refused" | "unchanged",
+//!         "rlimit": N | null, "why": STRING | null, "label": STRING }
 //! STOPPED = "fuel" | "assert" | "check" | "limit" | "trap"
 //! CLASSES = { "forward": N, "uncompute": N, "burn": N, "park": N,
 //!             "memory": N, "control": N }  (the names of profile::CLASSES)
@@ -41,7 +45,7 @@ use crate::profile::{BURN_REASON, CLASSES, Level, MODEL_LEVEL, Profile};
 use recant_syntax::render::string;
 
 /// The schema's name and version.
-pub const SCHEMA: &str = "recant-profile/2";
+pub const SCHEMA: &str = "recant-profile/3";
 
 /// The classes in `cs` as a JSON object; with `all`, the zero ones too.
 fn classes(cs: &[u64; 6], all: bool) -> String {
@@ -82,10 +86,11 @@ fn level(l: &Level) -> String {
 pub fn json(p: &Profile) -> String {
     let a = &p.ancillas;
     format!(
-        "{{\"schema\":{},\"file\":{},\"lift\":{},\n\"levels\":{{\n\"rmir\":{},\n\"pisa\":{}}},\n\"model_level\":{},\n\"burn_reason\":{},\n\"ancillas\":{{\"vars\":{},\"spilled_vars\":{},\"temp_slots\":{},\"registers\":{},\"store\":{}}}}}\n",
+        "{{\"schema\":{},\"file\":{},\"lift\":{},\"opt\":{},\n\"levels\":{{\n\"rmir\":{},\n\"pisa\":{}}},\n\"model_level\":{},\n\"burn_reason\":{},\n\"ancillas\":{{\"vars\":{},\"spilled_vars\":{},\"temp_slots\":{},\"registers\":{},\"store\":{}}}}}\n",
         string(SCHEMA),
         string(&p.file),
         p.lift.as_deref().map_or("null".to_string(), string),
+        crate::profile_opt::json(p.opt.as_ref()),
         level(&p.rmir),
         level(&p.pisa),
         string(MODEL_LEVEL),
@@ -109,10 +114,7 @@ fn u_text(l: &Level) -> String {
 
 /// The profile as a table.
 pub fn table(p: &Profile) -> String {
-    let what = match &p.lift {
-        Some(f) => format!("{} (lifted {f})", p.file),
-        None => p.file.clone(),
-    };
+    let what = crate::profile::heading(p);
     let mut o = format!("profile of {what}\n{:<7}{:>9}", "level", "steps");
     for (_, name) in CLASSES {
         o += &format!("{name:>10}");

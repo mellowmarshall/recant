@@ -15,6 +15,9 @@ pub const LIFT_NEEDS_CMOS_OPS: &str = "an energy figure (`profile --energy`, `an
 /// What a usage error message ends with.
 pub const HINT: &str = "(`recant --help` prints the usage)";
 
+/// Why `analyze --opt` needs `--lift`.
+pub const ANALYZE_OPT_NEEDS_LIFT: &str = "`analyze --opt` needs `--lift`: a native program's cost sites are the lines of its source, and an optimized program's statements are not";
+
 /// The synopsis and flags (`exit::help` adds the exit codes).
 pub fn usage() -> String {
     format!(
@@ -27,7 +30,7 @@ pub fn usage() -> String {
   recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--opt] [--json]
                       [--energy [--params PARAMS] [--cmos-ops N | --cmos-rv32 CRATE.rs]]
-  recant analyze FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
+  recant analyze FILE [--lift FUNC [--opt]] [--store W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--json] [--params PARAMS]
                       [--cmos-ops N | --cmos-rv32 CRATE.rs]
   recant --help
@@ -55,7 +58,10 @@ pub fn usage() -> String {
              the gate is open, with its [I] inputs; src/analyze.rs states the rules,
              src/analyze_json.rs the --json schema)
   --lift F   profile, analyze: FILE is LLVM IR and F a function in it, lifted by
-             recant-lift; --store then gives F's arguments; not with --opt
+             recant-lift; --store then gives F's arguments; with --opt, optimized under the
+             lifter's entry contract and proved by the lift certificate, a whole run with no
+             compute/uncompute halves (u = 0; src/profile_opt.rs states it); its label says
+             whether it was proved, refused (run as lifted) or, without Z3, not certified
   --json     profile: the profile as JSON
   --energy   profile: instead, the energy figure against CMOS from the counts, per eta, as
              low-high ranges, labelled by the parameter set, with the tags that carry it (crates/recant-energy
@@ -76,7 +82,7 @@ pub fn usage() -> String {
   --fuel N   R-MIR only (run --engine mir, profile): core.bend fuel (default {DEFAULT_FUEL})
   --budget N R-MIR only (run --engine mir, profile): core.bend iteration budget (default {DEFAULT_BUDGET})
   --steps N  emulator only (run --engine emu, profile): the step limit, a word (default {DEFAULT_STEPS})
-  --opt      mir, build, run, profile: first optimize the R-MIR (recant-opt: update operands by
+  --opt      mir, build, run, profile (analyze: with --lift, above): first optimize the R-MIR (recant-opt: update operands by
              e-graph, then linear regions), each rewrite kept only when neither the
              R-MIR nor the PISA-T count rises and one falls;
              with the pinned Z3 (RECANT_TOOLS) each kept rewrite must be proved by the
@@ -171,6 +177,9 @@ pub enum Cmd {
         file: String,
         /// The lifted function, when FILE is LLVM IR.
         lift: Option<String>,
+        /// With `lift`, optimize it under its entry contract
+        /// (`crate::profile_opt`).
+        opt: bool,
         /// The store, fuel, budget and step limit.
         opts: RunOpts,
         /// The analysis as JSON.
@@ -226,6 +235,7 @@ fn flags(cmd: &str) -> &'static [&'static str] {
         ],
         "analyze" => &[
             "--lift=",
+            "--opt",
             "--store=",
             "--fuel=",
             "--budget=",
@@ -326,9 +336,6 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
                 .map(|v| word(v).map_err(|e| format!("--msize: {e}")))
                 .transpose()?,
         },
-        "profile" if get("--lift").is_some() && get("--opt").is_some() => {
-            return Err("`--lift` and `--opt` together: the optimizer can rewrite the code around the lifted copy, so the compute and uncompute halves cannot be told apart; profile a lifted function without --opt".into());
-        }
         "profile"
             if get("--energy").is_some()
                 && get("--lift").is_some()
@@ -352,9 +359,13 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
         {
             return Err(LIFT_NEEDS_CMOS_OPS.into());
         }
+        "analyze" if get("--opt").is_some() && get("--lift").is_none() => {
+            return Err(ANALYZE_OPT_NEEDS_LIFT.into());
+        }
         "analyze" => Cmd::Analyze {
             file,
             lift: val("--lift").map(String::from),
+            opt: get("--opt").is_some(),
             opts: run_opts(&val, false, true)?,
             json: get("--json").is_some(),
             energy: energy_opts(&val, true)?.unwrap_or(EnergyOpts {

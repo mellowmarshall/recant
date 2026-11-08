@@ -184,17 +184,23 @@ fn the_loop_runs_its_pinned_instructions_per_byte() {
 /// take a program with a loop: `lower-sim`, `invert-sim`, `backend-sim`,
 /// `backend-back-sim`, and the structural check with every lemma it
 /// relies on (the rules', the placed flows' and the memory rules' at
-/// `MSIZE`). The whole-run forms are refused: `backend` (like `lower`)
+/// `MSIZE`). The whole-run forms are refused: `lower` and `backend`
 /// because the R-MIR encoder takes no loop, and `backend-back` because
 /// its paths through the loop pass the PISA-T encoder's size limit.
 fn certificates(c: &Checked, p: &Compiled) -> Vec<Certificate> {
     use recant_smt::backend_cert::{self, BackendError};
     use recant_smt::pisa::PisaError;
     use recant_smt::rmir::EncodeError;
+    use recant_smt::sim_lower::LowerError;
     use recant_smt::{backend_rules, backend_rules_mem, backend_struct, sim_backend};
     let name = "crc32_table.rc";
     let terms = recant_syntax::lower::lower(&recant_syntax::parse(SRC).expect("parsed"))
         .unwrap_or_else(|d| panic!("{d:?}"));
+    let refused = recant_smt::lower_cert::lower(&terms, c, Target::Main, name);
+    assert!(
+        matches!(refused, Err(LowerError::Rmir(EncodeError::Loop { .. }))),
+        "{refused:?}"
+    );
     let refused = backend_cert::backend(c, p, name);
     assert!(
         matches!(refused, Err(BackendError::Rmir(EncodeError::Loop { .. }))),
@@ -254,7 +260,10 @@ fn tier2_crc32_table_certificates_prove() {
     for cert in certificates(&c, &p) {
         let v = cert::prove(&z3, &cert).unwrap_or_else(|e| panic!("{}: {e}", cert.name));
         assert_eq!(v.outcome, Outcome::Proved, "{}", cert.name);
-        println!("{:<60} proved, rlimit {}", cert.name, v.rlimit);
+        println!(
+            "{:<60} {:?}: proved, rlimit {}",
+            cert.name, cert.claim, v.rlimit
+        );
     }
 }
 

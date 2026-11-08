@@ -107,7 +107,11 @@ fn the_restart_figures_are_read_from_301s_table() {
         // the writer's break-even (`recant-s2lal --restart-tsv`, to 0.1 cycle)
         let row = t
             .restart
-            .one(&[("clock_hz", &format!("{hz}")), ("corner", "TT"), ("temp_c", "25")])
+            .one(&[
+                ("clock_hz", &format!("{hz}")),
+                ("corner", "TT"),
+                ("temp_c", "25"),
+            ])
             .expect("the TT row");
         let written = row.num("breakeven_cycles").expect("a break-even");
         assert!((r.breakeven_own() - written).abs() <= 0.05, "{name}");

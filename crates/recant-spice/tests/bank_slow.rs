@@ -21,8 +21,20 @@ const BENCH: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 /// The segments' store.
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-slow");
 
-/// Cycles of every run.
+/// Cycles of every run, but [`LONG`]'s.
 const CYCLES: usize = 1024;
+
+/// The runs that relock needs longer for (the integral steps to the
+/// case's drive, printed): the drifts at M = 32 and the trim offset at
+/// M = 128, cycles. (The drifts at M = 128 need 62,000–119,000.)
+const LONG: [(usize, usize, usize); 3] = [(1, 32, 8192), (2, 32, 8192), (0, 128, 4096)];
+
+/// The cycles of case `c` (index in [`CASES`]) with `M = m`.
+fn cycles(c: &Case, m: usize, plain: bool) -> usize {
+    LONG.iter()
+        .find(|x| plain && CASES[x.0] == *c && x.1 == m)
+        .map_or(CYCLES, |x| x.2)
+}
 
 /// The window the settled error is judged on, cycles.
 const TAIL: usize = 256;
@@ -94,7 +106,8 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
                         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
                     });
                 s.spawn(recant_meter::carry(move || {
-                    sr::run(p, c, sl, (CYCLES, seed), STORE.as_ref())
+                    let n = cycles(c, sl.m, *sl == Slow { m: sl.m, ..SLOW });
+                    sr::run(p, c, sl, (n, seed), STORE.as_ref())
                 }))
             })
             .collect();
@@ -135,7 +148,7 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             out_d,
             relock_d.map_or("never".into(), |n| n.to_string())
         );
-        for (i, w) in cy.chunks(sl.m.max(64)).enumerate() {
+        for (i, w) in cy.chunks(sl.m.max(cy.len() / 16)).enumerate() {
             eprintln!(
                 "    cycles {}–{}: {}",
                 i * w.len(),
@@ -147,7 +160,8 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             "    last {TAIL} cycles: {}",
             worst(d, &cy[cy.len() - TAIL..])
         );
-        if cy.len() != CYCLES || cy.iter().any(|y| !y.band.is_finite()) {
+        let n = cycles(c, sl.m, *sl == Slow { m: sl.m, ..SLOW });
+        if cy.len() != n || cy.iter().any(|y| !y.band.is_finite()) {
             fails.push(format!("{}: {} cycles", c.name, cy.len()));
         }
     }

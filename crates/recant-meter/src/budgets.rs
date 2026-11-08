@@ -27,6 +27,10 @@ use crate::Unit;
 pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     // Tier 1
     (
+        "every_shift_as_one_expression_agrees_with_the_reference",
+        &[(Unit::Sweep, 25_000)],
+    ),
+    (
         "every_division_by_a_constant_agrees_with_the_reference",
         &[(Unit::Sweep, 6_600_000)],
     ),
@@ -421,7 +425,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Parse, 4_900_000),
             (Unit::Compile, 23_000_000),
             (Unit::Lift, 160_000),
-            (Unit::Sweep, 27_000_000),
+            (Unit::Sweep, 28_000_000),
         ],
     ),
     (

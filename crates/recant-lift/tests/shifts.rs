@@ -12,6 +12,11 @@
 //! amounts no real program has are checked here. Each expression is
 //! evaluated by `recant_lift::ops::eval`, each update by R-MIR's own
 //! (`recant_mir::eval::apply`).
+//!
+//! **Work.** The sweep of the one-expression forms runs under a budget
+//! (`recant_meter::budgets`, as #377's division sweeps do): it counts each
+//! expression it evaluates as it evaluates it and charges the count once,
+//! at its end, as `Unit::Sweep`. The other tests here are light.
 
 use recant_lift::embed::invert;
 use recant_lift::llvm::Bin;
@@ -177,7 +182,9 @@ fn every_shift_by_a_value_agrees_with_the_reference() {
 /// the shift for every amount below `w` and below `2^w` past it.
 #[test]
 fn every_shift_as_one_expression_agrees_with_the_reference() {
+    let _budget = recant_meter::budget!();
     let mut g = Words(0x2545_f491);
+    let mut work = 0u64;
     for w in WIDTHS {
         let xs = operands(w, 40, &mut g);
         for op in SHIFTS {
@@ -191,6 +198,7 @@ fn every_shift_as_one_expression_agrees_with_the_reference() {
                 for &a in &xs {
                     let env = HashMap::from([("a".to_string(), a), ("n".to_string(), k)]);
                     let (got, sum) = (eval(&e, &env), eval(&by_value, &env));
+                    work += 2;
                     match k < w {
                         true => {
                             let want = reference(op, w, a, k);
@@ -203,6 +211,8 @@ fn every_shift_as_one_expression_agrees_with_the_reference() {
             }
         }
     }
+    recant_meter::charge(recant_meter::Unit::Sweep, work);
+    println!("shifts: {work} expressions evaluated");
 }
 
 /// The fixture lifts with its loop in place: the shift before the loop is

@@ -20,8 +20,8 @@
 //!   the mirror; `umin`/`umax`/`smin`/`smax`: a select on a compare;
 //!   `llvm.abs`: `(a - s) ^ m` with `s` the sign bit and `m` the sign
 //!   word; `llvm.bitreverse`: one masked shift per bit; `llvm.scmp`:
-//!   `(a >s b) ^ (0 - (a <s b))`, masked; `llvm.ctpop`: `a` less each
-//!   shift `a >> i`, `0 < i < w`.
+//!   `(a >s b) ^ (0 - (a <s b))`, masked; `llvm.ctpop`: the top quarter
+//!   by shifts, `t - (t >> 1) - …`, plus each lower bit by two shifts.
 //! - `udiv`, `urem`: no single expression; `crate::divide` steps them.
 
 use crate::llvm::{Bin, Inst, Intrinsic, Pred};
@@ -242,16 +242,17 @@ fn bitreverse(a: &Expr, w: u32) -> Expr {
         .unwrap_or_else(|| lit(0))
 }
 
-/// `llvm.ctpop` at width `w`: the count of the top `h = w / 2` bits by
+/// `llvm.ctpop` at width `w`: the count of the top `h = w / 4` bits by
 /// HD §5-1's `pop(x) = x - Σ ⌊x / 2^i⌋` (each bit `i` adds `2^i` to `x`
 /// and `2^i - 1` to the shifts), `t - (t >> 1) - … - (t >> (h - 1))` for
 /// `t = a >> (w - h)`, each term the plain shift `a >> (w - h + i)`; plus
 /// each lower bit `i` as `(a << (31 - i)) >> 31`. A shift costs the
-/// backend less than a masked bit, and Z3 decides the count of `h` bits
-/// at once, where the count of all `w` by shifts it does not. The sum is
-/// at most `w`, below `2^w`, so it needs no mask.
+/// backend less than a masked bit. Z3's work on the count by shifts grows
+/// fast with `h`: the lemma does not decide at `h = w`, and the lift of
+/// is_pow2 takes 13M rlimit at `h = 8`, 53M at 12 and 57M at 16 (#356).
+/// The sum is at most `w`, below `2^w`, so it needs no mask.
 fn ctpop(a: &Expr, w: u32) -> Expr {
-    let low = w - w / 2;
+    let low = w - w / 4;
     let top = (low..w)
         .map(|i| shift(ShiftOp::Right, a.clone(), i))
         .reduce(|x, y| bin(BinOp::Sub, x, y));

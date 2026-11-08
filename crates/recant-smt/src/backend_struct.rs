@@ -80,18 +80,65 @@ pub struct Report {
     /// `msize`), whose lemmas the check relies on
     /// ([`crate::backend_rules_mem::lemma`]).
     pub memory: BTreeSet<Inst>,
+    /// In a module with memory or park flags, the canonical word
+    /// instances, whose lemmas with park flags the check relies on
+    /// ([`crate::backend_rules::parked_lemma`]; empty in a module of words
+    /// alone).
+    pub parked: BTreeSet<Inst>,
 }
 
 /// The code of one statement, checked: from its first word, with BR 0,
 /// every register and data word but the variables' homes, r30, r31 and the
 /// stack 0, it reaches `end` with `effect` done on the homes and every
-/// other register and data word as it was (given the lemmas).
+/// other register and data word as it was (given the lemmas); in a module
+/// with memory or park flags, or stops as `stops` says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Span {
     /// The index after its last word.
     pub end: u32,
     /// What it does.
     pub effect: Effect,
+    /// Where it may stop ([`Stops`]).
+    pub stops: Stops,
+}
+
+/// Where a statement's code may stop, in a module with memory or park
+/// flags (empty in a module of words alone), as the stop discipline
+/// checked it ([`park`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stops {
+    /// Its operand checks, in run order: each instruction that is the
+    /// first to name some variables' home registers, those registers, and
+    /// the machine there. With one of them parked and none of an earlier
+    /// check's, the code stops there with `TPark`, every flag and the
+    /// program's memory as at its start.
+    pub park: Vec<(u32, Vec<u32>, Moved)>,
+    /// Its memory or flag instance, after every check: it stops as its
+    /// lemma states, from the machine as at the code's start.
+    pub inst: Option<MemInst>,
+    /// Every home register the code names.
+    pub named: Vec<u32>,
+}
+
+/// The registers r1..r29 and data words that differ from the code's
+/// start at an instruction that may stop, with their words there (over
+/// the start's: a variable's atom its word, r30's and r31's theirs).
+pub type Moved = Vec<(Home, T)>;
+
+/// A statement's memory or flag instance ([`crate::backend_rules_mem`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MemInst {
+    /// The index of its first word.
+    pub at: u32,
+    /// Its `d` register.
+    pub d: u32,
+    /// Its address register (an access).
+    pub a: u32,
+    /// For a guarded access, the offsets its lemma states: the first
+    /// `SLTUX`, the forward trap stub's `EXCH`, and the access.
+    pub guard: Option<(u32, u32, u32)>,
+    /// The machine at its start.
+    pub moved: Moved,
 }
 
 /// What a statement does to the homes, by variable position (the
@@ -102,6 +149,10 @@ pub enum Effect {
     Update(UpdateOp, usize, Expr),
     /// `home[a], home[b] := home[b], home[a]`.
     Swap(usize, usize),
+    /// `home[k] op m[e]` (an exchange writes the old word back).
+    Access(recant_mir::ir::MemOp, usize, Expr),
+    /// A park, wake or burn of `home[k]`.
+    Flag(recant_mir::ir::FlagOp, usize),
     /// Condition code: with `true` (a tail's), the condition register from
     /// 0 to the word of `e`; with `false` (a head's), from it to 0.
     Cond(Expr, bool),
@@ -120,8 +171,9 @@ fn by_position(e: &Expr, slots: &[Value]) -> Option<Expr> {
 }
 
 /// The opaque words of r30 and r31.
-const SP: u32 = u32::MAX - 1;
-const LINK: u32 = u32::MAX;
+pub const SP: u32 = u32::MAX - 1;
+/// r31's.
+pub const LINK: u32 = u32::MAX;
 
 /// A machine on terms: 32 registers and the data words that are not 0.
 #[derive(Clone, Debug, PartialEq)]
@@ -142,6 +194,9 @@ struct Check<'a> {
     /// The memory and flag instances of the step being run, in order
     /// ([`mem`]).
     touched: Vec<mem::Touch>,
+    /// Each instance of the step being run: its first index and the
+    /// machine at its start ([`park`]).
+    trace: Vec<(u32, Inst, State)>,
 }
 
 /// Check `p`, compiled from `c`, against its own steps.
@@ -173,6 +228,7 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
         facts: Facts::new(),
         calls: crate::backend_link::call_ends(p)?,
         touched: Vec::new(),
+        trace: Vec::new(),
     };
     let targets = targets(m, p);
     for &t in &targets {
@@ -331,6 +387,10 @@ impl<'a> Check<'a> {
         let pos = |v: Value| slots.iter().position(|w| *w == v);
         let read = |v: Value| pos(v).map(|i| T::Atom(i as u32));
         let mut want = self.start(T::Const(0));
+        let touched: Vec<usize> = crate::rmir_block::touched(i)
+            .into_iter()
+            .filter_map(pos)
+            .collect();
         let effect = match i {
             Instr::Update { op, dst, src, e } => {
                 let k = pos(*src).ok_or("the source is not live")?;
@@ -359,8 +419,9 @@ impl<'a> Check<'a> {
                 s.at
             ));
         }
+        let stops = self.stops(&touched)?;
         if end > pc {
-            self.out.spans.insert(pc, Span { end, effect });
+            self.out.spans.insert(pc, Span { end, effect, stops });
         }
         Ok(end)
     }
@@ -396,9 +457,14 @@ impl<'a> Check<'a> {
             let (end, got) = self.run(s, pc, self.start(from))?;
             self.untouched()?;
             if got == self.start(to) {
+                let touched: Vec<usize> = crate::rmir_block::reads(&f.cond)
+                    .into_iter()
+                    .filter_map(|v| f.values.iter().position(|w| *w == v))
+                    .collect();
+                let stops = self.stops(&touched)?;
                 if end > pc {
                     let effect = Effect::Cond(e, !clear);
-                    self.out.spans.insert(pc, Span { end, effect });
+                    self.out.spans.insert(pc, Span { end, effect, stops });
                 }
                 return Ok(neg);
             }
@@ -413,7 +479,9 @@ impl<'a> Check<'a> {
     /// the machine there.
     fn run(&mut self, s: &Step, mut pc: u32, mut st: State) -> Result<(u32, State), String> {
         self.touched.clear();
+        self.trace.clear();
         for i in &s.insts {
+            self.trace.push((pc, i.clone(), st.clone()));
             pc = self.inst(i, pc, &mut st)?;
         }
         st.mem.retain(|_, v| *v != T::Const(0));
@@ -497,12 +565,17 @@ impl<'a> Check<'a> {
         crate::backend_rename::renamed(&words(&canon)?, &want, &pi)
             .map_err(|e| format!("{}: {e}", i.rule))?;
         let general = crate::backend_consts::instance(r, &canon);
-        self.out
-            .lemmas
-            .insert(general.map_err(|e| format!("{}: {e}", i.rule))?);
+        let general = general.map_err(|e| format!("{}: {e}", i.rule))?;
+        if self.p.uses_memory() {
+            self.out.parked.insert(general.clone());
+        }
+        self.out.lemmas.insert(general);
         Ok(pc + want.len() as u32)
     }
 }
 
 #[path = "backend_struct_mem.rs"]
 mod mem;
+
+#[path = "backend_struct_park.rs"]
+mod park;

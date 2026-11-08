@@ -1,0 +1,383 @@
+//! A statement's code run as its effect in a backend simulation
+//! certificate ([`crate::sim_backend`]): the structural check's span
+//! ([`crate::backend_struct::Span`]) replaces its words, forward
+//! ([`crate::sim_call`]) and backward ([`crate::sim_back`]).
+//!
+//! **Forward**, from a machine that meets the span's start
+//! ([`Place::clean`]): the effect on the homes at the span's end; in a
+//! module with memory or park flags, first the stops the structural
+//! check's stop discipline found ([`crate::backend_struct::Stops`]), in
+//! run order, each under its condition and no earlier one's: each operand
+//! check's `TPark` (one of the registers it is the first to name parked),
+//! then the memory or flag instance's stops as its lemma states them
+//! ([`crate::backend_rules_mem`]): a guarded access `TPark` at its `SLTUX`
+//! for a parked address register, `TPark` or `TMem` at its forward trap
+//! stub for an address at or past `msize`, `TPark` at the access for a
+//! parked `d`; an unguarded one `TPark` at its word; a park or burn `TPark`
+//! for a parked `d`, a wake for the wrong flag, `PARKZ`/`WAKEZ` `TNull`
+//! for a nonzero word. A stop's machine is the span's start with the
+//! registers and data words the discipline found changed there
+//! (`Stops::park`, `MemInst::moved`, encoded by R-MIR's words), its PC at
+//! the stopping instruction; every flag and the memory as at the start.
+//! It differs from the real machine only in the stopping instance's
+//! temporaries, 0 here: where the state at a stop
+//! ([`crate::backend_machine::at_stop`]) holds of it through a pool
+//! register that is such a temporary, the word is 0 and the frame word 0,
+//! so it holds of the real machine through the frame word.
+//!
+//! **Backward**, from a machine that meets the span's end: the effect
+//! undone at the span's start, when the forward run from there runs
+//! without a stop to this machine (R-STEP gives the backward run then,
+//! [`crate::sim_back`]): in a module with memory or park flags, when no
+//! home register the code names is parked (but a flag instance's own),
+//! an undone park finds its flag, an undone wake finds it live, a
+//! `PARKZ`/`WAKEZ` word is 0, and a guarded access's address is below
+//! `msize`. Else the path is one the forward run cannot take
+//! ([`NOWHERE`], which no backward claim allows). A burn's span ends, from
+//! its end, with `THorizon` at its `BURN w` (its lemma backward), after
+//! the code after its instance is undone by R-STEP.
+
+use crate::backend_struct::{Effect, LINK, Moved, SP, Span, Stops};
+use crate::backend_terms::to_expr;
+use crate::machine;
+use crate::pisa::{Mach, Why};
+use crate::pisa_hook::Replaced;
+use crate::pisa_state::Data;
+use crate::pisa_word::{Cond, Val, Words};
+use crate::rmir_word::{Known, Words as RWords, undoing};
+use crate::smtlib::{Sort, and, app, eq, lit, not};
+use recant_backend::regs::Home;
+use recant_emu::isa::Reg;
+use recant_mir::ir::{Dir, FlagOp, MemOp, Value};
+use std::collections::HashMap;
+
+/// The note of a backward path the forward run cannot take: no backward
+/// claim allows it ([`crate::sim_back`]).
+pub(crate) const NOWHERE: usize = 0;
+
+/// Where a span runs: the variables' homes, the frame's last data word,
+/// the condition register, and whether the module has park flags.
+#[derive(Clone, Copy)]
+pub(crate) struct Place<'a> {
+    pub(crate) homes: &'a [Home],
+    pub(crate) frame: u32,
+    pub(crate) cond: u32,
+    pub(crate) flags: bool,
+}
+
+impl Place<'_> {
+    /// Does `m` meet a span's start (or, backward, its end): BR 0, and
+    /// every register but the homes, r30 and r31 (and, with `cond` false,
+    /// the condition register), and every frame word but the homes, 0?
+    /// With park flags, every register that is no home is live too, as
+    /// the lemmas' temporaries are.
+    fn clean(&self, m: &Mach, cond: bool) -> bool {
+        let homes = self.homes;
+        let home = |r: u32| homes.contains(&Home::Reg(Reg::from_bits(r)));
+        let regs = (1..30u32).filter(|r| !home(*r));
+        let words = (1..=self.frame).filter(|a| !homes.contains(&Home::Word(*a)));
+        let live = machine::live();
+        m.br == 0
+            && regs
+                .into_iter()
+                .filter(|r| cond || *r != self.cond)
+                .all(|r| m.regs[r as usize] == Val::C(0))
+            && words.into_iter().all(|a| m.word(a) == Val::C(0))
+            && (!self.flags
+                || (0..32u32)
+                    .filter(|r| !home(*r))
+                    .all(|r| m.park[r as usize] == live))
+    }
+}
+
+/// The outcomes of the span `sp` from `m` run in `dir` (module doc):
+/// forward, its stops and its effect on the homes at `sp.end`; backward
+/// (`m` at `sp.end`), the effect undone at `start`. `None` when `m` does
+/// not meet the span's start (backward, its end; [`Place::clean`]), when
+/// its expression reads past the homes, when an access finds no program
+/// memory, or (backward) when an update reads the home it updates. An
+/// update's word comes from `known`, so the update undoing it gives back
+/// the word before. Condition code from 0 needs the condition register 0;
+/// to 0, it needs the register to hold the condition's word, as the same
+/// term.
+pub(crate) fn effect(
+    w: &mut Words,
+    known: &mut Known,
+    place: Place,
+    m: &Mach,
+    (start, sp): (u32, &Span),
+    dir: Dir,
+) -> Option<Vec<(Cond, Replaced)>> {
+    let homes = place.homes;
+    let get = |h: &Home| match h {
+        Home::Reg(r) => m.regs[r.index()].clone(),
+        Home::Word(a) => m.word(*a),
+    };
+    let env: HashMap<Value, String> = homes
+        .iter()
+        .enumerate()
+        .map(|(i, h)| (Value(i as u32), get(h).term()))
+        .collect();
+    let flags = HashMap::new();
+    let words = RWords {
+        proc: "span",
+        env: &env,
+        flags: &flags,
+    };
+    let mut out = m.clone();
+    out.pc = match dir {
+        Dir::Forward => sp.end,
+        Dir::Backward => start,
+    };
+    let set = |out: &mut Mach, h: Home, v: Val| match h {
+        Home::Reg(r) => out.regs[r.index()] = v,
+        Home::Word(a) => _ = out.mem.insert(a, v),
+    };
+    // an access's address and the memory's array
+    let mut access = None;
+    match &sp.effect {
+        Effect::Cond(e, tail) => {
+            if !place.clean(m, false) {
+                return None;
+            }
+            let x = words.expr(e).ok()?;
+            let c = &mut out.regs[place.cond as usize];
+            match *tail == (dir == Dir::Forward) {
+                true if *c == Val::C(0) => *c = Val::T(x),
+                false if c.term() == x => *c = Val::C(0),
+                _ => return None,
+            }
+        }
+        _ if !place.clean(m, true) => return None,
+        Effect::Update(op, k, e) => {
+            if dir == Dir::Backward && reads(e, *k) {
+                return None;
+            }
+            let e = words.expr(e).ok()?;
+            let op = match dir {
+                Dir::Forward => *op,
+                Dir::Backward => undoing(*op),
+            };
+            let t = known.update(w.s, op, &get(&homes[*k]).term(), &e);
+            set(&mut out, homes[*k], Val::T(t));
+        }
+        Effect::Swap(a, b) => {
+            let (va, vb) = (get(&homes[*a]), get(&homes[*b]));
+            set(&mut out, homes[*a], vb);
+            set(&mut out, homes[*b], va);
+        }
+        // an exclusive or and an exchange each undo themselves
+        Effect::Access(op, k, addr) => {
+            let data = m.data.clone()?;
+            let a = words.expr(addr).ok()?;
+            let x = get(&homes[*k]).term();
+            let word = app("select", &[&data.array, &a]);
+            let new = match op {
+                MemOp::Xor => app("bvxor", &[&x, &word]),
+                MemOp::Exch => {
+                    let array = app("store", &[&data.array, &a, &x]);
+                    let array = w.s.define("mem", Sort::Mem, &array);
+                    out.data = Some(Data { array, ..data });
+                    word
+                }
+            };
+            let new = w.s.define("w", Sort::Bv(32), &new);
+            set(&mut out, homes[*k], Val::T(new));
+            access = Some((a, data.size));
+        }
+        Effect::Flag(op, k) => {
+            let d = sp.stops.inst.as_ref()?.d as usize;
+            match (op, dir) {
+                (FlagOp::Park { z }, Dir::Forward) | (FlagOp::Wake { z }, Dir::Backward) => {
+                    out.park[d] = machine::flag(Some(*z));
+                }
+                (FlagOp::Wake { .. }, Dir::Forward) | (FlagOp::Park { .. }, Dir::Backward) => {
+                    out.park[d] = machine::live();
+                }
+                (FlagOp::Burn | FlagOp::Unburn, _) => set(&mut out, homes[*k], Val::C(0)),
+            }
+        }
+    }
+    let run = Replaced::Run(out);
+    if sp.stops == Stops::default() {
+        return Some(vec![(Cond::K(true), run)]);
+    }
+    let word = |k: &usize| get(&homes[*k]).term();
+    match dir {
+        Dir::Forward => {
+            // the machine at a stop: the start, with what the check found moved
+            let mut at_env = env.clone();
+            at_env.insert(Value(SP), m.reg(30).term());
+            at_env.insert(Value(LINK), m.reg(31).term());
+            let side = RWords {
+                proc: "span",
+                env: &at_env,
+                flags: &flags,
+            };
+            let at = |moved: &Moved, pc: u32| -> Option<Mach> {
+                let mut here = m.clone();
+                here.pc = pc;
+                for (h, t) in moved {
+                    let v = Val::T(side.expr(&to_expr(t)?).ok()?);
+                    set(&mut here, *h, v);
+                }
+                Some(here)
+            };
+            forward(m, sp, &access, word, run, &at)
+        }
+        Dir::Backward => Some(backward(m, sp, &access, word, run)),
+    }
+}
+
+/// The forward outcomes of span `sp` from `m` in a module with park flags
+/// (module doc); `access` an access's address and `msize`, `word` a
+/// variable's word at the start.
+fn forward(
+    m: &Mach,
+    sp: &Span,
+    access: &Option<(String, u32)>,
+    word: impl Fn(&usize) -> String,
+    run: Replaced,
+    at_m: &dyn Fn(&Moved, u32) -> Option<Mach>,
+) -> Option<Vec<(Cond, Replaced)>> {
+    let parked = |r: u32| machine::parked(&m.park[r as usize]);
+    let mut list: Vec<(String, Why, u32, &Moved)> = Vec::new();
+    for (at, regs, moved) in &sp.stops.park {
+        let ps: Vec<String> = regs.iter().map(|r| parked(*r)).collect();
+        list.push((machine::any(&ps), Why::TPark, *at, moved));
+    }
+    let none = Moved::new();
+    let mut inst_list: Vec<(String, Why, u32)> = Vec::new();
+    if let Some(i) = &sp.stops.inst {
+        let list = &mut inst_list;
+        let (pd, at) = (parked(i.d), i.at);
+        match (&sp.effect, access, i.guard) {
+            (Effect::Access(..), _, None) => {
+                list.push((machine::any(&[pd, parked(i.a)]), Why::TPark, at));
+            }
+            (Effect::Access(..), Some((a, size)), Some((check, stub, acc))) => {
+                let out = not(&app("bvult", &[a, &lit(32, u64::from(*size))]));
+                list.push((parked(i.a), Why::TPark, at + check));
+                list.push((and(&[out.clone(), pd.clone()]), Why::TPark, at + stub));
+                list.push((out, Why::TMem, at + stub));
+                list.push((pd, Why::TPark, at + acc));
+            }
+            (Effect::Flag(op, k), _, _) => {
+                let nonzero = not(&eq(&word(k), &lit(32, 0)));
+                let (wrong, z) = match op {
+                    FlagOp::Park { z } => (pd, *z),
+                    FlagOp::Wake { z } => (
+                        machine::not_flag(&m.park[i.d as usize], &machine::flag(Some(*z))),
+                        *z,
+                    ),
+                    FlagOp::Burn | FlagOp::Unburn => (pd, false),
+                };
+                list.push((wrong, Why::TPark, at));
+                if z {
+                    list.push((nonzero, Why::TNull, at));
+                }
+            }
+            _ => {}
+        }
+    }
+    let moved = sp.stops.inst.as_ref().map_or(&none, |i| &i.moved);
+    list.extend(
+        inst_list
+            .into_iter()
+            .map(|(c, why, at)| (c, why, at, moved)),
+    );
+    let mut outs = Vec::new();
+    let mut pass: Vec<String> = Vec::new();
+    for (c, why, at, moved) in list {
+        if c == "false" {
+            continue;
+        }
+        let here = at_m(moved, at)?;
+        let mut g = pass.clone();
+        g.push(c.clone());
+        outs.push((Cond::S(and(&g)), Replaced::Stop(why, here)));
+        pass.push(not(&c));
+    }
+    let go = match pass.is_empty() {
+        true => Cond::K(true),
+        false => Cond::S(and(&pass)),
+    };
+    outs.push((go, run));
+    Some(outs)
+}
+
+/// The backward outcomes of span `sp` from `m` at its end, in a module
+/// with park flags (module doc).
+fn backward(
+    m: &Mach,
+    sp: &Span,
+    access: &Option<(String, u32)>,
+    word: impl Fn(&usize) -> String,
+    run: Replaced,
+) -> Vec<(Cond, Replaced)> {
+    let inst = sp.stops.inst.as_ref();
+    let own = match &sp.effect {
+        Effect::Flag(FlagOp::Park { .. } | FlagOp::Wake { .. }, _) => inst.map(|i| i.d),
+        _ => None,
+    };
+    let ps: Vec<String> = sp
+        .stops
+        .named
+        .iter()
+        .filter(|r| Some(**r) != own)
+        .map(|r| machine::parked(&m.park[*r as usize]))
+        .collect();
+    let mut ok: Vec<String> = match ps.is_empty() {
+        true => Vec::new(),
+        false => vec![not(&machine::any(&ps))],
+    };
+    match (&sp.effect, access, inst) {
+        (Effect::Access(..), Some((a, size)), Some(i)) if i.guard.is_some() => {
+            ok.push(app("bvult", &[a, &lit(32, u64::from(*size))]));
+        }
+        (Effect::Flag(op, k), _, Some(i)) => {
+            let zero = eq(&word(k), &lit(32, 0));
+            let f = &m.park[i.d as usize];
+            match op {
+                FlagOp::Park { z } => {
+                    ok.push(eq(f, &machine::flag(Some(*z))));
+                    ok.extend(z.then_some(zero));
+                }
+                FlagOp::Wake { z } => {
+                    ok.push(eq(f, &machine::live()));
+                    ok.extend(z.then_some(zero));
+                }
+                FlagOp::Burn | FlagOp::Unburn => {
+                    let mut here = m.clone();
+                    here.pc = i.at + 2;
+                    let ok = and(&ok);
+                    return vec![
+                        (Cond::S(ok.clone()), Replaced::Stop(Why::THorizon, here)),
+                        (Cond::S(not(&ok)), Replaced::Note(NOWHERE)),
+                    ];
+                }
+            }
+        }
+        _ => {}
+    }
+    let ok = and(&ok);
+    vec![
+        (Cond::S(ok.clone()), run),
+        (Cond::S(not(&ok)), Replaced::Note(NOWHERE)),
+    ]
+}
+
+/// Does `e` read position `k`?
+fn reads(e: &recant_mir::ir::Expr, k: usize) -> bool {
+    use recant_mir::ir::Expr;
+    match e {
+        Expr::Lit(_) => false,
+        Expr::Val(v) => v.0 as usize == k,
+        Expr::Bin(_, a, b) => reads(a, k) || reads(b, k),
+        Expr::Not(a) | Expr::Shift(_, a, _) => reads(a, k),
+    }
+}
+
+#[cfg(test)]
+#[path = "sim_effect_guards.rs"]
+mod guards;

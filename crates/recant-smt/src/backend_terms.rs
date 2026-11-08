@@ -199,3 +199,53 @@ pub fn expr(e: &Expr, read: &dyn Fn(Value) -> Option<T>) -> Option<T> {
         Expr::Shift(op, a, k) => shift(*op, &expr(a, read)?, *k),
     })
 }
+
+/// `t` as an R-MIR expression over its atoms (atom i is `Value(i)`), so
+/// that a side encodes it with R-MIR's own words (#358); `None` for a
+/// rotation, which is an update and no expression.
+pub fn to_expr(t: &T) -> Option<Expr> {
+    let b = |e: Expr| Box::new(e);
+    let chain = |op: BinOp, k: u32, es: Vec<Expr>| {
+        es.into_iter()
+            .fold(Expr::Lit(k), |acc, e| Expr::Bin(op, b(acc), b(e)))
+    };
+    Some(match t {
+        T::Const(k) => Expr::Lit(*k),
+        T::Atom(i) => Expr::Val(Value(*i)),
+        T::Sum(k, v) => {
+            let terms = v
+                .iter()
+                .map(|(x, c)| Some(Expr::Bin(BinOp::Mul, b(Expr::Lit(*c)), b(to_expr(x)?))))
+                .collect::<Option<Vec<_>>>()?;
+            chain(BinOp::Add, *k, terms)
+        }
+        T::Xor(k, v) => chain(
+            BinOp::Xor,
+            *k,
+            v.iter().map(to_expr).collect::<Option<Vec<_>>>()?,
+        ),
+        T::Bin(code, x, y) => {
+            let ops = [
+                BinOp::Add,
+                BinOp::Sub,
+                BinOp::Xor,
+                BinOp::Eq,
+                BinOp::And,
+                BinOp::Or,
+                BinOp::Lt,
+                BinOp::Mul,
+            ];
+            let op = *ops.iter().find(|o| op_code(**o) == *code)?;
+            Expr::Bin(op, b(to_expr(x)?), b(to_expr(y)?))
+        }
+        T::Not(x) => Expr::Not(b(to_expr(x)?)),
+        T::Shift(left, x, k) => {
+            let op = match left {
+                true => ShiftOp::Left,
+                false => ShiftOp::Right,
+            };
+            Expr::Shift(op, b(to_expr(x)?), *k)
+        }
+        T::Rot(..) => return None,
+    })
+}

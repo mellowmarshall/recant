@@ -305,7 +305,7 @@ fn a_statement_that_stops_checks_its_operands_before_any_effect() {
 
 /// `p` with the instances of statement `j` of `main`'s block 0 replaced by
 /// `insts`, its code by theirs.
-fn restepped(p: &Compiled, j: usize, insts: Vec<Inst>) -> Compiled {
+pub fn restepped(p: &Compiled, j: usize, insts: Vec<Inst>) -> Compiled {
     let at = p
         .steps
         .iter()
@@ -343,7 +343,7 @@ fn restepped(p: &Compiled, j: usize, insts: Vec<Inst>) -> Compiled {
     }
 }
 
-fn inst(rule: &str, regs: &[u32]) -> Inst {
+pub fn inst(rule: &str, regs: &[u32]) -> Inst {
     Inst {
         rule: rule.into(),
         regs: regs.iter().map(|r| Reg::from_bits(*r)).collect(),

@@ -54,7 +54,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The claim of [`backend`].
 macro_rules! backend_sim_claim {
     () => {
-        "For every code of the program and every block b of its R-MIR: from the machine at b's start holding b's entry words in the variables' homes (BR 0, r30, r31 and the stack as the code's entry leaves them, every other register and data word 0), the PISA-T run reaches the start of the block the R-MIR run goes to, related to its words, or the code's end (main: HALT, clean, the end words in the homes; a procedure: its return SWAPBR with r30 back, the stack 0 and (c - e) - L in r31); it stops with TCome on a CBNZ on the condition register where the R-MIR run stops with SAssert; or it fills the stack (TMem at an activation's own link word, at most LINK_WORDS above its base, or in a callee). A procedure starts after its entry SWAPBR with any link L in r31 and any stack base at least the frame in r30; every call site meets the callee's entry relation (its base is main's stack start, or the caller's base plus LINK_WORDS) and assumes its exit relation."
+        "For every code of the program and every block b of its R-MIR: from the machine at b's start holding b's entry words in the variables' homes (BR 0, r30, r31 and the stack as the code's entry leaves them, every other register and data word 0), the PISA-T run reaches the start of the block the R-MIR run goes to, related to its words, or the code's end (main: HALT, clean, the end words in the homes; a procedure: its return SWAPBR with r30 back, the stack 0 and (c - e) - L in r31); it stops with TCome on a CBNZ on the condition register where the R-MIR run stops with SAssert, with the words before the false assertion: each variable's word in its register, a variable in the frame its word (where the condition reads it, its frame word, or that word 0 and the word in a pool register); or it fills the stack (TMem at an activation's own link word, at most LINK_WORDS above its base, or in a callee). A procedure starts after its entry SWAPBR with any link L in r31 and any stack base at least the frame in r30; every call site meets the callee's entry relation (its base is main's stack start, or the caller's base plus LINK_WORDS) and assumes its exit relation."
     };
 }
 
@@ -116,8 +116,20 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
         &crate::sim_jumps::landings(&r.flow_placed),
     )?;
     let lemma = |l: Result<Certificate, String>| l.map_err(BackendError::Mismatch);
-    for i in &r.lemmas {
-        cert.lemmas.push(lemma(crate::backend_rules::lemma(i))?);
+    // with memory or flags, each word instance's lemma with park flags,
+    // which states its words' lemma too (crate::backend_rules_park)
+    match p.uses_memory() {
+        false => {
+            for i in &r.lemmas {
+                cert.lemmas.push(lemma(crate::backend_rules::lemma(i))?);
+            }
+        }
+        true => {
+            for i in &r.parked {
+                cert.lemmas
+                    .push(lemma(crate::backend_rules::parked_lemma(i))?);
+            }
+        }
     }
     for i in &r.memory {
         cert.lemmas.push(lemma(crate::backend_rules_mem::lemma(i))?);
@@ -197,11 +209,12 @@ fn build(
     jumps: &Jumps,
     landings: &Landings,
 ) -> Result<Certificate, BackendError> {
-    // with memory or flags, every word runs by the encoding (crate::sim_state)
-    let none = (BTreeMap::new(), Jumps::new(), Landings::new());
-    let (spans, jumps, landings) = match p.uses_memory() {
-        true => (&none.0, &none.1, &none.2),
-        false => (spans, jumps, landings),
+    // with memory or flags, the branch pairs run by the encoding: their
+    // flow lemmas take every flag live (crate::sim_state)
+    let none = (Jumps::new(), Landings::new());
+    let (jumps, landings) = match p.uses_memory() {
+        true => (&none.0, &none.1),
+        false => (jumps, landings),
     };
     let (kind, claim, what) = match (mode, p.uses_memory()) {
         (Mode::Forward, false) => ("backend", Claim::BackendSim, backend_sim_claim!()),

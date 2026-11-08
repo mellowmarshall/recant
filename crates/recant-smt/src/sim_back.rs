@@ -5,7 +5,10 @@
 //!
 //! The backward starts are every end of the forward segment: the paths
 //! that reached a cut point, the paths that stopped (a stop leaves the
-//! machine as before its step), and the calls whose callee stopped
+//! machine as before its step; a stop that a span run as its effect made
+//! past its first word starts from the span's start, which the backward
+//! run of the words before the stop gives back by R-STEP: they ran
+//! forward without a stop, and none is a horizon), and the calls whose callee stopped
 //! (backward from there by the callee's own claim: from the machine at the
 //! callee's entry). A backward path stops at the first cut point it
 //! reaches outside calls: the code's block starts, and a procedure's exit.
@@ -69,7 +72,8 @@ use crate::pisa_merge::merged;
 use crate::pisa_word::{Cond, Words};
 use crate::rmir_word::Known;
 use crate::sim_backend::Query;
-use crate::sim_call::{Callee, Made, Place, Summary, effect};
+use crate::sim_call::{Callee, Made, Summary};
+use crate::sim_effect::{NOWHERE, Place, effect};
 use crate::sim_jumps::{Landings, undone};
 use crate::sim_relation::Frame;
 use crate::sim_state::CutState;
@@ -100,7 +104,11 @@ impl Query<'_> {
         let exits: BTreeMap<u32, Callee> = self.callees.values().map(|c| (c.exit, *c)).collect();
         // a stop at the segment's first step is already back at its start
         let (mut arrived, mut starts): (Vec<Stop>, Vec<(String, Mach)>) = (Vec::new(), Vec::new());
-        for t in ends.stops {
+        for mut t in ends.stops {
+            // a stop a span's effect made inside it: from its start (R-STEP)
+            if let Some((_, base)) = made.inside.iter().find(|(x, _)| *x == t.m) {
+                t.m = base.clone();
+            }
             match t.m.pc == at && t.m.calls.is_empty() {
                 true => arrived.push(t),
                 false => starts.push((t.guard, t.m)),
@@ -133,6 +141,7 @@ impl Query<'_> {
                 homes: &self.rel.homes,
                 frame: self.frame,
                 cond: self.cond,
+                flags: self.msize.is_some(),
             },
             known,
             exits: &exits,
@@ -279,7 +288,7 @@ impl Hook for Back<'_> {
                 None => None,
             };
             return Ok(match undone {
-                Some(r) => At::Replace(vec![(Cond::K(true), r)]),
+                Some(r) => At::Replace(r),
                 None => At::Step,
             });
         }
@@ -297,7 +306,9 @@ impl Hook for Back<'_> {
         let s = match (made.next(), made.next()) {
             (Some(s), None) => s,
             // a path the forward run cannot take: it arrives nowhere
-            (None, _) => return Ok(At::Replace(vec![(Cond::K(true), Replaced::Note(0))])),
+            (None, _) => {
+                return Ok(At::Replace(vec![(Cond::K(true), Replaced::Note(NOWHERE))]));
+            }
             (Some(_), Some(_)) => {
                 return Err(PisaError::Unsupported {
                     at: pc,

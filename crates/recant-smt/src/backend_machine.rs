@@ -16,7 +16,8 @@
 //! - **Stops** ([`matches`]): a core stop is a PISA-T trap as
 //!   `Compiled::core_stop` maps them, `SMem` by the trap stub's position
 //!   (`Compiled::stubs`), and `SAssert` as `TCome` on a `CBNZ` on the
-//!   condition register (forward).
+//!   condition register forward, on a `BNZ` on it backward (as
+//!   `Compiled::run` reads them).
 
 use crate::machine::{self, Code};
 use crate::pisa::{Stop, Why};
@@ -79,7 +80,11 @@ pub fn matches(stubs: &[u32], cond: u32, t: &Stop, dir: Dir, code: Code) -> bool
     let at = t.m.next(dir);
     match code {
         Code::Assert => {
-            t.why == Why::TCome && t.instr.name == "ICbnz" && t.instr.field("s") == Ok(cond)
+            let check = match dir {
+                Dir::Forward => "ICbnz",
+                Dir::Backward => "IBnz",
+            };
+            t.why == Why::TCome && t.instr.name == check && t.instr.field("s") == Ok(cond)
         }
         Code::Mem => t.why == Why::TMem && stubs.contains(&at),
         Code::Parked => t.why == Why::TPark,

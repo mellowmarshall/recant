@@ -9,6 +9,7 @@
 mod algorithms;
 mod backend;
 mod backend_memory;
+mod backend_memory_near;
 mod cache;
 mod checker;
 mod constant;

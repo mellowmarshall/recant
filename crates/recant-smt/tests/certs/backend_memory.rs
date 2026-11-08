@@ -11,7 +11,7 @@ use crate::support::memory_examples;
 use recant_backend::{Compiled, MEMORY_REFUSED, compile, compile_mem};
 use recant_mir::ir::Module;
 use recant_mir::wf;
-use recant_smt::backend_cert::{BackendError, backend, backend_back};
+use recant_smt::backend_cert::{BackendError, backend, backend_back, backend_backward};
 use recant_smt::cert::Certificate;
 use recant_smt::rmir::EncodeError;
 use recant_smt::{backend_struct, sim_backend};
@@ -46,6 +46,7 @@ fn certificates() -> Vec<Certificate> {
             Err(e) => panic!("{name}: {e}"),
         }
         out.push(backend_back(&p, &name).unwrap_or_else(|e| panic!("{name}: {e}")));
+        out.push(backend_backward(&c, &p, &name).unwrap_or_else(|e| panic!("{name}: {e}")));
     }
     out
 }
@@ -62,7 +63,7 @@ fn every_memory_program_builds_its_backend_certificates() {
     }
     // 8 loop-free examples, 11 programs: the three with a memory size
     // twice (at it and at 0)
-    assert_eq!(a.len(), 2 * 11);
+    assert_eq!(a.len(), 3 * 11);
     for (name, m, p) in memory_programs() {
         let c = wf::check(&m).expect("checked");
         let sim = sim_backend::backend(&c, &p, "m").err().map(|e| e.to_string());

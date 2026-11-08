@@ -595,7 +595,9 @@ mod tests {
     /// would fit (so a full budget cannot hang it on its own share): on a
     /// thread that holds a share, and on a thread spawned inside it.
     /// Another thread (spawned before the share) is admitted meanwhile,
-    /// and the same thread once its share is released.
+    /// and the same thread once its share is released. The thread spawned
+    /// inside comes last, so a guard that lets it through fails the test
+    /// instead of hanging it.
     #[test]
     fn a_nested_admission_fails_fast() {
         fn two_runs() -> usize {
@@ -611,11 +613,11 @@ mod tests {
             let outer = b.admit(MIB, 4).expect("first");
             let err = b.admit(MIB, 4).map(|_| ()).unwrap_err();
             assert!(err.contains("nested ngspice run"), "{err}");
+            go.wait();
+            other.join().expect("thread").expect("another thread");
             let inner = s.spawn(recant_meter::carry(|| b.admit(MIB, 4).map(|_| ())));
             let err = inner.join().expect("inner").unwrap_err();
             assert!(err.contains("spawned from"), "{err}");
-            go.wait();
-            other.join().expect("thread").expect("another thread");
             drop(outer);
         });
         drop(b.admit(MIB, 4).expect("released"));

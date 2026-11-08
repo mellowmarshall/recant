@@ -12,11 +12,12 @@
 
 use std::collections::BTreeMap;
 
+use crate::negotiate::Negotiation;
 use crate::place::{Plan, Row};
 use crate::schematic::{Schematic, VDD, VSS};
 use crate::search::{Board, Lay, Mode, Models, Search};
 use crate::shapes::Rect;
-use crate::template::{AccessShapes, Half, Side, Site, Template};
+use crate::template::{AccessShapes, Half, Side, Site, Stack, Template};
 
 /// One routed access.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,9 +62,11 @@ pub struct Routing {
     /// Each net's M2 segments (one per track it uses).
     pub segments: BTreeMap<String, Vec<Rect>>,
     /// The bridges of nets on more than one track.
-    pub bridges: BTreeMap<String, Bridge>,
+    pub bridges: BTreeMap<String, Vec<Bridge>>,
     /// Source/drain regions tied to a rail: (row, boundary).
     pub rail_ties: Vec<(Row, usize)>,
+    /// The router's work spent finding it ([`route_with`]).
+    pub work: u64,
 }
 
 /// Whether a stripe is cut: its NMOS and PMOS gates differ.
@@ -165,9 +168,39 @@ pub fn crossing(sites: &Sites) -> usize {
 }
 
 /// Route `s` placed as `plan`, cell width `w` (database units), with the
-/// first of [`SEARCHES`] that finds a routing (none when more nets cross
-/// one boundary than the cell has tracks, [`crossing`]).
+/// first of [`SEARCHES`] that finds a routing, else, for a placed cell, a
+/// negotiated one ([`crate::negotiate`]); none when more nets cross
+/// one boundary than the cell has tracks ([`crossing`]).
 pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing, String> {
+    route_with(t, s, plan, w, &SEARCHES)
+}
+
+/// [`route`] with the depth-first `searches` given (none: a placed cell
+/// goes straight to the negotiation). Its work, every search step and
+/// negotiation try, is charged once as [`recant_meter::Unit::Route`] and
+/// kept as the routing's [`Routing::work`].
+pub fn route_with(
+    t: &Template,
+    s: &Schematic,
+    plan: &Plan,
+    w: i64,
+    searches: &[Mode],
+) -> Result<Routing, String> {
+    let mut work = 0;
+    let out = attempt(t, s, plan, w, searches, &mut work);
+    recant_meter::charge(recant_meter::Unit::Route, work);
+    out.map(|r| Routing { work, ..r })
+}
+
+/// [`route_with`], adding its work to `work`.
+fn attempt(
+    t: &Template,
+    s: &Schematic,
+    plan: &Plan,
+    w: i64,
+    searches: &[Mode],
+    work: &mut u64,
+) -> Result<Routing, String> {
     let r = &t.r;
     let models = Models::new(t);
     let (sites, ties) = sites(s, plan);
@@ -185,8 +218,15 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
     // test `no_rail_is_routed` holds it)
     let rail = |net: &str| nets.len() + usize::from(net == VDD);
     let mut base = Board::default();
+    // the M1 rails, and the M2 followpins the power grid draws over them
     for (y, net) in t.rails() {
         base.put(Lay::M1, rail(net), t.rail(y, w));
+        base.put(Lay::M2, rail(net), t.followpin(y, w));
+    }
+    // a middle cut reaches past its stripe, where a neighbour's LIG may
+    // sit (LIG.GCUT.S.11)
+    for c in (0..plan.cols()).filter(|c| cut(plan, *c)) {
+        base.put(Lay::Gcut, rail(VSS), t.mid_cut_at(c));
     }
     for &(row, k) in &ties {
         let net = if row == Row::N { VSS } else { VDD };
@@ -195,9 +235,9 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
     }
     let mut tried = Vec::new();
     let n = t.tracks().len();
-    for (k, mode) in SEARCHES.into_iter().enumerate() {
+    for (k, mode) in searches.iter().copied().enumerate() {
         // a search no wider than the cell's tracks repeats the one before
-        if k > 0 && SEARCHES[k - 1].tracks.min(n) == mode.tracks.min(n) {
+        if k > 0 && searches[k - 1].tracks.min(n) == mode.tracks.min(n) {
             continue;
         }
         let mut search = Search {
@@ -212,12 +252,15 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
             segments: BTreeMap::new(),
             bridges: BTreeMap::new(),
         };
-        if search.net(0, &mut base.clone()) {
+        let found = search.net(0, &mut base.clone());
+        *work += search.steps as u64;
+        if found {
             return Ok(Routing {
                 accesses: search.accesses,
                 segments: search.segments,
                 bridges: search.bridges,
                 rail_ties: ties,
+                work: 0,
             });
         }
         tried.push(format!(
@@ -232,6 +275,28 @@ pub fn route(t: &Template, s: &Schematic, plan: &Plan, w: i64) -> Result<Routing
             nets.len(),
             nets[search.deepest.min(nets.len() - 1)].0
         ));
+    }
+    // a placed cell's nets cross rails no M1 crosses: negotiate their
+    // bridges (a tall cell keeps the search's routing or none)
+    if t.stack == Stack::Placed {
+        let negotiation = Negotiation {
+            t,
+            models: &models,
+            nets: &nets,
+            base: &base,
+        };
+        match negotiation.route(work) {
+            Ok((accesses, segments, bridges)) => {
+                return Ok(Routing {
+                    accesses,
+                    segments,
+                    bridges,
+                    rail_ties: ties,
+                    work: 0,
+                });
+            }
+            Err(e) => tried.push(e),
+        }
     }
     Err(format!(
         "{}: no routing on {} tracks ({})",

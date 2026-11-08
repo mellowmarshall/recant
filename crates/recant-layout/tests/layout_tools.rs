@@ -114,7 +114,7 @@ fn with_copy(l: &Layout, dx: i64, dy: i64, flip_x: bool, flip_y: bool) -> Layout
     out
 }
 
-/// The placed (VSS-VDD-VSS) cells: DRC clean and LVS matched alone, DRC
+/// The placed (VSS-VDD-VSS...) cells: DRC clean and LVS matched alone, DRC
 /// clean with a second copy abutted (as is and mirrored) and stacked above
 /// (as is and flipped, sharing the VSS rail); an M1 pad at each side edge, clean alone,
 /// fails once two copies abut.
@@ -123,10 +123,14 @@ fn with_copy(l: &Layout, dx: i64, dy: i64, flip_x: bool, flip_y: bool) -> Layout
 fn placed_cells_abut() {
     let tools = Tools::locate(&asap7::tools_dir()).expect("tools");
     let r = Rules::asap7();
-    for (cell, flavor) in [
-        (Cell::Buffer, Flavor::Sram),
-        (Cell::Buffer, Flavor::Lvt),
-        (Cell::Inverter, Flavor::Sram),
+    // each with its (rows, CPP): the latch needs 4 rows (#320)
+    for (cell, flavor, size) in [
+        (Cell::Buffer, Flavor::Sram, (2, 8)),
+        (Cell::Buffer, Flavor::Lvt, (2, 8)),
+        (Cell::Inverter, Flavor::Sram, (2, 8)),
+        (Cell::And, Flavor::Sram, (2, 16)),
+        (Cell::Or, Flavor::Sram, (2, 16)),
+        (Cell::Latch, Flavor::Sram, (4, 20)),
     ] {
         let g = generate_placed(&r, cell, flavor).expect("placed cell");
         let name = format!("placed-{}-{}", cell.name(), flavor.lib());
@@ -137,7 +141,15 @@ fn placed_cells_abut() {
             g.layout.width / r.cpp,
             g.rows
         );
-        assert_eq!(g.layout.height, 2 * r.row_height);
+        assert_eq!((g.rows, g.layout.width / r.cpp), size, "{name}");
+        assert_eq!(g.layout.height, g.rows * r.row_height);
+        // the router's spacing model on every routed layer; M2 clear of
+        // the followpins
+        assert_eq!(
+            (g.clashes(&r), g.near_followpins(&r)),
+            (vec![], vec![]),
+            "{name}"
+        );
         assert_eq!(check(&tools, &r, &g, &name), (0, true), "{name}");
         let (l, w, h) = (&g.layout, g.layout.width, g.layout.height);
         for (how, pair) in [
@@ -327,16 +339,20 @@ fn extracted_cells_match_their_schematics() {
             check.0 <= CHECK_MEDIAN && check.1 <= CHECK_MAX,
             "held-out errors {check:?}"
         );
-        for cell in [
-            Cell::Buffer,
-            Cell::Inverter,
-            Cell::And,
-            Cell::Or,
-            Cell::Latch,
-            Cell::Cswap,
-        ] {
-            let g = generate(&r, cell, pick.flavor).expect("cell");
-            let d = dir(&format!("ext-{}-{}", cell.name(), pick.flavor.lib()));
+        // the tall cells, then the placed AND, OR and latch (#320)
+        let placed = [Cell::And, Cell::Or, Cell::Latch].map(|c| (c, true));
+        for (cell, is_placed) in Cell::ALL.map(|c| (c, false)).into_iter().chain(placed) {
+            let g = if is_placed {
+                generate_placed(&r, cell, pick.flavor).expect("placed cell")
+            } else {
+                generate(&r, cell, pick.flavor).expect("cell")
+            };
+            let label = format!("{}{}", if is_placed { "placed " } else { "" }, cell.name());
+            let d = dir(&format!(
+                "ext-{}-{}",
+                label.replace(' ', "-"),
+                pick.flavor.lib()
+            ));
             let gds = d.join("cell.gds");
             let sp = d.join("cell.sp");
             std::fs::write(&gds, g.gds(&r)).expect("gds");
@@ -346,11 +362,7 @@ fn extracted_cells_match_their_schematics() {
             let geo = g.named(&r, &lvs.geometry).expect("named nets");
             let para = model.extract(&geo);
             let c = postlayout::totals_ff(&para);
-            eprintln!(
-                "{} {}: in-cell C {c:.4?} fF",
-                cell.name(),
-                pick.flavor.lib()
-            );
+            eprintln!("{} {}: in-cell C {c:.4?} fF", label, pick.flavor.lib());
             // every schematic net of the cell has extracted capacitance
             for f in &g.schematic.fets {
                 for n in [&f.d, &f.g, &f.s] {
@@ -361,8 +373,8 @@ fn extracted_cells_match_their_schematics() {
                 let text = extract::netlist(&geo, &para, fin_um);
                 let runs = postlayout::run(&t, cell, pick, text, &para).expect("runs");
                 let m = postlayout::verdict(&runs);
-                eprintln!("{} at {} Hz: {m:?}", cell.name(), pick.hz);
-                assert!(m.is_ok(), "{}: {m:?}", cell.name());
+                eprintln!("{} at {} Hz: {m:?}", label, pick.hz);
+                assert!(m.is_ok(), "{}: {m:?}", label);
             }
             // at 100 MHz, again with R: the simulated netlist carries the
             // model's Elmore delay on every net, and still matches
@@ -378,7 +390,7 @@ fn extracted_cells_match_their_schematics() {
                     assert!(
                         *tau > 0.0 && (got / tau - 1.0).abs() < 1e-6,
                         "{} {n}: netlist Elmore {got:e} s, model {tau:e} s",
-                        cell.name()
+                        label
                     );
                 }
                 let worst = want.values().fold(0.0f64, |a, b| a.max(b.1));
@@ -386,11 +398,11 @@ fn extracted_cells_match_their_schematics() {
                 let m = postlayout::verdict(&runs);
                 eprintln!(
                     "{} at {} Hz with R+C (largest Elmore {:.3} ps): {m:?}",
-                    cell.name(),
+                    label,
                     pick.hz,
                     worst * 1e12
                 );
-                assert!(m.is_ok(), "{} R+C: {m:?}", cell.name());
+                assert!(m.is_ok(), "{} R+C: {m:?}", label);
             }
             std::fs::remove_dir_all(&d).expect("clean up");
         }

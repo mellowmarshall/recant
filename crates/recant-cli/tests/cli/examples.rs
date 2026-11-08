@@ -209,8 +209,9 @@ fn defaults_are_a_zero_store_and_the_run_line_defaults() {
 }
 
 /// A store with a data memory (`--store W,W m W,W`) runs on the R-MIR
-/// engine; the emulator refuses the program, which has no backend rule
-/// yet (#315); a program without memory takes no extra words.
+/// engine and on the emulator, compiled with the store's memory size
+/// (#329), to the same result; a program without memory takes no extra
+/// words.
 #[test]
 fn a_memory_store_runs_on_r_mir() {
     let dir = crate::support::examples_dir();
@@ -224,7 +225,11 @@ fn a_memory_store_runs_on_r_mir() {
         "{r:?}"
     );
     let emu = recant(&["run", p, "--store", store, "--engine", "emu"]);
-    assert_eq!(emu.code, Exit::Compile, "{emu:?}");
+    assert_eq!(
+        (emu.code, emu.out.as_str()),
+        (r.code, r.out.as_str()),
+        "{emu:?}"
+    );
     let plain = dir.join("sum_loop.rc");
     let q = plain.to_str().expect("UTF-8 path");
     let wide = recant(&["run", q, "--store", "0,0,5 m 1"]);

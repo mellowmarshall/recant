@@ -533,7 +533,7 @@ The owner did not decide these. The choices below can be reversed.
    calls); a procedure's own exit offset is checked, not lengthened: a
    procedure longer than about 32 K instructions is `Error::TooFar`.
 10. **The bounds guard's cost.** Each guarded access builds `msize` in a
-   temporary and has two trap stubs (15 instructions with the access);
-   only a literal address below `msize` is proven. A register that holds
-   `msize` for the whole program, one shared stub per procedure, or a
-   range analysis would each cost less; none is proved yet.
+    temporary and has two trap stubs (15 instructions with the access);
+    only a literal address below `msize` is proven. A register that holds
+    `msize` for the whole program, one shared stub per procedure, or a
+    range analysis would each cost less; none is proved yet.

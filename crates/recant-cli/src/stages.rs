@@ -7,7 +7,7 @@
 use crate::args::{Engine, HINT, RunOpts};
 use crate::exit::Exit;
 use recant_backend::exec::Outcome as Emu;
-use recant_backend::{Compiled, compile};
+use recant_backend::{Compiled, compile, compile_mem};
 use recant_emu::machine::Dir as EmuDir;
 use recant_emu::trace::step_pc;
 use recant_mir::interp::{Stop, run as interp};
@@ -120,7 +120,9 @@ pub fn run(m: &Module, o: &RunOpts) -> Result<Exit, Exit> {
             Ok(result(interp(c, dir, o.fuel, o.budget, &store)))
         }
         Engine::Emu => {
-            let b = build(c)?;
+            // the store's words past the variables are the data memory
+            let msize = (store.len() - m.vars.len()) as u32;
+            let b = compile_mem(c, msize).map_err(|e| fail(Exit::Compile, e))?;
             let dir = [EmuDir::Forward, EmuDir::Backward][usize::from(o.backward)];
             Ok(emulated(&b, b.run(b.load(&store, dir), o.steps), o.steps))
         }

@@ -13,6 +13,7 @@ use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::Timing;
 use recant_spice::lal2_ring::{STAGES, WRITE_IN};
 use recant_spice::lal2_ring_run::{self as rr, RingOutcome};
+use recant_spice::ngspice;
 use recant_spice::s2lal_bench::SWING_TOL;
 use recant_spice::s2lal_cache::Cache;
 use recant_spice::s2lal_sweep::Bench;
@@ -31,8 +32,16 @@ fn timing() -> Timing {
     Timing::new(0.55, 100e-9)
 }
 
+/// The estimated peak memory of a ring run, bytes: 15% over the largest
+/// measured, 24.2 MiB (MSIGaming, 2026-11-08, every ngspice process's
+/// `VmHWM` polled every 20 ms: 23.5–24.2 MiB over 3 runs).
+const RUN: u64 = 28 << 20;
+
 fn run(b: &Bench, stages: usize, body: &str) -> RingOutcome {
-    rr::run_deck(b.tools(), 25.0, &timing(), stages, HOLD, body).unwrap()
+    ngspice::sized(RUN, || {
+        rr::run_deck(b.tools(), 25.0, &timing(), stages, HOLD, body)
+    })
+    .unwrap()
 }
 
 /// The ring starts holding the old value, is written once and holds the
@@ -51,6 +60,7 @@ fn ring_is_written_once_and_holds() {
         "the operating point did not hold the old value: {o:?}"
     );
     assert!(o.write.net().abs() < 0.01 * o.net(), "{o:?}");
+    budget_kept();
 }
 
 /// One stage fewer: the bit comes back to the first stage one tick late,
@@ -66,6 +76,7 @@ fn ring_one_stage_short_loses_the_bit() {
     let o = run(&b, n, &body);
     eprintln!("{o:?}");
     assert!(!o.holds(), "{o:?}");
+    budget_kept();
 }
 
 /// The write driver left connected (its T-gates kept on): the resting
@@ -93,4 +104,12 @@ fn write_driver_left_connected_loses_the_bit() {
     let o = run(&b, STAGES, &edited);
     eprintln!("{o:?}");
     assert!(!o.holds(), "{o:?}");
+    budget_kept();
+}
+
+/// Every ngspice run of the process so far was admitted by its budget and
+/// stayed within its estimate (issues #330, #342).
+fn budget_kept() {
+    let (made, bad) = ngspice::audit();
+    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
 }

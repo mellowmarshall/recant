@@ -14,6 +14,7 @@ use recant_spice::clocks::Timing;
 use recant_spice::lal2_wire::{self, CMOS_CELLS, CPP_UM, Quantile, WIDE_CELLS};
 use recant_spice::lal2_wire_report::{NETS, TAU};
 use recant_spice::lal2_wire_run::simulate;
+use recant_spice::ngspice;
 use recant_spice::s2lal::Cell;
 use recant_spice::s2lal_cache::Cache;
 use recant_spice::vdd_flavor::{self, Cond, GRID_RAMPS};
@@ -25,6 +26,11 @@ fn read(rel: &str) -> String {
     let p = asap7::tools_dir().join(rel);
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
+
+/// The estimated peak memory of a wired buffer run, bytes: 15% over the
+/// largest measured, 29.8 MiB (MSIGaming, 2026-11-08, every ngspice
+/// process's `VmHWM` polled every 20 ms: 26.9–29.8 MiB over 3 runs).
+const RUN: u64 = 34 << 20;
 
 /// The committed `setRC.tcl` is the platform file, in the Liberty units
 /// [`recant_spice::wire`] reads it in; the CMOS cells have the stated
@@ -91,13 +97,13 @@ fn wire_lag_inside_the_preset_range() {
         r.num("r_on_max_ohm").unwrap(),
     );
     let gates = r.num("c_gates_f").unwrap();
-    let bare = simulate(&b, Cell::Buffer, &t, None).unwrap();
+    let bare = ngspice::sized(RUN, || simulate(&b, Cell::Buffer, &t, None)).unwrap();
     let mut energy = bare.outcome.per_op();
     for q in Quantile::ALL {
         // the wire alone, as the preset's term (no in-cell C added)
         let mut l = wire_preset::load(Cell::Buffer, q, &r, &rows, &rc).unwrap();
         l.cell_c = 0.0;
-        let run = simulate(&b, Cell::Buffer, &t, Some(&l)).unwrap();
+        let run = ngspice::sized(RUN, || simulate(&b, Cell::Buffer, &t, Some(&l))).unwrap();
         let wire = run.lag.unwrap() - bare.lag.unwrap();
         let range = (l.out.added_tau(lo, gates), l.out.added_tau(hi, gates));
         println!(
@@ -113,4 +119,12 @@ fn wire_lag_inside_the_preset_range() {
         assert!(run.outcome.per_op() > energy && run.used < 1.0);
         energy = run.outcome.per_op();
     }
+    budget_kept();
+}
+
+/// Every ngspice run of the process so far was admitted by its budget and
+/// stayed within its estimate (issues #330, #342).
+fn budget_kept() {
+    let (made, bad) = ngspice::audit();
+    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
 }

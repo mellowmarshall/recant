@@ -139,6 +139,15 @@ pub fn sized<R>(bytes: u64, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// [`sized`], unless a caller on this thread gave its own estimate already
+/// (an outer [`sized`], from a measurement of its runs): that one holds.
+pub fn sized_by_default<R>(bytes: u64, f: impl FnOnce() -> R) -> R {
+    match SIZE.with(Cell::get) {
+        Some(_) => f(),
+        None => sized(bytes, f),
+    }
+}
+
 /// The OpenMP threads `deck` runs at: its `set num_threads=`, else
 /// [`SPINIT_THREADS`].
 pub fn threads(deck: &str) -> usize {
@@ -461,6 +470,10 @@ mod tests {
         });
         assert_eq!(b.audit(), (1, vec![]));
         assert!(b.peaks().iter().any(|p| p.estimate == 3 << 20));
+        // a caller's estimate holds over a default given inside it
+        let size = || SIZE.with(Cell::get);
+        assert_eq!(sized_by_default(5, size), Some(5));
+        assert_eq!(sized(3, || sized_by_default(5, size)), Some(3));
         // a deck's threads: its own setting, else the tools' default
         assert_eq!(threads("set num_threads=4\n"), 4);
         assert_eq!(threads("* no setting\n"), SPINIT_THREADS);

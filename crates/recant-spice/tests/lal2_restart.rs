@@ -21,10 +21,16 @@ use recant_spice::lal2_prefix::PICKS;
 use recant_spice::lal2_restart::{Plan, account};
 use recant_spice::lal2_restart_report::{domain_energy, track_after};
 use recant_spice::lal2_wire::Quantile;
+use recant_spice::ngspice;
 use recant_spice::s2lal_bench::TRACK_TOL;
 use recant_spice::s2lal_cache::Cache;
 use recant_spice::vdd_flavor::{self, Cond};
 use recant_spice::vdd_flavor_pick::MARGIN;
+
+/// The estimated peak memory of a run of a plan, bytes: 15% over the
+/// largest measured, 41.5 MiB (MSIGaming, 2026-11-08, every ngspice
+/// process's `VmHWM` polled every 20 ms: 41.3–41.5 MiB over 4 runs).
+const RUN: u64 = 48 << 20;
 
 fn run(plan: &Plan) -> Outcome {
     let mut cache = Cache::open(None).unwrap();
@@ -33,14 +39,10 @@ fn run(plan: &Plan) -> Outcome {
     let p = PICKS[1];
     let t = Timing::new(p.vdd, p.ramp);
     let w = wiring(Quantile::Median).unwrap();
-    cr::run(
-        b.tools(),
-        &b.setup.pair,
-        25.0,
-        &t,
-        &plan.chain(&t),
-        Some(&w),
-    )
+    let chain = plan.chain(&t);
+    ngspice::sized(RUN, || {
+        cr::run(b.tools(), &b.setup.pair, 25.0, &t, &chain, Some(&w))
+    })
     .unwrap()
 }
 
@@ -62,6 +64,7 @@ fn the_chosen_restart_is_functional_and_cheap() {
     assert!(a.restart.abs() < 0.01 * a.clocked, "{a:?}");
     assert!(a.stopped > 0.0 && a.stopped < 0.1 * a.clocked, "{a:?}");
     assert!(a.breakeven() < 0.01);
+    budget_kept();
 }
 
 #[test]
@@ -73,4 +76,12 @@ fn restarts_that_break_the_rule_fail() {
         eprintln!("{}: used {:.3}", plan.label(), o.used());
         assert!(!o.functional() && o.used() > 1.0, "{}", plan.label());
     }
+    budget_kept();
+}
+
+/// Every ngspice run of the process so far was admitted by its budget and
+/// stayed within its estimate (issues #330, #342).
+fn budget_kept() {
+    let (made, bad) = ngspice::audit();
+    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
 }

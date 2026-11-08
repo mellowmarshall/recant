@@ -13,6 +13,7 @@ use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::Timing;
 use recant_spice::energy::{self, Table};
 use recant_spice::lal2::Family;
+use recant_spice::ngspice;
 use recant_spice::s2lal::Cell;
 use recant_spice::s2lal_bench;
 use recant_spice::s2lal_cache::Cache;
@@ -25,6 +26,16 @@ use recant_spice::vdd_flavor_runs::{window_from, window_of};
 fn cond(corner: &'static str, temp: f64) -> Cond {
     Cond { corner, temp }
 }
+
+/// The estimated peak memory of a chain run (depth and fan-out up to 4),
+/// bytes: 15% over the largest measured, 15.4 MiB (MSIGaming, 2026-11-08,
+/// every ngspice process's `VmHWM` polled every 20 ms: 14.9–15.4 MiB over
+/// 10 runs).
+const CHAIN_RUN: u64 = 18 << 20;
+
+/// The estimated peak memory of the latch run, bytes: 15% over the
+/// measured 32.3 MiB (as [`CHAIN_RUN`], 1 run).
+const LATCH_RUN: u64 = 38 << 20;
 
 /// Each flavor's bench has its own models and corner, and at 0.5 V with
 /// 100 ns ramps (1 MHz, leakage-dominated) the buffer's energy per
@@ -68,6 +79,7 @@ fn bench_carries_its_flavor_and_energy_orders_by_threshold() {
         e.push(o.per_op());
     }
     assert!(e.windows(2).all(|w| w[0] > w[1]), "{e:?}");
+    budget_kept();
 }
 
 /// The clock reaches the end of the chain later through more T-gates and
@@ -82,14 +94,10 @@ fn chain_lag_grows_with_depth_and_fanout() {
     let s = &b.setup;
     let run = |depth: usize, fanout: usize, ramp: f64| {
         let c = Chain { depth, fanout };
-        chain::run(
-            b.tools(),
-            &s.pair,
-            s.gate_cap,
-            s.temp,
-            c,
-            &Timing::new(0.5, ramp),
-        )
+        let t = Timing::new(0.5, ramp);
+        ngspice::sized(CHAIN_RUN, || {
+            chain::run(b.tools(), &s.pair, s.gate_cap, s.temp, c, &t)
+        })
         .unwrap()
     };
     let d: Vec<f64> = chain::DEPTHS.iter().map(|&k| run(k, 1, 1e-9).lag).collect();
@@ -105,6 +113,7 @@ fn chain_lag_grows_with_depth_and_fanout() {
     assert!(n.windows(2).all(|w| w[1] > w[0]), "{n:?}");
     let slow = run(3, 1, 100e-9);
     assert!(slow.loss < 0.01, "{slow:?}");
+    budget_kept();
 }
 
 /// Each corner of a flavor with a Liberty file there runs with the shift
@@ -135,6 +144,7 @@ fn each_corner_has_its_own_fitted_shift() {
     );
     assert_eq!(sram_tt.tg.shift, sram_ss.tg.shift);
     assert_eq!(sram_ss.tg.case.corner(), "SS");
+    budget_kept();
 }
 
 /// The swept temperature reaches the T-gate sweep, the threshold run and
@@ -170,6 +180,7 @@ fn the_swept_temperature_reaches_every_deck() {
         vdd_flavor::chain_arrival(&bh, hot, ch, &tm).unwrap(),
     );
     assert!(differ(&[ac.lag], &[ah.lag]), "{ac:?} {ah:?}");
+    budget_kept();
 }
 
 /// `tab` with a point at time `x` where every column is interpolated and
@@ -207,7 +218,10 @@ fn the_window_starts_exactly_at_the_second_pass() {
     let t = Timing::new(0.7, 100e-9);
     let s = b.setup.with_fanout(Fanout::Buffer);
     let d = s2lal_bench::deck(&s, Cell::Latch, &t, false, false);
-    let (o, tab) = s2lal_bench::run_deck_with(b.tools(), &s, Cell::Latch, &t, &d, &[]).unwrap();
+    let (o, tab) = ngspice::sized(LATCH_RUN, || {
+        s2lal_bench::run_deck_with(b.tools(), &s, Cell::Latch, &t, &d, &[])
+    })
+    .unwrap();
     let win = |tab: &Table| window_of(tab, Family::Lal2, Cell::Latch, &t, &d.pattern).unwrap();
     let w = win(&tab);
     let whole = o.track.as_ref().unwrap().0;
@@ -222,4 +236,12 @@ fn the_window_starts_exactly_at_the_second_pass() {
     let dt = t.tick() / TRACK_SAMPLES as f64;
     assert!(win(&with_point(&tab, cut, &node, 10.0 * t.vdd)) > 9.0);
     assert_eq!(win(&with_point(&tab, cut - dt, &node, 10.0 * t.vdd)), w);
+    budget_kept();
+}
+
+/// Every ngspice run of the process so far was admitted by its budget and
+/// stayed within its estimate (issues #330, #342).
+fn budget_kept() {
+    let (made, bad) = ngspice::audit();
+    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
 }

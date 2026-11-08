@@ -18,6 +18,7 @@ use recant_spice::lal2_prefix::PICKS;
 use recant_spice::lal2_rf::{self as rf, Ops, READ_CLOCKS};
 use recant_spice::lal2_ring::WRITE_IN;
 use recant_spice::lal2_wire::Quantile;
+use recant_spice::ngspice;
 use recant_spice::s2lal_cache::Cache;
 use recant_spice::s2lal_sweep::Bench;
 use recant_spice::vdd_flavor::{self, Cond};
@@ -32,6 +33,12 @@ fn timing() -> Timing {
     Timing::new(p.vdd, p.ramp)
 }
 
+/// The estimated peak memory of a run of the row (14 waves), bytes: 15%
+/// over the largest measured, 177.1 MiB (MSIGaming, 2026-11-08, every
+/// ngspice process's `VmHWM` polled every 20 ms: 123.8–177.1 MiB over the
+/// 4 runs, the mutants included).
+const RUN: u64 = 204 << 20;
+
 /// The deck of the row (its chain changed by `change`, its text by
 /// `edit`), run and checked against the row.
 fn run_with(
@@ -45,7 +52,9 @@ fn run_with(
     change(&mut built);
     let body = cr::deck(&built, &b.setup.pair, &t, Some(&w));
     let edited: String = body.lines().map(edit).collect();
-    cr::run_deck(b.tools(), &b.setup.pair, 25.0, &t, (&c, Some(&w)), &edited)
+    ngspice::sized(RUN, || {
+        cr::run_deck(b.tools(), &b.setup.pair, 25.0, &t, (&c, Some(&w)), &edited)
+    })
 }
 
 fn run(b: &Bench, edit: &dyn Fn(&str) -> String) -> Outcome {
@@ -65,6 +74,7 @@ fn rf_row_writes_reads_and_holds() {
     for (k, [read, hold]) in x.node.iter().enumerate() {
         assert!(*read < hold + 0.01, "bit {k}: read {read} hold {hold}");
     }
+    budget_kept();
 }
 
 #[test]
@@ -127,4 +137,12 @@ fn rf_row_mutants_fail() {
             assert!(node.starts_with('r') && node.contains("in_"), "{node}");
         }
     }
+    budget_kept();
+}
+
+/// Every ngspice run of the process so far was admitted by its budget and
+/// stayed within its estimate (issues #330, #342).
+fn budget_kept() {
+    let (made, bad) = ngspice::audit();
+    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
 }

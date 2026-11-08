@@ -4,15 +4,20 @@
 //! condition, that together cover every machine. A stop leaves the machine
 //! as it was (the spec's `restop`); the caller moves the PC.
 //!
+//! Every step first checks its operands' park flags (`opchk`, `bopchk`);
+//! the park instructions, `BURN` and an access to the program's memory are
+//! [`crate::pisa_state`]'s.
+//!
 //! Not modelled, refused with [`PisaError::Unsupported`] when a run reaches
-//! one: the park instructions and the horizons (the backend emits neither),
-//! a data address or a `SWAPBR` value that is a term rather than a
-//! constant, a free field ([`Free`]) other than an `XORI` or `ADDI`
+//! one: `IN_EXCH` and `OUT_COMMIT` (the backend emits neither), a data
+//! address that is a term on a machine without the program's memory, a
+//! `SWAPBR` value that is a term rather than a constant, a free field ([`Free`]) other than an `XORI` or `ADDI`
 //! immediate or a shift's or rotation's amount, and a machine without 32
 //! registers.
 
 use crate::pisa::{Image, Mach, PisaError, Why};
 use crate::pisa_decode::Decoded;
+use crate::pisa_state;
 use crate::pisa_word::{Bin, Cond, Free, Val, Words, sext16};
 use crate::smtlib::{app, lit};
 use recant_mir::ir::Dir;
@@ -26,7 +31,7 @@ pub(crate) enum Effect {
     Stop(Why),
 }
 
-type Outcomes = Vec<(Cond, Effect)>;
+pub(crate) type Outcomes = Vec<(Cond, Effect)>;
 
 fn sext26(v: u32) -> u32 {
     (((v << 6) as i32) >> 6) as u32
@@ -104,8 +109,8 @@ fn guard(m: &Mach, i: &Decoded, mem: usize) -> Result<Option<Why>, PisaError> {
     } else if matches!(i.name, "IExch" | "IMxor") {
         match address(m, f("a")?)? {
             Addr::Abs(at) => (at as usize >= mem).then_some(Why::TMem),
-            // decided by the base (`exec`)
-            Addr::Rel(_) => None,
+            // decided by the base, or by the address term (`exec`)
+            Addr::Rel(_) | Addr::Data(_) => None,
         }
     } else {
         None
@@ -113,10 +118,13 @@ fn guard(m: &Mach, i: &Decoded, mem: usize) -> Result<Option<Why>, PisaError> {
     Ok(why)
 }
 
-/// A data address: a constant, or an offset above a free stack base.
+/// A data address: a constant, an offset above a free stack base, or an
+/// address in the program's memory when the machine has one (a word that
+/// may be a term, [`crate::pisa_state`]).
 enum Addr {
     Abs(u32),
     Rel(u32),
+    Data(Val),
 }
 
 /// The data address in register `a`: a constant, or, on a machine with a
@@ -130,10 +138,12 @@ fn address(m: &Mach, a: u32) -> Result<Addr, PisaError> {
         (Val::C(k), Some(st)) if a == st.reg => refuse(format!(
             "the stack word at the base + {k}, at or below the base, which the callers own"
         )),
+        (Val::C(v), _) if m.in_data(v) => Ok(Addr::Data(Val::C(v))),
         (Val::C(v), Some(st)) if v > st.frame => refuse(format!(
             "the data word {v}, above the frame (it may be a stack word)"
         )),
         (Val::C(v), _) => Ok(Addr::Abs(v)),
+        (Val::T(t), _) if m.data.is_some() => Ok(Addr::Data(Val::T(t))),
         (Val::T(_), _) => refuse(format!(
             "a data address in r{a} that depends on the start store"
         )),
@@ -256,10 +266,22 @@ fn plain(
         "IExch" | "IMxor" => {
             let d = f("d")?;
             let (addr, rd) = (address(&out, f("a")?)?, out.reg(d));
+            if let Addr::Data(a) = addr {
+                let put = (i.name == "IExch").then_some(&rd);
+                let word = pisa_state::access(w, &mut out, &a, put);
+                let v = match put {
+                    Some(_) => word,
+                    None => w.bin(Bin::Xor, &rd, &word),
+                };
+                out.regs[d as usize] = v;
+                return Ok(out);
+            }
             let (words, old) = match (addr, out.stack.as_mut()) {
                 (Addr::Rel(k), Some(st)) => (&mut st.words, k),
                 (Addr::Abs(at), _) => (&mut out.mem, at),
-                (Addr::Rel(_), None) => unreachable!("a relative address needs a stack"),
+                (Addr::Rel(_), None) | (Addr::Data(_), _) => {
+                    unreachable!("a relative address needs a stack")
+                }
             };
             let word = words.get(&old).cloned().unwrap_or(Val::C(0));
             match i.name {
@@ -301,7 +323,7 @@ pub(crate) fn exec(
     dir: Dir,
     img: Image,
 ) -> Result<(Outcomes, Option<Mach>), PisaError> {
-    let (mem, free) = (img.mem, img.free.iter().find(|f| f.at == m.pc));
+    let free = img.free.iter().find(|f| f.at == m.pc);
     stack_use(&m, i)?;
     if let Some(x) = free
         && !reads_free(i.name, x.field)
@@ -311,6 +333,31 @@ pub(crate) fn exec(
             what: format!("a free field `{}` of `{}`", x.field, i.name),
         });
     }
+    // the operand check comes first (`opchk`, `bopchk`)
+    match pisa_state::parked_operand(&m, i, dir)? {
+        Cond::K(false) => {}
+        Cond::K(true) => return Ok((stop(Why::TPark), Some(m))),
+        c => {
+            let pre = m.clone();
+            let (rest, _) = checked(w, m, i, dir, img, free)?;
+            let mut out = vec![(c.clone(), Effect::Stop(Why::TPark))];
+            out.extend(pisa_state::under(&c.not(), rest));
+            return Ok((out, Some(pre)));
+        }
+    }
+    checked(w, m, i, dir, img, free)
+}
+
+/// [`exec`] after the operand check.
+fn checked(
+    w: &mut Words,
+    m: Mach,
+    i: &Decoded,
+    dir: Dir,
+    img: Image,
+    free: Option<&Free>,
+) -> Result<(Outcomes, Option<Mach>), PisaError> {
+    let mem = img.mem;
     if let Some(out) = control(w, &m, i, dir)? {
         return Ok((out, Some(m)));
     }
@@ -322,6 +369,16 @@ pub(crate) fn exec(
         true => match address(&m, i.field("a").map_err(PisaError::Spec)?)? {
             Addr::Rel(k) => Some(in_memory(&m, k, mem)),
             Addr::Abs(_) => None,
+            Addr::Data(a) => {
+                let data = m.data.as_ref().expect("an address in the program's memory");
+                let [inside, past, between] = pisa_state::places(&a, data, mem);
+                let pre = m.clone();
+                let mut out = vec![(past, Effect::Stop(Why::TMem))];
+                out.push((between, Effect::Stop(Why::Unmodelled)));
+                out.push((inside, Effect::Run(plain(w, m, i, dir, free)?)));
+                out.retain(|(c, _)| *c != Cond::K(false));
+                return Ok((out, Some(pre)));
+            }
         },
         false => None,
     };
@@ -372,13 +429,13 @@ fn control(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Option<Outc
             out.br = v;
             one(Effect::Run(out))
         }
-        "IPark" | "IWake" | "IParkz" | "IWakez" | "IBurn" | "IIn" | "IOut" => {
+        "IPark" | "IWake" | "IParkz" | "IWakez" | "IBurn" => {
+            return pisa_state::step(m, i, dir);
+        }
+        "IIn" | "IOut" => {
             return Err(PisaError::Unsupported {
                 at: m.pc,
-                what: format!(
-                    "`{}` (park instructions and horizons are not modelled)",
-                    i.name
-                ),
+                what: format!("`{}` (the input and output horizons are not modelled)", i.name),
             });
         }
         _ => return Ok(None),

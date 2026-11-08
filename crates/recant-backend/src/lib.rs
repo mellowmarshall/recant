@@ -243,9 +243,11 @@ pub struct Compiled {
     pub flows: Vec<FlowStep>,
 }
 
-/// Why a backend certificate refuses a program that uses the data memory
-/// or park flags ([`Compiled::uses_memory`]).
-pub const MEMORY_REFUSED: &str = "the program uses the data memory or park flags (a memory size, or a memory, park or burn statement); the backend certificates with memory are not made yet (#315)";
+/// Why the simulation backend certificates, the structural check and the
+/// memory rules' lemmas refuse a program that uses the data memory or park
+/// flags ([`Compiled::uses_memory`]). The whole-run `backend` and
+/// `backend-back` certificates cover such a program (#332).
+pub const MEMORY_REFUSED: &str = "the program uses the data memory or park flags (a memory size, or a memory, park or burn statement); the simulation certificates and the structural check with memory are not made yet (#315), the whole-run backend certificates cover it";
 
 impl Compiled {
     /// Does the program use the data memory or park flags: a memory size

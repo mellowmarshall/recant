@@ -26,6 +26,10 @@ pub struct Merged {
     /// Every word above a free stack base that any path changed, by offset
     /// ([`crate::pisa_stack::Stack`]).
     pub stack: BTreeMap<u32, String>,
+    /// The park flag of each register.
+    pub park: Vec<String>,
+    /// The program's data memory's array, when the paths have one.
+    pub data: Option<String>,
 }
 
 /// Merge `stops` (at least one) into one machine.
@@ -63,7 +67,29 @@ pub fn merged(w: &mut Words, stops: &[&Stop]) -> Merged {
         .into_iter()
         .map(|k| (k, pick(w, &|s: &Stop| above(s, k))))
         .collect();
+    let park = (0..32)
+        .map(|r| {
+            let mut it = stops.iter().rev();
+            let mut acc = it.next().map_or_else(crate::machine::live, |s| s.m.park[r].clone());
+            for s in it {
+                if s.m.park[r] != acc {
+                    acc = crate::smtlib::ite(&s.guard, &s.m.park[r], &acc);
+                }
+            }
+            acc
+        })
+        .collect();
+    let mut it = stops.iter().rev().filter_map(|s| Some((&s.guard, &s.m.data.as_ref()?.array)));
+    let mut data = it.next().map(|(_, a)| a.clone());
+    for (g, a) in it {
+        if data.as_ref() != Some(a) {
+            let t = crate::smtlib::ite(g, a, data.as_deref().unwrap_or(a));
+            data = Some(w.s.define("dm", crate::smtlib::Sort::Mem, &t));
+        }
+    }
     Merged {
+        park,
+        data,
         any: w
             .guard(&Cond::S(or(&stops
                 .iter()

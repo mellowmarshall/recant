@@ -1,0 +1,105 @@
+//! The backend claims' state besides the words (#332): the program's data
+//! memory, the park flags and the stop codes, for a program that uses them
+//! (`Compiled::uses_memory`).
+//!
+//! - **Memory.** The start's program memory is a free array `m0` (its words
+//!   0 .. `msize`, [`crate::pisa_state::Data`]) on both sides: the R-MIR
+//!   run's memory (`crate::machine::Mem`, size `msize`) and the PISA-T
+//!   machine's. The frame, the spill slots and the stack lie past `msize`
+//!   (recant-backend README, The data memory), in the constant map, so a
+//!   variable's home in the frame is never in the array (else the program
+//!   is refused).
+//! - **Flags.** A variable's flag is its home register's. The start has
+//!   every flag live, as a run line's start has. A variable in the frame
+//!   has no flag (the backend refuses to park one), so its flag must stay
+//!   live.
+//! - **Stops** ([`matches`]): a core stop is a PISA-T trap as
+//!   `Compiled::core_stop` maps them, `SMem` by the trap stub's position
+//!   (`Compiled::stubs`), and `SAssert` as `TCome` on a `CBNZ` on the
+//!   condition register (forward).
+
+use crate::machine::{self, Code};
+use crate::pisa::{Stop, Why};
+use crate::pisa_merge::Merged;
+use crate::pisa_state::Data;
+use crate::smtlib::{Script, Sort, and, eq, or};
+use recant_backend::Compiled;
+use recant_backend::regs::Home;
+use recant_mir::ir::Dir;
+
+/// The start's program memory: a free array of `p`'s `msize` words, when
+/// `p` uses the memory or park flags (else `None`: a run of words alone).
+pub fn start(s: &mut Script, p: &Compiled) -> Option<Data> {
+    p.uses_memory().then(|| Data {
+        array: s.declare("mem_start", Sort::Mem),
+        size: p.layout.msize(),
+    })
+}
+
+/// The homes of `p`'s variables, refused when one lies in the program's
+/// memory (below `msize`).
+pub fn homes_outside(p: &Compiled) -> Result<(), String> {
+    let msize = p.layout.msize();
+    let inside = (0..p.layout.vars()).find(|i| matches!(p.layout.home(*i), Home::Word(a) if a < msize));
+    match inside {
+        Some(i) => Err(format!(
+            "variable {i}'s home is in the program's memory (below msize {msize})"
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The claims on the flags: each register's flag in `m` is its variable's
+/// flag in `parks` (a register that is no variable's home live), and a
+/// variable in the frame is live.
+pub fn flags(p: &Compiled, m: &Merged, parks: &[String]) -> Vec<String> {
+    let mut want = vec![machine::live(); 32];
+    let mut out = Vec::new();
+    for (i, f) in parks.iter().enumerate() {
+        match p.layout.home(i) {
+            Home::Reg(r) => want[r.index()] = f.clone(),
+            Home::Word(_) => out.push(eq(f, &machine::live())),
+        }
+    }
+    out.extend(m.park.iter().zip(&want).map(|(a, b)| eq(a, b)));
+    out
+}
+
+/// The claim on the program's memory: `m`'s array is `end`.
+pub fn memory(m: &Merged, end: &Option<String>) -> Vec<String> {
+    match (&m.data, end) {
+        (Some(a), Some(b)) => vec![eq(a, b)],
+        _ => Vec::new(),
+    }
+}
+
+/// Is the PISA-T stop `t` of a run in direction `dir` the core stop
+/// `code`? `cond` is the condition register.
+pub fn matches(stubs: &[u32], cond: u32, t: &Stop, dir: Dir, code: Code) -> bool {
+    let at = t.m.next(dir);
+    match code {
+        Code::Assert => {
+            t.why == Why::TCome && t.instr.name == "ICbnz" && t.instr.field("s") == Ok(cond)
+        }
+        Code::Mem => t.why == Why::TMem && stubs.contains(&at),
+        Code::Parked => t.why == Why::TPark,
+        Code::Null => t.why == Why::TNull,
+        Code::Horizon => t.why == Why::THorizon,
+        Code::Fuel => false,
+    }
+}
+
+/// The claim on a stopped R-MIR run (`stop` its code): for each code, the
+/// PISA-T run stops at one of the traps that stand for it.
+pub fn stopped(p: &Compiled, cond: u32, stops: &[Stop], dir: Dir, stop: &str) -> String {
+    let stubs: Vec<u32> = p.stubs().into_iter().collect();
+    let each = Code::ALL.iter().map(|c| {
+        let guards: Vec<String> = stops
+            .iter()
+            .filter(|t| matches(&stubs, cond, t, dir, *c))
+            .map(|t| t.guard.clone())
+            .collect();
+        crate::smtlib::app("=>", &[&eq(stop, &c.lit()), &or(&guards)])
+    });
+    and(&each.collect::<Vec<_>>())
+}

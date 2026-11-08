@@ -21,6 +21,7 @@ mod encoder;
 mod flows;
 mod folds;
 mod gaps;
+mod invert_memory;
 mod lift_checker;
 mod lift_div;
 mod lift_euclid;

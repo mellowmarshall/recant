@@ -416,6 +416,7 @@ fn wrong_inverse(m: &Module, p: &Proc, q: &Proc, start: &[u32], (fuel, budget): 
         forward: p,
         inverse: q,
         labels: same_labels(p),
+        machine: false,
     };
     let cert =
         sim_invert::mirror(&mirror, &format!("{} against a wrong inverse", p.name)).expect("built");
@@ -502,6 +503,7 @@ fn wrong_mirrors_are_refuted() {
         forward: &p,
         inverse: &q,
         labels,
+        machine: false,
     };
     let e = sim_invert::mirror(&mirror, "nested loops, the loops swapped")
         .expect_err("the loops swapped are not a mirror");

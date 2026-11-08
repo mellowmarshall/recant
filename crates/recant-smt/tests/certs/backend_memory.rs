@@ -66,9 +66,13 @@ fn every_memory_program_builds_its_backend_certificates() {
     assert_eq!(a.len(), 3 * 11);
     for (name, m, p) in memory_programs() {
         let c = wf::check(&m).expect("checked");
-        let sim = sim_backend::backend(&c, &p, "m").err().map(|e| e.to_string());
+        let sim = sim_backend::backend(&c, &p, "m")
+            .err()
+            .map(|e| e.to_string());
         assert!(sim.is_some_and(|e| e.contains(MEMORY_REFUSED)), "{name}");
-        let back = sim_backend::backend_back(&c, &p, "m").err().map(|e| e.to_string());
+        let back = sim_backend::backend_back(&c, &p, "m")
+            .err()
+            .map(|e| e.to_string());
         assert!(back.is_some_and(|e| e.contains(MEMORY_REFUSED)), "{name}");
         let s = backend_struct::check(&c, &p).err();
         assert_eq!(s.as_deref(), Some(MEMORY_REFUSED), "{name}");

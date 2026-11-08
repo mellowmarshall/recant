@@ -86,7 +86,10 @@ fn a_missing_backward_stub_is_refuted() {
     let p = compile_mem(&c, 4).expect("compiles");
     let near = changed(&p, &|a| {
         let ls: Vec<&str> = a.lines().collect();
-        let at = ls.iter().position(|l| l.trim() == "MXOR r1, [r2]").expect("the access");
+        let at = ls
+            .iter()
+            .position(|l| l.trim() == "MXOR r1, [r2]")
+            .expect("the access");
         let mut out: Vec<&str> = ls[..=at].to_vec();
         out.extend(&ls[at + 6..]);
         out.join("\n") + "\n"

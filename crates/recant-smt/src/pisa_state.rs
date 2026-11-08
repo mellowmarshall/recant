@@ -136,12 +136,17 @@ pub(crate) fn step(m: &Mach, i: &Decoded, dir: Dir) -> Result<Option<Outcomes>, 
         ("IWake", Dir::Forward) | ("IPark", Dir::Backward) => (None, Some(false), false),
         ("IWakez", Dir::Forward) | ("IParkz", Dir::Backward) => (None, Some(true), false),
         ("IBurn", Dir::Forward) => (None, None, true),
-        ("IBurn", Dir::Backward) => return Ok(Some(vec![(Cond::K(true), Effect::Stop(Why::THorizon))])),
+        ("IBurn", Dir::Backward) => {
+            return Ok(Some(vec![(Cond::K(true), Effect::Stop(Why::THorizon))]));
+        }
         _ => return Ok(None),
     };
     let d = i.field("d").map_err(PisaError::Spec)?;
     // brz, then dst
-    let mut list = vec![(Cond::K(m.br != 0), Why::TCome), (Cond::K(d == 0), Why::TZero)];
+    let mut list = vec![
+        (Cond::K(m.br != 0), Why::TCome),
+        (Cond::K(d == 0), Why::TZero),
+    ];
     let zero = |v: &Val| match v {
         Val::C(x) => Cond::K(*x == 0),
         Val::T(t) => Cond::S(eq(t, &lit(32, 0))),
@@ -156,7 +161,10 @@ pub(crate) fn step(m: &Mach, i: &Decoded, dir: Dir) -> Result<Option<Outcomes>, 
         }
         (_, Some(z), _) => {
             let want = flag(Some(z));
-            list.push((cond(machine::not_flag(&m.park[d as usize], &want)), Why::TPark));
+            list.push((
+                cond(machine::not_flag(&m.park[d as usize], &want)),
+                Why::TPark,
+            ));
             if z {
                 list.push((nonzero, Why::TNull));
             }
@@ -174,10 +182,21 @@ pub(crate) fn step(m: &Mach, i: &Decoded, dir: Dir) -> Result<Option<Outcomes>, 
 /// Read and write the program's memory at the term address `a` (in it):
 /// the word there, and the machine with `put` written there when given.
 pub(crate) fn access(w: &mut Words, m: &mut Mach, a: &Val, put: Option<&Val>) -> Val {
-    let data = m.data.as_mut().expect("an access to the program's memory needs it");
-    let word = Val::T(w.s.define("dw", Sort::Bv(32), &app("select", &[&data.array, &a.term()])));
+    let data = m
+        .data
+        .as_mut()
+        .expect("an access to the program's memory needs it");
+    let word = Val::T(w.s.define(
+        "dw",
+        Sort::Bv(32),
+        &app("select", &[&data.array, &a.term()]),
+    ));
     if let Some(v) = put {
-        data.array = w.s.define("dm", Sort::Mem, &app("store", &[&data.array, &a.term(), &v.term()]));
+        data.array = w.s.define(
+            "dm",
+            Sort::Mem,
+            &app("store", &[&data.array, &a.term(), &v.term()]),
+        );
     }
     word
 }
@@ -212,7 +231,12 @@ pub(crate) fn merge_flags(g: &str, a: &[String], b: &[String]) -> Vec<String> {
 }
 
 /// Two paths' program memories joined on the first one's guard `g`.
-pub(crate) fn merge_data(w: &mut Words, g: &str, a: &Option<Data>, b: &Option<Data>) -> Option<Data> {
+pub(crate) fn merge_data(
+    w: &mut Words,
+    g: &str,
+    a: &Option<Data>,
+    b: &Option<Data>,
+) -> Option<Data> {
     match (a, b) {
         (Some(x), Some(y)) if x.array != y.array => Some(Data {
             array: w.s.define("dm", Sort::Mem, &ite(g, &x.array, &y.array)),

@@ -20,6 +20,17 @@
 //! its procedure, assuming it for every call, so it holds at every depth:
 //! a callee runs with one unit of fuel less (core.bend `exec`).
 //!
+//! **Park flags and memory** (#332). In a module with a memory, park or
+//! burn statement, each block is entered with a free park flag per value
+//! and a free memory (its array and size) as well; "b runs" also means
+//! that no instruction, entry or call of it stops, and the mirrored block
+//! must run without a stop and give back the flags and the memory too, or
+//! stop with `SHorizon` (the inverse of a `burn` is a horizon,
+//! R-HORIZON: the inverse run of a procedure that burns stops there). A
+//! block that must stop (`crate::machine::must_stop`, an `unburn`) is left
+//! out of the premise that every block can run.
+//! A call's outcome then has its flags and memory (`crate::sim_invert_calls`).
+//!
 //! **Fuel and budget.** The proof is about words and labels; fuel and the
 //! iteration budget follow from the structure, which this module checks
 //! (not the solver): the mirrored block of every link has the same labels
@@ -31,12 +42,14 @@
 //! budget, an assertion) or never ends is outside the claim.
 
 use crate::cert::{Certificate, Claim, two_checks};
+use crate::machine::{self, Mem};
 use crate::rmir::{EncodeError, Target};
-use crate::rmir_block::{Blocks, Called, Calls, Exit, Via};
+use crate::rmir_block::{Blocks, Exit, Via};
 use crate::rmir_state::Side;
-use crate::smtlib::{Script, Sort, and, app, eq, ite, not};
+use crate::sim_invert_calls::{Match, Record};
+use crate::smtlib::{Script, Sort, and, app, eq, not};
 use recant_mir::invert;
-use recant_mir::ir::{Dir, Label, Link, Proc};
+use recant_mir::ir::{Instr, Label, Link, Proc};
 use recant_mir::wf::Checked;
 use std::collections::HashMap;
 use std::fmt;
@@ -85,6 +98,9 @@ pub struct Mirror<'p> {
     pub inverse: &'p Proc,
     /// The inverse's label for each of the procedure's labels.
     pub labels: HashMap<Label, Label>,
+    /// Runs have park flags and memory (the module has a memory, park or
+    /// burn statement); else words alone.
+    pub machine: bool,
 }
 
 /// The `invert` certificate of `target` of `c`: the inverse is
@@ -103,6 +119,11 @@ pub fn invert(c: &Checked, target: Target, name: &str) -> Result<Certificate, In
         })?,
     };
     let q = invert::proc(p);
+    let machine = std::iter::once(&m.main)
+        .chain(&m.procs)
+        .flat_map(|p| &p.blocks)
+        .flat_map(|b| &b.body)
+        .any(|i| matches!(i, Instr::Mem { .. } | Instr::Flag { .. }));
     let labels = p
         .blocks
         .iter()
@@ -114,6 +135,7 @@ pub fn invert(c: &Checked, target: Target, name: &str) -> Result<Certificate, In
             forward: p,
             inverse: &q,
             labels,
+            machine,
         },
         name,
     )
@@ -157,7 +179,11 @@ pub(crate) fn mirrored(s: &mut Script, m: &Mirror, prefix: &str) -> Result<Query
         ("b", m.inverse, m.forward, &back),
     ] {
         for k in 0..a.blocks.len() {
-            q.block(s, &format!("{prefix}{tag}{k}"), a, k, b, map)?;
+            let tag = format!("{prefix}{tag}{k}");
+            match m.machine {
+                true => q.machine_block(s, &tag, a, k, b, map)?,
+                false => q.block(s, &tag, a, k, b, map)?,
+            }
         }
     }
     Ok(q)
@@ -233,6 +259,90 @@ impl Query {
     }
 }
 
+impl Query {
+    /// [`Query::block`] in a run with park flags and memory.
+    fn machine_block(
+        &mut self,
+        s: &mut Script,
+        tag: &str,
+        a: &Proc,
+        k: usize,
+        b: &Proc,
+        map: &HashMap<Label, Label>,
+    ) -> Result<(), InvertError> {
+        let blk = &a.blocks[k];
+        let n = blk.head.values().len();
+        let words: Vec<String> = (0..n)
+            .map(|i| self.declare(s, format!("{tag}_x{i}"), Sort::Bv(32)))
+            .collect();
+        let parks: Vec<String> = (0..n)
+            .map(|i| self.declare(s, format!("{tag}_p{i}"), machine::PARK))
+            .collect();
+        // an array is no counterexample input (the model reader reads words)
+        let mem = Mem {
+            array: s.declare(&format!("{tag}_mem"), Sort::Mem),
+            size: self.declare(s, format!("{tag}_msize"), Sort::Bv(32)),
+        };
+        let via = match &blk.head {
+            Link::Ends(_) => Via::Begin,
+            Link::Jump(l, _) => Via::Label(*l),
+            Link::Fork(_) => Via::First(self.declare(s, format!("{tag}_first"), Sort::Bool)),
+        };
+        let mut events = self
+            .blocks
+            .entry(s, &a.name, (&blk.head, &via), &words, &parks)?;
+        let mut first = Record {
+            tag: tag.to_string(),
+            made: Vec::new(),
+            inputs: Vec::new(),
+        };
+        let side = Side::machine(blk.head.values(), &parks, Some(mem.clone()));
+        let one = self
+            .blocks
+            .run_in(s, &mut first, &a.name, blk, &words, side)?;
+        self.inputs.append(&mut first.inputs);
+        events.extend(one.events.iter().cloned());
+        let runs = not(&machine::first(&events).0);
+        let must_stop = machine::must_stop(&events);
+        let (k2, via2) = enter(b, &one.exit, map)?;
+        let blk2 = &b.blocks[k2];
+        let mut events2 =
+            self.blocks
+                .entry(s, &b.name, (&blk2.head, &via2), &one.words, &one.parks)?;
+        let mut second = Match {
+            tag: tag.to_string(),
+            made: &first.made,
+            inputs: Vec::new(),
+        };
+        let mem2 = Mem {
+            array: one.mem.clone().unwrap_or_else(|| mem.array.clone()),
+            size: mem.size.clone(),
+        };
+        let side2 = Side::machine(blk2.head.values(), &one.parks, Some(mem2));
+        let two = self
+            .blocks
+            .run_in(s, &mut second, &b.name, blk2, &one.words, side2)?;
+        self.inputs.append(&mut second.inputs);
+        events2.extend(two.events.iter().cloned());
+        let mut back = vec![
+            not(&machine::first(&events2).0),
+            left_by(&two.exit, &blk.head, &via, map)?,
+        ];
+        back.extend(two.words.iter().zip(&words).map(|(x, y)| eq(x, y)));
+        back.extend(two.parks.iter().zip(&parks).map(|(x, y)| eq(x, y)));
+        back.extend(two.mem.iter().map(|m| eq(m, &mem.array)));
+        // or the mirror stops at a horizon (an `unburn`, R-HORIZON)
+        let (stops, code) = machine::first(&events2);
+        let horizon = and(&[stops, eq(&code, &machine::Code::Horizon.lit())]);
+        let undone = crate::smtlib::or(&[and(&back), horizon]);
+        self.claims.push(app("=>", &[&runs, &undone]));
+        if !must_stop {
+            self.runs.push(runs);
+        }
+        Ok(())
+    }
+}
+
 /// The block of `b` a run enters when it leaves by `exit`, and how.
 fn enter(b: &Proc, exit: &Exit, map: &HashMap<Label, Label>) -> Result<(usize, Via), InvertError> {
     let at = |l: &Label| {
@@ -298,94 +408,5 @@ fn left_by(
             Ok(eq(first, v))
         }
         _ => Err(wrong()),
-    }
-}
-
-/// The calls of the first block: free words and a free `Bool` each.
-struct Record {
-    tag: String,
-    /// Each call made: its procedure, direction, words in and out, and
-    /// the `Bool` that it ends.
-    made: Vec<(usize, Dir, Vec<String>, Called)>,
-    inputs: Vec<String>,
-}
-
-impl Calls for Record {
-    fn call(
-        &mut self,
-        s: &mut Script,
-        dir: Dir,
-        proc: usize,
-        (args, _, _): (&[String], &[String], &Side),
-    ) -> Result<Called, EncodeError> {
-        let n = self.made.len();
-        let mut decl = |name: String, sort| {
-            let d = s.declare(&name, sort);
-            self.inputs.push(d.clone());
-            d
-        };
-        let ok = decl(format!("{}_c{n}_ok", self.tag), Sort::Bool);
-        let results = (0..args.len())
-            .map(|i| decl(format!("{}_c{n}_r{i}", self.tag), Sort::Bv(32)))
-            .collect();
-        let c = Called {
-            assert: not(&ok),
-            ok,
-            results,
-            machine: None,
-        };
-        self.made.push((proc, dir, args.to_vec(), c.clone()));
-        Ok(c)
-    }
-}
-
-/// The calls of the mirrored block: a call that undoes one of the first
-/// block's calls (the same procedure, the other direction, on the words
-/// it gave) ends with that call's words in, by the callee's claim; any
-/// other call has free words and a free `Bool`.
-struct Match<'r> {
-    tag: String,
-    made: &'r [(usize, Dir, Vec<String>, Called)],
-    inputs: Vec<String>,
-}
-
-impl Calls for Match<'_> {
-    fn call(
-        &mut self,
-        s: &mut Script,
-        dir: Dir,
-        proc: usize,
-        (args, _, _): (&[String], &[String], &Side),
-    ) -> Result<Called, EncodeError> {
-        let n = self.inputs.len();
-        let mut decl = |name: String, sort| {
-            let d = s.declare(&name, sort);
-            self.inputs.push(d.clone());
-            d
-        };
-        let mut ok = decl(format!("{}_m{n}_ok", self.tag), Sort::Bool);
-        let mut results: Vec<String> = (0..args.len())
-            .map(|i| decl(format!("{}_m{n}_r{i}", self.tag), Sort::Bv(32)))
-            .collect();
-        for (p, d, a, c) in self.made.iter().rev() {
-            if *p != proc || d.flip() != dir || a.len() != args.len() {
-                continue;
-            }
-            let mut same = vec![c.ok.clone()];
-            same.extend(args.iter().zip(&c.results).map(|(x, y)| eq(x, y)));
-            let same = and(&same);
-            ok = ite(&same, "true", &ok);
-            results = results
-                .iter()
-                .zip(a)
-                .map(|(r, x)| ite(&same, x, r))
-                .collect();
-        }
-        Ok(Called {
-            assert: not(&ok),
-            ok,
-            results,
-            machine: None,
-        })
     }
 }

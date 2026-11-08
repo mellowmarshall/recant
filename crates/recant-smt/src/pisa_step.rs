@@ -435,7 +435,10 @@ fn control(w: &mut Words, m: &Mach, i: &Decoded, dir: Dir) -> Result<Option<Outc
         "IIn" | "IOut" => {
             return Err(PisaError::Unsupported {
                 at: m.pc,
-                what: format!("`{}` (the input and output horizons are not modelled)", i.name),
+                what: format!(
+                    "`{}` (the input and output horizons are not modelled)",
+                    i.name
+                ),
             });
         }
         _ => return Ok(None),

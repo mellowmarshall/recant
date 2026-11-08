@@ -41,7 +41,8 @@ pub fn start(s: &mut Script, p: &Compiled) -> Option<Data> {
 /// memory (below `msize`).
 pub fn homes_outside(p: &Compiled) -> Result<(), String> {
     let msize = p.layout.msize();
-    let inside = (0..p.layout.vars()).find(|i| matches!(p.layout.home(*i), Home::Word(a) if a < msize));
+    let inside =
+        (0..p.layout.vars()).find(|i| matches!(p.layout.home(*i), Home::Word(a) if a < msize));
     match inside {
         Some(i) => Err(format!(
             "variable {i}'s home is in the program's memory (below msize {msize})"

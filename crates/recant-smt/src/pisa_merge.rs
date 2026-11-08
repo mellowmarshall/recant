@@ -70,7 +70,9 @@ pub fn merged(w: &mut Words, stops: &[&Stop]) -> Merged {
     let park = (0..32)
         .map(|r| {
             let mut it = stops.iter().rev();
-            let mut acc = it.next().map_or_else(crate::machine::live, |s| s.m.park[r].clone());
+            let mut acc = it
+                .next()
+                .map_or_else(crate::machine::live, |s| s.m.park[r].clone());
             for s in it {
                 if s.m.park[r] != acc {
                     acc = crate::smtlib::ite(&s.guard, &s.m.park[r], &acc);
@@ -79,7 +81,10 @@ pub fn merged(w: &mut Words, stops: &[&Stop]) -> Merged {
             acc
         })
         .collect();
-    let mut it = stops.iter().rev().filter_map(|s| Some((&s.guard, &s.m.data.as_ref()?.array)));
+    let mut it = stops
+        .iter()
+        .rev()
+        .filter_map(|s| Some((&s.guard, &s.m.data.as_ref()?.array)));
     let mut data = it.next().map(|(_, a)| a.clone());
     for (g, a) in it {
         if data.as_ref() != Some(a) {

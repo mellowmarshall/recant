@@ -293,7 +293,8 @@ fn backend_memory(
         parks: vec![machine::live(); x.len()],
         mem: mem.expect("a program that uses the memory has one"),
     };
-    let r = rmir::encode_machine(&mut s, c, Target::Main, dir, &start).map_err(BackendError::Rmir)?;
+    let r =
+        rmir::encode_machine(&mut s, c, Target::Main, dir, &start).map_err(BackendError::Rmir)?;
     let mut w = Words::new(&mut s);
     let (stops, done) = match dir {
         Dir::Forward => {
@@ -327,10 +328,7 @@ fn backend_memory(
     ends.extend(bm::flags(p, &m, &r.parks));
     ends.extend(bm::memory(&m, &r.mem));
     let stopped = bm::stopped(p, cond(p), &stops, dir, &r.stop);
-    let claim = and(&[
-        implies(&r.ok, &and(&ends)),
-        implies(&not(&r.ok), &stopped),
-    ]);
+    let claim = and(&[implies(&r.ok, &and(&ends)), implies(&not(&r.ok), &stopped)]);
     let mut premises = s.clone();
     let codes: Vec<String> = machine::Code::ALL
         .iter()
@@ -359,7 +357,11 @@ fn backend_memory(
 #[doc = backend_backward_claim!()]
 /// The premise, which must be `sat`, is that the R-MIR backward run can
 /// end or stop with a core stop.
-pub fn backend_backward(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
+pub fn backend_backward(
+    c: &Checked,
+    p: &Compiled,
+    name: &str,
+) -> Result<Certificate, BackendError> {
     if !p.uses_memory() {
         return Err(BackendError::Mismatch(format!(
             "{name}: the backward backend certificate is made for a program that uses the data memory or park flags"

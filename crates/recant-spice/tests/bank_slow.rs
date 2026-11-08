@@ -85,11 +85,16 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
     let done: Vec<_> = std::thread::scope(|s| {
         let hs: Vec<_> = runs
             .iter()
-            .enumerate()
-            .map(|(i, (c, sl))| {
+            .map(|(c, sl)| {
                 let p = &p;
+                // each run's noise from its own settings, not its place
+                let seed = format!("{} {sl:?}", c.name)
+                    .bytes()
+                    .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+                    });
                 s.spawn(recant_meter::carry(move || {
-                    sr::run(p, c, sl, (CYCLES, 0x370 + i as u64), STORE.as_ref())
+                    sr::run(p, c, sl, (CYCLES, seed), STORE.as_ref())
                 }))
             })
             .collect();
@@ -144,6 +149,29 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
         );
         if cy.len() != CYCLES || cy.iter().any(|y| !y.band.is_finite()) {
             fails.push(format!("{}: {} cycles", c.name, cy.len()));
+        }
+    }
+    // the integral steps from the nominal drive to the drive that holds
+    // each case's plant: the updates (and cycles) a relock needs at least
+    for c in CASES {
+        let (want, from) = (sr::needed(d, p.tau, &c), sr::nominal(d, p.tau));
+        for m in [32, 128] {
+            let (_, dh) = Slow { m, ..SLOW }.deltas(d);
+            let (k, n) = d
+                .bank
+                .harmonics()
+                .zip(want.j.iter().zip(&from.j))
+                .zip(&dh)
+                .map(|((k, (a, b)), s)| {
+                    let x = *a - *b;
+                    (k, x.re.abs().max(x.im.abs()) / s)
+                })
+                .fold((0, 0.0f64), |a, x| if x.1 > a.1 { x } else { a });
+            eprintln!(
+                "### {}, M {m}: the drive must move by {n:.0} integral steps (k={k}): at least {:.0} cycles to relock",
+                c.name,
+                n * m as f64
+            );
         }
     }
     // item 4: the loop's energy per phase and the kT floor per update

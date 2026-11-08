@@ -109,6 +109,13 @@ pub fn nominal(d: &Design, tau: f64) -> Drive {
     Drive::locked(d, &split(tau, 0.0), &[Cx::default(); ORDER + 1])
 }
 
+/// The drive that holds case `c`'s plant on the target (the loop's
+/// destination from [`nominal`]).
+pub fn needed(d: &Design, tau: f64, c: &Case) -> Drive {
+    let plant = d.shifted(c.drift_ppm);
+    Drive::locked(&plant, &split(tau, c.offset), &[Cx::default(); ORDER + 1])
+}
+
 /// What a run shares: tools, temperature, the nominal design, the timing,
 /// the phase and the stage time.
 pub struct Plant<'a> {

@@ -13,8 +13,12 @@
 //! and so do the 3rd and 5th. The strobes move by 1/32 cycle each cycle
 //! (an edge delay with 4 settings), so 4 cycles see 32 phases and the
 //! harmonics to the 9th stay apart. With chopping ([`Slow::chop`]) the
-//! comparator's inputs are swapped and its output inverted every other
-//! cycle: the offset changes sign and averages out over two cycles.
+//! comparator's inputs are swapped and its output inverted after every
+//! 4 cycles: the offset changes sign and averages out over 8 cycles at
+//! every strobe phase. (A chop every other cycle does not: the strobe
+//! setting `n mod 4` fixes `n mod 2`, so each strobe phase would always
+//! see the same sign; in ngspice that loop left the margins with 5 mV of
+//! offset, chopped or not.)
 //!
 //! **Sign-LMS.** Each decision `s = sign(target − v)` goes into up/down
 //! counters weighted by `sign(cos kθ)` and `sign(sin kθ)` per harmonic,
@@ -137,7 +141,11 @@ impl Slow {
     /// (strobed at [`strobe`]): +1 if the node is below the target there
     /// (the drive must rise), −1 if above.
     pub fn decide(&self, d: &Design, seed: u64, n: usize, j: usize, v: f64) -> i64 {
-        let chop = if self.chop && n % 2 == 1 { -1.0 } else { 1.0 };
+        let chop = if self.chop && (n / ROTATIONS) % 2 == 1 {
+            -1.0
+        } else {
+            1.0
+        };
         let off = self.offset * OFFSET_SIGNS[j] * chop + self.noise * normal(seed, n, j);
         if d.target_at(strobe(n, j)) - v + off >= 0.0 {
             1
@@ -270,13 +278,13 @@ mod tests {
         // below the target: drive up; above: down (offset 1 mV, sign −1)
         assert_eq!(quiet.decide(&d, 1, n, j, at - 2e-3), 1);
         assert_eq!(quiet.decide(&d, 1, n, j, at + 2e-3), -1);
-        // inside the offset: the even cycle sees −1 mV, the chopped odd
-        // cycle +1 mV
-        assert_eq!(quiet.decide(&d, 1, n, j, at - 0.5e-3), -1);
-        assert_eq!(
-            quiet.decide(&d, 1, n + 1, j, d.target_at(strobe(n + 1, j)) - 0.5e-3),
-            1
-        );
+        // inside the offset: cycles 0–3 see −1 mV, the chopped cycles 4–7
+        // +1 mV, at the same strobe phase
+        let at0 = d.target_at(strobe(0, j));
+        assert_eq!(strobe(0, j), strobe(ROTATIONS, j));
+        assert_eq!(quiet.decide(&d, 1, 0, j, at0 - 0.5e-3), -1);
+        assert_eq!(quiet.decide(&d, 1, ROTATIONS, j, at0 - 0.5e-3), 1);
+        assert_eq!(quiet.decide(&d, 1, 2 * ROTATIONS, j, at0 - 0.5e-3), -1);
         // noise: about half the decisions at the threshold each way
         let noisy = Slow {
             offset: 0.0,

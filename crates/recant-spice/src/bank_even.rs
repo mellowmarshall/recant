@@ -207,6 +207,40 @@ mod tests {
     }
 
     #[test]
+    fn a_traps_cost_is_its_capacitance_at_the_fundamental_and_its_loss() {
+        let d = design();
+        let ts = traps(&d, 1e-13);
+        let (c, loss) = trap_cost(&d, &ts, [Cx::default(); 3]);
+        // by hand: each trap adds c0 + C_m / (1 − 1/k²) at ω
+        let want: f64 = ts
+            .iter()
+            .map(|t| t.c0 + t.cm / (1.0 - 1.0 / (t.k * t.k) as f64))
+            .sum();
+        assert!((c / want - 1.0).abs() < 1e-6, "{c:e} {want:e}");
+        // with no even voltage, the loss is the odd target through each
+        // motional branch: Σ R_m |V_k / Z|² / 2 per second, over f
+        let mut p = 0.0;
+        for t in &ts {
+            for k in d.bank.harmonics() {
+                let w = d.w(k);
+                let x = w * t.lm - 1.0 / (w * t.cm);
+                let v = d.target(k).abs();
+                p += 0.5 * t.rm * v * v / (t.rm * t.rm + x * x);
+            }
+        }
+        assert!((loss * d.pick.f / p - 1.0).abs() < 1e-9, "{loss:e}");
+        // an even voltage adds R_m |V / R_m|² / 2 at the trap's own
+        // harmonic (its branch is R_m there)
+        let v = [Cx::new(1e-3, 0.0), Cx::default(), Cx::default()];
+        let (_, more) = trap_cost(&d, &ts, v);
+        let at2 = 0.5 * 1e-6 / ts[0].rm;
+        assert!(
+            ((more - loss) * d.pick.f / at2 - 1.0).abs() < 1e-3,
+            "{more:e}"
+        );
+    }
+
+    #[test]
     fn traps_cut_the_even_voltage_by_their_share_of_the_admittance() {
         let d = design();
         let s = Split {
@@ -248,7 +282,7 @@ mod tests {
                 vec![BlockCycle {
                     i: (0..10).map(|k| Cx::new(e * k as f64, 0.5)).collect(),
                     delivered: x[p],
-                    recovered: 0.0,
+                    recovered: 0.5 * x[p],
                 }]
             })
             .collect();
@@ -263,6 +297,8 @@ mod tests {
         let h = rotated(&rails, &[0, 4]);
         assert!((h[1][0].i[4].re - 1.5 * 4.0).abs() < 1e-12);
         assert!((h[1][0].delivered - 5.0).abs() < 1e-12);
+        // (0.5 + 4.5) / 2
+        assert!((h[1][0].recovered - 2.5).abs() < 1e-12);
         // a copy two phases later draws on rail 3 what the first draws on 1
         let s = rotated(&rails, &[2]);
         assert_eq!(s[3][0].i, rails[1][0].i);

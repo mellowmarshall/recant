@@ -146,6 +146,20 @@ mod tests {
         let i = d.bank.harmonics().position(|k| k == 9).unwrap();
         let r = (high.j[i] - n.j[i]).abs() / (w.j[i] - n.j[i]).abs();
         assert!((1.15..1.3).contains(&r), "{r}");
+        // a reading 25% low: the drive of 0.75 times the drift, less far
+        // from the nominal than the case's own drive
+        let low = Law {
+            scaled: false,
+            ff: Some(-READING_ERROR),
+        }
+        .start(&d, tau, &c);
+        let read = Case {
+            drift_ppm: 0.75 * c.drift_ppm,
+            ..c
+        };
+        assert_eq!(low, needed(&d, tau, &read));
+        let r = (low.j[i] - n.j[i]).abs() / (w.j[i] - n.j[i]).abs();
+        assert!((0.7..0.8).contains(&r), "{r}");
         // a trim offset is not read: no drift, the nominal plant's drive
         let trim = exact.start(&d, tau, &CASES[0]);
         assert_eq!(trim, nominal(&d, tau));

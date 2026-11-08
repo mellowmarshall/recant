@@ -141,7 +141,7 @@ impl Built<'_> {
         let mir = run_before_stop(&self.c, dir, GENEROUS, GENEROUS, s.clone());
         let (want, kept) = match &mir {
             Ok(end) => (Got::Done(end.words(), end.parks()), None),
-            Err((why, b)) => (Got::Stop(*why), Some(b)),
+            Err((why, b)) => (Got::Stop(*why), Some(&**b)),
         };
         assert_ne!(want, Got::Stop(Stop::Fuel), "{}: SFuel", self.name);
         let (got, trap) = self.emulate(s, dir, kept);

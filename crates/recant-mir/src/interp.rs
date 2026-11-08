@@ -181,9 +181,9 @@ pub fn run_before_stop(
     fuel: u32,
     budget: u32,
     start: State,
-) -> Result<State, (Stop, Before)> {
+) -> Result<State, (Stop, Box<Before>)> {
     let mut b = Before::new(&c.module.main, c.module.vars.len());
-    run_with(c, dir, fuel, budget, start, |_| {}, &mut Some(&mut b)).map_err(|e| (e, b))
+    run_with(c, dir, fuel, budget, start, |_| {}, &mut Some(&mut b)).map_err(|e| (e, Box::new(b)))
 }
 
 /// [`run_seen`], keeping the store before each step of `main` in `snap`

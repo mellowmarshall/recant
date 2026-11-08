@@ -11,9 +11,10 @@
 //!
 //! **Work.** Both sweeps run under a budget (`recant_meter::budgets`,
 //! #377). The steps here are run by this file's own runner, not by
-//! `recant_mir::interp`, so each sweep counts them itself and charges them
-//! once, at its end, as `Unit::Interp`: one per statement run (forward and,
-//! for a run-time divisor, undone) and one per result expression evaluated.
+//! `recant_mir::interp`, so each sweep counts them as they run and charges
+//! them once, at its end, as `Unit::Sweep`: one per statement run (forward
+//! and, for a run-time divisor, undone) and one per result expression
+//! evaluated.
 
 use recant_lift::divide::divide;
 use recant_lift::embed::invert;
@@ -145,7 +146,7 @@ fn every_division_by_a_constant_agrees_with_the_reference() {
             }
         }
     }
-    recant_meter::charge(recant_meter::Unit::Interp, work);
+    recant_meter::charge(recant_meter::Unit::Sweep, work);
     println!("divisions: {n} divisions by a constant agree ({work} steps)");
 }
 
@@ -196,7 +197,7 @@ fn every_restoring_division_agrees_with_the_reference_and_undoes() {
             }
         }
     }
-    recant_meter::charge(recant_meter::Unit::Interp, work);
+    recant_meter::charge(recant_meter::Unit::Sweep, work);
     println!("divisions: {n} restoring divisions agree and undo ({work} steps)");
 }
 

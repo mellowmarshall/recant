@@ -42,9 +42,7 @@ use std::sync::{Arc, OnceLock};
 pub enum Unit {
     /// A PISA-T instruction run by `recant_emu::step::run`.
     Emu,
-    /// An activation step of the R-MIR interpreter (`recant_mir::interp::run`);
-    /// recant-lift's division sweeps (`tests/divisions.rs`, #377) count each
-    /// statement their own runner runs, and each result they evaluate, the same way.
+    /// An activation step of the R-MIR interpreter (`recant_mir::interp::run`).
     Interp,
     /// A byte of SMT-LIB query text built by recant-smt (`smtlib::query`).
     Query,
@@ -69,10 +67,16 @@ pub enum Unit {
     /// (`recant_layout::negotiate`) a way an access tries, a bridge place
     /// tried or a shape priced against the other nets.
     Route,
+    /// A step of a test's own exhaustive runner (a statement it runs or a
+    /// result it evaluates, without `recant_mir::interp`), counted and
+    /// charged by the test code: recant-lift's division sweeps
+    /// (`tests/divisions.rs`, #377). Kept apart from `Interp` so the sweeps do
+    /// not widen the interpreter's tier limit.
+    Sweep,
 }
 
 /// Every unit, in the order of a [`Work`].
-pub const UNITS: [Unit; 11] = [
+pub const UNITS: [Unit; 12] = [
     Unit::Emu,
     Unit::Interp,
     Unit::Query,
@@ -84,6 +88,7 @@ pub const UNITS: [Unit; 11] = [
     Unit::Extern,
     Unit::Core,
     Unit::Route,
+    Unit::Sweep,
 ];
 
 impl Unit {

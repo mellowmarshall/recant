@@ -28,11 +28,11 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     // Tier 1
     (
         "every_division_by_a_constant_agrees_with_the_reference",
-        &[(Unit::Interp, 6_600_000)],
+        &[(Unit::Sweep, 6_600_000)],
     ),
     (
         "every_restoring_division_agrees_with_the_reference_and_undoes",
-        &[(Unit::Interp, 15_000_000)],
+        &[(Unit::Sweep, 15_000_000)],
     ),
     (
         "every_lifted_loop_passes_the_structural_check",
@@ -416,11 +416,12 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
         1,
         &[
             (Unit::Emu, 4_600_000),
-            (Unit::Interp, 34_000_000),
+            (Unit::Interp, 6_400_000),
             (Unit::Query, 570_000_000),
             (Unit::Parse, 4_900_000),
             (Unit::Compile, 29_000_000),
             (Unit::Lift, 160_000),
+            (Unit::Sweep, 27_000_000),
         ],
     ),
     (

@@ -10,6 +10,7 @@ mod support;
 
 mod effect;
 mod guard;
+mod moved;
 mod stops;
 
 use recant_backend::exec::Outcome;

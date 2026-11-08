@@ -182,7 +182,7 @@ pub fn run_before_stop(
     budget: u32,
     start: State,
 ) -> Result<State, (Stop, Box<Before>)> {
-    let mut b = Before::new(&c.module.main, c.module.vars.len());
+    let mut b = Before::new(c.module);
     run_with(c, dir, fuel, budget, start, |_| {}, &mut Some(&mut b)).map_err(|e| (e, Box::new(b)))
 }
 

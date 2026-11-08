@@ -11,12 +11,17 @@
 //! program's memory, the unused word `msize` and the stack) is as it was
 //! before the statement whose code the run stopped in, and at `SMem` so is
 //! every variable register (the guard runs before the access, in both
-//! directions). At every stop, each variable in a register that the
-//! stopping statement does not write holds its word and park flag of the
-//! R-MIR state before that statement ([`kept`], from
-//! `recant_mir::interp::run_before_stop`): code moved across a statement
-//! that stops changes no stop code but shows here. A spilled variable is
-//! left out: a statement that reads it has its frame word swapped out. The stop code alone would not show a missing trap stub: a
+//! directions).
+//!
+//! What a stop keeps ([`kept`], against `recant_mir::interp::run_before_stop`):
+//! an R-MIR step stops before any effect, so at a stop every variable holds
+//! the R-MIR state before the stopping statement: in a register, its word
+//! and park flag; spilled, its frame word, unless the statement reads or
+//! writes it (its code then has the frame word swapped into a pool
+//! register). A call that stops in its callee may have written what the
+//! callee can write (its static footprint through its own calls), so only
+//! the other variables are compared there. Code moved across a statement
+//! that stops changes no stop code but shows here. The stop code alone would not show a missing trap stub: a
 //! backward run without its stub does the access, then traps on the other
 //! stub with the same `TMem`.
 
@@ -150,9 +155,11 @@ pub fn untouched(p: &Compiled, why: Stop, before: Option<&Machine>, after: &Mach
     }
 }
 
-/// The check of [`kept`]: at a stop, every variable in a register that the
-/// stopping statement does not write (`before.writes`) has its word and
-/// flag of `before.state`, the R-MIR state before the statement.
+/// The check of [`kept`] (module doc): at a stop, every variable the
+/// stopping statement cannot have written (`before.writes`, a call's
+/// callee footprint) has its word and flag of `before.state`, the R-MIR
+/// state before the statement; a spilled one its frame word, unless the
+/// statement touches it (`before.touches`).
 pub fn kept(p: &Compiled, before: &interp::Before, at: &Machine, name: &str) {
     let state = before
         .state
@@ -160,15 +167,16 @@ pub fn kept(p: &Compiled, before: &interp::Before, at: &Machine, name: &str) {
         .unwrap_or_else(|| panic!("{name}: no R-MIR state before the stop"));
     let parks = p.parks(at);
     for (i, cell) in state.vars.iter().enumerate() {
-        let Home::Reg(r) = p.layout.home(i) else {
-            continue;
-        };
         if before.writes.contains(&i) {
             continue;
         }
+        let (got, want) = match p.layout.home(i) {
+            Home::Reg(r) => ((at.reg(r), parks[i]), (cell.w, cell.park)),
+            Home::Word(_) if before.touches.contains(&i) => continue,
+            Home::Word(a) => ((at.mem[a as usize], None), (cell.w, cell.park)),
+        };
         assert_eq!(
-            (at.reg(r), parks[i]),
-            (cell.w, cell.park),
+            got, want,
             "{name}: variable {i} at the stop is not R-MIR's before the stopping statement\n{}",
             p.asm
         );

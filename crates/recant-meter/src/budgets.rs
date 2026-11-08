@@ -376,6 +376,18 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
             (Unit::Core, 1_100_000),
         ],
     ),
+    (
+        "tier2_placed_and_routes_in_two_rows",
+        &[(Unit::Route, 11_000_000)],
+    ),
+    (
+        "tier2_placed_or_routes_in_two_rows",
+        &[(Unit::Route, 7_300_000)],
+    ),
+    (
+        "tier2_placed_latch_routes_in_four_rows",
+        &[(Unit::Route, 68_000_000)],
+    ),
 ];
 
 /// Each tier's limit on the sum of its tests' budgets.
@@ -404,6 +416,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),
             (Unit::Core, 5_000_000),
+            (Unit::Route, 110_000_000),
         ],
     ),
 ];

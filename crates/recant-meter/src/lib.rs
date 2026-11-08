@@ -18,10 +18,11 @@
 //! **Cost.** An engine counts in a local integer and charges once a run
 //! (one thread-local read and one atomic add), never in its hot loop.
 //!
-//! **What a unit bounds.** `Emu`, `Interp` and `Egraph` count steps; the
-//! others count the size of what an engine reads or writes (bytes,
-//! instructions). Work repeated is caught in every unit; an engine made
-//! slower on the same input is caught only by the step units.
+//! **What a unit bounds.** `Emu`, `Interp`, `Egraph`, `Core` and `Route`
+//! count steps; the others count the size of what an engine reads or
+//! writes (bytes, instructions). Work repeated is caught in every unit;
+//! an engine made slower on the same input is caught only by the step
+//! units.
 
 pub mod budgets;
 
@@ -54,10 +55,15 @@ pub enum Unit {
     Extern,
     /// A cycle of the Recant-Core pipeline model (`recant_core_model`).
     Core,
+    /// A placement attempt of the layout router: a depth-first search
+    /// step (`recant_layout::search`), or in a negotiated reroute
+    /// (`recant_layout::negotiate`) a way an access tries, a bridge place
+    /// tried or a shape priced against the other nets.
+    Route,
 }
 
 /// Every unit, in the order of a [`Work`].
-pub const UNITS: [Unit; 10] = [
+pub const UNITS: [Unit; 11] = [
     Unit::Emu,
     Unit::Interp,
     Unit::Query,
@@ -68,6 +74,7 @@ pub const UNITS: [Unit; 10] = [
     Unit::Deflate,
     Unit::Extern,
     Unit::Core,
+    Unit::Route,
 ];
 
 impl Unit {

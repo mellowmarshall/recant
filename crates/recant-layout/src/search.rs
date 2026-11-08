@@ -18,7 +18,7 @@ use crate::shapes::{Rect, Spacing};
 use crate::template::{AccessShapes, Side, Site, Template};
 
 /// The routed layers, in board order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lay {
     /// Metal 1.
     M1 = 0,
@@ -34,9 +34,12 @@ pub enum Lay {
     V2,
     /// Metal 3.
     M3,
+    /// The middle gate cuts (fixed): a LIG above or below one keeps its
+    /// vertical spacing from it.
+    Gcut,
 }
 
-const LAYS: usize = 7;
+const LAYS: usize = 8;
 
 /// Shapes placed so far, per layer, each with its net's index.
 #[derive(Debug, Clone, Default)]
@@ -45,7 +48,7 @@ pub struct Board {
 }
 
 /// A board's size, to undo back to.
-type Mark = [usize; LAYS];
+pub type Mark = [usize; LAYS];
 
 impl Board {
     /// Place `r` of net `net` on `l`.
@@ -53,28 +56,33 @@ impl Board {
         self.on[l as usize].push((net, r));
     }
 
-    fn mark(&self) -> Mark {
+    /// Its size now, to [`Board::undo`] back to.
+    pub fn mark(&self) -> Mark {
         std::array::from_fn(|k| self.on[k].len())
     }
 
-    fn undo(&mut self, m: &Mark) {
+    /// Drop every shape placed after `m`.
+    pub fn undo(&mut self, m: &Mark) {
         for (v, n) in self.on.iter_mut().zip(m) {
             v.truncate(*n);
         }
     }
 
-    fn fits(&self, sp: &Models, l: Lay, net: usize, r: &Rect) -> bool {
-        let via = matches!(l, Lay::V0 | Lay::V1 | Lay::V2);
-        let model = &sp.0[l as usize];
-        self.on[l as usize].iter().all(|(n, o)| {
-            if o.touches(r) {
-                // a via touching another via is never wanted; metal and
-                // LIG may touch their own net only
-                !via && *n == net
-            } else {
-                !model.clash(o, r)
-            }
-        })
+    /// Whether `r` of net `net` fits on `l`: no shape blocks it.
+    pub fn fits(&self, sp: &Models, l: Lay, net: usize, r: &Rect) -> bool {
+        self.on[l as usize]
+            .iter()
+            .all(|(n, o)| !blocks(sp, l, net, r, *n, o))
+    }
+
+    /// The net of every shape on `l` that blocks `r` of net `net` (one
+    /// entry per shape).
+    pub fn blockers(&self, sp: &Models, l: Lay, net: usize, r: &Rect) -> Vec<usize> {
+        self.on[l as usize]
+            .iter()
+            .filter(|(n, o)| blocks(sp, l, net, r, *n, o))
+            .map(|(n, _)| *n)
+            .collect()
     }
 
     /// Whether `r` on `l` touches a shape of another net than `net`.
@@ -84,20 +92,43 @@ impl Board {
             .any(|(n, o)| *n != net && o.touches(r))
     }
 
-    fn fits_access(&self, sp: &Models, net: usize, a: &AccessShapes) -> bool {
+    /// Whether every shape of access `a` of net `net` fits.
+    pub fn fits_access(&self, sp: &Models, net: usize, a: &AccessShapes) -> bool {
         self.fits(sp, Lay::M1, net, &a.m1)
             && self.fits(sp, Lay::V0, net, &a.v0)
             && self.fits(sp, Lay::V1, net, &a.v1)
-            && a.lig.is_none_or(|g| self.fits(sp, Lay::Lig, net, &g))
+            && a.lig.is_none_or(|g| {
+                self.fits(sp, Lay::Lig, net, &g) && self.fits(sp, Lay::Gcut, net, &g)
+            })
     }
 
-    fn add_access(&mut self, net: usize, a: &AccessShapes) {
+    /// Place every shape of access `a` of net `net`.
+    pub fn add_access(&mut self, net: usize, a: &AccessShapes) {
         self.put(Lay::M1, net, a.m1);
         self.put(Lay::V0, net, a.v0);
         self.put(Lay::V1, net, a.v1);
         if let Some(g) = a.lig {
             self.put(Lay::Lig, net, g);
         }
+    }
+}
+
+/// Whether shape `o` of net `n` blocks `r` of net `net` on `l`: too close,
+/// or touching where touching is not wanted (a via touching another via is
+/// never wanted; metal and LIG may touch their own net only).
+fn blocks(sp: &Models, l: Lay, net: usize, r: &Rect, n: usize, o: &Rect) -> bool {
+    if l == Lay::Gcut {
+        // LIG.GCUT.S.11 is vertical: a gap under the spacing where the two
+        // overlap in x, or meet at a corner (side by side is no gap)
+        let space = sp.0[l as usize].space;
+        let x_over = o.x1.min(r.x1) - o.x0.max(r.x0);
+        let gap = (o.y0 - r.y1).max(r.y0 - o.y1);
+        return (x_over > 0 && gap < space) || (x_over == 0 && (0..space).contains(&gap));
+    }
+    if o.touches(r) {
+        matches!(l, Lay::V0 | Lay::V1 | Lay::V2) || n != net
+    } else {
+        sp.0[l as usize].clash(o, r)
     }
 }
 
@@ -116,6 +147,7 @@ impl Models {
             Spacing::m2(r),
             Spacing::via(r.v2_space, r.v2_corner),
             Spacing::m3(r),
+            Spacing::via(r.lig_gcut_space, r.lig_gcut_space),
         ])
     }
 }
@@ -151,7 +183,7 @@ pub struct Search<'a> {
     /// Each routed net's M2 segments.
     pub segments: BTreeMap<String, Vec<Rect>>,
     /// Each routed net's bridge.
-    pub bridges: BTreeMap<String, Bridge>,
+    pub bridges: BTreeMap<String, Vec<Bridge>>,
 }
 
 impl Search<'_> {
@@ -307,10 +339,10 @@ impl Search<'_> {
                     }
                     self.bridges.insert(
                         net.clone(),
-                        Bridge {
+                        vec![Bridge {
                             m3,
                             v2: v2s.clone(),
-                        },
+                        }],
                     );
                 }
                 self.segments.insert(net.clone(), segs);

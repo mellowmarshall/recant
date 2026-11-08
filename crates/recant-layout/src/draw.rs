@@ -40,13 +40,16 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
     };
     let mut put = |layer: Layer, rect: Rect| out.rects.push((layer, rect));
     put(l.boundary, Rect::new(0, 0, w, h));
-    let (p0, p1) = t.p_span();
-    put(l.nselect, Rect::new(0, 0, w, p0));
-    if p1 < h {
-        put(l.nselect, Rect::new(0, p1, w, h));
+    let mut n0 = 0;
+    for (p0, p1) in t.p_spans() {
+        put(l.nselect, Rect::new(0, n0, w, p0));
+        put(l.pselect, Rect::new(0, p0, w, p1));
+        put(l.nwell, Rect::new(0, p0, w, p1));
+        n0 = p1;
     }
-    put(l.pselect, Rect::new(0, p0, w, p1));
-    put(l.nwell, Rect::new(0, p0, w, p1));
+    if n0 < h {
+        put(l.nselect, Rect::new(0, n0, w, h));
+    }
     if let Some(v) = vt(t, s.flavor) {
         put(v, Rect::new(0, 0, w, h));
     }
@@ -55,12 +58,13 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
         put(l.fin, Rect::new(0, y, w, y + r.fin_w));
         y += r.fin_pitch;
     }
-    // gate stripes over the row, cut at both row edges (INVx1)
+    // gate stripes over the cell, cut at its edges (INVx1) and at a
+    // placed cell's rails past the device rows
     for c in 0..plan.cols() {
         let x = t.x_gate(c);
         put(l.gate, Rect::new(x - r.gate_w / 2, 0, x + r.gate_w / 2, h));
     }
-    for y in [0, h] {
+    for y in t.gate_cuts() {
         put(l.gcut, Rect::new(0, y - r.gcut_rail, w, y + r.gcut_rail));
     }
     // middle cuts over runs of cut stripes
@@ -154,7 +158,7 @@ pub fn draw(t: &Template, s: &Schematic, plan: &Plan, routing: &Routing) -> Layo
     for seg in routing.segments.values().flatten() {
         put(l.m2, *seg);
     }
-    for b in routing.bridges.values() {
+    for b in routing.bridges.values().flatten() {
         put(l.m3, b.m3);
         for v in &b.v2 {
             put(l.v2, *v);

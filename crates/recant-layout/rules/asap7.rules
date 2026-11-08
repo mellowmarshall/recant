@@ -45,6 +45,7 @@ lig_v0_inset = 1            # DRM V0.LIG.EN.4 (V0 past LIG on two sides)
 lig_gate_ext = 1            # DRM LIG.GATE.EX.1
 lig_gate_space = 17         # DRM LIG.GATE.S.9B
 lig_lisd_space = 14         # DRM LIG.LISD.S.6
+lig_lisd_corner = 15        # DRM LIG.LISD.S.7 (corner to corner)
 lig_gcut_space = 5          # DRM LIG.GCUT.S.11
 gcut_w = 17                 # DRM GCUT.W.1
 gcut_gate_ext = 17          # DRM GCUT.GATE.EX.1
@@ -58,6 +59,8 @@ m1_tip_side = 25            # DRM M1.S.2 (one edge > 36 nm)
 m1_tip_space = 31           # DRM M1.S.4-5 (both edges <= 36 nm, taking the larger)
 m1_corner = 20              # DRM M1.S.6
 rail_w = 18                 # INVx1: M1 VSS and VDD rails
+m2_followpin_w = 18         # ORFS openRoad/pdn/grid_strategy-M1-M2-M5-M6.tcl: add_pdn_stripe -layer {M2} -width {0.018} -followpins
+m2_followpin_offset = 0     # ORFS same line: -offset {0} (centred on each rail)
 v1_w = 18                   # DRM V1.W.1
 v1_space = 18               # DRM V1.S.1 (aligned)
 v1_corner = 30              # DRM V1.S.3 (corner, no end-cap)

@@ -91,6 +91,7 @@ version = "0.1.0"
 name = "recant-layout"
 version = "0.1.0"
 dependencies = [
+ "recant-meter",
  "recant-spice",
 ]
 

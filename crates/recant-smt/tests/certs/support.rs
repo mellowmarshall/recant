@@ -127,12 +127,15 @@ pub fn gaps_lifted() -> Vec<(String, recant_smt::llvm_ir::Func, Lifted)> {
         .collect()
 }
 
-/// Every function of the fixture's IR that the lifter lifts, by symbol.
+/// Every scalar function of the fixture's IR that the lifter lifts, by
+/// symbol. A function on arrays (the workloads' `chacha20::rounds`, which
+/// the fixture includes) is `arrays.rs`'s, with its data memory.
 pub fn lifted() -> Vec<(String, Lifted)> {
     let ir = ir::ir();
     let out: Vec<(String, Lifted)> = recant_smt::llvm_ir::defines(ir)
         .into_iter()
         .filter_map(|sym| recant_lift::lift(ir, &sym).ok().map(|l| (sym, l)))
+        .filter(|(_, l)| l.memory.is_none())
         .collect();
     assert!(out.len() >= 10, "the fixture lifts: {}", out.len());
     out

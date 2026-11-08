@@ -3,7 +3,10 @@
 //! wrong way, the mask of the low bits for the high ones, the sign word
 //! left out, a step missing, a value's ancilla for `2^n`), and, with Z3,
 //! every shift lemma of each op at each width proves, and each op's lemma
-//! refutes a changed template: so each lemma's claim is exercised.
+//! refutes a changed template: so each lemma's claim is exercised. A shift
+//! by a value in a loop lifted in place is its one expression, as before
+//! #367, and the `2^n` word of one before the loop is no LLVM value at the
+//! loop's top ([`a_shift_by_a_value_in_a_loop_lifted_in_place_is_checked`]).
 
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Certificate, Outcome};
@@ -12,6 +15,46 @@ use recant_smt::lift_rules::{self, Template};
 use recant_smt::lift_struct::check;
 use recant_smt::llvm_ir::{self, Func};
 use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
+
+// `native` is the recant-lift test's
+#[allow(dead_code)]
+#[path = "../../../recant-lift/tests/support/shift_loop.rs"]
+mod shift_loop;
+
+fn looped() -> (Func, Lifted) {
+    let ir = shift_loop::SHIFT_LOOP;
+    let l = recant_lift::lift(ir, "shift_loop").unwrap_or_else(|e| panic!("{e}"));
+    let f = llvm_ir::read(ir, "shift_loop").unwrap_or_else(|e| panic!("{e}"));
+    (f, l)
+}
+
+/// The loop fixture passes the structural check: the shift before the
+/// loop as its steps, the one in the loop as its sum, and the loop's
+/// relation, which states the steps' `2^n` word as no LLVM value (a `0`
+/// there is refused: the relation would not hold).
+#[test]
+fn a_shift_by_a_value_in_a_loop_lifted_in_place_is_checked() {
+    let (f, l) = looped();
+    assert!(l.unrolled.is_empty() && l.headers.len() == 1, "in place");
+    let found = check(&f, &l).unwrap_or_else(|e| panic!("{e}"));
+    let lshr = |c: &&Certificate| c.name == "lift-rule lshr";
+    assert_eq!(
+        found.lemmas.iter().filter(lshr).count(),
+        2,
+        "the steps and the sum"
+    );
+}
+
+/// With Z3: every lemma of the loop fixture proves (the step form's and
+/// the sum's `lshr`, the loop's update lemmas).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn every_lemma_of_the_loop_fixture_proves() {
+    let (f, l) = looped();
+    let certs = check(&f, &l).expect("checked").lemmas;
+    let n = crate::proofs::prove_all("lift-shift-loop", &certs, &|_, _| String::new());
+    assert_eq!(n, certs.len());
+}
 
 /// A loop-free function with each shift by a value at each width the
 /// lifter takes, and one by a constant (one expression, no steps).
@@ -194,12 +237,18 @@ fn refuted(name: &str, change: &dyn Fn(&mut Vec<Stmt>)) {
         .find(|i| i.name.as_deref() == Some(name))
         .expect("the instruction");
     let mut m = lift_rules::matched(i).expect("matched");
-    let Template::Shift(steps) = &m.template else {
-        panic!("{name}: not a shift by a value");
+    // the step form, as the structural check takes it outside loops
+    let recant_lift::rules::Form::Shift(op) = m.rule.form else {
+        panic!("{name}: not a shift");
     };
+    let x = |k: usize| recant_lift::ops::Arg {
+        e: recant_lift::ops::var(&lift_rules::operand(k)),
+        k: None,
+    };
+    let steps = recant_smt::lift_shift::template(op, i.width, &x(0), &x(1));
     let mut bad = steps.clone();
     change(&mut bad);
-    assert_ne!(&bad, steps, "{name}: changed");
+    assert_ne!(bad, steps, "{name}: changed");
     m.template = Template::Shift(bad);
     let lemma = lift_rules::lemmas(i, &m).expect("built").remove(0);
     let v = cert::prove(&crate::support::z3(), &lemma).expect("ran");

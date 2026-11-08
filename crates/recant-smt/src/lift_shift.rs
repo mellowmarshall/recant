@@ -1,6 +1,11 @@
 //! A shift by a value (#367): its template, the word its steps give, and
 //! its structural match. Trusted code, with the rest of the lift check.
 //!
+//! - **Two forms.** The rule's template is one expression
+//!   (`recant_lift::ops::shifted`: by a value, the sum over every amount),
+//!   which a loop lifted in place takes, as before #367. Outside such
+//!   loops the structural check takes the step form ([`chosen`]) when the
+//!   statement is not that expression's.
 //! - **The template** ([`template`]): the rule table's steps
 //!   (`recant_lift::rules::shift_steps`) on the operand placeholders and
 //!   two word placeholders, `s0` (`m`, its own ancilla) and `s1` (`t`, the
@@ -20,12 +25,14 @@
 //!   scratch, is refused), so it keeps `2^n` until `inv(C)` gives it back
 //!   0 (`crate::lift_struct`).
 
-use crate::lift_rules::{Matched, placeholder, scratch, word as expr_word};
+use crate::lift_rules::{Matched, Template, placeholder, placeholders, scratch, word as expr_word};
 use crate::lift_struct_path::{Path, St};
+use crate::llvm_ir::Arg as LArg;
 use crate::rmir_word::update;
 use crate::smtlib::{Script, Sort, lit};
 use recant_lift::llvm::Bin;
 use recant_lift::ops::{self, Arg};
+use recant_lift::rules::Form;
 use recant_lift::rules::shift_steps;
 use recant_mir::ir::Value;
 use recant_syntax::ast::{Expr, Stmt, StmtKind};
@@ -35,6 +42,18 @@ use std::collections::HashMap;
 /// the placeholders `s0` (`m`) and `s1` (`t`, the result).
 pub fn template(op: Bin, w: u32, a: &Arg, n: &Arg) -> Vec<Stmt> {
     shift_steps(op, w, a, n, &scratch(0), &scratch(1))
+}
+
+/// `m` with its step form as its template ([`template`]) when its rule is
+/// a shift and its amount a value, and `next` is not `expr`, the statement
+/// of its one expression: else `m` as it is.
+pub(crate) fn chosen(mut m: Matched, w: u32, next: Option<&Stmt>, expr: &Stmt) -> Matched {
+    let by_value = matches!(m.args.get(1), Some((LArg::Local(_), _)));
+    if let (Form::Shift(op), true, false) = (m.rule.form, by_value, next == Some(expr)) {
+        let xs = placeholders(&m.args);
+        m.template = Template::Shift(template(op, w, &xs[0], &xs[1]));
+    }
+    m
 }
 
 /// The 32-bit word of `t` (`s1`) after `steps`, both words 0 before, the

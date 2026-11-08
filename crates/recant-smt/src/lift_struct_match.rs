@@ -61,6 +61,15 @@ impl St<'_> {
         }
         let t = self.fresh(p, name)?;
         let mut map = self.operands(p, &m)?;
+        // a shift by a value: its expression, or its steps
+        // (`crate::lift_shift::chosen`)
+        let m = match &m.template {
+            Template::Expr(e) => {
+                let expr = xor(&t, lift_rules::subst(e, &|x| map.get(x).cloned()));
+                crate::lift_shift::chosen(m, i.width, stmts.get(*at), &expr)
+            }
+            _ => m,
+        };
         match &m.template {
             Template::Expr(e) => {
                 let e = lift_rules::subst(e, &|x| map.get(x).cloned());

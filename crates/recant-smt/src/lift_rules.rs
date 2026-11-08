@@ -51,7 +51,8 @@ pub enum Template {
     Expr(Expr),
     /// A restoring division: its steps and the expression of its result.
     Divide(Vec<Stmt>, Expr),
-    /// A shift by a value (`crate::lift_shift`): its steps, the result in
+    /// A shift by a value in its step form (`crate::lift_shift`, chosen by
+    /// the structural check outside loops): its steps, the result in
     /// placeholder `s1`.
     Shift(Vec<Stmt>),
 }
@@ -132,10 +133,7 @@ pub fn matched_in(
     let xs = placeholders(&args);
     let template = match r.form {
         Form::Expr(f) => Template::Expr(f(i.width, aw, &xs)),
-        Form::Shift(op) => match ops::shifted(op, i.width, &xs[0], &xs[1]) {
-            Some(e) => Template::Expr(e),
-            None => Template::Shift(crate::lift_shift::template(op, i.width, &xs[0], &xs[1])),
-        },
+        Form::Shift(op) => Template::Expr(ops::shifted(op, i.width, &xs[0], &xs[1])),
         Form::Divide(d) => {
             let (steps, result) = crate::lift_div::chain(d, i.width, &xs[0], &xs[1]);
             Template::Divide(steps, result)

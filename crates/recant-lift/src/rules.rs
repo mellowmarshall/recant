@@ -35,9 +35,10 @@ pub enum Form {
     /// A restoring division (`crate::divide`): steps into the scratch
     /// ancillas, the copy of the result, the steps undone.
     Divide(Div),
-    /// A shift (`shl`, `lshr` or `ashr`): by a constant, one expression
-    /// (`ops::shifted`); by a value, [`shift_steps`] into the value's
-    /// ancilla and an ancilla of its own.
+    /// A shift (`shl`, `lshr` or `ashr`): one expression (`ops::shifted`:
+    /// by a value, the sum over every amount), the form of a loop lifted in
+    /// place; outside those loops a shift by a value is [`shift_steps`]
+    /// into the value's ancilla and an ancilla of its own.
     Shift(Bin),
     /// A load at a run-time index (`crate::memory`): `v ^= m[base + x]`
     /// (MXOR) into the value's fresh ancilla, `base` the array's first

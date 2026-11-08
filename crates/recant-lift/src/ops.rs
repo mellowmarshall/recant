@@ -7,10 +7,12 @@
 //! - `add`, `sub`, `mul`, `shl`: the word operator, masked to `w`.
 //! - `ashr` by `k`: the logical shift, or the sign word `0 - (a >> (w-1))`
 //!   shifted left by `w - k`, masked.
-//! - a shift by a variable amount: no single expression;
-//!   `crate::rules::shift_steps` steps it on two scratch words (#367).
-//! - a funnel shift by a variable amount `n`: the sum (an `|` of disjoint
-//!   words) over every amount `k < w` of `(n & (w - 1) == k) * shift_k`.
+//! - a shift or funnel shift by a variable amount `n`: the sum (an `|` of
+//!   disjoint words) over every amount `k < w` of `(n == k) * shift_k`
+//!   (`n & (w - 1)` for a funnel shift). An amount of `w` or more is
+//!   poison in LLVM; the sum gives 0. Outside loops lifted in place the
+//!   walk steps a shift by a value instead (`crate::rules::shift_steps`,
+//!   #367); in such a loop it is this expression, as before.
 //! - `icmp`: `==`, `<` and `!`, with the operands swapped for `>` and `≤`;
 //!   a signed `<` is the unsigned one xor both sign bits, and `≤`, `≥`
 //!   are xored with 1.
@@ -86,14 +88,17 @@ pub struct Arg {
     pub k: Option<u32>,
 }
 
-/// `f(k)` for the amount `amt` modulo `w` (a funnel shift's): at once for
-/// a constant, otherwise the sum over every `k < w` of
-/// `(amt & (w - 1) == k) * f(k)`.
-fn by_amount(w: u32, amt: &Arg, f: impl Fn(u32) -> Expr) -> Expr {
+/// `f(k)` for the amount `amt`: at once for a constant, otherwise the sum
+/// over every `k < w` of `(amt & (w - 1) == k) * f(k)` when `wrap`, or of
+/// `(amt == k) * f(k)` when not.
+fn by_amount(w: u32, amt: &Arg, wrap: bool, f: impl Fn(u32) -> Expr) -> Expr {
     if let Some(k) = amt.k {
-        return f(k % w);
+        return f(if wrap { k % w } else { k });
     }
-    let n = bin(BinOp::And, amt.e.clone(), lit(w - 1));
+    let n = match wrap {
+        true => bin(BinOp::And, amt.e.clone(), lit(w - 1)),
+        false => amt.e.clone(),
+    };
     (0..w)
         .map(|k| bin(BinOp::Mul, bin(BinOp::Eq, n.clone(), lit(k)), f(k)))
         .reduce(|x, y| bin(BinOp::Or, x, y))
@@ -132,13 +137,12 @@ pub fn word(op: BinOp, w: u32, a: &Arg, b: &Arg) -> Expr {
     }
 }
 
-/// The shift `op` (`shl`, `lshr` or `ashr`) of `a` by a constant `n` at
-/// width `w`; `None` for an amount that is a value, which is no single
-/// expression (`crate::rules::shift_steps`). An amount of `w` or more is
-/// poison in LLVM; the word is 0.
-pub fn shifted(op: Bin, w: u32, a: &Arg, n: &Arg) -> Option<Expr> {
-    let k = n.k?;
-    Some(match op {
+/// The shift `op` (`shl`, `lshr` or `ashr`) of `a` by `n` at width `w` as
+/// one expression: by a constant, the shift (0 from `w` up); by a value,
+/// the sum of [`by_amount`]. Outside loops lifted in place the walk steps a
+/// shift by a value instead (`crate::rules::shift_steps`).
+pub fn shifted(op: Bin, w: u32, a: &Arg, n: &Arg) -> Expr {
+    by_amount(w, n, false, |k| match op {
         Bin::Ashr => ashr(&a.e, w, k),
         _ if k >= w => lit(0),
         Bin::Shl => fit(shift(ShiftOp::Left, a.e.clone(), k), w),
@@ -284,7 +288,7 @@ fn ctpop(a: &Expr, w: u32) -> Expr {
 fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Expr {
     let pick = |p: Pred| select(icmp(p, w, a, b), a.e.clone(), b.e.clone());
     match (f, rest) {
-        (Intrinsic::Fshl, [n]) => by_amount(w, n, |k| match k {
+        (Intrinsic::Fshl, [n]) => by_amount(w, n, true, |k| match k {
             0 => a.e.clone(),
             k => fit(
                 bin(
@@ -295,7 +299,7 @@ fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Exp
                 w,
             ),
         }),
-        (Intrinsic::Fshr, [n]) => by_amount(w, n, |k| match k {
+        (Intrinsic::Fshr, [n]) => by_amount(w, n, true, |k| match k {
             0 => b.e.clone(),
             k => fit(
                 bin(
@@ -321,13 +325,12 @@ fn binary_intrinsic(f: Intrinsic, w: u32, a: &Arg, b: &Arg, rest: &[Arg]) -> Exp
 }
 
 /// The expression of `inst` on its operands `args` (in order), by its rule
-/// (`crate::rules`), or `None` for a division (`crate::divide`), a load
-/// or a shift by a value (`crate::rules::shift_steps`), which are no
-/// single expression.
+/// (`crate::rules`), or `None` for a division (`crate::divide`) or a
+/// load, which are no single expression.
 pub fn of(inst: &Inst, args: &[Arg]) -> Option<Expr> {
     match crate::rules::of(inst)?.form {
         crate::rules::Form::Expr(f) => Some(f(inst.width, inst.arg_width, args)),
-        crate::rules::Form::Shift(op) => shifted(op, inst.width, args.first()?, args.get(1)?),
+        crate::rules::Form::Shift(op) => Some(shifted(op, inst.width, args.first()?, args.get(1)?)),
         crate::rules::Form::Divide(_) | crate::rules::Form::Load => None,
     }
 }

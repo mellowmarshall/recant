@@ -4,7 +4,10 @@
 //! value, its steps run statement by statement on words that start 0 and
 //! then undone (the uncompute half), so both words are 0 again; and a
 //! shift by a constant (`ops::shifted`), one expression. An amount of `w`
-//! or more is poison in LLVM: the word need only stay below `2^w`. The
+//! or more is poison in LLVM: the word need only stay below `2^w`. A
+//! shift by a value is also one expression, the sum over every amount,
+//! the form a loop lifted in place takes (as before #367): it is checked
+//! the same way, and [`shift_loop`]'s fixture lifts with it in place. The
 //! lift certificates prove each real instance only; the widths and
 //! amounts no real program has are checked here. Each expression is
 //! evaluated by `recant_lift::ops::eval`, each update by R-MIR's own
@@ -13,9 +16,14 @@
 use recant_lift::embed::invert;
 use recant_lift::llvm::Bin;
 use recant_lift::ops::{self, Arg};
+use recant_lift::relation::Holds;
 use recant_lift::rules::{Form, rule, shift_steps};
-use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
+use recant_lift::walk::Role;
+use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind, UpdateOp};
 use std::collections::HashMap;
+
+#[path = "support/shift_loop.rs"]
+mod shift_loop;
 
 /// The widths of the lifter's subset.
 const WIDTHS: [u32; 4] = [1, 8, 16, 32];
@@ -164,30 +172,104 @@ fn every_shift_by_a_value_agrees_with_the_reference() {
     println!("shifts: {n_runs} shifts by a value agree ({poison} of them poison, below 2^w)");
 }
 
-/// A shift by a constant is one expression (`ops::shifted`): the shift
-/// below `w`, 0 from `w` up.
+/// A shift as one expression (`ops::shifted`): by a constant, the shift
+/// below `w` and 0 from `w` up; by a value, the sum over every amount,
+/// the shift for every amount below `w` and below `2^w` past it.
 #[test]
-fn every_shift_by_a_constant_agrees_with_the_reference() {
+fn every_shift_as_one_expression_agrees_with_the_reference() {
     let mut g = Words(0x2545_f491);
     for w in WIDTHS {
         let xs = operands(w, 40, &mut g);
         for op in SHIFTS {
+            let by_value = ops::shifted(op, w, &var("a"), &var("n"));
             for k in amounts(w) {
                 let amt = Arg {
                     e: ops::lit(k),
                     k: Some(k),
                 };
-                let e = ops::shifted(op, w, &var("a"), &amt).expect("a constant amount");
+                let e = ops::shifted(op, w, &var("a"), &amt);
                 for &a in &xs {
-                    let got = eval(&e, &HashMap::from([("a".to_string(), a)]));
-                    let want = match k < w {
-                        true => reference(op, w, a, k),
-                        false => 0,
-                    };
-                    assert_eq!(got, want, "{op:?} {a:#x} by {k} at {w}");
+                    let env = HashMap::from([("a".to_string(), a), ("n".to_string(), k)]);
+                    let (got, sum) = (eval(&e, &env), eval(&by_value, &env));
+                    match k < w {
+                        true => {
+                            let want = reference(op, w, a, k);
+                            assert_eq!((got, sum), (want, want), "{op:?} {a:#x} by {k} at {w}");
+                        }
+                        false => assert_eq!(got, 0, "{op:?} {a:#x} by {k} at {w}"),
+                    }
+                    assert!(sum <= mask(w), "{op:?} {a:#x} by {k} at {w}: {sum:#x}");
                 }
             }
-            assert!(ops::shifted(op, w, &var("a"), &var("n")).is_none());
         }
+    }
+}
+
+/// The fixture lifts with its loop in place: the shift before the loop is
+/// stepped, the one inside is the sum (no turn in the loop), and the run
+/// is the function's. At the loop's top the relation states the shift's
+/// `2^n` word as no LLVM value, never 0 (`Walk::shift`'s `path.lost`).
+#[test]
+fn a_shift_by_a_value_in_a_loop_lifted_in_place_is_its_sum() {
+    let l =
+        recant_lift::lift(shift_loop::SHIFT_LOOP, "shift_loop").unwrap_or_else(|e| panic!("{e}"));
+    assert!(l.unrolled.is_empty() && l.headers.len() == 1, "in place");
+    let body = &l.program.procs[0].body;
+    let turns = |ss: &[Stmt]| {
+        ss.iter()
+            .filter(|s| {
+                matches!(
+                    &s.kind,
+                    StmtKind::Update {
+                        op: UpdateOp::Rotl | UpdateOp::Rotr,
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    let in_loop: usize = body
+        .iter()
+        .map(|s| match &s.kind {
+            StmtKind::Loop { b, r, .. } => turns(b) + turns(r),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(
+        (turns(body), in_loop),
+        (4, 0),
+        "the steps before, the sum inside"
+    );
+    let power = l
+        .roles
+        .iter()
+        .position(|r| *r == Role::Power)
+        .expect("a 2^n word");
+    let at = l.inputs.len() + 1 + power;
+    assert_ne!(
+        l.headers[0].holds[at],
+        Holds::Zero,
+        "2^n stated as 0 at the loop's top"
+    );
+    let c = l.checked().expect("checked");
+    for (a, b, n) in [
+        (0x1234_5678, 0x9abc_def0, 7),
+        (1, 2, 1),
+        (u32::MAX, 0, 31),
+        (5, 0x8000_0000, 40),
+    ] {
+        let end = recant_mir::interp::run(
+            &c,
+            recant_mir::ir::Dir::Forward,
+            recant_lift::FUEL,
+            64,
+            &l.store(&[a, b, n]),
+        )
+        .unwrap_or_else(|e| panic!("{a:#x} {b:#x} {n}: {e:?}"));
+        assert_eq!(
+            end[l.out()],
+            shift_loop::native(a, b, n),
+            "{a:#x} {b:#x} {n}"
+        );
     }
 }

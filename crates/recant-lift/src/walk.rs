@@ -214,9 +214,11 @@ impl<'f> Walk<'f> {
     }
 
     /// The expression that computes `inst` from its operands. A division
-    /// or a shift by a value has none: outside loops [`Walk::region`] steps
-    /// it (`crate::divide`, `crate::rules::shift_steps`); in a loop it is
-    /// no in-place step.
+    /// has none: outside loops [`Walk::region`] steps it
+    /// (`crate::divide`); in a loop it is no in-place step. A shift by a
+    /// value has one (the sum over every amount), which a loop lifted in
+    /// place takes; outside loops [`Walk::region`] steps it instead
+    /// (`crate::rules::shift_steps`).
     pub(crate) fn expr(
         &self,
         inst: &Inst,
@@ -234,10 +236,7 @@ impl<'f> Walk<'f> {
                 return Err(self.not_in_place(
                     c.block,
                     inst.line,
-                    format!(
-                        "the division, load or shift by a value `%{}` is no in-place step",
-                        inst.name
-                    ),
+                    format!("the division or load `%{}` is no in-place step", inst.name),
                 ));
             }
             (None, None) => {

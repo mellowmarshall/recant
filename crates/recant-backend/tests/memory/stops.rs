@@ -4,7 +4,6 @@
 //! parked variables that code would not name.
 
 use super::{Built, build, module};
-use recant_backend::exec::core_stop;
 use recant_emu::machine::Trap;
 use recant_mir::interp::{State, Stop};
 use recant_mir::ir::Dir;
@@ -53,7 +52,7 @@ const ROWS: &[Row] = &[
     row(BURN, 0, &[3, 0], Dir::Backward, Stop::Horizon),
 ];
 
-/// Every row stops on the emulator with the trap [`core_stop`] maps to
+/// Every row stops on the emulator with a trap that `Compiled::core_stop` maps to
 /// R-MIR's stop, and its run retraces; the table, printed, has each of
 /// the four memory and park stops in both directions.
 #[test]
@@ -64,8 +63,8 @@ fn each_core_stop_is_its_pisa_t_trap_both_ways() {
         let b = build(&format!("row {k}"), &m, r.msize);
         let s = State::flat(m.vars.len(), r.start).expect("a store");
         assert_eq!(b.agrees(&s, r.dir), Err(r.stop), "row {k}");
-        let (_, trap) = b.emulate(&s, r.dir);
-        assert_eq!(core_stop(trap), Some(r.stop), "row {k}");
+        let (got, trap) = b.emulate(&s, r.dir);
+        assert_eq!(got, super::Got::Stop(r.stop), "row {k}");
         let dir = ["forward", "backward"][r.dir as usize];
         table.insert((r.stop.name(), dir), trap);
     }
@@ -102,24 +101,65 @@ fn a_backward_step_onto_a_parked_burn_stops_at_the_horizon() {
     assert!(b.p.asm.contains("BURN r1\n    BURN r4\n"), "{}", b.p.asm);
 }
 
-/// In a module that parks, code that names no register of a variable it
-/// reads or writes (`x += 0`, a shift by 32 or more, in an update, an
-/// address or a condition) still stops with `TPark` when the variable is
-/// parked: it starts with `XORI v, 0` for it (crate::select, Parked
-/// variables).
+/// In a module that parks, code that does not name a register of a
+/// variable it reads or writes on every path (`x += 0`, a shift by 32 or
+/// more, in an update, an address or a condition; a rotation by a
+/// variable amount whose clear bits skip the `ROTL`) still stops with
+/// `TPark` when the variable is parked: it starts with `XORI v, 0` for it
+/// (crate::select, Parked variables).
 #[test]
 fn a_parked_variable_that_code_would_not_name_still_stops() {
-    let cases = [
-        "x y\nprocedure main\n  park x;\n  x += 0",
-        "x y\nprocedure main\n  park y;\n  x ^= y << 32",
-        "x y\nprocedure main\n  park y;\n  x <=> m[y >> 40]",
-        "x y\nprocedure main\n  park y;\n  if y << 33 == 0 then x += 1 else skip fi x == 1",
+    let (f, b) = (Dir::Forward, Dir::Backward);
+    let cases: [(&str, u32, &[u32], Dir); 8] = [
+        ("x y\nprocedure main\n  park x;\n  x += 0", 1, &[0, 0, 5], f),
+        (
+            "x y\nprocedure main\n  park y;\n  x ^= y << 32",
+            1,
+            &[0, 0, 5],
+            f,
+        ),
+        (
+            "x y\nprocedure main\n  park y;\n  x <=> m[y >> 40]",
+            1,
+            &[0, 0, 5],
+            f,
+        ),
+        (
+            "x y\nprocedure main\n  park y;\n  if y << 33 == 0 then x += 1 else skip fi x == 1",
+            1,
+            &[0, 0, 5],
+            f,
+        ),
+        (
+            "x y\nprocedure main\n  park x;\n  x rotl= y;\n  wake x",
+            0,
+            &[5, 0],
+            f,
+        ),
+        (
+            "x y\nprocedure main\n  park x;\n  x rotl= y;\n  wake x",
+            0,
+            &[5, 32],
+            f,
+        ),
+        (
+            "x y\nprocedure main\n  park x;\n  x rotr= y;\n  wake x",
+            0,
+            &[5, 0],
+            b,
+        ),
+        (
+            "x y\nprocedure main\n  park x;\n  x rotl= y & 32;\n  wake x",
+            0,
+            &[5, 32],
+            f,
+        ),
     ];
-    for (k, src) in cases.iter().enumerate() {
+    for (k, (src, msize, start, dir)) in cases.into_iter().enumerate() {
         let m = module(&format!("case {k}"), src);
-        let b: Built = build(&format!("case {k}"), &m, 1);
-        let s = State::flat(2, &[0, 0, 5]).expect("a store");
-        assert_eq!(b.agrees(&s, Dir::Forward), Err(Stop::Parked), "case {k}");
+        let b: Built = build(&format!("case {k}"), &m, msize);
+        let s = State::flat(2, start).expect("a store");
+        assert_eq!(b.agrees(&s, dir), Err(Stop::Parked), "case {k}");
         assert!(b.p.asm.contains(", 0\n"), "case {k}: {}", b.p.asm);
     }
 }

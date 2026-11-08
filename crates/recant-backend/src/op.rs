@@ -168,6 +168,20 @@ impl<R: Copy> Op<R> {
         }
     }
 
+    /// The registers an instruction of the operation names on every path
+    /// through its code: [`Op::regs`], but for the rotation by a variable,
+    /// whose `ROTL`/`ROTR` of `d` each `BNZ` skips when its bit is clear
+    /// (rules `rotlv`, `rotrv`), so only `a`, `m` and `c` are named on every
+    /// path. A guarded access names `d` on both (the access, or the trap
+    /// stub's `EXCH`). PISA-T's `TPark` comes only from an instruction
+    /// that names the parked register ([`crate::select`], Parked variables).
+    pub fn named(self) -> Vec<R> {
+        match self {
+            Op::RotV { a, m, c, .. } => vec![a, m, c],
+            _ => self.regs(),
+        }
+    }
+
     /// The register the operation writes (`SWAP` and `EXCH` write both;
     /// this is the first).
     pub fn dst(self) -> R {

@@ -8,10 +8,11 @@
 #[allow(dead_code)]
 mod support;
 
+mod effect;
 mod guard;
 mod stops;
 
-use recant_backend::exec::{Outcome, core_stop};
+use recant_backend::exec::Outcome;
 use recant_backend::regs::Home;
 use recant_backend::{Compiled, compile_mem};
 use recant_emu::check::check;
@@ -79,11 +80,16 @@ impl Built<'_> {
     }
 
     /// The emulator's run from `s` in direction `dir`, read as [`Got`];
-    /// with the machine it stopped on.
+    /// with the trap it stopped on. At an `SMem` or `SParked` stop, the
+    /// statement must not have done its access ([`effect::untouched`]).
     fn emulate(&self, s: &State, dir: Dir) -> (Got, Trap) {
         let m = self.machine(s, emu(dir));
         let mut last = None;
-        let out = self.p.run_seen(m, LIMIT, |m| last = Some(m.pc));
+        let mut before = effect::Before::new(&self.p);
+        let out = self.p.run_seen(m, LIMIT, |m| {
+            last = Some(m.pc);
+            before.see(m);
+        });
         let name = &self.name;
         match out {
             Outcome::Done(_) => {
@@ -98,8 +104,11 @@ impl Built<'_> {
                 (Got::Done(self.p.store(&m), self.p.parks(&m)), t)
             }
             Outcome::Assert(_) => (Got::Stop(Stop::Assert), Trap::TCome),
-            Outcome::Trap(t, _) => match core_stop(t) {
-                Some(why) => (Got::Stop(why), t),
+            Outcome::Trap(t, m) => match self.p.core_stop(t, &m) {
+                Some(why) => {
+                    effect::untouched(&self.p, why, before.machine.as_ref(), &m, name);
+                    (Got::Stop(why), t)
+                }
                 None => panic!("{name}: trap {t:?} stands for no core stop\n{}", self.p.asm),
             },
             other => panic!("{name}: {other:?} at {last:?}\n{}", self.p.asm),

@@ -38,11 +38,12 @@
 //!
 //! **Parked variables.** In a module that parks or wakes
 //! ([`crate::regs::Layout::parks`]), a statement's or condition's code
-//! names every variable it reads or writes: PISA-T traps (`TPark`) only on
-//! an instruction that names a parked register, and the core stops
-//! (`SParked`) on a statement that reads or writes one. Code that would
-//! not name one (`x += 0`, `x ^= y << 32`) starts with `XORI v, 0` for each
-//! such variable `v` ([`Sel::names`]).
+//! names every variable it reads or writes on every path: PISA-T traps
+//! (`TPark`) only on an instruction that names a parked register, and the
+//! core stops (`SParked`) on a statement that reads or writes one. Code
+//! that would not name one on every path ([`Op::named`]: `x += 0`, `x ^=
+//! y << 32`, `x rotl= y`, whose `ROTL x` the clear bits of `y` skip)
+//! starts with `XORI v, 0` for each such variable `v` ([`Sel::names`]).
 //!
 //! Registers are named with [`V`]; temporaries are a stack whose depth
 //! names them. [`crate::spill::assign`] gives each name a PISA-T register.
@@ -126,7 +127,7 @@ impl<'a> Sel<'a> {
     pub fn finish(mut self) -> Result<Vec<Op<V>>, u32> {
         let mut touch: Vec<Op<V>> = Vec::new();
         for v in std::mem::take(&mut self.named) {
-            let named = |o: &Op<V>| o.regs().contains(&v);
+            let named = |o: &Op<V>| o.named().contains(&v);
             if !self.out.iter().chain(&touch).any(named) {
                 touch.push(Op::Xori(v, 0));
             }

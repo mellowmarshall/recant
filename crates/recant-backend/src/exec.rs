@@ -11,20 +11,10 @@ use recant_emu::trace::step_pc;
 use recant_mir::interp::Stop;
 use std::collections::HashSet;
 
-/// The core stop a PISA-T trap of a compiled program stands for (crate
-/// README, Stops): `TPark` is `SParked`, `TNull` `SNull`, `TMem` `SMem`
-/// (the bounds guard's trap stub, or the stack past its end) and
-/// `THorizon` `SHorizon`. `TCome` on the condition register is `SAssert`
-/// ([`Outcome::Assert`]); any other trap stands for no stop.
-pub fn core_stop(t: Trap) -> Option<Stop> {
-    match t {
-        Trap::TPark => Some(Stop::Parked),
-        Trap::TNull => Some(Stop::Null),
-        Trap::TMem => Some(Stop::Mem),
-        Trap::THorizon => Some(Stop::Horizon),
-        _ => None,
-    }
-}
+/// The address a trap stub of the bounds guard exchanges with: past the
+/// end of every data memory the backend makes (`rules::RULES`,
+/// `exch-guarded`).
+pub const STUB_ADDRESS: u32 = u32::MAX;
 
 /// How an emulator run of a compiled program ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,8 +33,9 @@ pub enum Outcome {
     /// jump that the inverse program has as its entry). The machine is as
     /// it was before the step.
     Assert(Machine),
-    /// It stopped with another trap: one of [`core_stop`]'s (`TMem` also
-    /// when the call stack passed the data memory), or a compiler bug.
+    /// It stopped with another trap: one that stands for a core stop
+    /// ([`Compiled::core_stop`]), `TMem` when the call stack passed the
+    /// data memory, or a compiler bug.
     Trap(Trap, Machine),
     /// It did not stop within the step limit.
     Limit,
@@ -130,6 +121,27 @@ impl Compiled {
                 Home::Word(_) => None,
             })
             .collect()
+    }
+
+    /// The core stop that the trap `t`, with the machine `m` before the
+    /// trapping step, stands for (crate README, Stops): `TPark` is
+    /// `SParked`, `TNull` `SNull` and `THorizon` `SHorizon`; `TMem` is
+    /// `SMem` only on a trap stub of the bounds guard, an `EXCH` whose
+    /// address register holds [`STUB_ADDRESS`]. Any other `TMem` (the call
+    /// stack past the data memory) and any other trap stand for none.
+    /// (`TCome` on the condition register is `SAssert`: [`Outcome::Assert`].)
+    pub fn core_stop(&self, t: Trap, m: &Machine) -> Option<Stop> {
+        match t {
+            Trap::TPark => Some(Stop::Parked),
+            Trap::TNull => Some(Stop::Null),
+            Trap::THorizon => Some(Stop::Horizon),
+            Trap::TMem => {
+                let at = m.prog.get(step_pc(m) as usize).map(|w| decode(*w));
+                let stub = matches!(at, Some(Instr::Exch { a, .. }) if m.reg(a) == STUB_ADDRESS);
+                stub.then_some(Stop::Mem)
+            }
+            _ => None,
+        }
     }
 
     /// Run `m` for at most `limit` steps and read the outcome.

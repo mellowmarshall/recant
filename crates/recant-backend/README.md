@@ -335,11 +335,13 @@ compiles (`BURN` on its pool register, which goes back to its word as 0).
 
 **Parked variables.** In a module that parks or wakes
 (`regs::Layout::parks`), each statement's and condition's code names every
-variable it reads or writes: PISA-T traps (`TPark`) only on an
-instruction that names a parked register, and the core stops (`SParked`)
-on any statement or condition that reads or writes one. Code that would
-not name a variable (`x += 0`, `x ^= y << 32`, an address `y >> 40`)
-starts with `XORI v, 0` for it (`select`, Parked variables). A call names
+variable it reads or writes on every path through it: PISA-T traps
+(`TPark`) only on an instruction that names a parked register, and the
+core stops (`SParked`) on any statement or condition that reads or writes
+one. Code that would not name a variable on every path (`op::Op::named`:
+`x += 0`, `x ^= y << 32`, an address `y >> 40`, and `x rotl= y`, whose
+`ROTL x` each clear bit of `y` skips) starts with `XORI v, 0` for it
+(`select`, Parked variables). A call names
 no variable, as the core's call reads no park flag; the callee's code
 traps where the core stops.
 

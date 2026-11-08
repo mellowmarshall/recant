@@ -256,7 +256,7 @@ pub(crate) struct Budget {
 }
 
 /// The process's budget, on the host's pool.
-pub(crate) static BUDGET: Budget = Budget::new(host_cores, mem_available, Some(pool_dir));
+pub(crate) static BUDGET: Budget = Budget::pooled(host_cores, mem_available, Some(pool_dir));
 
 /// The host's pool: `ngspice-pool` in the tools directory.
 fn pool_dir() -> PathBuf {
@@ -327,10 +327,18 @@ impl Drop for Share<'_> {
 }
 
 impl Budget {
+    /// A budget of this process only (a test's own), with nothing held,
+    /// reading the host's threads and available memory by `cores` and
+    /// `available`.
+    #[cfg(test)]
+    pub(crate) const fn new(cores: fn() -> usize, available: fn() -> Option<u64>) -> Budget {
+        Budget::pooled(cores, available, None)
+    }
+
     /// A budget with nothing held, reading the host's threads and
     /// available memory by `cores` and `available`, sharing the host's
     /// pool in the directory `pool` (else of this process only).
-    pub(crate) const fn new(
+    pub(crate) const fn pooled(
         cores: fn() -> usize,
         available: fn() -> Option<u64>,
         pool: Option<fn() -> PathBuf>,
@@ -582,7 +590,7 @@ mod tests {
             8
         }
         std::fs::remove_dir_all(test_pool()).ok();
-        let b = Budget::new(eight, || None, Some(test_pool));
+        let b = Budget::pooled(eight, || None, Some(test_pool));
         let share = b.admit(MIB, 8).expect("admitted");
         let o = others();
         assert_eq!((o.bytes, o.threads, o.ahead), (MIB, 8, false));
@@ -603,7 +611,7 @@ mod tests {
         fn two_runs() -> usize {
             8
         }
-        let b = Budget::new(two_runs, || None, None);
+        let b = Budget::new(two_runs, || None);
         let go = std::sync::Barrier::new(2);
         std::thread::scope(|s| {
             let other = s.spawn(recant_meter::carry(|| {

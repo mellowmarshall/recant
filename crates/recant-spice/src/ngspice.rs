@@ -447,7 +447,7 @@ mod tests {
         fn one_run() -> usize {
             SPINIT_THREADS
         }
-        let b = Budget::new(one_run, || None, None);
+        let b = Budget::new(one_run, || None);
         let done = AtomicUsize::new(0);
         let go = std::sync::Barrier::new(2);
         std::thread::scope(|s| {
@@ -492,7 +492,7 @@ mod tests {
             SPINIT_THREADS
         }
         // leaked, so a run that hangs does not hang the test
-        let b: &'static Budget = Box::leak(Box::new(Budget::new(one_run, || None, None)));
+        let b: &'static Budget = Box::leak(Box::new(Budget::new(one_run, || None)));
         let share = b.admit(1, SPINIT_THREADS).expect("held");
         let (sent, got) = std::sync::mpsc::channel();
         let ((), _) = admitted(share.live.clone(), || {

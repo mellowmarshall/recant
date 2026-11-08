@@ -259,10 +259,7 @@ mod tests {
         available: fn() -> Option<u64>,
         save: fn(&Path, &[u8]) -> Result<(), String>,
     ) -> Sched<'static> {
-        Sched::new(
-            Box::leak(Box::new(Budget::new(cores, available, None))),
-            save,
-        )
+        Sched::new(Box::leak(Box::new(Budget::new(cores, available))), save)
     }
 
     /// Removed on drop, so a failed test leaves nothing behind.

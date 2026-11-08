@@ -330,6 +330,8 @@ pub(crate) struct Share<'a> {
 impl Drop for Share<'_> {
     fn drop(&mut self) {
         // the slot and its copy first, so the threads it wakes see it free
+        // (a child forked meanwhile holds it until its `exec`: they then
+        // look again within the poll; ngspice_pool, A fork)
         drop(
             self.live
                 .stdin
@@ -602,18 +604,26 @@ mod tests {
     }
 
     /// What the pool `p`'s slots hold, seen by a run that asks to start.
+    /// It takes a slot in line and releases it, so it is not taken again
+    /// ([`settled`]); and it fails where a run waiting longer stops the
+    /// start before it reads what the slots hold.
     fn others(p: &Pool) -> Others {
-        let mut seen = Others::default();
+        let mut seen = None;
         p.start(&mut None, (1, 1), |o| {
-            seen = *o;
+            seen = Some(*o);
             false
         })
         .expect("start");
-        seen
+        seen.expect("a run waiting longer is in line")
+    }
+
+    /// The pool `p`'s view, without a slot taken (`Pool::others`).
+    fn view(p: &Pool) -> Others {
+        p.others().expect("the pool's view")
     }
 
     /// A share of a budget on a pool holds its slot, with its estimate and
-    /// threads, while it lives, and returns it when dropped (the reading
+    /// threads, while it lives, and returns it when dropped (the view
     /// [`settled`]).
     #[test]
     fn a_share_holds_its_slot_until_dropped() {
@@ -625,14 +635,15 @@ mod tests {
         assert_eq!((o.bytes, o.threads, o.ahead), (MIB, 8, false));
         drop(share);
         let free = |o: &Others| *o == Others::default();
-        assert_eq!(settled(|| others(&t.pool()), free), Others::default());
+        assert_eq!(settled(|| view(&t.pool()), free), Others::default());
     }
 
     /// The memory a pooled run's process uses now counts back in for the
     /// others while its parent is the process in the slot: a child of
     /// this one counts, init (pid 1, no parent here) does not, and nothing
-    /// once the process is cleared or the share is returned (the reading
-    /// [`settled`]).
+    /// once the process is cleared or the share is returned (the view
+    /// [`settled`]). Each reading is the view, which takes no slot: a slot
+    /// that a reading released could stop the next one (#371).
     #[test]
     fn a_runs_process_memory_counts_for_the_others() {
         let t = TempPool::new("budget-live");
@@ -644,20 +655,22 @@ mod tests {
             .spawn()
             .expect("sleep");
         share.live.child(child.id());
-        let counted = others(&t.pool()).live;
+        let counted = view(&t.pool()).live;
         share.live.child(1);
-        let init = others(&t.pool()).live;
+        let init = view(&t.pool()).live;
         share.live.child(child.id());
-        let again = others(&t.pool()).live;
+        let again = view(&t.pool()).live;
         share.live.child(0);
-        let cleared = others(&t.pool()).live;
+        let cleared = view(&t.pool()).live;
         share.live.child(child.id());
         drop(share);
-        let returned = settled(|| others(&t.pool()).live, |l| *l == 0);
+        let free = |o: &Others| *o == Others::default();
+        let returned = settled(|| view(&t.pool()), free);
         child.kill().ok();
         child.wait().ok();
         assert!(counted > 0 && again > 0, "{counted} {again}");
-        assert_eq!((init, cleared, returned), (0, 0, 0));
+        assert_eq!((init, cleared), (0, 0));
+        assert_eq!(returned, Others::default());
     }
 
     /// A nested admission fails at once, with the reason, even where it

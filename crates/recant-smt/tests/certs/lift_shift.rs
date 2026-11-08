@@ -64,6 +64,11 @@ const ASHR: usize = 7;
 /// `shifts` with its compute half changed by `change`, the body rebuilt
 /// `C; out ^= r; inv(C)` and the module lowered again: refused.
 fn refuse(what: &str, change: &dyn Fn(&mut Vec<Stmt>)) {
+    refuse_for(what, "", change);
+}
+
+/// [`refuse`], the refusal naming `why`.
+fn refuse_for(what: &str, why: &str, change: &dyn Fn(&mut Vec<Stmt>)) {
     let (f, mut l) = shifts();
     assert!(check(&f, &l).is_ok(), "shifts passes");
     let body = &l.program.procs[0].body;
@@ -77,6 +82,7 @@ fn refuse(what: &str, change: &dyn Fn(&mut Vec<Stmt>)) {
     l.program.procs[0].body = body;
     l.module = recant_mir::lower::lower(&l.program).expect("lowers");
     let e = check(&f, &l).expect_err(what);
+    assert!(e.contains(why), "{what}: {e}");
     println!("lift-shift: {what}: refused: {e}");
 }
 
@@ -129,7 +135,10 @@ fn near_misses_of_a_shift_are_refused() {
     refuse("the lshr's turn missing", &|c| {
         c.remove(LSHR + 3);
     });
-    refuse("a value's ancilla for 2^n", &|c| {
+    // refused at the shift itself, not only at the later value's own
+    // write of its ancilla
+    let why = "`%s0`: `t6_s3` is not a fresh ancilla of no value";
+    refuse_for("a value's ancilla for 2^n", why, &|c| {
         let v = match &c[12].kind {
             StmtKind::Update { x, .. } => x.text.clone(),
             _ => panic!("not an update"),

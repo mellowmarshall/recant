@@ -24,7 +24,7 @@ fn construct(e: &Error) -> &str {
 #[test]
 fn memory_is_refused() {
     let e = refusal("kernels::refused_load");
-    assert_eq!(construct(&e), "instruction `load`");
+    assert!(construct(&e).starts_with("a run-time index into an array"), "{e}");
     assert!(e.to_string().contains("kernels::refused_load"), "{e}");
 }
 

@@ -32,6 +32,9 @@ pub(crate) enum Shape {
     Fields(Vec<u32>),
     /// `void` with a return slot: the slot parameter and its bytes.
     Slot(String, u32),
+    /// `void` with no return slot: the results are the stored words
+    /// (`crate::memory`), if any.
+    Nothing,
 }
 
 /// The result writes of the block being read.
@@ -81,7 +84,7 @@ impl Reader {
         }
         let slot = first.filter(|p| p.contains(" sret(["));
         let Some(p) = slot else {
-            return Err(self.unsupported(line, "a function that returns nothing".into()));
+            return Ok(Shape::Nothing);
         };
         let bytes = p
             .split_once(" sret([")
@@ -200,6 +203,12 @@ impl Reader {
                     })
                     .collect::<Result<_, _>>()?;
                 Ok((Term::Ret(vs), ws.clone()))
+            }
+            Shape::Nothing => {
+                if rest.trim() != "void" {
+                    return Err(self.syntax(line, "expected `ret void`"));
+                }
+                Ok((Term::Ret(Vec::new()), Vec::new()))
             }
             Shape::Slot(_, bytes) => {
                 if rest.trim() != "void" {

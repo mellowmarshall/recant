@@ -251,4 +251,8 @@ pub struct Function {
     /// Its guarded panics (`crate::panic`): each a precondition, the panic
     /// path is never taken.
     pub panics: Vec<crate::panic::Panic>,
+    /// Its arrays and the words it touches (`crate::memory`): the words
+    /// are its last parameters and, the stored ones, its last result
+    /// words.
+    pub memory: Option<crate::memory::Memory>,
 }

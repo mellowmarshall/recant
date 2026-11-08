@@ -170,7 +170,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "scmp_and_ctpop_agree_on_the_three_engines_on_edge_words",
         &[
-            (Unit::Emu, 64_000),
+            (Unit::Emu, 25_000),
             (Unit::Interp, 580),
             (Unit::Compile, 2_100_000),
             (Unit::Lift, 3_800),

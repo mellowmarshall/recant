@@ -18,6 +18,12 @@
 //! - Forward, `a += 1` moved above the whole call sequence of a call whose
 //!   callee always stops (#334's own near miss exchanges two lines, so it
 //!   also moves the call's link setup).
+//! - A callee that stops after its first statement, called twice: the
+//!   state at the stop is the callee's own; `a += 5` moved above the
+//!   second call is refuted by `backend`.
+//! - Backward, `a += 1; a += b; wake b` with the first two statements'
+//!   code exchanged: refuted by `backend backward`, the forward claim
+//!   proves.
 //! - `backend-back`: a `BURN` that no `burn` statement made (a temporary
 //!   holding 0, after `park b`): a backward `THorizon` counts only at a
 //!   `burn` statement's own `BURN`.
@@ -181,4 +187,48 @@ fn a_horizon_no_burn_made_is_refuted_by_the_whole_run_backend_back() {
     let burn = |a: &str| a.replace("main_b0_s1:\n", "main_b0_s1:\n    BURN r4\n");
     real(&c, &p, "park b; a += 1");
     refuted(&backend_back(&changed(&p, &burn), "near: a BURN no burn made").expect("built"));
+}
+
+/// `f` stops after its first statement (`b += 1; if b == 2 then wake a
+/// else skip fi b == 2`), called twice: the state at the stop is the
+/// callee's own (b one more than at the call), not the caller's before the
+/// call. `a += 5` moved above the second call is refuted.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_stop_after_a_callees_first_statement_holds_the_callees_state() {
+    let m = parsed(
+        "a b\nprocedure f\n  b += 1;\n  if b == 2 then\n    wake a\n  else\n    skip\n  fi b == 2\nprocedure main\n  call f;\n  a += 3;\n  call f;\n  a += 5",
+    );
+    let c = wf::check(&m).expect("checked");
+    let p = compile(&c).expect("compiles");
+    let second = |a: &str| {
+        a.replace("main_b0_s3:\n    ADDI r1, 5\n", "main_b0_s3:\n")
+            .replace(
+                "main_b0_s1:\n    ADDI r1, 3\n",
+                "main_b0_s1:\n    ADDI r1, 3\n    ADDI r1, 5\n",
+            )
+    };
+    real(&c, &p, "f stops after its first statement");
+    refuted(&backend(&c, &changed(&p, &second), "near: above the second call").expect("built"));
+}
+
+/// `a += 1; a += b; wake b` with `ADDI r1, 1` and `ADD r1, r2` exchanged.
+/// Forward, the stop at `wake b` sees the same `a`. Backward, the undone
+/// `wake b` parks b and the undone `a += b` stops: the state before it, in
+/// backward order, has `a` as at the start, but the machine has already
+/// undone `a += 1`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_backward_stop_holds_the_state_before_its_statement_in_backward_order() {
+    let m = parsed("a b\nprocedure main\n  a += 1;\n  a += b;\n  wake b");
+    let c = wf::check(&m).expect("checked");
+    let (p, n) = moved(&c, "ADDI r1, 1", "ADD r1, r2");
+    real(&c, &p, "a += 1; a += b; wake b");
+    let name = "near: a += 1 and a += b exchanged";
+    assert_eq!(
+        outcome(&backend(&c, &n, name).expect("built")),
+        Outcome::Proved,
+        "forward"
+    );
+    refuted(&backend_backward(&c, &n, name).expect("built"));
 }

@@ -161,18 +161,24 @@ pub(crate) fn snap(
     }
 }
 
+/// The values `e` reads.
+pub(crate) fn reads(e: &Expr) -> Vec<Value> {
+    let mut out = Vec::new();
+    e.each_value(&mut |v| out.push(v));
+    out
+}
+
 /// The values instruction `i` reads or writes (its consumed values and
 /// those its expression reads).
 pub(crate) fn touched(i: &Instr) -> Vec<Value> {
     let mut out = Vec::new();
-    let mut add = |e: &Expr| e.each_value(&mut |v| out.push(v));
     match i {
         Instr::Update { src, e, .. } => {
-            add(e);
+            out = reads(e);
             out.push(*src);
         }
         Instr::Mem { src, addr, .. } => {
-            add(addr);
+            out = reads(addr);
             out.push(*src);
         }
         Instr::Swap { src, .. } => out.extend([src.0, src.1]),
@@ -342,9 +348,7 @@ impl Blocks {
         }
         let words = read_all(proc, &env, b.tail.values())?;
         if let Link::Fork(f) = &b.tail {
-            let mut reads = Vec::new();
-            f.cond.each_value(&mut |v| reads.push(v));
-            let at = snap(&env, &side, &slots, &reads);
+            let at = snap(&env, &side, &slots, &reads(&f.cond));
             events.push(side.check(&f.cond));
             before.resize(events.len(), at);
         }

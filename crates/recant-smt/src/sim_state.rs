@@ -133,7 +133,12 @@ pub(crate) fn gives(homes: &[Home], out: &mut Mach, o: &Outcome, size: u32) {
 impl Query<'_> {
     /// The claim on a block's own stop with code `code` and the state
     /// `snap` ([`bm::stops_as`], forward).
-    pub(crate) fn stops_as(&self, stops: &[Stop], code: &str, snap: &Snap) -> String {
+    pub(crate) fn stops_as(
+        &self,
+        stops: &[Stop],
+        code: &str,
+        snap: &Snap,
+    ) -> Result<String, BackendError> {
         let how = (self.stubs.as_slice(), self.cond, Dir::Forward);
         bm::stops_as(&self.rel.homes, how, stops, code, snap)
     }
@@ -182,9 +187,9 @@ impl Query<'_> {
             let mut snap = tail.clone();
             if let Link::Fork(f) = head {
                 let vals = head.values();
-                f.cond.each_value(&mut |v| {
+                for v in crate::rmir_block::reads(&f.cond) {
                     snap.touches.extend(vals.iter().position(|x| *x == v));
-                });
+                }
             }
             let mut pass = vec![g];
             for (c, code) in evs {

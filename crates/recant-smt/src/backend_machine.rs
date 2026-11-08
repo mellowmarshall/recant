@@ -19,6 +19,7 @@
 //!   condition register forward, on a `BNZ` on it backward (as
 //!   `Compiled::run` reads them).
 
+use crate::backend_cert::BackendError;
 use crate::machine::{self, Code};
 use crate::pisa::{Stop, Why};
 use crate::pisa_merge::Merged;
@@ -143,7 +144,7 @@ pub fn stopped(p: &Compiled, cond: u32, stops: &[Stop], dir: Dir, stop: &str) ->
 /// out) its frame word, or that word 0 and the word in a pool register (no
 /// variable's home; the pool is assigned per statement); the program's
 /// memory.
-pub fn at_stop(homes: &[Home], t: &Stop, snap: &Snap) -> String {
+pub fn at_stop(homes: &[Home], t: &Stop, snap: &Snap) -> Result<String, BackendError> {
     let mut out = Vec::new();
     for (i, h) in homes.iter().enumerate() {
         let (word, park) = (&snap.words[i], &snap.parks[i]);
@@ -168,10 +169,17 @@ pub fn at_stop(homes: &[Home], t: &Stop, snap: &Snap) -> String {
             Home::Word(a) => out.push(eq(&t.m.word(*a).term(), word)),
         }
     }
-    if let (Some(d), Some(a)) = (&t.m.data, &snap.mem) {
-        out.push(eq(&d.array, a));
+    match (&t.m.data, &snap.mem) {
+        (Some(d), Some(a)) => out.push(eq(&d.array, a)),
+        (None, None) => {}
+        _ => {
+            return Err(BackendError::Mismatch(format!(
+                "the stop at index {}: one side holds the program's memory, the other none",
+                t.m.pc
+            )));
+        }
     }
-    and(&out)
+    Ok(and(&out))
 }
 
 /// The claim on a stop with code `code` (a literal, or a term) and the
@@ -185,21 +193,22 @@ pub fn stops_as(
     stops: &[Stop],
     code: &str,
     snap: &Snap,
-) -> String {
-    let each = Code::ALL.iter().filter_map(|c| {
-        let holds: Vec<String> = stops
+) -> Result<String, BackendError> {
+    let mut each = Vec::new();
+    for c in Code::ALL {
+        let holds = stops
             .iter()
-            .filter(|t| matches(stubs, cond, t, dir, *c))
-            .map(|t| and(&[t.guard.clone(), at_stop(homes, t, snap)]))
-            .collect();
-        match code.starts_with("(_ bv") {
+            .filter(|t| matches(stubs, cond, t, dir, c))
+            .map(|t| Ok(and(&[t.guard.clone(), at_stop(homes, t, snap)?])))
+            .collect::<Result<Vec<String>, BackendError>>()?;
+        each.extend(match code.starts_with("(_ bv") {
             true if code != c.lit() => None,
             true => Some(or(&holds)),
             false => Some(crate::smtlib::app(
                 "=>",
                 &[&eq(code, &c.lit()), &or(&holds)],
             )),
-        }
-    });
-    and(&each.collect::<Vec<_>>())
+        });
+    }
+    Ok(and(&each))
 }

@@ -32,7 +32,7 @@
 //! [`Checked`] modules.
 
 use crate::machine::{self, Code, Event, Mem};
-use crate::rmir_block::{Site, Snap, advance, snap, touched};
+use crate::rmir_block::{Site, Snap, advance, reads, snap, touched};
 use crate::rmir_state::Side;
 use crate::rmir_word::{Known, Words, truth};
 use crate::smtlib::{Script, Sort, and, app, ite, not};
@@ -600,11 +600,4 @@ impl<'p> Body<'p> {
         }
         Ok(())
     }
-}
-
-/// The values `e` reads.
-fn reads(e: &recant_mir::ir::Expr) -> Vec<Value> {
-    let mut out = Vec::new();
-    e.each_value(&mut |v| out.push(v));
-    out
 }

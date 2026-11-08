@@ -330,7 +330,7 @@ fn backend_memory(
     ends.extend(bm::memory(&m, &r.mem));
     let stopped = bm::stopped(p, cond(p), &stops, dir, &r.stop);
     let mut claim = vec![implies(&r.ok, &and(&ends)), implies(&not(&r.ok), &stopped)];
-    claim.extend(at_sites(&mut w, p, (&stops, dir), &r.sites));
+    claim.extend(at_sites(&mut w, p, (&stops, dir), &r.sites)?);
     let claim = and(&claim);
     let mut premises = s.clone();
     let codes: Vec<String> = machine::Code::ALL
@@ -486,7 +486,7 @@ fn at_sites(
     p: &Compiled,
     (stops, dir): (&[Stop], Dir),
     sites: &[Site],
-) -> Vec<String> {
+) -> Result<Vec<String>, BackendError> {
     let (homes, stubs) = (homes(p), p.stubs().into_iter().collect::<Vec<u32>>());
     let mut none = "true".to_string();
     let mut out = Vec::new();
@@ -496,13 +496,13 @@ fn at_sites(
             _ => and(&[none.clone(), site.when.clone()]),
         };
         let how = (stubs.as_slice(), cond(p), dir);
-        let holds = bm::stops_as(&homes, how, stops, &site.code, &site.before);
+        let holds = bm::stops_as(&homes, how, stops, &site.code, &site.before)?;
         out.push(implies(&first, &holds));
         if k + 1 < sites.len() {
             none = w.s.define("n", Sort::Bool, &and(&[none, not(&site.when)]));
         }
     }
-    out
+    Ok(out)
 }
 
 /// `a ⇒ b`.

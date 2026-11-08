@@ -183,7 +183,11 @@ fn first_line(name: &str) -> Profile {
 /// #142 stage 2's table (comment 6694706208), "The multiplier depends
 /// only on u": its rows for u = 0 (the in-place quarter round), 0.75
 /// (dot_product.rc) and 0.9 (lifted pcg_hash, the median lifted row), at
-/// η 0.975, 0.985, 0.99, 0.995, as #142 printed them (one decimal).
+/// η 0.975, 0.985, 0.99, 0.995, as #142 printed them (one decimal). Since
+/// #367 lifted pcg_hash steps its shift by a value (13 forward R-MIR
+/// steps, u 0.923), so the 0.9 row is taken on lifted fletcher16_byte,
+/// whose R-MIR run has pcg_hash's #142 shape (10 forward, 9 uncompute, 1
+/// control): the multiplier depends only on u.
 const TABLE_142: [(&str, [(f64, f64); 4]); 3] = [
     ("u 0", [(3.6, 6.2), (5.6, 10.0), (7.7, 14.3), (12.5, 25.0)]),
     ("u 0.75", [(2.0, 3.6), (3.2, 5.7), (4.4, 8.2), (7.1, 14.3)]),
@@ -198,8 +202,9 @@ fn data_only_pricing_reproduces_142s_table() {
     let p = stage1_142();
     let ir = Temp::with("energy142.ll", suite_ir());
     let file = ir.path().to_str().expect("UTF-8 path");
-    let o = opts(&[0x1234_5678], DEFAULT_FUEL, LIFT_BUDGET);
-    let (xs, _) = profile(file, Some("suite::hash::pcg_hash"), &o, false).expect("pcg_hash");
+    let o = opts(&[0, 0x61], DEFAULT_FUEL, LIFT_BUDGET);
+    let f16 = "suite::checksum::fletcher16_byte";
+    let (xs, _) = profile(file, Some(f16), &o, false).expect(f16);
     let runs = [
         first_line("chacha_quarter_round.rc"),
         first_line("dot_product.rc"),

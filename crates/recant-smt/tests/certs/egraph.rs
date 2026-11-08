@@ -297,11 +297,11 @@ fn replaced(e: &Expr, hit: Hit, with: With) -> Option<Expr> {
 }
 
 /// Near misses that need the sampled check's small words and its fills,
-/// on `ops_shift8`'s real operands (the wrong rewrites a wrong zero-bits
-/// fact once made there): the select term of key 7 dropped (not 0 only
-/// when the key's word is 7), and the sign part of a shifted byte dropped
-/// (`((a >> 1) | ((0 - (a >> 7)) << 7))` as `(a >> 1)`, which differs only
-/// when bit 7 of `a` is set and bit 8 is not). Each is refused.
+/// on `ops_shift8`'s real operands, its shifts by a value (#367): the
+/// 8-bit `shl`'s mask dropped (`(a * m) & 255` as `a * m`, which differs
+/// only when the product passes bit 7), and the `ashr`'s sign word dropped
+/// from its turned word (`a ^ s` as `a`, `s = (0 - (a >> 7)) & 255`, which
+/// differs only when bit 7 of `a` is set). Each is refused.
 #[test]
 fn near_misses_only_small_words_catch_are_refused() {
     let p = real_programs()
@@ -309,20 +309,22 @@ fn near_misses_only_small_words_catch_are_refused() {
         .find(|p| p.name.ends_with("ops_shift8"))
         .expect("ops_shift8 lifts");
     let before = cost::costed(&p.module).expect("well formed");
-    let key7 = |x: &Expr| {
-        matches!(x, Expr::Bin(BinOp::Mul, c, _)
-            if matches!(&**c, Expr::Bin(BinOp::Eq, _, k) if **k == Expr::Lit(7)))
+    let masked = |x: &Expr| {
+        matches!(x, Expr::Bin(BinOp::And, a, k)
+            if matches!(**a, Expr::Bin(BinOp::Mul, ..)) && **k == Expr::Lit(255))
     };
     let sign = |x: &Expr| {
-        matches!(x, Expr::Bin(BinOp::Or, a, b)
-            if matches!(**a, Expr::Shift(ShiftOp::Right, _, 1))
-                && matches!(**b, Expr::Shift(ShiftOp::Left, _, 7)))
+        matches!(x, Expr::Bin(BinOp::Xor, _, s)
+            if matches!(&**s, Expr::Bin(BinOp::And, n, k)
+                if **k == Expr::Lit(255)
+                    && matches!(&**n, Expr::Bin(BinOp::Sub, z, h)
+                        if **z == Expr::Lit(0) && matches!(**h, Expr::Shift(ShiftOp::Right, _, 7)))))
     };
     let first = |x: &Expr| match x {
         Expr::Bin(_, a, _) => (**a).clone(),
         _ => x.clone(),
     };
-    let misses: [(Hit, With); 2] = [(&key7, &|_| Expr::Lit(0)), (&sign, &first)];
+    let misses: [(Hit, With); 2] = [(&masked, &first), (&sign, &first)];
     for (hit, with) in misses {
         let mut found = 0;
         for (k, b) in p.module.main.blocks.iter().enumerate() {
@@ -417,8 +419,12 @@ fn terms_with_one_guard_key_are_not_disjoint() {
 /// Each bound stops saturation, on the largest operand of the real
 /// programs: one round gives `Iterations`; a small node bound gives
 /// `Nodes`, with no more than twice that many nodes; a small match bound
-/// gives `Matches`. (On the real programs with the pass's bounds, the
-/// match bound comes before the node bound: `support::STOPS`.)
+/// gives `Matches`. (Since #367 that operand is ops_unsigned's, which
+/// saturates at 874 nodes under the pass's bounds, so the small bounds
+/// are 300 nodes and 100 matches; the shifts by a value's 32-term sums
+/// were larger. On the real programs with the pass's bounds, neither the
+/// node nor the match bound stops an operand since then:
+/// `support::STOPS`.)
 #[test]
 fn each_bound_stops_saturation() {
     let (name, e) = operands()
@@ -433,13 +439,13 @@ fn each_bound_stops_saturation() {
     let iters = run(Bounds { iters: 1, ..BOUNDS });
     assert_eq!(iters.0, Stop::Iterations, "{name}");
     let nodes = run(Bounds {
-        nodes: 1000,
+        nodes: 300,
         ..BOUNDS
     });
     assert_eq!(nodes.0, Stop::Nodes, "{name}");
-    assert!(nodes.1 < 2000, "{name}: {} nodes", nodes.1);
+    assert!(nodes.1 < 600, "{name}: {} nodes", nodes.1);
     let matches = run(Bounds {
-        matches: 1000,
+        matches: 100,
         ..BOUNDS
     });
     assert_eq!(matches.0, Stop::Matches, "{name}");

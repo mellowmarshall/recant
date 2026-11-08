@@ -171,7 +171,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Interp, 2_200_000),
             (Unit::Parse, 15_000),
-            (Unit::Compile, 1_800_000),
+            (Unit::Compile, 350_000),
             (Unit::Lift, 1_100),
         ],
     ),
@@ -244,7 +244,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Interp, 2_500_000),
             (Unit::Parse, 15_000),
-            (Unit::Compile, 4_400_000),
+            (Unit::Compile, 1_200_000),
             (Unit::Lift, 1_100),
         ],
     ),
@@ -309,9 +309,9 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Emu, 150_000_000),
             (Unit::Interp, 4_800_000),
-            (Unit::Egraph, 1_600_000),
+            (Unit::Egraph, 91_000),
             (Unit::Parse, 44_000),
-            (Unit::Compile, 3_300_000),
+            (Unit::Compile, 830_000),
             (Unit::Lift, 3_100),
         ],
     ),

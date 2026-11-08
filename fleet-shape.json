@@ -5,13 +5,18 @@
   "apps": {},
   "roles": {},
   "env": {
+    "LD_LIBRARY_PATH": {
+      "why": "read in bin/host-env, which scripts/host-deps/setup.sh writes (#318): the wrapper appends the bundled host libraries to the library path its caller set (bin/klayout-batch and bin/openroad set the tools' own directories first); the dynamic loader's variable, not set by the fleet",
+      "apps": [],
+      "tooling": true
+    },
     "OUT_DIR": {
       "why": "read in crates/recant-workloads/build.rs, which writes the Q15 FFT twiddle table there, and in crates/recant-workloads/src/fft.rs, which includes it with env!(\"OUT_DIR\") (#135): cargo's output directory for build scripts, set by cargo, not by the fleet",
       "apps": [],
       "tooling": true
     },
     "RECANT_TOOLS": {
-      "why": "read in crates/recant-spice/src/asap7.rs (tools_dir) and scripts/spice/setup.sh: where the ASAP7 SPICE tools live; in crates/recant-baseline/src/tools.rs (Tools::from_env) and scripts/baseline/setup.sh: where the baseline flow tools live; and in crates/recant-smt/src/solver.rs (tools_dir: Z3::from_env, and cert_cache::Cache::standard) and scripts/smt/setup.sh: where the pinned Z3 binary lives (#137), and the certificate cache, cert-cache/ (#160); the default is in config/tools-dir, read by all six",
+      "why": "read in crates/recant-spice/src/asap7.rs (tools_dir) and scripts/spice/setup.sh: where the ASAP7 SPICE tools live; in crates/recant-baseline/src/tools.rs (Tools::from_env) and scripts/baseline/setup.sh: where the baseline flow tools live; and in crates/recant-smt/src/solver.rs (tools_dir: Z3::from_env, and cert_cache::Cache::standard) and scripts/smt/setup.sh: where the pinned Z3 binary lives (#137), and the certificate cache, cert-cache/ (#160); scripts/layout/setup.sh (where KLayout lives) and scripts/host-deps/setup.sh (the bundled host libraries, #318) read it too; the default is in config/tools-dir, read by each of them",
       "apps": [],
       "tooling": true
     }

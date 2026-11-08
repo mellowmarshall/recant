@@ -5,18 +5,26 @@
 # the repository. Every download is pinned (release, package version or git
 # commit) and checked against its SHA-256. No root needed.
 #
-#   ngspice 45.2        Ubuntu packages, unpacked with dpkg -x
+#   ngspice 45.2        Ubuntu packages, unpacked with dpkg -x;
+#                       bin/ngspice runs it with the host libraries of
+#                       scripts/host-deps/setup.sh
 #   OpenVAF-Reloaded    v24.0.2mob Linux binary (compiles Verilog-A to OSDI)
 #   BSIM-CMG 111.2.1    Verilog-A from dwarning/VA-Models, compiled to OSDI
 #   ASAP7 r1p7 cards    TT, FF, SS HSPICE model cards (BSIM-CMG 107)
 #   ASAP7 7.5T library  INVBUF Liberty files (all flavors and corners) and
 #                       the extracted netlists of the four flavors
 #
+# OpenVAF runs only when bsimcmg.osdi is missing or its pinned sources
+# changed (it needs the host's libLLVM 18; without it the script says what
+# to do).
+#
 # Usage: scripts/spice/setup.sh
 set -euo pipefail
 
-T=${RECANT_TOOLS:-$(cat "$(dirname "${BASH_SOURCE[0]}")/../../config/tools-dir")}
-mkdir -p "$T"/dl "$T"/prefix/openvaf "$T"/src/va "$T"/src/asap7-models "$T"/asap7-lib
+here=$(dirname "${BASH_SOURCE[0]}")
+T=${RECANT_TOOLS:-$(cat "$here/../../config/tools-dir")}
+"$here/../host-deps/setup.sh"
+mkdir -p "$T"/dl "$T"/bin "$T"/prefix/openvaf "$T"/src/va "$T"/src/asap7-models "$T"/asap7-lib
 
 VA=https://raw.githubusercontent.com/dwarning/VA-Models/6099b4e12e6f66ff530f59b8d01fb909094be85a/code/bsimcmg/vacode
 PDK=https://raw.githubusercontent.com/The-OpenROAD-Project/asap7_pdk_r1p7/58d72c9d291e186a77468586ab0c43d8a21eda6a/models/hspice
@@ -41,15 +49,20 @@ fetch "$UBUNTU/ngspice_45.2+ds-1_amd64.deb" "$T/dl/ngspice_45.2+ds-1_amd64.deb" 
 fetch "$UBUNTU/libngspice0_45.2+ds-1_amd64.deb" "$T/dl/libngspice0_45.2+ds-1_amd64.deb" 0421e779da3d67b23f0b90abae663710f8aa7304cf8af4040fa40b96f04100cb
 dpkg -x "$T/dl/ngspice_45.2+ds-1_amd64.deb" "$T/prefix"
 dpkg -x "$T/dl/libngspice0_45.2+ds-1_amd64.deb" "$T/prefix"
-# the unpacked binary uses the host's shared libraries (X11, readline, fftw)
-if missing=$(ldd "$T/prefix/usr/bin/ngspice" | grep "not found"); then
+cat > "$T/bin/ngspice" <<EOF
+#!/usr/bin/env bash
+# ngspice 45.2 with the host libraries of scripts/host-deps/setup.sh (scripts/spice/setup.sh)
+exec "$T/bin/host-env" "$T/prefix/usr/bin/ngspice" "\$@"
+EOF
+chmod +x "$T/bin/ngspice"
+# the unpacked binary uses the host's other shared libraries (X11, readline, fftw)
+if missing=$("$T/bin/host-env" ldd "$T/prefix/usr/bin/ngspice" | grep "not found"); then
   echo "ngspice needs these host libraries:" >&2
   echo "$missing" >&2
   exit 1
 fi
 
 fetch "$OPENVAF" "$T/dl/openvaf.tar.gz" b12b7b1726d103e18c2588c3a1f91f8475cf03df8a3bde14d919797d221e3110
-tar -xzf "$T/dl/openvaf.tar.gz" -C "$T/prefix/openvaf"
 
 while read -r sum file; do
   fetch "$VA/$file" "$T/src/va/$file" "$sum"
@@ -63,7 +76,27 @@ c23f3ce6bb9e9052c07f174cd0a543e09216f093ee8ab3e68d081fd7449e02ba bsimcmg_macros.
 33eed6409965c9584f7362bc4e64c9f54a10fff513bc78f43c10741310350697 bsimcmg_parameters.include
 a686d7b0213b3f978d9077358bcaa801a6a1e50e38d80aaa5529853758947385 bsimcmg_variables.include
 SUMS
-"$T/prefix/openvaf/openvaf-r-v24.0.2mob-linux-x86_64/bin/openvaf-r" "$T/src/va/bsimcmg.va" -o "$T/src/va/bsimcmg.osdi"
+# bsimcmg.osdi.src records the SHA-256 of the sources the .osdi was built
+# from; OpenVAF reruns when the .osdi is missing or the pinned sources
+# changed (a copied .osdi with no record is taken as built from them).
+osdi=$T/src/va/bsimcmg.osdi
+srcsum=$(cd "$T/src/va" && sha256sum bsimcmg.va bsimcmg_*.include | sha256sum | cut -d' ' -f1)
+if [ -f "$osdi" ] && [ ! -f "$osdi.src" ]; then
+  echo "$srcsum" > "$osdi.src"
+fi
+if [ ! -f "$osdi" ] || [ "$(cat "$osdi.src")" != "$srcsum" ]; then
+  tar -xzf "$T/dl/openvaf.tar.gz" -C "$T/prefix/openvaf"
+  openvaf=$T/prefix/openvaf/openvaf-r-v24.0.2mob-linux-x86_64/bin/openvaf-r
+  if missing=$(ldd "$openvaf" | grep "not found"); then
+    echo "OpenVAF needs these host libraries to build bsimcmg.osdi:" >&2
+    echo "$missing" >&2
+    echo "Install libLLVM 18 (Ubuntu 24.04: apt install libllvm18), or copy" >&2
+    echo "$osdi from a host that has it, then rerun this script." >&2
+    exit 1
+  fi
+  "$openvaf" "$T/src/va/bsimcmg.va" -o "$osdi"
+  echo "$srcsum" > "$osdi.src"
+fi
 
 while read -r sum file; do
   fetch "$PDK/$file" "$T/src/asap7-models/$file" "$sum"
@@ -99,5 +132,5 @@ b0891b3737592d7db1ae8cc380b4a29e501862033f73ae206c33572e3df7978f LVT_SS
 339371d339fc0e3f4f50fa493ce82b984743af46d26823263dcca7a391e64408 RVT_SS
 SUMS
 
-"$T/prefix/usr/bin/ngspice" --version | head -n 2
+"$T/bin/ngspice" --version | head -n 2
 echo "ASAP7 SPICE tools ready in $T"

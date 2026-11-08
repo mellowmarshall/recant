@@ -194,7 +194,7 @@ impl Case {
         std::fs::write(&path, lib).map_err(|e| e.to_string())?;
         Ok(CalibratedTools {
             tools: Tools {
-                ngspice: self.tools_dir.join("prefix/usr/bin/ngspice"),
+                ngspice: self.tools_dir.join("bin/ngspice"),
                 lib_dir: self.tools_dir.join("prefix/usr/share/ngspice"),
                 osdi: self.tools_dir.join("src/va/bsimcmg.osdi"),
                 models: path,

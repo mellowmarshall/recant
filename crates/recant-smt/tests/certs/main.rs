@@ -34,6 +34,7 @@ mod lift_div_sweep;
 mod lift_euclid;
 mod lift_loops;
 mod lift_newton;
+mod lift_shift;
 mod lift_sim;
 mod lift_steps;
 mod lift_summary;

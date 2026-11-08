@@ -1,0 +1,228 @@
+//! The shifts by a value (#367, `lift_shift`): the structural check
+//! refuses a lifted shift whose steps are not the rule's (a rotation the
+//! wrong way, the mask of the low bits for the high ones, the sign word
+//! left out, a step missing, a value's ancilla for `2^n`), and, with Z3,
+//! every shift lemma of each op at each width proves, and each op's lemma
+//! refutes a changed template: so each lemma's claim is exercised.
+
+use recant_lift::Lifted;
+use recant_smt::cert::{self, Certificate, Outcome};
+use recant_smt::lift_cfg::inv;
+use recant_smt::lift_rules::{self, Template};
+use recant_smt::lift_struct::check;
+use recant_smt::llvm_ir::{self, Func};
+use recant_syntax::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind, UpdateOp};
+
+/// A loop-free function with each shift by a value at each width the
+/// lifter takes, and one by a constant (one expression, no steps).
+const SHIFTS: &str = r#"
+define noundef i32 @shifts(i32 noundef %a, i32 noundef %n, i16 noundef %h, i16 noundef %k, i8 noundef %b, i8 noundef %j, i1 noundef %c, i1 noundef %d) unnamed_addr {
+start:
+  %s0 = shl i32 %a, %n
+  %s1 = lshr i32 %a, %n
+  %s2 = ashr i32 %a, %n
+  %s3 = lshr i32 %a, 7
+  %t0 = shl i16 %h, %k
+  %t1 = lshr i16 %h, %k
+  %t2 = ashr i16 %h, %k
+  %u0 = shl i8 %b, %j
+  %u1 = lshr i8 %b, %j
+  %u2 = ashr i8 %b, %j
+  %v0 = shl i1 %c, %d
+  %v1 = lshr i1 %c, %d
+  %v2 = ashr i1 %c, %d
+  %x0 = xor i32 %s0, %s1
+  %x1 = xor i32 %x0, %s2
+  %x2 = xor i32 %x1, %s3
+  %y0 = xor i16 %t0, %t1
+  %y1 = xor i16 %y0, %t2
+  %z0 = xor i8 %u0, %u1
+  %z1 = xor i8 %z0, %u2
+  %w0 = xor i1 %v0, %v1
+  %w1 = xor i1 %w0, %v2
+  %e0 = zext i16 %y1 to i32
+  %e1 = zext i8 %z1 to i32
+  %e2 = zext i1 %w1 to i32
+  %r0 = xor i32 %x2, %e0
+  %r1 = xor i32 %r0, %e1
+  %r2 = xor i32 %r1, %e2
+  ret i32 %r2
+}
+"#;
+
+fn shifts() -> (Func, Lifted) {
+    let l = recant_lift::lift(SHIFTS, "shifts").unwrap_or_else(|e| panic!("{e}"));
+    let f = llvm_ir::read(SHIFTS, "shifts").unwrap_or_else(|e| panic!("{e}"));
+    (f, l)
+}
+
+/// The steps of the 32-bit `shl` (`%s0`) are at 0..3, the `lshr`'s at
+/// 3..7, the `ashr`'s at 7..12, the shift by 7 at 12.
+const LSHR: usize = 3;
+const ASHR: usize = 7;
+
+/// `shifts` with its compute half changed by `change`, the body rebuilt
+/// `C; out ^= r; inv(C)` and the module lowered again: refused.
+fn refuse(what: &str, change: &dyn Fn(&mut Vec<Stmt>)) {
+    let (f, mut l) = shifts();
+    assert!(check(&f, &l).is_ok(), "shifts passes");
+    let body = &l.program.procs[0].body;
+    let n = (body.len() - 1) / 2;
+    let mut c = body[..n].to_vec();
+    let copy = body[n].clone();
+    change(&mut c);
+    let mut body = c.clone();
+    body.push(copy);
+    body.extend(inv(&c).expect("no burn"));
+    l.program.procs[0].body = body;
+    l.module = recant_mir::lower::lower(&l.program).expect("lowers");
+    let e = check(&f, &l).expect_err(what);
+    println!("lift-shift: {what}: refused: {e}");
+}
+
+fn op_of(s: &mut Stmt) -> &mut UpdateOp {
+    match &mut s.kind {
+        StmtKind::Update { op, .. } => op,
+        _ => panic!("not an update"),
+    }
+}
+
+fn expr_of(s: &mut Stmt) -> &mut Expr {
+    match &mut s.kind {
+        StmtKind::Update { e, .. } => e,
+        _ => panic!("not an update"),
+    }
+}
+
+/// `0 - m` in `e` made `m - 1` (the low bits' mask for the high ones).
+fn low_mask(e: &mut Expr) {
+    if let ExprKind::Bin(BinOp::And, _, high) = &mut e.kind {
+        if let ExprKind::Bin(BinOp::Sub, z, m) = &mut high.kind {
+            std::mem::swap(z, m);
+            if let ExprKind::Lit(k) = &mut m.kind {
+                *k = 1;
+            }
+        }
+    }
+}
+
+#[test]
+fn near_misses_of_a_shift_are_refused() {
+    let (_, l) = shifts();
+    let c = &l.program.procs[0].body;
+    assert!(
+        matches!(&c[12].kind, StmtKind::Update { e, .. } if matches!(e.kind, ExprKind::Shift(..))),
+        "the shift by 7 is one expression"
+    );
+    refuse("2^n turned the wrong way", &|c| {
+        *op_of(&mut c[1]) = UpdateOp::Rotr;
+    });
+    refuse("the lshr's word turned the wrong way", &|c| {
+        *op_of(&mut c[LSHR + 3]) = UpdateOp::Rotl;
+    });
+    refuse("the low bits' mask for the high ones", &|c| {
+        low_mask(expr_of(&mut c[LSHR + 2]));
+    });
+    refuse("the ashr's sign word left out", &|c| {
+        c.remove(ASHR + 4);
+    });
+    refuse("the lshr's turn missing", &|c| {
+        c.remove(LSHR + 3);
+    });
+    refuse("a value's ancilla for 2^n", &|c| {
+        let v = match &c[12].kind {
+            StmtKind::Update { x, .. } => x.text.clone(),
+            _ => panic!("not an update"),
+        };
+        let m = match &c[0].kind {
+            StmtKind::Update { x, .. } => x.text.clone(),
+            _ => panic!("not an update"),
+        };
+        let to = |x: &str| (x == m).then(|| recant_lift::ops::var(&v));
+        for s in &mut c[..3] {
+            if let StmtKind::Update { x, e, .. } = &mut s.kind {
+                if x.text == m {
+                    x.text = v.clone();
+                }
+                *e = lift_rules::subst(e, &to);
+            }
+        }
+    });
+}
+
+/// The shift lemmas of `shifts`, sorted by query and deduplicated.
+fn lemmas() -> Vec<Certificate> {
+    let (f, l) = shifts();
+    let mut certs = check(&f, &l).expect("checked").lemmas;
+    certs.retain(|c| {
+        ["shl", "lshr", "ashr"]
+            .iter()
+            .any(|r| c.name == format!("lift-rule {r}"))
+    });
+    certs.sort_by(|a, b| a.query.cmp(&b.query));
+    certs.dedup_by(|a, b| a.query == b.query);
+    certs
+}
+
+/// With Z3: every shift lemma of `shifts` proves, 3 ops at 4 widths by a
+/// value and the shift by a constant.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn every_shift_lemma_proves() {
+    let certs = lemmas();
+    assert_eq!(certs.len(), 13);
+    let n = crate::proofs::prove_all("lift-shift", &certs, &|_, _| String::new());
+    assert_eq!(n, certs.len());
+}
+
+/// Instruction `name` of `shifts`, its template's steps changed by
+/// `change`, its lemma: refuted by Z3.
+fn refuted(name: &str, change: &dyn Fn(&mut Vec<Stmt>)) {
+    let (f, _) = shifts();
+    let i = f.blocks[0]
+        .insts
+        .iter()
+        .find(|i| i.name.as_deref() == Some(name))
+        .expect("the instruction");
+    let mut m = lift_rules::matched(i).expect("matched");
+    let Template::Shift(steps) = &m.template else {
+        panic!("{name}: not a shift by a value");
+    };
+    let mut bad = steps.clone();
+    change(&mut bad);
+    assert_ne!(&bad, steps, "{name}: changed");
+    m.template = Template::Shift(bad);
+    let lemma = lift_rules::lemmas(i, &m).expect("built").remove(0);
+    let v = cert::prove(&crate::support::z3(), &lemma).expect("ran");
+    assert!(
+        matches!(v.outcome, Outcome::Refuted(_)),
+        "{name}: {:?}",
+        v.outcome
+    );
+    println!(
+        "lift-shift: `%{name}` changed: refuted (rlimit {})",
+        v.rlimit
+    );
+}
+
+/// With Z3: each op's lemma refutes a template changed where only it
+/// would see it (the steps are the template's own, so the structural
+/// check passes them): the shl's 2^n turned right; the 8-bit shl's mask
+/// left out (its word passes 2^8); the lshr's low mask for the high one;
+/// the ashr's sign word left out; the 16-bit ashr's turn the wrong way.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_changed_shift_template_is_refuted_by_its_lemma() {
+    refuted("s0", &|s| *op_of(&mut s[1]) = UpdateOp::Rotr);
+    refuted("u0", &|s| {
+        let e = expr_of(&mut s[2]);
+        if let ExprKind::Bin(BinOp::And, word, _) = &e.kind {
+            *e = (**word).clone();
+        }
+    });
+    refuted("s1", &|s| low_mask(expr_of(&mut s[2])));
+    refuted("s2", &|s| {
+        s.pop();
+    });
+    refuted("t2", &|s| *op_of(&mut s[3]) = UpdateOp::Rotl);
+}

@@ -1,0 +1,193 @@
+//! The shift forms of `recant_lift::rules::shift_steps` (#367) against
+//! Rust's shifts at every width the lifter takes (`i1`, `i8`, `i16`,
+//! `i32`), on edge and sampled operands and every amount: a shift by a
+//! value, its steps run statement by statement on words that start 0 and
+//! then undone (the uncompute half), so both words are 0 again; and a
+//! shift by a constant (`ops::shifted`), one expression. An amount of `w`
+//! or more is poison in LLVM: the word need only stay below `2^w`. The
+//! lift certificates prove each real instance only; the widths and
+//! amounts no real program has are checked here. Each expression is
+//! evaluated by `recant_lift::ops::eval`, each update by R-MIR's own
+//! (`recant_mir::eval::apply`).
+
+use recant_lift::embed::invert;
+use recant_lift::llvm::Bin;
+use recant_lift::ops::{self, Arg};
+use recant_lift::rules::{Form, rule, shift_steps};
+use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
+use std::collections::HashMap;
+
+/// The widths of the lifter's subset.
+const WIDTHS: [u32; 4] = [1, 8, 16, 32];
+
+const SHIFTS: [Bin; 3] = [Bin::Shl, Bin::Lshr, Bin::Ashr];
+
+fn mask(w: u32) -> u32 {
+    if w >= 32 { u32::MAX } else { (1 << w) - 1 }
+}
+
+/// A fixed sequence of words (xorshift32).
+struct Words(u32);
+
+impl Words {
+    fn next(&mut self) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        self.0
+    }
+}
+
+/// `e` with each variable replaced by its word in `env`, evaluated.
+fn eval(e: &Expr, env: &HashMap<String, u32>) -> u32 {
+    fn subst(e: &Expr, env: &HashMap<String, u32>) -> Expr {
+        let mut out = e.clone();
+        match &mut out.kind {
+            ExprKind::Var(n) => return ops::lit(env[&n.text]),
+            ExprKind::Not(a) | ExprKind::Shift(_, a, _) => **a = subst(a, env),
+            ExprKind::Bin(_, a, b) => {
+                **a = subst(a, env);
+                **b = subst(b, env);
+            }
+            ExprKind::Lit(_) => {}
+        }
+        out
+    }
+    ops::eval(&subst(e, env)).expect("every variable has a word")
+}
+
+/// Run update `s` on `env` (R-MIR refuses an update that reads its own
+/// variable; none does).
+fn run(s: &Stmt, env: &mut HashMap<String, u32>) {
+    let StmtKind::Update { op, x, e } = &s.kind else {
+        panic!("a shift step is an update");
+    };
+    assert!(!ops::reads(e, &x.text), "a step reads its own word");
+    let k = eval(e, env);
+    let h = env[&x.text];
+    env.insert(x.text.clone(), recant_mir::eval::apply(*op, h, k));
+}
+
+/// The edges of width `w` (0, 1, the top bit, the top words) and `n`
+/// sampled words, each below `2^w`.
+fn operands(w: u32, n: usize, g: &mut Words) -> Vec<u32> {
+    let m = mask(w);
+    let mut xs = vec![0, 1, 2, m, m - 1, m >> 1, (m >> 1) + 1];
+    xs.extend((0..n).map(|_| g.next() & m));
+    xs.retain(|&x| x <= m);
+    xs.sort_unstable();
+    xs.dedup();
+    xs
+}
+
+/// The amounts at width `w`: every one below `w`, and the poison ones
+/// `w`, `w + 1`, 31, 32, 33 and the top word that fit in `w` bits.
+fn amounts(w: u32) -> Vec<u32> {
+    let mut ns: Vec<u32> = (0..w).collect();
+    ns.extend([w, w + 1, 31, 32, 33, mask(w)]);
+    ns.retain(|&n| n <= mask(w));
+    ns.sort_unstable();
+    ns.dedup();
+    ns
+}
+
+/// LLVM's shift of the `w`-bit `a` by `n < w`, zero-extended.
+fn reference(op: Bin, w: u32, a: u32, n: u32) -> u32 {
+    let m = mask(w);
+    match op {
+        Bin::Shl => (a << n) & m,
+        Bin::Lshr => a >> n,
+        _ => {
+            let signed = ((a << (32 - w)) as i32) >> (32 - w);
+            (signed >> n) as u32 & m
+        }
+    }
+}
+
+fn var(name: &str) -> Arg {
+    Arg {
+        e: ops::var(name),
+        k: None,
+    }
+}
+
+/// Each shift by a value is its steps on `m` and `t` (0 before), `t` the
+/// shift for every amount below `w` and below `2^w` for every amount;
+/// the steps undone leave both words 0. Every rule of the three is the
+/// shift form.
+#[test]
+fn every_shift_by_a_value_agrees_with_the_reference() {
+    for op in SHIFTS {
+        let name = format!("{op:?}").to_lowercase();
+        let r = rule(&name).expect("a shift rule");
+        assert!(matches!(r.form, Form::Shift(o) if o == op), "{name}");
+    }
+    let mut g = Words(0x9e37_79b9);
+    let (mut n_runs, mut poison) = (0, 0);
+    for w in WIDTHS {
+        let xs = operands(w, 40, &mut g);
+        for op in SHIFTS {
+            let steps = shift_steps(op, w, &var("a"), &var("n"), "m", "t");
+            let undo = invert(&steps).expect("the steps invert");
+            assert_eq!(
+                steps.len(),
+                if op == Bin::Shl {
+                    3
+                } else {
+                    4 + (op == Bin::Ashr) as usize
+                }
+            );
+            for n in amounts(w) {
+                for &a in &xs {
+                    let mut env = HashMap::from([
+                        ("a".to_string(), a),
+                        ("n".to_string(), n),
+                        ("m".to_string(), 0),
+                        ("t".to_string(), 0),
+                    ]);
+                    steps.iter().for_each(|s| run(s, &mut env));
+                    let got = env["t"];
+                    match n < w {
+                        true => {
+                            assert_eq!(got, reference(op, w, a, n), "{op:?} {a:#x} by {n} at {w}")
+                        }
+                        false => poison += 1,
+                    }
+                    assert!(got <= mask(w), "{op:?} {a:#x} by {n} at {w}: {got:#x}");
+                    undo.iter().for_each(|s| run(s, &mut env));
+                    assert_eq!((env["m"], env["t"], env["a"], env["n"]), (0, 0, a, n));
+                    n_runs += 1;
+                }
+            }
+        }
+    }
+    println!("shifts: {n_runs} shifts by a value agree ({poison} of them poison, below 2^w)");
+}
+
+/// A shift by a constant is one expression (`ops::shifted`): the shift
+/// below `w`, 0 from `w` up.
+#[test]
+fn every_shift_by_a_constant_agrees_with_the_reference() {
+    let mut g = Words(0x2545_f491);
+    for w in WIDTHS {
+        let xs = operands(w, 40, &mut g);
+        for op in SHIFTS {
+            for k in amounts(w) {
+                let amt = Arg {
+                    e: ops::lit(k),
+                    k: Some(k),
+                };
+                let e = ops::shifted(op, w, &var("a"), &amt).expect("a constant amount");
+                for &a in &xs {
+                    let got = eval(&e, &HashMap::from([("a".to_string(), a)]));
+                    let want = match k < w {
+                        true => reference(op, w, a, k),
+                        false => 0,
+                    };
+                    assert_eq!(got, want, "{op:?} {a:#x} by {k} at {w}");
+                }
+            }
+            assert!(ops::shifted(op, w, &var("a"), &var("n")).is_none());
+        }
+    }
+}

@@ -538,10 +538,10 @@ pub const STOPS: [usize; 4] = [737, 4, 0, 4];
 pub const PIPELINE_CHANGED: usize = 19;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [1141, 1138, 126_671, 36_406];
+pub const EGRAPH_COUNTS: [usize; 4] = [1141, 1138, 126_653, 36_388];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [1102, 36_355];
+pub const PIPELINE_COUNTS: [usize; 2] = [1102, 36_337];
 
 /// An accepted algorithm: its row, its LLVM function, lifted, compiled.
 pub struct Accepted {

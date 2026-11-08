@@ -265,7 +265,15 @@ wrdata w.txt v(a)\n.endc\n.end\n"
             ..r
         };
         let v = ["time", "v(a)", "i(vph3)"].map(String::from);
-        let d = deck(&tools, &kept, 1e-9, "R1 a 0 1\n", steer, "w.txt".as_ref(), &v);
+        let d = deck(
+            &tools,
+            &kept,
+            1e-9,
+            "R1 a 0 1\n",
+            steer,
+            "w.txt".as_ref(),
+            &v,
+        );
         let lines: Vec<&str> = d.lines().collect();
         let save = lines
             .iter()
@@ -274,7 +282,10 @@ wrdata w.txt v(a)\n.endc\n.end\n"
         assert_eq!(lines[save], "save v(a) i(vph3) v(q)");
         let stop = lines.iter().position(|l| l.starts_with("stop when"));
         assert!(save < stop.expect("steered"));
-        let wrdata = lines.iter().find(|l| l.starts_with("wrdata")).expect("wrdata");
+        let wrdata = lines
+            .iter()
+            .find(|l| l.starts_with("wrdata"))
+            .expect("wrdata");
         for x in v.iter().chain(&read) {
             assert!(
                 x == "time" || lines[save].split(' ').any(|w| w == x),

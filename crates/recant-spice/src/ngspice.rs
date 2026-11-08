@@ -5,89 +5,40 @@ use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::ngspice_budget::{BUDGET, Peak};
 
 static SEQ: AtomicUsize = AtomicUsize::new(0);
 
-/// The most ngspice processes that run at the same time in one process,
-/// however many tests or sweep workers call [`run`] at once (outside a
-/// caller's own budget, [`admitted`]). This is a resource limit of the simulator, not a
-/// serialization of the test runner. The threads inside each process are
-/// set by the deck: the S2LAL transient decks set
-/// [`crate::s2lal_tran::NGSPICE_THREADS`]; the other decks use the tools'
-/// `spinit` default.
-pub const MAX_PARALLEL: usize = 2;
+/// The runs [`run`] admitted itself ([`audit`]), counted as they end.
+static MADE: AtomicUsize = AtomicUsize::new(0);
 
-/// A counting semaphore: [`Limit::acquire`] waits while `max` holders are
-/// active; the returned guard releases its slot when dropped.
-pub(crate) struct Limit {
-    max: usize,
-    active: Mutex<usize>,
-    free: Condvar,
-}
-
-/// A held slot of a [`Limit`].
-pub(crate) struct Slot<'a>(&'a Limit);
-
-impl Limit {
-    /// A limit of `max` concurrent holders (at least 1).
-    pub(crate) const fn new(max: usize) -> Limit {
-        Limit {
-            max: if max == 0 { 1 } else { max },
-            active: Mutex::new(0),
-            free: Condvar::new(),
-        }
-    }
-
-    /// Take a free slot now, or `None` if all are held.
-    #[cfg(test)]
-    fn try_acquire(&self) -> Option<Slot<'_>> {
-        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if *active >= self.max {
-            return None;
-        }
-        *active += 1;
-        Some(Slot(self))
-    }
-
-    /// Wait for a free slot and take it.
-    pub(crate) fn acquire(&self) -> Slot<'_> {
-        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        while *active >= self.max {
-            active = self.free.wait(active).unwrap_or_else(|e| e.into_inner());
-        }
-        *active += 1;
-        Slot(self)
-    }
-}
-
-impl Drop for Slot<'_> {
-    fn drop(&mut self) {
-        let mut active = self.0.active.lock().unwrap_or_else(|e| e.into_inner());
-        *active -= 1;
-        self.0.free.notify_one();
-    }
-}
-
-static NGSPICE: Limit = Limit::new(MAX_PARALLEL);
+/// The estimated peak memory of a run outside the bank co-simulation,
+/// bytes, unless its caller gives its own ([`sized`]): 216 MiB, 16% over
+/// the largest peak measured on MSIGaming (issue #330, 2026-11-08, every
+/// ngspice process's `VmHWM` polled every 50 ms): 186.6 MiB over the 141
+/// runs of `tests/s2lal.rs`, `tests/lal2.rs` and `tests/clockgen.rs`
+/// (s2lal 6.7–186.6 MiB, lal2 2.4–115.4 MiB, clockgen 14.0–69.0 MiB).
+pub const RUN: u64 = 216 << 20;
 
 thread_local! {
+    static SIZE: Cell<Option<u64>> = const { Cell::new(None) };
     static WALL: Cell<Option<Duration>> = const { Cell::new(None) };
     static OWN: Cell<bool> = const { Cell::new(false) };
     static PEAK: Cell<u64> = const { Cell::new(0) };
     static LIVE: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) };
 }
 
-/// Run `f` with every [`run`] on this thread admitted by the caller's own
-/// budget instead of the shared [`MAX_PARALLEL`] slots: for runs sized
-/// together from their measured memory and threads (the bank
-/// co-simulation's [`crate::bank_cosim_sched`]). While a run goes, its
+/// Run `f` with every [`run`] on this thread admitted by its caller (the
+/// bank co-simulation's [`crate::bank_cosim_sched`], which admits each
+/// store run by its own estimate) instead of one by one. While a run goes, its
 /// memory in use now (`VmRSS`, bytes) is kept in `live`, sampled every
 /// 20 ms ([`note_live`]); 0 between runs. Returns `f`'s result and the
 /// largest peak memory (`VmHWM`, bytes) of those runs (0 where `/proc` has
-/// none). Runs on threads that `f` spawns take the shared slots.
+/// none). Runs on threads that `f` spawns are admitted one by one.
 pub(crate) fn admitted<R>(live: Arc<AtomicU64>, f: impl FnOnce() -> R) -> (R, u64) {
     // restores the previous state also if `f` panics
     struct Restore(bool, u64, Option<Arc<AtomicU64>>);
@@ -158,10 +109,42 @@ fn memory(pid: u32) -> Option<(u64, u64)> {
     Some((peak, own.1 + kids.1))
 }
 
-/// A shared slot for a [`run`] on this thread, or none if its caller
-/// admits it ([`admitted`]).
-fn slot() -> Option<Slot<'static>> {
-    (!OWN.with(Cell::get)).then(|| NGSPICE.acquire())
+/// Run `f` with every [`run`] on this thread admitted by the estimated
+/// peak `bytes` instead of [`RUN`] (a caller whose runs are larger). The
+/// estimate is per thread: runs on threads that `f` spawns have [`RUN`].
+pub fn sized<R>(bytes: u64, f: impl FnOnce() -> R) -> R {
+    // restores the previous estimate also if `f` panics
+    struct Restore(Option<u64>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SIZE.with(|w| w.set(self.0));
+        }
+    }
+    let _restore = Restore(SIZE.with(|w| w.replace(Some(bytes))));
+    f()
+}
+
+/// The runs [`run`] admitted itself so far in this process, and what is
+/// wrong with them: fewer peaks recorded than runs (a run the budget did
+/// not admit), or a peak above its estimate. Peaks are recorded before a
+/// run counts, so runs still going on other threads do not fail it.
+pub fn audit() -> (usize, Vec<String>) {
+    let made = MADE.load(Ordering::SeqCst);
+    let peaks = BUDGET.peaks();
+    let mut bad = Vec::new();
+    if peaks.len() < made {
+        bad.push(format!(
+            "{made} runs made, {} admitted and measured",
+            peaks.len()
+        ));
+    }
+    for p in peaks.iter().filter(|p| p.measured > p.estimate) {
+        bad.push(format!(
+            "{}: peak {} bytes over its estimate {}",
+            p.key, p.measured, p.estimate
+        ));
+    }
+    (made, bad)
 }
 
 /// The marker of the error [`run`] returns when a run passes the limit of
@@ -234,38 +217,48 @@ fn wait(
 
 /// Run `deck` with `ngspice -b -n` (no initialization files from the host or
 /// the home directory; `lib_dir` is `SPICE_LIB_DIR`) and return its standard
-/// output and error. Fails if ngspice exits with an error status, or passes
-/// the limit of [`with_wall_limit`].
+/// output and error. Unless its caller admits it ([`admitted`]), the run
+/// waits for the process's ngspice budget ([`crate::ngspice_budget`]) by
+/// its estimate ([`RUN`], or [`sized`]), and its measured peak is recorded
+/// against it ([`audit`]). Fails if ngspice exits with an error status, or
+/// passes the limit of [`with_wall_limit`].
 pub fn run(ngspice: &Path, lib_dir: &Path, deck: &str) -> std::io::Result<String> {
-    let path = std::env::temp_dir().join(format!(
-        "recant-spice-{}-{}.cir",
-        std::process::id(),
-        SEQ.fetch_add(1, Ordering::Relaxed)
-    ));
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("recant-spice-{}-{n}.cir", std::process::id()));
     std::fs::write(&path, deck)?;
-    let slot = slot();
     let limit = WALL.with(Cell::get);
-    let out = Command::new(ngspice)
-        .args(["-b", "-n"])
-        .arg(&path)
-        .env("SPICE_LIB_DIR", lib_dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .and_then(|c| match (limit, slot.is_none()) {
-            // without a limit or a caller that measures, no polling
-            (None, false) => c.wait_with_output().map(|o| {
-                let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
-                text.push_str(&String::from_utf8_lossy(&o.stderr));
-                (Some(o.status), text, 0)
-            }),
-            _ => wait(c, limit),
+    let go = || {
+        let out = Command::new(ngspice)
+            .args(["-b", "-n"])
+            .arg(&path)
+            .env("SPICE_LIB_DIR", lib_dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .and_then(|c| wait(c, limit));
+        if let Ok((_, _, peak)) = &out {
+            note_peak(*peak);
+        }
+        note_live(0);
+        out
+    };
+    let out = if OWN.with(Cell::get) {
+        go()
+    } else {
+        let bytes = SIZE.with(Cell::get).unwrap_or(RUN);
+        let share = BUDGET.admit(bytes);
+        let (out, peak) = admitted(share.live.clone(), go);
+        drop(share);
+        BUDGET.record(Peak {
+            key: format!("ngspice-{n}"),
+            measured: peak,
+            estimate: bytes,
         });
-    drop(slot);
+        MADE.fetch_add(1, Ordering::SeqCst);
+        out
+    };
     let _ = std::fs::remove_file(&path);
-    let (status, text, peak) = out?;
-    note_peak(peak);
-    note_live(0);
+    let (status, text, _) = out?;
     match status {
         None => {
             return Err(std::io::Error::other(format!(
@@ -356,41 +349,7 @@ pub fn table(output: &str) -> Result<BTreeMap<String, Vec<f64>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Eight threads contend for a limit of 2: the number of holders seen at
-    /// once never passes 2, and every thread gets its turn.
-    #[test]
-    fn limit_admits_at_most_max_holders() {
-        use std::sync::atomic::AtomicUsize;
-        static LIMIT: Limit = Limit::new(2);
-        static NOW: AtomicUsize = AtomicUsize::new(0);
-        static PEAK: AtomicUsize = AtomicUsize::new(0);
-        static DONE: AtomicUsize = AtomicUsize::new(0);
-        let threads: Vec<_> = (0..8)
-            .map(|_| {
-                std::thread::spawn(recant_meter::carry(|| {
-                    for _ in 0..50 {
-                        let _slot = LIMIT.acquire();
-                        let n = NOW.fetch_add(1, Ordering::SeqCst) + 1;
-                        PEAK.fetch_max(n, Ordering::SeqCst);
-                        std::thread::yield_now();
-                        NOW.fetch_sub(1, Ordering::SeqCst);
-                    }
-                    DONE.fetch_add(1, Ordering::SeqCst);
-                }))
-            })
-            .collect();
-        for t in threads {
-            t.join().expect("thread");
-        }
-        assert_eq!(DONE.load(Ordering::SeqCst), 8);
-        assert!(
-            PEAK.load(Ordering::SeqCst) <= 2,
-            "peak {}",
-            PEAK.load(Ordering::SeqCst)
-        );
-        assert!(PEAK.load(Ordering::SeqCst) >= 1);
-    }
+    use crate::s2lal_tran::NGSPICE_THREADS;
 
     /// A process past its limit is killed and reported as such; one within
     /// it returns its status and output.
@@ -423,31 +382,18 @@ mod tests {
         assert!(p.is_err() && WALL.with(Cell::get).is_none());
     }
 
-    /// Deterministic: with every slot held, no further slot is free; one
-    /// release frees exactly one; the runner's limit is MAX_PARALLEL.
-    #[test]
-    fn full_limit_refuses_until_a_release() {
-        let l = Limit::new(2);
-        let (a, b) = (l.acquire(), l.try_acquire().expect("second slot"));
-        assert!(l.try_acquire().is_none());
-        drop(a);
-        let c = l.try_acquire().expect("freed slot");
-        assert!(l.try_acquire().is_none());
-        drop((b, c));
-        assert_eq!(NGSPICE.max, MAX_PARALLEL);
-    }
-
-    /// A run admitted by its caller takes no shared slot, on its thread
+    /// A run admitted by its caller is not admitted again, on its thread
     /// only, until return or a panic.
     #[test]
-    fn an_admitted_run_takes_no_shared_slot() {
-        assert!(slot().is_some());
+    fn an_admitted_run_is_not_admitted_again() {
+        let own = || OWN.with(Cell::get);
+        assert!(!own());
         let live = Arc::new(AtomicU64::new(0));
         let ((), peak) = admitted(live.clone(), || {
-            assert!(slot().is_none());
+            assert!(own());
             note_live(5);
-            let other = std::thread::spawn(recant_meter::carry(|| slot().is_some()));
-            assert!(other.join().expect("thread"));
+            let other = std::thread::spawn(recant_meter::carry(own));
+            assert!(!other.join().expect("thread"));
         });
         assert_eq!(peak, 0, "no run, no peak");
         assert_eq!(
@@ -457,9 +403,39 @@ mod tests {
         );
         note_live(7);
         assert_eq!(live.load(Ordering::SeqCst), 5, "nothing noted outside");
-        assert!(slot().is_some());
+        assert!(!own());
         assert!(std::panic::catch_unwind(|| admitted(Arc::default(), || panic!("x"))).is_err());
-        assert!(slot().is_some());
+        assert!(!own());
+    }
+
+    /// A run outside the bank waits for the process's budget, by the
+    /// estimate its caller gives, and its peak is recorded: with every
+    /// thread of the budget held, a run (of `true`, standing in for
+    /// ngspice) does not start; released, it runs, and the audit counts
+    /// it with its estimate.
+    #[test]
+    fn a_run_waits_for_the_budget_and_is_recorded() {
+        let cores = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .max(NGSPICE_THREADS);
+        let held: Vec<_> = (0..cores / NGSPICE_THREADS)
+            .map(|_| BUDGET.admit(1))
+            .collect();
+        let done = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            let r = s.spawn(recant_meter::carry(|| {
+                let out = sized(3 << 20, || run("true".as_ref(), "lib".as_ref(), "* deck\n"));
+                done.store(1, Ordering::SeqCst);
+                out
+            }));
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(done.load(Ordering::SeqCst), 0, "ran past a full budget");
+            drop(held);
+            r.join().expect("run").expect("true runs");
+        });
+        let (made, bad) = audit();
+        assert!(made >= 1 && bad.is_empty(), "{made} {bad:?}");
+        assert!(BUDGET.peaks().iter().any(|p| p.estimate == 3 << 20));
     }
 
     /// The peak memory of a waited child is the sum of its own high-water
@@ -480,15 +456,6 @@ mod tests {
         let (status, _, peak) = wait(c, None).expect("wait");
         assert!(status.is_some_and(|s| s.success()));
         assert!((128 << 20..1 << 30).contains(&peak), "peak {peak}");
-    }
-
-    /// A limit of 0 is treated as 1, so it can never deadlock.
-    #[test]
-    fn zero_limit_still_admits_one() {
-        let l = Limit::new(0);
-        let s = l.acquire();
-        drop(s);
-        let _again = l.acquire();
     }
 
     #[test]

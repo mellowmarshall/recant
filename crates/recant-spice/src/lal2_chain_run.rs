@@ -31,6 +31,7 @@ use crate::deck::Tools;
 use crate::devices::Pair;
 use crate::energy::{self, Flow, Table};
 use crate::lal2_chain::{Built, Chain, Kind, Wiring, load_out, wire};
+use crate::ngspice;
 use crate::s2lal_bench::{STEPS_PER_RAMP, SWING_TOL, TRACK_TOL};
 use crate::s2lal_checks::{self, TRACK_SAMPLES};
 use crate::s2lal_tran::{col, source_flow, transient};
@@ -278,8 +279,15 @@ fn centres(t: &Timing, level: isize) -> [f64; 2] {
     ]
 }
 
+/// A chain run's peak memory per simulated cycle, bytes: ngspice keeps
+/// every node's vector. The bank's block deck, this deck on the prefix
+/// slice, peaked at 253–254 MiB over 17 cycles (15.0 MiB per cycle;
+/// MSIGaming, issue #326); 17 MiB is 13% over.
+pub const CHAIN_CYCLE: u64 = 17 << 20;
+
 /// Run `body` (built by [`deck`], possibly edited) and check it against
-/// `chain`.
+/// `chain`, admitted by the larger of [`crate::ngspice::RUN`] and
+/// [`CHAIN_CYCLE`] per cycle.
 pub fn run_deck(
     tools: &Tools,
     pair: &Pair,
@@ -292,16 +300,11 @@ pub fn run_deck(
     let tstop = cycles as f64 * t.cycle();
     let built = chain.build(pair, wiring);
     let title = format!("2LAL chain at {} V, ramp {:e} s", t.vdd, t.ramp);
-    let tab = transient(
-        tools,
-        &title,
-        temp,
-        t.vdd,
-        body,
-        tstop,
-        tmax(t),
-        &vectors(chain, t, &built.taps),
-    )?;
+    let v = vectors(chain, t, &built.taps);
+    let bytes = ngspice::RUN.max(cycles as u64 * CHAIN_CYCLE);
+    let tab = ngspice::sized(bytes, || {
+        transient(tools, &title, temp, t.vdd, body, tstop, tmax(t), &v)
+    })?;
     s2lal_checks::rails(&tab, t, cycles)?;
     check(&tab, t, chain, &built)
 }

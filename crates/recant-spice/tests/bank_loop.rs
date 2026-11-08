@@ -11,10 +11,10 @@ use recant_spice::bank::Design;
 use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_cosim_run::{COSIM_WAVES, Eta, measure};
-use recant_spice::bank_cosim_sched as sched;
 use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
 use recant_spice::bank_loop::GAINS;
 use recant_spice::bank_loop_run::{self as lr, Looped, estimate_error};
+use recant_spice::ngspice_budget as budget;
 
 /// The run store (shared with tests/bank_cosim.rs).
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
@@ -163,14 +163,14 @@ fn run(runs: &[(Pattern, usize)]) -> (Design, Vec<Looped>) {
     let opened = [Pattern::Zeros, Pattern::Random];
     let cosims: Vec<(Pattern, bool)> = opened.iter().map(|&p| (p, false)).collect();
     // the runs this test makes (the other test in this process makes its own)
-    let ledger = sched::Ledger::default();
+    let ledger = budget::Ledger::default();
     let (looped, open) = std::thread::scope(|s| {
         let open = s.spawn(recant_meter::carry(|| {
-            sched::recording(&ledger, || {
+            budget::recording(&ledger, || {
                 measure(&asap7::tools_dir(), STORE.as_ref(), 0, &cosims, COSIM_WAVES)
             })
         }));
-        let (blocks, looped) = sched::recording(&ledger, || {
+        let (blocks, looped) = budget::recording(&ledger, || {
             let blocks = cx.blocks(STORE.as_ref()).unwrap();
             let looped = lr::measure(&cx, STORE.as_ref(), &blocks, runs, GAINS);
             (blocks, looped)
@@ -208,7 +208,7 @@ fn run(runs: &[(Pattern, usize)]) -> (Design, Vec<Looped>) {
     // every run this test made stays within the peak memory it was
     // admitted by, and above half of it (else the measurement, or the
     // estimate, is off)
-    let (peaks, bad) = sched::check(&ledger);
+    let (peaks, bad) = budget::check(&ledger);
     for p in peaks {
         let mib = |b: u64| b as f64 / (1 << 20) as f64;
         eprintln!(

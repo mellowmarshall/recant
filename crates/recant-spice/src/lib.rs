@@ -135,6 +135,7 @@ pub mod lal2_wire_report;
 pub mod lal2_wire_run;
 pub mod liberty;
 pub mod ngspice;
+pub mod ngspice_budget;
 pub mod pex;
 pub mod pex_tg;
 pub mod presets;

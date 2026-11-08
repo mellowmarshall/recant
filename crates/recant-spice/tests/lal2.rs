@@ -9,8 +9,8 @@
 //! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
 //! default in `config/tools-dir`). Run with
 //! `cargo test --release -p recant-spice --test lal2 -- --ignored --nocapture`;
-//! `ngspice::run` admits at most `ngspice::MAX_PARALLEL` simulator
-//! processes at a time.
+//! `ngspice::run` admits each simulator process by the process's memory
+//! and thread budget (`ngspice_budget`).
 
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::{Shape, Timing};
@@ -64,18 +64,21 @@ fn functional(flavor: Flavor, vdd: f64) {
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn lal2_functional_lvt_0v5() {
     functional(Flavor::Lvt, 0.5);
+    budget_kept();
 }
 
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn lal2_functional_lvt_0v7() {
     functional(Flavor::Lvt, 0.7);
+    budget_kept();
 }
 
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools (scripts/spice/setup.sh)"]
 fn lal2_functional_slvt_0v7() {
     functional(Flavor::Slvt, 0.7);
+    budget_kept();
 }
 
 /// (b) The harness with the harmonic clocks reproduces the closed-form
@@ -110,6 +113,7 @@ fn harmonic_harness_matches_the_rc_closed_form() {
             assert!(err.abs() < 5e-4, "{err}");
         }
     }
+    budget_kept();
 }
 
 /// (c) Energy conservation under the harmonic clocks (N = 7), for both
@@ -146,6 +150,7 @@ fn energy_is_conserved_with_harmonic_clocks() {
             assert!(o.functional(), "{}", o.worst);
         }
     }
+    budget_kept();
 }
 
 /// (d) The 2LAL pass PMOS (gated by the other symbol's wire) is what lifts
@@ -181,4 +186,12 @@ fn lal2_pass_pmos_gives_the_full_swing() {
         full.swing_error, o.swing_error, o.worst
     );
     assert!(!o.functional() && o.swing_error > 0.1);
+    budget_kept();
+}
+
+/// Every ngspice run of the process so far was admitted by its budget and
+/// stayed within its estimate (issue #330).
+fn budget_kept() {
+    let (made, bad) = recant_spice::ngspice::audit();
+    assert!(made > 0 && bad.is_empty(), "{made} runs: {bad:?}");
 }

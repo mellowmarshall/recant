@@ -5,8 +5,9 @@
 //! Needs the tools fetched by `scripts/spice/setup.sh` (set `RECANT_TOOLS`,
 //! default in `config/tools-dir`). Run with
 //! `cargo test --release -p recant-spice --test breakeven -- --ignored --nocapture`;
-//! no test-thread flag is needed, because `ngspice::run` itself admits at
-//! most `ngspice::MAX_PARALLEL` simulator processes at a time.
+//! no test-thread flag is needed, because `ngspice::run` itself admits
+//! each simulator process by the process's memory and thread budget
+//! (`ngspice_budget`).
 
 use recant_spice::asap7;
 use recant_spice::breakeven::Tank;

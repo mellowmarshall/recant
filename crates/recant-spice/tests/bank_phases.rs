@@ -12,10 +12,10 @@ use recant_spice::bank::C_REF;
 use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_jobs::{Ctx, block_of};
 use recant_spice::bank_cosim_run::{self as run, COSIM_WAVES, Eta, clock_ratio, per_cycle_c};
-use recant_spice::bank_cosim_sched as sched;
 use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
 use recant_spice::bank_phases::{self as ph, Drivers, Eight};
 use recant_spice::clocks::TICKS;
+use recant_spice::ngspice_budget as budget;
 
 /// The run store (shared with tests/bank_cosim.rs).
 const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
@@ -145,14 +145,14 @@ fn eight_banked_phases_carry_the_real_block() {
         .map(|i| Ctx::new(&asap7::tools_dir(), STORE.as_ref(), i).unwrap())
         .collect();
     // both picks at once: their runs share the co-simulation's ngspice pool
-    let ledger = sched::Ledger::default();
+    let ledger = budget::Ledger::default();
     let measured: Vec<_> = std::thread::scope(|s| {
         let hs: Vec<_> = picks
             .iter()
             .map(|cx| {
                 let ledger = &ledger;
                 s.spawn(recant_meter::carry(move || {
-                    sched::recording(ledger, || {
+                    budget::recording(ledger, || {
                         let blocks = cx.blocks(STORE.as_ref())?;
                         let patterns = [Pattern::Random, Pattern::Zeros];
                         let runs =
@@ -256,7 +256,7 @@ fn eight_banked_phases_carry_the_real_block() {
     // every run this test made stays within the peak memory it was
     // admitted by, and above half of it (else the measurement, or the
     // estimate, is off)
-    let (peaks, bad) = sched::check(&ledger);
+    let (peaks, bad) = budget::check(&ledger);
     for p in peaks {
         let mib = |b: u64| b as f64 / (1 << 20) as f64;
         eprintln!(

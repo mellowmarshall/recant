@@ -18,11 +18,9 @@
 //! estimate is 11–16% over its measured peak. The real-tool bank tests
 //! measure every run they make ([`check`]) and fail one outside its estimate.
 //!
-//! A run is admitted while the estimates of the runs it joins stay within
-//! the budget ([`limit`]: [`MEMORY`], and what the host has available less
-//! [`RESERVE`]) and their threads within the host's cores (each run holds
-//! [`crate::s2lal_tran::NGSPICE_THREADS`]); a run larger than the budget
-//! runs alone.
+//! A run is admitted by the process's ngspice budget
+//! ([`crate::ngspice_budget`]: memory and threads, shared with every
+//! other ngspice run).
 //!
 //! **Speed-up** (MSIGaming, the real-tool tests on an empty store, other
 //! agents' load 5–19; wall time, for information only):
@@ -41,32 +39,11 @@ use crate::bank_cosim_wire as wire;
 use crate::energy::Table;
 use crate::lal2_chain_run::Outcome;
 use crate::ngspice;
-use crate::s2lal_tran::NGSPICE_THREADS;
-use std::cell::RefCell;
+use crate::ngspice_budget::{self as nb, BUDGET, Budget, Gate, Ledger, Peak};
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
 
 const MIB: u64 = 1 << 20;
-
-/// The most memory the co-simulation runs of one process may hold at
-/// once by their estimates, bytes. It is 6 GiB so that three closed-loop
-/// runs of 20 waves fit (3 × 1974 MiB estimated). Their measured peaks are
-/// 3 × 1777 MiB = 5.2 GiB; the rest of MSIGaming used 2.4–2.6 GiB during the
-/// #326 runs, so the host stays near the 8 GB it may use. Outside this
-/// budget, the test process holds the decoded waveforms of the runs it
-/// analyses: 0.9–2.25 GiB in the re-review's `bank_loop` run. The budget
-/// sees that through `MemAvailable` ([`limit`]).
-pub const MEMORY: u64 = 6144 * MIB;
-
-/// The memory an admission leaves available, bytes: the budget is at most
-/// `/proc/meminfo`'s `MemAvailable` less this. It covers what grows after
-/// an admission without being counted in it: the test process's decoded
-/// waveforms (up to 2.25 GiB, arriving as runs end) and other agents'
-/// growth until the next admission. What remains is left to the kernel's
-/// page cache, so that nothing swaps.
-pub const RESERVE: u64 = 2048 * MIB;
 
 /// A block run's peak per simulated cycle, bytes (measured 15.0 MiB).
 pub const BLOCK_CYCLE: u64 = 17 * MIB;
@@ -90,19 +67,8 @@ pub(crate) struct Job<'a> {
     pub(crate) run: Box<dyn FnOnce() -> Result<(Outcome, Table), String> + Send + 'a>,
 }
 
-/// A run made, its measured peak memory and its estimate (bytes).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Peak {
-    /// The store key.
-    pub key: String,
-    /// The peak, sampled from ngspice's `VmHWM`.
-    pub measured: u64,
-    /// The estimate it was admitted by.
-    pub estimate: u64,
-}
-
 /// The process's scheduler.
-static SCHED: Sched = Sched::new(host_cores, mem_available, wire::save);
+static SCHED: Sched = Sched::new(&BUDGET, wire::save);
 
 /// Run `jobs` through the run store `dir` with the process's scheduler
 /// ([`Sched::through`]).
@@ -110,155 +76,27 @@ pub(crate) fn through(dir: &Path, jobs: Vec<Job<'_>>) -> Result<Vec<(Outcome, Ta
     SCHED.through(dir, jobs)
 }
 
-/// The keys of the runs a test made itself: not read from the store, not
-/// waited for while another thread made them. Shared by the threads of
-/// one test ([`recording`]).
-#[derive(Debug, Clone, Default)]
-pub struct Ledger(Arc<Mutex<Vec<String>>>);
-
-impl Ledger {
-    fn keys(&self) -> Vec<String> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    fn add(&self, key: &str) {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(key.to_string());
-    }
-}
-
-thread_local! {
-    static LEDGER: RefCell<Option<Ledger>> = const { RefCell::new(None) };
-}
-
-/// Run `f` with every run that a scheduler call on this thread makes
-/// written into `ledger` (as it starts). A test passes its ledger to each
-/// thread it spawns.
-pub fn recording<R>(ledger: &Ledger, f: impl FnOnce() -> R) -> R {
-    // restores the previous ledger also if `f` panics
-    struct Restore(Option<Ledger>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            LEDGER.with(|l| *l.borrow_mut() = self.0.take());
-        }
-    }
-    let _restore = Restore(LEDGER.with(|l| l.borrow_mut().replace(ledger.clone())));
-    f()
-}
-
-/// The runs of `ledger` with their measured peaks, and what is wrong with
-/// them: a run without a recorded peak, or a peak above its estimate or
-/// below half of it (a measurement that failed, or an estimate far off).
-/// Only the ledger's own runs count, so another test's runs still going in
-/// the same process do not.
-pub fn check(ledger: &Ledger) -> (Vec<Peak>, Vec<String>) {
-    SCHED.check(ledger)
-}
-
-/// What the admitted runs hold: estimated bytes, threads.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Held {
-    bytes: u64,
-    threads: usize,
-}
-
-/// What a scheduler's run threads share: the keys being made, the budget
-/// held, each held run's memory in use now, the memory available when the
-/// first held run was admitted, the threads waiting, the peaks of the
-/// runs made. It holds no run's result, so no work escapes a test's
-/// account (as [`crate::ngspice`]'s slots).
-struct State {
+/// What a scheduler's run threads share: the keys being made and the
+/// threads waiting for one.
+struct Claims {
     making: BTreeSet<String>,
-    held: Held,
-    live: Vec<Arc<AtomicU64>>,
-    since: u64,
     waiting: usize,
-    peaks: Vec<Peak>,
 }
 
-/// The [`State`] and its change.
-struct Gate {
-    state: Mutex<State>,
-    changed: Condvar,
-}
-
-impl Gate {
-    /// Wait until `ready` holds of the state, then change it by `f`.
-    fn when<R>(&self, ready: impl Fn(&State) -> bool, f: impl FnOnce(&mut State) -> R) -> R {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        while !ready(&s) {
-            s.waiting += 1;
-            s = self.changed.wait(s).unwrap_or_else(|e| e.into_inner());
-            s.waiting -= 1;
-        }
-        f(&mut s)
-    }
-
-    /// Change the state by `f`, and wake every waiter.
-    fn change(&self, f: impl FnOnce(&mut State)) {
-        f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()));
-        self.changed.notify_all();
-    }
-}
-
-/// A scheduler: its shared state, and what it reads of the host (cores,
-/// available memory) and how it stores a run (passed in, so a test owns
-/// its budget and can slow its store).
-pub(crate) struct Sched {
-    gate: Gate,
-    cores: fn() -> usize,
-    available: fn() -> Option<u64>,
+/// A scheduler: its claims, the budget it admits runs by and how it
+/// stores a run (passed in, so a test owns its budget and can slow its
+/// store).
+pub(crate) struct Sched<'b> {
+    gate: Gate<Claims>,
+    budget: &'b Budget,
     save: fn(&Path, &[u8]) -> Result<(), String>,
-}
-
-/// The host's threads, at least one run's.
-fn host_cores() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .max(NGSPICE_THREADS)
-}
-
-/// `MemAvailable` of `/proc/meminfo`, bytes (`None` where there is none).
-fn mem_available() -> Option<u64> {
-    let s = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let kb = s.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
-    Some(
-        kb.trim()
-            .trim_end_matches("kB")
-            .trim()
-            .parse::<u64>()
-            .ok()?
-            * 1024,
-    )
-}
-
-/// The memory budget, bytes: [`MEMORY`], and at most [`RESERVE`] less
-/// than both what was available when the first held run was admitted
-/// (`since`) and what is available `now` plus what the held runs use now
-/// (`live`, their `VmRSS`). The held runs' own growth then moves `now` and
-/// `live` alike and is not counted twice; anything else that takes memory
-/// meanwhile (other processes, the test's own waveforms) lowers the
-/// budget at once.
-pub fn limit(now: u64, since: u64, live: u64) -> u64 {
-    MEMORY
-        .min(since.saturating_sub(RESERVE))
-        .min((now + live).saturating_sub(RESERVE))
-}
-
-/// Whether a run of estimated peak `bytes` may join `held` within the
-/// memory budget `budget` on a host of `cores`: nothing held, or both
-/// budgets kept.
-fn fits(held: Held, bytes: u64, cores: usize, budget: u64) -> bool {
-    held.threads == 0 || (held.bytes + bytes <= budget && held.threads + NGSPICE_THREADS <= cores)
 }
 
 /// A key claimed by a run thread: released when dropped, so a waiting
 /// thread wakes only after [`Claim::store`] has saved (or the run failed
 /// or panicked).
 struct Claim<'a> {
-    sched: &'a Sched,
+    sched: &'a Sched<'a>,
     key: &'a str,
 }
 
@@ -277,49 +115,19 @@ impl Drop for Claim<'_> {
     }
 }
 
-/// An admitted run's share of the budget and its memory in use now,
-/// returned when dropped.
-struct Share<'a> {
-    sched: &'a Sched,
-    bytes: u64,
-    live: Arc<AtomicU64>,
-}
-
-impl Drop for Share<'_> {
-    fn drop(&mut self) {
-        self.sched.gate.change(|s| {
-            s.held.bytes -= self.bytes;
-            s.held.threads -= NGSPICE_THREADS;
-            s.live.retain(|l| !Arc::ptr_eq(l, &self.live));
-        });
-    }
-}
-
-impl Sched {
-    /// A scheduler with nothing held, reading the host's threads and
-    /// available memory by `cores` and `available`, storing by `save`.
+impl<'b> Sched<'b> {
+    /// A scheduler with nothing claimed, admitting by `budget`, storing by
+    /// `save`.
     pub(crate) const fn new(
-        cores: fn() -> usize,
-        available: fn() -> Option<u64>,
+        budget: &'b Budget,
         save: fn(&Path, &[u8]) -> Result<(), String>,
-    ) -> Sched {
+    ) -> Sched<'b> {
         Sched {
-            gate: Gate {
-                state: Mutex::new(State {
-                    making: BTreeSet::new(),
-                    held: Held {
-                        bytes: 0,
-                        threads: 0,
-                    },
-                    live: Vec::new(),
-                    since: 0,
-                    waiting: 0,
-                    peaks: Vec::new(),
-                }),
-                changed: Condvar::new(),
-            },
-            cores,
-            available,
+            gate: Gate::new(Claims {
+                making: BTreeSet::new(),
+                waiting: 0,
+            }),
+            budget,
             save,
         }
     }
@@ -335,7 +143,7 @@ impl Sched {
         dir: &Path,
         jobs: Vec<Job<'_>>,
     ) -> Result<Vec<(Outcome, Table)>, String> {
-        let ledger = LEDGER.with(|l| l.borrow().clone());
+        let ledger = nb::ledger();
         let ledger = ledger.as_ref();
         let done: Vec<Result<(Outcome, Table), String>> = std::thread::scope(|s| {
             let hs: Vec<_> = jobs
@@ -347,39 +155,6 @@ impl Sched {
                 .collect()
         });
         done.into_iter().collect()
-    }
-
-    /// Every run made, with its measured peak (0 where it could not be
-    /// measured).
-    fn peaks(&self) -> Vec<Peak> {
-        self.gate.when(|_| true, |s| s.peaks.clone())
-    }
-
-    /// [`check`] on this scheduler.
-    fn check(&self, ledger: &Ledger) -> (Vec<Peak>, Vec<String>) {
-        let keys = ledger.keys();
-        let mine: Vec<Peak> = self
-            .peaks()
-            .into_iter()
-            .filter(|p| keys.contains(&p.key))
-            .collect();
-        let mut bad = Vec::new();
-        if mine.len() != keys.len() {
-            bad.push(format!(
-                "{} runs made, {} peaks recorded",
-                keys.len(),
-                mine.len()
-            ));
-        }
-        for p in &mine {
-            if p.measured > p.estimate || 2 * p.measured < p.estimate {
-                bad.push(format!(
-                    "{}: peak {} bytes outside its estimate {}",
-                    p.key, p.measured, p.estimate
-                ));
-            }
-        }
-        (mine, bad)
     }
 
     /// Job `j` through the store `dir`: the stored run, or the run made
@@ -396,6 +171,13 @@ impl Sched {
         // is read outside the lock, under the claim
         self.gate.when(
             |s| !s.making.contains(&j.key),
+            |s, w| {
+                if w {
+                    s.waiting += 1;
+                } else {
+                    s.waiting -= 1;
+                }
+            },
             |s| s.making.insert(j.key.clone()),
         );
         let claim = Claim {
@@ -409,7 +191,7 @@ impl Sched {
             return Ok(hit);
         }
         let (made, peak) = {
-            let share = self.admit(j.bytes);
+            let share = self.budget.admit(j.bytes);
             if let Some(l) = ledger {
                 l.add(&j.key);
             }
@@ -422,7 +204,7 @@ impl Sched {
             measured: peak,
             estimate: j.bytes,
         };
-        self.gate.change(|s| s.peaks.push(p));
+        self.budget.record(p);
         let bytes = wire::encode(&o, &tab, &j.cols)?;
         // the whole parsed waveform goes before the stored columns are read
         drop(tab);
@@ -430,42 +212,6 @@ impl Sched {
         // the analysis reads what the store holds, new or stored, so a
         // drive built from it (and the deck it goes into) is the same
         wire::decode(&bytes, &j.names).ok_or_else(|| format!("{}: unreadable", path.display()))
-    }
-
-    /// The memory budget for the state `s`, available memory read now.
-    fn budget(&self, s: &State) -> u64 {
-        match (self.available)() {
-            None => MEMORY,
-            Some(now) if s.held.threads == 0 => limit(now, now, 0),
-            Some(now) => limit(
-                now,
-                s.since,
-                s.live.iter().map(|l| l.load(Ordering::SeqCst)).sum(),
-            ),
-        }
-    }
-
-    /// Wait until a run of estimated peak `bytes` fits, and take its share.
-    fn admit(&self, bytes: u64) -> Share<'_> {
-        let cores = (self.cores)();
-        let live = self.gate.when(
-            |s| fits(s.held, bytes, cores, self.budget(s)),
-            |s| {
-                if s.held.threads == 0 {
-                    s.since = (self.available)().unwrap_or(MEMORY + RESERVE);
-                }
-                s.held.bytes += bytes;
-                s.held.threads += NGSPICE_THREADS;
-                let live = Arc::new(AtomicU64::new(0));
-                s.live.push(live.clone());
-                live
-            },
-        );
-        Share {
-            sched: self,
-            bytes,
-            live,
-        }
     }
 }
 
@@ -485,8 +231,25 @@ mod tests {
     use super::*;
     use crate::energy::Flow;
     use crate::lal2_chain_run::{CycleEnergy, Unit};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::ngspice_budget::{MEMORY, RESERVE, recording};
+    use crate::s2lal_tran::NGSPICE_THREADS;
+    use std::sync::Condvar;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
+
+    const MIB: u64 = 1 << 20;
+
+    /// A scheduler of its own budget on a host of `cores` threads and
+    /// `available` memory, storing by `save` (the budget lives as long as
+    /// the test process).
+    fn sched_on(
+        cores: fn() -> usize,
+        available: fn() -> Option<u64>,
+        save: fn(&Path, &[u8]) -> Result<(), String>,
+    ) -> Sched<'static> {
+        Sched::new(Box::leak(Box::new(Budget::new(cores, available))), save)
+    }
 
     /// Removed on drop, so a failed test leaves nothing behind.
     struct Dir(std::path::PathBuf);
@@ -619,7 +382,7 @@ mod tests {
     #[test]
     fn every_run_comes_back_in_place_all_at_once() {
         let d = dir("through");
-        let sched = Sched::new(six_runs, no_meminfo, wire::save);
+        let sched = sched_on(six_runs, no_meminfo, wire::save);
         let seen = Seen::default();
         let all = 6;
         let key = |n: usize| format!("run-{n}");
@@ -662,7 +425,7 @@ mod tests {
     #[test]
     fn runs_past_the_memory_budget_wait() {
         let d = dir("through-mem");
-        let sched = Sched::new(six_runs, no_meminfo, wire::save);
+        let sched = sched_on(six_runs, no_meminfo, wire::save);
         let seen = Seen::default();
         // each waits for a second that does not come in, until its deadline
         let jobs = (0..2)
@@ -677,17 +440,9 @@ mod tests {
     /// run one at a time; without `/proc/meminfo`, together.
     #[test]
     fn the_budget_follows_available_memory() {
-        let (m, r) = (MEMORY, RESERVE);
-        assert_eq!(limit(m + r + 1, m + r + 1, 0), m);
-        assert_eq!(limit(m / 2 + r, m + r, 0), m / 2);
-        assert_eq!(limit(m + r, m / 2 + r, 0), m / 2);
-        // what the held runs use now counts back in: their own use is not
-        // counted twice
-        assert_eq!(limit(m / 4 + r, m + r, m / 2), m / 4 + m / 2);
-        assert_eq!(limit(0, 0, 0), 0);
         for (free, alone) in [(half_free as fn() -> Option<u64>, 1), (no_meminfo, 2)] {
             let d = dir(&format!("through-free-{alone}"));
-            let sched = Sched::new(six_runs, free, wire::save);
+            let sched = sched_on(six_runs, free, wire::save);
             let seen = Seen::default();
             let jobs = (0..2)
                 .map(|n| job(&format!("run-{n}"), n, MEMORY / 3, (2, 500), &seen))
@@ -703,7 +458,7 @@ mod tests {
     #[test]
     fn a_waiting_reader_finds_the_run_stored() {
         let d = dir("through-race");
-        let sched = Sched::new(six_runs, no_meminfo, slow_save);
+        let sched = sched_on(six_runs, no_meminfo, slow_save);
         let made = AtomicUsize::new(0);
         let (sched, made) = (&sched, &made);
         // whichever claims the key first makes it, once the other waits
@@ -711,7 +466,7 @@ mod tests {
             job_with("run", MIB, move || {
                 made.fetch_add(1, Ordering::SeqCst);
                 let end = Instant::now() + Duration::from_secs(5);
-                while sched.gate.when(|_| true, |s| s.waiting) == 0 && Instant::now() < end {
+                while sched.gate.read(|s| s.waiting) == 0 && Instant::now() < end {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 Ok(result(7))
@@ -766,7 +521,7 @@ mod tests {
     ) -> bool {
         host.free.store(MEMORY + RESERVE, Ordering::SeqCst);
         let d = dir(&format!("through-live-{uses}-{others}"));
-        let sched = Sched::new(six_runs, free, wire::save);
+        let sched = sched_on(six_runs, free, wire::save);
         let first = job_with("first", MEMORY / 2, move || {
             host.first.store(1, Ordering::SeqCst);
             ngspice::note_live(uses);
@@ -826,7 +581,7 @@ mod tests {
     #[test]
     fn each_test_checks_only_its_own_runs() {
         let d = dir("through-ledger");
-        let sched = Sched::new(six_runs, no_meminfo, wire::save);
+        let sched = sched_on(six_runs, no_meminfo, wire::save);
         let (started, going, done) = (
             AtomicUsize::new(0),
             AtomicUsize::new(0),
@@ -860,8 +615,8 @@ mod tests {
             recording(&mine, || sched.through(&d.0, vec![quick])).expect("mine");
             // the other test's run is still going
             assert_eq!(started.load(Ordering::SeqCst), 2);
-            assert_eq!(sched.peaks().len(), 1, "a global count fails here");
-            let (peaks, bad) = sched.check(&mine);
+            assert_eq!(sched.budget.peaks().len(), 1, "a global count fails here");
+            let (peaks, bad) = sched.budget.check(&mine);
             assert!(bad.is_empty(), "{bad:?}");
             assert_eq!(
                 peaks.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(),
@@ -870,16 +625,19 @@ mod tests {
             done.store(1, Ordering::SeqCst);
             other.join().expect("theirs").expect("theirs");
         });
-        assert!(sched.check(&theirs).1.is_empty());
+        assert!(sched.budget.check(&theirs).1.is_empty());
         // read from the store: not this test's run
         let again = Ledger::default();
         let hit = job_with("mine", 2 * MIB, || Err("ran again".into()));
         recording(&again, || sched.through(&d.0, vec![hit])).expect("stored");
-        assert_eq!(sched.check(&again), (vec![], vec![]));
+        assert_eq!(sched.budget.check(&again), (vec![], vec![]));
         // a run with no peak recorded, and peaks outside the estimate
         let lost = Ledger::default();
         lost.add("lost");
-        assert_eq!(sched.check(&lost).1, ["1 runs made, 0 peaks recorded"]);
+        assert_eq!(
+            sched.budget.check(&lost).1,
+            ["1 runs made, 0 peaks recorded"]
+        );
         let (low, high) = (Ledger::default(), Ledger::default());
         for (l, key, peak) in [(&low, "low", MIB / 2), (&high, "high", 3 * MIB)] {
             let j = job_with(key, 2 * MIB, move || {
@@ -887,7 +645,7 @@ mod tests {
                 Ok(result(3))
             });
             recording(l, || sched.through(&d.0, vec![j])).expect(key);
-            assert_eq!(sched.check(l).1.len(), 1, "{key}");
+            assert_eq!(sched.budget.check(l).1.len(), 1, "{key}");
         }
     }
 
@@ -895,7 +653,7 @@ mod tests {
     #[test]
     fn a_failed_run_fails_the_call_and_the_rest_are_stored() {
         let d = dir("through-err");
-        let sched = Sched::new(six_runs, no_meminfo, wire::save);
+        let sched = sched_on(six_runs, no_meminfo, wire::save);
         let seen = Seen::default();
         let bad = job_with("bad", MIB, || Err("no".into()));
         let r = sched.through(&d.0, vec![bad, job("good", 1, MIB, (1, 0), &seen)]);
@@ -903,19 +661,9 @@ mod tests {
         assert!(d.0.join("good.bin").is_file());
     }
 
-    /// The admission rule: memory and threads both kept, or nothing held;
-    /// the estimates are at least 10% over the measured peaks.
+    /// The estimates are at least 10% over the measured peaks.
     #[test]
-    fn admission_keeps_both_budgets() {
-        let t = NGSPICE_THREADS;
-        let held = |bytes, threads| Held { bytes, threads };
-        let m = MEMORY;
-        assert!(fits(held(0, 0), 2 * m, 4 * t, m));
-        assert!(fits(held(m - MIB, t), MIB, 4 * t, m));
-        assert!(!fits(held(m - MIB, t), 2 * MIB, 4 * t, m));
-        assert!(!fits(held(MIB, t), MIB, 4 * t, MIB));
-        assert!(fits(held(MIB, 3 * t), MIB, 4 * t, m));
-        assert!(!fits(held(MIB, 4 * t), MIB, 4 * t, m));
+    fn the_estimates_cover_the_measured_peaks() {
         // measured peaks, KiB (module notes), with 10%
         let kib = |k: u64| k * 1024 * 11 / 10;
         assert!(block_peak(17) >= kib(260_564));

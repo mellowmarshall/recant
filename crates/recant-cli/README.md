@@ -71,7 +71,7 @@ the synopsis, the flags with their defaults and the exit codes
   `src/analyze_json.rs` the `--json` schema. Every figure carries its
   parameter set's label; `--lift` needs `--cmos-ops`. `--opt` needs
   `--lift` (`src/profile_opt.rs`); an optimized program's sites name no
-  line.
+  line (`site (no line)`).
 
 With `--opt`, `mir`, `build`, `run` and `profile` first optimize the program
 (`src/certify.rs`, over `recant_opt::pipeline`): the e-graph pass
@@ -156,9 +156,11 @@ error; a closed stderr loses the message, never the exit code.
 - `lifted_opt.rs`: `--lift --opt` (#344): without Z3, the label and the
   dropped halves on `crc32_step` (52 PISA-T steps as lifted, 17
   optimized), a program with no rewrite run as lifted, `analyze --opt`
-  with `--lift` only; `#[ignore]`d (needs Z3), every lifted run of #52's
-  tiers before and after, with the regions kept, their methods and each
-  `lift` verdict, the table printed and its summary pinned.
+  with `--lift` only, and the module that runs under each verdict;
+  `#[ignore]`d (needs Z3), a wrong candidate refused and run as lifted,
+  and every lifted run of #52's tiers before and after, with the regions
+  kept, their methods and each `lift` verdict against the solver's own
+  outcome, the table printed and its summary pinned.
 - `usage.rs`: usage errors, the help text and the exit-code table.
 - `tiers.rs`: the workspace's test tiers (scripts/ship/tiers.md), read
   from every crate's sources and from `ci()`: every ignored test is a

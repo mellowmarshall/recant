@@ -29,6 +29,19 @@ fn examples() -> Vec<String> {
     out.into_iter().map(|(_, s)| s).collect()
 }
 
+/// `src` with every comment cut (a comment is `//` to the end of its line,
+/// spec/lang/README.md, Layout; there are no block comments and no
+/// strings), line ends kept: the code the mutants should break. A mutation
+/// inside a comment almost always leaves a program that still parses, so
+/// mutating comments would tie the accepted share to the examples' doc
+/// text (#352).
+fn code_of(src: &str) -> String {
+    src.lines()
+        .map(|l| l.find("//").map_or(l, |at| &l[..at]).trim_end())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// A linear congruential generator (Knuth's MMIX constants).
 struct Lcg(u64);
 
@@ -148,13 +161,15 @@ fn tier2_mutated_examples() {
     let _budget = recant_meter::budget!();
     let mut rng = Lcg(119);
     let (mut accepted, mut total) = (0, 0);
-    for src in examples() {
+    for src in examples().iter().map(|s| code_of(s)) {
         for _ in 0..300 {
             accepted += usize::from(read(&mutate(&src, &mut rng)));
             total += 1;
         }
     }
-    // the mutants are mostly broken, but not all
+    eprintln!("{accepted} of {total} mutants of the examples' code are accepted");
+    // the mutants are mostly broken, but not all: 349 of 7200 parse
+    // (2026-11-08, #352), and comment text in the examples does not move it
     assert!(
         accepted > 0 && accepted < total / 2,
         "{accepted} of {total}"

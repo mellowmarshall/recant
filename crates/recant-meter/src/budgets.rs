@@ -419,7 +419,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
         2,
         &[
             (Unit::Emu, 1_100_000_000),
-            (Unit::Interp, 37_000_000),
+            (Unit::Interp, 47_000_000),
             (Unit::Query, 830_000_000),
             (Unit::Egraph, 7_000_000),
             (Unit::Parse, 17_000_000),

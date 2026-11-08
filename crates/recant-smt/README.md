@@ -2128,11 +2128,20 @@ new queries (backend_memory_stop.rs) spend at most 3,708.
 ## Statements as their effect with memory and park flags (#358)
 
 Slice 7 of #315. In a program that uses the data memory or park flags,
-`backend-sim` and `backend-back-sim` now run every statement's code as
-its effect, its stops included, as they do in a program of words alone;
-the claim rests on the structural check and its lemmas, not on running
-each word. The branch pairs, the call sequences and the entry and exit
-code still run by the encoding (the flow lemmas take every flag live).
+`backend-sim` runs every statement's code as its effect, its stops
+included, as for a program of words alone: the claim rests on the
+structural check and its lemmas, not on running each word.
+`backend-back-sim` does so forward, and backward wherever the span's end
+meets its start's conditions (`Place::clean`); where it does not (r4..r6
+hold fresh words on some backward paths), the span's words run by the
+encoding, which is sound. Counted (`sim_backend::fallbacks`, test
+`every_forward_span_of_a_memory_program_runs_as_its_effect`): 0 forward
+fallbacks over the 13 memory programs, and 36 backward span ends, in
+`array_reverse.rc` (9 at msize 4, 7 at msize 0), `parked_bounds.rc` (9
+and 9) and `burn.rc` (2): park spans and condition code among them.
+Making them effects is #375. The branch pairs, the call sequences and the
+entry and exit code still run by the encoding (the flow lemmas take every
+flag live).
 
 - **The word rules' lemmas with park flags**
   (`backend_rules::parked_lemma`, `backend_rules_park`; name suffix
@@ -2184,7 +2193,14 @@ code still run by the encoding (the flow lemmas take every flag live).
   backward claim allows; a burn's span gives `THorizon` at its `BURN w`.
   A backward run that starts at a stop the effect made inside a span
   starts from the span's start: the words before the stop ran forward
-  without one, none a horizon, so R-STEP gives that machine back.
+  without one, none a horizon, so R-STEP gives that machine back. A
+  burn's span is undone as its effect only when its instance ends it,
+  and an access only when its address does not read its own variable
+  (else its words run by the encoding).
+- **Refused besides:** a line after a park or wake that names its
+  register (`park a` as `PARK r1; XORI r1, 0` stops at the `XORI` where
+  the core runs), and, in a module with park flags, a temporary that is
+  a variable's home (the lemmas take temporaries live).
 - **The state at an `SAssert` stop, words alone.** In a program without
   memory or flags, `backend-sim` now compares it as at every other stop,
   where the R-MIR run's next entry assertion is false: the words at the
@@ -2201,8 +2217,10 @@ code still run by the encoding (the flow lemmas take every flag live).
   with that join's come-from alone.
 
 **Checked** (tests/certs/backend_memory_effect.rs, and #334's tests): all
-13 memory programs prove both simulation forms as effects; every parked
-lemma of the memory programs proves; refuted: the parked lemma of `sub`
+13 memory programs prove both simulation forms (as effects, but the 36
+backward span ends above); every parked lemma of the memory programs
+proves, and so does a two-line rule's (`XORI a, 0; XOR d, a`), whose
+claim without the earlier line's flags is refuted; refuted: the parked lemma of `sub`
 as `NEG d; ADD d, a; NEG d` (its words' lemma proves: the `TPark` comes
 after a write), `park c; a += b + c` without `XORI c, 0` (passes the
 structural check, refuted by `backend-sim` as effects: the stop's machine
@@ -2213,7 +2231,8 @@ b, 2` moved past the join's come-from and the then arm's `ADDI b, 5` made
 the state at the come-from trap differs (refuted by `backend-sim`'s
 words; with the old stop-code-only claim it proves, and the whole-run
 `backend` still proves it).
-Refused by the structural check: an operand check of a variable the
+Refused by the structural check: `park a` as `PARK r1; XORI r1, 0` (the
+words refute it), an operand check of a variable the
 statement does not read, and `x ^= m[a]` with `XORI x, 5` around its
 guarded `MXOR` (the access must find x's own word; the words refute it).
 All of #334's simulation near misses are still refuted and its real

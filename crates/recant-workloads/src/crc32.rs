@@ -60,6 +60,7 @@ pub fn update_byte_table(crc: u32, byte: u8) -> u32 {
 pub fn update_block(mut crc: u32, data: &[u8; 8]) -> u32 {
     // an index loop, not an iterator: rustc then inlines no function that
     // takes a pointer (whose `noalias` scope hints the lifter refuses)
+    #[allow(clippy::needless_range_loop)]
     for i in 0..8 {
         crc = update_byte_table(crc, data[i]);
     }

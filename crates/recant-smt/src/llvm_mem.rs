@@ -145,6 +145,9 @@ impl Memory {
     }
 }
 
+/// An array as read: name, bytes, width (once accessed), a global's bytes.
+type ArrayRead = (String, u32, Option<u32>, Option<Vec<u8>>);
+
 /// The reading of a function's memory, line by line.
 #[derive(Debug, Default)]
 pub(crate) struct Reader<'a> {
@@ -160,7 +163,7 @@ pub(crate) struct Reader<'a> {
     pub(crate) load: Option<Ins>,
     /// Name, bytes, width (once accessed) and a global's bytes of each
     /// array.
-    arrays: Vec<(String, u32, Option<u32>, Option<Vec<u8>>)>,
+    arrays: Vec<ArrayRead>,
     /// Each pointer: array and byte offset.
     ptrs: HashMap<String, (usize, u32)>,
     /// Each load: the word (array, offset), its width and its name.

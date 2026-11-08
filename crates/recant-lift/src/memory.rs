@@ -146,6 +146,10 @@ pub(crate) type Store = (usize, u32, u32, Operand, usize);
 /// The memory of a function, and the input parameters of its words.
 pub(crate) type Read = (Memory, Vec<(String, u32)>);
 
+/// An array as read: its name, bytes, width (once accessed) and a
+/// global's bytes.
+type ArrayRead = (String, u32, Option<u32>, Option<Vec<u8>>);
+
 /// The memory reading of a function, as its lines are read.
 #[derive(Debug, Default)]
 pub(crate) struct Reading<'a> {
@@ -153,7 +157,7 @@ pub(crate) struct Reading<'a> {
     ir: &'a str,
     /// The arrays, in parameter order, then the globals (widths set by
     /// the first access; a global's bytes).
-    arrays: Vec<(String, u32, Option<u32>, Option<Vec<u8>>)>,
+    arrays: Vec<ArrayRead>,
     /// The bound of each value of an `and` or `lshr` by a constant.
     maxes: HashMap<String, u32>,
     /// Each `zext` to `i64`: its operand and its bound.

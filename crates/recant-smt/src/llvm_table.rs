@@ -24,8 +24,8 @@ pub(crate) fn read(ir: &str, g: &str) -> Result<Vec<u8>, String> {
         .find(|l| l.split(" = ").next() == Some(&format!("@{g}")))
         .ok_or(format!("global @{g} is not defined"))?;
     let toks: Vec<&str> = line
-        .splitn(2, " = ")
-        .nth(1)
+        .split_once(" = ")
+        .map(|x| x.1)
         .unwrap_or_default()
         .split(' ')
         .collect();

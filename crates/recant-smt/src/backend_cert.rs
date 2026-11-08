@@ -78,7 +78,7 @@ macro_rules! backend_back_memory_claim {
 /// The claim of [`backend`].
 macro_rules! backend_claim {
     () => {
-        "For every store x, the PISA-T program run forward from the machine holding x in the variables' homes (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes and every other register and data word 0, when the R-MIR run ends; and stops with TCome on a CBNZ on the condition register (a false assertion) when the R-MIR run stops with SAssert. Where its first stop is a join's false assertion (in a callee, the callee's join), the PISA-T run stops at that join's own come-from, holding each variable's word as it was before the join, in its home."
+        "For every store x, the PISA-T program run forward from the machine holding x in the variables' homes (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes and every other register and data word 0, when the R-MIR run ends; and stops with TCome on a CBNZ on the condition register (a false assertion) when the R-MIR run stops with SAssert. Where its first stop is a join's false assertion (in a callee, the callee's join), the PISA-T run stops at that join's own come-from, holding each variable's word as it was before the join in its home (a variable in the frame that the join's condition reads: in its frame word, or that word 0 and the word in a pool register)."
     };
 }
 

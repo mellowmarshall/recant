@@ -28,6 +28,8 @@ use crate::rmir_block::{Join, Snap};
 use crate::smtlib::{Script, Sort, and, eq, lit, or};
 use recant_backend::regs::Home;
 use recant_backend::{Compiled, Target};
+use recant_emu::encoding::decode;
+use recant_emu::isa::Instr;
 use recant_emu::isa::Reg;
 use recant_mir::ir::Dir;
 
@@ -225,28 +227,47 @@ pub fn stops_as(
 }
 
 /// The indices of the come-froms that stand for the assertion of `join`
-/// in a run of `p` in direction `dir`: forward, the `CBNZ` at the landing
-/// of one of its labels; backward, the `BNZ` at the jump of one, in the
-/// code the forward run takes (a procedure the R-MIR run takes backward
-/// is the code of its other direction, run backward).
+/// in a run of `p` in direction `dir`: forward, the `CBNZ` of one of its
+/// labels; backward, the `BNZ` of one, in the code the forward run takes
+/// (a procedure the R-MIR run takes backward is the code of its other
+/// direction, run backward). A near label has it at its landing (`P_tL`)
+/// or jump (`P_sL`); a far label at its near pair (`P_hL`, `P_nL`: there
+/// `P_tL` and `P_sL` are the far `CBRA` and `BRA`, `recant_backend::far`).
+/// Each index is checked to hold that instruction on the condition
+/// register; a join with none is an error.
 pub fn come_froms(p: &Compiled, join: &Join, dir: Dir) -> Result<Vec<u32>, BackendError> {
     let code = match join.proc {
         None => Target::Main,
         Some((i, d)) if dir == Dir::Forward => Target::Proc(i, d),
         Some((i, d)) => Target::Proc(i, d.flip()),
     };
-    let kind = match dir {
-        Dir::Forward => 't',
-        Dir::Backward => 's',
+    let cond = p.layout.cond();
+    let kinds = match dir {
+        Dir::Forward => ['h', 't'],
+        Dir::Backward => ['n', 's'],
+    };
+    let checks = |at: u32| {
+        let w = p.program.machine.prog.get(at as usize).copied();
+        match (w.map(decode), dir) {
+            (Some(Instr::Cbnz { s, .. }), Dir::Forward) => s == cond,
+            (Some(Instr::Bnz { s, .. }), Dir::Backward) => s == cond,
+            _ => false,
+        }
     };
     let at: Vec<u32> = join
         .labels
         .iter()
-        .filter_map(|l| p.program.labels.get(&code.link(kind, *l)).copied())
+        .flat_map(|l| kinds.map(|k| code.link(k, *l)))
+        .filter_map(|n| p.program.labels.get(&n).copied())
+        .filter(|at| checks(*at))
         .collect();
     match at.is_empty() {
         true => Err(BackendError::Mismatch(format!(
-            "no come-from in {} for the join of labels {:?}",
+            "no {} on the condition register in {} for the join of labels {:?}",
+            match dir {
+                Dir::Forward => "CBNZ",
+                Dir::Backward => "BNZ",
+            },
             code.prefix(),
             join.labels
         ))),

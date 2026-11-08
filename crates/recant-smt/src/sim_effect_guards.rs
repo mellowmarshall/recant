@@ -13,6 +13,7 @@
 
 use super::{NOWHERE, Place, effect};
 use crate::backend_struct::{Effect, Span};
+use crate::machine;
 use crate::pisa::Mach;
 use crate::pisa_hook::Replaced;
 use crate::pisa_word::{Cond, Val, Words};
@@ -22,25 +23,35 @@ use recant_backend::regs::Home;
 use recant_emu::isa::Reg;
 use recant_mir::ir::{Dir, Expr, UpdateOp, Value};
 
-fn place(homes: &[Home]) -> Place<'_> {
+/// Where the span runs: r1 the one home, r5 the condition register, the
+/// frame's last data word `frame`, and park flags or not.
+fn place(homes: &[Home], (frame, flags): (u32, bool)) -> Place<'_> {
     Place {
         homes,
-        frame: 0,
+        frame,
         cond: 5,
-        flags: false,
+        flags,
     }
 }
 
+/// A module of words alone with no frame.
+const WORDS: (u32, bool) = (0, false);
+
 /// The machine `effect` gives, if any.
 fn run(m: &Mach, effect_: Effect, dir: Dir) -> Option<Mach> {
-    match outcomes(m, effect_, dir)?.into_iter().next() {
+    run_in(m, effect_, dir, WORDS)
+}
+
+/// The machine `effect` gives in the place `at` ([`place`]), if any.
+fn run_in(m: &Mach, effect_: Effect, dir: Dir, at: (u32, bool)) -> Option<Mach> {
+    match outcomes(m, effect_, dir, at)?.into_iter().next() {
         Some((_, Replaced::Run(out))) => Some(out),
         _ => None,
     }
 }
 
-/// The outcomes `effect` gives, if any.
-fn outcomes(m: &Mach, effect_: Effect, dir: Dir) -> Option<Vec<(Cond, Replaced)>> {
+/// The outcomes `effect` gives in the place `at`, if any.
+fn outcomes(m: &Mach, effect_: Effect, dir: Dir, at: (u32, bool)) -> Option<Vec<(Cond, Replaced)>> {
     let mut s = Script::new();
     let mut w = Words::new(&mut s);
     let sp = Span {
@@ -52,7 +63,7 @@ fn outcomes(m: &Mach, effect_: Effect, dir: Dir) -> Option<Vec<(Cond, Replaced)>
     effect(
         &mut w,
         &mut Known::default(),
-        place(&homes),
+        place(&homes, at),
         m,
         (4, &sp),
         dir,
@@ -62,16 +73,25 @@ fn outcomes(m: &Mach, effect_: Effect, dir: Dir) -> Option<Vec<(Cond, Replaced)>
 /// Backward, `m`'s span is undone only under `ok`, to a machine whose
 /// register `r` is `want`; else the path arrives nowhere.
 fn undone_only_if(m: &Mach, e: Effect, ok: &str, (r, want): (usize, Val)) {
-    let outs = outcomes(m, e, Dir::Backward).expect("undone under a guard");
-    match &outs[..] {
-        [
-            (Cond::S(g), Replaced::Run(out)),
-            (Cond::S(h), Replaced::Note(n)),
-        ] => {
-            assert_eq!((g.as_str(), h.clone(), *n), (ok, not(ok), NOWHERE));
-            assert_eq!(out.regs[r], want);
+    let out = undone_in(m, e, ok, WORDS);
+    assert_eq!(out.regs[r], want);
+}
+
+/// Backward in the place `at`, `m`'s span is undone only under `ok`, and
+/// else the path arrives nowhere: the machine it is undone to.
+fn undone_in(m: &Mach, e: Effect, ok: &str, at: (u32, bool)) -> Mach {
+    let outs = outcomes(m, e, Dir::Backward, at).expect("undone under a guard");
+    match <[_; 2]>::try_from(outs) {
+        Ok(
+            [
+                (Cond::S(g), Replaced::Run(out)),
+                (Cond::S(h), Replaced::Note(n)),
+            ],
+        ) => {
+            assert_eq!((g.as_str(), h, n), (ok, not(ok), NOWHERE));
+            out
         }
-        _ => panic!("not guarded: {} outcomes", outs.len()),
+        _ => panic!("not guarded"),
     }
 }
 
@@ -140,4 +160,41 @@ fn a_span_is_not_run_or_undone_from_a_machine_that_is_not_clean() {
         assert!(run(&m, e.clone(), Dir::Forward).is_none(), "r7");
         undone_only_if(&m, e, &eq("t", &lit(32, 0)), (7, Val::C(0)));
     }
+}
+
+/// With park flags, a register that is no home must be live at a span's
+/// start (the lemmas' temporaries are); and every frame word that is no
+/// home must be 0. A machine whose terms do not show it: not run forward,
+/// and undone backward only under exactly that `Bool`, to the machine with
+/// the flag live (the word 0).
+#[test]
+fn a_span_is_undone_only_where_a_temporary_flag_is_live_and_a_frame_word_0() {
+    let three = Effect::Update(UpdateOp::Add, 0, Expr::Lit(3));
+    let flags = (0, true);
+    assert!(run_in(&machine(Val::C(0)), three.clone(), Dir::Forward, flags).is_some());
+    let mut m = machine(Val::C(0));
+    m.park[7] = "f".to_string();
+    assert!(
+        run_in(&m, three.clone(), Dir::Forward, flags).is_none(),
+        "flag"
+    );
+    let out = undone_in(&m, three.clone(), &eq("f", &machine::live()), flags);
+    assert_eq!(out.park[7], machine::live());
+    // a home's flag is the variable's own: free
+    let mut m = machine(Val::C(0));
+    m.park[1] = "f".to_string();
+    assert!(
+        run_in(&m, three.clone(), Dir::Forward, flags).is_some(),
+        "home"
+    );
+    let frame = (1, false);
+    assert!(run_in(&machine(Val::C(0)), three.clone(), Dir::Forward, frame).is_some());
+    let mut m = machine(Val::C(0));
+    m.mem.insert(1, Val::T("v".to_string()));
+    assert!(
+        run_in(&m, three.clone(), Dir::Forward, frame).is_none(),
+        "word"
+    );
+    let out = undone_in(&m, three, &eq("v", &lit(32, 0)), frame);
+    assert_eq!(out.word(1), Val::C(0));
 }

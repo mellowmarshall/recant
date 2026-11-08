@@ -2302,17 +2302,27 @@ Slice 8 of #315.
     the guard is pinned by `sim_effect_guards` (#183's way for such
     guards): backward from a machine with a temporary `t`, the span is
     undone only under `t = 0`; from a condition register `b`, only under
-    `b` = the condition (a tail) or `b = 0` (a head).
+    `b` = the condition (a tail) or `b = 0` (a head); with park flags,
+    from a non-live flag `f` on a register that is no home, only under
+    `f` live; with a frame, from a frame word `v` that is no home, only
+    under `v = 0`. Forward, the span does not run from any of these.
 - **The whole-run `backend` of words alone compares the state at an
   `SAssert` stop.** Each R-MIR assertion site records its join
   (`rmir_block::Join`: the code, `None` for `main` or the procedure and
   the direction the R-MIR run takes it in, and the join's labels).
   `backend_machine::come_froms` maps it to that join's own come-from:
-  forward the `CBNZ` at the landing label of one of its labels; backward
-  the `BNZ` at the jump label, in the code of the other direction for a
-  procedure. `at_sites` pairs an assertion site only with the `TCome`
-  stops there, in every whole-run form (memory programs included), so
-  its cost no longer grows as sites × stops. The Tier 1 test that builds
+  forward the `CBNZ` of one of its labels, backward its `BNZ`, in the
+  code of the other direction for a procedure. A near label has it at its
+  landing (`P_tL`) or jump (`P_sL`); a far label at its near pair (`P_hL`,
+  `P_nL`), where `P_tL` and `P_sL` are the far `CBRA` and `BRA`. Each
+  index is checked to hold that instruction on the condition register.
+  `at_sites` pairs an assertion site only with the `TCome` stops there,
+  in the whole-run `backend`, forward and backward, memory programs
+  included (`backend-back` has no R-MIR side and states no state at a
+  stop), so its cost no longer grows as sites × stops. The state there is
+  `at_stop`'s: each variable's word in its home, and a frame variable the
+  condition reads in its frame word, or that word 0 and the word in a
+  pool register. The Tier 1 test that builds
   the algorithm suite's queries twice runs in 17 s (main: 20–37 s; with
   #358's pairing of every site with every stop, over 25 minutes).
 
@@ -2330,15 +2340,26 @@ Slice 8 of #315.
   computed as `a == 0` (so it never stops, and the run stops at the
   second join's come-from): refuted by the whole-run `backend`. A claim
   that allowed any come-from proves it.
+- `if a == 0 then b += 1 else c += 1 (34,000 times) fi b == 1` (label 2
+  a far entry: its `CBNZ` at `main_h2`, and `main_t2` the far `CBRA`) and
+  the same with its arms swapped (label 1 a far jump: its `BNZ` at
+  `main_n1`): each proves the whole-run `backend` of words alone, and
+  with `msize` 1 the whole-run `backend` forward and backward
+  (backend_far_join.rs; 34,040 words each, the six queries 71,254 to
+  409,603 rlimit, 13 s and 230 MB in all). With the come-from looked up
+  at `P_tL`/`P_sL` alone, the far entry's real program is refuted.
 
 Mutants, each caught alone: the backward guard dropped (the guard tests);
-a backward span undone from BR not 0 (the guard tests); spans looked up
-for paths in flight (the fallback count, 12); the join filter dropped (the
-two-join near miss proves); the words-only state claim dropped (both
-near misses prove); the forward come-from at the jump label (the real
-programs do not prove).
+a backward span undone from BR not 0 (the guard tests); its flag part
+dropped, which also lets a span run forward from a non-live temporary
+flag, and its frame-word part dropped (the flag and frame guard test);
+spans looked up for paths in flight (the fallback count, 12); the join
+filter dropped (the two-join near miss proves); the words-only state
+claim dropped (both near misses prove); the forward come-from at the jump
+label (the real programs do not prove); the come-from at `P_tL`/`P_sL`
+alone (the far entry is refuted).
 
-**Left (#315):** a backward simulation form (the #345 section has its
+**Left (#386):** a backward simulation form (the #345 section has its
 measured cost; it would cover only `array_reverse.rc`'s backward run),
 and the branch pairs and call code as flow lemmas with park flags (the
 flow lemmas take every flag live, so in a memory program these words run

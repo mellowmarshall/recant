@@ -39,6 +39,7 @@ it).
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back`, `sim_jumps` | A backend segment's forward claim, and its backward claim; the branch pairs' paths, stops included, run by their flow lemmas both ways |
 | `lift_rules`, `lift_struct`, `lift_struct_path`, `lift_struct_match`, `lift_struct_region`, `lift_cfg` | The structural lift check (#178): the lifter-rule lemmas, the check of a loop-free lifted program against this crate's LLVM reading (its parts: `lift_struct`'s module doc), its own post-dominators and `inv` |
+| `lift_shift` | A shift by a value's step form (#367): the rule table's steps, the word of the value after them for its lift-rule lemma, and its structural match |
 | `lift_div` | The division chain (#158, #366): the checker's own composition of the step templates, and its step, floor and end lemmas on the Euclid reading; a division by a constant's one lemma |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
 | `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
@@ -1396,6 +1397,31 @@ Fibonacci levels (Lamé): 48 facts and two reading lemmas (`bvurem`, `=`
 at 32 bits), in place of the whole query at the long limit (#240); the
 whole query is its fallback. A division's lemmas are its chain's (#158,
 next).
+
+## Shifts by a value (`lift_shift`, issue #367)
+
+A shift by a value has two forms, one rule each (`shl`, `lshr`, `ashr`,
+`recant_lift::rules::Form::Shift`). The rule's template
+(`lift_rules::matched`) is its one expression, `recant_lift::ops::shifted`:
+by a value, the `|` over every amount `k < w` of `(n == k) * shift_k`. A
+loop lifted in place reads it as before (`lift_loop`, `Loc::Pure`), with
+the same lemma. Outside such loops the lifter emits the step form
+(`recant_lift::rules::shift_steps`: `m ^= 1; m rotl= n`, then `t ^= a *
+m`, or `t ^= a & (0 - m); t rotr= n` and, for `ashr`, the sign word), and
+`lift_struct_match` takes it (`lift_shift::chosen`) when the statement is
+not the expression's. The match (`St::shifted`) wants exactly the steps,
+`t` the value's fresh ancilla and `m` a fresh ancilla of no value, read by
+no operand and written on no path before; `m` is then written, so nothing
+writes it again, and the loop relation must state it as no LLVM value at
+any loop top after it (a stated `Zero` is refused). The lemma is the
+lift-rule lemma (`lift_rules::lemma`), its word `t` after the steps from
+both words 0, each step R-MIR's update (`rmir_word::update`: a rotation by
+the low five bits). Z3 decides each instance at once (882,780 rlimit at
+most, the 32-bit `shl`). Tests (`tests/certs/lift_shift.rs`): near misses
+of the steps refused (a turn the wrong way, the low mask for the high one,
+the sign word dropped, a turn missing, a value's ancilla for `2^n`), the
+loop fixture checked (Tier 1), and with Z3 every shift lemma proved and
+each op's lemma refuting a changed template.
 
 ## The division chain (`lift_div`, issue #158)
 

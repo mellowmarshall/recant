@@ -29,6 +29,9 @@ pub enum Shape {
     Fields(Vec<u32>),
     /// A return slot: its parameter and its size in bytes.
     Slot(String, u32),
+    /// `void` and no slot: the results are the stored words of arrays
+    /// ([`crate::llvm_mem`]), if any.
+    Nothing,
 }
 
 /// The return shape of a `define` line: `head` is its text before the
@@ -47,9 +50,9 @@ pub fn shape(head: &str, first: Option<&str>) -> Result<Shape, String> {
     if ty != "void" {
         return Ok(Shape::Word(width(ty)?));
     }
-    let p = first
-        .filter(|p| p.contains(" sret(["))
-        .ok_or("a function that returns nothing")?;
+    let Some(p) = first.filter(|p| p.contains(" sret([")) else {
+        return Ok(Shape::Nothing);
+    };
     let bytes: u32 = p
         .split(" sret([")
         .nth(1)
@@ -192,6 +195,10 @@ impl Writes {
                     .collect::<Result<_, _>>()?;
                 Ok((Term::Ret(vs), ws.clone()))
             }
+            Shape::Nothing => match tail.trim() {
+                "void" => Ok((Term::Ret(Vec::new()), Vec::new())),
+                _ => Err("expected `ret void`".to_string()),
+            },
             Shape::Slot(_, bytes) => {
                 if tail.trim() != "void" {
                     return Err("expected `ret void`".to_string());

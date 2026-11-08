@@ -1,0 +1,253 @@
+//! The `lift-mem` certificate (#360): a lifted function that touches
+//! arrays (`recant_lift::wrap`) against the checker's reading of its
+//! memory ([`crate::llvm_mem`]).
+//!
+//! The lifted function is two programs: the scalar program
+//! ([`Lifted::module`]), whose inputs are the integer parameters and the
+//! words the function touches and whose results are its returned words
+//! and the words it stores, and the wrapped program, whose `main` is
+//! `call load_words; C'; call store_words`. The scalar program is
+//! certified against the checker's scalar reading of the function (the
+//! `lift`, `lift-sim` and structural certificates, unchanged: they
+//! encode words alone and refuse a memory instruction, so a scalar
+//! program they prove has none, and runs leave the data memory as they
+//! find it). This certificate proves the rest:
+//!
+//! - **The layout** (checked here, no solver): the lifter's arrays
+//!   (parameter, bytes, width, base) and touched words (array, element,
+//!   stored) are the checker's, so each address is the one the checker
+//!   reads for that word, inside its array and below `msize`.
+//! - **The shape** (checked here): the wrapped program's `main` is `call
+//!   load_words`, then the scalar program's `main` statements, then `call
+//!   store_words`, its variables the scalar program's; and both R-MIR
+//!   modules are the lowering (`recant_mir::lower`) of their syntax trees,
+//!   lowered again here. The lowering keeps a statement list's order
+//!   (the `lower` certificates prove it against core.bend), so the run of
+//!   `main` is the run of `load_words`, then of the scalar program, then of
+//!   `store_words`.
+//! - **The moves** (the query, on R-MIR's own encoding with the data
+//!   memory, [`crate::rmir::encode_machine`]). From the integer inputs
+//!   (zero-extended), every other variable 0, any data memory `M` of
+//!   size `msize` whose touched words are below `2^w` (the caller's
+//!   elements, zero-extended: `pre_word_<k>`), `load_words` ends, with
+//!   word `k`'s input variable (the checker's: the `k`-th after the
+//!   integer inputs) holding `M[a_k]`, every other variable as it was, and
+//!   the memory `M` with each stored word 0. Then from the end the scalar
+//!   program's contract gives (under the copy contract: the inputs
+//!   unchanged, any words `r_j` in the output variables, every ancilla 0;
+//!   under the consuming contract: `r_j` in the output variables, every
+//!   other variable 0), `store_words` ends with each stored word's
+//!   result `r_j` at its address, every other data word as `load_words`
+//!   left it, and its output variable 0, every other variable unchanged.
+//!
+//! Composed, the wrapped program maps the arrays to the arrays with each
+//! stored word replaced by the LLVM result word (the scalar certificates
+//! give `r_j`, unless poison), and each returned word to its output.
+
+use crate::cert::{Certificate, Claim, LiftError, two_checks};
+use crate::llvm_ir::Func;
+use crate::machine::{self, Mem};
+use crate::rmir::{self, Start, Target};
+use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
+use recant_lift::Lifted;
+use recant_lift::wrap::{LOAD, STORE};
+use recant_mir::ir::Dir;
+use recant_syntax::ast::StmtKind;
+use recant_syntax::check::MAIN;
+
+/// The claim, for the query's comment.
+const CLAIM: &str = "load_words moves each touched word M[a_k] into its input variable (each stored word's data word left 0, every other variable and data word unchanged), and store_words, from the end the scalar program's contract gives, moves each stored result r_j to its data word (its output variable left 0, every other variable and data word unchanged); neither stops";
+
+/// The layout and shape rules (the module documentation).
+fn rules(f: &Func, l: &Lifted) -> Result<(), String> {
+    let (Some(m), Some(w)) = (&f.memory, &l.memory) else {
+        return Err("the reading and the lifted program do not both touch arrays".into());
+    };
+    let theirs: Vec<(&str, u32, u32, u32)> = w
+        .memory
+        .arrays
+        .iter()
+        .map(|a| (a.param.as_str(), a.bytes, a.width, a.base))
+        .collect();
+    let ours: Vec<(&str, u32, u32, u32)> = m
+        .arrays
+        .iter()
+        .map(|a| (a.name.as_str(), a.bytes, a.width, a.base))
+        .collect();
+    let their_words: Vec<(usize, u32, bool)> = w
+        .memory
+        .words
+        .iter()
+        .map(|x| (x.array, x.index, x.stored))
+        .collect();
+    let our_words: Vec<(usize, u32, bool)> = m
+        .words
+        .iter()
+        .map(|x| (x.array, x.index, x.stored))
+        .collect();
+    if theirs != ours || their_words != our_words || w.msize() != m.msize {
+        return Err(format!(
+            "the lifter's layout {theirs:?} {their_words:?} (msize {}) is not the checker's {ours:?} {our_words:?} (msize {})",
+            w.msize(),
+            m.msize
+        ));
+    }
+    let body = |p: &recant_syntax::ast::Program, n: &str| {
+        p.procs
+            .iter()
+            .find(|q| q.name.text == n)
+            .map(|q| q.body.clone())
+    };
+    let core = body(&l.program, MAIN).ok_or("the scalar program has no main")?;
+    let main = body(&w.program, MAIN).ok_or("the wrapped program has no main")?;
+    let call =
+        |s: &recant_syntax::ast::Stmt, p: &str| matches!(&s.kind, StmtKind::Call(n) if n.text == p);
+    let shaped = main.len() == core.len() + 2
+        && call(&main[0], LOAD)
+        && call(&main[main.len() - 1], STORE)
+        && main[1..main.len() - 1] == core[..]
+        && w.program.vars == l.program.vars
+        && w.program.procs.len() == 3;
+    if !shaped {
+        return Err(
+            "the wrapped main is not `call load_words; <the scalar main>; call store_words`".into(),
+        );
+    }
+    let lowered = |p| recant_mir::lower::lower(p).map_err(|d| format!("{d:?}"));
+    if lowered(&w.program)? != w.module || lowered(&l.program)? != l.module {
+        return Err("a module is not the lowering of its syntax tree".into());
+    }
+    Ok(())
+}
+
+/// The `lift-mem` certificate of `l` against the reading `f`.
+pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> {
+    let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
+    rules(f, l).map_err(refused)?;
+    crate::cert_lift::io_rule(f, &crate::cert_lift::Io::of(l), l.module.vars.len())
+        .map_err(refused)?;
+    let (Some(m), Some(w)) = (&f.memory, &l.memory) else {
+        return Err(refused("no arrays".into()));
+    };
+    let checked = recant_mir::wf::check(&w.module).map_err(|e| refused(format!("{e:?}")))?;
+    let proc = |n: &str| {
+        w.module
+            .procs
+            .iter()
+            .position(|p| p.name == n)
+            .ok_or_else(|| refused(format!("no procedure {n}")))
+    };
+    let (load, store) = (proc(LOAD)?, proc(STORE)?);
+    let vars = w.module.vars.len();
+    let scalars = f.params.len() - m.words.len();
+    let rets = f.rets.len() - m.words.iter().filter(|x| x.stored).count();
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt lift-mem certificate: {name}\nclaim: {CLAIM}\nthe first check-sat (the premises) must be sat, the second unsat"
+    ));
+    let mut inputs = Vec::new();
+    let mut start = Vec::new();
+    for (i, p) in f.params.iter().take(scalars).enumerate() {
+        let x = s.declare(&format!("p{i}"), Sort::Bv(p.width));
+        start.push(zext(32 - p.width, &x));
+        inputs.push(x);
+    }
+    start.resize(vars, lit(32, 0));
+    let array = s.declare("m", Sort::Mem);
+    let size = lit(32, u64::from(m.msize));
+    let at = |x: &crate::llvm_mem::Word| lit(32, u64::from(m.address(x)));
+    let sel = |a: &str, x: &crate::llvm_mem::Word| app("select", &[a, &at(x)]);
+    // each touched word named, for the counterexample (an array is not a
+    // model value the reader takes)
+    for (k, x) in m.words.iter().enumerate() {
+        let v = s.declare(&format!("word_{k}"), Sort::Bv(32));
+        s.assert(&eq(&v, &sel(&array, x)));
+        inputs.push(v);
+    }
+    let mut pre = Vec::new();
+    for (k, x) in m.words.iter().enumerate() {
+        let wd = m.arrays[x.array].width;
+        if wd < 32 {
+            let lim = lit(32, 1u64 << wd);
+            pre.push((
+                format!("pre_word_{k}"),
+                app("bvult", &[&sel(&array, x), &lim]),
+            ));
+        }
+    }
+    let encoded = |e: rmir::EncodeError| refused(e.to_string());
+    let live = vec![machine::live(); vars];
+    let begin = Start {
+        words: start.clone(),
+        parks: live.clone(),
+        mem: Mem {
+            array: array.clone(),
+            size: size.clone(),
+        },
+    };
+    let ran = rmir::encode_machine(&mut s, &checked, Target::Proc(load), Dir::Forward, &begin)
+        .map_err(encoded)?;
+    let ran_mem = ran.mem.clone().ok_or_else(|| refused("no memory".into()))?;
+    let mut goal = vec![ran.ok.clone()];
+    // load_words: the core's start
+    let mut core_start = start.clone();
+    let mut cleared = array.clone();
+    for (k, x) in m.words.iter().enumerate() {
+        core_start[scalars + k] = sel(&array, x);
+        if x.stored {
+            cleared = app("store", &[&cleared, &at(x), &lit(32, 0)]);
+        }
+    }
+    goal.extend(ran.store.iter().zip(&core_start).map(|(a, b)| eq(a, b)));
+    goal.push(eq(&ran_mem, &cleared));
+    // the scalar program's contract, results r_j free
+    let r: Vec<String> = (0..f.rets.len())
+        .map(|j| s.declare(&format!("result_{j}"), Sort::Bv(32)))
+        .collect();
+    let mut core_end: Vec<String> = match l.contract {
+        recant_lift::Contract::Copy => {
+            let mut e = core_start.clone();
+            e.truncate(f.params.len());
+            e.resize(vars, lit(32, 0));
+            e
+        }
+        recant_lift::Contract::Consume => vec![lit(32, 0); vars],
+    };
+    for (j, o) in l.outputs.iter().enumerate() {
+        core_end[*o] = r[j].clone();
+    }
+    let after = Start {
+        words: core_end.clone(),
+        parks: live,
+        mem: Mem {
+            array: cleared.clone(),
+            size,
+        },
+    };
+    let put = rmir::encode_machine(&mut s, &checked, Target::Proc(store), Dir::Forward, &after)
+        .map_err(encoded)?;
+    let put_mem = put.mem.clone().ok_or_else(|| refused("no memory".into()))?;
+    goal.push(put.ok.clone());
+    let mut end = core_end.clone();
+    let mut fin = cleared;
+    let stored = m.words.iter().filter(|x| x.stored);
+    for (j, x) in stored.enumerate() {
+        end[l.outputs[rets + j]] = lit(32, 0);
+        fin = app("store", &[&fin, &at(x), &r[rets + j]]);
+    }
+    goal.extend(put.store.iter().zip(&end).map(|(a, b)| eq(a, b)));
+    goal.push(eq(&put_mem, &fin));
+    for (n, t) in &pre {
+        s.assert_named(n, t);
+    }
+    let premises = s.clone();
+    s.assert_named("lift_mem_differs", &not(&and(&goal)));
+    Ok(Certificate {
+        lemmas: Vec::new(),
+        claim: Claim::LiftMem,
+        name: name.to_string(),
+        query: two_checks(&premises, &s),
+        inputs,
+        refine: None,
+    })
+}

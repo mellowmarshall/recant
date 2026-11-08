@@ -105,6 +105,9 @@ impl Memory {
 /// A store of the block being read: array, byte offset, width, word, line.
 pub(crate) type Store = (usize, u32, u32, Operand, usize);
 
+/// The memory of a function, and the input parameters of its words.
+pub(crate) type Read = (Memory, Vec<(String, u32)>);
+
 /// The memory reading of a function, as its lines are read.
 #[derive(Debug, Default)]
 pub(crate) struct Reading {
@@ -154,7 +157,13 @@ impl Reading {
     /// The element of an access of width `w` at `(a, off)`: the bound
     /// proven on constants (the module documentation), and the array's
     /// one width.
-    fn element(&mut self, r: &Reader, line: usize, (a, off): (usize, u32), w: u32) -> Result<u32, Error> {
+    fn element(
+        &mut self,
+        r: &Reader,
+        line: usize,
+        (a, off): (usize, u32),
+        w: u32,
+    ) -> Result<u32, Error> {
         let (name, bytes, width) = &mut self.arrays[a];
         if w < 8 {
             return Err(r.unsupported(line, format!("an `i{w}` access to `%{name}`")));
@@ -163,7 +172,7 @@ impl Reading {
             return Err(r.unsupported(line, format!("accesses of two widths to `%{name}`")));
         }
         let size = w / 8;
-        if off % size != 0 || off + size > *bytes {
+        if !off.is_multiple_of(size) || off + size > *bytes {
             return Err(r.unsupported(
                 line,
                 format!("an `i{w}` access at byte {off} of `%{name}` ({bytes} bytes): misaligned or past the array"),
@@ -255,7 +264,12 @@ impl Reading {
     /// The stores of a block that returns, as result words in word order
     /// (their widths and values); every block that returns must store the
     /// same words, each once.
-    pub(crate) fn ret(&mut self, r: &Reader, line: usize, stores: &[Store]) -> Result<(Vec<u32>, Vec<Operand>), Error> {
+    pub(crate) fn ret(
+        &mut self,
+        r: &Reader,
+        line: usize,
+        stores: &[Store],
+    ) -> Result<(Vec<u32>, Vec<Operand>), Error> {
         let mut st = stores.to_vec();
         st.sort_by_key(|(a, off, ..)| (*a, *off));
         let words: Vec<(usize, u32)> = st.iter().map(|(a, off, ..)| (*a, *off)).collect();
@@ -271,7 +285,7 @@ impl Reading {
     /// The memory the function reads and writes, and its input parameters
     /// for the touched words (appended to the integer ones); `None` when it
     /// has no array.
-    pub(crate) fn finish(self, r: &Reader) -> Result<Option<(Memory, Vec<(String, u32)>)>, Error> {
+    pub(crate) fn finish(self, r: &Reader) -> Result<Option<Read>, Error> {
         if self.arrays.is_empty() {
             return Ok(None);
         }
@@ -291,7 +305,13 @@ impl Reading {
         let mut touched: Vec<(usize, u32, u32, String, bool)> = Vec::new();
         for (a, off, w, name, line) in &self.loads {
             if touched.iter().any(|t| (t.0, t.1) == (*a, *off)) {
-                return Err(r.unsupported(*line, format!("a word loaded twice (byte {off} of `%{}`)", arrays[*a].param)));
+                return Err(r.unsupported(
+                    *line,
+                    format!(
+                        "a word loaded twice (byte {off} of `%{}`)",
+                        arrays[*a].param
+                    ),
+                ));
             }
             touched.push((*a, *off, *w, name.clone(), stored.contains(&(*a, *off))));
         }

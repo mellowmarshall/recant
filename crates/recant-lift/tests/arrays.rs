@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+#[allow(dead_code)] // the first fixture's helpers serve kernels.rs
 mod support;
 
 use recant_backend::exec::Outcome;
@@ -70,7 +71,10 @@ fn check(l: &Lifted, args: &[u32], mem: &[u32], rets: &[u32], stored: &[u32]) ->
     assert_eq!(run(&c, Dir::Forward, FUEL, 64, &start), Ok(end.clone()));
     assert_eq!(run(&c, Dir::Backward, FUEL, 64, &end), Ok(start.clone()));
     let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
-    for (from, to, dir) in [(&start, &end, EmuDir::Forward), (&end, &start, EmuDir::Backward)] {
+    for (from, to, dir) in [
+        (&start, &end, EmuDir::Forward),
+        (&end, &start, EmuDir::Backward),
+    ] {
         match b.run(b.load(from, dir), 1_000_000) {
             Outcome::Done(m) => assert_eq!(&m, to, "{dir:?}"),
             o => panic!("{dir:?}: {o:?}"),
@@ -101,14 +105,26 @@ fn chacha20_rounds_lift_and_match_the_golden_model() {
         states.push(chacha20::initial_state(&[0; 32], counter, &[0; 12]));
     }
     let sweep = words(16 * 6, 360);
-    states.extend(sweep.chunks(16).map(|c| <[u32; 16]>::try_from(c).expect("16")));
+    states.extend(
+        sweep
+            .chunks(16)
+            .map(|c| <[u32; 16]>::try_from(c).expect("16")),
+    );
     for (i, init) in states.iter().enumerate() {
         let mut want = *init;
         chacha20::rounds(&mut want);
         check(&l, &[], init, &[], &want);
         if i < 4 {
-            let (k, n, c) = if i == 0 { (key, nonce, 1) } else { ([0; 32], [0; 12], i as u32 - 1) };
-            let block: Vec<u32> = want.iter().zip(init).map(|(x, y)| x.wrapping_add(*y)).collect();
+            let (k, n, c) = if i == 0 {
+                (key, nonce, 1)
+            } else {
+                ([0; 32], [0; 12], i as u32 - 1)
+            };
+            let block: Vec<u32> = want
+                .iter()
+                .zip(init)
+                .map(|(x, y)| x.wrapping_add(*y))
+                .collect();
             assert_eq!(block, chacha20::block_words(&k, c, &n).to_vec());
         }
     }
@@ -147,7 +163,13 @@ fn narrow_elements() {
         let mut s = [m[0] as u8, m[1] as u8, m[2] as u8, m[3] as u8];
         let mem: Vec<u32> = s.iter().map(|b| u32::from(*b)).collect();
         native_bytes(&mut s);
-        check(&l, &[], &mem, &[], &[u32::from(s[0]), u32::from(s[1]), u32::from(s[3])]);
+        check(
+            &l,
+            &[],
+            &mem,
+            &[],
+            &[u32::from(s[0]), u32::from(s[1]), u32::from(s[3])],
+        );
     }
 }
 
@@ -177,5 +199,8 @@ fn unbounded_or_unordered_accesses_are_refused() {
     let c = refusal("arrays::refused_index");
     assert!(c.contains("run-time index"), "{c}");
     let c = refusal("arrays::refused_loop_store");
-    assert!(c.contains("store outside the block that returns") || c.contains("run-time index"), "{c}");
+    assert!(
+        c.contains("store outside the block that returns") || c.contains("run-time index"),
+        "{c}"
+    );
 }

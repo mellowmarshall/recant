@@ -46,11 +46,11 @@ pub const EXITS: [(Exit, &str); 9] = [
     ),
     (
         Exit::Stop,
-        "the run stopped: `stop SAssert`, `stop SFuel` or `stop SCheck` (on the emulator, a false assertion's TCome is `stop SAssert`)",
+        "the run stopped: `stop SAssert`, `stop SFuel`, `stop SCheck`, `stop SMem`, `stop SParked`, `stop SNull` or `stop SHorizon` (on the emulator, a false assertion's TCome is `stop SAssert`; TPark, TNull and THorizon are `stop SParked`, `stop SNull` and `stop SHorizon`; the bounds guard's TMem is `stop SMem`)",
     ),
     (
         Exit::Trap,
-        "the emulator trapped otherwise (`trap TMem`: the call stack passed the data memory)",
+        "the emulator trapped otherwise (`trap TMem`: the call stack passed the data memory, not the bounds guard)",
     ),
     (Exit::Limit, "the emulator did not stop within --steps"),
     (

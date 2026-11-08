@@ -105,7 +105,13 @@ impl ProcCode<'_> {
     fn selected(&mut self, op: UpdateOp, d: usize, e: &Expr) -> Result<Code, Error> {
         let reg = |v: Value| V::Var(v.0 as usize);
         let before = std::mem::take(&mut self.temp_slots);
-        let ops = self.select(&reg, |s| s.update(op, V::Var(d), e));
+        let parks = self.layout.parks();
+        let ops = self.select(&reg, |s| {
+            if parks {
+                s.names(Some(V::Var(d)), e);
+            }
+            s.update(op, V::Var(d), e)
+        });
         let slots = std::mem::replace(&mut self.temp_slots, before);
         let insts: Vec<Inst> = ops?.iter().map(|o| o.inst()).collect();
         let lines = op::lines(&insts);

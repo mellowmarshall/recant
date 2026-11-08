@@ -8,6 +8,7 @@
 // they started last and ran alone at the end of the suite).
 mod algorithms;
 mod backend;
+mod backend_memory;
 mod cache;
 mod checker;
 mod constant;

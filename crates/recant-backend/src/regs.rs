@@ -20,10 +20,18 @@
 //! register is r(k + 1), r(k + 2) ..= r28 are the pool that
 //! [`crate::spill::assign`] gives temporaries and loaded variables, and
 //! r29 is the address register of the spill moves (and nothing else). The rest of the store
-//! lives in the frame, data words 1 ..= n − k (variable i in word
-//! i − k + 1); the temporary slots follow it. `main` moves the stack
-//! pointer past the frame at its start (`ADDI r30, F`) and back before its
-//! `HALT`, so the stack is above the frame and as deep as without one.
+//! lives in the frame, data words B + 1 ..= B + n − k (variable i in word
+//! B + i − k + 1); the temporary slots follow it. `main` moves the stack
+//! pointer past the frame at its start (`ADDI r30, B + F`) and back before
+//! its `HALT`, so the stack is above the frame and as deep as without one.
+//!
+//! **The program's data memory** ([`Layout::with_memory`]): B is `msize`,
+//! a compile parameter, and the module's memory statements address words
+//! 0 .. `msize` (core R-MEM). Word B, the frame, the temporary slots and
+//! the stack all lie at or above `msize`, so no address below `msize`
+//! reaches them, and a memory access at or past `msize` stops before it
+//! does (the bounds guard, crate README, The data memory). With `msize` 0
+//! (no memory) the layout is the one above with B = 0.
 //!
 //! Every register except the variables' is 0 between instructions of the
 //! source program, and so is every data word but the frame's variable
@@ -66,6 +74,11 @@ pub const MAX_FRAME: u32 = i16::MAX as u32;
 /// The most store variables that compile.
 pub const MAX_VARS: usize = MAX_RESIDENT + MAX_FRAME as usize;
 
+/// The most data words of the program's memory and the frame together:
+/// `main`'s `ADDI r30, msize + F` takes a signed 16-bit immediate, and so
+/// does the spill moves' `XORI r29` (zero-extended, so it fits too).
+pub const MAX_BASE: u32 = i16::MAX as u32;
+
 /// Where a store variable lives between statements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Home {
@@ -85,6 +98,12 @@ pub struct Layout {
     spilled: bool,
     /// The temporary slots after the frame's variable words.
     slots: u32,
+    /// The program's data memory, words 0 .. `msize`, below the frame.
+    msize: u32,
+    /// The module parks or wakes a variable, so a statement's code names
+    /// every variable it reads or writes ([`crate::select`], Parked
+    /// variables).
+    parks: bool,
 }
 
 impl Layout {
@@ -97,6 +116,8 @@ impl Layout {
                 resident: vars,
                 spilled: false,
                 slots: 0,
+                msize: 0,
+                parks: false,
             }),
             false => Err(Error::TooManyVariables { vars }),
         }
@@ -113,11 +134,41 @@ impl Layout {
             resident: vars.min(MAX_RESIDENT),
             spilled: true,
             slots,
+            msize: 0,
+            parks: false,
         };
         match l.frame() <= MAX_FRAME {
             true => Ok(l),
             false => Err(Error::TooManyTemporaries { vars, need: slots }),
         }
+    }
+
+    /// The layout with the program's data memory of `msize` words below
+    /// the frame (module doc), and `parks` (the module parks or wakes a
+    /// variable). The memory and the frame must fit [`MAX_BASE`].
+    pub fn with_memory(self, msize: u32, parks: bool) -> Result<Layout, Error> {
+        let l = Layout {
+            msize,
+            parks,
+            ..self
+        };
+        match u64::from(msize) + u64::from(l.frame()) <= u64::from(MAX_BASE) {
+            true => Ok(l),
+            false => Err(Error::TooMuchMemory {
+                msize,
+                frame: l.frame(),
+            }),
+        }
+    }
+
+    /// The program's data memory: words 0 .. `msize`.
+    pub fn msize(self) -> u32 {
+        self.msize
+    }
+
+    /// Does the module park or wake a variable?
+    pub fn parks(self) -> bool {
+        self.parks
     }
 
     /// The number of variables.
@@ -134,7 +185,7 @@ impl Layout {
     pub fn home(self, i: usize) -> Home {
         match i < self.resident {
             true => Home::Reg(Reg::from_bits(i as u32 + 1)),
-            false => Home::Word((i - self.resident) as u32 + 1),
+            false => Home::Word(self.msize + (i - self.resident) as u32 + 1),
         }
     }
 
@@ -171,7 +222,7 @@ impl Layout {
 
     /// The data word of temporary slot `k`.
     pub fn slot(self, k: u32) -> u32 {
-        (self.vars - self.resident) as u32 + 1 + k
+        self.msize + (self.vars - self.resident) as u32 + 1 + k
     }
 
     /// The frame's words (0 for a registers-only layout).
@@ -180,18 +231,19 @@ impl Layout {
     }
 
     /// The stack pointer of `main` between its first and its last
-    /// instruction: past the frame (`main` starts with `ADDI r30, S` and
+    /// instruction: past the program's memory and the frame (`main`
+    /// starts with `ADDI r30, S` and
     /// ends with `ADDI r30, -S` when S > 0). It is the base of the first
     /// active call; each call of a procedure that calls takes
     /// [`LINK_WORDS`] more above its base.
     pub fn stack_start(self) -> u32 {
-        self.frame()
+        self.msize + self.frame()
     }
 
-    /// The data memory's words: the frame (after the unused word 0) below
-    /// the stack.
+    /// The data memory's words: the program's memory, then the frame
+    /// (after the unused word `msize`) below the stack.
     pub fn mem_words(self) -> usize {
-        DATA_WORDS + self.frame() as usize
+        self.msize as usize + DATA_WORDS + self.frame() as usize
     }
 }
 
@@ -199,6 +251,9 @@ impl Layout {
 impl fmt::Display for Layout {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (k, c) = (self.resident, self.cond().bits());
+        if self.msize > 0 {
+            write!(f, "program memory in data words 0..{}, ", self.msize)?;
+        }
         if !self.spilled {
             return write!(
                 f,
@@ -209,13 +264,18 @@ impl fmt::Display for Layout {
         let (n, words) = (self.vars, (self.vars - k) as u32);
         let mut parts = vec![format!("variables 0..{k} in r1..r{k}")];
         if words > 0 {
-            parts.push(format!("variables {k}..{n} in data words 1..={words}"));
+            let b = self.msize;
+            parts.push(format!(
+                "variables {k}..{n} in data words {}..={}",
+                b + 1,
+                b + words
+            ));
         }
         if self.slots > 0 {
             parts.push(format!(
                 "temporary slots in data words {}..={}",
                 self.slot(0),
-                self.frame()
+                self.stack_start()
             ));
         }
         parts.push(format!(

@@ -21,7 +21,7 @@ pub fn usage() -> String {
         "usage:
   recant check FILE.rc [--json]
   recant mir FILE.rc [--opt]
-  recant build FILE.rc [-o OUT.s] [--opt]
+  recant build FILE.rc [-o OUT.s] [--opt] [--msize N]
   recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
                      [--fuel N] [--budget N] [--steps N] [--opt]
   recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
@@ -38,6 +38,9 @@ pub fn usage() -> String {
   --json     instead, the diagnostics as recant-syntax's JSON array on stdout ([] when clean)
   mir        print the program's R-MIR
   build      print the PISA-T assembly, or write it to OUT.s with -o
+  --msize N  build: the data memory's size, words 0 .. N, below the frame and stack;
+             required for a program that uses the data memory (recant-backend README,
+             The data memory); run --engine emu takes it from --store
   run        run main and print the result as a run line writes it: the final store
              [w0, w1, ...], or `stop REASON`; on the emulator also `trap TRAP`,
              `unclean [w0, ...]` or `limit N`
@@ -126,7 +129,7 @@ pub enum Cmd {
         /// Rewrite the linear regions first.
         opt: bool,
     },
-    /// `build FILE [-o OUT] [--opt]`.
+    /// `build FILE [-o OUT] [--opt] [--msize N]`.
     Build {
         /// The file.
         file: String,
@@ -134,6 +137,8 @@ pub enum Cmd {
         out: Option<String>,
         /// Rewrite the linear regions first.
         opt: bool,
+        /// The data memory's size (required when the program uses it).
+        msize: Option<u32>,
     },
     /// `run FILE ...`.
     Run {
@@ -205,7 +210,7 @@ fn flags(cmd: &str) -> &'static [&'static str] {
     match cmd {
         "check" => &["--json"],
         "mir" => &["--opt"],
-        "build" => &["-o=", "--opt"],
+        "build" => &["-o=", "--opt", "--msize="],
         "profile" => &[
             "--lift=",
             "--store=",
@@ -317,6 +322,9 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             file,
             out: val("-o").map(String::from),
             opt: get("--opt").is_some(),
+            msize: val("--msize")
+                .map(|v| word(v).map_err(|e| format!("--msize: {e}")))
+                .transpose()?,
         },
         "profile" if get("--lift").is_some() && get("--opt").is_some() => {
             return Err("`--lift` and `--opt` together: the optimizer can rewrite the code around the lifted copy, so the compute and uncompute halves cannot be told apart; profile a lifted function without --opt".into());

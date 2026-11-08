@@ -65,9 +65,15 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             stages::say(&recant_mir::print::print(&m))?;
             Ok(Exit::Ok)
         }
-        Cmd::Build { file, out, opt } => {
+        Cmd::Build {
+            file,
+            out,
+            opt,
+            msize,
+        } => {
             let m = stages::module(&file, &stages::read(&file)?, opt)?;
-            let asm = stages::checked(&m, stages::build)?.asm;
+            let msize = stages::msize(&m, msize)?;
+            let asm = stages::checked(&m, |c| stages::build_mem(c, msize))?.asm;
             match out {
                 None => stages::say(&asm)?,
                 Some(o) => std::fs::write(&o, asm)

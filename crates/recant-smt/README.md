@@ -255,7 +255,11 @@ so the PISA-T side shares no code with `recant-emu` or `recant-backend`.
   the start store is refused (SMT arrays would be needed there; the
   backend never makes one).
 - **Not modelled**, refused when a run reaches one: the park instructions
-  and the horizons (the backend emits neither). The park flags are 0 and
+  and the horizons. The backend emits them, and the program's memory, only
+  for a module with memory, park or burn statements (#329), and every
+  backend certificate refuses such a program before it encodes it
+  (`Compiled::uses_memory`, `recant_backend::MEMORY_REFUSED`; the
+  certificates with memory are the next slice of #315). The park flags are 0 and
   stay 0, and the 32 registers exist, so `TReg` and `TPark` cannot
   happen. A run of more than `pisa::MAX_STEPS` steps or `pisa::MAX_PATHS`
   paths at once is refused.
@@ -847,9 +851,11 @@ events in run order (`machine::first`).
   flags (a free flag may be 3, a cell parked in neither mode; both sides
   read it alike), a free memory array and a free `msize`. Every other module
   keeps the claims of words alone (every value live, no memory), as before.
-  The invert, backend and lift certificates encode R-MIR as words alone
+  The invert and lift certificates encode R-MIR as words alone
   and refuse a memory or flag instruction (`EncodeError::Unencoded`): their
-  other side models no memory.
+  other side models no memory. The backend certificates and the structural
+  check refuse a compiled program that uses the data memory or park flags
+  first, with `recant_backend::MEMORY_REFUSED` (tests/certs/backend_memory.rs).
 - **The claims.** `lower`: the two runs end together with the same words,
   park flags and memory, or stop for the same reason, never `SFuel`.
   `lower-sim`: each block and its core segment stop together for the same

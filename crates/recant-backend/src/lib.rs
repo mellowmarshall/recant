@@ -56,7 +56,16 @@ pub enum Error {
         /// What does not fit.
         msg: String,
     },
-    /// An instruction the backend has no rule for yet.
+    /// The program's data memory and the frame together pass
+    /// [`regs::MAX_BASE`] words.
+    TooMuchMemory {
+        /// The program's memory.
+        msize: u32,
+        /// The frame's words.
+        frame: u32,
+    },
+    /// An instruction the backend has no rule for (crate README, What is
+    /// refused).
     Unsupported {
         /// The procedure's asm prefix.
         proc: String,
@@ -81,6 +90,11 @@ impl fmt::Display for Error {
                 "{proc}: a link or call passes the store out of register order"
             ),
             Error::TooFar { msg } => write!(f, "the program is too long: {msg}"),
+            Error::TooMuchMemory { msize, frame } => write!(
+                f,
+                "a data memory of {msize} words and a frame of {frame} words pass {} words",
+                regs::MAX_BASE
+            ),
             Error::Unsupported { proc, what } => {
                 write!(f, "{proc}: the backend has no rule for `{what}`")
             }
@@ -229,6 +243,21 @@ pub struct Compiled {
     pub flows: Vec<FlowStep>,
 }
 
+/// Why a backend certificate refuses a program that uses the data memory
+/// or park flags ([`Compiled::uses_memory`]).
+pub const MEMORY_REFUSED: &str = "the program uses the data memory or park flags (a memory size, or a memory, park or burn statement); the backend certificates with memory are not made yet (#315)";
+
+impl Compiled {
+    /// Does the program use the data memory or park flags: a memory size
+    /// (`msize` > 0), or a rule instance of a memory, park or burn
+    /// statement ([`rules::Meaning::is_memory`])? The backend
+    /// certificates refuse such a program ([`MEMORY_REFUSED`]).
+    pub fn uses_memory(&self) -> bool {
+        let memory = |i: &rules::Inst| rules::rule(&i.rule).is_some_and(|r| r.meaning.is_memory());
+        self.layout.msize() > 0 || self.steps.iter().flat_map(|s| &s.insts).any(memory)
+    }
+}
+
 /// The procedures `code` calls, each with its direction.
 fn callees(code: &Proc) -> impl Iterator<Item = Target> + '_ {
     code.blocks
@@ -240,16 +269,45 @@ fn callees(code: &Proc) -> impl Iterator<Item = Target> + '_ {
         })
 }
 
-/// Compile a checked module: `main` first (it starts at program index 0
-/// and ends at the `HALT` labelled `main_halt`), then every procedure and
-/// inverted procedure it can reach, each entered only by a call. The
-/// registers-only layout when everything fits, else the spilled layout
-/// ([`regs`]): its code is emitted once to count the temporary slots, then
-/// again with the frame that holds them.
+/// Compile a checked module with no data memory: [`compile_mem`] with
+/// `msize` 0, where every memory access stops with `TMem` as the core's
+/// stops with `SMem`.
 pub fn compile(c: &Checked) -> Result<Compiled, Error> {
+    compile_mem(c, 0)
+}
+
+/// Does the module park or wake a variable ([`regs::Layout::parks`])?
+fn parks(m: &Module) -> bool {
+    std::iter::once(&m.main)
+        .chain(&m.procs)
+        .flat_map(|p| &p.blocks)
+        .flat_map(|b| &b.body)
+        .any(|i| {
+            matches!(
+                i,
+                Instr::Flag {
+                    op: recant_mir::ir::FlagOp::Park { .. } | recant_mir::ir::FlagOp::Wake { .. },
+                    ..
+                }
+            )
+        })
+}
+
+/// Compile a checked module whose data memory is `msize` words (core
+/// R-MEM; crate README, The data memory): `main` first (it starts at
+/// program index 0 and ends at the `HALT` labelled `main_halt`), then
+/// every procedure and inverted procedure it can reach, each entered only
+/// by a call. The registers-only layout when everything fits, else the
+/// spilled layout ([`regs`]): its code is emitted once to count the
+/// temporary slots, then again with the frame that holds them. The frame
+/// and the stack lie above the program's memory.
+pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
     let m = c.module();
     let n = m.vars.len();
+    let parks = parks(m);
+    let mem = |l: Layout| l.with_memory(msize, parks);
     if let Ok(l) = Layout::registers(n) {
+        let l = mem(l)?;
         match emit(m, l) {
             Err(Error::TooManyTemporaries { .. }) => {}
             Err(e) => return Err(e),
@@ -258,8 +316,12 @@ pub fn compile(c: &Checked) -> Result<Compiled, Error> {
     }
     // the first emission only counts the slots, which the far forms do
     // or long calls do not change (they add no temporaries)
-    let first = emit_with(m, Layout::spilled(n, 0)?, (&far::Far::new(), long::NONE))?;
-    let l = Layout::spilled(n, first.slots)?;
+    let first = emit_with(
+        m,
+        mem(Layout::spilled(n, 0)?)?,
+        (&far::Far::new(), long::NONE),
+    )?;
+    let l = mem(Layout::spilled(n, first.slots)?)?;
     let second = emit(m, l)?;
     // the slots' addresses do not change the code, so neither its slots
     assert_eq!(second.0.slots, first.slots, "the frame changed the code");

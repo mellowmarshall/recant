@@ -20,7 +20,7 @@
 pub mod flows;
 
 use recant_emu::isa::Reg;
-use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
+use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, UpdateOp, Value};
 
 /// What a rule's code does, in R-MIR terms, to the registers of its roles.
 #[derive(Clone, Copy)]
@@ -40,11 +40,35 @@ pub enum Meaning {
     /// `d, a := a, d`.
     Swap,
     /// `d, [a] := [a], d`: a spill move with the data word at the address
-    /// in `a`.
+    /// in `a`, or the program's `d <=> m[a]` with `a` proven below
+    /// `msize` (crate README, The data memory). Its lemma (recant-smt
+    /// `backend_consts`) is a local claim, true of one `EXCH` at any
+    /// address it covers, so not refused with the memory meanings: the
+    /// structural check takes an instance only at a frame address, and a
+    /// program-memory exchange exists only with `msize` > 0, which every
+    /// backend certificate refuses first ([`crate::MEMORY_REFUSED`]).
     Exch,
+    /// `d ^= [a]`: the program's `d ^= m[a]` with `a` proven below `msize`.
+    Mxor,
+    /// The program's `d <=> m[a]` or `d ^= m[a]` behind the bounds guard
+    /// against `k` = `msize`, with the temporaries `t` and `m`: the access
+    /// when `a` < `k`, else a stop on the trap stub (`TPark` when `d` is
+    /// parked, else `TMem`), in both directions.
+    Guarded(MemOp),
+    /// R-MIR's `Flag` instruction on `d`: `PARK`, `PARKZ`, `WAKE`, `WAKEZ`,
+    /// or `BURN` (with the zero temporary `w`, whose `BURN` stops a
+    /// backward run first: crate README, Burn).
+    Flag(FlagOp),
 }
 
 impl Meaning {
+    /// Is it a meaning on the program's data memory or a park flag (a
+    /// memory, park or burn statement)? The backend certificates of
+    /// recant-smt do not cover these yet (#315) and refuse them.
+    pub fn is_memory(&self) -> bool {
+        matches!(self, Meaning::Mxor | Meaning::Guarded(_) | Meaning::Flag(_))
+    }
+
     /// `d op= e` for the immediate `k`, an expression (the literal of an
     /// instance, or a free word in a lemma); `None` for a meaning that is
     /// no update.
@@ -93,7 +117,19 @@ pub struct Rule {
 impl Rule {
     /// Is role `i` a temporary (0 before and after)?
     pub fn is_temp(&self, i: usize) -> bool {
-        matches!(self.roles[i], "w" | "m" | "c")
+        matches!(self.roles[i], "w" | "m" | "c" | "t")
+    }
+
+    /// The lines of its code (one instruction each) that are a trap
+    /// stub's `EXCH` (`exch-guarded`, `mxor-guarded`; none for another
+    /// rule).
+    pub fn stub_lines(&self) -> Vec<usize> {
+        let lines = self.code.iter().flat_map(|c| c.lines());
+        lines
+            .enumerate()
+            .filter(|(_, l)| *l == "EXCH {d}, [{t}]")
+            .map(|(i, _)| i)
+            .collect()
     }
 
     /// Is its immediate written as a signed number (an `ADDI` immediate,
@@ -125,6 +161,36 @@ macro_rules! rot_bit {
             $bit,
             "\nCBNZ {c}, 2\nXOR {c}, {m}\nANDX {c}, {a}, {m}\nXORI {m}, ",
             $bit
+        )
+    };
+}
+
+/// The trap stub of the bounds guard: `t` is 0 on entry from either
+/// side, becomes 0xFFFFFFFF (past the end of every PISA-T data memory the
+/// backend makes), and the `EXCH` on it stops: `TPark` when `d` is parked
+/// (core: the park check before the bounds), else `TMem`. Each stub sits
+/// between a `BNZ {t}, 4` and its `CBNZ {t}, 4`, which jump over it when
+/// `t` is 1 (the address in bounds).
+macro_rules! trap_stub {
+    () => {
+        "BNZ {t}, 4\nADDI {t}, -1\nEXCH {d}, [{t}]\nADDI {t}, 1\nCBNZ {t}, 4"
+    };
+}
+
+/// The guarded access `ins` (crate README, The data memory): `m` := k
+/// (`msize`), `t` := `a` <ᵤ `m` (`SLTUX`), a trap stub, the access, a
+/// second trap stub, and `t` and `m` cleared. A forward run meets the
+/// first stub before the access, a backward run the second.
+macro_rules! guarded {
+    ($ins:literal) => {
+        concat!(
+            "XORI {m}, {k}\nSLTUX {t}, {a}, {m}\n",
+            trap_stub!(),
+            "\n",
+            $ins,
+            " {d}, [{a}]\n",
+            trap_stub!(),
+            "\nSLTUX {t}, {a}, {m}\nXORI {m}, {k}"
         )
     };
 }
@@ -264,6 +330,54 @@ pub const RULES: &[Rule] = &[
         roles: &["d", "a"],
         meaning: Meaning::Exch,
         code: &["EXCH {d}, [{a}]"],
+    },
+    Rule {
+        name: "mxor",
+        roles: &["d", "a"],
+        meaning: Meaning::Mxor,
+        code: &["MXOR {d}, [{a}]"],
+    },
+    Rule {
+        name: "exch-guarded",
+        roles: &["d", "a", "t", "m"],
+        meaning: Meaning::Guarded(MemOp::Exch),
+        code: &[guarded!("EXCH")],
+    },
+    Rule {
+        name: "mxor-guarded",
+        roles: &["d", "a", "t", "m"],
+        meaning: Meaning::Guarded(MemOp::Xor),
+        code: &[guarded!("MXOR")],
+    },
+    Rule {
+        name: "park",
+        roles: &["d"],
+        meaning: Meaning::Flag(FlagOp::Park { z: false }),
+        code: &["PARK {d}"],
+    },
+    Rule {
+        name: "parkz",
+        roles: &["d"],
+        meaning: Meaning::Flag(FlagOp::Park { z: true }),
+        code: &["PARKZ {d}"],
+    },
+    Rule {
+        name: "wake",
+        roles: &["d"],
+        meaning: Meaning::Flag(FlagOp::Wake { z: false }),
+        code: &["WAKE {d}"],
+    },
+    Rule {
+        name: "wakez",
+        roles: &["d"],
+        meaning: Meaning::Flag(FlagOp::Wake { z: true }),
+        code: &["WAKEZ {d}"],
+    },
+    Rule {
+        name: "burn",
+        roles: &["d", "w"],
+        meaning: Meaning::Flag(FlagOp::Burn),
+        code: &["BURN {d}", "BURN {w}"],
     },
 ];
 

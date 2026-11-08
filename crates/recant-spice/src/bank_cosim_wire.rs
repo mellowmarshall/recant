@@ -15,8 +15,10 @@ use crate::lal2_chain_jobs::{fingerprint, from_numbers, to_numbers};
 use crate::lal2_chain_run::Outcome;
 use std::path::Path;
 
-/// The format's version (part of every key).
-pub const VERSION: u32 = 2;
+/// The format's version (part of every key). 3: the runs keep only the
+/// vectors they write and their steering reads (issue #330), so no run
+/// made before is reused.
+pub const VERSION: u32 = 3;
 
 const MAGIC: &[u8; 8] = b"rcbank02";
 

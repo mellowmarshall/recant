@@ -509,10 +509,10 @@ pub fn real_programs() -> Vec<Real> {
 }
 
 /// The linear regions the pass finds in the real programs.
-pub const LINEAR_REGIONS: usize = 359;
+pub const LINEAR_REGIONS: usize = 361;
 /// The candidate rewrites it makes of them (by slots, and PMH for the
 /// word-aligned ones).
-pub const CANDIDATES: usize = 511;
+pub const CANDIDATES: usize = 513;
 /// The rewrites it keeps (the module's cost drops).
 pub const KEPT: usize = 23;
 /// The real programs it changes.

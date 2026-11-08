@@ -453,7 +453,15 @@ counts; they bound them rather than restate them.
   an address at or past `msize` but a spill move (r29), the call stack
   (r30) or a trap stub's `EXCH` (by position); at each `SMem` and
   `SParked` stop every data word but the frame's, and at `SMem` every
-  variable register, is as before the statement. Every run line of
+  variable register, is as before the statement. At every stop, each
+  variable holds the R-MIR state before the stopping statement
+  (`recant_mir::interp::run_before_stop`, #332): in a register, its word
+  and park flag; spilled, its frame word unless the statement reads or
+  writes it (its code has that word swapped into a pool register). An
+  R-MIR step stops before any effect, so only a call that stops in its
+  callee is let off, for the variables the callee can write (its static
+  footprint through its own calls). Code moved above a statement that
+  stops is caught (`tests/memory/moved.rs`). Every run line of
   `spec/lang/examples/memory` (11
   procedures in 9 examples), compiled with its line's `msize`: R-MIR gives
   the stated outcome, and the emulator gives R-MIR's (end words and park
@@ -501,10 +509,12 @@ counts; they bound them rather than restate them.
 
 `Error::Unsupported` names what this backend does not compile: an
 `Unburn` in forward code (Burn), and a park or wake of a variable in the
-frame (Park and burn). The backend certificates of recant-smt refuse every
-program that uses the data memory or park flags (`Compiled::uses_memory`,
-`MEMORY_REFUSED`): they encode words alone; the certificates with memory
-are the next slice of #315.
+frame (Park and burn). For a program that uses the data memory or park
+flags (`Compiled::uses_memory`), recant-smt's whole-run `backend` (both
+directions) and `backend-back` certificates model the memory, the flags
+and the stops (#332, recant-smt README); its simulation backend
+certificates, structural check and memory rules' lemmas still refuse such
+a program (`MEMORY_REFUSED`, #334).
 
 ## Open design points
 

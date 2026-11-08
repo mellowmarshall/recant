@@ -14,6 +14,18 @@
 //! directions). The stop code alone would not show a missing trap stub: a
 //! backward run without its stub does the access, then traps on the other
 //! stub with the same `TMem`.
+//!
+//! What a stop keeps ([`kept`], against
+//! `recant_mir::interp::run_before_stop`): an R-MIR step stops before any
+//! effect, so at a stop every variable holds the R-MIR state before the
+//! stopping statement: in a register, its word and park flag; spilled, its
+//! frame word, unless the statement reads or writes it (only then does its
+//! code swap that word into a pool register; a block's end counts every
+//! variable a condition of `main` reads). A call that stops in its callee
+//! may have written what the callee can write (its static footprint
+//! through its own calls), so only the other variables are compared there.
+//! Code moved across a statement that stops changes no stop code but shows
+//! here (`moved.rs`).
 
 use recant_backend::Compiled;
 use recant_backend::regs::{Home, stack};
@@ -21,7 +33,7 @@ use recant_emu::encoding::decode;
 use recant_emu::isa::Instr;
 use recant_emu::machine::Machine;
 use recant_emu::trace::step_pc;
-use recant_mir::interp::Stop;
+use recant_mir::interp::{self, Stop};
 use std::collections::HashSet;
 
 /// The program indices of the code of each step (statement or condition
@@ -142,5 +154,33 @@ pub fn untouched(p: &Compiled, why: Stop, before: Option<&Machine>, after: &Mach
                 );
             }
         }
+    }
+}
+
+/// The check of [`kept`] (module doc): at a stop, every variable the
+/// stopping statement cannot have written (`before.writes`, a call's
+/// callee footprint) has its word and flag of `before.state`, the R-MIR
+/// state before the statement; a spilled one its frame word, unless the
+/// statement touches it (`before.touches`).
+pub fn kept(p: &Compiled, before: &interp::Before, at: &Machine, name: &str) {
+    let state = before
+        .state
+        .as_ref()
+        .unwrap_or_else(|| panic!("{name}: no R-MIR state before the stop"));
+    let parks = p.parks(at);
+    for (i, cell) in state.vars.iter().enumerate() {
+        if before.writes.contains(&i) {
+            continue;
+        }
+        let (got, want) = match p.layout.home(i) {
+            Home::Reg(r) => ((at.reg(r), parks[i]), (cell.w, cell.park)),
+            Home::Word(_) if before.touches.contains(&i) => continue,
+            Home::Word(a) => ((at.mem[a as usize], None), (cell.w, cell.park)),
+        };
+        assert_eq!(
+            got, want,
+            "{name}: variable {i} at the stop is not R-MIR's before the stopping statement\n{}",
+            p.asm
+        );
     }
 }

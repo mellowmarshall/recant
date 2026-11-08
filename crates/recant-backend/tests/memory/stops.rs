@@ -63,7 +63,7 @@ fn each_core_stop_is_its_pisa_t_trap_both_ways() {
         let b = build(&format!("row {k}"), &m, r.msize);
         let s = State::flat(m.vars.len(), r.start).expect("a store");
         assert_eq!(b.agrees(&s, r.dir), Err(r.stop), "row {k}");
-        let (got, trap) = b.emulate(&s, r.dir);
+        let (got, trap) = b.emulate(&s, r.dir, None);
         assert_eq!(got, super::Got::Stop(r.stop), "row {k}");
         let dir = ["forward", "backward"][r.dir as usize];
         table.insert((r.stop.name(), dir), trap);
@@ -96,7 +96,7 @@ fn a_backward_step_onto_a_parked_burn_stops_at_the_horizon() {
     // inverse of the burn
     assert_eq!(b.agrees(&s, Dir::Forward), Err(Stop::Parked));
     assert_eq!(b.agrees(&s, Dir::Backward), Err(Stop::Horizon));
-    let (_, trap) = b.emulate(&s, Dir::Backward);
+    let (_, trap) = b.emulate(&s, Dir::Backward, None);
     assert_eq!(trap, Trap::THorizon);
     assert!(b.p.asm.contains("BURN r1\n    BURN r4\n"), "{}", b.p.asm);
 }

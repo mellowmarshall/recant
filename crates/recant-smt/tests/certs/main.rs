@@ -9,6 +9,7 @@
 mod algorithms;
 mod backend;
 mod backend_memory;
+mod backend_memory_near;
 mod cache;
 mod checker;
 mod constant;
@@ -20,6 +21,7 @@ mod encoder;
 mod flows;
 mod folds;
 mod gaps;
+mod invert_memory;
 mod lift_checker;
 mod lift_div;
 mod lift_euclid;

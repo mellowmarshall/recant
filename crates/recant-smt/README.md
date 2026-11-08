@@ -26,14 +26,16 @@ it).
 | `llvm_unroll` | The checker's own unrolling of the loops the lifter states it unrolled |
 | `pisa`, `pisa_step`, `pisa_word`, `pisa_stack` | The encoding of PISA-T v0.1 runs: paths, one instruction, words, the stack above a free base |
 | `pisa_decode` | The PISA-T encoding, read from `spec/isa/isa.bend` |
+| `pisa_state` | PISA-T's park flags and the program's data memory (an SMT array): the operand check, the park instructions and `BURN`, a term address (#332) |
 | `pisa_hook`, `pisa_merge` | Hooks into a path run (cut points, call summaries); the merged machine of stopped paths |
 | `cert` | The certificates: build, prove (each query once, with one short limit) |
 | `cert_cache`, `cert_cache_entry`, `cert_cache_audit`, `sha256` | The certificate cache: the whole output of every solver run (answers and models) kept under the tools directory, by the SHA-256 of the query, the pin, the limit and the checker version; the entry's text form; its audit run |
 | `cert_par` | Proving at once (#194): many certificates, or one certificate's lemmas, on helper threads bounded per process; one solver run per query at a time |
 | `cert_split` | A near miss one check each (#196): a query that checks each claim alone split into one query per claim, decided at once, exact form first, read in order |
 | `backend_cert` | The backend certificates |
+| `backend_machine` | Their claims on the memory, the park flags and the stop codes, for a program that uses them (#332) |
 | `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow`, `backend_rename`, `backend_consts`, `backend_place`, `pisa_operands` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms; each instance renamed to its rule's canonical lemma (#214), with the spec's register fields, and a general rule's immediate free (#237); each placed pair moved to its canonical placement (#216), and a placed instance's words and path ends (`backend_place::words`, `reach`, #235) |
-| `sim_invert` | The `invert` certificate by simulation, loops and recursion included |
+| `sim_invert`, `sim_invert_calls` | The `invert` certificate by simulation, loops and recursion included; its call summaries, with flags and memory (#332) |
 | `sim_backend`, `sim_relation`, `sim_call` | The backend certificates by simulation: the segments, the relation the backend states, the call sites |
 | `sim_forward`, `sim_back`, `sim_jumps` | A backend segment's forward claim, and its backward claim; the branch pairs' paths, stops included, run by their flow lemmas both ways |
 | `lift_rules`, `lift_struct`, `lift_struct_path`, `lift_struct_match`, `lift_struct_region`, `lift_cfg` | The structural lift check (#178): the lifter-rule lemmas, the check of a loop-free lifted program against this crate's LLVM reading (its parts: `lift_struct`'s module doc), its own post-dominators and `inv` |
@@ -254,15 +256,28 @@ so the PISA-T side shares no code with `recant-emu` or `recant-backend`.
   checked against the memory size (`TMem`). A data address that depends on
   the start store is refused (SMT arrays would be needed there; the
   backend never makes one).
-- **Not modelled**, refused when a run reaches one: the park instructions
-  and the horizons. The backend emits them, and the program's memory, only
-  for a module with memory, park or burn statements (#329), and every
-  backend certificate refuses such a program before it encodes it
-  (`Compiled::uses_memory`, `recant_backend::MEMORY_REFUSED`; the
-  certificates with memory are the next slice of #315). The park flags are 0 and
-  stay 0, and the 32 registers exist, so `TReg` and `TPark` cannot
-  happen. A run of more than `pisa::MAX_STEPS` steps or `pisa::MAX_PATHS`
-  paths at once is refused.
+- **Park flags and the program's memory** (`pisa_state`, #332). Every
+  step first checks its operands' park flags (the spec's `opchk`,
+  `bopchk`: `TPark`), then runs; `PARK`, `PARKZ`, `WAKE`, `WAKEZ` and
+  `BURN` are read from `fwd` and `bwd` (`TPark`, `TNull`, a backward
+  `BURN` is `THorizon`). A flag is a 2-bit word (`machine`'s names); the
+  spec's 32-bit flags of values 0 to 3 behave alike. A machine whose flags
+  are all live makes no terms, so a program without park instructions
+  encodes as before. A program with a data memory (`msize` words) holds its
+  words 0 .. `msize` in an SMT array (`QF_ABV`), so an address may be a
+  term (the bounds guard's access); the frame and the stack stay the
+  constant map past it. An access at a term address is the array's word
+  below `msize`, `TMem` past the physical memory, and the stop
+  `Why::Unmodelled` (not the spec's) between the two. The `backend`
+  claims (both directions) allow no such stop; `backend-back` runs back
+  from every forward stop, an `Unmodelled` one too, and so proves the
+  guard `a ≤ msize` that `backend` refutes: it relies on `backend` to
+  exclude that stop. The new reasons' codes (`Why::code`) follow the seven
+  older ones, whose codes are unchanged.
+- **Not modelled**, refused when a run reaches one: `IN_EXCH` and
+  `OUT_COMMIT` (the backend emits neither). The 32 registers exist, so
+  `TReg` cannot happen. A run of more than `pisa::MAX_STEPS` steps or
+  `pisa::MAX_PATHS` paths at once is refused.
 - **Products.** `MAC` is `(mul32 a b)`, so the product abstraction below
   applies. A `MAC` by a word known to be 0 or 1 (`SLTUX` into a zero
   register) is the choice `ite(flag, other, 0)`, as the R-MIR encoding
@@ -851,11 +866,13 @@ events in run order (`machine::first`).
   flags (a free flag may be 3, a cell parked in neither mode; both sides
   read it alike), a free memory array and a free `msize`. Every other module
   keeps the claims of words alone (every value live, no memory), as before.
-  The invert and lift certificates encode R-MIR as words alone
-  and refuse a memory or flag instruction (`EncodeError::Unencoded`): their
-  other side models no memory. The backend certificates and the structural
-  check refuse a compiled program that uses the data memory or park flags
-  first, with `recant_backend::MEMORY_REFUSED` (tests/certs/backend_memory.rs).
+  The lift certificates encode R-MIR as words alone and refuse a memory or
+  flag instruction (`EncodeError::Unencoded`): their other side models no
+  memory. `invert-sim` and the whole-run backend certificates model the
+  whole state (Slice 4 of #315, below); the simulation backend
+  certificates, the structural check and the memory rules' lemmas refuse a
+  compiled program that uses the data memory or park flags first, with
+  `recant_backend::MEMORY_REFUSED` (#334; tests/certs/backend_memory.rs).
 - **The claims.** `lower`: the two runs end together with the same words,
   park flags and memory, or stop for the same reason, never `SFuel`.
   `lower-sim`: each block and its core segment stop together for the same
@@ -1738,3 +1755,79 @@ a real pass.
    with call summaries run backward. A backend change that alters only
    runs from machines no forward run reaches would be visible to that
    certificate alone.
+
+## The backend and invert certificates with memory and park flags (#332)
+
+Slice 4 of #315. For a compiled program that uses the data memory or park
+flags (`Compiled::uses_memory`), `backend_cert` states the claims with the
+whole state (`backend_machine`): the program's memory a free array `m0`
+of `msize` words on both sides, every flag live at the start (as a run
+line's start), a variable's flag its home register's.
+
+- **`backend`**, forward and backward (`backend_cert::backend`,
+  `backend_cert::backend_backward`, name suffix ` backward`): the code
+  run from `PC 0` (backward: from `main`'s `HALT`, as
+  `recant_backend::exec` starts it) against the R-MIR run of `main` in
+  the same direction (`rmir::encode_machine`). When the R-MIR run ends,
+  the PISA-T run ends with its words in the homes, its flags in their home
+  registers (every other flag live; a variable in the frame live), its
+  memory in the array, every other register and data word 0. When it
+  stops, PISA-T stops with the trap that stands for the core stop as
+  `Compiled::core_stop` maps them: `SMem` a `TMem` on a trap stub's `EXCH`
+  by position (`Compiled::stubs`), `SParked` `TPark`, `SNull` `TNull`,
+  `SHorizon` `THorizon`, `SAssert` a `TCome` on the condition register's
+  `CBNZ` (backward, its `BNZ`). `SFuel` never. The premise is that the
+  R-MIR run can end or stop.
+- **`backend-back`**: the backward run from each forward stop ends at the
+  start with the exact start machine (the memory `m0`, every flag live),
+  or stops with `THorizon` (a backward step onto a `BURN`: the forward run
+  burned, and the core's inverse stops with `SHorizon` there). The premise
+  is that the forward run can halt or make a core stop. It holds from an
+  `Unmodelled` forward stop too, so it relies on `backend` to exclude one.
+- **`invert-sim`** (`sim_invert`, `Mirror::machine`), in a module with a
+  memory, park or burn statement: each block entered with a free flag per
+  value and a free memory and size; if it runs without a stop, the
+  mirrored block runs without a stop and gives back the words, flags and
+  memory, or stops with `SHorizon` (the inverse of `burn`, R-HORIZON). A
+  call's outcome carries its flags and memory (`sim_invert_calls`): an
+  undoing call must be given the first call's end flags and memory, and
+  gives back its start ones.
+
+**What they do not cover.** Programs with a loop or recursion have no
+whole-run backend certificate (the R-MIR encoder refuses them), and the
+simulation backend certificates, the structural check and the memory
+rules' lemmas still refuse a program that uses memory or flags
+(`MEMORY_REFUSED`; they are #334): `array_reverse.rc` has `invert-sim`
+and the emulator test, but no backend certificate. The backend's own
+refusals stay: an `uncall` of a procedure that burns, and a park of a
+frame variable. **At a stop, the certificates compare the stop code only,
+not the machine:** code moved across a statement that always stops (`a
++= 1` moved above `wake b` in `wake b; a += 1`) proves all three claims,
+though `a` at the stop differs from the core's. The memory emulator test
+catches it, but no certificate does yet (#334); the R-MIR encodings keep
+no state at a stop. At every stop of its runs, each variable must hold
+the R-MIR state before the stopping statement
+(`recant_mir::interp::run_before_stop`): a register its word and flag, a
+spilled variable its frame word unless the statement reads or writes it.
+Only a call that stops in its callee is let off, for the variables the
+callee can write. The start flags
+are live, so a parked start is not covered by the whole-run claims
+(`invert-sim` takes free flags). A call stack placed in the program's
+memory is refused, not refuted: the link word read back from the array is
+a term, and the encoding takes a `SWAPBR` of a constant only.
+
+**Checked.** The 11 loop-free memory programs (the 8 loop-free examples,
+the three with a memory size also at 0) prove `backend`, `backend
+backward` and `backend-back` (33 certificates, the largest 362,792
+rlimit), and the 11 procedures prove `invert-sim` (the largest 524,272)
+(tests/certs/backend_memory.rs, invert_memory.rs). Near misses refuted
+(tests/certs/backend_memory_near.rs): the guard `a ≤ msize`, the second
+trap stub left out (the forward claim still proves; `backend backward`
+refutes it), `MXOR` for an `EXCH` (no write-back), `PARK`/`WAKE` for
+`PARKZ`/`WAKEZ` (no zero check), a spill slot below `msize`, a `TMem`
+outside a trap stub (an instruction put before the guard moves the
+trapping `EXCH` off its recorded position), double-fault (b) without its
+`BURN w` (`burn a; wake a`: backward `TPark` where the core stops with
+`SHorizon`; `backend backward` refutes it); an inverse whose exchanges
+read, by `invert-sim`; and on the encoding, an access at a term address
+between `msize` and the physical end stops with `Unmodelled`.

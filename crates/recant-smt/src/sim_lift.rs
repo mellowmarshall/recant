@@ -147,6 +147,7 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
             forward: &halves.undone,
             inverse,
             labels: halves.labels.clone(),
+            machine: false,
         };
         let m = mirrored(&mut s, &mirror, "m").map_err(|e| refused(e.to_string()))?;
         q.runs.extend(m.runs);

@@ -42,6 +42,7 @@
 use crate::pisa_decode::{Decoded, decode};
 use crate::pisa_hook::{At, Ends, Hook, Replaced, Whole};
 use crate::pisa_stack::Stack;
+use crate::pisa_state::{self, Data};
 use crate::pisa_step::{Effect, exec};
 use crate::pisa_word::{Cond, Free, Val, Words};
 use crate::smtlib::{MAX_QUERY_BYTES, and, or};
@@ -86,10 +87,15 @@ pub struct Mach {
     pub calls: Vec<u32>,
     /// The stack above a free base, when r30 is relative to it.
     pub stack: Option<Stack>,
+    /// The park flag of each register ([`crate::pisa_state`]).
+    pub park: Vec<String>,
+    /// The program's data memory, when it has one ([`Data`]).
+    pub data: Option<Data>,
 }
 
 impl Mach {
-    /// A machine at `pc` with BR 0, these 32 registers, and data memory 0.
+    /// A machine at `pc` with BR 0, these 32 registers, every flag live,
+    /// and data memory 0.
     pub fn new(pc: u32, regs: Vec<Val>) -> Mach {
         Mach {
             pc,
@@ -98,6 +104,8 @@ impl Mach {
             mem: BTreeMap::new(),
             calls: Vec::new(),
             stack: None,
+            park: pisa_state::live(),
+            data: None,
         }
     }
 
@@ -112,6 +120,11 @@ impl Mach {
     /// The data word at `a`.
     pub fn word(&self, a: u32) -> Val {
         self.mem.get(&a).cloned().unwrap_or(Val::C(0))
+    }
+
+    /// Is the constant address `a` a word of the program's memory?
+    pub fn in_data(&self, a: u32) -> bool {
+        self.data.as_ref().is_some_and(|d| a < d.size)
     }
 
     /// The index of the next instruction (forward the PC, backward
@@ -143,11 +156,30 @@ pub enum Why {
     TMem,
     /// BR is wrong for the instruction.
     TCome,
+    /// A register named that does not exist (never: 32 exist).
+    TReg,
+    /// A register named is parked, or a wake finds the wrong flag.
+    TPark,
+    /// `PARKZ` or `WAKEZ` of a nonzero word.
+    TNull,
+    /// A backward step onto a horizon (`BURN`).
+    THorizon,
+    /// Not the spec's: an access at a term address past the program's
+    /// memory but inside the physical one (a frame or stack word the
+    /// encoding does not know, [`crate::pisa_state`]). The `backend`
+    /// claims (both directions) allow no such stop; `backend-back`, which
+    /// runs back from every forward stop, can still prove from one, so it
+    /// relies on `backend` to exclude it.
+    Unmodelled,
 }
 
 impl Why {
-    /// Every reason, in the order of `type Why`; [`Why::code`] is the index.
-    pub const ALL: [Why; 7] = [
+    /// Every reason; [`Why::code`] is the index. The first seven are the
+    /// ones the encoding had before park flags (#332), in the order of
+    /// `type Why`, so their codes, and the queries that print them, stay
+    /// as they were; the park and horizon reasons follow in the spec's
+    /// order (`TIn` is never reached), then [`Why::Unmodelled`].
+    pub const ALL: [Why; 12] = [
         Why::THalt,
         Why::TPc,
         Why::TDecode,
@@ -155,6 +187,11 @@ impl Why {
         Why::TZero,
         Why::TMem,
         Why::TCome,
+        Why::TReg,
+        Why::TPark,
+        Why::TNull,
+        Why::THorizon,
+        Why::Unmodelled,
     ];
 
     /// The spec's name (`THalt`, ...).
@@ -293,6 +330,8 @@ fn join(w: &mut Words, a: Path, b: Path) -> Path {
         }),
         _ => None,
     };
+    let park = pisa_state::merge_flags(&a.guard, &a.m.park, &b.m.park);
+    let data = pisa_state::merge_data(w, &a.guard, &a.m.data, &b.m.data);
     let guard = w.guard(&Cond::S(or(&[a.guard, b.guard]))).term();
     Path {
         guard,
@@ -301,6 +340,8 @@ fn join(w: &mut Words, a: Path, b: Path) -> Path {
             regs,
             mem,
             stack,
+            park,
+            data,
             ..a.m
         },
     }

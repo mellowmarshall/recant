@@ -173,6 +173,11 @@ fn build(
     jumps: &Jumps,
     landings: &Landings,
 ) -> Result<Certificate, BackendError> {
+    if p.uses_memory() {
+        return Err(BackendError::Mismatch(
+            recant_backend::MEMORY_REFUSED.into(),
+        ));
+    }
     let (kind, claim, what) = match mode {
         Mode::Forward => ("backend", Claim::BackendSim, backend_sim_claim!()),
         Mode::Backward => (

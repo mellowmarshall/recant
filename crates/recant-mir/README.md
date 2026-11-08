@@ -123,6 +123,14 @@ a loop assertion or condition), then a nonzero NullZero word (`SNull`),
 then an address at or past `msize` (`SMem`). `interp::run` takes and gives
 the flat word list of a run line (the variables, then the memory) with
 every variable live; `interp::run_state` takes and gives the whole store.
+`interp::run_before_stop` also gives, on a stop, `main`'s store before
+the step it stopped at (before `main`'s call, for a stop in a callee),
+the variables that step may have written (none, as a step stops before
+any effect, but a call: its callee's static footprint) and those it
+reads or writes (`interp::Before`, #332). The backend's memory test
+compares a compiled program's machine at a stop with it. It reads the
+store from the live values assuming each block head lists the store in
+order, as the lowering writes it.
 
 The order differs from PISA-T's with two faults at once (spec/core/README.md):
 aliasing with a parked operand cannot happen here (a checked module has no

@@ -11,12 +11,15 @@
 //! reads them. Each claim is stated once, in [`backend`] and
 //! [`backend_back`]; the same text heads each query.
 
+use crate::backend_machine as bm;
 use crate::cert::{Certificate, Claim, two_checks};
+use crate::machine::{self, Mem};
 use crate::pisa::{self, Image, Mach, PisaError, Stop, Why};
 use crate::pisa_merge::{Merged, merged};
+use crate::pisa_state::Data;
 use crate::pisa_word::{Val, Words};
 use crate::rmir::{self, EncodeError, Target};
-use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
+use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or};
 use recant_backend::Compiled;
 use recant_backend::regs::Home;
 use recant_emu::isa::Reg;
@@ -48,6 +51,29 @@ impl fmt::Display for BackendError {
 
 impl std::error::Error for BackendError {}
 
+/// The claim of [`backend`] for a program that uses the data memory or
+/// park flags.
+macro_rules! backend_memory_claim {
+    () => {
+        "For every store x and program memory m0 (its msize words), the PISA-T program run forward from the machine holding x in the variables' homes, m0 in data words 0 .. msize and every park flag live (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes, its end park flags in their home registers (every other flag live, and a variable in the frame live), its end memory in data words 0 .. msize and every other register and data word 0, when the R-MIR run (from x, m0, every flag live) ends; and when it stops, stops with the trap that stands for its stop: SAssert a TCome on a CBNZ on the condition register, SMem a TMem on a trap stub's EXCH (by position), SParked TPark, SNull TNull, SHorizon THorizon. No run reaches an access the encoding does not model."
+    };
+}
+
+/// The claim of [`backend_backward`].
+macro_rules! backend_backward_claim {
+    () => {
+        "For every store x and program memory m0, the PISA-T program run backward from main's HALT (the index recant_backend::exec starts a backward run at) with x in the variables' homes, m0 in data words 0 .. msize and every flag live stops at the start (TPc before index 0) with BR 0, the R-MIR backward run's end store in the homes, its end flags in their home registers (every other flag live), its end memory in data words 0 .. msize and every other register and data word 0, when the R-MIR backward run of main (from x, m0, every flag live) ends; and when it stops, stops with the trap that stands for its stop: SAssert a TCome on a BNZ on the condition register, SMem a TMem on a trap stub's EXCH (by position), SParked TPark, SNull TNull, SHorizon THorizon. No run reaches an access the encoding does not model."
+    };
+}
+
+/// The claim of [`backend_back`] for a program that uses the data memory
+/// or park flags.
+macro_rules! backend_back_memory_claim {
+    () => {
+        "For every store x and program memory m0, the PISA-T program run backward from wherever its forward run from x, m0 and every flag live stops either ends at the start (TPc before index 0) with the exact start machine: PC 0, BR 0, x in the variables' homes, m0 in data words 0 .. msize, every flag live, every other register and data word 0; or stops with THorizon (a backward step onto a BURN: the forward run burned)."
+    };
+}
+
 /// The claim of [`backend`].
 macro_rules! backend_claim {
     () => {
@@ -62,16 +88,12 @@ macro_rules! backend_back_claim {
     };
 }
 
-/// The image of a compiled program. A program that uses the data memory
-/// or park flags is refused ([`recant_backend::MEMORY_REFUSED`]). Its
-/// machine must be the one the encoding models: 32 registers and park flags, the registers, the flags
-/// and the data memory 0, no input or output, PC 0, BR 0, forward.
+/// The image of a compiled program. Its machine must be the one the
+/// encoding models: 32 registers and park flags, the registers, the flags
+/// and the data memory 0, no input or output, PC 0, BR 0, forward; and no
+/// variable's home in the program's memory.
 pub fn image(p: &Compiled) -> Result<Image<'_>, BackendError> {
-    if p.uses_memory() {
-        return Err(BackendError::Mismatch(
-            recant_backend::MEMORY_REFUSED.into(),
-        ));
-    }
+    bm::homes_outside(p).map_err(BackendError::Mismatch)?;
     let m = &p.program.machine;
     let modelled = m.regs.len() == 32
         && m.park.len() == 32
@@ -151,10 +173,17 @@ fn clean(p: &Compiled, m: &Merged) -> Vec<String> {
     regs.chain(words).collect()
 }
 
-/// The forward run of `p` from the store `x`.
-fn forward(w: &mut Words, p: &Compiled, x: &[String]) -> Result<Vec<Stop>, BackendError> {
+/// The forward run of `p` from the store `x` and the program memory
+/// `data`.
+fn forward(
+    w: &mut Words,
+    p: &Compiled,
+    x: &[String],
+    data: &Option<Data>,
+) -> Result<Vec<Stop>, BackendError> {
     let store: Vec<Val> = x.iter().map(|n| Val::T(n.clone())).collect();
-    let start = load(p, &store, 0);
+    let mut start = load(p, &store, 0);
+    start.data = data.clone();
     let img = image(p)?;
     pisa::run(w, img, Dir::Forward, vec![("true".to_string(), start)]).map_err(BackendError::Pisa)
 }
@@ -186,6 +215,9 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
             p.layout.vars()
         )));
     }
+    if p.uses_memory() {
+        return backend_memory(c, p, name, Dir::Forward);
+    }
     let mut s = Script::new();
     s.comment(&format!(
         "recant-smt backend certificate: {name}\nclaim: {}\nthe first check-sat (the R-MIR run can end) must be sat, the second unsat",
@@ -194,7 +226,7 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     let x = declare(&mut s, p.layout.vars());
     let r = rmir::encode(&mut s, c, Target::Main, Dir::Forward, &x).map_err(BackendError::Rmir)?;
     let mut w = Words::new(&mut s);
-    let stops = forward(&mut w, p, &x)?;
+    let stops = forward(&mut w, p, &x, &None)?;
     let done = halted(p, &stops);
     let cond = cond(p);
     let asserts: Vec<String> = stops
@@ -229,10 +261,125 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
     })
 }
 
+/// The `backend` certificate of `p`, which uses the data memory or park
+/// flags ([`backend`]).
+#[doc = backend_memory_claim!()]
+/// The premise, which must be `sat`, is that the R-MIR run can end or
+/// stop with a core stop (with `msize` 0, every run of a memory access
+/// stops with `SMem`).
+fn backend_memory(
+    c: &Checked,
+    p: &Compiled,
+    name: &str,
+    dir: Dir,
+) -> Result<Certificate, BackendError> {
+    image(p)?;
+    let mut s = Script::new();
+    let claim = match dir {
+        Dir::Forward => backend_memory_claim!(),
+        Dir::Backward => backend_backward_claim!(),
+    };
+    s.comment(&format!(
+        "recant-smt backend certificate: {name}\nclaim: {claim}\nthe first check-sat (the R-MIR run can end or stop) must be sat, the second unsat"
+    ));
+    let x = declare(&mut s, p.layout.vars());
+    let data = bm::start(&mut s, p);
+    let mem = data.as_ref().map(|d| Mem {
+        array: d.array.clone(),
+        size: lit(32, u64::from(d.size)),
+    });
+    let start = rmir::Start {
+        words: x.clone(),
+        parks: vec![machine::live(); x.len()],
+        mem: mem.expect("a program that uses the memory has one"),
+    };
+    let r =
+        rmir::encode_machine(&mut s, c, Target::Main, dir, &start).map_err(BackendError::Rmir)?;
+    let mut w = Words::new(&mut s);
+    let (stops, done) = match dir {
+        Dir::Forward => {
+            let stops = forward(&mut w, p, &x, &data)?;
+            let done = halted(p, &stops).into_iter().cloned().collect::<Vec<_>>();
+            (stops, done)
+        }
+        Dir::Backward => {
+            let store: Vec<Val> = x.iter().map(|n| Val::T(n.clone())).collect();
+            let mut m = load(p, &store, halt(p));
+            m.data = data.clone();
+            let stops = pisa::run(&mut w, image(p)?, dir, vec![("true".to_string(), m)])
+                .map_err(BackendError::Pisa)?;
+            let done = stops
+                .iter()
+                .filter(|t| t.why == Why::TPc && t.m.pc == 0 && t.m.br == 0)
+                .cloned()
+                .collect();
+            (stops, done)
+        }
+    };
+    let m = merged(&mut w, &done.iter().collect::<Vec<_>>());
+    let mut ends = vec![m.any.clone()];
+    ends.extend(
+        homes(p)
+            .into_iter()
+            .zip(&r.store)
+            .map(|(h, v)| eq(&at_home(&m, h), v)),
+    );
+    ends.extend(clean(p, &m));
+    ends.extend(bm::flags(p, &m, &r.parks));
+    ends.extend(bm::memory(&m, &r.mem));
+    let stopped = bm::stopped(p, cond(p), &stops, dir, &r.stop);
+    let claim = and(&[implies(&r.ok, &and(&ends)), implies(&not(&r.ok), &stopped)]);
+    let mut premises = s.clone();
+    let codes: Vec<String> = machine::Code::ALL
+        .iter()
+        .filter(|c| **c != machine::Code::Fuel)
+        .map(|c| eq(&r.stop, &c.lit()))
+        .collect();
+    let stops = and(&[not(&r.ok), or(&codes)]);
+    premises.assert_named("rmir_run_can_end_or_stop", &or(&[r.ok.clone(), stops]));
+    s.assert_named("backend_differs", &not(&claim));
+    Ok(Certificate {
+        lemmas: Vec::new(),
+        claim: Claim::Backend,
+        name: name.to_string(),
+        query: two_checks(&premises, &s),
+        inputs: x,
+        refine: None,
+    })
+}
+
+/// The `backend` certificate of `p`, compiled from `main` of `c`, in the
+/// backward direction: the code run backward from `main`'s `HALT` against
+/// the R-MIR backward run of `main`, for a program that uses the data
+/// memory or park flags (others are refused: their backward runs are the
+/// `invert` and `backend` certificates' business). Its name ends with
+/// ` backward`.
+#[doc = backend_backward_claim!()]
+/// The premise, which must be `sat`, is that the R-MIR backward run can
+/// end or stop with a core stop.
+pub fn backend_backward(
+    c: &Checked,
+    p: &Compiled,
+    name: &str,
+) -> Result<Certificate, BackendError> {
+    if !p.uses_memory() {
+        return Err(BackendError::Mismatch(format!(
+            "{name}: the backward backend certificate is made for a program that uses the data memory or park flags"
+        )));
+    }
+    backend_memory(c, p, &format!("{name} backward"), Dir::Backward)
+}
+
 /// The `backend-back` certificate of `p`.
 #[doc = backend_back_claim!()]
 /// The premise, which must be `sat`, is that the forward run can halt.
+/// For a program that uses the data memory or park flags:
+#[doc = backend_back_memory_claim!()]
+/// Its premise is that the forward run can halt or stop as a core stop.
 pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
+    if p.uses_memory() {
+        return backend_back_memory(p, name);
+    }
     let mut s = Script::new();
     s.comment(&format!(
         "recant-smt backend-back certificate: {name}\nclaim: {}\nthe first check-sat (the forward run can halt) must be sat, the second unsat",
@@ -240,7 +387,7 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
     ));
     let x = declare(&mut s, p.layout.vars());
     let mut w = Words::new(&mut s);
-    let fwd = forward(&mut w, p, &x)?;
+    let fwd = forward(&mut w, p, &x, &None)?;
     let starts = fwd.iter().map(|t| (t.guard.clone(), t.m.clone())).collect();
     let can_halt = merged(&mut w, &halted(p, &fwd)).any;
     let back = pisa::run(&mut w, image(p)?, Dir::Backward, starts).map_err(BackendError::Pisa)?;
@@ -260,6 +407,61 @@ pub fn backend_back(p: &Compiled, name: &str) -> Result<Certificate, BackendErro
     let mut premises = s.clone();
     premises.assert_named("forward_run_can_halt", &can_halt);
     s.assert_named("back_run_differs", &not(&and(&claim)));
+    Ok(Certificate {
+        lemmas: Vec::new(),
+        claim: Claim::BackendBack,
+        name: name.to_string(),
+        query: two_checks(&premises, &s),
+        inputs: x,
+        refine: None,
+    })
+}
+
+/// [`backend_back`] of a program that uses the data memory or park flags.
+fn backend_back_memory(p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt backend-back certificate: {name}\nclaim: {}\nthe first check-sat (the forward run can halt or stop as a core stop) must be sat, the second unsat",
+        backend_back_memory_claim!()
+    ));
+    let x = declare(&mut s, p.layout.vars());
+    let data = bm::start(&mut s, p);
+    let mut w = Words::new(&mut s);
+    let fwd = forward(&mut w, p, &x, &data)?;
+    let starts = fwd.iter().map(|t| (t.guard.clone(), t.m.clone())).collect();
+    let stubs: Vec<u32> = p.stubs().into_iter().collect();
+    let core = |t: &&Stop| {
+        machine::Code::ALL
+            .iter()
+            .any(|c| bm::matches(&stubs, cond(p), t, Dir::Forward, *c))
+    };
+    let mut can: Vec<String> = fwd.iter().filter(core).map(|t| t.guard.clone()).collect();
+    can.push(merged(&mut w, &halted(p, &fwd)).any);
+    let back = pisa::run(&mut w, image(p)?, Dir::Backward, starts).map_err(BackendError::Pisa)?;
+    let done: Vec<&Stop> = back
+        .iter()
+        .filter(|t| t.why == Why::TPc && t.m.pc == 0 && t.m.br == 0)
+        .collect();
+    let horizons: Vec<String> = back
+        .iter()
+        .filter(|t| t.why == Why::THorizon)
+        .map(|t| t.guard.clone())
+        .collect();
+    let m = merged(&mut w, &done);
+    let mut claim = vec![m.any.clone()];
+    claim.extend(
+        homes(p)
+            .into_iter()
+            .zip(&x)
+            .map(|(h, v)| eq(&at_home(&m, h), v)),
+    );
+    claim.extend(clean(p, &m));
+    claim.extend(bm::flags(p, &m, &vec![machine::live(); x.len()]));
+    claim.extend(bm::memory(&m, &data.map(|d| d.array)));
+    let claim = or(&[or(&horizons), and(&claim)]);
+    let mut premises = s.clone();
+    premises.assert_named("forward_run_can_halt_or_stop", &or(&can));
+    s.assert_named("back_run_differs", &not(&claim));
     Ok(Certificate {
         lemmas: Vec::new(),
         claim: Claim::BackendBack,

@@ -9,7 +9,7 @@ setup, not as a tier (#171).
 | Tier | What | Command (in `ci()`) | Bound |
 |------|------|---------------------|-------|
 | build | compile every test binary (setup, not a tier) | `cargo test --workspace --locked --no-run` | not timed against §15 |
-| 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `cargo test --workspace --locked` | its work limits (below); under 60 s is §15's, for information |
+| 1 | every test that is not `#[ignore]`: the unit tests and a representative real-program check of each kind | `cargo test --workspace --locked`, under the hang guard `timeout 300` | its work limits (below); under 60 s is §15's, for information |
 | 2 | the heavy real-program checks: the tests named `tier2_*`, each `#[ignore = "tier2"]` | the `--ignored tier2_` line, under the hang guard `timeout 900` | its work limits (below); under 3 minutes is §15's, for information |
 | opt-in | the tests that need an external tool that is not a declared CI tool, or that are past every bound | none: run them by hand with `--ignored` | none |
 
@@ -37,11 +37,12 @@ setup, not as a tier (#171).
 - That file's Tier 1 test reads every crate's sources and the Tier 2 line
   of `ci()`. It fails when an ignored test is in neither Tier 2 nor the
   opt-in set, when a `tier2_` test is not ignored as Tier 2, or when the
-  Tier 2 `timeout` is not the hang guard (`HANG_GUARD_SECS`). It prints the
-  Tier 2 set.
+  Tier 2 `timeout` is not the hang guard (`HANG_GUARD_SECS`), or the Tier 1
+  `timeout` not its own (`TIER1_HANG_GUARD_SECS`). It prints the Tier 2 set.
 - **Wall time is not the gate (#170, #173).** A wall-clock bound fails on a
-  slow or loaded host and passes on a fast one. The Tier 2 `timeout` is a
-  hang guard (900 s), never the tier's bound; the solver's limits are Z3's
+  slow or loaded host and passes on a fast one. Each `timeout` is a hang
+  guard (Tier 1 300 s, Tier 2 900 s: §15's 5 times each tier's target),
+  never the tier's bound; the solver's limits are Z3's
   deterministic `rlimit` (the recant-smt README, The solver), not seconds.
   The tiers are bounded by work instead (next section). PLAYBOOK §15 still
   states the tiers in seconds: an owner item on #1.

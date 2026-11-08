@@ -32,10 +32,12 @@ ci() {
   # §15 names its tiers by kind of check; recant treats the compile as
   # setup, not as a tier (#171, scripts/ship/tiers.md).
   runlog --name build -- cargo test --workspace --locked --no-run || return $?
-  runlog --name tier1 -- cargo test --workspace --locked || return $?
-  # The timeout is a hang guard, not the tier's bound: Tier 2 is bounded by
-  # its tests' declared work budgets (recant_meter::budgets, checked in
+  # Each timeout is a hang guard, not the tier's bound: the tiers are bounded
+  # by their tests' declared work budgets (recant_meter::budgets, checked in
   # Tier 1; scripts/ship/tiers.md, Work budgets), the same on every host.
+  # §15: at most 5 times the tier's wall-time target (60 s and 3 min).
+  runlog --name tier1 -- timeout 300 cargo test --workspace --locked ||
+    { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 1 reached its 300 s hang guard (timeout)"; return "$rc"; }
   runlog --name tier2 -- timeout 900 cargo test --workspace --locked -- --ignored tier2_ ||
     { rc=$?; [ "$rc" -eq 124 ] && echo "Tier 2 reached its 900 s hang guard (timeout)"; return "$rc"; }
   playbook check --ship

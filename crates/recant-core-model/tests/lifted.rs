@@ -3,9 +3,11 @@
 //! emulator forward and backward, and Baseline A's crc32 workload run
 //! through the lifted byte step, with its energy against Baseline A's
 //! measured run: as lifted, and optimized by `recant-opt` under the
-//! lifter's entry contract (#336), proved by the `lift` certificate; and
-//! against Baseline A's measured table-driven crc32 (#341), with the
-//! lifter's table kernel on the core too.
+//! lifter's entry contract (#336), that program proved by the `lift`
+//! certificate in an opt-in test (Z3 is no Tier 1 or Tier 2 tool,
+//! scripts/ship/tiers.md; #393); and against Baseline A's measured
+//! table-driven crc32 (#341), with the lifter's table kernel on the core
+//! too.
 
 mod support;
 
@@ -482,11 +484,9 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
     );
     // #336's by-slots rewrite was (109, 1) R-MIR, (1164, 288) PISA-T
     assert_eq!(figures, (109, 57, (109, 35), (Some(1152), Some(61))));
-    let v = proved(&l, name);
-    println!(
-        "lift certificate of the optimized {name}: proved, rlimit {}",
-        v.rlimit
-    );
+    // the program measured here is proved by the `lift` certificate in
+    // `the_optimized_crc32_step_is_proved_by_its_lift_certificate` (opt-in:
+    // it needs Z3)
     let (ev, row, barrel) = crc32_report("crc32, --opt under the lifter's contract", (&l, &c));
     // the figures of the #36 comment, pinned (#311's run: 61,308; #336's
     // by slots: 14,924, 142.8–150.8 nJ)
@@ -496,6 +496,27 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
     assert!(near(row.m_run, M_RUN), "{:?}", row.m_run);
     assert!(near(barrel.m_run, M_BARREL), "{:?}", barrel.m_run);
     idle_stopped_rows((&l, &c));
+}
+
+/// The program `tier2_crc32_optimized_on_core_against_baseline_a` measures,
+/// crc32's byte step optimized under the lifter's entry contract (#336,
+/// #338), proved by the `lift` certificate. Opt-in: Z3 is no Tier 1 or
+/// Tier 2 tool (scripts/ship/tiers.md; #393).
+#[test]
+#[ignore = "needs Z3 (scripts/smt/setup.sh): crc32's byte step optimized under the lifter's contract, proved by the lift certificate"]
+fn the_optimized_crc32_step_is_proved_by_its_lift_certificate() {
+    let name = "kernels::crc32_byte";
+    let (l, _, report) = optimized(name, true);
+    assert_eq!(
+        report.regions.iter().filter(|r| r.accepted).count(),
+        1,
+        "the measured program's one kept region"
+    );
+    let v = proved(&l, name);
+    println!(
+        "lift certificate of the optimized {name}: proved, rlimit {}",
+        v.rlimit
+    );
 }
 
 /// The optimized crc32 run's figures (#338), pinned: PISA-T instructions

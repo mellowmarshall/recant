@@ -68,22 +68,13 @@ fn compiled(name: &str) -> (Lifted, Compiled) {
     (l, c)
 }
 
-/// The lifter's entry contract for `l`, as `recant_opt::pipeline::
-/// optimize_under` reads it: the bits of each variable known to be 0 when
-/// `main` starts, the bits of `Lifted::store` that no input can set (its
-/// start store from all-ones inputs, complemented).
-fn contract(l: &Lifted) -> Vec<u32> {
-    let ones = vec![u32::MAX; l.inputs.len()];
-    l.store(&ones).iter().map(|w| !w).collect()
-}
-
 /// `name` lifted, optimized (under the lifter's entry contract,
-/// [`contract`], when `under`; else as `recant ... --opt` does, from every
+/// `Lifted::contract`, when `under`; else as `recant ... --opt` does, from every
 /// entry) and compiled, with what the passes did.
 fn optimized(name: &str, under: bool) -> (Lifted, Compiled, Report) {
     let mut l = recant_lift::lift(ir::ir(), name).unwrap_or_else(|e| panic!("{name}: {e}"));
     let (m, report) = match under {
-        true => optimize_under(&l.module, &contract(&l)),
+        true => optimize_under(&l.module, &l.contract()),
         false => optimize(&l.module),
     };
     l.module = m;

@@ -4,7 +4,7 @@
 //! statement of what the pair means.
 //!
 //! **The optimization.** `recant_opt::pipeline::optimize_under` with the
-//! lifter's entry contract ([`contract`]): the e-graph pass over update
+//! lifter's entry contract (`Lifted::contract`): the e-graph pass over update
 //! operands, then the linear-region pass, whose rewrites are right on the
 //! starts the contract allows (each input below `2^width`, every other
 //! variable 0). Plain `--opt` (`crate::certify`) proves each rewrite from
@@ -121,15 +121,6 @@ pub fn json(p: Option<&Proof>) -> String {
     )
 }
 
-/// The lifter's entry contract for `l`, as `optimize_under` reads it: the
-/// bits of each variable known to be 0 when `main` starts, the bits of
-/// `Lifted::store` that no input can set (its start store from all-ones
-/// inputs, complemented).
-pub fn contract(l: &Lifted) -> Vec<u32> {
-    let ones = vec![u32::MAX; l.inputs.len()];
-    l.store(&ones).iter().map(|w| !w).collect()
-}
-
 /// Is `m` proved by the `lift` certificate for the function `func` of
 /// the IR `ir`, lifted as `l` (with `m` as its module)? The most rlimit
 /// spent, or why not.
@@ -155,7 +146,7 @@ pub fn proves(z3: &Z3, ir: &str, func: &str, l: &Lifted, m: &Module) -> Result<u
 /// `l` (the function `func` of `ir`) optimized under its entry contract
 /// and checked as the module doc says: the module to run and the verdict.
 pub fn optimized(ir: &str, func: &str, l: &Lifted) -> (Module, Proof) {
-    let (m, _) = optimize_under(&l.module, &contract(l));
+    let (m, _) = optimize_under(&l.module, &l.contract());
     if m == l.module {
         return (m, Proof::Unchanged);
     }

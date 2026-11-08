@@ -11,7 +11,7 @@ use recant_cli::args::ANALYZE_OPT_NEEDS_LIFT;
 use recant_cli::certify::NO_Z3;
 use recant_cli::exit::Exit;
 use recant_cli::profile::{Class, Profile, profile};
-use recant_cli::profile_opt::{Proof, contract};
+use recant_cli::profile_opt::Proof;
 use recant_cli::profile_pisa;
 use recant_emu::step::DEFAULT_STEPS;
 use recant_mir::ir::Module;
@@ -198,7 +198,7 @@ fn row(files: &Files, func: &str, given: &[u32], n: usize) -> Row {
     let (before, _) = profile(file, Some(func), &o, false).expect(func);
     let (after, _): (Profile, _) = profile(file, Some(func), &o, true).expect(func);
     let proof = after.opt.clone().expect("a verdict");
-    let (_, report) = optimize_under(&l.module, &contract(&l));
+    let (_, report) = optimize_under(&l.module, &l.contract());
     let mut kept = BTreeMap::new();
     for r in report.regions.iter().filter(|r| r.accepted) {
         let (m, _) = r.best.expect("a kept region has a method");
@@ -281,15 +281,34 @@ fn lifted_tier_runs_under_the_contract() {
         std::fs::write(&out, &t).expect("the table file");
     }
     assert_eq!(rows.len(), 80);
-    let count = |name: &str| rows.iter().filter(|r| r.proof.name() == name).count();
-    // 14 refused runs hold a loop lifted in place, which the `lift`
-    // certificate cannot state; isqrt's 3 are unknown at the attempt rlimit
+    // icbrt's proof spent 100,008,264 (cold cache), at the attempt rlimit
+    // (`recant_smt::solver::ATTEMPT_RLIMIT`, 1e8), and isqrt's is unknown
+    // there: a Z3 or encoding change can move either across it. Across it,
+    // the CLI refuses the program and runs it as lifted (a lost rewrite,
+    // never a wrong run), so these 6 runs are pinned to either verdict,
+    // with its count; the summary is pinned over the other 74.
+    let near = |r: &Row| {
+        ["suite::arith::icbrt #", "suite::arith::isqrt #"]
+            .iter()
+            .any(|p| r.name.starts_with(p))
+    };
+    for r in rows.iter().filter(|r| near(r)) {
+        match &r.proof {
+            Proof::Proved { .. } => assert!(r.after < r.before, "{}", r.name),
+            Proof::Refused(_) => assert_eq!(r.after, r.before, "{}", r.name),
+            p => panic!("{}: {p:?}", r.name),
+        }
+    }
+    let rest: Vec<&Row> = rows.iter().filter(|r| !near(r)).collect();
+    let count = |name: &str| rest.iter().filter(|r| r.proof.name() == name).count();
+    // the 14 refused hold a loop lifted in place, which the `lift`
+    // certificate cannot state
     assert_eq!(
         (count("proved"), count("unchanged"), count("refused")),
-        (44, 19, 17)
+        (41, 19, 14)
     );
-    let fall: Vec<&Row> = rows.iter().filter(|r| r.after < r.before).collect();
-    assert_eq!(fall.len(), 42);
+    let fall: Vec<&&Row> = rest.iter().filter(|r| r.after < r.before).collect();
+    assert_eq!(fall.len(), 39);
     assert!(fall.iter().all(|r| matches!(r.proof, Proof::Proved { .. })));
     let beyond = fall.iter().filter(|r| !r.name.contains("crc32"));
     let tenth = beyond.filter(|r| r.before * 10 >= r.after * 11).count();

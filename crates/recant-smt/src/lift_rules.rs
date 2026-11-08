@@ -93,6 +93,12 @@ fn shape(i: &Ins) -> Result<Shape, String> {
         }
         Kind::Assume(_) => return Err("llvm.assume has no rule".into()),
         Kind::NoPanic { .. } => return Err("a guarded panic has no rule".into()),
+        Kind::Load { .. } => {
+            return Err(
+                "a run-time load reads the data memory, which the structural check does not model"
+                    .into(),
+            );
+        }
     })
 }
 
@@ -417,7 +423,7 @@ pub(crate) fn rename_operands(k: &mut Kind) {
             f(b);
         }
         Kind::Cast { a, .. } | Kind::Freeze(a) | Kind::Assume(a) => f(a),
-        Kind::NoPanic { c, .. } => f(c),
+        Kind::NoPanic { c, .. } | Kind::Load { idx: c, .. } => f(c),
         Kind::Intrinsic(_, args) => args.iter_mut().for_each(|(a, _)| f(a)),
     }
 }

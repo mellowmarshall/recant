@@ -62,7 +62,7 @@ fn image(w: &Wrapped, arrays: &[&[u32]]) -> Vec<u32> {
 /// `rets`, the memory as it was and, under the copy contract, each touched
 /// word in its input variable; the backward run gives the start back. On
 /// the interpreter, the backend (`compile_mem`) and the emulator.
-fn check(l: &Lifted, args: &[u32], mem: &[u32], rets: &[u32]) {
+fn check(l: &Lifted, args: &[u32], mem: &[u32], rets: &[u32]) -> (Vec<u32>, Vec<u32>) {
     let w = wrapped(l);
     assert!(w.memory.words.iter().all(|w| !w.stored));
     let mut start = w.store(l, args);
@@ -89,6 +89,7 @@ fn check(l: &Lifted, args: &[u32], mem: &[u32], rets: &[u32]) {
             o => panic!("{dir:?}: {o:?}"),
         }
     }
+    (start, end)
 }
 
 /// The MXORs of the scalar program's `main` (the compute half's and the
@@ -214,4 +215,48 @@ fn refused_fixture(name: &str) -> String {
         Err(e) => panic!("{name}: not an unsupported construct: {e}"),
         Ok(_) => panic!("{name} lifted"),
     }
+}
+
+/// The kernel's program with the data memory on core.bend's `exec`
+/// (Bend 2): the wrapped table CRC-32 block, the table in the data
+/// memory, lowered by recant-syntax to core terms, run forward from each
+/// start (then backward from its outcome) and backward from the golden
+/// model's end, gives the same stores as the R-MIR interpreter, the
+/// backend and the emulator (`check`). Run it with `cargo test -p
+/// recant-lift --test tables -- --ignored core_bend`.
+#[test]
+#[ignore = "needs Bend 2 (bun); run with --ignored"]
+fn crc32_table_block_runs_on_core_bend() {
+    use recant_syntax::corebend::{Exec, exec_all};
+    use recant_syntax::runs::Outcome;
+    let l = lifted("arrays::crc32::update_block");
+    let w = wrapped(&l);
+    let t = recant_syntax::lower::lower(&w.program).expect("core terms");
+    let mut execs = Vec::new();
+    let mut want = Vec::new();
+    for (crc, data) in [
+        (0xFFFF_FFFF, *b"12345678"),
+        (0x0BAD_F00D, *b"\x00\xffrecant"),
+    ] {
+        let bytes: Vec<u32> = data.iter().map(|b| u32::from(*b)).collect();
+        let r = crc32::update_block(crc, &data);
+        let (start, end) = check(&l, &[crc], &image(w, &[&bytes]), &[r]);
+        let exec = |inverse, and_back, from: &[u32]| Exec {
+            procs: t.procs.clone(),
+            prog: t.prog.clone(),
+            inverse,
+            and_back,
+            fuel: FUEL,
+            budget: 64,
+            start: from.to_vec(),
+            vars: t.vars,
+        };
+        execs.push(exec(false, true, &start));
+        execs.push(exec(true, false, &end));
+        want.push(vec![Outcome::Ok(end.clone()), Outcome::Ok(start.clone())]);
+        want.push(vec![Outcome::Ok(start)]);
+    }
+    let core = include_str!("../../../spec/core/core.bend");
+    let got = exec_all(core, &execs, "recant-lift-tables").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(got, want);
 }

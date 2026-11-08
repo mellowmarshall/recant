@@ -50,4 +50,5 @@ mod segments;
 mod sim;
 mod structural;
 mod support;
+mod tables;
 mod words;

@@ -1,0 +1,190 @@
+//! Run-time indexes and constant global tables (#361) on the trusted
+//! side: the fixture's `lookup` (`t[i & 7]`) and the workload suite's
+//! table-driven CRC-32 of a block (`crc32::update_block`) are certified by
+//! the whole-program `lift` certificate with the data memory (the index
+//! bounds proven by its `oob` claim) and by `lift-mem` (the table's words
+//! and base); the structural check and `lift-sim` refuse them by name.
+//! The near misses: an index bound one too large and an MXOR one word off
+//! are refuted, a changed table entry is refused by the layout rule, and a
+//! store at a run-time index is refused by both readers.
+
+use crate::support::{demangled, ir, prove, z3};
+use recant_lift::Lifted;
+use recant_smt::cert::{Certificate, LiftError, Outcome};
+use recant_smt::cert_lift::{self, Io};
+use recant_smt::llvm_ir::{self, Func};
+use recant_smt::llvm_mem::UNMODELLED;
+use recant_smt::{lift_mem, lift_struct, sim_lift};
+use recant_syntax::ast::{Expr, ExprKind, StmtKind};
+
+const ARRAYS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../recant-lift-kernels/src/arrays.rs"
+);
+
+fn arrays_ir() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| ir::compile_crate(ARRAYS, "arrays", 0))
+}
+
+/// The checker's reading and the lifted program of `path` in `text`
+/// (a Rust path of the fixture, or a symbol).
+fn both_in(text: &str, path: &str) -> (Func, Lifted) {
+    let sym = llvm_ir::defines(text)
+        .into_iter()
+        .find(|s| s == path || demangled(s) == path)
+        .unwrap_or_else(|| panic!("no symbol for {path}"));
+    let f = llvm_ir::read(text, &sym).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let l = recant_lift::lift(text, &sym).unwrap_or_else(|e| panic!("{path}: {e}"));
+    (f, l)
+}
+
+fn lift(f: &Func, l: &Lifted, what: &str) -> Certificate {
+    let c = l.checked().expect("checked");
+    cert_lift::lift(f, &c, &Io::of(l), what).unwrap_or_else(|e| panic!("{what}: {e}"))
+}
+
+/// The lookup `t[i & mask]` into 8 words, hand-written in rustc's form
+/// (the twin of recant-lift's `tests/tables.rs`).
+fn lookup_ir(mask: u32) -> String {
+    format!(
+        "define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, i32 noundef %i) {{\nstart:\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  ret i32 %x\n}}\n"
+    )
+}
+
+const KERNELS: [&str; 2] = ["arrays::lookup", "arrays::crc32::update_block"];
+
+/// The structural check and `lift-sim` refuse a run-time load by name.
+#[test]
+fn unmodelled_certificates_refuse_run_time_loads() {
+    for path in KERNELS {
+        let (f, l) = both_in(arrays_ir(), path);
+        let m = f.memory.as_ref().expect("memory");
+        assert!(m.indexed, "{path}");
+        let e = lift_struct::certificate(&f, &l, path).expect_err("refused");
+        assert!(e.contains(UNMODELLED), "{e}");
+        match sim_lift::lift(&f, &l, path) {
+            Err(LiftError::Refused(e)) => assert!(e.contains(UNMODELLED), "{e}"),
+            other => panic!("{path}: {other:?}"),
+        }
+    }
+    let (f, _) = both_in(arrays_ir(), "arrays::crc32::update_block");
+    let m = f.memory.expect("memory");
+    let table = &m.arrays[1];
+    assert_eq!((table.base, table.bytes, m.msize), (8, 1024, 264));
+    assert_eq!(table.init.as_ref().map(|t| t[1]), Some(0x7707_3096));
+}
+
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn table_kernels_are_certified() {
+    let z3 = z3();
+    for path in KERNELS {
+        let (f, l) = both_in(arrays_ir(), path);
+        for c in [
+            lift(&f, &l, path),
+            lift_mem::wrapper(&f, &l, path).expect("lift-mem"),
+        ] {
+            let v = prove(&z3, &c).unwrap_or_else(|e| panic!("{path}: {e}"));
+            println!(
+                "{path} {:?}: {:?} in {:.2} s, rlimit {}",
+                c.claim, v.outcome, v.secs, v.rlimit
+            );
+            assert!(
+                matches!(v.outcome, Outcome::Proved),
+                "{path} {:?}: {:?}",
+                c.claim,
+                v.outcome
+            );
+        }
+    }
+}
+
+/// `l` with the address of each run-time MXOR of its scalar `main` (and
+/// of the wrapped `main`, which inlines it), and with `updates` each
+/// update's expression too, changed by `change`: a lifter that wrote them
+/// so.
+fn readdressed(l: &Lifted, updates: bool, change: impl Fn(&mut Expr)) -> Lifted {
+    let mut l = l.clone();
+    let edit = |p: &mut recant_syntax::ast::Program| {
+        for proc in p.procs.iter_mut().filter(|p| p.name.text == "main") {
+            for s in &mut proc.body {
+                match &mut s.kind {
+                    StmtKind::Mem { e, .. } if !matches!(e.kind, ExprKind::Lit(_)) => change(e),
+                    StmtKind::Update { e, .. } if updates => change(e),
+                    _ => {}
+                }
+            }
+        }
+    };
+    edit(&mut l.program);
+    l.module = recant_mir::lower::lower(&l.program).expect("lowers");
+    let w = l.memory.as_mut().expect("memory");
+    edit(&mut w.program);
+    w.module = recant_mir::lower::lower(&w.program).expect("lowers");
+    l
+}
+
+fn refuted(c: &Certificate, what: &str) {
+    let v = prove(&z3(), c).expect("ran");
+    assert!(
+        matches!(v.outcome, Outcome::Refuted(_)),
+        "{what}: {:?}",
+        v.outcome
+    );
+}
+
+/// Each literal `from` in `e` replaced by `to`.
+fn relit(e: &mut Expr, from: u32, to: u32) {
+    match &mut e.kind {
+        ExprKind::Lit(v) if *v == from => *v = to,
+        ExprKind::Bin(_, a, b) => {
+            relit(a, from, to);
+            relit(b, from, to);
+        }
+        ExprKind::Not(a) | ExprKind::Shift(_, a, _) => relit(a, from, to),
+        _ => {}
+    }
+}
+
+/// The near misses. An index bound one too large: the checker's reading
+/// of `t[i & 8]` against a program reading `m[i & 8]` (the lifter itself
+/// refuses it) is refuted by the `oob` claim. An MXOR one word off
+/// (`m[9 + x]` for the table at word 8) is refuted. A table entry changed
+/// (the lifter's words, or the module's initializer) is refused by
+/// `lift-mem`'s layout rule. A store at a run-time index is refused by
+/// both readers.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn near_misses_of_run_time_loads_are_refuted() {
+    let (f7, l7) = both_in(&lookup_ir(7), "f");
+    let wide = readdressed(&l7, true, |e| relit(e, 7, 8));
+    let f8 = llvm_ir::read(&lookup_ir(8), "f").expect("the checker reads it");
+    refuted(&lift(&f8, &wide, "bound 8"), "bound 8");
+    refuted(&lift(&f7, &wide, "bound 8 on mask 7"), "bound 8 on mask 7");
+    assert_ne!(wide.module, l7.module, "the mask changed");
+    let (f, l) = both_in(arrays_ir(), "arrays::crc32::update_block");
+    let off = readdressed(&l, false, |e| relit(e, 8, 9));
+    refuted(&lift(&f, &off, "off by one"), "off by one");
+    let mut changed = l.clone();
+    let w = changed.memory.as_mut().expect("memory");
+    w.memory.arrays[1].init.as_mut().expect("table")[7] ^= 1;
+    let e = lift_mem::wrapper(&f, &changed, "entry").expect_err("refused");
+    assert!(e.to_string().contains("is not the checker's"), "{e}");
+    let text = arrays_ir();
+    let at = text.find("crc325TABLE = ").expect("the table");
+    let quote = at + text[at..].find("c\"").expect("bytes") + 2;
+    let mut flipped = text.to_string();
+    assert_eq!(&text[quote..quote + 3], "\\00");
+    flipped.replace_range(quote..quote + 3, "\\01");
+    let (g, _) = both_in(&flipped, "arrays::crc32::update_block");
+    let e = lift_mem::wrapper(&g, &l, "initializer").expect_err("refused");
+    assert!(e.to_string().contains("is not the checker's"), "{e}");
+    let store = lookup_ir(7).replace("readonly ", "").replace(
+        "  %x = load i32, ptr %p, align 4\n  ret i32 %x",
+        "  store i32 %i, ptr %p, align 4\n  ret i32 0",
+    );
+    let e = llvm_ir::read(&store, "f").expect_err("refused");
+    assert!(e.contains("a store at a run-time index"), "{e}");
+    assert!(recant_lift::lift(&store, "f").is_err());
+}

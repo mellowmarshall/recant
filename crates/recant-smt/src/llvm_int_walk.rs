@@ -169,6 +169,9 @@ pub(crate) fn walk(
                     let ok = app("=", vec![arg(env, c)?, T::Num(1)]);
                     guard = q.define(&app("and", vec![guard, ok]), S::B);
                 }
+                Kind::Load { .. } => {
+                    return Err("a run-time load: the integer reading has no data memory".into());
+                }
                 _ => {
                     let name = i.name.clone().ok_or("an instruction with no name")?;
                     let bv: HashMap<String, V> = env
@@ -246,6 +249,7 @@ fn operands(k: &Kind) -> Vec<&Arg> {
         Kind::Cast { a, .. } | Kind::Freeze(a) | Kind::Assume(a) => vec![a],
         Kind::Intrinsic(_, args) => args.iter().map(|(a, _)| a).collect(),
         Kind::NoPanic { c, .. } => vec![c],
+        Kind::Load { idx, .. } => vec![idx],
     }
 }
 

@@ -107,6 +107,22 @@ pub enum Kind {
         /// The `noreturn` function.
         callee: String,
     },
+    /// Not one LLVM instruction: a `load i32` at a run-time index
+    /// ([`crate::llvm_mem`]), the word at data address `base + zext(idx)`
+    /// of [`crate::llvm_mem::DATA`], `idx` of width `from`, `len` the
+    /// array's words.
+    Load {
+        /// The array, an index of the memory's arrays.
+        array: usize,
+        /// Its first data word.
+        base: u32,
+        /// Its words.
+        len: u32,
+        /// The index.
+        idx: Arg,
+        /// The index's width.
+        from: u32,
+    },
 }
 
 /// An instruction.
@@ -303,7 +319,7 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
     let params_text = split_top(parens(head, open)?);
     let shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
-    let mut mem = crate::llvm_mem::Reader::default();
+    let mut mem = crate::llvm_mem::Reader::new(ir);
     let mut params = Vec::new();
     for p in params_text.into_iter().skip(usize::from(slot)) {
         if !mem.param(p)? {
@@ -323,10 +339,13 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
             if cur.is_some() {
                 return Err(format!("line {n}: a block without a terminator"));
             }
-            let memory = std::mem::take(&mut mem).end().map(|(m, words)| {
+            let memory = std::mem::take(&mut mem).end()?.map(|(m, words)| {
                 params.extend(words);
                 m
             });
+            if let Some(m) = &memory {
+                m.place(&mut blocks);
+            }
             let rets = rets.ok_or("the function never returns")?;
             if rets.is_empty() {
                 return Err("a function that returns nothing".to_string());
@@ -369,6 +388,7 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
         };
         let (op, tail) = rest.split_once(' ').unwrap_or((rest, ""));
         if mem.line(name, op, tail).map_err(line_err)? {
+            insts.extend(mem.load.take());
             continue;
         }
         if writes.line(&shape, name, op, tail).map_err(line_err)? {

@@ -18,6 +18,9 @@
 //! is a run of words alone (every value live, no memory: a memory or flag
 //! instruction is [`EncodeError::Unencoded`]); [`encode_machine`] models
 //! both.
+//! Each stop event keeps the state before its statement ([`Run::sites`],
+//! #345), a call's replaced by its callee's, for the backend claims' state
+//! at a stop.
 //!
 //! A segment of a procedure (for `lift-sim`) is `crate::rmir_segment`'s.
 //!
@@ -29,6 +32,7 @@
 //! [`Checked`] modules.
 
 use crate::machine::{self, Code, Event, Mem};
+use crate::rmir_block::{Site, Snap, advance, reads, snap, touched};
 use crate::rmir_state::Side;
 use crate::rmir_word::{Known, Words, truth};
 use crate::smtlib::{Script, Sort, and, app, ite, not};
@@ -118,6 +122,12 @@ pub struct Run {
     pub fuel: u32,
     /// The run must stop (`crate::machine::must_stop`).
     pub must_stop: bool,
+    /// Its stop events in an order that keeps each path's run order, a
+    /// call's replaced by its callee's (under the call's guard), each with
+    /// the state before its statement: where the run stops, it stops at
+    /// the first of them that holds, with that state (`crate::backend_cert`
+    /// compares the machine at a stop with it).
+    pub sites: Vec<Site>,
 }
 
 /// A run's start in [`encode_machine`]: a word and a park flag per store
@@ -256,6 +266,9 @@ pub(crate) struct Body<'p> {
     pub(crate) arrivals: Vec<(Label, Arrival)>,
     /// The stop events, in an order that keeps each path's run order.
     pub(crate) stops: Vec<Event>,
+    /// The same events, a call's replaced by its callee's, with their
+    /// states ([`Run::sites`]).
+    pub(crate) sites: Vec<Site>,
     /// The fuel the callees need, at most.
     callee_fuel: u32,
 }
@@ -277,6 +290,7 @@ impl<'p> Body<'p> {
             cuts: HashSet::new(),
             arrivals: Vec::new(),
             stops: Vec::new(),
+            sites: Vec::new(),
             callee_fuel: 0,
         }
     }
@@ -350,6 +364,7 @@ impl<'p> Body<'p> {
             mem: end.side.mem.map(|m| m.array),
             fuel: 1 + self.callee_fuel,
             must_stop: machine::must_stop(&self.stops),
+            sites: self.sites,
         })
     }
 
@@ -367,8 +382,11 @@ impl<'p> Body<'p> {
             visited += 1;
             let block = &self.p.blocks[b];
             let (guard, mut env, mut side) = self.enter(e, &block.head, args)?;
+            let mut slots = block.head.values().to_vec();
             for i in &block.body {
-                self.instr(e, &guard, (&mut env, &mut side), i)?;
+                let before = snap(&env, &side, &slots, &touched(i));
+                self.instr(e, &guard, (&mut env, &mut side), (i, before))?;
+                advance(&mut slots, i);
             }
             let vals = block.tail.values();
             let words = vals
@@ -376,8 +394,9 @@ impl<'p> Body<'p> {
                 .map(|v| self.read(&env, *v))
                 .collect::<Result<Vec<_>, _>>()?;
             if let Link::Fork(f) = &block.tail {
+                let before = snap(&env, &side, &slots, &reads(&f.cond));
                 let ev = side.check(&f.cond);
-                self.stop(e, &guard, ev);
+                self.stop(e, &guard, ev, Some(&before));
             }
             let parks = side.take(vals);
             let at = |guard: String| Arrival {
@@ -401,14 +420,22 @@ impl<'p> Body<'p> {
         Ok((visited, end))
     }
 
-    /// The stop event `ev` under `guard`.
-    fn stop(&mut self, e: &mut Enc, guard: &str, (c, code): Event) {
+    /// The stop event `ev` under `guard`, with the state `before` its
+    /// statement (`None`: a call, whose callee's sites stand for it).
+    fn stop(&mut self, e: &mut Enc, guard: &str, (c, code): Event, before: Option<&Snap>) {
         let g = match c.as_str() {
             "false" => return,
             // a certain stop holds wherever its block runs
             "true" => guard.to_string(),
             _ => e.guard(and(&[guard.to_string(), c])),
         };
+        if let Some(b) = before {
+            self.sites.push(Site {
+                when: g.clone(),
+                code: code.clone(),
+                before: b.clone(),
+            });
+        }
         self.stops.push((g, code));
     }
 
@@ -486,11 +513,12 @@ impl<'p> Body<'p> {
         if let (Link::Fork(f), Some(g0)) = (head, first) {
             // the join's assertion reads no parked value, and must be true
             // exactly after the true arm
+            let before = snap(&env, &side, vals, &reads(&f.cond));
             let ev = side.check(&f.cond);
-            self.stop(e, &guard, ev);
+            self.stop(e, &guard, ev, Some(&before));
             let c = truth(&self.words(&env, &e.known.flags).expr(&f.cond)?);
             let wrong = app("xor", &[&g0, &c]);
-            self.stop(e, &guard, (wrong, Code::Assert.lit()));
+            self.stop(e, &guard, (wrong, Code::Assert.lit()), Some(&before));
         }
         Ok((guard, env, side))
     }
@@ -516,7 +544,7 @@ impl<'p> Body<'p> {
         e: &mut Enc,
         guard: &str,
         (env, side): (&mut HashMap<Value, String>, &mut Side),
-        i: &Instr,
+        (i, before): (&Instr, Snap),
     ) -> Result<(), EncodeError> {
         match i {
             Instr::Call {
@@ -553,7 +581,11 @@ impl<'p> Body<'p> {
                 e.stack.pop();
                 let run = run?;
                 self.callee_fuel = self.callee_fuel.max(run.fuel);
-                self.stop(e, guard, (not(&run.ok), run.stop));
+                self.stop(e, guard, (not(&run.ok), run.stop), None);
+                self.sites.extend(run.sites.into_iter().map(|s| Site {
+                    when: and(&[guard.to_string(), s.when]),
+                    ..s
+                }));
                 env.extend(results.iter().copied().zip(run.store));
                 side.put(results, &run.parks);
                 if let (Some(m), Some(a)) = (&mut side.mem, run.mem) {
@@ -562,7 +594,7 @@ impl<'p> Body<'p> {
             }
             _ => {
                 for ev in side.instr(e.s, &mut e.known, &self.p.name, env, i)? {
-                    self.stop(e, guard, ev);
+                    self.stop(e, guard, ev, Some(&before));
                 }
             }
         }

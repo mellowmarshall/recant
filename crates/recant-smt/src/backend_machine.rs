@@ -19,13 +19,16 @@
 //!   condition register forward, on a `BNZ` on it backward (as
 //!   `Compiled::run` reads them).
 
+use crate::backend_cert::BackendError;
 use crate::machine::{self, Code};
 use crate::pisa::{Stop, Why};
 use crate::pisa_merge::Merged;
 use crate::pisa_state::Data;
-use crate::smtlib::{Script, Sort, and, eq, or};
+use crate::rmir_block::Snap;
+use crate::smtlib::{Script, Sort, and, eq, lit, or};
 use recant_backend::Compiled;
 use recant_backend::regs::Home;
+use recant_emu::isa::Reg;
 use recant_mir::ir::Dir;
 
 /// The start's program memory: a free array of `p`'s `msize` words, when
@@ -132,4 +135,80 @@ pub fn stopped(p: &Compiled, cond: u32, stops: &[Stop], dir: Dir, stop: &str) ->
         crate::smtlib::app("=>", &[&eq(stop, &c.lit()), &or(&guards)])
     });
     and(&each.collect::<Vec<_>>())
+}
+
+/// A `Bool`: the machine of stop `t` holds the state `snap`, the state
+/// before the statement where the R-MIR run stopped (module doc): each
+/// variable's word and flag in its register; a variable in the frame its
+/// word, and where the statement reads or writes it (it swaps the word
+/// out) its frame word, or that word 0 and the word in a pool register (no
+/// variable's home; the pool is assigned per statement); the program's
+/// memory.
+pub fn at_stop(homes: &[Home], t: &Stop, snap: &Snap) -> Result<String, BackendError> {
+    let mut out = Vec::new();
+    for (i, h) in homes.iter().enumerate() {
+        let (word, park) = (&snap.words[i], &snap.parks[i]);
+        match h {
+            Home::Reg(r) => {
+                out.push(eq(&t.m.reg(r.bits()).term(), word));
+                out.push(eq(&t.m.park[r.index()], park));
+            }
+            // a word the statement swaps out: in its frame word, or that
+            // word 0 and the word in a pool register (no variable's home)
+            Home::Word(a) if snap.touches.contains(&i) => {
+                let at = t.m.word(*a).term();
+                let pool: Vec<String> = (1..29u32)
+                    .filter(|r| !homes.contains(&Home::Reg(Reg::from_bits(*r))))
+                    .map(|r| eq(&t.m.reg(r).term(), word))
+                    .collect();
+                out.push(or(&[
+                    eq(&at, word),
+                    and(&[eq(&at, &lit(32, 0)), or(&pool)]),
+                ]));
+            }
+            Home::Word(a) => out.push(eq(&t.m.word(*a).term(), word)),
+        }
+    }
+    match (&t.m.data, &snap.mem) {
+        (Some(d), Some(a)) => out.push(eq(&d.array, a)),
+        (None, None) => {}
+        _ => {
+            return Err(BackendError::Mismatch(format!(
+                "the stop at index {}: one side holds the program's memory, the other none",
+                t.m.pc
+            )));
+        }
+    }
+    Ok(and(&out))
+}
+
+/// The claim on a stop with code `code` (a literal, or a term) and the
+/// state `snap` of a run in direction `how.2` (`how` the trap stubs and
+/// the condition register): for each core stop, the PISA-T run stops at
+/// one of the traps that stand for it ([`matches`]) with that state
+/// ([`at_stop`]).
+pub fn stops_as(
+    homes: &[Home],
+    (stubs, cond, dir): (&[u32], u32, Dir),
+    stops: &[Stop],
+    code: &str,
+    snap: &Snap,
+) -> Result<String, BackendError> {
+    let mut each = Vec::new();
+    for c in Code::ALL {
+        let holds = stops
+            .iter()
+            .filter(|t| matches(stubs, cond, t, dir, c))
+            .map(|t| Ok(and(&[t.guard.clone(), at_stop(homes, t, snap)?])))
+            .collect::<Result<Vec<String>, BackendError>>()?;
+        each.extend(match code.starts_with("(_ bv") {
+            true if code != c.lit() => None,
+            true => Some(or(&holds)),
+            false => Some(crate::smtlib::app(
+                "=>",
+                &[&eq(code, &c.lit()), &or(&holds)],
+            )),
+        });
+    }
+    Ok(and(&each))
 }

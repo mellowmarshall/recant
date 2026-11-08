@@ -481,7 +481,7 @@ impl Query<'_> {
         let runs = self.premise(w, &tag, &goes, st.as_ref().map(|_| &ran.events));
         let claims = match self.mode {
             Mode::Forward => {
-                self.forward(w, ci, (&ends, made), (goes, &state), (entry, body.as_ref()))
+                self.forward(w, ci, (&ends, made), (goes, &state), (entry, body.as_ref()))?
             }
             Mode::Backward => {
                 let back = st

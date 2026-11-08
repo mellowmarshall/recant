@@ -1796,12 +1796,13 @@ line's start), a variable's flag its home register's.
 whole-run backend certificate (the R-MIR encoder refuses them); the
 simulation forms cover them (Slice 5, below). The backend's own refusals
 stay: an `uncall` of a procedure that burns, and a park of a frame
-variable. **At a stop, the whole-run certificates compare the stop code
-only, not the machine:** code moved across a statement that always stops
-(`a += 1` moved above `wake b` in `wake b; a += 1`) proves all three
-whole-run claims, though `a` at the stop differs from the core's; the
-simulation forms refute it (Slice 5), and so does the memory emulator
-test; the whole-run R-MIR encoding keeps no state at a stop. At every stop of its runs, each variable must hold
+variable. **At a stop, the whole-run certificates compared the stop code
+only, not the machine** until #345 (below): code moved across a statement
+that always stops (`a += 1` moved above `wake b` in `wake b; a += 1`)
+proved all three whole-run claims, though `a` at the stop differs from
+the core's. The simulation forms refute it (Slice 5), the whole-run
+`backend` now does too, and so does the memory emulator test. At every
+stop of its runs, each variable must hold
 the R-MIR state before the stopping statement
 (`recant_mir::interp::run_before_stop`): a register its word and flag, a
 spilled variable its frame word unless the statement reads or writes it.
@@ -1922,12 +1923,10 @@ a register that holds the variable's word but is not its home. The second trap s
 `backend backward` refutes; the simulation forms state no backward run of
 the program.
 
-**Not covered** (#345): the whole-run certificates still compare only the
-stop code at a stop (above); a memory or flag statement is not run as its
-effect (every word runs by the encoding, so the claim does not rest on the
-structural check's lemmas); and neither simulation form models a backward
-run of the program, so the second trap stub left out and double-fault (b)
-without `BURN w` are refuted only by the whole-run `backend backward`.
+**Not covered**: a statement is not run as its effect in such a program
+(every word runs by the encoding, so the claim does not rest on the
+structural check's lemmas), and neither simulation form models a backward
+run of the program; both are stated in the #345 section below.
 
 **A statement that stops before any effect (#347).** A statement whose
 code wrote a variable's home before the instruction that traps on a
@@ -1937,3 +1936,123 @@ simulation forms refuted it. The backend now checks such an operand
 first (`XORI c, 0`, crates/recant-backend README, Stop before any
 effect), and both forms prove the program (test
 `a_statement_that_stops_checks_its_operands_before_any_effect`).
+
+## The state at a stop in the whole-run backend certificates (#345)
+
+Slice 6 of #315.
+
+- **The whole-run R-MIR encoding keeps the state at each stop**
+  (`rmir::Run::sites`). Each stop event of the run (a statement's, a tail
+  condition's parked read, a join's parked read and assertion) carries the
+  state before its statement (`rmir_block::Snap`, the simulation forms'
+  own), in the positions of the procedure it runs in. A call's event is
+  replaced by its callee's events, each under the call's guard, so a stop
+  inside a callee carries the callee's own state before its stopping
+  statement, which is in the same homes (a call passes the store in store
+  order). That is more than the variables the callee cannot write: those
+  are the callee's arguments unchanged. The events keep each path's run
+  order, so the run stops at the first one that holds.
+- **`backend`, both directions** (`backend_cert::at_sites`): where the
+  R-MIR run's first stop is event `k` (it holds, and no earlier one does),
+  the PISA-T run stops at a trap that stands for its code
+  (`backend_machine::matches`) with that state
+  (`backend_machine::at_stop`, shared with `backend-sim`): each variable's
+  word and flag in its register; a variable in the frame its word, and
+  where the statement reads or writes it, its frame word, or that word 0
+  and the word in a pool register; and the program's memory. Backward, the
+  state is the one before the stopping statement of the R-MIR backward
+  run (the run of `main`'s inverse), as the backend has kept it since
+  #347. The stop-code claim stays beside it.
+- **`backend-back`** has no R-MIR side: its claim is that the backward run
+  from wherever the forward run stops gives back the start, so it compares
+  no state at a forward stop (the forward `backend` states that). Its one
+  stop is the backward `THorizon`, which now counts only at a `burn`
+  statement's own `BURN` (`backend_machine::burns`, by its step's
+  position), as `backend-back-sim` has counted it since #334: a `BURN`
+  that no `burn` statement emitted is refuted. The machine at that
+  `THorizon` is the forward run's machine after that `BURN`, by the law
+  R-STEP (each backward step undoes a forward one up to the horizon); when
+  the forward run ended, `backend backward` from its end store states the
+  same stop against the R-MIR backward run.
+- **Still of words alone:** a program without memory or park flags keeps
+  its claims (and queries) as before: at an `SAssert` stop they compare
+  the stop code only, as `backend-sim` does for such a program.
+
+**Checked** (tests/certs/backend_memory_stop.rs; the 11 loop-free memory
+programs still prove all three whole-run claims, backend_memory.rs). The
+real program proves all three claims, and the edited one is refuted:
+
+- by `backend`, #334's stop-state near misses: `a += 1` moved above `wake
+  b`, above `wake a`, above `a += b` with b parked, above a call whose
+  callee stops (#334's edit, which exchanges two lines), a frame
+  variable's update moved above a stopping `wake` (30 variables), and
+  `v29 += 1` moved above `v29 += v0` with v0 parked (a stop in a
+  statement that swaps v29's frame word out);
+- by `backend`, `a += 1` moved above the whole call sequence of a call
+  whose callee always stops (only the state inside the callee differs);
+- by `backend backward`, while `backend` still proves: `a += 1` moved
+  below the `PARK` of `park b; a += 1` (the backward run meets the `PARK`,
+  a `WAKE` of a live b, before it undoes `a += 1`), and below the call
+  sequence of `call f; a += 1` with `park b` in f (a stop inside the
+  undone callee);
+- by `backend-back`, a `BURN` of a zero temporary put after `park b` in
+  `park b; a += 1`;
+- by `backend`, a callee that stops after its first statement (`b += 1;
+  if b == 2 then wake a else skip fi b == 2`) called twice, `a += 5`
+  moved above the second call: the state at the stop is the callee's own;
+- by `backend backward`, while `backend` proves: `a += 1; a += b; wake b`
+  with the first two statements' code exchanged (the state before the
+  undone `a += b`, in backward order, has `a` as at the start).
+
+`backend_machine::at_stop` is an error, not a skipped comparison, when
+one side holds the program's memory at a stop and the other none.
+
+**Not done here** (left for a new issue):
+
+- **A statement as its effect in a program with memory or flags.** In
+  such a program no statement runs as its effect in `backend-sim` or
+  `backend-back-sim`, memory and flag statements or any other: every word
+  runs by the encoding (the structural check passes and its lemmas are
+  carried, but the claim does not rest on them). Two things are missing.
+  First, a span's effect with its stops: an effect for an access and a
+  flag statement (`Effect` has updates, swaps and condition code only),
+  with each stop the memory rule lemma states (`TPark`, `TMem` on its
+  stub, `TNull`, `THorizon`) at its instruction with the machine
+  unchanged, as `pisa_hook::Replaced::Stop`. Second, the other
+  statements: in a module that parks, every statement may stop with
+  `TPark` (each instance checks its operands' flags, and #347's `XORI v,
+  0` checks sit in the step), but the non-memory rule lemmas
+  (`backend_rules::lemma`) run with every flag live and state no stop,
+  and the structural check does not take the `XORI` checks as part of a
+  step. So an effect for them needs lemmas with free flags that state
+  the `TPark` stop and where it is, and the structural check must take
+  the checks. Running only the memory and flag statements as their
+  effect, with every other word still by the encoding, would rest only
+  those statements on their lemmas.
+- **A backward simulation form.** Neither simulation form runs the
+  program backward against the R-MIR backward run, so the second trap
+  stub left out and double-fault (b) without `BURN w` are refuted only by
+  the whole-run `backend backward`, which covers every loop-free program.
+  Of the memory programs, only `array_reverse.rc` (a loop) has no
+  backward run certified. A backward form would mirror `backend-sim`
+  (cuts at block ends, the R-MIR blocks of each code's inverse, call
+  summaries from a callee's exit back to its entry). Measured on the 13
+  memory programs, `backend-sim`'s queries spend 270,766 rlimit in all
+  (the largest 172,922, `call_memory.rc msize 3`); a backward form's would
+  be about the same, against 224,152 for the 11 whole-run `backend
+  backward` queries (the largest 139,813). So the solver cost is small;
+  the cost is the code, a second form the size of `sim_backend`,
+  `sim_call`, `sim_call_guards`, `sim_forward`, `sim_relation` and
+  `sim_state` (about 1,390 code lines) run in reverse, for the backward
+  run of one loop program. This is stated, not added.
+
+**Measured** (Z3 rlimit, two empty scratch caches, main `e5724e5` and this
+branch): 55 of main's cache entries are not on the branch (47 queries
+and the model runs of 8 refuted near misses), all whole-run memory
+queries (`backend` both directions and `backend-back`, of the memory
+programs and the #332 near misses), whose text changed (the claim, and
+the state claims). No simulation query and no query of a program without
+memory changed. Their largest went from 124,121 to 139,793 (`backend
+call_memory.rc msize 3`); `backend-back` spends the same as before. The 50
+new queries (backend_memory_stop.rs) spend at most 3,708.
+

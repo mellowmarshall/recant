@@ -16,7 +16,7 @@
 //!   statement or condition ([`crate::rmir_block::Snap`]). Where the R-MIR
 //!   run stops with code `c`, the PISA-T run must stop at a trap that
 //!   stands for `c` (`Compiled::core_stop`, [`crate::backend_machine::matches`])
-//!   with that state ([`at_stop`]): each variable's word and flag in its
+//!   with that state ([`crate::backend_machine::at_stop`]): each variable's word and flag in its
 //!   register; a variable in the frame its word, and where the statement
 //!   reads or writes it (it swaps the word out) its frame word, or that
 //!   word 0 and the word in a pool register (no variable's home; the pool
@@ -39,9 +39,8 @@ use crate::pisa_word::Words;
 use crate::rmir_block::{Outcome, Ran, Snap, Via};
 use crate::sim_backend::Query;
 use crate::sim_forward::Goes;
-use crate::smtlib::{Sort, and, app, eq, lit, not, or};
+use crate::smtlib::{Sort, and, eq, lit, not, or};
 use recant_backend::regs::Home;
-use recant_emu::isa::Reg;
 use recant_mir::ir::{Dir, Link, Proc};
 
 /// The R-MIR run's flags and memory's array at a cut, in a program with
@@ -131,57 +130,17 @@ pub(crate) fn gives(homes: &[Home], out: &mut Mach, o: &Outcome, size: u32) {
     out.data = o.mem.clone().map(|array| Data { array, size });
 }
 
-/// A `Bool`: the machine of stop `t` holds the state `snap` (module doc).
-pub(crate) fn at_stop(homes: &[Home], t: &Stop, snap: &Snap) -> String {
-    let mut out = Vec::new();
-    for (i, h) in homes.iter().enumerate() {
-        let (word, park) = (&snap.words[i], &snap.parks[i]);
-        match h {
-            Home::Reg(r) => {
-                out.push(eq(&t.m.reg(r.bits()).term(), word));
-                out.push(eq(&t.m.park[r.index()], park));
-            }
-            // a word the statement swaps out: in its frame word, or that
-            // word 0 and the word in a pool register (no variable's home)
-            Home::Word(a) if snap.touches.contains(&i) => {
-                let at = t.m.word(*a).term();
-                let pool: Vec<String> = (1..29u32)
-                    .filter(|r| !homes.contains(&Home::Reg(Reg::from_bits(*r))))
-                    .map(|r| eq(&t.m.reg(r).term(), word))
-                    .collect();
-                out.push(or(&[
-                    eq(&at, word),
-                    and(&[eq(&at, &lit(32, 0)), or(&pool)]),
-                ]));
-            }
-            Home::Word(a) => out.push(eq(&t.m.word(*a).term(), word)),
-        }
-    }
-    if let (Some(d), Some(a)) = (&t.m.data, &snap.mem) {
-        out.push(eq(&d.array, a));
-    }
-    and(&out)
-}
-
 impl Query<'_> {
     /// The claim on a block's own stop with code `code` and the state
-    /// `snap`: for each core stop, the PISA-T run stops at one of its traps
-    /// with that state.
-    pub(crate) fn stops_as(&self, stops: &[Stop], code: &str, snap: &Snap) -> String {
-        let homes = &self.rel.homes;
-        let each = Code::ALL.iter().filter_map(|c| {
-            let holds: Vec<String> = stops
-                .iter()
-                .filter(|t| bm::matches(&self.stubs, self.cond, t, Dir::Forward, *c))
-                .map(|t| and(&[t.guard.clone(), at_stop(homes, t, snap)]))
-                .collect();
-            match code.starts_with("(_ bv") {
-                true if code != c.lit() => None,
-                true => Some(or(&holds)),
-                false => Some(app("=>", &[&eq(code, &c.lit()), &or(&holds)])),
-            }
-        });
-        and(&each.collect::<Vec<_>>())
+    /// `snap` ([`bm::stops_as`], forward).
+    pub(crate) fn stops_as(
+        &self,
+        stops: &[Stop],
+        code: &str,
+        snap: &Snap,
+    ) -> Result<String, BackendError> {
+        let how = (self.stubs.as_slice(), self.cond, Dir::Forward);
+        bm::stops_as(&self.rel.homes, how, stops, code, snap)
     }
 
     /// Where the R-MIR run `ran` of a block of `p` goes, with flags and
@@ -228,9 +187,9 @@ impl Query<'_> {
             let mut snap = tail.clone();
             if let Link::Fork(f) = head {
                 let vals = head.values();
-                f.cond.each_value(&mut |v| {
+                for v in crate::rmir_block::reads(&f.cond) {
                     snap.touches.extend(vals.iter().position(|x| *x == v));
-                });
+                }
             }
             let mut pass = vec![g];
             for (c, code) in evs {

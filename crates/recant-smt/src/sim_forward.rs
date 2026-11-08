@@ -48,7 +48,7 @@ impl Query<'_> {
         (ends, made): (&Ends, Made),
         (goes, state): (Vec<(String, Goes)>, &CutState),
         (entry, body): (&Frame, Option<&Frame>),
-    ) -> Vec<String> {
+    ) -> Result<Vec<String>, BackendError> {
         // with flags and memory, a cut holds the R-MIR run's too
         let with = |m: &Merged, r: String| match state {
             None => r,
@@ -118,7 +118,7 @@ impl Query<'_> {
                     .filter(|t| t.instr.field("s") == Ok(self.cond))
                     .map(|t| t.guard.clone())
                     .collect::<Vec<_>>()),
-                Goes::Stop(code, snap) => self.stops_as(&ends.stops, &code, &snap),
+                Goes::Stop(code, snap) => self.stops_as(&ends.stops, &code, &snap)?,
                 Goes::CalleeAssert(j) => or(&ends
                     .notes
                     .iter()
@@ -129,7 +129,7 @@ impl Query<'_> {
             claims.push(app("=>", &[&g, &or(&[full.clone(), holds])]));
         }
         claims.extend(made.obligations);
-        claims
+        Ok(claims)
     }
 
     /// Where the R-MIR run of a block goes, each under its guard (a call

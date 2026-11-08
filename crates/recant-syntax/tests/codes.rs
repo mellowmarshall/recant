@@ -18,7 +18,13 @@ fn rows_are_in_code_order_and_identifiers_are_distinct() {
     let names: BTreeSet<&str> = CODES.iter().map(|r| r.name).collect();
     assert_eq!((ids.len(), names.len()), (CODES.len(), CODES.len()));
     // the numbers of a family are 1, 2, ...
-    for kind in [Kind::Lexical, Kind::Syntax, Kind::WellFormed, Kind::Limit] {
+    for kind in [
+        Kind::Lexical,
+        Kind::Syntax,
+        Kind::WellFormed,
+        Kind::Charge,
+        Kind::Limit,
+    ] {
         let mut numbers: Vec<u16> = CODES
             .iter()
             .filter(|r| r.kind == kind)

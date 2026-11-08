@@ -33,6 +33,27 @@ pub enum Code {
     /// A call or uncall of a procedure that is not in the table (R-WF:
     /// `lt(p, np)`).
     UnknownProcedure,
+    /// A statement reads or writes a parked variable (R-PARK, design
+    /// point 5; R-EXCH, R-MXOR, R-BURN).
+    ParkedAccess,
+    /// `wake x` or `wakez x` on a live `x` (R-PARK).
+    WakeLive,
+    /// `wake x` on an `x` parked NullZero, or `wakez x` on one parked at
+    /// the peak (R-PARK).
+    WakeMode,
+    /// `park x` or `parkz x` on a parked `x` (R-PARK).
+    ParkParked,
+    /// The two arms of an `if` leave different flags (R-IF, R-PARK).
+    JoinFlags,
+    /// A loop's top has other flags after the body than on entry (R-LOOP,
+    /// R-PARK).
+    LoopFlags,
+    /// A call or uncall whose flags do not match the callee's (R-CALL,
+    /// R-UNCALL, R-PARK).
+    CallFlags,
+    /// `main` ends with a parked variable (R-PARK; a run line's store is
+    /// all live).
+    EndParked,
     /// More than [`MAX_DIAGNOSTICS`] diagnostics: the rest are not reported.
     TooMany,
 }
@@ -46,6 +67,9 @@ pub enum Kind {
     Syntax,
     /// The well-formedness check of the core (`R-WF`).
     WellFormed,
+    /// The park-flag check on R-MIR, slice 1 of the charge check (`R-CHG`,
+    /// #11; `recant_mir::park`).
+    Charge,
     /// The bound on the number of diagnostics (`R-LIM`).
     Limit,
 }
@@ -57,6 +81,7 @@ impl Kind {
             Kind::Lexical => "LEX",
             Kind::Syntax => "SYN",
             Kind::WellFormed => "WF",
+            Kind::Charge => "CHG",
             Kind::Limit => "LIM",
         }
     }
@@ -67,6 +92,7 @@ impl Kind {
             Kind::Lexical => "lexical",
             Kind::Syntax => "syntax",
             Kind::WellFormed => "well-formedness",
+            Kind::Charge => "charge",
             Kind::Limit => "limit",
         }
     }
@@ -179,6 +205,70 @@ pub const CODES: &[CodeInfo] = &[
         "R-WF (`lt(p, np)`)",
     ),
     row(
+        Code::ParkedAccess,
+        Kind::Charge,
+        1,
+        "parked-access",
+        "a statement reads or writes a variable that is parked there: an update, a swap, `<=> m[e]` or `^= m[e]` (the variable or its address), `burn`, an `if` condition or exit assertion, or a loop entry assertion or exit condition; the run would stop with `SParked`",
+        "R-PARK (design point 5), R-EXCH, R-MXOR, R-BURN",
+    ),
+    row(
+        Code::WakeLive,
+        Kind::Charge,
+        2,
+        "wake-live",
+        "`wake x` or `wakez x` where `x` is live; the run would stop with `SParked`",
+        "R-PARK",
+    ),
+    row(
+        Code::WakeMode,
+        Kind::Charge,
+        3,
+        "wake-mode",
+        "`wake x` where `x` is parked NullZero, or `wakez x` where it is parked at the peak; the run would stop with `SParked`",
+        "R-PARK",
+    ),
+    row(
+        Code::ParkParked,
+        Kind::Charge,
+        4,
+        "park-parked",
+        "`park x` or `parkz x` where `x` is already parked; the run would stop with `SParked`",
+        "R-PARK",
+    ),
+    row(
+        Code::JoinFlags,
+        Kind::Charge,
+        5,
+        "join-flags",
+        "the two arms of an `if` leave a variable with different park flags, so the flags after `fi` depend on the arm",
+        "R-IF, R-PARK",
+    ),
+    row(
+        Code::LoopFlags,
+        Kind::Charge,
+        6,
+        "loop-flags",
+        "a loop's body and return part change a variable's park flag, so its top has other flags on a return than on entry",
+        "R-LOOP, R-PARK",
+    ),
+    row(
+        Code::CallFlags,
+        Kind::Charge,
+        7,
+        "call-flags",
+        "`call p` or `uncall p` where a variable's park flag is not the one `p` (or its inverse) needs at its start; or a recursive procedure whose flag summary does not settle",
+        "R-CALL, R-UNCALL, R-PARK",
+    ),
+    row(
+        Code::EndParked,
+        Kind::Charge,
+        8,
+        "end-parked",
+        "`main` ends with a parked variable: a run starts and ends with every variable live (a run line's store has no flags), so a backward run would meet it live",
+        "R-PARK",
+    ),
+    row(
         Code::TooMany,
         Kind::Limit,
         1,
@@ -264,7 +354,7 @@ impl fmt::Display for Diagnostic {
 /// Bound `ds` to [`MAX_DIAGNOSTICS`]: when there are more, or when the
 /// reading `stopped` at the bound, the first `MAX_DIAGNOSTICS - 1` and a
 /// [`Code::TooMany`] at the first one left out.
-pub(crate) fn bound(mut ds: Vec<Diagnostic>, stopped: bool) -> Vec<Diagnostic> {
+pub fn bound(mut ds: Vec<Diagnostic>, stopped: bool) -> Vec<Diagnostic> {
     if ds.len() <= MAX_DIAGNOSTICS && !stopped {
         return ds;
     }

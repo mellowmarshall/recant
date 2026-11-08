@@ -1,0 +1,13 @@
+// A wake in the other mode (R-PARK), in a procedure: p parks a at the
+// peak and wakes it NullZero, which would stop with SParked
+// (spec/lang/examples/memory/park_cross.rc is the same mistake in main).
+
+a b
+
+procedure p
+  park a;
+  b += 1;
+  wakez a                // R-CHG-003
+
+procedure main
+  call p

@@ -1,0 +1,8 @@
+// A wake of a live variable (R-PARK): a is never parked, so wake a would
+// stop with SParked.
+
+a b
+
+procedure main
+  a += 1;
+  wake a                 // R-CHG-002

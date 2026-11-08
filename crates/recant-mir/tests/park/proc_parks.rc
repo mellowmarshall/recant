@@ -1,0 +1,33 @@
+// Accepted: flags across procedures, joins and loops. q parks t
+// NullZero for its caller and w wakes it; the loop parks and wakes a in
+// each iteration, so its top has the same flags each time; both arms of
+// the if park b and wake it.
+//
+// run: [0, 5, 2, 0] -> [3, 6, 2, 0] with budget 4
+
+i a b t
+
+procedure q
+  parkz t
+
+procedure w
+  wakez t
+
+procedure main
+  call q;
+  from i == 0 do
+    park a;
+    i += 1;
+    wake a
+  loop
+    skip
+  until i == 3;
+  if i == 3 then
+    park b;
+    a += 1;
+    wake b
+  else
+    park b;
+    wake b
+  fi a == 6;
+  call w

@@ -129,6 +129,9 @@ struct Gen {
     /// parked operand meets an address past the end (SParked must come
     /// before SMem).
     parked: Option<String>,
+    /// Parks mostly as `park x; body; wake x` in one mode, so the park-flag
+    /// check (`recant_mir::park`) accepts many of the programs.
+    paired: bool,
 }
 
 impl Gen {
@@ -177,7 +180,10 @@ impl Gen {
     /// (a small word, or a variable that often holds one), parks and
     /// wakes pick their mode at random, so every stop of R-MEM, R-PARK and
     /// R-HORIZON occurs.
-    fn mem_stmt(&mut self) -> String {
+    fn mem_stmt(&mut self, depth: u32) -> String {
+        if self.paired {
+            return self.paired_stmt(depth);
+        }
         let x = match (self.parked.clone(), self.rng.chance(50)) {
             (Some(p), true) => p,
             _ => self.var(),
@@ -202,9 +208,36 @@ impl Gen {
         }
     }
 
+    /// With [`Gen::paired`]: a memory statement, `park x; body; wake x`
+    /// in one mode (`parkz` after a `burn`, so the word is 0 and `SNull`
+    /// does not hide the body),
+    /// a lone park or wake (so a procedure can end with a parked variable
+    /// for its caller), or a burn.
+    fn paired_stmt(&mut self, depth: u32) -> String {
+        let x = self.var();
+        match self.rng.below(10) {
+            0..=2 => {
+                let op = ["<=>", "^="][self.rng.below(2) as usize];
+                let a = self.rng.below(MEM_WORDS + 1);
+                format!("{x} {op} m[{a}]")
+            }
+            3..=6 if depth < 3 => {
+                let z = self.rng.chance(40);
+                let body = self.body(depth + 1);
+                match z {
+                    true => format!("burn {x};\nparkz {x};\n{body};\nwakez {x}"),
+                    false => format!("park {x};\n{body};\nwake {x}"),
+                }
+            }
+            7 => format!("{} {x}", ["park", "parkz"][self.rng.below(2) as usize]),
+            8 => format!("{} {x}", ["wake", "wakez"][self.rng.below(2) as usize]),
+            _ => format!("burn {x}"),
+        }
+    }
+
     fn stmt(&mut self, depth: u32) -> String {
         if self.mem && self.rng.chance(30) {
-            return self.mem_stmt();
+            return self.mem_stmt(depth);
         }
         let nested = depth < 3;
         match self.rng.below(100) {
@@ -275,17 +308,24 @@ impl Gen {
 /// procedures (which may call each other and themselves), nested `if`s and
 /// loops, fuel 0 to 5 and budget 0 to 4, so every stop occurs.
 pub fn programs(seed: u64, count: usize) -> Vec<Case> {
-    generate(seed, count, false)
+    generate(seed, count, false, false)
 }
 
 /// [`programs`] that also exchange and xor with a data memory, park, wake
 /// and burn (each store holds the memory after its variables).
 #[allow(dead_code)]
 pub fn memory_programs(seed: u64, count: usize) -> Vec<Case> {
-    generate(seed, count, true)
+    generate(seed, count, true, false)
 }
 
-fn generate(seed: u64, count: usize, mem: bool) -> Vec<Case> {
+/// [`memory_programs`] whose parks are mostly paired with a wake in the
+/// same mode around a body ([`Gen::paired`]).
+#[allow(dead_code)]
+pub fn park_programs(seed: u64, count: usize) -> Vec<Case> {
+    generate(seed, count, true, true)
+}
+
+fn generate(seed: u64, count: usize, mem: bool, paired: bool) -> Vec<Case> {
     let mut rng = Rng(seed);
     (0..count)
         .map(|_| {
@@ -297,6 +337,7 @@ fn generate(seed: u64, count: usize, mem: bool) -> Vec<Case> {
                 procs,
                 mem,
                 parked: None,
+                paired,
             };
             let src = g.program();
             Case {

@@ -214,6 +214,17 @@ impl<'a> Reading<'a> {
         Ok(true)
     }
 
+    /// Does a `getelementptr` of the module take `%name` as its index? A
+    /// `zext` to `i64` is read as an index only then; any other is left to
+    /// the reader, which refuses its type.
+    fn indexes_ptr(&self, name: &str) -> bool {
+        let at = format!("i64 %{name}");
+        self.ir
+            .lines()
+            .filter(|l| l.contains("getelementptr"))
+            .any(|l| l.split(", ").any(|t| t.trim() == at))
+    }
+
     /// The refusal of a pointer parameter, if one was refused: the reader
     /// gives it before reading the body.
     pub(crate) fn refusal(&mut self) -> Option<Error> {
@@ -341,7 +352,7 @@ impl<'a> Reading<'a> {
                     if w != 32 || max >= bytes / 4 {
                         return Err(r.unsupported(
                             line,
-                            format!("an `i{w}` load at a run-time index into `%{array}` ({bytes} bytes) that the lifter bounds at {max}: only `i32` words below the array's length"),
+                            format!("a run-time index into an array (`%{array}`, {bytes} bytes, an `i{w}` load) that the lifter bounds at {max}: only `i32` words below the array's length"),
                         ));
                     }
                     self.read_at.push((a, line));
@@ -395,7 +406,7 @@ impl<'a> Reading<'a> {
             }
             // a word widened to an `i64` index, bounded on its form (the
             // module documentation); its uses must be run-time indexes
-            "zext" if rest.trim_end().ends_with(" to i64") => {
+            "zext" if rest.trim_end().ends_with(" to i64") && self.indexes_ptr(&name) => {
                 let src = rest.trim_start_matches("nneg ").trim_end().trim_end_matches(" to i64");
                 let (from, x) = r.typed(line, src)?;
                 let max = match &x {
@@ -407,9 +418,9 @@ impl<'a> Reading<'a> {
                 self.indexes.insert(name, (x, from, max));
                 Ok(true)
             }
-            "sext" if rest.trim_end().ends_with(" to i64") => Err(r.unsupported(
+            "zext" | "sext" if !self.arrays.is_empty() && rest.trim_end().ends_with(" to i64") => Err(r.unsupported(
                 line,
-                format!("a run-time index into an array (`%{name}`, widened to `i64` by `sext`): the lifter bounds `zext` indices only"),
+                format!("a run-time index into an array (`%{name}`, widened to `i64`): the lifter bounds a `zext` that a `getelementptr` reads only"),
             )),
             "and" | "lshr" => {
                 let ps = parts(rest);

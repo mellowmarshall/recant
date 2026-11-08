@@ -52,6 +52,14 @@ fn lookup_ir(mask: u32) -> String {
     )
 }
 
+/// `t[i & mask] ^ u[0]`: the lookup with a second array after it, so an
+/// index past `t` stays inside the data memory.
+fn two_ir(mask: u32) -> String {
+    format!(
+        "define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i) {{\nstart:\n  %y = load i32, ptr %u, align 4\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %r = xor i32 %x, %y\n  ret i32 %r\n}}\n"
+    )
+}
+
 const KERNELS: [&str; 2] = ["arrays::lookup", "arrays::crc32::update_block"];
 
 /// The structural check and `lift-sim` refuse a run-time load by name.
@@ -161,6 +169,18 @@ fn near_misses_of_run_time_loads_are_refuted() {
     let wide = readdressed(&l7, true, |e| relit(e, 7, 8));
     let f8 = llvm_ir::read(&lookup_ir(8), "f").expect("the checker reads it");
     refuted(&lift(&f8, &wide, "bound 8"), "bound 8");
+    // past `t` into `u`, inside msize: the R-MIR run does not stop, both
+    // runs read the same word, and only the bound claim `oob` refutes it
+    let (g7, m7) = both_in(&two_ir(7), "f");
+    let g8 = llvm_ir::read(&two_ir(8), "f").expect("the checker reads it");
+    assert_eq!(g8.memory.as_ref().map(|m| m.msize), Some(16));
+    let into = readdressed(&m7, true, |e| relit(e, 7, 8));
+    refuted(
+        &lift(&g8, &into, "into the next array"),
+        "into the next array",
+    );
+    let v = prove(&z3(), &lift(&g7, &m7, "two")).expect("ran");
+    assert!(matches!(v.outcome, Outcome::Proved), "two: {:?}", v.outcome);
     refuted(&lift(&f7, &wide, "bound 8 on mask 7"), "bound 8 on mask 7");
     assert_ne!(wide.module, l7.module, "the mask changed");
     let (f, l) = both_in(arrays_ir(), "arrays::crc32::update_block");

@@ -140,8 +140,10 @@ fn steps_that_break_the_form_are_refused_exactly() {
 
 /// Two crc32 bit steps into `out` (through `u`, uncomputed), each select
 /// `(0 - t) & POLY` through the clean `t`, as one region that starts
-/// after `a += 5`; `a += 1` ends it, and `out ^= crc << 3` after it is a
-/// second region. `{P2}` is the second step's polynomial.
+/// after `a += 5`; `a += 1` ends it. After it, one more bit step into
+/// `out` through `t`: `t` is 0 again there, but no longer its head value,
+/// so the contract says nothing of it. `{P2}` is the second step's
+/// polynomial.
 const TWO: &str = "vars crc out t u a
 proc main
 begin(%0, %1, %2, %3, %4)
@@ -156,8 +158,10 @@ begin(%0, %1, %2, %3, %4)
   %13 := %7 ^= ((%0 >> 1) ^ ((0 - %12) & 3988292384))
   %14 := %12 ^= (%0 & 1)
   %15 := %5 += 1
-  %16 := %10 ^= (%0 << 3)
-  end(%0, %16, %14, %13, %15)
+  %16 := %14 ^= (%0 & 1)
+  %17 := %10 ^= ((%0 >> 1) ^ ((0 - %16) & 3988292384))
+  %18 := %16 ^= (%0 & 1)
+  end(%0, %17, %18, %13, %15)
 ";
 
 /// `crc`, `a` and every other variable 0: the contract of [`TWO`].
@@ -175,24 +179,24 @@ fn samples() -> Vec<(u32, u32)> {
 }
 
 #[test]
-fn a_region_after_the_block_start_takes_the_form_and_the_next_keeps_no_contract() {
+fn a_region_after_the_block_start_takes_the_form_and_a_later_one_keeps_no_contract() {
     let src = TWO.replace("{P2}", &POLY.to_string());
     let m = recant_mir::parse::parse(&src).expect("parses");
     let rs = pass::regions_under(&m, Place::Main, &ZERO);
-    assert_eq!(
-        rs.iter().map(|r| (r.start, r.end)).collect::<Vec<_>>(),
-        [(1, 10), (11, 12)]
-    );
-    let methods = |i: usize| -> Vec<Method> {
-        pass::candidates(&m, Place::Main, &rs[i])
-            .iter()
-            .map(|c| c.method)
-            .collect()
-    };
-    // the first starts with its slots at their head values: the form; the
-    // second follows writes of `t` and `out`, so the contract says nothing
-    assert!(methods(0).contains(&Method::Serial), "{:?}", methods(0));
-    assert!(!methods(1).contains(&Method::Serial), "{:?}", methods(1));
+    // the first starts with its slots at their head values; after `a += 1`,
+    // `t` and `out` were written, so neither keeps the contract's zero bits:
+    // `(0 - t) & POLY` is not read, and it ends a region
+    let spans: Vec<_> = rs.iter().map(|r| (r.start, r.end)).collect();
+    assert_eq!(spans, [(1, 10), (11, 12), (13, 14)]);
+    let t = |r: &recant_opt::region::Region| r.slots.iter().position(|s| *s == 2);
+    for r in &rs[1..] {
+        let at = t(r).expect("reads t");
+        assert_eq!(r.zero[at], 0, "{r:?}");
+        let cs = pass::candidates(&m, Place::Main, r);
+        assert!(cs.iter().all(|c| c.method != Method::Serial));
+    }
+    let cs = pass::candidates(&m, Place::Main, &rs[0]);
+    assert!(cs.iter().any(|c| c.method == Method::Serial));
     let (o, log) = pass::optimize_under(&m, &ZERO);
     let kept: Vec<_> = log.iter().filter(|r| r.accepted).collect();
     assert!(
@@ -209,9 +213,58 @@ fn a_region_after_the_block_start_takes_the_form_and_the_next_keeps_no_contract(
         );
         assert_eq!(x, y, "crc {crc:#x}\n{}", recant_mir::print::print(&o));
         let end = y.expect("runs");
-        let want = step(step(crc, false), false) ^ crc << 3;
+        let want = step(step(crc, false), false) ^ step(crc, false);
         assert_eq!(end, vec![crc, want, 0, 0, w.wrapping_add(6)]);
     }
+}
+
+/// One crc32 bit step into `out` of `crc` turned left by 5 (turned back
+/// after): `T` is the step after a rotation, `(X_k R_31) R_5`, so the
+/// form starts with a rotation by `5 + 31`.
+const TURNED: &str = "vars crc out t
+proc main
+begin(%0, %1, %2)
+  %3 := %0 rotl= 5
+  %4 := %2 ^= (%3 & 1)
+  %5 := %1 ^= ((%3 >> 1) ^ ((0 - %4) & 3988292384))
+  %6 := %4 ^= (%3 & 1)
+  %7 := %3 rotr= 5
+  end(%7, %5, %6)
+";
+
+#[test]
+fn a_leading_rotation_is_part_of_the_form() {
+    let turned = word_map(|c| step(c.rotate_left(5), false));
+    let f = serial::factor(&turned).expect("a factor");
+    assert_eq!((f.n, f.r, f.k, f.q), (1, 31, POLY & !(1 << 31), 5));
+    assert_eq!(f.map(), turned);
+    let m = recant_mir::parse::parse(TURNED).expect("parses");
+    let zero = [0, u32::MAX, u32::MAX];
+    let rs = pass::regions_under(&m, Place::Main, &zero);
+    assert_eq!(rs.len(), 1);
+    let cs = pass::candidates(&m, Place::Main, &rs[0]);
+    assert!(cs.iter().any(|c| c.method == Method::Serial));
+    let (o, log) = pass::optimize_under(&m, &zero);
+    assert!(
+        matches!(log[..], [ref r] if r.accepted && r.best.unwrap().0 == Method::Serial),
+        "{log:?}"
+    );
+    let o = wf::check(&o).expect("wf");
+    for (crc, _) in samples() {
+        let end = run(&o, Dir::Forward, 1, 0, &[crc, 0, 0]).expect("runs");
+        assert_eq!(end, vec![crc, step(crc.rotate_left(5), false), 0]);
+    }
+}
+
+#[test]
+fn a_clean_slot_that_gets_a_constant_is_changed() {
+    let (mut map, zero) = on_three(&crc_byte());
+    assert_eq!(serial::changed(&map, &zero), [0]);
+    // slot 2 (0 at the start) ends 7: it changes, so it is not clean, and
+    // two changed slots are not the form
+    map.c.set_word(2, 7);
+    assert_eq!(serial::changed(&map, &zero), [0, 2]);
+    assert!(serial::steps(&map, &zero, &recant_opt::cost::estimate).is_empty());
 }
 
 #[test]

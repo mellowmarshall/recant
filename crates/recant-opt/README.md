@@ -137,8 +137,9 @@ or swaps two.
   `T` is `x`'s own block, or, when the contract makes `x` 0 at the start,
   an invertible block of another slot. It is found by exact linear
   algebra on 32 × 32 matrices: the rank distance `d = min_q rank(T ⊕
-  R_q)` is the number of steps, the last step's masks are those that
-  lower the rank by one (at most `2^d`, `d` ≤ `serial::MAX_STEPS`), and
+  R_q)` is a lower bound on the steps (each changes the rank by at most
+  one), and the form takes the fewest, `d`; the last step's masks are
+  those that lower the rank by one (at most `2^d`, `d` ≤ `serial::MAX_STEPS`), and
   for each and each `r`, `d` steps are peeled off; the form fits when a
   rotation is left. One mask and one rotation for all steps: a map whose
   steps need two masks is refused. The folds `F_j` go before `T`

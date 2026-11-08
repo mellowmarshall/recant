@@ -219,7 +219,8 @@ fn the_lifted_crc_step_is_one_region_under_the_contract() {
     assert_ne!(off.0, off.1);
     // by slots, one bit step is dearer than as lifted; in the step form
     // (#338: rotate, then the masked step through a clean ancilla) it is
-    // cheaper, and kept; the program runs as the original under the contract
+    // cheaper (73 -> 26 PISA-T), and kept; the program runs as the original
+    // under the contract
     let (o, log) = pass::optimize_under(&m, &contract());
     type Kept = (bool, Option<Method>, Option<usize>, Option<usize>);
     let kept: Vec<Kept> = log
@@ -235,7 +236,7 @@ fn the_lifted_crc_step_is_one_region_under_the_contract() {
         })
         .collect();
     assert!(
-        matches!(kept[..], [(true, Some(Method::Serial), Some(x), Some(y))] if y < x),
+        matches!(kept[..], [(true, Some(Method::Serial), Some(73), Some(26))]),
         "{kept:?}"
     );
     let o = wf::check(&o).expect("wf");

@@ -167,6 +167,14 @@ fn unchanged(map: &Affine, zero: &[u32], i: usize) -> bool {
         && (0..zero.len()).all(|j| live(map, zero, i, j) == if i == j { id } else { [0; 32] })
 }
 
+/// The slots `map` changes, on the bits `zero` does not make 0 (a slot
+/// that only gets a constant changes too: it is not clean).
+pub fn changed(map: &Affine, zero: &[u32]) -> Vec<usize> {
+    (0..zero.len())
+        .filter(|i| !unchanged(map, zero, *i))
+        .collect()
+}
+
 /// The cheapest word map on slot `j`'s word that agrees with `t` on the
 /// bits `free` does not make 0: `t`, the identity, a rotation or a shift.
 fn completed(t: &Mat32, free: u32, cost: &dyn Fn(&Mat32) -> u32) -> Mat32 {
@@ -187,8 +195,7 @@ fn completed(t: &Mat32, free: u32, cost: &dyn Fn(&Mat32) -> u32) -> Mat32 {
 /// checked against `map` exactly; none when the form does not fit.
 pub fn steps(map: &Affine, zero: &[u32], est: Estimate) -> Vec<Vec<Step>> {
     let m = zero.len();
-    let changed: Vec<usize> = (0..m).filter(|i| !unchanged(map, zero, *i)).collect();
-    let [x] = changed[..] else {
+    let [x] = changed(map, zero)[..] else {
         return Vec::new();
     };
     let clean: Vec<usize> = (0..m).filter(|s| *s != x && zero[*s] == u32::MAX).collect();

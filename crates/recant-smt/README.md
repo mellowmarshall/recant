@@ -871,6 +871,12 @@ events in run order (`machine::first`).
   stop: `park_cross.rc` both ways, `park_stops.rc` both ways (`parkz b;
   a += b`; its inverse reads b before `wakez b`), and `burn.rc`'s `unburn`
   block (test `only_the_runs_that_must_stop_have_the_weaker_premise`).
+  The detection is incomplete, never unsound: it can miss a run that must
+  stop, which gives a refusal (the premise fails, the certificate is
+  Vacuous), never a false proof. For example, `if b == 0 then skip else
+  skip fi b == 0; wake b` always stops, but the join's guard `(or g0 g1)`
+  does not fold to `true` in `lower`, and in `lower-sim` the join block's
+  entry assertion is read on its own side, so both come back Vacuous.
 - **Calls carry the store.** `call_memory.rc` (a callee's EXCH, read by
   its caller) and `call_park.rc` (flags parked across a call, woken after
   it) check that a callee gives its memory and flags back to its caller,

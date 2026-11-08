@@ -119,17 +119,20 @@ pub enum Error {
     Even(Even),
     /// Several harmonics' phases at once, degrees ([`BOTH`]).
     Phases(&'static [(usize, f64)]),
-    /// Every harmonic of [`DERIVED`] at once at `s` times its margin
-    /// (issue #383, item 4): its phase (`true`) or its amplitude, with the
-    /// sign of `s` turned for each harmonic `n` whose bit `n` of `flip` is
-    /// set (bit 0: the 3rd).
+    /// Every harmonic of [`DERIVED`] at once (issue #383, item 4): its
+    /// phase at `phase` times its phase margin and its amplitude at `amp`
+    /// times its amplitude margin (0: none), each sign turned for harmonic
+    /// `n` where bit `n` of `pflip` (phase) or `aflip` (amplitude) is set
+    /// (bit 0: the 3rd).
     Joint {
-        /// The fraction of each margin.
-        s: f64,
-        /// Phase (else amplitude).
-        phase: bool,
-        /// The harmonics whose sign is turned.
-        flip: u8,
+        /// The fraction of each phase margin.
+        phase: f64,
+        /// The fraction of each amplitude margin.
+        amp: f64,
+        /// The harmonics whose phase sign is turned.
+        pflip: u8,
+        /// The harmonics whose amplitude sign is turned.
+        aflip: u8,
     },
 }
 
@@ -164,19 +167,24 @@ impl Error {
             Error::Amp(k, e) => b.with_amplitude(k, e),
             Error::Even(_) => b,
             Error::Phases(p) => p.iter().fold(b, |b, &(k, e)| b.with_phase(k, e)),
-            Error::Joint { s, phase, flip } => {
-                DERIVED
-                    .iter()
-                    .enumerate()
-                    .fold(b, |b, (n, &(k, deg, amp))| {
-                        let sg = if flip >> n & 1 == 1 { -s } else { s };
-                        if phase {
-                            b.with_phase(k, sg * deg)
-                        } else {
-                            b.with_amplitude(k, sg * 100.0 * amp)
-                        }
-                    })
-            }
+            Error::Joint {
+                phase,
+                amp,
+                pflip,
+                aflip,
+            } => DERIVED.iter().enumerate().fold(b, |b, (n, &(k, deg, a))| {
+                let sg = |flip: u8, s: f64| if flip >> n & 1 == 1 { -s } else { s };
+                let b = if phase != 0.0 {
+                    b.with_phase(k, sg(pflip, phase) * deg)
+                } else {
+                    b
+                };
+                if amp != 0.0 {
+                    b.with_amplitude(k, sg(aflip, amp) * 100.0 * a)
+                } else {
+                    b
+                }
+            }),
         }
     }
 }
@@ -387,9 +395,10 @@ mod tests {
         // by hand from DERIVED: 2.0°, 4.2°, 10.7°, 34.7°; 2%, 4.2%, 9.9%,
         // 20%
         let ph = Error::Joint {
-            s: 0.5,
-            phase: true,
-            flip: 0b1010,
+            phase: 0.5,
+            amp: 0.0,
+            pflip: 0b1010,
+            aflip: 0,
         }
         .bank();
         assert_eq!(ph.phase_deg[0], 0.0);
@@ -397,15 +406,20 @@ mod tests {
             assert!((got - want).abs() < 1e-12, "{got} {want}");
         }
         assert!(ph.amp_pct.iter().all(|x| *x == 0.0));
-        let am = Error::Joint {
-            s: -1.0,
-            phase: false,
-            flip: 0,
+        // both kinds at once, each with its own signs
+        let both = Error::Joint {
+            phase: 0.25,
+            amp: 0.5,
+            pflip: 0b0001,
+            aflip: 0b1001,
         }
         .bank();
-        for (got, want) in am.amp_pct[1..].iter().zip([-2.0, -4.2, -9.9, -20.0]) {
+        for (got, want) in both.phase_deg[1..].iter().zip([-0.5, 1.05, 2.675, 8.675]) {
             assert!((got - want).abs() < 1e-12, "{got} {want}");
         }
-        assert!(!am.has_phase_error());
+        for (got, want) in both.amp_pct[1..].iter().zip([-1.0, 2.1, 4.95, -10.0]) {
+            assert!((got - want).abs() < 1e-12, "{got} {want}");
+        }
+        assert_eq!((both.phase_deg[0], both.amp_pct[0]), (0.0, 0.0));
     }
 }

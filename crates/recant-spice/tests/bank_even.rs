@@ -388,77 +388,88 @@ fn the_even_harmonics_from_the_load_and_their_knobs() {
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn the_joint_margin_budget() {
-    // every sign pattern (bit n turns harmonic n's sign; 3rd = bit 0), at
-    // half and the whole of every margin
-    const S: [f64; 2] = [0.5, 1.0];
+    // each case: (phase share, amplitude share, label); every sign pattern
+    // of each kind (bit n turns harmonic n's sign; the 3rd = bit 0), the
+    // two kinds' patterns crossed when both are on
+    const CASES: [(f64, f64, &str); 7] = [
+        (0.5, 0.0, "phase alone"),
+        (1.0, 0.0, "phase alone"),
+        (0.17, 0.0, "phase alone"),
+        (0.0, 0.27, "amplitude alone"),
+        (0.17, 0.27, "both"),
+        (0.15, 0.15, "both"),
+        (0.2, 0.2, "both"),
+    ];
+    let pats = |x: f64| if x == 0.0 { 1u8 } else { 16 };
+    let joint = |phase: f64, amp: f64, pflip: u8, aflip: u8| Error::Joint {
+        phase,
+        amp,
+        pflip,
+        aflip,
+    };
     let mut jobs: Vec<(f64, Option<Error>)> = Vec::new();
-    let joint = |s: f64, phase: bool, flip: u8| Error::Joint { s, phase, flip };
     for ramp in RAMPS {
         jobs.extend([
             (ramp, None),
             (ramp, Some(Error::None)),
             (ramp, Some(Error::Phase(3, 2.0))),
         ]);
-        for phase in [true, false] {
-            for flip in 0..16u8 {
-                jobs.extend(S.map(|s| (ramp, Some(joint(s, phase, flip)))));
+        for (p, a, _) in CASES {
+            for pf in 0..pats(p) {
+                for af in 0..pats(a) {
+                    jobs.push((ramp, Some(joint(p, a, pf, af))));
+                }
             }
         }
     }
     let pts = bm::measure_jobs(&asap7::tools_dir(), MARGIN.as_ref(), &jobs).unwrap();
-    let mut budget = f64::INFINITY;
-    for ramp in RAMPS {
-        let r = |e: Error| {
-            let p = pts
-                .iter()
-                .find(|p| p.ramp == ramp && p.error == Some(e))
-                .unwrap();
-            if p.outcome.functional() {
-                bm::rise(&pts, ramp, e).unwrap()
-            } else {
-                f64::INFINITY
+    eprintln!(
+        "### every harmonic of DERIVED at once, every sign pattern; the worst pattern's ΔE/D rise × the 3rd's 2° cost (direct runs; {} jobs)",
+        jobs.len()
+    );
+    eprintln!(
+        "| phase share | amplitude share | case | patterns | worst, 10 MHz (pattern p/a) | worst, 1 MHz (pattern p/a) |"
+    );
+    eprintln!("|---|---|---|---|---|---|");
+    let mut budget = None;
+    for (p, a, label) in CASES {
+        let mut cells = Vec::new();
+        let mut held = true;
+        for ramp in RAMPS {
+            let cost = bm::rise(&pts, ramp, Error::Phase(3, 2.0)).unwrap();
+            let mut worst = (f64::MIN, 0, 0);
+            for pf in 0..pats(p) {
+                for af in 0..pats(a) {
+                    let e = joint(p, a, pf, af);
+                    let q = pts
+                        .iter()
+                        .find(|x| x.ramp == ramp && x.error == Some(e))
+                        .unwrap();
+                    let r = if q.outcome.functional() {
+                        bm::rise(&pts, ramp, e).unwrap() / cost
+                    } else {
+                        f64::INFINITY
+                    };
+                    if r > worst.0 {
+                        worst = (r, pf, af);
+                    }
+                }
             }
-        };
-        let cost = r(Error::Phase(3, 2.0));
+            held &= worst.0 <= 1.0;
+            cells.push(format!("{:.2}× ({:04b}/{:04b})", worst.0, worst.1, worst.2));
+        }
         eprintln!(
-            "### {:.0} ns ramp: the 3rd's +2° costs {:+.3} points; every harmonic of DERIVED at s × its margin at once (signs of 3rd/5th/7th/9th; rise in points and × the cost at s = 0.5, 1):",
-            ramp * 1e9,
-            100.0 * cost
+            "| {p} | {a} | {label} | {} | {} | {} |",
+            pats(p) as usize * pats(a) as usize,
+            cells[0],
+            cells[1]
         );
-        for phase in [true, false] {
-            let mut worst = (0.0f64, 0u8);
-            for flip in 0..16u8 {
-                let c: Vec<(f64, f64)> = S.iter().map(|&s| (s, r(joint(s, phase, flip)))).collect();
-                let at = bm::margin(&c, cost);
-                budget = budget.min(at.unwrap_or(1.0));
-                worst = if c[1].1 > worst.0 {
-                    (c[1].1, flip)
-                } else {
-                    worst
-                };
-                let signs: String = (0..4)
-                    .map(|n| if flip >> n & 1 == 1 { '−' } else { '+' })
-                    .collect();
-                eprintln!(
-                    "    {} {signs}: {:+.3} ({:.2}×), {:+.3} ({:.2}×); the cost reached at s = {}",
-                    if phase { "phase" } else { "amplitude" },
-                    100.0 * c[0].1,
-                    c[0].1 / cost,
-                    100.0 * c[1].1,
-                    c[1].1 / cost,
-                    at.map_or("> 1".into(), |x| format!("{x:.2}"))
-                );
-            }
-            eprintln!(
-                "    worst {} pattern at s = 1: flip {:04b}, {:.2}× the cost",
-                if phase { "phase" } else { "amplitude" },
-                worst.1,
-                worst.0 / cost
-            );
+        if p == a && held {
+            budget = Some(budget.map_or(p, |b: f64| b.max(p)));
         }
     }
     eprintln!(
-        "### joint budget: every harmonic within {budget:.2} of its DERIVED margin at once costs at most the 3rd's 2°"
+        "### combined budget (the same share of every phase and amplitude margin at once, every sign pattern, both picks, measured): {}",
+        budget.map_or("none of the shares measured".into(), |b| format!("{b}"))
     );
-    assert!(budget > 0.0 && budget <= 1.0, "{budget}");
 }

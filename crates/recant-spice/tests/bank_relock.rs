@@ -46,11 +46,34 @@ fn groups() -> Vec<(Case, Slow, Law, usize)> {
                     scaled: true,
                     ff: Some(e),
                 };
-                g.push((*c, s, law, n));
+                // every feed-forward run at least 2048 cycles: does the
+                // relock stay?
+                g.push((*c, s, law, n.max(2048)));
             }
         }
     }
     g
+}
+
+/// The first cycle from which `m` cycles in a row are within the derived
+/// margins (the first lock), and after it: the cycles out, the last cycle
+/// out, and the 9th's worst |amplitude| (fraction) and |phase| (°).
+fn after_lock(
+    d: &recant_spice::bank::Design,
+    cy: &[sr::Cycle],
+    m: usize,
+) -> Option<(usize, usize, Option<usize>, f64, f64)> {
+    let ok: Vec<bool> = cy.iter().map(|y| sr::locked(d, y, true)).collect();
+    let first = (0..cy.len().saturating_sub(m)).find(|&n| ok[n..n + m].iter().all(|x| *x))?;
+    let out = (first..cy.len()).filter(|&n| !ok[n]).count();
+    let last = (first..cy.len()).rev().find(|&n| !ok[n]);
+    let w9 = cy[first..]
+        .iter()
+        .filter_map(|y| bc::errors(d, &y.v).last().copied())
+        .fold((0.0f64, 0.0f64), |a, x| {
+            (a.0.max(x.1.abs()), a.1.max(x.2.abs()))
+        });
+    Some((first, out, last, w9.0, w9.1))
 }
 
 /// The noise seed `n` of a run, from its own settings.
@@ -138,10 +161,28 @@ fn the_slow_loop_relocks_drift_with_a_scaled_step_and_feed_forward() {
             100.0 * w9.0,
             w9.1
         );
+        if let Some(ff) = law.ff {
+            let a = after_lock(d, cy, sl.m);
+            eprintln!(
+                "    after the first lock (M cycles in a row within the derived margins), ff {:+.0}% seed {k}: {}",
+                100.0 * ff,
+                a.map_or("never locked".into(), |(f, o, l, a9, p9)| format!(
+                    "first lock at {f}, {o} cycles out after it, last out {}, k=9 worst after it {:.2} % / {:.2}°",
+                    l.map_or("none".into(), |x| x.to_string()),
+                    100.0 * a9,
+                    p9
+                ))
+            );
+        }
         if cy.len() != *n || cy.iter().any(|y| !y.band.is_finite()) {
             fails.push(format!("{}: {} cycles", c.name, cy.len()));
         }
     }
+    eprintln!(
+        "    runs: {}, cycles: {}",
+        runs.len(),
+        runs.iter().map(|r| r.3).sum::<usize>()
+    );
     let (ended, wrong) = recant_spice::ngspice::audit();
     eprintln!("    ngspice segments run in this process: {ended}");
     fails.extend(wrong);

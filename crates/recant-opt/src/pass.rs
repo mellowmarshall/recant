@@ -178,7 +178,9 @@ pub fn regions(m: &Module, place: Place) -> Vec<Region> {
 }
 
 /// [`regions`] under `main`'s entry contract `zero`
-/// (`crate::region::find_under`); the table's procedures have none.
+/// (`crate::region::find_under`). The table's procedures have none: the
+/// contract is about the start store, and a procedure starts with the
+/// words its callers pass, not with that store.
 pub fn regions_under(m: &Module, place: Place, zero: &[u32]) -> Vec<Region> {
     let z = if place == Place::Main { zero } else { &[] };
     region::find_under(place.of(m), m.vars.len(), z)
@@ -211,7 +213,17 @@ pub fn optimize_checked(
 /// cannot prove them, and the caller must prove the program under the
 /// same contract. Not used by `recant ... --opt`.
 pub fn optimize_under(m: &Module, zero: &[u32]) -> (Module, Vec<Rewrite>) {
-    run(m, zero, &mut |_, _| {}, &mut |_, _| true)
+    optimize_under_checked(m, zero, &mut |_, _| true)
+}
+
+/// [`optimize_under`], keeping a candidate only when `accept` also takes
+/// it, as [`optimize_checked`] (`zero` empty: that function).
+pub fn optimize_under_checked(
+    m: &Module,
+    zero: &[u32],
+    accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
+) -> (Module, Vec<Rewrite>) {
+    run(m, zero, &mut |_, _| {}, accept)
 }
 
 /// [`optimize`], showing `seen` every candidate with the module it

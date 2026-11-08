@@ -88,10 +88,9 @@ The rewrites are right on the starts that meet the contract only, so the
 `rewrite` certificate (every entry) cannot prove them; `recant ... --opt`
 never runs this. recant-core-model's `tests/lifted.rs` proves the
 optimized lifted program with the `lift` certificate, whose start store
-is the lifter's (`tier2_crc32_optimized_on_core_against_baseline_a`):
-the whole byte update of `kernels::crc32_byte` is one region of 109
-instructions on 57 slots, rewritten as one update of `out`, 1,164 PISA-T
-instructions to 288.
+is the lifter's (`tier2_crc32_optimized_on_core_against_baseline_a`,
+which asserts and prints the figures): the whole byte update of
+`kernels::crc32_byte` is one region, rewritten as one update of `out`.
 
 **From every entry, the one-bit forms are not read yet**, though each is
 exact: they lengthen regions of other real programs (`ops_signed`'s sign
@@ -336,7 +335,6 @@ rotations by 0, 32 and more, and operators on constants.
    updates, for the tests).
 10. **One write per slot, under a contract.** crc32's byte map is
     `crc' = (crc >> 8) ^ T(crc ^ byte)`, with `T` linear on 8 bits; by
-    slots writes `out` once, with `T`'s 23 diagonals once for `crc` and
-    once for `byte` (46 masked, shifted terms, 288 PISA-T instructions).
-    Folding `byte ^= crc & 255` first and undoing it after would read `T`
-    once (design point 1).
+    slots writes `out` once, with `T`'s masked, shifted terms once for
+    `crc` and once for `byte`. Folding `byte ^= crc & 255` first and
+    undoing it after would read `T` once (design point 1).

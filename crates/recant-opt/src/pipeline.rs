@@ -38,16 +38,7 @@ pub fn optimize_checked(
     m: &Module,
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Report) {
-    if has_flags(m) {
-        let none = Report {
-            updates: Vec::new(),
-            regions: Vec::new(),
-        };
-        return (m.clone(), none);
-    }
-    let (a, updates) = updates::optimize_checked(m, accept);
-    let (b, regions) = pass::optimize_checked(&a, &mut |before, c| accept(before, &c.module));
-    (b, Report { updates, regions })
+    both(m, &[], accept)
 }
 
 /// Both passes under `main`'s entry contract `zero` (bit `r` of variable
@@ -59,6 +50,17 @@ pub fn optimize_checked(
 /// certificate, from the lifter's start store). Not used by `recant ...
 /// --opt`.
 pub fn optimize_under(m: &Module, zero: &[u32]) -> (Module, Report) {
+    both(m, zero, &mut |_, _| true)
+}
+
+/// Both passes, the linear one under `zero` (empty: none), keeping a
+/// rewrite only when `accept` takes it; a module that parks is given back
+/// as it is.
+fn both(
+    m: &Module,
+    zero: &[u32],
+    accept: &mut dyn FnMut(&Module, &Module) -> bool,
+) -> (Module, Report) {
     if has_flags(m) {
         let none = Report {
             updates: Vec::new(),
@@ -66,8 +68,9 @@ pub fn optimize_under(m: &Module, zero: &[u32]) -> (Module, Report) {
         };
         return (m.clone(), none);
     }
-    let (a, updates) = updates::optimize_checked(m, &mut |_, _| true);
-    let (b, regions) = pass::optimize_under(&a, zero);
+    let (a, updates) = updates::optimize_checked(m, accept);
+    let (b, regions) =
+        pass::optimize_under_checked(&a, zero, &mut |before, c| accept(before, &c.module));
     (b, Report { updates, regions })
 }
 

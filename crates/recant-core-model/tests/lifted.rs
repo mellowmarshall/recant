@@ -737,11 +737,7 @@ fn table_blocks_on_core((l, c): (&Lifted, &Compiled)) -> (Events, Bits, usize) {
     let (base, table) = w.memory.tables()[0];
     let chains: Vec<Vec<[u8; 8]>> = recant_baseline::suite::checksum::CRC32
         .iter()
-        .map(|i| {
-            i.chunks_exact(8)
-                .map(|b| b.try_into().expect("8"))
-                .collect()
-        })
+        .map(|i| i.as_chunks::<8>().0.to_vec())
         .collect();
     let load = |crc: u32, block: &[u8; 8]| {
         let mut s = w.store(l, &[crc]);

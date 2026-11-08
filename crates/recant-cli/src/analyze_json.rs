@@ -30,7 +30,7 @@
 //!   "sites": [SITE, ...]                   Tier B and depends only; the most costly first
 //! }
 //! FIGURE = profile_energy's FIGURE (its schema, profile_energy::SCHEMA) of the inclusive counts
-//! SITE = { "line": N, "text": STRING,       a lifted program's: its `.ll` line
+//! SITE = { "line": N, "text": STRING,       a lifted program's: its `.ll` line (0: no line)
 //!          "rust": STRING | null,          a lifted line's Rust FILE:LINE (debug info)
 //!          "kind": STRING, "counts": CLASSES,
 //!          "cost": [ { "eta": NUMBER, "ratio": RANGE }, ... ],
@@ -199,9 +199,12 @@ pub fn table(a: &Analysis, ps: &Params, file: &str, e: &EnergyOpts) -> String {
                 let text = l.map_or("", |l| l.text.as_str());
                 let rust = l.and_then(|l| l.rust.as_deref());
                 let rust = rust.map_or(String::new(), |r| format!(" ({r})"));
+                let at = match s.line {
+                    0 => "site (no line)".to_string(),
+                    n => format!("site line {n}{rust} `{text}`"),
+                };
                 o += &format!(
-                    "    site line {}{rust} `{text}`: {} {:.0}% ({})\n",
-                    s.line,
+                    "    {at}: {} {:.0}% ({})\n",
                     s.kind,
                     100.0 * share(s, f),
                     counts_text(&s.counts)

@@ -24,7 +24,7 @@ const KERNELS: &str = concat!(
 
 /// The kernels' IR with debug info (`-C debuginfo=2`) and without,
 /// compiled once per test binary each.
-fn kernels_ir(debuginfo: u8) -> &'static str {
+pub(crate) fn kernels_ir(debuginfo: u8) -> &'static str {
     static WITH: recant_meter::Once<String> = recant_meter::Once::new();
     static WITHOUT: recant_meter::Once<String> = recant_meter::Once::new();
     let once = if debuginfo == 0 { &WITHOUT } else { &WITH };

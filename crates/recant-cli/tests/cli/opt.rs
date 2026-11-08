@@ -104,7 +104,7 @@ fn with_the_solver_every_kept_rewrite_is_proved() {
 }
 
 /// The first literal of `m`'s `main`, plus one.
-fn literal_off_by_one(m: &mut Module) -> bool {
+pub(crate) fn literal_off_by_one(m: &mut Module) -> bool {
     fn bump(e: &mut Expr) -> bool {
         match e {
             Expr::Lit(k) => {

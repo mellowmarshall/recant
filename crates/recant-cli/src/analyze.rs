@@ -214,7 +214,11 @@ pub fn analyze(
             "the source map is not of the module the profile ran (an analyzer bug)",
         ));
     }
+    let optimized = profile.opt.as_ref().is_some_and(|p| p.optimized());
     let lines_of = match lift {
+        Some(f) if optimized => format!(
+            "{file}: none, {f} optimized under --opt names no LLVM line (crate::profile_opt)"
+        ),
         Some(f) => format!("{file}, the LLVM lines of {f}"),
         None => file.to_string(),
     };

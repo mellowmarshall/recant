@@ -39,8 +39,11 @@
 //! cost of the function, with no split. A refused or unchanged program
 //! is the lifted one and keeps the lifted measures (its halves and u).
 //! The burn fraction is as for any run (0: no program can burn yet,
-//! `crate::profile::BURN_REASON`). The energy figure prices forward and
-//! uncompute data operations alike, so the split never changes a figure.
+//! `crate::profile::BURN_REASON`). The shipped parameter sets
+//! (crates/recant-energy/params) price forward and uncompute data
+//! operations alike (`data rev 1`), so with them the split never changes a
+//! figure; a `--params` set that prices them apart gives an optimized run
+//! all its data steps at the forward price.
 
 use recant_lift::Lifted;
 use recant_mir::ir::Module;
@@ -143,21 +146,21 @@ pub fn proves(z3: &Z3, ir: &str, func: &str, l: &Lifted, m: &Module) -> Result<u
     }
 }
 
-/// `l` (the function `func` of `ir`) optimized under its entry contract
-/// and checked as the module doc says: the module to run and the verdict.
-pub fn optimized(ir: &str, func: &str, l: &Lifted) -> (Module, Proof) {
-    let (m, _) = optimize_under(&l.module, &l.contract());
-    if m == l.module {
-        return (m, Proof::Unchanged);
+/// The verdict on the candidate `m` for `l` (the function `func` of
+/// `ir`), as the module doc says: `z3` is the pinned solver, or why there
+/// is none. A refusal and a run without Z3 say so on stderr.
+pub fn verdict(z3: Result<&Z3, &str>, ir: &str, func: &str, l: &Lifted, m: &Module) -> Proof {
+    if *m == l.module {
+        return Proof::Unchanged;
     }
-    match Z3::from_env() {
-        Ok(z3) => match proves(&z3, ir, func, l, &m) {
-            Ok(rlimit) => (m, Proof::Proved { rlimit }),
+    match z3 {
+        Ok(z3) => match proves(z3, ir, func, l, m) {
+            Ok(rlimit) => Proof::Proved { rlimit },
             Err(why) => {
                 warn!(
                     "recant: --opt: {func}: the optimized program is refused, the lift certificate does not prove it: {why}"
                 );
-                (l.module.clone(), Proof::Refused(why))
+                Proof::Refused(why)
             }
         },
         Err(why) => {
@@ -165,7 +168,25 @@ pub fn optimized(ir: &str, func: &str, l: &Lifted) -> (Module, Proof) {
                 "{}: {func}: the optimized program is not certified ({why}); it has the sampled check only",
                 crate::certify::NO_Z3
             );
-            (m, Proof::Unproved(why))
+            Proof::Unproved(why.to_string())
         }
     }
+}
+
+/// The module that runs under verdict `p`: the candidate `m` when it is
+/// proved or (without Z3) unproved, else `l`'s lifted module.
+pub fn running(l: &Lifted, m: Module, p: &Proof) -> Module {
+    match p.optimized() {
+        true => m,
+        false => l.module.clone(),
+    }
+}
+
+/// `l` (the function `func` of `ir`) optimized under its entry contract
+/// and checked as the module doc says: the module to run and the verdict.
+pub fn optimized(ir: &str, func: &str, l: &Lifted) -> (Module, Proof) {
+    let (m, _) = optimize_under(&l.module, &l.contract());
+    let z3 = Z3::from_env();
+    let p = verdict(z3.as_ref().map_err(String::as_str), ir, func, l, &m);
+    (running(l, m, &p), p)
 }

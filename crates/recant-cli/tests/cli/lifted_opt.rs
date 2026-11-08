@@ -5,30 +5,30 @@
 //! needs Z3); the CLI's label without Z3, the halves dropped, and the
 //! usage errors (Tier 1).
 
-use crate::profile::{LIFT_BUDGET, lift_ir, opts, suite_ir};
+use crate::profile::{LIFT_BUDGET, opts, suite_ir};
 use crate::support::{Temp, no_tools, recant, recant_tools};
 use recant_cli::args::ANALYZE_OPT_NEEDS_LIFT;
 use recant_cli::certify::NO_Z3;
 use recant_cli::exit::Exit;
 use recant_cli::profile::{Class, Profile, profile};
-use recant_cli::profile_opt::Proof;
+use recant_cli::profile_opt::{Proof, running, verdict};
 use recant_cli::profile_pisa;
 use recant_emu::step::DEFAULT_STEPS;
+use recant_lift::Lifted;
 use recant_mir::ir::Module;
 use recant_opt::pass::Method;
 use recant_opt::pipeline::{optimize, optimize_under};
+use recant_smt::cert::{self, Outcome};
+use recant_smt::cert_lift::{self, Io};
+use recant_smt::solver::Z3;
+use recant_smt::{llvm_ir, llvm_unroll};
 use std::collections::BTreeMap;
 
-/// The kernels crate's root, compiled as the crate `kernels`.
-const KERNELS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../recant-lift-kernels/src/lib.rs"
-);
-
-/// The kernels' IR (no debug info), compiled once per test binary.
+/// The kernels' IR without debug info (one source, shared with
+/// analyze_lifted.rs: a second `Once` would compile into the same
+/// temporary directory and remove it under the other).
 fn kernels_ir() -> &'static str {
-    static IR: recant_meter::Once<String> = recant_meter::Once::new();
-    IR.get_or_init(|| lift_ir::compile_crate(KERNELS, "kernels", 0))
+    crate::analyze_lifted::kernels_ir(0)
 }
 
 /// The R-MIR fuel of every run: #266 ran `gcd` and `qr_rounds_a` (n = 10)
@@ -189,6 +189,26 @@ fn method(m: Method) -> &'static str {
     }
 }
 
+/// The test's own oracle: does `cert::prove` prove the `lift` certificate
+/// of `m` as `l`'s module (the function `func` of `ir`)? Built here, not
+/// through `profile_opt::proves`, so the CLI's verdict is checked against
+/// the solver's own outcome on whichever side of the rlimit a run lands.
+fn certificate_proves(ir: &str, func: &str, l: &Lifted, m: &Module) -> bool {
+    let syms: Vec<String> = llvm_ir::defines(ir)
+        .into_iter()
+        .filter(|s| recant_lift::parse::names(s, func))
+        .collect();
+    let f = llvm_ir::read(ir, &syms[0]).expect("reads");
+    let f = llvm_unroll::by(&f, &l.unrolled).expect("unrolls");
+    let c = recant_mir::wf::check(m).expect("well formed");
+    let Ok(cert) = cert_lift::lift(&f, &c, &Io::of(l), func) else {
+        return false;
+    };
+    let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
+    let v = cert::prove(&z3, &cert).expect("decided or not");
+    v.outcome == Outcome::Proved
+}
+
 /// Measure run `(func, given)` from `files`.
 fn row(files: &Files, func: &str, given: &[u32], n: usize) -> Row {
     let (file, ir) = files.of(func);
@@ -198,7 +218,16 @@ fn row(files: &Files, func: &str, given: &[u32], n: usize) -> Row {
     let (before, _) = profile(file, Some(func), &o, false).expect(func);
     let (after, _): (Profile, _) = profile(file, Some(func), &o, true).expect(func);
     let proof = after.opt.clone().expect("a verdict");
-    let (_, report) = optimize_under(&l.module, &l.contract());
+    let (m, report) = optimize_under(&l.module, &l.contract());
+    if m != l.module {
+        let proved = certificate_proves(ir, func, &l, &m);
+        assert_eq!(
+            proof.optimized(),
+            proved,
+            "{func}: run optimized <=> proved"
+        );
+        assert_eq!(matches!(proof, Proof::Proved { .. }), proved, "{func}");
+    }
     let mut kept = BTreeMap::new();
     for r in report.regions.iter().filter(|r| r.accepted) {
         let (m, _) = r.best.expect("a kept region has a method");
@@ -206,7 +235,14 @@ fn row(files: &Files, func: &str, given: &[u32], n: usize) -> Row {
     }
     let store = l.store(&args);
     match proof.optimized() {
-        true => assert_eq!(after.pisa.get(Class::Uncompute), 0, "{func}: no halves"),
+        true => {
+            assert_eq!(after.pisa.get(Class::Uncompute), 0, "{func}: no halves");
+            assert_eq!(
+                after.pisa.steps,
+                pisa_steps(&m, &store),
+                "{func}: m is measured"
+            );
+        }
         false => assert_eq!(after.pisa, before.pisa, "{func}: run as lifted"),
     }
     Row {
@@ -281,12 +317,14 @@ fn lifted_tier_runs_under_the_contract() {
         std::fs::write(&out, &t).expect("the table file");
     }
     assert_eq!(rows.len(), 80);
-    // icbrt's proof spent 100,008,264 (cold cache), at the attempt rlimit
+    // icbrt's proof spent 100,008,264 (the first solver run), at the attempt rlimit
     // (`recant_smt::solver::ATTEMPT_RLIMIT`, 1e8), and isqrt's is unknown
     // there: a Z3 or encoding change can move either across it. Across it,
     // the CLI refuses the program and runs it as lifted (a lost rewrite,
     // never a wrong run), so these 6 runs are pinned to either verdict,
-    // with its count; the summary is pinned over the other 74.
+    // with its count, and (in `row`, as every run) to the solver's own
+    // outcome: proved <=> run optimized; the summary is pinned over the
+    // other 74.
     let near = |r: &Row| {
         ["suite::arith::icbrt #", "suite::arith::isqrt #"]
             .iter()
@@ -438,4 +476,60 @@ fn analyze_takes_opt_with_lift_only() {
     let r = recant(&["analyze", ex.to_str().expect("UTF-8"), "--opt"]);
     assert_eq!(r.code, Exit::Usage, "{r:?}");
     assert!(r.err.contains(ANALYZE_OPT_NEEDS_LIFT), "{r:?}");
+}
+
+/// The module that runs is the candidate only under a verdict that runs
+/// it (proved, or unproved without Z3); a refused or unchanged program
+/// runs as lifted. Without Z3 the verdict on a changed candidate is
+/// unproved, and on the lifted module itself unchanged.
+#[test]
+fn a_refused_candidate_runs_as_lifted() {
+    let l = recant_lift::lift(kernels_ir(), "kernels::crc32_step").expect("lifts");
+    let (m, _) = optimize_under(&l.module, &l.contract());
+    assert_ne!(m, l.module);
+    let refused = Proof::Refused("not proved".into());
+    assert_eq!(running(&l, m.clone(), &refused), l.module);
+    assert_eq!(running(&l, m.clone(), &Proof::Unchanged), l.module);
+    assert_eq!(running(&l, m.clone(), &Proof::Proved { rlimit: 0 }), m);
+    let none = verdict(
+        Err("no Z3 here"),
+        kernels_ir(),
+        "kernels::crc32_step",
+        &l,
+        &m,
+    );
+    assert_eq!(none, Proof::Unproved("no Z3 here".into()));
+    assert_eq!(running(&l, m.clone(), &none), m);
+    let same = verdict(
+        Err("no Z3 here"),
+        kernels_ir(),
+        "kernels::crc32_step",
+        &l,
+        &l.module,
+    );
+    assert_eq!(same, Proof::Unchanged);
+}
+
+/// With Z3, the verdict is the `lift` certificate's on the candidate it
+/// is given: `crc32_step`'s optimized module is proved and runs, and the
+/// same module with its first constant one off is refuted, refused, and
+/// the lifted program runs.
+#[test]
+#[ignore = "needs Z3 (scripts/smt/setup.sh): the lift verdict on a right and a wrong candidate"]
+fn with_the_solver_a_wrong_candidate_is_refused() {
+    let z3 = Z3::from_env().unwrap_or_else(|e| panic!("{e}"));
+    let (ir, func) = (kernels_ir(), "kernels::crc32_step");
+    let l = recant_lift::lift(ir, func).expect("lifts");
+    let (m, _) = optimize_under(&l.module, &l.contract());
+    let right = verdict(Ok(&z3), ir, func, &l, &m);
+    assert!(matches!(right, Proof::Proved { .. }), "{right:?}");
+    assert_eq!(running(&l, m.clone(), &right), m);
+    let mut wrong = m.clone();
+    assert!(crate::opt::literal_off_by_one(&mut wrong), "a constant");
+    let p = verdict(Ok(&z3), ir, func, &l, &wrong);
+    let Proof::Refused(why) = &p else {
+        panic!("a wrong candidate is refused: {p:?}");
+    };
+    assert!(why.contains("Refuted"), "{why}");
+    assert_eq!(running(&l, wrong, &p), l.module);
 }

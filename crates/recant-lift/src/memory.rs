@@ -31,10 +31,17 @@
 //! of its word, named by the load; a word stored but never loaded is the
 //! input `<param>@<offset>`, which the function ignores.
 //!
-//! **The data memory** (`crate::embed`, the wrapper): the arrays in
-//! parameter order, each from its own base word, one data word per
-//! element (zero-extended to 32 bits), with nothing between them;
-//! `msize` is the sum of their lengths.
+//! **The data memory** (`crate::wrap`): the arrays in parameter order,
+//! each from its own base word, one data word per word of the array's
+//! access width `w` (zero-extended to 32 bits), not per element of its
+//! Rust type, with nothing between them; `msize` is the sum of their
+//! lengths. An array accessed as `i32` is `N / 4` data words, so the
+//! caller, and every function that shares an array, must agree on its
+//! width.
+//!
+//! **Coverage.** In a function with an array, any `zext` or `sext` to
+//! `i64` is refused as a run-time index (rustc widens an index so); one
+//! that is not an index is refused with it, by the same name.
 
 use crate::error::Error;
 use crate::llvm::Operand;
@@ -55,7 +62,8 @@ pub struct Array {
 }
 
 impl Array {
-    /// Its words: one per element of the access width.
+    /// Its words: one per word of the access width (not per element of
+    /// the Rust type).
     pub fn len(&self) -> u32 {
         self.bytes / (self.width / 8)
     }

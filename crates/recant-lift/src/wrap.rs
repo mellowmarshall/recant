@@ -29,7 +29,12 @@
 //! output variables and, under the copy contract, each touched word in
 //! its input variable (the inputs unchanged, moved out of the memory);
 //! under the consuming contract every variable but the returned words'
-//! is 0. Every address is a constant the lifter proved inside its array
+//! is 0.
+//!
+//! **A stop in the body.** A run that stops inside `C'` (an unrolled
+//! loop's bound passed, `SAssert`) stops with the stored words moved out
+//! of the data memory (they read 0 there) and into the store: outside
+//! every claim, as any stopped run's state is. Every address is a constant the lifter proved inside its array
 //! (`crate::memory`), and below `msize`.
 
 use crate::embed::Lifted;

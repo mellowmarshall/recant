@@ -227,7 +227,11 @@ value zero-extended in a 32-bit word and ignores the flags.
   parameter), after the returned words one result word per stored word.
   Everything else (a run-time index, an access past an array, another
   pointer parameter) is refused. The reading also gives the layout: the
-  arrays in parameter order, one data word per element, no gap.
+  arrays in parameter order, one data word per word of the access width
+  (not per Rust element: callers and functions sharing an array must
+  agree on the width), no gap. `llvm_mem` is written apart from the
+  lifter's `memory` (no shared code), but it follows the same algorithm
+  and rules, so an error in that design would be in both.
 - **Segments** (`llvm_walk::walk`, for `lift-sim`): from a block with given
   values (a loop header, its phis and the values read from before it
   free) to the cut blocks (the loop headers, its own back edge included)
@@ -361,7 +365,14 @@ the solver's own model of each query).
   ends with each stored `r_j` at its data word and its output variable
   0, nothing else changed. A store lifted as MXOR, an index one past an
   array and a load from the wrong array are refuted
-  (`tests/certs/arrays.rs`).
+  (`tests/certs/arrays.rs`). The wrapped module, which the backend
+  compiles, is certified against its own syntax tree by `lower-sim`
+  (every procedure, the data memory included). The reading's refusals
+  are tested on hand-written IR (`tests/certs/mem_reader.rs`): a load
+  after its store, a word loaded twice, a store in a block that branches
+  or panics (a panic block's store is never carried into a return), two
+  returns storing different words, a pointer without `noalias`, an
+  offset past 2^32 bytes, an access past an array.
 - **`backend`** and **`backend-back`**, for each program the backend
   compiles from a procedure that the R-MIR encoder takes. Their claims are
   stated once, in the documentation of `backend_cert::backend` and

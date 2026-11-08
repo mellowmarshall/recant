@@ -78,8 +78,10 @@ R-MIR module, the store layout and the costs.
   words results of a scalar function (below, The data memory).
 - Anything else is `Error::Unsupported` naming the construct and its line:
   a load or store at a run-time index (`a run-time index into an array`),
-  past an array or of two widths in one array, a store outside the block
-  that returns, a word loaded twice, any other pointer parameter,
+  past an array, at an offset of 2^32 bytes or more, or of two widths in
+  one array, a store outside the block that returns (a panic block's
+  included), a word loaded twice, a load of a word after its store, any
+  other pointer parameter (refused before the body is read),
   `alloca`, globals, any other call, any float instruction or type, `i64`
   and wider, `switch`, `invoke`, `unreachable` but after a `noreturn`
   call.
@@ -248,8 +250,10 @@ above, whose inputs are the integer parameters and then the touched words
 (array, then element order; a load's value is its word's input), and
 whose results are the returned words and then the stored words. The
 layout puts the arrays in parameter order, each from its own base word,
-one data word per element (zero-extended), with no gap; `msize` is the sum
-of their lengths, and every address is a constant below it.
+one data word per word of the array's access width (zero-extended), not
+per element of its Rust type, with no gap (callers and functions sharing
+an array must agree on its width); `msize` is the sum of their lengths,
+and every address is a constant below it.
 `Lifted::memory` (`src/wrap.rs`) is the program with the data memory:
 `call load_words; C'; call store_words`, where `load_words` moves each
 stored word into its input variable with EXCH (leaving its data word 0)
@@ -325,7 +329,10 @@ so a toolchain whose optimizer folds one away fails loudly.
   forward and backward.
 - `tests/refused.rs`: each `refused_*` function gives the error that names
   its construct.
-- `tests/arrays.rs` (#360): the fourth fixture,
+- `tests/arrays.rs` (#360): the hand-written near misses of each memory
+  rule (the twins of recant-smt's `tests/certs/mem_reader.rs`); the
+  kernel's program with the data memory on core.bend
+  (`chacha20_rounds_runs_on_core_bend`, needs Bend 2); and the fourth fixture,
   `crates/recant-lift-kernels/src/arrays.rs`, compiled alone as the crate
   `arrays`: the ChaCha20 rounds against the suite's golden model on the
   inputs of its RFC 8439 vectors (§2.3.2, A.1) and a seeded sweep, a

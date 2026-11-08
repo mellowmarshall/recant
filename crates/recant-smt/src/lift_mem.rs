@@ -43,6 +43,12 @@
 //! Composed, the wrapped program maps the arrays to the arrays with each
 //! stored word replaced by the LLVM result word (the scalar certificates
 //! give `r_j`, unless poison), and each returned word to its output.
+//!
+//! **Poison.** Where an LLVM result word is poison the scalar
+//! certificates waive it, so `r_j` is any word: `store_words` may then
+//! write a word of `2^w` or more into a narrow element's data word. The
+//! claim says only that `r_j` lands there; a poison store refines to any
+//! value, so the caller's reading of the element is LLVM's.
 
 use crate::cert::{Certificate, Claim, LiftError, two_checks};
 use crate::llvm_ir::Func;

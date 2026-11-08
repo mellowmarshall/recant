@@ -31,7 +31,9 @@
 //!
 //! **The layout** of the arrays in the data memory, which the lifter's
 //! wrapper must use (`crate::lift_mem` checks it): the arrays in
-//! parameter order, each from its own base, one data word per element,
+//! parameter order, each from its own base, one data word per word of
+//! the array's access width (not per element of its Rust type: callers
+//! and functions sharing an array must agree on the width),
 //! with no gap; `msize` is the sum of their lengths.
 
 use crate::llvm_ir::{Arg, Param, arg, split_top, width};

@@ -287,3 +287,53 @@ fn near_misses_of_the_memory_rules_are_refused() {
         "misaligned or past the array",
     );
 }
+
+/// The kernel's program with the data memory on core.bend's `exec`
+/// (Bend 2): the wrapped ChaCha20 rounds, lowered by recant-syntax to core
+/// terms, run forward from each start (then backward from its outcome)
+/// and backward from the golden model's end, give the same stores as the
+/// R-MIR interpreter, the backend and the emulator (`check`): the golden
+/// model's words in the data memory, and the start back. Run it with
+/// `cargo test -p recant-lift --test arrays -- --ignored core_bend`.
+#[test]
+#[ignore = "needs Bend 2 (bun); run with --ignored"]
+fn chacha20_rounds_runs_on_core_bend() {
+    use recant_syntax::corebend::{Exec, exec_all};
+    use recant_syntax::runs::Outcome;
+    let l = lifted("arrays::chacha20::rounds");
+    let w = wrapped(&l);
+    let t = recant_syntax::lower::lower(&w.program).expect("core terms");
+    let key: [u8; 32] = core::array::from_fn(|i| i as u8);
+    let nonce = [0, 0, 0, 9, 0, 0, 0, 0x4a, 0, 0, 0, 0];
+    let swept = words(16, 361);
+    let inits = [
+        chacha20::initial_state(&key, 1, &nonce),
+        <[u32; 16]>::try_from(&swept[..16]).expect("16"),
+    ];
+    let mut execs = Vec::new();
+    let mut want = Vec::new();
+    for init in &inits {
+        let mut rounds = *init;
+        chacha20::rounds(&mut rounds);
+        let end = check(&l, &[], init, &[], &rounds);
+        let mut start = w.store(&l, &[]);
+        start.extend_from_slice(init);
+        let exec = |inverse, and_back, from: &[u32]| Exec {
+            procs: t.procs.clone(),
+            prog: t.prog.clone(),
+            inverse,
+            and_back,
+            fuel: FUEL,
+            budget: 64,
+            start: from.to_vec(),
+            vars: t.vars,
+        };
+        execs.push(exec(false, true, &start));
+        execs.push(exec(true, false, &end));
+        want.push(vec![Outcome::Ok(end.clone()), Outcome::Ok(start.clone())]);
+        want.push(vec![Outcome::Ok(start)]);
+    }
+    let core = include_str!("../../../spec/core/core.bend");
+    let got = exec_all(core, &execs, "recant-lift-arrays").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(got, want);
+}

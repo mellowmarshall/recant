@@ -180,3 +180,35 @@ fn layouts_that_are_not_the_checkers_are_refused() {
         l.memory.as_ref().expect("arrays").module.clone();
     assert!(lift_mem::wrapper(&f, &stale, "stale").is_err());
 }
+
+/// The module the backend compiles, the wrapped program, is certified
+/// against its source: `lower-sim` of each procedure (`load_words`,
+/// `store_words` and `main`, with the scalar body inline) against
+/// recant-syntax's core terms of the wrapped syntax tree, the data memory
+/// included.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn the_wrapped_programs_are_certified_against_their_source() {
+    let z3 = z3();
+    for path in PATHS {
+        let (_, l) = both(path);
+        let w = l.memory.as_ref().expect("arrays");
+        let t = recant_syntax::lower::lower(&w.program).expect("core terms");
+        let c = recant_mir::wf::check(&w.module).expect("checked");
+        for (name, target) in crate::support::targets(&c) {
+            let what = format!("{path} wrapped {name}");
+            let cert = recant_smt::sim_lower::lower_sim(&t, &c, target, &what)
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            let v = prove(&z3, &cert).unwrap_or_else(|e| panic!("{what}: {e}"));
+            println!(
+                "{what} {:?}: {:?}, rlimit {}",
+                cert.claim, v.outcome, v.rlimit
+            );
+            assert!(
+                matches!(v.outcome, Outcome::Proved),
+                "{what}: {:?}",
+                v.outcome
+            );
+        }
+    }
+}

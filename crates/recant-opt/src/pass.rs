@@ -249,8 +249,10 @@ pub fn optimize_with(
 /// sort: ties keep the candidates' order). They are sampled in that
 /// order (`agrees`, #340), and the first that agrees and improves and
 /// `accept` takes is kept: the cheapest of those, with no sampling of a
-/// costlier one. When none is, the first that agrees is given (for the
-/// log) and the region stays; none after it improves when it does not.
+/// costlier one; `accept` is asked only for those that agree and
+/// improve, in that order. When none is, the first that agrees is given
+/// (for the log) and the region stays; none after it improves when it
+/// does not.
 /// The candidate, and whether it is kept.
 pub fn pick<T>(
     mut scored: Vec<T>,

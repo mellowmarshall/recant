@@ -171,12 +171,15 @@ built) among those where neither count rises and one falls
 same words on the R-MIR interpreter from `sample::SAMPLES` sampled starts
 per slot (`sample::agrees`); if there is none, the region stays. The
 candidates are sampled in that order, cheapest first, and the first that
-passes is kept (`pass::pick`, #340): the same one as sampling them all,
-with no interpreter runs on the costlier ones. The sampled check proves nothing (the certificates do,
-for the real programs); it stops `--opt` from keeping code that a fault
-in the reading or the synthesis made wrong in a file no certificate has
-seen. Regions are rewritten from the last to the first, so
-the indices of the others stay.
+passes, improves and the caller's check takes (the `rewrite` certificate
+under `recant ... --opt`, asked only for those) is kept (`pass::pick`,
+#340): the same one as sampling them all, with no interpreter runs on the
+costlier ones. Every well-formed candidate is compiled before it is
+sampled, a wrong one too. The sampled check proves nothing (the
+certificates do, for the real programs); it stops `--opt` from keeping
+code that a fault in the reading or the synthesis made wrong in a file no
+certificate has seen. Regions are rewritten from the last to the first,
+so the indices of the others stay.
 
 **Costing by block (#185).** A candidate changes one procedure, so
 each pass costs it against the module it rewrites (`cost::Costed`):

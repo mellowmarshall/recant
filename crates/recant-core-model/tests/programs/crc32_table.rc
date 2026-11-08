@@ -7,9 +7,15 @@
 // m[256..512] T2, T2[x] = TABLE[x] ^ (x << 24); m[512..768] INV, the
 // inverse of x -> TABLE[x] >> 24.
 //
-// Start: n the byte count (at most 256), every other variable 0.
+// Start: n the byte count, every other variable 0.
 // End: crc the CRC-32 of the input, n as it was, every other variable 0,
 // the memory unchanged.
+//
+// n must be at most 256: the program reads m[0..n] whatever n is. With
+// n = 257 the last byte read is T2[0], which is 0, so crc is the CRC of
+// the input and one zero byte; with n from 258 to 768 it reads table words
+// as bytes and gives a wrong CRC, in a run that is still clean and
+// reversible; from n = 769 the bounds guard stops it (SMem).
 //
 // t and u hold the bases of T2 and INV, so each lookup's address is one
 // variable. j runs from 2^31 - n to 2^31, so the loop ends on its top bit;

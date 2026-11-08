@@ -27,7 +27,7 @@ use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::rmir::Target;
 use recant_smt::solver::Z3;
 use recant_workloads::crc32::{TABLE, checksum};
-use support::{table_loop, timing};
+use support::{TABLE_LOOP_PER_BYTE, table_loop, timing};
 
 /// The program (its layout and contract are in its header).
 const SRC: &str = include_str!("programs/crc32_table.rc");
@@ -62,14 +62,15 @@ fn memory(input: &[u8]) -> Vec<u32> {
     for (w, b) in m.iter_mut().zip(input) {
         *w = u32::from(*b);
     }
+    // the top byte is a permutation of the index: each slot once
+    let mut seen = [false; 256];
     for (x, t) in (0u32..).zip(TABLE) {
         m[T2 + x as usize] = t ^ (x << 24);
-        let top = INV + (t >> 24) as usize;
-        // the top byte is a permutation of the index: each slot once
-        assert_eq!(m[top], 0, "TABLE's top byte repeats at {x}");
-        m[top] = x;
+        let top = (t >> 24) as usize;
+        assert!(!seen[top], "TABLE's top byte repeats at {x}");
+        seen[top] = true;
+        m[INV + top] = x;
     }
-    assert!(m[INV..].iter().filter(|&&x| x == 0).count() == 1);
     m
 }
 
@@ -104,14 +105,22 @@ fn inputs() -> Vec<Vec<u8>> {
     out
 }
 
-/// The emulator's run of `m`: its retired instructions by class and the
-/// end machine.
+/// The emulator's run of `m`: its steps by class and the end machine.
 fn tally(m: Machine) -> ([u64; 6], Res) {
+    let (by, _, end) = by_pc(m);
+    (by, end)
+}
+
+/// The emulator's run of `m`: its steps by class, by program index, and
+/// the end machine.
+fn by_pc(m: Machine) -> ([u64; 6], Vec<u64>, Res) {
     let mut by = [0u64; 6];
+    let mut at = vec![0u64; m.prog.len()];
     let end = run_seen(LIMIT, Res::Run(m), |m| {
         by[Class::of(decode(m.prog[m.pc as usize])).index()] += 1;
+        at[m.pc as usize] += 1;
     });
-    (by, end)
+    (by, at, end)
 }
 
 #[test]
@@ -145,12 +154,34 @@ fn forward_equals_checksum_and_backward_gives_the_start() {
     }
 }
 
+/// Every input length the program takes, 0 to 256, on R-MIR: forward
+/// equal to the checksum, backward back to the start.
+#[test]
+fn every_length_runs_there_and_back_on_rmir() {
+    let m = module();
+    let c = wf::check(&m).expect("checked");
+    let bytes: Vec<u8> = (0..T2).map(|k| (k * 167 + 13) as u8).collect();
+    for n in 0..=T2 {
+        let input = &bytes[..n];
+        let (start, end) = (store(&m, input, 0), store(&m, input, checksum(input)));
+        let fwd = interp::run(&c, Dir::Forward, FUEL, BUDGET, &start);
+        assert_eq!(fwd.as_ref(), Ok(&end), "forward, {n} bytes");
+        let back = interp::run(&c, Dir::Backward, FUEL, BUDGET, &end);
+        assert_eq!(back.as_ref(), Ok(&start), "backward, {n} bytes");
+    }
+}
+
 /// PISA-T instructions per byte by class (`Class::ALL`: Add, Logic,
 /// Shift, Mul, Move, Control): one turn of the loop, as compiled.
 const PER_BYTE: [u64; 6] = [10, 7, 5, 0, 3, 15];
 
-/// Of [`PER_BYTE`], the three accesses' bounds guards: each guarded
-/// access runs 9 instructions, the `MXOR` and 8 of the guard.
+/// Of [`PER_BYTE`], the three accesses' bounds guards by class: each
+/// guarded access runs 9 instructions, the `MXOR` and 8 of the guard
+/// (`XORI`, `SLTUX`, `BNZ`, `CBNZ` before it, `BNZ`, `CBNZ`, `SLTUX`,
+/// `XORI` after).
+const GUARD_BY_CLASS: [u64; 6] = [6, 6, 0, 0, 0, 12];
+
+/// [`GUARD_BY_CLASS`] in all.
 const GUARD_PER_BYTE: u64 = 24;
 
 #[test]
@@ -159,8 +190,8 @@ fn the_loop_runs_its_pinned_instructions_per_byte() {
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);
     let all: Vec<u8> = (0..=255u8).collect();
-    let (empty, _) = tally(p.load(&store(&m, &[], 0), EmuDir::Forward));
-    let (full, _) = tally(p.load(&store(&m, &all, 0), EmuDir::Forward));
+    let (empty, at0, _) = by_pc(p.load(&store(&m, &[], 0), EmuDir::Forward));
+    let (full, at, _) = by_pc(p.load(&store(&m, &all, 0), EmuDir::Forward));
     let per: Vec<u64> = (0..6)
         .map(|k| {
             assert_eq!((full[k] - empty[k]) % 256, 0, "{full:?} {empty:?}");
@@ -177,7 +208,33 @@ fn the_loop_runs_its_pinned_instructions_per_byte() {
         .count();
     assert_eq!(guarded, 3);
     assert_eq!(per[Class::Move.index()], 3, "one MXOR per access");
-    assert!(GUARD_PER_BYTE < PER_BYTE.iter().sum());
+    // the guards: what each guarded access's code runs per byte, from its
+    // step's label to the next label, but its MXOR
+    let labels = &p.program.labels;
+    let mut guard = [0u64; 6];
+    for st in p
+        .steps
+        .iter()
+        .filter(|s| s.insts.iter().any(|i| i.rule == "mxor-guarded"))
+    {
+        assert_eq!(st.insts.len(), 1, "the access is the statement's only code");
+        let from = labels[&st.target.step(st.block, st.at)] as usize;
+        let to = labels
+            .values()
+            .map(|&v| v as usize)
+            .filter(|&v| v > from)
+            .min()
+            .expect("a next label");
+        for k in from..to {
+            let i = decode(p.program.machine.prog[k]);
+            if !matches!(i, recant_emu::isa::Instr::Mxor { .. }) {
+                guard[Class::of(i).index()] += (at[k] - at0[k]) / 256;
+            }
+        }
+    }
+    println!("per byte {per:?}, of them the bounds guards {guard:?}");
+    assert_eq!(guard, GUARD_BY_CLASS);
+    assert_eq!(guard.iter().sum::<u64>(), GUARD_PER_BYTE);
 }
 
 /// The certificates the backend's memory programs get (#332, #334) that
@@ -329,14 +386,6 @@ fn near(x: (f64, f64), want: (f64, f64)) -> bool {
     close(x.0, want.0) && close(x.1, want.1)
 }
 
-/// `b` with its energy scaled by `k`.
-fn scaled(b: &Baseline, k: f64) -> Baseline {
-    Baseline {
-        energy: b.energy * k,
-        ..*b
-    }
-}
-
 #[test]
 #[ignore = "tier2"]
 fn tier2_crc32_table_on_core_against_baseline_a() {
@@ -361,25 +410,26 @@ fn tier2_crc32_table_on_core_against_baseline_a() {
     println!("{text}");
     assert!(text.contains("UNCALIBRATED"));
     println!("{}", assumptions(&prices));
-    // the loop alone on both sides, each at its run's mean energy per
-    // instruction: RV32's 10 per byte (#341), Recant's PER_BYTE
+    // the loop basis as #341 reads it: Recant's whole run against RV32's
+    // byte loop alone (10 per byte at its run's mean energy per
+    // instruction), so Recant's 26 instructions of setup and teardown per
+    // input stay in
     let per_byte: u64 = PER_BYTE.iter().sum();
-    let recant_loop = (per_byte * bytes) as f64 / ev.retired as f64;
-    let rv_loop = table_loop(&tb, bytes as f64);
-    let lb = scaled(&rv_loop, 1.0 / recant_loop);
+    let lb = table_loop(&tb, bytes as f64);
     println!(
         "crc32 by table in Recant: {} PISA-T per run ({per_run:?} by input), {per_byte} per byte ({:?} by \
          class, {GUARD_PER_BYTE} of them the bounds guards); against Baseline A's table-driven crc32: {} RV32 \
-         per run ({:.2}×), byte loop {} against {} ({:.2}×)\n\n\
+         per run ({:.2}×), against its byte loop {} ({:.2}×); per byte {per_byte} against {} ({:.2}×)\n\n\
          | pick | η | core nJ per run, clocked | M whole run: as run, clocked | idle stopped | full barrel | \
          M loop only: as run, clocked | idle stopped | full barrel |\n|---|---|---|---|---|---|---|---|---|",
         ev.retired,
         PER_BYTE,
         tb.retired,
         ev.retired as f64 / tb.retired,
-        per_byte * bytes,
-        rv_loop.retired,
-        (per_byte * bytes) as f64 / rv_loop.retired,
+        lb.retired,
+        ev.retired as f64 / lb.retired,
+        TABLE_LOOP_PER_BYTE,
+        per_byte as f64 / TABLE_LOOP_PER_BYTE,
     );
     let mut got = Vec::new();
     for pr in &prices {
@@ -409,26 +459,14 @@ fn tier2_crc32_table_on_core_against_baseline_a() {
             got.push((run, ms));
         }
     }
-    // apart, at the top η of the first pick: the MEM accesses at the [I]
-    // memory class, and the data banks' words if held every cycle
-    let pr = &prices[0];
-    let top = pr.etas().iter().copied().fold(0.0, f64::max);
-    let l = Ledger::of(&ev, &bits, pr, top, Gating::Clocked, Hold::All);
-    println!(
-        "\napart ({} η {top}, nJ per run): core {:.2}–{:.2}; MEM accesses ({} at the [I] memory class) \
-         {:.2}–{:.2}; data banks held ({} bits) {:.2}–{:.2}; Baseline A's table run {:.3} (no memory)",
-        pr.name,
-        l.core().0 * 1e9,
-        l.core().1 * 1e9,
-        ev.mem_accesses,
-        l.memory.0 * 1e9,
-        l.memory.1 * 1e9,
-        bits.mem,
-        l.hold_mem.0 * 1e9,
-        l.hold_mem.1 * 1e9,
-        tb.energy * 1e9,
-    );
-    println!("pinned: {got:?}");
+    let apart = apart_rows(&w, &prices);
+    println!("pinned: {got:?}\napart: {apart:?}");
+    assert_eq!(apart.len(), APART.len());
+    for (x, want) in apart.iter().zip(APART) {
+        for (a, b) in x.iter().zip(want) {
+            assert!(near(*a, b), "{apart:?}");
+        }
+    }
     assert_eq!(ev.retired, RETIRED);
     assert_eq!(per_run, PER_INPUT);
     assert_eq!(ev.mem_accesses, 3 * bytes);
@@ -452,6 +490,52 @@ fn tier2_crc32_table_on_core_against_baseline_a() {
     assert_eq!(wins(6), [false, true, true, false, true, true]);
 }
 
+/// Apart from the core figure, at every pick and η (nJ per run, low and
+/// high): the MEM accesses at the [I] memory class; the data banks' words
+/// if held every cycle (`Ledger::hold_mem`, the same at every hold); and
+/// the banks over the core in each configuration: clocked with every
+/// context held, idle stopped, and a full barrel. Printed as a table.
+fn apart_rows(w: &Workload, prices: &[Prices]) -> Vec<[(f64, f64); 5]> {
+    let (ev, bits) = (w.events, &w.bits);
+    println!(
+        "\napart from the core figure ({} MEM accesses at the [I] memory class; data banks of {} bits held), nJ \
+         per run, and the banks over the core\n\n\
+         | pick | η | MEM [I] | data banks held | banks / core, clocked | idle stopped | full barrel |\n\
+         |---|---|---|---|---|---|---|",
+        ev.mem_accesses, bits.mem,
+    );
+    let mut out = Vec::new();
+    for pr in prices {
+        for &eta in pr.etas() {
+            let l = Ledger::of(ev, bits, pr, eta, Gating::Clocked, Hold::All);
+            let stopped = Ledger::of(ev, bits, pr, eta, Gating::Clocked, Hold::Stopped);
+            let barrel = Ledger::full_barrel(bits, pr, eta);
+            let n = ev.retired as f64;
+            let nj = |x: (f64, f64)| (x.0 * 1e9, x.1 * 1e9);
+            let over = |c: (f64, f64)| (l.hold_mem.0 / c.0, l.hold_mem.1 / c.1);
+            let row = [
+                nj(l.memory),
+                nj(l.hold_mem),
+                over(l.core()),
+                over(stopped.core()),
+                over((barrel.0 * n, barrel.1 * n)),
+            ];
+            let f = |x: (f64, f64), p: usize| format!("{:.p$}–{:.p$}", x.0.min(x.1), x.0.max(x.1));
+            println!(
+                "| {} | {eta} | {} | {} | {}× | {}× | {}× |",
+                pr.name,
+                f(row[0], 2),
+                f(row[1], 1),
+                f(row[2], 1),
+                f(row[3], 1),
+                f(row[4], 1),
+            );
+            out.push(row);
+        }
+    }
+    out
+}
+
 /// PISA-T instructions retired per run (both inputs), and by input.
 const RETIRED: u64 = 2_132;
 const PER_INPUT: [u64; 2] = [386, 1_746];
@@ -459,9 +543,9 @@ const PER_INPUT: [u64; 2] = [386, 1_746];
 /// crc32 by table in Recant against Baseline A's table-driven crc32
 /// (#341), by pick (stage2-10MHz, then stage2-1MHz) and η in the sets'
 /// order, low and high: core nJ per run (clocked, every context held);
-/// then on the whole run, and then on the byte loop alone, M as run
-/// (clocked), M as run with the idle contexts stopped, and M with a full
-/// barrel.
+/// then on the whole run, and then against RV32's byte loop alone (as
+/// #341 reads it: Recant's whole run), M as run (clocked), M as run with
+/// the idle contexts stopped, and M with a full barrel.
 const AGAINST_TABLE: [[(f64, f64); 7]; 6] = [
     // stage2-10MHz, η 0.9457
     [
@@ -469,9 +553,9 @@ const AGAINST_TABLE: [[(f64, f64); 7]; 6] = [
         (0.145195, 0.154297),
         (0.35457, 0.383176),
         (0.595014, 0.632314),
-        (0.120356, 0.127901),
-        (0.293912, 0.317625),
-        (0.493224, 0.524142),
+        (0.117421, 0.124781),
+        (0.286744, 0.309878),
+        (0.481194, 0.511358),
     ],
     // stage2-10MHz, η 0.9779
     [
@@ -479,9 +563,9 @@ const AGAINST_TABLE: [[(f64, f64); 7]; 6] = [
         (0.323281, 0.342333),
         (0.786216, 0.847878),
         (1.32481, 1.40289),
-        (0.267976, 0.283769),
-        (0.651716, 0.702829),
-        (1.09817, 1.16289),
+        (0.26144, 0.276848),
+        (0.63582, 0.685687),
+        (1.07139, 1.13453),
     ],
     // stage2-10MHz, η 0.9858
     [
@@ -489,9 +573,9 @@ const AGAINST_TABLE: [[(f64, f64); 7]; 6] = [
         (0.462435, 0.488342),
         (1.12104, 1.20701),
         (1.89507, 2.00124),
-        (0.383325, 0.4048),
-        (0.929262, 1.00053),
-        (1.57088, 1.65888),
+        (0.373976, 0.394926),
+        (0.906597, 0.976124),
+        (1.53256, 1.61842),
     ],
     // stage2-1MHz, η 0.9631
     [
@@ -499,9 +583,9 @@ const AGAINST_TABLE: [[(f64, f64); 7]; 6] = [
         (0.250058, 0.262999),
         (0.608864, 0.648677),
         (1.02474, 1.07778),
-        (0.20728, 0.218007),
-        (0.504704, 0.537705),
-        (0.849438, 0.8934),
+        (0.202224, 0.21269),
+        (0.492394, 0.524591),
+        (0.82872, 0.87161),
     ],
     // stage2-1MHz, η 0.9777
     [
@@ -509,9 +593,9 @@ const AGAINST_TABLE: [[(f64, f64); 7]; 6] = [
         (0.362719, 0.379237),
         (0.88101, 0.931974),
         (1.48643, 1.55412),
-        (0.300668, 0.314359),
-        (0.730293, 0.772539),
-        (1.23215, 1.28825),
+        (0.293334, 0.306692),
+        (0.712481, 0.753696),
+        (1.20209, 1.25683),
     ],
     // stage2-1MHz, η 0.9847
     [
@@ -519,8 +603,60 @@ const AGAINST_TABLE: [[(f64, f64); 7]; 6] = [
         (0.46266, 0.481205),
         (1.12131, 1.17881),
         (1.896, 1.97199),
-        (0.383511, 0.398884),
-        (0.929482, 0.977145),
-        (1.57164, 1.63464),
+        (0.374158, 0.389155),
+        (0.906812, 0.953312),
+        (1.53331, 1.59477),
+    ],
+];
+
+/// [`apart_rows`], pinned, by pick and η as [`AGAINST_TABLE`].
+const APART: [[(f64, f64); 5]; 6] = [
+    // stage2-10MHz, η 0.9457
+    [
+        (2.6925, 7.88861),
+        (441.444, 463.704),
+        (6.9214, 6.84154),
+        (17.1884, 16.7072),
+        (28.3641, 28.0368),
+    ],
+    // stage2-10MHz, η 0.9779
+    [
+        (2.6925, 7.88861),
+        (199.246, 208.306),
+        (6.93105, 6.84292),
+        (17.1666, 16.6419),
+        (28.4037, 28.0425),
+    ],
+    // stage2-10MHz, η 0.9858
+    [
+        (2.6925, 7.88861),
+        (139.825, 145.646),
+        (6.93854, 6.84399),
+        (17.1497, 16.5913),
+        (28.4344, 28.0469),
+    ],
+    // stage2-1MHz, η 0.9631
+    [
+        (2.6925, 7.88861),
+        (259.171, 270.088),
+        (6.92632, 6.86288),
+        (17.0835, 16.7104),
+        (28.3843, 28.1243),
+    ],
+    // stage2-1MHz, η 0.9777
+    [
+        (2.6925, 7.88861),
+        (179.921, 186.518),
+        (6.93351, 6.87469),
+        (17.0391, 16.6979),
+        (28.4137, 28.1727),
+    ],
+    // stage2-1MHz, η 0.9847
+    [
+        (2.6925, 7.88861),
+        (141.924, 146.451),
+        (6.93982, 6.88517),
+        (17.0005, 16.687),
+        (28.4396, 28.2156),
     ],
 ];

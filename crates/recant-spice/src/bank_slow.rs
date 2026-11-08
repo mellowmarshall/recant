@@ -187,7 +187,13 @@ impl Slow {
     /// The update after an interval with counters `acc`: the integral drive
     /// and gears of `st` moved, and the drive for the next `M` cycles.
     pub fn update(&self, d: &Design, st: &mut State, acc: &Acc) -> Drive {
-        let (d0, dh) = self.deltas(d);
+        self.update_by(st, acc, &self.deltas(d))
+    }
+
+    /// [`Slow::update`] with the drive steps `(d0, dh)` given (the mean's,
+    /// then per harmonic; [`crate::bank_relock::Law::deltas`]).
+    pub fn update_by(&self, st: &mut State, acc: &Acc, (d0, dh): &(f64, Vec<f64>)) -> Drive {
+        let d0 = *d0;
         let sg = |x: i64| x.signum();
         // gear: doubled while the sign repeats, halved when it turns
         let mut step = |c: usize, s: i64| {

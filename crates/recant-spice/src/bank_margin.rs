@@ -119,6 +119,17 @@ pub enum Error {
     Even(Even),
     /// Several harmonics' phases at once, degrees ([`BOTH`]).
     Phases(&'static [(usize, f64)]),
+    /// Every harmonic of [`DERIVED`] at once at `s` times its margin
+    /// (issue #383, item 4): its phase (`true`) or its amplitude, the sign
+    /// of `s`, or (`alt`) the signs alternating from the 3rd's.
+    Joint {
+        /// The fraction of each margin.
+        s: f64,
+        /// Phase (else amplitude).
+        phase: bool,
+        /// The signs alternate: +, −, +, − from the 3rd.
+        alt: bool,
+    },
 }
 
 impl Error {
@@ -152,6 +163,19 @@ impl Error {
             Error::Amp(k, e) => b.with_amplitude(k, e),
             Error::Even(_) => b,
             Error::Phases(p) => p.iter().fold(b, |b, &(k, e)| b.with_phase(k, e)),
+            Error::Joint { s, phase, alt } => {
+                DERIVED
+                    .iter()
+                    .enumerate()
+                    .fold(b, |b, (n, &(k, deg, amp))| {
+                        let sg = if alt && n % 2 == 1 { -s } else { s };
+                        if phase {
+                            b.with_phase(k, sg * deg)
+                        } else {
+                            b.with_amplitude(k, sg * 100.0 * amp)
+                        }
+                    })
+            }
         }
     }
 }
@@ -185,14 +209,25 @@ fn key(t: &Timing) -> String {
 /// [`Error::all`], through the cache `dir/margin.tsv`; the runs that are
 /// not cached run at once, each admitted by the process's ngspice budget.
 pub fn measure(tools: &Path, dir: &Path, ramps: &[f64]) -> Result<Vec<Point>, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let cache = Mutex::new(Cache::open(Some(dir.join("margin.tsv")))?);
-    let b = Bench::load(tools, FLAVOR)?.of_family(Family::Lal2);
     let mut jobs = Vec::new();
     for &ramp in ramps {
         jobs.push((ramp, None));
         jobs.extend(Error::all().into_iter().map(|e| (ramp, Some(e))));
     }
+    measure_jobs(tools, dir, &jobs)
+}
+
+/// The runs `jobs` (ramp, error; `None` the trapezoid) through the cache
+/// `dir/margin.tsv`, as [`measure`] (issue #383: the even residuals and
+/// the joint errors).
+pub fn measure_jobs(
+    tools: &Path,
+    dir: &Path,
+    jobs: &[(f64, Option<Error>)],
+) -> Result<Vec<Point>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let cache = Mutex::new(Cache::open(Some(dir.join("margin.tsv")))?);
+    let b = Bench::load(tools, FLAVOR)?.of_family(Family::Lal2);
     const MISS: &str = "not cached";
     std::thread::scope(|s| {
         let hs: Vec<_> = jobs
@@ -344,5 +379,32 @@ mod tests {
         assert_eq!(b.n, crate::bank::ORDER);
         assert_eq!(b.phase_deg[4], 5.0);
         assert_eq!(Error::Amp(7, -5.0).bank().amp_pct[3], -5.0);
+    }
+
+    #[test]
+    fn a_joint_error_puts_every_harmonic_at_its_share_of_its_margin() {
+        // by hand from DERIVED: 2.0°, 4.2°, 10.7°, 34.7°; 2%, 4.2%, 9.9%,
+        // 20%
+        let ph = Error::Joint {
+            s: 0.5,
+            phase: true,
+            alt: true,
+        }
+        .bank();
+        assert_eq!(ph.phase_deg[0], 0.0);
+        for (got, want) in ph.phase_deg[1..].iter().zip([1.0, -2.1, 5.35, -17.35]) {
+            assert!((got - want).abs() < 1e-12, "{got} {want}");
+        }
+        assert!(ph.amp_pct.iter().all(|x| *x == 0.0));
+        let am = Error::Joint {
+            s: -1.0,
+            phase: false,
+            alt: false,
+        }
+        .bank();
+        for (got, want) in am.amp_pct[1..].iter().zip([-2.0, -4.2, -9.9, -20.0]) {
+            assert!((got - want).abs() < 1e-12, "{got} {want}");
+        }
+        assert!(!am.has_phase_error());
     }
 }

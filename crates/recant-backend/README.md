@@ -501,10 +501,12 @@ counts; they bound them rather than restate them.
 
 `Error::Unsupported` names what this backend does not compile: an
 `Unburn` in forward code (Burn), and a park or wake of a variable in the
-frame (Park and burn). The backend certificates of recant-smt refuse every
-program that uses the data memory or park flags (`Compiled::uses_memory`,
-`MEMORY_REFUSED`): they encode words alone; the certificates with memory
-are the next slice of #315.
+frame (Park and burn). For a program that uses the data memory or park
+flags (`Compiled::uses_memory`), recant-smt's whole-run `backend` (both
+directions) and `backend-back` certificates model the memory, the flags
+and the stops (#332, recant-smt README); its simulation backend
+certificates, structural check and memory rules' lemmas still refuse such
+a program (`MEMORY_REFUSED`).
 
 ## Open design points
 

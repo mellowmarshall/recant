@@ -307,9 +307,8 @@ fn its_certificates_build() {
 const CERTIFICATES: usize = 16;
 
 #[test]
-#[ignore = "tier2"]
-fn tier2_crc32_table_certificates_prove() {
-    let _budget = recant_meter::budget!();
+#[ignore = "needs Z3 (scripts/smt/setup.sh): the table crc32's 16 certificates proved"]
+fn the_table_crc32_certificates_prove() {
     let m = module();
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);

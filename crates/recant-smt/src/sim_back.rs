@@ -23,9 +23,13 @@
 //! holds when the R-MIR call ends: like `backend-sim`, this is partial
 //! correctness.
 //!
-//! **Spans undone without a lemma of their own (#231).** At a span's end,
-//! with the machine `E` as the span's start needs ([`crate::sim_call::effect`]),
-//! the hook puts the path at the span's start with `M`, the effect undone:
+//! **Spans undone without a lemma of their own (#231).** At a span's end
+//! with BR 0 (a path in flight undoes the word at PC − BR next, so it is
+//! at no span's end), with the machine `E` as the span's start needs
+//! ([`crate::sim_effect::effect`]; where its terms do not show it, under
+//! the `Bool` that `E` meets it, the words then 0, and else the path
+//! arrives nowhere, #375), the hook puts the path at the span's start with
+//! `M`, the effect undone:
 //! the update `x op= e` becomes `x op' e` (`rmir_word::undoing`; `e` does
 //! not read `x`), a swap swaps again, and condition code takes the
 //! condition register the other way. That the backward run of the span's
@@ -286,12 +290,14 @@ impl Hook for Back<'_> {
             if let Some(r) = undone(self.landings, pc, m) {
                 return Ok(At::Replace(r));
             }
-            // `effect` needs BR 0 (`Place::clean`)
-            let undone = match self.spans.get(&pc) {
+            // a path in flight (BR not 0) undoes the word at PC − BR next,
+            // not the span's last word: it is at no span's end
+            let span = self.spans.get(&pc).filter(|_| m.br == 0);
+            let undone = match span {
                 Some(sp) => effect(w, &mut self.known, self.place, m, *sp, Dir::Backward),
                 None => None,
             };
-            if undone.is_none() && self.spans.contains_key(&pc) {
+            if undone.is_none() && span.is_some() {
                 self.fell_back += 1;
             }
             return Ok(match undone {

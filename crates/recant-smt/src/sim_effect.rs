@@ -3,7 +3,7 @@
 //! ([`crate::backend_struct::Span`]) replaces its words, forward
 //! ([`crate::sim_call`]) and backward ([`crate::sim_back`]).
 //!
-//! **Forward**, from a machine that meets the span's start
+//! **Forward**, from a machine that meets the span's start as terms
 //! ([`Place::clean`]): the effect on the homes at the span's end; in a
 //! module with memory or park flags, first the stops the structural
 //! check's stop discipline found ([`crate::backend_struct::Stops`]), in
@@ -25,8 +25,14 @@
 //! register that is such a temporary, the word is 0 and the frame word 0,
 //! so it holds of the real machine through the frame word.
 //!
-//! **Backward**, from a machine that meets the span's end: the effect
-//! undone at the span's start, when the forward run from there runs
+//! **Backward**, from a machine at the span's end with BR 0: where its
+//! terms do not show that it meets the span's end ([`Place::needs`]: a
+//! merged path's word in the condition register or a temporary, a word
+//! that the encoding undid), every outcome below holds under the `Bool`
+//! that it does (those words 0, those flags live, the condition register
+//! the condition's word), from the machine with those words 0; and else
+//! the path is [`NOWHERE`]. R-STEP then argues from a machine that meets
+//! the span's end, as below. The effect undone at the span's start, when the forward run from there runs
 //! without a stop to this machine (R-STEP gives the backward run then,
 //! [`crate::sim_back`]): in a module with memory or park flags, when no
 //! home register the code names is parked (but a flag instance's own),
@@ -66,40 +72,62 @@ pub(crate) struct Place<'a> {
 }
 
 impl Place<'_> {
-    /// Does `m` meet a span's start (or, backward, its end): BR 0, and
-    /// every register but the homes, r30 and r31 (and, with `cond` false,
-    /// the condition register), and every frame word but the homes, 0?
-    /// With park flags, every register that is no home is live too, as
-    /// the lemmas' temporaries are.
-    fn clean(&self, m: &Mach, cond: bool) -> bool {
+    /// What `m` must meet to be at a span's start (or, backward, its
+    /// end): BR 0, and every register but the homes, r30 and r31 (and,
+    /// with `cond` false, the condition register), and every frame word
+    /// but the homes, 0; with park flags, every register that is no home
+    /// live too, as the lemmas' temporaries are. `None` when BR is not 0;
+    /// else the `Bool`s for each such word or flag that is not already 0
+    /// or live as a term, and `m` with those words 0 and flags live.
+    fn needs(&self, m: &Mach, cond: bool) -> Option<(Vec<String>, Mach)> {
+        if m.br != 0 {
+            return None;
+        }
         let homes = self.homes;
         let home = |r: u32| homes.contains(&Home::Reg(Reg::from_bits(r)));
-        let regs = (1..30u32).filter(|r| !home(*r));
-        let words = (1..=self.frame).filter(|a| !homes.contains(&Home::Word(*a)));
+        let (mut need, mut out) = (Vec::new(), m.clone());
+        for r in (1..30u32).filter(|r| !home(*r) && (cond || *r != self.cond)) {
+            if m.regs[r as usize] != Val::C(0) {
+                need.push(eq(&m.regs[r as usize].term(), &lit(32, 0)));
+                out.regs[r as usize] = Val::C(0);
+            }
+        }
+        for a in (1..=self.frame).filter(|a| !homes.contains(&Home::Word(*a))) {
+            if m.word(a) != Val::C(0) {
+                need.push(eq(&m.word(a).term(), &lit(32, 0)));
+                out.mem.insert(a, Val::C(0));
+            }
+        }
         let live = machine::live();
-        m.br == 0
-            && regs
-                .into_iter()
-                .filter(|r| cond || *r != self.cond)
-                .all(|r| m.regs[r as usize] == Val::C(0))
-            && words.into_iter().all(|a| m.word(a) == Val::C(0))
-            && (!self.flags
-                || (0..32u32)
-                    .filter(|r| !home(*r))
-                    .all(|r| m.park[r as usize] == live))
+        for r in (0..32u32).filter(|r| self.flags && !home(*r)) {
+            if m.park[r as usize] != live {
+                need.push(eq(&m.park[r as usize], &live));
+                out.park[r as usize] = live.clone();
+            }
+        }
+        Some((need, out))
+    }
+
+    /// Does `m` meet a span's start as terms ([`Place::needs`] with
+    /// nothing to show)? Forward a span runs as its effect only then.
+    fn clean(&self, m: &Mach, cond: bool) -> Option<Mach> {
+        self.needs(m, cond)
+            .filter(|(n, _)| n.is_empty())
+            .map(|x| x.1)
     }
 }
 
 /// The outcomes of the span `sp` from `m` run in `dir` (module doc):
 /// forward, its stops and its effect on the homes at `sp.end`; backward
-/// (`m` at `sp.end`), the effect undone at `start`. `None` when `m` does
-/// not meet the span's start (backward, its end; [`Place::clean`]), when
+/// (`m` at `sp.end`), the effect undone at `start`, under what `m` must
+/// meet ([`Place::needs`]). `None` when `m` does not meet the span's
+/// start as terms ([`Place::clean`]; backward, when its BR is not 0), when
 /// its expression reads past the homes, when an access finds no program
 /// memory, or (backward) when an update reads the home it updates. An
 /// update's word comes from `known`, so the update undoing it gives back
 /// the word before. Condition code from 0 needs the condition register 0;
 /// to 0, it needs the register to hold the condition's word, as the same
-/// term.
+/// term (backward, under the `Bool` that it holds them).
 pub(crate) fn effect(
     w: &mut Words,
     known: &mut Known,
@@ -124,7 +152,13 @@ pub(crate) fn effect(
         env: &env,
         flags: &flags,
     };
-    let mut out = m.clone();
+    // backward, what the end must meet as well as its terms: the
+    // outcomes below hold under it, and else the path is NOWHERE
+    let cond = !matches!(sp.effect, Effect::Cond(..));
+    let (mut need, mut out) = match dir {
+        Dir::Forward => (Vec::new(), place.clean(m, cond)?),
+        Dir::Backward => place.needs(m, cond)?,
+    };
     out.pc = match dir {
         Dir::Forward => sp.end,
         Dir::Backward => start,
@@ -137,18 +171,21 @@ pub(crate) fn effect(
     let mut access = None;
     match &sp.effect {
         Effect::Cond(e, tail) => {
-            if !place.clean(m, false) {
-                return None;
-            }
             let x = words.expr(e).ok()?;
             let c = &mut out.regs[place.cond as usize];
-            match *tail == (dir == Dir::Forward) {
-                true if *c == Val::C(0) => *c = Val::T(x),
-                false if c.term() == x => *c = Val::C(0),
-                _ => return None,
+            // from 0 to the condition's word, or back
+            let (from, to) = match *tail == (dir == Dir::Forward) {
+                true => (Val::C(0), Val::T(x)),
+                false => (Val::T(x), Val::C(0)),
+            };
+            match c.term() == from.term() {
+                true => {}
+                // backward, the word must be it (a merged path's term)
+                false if dir == Dir::Backward => need.push(eq(&c.term(), &from.term())),
+                false => return None,
             }
+            *c = to;
         }
-        _ if !place.clean(m, true) => return None,
         Effect::Update(op, k, e) => {
             if dir == Dir::Backward && reads(e, *k) {
                 return None;
@@ -205,7 +242,10 @@ pub(crate) fn effect(
     }
     let run = Replaced::Run(out);
     if sp.stops == Stops::default() {
-        return Some(vec![(Cond::K(true), run)]);
+        return Some(match need.is_empty() {
+            true => vec![(Cond::K(true), run)],
+            false => guarded(and(&need), run),
+        });
     }
     let word = |k: &usize| get(&homes[*k]).term();
     match dir {
@@ -230,8 +270,16 @@ pub(crate) fn effect(
             };
             forward(m, sp, &access, word, run, &at)
         }
-        Dir::Backward => backward(m, sp, &access, word, run),
+        Dir::Backward => backward(m, sp, &access, word, (need, run)),
     }
+}
+
+/// `run` under `ok`, and else a path the forward run cannot take.
+fn guarded(ok: String, run: Replaced) -> Vec<(Cond, Replaced)> {
+    vec![
+        (Cond::S(ok.clone()), run),
+        (Cond::S(not(&ok)), Replaced::Note(NOWHERE)),
+    ]
 }
 
 /// The forward outcomes of span `sp` from `m` in a module with park flags
@@ -312,13 +360,14 @@ fn forward(
 }
 
 /// The backward outcomes of span `sp` from `m` at its end, in a module
-/// with park flags (module doc).
+/// with park flags (module doc), under `need` as well (what the end must
+/// meet beyond its terms).
 fn backward(
     m: &Mach,
     sp: &Span,
     access: &Option<(String, u32)>,
     word: impl Fn(&usize) -> String,
-    run: Replaced,
+    (need, run): (Vec<String>, Replaced),
 ) -> Option<Vec<(Cond, Replaced)>> {
     let inst = sp.stops.inst.as_ref();
     let own = match &sp.effect {
@@ -332,10 +381,10 @@ fn backward(
         .filter(|r| Some(**r) != own)
         .map(|r| machine::parked(&m.park[*r as usize]))
         .collect();
-    let mut ok: Vec<String> = match ps.is_empty() {
-        true => Vec::new(),
-        false => vec![not(&machine::any(&ps))],
-    };
+    let mut ok = need;
+    if !ps.is_empty() {
+        ok.push(not(&machine::any(&ps)));
+    }
     match (&sp.effect, access, inst) {
         (Effect::Access(..), Some((a, size)), Some(i)) if i.guard.is_some() => {
             ok.push(app("bvult", &[a, &lit(32, u64::from(*size))]));
@@ -370,11 +419,7 @@ fn backward(
         }
         _ => {}
     }
-    let ok = and(&ok);
-    Some(vec![
-        (Cond::S(ok.clone()), run),
-        (Cond::S(not(&ok)), Replaced::Note(NOWHERE)),
-    ])
+    Some(guarded(and(&ok), run))
 }
 
 /// Does `e` read position `k`?

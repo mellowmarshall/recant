@@ -281,11 +281,12 @@ fn a_line_after_a_park_that_names_its_register_is_refused_and_refuted() {
 }
 
 /// Where a span does not run as its effect, its words run by the encoding
-/// (sound). Forward, every span of every memory program runs as its
-/// effect; backward, `backend-back-sim` falls back at the span ends
-/// counted here (#375 makes them effects).
+/// (sound). Every span of every memory program runs as its effect, forward
+/// and backward (#375: on main 36 backward span ends fell back, 12 of them
+/// paths in flight and 24 a merged path's word in the condition register
+/// or a temporary).
 #[test]
-fn every_forward_span_of_a_memory_program_runs_as_its_effect() {
+fn every_span_of_a_memory_program_runs_as_its_effect() {
     let (mut forward, mut backward) = (0, 0);
     for (name, m, p) in memory_programs() {
         let c = wf::check(&m).expect("checked");
@@ -300,8 +301,8 @@ fn every_forward_span_of_a_memory_program_runs_as_its_effect() {
 }
 
 /// The span ends `backend-back-sim` reaches over every memory program
-/// whose span does not run as its effect (#375).
-const BACKWARD_FALLBACKS: usize = 36;
+/// whose span does not run as its effect.
+const BACKWARD_FALLBACKS: usize = 0;
 
 /// A correct two-line rule, `XORI a, 0; XOR d, a` (`d ^= a`, `a` checked
 /// first): its lemma with park flags proves, with `TPark` at line 0 for a

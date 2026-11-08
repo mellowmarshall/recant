@@ -18,7 +18,9 @@ use recant_lift::{Contract, Error, Lifted};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use support::words;
-use tables_ir::{NOT_DEFINITIVE, global_def, global_ir, lookup_ir, stored_ir};
+use tables_ir::{
+    NARROW_TAKEN, NOT_DEFINITIVE, global_def, global_ir, lookup_ir, narrow_ir, stored_ir,
+};
 
 #[path = "../../recant-workloads/src/crc32.rs"]
 #[allow(dead_code)]
@@ -255,4 +257,45 @@ fn crc32_table_block_runs_on_core_bend() {
     let core = include_str!("../../../spec/core/core.bend");
     let got = exec_all(core, &execs, "recant-lift-tables").unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(got, want);
+}
+
+/// Narrow and offset run-time loads (#368): each of [`NARROW_TAKEN`]
+/// lifts as one MXOR each way at the element the pointer steps from, and
+/// on a sweep equals the native reading on the three machines. The near
+/// misses: the index bound one past the words left after the offset (a
+/// byte from byte 1 below 32, a 16-bit word from byte 2 below 16), a step
+/// that is not the load's width (a byte in steps of 4 bytes), and a
+/// misaligned offset (a 16-bit word from byte 1).
+#[test]
+fn narrow_and_offset_loads_read_their_word() {
+    for (ty, step, off, mask) in NARROW_TAKEN {
+        let ir = narrow_ir(ty, step, off, mask);
+        let l = recant_lift::lift(&ir, "f").unwrap_or_else(|e| panic!("{ty}: {e}"));
+        let w = wrapped(&l);
+        let size = ty[1..].parse::<u32>().expect("width") / 8;
+        assert_eq!(w.msize(), 2 * 32 / size, "{ty}");
+        assert_eq!(mxors(&l), 2, "{ty}");
+        let mask_w = if size == 4 {
+            u32::MAX
+        } else {
+            (1 << (8 * size)) - 1
+        };
+        let ws = words(2 * 32 / size as usize * 6, 368);
+        for (k, (block, i)) in ws
+            .chunks(2 * 32 / size as usize)
+            .zip(words(6, 7))
+            .enumerate()
+        {
+            let block: Vec<u32> = block.iter().map(|x| x & mask_w).collect();
+            let (t, u) = block.split_at(32 / size as usize);
+            let at = (off / size + (i & mask)) as usize;
+            let want = t[at] ^ u[0];
+            check(&l, &[i], &image(w, &[t, u]), &[want]);
+            assert!(k < 6);
+        }
+    }
+    hand_refused(&narrow_ir("i8", "i8", 1, 31), "bounds at 31");
+    hand_refused(&narrow_ir("i16", "[2 x i8]", 2, 15), "bounds at 15");
+    hand_refused(&narrow_ir("i8", "[4 x i8]", 0, 7), "in steps of 4 bytes");
+    hand_refused(&narrow_ir("i16", "[2 x i8]", 1, 3), "misaligned");
 }

@@ -95,6 +95,26 @@ fn aes_sbox_fips197() {
 }
 
 /// FIPS-197 Appendix A.1: the last round key of the expansion of 2b7e1516...
+/// The S-box table (#368) is the computed S-box, and SubBytes by table
+/// lookups maps the FIPS-197 Appendix B round 1 start state to its
+/// after-SubBytes state.
+#[test]
+fn aes_sbox_table_fips197() {
+    for x in 0..=255u8 {
+        assert_eq!(aes128::SBOX[x as usize], aes128::sbox(x));
+    }
+    let mut s = [
+        0x19, 0x3d, 0xe3, 0xbe, 0xa0, 0xf4, 0xe2, 0x2b, 0x9a, 0xc6, 0x8d, 0x2a, 0xe9, 0xf8, 0x48,
+        0x08,
+    ];
+    aes128::sub_bytes_table(&mut s);
+    let want = [
+        0xd4, 0x27, 0x11, 0xae, 0xe0, 0xbf, 0x98, 0xf1, 0xb8, 0xb4, 0x5d, 0xe5, 0x1e, 0x41, 0x52,
+        0x30,
+    ];
+    assert_eq!(s, want);
+}
+
 #[test]
 fn aes_key_expansion_fips197() {
     let key: [u8; 16] = hex("2b7e151628aed2a6abf7158809cf4f3c")

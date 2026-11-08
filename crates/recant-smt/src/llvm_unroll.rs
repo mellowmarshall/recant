@@ -311,12 +311,14 @@ fn renamed(k: &Kind, r: &dyn Fn(&Arg) -> Arg) -> Kind {
         },
         Kind::Load {
             array,
+            off,
             base,
             len,
             idx,
             from,
         } => Kind::Load {
             array: *array,
+            off: *off,
             base: *base,
             len: *len,
             idx: r(idx),

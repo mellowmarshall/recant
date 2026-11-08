@@ -15,8 +15,11 @@
 //!
 //! **The value lemma.** From the index word `x0` (below `2^from`, the
 //! zero extension of the index bits unless poison), the R-MIR word
-//! `select data (base + x0)` is the reading's `select data (base +
-//! zext(idx))` unless the index is poison. A load at a poison index is
+//! `select data (base + x0)` is the zero extension of the reading's load
+//! (of `width` bits) unless the index is poison, and below `2^width`. For
+//! an array narrower than 32 bits, its premise is the layout's: each
+//! element sits zero-extended in its data word (the `lift` and `lift-sim`
+//! certificates state it as `pre_narrow_*` premises, or the tables' words). A load at a poison index is
 //! undefined behaviour: a precondition of the reading, as a branch on
 //! poison is (the `lift` and `lift-sim` certificates refute it instead,
 //! `oob`).
@@ -85,9 +88,16 @@ fn value(i: &Ins) -> Result<Certificate, String> {
     let v = llvm_bv::inst(&mut s, &env, &renamed)?;
     let addr = app("bvadd", &[&lit(32, u64::from(base)), &x]);
     let got = app("select", &[crate::llvm_mem::DATA, &addr]);
+    if i.width < 32 {
+        // the layout: a narrow array's element zero-extended in its word
+        s.assert_named("layout", &below(&got, i.width));
+    }
     let premises = s.clone();
-    let exact = app("=>", &[&not(&v.poison), &eq(&got, &v.bits)]);
-    s.assert_named("rule_differs", &not(&exact));
+    let exact = app(
+        "=>",
+        &[&not(&v.poison), &eq(&got, &zext(32 - i.width, &v.bits))],
+    );
+    s.assert_named("rule_differs", &not(&and(&[exact, below(&got, i.width)])));
     Ok(Certificate {
         claim: Claim::LiftRule,
         name: "lift-rule load".into(),

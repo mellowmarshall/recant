@@ -3,7 +3,7 @@
 //! typed in as a table.
 
 /// Multiplication in GF(2^8) modulo x^8 + x^4 + x^3 + x + 1.
-pub fn gmul(mut a: u8, mut b: u8) -> u8 {
+pub const fn gmul(mut a: u8, mut b: u8) -> u8 {
     let mut p = 0u8;
     while b != 0 {
         if b & 1 == 1 {
@@ -20,7 +20,7 @@ pub fn gmul(mut a: u8, mut b: u8) -> u8 {
 }
 
 /// Multiplicative inverse in GF(2^8) (a^254), with 0 mapped to 0.
-fn ginv(a: u8) -> u8 {
+const fn ginv(a: u8) -> u8 {
     let mut result = 1u8;
     let mut base = a;
     let mut e = 254u8;
@@ -35,9 +35,31 @@ fn ginv(a: u8) -> u8 {
 }
 
 /// The AES S-box (FIPS-197 §5.1.1).
-pub fn sbox(a: u8) -> u8 {
+pub const fn sbox(a: u8) -> u8 {
     let b = ginv(a);
     b ^ b.rotate_left(1) ^ b.rotate_left(2) ^ b.rotate_left(3) ^ b.rotate_left(4) ^ 0x63
+}
+
+/// The S-box as a table, built at compile time from [`sbox`] (the
+/// lifter's byte-table kernel, #368).
+pub const SBOX: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut n = 0;
+    while n < 256 {
+        t[n] = sbox(n as u8);
+        n += 1;
+    }
+    t
+};
+
+/// SubBytes by lookups in [`SBOX`]: the same state as the computed S-box
+/// gives.
+pub fn sub_bytes_table(s: &mut [u8; 16]) {
+    // an index loop, not an iterator (as `crc32::update_block`)
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..16 {
+        s[i] = SBOX[s[i] as usize];
+    }
 }
 
 /// The 11 round keys of AES-128 (FIPS-197 §5.2).

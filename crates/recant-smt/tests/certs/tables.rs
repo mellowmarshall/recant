@@ -9,7 +9,9 @@
 //! are refuted, a changed table entry is refused by the layout rule, and a
 //! store at a run-time index is refused by both readers.
 
-use crate::support::tables_ir::{NOT_DEFINITIVE, global_def, global_ir, lookup_ir, stored_ir};
+use crate::support::tables_ir::{
+    NARROW_TAKEN, NOT_DEFINITIVE, global_def, global_ir, lookup_ir, narrow_ir, stored_ir,
+};
 use crate::support::{arrays_ir, demangled, prove, z3};
 use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, LiftError, Outcome};
@@ -83,7 +85,11 @@ fn the_checker_refuses_stored_and_non_definitive_arrays() {
     }
 }
 
-const KERNELS: [&str; 2] = ["arrays::lookup", "arrays::crc32::update_block"];
+const KERNELS: [&str; 3] = [
+    "arrays::lookup",
+    "arrays::crc32::update_block",
+    "arrays::aes128::sub_bytes_table",
+];
 
 /// The structural check and `lift-sim` model the data memory (#368): each
 /// kernel passes the structural check with a value and a bound lemma per
@@ -335,4 +341,68 @@ fn near_misses_of_the_scalar_certificates_are_refuted() {
         Err(LiftError::Refused(e)) => assert!(e.contains("outside its copy"), "{e}"),
         other => panic!("out: {other:?}"),
     }
+}
+
+/// The checker's own refusals of narrow and offset run-time loads (#368):
+/// a step that is not the load's width, and a misaligned offset. The
+/// forms it takes read their array's width and element offset, with the
+/// layout's premise on a narrow parameter array.
+#[test]
+fn the_checker_reads_narrow_and_offset_loads() {
+    let e = llvm_ir::read(&narrow_ir("i8", "[4 x i8]", 0, 7), "f").expect_err("refused");
+    assert!(e.contains("in steps of 4 bytes"), "{e}");
+    let e = llvm_ir::read(&narrow_ir("i16", "[2 x i8]", 1, 3), "f").expect_err("refused");
+    assert!(e.contains("at byte 1"), "{e}");
+    for ((ty, step, off, mask), (base, len)) in
+        NARROW_TAKEN.into_iter().zip([(1, 31), (1, 15), (1, 7)])
+    {
+        let (f, l) = both_in(&narrow_ir(ty, step, off, mask), "f");
+        let load = f.blocks[0].insts.iter().find_map(|i| match i.kind {
+            llvm_ir::Kind::Load { base, len, .. } => Some((base, len)),
+            _ => None,
+        });
+        assert_eq!(load, Some((base, len)), "{ty}");
+        let c = lift(&f, &l, ty);
+        assert_eq!(c.query.contains("pre_narrow_0"), ty != "i32", "{ty}");
+    }
+}
+
+/// Narrow and offset loads certified (#368): each of [`NARROW_TAKEN`] by
+/// `lift`, `lift-sim` and the structural check's lemmas. The near miss:
+/// the byte from byte 1 with its index bound one past the 31 bytes left
+/// (`i & 31`, the lifter refuses it; read past `t` into `u`, inside
+/// msize): `lift`, `lift-sim` and the structural bound lemma are refuted.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn narrow_and_offset_loads_are_certified() {
+    let z3 = z3();
+    for (ty, step, off, mask) in NARROW_TAKEN {
+        let (f, l) = both_in(&narrow_ir(ty, step, off, mask), "f");
+        let structural = lift_struct::certificate(&f, &l, ty).expect("structural");
+        let sim = sim_lift::lift(&f, &l, ty).expect("lift-sim");
+        for c in [lift(&f, &l, ty), sim].into_iter().chain(structural.lemmas) {
+            let v = prove(&z3, &c).expect("ran");
+            assert!(
+                matches!(v.outcome, Outcome::Proved),
+                "{ty} {}: {:?}",
+                c.name,
+                v.outcome
+            );
+        }
+    }
+    let (_, l15) = both_in(&narrow_ir("i8", "i8", 1, 15), "f");
+    let f31 = llvm_ir::read(&narrow_ir("i8", "i8", 1, 31), "f").expect("the checker reads it");
+    let past = readdressed(&l15, true, |e| relit(e, 15, 31));
+    assert_ne!(past.module, l15.module, "the mask changed");
+    refuted(&lift(&f31, &past, "past"), "lift past the bytes left");
+    refuted(
+        &sim_lift::lift(&f31, &past, "past").expect("lift-sim"),
+        "lift-sim past",
+    );
+    let found = lift_struct::check(&f31, &past).expect("the structure holds");
+    let bound = found
+        .lemmas
+        .iter()
+        .find(|c| c.name == "lift-rule load bound");
+    refuted(bound.expect("a bound lemma"), "the bound lemma past");
 }

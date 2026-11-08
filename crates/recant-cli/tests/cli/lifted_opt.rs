@@ -372,7 +372,7 @@ fn lifted_tier_runs_under_the_contract() {
     assert_eq!(at("kernels::crc32_byte #0"), (1168, 61));
     assert_eq!(at("suite::checksum::crc32c_byte #0"), (818, 61));
     assert_eq!(at("suite::bits::rev #0"), (1710, 333));
-    assert_eq!(at("suite::arith::fix16_sadd #0"), (172, 112));
+    assert_eq!(at("suite::arith::fix16_sadd #0"), (154, 94));
 }
 
 /// Without Z3, `profile --lift --opt` runs the optimized program with the

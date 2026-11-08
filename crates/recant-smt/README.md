@@ -1970,7 +1970,7 @@ cover the memory and flag statements.
 - **Every word ran by the encoding** in such a program until #358
   (below): no statement span as its effect and no branch pair by its flow
   lemma. Since #358 each statement runs as its effect, stops included;
-  the branch pairs still run by the encoding.
+  the branch pairs run by their flow lemmas with park flags since #386.
 - **A block start** holds a free flag per variable in its home register
   (a variable in the frame live), every other flag live, and a free array
   of `msize` words, on both sides. A cut reached must hold the R-MIR run's
@@ -2200,8 +2200,9 @@ fallbacks over the 13 memory programs, and 36 backward span ends, in
 `array_reverse.rc` (9 at msize 4, 7 at msize 0), `parked_bounds.rc` (9
 and 9) and `burn.rc` (2): park spans and condition code among them.
 #375 makes them effects (below). The branch pairs, the call sequences and the
-entry and exit code still run by the encoding (the flow lemmas take every
-flag live).
+entry and exit code still ran by the encoding (the flow lemmas took every
+flag live); since #386 the branch pairs run by their lemmas with park
+flags (below).
 
 - **The word rules' lemmas with park flags**
   (`backend_rules::parked_lemma`, `backend_rules_park`; name suffix
@@ -2394,4 +2395,96 @@ alone (the far entry is refuted).
 measured cost; it would cover only `array_reverse.rc`'s backward run),
 and the branch pairs and call code as flow lemmas with park flags (the
 flow lemmas take every flag live, so in a memory program these words run
-by the encoding).
+by the encoding). #386 does the branch pairs (below).
+
+
+## Branch pairs with park flags (#386)
+
+Slice 9 of #315. In a program with memory or park flags, `backend-sim`
+and `backend-back-sim` now run each branch pair's path as its flow lemma
+says, forward and backward, as for a program of words alone
+(`sim_jumps`).
+
+- **The flow lemma with park flags**
+  (`backend_rules::parked_flow_lemma`, name suffix ` parked`). For each
+  path of the placed pair's template: from any machine at the path's
+  start (BR 0, every register and the two data words free) with a free
+  park flag on every register, the condition register's flag live and the
+  condition register as the path's case says, the run reaches the path's
+  end, or stops with `TCome` at the stated come-from with the stated BR,
+  with every register, every flag and every data word unchanged. The
+  lemma refuses a template whose words name a register other than `c`,
+  so `c`'s flag is the only one a step on the path checks. A memory
+  program's simulation certificates carry it in place of the flow lemma
+  that takes every flag live, whose claim it states too. A long call's
+  link lemma does not change.
+- **The hook** (`sim_jumps::jumped`, `sim_jumps::undone`) takes a path
+  only where the condition register's flag is the live literal; otherwise
+  the path's words run. In a program of words alone every flag is that
+  literal, so nothing changes there. In a memory program the condition
+  register is a temporary (never a home: the structural check refuses a
+  temporary home in a module with park flags), and no step parks it.
+- **Counted** (`sim_backend::fallbacks`, now `Fallbacks { spans, paths
+  }`; test `every_span_of_a_memory_program_runs_as_its_effect`): the
+  branch pairs' paths over the 13 memory programs whose words run by the
+  encoding. Main: 15 path starts forward and 47 path ends backward
+  (`array_reverse.rc` 3 and 10 at each `msize`, `burn.rc` 3 and 9,
+  `parked_bounds.rc` 3 and 9 at each `msize`). Here: **0 and 0**, pinned.
+  The other memory programs have no branch pair.
+- **Call code.** The `call`, `call-up`, `call-down`, `entry`,
+  `entry-save`, `exit`, `exit-save`, `main-start`, `main-end` and
+  `main-halt` templates state no paths, so call sequences and entry and
+  exit code run by the encoding in every program, words alone included
+  (`sim_call` replaces the callee at its entry by its summary). A flow
+  lemma for them is new work for every program, not a park-flag change:
+  it is left.
+
+**Checked** (tests/certs/backend_memory_flow.rs, and the #334 and #358
+tests): all 13 memory programs prove both simulation forms; the 6 placed
+pairs of the memory programs (`cond-entry` and `cond-jump` on r1) prove
+their lemmas with park flags. Near misses, each refuted:
+
+- each of those 6 lemmas without the premise that the condition
+  register is live (a branch word on a parked register stops with
+  `TPark`);
+- a `cond-jump` whose fall-through parks the condition register (`PARK
+  c` after its `BNZ`): every register and data word is unchanged, so the
+  flow lemma that takes every flag live proves it; the lemma with park
+  flags refutes it.
+
+The hook's flag check has no reachable near miss in checked code (the
+condition register is never parked there), so, as #375 did for its
+backward guard, `sim_jumps_guards` pins it: a path is not taken, forward
+or backward, from a free flag on its condition register, and is taken
+from a free flag on another register; a `jump` names no register and is
+taken whatever the flags.
+
+Mutants, each caught: the forward flag check dropped and the backward
+one dropped (the guard test); the lemma's flags-unchanged claim dropped
+(the `PARK c` near miss proves); the lemma's live premise dropped (every
+memory program's certificate and the lemma test fail); a memory program
+carrying the lemma that takes every flag live (the carried-lemma test);
+the hook not taking paths in a memory program, as on main (the count,
+15 forward).
+
+**Left:**
+
+- **A backward simulation form.** It is not built. Only
+  `array_reverse.rc`'s backward run is not certified (the whole-run
+  `backend backward` covers the loop-free programs). The design, from
+  the code: cuts at each block's body end (the `_b{k}_t` step label, or
+  `BlockFacts::end` with no tail code), not at its body start, so that a
+  backward segment from block `k`'s body end, through its body, its head
+  and a predecessor's tail, matches the R-MIR run of block `k` of the
+  inverse (`invert::proc`, as `Target::code` gives `pI_inv`): its body,
+  its tail (the head's mirror) and the next block's head (the tail's
+  mirror). Every code needs a backward claim, because a backward call
+  site runs the callee's own code backward from its return `SWAPBR`
+  (summary: the R-MIR call of the inverse, whose direction is flipped).
+  The stops are as the whole-run `backend backward` maps them (`TCome`
+  on the `BNZ`, `TMem` at the second trap stub, `THorizon` at `BURN w`).
+  Where the R-MIR inverse run does not stop, the claim also follows from
+  `backend-sim` and R-STEP (the forward run from the related machine
+  reaches the exact related machine, so the backward run, a function,
+  returns); only its stops are new.
+- **Flow lemmas for call code** (above), in every program.

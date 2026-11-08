@@ -89,8 +89,10 @@ The rewrites are right on the starts that meet the contract only, so the
 `rewrite` certificate (every entry) cannot prove them; `recant ... --opt`
 never runs this. recant-core-model's `tests/lifted.rs` proves the
 optimized lifted program with the `lift` certificate, whose start store
-is the lifter's (`tier2_crc32_optimized_on_core_against_baseline_a`,
-which asserts and prints the figures): the whole byte update of
+is the lifter's, in the opt-in test
+`the_optimized_crc32_step_is_proved_by_its_lift_certificate` (needs Z3;
+`tier2_crc32_optimized_on_core_against_baseline_a` asserts and prints the
+figures): the whole byte update of
 `kernels::crc32_byte` is one region, rewritten in the step form (#338;
 by slots it was one update of `out`, 288 PISA-T against 61).
 

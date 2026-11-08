@@ -507,10 +507,11 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
 fn the_optimized_crc32_step_is_proved_by_its_lift_certificate() {
     let name = "kernels::crc32_byte";
     let (l, _, report) = optimized(name, true);
+    let kept = report.regions.iter().filter(|r| r.accepted).count();
     assert_eq!(
-        report.regions.iter().filter(|r| r.accepted).count(),
-        1,
-        "the measured program's one kept region"
+        (report.regions.len(), kept),
+        (1, 1),
+        "the measured program's one region, kept: {report:?}"
     );
     let v = proved(&l, name);
     println!(

@@ -34,11 +34,12 @@ setup, not as a tier (#171).
   too, as its own test binary, so the solver suite never runs it; and so
   is the cross-check of the structural backend check (#170,
   `--test backend_audit`): the whole-function backend certificates.
-- That file's Tier 1 test reads every crate's sources and the Tier 2 line
-  of `ci()`. It fails when an ignored test is in neither Tier 2 nor the
-  opt-in set, when a `tier2_` test is not ignored as Tier 2, or when the
-  Tier 2 `timeout` is not the hang guard (`HANG_GUARD_SECS`), or the Tier 1
-  `timeout` not its own (`TIER1_HANG_GUARD_SECS`). It prints the Tier 2 set.
+- That file's Tier 1 test reads every crate's sources and the Tier 1 and
+  Tier 2 lines of `ci()`. It fails when an ignored test is in neither Tier 2
+  nor the opt-in set, when a `tier2_` test is not ignored as Tier 2, when
+  the Tier 2 `timeout` is not its hang guard (`HANG_GUARD_SECS`), or when
+  the Tier 1 `timeout` is not its hang guard (`TIER1_HANG_GUARD_SECS`). It
+  prints the Tier 2 set.
 - **Wall time is not the gate (#170, #173).** A wall-clock bound fails on a
   slow or loaded host and passes on a fast one. Each `timeout` is a hang
   guard (Tier 1 300 s, Tier 2 900 s: §15's 5 times each tier's target),

@@ -2,7 +2,8 @@
 //! test of every crate is a Tier 2 test, which the ship step runs, or is
 //! in the declared opt-in set [`OPT_IN`]; no ignored test is left with no
 //! trigger. Read from the sources and from the ship step itself, so the
-//! Tier 2 set is never written down twice.
+//! Tier 2 set is never written down twice. It also checks both ship
+//! steps' hang guards (the `timeout` of the Tier 1 and Tier 2 lines).
 
 use std::path::{Path, PathBuf};
 

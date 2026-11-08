@@ -1804,10 +1804,13 @@ frame variable. **At a stop, the certificates compare the stop code only,
 not the machine:** code moved across a statement that always stops (`a
 += 1` moved above `wake b` in `wake b; a += 1`) proves all three claims,
 though `a` at the stop differs from the core's. The memory emulator test
-catches it (at every stop, each variable in a register that the stopping
-statement does not write must hold R-MIR's word and flag before that
-statement, `recant_mir::interp::run_before_stop`), but no certificate
-does yet; the R-MIR encodings keep no state at a stop. The start flags
+catches it, but no certificate does yet (#334); the R-MIR encodings keep
+no state at a stop. At every stop of its runs, each variable must hold
+the R-MIR state before the stopping statement
+(`recant_mir::interp::run_before_stop`): a register its word and flag, a
+spilled variable its frame word unless the statement reads or writes it.
+Only a call that stops in its callee is let off, for the variables the
+callee can write. The start flags
 are live, so a parked start is not covered by the whole-run claims
 (`invert-sim` takes free flags). A call stack placed in the program's
 memory is refused, not refuted: the link word read back from the array is

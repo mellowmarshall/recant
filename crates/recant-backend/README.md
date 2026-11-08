@@ -453,11 +453,15 @@ counts; they bound them rather than restate them.
   an address at or past `msize` but a spill move (r29), the call stack
   (r30) or a trap stub's `EXCH` (by position); at each `SMem` and
   `SParked` stop every data word but the frame's, and at `SMem` every
-  variable register, is as before the statement; at every stop, each
-  variable in a register that the stopping statement does not write holds
-  R-MIR's word and park flag before that statement
-  (`recant_mir::interp::run_before_stop`; code moved above a statement
-  that always stops is caught, #332). Every run line of
+  variable register, is as before the statement. At every stop, each
+  variable holds the R-MIR state before the stopping statement
+  (`recant_mir::interp::run_before_stop`, #332): in a register, its word
+  and park flag; spilled, its frame word unless the statement reads or
+  writes it (its code has that word swapped into a pool register). An
+  R-MIR step stops before any effect, so only a call that stops in its
+  callee is let off, for the variables the callee can write (its static
+  footprint through its own calls). Code moved above a statement that
+  stops is caught (`tests/memory/moved.rs`). Every run line of
   `spec/lang/examples/memory` (11
   procedures in 9 examples), compiled with its line's `msize`: R-MIR gives
   the stated outcome, and the emulator gives R-MIR's (end words and park

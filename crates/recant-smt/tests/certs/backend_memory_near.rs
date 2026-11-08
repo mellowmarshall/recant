@@ -200,9 +200,10 @@ fn double_fault_b_without_its_second_burn_is_refuted() {
 }
 
 /// The encoding of an access at a term address `a`, the program's memory 4
-/// words of 8: at `a = 5` it stops with `Unmodelled` (the array is not
-/// read: no path runs on), at `a = 3` it reads the array, at `a = 9` it
-/// stops with `TMem`.
+/// words of 8: at `a` = 4 (`msize`), 5 and 7 it stops with `Unmodelled`
+/// (the array is not read: no path runs on), at 3 it reads the array and
+/// halts, at 8 (the physical end) and 9 it stops with `TMem`; at each
+/// address the other two outcomes' guards are false.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn an_access_between_msize_and_the_physical_end_is_unmodelled() {
@@ -232,17 +233,35 @@ fn an_access_between_msize_and_the_physical_end_is_unmodelled() {
         g[0].clone()
     };
     let (unmodelled, mem, halt) = (guard(Why::Unmodelled), guard(Why::TMem), guard(Why::THalt));
+    // at each address its outcome's guard holds and the other two do not,
+    // at the edges too: 4 is msize, 8 the physical end
+    let all = [&halt, &unmodelled, &mem];
     let mut q = s.text().to_string();
-    for (at, want) in [(3, &halt), (5, &unmodelled), (7, &unmodelled), (9, &mem)] {
-        q.push_str(&format!(
-            "(push 1)\n(assert {})\n(check-sat)\n(pop 1)\n",
-            and(&[eq(&a, &lit(32, at)), format!("(not {want})")])
-        ));
+    let cases = [
+        (3, &halt),
+        (4, &unmodelled),
+        (5, &unmodelled),
+        (7, &unmodelled),
+        (8, &mem),
+        (9, &mem),
+    ];
+    for (at, want) in cases {
+        for g in all {
+            let wrong = match g == want {
+                true => format!("(not {g})"),
+                false => g.clone(),
+            };
+            q.push_str(&format!(
+                "(push 1)\n(assert {})\n(check-sat)\n(pop 1)\n",
+                and(&[eq(&a, &lit(32, at)), wrong])
+            ));
+        }
     }
     let out = solved(&q).expect("solved").stdout;
     let answers: Vec<&str> = out.lines().filter(|l| l.ends_with("sat")).collect();
     assert_eq!(
-        answers, ["unsat"; 4],
-        "each address takes its outcome: {out}"
+        answers,
+        vec!["unsat"; 3 * cases.len()],
+        "each address takes its outcome and no other: {out}"
     );
 }

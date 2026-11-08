@@ -11,19 +11,21 @@
 //! program's memory, the unused word `msize` and the stack) is as it was
 //! before the statement whose code the run stopped in, and at `SMem` so is
 //! every variable register (the guard runs before the access, in both
-//! directions).
-//!
-//! What a stop keeps ([`kept`], against `recant_mir::interp::run_before_stop`):
-//! an R-MIR step stops before any effect, so at a stop every variable holds
-//! the R-MIR state before the stopping statement: in a register, its word
-//! and park flag; spilled, its frame word, unless the statement reads or
-//! writes it (its code then has the frame word swapped into a pool
-//! register). A call that stops in its callee may have written what the
-//! callee can write (its static footprint through its own calls), so only
-//! the other variables are compared there. Code moved across a statement
-//! that stops changes no stop code but shows here. The stop code alone would not show a missing trap stub: a
+//! directions). The stop code alone would not show a missing trap stub: a
 //! backward run without its stub does the access, then traps on the other
 //! stub with the same `TMem`.
+//!
+//! What a stop keeps ([`kept`], against
+//! `recant_mir::interp::run_before_stop`): an R-MIR step stops before any
+//! effect, so at a stop every variable holds the R-MIR state before the
+//! stopping statement: in a register, its word and park flag; spilled, its
+//! frame word, unless the statement reads or writes it (only then does its
+//! code swap that word into a pool register; a block's end counts every
+//! variable a condition of `main` reads). A call that stops in its callee
+//! may have written what the callee can write (its static footprint
+//! through its own calls), so only the other variables are compared there.
+//! Code moved across a statement that stops changes no stop code but shows
+//! here (`moved.rs`).
 
 use recant_backend::Compiled;
 use recant_backend::regs::{Home, stack};

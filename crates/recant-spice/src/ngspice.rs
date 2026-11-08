@@ -6,10 +6,10 @@ use std::io::Read as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::ngspice_budget::{BUDGET, Budget, Peak};
+use crate::ngspice_budget::{BUDGET, Budget, Live, Peak};
 
 static SEQ: AtomicUsize = AtomicUsize::new(0);
 
@@ -30,22 +30,23 @@ thread_local! {
     static WALL: Cell<Option<Duration>> = const { Cell::new(None) };
     static OWN: Cell<bool> = const { Cell::new(false) };
     static PEAK: Cell<u64> = const { Cell::new(0) };
-    static LIVE: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) };
+    static LIVE: RefCell<Option<Arc<Live>>> = const { RefCell::new(None) };
 }
 
 /// Run `f` with every [`run`] on this thread admitted by its caller (the
 /// bank co-simulation's [`crate::bank_cosim_sched`], which admits each
 /// store run by its own estimate) instead of one by one: those runs reuse
-/// the caller's share, so `f` may run several. `f` must not spawn threads
-/// that run ngspice: they would wait for the budget on their own while
-/// this share is held ([`crate::ngspice_budget`], Nesting). While a run goes, its
-/// memory in use now (`VmRSS`, bytes) is kept in `live`, sampled every
-/// 20 ms ([`note_live`]); 0 between runs. Returns `f`'s result and the
+/// the caller's share, so `f` may run several. Runs on threads that `f`
+/// spawns fail at once: they would wait for the budget on their own while
+/// this share is held ([`crate::ngspice_budget`], Nesting). While a run
+/// goes, its memory in use now (`VmRSS`, bytes) is kept in `live`, sampled
+/// every 20 ms ([`note_live`]), and its ngspice process is written in its
+/// slot of the host's pool; 0 between runs. Returns `f`'s result and the
 /// largest peak memory (`VmHWM`, bytes) of those runs (0 where `/proc` has
-/// none). Runs on threads that `f` spawns are admitted one by one.
-pub(crate) fn admitted<R>(live: Arc<AtomicU64>, f: impl FnOnce() -> R) -> (R, u64) {
+/// none).
+pub(crate) fn admitted<R>(live: Arc<Live>, f: impl FnOnce() -> R) -> (R, u64) {
     // restores the previous state also if `f` panics
-    struct Restore(bool, u64, Option<Arc<AtomicU64>>);
+    struct Restore(bool, u64, Option<Arc<Live>>);
     impl Drop for Restore {
         fn drop(&mut self) {
             OWN.with(|p| p.set(self.0));
@@ -67,7 +68,17 @@ pub(crate) fn admitted<R>(live: Arc<AtomicU64>, f: impl FnOnce() -> R) -> (R, u6
 pub(crate) fn note_live(bytes: u64) {
     LIVE.with(|l| {
         if let Some(live) = l.borrow().as_ref() {
-            live.store(bytes, Ordering::SeqCst);
+            live.rss.store(bytes, Ordering::SeqCst);
+        }
+    });
+}
+
+/// Write `pid` as the ngspice process of this thread's admitted run
+/// ([`admitted`]; 0: none), for the other processes of the host's pool.
+fn note_child(pid: u32) {
+    LIVE.with(|l| {
+        if let Some(live) = l.borrow().as_ref() {
+            live.child(pid);
         }
     });
 }
@@ -94,7 +105,7 @@ fn status_kb(s: &str, field: &str) -> Option<u64> {
 /// The memory of process `pid` and its descendants, bytes: the sums of
 /// their peaks (`VmHWM`) and of their use now (`VmRSS`). A tool wrapper
 /// that forks instead of exec'ing counts with the simulator it starts.
-fn memory(pid: u32) -> Option<(u64, u64)> {
+pub(crate) fn memory(pid: u32) -> Option<(u64, u64)> {
     let s = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
     let own = (status_kb(&s, "VmHWM:")?, status_kb(&s, "VmRSS:")?);
     let kids = std::fs::read_dir(format!("/proc/{pid}/task"))
@@ -184,6 +195,7 @@ fn wait(
     };
     let out = pipe(child.stdout.take().map(|p| Box::new(p) as _));
     let err = pipe(child.stderr.take().map(|p| Box::new(p) as _));
+    note_child(child.id());
     let start = Instant::now();
     let mut peak = 0;
     let status = loop {
@@ -243,6 +255,7 @@ fn run_on(budget: &Budget, ngspice: &Path, lib_dir: &Path, deck: &str) -> std::i
         if let Ok((_, _, peak)) = &out {
             note_peak(*peak);
         }
+        note_child(0);
         note_live(0);
         out
     };
@@ -395,7 +408,7 @@ mod tests {
     fn an_admitted_run_is_not_admitted_again() {
         let own = || OWN.with(Cell::get);
         assert!(!own());
-        let live = Arc::new(AtomicU64::new(0));
+        let live = Arc::new(Live::default());
         let ((), peak) = admitted(live.clone(), || {
             assert!(own());
             note_live(5);
@@ -404,12 +417,12 @@ mod tests {
         });
         assert_eq!(peak, 0, "no run, no peak");
         assert_eq!(
-            live.load(Ordering::SeqCst),
+            live.rss.load(Ordering::SeqCst),
             5,
             "the use noted on its thread"
         );
         note_live(7);
-        assert_eq!(live.load(Ordering::SeqCst), 5, "nothing noted outside");
+        assert_eq!(live.rss.load(Ordering::SeqCst), 5, "nothing noted outside");
         assert!(!own());
         assert!(std::panic::catch_unwind(|| admitted(Arc::default(), || panic!("x"))).is_err());
         assert!(!own());
@@ -425,11 +438,13 @@ mod tests {
         fn one_run() -> usize {
             SPINIT_THREADS
         }
-        let b = Budget::new(one_run, || None);
-        let held = b.admit(1, SPINIT_THREADS).expect("held");
+        let b = Budget::new(one_run, || None, None);
         let done = AtomicUsize::new(0);
+        let go = std::sync::Barrier::new(2);
         std::thread::scope(|s| {
+            // spawned before the share is held: not inside it
             let r = s.spawn(recant_meter::carry(|| {
+                go.wait();
                 let deck = "* deck\n.control\nset num_threads=4\n.endc\n";
                 let out = sized(3 << 20, || {
                     run_on(&b, "true".as_ref(), "lib".as_ref(), deck)
@@ -437,6 +452,8 @@ mod tests {
                 done.store(1, Ordering::SeqCst);
                 out
             }));
+            let held = b.admit(1, SPINIT_THREADS).expect("held");
+            go.wait();
             std::thread::sleep(Duration::from_millis(300));
             assert_eq!(done.load(Ordering::SeqCst), 0, "ran past a full budget");
             drop(held);
@@ -451,6 +468,40 @@ mod tests {
         // measured (module notes)
         let measured: u64 = 191_076 * 1024;
         assert!(RUN >= measured * 11 / 10, "{RUN} {measured}");
+    }
+
+    /// The probe of #330's review: a thread spawned inside an admitted
+    /// run calls [`run`]. Its run fails at once, instead of waiting for
+    /// the share its parent holds (here the whole budget) forever.
+    #[test]
+    fn a_run_spawned_inside_a_share_fails_fast() {
+        fn one_run() -> usize {
+            SPINIT_THREADS
+        }
+        // leaked, so a run that hangs does not hang the test
+        let b: &'static Budget = Box::leak(Box::new(Budget::new(one_run, || None, None)));
+        let share = b.admit(1, SPINIT_THREADS).expect("held");
+        let (sent, got) = std::sync::mpsc::channel();
+        let ((), _) = admitted(share.live.clone(), || {
+            std::thread::spawn(recant_meter::carry(move || {
+                let deck = "* deck\n.control\nset num_threads=4\n.endc\n";
+                let out = run_on(b, "true".as_ref(), "lib".as_ref(), deck);
+                let _ = sent.send(out.map_err(|e| e.to_string()));
+            }));
+        });
+        let out = got.recv_timeout(Duration::from_secs(10));
+        drop(share);
+        let err = out
+            .expect("the spawned run waited for its parent's share")
+            .unwrap_err();
+        assert!(err.contains("nested ngspice run"), "{err}");
+        assert_eq!(
+            b.audit(),
+            (
+                1,
+                vec!["1 runs ended, 0 admitted by the budget and 0 by their caller".to_string()]
+            )
+        );
     }
 
     #[test]

@@ -15,6 +15,12 @@
 //! and shared ([`Once`]) charges its building's work to every reader, so
 //! the count does not depend on which test built it first.
 //!
+//! **Shares.** A thread that holds a share of a host budget (an ngspice
+//! run's, issue #342) is marked ([`hold_share`]), and [`carry`] carries the
+//! mark to the threads it spawns: a run on such a thread must not wait for
+//! the same budget, whose share its own lineage releases only after it, so
+//! the budget refuses it at once ([`share_held`]).
+//!
 //! **Cost.** An engine counts in a local integer and charges once a run
 //! (one thread-local read and one atomic add), never in its hot loop.
 //!
@@ -26,7 +32,8 @@
 
 pub mod budgets;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -99,6 +106,35 @@ type Account = Arc<[AtomicU64; UNITS.len()]>;
 
 thread_local! {
     static ACCOUNT: RefCell<Option<Account>> = const { RefCell::new(None) };
+    static SHARE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// This thread marked as holding a share of a host budget, until dropped
+/// (on this thread: it is not `Send`).
+pub struct ShareHeld {
+    prev: bool,
+    _thread: PhantomData<*const ()>,
+}
+
+impl Drop for ShareHeld {
+    fn drop(&mut self) {
+        SHARE.with(|h| h.set(self.prev));
+    }
+}
+
+/// Mark this thread as holding a share of a host budget while the guard
+/// lives ([`share_held`]).
+pub fn hold_share() -> ShareHeld {
+    ShareHeld {
+        prev: SHARE.with(|h| h.replace(true)),
+        _thread: PhantomData,
+    }
+}
+
+/// Whether this thread, or a thread it was carried from ([`carry`]),
+/// holds a share of a host budget.
+pub fn share_held() -> bool {
+    SHARE.with(Cell::get)
 }
 
 fn fresh() -> Account {
@@ -155,11 +191,14 @@ pub fn measure<R>(f: impl FnOnce() -> R) -> (R, Work) {
 }
 
 /// `f`, to run on another thread: it charges the account of the thread
-/// that calls `carry` (`s.spawn(carry(|| ..))`).
+/// that calls `carry` (`s.spawn(carry(|| ..))`), and holds its share mark
+/// ([`share_held`]).
 pub fn carry<R>(f: impl FnOnce() -> R + Send) -> impl FnOnce() -> R + Send {
     let acct = ACCOUNT.with(|a| a.borrow().clone());
+    let share = share_held();
     move || {
         let _restore = Restore(Some(swap(acct)));
+        let _share = share.then(hold_share);
         f()
     }
 }
@@ -310,6 +349,27 @@ mod tests {
             });
         });
         assert_eq!(w.get(Unit::Query), 7);
+    }
+
+    /// A share mark holds on its thread while its guard lives, and on the
+    /// threads carried from it, a carry's own thread's included, but not
+    /// on a thread spawned without `carry` or carried after the guard.
+    #[test]
+    fn a_share_mark_is_carried() {
+        assert!(!share_held());
+        let held = hold_share();
+        assert!(share_held());
+        std::thread::scope(|s| {
+            let carried = s.spawn(carry(|| {
+                let inner = s.spawn(carry(share_held));
+                (share_held(), inner.join().expect("inner"))
+            }));
+            assert_eq!(carried.join().expect("carried"), (true, true));
+            assert!(!s.spawn(share_held).join().expect("bare"));
+        });
+        drop(held);
+        assert!(!share_held());
+        std::thread::scope(|s| assert!(!s.spawn(carry(share_held)).join().expect("after")));
     }
 
     /// A spend past the budget, or under half of it, misses; at the

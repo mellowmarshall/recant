@@ -257,10 +257,22 @@ fn lifted_tier_runs_under_the_contract() {
     let files = Files::new();
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     let mut rows = Vec::new();
-    for (func, given) in RUNS {
+    // RECANT_344_RUNS=FROM..TO measures a part (a long run split by hand)
+    let part = std::env::var("RECANT_344_RUNS").ok();
+    let range = part.as_deref().and_then(|p| p.split_once("..")).map(|(a, b)| {
+        (a.parse().expect("FROM"), b.parse().expect("TO"))
+    });
+    let (from, to) = range.unwrap_or((0, RUNS.len()));
+    for (k, (func, given)) in RUNS.iter().enumerate() {
         let n = seen.entry(func).or_insert(0);
-        rows.push(row(&files, func, given, *n));
+        if (from..to).contains(&k) {
+            rows.push(row(&files, func, given, *n));
+        }
         *n += 1;
+    }
+    if range.is_some() {
+        println!("{}", table(&rows));
+        return;
     }
     let t = table(&rows);
     println!("{t}");
@@ -268,9 +280,41 @@ fn lifted_tier_runs_under_the_contract() {
         std::fs::write(&out, &t).expect("the table file");
     }
     assert_eq!(rows.len(), 80);
-    let proved = rows.iter().filter(|r| matches!(r.proof, Proof::Proved { .. }));
-    let fall = rows.iter().filter(|r| r.after < r.before).count();
-    println!("{} proved, {fall} fall", proved.count());
+    let count = |name: &str| rows.iter().filter(|r| r.proof.name() == name).count();
+    // 14 refused runs hold a loop lifted in place, which the `lift`
+    // certificate cannot state; isqrt's 3 are unknown at the attempt rlimit
+    assert_eq!(
+        (count("proved"), count("unchanged"), count("refused")),
+        (44, 19, 17)
+    );
+    let fall: Vec<&Row> = rows.iter().filter(|r| r.after < r.before).collect();
+    assert_eq!(fall.len(), 42);
+    assert!(fall.iter().all(|r| matches!(r.proof, Proof::Proved { .. })));
+    let beyond = fall.iter().filter(|r| !r.name.contains("crc32"));
+    let tenth = beyond.filter(|r| r.before * 10 >= r.after * 11).count();
+    assert_eq!(tenth, 12, "runs past crc32 that fall by 1.1x or more");
+    let serial: Vec<&str> = rows
+        .iter()
+        .filter(|r| r.after < r.before && r.kept.contains_key("step form"))
+        .map(|r| r.name.as_str())
+        .collect();
+    assert_eq!(
+        serial,
+        [
+            "suite::checksum::crc32c_byte #0",
+            "kernels::crc32_step #0",
+            "kernels::crc32_step #1",
+            "kernels::crc32_byte #0"
+        ]
+    );
+    let at = |name: &str| {
+        let r = rows.iter().find(|r| r.name == name).expect(name);
+        (r.before, r.after)
+    };
+    assert_eq!(at("kernels::crc32_byte #0"), (1180, 61));
+    assert_eq!(at("suite::checksum::crc32c_byte #0"), (818, 61));
+    assert_eq!(at("suite::bits::rev #0"), (1710, 333));
+    assert_eq!(at("suite::arith::fix16_sadd #0"), (250, 151));
 }
 
 /// Without Z3, `profile --lift --opt` runs the optimized program with the

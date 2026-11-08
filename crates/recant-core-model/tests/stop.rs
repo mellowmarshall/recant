@@ -10,8 +10,8 @@ use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
 use recant_core_model::events::{Bits, Events};
 use recant_core_model::lockstep::there_and_back;
 use recant_core_model::pipeline::{Core, UnFetch};
-use recant_core_model::stop::{Restart, Stops, breakeven};
-use recant_emu::machine::Machine;
+use recant_core_model::stop::{Restart, Stops, breakeven, contexts};
+use recant_emu::machine::{Machine, Res};
 use support::{emu_programs, examples, groups, timing};
 
 /// The step limit of a run.
@@ -144,4 +144,98 @@ fn the_restart_figures_are_read_for_their_pick() {
     // a ring of another stage count, or another pick's supply, is refused
     assert!(Restart::at(&t.restart, 10e6, "SRAM", "0.70", 9.0).is_err());
     assert!(Restart::at(&t.restart, 10e6, "SRAM", "0.60", 8.0).is_err());
+}
+
+/// The context-cycles of `c`'s run released, beyond its `empty` contexts
+/// with no thread loaded (released every cycle).
+fn released_beyond(c: &Core, empty: u64) -> u64 {
+    c.events.released_intervals().sum::<u64>() - empty * c.events.cycles
+}
+
+#[test]
+fn a_load_or_set_dir_makes_a_taken_context_needed_again() {
+    let halt = named(emu_programs(), "op_halt");
+    let long = named(examples(), "nested_loops.rc#0");
+    // taken, then loaded again: it halts and waits, needed, for the read
+    let mut core = Core::new(timing(), UnFetch::Carried, vec![halt.clone(), long.clone()]);
+    core.run(LIMIT, |_, _| {}).expect("no invariant fails");
+    assert!(core.take(0).trap().is_some());
+    core.load(0, halt.clone()).expect("a drained thread");
+    core.load(1, long.clone()).expect("a drained thread");
+    core.run(LIMIT, |_, _| {}).expect("no invariant fails");
+    assert_eq!(released_beyond(&core, 3), 0);
+    // taken, then restarted backward: needed while it runs back and waits
+    let mut core = Core::new(timing(), UnFetch::Carried, vec![halt, long]);
+    core.run(LIMIT, |_, _| {}).expect("no invariant fails");
+    for t in 0..2 {
+        let back = core.take(t).machine().dir.flip();
+        core.set_dir(t, back).expect("a drained thread");
+    }
+    core.run(LIMIT, |_, _| {}).expect("no invariant fails");
+    assert_eq!(released_beyond(&core, 3), 0);
+}
+
+#[test]
+fn a_released_run_ends_at_a_load_and_starts_again_at_the_next_take() {
+    let halt = named(emu_programs(), "op_halt");
+    let long = named(examples(), "nested_loops.rc#0");
+    let mut core = Core::new(timing(), UnFetch::Carried, vec![halt.clone(), long.clone()]);
+    let again = |core: &mut Core| {
+        core.load(1, long.clone()).expect("a drained thread");
+        core.run(LIMIT, |_, _| {}).expect("no invariant fails");
+        core.events.cycles
+    };
+    core.run(LIMIT, |_, _| {}).expect("no invariant fails");
+    let c1 = core.events.cycles;
+    core.take(0);
+    let c2 = again(&mut core); // thread 0 released over the whole run
+    assert_eq!(core.events.released_open[0], c2 - c1);
+    core.load(0, halt).expect("a drained thread");
+    let c3 = again(&mut core); // loaded: needed, its released run ended
+    assert_eq!(core.events.released_ended, vec![c2 - c1]);
+    assert_eq!(core.events.released_open[0], 0);
+    core.take(0);
+    let c4 = again(&mut core); // released again, from zero
+    assert_eq!(core.events.released_ended, vec![c2 - c1]);
+    assert_eq!(core.events.released_open[0], c4 - c3);
+    assert_eq!(released_beyond(&core, 3), (c2 - c1) + (c4 - c3));
+}
+
+#[test]
+fn a_running_thread_taken_is_not_released() {
+    let short = named(examples(), "fibonacci.rc#0");
+    let long = named(examples(), "nested_loops.rc#0");
+    let mut core = Core::new(timing(), UnFetch::Carried, vec![long, short]);
+    core.run(10, |_, _| {}).expect("no invariant fails");
+    // the host reads thread 1 while it can still run; `run` resumes it
+    assert!(matches!(core.take(1), Res::Run(_)));
+    core.run(LIMIT, |_, _| {}).expect("no invariant fails");
+    assert!(core.outcome(1).trap().is_some());
+    let e = &core.events;
+    // it stopped early and waits, needed, for its result to be read
+    assert!(e.cycles * 5 - e.live_contexts - 3 * e.cycles > 100);
+    assert_eq!(released_beyond(&core, 3), 0);
+}
+
+#[test]
+fn an_interval_as_long_as_a_whole_break_even_stops() {
+    // a held bit at 1 J per cycle against a charge of 50 J: break-even 50
+    let r = Restart {
+        stages: 8,
+        clocked: 0.0,
+        stopped: 0.0,
+        restart: 0.0,
+        switches: 50.0,
+    };
+    let bits = Bits::of(&timing(), 32, &[], 0);
+    let ev = Events {
+        cycles: 1_000,
+        live_contexts: 1_000,
+        released_ended: vec![49],
+        released_open: vec![0, 50, 0, 0, 0],
+        ..Events::default()
+    };
+    let s = contexts(&ev, &bits, &r, 1.0);
+    assert_eq!(s.breakeven, 50.0);
+    assert_eq!((s.stops.stops, s.stops.cycles), (1, 50));
 }

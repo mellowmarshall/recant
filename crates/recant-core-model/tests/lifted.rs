@@ -474,6 +474,8 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
     let (ev, bits) = crc32_on_core(timing(), 1, (l, c));
     let idle = ev.cycles * bits.contexts - ev.live_contexts;
     let released: u64 = ev.released_intervals().sum();
+    // the 3 contexts with no thread and the finished chain after its read
+    assert_eq!((ev.released_intervals().count(), released), (4, 49_721));
     let w = Workload {
         name: "crc32",
         how: "one run",

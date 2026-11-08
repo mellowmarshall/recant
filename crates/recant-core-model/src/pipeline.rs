@@ -62,7 +62,9 @@ pub struct Core {
     pub timing: Timing,
     /// The un-fetch source.
     pub unfetch: UnFetch,
-    /// The contexts (at most N are scheduled).
+    /// The contexts (at most N are scheduled). A host changes a context
+    /// only through [`Core::load`], [`Core::set_dir`] and [`Core::take`]:
+    /// they keep the record of which contexts' state is released.
     pub threads: Vec<Thread>,
     /// The cycle count.
     pub cycle: u64,
@@ -159,11 +161,16 @@ impl Core {
         }
     }
 
-    /// Thread `t`'s result, taken by the host: from here its context's
-    /// state is not needed (released) until the host loads a new machine
-    /// in it or restarts it ([`Core::load`], [`Core::set_dir`]).
+    /// Thread `t`'s result, taken by the host. If the thread has stopped
+    /// and drained, its context's state is not needed (released) from here
+    /// until the host loads a new machine in it or restarts it
+    /// ([`Core::load`], [`Core::set_dir`]); a thread that has not stopped
+    /// can still run, so taking its state releases nothing.
     pub fn take(&mut self, t: usize) -> Outcome {
-        self.released[t] = true;
+        let th = &self.threads[t];
+        if th.stop.is_some() && th.in_flight == 0 {
+            self.released[t] = true;
+        }
         self.outcome(t)
     }
 

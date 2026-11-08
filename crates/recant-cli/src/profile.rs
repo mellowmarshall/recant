@@ -399,6 +399,7 @@ fn input(file: &str, lift: Option<&str>, o: &RunOpts, opt: bool) -> Result<Input
             ),
         ));
     }
+    stages::lifted_flags(file, func, &l.module)?;
     let (module, proof) = match opt {
         true => {
             let (m, p) = profile_opt::optimized(&src, func, &l);

@@ -40,7 +40,8 @@ fn without_the_solver_opt_warns_and_rewrites_by_sampling() {
 
 /// A read of a parked value is a stop the passes do not model: without Z3,
 /// the sampled check once let the e-graph delete `a += b ^ b`, and the run
-/// gave [1, 2] for SParked (#319). A module that parks is not rewritten.
+/// gave [1, 2] for SParked (#319). A module that parks is not rewritten,
+/// and the park-flag check refuses this one before `--opt` sees it.
 #[test]
 fn without_the_solver_opt_keeps_a_read_of_a_parked_value() {
     let src = "a b\nprocedure main\n  park b;\n  a += b ^ b;\n  wake b\n";
@@ -51,7 +52,8 @@ fn without_the_solver_opt_keeps_a_read_of_a_parked_value() {
     for opt in [&[][..], &["--opt"][..]] {
         let args = [&["run", p, "--store", "1,2"][..], opt].concat();
         let r = recant_tools(&args, &no_tools());
-        assert_eq!(r.out, "stop SParked\n", "{opt:?}: {r:?}");
+        assert_eq!((r.code, r.out.as_str()), (Exit::Diagnostics, ""), "{opt:?}");
+        assert!(r.err.contains("R-CHG-001 parked-access"), "{opt:?}: {r:?}");
     }
 }
 

@@ -66,7 +66,12 @@ struct Walk<'c> {
 
 /// Walk procedure `proc` (`None`: `main`) of `c` in direction `dir` with
 /// the summaries `sums`: its faults and its summary.
-pub(super) fn proc(c: &Checked, proc: Option<usize>, dir: Dir, sums: &Sums) -> (Vec<Fault>, Summary) {
+pub(super) fn proc(
+    c: &Checked,
+    proc: Option<usize>,
+    dir: Dir,
+    sums: &Sums,
+) -> (Vec<Fault>, Summary) {
     let n = c.module().vars.len();
     let info = match proc {
         Some(p) => &*c.procs[p],
@@ -96,12 +101,19 @@ pub(super) fn proc(c: &Checked, proc: Option<usize>, dir: Dir, sums: &Sums) -> (
     while let Some((b, flags)) = todo.pop() {
         w.block(b, flags, &mut todo);
     }
-    let end = w.end.take().unwrap_or_else(|| (0..n).map(F::Start).collect());
+    let end = w
+        .end
+        .take()
+        .unwrap_or_else(|| (0..n).map(F::Start).collect());
     if proc.is_none() {
         w.end_live(&end);
     }
     let summary = Summary {
-        needs: w.needs.iter().map(|f| f.map_or(Need::Any, Need::Is)).collect(),
+        needs: w
+            .needs
+            .iter()
+            .map(|f| f.map_or(Need::Any, Need::Is))
+            .collect(),
         gives: end
             .iter()
             .map(|f| match w.known(*f) {
@@ -348,7 +360,11 @@ impl Walk<'_> {
             FlagOp::Wake { z } => {
                 if let Err(g) = self.need(f, Some(z)) {
                     let code = [Code::WakeMode, Code::WakeLive][usize::from(g.is_none())];
-                    let msg = format!("`{x}` is {} here, and this wake needs it {}", says(g), says(Some(z)));
+                    let msg = format!(
+                        "`{x}` is {} here, and this wake needs it {}",
+                        says(g),
+                        says(Some(z))
+                    );
                     self.fault(code, site, msg);
                 }
                 F::Is(None)
@@ -371,7 +387,12 @@ impl Walk<'_> {
                 continue;
             };
             if let Err(g) = self.need(f, *want) {
-                differ.push(format!("`{}` is {}, it needs {}", self.var(k), says(g), says(*want)));
+                differ.push(format!(
+                    "`{}` is {}, it needs {}",
+                    self.var(k),
+                    says(g),
+                    says(*want)
+                ));
                 wrong[k] = true;
             }
         }

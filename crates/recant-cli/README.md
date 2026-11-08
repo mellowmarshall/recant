@@ -7,6 +7,7 @@ calls them; every rule, table and message is in its stage crate:
 |---|---|---|
 | Parse and check, diagnostics | `crates/recant-syntax` | `parse`, `parse_checked`, `render::human_all`, `render::json_all` |
 | Lower to R-MIR, its form, its text | `crates/recant-mir` | `lower::lower`, `wf::check`, `print::print` |
+| The park flags (codes `R-CHG`) | `crates/recant-mir` | `lower::lower_mapped`, `park::diagnostics` (a lowered program), `park::check` (a lifted one) |
 | Optimize (`--opt`): the e-graph pass over update operands, then the linear regions | `crates/recant-opt`, `crates/recant-smt` | `pipeline::optimize`, `pipeline::optimize_checked`; `rewrite_cert::rewrite`, `cert::prove` |
 | Run on R-MIR | `crates/recant-mir` | `interp::run` (core.bend's `exec`: fuel, budget, stops) |
 | Compile to PISA-T | `crates/recant-backend` | `compile` |
@@ -23,9 +24,15 @@ the synopsis, the flags with their defaults and the exit codes
 
 ## Commands
 
-- `recant check FILE.rc [--json]`: parse and check. Diagnostics go to
+- `recant check FILE.rc [--json]`: parse and check; a program with no
+  diagnostic so far is lowered and its park flags checked
+  (`recant_mir::park`: a program that could stop with `SParked` is refused
+  before any run). Diagnostics go to
   stderr as `FILE:LINE:COL: ID NAME: MESSAGE`, with the codes of
-  `spec/lang/DIAGNOSTICS.md`. With `--json`, stdout gets exactly
+  `spec/lang/DIAGNOSTICS.md`. `mir`, `build`, `run`, `profile` and
+  `analyze` stop at the same diagnostics. A lifted program (`--lift`) has
+  no source: a park-flag fault names its procedure and R-MIR site, with no
+  line, and the command exits as for diagnostics. With `--json`, stdout gets exactly
   `recant_syntax::render::json_all` of the diagnostics (`[]` for a clean
   file) and stderr nothing.
 - `recant mir FILE.rc [--opt]`: print the R-MIR of the program (`recant_mir::print`).
@@ -148,7 +155,10 @@ error; a closed stderr loses the message, never the exit code.
 - `diagnostics.rs`: `check --json` prints exactly the library's JSON for
   real examples with mistakes that give every code of
   `recant_syntax::diag::CODES`, and for the clean examples; the human form
-  and the exit codes; `mir`, `build` and `run` stop at diagnostics.
+  and the exit codes; `mir`, `build` and `run` stop at diagnostics. The
+  park-flag codes come from edits of the memory examples.
+- `examples.rs` also has the examples written to stop with `SParked`
+  refused by `check`, `build` and `run` on both engines.
 - `opt.rs`: `--opt` without Z3 (the warning, and the sampled rewrites)
   and, `#[ignore]`d, with the pinned Z3: every example's kept rewrites
   prove, and a rewrite with a wrong constant is refused (a linear one and

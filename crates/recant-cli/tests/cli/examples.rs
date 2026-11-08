@@ -238,20 +238,21 @@ fn a_memory_store_runs_on_r_mir() {
 
 /// A memory, park or burn run that stops prints the same stop and exits
 /// the same way on both engines (recant-backend README, Stops): the bounds
-/// guard's TMem is `stop SMem`, TNull `stop SNull`, TPark `stop SParked`,
-/// THorizon `stop SHorizon`.
+/// guard's TMem is `stop SMem`, TNull `stop SNull`, THorizon `stop
+/// SHorizon`. A program that could stop with `SParked` (TPark) is refused
+/// before it runs ([`a_parked_access_is_refused_before_any_run`]);
+/// recant-backend's tests/memory has TPark.
 #[test]
 fn a_stopping_memory_run_is_the_same_stop_on_both_engines() {
     let dir = crate::support::examples_dir().join("memory");
-    let cases: [(&str, &str, &[&str], &str); 4] = [
+    let cases: [(&str, &str, &[&str], &str); 3] = [
         (
             "array_reverse.rc",
             "0,5,0,2 m 10,20,30,40",
             &[],
             "stop SMem\n",
         ),
-        ("park_stops.rc", "1,7", &[], "stop SNull\n"),
-        ("park_stops.rc", "1,0", &[], "stop SParked\n"),
+        ("call_park.rc", "1,7,4", &[], "stop SNull\n"),
         ("burn.rc", "0,3", &["--backward"], "stop SHorizon\n"),
     ];
     for (file, store, flags, want) in cases {
@@ -265,6 +266,38 @@ fn a_stopping_memory_run_is_the_same_stop_on_both_engines() {
                 (Exit::Stop, want),
                 "{args:?}: {r:?}"
             );
+        }
+    }
+}
+
+/// The examples written to stop with `SParked` are refused by the
+/// park-flag check (recant-mir's `park`): `check` names the code, and
+/// `run` (on both engines) and `build` stop at the diagnostics.
+#[test]
+fn a_parked_access_is_refused_before_any_run() {
+    let dir = crate::support::examples_dir().join("memory");
+    for (file, code) in [
+        ("park_stops.rc", "R-CHG-001 parked-access"),
+        ("park_cross.rc", "R-CHG-003 wake-mode"),
+        ("parked_bounds.rc", "R-CHG-005 join-flags"),
+    ] {
+        let f = dir.join(file);
+        let p = f.to_str().expect("UTF-8 path");
+        let commands: [&[&str]; 5] = [
+            &["check", p],
+            &["build", p, "--msize", "4"],
+            &["run", p],
+            &["run", p, "--engine", "emu"],
+            &["run", p, "--backward"],
+        ];
+        for args in commands {
+            let r = recant(args);
+            assert_eq!(
+                (r.code, r.out.as_str()),
+                (Exit::Diagnostics, ""),
+                "{args:?}"
+            );
+            assert!(r.err.contains(code), "{args:?}: {r:?}");
         }
     }
 }

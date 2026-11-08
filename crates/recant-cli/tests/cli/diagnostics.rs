@@ -1,10 +1,13 @@
 //! `recant check` against recant-syntax's renderings: real examples with
-//! mistakes that, together, give every code of the one code table, and the
-//! clean examples. `mir`, `build` and `run` stop at the same diagnostics.
+//! mistakes that, together, give every code of the one code table (the
+//! park-flag codes from recant-mir's check of the lowered program), and
+//! the clean examples. `mir`, `build` and `run` stop at the same
+//! diagnostics.
 
 use crate::support::{Temp, example, examples, recant};
 use recant_cli::exit::Exit;
-use recant_syntax::diag::{CODES, Code};
+use recant_mir::{lower::lower_mapped, park, wf};
+use recant_syntax::diag::{CODES, Code, Diagnostic};
 use recant_syntax::parse_checked;
 use recant_syntax::render::{human_all, json_all};
 use std::collections::BTreeSet;
@@ -26,11 +29,23 @@ fn edited(name: &str, edits: &[(&str, &str)]) -> String {
     lines.join("\n") + "\n"
 }
 
+/// The diagnostics of `src`, from the libraries: recant-syntax's, else
+/// the park-flag check's on the lowered program.
+fn library(src: &str) -> Vec<Diagnostic> {
+    let Ok(()) = parse_checked(src).map(drop) else {
+        return parse_checked(src).err().unwrap_or_default();
+    };
+    let p = recant_syntax::parse(src).expect("parses");
+    let (m, map) = lower_mapped(&p).expect("lowers");
+    park::diagnostics(&wf::check(&m).expect("well formed"), &map)
+}
+
 /// The malformed programs: one mistake or more each, in real examples.
 fn malformed() -> Vec<(String, String)> {
     let deep = format!("x1 += {}1{}", "(".repeat(1200), ")".repeat(1200));
     let many: String = (0..120).map(|_| "x9 += 1; ").collect();
-    let cases: [Case; 13] = [
+    let wake = "memory/park_wake.rc";
+    let cases: [Case; 21] = [
         ("character", "sum_loop.rc", &[("x1 += x0", "x1 += x0 @")]),
         (
             "literal",
@@ -60,6 +75,18 @@ fn malformed() -> Vec<(String, String)> {
             "sum_loop.rc",
             &[("x1 += x0", "x1 += += x0"), ("    call add", "    call")],
         ),
+        ("parked-access", wake, &[("a += 5", "a += b")]),
+        ("wake-live", wake, &[("wake b", "wake a")]),
+        ("wake-mode", wake, &[("wake b", "wakez b")]),
+        ("park-parked", wake, &[("park b", "park c")]),
+        ("join-flags", "memory/parked_bounds.rc", &[]),
+        (
+            "loop-flags",
+            "memory/array_reverse.rc",
+            &[("skip", "park h")],
+        ),
+        ("call-flags", "memory/call_park.rc", &[("a += 1", "b += 1")]),
+        ("end-parked", wake, &[("wake b", "skip")]),
     ];
     cases
         .iter()
@@ -71,7 +98,8 @@ fn malformed() -> Vec<(String, String)> {
 fn check_json_is_the_library_json_for_every_code() {
     let mut seen = BTreeSet::new();
     for (tag, src) in malformed() {
-        let ds = parse_checked(&src).expect_err(&tag);
+        let ds = library(&src);
+        assert!(!ds.is_empty(), "{tag}");
         seen.extend(ds.iter().map(|d| d.code));
         let f = Temp::with(&format!("{tag}.rc"), &src);
         let r = recant(&["check", "--json", f.path().to_str().expect("UTF-8")]);
@@ -86,7 +114,7 @@ fn check_json_is_the_library_json_for_every_code() {
 #[test]
 fn every_stage_reports_the_diagnostics_for_people() {
     for (tag, src) in malformed() {
-        let ds = parse_checked(&src).expect_err(&tag);
+        let ds = library(&src);
         let f = Temp::with(&format!("human-{tag}.rc"), &src);
         let p = f.path().to_str().expect("UTF-8");
         let want: String = human_all(&ds, &src)

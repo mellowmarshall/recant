@@ -52,7 +52,7 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
     match cmd {
         Cmd::Check { file, json } => {
             let src = stages::read(&file)?;
-            let ds = recant_syntax::parse_checked(&src).err().unwrap_or_default();
+            let ds = stages::diagnose(&src)?.err().unwrap_or_default();
             if json {
                 stages::say(&format!("{}\n", json_all(&ds, &src)))?;
             } else {

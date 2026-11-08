@@ -13,8 +13,11 @@ pub fn lifted(name: &str) -> Lifted {
 }
 
 /// Run `l` in direction `dir` from `store`, with iteration budget `budget`.
+/// Every lifted program it runs passes the park-flag check
+/// (`recant_mir::park`, #350): the lifter writes no park, wake or burn.
 pub fn exec(l: &Lifted, dir: Dir, store: &[u32], budget: u32) -> Result<Vec<u32>, Stop> {
     let c = l.checked().expect("a checked module");
+    assert_eq!(recant_mir::park::check(&c), Ok(()), "the park-flag check");
     run(&c, dir, FUEL, budget, store)
 }
 

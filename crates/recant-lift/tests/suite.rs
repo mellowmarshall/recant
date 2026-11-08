@@ -65,6 +65,9 @@ fn built() -> &'static BTreeMap<&'static str, Built> {
                 // shared too
                 let lifted: &'static Lifted = Box::leak(Box::new(lifted));
                 let checked = lifted.checked().expect("a checked module");
+                // the lifter writes no park, wake or burn (#350)
+                let flags = recant_mir::park::check(&checked);
+                assert_eq!(flags, Ok(()), "{}: the park-flag check", a.path);
                 let compiled =
                     recant_backend::compile(&checked).unwrap_or_else(|e| panic!("{}: {e}", a.path));
                 let b = Built {

@@ -170,7 +170,9 @@ fn a_fault_without_source_names_the_procedure_and_site() {
     let text = faults.iter().map(ToString::to_string).collect::<Vec<_>>();
     assert_eq!(
         text,
-        ["R-CHG-002 wake-live: main block 0, instruction 1: `a` is live here, and this wake needs it parked"]
+        [
+            "R-CHG-002 wake-live: main block 0, instruction 1: `a` is live here, and this wake needs it parked"
+        ]
     );
 }
 
@@ -207,7 +209,11 @@ fn tally(cases: &[Case]) -> Tally {
         match park::check(&c) {
             Ok(()) => {
                 t.accepted += 1;
-                assert!(!parked, "{i}: accepted, yet a run stops with SParked:\n{}", k.src);
+                assert!(
+                    !parked,
+                    "{i}: accepted, yet a run stops with SParked:\n{}",
+                    k.src
+                );
             }
             Err(_) => {
                 t.rejected += 1;
@@ -224,10 +230,12 @@ fn accepted_generated_programs_never_stop_parked() {
     let random = tally(&memory_programs(0x350_0002, 1500));
     let plain = tally(&programs(0x350_0003, 400));
     eprintln!("paired parks: {paired:?}\nrandom parks: {random:?}\nno parks: {plain:?}");
-    assert_eq!(plain.accepted, plain.generated, "no park, nothing to reject");
+    assert_eq!(
+        plain.accepted, plain.generated,
+        "no park, nothing to reject"
+    );
     assert!(paired.accepted >= 600, "{paired:?}");
     assert!(random.accepted >= 100, "{random:?}");
     // the check rejects programs that do stop with SParked
     assert!(paired.rejected_parked >= 100 && random.rejected_parked >= 100);
 }
-

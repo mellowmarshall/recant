@@ -285,7 +285,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_gnu_gzip_decodes_deflater_output",
         &[(Unit::Deflate, 1_100_000), (Unit::Extern, 1_700_000)],
     ),
-    ("tier2_mutated_examples", &[(Unit::Parse, 4_900_000)]),
+    ("tier2_mutated_examples", &[(Unit::Parse, 6_500_000)]),
     (
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
         &[

@@ -21,7 +21,7 @@
 use crate::machine::{self, Code, Event, Mem};
 use crate::rmir::EncodeError;
 use crate::rmir_word::{Known, Words, step, truth};
-use crate::smtlib::{Script, Sort, app, eq, lit, not};
+use crate::smtlib::{Script, Sort, app, lit};
 use recant_mir::ir::{Expr, FlagOp, Instr, MemOp, Value};
 use std::collections::HashMap;
 
@@ -80,15 +80,22 @@ impl Side {
             .collect()
     }
 
-    /// A `Bool`: `e` reads a parked value.
-    pub(crate) fn reads_parked(&self, e: &Expr) -> String {
-        let mut ps = Vec::new();
-        e.each_value(&mut |v| ps.push(machine::parked(&self.park(v))));
+    /// A `Bool`: `e` reads a parked value. A run that goes on past the
+    /// read has every value `e` reads live, so from here their flags are
+    /// the live literal (a later event counts only when this one is false;
+    /// so a wake after a read is a certain stop, `machine::must_stop`).
+    pub(crate) fn reads_parked(&mut self, e: &Expr) -> String {
+        let mut vs = Vec::new();
+        e.each_value(&mut |v| vs.push(v));
+        let ps: Vec<String> = vs.iter().map(|v| machine::parked(&self.park(*v))).collect();
+        for v in vs {
+            self.set(v, machine::live());
+        }
         machine::any(&ps)
     }
 
     /// The event of a condition or assertion that reads `e`: `SParked`.
-    pub(crate) fn check(&self, e: &Expr) -> Event {
+    pub(crate) fn check(&mut self, e: &Expr) -> Event {
         (self.reads_parked(e), Code::Parked.lit())
     }
 
@@ -167,7 +174,10 @@ impl Side {
                         machine::flag(Some(*z)),
                     ),
                     FlagOp::Wake { z } => (
-                        vec![parked(not(&eq(&p, &machine::flag(Some(*z))))), null(*z, &x)],
+                        vec![
+                            parked(machine::not_flag(&p, &machine::flag(Some(*z)))),
+                            null(*z, &x),
+                        ],
                         x,
                         machine::live(),
                     ),

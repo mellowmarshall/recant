@@ -116,6 +116,8 @@ pub struct Run {
     pub mem: Option<String>,
     /// The fuel the run needs: one, plus one per level of calls.
     pub fuel: u32,
+    /// The run must stop (`crate::machine::must_stop`).
+    pub must_stop: bool,
 }
 
 /// A run's start in [`encode_machine`]: a word and a park flag per store
@@ -347,6 +349,7 @@ impl<'p> Body<'p> {
             parks: end.parks,
             mem: end.side.mem.map(|m| m.array),
             fuel: 1 + self.callee_fuel,
+            must_stop: machine::must_stop(&self.stops),
         })
     }
 
@@ -400,10 +403,13 @@ impl<'p> Body<'p> {
 
     /// The stop event `ev` under `guard`.
     fn stop(&mut self, e: &mut Enc, guard: &str, (c, code): Event) {
-        if c != "false" {
-            let g = e.guard(and(&[guard.to_string(), c]));
-            self.stops.push((g, code));
-        }
+        let g = match c.as_str() {
+            "false" => return,
+            // a certain stop holds wherever its block runs
+            "true" => guard.to_string(),
+            _ => e.guard(and(&[guard.to_string(), c])),
+        };
+        self.stops.push((g, code));
     }
 
     /// Enter a block at `head`: its guard, the words of its values and

@@ -18,7 +18,7 @@
 use crate::proofs::prove_all;
 use crate::support::z3;
 use crate::support::{
-    Example, MEMORY_EXAMPLES, MEMORY_RUN_LINES, memory_examples, solved, targets,
+    Example, MEMORY_PROCEDURES, MEMORY_RUN_LINES, memory_examples, solved, targets,
 };
 use recant_mir::interp::{Cell, State, Stop, run_state};
 use recant_mir::ir::{Dir, Expr, FlagOp, Instr, MemOp, Module, UpdateOp};
@@ -239,8 +239,8 @@ fn lower_memory_queries_are_built_and_the_same_on_every_build() {
     let (a, b, refused) = certificates();
     let (x, y, _) = certificates();
     assert_eq!(refused, 1, "lower refuses array_reverse's loop");
-    assert_eq!(a.len(), MEMORY_EXAMPLES - 1, "lower");
-    assert_eq!(b.len(), MEMORY_EXAMPLES, "lower-sim");
+    assert_eq!(a.len(), MEMORY_PROCEDURES - 1, "lower");
+    assert_eq!(b.len(), MEMORY_PROCEDURES, "lower-sim");
     for (p, q) in a.iter().chain(&b).zip(x.iter().chain(&y)) {
         assert_eq!(p.query, q.query, "{}", p.name);
         assert!(p.query.contains("(set-logic QF_ABV)"), "{}: arrays", p.name);
@@ -257,7 +257,7 @@ fn no_confirm(_: &Certificate, _: &[(String, Val)]) -> String {
 fn lower_certificates_on_the_memory_examples() {
     let (whole, _, _) = certificates();
     let n = prove_all("lower-memory", &whole, &no_confirm);
-    assert_eq!(n, MEMORY_EXAMPLES - 1);
+    assert_eq!(n, MEMORY_PROCEDURES - 1);
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn lower_certificates_on_the_memory_examples() {
 fn lower_simulation_certificates_on_the_memory_examples() {
     let (_, sim, _) = certificates();
     let n = prove_all("lower-sim-memory", &sim, &no_confirm);
-    assert_eq!(n, MEMORY_EXAMPLES);
+    assert_eq!(n, MEMORY_PROCEDURES);
 }
 
 /// The source `src` lowered: its core terms and its R-MIR.
@@ -419,4 +419,44 @@ fn the_checkers_inverse_of_a_burn_is_an_error() {
     let p = recant_syntax::parse("a\n\nprocedure main\n  burn a\n").expect("parses");
     let e = recant_smt::lift_cfg::inv(&p.procs[0].body).expect_err("a burn has no inverse");
     assert!(e.contains("SHorizon"), "{e}");
+}
+
+/// The runs and blocks whose premise is the weaker one (they must stop,
+/// with a park or horizon stop) are exactly the ones a program makes stop:
+/// `park_cross.rc`'s runs both ways (a wake after a park in the other
+/// mode), `park_stops.rc`'s runs both ways (`parkz b; a += b` reads the
+/// parked b or stops at the zero check; its inverse `a -= b; wakez b`
+/// reads b, so b is live at the wake), and `burn.rc`'s `unburn` block.
+/// Every other run and block must be able to end, so an encoding that
+/// made every memory access stop fails a premise.
+#[test]
+fn only_the_runs_that_must_stop_have_the_weaker_premise() {
+    let (a, b, _) = certificates();
+    let mut weak = Vec::new();
+    for c in a.iter().chain(&b) {
+        let named = c
+            .query
+            .lines()
+            .find_map(|l| l.split_once("must stop: ").map(|(_, w)| w.to_string()));
+        let strong = c.query.contains(":named each_run_can_end)")
+            || c.query.contains(":named each_block_can_run)");
+        assert_eq!(
+            named.is_none(),
+            strong,
+            "{}: the premise and its names",
+            c.name
+        );
+        if let Some(w) = named {
+            weak.push(format!("{:?} {}: {w}", c.claim, c.name));
+        }
+    }
+    println!("the weaker premise: {weak:?}");
+    let want = [
+        "Lower park_cross.rc main: Forward, Backward",
+        "Lower park_stops.rc main: Forward, Backward",
+        "LowerSim burn.rc main: b1",
+        "LowerSim park_cross.rc main: f0, b0",
+        "LowerSim park_stops.rc main: f0, b0",
+    ];
+    assert_eq!(weak, want);
 }

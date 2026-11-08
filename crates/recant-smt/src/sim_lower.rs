@@ -130,9 +130,10 @@ pub(crate) fn uses_machine(m: &Module) -> bool {
 /// The `lower-sim` certificate of `target`: its R-MIR in `c` against its
 /// core terms `terms`, with the lowering's labels.
 #[doc = lower_sim_claim!()]
-/// The premise, which must be `sat`, is that every R-MIR block can run (in
-/// a program with memory or park flags: run, or stop with a Core v0d stop,
-/// `crate::machine::possible`).
+/// The premise, which must be `sat`, is that each R-MIR block can run; a
+/// block that must stop (`crate::machine::must_stop`: a wake after a park
+/// in the other mode, an `unburn`) is asked only to stop with a park or
+/// horizon stop, and is named in the query.
 pub fn lower_sim(
     terms: &CoreTerms,
     c: &Checked,
@@ -190,7 +191,7 @@ pub fn lower_sim_with(
     let fwd = body(core, target)?;
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt lower certificate (simulation): {name}\nclaim: {}\nthe first check-sat (every block can run) must be sat, each other unsat",
+        "recant-smt lower certificate (simulation): {name}\nclaim: {}\nthe first check-sat (each block can run; a block that must stop, named below, stops with a park or horizon stop) must be sat, each other unsat",
         lower_sim_claim!()
     ));
     let size = uses_machine(m).then(|| s.declare("msize", Sort::Bv(32)));
@@ -200,6 +201,7 @@ pub fn lower_sim_with(
         runs: Vec::new(),
         claims: Vec::new(),
         size,
+        must: Vec::new(),
     };
     for (tag, rp, term) in [
         ("f", p.clone(), fwd.clone()),
@@ -217,8 +219,15 @@ pub fn lower_sim_with(
             )?;
         }
     }
+    let premise = match q.must.is_empty() {
+        true => "each_block_can_run",
+        false => {
+            s.comment(&format!("blocks that must stop: {}", q.must.join(", ")));
+            "each_block_can_run_or_stops_as_it_must"
+        }
+    };
     let mut premises = s.clone();
-    premises.assert_named("every_block_can_run", &and(&q.runs));
+    premises.assert_named(premise, &and(&q.runs));
     Ok(Certificate {
         lemmas: Vec::new(),
         claim: Claim::LowerSim,
@@ -237,6 +246,8 @@ struct Query {
     claims: Vec<String>,
     /// `msize`, in a program with memory and park flags.
     size: Option<String>,
+    /// The blocks that must stop (their tags).
+    must: Vec<String>,
 }
 
 /// A `Bool`: `true` or `false`.
@@ -391,9 +402,12 @@ impl Query {
             app("=>", &[&not(&stop_r), &and(&same)]),
         ]);
         self.claims.push(claim);
-        self.runs.push(match self.size {
-            Some(_) => machine::possible(&not(&stop_r), &why_r),
-            None => not(&stop_r),
+        self.runs.push(match machine::must_stop(&events_r) {
+            true => {
+                self.must.push(tag.to_string());
+                machine::stops_as_it_must(&why_r)
+            }
+            false => not(&stop_r),
         });
         Ok(())
     }

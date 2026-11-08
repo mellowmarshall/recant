@@ -85,6 +85,9 @@ fn reads(e: &Expr) -> Vec<Value> {
 /// The candidate that makes `choice` of update `at` of block `k` of
 /// `place` in `m`; `None` when it is not an update, or the new operand
 /// reads the update's target.
+/// Not guarded against park flags: it makes what it is asked for, and
+/// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
+/// refuse a module that parks.
 pub fn rewrite(
     m: &Module,
     place: Place,

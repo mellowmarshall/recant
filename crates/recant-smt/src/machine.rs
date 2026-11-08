@@ -104,15 +104,33 @@ pub fn live() -> String {
 /// A `Bool`: the flag `p` is parked (`false` for the live literal, so a
 /// run with no park flags makes no terms).
 pub fn parked(p: &str) -> String {
-    match p == live() {
-        true => "false".to_string(),
-        false => not(&eq(p, &live())),
+    match (p == live(), is_lit(p)) {
+        (true, _) => "false".to_string(),
+        (false, true) => "true".to_string(),
+        (false, false) => not(&eq(p, &live())),
     }
+}
+
+/// A `Bool`: the flag `p` is not `want` (a literal), folded when `p` is a
+/// literal too, so a wake after a park in the other mode is a certain stop.
+pub fn not_flag(p: &str, want: &str) -> String {
+    match is_lit(p) {
+        true => (p != want).to_string(),
+        false => not(&eq(p, want)),
+    }
+}
+
+/// Is `t` a bit-vector literal?
+fn is_lit(t: &str) -> bool {
+    t.starts_with("(_ bv")
 }
 
 /// The disjunction of `ts`, leaving out each `false` (so a run with no
 /// park flags makes no terms).
 pub fn any(ts: &[String]) -> String {
+    if ts.iter().any(|t| t == "true") {
+        return "true".to_string();
+    }
     or(&ts
         .iter()
         .filter(|t| *t != "false")
@@ -129,19 +147,30 @@ pub struct Mem {
     pub size: String,
 }
 
-/// A `Bool` for a certificate's premise: the run ends (`ok`), or stops with
-/// a Core v0d stop (`SMem`, `SParked`, `SNull` or `SHorizon`, code `code`),
-/// which a program may make certain (`parkz b; wake b` always stops, and the
-/// inverse of a burn always does). A run that can only stop with `SAssert`
-/// or `SFuel` fails it.
-pub fn possible(ok: &str, code: &str) -> String {
-    let mut ways = vec![ok.to_string()];
-    ways.extend(
-        [Code::Mem, Code::Parked, Code::Null, Code::Horizon]
-            .iter()
-            .map(|c| eq(code, &c.lit())),
-    );
-    or(&ways)
+/// The park and horizon stops a program can make certain without the
+/// solver: a wake after a park in the other mode, an `unburn`.
+const CERTAIN: [Code; 3] = [Code::Parked, Code::Null, Code::Horizon];
+
+/// Must a run with these (guarded) stop events stop? It must when one of
+/// them holds on every path to it (its condition is the literal `true`)
+/// with a park or horizon code. A certificate's premise asks such a run
+/// only to stop that way ([`stops_as_it_must`]); every other run must be
+/// able to end. An address is never certainly out of memory here: an
+/// `SMem` event never counts.
+pub fn must_stop(events: &[Event]) -> bool {
+    let certain: Vec<String> = CERTAIN.iter().map(|c| c.lit()).collect();
+    events
+        .iter()
+        .any(|(c, k)| c == "true" && certain.contains(k))
+}
+
+/// The premise of a run that [`must_stop`]: it stops with a park or
+/// horizon code (`code`, its stop code).
+pub fn stops_as_it_must(code: &str) -> String {
+    or(&CERTAIN
+        .iter()
+        .map(|c| eq(code, &c.lit()))
+        .collect::<Vec<_>>())
 }
 
 /// A stop event: the `Bool` that the run stops at it, and the code term.

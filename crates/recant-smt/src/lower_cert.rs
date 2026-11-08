@@ -31,9 +31,10 @@ macro_rules! lower_claim {
 /// The `lower` certificate of `target`: its R-MIR in `c` against its core
 /// terms `terms`.
 #[doc = lower_claim!()]
-/// The premise, which must be `sat`, is that both R-MIR runs can end (in a
-/// program with memory or park flags: end, or stop with a Core v0d stop,
-/// `crate::machine::possible`).
+/// The premise, which must be `sat`, is that each R-MIR run can end; a run
+/// that must stop (`crate::machine::must_stop`: a wake after a park in the
+/// other mode, an `unburn`, on every path) is asked only to stop with a
+/// park or horizon stop, and is named in the query.
 /// A procedure with a loop or a recursive call (in it or a callee) is
 /// refused (`lower-sim` covers it).
 pub fn lower(
@@ -46,10 +47,11 @@ pub fn lower(
     let fwd = body(&core, target)?;
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt lower certificate: {name}\nclaim: {}\nthe first check-sat (both runs can end) must be sat, the second unsat",
+        "recant-smt lower certificate: {name}\nclaim: {}\nthe first check-sat (each run can end; a run that must stop, named below, stops with a park or horizon stop) must be sat, the second unsat",
         lower_claim!()
     ));
     let (mut claims, mut ends, mut inputs) = (Vec::new(), Vec::new(), Vec::new());
+    let mut must = Vec::new();
     for (tag, dir, term) in [
         ("x", Dir::Forward, fwd.clone()),
         ("y", Dir::Backward, inv(fwd)),
@@ -114,13 +116,23 @@ pub fn lower(
         }
         same.push(app("=>", &[&r.ok, &and(&stores)]));
         claims.push(and(&same));
-        ends.push(match uses_machine(c.module()) {
-            true => machine::possible(&r.ok, &r.stop),
+        ends.push(match r.must_stop {
+            true => {
+                must.push(format!("{dir:?}"));
+                machine::stops_as_it_must(&r.stop)
+            }
             false => r.ok,
         });
     }
+    let premise = match must.is_empty() {
+        true => "each_run_can_end",
+        false => {
+            s.comment(&format!("runs that must stop: {}", must.join(", ")));
+            "each_run_can_end_or_stops_as_it_must"
+        }
+    };
     let mut premises = s.clone();
-    premises.assert_named("both_runs_can_end", &and(&ends));
+    premises.assert_named(premise, &and(&ends));
     s.assert_named("lower_differs", &not(&and(&claims)));
     Ok(Certificate {
         lemmas: Vec::new(),

@@ -1,8 +1,8 @@
 //! SMT-LIB2 text: a [`Script`] of declarations, definitions and
-//! assertions in the logic `QF_BV` (`QF_ABV` with a data memory), and the bit-vector terms the encoders
-//! build. A term is its SMT-LIB2 text; every definition gets a fresh name,
-//! so a query grows linearly with the program however often a value is
-//! read.
+//! assertions in the logic `QF_BV` (`QF_ABV` with a data memory), and the
+//! bit-vector terms the encoders build. A term is its SMT-LIB2 text;
+//! every definition gets a fresh name, so a query grows linearly with the
+//! program however often a value is read.
 //!
 //! **Products.** Every multiplication is `(mulW a b)`, a function each
 //! script defines as `bvmul` ([`MUL_WIDTHS`]). [`abstract_products`]

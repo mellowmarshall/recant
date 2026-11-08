@@ -17,8 +17,8 @@ it).
 | `smtlib` | SMT-LIB2 text: scripts and bit-vector terms (`QF_BV`) |
 | `rmir`, `rmir_word` | The encoding of loop-free R-MIR, calls inlined; its words and operators |
 | `rmir_segment` | A segment of a procedure up to cut labels, for `lift-sim` |
-| `rmir_state` | R-MIR's park flags and data memory: what each memory and flag instruction does to them, and the parked reads (#323) |
-| `machine` | The names both sides state a claim in: stop codes, park flags, the data memory (an SMT array and `msize`) |
+| `rmir_state` | R-MIR's park flags and data memory: each memory and flag instruction (#323) |
+| `machine` | The names of both sides' claims: stop codes, park flags, memory, `msize` |
 | `rmir_block` | One R-MIR block, its calls given by a strategy (the simulation certificates) |
 | `llvm_ir`, `llvm_line`, `llvm_panic` | A reader of rustc's scalar LLVM IR, apart from the lifter's (guarded panics: `llvm_panic`) |
 | `llvm_bv`, `llvm_ops` | The meaning of that IR's values, poison and undefined behaviour included |
@@ -42,7 +42,7 @@ it).
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
 | `core_word` | The core terms' words in QF_BV, from core.bend |
 | `core_exec`, `core_seg` | core.bend's `exec` in QF_BV (fuel, budget and stops); a term cut at its `if`s and loops, one segment |
-| `core_state` | core.bend's park flags and data memory: `SUpd`, `SExch`, `SMxor`, `SPark`, `SWake`, `SBurn`, `SUnburn` and the `flive` checks (#323) |
+| `core_state` | core.bend's park flags and data memory: the straight-line statements (#323) |
 | `lower_cert`, `sim_lower`, `sim_lower_calls` | The `lower` certificates: loop-free procedures whole, every procedure by simulation; its call sites |
 | `lower_pairing` | The labels the lowering states for each `if` and loop, and the check the fuel argument needs |
 | `rewrite_cert` | The `rewrite` certificate: a rewritten block against the block it replaces |
@@ -857,10 +857,25 @@ events in run order (`machine::first`).
   memory; a call's outcome (ends, stop code, end store) is a function of
   its whole store on both sides.
 - **The premise** (a separate `sat` check, not an assumption of the claim):
-  in a program with memory or park flags, each run or block can end *or
-  stop with a Core v0d stop* (`machine::possible`), since a program may make
-  such a stop certain (`parkz b; wake b`, an `unburn` block). Words-alone
-  programs keep "can end".
+  each run or block can end (`each_run_can_end`, `each_block_can_run`).
+  A run or block that *must* stop is asked only to stop with a park or
+  horizon stop, and the query names it (a `must stop:` comment line; the
+  premise is then `..._or_stops_as_it_must`). Must stop is found without
+  the solver (`machine::must_stop`): an event with a park or horizon code
+  whose condition folds to `true` on every path. Folding needs two rules
+  of `rmir_state`: a flag check of a literal flag is decided (a wake
+  after a park in the other mode), and past a read every value it reads is
+  live (a later event counts only when the read did not stop). An address
+  is never certainly out of memory: an encoding that made every access
+  stop with `SMem` fails the premise. On the examples, exactly these must
+  stop: `park_cross.rc` both ways, `park_stops.rc` both ways (`parkz b;
+  a += b`; its inverse reads b before `wakez b`), and `burn.rc`'s `unburn`
+  block (test `only_the_runs_that_must_stop_have_the_weaker_premise`).
+- **Calls carry the store.** `call_memory.rc` (a callee's EXCH, read by
+  its caller) and `call_park.rc` (flags parked across a call, woken after
+  it) check that a callee gives its memory and flags back to its caller,
+  in the whole-run encoding (`lower`) and in the call summaries
+  (`lower-sim`).
 - **Arrays, not a word list.** The memory is an SMT array (`QF_ABV`), so a
   claim covers every `msize` below 2^32; a bounded word list would fix one
   size. Measured (fresh cache, this pin): the memory examples' `lower`
@@ -871,7 +886,7 @@ events in run order (`machine::first`).
 - **Checked against the interpreter** (test `lower_memory`): the core
   reading with the whole state gives each memory example's stated result
   and agrees with `interp::run_state`, park flags and memory included,
-  forward and backward, on 152 runs (each run line's start and end, and
+  forward and backward, on 212 runs (each run line's start and end, and
   the start with each variable parked in each mode); ends, `SMem`,
   `SParked`, `SNull` and `SHorizon` all occur.
 - **Near misses refused** (each refuted by both certificates where `lower`

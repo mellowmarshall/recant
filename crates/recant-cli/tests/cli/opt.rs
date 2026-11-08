@@ -55,20 +55,30 @@ fn without_the_solver_opt_keeps_a_read_of_a_parked_value() {
     }
 }
 
-/// Each pass's own entry points give a module that parks back as it is,
-/// not only the pipeline's (#319 re-review): neither models park flags.
+/// Each pass's optimizers (`optimize`, `optimize_with`, `optimize_checked`)
+/// give a module that parks back as it is, not only the pipeline (#319
+/// re-review): neither pass models park flags. Each program is one the pass
+/// rewrites without its guard: the e-graph drops `a += b ^ b`, the linear
+/// pass rewrites the swap and the `+=` after it (one rewrite).
 #[test]
-fn each_pass_alone_keeps_a_read_of_a_parked_value() {
-    let src = "a b\nprocedure main\n  park b;\n  a += b ^ b;\n  wake b\n";
-    let m = lower(&recant_syntax::parse(src).expect("parses")).expect("checks");
+fn each_pass_alone_keeps_a_module_that_parks() {
+    let read = |src: &str| lower(&recant_syntax::parse(src).expect("parses")).expect("checks");
+    let m = read("a b\nprocedure main\n  park b;\n  a += b ^ b;\n  wake b\n");
     assert_eq!(recant_opt::updates::optimize(&m).0, m, "the e-graph pass");
-    assert_eq!(recant_opt::pass::optimize(&m).0, m, "the linear pass");
     let all = &mut |_: &_, _: &_| true;
     assert_eq!(recant_opt::updates::optimize_checked(&m, all).0, m);
+    assert_eq!(recant_opt::updates::optimize_with(&m, &mut |_, _| {}).0, m);
+    let m = read(concat!(
+        "a b c d\nprocedure main\n  park d;\n",
+        "  a ^= b;\n  b ^= a;\n  a ^= b;\n  c += a;\n  wake d\n"
+    ));
+    let (kept, log) = recant_opt::pass::optimize(&m);
+    assert_eq!((kept, log.len()), (m.clone(), 0), "the linear pass");
     assert_eq!(
         recant_opt::pass::optimize_checked(&m, &mut |_, _| true).0,
         m
     );
+    assert_eq!(recant_opt::pass::optimize_with(&m, &mut |_, _| {}).0, m);
 }
 
 #[test]

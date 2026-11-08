@@ -135,7 +135,7 @@ impl Store<'_> {
             Stmt::Wake(z, x) => {
                 let (h, p) = self.get(*x)?;
                 // wflag: parked in the same mode
-                let wrong = not(&eq(p, &machine::flag(Some(*z))));
+                let wrong = machine::not_flag(p, &machine::flag(Some(*z)));
                 Effect {
                     events: vec![parked(wrong), null(*z, h)],
                     set: Some((*x, h.clone(), machine::live())),

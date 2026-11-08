@@ -163,7 +163,7 @@ impl Blocks {
         words: &[String],
         parks: &[String],
     ) -> Result<Vec<Event>, EncodeError> {
-        let side = Side::machine(head.values(), parks, None);
+        let mut side = Side::machine(head.values(), parks, None);
         let mut events = Vec::new();
         if let Link::Fork(f) = head {
             events.push(side.check(&f.cond));

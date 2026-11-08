@@ -355,10 +355,13 @@ pub const EXAMPLE_PROCEDURES: usize = 28;
 pub const EXAMPLE_LOOPS: usize = 9;
 /// The run lines of the examples (`// run:`), with their stated results.
 pub const RUN_LINES: usize = 29;
-/// The examples of spec/lang/examples/memory (one procedure each, `main`).
-pub const MEMORY_EXAMPLES: usize = 7;
+/// The examples of spec/lang/examples/memory.
+pub const MEMORY_EXAMPLES: usize = 9;
+/// Their procedures (the tables and `main`s): `call_memory.rc` and
+/// `call_park.rc` have a `p` each.
+pub const MEMORY_PROCEDURES: usize = 11;
 /// Their run lines.
-pub const MEMORY_RUN_LINES: usize = 11;
+pub const MEMORY_RUN_LINES: usize = 15;
 /// Every function of the fixture that lifts (since #263 the whole quarter
 /// round `qr` and the workloads' `chacha20::quarter_round` itself, both
 /// returning four words through a return slot, are among them).

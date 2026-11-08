@@ -120,6 +120,9 @@ fn max_value(p: &Proc) -> u32 {
 /// The candidate of `method` that replaces region `r` of `place` in `m`
 /// by `steps`: their instructions define fresh values, and the rest of
 /// the block reads each slot's last value.
+/// Not guarded against park flags: it makes what it is asked for, and
+/// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
+/// refuse a module that parks.
 pub fn rewrite(m: &Module, place: Place, r: &Region, method: Method, steps: &[Step]) -> Candidate {
     let mut out = m.clone();
     let p = place.of_mut(&mut out);
@@ -150,6 +153,9 @@ pub fn rewrite(m: &Module, place: Place, r: &Region, method: Method, steps: &[St
 }
 
 /// The candidates for region `r` of `place` in `m`.
+/// Not guarded against park flags: it makes what it is asked for, and
+/// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
+/// refuse a module that parks.
 pub fn candidates(m: &Module, place: Place, r: &Region) -> Vec<Candidate> {
     let n = r.slots.len();
     let est: synth::Estimate = &cost::estimate;
@@ -164,6 +170,9 @@ pub fn candidates(m: &Module, place: Place, r: &Region) -> Vec<Candidate> {
 }
 
 /// Every region of `place` in `m`.
+/// Not guarded against park flags: it makes what it is asked for, and
+/// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
+/// refuse a module that parks.
 pub fn regions(m: &Module, place: Place) -> Vec<Region> {
     region::find(place.of(m), m.vars.len())
 }

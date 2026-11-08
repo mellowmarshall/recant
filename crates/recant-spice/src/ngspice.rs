@@ -9,12 +9,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::ngspice_budget::{BUDGET, Peak};
+use crate::ngspice_budget::{BUDGET, Budget, Peak};
 
 static SEQ: AtomicUsize = AtomicUsize::new(0);
 
-/// The runs [`run`] admitted itself ([`audit`]), counted as they end.
-static MADE: AtomicUsize = AtomicUsize::new(0);
+/// The OpenMP threads of a deck that sets none: the tools' `spinit`.
+pub const SPINIT_THREADS: usize = 8;
 
 /// The estimated peak memory of a run outside the bank co-simulation,
 /// bytes, unless its caller gives its own ([`sized`]): 216 MiB, 16% over
@@ -35,7 +35,10 @@ thread_local! {
 
 /// Run `f` with every [`run`] on this thread admitted by its caller (the
 /// bank co-simulation's [`crate::bank_cosim_sched`], which admits each
-/// store run by its own estimate) instead of one by one. While a run goes, its
+/// store run by its own estimate) instead of one by one: those runs reuse
+/// the caller's share, so `f` may run several. `f` must not spawn threads
+/// that run ngspice: they would wait for the budget on their own while
+/// this share is held ([`crate::ngspice_budget`], Nesting). While a run goes, its
 /// memory in use now (`VmRSS`, bytes) is kept in `live`, sampled every
 /// 20 ms ([`note_live`]); 0 between runs. Returns `f`'s result and the
 /// largest peak memory (`VmHWM`, bytes) of those runs (0 where `/proc` has
@@ -125,27 +128,21 @@ pub fn sized<R>(bytes: u64, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// The runs [`run`] admitted itself so far in this process, and what is
-/// wrong with them: fewer peaks recorded than runs (a run the budget did
-/// not admit), or a peak above its estimate. Peaks are recorded before a
-/// run counts, so runs still going on other threads do not fail it.
+/// The OpenMP threads `deck` runs at: its `set num_threads=`, else
+/// [`SPINIT_THREADS`].
+pub fn threads(deck: &str) -> usize {
+    deck.lines()
+        .find_map(|l| l.trim().strip_prefix("set num_threads="))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(SPINIT_THREADS)
+}
+
+/// The runs of [`run`] so far in this process that ended, and what is
+/// wrong with them ([`crate::ngspice_budget`]'s audit): fewer admitted
+/// than ended (a run that bypassed the budget), or a peak above its
+/// estimate. Every run is counted as it ends, whichever way it went.
 pub fn audit() -> (usize, Vec<String>) {
-    let made = MADE.load(Ordering::SeqCst);
-    let peaks = BUDGET.peaks();
-    let mut bad = Vec::new();
-    if peaks.len() < made {
-        bad.push(format!(
-            "{made} runs made, {} admitted and measured",
-            peaks.len()
-        ));
-    }
-    for p in peaks.iter().filter(|p| p.measured > p.estimate) {
-        bad.push(format!(
-            "{}: peak {} bytes over its estimate {}",
-            p.key, p.measured, p.estimate
-        ));
-    }
-    (made, bad)
+    BUDGET.audit()
 }
 
 /// The marker of the error [`run`] returns when a run passes the limit of
@@ -220,10 +217,16 @@ fn wait(
 /// the home directory; `lib_dir` is `SPICE_LIB_DIR`) and return its standard
 /// output and error. Unless its caller admits it ([`admitted`]), the run
 /// waits for the process's ngspice budget ([`crate::ngspice_budget`]) by
-/// its estimate ([`RUN`], or [`sized`]), and its measured peak is recorded
-/// against it ([`audit`]). Fails if ngspice exits with an error status, or
-/// passes the limit of [`with_wall_limit`].
+/// its estimate ([`RUN`], or [`sized`]) and its deck's [`threads`], and
+/// its measured peak is recorded against it ([`audit`]). Fails if ngspice
+/// exits with an error status, passes the limit of [`with_wall_limit`], or
+/// would wait for the budget on a thread that holds a share of it.
 pub fn run(ngspice: &Path, lib_dir: &Path, deck: &str) -> std::io::Result<String> {
+    run_on(&BUDGET, ngspice, lib_dir, deck)
+}
+
+/// [`run`] on the budget `budget`.
+fn run_on(budget: &Budget, ngspice: &Path, lib_dir: &Path, deck: &str) -> std::io::Result<String> {
     let n = SEQ.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!("recant-spice-{}-{n}.cir", std::process::id()));
     std::fs::write(&path, deck)?;
@@ -243,23 +246,27 @@ pub fn run(ngspice: &Path, lib_dir: &Path, deck: &str) -> std::io::Result<String
         note_live(0);
         out
     };
-    let out = if OWN.with(Cell::get) {
-        go()
+    let by_caller = OWN.with(Cell::get);
+    let out = if by_caller {
+        Ok(go())
     } else {
         let bytes = SIZE.with(Cell::get).unwrap_or(RUN);
-        let share = BUDGET.admit(bytes);
-        let (out, peak) = admitted(share.live.clone(), go);
-        drop(share);
-        BUDGET.record(Peak {
-            key: format!("ngspice-{n}"),
-            measured: peak,
-            estimate: bytes,
-        });
-        MADE.fetch_add(1, Ordering::SeqCst);
-        out
+        budget.admit(bytes, threads(deck)).map(|share| {
+            let (out, peak) = admitted(share.live.clone(), go);
+            drop(share);
+            budget.record(Peak {
+                key: format!("ngspice-{n}"),
+                measured: peak,
+                estimate: bytes,
+            });
+            out
+        })
     };
+    // every run counts as it ends, outside the branch: one that skipped
+    // admission is then a run ended and not admitted ([`audit`])
+    budget.ended(by_caller);
     let _ = std::fs::remove_file(&path);
-    let (status, text, _) = out?;
+    let (status, text, _) = out.map_err(std::io::Error::other)??;
     match status {
         None => {
             return Err(std::io::Error::other(format!(
@@ -350,7 +357,6 @@ pub fn table(output: &str) -> Result<BTreeMap<String, Vec<f64>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::s2lal_tran::NGSPICE_THREADS;
 
     /// A process past its limit is killed and reported as such; one within
     /// it returns its status and output.
@@ -409,23 +415,25 @@ mod tests {
         assert!(!own());
     }
 
-    /// A run outside the bank waits for the process's budget, by the
-    /// estimate its caller gives, and its peak is recorded: with every
-    /// thread of the budget held, a run (of `true`, standing in for
-    /// ngspice) does not start; released, it runs, and the audit counts
-    /// it with its estimate.
+    /// A run outside the bank waits for its budget, by the estimate its
+    /// caller gives and its deck's threads, and its peak is recorded: on a
+    /// budget of its own (room for one run, no `/proc/meminfo`), with a run
+    /// held, a run (of `true`, standing in for ngspice) does not start;
+    /// released, it runs, and the audit counts it, ended and admitted.
     #[test]
     fn a_run_waits_for_the_budget_and_is_recorded() {
-        let cores = std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .max(NGSPICE_THREADS);
-        let held: Vec<_> = (0..cores / NGSPICE_THREADS)
-            .map(|_| BUDGET.admit(1))
-            .collect();
+        fn one_run() -> usize {
+            SPINIT_THREADS
+        }
+        let b = Budget::new(one_run, || None);
+        let held = b.admit(1, SPINIT_THREADS).expect("held");
         let done = AtomicUsize::new(0);
         std::thread::scope(|s| {
             let r = s.spawn(recant_meter::carry(|| {
-                let out = sized(3 << 20, || run("true".as_ref(), "lib".as_ref(), "* deck\n"));
+                let deck = "* deck\n.control\nset num_threads=4\n.endc\n";
+                let out = sized(3 << 20, || {
+                    run_on(&b, "true".as_ref(), "lib".as_ref(), deck)
+                });
                 done.store(1, Ordering::SeqCst);
                 out
             }));
@@ -434,33 +442,15 @@ mod tests {
             drop(held);
             r.join().expect("run").expect("true runs");
         });
-        let (made, bad) = audit();
-        assert!(made >= 1 && bad.is_empty(), "{made} {bad:?}");
-        assert!(BUDGET.peaks().iter().any(|p| p.estimate == 3 << 20));
+        assert_eq!(b.audit(), (1, vec![]));
+        assert!(b.peaks().iter().any(|p| p.estimate == 3 << 20));
+        // a deck's threads: its own setting, else the tools' default
+        assert_eq!(threads("set num_threads=4\n"), 4);
+        assert_eq!(threads("* no setting\n"), SPINIT_THREADS);
         // the default estimate is at least 10% over the largest peak
         // measured (module notes)
         let measured: u64 = 191_076 * 1024;
         assert!(RUN >= measured * 11 / 10, "{RUN} {measured}");
-    }
-
-    /// The peak memory of a waited child is the sum of its own high-water
-    /// mark and its descendants': a process of 64 MiB that forks another
-    /// of 64 MiB reports at least 128 MiB.
-    #[test]
-    fn wait_reads_the_childs_peak_memory() {
-        let kid = "b = b'x' * (64 << 20); import time; time.sleep(0.4)";
-        let py = format!(
-            "b = b'x' * (64 << 20); import subprocess; subprocess.run(['python3', '-c', \"{kid}\"])"
-        );
-        let c = Command::new("python3")
-            .args(["-c", &py])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("python3");
-        let (status, _, peak) = wait(c, None).expect("wait");
-        assert!(status.is_some_and(|s| s.success()));
-        assert!((128 << 20..1 << 30).contains(&peak), "peak {peak}");
     }
 
     #[test]

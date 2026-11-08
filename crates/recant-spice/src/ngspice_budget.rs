@@ -12,14 +12,26 @@
 //! **The memory budget** ([`limit`]) is [`MEMORY`] of estimates, and at
 //! most [`RESERVE`] less than what the host has available
 //! (`/proc/meminfo`'s `MemAvailable`). A run larger than the budget runs
-//! alone. Each run holds [`crate::s2lal_tran::NGSPICE_THREADS`] of the
-//! host's threads. (The decks other than the transient ones run at the
-//! tools' `spinit` default of 8 threads; they are small DC and AC decks
-//! that keep few of them busy, so they are counted at the same 4.)
+//! alone. Each run holds as many of the host's threads as its deck runs:
+//! [`crate::s2lal_tran::NGSPICE_THREADS`] for the transient decks, the
+//! tools' `spinit` default of 8 for the others
+//! ([`crate::ngspice::threads`]). They are counted as they run, not run at
+//! 4: ngspice's OpenMP threads meet at every Newton iteration, so cores
+//! promised and not there slow every run far more than their share (#330),
+//! and those decks' text, and so their outputs, stay as they were.
+//!
+//! **Nesting.** A share is released only when its run ends, so a run must
+//! never wait for the budget while its own caller holds a share:
+//! - on the holder's thread, a nested [`crate::ngspice::run`] reuses the
+//!   holder's share ([`crate::ngspice::admitted`]);
+//! - a nested admission on that thread fails at once ([`Budget::admit`]);
+//! - a run on a thread spawned inside a share is admitted on its own and
+//!   can wait for that share forever: the threads carry no lineage to tell.
+//!   A store run ([`crate::bank_cosim_sched::Job`]) must not spawn threads
+//!   that run ngspice.
 
-use crate::s2lal_tran::NGSPICE_THREADS;
-use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 const MIB: u64 = 1 << 20;
@@ -75,6 +87,7 @@ impl Ledger {
 
 thread_local! {
     static LEDGER: RefCell<Option<Ledger>> = const { RefCell::new(None) };
+    static HOLDS: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Run `f` with every store run that a scheduler call on this thread
@@ -169,22 +182,24 @@ pub(crate) struct State {
     peaks: Vec<Peak>,
 }
 
-/// A budget: its shared state, and what it reads of the host (cores,
-/// available memory; passed in, so a test owns its budget).
+/// A budget: its shared state, what it reads of the host (cores,
+/// available memory; passed in, so a test owns its budget), and the runs
+/// of [`crate::ngspice::run`] that ended and that a caller admitted
+/// ([`Budget::audit`]).
 pub(crate) struct Budget {
     gate: Gate<State>,
     cores: fn() -> usize,
     available: fn() -> Option<u64>,
+    ended: AtomicUsize,
+    by_caller: AtomicUsize,
 }
 
 /// The process's budget.
 pub(crate) static BUDGET: Budget = Budget::new(host_cores, mem_available);
 
-/// The host's threads, at least one run's.
+/// The host's threads.
 fn host_cores() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .max(NGSPICE_THREADS)
+    std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
 /// `MemAvailable` of `/proc/meminfo`, bytes (`None` where there is none).
@@ -214,11 +229,11 @@ pub fn limit(now: u64, since: u64, live: u64) -> u64 {
         .min((now + live).saturating_sub(RESERVE))
 }
 
-/// Whether a run of estimated peak `bytes` may join `held` within the
-/// memory budget `budget` on a host of `cores`: nothing held, or both
-/// budgets kept.
-fn fits(held: Held, bytes: u64, cores: usize, budget: u64) -> bool {
-    held.threads == 0 || (held.bytes + bytes <= budget && held.threads + NGSPICE_THREADS <= cores)
+/// Whether a run of estimated peak `bytes` and `threads` may join `held`
+/// within the memory budget `budget` on a host of `cores`: nothing held,
+/// or both budgets kept.
+fn fits(held: Held, (bytes, threads): (u64, usize), cores: usize, budget: u64) -> bool {
+    held.threads == 0 || (held.bytes + bytes <= budget && held.threads + threads <= cores)
 }
 
 /// An admitted run's share of the budget and its memory in use now (kept
@@ -226,14 +241,16 @@ fn fits(held: Held, bytes: u64, cores: usize, budget: u64) -> bool {
 pub(crate) struct Share<'a> {
     budget: &'a Budget,
     bytes: u64,
+    threads: usize,
     pub(crate) live: Arc<AtomicU64>,
 }
 
 impl Drop for Share<'_> {
     fn drop(&mut self) {
+        HOLDS.with(|h| h.set(h.get() - 1));
         self.budget.gate.change(|s| {
             s.held.bytes -= self.bytes;
-            s.held.threads -= NGSPICE_THREADS;
+            s.held.threads -= self.threads;
             s.live.retain(|l| !Arc::ptr_eq(l, &self.live));
         });
     }
@@ -255,6 +272,8 @@ impl Budget {
             }),
             cores,
             available,
+            ended: AtomicUsize::new(0),
+            by_caller: AtomicUsize::new(0),
         }
     }
 
@@ -271,28 +290,80 @@ impl Budget {
         }
     }
 
-    /// Wait until a run of estimated peak `bytes` fits, and take its share.
-    pub(crate) fn admit(&self, bytes: u64) -> Share<'_> {
+    /// Wait until a run of estimated peak `bytes` and `threads` fits, and
+    /// take its share. Fails at once on a thread that holds a share
+    /// already: it could wait for its own share, which it releases only
+    /// after this run (module notes).
+    pub(crate) fn admit(&self, bytes: u64, threads: usize) -> Result<Share<'_>, String> {
+        if HOLDS.with(Cell::get) > 0 {
+            return Err(
+                "a nested ngspice run: this thread already holds a share of the \
+                        ngspice budget, which it cannot release while it waits; run it \
+                        through the holder's own share (ngspice::admitted)"
+                    .into(),
+            );
+        }
         let cores = (self.cores)();
         let live = self.gate.when(
-            |s| fits(s.held, bytes, cores, self.budget(s)),
+            |s| fits(s.held, (bytes, threads), cores, self.budget(s)),
             |_, _| {},
             |s| {
                 if s.held.threads == 0 {
                     s.since = (self.available)().unwrap_or(MEMORY + RESERVE);
                 }
                 s.held.bytes += bytes;
-                s.held.threads += NGSPICE_THREADS;
+                s.held.threads += threads;
                 let live = Arc::new(AtomicU64::new(0));
                 s.live.push(live.clone());
                 live
             },
         );
-        Share {
+        HOLDS.with(|h| h.set(h.get() + 1));
+        Ok(Share {
             budget: self,
             bytes,
+            threads,
             live,
+        })
+    }
+
+    /// Count a run of [`crate::ngspice::run`] that ended, and whether its
+    /// caller admitted it (`by_caller`). Every run counts, whichever way
+    /// it went, after its peak (if it admitted itself) is recorded.
+    pub(crate) fn ended(&self, by_caller: bool) {
+        if by_caller {
+            self.by_caller.fetch_add(1, Ordering::SeqCst);
         }
+        self.ended.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The runs of [`crate::ngspice::run`] that ended, and what is wrong
+    /// with them: fewer of them admitted (a peak recorded as `ngspice-<n>`,
+    /// or admitted by a caller) than ended, so a run that bypassed the
+    /// budget; or a peak above its estimate. A run is admitted before it
+    /// ends, and its end is read first, so runs going on other threads do
+    /// not fail it.
+    pub(crate) fn audit(&self) -> (usize, Vec<String>) {
+        let ended = self.ended.load(Ordering::SeqCst);
+        let by_caller = self.by_caller.load(Ordering::SeqCst);
+        let peaks = self.peaks();
+        let own = peaks
+            .iter()
+            .filter(|p| p.key.starts_with("ngspice-"))
+            .count();
+        let mut bad = Vec::new();
+        if own + by_caller < ended {
+            bad.push(format!(
+                "{ended} runs ended, {own} admitted by the budget and {by_caller} by their caller"
+            ));
+        }
+        for p in peaks.iter().filter(|p| p.measured > p.estimate) {
+            bad.push(format!(
+                "{}: peak {} bytes over its estimate {}",
+                p.key, p.measured, p.estimate
+            ));
+        }
+        (ended, bad)
     }
 
     /// Record the peak of a run made.
@@ -351,17 +422,40 @@ mod tests {
         assert_eq!(limit(0, 0, 0), 0);
     }
 
-    /// The admission rule: memory and threads both kept, or nothing held.
+    /// The admission rule: memory and threads both kept, or nothing held;
+    /// a run counts its own threads.
     #[test]
     fn admission_keeps_both_budgets() {
-        let t = NGSPICE_THREADS;
+        let t = 4;
         let held = |bytes, threads| Held { bytes, threads };
         let m = MEMORY;
-        assert!(fits(held(0, 0), 2 * m, 4 * t, m));
-        assert!(fits(held(m - MIB, t), MIB, 4 * t, m));
-        assert!(!fits(held(m - MIB, t), 2 * MIB, 4 * t, m));
-        assert!(!fits(held(MIB, t), MIB, 4 * t, MIB));
-        assert!(fits(held(MIB, 3 * t), MIB, 4 * t, m));
-        assert!(!fits(held(MIB, 4 * t), MIB, 4 * t, m));
+        assert!(fits(held(0, 0), (2 * m, t), 4 * t, m));
+        assert!(fits(held(m - MIB, t), (MIB, t), 4 * t, m));
+        assert!(!fits(held(m - MIB, t), (2 * MIB, t), 4 * t, m));
+        assert!(!fits(held(MIB, t), (MIB, t), 4 * t, MIB));
+        assert!(fits(held(MIB, 3 * t), (MIB, t), 4 * t, m));
+        assert!(!fits(held(MIB, 4 * t), (MIB, t), 4 * t, m));
+        assert!(!fits(held(MIB, 3 * t), (MIB, 2 * t), 4 * t, m));
+    }
+
+    /// A nested admission on a thread that holds a share fails at once,
+    /// with the reason, even where it would fit (so a full budget cannot
+    /// hang it on its own share); another thread is admitted meanwhile,
+    /// and the same thread once its share is released.
+    #[test]
+    fn a_nested_admission_fails_fast() {
+        fn two_runs() -> usize {
+            8
+        }
+        let b = Budget::new(two_runs, || None);
+        let outer = b.admit(MIB, 4).expect("first");
+        let err = b.admit(MIB, 4).map(|_| ()).unwrap_err();
+        assert!(err.contains("nested ngspice run"), "{err}");
+        std::thread::scope(|s| {
+            let other = s.spawn(recant_meter::carry(|| b.admit(MIB, 4).map(|_| ())));
+            other.join().expect("thread").expect("another thread");
+        });
+        drop(outer);
+        drop(b.admit(MIB, 4).expect("released"));
     }
 }

@@ -66,7 +66,9 @@ pub const COSIM_CYCLE: u64 = 97 * MIB / 2;
 pub const RAIL_CYCLE: u64 = 9 * MIB / 2;
 
 /// One run: its store key, its chain's checked units, the waveform
-/// columns the analysis reads, its estimated peak memory, the run.
+/// columns the analysis reads, its estimated peak memory, the run (on the
+/// thread that holds its share; it must not spawn threads that run
+/// ngspice, [`crate::ngspice_budget`]'s Nesting).
 pub(crate) struct Job<'a> {
     pub(crate) key: String,
     pub(crate) names: Vec<String>,
@@ -199,7 +201,9 @@ impl<'b> Sched<'b> {
             return Ok(hit);
         }
         let (made, peak) = {
-            let share = self.budget.admit(j.bytes);
+            // a transient deck's threads
+            let threads = crate::s2lal_tran::NGSPICE_THREADS;
+            let share = self.budget.admit(j.bytes, threads)?;
             if let Some(l) = ledger {
                 l.add(&j.key);
             }
@@ -207,12 +211,11 @@ impl<'b> Sched<'b> {
         };
         let (o, tab) = made?;
         // every run made, measured or not (0): a test can tell
-        let p = Peak {
+        self.budget.record(Peak {
             key: j.key.clone(),
             measured: peak,
             estimate: j.bytes,
-        };
-        self.budget.record(p);
+        });
         let bytes = wire::encode(&o, &tab, &j.cols)?;
         // the whole parsed waveform goes before the stored columns are read
         drop(tab);

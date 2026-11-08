@@ -16,9 +16,10 @@
 //!   moved around an access (`x ^= m[a]` as `XORI x, 5`, the guarded
 //!   `MXOR`, `XORI x, 5`), which the simulation's words refute.
 //! - **The state at an `SAssert` stop, words alone**: an edit that changes
-//!   b only on the path that stops at the join's come-from is refuted by
-//!   `backend-sim`'s words; the real program proves `backend-sim`. The
-//!   whole-run `backend` of words alone still proves the edit.
+//!   b only on the path that stops at the join's come-from (an `ADDI`
+//!   moved past it) is refuted by `backend-sim`'s words; the real program
+//!   proves `backend-sim`. The whole-run `backend` of words alone still
+//!   proves the edit.
 
 use crate::backend_memory::memory_programs;
 use crate::backend_memory_near::{changed, lines, outcome, refuted};
@@ -212,12 +213,15 @@ fn a_write_moved_around_an_access_is_refuted() {
 }
 
 /// A program of words alone, `if a == 0 then a += 1; b += 5 else b += 2
-/// fi a == 1; b += 1`, edited to add 3, 0 and 3 to b: every run that ends
-/// ends with the same b, but where the join's assertion is false (a = 1,
-/// the else arm) b at the stop is b, not b + 2. `backend-sim`'s words
-/// refute it, and the real program proves `backend-sim`. The whole-run
-/// `backend` of words alone still compares the stop code only, so it
-/// proves the edit (the README's #358 section: left, by its cost).
+/// fi a == 1; b += 1`, with the else arm's `ADDI b, 2` moved past the
+/// join's come-from (to the start of the join's head code) and the then
+/// arm's `ADDI b, 5` made `ADDI b, 3`: every segment reaches its cut with
+/// the same words, but where the join's assertion is false (a = 1, the
+/// else arm) b at the stop is b, not b + 2. `backend-sim`'s words refute
+/// it (the stop state alone differs), and the real program proves
+/// `backend-sim`. The whole-run `backend` of words alone still compares
+/// the stop code only, so it proves the edit (the README's #358 section:
+/// left, by its cost).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn an_assertion_stop_of_words_alone_holds_the_state_before_it() {
@@ -227,9 +231,19 @@ fn an_assertion_stop_of_words_alone_holds_the_state_before_it() {
     let p = compile(&c).expect("compiles");
     assert!(!p.uses_memory());
     let edit = |a: &str| {
-        let a = lines(a, "ADDI r2, 1", "ADDI r2, 3");
-        let a = lines(&a, "ADDI r2, 5", "ADDI r2, 3");
-        lines(&a, "ADDI r2, 2", "ADDI r2, 0")
+        let a = lines(a, "ADDI r2, 5", "ADDI r2, 3");
+        let mut ls: Vec<String> = a.lines().map(str::to_string).collect();
+        let at = ls
+            .iter()
+            .position(|l| l.trim() == "ADDI r2, 2")
+            .expect("the else arm");
+        let moved = ls.remove(at);
+        let head = ls
+            .iter()
+            .position(|l| l == "main_b3_h:")
+            .expect("the join's head");
+        ls.insert(head + 1, moved);
+        ls.join("\n") + "\n"
     };
     let near = changed(&p, &edit);
     assert_eq!(

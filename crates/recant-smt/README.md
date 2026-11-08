@@ -2207,10 +2207,12 @@ as `NEG d; ADD d, a; NEG d` (its words' lemma proves: the `TPark` comes
 after a write), `park c; a += b + c` without `XORI c, 0` (passes the
 structural check, refuted by `backend-sim` as effects: the stop's machine
 is the one the check found), and the words-alone program `if a == 0 then
-a += 1; b += 5 else b += 2 fi a == 1; b += 1` edited to add 3, 0 and 3
-to b, which differs only at the join's come-from trap (refuted by
-`backend-sim`'s words, which main proves; the whole-run `backend` still
-proves it).
+a += 1; b += 5 else b += 2 fi a == 1; b += 1` with the else arm's `ADDI
+b, 2` moved past the join's come-from and the then arm's `ADDI b, 5` made
+`ADDI b, 3`: every segment reaches its cut with the same words, and only
+the state at the come-from trap differs (refuted by `backend-sim`'s
+words; with the old stop-code-only claim it proves, and the whole-run
+`backend` still proves it).
 Refused by the structural check: an operand check of a variable the
 statement does not read, and `x ^= m[a]` with `XORI x, 5` around its
 guarded `MXOR` (the access must find x's own word; the words refute it).

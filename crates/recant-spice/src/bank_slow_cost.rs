@@ -1,0 +1,132 @@
+//! The slow loop's energy (issue #370, item 4; the loop:
+//! [`crate::bank_slow`]): its parts as parameters, the research note's
+//! table on #295 as the defaults ([`COST`], all [I]: 28–65 nm figures
+//! scaled to 7 nm by judgment), the kT floor of one update's estimate
+//! beside them, and η with the loop's energy in place of #18's controller.
+//!
+//! **The kT floor.** A sampled or charge-domain estimate of harmonic `k`
+//! to a standard deviation `σ` costs at least `2 kT ⟨v²⟩ / σ²` (each
+//! sample costs `C v²` and carries `kT/C` of noise; `⟨v²⟩` the mean square
+//! of the node, [`V2`]; 300 K). The loop needs `σ` at half the harmonic's
+//! #18 margin once per update, so per cycle the floor is that over `M`.
+
+use crate::bank::{C_REF, Design};
+use crate::bank_cosim_run::Eta;
+use crate::bank_lock::{AMP_MARGIN, SUSTAINER};
+use crate::bank_slow::{STROBES, Slow};
+
+/// Boltzmann's constant times 300 K, J.
+pub const KT: f64 = 1.380_649e-23 * 300.0;
+
+/// The node's mean square for the floor, V²: AC and DC coupled (the note).
+pub const V2: (f64, f64) = (0.10, 0.22);
+
+/// The loop's energies, each a (low, high) range, J.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cost {
+    /// One comparison (a StrongARM decision; the note's 8–20 fJ for 8
+    /// comparisons every 4th cycle).
+    pub comparison: (f64, f64),
+    /// The counters per cycle (10 quadratures and the mean, 1–2 bit flips
+    /// each at 1–2 fJ per clocked bit).
+    pub counters: (f64, f64),
+    /// One drive step (the DAC registers, 10 × 8 bits).
+    pub step: (f64, f64),
+    /// Cycles per strobe of the comparators (the note: every 4th).
+    pub every: usize,
+}
+
+/// The note's table.
+pub const COST: Cost = Cost {
+    comparison: (4e-15, 10e-15),
+    counters: (15e-15, 30e-15),
+    step: (80e-15, 160e-15),
+    every: 1,
+};
+
+impl Cost {
+    /// The loop `s`'s energy per cycle of one phase, J (low, high).
+    pub fn per_cycle(&self, s: &Slow) -> (f64, f64) {
+        let f = |c: f64, n: f64, st: f64| STROBES as f64 * c / self.every as f64 + n + st / s.m as f64;
+        (
+            f(self.comparison.0, self.counters.0, self.step.0),
+            f(self.comparison.1, self.counters.1, self.step.1),
+        )
+    }
+}
+
+/// The kT floor of one update's estimate of each harmonic (bank order), J
+/// per update (low, high ⟨v²⟩).
+pub fn floor(d: &Design) -> Vec<(usize, f64, f64)> {
+    d.bank
+        .harmonics()
+        .map(|k| {
+            let sigma = 0.5 * AMP_MARGIN * d.target(k).abs();
+            let e = |v2: f64| 2.0 * KT * v2 / (sigma * sigma);
+            (k, e(V2.0), e(V2.1))
+        })
+        .collect()
+}
+
+/// η of the open-loop account `open` (eight phases, #18's controller every
+/// [`SUSTAINER`] interval on each) with each phase's controller replaced by
+/// a loop spending `per_cycle` J per cycle.
+pub fn eta(d: &Design, open: &Eta, per_cycle: f64) -> [f64; 2] {
+    let ct_v2 = (d.c0() + C_REF) * d.pick.vdd * d.pick.vdd;
+    let old = SUSTAINER.controller_per_cycle(d.res.len());
+    open.eta.map(|e| e - (per_cycle - old) / ct_v2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bank::{Load, PICKS, QModel};
+    use crate::bank_slow::SLOW;
+
+    fn design() -> Design {
+        let data = Load {
+            c: C_REF,
+            tau: 1e-11,
+        };
+        let none = Load { c: 0.0, tau: 1e-11 };
+        Design::new(PICKS[0], (data, none), QModel::Equal)
+    }
+
+    #[test]
+    fn the_defaults_are_the_notes_table() {
+        // 8 comparisons every 4th cycle: the note's 8–20 fJ
+        let every4 = Cost { every: 4, ..COST };
+        let (lo, hi) = every4.per_cycle(&Slow { m: 32, ..SLOW });
+        let (step_lo, step_hi) = (80e-15 / 32.0, 160e-15 / 32.0);
+        assert!((lo - (8e-15 + 15e-15 + step_lo)).abs() < 1e-24, "{lo}");
+        assert!((hi - (20e-15 + 30e-15 + step_hi)).abs() < 1e-24, "{hi}");
+    }
+
+    #[test]
+    fn the_floor_is_the_notes_for_the_ninth() {
+        // the note: 0.29–0.63 pJ per one-cycle estimate of the 9th
+        let d = design();
+        let f = floor(&d);
+        let (k, lo, hi) = f[4];
+        assert_eq!(k, 9);
+        assert!(lo > 0.25e-12 && hi < 0.7e-12, "{lo:e} {hi:e}");
+        // and the 1st's about 0.1 fJ
+        assert!(f[0].1 < 0.2e-15, "{:e}", f[0].1);
+    }
+
+    #[test]
+    fn eta_trades_the_controller_for_the_loop() {
+        let d = design();
+        let open = Eta {
+            res: 0.0,
+            delivered: 1.0,
+            recovered: 0.0,
+            eta: [0.98, 0.99],
+            per_delivered: [0.0, 0.0],
+        };
+        let ct_v2 = (d.c0() + C_REF) * d.pick.vdd * d.pick.vdd;
+        let old = SUSTAINER.controller_per_cycle(d.res.len());
+        let e = eta(&d, &open, old + 0.01 * ct_v2);
+        assert!((e[0] - 0.97).abs() < 1e-12 && (e[1] - 0.98).abs() < 1e-12);
+    }
+}

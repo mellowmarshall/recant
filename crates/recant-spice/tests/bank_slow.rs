@@ -1,0 +1,141 @@
+//! The slow sign-LMS loop in ngspice (issue #370, items 3 and 4;
+//! src/bank_slow.rs, src/bank_slow_run.rs, src/bank_slow_cost.rs) at the
+//! 10 MHz #290 pick: #18's bank on φ3 with #18's R–C rail, against
+//! #295's 0.06% trim offset and #18's 143 and 286 ppm drifts, M = 32 and
+//! 128. Run with
+//! `cargo test --release -p recant-spice --test bank_slow -- --ignored --nocapture`.
+//! Each 16-cycle ngspice segment is stored as it ends ([`STORE`]).
+
+use recant_spice::asap7;
+use recant_spice::bank::Design;
+use recant_spice::bank_cosim as bc;
+use recant_spice::bank_cosim_jobs::Ctx;
+use recant_spice::bank_lock::WAVE_MARGIN;
+use recant_spice::bank_slow::{SLOW, Slow};
+use recant_spice::bank_slow_cost::{self as cost, COST};
+use recant_spice::bank_slow_run::{self as sr, CASES, Case, Cycle, Plant};
+use recant_spice::ngspice_budget as budget;
+
+/// The bench's store (shared with tests/bank_cosim.rs).
+const BENCH: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
+
+/// The segments' store.
+const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-slow");
+
+/// Cycles of every run.
+const CYCLES: usize = 1024;
+
+/// The window the settled error is judged on, cycles.
+const TAIL: usize = 256;
+
+/// The worst |amplitude| and |phase| error of each harmonic over `c`.
+fn worst(d: &Design, c: &[Cycle]) -> String {
+    let mut w: Vec<(usize, f64, f64)> = d.bank.harmonics().map(|k| (k, 0.0, 0.0)).collect();
+    for y in c {
+        for (n, (_, a, p)) in bc::errors(d, &y.v).into_iter().enumerate() {
+            w[n].1 = w[n].1.max(a.abs());
+            w[n].2 = w[n].2.max(p.abs());
+        }
+    }
+    let band = c.iter().map(|y| y.band).fold(0.0, f64::max);
+    let s: Vec<String> = w.iter().map(|x| format!("{}:{:.4}/{:.3}°", x.0, x.1, x.2)).collect();
+    format!("in-band wave {band:.5} (margin {WAVE_MARGIN}); {}", s.join(" "))
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn the_slow_loop_relocks_against_trim_offset_and_drift() {
+    let cx = Ctx::new(&asap7::tools_dir(), BENCH.as_ref(), 0).unwrap();
+    let d = &cx.design;
+    let p = Plant {
+        tools: cx.bench.tools(),
+        temp: cx.bench.setup.temp,
+        design: d,
+        timing: &cx.timing,
+        ph: bc::PHASE,
+        tau: cx.stage.tau,
+    };
+    let mut runs: Vec<(Case, Slow)> = Vec::new();
+    for m in [32, 128] {
+        for c in CASES {
+            runs.push((c, Slow { m, ..SLOW }));
+        }
+    }
+    // the comparators' offset at the top of its range, with and without
+    // chopping
+    for chop in [true, false] {
+        runs.push((CASES[0], Slow { offset: 5e-3, chop, ..SLOW }));
+    }
+    let ledger = budget::Ledger::default();
+    let done: Vec<_> = std::thread::scope(|s| {
+        let hs: Vec<_> = runs
+            .iter()
+            .enumerate()
+            .map(|(i, (c, sl))| {
+                let (p, ledger) = (&p, &ledger);
+                s.spawn(recant_meter::carry(move || {
+                    budget::recording(ledger, || sr::run(p, c, sl, (CYCLES, 0x370 + i as u64), STORE.as_ref()))
+                }))
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().expect("a loop run")).collect()
+    });
+    let mut fails = Vec::new();
+    for ((c, sl), r) in runs.iter().zip(done) {
+        let r = match r {
+            Ok(r) => r,
+            Err(e) => {
+                fails.push(format!("{}: {e}", c.name));
+                continue;
+            }
+        };
+        let cy = &r.cycles;
+        let out = cy.iter().filter(|y| !sr::locked(d, y)).count();
+        let relock = sr::relock(d, cy);
+        eprintln!(
+            "### {}, M {}, offset {} mV{}, noise {} mV ({} cycles, {} updates): out of #18's margins on {} cycles; locked from cycle {}",
+            c.name,
+            sl.m,
+            sl.offset * 1e3,
+            if sl.chop { " chopped" } else { "" },
+            sl.noise * 1e3,
+            cy.len(),
+            r.drives.len() - 1,
+            out,
+            relock.map_or("never (the last cycle is out)".into(), |n| n.to_string())
+        );
+        for (i, w) in cy.chunks(sl.m.max(64)).enumerate() {
+            eprintln!("    cycles {}–{}: {}", i * w.len(), (i + 1) * w.len() - 1, worst(d, w));
+        }
+        eprintln!("    last {TAIL} cycles: {}", worst(d, &cy[cy.len() - TAIL..]));
+        if cy.len() != CYCLES || cy.iter().any(|y| !y.band.is_finite()) {
+            fails.push(format!("{}: {} cycles", c.name, cy.len()));
+        }
+    }
+    // item 4: the loop's energy per phase and the kT floor per update
+    for m in [32, 128] {
+        let s = Slow { m, ..SLOW };
+        let (lo, hi) = COST.per_cycle(&s);
+        eprintln!(
+            "### energy, M {m} (per phase per cycle, [I]): comparisons 8 × {:.0}–{:.0} fJ, counters {:.0}–{:.0} fJ, drive step {:.0}–{:.0} fJ / {m}: {:.1}–{:.1} fJ",
+            COST.comparison.0 * 1e15,
+            COST.comparison.1 * 1e15,
+            COST.counters.0 * 1e15,
+            COST.counters.1 * 1e15,
+            COST.step.0 * 1e15,
+            COST.step.1 * 1e15,
+            lo * 1e15,
+            hi * 1e15
+        );
+        let f: Vec<String> = cost::floor(d)
+            .iter()
+            .map(|(k, a, b)| format!("k={k} {:.3}–{:.3} fJ per update, {:.3}–{:.3} fJ per cycle", a * 1e15, b * 1e15, a / m as f64 * 1e15, b / m as f64 * 1e15))
+            .collect();
+        eprintln!("    kT floor: {}", f.join("; "));
+    }
+    let (peaks, bad) = budget::check(&ledger);
+    let top = peaks.iter().map(|p| p.measured).max().unwrap_or(0);
+    eprintln!("    segments run {}, largest peak {:.0} MiB", peaks.len(), top as f64 / (1 << 20) as f64);
+    fails.extend(bad);
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}

@@ -118,23 +118,29 @@ fn the_stop_state_near_misses_of_334_are_refuted_by_the_whole_run_backend() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn code_moved_below_a_backward_stop_is_refuted_by_the_backward_backend() {
-    for (src, a, b, what) in [
+    let below_park = |a: &str| swapped(a, "PARK r2", "ADDI r1, 1");
+    // `a += 1` moved above the whole call sequence
+    let below_call = |a: &str| {
+        a.replace("main_b0_s1:\n    ADDI r1, 1\n", "main_b0_s1:\n")
+            .replace("main_b0:\n", "main_b0:\n    ADDI r1, 1\n")
+    };
+    let cases: [(&str, &dyn Fn(&str) -> String, &str); 2] = [
         (
             "a b\nprocedure main\n  park b;\n  a += 1",
-            "PARK r2",
-            "ADDI r1, 1",
+            &below_park,
             "below park b",
         ),
         (
             "a b\nprocedure f\n  park b\nprocedure main\n  call f;\n  a += 1",
-            "ADDI r31, p0_entry - main_c0",
-            "ADDI r1, 1",
+            &below_call,
             "below a call whose undoing stops",
         ),
-    ] {
+    ];
+    for (src, edit, what) in cases {
         let m = parsed(src);
         let c = wf::check(&m).expect("checked");
-        let (p, n) = moved(&c, a, b);
+        let p = compile(&c).expect("compiles");
+        let n = changed(&p, edit);
         real(&c, &p, what);
         let name = format!("near: {what}");
         let fwd = backend(&c, &n, &name).expect("built");

@@ -19,9 +19,10 @@ static MADE: AtomicUsize = AtomicUsize::new(0);
 /// The estimated peak memory of a run outside the bank co-simulation,
 /// bytes, unless its caller gives its own ([`sized`]): 216 MiB, 16% over
 /// the largest peak measured on MSIGaming (issue #330, 2026-11-08, every
-/// ngspice process's `VmHWM` polled every 50 ms): 186.6 MiB over the 141
-/// runs of `tests/s2lal.rs`, `tests/lal2.rs` and `tests/clockgen.rs`
-/// (s2lal 6.7–186.6 MiB, lal2 2.4–115.4 MiB, clockgen 14.0–69.0 MiB).
+/// ngspice process's `VmHWM` polled every 50 ms): 186.6 MiB over 221 runs
+/// of `tests/s2lal.rs`, `tests/lal2.rs` and `tests/clockgen.rs` on main and
+/// on this change (s2lal 0.9–186.6 MiB, lal2 2.4–115.4 MiB, clockgen
+/// 12.9–69.0 MiB).
 pub const RUN: u64 = 216 << 20;
 
 thread_local! {

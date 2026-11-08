@@ -12,10 +12,10 @@
 //!
 //! | run | cycles | peak before | peak | per cycle | estimate |
 //! |---|---|---|---|---|---|
-//! | block (both picks) | 17 | 253–254 MiB | 156.4–156.8 MiB | 9.22 MiB | 10.5 MiB |
-//! | one banked rail, open loop | 7 | 590 MiB | 330.0 MiB | 47.14 MiB | 53 MiB |
-//! | one banked rail, closed loop | 21 | 1777 MiB | 966.6–967.3 MiB | 46.06 MiB | 53 MiB |
-//! | eight banked rails, 10 MHz / 1 MHz | 7 | 782 / 777 MiB | 516.9 / 513.7–514.0 MiB | 73.85 MiB | 84.5 MiB |
+//! | block (both picks) | 17 | 253–254 MiB | 156.4–157.6 MiB | 9.27 MiB | 10.5 MiB |
+//! | one banked rail, open loop | 7 | 590 MiB | 330.0–331.4 MiB | 47.35 MiB | 53 MiB |
+//! | one banked rail, closed loop | 21 | 1777 MiB | 966.6–967.4 MiB | 46.07 MiB | 53 MiB |
+//! | eight banked rails, 10 MHz / 1 MHz | 7 | 782 / 777 MiB | 516.9–517.2 / 513.7–514.0 MiB | 73.89 MiB | 84.5 MiB |
 //!
 //! Each estimate is 11–16% over its measured peak. The real-tool bank
 //! tests measure every run they make
@@ -53,12 +53,12 @@ use std::path::Path;
 
 const MIB: u64 = 1 << 20;
 
-/// A block run's peak per simulated cycle, bytes (measured 9.22 MiB).
+/// A block run's peak per simulated cycle, bytes (measured 9.27 MiB).
 pub const BLOCK_CYCLE: u64 = 21 * MIB / 2;
 
 /// A co-simulation run's peak per simulated cycle, bytes, before its
-/// banked rails ([`RAIL_CYCLE`] each): one rail 53 MiB (measured 47.14 open
-/// loop, 46.06 closed loop), eight rails 84.5 MiB (measured 73.85).
+/// banked rails ([`RAIL_CYCLE`] each): one rail 53 MiB (measured 47.35 open
+/// loop, 46.07 closed loop), eight rails 84.5 MiB (measured 73.89).
 pub const COSIM_CYCLE: u64 = 97 * MIB / 2;
 
 /// A banked rail's share of a co-simulation run's peak per simulated
@@ -674,10 +674,10 @@ mod tests {
     fn the_estimates_cover_the_measured_peaks() {
         // measured peaks, KiB (module notes), with 10%
         let kib = |k: u64| k * 1024 * 11 / 10;
-        assert!(block_peak(17) >= kib(160_532));
-        assert!(cosim_peak(1, 7) >= kib(337_896));
-        assert!(cosim_peak(1, 21) >= kib(990_544));
-        assert!(cosim_peak(8, 7) >= kib(529_332));
+        assert!(block_peak(17) >= kib(161_376));
+        assert!(cosim_peak(1, 7) >= kib(339_372));
+        assert!(cosim_peak(1, 21) >= kib(990_640));
+        assert!(cosim_peak(8, 7) >= kib(529_628));
         // the five runs of tests/bank_loop.rs fit the memory at once
         assert!(3 * cosim_peak(1, 21) + 2 * cosim_peak(1, 7) <= MEMORY);
     }

@@ -32,7 +32,7 @@
 //! [`Checked`] modules.
 
 use crate::machine::{self, Code, Event, Mem};
-use crate::rmir_block::{Site, Snap, advance, reads, snap, touched};
+use crate::rmir_block::{Join, Site, Snap, advance, reads, snap, touched};
 use crate::rmir_state::Side;
 use crate::rmir_word::{Known, Words, truth};
 use crate::smtlib::{Script, Sort, and, app, ite, not};
@@ -183,9 +183,9 @@ fn run(
     (side, parks): (Side, Vec<String>),
 ) -> Result<Run, EncodeError> {
     let m = c.module();
-    let (p, stack) = match target {
-        Target::Main => (&m.main, vec![]),
-        Target::Proc(i) => (&m.procs[i], vec![i]),
+    let (p, stack, code) = match target {
+        Target::Main => (&m.main, vec![], None),
+        Target::Proc(i) => (&m.procs[i], vec![i], Some(i)),
     };
     if start.len() != m.vars.len() {
         return Err(EncodeError::Malformed {
@@ -205,7 +205,7 @@ fn run(
         parks,
         side,
     };
-    e.proc(p, dir, at)
+    e.proc((p, code), dir, at)
 }
 
 /// The encoder's state: the module, the script, the procedures being
@@ -229,12 +229,20 @@ pub(crate) struct Arrival {
 }
 
 impl Enc<'_> {
-    fn proc(&mut self, p: &Proc, dir: Dir, args: Arrival) -> Result<Run, EncodeError> {
+    /// The run of procedure `p` (`i` its index, `None` for `main`).
+    fn proc(
+        &mut self,
+        (p, i): (&Proc, Option<usize>),
+        dir: Dir,
+        args: Arrival,
+    ) -> Result<Run, EncodeError> {
         let p: Cow<Proc> = match dir {
             Dir::Forward => Cow::Borrowed(p),
             Dir::Backward => Cow::Owned(invert::proc(p)),
         };
-        Body::new(&p).run(self, args)
+        let mut b = Body::new(&p);
+        b.code = i.map(|i| (i, dir));
+        b.run(self, args)
     }
 
     fn word(&mut self, term: &str) -> String {
@@ -271,6 +279,9 @@ pub(crate) struct Body<'p> {
     pub(crate) sites: Vec<Site>,
     /// The fuel the callees need, at most.
     callee_fuel: u32,
+    /// The procedure and direction it runs (`None` for `main`, and in a
+    /// segment), for its assertion sites' joins ([`Join`]).
+    pub(crate) code: Option<(usize, Dir)>,
 }
 
 impl<'p> Body<'p> {
@@ -292,6 +303,7 @@ impl<'p> Body<'p> {
             stops: Vec::new(),
             sites: Vec::new(),
             callee_fuel: 0,
+            code: None,
         }
     }
 
@@ -396,7 +408,7 @@ impl<'p> Body<'p> {
             if let Link::Fork(f) = &block.tail {
                 let before = snap(&env, &side, &slots, &reads(&f.cond));
                 let ev = side.check(&f.cond);
-                self.stop(e, &guard, ev, Some(&before));
+                self.stop(e, &guard, ev, (Some(&before), None));
             }
             let parks = side.take(vals);
             let at = |guard: String| Arrival {
@@ -421,8 +433,15 @@ impl<'p> Body<'p> {
     }
 
     /// The stop event `ev` under `guard`, with the state `before` its
-    /// statement (`None`: a call, whose callee's sites stand for it).
-    fn stop(&mut self, e: &mut Enc, guard: &str, (c, code): Event, before: Option<&Snap>) {
+    /// statement (`None`: a call, whose callee's sites stand for it) and,
+    /// for a join's assertion, the join.
+    fn stop(
+        &mut self,
+        e: &mut Enc,
+        guard: &str,
+        (c, code): Event,
+        (before, join): (Option<&Snap>, Option<Join>),
+    ) {
         let g = match c.as_str() {
             "false" => return,
             // a certain stop holds wherever its block runs
@@ -434,6 +453,7 @@ impl<'p> Body<'p> {
                 when: g.clone(),
                 code: code.clone(),
                 before: b.clone(),
+                join,
             });
         }
         self.stops.push((g, code));
@@ -515,10 +535,15 @@ impl<'p> Body<'p> {
             // exactly after the true arm
             let before = snap(&env, &side, vals, &reads(&f.cond));
             let ev = side.check(&f.cond);
-            self.stop(e, &guard, ev, Some(&before));
+            self.stop(e, &guard, ev, (Some(&before), None));
             let c = truth(&self.words(&env, &e.known.flags).expr(&f.cond)?);
             let wrong = app("xor", &[&g0, &c]);
-            self.stop(e, &guard, (wrong, Code::Assert.lit()), Some(&before));
+            let join = Join {
+                proc: self.code,
+                labels: f.labels.to_vec(),
+            };
+            let at = (Some(&before), Some(join));
+            self.stop(e, &guard, (wrong, Code::Assert.lit()), at);
         }
         Ok((guard, env, side))
     }
@@ -577,11 +602,11 @@ impl<'p> Body<'p> {
                     },
                 };
                 e.stack.push(*proc);
-                let run = e.proc(callee, *dir, at);
+                let run = e.proc((callee, Some(*proc)), *dir, at);
                 e.stack.pop();
                 let run = run?;
                 self.callee_fuel = self.callee_fuel.max(run.fuel);
-                self.stop(e, guard, (not(&run.ok), run.stop), None);
+                self.stop(e, guard, (not(&run.ok), run.stop), (None, None));
                 self.sites.extend(run.sites.into_iter().map(|s| Site {
                     when: and(&[guard.to_string(), s.when]),
                     ..s
@@ -594,7 +619,7 @@ impl<'p> Body<'p> {
             }
             _ => {
                 for ev in side.instr(e.s, &mut e.known, &self.p.name, env, i)? {
-                    self.stop(e, guard, ev, Some(&before));
+                    self.stop(e, guard, ev, (Some(&before), None));
                 }
             }
         }

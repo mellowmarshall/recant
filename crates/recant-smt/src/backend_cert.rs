@@ -56,14 +56,14 @@ impl std::error::Error for BackendError {}
 /// park flags.
 macro_rules! backend_memory_claim {
     () => {
-        "For every store x and program memory m0 (its msize words), the PISA-T program run forward from the machine holding x in the variables' homes, m0 in data words 0 .. msize and every park flag live (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes, its end park flags in their home registers (every other flag live, and a variable in the frame live), its end memory in data words 0 .. msize and every other register and data word 0, when the R-MIR run (from x, m0, every flag live) ends; and when it stops, stops with the trap that stands for its stop: SAssert a TCome on a CBNZ on the condition register, SMem a TMem on a trap stub's EXCH (by position), SParked TPark, SNull TNull, SHorizon THorizon. There it holds the state before the R-MIR run's stopping statement (in a callee, the callee's statement): each variable's word and flag in its register; a variable in the frame its word (where the statement swaps it out, its frame word, or that word 0 and the word in a pool register); and the program's memory. No run reaches an access the encoding does not model."
+        "For every store x and program memory m0 (its msize words), the PISA-T program run forward from the machine holding x in the variables' homes, m0 in data words 0 .. msize and every park flag live (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes, its end park flags in their home registers (every other flag live, and a variable in the frame live), its end memory in data words 0 .. msize and every other register and data word 0, when the R-MIR run (from x, m0, every flag live) ends; and when it stops, stops with the trap that stands for its stop: SAssert a TCome on a CBNZ on the condition register, SMem a TMem on a trap stub's EXCH (by position), SParked TPark, SNull TNull, SHorizon THorizon. There it holds the state before the R-MIR run's stopping statement (in a callee, the callee's statement; for a join's false assertion, at that join's own come-from): each variable's word and flag in its register; a variable in the frame its word (where the statement swaps it out, its frame word, or that word 0 and the word in a pool register); and the program's memory. No run reaches an access the encoding does not model."
     };
 }
 
 /// The claim of [`backend_backward`].
 macro_rules! backend_backward_claim {
     () => {
-        "For every store x and program memory m0, the PISA-T program run backward from main's HALT (the index recant_backend::exec starts a backward run at) with x in the variables' homes, m0 in data words 0 .. msize and every flag live stops at the start (TPc before index 0) with BR 0, the R-MIR backward run's end store in the homes, its end flags in their home registers (every other flag live), its end memory in data words 0 .. msize and every other register and data word 0, when the R-MIR backward run of main (from x, m0, every flag live) ends; and when it stops, stops with the trap that stands for its stop: SAssert a TCome on a BNZ on the condition register, SMem a TMem on a trap stub's EXCH (by position), SParked TPark, SNull TNull, SHorizon THorizon. There it holds the state before the R-MIR backward run's stopping statement (in a callee, the callee's statement): each variable's word and flag in its register; a variable in the frame its word (where the statement swaps it out, its frame word, or that word 0 and the word in a pool register); and the program's memory. No run reaches an access the encoding does not model."
+        "For every store x and program memory m0, the PISA-T program run backward from main's HALT (the index recant_backend::exec starts a backward run at) with x in the variables' homes, m0 in data words 0 .. msize and every flag live stops at the start (TPc before index 0) with BR 0, the R-MIR backward run's end store in the homes, its end flags in their home registers (every other flag live), its end memory in data words 0 .. msize and every other register and data word 0, when the R-MIR backward run of main (from x, m0, every flag live) ends; and when it stops, stops with the trap that stands for its stop: SAssert a TCome on a BNZ on the condition register, SMem a TMem on a trap stub's EXCH (by position), SParked TPark, SNull TNull, SHorizon THorizon. There it holds the state before the R-MIR backward run's stopping statement (in a callee, the callee's statement; for a join's false assertion, at that join's own come-from): each variable's word and flag in its register; a variable in the frame its word (where the statement swaps it out, its frame word, or that word 0 and the word in a pool register); and the program's memory. No run reaches an access the encoding does not model."
     };
 }
 
@@ -78,7 +78,7 @@ macro_rules! backend_back_memory_claim {
 /// The claim of [`backend`].
 macro_rules! backend_claim {
     () => {
-        "For every store x, the PISA-T program run forward from the machine holding x in the variables' homes (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes and every other register and data word 0, when the R-MIR run ends; and stops with TCome on a CBNZ on the condition register (a false assertion) when the R-MIR run stops with SAssert."
+        "For every store x, the PISA-T program run forward from the machine holding x in the variables' homes (PC 0) stops at main's HALT with BR 0, the R-MIR forward run's end store in the variables' homes and every other register and data word 0, when the R-MIR run ends; and stops with TCome on a CBNZ on the condition register (a false assertion) when the R-MIR run stops with SAssert. Where its first stop is a join's false assertion (in a callee, the callee's join), the PISA-T run stops at that join's own come-from, holding each variable's word as it was before the join, in its home."
     };
 }
 
@@ -245,10 +245,13 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
             .map(|(h, v)| eq(&at_home(&m, h), v)),
     );
     ends.extend(clean(p, &m));
-    let claim = and(&[
+    let mut claim = vec![
         implies(&r.ok, &and(&ends)),
         implies(&not(&r.ok), &crate::smtlib::or(&asserts)),
-    ]);
+    ];
+    // the state at an `SAssert` stop, at its join's own come-from (#375)
+    claim.extend(at_sites(&mut w, p, (&stops, Dir::Forward), &r.sites)?);
+    let claim = and(&claim);
     let mut premises = s.clone();
     premises.assert_named("rmir_run_can_end", &r.ok);
     s.assert_named("backend_differs", &not(&claim));
@@ -496,7 +499,10 @@ fn at_sites(
             _ => and(&[none.clone(), site.when.clone()]),
         };
         let how = (stubs.as_slice(), cond(p), dir);
-        let holds = bm::stops_as(&homes, how, stops, &site.code, &site.before)?;
+        let join = site.join.as_ref().map(|j| bm::come_froms(p, j, dir));
+        let join = join.transpose()?;
+        let at = (site.code.as_str(), &site.before);
+        let holds = bm::stops_as(&homes, how, stops, at, join.as_deref())?;
         out.push(implies(&first, &holds));
         if k + 1 < sites.len() {
             none = w.s.define("n", Sort::Bool, &and(&[none, not(&site.when)]));

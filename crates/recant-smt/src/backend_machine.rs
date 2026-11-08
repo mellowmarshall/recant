@@ -24,10 +24,10 @@ use crate::machine::{self, Code};
 use crate::pisa::{Stop, Why};
 use crate::pisa_merge::Merged;
 use crate::pisa_state::Data;
-use crate::rmir_block::Snap;
+use crate::rmir_block::{Join, Snap};
 use crate::smtlib::{Script, Sort, and, eq, lit, or};
-use recant_backend::Compiled;
 use recant_backend::regs::Home;
+use recant_backend::{Compiled, Target};
 use recant_emu::isa::Reg;
 use recant_mir::ir::Dir;
 
@@ -192,18 +192,24 @@ pub fn at_stop(homes: &[Home], t: &Stop, snap: &Snap) -> Result<String, BackendE
 /// the condition register): for each core stop, the PISA-T run stops at
 /// one of the traps that stand for it ([`matches`]) with that state
 /// ([`at_stop`]).
+///
+/// `join`, for a join's assertion site: the indices of that join's own
+/// come-froms ([`come_froms`]); an `SAssert` is then a `TCome` at one of
+/// them only.
 pub fn stops_as(
     homes: &[Home],
     (stubs, cond, dir): (&[u32], u32, Dir),
     stops: &[Stop],
-    code: &str,
-    snap: &Snap,
+    (code, snap): (&str, &Snap),
+    join: Option<&[u32]>,
 ) -> Result<String, BackendError> {
     let mut each = Vec::new();
     for c in Code::ALL {
+        let own = |t: &&Stop| c != Code::Assert || join.is_none_or(|j| j.contains(&t.m.next(dir)));
         let holds = stops
             .iter()
             .filter(|t| matches(stubs, cond, t, dir, c))
+            .filter(own)
             .map(|t| Ok(and(&[t.guard.clone(), at_stop(homes, t, snap)?])))
             .collect::<Result<Vec<String>, BackendError>>()?;
         each.extend(match code.starts_with("(_ bv") {
@@ -216,4 +222,34 @@ pub fn stops_as(
         });
     }
     Ok(and(&each))
+}
+
+/// The indices of the come-froms that stand for the assertion of `join`
+/// in a run of `p` in direction `dir`: forward, the `CBNZ` at the landing
+/// of one of its labels; backward, the `BNZ` at the jump of one, in the
+/// code the forward run takes (a procedure the R-MIR run takes backward
+/// is the code of its other direction, run backward).
+pub fn come_froms(p: &Compiled, join: &Join, dir: Dir) -> Result<Vec<u32>, BackendError> {
+    let code = match join.proc {
+        None => Target::Main,
+        Some((i, d)) if dir == Dir::Forward => Target::Proc(i, d),
+        Some((i, d)) => Target::Proc(i, d.flip()),
+    };
+    let kind = match dir {
+        Dir::Forward => 't',
+        Dir::Backward => 's',
+    };
+    let at: Vec<u32> = join
+        .labels
+        .iter()
+        .filter_map(|l| p.program.labels.get(&code.link(kind, *l)).copied())
+        .collect();
+    match at.is_empty() {
+        true => Err(BackendError::Mismatch(format!(
+            "no come-from in {} for the join of labels {:?}",
+            code.prefix(),
+            join.labels
+        ))),
+        false => Ok(at),
+    }
 }

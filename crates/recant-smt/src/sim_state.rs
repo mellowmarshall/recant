@@ -140,7 +140,7 @@ impl Query<'_> {
         snap: &Snap,
     ) -> Result<String, BackendError> {
         let how = (self.stubs.as_slice(), self.cond, Dir::Forward);
-        bm::stops_as(&self.rel.homes, how, stops, code, snap)
+        bm::stops_as(&self.rel.homes, how, stops, (code, snap), None)
     }
 
     /// Where the R-MIR run `ran` of a block of `p` goes, with flags and

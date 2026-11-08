@@ -219,9 +219,9 @@ fn a_write_moved_around_an_access_is_refuted() {
 /// the same words, but where the join's assertion is false (a = 1, the
 /// else arm) b at the stop is b, not b + 2. `backend-sim`'s words refute
 /// it (the stop state alone differs), and the real program proves
-/// `backend-sim`. The whole-run `backend` of words alone still compares
-/// the stop code only, so it proves the edit (the README's #358 section:
-/// left, by its cost).
+/// `backend-sim`. The whole-run `backend` of words alone refutes it too
+/// (#375: the state at the join's own come-from), and proves the real
+/// program.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn an_assertion_stop_of_words_alone_holds_the_state_before_it() {
@@ -252,8 +252,47 @@ fn an_assertion_stop_of_words_alone_holds_the_state_before_it() {
     );
     let name = "near: b changed only on the stopping path";
     refuted(&backend_words(&c, &near, name).expect("built"));
-    let whole = recant_smt::backend_cert::backend(&c, &near, name).expect("built");
-    assert_eq!(outcome(&whole), Outcome::Proved);
+    let whole = |p| recant_smt::backend_cert::backend(&c, p, name).expect("built");
+    assert_eq!(outcome(&whole(&p)), Outcome::Proved);
+    refuted(&whole(&near));
+}
+
+/// Two joins whose assertions are false on the same runs, with the same
+/// state: `if a == 0 then b += 1 else skip fi b == 1`, then `if a == 0
+/// then skip else skip fi b == 1`. The near miss computes `a == 0` in place
+/// of the first join's `b == 1` (its arms' tails and its head), so the
+/// first join never stops, and the run stops at the second join's
+/// come-from where the R-MIR run stops at the first, with the same words.
+/// The whole-run `backend` pairs an assertion only with its own join's
+/// come-from (`rmir_block::Join`), so it refutes the edit; a claim that
+/// allowed any come-from would prove it. The real program proves.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_assertion_stops_at_its_own_join_s_come_from() {
+    let src = "a b\nprocedure main\n  if a == 0 then\n    b += 1\n  else\n    skip\n  fi b == 1;\n  if a == 0 then\n    skip\n  else\n    skip\n  fi b == 1";
+    let m = parsed(src);
+    let c = wf::check(&m).expect("checked");
+    let p = compile(&c).expect("compiles");
+    let first = ["main_b1_t:", "main_b2_t:", "main_b3_h:"];
+    let edit = |a: &str| {
+        let mut on = false;
+        let mut out = Vec::new();
+        for l in a.lines() {
+            if l.ends_with(':') {
+                on = first.contains(&l);
+            }
+            out.push(match (on, l.trim()) {
+                (true, "XOR r4, r2") => "    XOR r4, r1".to_string(),
+                (true, "XORI r4, 1") => "    XORI r4, 0".to_string(),
+                _ => l.to_string(),
+            });
+        }
+        out.join("\n") + "\n"
+    };
+    let near = changed(&p, &edit);
+    let whole = |p, name| recant_smt::backend_cert::backend(&c, p, name).expect("built");
+    assert_eq!(outcome(&whole(&p, src)), Outcome::Proved);
+    refuted(&whole(&near, "near: the first join's assertion as a == 0"));
 }
 
 /// `park a` lowered as `PARK r1; XORI r1, 0`: a line after the flag

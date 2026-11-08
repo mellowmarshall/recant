@@ -180,8 +180,8 @@ fn step(run: &mut Open, ins: &Instr, slot: &HashMap<Value, usize>, n: usize) -> 
     match ins {
         Instr::Update { op, src, e, .. } => {
             let s = slot[src];
-            let Some(f) =
-                linear::expr_under(e, n, &read, run.one_bit).and_then(|fe| linear::update(*op, &run.form(s, n), &fe))
+            let Some(f) = linear::expr_under(e, n, &read, run.one_bit)
+                .and_then(|fe| linear::update(*op, &run.form(s, n), &fe))
             else {
                 return false;
             };

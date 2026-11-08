@@ -300,7 +300,10 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
         best.pisa,
     );
     let v = proved(&l, name);
-    println!("lift certificate of the optimized {name}: proved, rlimit {}", v.rlimit);
+    println!(
+        "lift certificate of the optimized {name}: proved, rlimit {}",
+        v.rlimit
+    );
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
     let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");

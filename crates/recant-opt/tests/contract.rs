@@ -181,8 +181,13 @@ fn the_lifted_crc_step_is_one_region_under_the_contract() {
     let c = by_slots.expect("a candidate by slots");
     assert_eq!(c.code.len(), 1, "{:?}", c.code);
     let old = &m.main.blocks[0].body[..];
-    assert!(sample::agrees_under(&r.inputs, &r.outputs, old, &c.code, &c.ends, &r.zero));
-    let (a, b) = (wf::check(&m).expect("wf"), wf::check(&c.module).expect("wf"));
+    assert!(sample::agrees_under(
+        &r.inputs, &r.outputs, old, &c.code, &c.ends, &r.zero
+    ));
+    let (a, b) = (
+        wf::check(&m).expect("wf"),
+        wf::check(&c.module).expect("wf"),
+    );
     for [crc, w] in samples() {
         let mut start = vec![0; 10];
         (start[0], start[1]) = (crc, w & 0xff);
@@ -199,7 +204,10 @@ fn the_lifted_crc_step_is_one_region_under_the_contract() {
     // right under the contract only
     let mut start = vec![0; 10];
     (start[0], start[5]) = (2, 1);
-    let off = (run(&a, Dir::Forward, 1, 0, &start), run(&b, Dir::Forward, 1, 0, &start));
+    let off = (
+        run(&a, Dir::Forward, 1, 0, &start),
+        run(&b, Dir::Forward, 1, 0, &start),
+    );
     assert_ne!(off.0, off.1);
     // one bit step is cheaper as lifted: the acceptance rule keeps it
     // (eight steps are not: recant-core-model's crc32 Tier 2 test)
@@ -209,5 +217,8 @@ fn the_lifted_crc_step_is_one_region_under_the_contract() {
         .iter()
         .map(|r| (r.accepted, r.before.pisa, r.best.and_then(|b| b.1.pisa)))
         .collect();
-    assert!(matches!(kept[..], [(false, Some(x), Some(y))] if y > x), "{kept:?}");
+    assert!(
+        matches!(kept[..], [(false, Some(x), Some(y))] if y > x),
+        "{kept:?}"
+    );
 }

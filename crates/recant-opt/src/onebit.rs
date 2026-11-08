@@ -96,5 +96,7 @@ pub fn bin(op: BinOp, a: &Form, b: &Form) -> Option<Form> {
 
 /// `!a` (logical: 1 when `a` is 0, else 0) when `a` depends on one bit.
 pub fn not(a: &Form) -> Option<Form> {
-    of_one_bit(&[a], |w| eval(&Expr::Not(Box::new(Expr::Lit(w[0]))), &|_| None))
+    of_one_bit(&[a], |w| {
+        eval(&Expr::Not(Box::new(Expr::Lit(w[0]))), &|_| None)
+    })
 }

@@ -68,6 +68,9 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
     // refused signature is reported after the body's own refusals
     let mut mem = crate::memory::Reading::default();
     let params = r.signature(start + 1, lines[start], &mut mem);
+    if let Some(e) = mem.refusal() {
+        return Err(e);
+    }
     let mut rets: Option<Vec<u32>> = None;
     let mut panics: Vec<(String, String)> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
@@ -114,6 +117,14 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
             if blocks.is_empty() {
                 // no branch can guard the entry: every run panics
                 return Err(r.unsupported(line, format!("an unguarded call to `@{callee}`")));
+            }
+            if !b.stores.is_empty() {
+                // as a result write: a store must reach the return
+                return Err(r.unsupported(
+                    line,
+                    "a store into an array in a block that ends with no return (a panic block)"
+                        .into(),
+                ));
             }
             panics.push((b.label.clone(), callee));
             open = None;

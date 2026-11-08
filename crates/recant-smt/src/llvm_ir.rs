@@ -353,6 +353,11 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
                     "line {n}: {w} in a block that ends with no return (a panic block)"
                 ));
             }
+            if mem.storing() {
+                return Err(format!(
+                    "line {n}: a store into an array in a block that ends with no return (a panic block)"
+                ));
+            }
             cur = Some((label.trim_matches('"').to_string(), Vec::new(), Vec::new()));
             continue;
         }
@@ -412,6 +417,11 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
                 let f = called
                     .take()
                     .ok_or(format!("line {n}: `unreachable` after no `noreturn` call"))?;
+                if mem.storing() {
+                    return Err(format!(
+                        "line {n}: a store into an array in a block that ends with no return (a panic block)"
+                    ));
+                }
                 if blocks.is_empty() {
                     return Err(format!(
                         "line {n}: the entry block calls @{f}: every run panics"

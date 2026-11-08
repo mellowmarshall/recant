@@ -119,6 +119,8 @@ pub(crate) struct Reading {
     loads: Vec<(usize, u32, u32, String, usize)>,
     /// The words stored by the blocks that return, once one returned.
     stored: Option<Vec<(usize, u32)>>,
+    /// The first pointer parameter refused.
+    refused: Option<Error>,
 }
 
 impl Reading {
@@ -137,14 +139,23 @@ impl Reading {
             .and_then(|(_, b)| b.split_once(')'))
             .and_then(|(n, _)| n.parse::<u32>().ok());
         let (true, Some(bytes)) = (p.split_whitespace().any(|t| t == "noalias"), bytes) else {
-            return Err(r.unsupported(
+            // refused before the body is read (`Reading::refusal`): its
+            // accesses would read as no access at all
+            self.refused.get_or_insert(r.unsupported(
                 line,
                 format!("a pointer parameter `%{name}` that is not `noalias` and `dereferenceable` (an array no other pointer reaches)"),
             ));
+            return Ok(true);
         };
         self.ptrs.insert(name.clone(), (self.arrays.len(), 0));
         self.arrays.push((name, bytes, None));
         Ok(true)
+    }
+
+    /// The refusal of a pointer parameter, if one was refused: the reader
+    /// gives it before reading the body.
+    pub(crate) fn refusal(&mut self) -> Option<Error> {
+        self.refused.take()
     }
 
     /// The array and byte offset of pointer operand `p` (`ptr %q`), if it
@@ -172,7 +183,7 @@ impl Reading {
             return Err(r.unsupported(line, format!("accesses of two widths to `%{name}`")));
         }
         let size = w / 8;
-        if !off.is_multiple_of(size) || off + size > *bytes {
+        if !off.is_multiple_of(size) || off.checked_add(size).is_none_or(|end| end > *bytes) {
             return Err(r.unsupported(
                 line,
                 format!("an `i{w}` access at byte {off} of `%{name}` ({bytes} bytes): misaligned or past the array"),
@@ -219,7 +230,13 @@ impl Reading {
                         format!("a pointer into `%{}` at a run-time index or of type `{ty}` (`{}`)", self.arrays[a].0, ps[2]),
                     ));
                 };
-                self.ptrs.insert(name, (a, off + stride * k));
+                let Some(at) = stride.checked_mul(k).and_then(|d| off.checked_add(d)) else {
+                    return Err(r.unsupported(
+                        line,
+                        format!("a pointer into `%{}` at an offset of 2^32 bytes or more", self.arrays[a].0),
+                    ));
+                };
+                self.ptrs.insert(name, (a, at));
                 Ok(true)
             }
             "load" => {

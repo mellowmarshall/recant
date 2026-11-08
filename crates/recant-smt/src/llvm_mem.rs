@@ -138,7 +138,7 @@ impl Reader {
         if w < 8 || *had.get_or_insert(w) != w {
             return Err(format!("an `{ty}` access to `%{name}` of another width"));
         }
-        if !at.1.is_multiple_of(size) || at.1 + size > *bytes {
+        if !at.1.is_multiple_of(size) || at.1.checked_add(size).is_none_or(|e| e > *bytes) {
             return Err(format!(
                 "an `{ty}` access at byte {} of `%{name}` ({bytes} bytes)",
                 at.1
@@ -174,7 +174,14 @@ impl Reader {
                     .and_then(|k| k.trim().parse::<u32>().ok());
                 match (ps.len(), stride, k, name) {
                     (3, Some(s), Some(k), Some(n)) => {
-                        self.ptrs.insert(n.to_string(), (at.0, at.1 + s * k));
+                        let off =
+                            s.checked_mul(k)
+                                .and_then(|d| at.1.checked_add(d))
+                                .ok_or(format!(
+                                    "a pointer into array `{}` at 2^32 bytes or more",
+                                    ps[1]
+                                ))?;
+                        self.ptrs.insert(n.to_string(), (at.0, off));
                         Ok(true)
                     }
                     _ => Err(format!(

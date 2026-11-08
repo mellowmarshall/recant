@@ -38,6 +38,7 @@ mod lift_summary;
 mod long_calls;
 mod lower;
 mod lower_memory;
+mod mem_reader;
 mod optimized;
 mod pisa;
 mod proofs;

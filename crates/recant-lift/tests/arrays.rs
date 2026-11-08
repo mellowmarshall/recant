@@ -205,3 +205,85 @@ fn unbounded_or_unordered_accesses_are_refused() {
         "{c}"
     );
 }
+
+/// A function `@f` on the arrays `a` (8 bytes, written) and `b` (8
+/// bytes, read) and the word `y`, with the body `body` (hand-written, in
+/// rustc's form: the twins of recant-smt's `tests/certs/mem_reader.rs`).
+fn hand(body: &str) -> String {
+    format!(
+        "define void @f(ptr noalias noundef align 4 dereferenceable(8) %a, ptr noalias noundef readonly align 4 dereferenceable(8) %b, i32 noundef %y) {{\n{body}}}\n\ndeclare void @panic() noreturn\n"
+    )
+}
+
+fn hand_refused(ir: &str, want: &str) {
+    match recant_lift::lift(ir, "f") {
+        Err(Error::Unsupported { construct, .. }) => {
+            assert!(construct.contains(want), "{want:?} not in {construct:?}")
+        }
+        Err(e) => panic!("{want:?}: not an unsupported construct: {e}"),
+        Ok(_) => panic!("{want:?}: lifted"),
+    }
+}
+
+/// Each memory rule's near miss is refused by name: a load after its
+/// store, a word loaded twice, a store in a block that branches, a
+/// panic block's store (never carried into the return), two returns
+/// storing different words, a pointer that may alias (no `noalias`), an
+/// offset past 2^32 bytes, an access past the array.
+#[test]
+fn near_misses_of_the_memory_rules_are_refused() {
+    let gep = |v: &str, p: &str, k: u64| {
+        format!("  %{v} = getelementptr inbounds nuw i8, ptr %{p}, i64 {k}\n")
+    };
+    hand_refused(
+        &hand(
+            "start:\n  store i32 %y, ptr %a, align 4\n  %x = load i32, ptr %a, align 4\n  ret void\n",
+        ),
+        "a load of a word after its store",
+    );
+    hand_refused(
+        &hand(
+            "start:\n  %x = load i32, ptr %b, align 4\n  %z = load i32, ptr %b, align 4\n  store i32 %x, ptr %a, align 4\n  ret void\n",
+        ),
+        "a word loaded twice",
+    );
+    hand_refused(
+        &hand(
+            "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %t, label %done\nt:\n  store i32 %y, ptr %a, align 4\n  br label %done\ndone:\n  ret void\n",
+        ),
+        "a store outside the block that returns",
+    );
+    hand_refused(
+        &hand(&format!(
+            "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %bad, label %ok\nbad:\n{}  store i32 7, ptr %p, align 4\n  call void @panic()\n  unreachable\nok:\n  store i32 %y, ptr %a, align 4\n  ret void\n",
+            gep("p", "a", 4)
+        )),
+        "a store into an array in a block that ends with no return (a panic block)",
+    );
+    hand_refused(
+        &hand(&format!(
+            "start:\n  %c = icmp eq i32 %y, 0\n  br i1 %c, label %t, label %e\nt:\n  store i32 %y, ptr %a, align 4\n  ret void\ne:\n{}  store i32 %y, ptr %q, align 4\n  ret void\n",
+            gep("q", "a", 4)
+        )),
+        "two returns that store different words",
+    );
+    hand_refused(
+        "define void @f(ptr noundef align 4 dereferenceable(8) %a, ptr noundef align 4 dereferenceable(8) %b) {\nstart:\n  store i32 1, ptr %a, align 4\n  %x = load i32, ptr %b, align 4\n  ret void\n}\n",
+        "that is not `noalias` and `dereferenceable`",
+    );
+    hand_refused(
+        &hand(&format!(
+            "start:\n{}{}  %x = load i32, ptr %q, align 4\n  store i32 %x, ptr %a, align 4\n  ret void\n",
+            gep("p", "a", 4_294_967_292),
+            gep("q", "p", 8)
+        )),
+        "at an offset of 2^32 bytes or more",
+    );
+    hand_refused(
+        &hand(&format!(
+            "start:\n{}  %x = load i32, ptr %p, align 4\n  store i32 %x, ptr %a, align 4\n  ret void\n",
+            gep("p", "b", 8)
+        )),
+        "misaligned or past the array",
+    );
+}

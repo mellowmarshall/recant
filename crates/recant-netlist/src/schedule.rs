@@ -223,6 +223,7 @@ pub fn chain(net: &Netlist, s: &Schedule, waves: &[Vec<u32>]) -> Chain {
         extras: Vec::new(),
         cycles: waves.len() - 1,
         domain: String::new(),
+        balanced: false,
     }
 }
 

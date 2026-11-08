@@ -41,9 +41,16 @@ pub struct Block {
     pub rails: Vec<Vec<BlockCycle>>,
 }
 
-/// The block job of pattern `p`.
-pub(crate) fn block_job<'a>(b: &'a Bench, t: &'a Timing, w: &'a Wiring, p: Pattern) -> Job<'a> {
-    let chain = px::chain(&p.waves(BLOCK_WAVES));
+/// The block job of pattern `p` (`balanced`: the data-balanced cells,
+/// [`crate::lal2_chain::Chain::balanced`]).
+pub(crate) fn block_job<'a>(
+    b: &'a Bench,
+    t: &'a Timing,
+    w: &'a Wiring,
+    (p, balanced): (Pattern, bool),
+) -> Job<'a> {
+    let mut chain = px::chain(&p.waves(BLOCK_WAVES));
+    chain.balanced = balanced;
     let body = cr::deck(&chain, &b.setup.pair, t, Some(w));
     Job {
         key: wire::key("block", p.name(), &body),
@@ -96,7 +103,8 @@ pub(crate) fn cosim_job<'a>(
     tag: &str,
 ) -> Result<Job<'a>, String> {
     let (b, t, w, d) = (&cx.bench, &cx.timing, &cx.wiring, &cx.design);
-    let chain = px::chain(&p.waves(waves));
+    let mut chain = px::chain(&p.waves(waves));
+    chain.balanced = cx.balanced;
     let pair = &b.setup.pair;
     let decked: Vec<Rail> = rails
         .iter()
@@ -184,6 +192,8 @@ pub struct Ctx {
     pub stage: Stage,
     /// The bank.
     pub design: Design,
+    /// The block's cells data-balanced (issue #370).
+    pub balanced: bool,
 }
 
 impl Ctx {
@@ -205,7 +215,17 @@ impl Ctx {
             timing: bc::timing(&pk),
             stage,
             design,
+            balanced: false,
         })
+    }
+
+    /// The same runs with the data-balanced block
+    /// ([`crate::lal2_chain::Chain::balanced`]).
+    pub fn balanced(self) -> Ctx {
+        Ctx {
+            balanced: true,
+            ..self
+        }
     }
 
     /// Every pattern on the target wave, through the run store `dir`.
@@ -213,7 +233,7 @@ impl Ctx {
         let (b, t, w) = (&self.bench, &self.timing, &self.wiring);
         let jobs = Pattern::ALL
             .iter()
-            .map(|&p| block_job(b, t, w, p))
+            .map(|&p| block_job(b, t, w, (p, self.balanced)))
             .collect();
         Pattern::ALL
             .iter()

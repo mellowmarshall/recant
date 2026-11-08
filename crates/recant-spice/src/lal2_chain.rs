@@ -214,6 +214,11 @@ pub struct Chain {
     /// and any gated clock, sources in [`Chain::extras`]); empty: the 8
     /// clocks, the clamps and the gated clocks as named.
     pub domain: String,
+    /// Data-balanced cells (issue #370): every AND/OR and mux gate gets a
+    /// dummy of its own networks reading its inputs' other wires, so that
+    /// its clock charges the same internal nodes and channels whatever the
+    /// data ([`dummy`]).
+    pub balanced: bool,
 }
 
 /// The wire model of a chain: the stage output wire, the in-cell C at its
@@ -261,6 +266,27 @@ pub fn polarity(input: &str) -> (&str, bool) {
 pub fn control(input: &str, l: u8) -> Rails {
     let (s, inv) = polarity(input);
     Family::Lal2.control(s, l ^ u8::from(inv))
+}
+
+/// The dummy of a gate wire `l` with inputs `ins` and output base `base`
+/// (issue #370): the same network reading every input's complement (in
+/// 2LAL the other wire), driving its own output node `<base>b<l>h`, which
+/// nothing reads (its hold network and helper clamp keep it from
+/// floating). In every cycle the gate and its dummy see the input tuples
+/// `x` and `¬x`: the select and input T-gates that conduct, and the
+/// internal nodes they charge, are then the same in number for every `x`
+/// (the AND's `x`, the OR's `y`, the mux's branch nodes), and each input
+/// wire drives the same gates as its complement.
+pub fn dummy(ins: &[String], base: &str, l: u8) -> (Vec<String>, Rails) {
+    let flip = |x: &String| match x.strip_prefix('~') {
+        Some(y) => y.to_string(),
+        None => format!("~{x}"),
+    };
+    let out = Rails {
+        hat: wire(&format!("{base}b"), l),
+        cup: String::new(),
+    };
+    (ins.iter().map(flip).collect(), out)
 }
 
 /// The forward and reverse gates' output bases of stage `s`.
@@ -452,6 +478,11 @@ impl Chain {
                                     n.buffer_with(&clk, ph, &c, r);
                                 }
                                 None => op.build(&mut n, ph, ins, l, r),
+                            }
+                            if self.balanced && gated.is_none() && *op != Op::Buf {
+                                let base = if side == 0 { &f } else { &v };
+                                let (ins, out) = dummy(ins, base, l);
+                                op.build(&mut n, ph, &ins, l, &out);
                             }
                         }
                         n.enable(&Rails::clock(k + TICKS - 1), &rf, &q);

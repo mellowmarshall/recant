@@ -96,12 +96,12 @@ fn expr_of(s: &mut Stmt) -> &mut Expr {
 
 /// `0 - m` in `e` made `m - 1` (the low bits' mask for the high ones).
 fn low_mask(e: &mut Expr) {
-    if let ExprKind::Bin(BinOp::And, _, high) = &mut e.kind {
-        if let ExprKind::Bin(BinOp::Sub, z, m) = &mut high.kind {
-            std::mem::swap(z, m);
-            if let ExprKind::Lit(k) = &mut m.kind {
-                *k = 1;
-            }
+    if let ExprKind::Bin(BinOp::And, _, high) = &mut e.kind
+        && let ExprKind::Bin(BinOp::Sub, z, m) = &mut high.kind
+    {
+        std::mem::swap(z, m);
+        if let ExprKind::Lit(k) = &mut m.kind {
+            *k = 1;
         }
     }
 }

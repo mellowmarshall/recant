@@ -122,9 +122,14 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
     for i in &r.memory {
         cert.lemmas.push(lemma(crate::backend_rules_mem::lemma(i))?);
     }
+    // with memory or flags, each branch pair's lemma with park flags,
+    // which states its lemma too (#386); a call's link lemma is the same
     for pl in &r.flow_lemmas {
-        cert.lemmas
-            .push(lemma(crate::backend_rules::flow_lemma(pl))?);
+        let l = match p.uses_memory() {
+            false => crate::backend_rules::flow_lemma(pl),
+            true => crate::backend_rules::parked_flow_lemma(pl),
+        };
+        cert.lemmas.push(lemma(l)?);
     }
     Ok(cert)
 }
@@ -138,7 +143,7 @@ fn spanned(
     p: &Compiled,
     name: &str,
     mode: Mode,
-) -> Result<(crate::backend_struct::Report, (Certificate, usize)), BackendError> {
+) -> Result<(crate::backend_struct::Report, (Certificate, Fallbacks)), BackendError> {
     let r = match crate::backend_struct::check(c, p) {
         Ok(r) => r,
         Err(e) => return Err(BackendError::Mismatch(format!("structural check: {e}"))),
@@ -155,11 +160,33 @@ fn spanned(
     Ok((r, built))
 }
 
+/// What ran by the encoding in a certificate of [`fallbacks`] (sound):
+/// each count is how many times a path reached that place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fallbacks {
+    /// A span's start (backward: its end) whose span did not run as its
+    /// effect, so that its words ran.
+    pub spans: usize,
+    /// A branch pair's path start, BR 0 (backward: a path's end), whose
+    /// path did not run as its flow lemma says, so that its words ran.
+    pub paths: usize,
+}
+
+impl Fallbacks {
+    pub(crate) fn add(self, spans: usize, paths: usize) -> Fallbacks {
+        Fallbacks {
+            spans: self.spans + spans,
+            paths: self.paths + paths,
+        }
+    }
+}
+
 /// How many times a path of [`backend`] (with `back`, [`backend_back`])
-/// reached a span that did not run as its effect, its words running by
-/// the encoding instead (sound). Over the memory programs it is 0 both
-/// ways (#375).
-pub fn fallbacks(c: &Checked, p: &Compiled, back: bool) -> Result<usize, BackendError> {
+/// reached a span that did not run as its effect, or a branch pair's path
+/// that did not run as its lemma says, its words running by the encoding
+/// instead (sound). Over the memory programs both are 0 both ways (spans
+/// #375, paths #386).
+pub fn fallbacks(c: &Checked, p: &Compiled, back: bool) -> Result<Fallbacks, BackendError> {
     let mode = match back {
         false => Mode::Forward,
         true => Mode::Backward,
@@ -235,14 +262,7 @@ fn build(
     spans: &BTreeMap<u32, Span>,
     jumps: &Jumps,
     landings: &Landings,
-) -> Result<(Certificate, usize), BackendError> {
-    // with memory or flags, the branch pairs run by the encoding: their
-    // flow lemmas take every flag live (crate::sim_state)
-    let none = (Jumps::new(), Landings::new());
-    let (jumps, landings) = match p.uses_memory() {
-        true => (&none.0, &none.1),
-        false => (jumps, landings),
-    };
+) -> Result<(Certificate, Fallbacks), BackendError> {
     let (kind, claim, what) = match (mode, p.uses_memory()) {
         (Mode::Forward, false) => ("backend", Claim::BackendSim, backend_sim_claim!()),
         (Mode::Forward, true) => ("backend", Claim::BackendSim, backend_sim_memory_claim!()),
@@ -292,7 +312,7 @@ fn build(
         facts: Vec::new(),
         runs: Vec::new(),
         claims: Vec::new(),
-        fell_back: std::cell::Cell::new(0),
+        fell_back: std::cell::Cell::new(Fallbacks::default()),
     };
     let mut w = Words::new(&mut s);
     for ci in 0..rel.codes.len() {
@@ -359,8 +379,9 @@ pub(crate) struct Query<'r> {
     pub(crate) runs: Vec<String>,
     pub(crate) claims: Vec<String>,
     /// The span starts (backward: ends) reached whose span did not run
-    /// as its effect ([`fallbacks`]).
-    pub(crate) fell_back: std::cell::Cell<usize>,
+    /// as its effect, and the branch pairs' paths whose words ran
+    /// ([`fallbacks`]).
+    pub(crate) fell_back: std::cell::Cell<Fallbacks>,
 }
 
 impl Query<'_> {
@@ -498,6 +519,7 @@ impl Query<'_> {
             jumps: self.jumps,
             known: Known::default(),
             fell_back: 0,
+            paths_run: 0,
         };
         let mut m = self.rel.machine(at, &words, start);
         if let Some(e) = &st {
@@ -512,7 +534,8 @@ impl Query<'_> {
         )
         .map_err(BackendError::Pisa)?;
         let (made, known) = (hook.made, hook.known);
-        self.fell_back.set(self.fell_back.get() + hook.fell_back);
+        let fell = self.fell_back.get().add(hook.fell_back, hook.paths_run);
+        self.fell_back.set(fell);
         if body.is_none() {
             *body = ends
                 .cuts

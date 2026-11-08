@@ -171,11 +171,20 @@ fn case(m: &Mach, c: Option<Reg>, when: When) -> Cond {
     }
 }
 
+/// Is the condition register `c` of `m` live, as a literal? A path's
+/// lemma with park flags takes its condition register live (#386,
+/// [`crate::backend_rules::flow_lemma`]); with every flag live (words
+/// alone) it always is.
+fn live(m: &Mach, c: Option<Reg>) -> bool {
+    c.is_none_or(|c| m.park[c.index()] == crate::machine::live())
+}
+
 /// Forward: the outcomes of the paths `j` from their start `m`, each
 /// under its case: the machine at a landing, or the stop's machine with
-/// `TCome`. `None` unless BR is 0: a path starts with BR 0.
+/// `TCome`. `None` unless BR is 0 (a path starts with BR 0) and the
+/// condition register's flag is live (else its words run).
 pub(crate) fn jumped(m: &Mach, (c, paths): &Cases<Reach>) -> Option<Vec<(Cond, Replaced)>> {
-    if m.br != 0 {
+    if m.br != 0 || !live(m, *c) {
         return None;
     }
     let out = paths.iter().map(|(when, r)| {
@@ -192,9 +201,10 @@ pub(crate) fn jumped(m: &Mach, (c, paths): &Cases<Reach>) -> Option<Vec<(Cond, R
 
 /// Backward: the outcomes of the paths of `landings` that end where `m`
 /// is (the path's own PC `pc`, and `m`'s BR), each under its case: the
-/// machine at the path's start, BR 0. `None` when no path ends there.
+/// machine at the path's start, BR 0. `None` when no path ends there, or
+/// when the condition register's flag is not live (its words run).
 pub(crate) fn undone(landings: &Landings, pc: u32, m: &Mach) -> Option<Vec<(Cond, Replaced)>> {
-    let (c, paths) = landings.get(&(pc, m.br))?;
+    let (c, paths) = landings.get(&(pc, m.br)).filter(|(c, _)| live(m, *c))?;
     let out = paths.iter().map(|(when, start)| {
         let mut back = m.clone();
         (back.pc, back.br) = (*start, 0);

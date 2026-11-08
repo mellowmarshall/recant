@@ -153,10 +153,12 @@ impl Query<'_> {
             obligations: Vec::new(),
             burns: &self.burns,
             fell_back: 0,
+            paths_run: 0,
         };
         let back = pisa::run_hooked(w, self.img, Dir::Backward, starts, &mut hook)
             .map_err(BackendError::Pisa)?;
-        self.fell_back.set(self.fell_back.get() + hook.fell_back);
+        self.fell_back
+            .set(self.fell_back.get().add(hook.fell_back, hook.paths_run));
         arrived.extend(back.cuts.into_iter().filter(|c| c.m.pc == at));
         let mut claims = hook.obligations;
         let back_at = match arrived.is_empty() {
@@ -225,6 +227,9 @@ struct Back<'a> {
     burns: &'a BTreeSet<u32>,
     /// The span ends reached whose span was not undone as its effect.
     fell_back: usize,
+    /// The branch pairs' path ends reached whose path was not undone as
+    /// its lemma says: its words ran (#386).
+    paths_run: usize,
 }
 
 /// The note of an undone call whose callee may burn: its backward run may
@@ -289,6 +294,9 @@ impl Hook for Back<'_> {
             }
             if let Some(r) = undone(self.landings, pc, m) {
                 return Ok(At::Replace(r));
+            }
+            if self.landings.contains_key(&(pc, m.br)) {
+                self.paths_run += 1;
             }
             // a path in flight (BR not 0) undoes the word at PC − BR next,
             // not the span's last word: it is at no span's end

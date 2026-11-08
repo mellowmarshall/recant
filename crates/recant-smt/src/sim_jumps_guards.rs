@@ -228,3 +228,28 @@ fn a_start_with_one_case_runs_word_by_word() {
     assert!(grouped(one(), true).is_empty());
     assert_eq!(grouped(one(), false).len(), 1);
 }
+
+/// With park flags (#386): a path's lemma takes its condition register
+/// live, so a path is taken, forward and backward, only where that flag
+/// is the live literal; elsewhere its words run. A `jump` names no
+/// register, so it is taken whatever the flags.
+#[test]
+fn a_path_is_taken_only_where_its_condition_register_is_live() {
+    let j = (
+        r3(),
+        vec![(When::NonZero, land(21)), (When::Zero, stop(20, 10))],
+    );
+    let mut m = Mach::new(10, vec![Val::C(0); 32]);
+    m.park[5] = "f5".to_string();
+    assert!(jumped(&m, &j).is_some(), "another register's flag");
+    m.park[3] = "f3".to_string();
+    assert!(jumped(&m, &j).is_none(), "a free flag on c");
+    let any = (None, vec![(When::Any, land(21))]);
+    assert!(jumped(&m, &any).is_some(), "a jump names no register");
+    // backward: the cond-jump's taken path ends at 21 with BR 0
+    let ls = back(&[placed("cond-jump", Some(3), [10, 20])]);
+    let mut e = Mach::new(21, vec![Val::C(0); 32]);
+    assert!(undone(&ls, 21, &e).is_some(), "every flag live");
+    e.park[3] = "f3".to_string();
+    assert!(undone(&ls, 21, &e).is_none(), "a free flag on c");
+}

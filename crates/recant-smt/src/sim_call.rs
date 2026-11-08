@@ -105,6 +105,9 @@ pub(crate) struct Segment<'a> {
     pub(crate) known: Known,
     /// The span starts reached whose span did not run as its effect.
     pub(crate) fell_back: usize,
+    /// The branch pairs' path starts reached, BR 0, whose path did not
+    /// run as its lemma says: its words ran (#386).
+    pub(crate) paths_run: usize,
 }
 
 /// What a [`Segment`] hook made of the calls it replaced.
@@ -145,8 +148,12 @@ impl Hook for Segment<'_> {
             if !fresh && self.cuts.contains(&m.pc) {
                 return Ok(At::Cut);
             }
-            if let Some(r) = self.jumps.get(&m.pc).and_then(|j| jumped(m, j)) {
-                return Ok(At::Replace(r));
+            if let Some(j) = self.jumps.get(&m.pc) {
+                match jumped(m, j) {
+                    Some(r) => return Ok(At::Replace(r)),
+                    None if m.br == 0 => self.paths_run += 1,
+                    None => {}
+                }
             }
             let place = Place {
                 homes: self.homes,

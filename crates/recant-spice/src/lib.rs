@@ -69,10 +69,15 @@
 pub mod asap7;
 pub mod bank;
 pub mod bank_cosim;
+pub mod bank_cosim_deck;
+pub mod bank_cosim_jobs;
 pub mod bank_cosim_run;
 pub mod bank_cosim_wire;
 pub mod bank_eta_tsv;
 pub mod bank_lock;
+pub mod bank_loop;
+pub mod bank_loop_run;
+pub mod bank_phases;
 pub mod bank_report;
 pub mod bank_report_md;
 pub mod bank_sim;

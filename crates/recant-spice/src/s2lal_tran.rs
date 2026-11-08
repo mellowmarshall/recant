@@ -39,26 +39,61 @@ pub fn transient(
     tmax: f64,
     vectors: &[String],
 ) -> Result<Table, String> {
-    match transient_once(tools, title, temp, vdd, body, tstop, tmax, vectors) {
+    let r = Run {
+        title,
+        temp,
+        vdd,
+        tstop,
+        tmax,
+    };
+    steered(tools, &r, body, ("", ""), vectors).map(|x| x.0)
+}
+
+/// One transient run's settings.
+pub struct Run<'a> {
+    /// The deck's title.
+    pub title: &'a str,
+    /// Temperature, °C.
+    pub temp: f64,
+    /// Supply, V.
+    pub vdd: f64,
+    /// End, s.
+    pub tstop: f64,
+    /// Largest step, s.
+    pub tmax: f64,
+}
+
+/// Run a transient deck as [`transient`], with the `.control` lines
+/// `steer.0` before the `tran` command and `steer.1` after it (a paused run
+/// steered by `stop`, `alter` and `resume`): the waveform and ngspice's
+/// output. After "timestep too small" the run is repeated once with half
+/// the largest step.
+pub fn steered(
+    tools: &Tools,
+    r: &Run,
+    body: &str,
+    steer: (&str, &str),
+    vectors: &[String],
+) -> Result<(Table, String), String> {
+    match steered_once(tools, r, r.tmax, body, steer, vectors) {
         Err(e) if e.contains("Timestep too small") => {
-            transient_once(tools, title, temp, vdd, body, tstop, 0.5 * tmax, vectors)
+            steered_once(tools, r, 0.5 * r.tmax, body, steer, vectors)
                 .map_err(|e2| format!("{e2}\n(after a first failure: {e})"))
         }
-        r => r,
+        out => out,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn transient_once(
+/// One run of [`steered`] with largest step `tmax`.
+fn steered_once(
     tools: &Tools,
-    title: &str,
-    temp: f64,
-    vdd: f64,
-    body: &str,
-    tstop: f64,
+    r: &Run,
     tmax: f64,
+    body: &str,
+    steer: (&str, &str),
     vectors: &[String],
-) -> Result<Table, String> {
+) -> Result<(Table, String), String> {
+    let (title, tstop) = (r.title, r.tstop);
     let path = std::env::temp_dir().join(format!(
         "recant-s2lal-{}-{}.txt",
         std::process::id(),
@@ -66,12 +101,14 @@ fn transient_once(
     ));
     let deck = format!(
         "{}.options abstol={TRAN_ABSTOL:e}\n{body}{}",
-        devices::header(tools, title, temp, vdd),
+        devices::header(tools, title, r.temp, r.vdd),
         devices::control(
             tools,
             &format!(
                 "set num_threads={NGSPICE_THREADS}\nreset\nset wr_singlescale\nset wr_vecnames\n\
-option numdgt=12\ntran {tmax:e} {tstop:e} 0 {tmax:e}\nwrdata {} {}\n",
+option numdgt=12\n{}tran {tmax:e} {tstop:e} 0 {tmax:e}\n{}wrdata {} {}\n",
+                steer.0,
+                steer.1,
                 path.display(),
                 vectors.join(" ")
             )
@@ -88,7 +125,7 @@ option numdgt=12\ntran {tmax:e} {tstop:e} 0 {tmax:e}\nwrdata {} {}\n",
             "{title}: run stopped at {end:e} s of {tstop:e} s:\n{out}"
         ));
     }
-    Ok(table)
+    Ok((table, out))
 }
 
 /// A column of `t`, or an error naming it.

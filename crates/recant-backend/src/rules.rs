@@ -41,7 +41,12 @@ pub enum Meaning {
     Swap,
     /// `d, [a] := [a], d`: a spill move with the data word at the address
     /// in `a`, or the program's `d <=> m[a]` with `a` proven below
-    /// `msize` (crate README, The data memory).
+    /// `msize` (crate README, The data memory). Its lemma (recant-smt
+    /// `backend_consts`) is a local claim, true of one `EXCH` at any
+    /// address it covers, so not refused with the memory meanings: the
+    /// structural check takes an instance only at a frame address, and a
+    /// program-memory exchange exists only with `msize` > 0, which every
+    /// backend certificate refuses first ([`crate::MEMORY_REFUSED`]).
     Exch,
     /// `d ^= [a]`: the program's `d ^= m[a]` with `a` proven below `msize`.
     Mxor,

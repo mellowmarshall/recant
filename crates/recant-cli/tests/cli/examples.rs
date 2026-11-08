@@ -235,3 +235,59 @@ fn a_memory_store_runs_on_r_mir() {
     let wide = recant(&["run", q, "--store", "0,0,5 m 1"]);
     assert_eq!(wide.code, Exit::Usage, "{wide:?}");
 }
+
+/// A memory, park or burn run that stops prints the same stop and exits
+/// the same way on both engines (recant-backend README, Stops): the bounds
+/// guard's TMem is `stop SMem`, TNull `stop SNull`, TPark `stop SParked`,
+/// THorizon `stop SHorizon`.
+#[test]
+fn a_stopping_memory_run_is_the_same_stop_on_both_engines() {
+    let dir = crate::support::examples_dir().join("memory");
+    let cases: [(&str, &str, &[&str], &str); 4] = [
+        (
+            "array_reverse.rc",
+            "0,5,0,2 m 10,20,30,40",
+            &[],
+            "stop SMem\n",
+        ),
+        ("park_stops.rc", "1,7", &[], "stop SNull\n"),
+        ("park_stops.rc", "1,0", &[], "stop SParked\n"),
+        ("burn.rc", "0,3", &["--backward"], "stop SHorizon\n"),
+    ];
+    for (file, store, flags, want) in cases {
+        let f = dir.join(file);
+        let p = f.to_str().expect("UTF-8 path");
+        for engine in [&["--budget", "8"][..], &["--engine", "emu"]] {
+            let args = [&["run", p, "--store", store][..], flags, engine].concat();
+            let r = recant(&args);
+            assert_eq!(
+                (r.code, r.out.as_str()),
+                (Exit::Stop, want),
+                "{args:?}: {r:?}"
+            );
+        }
+    }
+}
+
+/// `recant build` of a program that uses the data memory needs `--msize`
+/// and names it when it is missing; with it, the program has the bounds
+/// guard and a data memory past `msize`. A program without memory needs
+/// no `--msize`.
+#[test]
+fn build_of_a_memory_program_needs_msize() {
+    let dir = crate::support::examples_dir().join("memory");
+    let f = dir.join("array_reverse.rc");
+    let p = f.to_str().expect("UTF-8 path");
+    let bare = recant(&["build", p]);
+    assert_eq!(bare.code, Exit::Usage, "{bare:?}");
+    assert!(bare.err.contains("--msize"), "{bare:?}");
+    let sized = recant(&["build", p, "--msize", "4"]);
+    assert_eq!(sized.code, Exit::Ok, "{sized:?}");
+    assert!(
+        sized.out.contains(".mem 4100\n") && sized.out.contains("SLTUX"),
+        "{sized:?}"
+    );
+    let parks = dir.join("park_wake.rc");
+    let r = recant(&["build", parks.to_str().expect("UTF-8 path")]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+}

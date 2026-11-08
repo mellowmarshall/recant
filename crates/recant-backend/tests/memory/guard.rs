@@ -62,8 +62,19 @@ fn only_a_literal_below_msize_leaves_the_guard_out() {
         past.contains("SLTUX") && past.contains("MXOR r1, ["),
         "{past}"
     );
+    // a variable address: the guard compares the address's own register,
+    // twice, with the same operands
     let var = asm("x a\nprocedure main\n  x <=> m[a]", 3);
-    assert_eq!(var.matches("SLTUX r4, r2, r5").count(), 2, "{var}");
+    let sltux: Vec<&str> = var.lines().filter(|l| l.contains("SLTUX")).collect();
+    assert_eq!(sltux.len(), 2, "{var}");
+    assert_eq!(sltux[0], sltux[1], "{var}");
+    let ops: Vec<&str> = sltux[0]
+        .trim()
+        .trim_start_matches("SLTUX ")
+        .split(", ")
+        .collect();
+    assert_eq!(ops[1], "r2", "the address a's home: {var}");
+    assert!(ops[0] != ops[2] && !["r1", "r2"].contains(&ops[0]), "{var}");
     let sum = asm("x a\nprocedure main\n  x <=> m[a & 1]", 3);
     assert!(sum.contains("SLTUX"), "{sum}");
     // an unguarded exchange writes the word back, both ways

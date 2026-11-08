@@ -213,18 +213,43 @@ fn every_memory_example_runs_as_r_mir_both_ways() {
 }
 
 /// The instruction count of each compiled memory example (the report's
-/// code sizes): printed, and every guarded access costs its 15
-/// instructions.
+/// code sizes), pinned; and every guarded access is exactly 15
+/// instructions with its access.
 #[test]
 fn memory_example_sizes() {
+    let want = [
+        ("array_reverse.rc", 84, 3),
+        ("burn.rc", 32, 0),
+        ("call_memory.rc", 62, 3),
+        ("call_park.rc", 13, 0),
+        ("memory_xor.rc", 13, 0),
+        ("park_cross.rc", 3, 0),
+        ("park_stops.rc", 3, 0),
+        ("park_wake.rc", 6, 0),
+        ("parked_bounds.rc", 59, 1),
+    ];
+    let mut got = Vec::new();
     for ex in memory_examples() {
         let m = module(&ex.file, &ex.src);
         let r = &ex.runs[0];
         let b = build(&ex.file, &m, msize(&m, &r.start));
         let n = b.p.program.lines.len();
         let insts = b.p.steps.iter().flat_map(|s| &s.insts);
-        let guards = insts.filter(|i| i.rule.ends_with("-guarded")).count();
-        println!("{}: {n} instructions, {guards} guarded accesses", ex.file);
-        assert!(n >= 15 * guards);
+        let guarded: Vec<_> = insts.filter(|i| i.rule.ends_with("-guarded")).collect();
+        for i in &guarded {
+            let text = i.text().expect("a rule of the table");
+            assert_eq!(text.lines().count(), 15, "{}: {text}", ex.file);
+        }
+        println!(
+            "{}: {n} instructions, {} guarded accesses",
+            ex.file,
+            guarded.len()
+        );
+        got.push((ex.file.clone(), n, guarded.len()));
     }
+    let want: Vec<_> = want
+        .iter()
+        .map(|(f, n, g)| (f.to_string(), *n, *g))
+        .collect();
+    assert_eq!(got, want);
 }

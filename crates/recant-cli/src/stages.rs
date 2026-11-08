@@ -72,6 +72,24 @@ pub fn build(c: &wf::Checked) -> Result<Compiled, Exit> {
     compile(c).map_err(|e| fail(Exit::Compile, e))
 }
 
+/// The PISA-T program of `c` for a data memory of `msize` words.
+pub fn build_mem(c: &wf::Checked, msize: u32) -> Result<Compiled, Exit> {
+    compile_mem(c, msize).map_err(|e| fail(Exit::Compile, e))
+}
+
+/// The data memory's size for `recant build`: `--msize`, which a program
+/// that uses the data memory must give, else 0.
+pub fn msize(m: &Module, given: Option<u32>) -> Result<u32, Exit> {
+    match (given, uses_memory(m)) {
+        (Some(n), _) => Ok(n),
+        (None, false) => Ok(0),
+        (None, true) => Err(fail(
+            Exit::Usage,
+            format!("the program uses the data memory: give its size with --msize N {HINT}"),
+        )),
+    }
+}
+
 /// The start store of a run: the given one, which must have one word per
 /// variable (and, for a program that uses the data memory, may go on with
 /// the memory's words: `--store W,W m W,W`), or all 0.
@@ -122,7 +140,7 @@ pub fn run(m: &Module, o: &RunOpts) -> Result<Exit, Exit> {
         Engine::Emu => {
             // the store's words past the variables are the data memory
             let msize = (store.len() - m.vars.len()) as u32;
-            let b = compile_mem(c, msize).map_err(|e| fail(Exit::Compile, e))?;
+            let b = build_mem(c, msize)?;
             let dir = [EmuDir::Forward, EmuDir::Backward][usize::from(o.backward)];
             Ok(emulated(&b, b.run(b.load(&store, dir), o.steps), o.steps))
         }
@@ -154,10 +172,21 @@ pub fn emulated(b: &Compiled, out: Emu, steps: u64) -> (String, Exit) {
             );
             result(Err(Stop::Assert))
         }
-        Emu::Trap(t, at) => {
-            warn!("recant: {t} at program index {}", step_pc(&at));
-            (format!("trap {t}"), Exit::Trap)
-        }
+        Emu::Trap(t, at) => match b.core_stop(t, &at) {
+            // a trap that stands for a core stop prints and exits as the
+            // R-MIR engine's stop (recant-backend README, Stops)
+            Some(why) => {
+                warn!(
+                    "recant: {t} at program index {}: {why} (recant-backend README, Stops)",
+                    step_pc(&at)
+                );
+                result(Err(why))
+            }
+            None => {
+                warn!("recant: {t} at program index {}", step_pc(&at));
+                (format!("trap {t}"), Exit::Trap)
+            }
+        },
         Emu::Unclean(at) => {
             warn!(
                 "recant: the run finished with a register, BR or a data word not 0 (a compiler bug)"

@@ -35,16 +35,18 @@
 //! README). `SCheck` cannot happen on either side (both are checked).
 
 use crate::cert::{Certificate, Claim, each_check};
-use crate::core_exec::ExecError;
+use crate::core_exec::{ExecError, Out};
 use crate::core_seg::{self, Cut, Exit as CExit, Role, Start};
 use crate::core_terms::{Core, Form, ReadError, Stmt, inv, read};
 use crate::lower_pairing::{Pairing, frames, roles};
+use crate::machine::{self, Mem};
 use crate::rmir::{EncodeError, Target};
 use crate::rmir_block::{Blocks, Exit, Via};
+use crate::rmir_state::Side;
 use crate::sim_lower_calls::{Match, Record};
-use crate::smtlib::{Script, Sort, and, app, eq, ite, not, or};
+use crate::smtlib::{Script, Sort, and, app, eq, not, or};
 use recant_mir::invert;
-use recant_mir::ir::{Label, Link, Proc};
+use recant_mir::ir::{Instr, Label, Link, Module, Proc};
 use recant_mir::wf::Checked;
 use recant_syntax::lower::CoreTerms;
 use std::collections::HashMap;
@@ -107,14 +109,31 @@ impl From<EncodeError> for LowerError {
 /// The claim of [`lower_sim`].
 macro_rules! lower_sim_claim {
     () => {
-        "For every block of the procedure's R-MIR and of its inverse, from free words and a free entry: the block and the core.bend segment from the cut point its head's labels name (the lowering's labels of each if and loop; the inverse's with each form's entries and exits swapped) stop exactly together and for the same reason, and otherwise leave by the same label, or both end, with the same words (word i for store variable i). A call may assume the callee's certificate: a core call of the same procedure, the same direction and the same words as an R-MIR call has its outcome."
+        "For every block of the procedure's R-MIR and of its inverse, from free words and a free entry (and, in a program with memory or park flags, free park flags, a free data memory and a free msize): the block and the core.bend segment from the cut point its head's labels name (the lowering's labels of each if and loop; the inverse's with each form's entries and exits swapped) stop exactly together and for the same reason (the first stop in run order: SAssert, SFuel, SMem, SParked, SNull or SHorizon), and otherwise leave by the same label, or both end, with the same words (word i for store variable i), the same park flags and the same memory. A call may assume the callee's certificate: a core call of the same procedure, the same direction and the same store as an R-MIR call has its outcome."
     };
+}
+
+/// Does the module use the data memory or park flags (a memory or flag
+/// instruction anywhere)? Its `lower` certificates then model both (free
+/// flags, a free memory and `msize`); otherwise every value is live and
+/// there is no memory, and the claims are of words alone.
+pub(crate) fn uses_machine(m: &Module) -> bool {
+    m.procs.iter().chain([&m.main]).any(|p| {
+        p.blocks.iter().any(|b| {
+            b.body
+                .iter()
+                .any(|i| matches!(i, Instr::Mem { .. } | Instr::Flag { .. }))
+        })
+    })
 }
 
 /// The `lower-sim` certificate of `target`: its R-MIR in `c` against its
 /// core terms `terms`, with the lowering's labels.
 #[doc = lower_sim_claim!()]
-/// The premise, which must be `sat`, is that every R-MIR block can run.
+/// The premise, which must be `sat`, is that each R-MIR block can run; a
+/// block that must stop (`crate::machine::must_stop`: a wake after a park
+/// in the other mode, an `unburn`) is asked only to stop with a park or
+/// horizon stop, and is named in the query.
 pub fn lower_sim(
     terms: &CoreTerms,
     c: &Checked,
@@ -172,14 +191,17 @@ pub fn lower_sim_with(
     let fwd = body(core, target)?;
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt lower certificate (simulation): {name}\nclaim: {}\nthe first check-sat (every block can run) must be sat, each other unsat",
+        "recant-smt lower certificate (simulation): {name}\nclaim: {}\nthe first check-sat (each block can run; a block that must stop, named below, stops with a park or horizon stop) must be sat, each other unsat",
         lower_sim_claim!()
     ));
+    let size = uses_machine(m).then(|| s.declare("msize", Sort::Bv(32)));
     let mut q = Query {
         blocks: Blocks::default(),
-        inputs: Vec::new(),
+        inputs: size.iter().cloned().collect(),
         runs: Vec::new(),
         claims: Vec::new(),
+        size,
+        must: Vec::new(),
     };
     for (tag, rp, term) in [
         ("f", p.clone(), fwd.clone()),
@@ -197,8 +219,15 @@ pub fn lower_sim_with(
             )?;
         }
     }
+    let premise = match q.must.is_empty() {
+        true => "each_block_can_run",
+        false => {
+            s.comment(&format!("blocks that must stop: {}", q.must.join(", ")));
+            "each_block_can_run_or_stops_as_it_must"
+        }
+    };
     let mut premises = s.clone();
-    premises.assert_named("every_block_can_run", &and(&q.runs));
+    premises.assert_named(premise, &and(&q.runs));
     Ok(Certificate {
         lemmas: Vec::new(),
         claim: Claim::LowerSim,
@@ -215,6 +244,10 @@ struct Query {
     inputs: Vec<String>,
     runs: Vec<String>,
     claims: Vec<String>,
+    /// `msize`, in a program with memory and park flags.
+    size: Option<String>,
+    /// The blocks that must stop (their tags).
+    must: Vec<String>,
 }
 
 /// A `Bool`: `true` or `false`.
@@ -241,18 +274,6 @@ fn start(k: u32, role: Role, first: String) -> Start {
     }
 }
 
-/// Whether a run stopped, and when it did, whether for `SAssert`: from the
-/// start's assertion and each call's outcome (`ok`, `SAssert`), in order.
-fn stops(entered: &str, calls: &[(String, String)]) -> (String, String) {
-    let mut oks = vec![entered.to_string()];
-    oks.extend(calls.iter().map(|(ok, _)| ok.clone()));
-    let mut why = flag(false);
-    for (ok, assert) in calls.iter().rev() {
-        why = ite(ok, &why, assert);
-    }
-    (not(&and(&oks)), ite(entered, &why, &flag(true)))
-}
-
 impl Query {
     fn declare(&mut self, s: &mut Script, name: String, sort: Sort) -> String {
         let n = s.declare(&name, sort);
@@ -275,9 +296,21 @@ impl Query {
                 LowerError::Shape(format!("{}: L{} is no form's label", p.name, l.0))
             })
         };
-        let words: Vec<String> = (0..blk.head.values().len())
+        let n = blk.head.values().len();
+        let words: Vec<String> = (0..n)
             .map(|i| self.declare(s, format!("{tag}_x{i}"), Sort::Bv(32)))
             .collect();
+        let (parks, mem) = match self.size.clone() {
+            Some(size) => {
+                let parks = (0..n)
+                    .map(|i| self.declare(s, format!("{tag}_p{i}"), machine::PARK))
+                    .collect();
+                // an array is not a model value the counterexample reader takes
+                let array = s.declare(&format!("{tag}_m"), Sort::Mem);
+                (parks, Some(Mem { array, size }))
+            }
+            None => (vec![machine::live(); n], None),
+        };
         let (via, at) = match &blk.head {
             Link::Ends(_) => (Via::Begin, Start::Begin),
             Link::Jump(l, _) => {
@@ -309,33 +342,31 @@ impl Query {
                 (Via::First(first), start(f0.k, r0, came))
             }
         };
-        let entered_r = self.blocks.assertion(s, &p.name, &blk.head, &via, &words)?;
+        let head = (&blk.head, &via);
+        let mut events_r = self.blocks.entry(s, &p.name, head, &words, &parks)?;
         let mut rec = Record {
             tag: tag.to_string(),
             made: Vec::new(),
             inputs: Vec::new(),
         };
-        let r = self.blocks.run(s, &mut rec, &p.name, blk, &words)?;
+        let side = match &mem {
+            Some(m) => Side::machine(blk.head.values(), &parks, Some(m.clone())),
+            None => Side::words(),
+        };
+        let r = self
+            .blocks
+            .run_in(s, &mut rec, &p.name, blk, &words, side)?;
+        events_r.extend(r.events.iter().cloned());
         let mut core = Match {
             tag: tag.to_string(),
             made: &rec.made,
             inputs: Vec::new(),
         };
-        let c = cut.run(s, &mut core, &at, &words)?;
+        let c = cut.run(s, &mut core, &at, &Out::with(words, parks, mem))?;
         self.inputs.append(&mut rec.inputs);
         self.inputs.append(&mut core.inputs);
-        let calls_r: Vec<_> = r
-            .calls
-            .iter()
-            .map(|x| (x.ok.clone(), x.assert.clone()))
-            .collect();
-        let calls_c: Vec<_> = c
-            .calls
-            .iter()
-            .map(|x| (x.out.ok.clone(), x.out.assert.clone()))
-            .collect();
-        let (stop_r, why_r) = stops(&entered_r, &calls_r);
-        let (stop_c, why_c) = stops(&c.entered, &calls_c);
+        let (stop_r, why_r) = machine::first(&events_r);
+        let (stop_c, why_c) = machine::first(&c.events);
         let (stop_r, stop_c) = (
             s.define("g", Sort::Bool, &stop_r),
             s.define("g", Sort::Bool, &stop_c),
@@ -352,7 +383,17 @@ impl Query {
                 }
             };
             let mut there = vec![to];
-            there.extend(r.words.iter().zip(ws).map(|(a, b)| eq(a, b)));
+            there.extend(r.words.iter().zip(&ws.store).map(|(a, b)| eq(a, b)));
+            there.extend(
+                (r.parks.iter().zip(&ws.parks))
+                    .filter(|(a, b)| a != b)
+                    .map(|(a, b)| eq(a, b)),
+            );
+            if let (Some(a), Some(b)) = (&r.mem, &ws.mem)
+                && *a != b.array
+            {
+                there.push(eq(a, &b.array));
+            }
             same.push(app("=>", &[g, &and(&there)]));
         }
         let claim = and(&[
@@ -361,7 +402,13 @@ impl Query {
             app("=>", &[&not(&stop_r), &and(&same)]),
         ]);
         self.claims.push(claim);
-        self.runs.push(not(&stop_r));
+        self.runs.push(match machine::must_stop(&events_r) {
+            true => {
+                self.must.push(tag.to_string());
+                machine::stops_as_it_must(&why_r)
+            }
+            false => not(&stop_r),
+        });
         Ok(())
     }
 }

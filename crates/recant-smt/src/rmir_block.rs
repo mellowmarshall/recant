@@ -8,10 +8,16 @@
 //! `rmir_word`). A call is not inlined: a [`Calls`] gives its outcome,
 //! which is how a certificate uses the callee's own relation (its entry
 //! and exit) at each call site.
+//!
+//! [`Blocks::run`] is a run of words alone; [`Blocks::run_in`] runs in a
+//! given state (`crate::rmir_state`: park flags and memory), and its
+//! [`Ran::events`] are the block's stop events in run order.
 
+use crate::machine::{Code, Event};
 use crate::rmir::EncodeError;
-use crate::rmir_word::{Known, Words, step, truth};
-use crate::smtlib::{Script, Sort, eq};
+use crate::rmir_state::Side;
+use crate::rmir_word::{Known, Words, truth};
+use crate::smtlib::{Script, Sort, eq, not};
 use recant_mir::ir::{Block, Dir, Instr, Label, Link, Region, Value};
 use std::collections::HashMap;
 
@@ -53,18 +59,32 @@ pub struct Called {
     pub assert: String,
     /// The callee's end words, one per store variable.
     pub results: Vec<String>,
+    /// In a run with park flags and memory: the rest of its outcome.
+    pub machine: Option<Outcome>,
+}
+
+/// The rest of a call's outcome in a run with park flags and memory.
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    /// When it stops, the reason's code.
+    pub stop: String,
+    /// The end park flags, one per store variable.
+    pub parks: Vec<String>,
+    /// The end memory's array.
+    pub mem: Option<String>,
 }
 
 /// The outcome of each call a block makes, in order.
 pub trait Calls {
     /// The outcome of `call` (`dir` forward) or `uncall` of procedure
-    /// `proc` on the words `args`.
+    /// `proc` on the words `args.0`, with the flags `args.1` in the state
+    /// `args.2` (its memory; a run of words alone has none).
     fn call(
         &mut self,
         s: &mut Script,
         dir: Dir,
         proc: usize,
-        args: &[String],
+        args: (&[String], &[String], &Side),
     ) -> Result<Called, EncodeError>;
 }
 
@@ -77,6 +97,13 @@ pub struct Ran {
     pub exit: Exit,
     /// The words its tail passes, in store order.
     pub words: Vec<String>,
+    /// Its stop events in run order: each instruction's, each call's, and
+    /// a parked read of its tail's condition ([`Blocks::run_in`]).
+    pub events: Vec<Event>,
+    /// The park flags its tail passes.
+    pub parks: Vec<String>,
+    /// The memory's array at its tail.
+    pub mem: Option<String>,
 }
 
 /// The encoder of single blocks in one script: it keeps what is known of
@@ -125,6 +152,29 @@ impl Blocks {
         }
     }
 
+    /// The stop events of entering `head` by `via` with `words` and the
+    /// flags `parks`: a parked read of a conditional entry's assertion
+    /// (`SParked`), then the assertion ([`Blocks::assertion`], `SAssert`).
+    pub fn entry(
+        &self,
+        s: &mut Script,
+        proc: &str,
+        (head, via): (&Link, &Via),
+        words: &[String],
+        parks: &[String],
+    ) -> Result<Vec<Event>, EncodeError> {
+        let mut side = Side::machine(head.values(), parks, None);
+        let mut events = Vec::new();
+        if let Link::Fork(f) = head {
+            events.push(side.check(&f.cond));
+        }
+        let holds = self.assertion(s, proc, head, via, words)?;
+        if holds != "true" {
+            events.push((not(&holds), Code::Assert.lit()));
+        }
+        Ok(events)
+    }
+
     /// Run `b`'s body and tail of procedure `proc` from the words of its
     /// head's values; each call's outcome comes from `calls`.
     pub fn run(
@@ -135,8 +185,23 @@ impl Blocks {
         b: &Block,
         words: &[String],
     ) -> Result<Ran, EncodeError> {
+        self.run_in(s, calls, proc, b, words, Side::words())
+    }
+
+    /// [`Blocks::run`] in the state `side`, whose park flags are those of
+    /// `b`'s head values.
+    pub(crate) fn run_in(
+        &mut self,
+        s: &mut Script,
+        calls: &mut dyn Calls,
+        proc: &str,
+        b: &Block,
+        words: &[String],
+        mut side: Side,
+    ) -> Result<Ran, EncodeError> {
         let mut env = values(proc, &b.head, words)?;
         let mut done = Vec::new();
+        let mut events = Vec::new();
         for i in &b.body {
             match i {
                 Instr::Call {
@@ -147,7 +212,8 @@ impl Blocks {
                 } => {
                     let ws = read_all(proc, &env, args)?;
                     args.iter().for_each(|v| drop(env.remove(v)));
-                    let c = calls.call(s, *dir, *callee, &ws)?;
+                    let parks = side.take(args);
+                    let c = calls.call(s, *dir, *callee, (&ws, &parks, &side))?;
                     if c.results.len() != results.len() {
                         return Err(EncodeError::Malformed {
                             proc: proc.to_string(),
@@ -155,12 +221,27 @@ impl Blocks {
                         });
                     }
                     env.extend(results.iter().copied().zip(c.results.iter().cloned()));
+                    let stop = match &c.machine {
+                        Some(o) => {
+                            side.put(results, &o.parks);
+                            if let (Some(m), Some(a)) = (&mut side.mem, &o.mem) {
+                                m.array.clone_from(a);
+                            }
+                            o.stop.clone()
+                        }
+                        None => Code::Assert.lit(),
+                    };
+                    events.push((not(&c.ok), stop));
                     done.push(c);
                 }
-                _ => step(s, &mut self.known, proc, &mut env, i)?,
+                _ => events.extend(side.instr(s, &mut self.known, proc, &mut env, i)?),
             }
         }
         let words = read_all(proc, &env, b.tail.values())?;
+        if let Link::Fork(f) = &b.tail {
+            events.push(side.check(&f.cond));
+        }
+        let parks = side.take(b.tail.values());
         let exit = match &b.tail {
             Link::Ends(_) => Exit::End,
             Link::Jump(l, _) => Exit::Jump(*l),
@@ -182,6 +263,9 @@ impl Blocks {
             calls: done,
             exit,
             words,
+            events,
+            parks,
+            mem: side.mem.map(|m| m.array),
         })
     }
 }

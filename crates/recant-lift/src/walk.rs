@@ -393,7 +393,7 @@ impl<'f> Walk<'f> {
             .map(|i| self.var_for(&format!("div.{i}"), Role::Scratch))
             .collect();
         let (mut steps, result) = crate::divide::divide(d, w, &a, &b, &scratch);
-        let undo = crate::embed::invert(&steps);
+        let undo = crate::embed::invert(&steps).map_err(Error::Internal)?;
         steps.push(update(UpdateOp::Xor, v, result));
         steps.extend(undo);
         Ok(steps)

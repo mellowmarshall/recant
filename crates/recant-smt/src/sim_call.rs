@@ -21,6 +21,7 @@ use crate::pisa_stack::Stack;
 use crate::pisa_word::{Bin, Cond, Val, Words};
 use crate::rmir::EncodeError;
 use crate::rmir_block::{Called, Calls};
+use crate::rmir_state::Side;
 use crate::rmir_word::{Known, Words as RWords, undoing};
 use crate::sim_jumps::{Jumps, jumped};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not};
@@ -404,7 +405,7 @@ impl Calls for Cut {
         s: &mut Script,
         dir: Dir,
         proc: usize,
-        args: &[String],
+        (args, _, _): (&[String], &[String], &Side),
     ) -> Result<Called, EncodeError> {
         let j = self.calls.len();
         let mut decl = |name: String, sort| {
@@ -422,6 +423,7 @@ impl Calls for Cut {
             assert: and(&[not(&ok), stops]),
             ok,
             results,
+            machine: None,
         };
         self.calls.push(Call {
             target: Target::Proc(proc, dir),

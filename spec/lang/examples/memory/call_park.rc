@@ -1,0 +1,20 @@
+// A call carries park flags (#323): b is parked at the peak and c
+// NullZero across call p, which changes only a; after the call, wakez c
+// and wake b need each still parked in its own mode. A callee that
+// dropped a flag would make the wake stop with SParked. parkz c on a
+// nonzero c stops with SNull before the call.
+//
+// run: [1, 7, 0] -> [2, 7, 0]
+// run: [1, 7, 4] -> stop SNull
+
+a b c
+
+procedure p
+  a += 1
+
+procedure main
+  park b;
+  parkz c;
+  call p;
+  wakez c;
+  wake b

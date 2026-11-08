@@ -16,6 +16,9 @@ it).
 |---|---|
 | `smtlib` | SMT-LIB2 text: scripts and bit-vector terms (`QF_BV`) |
 | `rmir`, `rmir_word` | The encoding of loop-free R-MIR, calls inlined; its words and operators |
+| `rmir_segment` | A segment of a procedure up to cut labels, for `lift-sim` |
+| `rmir_state` | R-MIR's park flags and data memory: each memory and flag instruction (#323) |
+| `machine` | The names of both sides' claims: stop codes, park flags, memory, `msize` |
 | `rmir_block` | One R-MIR block, its calls given by a strategy (the simulation certificates) |
 | `llvm_ir`, `llvm_line`, `llvm_panic` | A reader of rustc's scalar LLVM IR, apart from the lifter's (guarded panics: `llvm_panic`) |
 | `llvm_bv`, `llvm_ops` | The meaning of that IR's values, poison and undefined behaviour included |
@@ -39,6 +42,7 @@ it).
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
 | `core_word` | The core terms' words in QF_BV, from core.bend |
 | `core_exec`, `core_seg` | core.bend's `exec` in QF_BV (fuel, budget and stops); a term cut at its `if`s and loops, one segment |
+| `core_state` | core.bend's park flags and data memory: the straight-line statements (#323) |
 | `lower_cert`, `sim_lower`, `sim_lower_calls` | The `lower` certificates: loop-free procedures whole, every procedure by simulation; its call sites |
 | `lower_pairing` | The labels the lowering states for each `if` and loop, and the check the fuel argument needs |
 | `rewrite_cert` | The `rewrite` certificate: a rewritten block against the block it replaces |
@@ -124,7 +128,7 @@ level, which a loop-free run needs exactly). `SCheck` cannot happen on a
 checked module (core law L3), so the encoder takes `wf::Checked` modules
 only. Loops and recursion have the simulation certificates below.
 
-**Segments** (`rmir::segment`, for `lift-sim`): the blocks from a given
+**Segments** (`rmir_segment::segment`, for `lift-sim`): the blocks from a given
 block, entered with given words, up to a set of cut labels (never
 followed) or the procedure's `end`, in control-flow order as above. A
 start block with a conditional entry takes a free `Bool` for the label it
@@ -597,7 +601,7 @@ ends, is outside it. This agrees with the interpreter:
     tops; LLVM's are the entry and the loop blocks. From each, with the
     store the lifter states there (its LLVM values free, their poison
     flags free, parameters never poison and in their `range`) and the
-    LLVM values free, the R-MIR segment (`rmir::segment`) and the LLVM
+    LLVM values free, the R-MIR segment (`rmir_segment::segment`) and the LLVM
     segment (`llvm_walk::walk`) run to the next cut point. The R-MIR run
     must not stop with `SAssert`; where it reaches a loop's top by its
     entry (back) label, LLVM reaches that loop's block by its entry
@@ -821,6 +825,85 @@ program) is refuted, and the interpreter and Bend 2 show it wrong; a call
 summary that matched any call of the procedure would prove it. Negative
 control: the quarter round's R-MIR against its inverse's terms is refuted
 by both certificates.
+
+### Memory, park flags and burn (#323, Core v0d)
+
+The state of the R-MIR encodings (`rmir`, `rmir_block`) and of the core
+reading (`core_exec`, `core_seg`) is the words, a park flag per variable,
+the data memory and `msize` (`machine`); a stopped run's reason is a stop
+code (`SAssert`, `SFuel`, `SMem`, `SParked`, `SNull`, `SHorizon`; `SCheck`
+cannot happen on a checked program), which replaced the one `Bool` that
+told `SAssert` from `SFuel`. Each side writes its own meaning: `rmir_state`
+from the R-MIR documentation, `core_state` from core.bend. The order of
+stops is core.bend's and the interpreter's: a parked operand or a wrong
+flag (`SParked`), then a nonzero `parkz`/`wakez` word (`SNull`), then an
+address at or past `msize` (`SMem`); a condition or assertion that reads a
+parked value stops with `SParked` before its value counts; `unburn` stops
+with `SHorizon` and checks no flag. A run's stop is the first of its stop
+events in run order (`machine::first`).
+
+- **Which programs.** A module with a memory or flag instruction
+  (`sim_lower::uses_machine`) is certified with the whole state: free park
+  flags (a free flag may be 3, a cell parked in neither mode; both sides
+  read it alike), a free memory array and a free `msize`. Every other module
+  keeps the claims of words alone (every value live, no memory), as before.
+  The invert, backend and lift certificates encode R-MIR as words alone
+  and refuse a memory or flag instruction (`EncodeError::Unencoded`): their
+  other side models no memory.
+- **The claims.** `lower`: the two runs end together with the same words,
+  park flags and memory, or stop for the same reason, never `SFuel`.
+  `lower-sim`: each block and its core segment stop together for the same
+  reason, or leave by the same label with the same words, flags and
+  memory; a call's outcome (ends, stop code, end store) is a function of
+  its whole store on both sides.
+- **The premise** (a separate `sat` check, not an assumption of the claim):
+  each run or block can end (`each_run_can_end`, `each_block_can_run`).
+  A run or block that *must* stop is asked only to stop with a park or
+  horizon stop, and the query names it (a `must stop:` comment line; the
+  premise is then `..._or_stops_as_it_must`). Must stop is found without
+  the solver (`machine::must_stop`): an event with a park or horizon code
+  whose condition folds to `true` on every path. Folding needs two rules
+  of `rmir_state`: a flag check of a literal flag is decided (a wake
+  after a park in the other mode), and past a read every value it reads is
+  live (a later event counts only when the read did not stop). An address
+  is never certainly out of memory: an encoding that made every access
+  stop with `SMem` fails the premise. On the examples, exactly these must
+  stop: `park_cross.rc` both ways, `park_stops.rc` both ways (`parkz b;
+  a += b`; its inverse reads b before `wakez b`), and `burn.rc`'s `unburn`
+  block (test `only_the_runs_that_must_stop_have_the_weaker_premise`).
+  The detection is incomplete, never unsound: it can miss a run that must
+  stop, which gives a refusal (the premise fails, the certificate is
+  Vacuous), never a false proof. For example, `if b == 0 then skip else
+  skip fi b == 0; wake b` always stops, but the join's guard `(or g0 g1)`
+  does not fold to `true` in `lower`, and in `lower-sim` the join block's
+  entry assertion is read on its own side, so both come back Vacuous.
+- **Calls carry the store.** `call_memory.rc` (a callee's EXCH, read by
+  its caller) and `call_park.rc` (flags parked across a call, woken after
+  it) check that a callee gives its memory and flags back to its caller,
+  in the whole-run encoding (`lower`) and in the call summaries
+  (`lower-sim`).
+- **Arrays, not a word list.** The memory is an SMT array (`QF_ABV`), so a
+  claim covers every `msize` below 2^32; a bounded word list would fix one
+  size. A word list was not built. Measured (fresh cache, this pin):
+  `lower-sim` of every memory example spends at most 6,339 rlimit
+  (`array_reverse.rc`). `lower` grows with the memory reads a whole run
+  makes: `memory_xor.rc` (four MXORs) spends 1,358,241, `call_memory.rc`
+  `main` (an EXCH each way and an MXOR) 217,580, every other at most
+  35,144. The largest is 1.4% of `solver::ATTEMPT_RLIMIT`, but a larger
+  memory program may reach the attempt limit under `lower`, where
+  `lower-sim`, one block per query, stays cheap.
+- **Checked against the interpreter** (test `lower_memory`): the core
+  reading with the whole state gives each memory example's stated result
+  and agrees with `interp::run_state`, park flags and memory included,
+  forward and backward, on 212 runs (each run line's start and end, and
+  the start with each variable parked in each mode); ends, `SMem`,
+  `SParked`, `SNull` and `SHorizon` all occur.
+- **Near misses refused** (each refuted by both certificates where `lower`
+  applies): a wrong stop order (`parkz b; x ^= m[a]` with the two swapped
+  in the R-MIR, which differs only in the reason: `SNull` against `SMem`),
+  an EXCH without its write-back (`array_reverse.rc` with MXOR), a dropped
+  park flag (`park_wake.rc`'s `park b` as `b ^= 0`), and a burn whose
+  inverse does not stop (`burn.rc` with `unburn` for `burn`).
 
 ## The structural backend check (`backend_rules`, `backend_struct`, issue #170)
 

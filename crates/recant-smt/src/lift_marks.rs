@@ -1,6 +1,6 @@
 //! The lemmas of the unrolled loops (#180): the two control templates of
 //! recant-lift's rule table (`recant_lift::rules::mark`, `stop`), each
-//! proved once on its R-MIR lowering ([`crate::rmir::segment`]), and the
+//! proved once on its R-MIR lowering ([`crate::rmir_segment::segment`]), and the
 //! whole-function claim that the stated unrolling is enough.
 //!
 //! - **The mark** `from k == 0 do k += 1 loop skip until 1`: from a store
@@ -31,7 +31,8 @@
 use crate::cert::{Certificate, Claim, each_check, two_checks};
 use crate::llvm_ir::Func;
 use crate::llvm_walk;
-use crate::rmir;
+use crate::rmir::EncodeError;
+use crate::rmir_segment;
 use crate::smtlib::{Script, Sort, and, eq, lit, not, or};
 use recant_mir::ir::{Label, Link, Module, Region};
 use recant_syntax::ast::{Name, Procedure, Program, Stmt};
@@ -87,9 +88,9 @@ pub fn mark() -> Result<Certificate, String> {
     let cuts: HashSet<Label> = p.blocks[*top].head.labels().iter().copied().collect();
     let entry = p.blocks[*top].head.labels().first().copied();
     let start = [lit(32, 0), x.clone()];
-    let e = |e: rmir::EncodeError| e.to_string();
-    let into = rmir::segment(&mut s, &m, p, (begin, "true"), &start, &cuts).map_err(e)?;
-    let from = rmir::segment(&mut s, &m, p, (*top, "true"), &start, &cuts).map_err(e)?;
+    let e = |e: EncodeError| e.to_string();
+    let into = rmir_segment::segment(&mut s, &m, p, (begin, "true"), &start, &cuts).map_err(e)?;
+    let from = rmir_segment::segment(&mut s, &m, p, (*top, "true"), &start, &cuts).map_err(e)?;
     let same = |ws: &[String], k: u64| and(&[eq(&ws[0], &lit(32, k)), eq(&ws[1], &x)]);
     let mut claims = vec![not(&into.stops), not(&from.stops)];
     claims.push(or(&into
@@ -130,7 +131,7 @@ pub fn stop() -> Result<Certificate, String> {
         .iter()
         .position(|b| matches!(b.head, Link::Ends(_)))
         .ok_or("the stop has no begin")?;
-    let run = rmir::segment(&mut s, &m, p, (begin, "true"), &words, &HashSet::new())
+    let run = rmir_segment::segment(&mut s, &m, p, (begin, "true"), &words, &HashSet::new())
         .map_err(|e| e.to_string())?;
     let premises = s.clone();
     s.assert_named("stop_differs", &not(&run.stops));

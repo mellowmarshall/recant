@@ -27,6 +27,7 @@ use recant_smt::core_exec;
 use recant_smt::core_terms::{self, Core, Stmt, inv};
 use recant_smt::lower_cert::lower;
 use recant_smt::lower_pairing::{Labels, Pairing};
+use recant_smt::machine::Code;
 use recant_smt::model::{Response, Val, responses};
 use recant_smt::rmir::{EncodeError, Target};
 use recant_smt::sim_lower::{LowerError, lower_sim, lower_sim_with};
@@ -81,11 +82,11 @@ fn read_runs(
     let x: Vec<String> = (0..core.vars)
         .map(|i| s.declare(&format!("x{i}"), Sort::Bv(32)))
         .collect();
-    let o =
-        core_exec::run(&mut s, core, fb, term, x.clone()).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let o = core_exec::run(&mut s, core, fb, term, core_exec::Out::start(x.clone()))
+        .unwrap_or_else(|e| panic!("{what}: {e}"));
     let mut names = vec![
         s.define("ok", Sort::Bool, &o.ok),
-        s.define("assert", Sort::Bool, &o.assert),
+        s.define("assert", Sort::Bool, &eq(&o.stop, &Code::Assert.lit())),
     ];
     names.extend(o.store.iter().map(|w| s.define("o", Sort::Bv(32), w)));
     let mut q = s.text().to_string();

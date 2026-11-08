@@ -4,6 +4,7 @@
 
 use crate::cost::{self, Cost, Costed};
 use crate::emit;
+use crate::pipeline;
 use crate::region::{self, Region};
 use crate::sample;
 use crate::synth::{self, Step};
@@ -119,6 +120,9 @@ fn max_value(p: &Proc) -> u32 {
 /// The candidate of `method` that replaces region `r` of `place` in `m`
 /// by `steps`: their instructions define fresh values, and the rest of
 /// the block reads each slot's last value.
+/// Not guarded against park flags: it makes what it is asked for, and
+/// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
+/// refuse a module that parks.
 pub fn rewrite(m: &Module, place: Place, r: &Region, method: Method, steps: &[Step]) -> Candidate {
     let mut out = m.clone();
     let p = place.of_mut(&mut out);
@@ -149,6 +153,9 @@ pub fn rewrite(m: &Module, place: Place, r: &Region, method: Method, steps: &[St
 }
 
 /// The candidates for region `r` of `place` in `m`.
+/// Not guarded against park flags: it makes what it is asked for, and
+/// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
+/// refuse a module that parks.
 pub fn candidates(m: &Module, place: Place, r: &Region) -> Vec<Candidate> {
     let n = r.slots.len();
     let est: synth::Estimate = &cost::estimate;
@@ -163,6 +170,9 @@ pub fn candidates(m: &Module, place: Place, r: &Region) -> Vec<Candidate> {
 }
 
 /// Every region of `place` in `m`.
+/// Not guarded against park flags: it makes what it is asked for, and
+/// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
+/// refuse a module that parks.
 pub fn regions(m: &Module, place: Place) -> Vec<Region> {
     region::find(place.of(m), m.vars.len())
 }
@@ -202,7 +212,9 @@ fn run(
     seen: &mut dyn FnMut(&Module, &Candidate),
     accept: &mut dyn FnMut(&Module, &Candidate) -> bool,
 ) -> (Module, Vec<Rewrite>) {
-    if recant_mir::wf::check(m).is_err() {
+    // the pass models no park flags: a module that parks is given back as
+    // it is, by every entry point (`crate::pipeline`, #319)
+    if recant_mir::wf::check(m).is_err() || pipeline::has_flags(m) {
         return (m.clone(), Vec::new());
     }
     let mut log = Vec::new();

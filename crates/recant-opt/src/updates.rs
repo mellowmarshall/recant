@@ -22,6 +22,7 @@ use crate::egraph::EGraph;
 use crate::emit;
 use crate::extract::{self, Choice};
 use crate::pass::Place;
+use crate::pipeline;
 use crate::rules::rules;
 use crate::sample;
 use crate::saturate::{self, Stop};
@@ -84,6 +85,9 @@ fn reads(e: &Expr) -> Vec<Value> {
 /// The candidate that makes `choice` of update `at` of block `k` of
 /// `place` in `m`; `None` when it is not an update, or the new operand
 /// reads the update's target.
+/// Not guarded against park flags: it makes what it is asked for, and
+/// only the optimizers (`optimize`, `optimize_with`, `optimize_checked`)
+/// refuse a module that parks.
 pub fn rewrite(
     m: &Module,
     place: Place,
@@ -251,6 +255,11 @@ fn run(
     accept: &mut dyn FnMut(&Module, &Module) -> bool,
 ) -> (Module, Vec<Saturated>) {
     let mut log = Vec::new();
+    // the pass models no park flags: a module that parks is given back as
+    // it is, by every entry point (`crate::pipeline`, #319)
+    if pipeline::has_flags(m) {
+        return (m.clone(), log);
+    }
     let Some(mut before) = cost::costed(m) else {
         return (m.clone(), log);
     };

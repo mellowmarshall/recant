@@ -29,7 +29,10 @@ fn vars_in(n: usize, e: &Exp) -> bool {
 pub(crate) fn wf(n: usize, np: usize, c: &Stmt) -> bool {
     match c {
         Stmt::Skip => true,
-        Stmt::Upd(_, x, e) => !occurs(*x, e) && *x < n && vars_in(n, e),
+        Stmt::Upd(_, x, e) | Stmt::Exch(x, e) | Stmt::Mxor(x, e) => {
+            !occurs(*x, e) && *x < n && vars_in(n, e)
+        }
+        Stmt::Park(_, x) | Stmt::Wake(_, x) | Stmt::Burn(x) | Stmt::Unburn(x) => *x < n,
         Stmt::Seq(a, b) => wf(n, np, a) && wf(n, np, b),
         Stmt::If { c, t, f, d, .. } => {
             vars_in(n, c) && vars_in(n, d) && wf(n, np, t) && wf(n, np, f)

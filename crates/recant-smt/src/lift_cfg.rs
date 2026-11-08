@@ -92,54 +92,60 @@ pub(crate) fn ipdoms(f: &Func, index: &HashMap<&str, usize>) -> Result<Vec<Optio
         .collect())
 }
 
-/// core.bend's `inv` of a statement list: each inverted, in reverse.
-pub fn inv(body: &[Stmt]) -> Vec<Stmt> {
+/// core.bend's `inv` of a statement list: each inverted, in reverse. A
+/// burn has no inverse statement (core.bend's `SUnburn` stops with
+/// `SHorizon`, and the surface language has no form for it), so a list
+/// with a burn is an error; lifted code holds none.
+pub fn inv(body: &[Stmt]) -> Result<Vec<Stmt>, String> {
     body.iter()
         .rev()
-        .map(|s| Stmt {
-            span: s.span,
-            kind: match &s.kind {
-                StmtKind::Update { op, x, e } => StmtKind::Update {
-                    op: match op {
-                        UpdateOp::Add => UpdateOp::Sub,
-                        UpdateOp::Sub => UpdateOp::Add,
-                        UpdateOp::Xor => UpdateOp::Xor,
-                        UpdateOp::Rotl => UpdateOp::Rotr,
-                        UpdateOp::Rotr => UpdateOp::Rotl,
+        .map(|s| {
+            Ok(Stmt {
+                span: s.span,
+                kind: match &s.kind {
+                    StmtKind::Update { op, x, e } => StmtKind::Update {
+                        op: match op {
+                            UpdateOp::Add => UpdateOp::Sub,
+                            UpdateOp::Sub => UpdateOp::Add,
+                            UpdateOp::Xor => UpdateOp::Xor,
+                            UpdateOp::Rotl => UpdateOp::Rotr,
+                            UpdateOp::Rotr => UpdateOp::Rotl,
+                        },
+                        x: x.clone(),
+                        e: e.clone(),
                     },
-                    x: x.clone(),
-                    e: e.clone(),
+                    StmtKind::If { c, t, f, d } => StmtKind::If {
+                        c: d.clone(),
+                        t: inv(t)?,
+                        f: inv(f)?,
+                        d: c.clone(),
+                    },
+                    StmtKind::Loop { a, b, r, c } => StmtKind::Loop {
+                        a: c.clone(),
+                        b: inv(b)?,
+                        r: inv(r)?,
+                        c: a.clone(),
+                    },
+                    StmtKind::Call(p) => StmtKind::Uncall(p.clone()),
+                    StmtKind::Uncall(p) => StmtKind::Call(p.clone()),
+                    StmtKind::Park { z, x } => StmtKind::Wake {
+                        z: *z,
+                        x: x.clone(),
+                    },
+                    StmtKind::Wake { z, x } => StmtKind::Park {
+                        z: *z,
+                        x: x.clone(),
+                    },
+                    // a memory access is its own inverse
+                    k @ (StmtKind::Skip | StmtKind::Swap(..) | StmtKind::Mem { .. }) => k.clone(),
+                    StmtKind::Burn(x) => {
+                        return Err(format!(
+                            "`burn {}` has no inverse statement: its inverse stops with SHorizon",
+                            x.text
+                        ));
+                    }
                 },
-                StmtKind::If { c, t, f, d } => StmtKind::If {
-                    c: d.clone(),
-                    t: inv(t),
-                    f: inv(f),
-                    d: c.clone(),
-                },
-                StmtKind::Loop { a, b, r, c } => StmtKind::Loop {
-                    a: c.clone(),
-                    b: inv(b),
-                    r: inv(r),
-                    c: a.clone(),
-                },
-                StmtKind::Call(p) => StmtKind::Uncall(p.clone()),
-                StmtKind::Uncall(p) => StmtKind::Call(p.clone()),
-                StmtKind::Park { z, x } => StmtKind::Wake {
-                    z: *z,
-                    x: x.clone(),
-                },
-                StmtKind::Wake { z, x } => StmtKind::Park {
-                    z: *z,
-                    x: x.clone(),
-                },
-                // a memory access is its own inverse; lifted code holds no
-                // burn (the lifter emits none, and a burn has no surface
-                // inverse)
-                k @ (StmtKind::Skip
-                | StmtKind::Swap(..)
-                | StmtKind::Mem { .. }
-                | StmtKind::Burn(_)) => k.clone(),
-            },
+            })
         })
         .collect()
 }

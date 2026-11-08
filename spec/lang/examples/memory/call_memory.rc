@@ -1,0 +1,18 @@
+// A call carries the data memory (#323): p exchanges t with m[a], so
+// after call p the word t held is in memory, and main reads it there into
+// x with MXOR; uncall p exchanges back. A memory that a callee does not
+// give back to its caller would leave x at m[a]'s first word. With a = 3,
+// past the 3 words, the exchange in p stops with SMem.
+//
+// run: [0, 1, 9] m [5, 6, 7] -> [9, 1, 9] m [5, 6, 7]
+// run: [0, 3, 9] m [5, 6, 7] -> stop SMem
+
+x a t
+
+procedure p
+  t <=> m[a]
+
+procedure main
+  call p;
+  x ^= m[a];
+  uncall p

@@ -64,7 +64,7 @@ fn refuse(what: &str, change: &dyn Fn(&mut Vec<Stmt>)) {
     change(&mut c);
     let mut body = c.clone();
     body.push(copy);
-    body.extend(inv(&c));
+    body.extend(inv(&c).expect("no burn"));
     l.program.procs[0].body = body;
     l.module = recant_mir::lower::lower(&l.program).expect("lowers");
     let e = check(&f, &l).expect_err(what);

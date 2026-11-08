@@ -73,3 +73,14 @@ fn every_construct_has_an_example() {
         "hex literals in both cases"
     );
 }
+
+/// `with horizon` belongs to a run that ends: on a run that stops it is
+/// refused (#319 re-review).
+#[test]
+fn with_horizon_on_a_run_that_stops_is_refused() {
+    use recant_syntax::runs::runs;
+    let e = runs("// run: [1, 0] -> stop SAssert with horizon\n").expect_err("refused");
+    assert!(e.contains("with horizon"), "{e}");
+    let ok = runs("// run: [3, 0] -> [0, 3] with horizon\n").expect("a run that ends");
+    assert!(ok[0].horizon);
+}

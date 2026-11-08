@@ -30,6 +30,7 @@
 use crate::cert::{Certificate, Claim, two_checks};
 use crate::rmir::EncodeError;
 use crate::rmir_block::{Blocks, Called, Calls, Exit, Via};
+use crate::rmir_state::Side;
 use crate::smtlib::{Script, Sort, and, eq, not};
 use recant_mir::ir::{Block, Dir, Instr, Link, Proc};
 use recant_mir::wf::Checked;
@@ -48,7 +49,7 @@ impl Calls for Shared {
         s: &mut Script,
         _dir: Dir,
         _proc: usize,
-        args: &[String],
+        (args, _, _): (&[String], &[String], &Side),
     ) -> Result<Called, EncodeError> {
         let k = self.args.len();
         self.args.push(args.to_vec());
@@ -61,6 +62,7 @@ impl Calls for Shared {
             results: (0..args.len())
                 .map(|i| s.declare(&format!("call{k}_r{i}"), Sort::Bv(32)))
                 .collect(),
+            machine: None,
         };
         self.outcomes.push(c.clone());
         Ok(c)

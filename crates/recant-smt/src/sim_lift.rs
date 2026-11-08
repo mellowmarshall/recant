@@ -13,7 +13,7 @@
 //!   LLVM function are its entry and the loop blocks. From each cut point,
 //!   with the store the lifter states there (each variable an LLVM value of
 //!   the header, 0, the loop's counter, or any word) and those LLVM values
-//!   free, the R-MIR segment ([`crate::rmir::segment`]) and the LLVM
+//!   free, the R-MIR segment ([`crate::rmir_segment::segment`]) and the LLVM
 //!   segment ([`crate::llvm_walk::walk`]) run to the next cut point. The
 //!   R-MIR run must not stop with `SAssert`; where it reaches a loop's top
 //!   by its entry or its back label, LLVM reaches that loop's block by its
@@ -49,7 +49,7 @@ use crate::lift_split::{split, whole};
 use crate::llvm_bv::{V, value, within};
 use crate::llvm_ir::Func;
 use crate::llvm_walk::walk;
-use crate::rmir;
+use crate::rmir_segment;
 use crate::sim_invert::{Mirror, mirrored};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or, zext};
 use recant_lift::relation::{Header, Holds};
@@ -360,7 +360,7 @@ impl Query<'_> {
                 (block, at, first, words)
             }
         };
-        let seg = rmir::segment(
+        let seg = rmir_segment::segment(
             s,
             &self.l.module,
             self.compute,

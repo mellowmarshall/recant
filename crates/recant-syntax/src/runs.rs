@@ -119,6 +119,12 @@ pub fn runs(src: &str) -> Result<Vec<Run>, String> {
             }
         }
         let want = outcome(result)?;
+        // a run that stops has no inverse after it, so no horizon to state
+        if horizon && matches!(want, Outcome::Stop(_)) {
+            return Err(format!(
+                "{line:?}: `with horizon` on a run that stops (only a run that ends passes a burn whose inverse stops)"
+            ));
+        }
         out.push(Run {
             start: store(start)?,
             want,

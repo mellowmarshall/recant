@@ -143,7 +143,7 @@ fn refuse_in(
 fn rebuild(l: &mut Lifted) {
     let body = &mut l.program.procs[0].body;
     let n = body.len() / 2;
-    let tail = inv(&body[..n]);
+    let tail = inv(&body[..n]).expect("no burn");
     body.truncate(n + 1);
     body.extend(tail);
 }
@@ -191,7 +191,7 @@ fn first_update(l: &mut Lifted, pick: &dyn Fn(&mut Expr) -> bool) -> bool {
             // the uncompute half follows it (both halves changed)
             let c: Vec<_> = l.program.procs[0].body[..n / 2].to_vec();
             let body = &mut l.program.procs[0].body;
-            let tail = inv(&c);
+            let tail = inv(&c).expect("no burn");
             body.truncate(n / 2 + 1);
             body.extend(tail);
             return true;
@@ -763,7 +763,7 @@ fn copies_of_constant_phi_inputs_are_checked() {
         let out = body[n].clone();
         *body = c.clone();
         body.push(out);
-        body.extend(inv(&c));
+        body.extend(inv(&c).expect("no burn"));
         bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
         check(&f, &bad).map(|_| ())
     };
@@ -816,7 +816,7 @@ fn phis_changed(
     let out = body[n].clone();
     *body = c.clone();
     body.push(out);
-    body.extend(inv(&c));
+    body.extend(inv(&c).expect("no burn"));
     bad.module = recant_mir::lower::lower(&bad.program).expect("lowers");
     check(&f, &bad).map(|_| ())
 }

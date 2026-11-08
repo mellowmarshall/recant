@@ -1,8 +1,8 @@
 //! SMT-LIB2 text: a [`Script`] of declarations, definitions and
-//! assertions in the logic `QF_BV`, and the bit-vector terms the encoders
-//! build. A term is its SMT-LIB2 text; every definition gets a fresh name,
-//! so a query grows linearly with the program however often a value is
-//! read.
+//! assertions in the logic `QF_BV` (`QF_ABV` with a data memory), and the
+//! bit-vector terms the encoders build. A term is its SMT-LIB2 text;
+//! every definition gets a fresh name, so a query grows linearly with the
+//! program however often a value is read.
 //!
 //! **Products.** Every multiplication is `(mulW a b)`, a function each
 //! script defines as `bvmul` ([`MUL_WIDTHS`]). [`abstract_products`]
@@ -22,6 +22,9 @@ pub enum Sort {
     Bool,
     /// `(_ BitVec w)`.
     Bv(u32),
+    /// A data memory: `(Array (_ BitVec 32) (_ BitVec 32))`, word `i` at
+    /// index `i`. A script that uses it is in `QF_ABV` ([`Script`]).
+    Mem,
 }
 
 impl Sort {
@@ -29,6 +32,7 @@ impl Sort {
         match self {
             Sort::Bool => "Bool".to_string(),
             Sort::Bv(w) => format!("(_ BitVec {w})"),
+            Sort::Mem => "(Array (_ BitVec 32) (_ BitVec 32))".to_string(),
         }
     }
 }
@@ -66,6 +70,7 @@ impl Script {
 
     /// Declare the constant `name` of sort `sort`; gives `name`.
     pub fn declare(&mut self, name: &str, sort: Sort) -> String {
+        self.arrays(sort);
         let _ = writeln!(self.text, "(declare-const {name} {})", sort.text());
         name.to_string()
     }
@@ -73,10 +78,19 @@ impl Script {
     /// Define a fresh constant `<prefix><n>` equal to `term`; gives its
     /// name.
     pub fn define(&mut self, prefix: &str, sort: Sort, term: &str) -> String {
+        self.arrays(sort);
         let name = format!("{prefix}{}", self.next);
         self.next += 1;
         let _ = writeln!(self.text, "(define-fun {name} () {} {term})", sort.text());
         name
+    }
+
+    /// A script that uses a data memory is in `QF_ABV`: its logic line is
+    /// changed the first time a [`Sort::Mem`] is declared or defined.
+    fn arrays(&mut self, sort: Sort) {
+        if sort == Sort::Mem && self.text.starts_with(EXACT_LOGIC) {
+            self.text.replace_range(..EXACT_LOGIC.len(), ARRAY_LOGIC);
+        }
     }
 
     /// Assert `term`.
@@ -122,6 +136,9 @@ pub const MAX_QUERY_BYTES: usize = 128 << 20;
 /// The logic line of an exact query.
 const EXACT_LOGIC: &str = "(set-logic QF_BV)";
 
+/// The logic line of an exact query with a data memory.
+const ARRAY_LOGIC: &str = "(set-logic QF_ABV)";
+
 /// The widths of the product functions every script defines.
 pub const MUL_WIDTHS: [u32; 6] = [1, 2, 8, 16, 32, 64];
 
@@ -144,7 +161,9 @@ pub fn abstract_products(query: &str) -> Option<String> {
     if !query.contains("(mul") {
         return None;
     }
-    let mut q = query.replace(EXACT_LOGIC, "(set-logic QF_UFBV)");
+    let mut q = query
+        .replace(EXACT_LOGIC, "(set-logic QF_UFBV)")
+        .replace(ARRAY_LOGIC, "(set-logic QF_AUFBV)");
     for w in MUL_WIDTHS {
         let decl = format!("(declare-fun mul{w} ((_ BitVec {w}) (_ BitVec {w})) (_ BitVec {w}))");
         q = q.replace(&mul_exact(w), &decl);

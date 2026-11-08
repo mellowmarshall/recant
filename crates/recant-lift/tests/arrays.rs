@@ -174,7 +174,8 @@ fn narrow_elements() {
 }
 
 #[path = "../../recant-lift-kernels/src/arrays.rs"]
-#[allow(dead_code)]
+// the fixture's own `extern crate alloc` is this crate root's here
+#[allow(dead_code, unused_extern_crates)]
 mod native;
 
 fn native_mix(a: &mut [u32; 4], b: &[u32; 4]) -> u32 {

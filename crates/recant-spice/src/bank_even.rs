@@ -24,8 +24,10 @@
 //!   the rail at the odd harmonics ([`trap_cost`]).
 //! - [`Knob::Rotated`]: the block copies start on different phases
 //!   ([`rotated`]): with copies at 0, 2, 4 and 6 phases each rail carries
-//!   every level's rise and fall once, and the differences cancel. Copies
-//!   at 0 and 4 phases (half a cycle) cancel only in part.
+//!   the rise and the fall of every level of its parity, and the
+//!   differences cancel. Copies at 0 and 4 phases (half a cycle) cancel
+//!   only in part. The copies' inputs and outputs cross between offsets
+//!   through more buffer stages.
 //! - [`Knob::Balanced`]: #370's data-balanced cells (measured).
 
 use crate::bank::{Cx, Design, Load, Resonator};

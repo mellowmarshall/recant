@@ -19,6 +19,8 @@ use recant_spice::bank_margin::{self as bm, Error, RAMPS};
 use recant_spice::bank_phases::{self as ph, Drivers, Eight};
 use recant_spice::bank_slow_cost as cost;
 use recant_spice::clocks::TICKS;
+use recant_spice::lal2_chain::Kind;
+use recant_spice::lal2_prefix as px;
 use std::collections::BTreeMap;
 
 /// The run store (shared with tests/bank_cosim.rs and bank_balance.rs).
@@ -242,31 +244,36 @@ fn the_even_harmonics_from_the_load_and_their_knobs() {
     const HALF: &[usize] = &[0, 4];
     const QUARTER: &[usize] = &[0, 2, 4, 6];
     let quarter = be::rotated(rp, QUARTER);
-    let mut knobs: Vec<(String, Knob, Residual)> = vec![
+    let mut knobs: Vec<(String, Knob, Residual, &[usize])> = vec![
         (
             "none".into(),
             Knob::None,
             residual(&plain, rp, replicas, &[]),
+            &[0],
         ),
         (
             "copies at 0, 4 phases".into(),
             Knob::Rotated(HALF),
             residual(&plain, &be::rotated(rp, HALF), replicas, &[]),
+            HALF,
         ),
         (
             "copies at 0, 2, 4, 6 phases".into(),
             Knob::Rotated(QUARTER),
             residual(&plain, &quarter, replicas, &[]),
+            QUARTER,
         ),
         (
             "balanced".into(),
             Knob::Balanced,
             residual(&bal, rb, rb_n, &[]),
+            &[0],
         ),
         (
             "balanced, copies at 0, 2, 4, 6".into(),
             Knob::Balanced,
             residual(&bal, &be::rotated(rb, QUARTER), rb_n, &[]),
+            QUARTER,
         ),
     ];
     for cm in TRAPS {
@@ -275,12 +282,14 @@ fn the_even_harmonics_from_the_load_and_their_knobs() {
             format!("traps C_m {:.0} fF", cm * 1e15),
             Knob::Traps(cm),
             residual(&plain, rp, replicas, &ts),
+            &[0],
         ));
     }
     knobs.push((
         "copies at 0, 2, 4, 6 + traps 20 fF".into(),
         Knob::Traps(TRAPS[0]),
         residual(&plain, &quarter, replicas, &be::traps(d, TRAPS[0])),
+        QUARTER,
     ));
     let worst_even = |r: &[([Cx; 3], f64)]| {
         let p = (0..TICKS)
@@ -310,15 +319,78 @@ fn the_even_harmonics_from_the_load_and_their_knobs() {
     let (ep, ebal) = (energy(&pb), energy(&bb));
     let eta = |e: &Eight, dr: Drivers| ph::of_rails(d, &e.cycles, dr).eta;
     let ct_v2 = TICKS as f64 * (d.c0() + recant_spice::bank::C_REF) * vdd * vdd;
+    // [I] the crossing buffers of rotated copies: a copy `s` phases later
+    // takes its inputs through `s` more buffer stages and gives its outputs
+    // back through `(8 − s) mod 8`; one buffer stage's energy per cycle is
+    // the block's buffers' mean (kept: its rail taps' net energy, ngspice;
+    // delivered: the block's D times its share of the block's fundamental
+    // rail current)
+    let chain = px::chain(&Pattern::Random.waves(1));
+    let ins = chain
+        .signals
+        .iter()
+        .filter(|s| s.kind == Kind::Driven)
+        .count();
+    let outs = chain.loads.len();
+    let random = block_of(&pb, Pattern::Random);
+    let i1 = |u: &str| -> f64 {
+        taps.iter()
+            .filter(|t| t.unit == u)
+            .map(|t| t.i[1].abs())
+            .sum()
+    };
+    let all_i1: f64 = taps.iter().map(|t| t.i[1].abs()).sum();
+    let bufs: Vec<&str> = {
+        let mut v: Vec<&str> = taps
+            .iter()
+            .filter(|t| t.op == Some(recant_spice::lal2_chain::Op::Buf))
+            .map(|t| t.unit.as_str())
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    let buf_kept = bufs
+        .iter()
+        .map(|u| {
+            let c = &random.outcome.unit(u).unwrap().by_cycle;
+            c.iter().map(|x| x[1]).sum::<f64>() / c.len() as f64
+        })
+        .sum::<f64>()
+        / bufs.len() as f64;
+    let buf_del = ep.0 * bufs.iter().map(|u| i1(u)).sum::<f64>() / all_i1 / bufs.len() as f64;
+    let stages = |shifts: &[usize]| -> f64 {
+        let n = shifts.len() as f64;
+        let inn: f64 = shifts.iter().map(|&s| s as f64).sum::<f64>() / n;
+        let out: f64 = shifts.iter().map(|&s| ((8 - s) % 8) as f64).sum::<f64>() / n;
+        ins as f64 * inn + outs as f64 * out
+    };
     eprintln!(
-        "### the knobs (worst rail's mean residual on the bench; ΔE/D rise in points and × the 2° cost at 10 / 1 MHz; η and G per operation, G against no knob)"
+        "### crossing buffers [I]: {ins} input bits, {outs} output bits; one buffer stage per cycle: kept {:.4} fJ, delivered {:.4} fJ ({} buffer units); copies at 0, 4: {} stages per op; at 0, 2, 4, 6: {}",
+        buf_kept * 1e15,
+        buf_del * 1e15,
+        bufs.len(),
+        stages(HALF),
+        stages(QUARTER)
+    );
+    // #370's account without the even content: the plain block, its own η
+    let base =
+        [Drivers::Each, Drivers::Shared].map(|dr| cost::loss_per_op(ep.1, ep.0, eta(&pe[0], dr)));
+    eprintln!(
+        "    #370's loss per operation without the even content (plain block): one driver per phase {:.3}–{:.3} fJ, shared {:.3}–{:.3} fJ",
+        base[0][1] * 1e15,
+        base[0][0] * 1e15,
+        base[1][1] * 1e15,
+        base[1][0] * 1e15
     );
     eprintln!(
-        "| knob | worst rail | k=2/4/6 mV (mean) | worst cycle's largest, mV | rise 10 MHz | rise 1 MHz | ΔC_T per rail | η (each / shared driver) | loss per op, fJ | G vs none |"
+        "### the knobs: the worst rail's residual [model] on the bench; the rise in points (× the 2° cost) at 10 / 1 MHz; the loss per operation with the rise clamped at 0 and times the block's D [I], the crossing buffers [I]; G against #370's account without the even content, at the same η"
     );
-    eprintln!("|---|---|---|---|---|---|---|---|---|---|");
-    let mut base_loss = None;
-    for (name, knob, r) in &knobs {
+    eprintln!(
+        "| knob | worst rail | k=2/4/6 mV [model] | worst cycle's largest, mV [model] | rise 10 MHz | rise 1 MHz | ΔC_T per rail | crossing stages per op [I] | η (each / shared driver) | loss per op, fJ (each / shared) | G (each / shared) |"
+    );
+    eprintln!("|---|---|---|---|---|---|---|---|---|---|---|");
+    for (name, knob, r, shifts) in &knobs {
         let (p, ev) = worst_even(r);
         let worst_cycle = r.iter().map(|x| x.1).fold(0.0, f64::max);
         let rs: Vec<(f64, f64)> = RAMPS
@@ -346,20 +418,20 @@ fn the_even_harmonics_from_the_load_and_their_knobs() {
             }
             _ => (0.0, 0.0),
         };
-        let run = if *knob == Knob::Balanced {
-            &br[0]
-        } else {
-            &pe[0]
-        };
-        let (del, kept) = if *knob == Knob::Balanced { ebal } else { ep };
+        let balanced = name.starts_with("balanced");
+        let run = if balanced { &br[0] } else { &pe[0] };
+        let (del, kept) = if balanced { ebal } else { ep };
+        let n = stages(shifts);
         let et = [Drivers::Each, Drivers::Shared].map(|dr| eta(run, dr).map(|x| x - extra / ct_v2));
-        // [I]: the cell's loss rises by the bench's ΔE/D rise (10 MHz) times
-        // what the block takes
-        let lo = cost::loss_per_op(kept + rs[0].0 * del, del, et[0]);
-        let l = lo[0].max(lo[1]);
-        let base = *base_loss.get_or_insert(l);
+        // [I]: the cell's loss rises by the bench's ΔE/D rise (10 MHz,
+        // clamped at 0: a fall is within the bench's resolution) times
+        // what the block takes; the crossing stages add their own
+        let rise0 = rs[0].0.max(0.0);
+        let lo =
+            et.map(|e| cost::loss_per_op(kept + rise0 * del + n * buf_kept, del + n * buf_del, e));
+        let g = [0, 1].map(|x| [base[x][0] / lo[x][0], base[x][1] / lo[x][1]]);
         eprintln!(
-            "| {name} | φ{p} | {} | {:.2} | {:+.2} ({:.2}×) | {:+.2} ({:.2}×) | {:.1} fF ({:.2}%) | {:.5}–{:.5} / {:.5}–{:.5} | {:.3} | ×{:.2} |",
+            "| {name} | φ{p} | {} | {:.2} | {:+.2} ({:.2}×) | {:+.2} ({:.2}×) | {:.1} fF ({:.2}%) | {n} | {:.5}–{:.5} / {:.5}–{:.5} | {:.3}–{:.3} / {:.3}–{:.3} | ×{:.2}–{:.2} / ×{:.2}–{:.2} |",
             ev.amp.map(|a| format!("{:.2}", a * vdd * 1e3)).join("/"),
             worst_cycle * 1e3,
             100.0 * rs[0].0,
@@ -372,11 +444,17 @@ fn the_even_harmonics_from_the_load_and_their_knobs() {
             et[0][1],
             et[1][0],
             et[1][1],
-            l * 1e15,
-            base / l
+            lo[0][1] * 1e15,
+            lo[0][0] * 1e15,
+            lo[1][1] * 1e15,
+            lo[1][0] * 1e15,
+            g[0][0].min(g[0][1]),
+            g[0][0].max(g[0][1]),
+            g[1][0].min(g[1][1]),
+            g[1][0].max(g[1][1])
         );
     }
-    for (name, _, r) in &knobs {
+    for (name, _, r, _) in &knobs {
         let s: Vec<String> = (0..TICKS)
             .map(|p| format!("φ{p} {}", show(r[p].0)))
             .collect();

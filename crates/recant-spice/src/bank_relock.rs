@@ -18,13 +18,16 @@
 //! trim offset, so the feed-forward's plant has none.
 //!
 //! **In ngspice** (`tests/bank_relock.rs`, 3 seeds, readings 25% high and
-//! low): both together relock −143 ppm at M = 32 in 472–846 cycles (#370:
-//! 7873–8161) and keep the trim offset within the derived margins. They do
-//! not relock −286 ppm; at M = 128 the larger step leaves a limit cycle
-//! (the 9th at 17–24%) even on the trim offset; and without the
-//! feed-forward the larger step does not relock −143 ppm: a detuned 9th
-//! turns its response by about 45–63° [I], and its envelope is longer than
-//! M = 32 cycles.
+//! low, 2048 cycles): both together first lock −143 ppm at M = 32 at
+//! cycles 442–720 (#370: 7873–8161 to its last cycle out), but 5 of the 6
+//! runs leave the derived margins again for 44–131 cycles after it (the
+//! 9th up to 26.8% against its 20%); −286 ppm first locks at 1120–1281
+//! and leaves for 17–212 cycles. At M = 128 nothing locks, and the larger
+//! step leaves a limit cycle even on the trim offset (the 9th at 17–24%).
+//! The law trades the 9th's phase error for amplitude error. Idealized
+//! [I]: [`needed`] is the exact inverse of the plant model that builds the
+//! deck, the reading's error is one error common to every resonator, the
+//! drift is a step and the feed-forward acts at once.
 
 use crate::bank::Design;
 use crate::bank_cosim::Drive;

@@ -335,7 +335,8 @@ compiles (`BURN` on its pool register, which goes back to its word as 0).
 
 **Parked variables.** In a module that parks or wakes
 (`regs::Layout::parks`), each statement's and condition's code names every
-variable it reads or writes on every path through it: PISA-T traps
+variable in a register that it reads or writes (one in the frame is never
+parked) on every path through it: PISA-T traps
 (`TPark`) only on an instruction that names a parked register, and the
 core stops (`SParked`) on any statement or condition that reads or writes
 one. Code that would not name a variable on every path (`op::Op::named`:
@@ -344,6 +345,30 @@ one. Code that would not name a variable on every path (`op::Op::named`:
 (`select`, Parked variables). A call names
 no variable, as the core's call reads no park flag; the callee's code
 traps where the core stops.
+
+**Stop before any effect (#347).** The core's statement that stops does
+so before any effect, so the code names each variable it reads before
+its first write of another variable (a forward run meets that one first)
+and again after its last (a backward run meets that one first):
+`x += y + z` is `XORI z, 0; ADD x, y; ADD x, z; XORI y, 0`, and with `z`
+parked a forward run traps before `ADD x, y` (backward, with `y` parked,
+before `SUB x, z`). The statement's target needs no such check: only an
+instruction that names it writes it. A statement of one instance (each
+memory, park and burn statement, `x += y`, `x += y * z`) names every
+variable at its write, so it gets none; the address of a guarded access
+gets them like any operand (`x <=> m[a + (b >> 40)]` checks `b` first and
+last). A variable in the frame gets no check: it is never parked, and
+its check would cost spill moves too. Putting the instances in another
+order is never shorter for two in `Mode::Uncompute` (each end still
+misses the other's operands), and only can be for three or more when an
+instance that names more sits in the middle; in `Mode::Keep`, computing
+every temporary first can name more before the first write (no parking
+program of the suite reaches `Mode::Keep`). Checks are one instruction
+each. Costs: nothing on the memory examples or a module
+that never parks (byte-identical), 2 for a two-operand sum or exclusive
+or, 4 for `x -= y * z` (`NEG x` comes before the `MAC`; a temporary
+`y * z` would be 5 instructions, not 7, and is left for when a program
+needs it).
 
 **Burn.** `burn x` is `BURN x; BURN w` with `w` a zero temporary.
 Forward, `BURN w` changes nothing (`w` is 0 before and after). Backward,
@@ -395,10 +420,14 @@ core.bend's `exec` with unbounded fuel and budget:
   | `SNull` | `TNull` on `PARKZ` or `WAKEZ` of a nonzero register | `TNull` on `WAKEZ` or `PARKZ` run backward |
   | `SHorizon` | none: the inverse of `burn` is refused in forward code | `THorizon` on the burn's `BURN w` |
 
-  The stop is the same; the machine at it is as before the trapping
-  step, which may be inside the statement's code (a sum `x += y + z`
-  with `z` parked traps on `ADD x, z` after `ADD x, y`). The back run from
-  the trap retraces to the start, or to a horizon the run passed. A
+  The stop is the same, and the machine at it is the core's before the
+  stopping statement (Stop before any effect): each variable in a
+  register, its word and flag; each in the frame, its frame word, or, for
+  one the statement reads or writes, that word 0 and the word in a pool
+  register (the code swapped it out); and the program's memory. The
+  temporaries and the condition register may differ: they are not the
+  core's state, and the back run from the trap retraces them, to the
+  start or to a horizon the run passed. A
   recursion past the stack is `TMem` too (Finished runs).
 - **Double-fault (b).** The core's inverse of `burn x` stops with
   `SHorizon` without reading `x`'s flag; PISA-T's backward `BURN x`
@@ -456,8 +485,12 @@ counts; they bound them rather than restate them.
   variable register, is as before the statement. At every stop, each
   variable holds the R-MIR state before the stopping statement
   (`recant_mir::interp::run_before_stop`, #332): in a register, its word
-  and park flag; spilled, its frame word unless the statement reads or
-  writes it (its code has that word swapped into a pool register). An
+  and park flag; spilled, its frame word, or, when the statement reads
+  or writes it, that word 0 and the word in a register that is no
+  variable's home (its code swapped the word out), as #334's simulation
+  certificates state it. A statement that stops checks its operands
+  before any effect (#347, `tests/memory/first.rs`, a frame target
+  included). An
   R-MIR step stops before any effect, so only a call that stops in its
   callee is let off, for the variables the callee can write (its static
   footprint through its own calls). Code moved above a statement that

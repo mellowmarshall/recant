@@ -1929,11 +1929,11 @@ structural check's lemmas); and neither simulation form models a backward
 run of the program, so the second trap stub left out and double-fault (b)
 without `BURN w` are refuted only by the whole-run `backend backward`.
 
-**A backend bug the simulation forms refute (#347).** A statement whose
-code writes a variable's home before the instruction that traps on a
-parked operand (`a += b + c` with c parked: `ADD a, b` runs, then `ADD a,
-c` stops with `TPark`) leaves `a` at the stop unlike the core. The
-simulation forms refute such a program, rightly, until #347 changes the
-backend (test `a_statement_that_writes_before_its_trap_is_refuted_until_347`).
-So "all 13 memory programs prove" is about those programs, not about every
-memory program.
+**A statement that stops before any effect (#347).** A statement whose
+code wrote a variable's home before the instruction that traps on a
+parked operand (`a += b + c` with c parked: `ADD a, b`, then `ADD a, c`
+stops with `TPark`) left `a` at the stop unlike the core, and the
+simulation forms refuted it. The backend now checks such an operand
+first (`XORI c, 0`, crates/recant-backend README, Stop before any
+effect), and both forms prove the program (test
+`a_statement_that_stops_checks_its_operands_before_any_effect`).

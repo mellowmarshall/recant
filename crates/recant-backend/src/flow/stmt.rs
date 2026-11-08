@@ -105,11 +105,9 @@ impl ProcCode<'_> {
     fn selected(&mut self, op: UpdateOp, d: usize, e: &Expr) -> Result<Code, Error> {
         let reg = |v: Value| V::Var(v.0 as usize);
         let before = std::mem::take(&mut self.temp_slots);
-        let parks = self.layout.parks();
+        let layout = self.layout;
         let ops = self.select(&reg, |s| {
-            if parks {
-                s.names(Some(V::Var(d)), e);
-            }
+            s.names(layout, Some(V::Var(d)), e);
             s.update(op, V::Var(d), e)
         });
         let slots = std::mem::replace(&mut self.temp_slots, before);

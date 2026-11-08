@@ -110,11 +110,9 @@ impl<'a> ProcCode<'a> {
         };
         let vals = f.values.clone();
         let reg = move |v: Value| V::Var(vals.iter().position(|w| *w == v).unwrap_or(0));
-        let parks = self.layout.parks();
+        let layout = self.layout;
         self.select(&reg, |s| {
-            if parks {
-                s.names(None, &x);
-            }
+            s.names(layout, None, &x);
             s.xor_into(V::Cond, &x)
         })
     }

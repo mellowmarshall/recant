@@ -28,7 +28,7 @@
 //! C_REF)/T`). `H` is the one-cycle response, `1/K − j/(kω C_node)`:
 //! the node's capacitance answers a step at once, 90° behind, and at the
 //! 9th harmonic that part is several times the envelope's (a first run with
-//! `H = T/K` alone diverged on the 9th harmonic from cycle 1). So `g_p` is
+//! `H = 1/K` alone diverged on the 9th harmonic from cycle 1). So `g_p` is
 //! the share of the error the next cycle corrects; the proportional term
 //! damps the bank's envelope, and the integral term removes the steady
 //! error. The gains are [`GAINS`]. The drive is a behavioral source

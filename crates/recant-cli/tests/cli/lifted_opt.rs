@@ -360,8 +360,9 @@ fn a_lifted_program_with_no_rewrite_runs_as_lifted() {
     assert!(r.out.contains("\"steps\":13,"), "{r:?}");
 }
 
-/// `analyze --lift --opt` gives the optimized run's figure, its sites
-/// with no line; `analyze --opt` without `--lift` is a usage error.
+/// `analyze --lift --opt` gives the optimized run's figure and tier
+/// (its statements name no LLVM line); `analyze --opt` without `--lift`
+/// is a usage error.
 #[test]
 fn analyze_takes_opt_with_lift_only() {
     let ir = Temp::with("kernels.ll", kernels_ir());
@@ -375,6 +376,11 @@ fn analyze_takes_opt_with_lift_only() {
     );
     assert_eq!(r.code, Exit::Ok, "{r:?}");
     assert!(r.out.contains("\"opt\":{\"proof\":\"unproved\""), "{r:?}");
+    let pisa = r.out.split("\"pisa\":").nth(1).expect("the PISA-T level");
+    assert!(pisa.contains("\"name\":\"main\""), "main has a figure: {r:?}");
+    // 17 steps against N_CMOS 9 (#266's count): Tier A, where the 52
+    // steps as lifted are depends
+    assert!(pisa.contains("\"tier\":\"A\""), "{r:?}");
     let ex = crate::support::examples_dir().join("dot_product.rc");
     let r = recant(&["analyze", ex.to_str().expect("UTF-8"), "--opt"]);
     assert_eq!(r.code, Exit::Usage, "{r:?}");

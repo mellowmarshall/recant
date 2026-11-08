@@ -121,10 +121,7 @@ impl Watch for Analyzer {
     fn start(&mut self, m: &Module, lifted: Option<&Program>) {
         match lifted {
             Some(p) => self.lines = Lines::lifted(p, m, &self.ll),
-            // a lifted program optimized under `--opt` (crate::profile_opt):
-            // its statements come from no one LLVM instruction, so its
-            // steps name no line
-            None if !self.ll.is_empty() => {}
+            None if !self.ll.is_empty() => self.lines = Lines::unmapped(m),
             None => self.lines.check(m),
         }
     }

@@ -114,8 +114,9 @@ fn words_on_more_than_one_bit_are_refused() {
         bin(BinOp::Lt, v(0), lit(128)),
         // `e < k` with `k` not a power of two, `e` on two bits
         bin(BinOp::Lt, bin(BinOp::And, v(0), lit(0x300)), lit(0x101)),
-        // ... where `e >> 3` is one bit (bit 31): `e < 10` is 1 when bit
-        // 31 is 0, and `(e >> 3) == 0` never is
+        // ... where `e >> ctz(10)` = `e >> 1` is one input bit (bit 31) and
+        // a constant: `e < 10` is 1 when bit 31 is 0, and `(e >> 1) == 0`
+        // never is
         bin(
             BinOp::Lt,
             bin(BinOp::Xor, bin(BinOp::And, v(0), lit(0x8000_0001)), lit(8)),

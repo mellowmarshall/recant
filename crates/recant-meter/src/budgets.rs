@@ -400,6 +400,23 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
+        "tier2_crc32_table_certificates_prove",
+        &[
+            (Unit::Query, 23_000_000),
+            (Unit::Parse, 3_300),
+            (Unit::Compile, 90),
+        ],
+    ),
+    (
+        "tier2_crc32_table_on_core_against_baseline_a",
+        &[
+            (Unit::Emu, 7_000),
+            (Unit::Parse, 1_650),
+            (Unit::Compile, 90),
+            (Unit::Core, 29_000),
+        ],
+    ),
+    (
         "tier2_crc32_workload_energy_against_baseline_a",
         &[
             (Unit::Emu, 310_000),

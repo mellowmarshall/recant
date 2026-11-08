@@ -480,8 +480,12 @@ impl<'a> Check<'a> {
     fn run(&mut self, s: &Step, mut pc: u32, mut st: State) -> Result<(u32, State), String> {
         self.touched.clear();
         self.trace.clear();
+        // the stop discipline's trace, only where it runs ([`park`])
+        let traced = self.p.uses_memory();
         for i in &s.insts {
-            self.trace.push((pc, i.clone(), st.clone()));
+            if traced {
+                self.trace.push((pc, i.clone(), st.clone()));
+            }
             pc = self.inst(i, pc, &mut st)?;
         }
         st.mem.retain(|_, v| *v != T::Const(0));

@@ -180,10 +180,10 @@ The owner did not decide these points. The choices below follow Janus and the sp
 11. **Swap lowering.** `x <=> y` lowers to core.bend's derived `swap(x, y)` (three exclusive-ors) and to the single PISA-T `SWAP`.
 12. **Grammar notation.** ISO 14977 EBNF with a PEG reading (ordered alternatives, greedy repetition), special sequences for control characters and one (`? keyword ?`) for the reserved words. The recognizer runs the generated tables; the reading rules EBNF cannot state are listed under Recognizer.
 
-**Deferred** (the core does not define them yet):
+**Deferred** (not in the language yet):
 
-- Typed values: types beyond 32-bit words (`i8` ... `u64`, `bool`, fixed point), structs, and arrays and slices as typed values. The one data memory of 32-bit words, `m[e]`, is in the language (Statements: `x <=> m[e]`, `x ^= m[e]`).
+- Typed values: types beyond 32-bit words (`i8` ... `u64`, `bool`, fixed point), structs, and arrays and slices as typed values (#8). The one data memory of 32-bit words, `m[e]`, is in the language (Statements: `x <=> m[e]`, `x ^= m[e]`).
 - Borrow rules and the rest of the 4-state charge lifecycle (#11). Its first part, the park-flag check, is in Diagnostics.
-- Symmetric `fn` entry points (`cant f(...)`, `recant f(...)`) and procedure parameters.
-- The I/O horizons `IN_EXCH` and `OUT_COMMIT`. The priced erasure `burn` and the park annotations are in the language (Statements).
+- Symmetric `fn` entry points (`cant f(...)`, `recant f(...)`) and procedure parameters (#8).
+- The I/O horizons `IN_EXCH` and `OUT_COMMIT` (#8). The priced erasure `burn` and the park statements (`park`, `parkz`, `wake`, `wakez`) are in the language (Statements).
 - Law and proof syntax in source (#33).

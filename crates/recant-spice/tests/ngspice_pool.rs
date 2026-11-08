@@ -160,8 +160,13 @@ fn a_killed_process_run_holds_its_slot_until_ngspice_exits() {
         .expect("time")
         .as_nanos();
     t.until(|e| !e.1);
-    let start = Instant::now();
-    while t.running() > 0 && start.elapsed() < Duration::from_secs(10) {
+    // the stand-in exits after its last line; a child that another test
+    // forks meanwhile can hold the slot's lock until its `exec` (#371).
+    // At most 1000 readings, 10 ms apart: a count, not a time.
+    for _ in 0..1000 {
+        if t.running() == 0 {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     let ev = events(&t.log());

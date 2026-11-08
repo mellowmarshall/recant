@@ -13,6 +13,14 @@
 //! slot is opened on its own, so the threads of one process take slots
 //! from each other just as processes do.
 //!
+//! **A fork.** A child that a thread forks while a slot's file is open
+//! holds a copy of the file, and so the slot, until its `exec` closes it
+//! (`O_CLOEXEC`; #371). So a slot released can look held for that moment,
+//! and so can a free slot that a reader locks to test it ([`Pool::held`]),
+//! with the entry left in it. A run then waits that window plus at most
+//! one [`POLL`]. A slot never looks free while it is held, so no run starts
+//! where it does not fit.
+//!
 //! **A process that dies.** The kernel closes its files, so a waiting run
 //! leaves the line at once. A running run's ngspice has a copy of the
 //! slot's file as its standard input ([`Slot::dup`]; `ngspice -b` does
@@ -168,6 +176,29 @@ fn live(child: u32, holder: u32) -> u64 {
     crate::ngspice::memory(child).map_or(0, |m| m.1)
 }
 
+/// What the `held` slots hold, seen by a run waiting `place`-th in line.
+fn tally(held: Vec<Entry>, place: u64) -> Others {
+    let mut others = Others::default();
+    for e in held {
+        match e {
+            Entry::Waiting { seq } => others.ahead |= seq < place,
+            Entry::Running {
+                bytes,
+                threads,
+                holder,
+                child,
+            } => {
+                others.bytes += bytes;
+                others.threads += threads;
+                if child != 0 {
+                    others.live += live(child, holder);
+                }
+            }
+        }
+    }
+    others
+}
+
 impl Pool {
     /// The pool in `dir`, made if missing (its parent must exist).
     pub(crate) fn open(dir: PathBuf) -> std::io::Result<Pool> {
@@ -217,6 +248,14 @@ impl Pool {
         self.locked(|_| self.held(None))
     }
 
+    /// What every held slot holds, as [`Pool::start`] counts it, with any
+    /// waiting run ahead (a test's view of the pool). It takes no slot and
+    /// writes nothing, so a test can take it again ([`settled`]).
+    #[cfg(test)]
+    pub(crate) fn others(&self) -> std::io::Result<Others> {
+        self.locked(|_| self.held(None).map(|h| tally(h, u64::MAX)))
+    }
+
     /// Take a free slot as the last in line, if there is one.
     fn wait(&self, seq: &mut u64) -> std::io::Result<Option<Slot>> {
         for index in 0..SLOTS {
@@ -260,24 +299,7 @@ impl Pool {
             let Entry::Waiting { seq: place } = slot.entry else {
                 return Err(std::io::Error::other("a run started twice"));
             };
-            let mut others = Others::default();
-            for e in held {
-                match e {
-                    Entry::Waiting { seq } => others.ahead |= seq < place,
-                    Entry::Running {
-                        bytes,
-                        threads,
-                        holder,
-                        child,
-                    } => {
-                        others.bytes += bytes;
-                        others.threads += threads;
-                        if child != 0 {
-                            others.live += live(child, holder);
-                        }
-                    }
-                }
-            }
+            let others = tally(held, place);
             if others.ahead || !fits(&others) {
                 return Ok(false);
             }
@@ -358,6 +380,33 @@ impl Drop for TempPool {
     }
 }
 
+/// The readings a test takes of a pool just after a release before it
+/// fails (#371). A slot released can look held for a moment: a child that
+/// another thread of the test binary forks meanwhile holds a copy of the
+/// slot's file, and so its lock, until its `exec` closes it (module
+/// notes, A fork).
+#[cfg(test)]
+const READINGS: usize = 200;
+
+/// The reading `read` takes again, 10 ms apart, until `free` holds of it,
+/// at most [`READINGS`] times; the last reading. A slot that stays held (a
+/// leak) gives its held reading, and the test fails on it. A slot released
+/// late, within those readings (about 2 s), passes. A reading that takes a
+/// slot or writes one must not be taken again: it can overwrite the entry
+/// it reads, or hide it behind its own place in line.
+#[cfg(test)]
+pub(crate) fn settled<T>(mut read: impl FnMut() -> T, free: impl Fn(&T) -> bool) -> T {
+    let mut r = read();
+    for _ in 1..READINGS {
+        if free(&r) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        r = read();
+    }
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,9 +436,10 @@ mod tests {
     }
 
     /// A run starts only first in line and where it fits; it sees the
-    /// other runs' estimates and threads; a slot dropped is free again at
-    /// once (its entry left behind does not count), and so is a slot
-    /// whose file was closed without a drop running (a process that died).
+    /// other runs' estimates and threads; a slot dropped is free again
+    /// (its entry left behind does not count), and so is a slot whose file
+    /// was closed without a drop running (a process that died). Each
+    /// reading after a release is [`settled`].
     #[test]
     fn slots_are_held_while_open() {
         let t = TempPool::new("pool-held");
@@ -411,15 +461,18 @@ mod tests {
         let mut c = None;
         assert!(!p.start(&mut c, (1, 1), |_| true).expect("c behind b"));
         drop(a);
-        assert!(p.start(&mut b, (50, 2), |o| o.bytes == 0).expect("b"));
-        assert!(p.start(&mut c, (1, 1), |o| o.threads == 2).expect("c"));
+        let start = |s: &mut Option<Slot>, run, fits: fn(&Others) -> bool| {
+            settled(|| p.start(s, run, fits).expect("start"), |ok| *ok)
+        };
+        assert!(start(&mut b, (50, 2), |o| o.bytes == 0), "b");
+        assert!(start(&mut c, (1, 1), |o| o.threads == 2), "c");
         // a slot's file closed by the kernel: as a dead process's
         let Some(Slot { file, .. }) = b.take() else {
             panic!("b holds a slot")
         };
         drop(file);
         let mut d = None;
-        assert!(p.start(&mut d, (1, 1), |o| o.threads == 1).expect("d"));
+        assert!(start(&mut d, (1, 1), |o| o.threads == 1), "d");
     }
 
     /// The oldest waiting run's process dies (its file closed by the
@@ -437,7 +490,11 @@ mod tests {
             panic!("a slot")
         };
         drop(file);
-        assert!(p.start(&mut next, (1, 1), |o| !o.ahead).expect("next"));
+        let next = settled(
+            || p.start(&mut next, (1, 1), |o| !o.ahead).expect("next"),
+            |ok| *ok,
+        );
+        assert!(next, "next");
     }
 
     /// A counter lost (a writer killed between truncating and writing
@@ -473,6 +530,10 @@ mod tests {
         .expect("b");
         assert_eq!((seen.bytes, seen.threads), (100, 4));
         drop(copy);
-        assert!(p.start(&mut b, (1, 1), |o| o.threads == 0).expect("b"));
+        let b = settled(
+            || p.start(&mut b, (1, 1), |o| o.threads == 0).expect("b"),
+            |ok| *ok,
+        );
+        assert!(b, "b");
     }
 }

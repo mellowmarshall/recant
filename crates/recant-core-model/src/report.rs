@@ -14,6 +14,7 @@ use recant_energy::calibrate::Pair;
 
 use crate::energy::{Baseline, Gating, Hold, Ledger, Prices};
 use crate::events::{Bits, Events, IF_LATCH_BITS, STAGE_LATCH_BITS};
+use crate::stop::Stopped;
 use crate::uop::Class;
 
 /// What a workload ran on the core.
@@ -174,6 +175,12 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
         (Gating::Clocked, Hold::All, "clocked", "all N"),
         (Gating::Ideal, Hold::All, "ideal", "all N"),
         (Gating::Ideal, Hold::Live, "ideal", "live only"),
+        (
+            Gating::Clocked,
+            Hold::Stopped,
+            "clocked",
+            "idle stopped (#301)",
+        ),
     ];
     for &eta in p.etas() {
         for (g, h, gn, hn) in cases {
@@ -197,6 +204,7 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
             r(f.per_cycle, 1e12, 2),
         );
     }
+    s += &stopped(w, p);
     s += "\nNot in the core figure and not compared with Baseline A (clocked, all contexts held), nJ per run:\n\n\
           | η | data banks held | [I] MEM accesses | [I] IMEM reads (IF) | IMEM if held | ID PC add (share of core) |\n\
           |---|---|---|---|---|---|\n";
@@ -214,6 +222,42 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
         );
     }
     s + "\n"
+}
+
+/// The released intervals the `idle stopped` row stops for at `p`, as the
+/// ledger used them.
+fn stopped(w: &Workload, p: &Prices) -> String {
+    let e = w.events;
+    let d = &p.restart;
+    let all = e.released_intervals().count();
+    let released: u64 = e.released_intervals().sum();
+    let idle = e.cycles * w.bits.contexts - e.live_contexts;
+    let mut s = format!(
+        "\nIdle contexts stopped (#301 at TT 25 °C, one held bit's ring as one {}-stage domain [I]): of {idle} idle \
+         context-cycles, {released} in {all} intervals have their state released (no thread loaded, or the result \
+         taken); only those can stop. #301's own break-even (no bank loss) is {:.1} cycles; the row's, with the held \
+         bit's clock loss saved too:\n\n\
+         | η | break-even, cycles | intervals stopped | context-cycles stopped | stop charge nJ per run \
+         (switches [I]) |\n|---|---|---|---|---|\n",
+        d.stages,
+        d.breakeven_own(),
+    );
+    for &eta in p.etas() {
+        let l = Ledger::of(e, &w.bits, p, eta, Gating::Clocked, Hold::Stopped);
+        let Some((lo, hi)) = l.stopped else { continue };
+        let charge = |x: Stopped| (x.stops.stops * w.bits.context) as f64 * d.charge() / w.runs;
+        s += &format!(
+            "| {eta} | {:.1}–{:.1} | {}–{} | {}–{} | {} |\n",
+            hi.breakeven,
+            lo.breakeven,
+            lo.stops.stops,
+            hi.stops.stops,
+            lo.stops.cycles,
+            hi.stops.cycles,
+            r((charge(lo), charge(hi)), 1e9, 3),
+        );
+    }
+    s
 }
 
 /// The report of `w` at every price set in `prices`, against `b`.
@@ -237,7 +281,12 @@ pub fn assumptions(prices: &[Prices]) -> String {
          (word, PC, three operand copies, two results);\n\
          - IMEM is an unclocked ROM (its words are not held bits);\n\
          - each barrel thread has a private data bank (a modelling choice, not a #2 decision);\n\
-         - a MEM access and an IMEM read cost the stage-2 `memory` class (K·E_CMOS, an upper bound).\n"
+         - a MEM access and an IMEM read cost the stage-2 `memory` class (K·E_CMOS, an upper bound);\n\
+         - `idle stopped`: only an idle context whose state is released (no thread loaded, or its result taken \
+         by the host) stops; with its state kept its bits are rings that keep running, as in the clocked row; one \
+         held bit's ring is one #301 domain (8 stages), its switches' gate energy per stop [I] (their resistance, \
+         leakage and control left out), the stored energy returned at the stop and taken back at the restart not \
+         charged; the ring's rewrite at the restart is the host's load, not priced.\n"
     );
     if let Some(p) = prices.first() {
         s += &format!("\n**[I] assumptions of the stage-2 set ({}):**\n", p.name);

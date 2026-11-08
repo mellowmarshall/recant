@@ -62,7 +62,9 @@ pub struct Core {
     pub timing: Timing,
     /// The un-fetch source.
     pub unfetch: UnFetch,
-    /// The contexts (at most N are scheduled).
+    /// The contexts (at most N are scheduled). A host changes a context
+    /// only through [`Core::load`], [`Core::set_dir`] and [`Core::take`]:
+    /// they keep the record of which contexts' state is released.
     pub threads: Vec<Thread>,
     /// The cycle count.
     pub cycle: u64,
@@ -70,6 +72,7 @@ pub struct Core {
     pub events: Events,
     fetch: Option<Fetched>,
     stages: Vec<Option<Uop>>,
+    released: Vec<bool>,
 }
 
 /// A run's result for one thread, in the emulator's terms.
@@ -84,6 +87,7 @@ impl Core {
             machines.len(),
             timing.threads
         );
+        let released = (0..timing.threads).map(|t| t >= machines.len()).collect();
         let threads = machines
             .into_iter()
             .map(|m| Thread {
@@ -107,6 +111,7 @@ impl Core {
             events: Events::default(),
             fetch: None,
             stages: vec![None; (timing.depth() - 1) as usize],
+            released,
         }
     }
 
@@ -133,6 +138,7 @@ impl Core {
         let th = &mut self.threads[t];
         th.m.dir = dir;
         th.stop = None;
+        self.released[t] = false;
         Ok(())
     }
 
@@ -153,6 +159,19 @@ impl Core {
             Some(trap) => Res::Stop(trap, th.m.clone()),
             None => Res::Run(th.m.clone()),
         }
+    }
+
+    /// Thread `t`'s result, taken by the host. If the thread has stopped
+    /// and drained, its context's state is not needed (released) from here
+    /// until the host loads a new machine in it or restarts it
+    /// ([`Core::load`], [`Core::set_dir`]); a thread that has not stopped
+    /// can still run, so taking its state releases nothing.
+    pub fn take(&mut self, t: usize) -> Outcome {
+        let th = &self.threads[t];
+        if th.stop.is_some() && th.in_flight == 0 {
+            self.released[t] = true;
+        }
+        self.outcome(t)
     }
 
     /// Run every thread for at most `limit` more instructions each (the
@@ -211,11 +230,20 @@ impl Core {
         if let Some(u) = self.stages[last].take() {
             self.writeback(u, retired)?;
         }
-        let live = self
-            .threads
+        let live: Vec<bool> = (0..self.timing.threads)
+            .map(|t| {
+                self.threads
+                    .get(t)
+                    .is_some_and(|t| t.runnable() || t.in_flight > 0)
+            })
+            .collect();
+        self.events.live_contexts += live.iter().filter(|l| **l).count() as u64;
+        let released: Vec<bool> = live
             .iter()
-            .filter(|t| t.runnable() || t.in_flight > 0);
-        self.events.live_contexts += live.count() as u64;
+            .zip(&self.released)
+            .map(|(l, r)| *r && !l)
+            .collect();
+        self.events.count_released(&released);
         let occupied =
             self.stages.iter().filter(|s| s.is_some()).count() + usize::from(self.fetch.is_some());
         self.events.occupied += occupied as u64;

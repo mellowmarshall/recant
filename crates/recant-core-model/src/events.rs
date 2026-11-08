@@ -38,6 +38,14 @@ pub struct Events {
     /// Context-cycles of live threads: each cycle, the threads with work
     /// left or an instruction in flight.
     pub live_contexts: u64,
+    /// The released intervals that ended: for each of the N contexts, each
+    /// run of consecutive cycles in which it had no live thread and its
+    /// state was released (no thread loaded, or the host took its result
+    /// and has not loaded or restarted it: `Core::take`), in cycles.
+    pub released_ended: Vec<u64>,
+    /// Each context's released run still open at the last cycle counted
+    /// (0 if it was not released then), by context.
+    pub released_open: Vec<u64>,
 }
 
 impl Events {
@@ -48,6 +56,26 @@ impl Events {
             .filter(|c| **c != Class::Control)
             .map(|c| self.passes[c.index()])
             .sum()
+    }
+
+    /// Every released interval of the run, ended or still open, in
+    /// cycles: a part of the N · cycles − live idle context-cycles.
+    pub fn released_intervals(&self) -> impl Iterator<Item = u64> + '_ {
+        let open = self.released_open.iter().filter(|n| **n > 0);
+        self.released_ended.iter().chain(open).copied()
+    }
+
+    /// Count one cycle of the N contexts, `released[t]` whether context
+    /// `t` was idle with its state released.
+    pub fn count_released(&mut self, released: &[bool]) {
+        self.released_open.resize(released.len(), 0);
+        for (run, &r) in self.released_open.iter_mut().zip(released) {
+            match r {
+                true => *run += 1,
+                false if *run > 0 => self.released_ended.push(std::mem::take(run)),
+                false => {}
+            }
+        }
     }
 }
 

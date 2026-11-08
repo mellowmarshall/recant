@@ -26,7 +26,7 @@
 //! **Energy** ([`energy`]): [`events`] counts what each stage does each
 //! cycle; the ledger prices the datapath passes and the held bits from the
 //! stage-2 composition (UNCALIBRATED, gate open), and keeps the [I] memory
-//! class apart.
+//! class apart. [`stop`] stops idle contexts with #301's stop and restart.
 
 pub mod decode;
 pub mod energy;
@@ -37,5 +37,6 @@ pub mod lockstep;
 pub mod mem;
 pub mod pipeline;
 pub mod report;
+pub mod stop;
 pub mod timing;
 pub mod uop;

@@ -1,4 +1,4 @@
-//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv` | `recant-s2lal --wires OUT.md VF_CACHE.tsv` | `recant-s2lal --pick-wires OUT.md VF_CACHE.tsv CACHE.tsv [SEL]` | `recant-s2lal --datapath OUT.md CACHE.tsv [report]` | `recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv` | `recant-s2lal --restart OUT.md CACHE.tsv [candidates|report]` | `recant-s2lal --cmos-caps OUT.tsv` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
+//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv` | `recant-s2lal --wires OUT.md VF_CACHE.tsv` | `recant-s2lal --pick-wires OUT.md VF_CACHE.tsv CACHE.tsv [SEL]` | `recant-s2lal --datapath OUT.md CACHE.tsv [report]` | `recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv` | `recant-s2lal --restart OUT.md CACHE.tsv [candidates|report]` | `recant-s2lal --restart-tsv OUT.tsv CACHE.tsv` | `recant-s2lal --cmos-caps OUT.tsv` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
 //!
 //! Runs the S2LAL slice-1 checks and the energy-vs-ramp sweep of issue #88
 //! (see `recant_spice::s2lal_sweep`), one ngspice run at a time, and writes
@@ -52,6 +52,10 @@
 //! (`report`: from the cache only); it fails if a run of the chosen
 //! sequence is not functional or over the pick rule's margin (at the
 //! droop: not functional), or a planned run is missing.
+//! `--restart-tsv` writes those runs' measured summary
+//! (`recant_spice::lal2_restart_tsv`, the input of the core model's
+//! idle-stopped row, #363) from the cache alone, simulating nothing; it
+//! fails if a planned run is not in the cache.
 //! `--cmos-caps` measures the CMOS cells' capacitance of the total k_C
 //! (`recant_spice::cmos_cap`, issue #17) into OUT.tsv. `--point`
 //! runs one cell and prints its result. Needs the tools of
@@ -75,12 +79,12 @@ use recant_spice::vdd_flavor_wire_report::FullProbe;
 use recant_spice::wire::Rc;
 use recant_spice::{
     cmos_cap, lal2_clampgen_report, lal2_datapath_tsv, lal2_prefix_report, lal2_report,
-    lal2_restart_report, lal2_rf_report, lal2_ring_report, lal2_sweep, lal2_wire_report,
-    lal2_wire_run, vdd_flavor_pick, vdd_flavor_report, vdd_flavor_wire_report, wire_nets,
-    wire_preset,
+    lal2_restart_report, lal2_restart_tsv, lal2_rf_report, lal2_ring_report, lal2_sweep,
+    lal2_wire_report, lal2_wire_run, vdd_flavor_pick, vdd_flavor_report, vdd_flavor_wire_report,
+    wire_nets, wire_preset,
 };
 
-const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv | recant-s2lal --wires OUT.md VF_CACHE.tsv | recant-s2lal --pick-wires OUT.md VF_CACHE.tsv CACHE.tsv [SEL] | recant-s2lal --datapath OUT.md CACHE.tsv [report] | recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv | recant-s2lal --restart OUT.md CACHE.tsv [candidates|report] | recant-s2lal --cmos-caps OUT.tsv | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
+const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv | recant-s2lal --wires OUT.md VF_CACHE.tsv | recant-s2lal --pick-wires OUT.md VF_CACHE.tsv CACHE.tsv [SEL] | recant-s2lal --datapath OUT.md CACHE.tsv [report] | recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv | recant-s2lal --restart OUT.md CACHE.tsv [candidates|report] | recant-s2lal --restart-tsv OUT.tsv CACHE.tsv | recant-s2lal --cmos-caps OUT.tsv | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -99,6 +103,7 @@ fn main() -> ExitCode {
             datapath(&args[1], &args[2], args.get(3))
         }
         Some("--datapath-tsv") if args.len() == 3 => datapath_tsv(&args[1], &args[2]),
+        Some("--restart-tsv") if args.len() == 3 => restart_tsv(&args[1], &args[2]),
         Some("--restart") if (3..=4).contains(&args.len()) => {
             restart(&args[1], &args[2], args.get(3))
         }
@@ -313,6 +318,23 @@ fn restart(path: &str, cache: &str, sel: Option<&String>) -> Result<bool, String
     std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
     let planned = lal2_restart_report::planned(sel);
     Ok(runs.len() == planned && lal2_restart_report::failures(&runs) == 0)
+}
+
+fn restart_tsv(path: &str, cache: &str) -> Result<bool, String> {
+    let mut c = Cache::open(Some(PathBuf::from(cache)))?;
+    c.freeze();
+    let log = |line: &str| eprintln!("{line}");
+    let sel = lal2_restart_report::Sel::All;
+    let runs = lal2_restart_report::run_all(&asap7::tools_dir(), &mut c, sel, &log)?;
+    if runs.len() != lal2_restart_report::planned(sel) {
+        return Err(format!("{cache}: not every planned run is in the cache"));
+    }
+    let name = std::path::Path::new(cache)
+        .file_name()
+        .map_or(cache.into(), |n| n.to_string_lossy());
+    let text = lal2_restart_tsv::table(&lal2_restart_tsv::rows(&runs)?, &name);
+    std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
+    Ok(true)
 }
 
 fn datapath_tsv(path: &str, cache: &str) -> Result<bool, String> {

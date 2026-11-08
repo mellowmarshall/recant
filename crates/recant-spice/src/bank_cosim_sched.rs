@@ -3,20 +3,28 @@
 //! ([`crate::bank_cosim_wire`]) at once, admitted by a budget of memory and
 //! threads shared by the whole process, each stored as it ends.
 //!
-//! **The budget.** ngspice keeps every node's vector in memory, so a run's
-//! peak grows with its simulated cycles and its banked rails. Measured on
-//! MSIGaming (2026-11-07, `/usr/bin/time -v`), peak per simulated cycle:
+//! **The estimates.** A run keeps only the vectors it writes and its
+//! steering reads (a `save` list, issue #330; before it ngspice kept every
+//! node's vector), and its peak still grows with its simulated cycles and
+//! its banked rails. Measured on MSIGaming (2026-11-08, each run's `VmHWM`
+//! polled every 20 ms by [`crate::ngspice`]), peak per simulated cycle,
+//! with the same runs before the save lists (#326, 2026-11-07):
 //!
-//! | run | cycles | peak | per cycle | estimate |
-//! |---|---|---|---|---|
-//! | block (both picks) | 17 | 253–254 MiB | 15.0 MiB | 17 MiB |
-//! | one banked rail, open loop | 7 | 590 MiB | 84.3 MiB | 94 MiB |
-//! | one banked rail, closed loop | 21 | 1777 MiB | 84.6 MiB | 94 MiB |
-//! | eight banked rails, 10 MHz / 1 MHz | 7 | 782 / 777 MiB | 111.7 / 111.0 MiB | 129 MiB |
+//! | run | cycles | peak before | peak | per cycle | estimate |
+//! |---|---|---|---|---|---|
+//! | block (both picks) | 17 | 253–254 MiB | 156.4–156.8 MiB | 9.22 MiB | 10.5 MiB |
+//! | one banked rail, open loop | 7 | 590 MiB | 330.0 MiB | 47.14 MiB | 53 MiB |
+//! | one banked rail, closed loop | 21 | 1777 MiB | 966.6–967.3 MiB | 46.06 MiB | 53 MiB |
+//! | eight banked rails, 10 MHz / 1 MHz | 7 | 782 / 777 MiB | 516.9 / 513.7–514.0 MiB | 73.85 MiB | 84.5 MiB |
 //!
-//! (the eight-rail peaks at 4 threads; at 2 threads 693 / 776 MiB). Each
-//! estimate is 11–16% over its measured peak. The real-tool bank tests
-//! measure every run they make ([`check`]) and fail one outside its estimate.
+//! Each estimate is 11–16% over its measured peak. The real-tool bank
+//! tests measure every run they make
+//! ([`crate::ngspice_budget::check`]) and fail one outside its estimate.
+//! The save lists change no stored value: every column of all 17 runs is
+//! the same, value for value, as before them. They cut the peaks by
+//! 34–46%. What a run still grows by, 5–8 KiB per accepted time point, is
+//! not the kept vectors (under 1 KiB per point), so most of a run's
+//! memory is ngspice's own.
 //!
 //! A run is admitted by the process's ngspice budget
 //! ([`crate::ngspice_budget`]: memory and threads, shared with every
@@ -45,17 +53,17 @@ use std::path::Path;
 
 const MIB: u64 = 1 << 20;
 
-/// A block run's peak per simulated cycle, bytes (measured 15.0 MiB).
-pub const BLOCK_CYCLE: u64 = 17 * MIB;
+/// A block run's peak per simulated cycle, bytes (measured 9.22 MiB).
+pub const BLOCK_CYCLE: u64 = 21 * MIB / 2;
 
 /// A co-simulation run's peak per simulated cycle, bytes, before its
-/// banked rails ([`RAIL_CYCLE`] each): one rail 94 MiB (measured 84.3 and
-/// 84.6), eight rails 129 MiB (measured up to 111.7).
-pub const COSIM_CYCLE: u64 = 89 * MIB;
+/// banked rails ([`RAIL_CYCLE`] each): one rail 53 MiB (measured 47.14 open
+/// loop, 46.06 closed loop), eight rails 84.5 MiB (measured 73.85).
+pub const COSIM_CYCLE: u64 = 97 * MIB / 2;
 
 /// A banked rail's share of a co-simulation run's peak per simulated
 /// cycle, bytes.
-pub const RAIL_CYCLE: u64 = 5 * MIB;
+pub const RAIL_CYCLE: u64 = 9 * MIB / 2;
 
 /// One run: its store key, its chain's checked units, the waveform
 /// columns the analysis reads, its estimated peak memory, the run.
@@ -666,10 +674,11 @@ mod tests {
     fn the_estimates_cover_the_measured_peaks() {
         // measured peaks, KiB (module notes), with 10%
         let kib = |k: u64| k * 1024 * 11 / 10;
-        assert!(block_peak(17) >= kib(260_564));
-        assert!(cosim_peak(1, 7) >= kib(604_056));
-        assert!(cosim_peak(1, 21) >= kib(1_820_204));
-        assert!(cosim_peak(8, 7) >= kib(800_776));
-        assert!(3 * cosim_peak(1, 21) <= MEMORY);
+        assert!(block_peak(17) >= kib(160_532));
+        assert!(cosim_peak(1, 7) >= kib(337_896));
+        assert!(cosim_peak(1, 21) >= kib(990_544));
+        assert!(cosim_peak(8, 7) >= kib(529_332));
+        // the five runs of tests/bank_loop.rs fit the memory at once
+        assert!(3 * cosim_peak(1, 21) + 2 * cosim_peak(1, 7) <= MEMORY);
     }
 }

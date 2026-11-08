@@ -27,7 +27,9 @@ const MIB: u64 = 1 << 20;
 /// The most memory the ngspice runs of one process may hold at once by
 /// their estimates, bytes. It is 6 GiB, so that three closed-loop runs of
 /// 20 waves fit as they did before their save lists (#326, 3 × 1974 MiB
-/// estimated). Outside this budget, the test process holds the decoded
+/// estimated). With the save lists (#330) all five runs of
+/// `tests/bank_loop.rs` take 4081 MiB by their estimates, so on MSIGaming
+/// the threads bind first. Outside this budget, the test process holds the decoded
 /// waveforms of the runs it analyses (0.9–2.25 GiB in #326's `bank_loop`
 /// run); the budget sees that through `MemAvailable` ([`limit`]).
 pub const MEMORY: u64 = 6144 * MIB;

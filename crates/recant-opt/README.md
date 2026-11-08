@@ -22,6 +22,7 @@ This file is the crate's documentation (the crate root includes it).
 | `onebit` | Words that depend on one bit: the lifter's selects and bit tests, read under an entry contract |
 | `region` | The linear regions of a procedure, each with its map on its slots |
 | `synth` | Resynthesis: by slots (rotations allowed), and Patel–Markov–Hayes for word-aligned maps |
+| `serial` | The step form under an entry contract: rotations and masked steps of one slot through a clean slot |
 | `emit` | Steps as R-MIR instructions; renaming the values the rest of the block reads |
 | `cost` | The cost measure: R-MIR word operations and PISA-T instructions |
 | `sample` | The check at acceptance: old and new code on the interpreter, from sampled words |
@@ -90,7 +91,8 @@ never runs this. recant-core-model's `tests/lifted.rs` proves the
 optimized lifted program with the `lift` certificate, whose start store
 is the lifter's (`tier2_crc32_optimized_on_core_against_baseline_a`,
 which asserts and prints the figures): the whole byte update of
-`kernels::crc32_byte` is one region, rewritten as one update of `out`.
+`kernels::crc32_byte` is one region, rewritten in the step form (#338;
+by slots it was one update of `out`, 288 PISA-T against 61).
 
 **From every entry, the one-bit forms are not read yet**, though each is
 exact: they lengthen regions of other real programs (`ops_signed`'s sign
@@ -124,6 +126,32 @@ or swaps two.
   about `log2(n) / 2` columns, then the same on the transpose), then its
   constants. Steps on one slot that follow each other merge into one
   `^=`.
+
+- **The step form** (`serial`, issue #338; under an entry contract only).
+  When one slot `x` changes and the contract leaves a slot that is 0 and
+  unchanged (a clean temporary), the map on `x` is factored as
+  `x' = T (x ⊕ Σ F_j x_j) ⊕ c` with `T = (X_k R_r)^n R_q`: `n` times a
+  rotation left by `r`, then the masked step `X_k`, `x ^= k * bit 31 of
+  x` (`k`'s bit 31 is 0, so the control bit is unchanged), written
+  `t ^= x >> 31; x ^= (0 - t) & k; t ^= x >> 31` through the clean `t`.
+  `T` is `x`'s own block, or, when the contract makes `x` 0 at the start,
+  an invertible block of another slot. It is found by exact linear
+  algebra on 32 × 32 matrices: the rank distance `d = min_q rank(T ⊕
+  R_q)` is a lower bound on the steps (each changes the rank by at most
+  one), and the form takes the fewest, `d`; the last step's masks are
+  those that lower the rank by one (at most `2^d`, `d` ≤ `serial::MAX_STEPS`), and
+  for each and each `r`, `d` steps are peeled off; the form fits when a
+  rotation is left. One mask and one rotation for all steps: a map whose
+  steps need two masks is refused. The folds `F_j` go before `T`
+  (`T⁻¹ B_j`) or after it (`B_j`), whichever the estimate says is
+  cheaper; a column the contract makes 0 is chosen freely (`byte & 255`
+  is written `byte`). When a second clean slot is there, the mask is
+  **held** in it for the form, loaded and unloaded once, and each step
+  reads a register; both variants are candidates. Each candidate's
+  instructions are read back with the region's own reading under the
+  contract (`region::meaning_under`) and kept only when they give the
+  region's map exactly. Without a contract no slot is clean, so the
+  form gives nothing to `recant ... --opt`.
 
 A bit-level PMH (one step per bit of the 32n-bit map) is not built: each
 of its steps would be a masked, shifted `^=` of one bit, where a word step
@@ -333,8 +361,13 @@ rotations by 0, 32 and more, and operators on constants.
    or two updates together; it removes an update only when the operand's
    word leaves the target as it is (`expressions.rc` has three such
    updates, for the tests).
-10. **One write per slot, under a contract.** crc32's byte map is
-    `crc' = (crc >> 8) ^ T(crc ^ byte)`, with `T` linear on 8 bits; by
-    slots writes `out` once, with `T`'s masked, shifted terms once for
-    `crc` and once for `byte`. Folding `byte ^= crc & 255` first and
-    undoing it after would read `T` once (design point 1).
+10. **The step form's reach.** It takes one changed slot, one mask and
+    one rotation for every step, and the control in bit 31 after the
+    rotation. crc32's byte update fits (`T = (X_0x6DB88320 R_31)^8`, the
+    only solution; `kernels::crc32_byte` under the lifter's contract goes
+    from 288 PISA-T by slots to 61, recant-core-model's
+    `tier2_crc32_optimized_on_core_against_baseline_a`); a map whose
+    steps need different masks, or two changed slots, does not. The
+    clean slots are those still at their head values in `main`'s entry
+    block (the contract's rule), so a region after another write of the
+    temporary gets no step form, though the temporary is 0 again there.

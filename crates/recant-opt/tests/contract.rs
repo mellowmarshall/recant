@@ -217,18 +217,36 @@ fn the_lifted_crc_step_is_one_region_under_the_contract() {
         run(&b, Dir::Forward, 1, 0, &start),
     );
     assert_ne!(off.0, off.1);
-    // one bit step is cheaper as lifted: the acceptance rule keeps it
-    // (eight steps are not: recant-core-model's crc32 Tier 2 test)
+    // by slots, one bit step is dearer than as lifted; in the step form
+    // (#338: rotate, then the masked step through a clean ancilla) it is
+    // cheaper (73 -> 26 PISA-T), and kept; the program runs as the original
+    // under the contract
     let (o, log) = pass::optimize_under(&m, &contract());
-    assert_eq!(o, m);
-    let kept: Vec<(bool, Option<usize>, Option<usize>)> = log
+    type Kept = (bool, Option<Method>, Option<usize>, Option<usize>);
+    let kept: Vec<Kept> = log
         .iter()
-        .map(|r| (r.accepted, r.before.pisa, r.best.and_then(|b| b.1.pisa)))
+        .map(|r| {
+            let best = r.best.map(|b| b.0);
+            (
+                r.accepted,
+                best,
+                r.before.pisa,
+                r.best.and_then(|b| b.1.pisa),
+            )
+        })
         .collect();
     assert!(
-        matches!(kept[..], [(false, Some(x), Some(y))] if y > x),
+        matches!(kept[..], [(true, Some(Method::Serial), Some(73), Some(26))]),
         "{kept:?}"
     );
+    let o = wf::check(&o).expect("wf");
+    for [crc, w] in samples() {
+        let mut start = vec![0; 10];
+        (start[0], start[1]) = (crc, w & 0xff);
+        let end = run(&o, Dir::Forward, 1, 0, &start).expect("runs");
+        assert_eq!(end[2], want(crc, w & 0xff), "crc {crc:#x}");
+        assert_eq!(&end[3..], &[0; 7], "the ancillas end 0");
+    }
 }
 
 /// `src` optimized under `zero` runs as `src` from each of `starts` (which

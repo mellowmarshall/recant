@@ -29,7 +29,7 @@
 
 use crate::emit;
 use crate::pass::Place;
-use crate::synth::Step;
+use crate::synth::{Mask, Step};
 use recant_backend::regs::Layout;
 use recant_backend::select::{Mode, Sel};
 use recant_backend::size::Sizes;
@@ -142,15 +142,21 @@ impl Costed {
 /// The backend's selection of one step on slot registers (each slot's
 /// value is its own register), with no cap on its temporaries: the number
 /// of PISA-T operations. The estimate takes a swap as one operation (the
-/// backend emits `SWAP`); the module's real count decides
+/// backend emits `SWAP`), and a step of more than one instruction
+/// (`Step::Masked`) as the sum of theirs; the module's real count decides
 /// (`crate::pass`).
 pub fn estimate(s: &Step) -> u32 {
-    if let Step::Swap(..) = s {
-        return 1;
-    }
     let slots = match s {
         Step::Xor { slot, terms, .. } => terms.iter().map(|(j, _)| *j).chain([*slot]).max(),
-        Step::Rot { slot, .. } | Step::Swap(slot, _) => Some(*slot),
+        Step::Rot { slot, .. } => Some(*slot),
+        Step::Swap(a, b) => Some(*a.max(b)),
+        Step::Masked { slot, temp, mask } => {
+            let held = match mask {
+                Mask::Slot(h) => *h,
+                Mask::Lit(_) => 0,
+            };
+            Some(*slot.max(temp).max(&held))
+        }
     };
     let mut cur: Vec<Value> = (0..=slots.unwrap_or(0) as u32).map(Value).collect();
     let mut next = cur.len() as u32;
@@ -158,13 +164,19 @@ pub fn estimate(s: &Step) -> u32 {
         next += 1;
         Value(next)
     };
-    let Some(Instr::Update { op, src, e, .. }) = emit::instr(s, &mut cur, &mut fresh) else {
-        return 0;
-    };
     let reg = |v: Value| V::Var(v.0 as usize);
-    let mut sel = Sel::new(&reg, Mode::Uncompute { cap: u32::MAX });
-    sel.update(op, reg(src), &e);
-    sel.finish().map_or(u32::MAX, |ops| ops.len() as u32)
+    let mut total = 0u32;
+    for i in emit::instr(s, &mut cur, &mut fresh) {
+        let Instr::Update { op, src, e, .. } = i else {
+            total = total.saturating_add(1);
+            continue;
+        };
+        let mut sel = Sel::new(&reg, Mode::Uncompute { cap: u32::MAX });
+        sel.update(op, reg(src), &e);
+        let n = sel.finish().map_or(u32::MAX, |ops| ops.len() as u32);
+        total = total.saturating_add(n);
+    }
+    total
 }
 
 /// The backend's selection of the update `d op= e` in a module of `vars`

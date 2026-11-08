@@ -15,12 +15,14 @@ use recant_core_model::energy::{Baseline, Gating, Hold, Ledger, Prices, Tables};
 use recant_core_model::events::{Bits, Events};
 use recant_core_model::lockstep::there_and_back;
 use recant_core_model::pipeline::{Core, UnFetch};
-use recant_core_model::report::{Workload, assumptions, markdown};
+use recant_core_model::report::{Row, Workload, assumptions, markdown};
 use recant_core_model::timing::Timing;
+use recant_core_model::uop::Class;
 use recant_emu::machine::{Dir, Res, Trap};
 use recant_emu::step::run;
 use recant_lift::Lifted;
 use recant_mir::ir::Instr;
+use recant_opt::pass::Method;
 use recant_opt::pipeline::{Report, optimize, optimize_under};
 use recant_smt::cert::{self, Outcome, Verdict};
 use recant_smt::cert_lift::{self, Io};
@@ -328,9 +330,9 @@ fn proved(l: &Lifted, name: &str) -> Verdict {
 }
 
 /// crc32 on the core for the byte step `(l, c)`: its table against
-/// Baseline A printed, and its events, bits and the clocked row's core
-/// energy per run at the top η of the first pick.
-fn crc32_report(what: &str, (l, c): (&Lifted, &Compiled)) -> (Events, (f64, f64)) {
+/// Baseline A printed, and its events, and the clocked row (all contexts
+/// held) and the full barrel's row (CPI 1) at the top η of the first pick.
+fn crc32_report(what: &str, (l, c): (&Lifted, &Compiled)) -> (Events, Row, Row) {
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
     let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
@@ -353,17 +355,40 @@ fn crc32_report(what: &str, (l, c): (&Lifted, &Compiled)) -> (Events, (f64, f64)
     let p = &prices[0];
     let top = p.etas().iter().copied().fold(0.0, f64::max);
     let row = w.row(&b, p, top, Gating::Clocked, Hold::All);
+    let barrel = w.full_barrel(&b, p, top);
     let per_byte = ev.retired as f64 / bytes as f64;
     let a_per_byte = b.retired / bytes as f64;
+    let classes: Vec<String> = Class::ALL
+        .iter()
+        .map(|k| format!("{k:?} {:.1}", ev.passes[k.index()] as f64 / bytes as f64))
+        .collect();
     println!(
-        "{what}: {per_byte:.1} PISA-T instructions per byte; against Baseline A as built \
+        "{what}: {per_byte:.1} PISA-T instructions per byte ({}); against Baseline A as built \
          (bitwise, {a_per_byte:.1} RV32 per byte) {:.2}×; against a table-driven RV32I estimate \
-         ({SARWATE_RV32_PER_BYTE} per byte, not built) {:.1}×; core energy per run {:?} J",
+         ({SARWATE_RV32_PER_BYTE} per byte, not built) {:.1}×; core energy per run {:?} J; \
+         M as run {:?}, full barrel {:?}",
+        classes.join(", "),
         per_byte / a_per_byte,
         per_byte / SARWATE_RV32_PER_BYTE,
         row.run,
+        row.m_run,
+        barrel.m_run,
     );
-    (ev, row.run)
+    (ev, row, barrel)
+}
+
+/// `ev`'s passes per byte of the workload by class (`Class::ALL` order).
+fn per_byte(ev: &Events) -> [u64; 6] {
+    let bytes: usize = recant_baseline::suite::checksum::CRC32
+        .iter()
+        .map(|i| i.len())
+        .sum();
+    assert!(
+        ev.passes.iter().all(|p| p % bytes as u64 == 0),
+        "{:?}",
+        ev.passes
+    );
+    std::array::from_fn(|k| ev.passes[k] / bytes as u64)
 }
 
 #[test]
@@ -385,15 +410,17 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
     assert!(rp.regions.iter().all(|r| !r.accepted));
     let kept = rp.updates.iter().filter(|u| u.accepted).count();
     println!("--opt from every entry: {kept} operands rewritten, no region kept");
-    let (evp, runp) = crc32_report("crc32, --opt from every entry", (&lp, &cp));
-    assert!(near(runp, (577.229e-9, 609.566e-9)), "{runp:?}");
+    let (evp, rowp, _) = crc32_report("crc32, --opt from every entry", (&lp, &cp));
+    assert!(near(rowp.run, (577.229e-9, 609.566e-9)), "{:?}", rowp.run);
     assert_eq!(evp.retired, 60_476);
-    // under the contract the whole byte update is one linear region, and
-    // its rewrite is kept (the one region of the block)
+    // under the contract the whole byte update is one linear region (#336),
+    // and its rewrite in the step form is kept (#338): rotations and masked
+    // steps of `out` through a clean ancilla, the polynomial held in another
     let (l, c, report) = optimized(name, true);
     let kept: Vec<_> = report.regions.iter().filter(|r| r.accepted).collect();
     assert_eq!((report.regions.len(), kept.len()), (1, 1), "{report:?}");
-    let (r, best) = (&kept[0].region, kept[0].best.expect("kept").1);
+    let (r, (method, best)) = (&kept[0].region, kept[0].best.expect("kept"));
+    assert_eq!(method, Method::Serial);
     let figures = (
         r.end - r.start,
         r.slots.len(),
@@ -404,14 +431,29 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
         "{name} under the lifter's contract: (region instructions, slots, R-MIR operations, \
          PISA-T instructions) {figures:?}"
     );
-    assert_eq!(figures, (109, 57, (109, 1), (Some(1164), Some(288))));
+    // #336's by-slots rewrite was (109, 1) R-MIR, (1164, 288) PISA-T
+    assert_eq!(figures, (109, 57, (109, 35), (Some(1164), Some(61))));
     let v = proved(&l, name);
     println!(
         "lift certificate of the optimized {name}: proved, rlimit {}",
         v.rlimit
     );
-    let (ev, run) = crc32_report("crc32, --opt under the lifter's contract", (&l, &c));
-    // the figures of the #36 comment, pinned (#311's run: 61,308)
-    assert!(near(run, (142.823e-9, 150.824e-9)), "{run:?}");
-    assert_eq!(ev.retired, 14_924);
+    let (ev, row, barrel) = crc32_report("crc32, --opt under the lifter's contract", (&l, &c));
+    // the figures of the #36 comment, pinned (#311's run: 61,308; #336's
+    // by slots: 14,924, 142.8–150.8 nJ)
+    assert_eq!(ev.retired, RETIRED);
+    assert_eq!(per_byte(&ev), CLASSES);
+    assert!(near(row.run, RUN), "{:?}", row.run);
+    assert!(near(row.m_run, M_RUN), "{:?}", row.m_run);
+    assert!(near(barrel.m_run, M_BARREL), "{:?}", barrel.m_run);
 }
+
+/// The optimized crc32 run's figures (#338), pinned: PISA-T instructions
+/// retired per run; passes per byte by class (`Class::ALL`: Add, Logic,
+/// Shift, Mul, Move, Control); core energy per run (J), M as run and M
+/// with a full barrel, at stage2-10MHz, η 0.9858, clocked, all held.
+const RETIRED: u64 = 3_120;
+const CLASSES: [u64; 6] = [18, 14, 28, 0, 0, 0];
+const RUN: (f64, f64) = (30.2543e-9, 31.9492e-9);
+const M_RUN: (f64, f64) = (1.91635, 2.02371);
+const M_BARREL: (f64, f64) = (8.05667, 8.50802);

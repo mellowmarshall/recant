@@ -13,5 +13,8 @@ recant-backend = { path = "../recant-backend" }
 recant-mir = { path = "../recant-mir" }
 recant-syntax = { path = "../recant-syntax" }
 
+[dev-dependencies]
+recant-workloads = { path = "../recant-workloads" }
+
 [lints]
 workspace = true

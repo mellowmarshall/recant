@@ -208,31 +208,99 @@ fn step(run: &mut Open, ins: &Instr, slot: &HashMap<Value, usize>, n: usize) -> 
 fn close(block: usize, run: Open, end: usize, live: &[Value]) -> Region {
     let slots: Vec<usize> = (0..run.touched.len()).filter(|s| run.touched[*s]).collect();
     let n = 32 * slots.len();
-    let mut rows = Vec::with_capacity(n);
-    let mut c = Bits::zero(n);
-    for (i, s) in slots.iter().enumerate() {
-        let f = run.form(*s, 32 * run.forms.len());
-        for r in 0..32 {
-            let mut row = Bits::zero(n);
-            for (j, t) in slots.iter().enumerate() {
-                row.set_word(j, f.rows[r].word(*t));
-            }
-            // a start bit known to be 0 is read nowhere: kept in place
-            if run.zero[*s] >> r & 1 == 1 {
-                row.flip(32 * i + r);
-            }
-            rows.push(row);
-        }
-        c.set_word(i, f.k);
-    }
+    let forms: Vec<Form> = slots
+        .iter()
+        .map(|s| {
+            let f = run.form(*s, 32 * run.forms.len());
+            let rows = (0..32)
+                .map(|r| {
+                    let mut row = Bits::zero(n);
+                    for (j, t) in slots.iter().enumerate() {
+                        row.set_word(j, f.rows[r].word(*t));
+                    }
+                    row
+                })
+                .collect();
+            Form { rows, k: f.k }
+        })
+        .collect();
+    let zero: Vec<u32> = slots.iter().map(|s| run.zero[*s]).collect();
     Region {
         block,
         start: run.start,
         end,
         inputs: slots.iter().map(|s| run.inputs[*s]).collect(),
         outputs: slots.iter().map(|s| live[*s]).collect(),
-        zero: slots.iter().map(|s| run.zero[*s]).collect(),
+        map: assemble(&forms, &zero),
+        zero,
         slots,
-        map: Affine { m: Mat { rows }, c },
     }
+}
+
+/// The map whose slot `i` ends as `forms[i]` (each over the slots'
+/// bits), when the start bits of `zero` are 0: such a bit is read
+/// nowhere, so it is kept in place (module documentation).
+fn assemble(forms: &[Form], zero: &[u32]) -> Affine {
+    let n = 32 * forms.len();
+    let mut rows = Vec::with_capacity(n);
+    let mut c = Bits::zero(n);
+    for (i, f) in forms.iter().enumerate() {
+        for r in 0..32 {
+            let mut row = f.rows[r].clone();
+            if zero[i] >> r & 1 == 1 {
+                row.flip(32 * i + r);
+            }
+            rows.push(row);
+        }
+        c.set_word(i, f.k);
+    }
+    Affine { m: Mat { rows }, c }
+}
+
+/// The meaning of straight-line `code` on slots that start with the
+/// values `inputs` and end with `ends`, when the start bits of `zero`
+/// are 0, read as a region under a contract is (the one-bit forms
+/// included); `None` when an instruction is not linear, or a slot does
+/// not end with its value of `ends`. A synthesis checks its steps
+/// against the region's map with it (`crate::serial`), with the same
+/// reading as the region's own.
+pub fn meaning_under(
+    code: &[Instr],
+    inputs: &[Value],
+    ends: &[Value],
+    zero: &[u32],
+) -> Option<Affine> {
+    let n = 32 * inputs.len();
+    let mut forms: Vec<Form> = (0..inputs.len())
+        .map(|j| Form::input_under(n, j, zero[j]))
+        .collect();
+    let mut slot: HashMap<Value, usize> = inputs.iter().enumerate().map(|(i, v)| (*v, i)).collect();
+    let mut live = inputs.to_vec();
+    for ins in code {
+        match ins {
+            Instr::Update { op, dst, src, e } => {
+                let s = *slot.get(src)?;
+                let read = |v: Value| match slot.get(&v) {
+                    Some(j) => forms[*j].clone(),
+                    None => Form::constant(n, 0),
+                };
+                let mut known = true;
+                e.each_value(&mut |v| known &= slot.contains_key(&v));
+                let fe = linear::expr_under(e, n, &read, true).filter(|_| known)?;
+                forms[s] = linear::update(*op, &forms[s], &fe)?;
+                slot.insert(*dst, s);
+                live[s] = *dst;
+            }
+            Instr::Swap { dst, src } => {
+                let (a, c) = (*slot.get(&src.0)?, *slot.get(&src.1)?);
+                forms.swap(a, c);
+                slot.insert(dst.0, a);
+                slot.insert(dst.1, c);
+                live[a] = dst.0;
+                live[c] = dst.1;
+            }
+            Instr::Call { .. } | Instr::Mem { .. } | Instr::Flag { .. } => return None,
+        }
+    }
+    (live == ends).then(|| assemble(&forms, zero))
 }

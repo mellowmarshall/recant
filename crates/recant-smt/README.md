@@ -1996,7 +1996,16 @@ real program proves all three claims, and the edited one is refuted:
   sequence of `call f; a += 1` with `park b` in f (a stop inside the
   undone callee);
 - by `backend-back`, a `BURN` of a zero temporary put after `park b` in
-  `park b; a += 1`.
+  `park b; a += 1`;
+- by `backend`, a callee that stops after its first statement (`b += 1;
+  if b == 2 then wake a else skip fi b == 2`) called twice, `a += 5`
+  moved above the second call: the state at the stop is the callee's own;
+- by `backend backward`, while `backend` proves: `a += 1; a += b; wake b`
+  with the first two statements' code exchanged (the state before the
+  undone `a += b`, in backward order, has `a` as at the start).
+
+`backend_machine::at_stop` is an error, not a skipped comparison, when
+one side holds the program's memory at a stop and the other none.
 
 **Not done here** (left for a new issue):
 
@@ -2038,11 +2047,12 @@ real program proves all three claims, and the edited one is refuted:
   run of one loop program. This is stated, not added.
 
 **Measured** (Z3 rlimit, two empty scratch caches, main `e5724e5` and this
-branch): 55 of main's entries are not on the branch, all whole-run memory
+branch): 55 of main's cache entries are not on the branch (47 queries
+and the model runs of 8 refuted near misses), all whole-run memory
 queries (`backend` both directions and `backend-back`, of the memory
 programs and the #332 near misses), whose text changed (the claim, and
 the state claims). No simulation query and no query of a program without
 memory changed. Their largest went from 124,121 to 139,793 (`backend
-call_memory.rc msize 3`); `backend-back` spends the same as before. The 41
-new queries (backend_memory_stop.rs) spend at most 443.
+call_memory.rc msize 3`); `backend-back` spends the same as before. The 50
+new queries (backend_memory_stop.rs) spend at most 3,708.
 

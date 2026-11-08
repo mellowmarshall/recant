@@ -168,6 +168,11 @@ pub(crate) fn effect(
         }
         // an exclusive or and an exchange each undo themselves
         Effect::Access(op, k, addr) => {
+            // as an update: an address that reads its own variable is
+            // not undone as its effect (the backend never makes one)
+            if dir == Dir::Backward && reads(addr, *k) {
+                return None;
+            }
             let data = m.data.clone()?;
             let a = words.expr(addr).ok()?;
             let x = get(&homes[*k]).term();
@@ -225,7 +230,7 @@ pub(crate) fn effect(
             };
             forward(m, sp, &access, word, run, &at)
         }
-        Dir::Backward => Some(backward(m, sp, &access, word, run)),
+        Dir::Backward => backward(m, sp, &access, word, run),
     }
 }
 
@@ -314,7 +319,7 @@ fn backward(
     access: &Option<(String, u32)>,
     word: impl Fn(&usize) -> String,
     run: Replaced,
-) -> Vec<(Cond, Replaced)> {
+) -> Option<Vec<(Cond, Replaced)>> {
     let inst = sp.stops.inst.as_ref();
     let own = match &sp.effect {
         Effect::Flag(FlagOp::Park { .. } | FlagOp::Wake { .. }, _) => inst.map(|i| i.d),
@@ -348,23 +353,28 @@ fn backward(
                     ok.extend(z.then_some(zero));
                 }
                 FlagOp::Burn | FlagOp::Unburn => {
+                    // its instance ends the span: the backward run meets
+                    // its `BURN w` first
+                    if sp.end != i.at + 2 {
+                        return None;
+                    }
                     let mut here = m.clone();
                     here.pc = i.at + 2;
                     let ok = and(&ok);
-                    return vec![
+                    return Some(vec![
                         (Cond::S(ok.clone()), Replaced::Stop(Why::THorizon, here)),
                         (Cond::S(not(&ok)), Replaced::Note(NOWHERE)),
-                    ];
+                    ]);
                 }
             }
         }
         _ => {}
     }
     let ok = and(&ok);
-    vec![
+    Some(vec![
         (Cond::S(ok.clone()), run),
         (Cond::S(not(&ok)), Replaced::Note(NOWHERE)),
-    ]
+    ])
 }
 
 /// Does `e` read position `k`?

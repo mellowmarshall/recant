@@ -102,19 +102,7 @@ pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, Bac
 /// lemma says ([`crate::sim_jumps`]), once the structural check passes. Its lemmas are the rule and flow lemmas the
 /// check relies on, in both modes.
 fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certificate, BackendError> {
-    let r = match crate::backend_struct::check(c, p) {
-        Ok(r) => r,
-        Err(e) => return Err(BackendError::Mismatch(format!("structural check: {e}"))),
-    };
-    let mut cert = build(
-        p,
-        &Relation::of(c.module(), p)?,
-        name,
-        mode,
-        &r.spans,
-        &crate::sim_jumps::jumps(&r.flow_placed),
-        &crate::sim_jumps::landings(&r.flow_placed),
-    )?;
+    let (r, (mut cert, _)) = spanned(c, p, name, mode)?;
     let lemma = |l: Result<Certificate, String>| l.map_err(BackendError::Mismatch);
     // with memory or flags, each word instance's lemma with park flags,
     // which states its words' lemma too (crate::backend_rules_park)
@@ -141,6 +129,43 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
     Ok(cert)
 }
 
+/// The structural check of `p` and the certificate in `mode` with its
+/// spans, with the number of span starts (backward: ends) a path reached
+/// whose span did not run as its effect, so that its words ran by the
+/// encoding ([`crate::sim_effect::effect`]'s `None`; sound, and counted).
+fn spanned(
+    c: &Checked,
+    p: &Compiled,
+    name: &str,
+    mode: Mode,
+) -> Result<(crate::backend_struct::Report, (Certificate, usize)), BackendError> {
+    let r = match crate::backend_struct::check(c, p) {
+        Ok(r) => r,
+        Err(e) => return Err(BackendError::Mismatch(format!("structural check: {e}"))),
+    };
+    let built = build(
+        p,
+        &Relation::of(c.module(), p)?,
+        name,
+        mode,
+        &r.spans,
+        &crate::sim_jumps::jumps(&r.flow_placed),
+        &crate::sim_jumps::landings(&r.flow_placed),
+    )?;
+    Ok((r, built))
+}
+
+/// How many times a path of [`backend`] (with `back`, [`backend_back`])
+/// reached a span that did not run as its effect, its words running by
+/// the encoding instead (sound; #375 makes the backward ones effects).
+pub fn fallbacks(c: &Checked, p: &Compiled, back: bool) -> Result<usize, BackendError> {
+    let mode = match back {
+        false => Mode::Forward,
+        true => Mode::Backward,
+    };
+    Ok(spanned(c, p, "fallbacks", mode)?.1.1)
+}
+
 /// [`backend`] with every word run by the encoding, no span: the audit
 /// run's cross-check of the structural check.
 pub fn backend_words(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
@@ -151,7 +176,7 @@ pub fn backend_words(c: &Checked, p: &Compiled, name: &str) -> Result<Certificat
 /// by the encoding.
 pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certificate, BackendError> {
     let (none, back) = (Jumps::new(), Landings::new());
-    build(p, rel, name, Mode::Forward, &BTreeMap::new(), &none, &back)
+    build(p, rel, name, Mode::Forward, &BTreeMap::new(), &none, &back).map(|b| b.0)
 }
 
 /// The `backend-back` simulation certificate of `p`, compiled from `main`
@@ -188,6 +213,7 @@ pub fn backend_back_words(
         &Jumps::new(),
         &Landings::new(),
     )
+    .map(|b| b.0)
 }
 
 /// Which claim a query states of each segment.
@@ -208,7 +234,7 @@ fn build(
     spans: &BTreeMap<u32, Span>,
     jumps: &Jumps,
     landings: &Landings,
-) -> Result<Certificate, BackendError> {
+) -> Result<(Certificate, usize), BackendError> {
     // with memory or flags, the branch pairs run by the encoding: their
     // flow lemmas take every flag live (crate::sim_state)
     let none = (Jumps::new(), Landings::new());
@@ -265,6 +291,7 @@ fn build(
         facts: Vec::new(),
         runs: Vec::new(),
         claims: Vec::new(),
+        fell_back: std::cell::Cell::new(0),
     };
     let mut w = Words::new(&mut s);
     for ci in 0..rel.codes.len() {
@@ -282,14 +309,15 @@ fn build(
     premises.assert_named("every_segment_can_run", &and(&q.runs));
     w.s.assert_named("stack_bases", &facts);
     w.s.assert_named("backend_differs", &not(&and(&q.claims)));
-    Ok(Certificate {
+    let cert = Certificate {
         lemmas: Vec::new(),
         claim,
         name: name.to_string(),
         query: two_checks(&premises, &s),
         inputs: q.inputs,
         refine: None,
-    })
+    };
+    Ok((cert, q.fell_back.get()))
 }
 
 /// The query under construction.
@@ -329,6 +357,9 @@ pub(crate) struct Query<'r> {
     /// For each segment: the `Bool` that its R-MIR run ends a segment.
     pub(crate) runs: Vec<String>,
     pub(crate) claims: Vec<String>,
+    /// The span starts (backward: ends) reached whose span did not run
+    /// as its effect ([`fallbacks`]).
+    pub(crate) fell_back: std::cell::Cell<usize>,
 }
 
 impl Query<'_> {
@@ -465,6 +496,7 @@ impl Query<'_> {
             spans: self.spans,
             jumps: self.jumps,
             known: Known::default(),
+            fell_back: 0,
         };
         let mut m = self.rel.machine(at, &words, start);
         if let Some(e) = &st {
@@ -479,6 +511,7 @@ impl Query<'_> {
         )
         .map_err(BackendError::Pisa)?;
         let (made, known) = (hook.made, hook.known);
+        self.fell_back.set(self.fell_back.get() + hook.fell_back);
         if body.is_none() {
             *body = ends
                 .cuts

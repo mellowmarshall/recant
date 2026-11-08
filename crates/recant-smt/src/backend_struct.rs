@@ -510,6 +510,16 @@ impl<'a> Check<'a> {
             if !alone || st.regs[*t] != T::Const(0) {
                 return Err(format!("{}: temporary {t} is shared or not 0", i.rule));
             }
+            // with park flags, a temporary must be live, as its lemma
+            // takes it (crate::backend_rules_park): no variable's home
+            let l = self.p.layout;
+            let home = (0..l.vars()).any(|j| matches!(l.home(j), Home::Reg(x) if x.index() == *t));
+            if self.memory && home {
+                return Err(format!(
+                    "{}: temporary {t} is a variable's home, in a module with park flags",
+                    i.rule
+                ));
+            }
         }
         // the words: exactly the instance's own (its lemma's)
         let want = words(i)?;

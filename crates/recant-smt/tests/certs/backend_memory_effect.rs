@@ -33,7 +33,7 @@ use recant_mir::wf;
 use recant_smt::backend_rules::{lemma_with, parked_lemma, parked_lemma_with};
 use recant_smt::backend_struct::{self, Effect};
 use recant_smt::cert::{Certificate, Outcome};
-use recant_smt::sim_backend::{backend, backend_back, backend_words};
+use recant_smt::sim_backend::{backend, backend_back, backend_words, fallbacks};
 use std::collections::BTreeSet;
 
 /// The canonical word instances of every memory program.
@@ -254,4 +254,74 @@ fn an_assertion_stop_of_words_alone_holds_the_state_before_it() {
     refuted(&backend_words(&c, &near, name).expect("built"));
     let whole = recant_smt::backend_cert::backend(&c, &near, name).expect("built");
     assert_eq!(outcome(&whole), Outcome::Proved);
+}
+
+/// `park a` lowered as `PARK r1; XORI r1, 0`: a line after the flag
+/// instance names the register whose flag it changed, so the real code
+/// stops with `TPark` at the `XORI` where the core's `park a` runs. The
+/// stop discipline refuses it, and the simulation's words refute it.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_line_after_a_park_that_names_its_register_is_refused_and_refuted() {
+    let m = parsed("a b\nprocedure main\n  park a");
+    let c = wf::check(&m).expect("checked");
+    let p = compile(&c).expect("compiles");
+    backend_struct::check(&c, &p).expect("the real code passes");
+    let xori = Inst {
+        k: 0,
+        ..inst("xori", &[1])
+    };
+    let near = restepped(&p, 0, vec![inst("park", &[1]), xori]);
+    let e = backend_struct::check(&c, &near).err().unwrap_or_default();
+    assert!(
+        e.contains("names a register whose flag the step changed"),
+        "{e}"
+    );
+    refuted(&backend_words(&c, &near, "near: PARK r1; XORI r1, 0").expect("built"));
+}
+
+/// Where a span does not run as its effect, its words run by the encoding
+/// (sound). Forward, every span of every memory program runs as its
+/// effect; backward, `backend-back-sim` falls back at the span ends
+/// counted here (#375 makes them effects).
+#[test]
+fn every_forward_span_of_a_memory_program_runs_as_its_effect() {
+    let (mut forward, mut backward) = (0, 0);
+    for (name, m, p) in memory_programs() {
+        let c = wf::check(&m).expect("checked");
+        let f = fallbacks(&c, &p, false).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let b = fallbacks(&c, &p, true).unwrap_or_else(|e| panic!("{name}: {e}"));
+        println!("{name}: forward {f}, backward {b}");
+        forward += f;
+        backward += b;
+    }
+    assert_eq!(forward, 0);
+    assert_eq!(backward, BACKWARD_FALLBACKS);
+}
+
+/// The span ends `backend-back-sim` reaches over every memory program
+/// whose span does not run as its effect (#375).
+const BACKWARD_FALLBACKS: usize = 36;
+
+/// A correct two-line rule, `XORI a, 0; XOR d, a` (`d ^= a`, `a` checked
+/// first): its lemma with park flags proves, with `TPark` at line 0 for a
+/// parked `a` and at line 1 for a parked `d` and a live `a`. A claim that
+/// forgot the earlier line (a parked `a` stops at line 1 too) is refuted
+/// by the same code: the stop is at line 0.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_two_line_rule_s_parked_lemma_states_each_line_s_stop() {
+    let checked = Rule {
+        name: "xor",
+        roles: &["d", "a"],
+        meaning: Meaning::Update(UpdateOp::Xor, |_| Expr::Val(Value(0))),
+        code: &["XORI {a}, 0", "XOR {d}, {a}"],
+    };
+    let i = Inst {
+        rule: "xor".into(),
+        regs: vec![Reg::from_bits(1), Reg::from_bits(2)],
+        k: 0,
+    };
+    let cert = parked_lemma_with(&checked, &i).expect("built");
+    assert_eq!(outcome(&cert), Outcome::Proved);
 }

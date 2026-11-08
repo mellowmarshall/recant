@@ -103,6 +103,8 @@ pub(crate) struct Segment<'a> {
     /// The updates its spans defined, so that the backward run of the
     /// segment ([`crate::sim_back`]) folds them back.
     pub(crate) known: Known,
+    /// The span starts reached whose span did not run as its effect.
+    pub(crate) fell_back: usize,
 }
 
 /// What a [`Segment`] hook made of the calls it replaced.
@@ -156,6 +158,9 @@ impl Hook for Segment<'_> {
                 Some(sp) => effect(w, &mut self.known, place, m, (m.pc, sp), Dir::Forward),
                 None => None,
             };
+            if run.is_none() && self.spans.contains_key(&m.pc) {
+                self.fell_back += 1;
+            }
             if let Some(r) = &run {
                 for (_, x) in r {
                     if let Replaced::Stop(_, here) = x

@@ -148,9 +148,11 @@ impl Query<'_> {
             summaries: &made.summaries,
             obligations: Vec::new(),
             burns: &self.burns,
+            fell_back: 0,
         };
         let back = pisa::run_hooked(w, self.img, Dir::Backward, starts, &mut hook)
             .map_err(BackendError::Pisa)?;
+        self.fell_back.set(self.fell_back.get() + hook.fell_back);
         arrived.extend(back.cuts.into_iter().filter(|c| c.m.pc == at));
         let mut claims = hook.obligations;
         let back_at = match arrived.is_empty() {
@@ -217,6 +219,8 @@ struct Back<'a> {
     obligations: Vec<String>,
     /// The return `SWAPBR` of each code whose run may burn.
     burns: &'a BTreeSet<u32>,
+    /// The span ends reached whose span was not undone as its effect.
+    fell_back: usize,
 }
 
 /// The note of an undone call whose callee may burn: its backward run may
@@ -287,6 +291,9 @@ impl Hook for Back<'_> {
                 Some(sp) => effect(w, &mut self.known, self.place, m, *sp, Dir::Backward),
                 None => None,
             };
+            if undone.is_none() && self.spans.contains_key(&pc) {
+                self.fell_back += 1;
+            }
             return Ok(match undone {
                 Some(r) => At::Replace(r),
                 None => At::Step,

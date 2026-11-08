@@ -11,6 +11,7 @@ use recant_spice::bank::Design;
 use recant_spice::bank_cosim as bc;
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_lock::WAVE_MARGIN;
+use recant_spice::bank_relock::PLAIN;
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_cost::{self as cost, COST};
 use recant_spice::bank_slow_run::{self as sr, CASES, Case, Cycle, Plant};
@@ -123,7 +124,7 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
                 let p = &p;
                 let sd = seed(c, sl, *k);
                 s.spawn(recant_meter::carry(move || {
-                    sr::run(p, c, sl, (*n, sd), STORE.as_ref())
+                    sr::run(p, c, sl, &PLAIN, (*n, sd), STORE.as_ref())
                 }))
             })
             .collect();

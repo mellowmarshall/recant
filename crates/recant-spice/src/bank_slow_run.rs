@@ -23,6 +23,7 @@ use crate::bank::{C_REF, Cx, Design, Load, ORDER};
 use crate::bank_cosim::{self as bc, Drive, Split, theta};
 use crate::bank_cosim_deck::{self as deck, Rail};
 use crate::bank_cosim_wire as wire;
+use crate::bank_relock::Law;
 use crate::bank_slow::{Acc, STROBES, Slow, State, strobe};
 use crate::clocks::Timing;
 use crate::deck::Tools;
@@ -309,6 +310,7 @@ pub fn run(
     p: &Plant,
     c: &Case,
     s: &Slow,
+    law: &Law,
     (cycles, seed): (usize, u64),
     dir: &Path,
 ) -> Result<Looped, String> {
@@ -317,7 +319,8 @@ pub fn run(
         return Err(format!("{cycles} cycles, M {}, segments {SEGMENT}", s.m));
     }
     let d = p.design;
-    let start = nominal(d, p.tau);
+    let start = law.start(d, p.tau, c);
+    let deltas = law.deltas(s, d);
     let mut st = State::new(&start);
     let mut drive = start.clone();
     let mut drives = vec![start];
@@ -333,7 +336,7 @@ pub fn run(
                 s.count(d, &mut acc, n, j, dec);
             }
             if (n + 1) % s.m == 0 {
-                drive = s.update(d, &mut st, &acc);
+                drive = s.update_by(&mut st, &acc, &deltas);
                 drives.push(drive.clone());
                 acc = Acc::default();
             }

@@ -72,6 +72,7 @@ pub mod bank_cosim;
 pub mod bank_cosim_deck;
 pub mod bank_cosim_jobs;
 pub mod bank_cosim_run;
+pub mod bank_cosim_sched;
 pub mod bank_cosim_wire;
 pub mod bank_eta_tsv;
 pub mod bank_lock;

@@ -1,21 +1,23 @@
 //! Run an ngspice deck in batch mode and read the values it prints.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 static SEQ: AtomicUsize = AtomicUsize::new(0);
 
 /// The most ngspice processes that run at the same time in one process,
-/// however many tests or sweep workers call [`run`] at once. This is a
-/// resource limit of the simulator, not a serialization of the test runner.
-/// The threads inside each process are set by the deck: the S2LAL transient
-/// decks set 2; the other decks use the tools' `spinit` default.
+/// however many tests or sweep workers call [`run`] at once (outside a
+/// caller's own budget, [`admitted`]). This is a resource limit of the simulator, not a
+/// serialization of the test runner. The threads inside each process are
+/// set by the deck: the S2LAL transient decks set
+/// [`crate::s2lal_tran::NGSPICE_THREADS`]; the other decks use the tools'
+/// `spinit` default.
 pub const MAX_PARALLEL: usize = 2;
 
 /// A counting semaphore: [`Limit::acquire`] waits while `max` holders are
@@ -73,6 +75,93 @@ static NGSPICE: Limit = Limit::new(MAX_PARALLEL);
 
 thread_local! {
     static WALL: Cell<Option<Duration>> = const { Cell::new(None) };
+    static OWN: Cell<bool> = const { Cell::new(false) };
+    static PEAK: Cell<u64> = const { Cell::new(0) };
+    static LIVE: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) };
+}
+
+/// Run `f` with every [`run`] on this thread admitted by the caller's own
+/// budget instead of the shared [`MAX_PARALLEL`] slots: for runs sized
+/// together from their measured memory and threads (the bank
+/// co-simulation's [`crate::bank_cosim_sched`]). While a run goes, its
+/// memory in use now (`VmRSS`, bytes) is kept in `live`, sampled every
+/// 20 ms ([`note_live`]); 0 between runs. Returns `f`'s result and the
+/// largest peak memory (`VmHWM`, bytes) of those runs (0 where `/proc` has
+/// none). Runs on threads that `f` spawns take the shared slots.
+pub(crate) fn admitted<R>(live: Arc<AtomicU64>, f: impl FnOnce() -> R) -> (R, u64) {
+    // restores the previous state also if `f` panics
+    struct Restore(bool, u64, Option<Arc<AtomicU64>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OWN.with(|p| p.set(self.0));
+            PEAK.with(|p| p.set(self.1));
+            LIVE.with(|l| *l.borrow_mut() = self.2.take());
+        }
+    }
+    let _restore = Restore(
+        OWN.with(|p| p.replace(true)),
+        PEAK.with(|p| p.replace(0)),
+        LIVE.with(|l| l.borrow_mut().replace(live)),
+    );
+    let r = f();
+    (r, PEAK.with(Cell::get))
+}
+
+/// Keep `bytes` as the memory in use now of this thread's admitted run
+/// ([`admitted`]); nothing outside one.
+pub(crate) fn note_live(bytes: u64) {
+    LIVE.with(|l| {
+        if let Some(live) = l.borrow().as_ref() {
+            live.store(bytes, Ordering::SeqCst);
+        }
+    });
+}
+
+/// Keep `bytes` as a peak memory of this thread's admitted run, if above
+/// the one kept ([`admitted`] returns it).
+pub(crate) fn note_peak(bytes: u64) {
+    PEAK.with(|p| p.set(p.get().max(bytes)));
+}
+
+/// A `kB` field of a `/proc/<pid>/status` text, bytes.
+fn status_kb(s: &str, field: &str) -> Option<u64> {
+    let kb = s.lines().find_map(|l| l.strip_prefix(field))?;
+    Some(
+        kb.trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse::<u64>()
+            .ok()?
+            * 1024,
+    )
+}
+
+/// The memory of process `pid` and its descendants, bytes: the sums of
+/// their peaks (`VmHWM`) and of their use now (`VmRSS`). A tool wrapper
+/// that forks instead of exec'ing counts with the simulator it starts.
+fn memory(pid: u32) -> Option<(u64, u64)> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let own = (status_kb(&s, "VmHWM:")?, status_kb(&s, "VmRSS:")?);
+    let kids = std::fs::read_dir(format!("/proc/{pid}/task"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|t| std::fs::read_to_string(t.path().join("children")).ok())
+        .flat_map(|c| {
+            c.split_whitespace()
+                .filter_map(|k| k.parse::<u32>().ok())
+                .collect::<Vec<_>>()
+        })
+        .filter_map(memory)
+        .fold((0, 0), |a, k| (a.0 + k.0, a.1 + k.1));
+    let peak = own.0 + kids.0;
+    Some((peak, own.1 + kids.1))
+}
+
+/// A shared slot for a [`run`] on this thread, or none if its caller
+/// admits it ([`admitted`]).
+fn slot() -> Option<Slot<'static>> {
+    (!OWN.with(Cell::get)).then(|| NGSPICE.acquire())
 }
 
 /// The marker of the error [`run`] returns when a run passes the limit of
@@ -97,11 +186,12 @@ pub fn with_wall_limit<R>(limit: Duration, f: impl FnOnce() -> R) -> R {
 }
 
 /// Wait for `child` (its pipes read on their own threads), killing it after
-/// `limit`: its exit status (`None` if killed) and output.
+/// `limit`: its exit status (`None` if killed), output and peak memory
+/// (bytes, the last `VmHWM` read before it exits).
 fn wait(
     mut child: std::process::Child,
     limit: Option<Duration>,
-) -> std::io::Result<(Option<std::process::ExitStatus>, String)> {
+) -> std::io::Result<(Option<std::process::ExitStatus>, String, u64)> {
     let pipe = |r: Option<Box<dyn std::io::Read + Send>>| {
         std::thread::spawn(recant_meter::carry(move || {
             let mut b = Vec::new();
@@ -114,7 +204,13 @@ fn wait(
     let out = pipe(child.stdout.take().map(|p| Box::new(p) as _));
     let err = pipe(child.stderr.take().map(|p| Box::new(p) as _));
     let start = Instant::now();
+    let mut peak = 0;
     let status = loop {
+        // read before the exit check: an exited child has no VmHWM
+        if let Some((hwm, rss)) = memory(child.id()) {
+            peak = peak.max(hwm);
+            note_live(rss);
+        }
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
             Ok(None) => {}
@@ -133,7 +229,7 @@ fn wait(
     };
     let mut text = String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
     text.push_str(&String::from_utf8_lossy(&err.join().unwrap_or_default()));
-    Ok((status, text))
+    Ok((status, text, peak))
 }
 
 /// Run `deck` with `ngspice -b -n` (no initialization files from the host or
@@ -147,7 +243,7 @@ pub fn run(ngspice: &Path, lib_dir: &Path, deck: &str) -> std::io::Result<String
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::write(&path, deck)?;
-    let slot = NGSPICE.acquire();
+    let slot = slot();
     let limit = WALL.with(Cell::get);
     let out = Command::new(ngspice)
         .args(["-b", "-n"])
@@ -156,18 +252,20 @@ pub fn run(ngspice: &Path, lib_dir: &Path, deck: &str) -> std::io::Result<String
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .and_then(|c| match limit {
-            // without a limit, no polling
-            None => c.wait_with_output().map(|o| {
+        .and_then(|c| match (limit, slot.is_none()) {
+            // without a limit or a caller that measures, no polling
+            (None, false) => c.wait_with_output().map(|o| {
                 let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
                 text.push_str(&String::from_utf8_lossy(&o.stderr));
-                (Some(o.status), text)
+                (Some(o.status), text, 0)
             }),
-            Some(_) => wait(c, limit),
+            _ => wait(c, limit),
         });
     drop(slot);
     let _ = std::fs::remove_file(&path);
-    let (status, text) = out?;
+    let (status, text, peak) = out?;
+    note_peak(peak);
+    note_live(0);
     match status {
         None => {
             return Err(std::io::Error::other(format!(
@@ -305,7 +403,7 @@ mod tests {
             .stderr(Stdio::piped())
             .spawn()
             .expect("sleep");
-        let (status, _) = wait(c, Some(Duration::from_millis(100))).expect("wait");
+        let (status, _, _) = wait(c, Some(Duration::from_millis(100))).expect("wait");
         assert!(status.is_none() && start.elapsed() < Duration::from_secs(4));
         let c = Command::new("echo")
             .arg("hi")
@@ -313,7 +411,7 @@ mod tests {
             .stderr(Stdio::piped())
             .spawn()
             .expect("echo");
-        let (status, text) = wait(c, Some(Duration::from_secs(5))).expect("wait");
+        let (status, text, _) = wait(c, Some(Duration::from_secs(5))).expect("wait");
         assert!(status.is_some_and(|s| s.success()) && text == "hi\n");
         assert_eq!(
             with_wall_limit(Duration::from_secs(1), || WALL.with(Cell::get)),
@@ -337,6 +435,51 @@ mod tests {
         assert!(l.try_acquire().is_none());
         drop((b, c));
         assert_eq!(NGSPICE.max, MAX_PARALLEL);
+    }
+
+    /// A run admitted by its caller takes no shared slot, on its thread
+    /// only, until return or a panic.
+    #[test]
+    fn an_admitted_run_takes_no_shared_slot() {
+        assert!(slot().is_some());
+        let live = Arc::new(AtomicU64::new(0));
+        let ((), peak) = admitted(live.clone(), || {
+            assert!(slot().is_none());
+            note_live(5);
+            let other = std::thread::spawn(recant_meter::carry(|| slot().is_some()));
+            assert!(other.join().expect("thread"));
+        });
+        assert_eq!(peak, 0, "no run, no peak");
+        assert_eq!(
+            live.load(Ordering::SeqCst),
+            5,
+            "the use noted on its thread"
+        );
+        note_live(7);
+        assert_eq!(live.load(Ordering::SeqCst), 5, "nothing noted outside");
+        assert!(slot().is_some());
+        assert!(std::panic::catch_unwind(|| admitted(Arc::default(), || panic!("x"))).is_err());
+        assert!(slot().is_some());
+    }
+
+    /// The peak memory of a waited child is the sum of its own high-water
+    /// mark and its descendants': a process of 64 MiB that forks another
+    /// of 64 MiB reports at least 128 MiB.
+    #[test]
+    fn wait_reads_the_childs_peak_memory() {
+        let kid = "b = b'x' * (64 << 20); import time; time.sleep(0.4)";
+        let py = format!(
+            "b = b'x' * (64 << 20); import subprocess; subprocess.run(['python3', '-c', \"{kid}\"])"
+        );
+        let c = Command::new("python3")
+            .args(["-c", &py])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("python3");
+        let (status, _, peak) = wait(c, None).expect("wait");
+        assert!(status.is_some_and(|s| s.success()));
+        assert!((128 << 20..1 << 30).contains(&peak), "peak {peak}");
     }
 
     /// A limit of 0 is treated as 1, so it can never deadlock.

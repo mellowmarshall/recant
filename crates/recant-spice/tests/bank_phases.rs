@@ -12,6 +12,7 @@ use recant_spice::bank::C_REF;
 use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_jobs::{Ctx, block_of};
 use recant_spice::bank_cosim_run::{self as run, COSIM_WAVES, Eta, clock_ratio, per_cycle_c};
+use recant_spice::bank_cosim_sched as sched;
 use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
 use recant_spice::bank_phases::{self as ph, Drivers, Eight};
 use recant_spice::clocks::TICKS;
@@ -140,21 +141,35 @@ fn summary(cx: &Ctx, e: &Eight) {
 fn eight_banked_phases_carry_the_real_block() {
     // every failure is collected, so both picks and every run print
     let mut fails = Vec::new();
-    for i in 0..2 {
-        let cx = Ctx::new(&asap7::tools_dir(), STORE.as_ref(), i).unwrap();
-        let blocks = cx.blocks(STORE.as_ref()).unwrap();
-        let runs = ph::measure(
-            &cx,
-            STORE.as_ref(),
-            &blocks,
-            &[Pattern::Random, Pattern::Zeros],
-            COSIM_WAVES,
-        )
-        .unwrap();
+    let picks: Vec<Ctx> = (0..2)
+        .map(|i| Ctx::new(&asap7::tools_dir(), STORE.as_ref(), i).unwrap())
+        .collect();
+    // both picks at once: their runs share the co-simulation's ngspice pool
+    let ledger = sched::Ledger::default();
+    let measured: Vec<_> = std::thread::scope(|s| {
+        let hs: Vec<_> = picks
+            .iter()
+            .map(|cx| {
+                let ledger = &ledger;
+                s.spawn(recant_meter::carry(move || {
+                    sched::recording(ledger, || {
+                        let blocks = cx.blocks(STORE.as_ref())?;
+                        let patterns = [Pattern::Random, Pattern::Zeros];
+                        let runs =
+                            ph::measure(cx, STORE.as_ref(), &blocks, &patterns, COSIM_WAVES)?;
+                        Ok::<_, String>((blocks, runs))
+                    })
+                }))
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().expect("a pick")).collect()
+    });
+    for (cx, m) in picks.iter().zip(measured) {
+        let (blocks, runs) = m.unwrap();
         let d = &cx.design;
         for e in &runs {
-            print(&cx, e);
-            summary(&cx, e);
+            print(cx, e);
+            summary(cx, e);
             let eta = |dr: Drivers| ph::of_rails(d, &e.cycles, dr);
             let (each, back, shared) = (
                 eta(Drivers::Each),
@@ -238,5 +253,19 @@ fn eight_banked_phases_carry_the_real_block() {
             // closed loop is tests/bank_loop.rs
         }
     }
+    // every run this test made stays within the peak memory it was
+    // admitted by, and above half of it (else the measurement, or the
+    // estimate, is off)
+    let (peaks, bad) = sched::check(&ledger);
+    for p in peaks {
+        let mib = |b: u64| b as f64 / (1 << 20) as f64;
+        eprintln!(
+            "peak {}: {:.0} MiB of {:.0} MiB",
+            p.key,
+            mib(p.measured),
+            mib(p.estimate)
+        );
+    }
+    fails.extend(bad);
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }

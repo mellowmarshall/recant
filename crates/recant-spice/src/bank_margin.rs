@@ -152,9 +152,7 @@ pub fn measure(tools: &Path, dir: &Path, ramps: &[f64]) -> Result<Vec<Point>, St
 /// `ΔE/D` of `p` against the trapezoid at its ramp in `pts` (#269's
 /// [`crate::lal2_sweep::Results::loss`]).
 pub fn loss(pts: &[Point], p: &Point) -> Option<f64> {
-    let base = pts
-        .iter()
-        .find(|x| x.ramp == p.ramp && x.error.is_none())?;
+    let base = pts.iter().find(|x| x.ramp == p.ramp && x.error.is_none())?;
     let o = &base.outcome;
     let d = o.power_clock().delivered / o.ops as f64;
     Some((p.outcome.per_op() - o.per_op()) / d)

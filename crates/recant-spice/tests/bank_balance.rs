@@ -15,6 +15,8 @@ use recant_spice::bank_cosim_jobs::{Block, Ctx, block_of};
 use recant_spice::bank_cosim_run::per_cycle_c;
 use recant_spice::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG, WAVE_MARGIN};
 use recant_spice::bank_phases::{self as ph, Drivers, Eight};
+use recant_spice::bank_slow::{SLOW, Slow};
+use recant_spice::bank_slow_cost::{self as cost, COST};
 use recant_spice::clocks::TICKS;
 use recant_spice::lal2_prefix as px;
 use recant_spice::ngspice_budget as budget;
@@ -77,8 +79,16 @@ fn report(d: &Design, label: &str, e: &Eight) {
         c.iter()
             .flat_map(|y| bc::errors(d, &y.v))
             .fold((0.0f64, 0, 0.0f64, 0), |m, (k, a, p)| {
-                let a = if a.abs() > m.0 { (a.abs(), k) } else { (m.0, m.1) };
-                let p = if p.abs() > m.2 { (p.abs(), k) } else { (m.2, m.3) };
+                let a = if a.abs() > m.0 {
+                    (a.abs(), k)
+                } else {
+                    (m.0, m.1)
+                };
+                let p = if p.abs() > m.2 {
+                    (p.abs(), k)
+                } else {
+                    (m.2, m.3)
+                };
                 (a.0, a.1, p.0, p.1)
             })
     };
@@ -117,6 +127,21 @@ fn report(d: &Design, label: &str, e: &Eight) {
         "    most cycles out on one phase: {any}; η one driver per phase {:.5}–{:.5}, one shared driver {:.5}–{:.5} (open loop, #18's controller every 4096 cycles)",
         each.eta[0], each.eta[1], shared.eta[0], shared.eta[1]
     );
+    // item 4: each phase's controller replaced by the slow loop
+    for m in [32, 128] {
+        let (lo, hi) = COST.per_cycle(&Slow { m, ..SLOW });
+        let (a, b) = (cost::eta(d, &each, hi), cost::eta(d, &each, lo));
+        let (c, e) = (cost::eta(d, &shared, hi), cost::eta(d, &shared, lo));
+        eprintln!(
+            "    with the slow loop, M {m} ({:.1}–{:.1} fJ per phase per cycle [I]): η one driver per phase {:.5}–{:.5}, one shared driver {:.5}–{:.5}",
+            lo * 1e15,
+            hi * 1e15,
+            a[0].min(b[0]),
+            a[1].max(b[1]),
+            c[0].min(e[0]),
+            c[1].max(e[1])
+        );
+    }
 }
 
 #[test]
@@ -143,7 +168,9 @@ fn balanced_cells_flatten_the_per_cycle_load() {
                 }))
             })
             .collect();
-        hs.into_iter().map(|h| h.join().expect("a run set")).collect()
+        hs.into_iter()
+            .map(|h| h.join().expect("a run set"))
+            .collect()
     });
     let mut done = done.into_iter().map(|x| x.unwrap());
     let ((pb, pr), (bb, br)) = (done.next().unwrap(), done.next().unwrap());
@@ -199,7 +226,11 @@ fn balanced_cells_flatten_the_per_cycle_load() {
     for (name, blocks, runs) in [("plain", &pb, &pr), ("balanced", &bb, &br)] {
         for b in blocks {
             if !b.outcome.functional() {
-                fails.push(format!("{name} block {}: {:?}", b.pattern.name(), b.outcome));
+                fails.push(format!(
+                    "{name} block {}: {:?}",
+                    b.pattern.name(),
+                    b.outcome
+                ));
             }
         }
         if !runs[0].outcome.functional() {

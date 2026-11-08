@@ -263,10 +263,7 @@ mod tests {
     #[test]
     fn the_decision_follows_the_error_offset_chop_and_noise() {
         let d = design();
-        let quiet = Slow {
-            noise: 0.0,
-            ..SLOW
-        };
+        let quiet = Slow { noise: 0.0, ..SLOW };
         let (n, j) = (4, 2);
         let at = d.target_at(strobe(n, j));
         // below the target: drive up; above: down (offset 1 mV, sign −1)
@@ -275,7 +272,10 @@ mod tests {
         // inside the offset: the even cycle sees −1 mV, the chopped odd
         // cycle +1 mV
         assert_eq!(quiet.decide(&d, 1, n, j, at - 0.5e-3), -1);
-        assert_eq!(quiet.decide(&d, 1, n + 1, j, d.target_at(strobe(n + 1, j)) - 0.5e-3), 1);
+        assert_eq!(
+            quiet.decide(&d, 1, n + 1, j, d.target_at(strobe(n + 1, j)) - 0.5e-3),
+            1
+        );
         // noise: about half the decisions at the threshold each way
         let noisy = Slow {
             offset: 0.0,

@@ -47,7 +47,8 @@ pub const COST: Cost = Cost {
 impl Cost {
     /// The loop `s`'s energy per cycle of one phase, J (low, high).
     pub fn per_cycle(&self, s: &Slow) -> (f64, f64) {
-        let f = |c: f64, n: f64, st: f64| STROBES as f64 * c / self.every as f64 + n + st / s.m as f64;
+        let f =
+            |c: f64, n: f64, st: f64| STROBES as f64 * c / self.every as f64 + n + st / s.m as f64;
         (
             f(self.comparison.0, self.counters.0, self.step.0),
             f(self.comparison.1, self.counters.1, self.step.1),

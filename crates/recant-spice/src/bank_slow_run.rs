@@ -106,7 +106,7 @@ pub fn split(tau: f64, offset: f64) -> Split {
 
 /// The drive that holds the nominal plant `d` on the target.
 pub fn nominal(d: &Design, tau: f64) -> Drive {
-    Drive::locked(d, &split(tau, 0.0), &vec![Cx::default(); ORDER + 1])
+    Drive::locked(d, &split(tau, 0.0), &[Cx::default(); ORDER + 1])
 }
 
 /// What a run shares: tools, temperature, the nominal design, the timing,
@@ -173,6 +173,9 @@ pub fn strobe_time(t: &Timing, ph: usize, n: usize, j: usize) -> f64 {
     n as f64 * t.cycle() + x
 }
 
+/// A segment's cycles and its end state (each state node's voltage).
+type Segment = (Vec<Cycle>, Vec<(String, f64)>);
+
 /// One segment's cycles (absolute cycle `first` on) and end state: run, or
 /// read from the store `dir`.
 fn segment(
@@ -181,11 +184,14 @@ fn segment(
     j: &Drive,
     (first, state): (usize, Option<&[(String, f64)]>),
     dir: &Path,
-) -> Result<(Vec<Cycle>, Vec<(String, f64)>), String> {
+) -> Result<Segment, String> {
     let text = segment_deck(p, c, j, state);
     let path = dir.join(format!("{}.txt", wire::key("slow", c.name, &text)));
     let names = states(p.design, p.ph);
-    if let Some(hit) = std::fs::read_to_string(&path).ok().and_then(|s| parse(&s, &names)) {
+    if let Some(hit) = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| parse(&s, &names))
+    {
         return Ok(hit);
     }
     let t = p.timing;
@@ -241,7 +247,12 @@ fn segment(
     }
     let end = names
         .iter()
-        .map(|n| Ok((n.clone(), *col(&tab, &format!("v({n})"))?.last().unwrap_or(&0.0))))
+        .map(|n| {
+            Ok((
+                n.clone(),
+                *col(&tab, &format!("v({n})"))?.last().unwrap_or(&0.0),
+            ))
+        })
         .collect::<Result<Vec<_>, String>>()?;
     let mut out = String::new();
     for y in &cycles {
@@ -259,13 +270,16 @@ fn segment(
 }
 
 /// A stored segment (see [`segment`]).
-fn parse(s: &str, names: &[String]) -> Option<(Vec<Cycle>, Vec<(String, f64)>)> {
+fn parse(s: &str, names: &[String]) -> Option<Segment> {
     let mut cycles = Vec::new();
     let mut end = None;
     let h = 2 * (ORDER + 1);
     for line in s.lines() {
         let (tag, rest) = line.split_once(' ')?;
-        let x: Vec<f64> = rest.split(' ').map(|w| w.parse().ok()).collect::<Option<_>>()?;
+        let x: Vec<f64> = rest
+            .split(' ')
+            .map(|w| w.parse().ok())
+            .collect::<Option<_>>()?;
         match tag {
             "c" if x.len() == 1 + h + STROBES => cycles.push(Cycle {
                 band: x[0],
@@ -369,7 +383,10 @@ mod tests {
             let x = strobe_time(&t, 3, n, j);
             assert_eq!((x / t.cycle()).floor() as usize, n);
             let th = theta(&t, 3, x).rem_euclid(2.0 * PI);
-            assert!((th - strobe(n, j).rem_euclid(2.0 * PI)).abs() < 1e-9, "{th}");
+            assert!(
+                (th - strobe(n, j).rem_euclid(2.0 * PI)).abs() < 1e-9,
+                "{th}"
+            );
         }
     }
 
@@ -394,8 +411,26 @@ mod tests {
         let j = nominal(&d, p.tau);
         let first = segment_deck(&p, &c, &j, None);
         // the plant is drifted: its motional inductors are not the trim's
-        let lm = |text: &str| text.lines().find(|l| l.starts_with("CX3_0 ")).unwrap().to_string();
-        assert_ne!(lm(&first), lm(&deck::deck("Vph3 ph3 0 0\n", &d, &t, &[Rail { ph: 3, split: &split(p.tau, 0.0), drive: String::new() }]).unwrap()));
+        let lm = |text: &str| {
+            text.lines()
+                .find(|l| l.starts_with("CX3_0 "))
+                .unwrap()
+                .to_string()
+        };
+        assert_ne!(
+            lm(&first),
+            lm(&deck::deck(
+                "Vph3 ph3 0 0\n",
+                &d,
+                &t,
+                &[Rail {
+                    ph: 3,
+                    split: &split(p.tau, 0.0),
+                    drive: String::new()
+                }]
+            )
+            .unwrap())
+        );
         let names = states(&d, 3);
         let st: Vec<(String, f64)> = names.iter().map(|n| (n.clone(), 0.125)).collect();
         let next = segment_deck(&p, &c, &j, Some(&st));
@@ -408,7 +443,11 @@ mod tests {
                 format!("c {}", x.join(" "))
             })
             .collect();
-        let s = format!("{}\ns {}\n", cyc.join("\n"), vec!["0.5"; names.len()].join(" "));
+        let s = format!(
+            "{}\ns {}\n",
+            cyc.join("\n"),
+            vec!["0.5"; names.len()].join(" ")
+        );
         let (got, end) = parse(&s, &names).unwrap();
         assert_eq!(got.len(), SEGMENT);
         assert_eq!(got[0].v.len(), ORDER + 1);
@@ -439,7 +478,7 @@ mod tests {
         assert!(locked(&d, &on) && !locked(&d, &off));
         let c = vec![off.clone(), on.clone(), off.clone(), on.clone(), on.clone()];
         assert_eq!(relock(&d, &c), Some(3));
-        assert_eq!(relock(&d, &[on.clone()]), Some(0));
+        assert_eq!(relock(&d, std::slice::from_ref(&on)), Some(0));
         assert_eq!(relock(&d, &[on, off]), None);
     }
 }

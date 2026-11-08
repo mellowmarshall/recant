@@ -38,8 +38,14 @@ fn worst(d: &Design, c: &[Cycle]) -> String {
         }
     }
     let band = c.iter().map(|y| y.band).fold(0.0, f64::max);
-    let s: Vec<String> = w.iter().map(|x| format!("{}:{:.4}/{:.3}°", x.0, x.1, x.2)).collect();
-    format!("in-band wave {band:.5} (margin {WAVE_MARGIN}); {}", s.join(" "))
+    let s: Vec<String> = w
+        .iter()
+        .map(|x| format!("{}:{:.4}/{:.3}°", x.0, x.1, x.2))
+        .collect();
+    format!(
+        "in-band wave {band:.5} (margin {WAVE_MARGIN}); {}",
+        s.join(" ")
+    )
 }
 
 #[test]
@@ -64,7 +70,14 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
     // the comparators' offset at the top of its range, with and without
     // chopping
     for chop in [true, false] {
-        runs.push((CASES[0], Slow { offset: 5e-3, chop, ..SLOW }));
+        runs.push((
+            CASES[0],
+            Slow {
+                offset: 5e-3,
+                chop,
+                ..SLOW
+            },
+        ));
     }
     let ledger = budget::Ledger::default();
     let done: Vec<_> = std::thread::scope(|s| {
@@ -74,11 +87,15 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             .map(|(i, (c, sl))| {
                 let (p, ledger) = (&p, &ledger);
                 s.spawn(recant_meter::carry(move || {
-                    budget::recording(ledger, || sr::run(p, c, sl, (CYCLES, 0x370 + i as u64), STORE.as_ref()))
+                    budget::recording(ledger, || {
+                        sr::run(p, c, sl, (CYCLES, 0x370 + i as u64), STORE.as_ref())
+                    })
                 }))
             })
             .collect();
-        hs.into_iter().map(|h| h.join().expect("a loop run")).collect()
+        hs.into_iter()
+            .map(|h| h.join().expect("a loop run"))
+            .collect()
     });
     let mut fails = Vec::new();
     for ((c, sl), r) in runs.iter().zip(done) {
@@ -105,9 +122,17 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             relock.map_or("never (the last cycle is out)".into(), |n| n.to_string())
         );
         for (i, w) in cy.chunks(sl.m.max(64)).enumerate() {
-            eprintln!("    cycles {}–{}: {}", i * w.len(), (i + 1) * w.len() - 1, worst(d, w));
+            eprintln!(
+                "    cycles {}–{}: {}",
+                i * w.len(),
+                (i + 1) * w.len() - 1,
+                worst(d, w)
+            );
         }
-        eprintln!("    last {TAIL} cycles: {}", worst(d, &cy[cy.len() - TAIL..]));
+        eprintln!(
+            "    last {TAIL} cycles: {}",
+            worst(d, &cy[cy.len() - TAIL..])
+        );
         if cy.len() != CYCLES || cy.iter().any(|y| !y.band.is_finite()) {
             fails.push(format!("{}: {} cycles", c.name, cy.len()));
         }
@@ -129,13 +154,25 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
         );
         let f: Vec<String> = cost::floor(d)
             .iter()
-            .map(|(k, a, b)| format!("k={k} {:.3}–{:.3} fJ per update, {:.3}–{:.3} fJ per cycle", a * 1e15, b * 1e15, a / m as f64 * 1e15, b / m as f64 * 1e15))
+            .map(|(k, a, b)| {
+                format!(
+                    "k={k} {:.3}–{:.3} fJ per update, {:.3}–{:.3} fJ per cycle",
+                    a * 1e15,
+                    b * 1e15,
+                    a / m as f64 * 1e15,
+                    b / m as f64 * 1e15
+                )
+            })
             .collect();
         eprintln!("    kT floor: {}", f.join("; "));
     }
     let (peaks, bad) = budget::check(&ledger);
     let top = peaks.iter().map(|p| p.measured).max().unwrap_or(0);
-    eprintln!("    segments run {}, largest peak {:.0} MiB", peaks.len(), top as f64 / (1 << 20) as f64);
+    eprintln!(
+        "    segments run {}, largest peak {:.0} MiB",
+        peaks.len(),
+        top as f64 / (1 << 20) as f64
+    );
     fails.extend(bad);
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }

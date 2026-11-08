@@ -42,7 +42,10 @@ fn the_seventh_and_ninth_margins_from_the_measured_loss() {
             .and_then(|p| bm::loss(&pts, p))
             .unwrap();
         let r = |e: Error| {
-            let p = pts.iter().find(|p| p.ramp == ramp && p.error == Some(e)).unwrap();
+            let p = pts
+                .iter()
+                .find(|p| p.ramp == ramp && p.error == Some(e))
+                .unwrap();
             if p.outcome.functional() {
                 bm::rise(&pts, ramp, e).unwrap()
             } else {

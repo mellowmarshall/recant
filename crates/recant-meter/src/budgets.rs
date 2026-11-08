@@ -285,7 +285,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_gnu_gzip_decodes_deflater_output",
         &[(Unit::Deflate, 1_100_000), (Unit::Extern, 1_700_000)],
     ),
-    ("tier2_mutated_examples", &[(Unit::Parse, 6_500_000)]),
+    ("tier2_mutated_examples", &[(Unit::Parse, 1_300_000)]),
     (
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
         &[
@@ -422,7 +422,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Interp, 35_000_000),
             (Unit::Query, 830_000_000),
             (Unit::Egraph, 7_000_000),
-            (Unit::Parse, 17_000_000),
+            (Unit::Parse, 13_000_000),
             (Unit::Compile, 23_000_000),
             (Unit::Lift, 22_000),
             (Unit::Deflate, 1_400_000),

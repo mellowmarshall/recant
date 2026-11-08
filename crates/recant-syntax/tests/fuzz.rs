@@ -29,6 +29,36 @@ fn examples() -> Vec<String> {
     out.into_iter().map(|(_, s)| s).collect()
 }
 
+/// `src` with every comment cut (a comment is `//` to the end of its line,
+/// spec/lang/README.md, Layout; there are no block comments and no
+/// strings) and the lines left empty dropped: the code the mutants should
+/// break. A mutation inside a comment almost always leaves a program that
+/// still parses, and the mutants' positions depend on the source's length,
+/// so keeping comments, or the empty lines they leave, would tie the
+/// accepted share to the examples' doc text (#352).
+fn code_of(src: &str) -> String {
+    src.lines()
+        .map(|l| l.find("//").map_or(l, |at| &l[..at]).trim_end())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Cutting the comments keeps each example's program: the same tree.
+#[test]
+fn code_of_keeps_every_example() {
+    for src in examples() {
+        let code = code_of(&src);
+        let tree = |s: &str| {
+            parse(s)
+                .unwrap_or_else(|d| panic!("{s:?}: {d:?}"))
+                .unspanned()
+        };
+        assert_eq!(tree(&code), tree(&src), "{code:?}");
+        assert!(!code.contains("//"), "{code:?}");
+    }
+}
+
 /// A linear congruential generator (Knuth's MMIX constants).
 struct Lcg(u64);
 
@@ -148,13 +178,16 @@ fn tier2_mutated_examples() {
     let _budget = recant_meter::budget!();
     let mut rng = Lcg(119);
     let (mut accepted, mut total) = (0, 0);
-    for src in examples() {
+    for src in examples().iter().map(|s| code_of(s)) {
         for _ in 0..300 {
             accepted += usize::from(read(&mutate(&src, &mut rng)));
             total += 1;
         }
     }
-    // the mutants are mostly broken, but not all
+    eprintln!("{accepted} of {total} mutants of the examples' code are accepted");
+    // the mutants are mostly broken, but not all: 308 of 7200 parse
+    // (2026-11-08, #352); comments in the examples, and blank lines, do
+    // not move the count
     assert!(
         accepted > 0 && accepted < total / 2,
         "{accepted} of {total}"

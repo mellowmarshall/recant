@@ -107,7 +107,13 @@ fn check_json_is_the_library_json_for_every_code() {
         assert_eq!(r.err, "", "{tag}");
         assert_eq!(r.out, json_all(&ds, &src) + "\n", "{tag}");
     }
-    let every: BTreeSet<Code> = CODES.iter().map(|c| c.code).collect();
+    // the energy family is `recant cost`'s and `recant build`'s, not
+    // `check`'s (tests/cli/cost.rs)
+    let every: BTreeSet<Code> = CODES
+        .iter()
+        .filter(|c| c.kind != Kind::Energy)
+        .map(|c| c.code)
+        .collect();
     assert_eq!(seen, every, "the cases give every code");
 }
 

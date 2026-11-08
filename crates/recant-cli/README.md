@@ -15,6 +15,7 @@ calls them; every rule, table and message is in its stage crate:
 | Profile (`profile`) | `crates/recant-mir`, `crates/recant-backend`, `crates/recant-lift`, `crates/recant-meter` | `interp::run_seen`, `Compiled::run_seen` (each shows its own steps), `lift`, `measure` |
 | Energy figure (`profile --energy`) | `crates/recant-energy` | `parse`, `priced`, `estimate`, `label`, `DEFAULT` |
 | Analyze (`analyze`) | `crates/recant-mir`, `crates/recant-backend`, `crates/recant-energy` | `lower::lower_mapped` (where each piece comes from), `interp::Seen` (procedure, depth, site), `Target` labels, `estimate` |
+| Worst-case cost (`cost`), `energy.lock`, budgets (codes `R-NRG`) | `crates/recant-mir`, `crates/recant-lift`, `crates/recant-energy` | `cost::infer`, `cost::statements`, `cost::over`, `lift`, `estimate`, `label` |
 | Run lines, words, stores | `crates/recant-syntax` | `runs::store`, `runs::word`, `runs::Outcome`, `runs::DEFAULT_FUEL`, `runs::DEFAULT_BUDGET` |
 
 This file is the crate's documentation (the library root includes it;
@@ -80,6 +81,22 @@ the synopsis, the flags with their defaults and the exit codes
   parameter set's label; `--lift` needs `--cmos-ops`. `--opt` needs
   `--lift` (`src/profile_opt.rs`); an optimized program's sites name no
   line (`site (no line)`).
+- `recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params
+  PARAMS]` (issue #390, slice 1 of #24): each procedure's worst-case
+  event counts, inferred from the R-MIR with no run
+  (`recant_mir::cost` states the classes and the inference; a procedure
+  with no proven bound is unbounded, with its reason), priced in aJ only
+  here, labelled by the parameter set; each statement's events as an
+  R-NRG-001 note, and the budgets' refusals. `src/cost.rs` states the
+  pricing and the `--json` schema, `src/energy_notes.rs` the notes.
+  `recant build` refuses an entry point over its budget
+  (`config/energy.budgets`, or `--budgets FILE`; `src/energy_budget.rs`).
+- `recant-energy-lock energy.lock [--check]` writes (checks) the
+  repository's `energy.lock` (`src/energy_lock.rs`, from the programs of
+  `src/energy_programs.rs`); scripts/generate/all.sh runs it. `recant-energy-lock
+  ratchet` is the lock's ratchet: a raise needs a `- RAISE energy PROGRAM
+  PROCEDURE (why)` line under `## Energy Intent` in the PR body; the
+  playbook's `tools` step `energy-ratchet` runs it.
 
 With `--opt`, `mir`, `build`, `run` and `profile` first optimize the program
 (`src/certify.rs`, over `recant_opt::pipeline`): the e-graph pass
@@ -173,6 +190,15 @@ error; a closed stderr loses the message, never the exit code.
   and every lifted run of #52's tiers before and after, with the regions
   kept, their methods and each `lift` verdict against the solver's own
   outcome, the table printed and its summary pinned.
+- `cost.rs`: the worst cases against measured runs: every example's run
+  lines (Tier 1) and seeded runs of every lifted program the lock holds
+  (Tier 2): each activation within its procedure's worst case, the steps
+  equal to the interpreter's meter, and a finished one-path run exactly
+  at the worst case.
+- `energy_lock.rs`: the ratchet on dot_product.rc edited (a raise refused
+  without its line, passed with it; a lowering free; a new or unbounded
+  procedure a raise), a budget refusal from `recant build`, and
+  `recant cost --json`'s notes.
 - `usage.rs`: usage errors, the help text and the exit-code table.
 - `tiers.rs`: the workspace's test tiers (scripts/ship/tiers.md), read
   from every crate's sources and from `ci()`: every ignored test is a

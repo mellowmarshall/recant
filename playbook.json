@@ -96,6 +96,17 @@
           ]
         },
         {
+          "name": "energy-ratchet",
+          "class": "lint",
+          "run": "cargo run --quiet --locked -p recant-cli --bin recant-energy-lock -- ratchet",
+          "languages": [
+            "rust"
+          ],
+          "config": [
+            "energy.lock"
+          ]
+        },
+        {
           "name": "cargo-audit",
           "class": "deps",
           "run": "cargo audit --deny warnings",

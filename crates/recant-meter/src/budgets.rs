@@ -456,6 +456,10 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_placed_latch_routes_in_four_rows",
         &[(Unit::Route, 68_000_000)],
     ),
+    (
+        "tier2_worst_cases_cover_seeded_runs_of_every_lifted_program",
+        &[(Unit::Interp, 200_000), (Unit::Lift, 5_200)],
+    ),
 ];
 
 /// Each tier's limit on the sum of its tests' budgets.

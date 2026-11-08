@@ -54,6 +54,12 @@ pub enum Code {
     /// `main` ends with a parked variable (R-PARK; a run line's store is
     /// all live).
     EndParked,
+    /// A statement's worst-case events (a note of `recant cost`, #390).
+    StatementEvents,
+    /// A procedure with no worst case (#390).
+    Unbounded,
+    /// An entry point over its budget (#390).
+    OverBudget,
     /// More than [`MAX_DIAGNOSTICS`] diagnostics: the rest are not reported.
     TooMany,
 }
@@ -70,6 +76,9 @@ pub enum Kind {
     /// The park-flag check on R-MIR, slice 1 of the charge check (`R-CHG`,
     /// #11; `recant_mir::park`).
     Charge,
+    /// The worst-case event counts and the entry-point budgets (`R-NRG`,
+    /// #390; `recant_mir::cost`, reported by recant-cli).
+    Energy,
     /// The bound on the number of diagnostics (`R-LIM`).
     Limit,
 }
@@ -82,6 +91,7 @@ impl Kind {
             Kind::Syntax => "SYN",
             Kind::WellFormed => "WF",
             Kind::Charge => "CHG",
+            Kind::Energy => "NRG",
             Kind::Limit => "LIM",
         }
     }
@@ -93,6 +103,7 @@ impl Kind {
             Kind::Syntax => "syntax",
             Kind::WellFormed => "well-formedness",
             Kind::Charge => "charge",
+            Kind::Energy => "energy",
             Kind::Limit => "limit",
         }
     }
@@ -267,6 +278,30 @@ pub const CODES: &[CodeInfo] = &[
         "end-parked",
         "`main` ends with a parked variable: a run starts and ends with every variable live (a run line's store has no flags), so a backward run would meet it live",
         "R-PARK",
+    ),
+    row(
+        Code::StatementEvents,
+        Kind::Energy,
+        1,
+        "statement-events",
+        "a note, not an error: one statement's worst-case events (`recant_mir::cost`'s classes), a call's with its callee's; `recant cost` reports one per statement, the blame an optimizing agent works against",
+        "",
+    ),
+    row(
+        Code::Unbounded,
+        Kind::Energy,
+        2,
+        "unbounded",
+        "a procedure has no worst case: a loop with no proven bound, a cycle of calls, or a call of such a procedure; a note, but an error for an entry point with a budget (config/energy.budgets), which cannot be shown within it",
+        "",
+    ),
+    row(
+        Code::OverBudget,
+        Kind::Energy,
+        3,
+        "over-budget",
+        "an entry point's worst case is over its budget in config/energy.budgets: the statement or call that takes the count over, with the count, the budget and the worst case; the program does not build",
+        "",
     ),
     row(
         Code::TooMany,

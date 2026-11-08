@@ -24,7 +24,7 @@ pub fn usage() -> String {
         "usage:
   recant check FILE.rc [--json]
   recant mir FILE.rc [--opt]
-  recant build FILE.rc [-o OUT.s] [--opt] [--msize N]
+  recant build FILE.rc [-o OUT.s] [--opt] [--msize N] [--budgets FILE]
   recant run FILE.rc [--store W,W,...] [--backward] [--engine mir|emu]
                      [--fuel N] [--budget N] [--steps N] [--opt]
   recant profile FILE [--lift FUNC] [--store W,W,...] [--fuel N] [--budget N]
@@ -33,6 +33,7 @@ pub fn usage() -> String {
   recant analyze FILE [--lift FUNC [--opt]] [--store W,W,...] [--fuel N] [--budget N]
                       [--steps N] [--json] [--params PARAMS]
                       [--cmos-ops N | --cmos-rv32 CRATE.rs]
+  recant cost FILE [--lift FUNC] [--json] [--budgets FILE] [--params PARAMS]
   recant --help
 
   After `--` every argument is a file; `-` is a file named `-`.
@@ -41,6 +42,9 @@ pub fn usage() -> String {
   --json     instead, the diagnostics as recant-syntax's JSON array on stdout ([] when clean)
   mir        print the program's R-MIR
   build      print the PISA-T assembly, or write it to OUT.s with -o
+  --budgets F build, cost: the entry-point budgets (default config/energy.budgets in the working
+             directory, if there; src/energy_budget.rs states the format); an entry point over
+             its budget, or with a budget and no worst case, is refused (exit 1, R-NRG codes)
   --msize N  build: the data memory's size, words 0 .. N, below the frame and stack;
              required for a program that uses the data memory (recant-backend README,
              The data memory); run --engine emu takes it from --store
@@ -57,7 +61,12 @@ pub fn usage() -> String {
              source lines that carry its cost; labelled by the parameter set (UNCALIBRATED while
              the gate is open, with its [I] inputs; src/analyze.rs states the rules,
              src/analyze_json.rs the --json schema)
-  --lift F   profile, analyze: FILE is LLVM IR and F a function in it, lifted by
+  cost       each procedure's worst-case event counts, inferred from the R-MIR with no run
+             (crates/recant-mir/src/cost.rs states the classes; unbounded, with the reason, where
+             no bound is proven), priced in aJ by the parameter set and labelled by it
+             (UNCALIBRATED while the gate is open), each statement's events as R-NRG-001 notes
+             and the budgets' refusals (src/cost.rs states the --json schema)
+  --lift F   profile, analyze, cost: FILE is LLVM IR and F a function in it, lifted by
              recant-lift; --store then gives F's arguments; with --opt, optimized under the
              lifter's entry contract and proved by the lift certificate, a whole run with no
              compute/uncompute halves (u = 0; src/profile_opt.rs states it); its label says
@@ -145,6 +154,8 @@ pub enum Cmd {
         opt: bool,
         /// The data memory's size (required when the program uses it).
         msize: Option<u32>,
+        /// The budget file (`crate::energy_budget`).
+        budgets: Option<String>,
     },
     /// `run FILE ...`.
     Run {
@@ -187,6 +198,23 @@ pub enum Cmd {
         /// The parameter set and the CMOS count.
         energy: EnergyOpts,
     },
+    /// `cost FILE ...`.
+    Cost(CostCmd),
+}
+
+/// `cost FILE ...` (`crate::cost`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CostCmd {
+    /// The file.
+    pub file: String,
+    /// The lifted function, when FILE is LLVM IR.
+    pub lift: Option<String>,
+    /// As JSON.
+    pub json: bool,
+    /// The budget file.
+    pub budgets: Option<String>,
+    /// The parameter set file; `None` is the default set.
+    pub params: Option<String>,
 }
 
 /// The options of `profile --energy`.
@@ -219,7 +247,8 @@ fn flags(cmd: &str) -> &'static [&'static str] {
     match cmd {
         "check" => &["--json"],
         "mir" => &["--opt"],
-        "build" => &["-o=", "--opt", "--msize="],
+        "build" => &["-o=", "--opt", "--msize=", "--budgets="],
+        "cost" => &["--lift=", "--json", "--budgets=", "--params="],
         "profile" => &[
             "--lift=",
             "--store=",
@@ -267,7 +296,7 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
     match cmd {
         "-h" | "--help" | "help" if rest.is_empty() => return Ok(None),
         "-h" | "--help" | "help" => return Err(format!("`{cmd}` takes no argument")),
-        "check" | "mir" | "build" | "run" | "profile" | "analyze" => {}
+        "check" | "mir" | "build" | "run" | "profile" | "analyze" | "cost" => {}
         _ => return Err(format!("unknown command `{cmd}`")),
     }
     let mut file = None;
@@ -335,7 +364,15 @@ pub fn parse(args: &[String]) -> Result<Option<Cmd>, String> {
             msize: val("--msize")
                 .map(|v| word(v).map_err(|e| format!("--msize: {e}")))
                 .transpose()?,
+            budgets: val("--budgets").map(String::from),
         },
+        "cost" => Cmd::Cost(CostCmd {
+            file,
+            lift: val("--lift").map(String::from),
+            json: get("--json").is_some(),
+            budgets: val("--budgets").map(String::from),
+            params: val("--params").map(String::from),
+        }),
         "profile"
             if get("--energy").is_some()
                 && get("--lift").is_some()

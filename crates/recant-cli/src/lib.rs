@@ -13,6 +13,11 @@ pub mod analyze_json;
 pub mod analyze_sites;
 pub mod args;
 pub mod certify;
+pub mod cost;
+pub mod energy_budget;
+pub mod energy_lock;
+pub mod energy_notes;
+pub mod energy_programs;
 pub mod exit;
 pub mod profile;
 pub mod profile_cmos;
@@ -71,8 +76,10 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
             out,
             opt,
             msize,
+            budgets,
         } => {
             let m = stages::module(&file, &stages::read(&file)?, opt)?;
+            cost::gate(&file, budgets.as_deref())?;
             let msize = stages::msize(&m, msize)?;
             let asm = stages::checked(&m, |c| stages::build_mem(c, msize))?.asm;
             match out {
@@ -108,6 +115,15 @@ fn command(cmd: Cmd) -> Result<Exit, Exit> {
         } => {
             let energy = profile_cmos::resolve(&file, lift.as_deref(), &opts, energy)?;
             analyze::command(&file, lift.as_deref(), opt, &opts, json, &energy)
+        }
+        Cmd::Cost(c) => {
+            let (params, _) = profile_energy::params(&args::EnergyOpts {
+                params: c.params.clone(),
+                cmos_ops: None,
+                cmos_rv32: None,
+            })?;
+            let (file, lift, b) = (&c.file, c.lift.as_deref(), c.budgets.as_deref());
+            cost::command(file, lift, c.json, b, &params)
         }
     }
 }

@@ -114,6 +114,13 @@ fn words_on_more_than_one_bit_are_refused() {
         bin(BinOp::Lt, v(0), lit(128)),
         // `e < k` with `k` not a power of two, `e` on two bits
         bin(BinOp::Lt, bin(BinOp::And, v(0), lit(0x300)), lit(0x101)),
+        // ... where `e >> 3` is one bit (bit 31): `e < 10` is 1 when bit
+        // 31 is 0, and `(e >> 3) == 0` never is
+        bin(
+            BinOp::Lt,
+            bin(BinOp::Xor, bin(BinOp::And, v(0), lit(0x8000_0001)), lit(8)),
+            lit(10),
+        ),
     ];
     for e in &refused {
         assert!(read(e).is_none(), "{e:?} is read");
@@ -221,4 +228,37 @@ fn the_lifted_crc_step_is_one_region_under_the_contract() {
         matches!(kept[..], [(false, Some(x), Some(y))] if y > x),
         "{kept:?}"
     );
+}
+
+/// `src` optimized under `zero` runs as `src` from each of `starts` (which
+/// meet the contract).
+fn same_under(src: &str, zero: &[u32], starts: &[Vec<u32>]) {
+    let m = recant_mir::parse::parse(src).expect("parses");
+    let (o, _) = pass::optimize_under(&m, zero);
+    let (a, b) = (wf::check(&m).expect("wf"), wf::check(&o).expect("wf"));
+    for st in starts {
+        let (x, y) = (
+            run(&a, Dir::Forward, 1, 0, st),
+            run(&b, Dir::Forward, 1, 0, st),
+        );
+        assert_eq!(x, y, "start {st:?}\n{}", recant_mir::print::print(&o));
+    }
+}
+
+/// `a` is written (`a += 5`, not linear) before the region that reads
+/// `(a & 1) * 7`: `a` is no longer its head value there, so the contract
+/// says nothing of it, and the product is not read.
+#[test]
+fn a_slot_written_before_a_region_keeps_no_contract() {
+    let src = "vars a b\nproc main\nbegin(%0, %1)\n  %2 := %0 += 5\n  %3 := %1 ^= ((%2 & 1) * 7)\n  end(%2, %3)\n";
+    same_under(src, &[u32::MAX, u32::MAX], &[vec![0, 0]]);
+}
+
+/// The same in a block entered from a label: the contract is about the
+/// procedure's start, so it holds in the entry block (a `begin` head)
+/// only.
+#[test]
+fn a_block_entered_from_a_label_keeps_no_contract() {
+    let src = "vars a b\nproc main\nbegin(%0, %1)\n  %2 := %0 += 5\n  -> L0(%2, %1)\nL0(%3, %4) <-\n  %5 := %4 ^= ((%3 & 1) * 7)\n  end(%3, %5)\n";
+    same_under(src, &[u32::MAX, u32::MAX], &[vec![0, 0]]);
 }

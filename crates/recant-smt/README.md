@@ -878,11 +878,14 @@ events in run order (`machine::first`).
   (`lower-sim`).
 - **Arrays, not a word list.** The memory is an SMT array (`QF_ABV`), so a
   claim covers every `msize` below 2^32; a bounded word list would fix one
-  size. Measured (fresh cache, this pin): the memory examples' `lower`
-  queries spend at most 1,358,241 rlimit (`memory_xor.rc`, four reads of
-  memory), the rest at most 28,044; their `lower-sim` queries at most 5,340
-  (`array_reverse.rc`). The largest is 1.4% of `solver::ATTEMPT_RLIMIT`. A
-  word list was not built.
+  size. A word list was not built. Measured (fresh cache, this pin):
+  `lower-sim` of every memory example spends at most 6,339 rlimit
+  (`array_reverse.rc`). `lower` grows with the memory reads a whole run
+  makes: `memory_xor.rc` (four MXORs) spends 1,358,241, `call_memory.rc`
+  `main` (an EXCH each way and an MXOR) 217,580, every other at most
+  35,144. The largest is 1.4% of `solver::ATTEMPT_RLIMIT`, but a larger
+  memory program may reach the attempt limit under `lower`, where
+  `lower-sim`, one block per query, stays cheap.
 - **Checked against the interpreter** (test `lower_memory`): the core
   reading with the whole state gives each memory example's stated result
   and agrees with `interp::run_state`, park flags and memory included,

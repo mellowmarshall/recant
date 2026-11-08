@@ -2164,12 +2164,11 @@ structural check and its lemmas, not on running each word.
 `backend-back-sim` does so forward, and backward wherever the span's end
 meets its start's conditions (`Place::clean`); where it does not (r4..r6
 hold fresh words on some backward paths), the span's words run by the
-encoding, which is sound. Counted (`sim_backend::fallbacks`, test
-`every_forward_span_of_a_memory_program_runs_as_its_effect`): 0 forward
+encoding, which is sound. Counted (`sim_backend::fallbacks`): 0 forward
 fallbacks over the 13 memory programs, and 36 backward span ends, in
 `array_reverse.rc` (9 at msize 4, 7 at msize 0), `parked_bounds.rc` (9
 and 9) and `burn.rc` (2): park spans and condition code among them.
-Making them effects is #375. The branch pairs, the call sequences and the
+#375 makes them effects (below). The branch pairs, the call sequences and the
 entry and exit code still run by the encoding (the flow lemmas take every
 flag live).
 
@@ -2236,8 +2235,8 @@ flag live).
   where the R-MIR run's next entry assertion is false: the words at the
   block's end, a frame variable the condition reads by `at_stop`'s
   relaxation (`at_stop` compares no flag in a run of words alone: every
-  flag is live). **Left: the whole-run `backend` of words alone** still
-  compares the stop code only. Measured: comparing it at each assertion
+  flag is live). **The whole-run `backend` of words alone** compared
+  the stop code only here; #375 adds the state (below). Measured: comparing it at each assertion
   site of `rmir::Run::sites` (`backend_cert::at_sites`, as for memory
   programs) pairs every site with every `TCome` stop of the run, and the
   Tier 1 test that builds the algorithm suite's queries twice
@@ -2259,8 +2258,8 @@ a += 1; b += 5 else b += 2 fi a == 1; b += 1` with the else arm's `ADDI
 b, 2` moved past the join's come-from and the then arm's `ADDI b, 5` made
 `ADDI b, 3`: every segment reaches its cut with the same words, and only
 the state at the come-from trap differs (refuted by `backend-sim`'s
-words; with the old stop-code-only claim it proves, and the whole-run
-`backend` still proves it).
+words; with the old stop-code-only claim it proves; since #375 the
+whole-run `backend` refutes it too).
 Refused by the structural check: `park a` as `PARK r1; XORI r1, 0` (the
 words refute it), an operand check of a variable the
 statement does not read, and `x ^= m[a]` with `XORI x, 5` around its
@@ -2271,3 +2270,97 @@ programs prove.
 **A backward simulation form** stays stated, not added (the #345 section
 above has the measured cost): its coverage is only `array_reverse.rc`'s
 backward run.
+
+
+## Every backward span end as its effect, and the whole-run `SAssert` state (#375)
+
+Slice 8 of #315.
+
+- **`backend-back-sim` undoes every span of a memory program as its
+  effect.** Counted (`sim_backend::fallbacks`, test
+  `every_span_of_a_memory_program_runs_as_its_effect`): 0 fallbacks
+  forward and 0 backward over the 13 memory programs (main: 0 and 36).
+  The 36 were two cases:
+  - 12 were paths in flight: BR not 0, so the backward run undoes the
+    word at PC − BR next, not the span's last word. The hook looked spans
+    up by PC alone. Such a path is at no span's end now
+    (`sim_back`), and its words run as before.
+  - 24 had BR 0, but the condition register or a temporary held a term
+    that is the word the span needs only as a value (a merged path's word,
+    or a word the encoding undid, such as `p43` for the condition), so
+    `Place::clean`, which compares terms, refused, and each refusal left
+    more such terms for the spans before it. Backward, `Place::needs`
+    now gives the `Bool`s that the end meets the span's conditions (those
+    words 0, those flags live, the condition register the condition's
+    word); the span is undone under them, from the machine with those
+    words 0, and the path arrives nowhere (`NOWHERE`, which no backward
+    claim allows) where they do not hold. Under them, R-STEP argues as
+    before. Forward, a span still runs as its effect only from a machine
+    that meets its start as terms.
+  - No compiled program reaches that `NOWHERE` with a true guard: a
+    backward path retraces a forward run, which met the span's end. So
+    the guard is pinned by `sim_effect_guards` (#183's way for such
+    guards): backward from a machine with a temporary `t`, the span is
+    undone only under `t = 0`; from a condition register `b`, only under
+    `b` = the condition (a tail) or `b = 0` (a head); with park flags,
+    from a non-live flag `f` on a register that is no home, only under
+    `f` live; with a frame, from a frame word `v` that is no home, only
+    under `v = 0`. Forward, the span does not run from any of these.
+- **The whole-run `backend` of words alone compares the state at an
+  `SAssert` stop.** Each R-MIR assertion site records its join
+  (`rmir_block::Join`: the code, `None` for `main` or the procedure and
+  the direction the R-MIR run takes it in, and the join's labels).
+  `backend_machine::come_froms` maps it to that join's own come-from:
+  forward the `CBNZ` of one of its labels, backward its `BNZ`, in the
+  code of the other direction for a procedure. A near label has it at its
+  landing (`P_tL`) or jump (`P_sL`); a far label at its near pair (`P_hL`,
+  `P_nL`), where `P_tL` and `P_sL` are the far `CBRA` and `BRA`. Each
+  index is checked to hold that instruction on the condition register.
+  `at_sites` pairs an assertion site only with the `TCome` stops there,
+  in the whole-run `backend`, forward and backward, memory programs
+  included (`backend-back` has no R-MIR side and states no state at a
+  stop), so its cost no longer grows as sites × stops. The state there is
+  `at_stop`'s: each variable's word in its home, and a frame variable the
+  condition reads in its frame word, or that word 0 and the word in a
+  pool register. The Tier 1 test that builds
+  the algorithm suite's queries twice runs in 17 s (main: 20–37 s; with
+  #358's pairing of every site with every stop, over 25 minutes).
+
+**Checked** (tests/certs/backend_memory_effect.rs):
+
+- All 13 memory programs prove both simulation forms, with every span as
+  its effect.
+- `if a == 0 then a += 1; b += 5 else b += 2 fi a == 1; b += 1` with the
+  else arm's `ADDI b, 2` moved past the join's come-from (#358's near
+  miss) is now refuted by the whole-run `backend` too; the real program
+  proves it.
+- Two joins whose assertions are false on the same runs with the same
+  words (`if a == 0 then b += 1 else skip fi b == 1`, then `if a == 0
+  then skip else skip fi b == 1`), with the first join's `b == 1`
+  computed as `a == 0` (so it never stops, and the run stops at the
+  second join's come-from): refuted by the whole-run `backend`. A claim
+  that allowed any come-from proves it.
+- `if a == 0 then b += 1 else c += 1 (34,000 times) fi b == 1` (label 2
+  a far entry: its `CBNZ` at `main_h2`, and `main_t2` the far `CBRA`) and
+  the same with its arms swapped (label 1 a far jump: its `BNZ` at
+  `main_n1`): each proves the whole-run `backend` of words alone, and
+  with `msize` 1 the whole-run `backend` forward and backward
+  (backend_far_join.rs; 34,040 words each, the six queries 71,254 to
+  409,603 rlimit, 13 s and 230 MB in all). With the come-from looked up
+  at `P_tL`/`P_sL` alone, the far entry's real program is refuted.
+
+Mutants, each caught alone: the backward guard dropped (the guard tests);
+a backward span undone from BR not 0 (the guard tests); its flag part
+dropped, which also lets a span run forward from a non-live temporary
+flag, and its frame-word part dropped (the flag and frame guard test);
+spans looked up for paths in flight (the fallback count, 12); the join
+filter dropped (the two-join near miss proves); the words-only state
+claim dropped (both near misses prove); the forward come-from at the jump
+label (the real programs do not prove); the come-from at `P_tL`/`P_sL`
+alone (the far entry is refuted).
+
+**Left (#386):** a backward simulation form (the #345 section has its
+measured cost; it would cover only `array_reverse.rc`'s backward run),
+and the branch pairs and call code as flow lemmas with park flags (the
+flow lemmas take every flag live, so in a memory program these words run
+by the encoding).

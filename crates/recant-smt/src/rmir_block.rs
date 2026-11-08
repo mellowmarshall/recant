@@ -139,6 +139,20 @@ pub struct Site {
     pub code: String,
     /// The state before its statement.
     pub before: Snap,
+    /// A join's assertion: the join (`None` for every other site).
+    pub join: Option<Join>,
+}
+
+/// The join of an assertion site ([`Site`]), so that `crate::backend_cert`
+/// pairs it with that join's own come-from only: the code the run is in
+/// (`None` for `main`; else the procedure and the direction the R-MIR run
+/// takes it in) and the join's two labels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Join {
+    /// The procedure and direction, or `None` for `main`.
+    pub proc: Option<(usize, Dir)>,
+    /// The join's labels.
+    pub labels: Vec<Label>,
 }
 
 /// The state of a run at `slots` (the live value of each position).

@@ -54,6 +54,7 @@ pub fn transient(
         vdd,
         tstop,
         tmax,
+        saved: None,
     };
     steered(tools, &r, body, ("", ""), vectors).map(|x| x.0)
 }
@@ -70,6 +71,32 @@ pub struct Run<'a> {
     pub tstop: f64,
     /// Largest step, s.
     pub tmax: f64,
+    /// The vectors ngspice keeps: `None` every node's and branch's (its
+    /// default); `Some(read)` only the vectors written and `read`, the
+    /// vectors the `.control` lines read (a `save` line before `tran`).
+    /// Kept vectors are output only: the solution and its time steps are
+    /// the same either way, and a run keeps far less memory (issue #330).
+    pub saved: Option<&'a [String]>,
+}
+
+/// The `save` line of run `r` writing `vectors` (none if it keeps every
+/// vector): the written vectors, then each vector read that is not
+/// written. ngspice always keeps `time`, the scale.
+fn save(r: &Run, vectors: &[String]) -> String {
+    let Some(read) = r.saved else {
+        return String::new();
+    };
+    let mut v: Vec<&str> = vectors
+        .iter()
+        .filter(|x| *x != "time")
+        .map(String::as_str)
+        .collect();
+    for x in read {
+        if !v.contains(&x.as_str()) {
+            v.push(x);
+        }
+    }
+    format!("save {}\n", v.join(" "))
 }
 
 /// Run a transient deck as [`transient`], with the `.control` lines
@@ -124,8 +151,8 @@ fn steered_once(
 }
 
 /// The deck of one run of [`steered`] with largest step `tmax`, writing
-/// `vectors` to `wave`: the run settings ([`NGSPICE_THREADS`]) in its
-/// `.control` lines before `tran`.
+/// `vectors` to `wave`: the run settings ([`NGSPICE_THREADS`], the vectors
+/// kept) in its `.control` lines before `tran`.
 fn deck(
     tools: &Tools,
     r: &Run,
@@ -142,7 +169,8 @@ fn deck(
             tools,
             &format!(
                 "set num_threads={NGSPICE_THREADS}\nreset\nset wr_singlescale\nset wr_vecnames\n\
-option numdgt=12\n{}tran {tmax:e} {:e} 0 {tmax:e}\n{}wrdata {} {}\n",
+option numdgt=12\n{}{}tran {tmax:e} {:e} 0 {tmax:e}\n{}wrdata {} {}\n",
+                save(r, vectors),
                 steer.0,
                 r.tstop,
                 steer.1,
@@ -188,6 +216,7 @@ mod tests {
             vdd: 0.7,
             tstop: 1e-6,
             tmax: 2e-9,
+            saved: None,
         };
         let steer = ("stop when time = 1e-7\n", "resume\n");
         let v = ["v(a)".to_string()];
@@ -227,5 +256,42 @@ set wr_singlescale\nset wr_vecnames\noption numdgt=12\ntran 1e-9 1e-6 0 1e-9\n\
 wrdata w.txt v(a)\n.endc\n.end\n"
         );
         assert_eq!(c, want);
+        // with a save list: every vector written and every vector the
+        // steering reads, once, before the steering and `tran`; nothing
+        // else (ngspice keeps `time` anyway)
+        let read = ["v(q)".to_string(), "v(a)".to_string()];
+        let kept = Run {
+            saved: Some(&read),
+            ..r
+        };
+        let v = ["time", "v(a)", "i(vph3)"].map(String::from);
+        let d = deck(
+            &tools,
+            &kept,
+            1e-9,
+            "R1 a 0 1\n",
+            steer,
+            "w.txt".as_ref(),
+            &v,
+        );
+        let lines: Vec<&str> = d.lines().collect();
+        let save = lines
+            .iter()
+            .position(|l| l.starts_with("save "))
+            .expect("a save line");
+        assert_eq!(lines[save], "save v(a) i(vph3) v(q)");
+        let stop = lines.iter().position(|l| l.starts_with("stop when"));
+        assert!(save < stop.expect("steered"));
+        let wrdata = lines
+            .iter()
+            .find(|l| l.starts_with("wrdata"))
+            .expect("wrdata");
+        for x in v.iter().chain(&read) {
+            assert!(
+                x == "time" || lines[save].split(' ').any(|w| w == x),
+                "{x} written or read but not kept"
+            );
+            assert!(!x.starts_with("i(") || wrdata.contains(x.as_str()));
+        }
     }
 }

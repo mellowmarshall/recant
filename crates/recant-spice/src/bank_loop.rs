@@ -221,6 +221,21 @@ let zk = zi{xs} + {:e}*zes - {:e}*zec\nalter vk{xs} dc = $&zk",
     (pre, post)
 }
 
+/// The vectors the script of the controlled phases `phs` reads: each
+/// phase's integrators (the mean's, then per harmonic both quadratures).
+/// A run that keeps only some vectors must keep these
+/// ([`crate::s2lal_tran::Run::saved`]).
+pub fn reads(d: &Design, phs: &[usize]) -> Vec<String> {
+    let mut v = Vec::new();
+    for ph in phs {
+        v.push(format!("v(q{ph}d)"));
+        for k in d.bank.harmonics() {
+            v.extend([format!("v(q{ph}c{k})"), format!("v(q{ph}s{k})")]);
+        }
+    }
+    v
+}
+
 /// The estimate columns of phase `ph` in a run's table: the update number,
 /// the mean, then per harmonic the two coordinates.
 pub fn columns(d: &Design, ph: usize) -> Vec<String> {
@@ -532,5 +547,19 @@ mod tests {
         assert_eq!(e[0].cycle, 1);
         assert!((e[0].v[1] - x).abs() < 1e-12 && e[0].v[0].abs() == 0.0);
         assert!(record("nothing", &d, 3, &mut tab).is_err());
+        // every vector the script reads is one [`reads`] names
+        let two = script(&d, &t, &[(3, &start), (5, &start)], 4, GAINS);
+        let want = reads(&d, &[3, 5]);
+        let mut got: Vec<&str> = two
+            .1
+            .split(|c: char| c.is_whitespace() || c == '=')
+            .filter(|w| w.starts_with("v("))
+            .map(|w| w.split_once('[').map_or(w, |x| x.0))
+            .collect();
+        got.sort_unstable();
+        got.dedup();
+        let mut named: Vec<&str> = want.iter().map(String::as_str).collect();
+        named.sort_unstable();
+        assert_eq!(got, named);
     }
 }

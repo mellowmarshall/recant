@@ -24,7 +24,7 @@ use crate::lal2_wire::Quantile;
 use crate::s2lal_cache::Cache;
 use crate::s2lal_checks;
 use crate::s2lal_sweep::Bench;
-use crate::s2lal_tran::{Run, steered, transient};
+use crate::s2lal_tran::{Run, steered};
 use crate::vdd_flavor::{self as vf, Cond};
 use std::path::Path;
 
@@ -58,18 +58,15 @@ pub(crate) fn block_job<'a>(b: &'a Bench, t: &'a Timing, w: &'a Wiring, p: Patte
             let built = chain.build(pair, Some(w));
             let n = chain.waves();
             let v = cr::vectors(&chain, t, &built.taps);
-            let title = format!("bank co-sim block, {}", p.name());
-            let stop = n as f64 * t.cycle();
-            let tab = transient(
-                b.tools(),
-                &title,
-                b.setup.temp,
-                t.vdd,
-                &body,
-                stop,
-                cr::tmax(t),
-                &v,
-            )?;
+            let r = Run {
+                title: &format!("bank co-sim block, {}", p.name()),
+                temp: b.setup.temp,
+                vdd: t.vdd,
+                tstop: n as f64 * t.cycle(),
+                tmax: cr::tmax(t),
+                saved: Some(&[]),
+            };
+            let tab = steered(b.tools(), &r, &body, ("", ""), &v)?.0;
             s2lal_checks::rails(&tab, t, n)?;
             Ok((cr::check(&tab, t, &chain, &built)?, tab))
         }),
@@ -134,6 +131,7 @@ pub(crate) fn cosim_job<'a>(
         cols.extend(deck::vectors(d, r.ph, &r.split));
     }
     let phs: Vec<usize> = looped.iter().map(|x| x.0).collect();
+    let read = bank_loop::reads(d, &phs);
     let est: Vec<String> = phs
         .iter()
         .flat_map(|&ph| bank_loop::columns(d, ph))
@@ -154,6 +152,7 @@ pub(crate) fn cosim_job<'a>(
                 vdd: t.vdd,
                 tstop: n as f64 * t.cycle(),
                 tmax: cr::tmax(t).min(t.cycle() / bc::STEPS as f64),
+                saved: Some(&read),
             };
             let (mut tab, out) = steered(b.tools(), &r, &body, (&steer.0, &steer.1), &v)?;
             for ph in phs {

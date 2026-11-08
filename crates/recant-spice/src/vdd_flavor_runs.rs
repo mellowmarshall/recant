@@ -40,8 +40,8 @@ use crate::s2lal_sweep::Bench;
 use crate::vdd_flavor::Cond;
 use crate::vdd_flavor_results::Run;
 
-/// Cell runs simulated at once (each holds one of the process's
-/// [`crate::ngspice::MAX_PARALLEL`] simulator slots).
+/// Cell runs simulated at once (each simulator process is admitted by
+/// the process's budget, [`crate::ngspice_budget`]).
 pub const WORKERS: usize = 2;
 
 /// A log sink (called from the thread that owns the cache).

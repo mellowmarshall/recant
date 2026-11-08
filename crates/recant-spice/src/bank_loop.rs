@@ -22,10 +22,10 @@
 //! rail's mean, `I ← I + g_i K e`, `J = I + g_p e / H`, `e` the target
 //! minus the estimate (the mean's target is `Vdd/2`), `I` from the start
 //! drive. `K` is the bank's envelope admittance: for times well inside the
-//! envelope time a drive step `ΔJ` moves the harmonic by `ΔJ T/K` per
+//! envelope time a drive step `ΔJ` moves the harmonic by `ΔJ/K` per
 //! cycle (`K_k = 4 W_k/(|V_k|² T)`, `W_k` the harmonic's stored energy at
 //! the steady state, Foster's `dB/dω`; for the mean `K_0 = (C₀ +
-//! C_REF)/T`). `H` is the whole one-cycle response, `T/K − j/(kω C_node)`:
+//! C_REF)/T`). `H` is the one-cycle response, `1/K − j/(kω C_node)`:
 //! the node's capacitance answers a step at once, 90° behind, and at the
 //! 9th harmonic that part is several times the envelope's (a first run with
 //! `H = T/K` alone diverged on the 9th harmonic from cycle 1). So `g_p` is
@@ -80,12 +80,15 @@ pub fn envelope(d: &Design) -> (Vec<f64>, f64) {
     (k, (d.c0() + C_REF) / t)
 }
 
-/// The one-cycle response of harmonic `k` (envelope admittance `kh`) to a
-/// drive step, V per A: the node's capacitance answers at once, 90° behind
-/// (`−j/(kω (C₀ + C_REF))`, it decays on the envelope time), and the
-/// bank's envelope moves by `T/K` per cycle.
+/// The one-cycle response of harmonic `k` (envelope admittance `kh`, S) to
+/// a drive step, V per A: the node's capacitance answers at once, 90°
+/// behind (`−j/(kω (C₀ + C_REF))`, it decays on the envelope time), and the
+/// bank's envelope moves by `1/K` per cycle. (Checked against the bank's
+/// circuit integrated independently. Until #321's re-review the envelope
+/// term was `T/K`, a unit slip that made it about 1e-7 of the capacitive
+/// term.)
 fn response(d: &Design, kh: f64, k: usize) -> Cx {
-    Cx::new(1.0 / (d.pick.f * kh), -1.0 / (d.w(k) * (d.c0() + C_REF)))
+    Cx::new(1.0 / kh, -1.0 / (d.w(k) * (d.c0() + C_REF)))
 }
 
 /// The absolute-time coordinates `(c, s)` of phase `ph`'s phasor `x` of

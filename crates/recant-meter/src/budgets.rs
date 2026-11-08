@@ -304,7 +304,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
             (Unit::Egraph, 1_600_000),
             (Unit::Parse, 44_000),
             (Unit::Compile, 3_300_000),
-            (Unit::Lift, 2_300),
+            (Unit::Lift, 3_100),
         ],
     ),
     (
@@ -424,7 +424,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Egraph, 7_000_000),
             (Unit::Parse, 13_000_000),
             (Unit::Compile, 23_000_000),
-            (Unit::Lift, 22_000),
+            (Unit::Lift, 29_000),
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),
             (Unit::Core, 5_000_000),

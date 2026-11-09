@@ -30,8 +30,8 @@ use recant_smt::cert_lift::{self, Io};
 use recant_smt::solver::Z3;
 use recant_smt::{llvm_ir, llvm_unroll};
 use std::cmp::Ordering;
-use support::chacha::ir;
 use support::crc_table::STEP_AGAINST_TABLE;
+use support::ir;
 use support::{TABLE_LOOP_PER_BYTE, groups, table_loop, timing};
 
 /// The step limit of each leg.

@@ -32,11 +32,9 @@ use recant_mir::ir::Module;
 use recant_workloads::chacha20::{block_words, encrypt, initial_state};
 
 use super::timing;
+use recant_backend::regs::Home;
 
-/// rustc's LLVM IR of the lifter's fixtures (`lifted.rs` reads it here
-/// too: one copy of the module per test binary).
-#[path = "../../../recant-lift/tests/support/ir.rs"]
-pub mod ir;
+use super::ir;
 
 /// The step limit of each run.
 pub const LIMIT: u64 = 100_000;
@@ -174,6 +172,10 @@ pub fn rounds_end(end: &[u32]) -> ([u32; 16], [u32; 16]) {
     let (l, _) = rounds();
     let w = l.memory.as_ref().expect("memory");
     let vars = w.module.vars.len();
+    // every variable but the inputs ends 0, so the host drops nothing
+    for (i, v) in end[..vars].iter().enumerate() {
+        assert!(w.inputs.contains(&i) || *v == 0, "variable {i} ends {v:#x}");
+    }
     let mut state = [0u32; 16];
     let mut kept = [0u32; 16];
     for (word, x) in w.memory.words.iter().zip(&w.inputs) {
@@ -246,7 +248,52 @@ pub struct OnCore {
     pub touched: Vec<usize>,
     /// MEM accesses (EXCH, MXOR) by stage: the rounds', the finish's.
     pub mem: [u64; 2],
+    /// PISA-T retired by each stage's back run on the core, in lockstep
+    /// with the emulator, by block as `retired`.
+    pub back: Vec<[u64; 2]>,
     pub out: Vec<u32>,
+}
+
+/// The rounds' layout: variables, those in registers, and the bank words
+/// of its spill frame (`Home::Word`), lowest and highest.
+pub fn rounds_layout() -> (usize, usize, Option<(u32, u32)>) {
+    let (_, rc) = rounds();
+    let n = rc.layout.vars();
+    let words: Vec<u32> = (0..n)
+        .filter_map(|i| match rc.layout.home(i) {
+            Home::Word(a) => Some(a),
+            Home::Reg(_) => None,
+        })
+        .collect();
+    let span = words.iter().min().zip(words.iter().max());
+    (n, n - words.len(), span.map(|(a, b)| (*a, *b)))
+}
+
+/// An upper bound on the host's move between the two programs, were the
+/// core to make it: per block, each kept start word from its home in the
+/// rounds' layout into the finish's slot (from a register, one EXCH; from
+/// a spill-frame word, an EXCH out and an EXCH in), and each plaintext word
+/// from a bank slot outside the rounds' frame (where an image would hold
+/// it from the start) into the finish's (an EXCH out and an EXCH in); one
+/// ADDI to step the address with every access. The state is at 0..16 in
+/// both programs and does not move. PISA-T and bank accesses per run.
+pub fn move_bound(blocks: &[Block]) -> (u64, u64) {
+    let (l, rc) = rounds();
+    let w = l.memory.as_ref().expect("memory");
+    let kept: u64 = w
+        .inputs
+        .iter()
+        .map(|&x| match rc.layout.home(x) {
+            Home::Reg(_) => 1,
+            Home::Word(_) => 2,
+        })
+        .sum();
+    let data: u64 = blocks
+        .iter()
+        .map(|b| 2 * b.chunk.len().div_ceil(4) as u64)
+        .sum();
+    let accesses = kept * blocks.len() as u64 + data;
+    (2 * accesses, accesses)
 }
 
 /// `blocks` on a core of shape `timing()`, block `j` a thread of its own:
@@ -298,6 +345,7 @@ pub fn on_core(blocks: &[Block]) -> OnCore {
         out[k] = ciphertext(&fin[k].0, &blocks[k], &end);
     }
     let mut mem = [0u64; 2];
+    let mut back = vec![[0u64; 2]; blocks.len()];
     for (stage, ms) in [starts, seconds].into_iter().enumerate() {
         let r = there_and_back_on(Core::new(t, UnFetch::Carried, ms.clone()), LIMIT)
             .unwrap_or_else(|e| panic!("stage {stage}: {e}"));
@@ -309,6 +357,7 @@ pub fn on_core(blocks: &[Block]) -> OnCore {
         for (k, leg) in r.legs.iter().enumerate() {
             assert_eq!(leg[0].retired, retired[k][stage], "block {k}");
             assert_eq!(leg[1].retired, leg[0].retired, "block {k} back");
+            back[k][stage] = leg[1].retired;
         }
     }
     let touched: Vec<usize> = core.threads.iter().map(|t| t.touched).collect();
@@ -325,6 +374,7 @@ pub fn on_core(blocks: &[Block]) -> OnCore {
         retired,
         touched,
         mem,
+        back,
         out: out.concat(),
     }
 }

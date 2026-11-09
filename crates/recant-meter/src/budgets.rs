@@ -403,8 +403,8 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Emu, 140_000),
             (Unit::Parse, 4_400),
-            (Unit::Compile, 15_000),
-            (Unit::Lift, 740),
+            (Unit::Compile, 20_000),
+            (Unit::Lift, 1_100),
             (Unit::Core, 340_000),
         ],
     ),

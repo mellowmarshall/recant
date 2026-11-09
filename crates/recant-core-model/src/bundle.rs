@@ -79,17 +79,15 @@ pub enum Resource {
     Br,
     /// The direction.
     Dir,
-    /// A data-memory word, by address; the pairing, which sees no address,
-    /// names the bank as a whole with `usize::MAX`.
+    /// A data-memory word, by address (the run-time check's: the pairing
+    /// sees no address, and with at most one access per bundle no word can
+    /// be shared, so it takes an access as a kind, not a resource).
     Mem(usize),
     /// The input stream.
     Input,
     /// The output stream.
     Output,
 }
-
-/// The bank as a whole, as the pairing names it.
-const BANK: usize = usize::MAX;
 
 /// What an instruction is, for the structural limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +103,7 @@ enum Kind {
 /// The pairing's static sets of `i`: reads, writes and kind, the same in
 /// both directions (a step and its undo touch the same resources).
 fn statics(i: Instr) -> (Vec<Resource>, Vec<Resource>, Kind) {
-    use Resource::{Flag, Mem, Reg as R};
+    use Resource::{Flag, Reg as R};
     let regs = |w: &[Reg], r: &[Reg]| {
         let mut reads: Vec<Resource> = w.iter().chain(r).flat_map(|x| [R(*x), Flag(*x)]).collect();
         reads.extend([Resource::Br, Resource::Dir]);
@@ -130,15 +128,8 @@ fn statics(i: Instr) -> (Vec<Resource>, Vec<Resource>, Kind) {
             let (reads, _) = regs(&[], &[d]);
             (reads, vec![Flag(d)], Kind::Plain)
         }
-        Instr::Mxor { d, a } => {
-            let (mut reads, writes) = regs(&[d], &[a]);
-            reads.push(Mem(BANK));
-            (reads, writes, Kind::Mem)
-        }
-        Instr::Exch { d, a } => {
-            let (mut reads, mut writes) = regs(&[d], &[a]);
-            reads.push(Mem(BANK));
-            writes.push(Mem(BANK));
+        Instr::Mxor { d, a } | Instr::Exch { d, a } => {
+            let (reads, writes) = regs(&[d], &[a]);
             (reads, writes, Kind::Mem)
         }
         _ => (Vec::new(), Vec::new(), Kind::Alone),

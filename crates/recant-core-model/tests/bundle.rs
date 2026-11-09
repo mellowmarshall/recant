@@ -106,7 +106,7 @@ fn the_pairing_refuses_every_near_miss() {
 /// On the core: no near miss issues as a bundle with the default pairing,
 /// and each one, paired anyway by a wrong rule, stops the run with
 /// invariant 9, naming the resource (the memory word by its address: the
-/// check's sets are not the pairing's, which sees only the bank).
+/// check's sets are not the pairing's, which sees no address).
 #[test]
 fn a_wrong_pairing_is_caught_by_the_run_time_check() {
     for (what, src, names) in NEAR {

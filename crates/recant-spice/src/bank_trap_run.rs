@@ -43,7 +43,8 @@
 //! model's at the source's gain within 0.2 % at k = 2 and +1.2–1.5 % /
 //! +2.7–3.4 % at k = 4 / 6. The deck and the model are both linear with
 //! the same ideal resonators, so this checks the deck and the model's
-//! algebra, not a real resonator.
+//! algebra, not a real resonator. The traps' trim from the temperature
+//! reading ([`Trapped::trim`], #453): [`crate::bank_trap_trim`].
 //!
 //! **Segments.** As in [`crate::bank_slow_run`]: [`SEGMENT`] cycles per
 //! ngspice run, the next starting from the last's state by `.ic`, each
@@ -54,6 +55,7 @@ use crate::bank_cosim::{self as bc, Drive, Split, theta};
 use crate::bank_cosim_deck::{self as deck, GYRATOR, Rail};
 use crate::bank_cosim_wire as wire;
 use crate::bank_even::EVENS;
+use crate::bank_trap_trim::{Trim, retuned};
 use crate::clocks::Timing;
 use crate::deck::Tools;
 use crate::s2lal_tran::{Run, col, steered};
@@ -78,7 +80,12 @@ pub const SEGMENT_CYCLE: u64 = 40 << 20;
 pub const PWL: usize = 96;
 
 /// The version of what a segment extracts from its run (the harmonics,
-/// the traps' loss): part of a segment's store key.
+/// the traps' loss): part of a segment's store key. Version 1 segments
+/// took the loss from the undrifted design's `R_m`; it now comes from the
+/// plant's ([`loss_traps`], #453 review). Every stored segment has no
+/// actuator resistance, and there the two differ by the drift's share of
+/// `R_m` only (+0.029 % at −286 ppm untrimmed, within 0.008 % trimmed),
+/// so the version is kept and no stored run is lost.
 pub const EXTRACT: u32 = 1;
 
 /// The gain of the piecewise-linear source at harmonic `k`: linear
@@ -159,6 +166,20 @@ pub struct Trapped<'a> {
     /// Per block cycle, the copies' even current drawn from the rail
     /// (k = 2, 4, 6; A, the phase's reference).
     pub source: &'a [[Cx; 3]],
+    /// The traps' trim from the temperature reading (none: the traps
+    /// drift with the bank).
+    pub trim: Option<Trim>,
+}
+
+impl Trapped<'_> {
+    /// The plant at drift `ppm`: the design drifted, its traps retuned by
+    /// [`Trapped::trim`] ([`crate::bank_trap_trim::retuned`]).
+    pub fn plant(&self, ppm: f64) -> Design {
+        self.trim.map_or_else(
+            || self.design.shifted(ppm),
+            |t| retuned(self.design, ppm, t),
+        )
+    }
 }
 
 /// One cycle: the node's harmonics `0 ..= ORDER` and each trap's motional
@@ -213,7 +234,7 @@ pub fn segment_deck(
     seq: &[usize],
     state: Option<&[(String, f64)]>,
 ) -> String {
-    let plant = r.design.shifted(ppm);
+    let plant = r.plant(ppm);
     let j = Drive::locked(&plant, r.split, &[Cx::default(); ORDER + 1]);
     let rail = Rail {
         ph: r.ph,
@@ -256,6 +277,12 @@ fn trap_index(d: &Design) -> Vec<(usize, f64)> {
         .collect()
 }
 
+/// The traps whose motional loss a segment at drift `ppm` reads: (index,
+/// the plant's `R_m`, the trim's actuator included).
+pub fn loss_traps(r: &Trapped, ppm: f64) -> Vec<(usize, f64)> {
+    trap_index(&r.plant(ppm))
+}
+
 /// A segment's cycles and end state.
 type Segment = (Vec<TrapCycle>, Vec<(String, f64)>);
 
@@ -294,7 +321,7 @@ fn segment(
     let text = segment_deck(r, ppm, seq, state);
     let path = dir.join(format!("{}.txt", key(&text, ppm, r.temp)));
     let names = states(d, r.ph);
-    let traps = trap_index(d);
+    let traps = loss_traps(r, ppm);
     if let Some(hit) = std::fs::read_to_string(&path)
         .ok()
         .and_then(|s| parse(&s, &names, traps.len()))
@@ -459,6 +486,7 @@ mod tests {
             ph: 5,
             split: &s,
             source: &src,
+            trim: None,
         };
         let text = segment_deck(&r, -286.0, &[1, 0], None);
         assert!(text.contains("Iev5 bk5 0 PWL("));

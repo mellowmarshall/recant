@@ -47,7 +47,9 @@
 //! on a reduced deck of φ5's rail with the block's measured even current,
 //! the traps start empty, fill at their envelope (1/e at cycle 560) and
 //! leave 1.20 / 0.63 / 0.25 mV, within 1.3 % of the rail model; under
-//! −286 ppm of drift, 3.68 / 1.86 / 0.72 mV (one source order).
+//! −286 ppm of drift, 3.68 / 1.86 / 0.72 mV (one source order). Retuned
+//! from the temperature reading (#453, [`crate::bank_trap_trim`]), they
+//! leave 1.25–1.45 mV at k = 2 at −286 ppm with the reading 25 % off.
 
 use crate::bank::{Cx, Design, Load, Resonator};
 use crate::bank_cosim::{BlockCycle, Split};

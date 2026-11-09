@@ -94,6 +94,7 @@ pub mod bank_slow_run;
 pub mod bank_spice;
 pub mod bank_trace;
 pub mod bank_trap_run;
+pub mod bank_trap_trim;
 pub mod breakeven;
 pub mod breakeven_followup;
 pub mod breakeven_gate;

@@ -1,7 +1,7 @@
 <!-- GENERATED from crates/recant-syntax/src/diag.rs by crates/recant-syntax (recant-codes); do not edit -->
 # Recant diagnostic codes
 
-The codes of the Recant v0 front end (`crates/recant-syntax`), from its one table (`CODES` in `src/diag.rs`). The `charge` family is reported by the park-flag check on R-MIR (`crates/recant-mir`, module `park`), which runs on every program the other checks accept. An identifier is `R-<family>-<number>` and is stable: a new code takes the next number of its family, and a number is never reused. Every diagnostic is an error. The reference (README.md, Diagnostics) describes the renderings and the recovery.
+The codes of the Recant v0 front end (`crates/recant-syntax`), from its one table (`CODES` in `src/diag.rs`). The `charge` family is reported by the park-flag check on R-MIR (`crates/recant-mir`, module `park`), which runs on every program the other checks accept. An identifier is `R-<family>-<number>` and is stable: a new code takes the next number of its family, and a number is never reused. Every diagnostic is an error, except two notes of the `energy` family (#390): `recant cost` reports R-NRG-001 for each statement and R-NRG-002 for a procedure with no worst case; R-NRG-002 for an entry point with a budget, and R-NRG-003, are errors, reported by `recant build` and `recant cost`. The reference (README.md, Diagnostics) describes the renderings and the recovery.
 
 | Code | Name | Family | Meaning | Core rule |
 |---|---|---|---|---|
@@ -23,4 +23,7 @@ The codes of the Recant v0 front end (`crates/recant-syntax`), from its one tabl
 | `R-CHG-006` | `loop-flags` | charge | a loop's body and return part change a variable's park flag, so its top has other flags on a return than on entry | R-LOOP, R-PARK |
 | `R-CHG-007` | `call-flags` | charge | `call p` or `uncall p` where a variable's park flag is not the one `p` (or its inverse) needs at its start; or a recursive procedure whose flag summary does not settle | R-CALL, R-UNCALL, R-PARK |
 | `R-CHG-008` | `end-parked` | charge | `main` ends with a parked variable: a run starts and ends with every variable live (a run line's store has no flags), so a backward run would meet it live | R-PARK |
+| `R-NRG-001` | `statement-events` | energy | a note, not an error: one statement's worst-case events (`recant_mir::cost`'s classes), a call's with its callee's; `recant cost` reports one per statement, the blame an optimizing agent works against |  |
+| `R-NRG-002` | `unbounded` | energy | a procedure has no worst case: a loop with no proven bound, a cycle of calls, or a call of such a procedure; a note, but an error for an entry point with a budget (config/energy.budgets), which cannot be shown within it |  |
+| `R-NRG-003` | `over-budget` | energy | an entry point's worst case is over its budget in config/energy.budgets: the statement or call that takes the count over, with the count, the budget and the worst case; the program does not build |  |
 | `R-LIM-001` | `too-many` | limit | more than 100 diagnostics: the first 99 are reported, then this one, and reading stops |  |

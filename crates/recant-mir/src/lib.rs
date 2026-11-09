@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod charge;
+pub mod cost;
 pub mod eval;
 pub mod ids;
 pub mod interp;

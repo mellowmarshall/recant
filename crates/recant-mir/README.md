@@ -13,6 +13,7 @@ crate root includes it).
 | `wf`, `regions` | The well-formedness check |
 | `charge` | Value lifetimes and charge states (live, clean) |
 | `park` | The park-flag check: no run stops with `SParked` (#350) |
+| `cost` | Each procedure's worst-case event counts, inferred with no run (#390) |
 | `invert` | The inverse of an instruction, a block, a procedure, a program |
 | `eval`, `interp` | The interpreter, forward and backward, with core.bend's semantics |
 | `print`, `parse` | The textual form, and its reader |

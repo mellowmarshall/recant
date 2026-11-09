@@ -86,7 +86,9 @@ pub fn codes_markdown() -> String {
          (`CODES` in `src/diag.rs`). The `charge` family is reported by the park-flag check on R-MIR \
          (`crates/recant-mir`, module `park`), which runs on every program the other checks accept. An identifier is `R-<family>-<number>` and is stable: \
          a new code takes the next number of its family, and a number is never reused. \
-         Every diagnostic is an error. The reference (README.md, Diagnostics) describes \
+         Every diagnostic is an error, except two notes of the `energy` family (#390): `recant cost` reports \
+         R-NRG-001 for each statement and R-NRG-002 for a procedure with no worst case; R-NRG-002 for an entry \
+         point with a budget, and R-NRG-003, are errors, reported by `recant build` and `recant cost`. The reference (README.md, Diagnostics) describes \
          the renderings and the recovery.\n\n\
          | Code | Name | Family | Meaning | Core rule |\n\
          |---|---|---|---|---|\n",

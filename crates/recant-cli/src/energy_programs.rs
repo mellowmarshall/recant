@@ -1,0 +1,250 @@
+//! The programs `energy.lock` holds (#390), and their entries
+//! ([`crate::energy_lock`] states the lock): every example of
+//! spec/lang/examples (a program the compiler refuses has no entry), and
+//! every function of the lifter's differential suite and kernel fixture
+//! that the lifter lifts (one that it refuses has no entry).
+//!
+//! **A lifted program** is made as the lifter's tests make it
+//! (crates/recant-lift/tests/support/ir.rs): the crate root compiled by
+//! the toolchain's rustc with `recant_lift::llvm::RUSTC_FLAGS` and no
+//! debug info, from the repository root, so no IR is committed. Each
+//! function is a `define` of the IR with a Rust path (rustc's v0
+//! symbol, [`functions`]). The module locked is the one that runs: the
+//! program with the data memory (`recant_lift::wrap`) for a function that
+//! touches arrays, else the scalar program. Its id is `CRATE_ROOT@PATH`.
+
+use crate::energy_lock::{Entry, Lock};
+use recant_mir::cost::{Costs, ProcId, infer};
+use recant_mir::interp::Site;
+use recant_mir::ir::Module;
+use recant_mir::lower::{SourceMap, lower_mapped};
+use std::path::Path;
+use std::process::Command;
+
+/// The examples' directory, from the repository root.
+pub const EXAMPLES: &str = "spec/lang/examples";
+
+/// The lifted crates: each root, from the repository root, and its crate
+/// name.
+pub const LIFTED: [(&str, &str); 2] = [
+    ("crates/recant-lift-suite/src/lib.rs", "suite"),
+    ("crates/recant-lift-kernels/src/lib.rs", "kernels"),
+];
+
+/// A program with its R-MIR, its worst cases and, for a native one, its
+/// source and the lowering's map.
+pub struct Costed {
+    /// Its id in the lock.
+    pub id: String,
+    /// Its R-MIR.
+    pub module: Module,
+    /// Each procedure's worst case.
+    pub costs: Costs,
+    /// A native program's source and map.
+    pub source: Option<(String, SourceMap)>,
+}
+
+impl Costed {
+    /// The program of the checked R-MIR `module`.
+    pub fn new(id: String, module: Module, source: Option<(String, SourceMap)>) -> Costed {
+        let costs = infer(&module);
+        Costed {
+            id,
+            module,
+            costs,
+            source,
+        }
+    }
+
+    /// The source line of `site` of `p`, for a native program.
+    pub fn line(&self, p: ProcId, site: Site) -> Option<u32> {
+        self.source.as_ref().and_then(|(src, map)| {
+            let s = map.at(p, site)?;
+            Some(recant_syntax::span::Lines::new(src).pos(s.span.start).line)
+        })
+    }
+
+    /// The text of source line `n`, trimmed.
+    pub fn text(&self, n: u32) -> &str {
+        let src = self.source.as_ref().map_or("", |(s, _)| s.as_str());
+        src.lines()
+            .nth((n as usize).wrapping_sub(1))
+            .unwrap_or("")
+            .trim()
+    }
+
+    /// Where `site` of `p` is, in words: its source line, or its R-MIR
+    /// block for a program with no source.
+    pub fn place(&self, p: ProcId, site: Site) -> String {
+        match (self.line(p, site), site) {
+            (Some(n), _) => format!("line {n}"),
+            (None, Site::Instr(b, k)) => format!("R-MIR block {b} statement {k}"),
+            (None, Site::Head(b) | Site::Tail(b)) => format!("R-MIR block {b}"),
+        }
+    }
+
+    /// The procedures: `main`, then the table's.
+    pub fn procs(&self) -> impl Iterator<Item = (ProcId, &str)> {
+        let table = self.module.procs.iter().enumerate();
+        std::iter::once((None, self.module.main.name.as_str()))
+            .chain(table.map(|(i, p)| (Some(i), p.name.as_str())))
+    }
+
+    /// The lock entries of its procedures.
+    pub fn entries(&self) -> Lock {
+        self.procs()
+            .map(|(p, name)| {
+                let e = match self.costs.of(p) {
+                    Ok(ev) => Entry::Bounded(*ev),
+                    Err(u) => Entry::Unbounded(format!(
+                        "{}: {}",
+                        self.place(p, u.site()),
+                        u.reason(&self.module)
+                    )),
+                };
+                ((self.id.clone(), name.to_string()), e)
+            })
+            .collect()
+    }
+}
+
+/// The native program `file` (its id `id`), or `None` when the compiler
+/// refuses it.
+pub fn native(id: &str, file: &Path) -> Result<Option<Costed>, String> {
+    let src = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let Ok(p) = recant_syntax::parse(&src) else {
+        return Ok(None);
+    };
+    let Ok((m, map)) = lower_mapped(&p) else {
+        return Ok(None);
+    };
+    let clean = recant_mir::wf::check(&m)
+        .ok()
+        .is_some_and(|c| recant_mir::park::diagnostics(&c, &map).is_empty());
+    Ok(clean.then(|| Costed::new(id.to_string(), m, Some((src, map)))))
+}
+
+/// The examples under `root`, by id (the path from `root`), sorted.
+pub fn examples(root: &Path) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut dirs = vec![root.join(EXAMPLES)];
+    while let Some(d) = dirs.pop() {
+        let rd = std::fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?;
+        for e in rd {
+            let p = e.map_err(|e| e.to_string())?.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "rc") {
+                let rel = p.strip_prefix(root).map_err(|e| e.to_string())?;
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The IR of the crate root `source` (from `root`) as the crate `name`.
+pub fn ir(root: &Path, source: &str, name: &str) -> Result<String, String> {
+    let dir = std::env::temp_dir().join(format!("recant-energy-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let out = dir.join(format!("{name}.ll"));
+    // the toolchain's rustc: rustup reads rust-toolchain.toml in `root`
+    let rustc = "rustc";
+    let status = Command::new(rustc)
+        .current_dir(root)
+        .arg("--crate-type=lib")
+        .args(["--crate-name", name, "--emit=llvm-ir"])
+        .args(recant_lift::llvm::RUSTC_FLAGS)
+        .args(["-C", "debuginfo=0", "-o"])
+        .arg(&out)
+        .arg(source)
+        .status()
+        .map_err(|e| format!("{rustc}: {e}"))?;
+    let text = std::fs::read_to_string(&out);
+    std::fs::remove_dir_all(&dir).ok();
+    match status.success() {
+        true => text.map_err(|e| format!("{}: {e}", out.display())),
+        false => Err(format!("{rustc} --emit=llvm-ir failed on {source}")),
+    }
+}
+
+/// The Rust paths of the IR's functions of crate `krate`, sorted: each
+/// `define` whose symbol is a plain path in rustc's v0 mangling
+/// (`_RNv`, an `Nt` per module, `C`, the crate's disambiguator, then a
+/// length and a name per segment; `recant_lift::parse::names` reads the
+/// same form back).
+pub fn functions(ir: &str, krate: &str) -> Vec<String> {
+    let mut out: Vec<String> = ir
+        .lines()
+        .filter(|l| l.starts_with("define "))
+        .filter_map(|l| {
+            let at = l.find(" @_R")? + 4;
+            let end = at + l[at..].find('(')?;
+            demangle(&l[at..end])
+        })
+        .filter(|p| p.split("::").next() == Some(krate))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The path of a v0 symbol after its `_R`, if it is a plain one: a
+/// function in the value namespace, inside modules, inside a crate.
+fn demangle(s: &str) -> Option<String> {
+    let mut s = s.strip_prefix("Nv")?;
+    let mut depth = 2;
+    while let Some(r) = s.strip_prefix("Nt") {
+        s = r;
+        depth += 1;
+    }
+    s = s.strip_prefix('C')?;
+    if let Some(r) = s.strip_prefix('s') {
+        s = &r[r.find('_')? + 1..];
+    }
+    let mut segs = Vec::new();
+    while !s.is_empty() {
+        let digits = s.find(|c: char| !c.is_ascii_digit())?;
+        let n: usize = s[..digits].parse().ok()?;
+        // a `_` separates the length from a name that starts with a digit or `_`
+        let r = s[digits..].strip_prefix('_').unwrap_or(&s[digits..]);
+        segs.push(r.get(..n)?);
+        s = &r[n..];
+    }
+    let plain = segs
+        .iter()
+        .all(|g| !g.is_empty() && g.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+    (plain && segs.len() == depth).then(|| segs.join("::"))
+}
+
+/// Every lifted program of [`LIFTED`] under `root`.
+pub fn lifted(root: &Path) -> Result<Vec<Costed>, String> {
+    let mut out = Vec::new();
+    for (source, name) in LIFTED {
+        let ir = ir(root, source, name)?;
+        for f in functions(&ir, name) {
+            let Ok(l) = recant_lift::lift(&ir, &f) else {
+                continue;
+            };
+            let module = l.memory.map_or(l.module, |w| w.module);
+            out.push(Costed::new(format!("{source}@{f}"), module, None));
+        }
+    }
+    Ok(out)
+}
+
+/// Every program the lock holds, under `root`.
+pub fn all(root: &Path) -> Result<Vec<Costed>, String> {
+    let mut out = Vec::new();
+    for id in examples(root)? {
+        out.extend(native(&id, &root.join(&id))?);
+    }
+    out.extend(lifted(root)?);
+    Ok(out)
+}
+
+/// The lock of `programs`.
+pub fn lock(programs: &[Costed]) -> Lock {
+    programs.iter().flat_map(Costed::entries).collect()
+}

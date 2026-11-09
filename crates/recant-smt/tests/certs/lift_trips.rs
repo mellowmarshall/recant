@@ -23,9 +23,10 @@ mod passes;
 
 use crate::support::{arrays_ir, demangled, ir, suite};
 use recant_lift::Lifted;
+use recant_lift::trips::Sum;
 use recant_smt::cert::{self, Certificate, Outcome};
-use recant_smt::lift_trips::{near_miss, prove, stated};
-use recant_smt::llvm_ir::{self, Func};
+use recant_smt::lift_trips::{lemma, lemma_func, near_miss, prove, rests, stated, sums};
+use recant_smt::llvm_ir::{self, Arg, Func, Ins, Kind, Term};
 use recant_smt::model::Val;
 
 /// Every lifted function of the kernels crate and the suite whose lifter
@@ -82,14 +83,12 @@ fn same_rounds() {
 /// near miss of each is refuted. `ops_loops`' remainder loops are one
 /// LLVM block each, which the lifter emits in two arms: the near miss is
 /// of the block, and its run enters one copy. `gcd`'s copies of `bb11`
-/// from the fourth have counts from their start's bit length (#455,
-/// `recant_lift`'s `trips/bits.rs`): `32 - (k - 1) / 2` for `bb11~k`,
-/// `k >= 3`. `bb11~3`'s 31 is tight, a run passes it 31 times
-/// (crates/recant-lift/tests/trips_odd.rs), but its near miss (30, every
-/// earlier loop exact) is unknown at the attempt limit, so the run is its
-/// refutation and it is not here. From `bb11~4` on the counts are sound,
-/// not tight (the most found on runs: 30, 29 and 28 for `bb11~4` to
-/// `bb11~6`).
+/// from the fourth have counts from the sum of their two words (#463,
+/// `recant_lift`'s `trips/bits.rs`): `34 - k` for `bb11~k`, `k >= 3`.
+/// Each of `bb11~3` … `bb11~31` is tight, a run passes it its count
+/// (crates/recant-lift/tests/trips_odd.rs), but their near misses (every
+/// earlier loop exact) are unknown at the attempt limit, so the runs are
+/// their refutations and they are not here. No run enters `bb11~32`.
 const TIGHT: [(&str, &[&str]); 3] = [
     ("kernels::ops_loops", &["bb6.epil", "bb14.epil"]),
     ("kernels::chacha20::rounds", &["bb5"]),
@@ -147,6 +146,7 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
     for ((name, f, l), (_, tight)) in all.iter().zip(TIGHT) {
         let counts = stated(l).expect("one count per block");
         each_copy_has_its_blocks_count(l, &counts);
+        facts_prove(&z3, f, l, name);
         for k in 0..counts.len() {
             let (v, exact) = prove(&z3, f, l, &counts, k, name).expect("ran");
             let form = if exact {
@@ -191,6 +191,30 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
             eprintln!("{name} {block}: {args:x?} passes it {at}");
             assert_eq!(at, counts[k].1 as u64, "{name} {block} on {args:x?}");
         }
+    }
+}
+
+/// With Z3: each fact of two words that `l`'s counts rest on (#463)
+/// proves, assuming the fact before it, and the same fact one tighter
+/// (`2^(s - 1)`) is refuted, so the claim is no empty one. (The real
+/// runs of crates/recant-lift/tests/trips_odd.rs refute each one too:
+/// the run that passes `bb11~k` `34 - k` times starts it from a
+/// difference of at least `2^(33 - k)`, below the sum of the fact at
+/// `bb13~(k - 1)`.)
+fn facts_prove(z3: &recant_smt::solver::Z3, f: &Func, l: &Lifted, name: &str) {
+    for (fact, before) in sums(l) {
+        let c = lemma(f, l, &fact, before.as_ref(), name).expect("built");
+        let v = cert::prove(z3, &c).expect("ran");
+        eprintln!("{name} {fact:?}: {:?}, rlimit {}", v.outcome, v.rlimit);
+        assert_eq!(v.outcome, Outcome::Proved, "{name} {fact:?}");
+        let less = Sum {
+            s: fact.s - 1,
+            ..fact.clone()
+        };
+        let c = lemma(f, l, &less, before.as_ref(), name).expect("built");
+        let v = cert::prove(z3, &c).expect("ran");
+        eprintln!("{name} {fact:?} one tighter: rlimit {}", v.rlimit);
+        assert!(matches!(v.outcome, Outcome::Refuted(_)), "{name} {less:?}");
     }
 }
 
@@ -266,4 +290,128 @@ fn each_copy_of_a_counted_block_states_the_count_its_certificate_proves() {
     c.n = 6;
     let refused = "the copies of `%bb6.epil` state different counts (loop 0: 7, loop 2: 6), and its certificate claims each entry of the block";
     assert_eq!(stated(&six), Err(refused.to_string()));
+}
+
+/// The instructions that test fact `f` ([`lemma_func`]'s check,
+/// written out here): `a + b <u 2^s` in 64 bits, bit 0 of `a & b` set,
+/// both, frozen; the last one is `fact.holds.<at>`.
+fn check(f: &Sum) -> Vec<Ins> {
+    let n = |x: &str| format!("fact.{x}.{}", f.at);
+    let local = |x: &str| Arg::Local(x.to_string());
+    let ins = |x: &str, width, kind| Ins {
+        name: Some(n(x)),
+        width,
+        kind,
+    };
+    let bin = |op: &str, a, b| Kind::Bin {
+        op: op.to_string(),
+        flags: Vec::new(),
+        a,
+        b,
+    };
+    let icmp = |pred: &str, w, a, b| Kind::Icmp {
+        pred: pred.to_string(),
+        samesign: false,
+        w,
+        a,
+        b,
+    };
+    let zext = |a: &str| Kind::Cast {
+        op: "zext".to_string(),
+        flags: Vec::new(),
+        from: 32,
+        a: local(a),
+    };
+    let bound = Arg::Int(1u64 << f.s);
+    vec![
+        ins("a", 64, zext(&f.a)),
+        ins("b", 64, zext(&f.b)),
+        ins("sum", 64, bin("add", local(&n("a")), local(&n("b")))),
+        ins("below", 1, icmp("ult", 64, local(&n("sum")), bound)),
+        ins("both", 32, bin("and", local(&f.a), local(&f.b))),
+        ins("bit", 32, bin("and", local(&n("both")), Arg::Int(1))),
+        ins("odd", 1, icmp("ne", 32, local(&n("bit")), Arg::Int(0))),
+        ins(
+            "both.odd",
+            1,
+            bin("and", local(&n("below")), local(&n("odd"))),
+        ),
+        ins("holds", 1, Kind::Freeze(local(&n("both.odd")))),
+    ]
+}
+
+/// The facts of two words that `gcd`'s counts rest on (#463): from the
+/// first, `u + v < 2^33` where `bb11~0` leaves, each one assumes the one
+/// before it (one copy back, `s` one more), and the count of `bb11~k`
+/// assumes the fact where `bb11~(k - 1)` leaves. In each fact's lemma
+/// function ([`lemma_func`]), the new block before the fact's block
+/// computes [`check`] of the fact (its sum's bound and both words odd)
+/// and branches on its frozen result, to the fact's block or past an
+/// unrolling; every edge into the fact's block comes from it; and the
+/// block of the fact before it starts with [`check`] of that fact, its
+/// own bound, then `llvm.assume` of it. A bound past a 64-bit constant
+/// is refused by name. The first and the last fact's lemmas encode.
+/// Light: no Z3.
+#[test]
+fn each_fact_assumes_the_one_before_it() {
+    let sym = llvm_ir::defines(suite::ir())
+        .into_iter()
+        .find(|s| demangled(s) == "suite::arith::gcd")
+        .expect("gcd is defined");
+    let l = recant_lift::lift(suite::ir(), &sym).expect("lifts");
+    let f = llvm_ir::read(suite::ir(), &sym).expect("read");
+    let fact = |j: u32| Sum {
+        a: format!("u.sroa.0.2.ph~{j}"),
+        b: format!("v.sroa.0.1~{j}"),
+        at: format!("bb13~{j}"),
+        s: 33 - j,
+    };
+    let want: Vec<(Sum, Option<Sum>)> = (0..32)
+        .map(|j| (fact(j), j.checked_sub(1).map(fact)))
+        .collect();
+    assert_eq!(sums(&l), want);
+    for k in 0..33 {
+        let rest = if k >= 3 { vec![fact(k - 1)] } else { vec![] };
+        assert_eq!(rests(&l, &format!("bb11~{k}")), rest, "bb11~{k}");
+    }
+    assert_eq!(rests(&l, "bb8"), vec![]);
+    for (fact, before) in &want {
+        let g = lemma_func(&f, &l, fact, before.as_ref()).expect("built");
+        let blk = |label: &str| {
+            let b = g.blocks.iter().find(|b| b.label == label);
+            b.unwrap_or_else(|| panic!("no block `%{label}`"))
+        };
+        let (at, head) = (&fact.at, format!("fact.{}", fact.at));
+        let fail = format!("fact.fail.{at}");
+        let holds = Arg::Local(format!("fact.holds.{at}"));
+        assert_eq!(blk(&head).insts, check(fact), "{fact:?}");
+        let term = Term::CondBr(holds, at.clone(), fail.clone());
+        assert_eq!(blk(&head).term, term, "{fact:?}");
+        assert_eq!(blk(&fail).term, Term::Beyond);
+        for b in g.blocks.iter().filter(|b| b.label != head) {
+            let into = match &b.term {
+                Term::Br(t) => t == at,
+                Term::CondBr(_, t, e) => t == at || e == at,
+                Term::Ret(_) | Term::Beyond => false,
+            };
+            assert!(!into, "`%{}` jumps to `%{at}`", b.label);
+        }
+        if let Some(p) = before {
+            let mut assumed = check(p);
+            let holds = Arg::Local(format!("fact.holds.{}", p.at));
+            assumed.push(Ins {
+                name: None,
+                width: 0,
+                kind: Kind::Assume(holds),
+            });
+            let insts = &blk(&p.at).insts;
+            assert_eq!(insts[..assumed.len()], assumed[..], "{p:?}");
+        }
+    }
+    let wide = Sum { s: 64, ..fact(0) };
+    let refused = lemma_func(&f, &l, &wide, None).expect_err("2^64");
+    assert!(refused.contains("is no 64-bit constant"), "{refused}");
+    for (fact, before) in [&want[0], &want[31]] {
+        lemma(&f, &l, fact, before.as_ref(), "gcd").expect("encoded");
+    }
 }

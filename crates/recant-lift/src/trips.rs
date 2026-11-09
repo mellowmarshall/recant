@@ -24,7 +24,8 @@
 //! start even and not 0. The path's facts (`crate::relation::Header`)
 //! give "not 0" and "even". One word's start below `2^m` gives at most
 //! `m` passes (#455, `trips/bits.rs`): `gcd`'s later copies of `bb11`
-//! start from a difference of words that the copies before them shifted.
+//! start from a difference of two words whose sum at least halves from
+//! each copy to the next (#463).
 //!
 //! **The rule: a remainder loop** (#452, `trips/rem.rs`): the loop that
 //! LLVM's unroller leaves after a loop it unrolls by 8 (`ops_loops`). A
@@ -105,6 +106,10 @@ pub enum Form {
         /// Its start is below `2^bits` (`trips/bits.rs`): at most `bits`
         /// passes.
         bits: u32,
+        /// The facts of two words that `bits` rests on, each from the one
+        /// before it (#463, `trips/bits.rs`): none when `bits` is the
+        /// width. The last one gives `bits`.
+        sums: Vec<Sum>,
     },
     /// Two words shifted right by one until their `or` is odd (`odd`).
     OddOr {
@@ -128,6 +133,23 @@ pub enum Form {
         /// `None` when it gives the bound not 0 itself (way 1).
         below: Option<u64>,
     },
+}
+
+/// A fact of two words (#463, `trips/bits.rs`): where the one-word loop
+/// of word `b` has left (at the entry of block `at`, the loop's exit),
+/// `a + b < 2^s` with no wrap, and `a` and `b` are odd. A count states
+/// the facts it rests on, and recant-smt's `lift_trips` proves each one,
+/// assuming the one before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sum {
+    /// The first word.
+    pub a: String,
+    /// The second word: the one-word loop's.
+    pub b: String,
+    /// The block where the fact holds: `b`'s loop's exit.
+    pub at: String,
+    /// The bound of the sum: `a + b < 2^s`.
+    pub s: u32,
 }
 
 /// The statement of each in-place loop of `f` among `headers` (the marks

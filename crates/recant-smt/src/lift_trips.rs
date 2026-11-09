@@ -29,6 +29,21 @@
 //! lifter's walk), and the test runs each counterexample's inputs on the
 //! lifted program to see the passes.
 //!
+//! **The facts a count rests on** (#463, `recant_lift::trips::Sum`): a
+//! count can state facts of two words, each one from the one before it
+//! (`gcd`'s copies of `bb11`: the sum of `u` and `v` at least halves at
+//! each copy). One certificate that runs through every copy before the
+//! loop to see the sum halve costs Z3 more with each copy (`gcd`'s
+//! `bb11~22` 95.9M, `bb11~23` unknown at the attempt limit). So each
+//! fact has its own certificate ([`lemma`]): at the entry of the fact's
+//! block, a run where the fact fails goes past an unrolling, with the
+//! fact before it assumed (`llvm.assume`, a precondition). The count's
+//! certificate assumes the count's last fact. Each assumption is a fact
+//! that its own certificate proves, assuming only the fact before it in
+//! the chain, and the first fact assumes none: so every run from the
+//! function's entry meets every fact, by induction along the chain, and
+//! the assumptions take away no real run.
+//!
 //! **Why this is the R-MIR loop's count under the contract.** The lift
 //! certificate (`lift-sim`, [`crate::sim_lift`]) proves that the lifted
 //! program, run from the contract's start (the inputs, every other
@@ -40,11 +55,12 @@
 
 use crate::cert::{self, Certificate, Outcome, Verdict};
 use crate::lift_marks;
-use crate::llvm_ir::{Arg, Func, Term};
+use crate::llvm_ir::{Arg, Blk, Func, Ins, Kind, Term};
 use crate::llvm_summary;
 use crate::llvm_unroll;
 use crate::solver::Z3;
 use recant_lift::Lifted;
+use recant_lift::trips::{Form, Sum};
 
 /// The `lift-trips` certificate that loop block `at.0` of `f` runs at
 /// most `at.1` passes each time it is entered, with the unrollings of
@@ -57,15 +73,13 @@ pub fn certificate(
     name: &str,
 ) -> Result<Certificate, String> {
     let mut g = llvm_unroll::by(f, &l.unrolled)?;
+    for fact in rests(l, &at.0) {
+        assume(&mut g, &fact)?;
+    }
     for (block, n) in exact.iter().filter(|(b, _)| *b != at.0) {
         g = llvm_unroll::unroll(&g, block, *n)?;
     }
-    let zeros = vec![Arg::Int(0); g.rets.len()];
-    for b in &mut g.blocks {
-        if b.term == Term::Beyond {
-            b.term = Term::Ret(zeros.clone());
-        }
-    }
+    returns(&mut g);
     g = llvm_unroll::unroll(&g, &at.0, at.1)?;
     let mut c = lift_marks::bound(&llvm_summary::summarized(&g), name)?;
     c.name = format!("lift-trips {name} %{} {}", at.0, at.1);
@@ -151,4 +165,211 @@ pub fn stated(l: &Lifted) -> Result<Vec<(String, usize)>, String> {
         out.push((t.block.clone(), usize::try_from(c.n).unwrap_or(usize::MAX)));
     }
     Ok(out)
+}
+
+/// Every mark past an unrolling of `g` made a return of 0s (the module
+/// doc: the claim is one loop's, or one fact's, alone).
+fn returns(g: &mut Func) {
+    let zeros = vec![Arg::Int(0); g.rets.len()];
+    for b in &mut g.blocks {
+        if b.term == Term::Beyond {
+            b.term = Term::Ret(zeros.clone());
+        }
+    }
+}
+
+/// The facts of two words that the count of loop block `block` of `l`
+/// rests on (#463): the last fact of each copy that states one.
+pub fn rests(l: &Lifted, block: &str) -> Vec<Sum> {
+    let mut out: Vec<Sum> = Vec::new();
+    for t in l.trips.iter().filter(|t| t.block == block) {
+        let Ok(c) = &t.passes else { continue };
+        let Form::Odd { sums, .. } = &c.form else {
+            continue;
+        };
+        if let Some(last) = sums.last().filter(|s| !out.contains(s)) {
+            out.push(last.clone());
+        }
+    }
+    out
+}
+
+/// Every fact that `l`'s counts state, each with the fact before it in
+/// its chain (`None`: the first), once each, in the lifter's order.
+pub fn sums(l: &Lifted) -> Vec<(Sum, Option<Sum>)> {
+    let mut out: Vec<(Sum, Option<Sum>)> = Vec::new();
+    for t in &l.trips {
+        let Ok(c) = &t.passes else { continue };
+        let Form::Odd { sums, .. } = &c.form else {
+            continue;
+        };
+        for (k, s) in sums.iter().enumerate() {
+            let one = (s.clone(), k.checked_sub(1).map(|j| sums[j].clone()));
+            if !out.contains(&one) {
+                out.push(one);
+            }
+        }
+    }
+    out
+}
+
+/// The `lift-trips` lemma that `fact` holds (#463, module doc): the
+/// bound lemma of [`lemma_func`]'s function, every in-place loop its
+/// summary. Its claim, that no run goes past an unrolling, is then the
+/// fact's.
+pub fn lemma(
+    f: &Func,
+    l: &Lifted,
+    fact: &Sum,
+    before: Option<&Sum>,
+    name: &str,
+) -> Result<Certificate, String> {
+    let g = lemma_func(f, l, fact, before)?;
+    let mut c = lift_marks::bound(&llvm_summary::summarized(&g), name)?;
+    c.name = format!(
+        "lift-trips {name} %{} + %{} < 2^{} at %{}",
+        fact.a, fact.b, fact.s, fact.at
+    );
+    Ok(c)
+}
+
+/// The function [`lemma`] reads: `f` unrolled as `l` states, `before`
+/// assumed at the entry of its block ([`test`]'s `fact.holds.<at>`, then
+/// `llvm.assume` of it), every mark past an unrolling a return, and a
+/// new block `fact.<at>` before block `fact.at`: it computes [`test`]
+/// of `fact` and branches to `fact.at` when it holds, else to
+/// `fact.fail.<at>`, a mark past an unrolling. Every edge into `fact.at`
+/// goes to the new block, so `fact.at` must have no phis.
+pub fn lemma_func(f: &Func, l: &Lifted, fact: &Sum, before: Option<&Sum>) -> Result<Func, String> {
+    let mut g = llvm_unroll::by(f, &l.unrolled)?;
+    if let Some(b) = before {
+        assume(&mut g, b)?;
+    }
+    returns(&mut g);
+    let (insts, holds) = test(&g, fact)?;
+    let at = &fact.at;
+    let (head, fail) = (format!("fact.{at}"), format!("fact.fail.{at}"));
+    let k = block(&g, at)?;
+    if !g.blocks[k].phis.is_empty() || g.blocks.iter().any(|b| [&head, &fail].contains(&&b.label)) {
+        return Err(format!(
+            "the fact's block `%{at}` has phis, or `%{head}` is taken"
+        ));
+    }
+    for b in &mut g.blocks {
+        let to = match &mut b.term {
+            Term::Br(t) => vec![t],
+            Term::CondBr(_, t, e) => vec![t, e],
+            Term::Ret(_) | Term::Beyond => vec![],
+        };
+        to.into_iter()
+            .filter(|t| *t == at)
+            .for_each(|t| *t = head.clone());
+    }
+    let new = |label: &str, insts, term| Blk {
+        label: label.to_string(),
+        phis: Vec::new(),
+        insts,
+        term,
+    };
+    let check = Term::CondBr(Arg::Local(holds), at.clone(), fail.clone());
+    g.blocks.push(new(&head, insts, check));
+    g.blocks.push(new(&fail, Vec::new(), Term::Beyond));
+    Ok(g)
+}
+
+/// `g` with `fact` assumed at the entry of its block (an `llvm.assume`:
+/// a precondition).
+fn assume(g: &mut Func, fact: &Sum) -> Result<(), String> {
+    let (mut insts, holds) = test(g, fact)?;
+    insts.push(Ins {
+        name: None,
+        width: 0,
+        kind: Kind::Assume(Arg::Local(holds)),
+    });
+    let k = block(g, &fact.at)?;
+    insts.append(&mut g.blocks[k].insts);
+    g.blocks[k].insts = insts;
+    Ok(())
+}
+
+/// The index of block `at` of `g`.
+fn block(g: &Func, at: &str) -> Result<usize, String> {
+    (g.blocks.iter().position(|b| b.label == at)).ok_or_else(|| format!("no block `%{at}`"))
+}
+
+/// The instructions that test `fact` in `g` (`a + b < 2^s` in twice the
+/// words' width, so with no wrap, and bit 0 of `a & b` set), and the
+/// name of the `i1` that holds when it holds. The test is frozen: it
+/// reads the words' bits, poison or not, so a poison word neither
+/// passes a claim nor breaks an assumption by undefined behaviour. A
+/// bound `2^s` past a 64-bit constant (`s >= 64`) is refused by name:
+/// no lifted loop has words of more than 32 bits.
+fn test(g: &Func, fact: &Sum) -> Result<(Vec<Ins>, String), String> {
+    let width = |x: &str| {
+        let phi = g.blocks.iter().flat_map(|b| &b.phis).find(|p| p.name == x);
+        let mut ins = g.blocks.iter().flat_map(|b| &b.insts);
+        let ins = ins.find(|i| i.name.as_deref() == Some(x));
+        phi.map(|p| p.width).or(ins.map(|i| i.width))
+    };
+    if fact.s >= 64 {
+        return Err(format!(
+            "the bound 2^{} of the fact {fact:?} is no 64-bit constant",
+            fact.s
+        ));
+    }
+    let w = match (width(&fact.a), width(&fact.b)) {
+        (Some(w), Some(v)) if w == v && fact.s < 2 * w => w,
+        _ => {
+            return Err(format!(
+                "the fact {fact:?} is not of two words of one width"
+            ));
+        }
+    };
+    let n = |x: &str| format!("fact.{x}.{}", fact.at);
+    let local = |x: &str| Arg::Local(x.to_string());
+    let ins = |x: &str, width, kind| Ins {
+        name: Some(n(x)),
+        width,
+        kind,
+    };
+    let zext = |a: &str| Kind::Cast {
+        op: "zext".to_string(),
+        flags: Vec::new(),
+        from: w,
+        a: local(a),
+    };
+    let bin = |op: &str, a, b| Kind::Bin {
+        op: op.to_string(),
+        flags: Vec::new(),
+        a,
+        b,
+    };
+    let icmp = |pred: &str, w, a, b| Kind::Icmp {
+        pred: pred.to_string(),
+        samesign: false,
+        w,
+        a,
+        b,
+    };
+    let wide = 2 * w;
+    let insts = vec![
+        ins("a", wide, zext(&fact.a)),
+        ins("b", wide, zext(&fact.b)),
+        ins("sum", wide, bin("add", local(&n("a")), local(&n("b")))),
+        ins(
+            "below",
+            1,
+            icmp("ult", wide, local(&n("sum")), Arg::Int(1 << fact.s)),
+        ),
+        ins("both", w, bin("and", local(&fact.a), local(&fact.b))),
+        ins("bit", w, bin("and", local(&n("both")), Arg::Int(1))),
+        ins("odd", 1, icmp("ne", w, local(&n("bit")), Arg::Int(0))),
+        ins(
+            "both.odd",
+            1,
+            bin("and", local(&n("below")), local(&n("odd"))),
+        ),
+        ins("holds", 1, Kind::Freeze(local(&n("both.odd")))),
+    ];
+    Ok((insts, n("holds")))
 }

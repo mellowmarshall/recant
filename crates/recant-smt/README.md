@@ -42,6 +42,7 @@ it).
 | `lift_shift` | A shift by a value's step form (#367): the rule table's steps, the word of the value after them for its lift-rule lemma, and its structural match |
 | `lift_div` | The division chain (#158, #366): the checker's own composition of the step templates, and its step, floor and end lemmas on the Euclid reading; a division by a constant's one lemma |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
+| `sim_lift_mem` | The data memory of `lift-sim`: one memory with run-time loads, the memory at each cut with run-time stores |
 | `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
 | `core_word` | The core terms' words in QF_BV, from core.bend |
@@ -243,7 +244,15 @@ value zero-extended in a 32-bit word and ignores the flags.
   threaded through the blocks, with stores as SMT `store`; the array's
   words are parameters and results; its index bound is the `oob` claim's.
   The memory carries no poison: a word stored from a poison value reads
-  as its bits, so the claim asks more than LLVM, never less.
+  as its bits, so the claim asks more than LLVM, never less. Each
+  certificate takes the stores: `lift` and `lift-mem` (#387; since #423
+  `lift` checks each goal alone for a function with a run-time store, so
+  the kernel `huffman::count_lengths` proves at rlimit 39,493,017 in place
+  of 87,200,751), the structural check (#403, `lift_store`: the fill, the
+  store template `h ^= v; h <=> m[base + x]` with its store, history and
+  bound lemmas, the copies out of the shadow, the memory relation word by
+  word) and `lift-sim` (#423, `sim_lift_mem`: the memory at each cut,
+  below). A store in a loop is refused by name by both readers.
   Refused: a run-time index into an array stored at a constant index, a
   written array reached at a constant index, a store into
   a table, a step that is not the load's width, a misaligned offset, a
@@ -381,8 +390,9 @@ the solver's own model of each query).
   `lift` by its claim (the end memory is `data`, and no run reaches a
   load at a poison or out-of-bounds index, `oob`), `lift-sim` by its
   segments on R-MIR's machine state with `data` (no stop at all, so no
-  address reaches `msize`; `oob` claimed per segment; any `EXCH` refused
-  by name), the structural check by the rule `load` (`v ^= m[base + x]`,
+  address reaches `msize`; `oob` claimed per segment; with no run-time
+  store, any `EXCH` refused by name; with one, the memory relation at
+  each cut, #423), the structural check by the rule `load` (`v ^= m[base + x]`,
   no rule's statement an `EXCH`) and its two lemmas per load: the value
   lemma (the MXOR word is the reading's load unless the index is poison;
   a load at a poison index is a precondition of that reading) and the
@@ -733,6 +743,34 @@ ends, is outside it. This agrees with the interpreter:
     nothing is claimed. The R-MIR side is the run without fuel or budget
     limits; the lifter's `FUEL` and the budgets of its tests are outside
     the claim.
+  - **Run-time stores (#423, `sim_lift_mem`).** The lifted program
+    exchanges words with the memory (the fill and each store), so the
+    memory is part of the relation at each cut. At `C`'s begin the R-MIR
+    memory is `data` and the reading's own memory `M` is
+    `llvm_store::initial` (each shadow word its parameter). At a loop's
+    top both runs start from one memory: `data` with each word of each
+    written array's shadow a free word, below `2^w` for an array of width
+    `w` below 32 (the LLVM walk starts there from that memory,
+    `llvm_walk::walk`). Where a segment reaches a loop's top, it claims
+    that the R-MIR memory (`rmir_segment::Segment`'s arrivals give it) is
+    `M`, and that `M` is `data` with its own shadow words, each below
+    `2^w`: so every memory a run brings to a top is one the segment from
+    there starts from. (The second part follows from the `oob` claim and
+    the reading's zero-extended stores; it is checked anyway, and no
+    program can refute it alone.) At `C`'s end the copies `out ^= m[s +
+    i]` (MXOR; `lift_split` takes them as the copy) are the end's words.
+    The mirror runs each block from a free memory (`sim_invert`'s machine
+    mode, `EXCH` included), with each pair of mirrored blocks cut after
+    each store at a run-time address (`lift_split::pieces`: the block cut
+    after instruction `p`, its mirror after `n - p`, each cut a jump that
+    passes every variable in its own place, which changes no state). One
+    block of the kernel's 16 read-modify-writes costs the solver 438M
+    rlimit for its words alone, because its 32 exchanges at run-time
+    addresses may all alias; in pieces of one store each, the kernel's
+    whole `lift-sim` query proves at 18,696,173. Refused by name: a copy
+    made an `EXCH`, a store under the consuming contract (nothing gives
+    the memory back), an `EXCH` in a function that stores at no run-time
+    index.
   - **Preconditions**, each a named assertion: the LLVM function's, per
     segment (no branch on poison, no false `llvm.assume`, parameters in
     their `range`), and `pre_<segment>count`: at a loop's top, the

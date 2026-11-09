@@ -14,7 +14,11 @@
 //! they find it; with one, the scalar program reads the memory by MXOR
 //! only (below), and each of them shows it ends with the memory it found
 //! (`lift` by its claim, `lift-sim` by its no-`EXCH` rule, the structural
-//! check because no rule's statement is an `EXCH`). This certificate
+//! check because no rule's statement is an `EXCH`); with a run-time store,
+//! the program exchanges words with the shadows, and each of them shows
+//! that it gives the memory back (`lift` by its claim, `lift-sim` by its
+//! mirror from a free memory, the structural check by core law L1 and the
+//! inverted half). This certificate
 //! proves the rest:
 //!
 //! - **The layout** (checked here, no solver): the lifter's arrays

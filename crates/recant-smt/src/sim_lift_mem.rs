@@ -172,3 +172,37 @@ impl Data {
         Some(and(&out))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The claim at an arrival has its three parts: the R-MIR memory is
+    /// `M`, `M` is `DATA` with its own shadow words, and each word of a
+    /// narrow array is below `2^w`. No program refutes the last two alone
+    /// (the `oob` claim and the reading's zero-extended stores imply
+    /// them), so this test pins them.
+    #[test]
+    fn the_claim_at_an_arrival_has_its_parts() {
+        let d = Data {
+            mem: Mem {
+                array: "data".into(),
+                size: lit(32, 4),
+            },
+            pre: Vec::new(),
+            shadow: vec![(2, 16), (3, 32)],
+        };
+        let m = llvm_store::Mem { bits: "lm".into() };
+        let c = d.related(Some("rm"), Some(&m)).expect("a claim");
+        let at = |a: u64| app("select", &["lm", &lit(32, a)]);
+        let own = shadowed(&d.shadow, &[at(2), at(3)]);
+        let below = app("bvult", &[&at(2), &lit(32, 1 << 16)]);
+        assert_eq!(c, and(&[eq("rm", "lm"), eq("lm", &own), below]));
+        assert_eq!(d.related(None, Some(&m)).as_deref(), Some("false"));
+        let none = Data {
+            shadow: Vec::new(),
+            ..d
+        };
+        assert_eq!(none.related(Some("rm"), Some(&m)), None);
+    }
+}

@@ -76,6 +76,11 @@ fn the_checker_reads_run_time_stores() {
     assert_eq!(f.rets, [16; 16]);
     assert_eq!(f.params.len(), 32);
     assert_eq!(structural(&f, &l, KERNEL), [1, 1, 1, 1]);
+    // `lift` checks each goal alone (#423), after the premises: the run
+    // ends, no bound passed, no panic, not `oob`, the memory, and each
+    // variable (16 result words, every other one as it started)
+    let checks = lift(&f, &l, KERNEL).query.matches("(check-sat)").count();
+    assert_eq!(checks, 6 + l.module.vars.len(), "{checks}");
     let mut moved = l.clone();
     moved.memory.as_mut().expect("memory").memory.arrays[1].shadow = Some(33);
     let e = lift_mem::wrapper(&f, &moved, KERNEL).expect_err("refused");
@@ -127,7 +132,9 @@ fn near_misses_of_the_store_rules_are_refused_by_the_checker() {
 }
 
 /// Needs Z3 (scripts/smt/setup.sh): the kernel and every store form are
-/// certified by `lift` and `lift-mem`.
+/// certified by `lift` and `lift-mem`. The kernel's `lift`, one check per
+/// goal (#423), stays below half the attempt limit (it proved at
+/// 87,200,751 as one check, at 39,493,017 per goal); kept answers spend 0.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn store_kernels_are_certified() {
@@ -157,6 +164,7 @@ fn store_kernels_are_certified() {
                 c.claim,
                 v.outcome
             );
+            assert!(v.rlimit < 50_000_000, "{name} {:?}: {}", c.claim, v.rlimit);
         }
     }
 }

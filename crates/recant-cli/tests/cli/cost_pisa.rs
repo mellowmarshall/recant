@@ -22,7 +22,7 @@ use crate::cost::{FIXTURES, root, seeds};
 use recant_backend::worst::{self, Worst};
 use recant_backend::{Compiled, Target, compile_mem};
 use recant_cli::energy_programs::{Costed, LIFTED, examples, functions, ir, native};
-use recant_core_model::pipeline::{Core, UnFetch};
+use recant_core_model::pipeline::{Core, Outcome, UnFetch};
 use recant_core_model::timing::Timing;
 use recant_core_model::uop::Class;
 use recant_emu::isa::Instr;
@@ -156,20 +156,7 @@ impl<'a> Pisa<'a> {
     /// runs in direction `dir`. The machine it ends with, and its trap.
     fn check(&self, m: Machine, dir: RDir, t: &mut Tally) -> (Machine, Option<Trap>) {
         let own = &self.dirs[usize::from(dir == RDir::Backward)];
-        let mut core = Core::new(
-            Timing::at(10e6).expect("the 10 MHz shape"),
-            UnFetch::Carried,
-            vec![m],
-        );
-        core.run(LIMIT, |_, _| {})
-            .unwrap_or_else(|v| panic!("{}: {v}", self.c.id));
-        let e = &core.events;
-        let mut n = [0u64; KINDS];
-        n[..6].copy_from_slice(&e.passes);
-        n[6] = e.mem_accesses;
-        n[7] = e.retired;
-        n[8] = e.id_reads + e.wb_uncomputes;
-        let out = core.outcome(0);
+        let (n, out) = self.core(m);
         t.runs += 1;
         t.truncated += usize::from(out.trap().is_none());
         if let Ok(w) = own {
@@ -189,6 +176,24 @@ impl<'a> Pisa<'a> {
             }
         }
         (out.machine().clone(), out.trap())
+    }
+
+    /// Run `m` on the core: its counts of each kind, and how it ended.
+    fn core(&self, m: Machine) -> ([u64; KINDS], Outcome) {
+        let mut core = Core::new(
+            Timing::at(10e6).expect("the 10 MHz shape"),
+            UnFetch::Carried,
+            vec![m],
+        );
+        core.run(LIMIT, |_, _| {})
+            .unwrap_or_else(|v| panic!("{}: {v}", self.c.id));
+        let e = &core.events;
+        let mut n = [0u64; KINDS];
+        n[..6].copy_from_slice(&e.passes);
+        n[6] = e.mem_accesses;
+        n[7] = e.retired;
+        n[8] = e.id_reads + e.wb_uncomputes;
+        (n, core.outcome(0))
     }
 
     /// Check a run forward from `start`, backward from where it ends, and
@@ -353,4 +358,57 @@ fn tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program() {
         programs >= 85 && bounded >= 85 && t.runs >= 2040 && t.exact >= 500 && t.truncated <= 22,
         "{programs} {bounded} {t:?}"
     );
+}
+
+/// The PISA-T worst case's chain form against core runs (#424 review):
+/// `main`'s worst case of each kind in a direction is `(A − 1) · T + (M
+/// + H)` (`M` main's own code), so with `M + H` below `A − 1 = 2^32 − 1`
+/// its quotient by `A − 1` is `T` and its rest `M + H`. A run from `k =
+/// j` makes at most `j + 1` activations, so it is within `j · T + (M +
+/// H)`, forward, backward and stopped. A finished forward run of
+/// base_heavy or tail_after (the self call's path, or the base case, is
+/// the whole code of each activation) meets it in retired instructions,
+/// with its `HALT`.
+#[test]
+fn pisa_recursion_runs_are_within_the_chain_form() {
+    let a1 = (1u64 << 32) - 1;
+    let (mut runs, mut met) = (0, Vec::new());
+    for (name, starts) in [
+        ("base_heavy", &[[0, 0, 0], [3, 0, 0], [9, 0, 0]][..]),
+        ("arm_heavy", &[[3, 0, 0], [3, 0, 1], [9, 0, 0]][..]),
+        ("rec_back_heavy", &[[0, 0, 1], [3, 0, 0], [3, 0, 1]][..]),
+        ("rec_down", &[[0, 0, 0], [3, 0, 0], [9, 0, 0]][..]),
+        ("loop_rec", &[[1, 0, 0], [3, 0, 0]][..]),
+        ("tail_after", &[[0, 0, 0], [3, 0, 0], [9, 0, 0]][..]),
+    ] {
+        let c = fixture(name);
+        let p = Pisa::new(&c, 0).expect("compiles");
+        let n = c.module.vars.len();
+        for start in starts {
+            let j = u64::from(start[0]);
+            for (dir, rdir) in [(Dir::Forward, RDir::Forward), (Dir::Backward, RDir::Backward)] {
+                let w = p.dirs[usize::from(rdir == RDir::Backward)]
+                    .clone()
+                    .expect("bounded");
+                let bound: [u64; KINDS] = std::array::from_fn(|k| {
+                    assert!(w[k] % a1 < 1 << 31, "{name}: {w:?}");
+                    j * (w[k] / a1) + w[k] % a1
+                });
+                let (got, out) = p.core(p.p.load(&start[..n], dir));
+                assert!(
+                    (0..KINDS).all(|k| got[k] <= bound[k]),
+                    "{name} from {start:?} {dir:?}: {got:?} over {bound:?}"
+                );
+                runs += 1;
+                let halt = u64::from(out.trap() == Some(Trap::THalt) && dir == Dir::Forward);
+                if got[7] + halt == bound[7] {
+                    met.push((name, j, got[7] + halt));
+                }
+            }
+        }
+    }
+    eprintln!("{runs} runs within the chain form; met in retired instructions: {met:?}");
+    for name in ["base_heavy", "tail_after"] {
+        assert!(met.iter().any(|m| m.0 == name && m.1 == 9), "{name}: {met:?}");
+    }
 }

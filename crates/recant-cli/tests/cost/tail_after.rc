@@ -1,0 +1,26 @@
+// The blame of a recursive procedure whose heaviest path is its self
+// call's (#424 review): k -= 1, the call, three updates and k += 1, five
+// updates, against the base case's one. So the worst case is 5 * 2^32
+// updates, every activation through the self call's path; the base
+// case, off that run, keeps its one update, so all the figures add up to
+// 5 * 2^32 + 1, and those on the run to 5 * 2^32. (The program is the
+// #424 review's.)
+//
+// run: [3, 0] -> [3, 10] with fuel 6
+
+k a
+
+procedure r
+  if k == 0 then
+    a += 1
+  else
+    k -= 1;
+    call r;
+    a += 1;
+    a += 1;
+    a += 1;
+    k += 1
+  fi k == 0
+
+procedure main
+  call r

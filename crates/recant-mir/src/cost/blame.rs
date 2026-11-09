@@ -5,11 +5,14 @@
 //! worst_dir`): its worst run makes `A − 1` activations take the
 //! heaviest path through a self call (`T`) and the last take the heaviest
 //! path (`H`), in the direction whose worst case is larger. So each figure
-//! is the statement's events in that run: times `A − 1` on `T`'s path,
-//! plus once on `H`'s (a self call's own `control`, its callee left out),
-//! and a statement off both keeps one pass's events, as in a procedure
-//! with no self call. The figures on the two paths add up to the worst
-//! case, and a budget is refused exactly when the worst case is over it.
+//! is the statement's events in that run: its passes on `T`'s path times
+//! `A − 1`, plus its passes on `H`'s (a self call's own `control`, its
+//! callee left out). A statement in a loop on a path passes as the loop's
+//! run counts it: `n − 1` times its heaviest round's path, once its last
+//! pass's. So the figures of the statements on the two paths add up to
+//! the worst case; a statement off both keeps one pass's events, as in a
+//! procedure with no self call, and is not in that sum. A budget is
+//! refused exactly when the worst case is over it.
 
 use super::plan::{Plan, Step};
 use super::{Costs, Events, ProcId, Worst, own_events, proc, recur, statement, writes};
@@ -68,8 +71,8 @@ pub fn statements(m: &Module, costs: &Costs, p: ProcId) -> Vec<(Site, Worst)> {
 }
 
 /// For each block of a recursive `p` and each class, the passes of the
-/// block in the class's worst run (module doc; a block off it, or in a
-/// loop, 1). Empty when `p` makes no self call the rule bounds.
+/// block in the class's worst run (module doc; a block off it, 1). Empty
+/// when `p` makes no self call the rule bounds.
 fn times(m: &Module, p: ProcId, callee: &dyn Fn(usize) -> Option<Worst>) -> Vec<[u64; 6]> {
     let pr = proc(m, p);
     let Ok(own) = own_events(pr, callee) else {
@@ -99,17 +102,8 @@ fn times(m: &Module, p: ProcId, callee: &dyn Fn(usize) -> Option<Worst>) -> Vec<
             let Some((n, marks, plan)) = dirs.iter().rev().max_by_key(|d| worst(d, k)) else {
                 return on;
             };
-            let paths = [
-                (plan.heaviest_through(&own, k, marks), n - 1),
-                (plan.heaviest(&own, k), 1),
-            ];
-            for (path, times) in paths {
-                for step in path {
-                    if let Step::Block(b) = step {
-                        on[b] = on[b].saturating_add(times);
-                    }
-                }
-            }
+            plan.passes(&own, k, Some(marks), n - 1, &mut on);
+            plan.passes(&own, k, None, 1, &mut on);
             on
         })
         .collect();

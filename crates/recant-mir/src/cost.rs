@@ -152,8 +152,10 @@
 //! at least one `control`: past 2^64 − 1 (rec_twice.rc makes 2^(j + 1) −
 //! 1 from `k = j`). Its blame (`crate::cost::blame`) follows the
 //! same run: each statement's figure is its events times its passes in
-//! it, so the figures on its paths add up to the worst case, and a budget
-//! is refused exactly when the worst case is over it.
+//! it (a loop's statements as the loop's run counts them), so the figures
+//! of the statements on its two paths (`T`'s and `H`'s) add up to the
+//! worst case; a statement off both keeps one pass's events and is not in
+//! that sum. A budget is refused exactly when the worst case is over it.
 //! The rule holds for every start store, and in each direction alone:
 //! `fib` (spec/lang/examples/fibonacci.rc) is bounded forward (`n` one
 //! less at each self call, past `n == 0`), but its backward run's guard

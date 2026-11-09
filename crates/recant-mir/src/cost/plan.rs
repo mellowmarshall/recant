@@ -128,6 +128,23 @@ impl Plan {
         self.path(own, k, Some(marks)).1
     }
 
+    /// Each block's passes on the run [`Plan::path`] takes, `times` such
+    /// runs, added to `out` (one count a block): a block on it once, and
+    /// each block of a loop on it as [`Loop::passes`] counts them. So the
+    /// blocks' events times their passes add up to the run's events.
+    pub(crate) fn passes<const N: usize>(
+        &self,
+        own: &[[u64; N]],
+        k: usize,
+        marks: Option<&[bool]>,
+        times: u64,
+        out: &mut [u64],
+    ) {
+        if let Some(l) = &self.top {
+            l.credit(own, k, self.path_nodes(own, k, marks).1, times, out);
+        }
+    }
+
     /// The run with the most events of class `k`, of all runs or (with
     /// `marks`) of those that pass a block of `marks`: its events and its
     /// steps in run order (none: no such run).
@@ -137,6 +154,32 @@ impl Plan {
         k: usize,
         marks: Option<&[bool]>,
     ) -> (u64, Vec<Step>) {
+        let Some(l) = &self.top else {
+            return (0, Vec::new());
+        };
+        let w = l.weights(own);
+        let (events, nodes) = self.path_nodes(own, k, marks);
+        let steps = nodes
+            .into_iter()
+            .map(|v| match &l.nodes[v] {
+                Node::Block(b) => Step::Block(*b),
+                Node::Loop(lp) => Step::Loop {
+                    site: lp.site,
+                    events: w[v][k],
+                },
+            })
+            .collect();
+        (events, steps)
+    }
+
+    /// [`Plan::path`]'s events and its nodes of the top level, in run
+    /// order.
+    fn path_nodes<const N: usize>(
+        &self,
+        own: &[[u64; N]],
+        k: usize,
+        marks: Option<&[bool]>,
+    ) -> (u64, Vec<usize>) {
         let Some(l) = &self.top else {
             return (0, Vec::new());
         };
@@ -154,19 +197,11 @@ impl Plan {
             .filter(|s| marks.is_none() || s % 2 == 1 || marked[s / 2])
             .max_by_key(|s| into[*s]);
         let events = last.and_then(|s| into[s]).unwrap_or(0);
-        let mut path: Vec<usize> = std::iter::successors(last, |s| from[*s]).collect();
-        path.reverse();
-        let steps = path
-            .into_iter()
-            .map(|s| match &l.nodes[s / 2] {
-                Node::Block(b) => Step::Block(*b),
-                Node::Loop(lp) => Step::Loop {
-                    site: lp.site,
-                    events: w[s / 2][k],
-                },
-            })
+        let mut path: Vec<usize> = std::iter::successors(last, |s| from[*s])
+            .map(|s| s / 2)
             .collect();
-        (events, steps)
+        path.reverse();
+        (events, path)
     }
 }
 
@@ -238,9 +273,61 @@ impl Level {
         }
         (into, from)
     }
+
+    /// Add `times` passes to each block of `nodes` (a path of this
+    /// level), each loop's blocks by [`Loop::passes`].
+    fn credit<const N: usize>(
+        &self,
+        own: &[[u64; N]],
+        k: usize,
+        nodes: impl IntoIterator<Item = usize>,
+        times: u64,
+        out: &mut [u64],
+    ) {
+        for v in nodes {
+            match &self.nodes[v] {
+                Node::Block(b) => out[*b] = out[*b].saturating_add(times),
+                Node::Loop(lp) => lp.passes(own, k, times, out),
+            }
+        }
+    }
 }
 
 impl Loop {
+    /// Each block's passes in the run of class `k` that [`Loop::weight`]
+    /// counts, `times` such runs, added to `out`: for the bound of least
+    /// weight, `n − 1` times the heaviest round's path and once the last
+    /// pass's (the round's, when it may go round and is heavier).
+    fn passes<const N: usize>(&self, own: &[[u64; N]], k: usize, times: u64, out: &mut [u64]) {
+        let w = self.inside.weights(own);
+        let (into, from) = self.inside.longest(&w, k);
+        let best = |vs: &[usize]| {
+            vs.iter()
+                .copied()
+                .filter(|v| into[*v].is_some())
+                .max_by_key(|v| into[*v])
+        };
+        let (round, exit) = (best(&self.backs), best(&self.exits));
+        let at = |v: Option<usize>| v.and_then(|v| into[v]).unwrap_or(0);
+        let chosen = self
+            .bounds
+            .iter()
+            .map(|b| {
+                let last = match b.full_last && at(round) > at(exit) {
+                    true => round,
+                    false => exit,
+                };
+                let w = (b.n - 1).saturating_mul(at(round)).saturating_add(at(last));
+                (w, b.n, last)
+            })
+            .min_by_key(|x| x.0);
+        let Some((_, n, last)) = chosen else { return };
+        let path = |end: Option<usize>| std::iter::successors(end, |v| from[*v]);
+        let rounds = (n - 1).saturating_mul(times);
+        self.inside.credit(own, k, path(round), rounds, out);
+        self.inside.credit(own, k, path(last), times, out);
+    }
+
     /// The events of a whole run of the loop, for each class the least
     /// over its bounds: `n − 1` iterations, each the longest path from the
     /// top round to a return, then the last pass, the longest path from

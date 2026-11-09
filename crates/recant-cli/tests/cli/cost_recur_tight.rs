@@ -3,9 +3,11 @@
 //! heaviest activation through a self call and `H` the heaviest of all,
 //! on the #417 re-check's programs (crates/recant-cli/tests/cost/
 //! base_heavy.rc, arm_heavy.rc) and one whose directions differ
-//! (rec_back_heavy.rc). Runs meet the form exactly, a run
+//! (rec_back_heavy.rc), and the review's blame programs (loop_rec.rc,
+//! tail_after.rc). Runs meet the form exactly, a run
 //! refutes the near miss `A · T`, budgets at the worst case pass and one
-//! below are refused, the figures add up to the worst case, and the
+//! below are refused, the figures on the worst run add up to the worst
+//! case, and the
 //! PISA-T worst case (`recant_backend::worst`) has the same form.
 
 use crate::cost::root;
@@ -143,6 +145,59 @@ fn the_figures_follow_the_heavier_direction() {
         assert!(!done && n == j as usize + 1, "{j}: {n}");
         assert_eq!(e.0[0], u64::from(j) + 6, "{j}: {e:?}");
     }
+}
+
+/// The data figures of `r` of `c`, by line, and their sum.
+fn data_by_line(c: &Costed) -> (Vec<(String, u64)>, u64) {
+    let figures = statements(&c.module, &c.costs, Some(0));
+    let lines: Vec<(String, u64)> = figures
+        .iter()
+        .map(|(s, e)| (c.place(Some(0), *s), e.clone().expect("bounded").0[0]))
+        .collect();
+    let sum = lines.iter().map(|x| x.1).sum();
+    (lines, sum)
+}
+
+/// loop_rec (#424 review): a loop of five passes before each self call.
+/// The worst case is 13 · 2^32 updates; the figure of each update in the
+/// loop is its passes in the worst run, 5 · 2^32 (the loop's run counts
+/// them: four rounds and a last pass, in each of 2^32 activations), so
+/// the data figures add up to the worst case. A run from k = j makes j +
+/// 1 activations and 13 · j updates.
+#[test]
+fn a_loop_s_statements_count_their_passes() {
+    let c = fixture("loop_rec");
+    let w = c.costs.procs[0].clone().expect("bounded");
+    assert_eq!(w.0[0], 13 * A, "{w:?}");
+    let (lines, sum) = data_by_line(&c);
+    for line in ["line 19", "line 20"] {
+        let at = lines.iter().find(|x| x.0 == line).map(|x| x.1);
+        assert_eq!(at, Some(5 * A), "{line}: {lines:?}");
+    }
+    assert_eq!(sum, w.0[0], "{lines:?}");
+    for j in [1u32, 3] {
+        let (n, e, done) = run(&c, Dir::Forward, &[j, 0, 0], j + 5);
+        assert!(done && n == j as usize + 1, "{j}: {n}");
+        assert_eq!(e.0[0], 13 * u64::from(j), "{j}: {e:?}");
+    }
+}
+
+/// tail_after (#424 review): the self call's path (five updates) is the
+/// heaviest, so every activation of the worst run takes it: 5 · 2^32. The
+/// base case's update is off that run and keeps one pass, so all the data
+/// figures add up to 5 · 2^32 + 1, and those on the run (all but that
+/// one) to the worst case. A run from k = j takes 5 · j + 1 updates.
+#[test]
+fn only_the_worst_run_s_figures_add_up() {
+    let c = fixture("tail_after");
+    let w = c.costs.procs[0].clone().expect("bounded");
+    assert_eq!(w.0[0], 5 * A, "{w:?}");
+    let (lines, sum) = data_by_line(&c);
+    let base = lines.iter().find(|x| x.0 == "line 15").map(|x| x.1);
+    assert_eq!(base, Some(1), "{lines:?}");
+    assert_eq!(sum, w.0[0] + 1, "{lines:?}");
+    let (n, e, done) = run(&c, Dir::Forward, &[3, 0], 6);
+    assert!(done && n == 4 && e.0[0] == 16, "{n} {e:?}");
 }
 
 /// Where a budget is first passed follows the chain's run: the outer

@@ -207,7 +207,9 @@ mod tests {
 
     #[test]
     fn the_envelope_times_are_the_banks() {
-        // −1/ln|a| against Design::tau_cycles (2W/P) within 2%
+        // −1/ln|a| against Design::tau_cycles (2W/P) within 10%: 0.3% (the
+        // 9th) to 9% (the 1st) short, as the mode leaves out the node's own
+        // stored energy
         let d = design();
         let m = modes(&d, 1e-11, &CASES[1]);
         let nom = modes(

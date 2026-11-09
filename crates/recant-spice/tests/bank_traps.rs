@@ -11,9 +11,12 @@
 //! per run). A trap's envelope (Q 3500: about 560, 280 and 190 cycles at
 //! 2ω, 4ω and 6ω [model]) is far longer than the run, so the trapped deck
 //! starts every rail at the rail model's even steady state
-//! ([`recant_spice::bank_cosim_deck::Rail::even`]); started from the odd
-//! wave alone, the traps lowered the worst rail's 2nd harmonic only from
-//! 8.63 to 8.50 mV in 6 cycles. Run with
+//! ([`recant_spice::bank_cosim_deck::Rail::even`]). A trap's current then
+//! moves only about 1% in the run, so the trapped even content is mostly
+//! that start read back [model]; the deck checks the block's even current
+//! and the rest of the node, not the trap. (A first run from the odd wave
+//! alone read 8.50 mV on φ5 against 8.63 mV without traps; it is not
+//! stored.) Run with
 //! `cargo test --release -p recant-spice --test bank_traps -- --ignored --nocapture`.
 
 use recant_spice::asap7;
@@ -267,7 +270,7 @@ fn traps_on_the_coupled_eight_phase_deck() {
                 let et = [x[1][0], x[0][1]];
                 let l = cost::loss_per_op(kept + if name == "traps" { rs[0][1].max(0.0) } else { rs[0][0].max(0.0) } * del, del, et);
                 format!(
-                    "{dr:?}: η {:.5}–{:.5}, loss per op {:.3}–{:.3} fJ, G against #370's account ×{:.2}–{:.2}",
+                    "{dr:?}: η {:.5}–{:.5}, loss per op {:.3}–{:.3} fJ, G against #370's account with #18's controller (the controller swap is in it) ×{:.2}–{:.2}",
                     et[0],
                     et[1],
                     l[1] * 1e15,

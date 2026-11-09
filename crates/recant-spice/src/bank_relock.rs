@@ -31,9 +31,9 @@
 //!
 //! **#398: a turned step** ([`Law::turn`], [`Law::env`]; the steps:
 //! [`Law::steps`]). At the reading, each harmonic's plant answers a drive
-//! step over `M` cycles turned by some degrees (the 9th 18–29° at M = 32
-//! and 21–61° at M = 128 for #18's drifts, the envelope model
-//! [`crate::bank_relock_model`] [model]); the sign-LMS counters assume no
+//! step over `M` cycles turned by some degrees (the 9th 18.0–29.5° at
+//! M = 32 and 21–61° at M = 128 for #18's drifts, the envelope model
+//! [`crate::bank_relock_model`] [model], no error bar); the sign-LMS counters assume no
 //! turn. Each step is turned back by that phase, and sized so that it
 //! moves its harmonic by [`crate::bank_slow::Slow::step`] of its derived
 //! margin over `M` cycles of that response (the 9th's envelope time, 117
@@ -49,9 +49,11 @@
 //! 0.3–0.6 of its derived margin, not within #383's joint budget
 //! ([`JOINT`]): the sign-LMS dither is about `(1 + p)` steps. A hold
 //! schedule ([`Hold`]) acquires with the law's step and then holds with a
-//! smaller one: from cycle 3072 at a quarter of it, the loop is within the
-//! joint budget for 833–1024 of the last 1024 cycles of 6144 (12 runs),
-//! fully in 8 of them.
+//! smaller one: from cycle 3072 [I] (chosen after these runs' first locks)
+//! at a quarter of it, the loop is within the joint budget for 833–1024 of
+//! the last 1024 cycles of 6144 (12 runs), fully in 8 of them; the others
+//! leave it for up to 120 cycles in a row (the 9th's, the 7th's and the
+//! 5th's amplitude).
 
 use crate::bank::{Cx, Design};
 use crate::bank_cosim::{self as bc, Drive};
@@ -164,11 +166,15 @@ impl Law {
     }
 }
 
-/// A hold schedule (#398, item 2): after cycle `after` (the reading's
-/// change at cycle 0) every step is `scale` of the law's. The loop
-/// acquires with the law's step and holds with a smaller one: the
-/// sign-LMS dither is about `(1 + p)` steps, so the law's 0.05 of each
-/// margin cannot hold 0.15 of it.
+/// A hold schedule (#398, item 2): every update that ends cycle `after`
+/// or later (the reading's change at cycle 0) steps by `scale` of the
+/// law's. The loop acquires with the law's step and holds with a smaller
+/// one: the sign-LMS dither is about `(1 + p)` steps, so the law's 0.05 of
+/// each margin cannot hold 0.15 of it. The schedule is fixed [I]: the loop
+/// does not know when it is locked. With `after` 3072 at M = 32, the
+/// updates fall at cycles 3071 and 3103, so the first held update ends
+/// cycle 3103 (and `>` for `>=` changes no run of
+/// `tests/bank_relock_turned.rs`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hold {
     /// The last cycle at the acquiring step.
@@ -218,7 +224,7 @@ pub fn joint(d: &Design, y: &Cycle, share: f64) -> bool {
 /// from which `m` cycles in a row are in; after it, the cycles out and
 /// the last cycle out.
 pub fn held(ok: &[bool], m: usize) -> Option<(usize, usize, Option<usize>)> {
-    let first = (0..ok.len().saturating_sub(m)).find(|&n| ok[n..n + m].iter().all(|x| *x))?;
+    let first = (0..=ok.len().checked_sub(m)?).find(|&n| ok[n..n + m].iter().all(|x| *x))?;
     let out = ok[first..].iter().filter(|x| !**x).count();
     let last = (first..ok.len()).rev().find(|&n| !ok[n]);
     Some((first, out, last))
@@ -414,5 +420,8 @@ mod tests {
         assert_eq!(held(&ok, 2), Some((1, 2, Some(7))));
         assert_eq!(held(&ok, 4), None);
         assert_eq!(held(&[true; 5], 2), Some((0, 0, None)));
+        // the last start (n = len − m) counts; a run shorter than m has none
+        assert_eq!(held(&[false, true, true], 2), Some((1, 0, None)));
+        assert_eq!(held(&[true], 2), None);
     }
 }

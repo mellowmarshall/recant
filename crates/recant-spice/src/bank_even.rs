@@ -31,15 +31,17 @@
 //! - [`Knob::Balanced`]: #370's data-balanced cells (measured).
 //!
 //! **Traps on the coupled 8-phase deck** (issue #398, [`with_traps`],
-//! `tests/bank_traps.rs`; random pattern, 7 cycles, 10 MHz): with C_m
-//! 100 fF and the odd resonators trimmed again, the worst rail (φ5) carries
-//! 1.15 / 0.60 / 0.27 mV at k = 2/4/6, against 8.63 / 5.05 / 2.20 mV
-//! without traps and 1.20 / 0.63 / 0.25 mV from the rail model. A trap's
+//! `tests/bank_traps.rs`; random pattern, 7 cycles, 10 MHz). A trap's
 //! envelope (Q 3500: 557, 279 and 186 cycles at 2ω, 4ω, 6ω) is far longer
-//! than the run, so the trapped rails start at the rail model's even
-//! steady state; from the odd wave alone they reached only 8.50 mV. Over
-//! the run the 2nd harmonic moves by up to 0.90 mV, about the model's
-//! error bar (0.94 mV, #383).
+//! than the run, so each trapped rail starts at the rail model's even
+//! steady state, and a trap's current moves only about 1% in the run. The
+//! trapped rails' even content (φ5: 1.15 / 0.60 / 0.27 mV at k = 2/4/6,
+//! against 8.63 / 5.05 / 2.20 mV without traps) is therefore mostly that
+//! start read back [model]: the deck checks the block's even current and
+//! the rest of the node, not the trap (a mistuned or lower-Q trap would
+//! read about the same). Cycle by cycle the 2nd harmonic spreads by up to
+//! 0.79 mV about its mean with traps and 0.86 mV without (φ5): that part
+//! is data-borne, and a Q 3500 trap cannot follow it.
 
 use crate::bank::{Cx, Design, Load, Resonator};
 use crate::bank_cosim::{BlockCycle, Split};

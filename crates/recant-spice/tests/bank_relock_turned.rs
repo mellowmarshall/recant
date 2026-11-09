@@ -226,7 +226,8 @@ fn at_m_128_a_step_that_holds_the_trim_offset_relocks_slowly() {
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn acquire_then_hold_keeps_the_joint_budget() {
-    // the M = 32 runs, from cycle 3072 (after every first lock) at a
+    // the M = 32 runs, from cycle 3072 [I] (chosen after these runs' first
+    // locks, 2231 at most; the first held update ends cycle 3103) at a
     // quarter of the step, to 6144 cycles; the first 3072 cycles are the
     // unheld runs' own segments
     let h = Hold {

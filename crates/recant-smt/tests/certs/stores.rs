@@ -13,7 +13,7 @@
 //! not filled, a copy out of the array in place of its shadow), refuted.
 
 use crate::support::stores_ir::{
-    at, branch_ir, global_store_ir, mixed_ir, put_ir, scoped_ir, store_fn, update_ir,
+    at, branch_ir, global_store_ir, mixed_ir, poison_ir, put_ir, scoped_ir, store_fn, update_ir,
 };
 use crate::support::{arrays_ir, demangled, prove, z3};
 use recant_lift::Lifted;
@@ -125,6 +125,7 @@ fn store_kernels_are_certified() {
         ("update", update_ir()),
         ("branch", branch_ir()),
         ("scoped", scoped_ir()),
+        ("poison", poison_ir(true, false)),
     ] {
         all.push((format!("stores::{n}"), both_in(&ir, "f")));
     }
@@ -179,7 +180,10 @@ fn at_run_time(s: &Stmt, op: MemOp) -> bool {
 
 /// Needs Z3 (scripts/smt/setup.sh): the near misses of the store
 /// certificates. A store past its array (`t[(i & 7) | 8] = 0`, which only
-/// changes words past `t`) is refuted by the `oob` claim alone. Programs
+/// changes words past `t`) is refuted by the `oob` claim alone. A word
+/// after a poison store (`t[i & 7] = v +nuw u[0]`, then `t[(i >> 3) & 7] =
+/// v`, against a program whose second word is `v ^ 1` where the add
+/// wraps) is refuted: only the stored word is poison. Programs
 /// changed: each store's exchange one word off, an exchange made an MXOR
 /// (the store never lands), the shadow not filled (the stores land on the
 /// shadow's old words), and the copy out read from the array in place of
@@ -194,6 +198,15 @@ fn near_misses_of_run_time_stores_are_refuted() {
     );
     let g = llvm_ir::read(&past, "f").expect("reads");
     refuted(&lift(&g, &put, "past"), "a store past its array");
+    // LLVM poisons only the word a poison value is stored into: the
+    // program that gives the second word `v ^ 1` where the add wraps is
+    // refuted against the reading where that word is `v` on every run
+    let (_, flagged) = both_in(&poison_ir(false, true), "f");
+    let nuw = llvm_ir::read(&poison_ir(true, false), "f").expect("reads");
+    refuted(
+        &lift(&nuw, &flagged, "poison"),
+        "a word after a poison store",
+    );
     let (f, l) = both_in(&update_ir(), "f");
     let off = edited(&l, |body| {
         for s in body.iter_mut().filter(|s| at_run_time(s, MemOp::Exch)) {

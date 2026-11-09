@@ -121,6 +121,9 @@ pub fn count_lengths(lengths: &[u8; 16], counts: &mut [u16; 16]) {
 /// symbols (length 0) get code 0. The code is a number of `lengths[s]` bits
 /// to be sent most significant bit first.
 pub fn canonical_codes(lengths: &[u8]) -> Vec<u16> {
+    // a DEFLATE code length is at most 15: `count_lengths` masks it to 4
+    // bits, the leftover lengths index with it
+    debug_assert!(lengths.iter().all(|&l| l <= 15), "a code length above 15");
     let mut bl_count = [0u16; 16];
     let (chunks, rest) = lengths.as_chunks::<16>();
     for c in chunks {

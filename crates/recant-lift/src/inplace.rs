@@ -119,13 +119,8 @@ impl Walk<'_> {
         let mut next = HashMap::new();
         for (i, inst) in blk.insts.iter().enumerate() {
             if let Op::Store(..) = inst.op {
-                // its history would need a region indexed by the counter
-                // (#387): the loop is unrolled when its trip count is bound
-                return Err(self.not_in_place(
-                    b,
-                    inst.line,
-                    "a store at a run-time index in a loop".into(),
-                ));
+                // no certificate covers it yet (`crate::store`, #403)
+                return Err(crate::store::in_loop(&self.f.name, inst.line));
             }
             self.rules
                 .insert(inst.name.clone(), crate::rules::name(&inst.op));

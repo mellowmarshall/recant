@@ -35,11 +35,13 @@
 //!   copied from the shadow into its result variable, `out ^= m[s + i]`
 //!   (MXOR, [`copy`]), in place of `out ^= r`.
 //!
-//! **In a loop.** A loop that runs in place would overwrite one word per
-//! iteration, and its history would need a region indexed by the loop's
-//! counter. That is not here: such a store is refused by name in the
-//! in-place reading (`crate::inplace`), so the loop is unrolled when the
-//! lifter states its trip count, and refused otherwise.
+//! **In a loop.** A store in any loop is refused by name ([`in_loop`]).
+//! In a loop that runs in place, its history would need a region indexed
+//! by the loop's counter. An unrolled loop would lift (a fresh history
+//! word per iteration), but the lifted program keeps the unrolled loop's
+//! R-MIR loop, which the whole-run `lift` certificate does not encode, and
+//! the structural check and `lift-sim` take no store yet: so no
+//! certificate covers it (#403).
 //!
 //! The certificates read the stores apart (recant-smt `llvm_store`): the
 //! whole-run `lift` certificate proves the program, its shadow and
@@ -51,6 +53,17 @@ use crate::parse::Reader;
 use crate::walk::stmt;
 use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, Name, Stmt, StmtKind, UpdateOp};
 use recant_syntax::span::Span;
+
+/// The refusal of a store at a run-time index in a loop (the module
+/// documentation), at line `line` of `func`.
+pub(crate) fn in_loop(func: &str, line: usize) -> Error {
+    Error::Unsupported {
+        func: func.to_string(),
+        line,
+        construct: "a store at a run-time index in a loop (no certificate covers it yet, #403)"
+            .into(),
+    }
+}
 
 /// Give each written array (`written`, with lines) its shadow from data
 /// word `base` on, in array order; refuse one that a constant index

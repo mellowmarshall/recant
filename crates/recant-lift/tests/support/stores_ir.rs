@@ -73,3 +73,22 @@ pub fn scoped_ir() -> String {
             "store i32 %y, ptr %p, align 4, !alias.scope !3",
         )
 }
+
+/// `t[i & 7] = v + u[0]` (`add nuw` with `nuw`, so poison when it wraps),
+/// then `t[(i >> 3) & 7] = v`, or with `flag` the second store `v ^ 1`
+/// where the add wraps: LLVM poisons only the first word, so the second
+/// word is `v` on every run (the review's near miss of a poison flag for
+/// the whole memory).
+pub fn poison_ir(nuw: bool, flag: bool) -> String {
+    let add = if nuw { "add nuw" } else { "add" };
+    let second = match flag {
+        true => {
+            "  %c = icmp ult i32 %a, %v\n  %z = zext i1 %c to i32\n  %x = xor i32 %v, %z\n  store i32 %x, ptr %r, align 4\n"
+        }
+        false => "  store i32 %v, ptr %r, align 4\n",
+    };
+    store_fn(&format!(
+        "  %w = load i32, ptr %u, align 4\n  %a = {add} i32 %v, %w\n{}  store i32 %a, ptr %p, align 4\n  %h = lshr i32 %i, 3\n  %n = and i32 %h, 7\n  %j = zext nneg i32 %n to i64\n  %r = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %j\n{second}  ret void\n",
+        at(7, "[4 x i8]")
+    ))
+}

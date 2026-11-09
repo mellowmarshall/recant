@@ -204,8 +204,12 @@ pub fn solved(query: &str) -> Result<Answer, String> {
 /// The claims that keep the long limit [`solver::LONG_RLIMIT`] in place
 /// of the fail-fast [`solver::ATTEMPT_RLIMIT`] (#160): each one proves, but
 /// in neither form within the short limit, so that limit alone would make
-/// it undecided, a weaker claim. By certificate name and claim, with why.
-/// With the cache warm they cost nothing.
+/// it undecided, a weaker claim. One entry is there for headroom instead:
+/// `arrays::huffman::count_lengths`'s `lift` proves within the short limit
+/// (rlimit 87,201,007, the same on two empty-cache runs), but at 87 % of
+/// it, so a small change of its query could pass the limit (#403 looks for
+/// a cheaper encoding). By certificate name and claim, with why. With the
+/// cache warm they cost nothing.
 pub const LONG: &[(&str, Claim, &str)] = &[
     (
         "lifted kernels::ops_signed",

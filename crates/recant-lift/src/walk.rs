@@ -311,6 +311,11 @@ impl<'f> Walk<'f> {
                 self.rules
                     .insert(inst.name.clone(), crate::rules::name(&inst.op));
                 if let Op::Store(a, k, x, v) = &inst.op {
+                    if self.iterations.contains_key(&blk.label) {
+                        // an unrolled loop's copy: no certificate covers
+                        // it yet (`crate::store`, #403)
+                        return Err(crate::store::in_loop(&self.f.name, inst.line));
+                    }
                     let n = out.len();
                     out.extend(self.store((*a, *k), (x, v), &inst.name)?);
                     self.at.place_all(&mut out[n..], inst.line);

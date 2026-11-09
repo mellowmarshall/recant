@@ -53,7 +53,21 @@ pub struct Reading {
 }
 
 /// Encode `f`, declaring its parameters as `<prefix>0`, `<prefix>1`, ...
+/// With a run-time store, its own memory carries no poison
+/// (`crate::llvm_store`).
 pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmError> {
+    reading(s, f, prefix, false)
+}
+
+/// Encode `f` as [`encode`] does, with the poison of each word of its own
+/// memory (`crate::llvm_store`, #443): the whole-run reading of the `lift`
+/// certificate. The same text as [`encode`]'s without a run-time store.
+pub fn encode_poison(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmError> {
+    reading(s, f, prefix, true)
+}
+
+/// [`encode`], its own memory with each word's poison when `poison`.
+fn reading(s: &mut Script, f: &Func, prefix: &str, poison: bool) -> Result<Reading, LlvmError> {
     let mut env: HashMap<String, V> = HashMap::new();
     let mut pre = Vec::new();
     let mut params = Vec::new();
@@ -75,16 +89,28 @@ pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmErr
             f.name, f.blocks[b].label
         )));
     }
-    let w = walk(s, f, "", (0, env, None), &BTreeSet::new())?;
+    let first = match f.memory.as_ref().filter(|m| poison && m.written()) {
+        Some(m) => Some(store::initial(m, &env, true)?),
+        None => None,
+    };
+    let w = walk(s, f, "", (0, env, first), &BTreeSet::new())?;
     pre.extend(w.pre);
     let (mut rets, mut ret_poison) = (Vec::new(), Vec::new());
+    // the result words are the returned words, then every stored word;
+    // a `range` on the return makes only the returned value poison, never
+    // a word in memory (#443's review)
+    let stored = f
+        .memory
+        .as_ref()
+        .map_or(0, |m| m.words.iter().filter(|w| w.stored).count());
+    let returned = f.rets.len() - stored;
     for (j, rw) in f.rets.iter().enumerate() {
         let (mut bits, mut poison) = (lit(*rw, 0), "true".to_string());
         for (g, v, _) in w.rets.iter().rev() {
             bits = ite(g, &v[j].bits, &bits);
             poison = ite(g, &v[j].poison, &poison);
         }
-        if let Some(r) = f.ret_range {
+        if let Some(r) = f.ret_range.filter(|_| j < returned) {
             poison = or(&[poison, not(&within(&bits, *rw, r))]);
         }
         rets.push(s.define("ret", Sort::Bv(*rw), &bits));
@@ -265,7 +291,7 @@ pub(crate) fn walk(
         let mut mem = match written {
             Some(m) if b == start => match first.take() {
                 Some(at) => Some(at),
-                None => Some(store::initial(m, &env)?),
+                None => Some(store::initial(m, &env, false)?),
             },
             Some(_) => {
                 let ins: Vec<(String, Mem)> = edges

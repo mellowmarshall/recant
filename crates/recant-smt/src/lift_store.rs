@@ -377,7 +377,10 @@ pub fn store_lemma(f: &Func, i: &Ins) -> Result<Certificate, String> {
     // the reading's store, and LLVM's poison word by word
     let mm2 = crate::llvm_store::store(
         s,
-        &Mem { bits: "mm".into() },
+        &Mem {
+            bits: "mm".into(),
+            poison: None,
+        },
         (*base, &t.idx, *from),
         &t.val,
     );
@@ -470,7 +473,16 @@ pub fn load_lemma(f: &Func, i: &Ins) -> Result<Certificate, String> {
     s.assert_named("bound", &bounded(&x, *from, *len));
     let premises = s.clone();
     let got = app("select", &["lm", &addr]);
-    let v = crate::llvm_store::load(&Mem { bits: "mm".into() }, *base, &x, *from, i.width);
+    let v = crate::llvm_store::load(
+        &Mem {
+            bits: "mm".into(),
+            poison: None,
+        },
+        *base,
+        &x,
+        *from,
+        i.width,
+    );
     let exact = app("=>", &[&not("q"), &eq(&got, &zext(32 - i.width, &v.bits))]);
     let claim = app(
         "=>",

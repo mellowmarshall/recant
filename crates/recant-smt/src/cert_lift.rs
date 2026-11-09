@@ -144,7 +144,7 @@ pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, L
         claim(io.contract)
     ));
     let tables = crate::llvm_mem::declare(&mut s, f);
-    let llvm = llvm_walk::encode(&mut s, f, "p").map_err(|e| match e {
+    let llvm = llvm_walk::encode_poison(&mut s, f, "p").map_err(|e| match e {
         LlvmError::Loop(m) => LiftError::Loop(m),
         LlvmError::Unreachable(m) | LlvmError::Refused(m) => LiftError::Refused(m),
     })?;

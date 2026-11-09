@@ -30,19 +30,30 @@
 //! array, which the lift certificate claims (its `oob` covers the stores
 //! as the loads), never assumes.
 //!
-//! **Poison.** The memory carries none: a word stored from a poison
-//! value reads as that value's bits, and a load of it is poison only when
-//! its index is. LLVM would let such a word be any value, so the claim
-//! asks more than LLVM does (the word must equal the bits), never less: a
-//! program it proves is right on every run LLVM defines. It refutes some
-//! right programs that store poison, which the kernels never do. A single
-//! flag for the whole memory, set once any poison value is stored, would
-//! waive every later word, words LLVM defines among them, so a wrong
-//! program could prove. Poison word by word (a second array beside `M`)
-//! would waive exactly LLVM's words; it is left to #51, because it cost
-//! the kernel's `lift` more than the attempt limit (rlimit 125,348,239,
-//! measured on #387's one check, before `lift` checked each goal alone).
-//! The structural check (`crate::lift_store`) tracks poison word by word.
+//! **Poison, word by word (#443).** In the whole-run reading
+//! ([`crate::llvm_walk::encode_poison`], the `lift` certificate's), `M`
+//! has a second array beside its words: the poison of each word
+//! ([`Mem::poison`], a `Bool` per address). At the entry no word is
+//! poison (every word parameter is `noundef`). A store sets the poison of
+//! its one word to its value's poison, and so clears it where the value is
+//! defined; a load is poison when its index is or when its word is; a
+//! result word is poison when its word is, and the claim waives it there,
+//! as for any poison result. So the reading waives exactly the words LLVM
+//! leaves poison: a single flag for the whole memory, set once any poison
+//! value is stored, would waive every later word, words LLVM defines among
+//! them, so a wrong program could prove (#412's review). #412 measured the
+//! array at rlimit 125,348,239 for the kernel's `lift` as one check; with
+//! one check per goal (#423) the cost is in `crates/recant-smt/README.md`.
+//!
+//! Elsewhere (`lift-sim`'s memory at a cut, `crate::sim_lift_mem`, and a
+//! lemma that states its own poison, `crate::lift_rmw`) the memory carries
+//! none: a word stored from a poison value reads as that value's bits, and
+//! a load of it is poison only when its index is. LLVM would let such a
+//! word be any value, so that claim asks more than LLVM does (the word
+//! must equal the bits), never less: a program it proves is right on
+//! every run LLVM defines. It refutes some right programs that store
+//! poison, which the kernels never do. The structural check
+//! (`crate::lift_store`) tracks poison word by word.
 //!
 //! **The layout** (`crate::lift_mem` checks the lifter's): each written
 //! array has a shadow of its words after all the arrays, in array order,
@@ -54,7 +65,7 @@
 use crate::llvm_bv::{V, operand, value};
 use crate::llvm_ir::{Arg, Func};
 use crate::llvm_mem::{Array, DATA, Memory};
-use crate::smtlib::{Script, Sort, app, ite, lit, zext};
+use crate::smtlib::{Script, Sort, app, ite, lit, or, zext};
 use std::collections::HashMap;
 
 /// The function's own memory on one path: an SMT array of words (the
@@ -63,7 +74,14 @@ use std::collections::HashMap;
 pub(crate) struct Mem {
     /// Its words.
     pub(crate) bits: String,
+    /// The poison of each word ([`Sort::Flags`]), in the whole-run
+    /// reading; `None` where the memory carries none (the module
+    /// documentation).
+    pub(crate) poison: Option<String>,
 }
+
+/// No word poison: the poison of the memory at the entry.
+const DEFINED: &str = "((as const (Array (_ BitVec 32) Bool)) false)";
 
 /// Give each written array (`written`) its shadow, from data word `base`
 /// on, in array order; refuse one that a constant index (`fixed`) also
@@ -125,8 +143,9 @@ fn returned(m: &Memory, n: usize) -> usize {
 }
 
 /// The memory at the entry: [`DATA`] with each word of each written array
-/// its parameter (in `env`, named `<array>@<byte>`), zero-extended.
-pub(crate) fn initial(m: &Memory, env: &HashMap<String, V>) -> Result<Mem, String> {
+/// its parameter (in `env`, named `<array>@<byte>`), zero-extended; with
+/// `poison`, no word poison.
+pub(crate) fn initial(m: &Memory, env: &HashMap<String, V>, poison: bool) -> Result<Mem, String> {
     let mut term = DATA.to_string();
     for w in m
         .words
@@ -139,7 +158,10 @@ pub(crate) fn initial(m: &Memory, env: &HashMap<String, V>) -> Result<Mem, Strin
         let addr = lit(32, u64::from(shadowed(m, w)));
         term = app("store", &[&term, &addr, &zext(32 - a.width, &p.bits)]);
     }
-    Ok(Mem { bits: term })
+    Ok(Mem {
+        bits: term,
+        poison: poison.then(|| DEFINED.to_string()),
+    })
 }
 
 /// The address of word `w` of a written array in the function's own
@@ -157,14 +179,20 @@ pub(crate) fn address(base: u32, x: &V, from: u32) -> String {
 }
 
 /// A run-time load of width `w` of a written array from `m`: the low `w`
-/// bits of the word, poison with the index (the module documentation).
+/// bits of the word, poison with the index or with the word (the module
+/// documentation).
 pub(crate) fn load(m: &Mem, base: u32, x: &V, from: u32, w: u32) -> V {
-    let word = app("select", &[&m.bits, &address(base, x, from)]);
+    let at = address(base, x, from);
+    let word = app("select", &[&m.bits, &at]);
     let bits = match w {
         32 => word,
         w => format!("((_ extract {} 0) {word})", w - 1),
     };
-    value(&bits, &x.poison, w)
+    let poison = match &m.poison {
+        Some(p) => or(&[x.poison.clone(), app("select", &[p, &at])]),
+        None => x.poison.clone(),
+    };
+    value(&bits, &poison, w)
 }
 
 /// The memory after a run-time store of `v` at index `x`.
@@ -172,7 +200,12 @@ pub(crate) fn store(s: &mut Script, m: &Mem, (base, x, from): (u32, &V, u32), v:
     let at = address(base, x, from);
     let word = zext(32 - v.w, &v.bits);
     let bits = s.define("lm", Sort::Mem, &app("store", &[&m.bits, &at, &word]));
-    Mem { bits }
+    // the word's poison is the value's, set or cleared
+    let poison = m
+        .poison
+        .as_ref()
+        .map(|p| s.define("lp", Sort::Flags, &app("store", &[p, &at, &v.poison])));
+    Mem { bits, poison }
 }
 
 /// The memory where edges join: each edge's guard and its memory, the
@@ -180,11 +213,18 @@ pub(crate) fn store(s: &mut Script, m: &Mem, (base, x, from): (u32, &V, u32), v:
 pub(crate) fn join(s: &mut Script, ins: &[(String, Mem)]) -> Result<Mem, String> {
     let ((_, last), rest) = ins.split_last().ok_or("a block that no edge enters")?;
     let mut bits = last.bits.clone();
+    let mut poison = last.poison.clone();
     for (g, m) in rest {
         bits = ite(g, &m.bits, &bits);
+        poison = match (&m.poison, poison) {
+            (Some(p), Some(q)) => Some(ite(g, p, &q)),
+            (None, None) => None,
+            _ => return Err("memories with and without poison join".into()),
+        };
     }
     Ok(Mem {
         bits: s.define("lm", Sort::Mem, &bits),
+        poison: poison.map(|p| s.define("lp", Sort::Flags, &p)),
     })
 }
 

@@ -25,6 +25,10 @@ pub enum Sort {
     /// A data memory: `(Array (_ BitVec 32) (_ BitVec 32))`, word `i` at
     /// index `i`. A script that uses it is in `QF_ABV` ([`Script`]).
     Mem,
+    /// A flag for each word of a data memory: `(Array (_ BitVec 32)
+    /// Bool)` (the poison of each word, `crate::llvm_store`). `QF_ABV`
+    /// too.
+    Flags,
 }
 
 impl Sort {
@@ -33,6 +37,7 @@ impl Sort {
             Sort::Bool => "Bool".to_string(),
             Sort::Bv(w) => format!("(_ BitVec {w})"),
             Sort::Mem => "(Array (_ BitVec 32) (_ BitVec 32))".to_string(),
+            Sort::Flags => "(Array (_ BitVec 32) Bool)".to_string(),
         }
     }
 }
@@ -86,9 +91,10 @@ impl Script {
     }
 
     /// A script that uses a data memory is in `QF_ABV`: its logic line is
-    /// changed the first time a [`Sort::Mem`] is declared or defined.
+    /// changed the first time a [`Sort::Mem`] or [`Sort::Flags`] is
+    /// declared or defined.
     fn arrays(&mut self, sort: Sort) {
-        if sort == Sort::Mem && self.text.starts_with(EXACT_LOGIC) {
+        if matches!(sort, Sort::Mem | Sort::Flags) && self.text.starts_with(EXACT_LOGIC) {
             self.text.replace_range(..EXACT_LOGIC.len(), ARRAY_LOGIC);
         }
     }

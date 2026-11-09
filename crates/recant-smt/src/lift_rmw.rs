@@ -275,7 +275,10 @@ pub fn lemma(f: &Func, (b, k): (usize, usize), steps: Steps) -> Result<Certifica
     let premises = s.clone();
     // LLVM: the load (poison with its index or its word), the add, the
     // store, and LLVM's poison word by word
-    let mm = Mem { bits: "mm".into() };
+    let mm = Mem {
+        bits: "mm".into(),
+        poison: None,
+    };
     let ld = crate::llvm_store::load(&mm, *base, &iv, *from, w);
     let ld = llvm_bv::value(&ld.bits, &or(&[iv.poison.clone(), "qx".into()]), w);
     let mut env = HashMap::from([(r.load.name.clone().unwrap_or_default(), ld)]);

@@ -17,7 +17,8 @@
 
 use crate::bank::{C_REF, Cx, Design, ORDER};
 use crate::bank_cosim::Drive;
-use crate::bank_relock::{Hold, Law};
+use crate::bank_relock::Law;
+use crate::bank_settle::{Schedule, Stepper};
 use crate::bank_slow::{Acc, STROBES, Slow, State, strobe};
 use crate::bank_slow_run::{Case, Cycle, split};
 use std::f64::consts::PI;
@@ -110,7 +111,7 @@ pub fn run(
     d: &Design,
     tau: f64,
     c: &Case,
-    (s, law, hold): (&Slow, &Law, Option<&Hold>),
+    (s, law, hold): (&Slow, &Law, &Schedule),
     (cycles, seed): (usize, u64),
 ) -> Vec<Cycle> {
     let m = modes(d, tau, c);
@@ -119,6 +120,7 @@ pub fn run(
     let mut st = State::new(&start);
     let mut drive = start;
     let mut acc = Acc::default();
+    let mut sched = Stepper::new(*hold);
     // on the target: each tuned branch at the target node's current
     let plant = d.shifted(c.drift_ppm);
     let mut i: Vec<Cx> = m
@@ -162,7 +164,7 @@ pub fn run(
             s.count(d, &mut acc, n, j, dec);
         }
         if (n + 1) % s.m == 0 {
-            drive = s.update_by(&mut st, &acc, &Hold::at(hold, n, &steps));
+            drive = s.update_by(&mut st, &acc, &sched.at(n, &acc, &steps));
             acc = Acc::default();
         }
         out.push(Cycle { v, band, strobed });
@@ -240,7 +242,7 @@ mod tests {
         let d = design();
         let c = CASES[2];
         let lock = |s: &Slow, law: &Law| {
-            let cy = run(&d, 1e-11, &c, (s, law, None), (4096, 0));
+            let cy = run(&d, 1e-11, &c, (s, law, &Schedule::None), (4096, 0));
             let ok: Vec<bool> = cy.iter().map(|y| locked(&d, y, true)).collect();
             held(&ok, s.m)
         };
@@ -263,5 +265,50 @@ mod tests {
         };
         let (f, out, _) = lock(&s, &new).expect("a first lock");
         assert!(f < 3000 && out == 0, "{f} {out}");
+    }
+
+    #[test]
+    fn in_the_model_the_state_driven_hold_starts_after_the_lock() {
+        // −286 ppm, reading 25% low, seed 0, 6144 cycles at M = 32 (the
+        // turned law): the hold's first update comes after the first lock
+        // of the derived margins, and the last 1024 cycles are within the
+        // joint budget for more cycles than with no hold (ngspice:
+        // tests/bank_relock_turned.rs)
+        use crate::bank_relock::{JOINT, READING_ERROR, held, joint};
+        use crate::bank_settle::SETTLE;
+        use crate::bank_slow::SLOW;
+        use crate::bank_slow_run::locked;
+        let d = design();
+        let c = CASES[2];
+        let law = Law {
+            scaled: true,
+            ff: Some(-READING_ERROR),
+            turn: true,
+            env: true,
+        };
+        let s = Slow {
+            step: 0.05,
+            p: 1.5,
+            ..SLOW
+        };
+        let go = |h: &Schedule| run(&d, 1e-11, &c, (&s, &law, h), (6144, 0));
+        let free = go(&Schedule::None);
+        let hold = go(&Schedule::State(SETTLE));
+        let ok: Vec<bool> = free.iter().map(|y| locked(&d, y, true)).collect();
+        let (first, _, _) = held(&ok, s.m).expect("a first lock");
+        // the hold's first update: where the two runs part
+        let part = free
+            .iter()
+            .zip(&hold)
+            .position(|(a, b)| a != b)
+            .expect("the hold starts");
+        assert!(part > first, "{part} {first}");
+        let n = |c: &[Cycle]| {
+            c[c.len() - 1024..]
+                .iter()
+                .filter(|y| joint(&d, y, JOINT))
+                .count()
+        };
+        assert!(n(&hold) > n(&free) + 200, "{} {}", n(&hold), n(&free));
     }
 }

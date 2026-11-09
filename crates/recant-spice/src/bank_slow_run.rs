@@ -23,7 +23,8 @@ use crate::bank::{C_REF, Cx, Design, Load, ORDER};
 use crate::bank_cosim::{self as bc, Drive, Split, theta};
 use crate::bank_cosim_deck::{self as deck, Rail};
 use crate::bank_cosim_wire as wire;
-use crate::bank_relock::{Hold, Law};
+use crate::bank_relock::Law;
+use crate::bank_settle::{Schedule, Stepper};
 use crate::bank_slow::{Acc, STROBES, Slow, State, strobe};
 use crate::clocks::Timing;
 use crate::deck::Tools;
@@ -91,6 +92,9 @@ pub struct Looped {
     pub cycles: Vec<Cycle>,
     /// The drive of each interval (the first: the nominal plant's).
     pub drives: Vec<Drive>,
+    /// The first update's end cycle with every step held (a state-driven
+    /// hold, [`crate::bank_settle`]).
+    pub held: Option<usize>,
 }
 
 /// The nominal rail's split: #18's R–C at `C_REF` with stage time `tau`.
@@ -315,15 +319,16 @@ pub fn run(
     (cycles, seed): (usize, u64),
     dir: &Path,
 ) -> Result<Looped, String> {
-    run_held(p, c, (s, law, None), (cycles, seed), dir)
+    run_held(p, c, (s, law, &Schedule::None), (cycles, seed), dir)
 }
 
-/// [`run`] with a hold schedule ([`crate::bank_relock::Hold`]): the same
-/// segments as [`run`] up to the hold's cycle.
+/// [`run`] with a hold schedule ([`crate::bank_relock::Hold`],
+/// [`crate::bank_settle::Settle`]): the same segments as [`run`] up to the
+/// first held update.
 pub fn run_held(
     p: &Plant,
     c: &Case,
-    (s, law, hold): (&Slow, &Law, Option<&Hold>),
+    (s, law, hold): (&Slow, &Law, &Schedule),
     (cycles, seed): (usize, u64),
     dir: &Path,
 ) -> Result<Looped, String> {
@@ -338,6 +343,7 @@ pub fn run_held(
     let mut drive = start.clone();
     let mut drives = vec![start];
     let mut acc = Acc::default();
+    let mut sched = Stepper::new(*hold);
     let mut state: Option<Vec<(String, f64)>> = None;
     let mut all = Vec::new();
     for first in (0..cycles).step_by(SEGMENT) {
@@ -349,7 +355,7 @@ pub fn run_held(
                 s.count(d, &mut acc, n, j, dec);
             }
             if (n + 1) % s.m == 0 {
-                drive = s.update_by(&mut st, &acc, &Hold::at(hold, n, &deltas));
+                drive = s.update_by(&mut st, &acc, &sched.at(n, &acc, &deltas));
                 drives.push(drive.clone());
                 acc = Acc::default();
             }
@@ -360,6 +366,7 @@ pub fn run_held(
     Ok(Looped {
         cycles: all,
         drives,
+        held: sched.held,
     })
 }
 

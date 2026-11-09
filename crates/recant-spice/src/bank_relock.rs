@@ -54,6 +54,14 @@
 //! the last 1024 cycles of 6144 (12 runs), fully in 8 of them; the others
 //! leave it for up to 120 cycles in a row (the 9th's, the 7th's and the
 //! 5th's amplitude).
+//!
+//! **#426: M = 32 is the pick.** At M = 128, no law of the turned law
+//! with a state-driven hold ([`crate::bank_settle`]; acquiring steps
+//! 0.1–0.4, 148 laws) relocks every drift run in 4096 cycles in the
+//! envelope model [model]: the best leaves 13 of 30 runs never locked
+//! (`tests/bank_relock_sweep.rs`). M = 128 would save only 1.9–3.8 fJ
+//! per phase per cycle [I]. The fixed hold above is replaced by one that
+//! starts from the counters' own signs ([`crate::bank_settle::SETTLE`]).
 
 use crate::bank::{Cx, Design};
 use crate::bank_cosim::{self as bc, Drive};

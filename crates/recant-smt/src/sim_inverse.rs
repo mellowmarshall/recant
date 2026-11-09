@@ -67,6 +67,9 @@ pub(crate) struct Inverse {
     /// For each block of the inverse: the body end of the code's block it
     /// mirrors; for its `begin` block, the code's end.
     pub(crate) starts: Vec<u32>,
+    /// For each block of the inverse, each body statement's code `[start,
+    /// end)` in the inverse's order (`None` for a call).
+    pub(crate) own: Vec<Vec<Option<(u32, u32)>>>,
 }
 
 /// The inverse of every code of `rel` (of `p`), with its blocks' body
@@ -78,12 +81,15 @@ pub(crate) fn inverses(p: &Compiled, rel: &Relation) -> Result<Vec<Inverse>, Bac
         let t = code.target;
         let proc = recant_mir::invert::proc(&code.proc);
         let n = proc.blocks.len();
-        let mut starts = Vec::new();
+        let (mut starts, mut own) = (Vec::new(), Vec::new());
         for (i, b) in proc.blocks.iter().enumerate() {
             let k = n - 1 - i;
+            let (mut stmts, end) = body(p, t, (&code.proc.blocks[k], k), &calls)?;
+            stmts.reverse();
+            own.push(stmts);
             starts.push(match &b.head {
                 Link::Ends(_) => code.exit,
-                _ => body_end(p, t, (&code.proc.blocks[k], k), &calls)?,
+                _ => end,
             });
         }
         let end = code.entry.and_then(|_| code.begin_start());
@@ -94,41 +100,50 @@ pub(crate) fn inverses(p: &Compiled, rel: &Relation) -> Result<Vec<Inverse>, Bac
                 t.prefix()
             )));
         }
-        out.push(Inverse { proc, starts });
+        out.push(Inverse { proc, starts, own });
     }
     Ok(out)
 }
 
-/// The body end of block `k` (`b`) of code `t` (module doc).
-fn body_end(
+/// Each body statement's code `[start, end)` of block `k` (`b`) of code
+/// `t` (`None` for a call), and the block's body end (module doc).
+type Body = (Vec<Option<(u32, u32)>>, u32);
+
+fn body(
     p: &Compiled,
     t: Target,
     (b, k): (&Block, usize),
     calls: &HashMap<u32, u32>,
-) -> Result<u32, BackendError> {
+) -> Result<Body, BackendError> {
     let label = |l: String| {
         let at = p.program.labels.get(&l).copied();
         at.ok_or_else(|| BackendError::Mismatch(format!("no asm label `{l}`")))
     };
-    if let Ok(at) = label(t.step(k, At::Tail)) {
-        return Ok(at);
-    }
-    let mut pc = label(t.body(k))?;
+    let (mut pc, mut stmts) = (label(t.body(k))?, Vec::new());
     for (j, i) in b.body.iter().enumerate() {
-        let none = |what: &str| BackendError::Mismatch(format!("{}: no {what}", t.step(k, At::Stmt(j))));
-        pc = match i {
-            Instr::Call { .. } => *calls.get(&pc).ok_or_else(|| none("call code"))?,
+        let none = |what: &str| {
+            BackendError::Mismatch(format!("{}: no {what}", t.step(k, At::Stmt(j))))
+        };
+        let at = (t, k, At::Stmt(j));
+        match i {
+            Instr::Call { .. } => {
+                pc = *calls.get(&pc).ok_or_else(|| none("call code"))?;
+                stmts.push(None);
+            }
             _ => {
-                let s = p.steps.iter().find(|s| (s.target, s.block, s.at) == (t, k, At::Stmt(j)));
+                let s = p.steps.iter().find(|s| (s.target, s.block, s.at) == at);
                 let mut n = 0;
                 for x in &s.ok_or_else(|| none("step"))?.insts {
                     n += crate::backend_rules::words(x).map_err(BackendError::Mismatch)?.len();
                 }
-                label(t.step(k, At::Stmt(j)))? + n as u32
+                let start = label(t.step(k, At::Stmt(j)))?;
+                pc = start + n as u32;
+                stmts.push(Some((start, pc)));
             }
-        };
+        }
     }
-    Ok(pc)
+    let end = label(t.step(k, At::Tail)).unwrap_or(pc);
+    Ok((stmts, end))
 }
 
 /// What a segment of block `k` of a code runs, in the query's mode.
@@ -195,7 +210,7 @@ pub(crate) fn sides<'r>(
                 .filter(|s| (from..starts[k]).contains(s))
                 .collect();
             sites.reverse();
-            (sites, code.stmts[kk].iter().rev().map(span).collect())
+            (sites, inverse[ci].own[k].clone())
         }
         _ => {
             let at = starts[k];

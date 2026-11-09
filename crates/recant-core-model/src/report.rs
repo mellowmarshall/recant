@@ -165,6 +165,20 @@ impl Workload<'_> {
         self.barrel(b, per_instr, k)
     }
 
+    /// #413's rows at `p` and `eta`: the core figure with the second lane
+    /// priced the first lane's way ([`Ledger::core_lane2`]), as run
+    /// (clocked, all N), idle stopped and with a full barrel. Single issue:
+    /// the core figure's.
+    pub fn rows_lane2(&self, b: &Baseline, p: &Prices, eta: f64) -> [Row; 3] {
+        let row = |h| {
+            let l = Ledger::of(self.events, &self.bits, p, eta, Gating::Clocked, h);
+            self.figures(b, l.core_lane2())
+        };
+        let k = self.events.per_slot();
+        let barrel = Ledger::full_barrel_lane2(&self.bits, p, eta, k);
+        [row(Hold::All), row(Hold::Stopped), self.barrel(b, barrel, k)]
+    }
+
     /// M per run at `p` and `eta`: as run (clocked, all N), idle stopped
     /// and with a full barrel, the core figure.
     pub fn current(&self, b: &Baseline, p: &Prices, eta: f64) -> [Pair; 3] {
@@ -524,6 +538,33 @@ pub fn markdown(w: &Workload, b: &Baseline, prices: &[Prices]) -> String {
         s += &pick(w, b, p);
     }
     s
+}
+
+/// The pairing rate ρ* at which dual issue pays (#404) [I]: a lone
+/// thread's cycles fall to 1 − ρ/2 of single issue's at pairing rate ρ, so
+/// it pays above ρ* = 2·(1 − e₁/e₂), e the core energy per cycle of `one`
+/// (single issue, e₁) and `two` (dual, e₂), each end with the same end.
+/// Above 1 dual issue never pays, even with every instruction paired.
+pub fn pays_at(one: &Row, two: &Row) -> Pair {
+    let rho = |e1: f64, e2: f64| 2.0 * (1.0 - e1 / e2);
+    (
+        rho(one.per_cycle.0, two.per_cycle.0),
+        rho(one.per_cycle.1, two.per_cycle.1),
+    )
+}
+
+/// #404's verdict on a run from its core energy dual over single at every
+/// pick, η and configuration (each a range): `costs energy` when every
+/// range is above 1, `saves energy` when every range is below 1, else
+/// `breaks even` (some range reaches 1).
+pub fn dual_verdict(ratios: &[Pair]) -> &'static str {
+    let lo = |x: &Pair| x.0.min(x.1);
+    let hi = |x: &Pair| x.0.max(x.1);
+    match () {
+        _ if ratios.iter().all(|x| lo(x) > 1.0) => "costs energy",
+        _ if ratios.iter().all(|x| hi(x) < 1.0) => "saves energy",
+        _ => "breaks even",
+    }
 }
 
 /// What a dual-issue run's figures assume beyond [`assumptions`]: each

@@ -566,15 +566,25 @@ impl Lines {
 
     /// What the lines add to the core: every block, less #404's proxy.
     pub fn added(&self) -> (f64, f64) {
-        let parts = [
-            self.id,
-            self.pc_add,
-            self.rf_ports,
-            self.control,
-            self.lane2,
-        ];
-        let sum = parts.iter().fold((0.0, 0.0), |a, x| (a.0 + x.0, a.1 + x.1));
-        (sum.0 - self.lane2_proxy.0, sum.1 - self.lane2_proxy.1)
+        let (a, b) = (self.lane1(), self.lane2_added());
+        (a.0 + b.0, a.1 + b.1)
+    }
+
+    /// The first lane's front end: ID, the PC add, the ports and their
+    /// reads (both lanes' operands), the control.
+    pub fn lane1(&self) -> (f64, f64) {
+        let parts = [self.id, self.pc_add, self.rf_ports, self.control];
+        parts.iter().fold((0.0, 0.0), |a, x| (a.0 + x.0, a.1 + x.1))
+    }
+
+    /// What pricing the second lane the first lane's way (#413) adds to
+    /// the core figure: its front end, less #404's proxy (0 for single
+    /// issue). The same line in the restated core and in #413's figure.
+    pub fn lane2_added(&self) -> (f64, f64) {
+        (
+            self.lane2.0 - self.lane2_proxy.0,
+            self.lane2.1 - self.lane2_proxy.1,
+        )
     }
 
     /// The front end of one clocked cycle of a core of `bits` with no

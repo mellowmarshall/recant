@@ -26,22 +26,30 @@
 //!   bits, so the claim asked more than LLVM.
 //! - **At a loop's top**, both runs start from one memory ([`Data::top`]):
 //!   `DATA` with each word of each written array's shadow a free word,
-//!   below `2^w` for an array of width `w` below 32. `M`'s poison is a free
-//!   flag for each shadow word, and no other word is poison.
+//!   below `2^w` for an array of width `w` below 32, and no word of `M`
+//!   poison.
 //! - **At each arrival at a loop's top**, the segment claims
 //!   ([`Data::related`]) that the R-MIR memory is `M` outside the shadows,
 //!   that each shadow word is `M`'s where `M`'s is not poison, that each
 //!   shadow word of a narrow array is below `2^w`, and that `M` is `DATA`
 //!   outside the shadows with no word poison there. Each arrival's state
-//!   is then a top's with the free words the R-MIR words and the free
-//!   flags `M`'s, but for the bits of `M`'s poison words: the induction
-//!   over the cuts is the solver's, not an argument here, save for those
-//!   bits. They change no run LLVM allows: a poison word's load is poison
-//!   whatever its bits, and so is every value made from it, which LLVM
-//!   lets be any value; the one value the reading makes from poison bits,
-//!   `freeze`, may be any value in LLVM too. So the segment from the top,
-//!   which gives `M` the R-MIR words there, reads a run LLVM allows from
-//!   the arrival's state.
+//!   is then a top's with the free words the R-MIR words, but for `M`'s
+//!   poison words: the top has each of them defined, equal to the R-MIR
+//!   word. The induction over the cuts is the solver's, not an argument
+//!   here, save for those words. A defined word refines a poison one:
+//!   every run LLVM allows from the top's state is one it allows from the
+//!   arrival's (from a poison word, LLVM allows the runs from any one
+//!   value of it, and more). So the segment from the top proves a
+//!   stronger obligation than the arrival's state asks, never a weaker
+//!   one: R-MIR's run from there is right for a run LLVM allows.
+//!
+//!   The top's poison is not free (#459's review): with a free flag, the
+//!   segment must hold where a shadow word is poison though no store
+//!   wrote poison there, and a load of it then gives a poison index, which
+//!   the `oob` claim refutes. That refuted a right program that main
+//!   proved (`stores_sim_poison`'s `a loaded index after a loop`). So a
+//!   poison word waives the claim at the arrival it reaches and at `C`'s
+//!   end, not in a segment after a loop's top.
 //!
 //!   The parts of `M` alone (`M` is `DATA` outside the shadows, no poison
 //!   there) cannot refute a program alone (#432): no lifted statement
@@ -74,7 +82,7 @@ use std::collections::HashMap;
 pub(crate) const LOADS_CLAIM: &str = " With a run-time load, every segment and block reads one data memory, any memory whose constant tables hold their words (the pre_table_ premises): an R-MIR segment does not stop at all (no SMem: every address below msize), the lifted program exchanges no word with it (so it holds the same memory at every cut), and no LLVM run reaches a run-time load whose index is poison or not below its array's length (not oob).";
 
 /// The claim's added part for a function with a run-time store.
-pub(crate) const STORES_CLAIM: &str = " With a run-time store, every segment and block runs on the data memory, any memory whose constant tables hold their words (the pre_table_ premises), and the LLVM run on its own memory M (the data memory with each written array's words in its shadow, a store's word its value's bits) and M's poison of each word (a store's word poison with its value): an R-MIR segment does not stop at all (no SMem: every address below msize), and no LLVM run reaches a run-time load or store whose index is poison or not below its array's length (not oob). At C's begin the R-MIR memory is the data memory and M has each shadow word its parameter, no word poison; at the top of every loop both are one memory, the data memory with each shadow word any word (below 2^w for an array of width w), and each shadow word of M any poison, no other word poison; where a run reaches a loop's top, the R-MIR memory is M outside the shadows, each shadow word M's unless M's is poison, each below 2^w for an array of width w, and M is the data memory with its own shadow words, no other word poison. At C's end, a result word M leaves poison is waived.";
+pub(crate) const STORES_CLAIM: &str = " With a run-time store, every segment and block runs on the data memory, any memory whose constant tables hold their words (the pre_table_ premises), and the LLVM run on its own memory M (the data memory with each written array's words in its shadow, a store's word its value's bits) and M's poison of each word (a store's word poison with its value): an R-MIR segment does not stop at all (no SMem: every address below msize), and no LLVM run reaches a run-time load or store whose index is poison or not below its array's length (not oob). At C's begin the R-MIR memory is the data memory and M has each shadow word its parameter, no word poison; at the top of every loop both are one memory, the data memory with each shadow word any word (below 2^w for an array of width w), no word of M poison; where a run reaches a loop's top, the R-MIR memory is M outside the shadows, each shadow word M's unless M's is poison, each below 2^w for an array of width w, and M is the data memory with its own shadow words, no other word poison. At C's end, a result word M leaves poison is waived.";
 
 /// The data memory of a lifted function ([`data`]).
 #[derive(Clone, Debug)]
@@ -170,11 +178,10 @@ impl Data {
         }
     }
 
-    /// The memory at a loop's top, its words named `<tag>s<i>` and the
-    /// poison of each `<tag>z<i>` (added to `inputs`): the R-MIR memory,
-    /// the reading's `M` (the same words, each shadow word's poison
-    /// free), and what is assumed of the free words. Without a run-time
-    /// store, `DATA` as at the begin.
+    /// The memory at a loop's top, its words named `<tag>s<i>` (added to
+    /// `inputs`): the R-MIR memory, the reading's `M` (the same words, no
+    /// word poison: the module documentation), and what is assumed of the
+    /// free words. Without a run-time store, `DATA` as at the begin.
     pub(crate) fn top(
         &self,
         s: &mut Script,
@@ -192,14 +199,7 @@ impl Data {
             assumed.extend(below(&x, *w));
             words.push(x);
         }
-        let mut flags = Vec::new();
-        for i in 0..self.shadow.len() {
-            let z = s.declare(&format!("{tag}z{i}"), Sort::Bool);
-            inputs.push(z.clone());
-            flags.push(z);
-        }
         let term = s.define("tm", Sort::Mem, &shadowed(DATA, &self.shadow, &words));
-        let poison = shadowed(DEFINED, &self.shadow, &flags);
         let r = Mem {
             array: term.clone(),
             size: self.mem.size.clone(),
@@ -208,7 +208,7 @@ impl Data {
             r,
             Some(llvm_store::Mem {
                 bits: term,
-                poison: Some(s.define("tp", Sort::Flags, &poison)),
+                poison: Some(s.define("tp", Sort::Flags, DEFINED)),
             }),
             assumed,
         )

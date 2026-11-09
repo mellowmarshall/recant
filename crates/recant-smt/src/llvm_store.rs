@@ -47,7 +47,8 @@
 //!
 //! `lift-sim`'s memory at each cut (`crate::sim_lift_mem`) has the same
 //! poison array since #459: its begin is [`initial`] with no word poison,
-//! a loop's top has a free flag for each shadow word, and the claims at an
+//! a loop's top has no word poison (a defined word refines a poison one),
+//! and the claims at an
 //! arrival and at the end waive the words LLVM leaves poison. The lemma
 //! of a read-modify-write (`crate::lift_rmw`) states its own poison, and
 //! the bound of the unrolled loops (`crate::llvm_walk::encode`) claims no

@@ -410,7 +410,7 @@ impl Query<'_> {
         // the memory both runs start from: at the begin, R-MIR's is the
         // data memory and the reading's its own initial one, no word
         // poison (`Data::begin`); at a loop's top, with a run-time store,
-        // one free memory and free poison flags (`Data::top`)
+        // one free memory, no word poison (`Data::top`)
         let (rmem, lmem) = match (&self.mem, top) {
             (Some(d), Some(_)) => {
                 let (r, m, below) = d.top(s, &tag, &mut self.inputs);

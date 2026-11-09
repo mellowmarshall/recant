@@ -23,10 +23,16 @@
 //!   the store before the loop, and back before that store's mirror: the
 //!   memory at the loop's entry is the reading's in every shadow word, but
 //!   not outside, which only the claim's first part sees.
-//! - **At a back edge** the top's poison flags are free, so its claim
-//!   waives no word unless the segment made it poison itself (no store
-//!   runs in a loop): `stores_sim.rs`'s near miss of an exchange on each
-//!   pass but the last stays refuted.
+//! - **At a back edge** the top has no word poison, so its claim waives
+//!   no word unless the segment made it poison itself (no store runs in a
+//!   loop): `stores_sim.rs`'s near miss of an exchange on each pass but
+//!   the last stays refuted.
+//! - **No poison at a loop's top** (#459's review): `t[i & 7] = v`, a loop
+//!   of `i` passes, then `t[j] = u[t[j] & 7]` with `j = (i >> 3) & 7`
+//!   ([`loaded_index_ir`]), against its own lifted program. No store
+//!   writes poison, so it must prove, as on main: with a free poison flag
+//!   for each shadow word at the top, the loaded index is poison where a
+//!   flag is set, and the `oob` claim refuted it.
 
 use crate::stores::{at_run_time, both_in, edited};
 use crate::stores_poison::{V, poison_arm, poison_tail_ir};
@@ -46,6 +52,16 @@ fn looped_poison_ir(nuw: bool) -> String {
     let add = if nuw { "add nuw" } else { "add" };
     store_fn(&format!(
         "  %w = load i32, ptr %u, align 4\n  %a = {add} i32 %v, %w\n{}  %c = icmp ult i32 %a, %v\n  %z = zext i1 %c to i32\n  %x = xor i32 %a, 0\n  store i32 %x, ptr %p, align 4\n  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %l ]\n  %n1 = add i32 %n, 1\n  %e = icmp eq i32 %n1, %i\n  br i1 %e, label %done, label %l\ndone:\n  ret void\n",
+        at(7, "[4 x i8]")
+    ))
+}
+
+/// `t[i & 7] = v`, a loop of `i` passes that touches no memory, then
+/// `t[j] = u[t[j] & 7]` for `j = (i >> 3) & 7`: an index loaded from a
+/// written word after a loop (#459's review).
+fn loaded_index_ir() -> String {
+    store_fn(&format!(
+        "{}  store i32 %v, ptr %p, align 4\n  br label %l\nl:\n  %n0 = phi i32 [ 0, %start ], [ %n1, %l ]\n  %n1 = add i32 %n0, 1\n  %ee = icmp eq i32 %n1, %i\n  br i1 %ee, label %done, label %l\ndone:\n  %h2 = lshr i32 %i, 3\n  %n2 = and i32 %h2, 7\n  %j2 = zext nneg i32 %n2 to i64\n  %r2 = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %j2\n  %o = load i32, ptr %r2, align 4\n  %g = and i32 %o, 7\n  %gj = zext nneg i32 %g to i64\n  %q = getelementptr inbounds nuw [4 x i8], ptr %u, i64 %gj\n  %y = load i32, ptr %q, align 4\n  store i32 %y, ptr %r2, align 4\n  ret void\n",
         at(7, "[4 x i8]")
     ))
 }
@@ -141,6 +157,7 @@ fn cases() -> Vec<(&'static str, Func, Lifted, bool)> {
     );
     let other = "  %o = load i32, ptr %r, align 4\n  %x = xor i32 %o, %z\n  store i32 %x, ptr %r, align 4\n";
     let (f, l) = both_in(&looped_ir(false), "f");
+    let loaded = both_in(&loaded_index_ir(), "f");
     vec![
         (
             "waived at the end",
@@ -174,28 +191,26 @@ fn cases() -> Vec<(&'static str, Func, Lifted, bool)> {
             false,
         ),
         ("a word outside the shadows", f, outside_shadow(&l), false),
+        ("a loaded index after a loop", loaded.0, loaded.1, true),
     ]
 }
 
-/// The loop's segment from its top starts from a poison of the memory with
-/// a free flag for each shadow word, and every case reads (no solver).
+/// The loop's segment from its top starts from a memory with no word
+/// poison (the module documentation), and every case reads (no solver).
 #[test]
 fn lift_sim_poison_cases_read() {
     for (what, f, l, _) in cases() {
         let c = sim(&f, &l, what);
         let tops = l.headers.len();
-        // the top's poison: no word poison but each shadow word's free
-        // flag, the last one stored last
-        let n = f.memory.as_ref().map_or(0, |m| m.msize) - 8;
-        let flags = format!("(_ bv{} 32) h0_z7))", n + 7);
+        // the top's poison: no word poison, and no free flag
         let top = c.query.lines().find(|t| t.starts_with("(define-fun tp"));
         assert_eq!(top.is_some(), tops > 0, "{what}");
         if let Some(t) = top {
-            assert!(
-                t.contains("((as const (Array (_ BitVec 32) Bool)) false)") && t.ends_with(&flags),
-                "{what}: {t}"
-            );
+            let defined =
+                "() (Array (_ BitVec 32) Bool) ((as const (Array (_ BitVec 32) Bool)) false))";
+            assert!(t.ends_with(defined), "{what}: {t}");
         }
+        assert!(!c.query.contains("h0_z"), "{what}");
         assert!(
             c.query
                 .contains("At C's end, a result word M leaves poison is waived."),

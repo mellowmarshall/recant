@@ -790,22 +790,24 @@ ends, is outside it. This agrees with the interpreter:
     i]` (MXOR; `lift_split` takes them as the copy) are the end's words.
     **Poison word by word (#459):** `M` has the poison of each word, as
     the whole-run reading's (#443): no word poison at `C`'s begin
-    (`Data::begin`), and at a loop's top a free poison flag for each
-    shadow word, no other word poison (the R-MIR memory and `M`'s words
+    (`Data::begin`), nor at a loop's top (the R-MIR memory and `M`'s words
     stay one term). Where a run reaches a loop's top, the claim is word
     by word: the R-MIR memory is `M` outside the shadows, each shadow
     word is `M`'s unless `M`'s is poison, each narrow one below `2^w`,
     and `M` is `data` outside the shadows with no word poison there. At
-    `C`'s end a result word `M` leaves poison is waived. The induction
-    over the cuts holds but for the bits of `M`'s poison words, which the
-    top takes from the R-MIR words: no run LLVM allows depends on them (a
-    load of a poison word is poison, and `freeze` may give any value).
-    So `lift-sim` waives exactly the words LLVM leaves poison where `C`'s
-    begin or a segment made them poison; at a back edge it waives
-    nothing more, because the top's flags are free and no store runs in
-    a loop. Before, a stored poison value read as its bits, which asked
-    more than LLVM. The kernel's `lift-sim` (no loop) goes from rlimit
-    18,696,173 to 20,821,489 (+11.4 %). Near misses (`tests/certs/stores_sim_poison.rs`):
+    `C`'s end a result word `M` leaves poison is waived. A word poison at
+    an arrival is defined at the top, equal to the R-MIR word: a defined
+    word refines a poison one (LLVM allows, from a poison word, the runs
+    from any one value of it), so the segment from the top proves a
+    stronger obligation. A free poison flag at the top would be weaker
+    for no right program and refutes one: a load of a free-poison word
+    gives a poison index, which the `oob` claim refutes, though no store
+    wrote poison (#459's review; `a loaded index after a loop`, proved on
+    main and with the defined top). So `lift-sim` waives exactly the
+    words LLVM leaves poison at the arrival or the end they reach. Before,
+    a stored poison value read as its bits, which asked more than LLVM.
+    The kernel's `lift-sim` (no loop) goes from rlimit 18,696,173 to
+    20,821,489 (+11.4 %). Near misses (`tests/certs/stores_sim_poison.rs`):
     #443's four cases at the end (the waived word proves, main refuted
     it; three are refuted); a poison word changed before a loop proves
     (main refuted it), and the same word changed where it is defined is
@@ -813,7 +815,8 @@ ends, is outside it. This agrees with the interpreter:
     shadows changed before a loop is refuted by the claim's first part
     alone; `stores_sim.rs`'s back-edge near miss stays refuted, by the
     back edge's word claim alone. Mutants of each part are caught (the
-    parts of `M` alone and the narrow bound by the unit test).
+    parts of `M` alone, which no program refutes alone, and the narrow
+    bound by the unit test).
     The mirror runs each block from a free memory (`sim_invert`'s machine
     mode, `EXCH` included), with each pair of mirrored blocks cut after
     each store at a run-time address (`lift_split::pieces`: the block cut

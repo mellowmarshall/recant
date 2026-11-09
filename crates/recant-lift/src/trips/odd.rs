@@ -8,8 +8,8 @@
 //!   `p - 1` of `x`'s start, so the loop leaves at the start's lowest set
 //!   bit: at most `w` passes, if the start is not 0. From 0 it never
 //!   leaves (the R-MIR loop runs 2^32 passes). When the start is below
-//!   `2^m` (`bits`, #455), the lowest set bit is below `m`: at most `m`
-//!   passes.
+//!   `2^m` (`bits`, #455, #463), the lowest set bit is below `m`: at most
+//!   `m` passes.
 //! - **Two words** (`bb6`). Phis `x` and `y`, shifted alike, and the
 //!   condition is `icmp eq (and (or x', y'), 1), 0` on their next values:
 //!   pass `p` tests bit `p` of `s = x₀ | y₀`. The path's facts must give
@@ -183,11 +183,12 @@ pub(super) fn count(
         };
         let phi = w.phi.to_string();
         // the start is below 2^m: at most m passes (`bits`)
-        let m = super::bits::bits(f, w.start, w.width).m.clamp(1, w.width);
+        let (m, sums) = super::bits::bits(f, w.start, w.width);
         let form = Form::Odd {
             phi,
             nonzero: why,
-            bits: m,
+            bits: m.clamp(1, w.width),
+            sums,
         };
         return Ok(found(u64::from(m), form));
     }

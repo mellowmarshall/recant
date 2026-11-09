@@ -22,7 +22,7 @@ mod suite;
 
 use recant_lift::Lifted;
 use recant_lift::relation::Header;
-use recant_lift::trips::{Count, Form, restate};
+use recant_lift::trips::{Count, Form, Sum, restate};
 use recant_mir::cost::{Events, infer, under};
 use recant_mir::interp::{Ran, State, Stop, run_seen};
 use recant_mir::ir::Dir;
@@ -30,20 +30,36 @@ use recant_mir::ir::Dir;
 const GCD: &str = "suite::arith::gcd";
 
 /// `gcd`'s `main` under the contract: energy.lock's column.
-const UNDER: Events = Events([4135, 0, 1027, 0, 0, 3793]);
+const UNDER: Events = Events([3235, 0, 1027, 0, 0, 2893]);
 
 fn lifted() -> Lifted {
     recant_lift::lift(suite::ir(), GCD).expect("gcd lifts")
 }
 
-/// The count of copy `bb11~k` (#455, `trips/bits.rs`): its start is below
-/// `2^32` up to the third copy, and from there each two copies take a
-/// bit off it. The words of copy `k` are the lesser word `u` and the odd
-/// word that copy `k - 1` leaves; the difference of two odd words is
-/// even, so the next copy leaves it a bit shorter, and `u` is the lesser
-/// of the last pair.
+/// The count of copy `bb11~k` (#463, `trips/bits.rs`): its start is the
+/// difference of the two odd words `u` and `v` that copy `k - 1` leaves,
+/// and `u + v` at least halves from each copy to the next: below `2^33`
+/// after `bb11~0`, so below `2^(34 - k)` after `bb11~(k - 1)`. The
+/// difference is below the sum, so the copy passes at most `34 - k`
+/// times, and at most 32, its width.
 fn copy(k: u32) -> u64 {
-    u64::from(if k <= 2 { 32 } else { 32 - (k - 1) / 2 })
+    u64::from(32.min(34 - k))
+}
+
+/// The facts the count of `bb11~k` rests on (#463): where `bb11~j` has
+/// left, `u + v < 2^(33 - j)` with `u` and `v` odd, for `j = 0 … k - 1`.
+/// None while the count is the width (`k <= 2`).
+fn sums(k: u32) -> Vec<Sum> {
+    let fact = |j: u32| Sum {
+        a: format!("u.sroa.0.2.ph~{j}"),
+        b: format!("v.sroa.0.1~{j}"),
+        at: format!("bb13~{j}"),
+        s: 33 - j,
+    };
+    match k {
+        0..=2 => Vec::new(),
+        _ => (0..k).map(fact).collect(),
+    }
 }
 
 /// `bb6`: `u` and `v` shifted until `u | v` is odd, from `%0` (not 0) and
@@ -51,7 +67,7 @@ fn copy(k: u32) -> u64 {
 /// from `%0` or `bb6`'s `u`: 32. Each copy `bb11~k`: `v` shifted until
 /// odd, from `bb8`'s `v` (`k = 0`) or the last copy's difference, not 0
 /// by the branch `%15~(k-1)`, and below `2^n` for the count `n` of
-/// [`copy`].
+/// [`copy`], by the facts of [`sums`].
 #[test]
 fn the_lifter_states_gcds_counts_and_why_each_word_is_not_0() {
     let l = lifted();
@@ -81,6 +97,7 @@ fn the_lifter_states_gcds_counts_and_why_each_word_is_not_0() {
             "`%u.sroa.0.0.lcssa` (a phi of {not0} and `%6` (`%u.sroa.0.027` shifted in `%bb6`, from {not0}))"
         ),
         bits: 32,
+        sums: Vec::new(),
     };
     assert_eq!(
         (t[1].block.as_str(), &t[1].passes),
@@ -93,6 +110,7 @@ fn the_lifter_states_gcds_counts_and_why_each_word_is_not_0() {
             "`%v.sroa.0.1.ph~0` (a phi of `%v.sroa.0.0.lcssa` (a phi of {not1} and `%7` (`%v.sroa.0.026` shifted in `%bb6`, from {not1})))"
         ),
         bits: 32,
+        sums: Vec::new(),
     };
     assert_eq!(t[2].passes, count(32, "12~0", first));
     for (k, t) in (1..).zip(&t[3..]) {
@@ -105,6 +123,7 @@ fn the_lifter_states_gcds_counts_and_why_each_word_is_not_0() {
                 k - 1
             ),
             bits: u32::try_from(n).expect("a bit length"),
+            sums: sums(k),
         };
         assert_eq!(t.block, format!("bb11~{k}"));
         assert_eq!(t.passes, count(n, &format!("12~{k}"), form), "bb11~{k}");
@@ -206,25 +225,30 @@ fn copies_with(old: &str, new: &str) -> Vec<Result<u64, String>> {
         .collect()
 }
 
-/// Each rule of `trips/bits.rs` needs its shape (#455's review): `gcd`'s
-/// real IR with one instruction changed, so the shape does not hold,
-/// gives every copy of `bb11` the count of its width, 32. Each change is
-/// a near miss of one rule:
+/// Each rule of `trips/bits.rs` needs its shape (#455's review, #463):
+/// `gcd`'s real IR with one instruction changed, so the shape does not
+/// hold, gives every copy of `bb11` the count of its width, 32. Each
+/// change is a near miss of one rule:
 /// - `%14` subtracts the greater word from the lesser one: it wraps to
 ///   `2^32 - |a - b|`, no small word;
 /// - the `umin` reads `bb8`'s word `%u.sroa.0.1` in place of `u`: its
-///   pair is not the `umax`'s, so the rule does not read the difference
-///   (here it does not wrap, since the two share `%v.sroa.0.1`; no word
-///   of `gcd` with fewer bits can stand in a pair that shares none);
-/// - `u` takes the greater word (`%spec.select`, a `umax`): it does not
-///   lose bits;
-/// - `u` starts from the input `%0`, not the odd word `bb8` leaves: the
-///   lesser word and the difference have no known parity, so no copy
-///   leaves a bit.
+///   pair is not the `umax`'s, so the rule does not read the difference;
+/// - `u` takes the greater word (`%spec.select`, a `umax`): no rule
+///   gives a `umax`'s parity, and the sum does not halve (`u + v` keeps
+///   the greater word);
+/// - `u` takes `v`'s odd word (`%v.sroa.0.1`): `u` is odd, but it is not
+///   the `umin` that the next start subtracts, so the sum need not halve
+///   (a run of that program passes `bb11~22` 15 times, past `34 - 22 =
+///   12`);
+/// - `u` starts from the input `%0`, not the odd word `bb8` leaves: `u`
+///   and each later `umin` have no known parity, so no fact holds (with
+///   `u` even, the difference is odd, the loop does not shift it, and the
+///   sum does not halve: a run of that program passes `bb11~26` 15 times,
+///   past the `34 - 26 = 8` of the facts with no parity).
 #[test]
 fn a_start_whose_bits_rule_does_not_hold_reads_its_width() {
     let width = vec![Ok(32); 33];
-    let near = [
+    let near: [(&str, &str); 5] = [
         (
             "sub i32 %spec.select, %spec.select22",
             "sub i32 %spec.select22, %spec.select",
@@ -238,44 +262,94 @@ fn a_start_whose_bits_rule_does_not_hold_reads_its_width() {
             "phi i32 [ %spec.select, %bb13 ]",
         ),
         ("[ %u.sroa.0.1, %bb8 ]", "[ %0, %bb8 ]"),
+        (
+            "phi i32 [ %spec.select22, %bb13 ]",
+            "phi i32 [ %v.sroa.0.1, %bb13 ]",
+        ),
     ];
     for (old, new) in near {
         assert_eq!(copies_with(old, new), width, "`{old}` to `{new}`");
     }
+    // runs of two near misses past the facts' counts
+    for (k, args, copy, n) in [
+        (3, [0x1338_6680, 0xea5e_04e3], 26, 15),
+        (4, [0x8913_2b29, 0xca98_e9db], 22, 15),
+    ] {
+        let (old, new) = near[k];
+        let text = edit::edited(suite::ir(), "5arith3gcd(", old, new);
+        let l = recant_lift::lift(&text, GCD).expect("the near miss lifts");
+        let ran = passes::passes(&l, &args).expect("the run ends");
+        let at = &ran[copy + 2];
+        assert_eq!((at.0.as_str(), at.1), (format!("bb11~{copy}").as_str(), n));
+        assert!(n > 34 - copy as u64, "{at:?}");
+    }
 }
 
-/// From `bb11~4` on, the counts of [`copy`] are sound, not tight (#455):
-/// the most passes a run is known to give `bb11~4`, `bb11~5` and
-/// `bb11~6` (found by a search back from each copy's words, on the IR's
-/// steps) are 30, 29 and 28, against counts 31, 30 and 30. A tighter
-/// count needs a fact of two words together (their sum, not each one's
-/// bit length). On these runs and on every pair of 4 edge words, no copy
-/// passes more than its count.
+/// A real input for each copy `bb11~k`, `k = 3 … 31`, that passes it
+/// `34 - k` times, its count (#463): each copy before it passes 2 times
+/// from `bb11~1` on, so `u + v` halves exactly at each copy, and the
+/// difference at `bb11~k` is `2^(33 - k)`. Found by a search back from
+/// the copy's words, on the native `gcd`. No run enters `bb11~32`: there
+/// `u + v` is below 4, so `u = v = 1`, and the difference is 0.
+const TIGHT: [[u32; 2]; 29] = [
+    [0x8000_0005, 0x8000_0003],
+    [0xc000_000b, 0x4000_0005],
+    [0xa000_0015, 0x6000_000b],
+    [0xb000_002b, 0x5000_0015],
+    [0xa800_0055, 0x5800_002b],
+    [0xac00_00ab, 0x5400_0055],
+    [0xaa00_0155, 0x5600_00ab],
+    [0xab00_02ab, 0x5500_0155],
+    [0xaa80_0555, 0x5580_02ab],
+    [0xaac0_0aab, 0x5540_0555],
+    [0xaaa0_1555, 0x5560_0aab],
+    [0xaab0_2aab, 0x5550_1555],
+    [0xaaa8_5555, 0x5558_2aab],
+    [0xaaac_aaab, 0x5554_5555],
+    [0xaaab_5555, 0x5556_aaab],
+    [0xaaad_aaab, 0x5556_5555],
+    [0xaaaf_d555, 0x5558_2aab],
+    [0xaab5_6aab, 0x555a_9555],
+    [0xaabf_f555, 0x5560_0aab],
+    [0xaad5_5aab, 0x556a_a555],
+    [0xaaff_fd55, 0x5580_02ab],
+    [0xab55_56ab, 0x55aa_a955],
+    [0xabff_ff55, 0x5600_00ab],
+    [0xad55_55ab, 0x56aa_aa55],
+    [0xafff_ffd5, 0x5800_002b],
+    [0xb555_556b, 0x5aaa_aa95],
+    [0xbfff_fff5, 0x6000_000b],
+    [0xd555_555b, 0x6aaa_aaa5],
+    [0xffff_fffd, 0x8000_0003],
+];
+
+/// Each copy `bb11~3` … `bb11~31` passes its count `34 - k` on a real
+/// run ([`TIGHT`]), so each count is tight, and the run refutes the
+/// count one less (#463: Z3 leaves those near misses unknown at the
+/// attempt limit). On these runs and on every pair of 4 edge words, no
+/// copy passes more than its count.
 #[test]
-fn runs_pass_each_later_copy_at_most_its_count() {
+fn runs_pass_each_later_copy_its_count() {
     let l = lifted();
     // the count the lifter states for `bb11~k`
     let stated: Vec<u64> = (l.trips[2..].iter())
         .map(|t| t.passes.as_ref().expect("a count").n)
         .collect();
-    for (args, k, n) in [
-        ([0x6000_0005, 0xa000_000b], 4, 30),
-        ([0x5000_000b, 0xb000_0015], 5, 29),
-        ([0x5800_0015, 0xa800_002b], 6, 28),
-    ] {
-        let ran = passes::passes(&l, &args).expect("the run ends");
-        let at = &ran[k + 2];
-        assert_eq!((at.0.as_str(), at.1), (format!("bb11~{k}").as_str(), n));
-        assert!(n < stated[k], "bb11~{k}: {n} of {}", stated[k]);
-    }
     let edge = [1, 0x5555_5555, 0x8000_0001, u32::MAX];
-    for u in &edge {
-        for v in &edge {
-            let ran = passes::passes(&l, &[*u, *v]).expect("the run ends");
-            for (k, n) in stated.iter().enumerate() {
-                assert!(ran[k + 2].1 <= *n, "bb11~{k} on {u:x}, {v:x}");
-            }
+    let pairs = edge.iter().flat_map(|u| edge.iter().map(|v| [*u, *v]));
+    let tight = (3..).zip(TIGHT).map(|(k, args)| (Some(k), args));
+    for (at, args) in tight.chain(pairs.map(|args| (None, args))) {
+        let ran = passes::passes(&l, &args).expect("the run ends");
+        if let Some(k) = at {
+            let n = 34 - k as u64;
+            let copy = format!("bb11~{k}");
+            assert_eq!((ran[k + 2].0.as_str(), ran[k + 2].1), (copy.as_str(), n));
+            assert_eq!(stated[k], n, "bb11~{k}");
         }
+        for (k, n) in stated.iter().enumerate() {
+            assert!(ran[k + 2].1 <= *n, "bb11~{k} on {args:x?}");
+        }
+        assert_eq!(ran[34].1, 0, "bb11~32 on {args:x?}");
     }
 }
 

@@ -9,6 +9,8 @@
 //! under the contract (energy.lock's column), which the runs meet. Z3
 //! proves the counts (crates/recant-smt/tests/certs/lift_trips.rs).
 
+#[path = "support/edit.rs"]
+mod edit;
 #[path = "support/ir.rs"]
 #[allow(dead_code)] // ir.rs serves the kernels' tests too
 mod ir;
@@ -155,10 +157,11 @@ fn a_loop_whose_word_may_be_0_or_odd_at_the_start_states_no_count() {
 }
 
 /// Runs on real inputs pass each loop's first copies exactly their
-/// counts, `bb11~3` too (31, #455: the count 30 one less is refuted by
-/// this run; Z3 leaves that near miss unknown at the attempt limit). One run passes 93 in-place loop tops in all (the IR model's,
-/// #447), and one passes 95 (the most found, #447's review: a 3,000-start
-/// hill-climb found no more), each loop as many times as the review saw.
+/// counts, `bb11~3` too (31, #455: this run refutes the count 30 one
+/// less; Z3 leaves that near miss unknown at the attempt limit). One run
+/// passes 93 in-place loop tops in all (the IR model's, #447), and one
+/// passes 95 (the most found, #447's review: a 3,000-start hill-climb
+/// found no more), each loop as many times as the review saw.
 #[test]
 fn runs_pass_the_first_loops_their_counts_and_one_passes_95() {
     let l = lifted();
@@ -190,6 +193,55 @@ fn runs_pass_the_first_loops_their_counts_and_one_passes_95() {
     want.push(0);
     assert_eq!(each, want, "{ran:?}");
     assert_eq!(each.iter().sum::<u64>(), 95);
+}
+
+/// The counts `gcd` states for `bb11~0` … `bb11~32` when the one line of
+/// its IR that holds `old` has `new` in its place.
+fn copies_with(old: &str, new: &str) -> Vec<Result<u64, String>> {
+    let text = edit::edited(suite::ir(), "5arith3gcd(", old, new);
+    let l = recant_lift::lift(&text, GCD).expect("the near miss lifts");
+    assert_eq!(l.trips.len(), 35, "bb6, bb8 and 33 copies of bb11");
+    (l.trips[2..].iter())
+        .map(|t| t.passes.as_ref().map(|c| c.n).map_err(Clone::clone))
+        .collect()
+}
+
+/// Each rule of `trips/bits.rs` needs its shape (#455's review): `gcd`'s
+/// real IR with one instruction changed, so the shape does not hold,
+/// gives every copy of `bb11` the count of its width, 32. Each change is
+/// a near miss of one rule:
+/// - `%14` subtracts the greater word from the lesser one: it wraps to
+///   `2^32 - |a - b|`, no small word;
+/// - the `umin` reads `bb8`'s word `%u.sroa.0.1` in place of `u`: its
+///   pair is not the `umax`'s, so the rule does not read the difference
+///   (here it does not wrap, since the two share `%v.sroa.0.1`; no word
+///   of `gcd` with fewer bits can stand in a pair that shares none);
+/// - `u` takes the greater word (`%spec.select`, a `umax`): it does not
+///   lose bits;
+/// - `u` starts from the input `%0`, not the odd word `bb8` leaves: the
+///   lesser word and the difference have no known parity, so no copy
+///   leaves a bit.
+#[test]
+fn a_start_whose_bits_rule_does_not_hold_reads_its_width() {
+    let width = vec![Ok(32); 33];
+    let near = [
+        (
+            "sub i32 %spec.select, %spec.select22",
+            "sub i32 %spec.select22, %spec.select",
+        ),
+        (
+            "@llvm.umin.i32(i32 %u.sroa.0.2.ph, i32 %v.sroa.0.1)",
+            "@llvm.umin.i32(i32 %u.sroa.0.1, i32 %v.sroa.0.1)",
+        ),
+        (
+            "phi i32 [ %spec.select22, %bb13 ]",
+            "phi i32 [ %spec.select, %bb13 ]",
+        ),
+        ("[ %u.sroa.0.1, %bb8 ]", "[ %0, %bb8 ]"),
+    ];
+    for (old, new) in near {
+        assert_eq!(copies_with(old, new), width, "`{old}` to `{new}`");
+    }
 }
 
 /// From `bb11~4` on, the counts of [`copy`] are sound, not tight (#455):

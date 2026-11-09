@@ -37,11 +37,11 @@
 //! bound one too small (the `lshr` bound without its `+ 1`) fails on a
 //! run. The check `K <= 8` has no real loop at its boundary: LLVM's guard
 //! before a loop unrolled by 8 is `n <u 8` (`n <u 16` before `n >> 1`),
-//! so `K` is 8 on every lifted copy, and a check widened to 9 changes no
-//! count a lifted program states. Its guard is the opt-in Z3 certificate
-//! (recant-smt's `lift_trips`): a count of 7 for a loop whose `x` can be
-//! 8 is refuted there (`r = 0`, so the loop does not leave within 7
-//! passes).
+//! so `K` is 8 on every lifted copy. A near miss of `ops_loops`' real IR,
+//! its guard `icmp ult %n, 9`, has `K = 9`, and a test checks that its
+//! copy states no count (`x = 8` gives `r = 0`, so the loop does not
+//! leave within 7 passes). The opt-in Z3 certificate (recant-smt's
+//! `lift_trips`) refutes such a count on any locked program too.
 
 use super::odd::{def, is_zero, with};
 use super::{Counter, Form};

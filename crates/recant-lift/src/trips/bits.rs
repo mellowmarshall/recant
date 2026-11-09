@@ -24,8 +24,10 @@
 //!
 //! The rules read no path fact: a bound holds on every run that reaches
 //! the value. They take no other shape (a phi of two values, `umax`
-//! alone, a shift, a constant): no lifted loop's start needs one yet. Z3
-//! proves each count they give (recant-smt's `lift_trips`).
+//! alone, a shift, a constant): no lifted loop's start needs one yet.
+//! Near misses of `gcd`'s real IR, one instruction changed so a shape
+//! does not hold, read the width (crates/recant-lift/tests/trips_odd.rs).
+//! Z3 proves each count the rules give (recant-smt's `lift_trips`).
 
 use super::odd::{def, exit, looped, words};
 use crate::llvm::{Bin, Block, Function, Intrinsic, Op, Operand};

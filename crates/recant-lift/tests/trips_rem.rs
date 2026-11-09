@@ -10,6 +10,8 @@
 //! the contract (energy.lock's column), within which the runs stay. Z3 proves the counts
 //! (crates/recant-smt/tests/certs/lift_trips.rs).
 
+#[path = "support/edit.rs"]
+mod edit;
 #[path = "support/ir.rs"]
 #[allow(dead_code)] // ir.rs serves the kernels' tests too
 mod ir;
@@ -195,6 +197,31 @@ fn runs_pass_each_remainder_copy_at_most_7_and_some_7() {
     assert_eq!([most[0], most[2], most[3], most[5]], [7; 4], "{most:?}");
 }
 
+/// A bound one past the form's boundary (#455's review, F1): `ops_loops`'
+/// real IR with its guard `%2` as `icmp ult %n, 9`, in place of 8. Then
+/// `n = 8` reaches loop 0 with `%xtraiter58 = and 8, 7 = 0`, so the copy
+/// does not leave within 7 passes, and the lifter states no count for
+/// it. The other copies keep 7: `%2` false still gives `n >= 9`, and
+/// their facts do not read `%2`'s constant.
+#[test]
+fn a_bound_past_8_states_no_count() {
+    let text = edit::edited(
+        ir::ir(),
+        "9ops_loops(",
+        "%2 = icmp ult i32 %n, 8",
+        "%2 = icmp ult i32 %n, 9",
+    );
+    let l = recant_lift::lift(&text, OPS).expect("the near miss lifts");
+    let blocks: Vec<&str> = l.trips.iter().map(|t| t.block.as_str()).collect();
+    assert_eq!(blocks, BLOCKS);
+    let six = "`%epil.iter59.cmp.not`: it compares `%epil.iter59.next` with `%xtraiter58`, no constant, and no remainder bound: `%xtraiter58` is not known to be not 0";
+    assert_eq!(l.trips[0].passes, Err(six.to_string()));
+    for k in [2, 3, 5] {
+        let n = l.trips[k].passes.as_ref().map(|c| c.n);
+        assert_eq!(n, Ok(7), "loop {k}");
+    }
+}
+
 /// The bound `K` that remainder copy `k` of `l` reads (`x <u K`, way 2 of
 /// the form), if any.
 fn below(l: &Lifted, k: usize) -> Option<u64> {
@@ -214,9 +241,9 @@ fn below(l: &Lifted, k: usize) -> Option<u64> {
 /// `x`), and on some run `x` is `K - 1`. So a bound one too small (the
 /// `lshr` bound without its `+ 1` gives `K = 7` for loop 3) fails on the
 /// run `n = 14`, not on the facts' text. The copies after the main loops
-/// read no bound (way 1). A widening of the check `K <= 8` has no real
-/// loop at its boundary (`trips/rem.rs`): the opt-in Z3 certificate is
-/// its guard.
+/// read no bound (way 1). The check `K <= 8` has no real loop at its
+/// boundary (`trips/rem.rs`): [`a_bound_past_8_states_no_count`] reads a
+/// near miss of the real IR there.
 #[test]
 fn the_bound_each_skipping_copy_reads_is_the_range_its_runs_give() {
     let l = lifted();

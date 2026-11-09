@@ -38,6 +38,7 @@ fn each_loop_bound_is_met_by_a_run() {
         ("step_order", &[0, 0][..], 20, false),
         ("count_to", &[0, 0][..], 8, true),
         ("count_late", &[0, 0][..], 8, true),
+        ("count_call", &[0, 0][..], 8, true),
     ] {
         let c = fixture(name);
         let w = c
@@ -53,11 +54,16 @@ fn each_loop_bound_is_met_by_a_run() {
         }
     }
     // the passes: 2 updates a pass in step_order, 2 in count_to, 1 in
-    // count_late (and its 5 steps)
+    // count_late (and its 5 steps), 2 in count_call (one in its callee)
     let data = |n| fixture(n).costs.main.map(|e| e.0[0]);
     assert_eq!(
-        [data("step_order"), data("count_to"), data("count_late")],
-        [Ok(32), Ok(10), Ok(11)]
+        [
+            data("step_order"),
+            data("count_to"),
+            data("count_late"),
+            data("count_call")
+        ],
+        [Ok(32), Ok(10), Ok(11), Ok(10)]
     );
 }
 
@@ -66,14 +72,19 @@ fn each_loop_bound_is_met_by_a_run() {
 /// often than that bound (`per` data operations a pass): the step the same
 /// on every path (step_split: either arm's step bounds 2 or 4 passes; 5;
 /// another counter bounds it at 2^32), an odd step for the exit guard
-/// (step_even: 2 passes; 11; unbounded), and an assertion over a variable
-/// the loop keeps (step_moving: 2; 11; unbounded).
+/// (step_even: 2 passes; 11; unbounded), an assertion over a variable
+/// the loop keeps (step_moving: 2; 11; unbounded), and no other write of
+/// the counter: a callee's (call_bump, uncall_bump: 2; 4; unbounded) and
+/// a memory exchange's (step_exch: 2; 4; unbounded).
 #[test]
 fn each_near_miss_is_refuted_by_a_run() {
     for (name, start, per, wrong, passes) in [
         ("step_split", &[0, 0, 0][..], 3, 4, 5),
         ("step_even", &[0, 1, 0][..], 2, 2, 11),
         ("step_moving", &[0, 0][..], 2, 2, 11),
+        ("call_bump", &[0, 0][..], 3, 2, 4),
+        ("uncall_bump", &[0, 0][..], 3, 2, 4),
+        ("step_exch", &[0, 0, 1][..], 2, 2, 4),
     ] {
         let c = fixture(name);
         let e = forward(&c, start, 10);

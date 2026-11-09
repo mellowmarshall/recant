@@ -1,0 +1,19 @@
+// Both guards literal with a call in the loop (crates/recant-mir/src/cost.rs,
+// The loop rules): the callee writes a, not k, so k still counts 1 to 5
+// and the top passes 5 times. Each call's site runs twice in PISA-T (out
+// and back), in the loop's own block.
+//
+// run: [0, 0] -> [5, 15] with budget 8
+
+k a
+
+procedure p
+  a += k
+
+procedure main
+  from k == 0 do
+    k += 1;
+    call p
+  loop
+    skip
+  until k == 5

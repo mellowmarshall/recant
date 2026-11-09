@@ -17,13 +17,16 @@
 //!   (`Expr::each_value` over `Instr::Update`'s `e` and `Instr::Mem`'s
 //!   `addr`): the read drives the value's word to one more consumer and
 //!   consumes nothing (`Expr`). A condition's reads are not counted.
-//!   **It has no price** in the recant-energy table, and needs none: a
-//!   read is an operand of the PISA-T pass that reads it, and the stage-2
-//!   price of a data operation (E_cell, crates/recant-energy/src/calibrate.rs)
-//!   already holds its operands' copy stages (the #20 slice's E_copies). A
-//!   price per read would count those copies twice. What a deep expression
-//!   costs more is its extra passes (its temporaries and their uncompute),
-//!   which the PISA-T worst case counts (`recant_backend::worst`).
+//!   **It has no price yet** (#417). The recant-energy table prices the
+//!   steps `recant profile` counts, and a read is no step (a class priced
+//!   and not counted is refused: `recant_energy::priced`). The core model
+//!   prices operand reads at the PISA-T level, [I]: each operand read or
+//!   uncompute pulses its register row's 32 + 2 read stages
+//!   (`recant_core_model::front::READ_SE`). An R-MIR read is not one PISA-T
+//!   operand read (a deep expression's temporaries and a spill's exchanges
+//!   read more), so the price belongs to a PISA-T count of operand reads,
+//!   which the PISA-T worst case (`recant_backend::worst`) does not make
+//!   yet.
 //! - `parks`: each `park`, `parkz`, `wake` or `wakez` (`FlagOp::Park`,
 //!   `FlagOp::Wake`), the price table's `park` class.
 //! - `memory`: each `EXCH` or `MXOR` (`Instr::Mem`), the price table's
@@ -72,8 +75,10 @@
 //!
 //! **The loop rules** (`crate::cost::bound`). A *counter* of a loop is a
 //! store variable `k` that each pass of each block of the loop changes
-//! only by adding literals (`k += c`, `k -= c`; no other write, no call
-//! whose callee writes `k`), the same sum `d` on every path from the top,
+//! only by adding literals (`k += c`, `k -= c`; no other write: no swap,
+//! memory access or burn of `k`, no call whose callee writes `k`, and no
+//! link or call that passes another value in `k`'s slot), the same sum
+//! `d` on every path from the top,
 //! so each iteration adds `d` (mod 2^32). A pass of the top then sees
 //! `k0`, `k0 + d`, `k0 + 2d`, … The rules, in the run's own direction:
 //! - **Entry guard.** The top's entry asserts `k == e` (`e` a literal or a

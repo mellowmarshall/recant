@@ -39,6 +39,9 @@ fn weigh(i: Instr) -> [u64; KINDS] {
 }
 
 /// The step limit of each run.
+/// The step limit of each run: a run still going at it (`Core::run`
+/// returns with the thread not stopped) is a prefix, checked against the
+/// worst case as one, and tallied apart (`Tally::truncated`).
 const LIMIT: u64 = 60_000;
 
 /// A compiled program with its PISA-T worst case and its R-MIR one.
@@ -120,6 +123,7 @@ impl<'a> Pisa<'a> {
         n[7] = e.retired;
         let out = core.outcome(0);
         t.runs += 1;
+        t.truncated += usize::from(out.trap().is_none());
         if let Ok(w) = &self.main {
             assert!(
                 (0..KINDS).all(|k| n[k] <= w[k]),
@@ -148,11 +152,14 @@ impl<'a> Pisa<'a> {
     }
 }
 
-/// The runs checked and the ones at the worst case exactly.
+/// The runs checked, the ones at the worst case exactly, and the ones cut
+/// at the limit.
 #[derive(Default, Debug)]
 struct Tally {
     runs: usize,
     exact: usize,
+    /// Runs that reached [`LIMIT`] and did not stop.
+    truncated: usize,
 }
 
 #[test]
@@ -181,7 +188,10 @@ fn pisa_worst_cases_cover_the_core_on_every_example_run() {
     }
     eprintln!("examples on the core: {programs} programs, {t:?}");
     assert!(
-        programs >= 28 && t.runs >= 138 && t.exact >= 12,
+        // truncated: the loops of step_even and step_moving (and the
+        // fixtures' runs from a seeded store), which PISA-T, with no
+        // iteration budget, never ends
+        programs >= 32 && t.runs >= 150 && t.exact >= 12 && t.truncated <= 6,
         "{programs} {t:?}"
     );
 }
@@ -239,7 +249,7 @@ fn tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program() {
     }
     eprintln!("lifted on the core: {programs} programs, {bounded} bounded; {t:?}");
     assert!(
-        programs >= 85 && bounded >= 85 && t.runs >= 2040 && t.exact >= 500,
+        programs >= 85 && bounded >= 85 && t.runs >= 2040 && t.exact >= 500 && t.truncated <= 22,
         "{programs} {bounded} {t:?}"
     );
 }

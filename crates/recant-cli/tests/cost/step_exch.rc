@@ -1,0 +1,19 @@
+// A near miss of the counter (crates/recant-mir/src/cost.rs, The loop
+// rules): an exchange with memory writes k, so k is no counter and no
+// rule bounds the loop. A rule that took the exchange as keeping k would
+// bound the top at 2 passes; with m[0] = 1 the exchange puts k at 1,
+// 2^31, 2^31 + 1, then 0 at the returns: this run passes the top 4 times
+// before the entry assertion stops it.
+//
+// run: [0, 0] m [1] -> stop SAssert with budget 10
+
+k a
+
+procedure main
+  from k == 0 do
+    a += 1;
+    k += 2147483648;
+    k <=> m[0]
+  loop
+    skip
+  until k == 5

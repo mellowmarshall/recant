@@ -1,0 +1,20 @@
+// The near miss of call_bump.rc by `uncall`: the inverse callee subtracts
+// 2^30, so k steps by 2^30 a pass and is 0 again at the 4th return. A
+// rule that took the uncall as keeping k would bound the top at 2 passes;
+// this run passes it 4 times.
+//
+// run: [0, 0] -> stop SAssert with budget 10
+
+k a
+
+procedure bump
+  k += 1073741824
+
+procedure main
+  from k == 0 do
+    a += 1;
+    k += 2147483648;
+    uncall bump
+  loop
+    skip
+  until k == 5

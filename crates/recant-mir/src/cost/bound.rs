@@ -56,7 +56,10 @@ pub fn writes(m: &Module) -> Vec<Vec<bool>> {
 }
 
 /// What a forward pass of `blk` does to each of the `n` store variables,
-/// with `writes` the callees' write sets.
+/// with `writes` the callees' write sets. A call writes what its callee
+/// writes; a memory access or a burn writes its variable; and a value
+/// passed out of its slot (a call's argument or the tail's) writes the
+/// slot's variable.
 fn deltas(blk: &Block, n: usize, writes: &[Vec<bool>]) -> Vec<Delta> {
     let mut at: HashMap<_, usize> = blk
         .head
@@ -98,7 +101,19 @@ fn deltas(blk: &Block, n: usize, writes: &[Vec<bool>]) -> Vec<Delta> {
                 any(&mut d, a);
                 any(&mut d, b);
             }
-            Instr::Call { proc, results, .. } => {
+            Instr::Call {
+                proc,
+                args,
+                results,
+                ..
+            } => {
+                // an argument out of its slot moves a word to another
+                // variable: that variable is written
+                for (i, v) in args.iter().enumerate() {
+                    if at.get(v) != Some(&i) {
+                        any(&mut d, Some(i));
+                    }
+                }
                 at = results.iter().enumerate().map(|(i, v)| (*v, i)).collect();
                 for k in 0..n {
                     if writes.get(*proc).is_none_or(|w| w[k]) {
@@ -123,6 +138,14 @@ fn deltas(blk: &Block, n: usize, writes: &[Vec<bool>]) -> Vec<Delta> {
                     any(&mut d, k);
                 }
             }
+        }
+    }
+    // the same at the block's end: each slot of the tail must pass its own
+    // variable's value (the lowering and the lifter always do; the backend
+    // refuses a link out of order)
+    for (i, v) in blk.tail.values().iter().enumerate() {
+        if at.get(v) != Some(&i) {
+            any(&mut d, Some(i));
         }
     }
     d

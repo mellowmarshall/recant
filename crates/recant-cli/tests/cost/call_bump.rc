@@ -1,0 +1,22 @@
+// A near miss of the counter (crates/recant-mir/src/cost.rs, The loop
+// rules): a call whose callee writes k writes k, so k is no counter and
+// no rule bounds the loop. A rule that took the call as keeping k would
+// step it by 2^31 a pass and bound the top at 2 passes; the callee adds
+// 2^30, so k is 0, 3 * 2^30, 2^31, 2^30, then 0: this run passes the top
+// 4 times before the entry assertion stops it.
+//
+// run: [0, 0] -> stop SAssert with budget 10
+
+k a
+
+procedure bump
+  k += 1073741824
+
+procedure main
+  from k == 0 do
+    a += 1;
+    k += 2147483648;
+    call bump
+  loop
+    skip
+  until k == 5

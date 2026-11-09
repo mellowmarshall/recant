@@ -29,8 +29,8 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "pisa_worst_cases_cover_the_core_on_every_example_run",
         &[
-            (Unit::Parse, 25_000),
-            (Unit::Compile, 2_900),
+            (Unit::Parse, 27_000),
+            (Unit::Compile, 3_100),
             (Unit::Core, 2_400_000),
         ],
     ),

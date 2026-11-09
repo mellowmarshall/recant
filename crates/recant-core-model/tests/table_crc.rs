@@ -226,7 +226,7 @@ fn its_certificates_build() {
 const CERTIFICATES: usize = 18;
 
 #[test]
-#[ignore = "needs Z3 (scripts/smt/setup.sh): the table crc32's 16 certificates proved"]
+#[ignore = "needs Z3 (scripts/smt/setup.sh): the table crc32's 18 certificates proved"]
 fn the_table_crc32_certificates_prove() {
     let m = module();
     let c = wf::check(&m).expect("checked");

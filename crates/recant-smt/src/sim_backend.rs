@@ -124,7 +124,8 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
         cert.lemmas.push(lemma(crate::backend_rules_mem::lemma(i))?);
     }
     // with memory or flags, each branch pair's lemma with park flags,
-    // which states its lemma too (#386); a call's link lemma is the same
+    // which states its lemma too (#386); a call's link stretches have
+    // their own lemma (`backend_link::link_lemma`, #396)
     for pl in &r.flow_lemmas {
         let l = match p.uses_memory() {
             false => crate::backend_rules::flow_lemma(pl),

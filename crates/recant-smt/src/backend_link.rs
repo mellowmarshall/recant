@@ -1,6 +1,8 @@
 //! The call sites of the structural check (#206): where each call's code
-//! ends, which the straight-line check needs, and the lemmas of a long
-//! call's link stretches (`recant_backend::long`).
+//! ends, which the straight-line check needs, and the lemmas of the call
+//! code's straight-line stretches (#396): a call's `ADDI r31`s, near and
+//! long (`recant_backend::long`), an exit's `ADDI r31; NEG r31`, a saving
+//! entry's and exit's `ADDI r30`, and `main`'s stack start and end.
 //!
 //! A near call (`call`) is three words. A long call (`call-up`,
 //! `call-down`) adds the same two offsets to r31 as the near call's two
@@ -12,11 +14,11 @@
 //! reaches the stretch's end with BR 0, r31 plus the offset, and every
 //! other register and data word unchanged. So the long call does what the
 //! near one does to the link register, both ways (each stretch is
-//! straight-line code). The simulation certificate (`backend-sim`,
-//! `backend-back`) is the proof of the whole program: it runs the long
-//! call's words as it runs the near call's, so a wrong long call fails it
-//! too. The lemma states the long call's own meaning once per instance,
-//! without that certificate, as the branch pairs' lemmas do.
+//! straight-line code). The simulation certificates (`backend-sim`,
+//! `backend-back-sim`) run each such stretch as its lemma says, with park
+//! flags in a memory program where the stretch's register is live (#396);
+//! the call code's `SWAPBR`s, link `EXCH`s and `HALT` still run by the
+//! encoding (#418).
 
 use crate::backend_flow::Placed;
 use crate::backend_place::words_in;

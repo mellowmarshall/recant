@@ -242,6 +242,8 @@ value zero-extended in a 32-bit word and ignores the flags.
   read too (#387, `llvm_store`): the function's own memory, an SMT array
   threaded through the blocks, with stores as SMT `store`; the array's
   words are parameters and results; its index bound is the `oob` claim's.
+  The memory carries no poison: a word stored from a poison value reads
+  as its bits, so the claim asks more than LLVM, never less.
   Refused: a run-time index into an array stored at a constant index, a
   written array reached at a constant index, a store into
   a table, a step that is not the load's width, a misaligned offset, a

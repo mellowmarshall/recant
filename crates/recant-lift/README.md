@@ -94,7 +94,7 @@ R-MIR module, the store layout and the costs.
   takes the overwritten word, so `inv(C)` gives it back. Such stores may
   sit in any block (a branch's arm too), and loads of the array read what
   the stores left. A written array reached at a constant index, and a
-  store in a loop the lifter does not unroll, are refused.
+  store in any loop (no certificate covers one yet, #403), are refused.
   `llvm.experimental.noalias.scope.decl` is dropped: it scopes alias
   metadata, which only adds undefined behaviour.
 - Anything else is `Error::Unsupported` naming the construct and its line:
@@ -473,5 +473,5 @@ The owner did not decide these. The choices below can be reversed.
    certificates take them, the structural check and `lift-sim` refuse
    them by name. A store at a constant index outside the block that
    returns, a load after such a store, a written array also reached at a
-   constant index, a store or a run-time load in an in-place loop, and
-   `alloca` arrays are refused.
+   constant index, a store in any loop, a run-time load in an in-place
+   loop, and `alloca` arrays are refused.

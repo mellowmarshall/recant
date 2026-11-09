@@ -61,27 +61,27 @@ fn each_loop_bound_is_met_by_a_run() {
     );
 }
 
-/// A near miss of each rule: no rule bounds the loop, and a run passes
-/// its top more often than the bound the rule would give without the
-/// condition that fails (two data operations a pass): the step the same
-/// on every path (step_split: either arm's step bounds 2 or 4 passes; 5),
-/// an odd step for the exit guard (step_even: 2 passes; 11), and an
-/// assertion over a variable the loop keeps (step_moving: 2; 11).
+/// A near miss of each rule: a loop the rule without one of its
+/// conditions would bound too low, and a run that passes its top more
+/// often than that bound (`per` data operations a pass): the step the same
+/// on every path (step_split: either arm's step bounds 2 or 4 passes; 5;
+/// another counter bounds it at 2^32), an odd step for the exit guard
+/// (step_even: 2 passes; 11; unbounded), and an assertion over a variable
+/// the loop keeps (step_moving: 2; 11; unbounded).
 #[test]
-fn each_near_miss_is_unbounded_and_a_run_passes_the_bound() {
-    for (name, start, budget, wrong, passes) in [
-        ("step_split", &[0, 0][..], 10, 4, 5),
-        ("step_even", &[0, 1, 0][..], 10, 2, 11),
-        ("step_moving", &[0, 0][..], 10, 2, 11),
+fn each_near_miss_is_refuted_by_a_run() {
+    for (name, start, per, wrong, passes) in [
+        ("step_split", &[0, 0, 0][..], 3, 4, 5),
+        ("step_even", &[0, 1, 0][..], 2, 2, 11),
+        ("step_moving", &[0, 0][..], 2, 2, 11),
     ] {
         let c = fixture(name);
-        assert!(
-            matches!(c.costs.main, Err(Unbounded::Loop { .. })),
-            "{name}: {:?}",
-            c.costs.main
-        );
-        let e = forward(&c, start, budget);
-        assert_eq!(e.0[0], 2 * passes, "{name}: {e:?}");
+        let e = forward(&c, start, 10);
+        assert_eq!(e.0[0], per * passes, "{name}: {e:?}");
         assert!(passes > wrong, "{name}");
+        match &c.costs.main {
+            Ok(w) => assert!(name == "step_split" && w.0[0] >= per << 32, "{name}: {w:?}"),
+            Err(u) => assert!(matches!(u, Unbounded::Loop { .. }), "{name}: {u:?}"),
+        }
     }
 }

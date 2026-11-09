@@ -1,13 +1,14 @@
 // A near miss of the entry guard (crates/recant-mir/src/cost.rs, The loop
 // rules): the two arms step k by 2^31 and by 2^30, so no one step holds
-// on every path, and no rule bounds the loop. A rule that took either
-// arm's step would bound the top at 2 or 4 passes; with c alternating,
-// k is 0, 2^31, 3 * 2^30, 2^30, 2^31, then 0: this run passes the top 5
-// times before the entry assertion stops it.
+// on every path, and k bounds nothing. A rule that took either arm's step
+// would bound the top at 2 or 4 passes; with c alternating, k is 0, 2^31,
+// 3 * 2^30, 2^30, 2^31, then 0: this run passes the top 5 times before
+// the entry assertion stops it. The loop is bounded by j instead (its
+// exit guard forward, its entry guard backward): 2^32 passes.
 //
-// run: [0, 0] -> stop SAssert with budget 10
+// run: [0, 0, 0] -> stop SAssert with budget 10
 
-k c
+k c j
 
 procedure main
   from k == 0 do
@@ -16,7 +17,8 @@ procedure main
     else
       k += 1073741824
     fi c == 0;
-    c ^= 1
+    c ^= 1;
+    j += 1
   loop
     skip
-  until c == 7
+  until j == 100

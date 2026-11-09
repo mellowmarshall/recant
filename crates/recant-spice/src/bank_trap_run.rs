@@ -43,7 +43,8 @@
 //! model's at the source's gain within 0.2 % at k = 2 and +1.2–1.5 % /
 //! +2.7–3.4 % at k = 4 / 6. The deck and the model are both linear with
 //! the same ideal resonators, so this checks the deck and the model's
-//! algebra, not a real resonator.
+//! algebra, not a real resonator. The traps' trim from the temperature
+//! reading ([`Trapped::trim`], #453): [`crate::bank_trap_trim`].
 //!
 //! **Segments.** As in [`crate::bank_slow_run`]: [`SEGMENT`] cycles per
 //! ngspice run, the next starting from the last's state by `.ic`, each
@@ -54,6 +55,7 @@ use crate::bank_cosim::{self as bc, Drive, Split, theta};
 use crate::bank_cosim_deck::{self as deck, GYRATOR, Rail};
 use crate::bank_cosim_wire as wire;
 use crate::bank_even::EVENS;
+use crate::bank_trap_trim::{Trim, retuned};
 use crate::clocks::Timing;
 use crate::deck::Tools;
 use crate::s2lal_tran::{Run, col, steered};
@@ -159,6 +161,20 @@ pub struct Trapped<'a> {
     /// Per block cycle, the copies' even current drawn from the rail
     /// (k = 2, 4, 6; A, the phase's reference).
     pub source: &'a [[Cx; 3]],
+    /// The traps' trim from the temperature reading (none: the traps
+    /// drift with the bank).
+    pub trim: Option<Trim>,
+}
+
+impl Trapped<'_> {
+    /// The plant at drift `ppm`: the design drifted, its traps retuned by
+    /// [`Trapped::trim`] ([`crate::bank_trap_trim::retuned`]).
+    pub fn plant(&self, ppm: f64) -> Design {
+        self.trim.map_or_else(
+            || self.design.shifted(ppm),
+            |t| retuned(self.design, ppm, t),
+        )
+    }
 }
 
 /// One cycle: the node's harmonics `0 ..= ORDER` and each trap's motional
@@ -213,7 +229,7 @@ pub fn segment_deck(
     seq: &[usize],
     state: Option<&[(String, f64)]>,
 ) -> String {
-    let plant = r.design.shifted(ppm);
+    let plant = r.plant(ppm);
     let j = Drive::locked(&plant, r.split, &[Cx::default(); ORDER + 1]);
     let rail = Rail {
         ph: r.ph,
@@ -459,6 +475,7 @@ mod tests {
             ph: 5,
             split: &s,
             source: &src,
+            trim: None,
         };
         let text = segment_deck(&r, -286.0, &[1, 0], None);
         assert!(text.contains("Iev5 bk5 0 PWL("));

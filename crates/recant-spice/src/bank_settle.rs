@@ -33,6 +33,18 @@
 //! 4.57% and 3.83% against 3.0%. #398's fixed hold on seeds 0–2 of the
 //! same cases (other seeds, 6 runs): 3 of 6 runs leave it, the 9th at
 //! most 3.65%.
+//!
+//! **#453: a holding step per harmonic** ([`Schedule::Graded`],
+//! [`WEIGHTS`]: the 1st at twice #426's holding step, the 3rd and the 5th
+//! at 0.625 of it, the 7th at 0.75, the 9th at 0.5; picked on the
+//! envelope model). In ngspice on new seeds 6–8 (the same two cases, 6144
+//! cycles), all 6 runs are within the joint budget for all of the last
+//! 1024 cycles, the 9th at most 2.14 %, each from cycle 3545 at the
+//! latest to its end. #426's hold on the same seeds: 0 of 6 (718–
+//! 1008 of the last 1024 cycles, runs out of up to 136 cycles, the 9th up
+//! to 4.75 %). In the envelope model the weights make some exits longer
+//! (on a second plant, up to 590 cycles in a row), so the claim is the
+//! ngspice runs', on these two cases.
 
 use crate::bank::Cx;
 use crate::bank_relock::Hold;
@@ -64,6 +76,20 @@ pub const SETTLE: Settle = Settle {
     scale: 0.25,
 };
 
+/// #453's holding weights per harmonic (bank order, the 1st to the 9th),
+/// with [`SETTLE`] ([`Schedule::Graded`]) [model]: the 1st holds at twice
+/// #426's step, the 3rd and the 5th at 0.625 of it, the 7th at 0.75 and
+/// the 9th at 0.5. The best of 480 weight sets in the envelope model
+/// (`tests/bank_relock_sweep.rs`, 5 cases × 6 seeds × 3 seed sets, 6144
+/// cycles): 4 of 90 runs leave the joint budget in the last 1024 cycles
+/// (#426's hold: 52), but its worst run is within it for 379 of them
+/// (#426's: 751). On a second plant (the bank trimmed for a 10 ps stage
+/// time): 18 of 90 runs (#426's: 48), the worst within for 81. So the
+/// weights cut how many runs leave and make the longest exits longer.
+/// Weights sized to the envelope delay ([`graded`], `a` = ±0.5, ±1, 1.5)
+/// do worse than #426's hold: 11–30 of 30 runs leave it.
+pub const WEIGHTS: [f64; 5] = [2.0, 0.625, 0.625, 0.75, 0.5];
+
 /// How the steps change over a run.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Schedule {
@@ -73,6 +99,25 @@ pub enum Schedule {
     Fixed(Hold),
     /// From the counters' signs (#426).
     State(Settle),
+    /// From the counters' signs, each harmonic's holding step weighted
+    /// (bank order; the mean's at the plain scale): #453's step per
+    /// harmonic ([`graded`]).
+    Graded(Settle, [f64; 5]),
+}
+
+/// #453's holding weights: harmonic `q`'s holding step against the last
+/// harmonic's, `((1 + p + τ_last/M) / (1 + p + τ_q/M))^a`, where `τ_q` is
+/// its envelope time in cycles and `(1 + p + τ/M)` steps its sign-LMS
+/// dither [I]. With `a` = 1 each harmonic's dither is the same number of
+/// its own steps; `a` = 0 is #426's hold.
+pub fn graded(env: &[f64], m: usize, p: f64, a: f64) -> [f64; 5] {
+    let dither = |t: f64| 1.0 + p + t / m as f64;
+    let last = env.last().copied().unwrap_or(0.0);
+    let mut w = [1.0; 5];
+    for (x, t) in w.iter_mut().zip(env) {
+        *x = (dither(last) / dither(*t)).powf(a);
+    }
+    w
 }
 
 /// A run's schedule and its state.
@@ -115,10 +160,11 @@ impl Stepper {
     /// The steps `x` (the mean's, per harmonic) for the update that ends
     /// cycle `n` with the counters `acc`.
     pub fn at(&mut self, n: usize, acc: &Acc, x: &(f64, Vec<Cx>)) -> (f64, Vec<Cx>) {
-        let s = match self.sched {
+        let (s, w) = match self.sched {
             Schedule::None => return x.clone(),
             Schedule::Fixed(h) => return Hold::at(Some(&h), n, x),
-            Schedule::State(s) => s,
+            Schedule::State(s) => (s, [1.0; 5]),
+            Schedule::Graded(s, w) => (s, w),
         };
         self.signs.push(
             std::iter::once(acc.dc.signum())
@@ -142,7 +188,10 @@ impl Stepper {
         self.counts.0 += 1;
         (
             x.0 * s.scale,
-            x.1.iter().map(|v| v.scale(s.scale)).collect(),
+            x.1.iter()
+                .zip(w.into_iter().chain(std::iter::repeat(1.0)))
+                .map(|(v, w)| v.scale(s.scale * w))
+                .collect(),
         )
     }
 }
@@ -190,6 +239,34 @@ mod tests {
         assert_eq!(last, x);
         assert_eq!(st.counts, (3, 1));
         assert_eq!(st.held, Some(32 * 6 + 31));
+    }
+
+    #[test]
+    fn a_graded_hold_weights_each_harmonics_holding_step() {
+        let x = (2.0, vec![Cx::new(1.0, 0.0), Cx::new(0.0, 4.0)]);
+        let mut st = Stepper::new(Schedule::Graded(S, [2.0, 0.5, 9.0, 9.0, 9.0]));
+        for u in 0..4 {
+            assert_eq!(st.at(32 * u + 31, &acc(1, &[[1, 1], [-1, 1]]), &x), x);
+        }
+        let mut got = x.clone();
+        for (u, g) in [-1, 1, -1].iter().enumerate() {
+            got = st.at(32 * (4 + u) + 31, &acc(*g, &[[*g, *g], [-*g, *g]]), &x);
+        }
+        // the mean at the plain scale, the harmonics at scale × weight
+        assert_eq!(got, (0.5, vec![Cx::new(0.5, 0.0), Cx::new(0.0, 0.5)]));
+        assert_eq!(st.held, Some(32 * 6 + 31));
+    }
+
+    #[test]
+    fn graded_weights_follow_the_dither_in_steps() {
+        // by hand: p 1.5, M 32, τ 64 and 32 cycles: dither 4.5 and 3.5
+        // steps; a = 1 weights the first 3.5/4.5, the last 1
+        let w = graded(&[64.0, 32.0], 32, 1.5, 1.0);
+        assert!((w[0] - 3.5 / 4.5).abs() < 1e-15, "{w:?}");
+        assert_eq!(w[1..], [1.0; 4]);
+        assert_eq!(graded(&[64.0, 32.0], 32, 1.5, 0.0), [1.0; 5]);
+        let v = graded(&[64.0, 32.0], 32, 1.5, -2.0);
+        assert!((v[0] - (4.5f64 / 3.5).powi(2)).abs() < 1e-12, "{v:?}");
     }
 
     #[test]

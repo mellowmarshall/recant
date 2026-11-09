@@ -138,6 +138,7 @@ fn the_traps_fill_from_empty_on_the_reduced_deck() {
         ph: PH,
         split,
         source: &source,
+        trim: None,
     };
     let (plain, trapped) = (Box::leak(Box::new(plain)), Box::leak(Box::new(trapped)));
     let (tp, tt) = (mk(plain, &rp), mk(trapped, &rt));

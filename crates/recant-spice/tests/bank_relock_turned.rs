@@ -16,7 +16,7 @@ use recant_spice::asap7;
 use recant_spice::bank_cosim as bc;
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_relock::{Hold, JOINT, Law, READING_ERROR, held, joint};
-use recant_spice::bank_settle::{SETTLE, Schedule};
+use recant_spice::bank_settle::{SETTLE, Schedule, WEIGHTS};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_run::{self as sr, CASES, Case, Looped, Plant};
 use std::sync::Mutex;
@@ -259,5 +259,32 @@ fn a_state_driven_hold_on_new_seeds() {
         .map(|(c, s, e, _, k, _)| (c, s, e, 3 * CYCLES / 2, k + SEEDS, Schedule::State(SETTLE)))
         .collect();
     let fails = drive(&g);
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn a_holding_step_per_harmonic_on_new_seeds() {
+    // #453, item 2: #426's hold with each harmonic's holding step weighted
+    // (WEIGHTS, picked on the envelope model), then #426's hold on the same
+    // seeds for the comparison; #426's two hardest cases, on seeds 6 to 8
+    // (no run of them was seen before the weights were picked), 6144
+    // cycles. A run's segments up to the hold are the same for both.
+    // Measured: the weights keep all 6 runs within the joint budget over
+    // the last 1024 cycles (the 9th at most 2.14 %); #426's hold 0 of 6
+    // (718–1008 cycles, the 9th up to 4.75 %)
+    let pick: Vec<Run> = runs()
+        .into_iter()
+        .filter(|r| r.0.drift_ppm == 0.0 || (r.0.drift_ppm < -200.0 && r.2 < 0.0))
+        .map(|(c, s, e, _, k, _)| {
+            let h = Schedule::Graded(SETTLE, WEIGHTS);
+            (c, s, e, 3 * CYCLES / 2, k + 2 * SEEDS, h)
+        })
+        .collect();
+    let old: Vec<Run> = pick
+        .iter()
+        .map(|&(c, s, e, n, k, _)| (c, s, e, n, k, Schedule::State(SETTLE)))
+        .collect();
+    let fails = drive(&[pick, old].concat());
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }

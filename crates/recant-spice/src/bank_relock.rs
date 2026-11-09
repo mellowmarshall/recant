@@ -215,6 +215,12 @@ pub const JOINT: f64 = 0.15;
 /// 2° and the wave within #18's 1.1% (the joint budget was measured on the
 /// 3rd to the 9th only).
 pub fn joint(d: &Design, y: &Cycle, share: f64) -> bool {
+    joint_by(d, y, [share; 4])
+}
+
+/// [`joint`] with a share per derived margin (the 3rd, 5th, 7th and 9th,
+/// [`crate::bank_margin::DERIVED`]'s order; issue #453).
+pub fn joint_by(d: &Design, y: &Cycle, shares: [f64; 4]) -> bool {
     use crate::bank_lock::{PHASE_MARGIN_DEG, WAVE_MARGIN};
     y.band <= WAVE_MARGIN
         && bc::errors(d, &y.v).iter().all(|x| {
@@ -222,6 +228,7 @@ pub fn joint(d: &Design, y: &Cycle, share: f64) -> bool {
                 (AMP_MARGIN, PHASE_MARGIN_DEG)
             } else {
                 let (a, p) = margin_of(x.0);
+                let share = shares[(x.0 - 3) / 2];
                 (share * a, share * p)
             };
             x.1.abs() <= a && x.2.abs() <= p
@@ -270,6 +277,39 @@ mod tests {
             assert_eq!(k, w.0);
             assert!((a / b - w.1).abs() < 1e-12, "k={k}: {}", a / b);
         }
+    }
+
+    #[test]
+    fn a_share_per_margin_is_the_joint_budget_by_harmonic() {
+        // the target with the 9th's amplitude at 0.2 of its margin (4 %):
+        // out of the joint budget at 0.15, in it with the 9th at 0.25; the
+        // 7th's phase at 0.2 of its margin likewise needs the 7th's share
+        let d = design();
+        let mut v = vec![Cx::default(); crate::bank::ORDER + 1];
+        for k in d.bank.harmonics() {
+            v[k] = d.target(k);
+        }
+        let y = |v: Vec<Cx>| Cycle {
+            v,
+            band: 0.0,
+            strobed: Vec::new(),
+        };
+        let mut a = v.clone();
+        a[9] = a[9].scale(1.0 + 0.2 * margin_of(9).0);
+        let on = y(v.clone());
+        assert!(joint(&d, &on, JOINT) && joint_by(&d, &on, [JOINT; 4]));
+        assert!(!joint(&d, &y(a.clone()), JOINT));
+        assert!(joint_by(&d, &y(a.clone()), [JOINT, JOINT, JOINT, 0.25]));
+        assert!(!joint_by(&d, &y(a), [JOINT, JOINT, 0.25, JOINT]));
+        let mut p = v.clone();
+        p[7] = p[7] * Cx::polar(1.0, (0.2 * margin_of(7).1).to_radians());
+        assert!(!joint_by(&d, &y(p.clone()), [JOINT, JOINT, JOINT, 0.25]));
+        assert!(joint_by(&d, &y(p.clone()), [JOINT, JOINT, 0.25, JOINT]));
+        // the 3rd's share is the first
+        let mut t = v;
+        t[3] = t[3].scale(1.0 + 0.2 * margin_of(3).0);
+        assert!(joint_by(&d, &y(t.clone()), [0.25, JOINT, JOINT, JOINT]));
+        assert!(!joint_by(&d, &y(t), [JOINT, 0.25, 0.25, 0.25]));
     }
 
     #[test]

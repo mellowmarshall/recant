@@ -1,0 +1,20 @@
+// A near miss of the recursion rule: two self calls in one activation.
+// Each keeps k, so both see k one less, and from k = j a run makes
+// 2^(j + 1) - 1 activations, a tree, not j + 1 in a chain: from k = 3, 15.
+//
+// run: [3, 0] -> [3, 0] with fuel 6
+
+k a
+
+procedure r
+  if k == 0 then
+    skip
+  else
+    k -= 1;
+    call r;
+    call r;
+    k += 1
+  fi k == 0
+
+procedure main
+  call r

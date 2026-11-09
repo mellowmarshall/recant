@@ -24,10 +24,12 @@
 # upper bound on Recant's cost for these steps; the report also gives the
 # tiers with the lower bound (each step one Recant-Core cycle, rev 1).
 #
-# No class prices `fanouts` yet (the worst case's reads, crates/recant-mir/src/cost.rs,
+# No class prices `fanouts` (the worst case's reads, crates/recant-mir/src/cost.rs,
 # #417): a read is no step the profile counts, and the core model prices operand
 # reads at the PISA-T level (recant-core-model front.rs, READ_SE read stages per
-# operand read, [I]), which an R-MIR read count does not give.
+# operand read, [I]). No price per R-MIR fanout can hold: a program with no
+# fanout reads 81 operands at PISA-T (assert_call.rc), and the reads per fanout
+# of the others go from 3.3 to 2.8e11. The PISA-T worst case counts the reads.
 
 class forward  data rev 1  [I]  the definition of E_rev: one data operation (#142 comment 6620056161, Updated results 2)
 

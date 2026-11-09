@@ -13,7 +13,7 @@ use recant_mir::interp::State;
 use recant_mir::ir::Dir;
 
 /// The program `tests/cost/NAME.rc`.
-fn fixture(name: &str) -> Costed {
+pub(crate) fn fixture(name: &str) -> Costed {
     let id = format!("crates/recant-cli/tests/cost/{name}.rc");
     native(&id, &root().join(&id))
         .expect("readable")

@@ -1,0 +1,21 @@
+// A near miss of the recursion rule: a guard against a variable that the
+// self calls move too. k and a both go down by 1, so k - a stays 5 and
+// the guard k == a never holds.
+//
+// run: [5, 0] -> stop SFuel with fuel 8
+
+k a
+
+procedure r
+  if k == a then
+    skip
+  else
+    k -= 1;
+    a -= 1;
+    call r;
+    a += 1;
+    k += 1
+  fi k == a
+
+procedure main
+  call r

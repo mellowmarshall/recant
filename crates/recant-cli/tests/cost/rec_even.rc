@@ -1,0 +1,20 @@
+// A near miss of the recursion rule: an even step. Each self call sees
+// k moved by 2^31, so from k = 1 the guard k == 0 never holds. A rule
+// that took the step's order as the bound would allow 2 activations; this
+// run nests until its fuel ends.
+//
+// run: [1, 0] -> stop SFuel with fuel 8
+
+k a
+
+procedure r
+  if k == 0 then
+    skip
+  else
+    k -= 2147483648;
+    call r;
+    k += 2147483648
+  fi k == 0
+
+procedure main
+  call r

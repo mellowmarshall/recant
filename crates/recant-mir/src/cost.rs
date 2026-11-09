@@ -1,5 +1,5 @@
 //! The worst-case event counts of each procedure (#390, slice 1 of #24;
-//! the loop rules #394, slice 2): inferred from the R-MIR program, with no
+//! the loop rules #394, slice 2; the recursion rule #417, slice 3): inferred from the R-MIR program, with no
 //! annotation. This doc is the one statement of the event classes and of
 //! the inference; `energy.lock` (crates/recant-cli, `recant-energy-lock`)
 //! is their generated copy.
@@ -17,16 +17,24 @@
 //!   (`Expr::each_value` over `Instr::Update`'s `e` and `Instr::Mem`'s
 //!   `addr`): the read drives the value's word to one more consumer and
 //!   consumes nothing (`Expr`). A condition's reads are not counted.
-//!   **It has no price yet** (#417). The recant-energy table prices the
-//!   steps `recant profile` counts, and a read is no step (a class priced
-//!   and not counted is refused: `recant_energy::priced`). The core model
-//!   prices operand reads at the PISA-T level, [I]: each operand read or
-//!   uncompute pulses its register row's 32 + 2 read stages
-//!   (`recant_core_model::front::READ_SE`). An R-MIR read is not one PISA-T
-//!   operand read (a deep expression's temporaries and a spill's exchanges
-//!   read more), so the price belongs to a PISA-T count of operand reads,
-//!   which the PISA-T worst case (`recant_backend::worst`) does not make
-//!   yet.
+//!   **No price can hold for it** (#417). The core model prices operand
+//!   reads at the PISA-T level, [I]: each register a decoded word names
+//!   (`Events::id_reads`) and each read-only operand WB uncomputes
+//!   (`wb_uncomputes`) pulses its row's 32 + 2 read stages
+//!   (`recant_core_model::front::READ_SE`). An R-MIR fanout count does
+//!   not fix that count: an update by a literal reads its own register
+//!   and has no fanout, a deep expression's temporaries and a spill's
+//!   exchanges read more, and a loop's tests read with no fanout. Measured
+//!   on the PISA-T worst cases (crates/recant-cli/tests/cli/cost_pisa.rs):
+//!   `assert_call.rc` has 0 fanouts and 81 operand reads, so no price per
+//!   fanout bounds it; among the others the reads per fanout go from 3.3
+//!   (`shift_rotate.rc`, 10 for 3) to 2.8·10^11 (`nested_loops.rc`). So
+//!   the read count is PISA-T's: its worst case counts operand reads as
+//!   one of its kinds (the test's `weigh`), within every core run. The
+//!   recant-energy table prices only the steps `recant profile` counts (a
+//!   class priced and not counted is refused: `recant_energy::priced`),
+//!   and a read is no R-MIR step, so `fanouts` stays a count with no
+//!   price, a sign for an agent of how much its expressions read.
 //! - `parks`: each `park`, `parkz`, `wake` or `wakez` (`FlagOp::Park`,
 //!   `FlagOp::Wake`), the price table's `park` class.
 //! - `memory`: each `EXCH` or `MXOR` (`Instr::Mem`), the price table's
@@ -69,9 +77,9 @@
 //! - A loop no rule bounds (or one with two tops) is a loop with no
 //!   proven bound: the procedure is [`Unbounded`], and so is every
 //!   procedure that calls it, and every procedure in a cycle of calls
-//!   (recursion). So is a procedure whose worst case passes 2^64 − 1
-//!   events (`Overflow`). The reason names the place. No guessed number
-//!   is ever given.
+//!   (recursion) but a self call the recursion rule bounds. So is a
+//!   procedure whose worst case passes 2^64 − 1 events (`Overflow`). The
+//!   reason names the place. No guessed number is ever given.
 //!
 //! **The loop rules** (`crate::cost::bound`). A *counter* of a loop is a
 //! store variable `k` that each pass of each block of the loop changes
@@ -105,10 +113,40 @@
 //! iteration counter `k` (an entry guard forward, an exit guard backward),
 //! at 2^32 passes. The lifter's unrolled loops (crates/recant-lift/src/unroll.rs)
 //! are acyclic apart from the iteration marks.
+//!
+//! **The recursion rule** (`crate::cost::recur`). A *self call* of `p` is
+//! a `call p` in `p` (in a run either way it runs `p` the same way as its
+//! caller); an `uncall p` in `p`, or a longer cycle of calls, stays
+//! [`Unbounded::Recursion`]. In the run's direction, `p`'s self calls are
+//! bounded when:
+//! - a *guard*, a block whose jump is `k == L` (`L` a literal), is on
+//!   every path to a self call, which passes it by its false label (cut
+//!   that label's jumps and no self call is reached);
+//! - `k`'s offset from its word at `p`'s start is the same on every path
+//!   to the guard's jump (`o`) and to each self call (`d`, the step: the
+//!   same at every self call), changed only by literals as for a counter;
+//! - `d` is odd;
+//! - and no run of one activation makes two self calls (the plan's most
+//!   self calls on a path is at most 1).
+//!
+//! Then the activation at depth `j` sees `k0 + j·d + o` at its guard, and
+//! an odd step meets `L` within 2^32 activations; the activation that
+//! meets it makes no self call. So a run is one chain of at most
+//! `2^32 / gcd(d, 2^32)` = 2^32 activations, and its worst case is that
+//! many times one activation's (its self call counted as one `control`).
+//! The rule holds for every start store, and in each direction alone:
+//! `fib` (spec/lang/examples/fibonacci.rc) is bounded forward (`n` one
+//! less at each self call, past `n == 0`), but its backward run's guard
+//! is `x1 == x2`, no counter, and from `(x1, x2) = (1, 3)` the pairs its
+//! nested uncalls see are never equal (not mod 8, so not mod 2^32): no
+//! bound backward, so `fib` stays unbounded. `rec_in_loop`'s `r` steps
+//! `d` by one past `d == 0` either way, but its loop's counter `k` is
+//! written by the self call in it, so no loop rule bounds the loop.
 
 pub mod bound;
 pub mod graph;
 pub mod plan;
+pub mod recur;
 
 use crate::interp::Site;
 use crate::invert::Oriented;
@@ -297,7 +335,7 @@ pub fn infer(m: &Module) -> Costs {
         .into_iter()
         .map(|w| w.unwrap_or(Ok(Events::default())))
         .collect();
-    let main = worst_of(&m.main, &writes, &|q| procs.get(q).cloned());
+    let main = worst_of(&m.main, None, &writes, &|q| procs.get(q).cloned());
     Costs { main, procs }
 }
 
@@ -316,7 +354,8 @@ fn solve(m: &Module, i: usize, writes: &[Vec<bool>], memo: &mut [Option<Worst>])
         let mut cycle = None;
         for (site, q) in calls(&m.procs[p]) {
             match () {
-                _ if q >= memo.len() || memo[q].is_some() => {}
+                // a self call: the recursion rule's (`worst_of`)
+                _ if q == p || q >= memo.len() || memo[q].is_some() => {}
                 _ if open[q] => cycle = cycle.or(Some((site, q))),
                 _ => pending = pending.or(Some(q)),
             }
@@ -328,7 +367,9 @@ fn solve(m: &Module, i: usize, writes: &[Vec<bool>], memo: &mut [Option<Worst>])
         } else if let Some(q) = pending {
             stack.push(q);
         } else {
-            let w = worst_of(&m.procs[p], writes, &|q| memo.get(q).cloned().flatten());
+            let w = worst_of(&m.procs[p], Some(p), writes, &|q| {
+                memo.get(q).cloned().flatten()
+            });
             memo[p] = Some(w);
             open[p] = false;
             stack.pop();
@@ -349,11 +390,19 @@ fn calls(p: &Proc) -> impl Iterator<Item = (Site, usize)> + '_ {
     })
 }
 
-/// The worst case of `p`, given its callees' (`callee`: `None` for a
-/// missing procedure) and the procedures' write sets.
-fn worst_of(p: &Proc, writes: &[Vec<bool>], callee: &dyn Fn(usize) -> Option<Worst>) -> Worst {
+/// The worst case of `p`, procedure `me` of the table (`None`: `main`),
+/// given its callees' (`callee`: `None` for a missing procedure, and for
+/// `p` itself, whose self calls the recursion rule bounds) and the
+/// procedures' write sets.
+fn worst_of(
+    p: &Proc,
+    me: ProcId,
+    writes: &[Vec<bool>],
+    callee: &dyn Fn(usize) -> Option<Worst>,
+) -> Worst {
     let own: Vec<[u64; 6]> = own_events(p, callee)?.iter().map(|e| e.0).collect();
-    worst_over(p, writes, &own).map(Events)
+    let me = me.map(|i| (i, Dir::Forward));
+    worst_self(p, me, writes, &own).map(Events)
 }
 
 /// The worst case of `p` with `own` the events of each block's pass (its
@@ -364,24 +413,60 @@ pub fn worst_over<const N: usize>(
     writes: &[Vec<bool>],
     own: &[[u64; N]],
 ) -> Result<[u64; N], Unbounded> {
-    let fwd = directed(p, writes, own, Dir::Forward)?;
-    let bwd = directed(p, writes, own, Dir::Backward)?;
+    worst_self(p, None, writes, own)
+}
+
+/// [`worst_over`] for `p` that may call itself: `me` names its self calls
+/// (`(i, d)`: a call of procedure `i` in direction `d`, the same code run
+/// the same way), and `own` leaves their callee out (the recursion rule
+/// counts each activation once).
+pub fn worst_self<const N: usize>(
+    p: &Proc,
+    me: Option<(usize, Dir)>,
+    writes: &[Vec<bool>],
+    own: &[[u64; N]],
+) -> Result<[u64; N], Unbounded> {
+    let fwd = worst_dir(p, me, writes, own, Dir::Forward)?;
+    let bwd = worst_dir(p, me, writes, own, Dir::Backward)?;
     Ok(std::array::from_fn(|k| fwd[k].max(bwd[k])))
 }
 
-/// The worst case of `p` run in direction `dir` alone (a count of
-/// `u64::MAX` is a sum that saturated: [`Unbounded::Overflow`]).
-fn directed<const N: usize>(
+/// [`worst_self`] for runs in direction `dir` alone (a count of
+/// `u64::MAX` is a sum that saturated: [`Unbounded::Overflow`]). With self
+/// calls, the recursion rule's chain of activations, each at most one
+/// activation's worst case and each making at most one self call.
+pub fn worst_dir<const N: usize>(
     p: &Proc,
+    me: Option<(usize, Dir)>,
     writes: &[Vec<bool>],
     own: &[[u64; N]],
     dir: Dir,
 ) -> Result<[u64; N], Unbounded> {
+    let chain = match me {
+        Some(me) => recur::chain(p, me, writes, dir)?,
+        None => None,
+    };
     let plan = Plan::new(p, dir, writes)?;
-    let w = plan.worst(own);
+    let mut w = plan.worst(own);
+    if let (Some(c), Some((i, _))) = (chain, me) {
+        let calls: Vec<[u64; 1]> = (0..p.blocks.len())
+            .map(|b| [recur::self_calls(p, i).iter().filter(|s| s.0 == b).count() as u64])
+            .collect();
+        // two self calls in one activation make a tree, not a chain
+        if plan.worst(&calls)[0] > 1 {
+            return Err(Unbounded::Recursion {
+                site: c.site,
+                callee: i,
+            });
+        }
+        w = w.map(|x| x.saturating_mul(c.activations));
+    }
     match w.contains(&u64::MAX) {
         true => Err(Unbounded::Overflow {
-            site: plan.site().unwrap_or(Site::Head(0)),
+            site: chain
+                .map(|c| c.site)
+                .or(plan.site())
+                .unwrap_or(Site::Head(0)),
         }),
         false => Ok(w),
     }
@@ -390,12 +475,16 @@ fn directed<const N: usize>(
 /// The worst case of the runs of `p` of `m` in direction `dir` alone, its
 /// callees' worst cases (either way) from `costs`: at most `costs.of(p)`.
 pub fn worst_in(m: &Module, costs: &Costs, p: ProcId, dir: Dir) -> Worst {
-    let callee = |q: usize| costs.procs.get(q).cloned();
+    let callee = |q: usize| match Some(q) == p {
+        true => None,
+        false => costs.procs.get(q).cloned(),
+    };
     let own: Vec<[u64; 6]> = own_events(proc(m, p), &callee)?
         .iter()
         .map(|e| e.0)
         .collect();
-    directed(proc(m, p), &writes(m), &own, dir).map(Events)
+    let me = p.map(|i| (i, Dir::Forward));
+    worst_dir(proc(m, p), me, &writes(m), &own, dir).map(Events)
 }
 
 /// Each block's events: its statements (a call with its callee's worst

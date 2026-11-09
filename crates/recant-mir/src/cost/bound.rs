@@ -61,6 +61,20 @@ pub fn writes(m: &Module) -> Vec<Vec<bool>> {
 /// passed out of its slot (a call's argument or the tail's) writes the
 /// slot's variable.
 fn deltas(blk: &Block, n: usize, writes: &[Vec<bool>]) -> Vec<Delta> {
+    span(blk, n, writes, 0..blk.body.len(), true)
+}
+
+/// What the statements `range` of a forward pass of `blk` do to each of
+/// the `n` store variables (the slots followed from the head), and, with
+/// `tail`, the tail's slots. A call at `range.end` (not run) passes its
+/// arguments: one out of its slot writes the slot's variable.
+pub(crate) fn span(
+    blk: &Block,
+    n: usize,
+    writes: &[Vec<bool>],
+    range: std::ops::Range<usize>,
+    tail: bool,
+) -> Vec<Delta> {
     let mut at: HashMap<_, usize> = blk
         .head
         .values()
@@ -69,99 +83,124 @@ fn deltas(blk: &Block, n: usize, writes: &[Vec<bool>]) -> Vec<Delta> {
         .map(|(i, v)| (*v, i))
         .collect();
     let mut d = vec![Delta::Off(0); n];
-    let any = |d: &mut Vec<Delta>, k: Option<usize>| {
-        if let Some(k) = k.filter(|k| *k < n) {
-            d[k] = Delta::Any;
-        }
-    };
-    for i in &blk.body {
-        match i {
-            Instr::Update { op, dst, src, e } => {
-                let k = at.remove(src);
-                if let Some(k) = k {
-                    at.insert(*dst, k);
-                }
-                let add = match (op, e) {
-                    (UpdateOp::Add, Expr::Lit(c)) => Some(*c),
-                    (UpdateOp::Sub, Expr::Lit(c)) => Some(c.wrapping_neg()),
-                    (UpdateOp::Xor | UpdateOp::Rotl | UpdateOp::Rotr, Expr::Lit(0)) => Some(0),
-                    _ => None,
-                };
-                match (k.and_then(|k| d.get_mut(k)), add) {
-                    (Some(Delta::Off(o)), Some(c)) => *o = o.wrapping_add(c),
-                    _ => any(&mut d, k),
-                }
-            }
-            Instr::Swap { dst, src } => {
-                let (a, b) = (at.remove(&src.0), at.remove(&src.1));
-                if let (Some(a), Some(b)) = (a, b) {
-                    at.insert(dst.0, a);
-                    at.insert(dst.1, b);
-                }
-                any(&mut d, a);
-                any(&mut d, b);
-            }
-            Instr::Call {
-                proc,
-                args,
-                results,
-                ..
-            } => {
-                // an argument out of its slot moves a word to another
-                // variable: that variable is written
-                for (i, v) in args.iter().enumerate() {
-                    if at.get(v) != Some(&i) {
-                        any(&mut d, Some(i));
-                    }
-                }
-                at = results.iter().enumerate().map(|(i, v)| (*v, i)).collect();
-                for k in 0..n {
-                    if writes.get(*proc).is_none_or(|w| w[k]) {
-                        d[k] = Delta::Any;
-                    }
-                }
-            }
-            Instr::Mem { dst, src, .. } | Instr::Flag { dst, src, .. } => {
-                let k = at.remove(src);
-                if let Some(k) = k {
-                    at.insert(*dst, k);
-                }
-                // a park or wake keeps the word; a memory access or a burn
-                // writes it
-                if !matches!(
-                    i,
-                    Instr::Flag {
-                        op: FlagOp::Park { .. } | FlagOp::Wake { .. },
-                        ..
-                    }
-                ) {
-                    any(&mut d, k);
+    for (j, i) in blk.body.iter().enumerate() {
+        if j == range.end
+            && let Instr::Call { args, .. } = i
+        {
+            for (s, v) in args.iter().enumerate() {
+                if at.get(v) != Some(&s) {
+                    any(&mut d, Some(s));
                 }
             }
         }
+        let mut out = vec![Delta::Off(0); n];
+        let into = match range.contains(&j) {
+            true => &mut d,
+            false => &mut out,
+        };
+        step(i, &mut at, into, writes);
     }
     // the same at the block's end: each slot of the tail must pass its own
     // variable's value (the lowering and the lifter always do; the backend
     // refuses a link out of order)
-    for (i, v) in blk.tail.values().iter().enumerate() {
-        if at.get(v) != Some(&i) {
-            any(&mut d, Some(i));
+    if tail {
+        for (i, v) in blk.tail.values().iter().enumerate() {
+            if at.get(v) != Some(&i) {
+                any(&mut d, Some(i));
+            }
         }
     }
     d
 }
 
+/// Variable `k` (when a store variable of `d`'s) written otherwise.
+fn any(d: &mut [Delta], k: Option<usize>) {
+    if let Some(k) = k.filter(|k| *k < d.len()) {
+        d[k] = Delta::Any;
+    }
+}
+
+/// One statement `i` of a forward pass: its slots moved in `at`, its
+/// changes added to `d`.
+fn step(i: &Instr, at: &mut HashMap<Value, usize>, d: &mut [Delta], writes: &[Vec<bool>]) {
+    let n = d.len();
+    match i {
+        Instr::Update { op, dst, src, e } => {
+            let k = at.remove(src);
+            if let Some(k) = k {
+                at.insert(*dst, k);
+            }
+            let add = match (op, e) {
+                (UpdateOp::Add, Expr::Lit(c)) => Some(*c),
+                (UpdateOp::Sub, Expr::Lit(c)) => Some(c.wrapping_neg()),
+                (UpdateOp::Xor | UpdateOp::Rotl | UpdateOp::Rotr, Expr::Lit(0)) => Some(0),
+                _ => None,
+            };
+            match (k.and_then(|k| d.get_mut(k)), add) {
+                (Some(Delta::Off(o)), Some(c)) => *o = o.wrapping_add(c),
+                _ => any(d, k),
+            }
+        }
+        Instr::Swap { dst, src } => {
+            let (a, b) = (at.remove(&src.0), at.remove(&src.1));
+            if let (Some(a), Some(b)) = (a, b) {
+                at.insert(dst.0, a);
+                at.insert(dst.1, b);
+            }
+            any(d, a);
+            any(d, b);
+        }
+        Instr::Call {
+            proc,
+            args,
+            results,
+            ..
+        } => {
+            // an argument out of its slot moves a word to another
+            // variable: that variable is written
+            for (i, v) in args.iter().enumerate() {
+                if at.get(v) != Some(&i) {
+                    any(d, Some(i));
+                }
+            }
+            *at = results.iter().enumerate().map(|(i, v)| (*v, i)).collect();
+            for (k, x) in d.iter_mut().enumerate().take(n) {
+                if writes.get(*proc).is_none_or(|w| w[k]) {
+                    *x = Delta::Any;
+                }
+            }
+        }
+        Instr::Mem { dst, src, .. } | Instr::Flag { dst, src, .. } => {
+            let k = at.remove(src);
+            if let Some(k) = k {
+                at.insert(*dst, k);
+            }
+            // a park or wake keeps the word; a memory access or a burn
+            // writes it
+            if !matches!(
+                i,
+                Instr::Flag {
+                    op: FlagOp::Park { .. } | FlagOp::Wake { .. },
+                    ..
+                }
+            ) {
+                any(d, k);
+            }
+        }
+    }
+}
+
 /// The other side of an equality with a counter: a literal, or a store
 /// variable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Side {
+pub(crate) enum Side {
     Lit(u32),
     Var(usize),
 }
 
 /// The (counter, other side) readings of a condition `a == b` over a
 /// link's `values`: each side that is a variable, against the other.
-fn equalities(cond: &Expr, values: &[Value]) -> Vec<(usize, Side)> {
+pub(crate) fn equalities(cond: &Expr, values: &[Value]) -> Vec<(usize, Side)> {
     let pos = |e: &Expr| match e {
         Expr::Val(v) => values.iter().position(|w| w == v),
         _ => None,
@@ -185,7 +224,7 @@ fn equalities(cond: &Expr, values: &[Value]) -> Vec<(usize, Side)> {
 /// The passes of the top a counter allows when it moves by `d` each
 /// iteration and must not come back to its first word: its order in the
 /// words mod 2^32 (`d` 0: one pass).
-fn order(d: u32) -> u64 {
+pub(crate) fn order(d: u32) -> u64 {
     match d {
         0 => 1,
         _ => 1u64 << (32 - d.trailing_zeros()),

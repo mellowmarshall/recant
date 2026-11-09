@@ -83,6 +83,7 @@ pub mod bank_loop_run;
 pub mod bank_margin;
 pub mod bank_phases;
 pub mod bank_relock;
+pub mod bank_relock_model;
 pub mod bank_report;
 pub mod bank_report_md;
 pub mod bank_sim;

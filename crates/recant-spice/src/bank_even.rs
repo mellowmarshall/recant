@@ -29,6 +29,19 @@
 //!   only in part. The copies' inputs and outputs cross between offsets
 //!   through more buffer stages.
 //! - [`Knob::Balanced`]: #370's data-balanced cells (measured).
+//!
+//! **Traps on the coupled 8-phase deck** (issue #398, [`with_traps`],
+//! `tests/bank_traps.rs`; random pattern, 7 cycles, 10 MHz). A trap's
+//! envelope (Q 3500: 557, 279 and 186 cycles at 2ω, 4ω, 6ω) is far longer
+//! than the run, so each trapped rail starts at the rail model's even
+//! steady state, and a trap's current moves only about 1% in the run. The
+//! trapped rails' even content (φ5: 1.15 / 0.60 / 0.27 mV at k = 2/4/6,
+//! against 8.63 / 5.05 / 2.20 mV without traps) is therefore mostly that
+//! start read back [model]: the deck checks the block's even current and
+//! the rest of the node, not the trap (a mistuned or lower-Q trap would
+//! read about the same). Cycle by cycle the 2nd harmonic spreads by up to
+//! 0.79 mV about its mean with traps and 0.86 mV without (φ5): that part
+//! is data-borne, and a Q 3500 trap cannot follow it.
 
 use crate::bank::{Cx, Design, Load, Resonator};
 use crate::bank_cosim::{BlockCycle, Split};
@@ -144,6 +157,17 @@ pub fn rotated(rails: &[Vec<BlockCycle>], shifts: &[usize]) -> Vec<Vec<BlockCycl
 /// The three traps of motional capacitance `cm` on `d`.
 pub fn traps(d: &Design, cm: f64) -> Vec<Resonator> {
     EVENS.iter().map(|&k| trap(d, k, cm)).collect()
+}
+
+/// The bank `d` with the traps of motional capacitance `cm` on its node,
+/// its odd resonators trimmed again for them (issue #398, item 3): the
+/// traps' static and motional capacitance at the odd harmonics is in the
+/// node's admittance the bank is trimmed against.
+pub fn with_traps(d: &Design, cm: f64) -> Design {
+    let mut out = d.clone();
+    out.res.extend(traps(d, cm));
+    out.trim(d.trim);
+    out
 }
 
 /// What traps `ts` cost on a rail of `d` carrying the target wave and the
@@ -321,5 +345,34 @@ mod tests {
         }
         let (max, sum) = size(&e);
         assert!((max - 1e-2).abs() < 1e-15 && (sum - 11e-3 / 0.7).abs() < 1e-15);
+    }
+
+    #[test]
+    fn the_trapped_bank_is_trimmed_again_and_its_traps_are_not() {
+        // the odd resonators move by the traps' load; the traps keep their
+        // series resonance; the node's susceptance at every odd harmonic is
+        // zero again
+        let d = design();
+        let t = with_traps(&d, 100e-15);
+        assert_eq!(t.res.len(), d.res.len() + 3);
+        for (a, b) in t.res[d.res.len()..].iter().zip(traps(&d, 100e-15)) {
+            assert_eq!(*a, b);
+        }
+        for k in d.bank.harmonics() {
+            let y = t.node_y(t.w(k), t.trim);
+            assert!(
+                y.im.abs() < 1e-9 * y.abs().max(1e-12) + 1e-15,
+                "k={k}: {y:?}"
+            );
+            // without the trim the traps' capacitance detunes the bank
+            let mut u = d.clone();
+            u.res.extend(traps(&d, 100e-15));
+            let y = u.node_y(u.w(k), u.trim);
+            assert!(y.im.abs() > 1e-3 * y.re.abs(), "k={k}: {y:?}");
+        }
+        // the 1st's motional inductance moves down by about the traps'
+        // share of the node's capacitance at ω (+1.77% C_T [model], #383)
+        let r = t.res[0].lm / d.res[0].lm - 1.0;
+        assert!(r < 0.0 && r > -0.05, "{r}");
     }
 }

@@ -48,6 +48,7 @@ pub fn measure(
                 split,
                 drive: Drive::locked(d, &split, &mean(p)),
                 control: Some(g),
+                even: None,
             }]
         })
         .collect();

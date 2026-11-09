@@ -32,6 +32,12 @@ pub struct Rail<'a> {
     pub split: &'a Split,
     /// The sustainer's deck lines.
     pub drive: String,
+    /// The node's even phasors `v[2], v[4], v[6]` to start from (V, the
+    /// phase's reference; issue #398): the rail model's steady state, for
+    /// a bank with traps ([`crate::bank_even::with_traps`]), whose envelope
+    /// (hundreds of cycles at Q 3500) a run of a few cycles cannot fill.
+    /// `None`: the odd target wave only.
+    pub even: Option<[Cx; 3]>,
 }
 
 /// `Σ_k Re{x_k e^{jkθ}}` over the bank's harmonics.
@@ -97,7 +103,17 @@ fn bank(out: &mut String, ic: &mut Vec<(String, f64)>, d: &Design, t: &Timing, r
     let th0 = theta(t, p, 0.0);
     let dc = d.pick.vdd / 2.0;
     let g = GYRATOR;
-    ic.push((format!("bk{p}"), d.target_at(th0)));
+    // the even start: Σ_k Re{x_k e^{jkθ₀}} over k = 2, 4, 6
+    let ev = |x: &dyn Fn(usize, Cx) -> Cx| -> f64 {
+        r.even.map_or(0.0, |e| {
+            crate::bank_even::EVENS
+                .iter()
+                .zip(e)
+                .map(|(&k, v)| (x(k, v) * Cx::polar(1.0, k as f64 * th0)).re)
+                .sum()
+        })
+    };
+    ic.push((format!("bk{p}"), d.target_at(th0) + ev(&|_, v| v)));
     let _ = writeln!(
         out,
         "Vph{p} ph{p} bk{p} 0\nFblk{p} 0 bk{p} Vph{p} {}",
@@ -118,9 +134,11 @@ fn bank(out: &mut String, ic: &mut Vec<(String, f64)>, d: &Design, t: &Timing, r
             res.lm * g * g,
             res.cm
         );
-        ic.push((format!("x{p}_{m}"), wave(d, &im, th0) / g));
+        let ie = |k: usize, v: Cx| v / res.z(w(k));
+        ic.push((format!("x{p}_{m}"), (wave(d, &im, th0) + ev(&ie)) / g));
         let vc = |k: usize| im(k) / Cx::new(0.0, w(k) * res.cm);
-        ic.push((format!("b{p}_{m}"), dc + wave(d, &vc, th0)));
+        let ve = |k: usize, v: Cx| ie(k, v) / Cx::new(0.0, w(k) * res.cm);
+        ic.push((format!("b{p}_{m}"), dc + wave(d, &vc, th0) + ev(&ve)));
     }
     if s.rest.c > 0.0 {
         let _ = writeln!(
@@ -130,7 +148,8 @@ fn bank(out: &mut String, ic: &mut Vec<(String, f64)>, d: &Design, t: &Timing, r
             s.rest.c
         );
         let vl = |k: usize| d.target(k) / Cx::new(1.0, d.w(k) * s.rest.tau);
-        ic.push((format!("l{p}"), dc + wave(d, &vl, th0)));
+        let el = |k: usize, v: Cx| v / Cx::new(1.0, d.w(k) * s.rest.tau);
+        ic.push((format!("l{p}"), dc + wave(d, &vl, th0) + ev(&el)));
     }
     let _ = writeln!(out, "Vdrv{p} dr{p} bk{p} 0");
     out.push_str(&r.drive);
@@ -225,6 +244,7 @@ mod tests {
                 ph,
                 split: &s,
                 drive: sines(&d, &t, ph, &j),
+                even: None,
             })
             .collect();
         let text = deck(&body, &d, &t, &rails).unwrap();
@@ -264,5 +284,45 @@ mod tests {
         let v = vectors(&d, 5, &s);
         assert_eq!(v[0], "v(bk5)");
         assert_eq!(v.len(), 1 + 3 * d.res.len() + 3);
+    }
+
+    #[test]
+    fn a_trapped_rail_starts_at_its_even_steady_state() {
+        // with an even start, the node and the trap at 2ω start with the
+        // even phasors by hand: the node Re{V₂ e^{j2θ₀}}, the trap's
+        // motional current Re{V₂/Z(2ω) e^{j2θ₀}} (its gyrator node, over
+        // g); without one the deck is the odd wave's
+        let d = crate::bank_even::with_traps(&design(), 100e-15);
+        let t = timing(&px::PICKS[1]);
+        let (s, j) = (split(), drive(&d));
+        let e = [Cx::new(2e-3, -1e-3), Cx::default(), Cx::default()];
+        let text = |even| {
+            let r = Rail {
+                ph: 3,
+                split: &s,
+                drive: sines(&d, &t, 3, &j),
+                even,
+            };
+            deck("Vph3 ph3 0 0\n", &d, &t, &[r]).unwrap()
+        };
+        let ic = |text: &str, n: &str| -> f64 {
+            let key = format!("v({n})=");
+            let at = text.find(&key).unwrap() + key.len();
+            let end = text[at..].find([' ', '\n']).unwrap();
+            text[at..at + end].parse().unwrap()
+        };
+        let (with, without) = (text(Some(e)), text(None));
+        let th0 = theta(&t, 3, 0.0);
+        let at = |x: Cx| (x * Cx::polar(1.0, 2.0 * th0)).re;
+        let dv = ic(&with, "bk3") - ic(&without, "bk3");
+        assert!((dv - at(e[0])).abs() < 1e-12, "{dv} {}", at(e[0]));
+        let m = d.res.iter().position(|r| r.k == 2).unwrap();
+        let tr = d.res[m];
+        let dx = ic(&with, &format!("x3_{m}")) - ic(&without, &format!("x3_{m}"));
+        let want = at(e[0] / tr.z(d.w(2))) / GYRATOR;
+        assert!((dx - want).abs() < 1e-9 * want.abs(), "{dx} {want}");
+        // the trap carries the even current: much more than an odd resonator
+        let dx0 = ic(&with, "x3_0") - ic(&without, "x3_0");
+        assert!(dx.abs() > 100.0 * dx0.abs(), "{dx} {dx0}");
     }
 }

@@ -1,0 +1,244 @@
+//! A drift relock that stays locked, in ngspice (issue #398, items 1 and
+//! 2; src/bank_relock.rs): #18's bank on φ3 with #18's R–C rail at the
+//! 10 MHz #290 pick, against #18's 143 and 286 ppm drifts and #295's 0.06%
+//! trim offset, at M = 32. The law: each harmonic's step 0.05 of its
+//! derived margin, turned by the plant's phase at the temperature
+//! reading and sized from the plant's response over M cycles through its
+//! envelope time; the proportional step 1.5 integral steps; the drift
+//! feed-forward with a reading 25% high or low. The law was chosen on
+//! the envelope model (src/bank_relock_model.rs) [model]. Each run is
+//! 4096 cycles; the lock is counted against the derived margins and
+//! against #383's joint budget (0.15 of every margin at once). Run with
+//! `cargo test --release -p recant-spice --test bank_relock_turned -- --ignored --nocapture`.
+//! Each 16-cycle ngspice segment is stored as it ends ([`STORE`]).
+
+use recant_spice::asap7;
+use recant_spice::bank_cosim as bc;
+use recant_spice::bank_cosim_jobs::Ctx;
+use recant_spice::bank_relock::{Hold, JOINT, Law, READING_ERROR, held, joint};
+use recant_spice::bank_slow::{SLOW, Slow};
+use recant_spice::bank_slow_run::{self as sr, CASES, Case, Looped, Plant};
+use std::sync::Mutex;
+
+/// The bench's store (shared with tests/bank_cosim.rs).
+const BENCH: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
+
+/// The segments' store (shared with tests/bank_slow.rs).
+const STORE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-slow");
+
+/// Noise seeds per case.
+const SEEDS: usize = 3;
+
+/// Cycles per run.
+const CYCLES: usize = 4096;
+
+/// Loop runs at once (each holds one ngspice segment, under 1 GB).
+const WORKERS: usize = 2;
+
+/// The loop: M = 32, steps 0.05 of the margin, proportional 1.5.
+const LOOP: Slow = Slow {
+    m: 32,
+    step: 0.05,
+    p: 1.5,
+    ..SLOW
+};
+
+/// The law with reading error `e`.
+fn law(e: f64) -> Law {
+    Law {
+        scaled: true,
+        ff: Some(e),
+        turn: true,
+        env: true,
+    }
+}
+
+/// One run: case, loop, reading error, cycles, seed, hold schedule.
+type Run = (Case, Slow, f64, usize, usize, Option<Hold>);
+
+/// The runs at M = 32, the hardest first.
+fn runs() -> Vec<Run> {
+    let mut g = Vec::new();
+    for k in 0..SEEDS {
+        for e in [READING_ERROR, -READING_ERROR] {
+            g.push((CASES[2], LOOP, e, CYCLES, k, None));
+        }
+        g.push((CASES[0], LOOP, READING_ERROR, CYCLES, k, None));
+        g.push((CASES[1], LOOP, READING_ERROR, CYCLES, k, None));
+    }
+    for k in 0..SEEDS {
+        g.push((CASES[1], LOOP, -READING_ERROR, CYCLES, k, None));
+    }
+    g
+}
+
+/// The noise seed `n` of a run, from its own settings (not its hold
+/// schedule: a held run is the same run as the unheld one up to the hold).
+fn seed(c: &Case, s: &Slow, law: &Law, n: usize) -> u64 {
+    let text = format!("{} {s:?} {law:?} seed {n}", c.name);
+    text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+/// A lock's line: first lock, cycles out after it, last out.
+fn line(h: Option<(usize, usize, Option<usize>)>) -> String {
+    h.map_or("never".into(), |(f, o, l)| {
+        format!(
+            "first {f}, out after {o}, last out {}",
+            l.map_or("none".into(), |x| x.to_string())
+        )
+    })
+}
+
+/// Run `runs` (through the store), print each and return the failures.
+fn drive(runs: &[Run]) -> Vec<String> {
+    let cx = Ctx::new(&asap7::tools_dir(), BENCH.as_ref(), 0).unwrap();
+    let d = &cx.design;
+    let p = Plant {
+        tools: cx.bench.tools(),
+        temp: cx.bench.setup.temp,
+        design: d,
+        timing: &cx.timing,
+        ph: bc::PHASE,
+        tau: cx.stage.tau,
+    };
+    let next = Mutex::new(0usize);
+    let done: Mutex<Vec<Option<Result<Looped, String>>>> =
+        Mutex::new(runs.iter().map(|_| None).collect());
+    std::thread::scope(|s| {
+        for _ in 0..WORKERS {
+            let (p, runs, next, done) = (&p, &runs, &next, &done);
+            s.spawn(recant_meter::carry(move || {
+                loop {
+                    let i = {
+                        let mut n = next.lock().expect("the queue");
+                        *n += 1;
+                        *n - 1
+                    };
+                    let Some((c, sl, e, n, k, h)) = runs.get(i) else {
+                        break;
+                    };
+                    let l = law(*e);
+                    let r = sr::run_held(
+                        p,
+                        c,
+                        (sl, &l, h.as_ref()),
+                        (*n, seed(c, sl, &l, *k)),
+                        STORE.as_ref(),
+                    );
+                    if let Ok(r) = &r {
+                        let ok: Vec<bool> =
+                            r.cycles.iter().map(|y| sr::locked(d, y, true)).collect();
+                        eprintln!(
+                            "    done: {} M {} ff {e:+} seed {k}: {}",
+                            c.name,
+                            sl.m,
+                            line(held(&ok, sl.m))
+                        );
+                    }
+                    done.lock().expect("the results")[i] = Some(r);
+                }
+            }));
+        }
+    });
+    let done = done.into_inner().expect("the results");
+    let mut fails = Vec::new();
+    for ((c, sl, e, n, k, h), r) in runs.iter().zip(done) {
+        let r = match r.expect("every run") {
+            Ok(r) => r,
+            Err(x) => {
+                fails.push(format!("{}: {x}", c.name));
+                continue;
+            }
+        };
+        let cy = &r.cycles;
+        let ok: Vec<bool> = cy.iter().map(|y| sr::locked(d, y, true)).collect();
+        let jt: Vec<bool> = cy.iter().map(|y| joint(d, y, JOINT)).collect();
+        let tail = &cy[cy.len() - 1024..];
+        let band = tail.iter().map(|y| y.band).fold(0.0, f64::max);
+        let worst: Vec<String> = d
+            .bank
+            .harmonics()
+            .enumerate()
+            .map(|(q, h)| {
+                let w = tail
+                    .iter()
+                    .map(|y| bc::errors(d, &y.v)[q])
+                    .fold((0.0f64, 0.0f64), |a, x| {
+                        (a.0.max(x.1.abs()), a.1.max(x.2.abs()))
+                    });
+                format!("k={h} {:.2} % / {:.2}°", 100.0 * w.0, w.1)
+            })
+            .collect();
+        eprintln!(
+            "{} | M {} | ff {:+.0}% | seed {k} | hold {h:?} | {} cycles | derived: {} | joint {JOINT}: {}, cycles in it over the last 1024: {} | last 1024: wave {:.3} %, {}",
+            c.name,
+            sl.m,
+            100.0 * e,
+            cy.len(),
+            line(held(&ok, sl.m)),
+            line(held(&jt, sl.m)),
+            jt[cy.len() - 1024..].iter().filter(|x| **x).count(),
+            100.0 * band,
+            worst.join(", ")
+        );
+        if cy.len() != *n || cy.iter().any(|y| !y.band.is_finite()) {
+            fails.push(format!("{}: {} cycles", c.name, cy.len()));
+        }
+    }
+    let (ended, wrong) = recant_spice::ngspice::audit();
+    eprintln!(
+        "    runs: {}, ngspice segments run in this process: {ended}",
+        runs.len()
+    );
+    fails.extend(wrong);
+    fails
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn the_turned_law_relocks_drift_and_stays_locked() {
+    let fails = drive(&runs());
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn at_m_128_a_step_that_holds_the_trim_offset_relocks_slowly() {
+    // the step 0.1 of the margin (twice M = 32's) holds the trim offset in
+    // the model; 0.2 leaves a limit cycle [model]
+    let s = Slow {
+        m: 128,
+        step: 0.1,
+        ..LOOP
+    };
+    let mut g = Vec::new();
+    for k in 0..SEEDS {
+        g.push((CASES[0], s, READING_ERROR, CYCLES, k, None));
+        g.push((CASES[1], s, READING_ERROR, CYCLES, k, None));
+        g.push((CASES[2], s, READING_ERROR, CYCLES, k, None));
+    }
+    let fails = drive(&g);
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn acquire_then_hold_keeps_the_joint_budget() {
+    // the M = 32 runs, from cycle 3072 [I] (chosen after these runs' first
+    // locks, 2231 at most; the first held update ends cycle 3103) at a
+    // quarter of the step, to 6144 cycles; the first 3072 cycles are the
+    // unheld runs' own segments
+    let h = Hold {
+        after: 3 * CYCLES / 4,
+        scale: 0.25,
+    };
+    let g: Vec<Run> = runs()
+        .into_iter()
+        .filter(|r| r.0.drift_ppm == 0.0 || r.2 > 0.0 || r.0.drift_ppm < -200.0)
+        .map(|(c, s, e, _, k, _)| (c, s, e, 3 * CYCLES / 2, k, Some(h)))
+        .collect();
+    let fails = drive(&g);
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}

@@ -23,7 +23,7 @@ use crate::bank::{C_REF, Cx, Design, Load, ORDER};
 use crate::bank_cosim::{self as bc, Drive, Split, theta};
 use crate::bank_cosim_deck::{self as deck, Rail};
 use crate::bank_cosim_wire as wire;
-use crate::bank_relock::Law;
+use crate::bank_relock::{Hold, Law};
 use crate::bank_slow::{Acc, STROBES, Slow, State, strobe};
 use crate::clocks::Timing;
 use crate::deck::Tools;
@@ -143,6 +143,7 @@ fn segment_deck(p: &Plant, c: &Case, j: &Drive, state: Option<&[(String, f64)]>)
         ph: p.ph,
         split: &s,
         drive: deck::sines(&plant, p.timing, p.ph, j),
+        even: None,
     };
     let body = format!("Vph{0} ph{0} 0 0\n", p.ph);
     let text = deck::deck(&body, &plant, p.timing, &[rail]).expect("its own source");
@@ -314,13 +315,25 @@ pub fn run(
     (cycles, seed): (usize, u64),
     dir: &Path,
 ) -> Result<Looped, String> {
+    run_held(p, c, (s, law, None), (cycles, seed), dir)
+}
+
+/// [`run`] with a hold schedule ([`crate::bank_relock::Hold`]): the same
+/// segments as [`run`] up to the hold's cycle.
+pub fn run_held(
+    p: &Plant,
+    c: &Case,
+    (s, law, hold): (&Slow, &Law, Option<&Hold>),
+    (cycles, seed): (usize, u64),
+    dir: &Path,
+) -> Result<Looped, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     if !s.m.is_multiple_of(SEGMENT) || !cycles.is_multiple_of(s.m) {
         return Err(format!("{cycles} cycles, M {}, segments {SEGMENT}", s.m));
     }
     let d = p.design;
     let start = law.start(d, p.tau, c);
-    let deltas = law.deltas(s, d);
+    let deltas = law.steps(s, d, p.tau, c);
     let mut st = State::new(&start);
     let mut drive = start.clone();
     let mut drives = vec![start];
@@ -336,7 +349,7 @@ pub fn run(
                 s.count(d, &mut acc, n, j, dec);
             }
             if (n + 1) % s.m == 0 {
-                drive = s.update_by(&mut st, &acc, &deltas);
+                drive = s.update_by(&mut st, &acc, &Hold::at(hold, n, &deltas));
                 drives.push(drive.clone());
                 acc = Acc::default();
             }
@@ -445,7 +458,8 @@ mod tests {
                 &[Rail {
                     ph: 3,
                     split: &split(p.tau, 0.0),
-                    drive: String::new()
+                    drive: String::new(),
+                    even: None,
                 }]
             )
             .unwrap())

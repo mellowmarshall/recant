@@ -30,6 +30,10 @@
 //! back at `(1 − e)|x|`, and one driver shared by all phases (the phases'
 //! exchange is free: `(1/e − 1)|Σ x|`).
 //!
+//! **Traps** (issue #398, [`crate::bank_even::with_traps`]): a bank with
+//! even-harmonic traps starts each rail at the rail model's even steady
+//! state ([`crate::bank_cosim_deck::Rail::even`]).
+//!
 //! **Ideal parts.** The helper clamps and the slice's inputs stay ideal
 //! sources on the bank's target wave.
 
@@ -37,6 +41,7 @@ use crate::bank::{C_REF, Design};
 use crate::bank_cosim::{self as bc, CoCycle, Drive, Pattern, Split};
 use crate::bank_cosim_jobs::{Banked, Block, Ctx, block_of, cosim_job, through};
 use crate::bank_cosim_run::Eta;
+use crate::bank_even::{self as be, EVENS};
 use crate::bank_lock::SUSTAINER;
 use crate::clocks::TICKS;
 use crate::lal2_chain_run::Outcome;
@@ -70,11 +75,19 @@ pub fn rails(d: &Design, blocks: &[Block], p: Pattern, tau: f64) -> Result<Vec<B
                 ));
             }
             let mean = bc::mean_current(&block_of(blocks, p).rails[ph]);
+            // a bank with traps starts at the rail model's even steady state
+            // (issue #398; the traps' envelope is hundreds of cycles)
+            let even = d.res.iter().any(|r| r.k % 2 == 0).then(|| {
+                EVENS.map(|k| {
+                    be::voltage(be::rail_y(d, &split, tau, &[], k), split.replicas, mean[k])
+                })
+            });
             Ok(Banked {
                 ph,
                 drive: Drive::locked(d, &split, &mean),
                 split,
                 control: None,
+                even,
             })
         })
         .collect()

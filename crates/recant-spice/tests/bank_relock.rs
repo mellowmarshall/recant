@@ -10,7 +10,7 @@
 use recant_spice::asap7;
 use recant_spice::bank_cosim as bc;
 use recant_spice::bank_cosim_jobs::Ctx;
-use recant_spice::bank_relock::{Law, READING_ERROR};
+use recant_spice::bank_relock::{Law, PLAIN, READING_ERROR};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_run::{self as sr, CASES, Case, Looped, Plant};
 use std::sync::Mutex;
@@ -32,7 +32,7 @@ fn groups() -> Vec<(Case, Slow, Law, usize)> {
     let mut g = Vec::new();
     let scaled = Law {
         scaled: true,
-        ff: None,
+        ..PLAIN
     };
     for (m, n) in [(32, 1024), (128, 2048)] {
         let s = Slow { m, ..SLOW };
@@ -45,6 +45,7 @@ fn groups() -> Vec<(Case, Slow, Law, usize)> {
                 let law = Law {
                     scaled: true,
                     ff: Some(e),
+                    ..PLAIN
                 };
                 // every feed-forward run at least 2048 cycles: does the
                 // relock stay?

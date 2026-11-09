@@ -116,6 +116,19 @@
 //! at 2^32 passes. The lifter's unrolled loops (crates/recant-lift/src/unroll.rs)
 //! are acyclic apart from the iteration marks.
 //!
+//! **Under the entry contract** ([`under`], #440). A lifted program's
+//! contract starts it from the inputs with 0 in every other variable
+//! (crates/recant-lift/src/consume.rs). From there an in-place loop's
+//! counter phi starts at its constant, and the lifter states the pass
+//! count it reads from the IR (crates/recant-lift/src/trips.rs; recant-smt's
+//! `lift_trips` certificate proves it, an opt-in Z3 test). [`under`] is
+//! `main`'s worst case with each such loop at its stated count: a second
+//! figure beside the general one, which holds from every store. The lock
+//! keeps both (`energy.lock`'s second column); budgets and the ratchet
+//! read the general one. A backward run under the contract starts at a
+//! forward run's end and is that run reversed, so the forward plan
+//! bounds it too.
+//!
 //! **The recursion rule** (`crate::cost::recur`). A *self call* of `p` is
 //! a `call p` in `p` (in a run either way it runs `p` the same way as its
 //! caller); a longer cycle of calls stays [`Unbounded::Recursion`]. In
@@ -644,6 +657,28 @@ pub fn worst_dir<const N: usize>(
             site: site.unwrap_or(Site::Head(0)),
         }),
         false => Ok(w),
+    }
+}
+
+/// `main`'s worst case over the runs under a lifted program's entry
+/// contract (#440, module doc): `caps` holds `(k, n)` for each loop whose
+/// pass count the lifter states (`recant_lift::trips`), `k` the store
+/// index of its counter. Each loop that tests `k` (the loop and its mirror
+/// in the uncompute half) runs at most `n` passes; every other loop keeps
+/// its rules' bound. `costs` gives the callees'. The forward plan alone:
+/// a backward run under the contract starts at a forward run's end and
+/// is that run reversed, with the same events (an instruction's inverse
+/// has the instruction's events).
+pub fn under(m: &Module, costs: &Costs, caps: &[(usize, u64)]) -> Worst {
+    let callee = |q: usize| costs.procs.get(q).cloned();
+    let own: Vec<[u64; 6]> = own_events(&m.main, &callee)?.iter().map(|e| e.0).collect();
+    let plan = Plan::capped(&m.main, Dir::Forward, &writes(m), caps)?;
+    let e = plan.worst(&own);
+    match e.contains(&u64::MAX) {
+        true => Err(Unbounded::Overflow {
+            site: plan.site().unwrap_or(Site::Head(0)),
+        }),
+        false => Ok(Events(e)),
     }
 }
 

@@ -84,6 +84,9 @@ pub struct Lifted {
     /// (`crate::unroll`): every loop of the function is one of these or
     /// has a header in [`Lifted::headers`].
     pub unrolled: Vec<Unrolled>,
+    /// The pass count of each in-place loop under the entry contract, or
+    /// why the lifter states none (`crate::trips`, #440).
+    pub trips: Vec<crate::trips::Trip>,
     /// The rule each instruction outside loops is emitted by
     /// (`crate::rules`), by LLVM value: what the structural lift check
     /// matches (recant-smt `lift_struct`).
@@ -367,7 +370,8 @@ fn build(
         .map(String::as_str)
         .chain(w.ancillas.iter().map(|(v, _)| v.as_str()))
         .collect();
-    let headers = w.tops.iter().map(|t| t.header(&store)).collect();
+    let headers: Vec<_> = w.tops.iter().map(|t| t.header(&store)).collect();
+    let trips = crate::trips::state(f, &headers);
     let vars: Vec<Name> = store.iter().copied().map(name_of).collect();
     let program = Program {
         vars,
@@ -405,6 +409,7 @@ fn build(
         roles: w.ancillas.iter().map(|(_, r)| *r).collect(),
         headers,
         unrolled,
+        trips,
         rules: w.rules.clone(),
         values: w
             .var_of

@@ -16,7 +16,7 @@
 
 use recant_cli::energy_budget::{self, check};
 use recant_cli::energy_lock::{self, PATH, judge, raises};
-use recant_cli::energy_programs::{all, lock};
+use recant_cli::energy_programs::{all, lock, under_contract};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -43,7 +43,7 @@ fn generate(out: &str, check_only: bool) -> Result<bool, String> {
             ok = false;
         }
     }
-    let text = energy_lock::render(&lock(&programs));
+    let text = energy_lock::render(&lock(&programs), &under_contract(&programs));
     if check_only {
         if std::fs::read_to_string(out).ok().as_deref() != Some(text.as_str()) {
             eprintln!("recant-energy-lock: {out} is stale");

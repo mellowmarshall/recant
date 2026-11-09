@@ -7,7 +7,14 @@
 //!
 //! **The format.** Comment lines start with `#`. Each other line is one
 //! procedure: `PROGRAM PROCEDURE` and either the six counts in the order of
-//! `recant_mir::cost::CLASSES`, or `unbounded` and the reason.
+//! `recant_mir::cost::CLASSES`, or `unbounded` and the reason. A bounded
+//! line may add a second column (#440): [`UNDER`] and six more counts,
+//! the procedure's worst case under the lifter's entry contract
+//! (`recant_mir::cost::under`), for a lifted `main` with a loop whose
+//! pass count the lifter states (crates/recant-lift/src/trips.rs) and
+//! recant-smt's `lift_trips` certificate proves. Budgets and the ratchet
+//! read the general count only: [`parse`] gives it, and [`parse_under`]
+//! gives the second column, for the reports.
 //!
 //! **The ratchet** ([`raises`], [`judge`]). Against the lock of the PR's
 //! base, a PR may lower any count, drop a procedure, or give a bound to an
@@ -40,6 +47,10 @@ pub const PATH: &str = "energy.lock";
 /// The body section of the declared raises.
 pub const SECTION: &str = "## Energy Intent";
 
+/// The word that starts a line's second column: the counts under the
+/// entry contract.
+pub const UNDER: &str = "contract";
+
 /// The shortest reason a declared line may give.
 pub const MIN_WHY: usize = 5;
 
@@ -55,35 +66,68 @@ pub enum Entry {
 /// A lock: each (program, procedure)'s entry.
 pub type Lock = BTreeMap<(String, String), Entry>;
 
-/// The lock as its file holds it.
-pub fn render(lock: &Lock) -> String {
+/// The second column: each (program, procedure)'s counts under the entry
+/// contract, where it has them.
+pub type Under = BTreeMap<(String, String), Events>;
+
+/// The lock as its file holds it, with the second column `under`. A
+/// second column on an unbounded procedure is not written: that line has
+/// no general counts to stand beside (a loop that only the contract
+/// bounds), and the ratchet and budgets read none there.
+pub fn render(lock: &Lock, under: &Under) -> String {
+    let classes = CLASSES.join(" ");
     let mut o = format!(
         "# GENERATED from crates/recant-mir/src/cost.rs by crates/recant-cli (recant-energy-lock); do not edit\n\
          # scripts/generate/all.sh regenerates it from the programs' R-MIR. The classes and the inference: crates/recant-mir/src/cost.rs;\n\
          # the programs, the format and the ratchet: crates/recant-cli/src/energy_programs.rs and src/energy_lock.rs.\n\
-         # PROGRAM PROCEDURE {} | unbounded REASON\n",
-        CLASSES.join(" ")
+         # `{UNDER}`: the counts under the lifter's entry contract (#440); budgets and the ratchet read the first six only.\n\
+         # PROGRAM PROCEDURE {classes} [{UNDER} {classes}] | unbounded REASON\n"
     );
-    for ((prog, proc), e) in lock {
-        let rest = match e {
-            Entry::Bounded(ev) => ev.0.map(|n| n.to_string()).join(" "),
-            Entry::Unbounded(why) => format!("unbounded {why}"),
+    let counts = |ev: &Events| ev.0.map(|n| n.to_string()).join(" ");
+    for (key, e) in lock {
+        let (prog, proc) = key;
+        let rest = match (e, under.get(key)) {
+            (Entry::Bounded(ev), None) => counts(ev),
+            (Entry::Bounded(ev), Some(u)) => format!("{} {UNDER} {}", counts(ev), counts(u)),
+            (Entry::Unbounded(why), _) => format!("unbounded {why}"),
         };
         o += &format!("{prog} {proc} {rest}\n");
     }
     o
 }
 
-/// Read a lock file.
+/// Read a lock file: the general counts, the ones budgets and the ratchet
+/// read (the second column is [`parse_under`]'s).
 pub fn parse(text: &str) -> Result<Lock, String> {
+    read(text).map(|(lock, _)| lock)
+}
+
+/// The second column of a lock file.
+pub fn parse_under(text: &str) -> Result<Under, String> {
+    read(text).map(|(_, under)| under)
+}
+
+/// Six counts.
+fn six(text: &str) -> Option<Events> {
+    let ns: Vec<u64> = text
+        .split(' ')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    Some(Events(ns.try_into().ok()?))
+}
+
+/// Read a lock file: both columns.
+fn read(text: &str) -> Result<(Lock, Under), String> {
     let mut lock = Lock::new();
+    let mut under = Under::new();
     for (n, line) in text.lines().enumerate() {
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
         let bad = || {
             format!(
-                "{PATH}:{}: not `PROGRAM PROCEDURE COUNTS` or `... unbounded REASON`",
+                "{PATH}:{}: not `PROGRAM PROCEDURE COUNTS [{UNDER} COUNTS]` or `... unbounded REASON`",
                 n + 1
             )
         };
@@ -91,25 +135,25 @@ pub fn parse(text: &str) -> Result<Lock, String> {
         let (Some(prog), Some(proc), Some(rest)) = (w.next(), w.next(), w.next()) else {
             return Err(bad());
         };
+        let key = (prog.to_string(), proc.to_string());
         let entry = match rest.strip_prefix("unbounded ") {
             Some(why) => Entry::Unbounded(why.to_string()),
             None => {
-                let ns: Vec<u64> = rest
-                    .split(' ')
-                    .map(str::parse)
-                    .collect::<Result<_, _>>()
-                    .map_err(|_| bad())?;
-                Entry::Bounded(Events(ns.try_into().map_err(|_| bad())?))
+                let (general, second) = match rest.split_once(&format!(" {UNDER} ")) {
+                    Some((g, u)) => (g, Some(six(u).ok_or_else(bad)?)),
+                    None => (rest, None),
+                };
+                if let Some(u) = second {
+                    under.insert(key.clone(), u);
+                }
+                Entry::Bounded(six(general).ok_or_else(bad)?)
             }
         };
-        if lock
-            .insert((prog.to_string(), proc.to_string()), entry)
-            .is_some()
-        {
+        if lock.insert(key, entry).is_some() {
             return Err(format!("{PATH}:{}: {prog} {proc} twice", n + 1));
         }
     }
-    Ok(lock)
+    Ok((lock, under))
 }
 
 /// A raise the ratchet needs a declared line for.

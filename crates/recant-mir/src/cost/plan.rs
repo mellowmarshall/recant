@@ -103,11 +103,32 @@ impl Plan {
         writes: &[Vec<bool>],
         keep: &[(usize, Label)],
     ) -> Result<Plan, Unbounded> {
+        Plan::build(p, dir, writes, keep, &[])
+    }
+
+    /// [`Plan::new`] with the counts `caps` stated under a lifted
+    /// program's entry contract (`crate::cost::under`).
+    pub fn capped(
+        p: &Proc,
+        dir: Dir,
+        writes: &[Vec<bool>],
+        caps: &[(usize, u64)],
+    ) -> Result<Plan, Unbounded> {
+        Plan::build(p, dir, writes, &[], caps)
+    }
+
+    fn build(
+        p: &Proc,
+        dir: Dir,
+        writes: &[Vec<bool>],
+        keep: &[(usize, Label)],
+        caps: &[(usize, u64)],
+    ) -> Result<Plan, Unbounded> {
         let mut g = Graph::new(p, dir);
         for &(b, l) in keep {
             g.keep(b, l);
         }
-        let rules = Rules::new(p, dir, writes);
+        let rules = Rules::new(p, dir, writes).capped(caps);
         let Some(entry) = g.entry else {
             return Ok(Plan { top: None });
         };

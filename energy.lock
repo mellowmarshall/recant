@@ -1,10 +1,11 @@
 # GENERATED from crates/recant-mir/src/cost.rs by crates/recant-cli (recant-energy-lock); do not edit
 # scripts/generate/all.sh regenerates it from the programs' R-MIR. The classes and the inference: crates/recant-mir/src/cost.rs;
 # the programs, the format and the ratchet: crates/recant-cli/src/energy_programs.rs and src/energy_lock.rs.
-# PROGRAM PROCEDURE data erased_bits fanouts parks memory control | unbounded REASON
+# `contract`: the counts under the lifter's entry contract (#440); budgets and the ratchet read the first six only.
+# PROGRAM PROCEDURE data erased_bits fanouts parks memory control [contract data erased_bits fanouts parks memory control] | unbounded REASON
 crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::quarter_round main 12 0 8 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds load_words 0 0 0 0 16 1
-crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds main 841813590064 0 549755813936 0 32 17179869189
+crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds main 841813590064 0 549755813936 0 32 17179869189 contract 2008 0 1328 0 32 45
 crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds store_words 0 0 0 0 16 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block load_words 0 0 0 0 8 1
 crates/recant-lift-kernels/src/lib.rs@kernels::crc32::update_block main 65 0 97 0 24 5

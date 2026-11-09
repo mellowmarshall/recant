@@ -165,16 +165,19 @@ pub(crate) fn rmw_forms() -> Vec<(String, (Func, Lifted))> {
     .collect()
 }
 
-/// `l` (of `rmw_ir(32, None, false)`) with its read-modify-write's second
-/// exchange, and its mirror, one word on: still reversible, and wrong (the
-/// sum lands in the next word, and that word's old word in the carrier).
+/// `l` (with read-modify-writes and no other run-time exchange, as
+/// `rmw_ir(32, None, false)`) with its first read-modify-write's second
+/// exchange, and that exchange's mirror in the uncompute half, one word
+/// on: still reversible, and wrong (the sum lands in the next word, and
+/// that word's old word in the carrier).
 pub(crate) fn moved(l: &Lifted) -> Lifted {
     edited(l, |body| {
         let at: Vec<usize> = (0..body.len())
             .filter(|i| at_run_time(&body[*i], MemOp::Exch))
             .collect();
-        assert_eq!(at.len(), 4, "{at:?}");
-        for i in [at[1], at[2]] {
+        let n = at.len();
+        assert!(n >= 4 && n.is_multiple_of(4), "{at:?}");
+        for i in [at[1], at[n - 2]] {
             if let StmtKind::Mem { e, .. } = &mut body[i].kind {
                 *e = recant_lift::ops::bin(
                     recant_syntax::ast::BinOp::Add,

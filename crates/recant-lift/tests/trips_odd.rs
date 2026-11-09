@@ -4,7 +4,8 @@
 //! 35 in-place loops; the same loops refused when a path fact the count
 //! needs is taken away (near misses of the premise); and runs of the
 //! lifted program on the R-MIR interpreter that pass each loop's first
-//! copies exactly their counts, the run of 93 passes, and the worst case
+//! copies exactly their counts, the run of 93 passes and the run of 95
+//! (#447's review, the most found), and the worst case
 //! under the contract (energy.lock's column), which the runs meet. Z3
 //! proves the counts (crates/recant-smt/tests/certs/lift_trips.rs).
 
@@ -139,10 +140,11 @@ fn a_loop_whose_word_may_be_0_or_odd_at_the_start_states_no_count() {
 }
 
 /// Runs on real inputs pass each loop's first copies exactly their
-/// counts, and one run passes 93 in-place loop tops in all (the IR
-/// model's, #447).
+/// counts. One run passes 93 in-place loop tops in all (the IR model's,
+/// #447), and one passes 95 (the most found, #447's review: a 3,000-start
+/// hill-climb found no more), each loop as many times as the review saw.
 #[test]
-fn runs_pass_the_first_loops_their_counts_and_one_passes_93() {
+fn runs_pass_the_first_loops_their_counts_and_one_passes_95() {
     let l = lifted();
     let top = 1 << 31;
     for (args, block, n) in [
@@ -163,6 +165,14 @@ fn runs_pass_the_first_loops_their_counts_and_one_passes_93() {
     }
     let ran = passes::passes(&l, &[0xffff_fffe, top]).expect("the run ends");
     assert_eq!(ran.iter().map(|(_, n)| n).sum::<u64>(), 93, "{ran:?}");
+    // `bb8` 1, `bb11~0` 2, `bb11~1` 32, `bb11~2` … `bb11~31` 2 each
+    let ran = passes::passes(&l, &[u32::MAX, u32::MAX - 1]).expect("the run ends");
+    let each: Vec<u64> = ran.iter().map(|(_, n)| *n).collect();
+    let mut want = vec![0, 1, 2, 32];
+    want.extend([2; 30]);
+    want.push(0);
+    assert_eq!(each, want, "{ran:?}");
+    assert_eq!(each.iter().sum::<u64>(), 95);
 }
 
 /// The events of a run of `c` from `start`, and its end.

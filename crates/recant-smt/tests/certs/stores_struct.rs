@@ -128,6 +128,15 @@ fn near_misses_of_the_store_template_are_refused() {
     // without it, the loop and the store after it are checked (the
     // lifter's relation at the loop's top holds no filled input)
     lift_struct::check(&g, &without).unwrap_or_else(|e| panic!("{e}"));
+    // a store before the loop: its history word holds no LLVM value at
+    // the loop's top
+    let before = looped("").replacen(
+        "  br label %l\n",
+        "  store i32 %v, ptr %p, align 4\n  br label %l\n",
+        1,
+    );
+    let (g, l) = both_in(&before, "f");
+    lift_struct::check(&g, &l).unwrap_or_else(|e| panic!("{e}"));
     let with = llvm_ir::read(&looped(inner), "f").expect("reads");
     refused(
         &with,

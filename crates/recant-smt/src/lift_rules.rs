@@ -146,7 +146,9 @@ pub fn matched_in(
             _ => return Err(format!("`{name}`: a load rule for no run-time load")),
         },
         Form::Store => {
-            return Err(format!("`{name}`: a store's template is `crate::lift_store`'s"));
+            return Err(format!(
+                "`{name}`: a store's template is `crate::lift_store`'s"
+            ));
         }
     };
     Ok(Matched {

@@ -54,10 +54,10 @@ use crate::pisa_hook::Replaced;
 use crate::pisa_state::Data;
 use crate::pisa_word::{Cond, Val, Words};
 use crate::rmir_word::{Known, Words as RWords, undoing};
-use crate::smtlib::{Sort, and, app, eq, lit, not};
+use crate::smtlib::{and, app, eq, lit, not};
 use recant_backend::regs::Home;
 use recant_emu::isa::Reg;
-use recant_mir::ir::{Dir, FlagOp, MemOp, Value};
+use recant_mir::ir::{Dir, FlagOp, MemOp, UpdateOp, Value};
 use std::collections::HashMap;
 
 /// The note of a backward path the forward run cannot take: no backward
@@ -201,7 +201,7 @@ pub(crate) fn effect(
                 Dir::Forward => *op,
                 Dir::Backward => undoing(*op),
             };
-            let t = known.update(w.s, op, &get(&homes[*k]).term(), &e);
+            let t = known.update_in(w.s, op, (&get(&homes[*k]).term(), &e), true);
             set(&mut out, homes[*k], Val::T(t));
         }
         Effect::Swap(a, b) => {
@@ -219,17 +219,20 @@ pub(crate) fn effect(
             let data = m.data.clone()?;
             let a = words.expr(addr).ok()?;
             let x = get(&homes[*k]).term();
-            let word = app("select", &[&data.array, &a]);
+            // each undoes itself; backward, by name (#449): the word, or
+            // the memory and the word, before come back as the same terms
+            let undo = dir == Dir::Backward;
             let new = match op {
-                MemOp::Xor => app("bvxor", &[&x, &word]),
+                MemOp::Xor => {
+                    let word = app("select", &[&data.array, &a]);
+                    known.update_in(w.s, UpdateOp::Xor, (&x, &word), undo)
+                }
                 MemOp::Exch => {
-                    let array = app("store", &[&data.array, &a, &x]);
-                    let array = w.s.define("mem", Sort::Mem, &array);
+                    let (array, word) = known.exchange(w.s, (&data.array, &a, &x), undo);
                     out.data = Some(Data { array, ..data });
                     word
                 }
             };
-            let new = w.s.define("w", Sort::Bv(32), &new);
             set(&mut out, homes[*k], Val::T(new));
             access = Some((a, data.size));
         }

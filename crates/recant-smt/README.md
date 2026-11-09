@@ -3174,3 +3174,106 @@ or r31 (it compares the homes, the flags and the memory), so the claim
 is the same.
 
 **Left:** nothing of #444's checklist.
+
+## A lifted workload kernel through the backend certificates (#449)
+
+Slice 15 of #315. The kernel is `huffman::count_lengths` (the workload
+suite's DEFLATE code-length count): it is the lifted kernel with stores
+at a run-time index (16 read-modify-writes of `counts[l & 15]`), so it
+uses every memory form the lifter makes, and its lift certificates
+(`lift`, `lift-mem`, the structural check, `lift-sim`) prove it since
+#403, #423 and #432. Its wrapped module has 112 variables (91 in the
+frame) and a call each to `load_words` and `store_words`; at `msize` 48
+it is 3,320 PISA-T words, 994 of them `EXCH` or `MXOR`, with 32 guarded
+accesses. recant-lift `tests/arrays.rs` runs it on the R-MIR interpreter,
+the emulator and core.bend, forward and backward.
+
+Three changes make `backend-sim` and `backend-back-sim` prove it:
+
+- **A frame variable's flag across a call** (`sim_state::returned`). A
+  call's R-MIR outcome is free, so after `main`'s call a frame variable
+  could come back parked. No PISA-T machine holds that flag, and every
+  cut claims a frame variable live, so `backend-sim` was refuted at
+  `main`'s end. The callee's own segments claim the same of the R-MIR
+  run at every cut, its exit included, from a start where it holds (each
+  block start has it; the call site's obligation `given` asks it). So
+  the callee's exit relation states it, under the call's `ok`, as it
+  states the end words in the homes. A home register's flag stays free.
+- **The backward run's terms by name** (`rmir_word::Known`, on the PISA-T
+  side). `backend-back-sim` undoes the forward run from each of its ends.
+  An exchange undone gives back the memory and the word before it as the
+  same terms: `store(store(M, a, X), a, select(M, a))` is `M`, and
+  `select(store(M, a, X), a)` is `X`, for every `M`, `a` and `X`, at the
+  same address term. An exclusive or with the memory undone gives back
+  the word before (`(x ^ s) ^ s = x`). Both fold backward only: a forward
+  run keeps its terms as the R-MIR run builds them (with the fold
+  forward too, the kernel's `backend-sim` spent 73.9M in place of 97,427).
+  And an update with the same definition as an earlier word is that word
+  (`Known::update_in`): the uncompute half computes each address again,
+  and two names for one term made the paths that meet at a stop's start
+  an `ite`, so no later undo folded. Z3 expands each `define-fun`, so
+  the solver sees the same terms; only our folds and joins read names.
+  Before, the 32 aliasing exchanges were undone as new stores, and the
+  query was undecided at the attempt limit.
+- **A pool register at a backward stop** (`backend_struct_back`). Where a
+  statement swaps a frame variable's word into a pool register and then
+  reads a register that is parked, the backward run from its end stops
+  there with the word in the pool register and the frame word 0. #444's
+  discipline kept the moved homes only, so the stop machine had the word
+  nowhere, and the backward form was refuted. Now it keeps every register
+  r1..r29 but the instance's temporaries that differs from the step's end
+  at the instance's end, as the forward discipline does (#444's argument:
+  each later instance is undone by its lemma and R-STEP from the trace's
+  machine, which states every register).
+
+**Measured** (empty cache, one thread):
+
+| certificate | result | rlimit | query |
+|---|---|---|---|
+| `backend-sim` | proved (abstract) | 97,427 | 1.01 MB, 20 lemmas |
+| `backend-back-sim` | proved (exact) | 53,750 | 0.43 MB (was 1.48 MB, undecided) |
+| `backend-sim backward` | undecided at 100M | — | 1.73 MB, 27 lemmas |
+
+Every end of the backward form is undone as its effect or lemma (taken 50,
+under a guard 191, stopped 27; none runs its words). The backward form
+is undecided at the attempt limit, and it is not refuted: each claim of
+`main`'s segment proves alone (at most 6.9M), but the claim that the
+run arrives at `main`'s start (112 words, the flags and the memory as one
+conjunction) is undecided at 300M, though its 236 parts alone spend
+56.7M in all. One `(push)` check per claim in one query was still
+running after 11 minutes. Left for #NEW (below).
+
+The suite, against main `3956e05` (two empty caches, one thread, rows by
+name): no row is gone, 2 rows are new (the kernel's two simulation
+certificates), and 65 changed. 55 `backend-back-sim` rows spend less and
+none more (`isqrt_newton` 1,805,048 → 183,877, `modexp16` 5,193,517 →
+1,113,529, `crc32_byte` 10,691 → 247; 8 of them memory programs,
+`array_reverse.rc msize 4` 2,898 → 2,839). Two backward form rows have
+shorter queries at the same rlimit. The other 8 changed rows move
+between runs: two flow back lemma rows exchange 176 and 0 (cache order),
+and six `LiftStruct` rows of the unchanged `algorithms` test (the R-MIR
+side keeps its terms; #433 saw the same). No forward row changed. Sum: 361,164,972 → 354,295,538. Suite: 189
+tests, 309 s, 2.36 GB peak.
+
+**Checked** (tests/certs/backend_kernel.rs): the three certificates build
+twice to the same text, with the frame variables' flags in the exit
+relation (91) and the backward form's ends pinned (Tier 1, about 1 s);
+the two simulation forms prove; a 30-variable program whose `v29 +=
+v0` stops backward with v29's word in a pool register proves the
+backward form; `x <=> m[a]; y <=> m[a]` proves both backward forms. The
+backward form's undecided state is `opt_in_` (about 95 s, 0.4 GB). Near
+miss: `call_park.rc` with `wake b` after the call made `WAKEZ`, which is
+right only when b comes back live: the words form refutes it.
+
+Mutants, each alone, each caught: the exit relation dropped (the kernel's
+proof), stated for every home too (the `WAKEZ` near miss), the exchange
+fold giving the wrong word back (the kernel's `backend-back-sim`), the
+fold by memory and address alone (`x <=> m[a]; y <=> m[a]`), the shared
+definition dropped (the kernel's `backend-back-sim`), the discipline's
+pool registers dropped (the pool register program). One is caught by a
+text pin only: the exit relation without the call's `ok`; where the
+callee stops, its outcome's flags are not read, so the claim is the same.
+
+**Left (#NEW):** the kernel's backward form decided (the arrival at
+`main`'s start: one check per part, or a lemma per word of the end
+state).

@@ -79,14 +79,16 @@ impl Check<'_> {
         };
         // a word instance's end may differ from the step's end on the
         // homes (a later instance wrote one): r30, r31 and its temporaries
-        // as `same`, and the homes that differ, moved (#444)
+        // as `same`, and the homes that differ, moved (#444); so may a
+        // register that is neither (a pool register that holds a frame
+        // variable's word the code swapped out, #449), moved too
         let moved = |st: &State, temps: &[usize]| -> Option<Moved> {
             let kept = [30usize, 31].iter().all(|r| st.regs[*r] == ended.regs[*r])
                 && temps.iter().all(|t| st.regs[*t] == T::Const(0));
-            let regs = homes
-                .iter()
-                .filter(|r| st.regs[**r as usize] != ended.regs[**r as usize])
-                .map(|r| (Home::Reg(Reg::from_bits(*r)), st.regs[*r as usize].clone()));
+            let regs = (1..30u32)
+                .filter(|r| !temps.contains(&(*r as usize)))
+                .filter(|r| st.regs[*r as usize] != ended.regs[*r as usize])
+                .map(|r| (Home::Reg(Reg::from_bits(r)), st.regs[r as usize].clone()));
             let words = words_at
                 .iter()
                 .filter(|a| word(st, **a) != word(ended, **a))

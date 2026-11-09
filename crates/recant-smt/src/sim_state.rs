@@ -39,7 +39,7 @@ use crate::pisa_word::Words;
 use crate::rmir_block::{Outcome, Ran, Snap, Via};
 use crate::sim_backend::Query;
 use crate::sim_forward::Goes;
-use crate::smtlib::{Sort, and, eq, lit, not, or};
+use crate::smtlib::{Sort, and, app, eq, lit, not, or};
 use recant_backend::regs::Home;
 use recant_mir::ir::{Dir, Link, Proc};
 
@@ -128,6 +128,27 @@ pub(crate) fn gives(homes: &[Home], out: &mut Mach, o: &Outcome, size: u32) {
         }
     }
     out.data = o.mem.clone().map(|array| Data { array, size });
+}
+
+/// What a call's outcome holds when the callee returns, besides its words
+/// and its home registers' flags (#449): each variable in the frame live.
+/// The callee's own segments claim it of the R-MIR run at every cut, its
+/// exit included ([`crate::backend_machine::flags`]), from a start where it
+/// holds ([`entry`]; the call site's obligation, [`given`]). So it is part
+/// of the callee's exit relation, as the end words in the homes are.
+pub(crate) fn returned(homes: &[Home], calls: &[crate::sim_call::Call]) -> Vec<String> {
+    let mut out = Vec::new();
+    for call in calls {
+        let Some(o) = &call.called.machine else {
+            continue;
+        };
+        for (h, f) in homes.iter().zip(&o.parks) {
+            if let Home::Word(_) = h {
+                out.push(app("=>", &[&call.called.ok, &eq(f, &machine::live())]));
+            }
+        }
+    }
+    out
 }
 
 impl Query<'_> {

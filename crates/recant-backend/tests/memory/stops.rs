@@ -80,6 +80,44 @@ fn each_core_stop_is_its_pisa_t_trap_both_ways() {
     }
 }
 
+/// The same table on core.bend's `exec` (Bend 2, #449): each row's
+/// program, lowered by recant-syntax to core terms, run from the row's
+/// start (its words, then its data memory) in the row's direction (the
+/// backward run is `inv(prog)`), stops with the row's core stop. So each
+/// stop of park, parkz, wake, wakez, burn and the memory statements is
+/// the same on the three machines, both ways. Light: one Bend file of 12
+/// runs, about 10 s. Run it with `cargo test -p recant-backend --test
+/// memory -- --ignored core_bend`.
+#[test]
+#[ignore = "needs Bend 2 (bun); run with --ignored"]
+fn each_core_stop_is_core_bends_stop_both_ways() {
+    use recant_syntax::corebend::{Exec, exec_all};
+    use recant_syntax::runs::Outcome;
+    let mut execs = Vec::new();
+    for r in ROWS {
+        let p = recant_syntax::parse(r.src).unwrap_or_else(|d| panic!("{d:?}"));
+        let t = recant_syntax::lower::lower(&p).unwrap_or_else(|d| panic!("{d:?}"));
+        assert_eq!(r.start.len(), t.vars + r.msize as usize);
+        execs.push(Exec {
+            procs: t.procs,
+            prog: t.prog,
+            inverse: matches!(r.dir, Dir::Backward),
+            and_back: false,
+            fuel: super::GENEROUS,
+            budget: super::GENEROUS,
+            start: r.start.to_vec(),
+            vars: t.vars,
+        });
+    }
+    let core = include_str!("../../../../spec/core/core.bend");
+    let got = exec_all(core, &execs, "recant-backend-stops").unwrap_or_else(|e| panic!("{e}"));
+    let want: Vec<Vec<Outcome>> = ROWS
+        .iter()
+        .map(|r| vec![Outcome::Stop(r.stop.name().to_string())])
+        .collect();
+    assert_eq!(got, want);
+}
+
 /// Double-fault (b): a backward step onto a burn whose variable is parked.
 /// The core's inverse of `burn` does not read the park flag and stops with
 /// `SHorizon`; PISA-T's backward `BURN a` checks the flag first (`TPark`).

@@ -1,19 +1,29 @@
-//! `recant-bank SUITE.ll OUT.md [OUT.tsv]` (issue #18, slice 3): record the PISA-T
-//! class traces of the suite kernels [`KERNELS`] lifted from `SUITE.ll` (the
-//! suite crate's IR: `rustc --crate-type=lib --crate-name suite
-//! --emit=llvm-ir` with `recant_lift::llvm::RUSTC_FLAGS` on
-//! crates/recant-lift-suite/src/lib.rs), add the worst-case alternating
-//! trace, run the power-clock bank over them (`recant_spice::bank_report`)
-//! and write the report to `OUT.md`; with `OUT.tsv`, also its η rows
-//! (`recant_spice::bank_eta_tsv`, an input of the stage-2 energy
-//! parameters of issue #23).
+//! `recant-bank` (issue #18, slice 3): record the PISA-T class traces of
+//! the suite kernels [`KERNELS`], add the worst-case alternating trace, and
+//! run the power-clock bank over them (`recant_spice::bank_report`).
+//!
+//! - `recant-bank SUITE.ll OUT.md [OUT.tsv]`: the kernels lifted from
+//!   `SUITE.ll` (the suite crate's IR: `rustc --crate-type=lib --crate-name
+//!   suite --emit=llvm-ir` with `recant_lift::llvm::RUSTC_FLAGS` on
+//!   crates/recant-lift-suite/src/lib.rs); write the report to `OUT.md`
+//!   and, with `OUT.tsv`, also its η rows (`recant_spice::bank_eta_tsv`).
+//! - `recant-bank --tsv OUT.tsv [--check]`, run from the repository root:
+//!   compile the suite's IR itself, as `energy.lock` does
+//!   (`recant_cli::energy_programs::ir`), and write only the η rows to
+//!   `OUT.tsv` (crates/recant-energy/model/bank_eta.tsv, an input of the
+//!   stage-2 energy parameters of issue #23). With `--check`, write
+//!   nothing and fail if `OUT.tsv` is stale. scripts/generate/all.sh runs
+//!   it so.
 
 use recant_cli::args::{Engine, RunOpts};
+use recant_cli::energy_programs::{LIFTED, ir};
 use recant_cli::profile_trace::{LIFT_BUDGET, record};
 use recant_emu::step::DEFAULT_STEPS;
-use recant_spice::bank_report::{CYCLES, STEPS, measure};
+use recant_spice::bank_eta_tsv::table;
+use recant_spice::bank_report::{CYCLES, Row, STEPS, measure};
 use recant_spice::bank_report_md::markdown;
 use recant_spice::bank_trace::{End, alternating};
+use std::path::Path;
 
 /// The traced kernels and their arguments; the first is the main trace.
 const KERNELS: [(&str, &[u32]); 3] = [
@@ -27,16 +37,9 @@ fn fail(m: String) -> ! {
     std::process::exit(1);
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let (suite, out, tsv) = match args.as_slice() {
-        [s, o] => (s, o, None),
-        [s, o, t] => (s, o, Some(t)),
-        _ => {
-            eprintln!("usage: recant-bank SUITE.ll OUT.md [OUT.tsv]");
-            std::process::exit(2);
-        }
-    };
+/// The bank's rows for the suite's IR in the file `suite`: the traces'
+/// names, the report's trace paragraph and the rows.
+fn run(suite: &str) -> (Vec<String>, String, Vec<Row>) {
     let mut traces: Vec<(String, Vec<&str>)> = Vec::new();
     let mut about =
         String::from("Traces (one PISA-T step per cycle, repeated to the run's length):");
@@ -75,11 +78,44 @@ fn main() {
     traces.push(("alternating".into(), alt_steps));
     let rows = measure(&traces, CYCLES, STEPS).unwrap_or_else(|e| fail(e));
     let names: Vec<String> = traces.iter().map(|t| t.0.clone()).collect();
+    (names, about, rows)
+}
+
+/// `--tsv OUT [--check]`: the η table from the suite's IR, compiled here.
+fn generate(out: &str, check: bool) {
+    let (source, name) = LIFTED[0];
+    let ir = ir(Path::new("."), source, name).unwrap_or_else(|e| fail(e));
+    let file = std::env::temp_dir().join(format!("recant-bank-{}.ll", std::process::id()));
+    std::fs::write(&file, ir).unwrap_or_else(|e| fail(format!("{}: {e}", file.display())));
+    let (names, _, rows) = run(&file.to_string_lossy());
+    std::fs::remove_file(&file).ok();
+    let text = table(&names, &rows);
+    if !check {
+        std::fs::write(out, text).unwrap_or_else(|e| fail(format!("{out}: {e}")));
+    } else if std::fs::read_to_string(out).ok().as_deref() != Some(text.as_str()) {
+        fail(format!("{out} is stale: run scripts/generate/all.sh"));
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (suite, out, tsv) = match args.as_slice() {
+        [f, t] if f == "--tsv" => return generate(t, false),
+        [f, t, c] if f == "--tsv" && c == "--check" => return generate(t, true),
+        [s, o] => (s, o, None),
+        [s, o, t] => (s, o, Some(t)),
+        _ => {
+            eprintln!(
+                "usage: recant-bank SUITE.ll OUT.md [OUT.tsv] | recant-bank --tsv OUT.tsv [--check]"
+            );
+            std::process::exit(2);
+        }
+    };
+    let (names, about, rows) = run(suite);
     let text = markdown(&names, &about, &rows);
     std::fs::write(out, &text).unwrap_or_else(|e| fail(format!("{out}: {e}")));
     if let Some(t) = tsv {
-        let rows = recant_spice::bank_eta_tsv::table(&names, &rows);
-        std::fs::write(t, rows).unwrap_or_else(|e| fail(format!("{t}: {e}")));
+        std::fs::write(t, table(&names, &rows)).unwrap_or_else(|e| fail(format!("{t}: {e}")));
     }
     print!("{text}");
 }

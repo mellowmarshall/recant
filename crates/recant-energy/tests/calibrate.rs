@@ -32,7 +32,7 @@ fn data() -> Data {
     Data {
         datapath: table("data/lal2_datapath.tsv", "unit"),
         baseline: table("data/baseline_a.tsv", "workload"),
-        bank: table("data/bank_eta.tsv", "kind"),
+        bank: table("model/bank_eta.tsv", "kind"),
     }
 }
 
@@ -139,7 +139,7 @@ fn the_tags_say_what_is_measured() {
 /// One 10 MHz row against literal values, worked by hand from the tables:
 /// E_cell = 32 x 7/4 x (154.86 + 94.88) aJ + 992 x 77.34 aJ = 90.7 fJ (median)
 /// and 32 x 7/4 x (269.97 + 210.57) aJ + 1953 x 77.34 aJ = 177.9 fJ (p90);
-/// D = r x E_dlv = 22.57 / 43.05 pJ; over E_CMOS 39.20 / 15.14 pJ.
+/// D = r x E_dlv = 22.56 / 43.93 pJ; over E_CMOS 39.20 / 15.14 pJ.
 #[test]
 fn the_10mhz_row_by_literal_values() {
     let d = data();
@@ -157,13 +157,13 @@ fn the_10mhz_row_by_literal_values() {
         p.e_cell
     );
     assert!(
-        close(p.d.0, 22.57e-12) && close(p.d.1, 43.05e-12),
+        close(p.d.0, 22.56e-12) && close(p.d.1, 43.93e-12),
         "D {:?}",
         p.d
     );
     let set = parse(&text("params/stage2_10mhz.params")).expect("set");
     assert!(
-        close(set.d.lo, 0.5757) && close(set.d.hi, 2.844),
+        close(set.d.lo, 0.5756) && close(set.d.hi, 2.902),
         "D/E_CMOS {:?}",
         set.d
     );
@@ -172,5 +172,5 @@ fn the_10mhz_row_by_literal_values() {
         "{:?}",
         set.e_cell
     );
-    assert_eq!(set.eta.0, [0.9457, 0.9779, 0.9858]);
+    assert_eq!(set.eta.0, [0.9468, 0.9795, 0.985]);
 }

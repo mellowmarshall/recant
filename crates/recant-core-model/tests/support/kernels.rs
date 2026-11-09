@@ -19,10 +19,10 @@ pub const LIMIT: u64 = 2_000_000;
 
 /// crc32 through the byte step optimized under the lifter's contract
 /// (#338), pinned: PISA-T instructions retired per run, and core energy per
-/// run (J) at stage2-10MHz, η 0.9858, clocked, all held (`lifted.rs` and
+/// run (J) at stage2-10MHz, η 0.985, clocked, all held (`lifted.rs` and
 /// `dual.rs`).
 pub const STEP_RETIRED: u64 = 3_120;
-pub const STEP_RUN: (f64, f64) = (30.2543e-9, 31.9492e-9);
+pub const STEP_RUN: (f64, f64) = (31.5576e-9, 33.8737e-9);
 
 /// The kernels of the lifter's fixture that lift (recant-lift's
 /// `tests/kernels.rs`).

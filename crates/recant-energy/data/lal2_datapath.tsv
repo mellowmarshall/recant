@@ -1,6 +1,9 @@
 # 2LAL datapath runs of issue #20 (PR #294): the measured record of real ngspice runs (the ASAP7 tools of scripts/spice/setup.sh), the source of its facts in the repo.
 # Recorded by `recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv` from the run cache dp-cache.tsv, which is not committed (the cache keys carry the deck hash): no committed input reproduces this file, so it is not a generated file (PLAYBOOK §4).
 # To measure again: `recant-s2lal --datapath OUT.md CACHE.tsv` from an empty CACHE.tsv, then the command above; review the diff. Columns: crates/recant-spice/src/lal2_datapath_tsv.rs. scripts/generate/all.sh reads this file.
+# The decks' fingerprints, LABEL=HASH as each run's cache key carries them (crates/recant-spice/src/lal2_deck_record.rs): the writer reads each row by such a key, so a record that it writes holds the measured runs' hashes; a test recomputes them, so a deck change marks this table a stale measurement.
+# decks: prefix/SRAM/0.7/1e-8/median=15265f51fbdaa20a prefix/SRAM/0.7/1e-8/p90=3e7f3a6f725b2f1a prefix/SRAM/0.6/1e-7/median=edea526031830249 prefix/SRAM/0.6/1e-7/p90=8308b9f1e57feff5
+# decks: prefix/LVT/0.65/1e-9/median=8285939126ddf8ce rf/SRAM/0.7/1e-8/median=16c344a769a107d5 rf/SRAM/0.6/1e-7/median=1d07492a45a15479 rf/LVT/0.65/1e-9/median=7d0ba7d97ea317e1
 unit	clock_hz	flavor	vdd_v	wire	corner	temp_c	own_j	copies_j	clocks_delivered_j	stages	copy_stages
 prefix	10000000	SRAM	0.70	median	TT	25	1.548612986493688e-16	9.487852045186834e-17	1.0271656210996205e-14	9	14
 prefix	10000000	SRAM	0.70	median	SS	-40	1.5758629494937916e-16	1.0071189700106949e-16	9.769447485664797e-15	9	14

@@ -185,7 +185,7 @@ pub fn rows_of(deck: Deck, f: &Figures) -> Vec<Row> {
 }
 
 /// The table of `runs`, with its header naming `cache`.
-pub fn table(runs: &[DeckRun], cache: &str) -> String {
+pub fn table(runs: &[DeckRun], cache: &str, decks: &str) -> String {
     let entries: Vec<(Point, bool, Vec<Row>)> = runs
         .iter()
         .map(|d| {
@@ -196,15 +196,17 @@ pub fn table(runs: &[DeckRun], cache: &str) -> String {
             )
         })
         .collect();
-    table_of(&entries, cache)
+    table_of(&entries, cache, decks)
 }
 
 /// The table of each point's rows and whether it is functional.
-pub fn table_of(entries: &[(Point, bool, Vec<Row>)], cache: &str) -> String {
+pub fn table_of(entries: &[(Point, bool, Vec<Row>)], cache: &str, decks: &str) -> String {
     let mut s = format!(
         "# 2LAL front-end decks of issue #419: the measured record of real ngspice runs (the ASAP7 tools of scripts/spice/setup.sh), the source of its facts in the repo.\n\
          # Recorded by `recant-s2lal --front-tsv OUT.tsv CACHE.tsv` from the run cache {cache}, which is not committed (the cache keys carry the deck hash): no committed input reproduces this file, so it is not a generated file (PLAYBOOK §4).\n\
-         # To measure again: from an empty CACHE.tsv, `recant-s2lal --front OUT.md CACHE.tsv DECK` for each deck that `lal2_front_report::decks()` names, then the command above; review the diff. Columns and units: crates/recant-spice/src/lal2_front_tsv.rs. The row select in the arm is a design choice [I].\n{}\n",
+         # To measure again: from an empty CACHE.tsv, `recant-s2lal --front OUT.md CACHE.tsv DECK` for each deck that `lal2_front_report::decks()` names, then the command above; review the diff. Columns and units: crates/recant-spice/src/lal2_front_tsv.rs. The row select in the arm is a design choice [I].\n\
+         # The decks' fingerprints, LABEL=HASH as each run's cache key carries them (crates/recant-spice/src/lal2_deck_record.rs): the writer reads each row by such a key, so a record that it writes holds the measured runs' hashes; a test recomputes them, so a deck change marks this table a stale measurement.\n\
+         {decks}{}\n",
         COLUMNS.join("\t")
     );
     for (p, functional, rows) in entries {
@@ -266,7 +268,7 @@ mod tests {
                 rows_of(Deck::Column(crate::lal2_rf_column::ARMS), &neg),
             ),
         ];
-        let text = table_of(&rows, "c.tsv");
+        let text = table_of(&rows, "c.tsv", "");
         let t = Table::parse(&text, "unit").unwrap();
         let r = t.one(&[("unit", "eq5")]).unwrap();
         // the copies' delivered energy is in the row's delivered energy

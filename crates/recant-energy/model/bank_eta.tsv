@@ -1,0 +1,21 @@
+# GENERATED from crates/recant-lift-suite/src/lib.rs (with its modules) and crates/recant-spice/tests/data/tgate_tau.tsv and crates/recant-spice/tests/data/wire_nets.tsv and crates/recant-spice/tests/data/cmos_caps.tsv and crates/recant-spice/tests/data/asap7_setrc.tcl and crates/recant-energy/params/assumed.params by crates/recant-cli (recant-bank); do not edit
+# Resonator bank (issue #18 slice 3, PR #296): η per locked run with a ballast. A circuit model with exact
+# time steps (crates/recant-spice/src/bank*.rs) on the PISA-T traces of the suite kernels, which the lifter,
+# R-MIR, the backend and the emulator make; its [I] inputs are in the report of `recant-bank SUITE.ll OUT.md`.
+# scripts/generate/all.sh regenerates this file (`recant-bank --tsv FILE`) and reads it for the stage-2 sets.
+# Columns: crates/recant-spice/src/bank_eta_tsv.rs.
+kind	trace	pick_hz	end	qmodel	eta_drive_lo	eta_drive_hi	ct_per_delivered
+main	suite::arith::gcd	10000000	low	equal Q	0.9804902800271306	0.984994323012424	3.7259295440958415
+main	suite::arith::gcd	10000000	high	equal Q	0.979490428384682	0.984343580155085	3.565660174129191
+q-models	suite::arith::gcd	10000000	high	Q/k	0.9646007171180057	0.9750375100999946	3.565678169602893
+q-models	suite::arith::gcd	10000000	high	constant f·Q	0.9467868478250726	0.9639038412732058	3.565690180576282
+traces	suite::arith::isqrt	10000000	high	equal Q	0.9794364510103668	0.9841303178585987	3.4623507182660225
+traces	suite::checksum::crc32c_byte	10000000	high	equal Q	0.9797446020834063	0.9846211005756559	3.5813169016570767
+traces	alternating	10000000	high	equal Q	0.9637895244067476	0.9685407953327159	3.498921638655999
+main	suite::arith::gcd	1000000	low	equal Q	0.9801515293318642	0.983972856784728	3.7314901889208056
+main	suite::arith::gcd	1000000	high	equal Q	0.979323375939015	0.9834388834510827	3.570982820045806
+q-models	suite::arith::gcd	1000000	high	Q/k	0.9644335242738591	0.9741327253346793	3.5710027812937133
+q-models	suite::arith::gcd	1000000	high	constant f·Q	0.9857775639121885	0.9874727464489104	3.570941568029376
+traces	suite::arith::isqrt	1000000	high	equal Q	0.9792223238814148	0.9832027567010093	3.4675194599332624
+traces	suite::checksum::crc32c_byte	1000000	high	equal Q	0.979584441734817	0.9837197474339556	3.5866628355299373
+traces	alternating	1000000	high	equal Q	0.9635923656569095	0.9676214778527831	3.5041446110450845

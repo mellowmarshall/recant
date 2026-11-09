@@ -197,12 +197,12 @@ const KERNELS_RUN: (u64, u64, [u64; 2]) = (205_148, 44_580, [314_132, 247_752]);
 /// The kernels' core energy as run, dual over single, by pick and η (low
 /// and high end), the second lane priced [I].
 const KERNELS_RATIO: [(f64, f64); 6] = [
-    (0.996906, 1.0036),
-    (0.996097, 1.00349),
-    (0.995468, 1.0034),
-    (0.996494, 1.00181),
-    (0.99589, 1.00082),
-    (0.995361, 0.999945),
+    (0.996893, 1.0036),
+    (0.996002, 1.00348),
+    (0.995555, 1.00341),
+    (0.996479, 1.00183),
+    (0.99579, 1.0007),
+    (0.995426, 1.0001),
 ];
 
 /// `x` is `want` within one part in 10^4, at both ends.
@@ -249,17 +249,17 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
             restated::check(&w, &b, &prices, &pins::LIFTED, pins::LIFTED_WINS);
             // the figures of the #36 comment, pinned (stage2-10MHz, top η)
             let row = w.row(&b, p, top, Gating::Clocked, Hold::All);
-            assert!(near(row.run, (579.212e-9, 611.661e-9)), "{:?}", row.run);
+            assert!(near(row.run, (604.163e-9, 648.504e-9)), "{:?}", row.run);
             assert_eq!(ev.retired, 60_684);
             // with the idle contexts stopped (#363)
             let stopped = w.row(&b, p, top, Gating::Clocked, Hold::Stopped);
             assert!(
-                near(stopped.run, (231.333e-9, 249.257e-9)),
+                near(stopped.run, (241.309e-9, 264.222e-9)),
                 "{:?}",
                 stopped.run
             );
             assert!(
-                near(stopped.m_run, (0.245634, 0.264667)),
+                near(stopped.m_run, (0.231721, 0.253724)),
                 "{:?}",
                 stopped.m_run
             );
@@ -434,7 +434,7 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
         (&lp, &cp),
         (&pins::OPT_ALL, pins::OPT_ALL_WINS),
     );
-    assert!(near(rowp.run, (571.278e-9, 603.282e-9)), "{:?}", rowp.run);
+    assert!(near(rowp.run, (595.887e-9, 639.62e-9)), "{:?}", rowp.run);
     assert_eq!(evp.retired, 59_852);
     // under the contract the whole byte update is one linear region (#336),
     // and its rewrite in the step form is kept (#338): rotations and masked
@@ -499,10 +499,10 @@ fn the_optimized_crc32_step_is_proved_by_its_lift_certificate() {
 /// The optimized crc32 run's figures (#338), pinned (with
 /// `support::kernels::STEP_RETIRED` and `STEP_RUN`): passes per byte by
 /// class (`Class::ALL`: Add, Logic, Shift, Mul, Move, Control); M as run and
-/// M with a full barrel, at stage2-10MHz, η 0.9858, clocked, all held.
+/// M with a full barrel, at stage2-10MHz, η 0.985, clocked, all held.
 const CLASSES: [u64; 6] = [18, 14, 28, 0, 0, 0];
-const M_RUN: (f64, f64) = (1.91635, 2.02371);
-const M_BARREL: (f64, f64) = (8.05667, 8.50802);
+const M_RUN: (f64, f64) = (1.80748, 1.94013);
+const M_BARREL: (f64, f64) = (7.59895, 8.15665);
 
 /// crc32 as run (the optimized byte step `(l, c)`, one run) at every pick
 /// and η: core energy per run and M as run, clocked with every context
@@ -642,11 +642,14 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
         assert!(near(*x, want), "{looped:?}");
     }
     // the full barrel's wins: the whole run's top η of each pick and
-    // stage2-1MHz η 0.9777; the loop's, the top η of each pick only
+    // stage2-1MHz η 0.9793; the loop's, stage2-1MHz's top η only, and at
+    // stage2-10MHz's top η only at its low-cost end
     let wins = |m: &[(f64, f64)]| m.iter().map(|x| x.0 > 1.0).collect::<Vec<_>>();
     let whole: Vec<(f64, f64)> = against.iter().map(|(_, _, x)| x.2).collect();
     assert_eq!(wins(&whole), [false, false, true, false, true, true]);
-    assert_eq!(wins(&looped), [false, false, true, false, false, true]);
+    assert_eq!(wins(&looped), [false, false, false, false, false, true]);
+    let low_cost: Vec<bool> = looped.iter().map(|x| x.1 > 1.0).collect();
+    assert_eq!(low_cost, [false, false, true, false, false, true]);
     let against: Vec<_> = against.into_iter().map(|(_, _, x)| x).collect();
     println!("pinned against the table: {against:?}");
     assert_eq!((tb.retired, tb.cycles), TABLE_RUN, "{tb:?}");
@@ -695,41 +698,41 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
 /// energy per run with every context held, low and high.
 #[allow(clippy::type_complexity)]
 const STOPPED: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
-    // stage2-10MHz, η 0.9457
+    // stage2-10MHz, η 0.9468
     (
-        (38.3394e-9, 41.4409e-9),
-        (1.47743, 1.59695),
-        (95.7533e-9, 101.7558e-9),
+        (3.76161e-8, 4.14292e-8),
+        (1.47785, 1.62766),
+        (9.39444e-8, 1.01727e-7),
     ),
-    // stage2-10MHz, η 0.9779
+    // stage2-10MHz, η 0.9795
     (
-        (17.3080e-9, 18.6709e-9),
-        (3.27922, 3.53743),
-        (43.1581e-9, 45.7016e-9),
+        (1.62611e-8, 1.78347e-8),
+        (3.43297, 3.76518),
+        (4.054e-8, 4.36431e-8),
     ),
-    // stage2-10MHz, η 0.9858
+    // stage2-10MHz, η 0.985
     (
-        (12.1482e-9, 13.0844e-9),
-        (4.67930, 5.03994),
-        (30.2543e-9, 31.9492e-9),
+        (1.26693e-8, 1.38662e-8),
+        (4.41549, 4.83262),
+        (3.15576e-8, 3.38737e-8),
     ),
-    // stage2-1MHz, η 0.9631
+    // stage2-1MHz, η 0.9636
     (
-        (22.6436e-9, 24.1283e-9),
-        (2.53752, 2.70390),
-        (56.1768e-9, 59.0842e-9),
+        (2.24052e-8, 2.42516e-8),
+        (2.52462, 2.73267),
+        (5.55811e-8, 5.93875e-8),
     ),
-    // stage2-1MHz, η 0.9777
+    // stage2-1MHz, η 0.9793
     (
-        (15.7532e-9, 16.6675e-9),
-        (3.67337, 3.88656),
-        (38.9584e-9, 40.7325e-9),
+        (1.49968e-8, 1.60654e-8),
+        (3.81106, 4.08261),
+        (3.70681e-8, 3.92512e-8),
     ),
-    // stage2-1MHz, η 0.9847
+    // stage2-1MHz, η 0.984
     (
-        (12.4497e-9, 13.0905e-9),
-        (4.67714, 4.91788),
-        (30.7030e-9, 31.9337e-9),
+        (1.2779e-8, 1.36147e-8),
+        (4.49705, 4.79115),
+        (3.15259e-8, 3.32232e-8),
     ),
 ];
 
@@ -903,41 +906,37 @@ const TABLE_BLOCK_RUN: (u64, usize) = (4_806, 48);
 /// with the idle contexts stopped, and with a full barrel, low and high.
 #[allow(clippy::type_complexity)]
 const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
-    // stage2-10MHz, η 0.9457
+    // stage2-10MHz, η 0.9468
     (
-        (0.0583976, 0.0620584),
-        (0.143993, 0.155665),
-        (0.243651, 0.258925),
+        (0.0584141, 0.0632533),
+        (0.144034, 0.158661),
+        (0.24372, 0.263911),
     ),
-    // stage2-10MHz, η 0.9779
+    // stage2-10MHz, η 0.9795
     (
-        (0.130024, 0.137687),
-        (0.319817, 0.345074),
-        (0.542495, 0.574467),
+        (0.136156, 0.146578),
+        (0.334832, 0.367322),
+        (0.568083, 0.611567),
     ),
-    // stage2-10MHz, η 0.9858
+    // stage2-10MHz, η 0.985
+    ((0.175425, 0.1883), (0.43082, 0.471652), (0.731923, 0.78564)),
+    // stage2-1MHz, η 0.9636
     (
-        (0.185992, 0.196411),
-        (0.456605, 0.491925),
-        (0.77601, 0.819484),
+        (0.10006, 0.106912),
+        (0.246087, 0.266403),
+        (0.417477, 0.446067),
     ),
-    // stage2-1MHz, η 0.9631
+    // stage2-1MHz, η 0.9793
     (
-        (0.100573, 0.105778),
-        (0.247345, 0.263597),
-        (0.419621, 0.441338),
+        (0.151391, 0.160308),
+        (0.371613, 0.398151),
+        (0.631648, 0.668849),
     ),
-    // stage2-1MHz, η 0.9777
+    // stage2-1MHz, η 0.984
     (
-        (0.145886, 0.152529),
-        (0.358173, 0.379012),
-        (0.608677, 0.636395),
-    ),
-    // stage2-1MHz, η 0.9847
-    (
-        (0.186082, 0.193541),
-        (0.456172, 0.479717),
-        (0.776388, 0.807508),
+        (0.17886, 0.188489),
+        (0.438586, 0.467339),
+        (0.746255, 0.78643),
     ),
 ];
 
@@ -945,16 +944,16 @@ const TABLE_BLOCK: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
 /// table-driven crc32's byte loop alone ([`table_loop`]), by pick and η
 /// as [`STOPPED`], low and high.
 const LOOP_BARREL: [(f64, f64); 6] = [
-    // stage2-10MHz, η 0.9457
-    (0.328816, 0.349428),
-    // stage2-10MHz, η 0.9779
-    (0.732116, 0.775263),
-    // stage2-10MHz, η 0.9858
-    (1.04725, 1.10592),
-    // stage2-1MHz, η 0.9631
-    (0.566292, 0.5956),
-    // stage2-1MHz, η 0.9777
-    (0.821431, 0.858836),
-    // stage2-1MHz, η 0.9847
-    (1.04776, 1.08976),
+    // stage2-10MHz, η 0.9468
+    (0.328909, 0.356156),
+    // stage2-10MHz, η 0.9795
+    (0.766648, 0.82533),
+    // stage2-10MHz, η 0.985
+    (0.987755, 1.06025),
+    // stage2-1MHz, η 0.9636
+    (0.5634, 0.601983),
+    // stage2-1MHz, η 0.9793
+    (0.85243, 0.902634),
+    // stage2-1MHz, η 0.984
+    (1.0071, 1.06131),
 ];

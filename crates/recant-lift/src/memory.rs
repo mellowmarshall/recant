@@ -57,8 +57,10 @@
 //! (recant-smt `llvm_mem`, `lift_load`), and the backend keeps its bounds
 //! guard on the access (its rule omits the guard only on a literal
 //! address). A `zext` or `sext` to `i64` used any other way, a `sext`, a
-//! step that is not the load's width, a store at a run-time index and a
-//! run-time index into an array the function stores are refused by name.
+//! step that is not the load's width, and a run-time index into an array
+//! the function stores at a constant index are refused by name. A store
+//! at a run-time index is `crate::store`'s (#387): its array is written,
+//! and the rules above hold for the other arrays.
 //!
 //! **Constant global arrays** (`crate::table`) are arrays too, after the
 //! parameters in the order the function first names them, each with its

@@ -238,8 +238,12 @@ value zero-extended in a 32-bit word and ignores the flags.
   each table's words at its base (`pre_table_*`), and each word of a
   narrow parameter array read at a run-time index below `2^N`
   (`pre_narrow_*`, the caller's precondition: the layout puts each
-  element zero-extended in its word). Refused: a store at a run-time
-  index, a run-time index into an array the function stores, a store into
+  element zero-extended in its word). A store at a run-time index is
+  read too (#387, `llvm_store`): the function's own memory, an SMT array
+  threaded through the blocks, with stores as SMT `store`; the array's
+  words are parameters and results; its index bound is the `oob` claim's.
+  Refused: a run-time index into an array stored at a constant index, a
+  written array reached at a constant index, a store into
   a table, a step that is not the load's width, a misaligned offset, a
   `sext` index, a global that is not `constant` or whose initializer is
   not definitive. Everything else (another run-time index, an access past

@@ -1,0 +1,23 @@
+// A self call beside a longer cycle of calls (from the review of #417):
+// r calls itself and q, and q calls r. The cycle through q is no self
+// call, so r stays unbounded for recursion.
+//
+// run: [0, 0] -> [0, 0] with fuel 4
+
+k a
+
+procedure q
+  call r
+
+procedure r
+  if k == 0 then
+    skip
+  else
+    k -= 1;
+    call r;
+    call q;
+    k += 1
+  fi k == 0
+
+procedure main
+  call r

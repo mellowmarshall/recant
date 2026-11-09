@@ -144,6 +144,7 @@
 //! `d` by one past `d == 0` either way, but its loop's counter `k` is
 //! written by the self call in it, so no loop rule bounds the loop.
 
+pub mod blame;
 pub mod bound;
 pub mod graph;
 pub mod plan;
@@ -152,6 +153,7 @@ pub mod recur;
 use crate::interp::Site;
 use crate::invert::Oriented;
 use crate::ir::{Dir, FlagOp, Instr, Module, Proc};
+pub use blame::{over, statements};
 pub use bound::writes;
 pub use plan::{Plan, Step};
 
@@ -198,6 +200,11 @@ impl Events {
     /// The larger count of each class.
     pub fn max(self, o: Events) -> Events {
         Events(std::array::from_fn(|k| self.0[k].max(o.0[k])))
+    }
+
+    /// Each class `n` times (saturating).
+    pub fn times(self, n: u64) -> Events {
+        Events(self.0.map(|x| x.saturating_mul(n)))
     }
 
     /// Is every class at most `o`'s?
@@ -259,6 +266,19 @@ pub enum Unbounded {
         /// Its callee.
         callee: usize,
     },
+    /// The self call at `site` (the first) is one the recursion rule does
+    /// not bound: in direction `dir`, for `why` (`other`: the other
+    /// direction is bounded).
+    SelfCall {
+        /// The first self call.
+        site: Site,
+        /// The direction the rule refuses.
+        dir: Dir,
+        /// The condition that fails.
+        why: Refused,
+        /// The other direction is bounded.
+        other: bool,
+    },
     /// Bounded, but a count passes 2^64 − 1 events: the loop at `site`.
     Overflow {
         /// The loop's jump.
@@ -273,6 +293,7 @@ impl Unbounded {
             Unbounded::Loop { site }
             | Unbounded::Overflow { site }
             | Unbounded::Recursion { site, .. }
+            | Unbounded::SelfCall { site, .. }
             | Unbounded::Callee { site, .. } => *site,
         }
     }
@@ -286,9 +307,54 @@ impl Unbounded {
             Unbounded::Recursion { callee, .. } => {
                 format!("`{}` is in a cycle of calls (recursion)", name(*callee))
             }
+            Unbounded::SelfCall {
+                dir, why, other, ..
+            } => {
+                let run = match dir {
+                    Dir::Forward => "forward",
+                    Dir::Backward => "backward (an uncall)",
+                };
+                let bounded = match (other, dir) {
+                    (true, Dir::Backward) => "bounded forward; ",
+                    (true, Dir::Forward) => "bounded backward; ",
+                    (false, _) => "",
+                };
+                format!("its self call is unbounded: {bounded}{run}, {}", why.words())
+            }
             Unbounded::Callee { callee, .. } => {
                 format!("it calls `{}`, which has no worst case", name(*callee))
             }
+        }
+    }
+}
+
+/// The condition of the recursion rule (module doc) that a self call
+/// fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The procedure uncalls itself (it runs the other way).
+    Uncall,
+    /// No guard `k == L` that every self call passes by its false label.
+    Guard,
+    /// Past each such guard, the counter's step at the self calls is not
+    /// one odd literal.
+    Step,
+    /// One activation can make two self calls: a tree, not a chain.
+    Tree,
+}
+
+impl Refused {
+    /// The condition, in words.
+    pub fn words(self) -> &'static str {
+        match self {
+            Refused::Uncall => "it uncalls itself, which runs it the other way",
+            Refused::Guard => {
+                "no guard `k == L` (L a literal) that every self call passes by its false label"
+            }
+            Refused::Step => {
+                "the counter of each guard does not step by the same odd literal at every self call"
+            }
+            Refused::Tree => "one activation can make two self calls (a tree, not a chain)",
         }
     }
 }
@@ -427,9 +493,22 @@ pub fn worst_self<const N: usize>(
     writes: &[Vec<bool>],
     own: &[[u64; N]],
 ) -> Result<[u64; N], Unbounded> {
-    let fwd = worst_dir(p, me, writes, own, Dir::Forward)?;
-    let bwd = worst_dir(p, me, writes, own, Dir::Backward)?;
-    Ok(std::array::from_fn(|k| fwd[k].max(bwd[k])))
+    let fwd = worst_dir(p, me, writes, own, Dir::Forward);
+    let bwd = worst_dir(p, me, writes, own, Dir::Backward);
+    match (fwd, bwd) {
+        (Ok(f), Ok(b)) => Ok(std::array::from_fn(|k| f[k].max(b[k]))),
+        // the rule's reason says whether the other direction is bounded
+        (Err(Unbounded::SelfCall { site, dir, why, .. }), other)
+        | (other @ Ok(_), Err(Unbounded::SelfCall { site, dir, why, .. })) => {
+            Err(Unbounded::SelfCall {
+                site,
+                dir,
+                why,
+                other: other.is_ok(),
+            })
+        }
+        (Err(u), _) | (_, Err(u)) => Err(u),
+    }
 }
 
 /// [`worst_self`] for runs in direction `dir` alone (a count of
@@ -455,9 +534,11 @@ pub fn worst_dir<const N: usize>(
             .collect();
         // two self calls in one activation make a tree, not a chain
         if plan.worst(&calls)[0] > 1 {
-            return Err(Unbounded::Recursion {
+            return Err(Unbounded::SelfCall {
                 site: c.site,
-                callee: i,
+                dir,
+                why: Refused::Tree,
+                other: false,
             });
         }
         w = w.map(|x| x.saturating_mul(c.activations));
@@ -491,7 +572,7 @@ pub fn worst_in(m: &Module, costs: &Costs, p: ProcId, dir: Dir) -> Worst {
 /// Each block's events: its statements (a call with its callee's worst
 /// case) and its end; the first call of an unbounded callee is the
 /// procedure's reason.
-fn own_events(p: &Proc, callee: &dyn Fn(usize) -> Option<Worst>) -> Result<Vec<Events>, Unbounded> {
+pub(crate) fn own_events(p: &Proc, callee: &dyn Fn(usize) -> Option<Worst>) -> Result<Vec<Events>, Unbounded> {
     let mut out = Vec::with_capacity(p.blocks.len());
     for (b, blk) in p.blocks.iter().enumerate() {
         let mut e = Events::end();
@@ -518,73 +599,4 @@ pub fn statement(i: &Instr, site: Site, callee: &dyn Fn(usize) -> Option<Worst>)
         },
         _ => Ok(own),
     }
-}
-
-/// Each statement's events in `p` of `m` under `costs` (its blame): every
-/// instruction, a call with its callee's worst case, and every block's
-/// end (at its tail), in block order.
-pub fn statements(m: &Module, costs: &Costs, p: ProcId) -> Vec<(Site, Worst)> {
-    let callee = |q: usize| costs.procs.get(q).cloned();
-    let mut out = Vec::new();
-    for (b, blk) in proc(m, p).blocks.iter().enumerate() {
-        for (k, i) in blk.body.iter().enumerate() {
-            let site = Site::Instr(b, k);
-            out.push((site, statement(i, site, &callee)));
-        }
-        out.push((Site::Tail(b), Ok(Events::end())));
-    }
-    out
-}
-
-/// Where procedure `p` of `m` first goes over `limit` events of class
-/// `k`, on the run that takes the most of them (forward first, then
-/// backward): the statement (or block end) whose events take the running
-/// count past `limit`, and that count. `None` when no run goes over, or
-/// when `p` has no worst case.
-pub fn over(m: &Module, costs: &Costs, p: ProcId, k: usize, limit: u64) -> Option<(Site, u64)> {
-    let pr = proc(m, p);
-    let callee = |q: usize| costs.procs.get(q).cloned();
-    let own: Vec<[u64; 6]> = own_events(pr, &callee).ok()?.iter().map(|e| e.0).collect();
-    let writes = writes(m);
-    for dir in [Dir::Forward, Dir::Backward] {
-        let path = Plan::new(pr, dir, &writes).ok()?.heaviest(&own, k);
-        let mut sum = 0u64;
-        for step in path {
-            let b = match step {
-                Step::Block(b) => b,
-                // a loop's whole run at once, at its jump
-                Step::Loop { site, events } => {
-                    sum = sum.saturating_add(events);
-                    if sum > limit {
-                        return Some((site, sum));
-                    }
-                    continue;
-                }
-            };
-            let blk = &pr.blocks[b];
-            let mut steps: Vec<(Site, Worst)> = blk
-                .body
-                .iter()
-                .enumerate()
-                .map(|(j, i)| (Site::Instr(b, j), statement(i, Site::Instr(b, j), &callee)))
-                .collect();
-            // a backward run meets the statements in reverse order and
-            // ends the block at its head
-            let end = match dir {
-                Dir::Forward => Site::Tail(b),
-                Dir::Backward => {
-                    steps.reverse();
-                    Site::Head(b)
-                }
-            };
-            steps.push((end, Ok(Events::end())));
-            for (site, e) in steps {
-                sum = sum.saturating_add(e.ok()?.0[k]);
-                if sum > limit {
-                    return Some((site, sum));
-                }
-            }
-        }
-    }
-    None
 }

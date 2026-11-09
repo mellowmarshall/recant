@@ -5,7 +5,7 @@
 //! The rule reads the procedure's blocks only; its bound is a number of
 //! activations, nested in one chain.
 
-use super::Unbounded;
+use super::{Refused, Unbounded};
 use super::bound::{Delta, Side, equalities, order, span};
 use super::graph::{Graph, ends};
 use crate::interp::Site;
@@ -119,9 +119,10 @@ fn past(g: &Graph, guard: usize, label: crate::ir::Label, calls: &[bool]) -> boo
 /// The chain of `p`, procedure `me.0` of its table, run in direction
 /// `dir`, with `writes` the procedures' write sets: `None` when `p` makes
 /// no self call. A self call is a call of `me.0` in direction `me.1` (the
-/// same code, run the same way); any other call of `me.0` is
-/// [`Unbounded::Recursion`], and so is a self call that no guard and
-/// counter bound (module doc of `crate::cost`, The recursion rule).
+/// same code, run the same way). Any other call of `me.0`, or a self
+/// call that no guard and counter bound, is [`Unbounded::SelfCall`] with
+/// the condition that fails (module doc of `crate::cost`, The recursion
+/// rule).
 pub(crate) fn chain(
     p: &Proc,
     me: (usize, Dir),
@@ -133,10 +134,16 @@ pub(crate) fn chain(
         return Ok(None);
     };
     let site = Site::Instr(b0, k0);
-    let refused = Unbounded::Recursion { site, callee: me.0 };
+    let refused = |why| Unbounded::SelfCall {
+        site,
+        dir,
+        why,
+        other: false,
+    };
     if sites.iter().any(|s| s.2 != me.1) {
-        return Err(refused);
+        return Err(refused(Refused::Uncall));
     }
+    let mut why = Refused::Guard;
     let n = p.blocks.first().map_or(0, |b| b.head.values().len());
     let g = Graph::new(p, dir);
     let mut calls = vec![false; p.blocks.len()];
@@ -149,15 +156,17 @@ pub(crate) fn chain(
         };
         for (k, side) in equalities(&f.cond, &f.values) {
             let Side::Lit(_) = side else { continue };
+            // every path to a self call passes the guard's false label.
+            // So the counter's word at the guard needs no check of its own:
+            // a word not known there (written otherwise, or two paths that
+            // disagree) is not known past the false label either, and
+            // `flow` carries that to every self call, where the step below
+            // must be known
             if !past(&g, gb, f.labels[1], &calls) {
                 continue;
             }
+            why = Refused::Step;
             let at = flow(p, &g, writes, k);
-            // the counter's word at the guard's jump: known
-            let whole = span(blk, n, writes, 0..blk.body.len(), true);
-            let (Some(Some(_)), Delta::Off(_)) = (at[gb], oriented(whole[k], dir)) else {
-                continue;
-            };
             // its step at each self call: known, and the same at each
             let mut step = None;
             for &(b, j, _) in &sites {
@@ -183,5 +192,5 @@ pub(crate) fn chain(
             }
         }
     }
-    Err(refused)
+    Err(refused(why))
 }

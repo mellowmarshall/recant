@@ -1,0 +1,22 @@
+// A near miss of the recursion rule: two paths step the counter by -1 and
+// by +1, both odd and not the same. An even k steps down and an odd k
+// steps up, so from k = 2 the self calls see 1, 2, 1, ... and never 0.
+//
+// run: [2, 0] -> stop SFuel with fuel 8
+
+k a
+
+procedure r
+  if k == 0 then
+    skip
+  else
+    if (k & 1) == 0 then
+      k -= 1
+    else
+      k += 1
+    fi (k & 1) == 1;
+    call r
+  fi k == 0
+
+procedure main
+  call r

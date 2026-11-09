@@ -1,0 +1,21 @@
+// The recursion rule in each direction alone (from the review of #417):
+// forward, the guard is a == 0 and a steps down before the self call;
+// backward, the guard is k == 0 (the exit assertion) and k steps up
+// before it. Both are counters, so r is bounded both ways, at 2^32
+// activations of 2 updates. From k = 0, a = 3 a forward run makes 4.
+//
+// run: [0, 3] -> [4294967293, 0] with fuel 6
+
+k a
+
+procedure r
+  if a == 0 then
+    skip
+  else
+    a -= 1;
+    call r;
+    k -= 1
+  fi k == 0
+
+procedure main
+  call r

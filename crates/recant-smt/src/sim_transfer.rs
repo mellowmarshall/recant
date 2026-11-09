@@ -15,16 +15,22 @@
 //! lemma the forward run from that machine reaches this one, every step
 //! running, none a horizon, so by R-STEP (`fwd_then_bwd`,
 //! spec/isa/LAWS.bend) the backward run from here gives it back, as for a
-//! stretch ([`crate::sim_links`]). Elsewhere the words run, counted
-//! ([`crate::sim_backend::fallbacks`]); so are the link `EXCH`s of a
-//! saving entry and exit, which have no lemma yet.
+//! stretch ([`crate::sim_links`]). **A saving entry's or exit's link
+//! `EXCH`** ([`Transfers::exch`]): at it (backward: past it) with BR 0,
+//! outside calls, `LINK_WORDS` in r30 over a free stack base, r30's and
+//! r31's flags the live literal, the hook exchanges r31 and the stack word
+//! where that word is in the memory, and stops with `TMem` there where it
+//! is not, as its lemma says (backward by R-STEP: the `EXCH` undone is the
+//! `EXCH`). Elsewhere the words run, counted
+//! ([`crate::sim_backend::fallbacks`]).
 
 use crate::backend_flow::Placed;
 use crate::backend_transfer::Transfer;
 use crate::pisa::{Mach, Why};
 use crate::pisa_hook::Replaced;
 use crate::pisa_word::{Cond, Val};
-use recant_backend::regs::link;
+use crate::smtlib::{app, lit, not};
+use recant_backend::regs::{LINK_WORDS, link, stack};
 use recant_backend::rules::flows::flow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,8 +47,7 @@ pub(crate) struct Transfers {
     into_end: BTreeMap<(u32, u32), Transfer>,
     /// `main`'s `HALT`.
     halt: Option<u32>,
-    /// The link `EXCH`s of the saving entries and exits (run by the
-    /// encoding, counted).
+    /// The link `EXCH`s of the saving entries and exits.
     pub(crate) exchs: BTreeSet<u32>,
 }
 
@@ -90,6 +95,45 @@ pub(crate) enum Taken {
 }
 
 impl Transfers {
+    /// A link `EXCH` at `m` (its PC the next index) in a run in direction
+    /// `dir` (backward, the `EXCH` before it), `mem` words of data memory:
+    /// as its lemma says (module doc).
+    pub(crate) fn exch(&self, m: &Mach, back: bool, mem: usize) -> Taken {
+        let at = m.pc;
+        if !m.calls.is_empty() || !self.exchs.contains(&at) {
+            return Taken::No;
+        }
+        let (lk, sp) = (link().index(), stack().index());
+        let live = crate::machine::live();
+        let takes = m.br == 0
+            && m.regs[sp] == Val::C(LINK_WORDS)
+            && m.park[lk] == live
+            && m.park[sp] == live
+            && m.stack.as_ref().is_some_and(|st| st.reg == stack().bits());
+        let Some(st) = m.stack.as_ref().filter(|_| takes) else {
+            return if m.br == 0 { Taken::Words } else { Taken::No };
+        };
+        let k = lit(32, u64::from(LINK_WORDS));
+        let inside = app("bvult", &[&app("bvadd", &[&st.base, &k]), &lit(32, mem as u64)]);
+        let mut out = m.clone();
+        let word = st.words.get(&LINK_WORDS).cloned().unwrap_or(Val::C(0));
+        out.regs[lk] = word;
+        if let Some(s) = out.stack.as_mut() {
+            s.words.insert(LINK_WORDS, m.regs[lk].clone());
+        }
+        // forward at `at + 1`; backward the path's own PC is `at`; a stop
+        // keeps the machine before the step (backward, its PC past `at`)
+        let mut here = m.clone();
+        (out.pc, here.pc) = match back {
+            false => (at + 1, at),
+            true => (at, at + 1),
+        };
+        Taken::Ran(vec![
+            (Cond::S(inside.clone()), Replaced::Run(out)),
+            (Cond::S(not(&inside)), Replaced::Stop(Why::TMem, here)),
+        ])
+    }
+
     /// Forward, at `m` (its PC the next index).
     pub(crate) fn ran(&self, m: &Mach) -> Taken {
         let site = m.calls.last().copied();

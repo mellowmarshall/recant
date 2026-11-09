@@ -241,8 +241,10 @@ impl Segment<'_> {
         if self.dir == Dir::Backward {
             return None;
         }
-        if self.transfers.exchs.contains(&m.pc) {
-            self.exchs_run += 1;
+        match self.transfers.exch(m, false, self.mem) {
+            Taken::Ran(r) => return Some(r),
+            Taken::Words => self.exchs_run += 1,
+            Taken::No => {}
         }
         match self.transfers.ran(m) {
             Taken::Ran(r) => Some(r),

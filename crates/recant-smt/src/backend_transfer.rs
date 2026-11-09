@@ -241,3 +241,114 @@ pub fn halt_lemma(prog: &[u32], at: u32, flags: bool) -> Result<Certificate, Str
         refine: None,
     })
 }
+
+/// The lemma of a saving entry's or exit's link `EXCH r31, [r30]` at `at`
+/// of `prog` (`mem` words of data memory, the frame's last word `frame`):
+/// from any machine there with BR 0, a free stack base above the frame
+/// and in the memory, `LINK_WORDS` in r30 (its offset above the base) and
+/// a free stack word there, (`flags`: `Some(live)`, a free flag on every
+/// register, r30's and r31's live when `live`), the run reaches `at + 1`
+/// with BR 0, r31 and the stack word exchanged and every other register,
+/// flag and data word unchanged, where that word is in the memory; else
+/// it stops there with `TMem` and the machine unchanged.
+pub fn exch_lemma(
+    prog: &[u32],
+    at: u32,
+    (mem, frame): (usize, u32),
+    flags: Option<bool>,
+) -> Result<Certificate, String> {
+    use crate::smtlib::lit;
+    use recant_backend::regs::{LINK_WORDS, stack};
+    let name = match flags {
+        None => format!("link exch at {at}"),
+        Some(_) => format!("link exch at {at} parked"),
+    };
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt backend link exch lemma: {name}\nclaim: from any machine at a saving entry's or exit's link EXCH with BR 0, a free stack base and LINK_WORDS in r30, the run reaches the next index with BR 0, r31 and the stack word exchanged and every other register and data word unchanged where the word is in the memory, and stops with TMem with the machine unchanged where it is not{}\nthe first check-sat must be sat, the second unsat",
+        match flags {
+            None => "",
+            Some(_) => "; with a free park flag on every register and r30's and r31's live, every flag unchanged too",
+        }
+    ));
+    let mut inputs = Vec::new();
+    let (lk, sp) = (link().index(), stack().index());
+    let mut start: Vec<Val> = vec![Val::C(0)];
+    for n in 1..32u32 {
+        let x = s.declare(&format!("r{n}"), Sort::Bv(32));
+        inputs.push(x.clone());
+        start.push(Val::T(x));
+    }
+    start[sp] = Val::C(LINK_WORDS);
+    let base = s.declare("base", Sort::Bv(32));
+    let above = s.declare("above", Sort::Bv(32));
+    inputs.extend([base.clone(), above.clone()]);
+    s.assert(&app("bvule", &[&lit(32, u64::from(frame)), &base]));
+    s.assert(&app("bvult", &[&base, &lit(32, mem as u64)]));
+    let mut m = Mach::new(at, start.clone());
+    if let Some(live) = flags {
+        m.park = crate::backend_rules_park::flags(&mut s, &[], &mut inputs);
+        if live {
+            for r in [lk, sp] {
+                s.assert(&eq(&m.park[r], &crate::machine::live()));
+            }
+        }
+    }
+    m.stack = Some(crate::pisa_stack::Stack {
+        reg: stack().bits(),
+        base: base.clone(),
+        frame,
+        words: [(LINK_WORDS, Val::T(above.clone()))].into_iter().collect(),
+    });
+    let mut prog_at = vec![0; at as usize + 2];
+    prog_at[at as usize] = word(prog, at);
+    let img = Image {
+        prog: &prog_at,
+        mem,
+        free: &[],
+    };
+    let mut w = Words::new(&mut s);
+    let stops = pisa::run(&mut w, img, Dir::Forward, vec![("true".to_string(), m.clone())])
+        .map_err(|e| e.to_string())?;
+    let inside = app(
+        "bvult",
+        &[&app("bvadd", &[&base, &lit(32, u64::from(LINK_WORDS))]), &lit(32, mem as u64)],
+    );
+    // in the memory: at `at + 1`, r31 and the word exchanged
+    let mut want = m.clone();
+    want.regs[lk] = Val::T(above.clone());
+    if let Some(st) = want.stack.as_mut() {
+        st.words.insert(LINK_WORDS, start[lk].clone());
+    }
+    let done: Vec<_> = stops
+        .iter()
+        .filter(|t| t.why == Why::THalt && t.m.pc == at + 1 && t.m.br == 0)
+        .collect();
+    let mut ran = vec![unchanged(&mut w, &done, &want, ("true", flags.is_some()))];
+    let fin = merged(&mut w, &done);
+    let word_at = |st: &std::collections::BTreeMap<u32, String>| {
+        st.get(&LINK_WORDS).cloned().unwrap_or_else(|| lit(32, 0))
+    };
+    ran.push(eq(&word_at(&fin.stack), &start[lk].term()));
+    // past it: `TMem` at `at`, the machine unchanged
+    let full: Vec<_> = stops
+        .iter()
+        .filter(|t| t.why == Why::TMem && t.m.pc == at && t.m.br == 0)
+        .collect();
+    let mut stopped = vec![unchanged(&mut w, &full, &m, ("true", flags.is_some()))];
+    stopped.push(eq(&word_at(&merged(&mut w, &full).stack), &above));
+    let claim = and(&[
+        app("=>", &[&inside, &and(&ran)]),
+        app("=>", &[&not(&inside), &and(&stopped)]),
+    ]);
+    let premises = s.clone();
+    s.assert_named("exch_fails", &not(&claim));
+    Ok(Certificate {
+        lemmas: Vec::new(),
+        claim: Claim::BackendFlow,
+        name,
+        query: two_checks(&premises, &s),
+        inputs,
+        refine: None,
+    })
+}

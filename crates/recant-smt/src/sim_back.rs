@@ -159,6 +159,7 @@ impl Query<'_> {
             transfers: self.transfers,
             transfers_run: 0,
             exchs_run: 0,
+            mem: self.img.mem,
         };
         let back = pisa::run_hooked(w, self.img, Dir::Backward, starts, &mut hook)
             .map_err(BackendError::Pisa)?;
@@ -251,8 +252,11 @@ struct Back<'a> {
     /// The transfer ends reached, BR 0, whose transfer was not undone as
     /// its lemma says: its words ran (#418).
     transfers_run: usize,
-    /// The link `EXCH`s undone: by the encoding (#418).
+    /// The link `EXCH`s undone, BR 0, not as their lemma says: by the
+    /// encoding (#418).
     exchs_run: usize,
+    /// The data memory's size.
+    mem: usize,
 }
 
 impl Back<'_> {
@@ -261,6 +265,11 @@ impl Back<'_> {
     /// (counted).
     fn transfer(&mut self, m: &Mach, pc: u32) -> Option<Vec<(Cond, Replaced)>> {
         use crate::sim_transfer::Taken;
+        match self.transfers.exch(m, true, self.mem) {
+            Taken::Ran(r) => return Some(r),
+            Taken::Words => self.exchs_run += 1,
+            Taken::No => {}
+        }
         match self.transfers.undone(m, pc) {
             Taken::Ran(r) => Some(r),
             Taken::Words => {
@@ -328,9 +337,6 @@ impl Hook for Back<'_> {
     fn at(&mut self, w: &mut Words, guard: &str, m: &Mach, fresh: bool) -> Result<At, PisaError> {
         // `m` is at the next index to undo: the path's own PC is past it
         let pc = m.pc.wrapping_add(if m.br == 0 { 1 } else { m.br });
-        if self.transfers.exchs.contains(&m.pc) {
-            self.exchs_run += 1;
-        }
         if m.calls.is_empty() {
             if !fresh && self.cuts.contains(&pc) {
                 return Ok(At::Cut);

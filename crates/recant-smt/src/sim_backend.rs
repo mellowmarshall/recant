@@ -142,6 +142,12 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
     let halt = Relation::of(c.module(), p)?.codes[0].exit;
     let halts = crate::backend_transfer::halt_lemma(prog, halt, p.uses_memory());
     cert.lemmas.push(lemma(halts)?);
+    let t = crate::sim_transfer::transfers(&r.flow_placed, halt).map_err(BackendError::Mismatch)?;
+    let mem = (p.program.machine.mem.len(), p.layout.stack_start());
+    for x in &t.exchs {
+        let l = crate::backend_transfer::exch_lemma(prog, *x, mem, flags);
+        cert.lemmas.push(lemma(l)?);
+    }
     // with memory or flags, each branch pair's lemma with park flags,
     // which states its lemma too (#386); a call's link stretches have
     // their own lemma (`backend_link::link_lemma`, #396)

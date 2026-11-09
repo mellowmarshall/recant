@@ -10,6 +10,7 @@ mod algorithms;
 mod arrays;
 mod backend;
 mod backend_far_join;
+mod backend_far_sim;
 mod backend_memory;
 mod backend_memory_effect;
 mod backend_memory_flow;

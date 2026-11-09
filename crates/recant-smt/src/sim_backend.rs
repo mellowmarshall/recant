@@ -480,7 +480,14 @@ impl Query<'_> {
         let state = st.as_ref().map(|_| (ran.parks.clone(), ran.mem.clone()));
         let goes = match &st {
             None => self.goes(w, p, &ran.calls, &ran.exit, ran.words)?,
-            Some(_) => self.goes_machine(w, p, &ran)?,
+            Some(_) => {
+                // each body statement's code, where it has a span
+                let own: Vec<Option<(u32, u32)>> = code.stmts[k]
+                    .iter()
+                    .map(|a| a.and_then(|a| self.spans.get(&a).map(|sp| (a, sp.end))))
+                    .collect();
+                self.goes_machine(w, p, &ran, &own)?
+            }
         };
         // the PISA-T side
         let cuts: BTreeSet<u32> = code

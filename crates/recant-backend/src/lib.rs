@@ -324,6 +324,18 @@ pub fn compile_mem(c: &Checked, msize: u32) -> Result<Compiled, Error> {
     finish(l, second)
 }
 
+/// [`compile_mem`] in the registers-only layout with each label of `far`
+/// (its `P_sL`) in the far form though its near pair fits: a far form in
+/// a short program, for the certificates' tests (#396). The far form is
+/// correct at any distance; [`compile_mem`] uses it only where the near
+/// form does not fit.
+pub fn compile_far(c: &Checked, msize: u32, far: &far::Far) -> Result<Compiled, Error> {
+    let m = c.module();
+    let l = Layout::registers(m.vars.len())?.with_memory(msize, parks(m))?;
+    let e = emit_with(m, l, (far, long::NONE))?;
+    finish(l, (e, long::Long::new()))
+}
+
 /// The emitted code of every target, in the order they are found from
 /// `main`, with the far labels and long calls [`long::fixpoint`] chooses.
 fn emit(m: &Module, layout: Layout) -> Result<(emitted::Emitted, long::Long), Error> {

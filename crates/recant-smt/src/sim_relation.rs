@@ -10,7 +10,7 @@ use crate::pisa_stack::Stack;
 use crate::pisa_word::Val;
 use crate::smtlib::{and, app, eq, lit};
 use recant_backend::regs::{Home, link, stack};
-use recant_backend::{Compiled, Target};
+use recant_backend::{At, Compiled, Target};
 use recant_emu::isa::Reg;
 use recant_mir::ir::{Instr, Link, Module, Proc};
 use std::collections::BTreeSet;
@@ -33,6 +33,9 @@ pub struct Code {
     pub entry: Option<u32>,
     /// Its call sites (their `SWAPBR`), in index order.
     pub sites: Vec<u32>,
+    /// For each block, the index where each body statement's code starts
+    /// (`None` for a call, which has no step).
+    pub stmts: Vec<Vec<Option<u32>>>,
 }
 
 impl Code {
@@ -99,6 +102,13 @@ impl Relation {
                     _ => at(&t.body(k)),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
+            let stmts = (0..proc.blocks.len())
+                .map(|k| {
+                    (0..proc.blocks[k].body.len())
+                        .map(|j| labels.get(&t.step(k, At::Stmt(j))).copied())
+                        .collect()
+                })
+                .collect();
             let mut sites: Vec<u32> = (0..)
                 .map_while(|n| labels.get(&t.site(n)).copied())
                 .collect();
@@ -121,6 +131,7 @@ impl Relation {
                 starts,
                 entry,
                 sites,
+                stmts,
             });
         }
         Ok(Relation {

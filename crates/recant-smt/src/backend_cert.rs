@@ -491,6 +491,7 @@ fn at_sites(
     sites: &[Site],
 ) -> Result<Vec<String>, BackendError> {
     let (homes, stubs) = (homes(p), p.stubs().into_iter().collect::<Vec<u32>>());
+    let stops: Vec<&Stop> = stops.iter().collect();
     let mut none = "true".to_string();
     let mut out = Vec::new();
     for (k, site) in sites.iter().enumerate() {
@@ -502,7 +503,7 @@ fn at_sites(
         let join = site.join.as_ref().map(|j| bm::come_froms(p, j, dir));
         let join = join.transpose()?;
         let at = (site.code.as_str(), &site.before);
-        let holds = bm::stops_as(&homes, how, stops, at, join.as_deref())?;
+        let holds = bm::stops_as(&homes, how, &stops, at, join.as_deref())?;
         out.push(implies(&first, &holds));
         if k + 1 < sites.len() {
             none = w.s.define("n", Sort::Bool, &and(&[none, not(&site.when)]));

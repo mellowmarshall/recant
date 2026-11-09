@@ -34,8 +34,9 @@ pub(crate) enum Goes {
     /// core stop).
     CalleeAssert(usize),
     /// With flags and memory: the block's own stop, its code and the state
-    /// before its statement ([`crate::sim_state`]).
-    Stop(String, Snap),
+    /// before its statement ([`crate::sim_state`]), and a body statement's
+    /// code `[start, end)`, where its stop must be.
+    Stop(String, Snap, Option<(u32, u32)>),
 }
 
 impl Query<'_> {
@@ -113,8 +114,10 @@ impl Query<'_> {
                         _ => "false".to_string(),
                     }
                 }
-                Goes::Assert(snap) => self.stops_as(&ends.stops, &Code::Assert.lit(), &snap)?,
-                Goes::Stop(code, snap) => self.stops_as(&ends.stops, &code, &snap)?,
+                Goes::Assert(snap) => {
+                    self.stops_as(&ends.stops, (&Code::Assert.lit(), &snap), None)?
+                }
+                Goes::Stop(code, snap, at) => self.stops_as(&ends.stops, (&code, &snap), at)?,
                 Goes::CalleeAssert(j) => or(&ends
                     .notes
                     .iter()

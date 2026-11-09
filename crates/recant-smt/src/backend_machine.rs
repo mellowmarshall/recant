@@ -201,13 +201,13 @@ pub fn at_stop(homes: &[Home], t: &Stop, snap: &Snap) -> Result<String, BackendE
 pub fn stops_as(
     homes: &[Home],
     (stubs, cond, dir): (&[u32], u32, Dir),
-    stops: &[Stop],
+    stops: &[&Stop],
     (code, snap): (&str, &Snap),
     join: Option<&[u32]>,
 ) -> Result<String, BackendError> {
     let mut each = Vec::new();
     for c in Code::ALL {
-        let own = |t: &&Stop| c != Code::Assert || join.is_none_or(|j| j.contains(&t.m.next(dir)));
+        let own = |t: &&&Stop| c != Code::Assert || join.is_none_or(|j| j.contains(&t.m.next(dir)));
         let holds = stops
             .iter()
             .filter(|t| matches(stubs, cond, t, dir, c))

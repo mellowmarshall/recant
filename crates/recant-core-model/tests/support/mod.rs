@@ -7,6 +7,8 @@ pub mod configs;
 pub mod crc_table;
 pub mod dual;
 pub mod kernels;
+pub mod lane2;
+pub mod lane2_pins;
 pub mod restated;
 pub mod restated_pins_crc32;
 pub mod restated_pins_dual;

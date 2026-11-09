@@ -9,14 +9,17 @@
 mod support;
 
 use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
-use recant_core_model::events::Bits;
-use recant_core_model::report::{assumptions, dual_assumptions};
+use recant_core_model::events::{Bits, Events, second_lane_latch_bits};
+use recant_core_model::report::{Row, assumptions, dual_assumptions, markdown};
 use support::chacha::RETIRED;
 use support::configs::{CONFIGS, f, m_plus, rows};
 use support::dual::{Both, chacha20, crc32_step, crc32_table, same_work};
 use support::kernels::{STEP_RETIRED, STEP_RUN};
+use support::lane2::{self, Got, Lists, Point, Sums};
+use support::lane2_pins;
 use support::restated;
 use support::restated_pins_dual as pins;
+use support::timing;
 
 /// `x` is `want` within one part in 10^4 at both ends, or equal (a delta
 /// of 0: the crc32 step holds no bank words).
@@ -170,6 +173,122 @@ fn table(w: &Both, prices: &[Prices]) -> Vec<[(f64, f64); 11]> {
     pins
 }
 
+/// `w`'s #413 figures at every pick and η: summed from its single and
+/// dual runs, each pricing equal to the report's rows (#404 as merged the
+/// core figure's, #413's `rows_lane2`, the restated core's) and #404's
+/// figures as merged equal to its pins (`merged`, [`PINNED`]); printed with
+/// its verdicts, ranges and lists. The report's dual line states #413's
+/// counts, and its per-pick and restated tables say they are #404's as
+/// merged.
+fn lane2_of(
+    w: &Both,
+    prices: &[Prices],
+    merged: &[[(f64, f64); 11]],
+) -> (Vec<Got>, [[&'static str; 3]; 2], Lists) {
+    let two = &w.two.1;
+    let text = markdown(&w.work(true), &w.b, prices);
+    for says in [
+        format!(
+            "include the second lane's {} [I] (its latches, the register file's extra ports, the bundle check: \
+             #404 as merged)",
+            two.lane2
+        ),
+        format!(
+            "#413 prices that lane the first lane's way [I]: its {} latch bits, and its front end's {} SE and {} \
+             bits in place of the {}-bit proxy.",
+            second_lane_latch_bits(&timing()),
+            two.front.lane2,
+            two.front.lane2_bits,
+            two.lane2_proxy,
+        ),
+        format!(
+            "With dual issue these rows are #404's core figure as merged (the second lane's {} held bits [I])",
+            two.lane2
+        ),
+        String::from("M per run, core figure (#404's as merged) → restated"),
+    ] {
+        assert!(text.contains(&says), "the dual report: {says:?}");
+    }
+    let single = markdown(&w.work(false), &w.b, prices);
+    assert!(!single.contains("#413") && !single.contains("as merged"));
+    let mut points = Vec::new();
+    for p in prices {
+        for &eta in p.etas() {
+            let sum = |(ev, bits): &(Events, Bits)| {
+                let mut s = Sums::default();
+                s.add(ev, bits, p, eta);
+                s
+            };
+            points.push(Point {
+                p,
+                eta,
+                one: sum(&w.one),
+                two: sum(&w.two),
+            });
+        }
+    }
+    for x in &points {
+        for (dual, s) in [(false, &x.one), (true, &x.two)] {
+            let wk = w.work(dual);
+            let restated: [Row; 3] = [
+                wk.row_restated(&w.b, x.p, x.eta, Gating::Clocked, Hold::All),
+                wk.row_restated(&w.b, x.p, x.eta, Gating::Clocked, Hold::Stopped),
+                wk.full_barrel_restated(&w.b, x.p, x.eta),
+            ];
+            let by = [
+                rows(&wk, &w.b, x.p, x.eta),
+                wk.rows_lane2(&w.b, x.p, x.eta),
+                restated,
+            ];
+            for (i, rs) in by.iter().enumerate() {
+                for (k, row) in rs.iter().enumerate() {
+                    assert!(s.agrees(i, k, row), "{} {i} {k}", w.name);
+                }
+            }
+        }
+    }
+    let got = lane2::print(w.name, &points, Some(&w.b));
+    for (g, m) in got.iter().zip(merged) {
+        let a = g.b.expect("against Baseline A");
+        let cur = [
+            a.dual[0][0],
+            a.dual[0][1],
+            a.dual[0][2],
+            a.dual[0][3],
+            g.cur[3],
+            g.cur[4],
+        ];
+        let want = [m[0], m[1], m[2], m[3], m[4], m[5], m[9], m[10]];
+        let have = [cur.as_slice(), &[g.cur[6], g.cur[7]]].concat();
+        assert!(have.iter().zip(want).all(|(x, y)| near(*x, y)), "{have:?}");
+    }
+    let (v, lists) = lane2::summary(w.name, &points, &got);
+    (got, v, lists)
+}
+
+/// #404's results row of `w` at `p` and `eta`, #404 as merged → #413 in
+/// each dual cell.
+fn result_row(w: &Both, g: &Got) -> String {
+    let (a, b) = (&w.one.0, &w.two.0);
+    let x = g.b.expect("against Baseline A");
+    let to = |p: (f64, f64), q: (f64, f64)| format!("{} → {}", f(p, 1.0, 2), f(q, 1.0, 2));
+    format!(
+        "| {} | {:.3} | {} → {} ({:.2}×) | {} | {} / {} | {} / {} | {} / {} |",
+        w.name,
+        b.pairing_rate(),
+        a.cycles,
+        b.cycles,
+        b.cycles as f64 / a.cycles as f64,
+        to(g.cur[0], g.new[0]),
+        f(x.single[0], 1.0, 2),
+        to(x.dual[0][1], x.dual[1][1]),
+        f(x.single[1], 1.0, 2),
+        to(x.dual[0][2], x.dual[1][2]),
+        f(x.single[2], 1.0, 2),
+        to(x.dual[0][3], x.dual[1][3]),
+    )
+}
+
 #[test]
 #[ignore = "tier2"]
 fn tier2_dual_issue_energy_against_baseline_a() {
@@ -204,7 +323,75 @@ fn tier2_dual_issue_energy_against_baseline_a() {
     }
     // the three workloads lose with the second EX gated to bundles too
     assert!(got.iter().flatten().all(|r| r[9].0 > 1.0), "{got:?}");
-    println!("\n{}\n{}", dual_assumptions(), assumptions(&prices));
+    // #413: the same figures with the second lane priced the first lane's
+    // way, beside #404's as merged
+    let mut lane2 = Vec::new();
+    let mut verdicts = Vec::new();
+    let mut lists = Vec::new();
+    for (w, merged) in all.iter().zip(&PINNED) {
+        let (g, v, l) = lane2_of(w, &prices, merged);
+        lane2.push(g);
+        verdicts.push(v);
+        lists.push(l);
+    }
+    let top = prices[0]
+        .etas()
+        .iter()
+        .position(|e| *e == top)
+        .expect("the top η");
+    println!(
+        "\n#404's results, #404 as merged → #413, {} η {}: core only, UNCALIBRATED, second lane [I]\n\n\
+         | workload | pairing rate | cycles, single → dual | core energy as run, dual / single [I] | M as run, \
+         single / dual [I] | M idle stopped, single / dual [I] | M full barrel, single / dual [I] |\n\
+         |---|---|---|---|---|---|---|",
+        prices[0].name,
+        prices[0].etas()[top],
+    );
+    for (w, g) in all.iter().zip(&lane2) {
+        println!("{}", result_row(w, &g[top]));
+    }
+    let every: Vec<Got> = lane2.iter().flatten().copied().collect();
+    let (three, _) = lane2::summary("the three Baseline A workloads", &[], &every);
+    let least = |j: usize| {
+        let g = every
+            .iter()
+            .map(|x| if j == 0 { x.cur[6] } else { x.new[6] });
+        lane2::span(g).0
+    };
+    println!(
+        "least gated loss: the three Baseline A workloads: {:.3} → {:.3}",
+        least(0),
+        least(1)
+    );
+    let flat: Vec<Vec<Vec<(f64, f64)>>> = lane2
+        .iter()
+        .map(|g| g.iter().map(Got::flat).collect())
+        .collect();
+    println!("pinned lane2: {flat:?}\nverdicts lane2: {verdicts:?} {three:?}");
+    for (g, want) in flat.iter().zip(&lane2_pins::BASELINE) {
+        assert_eq!(g.len(), want.len());
+        for (row, w) in g.iter().zip(want) {
+            assert_eq!(row.len(), w.len());
+            assert!(row.iter().zip(w).all(|(a, b)| near(*a, *b)), "{flat:?}");
+        }
+    }
+    assert_eq!(verdicts, lane2_pins::BASELINE_VERDICTS);
+    assert_eq!(three, lane2_pins::ALL_VERDICTS);
+    println!("lists lane2: {lists:?}");
+    for (l, want) in lists.iter().zip(&lane2_pins::BASELINE_LISTS) {
+        assert!(l.is(want), "{lists:?}");
+    }
+    let dual = dual_assumptions();
+    for says in [
+        "5 extra ports (3 read and 2 write), each a 32-bit data latch",
+        "12 register-index compares and 12 class flags",
+        "its 5 × 32 data-latch bits",
+        "nor the 2 WB uncomputes",
+        "7 ports each a decoder and the thread select",
+    ] {
+        assert!(dual.contains(says), "{says:?}");
+    }
+    println!("\n{dual}\n{}", assumptions(&prices));
     println!("pinned: {runs:?}\n{got:?}");
     assert_eq!(runs, RUNS);
     for (g, want) in got.iter().zip(PINNED) {

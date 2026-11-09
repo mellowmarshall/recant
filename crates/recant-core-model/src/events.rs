@@ -175,8 +175,11 @@ pub const PARK_FLAG_BITS: u64 = 2;
 ///
 /// In the core figure the first lane's register ports and ID logic are
 /// not priced, so there the second lane is priced more fully than the
-/// first. The restated core (#410, [`crate::front`]) prices both lanes'
-/// front ends alike and takes this proxy off.
+/// first. This is #404's figure as merged, kept and pinned. The restated
+/// core (#410, [`crate::front`]) prices both lanes' front ends alike and
+/// takes this proxy off; #413's core figure
+/// ([`crate::energy::Ledger::core_lane2`]) takes it off and prices only the
+/// second lane's front end the same way.
 pub fn second_lane_bits(t: &Timing, nregs: usize) -> u64 {
     second_lane_latch_bits(t) + second_lane_proxy_bits(nregs)
 }
@@ -192,7 +195,8 @@ pub fn second_lane_latch_bits(t: &Timing) -> u64 {
 /// word lines), and each bundle compare's index and equal bits and each
 /// class flag. [I] Its data latches are the second lane's stage latches'
 /// operand copies and results again, and it has neither the barrel's
-/// thread select nor the WB uncomputes: the restated core replaces it.
+/// thread select nor the WB uncomputes: the restated core and #413's
+/// figure replace it.
 pub fn second_lane_proxy_bits(nregs: usize) -> u64 {
     let ports = SECOND_LANE_PORTS * (32 + nregs.saturating_sub(1) as u64);
     let index = u64::from(usize::BITS - nregs.saturating_sub(1).leading_zeros());

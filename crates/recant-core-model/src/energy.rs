@@ -37,7 +37,12 @@
 //! stages of every operand read and uncompute) and the control logic
 //! (re-decodes and held control bits), each its own line ([`Lines`]); with
 //! dual issue the second lane's front end by the same functions, in place
-//! of #404's held-bit proxy.
+//! of #404's held-bit proxy. **#413's core figure**
+//! ([`Ledger::core_lane2`]) is the core with only that second lane priced
+//! the first lane's way: #404's proxy off and the same line on
+//! ([`Lines::lane2_added`]), the first lane's front end still left out,
+//! so it is the restated core less the first lane's lines
+//! ([`Lines::lane1`]).
 //!
 //! **Not in either figure** (no simulation exists): IF (IMEM read; given
 //! apart at the [I] memory class), WB un-fetch beyond the word every stage
@@ -402,6 +407,14 @@ impl Ledger {
         add(self.core(), self.front.added())
     }
 
+    /// #413's core figure: the core with the second lane priced the first
+    /// lane's way, its front end in place of #404's proxy
+    /// ([`Lines::lane2_added`], the restated core's own line); the first
+    /// lane's front end left out, as in the core. Single issue: the core.
+    pub fn core_lane2(&self) -> Pair {
+        add(self.core(), self.front.lane2_added())
+    }
+
     /// Sensitivity [I]: the restated core with the front end's per-context
     /// share stopped with its released contexts ([`front::stoppable`]).
     pub fn core_context_share_stopped(&self) -> Pair {
@@ -431,6 +444,18 @@ impl Ledger {
             scale(p.pass_at(eta), bits.lanes() as f64),
             scale(p.hold_at(eta), bits.core() as f64),
         );
+        scale(cycle, 1.0 / per_slot)
+    }
+
+    /// #413's full barrel per instruction: the clocked cycle with the
+    /// second lane's front end in place of #404's proxy, over `per_slot`.
+    pub fn full_barrel_lane2(bits: &Bits, p: &Prices, eta: f64, per_slot: f64) -> Pair {
+        let one = Events {
+            cycles: 1,
+            ..Events::default()
+        };
+        let lane2 = Lines::of(&one, bits, p, eta, Gating::Clocked).lane2_added();
+        let cycle = add(Ledger::full_barrel_per_slot(bits, p, eta, 1.0), lane2);
         scale(cycle, 1.0 / per_slot)
     }
 

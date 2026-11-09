@@ -6,9 +6,14 @@
 mod support;
 
 use recant_core_model::energy::{Gating, Hold, Ledger, Prices, Tables};
-use recant_core_model::events::Bits;
-use recant_core_model::front::{Front, IdParts, Isa, Lines, READ_SE};
+use recant_core_model::events::{
+    Bits, SECOND_LANE_PORTS, second_lane_latch_bits, second_lane_proxy_bits,
+};
+use recant_core_model::front::{
+    Front, IdParts, Isa, Lines, READ_SE, WORD, port_decoder, thread_select,
+};
 use recant_core_model::lockstep::there_and_back_on;
+use recant_core_model::report::{dual_verdict, pays_at};
 use support::{examples, groups, timing};
 
 /// `a` is `b` within one part in 10^9.
@@ -280,4 +285,130 @@ fn under_idle_stopped_the_front_end_stays_clocked() {
             }
         }
     }
+}
+
+/// #413: #404's second lane priced the first lane's way. #404's proxy
+/// counts each of its 5 ports a 32-bit data latch (the 160 bits the second
+/// lane's stage latches already hold as operand copies and results) and
+/// its word lines, with no thread select and no WB uncompute port; the
+/// first lane's functions give the 7 ports with the thread select, the ID,
+/// the re-decodes and the bundle check as logic. The one line is the
+/// restated core's and #413's figure's: #413's core is the restated core
+/// less the first lane's front end, and the core itself for single issue.
+#[test]
+fn the_second_lane_is_priced_the_first_lanes_way() {
+    let isa = Isa::get();
+    let f = Front::of(&timing(), 32);
+    let two = f.with_second_lane(&timing());
+    // #404's proxy: 5 ports × (32 data-latch bits + 31 word lines), and the
+    // bundle check's 12 compares of 5 index bits and an equal bit, and 12 flags
+    let (ports404, latch404) = (SECOND_LANE_PORTS * (31 + WORD), SECOND_LANE_PORTS * WORD);
+    assert_eq!((ports404, latch404), (315, 160));
+    assert_eq!(second_lane_proxy_bits(32), ports404 + 12 * 6 + 12);
+    assert_eq!(second_lane_latch_bits(&timing()), 1184);
+    // #413: the 7 ports are #404's 5 and the 2 uncomputes, each its decoder
+    // and its thread select; no data latch
+    assert_eq!(isa.ports(), SECOND_LANE_PORTS + isa.uncomputes);
+    assert_eq!(
+        f.ports,
+        isa.ports() * (port_decoder(isa, 32) + thread_select(32, 5))
+    );
+    let bundle = two.lane2 - IdParts::of(isa).lane2() - f.ports - f.redecode;
+    assert_eq!((bundle, two.lane2, two.lane2_bits), (143, 2299, 11));
+    let t = Tables::committed().expect("the committed tables");
+    println!(
+        "#413: the second lane per clocked cycle, fJ, low to high: #404 as merged (1,583 held bits [I] and an EX \
+         pass) against the first lane's way (its 1,184 latch bits, its front end's 2,299 SE and 11 held bits, \
+         and an EX pass); the ports alone, #404's 315 proxy bits against the 7 ports' 1,442 SE.\n\n\
+         | pick | η | #404 as merged | of it, the ports | #413 | of it, latches | ports | ID | re-decodes | \
+         bundle check | control bits | EX pass | #413 / #404 | ports, #413 / #404 |\n\
+         |---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+    );
+    let bits = Bits::of(&timing(), 32, &[], 0).with_second_lane(&timing(), 32);
+    for p in Prices::all(&t).expect("prices at every pick") {
+        for &eta in p.etas() {
+            let (s, h, pass) = (p.stage_at(eta), p.hold_at(eta), p.pass_at(eta));
+            let fj = |x: (f64, f64)| format!("{:.1}–{:.1}", x.0 * 1e15, x.1 * 1e15);
+            let k = |x: (f64, f64), y: (f64, f64)| format!("{:.2}–{:.2}", x.0 / y.0, x.1 / y.1);
+            let was = add(times(h, bits.lane2 as f64), pass);
+            let lines = Lines::of(&one_cycle(), &bits, &p, eta, Gating::Clocked);
+            let latches = times(h, (bits.lane2 - bits.lane2_proxy) as f64);
+            let now = add(add(times(h, bits.lane2 as f64), lines.lane2_added()), pass);
+            assert!(eq2(now, add(add(latches, lines.lane2), pass)));
+            let ports = (times(h, ports404 as f64), times(s, f.ports as f64));
+            println!(
+                "| {} | {eta} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+                p.name,
+                fj(was),
+                fj(ports.0),
+                fj(now),
+                fj(latches),
+                fj(ports.1),
+                fj(times(s, IdParts::of(isa).lane2() as f64)),
+                fj(times(s, f.redecode as f64)),
+                fj(times(s, bundle as f64)),
+                fj(times(h, two.lane2_bits as f64)),
+                fj(pass),
+                k(now, was),
+                k(ports.1, ports.0),
+            );
+        }
+    }
+    // one source: on a real run, #413's core is the core with the second
+    // lane's line for #404's proxy, the restated core less the first lane's
+    // front end; for single issue the core
+    let p = Prices::at(&t, 10e6, "stage2-10MHz").expect("the 10 MHz prices");
+    let named = examples();
+    let (_, ms) = groups(&named, timing().threads).swap_remove(0);
+    let nregs = ms[0].regs.len();
+    let one = Bits::of(&timing(), nregs, &[40], 10);
+    for (bits, dual) in [(one, false), (one.with_second_lane(&timing(), nregs), true)] {
+        let e = there_and_back_on(support::core(timing(), ms.clone(), dual), 200_000)
+            .expect("equal")
+            .events;
+        let (k, r) = (
+            e.per_slot(),
+            (e.id_reads + e.wb_uncomputes) as f64 / e.retired as f64,
+        );
+        for &eta in p.etas() {
+            for hold in [Hold::All, Hold::Stopped] {
+                let l = Ledger::of(&e, &bits, &p, eta, Gating::Clocked, hold);
+                let x = l.front;
+                let lane2 = add(x.lane2, times(x.lane2_proxy, -1.0));
+                assert!(eq2(l.core_lane2(), add(l.core(), lane2)));
+                assert!(eq2(l.core_restated(), add(l.core_lane2(), x.lane1())));
+                if !dual {
+                    assert_eq!(l.core_lane2(), l.core());
+                }
+            }
+            let c = Lines::of(&one_cycle(), &bits, &p, eta, Gating::Clocked);
+            let barrel = Ledger::full_barrel_per_slot(&bits, &p, eta, 1.0);
+            let fb = Ledger::full_barrel_lane2(&bits, &p, eta, k);
+            assert!(eq2(fb, times(add(barrel, c.lane2_added()), 1.0 / k)));
+            let re = add(
+                times(c.lane1(), 1.0 / k),
+                times(p.stage_at(eta), r * READ_SE as f64),
+            );
+            assert!(eq2(
+                Ledger::full_barrel_restated(&bits, &p, eta, k, r),
+                add(fb, re)
+            ));
+        }
+    }
+}
+
+/// ρ* = 2·(1 − e₁/e₂) at each end: 0 when dual issue costs no more per
+/// cycle, 1 when it costs twice as much (every instruction paired halves
+/// the cycles), above 1 beyond, below 0 when it costs less; and the
+/// verdict from the ratios, whichever way round each range is.
+#[test]
+fn the_break_even_and_the_verdict_follow_their_figures() {
+    assert_eq!(pays_at((1.0, 3.0), (1.0, 3.0)), (0.0, 0.0));
+    assert_eq!(pays_at((1.0, 3.0), (2.0, 6.0)), (1.0, 1.0));
+    assert_eq!(pays_at((1.0, 3.0), (4.0, 4.0)), (1.5, 0.5));
+    assert_eq!(pays_at((2.0, 2.0), (1.0, 1.0)), (-2.0, -2.0));
+    assert_eq!(dual_verdict(&[(1.2, 1.1), (1.01, 1.3)]), "costs energy");
+    assert_eq!(dual_verdict(&[(0.9, 0.8), (0.99, 0.7)]), "saves energy");
+    assert_eq!(dual_verdict(&[(1.2, 1.1), (0.995, 1.004)]), "breaks even");
+    assert_eq!(dual_verdict(&[(1.2, 1.1), (1.0, 1.1)]), "breaks even");
 }

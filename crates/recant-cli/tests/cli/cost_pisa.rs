@@ -283,10 +283,10 @@ fn pisa_worst_cases_cover_the_core_on_every_example_run() {
     assert!(
         // truncated: the loops of step_even and step_moving (and the
         // fixtures' runs from a seeded store), which PISA-T, with no
-        // iteration budget, never ends, and the backward runs of rec_down
-        // and base_heavy from a seeded k, which PISA-T, with no fuel,
-        // nests k deep
-        programs >= 33 && t.runs >= 153 && t.exact >= 12 && t.truncated <= 8,
+        // iteration budget, never ends, and the backward runs of rec_down,
+        // base_heavy and rec_back_heavy from a seeded k, which PISA-T,
+        // with no fuel, nests k deep
+        programs >= 33 && t.runs >= 153 && t.exact >= 12 && t.truncated <= 9,
         "{programs} {t:?}"
     );
 }

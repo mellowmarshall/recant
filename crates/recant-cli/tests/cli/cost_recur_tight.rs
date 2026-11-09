@@ -2,7 +2,8 @@
 //! `(A − 1) · T + H` for a chain of at most `A` activations, `T` the
 //! heaviest activation through a self call and `H` the heaviest of all,
 //! on the #417 re-check's programs (crates/recant-cli/tests/cost/
-//! base_heavy.rc, arm_heavy.rc). Runs meet the form exactly, a run
+//! base_heavy.rc, arm_heavy.rc) and one whose directions differ
+//! (rec_back_heavy.rc). Runs meet the form exactly, a run
 //! refutes the near miss `A · T`, budgets at the worst case pass and one
 //! below are refused, the figures add up to the worst case, and the
 //! PISA-T worst case (`recant_backend::worst`) has the same form.
@@ -116,6 +117,32 @@ fn base_case(n: usize) -> Costed {
     let p = recant_syntax::parse(&src.replace(&four, &more)).expect("parses");
     let m = recant_mir::lower::lower(&p).expect("lowers");
     Costed::new(format!("{id} ({n} updates)"), m, None)
+}
+
+/// rec_back_heavy: forward `2 · (2^32 − 1) + 2` updates, backward `2 ·
+/// (2^32 − 1) + 6` (its base case's else arm, which only a backward run
+/// takes). The statements' figures follow the backward run, so their
+/// updates add up to the worst case. A backward run from k = j, b = 1
+/// makes j + 1 activations and stops in the last, after its six
+/// updates: the outer ones stay inside their self calls, so it takes
+/// one update in each (j) and six, a prefix of the form's run.
+#[test]
+fn the_figures_follow_the_heavier_direction() {
+    let c = fixture("rec_back_heavy");
+    for (dir, last) in [(Dir::Forward, 2), (Dir::Backward, 6)] {
+        let r = worst_in(&c.module, &c.costs, Some(0), dir).expect("bounded");
+        assert_eq!(r.0[0], 2 * (A - 1) + last, "{dir:?}: {r:?}");
+    }
+    let figures = statements(&c.module, &c.costs, Some(0));
+    let data = figures
+        .iter()
+        .map(|(_, e)| e.clone().expect("bounded").0[0]);
+    assert_eq!(data.sum::<u64>(), 2 * (A - 1) + 6);
+    for j in [0u32, 3] {
+        let (n, e, done) = run(&c, Dir::Backward, &[j, 0, 1], j + 3);
+        assert!(!done && n == j as usize + 1, "{j}: {n}");
+        assert_eq!(e.0[0], u64::from(j) + 6, "{j}: {e:?}");
+    }
 }
 
 /// Where a budget is first passed follows the chain's run: the outer

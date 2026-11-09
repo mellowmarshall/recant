@@ -24,15 +24,22 @@
 //! start even and not 0. The path's facts (`crate::relation::Header`)
 //! give "not 0" and "even".
 //!
+//! **The rule: a remainder loop** (#452, `trips/rem.rs`): the loop that
+//! LLVM's unroller leaves after a loop it unrolls by 8 (`ops_loops`). A
+//! counter from 0 by 1 whose next value is compared (`icmp eq`) with a
+//! value `and x, 7` that the loop does not change: at most 7 passes, when
+//! the path's facts give that the value is not 0.
+//!
 //! **Only these forms state a count**, because they are the forms real
-//! loops have (`chacha20::rounds`, `gcd`), and so the only ones a test and
+//! loops have (`chacha20::rounds`, `gcd`, `ops_loops`), and so the only ones a test and
 //! a mutant check. Every other form waits for a real loop, and the rule
 //! refuses it by name, with each part of the exit that is not the form:
 //! `the exit's form is not one a lifted loop has yet: …` (an order
 //! predicate or `ne`,
 //! a loop that leaves when the compare is false, a compare under an `and`
 //! or an `or`, the constant on the left), a compare with a value that is
-//! no constant, or a value that is no counter's next value. The lifted
+//! no constant (and no remainder bound: `trips/rem.rs` names its parts),
+//! or a value that is no counter's next value. The lifted
 //! loops' reasons name these parts (crates/recant-lift/tests/trips.rs).
 //!
 //! It reads the IR only, and it is a statement, not a proof: recant-smt's
@@ -46,6 +53,7 @@ use crate::llvm::{Bin, Function, Op, Operand, Pred, Term};
 use crate::relation::Header;
 
 mod odd;
+mod rem;
 
 /// The most passes the rule runs a counter for.
 pub const MAX_PASSES: u64 = 1 << 16;
@@ -101,6 +109,15 @@ pub enum Form {
         /// The fact that makes the `or` of the starts even.
         even: String,
     },
+    /// A counter from 0 by 1 to a bound `and x, 7` that is not 0 (`rem`).
+    Remainder {
+        /// The counter phi.
+        phi: String,
+        /// The value its next value is compared with.
+        bound: String,
+        /// Why the bound is not 0, in words.
+        nonzero: String,
+    },
 }
 
 /// The statement of each in-place loop of `f` among `headers` (the marks
@@ -144,9 +161,9 @@ struct Counter<'a> {
 }
 
 /// The count of the loop of header `h` of `f` (module doc), with
-/// `headers` every loop's: a counter to a constant, or else, when a word
-/// of the loop is shifted right by one, the word shifted until it is odd
-/// (`odd`, its reason then).
+/// `headers` every loop's: a counter to a constant or a remainder loop
+/// (`rem`), or else, when a word of the loop is shifted right by one, the
+/// word shifted until it is odd (`odd`, its reason then).
 pub fn count(f: &Function, headers: &[Header], h: &Header) -> Result<Count, String> {
     let label = h.block.as_str();
     let blk = f
@@ -154,14 +171,19 @@ pub fn count(f: &Function, headers: &[Header], h: &Header) -> Result<Count, Stri
         .iter()
         .find(|b| b.label == label)
         .ok_or_else(|| format!("no block `%{label}`"))?;
-    match counter(blk) {
+    match counter(f, blk, &h.facts) {
         Err(_) if odd::shifts(blk) => odd::count(f, headers, blk, &h.facts),
         by => by,
     }
 }
 
-/// The count of loop block `blk` of `f` by a counter to a constant.
-fn counter(blk: &crate::llvm::Block) -> Result<Count, String> {
+/// The count of loop block `blk` of `f` by a counter to a constant, or
+/// to a remainder bound under the header's `facts` (`rem`).
+fn counter(
+    f: &Function,
+    blk: &crate::llvm::Block,
+    facts: &[(String, bool)],
+) -> Result<Count, String> {
     let label = blk.label.as_str();
     let Term::CondBr(Operand::Local(c), t, _) = &blk.term else {
         return Err(format!("`%{label}` ends with no branch on a value"));
@@ -224,10 +246,28 @@ fn counter(blk: &crate::llvm::Block) -> Result<Count, String> {
         if let Some(op) = under {
             form.push(format!("a compare under `{op}`"));
         }
-        let read = match (a, b) {
-            (Operand::Local(v), Operand::Const(n)) => Some((v, *n)),
+        let mut bound = None;
+        let ctr = match (a, b) {
+            (Operand::Local(v), Operand::Const(n)) => {
+                match counters.iter().find(|k| *v == k.next) {
+                    Some(k) => Some((k, *n)),
+                    None => {
+                        no.push(format!("it reads `%{v}`, no counter's next value"));
+                        None
+                    }
+                }
+            }
             (Operand::Local(x), Operand::Local(y)) => {
-                no.push(format!("it compares `%{x}` with `%{y}`, no constant"));
+                let k = counters.iter().find(|k| *x == k.next);
+                match k.filter(|_| form.is_empty()) {
+                    Some(k) => match rem::count(f, blk, facts, k, y) {
+                        Ok(found) => bound = Some(found),
+                        Err(e) => no.push(format!(
+                            "it compares `%{x}` with `%{y}`, no constant, and no remainder bound: {e}"
+                        )),
+                    },
+                    None => no.push(format!("it compares `%{x}` with `%{y}`, no constant")),
+                }
                 None
             }
             _ => {
@@ -235,13 +275,6 @@ fn counter(blk: &crate::llvm::Block) -> Result<Count, String> {
                 None
             }
         };
-        let ctr = read.and_then(|(v, n)| match counters.iter().find(|k| *v == k.next) {
-            Some(k) => Some((k, n)),
-            None => {
-                no.push(format!("it reads `%{v}`, no counter's next value"));
-                None
-            }
-        });
         if !form.is_empty() {
             let f = form.join(", ");
             no.insert(
@@ -249,22 +282,25 @@ fn counter(blk: &crate::llvm::Block) -> Result<Count, String> {
                 format!("the exit's form is not one a lifted loop has yet ({f})"),
             );
         }
-        let found = match (ctr, no.is_empty()) {
-            (Some((k, n)), true) => pass(k, n),
+        let at = |n, form| Count {
+            n,
+            exit: name.to_string(),
+            form,
+        };
+        let found = match (ctr, bound, no.is_empty()) {
+            (Some((k, n)), _, true) => pass(k, n).map(|(k, n)| {
+                let form = Form::Counter {
+                    phi: k.phi.to_string(),
+                    start: k.start,
+                    step: k.step,
+                };
+                at(n, form)
+            }),
+            (_, Some((n, form)), true) => Ok(at(n, form)),
             _ => Err(no.join(", and ")),
         };
         match found {
-            Ok((ctr, n)) if best.as_ref().is_none_or(|x| n < x.n) => {
-                best = Some(Count {
-                    n,
-                    exit: name.to_string(),
-                    form: Form::Counter {
-                        phi: ctr.phi.to_string(),
-                        start: ctr.start,
-                        step: ctr.step,
-                    },
-                })
-            }
+            Ok(c) if best.as_ref().is_none_or(|x| c.n < x.n) => best = Some(c),
             Ok(_) => {}
             Err(e) => why.push(format!("`%{name}`: {e}")),
         }

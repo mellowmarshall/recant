@@ -1,9 +1,10 @@
-//! The counts under the lifter's entry contract (#440, #447): energy.lock's
-//! second column holds the `main` of `chacha20::rounds` and of `gcd`
-//! (the locked programs whose loops have counts the lifter states), the
+//! The counts under the lifter's entry contract (#440, #447, #452):
+//! energy.lock's second column holds the `main` of `chacha20::rounds`, of
+//! `ops_loops` and of `gcd` (the locked programs whose loops have counts
+//! the lifter states), the
 //! ratchet reads the general count only, and `recant cost` shows both. The
 //! counts, their runs and their near misses: crates/recant-lift/tests/
-//! trips.rs and trips_odd.rs; their certificates:
+//! trips.rs, trips_odd.rs and trips_rem.rs; their certificates:
 //! crates/recant-smt/tests/certs/lift_trips.rs (Z3).
 
 use crate::analyze_lifted::kernels_ir;
@@ -20,6 +21,13 @@ const ROUNDS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::r
 /// meets it with runs).
 const UNDER: Events = Events([2008, 0, 1328, 0, 32, 45]);
 
+const OPS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops";
+
+/// `ops_loops`' `main` under the contract: its four remainder copies at 7
+/// passes each, its two main loops at their general bound
+/// (crates/recant-lift/tests/trips_rem.rs runs within it).
+const OPS_UNDER: Events = Events([86973087873, 0, 38654705765, 0, 0, 9663676491]);
+
 const GCD: &str = "crates/recant-lift-suite/src/lib.rs@suite::arith::gcd";
 
 /// `gcd`'s `main` under the contract (crates/recant-lift/tests/
@@ -30,19 +38,23 @@ fn committed() -> String {
     std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock")
 }
 
-/// The committed lock's second column: the `main` of `rounds` and of
-/// `gcd` only, each below its general count.
+/// The committed lock's second column: the `main` of `rounds`, of
+/// `ops_loops` and of `gcd` only, each below its general count.
 #[test]
-fn the_second_column_holds_rounds_and_gcd_alone() {
+fn the_second_column_holds_rounds_ops_loops_and_gcd_alone() {
     let text = committed();
     let under = parse_under(&text).expect("it parses");
     let key = |p: &str| (p.to_string(), "main".to_string());
     assert_eq!(
         under.into_iter().collect::<Vec<_>>(),
-        [(key(ROUNDS), UNDER), (key(GCD), GCD_UNDER)]
+        [
+            (key(ROUNDS), UNDER),
+            (key(OPS), OPS_UNDER),
+            (key(GCD), GCD_UNDER)
+        ]
     );
     let mut lock = parse(&text).expect("it parses");
-    for (p, u) in [(ROUNDS, UNDER), (GCD, GCD_UNDER)] {
+    for (p, u) in [(ROUNDS, UNDER), (OPS, OPS_UNDER), (GCD, GCD_UNDER)] {
         let Some(Entry::Bounded(general)) = lock.remove(&key(p)) else {
             panic!("{p}'s main is bounded");
         };

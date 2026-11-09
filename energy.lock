@@ -20,7 +20,7 @@ crates/recant-lift-kernels/src/lib.rs@kernels::ops_funnel main 9 0 203 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_inplace main 15 0 207 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_join_loop main 34359738397 0 8589934627 0 0 17179869190
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_loop main 42949672969 0 25769803787 0 0 17179869186
-crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops main 121332826185 0 47244640343 0 0 26843545647
+crates/recant-lift-kernels/src/lib.rs@kernels::ops_loops main 121332826185 0 47244640343 0 0 26843545647 contract 86973087873 0 38654705765 0 0 9663676491
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_minmax main 25 0 71 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_narrow main 37 0 151 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::ops_sext main 9 0 11 0 0 1

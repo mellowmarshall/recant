@@ -41,7 +41,7 @@ use crate::relation::Header;
 const DEPTH: usize = 8;
 
 /// The value `name` defines, if an instruction of `f` does.
-fn def<'a>(f: &'a Function, name: &str) -> Option<&'a Op> {
+pub(super) fn def<'a>(f: &'a Function, name: &str) -> Option<&'a Op> {
     f.blocks
         .iter()
         .flat_map(|b| &b.insts)
@@ -50,7 +50,7 @@ fn def<'a>(f: &'a Function, name: &str) -> Option<&'a Op> {
 }
 
 /// `op` is `opcode a, k` with `a` a value and `k` the constant `k`: `a`.
-fn with(op: Option<&Op>, opcode: Bin, k: u32) -> Option<&str> {
+pub(super) fn with(op: Option<&Op>, opcode: Bin, k: u32) -> Option<&str> {
     match op {
         Some(Op::Bin(b, Operand::Local(a), Operand::Const(c))) if *b == opcode && *c == k => {
             Some(a)
@@ -60,7 +60,7 @@ fn with(op: Option<&Op>, opcode: Bin, k: u32) -> Option<&str> {
 }
 
 /// `op` is `icmp eq a, 0`: `a`.
-fn is_zero(op: Option<&Op>) -> Option<&str> {
+pub(super) fn is_zero(op: Option<&Op>) -> Option<&str> {
     match op {
         Some(Op::Icmp(Pred::Eq, Operand::Local(a), Operand::Const(0))) => Some(a),
         _ => None,

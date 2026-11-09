@@ -2,7 +2,7 @@
 //! (`recant_lift::trips`, #440) on the in-place lifted loops of
 //! energy.lock: the count it states for `chacha20::rounds` and the IR
 //! reason for each loop it states none for (`gcd`'s counts:
-//! `trips_odd.rs`); the worst case under the
+//! `trips_odd.rs`; `ops_loops`': `trips_rem.rs`); the worst case under the
 //! contract (`recant_mir::cost::under`), met exactly by runs of the lifted
 //! program on real states; and a run from a store outside the contract
 //! that passes it. recant-smt's `lift_trips` certificate proves the count
@@ -76,13 +76,9 @@ fn two(op: &str, leaves: bool, atoms: [(&str, &str, &str, &str); 2]) -> String {
     format!("{}; {}", one(atoms[0]), one(atoms[1]))
 }
 
-/// A counter's compare with a value that is no constant.
-fn input(cmp: &str, next: &str, with: &str) -> String {
-    format!("`%{cmp}`: it compares `%{next}` with `%{with}`, no constant")
-}
-
-/// Every other in-place loop of the lock but `gcd`'s: no count, and why,
-/// from the IR.
+/// Every other in-place loop of the lock but `gcd`'s and `ops_loops'`
+/// (`trips_rem.rs` gives the reasons of its main loops): no count, and
+/// why, from the IR.
 /// Each reason names every part of the exit that is not the one form the
 /// rule reads (`recant_lift::trips`), so a rule that took one more form
 /// gives another reason here.
@@ -95,30 +91,14 @@ fn the_lifter_states_no_count_for_the_other_lifted_loops_and_says_why() {
             .collect()
     };
     let at = |b: &str, why: String| (b.to_string(), why);
-    // `for _ in 0..n`, unrolled by 2: the exit compares the counter with
-    // `n & -2`
-    let qr = input("niter.ncmp.1", "niter.next.1", "unroll_iter");
+    // `for _ in 0..n`, unrolled by 2: the exit compares the counter (by
+    // 2) with `n & -2`, which is no remainder bound either
+    let qr = "`%niter.ncmp.1`: it compares `%niter.next.1` with `%unroll_iter`, no constant, and no remainder bound: `%niter` is no counter from 0 by 1, `%unroll_iter` is no `and` of a word with 7".to_string();
     assert_eq!(reasons(ir::ir(), "kernels::qr_rounds_a"), [at("bb5", qr)]);
     // the loop goes on while `i < n` and `a < b`
     let ops = [("_15", "ult", "_0.i11", "n"), ("_12", "ult", "_0.i12", "2")];
     let ops = two("and", false, ops);
     assert_eq!(reasons(ir::ir(), "kernels::ops_loop"), [at("bb1", ops)]);
-    // the main loops (by 8) and their remainders, against `n`'s bits; each
-    // remainder is emitted in two arms
-    let epil6 = input("epil.iter59.cmp.not", "epil.iter59.next", "xtraiter58");
-    let epil14 = input("epil.iter.cmp.not", "epil.iter.next", "xtraiter");
-    let loops = [
-        at("bb6.epil", epil6.clone()),
-        at(
-            "bb6",
-            input("niter64.ncmp.7", "niter64.next.7", "unroll_iter63"),
-        ),
-        at("bb6.epil", epil6),
-        at("bb14.epil", epil14.clone()),
-        at("bb14", input("niter.ncmp.7", "niter.next.7", "unroll_iter")),
-        at("bb14.epil", epil14),
-    ];
-    assert_eq!(reasons(ir::ir(), "kernels::ops_loops"), loops);
     // the loop leaves at `i >= n` or `x < b`
     let join = [("_24", "uge", "_0.i10", "n"), ("_26", "ult", "_0.i22", "b")];
     let join = two("or", true, join);

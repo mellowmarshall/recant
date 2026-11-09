@@ -1,10 +1,13 @@
-//! The `lift-trips` certificate (#440, #447, `recant_smt::lift_trips`):
+//! The `lift-trips` certificate (#440, #447, #452, `recant_smt::lift_trips`):
 //! with Z3, every pass count the lifter states for an in-place loop of the
 //! kernels crate and the suite (the lifted programs of energy.lock)
 //! proves, one certificate per loop. A loop that a real run passes at its
 //! count has a near miss: the count one too small is refuted, and the
 //! counterexample's inputs, run on the lifted program on the R-MIR
-//! interpreter, pass the loop exactly its count. The count is proved on
+//! interpreter, pass the loop exactly its count. `ops_loops`' remainder
+//! counts prove again with its `llvm.assume` calls taken out, so the
+//! proof rests on the path facts that the lifter reads, not on LLVM's
+//! assumption that the bound is not 0. The count is proved on
 //! the kernels crate's `chacha20::rounds`, and `lift-sim` certifies the
 //! arrays fixture's (`arrays.rs`, with its data memory): the test checks
 //! that the two IR bodies are the same function.
@@ -14,7 +17,7 @@ mod passes;
 
 use crate::support::{arrays_ir, demangled, ir, suite};
 use recant_lift::Lifted;
-use recant_smt::cert::{self, Outcome};
+use recant_smt::cert::{self, Certificate, Outcome};
 use recant_smt::lift_trips::{near_miss, prove, stated};
 use recant_smt::llvm_ir::{self, Func};
 use recant_smt::model::Val;
@@ -69,7 +72,9 @@ fn same_rounds() {
 }
 
 /// The loops a real run passes at their stated count, by function: the
-/// near miss of each is refuted. `gcd`'s copies of `bb11` after the third
+/// near miss of each is refuted. `ops_loops`' remainder loops are one
+/// LLVM block each, which the lifter emits in two arms: the near miss is
+/// of the block, and its run enters one copy. `gcd`'s copies of `bb11` after the third
 /// are not: a run reaches `bb11~k` with 2^31 (32 passes) only for `k <= 2`
 /// (from `k = 1`, `v` is a difference of two odd words shifted right at
 /// least once, so it is below 2^31, and `u`, the lesser word of the last
@@ -77,7 +82,8 @@ fn same_rounds() {
 /// a fact over two copies' words, which the relation does not carry. (Z3
 /// leaves `bb11~3` at 31, every earlier loop exact, unknown at the
 /// attempt limit, so no test claims it.)
-const TIGHT: [(&str, &[&str]); 2] = [
+const TIGHT: [(&str, &[&str]); 3] = [
+    ("kernels::ops_loops", &["bb6.epil", "bb14.epil"]),
     ("kernels::chacha20::rounds", &["bb5"]),
     (
         "suite::arith::gcd",
@@ -85,10 +91,42 @@ const TIGHT: [(&str, &[&str]); 2] = [
     ),
 ];
 
-/// With Z3: each stated count proves (unsat at its rlimit). For each
-/// loop of [`TIGHT`], the count one less is refuted, and the
-/// counterexample's inputs pass the loop exactly its count on the lifted
-/// program.
+/// `ops_loops` read from its IR with no `llvm.assume` call (the
+/// remainder preheaders assume `%xtraiter58 != 0` and `%xtraiter != 0`).
+fn ops_loops_without_assume() -> Func {
+    let sym = llvm_ir::defines(ir::ir())
+        .into_iter()
+        .find(|s| demangled(s) == "kernels::ops_loops")
+        .expect("ops_loops is defined");
+    let text: String = ir::ir()
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("tail call void @llvm.assume("))
+        .flat_map(|l| [l, "\n"])
+        .collect();
+    let calls = |t: &str| {
+        let (_, lines) = body(t, "kernels::ops_loops");
+        lines.iter().filter(|l| l.contains("@llvm.assume(")).count()
+    };
+    assert_eq!((calls(ir::ir()), calls(&text)), (2, 0), "the assumes");
+    llvm_ir::read(&text, &sym).expect("read")
+}
+
+/// The near miss `c` with its input `k` below `limit` (a premise before
+/// each check): its counterexample is a real input still, with a short
+/// run. `ops_loops`' main loops run `n >> 3` passes, and from `n` near
+/// 2^32 that is 2^29 passes on the R-MIR interpreter, too long for a test.
+fn below(mut c: Certificate, k: usize, limit: u32) -> Certificate {
+    let x = &c.inputs[k];
+    let bound = format!("(assert (bvult {x} (_ bv{limit} 32)))\n(check-sat)");
+    c.query = c.query.replace("(check-sat)", &bound);
+    c
+}
+
+/// With Z3: each stated count proves (unsat at its rlimit), and
+/// `ops_loops`' with no `llvm.assume` too. For each loop of [`TIGHT`],
+/// the count one less is refuted, and the counterexample's inputs pass
+/// the loop exactly its count on the lifted program (the passes of every
+/// copy of its block: a run enters one).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
@@ -112,10 +150,19 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
                 counts[k], v.outcome, v.rlimit
             );
             assert_eq!(v.outcome, Outcome::Proved, "{name} {:?}", counts[k]);
+            if name == "kernels::ops_loops" {
+                let g = ops_loops_without_assume();
+                let (v, _) = prove(&z3, &g, l, &counts, k, name).expect("ran");
+                eprintln!("{name} {:?} with no assume: rlimit {}", counts[k], v.rlimit);
+                assert_eq!(v.outcome, Outcome::Proved, "{:?}, no assume", counts[k]);
+            }
         }
         for block in tight {
             let k = counts.iter().position(|(b, _)| b == block).expect("stated");
-            let c = near_miss(f, l, &counts, k, name).expect("built");
+            let mut c = near_miss(f, l, &counts, k, name).expect("built");
+            if name == "kernels::ops_loops" {
+                c = below(c, 2, 1 << 10);
+            }
             let v = cert::prove(&z3, &c).expect("ran");
             eprintln!("{name} {block} one less: rlimit {}", v.rlimit);
             let Outcome::Refuted(model) = &v.outcome else {
@@ -130,9 +177,9 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
                 })
                 .collect();
             let ran = passes::passes(l, &args).expect("the run ends");
-            let at = ran.iter().find(|(b, _)| b == block).expect("its loop");
-            eprintln!("{name} {block}: {args:x?} passes it {}", at.1);
-            assert_eq!(at.1, counts[k].1 as u64, "{name} {block} on {args:x?}");
+            let at: u64 = ran.iter().filter(|(b, _)| b == block).map(|(_, n)| n).sum();
+            eprintln!("{name} {block}: {args:x?} passes it {at}");
+            assert_eq!(at, counts[k].1 as u64, "{name} {block} on {args:x?}");
         }
     }
 }

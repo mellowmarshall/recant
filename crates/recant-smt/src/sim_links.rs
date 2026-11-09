@@ -116,3 +116,61 @@ pub(crate) fn undone(w: &mut Words, m: &Mach, st: &Stretch) -> Option<Vec<(Cond,
     back.pc = st.from;
     Some(vec![(Cond::K(true), Replaced::Run(back))])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::smtlib::Script;
+
+    /// A stretch on r31 adding 5, negated with `neg`.
+    fn on_r31(neg: bool) -> Stretch {
+        Stretch {
+            from: 10,
+            to: 12,
+            reg: 31,
+            add: 5,
+            neg,
+        }
+    }
+
+    /// The flag check has no reachable near miss (r30 and r31 are never
+    /// a home, and no step parks them), so it is pinned here: a stretch
+    /// is taken, forward and backward, only with BR 0 and its register's
+    /// flag the live literal; a free flag on another register does not
+    /// matter. Forward it gives `±(x + add)` at its end, and backward
+    /// `(±x) - add` at its start.
+    #[test]
+    fn a_stretch_is_taken_only_from_its_live_register() {
+        let mut s = Script::new();
+        let mut w = Words::new(&mut s);
+        for neg in [false, true] {
+            let st = on_r31(neg);
+            let mut m = Mach::new(10, vec![Val::C(0); 32]);
+            m.regs[31] = Val::C(7);
+            let fwd = ran(&mut w, &m, &st).expect("taken");
+            let Replaced::Run(out) = &fwd[0].1 else {
+                panic!("a run")
+            };
+            let want = if neg { 12u32.wrapping_neg() } else { 12 };
+            assert_eq!((out.pc, &out.regs[31]), (12, &Val::C(want)));
+            let back = undone(&mut w, out, &st).expect("undone");
+            let Replaced::Run(b) = &back[0].1 else {
+                panic!("a run")
+            };
+            assert_eq!((b.pc, &b.regs[31]), (10, &Val::C(7)));
+            // a free flag on another register: still taken
+            let mut other = m.clone();
+            other.park[5] = "f5".to_string();
+            assert!(ran(&mut w, &other, &st).is_some());
+            // a free flag on r31, or BR not 0: not taken, either way
+            let mut parked = m.clone();
+            parked.park[31] = "f31".to_string();
+            assert!(ran(&mut w, &parked, &st).is_none());
+            assert!(undone(&mut w, &parked, &st).is_none());
+            let mut flying = m.clone();
+            flying.br = 3;
+            assert!(ran(&mut w, &flying, &st).is_none());
+            assert!(undone(&mut w, &flying, &st).is_none());
+        }
+    }
+}

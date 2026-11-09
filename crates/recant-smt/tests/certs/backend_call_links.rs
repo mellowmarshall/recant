@@ -17,11 +17,13 @@ use crate::backend_memory::memory_programs;
 use crate::backend_memory_near::refuted;
 use crate::proofs::prove_all;
 use crate::support::examples;
-use recant_backend::rules::flows::flow;
+use recant_backend::rules::flows::{Flow, LinkAdd, flow};
 use recant_backend::{Compiled, compile};
 use recant_mir::ir::Module;
 use recant_mir::wf;
-use recant_smt::backend_rules::{flow_lemma, parked_flow_lemma, parked_flow_lemma_with};
+use recant_smt::backend_rules::{
+    flow_lemma, flow_lemma_with, parked_flow_lemma, parked_flow_lemma_with,
+};
 use recant_smt::backend_struct;
 use recant_smt::cert::Certificate;
 use recant_smt::sim_backend::fallbacks;
@@ -105,4 +107,39 @@ fn a_stretch_lemma_without_its_live_register_is_refuted() {
         n += 1;
     }
     assert!(n > 0);
+}
+
+/// A stretch lemma whose template states the wrong meaning is refuted: a
+/// procedure's exit without its negation (`r31 + exit - entry`), and
+/// `main`'s stack start subtracting its frame.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_stretch_lemma_of_the_wrong_meaning_is_refuted() {
+    let (mut exits, mut starts) = (0, 0);
+    for (_, pl) in placed() {
+        let f = flow(&pl.inst.flow).expect("a template");
+        let links: Vec<LinkAdd> = match f.name {
+            "exit" => f
+                .links
+                .iter()
+                .map(|l| LinkAdd { neg: false, ..*l })
+                .collect(),
+            "main-start" if pl.inst.k != 0 => f
+                .links
+                .iter()
+                .map(|l| LinkAdd { add: "-{k}", ..*l })
+                .collect(),
+            _ => continue,
+        };
+        let wrong = Flow {
+            links: Box::leak(links.into_boxed_slice()),
+            ..*f
+        };
+        refuted(&flow_lemma_with(&wrong, &pl).expect("built"));
+        match f.name {
+            "exit" => exits += 1,
+            _ => starts += 1,
+        }
+    }
+    assert!(exits > 0 && starts > 0, "{exits} exits, {starts} starts");
 }

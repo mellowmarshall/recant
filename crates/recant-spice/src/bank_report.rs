@@ -243,7 +243,8 @@ pub fn cases(traces: usize) -> Vec<Case> {
 
 /// Run every case for the named traces of recorded classes, `cycles`
 /// cycles of `per_cycle` steps each (threads through
-/// `recant_meter::carry`, four at a time).
+/// `recant_meter::carry`, as many at a time as the host has threads; each
+/// case is its own computation, so the rows do not depend on how many).
 pub fn measure(
     traces: &[(String, Vec<&str>)],
     cycles: usize,
@@ -256,7 +257,8 @@ pub fn measure(
         work.push((c, data));
     }
     let mut rows = Vec::new();
-    for chunk in work.chunks(4) {
+    let at_once = std::thread::available_parallelism().map_or(4, |n| n.get());
+    for chunk in work.chunks(at_once) {
         std::thread::scope(|s| {
             let hs: Vec<_> = chunk
                 .iter()

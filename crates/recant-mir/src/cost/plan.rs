@@ -62,6 +62,25 @@ pub enum Step {
     },
 }
 
+/// The runs of one activation that a path is the heaviest of. A loop
+/// passes each of its blocks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Runs<'a> {
+    /// All of them.
+    All,
+    /// Those that pass a block of the marks.
+    Through(&'a [bool]),
+    /// Those that end at the first node that holds a block of the marks
+    /// (a block's or a loop's whole pass).
+    To(&'a [bool]),
+    /// Those that pass no block of the marks outside a loop (a loop's
+    /// run may pass one: its node counts whole).
+    Avoiding(&'a [bool]),
+    /// [`Runs::Avoiding`] that end at a block with no jump: the
+    /// activation's end (or a jump that no entry admits).
+    Done(&'a [bool]),
+}
+
 /// The plan of a procedure in one direction.
 pub struct Plan {
     top: Option<Level>,
@@ -72,7 +91,22 @@ impl Plan {
     /// procedures' write sets (`crate::cost::writes`): or the loop no rule
     /// bounds.
     pub fn new(p: &Proc, dir: Dir, writes: &[Vec<bool>]) -> Result<Plan, Unbounded> {
-        let g = Graph::new(p, dir);
+        Plan::cut(p, dir, writes, &[])
+    }
+
+    /// [`Plan::new`] of the runs whose fork at each block `b` of `keep`
+    /// goes by its label `l` only (`(b, l)`: the jumps by the other label
+    /// cut).
+    pub(crate) fn cut(
+        p: &Proc,
+        dir: Dir,
+        writes: &[Vec<bool>],
+        keep: &[(usize, Label)],
+    ) -> Result<Plan, Unbounded> {
+        let mut g = Graph::new(p, dir);
+        for &(b, l) in keep {
+            g.keep(b, l);
+        }
         let rules = Rules::new(p, dir, writes);
         let Some(entry) = g.entry else {
             return Ok(Plan { top: None });
@@ -108,24 +142,22 @@ impl Plan {
     /// The steps of a run with the most events of class `k`, in run
     /// order: blocks, and loops whole.
     pub fn heaviest<const N: usize>(&self, own: &[[u64; N]], k: usize) -> Vec<Step> {
-        self.path(own, k, None).1
+        self.path(own, k, Runs::All).1
     }
 
-    /// The worst case for each class of the runs that pass a block of
-    /// `marks` (a loop passes each of its blocks): the longest such path
-    /// (0: no run passes one).
-    pub fn worst_through<const N: usize>(&self, own: &[[u64; N]], marks: &[bool]) -> [u64; N] {
-        std::array::from_fn(|k| self.path(own, k, Some(marks)).0)
+    /// The worst case for each class of `runs` (0: no such run).
+    pub(crate) fn figure<const N: usize>(&self, own: &[[u64; N]], runs: Runs) -> [u64; N] {
+        std::array::from_fn(|k| self.path(own, k, runs).0)
     }
 
-    /// [`Plan::heaviest`] of the runs that pass a block of `marks`.
-    pub fn heaviest_through<const N: usize>(
+    /// [`Plan::heaviest`] of `runs`.
+    pub(crate) fn steps<const N: usize>(
         &self,
         own: &[[u64; N]],
         k: usize,
-        marks: &[bool],
+        runs: Runs,
     ) -> Vec<Step> {
-        self.path(own, k, Some(marks)).1
+        self.path(own, k, runs).1
     }
 
     /// Each block's passes on the run [`Plan::path`] takes, `times` such
@@ -136,29 +168,23 @@ impl Plan {
         &self,
         own: &[[u64; N]],
         k: usize,
-        marks: Option<&[bool]>,
+        runs: Runs,
         times: u64,
         out: &mut [u64],
     ) {
         if let Some(l) = &self.top {
-            l.credit(own, k, self.path_nodes(own, k, marks).1, times, out);
+            l.credit(own, k, self.path_nodes(own, k, runs).1, times, out);
         }
     }
 
-    /// The run with the most events of class `k`, of all runs or (with
-    /// `marks`) of those that pass a block of `marks`: its events and its
-    /// steps in run order (none: no such run).
-    fn path<const N: usize>(
-        &self,
-        own: &[[u64; N]],
-        k: usize,
-        marks: Option<&[bool]>,
-    ) -> (u64, Vec<Step>) {
+    /// The run with the most events of class `k` of `runs`: its events
+    /// and its steps in run order (none: no such run).
+    fn path<const N: usize>(&self, own: &[[u64; N]], k: usize, runs: Runs) -> (u64, Vec<Step>) {
         let Some(l) = &self.top else {
             return (0, Vec::new());
         };
         let w = l.weights(own);
-        let (events, nodes) = self.path_nodes(own, k, marks);
+        let (events, nodes) = self.path_nodes(own, k, runs);
         let steps = nodes
             .into_iter()
             .map(|v| match &l.nodes[v] {
@@ -178,23 +204,37 @@ impl Plan {
         &self,
         own: &[[u64; N]],
         k: usize,
-        marks: Option<&[bool]>,
+        runs: Runs,
     ) -> (u64, Vec<usize>) {
         let Some(l) = &self.top else {
             return (0, Vec::new());
         };
-        let marked: Vec<bool> = l
+        let on = |m: &[bool], n: &Node| blocks(n).iter().any(|b| m[*b]);
+        let (marked, banned): (Vec<bool>, Vec<bool>) = l
             .nodes
             .iter()
-            .map(|n| marks.is_some_and(|m| blocks(n).iter().any(|b| m[*b])))
-            .collect();
+            .map(|n| match runs {
+                Runs::All => (false, false),
+                Runs::Through(m) | Runs::To(m) => (on(m, n), false),
+                Runs::Avoiding(m) | Runs::Done(m) => {
+                    (false, matches!(n, Node::Block(_)) && on(m, n))
+                }
+            })
+            .unzip();
         let w = l.weights(own);
-        let (into, from) = l.layered(&w, k, &marked);
+        let (into, from) = l.layered(&w, k, &marked, &banned);
         // a state ends a run that passes a marked node when its layer is
-        // 1 or its node is marked
+        // 1 or its node is marked; one that ends at the first marked node
+        // is of layer 0 at a marked node
+        let ends = |s: usize| match runs {
+            Runs::All | Runs::Avoiding(_) => true,
+            Runs::Through(_) => s % 2 == 1 || marked[s / 2],
+            Runs::To(_) => s.is_multiple_of(2) && marked[s / 2],
+            Runs::Done(_) => l.succ[s / 2].is_empty(),
+        };
         let last = (0..into.len())
             .filter(|s| into[*s].is_some())
-            .filter(|s| marks.is_none() || s % 2 == 1 || marked[s / 2])
+            .filter(|s| ends(*s))
             .max_by_key(|s| into[*s]);
         let events = last.and_then(|s| into[s]).unwrap_or(0);
         let mut path: Vec<usize> = std::iter::successors(last, |s| from[*s])
@@ -233,7 +273,8 @@ impl Level {
         w: &[[u64; N]],
         k: usize,
     ) -> (Vec<Option<u64>>, Vec<Option<usize>>) {
-        let (into, from) = self.layered(w, k, &vec![false; self.nodes.len()]);
+        let none = vec![false; self.nodes.len()];
+        let (into, from) = self.layered(w, k, &none, &none);
         let from = from.into_iter().map(|f| f.map(|s| s / 2));
         (
             into.into_iter().step_by(2).collect(),
@@ -244,19 +285,21 @@ impl Level {
     /// [`Level::longest`] over the states `2 v + s` of each node `v`: `s`
     /// is 1 when the path passes a node of `marked` before `v`. So a path
     /// through a marked node ends at a state of layer 1, or of a marked
-    /// node; with no node marked, layer 1 is never reached.
+    /// node; with no node marked, layer 1 is never reached. A path
+    /// passes no node of `banned`.
     fn layered<const N: usize>(
         &self,
         w: &[[u64; N]],
         k: usize,
         marked: &[bool],
+        banned: &[bool],
     ) -> (Vec<Option<u64>>, Vec<Option<usize>>) {
         let n = 2 * self.nodes.len();
         let mut into: Vec<Option<u64>> = vec![None; n];
         let mut from: Vec<Option<usize>> = vec![None; n];
         let mut reach: Vec<Option<u64>> = vec![None; n];
         reach[2 * self.entry] = Some(0);
-        for &v in &self.order {
+        for &v in self.order.iter().filter(|v| !banned[**v]) {
             for s in [2 * v, 2 * v + 1] {
                 let Some(at) = reach[s] else { continue };
                 let o = at.saturating_add(w[v][k]);

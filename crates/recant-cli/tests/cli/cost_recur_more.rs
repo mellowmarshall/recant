@@ -15,14 +15,16 @@ use recant_mir::interp::Site;
 use recant_mir::ir::Dir;
 
 /// rec_roles: forward the guard is a == 0, backward k == 0, each with its
-/// own counter, so `r` is bounded both ways at 2^32 activations of 2
-/// updates; a forward run from a = 3 makes 4, and its backward run back
-/// makes 4 too.
+/// own counter, so `r` is bounded both ways at 2^32 activations, all but
+/// the last through the self call (2 updates) and the last at the base
+/// case (none, #430): `2 · (2^32 − 1)`. A forward run from a = 3 makes 4
+/// and takes 6 updates, the form with 4 activations exactly; its
+/// backward run back makes 4 too.
 #[test]
 fn each_direction_has_its_own_counter() {
     let c = fixture("rec_roles");
     let w = c.costs.procs[0].clone().expect("bounded");
-    assert_eq!(w.0[0], 2 << 32, "{w:?}");
+    assert_eq!(w.0[0], 2 * ((1 << 32) - 1), "{w:?}");
     let (n, e, done) = run(&c, Dir::Forward, &[0, 3], 6);
     assert!(done && n == 4 && e.0[0] == 6, "{n} {e:?}");
     let (n, _, done) = run(&c, Dir::Backward, &[4294967293, 0], 6);
@@ -92,11 +94,11 @@ fn a_counter_out_of_its_slot_is_refused() {
 /// A budget on rec_down's `down` and `main`, at the worst case and one
 /// below it, in `data` and `control`: refused exactly below it. The
 /// figures of `down`'s statements are their events in its worst run
-/// (#424): `2^32 − 1` activations through the self call and a last one
-/// on the heaviest path, here both the else arm (blocks 0, 2 and 3: the
-/// guard, the else arm, the join), so each of those counts 2^32 times
-/// (the self call its own `control` only) and they add up to its worst
-/// case.
+/// (#424): `2^32 − 1` activations through the self call (blocks 0, 2
+/// and 3: the guard, the else arm, the join) and a last one that makes
+/// no self call (#430: blocks 0, 1 and 3, the base case, two updates
+/// too). So the self call counts `2^32 − 1` times (its own `control`
+/// only), and the figures add up to its worst case.
 #[test]
 fn a_recursion_budget_is_refused_exactly_over_the_worst_case() {
     let c = fixture("rec_down");
@@ -118,7 +120,7 @@ fn a_recursion_budget_is_refused_exactly_over_the_worst_case() {
     let figures = statements(&c.module, &c.costs, Some(0));
     let path = figures
         .iter()
-        .filter(|(s, _)| matches!(s, Site::Instr(b, _) | Site::Tail(b) if [0, 2, 3].contains(b)))
+        .filter(|(s, _)| matches!(s, Site::Instr(b, _) | Site::Tail(b) if *b < 4))
         .fold(Events::default(), |a, (_, e)| {
             a.plus(e.clone().expect("bounded"))
         });
@@ -126,6 +128,6 @@ fn a_recursion_budget_is_refused_exactly_over_the_worst_case() {
     let call = figures.iter().find(|(s, _)| *s == Site::Instr(2, 1));
     assert_eq!(
         call.map(|c| c.1.clone()),
-        Some(Ok(Events([0, 0, 0, 0, 0, 1 << 32])))
+        Some(Ok(Events([0, 0, 0, 0, 0, (1 << 32) - 1])))
     );
 }

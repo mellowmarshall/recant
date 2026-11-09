@@ -116,8 +116,10 @@ pub(crate) fn refused(c: &Costed, name: &str, why: Refused) {
 }
 
 /// The two recursive examples. `fib` is bounded forward: n is one less at
-/// its self call, past the guard n == 0, so at most 2^32 activations of
-/// at most 3 updates; a run from n = 4 makes 5. Backward it is refused
+/// its self call, past the guard n == 0, so at most 2^32 activations,
+/// all but the last through the self call (3 updates) and the last at the
+/// base case (2, #430): `3 · (2^32 − 1) + 2`; a run from n = 4 makes 5
+/// and takes 14 updates, the form with 5 activations exactly. Backward it is refused
 /// for its guard, and `energy.lock` keeps it unbounded with that reason:
 /// an uncall's guard is `x1 == x2`, no counter against a literal; each
 /// nested uncall sees (x2 − x1, x1), and from (1, 3) that pair is never
@@ -135,7 +137,7 @@ fn the_recursive_examples() {
         .expect("compiles");
     let fib = Some(0);
     let fwd = worst_in(&c.module, &c.costs, fib, Dir::Forward).expect("bounded forward");
-    assert_eq!(fwd.0[0], 3 << 32, "{fwd:?}");
+    assert_eq!(fwd.0[0], 3 * ((1 << 32) - 1) + 2, "{fwd:?}");
     let bwd = worst_in(&c.module, &c.costs, fib, Dir::Backward);
     let guard = Refused::Guard;
     let at = |d, other| matches!(&bwd, Err(Unbounded::SelfCall { dir, why, other: o, .. }) if *dir == d && *why == guard && *o == other);
@@ -163,6 +165,7 @@ fn the_recursive_examples() {
     // main's own: its call and its end
     let main = fwd.plus(Events([0, 0, 0, 0, 0, 2]));
     assert!(done && n == 5 && e.within(main), "{n} {e:?} {main:?}");
+    assert_eq!(e.0[0], 14, "{e:?}");
     for fuel in [16, 64] {
         let (n, _, done) = run(&c, Dir::Backward, &[1, 3, 0], fuel);
         assert!(

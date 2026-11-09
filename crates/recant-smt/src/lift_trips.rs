@@ -213,12 +213,10 @@ pub fn sums(l: &Lifted) -> Vec<(Sum, Option<Sum>)> {
     out
 }
 
-/// The `lift-trips` lemma that `fact` holds (#463, module doc): `f`
-/// unrolled as `l` states, `before` assumed, every mark past an
-/// unrolling a return, and at the entry of block `fact.at` a branch past
-/// an unrolling when the fact fails; every in-place loop is its summary.
-/// The bound lemma's claim, that no run goes past an unrolling, is then
-/// the fact's.
+/// The `lift-trips` lemma that `fact` holds (#463, module doc): the
+/// bound lemma of [`lemma_func`]'s function, every in-place loop its
+/// summary. Its claim, that no run goes past an unrolling, is then the
+/// fact's.
 pub fn lemma(
     f: &Func,
     l: &Lifted,
@@ -226,6 +224,23 @@ pub fn lemma(
     before: Option<&Sum>,
     name: &str,
 ) -> Result<Certificate, String> {
+    let g = lemma_func(f, l, fact, before)?;
+    let mut c = lift_marks::bound(&llvm_summary::summarized(&g), name)?;
+    c.name = format!(
+        "lift-trips {name} %{} + %{} < 2^{} at %{}",
+        fact.a, fact.b, fact.s, fact.at
+    );
+    Ok(c)
+}
+
+/// The function [`lemma`] reads: `f` unrolled as `l` states, `before`
+/// assumed at the entry of its block ([`test`]'s `fact.holds.<at>`, then
+/// `llvm.assume` of it), every mark past an unrolling a return, and a
+/// new block `fact.<at>` before block `fact.at`: it computes [`test`]
+/// of `fact` and branches to `fact.at` when it holds, else to
+/// `fact.fail.<at>`, a mark past an unrolling. Every edge into `fact.at`
+/// goes to the new block, so `fact.at` must have no phis.
+pub fn lemma_func(f: &Func, l: &Lifted, fact: &Sum, before: Option<&Sum>) -> Result<Func, String> {
     let mut g = llvm_unroll::by(f, &l.unrolled)?;
     if let Some(b) = before {
         assume(&mut g, b)?;
@@ -259,12 +274,7 @@ pub fn lemma(
     let check = Term::CondBr(Arg::Local(holds), at.clone(), fail.clone());
     g.blocks.push(new(&head, insts, check));
     g.blocks.push(new(&fail, Vec::new(), Term::Beyond));
-    let mut c = lift_marks::bound(&llvm_summary::summarized(&g), name)?;
-    c.name = format!(
-        "lift-trips {name} %{} + %{} < 2^{} at %{at}",
-        fact.a, fact.b, fact.s
-    );
-    Ok(c)
+    Ok(g)
 }
 
 /// `g` with `fact` assumed at the entry of its block (an `llvm.assume`:
@@ -291,7 +301,9 @@ fn block(g: &Func, at: &str) -> Result<usize, String> {
 /// words' width, so with no wrap, and bit 0 of `a & b` set), and the
 /// name of the `i1` that holds when it holds. The test is frozen: it
 /// reads the words' bits, poison or not, so a poison word neither
-/// passes a claim nor breaks an assumption by undefined behaviour.
+/// passes a claim nor breaks an assumption by undefined behaviour. A
+/// bound `2^s` past a 64-bit constant (`s >= 64`) is refused by name:
+/// no lifted loop has words of more than 32 bits.
 fn test(g: &Func, fact: &Sum) -> Result<(Vec<Ins>, String), String> {
     let width = |x: &str| {
         let phi = g.blocks.iter().flat_map(|b| &b.phis).find(|p| p.name == x);
@@ -299,6 +311,12 @@ fn test(g: &Func, fact: &Sum) -> Result<(Vec<Ins>, String), String> {
         let ins = ins.find(|i| i.name.as_deref() == Some(x));
         phi.map(|p| p.width).or(ins.map(|i| i.width))
     };
+    if fact.s >= 64 {
+        return Err(format!(
+            "the bound 2^{} of the fact {fact:?} is no 64-bit constant",
+            fact.s
+        ));
+    }
     let w = match (width(&fact.a), width(&fact.b)) {
         (Some(w), Some(v)) if w == v && fact.s < 2 * w => w,
         _ => {

@@ -25,8 +25,8 @@ use crate::support::{arrays_ir, demangled, ir, suite};
 use recant_lift::Lifted;
 use recant_lift::trips::Sum;
 use recant_smt::cert::{self, Certificate, Outcome};
-use recant_smt::lift_trips::{lemma, near_miss, prove, rests, stated, sums};
-use recant_smt::llvm_ir::{self, Func};
+use recant_smt::lift_trips::{lemma, lemma_func, near_miss, prove, rests, stated, sums};
+use recant_smt::llvm_ir::{self, Arg, Func, Ins, Kind, Term};
 use recant_smt::model::Val;
 
 /// Every lifted function of the kernels crate and the suite whose lifter
@@ -292,11 +292,66 @@ fn each_copy_of_a_counted_block_states_the_count_its_certificate_proves() {
     assert_eq!(stated(&six), Err(refused.to_string()));
 }
 
+/// The instructions that test fact `f` ([`lemma_func`]'s check,
+/// written out here): `a + b <u 2^s` in 64 bits, bit 0 of `a & b` set,
+/// both, frozen; the last one is `fact.holds.<at>`.
+fn check(f: &Sum) -> Vec<Ins> {
+    let n = |x: &str| format!("fact.{x}.{}", f.at);
+    let local = |x: &str| Arg::Local(x.to_string());
+    let ins = |x: &str, width, kind| Ins {
+        name: Some(n(x)),
+        width,
+        kind,
+    };
+    let bin = |op: &str, a, b| Kind::Bin {
+        op: op.to_string(),
+        flags: Vec::new(),
+        a,
+        b,
+    };
+    let icmp = |pred: &str, w, a, b| Kind::Icmp {
+        pred: pred.to_string(),
+        samesign: false,
+        w,
+        a,
+        b,
+    };
+    let zext = |a: &str| Kind::Cast {
+        op: "zext".to_string(),
+        flags: Vec::new(),
+        from: 32,
+        a: local(a),
+    };
+    let bound = Arg::Int(1u64 << f.s);
+    vec![
+        ins("a", 64, zext(&f.a)),
+        ins("b", 64, zext(&f.b)),
+        ins("sum", 64, bin("add", local(&n("a")), local(&n("b")))),
+        ins("below", 1, icmp("ult", 64, local(&n("sum")), bound)),
+        ins("both", 32, bin("and", local(&f.a), local(&f.b))),
+        ins("bit", 32, bin("and", local(&n("both")), Arg::Int(1))),
+        ins("odd", 1, icmp("ne", 32, local(&n("bit")), Arg::Int(0))),
+        ins(
+            "both.odd",
+            1,
+            bin("and", local(&n("below")), local(&n("odd"))),
+        ),
+        ins("holds", 1, Kind::Freeze(local(&n("both.odd")))),
+    ]
+}
+
 /// The facts of two words that `gcd`'s counts rest on (#463): from the
 /// first, `u + v < 2^33` where `bb11~0` leaves, each one assumes the one
 /// before it (one copy back, `s` one more), and the count of `bb11~k`
-/// assumes the fact where `bb11~(k - 1)` leaves. The first and the last
-/// fact's lemmas build, with the check of the sum. Light: no Z3.
+/// assumes the fact where `bb11~(k - 1)` leaves. In each fact's lemma
+/// function ([`lemma_func`]), the new block before the fact's block
+/// computes [`check`] of the fact (its sum's bound and both words odd)
+/// and branches on its frozen result, to the fact's block or past an
+/// unrolling; every edge into the fact's block comes from it; and the
+/// block of the fact before it starts with [`check`] of that fact, its
+/// own bound, then `llvm.assume` of it. A bound past a 64-bit constant
+/// is refused by name. The first and the last fact's lemmas encode.
+/// Light: no Z3.
 #[test]
 fn each_fact_assumes_the_one_before_it() {
     let sym = llvm_ir::defines(suite::ir())
@@ -320,10 +375,43 @@ fn each_fact_assumes_the_one_before_it() {
         assert_eq!(rests(&l, &format!("bb11~{k}")), rest, "bb11~{k}");
     }
     assert_eq!(rests(&l, "bb8"), vec![]);
+    for (fact, before) in &want {
+        let g = lemma_func(&f, &l, fact, before.as_ref()).expect("built");
+        let blk = |label: &str| {
+            let b = g.blocks.iter().find(|b| b.label == label);
+            b.unwrap_or_else(|| panic!("no block `%{label}`"))
+        };
+        let (at, head) = (&fact.at, format!("fact.{}", fact.at));
+        let fail = format!("fact.fail.{at}");
+        let holds = Arg::Local(format!("fact.holds.{at}"));
+        assert_eq!(blk(&head).insts, check(fact), "{fact:?}");
+        let term = Term::CondBr(holds, at.clone(), fail.clone());
+        assert_eq!(blk(&head).term, term, "{fact:?}");
+        assert_eq!(blk(&fail).term, Term::Beyond);
+        for b in g.blocks.iter().filter(|b| b.label != head) {
+            let into = match &b.term {
+                Term::Br(t) => t == at,
+                Term::CondBr(_, t, e) => t == at || e == at,
+                Term::Ret(_) | Term::Beyond => false,
+            };
+            assert!(!into, "`%{}` jumps to `%{at}`", b.label);
+        }
+        if let Some(p) = before {
+            let mut assumed = check(p);
+            let holds = Arg::Local(format!("fact.holds.{}", p.at));
+            assumed.push(Ins {
+                name: None,
+                width: 0,
+                kind: Kind::Assume(holds),
+            });
+            let insts = &blk(&p.at).insts;
+            assert_eq!(insts[..assumed.len()], assumed[..], "{p:?}");
+        }
+    }
+    let wide = Sum { s: 64, ..fact(0) };
+    let refused = lemma_func(&f, &l, &wide, None).expect_err("2^64");
+    assert!(refused.contains("is no 64-bit constant"), "{refused}");
     for (fact, before) in [&want[0], &want[31]] {
-        let c = lemma(&f, &l, fact, before.as_ref(), "gcd").expect("built");
-        // the sum's bound, a 64-bit literal of the check
-        let bound = format!("(_ bv{} 64)", 1u64 << fact.s);
-        assert!(c.query.contains(&bound), "{}", c.name);
+        lemma(&f, &l, fact, before.as_ref(), "gcd").expect("encoded");
     }
 }

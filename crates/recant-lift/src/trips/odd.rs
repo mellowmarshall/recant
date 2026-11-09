@@ -182,12 +182,14 @@ pub(super) fn count(
             ));
         };
         let phi = w.phi.to_string();
-        // the start is below 2^m: at most m passes (`bits`)
+        // the start is below 2^m: at most m passes (`bits`); a start
+        // that is not 0 passes at least once
         let (m, sums) = super::bits::bits(f, w.start, w.width);
+        let m = m.clamp(1, w.width);
         let form = Form::Odd {
             phi,
             nonzero: why,
-            bits: m.clamp(1, w.width),
+            bits: m,
             sums,
         };
         return Ok(found(u64::from(m), form));

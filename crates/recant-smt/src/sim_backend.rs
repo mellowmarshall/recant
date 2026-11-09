@@ -45,6 +45,7 @@ use crate::sim_call::{Callee, Cut, Made, Segment};
 use crate::sim_jumps::{Jumps, Landings};
 use crate::sim_links::Links;
 use crate::sim_relation::{Frame, Relation};
+use crate::sim_transfer::Transfers;
 use crate::smtlib::{Script, Sort, and, app, lit, not, or};
 use recant_backend::Compiled;
 use recant_backend::regs::{DATA_WORDS, link, stack};
@@ -131,6 +132,16 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
     for i in &r.memory {
         cert.lemmas.push(lemma(crate::backend_rules_mem::lemma(i))?);
     }
+    // the call code's transfers and `main`'s `HALT` (#418), on the
+    // program's own words
+    let prog = &p.program.machine.prog;
+    let flags = p.uses_memory().then_some(true);
+    for t in crate::backend_transfer::transfers(&r.flow_placed).map_err(BackendError::Mismatch)? {
+        cert.lemmas.push(lemma(crate::backend_transfer::lemma(prog, &t, flags))?);
+    }
+    let halt = Relation::of(c.module(), p)?.codes[0].exit;
+    let halts = crate::backend_transfer::halt_lemma(prog, halt, p.uses_memory());
+    cert.lemmas.push(lemma(halts)?);
     // with memory or flags, each branch pair's lemma with park flags,
     // which states its lemma too (#386); a call's link stretches have
     // their own lemma (`backend_link::link_lemma`, #396)
@@ -158,19 +169,16 @@ fn spanned(
         Ok(r) => r,
         Err(e) => return Err(BackendError::Mismatch(format!("structural check: {e}"))),
     };
+    let rel = Relation::of(c.module(), p)?;
+    let transfers = crate::sim_transfer::transfers(&r.flow_placed, rel.codes[0].exit)
+        .map_err(BackendError::Mismatch)?;
     let flows = (
         &crate::sim_jumps::jumps(&r.flow_placed),
         &crate::sim_jumps::landings(&r.flow_placed),
         &crate::sim_links::links(&r.flow_placed),
+        &transfers,
     );
-    let built = build(
-        p,
-        &Relation::of(c.module(), p)?,
-        (name, mode),
-        &r.spans,
-        flows,
-        &[],
-    )?;
+    let built = build(p, &rel, (name, mode), &r.spans, flows, &[])?;
     Ok((r, built))
 }
 
@@ -188,14 +196,24 @@ pub struct Fallbacks {
     /// stretch did not run as its lemma says, so that its words ran
     /// (#396).
     pub links: usize,
+    /// A call's transfer start, BR 0 (its site, or its callee's exit
+    /// inside the call), or `main`'s `HALT`, whose transfer did not run as
+    /// its lemma says (backward: its end, `p + 1` or `c + 1`), so that its
+    /// `SWAPBR`s (or `HALT`) ran by the encoding (#418).
+    pub transfers: usize,
+    /// A saving entry's or exit's link `EXCH` reached (backward: undone),
+    /// which runs by the encoding (#418).
+    pub exchs: usize,
 }
 
 impl Fallbacks {
-    pub(crate) fn add(self, (spans, paths, links): (usize, usize, usize)) -> Fallbacks {
+    pub(crate) fn add(self, n: [usize; 5]) -> Fallbacks {
         Fallbacks {
-            spans: self.spans + spans,
-            paths: self.paths + paths,
-            links: self.links + links,
+            spans: self.spans + n[0],
+            paths: self.paths + n[1],
+            links: self.links + n[2],
+            transfers: self.transfers + n[3],
+            exchs: self.exchs + n[4],
         }
     }
 }
@@ -222,7 +240,8 @@ pub fn backend_words(c: &Checked, p: &Compiled, name: &str) -> Result<Certificat
 /// The certificate of [`backend`] with the relation `rel`, every word run
 /// by the encoding.
 pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certificate, BackendError> {
-    let none = (&Jumps::new(), &Landings::new(), &Links::default());
+    let t = Transfers::default();
+    let none = (&Jumps::new(), &Landings::new(), &Links::default(), &t);
     build(p, rel, (name, Mode::Forward), &BTreeMap::new(), none, &[]).map(|b| b.0)
 }
 
@@ -251,7 +270,8 @@ pub fn backend_back_words(
     name: &str,
 ) -> Result<Certificate, BackendError> {
     let rel = Relation::of(c.module(), p)?;
-    let none = (&Jumps::new(), &Landings::new(), &Links::default());
+    let t = Transfers::default();
+    let none = (&Jumps::new(), &Landings::new(), &Links::default(), &t);
     let mode = (name, Mode::Backward);
     build(p, &rel, mode, &BTreeMap::new(), none, &[]).map(|b| b.0)
 }
@@ -276,7 +296,8 @@ pub fn backend_backward(
     }
     let rel = Relation::of(c.module(), p)?;
     let inv = crate::sim_inverse::inverses(p, &rel)?;
-    let none = (&Jumps::new(), &Landings::new(), &Links::default());
+    let t = Transfers::default();
+    let none = (&Jumps::new(), &Landings::new(), &Links::default(), &t);
     let mode = (format!("{name} backward"), Mode::Inverse);
     build(p, &rel, (&mode.0, mode.1), &BTreeMap::new(), none, &inv).map(|b| b.0)
 }
@@ -299,7 +320,7 @@ fn build(
     rel: &Relation,
     (name, mode): (&str, Mode),
     spans: &BTreeMap<u32, Span>,
-    (jumps, landings, links): (&Jumps, &Landings, &Links),
+    (jumps, landings, links, transfers): (&Jumps, &Landings, &Links, &Transfers),
     inverse: &[crate::sim_inverse::Inverse],
 ) -> Result<(Certificate, Fallbacks), BackendError> {
     let (kind, claim, what) = match (mode, p.uses_memory()) {
@@ -360,6 +381,7 @@ fn build(
         jumps,
         landings,
         links,
+        transfers,
         inputs: Vec::new(),
         facts: Vec::new(),
         runs: Vec::new(),
@@ -430,6 +452,9 @@ pub(crate) struct Query<'r> {
     /// The call code's stretches, run as their lemmas say
     /// ([`crate::sim_links`]).
     pub(crate) links: &'r Links,
+    /// The call code's transfers, run as their lemmas say
+    /// ([`crate::sim_transfer`]).
+    pub(crate) transfers: &'r Transfers,
     pub(crate) inputs: Vec<String>,
     /// The stack bases' facts: at least the frame, in memory.
     pub(crate) facts: Vec<String>,
@@ -571,10 +596,13 @@ impl Query<'_> {
             spans: self.spans,
             jumps: self.jumps,
             links: self.links,
+            transfers: self.transfers,
             known: Known::default(),
             fell_back: 0,
             paths_run: 0,
             links_run: 0,
+            transfers_run: 0,
+            exchs_run: 0,
         };
         let mut m = self.rel.machine(at, &words, start);
         if let Some(e) = &st {
@@ -589,7 +617,13 @@ impl Query<'_> {
         )
         .map_err(BackendError::Pisa)?;
         let (made, known) = (hook.made, hook.known);
-        let fell = (hook.fell_back, hook.paths_run, hook.links_run);
+        let fell = [
+            hook.fell_back,
+            hook.paths_run,
+            hook.links_run,
+            hook.transfers_run,
+            hook.exchs_run,
+        ];
         let fell = self.fell_back.get().add(fell);
         self.fell_back.set(fell);
         if body.is_none() {

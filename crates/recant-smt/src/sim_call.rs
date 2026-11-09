@@ -110,6 +110,9 @@ pub(crate) struct Segment<'a> {
     /// The call code's stretches, run as their lemmas say
     /// ([`crate::sim_links`]; empty: every word runs).
     pub(crate) links: &'a crate::sim_links::Links,
+    /// The call code's transfers, run as their lemmas say
+    /// ([`crate::sim_transfer`]; empty: every word runs).
+    pub(crate) transfers: &'a crate::sim_transfer::Transfers,
     /// The updates its spans defined, so that the backward run of the
     /// segment ([`crate::sim_back`]) folds them back.
     pub(crate) known: Known,
@@ -121,6 +124,11 @@ pub(crate) struct Segment<'a> {
     /// The stretch starts reached, BR 0, whose stretch did not run as
     /// its lemma says: its words ran (#396).
     pub(crate) links_run: usize,
+    /// The transfer starts reached, BR 0, whose transfer did not run as
+    /// its lemma says: its words ran (#418).
+    pub(crate) transfers_run: usize,
+    /// The link `EXCH`s reached: run by the encoding (#418).
+    pub(crate) exchs_run: usize,
 }
 
 /// What a [`Segment`] hook made of the calls it replaced.
@@ -167,6 +175,9 @@ impl Hook for Segment<'_> {
             if !fresh && self.cuts.contains(&pc) {
                 return Ok(At::Cut);
             }
+            if let Some(r) = self.transfer(m) {
+                return Ok(At::Replace(r));
+            }
             if let Some(j) = self.jumps.get(&m.pc) {
                 match jumped(m, j) {
                     Some(r) => return Ok(At::Replace(r)),
@@ -211,6 +222,9 @@ impl Hook for Segment<'_> {
         if fresh || (self.dir == Dir::Backward && m.br != 0) {
             return Ok(At::Step);
         }
+        if let Some(r) = self.transfer(m) {
+            return Ok(At::Replace(r));
+        }
         match self.callees.get(&pc) {
             Some(c) => self.summary(w, guard, m, *c),
             None => Ok(At::Step),
@@ -219,6 +233,27 @@ impl Hook for Segment<'_> {
 }
 
 impl Segment<'_> {
+    /// Forward, a call's transfer or `main`'s `HALT` at `m` as its lemma
+    /// says ([`crate::sim_transfer`]); its words run where it does not
+    /// (counted), and a link `EXCH` reached is counted.
+    fn transfer(&mut self, m: &Mach) -> Option<Vec<(Cond, Replaced)>> {
+        use crate::sim_transfer::Taken;
+        if self.dir == Dir::Backward {
+            return None;
+        }
+        if self.transfers.exchs.contains(&m.pc) {
+            self.exchs_run += 1;
+        }
+        match self.transfers.ran(m) {
+            Taken::Ran(r) => Some(r),
+            Taken::Words => {
+                self.transfers_run += 1;
+                None
+            }
+            Taken::No => None,
+        }
+    }
+
     fn note(&mut self, n: Note) -> Replaced {
         let made = &mut self.made;
         made.notes.push(n);

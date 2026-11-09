@@ -156,10 +156,19 @@ impl Query<'_> {
             paths_run: 0,
             links: self.links,
             links_run: 0,
+            transfers: self.transfers,
+            transfers_run: 0,
+            exchs_run: 0,
         };
         let back = pisa::run_hooked(w, self.img, Dir::Backward, starts, &mut hook)
             .map_err(BackendError::Pisa)?;
-        let ran = (hook.fell_back, hook.paths_run, hook.links_run);
+        let ran = [
+            hook.fell_back,
+            hook.paths_run,
+            hook.links_run,
+            hook.transfers_run,
+            hook.exchs_run,
+        ];
         self.fell_back.set(self.fell_back.get().add(ran));
         arrived.extend(back.cuts.into_iter().filter(|c| c.m.pc == at));
         let mut claims = hook.obligations;
@@ -237,6 +246,30 @@ struct Back<'a> {
     /// The stretch ends reached, BR 0, whose stretch was not undone as its
     /// lemma says: its words ran (#396).
     links_run: usize,
+    /// The call code's transfers ([`crate::sim_transfer`]).
+    transfers: &'a crate::sim_transfer::Transfers,
+    /// The transfer ends reached, BR 0, whose transfer was not undone as
+    /// its lemma says: its words ran (#418).
+    transfers_run: usize,
+    /// The link `EXCH`s undone: by the encoding (#418).
+    exchs_run: usize,
+}
+
+impl Back<'_> {
+    /// A call's transfer undone at `m` (its own PC `pc`) as its lemma and
+    /// R-STEP say ([`crate::sim_transfer`]); its words run where it is not
+    /// (counted).
+    fn transfer(&mut self, m: &Mach, pc: u32) -> Option<Vec<(Cond, Replaced)>> {
+        use crate::sim_transfer::Taken;
+        match self.transfers.undone(m, pc) {
+            Taken::Ran(r) => Some(r),
+            Taken::Words => {
+                self.transfers_run += 1;
+                None
+            }
+            Taken::No => None,
+        }
+    }
 }
 
 /// The note of an undone call whose callee may burn: its backward run may
@@ -295,9 +328,15 @@ impl Hook for Back<'_> {
     fn at(&mut self, w: &mut Words, guard: &str, m: &Mach, fresh: bool) -> Result<At, PisaError> {
         // `m` is at the next index to undo: the path's own PC is past it
         let pc = m.pc.wrapping_add(if m.br == 0 { 1 } else { m.br });
+        if self.transfers.exchs.contains(&m.pc) {
+            self.exchs_run += 1;
+        }
         if m.calls.is_empty() {
             if !fresh && self.cuts.contains(&pc) {
                 return Ok(At::Cut);
+            }
+            if let Some(r) = self.transfer(m, pc) {
+                return Ok(At::Replace(r));
             }
             if let Some(r) = undone(self.landings, pc, m) {
                 return Ok(At::Replace(r));
@@ -326,6 +365,9 @@ impl Hook for Back<'_> {
                 Some(r) => At::Replace(r),
                 None => At::Step,
             });
+        }
+        if let Some(r) = self.transfer(m, pc) {
+            return Ok(At::Replace(r));
         }
         if fresh {
             return Ok(At::Step);

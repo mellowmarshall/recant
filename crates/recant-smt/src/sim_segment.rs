@@ -1,0 +1,220 @@
+//! One segment of a backend simulation certificate
+//! ([`crate::sim_backend`]): a code's segments, the `begin` block's first,
+//! each block's R-MIR run against its PISA-T run from the related machine,
+//! and the claim of each.
+
+use crate::backend_cert::BackendError;
+use crate::pisa;
+use crate::pisa_stack::Stack;
+use crate::pisa_word::{Val, Words};
+use crate::rmir_state::Side;
+use crate::rmir_word::Known;
+use crate::sim_backend::{Mode, Query};
+use crate::sim_call::{Cut, Made, Segment};
+use crate::sim_relation::Frame;
+use crate::smtlib::{Sort, and, app, lit, or};
+use recant_backend::regs::{link, stack};
+use recant_mir::ir::Link;
+use std::collections::BTreeMap;
+
+impl Query<'_> {
+    fn declare(&mut self, w: &mut Words, name: String, sort: Sort) -> String {
+        let n = w.s.declare(&name, sort);
+        self.inputs.push(n.clone());
+        n
+    }
+
+    /// Every segment of code `ci`, the `begin` block's first.
+    pub(crate) fn code(&mut self, w: &mut Words, ci: usize) -> Result<(), BackendError> {
+        let code = &self.rel.codes[ci];
+        let entry = match code.entry {
+            None => Frame {
+                sp: Val::C(0),
+                link: Val::C(0),
+                stack: None,
+            },
+            Some(_) => {
+                let base = self.declare(w, format!("c{ci}_base"), Sort::Bv(32));
+                let l = self.declare(w, format!("c{ci}_link"), Sort::Bv(32));
+                self.facts
+                    .push(app("bvule", &[&lit(32, u64::from(self.frame)), &base]));
+                self.facts
+                    .push(app("bvult", &[&base, &lit(32, self.img.mem as u64)]));
+                Frame {
+                    sp: Val::C(0),
+                    link: Val::T(l),
+                    stack: Some(Stack {
+                        reg: stack().bits(),
+                        base,
+                        frame: self.frame,
+                        words: BTreeMap::new(),
+                    }),
+                }
+            }
+        };
+        let blocks = match self.mode {
+            Mode::Inverse => &self.inverse[ci].proc.blocks,
+            _ => &code.proc.blocks,
+        };
+        let begin = blocks
+            .iter()
+            .position(|b| matches!(b.head, Link::Ends(_)))
+            .ok_or_else(|| BackendError::Mismatch(format!("{}: no begin block", code.proc.name)))?;
+        let mut body: Option<Frame> = None;
+        let others = (0..blocks.len()).filter(|k| *k != begin);
+        for k in [begin].into_iter().chain(others) {
+            let start = match (k == begin, &body) {
+                (true, _) => entry.clone(),
+                (false, Some(f)) => f.clone(),
+                // backward, every path from the code's end can stop first
+                // (an access with msize 0): no run reaches another block,
+                // so no other segment runs
+                (false, None) if self.mode == Mode::Inverse => {
+                    w.s.comment(&format!("c{ci}: no path from the end reaches a block"));
+                    break;
+                }
+                (false, None) => {
+                    return Err(BackendError::Mismatch(format!(
+                        "{}: no path from the entry reaches a block start",
+                        code.proc.name
+                    )));
+                }
+            };
+            self.segment(w, ci, k, (&start, &entry), &mut body)?;
+        }
+        Ok(())
+    }
+
+    /// The segment of block `k` of code `ci` from the frame `start` (the
+    /// code's entry frame is `entry`); the first segment sets the frame
+    /// `body` every block start keeps.
+    fn segment(
+        &mut self,
+        w: &mut Words,
+        ci: usize,
+        k: usize,
+        (start, entry): (&Frame, &Frame),
+        body: &mut Option<Frame>,
+    ) -> Result<(), BackendError> {
+        let on = (self.rel, self.inverse, self.spans);
+        let sides = crate::sim_inverse::sides(on, self.mode, ci, k);
+        let (p, blk) = (sides.proc, &sides.proc.blocks[k]);
+        let tag = format!("c{ci}_b{k}");
+        let words: Vec<String> = (0..blk.head.values().len())
+            .map(|i| self.declare(w, format!("{tag}_x{i}"), Sort::Bv(32)))
+            .collect();
+        // the R-MIR side
+        let mut cut = Cut {
+            tag: tag.clone(),
+            calls: Vec::new(),
+            inputs: Vec::new(),
+        };
+        let st = self
+            .msize
+            .map(|n| crate::sim_state::entry(self, w, &tag, n));
+        let ran = match &st {
+            None => self.blocks.run(w.s, &mut cut, &p.name, blk, &words),
+            Some(e) => {
+                let side = Side::machine(blk.head.values(), &e.parks, Some(e.mem.clone()));
+                self.blocks
+                    .run_in(w.s, &mut cut, &p.name, blk, &words, side)
+            }
+        }
+        .map_err(BackendError::Rmir)?;
+        self.inputs.append(&mut cut.inputs);
+        let state = st.as_ref().map(|_| (ran.parks.clone(), ran.mem.clone()));
+        let goes = match &st {
+            None => self.goes(w, p, &ran.calls, &ran.exit, ran.words)?,
+            // each body statement's code, where it has a span
+            Some(_) => self.goes_machine(w, p, &ran, &sides.own)?,
+        };
+        // the PISA-T side
+        let (cuts, at) = (&sides.cuts, sides.start);
+        let mut hook = Segment {
+            dir: sides.dir,
+            cuts,
+            end: sides.end,
+            callees: &self.callees,
+            sites: sides.sites,
+            calls: &cut.calls,
+            homes: &self.rel.homes,
+            frame: self.frame,
+            start: self.start,
+            mem: self.img.mem,
+            cond: self.cond,
+            msize: self.msize,
+            made: Made::default(),
+            spans: self.spans,
+            jumps: self.jumps,
+            links: self.links,
+            transfers: self.transfers,
+            landings: self.landings,
+            ends: &self.ends,
+            known: Known::default(),
+            fell_back: 0,
+            paths_run: 0,
+            links_run: 0,
+            transfers_run: 0,
+            exchs_run: 0,
+            taken: 0,
+            guarded: 0,
+        };
+        let mut m = self.rel.machine(at, &words, start);
+        if let Some(e) = &st {
+            crate::sim_state::put(&self.rel.homes, &mut m, &e.parks, &e.data);
+        }
+        let ends = pisa::run_hooked(
+            w,
+            self.img,
+            sides.dir,
+            vec![("true".to_string(), m)],
+            &mut hook,
+        )
+        .map_err(BackendError::Pisa)?;
+        let (made, known) = (hook.made, hook.known);
+        let fell = [
+            hook.fell_back,
+            hook.paths_run,
+            hook.links_run,
+            hook.transfers_run,
+            hook.exchs_run,
+            hook.taken,
+            hook.guarded,
+        ];
+        let fell = self.fell_back.get().with(&fell);
+        self.fell_back.set(fell);
+        if body.is_none() {
+            *body = ends
+                .cuts
+                .iter()
+                .find(|c| cuts.contains(&c.m.pc) && Some(c.m.pc) != sides.end)
+                .map(|c| Frame {
+                    sp: c.m.reg(stack().bits()),
+                    link: c.m.reg(link().bits()),
+                    stack: c.m.stack.clone(),
+                });
+        }
+        // the claims
+        let runs = self.premise(w, &tag, &goes, st.as_ref().map(|_| &ran.events));
+        let claims = match self.mode {
+            Mode::Forward | Mode::Inverse => {
+                self.forward(w, ci, (&ends, made), (goes, &state), (entry, body.as_ref()))?
+            }
+            Mode::Backward => {
+                let back = st
+                    .as_ref()
+                    .map(|e| (e.parks.clone(), Some(e.data.array.clone())));
+                self.backward(w, ci, k, (ends, made, known), (&words, start, &back))?
+            }
+        };
+        // a block start's frame: its stack words are in the memory
+        let begin = matches!(blk.head, Link::Ends(_));
+        let assumed = match begin {
+            true => "true".to_string(),
+            false => start.in_memory(self.img.mem),
+        };
+        self.claims.push(app("=>", &[&assumed, &and(&claims)]));
+        self.runs.push(and(&[assumed, or(&runs)]));
+        Ok(())
+    }
+}

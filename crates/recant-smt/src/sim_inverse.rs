@@ -10,8 +10,8 @@
 //!   the index after its body: from its body start (`_b{k}`), each
 //!   statement's step label plus its rule instances' words, and each
 //!   call's code end (`backend_link::call_ends`), the backend's own
-//!   records, as the relation's block starts are (no structural check:
-//!   every word runs here). Any cut is sound: each path that reaches one
+//!   records, as the relation's block starts are (the words form needs no
+//!   structural check). Any cut is sound: each path that reaches one
 //!   stops there, and the relation is checked on it. A backward segment from
 //!   block `k`'s body end undoes its body, its head's code and a
 //!   predecessor's tail's code, to that predecessor's body end: on the
@@ -52,10 +52,20 @@
 //!   trap stub's `EXCH`, `SParked` `TPark`, `SNull` `TNull`, `SHorizon`
 //!   `THorizon`, with the state before the inverse's stopping statement;
 //!   a body statement's stop is a stop in its own code (`[start, end)`).
-//! - **Every word runs by the encoding.** The effects, flow lemmas and
-//!   stretch lemmas of `backend-sim` and `backend-back-sim` rest on
-//!   R-STEP from a machine a forward run reached; a backward run from a
-//!   related machine is not one, so none is used here.
+//! - **Effects and lemmas from the related machine (#427).** Each
+//!   statement's span is undone as its effect and each branch pair's
+//!   path, call code stretch, call transfer and link `EXCH` as its lemma
+//!   says, by R-STEP from the start the hook makes of the end, under the
+//!   guard that the start meets the lemma's premise; where the guard is
+//!   false, the words run by the encoding ([`crate::sim_undo`] states the
+//!   argument). Such a form needs the structural check
+//!   ([`crate::sim_backend::backend_backward`]); its words form
+//!   ([`crate::sim_backend::backend_backward_words`], #418's) runs every
+//!   word by the encoding and needs none.
+//! - **Words alone (#427).** A program of words alone has a backward form
+//!   too (every flag live, no memory). Where a procedure's `begin` block
+//!   has no code, the inverse's end block starts at the code's start, and
+//!   its segment is empty (the hook cuts a fresh backward path there).
 
 use crate::backend_cert::BackendError;
 use crate::backend_struct::Span;
@@ -99,8 +109,17 @@ pub(crate) fn inverses(p: &Compiled, rel: &Relation) -> Result<Vec<Inverse>, Bac
             });
         }
         let end = code.entry.and_then(|_| code.begin_start());
-        let cuts: BTreeSet<u32> = starts.iter().copied().chain(end).collect();
-        if cuts.len() != starts.len() + usize::from(end.is_some()) {
+        // the end block (it mirrors the `begin` block) starts at the
+        // code's start where the `begin` block has no code (#427): its
+        // segment is empty
+        let empty =
+            |(i, s): (usize, &u32)| Some(*s) == end && matches!(proc.blocks[i].tail, Link::Ends(_));
+        let distinct: BTreeSet<u32> = starts.iter().copied().collect();
+        let empties = starts.iter().enumerate().filter(|x| empty(*x)).count();
+        let cuts: BTreeSet<u32> = distinct.iter().copied().chain(end).collect();
+        if distinct.len() != starts.len()
+            || cuts.len() + empties != starts.len() + usize::from(end.is_some())
+        {
             return Err(BackendError::Mismatch(format!(
                 "{}: two body ends share an index",
                 t.prefix()

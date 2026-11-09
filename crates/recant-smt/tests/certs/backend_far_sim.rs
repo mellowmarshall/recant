@@ -27,7 +27,7 @@ use recant_mir::wf::{self, Checked};
 use recant_smt::backend_cert::{backend as whole, backend_backward};
 use recant_smt::cert::Outcome;
 use recant_smt::sim_backend::{
-    backend, backend_back, backend_backward as sim_backward, backend_words,
+    backend, backend_back, backend_backward as sim_backward, backend_backward_words, backend_words,
 };
 
 /// `if a == 0 then b += 1 else c += 1 (n times) fi b == 1`.
@@ -77,9 +77,9 @@ fn a_long_arm_s_simulation_queries_grow_as_the_arm() {
 }
 
 /// A far entry and a far jump, with memory and park flags (`msize` 1) and
-/// of words alone (`msize` 0), prove both simulation forms; with `msize`
-/// 1, the backward form (#418) and the whole-run `backend` forward and
-/// backward too. The then arm's
+/// of words alone (`msize` 0), prove both simulation forms and the
+/// backward form (#418), with effects and lemmas and by its words (#427);
+/// with `msize` 1, the whole-run `backend` forward and backward too. The then arm's
 /// `ADDI r2, 1` made `ADDI r2, 2` (b is 2 at the join) is refuted by the
 /// simulation's words.
 #[test]
@@ -94,16 +94,20 @@ fn far_forms_run_through_the_simulation_forms() {
         for msize in [0, 1] {
             let p = far(c, msize, s, near);
             let what = format!("{name}, msize {msize}");
-            for cert in [backend(c, &p, &what), backend_back(c, &p, &what)] {
+            // the backward form with effects and lemmas and its words form,
+            // with memory and of words alone (#427)
+            let sim = [
+                backend(c, &p, &what),
+                backend_back(c, &p, &what),
+                sim_backward(c, &p, &what),
+                backend_backward_words(c, &p, &what),
+            ];
+            for cert in sim {
                 let cert = cert.expect("built");
                 assert_eq!(outcome(&cert), Outcome::Proved, "{}", cert.name);
             }
             if msize == 1 {
-                let all = [
-                    whole(c, &p, &what),
-                    backend_backward(c, &p, &what),
-                    sim_backward(c, &p, &what),
-                ];
+                let all = [whole(c, &p, &what), backend_backward(c, &p, &what)];
                 for cert in all {
                     let cert = cert.expect("built");
                     assert_eq!(outcome(&cert), Outcome::Proved, "{}", cert.name);

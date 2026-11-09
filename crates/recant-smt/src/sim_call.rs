@@ -83,6 +83,9 @@ pub(crate) struct Segment<'a> {
     pub(crate) dir: Dir,
     /// The indices where a path stops (outside calls).
     pub(crate) cuts: &'a BTreeSet<u32>,
+    /// A procedure's end (backward: after its entry `SWAPBR`), where a
+    /// backward path stops even before its first step.
+    pub(crate) end: Option<u32>,
     /// Each code by the index where a call enters it: after its entry
     /// `SWAPBR` (backward: its return `SWAPBR`).
     pub(crate) callees: &'a BTreeMap<u32, Callee>,
@@ -119,6 +122,11 @@ pub(crate) struct Segment<'a> {
     /// The call code's transfers, run as their lemmas say
     /// ([`crate::sim_transfer`]; empty: every word runs).
     pub(crate) transfers: &'a crate::sim_transfer::Transfers,
+    /// Backward (the backward form), the branch pairs' paths by their end,
+    /// and the spans by their end ([`crate::sim_undo`]; empty: every word
+    /// runs).
+    pub(crate) landings: &'a crate::sim_jumps::Landings,
+    pub(crate) ends: &'a BTreeMap<u32, (u32, &'a Span)>,
     /// The updates its spans defined, so that the backward run of the
     /// segment ([`crate::sim_back`]) folds them back.
     pub(crate) known: Known,
@@ -136,6 +144,11 @@ pub(crate) struct Segment<'a> {
     /// The link `EXCH`s reached, BR 0, not run as their lemma says: their
     /// words ran (#418).
     pub(crate) exchs_run: usize,
+    /// Backward (the backward form): the ends taken as their lemma or
+    /// effect says from every machine, and those taken under a guard,
+    /// whose other case ran by the encoding (#427).
+    pub(crate) taken: usize,
+    pub(crate) guarded: usize,
 }
 
 /// What a [`Segment`] hook made of the calls it replaced.
@@ -181,6 +194,14 @@ impl Hook for Segment<'_> {
         if m.calls.is_empty() {
             if !fresh && self.cuts.contains(&pc) {
                 return Ok(At::Cut);
+            }
+            if self.dir == Dir::Backward {
+                // the end block's empty segment ([`crate::sim_inverse`]): it
+                // starts at the code's start
+                if Some(pc) == self.end {
+                    return Ok(At::Cut);
+                }
+                return Ok(self.undone(w, m, pc).map_or(At::Step, At::Replace));
             }
             if let Some(r) = self.transfer(m) {
                 return Ok(At::Replace(r));
@@ -230,6 +251,11 @@ impl Hook for Segment<'_> {
             return Ok(At::Step);
         }
         if let Some(r) = self.transfer(m) {
+            return Ok(At::Replace(r));
+        }
+        if self.dir == Dir::Backward
+            && let Some(r) = self.undone(w, m, pc)
+        {
             return Ok(At::Replace(r));
         }
         match self.callees.get(&pc) {

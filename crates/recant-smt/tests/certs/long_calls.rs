@@ -168,6 +168,19 @@ fn long_call_and_real_far_certificates_are_proved() {
     assert_eq!(prove_all("long-calls", &certs, &|_, _| String::new()), 2);
 }
 
+/// The long calls' backward form (#427: words alone, its spans undone as
+/// effects from every machine): 10 MB of query, 244,280 rlimit, 0.3 GB
+/// alone. Opt-in (the solver suite skips `opt_in_`), as it raised the
+/// suite's peak on MSIGaming.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn opt_in_the_long_calls_prove_the_backward_form() {
+    let (m, c) = long_calls();
+    let checked = wf::check(&m).expect("checked");
+    let cert = sim_backend::backend_backward(&checked, &c, "long calls").expect("backward");
+    assert_eq!(prove_all("long-calls", &[cert], &|_, _| String::new()), 1);
+}
+
 /// The long call of `c` named `name`, as its placed instance.
 fn placed(m: &Module, c: &Compiled, name: &str) -> Placed {
     let r = check(&wf::check(m).expect("checked"), c).unwrap_or_else(|e| panic!("{e}"));

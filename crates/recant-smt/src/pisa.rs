@@ -413,8 +413,8 @@ pub fn run_hooked(
         let mut here = p.m;
         here.pc = at;
         let back = |m: Mach| Mach { pc: before, ..m };
-        match hook.at(w, &guard, &here, fresh)? {
-            At::Step => {}
+        let guard = match hook.at(w, &guard, &here, fresh)? {
+            At::Step => guard,
             At::Cut => {
                 ends.cuts.push(Stop {
                     guard,
@@ -428,6 +428,8 @@ pub fn run_hooked(
                 continue;
             }
             At::Replace(outcomes) => {
+                // the case that runs by the encoding, if any (below)
+                let mut words = None;
                 for (c, r) in outcomes {
                     let Some(guard) = within(w, &guard, c) else {
                         continue;
@@ -444,11 +446,21 @@ pub fn run_hooked(
                         ),
                         Replaced::Note(n) => ends.notes.push((guard, n)),
                         Replaced::Stop(why, m) => ends.stopped(img, dir, guard, why, m)?,
+                        Replaced::Words if words.is_none() => words = Some(guard),
+                        Replaced::Words => {
+                            return Err(PisaError::Unsupported {
+                                at,
+                                what: "a replaced step with two cases by the encoding".to_string(),
+                            });
+                        }
                     }
                 }
-                continue;
+                match words {
+                    Some(g) => g,
+                    None => continue,
+                }
             }
-        }
+        };
         let stops = &mut ends.stops;
         let Some(word) = img.prog.get(at as usize) else {
             stops.push(Stop {

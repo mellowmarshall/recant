@@ -139,7 +139,7 @@ fn tier2_long_calls_and_a_real_far_jump_run_and_match() {
 }
 
 /// Every flow and link lemma of both programs, and the long calls'
-/// backend-sim and backend-back certificates, proved. The real program's
+/// backend-sim, backend-back-sim and backward form certificates, proved. The real program's
 /// simulation certificates are not: its 3000 rounds of `ADD`, `XOR` and
 /// `ROTL` on the same four words are one straight-line block whose terms
 /// Z3 does not decide (undecided at the attempt limit), as for any
@@ -161,11 +161,14 @@ fn long_call_and_real_far_certificates_are_proved() {
     assert_eq!(prove_all("long-calls", &lemmas, &|_, _| String::new()), 12);
     let (m, c) = &progs[0];
     let checked = wf::check(m).expect("checked");
+    // and the backward form (#427: words alone, its spans undone as
+    // effects from every machine)
     let certs = [
         sim_backend::backend(&checked, c, "long calls").expect("backend-sim"),
         sim_backend::backend_back(&checked, c, "long calls").expect("backend-back"),
+        sim_backend::backend_backward(&checked, c, "long calls").expect("backward"),
     ];
-    assert_eq!(prove_all("long-calls", &certs, &|_, _| String::new()), 2);
+    assert_eq!(prove_all("long-calls", &certs, &|_, _| String::new()), 3);
 }
 
 /// The long call of `c` named `name`, as its placed instance.

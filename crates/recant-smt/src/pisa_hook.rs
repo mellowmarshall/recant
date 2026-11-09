@@ -29,6 +29,10 @@ pub enum Replaced {
     /// The path stops as a step would: why, and the machine before the
     /// stopping step (forward, its PC at the stopping instruction).
     Stop(Why, Mach),
+    /// The step runs by the encoding, from the machine the hook was given
+    /// (the backward form's case that no lemma covers, #427). At most one
+    /// outcome of a step is this.
+    Words,
 }
 
 /// A view of each path before each step: cut points and call summaries

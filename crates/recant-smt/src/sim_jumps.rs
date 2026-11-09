@@ -226,6 +226,18 @@ pub(crate) fn undone(landings: &Landings, pc: u32, m: &Mach) -> Option<Vec<(Cond
     Some(out.collect())
 }
 
+/// Do the cases of the paths of `landings` that end where `m` is (its own
+/// PC `pc`) cover every machine (one `Any`, or both `NonZero` and
+/// `Zero`)? The backward form runs the words where they do not
+/// ([`crate::sim_undo`]).
+pub(crate) fn covers(landings: &Landings, pc: u32, m: &Mach) -> bool {
+    let Some((_, paths)) = landings.get(&(pc, m.br)) else {
+        return false;
+    };
+    let has = |x: When| paths.iter().any(|(w, _)| *w == x);
+    has(When::Any) || (has(When::NonZero) && has(When::Zero))
+}
+
 #[cfg(test)]
 #[path = "sim_jumps_guards.rs"]
 mod guards;

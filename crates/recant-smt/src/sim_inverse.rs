@@ -99,8 +99,17 @@ pub(crate) fn inverses(p: &Compiled, rel: &Relation) -> Result<Vec<Inverse>, Bac
             });
         }
         let end = code.entry.and_then(|_| code.begin_start());
-        let cuts: BTreeSet<u32> = starts.iter().copied().chain(end).collect();
-        if cuts.len() != starts.len() + usize::from(end.is_some()) {
+        // the end block (it mirrors the `begin` block) starts at the
+        // code's start where the `begin` block has no code (#427): its
+        // segment is empty
+        let empty =
+            |(i, s): (usize, &u32)| Some(*s) == end && matches!(proc.blocks[i].tail, Link::Ends(_));
+        let distinct: BTreeSet<u32> = starts.iter().copied().collect();
+        let empties = starts.iter().enumerate().filter(|x| empty(*x)).count();
+        let cuts: BTreeSet<u32> = distinct.iter().copied().chain(end).collect();
+        if distinct.len() != starts.len()
+            || cuts.len() + empties != starts.len() + usize::from(end.is_some())
+        {
             return Err(BackendError::Mismatch(format!(
                 "{}: two body ends share an index",
                 t.prefix()

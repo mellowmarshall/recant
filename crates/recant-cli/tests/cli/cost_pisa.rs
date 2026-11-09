@@ -19,6 +19,7 @@
 //! the R-MIR one.
 
 use crate::cost::{FIXTURES, root, seeds};
+use crate::cost_loops::fixture;
 use recant_backend::worst::{self, Worst};
 use recant_backend::{Compiled, Target, compile_mem};
 use recant_cli::energy_programs::{Costed, LIFTED, examples, functions, ir, native};
@@ -365,14 +366,14 @@ fn tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program() {
 /// + H)` (`M` main's own code), so with `M + H` below `A − 1 = 2^32 − 1`
 /// its quotient by `A − 1` is `T` and its rest `M + H`. A run from `k =
 /// j` makes at most `j + 1` activations, so it is within `j · T + (M +
-/// H)`, forward, backward and stopped. A finished forward run of
-/// base_heavy or tail_after (the self call's path, or the base case, is
-/// the whole code of each activation) meets it in retired instructions,
-/// with its `HALT`.
+/// H)`, forward, backward and stopped (34 runs on 6 programs). base_heavy
+/// meets it exactly in adder and logic instructions and memory accesses
+/// at every `j`, both ways (122 adds from `k = 9`), which pins `T` and `M
+/// + H` of those kinds.
 #[test]
 fn pisa_recursion_runs_are_within_the_chain_form() {
     let a1 = (1u64 << 32) - 1;
-    let (mut runs, mut met) = (0, Vec::new());
+    let (mut runs, mut met) = (0, 0);
     for (name, starts) in [
         ("base_heavy", &[[0, 0, 0], [3, 0, 0], [9, 0, 0]][..]),
         ("arm_heavy", &[[3, 0, 0], [3, 0, 1], [9, 0, 0]][..]),
@@ -386,7 +387,10 @@ fn pisa_recursion_runs_are_within_the_chain_form() {
         let n = c.module.vars.len();
         for start in starts {
             let j = u64::from(start[0]);
-            for (dir, rdir) in [(Dir::Forward, RDir::Forward), (Dir::Backward, RDir::Backward)] {
+            for (dir, rdir) in [
+                (Dir::Forward, RDir::Forward),
+                (Dir::Backward, RDir::Backward),
+            ] {
                 let w = p.dirs[usize::from(rdir == RDir::Backward)]
                     .clone()
                     .expect("bounded");
@@ -394,21 +398,17 @@ fn pisa_recursion_runs_are_within_the_chain_form() {
                     assert!(w[k] % a1 < 1 << 31, "{name}: {w:?}");
                     j * (w[k] / a1) + w[k] % a1
                 });
-                let (got, out) = p.core(p.p.load(&start[..n], dir));
-                assert!(
-                    (0..KINDS).all(|k| got[k] <= bound[k]),
-                    "{name} from {start:?} {dir:?}: {got:?} over {bound:?}"
-                );
-                runs += 1;
-                let halt = u64::from(out.trap() == Some(Trap::THalt) && dir == Dir::Forward);
-                if got[7] + halt == bound[7] {
-                    met.push((name, j, got[7] + halt));
+                let got = p.core(p.p.load(&start[..n], dir)).0;
+                let at = format!("{name} from {start:?} {dir:?}: {got:?}, bound {bound:?}");
+                assert!((0..KINDS).all(|k| got[k] <= bound[k]), "{at}");
+                if name == "base_heavy" {
+                    assert!([0, 1, 6].iter().all(|k| got[*k] == bound[*k]), "{at}");
+                    met += 1;
                 }
+                runs += 1;
             }
         }
     }
-    eprintln!("{runs} runs within the chain form; met in retired instructions: {met:?}");
-    for name in ["base_heavy", "tail_after"] {
-        assert!(met.iter().any(|m| m.0 == name && m.1 == 9), "{name}: {met:?}");
-    }
+    eprintln!("{runs} runs within the chain form, {met} meet it");
+    assert_eq!((runs, met), (34, 6));
 }

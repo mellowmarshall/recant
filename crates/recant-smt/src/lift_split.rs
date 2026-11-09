@@ -21,6 +21,11 @@
 //! label count) is refused. A wrong map could only make the mirror
 //! certificate fail.
 //!
+//! **The copies** are `out ^= r` (an update), or `out ^= m[s + i]` (an
+//! MXOR at a literal address) out of a written array's shadow (#423): the
+//! MXOR reads the memory and changes no word of it, so the uncompute half
+//! runs on the memory the compute half left either way.
+//!
 //! **Out is the copy's alone.** No other instruction, expression or
 //! condition of `main` reads or writes the word of `out`, so neither half
 //! depends on it (checked here, on the R-MIR). A link passes one value per
@@ -30,7 +35,7 @@
 //! word from one variable to another (`out`'s into an ancilla) without an
 //! instruction.
 
-use recant_mir::ir::{Block, Expr, Instr, Label, Link, Proc, Value};
+use recant_mir::ir::{Block, Expr, Instr, Label, Link, MemOp, Proc, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -124,21 +129,38 @@ pub fn split(main: &Proc, outputs: &[usize]) -> Result<Halves, String> {
             })
             .collect();
         for (i, ins) in b.body.iter().enumerate() {
-            let touches = match ins {
-                Instr::Update { src, e, .. } if outs.contains(src) && !reads(e, &outs) => {
-                    let var = current(b, i).iter().position(|v| v == src);
-                    if copies.iter().any(|(_, _, x)| *x == var) {
-                        return Err("an output is changed twice".to_string());
-                    }
-                    copies.push((k, i, var));
-                    false
+            let copy = match ins {
+                Instr::Update { src, e, .. } => Some((src, e)),
+                // a copy out of a written array's shadow (#423): `out ^=
+                // m[s + i]` at a literal address, which reads the memory and
+                // changes no word of it
+                Instr::Mem {
+                    op: MemOp::Xor,
+                    src,
+                    addr: addr @ Expr::Lit(_),
+                    ..
+                } => Some((src, addr)),
+                _ => None,
+            };
+            if let Some((src, e)) = copy
+                && outs.contains(src)
+                && !reads(e, &outs)
+            {
+                let var = current(b, i).iter().position(|v| v == src);
+                if copies.iter().any(|(_, _, x)| *x == var) {
+                    return Err("an output is changed twice".to_string());
                 }
+                copies.push((k, i, var));
+                continue;
+            }
+            let touches = match ins {
                 Instr::Update { src, e, .. } => outs.contains(src) || reads(e, &outs),
                 Instr::Swap { src, .. } => outs.contains(&src.0) || outs.contains(&src.1),
                 // a run-time load (#368): `dst = src ^ m[addr]`, or an
-                // exchange; it touches an output only through `src` or
-                // `addr` (the memory holds no output's word: no other
-                // instruction puts one there)
+                // exchange (a store's, #387, or the fill); it touches an
+                // output only through `src` or `addr` (the memory holds no
+                // output's word: only an exchange from an output, refused
+                // here, could put one there)
                 Instr::Mem { src, addr, .. } => outs.contains(src) || reads(addr, &outs),
                 Instr::Call { .. } | Instr::Flag { .. } => true,
             };
@@ -301,4 +323,103 @@ fn mirror_labels(c: &Proc, u: &Proc) -> Result<HashMap<Label, Label>, String> {
         true => Ok(map),
         false => Err("a block of the compute half has no mirror".to_string()),
     }
+}
+
+/// The halves' mirror with each pair of mirrored blocks cut into pieces
+/// after each exchange at a run-time address (#423): the compute half
+/// without the copy ([`Halves::undone`]) and the uncompute half, and the
+/// label map with the new labels. A block of `n` instructions is cut after
+/// instruction `p`, its mirror after instruction `n - p`, each cut a jump
+/// to a new label that passes every variable's current value in its own
+/// place; a pair of blocks of different lengths is not cut. A jump changes
+/// no word, flag or memory, so a run of the cut procedure is a run of the
+/// procedure, and each piece of the uncompute half that undoes its mirror
+/// gives, piece after piece, the block's undoing. A wrong cut can only
+/// make the mirror certificate fail. Each piece then holds at most one
+/// store, so the solver meets the aliasing of one store at a time, not
+/// of all of them at once. `None` when there is no uncompute half.
+pub fn pieces(h: &Halves) -> Option<(Proc, Proc, HashMap<Label, Label>)> {
+    let (c, u) = (&h.undone, h.uncompute.as_ref()?);
+    let mut labels = h.labels.clone();
+    let mut next = std::iter::once(c)
+        .chain([u])
+        .flat_map(|p| &p.blocks)
+        .flat_map(|b| b.head.labels().iter().chain(b.tail.labels()))
+        .map(|l| l.0 + 1)
+        .max()
+        .unwrap_or(0);
+    let mut cs: Vec<Arc<Block>> = Vec::new();
+    // each cut block of the uncompute half, by its index, and its pieces
+    let mut cut_us: HashMap<usize, Vec<Arc<Block>>> = HashMap::new();
+    for x in &c.blocks {
+        let y = u.blocks.iter().position(|b| match &x.head {
+            Link::Ends(_) => matches!(b.tail, Link::Ends(_)),
+            head => {
+                let want: Option<Vec<Label>> = head
+                    .labels()
+                    .iter()
+                    .map(|l| h.labels.get(l).copied())
+                    .collect();
+                want.is_some_and(|w| b.tail.labels() == w.as_slice())
+            }
+        });
+        let n = x.body.len();
+        let at: Vec<usize> = (1..n)
+            .filter(|p| {
+                matches!(&x.body[p - 1], Instr::Mem { op: MemOp::Exch, addr, .. } if !matches!(addr, Expr::Lit(_)))
+            })
+            .collect();
+        let Some(y) =
+            y.filter(|y| u.blocks[*y].body.len() == n && !at.is_empty() && !cut_us.contains_key(y))
+        else {
+            cs.push(Arc::clone(x));
+            continue;
+        };
+        let mut lx = Vec::new();
+        let mut ly = Vec::new();
+        for _ in &at {
+            lx.push(Label(next));
+            ly.push(Label(next + 1));
+            labels.insert(Label(next), Label(next + 1));
+            next += 2;
+        }
+        cs.extend(cut(x, &at, &lx));
+        let yat: Vec<usize> = at.iter().rev().map(|p| n - p).collect();
+        let ly: Vec<Label> = ly.into_iter().rev().collect();
+        cut_us.insert(y, cut(&u.blocks[y], &yat, &ly));
+    }
+    let mut us = Vec::new();
+    for (k, b) in u.blocks.iter().enumerate() {
+        match cut_us.remove(&k) {
+            Some(ps) => us.extend(ps),
+            None => us.push(Arc::clone(b)),
+        }
+    }
+    let proc = |p: &Proc, blocks| Proc {
+        name: p.name.clone(),
+        blocks,
+    };
+    Some((proc(c, cs), proc(u, us), labels))
+}
+
+/// Block `b` cut after each instruction of `at` (increasing), each cut a
+/// jump to its label of `ls`.
+fn cut(b: &Block, at: &[usize], ls: &[Label]) -> Vec<Arc<Block>> {
+    let mut out = Vec::new();
+    let mut from = (0, b.head.clone());
+    for (p, l) in at.iter().zip(ls) {
+        let link = Link::Jump(*l, current(b, *p));
+        out.push(Arc::new(Block {
+            head: from.1,
+            body: b.body[from.0..*p].to_vec(),
+            tail: link.clone(),
+        }));
+        from = (*p, link);
+    }
+    out.push(Arc::new(Block {
+        head: from.1,
+        body: b.body[from.0..].to_vec(),
+        tail: b.tail.clone(),
+    }));
+    out
 }

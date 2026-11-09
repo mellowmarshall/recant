@@ -98,10 +98,10 @@ pub fn mark() -> Result<Certificate, String> {
     claims.push(or(&into
         .arrivals
         .iter()
-        .filter(|(l, _, _)| Some(*l) == entry)
-        .map(|(_, g, _)| g.clone())
+        .filter(|(l, ..)| Some(*l) == entry)
+        .map(|(_, g, ..)| g.clone())
         .collect::<Vec<_>>()));
-    for (l, g, ws) in &into.arrivals {
+    for (l, g, ws, _) in &into.arrivals {
         let ok = if Some(*l) == entry {
             same(ws, 0)
         } else {
@@ -109,9 +109,9 @@ pub fn mark() -> Result<Certificate, String> {
         };
         claims.push(or(&[not(g), ok]));
     }
-    claims.extend(into.end.iter().map(|(g, _)| not(g)));
-    claims.extend(from.arrivals.iter().map(|(_, g, _)| not(g)));
-    let Some((g, ws)) = &from.end else {
+    claims.extend(into.end.iter().map(|(g, ..)| not(g)));
+    claims.extend(from.arrivals.iter().map(|(_, g, ..)| not(g)));
+    let Some((g, ws, _)) = &from.end else {
         return Err("the mark has no end".into());
     };
     claims.push(g.clone());

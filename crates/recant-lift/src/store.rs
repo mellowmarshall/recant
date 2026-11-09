@@ -39,9 +39,10 @@
 //! In a loop that runs in place, its history would need a region indexed
 //! by the loop's counter. An unrolled loop would lift (a fresh history
 //! word per iteration), but the lifted program keeps the unrolled loop's
-//! R-MIR loop, which the whole-run `lift` certificate does not encode, and
-//! `lift-sim` takes no store yet: so only the structural check could
-//! cover it, which no test has shown yet (#51). A loop with no store in a
+//! R-MIR loop, which the whole-run `lift` certificate does not encode; the
+//! structural check and `lift-sim` (#423) would need a history region
+//! indexed by the counter, which no test has shown yet (#51). A loop with
+//! no store in a
 //! function that stores elsewhere lifts: the fill and each store mark
 //! their variable as holding no LLVM value, so a loop's relation never
 //! states one there (`crate::relation`, #403).
@@ -50,7 +51,8 @@
 //! whole-run `lift` certificate proves the program, its shadow and
 //! history words included; the structural check matches the fill, each
 //! store and the copies to their templates (recant-smt `lift_store`, #403);
-//! `lift-mem` checks the layout with the shadows.
+//! `lift-sim` relates the memories at each cut (recant-smt `sim_lift_mem`,
+//! #423); `lift-mem` checks the layout with the shadows.
 
 use crate::error::Error;
 use crate::memory::{Array, Memory};

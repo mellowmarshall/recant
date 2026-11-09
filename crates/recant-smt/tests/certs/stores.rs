@@ -5,9 +5,8 @@
 //! `tests/stores.rs`), each certified by the whole-program `lift`
 //! certificate (stores read as SMT `store`, every index bound proven by
 //! its `oob` claim) and by `lift-mem` (the shadows in the layout). The
-//! structural check takes each store as its template (`stores_struct`);
-//! `lift-sim` refuses a run-time store by name: it has no memory relation
-//! at a cut yet. The near
+//! structural check takes each store as its template (`stores_struct`),
+//! and `lift-sim` relates the memories at each cut (`stores_sim`). The near
 //! misses: each store rule refused by name; a store past its array whose
 //! effect no result shows, refuted by `oob` alone; and lifted programs
 //! changed (a store one word off, an exchange made an MXOR, the shadow
@@ -21,7 +20,7 @@ use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func, Kind};
-use recant_smt::{lift_mem, lift_struct, sim_lift};
+use recant_smt::{lift_mem, lift_struct};
 use recant_syntax::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
 
 pub(crate) const KERNEL: &str = "arrays::huffman::count_lengths";
@@ -64,8 +63,8 @@ pub(crate) fn structural(f: &Func, l: &Lifted, what: &str) -> [usize; 4] {
 
 /// The checker reads the kernel and the store forms: each written array's
 /// words are parameters and results, its shadow after the arrays; the
-/// structural check and `lift-sim` refuse a run-time store by name, and
-/// `lift-mem`'s layout rule refuses a shadow the lifter put elsewhere.
+/// structural check takes each store, and `lift-mem`'s layout rule
+/// refuses a shadow the lifter put elsewhere.
 #[test]
 fn the_checker_reads_run_time_stores() {
     let (f, l) = both_in(arrays_ir(), KERNEL);
@@ -77,8 +76,11 @@ fn the_checker_reads_run_time_stores() {
     assert_eq!(f.rets, [16; 16]);
     assert_eq!(f.params.len(), 32);
     assert_eq!(structural(&f, &l, KERNEL), [1, 1, 1, 1]);
-    let e = sim_lift::lift(&f, &l, KERNEL).expect_err("refused");
-    assert!(e.to_string().contains("a store at a run-time index"), "{e}");
+    // `lift` checks each goal alone (#423), after the premises: the run
+    // ends, no bound passed, no panic, not `oob`, the memory, and each
+    // variable (16 result words, every other one as it started)
+    let checks = lift(&f, &l, KERNEL).query.matches("(check-sat)").count();
+    assert_eq!(checks, 6 + l.module.vars.len(), "{checks}");
     let mut moved = l.clone();
     moved.memory.as_mut().expect("memory").memory.arrays[1].shadow = Some(33);
     let e = lift_mem::wrapper(&f, &moved, KERNEL).expect_err("refused");
@@ -130,7 +132,9 @@ fn near_misses_of_the_store_rules_are_refused_by_the_checker() {
 }
 
 /// Needs Z3 (scripts/smt/setup.sh): the kernel and every store form are
-/// certified by `lift` and `lift-mem`.
+/// certified by `lift` and `lift-mem`. The kernel's `lift`, one check per
+/// goal (#423), stays below half the attempt limit (it proved at
+/// 87,200,751 as one check, at 39,493,017 per goal); kept answers spend 0.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn store_kernels_are_certified() {
@@ -160,6 +164,7 @@ fn store_kernels_are_certified() {
                 c.claim,
                 v.outcome
             );
+            assert!(v.rlimit < 50_000_000, "{name} {:?}: {}", c.claim, v.rlimit);
         }
     }
 }

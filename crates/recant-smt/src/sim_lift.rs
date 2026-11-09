@@ -41,7 +41,10 @@
 //! state: a segment may not stop at all, so no address reaches `msize`),
 //! under its tables' and narrow arrays' premises; each segment claims that
 //! no LLVM run reaches a run-time load out of its array (`oob`), and the
-//! lifted program may exchange no word with the memory ([`data_memory`]).
+//! lifted program may exchange no word with the memory. With a run-time
+//! store (#423), the memory is part of the relation at each cut instead
+//! ([`crate::sim_lift_mem`]): one free memory at each loop's top, and at
+//! each arrival there the claim that the R-MIR memory is the reading's.
 //!
 //! **Preconditions**, each a named assertion: the LLVM function's
 //! (`pre_*branch_*`, `pre_*assume_*`, `pre_*divide_*`, parameters in their
@@ -57,13 +60,13 @@ use crate::lift_split::{split, whole};
 use crate::llvm_bv::{V, value, within};
 use crate::llvm_ir::Func;
 use crate::llvm_walk::walk;
-use crate::machine::Mem;
 use crate::rmir_segment;
 use crate::sim_invert::{Mirror, mirrored};
+use crate::sim_lift_mem::{Data, LOADS_CLAIM, STORES_CLAIM};
 use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or, zext};
 use recant_lift::relation::{Header, Holds};
 use recant_lift::{Contract, Lifted};
-use recant_mir::ir::{BinOp, Expr, Instr, Label, Link, MemOp, Proc};
+use recant_mir::ir::{BinOp, Expr, Label, Link, Proc};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The claim of [`lift`].
@@ -81,10 +84,10 @@ macro_rules! lift_sim_claim {
 /// checked alone ([`crate::cert`]'s `each_check`).
 pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> {
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
-    if f.memory.as_ref().is_some_and(|m| m.written()) {
-        // no memory relation at a cut yet (#51)
+    if f.memory.as_ref().is_some_and(|m| m.written()) && l.contract == Contract::Consume {
+        // with no uncompute half, nothing gives the memory back
         return Err(refused(
-            "a store at a run-time index: no memory relation at a cut yet (#51)".into(),
+            "a store at a run-time index under the consuming contract".into(),
         ));
     }
     // the loops the lifter states it unrolled, unrolled by the checker
@@ -106,7 +109,8 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
     // part of the query text, so every other query stays as it was
     let indexed = f.memory.as_ref().filter(|m| m.indexed);
     let memory = match indexed {
-        Some(_) => MEMORY_CLAIM,
+        Some(m) if m.written() => STORES_CLAIM,
+        Some(_) => LOADS_CLAIM,
         None => "",
     };
     s.comment(&format!(
@@ -114,7 +118,7 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
         lift_sim_claim!()
     ));
     let mem = match indexed {
-        Some(m) => Some(data_memory(&mut s, f, l, m.msize).map_err(refused)?),
+        Some(m) => Some(crate::sim_lift_mem::data(&mut s, f, l, m.msize).map_err(refused)?),
         None => None,
     };
     let mut q = Query {
@@ -126,8 +130,8 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
         heads: BTreeSet::new(),
         bounded: false,
         inputs: Vec::new(),
-        pre: mem.as_ref().map(|(_, pre)| pre.clone()).unwrap_or_default(),
-        mem: mem.map(|(m, _)| m),
+        pre: mem.as_ref().map(|d| d.pre.clone()).unwrap_or_default(),
+        mem,
         runs: Vec::new(),
         claims: Vec::new(),
     };
@@ -169,11 +173,21 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
     for j in 0..q.tops.len() {
         q.segment(&mut s, Some(j))?;
     }
+    // with a run-time store, each block pair cut after each store
+    // (`crate::lift_split::pieces`); no other query changes
+    let cut = match q.mem.as_ref().is_some_and(Data::written) {
+        true => crate::lift_split::pieces(&halves),
+        false => None,
+    };
     if let Some(inverse) = &halves.uncompute {
+        let (forward, inverse, labels) = match &cut {
+            Some((c, u, ls)) => (c, u, ls.clone()),
+            None => (&halves.undone, inverse, halves.labels.clone()),
+        };
         let mirror = Mirror {
-            forward: &halves.undone,
+            forward,
             inverse,
-            labels: halves.labels.clone(),
+            labels,
             machine: q.mem.is_some(),
         };
         let m = mirrored(&mut s, &mirror, "m").map_err(|e| refused(e.to_string()))?;
@@ -194,48 +208,6 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
         inputs: q.inputs,
         refine: None,
     })
-}
-
-/// The claim's added part for a function with a run-time load
-/// ([`data_memory`]).
-const MEMORY_CLAIM: &str = " With a run-time load, every segment and block reads one data memory, any memory whose constant tables hold their words (the pre_table_ premises): an R-MIR segment does not stop at all (no SMem: every address below msize), the lifted program exchanges no word with it (so it holds the same memory at every cut), and no LLVM run reaches a run-time load whose index is poison or not below its array's length (not oob).";
-
-/// The data memory of `f`, which has a run-time load (#368): the R-MIR
-/// runs read [`crate::llvm_mem::DATA`] of the checker's `msize`, as the
-/// LLVM runs do, and its tables' premises. The lifted program must
-/// exchange no word with it (no `EXCH`, else refused): its MXORs change
-/// no word, so every cut has the memory the run started with, the one
-/// memory the next segment starts from, and each block of the uncompute
-/// half gives it back (`crate::sim_invert`'s machine mode).
-fn data_memory(
-    s: &mut Script,
-    f: &Func,
-    l: &Lifted,
-    msize: u32,
-) -> Result<(Mem, Vec<(String, String)>), String> {
-    let m = &l.module;
-    let exch = std::iter::once(&m.main)
-        .chain(&m.procs)
-        .flat_map(|p| &p.blocks)
-        .flat_map(|b| &b.body)
-        .any(|i| {
-            matches!(
-                i,
-                Instr::Mem {
-                    op: MemOp::Exch,
-                    ..
-                }
-            )
-        });
-    if exch {
-        return Err("the lifted program exchanges a word with the data memory (EXCH): a segment could leave another memory than the one the next starts from".into());
-    }
-    let pre = crate::llvm_mem::declare(s, f).ok_or("no run-time load")?;
-    let mem = Mem {
-        array: crate::llvm_mem::DATA.to_string(),
-        size: lit(32, u64::from(msize)),
-    };
-    Ok((mem, pre))
 }
 
 /// The block of `c` that is the top of the loop of `h`: its head is a loop
@@ -275,9 +247,9 @@ struct Query<'q> {
     bounded: bool,
     inputs: Vec<String>,
     pre: Vec<(String, String)>,
-    /// The data memory of a function with a run-time load
-    /// ([`data_memory`]).
-    mem: Option<Mem>,
+    /// The data memory of a function with a run-time load or store
+    /// ([`crate::sim_lift_mem`]).
+    mem: Option<Data>,
     runs: Vec<String>,
     claims: Vec<String>,
 }
@@ -433,17 +405,29 @@ impl Query<'_> {
                 (block, at, first, words)
             }
         };
+        // the memory both runs start from: at the begin, R-MIR's is the
+        // data memory and the reading's its own initial one; at a loop's
+        // top, with a run-time store, one free memory (`Data::top`)
+        let (rmem, lmem) = match (&self.mem, top) {
+            (Some(d), Some(_)) => {
+                let (r, m, below) = d.top(s, &tag, &mut self.inputs);
+                assumed.extend(below);
+                (Some(r), m)
+            }
+            (Some(d), None) => (Some(d.mem.clone()), None),
+            (None, _) => (None, None),
+        };
         let seg = rmir_segment::segment(
             s,
             &self.l.module,
             self.compute,
             (start, &first),
-            (&words, self.mem.as_ref()),
+            (&words, rmem.as_ref()),
             &self.cuts,
         )
         .map_err(|e| refused(e.to_string()))?;
-        let llvm =
-            walk(s, self.f, &tag, (block, env), &self.heads).map_err(|e| refused(e.to_string()))?;
+        let llvm = walk(s, self.f, &tag, (block, env, lmem), &self.heads)
+            .map_err(|e| refused(e.to_string()))?;
         self.pre.extend(llvm.pre);
         // no run goes past a loop unrolling the lifter states: by the one
         // claim on the whole function (then the R-MIR run may stop only
@@ -459,7 +443,7 @@ impl Query<'_> {
         if self.mem.is_some() {
             claims.push(not(&or(&llvm.oob)));
         }
-        for (label, g, ws) in &seg.arrivals {
+        for (label, g, ws, rm) in &seg.arrivals {
             let Some((at, block, h)) = self
                 .tops
                 .iter()
@@ -495,9 +479,17 @@ impl Query<'_> {
                     "=>",
                     &[&both, &related(h, ws, &a.env, count.as_deref())],
                 ));
+                // the memory there is one the loop's segment starts from
+                if let Some(m) = self
+                    .mem
+                    .as_ref()
+                    .and_then(|d| d.related(rm.as_deref(), a.mem.as_ref()))
+                {
+                    claims.push(app("=>", &[&both, &m]));
+                }
             }
         }
-        if let Some((g, ws)) = &seg.end {
+        if let Some((g, ws, _)) = &seg.end {
             let rets: Vec<String> = llvm.rets.iter().map(|(r, _, _)| r.clone()).collect();
             claims.push(app("=>", &[g, &or(&rets)]));
             // one claim per edge into the returning block: each is one way

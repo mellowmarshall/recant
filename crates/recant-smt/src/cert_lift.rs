@@ -26,6 +26,14 @@
 //! array's length (`oob`): the bound of every run-time index, proven
 //! here on the checker's reading, never assumed.
 //!
+//! **One check per goal with a run-time store (#423).** The claim is a
+//! conjunction of goals (the run ends, the memory, each result word, each
+//! other variable); with a run-time store each goal is checked alone
+//! (`cert::each_check`), which proves the same conjunction. The solver
+//! then meets one goal's cone at a time: the kernel
+//! `huffman::count_lengths` proves at rlimit 39,493,017 in place of
+//! 87,200,751 for the one check. Every other query keeps its one check.
+//!
 //! **The backward part is a stated redundancy.** R-MIR's inverse law
 //! (core's inverse theorem; the `invert` certificate proves it for every
 //! lifted program, `proofs::invert_certificates_on_the_real_programs`)
@@ -36,7 +44,7 @@
 //! so that the query states the consuming contract whole (`x → f(x)` and
 //! back), not only its forward half.
 
-use crate::cert::{Certificate, Claim, LiftError, two_checks};
+use crate::cert::{Certificate, Claim, LiftError, each_check, two_checks};
 use crate::llvm_bv::LlvmError;
 use crate::llvm_ir::Func;
 use crate::llvm_walk;
@@ -209,12 +217,21 @@ pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, L
         goal.push(b.ok);
         goal.extend(b.store.iter().zip(&start).map(|(a, x)| eq(a, x)));
     }
-    s.assert_named("lift_differs", &not(&and(&goal)));
+    // with a run-time store, each goal is checked alone (#423): the
+    // solver then meets one result word, or the memory, at a time; every
+    // other query keeps its one check
+    let query = match f.memory.as_ref().is_some_and(|m| m.written()) {
+        true => each_check(&premises, &s, &goal),
+        false => {
+            s.assert_named("lift_differs", &not(&and(&goal)));
+            two_checks(&premises, &s)
+        }
+    };
     Ok(Certificate {
         lemmas: Vec::new(),
         claim: Claim::Lift,
         name: name.to_string(),
-        query: two_checks(&premises, &s),
+        query,
         inputs: llvm.params,
         refine: None,
     })

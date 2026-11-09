@@ -41,7 +41,10 @@ fn a_memory_program_carries_its_branch_pairs_lemmas_with_park_flags() {
         let paths = r
             .flow_lemmas
             .iter()
-            .filter(|pl| !pl.inst.flow.starts_with("call"))
+            .filter(|pl| {
+                recant_backend::rules::flows::flow(&pl.inst.flow)
+                    .is_some_and(|f| f.links.is_empty())
+            })
             .count();
         for cert in [
             backend(&c, &p, &name).expect("built"),

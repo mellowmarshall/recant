@@ -35,7 +35,8 @@
 //! registers all exist, so `TReg` and `TPark` cannot happen.
 //!
 //! **Bounded.** A run that takes more than [`MAX_STEPS`] instruction steps
-//! over all its paths, holds more than [`MAX_PATHS`] paths at once, or
+//! over all its paths, holds more than [`MAX_PATHS`] paths at once that
+//! have stepped (a start not yet reached is not counted), or
 //! grows the query past [`MAX_QUERY_BYTES`], is refused: loop-free code
 //! ends well within all three.
 
@@ -56,7 +57,7 @@ use std::fmt;
 /// with a loop (an unrolled loop's marks, #156) is refused here, not
 /// encoded until the memory runs out.
 pub const MAX_STEPS: usize = 120_000;
-/// The most paths of one run at once.
+/// The most paths of one run at once that have stepped.
 pub const MAX_PATHS: usize = 256;
 
 /// A machine image: the program words, the data memory's size (its words
@@ -383,12 +384,13 @@ pub fn run_hooked(
     while !paths.is_empty() {
         steps += 1;
         let bytes = w.s.text().len();
-        if steps > MAX_STEPS || paths.len() > MAX_PATHS || bytes > MAX_QUERY_BYTES {
+        // a start that has not stepped yet holds no path's work: a run
+        // from many starts (a backward segment from each stop of a long
+        // arm, #396) merges them as it reaches them
+        let live = paths.iter().filter(|p| !p.fresh).count();
+        if steps > MAX_STEPS || live > MAX_PATHS || bytes > MAX_QUERY_BYTES {
             return Err(PisaError::TooLong {
-                what: format!(
-                    "{steps} steps, {} paths at once, {bytes} bytes",
-                    paths.len()
-                ),
+                what: format!("{steps} steps, {live} paths at once, {bytes} bytes"),
             });
         }
         let first = (0..paths.len())

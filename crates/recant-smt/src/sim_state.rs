@@ -132,39 +132,56 @@ pub(crate) fn gives(homes: &[Home], out: &mut Mach, o: &Outcome, size: u32) {
 
 impl Query<'_> {
     /// The claim on a block's own stop with code `code` and the state
-    /// `snap` ([`bm::stops_as`], forward).
+    /// `snap` ([`bm::stops_as`], forward); `at`, a statement's own stop:
+    /// a stop in its code `[start, end)` only.
     pub(crate) fn stops_as(
         &self,
         stops: &[Stop],
-        code: &str,
-        snap: &Snap,
+        (code, snap): (&str, &Snap),
+        at: Option<(u32, u32)>,
     ) -> Result<String, BackendError> {
         let how = (self.stubs.as_slice(), self.cond, Dir::Forward);
-        bm::stops_as(&self.rel.homes, how, stops, (code, snap), None)
+        let mine: Vec<&Stop> = stops
+            .iter()
+            .filter(|t| at.is_none_or(|(a, b)| (a..b).contains(&t.m.next(Dir::Forward))))
+            .collect();
+        bm::stops_as(&self.rel.homes, how, &mine, (code, snap), None)
     }
 
     /// Where the R-MIR run `ran` of a block of `p` goes, with flags and
     /// memory (module doc): each stop event in run order, then the code's
-    /// end or the next block's entry (its own stop events first).
+    /// end or the next block's entry (its own stop events first). `own`
+    /// gives each body statement's code, `[start, end)`, where it has a
+    /// span: a statement's stop is a stop there (#396; the stop
+    /// discipline puts each of its stops, trap stubs included, in its
+    /// span). The `Bool` that no earlier event stopped the run is named
+    /// at each event, so the guards grow with the events, not their
+    /// square.
     pub(crate) fn goes_machine(
         &mut self,
         w: &mut Words,
         p: &Proc,
         ran: &Ran,
+        own: &[Option<(u32, u32)>],
     ) -> Result<Vec<(String, Goes)>, BackendError> {
         let mut out = Vec::new();
-        let mut pass = Vec::new();
+        let mut ok = "true".to_string();
         for (k, (c, code)) in ran.events.iter().enumerate() {
             let go = match ran.call_events.iter().position(|e| *e == k) {
                 Some(j) => (ran.calls[j].assert.clone(), Goes::CalleeAssert(j)),
-                None => (c.clone(), Goes::Stop(code.clone(), ran.before[k].clone())),
+                None => {
+                    let at = ran.stmts[k].and_then(|j| own.get(j).copied().flatten());
+                    let stop = Goes::Stop(code.clone(), ran.before[k].clone(), at);
+                    (c.clone(), stop)
+                }
             };
-            let mut g = pass.clone();
-            g.push(go.0);
-            out.push((and(&g), go.1));
-            pass.push(not(c));
+            let first = |ok: &str, t: String| match ok {
+                "true" => t,
+                _ => and(&[ok.to_string(), t]),
+            };
+            out.push((first(&ok, go.0), go.1));
+            ok = w.s.define("ok", Sort::Bool, &first(&ok, not(c)));
         }
-        let ok = and(&pass);
         let tail = Snap {
             words: ran.words.clone(),
             parks: ran.parks.clone(),
@@ -195,7 +212,7 @@ impl Query<'_> {
             for (c, code) in evs {
                 let mut h = pass.clone();
                 h.push(c.clone());
-                out.push((and(&h), Goes::Stop(code, snap.clone())));
+                out.push((and(&h), Goes::Stop(code, snap.clone(), None)));
                 pass.push(not(&c));
             }
             out.push((and(&pass), Goes::Reach(j, ran.words.clone())));
@@ -236,7 +253,7 @@ impl Query<'_> {
             return goes
                 .iter()
                 .filter_map(|(g, go)| match go {
-                    Goes::Stop(code, _) => {
+                    Goes::Stop(code, ..) => {
                         let mut how = vec![machine::stops_as_it_must(code)];
                         if empty {
                             how.push(eq(code, &mem));

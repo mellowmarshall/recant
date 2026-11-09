@@ -317,7 +317,8 @@ pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
 /// live, and every flag unchanged at the path's end or stop too. A
 /// template's words name no register but `c`, so no other flag can stop
 /// its run ([`crate::sim_jumps`] takes a path only where `c`'s flag is
-/// live). A call template's link lemma is [`flow_lemma`]'s.
+/// live). A call template's link stretches have their own lemma, with
+/// park flags in a memory program ([`crate::backend_link::link_lemma`]).
 pub fn parked_flow_lemma(pl: &Placed) -> Result<Certificate, String> {
     let f =
         flow(&pl.inst.flow).ok_or_else(|| format!("{}: not a flow of the table", pl.inst.flow))?;
@@ -353,7 +354,12 @@ enum Flags {
 /// fail to build, not prove.
 fn flow_lemma_in(f: &Flow, pl: &Placed, flags: Flags) -> Result<Certificate, String> {
     if !f.links.is_empty() {
-        return crate::backend_link::link_lemma(f, pl);
+        let parked = match flags {
+            Flags::Live => None,
+            Flags::Free => Some(true),
+            Flags::FreeAny => Some(false),
+        };
+        return crate::backend_link::link_lemma(f, pl, parked);
     }
     let i = &pl.inst;
     let name = match flags {

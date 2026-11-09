@@ -109,6 +109,9 @@ pub struct Ran {
     pub before: Vec<Snap>,
     /// For each call, the index of its event.
     pub call_events: Vec<usize>,
+    /// For each event, the index of the body statement it belongs to
+    /// (`None`: the tail's condition).
+    pub stmts: Vec<Option<usize>>,
 }
 
 /// The state of a run before a statement, a call or a condition, in store
@@ -320,8 +323,9 @@ impl Blocks {
         let mut done = Vec::new();
         let mut events = Vec::new();
         let (mut before, mut call_events) = (Vec::new(), Vec::new());
+        let mut stmts = Vec::new();
         let mut slots = b.head.values().to_vec();
-        for i in &b.body {
+        for (j, i) in b.body.iter().enumerate() {
             let at = snap(&env, &side, &slots, &touched(i));
             match i {
                 Instr::Call {
@@ -358,6 +362,7 @@ impl Blocks {
                 _ => events.extend(side.instr(s, &mut self.known, proc, &mut env, i)?),
             }
             before.resize(events.len(), at);
+            stmts.resize(events.len(), Some(j));
             advance(&mut slots, i);
         }
         let words = read_all(proc, &env, b.tail.values())?;
@@ -365,6 +370,7 @@ impl Blocks {
             let at = snap(&env, &side, &slots, &reads(&f.cond));
             events.push(side.check(&f.cond));
             before.resize(events.len(), at);
+            stmts.resize(events.len(), None);
         }
         let parks = side.take(b.tail.values());
         let exit = match &b.tail {
@@ -393,6 +399,7 @@ impl Blocks {
             mem: side.mem.map(|m| m.array),
             before,
             call_events,
+            stmts,
         })
     }
 }

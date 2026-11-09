@@ -155,8 +155,10 @@ fn long_call_and_real_far_certificates_are_proved() {
             lemmas.push(flow_lemma(pl).unwrap_or_else(|e| panic!("{pl:?}: {e}")));
         }
     }
-    // the lemmas first: a wrong long call is refuted by its own lemma
-    assert_eq!(prove_all("long-calls", &lemmas, &|_, _| String::new()), 5);
+    // the lemmas first: a wrong long call is refuted by its own lemma;
+    // 5 branch pair and long call lemmas, and since #396 the stretch
+    // lemmas of the other call code (main's stack, the entries and exits)
+    assert_eq!(prove_all("long-calls", &lemmas, &|_, _| String::new()), 12);
     let (m, c) = &progs[0];
     let checked = wf::check(m).expect("checked");
     let certs = [

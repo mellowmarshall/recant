@@ -87,6 +87,7 @@ pub mod sim_invert;
 pub(crate) mod sim_invert_calls;
 mod sim_jumps;
 pub mod sim_lift;
+mod sim_links;
 pub mod sim_lower;
 mod sim_lower_calls;
 pub mod sim_relation;

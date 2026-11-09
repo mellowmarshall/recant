@@ -3,7 +3,8 @@
 # The cache is not committed, so no committed input reproduces this file (PLAYBOOK §4). To measure again: `recant-s2lal --restart REPORT.md CACHE.tsv` from an empty CACHE.tsv
 # (100 runs, the ASAP7 tools of scripts/spice/setup.sh), then `recant-s2lal --restart-tsv OUT.tsv CACHE.tsv`.
 # Columns: crates/recant-spice/src/lal2_restart_tsv.rs (switches_j is an estimate [I]).
-# The decks' fingerprints, LABEL=HASH as each run's cache key carries them (crates/recant-spice/src/lal2_deck_record.rs): a test recomputes them, so a deck change marks this table a stale measurement.
+# The decks' fingerprints, LABEL=HASH as each run's cache key carries them (crates/recant-spice/src/lal2_deck_record.rs): the writer reads each row by such a key, so a record that it writes holds the measured runs' hashes; a test recomputes them, so a deck change marks this table a stale measurement.
+# Not written by the writer: restart-cache.tsv is gone, so this record holds the current decks' hashes, not proven equal to the runs (#438).
 # decks: reference/SRAM/0.6/1e-7=a2923802001bfc1b in-order-helpers-held/SRAM/0.6/1e-7=51cd8033a9245281 reference/SRAM/0.7/1e-8=6f5b3ae5f8fcf26d in-order-helpers-held/SRAM/0.7/1e-8=87d2573d2d92b70b
 clock_hz	flavor	vdd_v	wire	corner	temp_c	stages	clocked_j	stopped_j	restart_j	switches_j	breakeven_cycles
 1000000	SRAM	0.60	median	TT	25	8	1.1588393325928267e-16	3.4639950096446003e-18	3.3264873104200975e-19	1.1134675199999998e-14	99.0

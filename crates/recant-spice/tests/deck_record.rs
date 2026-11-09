@@ -10,7 +10,7 @@
 use recant_energy::measured::Table as Tsv;
 use recant_spice::asap7::Flavor;
 use recant_spice::devices::{self, Pair};
-use recant_spice::lal2_deck_record::{PREFIX, Table, cells, lines, parse, runs};
+use recant_spice::lal2_deck_record::{Table, cells, lines, parse, runs};
 use recant_spice::lal2_front_report::{E, Figures, decks};
 use recant_spice::{
     lal2_datapath_tsv, lal2_front_tsv, lal2_prefix, lal2_restart_tsv, lal2_rf, lal2_ring, pex,
@@ -179,13 +179,16 @@ fn zero(d: recant_spice::lal2_front_report::Deck) -> Figures {
     }
 }
 
-/// The comment lines and the column row of `text`, and its record lines.
+/// The comment lines and the column row of `text`, and the comment lines
+/// after the record's note (the record, and any line on its provenance).
 fn head(text: &str) -> (String, String) {
     let end = text.lines().take_while(|l| l.starts_with('#')).count() + 1;
     let head: String = text.lines().take(end).map(|l| format!("{l}\n")).collect();
     let record = head
         .lines()
-        .filter(|l| l.starts_with(PREFIX))
+        .skip_while(|l| !l.starts_with("# The decks' fingerprints"))
+        .skip(1)
+        .filter(|l| l.starts_with('#'))
         .map(|l| format!("{l}\n"))
         .collect();
     (head, record)

@@ -238,6 +238,39 @@ pub(crate) fn covers(landings: &Landings, pc: u32, m: &Mach) -> bool {
     has(When::Any) || (has(When::NonZero) && has(When::Zero))
 }
 
+/// Backward: at a path end whose cases do not cover every machine (one
+/// path ends there, BR 0), the stop of the other case as its backward
+/// stop lemma says ([`crate::backend_flow_back`], #444): `TCome` at the
+/// path's `BNZ` with the BR the lemma states, the machine as at the end,
+/// its PC past the `BNZ` by that BR. `None` where no lemma states it (the
+/// words run there).
+pub(crate) fn stopped(
+    stops: &crate::sim_backend::BackStops,
+    landings: &Landings,
+    pc: u32,
+    m: &Mach,
+) -> Option<(Cond, Replaced)> {
+    if m.br != 0 {
+        return None;
+    }
+    let (c, paths) = landings.get(&(pc, 0)).filter(|(c, _)| live(m, *c))?;
+    let [(when, start)] = paths.as_slice() else {
+        return None;
+    };
+    let b = stops
+        .get(&pc)?
+        .iter()
+        .find(|b| Some(b.c) == *c && b.when == *when && b.start == *start)?;
+    let mut here = m.clone();
+    here.br = b.br;
+    here.pc = b.start.wrapping_add(if b.br == 0 { 1 } else { b.br });
+    let other = match case(m, *c, *when) {
+        Cond::S(x) => Cond::S(not(&x)),
+        Cond::K(k) => Cond::K(!k),
+    };
+    Some((other, Replaced::Stop(Why::TCome, here)))
+}
+
 #[cfg(test)]
 #[path = "sim_jumps_guards.rs"]
 mod guards;

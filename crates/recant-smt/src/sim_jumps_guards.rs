@@ -253,3 +253,79 @@ fn a_path_is_taken_only_where_its_condition_register_is_live() {
     e.park[3] = "f3".to_string();
     assert!(undone(&ls, 21, &e).is_none(), "a free flag on c");
 }
+
+/// The backward stop of a path end whose cases do not cover every
+/// machine (#444): the end's one path, its `BNZ` and its case match the
+/// lemma's stop; the stop is in the other case, `TCome` at the `BNZ` with
+/// the lemma's BR (the PC past the `BNZ` by it). Elsewhere (another path
+/// at the end, another start, a free flag on `c`, BR not 0) the words
+/// run. Light: no solver.
+#[test]
+fn a_path_end_stops_in_the_other_case() {
+    use crate::backend_flow_back::BackStop;
+    use crate::smtlib::eq;
+    let c = Reg::from_bits(3);
+    let ls = back(&[placed("cond-jump", Some(3), [10, 20])]);
+    let stop = |when, end, br| BackStop {
+        c,
+        when,
+        start: 10,
+        end,
+        br,
+    };
+    let stops: crate::sim_backend::BackStops = [
+        (11, vec![stop(When::Zero, 11, 0)]),
+        (21, vec![stop(When::NonZero, 21, 10)]),
+    ]
+    .into_iter()
+    .collect();
+    let mut m = Mach::new(10, vec![Val::C(0); 32]);
+    m.regs[3] = Val::T("x".to_string());
+    let zero = eq("x", &Val::C(0).term());
+    // the fall-through's end: the stop where c is not 0, BR 0
+    let (g, s) = super::stopped(&stops, &ls, 11, &m).expect("a stop");
+    assert_eq!(g, Cond::S(crate::smtlib::not(&zero)));
+    let Replaced::Stop(Why::TCome, here) = s else {
+        panic!("a TCome stop")
+    };
+    assert_eq!(
+        (here.pc, here.br, here.next(recant_mir::ir::Dir::Backward)),
+        (11, 0, 10)
+    );
+    // the taken path's end: the stop where c is 0, BR the BNZ's offset
+    let (g, s) = super::stopped(&stops, &ls, 21, &m).expect("a stop");
+    let nonzero = crate::smtlib::not(&zero);
+    assert_eq!(g, Cond::S(crate::smtlib::not(&nonzero)));
+    let Replaced::Stop(Why::TCome, here) = s else {
+        panic!("a TCome stop")
+    };
+    assert_eq!(
+        (here.pc, here.br, here.next(recant_mir::ir::Dir::Backward)),
+        (20, 10, 10)
+    );
+    // no lemma's stop for another start, a covered end, c's flag free, BR
+    let moved: crate::sim_backend::BackStops = [(
+        11,
+        vec![BackStop {
+            start: 9,
+            ..stop(When::Zero, 11, 0)
+        }],
+    )]
+    .into_iter()
+    .collect();
+    assert!(super::stopped(&moved, &ls, 11, &m).is_none());
+    let both = back(&[
+        placed("cond-jump", Some(3), [10, 20]),
+        placed("cond-jump", Some(3), [20, 40]),
+    ]);
+    let at21: crate::sim_backend::BackStops = [(21, vec![stop(When::NonZero, 21, 10)])]
+        .into_iter()
+        .collect();
+    assert!(super::stopped(&at21, &both, 21, &m).is_none());
+    let mut parked = m.clone();
+    parked.park[3] = "f3".to_string();
+    assert!(super::stopped(&stops, &ls, 11, &parked).is_none());
+    let mut flying = m.clone();
+    flying.br = 2;
+    assert!(super::stopped(&stops, &ls, 11, &flying).is_none());
+}

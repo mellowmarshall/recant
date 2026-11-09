@@ -53,7 +53,10 @@
 //! backward `TMem` is the encoding's own stop of that word
 //! ([`crate::sim_transfer`]). A path end whose cases do not cover every
 //! machine (`backend-back-sim` lets the rest arrive nowhere) has the rest
-//! run by the encoding too.
+//! stop with `TCome` at the pair's `BNZ`, as the pair's backward stop
+//! lemma says ([`crate::backend_flow_back`], #444, proved on the
+//! encoding's backward steps); where no lemma states it, the rest runs by
+//! the encoding.
 //!
 //! **What it costs the claim.** Nothing it states changes: each outcome is
 //! a machine the real backward run reaches, and the rest runs as before.
@@ -93,10 +96,22 @@ impl Segment<'_> {
             return None;
         }
         if let Some(r) = crate::sim_jumps::undone(self.landings, pc, m) {
-            // cases that cover every machine need no words
-            return Some(match crate::sim_jumps::covers(self.landings, pc, m) {
-                true => self.taken(r),
-                false => self.covered(r),
+            // cases that cover every machine need no words; else the case
+            // no path ends with stops as its lemma says (#444)
+            if crate::sim_jumps::covers(self.landings, pc, m) {
+                return Some(self.taken(r));
+            }
+            let stop = crate::sim_jumps::stopped(self.back_stops, self.landings, pc, m);
+            return Some(match stop {
+                Some(s) => {
+                    self.stopped += 1;
+                    let mut r: Vec<(Cond, Replaced)> =
+                        r.into_iter().map(|(c, x)| (konst(c), x)).collect();
+                    r.push((konst(s.0), s.1));
+                    r.retain(|(c, _)| *c != Cond::K(false));
+                    r
+                }
+                None => self.covered(r),
             });
         }
         if self.landings.contains_key(&(pc, m.br)) {

@@ -37,14 +37,14 @@ fn long_arm(n: usize) -> Module {
 }
 
 /// The long arm with its arms swapped (label 1 then has the long arm).
-fn long_then(n: usize) -> Module {
+pub fn long_then(n: usize) -> Module {
     let fill = vec!["c += 1"; n].join("; ");
     parsed(&program(&fill, "b += 1"))
 }
 
 /// `c` compiled with `msize` words and the label `far` (its `P_sL`) in the
 /// far form; `near` must be its near pair's label.
-fn far(c: &Checked, msize: u32, far: &str, near: &str) -> Compiled {
+pub fn far(c: &Checked, msize: u32, far: &str, near: &str) -> Compiled {
     let p = compile_far(c, msize, &[far.to_string()].into_iter().collect()).expect("compiles");
     assert!(p.program.labels.contains_key(near), "no {near}");
     p

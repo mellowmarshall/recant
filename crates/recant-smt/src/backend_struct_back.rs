@@ -21,24 +21,32 @@
 //!   refused (the flags or the memory changed there), and so is any line
 //!   that names a `wake`'s register (the undone wake parked it, #427's
 //!   review).
-//! - **The machine there** must be the step's end on every home register,
-//!   r30, r31 and every home frame word, with the instance's temporaries
-//!   0: the instances after it then change only temporaries, so the
-//!   backward run reaches its end with the end's homes (each later
-//!   instance undone by its lemma and R-STEP, every register it names
-//!   live), and the stop's machine is the end's but the temporaries and
-//!   the registers that are neither homes nor temporaries (not compared
-//!   here, the condition register among them).
+//! - **The machine there** must be the step's end on r30 and r31, with
+//!   the instance's temporaries 0. The memory or flag instance's must be
+//!   the step's end on every home register and home frame word too (its
+//!   stops' conditions read the end's words: an address, a `PARKZ` word).
+//!   A word instance's may differ from the end on the homes a later
+//!   instance wrote (#444: `ADD r1, r2; ADD r1, r3`, where a parked b
+//!   stops after a changed): the stop keeps those homes with their words
+//!   there ([`Back::Park`]'s moved homes, over the step's start as
+//!   [`super::Moved`]), as the forward discipline keeps its stops'. Each
+//!   later instance is undone by its lemma and R-STEP (every register it
+//!   names live), from the machine at its start in the check's term
+//!   trace, so the backward run reaches the instance's end with that
+//!   machine: the stop's machine is the end's with the moved homes, but
+//!   the temporaries and the registers that are neither homes nor
+//!   temporaries (not compared here, the condition register among them).
 //!
 //! Where the code does not meet this, it has no backward stops (`None`),
 //! and the backward form runs its words where its guard is false.
 
-use super::{Back, Check, State};
+use super::{Back, Check, Moved, State};
 use crate::backend_rules::words;
 use crate::backend_rules_park::{back_line, lines};
 use crate::backend_terms::T;
 use recant_backend::regs::Home;
 use recant_backend::rules::{Inst, Meaning, rule};
+use recant_emu::isa::Reg;
 use recant_mir::ir::FlagOp;
 use std::collections::BTreeSet;
 
@@ -68,6 +76,22 @@ impl Check<'_> {
                 .all(|r| st.regs[*r as usize] == ended.regs[*r as usize])
                 && words_at.iter().all(|a| word(st, *a) == word(ended, *a))
                 && temps.iter().all(|t| st.regs[*t] == T::Const(0))
+        };
+        // a word instance's end may differ from the step's end on the
+        // homes (a later instance wrote one): r30, r31 and its temporaries
+        // as `same`, and the homes that differ, moved (#444)
+        let moved = |st: &State, temps: &[usize]| -> Option<Moved> {
+            let kept = [30usize, 31].iter().all(|r| st.regs[*r] == ended.regs[*r])
+                && temps.iter().all(|t| st.regs[*t] == T::Const(0));
+            let regs = homes
+                .iter()
+                .filter(|r| st.regs[**r as usize] != ended.regs[**r as usize])
+                .map(|r| (Home::Reg(Reg::from_bits(*r)), st.regs[*r as usize].clone()));
+            let words = words_at
+                .iter()
+                .filter(|a| word(st, **a) != word(ended, **a))
+                .map(|a| (Home::Word(*a), word(st, *a)));
+            kept.then(|| regs.chain(words).collect())
         };
         let msize = l.msize();
         let mut out = Vec::new();
@@ -124,10 +148,13 @@ impl Check<'_> {
             let Some(j) = back_line(&ls, &ts) else {
                 return Ok(None);
             };
-            if inst || !fresh.iter().all(|x| ls[j].regs.contains(x)) || !same(end, &temps) {
+            if inst || !fresh.iter().all(|x| ls[j].regs.contains(x)) {
                 return Ok(None);
             }
-            out.push(Back::Park(pc + j as u32, fresh.clone()));
+            let Some(m) = moved(end, &temps) else {
+                return Ok(None);
+            };
+            out.push(Back::Park(pc + j as u32, fresh.clone(), m));
             passed.extend(fresh);
         }
         Ok(Some(out))

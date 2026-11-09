@@ -53,7 +53,7 @@ const ROUNDS: usize = 3000;
 /// else, then (block order is layout only): neither label falls through,
 /// and the conditional jump to `then` crosses the rounds, so it is far
 /// with the other label's stub.
-fn real_far() -> (Module, Compiled) {
+pub fn real_far() -> (Module, Compiled) {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../spec/lang/examples/chacha_quarter_round.rc"

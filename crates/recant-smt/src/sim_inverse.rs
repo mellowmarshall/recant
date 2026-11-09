@@ -32,12 +32,17 @@
 //!   `backend backward` has it), a procedure after its entry `SWAPBR`,
 //!   with r30 back and `(c - e) - X` in r31 (R-CALL undone: the link the
 //!   forward run had there). The inverse starts at the end index and runs
-//!   backward from the word before it, so this form never runs the word
-//!   at that index: it does not check `main`'s `HALT` or a procedure's
-//!   return `SWAPBR`. The structural check and the forward forms
-//!   (`backend-sim`, `backend-back-sim`) pin those words, so a backward
-//!   run is certified by this form together with `backend-sim` (#418's
-//!   review).
+//!   backward from the word before it, so its run never takes the word at
+//!   that index. Since #444 the form checks both such words itself:
+//!   `main`'s first segment claims that the forward run from its start
+//!   stops there with `THalt` and BR 0 (the `HALT` lemma, or in the words
+//!   form the encoding: `sim_segment`'s `halts`), so the backward run it
+//!   certifies starts where a forward run ends; and a backward path enters
+//!   a callee at its return `SWAPBR` only through the call's transfer
+//!   undone from `p + 1`, whose lemma (or, in the words form, the
+//!   encoding) runs that word. So the backward form alone certifies a
+//!   backward run (before #444, together with `backend-sim`: in `nested`,
+//!   `main_halt: SWAPBR r31` proved the words form).
 //! - **Calls, by induction over depth.** A backward path enters a callee
 //!   at its return `SWAPBR`. There the hook checks the callee's backward
 //!   start relation (the R-MIR call of the inverse, `uncall` for `call`,

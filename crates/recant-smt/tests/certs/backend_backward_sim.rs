@@ -81,13 +81,13 @@ fn every_end_of_the_backward_form_is_undone_as_its_effect_or_lemma() {
     // (taken from every machine, taken under a guard with the words where
     // it is false, taken under a guard with the stops by lemma where it is
     // false): before #427 all 279 and 159 ran their words; before #433
-    // memory was (66, 93, 0). The 11 left: 9 branch pair path ends whose
-    // cases do not cover every machine, and 2 spans of `a += b + c` in a
-    // module that never parks (`ADD r1, r2; ADD r1, r3`: backward, a
-    // parked b stops after a changed, so the stop is not at the end's
-    // machine)
-    assert_eq!((words.taken, words.guarded, words.stopped), (259, 20, 0));
-    assert_eq!((memory.taken, memory.guarded, memory.stopped), (68, 11, 80));
+    // memory was (66, 93, 0); before #444 words alone (259, 20, 0) and
+    // memory (68, 11, 80). #444 stops the 20 and 9 branch pair path ends
+    // whose cases do not cover every machine (`backend_flow_back`) and the
+    // 2 spans of `a += b + c` in a module that never parks, whose backward
+    // stop comes after a write (the stop machine with the moved homes)
+    assert_eq!((words.taken, words.guarded, words.stopped), (259, 0, 20));
+    assert_eq!((memory.taken, memory.guarded, memory.stopped), (68, 0, 91));
 }
 
 /// Each is built, twice to the same text, in `QF_ABV`; `array_reverse.rc`

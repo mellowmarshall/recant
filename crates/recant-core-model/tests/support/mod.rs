@@ -5,6 +5,7 @@
 pub mod chacha;
 pub mod configs;
 pub mod crc_table;
+pub mod dual;
 pub mod kernels;
 
 /// rustc's LLVM IR of the lifter's fixtures, read by `chacha` and

@@ -105,7 +105,9 @@ fn main() {
         [s, o] => (s, o, None),
         [s, o, t] => (s, o, Some(t)),
         _ => {
-            eprintln!("usage: recant-bank SUITE.ll OUT.md [OUT.tsv] | recant-bank --tsv OUT.tsv [--check]");
+            eprintln!(
+                "usage: recant-bank SUITE.ll OUT.md [OUT.tsv] | recant-bank --tsv OUT.tsv [--check]"
+            );
             std::process::exit(2);
         }
     };

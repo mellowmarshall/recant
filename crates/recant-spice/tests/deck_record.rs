@@ -24,8 +24,12 @@ fn pair(f: Flavor) -> Result<Pair, String> {
 /// the table is recorded (its writer needs every planned run).
 fn fresh(table: Table, text: &str, all: bool) {
     let record = parse(text).expect("the record parses");
-    assert!(!record.is_empty(), "{table:?}: no deck record");
     let now = runs(table);
+    if record.is_empty() {
+        let every: Vec<String> = now.iter().map(|r| r.label.clone()).collect();
+        let current = lines(table, &every, &mut pair).unwrap();
+        panic!("{table:?}: no deck record; the current decks:\n{current}");
+    }
     let labels: Vec<String> = record.iter().map(|r| r.0.clone()).collect();
     let current = lines(table, &labels, &mut pair).unwrap_or_else(|e| panic!("{table:?}: {e}"));
     assert_eq!(
@@ -78,11 +82,8 @@ fn the_benches_devices_are_the_extracts() {
 
 /// The values of `column` of `t`'s rows where `key` is `value`.
 fn column(t: &Tsv, key: &str, value: &str, column: &str) -> Vec<f64> {
-    t.rows
-        .iter()
-        .filter(|r| t.cell(r, key) == Some(value))
-        .map(|r| t.cell(r, column).unwrap().parse().unwrap())
-        .collect()
+    let rows = t.select(&[(key, value)]).unwrap();
+    rows.iter().map(|r| r.num(column).unwrap()).collect()
 }
 
 #[test]
@@ -90,30 +91,57 @@ fn structural_columns_repeat_the_code() {
     let dp = Tsv::parse(recant_energy::DATAPATH_TSV, "unit").unwrap();
     let ring = lal2_ring::STAGES as f64;
     for (unit, stages, copies) in [
-        ("prefix", lal2_prefix::NAMES.len() as f64, lal2_prefix::COPY_STAGES_PER_BIT as f64),
+        (
+            "prefix",
+            lal2_prefix::NAMES.len() as f64,
+            lal2_prefix::COPY_STAGES_PER_BIT as f64,
+        ),
         ("rf", ring, 0.0),
     ] {
-        let (s, c) = (column(&dp, "unit", unit, "stages"), column(&dp, "unit", unit, "copy_stages"));
+        let (s, c) = (
+            column(&dp, "unit", unit, "stages"),
+            column(&dp, "unit", unit, "copy_stages"),
+        );
         assert!(!s.is_empty(), "datapath: no {unit} row");
-        assert!(s.iter().all(|x| *x == stages), "datapath {unit}: stages {s:?}");
-        assert!(c.iter().all(|x| *x == copies), "datapath {unit}: copy_stages {c:?}");
+        assert!(
+            s.iter().all(|x| *x == stages),
+            "datapath {unit}: stages {s:?}"
+        );
+        assert!(
+            c.iter().all(|x| *x == copies),
+            "datapath {unit}: copy_stages {c:?}"
+        );
     }
     let rs = Tsv::parse(recant_energy::RESTART_TSV, "clock_hz").unwrap();
     let s = column(&rs, "flavor", "SRAM", "stages");
     assert_eq!(s.len(), rs.rows.len());
-    assert!(s.iter().all(|x| *x == lal2_restart_tsv::STAGES as f64), "restart: {s:?}");
+    assert!(
+        s.iter().all(|x| *x == lal2_restart_tsv::STAGES as f64),
+        "restart: {s:?}"
+    );
     let front = Tsv::parse(recant_energy::FRONT_TSV, "unit").unwrap();
     let mut seen = 0;
     for d in decks() {
         for (u, _, _, _, st, cs, _, n) in rows_of(d, &zero(d)) {
-            for (col, want) in [("stages", st), ("copy_stages", cs), ("se_count", n as usize)] {
+            for (col, want) in [
+                ("stages", st),
+                ("copy_stages", cs),
+                ("se_count", n as usize),
+            ] {
                 let got = column(&front, "unit", &u, col);
                 seen += got.len();
-                assert!(got.iter().all(|x| *x == want as f64), "front {u}: {col} {got:?}, code {want}");
+                assert!(
+                    got.iter().all(|x| *x == want as f64),
+                    "front {u}: {col} {got:?}, code {want}"
+                );
             }
         }
     }
-    assert_eq!(seen, 3 * front.rows.len(), "every front row is one of the decks'");
+    assert_eq!(
+        seen,
+        3 * front.rows.len(),
+        "every front row is one of the decks'"
+    );
 }
 
 /// Figures of `d`'s kind, all zero: [`rows_of`]'s counts do not read them.

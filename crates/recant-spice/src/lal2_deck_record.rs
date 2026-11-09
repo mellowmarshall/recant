@@ -119,23 +119,33 @@ pub fn restart(plan: &Plan, p: &Pick) -> String {
 
 /// Every deck the writer of `table` can read rows from, by the code now.
 pub fn runs(table: Table) -> Vec<Run> {
+    runs_where(table, &|_| true)
+}
+
+/// The decks of `table` whose label `keep` takes; a front deck's chains
+/// are built only if `keep` takes its label without the part
+/// (`DECK/FLAVOR/VDD/RAMP/WIRE/`), once per pick and wire.
+pub fn runs_where(table: Table, keep: &dyn Fn(&str) -> bool) -> Vec<Run> {
     let mut v = Vec::new();
     match table {
         Table::Front => {
             for d in decks() {
+                let mut done: Vec<String> = Vec::new();
                 for p in d.points() {
+                    let stem = front(d, &p, 0).replace("part0", "");
+                    if done.contains(&stem) || !keep(&stem) {
+                        continue;
+                    }
+                    done.push(stem);
                     let t = Timing::new(p.pick.vdd, p.pick.ramp);
                     for (k, chain) in d.chains(&t).into_iter().enumerate() {
-                        let label = front(d, &p, k);
-                        if v.iter().all(|r: &Run| r.label != label) {
-                            v.push(Run {
-                                label,
-                                flavor: p.pick.flavor,
-                                chain,
-                                t,
-                                q: p.q,
-                            });
-                        }
+                        v.push(Run {
+                            label: front(d, &p, k),
+                            flavor: p.pick.flavor,
+                            chain,
+                            t,
+                            q: p.q,
+                        });
                     }
                 }
             }
@@ -192,7 +202,10 @@ pub fn front_labels(rs: &[DeckRun]) -> Vec<String> {
 
 /// The labels of the datapath table's runs.
 pub fn datapath_labels(prefix: &[px_report::Run], rows: &[rfr::Run]) -> Vec<String> {
-    let mut v: Vec<String> = prefix.iter().map(|r| pick("prefix", &r.pick, r.q)).collect();
+    let mut v: Vec<String> = prefix
+        .iter()
+        .map(|r| pick("prefix", &r.pick, r.q))
+        .collect();
     v.extend(rows.iter().map(|r| pick("rf", &r.pick, rfr::WIRE)));
     v
 }
@@ -201,30 +214,50 @@ pub fn datapath_labels(prefix: &[px_report::Run], rows: &[rfr::Run]) -> Vec<Stri
 /// reference it is read against ([`crate::lal2_restart_tsv::rows`]).
 pub fn restart_labels(rs: &[rr::Run]) -> Vec<String> {
     let rows = rs.iter().filter(|r| r.plan == Plan::CHOSEN && !r.droop);
-    let both = |r: &rr::Run| [restart(&Plan::REFERENCE, &r.pick), restart(&Plan::CHOSEN, &r.pick)];
+    let both = |r: &rr::Run| {
+        [
+            restart(&Plan::REFERENCE, &r.pick),
+            restart(&Plan::CHOSEN, &r.pick),
+        ]
+    };
     rows.flat_map(both).collect()
 }
 
 /// The record lines of `labels` (each once, in order) of `table`, each
-/// deck hashed with `pair`'s devices for its flavor.
+/// deck hashed with `pair`'s devices for its flavor (the decks on threads:
+/// a deck's text is up to 2 MB).
 pub fn lines(
     table: Table,
     labels: &[String],
     pair: &mut dyn FnMut(Flavor) -> Result<Pair, String>,
 ) -> Result<String, String> {
-    let all = runs(table);
-    let mut seen: Vec<&String> = Vec::new();
-    let mut entries = Vec::new();
+    let all = runs_where(table, &|stem| labels.iter().any(|l| l.starts_with(stem)));
+    let mut todo: Vec<(&Run, Pair)> = Vec::new();
+    let mut pairs: Vec<(Flavor, Pair)> = Vec::new();
     for l in labels {
-        if seen.contains(&l) {
+        if todo.iter().any(|t| t.0.label == *l) {
             continue;
         }
-        seen.push(l);
         let r = all
             .iter()
             .find(|r| r.label == *l)
             .ok_or(format!("no deck {l}"))?;
-        entries.push(format!("{l}={:016x}", r.hash(&pair(r.flavor)?)?));
+        if !pairs.iter().any(|p| p.0 == r.flavor) {
+            pairs.push((r.flavor, pair(r.flavor)?));
+        }
+        let p = pairs.iter().find(|p| p.0 == r.flavor).map(|p| p.1.clone());
+        todo.push((r, p.expect("the flavor's pair")));
+    }
+    let hashes: Vec<Result<u64, String>> = std::thread::scope(|s| {
+        let hs: Vec<_> = todo
+            .iter()
+            .map(|(r, p)| s.spawn(recant_meter::carry(move || r.hash(p))))
+            .collect();
+        hs.into_iter().map(|h| h.join().expect("a hash")).collect()
+    });
+    let mut entries = Vec::new();
+    for ((r, _), h) in todo.iter().zip(hashes) {
+        entries.push(format!("{}={:016x}", r.label, h?));
     }
     Ok(entries
         .chunks(PER_LINE)

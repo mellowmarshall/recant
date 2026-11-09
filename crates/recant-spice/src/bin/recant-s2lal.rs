@@ -77,8 +77,8 @@ use std::process::ExitCode;
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::{Shape, Timing};
 use recant_spice::harmonic::Bank;
-use recant_spice::lal2_deck_record::{self, Table};
 use recant_spice::lal2::Family;
+use recant_spice::lal2_deck_record::{self, Table};
 use recant_spice::s2lal::Cell;
 use recant_spice::s2lal_cache::Cache;
 use recant_spice::s2lal_load::Fanout;
@@ -407,7 +407,11 @@ fn deck_lines(cache: &str, table: Table, labels: &[String]) -> Result<String, St
     c.freeze();
     let tools = asap7::tools_dir();
     let typical = recant_spice::vdd_flavor::Cond::TYPICAL;
-    let mut pair = |f| Ok(recant_spice::vdd_flavor::bench(&tools, &mut c, f, typical)?.setup.pair);
+    let mut pair = |f| {
+        Ok(recant_spice::vdd_flavor::bench(&tools, &mut c, f, typical)?
+            .setup
+            .pair)
+    };
     lal2_deck_record::lines(table, labels, &mut pair)
 }
 
@@ -442,7 +446,11 @@ fn restart_tsv(path: &str, cache: &str) -> Result<bool, String> {
     let name = std::path::Path::new(cache)
         .file_name()
         .map_or(cache.into(), |n| n.to_string_lossy());
-    let decks = deck_lines(cache, Table::Restart, &lal2_deck_record::restart_labels(&runs))?;
+    let decks = deck_lines(
+        cache,
+        Table::Restart,
+        &lal2_deck_record::restart_labels(&runs),
+    )?;
     let text = lal2_restart_tsv::table(&lal2_restart_tsv::rows(&runs)?, &name, &decks);
     std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
     Ok(true)

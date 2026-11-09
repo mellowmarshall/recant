@@ -67,8 +67,11 @@ fn git(args: &[&str]) -> Result<(bool, String), String> {
 }
 
 fn ratchet(base: Option<&str>, body: Option<&str>) -> Result<bool, String> {
-    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let base = base.map(String::from).or_else(|| env("PLAYBOOK_BASE"));
+    // the names are literal so the fleet check sees each read (#408)
+    let set = |v: Result<String, std::env::VarError>| v.ok().filter(|v| !v.is_empty());
+    let base = base
+        .map(String::from)
+        .or_else(|| set(std::env::var("PLAYBOOK_BASE")));
     let base = base.ok_or("no base: give --base REF (the playbook sets PLAYBOOK_BASE)")?;
     let (ok, start) = git(&["merge-base", "HEAD", &base])?;
     let start = if ok { start.trim().to_string() } else { base };
@@ -100,7 +103,7 @@ fn ratchet(base: Option<&str>, body: Option<&str>) -> Result<bool, String> {
     let up = raises(&old, &new);
     let file = body
         .map(String::from)
-        .or_else(|| env("SHIP_QUEUE_BODYFILE"));
+        .or_else(|| set(std::env::var("SHIP_QUEUE_BODYFILE")));
     let text = match file {
         Some(f) => std::fs::read_to_string(&f).map_err(|e| format!("{f}: {e}"))?,
         None if up.is_empty() => String::new(),

@@ -233,16 +233,17 @@ impl Tally {
     }
 
     /// The reason `fanouts` has no price (crates/recant-mir/src/cost.rs):
-    /// some program reads operands at PISA-T with no R-MIR fanout, and
-    /// the reads per fanout of the others span more than `spread` times.
-    fn no_price(&self, spread: f64) {
+    /// with `zero_too`, some program reads operands at PISA-T with no
+    /// R-MIR fanout; and the reads per fanout of the others span more than
+    /// `spread` times.
+    fn no_price(&self, zero_too: bool, spread: f64) {
         let zero = self.reads.iter().find(|x| x.1 == 0 && x.2 > 0);
         let ratio = |x: &(String, u64, u64)| x.2 as f64 / x.1 as f64;
         let some = self.reads.iter().filter(|x| x.1 > 0);
         let lo = some.clone().min_by(|a, b| ratio(a).total_cmp(&ratio(b)));
         let hi = some.max_by(|a, b| ratio(a).total_cmp(&ratio(b)));
         eprintln!("operand reads per fanout: none {zero:?}, least {lo:?}, most {hi:?}");
-        let (Some(_), Some(lo), Some(hi)) = (zero, lo, hi) else {
+        let (true, Some(lo), Some(hi)) = (zero.is_some() || !zero_too, lo, hi) else {
             panic!("{:?}", self.reads);
         };
         assert!(ratio(hi) > spread * ratio(lo), "{lo:?} {hi:?}");
@@ -278,7 +279,7 @@ fn pisa_worst_cases_cover_the_core_on_every_example_run() {
         "examples on the core: {programs} programs, {} runs, {} exact, {} truncated",
         t.runs, t.exact, t.truncated
     );
-    t.no_price(4.0);
+    t.no_price(true, 4.0);
     assert!(
         // truncated: the loops of step_even and step_moving (and the
         // fixtures' runs from a seeded store), which PISA-T, with no
@@ -345,7 +346,8 @@ fn tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program() {
         "lifted on the core: {programs} programs, {bounded} bounded; {} runs, {} exact, {} truncated",
         t.runs, t.exact, t.truncated
     );
-    t.no_price(4.0);
+    // every lifted function reads a fanout: no zero here
+    t.no_price(false, 4.0);
     assert!(
         programs >= 85 && bounded >= 85 && t.runs >= 2040 && t.exact >= 500 && t.truncated <= 22,
         "{programs} {bounded} {t:?}"

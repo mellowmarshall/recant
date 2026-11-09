@@ -29,7 +29,7 @@
 # reads at the PISA-T level (recant-core-model front.rs, READ_SE read stages per
 # operand read, [I]). No price per R-MIR fanout can hold: a program with no
 # fanout reads 81 operands at PISA-T (assert_call.rc), and the reads per fanout
-# of the others go from 3.3 to 2.8e11. The PISA-T worst case counts the reads.
+# of the others go from 2.7 to 2.8e11. The PISA-T worst case counts the reads.
 
 class forward  data rev 1  [I]  the definition of E_rev: one data operation (#142 comment 6620056161, Updated results 2)
 

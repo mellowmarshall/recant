@@ -27,8 +27,9 @@
 //!   exchanges read more, and a loop's tests read with no fanout. Measured
 //!   on the PISA-T worst cases (crates/recant-cli/tests/cli/cost_pisa.rs):
 //!   `assert_call.rc` has 0 fanouts and 81 operand reads, so no price per
-//!   fanout bounds it; among the others the reads per fanout go from 3.3
-//!   (`shift_rotate.rc`, 10 for 3) to 2.8·10^11 (`nested_loops.rc`). So
+//!   fanout bounds it; among the others the reads per fanout go from 2.7
+//!   (the lifted `suite::bits::flp2`, 95 for 35) to 2.8·10^11
+//!   (`nested_loops.rc`, its loops' tests). So
 //!   the read count is PISA-T's: its worst case counts operand reads as
 //!   one of its kinds (the test's `weigh`), within every core run. The
 //!   recant-energy table prices only the steps `recant profile` counts (a

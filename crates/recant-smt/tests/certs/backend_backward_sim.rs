@@ -13,8 +13,8 @@ use recant_backend::compile_mem;
 use recant_mir::wf;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::sim_backend::{
-    Fallbacks, backend, backend_back, backend_back_words, backend_backward, backend_backward_words,
-    backend_words, backward_fallbacks,
+    Fallbacks, backend, backend_back, backend_back_words, backend_backward,
+    backend_backward_within, backend_backward_words, backend_words, backward_fallbacks,
 };
 
 /// `backend-sim backward` of every memory program.
@@ -230,6 +230,26 @@ fn a_procedure_that_calls_proves_the_backward_form() {
         backend_backward(&c, &p, what),
         backend_backward_words(&c, &p, what),
     ]);
+}
+
+/// The byte budget of the backward form with effects (the long calls
+/// with flags make 61 MB): a memory program past a small budget is
+/// refused by name, and within the real one it is built. Light: no
+/// solver, about 0.01 s.
+#[test]
+fn the_backward_form_refuses_a_query_past_its_budget() {
+    let (m, p) = long_calls_with_flags(10);
+    let c = wf::check(&m).expect("checked");
+    let cert = backend_backward(&c, &p, "short calls").expect("within the budget");
+    let n = cert.query.len();
+    assert!(n < recant_smt::sim_backend::BACKWARD_MAX_BYTES / 100, "{n}");
+    let e = backend_backward_within(&c, &p, "short calls", n - 1).err();
+    let e = e.map(|e| e.to_string()).unwrap_or_default();
+    assert!(
+        e.contains("short calls backward") && e.contains(&format!("{n} bytes")),
+        "{e}"
+    );
+    assert!(backend_backward_within(&c, &p, "short calls", n).is_ok());
 }
 
 /// [`crate::long_calls`]' program with park flags: `main` calls `p` (it

@@ -328,10 +328,21 @@ pub fn backend_backward(
     p: &Compiled,
     name: &str,
 ) -> Result<Certificate, BackendError> {
+    backend_backward_within(c, p, name, BACKWARD_MAX_BYTES)
+}
+
+/// [`backend_backward`], refused by name where its query is past `max`
+/// bytes.
+pub fn backend_backward_within(
+    c: &Checked,
+    p: &Compiled,
+    name: &str,
+    max: usize,
+) -> Result<Certificate, BackendError> {
     let cert = checked(c, p, &format!("{name} backward"), Mode::Inverse)?;
-    match cert.query.len() > BACKWARD_MAX_BYTES {
+    match cert.query.len() > max {
         true => Err(BackendError::Mismatch(format!(
-            "{}: the backward form's query is {} bytes, past {BACKWARD_MAX_BYTES} (Z3 runs out of its memory; the words form, backend_backward_words, is about half the bytes)",
+            "{}: the backward form's query is {} bytes, past {max} (Z3 runs out of its memory; the words form, backend_backward_words, is about half the bytes)",
             cert.name,
             cert.query.len()
         ))),

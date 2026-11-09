@@ -179,3 +179,12 @@ fn near_misses_of_stores_in_lift_sim_are_refuted() {
         );
     }
 }
+
+#[test]
+#[ignore = "debug"]
+fn dbg_dump() {
+    for (name, (f, l)) in certified() {
+        let c = sim(&f, &l, &name);
+        std::fs::write(format!("/data/Dev/recant/scratch-423/{}.smt2", name.replace("::", "_")), &c.query).unwrap();
+    }
+}

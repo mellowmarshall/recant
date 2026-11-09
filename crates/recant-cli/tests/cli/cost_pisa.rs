@@ -232,7 +232,7 @@ impl Tally {
         }
     }
 
-    /// The reason `fanouts` has no price (crates/recant-mir/src/cost.rs):
+    /// The reason `fanouts` has no price per fanout (crates/recant-mir/src/cost.rs):
     /// with `zero_too`, some program reads operands at PISA-T with no
     /// R-MIR fanout; and the reads per fanout of the others span more than
     /// `spread` times.

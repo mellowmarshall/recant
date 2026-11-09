@@ -17,8 +17,9 @@
 //!   (`Expr::each_value` over `Instr::Update`'s `e` and `Instr::Mem`'s
 //!   `addr`): the read drives the value's word to one more consumer and
 //!   consumes nothing (`Expr`). A condition's reads are not counted.
-//!   **No price can hold for it** (#417). The core model prices operand
-//!   reads at the PISA-T level, [I]: each register a decoded word names
+//!   **No price per fanout can hold for it** (#417). The core model
+//!   prices operand reads at the PISA-T level, [I]: each register a
+//!   decoded word names
 //!   (`Events::id_reads`) and each read-only operand WB uncomputes
 //!   (`wb_uncomputes`) pulses its row's 32 + 2 read stages
 //!   (`recant_core_model::front::READ_SE`). An R-MIR fanout count does
@@ -117,30 +118,39 @@
 //!
 //! **The recursion rule** (`crate::cost::recur`). A *self call* of `p` is
 //! a `call p` in `p` (in a run either way it runs `p` the same way as its
-//! caller); an `uncall p` in `p`, or a longer cycle of calls, stays
-//! [`Unbounded::Recursion`]. In the run's direction, `p`'s self calls are
-//! bounded when:
+//! caller); a longer cycle of calls stays [`Unbounded::Recursion`]. In
+//! the run's direction, `p`'s self calls are bounded when (each condition
+//! that fails is the [`Refused`] of [`Unbounded::SelfCall`], with the
+//! direction, and whether the other direction is bounded):
+//! - `p` makes no `uncall p` ([`Refused::Uncall`]);
 //! - a *guard*, a block whose jump is `k == L` (`L` a literal), is on
 //!   every path to a self call, which passes it by its false label (cut
-//!   that label's jumps and no self call is reached);
+//!   that label's jumps and no self call is reached: [`Refused::Guard`]);
 //! - `k`'s offset from its word at `p`'s start is the same on every path
-//!   to the guard's jump (`o`) and to each self call (`d`, the step: the
-//!   same at every self call), changed only by literals as for a counter;
-//! - `d` is odd;
+//!   to each self call (`d`, the step: the same at every self call),
+//!   changed only by literals as for a counter, and `d` is odd
+//!   ([`Refused::Step`]). Its offset at the guard's jump (`o`) is then
+//!   known too: every path to a self call passes the guard, so a word not
+//!   known there is not known at the self call;
 //! - and no run of one activation makes two self calls (the plan's most
-//!   self calls on a path is at most 1).
+//!   self calls on a path is at most 1: [`Refused::Tree`]).
 //!
 //! Then the activation at depth `j` sees `k0 + j·d + o` at its guard, and
 //! an odd step meets `L` within 2^32 activations; the activation that
 //! meets it makes no self call. So a run is one chain of at most
 //! `2^32 / gcd(d, 2^32)` = 2^32 activations, and its worst case is that
 //! many times one activation's (its self call counted as one `control`).
+//! Its blame (`crate::cost::blame`) is the same: each statement's figure
+//! is its events in one activation times the activations, so a path's
+//! figures add up to the worst case along it, and a budget is refused
+//! exactly when the worst case is over it.
 //! The rule holds for every start store, and in each direction alone:
 //! `fib` (spec/lang/examples/fibonacci.rc) is bounded forward (`n` one
 //! less at each self call, past `n == 0`), but its backward run's guard
 //! is `x1 == x2`, no counter, and from `(x1, x2) = (1, 3)` the pairs its
 //! nested uncalls see are never equal (not mod 8, so not mod 2^32): no
-//! bound backward, so `fib` stays unbounded. `rec_in_loop`'s `r` steps
+//! bound backward, so `fib` stays unbounded, refused backward for its
+//! guard. `rec_in_loop`'s `r` steps
 //! `d` by one past `d == 0` either way, but its loop's counter `k` is
 //! written by the self call in it, so no loop rule bounds the loop.
 
@@ -319,7 +329,10 @@ impl Unbounded {
                     (true, Dir::Forward) => "bounded backward; ",
                     (false, _) => "",
                 };
-                format!("its self call is unbounded: {bounded}{run}, {}", why.words())
+                format!(
+                    "its self call is unbounded: {bounded}{run}, {}",
+                    why.words()
+                )
             }
             Unbounded::Callee { callee, .. } => {
                 format!("it calls `{}`, which has no worst case", name(*callee))
@@ -572,7 +585,10 @@ pub fn worst_in(m: &Module, costs: &Costs, p: ProcId, dir: Dir) -> Worst {
 /// Each block's events: its statements (a call with its callee's worst
 /// case) and its end; the first call of an unbounded callee is the
 /// procedure's reason.
-pub(crate) fn own_events(p: &Proc, callee: &dyn Fn(usize) -> Option<Worst>) -> Result<Vec<Events>, Unbounded> {
+pub(crate) fn own_events(
+    p: &Proc,
+    callee: &dyn Fn(usize) -> Option<Worst>,
+) -> Result<Vec<Events>, Unbounded> {
     let mut out = Vec::with_capacity(p.blocks.len());
     for (b, blk) in p.blocks.iter().enumerate() {
         let mut e = Events::end();

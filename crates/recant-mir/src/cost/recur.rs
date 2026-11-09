@@ -5,9 +5,9 @@
 //! The rule reads the procedure's blocks only; its bound is a number of
 //! activations, nested in one chain.
 
-use super::{Refused, Unbounded};
 use super::bound::{Delta, Side, equalities, order, span};
 use super::graph::{Graph, ends};
+use super::{Refused, Unbounded};
 use crate::interp::Site;
 use crate::ir::{Block, Dir, Instr, Link, Proc};
 

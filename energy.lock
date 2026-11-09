@@ -103,7 +103,7 @@ spec/lang/examples/chacha_quarter_round_inverse.rc main 12 0 8 0 0 1
 spec/lang/examples/dot_product.rc dot 3 0 6 0 0 1
 spec/lang/examples/dot_product.rc main 7 0 13 0 0 5
 spec/lang/examples/expressions.rc main 9 0 18 0 0 1
-spec/lang/examples/fibonacci.rc fib unbounded line 22: `fib` is in a cycle of calls (recursion)
+spec/lang/examples/fibonacci.rc fib unbounded line 22: its self call is unbounded: bounded forward; backward (an uncall), no guard `k == L` (L a literal) that every self call passes by its false label
 spec/lang/examples/fibonacci.rc main unbounded line 28: it calls `fib`, which has no worst case
 spec/lang/examples/linear_layer.rc lt 10 0 8 0 0 1
 spec/lang/examples/linear_layer.rc main 16 0 12 0 0 5

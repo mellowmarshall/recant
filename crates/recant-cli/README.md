@@ -204,7 +204,7 @@ error; a closed stderr loses the message, never the exit code.
   not backward, `rec_in_loop`'s `r` refused by its loop.
 - `cost_pisa.rs`: the PISA-T worst case (with operand reads) against the
   core model's counts, each run against its own direction's worst case;
-  the operand reads per R-MIR fanout, which no price can fix.
+  the operand reads per R-MIR fanout, which no price per fanout can fix.
 - `energy_lock.rs`: the ratchet on dot_product.rc edited (a raise refused
   without its line, passed with it; a raise in each class, and one beside
   a lower count; a lowering free; a new or unbounded procedure a raise;

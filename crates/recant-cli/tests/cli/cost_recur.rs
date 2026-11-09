@@ -97,7 +97,8 @@ fn each_recursion_near_miss_is_refuted_by_a_run() {
 pub(crate) fn refused(c: &Costed, name: &str, why: Refused) {
     let r = c.module.procs.iter().position(|p| p.name == "r");
     let w = worst_in(&c.module, &c.costs, r, Dir::Forward);
-    let want = |d| matches!(&w, Err(Unbounded::SelfCall { why: y, dir, .. }) if *y == why && *dir == d);
+    let want =
+        |d| matches!(&w, Err(Unbounded::SelfCall { why: y, dir, .. }) if *y == why && *dir == d);
     assert!(want(Dir::Forward), "{name}: {w:?}");
     let b = worst_in(&c.module, &c.costs, r, Dir::Backward);
     assert!(
@@ -139,10 +140,21 @@ fn the_recursive_examples() {
     let both = &c.costs.procs[0];
     let u = both.clone().expect_err("unbounded");
     assert!(
-        matches!(u, Unbounded::SelfCall { dir: Dir::Backward, why: Refused::Guard, other: true, .. }),
+        matches!(
+            u,
+            Unbounded::SelfCall {
+                dir: Dir::Backward,
+                why: Refused::Guard,
+                other: true,
+                ..
+            }
+        ),
         "{u:?}"
     );
-    assert!(u.reason(&c.module).contains("bounded forward; backward (an uncall), no guard"));
+    assert!(
+        u.reason(&c.module)
+            .contains("bounded forward; backward (an uncall), no guard")
+    );
     assert!(c.costs.main.is_err());
     let (n, e, done) = run(&c, Dir::Forward, &[0, 0, 4], 6);
     // main's own: its call and its end

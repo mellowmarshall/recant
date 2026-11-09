@@ -28,7 +28,10 @@ fn each_direction_has_its_own_counter() {
     let (n, _, done) = run(&c, Dir::Backward, &[4294967293, 0], 6);
     assert!(done && n == 4, "{n}");
     for dir in [Dir::Forward, Dir::Backward] {
-        assert!(worst_in(&c.module, &c.costs, Some(0), dir).is_ok(), "{dir:?}");
+        assert!(
+            worst_in(&c.module, &c.costs, Some(0), dir).is_ok(),
+            "{dir:?}"
+        );
     }
 }
 
@@ -102,7 +105,11 @@ fn a_recursion_budget_is_refused_exactly_over_the_worst_case() {
             for (limit, over) in [(w.0[k], false), (w.0[k] - 1, true)] {
                 let text = format!("{} {proc} {class}<={limit}\n", c.id);
                 let notes = check(&c, &budgets(&text, "b").expect("a budget")).expect("checked");
-                assert_eq!(notes.len(), usize::from(over), "{proc} {class}<={limit}: {notes:?}");
+                assert_eq!(
+                    notes.len(),
+                    usize::from(over),
+                    "{proc} {class}<={limit}: {notes:?}"
+                );
             }
         }
     }
@@ -110,7 +117,9 @@ fn a_recursion_budget_is_refused_exactly_over_the_worst_case() {
     let path = figures
         .iter()
         .filter(|(s, _)| matches!(s, Site::Instr(b, _) | Site::Tail(b) if [0, 2, 3].contains(b)))
-        .fold(Events::default(), |a, (_, e)| a.plus(e.clone().expect("bounded")));
+        .fold(Events::default(), |a, (_, e)| {
+            a.plus(e.clone().expect("bounded"))
+        });
     assert_eq!(Ok(path), c.costs.procs[0], "{figures:?}");
     let call = figures.iter().find(|(s, _)| *s == Site::Instr(2, 1));
     assert_eq!(

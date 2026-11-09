@@ -2723,7 +2723,21 @@ outcome dropped (the unit tests); the `EXCH` not writing the stack word
 (the simulation proofs); the transfer lemma's and the `EXCH` lemma's live
 premises dropped (the lemma proofs).
 
-RLIMIT_SECTION
+**Measured** (Z3 rlimit, two empty scratch caches, `--test-threads=1`,
+main `74c5ef0` and this branch, rows by query name): of main's 2,304
+rows none is gone and 3 changed, none of them a main query: `backend-back-sim`
+of `sum_loop.rc unused` and `linear_layer.rc lt` show 14 and 16 → 68, the
+most of any check of the certificate, now its new `HALT` lemma's (the main
+query's bytes are the same); `rule wake [Reg(1)] msize 0` 170 → 0, a cache
+hit (the nested program's certificate carried it first). Each memory
+`backend-sim` query spends what it spent on main and is 298 bytes longer
+(its claim text); each memory `backend-back-sim` query has the same bytes:
+the transfers by lemma give the terms the encoding gave. The 13 backward
+forms spend 501,463 in all (`array_reverse.rc msize 4` 225,906,
+`call_memory.rc msize 3` 166,358, `parked_bounds.rc msize 4` 101,328, the
+others at most 2,153); the 58 transfer, link `EXCH` and `HALT` lemmas 74
+to 816 each (8,095 in all). The suite: main 160 tests, 4:29 and 2.17 GB
+peak; here 167, 5:15 and 2.28 GB.
 
 **Left:** the backward form runs every word by the encoding (its own
 effects and lemmas would need a backward argument from a related machine,

@@ -53,7 +53,9 @@ fn every_call_transfer_runs_as_its_lemma() {
 fn lemmas(live: bool) -> Vec<(Transfer, Certificate)> {
     let mut out = Vec::new();
     let (nm, np) = nested();
-    let all = programs().into_iter().chain([("nested".to_string(), nm, np)]);
+    let all = programs()
+        .into_iter()
+        .chain([("nested".to_string(), nm, np)]);
     for (name, m, p) in all {
         let c = wf::check(&m).expect("checked");
         let r = backend_struct::check(&c, &p).unwrap_or_else(|e| panic!("{name}: {e}"));

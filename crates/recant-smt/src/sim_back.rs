@@ -171,7 +171,7 @@ impl Query<'_> {
             hook.transfers_run,
             hook.exchs_run,
         ];
-        self.fell_back.set(self.fell_back.get().add(&ran));
+        self.fell_back.set(self.fell_back.get().with(&ran));
         arrived.extend(back.cuts.into_iter().filter(|c| c.m.pc == at));
         let mut claims = hook.obligations;
         let back_at = match arrived.is_empty() {

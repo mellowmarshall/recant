@@ -181,7 +181,7 @@ impl Query<'_> {
             hook.taken,
             hook.guarded,
         ];
-        let fell = self.fell_back.get().add(&fell);
+        let fell = self.fell_back.get().with(&fell);
         self.fell_back.set(fell);
         if body.is_none() {
             *body = ends

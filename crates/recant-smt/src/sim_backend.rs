@@ -240,7 +240,7 @@ pub struct Fallbacks {
 
 impl Fallbacks {
     /// `self` with the counts `n`, in the fields' order.
-    pub fn add(self, n: &[usize]) -> Fallbacks {
+    pub fn with(self, n: &[usize]) -> Fallbacks {
         let at = |i: usize| n.get(i).copied().unwrap_or(0);
         Fallbacks {
             spans: self.spans + at(0),

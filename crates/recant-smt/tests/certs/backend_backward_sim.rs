@@ -71,7 +71,7 @@ fn every_end_of_the_backward_form_is_undone_as_its_effect_or_lemma() {
             false => &mut words,
             true => &mut memory,
         };
-        *into = into.add(&n);
+        *into = into.with(&n);
     }
     println!("backward form, words alone: {words:?}; with memory: {memory:?}");
     let ran = |f: &Fallbacks| [f.spans, f.paths, f.links, f.transfers, f.exchs];

@@ -58,7 +58,10 @@ impl Transfer {
 /// The transfers of every placed call of `placed`.
 pub fn transfers(placed: &BTreeSet<Placed>) -> Result<Vec<Transfer>, String> {
     let mut out = Vec::new();
-    for pl in placed.iter().filter(|pl| CALLS.contains(&pl.inst.flow.as_str())) {
+    for pl in placed
+        .iter()
+        .filter(|pl| CALLS.contains(&pl.inst.flow.as_str()))
+    {
         let i = &pl.inst;
         let f = flow(&i.flow).ok_or("not in the table")?;
         let role = |r: &str| {
@@ -99,15 +102,15 @@ fn word(prog: &[u32], a: u32) -> u32 {
     prog.get(a as usize).copied().unwrap_or(0)
 }
 
+/// A transfer's leg: its start, its two words (index and word), the link
+/// in r31, and its end.
+type Leg = (u32, [(u32, u32); 2], u32, u32);
+
 /// The lemma named `name`: for each leg `(from, words, link, to)`, from any
 /// machine at `from` with BR 0 and `link` in r31, the run of `words` (every
 /// other word 0, a `HALT`) reaches `to` with BR 0 and the machine
 /// unchanged.
-fn lemma_of(
-    name: &str,
-    legs: &[(u32, [(u32, u32); 2], u32, u32)],
-    flags: Option<bool>,
-) -> Result<Certificate, String> {
+fn lemma_of(name: &str, legs: &[Leg], flags: Option<bool>) -> Result<Certificate, String> {
     let mut s = Script::new();
     s.comment(&format!(
         "recant-smt backend transfer lemma: {name}\nclaim: from any machine at a call's site (or its callee's exit) with BR 0 and the link to the callee's entry (or back to the site) in r31, the code reaches the callee's begin (or the instruction after the site) with BR 0 and every register and data word unchanged{}\nthe first check-sat must be sat, the second unsat",
@@ -137,7 +140,12 @@ fn lemma_of(
     let mut claim = Vec::new();
     let mut w = Words::new(&mut s);
     for (from, words, l, to) in legs {
-        let top = words.iter().map(|(a, _)| *a).chain([*to]).max().unwrap_or(0);
+        let top = words
+            .iter()
+            .map(|(a, _)| *a)
+            .chain([*to])
+            .max()
+            .unwrap_or(0);
         let mut prog = vec![0; top as usize + 1];
         for (a, wd) in words {
             prog[*a as usize] = *wd;
@@ -223,8 +231,13 @@ pub fn halt_lemma(prog: &[u32], at: u32, flags: bool) -> Result<Certificate, Str
         free: &[],
     };
     let mut w = Words::new(&mut s);
-    let stops = pisa::run(&mut w, img, Dir::Forward, vec![("true".to_string(), m.clone())])
-        .map_err(|e| e.to_string())?;
+    let stops = pisa::run(
+        &mut w,
+        img,
+        Dir::Forward,
+        vec![("true".to_string(), m.clone())],
+    )
+    .map_err(|e| e.to_string())?;
     let done: Vec<_> = stops
         .iter()
         .filter(|t| t.why == Why::THalt && t.m.pc == at && t.m.br == 0)
@@ -308,11 +321,19 @@ pub fn exch_lemma(
         free: &[],
     };
     let mut w = Words::new(&mut s);
-    let stops = pisa::run(&mut w, img, Dir::Forward, vec![("true".to_string(), m.clone())])
-        .map_err(|e| e.to_string())?;
+    let stops = pisa::run(
+        &mut w,
+        img,
+        Dir::Forward,
+        vec![("true".to_string(), m.clone())],
+    )
+    .map_err(|e| e.to_string())?;
     let inside = app(
         "bvult",
-        &[&app("bvadd", &[&base, &lit(32, u64::from(LINK_WORDS))]), &lit(32, mem as u64)],
+        &[
+            &app("bvadd", &[&base, &lit(32, u64::from(LINK_WORDS))]),
+            &lit(32, mem as u64),
+        ],
     );
     // in the memory: at `at + 1`, r31 and the word exchanged
     let mut want = m.clone();

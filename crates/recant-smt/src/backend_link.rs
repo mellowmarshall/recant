@@ -17,8 +17,8 @@
 //! straight-line code). The simulation certificates (`backend-sim`,
 //! `backend-back-sim`) run each such stretch as its lemma says, with park
 //! flags in a memory program where the stretch's register is live (#396);
-//! the call code's `SWAPBR`s, link `EXCH`s and `HALT` still run by the
-//! encoding (#418).
+//! the call code's `SWAPBR`s, link `EXCH`s and `HALT` have their own
+//! lemmas ([`crate::backend_transfer`], #418).
 
 use crate::backend_flow::Placed;
 use crate::backend_place::words_in;

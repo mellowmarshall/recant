@@ -60,11 +60,19 @@ fn lemmas(live: bool) -> Vec<(Transfer, Certificate)> {
             out.push((t, lemma(prog, &t, flags).expect("built")));
         }
         let halt = Relation::of(&m, &p).expect("relation").codes[0].exit;
-        let t = Transfer { site: halt, entry: halt, exit: halt };
+        let t = Transfer {
+            site: halt,
+            entry: halt,
+            exit: halt,
+        };
         out.push((t, halt_lemma(prog, halt, p.uses_memory()).expect("built")));
         let mem = (p.program.machine.mem.len(), p.layout.stack_start());
         for x in exchs(&r.flow_placed) {
-            let t = Transfer { site: x, entry: x, exit: x };
+            let t = Transfer {
+                site: x,
+                entry: x,
+                exit: x,
+            };
             out.push((t, exch_lemma(prog, x, mem, flags).expect("built")));
         }
     }
@@ -91,4 +99,106 @@ fn every_call_transfer_lemma_proves() {
     let certs: Vec<Certificate> = lemmas(true).into_iter().map(|(_, c)| c).collect();
     assert!(certs.len() >= 20, "{} lemmas", certs.len());
     prove_all("call transfers", &certs, &|_, _| String::new());
+}
+
+/// A memory program whose procedure calls (a saving entry and exit, so
+/// link `EXCH`s with park flags): `p` parks and wakes `a` around a call of
+/// `q`, which adds `b` to `a`.
+pub fn nested() -> (recant_mir::ir::Module, recant_backend::Compiled) {
+    let m = crate::backend_memory_sim_near::parsed(
+        "a b\nprocedure q\n  a += b\nprocedure p\n  park b;\n  call q;\n  wake b\nprocedure main\n  call p;\n  uncall p",
+    );
+    let p = recant_backend::compile(&wf::check(&m).expect("checked")).expect("compiles");
+    assert!(p.uses_memory());
+    (m, p)
+}
+
+/// Without r31's live premise, each memory program's transfer lemma is
+/// refuted (a `SWAPBR` of a parked r31 stops with `TPark`), and without
+/// r30's and r31's, each link `EXCH` lemma of [`nested`].
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_transfer_or_exch_lemma_without_its_live_link_is_refuted() {
+    let mut n = 0;
+    let mut all: Vec<(String, recant_mir::ir::Module, recant_backend::Compiled)> =
+        crate::backend_memory::memory_programs();
+    let (m, p) = nested();
+    all.push(("nested".to_string(), m, p));
+    for (name, m, p) in all {
+        let c = wf::check(&m).expect("checked");
+        let r = backend_struct::check(&c, &p).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let prog = &p.program.machine.prog;
+        for t in transfers(&r.flow_placed).expect("transfers") {
+            refuted(&lemma(prog, &t, Some(false)).expect("built"));
+            n += 1;
+        }
+        let mem = (p.program.machine.mem.len(), p.layout.stack_start());
+        for x in exchs(&r.flow_placed) {
+            refuted(&exch_lemma(prog, x, mem, Some(false)).expect("built"));
+            n += 1;
+        }
+    }
+    assert!(n >= 8, "{n} lemmas");
+}
+
+/// Real code changed in one word, each refuted by its lemma on the
+/// program's words (the structural check would refuse each too): the
+/// callee's entry `SWAPBR r29` for `SWAPBR r31` (the transfer jumps by a
+/// free word), `main`'s `HALT` made `XORI r6, 0` (the run goes past it),
+/// and a saving exit's `MXOR r31, [r30]` for its `EXCH` (the stack word
+/// is read, not written back).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_wrong_word_of_the_call_code_is_refuted_by_its_lemma() {
+    use crate::backend_memory_near::{changed, lines};
+    let (m, p) = nested();
+    let c = wf::check(&m).expect("checked");
+    let r = backend_struct::check(&c, &p).expect("checked");
+    let ts = transfers(&r.flow_placed).expect("transfers");
+    let into_q = ts
+        .iter()
+        .find(|t| p.program.labels.get("p0_entry") == Some(&t.entry))
+        .expect("a call of q");
+    let near = changed(&p, &|a| {
+        lines(a, "p0_entry: SWAPBR r31", "p0_entry: SWAPBR r29")
+    });
+    let flags = Some(true);
+    refuted(&lemma(&near.program.machine.prog, into_q, flags).expect("built"));
+    let halt = Relation::of(&m, &p).expect("relation").codes[0].exit;
+    let near = changed(&p, &|a| {
+        lines(a, "main_halt: HALT", "main_halt: XORI r6, 0")
+    });
+    refuted(&halt_lemma(&near.program.machine.prog, halt, true).expect("built"));
+    let exit = p.program.labels["p1_exit"];
+    let x = exchs(&r.flow_placed)
+        .into_iter()
+        .find(|x| *x < exit && exit - x <= 4)
+        .expect("p's saving exit");
+    let near = changed(&p, &|a| {
+        let ls: Vec<&str> = a.lines().collect();
+        let mut out: Vec<String> = ls.iter().map(|l| l.to_string()).collect();
+        out[asm_line(&ls, x)] = "    MXOR r31, [r30]".to_string();
+        out.join("\n") + "\n"
+    });
+    let mem = (p.program.machine.mem.len(), p.layout.stack_start());
+    refuted(&exch_lemma(&near.program.machine.prog, x, mem, flags).expect("built"));
+}
+
+/// The line of `asm` that holds the instruction at index `at` (every
+/// line that is not blank, a comment, a directive or a lone label holds
+/// one).
+fn asm_line(ls: &[&str], at: u32) -> usize {
+    let mut n = 0;
+    for (j, l) in ls.iter().enumerate() {
+        let body = l.split(';').next().unwrap_or("").trim();
+        let body = body.rsplit_once(':').map_or(body, |(_, b)| b.trim());
+        if body.is_empty() || body.starts_with('.') {
+            continue;
+        }
+        if n == at {
+            return j;
+        }
+        n += 1;
+    }
+    panic!("no line holds index {at}")
 }

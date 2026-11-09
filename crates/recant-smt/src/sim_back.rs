@@ -65,8 +65,9 @@
 //! the hook puts the path at the path's start by the path's forward flow
 //! lemma and R-STEP; [`crate::sim_jumps`] states the argument.
 //!
-//! The backward run of every other word (the call sites, the entry and
-//! exit code) is the encoding's.
+//! **The call code's transfers and link `EXCH`s backward (#418)**, by
+//! their lemmas and R-STEP too ([`crate::sim_transfer`]). Every word runs
+//! by a lemma or an effect in the programs checked (`fallbacks`).
 
 use crate::backend_cert::BackendError;
 use crate::backend_struct::Span;

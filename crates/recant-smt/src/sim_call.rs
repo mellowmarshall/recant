@@ -13,6 +13,12 @@
 //! return `SWAPBR` jumps back to the site. Or the callee stops: on a false
 //! assertion when the R-MIR call stops with `SAssert`, on a full stack, or
 //! (when the R-MIR call runs out of fuel) anyhow.
+//!
+//! The site's and the entry's `SWAPBR`s, and the return's, run as the
+//! call's transfer lemma says ([`crate::sim_transfer`]). In the backward
+//! form ([`crate::sim_inverse`]) the hook runs backward: a path enters a
+//! callee at its return `SWAPBR` and goes on after its entry `SWAPBR`, by
+//! the callee's backward claim.
 
 use crate::backend_struct::Span;
 use crate::machine::Code;
@@ -127,7 +133,8 @@ pub(crate) struct Segment<'a> {
     /// The transfer starts reached, BR 0, whose transfer did not run as
     /// its lemma says: its words ran (#418).
     pub(crate) transfers_run: usize,
-    /// The link `EXCH`s reached: run by the encoding (#418).
+    /// The link `EXCH`s reached, BR 0, not run as their lemma says: their
+    /// words ran (#418).
     pub(crate) exchs_run: usize,
 }
 

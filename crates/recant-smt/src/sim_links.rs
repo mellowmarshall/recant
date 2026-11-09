@@ -31,7 +31,8 @@
 //!
 //! The `SWAPBR`s (the call's transfer, the entry and the return), a saving
 //! entry's and exit's `EXCH` of the link with its stack word, and `main`'s
-//! `HALT` are no stretch: they still run by the encoding.
+//! `HALT` are no stretch: they run by their own lemmas
+//! ([`crate::sim_transfer`], #418).
 
 use crate::backend_flow::Placed;
 use crate::backend_link::Stretch;

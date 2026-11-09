@@ -114,7 +114,10 @@ impl Transfers {
             return if m.br == 0 { Taken::Words } else { Taken::No };
         };
         let k = lit(32, u64::from(LINK_WORDS));
-        let inside = app("bvult", &[&app("bvadd", &[&st.base, &k]), &lit(32, mem as u64)]);
+        let inside = app(
+            "bvult",
+            &[&app("bvadd", &[&st.base, &k]), &lit(32, mem as u64)],
+        );
         let mut out = m.clone();
         let word = st.words.get(&LINK_WORDS).cloned().unwrap_or(Val::C(0));
         out.regs[lk] = word;
@@ -140,7 +143,9 @@ impl Transfers {
         let (t, l, to) = match site {
             None if self.halt == Some(m.pc) => {
                 return match m.br == 0 {
-                    true => Taken::Ran(vec![(Cond::K(true), Replaced::Stop(Why::THalt, m.clone()))]),
+                    true => {
+                        Taken::Ran(vec![(Cond::K(true), Replaced::Stop(Why::THalt, m.clone()))])
+                    }
                     false => Taken::No,
                 };
             }
@@ -189,5 +194,134 @@ impl Transfers {
             Some(_) => _ = out.calls.pop(),
         }
         Taken::Ran(vec![(Cond::K(true), Replaced::Run(out))])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A call at site 10 of a callee with entry 20 and exit 30.
+    fn call() -> Transfers {
+        let t = Transfer {
+            site: 10,
+            entry: 20,
+            exit: 30,
+        };
+        Transfers {
+            into: [(10, t)].into(),
+            back: [((30, 10), t)].into(),
+            back_end: [(11, t)].into(),
+            into_end: [((21, 10), t)].into(),
+            halt: Some(40),
+            exchs: [50].into(),
+        }
+    }
+
+    fn at(pc: u32, r31: u32) -> Mach {
+        let mut m = Mach::new(pc, vec![Val::C(0); 32]);
+        m.regs[31] = Val::C(r31);
+        m
+    }
+
+    fn run(t: Taken) -> Mach {
+        match t {
+            Taken::Ran(r) => match &r[..] {
+                [(Cond::K(true), Replaced::Run(m))] => m.clone(),
+                _ => panic!("one run"),
+            },
+            _ => panic!("taken"),
+        }
+    }
+
+    /// The hook's checks have no reachable near miss (r30 and r31 are
+    /// never a home, and no step parks them), so they are pinned here: a
+    /// transfer is taken, forward and backward, only with BR 0, its link
+    /// in r31 and r31's flag the live literal, and moves the site onto or
+    /// off the calls in progress; `HALT` stops with `THalt`.
+    #[test]
+    fn a_transfer_is_taken_only_from_its_link() {
+        let t = call();
+        let into = run(t.ran(&at(10, 10)));
+        assert_eq!((into.pc, &into.calls[..]), (21, &[10][..]));
+        let mut e = at(30, 10u32.wrapping_sub(30));
+        e.calls = vec![10];
+        let back = run(t.ran(&e));
+        assert_eq!((back.pc, back.calls.len()), (11, 0));
+        // backward: from `p + 1` to the exit inside the call, and from
+        // `c + 1` to the site
+        let b = run(t.undone(&at(10, 10u32.wrapping_sub(30)), 11));
+        assert_eq!((b.pc, &b.calls[..]), (30, &[10][..]));
+        let mut c1 = at(20, 10);
+        c1.calls = vec![10];
+        let s = run(t.undone(&c1, 21));
+        assert_eq!((s.pc, s.calls.len()), (10, 0));
+        // the wrong link, BR not 0, or a free flag on r31: the words run
+        assert!(matches!(t.ran(&at(10, 11)), Taken::Words));
+        let mut flying = at(10, 10);
+        flying.br = 3;
+        assert!(matches!(t.ran(&flying), Taken::No));
+        let mut parked = at(10, 10);
+        parked.park[31] = "f31".to_string();
+        assert!(matches!(t.ran(&parked), Taken::Words));
+        assert!(matches!(t.undone(&parked, 21), Taken::No));
+        // another site's call: not this transfer back
+        let mut other = e.clone();
+        other.calls = vec![12];
+        assert!(matches!(t.ran(&other), Taken::No));
+        match t.ran(&at(40, 0)) {
+            Taken::Ran(r) => {
+                assert!(matches!(&r[..], [(_, Replaced::Stop(Why::THalt, m))] if m.pc == 40))
+            }
+            _ => panic!("HALT stops"),
+        }
+    }
+
+    /// A link `EXCH` is taken only with BR 0, `LINK_WORDS` in r30 over a
+    /// stack base and r30's and r31's flags live; it exchanges r31 and the
+    /// stack word where that word is in the memory, and stops with `TMem`
+    /// where it is not (both outcomes, each under its guard).
+    #[test]
+    fn a_link_exch_exchanges_or_fills_the_stack() {
+        let t = call();
+        let mut m = at(50, 7);
+        m.regs[30] = Val::C(LINK_WORDS);
+        m.stack = Some(crate::pisa_stack::Stack {
+            reg: 30,
+            base: "base".to_string(),
+            frame: 4,
+            words: [(LINK_WORDS, Val::C(9))].into(),
+        });
+        for back in [false, true] {
+            let Taken::Ran(r) = t.exch(&m, back, 100) else {
+                panic!("taken")
+            };
+            let [
+                (Cond::S(g), Replaced::Run(out)),
+                (Cond::S(h), Replaced::Stop(Why::TMem, here)),
+            ] = &r[..]
+            else {
+                panic!("a run and a stop")
+            };
+            assert_eq!(h, &not(g));
+            assert!(g.contains("base"), "{g}");
+            assert_eq!(out.regs[31], Val::C(9));
+            let st = out.stack.as_ref().expect("a stack");
+            assert_eq!(st.words[&LINK_WORDS], Val::C(7));
+            let pcs = match back {
+                false => (51, 50),
+                true => (50, 51),
+            };
+            assert_eq!((out.pc, here.pc), pcs);
+        }
+        let mut parked = m.clone();
+        parked.park[30] = "f30".to_string();
+        assert!(matches!(t.exch(&parked, false, 100), Taken::Words));
+        let mut moved = m.clone();
+        moved.regs[30] = Val::C(2);
+        assert!(matches!(t.exch(&moved, false, 100), Taken::Words));
+        let mut inside = m.clone();
+        inside.calls = vec![10];
+        assert!(matches!(t.exch(&inside, false, 100), Taken::No));
     }
 }

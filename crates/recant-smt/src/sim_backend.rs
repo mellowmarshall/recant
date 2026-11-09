@@ -71,7 +71,7 @@ macro_rules! backend_back_sim_claim {
 /// park flags ([`crate::sim_state`]).
 macro_rules! backend_sim_memory_claim {
     () => {
-        "As backend-sim, with the program's memory and park flags: each block start holds a free flag per variable in its home register (a variable in the frame live; every other flag live) and a free program memory of msize words, on both sides, and a cut reached holds the R-MIR run's flags and memory too. Where the R-MIR block stops with a core stop, the PISA-T run stops at the trap that stands for it (SMem a TMem on a trap stub's EXCH, SParked TPark, SNull TNull, SAssert a TCome on the condition register's CBNZ) with the state before the stopping statement: each variable's word and flag in its register, a variable in the frame its word (where the statement swaps it out, its frame word, or that word 0 and the word in a pool register), and the program's memory. Each segment's premise is that its R-MIR run can reach a cut or the code's end without a stop, unless it must stop. A call site gives the callee the call's flags and memory, and the callee's exit puts its end flags and memory; a callee may stop with any core stop. Each statement's code runs as its effect, its stops included (the structural check's stop discipline, the word rules' lemmas with park flags and the memory rules' lemmas), forward and backward (backward, where the terms at a span's end do not show that it meets the span's conditions, a merged path's word in the condition register or a temporary, the span is undone under the Bool that it does, and the path arrives nowhere, which the claim does not allow, where it does not). Each branch pair's path runs as its flow lemma with park flags says, where its condition register's flag is live (the lemma: from a free flag on every register, the condition register's live, the path ends as stated with every register, flag and data word unchanged); each straight-line stretch of the call code (a call's ADDI r31s, an exit's ADDI r31 and NEG r31, a saving entry's and exit's ADDI r30, main's stack start and end) runs as its lemma with park flags says, where its register's flag is live; every other word (the call code's SWAPBRs and link EXCHs) runs by the encoding. A statement's stop is a stop in its own code. No run reaches an access or a jump the encoding does not model."
+        "As backend-sim, with the program's memory and park flags: each block start holds a free flag per variable in its home register (a variable in the frame live; every other flag live) and a free program memory of msize words, on both sides, and a cut reached holds the R-MIR run's flags and memory too. Where the R-MIR block stops with a core stop, the PISA-T run stops at the trap that stands for it (SMem a TMem on a trap stub's EXCH, SParked TPark, SNull TNull, SAssert a TCome on the condition register's CBNZ) with the state before the stopping statement: each variable's word and flag in its register, a variable in the frame its word (where the statement swaps it out, its frame word, or that word 0 and the word in a pool register), and the program's memory. Each segment's premise is that its R-MIR run can reach a cut or the code's end without a stop, unless it must stop. A call site gives the callee the call's flags and memory, and the callee's exit puts its end flags and memory; a callee may stop with any core stop. Each statement's code runs as its effect, its stops included (the structural check's stop discipline, the word rules' lemmas with park flags and the memory rules' lemmas), forward and backward (backward, where the terms at a span's end do not show that it meets the span's conditions, a merged path's word in the condition register or a temporary, the span is undone under the Bool that it does, and the path arrives nowhere, which the claim does not allow, where it does not). Each branch pair's path runs as its flow lemma with park flags says, where its condition register's flag is live (the lemma: from a free flag on every register, the condition register's live, the path ends as stated with every register, flag and data word unchanged); each straight-line stretch of the call code (a call's ADDI r31s, an exit's ADDI r31 and NEG r31, a saving entry's and exit's ADDI r30, main's stack start and end) runs as its lemma with park flags says, where its register's flag is live; each call's SWAPBRs into its callee and back, each saving entry's and exit's link EXCH (or its TMem stop on a full stack) and main's HALT run as their lemmas with park flags say, where r31's (and for an EXCH r30's) flag is live. A statement's stop is a stop in its own code. No run reaches an access or a jump the encoding does not model."
     };
 }
 
@@ -101,7 +101,8 @@ macro_rules! backend_sim_backward_claim {
 /// For a program that uses the data memory or park flags:
 #[doc = backend_sim_memory_claim!()]
 /// The certificate's lemmas are the rule and flow lemmas the check relies
-/// on.
+/// on, and the call code's transfer, link `EXCH` and `HALT` lemmas
+/// ([`crate::backend_transfer`]).
 pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     checked(c, p, name, Mode::Forward)
 }
@@ -137,7 +138,8 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
     let prog = &p.program.machine.prog;
     let flags = p.uses_memory().then_some(true);
     for t in crate::backend_transfer::transfers(&r.flow_placed).map_err(BackendError::Mismatch)? {
-        cert.lemmas.push(lemma(crate::backend_transfer::lemma(prog, &t, flags))?);
+        cert.lemmas
+            .push(lemma(crate::backend_transfer::lemma(prog, &t, flags))?);
     }
     let halt = Relation::of(c.module(), p)?.codes[0].exit;
     let halts = crate::backend_transfer::halt_lemma(prog, halt, p.uses_memory());
@@ -207,8 +209,9 @@ pub struct Fallbacks {
     /// its lemma says (backward: its end, `p + 1` or `c + 1`), so that its
     /// `SWAPBR`s (or `HALT`) ran by the encoding (#418).
     pub transfers: usize,
-    /// A saving entry's or exit's link `EXCH` reached (backward: undone),
-    /// which runs by the encoding (#418).
+    /// A saving entry's or exit's link `EXCH` reached, BR 0 (backward:
+    /// undone), that did not run as its lemma says, so that it ran by the
+    /// encoding (#418).
     pub exchs: usize,
 }
 
@@ -225,10 +228,11 @@ impl Fallbacks {
 }
 
 /// How many times a path of [`backend`] (with `back`, [`backend_back`])
-/// reached a span that did not run as its effect, or a branch pair's path
-/// that did not run as its lemma says, its words running by the encoding
-/// instead (sound). Over the memory programs both are 0 both ways (spans
-/// #375, paths #386).
+/// reached a span that did not run as its effect, or a branch pair's path,
+/// a call code's stretch, a call's transfer, `main`'s `HALT` or a link
+/// `EXCH` that did not run as its lemma says, its words running by the
+/// encoding instead (sound). Over the memory programs each is 0 both ways
+/// (spans #375, paths #386, stretches #396, transfers and `EXCH`s #418).
 pub fn fallbacks(c: &Checked, p: &Compiled, back: bool) -> Result<Fallbacks, BackendError> {
     let mode = match back {
         false => Mode::Forward,
@@ -330,11 +334,7 @@ fn build(
     inverse: &[crate::sim_inverse::Inverse],
 ) -> Result<(Certificate, Fallbacks), BackendError> {
     let (kind, claim, what) = match (mode, p.uses_memory()) {
-        (Mode::Inverse, _) => (
-            "backend",
-            Claim::BackendSim,
-            backend_sim_backward_claim!(),
-        ),
+        (Mode::Inverse, _) => ("backend", Claim::BackendSim, backend_sim_backward_claim!()),
         (Mode::Forward, false) => ("backend", Claim::BackendSim, backend_sim_claim!()),
         (Mode::Forward, true) => ("backend", Claim::BackendSim, backend_sim_memory_claim!()),
         (Mode::Backward, false) => (

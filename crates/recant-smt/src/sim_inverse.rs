@@ -121,9 +121,8 @@ fn body(
     };
     let (mut pc, mut stmts) = (label(t.body(k))?, Vec::new());
     for (j, i) in b.body.iter().enumerate() {
-        let none = |what: &str| {
-            BackendError::Mismatch(format!("{}: no {what}", t.step(k, At::Stmt(j))))
-        };
+        let none =
+            |what: &str| BackendError::Mismatch(format!("{}: no {what}", t.step(k, At::Stmt(j))));
         let at = (t, k, At::Stmt(j));
         match i {
             Instr::Call { .. } => {
@@ -134,7 +133,9 @@ fn body(
                 let s = p.steps.iter().find(|s| (s.target, s.block, s.at) == at);
                 let mut n = 0;
                 for x in &s.ok_or_else(|| none("step"))?.insts {
-                    n += crate::backend_rules::words(x).map_err(BackendError::Mismatch)?.len();
+                    n += crate::backend_rules::words(x)
+                        .map_err(BackendError::Mismatch)?
+                        .len();
                 }
                 let start = label(t.step(k, At::Stmt(j)))?;
                 pc = start + n as u32;

@@ -26,7 +26,9 @@ use recant_mir::ir::Module;
 use recant_mir::wf::{self, Checked};
 use recant_smt::backend_cert::{backend as whole, backend_backward};
 use recant_smt::cert::Outcome;
-use recant_smt::sim_backend::{backend, backend_back, backend_backward as sim_backward, backend_words};
+use recant_smt::sim_backend::{
+    backend, backend_back, backend_backward as sim_backward, backend_words,
+};
 
 /// `if a == 0 then b += 1 else c += 1 (n times) fi b == 1`.
 fn long_arm(n: usize) -> Module {

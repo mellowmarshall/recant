@@ -50,7 +50,6 @@ fn every_memory_program_backward_form_proves() {
     assert_eq!(n, certs.len());
 }
 
-
 /// Proved, each of `certs`.
 fn proved(certs: &[Result<Certificate, recant_smt::backend_cert::BackendError>]) {
     for c in certs {
@@ -88,7 +87,10 @@ fn a_loop_without_its_backward_stub_is_refuted_backward() {
         out.join("\n") + "\n"
     });
     let what = "near: array_reverse.rc, no backward stub";
-    proved(&[backend_words(&c, &near, what), backend_back_words(&c, &near, what)]);
+    proved(&[
+        backend_words(&c, &near, what),
+        backend_back_words(&c, &near, what),
+    ]);
     refuted(&backend_backward(&c, &near, what).expect("built"));
 }
 
@@ -108,17 +110,48 @@ fn double_fault_b_in_a_loop_without_its_second_burn_is_refuted_backward() {
     let p = compile_mem(&c, 0).expect("compiles");
     assert!(p.uses_memory());
     let what = "double fault (b) in a loop";
-    let all = |p| [backend(&c, p, what), backend_back(&c, p, what), backend_backward(&c, p, what)];
+    let all = |p| {
+        [
+            backend(&c, p, what),
+            backend_back(&c, p, what),
+            backend_backward(&c, p, what),
+        ]
+    };
     proved(&all(&p));
     // `burn a` is `BURN r1; BURN w`: the second line left out
     let near = changed(&p, &|a| {
         let ls: Vec<&str> = a.lines().collect();
-        let at = ls.iter().position(|l| l.trim() == "BURN r1").expect("burn a");
+        let at = ls
+            .iter()
+            .position(|l| l.trim() == "BURN r1")
+            .expect("burn a");
         assert!(ls[at + 1].trim().starts_with("BURN "), "BURN w");
         let mut out = ls[..=at].to_vec();
         out.extend(&ls[at + 2..]);
         out.join("\n") + "\n"
     });
-    proved(&[backend_words(&c, &near, what), backend_back_words(&c, &near, what)]);
-    refuted(&backend_backward(&c, &near, "near: double fault (b) in a loop, no BURN w").expect("built"));
+    proved(&[
+        backend_words(&c, &near, what),
+        backend_back_words(&c, &near, what),
+    ]);
+    refuted(
+        &backend_backward(&c, &near, "near: double fault (b) in a loop, no BURN w").expect("built"),
+    );
+}
+
+/// A memory program whose procedure calls (its link saved on the stack,
+/// [`crate::backend_call_transfers::nested`]) proves all three simulation
+/// claims, the backward form included: a backward call enters `p` at its
+/// return, undoes its saving exit and its call of `q` (`uncall q`).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_procedure_that_calls_proves_the_backward_form() {
+    let (m, p) = crate::backend_call_transfers::nested();
+    let c = wf::check(&m).expect("checked");
+    let what = "nested calls";
+    proved(&[
+        backend(&c, &p, what),
+        backend_back(&c, &p, what),
+        backend_backward(&c, &p, what),
+    ]);
 }

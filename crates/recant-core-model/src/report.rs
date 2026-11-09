@@ -112,15 +112,17 @@ impl Workload<'_> {
         }
     }
 
-    /// The same code on a full barrel (CPI 1, every context held).
+    /// The same code on a full barrel (every slot issues, every context
+    /// held): CPI 1, or with dual issue the run's instructions per slot.
     pub fn full_barrel(&self, b: &Baseline, p: &Prices, eta: f64) -> Row {
-        let per_instr = Ledger::full_barrel(&self.bits, p, eta);
+        let k = self.events.per_slot();
+        let per_instr = Ledger::full_barrel_per_slot(&self.bits, p, eta, k);
         let n = self.instrs_per_run();
         let run = (per_instr.0 * n, per_instr.1 * n);
         Row {
             run,
             per_instr,
-            per_cycle: per_instr,
+            per_cycle: (per_instr.0 * k, per_instr.1 * k),
             m_run: over(b.energy, run),
             break_even: over(b.per_instr(), per_instr),
         }
@@ -147,7 +149,7 @@ fn head(w: &Workload, b: &Baseline) -> String {
          - **Core run:** {} cycles, {} instructions retired for {} run(s); barrel use {:.2} of {} threads \
          (issue slots used); live contexts {:.2} on average; aggregate CPI {:.2}.\n\
          - **Bits:** core {} held every cycle ({} contexts × {} + {} stage-latch bits); data banks {} (the words \
-         the run reaches); IMEM {} (one copy; taken as an unclocked ROM, not held).\n{}\
+         the run reaches); IMEM {} (one copy; taken as an unclocked ROM, not held).\n{}{}\
          - **Baseline A** (the PicoRV32 netlist: decoder and control included, no memory): {:.3} nJ, {} cycles, \
          {} instructions per run at {} MHz (CPI {:.2}): {:.2} pJ per instruction.\n\n",
         w.name,
@@ -173,6 +175,7 @@ fn head(w: &Workload, b: &Baseline) -> String {
         w.bits.latches,
         w.bits.mem,
         w.bits.imem,
+        dual_line(w),
         rom_line(w),
         b.energy * 1e9,
         b.cycles,
@@ -225,7 +228,11 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
         }
         let f = w.full_barrel(b, p, eta);
         s += &format!(
-            "| {eta} | clocked | all N, full barrel (CPI 1) | {} | {} | {} | {}× | {} |\n",
+            "| {eta} | clocked | all N, full barrel (CPI {}) | {} | {} | {} | {}× | {} |\n",
+            match e.bundles {
+                0 => "1".to_string(),
+                _ => format!("{:.3}", 1.0 / e.per_slot()),
+            },
             r(f.run, 1e9, 1),
             r(f.m_run, 1.0, 3),
             r(f.per_instr, 1e12, 2),
@@ -260,6 +267,25 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
         s += "\n";
     }
     s + "\n"
+}
+
+/// The head's line on dual issue, if the core has a second lane.
+fn dual_line(w: &Workload) -> String {
+    let e = w.events;
+    match w.bits.lane2 > 0 {
+        true => format!(
+            "- **Dual issue** (#404): {} bundles, pairing rate {:.3} (the share of instructions issued in a \
+             bundle), {:.3} instructions per issue slot; {} second words fetched and not issued. The core's bits \
+             include the second lane's {} [I] (its latches, the register file's extra ports, the bundle check), and \
+             the clocked datapath both lanes' EX every cycle [I].\n",
+            e.bundles,
+            e.pairing_rate(),
+            e.per_slot(),
+            e.unpaired,
+            w.bits.lane2,
+        ),
+        false => String::new(),
+    }
 }
 
 /// The head's line on the read-only region, if the run reads one.
@@ -318,6 +344,25 @@ pub fn markdown(w: &Workload, b: &Baseline, prices: &[Prices]) -> String {
         s += &pick(w, b, p);
     }
     s
+}
+
+/// What a dual-issue run's figures assume beyond [`assumptions`]: each
+/// second-lane figure is [I].
+pub fn dual_assumptions() -> String {
+    String::from(
+        "**[I] assumptions of dual issue (#404):**\n\
+         - the second lane's held bits (`events::second_lane_bits`): its stage latches as wide as the first lane's; \
+         the register file's 3 extra read and 2 extra write ports, each a 32-bit data latch and a word-line decode \
+         of the stored registers; the bundle check, 12 register-index compares and 12 class flags; no simulation \
+         of any of them exists, and the first lane's ports and ID logic are not priced, so the second lane is \
+         priced more fully than the first;\n\
+         - the second EX datapath, a copy of the first, clocked every cycle as 2LAL clocks every stage \
+         (`clocked`), its pass at the first lane's [SIM on I] price;\n\
+         - structural limits: one data-memory access per bundle (one bank port), BR writers, horizons, HALT and \
+         illegal words alone;\n\
+         - IF reads two IMEM words per slot; a second word that does not issue is never decoded and its latch is \
+         cleared by the read's own un-read; its IMEM read is counted with the [I] IMEM reads, apart.\n",
+    )
 }
 
 /// What every figure of the report leaves out or assumes.

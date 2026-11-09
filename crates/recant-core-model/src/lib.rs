@@ -20,8 +20,16 @@
 //!
 //! **Invariants** ([`invariants`]): #2 §6's invariants 1 to 8 and the MEM
 //! sequence are checked at run time; a failed check stops the run with a
-//! [`invariants::Violation`] naming it. 9 (2-wide bundles) and 10 (the
-//! ledger rule) are not run-time checks ([`invariants::NOT_CHECKED`]).
+//! [`invariants::Violation`] naming it. 9 (2-wide bundle disjointness) is
+//! checked on every bundle of a core with dual issue; 10 (the ledger rule)
+//! is not a run-time check ([`invariants::NOT_CHECKED`]).
+//!
+//! **Dual issue** ([`bundle`], #404): an option, off by default. Each slot
+//! issues its thread's next two instructions as a bundle when they meet
+//! invariant 9 over every architectural resource and the structural limits
+//! [I]; the barrel (N = P − 1) is unchanged, and each bundle is checked
+//! again by an independent computation. Its second lane is priced [I]
+//! ([`events::second_lane_bits`]).
 //!
 //! **Energy** ([`energy`]): [`events`] counts what each stage does each
 //! cycle; the ledger prices the datapath passes and the held bits from the
@@ -32,6 +40,7 @@
 //! class, apart, as IMEM's are. [`stop`] stops idle contexts with #301's
 //! stop and restart.
 
+pub mod bundle;
 pub mod decode;
 pub mod energy;
 pub mod events;

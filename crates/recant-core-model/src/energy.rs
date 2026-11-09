@@ -287,12 +287,12 @@ impl Ledger {
         hold: Hold,
     ) -> Ledger {
         let passes = match gating {
-            Gating::Clocked => ev.cycles,
+            Gating::Clocked => ev.cycles * bits.lanes(),
             Gating::Ideal => ev.data_passes(),
         };
         let h = p.hold_at(eta);
         let cycles = ev.cycles as f64;
-        let latches = scale(h, cycles * bits.latches as f64);
+        let latches = scale(h, cycles * (bits.latches + bits.lane2) as f64);
         let stopped = match hold {
             Hold::Stopped => {
                 let ctx = |h: f64| stop::contexts(ev, bits, &p.restart, h);
@@ -328,7 +328,19 @@ impl Ledger {
     /// The energy per instruction of a full barrel (every slot issues, CPI
     /// 1): one cycle of the clocked core with every context held.
     pub fn full_barrel(bits: &Bits, p: &Prices, eta: f64) -> Pair {
-        add(p.pass_at(eta), scale(p.hold_at(eta), bits.core() as f64))
+        Ledger::full_barrel_per_slot(bits, p, eta, 1.0)
+    }
+
+    /// The energy per instruction of a full barrel whose slots issue
+    /// `per_slot` instructions each (dual issue: up to 2): one cycle of the
+    /// clocked core, every lane's datapath and every context held, over
+    /// `per_slot`.
+    pub fn full_barrel_per_slot(bits: &Bits, p: &Prices, eta: f64, per_slot: f64) -> Pair {
+        let cycle = add(
+            scale(p.pass_at(eta), bits.lanes() as f64),
+            scale(p.hold_at(eta), bits.core() as f64),
+        );
+        scale(cycle, 1.0 / per_slot)
     }
 }
 

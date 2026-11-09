@@ -2637,7 +2637,12 @@ Slice 11 of #315.
     `HALT`, clean, or a procedure's return `SWAPBR` with any link `X` in
     r31 and a free stack base; it ends where the code starts: `main` past
     index 0 (`TPc`, clean), a procedure after its entry `SWAPBR` with
-    `(c - e) - X` in r31.
+    `(c - e) - X` in r31. The form never runs the word at the end index:
+    it does not check `main`'s `HALT` or a procedure's return `SWAPBR`
+    (in `nested`, `main_halt: SWAPBR r31` still proves this form, and the
+    structural check refuses it for `backend-sim` and `backend-back-sim`).
+    So a backward run is certified by this form together with
+    `backend-sim`.
   - **Calls by induction over depth.** A backward path enters a callee at
     its return `SWAPBR`; the hook (`sim_call::Segment` with
     `Dir::Backward`) checks the callee's backward start relation for the

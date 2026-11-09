@@ -20,8 +20,10 @@
 //! outside calls, `LINK_WORDS` in r30 over a free stack base, r30's and
 //! r31's flags the live literal, the hook exchanges r31 and the stack word
 //! where that word is in the memory, and stops with `TMem` there where it
-//! is not, as its lemma says (backward by R-STEP: the `EXCH` undone is the
-//! `EXCH`). Elsewhere the words run, counted
+//! is not, as its lemma says (backward: the run by R-STEP, the `EXCH`
+//! undone is the `EXCH`; the `TMem` stop as the encoding gives it, since
+//! R-STEP covers runs, not stops, and the query's bytes are the
+//! encoding's). Elsewhere the words run, counted
 //! ([`crate::sim_backend::fallbacks`]).
 
 use crate::backend_flow::Placed;

@@ -31,7 +31,13 @@
 //!   starts: `main` past index 0 (`TPc` before it, clean, as the whole-run
 //!   `backend backward` has it), a procedure after its entry `SWAPBR`,
 //!   with r30 back and `(c - e) - X` in r31 (R-CALL undone: the link the
-//!   forward run had there).
+//!   forward run had there). The inverse starts at the end index and runs
+//!   backward from the word before it, so this form never runs the word
+//!   at that index: it does not check `main`'s `HALT` or a procedure's
+//!   return `SWAPBR`. The structural check and the forward forms
+//!   (`backend-sim`, `backend-back-sim`) pin those words, so a backward
+//!   run is certified by this form together with `backend-sim` (#418's
+//!   review).
 //! - **Calls, by induction over depth.** A backward path enters a callee
 //!   at its return `SWAPBR`. There the hook checks the callee's backward
 //!   start relation (the R-MIR call of the inverse, `uncall` for `call`,

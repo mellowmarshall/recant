@@ -10,12 +10,20 @@ use recant_spice::clocks::TICKS;
 use recant_spice::lal2_chain::{Chain, Kind, Op, polarity};
 
 /// The cell module of `op` and its forward input ports.
+///
+/// # Panics
+///
+/// On [`Op::Select`]: the register file's shared bit line (#419) is a
+/// SPICE deck's only, never in a scheduled netlist.
 fn cell(op: Op) -> (&'static str, &'static [&'static str]) {
     match op {
         Op::Buf => ("lal2_buf", &["a"]),
         Op::And => ("lal2_and", &["a", "b"]),
         Op::Xor => ("lal2_xor", &["a", "b"]),
         Op::Mux => ("lal2_mux", &["s", "x", "y"]),
+        Op::Select(_) => unreachable!(
+            "the shared bit line's select (#419) is a SPICE deck's only, never scheduled"
+        ),
     }
 }
 

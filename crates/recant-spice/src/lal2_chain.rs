@@ -54,6 +54,10 @@ pub enum Op {
     Xor,
     /// `q = s ? x : y` (inputs `[s, x, y]`): `q^L = s¹ ∧ x^L ∨ s⁰ ∧ y^L`.
     Mux,
+    /// A one-hot select of `R` arms (inputs `[s_0, x_0, s_1, x_1, …, rest]`,
+    /// issue #419's shared bit line): `q^L = ∨_r s_r¹ ∧ x_r^L`, no value
+    /// while no arm is selected and `rest` holds it ([`crate::lal2_select`]).
+    Select(usize),
 }
 
 impl Op {
@@ -63,6 +67,7 @@ impl Op {
             Op::Buf => 1,
             Op::And | Op::Xor => 2,
             Op::Mux => 3,
+            Op::Select(r) => 2 * r + 1,
         }
     }
 
@@ -79,6 +84,7 @@ impl Op {
                     x[2]
                 }
             }
+            Op::Select(_) => self.value(x).unwrap_or(false),
         }
     }
 
@@ -92,6 +98,7 @@ impl Op {
             (Op::And, _) => n.or2(ph, &c(0, 0), &c(1, 0), q),
             (Op::Xor, _) => n.mux(ph, &c(0, 0), &c(1, l), &c(0, 1), &c(1, 1 - l), q),
             (Op::Mux, _) => n.mux(ph, &c(0, 1), &c(1, l), &c(0, 0), &c(2, l), q),
+            (Op::Select(_), _) => crate::lal2_select::build(n, ph, ins, l, q),
         }
     }
 }
@@ -373,7 +380,7 @@ impl Chain {
                                 .map(|(x, i)| x.values[w].map(|v| v != polarity(i).1))
                                 .collect();
                             let idle = gated.is_some() && s.values[w].is_none();
-                            if !idle && v.map(|v| op.eval(&v)) != s.values[w] {
+                            if !idle && v.and_then(|v| op.value(&v)) != s.values[w] {
                                 return Err(format!(
                                     "{}: {side} value in wave {}",
                                     s.name,
@@ -651,7 +658,7 @@ impl Chain {
                 for (side, ins, ph) in [(0, fwd, k), (1, rev, k + 2)] {
                     let x: Option<Vec<bool>> = ins.iter().map(|i| up(i)).collect();
                     for l in 0..2u8 {
-                        let on = x.as_ref().is_some_and(|x| op.eval(x) == (l == 1));
+                        let on = x.as_ref().is_some_and(|x| op.value(x) == Some(l == 1));
                         let base = &internals(&s.name)[side];
                         out.push((wire(base, l), if on { clock(side, ph) } else { 0.0 }));
                     }

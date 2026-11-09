@@ -26,7 +26,11 @@
 //! **Energy** ([`energy`]): [`events`] counts what each stage does each
 //! cycle; the ledger prices the datapath passes and the held bits from the
 //! stage-2 composition (UNCALIBRATED, gate open), and keeps the [I] memory
-//! class apart. [`stop`] stops idle contexts with #301's stop and restart.
+//! class apart. A run may take a range of data addresses as a read-only
+//! region for constant tables (#392, [`mem::Rom`]; its place [I]): its
+//! words are not held bits and each read is priced at the [I] memory
+//! class, apart, as IMEM's are. [`stop`] stops idle contexts with #301's
+//! stop and restart.
 
 pub mod decode;
 pub mod energy;

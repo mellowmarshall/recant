@@ -108,8 +108,8 @@ pub struct Bits {
     pub context: u64,
     /// The contexts the core has (N).
     pub contexts: u64,
-    /// The data banks' live words (each thread's `touched` words, the
-    /// read-only region's not among them), in bits.
+    /// The data banks' live words (each thread's `touched` words: the
+    /// read-only region's are never among them, wherever it lies), in bits.
     pub mem: u64,
     /// One copy of the program's IMEM words, in bits: not held (IMEM is
     /// taken as an unclocked ROM), priced apart if it were.

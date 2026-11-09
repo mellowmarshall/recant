@@ -76,6 +76,14 @@ pub fn in_rom(rom: &Rom, i: Instr, addr: usize) -> Result<bool, String> {
     }
 }
 
+/// The data-bank words a thread holds when its accesses outside the
+/// region `rom` reach `top` (the highest such address + 1): `top` less the
+/// region's words below it, wherever the region lies, so the region's
+/// words are never held bits.
+pub fn held(rom: &Rom, top: usize) -> usize {
+    top - rom.end.min(top).saturating_sub(rom.start.min(top))
+}
+
 /// The longest access, in ticks: the MEM stage's length is made from it.
 pub const MAX_TICKS: u32 = EXCH.len() as u32;
 

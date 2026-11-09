@@ -15,14 +15,15 @@
 mod support;
 
 use recant_core_model::energy::{Baseline, Gating, Hold, Ledger, Prices, Tables};
-use recant_core_model::events::Bits;
+use recant_core_model::events::{Bits, Events};
 use recant_core_model::invariants::Invariant;
 use recant_core_model::lockstep::there_and_back_on;
-use recant_core_model::mem::Rom;
+use recant_core_model::mem::{Rom, held};
 use recant_core_model::pipeline::{Core, UnFetch};
-use recant_core_model::report::{Row, Workload};
+use recant_core_model::report::{Row, Workload, assumptions, markdown};
 use recant_emu::asm::assemble;
-use recant_emu::machine::Machine;
+use recant_emu::machine::{Dir, Machine, Res, Trap};
+use recant_emu::step::run as run_steps;
 use recant_energy::measured::Table;
 use recant_mir::wf;
 use support::crc_table::{
@@ -96,6 +97,90 @@ fn a_rom_read_is_counted_apart_and_not_held() {
         core.threads[0].touched
     };
     assert_eq!((touched(0..0), touched(2..4), touched(3..4)), (4, 2, 3));
+}
+
+/// A region below the data the thread reaches is not held either: the
+/// bank holds the words up to its highest RAM address less the region's.
+#[test]
+fn a_region_below_the_data_is_not_held() {
+    assert_eq!(held(&(0..1), 4), 3);
+    assert_eq!(held(&(2..10), 4), 2);
+    assert_eq!(held(&(5..9), 4), 4);
+    assert_eq!(held(&(0..0), 4), 4);
+    assert_eq!(held(&(1..3), 0), 0);
+    let held_by = |rom: Rom| {
+        let mut core = Core::new(timing(), UnFetch::Carried, vec![machine()]).with_rom(rom);
+        core.run(100, |_, _| {}).expect("runs");
+        let t = core.threads[0].touched;
+        (t, Bits::of(&timing(), 32, &[t], 8).mem)
+    };
+    // word 0, never read, under the region: 3 words held, not 4
+    assert_eq!(held_by(0..1), (3, 96));
+    // the MXOR at 2 from the region, the EXCH at 1 and the MXOR at 3 not
+    assert_eq!(held_by(2..3), (3, 96));
+    assert_eq!(held_by(0..0), (4, 128));
+}
+
+/// An EXCH into the region stops a thread running backward too.
+#[test]
+fn a_backward_exch_into_the_read_only_region_stops_the_run() {
+    let Res::Stop(Trap::THalt, mut end) = run_steps(100, Res::Run(machine())) else {
+        panic!("the program halts");
+    };
+    end.dir = Dir::Backward;
+    let mut core = Core::new(timing(), UnFetch::Carried, vec![end.clone()]).with_rom(1..2);
+    let v = core
+        .run(100, |_, _| {})
+        .expect_err("the EXCH at 1 stops it");
+    assert_eq!(v.invariant, Invariant::ReadOnly, "{v}");
+    assert_eq!(core.threads[0].m.mem[1], 0, "the cell keeps its value");
+    // outside the region the back run goes back to the start
+    let mut core = Core::new(timing(), UnFetch::Carried, vec![end]).with_rom(2..4);
+    core.run(100, |_, _| {}).expect("runs back");
+    assert_eq!(core.threads[0].m.mem, machine().mem);
+}
+
+/// The report states the region and its reads with their [I] labels.
+#[test]
+fn the_report_labels_the_region_and_its_reads() {
+    let t = Tables::committed().expect("the committed tables");
+    let prices = Prices::all(&t).expect("prices at every pick");
+    let rom = run(2..4).expect("equal");
+    let w = Workload {
+        name: "rom",
+        how: "one run",
+        runs: 1.0,
+        units: (1.0, "run"),
+        events: &rom.events,
+        bits: Bits::of(&timing(), 32, &[2], 8),
+    };
+    let text = markdown(&w, &Baseline::crc32_table().expect("row"), &prices);
+    assert!(text.contains(
+        "- **Read-only region** (#392; its place in the data memory [I]): 4 ROM word reads"
+    ));
+    assert!(text.contains(
+        "each read at the [I] memory class, apart; its leakage left out (no figure exists)"
+    ));
+    let lines = text.matches("ROM word reads (the read-only region, its place in the data memory [I]; its words not held, its leakage left out: no figure exists) at the [I] memory class (an upper bound)").count();
+    assert_eq!(lines, prices.len(), "one line per pick");
+    let a = assumptions(&prices);
+    assert!(a.contains(
+        "a read-only data region, in a run that has one (#392): its place in the data memory"
+    ));
+    assert!(a.contains(
+        "each read costs the `memory` class (K·E_CMOS, an upper bound); its leakage is left out"
+    ));
+    // a run with no ROM read has neither line
+    let banked = run(0..0).expect("equal");
+    let plain = markdown(
+        &Workload {
+            events: &banked.events,
+            ..w
+        },
+        &Baseline::crc32_table().expect("row"),
+        &prices,
+    );
+    assert!(!plain.contains("Read-only region") && !plain.contains("ROM word reads"));
 }
 
 #[test]
@@ -174,6 +259,42 @@ fn m_plus(b: &Baseline, run: (f64, f64), extra: (f64, f64)) -> (f64, f64) {
     (b.energy / (run.1 + extra.1), b.energy / (run.0 + extra.0))
 }
 
+/// The data banks of a run whose threads hold `words` each, held as the
+/// configuration `cfg` of [`CONFIGS`] holds its contexts, at `p` and `eta`
+/// (joules per run, low and high): as run, every bank every cycle of the
+/// run (`Ledger::hold_mem`); idle stopped, each thread's bank until its
+/// context is released (the host took its result; its stop charge left
+/// out); a full barrel, every one of the N contexts holding a bank of the
+/// run's mean words per thread, one cycle per instruction.
+fn banks_held(
+    ev: &Events,
+    words: &[usize],
+    n: u64,
+    p: &Prices,
+    eta: f64,
+    cfg: usize,
+) -> (f64, f64) {
+    let h = p.hold_at(eta);
+    let bits = |w: usize| (w * 32) as f64;
+    let bit_cycles = match cfg {
+        0 => ev.cycles as f64 * words.iter().copied().map(bits).sum::<f64>(),
+        1 => {
+            assert!(
+                ev.released_ended.is_empty(),
+                "each context released once, to the end"
+            );
+            let held =
+                |(k, w): (usize, &usize)| bits(*w) * (ev.cycles - ev.released_open[k]) as f64;
+            words.iter().enumerate().map(held).sum()
+        }
+        _ => {
+            let mean = words.iter().copied().map(bits).sum::<f64>() / words.len() as f64;
+            ev.retired as f64 * n as f64 * mean
+        }
+    };
+    (h.0 * bit_cycles, h.1 * bit_cycles)
+}
+
 /// `x` as a range, low to high, times `k`, to `p` places.
 fn f(x: (f64, f64), k: f64, p: usize) -> String {
     let (a, b) = (x.0.min(x.1) * k, x.0.max(x.1) * k);
@@ -189,30 +310,43 @@ fn be(x: (f64, f64)) -> String {
     }
 }
 
-/// The committed datapath table's columns hold no read energy (#20's
-/// register-file row's reads are in recant-s2lal's report, from its run
-/// cache, not committed); if one is committed, this fails, so the
-/// break-even's reference figures are revisited.
+/// No read or leakage figure is committed in recant-energy: no column of
+/// any of its five measured tables (their header rows) names a read or a
+/// leakage, and no class of its [I] class costs (`params/assumed.params`,
+/// copied into every stage-2 set) is a read, a ROM or a leakage. #20's
+/// register-file row measured a read (PR #294's body and recant-s2lal's
+/// report, from its run cache), but only its hold energy is committed. If a
+/// figure is committed, this fails, so the break-even's reference figures
+/// are revisited.
 fn no_committed_read_figure() {
+    let tables = [
+        recant_energy::DATAPATH_TSV,
+        recant_energy::BASELINE_A_TSV,
+        recant_energy::BASELINE_A_CRC32_TABLE_TSV,
+        recant_energy::BANK_ETA_TSV,
+        recant_energy::RESTART_TSV,
+    ];
+    let named = |x: &str| {
+        ["read", "leak", "rom"]
+            .iter()
+            .any(|w| x.to_lowercase().contains(w))
+    };
+    for t in tables {
+        let header = t.lines().find(|l| !l.starts_with('#')).expect("a header");
+        assert!(!header.split('\t').any(named), "{header}");
+    }
+    let classes = recant_energy::params::classes(recant_energy::ASSUMED).expect("the class costs");
+    assert!(classes.iter().all(|c| !named(&c.class)), "{classes:?}");
+    // and the hold figure the model does use is there
     let t = Table::parse(recant_energy::DATAPATH_TSV, "unit").expect("the datapath table");
-    let header = recant_energy::DATAPATH_TSV
-        .lines()
-        .find(|l| !l.starts_with('#'))
-        .expect("a header");
-    assert!(
-        !header.contains("read") && !header.contains("leak"),
-        "{header}"
-    );
-    assert!(
-        t.one(&[
-            ("unit", "rf"),
-            ("clock_hz", "10000000"),
-            ("wire", "median"),
-            ("corner", "TT"),
-            ("temp_c", "25")
-        ])
-        .is_ok()
-    );
+    let rf = [
+        ("unit", "rf"),
+        ("clock_hz", "10000000"),
+        ("wire", "median"),
+        ("corner", "TT"),
+        ("temp_c", "25"),
+    ];
+    assert!(t.one(&rf).is_ok());
 }
 
 #[test]
@@ -222,8 +356,8 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
     let m = module();
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);
-    let (ev_b, bits_b, per_b) = on_core(&p, &m, 0..0);
-    let (ev, bits, per) = on_core(&p, &m, TABLES);
+    let (ev_b, bits_b, per_b, words_b) = on_core(&p, &m, 0..0);
+    let (ev, bits, per, words) = on_core(&p, &m, TABLES);
     let bytes: u64 = baseline_inputs().iter().map(|i| i.len() as u64).sum();
     // the same run: only the tables' reads move from the banks to the ROM
     assert_eq!(per, per_b);
@@ -293,26 +427,45 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
             apart.push(
                 [l.memory, l.rom_reads, l.hold_mem, lb_.hold_mem].map(|x| (x.0 * 1e9, x.1 * 1e9)),
             );
-            m_rows.push((pr, eta, lb_.hold_mem));
+            // the banks as the ledger holds them: the as-run configuration
+            let as_run = banks_held(&ev, &words, bits.contexts, pr, eta, 0);
+            assert!(
+                near(as_run, l.hold_mem)
+                    && near(
+                        banks_held(&ev_b, &words_b, bits.contexts, pr, eta, 0),
+                        lb_.hold_mem
+                    )
+            );
+            m_rows.push((pr, eta));
         }
     }
     println!(
         "\nM against #341's measured row, on the whole run / on #341's loop basis (Recant's whole run against \
          RV32's byte loop at its run's mean energy per instruction). UNCALIBRATED, core only, plus as stated: \
          core only (#388's rows); with the ROM reads at the [I] `memory` class (an upper bound; the region's \
-         place [I], its leakage left out); with #388's banks held (the tables in 2LAL data banks).\n\n\
-         | pick | η | configuration | core only | + ROM reads at [I] class | + #388's banks held |\n\
-         |---|---|---|---|---|---|"
+         place [I], its leakage left out); with the input's words held in the data banks (the tables in the \
+         region; no ROM read priced, so these M hold at any read energy and fall with every pJ of it); with \
+         #388's banks held (the tables in 2LAL data banks). The banks are held as each configuration holds its \
+         contexts: as run, every cycle; idle stopped, each thread's bank until its context is released (its \
+         stop charge left out); full barrel, N banks of the run's mean size per thread, one cycle per \
+         instruction. The input's banks, nJ per run, in that configuration.\n\n\
+         | pick | η | configuration | core only | + ROM reads at [I] class | input banks held, nJ | \
+         + input banks held | + #388's banks held |\n|---|---|---|---|---|---|---|---|"
     );
     let mut got_m = Vec::new();
-    for (k, &(pr, eta, banks)) in m_rows.iter().enumerate() {
+    let mut got_input = Vec::new();
+    for (k, &(pr, eta)) in m_rows.iter().enumerate() {
         let mut row_m = Vec::new();
+        let mut row_input = Vec::new();
         for (i, cfg) in CONFIGS.iter().enumerate() {
+            let input = banks_held(&ev, &words, bits.contexts, pr, eta, i);
+            let banks = banks_held(&ev_b, &words_b, bits.contexts, pr, eta, i);
             let per_base = [&tb, &lb].map(|b| {
                 let r = &rows(&w, b, pr, eta)[i];
                 [
                     r.m_run,
                     w.m_with_rom(b, r, pr.memory_class()),
+                    m_plus(b, r.run, input),
                     m_plus(b, r.run, banks),
                 ]
             });
@@ -324,35 +477,58 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
                 format!("{whole} / {looped}")
             };
             println!(
-                "| {} | {eta} | {cfg} | {} | {} | {} |",
+                "| {} | {eta} | {cfg} | {} | {} | {} | {} | {} |",
                 pr.name,
                 two(0),
                 two(1),
-                two(2)
+                f(input, 1e9, 2),
+                two(2),
+                two(3)
             );
             row_m.push([
                 per_base[0][1],
                 per_base[1][1],
+                per_base[0][3],
+                per_base[1][3],
+            ]);
+            // the break-even with the input's banks counted too
+            let with = [&tb, &lb].map(|b| {
+                let r = rows(&w, b, pr, eta)[i];
+                let r = Row {
+                    run: (r.run.0 + input.0, r.run.1 + input.1),
+                    ..r
+                };
+                let x = w.rom_break_even(b, &r).expect("it reads the ROM");
+                (x.0 * 1e12, x.1 * 1e12)
+            });
+            row_input.push([
+                (input.0 * 1e9, input.1 * 1e9),
                 per_base[0][2],
                 per_base[1][2],
+                with[0],
+                with[1],
             ]);
         }
         got_m.push(row_m);
+        got_input.push(row_input);
     }
     println!(
         "\nThe break-even ROM read energy, pJ per word read: the largest at which the table form's core with its \
          {n} ROM reads per run still has M ≥ 1 (whole run / #341's loop basis); none where the core alone \
          loses. Beside it: the [I] `memory` class used now (K·E_CMOS, an upper bound); and the read energy at \
          which the table form with the ROM costs what the step form (#338, no data memory; its rows pinned in \
-         `tier2_crc32_optimized_on_core_against_baseline_a`) costs on the core, the same on either basis. No \
-         ROM or SRAM read is simulated in the repo: #20's register-file row measured the read of a 4-bit 2LAL \
-         row (recant-s2lal's report, from its run cache), but only its hold energy is committed \
-         (`lal2_datapath.tsv`, unit `rf`), so no read figure is set beside it.\n\n\
+         `tier2_crc32_optimized_on_core_against_baseline_a`) costs on the core, the same on either basis. The \
+         region's place in the data memory is [I]; its leakage is left out, so the break-even assumes a ROM \
+         with zero leakage; the data banks (the input's words) and the 52 bank MXORs are apart (the input's \
+         banks are counted in the M table above). No ROM or SRAM read is simulated in the repo, and none is \
+         committed: #20's register-file row measured the read of a 4-bit 2LAL row of live rings, with no \
+         address decode or long bitline (quoted in PR #294's body, not committed data; only its hold energy is \
+         in `lal2_datapath.tsv`), so no committed read figure is set beside it.\n\n\
          | pick | η | [I] memory class | as run | idle stopped | full barrel | = step form: as run | idle \
          stopped | full barrel |\n|---|---|---|---|---|---|---|---|---|"
     );
     let mut got_be = Vec::new();
-    for (k, &(pr, eta, _)) in m_rows.iter().enumerate() {
+    for (k, &(pr, eta)) in m_rows.iter().enumerate() {
         let (r, rl) = (rows(&w, &tb, pr, eta), rows(&w, &lb, pr, eta));
         let step = STEP_AGAINST_TABLE[k];
         let mut cells = Vec::new();
@@ -382,8 +558,11 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
         );
         got_be.push(pinned);
     }
-    println!("pinned apart: {apart:?}\npinned M: {got_m:?}\npinned break-even: {got_be:?}");
+    println!(
+        "pinned apart: {apart:?}\npinned M: {got_m:?}\npinned input: {got_input:?}\npinned break-even: {got_be:?}"
+    );
     check(&apart, &got_m, &got_be);
+    check_input(&got_input);
 }
 
 /// The rows against their pinned values, and where the table form wins.
@@ -486,14 +665,14 @@ const M_ROM_BANKED: [[[(f64, f64); 4]; 3]; 6] = [
         [
             (0.298087, 0.358145),
             (0.241066, 0.289635),
-            (0.0200241, 0.0210671),
-            (0.0161936, 0.0170371),
+            (0.0315371, 0.03321),
+            (0.0255043, 0.0268572),
         ],
         [
             (0.45146, 0.566928),
             (0.3651, 0.45848),
-            (0.0204917, 0.0215336),
-            (0.0165718, 0.0174144),
+            (0.0328667, 0.0345461),
+            (0.0265796, 0.0279377),
         ],
     ],
     // stage2-10MHz, η 0.9779
@@ -507,14 +686,14 @@ const M_ROM_BANKED: [[[(f64, f64); 4]; 3]; 6] = [
         [
             (0.553612, 0.734314),
             (0.447711, 0.593847),
-            (0.0445652, 0.0466724),
-            (0.0360403, 0.0377444),
+            (0.0701794, 0.0735711),
+            (0.0567547, 0.0594976),
         ],
         [
             (0.775658, 1.11705),
             (0.627282, 0.90337),
-            (0.0456164, 0.0477115),
-            (0.0368904, 0.0385847),
+            (0.0731646, 0.0765452),
+            (0.0591689, 0.0619028),
         ],
     ],
     // stage2-10MHz, η 0.9858
@@ -528,14 +707,14 @@ const M_ROM_BANKED: [[[(f64, f64); 4]; 3]; 6] = [
         [
             (0.70105, 0.989227),
             (0.566946, 0.799997),
-            (0.0637271, 0.0665032),
-            (0.0515367, 0.0537818),
+            (0.100345, 0.104828),
+            (0.0811496, 0.0847751),
         ],
         [
             (0.941541, 1.46608),
             (0.761433, 1.18563),
-            (0.0652419, 0.0679899),
-            (0.0527617, 0.0549841),
+            (0.104642, 0.109081),
+            (0.0846253, 0.0882148),
         ],
     ],
     // stage2-1MHz, η 0.9631
@@ -549,14 +728,14 @@ const M_ROM_BANKED: [[[(f64, f64); 4]; 3]; 6] = [
         [
             (0.459389, 0.580046),
             (0.371512, 0.469089),
-            (0.034379, 0.0358712),
-            (0.0278026, 0.0290094),
+            (0.0541457, 0.0565362),
+            (0.0437881, 0.0457213),
         ],
         [
             (0.662139, 0.900711),
             (0.535478, 0.728413),
-            (0.0351852, 0.0366788),
-            (0.0284546, 0.0296625),
+            (0.0564374, 0.0588442),
+            (0.0456414, 0.0475879),
         ],
     ],
     // stage2-1MHz, η 0.9777
@@ -570,14 +749,14 @@ const M_ROM_BANKED: [[[(f64, f64); 4]; 3]; 6] = [
         [
             (0.598994, 0.796565),
             (0.484412, 0.644189),
-            (0.0497803, 0.0516641),
-            (0.0402578, 0.0417812),
+            (0.0784005, 0.0814203),
+            (0.0634032, 0.0658454),
         ],
         [
             (0.828394, 1.21087),
             (0.66993, 0.979245),
-            (0.050953, 0.0528366),
-            (0.0412061, 0.0427295),
+            (0.0817319, 0.0847683),
+            (0.0660973, 0.0685529),
         ],
     ],
     // stage2-1MHz, η 0.9847
@@ -591,14 +770,14 @@ const M_ROM_BANKED: [[[(f64, f64); 4]; 3]; 6] = [
         [
             (0.701154, 0.9702),
             (0.56703, 0.78461),
-            (0.0633974, 0.0654876),
-            (0.0512701, 0.0529604),
+            (0.0998443, 0.103198),
+            (0.080745, 0.0834572),
         ],
         [
             (0.941769, 1.45032),
             (0.761617, 1.17289),
-            (0.0648966, 0.0669844),
-            (0.0524825, 0.0541709),
+            (0.104102, 0.107468),
+            (0.084188, 0.0869105),
         ],
     ],
 ];
@@ -678,5 +857,179 @@ const BREAK_EVEN: [[(f64, f64); 9]; 6] = [
         (44.7172, 46.6406),
         (26.6163, 28.5397),
         (22.2366, 23.1278),
+    ],
+];
+
+/// The input's banks held, against [`INPUT`], and where the table form
+/// still wins with them (its ROM reads unpriced: any read energy only
+/// lowers these M).
+fn check_input(got: &[Vec<[(f64, f64); 5]>]) {
+    assert_eq!(got.len(), INPUT.len());
+    for (x, want) in got.iter().zip(INPUT) {
+        for (a, b) in x.iter().flatten().zip(want.iter().flatten()) {
+            assert!(near(*a, *b), "{got:?}");
+        }
+    }
+    // with the input's banks: idle stopped, no win anywhere at any read
+    // energy; a full barrel wins the whole run at each pick's top η only
+    // (at its second-highest no longer), and on the loop basis at the
+    // low-cost end only there
+    let top = [false, false, true, false, false, true];
+    for (r, t) in INPUT.iter().zip(top) {
+        assert!(r[0][1].1 < 1.0 && r[1][1].1 < 1.0 && r[1][2].1 < 1.0);
+        assert_eq!(r[2][1].0 > 1.0, t);
+        assert!(r[2][2].0 < 1.0 && (r[2][2].1 > 1.0) == t);
+        assert_eq!(r[2][3].0 > 0.0, t);
+    }
+}
+
+/// By pick and η as [`APART`], in `CONFIGS`' order, low and high: the
+/// input's banks held in that configuration (nJ per run, `banks_held`),
+/// then M with them added to the core, whole run and loop basis, then the
+/// break-even ROM read energy with them counted (pJ), whole run and loop.
+const INPUT: [[[(f64, f64); 5]; 3]; 6] = [
+    // stage2-10MHz, η 0.9457
+    [
+        [
+            (15.0328, 15.7908),
+            (0.11776, 0.124866),
+            (0.0952333, 0.10098),
+            (-708.919, -663.186),
+            (-727.019, -681.287),
+        ],
+        [
+            (13.0075, 13.6634),
+            (0.237601, 0.254354),
+            (0.19215, 0.205698),
+            (-303.627, -277.396),
+            (-321.728, -295.497),
+        ],
+        [
+            (9.17075, 9.63319),
+            (0.376009, 0.39787),
+            (0.304082, 0.321761),
+            (-157.032, -143.204),
+            (-175.132, -161.305),
+        ],
+    ],
+    // stage2-10MHz, η 0.9779
+    [
+        [
+            (6.78506, 7.09358),
+            (0.262185, 0.276962),
+            (0.212031, 0.223982),
+            (-266.285, -247.028),
+            (-284.386, -265.129),
+        ],
+        [
+            (5.87094, 6.13789),
+            (0.527532, 0.563065),
+            (0.42662, 0.455356),
+            (-84.7481, -73.4285),
+            (-102.849, -91.5294),
+        ],
+        [
+            (4.13922, 4.32743),
+            (0.83713, 0.882283),
+            (0.676994, 0.71351),
+            (-18.4101, -12.6252),
+            (-36.511, -30.7261),
+        ],
+    ],
+    // stage2-10MHz, η 0.9858
+    [
+        [
+            (4.76155, 4.95978),
+            (0.37503, 0.395008),
+            (0.30329, 0.319447),
+            (-157.688, -144.927),
+            (-175.789, -163.028),
+        ],
+        [
+            (4.12004, 4.29157),
+            (0.752945, 0.801827),
+            (0.608914, 0.648445),
+            (-31.0481, -23.3867),
+            (-49.149, -41.4876),
+        ],
+        [
+            (2.90478, 3.02571),
+            (1.1974, 1.25808),
+            (0.968348, 1.01742),
+            (15.5996, 19.4113),
+            (-2.50134, 1.31036),
+        ],
+    ],
+    // stage2-1MHz, η 0.9631
+    [
+        [
+            (8.82575, 9.19749),
+            (0.202688, 0.212805),
+            (0.163916, 0.172098),
+            (-372.225, -350.03),
+            (-390.326, -368.131),
+        ],
+        [
+            (7.63669, 7.95835),
+            (0.407981, 0.431479),
+            (0.329938, 0.348941),
+            (-137.31, -124.679),
+            (-155.411, -142.78),
+        ],
+        [
+            (5.38414, 5.61092),
+            (0.646826, 0.67799),
+            (0.523094, 0.548297),
+            (-51.6663, -44.9419),
+            (-69.7672, -63.0428),
+        ],
+    ],
+    // stage2-1MHz, η 0.9777
+    [
+        [
+            (6.12698, 6.35164),
+            (0.293912, 0.306798),
+            (0.237689, 0.24811),
+            (-227.325, -213.803),
+            (-245.426, -231.904),
+        ],
+        [
+            (5.30152, 5.49591),
+            (0.590482, 0.62046),
+            (0.477528, 0.501771),
+            (-65.6255, -57.8829),
+            (-83.7264, -75.9838),
+        ],
+        [
+            (3.73776, 3.87481),
+            (0.937653, 0.977264),
+            (0.758289, 0.790322),
+            (-6.29184, -2.20144),
+            (-24.3927, -20.3023),
+        ],
+    ],
+    // stage2-1MHz, η 0.9847
+    [
+        [
+            (4.83305, 4.98719),
+            (0.374786, 0.389222),
+            (0.303093, 0.314767),
+            (-157.852, -148.488),
+            (-175.953, -166.589),
+        ],
+        [
+            (4.18192, 4.31529),
+            (0.751701, 0.785383),
+            (0.607907, 0.635147),
+            (-31.2562, -25.8576),
+            (-49.3571, -43.9585),
+        ],
+        [
+            (2.9484, 3.04243),
+            (1.19533, 1.23961),
+            (0.966678, 1.00248),
+            (15.463, 18.2906),
+            (-2.63786, 0.189671),
+        ],
     ],
 ];

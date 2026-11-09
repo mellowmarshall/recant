@@ -114,8 +114,9 @@ pub fn by_pc(m: Machine) -> ([u64; 6], Vec<u64>, Res) {
 /// equal to the emulator's, its `crc` the checksum; then the same runs
 /// there and back in lockstep with the emulator. The core's data
 /// addresses `rom` are its read-only region (#392; empty for none). The
-/// core's events, the bits it held, and the instructions retired per run.
-pub fn on_core(p: &Compiled, m: &Module, rom: Rom) -> (Events, Bits, Vec<u64>) {
+/// core's events, the bits it held, the instructions retired per run, and
+/// each thread's data-bank words (`Thread::touched`).
+pub fn on_core(p: &Compiled, m: &Module, rom: Rom) -> (Events, Bits, Vec<u64>, Vec<usize>) {
     let t = timing();
     let chains = baseline_inputs();
     assert!(chains.len() <= t.threads);
@@ -164,6 +165,7 @@ pub fn on_core(p: &Compiled, m: &Module, rom: Rom) -> (Events, Bits, Vec<u64>) {
         core.events.clone(),
         bits,
         emus.iter().map(|e| e.0).collect(),
+        touched,
     )
 }
 

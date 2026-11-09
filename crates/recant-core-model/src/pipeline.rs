@@ -14,7 +14,7 @@ use crate::decode::{Resolved, decode, delta};
 use crate::events::Events;
 use crate::exec::execute;
 use crate::invariants::{Invariant, Violation};
-use crate::mem::{Port, Rom, access, in_rom};
+use crate::mem::{Port, Rom, access, held, in_rom};
 use crate::timing::Timing;
 use crate::uop::{Class, Fetched, Stage, Uop};
 
@@ -39,9 +39,11 @@ pub struct Thread {
     pub stop: Option<Trap>,
     /// Instructions retired.
     pub retired: u64,
-    /// The data words its accesses reached: the highest address + 1 of its
-    /// accesses outside the read-only region.
+    /// The data-bank words it holds: the highest address + 1 of its
+    /// accesses outside the read-only region, less the region's words below
+    /// that ([`crate::mem::held`]).
     pub touched: usize,
+    top: usize,
     limit: u64,
     issued: u64,
     resolved: bool,
@@ -100,6 +102,7 @@ impl Core {
                 stop: None,
                 retired: 0,
                 touched: 0,
+                top: 0,
                 limit: 0,
                 issued: 0,
                 resolved: true,
@@ -123,6 +126,9 @@ impl Core {
     /// The core with the data addresses `rom` of every thread taken as the
     /// read-only region (its place [I], [`crate::mem::Rom`]).
     pub fn with_rom(mut self, rom: Rom) -> Core {
+        for th in &mut self.threads {
+            th.touched = held(&rom, th.top);
+        }
         self.rom = rom;
         self
     }
@@ -384,7 +390,8 @@ impl Core {
         };
         let th = &mut self.threads[t];
         if !rom {
-            th.touched = th.touched.max(addr + 1);
+            th.top = th.top.max(addr + 1);
+            th.touched = held(&self.rom, th.top);
         }
         match access(&mut th.m.mem, &mut th.port, u) {
             Ok(ticks) if ticks <= self.timing.mem_ticks() => {

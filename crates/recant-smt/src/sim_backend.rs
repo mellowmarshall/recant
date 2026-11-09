@@ -83,7 +83,7 @@ macro_rules! backend_back_sim_memory_claim {
 /// program of words alone, every flag live and no memory).
 macro_rules! backend_sim_backward_claim {
     () => {
-        "For every code of the program and every block b of the R-MIR of its inverse (the code's block b' that b mirrors): from the machine at b''s body end holding b's entry words in the variables' homes, their flags in the home registers, a free program memory of msize words (BR 0, r30, r31 and the stack as the code keeps them, every other register and data word 0, every other flag live), the PISA-T run backward reaches the body end of the block the R-MIR run of the inverse goes to, related to its words, flags and memory, or the code's start (main: past index 0, clean; a procedure: after its entry SWAPBR with r30 back, the stack 0 and (c - e) - X in r31 for the X it had at its return SWAPBR); where the inverse's run stops with a core stop, it stops at the trap that stands for it backward (SAssert a TCome on a BNZ on the condition register, SMem a TMem on a trap stub's EXCH, SParked TPark, SNull TNull, SHorizon THorizon) with the state before the inverse's stopping statement (as backend-sim states it), a body statement's stop in its own code; or it fills the stack. The inverse's begin block starts at the code's end: main's HALT, clean, or a procedure's return SWAPBR with any X in r31 and any stack base at least the frame in r30. A backward call enters the callee at its return SWAPBR: there it meets the callee's start relation for the R-MIR call of the inverse (uncall for call) and goes on after the callee's entry SWAPBR with that call's end words, flags and memory. As backend-sim, this is partial correctness."
+        "For every code of the program and every block b of the R-MIR of its inverse (the code's block b' that b mirrors): from the machine at b''s body end holding b's entry words in the variables' homes, their flags in the home registers, a free program memory of msize words (BR 0, r30, r31 and the stack as the code keeps them, every other register and data word 0, every other flag live), the PISA-T run backward reaches the body end of the block the R-MIR run of the inverse goes to, related to its words, flags and memory, or the code's start (main: past index 0, clean; a procedure: after its entry SWAPBR with r30 back, the stack 0 and (c - e) - X in r31 for the X it had at its return SWAPBR); where the inverse's run stops with a core stop, it stops at the trap that stands for it backward (SAssert a TCome on a BNZ on the condition register, SMem a TMem on a trap stub's EXCH, SParked TPark, SNull TNull, SHorizon THorizon) with the state before the inverse's stopping statement (as backend-sim states it), a body statement's stop in its own code; or it fills the stack. The inverse's begin block starts at the code's end: main's HALT, clean, where the forward run stops with THalt and BR 0, or a procedure's return SWAPBR with any X in r31 and any stack base at least the frame in r30 (a backward call reaches it through the call's transfer undone, which runs that SWAPBR). A backward call enters the callee at its return SWAPBR: there it meets the callee's start relation for the R-MIR call of the inverse (uncall for call) and goes on after the callee's entry SWAPBR with that call's end words, flags and memory. As backend-sim, this is partial correctness."
     };
 }
 
@@ -97,7 +97,7 @@ macro_rules! backend_sim_backward_words {
 /// How [`backend_backward`] runs.
 macro_rules! backend_sim_backward_lemmas {
     () => {
-        "Each statement's code is undone as its effect, and each branch pair's path, call code stretch, call transfer and link EXCH as its lemma says, by R-STEP from the start the hook makes of the end (the lemma takes that start to the end), under the guard that the start meets the lemma's premise; where a span's guard is false, it stops as its backward stop lemmas say (each word instance's, proved on the encoding's backward steps, and the memory and flag lemmas' backward stops), on the structural check's backward stop discipline, the case they leave being a claim that no machine takes it; where the discipline does not take the span, and where a path end's cases do not cover the machine, the words run by the encoding. A program of words alone has no flags or memory: every flag is live."
+        "Each statement's code is undone as its effect, and each branch pair's path, call code stretch, call transfer and link EXCH as its lemma says, by R-STEP from the start the hook makes of the end (the lemma takes that start to the end), under the guard that the start meets the lemma's premise; where a span's guard is false, it stops as its backward stop lemmas say (each word instance's, proved on the encoding's backward steps, and the memory and flag lemmas' backward stops), on the structural check's backward stop discipline (a stop after a later instance wrote a home with that home's word there), the case they leave being a claim that no machine takes it; where a path end's cases do not cover the machine, the other case stops with TCome at the pair's BNZ as its backward stop lemma says (proved on the encoding's backward steps); where the discipline does not take the span, or no lemma states the stop, the words run by the encoding. A program of words alone has no flags or memory: every flag is live."
     };
 }
 
@@ -181,6 +181,16 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
         };
         cert.lemmas.push(lemma(l)?);
     }
+    // the backward form's path end stops (#444): each pair's backward stop
+    // lemma, with park flags in a memory program
+    if mode == Mode::Inverse {
+        for pl in &r.flow_lemmas {
+            let back = crate::backend_flow_back::lemma(pl, p.uses_memory());
+            if let Some(l) = back.map_err(BackendError::Mismatch)? {
+                cert.lemmas.push(l);
+            }
+        }
+    }
     Ok(cert)
 }
 
@@ -201,11 +211,18 @@ fn spanned(
     let rel = Relation::of(c.module(), p)?;
     let transfers = crate::sim_transfer::transfers(&r.flow_placed, rel.codes[0].exit)
         .map_err(BackendError::Mismatch)?;
+    let back_stops = match mode {
+        Mode::Inverse => {
+            crate::backend_flow_back::by_end(&r.flow_placed).map_err(BackendError::Mismatch)?
+        }
+        _ => BackStops::new(),
+    };
     let flows = (
         &crate::sim_jumps::jumps(&r.flow_placed),
         &crate::sim_jumps::landings(&r.flow_placed),
         &crate::sim_links::links(&r.flow_placed),
         &transfers,
+        &back_stops,
     );
     let inv = match mode {
         Mode::Inverse => crate::sim_inverse::inverses(p, &rel)?,
@@ -249,7 +266,10 @@ pub struct Fallbacks {
     pub guarded: usize,
     /// The backward form only: the ends reached that were undone as their
     /// effect says under a guard, and stopped as their backward stop
-    /// lemmas say where it is false, so that no word ran (#433).
+    /// lemmas say where it is false, so that no word ran (#433); and the
+    /// branch pairs' path ends whose cases do not cover every machine,
+    /// the other case stopped as the pair's backward stop lemma says
+    /// (#444).
     pub stopped: usize,
 }
 
@@ -294,7 +314,13 @@ pub fn backend_words(c: &Checked, p: &Compiled, name: &str) -> Result<Certificat
 /// by the encoding.
 pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certificate, BackendError> {
     let t = Transfers::default();
-    let none = (&Jumps::new(), &Landings::new(), &Links::default(), &t);
+    let none = (
+        &Jumps::new(),
+        &Landings::new(),
+        &Links::default(),
+        &t,
+        &BackStops::new(),
+    );
     build(p, rel, (name, Mode::Forward), &BTreeMap::new(), none, &[]).map(|b| b.0)
 }
 
@@ -324,7 +350,13 @@ pub fn backend_back_words(
 ) -> Result<Certificate, BackendError> {
     let rel = Relation::of(c.module(), p)?;
     let t = Transfers::default();
-    let none = (&Jumps::new(), &Landings::new(), &Links::default(), &t);
+    let none = (
+        &Jumps::new(),
+        &Landings::new(),
+        &Links::default(),
+        &t,
+        &BackStops::new(),
+    );
     let mode = (name, Mode::Backward);
     build(p, &rel, mode, &BTreeMap::new(), none, &[]).map(|b| b.0)
 }
@@ -385,7 +417,13 @@ pub fn backend_backward_words(
     let rel = Relation::of(c.module(), p)?;
     let inv = crate::sim_inverse::inverses(p, &rel)?;
     let t = Transfers::default();
-    let none = (&Jumps::new(), &Landings::new(), &Links::default(), &t);
+    let none = (
+        &Jumps::new(),
+        &Landings::new(),
+        &Links::default(),
+        &t,
+        &BackStops::new(),
+    );
     let mode = (format!("{name} backward"), Mode::Inverse);
     build(p, &rel, (&mode.0, mode.1), &BTreeMap::new(), none, &inv).map(|b| b.0)
 }
@@ -397,6 +435,21 @@ pub fn backend_backward_words(
 pub fn backward_fallbacks(c: &Checked, p: &Compiled) -> Result<Fallbacks, BackendError> {
     Ok(spanned(c, p, "fallbacks", Mode::Inverse)?.1.1)
 }
+
+/// The branch pairs' backward stops by path end
+/// ([`crate::backend_flow_back::by_end`]).
+pub(crate) type BackStops = BTreeMap<u32, Vec<crate::backend_flow_back::BackStop>>;
+
+/// What the hook takes as its lemmas say: the branch pairs' paths (by
+/// start, and by end), the call code's stretches and transfers, and the
+/// path ends' backward stops.
+type Flows<'f> = (
+    &'f Jumps,
+    &'f Landings,
+    &'f Links,
+    &'f Transfers,
+    &'f BackStops,
+);
 
 /// Which claim a query states of each segment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -416,7 +469,7 @@ fn build(
     rel: &Relation,
     (name, mode): (&str, Mode),
     spans: &BTreeMap<u32, Span>,
-    (jumps, landings, links, transfers): (&Jumps, &Landings, &Links, &Transfers),
+    (jumps, landings, links, transfers, back_stops): Flows,
     inverse: &[crate::sim_inverse::Inverse],
 ) -> Result<(Certificate, Fallbacks), BackendError> {
     let (kind, claim, what) = match (mode, p.uses_memory()) {
@@ -490,6 +543,7 @@ fn build(
         ends: by_end(spans)?,
         jumps,
         landings,
+        back_stops,
         links,
         transfers,
         inputs: Vec::new(),
@@ -561,6 +615,10 @@ pub(crate) struct Query<'r> {
     /// Backward, the branch pairs' paths run from their ends
     /// ([`crate::sim_jumps::landings`]).
     pub(crate) landings: &'r Landings,
+    /// Backward (the backward form), the branch pairs' path ends' stops
+    /// where their cases do not cover every machine
+    /// ([`crate::backend_flow_back`], #444).
+    pub(crate) back_stops: &'r BackStops,
     /// The call code's stretches, run as their lemmas say
     /// ([`crate::sim_links`]).
     pub(crate) links: &'r Links,

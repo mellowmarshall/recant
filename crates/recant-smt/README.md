@@ -2697,7 +2697,8 @@ Slice 11 of #315.
     (in `nested`, `main_halt: SWAPBR r31` still proves this form, and the
     structural check refuses it for `backend-sim` and `backend-back-sim`).
     So a backward run is certified by this form together with
-    `backend-sim`.
+    `backend-sim` (until #444, which makes the form check those words
+    itself: below).
   - **Calls by induction over depth.** A backward path enters a callee at
     its return `SWAPBR`; the hook (`sim_call::Segment` with
     `Dir::Backward`) checks the callee's backward start relation for the
@@ -3055,3 +3056,121 @@ the wake near miss.
 run, #418); the stops of a branch pair path end whose cases do not cover
 every machine, and of a span whose backward stop comes after a write
 (a stop machine with the moved words, as forward).
+
+## The backward form's own ends (#444)
+
+Slice 14 of #315.
+
+- **`main`'s `HALT`.** The inverse starts at the code's end and runs
+  backward from the word before it, so its run never takes the word at
+  the end index: in `nested`, `main_halt: SWAPBR r31` proved the words
+  form (`backend_backward_words`), and only the forward forms refused it
+  (the structural check refuses it for the form with effects). Now
+  `main`'s first backward segment claims that the forward run from its
+  start (the machine at `main_halt`, clean, the end words) stops there
+  with `THalt` and BR 0 (`sim_segment`'s `halts`: one step, by the `HALT`
+  lemma in the form with effects, by the encoding in the words form,
+  then a cut). So the backward run the form certifies starts where a
+  forward run ends. The words form refutes the near miss.
+- **A procedure's return `SWAPBR`.** A backward path enters a callee at
+  its return `SWAPBR` (`sim_call`'s summary, keyed by the callee's exit)
+  only through the call's transfer undone from `p + 1`: by the transfer
+  lemma (from the exit with `p - e` in r31 the run reaches `p + 1`, so the
+  lemma runs that word), or in the words form by the encoding (the
+  site's `SWAPBR` jumps back to the exit, and the word there runs with
+  the jump in flight). So the caller's segment checks it, and the
+  callee's own claim, which starts there, need not. Near miss: `q`'s
+  return `SWAPBR r31` made `XORI r6, 0` in `nested` (the run stops with
+  `TCome` there); the words form refutes it, and the structural check
+  refuses it for the form with effects. So the backward form alone
+  certifies a backward run (before, together with `backend-sim`).
+- **The path ends' backward stops** (`backend_flow_back`). A pair whose
+  two paths start at one `BNZ` on the condition register `c`
+  (`cond-jump`, `far-jump`, `far-jump-or`) lands at two places, and each
+  landing is the end of one path only: its case covers half the
+  machines, and the other half ran its words. Backward, the `BNZ` checks
+  BR as a come-from does: from the end with `c` in the other case, the
+  run undoes the path's words to the `BNZ` and stops there with `TCome`,
+  BR the `BNZ`'s offset for the taken path and 0 for the fall-through,
+  every register, flag and data word unchanged. A lemma per pair states
+  this for each such path, from any machine at its end (with park flags:
+  `c` live, every other flag free), proved on the template's words at
+  their real indices by the encoding's backward steps (R-STEP covers
+  runs, not stops), once per template and relative shape as the flow
+  lemma. The backward form carries it, and the hook gives the stop as the
+  other case's outcome (`sim_jumps::stopped`), so the end runs no word.
+  The stop is `SAssert`'s (a backward `TCome` on a `BNZ` on the condition
+  register): the inverse's join assertion fails there.
+- **A backward stop after a write.** `a += b + c` in a module that never
+  parks is `ADD r1, r2; ADD r1, r3`: backward, a parked b stops at `ADD
+  r1, r2` after `ADD r1, r3` is undone, with a changed, so #433's
+  discipline refused the span (the machine there is not the end's). Now
+  the discipline keeps, for a word instance's stop, the homes that differ
+  from the step's end at the instance's end, with their words in the
+  check's term trace (`Back::Park`'s moved homes, as forward the stop
+  discipline keeps `moved`), and the hook evaluates them on the start
+  `S` it made of the end (the trace's terms are over the step's start).
+  The argument is #433's: each later instance is undone by its lemma and
+  R-STEP from the machine at its start in the trace, so the backward run
+  reaches the instance's end with that machine. r30, r31 and the
+  instance's temporaries must still be the end's (0). The memory or flag
+  instance's machine must still be the end's on every home (its stops'
+  conditions read the end's words).
+- **Counted** (`every_end_of_the_backward_form_is_undone_as_its_effect_or_lemma`,
+  over every example, the 13 memory programs and `nested`): (taken from
+  every machine, words under a guard, stopped by lemma) with memory (68,
+  11, 80) → **(68, 0, 91)**; words alone (259, 20, 0) → **(259, 0, 20)**.
+  So no end of the backward form runs a word in the programs checked.
+  Pinned.
+- **The long calls' margin.** `long_calls_with_flags(20000)` through the
+  form with effects: 37,238,718 → 37,240,075 bytes (the `HALT` claim of
+  `main`'s first segment, 637 bytes, and the longer claim text, 720),
+  against the 40,000,000-byte budget: the margin shrank by 1,357 bytes,
+  to 2,759,925. It proves at the same rlimit, 2,242,948 (opt-in); its
+  words form is 33,177,865 bytes.
+
+**Checked** (tests/certs/backend_backward_ends.rs, and every backward
+form test before): every flow back lemma builds (Tier 1), is carried by
+its program's backward form (Tier 1) and proves; one of each kind proves
+by name (`a_back_lemma_of_each_kind_proves_and_its_near_misses_are_refuted`:
+a memory program's `cond-jump` 176 rlimit, the far jump of
+`backend_far_sim`'s long arm, `far-jump`, 88 with `msize` 0 and 176 with
+`msize` 1, and `real_far`'s `far-jump-or` in the `chacha_quarter_round.rc`
+rounds, 88), and each is refuted with its two stops' BRs swapped and with
+each stop one word past its `BNZ`; the 13 memory programs,
+`nested`, the 15 programs of words alone, the far forms and the long
+calls prove the backward form. Near misses, each refuted:
+
+- `main_halt: SWAPBR r31` in `nested`: the backward words form (it proved
+  before); `backend-sim`'s words form is refused when built (the link
+  jumps into a callee from no call site).
+- `q`'s return `SWAPBR` made `XORI r6, 0`: the backward words form.
+- a `cond-jump`'s back lemma without `c` live, with the two stops' BRs
+  swapped, and with its `BNZ` made `BGTZ` (a negative `c` passes the
+  branch backward and does not stop); the real one proves.
+- #433's moved backward operand check (`XORI r3; XORI r2; ADD r1, r2;
+  ADD r1, r3` in `park b; a += b + c`): the discipline now takes the
+  span, with a moved at b's stop, and the form with effects refutes it
+  (the inverse stops with a as it was).
+- wrong code for the flag instances (`wrong_flag_code_is_refused_or_refuted_backward`):
+  a `wake` that checks its own register; b's (and, with `park c`, c's)
+  check after a's write; a check after a burn; two flag instances in one
+  span; an access whose address register is `d`; a home register as a
+  temporary. The form with effects refutes each or refuses it by the
+  structural check, and the words form refutes each that is wrong (the
+  two flag instances `WAKE; PARK; WAKE` run as one `WAKE`, so their words
+  form proves).
+
+Mutants, each alone: the `HALT` claim dropped, and the `HALT` check
+taking any end with BR 0 (the `HALT` near miss); the path end stop under
+the path's own case, at any start, and with BR 0 (the light unit test
+`a_path_end_stops_in_the_other_case`, and the memory and words alone
+proofs); the back lemmas not carried (the build test); the back lemma
+taking any stop kind (its near misses); the moved homes ignored in the
+hook, and none recorded by the discipline (the moved check near misses);
+the path end stop counted as taken (the count). One survives: the moved
+machine without its r30 and r31 check. The state at a stop reads no r30
+or r31 (it compares the homes, the flags and the memory), so the claim
+is the same.
+
+**Left:** nothing of #444's checklist.

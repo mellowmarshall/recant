@@ -11,10 +11,12 @@
 //! 1. Under `not c_1 .. not c_{k-1}`, every register that a later
 //!    instance names is live, so each later instance is undone by its
 //!    lemma and R-STEP (a run, not a stop), and the backward run reaches
-//!    the `k`th place's instance end. There the machine is `E` on every
-//!    home, r30, r31, home frame word, flag and data word, the instance's
-//!    temporaries 0 and live: the discipline checked that the later
-//!    instances change only temporaries.
+//!    the `k`th place's instance end. There the machine is `E` on r30,
+//!    r31, every flag and data word, with the instance's temporaries 0
+//!    and live, and on every home but those a later instance wrote: those
+//!    hold their words at that end in the structural check's term trace
+//!    (`Back::Park`'s moved homes, #444), evaluated on the start `S` the
+//!    hook made of `E` (the trace's terms are over the step's start).
 //! 2. From that machine, the instance's backward stop lemma (proved on
 //!    the encoding's backward steps, not by R-STEP): a word instance's
 //!    `TPark` at its backward check line when a register it names there
@@ -28,9 +30,9 @@
 //!    `TPark` for a parked `d` and `TNull` for a nonzero `WAKEZ` word; a
 //!    burn's `THorizon` at its `BURN w`, from any machine.
 //!
-//! So the stop's machine is `E` but the temporaries and the registers that
-//! are neither homes nor temporaries (the condition register among them),
-//! its PC at the stop: the state at a stop does not read those but through
+//! So the stop's machine is `E` with the moved homes, but the temporaries
+//! and the registers that are neither homes nor temporaries (the
+//! condition register among them), its PC at the stop: the state at a stop does not read those but through
 //! a frame word that is 0 there, as forward ([`crate::sim_effect`]).
 //!
 //! What is left, `need` and no `c_k` and not `G`, is a case that no
@@ -38,13 +40,17 @@
 //! it a claim of the certificate (its path guard and it are false), not
 //! an outcome. Where `need` is false, the words run by the encoding.
 
-use crate::backend_struct::{Back, Effect, Span};
+use crate::backend_struct::{Back, Effect, Moved, Span};
 use crate::machine;
 use crate::pisa::{Mach, Why};
 use crate::pisa_hook::Replaced;
 use crate::pisa_word::Cond;
 use crate::smtlib::{and, app, eq, lit, not};
 use recant_mir::ir::FlagOp;
+
+/// The machine at a stop with moved homes: the end's, with those homes'
+/// words there (#444).
+pub(crate) type MovedAt<'a> = &'a dyn Fn(&Moved) -> Option<Mach>;
 
 /// The note of the case no machine takes ([`stopped`]): the hook makes it
 /// a claim, never an outcome.
@@ -58,17 +64,26 @@ pub(crate) const UNREACHED: usize = usize::MAX;
 pub(crate) fn stopped(
     m: &Mach,
     (sp, back): (&Span, &[Back]),
-    access: &Option<(String, u32)>,
+    (access, moved_at): (&Option<(String, u32)>, MovedAt),
     word: impl Fn(&usize) -> String,
     (need, ok, run): (Vec<String>, String, Option<Replaced>),
 ) -> Vec<(Cond, Replaced)> {
     let parked = |r: u32| machine::parked(&m.park[r as usize]);
     let mut list: Vec<(String, Why, u32)> = Vec::new();
+    // a word instance's stop machine where a later instance wrote a home
+    // (#444), by the index of its line
+    let mut machines: Vec<(u32, Mach)> = Vec::new();
     for b in back {
         match (b, sp.stops.inst.as_ref()) {
-            (Back::Park(at, regs), _) => {
+            (Back::Park(at, regs, moved), _) => {
                 let ps: Vec<String> = regs.iter().map(|r| parked(*r)).collect();
                 list.push((machine::any(&ps), Why::TPark, *at));
+                if !moved.is_empty() {
+                    let Some(here) = moved_at(moved) else {
+                        return words(ok, run);
+                    };
+                    machines.push((*at, here));
+                }
             }
             (Back::Inst(g), Some(i)) => {
                 let (pd, pa, at) = (parked(i.d), parked(i.a), i.at);
@@ -122,7 +137,10 @@ pub(crate) fn stopped(
         if c == "false" {
             continue;
         }
-        let mut here = m.clone();
+        let mut here = machines
+            .iter()
+            .find(|(i, _)| *i == at && why == Why::TPark)
+            .map_or_else(|| m.clone(), |(_, x)| x.clone());
         here.pc = at + 1;
         let mut g = pass.clone();
         g.push(c.clone());
@@ -176,17 +194,17 @@ mod tests {
             effect: Effect::Swap(0, 1),
             stops: Stops {
                 named: vec![1, 2],
-                back: Some(vec![Back::Park(3, vec![1])]),
+                back: Some(vec![Back::Park(3, vec![1], Vec::new())]),
                 ..Stops::default()
             },
         };
-        let back = [Back::Park(3, vec![1])];
+        let back = [Back::Park(3, vec![1], Vec::new())];
         let ok = "g".to_string();
         let run = Some(Replaced::Run(m.clone()));
         let out = stopped(
             &m,
             (&sp, &back),
-            &None,
+            (&None, &|_| None),
             |_| String::new(),
             (Vec::new(), ok, run),
         );

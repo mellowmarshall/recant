@@ -133,8 +133,12 @@ pub enum Back {
     /// A word instance's backward operand check: `TPark` at this index
     /// when one of these home registers is parked (and none of an
     /// earlier one's), by the instance's backward stop lemma
-    /// ([`crate::backend_rules::parked_back_lemma`]).
-    Park(u32, Vec<u32>),
+    /// ([`crate::backend_rules::parked_back_lemma`]), with the home
+    /// registers and home frame words that differ from the step's end at
+    /// the instance's end, with their words there (over the start's, as
+    /// [`Moved`]; empty where the later instances change only
+    /// temporaries, #444).
+    Park(u32, Vec<u32>, Moved),
     /// The memory or flag instance ([`Stops::inst`]): it stops as its
     /// lemma states backward ([`crate::backend_rules_mem`]); for a guarded
     /// access, the offsets of its last `SLTUX` and its backward trap

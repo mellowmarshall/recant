@@ -280,7 +280,40 @@ pub(crate) fn effect(
             };
             forward(m, sp, &access, word, run, &at)
         }
-        Dir::Backward => backward(m, (sp, place.stops), &access, word, (need, run)),
+        Dir::Backward => {
+            // a stop's machine where a later instance wrote a home (#444):
+            // the end's, with those homes' words over the start's
+            let Replaced::Run(start) = &run else {
+                return None;
+            };
+            let mut at_env: HashMap<Value, String> = homes
+                .iter()
+                .enumerate()
+                .map(|(i, h)| {
+                    let v = match h {
+                        Home::Reg(r) => start.regs[r.index()].clone(),
+                        Home::Word(a) => start.word(*a),
+                    };
+                    (Value(i as u32), v.term())
+                })
+                .collect();
+            at_env.insert(Value(SP), m.reg(30).term());
+            at_env.insert(Value(LINK), m.reg(31).term());
+            let side = RWords {
+                proc: "span",
+                env: &at_env,
+                flags: &flags,
+            };
+            let at = |moved: &Moved| -> Option<Mach> {
+                let mut here = m.clone();
+                for (h, t) in moved {
+                    let v = Val::T(side.expr(&to_expr(t)?).ok()?);
+                    set(&mut here, *h, v);
+                }
+                Some(here)
+            };
+            backward(m, (sp, place.stops), (&access, &at), word, (need, run))
+        }
     }
 }
 
@@ -375,7 +408,7 @@ fn forward(
 fn backward(
     m: &Mach,
     (sp, stops): (&Span, bool),
-    access: &Option<(String, u32)>,
+    (access, at): (&Option<(String, u32)>, crate::sim_stops::MovedAt),
     word: impl Fn(&usize) -> String,
     (need, run): (Vec<String>, Replaced),
 ) -> Option<Vec<(Cond, Replaced)>> {
@@ -437,8 +470,13 @@ fn backward(
                     }
                     if let Some(b) = back {
                         let ok = and(&ok);
-                        let stops =
-                            crate::sim_stops::stopped(m, (sp, b), access, word, (needs, ok, None));
+                        let stops = crate::sim_stops::stopped(
+                            m,
+                            (sp, b),
+                            (access, at),
+                            word,
+                            (needs, ok, None),
+                        );
                         return Some(stops);
                     }
                     let mut here = m.clone();
@@ -458,7 +496,7 @@ fn backward(
         return Some(crate::sim_stops::stopped(
             m,
             (sp, b),
-            access,
+            (access, at),
             word,
             (needs, ok, Some(run)),
         ));

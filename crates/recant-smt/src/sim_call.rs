@@ -126,6 +126,9 @@ pub(crate) struct Segment<'a> {
     /// and the spans by their end ([`crate::sim_undo`]; empty: every word
     /// runs).
     pub(crate) landings: &'a crate::sim_jumps::Landings,
+    /// Backward, the path ends' stops where their cases do not cover
+    /// every machine ([`crate::backend_flow_back`], #444).
+    pub(crate) back_stops: &'a crate::sim_backend::BackStops,
     pub(crate) ends: &'a BTreeMap<u32, (u32, &'a Span)>,
     /// The updates its spans defined, so that the backward run of the
     /// segment ([`crate::sim_back`]) folds them back.

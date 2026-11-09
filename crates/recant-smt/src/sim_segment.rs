@@ -99,6 +99,7 @@ impl Query<'_> {
         let on = (self.rel, self.inverse, self.spans);
         let sides = crate::sim_inverse::sides(on, self.mode, ci, k);
         let (p, blk) = (sides.proc, &sides.proc.blocks[k]);
+        let code_entry = self.rel.codes[ci].entry;
         let tag = format!("c{ci}_b{k}");
         let words: Vec<String> = (0..blk.head.values().len())
             .map(|i| self.declare(w, format!("{tag}_x{i}"), Sort::Bv(32)))
@@ -149,6 +150,7 @@ impl Query<'_> {
             links: self.links,
             transfers: self.transfers,
             landings: self.landings,
+            back_stops: self.back_stops,
             ends: &self.ends,
             known: Known::default(),
             fell_back: 0,
@@ -164,6 +166,11 @@ impl Query<'_> {
         if let Some(e) = &st {
             crate::sim_state::put(&self.rel.homes, &mut m, &e.parks, &e.data);
         }
+        // backward, `main`'s end: the word there stops the forward run
+        let halts = match (self.mode, code_entry, matches!(blk.head, Link::Ends(_))) {
+            (Mode::Inverse, None, true) => Some(self.halts(w, &m)?),
+            _ => None,
+        };
         let ends = pisa::run_hooked(
             w,
             self.img,
@@ -209,6 +216,8 @@ impl Query<'_> {
                 self.backward(w, ci, k, (ends, made, known), (&words, start, &back))?
             }
         };
+        let mut claims = claims;
+        claims.extend(halts);
         // a block start's frame: its stack words are in the memory
         let begin = matches!(blk.head, Link::Ends(_));
         let assumed = match begin {
@@ -218,5 +227,53 @@ impl Query<'_> {
         self.claims.push(app("=>", &[&assumed, &and(&claims)]));
         self.runs.push(and(&[assumed, or(&runs)]));
         Ok(())
+    }
+}
+
+/// The hook of [`Query::halts`]: the first step as the `HALT` lemma says
+/// (the words run where there is none), then a cut.
+struct Once<'a> {
+    transfers: &'a crate::sim_transfer::Transfers,
+}
+
+impl crate::pisa_hook::Hook for Once<'_> {
+    fn at(
+        &mut self,
+        _: &mut Words,
+        _: &str,
+        m: &crate::pisa::Mach,
+        fresh: bool,
+    ) -> Result<crate::pisa_hook::At, crate::pisa::PisaError> {
+        use crate::pisa_hook::At;
+        use crate::sim_transfer::Taken;
+        Ok(match (fresh, self.transfers.ran(m)) {
+            (false, _) => At::Cut,
+            (true, Taken::Ran(r)) => At::Replace(r),
+            (true, _) => At::Step,
+        })
+    }
+}
+
+impl Query<'_> {
+    /// Backward, `main`'s end (#444): the `Bool` that the forward run from
+    /// `m`, the machine the inverse starts from at `main`'s end, stops
+    /// there with `THalt` and BR 0. So the backward form checks the word
+    /// it starts at: a `HALT` (by its lemma, [`crate::backend_transfer`],
+    /// or in the words form by the encoding), and a backward run it
+    /// certifies starts where a forward run ends.
+    fn halts(&self, w: &mut Words, m: &crate::pisa::Mach) -> Result<String, BackendError> {
+        let mut hook = Once {
+            transfers: self.transfers,
+        };
+        let start = vec![("true".to_string(), m.clone())];
+        let ends = pisa::run_hooked(w, self.img, recant_mir::ir::Dir::Forward, start, &mut hook)
+            .map_err(BackendError::Pisa)?;
+        let halted: Vec<String> = ends
+            .stops
+            .iter()
+            .filter(|t| t.why == crate::pisa::Why::THalt && t.m.pc == m.pc && t.m.br == 0)
+            .map(|t| t.guard.clone())
+            .collect();
+        Ok(or(&halted))
     }
 }

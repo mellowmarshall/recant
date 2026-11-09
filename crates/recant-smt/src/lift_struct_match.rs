@@ -45,6 +45,12 @@ impl St<'_> {
             return crate::llvm_panic::stated(self.l, &self.f.blocks[b].label, (c, *on), callee);
         }
         if let Kind::Store { .. } = &i.kind {
+            if self.f.blocks[b].label.contains('~') {
+                // an unrolled iteration's copy (`<label>~<j>`,
+                // `crate::llvm_unroll`): no history word per iteration yet
+                // (#423); the lifter refuses it too
+                return Err("a store in an unrolled loop's iteration".into());
+            }
             return self.store(p, i, stmts, at); // `crate::lift_store`
         }
         let Some(name) = &i.name else {

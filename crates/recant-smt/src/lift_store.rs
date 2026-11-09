@@ -134,6 +134,10 @@ pub(crate) fn fill(f: &Func, vars: &[&str], p: &mut Path, body: &[Stmt]) -> Resu
 /// a written array's from its shadow word.
 pub(crate) fn copies(f: &Func, outs: &[&str], ret: &[Expr]) -> Result<Vec<Stmt>, String> {
     let Some(m) = f.memory.as_ref().filter(|m| m.written()) else {
+        if ret.len() != outs.len() {
+            let (r, o) = (ret.len(), outs.len());
+            return Err(format!("{r} returned words for {o} outputs"));
+        }
         return Ok(outs
             .iter()
             .zip(ret)
@@ -472,4 +476,22 @@ pub fn load_lemma(f: &Func, i: &Ins) -> Result<Certificate, String> {
         lemmas: Vec::new(),
         refine: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use recant_lift::ops::lit;
+
+    /// With no written array, a return of more words than outputs is
+    /// refused: the pairing drops no word (#403's review).
+    #[test]
+    fn copies_refuse_a_return_longer_than_the_outputs() {
+        let ir = "define i32 @f(i32 noundef %x) {\nstart:\n  ret i32 %x\n}\n";
+        let f = crate::llvm_ir::read(ir, "f").expect("reads");
+        let ret = [lit(1), lit(2)];
+        let e = super::copies(&f, &["o"], &ret).expect_err("refused");
+        assert!(e.contains("2 returned words for 1 outputs"), "{e}");
+        let both = super::copies(&f, &["o", "p"], &ret).map(|c| c.len());
+        assert_eq!(both, Ok(2));
+    }
 }

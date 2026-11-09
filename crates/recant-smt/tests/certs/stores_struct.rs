@@ -5,8 +5,9 @@
 //! load of a written array. The near misses: lifted programs changed (a
 //! store one word off, an exchange made an MXOR, the shadow not filled, a
 //! copy out of the array in place of its shadow, a history word used
-//! twice) and a store in an in-place loop are refused by name; a store
-//! bound one past its array is refuted by its bound lemma.
+//! twice), a store in an in-place loop and a store in an unrolled loop's
+//! iteration are refused by name; a store bound one past its array is
+//! refuted by its bound lemma.
 
 use crate::stores::{KERNEL, at_run_time, both_in, edited};
 use crate::support::stores_ir::{at, branch_ir, poison_ir, put_ir, scoped_ir, store_fn, update_ir};
@@ -143,6 +144,31 @@ fn near_misses_of_the_store_template_are_refused() {
         &without,
         "a store at a run-time index in an in-place loop",
     );
+}
+
+/// A store in an unrolled loop's iteration (a loop of two blocks and 4
+/// passes, which the lifter unrolls) is refused by name, against the
+/// program lifted from the same function without it. Without the refusal
+/// the checker would take each copy as a store with a history word of its
+/// own, which no certificate covers yet (#423).
+#[test]
+fn a_store_in_an_unrolled_iteration_is_refused() {
+    let done = at(7, "[4 x i8]")
+        .replace("%m", "%dm")
+        .replace("%k", "%dk")
+        .replace("%p", "%dp")
+        + "  store i32 %v, ptr %dp, align 4\n";
+    let looped = |body: &str| {
+        store_fn(&format!(
+            "{}  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %b ]\n  br label %b\nb:\n{body}  %n1 = add i32 %n, 1\n  %c = icmp eq i32 %n1, 4\n  br i1 %c, label %done, label %l\ndone:\n{done}  ret void\n",
+            at(7, "[4 x i8]")
+        ))
+    };
+    let (g, without) = both_in(&looped(""), "f");
+    assert_eq!(without.unrolled.len(), 1, "{:?}", without.unrolled);
+    lift_struct::check(&g, &without).unwrap_or_else(|e| panic!("{e}"));
+    let with = llvm_ir::read(&looped("  store i32 %n, ptr %p, align 4\n"), "f").expect("reads");
+    refused(&with, &without, "a store in an unrolled loop's iteration");
 }
 
 /// Needs Z3 (scripts/smt/setup.sh): the structural certificate of the

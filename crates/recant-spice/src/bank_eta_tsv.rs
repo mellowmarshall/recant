@@ -41,10 +41,10 @@ fn kind(k: Kind) -> &'static str {
 /// The table of `rows` (`traces` names their traces).
 pub fn table(traces: &[String], rows: &[Row]) -> String {
     let mut s = format!(
-        "# GENERATED from crates/recant-lift-suite/src/lib.rs and crates/recant-spice/tests/data/tgate_tau.tsv and crates/recant-spice/tests/data/wire_nets.tsv and crates/recant-spice/tests/data/cmos_caps.tsv and crates/recant-energy/params/assumed.params by crates/recant-cli (recant-bank); do not edit\n\
+        "# GENERATED from crates/recant-lift-suite/src/lib.rs (with its modules) and crates/recant-spice/tests/data/tgate_tau.tsv and crates/recant-spice/tests/data/wire_nets.tsv and crates/recant-spice/tests/data/cmos_caps.tsv and crates/recant-spice/tests/data/asap7_setrc.tcl and crates/recant-energy/params/assumed.params by crates/recant-cli (recant-bank); do not edit\n\
          # Resonator bank (issue #18 slice 3, PR #296): η per locked run with a ballast. A circuit model with exact\n\
          # time steps (crates/recant-spice/src/bank*.rs) on the PISA-T traces of the suite kernels, which the lifter,\n\
-         # R-MIR and the emulator make; its [I] inputs are in the report of `recant-bank SUITE.ll OUT.md`.\n\
+         # R-MIR, the backend and the emulator make; its [I] inputs are in the report of `recant-bank SUITE.ll OUT.md`.\n\
          # scripts/generate/all.sh regenerates this file (`recant-bank --tsv FILE`) and reads it for the stage-2 sets.\n\
          # Columns: crates/recant-spice/src/bank_eta_tsv.rs.\n{}\n",
         COLUMNS.join("\t")

@@ -20,8 +20,49 @@ use recant_energy::calibrate::Pair;
 
 use crate::energy::{Baseline, Gating, Hold, Ledger, Prices};
 use crate::events::{Bits, Events, IF_LATCH_BITS, STAGE_LATCH_BITS};
+use crate::front::{ASSUMPTIONS as FRONT, READ_SE};
 use crate::stop::Stopped;
 use crate::uop::Class;
+
+/// The columns of [`Workload::restated`].
+pub const RESTATED: [&str; 10] = [
+    "as run",
+    "idle stopped",
+    "full barrel",
+    "no thread select: as run",
+    "no thread select: idle stopped",
+    "no thread select: full barrel",
+    "context share stopped: idle stopped",
+    "read gates: as run",
+    "read gates: idle stopped",
+    "read gates: full barrel",
+];
+
+/// The head of the restated table: η, then [`restated_cells`]' columns.
+pub const RESTATED_HEAD: &str = "| η | as run (clocked, all N) | idle stopped (#301) | full barrel | no thread \
+     select [I]: as run / idle stopped / full barrel | context share stopped [I]: idle stopped | read gates, upper \
+     side [I]: as run / idle stopped / full barrel |\n|---|---|---|---|---|---|---|\n";
+
+/// The restated table's cells of `w` at `p` and `eta` after the η: M current →
+/// restated, then the sensitivities, each low to high to 3 places.
+pub fn restated_cells(w: &Workload, b: &Baseline, p: &Prices, eta: f64) -> String {
+    let (c, x) = (w.current(b, p, eta), w.restated(b, p, eta));
+    let m = |i: usize| format!("{} → {}", r(c[i], 1.0, 3), r(x[i], 1.0, 3));
+    let v = |i: usize| r(x[i], 1.0, 3);
+    format!(
+        "{} | {} | {} | {} / {} / {} | {} | {} / {} / {} |",
+        m(0),
+        m(1),
+        m(2),
+        v(3),
+        v(4),
+        v(5),
+        v(6),
+        v(7),
+        v(8),
+        v(9),
+    )
+}
 
 /// What a workload ran on the core.
 pub struct Workload<'a> {
@@ -100,8 +141,85 @@ impl Workload<'_> {
 
     /// The figures at `p`, `eta`, `g` and `h`.
     pub fn row(&self, b: &Baseline, p: &Prices, eta: f64, g: Gating, h: Hold) -> Row {
+        self.figures(b, Ledger::of(self.events, &self.bits, p, eta, g, h).core())
+    }
+
+    /// The restated figures (#410): the core with the front end priced [I].
+    pub fn row_restated(&self, b: &Baseline, p: &Prices, eta: f64, g: Gating, h: Hold) -> Row {
+        let l = Ledger::of(self.events, &self.bits, p, eta, g, h);
+        self.figures(b, l.core_restated())
+    }
+
+    /// Operand reads and uncomputes per instruction retired.
+    pub fn reads_per_instr(&self) -> f64 {
         let e = self.events;
-        let core = Ledger::of(e, &self.bits, p, eta, g, h).core();
+        (e.id_reads + e.wb_uncomputes) as f64 / e.retired as f64
+    }
+
+    /// The restated full barrel (#410): its slot's clocked cycle with the
+    /// front end, and the run's reads per instruction.
+    pub fn full_barrel_restated(&self, b: &Baseline, p: &Prices, eta: f64) -> Row {
+        let k = self.events.per_slot();
+        let r = self.reads_per_instr();
+        let per_instr = Ledger::full_barrel_restated(&self.bits, p, eta, k, r);
+        self.barrel(b, per_instr, k)
+    }
+
+    /// M per run at `p` and `eta`: as run (clocked, all N), idle stopped
+    /// and with a full barrel, the core figure.
+    pub fn current(&self, b: &Baseline, p: &Prices, eta: f64) -> [Pair; 3] {
+        [
+            self.row(b, p, eta, Gating::Clocked, Hold::All).m_run,
+            self.row(b, p, eta, Gating::Clocked, Hold::Stopped).m_run,
+            self.full_barrel(b, p, eta).m_run,
+        ]
+    }
+
+    /// M per run at `p` and `eta` restated (#410), by [`RESTATED`]: as run,
+    /// idle stopped and with a full barrel; then the sensitivities [I]:
+    /// the same without the thread select (each port its decoder only, the
+    /// largest count); idle stopped with the front end's per-context share
+    /// stopped too; and the further read stages' gate load, the upper side,
+    /// as run, idle stopped and with a full barrel.
+    pub fn restated(&self, b: &Baseline, p: &Prices, eta: f64) -> [Pair; 10] {
+        let bare = Workload {
+            bits: Bits {
+                front: self.bits.front.without_thread_select(),
+                ..self.bits
+            },
+            ..*self
+        };
+        let m = |w: &Workload| {
+            [
+                w.row_restated(b, p, eta, Gating::Clocked, Hold::All).m_run,
+                w.row_restated(b, p, eta, Gating::Clocked, Hold::Stopped)
+                    .m_run,
+                w.full_barrel_restated(b, p, eta).m_run,
+            ]
+        };
+        let (x, y) = (m(self), m(&bare));
+        let l = |h| Ledger::of(self.events, &self.bits, p, eta, Gating::Clocked, h);
+        let (all, stopped) = (l(Hold::All), l(Hold::Stopped));
+        let m = |core: Pair| self.figures(b, core).m_run;
+        let (k, r) = (self.events.per_slot(), self.reads_per_instr());
+        let gates = Ledger::full_barrel_read_gates(&self.bits, p, eta, k, r);
+        [
+            x[0],
+            x[1],
+            x[2],
+            y[0],
+            y[1],
+            y[2],
+            m(stopped.core_context_share_stopped()),
+            m(all.core_read_gates()),
+            m(stopped.core_read_gates()),
+            self.barrel(b, gates, k).m_run,
+        ]
+    }
+
+    /// The figures of a run whose core energy is `core`.
+    fn figures(&self, b: &Baseline, core: Pair) -> Row {
+        let e = self.events;
         let per_instr = per(core, e.retired as f64);
         Row {
             run: per(core, self.runs),
@@ -116,7 +234,11 @@ impl Workload<'_> {
     /// held): CPI 1, or with dual issue the run's instructions per slot.
     pub fn full_barrel(&self, b: &Baseline, p: &Prices, eta: f64) -> Row {
         let k = self.events.per_slot();
-        let per_instr = Ledger::full_barrel_per_slot(&self.bits, p, eta, k);
+        self.barrel(b, Ledger::full_barrel_per_slot(&self.bits, p, eta, k), k)
+    }
+
+    /// A full barrel's figures at `per_instr` and `k` instructions per slot.
+    fn barrel(&self, b: &Baseline, per_instr: Pair, k: f64) -> Row {
         let n = self.instrs_per_run();
         let run = (per_instr.0 * n, per_instr.1 * n);
         Row {
@@ -150,7 +272,7 @@ fn head(w: &Workload, b: &Baseline) -> String {
          (issue slots used); live contexts {:.2} on average; aggregate CPI {:.2}.\n\
          - **Bits:** core {} held every cycle ({} contexts × {} + {} stage-latch bits); data banks {} (the words \
          the run reaches); IMEM {} (one copy; taken as an unclocked ROM, not held).\n{}{}\
-         - **Baseline A** (the PicoRV32 netlist: decoder and control included, no memory): {:.3} nJ, {} cycles, \
+         - **Baseline A** (the PicoRV32 netlist: decoder, register-file access and control included, no memory): {:.3} nJ, {} cycles, \
          {} instructions per run at {} MHz (CPI {:.2}): {:.2} pJ per instruction.\n\n",
         w.name,
         w.how,
@@ -240,9 +362,11 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
             r(f.per_cycle, 1e12, 2),
         );
     }
+    s += &restated(w, b, p);
     s += &stopped(w, p);
-    s += "\nNot in the core figure and not compared with Baseline A (clocked, all contexts held), nJ per run:\n\n\
-          | η | data banks held | [I] MEM accesses | [I] IMEM reads (IF) | IMEM if held | ID PC add (share of core) |\n\
+    s += "\nNot in the core figure (clocked, all contexts held), nJ per run; none compared with Baseline A but the PC \
+          add, which the restated M prices per cycle and compares:\n\n\
+          | η | data banks held | [I] MEM accesses | [I] IMEM reads (IF) | IMEM if held | ID PC add per decode (share of core) |\n\
           |---|---|---|---|---|---|\n";
     for &eta in p.etas() {
         let l = Ledger::of(e, &w.bits, p, eta, Gating::Clocked, Hold::All);
@@ -267,6 +391,62 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
         s += "\n";
     }
     s + "\n"
+}
+
+/// The restated M beside the current (#410), and the front end's lines.
+fn restated(w: &Workload, b: &Baseline, p: &Prices) -> String {
+    let f = w.bits.front;
+    let mut s = format!(
+        "\n**Restated (#410): core only, with MEM, IMEM and the banks apart as before, and the front end now \
+         priced [I]**: ID ({} logic stages (SE) per cycle and one PC-add pass), the register file's ports ({} SE \
+         per cycle, of them {} the barrel's thread select, and {} SE per operand read or uncompute) and the \
+         control logic ({} SE of re-decodes and {} held bits){}. Counts derived from the ISA and the shape, gate \
+         structures [I]; an SE priced as the #20 prefix slice per stage, a held bit as the #20 rf row (PR #294). \
+         With idle contexts stopped the front end stays clocked: its shared parts serve the whole barrel, and its \
+         per-context share (the thread-select rows, the stop codes) is kept clocked too, against Recant. \
+         M per run, core figure → restated; then the sensitivities [I]: without the thread select (ports at \
+         their decoders only); idle stopped with the per-context share stopped with its contexts; and the 4 \
+         further read stages per stored bit (9 with dual issue) as gate load on the ring nodes, the upper side \
+         (the hold's one sense stage per stored bit, an overcount the other way, is not taken off):\n\n{}",
+        RESTATED_HEAD,
+        f.id,
+        f.ports,
+        f.rows,
+        READ_SE,
+        f.redecode,
+        f.bits,
+        match f.lane2 {
+            0 => String::new(),
+            n => format!(
+                "; the second lane's front end {n} SE and {} bits, in place of #404's {}-bit proxy",
+                f.lane2_bits, w.bits.lane2_proxy
+            ),
+        },
+    );
+    for &eta in p.etas() {
+        s += &format!("| {eta} | {}\n", restated_cells(w, b, p, eta));
+    }
+    s += "\nThe front end's lines [I], clocked, all contexts held, nJ per run:\n\n\
+          | η | ID logic | PC add | ports and reads | control | second lane | #404 proxy off | added (share of core) |\n\
+          |---|---|---|---|---|---|---|---|\n";
+    for &eta in p.etas() {
+        let l = Ledger::of(w.events, &w.bits, p, eta, Gating::Clocked, Hold::All);
+        let (x, core) = (l.front, l.core());
+        let n = |v: Pair| r(per(v, w.runs), 1e9, 2);
+        let a = x.added();
+        s += &format!(
+            "| {eta} | {} | {} | {} | {} | {} | {} | {} ({}%) |\n",
+            n(x.id),
+            n(x.pc_add),
+            n(x.rf_ports),
+            n(x.control),
+            n(x.lane2),
+            n(x.lane2_proxy),
+            n(a),
+            r((a.0 / core.0, a.1 / core.1), 100.0, 1),
+        );
+    }
+    s
 }
 
 /// The head's line on dual issue, if the core has a second lane.
@@ -354,8 +534,11 @@ pub fn dual_assumptions() -> String {
          - the second lane's held bits (`events::second_lane_bits`): its stage latches as wide as the first lane's; \
          the register file's 3 extra read and 2 extra write ports, each a 32-bit data latch and a word-line decode \
          of the stored registers; the bundle check, 12 register-index compares and 12 class flags; no simulation \
-         of any of them exists, and the first lane's ports and ID logic are not priced, so the second lane is \
-         priced more fully than the first;\n\
+         of any of them exists. In the core figure the first lane's ports and ID logic are not priced, so there \
+         the second lane is priced more fully than the first. The restated core (#410) prices both lanes' front \
+         ends with the same functions and takes off the proxy of the ports and the bundle check \
+         (`events::second_lane_proxy_bits`): its 5 × 32 data-latch bits are the second lane's stage latches' \
+         operand copies and results again, and it has neither the barrel's thread select nor the 2 WB uncomputes;\n\
          - the second EX datapath, a copy of the first, clocked every cycle as 2LAL clocks every stage \
          (`clocked`), its pass at the first lane's [SIM on I] price;\n\
          - structural limits: one data-memory access per bundle (one bank port), BR writers, horizons, HALT and \
@@ -368,8 +551,16 @@ pub fn dual_assumptions() -> String {
 /// What every figure of the report leaves out or assumes.
 pub fn assumptions(prices: &[Prices]) -> String {
     let mut s = String::from(
-        "**Left out of the core figure (each favours Recant):** IF (the IMEM read), ID decode and its PC add, \
-         the WB un-fetch logic and the control logic; Baseline A's figure includes its decoder and control.\n\n\
+        "**Left out of the core figure (each favours Recant):** IF (the IMEM read), ID (the decode, the trap \
+         checks, the resolve and the PC add), the register file's ports and the control logic; Baseline A's \
+         figure includes its decoder, register-file access and control. **The restated core (#410)** prices ID, \
+         the ports and the control logic [I] (below) and still leaves out IF, EX's result select and its \
+         non-adder units (the shifter and the MAC multiply, every pass priced as an adder pass), MEM's \
+         sequencer (inside the memory class), the WB un-fetch beyond the word the latches carry, the word and bit \
+         lines beyond the slice's stage wire, the write port's switches and gated-clock cells (ideal in the \
+         decks), and the further read stages at rest of the 5 read-type ports per lane beyond the rf row's one \
+         (against Baseline A's favour; bounded by the `read gates` sensitivity), while its sense stage per \
+         stored bit overcounts the other way.\n\n\
          **[I] assumptions of the model:**\n",
     );
     s += &format!(
@@ -387,6 +578,10 @@ pub fn assumptions(prices: &[Prices]) -> String {
          leakage and control left out), the stored energy returned at the stop and taken back at the restart not \
          charged; the ring's rewrite at the restart is the host's load, not priced.\n"
     );
+    s += "\n**[I] assumptions of the front end (#410, `front::ASSUMPTIONS`):**\n";
+    for (name, text) in FRONT {
+        s += &format!("- `{name}`: {text}\n");
+    }
     if let Some(p) = prices.first() {
         s += &format!("\n**[I] assumptions of the stage-2 set ({}):**\n", p.name);
         for (name, text) in &p.params.assumptions {

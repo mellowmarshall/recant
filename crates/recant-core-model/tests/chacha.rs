@@ -21,6 +21,8 @@ use support::chacha::{
     rounds_end, rounds_layout, rounds_start,
 };
 use support::configs::{CONFIGS, banks_held, f, m_plus, rows};
+use support::restated;
+use support::restated_pins_dual as pins;
 
 /// The RFC 8439 blocks: §2.3.2 (key 00..1f, counter 1, nonce
 /// 000000090000004a00000000) and A.1's five (zero key, counters 0 and 1;
@@ -194,6 +196,7 @@ fn tier2_chacha20_on_core_against_baseline_a() {
     println!("{text}");
     assert!(text.contains("UNCALIBRATED"));
     println!("{}", assumptions(&prices));
+    restated::check(&w, &tb, &prices, &pins::CHACHA, pins::CHACHA_WINS);
     let rounds: u64 = r.retired.iter().map(|x| x[0]).sum();
     let finish: u64 = r.retired.iter().map(|x| x[1]).sum();
     // like for like: Recant's whole run against RV32's whole run

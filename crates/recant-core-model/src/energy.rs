@@ -23,12 +23,32 @@
 //!   region's words are not held bits and its leakage is left out (no
 //!   figure exists); its place in the data memory is [I].
 //!
-//! **Not in the core figure** (counted, no simulation exists): IF (IMEM
-//! read; given apart at the [I] memory class), ID decode and its PC add
-//! (given apart as one adder pass), WB un-fetch, the control logic. The
-//! carried un-fetch's own cost is in the held bits (the word in every stage
-//! latch); the IMEM re-read's is not priced. IMEM is taken as an unclocked
-//! ROM: its words are not held bits (given apart as if they were).
+//! - one logic stage (SE) per cycle, the unit of the front end (#410,
+//!   [`crate::front`]): the #20 prefix slice per stage with its copies'
+//!   share, (own + copies)/stages, and its clocks' delivered energy per
+//!   stage, (S + S_copy)/S² of the slice's [SIM]; what it stands for is [I].
+//!   A pass is exactly W·L·stages SE.
+//!
+//! **The core figure** ([`Ledger::core`]) is the datapath passes and the
+//! held bits. **The restated core** ([`Ledger::core_restated`], #410) adds
+//! the front end, priced [I] ([`crate::front`]): ID (the decode, every
+//! trap check, BGTZ's resolve, the next BR, Δ and PC, and the PC add), the
+//! register file's ports (decoders, the barrel's thread select, the read
+//! stages of every operand read and uncompute) and the control logic
+//! (re-decodes and held control bits), each its own line ([`Lines`]); with
+//! dual issue the second lane's front end by the same functions, in place
+//! of #404's held-bit proxy.
+//!
+//! **Not in either figure** (no simulation exists): IF (IMEM read; given
+//! apart at the [I] memory class), WB un-fetch beyond the word every stage
+//! latch holds (the IMEM re-read is not priced), the word and bit lines
+//! beyond the slice's stage wire, the write port's switches and the gated
+//! clock cells (ideal in the decks), EX's result select and its non-adder
+//! units (every pass priced as an adder pass), MEM's sequencer (inside the
+//! memory class), and the further read stages at rest beyond the rf row's
+//! one per stored bit (bounded by a sensitivity, [`Ledger::core_read_gates`]).
+//! IMEM is taken as an unclocked ROM: its
+//! words are not held bits (given apart as if they were).
 //!
 //! **2LAL clocks every held bit and every stage every cycle** (it has no
 //! idle state), so the datapath costs one pass per cycle whether a stage
@@ -40,17 +60,20 @@
 //! released and pays #301's stop and restart for each such interval at
 //! least the break-even long ([`crate::stop`]).
 //!
-//! **Against Baseline A**, the core figure is compared: Baseline A is the
-//! PicoRV32 netlist alone (its decoder and control included, no memory),
-//! while the core figure leaves out IF, ID and the control logic, which
-//! favours Recant. The data banks, the [I] MEM, ROM and IMEM classes, an
-//! IMEM held as bits and ID's PC add are stated apart, never compared.
+//! **Against Baseline A**, the core figure and the restated core are
+//! compared: Baseline A is the PicoRV32 netlist alone (its decoder,
+//! register-file access and control included, no memory). The core figure
+//! leaves out ID, the ports and the control logic, which favours Recant;
+//! the restated core prices them [I] and still leaves out IF. The data
+//! banks, the [I] MEM, ROM and IMEM classes and an IMEM held as bits are
+//! stated apart, never compared.
 
 use recant_energy::calibrate::{Inputs, PICKS, Pair, pick, stage2};
 use recant_energy::measured::Table;
 use recant_energy::{Base, Params, Tag};
 
 use crate::events::{Bits, Events};
+use crate::front::{self, Lines, READ_SE};
 use crate::stop::{self, Restart, Stopped};
 
 /// How idle datapath stages are priced.
@@ -88,6 +111,12 @@ pub struct Prices {
     pub cmos: Pair,
     /// #301's domain stop and restart (the switches [I]).
     pub restart: Restart,
+    /// A logic stage (SE) per cycle: own energy, the #20 prefix slice per
+    /// stage with its copies' share, (own + copies)/stages [SIM].
+    pub stage: Pair,
+    /// A logic stage per cycle: clocks' delivered energy, the slice's per
+    /// stage with its copies', delivered·(S + S_copy)/S² [SIM].
+    pub stage_dlv: Pair,
 }
 
 /// The measured tables, parsed.
@@ -144,6 +173,27 @@ impl Prices {
             ("corner", "TT"),
             ("temp_c", "25"),
         ])?;
+        let prefix = |wire: &str| {
+            t.datapath.one(&[
+                ("unit", "prefix"),
+                ("clock_hz", &format!("{hz}")),
+                ("wire", wire),
+                ("corner", "TT"),
+                ("temp_c", "25"),
+            ])
+        };
+        let ends = [
+            prefix("median")?,
+            prefix("p90").or_else(|_| prefix("median"))?,
+        ];
+        let mut stage = [(0.0, 0.0); 2];
+        for (x, row) in stage.iter_mut().zip(ends) {
+            let (s, c) = (row.num("stages")?, row.num("copy_stages")?);
+            *x = (
+                (row.num("own_j")? + row.num("copies_j")?) / s,
+                row.num("clocks_delivered_j")? * (s + c) / (s * s),
+            );
+        }
         let mem = params
             .costs
             .iter()
@@ -166,6 +216,8 @@ impl Prices {
                 rf.cell("vdd_v")?,
                 rf.num("stages")?,
             )?,
+            stage: (stage[0].0, stage[1].0),
+            stage_dlv: (stage[0].1, stage[1].1),
             params,
         })
     }
@@ -202,6 +254,15 @@ impl Prices {
         (
             self.pass.0 + l * self.r.0 * self.pass_dlv.0,
             self.pass.1 + l * self.r.1 * self.pass_dlv.1,
+        )
+    }
+
+    /// One logic stage (SE) for one cycle at `eta`, clock loss included.
+    pub fn stage_at(&self, eta: f64) -> Pair {
+        let l = 1.0 - eta;
+        (
+            self.stage.0 + l * self.r.0 * self.stage_dlv.0,
+            self.stage.1 + l * self.r.1 * self.stage_dlv.1,
         )
     }
 
@@ -265,6 +326,8 @@ pub struct Ledger {
     /// With [`Hold::Stopped`]: the contexts' bits as priced at the low and
     /// the high end (the break-even and the intervals stopped).
     pub stopped: Option<(Stopped, Stopped)>,
+    /// The front end's lines (#410, [I]): in the restated core only.
+    pub front: Lines,
 }
 
 fn scale(x: Pair, n: f64) -> Pair {
@@ -306,6 +369,12 @@ impl Ledger {
             _ => scale(h, (ev.cycles * bits.core()) as f64),
         };
         let class = |n: u64| scale(p.memory_class(), n as f64);
+        let mut front = Lines::of(ev, bits, p, eta, gating);
+        if let Some((lo, hi)) = stopped {
+            front.stoppable = front::stoppable(bits, p, eta, (lo.stops.cycles, hi.stops.cycles));
+        }
+        let contexts = (hold_core.0 - latches.0, hold_core.1 - latches.1);
+        front.read_gates = front::read_gates(bits, p, contexts);
         Ledger {
             datapath: scale(p.pass_at(eta), passes as f64),
             hold_core,
@@ -316,6 +385,7 @@ impl Ledger {
             imem_hold: scale(h, cycles * bits.imem as f64),
             pc_add: scale(p.pass_at(eta), ev.decodes as f64),
             stopped,
+            front,
         }
     }
 
@@ -323,6 +393,27 @@ impl Ledger {
     /// control logic are not in it.
     pub fn core(&self) -> Pair {
         add(self.datapath, self.hold_core)
+    }
+
+    /// The restated core (#410): the core with the front end priced [I]
+    /// (ID, the register file's ports, the control logic; with dual issue
+    /// the second lane's in place of #404's proxy). IF is not in it.
+    pub fn core_restated(&self) -> Pair {
+        add(self.core(), self.front.added())
+    }
+
+    /// Sensitivity [I]: the restated core with the front end's per-context
+    /// share stopped with its released contexts ([`front::stoppable`]).
+    pub fn core_context_share_stopped(&self) -> Pair {
+        let s = self.front.stoppable;
+        let r = self.core_restated();
+        (r.0 - s.0, r.1 - s.1)
+    }
+
+    /// Sensitivity [I]: the restated core with the further read stages'
+    /// gate load on the ring nodes, the upper side ([`front::read_gates`]).
+    pub fn core_read_gates(&self) -> Pair {
+        add(self.core_restated(), self.front.read_gates)
     }
 
     /// The energy per instruction of a full barrel (every slot issues, CPI
@@ -341,6 +432,42 @@ impl Ledger {
             scale(p.hold_at(eta), bits.core() as f64),
         );
         scale(cycle, 1.0 / per_slot)
+    }
+
+    /// The restated full barrel's energy per instruction: the clocked
+    /// cycle with its front end over `per_slot`, and `reads` operand reads
+    /// and uncomputes per instruction (the run's).
+    pub fn full_barrel_restated(
+        bits: &Bits,
+        p: &Prices,
+        eta: f64,
+        per_slot: f64,
+        reads: f64,
+    ) -> Pair {
+        let cycle = add(
+            Ledger::full_barrel_per_slot(bits, p, eta, 1.0),
+            Lines::cycle(bits, p, eta),
+        );
+        add(
+            scale(cycle, 1.0 / per_slot),
+            scale(p.stage_at(eta), reads * READ_SE as f64),
+        )
+    }
+
+    /// Sensitivity [I]: the restated full barrel with the further read
+    /// stages' gate load on every context's ring nodes, the upper side.
+    pub fn full_barrel_read_gates(
+        bits: &Bits,
+        p: &Prices,
+        eta: f64,
+        per_slot: f64,
+        reads: f64,
+    ) -> Pair {
+        let contexts = scale(p.hold_at(eta), (bits.contexts * bits.context) as f64);
+        add(
+            Ledger::full_barrel_restated(bits, p, eta, per_slot, reads),
+            scale(front::read_gates(bits, p, contexts), 1.0 / per_slot),
+        )
     }
 }
 

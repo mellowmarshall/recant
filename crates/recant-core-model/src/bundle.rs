@@ -302,7 +302,7 @@ impl Core {
         }
         // invariant 1 before decode, as for the first lane
         self.interleave(f)?;
-        self.events.decodes += 1;
+        self.events.count_decode(f.word);
         self.threads[t].issued += 1;
         let br = self.threads[t].m.br;
         let (u, r) = match decode(&self.threads[t].m, f) {

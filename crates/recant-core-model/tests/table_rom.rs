@@ -30,6 +30,8 @@ use support::configs::{CONFIGS, banks_held, f, m_plus, rows};
 use support::crc_table::{
     AGAINST_TABLE, STEP_AGAINST_TABLE, TABLES, baseline_inputs, compiled, module, near, on_core,
 };
+use support::restated;
+use support::restated_pins_crc32 as pins;
 use support::{table_loop, timing};
 
 /// A program that reads data word 2, exchanges word 1 and reads word 3.
@@ -324,6 +326,7 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
         bits,
     };
     let (w, wb) = (work(&ev, bits), work(&ev_b, bits_b));
+    restated::check(&w, &tb, &prices, &pins::ROM, pins::ROM_WINS);
     let n = w.rom_reads_per_run();
     println!(
         "crc32 by table (#388) with its tables in the read-only region (#392; its place in the data memory, \

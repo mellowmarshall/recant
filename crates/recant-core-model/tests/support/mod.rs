@@ -5,6 +5,7 @@
 pub mod chacha;
 pub mod configs;
 pub mod crc_table;
+pub mod kernels;
 
 /// rustc's LLVM IR of the lifter's fixtures, read by `chacha` and
 /// `lifted.rs`: one copy of the module per test binary.
@@ -14,6 +15,8 @@ pub mod ir;
 use std::path::PathBuf;
 
 use recant_core_model::energy::Baseline;
+use recant_core_model::events::Bits;
+use recant_core_model::pipeline::{Core, UnFetch};
 use recant_core_model::timing::Timing;
 use recant_emu::asm::assemble;
 use recant_emu::machine::{Dir, Machine};
@@ -21,6 +24,23 @@ use recant_emu::machine::{Dir, Machine};
 /// The default shape (the 10 MHz pick).
 pub fn timing() -> Timing {
     Timing::at(10e6).expect("the measured slice gives a shape")
+}
+
+/// A core of shape `t` running `machines`, with dual issue if `dual`
+/// (#404).
+pub fn core(t: Timing, machines: Vec<Machine>, dual: bool) -> Core {
+    let core = Core::new(t, UnFetch::Carried, machines);
+    if dual { core.with_dual_issue() } else { core }
+}
+
+/// `b`, the bits of a run on a core of shape `t` with programs of `nregs`
+/// registers, with the second lane's if `dual` (#404).
+pub fn bits(t: &Timing, b: Bits, nregs: usize, dual: bool) -> Bits {
+    if dual {
+        b.with_second_lane(t, nregs)
+    } else {
+        b
+    }
 }
 
 /// `named` in groups of at most `n`: names and machines.

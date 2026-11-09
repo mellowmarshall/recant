@@ -24,7 +24,6 @@ use recant_emu::step::run;
 use recant_lift::Lifted;
 use recant_mir::ir::Instr;
 use recant_opt::pass::Method;
-use recant_opt::pipeline::{Report, optimize, optimize_under};
 use recant_smt::cert::{self, Outcome, Verdict};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::solver::Z3;
@@ -32,59 +31,11 @@ use recant_smt::{llvm_ir, llvm_unroll};
 use std::cmp::Ordering;
 use support::crc_table::STEP_AGAINST_TABLE;
 use support::ir;
+use support::kernels::{compiled, crc32_on_core, kernel_runs, optimized};
 use support::{TABLE_LOOP_PER_BYTE, groups, table_loop, timing};
 
 /// The step limit of each leg.
 const LIMIT: u64 = 2_000_000;
-
-/// The kernels of the lifter's fixture that lift (recant-lift's
-/// `tests/kernels.rs`).
-const KERNELS: [&str; 21] = [
-    "kernels::qr",
-    "kernels::qr_a",
-    "kernels::qr_b",
-    "kernels::qr_c",
-    "kernels::qr_d",
-    "kernels::crc32_step",
-    "kernels::crc32_byte",
-    "kernels::qr_rounds_a",
-    "kernels::ops_signed",
-    "kernels::ops_unsigned",
-    "kernels::ops_narrow",
-    "kernels::ops_compare",
-    "kernels::ops_loop",
-    "kernels::ops_shift8",
-    "kernels::ops_funnel",
-    "kernels::ops_sext",
-    "kernels::ops_minmax",
-    "kernels::ops_branches",
-    "kernels::ops_loops",
-    "kernels::ops_join_loop",
-    "kernels::ops_inplace",
-];
-
-/// `name` lifted and compiled.
-fn compiled(name: &str) -> (Lifted, Compiled) {
-    let l = recant_lift::lift(ir::ir(), name).unwrap_or_else(|e| panic!("{name}: {e}"));
-    let c = recant_backend::compile(&l.checked().expect("checked"))
-        .unwrap_or_else(|e| panic!("{name}: {e}"));
-    (l, c)
-}
-
-/// `name` lifted, optimized (under the lifter's entry contract,
-/// `Lifted::contract`, when `under`; else as `recant ... --opt` does, from every
-/// entry) and compiled, with what the passes did.
-fn optimized(name: &str, under: bool) -> (Lifted, Compiled, Report) {
-    let mut l = recant_lift::lift(ir::ir(), name).unwrap_or_else(|e| panic!("{name}: {e}"));
-    let (m, report) = match under {
-        true => optimize_under(&l.module, &l.contract()),
-        false => optimize(&l.module),
-    };
-    l.module = m;
-    let c = recant_backend::compile(&l.checked().expect("checked"))
-        .unwrap_or_else(|e| panic!("{name}: {e}"));
-    (l, c, report)
-}
 
 /// Where the PISA-T instructions of a straight-line lifted `main` come
 /// from (its one block runs once per run, so these are per run too).
@@ -132,39 +83,11 @@ fn split(l: &Lifted, c: &Compiled) -> Split {
     sp
 }
 
-/// `n` deterministic words (splitmix64 from `seed`) after edge words; a
-/// loop kernel's words are cut to 6 bits, so its trip counts stay small.
-fn words(n: usize, seed: u64, small: bool) -> Vec<u32> {
-    let mut out = vec![0, 1, 2, 0x7fff_ffff, 0x8000_0000, 0xffff_ffff, 0xdead_beef];
-    let mut s = seed;
-    while out.len() < n {
-        s = s.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = s;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        out.push((z ^ (z >> 31)) as u32);
-    }
-    out.truncate(n);
-    if small {
-        out.iter_mut().for_each(|w| *w &= 0x3f);
-    }
-    out
-}
-
 #[test]
 #[ignore = "tier2"]
 fn tier2_lifted_kernels_run_equal_there_and_back() {
     let _budget = recant_meter::budget!();
-    let mut named = Vec::new();
-    for (k, name) in KERNELS.iter().enumerate() {
-        let (l, c) = compiled(name);
-        let small = name.contains("loop") || name.contains("rounds");
-        let n = l.inputs.len();
-        let w = words(4 * n, k as u64, small);
-        for (j, args) in w.chunks(n).enumerate() {
-            named.push((format!("{name}#{j}"), c.load(&l.store(args), Dir::Forward)));
-        }
-    }
+    let named = kernel_runs();
     let mut retired = 0;
     for (names, ms) in groups(&named, timing().threads) {
         let r = there_and_back(timing(), UnFetch::Carried, ms, LIMIT)
@@ -177,51 +100,6 @@ fn tier2_lifted_kernels_run_equal_there_and_back() {
         "lifted kernels: {} runs there and back, {retired} instructions compared",
         named.len()
     );
-}
-
-/// Baseline A's crc32 workload (its inputs, `recant_baseline::suite`)
-/// through the lifted byte step on a core of shape `t`, one run per byte,
-/// each input's bytes in a thread of its own, `copies` runs of the
-/// workload at once; every run's stop and machine equal to the
-/// emulator's; `(l, c)` is the byte step. The core's events and the bits
-/// it held.
-fn crc32_on_core(t: Timing, copies: usize, (l, c): (&Lifted, &Compiled)) -> (Events, Bits) {
-    let inputs = recant_baseline::suite::checksum::CRC32;
-    let chains: Vec<&[u8]> = (0..copies).flat_map(|_| inputs.iter().copied()).collect();
-    assert!(chains.len() <= t.threads);
-    let load = |crc: u32, b: u8| c.load(&l.store(&[crc, u32::from(b)]), Dir::Forward);
-    let first: Vec<_> = chains.iter().map(|ch| load(0xffff_ffff, ch[0])).collect();
-    let (nregs, words) = (first[0].regs.len(), first[0].prog.len());
-    let mut core = Core::new(t, UnFetch::Carried, first.clone());
-    let mut crc = vec![0xffff_ffffu32; chains.len()];
-    let mut start = first;
-    let longest = chains.iter().map(|ch| ch.len()).max().unwrap_or(0);
-    for k in 0..longest {
-        if k > 0 {
-            for (t, ch) in chains.iter().enumerate() {
-                if let Some(&b) = ch.get(k) {
-                    start[t] = load(crc[t], b);
-                    core.load(t, start[t].clone()).expect("a drained thread");
-                }
-            }
-        }
-        core.run(LIMIT, |_, _| {}).expect("no invariant fails");
-        for (t, ch) in chains.iter().enumerate() {
-            if k >= ch.len() {
-                continue;
-            }
-            let model = core.take(t);
-            let emu = run(LIMIT, Res::Run(start[t].clone()));
-            assert_eq!(model.trap(), Some(Trap::THalt), "byte {k} of chain {t}");
-            assert_eq!(model, emu, "byte {k} of chain {t}");
-            crc[t] = c.store(model.machine())[l.out()];
-        }
-    }
-    for (t, ch) in chains.iter().enumerate() {
-        assert_eq!(!crc[t], recant_workloads::crc32::checksum(ch), "chain {t}");
-    }
-    let touched: Vec<usize> = core.threads.iter().map(|t| t.touched).collect();
-    (core.events.clone(), Bits::of(&t, nregs, &touched, words))
 }
 
 /// `x` is `want` within one part in 10^4, at both ends.
@@ -249,7 +127,7 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
         (1, "one run: each input in a thread of its own"),
         (2, "two runs at once: four threads"),
     ] {
-        let (ev, bits) = crc32_on_core(timing(), copies, (&l, &c));
+        let (ev, bits, _) = crc32_on_core(timing(), copies, (&l, &c), false);
         let w = Workload {
             name: "crc32",
             how,
@@ -285,7 +163,7 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
     // the shape's sensitivity to D: one more EX cycle (P 7, N 6)
     let mut t3 = Timing { ex: 3, ..timing() };
     t3.threads = t3.min_threads();
-    let (ev3, bits3) = crc32_on_core(t3, 1, (&l, &c));
+    let (ev3, bits3, _) = crc32_on_core(t3, 1, (&l, &c), false);
     let core3 = Ledger::of(&ev3, &bits3, p, top, Gating::Clocked, Hold::All).core();
     let base = base.expect("the D = 2 run");
     println!(
@@ -358,7 +236,7 @@ fn crc32_report(what: &str, (l, c): (&Lifted, &Compiled)) -> (Events, Row, Row) 
         .iter()
         .map(|i| i.len())
         .sum::<usize>();
-    let (ev, bits) = crc32_on_core(timing(), 1, (l, c));
+    let (ev, bits, _) = crc32_on_core(timing(), 1, (l, c), false);
     let w = Workload {
         name: what,
         how: "one run: each input in a thread of its own",
@@ -520,7 +398,7 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
     let t = Tables::committed().expect("the committed tables");
     let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
     let tb = table_driven();
-    let (ev, bits) = crc32_on_core(timing(), 1, (l, c));
+    let (ev, bits, _) = crc32_on_core(timing(), 1, (l, c), false);
     let idle = ev.cycles * bits.contexts - ev.live_contexts;
     let released: u64 = ev.released_intervals().sum();
     // the 3 contexts with no thread and the finished chain after its read

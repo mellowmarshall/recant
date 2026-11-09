@@ -148,7 +148,7 @@ fn a_dirty_rounds_variable_is_refused() {
 #[test]
 fn baseline_a_runs_on_the_core_in_lockstep() {
     let (key, counter, nonce, data) = baseline_a();
-    let r = support::chacha::on_core(&blocks(key, counter, nonce, data));
+    let r = support::chacha::on_core(&blocks(key, counter, nonce, data), false);
     assert_eq!(r.out, emitted(key, counter, nonce, data));
     assert_eq!(r.back, r.retired, "each stage back on the core");
     assert!(r.retired.iter().flatten().all(|n| *n > 0));
@@ -174,7 +174,7 @@ fn tier2_chacha20_on_core_against_baseline_a() {
     let _budget = recant_meter::budget!();
     let (key, counter, nonce, data) = baseline_a();
     let bl = blocks(key, counter, nonce, data);
-    let r = support::chacha::on_core(&bl);
+    let r = support::chacha::on_core(&bl, false);
     assert_eq!(r.out, emitted(key, counter, nonce, data));
     assert_eq!(r.back, r.retired);
     let ev = &r.events;

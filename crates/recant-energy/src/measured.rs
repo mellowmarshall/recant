@@ -1,6 +1,7 @@
-//! The measured tables the stage-2 sets are generated from (issue #23):
-//! tab-separated, `#` comment lines, a header row naming the columns, and
-//! named `KEY<TAB>VALUE` lines before the header where a table has them.
+//! The tables the stage-2 sets are generated from (issue #23): the
+//! measured records and the generated bank table. Each is tab-separated,
+//! with `#` comment lines, a header row naming the columns, and named
+//! `KEY<TAB>VALUE` lines before the header where a table has them.
 //! Each table's writer states its columns:
 //! - `data/lal2_datapath.tsv`: crates/recant-spice/src/lal2_datapath_tsv.rs
 //!   (`recant-s2lal --datapath-tsv`, the #20 runs);
@@ -8,8 +9,9 @@
 //!   (`recant-baseline energy-tsv`, Baseline A);
 //!   `data/baseline_a_crc32_table.tsv` (#341, the table-driven crc32, read
 //!   by the core model's crc32 tests only) is written the same way;
-//! - `data/bank_eta.tsv`: crates/recant-spice/src/bank_eta_tsv.rs
-//!   (`recant-bank`, the #18 bank);
+//! - `model/bank_eta.tsv`: crates/recant-spice/src/bank_eta_tsv.rs
+//!   (`recant-bank --tsv`, the #18 bank's circuit model on committed
+//!   inputs: a generated file, #438);
 //! - `data/lal2_restart.tsv`: crates/recant-spice/src/lal2_restart_tsv.rs
 //!   (`recant-s2lal --restart-tsv`, the #301 runs);
 //! - `data/lal2_front.tsv` (#419, the front end's decks, read by no

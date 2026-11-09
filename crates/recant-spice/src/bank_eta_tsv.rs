@@ -1,7 +1,9 @@
 //! The clock efficiency rows of issue #18's slice 3 ([`crate::bank_report`])
 //! as one tab-separated table, the input of the stage-2 energy
 //! parameters (issue #23, `recant-calibrate` in crates/recant-energy).
-//! `recant-bank SUITE.ll OUT.md OUT.tsv` writes it beside the report.
+//! `recant-bank --tsv OUT.tsv` writes it (crates/recant-energy/model/bank_eta.tsv,
+//! a generated file: scripts/generate/all.sh), and `recant-bank SUITE.ll
+//! OUT.md OUT.tsv` writes it beside the report.
 //!
 //! One row per run that is not a ballast bracket, with a ballast, locked on
 //! every cycle: its kind (`main`, `drift`, `q-models`, `traces`), trace, pick
@@ -39,10 +41,12 @@ fn kind(k: Kind) -> &'static str {
 /// The table of `rows` (`traces` names their traces).
 pub fn table(traces: &[String], rows: &[Row]) -> String {
     let mut s = format!(
-        "# Resonator bank (issue #18 slice 3, PR #296): η per locked run with a ballast, written by\n\
-         # `recant-bank SUITE.ll OUT.md OUT.tsv` (a circuit model with exact time steps; its [I] inputs\n\
-         # are in its report). Do not edit: rerun the command. Columns: crates/recant-spice/src/bank_eta_tsv.rs.\n\
-         # scripts/generate/all.sh reads this file.\n{}\n",
+        "# GENERATED from crates/recant-lift-suite/src/lib.rs and crates/recant-spice/tests/data/tgate_tau.tsv and crates/recant-spice/tests/data/wire_nets.tsv and crates/recant-spice/tests/data/cmos_caps.tsv and crates/recant-energy/params/assumed.params by crates/recant-cli (recant-bank); do not edit\n\
+         # Resonator bank (issue #18 slice 3, PR #296): η per locked run with a ballast. A circuit model with exact\n\
+         # time steps (crates/recant-spice/src/bank*.rs) on the PISA-T traces of the suite kernels, which the lifter,\n\
+         # R-MIR and the emulator make; its [I] inputs are in the report of `recant-bank SUITE.ll OUT.md`.\n\
+         # scripts/generate/all.sh regenerates this file (`recant-bank --tsv FILE`) and reads it for the stage-2 sets.\n\
+         # Columns: crates/recant-spice/src/bank_eta_tsv.rs.\n{}\n",
         COLUMNS.join("\t")
     );
     let kept = rows

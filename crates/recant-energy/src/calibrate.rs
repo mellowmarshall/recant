@@ -106,7 +106,7 @@ pub struct Inputs<'a> {
     pub datapath: &'a Table,
     /// `data/baseline_a.tsv`.
     pub baseline: &'a Table,
-    /// `data/bank_eta.tsv`.
+    /// `model/bank_eta.tsv` (generated).
     pub bank: &'a Table,
     /// The text of `params/assumed.params`.
     pub assumed: &'a str,
@@ -283,7 +283,7 @@ pub fn stage2(i: &Inputs, hz: f64, name: &str) -> Result<String, String> {
         .filter(|l| l.starts_with("class "))
         .collect();
     Ok(format!(
-        "# GENERATED from crates/recant-energy/data/lal2_datapath.tsv and crates/recant-energy/data/baseline_a.tsv and crates/recant-energy/data/bank_eta.tsv and crates/recant-energy/params/assumed.params by crates/recant-energy (recant-calibrate); do not edit\n\
+        "# GENERATED from crates/recant-energy/data/lal2_datapath.tsv and crates/recant-energy/data/baseline_a.tsv and crates/recant-energy/model/bank_eta.tsv and crates/recant-energy/params/assumed.params by crates/recant-energy (recant-calibrate); do not edit\n\
          # crates/recant-energy/src/calibrate.rs states the composition; scripts/generate/all.sh regenerates this file.\n\
          # The format: crates/recant-energy/src/params.rs.\n\n\
          calibration  UNCALIBRATED  {name}  {GATE}  stage 2 of the simulation gate (#23) at the {mhz} MHz pick: E_cell, D and eta from our simulations; \

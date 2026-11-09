@@ -32,7 +32,7 @@ fn data() -> Data {
     Data {
         datapath: table("data/lal2_datapath.tsv", "unit"),
         baseline: table("data/baseline_a.tsv", "workload"),
-        bank: table("data/bank_eta.tsv", "kind"),
+        bank: table("model/bank_eta.tsv", "kind"),
     }
 }
 

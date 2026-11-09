@@ -259,8 +259,8 @@ pub fn backend_back_words(
 /// The backward simulation form ([`crate::sim_inverse`]) of `p`, which
 /// uses the data memory or park flags (others are refused, as the
 /// whole-run `backend backward` refuses them), compiled from `main` of
-/// `c`: its name ends with ` backward`. Every word runs by the encoding;
-/// the structural check gives the body ends.
+/// `c`: its name ends with ` backward`. Every word runs by the encoding,
+/// so it needs no structural check.
 #[doc = backend_sim_backward_claim!()]
 /// The premise, which must be `sat`, is that every segment's R-MIR run
 /// can reach a cut or the code's end, or must stop.
@@ -274,10 +274,8 @@ pub fn backend_backward(
             "{name}: the backward simulation form is made for a program that uses the data memory or park flags"
         )));
     }
-    let r = crate::backend_struct::check(c, p)
-        .map_err(|e| BackendError::Mismatch(format!("structural check: {e}")))?;
     let rel = Relation::of(c.module(), p)?;
-    let inv = crate::sim_inverse::inverses(p, &rel, &r.facts)?;
+    let inv = crate::sim_inverse::inverses(p, &rel)?;
     let none = (&Jumps::new(), &Landings::new(), &Links::default());
     let mode = (format!("{name} backward"), Mode::Inverse);
     build(p, &rel, (&mode.0, mode.1), &BTreeMap::new(), none, &inv).map(|b| b.0)
@@ -487,17 +485,25 @@ impl Query<'_> {
             .iter()
             .position(|b| matches!(b.head, Link::Ends(_)))
             .ok_or_else(|| BackendError::Mismatch(format!("{}: no begin block", code.proc.name)))?;
-        let mut body = None;
+        let mut body: Option<Frame> = None;
         let others = (0..blocks.len()).filter(|k| *k != begin);
         for k in [begin].into_iter().chain(others) {
-            let start = match k == begin {
-                true => entry.clone(),
-                false => body.clone().ok_or_else(|| {
-                    BackendError::Mismatch(format!(
+            let start = match (k == begin, &body) {
+                (true, _) => entry.clone(),
+                (false, Some(f)) => f.clone(),
+                // backward, every path from the code's end can stop first
+                // (an access with msize 0): no run reaches another block,
+                // so no other segment runs
+                (false, None) if self.mode == Mode::Inverse => {
+                    w.s.comment(&format!("c{ci}: no path from the end reaches a block"));
+                    break;
+                }
+                (false, None) => {
+                    return Err(BackendError::Mismatch(format!(
                         "{}: no path from the entry reaches a block start",
                         code.proc.name
-                    ))
-                })?,
+                    )));
+                }
             };
             self.segment(w, ci, k, (&start, &entry), &mut body)?;
         }

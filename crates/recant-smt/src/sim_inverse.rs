@@ -7,7 +7,12 @@
 //!
 //! - **The cuts are block body ends.** Block `k`'s body end is where its
 //!   tail's code starts (the `_b{k}_t` step label), or with no tail code
-//!   the index after its body (`BlockFacts::end`). A backward segment from
+//!   the index after its body: from its body start (`_b{k}`), each
+//!   statement's step label plus its rule instances' words, and each
+//!   call's code end (`backend_link::call_ends`), the backend's own
+//!   records, as the relation's block starts are (no structural check:
+//!   every word runs here). Any cut is sound: each path that reaches one
+//!   stops there, and the relation is checked on it. A backward segment from
 //!   block `k`'s body end undoes its body, its head's code and a
 //!   predecessor's tail's code, to that predecessor's body end: on the
 //!   R-MIR side, the run of the inverse's block for `k` (its body
@@ -47,13 +52,12 @@
 //!   related machine is not one, so none is used here.
 
 use crate::backend_cert::BackendError;
-use crate::backend_flow::Facts;
 use crate::backend_struct::Span;
 use crate::sim_backend::Mode;
 use crate::sim_relation::Relation;
-use recant_backend::{At, Compiled};
-use recant_mir::ir::{Dir, Instr, Link, Proc};
-use std::collections::{BTreeMap, BTreeSet};
+use recant_backend::{At, Compiled, Target};
+use recant_mir::ir::{Block, Dir, Instr, Link, Proc};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The R-MIR inverse of one code, and where each of its blocks starts in
 /// the code run backward.
@@ -65,13 +69,10 @@ pub(crate) struct Inverse {
     pub(crate) starts: Vec<u32>,
 }
 
-/// The inverse of every code of `rel` (of `p`), with the body ends the
-/// structural check found (`facts`).
-pub(crate) fn inverses(
-    p: &Compiled,
-    rel: &Relation,
-    facts: &Facts,
-) -> Result<Vec<Inverse>, BackendError> {
+/// The inverse of every code of `rel` (of `p`), with its blocks' body
+/// ends (module doc).
+pub(crate) fn inverses(p: &Compiled, rel: &Relation) -> Result<Vec<Inverse>, BackendError> {
+    let calls = crate::backend_link::call_ends(p).map_err(BackendError::Mismatch)?;
     let mut out = Vec::new();
     for code in &rel.codes {
         let t = code.target;
@@ -80,20 +81,9 @@ pub(crate) fn inverses(
         let mut starts = Vec::new();
         for (i, b) in proc.blocks.iter().enumerate() {
             let k = n - 1 - i;
-            let f = facts.get(&(t.prefix(), k)).ok_or_else(|| {
-                BackendError::Mismatch(format!("{}: block {k} was not checked", t.prefix()))
-            })?;
-            let tail = || {
-                p.program
-                    .labels
-                    .get(&t.step(k, At::Tail))
-                    .copied()
-                    .ok_or_else(|| BackendError::Mismatch(format!("no tail label in block {k}")))
-            };
-            starts.push(match (&b.head, f.tail) {
-                (Link::Ends(_), _) => code.exit,
-                (_, Some(_)) => tail()?,
-                (_, None) => f.end,
+            starts.push(match &b.head {
+                Link::Ends(_) => code.exit,
+                _ => body_end(p, t, (&code.proc.blocks[k], k), &calls)?,
             });
         }
         let end = code.entry.and_then(|_| code.begin_start());
@@ -107,6 +97,38 @@ pub(crate) fn inverses(
         out.push(Inverse { proc, starts });
     }
     Ok(out)
+}
+
+/// The body end of block `k` (`b`) of code `t` (module doc).
+fn body_end(
+    p: &Compiled,
+    t: Target,
+    (b, k): (&Block, usize),
+    calls: &HashMap<u32, u32>,
+) -> Result<u32, BackendError> {
+    let label = |l: String| {
+        let at = p.program.labels.get(&l).copied();
+        at.ok_or_else(|| BackendError::Mismatch(format!("no asm label `{l}`")))
+    };
+    if let Ok(at) = label(t.step(k, At::Tail)) {
+        return Ok(at);
+    }
+    let mut pc = label(t.body(k))?;
+    for (j, i) in b.body.iter().enumerate() {
+        let none = |what: &str| BackendError::Mismatch(format!("{}: no {what}", t.step(k, At::Stmt(j))));
+        pc = match i {
+            Instr::Call { .. } => *calls.get(&pc).ok_or_else(|| none("call code"))?,
+            _ => {
+                let s = p.steps.iter().find(|s| (s.target, s.block, s.at) == (t, k, At::Stmt(j)));
+                let mut n = 0;
+                for x in &s.ok_or_else(|| none("step"))?.insts {
+                    n += crate::backend_rules::words(x).map_err(BackendError::Mismatch)?.len();
+                }
+                label(t.step(k, At::Stmt(j)))? + n as u32
+            }
+        };
+    }
+    Ok(pc)
 }
 
 /// What a segment of block `k` of a code runs, in the query's mode.

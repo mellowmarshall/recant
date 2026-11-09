@@ -15,10 +15,13 @@
 //! 1. **`S` meets the lemma's premise under `G`.** For a span:
 //!    [`crate::sim_effect`]'s backward guard, which is `E`'s BR 0, its
 //!    temporaries and non-home frame words 0 and non-home flags live (`S`
-//!    keeps them), no home register the code names parked (but a flag
-//!    instance's own, whose undone flag `S` has), an undone park's or
-//!    wake's flag, a zero `PARKZ`/`WAKEZ` word and a guarded address
-//!    below `msize` (none of which the effect changes). For a path: BR 0
+//!    keeps them), no home register the code names parked **in `S`**
+//!    (each flag on `S`, not on `E`: an undone wake's own register is
+//!    parked in `S`, so an operand check that names it makes `G` false
+//!    and the words run, #427's review; a flag instance's own register is
+//!    otherwise checked by the instance's terms), an undone park's or
+//!    wake's flag on `E`, a zero `PARKZ`/`WAKEZ` word and a guarded
+//!    address below `msize` (the effect changes neither). For a path: BR 0
 //!    at `S` and the condition register as the path's case
 //!    ([`crate::sim_jumps::undone`]). For a stretch or a transfer: BR 0,
 //!    the link literal in r31 and the live literal flag. These are the

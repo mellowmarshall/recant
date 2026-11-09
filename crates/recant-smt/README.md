@@ -2875,12 +2875,47 @@ under `not G` made a `TPark` stop with `E` (the near miss, the double
 fault and the memory proofs); `NOWHERE` kept (the count, the build, every
 memory proof); no words for an uncovered path end (the memory and words
 alone proofs); no cut at the code's start for a fresh path (the words
-alone proofs); no byte budget (the opt-in long calls test, `opt_in_a_memory_program_with_long_calls_proves_the_backward_words_form`); the cover check
+alone proofs); no byte budget (the light budget test); the cover check
 always false, no transfer taken, no span undone (the count test). One
 survives: the words case run under the path's whole guard, not `not G`
 and the guard. It runs a real run twice under `G` (the encoding and the
 effect give the same machine), so the claim is the same and only the
 bytes grow.
+
+**Review fix (#427's review, CRITICAL).** The span guard checked the
+named registers' flags on the end `E`, leaving out the flag instance's own
+register. For a `wake`, the start `S` has that register parked, so an
+operand check before the `WAKE` that names it stops the forward run from
+`S`: the lemma does not take `S` to `E`, and R-STEP gives nothing. The
+structural check allows such code (it forbids naming the register only
+after the instance). `park b; wake b; wake b` with the third statement's
+code `XORI r2, 0; WAKE r2` proved the form with effects, while its words
+form refuted it. Now every named register's flag is checked on `S`
+(`sim_effect::backward`), and the own register is left out only where no
+operand check names it; a check of a register parked in `S` as a literal
+gives no outcome but the words. Each instance's guard, against the
+machine its lemma needs:
+
+| instance | what the lemma needs of `S` | now checked on |
+|---|---|---|
+| every span | operand checks' registers live; temporaries and non-home frame words 0, non-home flags live | `S` (the flags are `E`'s but the own register's); `E` = `S` for the rest |
+| access (`^=`, `<=>`) | address register and `d` live, a guarded address below `msize` | `S` (flags unchanged), the address on words the effect does not change |
+| park, parkz | `d` live, a `PARKZ` word 0 | `d` live in `S` by construction (`E`'s flag the park's), the word on `E` (unchanged) |
+| wake, wakez | `d` at the wake's flag, a `WAKEZ` word 0; no check of `d` | `d` in `S` by construction (`E`'s flag live); an operand check of `d` makes `G` false |
+| burn | none (`THorizon` at `BURN w`, law `horizon_bwd`, from any machine) | |
+| update, swap, condition code | flags unchanged | `S` = `E` |
+
+The call code, branch pair and stretch hooks change no flag and check
+only BR, r30, r31 and the condition register, which their lemmas leave
+as they are, so their guards on `E` are the guards on `S`. The counts do
+not move: no real program's code checks the register its `wake` wakes.
+The near miss, and `park b; wake b` edited the same way (refuted by
+`backend-sim` too), are refuted by both backward forms. Mutant M10, the
+old guard, is caught by them. M6 (the words run under the path's whole
+guard) still survives alone, and with M10 the wrong program proves: it is
+no second line of defence, only the same claim while the guard is right.
+The byte budget is now a parameter (`backend_backward_within`), and a
+light Tier 1 test pins the refusal (M5 is caught there).
 
 **Left:** the backward form's `main` `HALT` and return `SWAPBR` (not
 run, #418); the backward stops by lemma (a backward stop lemma per

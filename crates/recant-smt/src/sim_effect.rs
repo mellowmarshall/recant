@@ -35,8 +35,11 @@
 //! the span's end, as below. The effect undone at the span's start, when the forward run from there runs
 //! without a stop to this machine (R-STEP gives the backward run then,
 //! [`crate::sim_back`]): in a module with memory or park flags, when no
-//! home register the code names is parked (but a flag instance's own),
-//! an undone park finds its flag, an undone wake finds it live, a
+//! home register the code names is parked at the start (each flag on the
+//! start, not this machine: an undone wake's own register is parked
+//! there, so an operand check that names it gives no outcome but the
+//! words, #427's review; the instance's own is otherwise checked by its
+//! terms), an undone park finds its flag, an undone wake finds it live, a
 //! `PARKZ`/`WAKEZ` word is 0, and a guarded access's address is below
 //! `msize`. Else the path is one the forward run cannot take
 //! ([`NOWHERE`], which no backward claim allows). A burn's span ends, from

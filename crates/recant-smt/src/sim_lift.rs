@@ -173,11 +173,21 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
     for j in 0..q.tops.len() {
         q.segment(&mut s, Some(j))?;
     }
+    // with a run-time store, each block pair cut after each store
+    // (`crate::lift_split::pieces`); no other query changes
+    let cut = match q.mem.as_ref().is_some_and(Data::written) {
+        true => crate::lift_split::pieces(&halves),
+        false => None,
+    };
     if let Some(inverse) = &halves.uncompute {
+        let (forward, inverse, labels) = match &cut {
+            Some((c, u, ls)) => (c, u, ls.clone()),
+            None => (&halves.undone, inverse, halves.labels.clone()),
+        };
         let mirror = Mirror {
-            forward: &halves.undone,
+            forward,
             inverse,
-            labels: halves.labels.clone(),
+            labels,
             machine: q.mem.is_some(),
         };
         let m = mirrored(&mut s, &mirror, "m").map_err(|e| refused(e.to_string()))?;

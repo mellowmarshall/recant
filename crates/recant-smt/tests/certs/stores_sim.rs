@@ -14,9 +14,10 @@ use crate::stores::{KERNEL, at_run_time, both_in, edited};
 use crate::support::stores_ir::{branch_ir, looped_ir, poison_ir, put_ir, scoped_ir, update_ir};
 use crate::support::{arrays_ir, prove, z3};
 use recant_lift::Lifted;
+use recant_mir::ir::Instr;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::llvm_ir::{self, Func};
-use recant_smt::sim_lift;
+use recant_smt::{lift_split, sim_lift};
 use recant_syntax::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
 
 /// The functions with a run-time store that `lift-sim` certifies: the
@@ -54,6 +55,70 @@ fn lift_sim_reads_run_time_stores() {
                 .contains("at the top of every loop both are one memory")
         );
     }
+}
+
+/// Refused by name: a copy out of the shadow made an exchange (it would
+/// change the memory the uncompute half runs on, which no mirror block
+/// sees), a store under the consuming contract (nothing gives the memory
+/// back), and an exchange in a function that loads but never stores at a
+/// run-time index (no memory relation for it at a cut). The mirror of
+/// the kernel is cut into one piece per store, with every instruction.
+#[test]
+fn near_misses_of_stores_in_lift_sim_are_refused() {
+    let refused = |f: &Func, l: &Lifted, want: &str| {
+        let e = sim_lift::lift(f, l, "near miss").expect_err("refused");
+        assert!(e.to_string().contains(want), "{want:?} not in {e}");
+    };
+    let (f, l) = both_in(&update_ir(), "f");
+    let exch = edited(&l, |body| {
+        for s in body.iter_mut() {
+            if let StmtKind::Mem { op, e, .. } = &mut s.kind
+                && matches!(e.kind, ExprKind::Lit(a) if a >= 16)
+                && *op == MemOp::Xor
+            {
+                *op = MemOp::Exch;
+            }
+        }
+    });
+    refused(&f, &exch, "reads or writes an output outside its copy");
+    let mut consume = l.clone();
+    consume.contract = recant_lift::Contract::Consume;
+    refused(
+        &f,
+        &consume,
+        "a store at a run-time index under the consuming contract",
+    );
+    let table = "arrays::aes128::sub_bytes_table";
+    let (g, t) = both_in(arrays_ir(), table);
+    let swapped = edited(&t, |body| {
+        for s in body.iter_mut().filter(|s| at_run_time(s, MemOp::Xor)) {
+            if let StmtKind::Mem { op, .. } = &mut s.kind {
+                *op = MemOp::Exch;
+            }
+        }
+    });
+    sim_lift::lift(&g, &t, table).unwrap_or_else(|e| panic!("{e}"));
+    refused(
+        &g,
+        &swapped,
+        "exchanges a word with the data memory (EXCH) and stores at no run-time index",
+    );
+    // the kernel's one block, and its mirror, in 16 pieces of one store
+    // each (the fill is in the first; the compute half ends with a store)
+    let (_, k) = both_in(arrays_ir(), KERNEL);
+    let h = lift_split::split(&k.module.main, &k.outputs).expect("halves");
+    let (c, u, labels) = lift_split::pieces(&h).expect("an uncompute half");
+    assert_eq!((c.blocks.len(), u.blocks.len(), labels.len()), (16, 16, 15));
+    let exch = |b: &recant_mir::ir::Block| {
+        let at = b.body.iter().filter(|i| matches!(i, Instr::Mem { op: recant_mir::ir::MemOp::Exch, addr, .. } if !matches!(addr, recant_mir::ir::Expr::Lit(_))));
+        at.count()
+    };
+    assert!(c.blocks.iter().chain(&u.blocks).all(|b| exch(b) == 1));
+    let n = |p: &recant_mir::ir::Proc| p.blocks.iter().map(|b| b.body.len()).sum::<usize>();
+    assert_eq!(
+        (n(&c), n(&u)),
+        (n(&h.undone), n(h.uncompute.as_ref().expect("u")))
+    );
 }
 
 /// `l` with each memory statement whose address is not a literal and
@@ -177,14 +242,5 @@ fn near_misses_of_stores_in_lift_sim_are_refuted() {
             "{what}: {:?}",
             v.outcome
         );
-    }
-}
-
-#[test]
-#[ignore = "debug"]
-fn dbg_dump() {
-    for (name, (f, l)) in certified() {
-        let c = sim(&f, &l, &name);
-        std::fs::write(format!("/data/Dev/recant/scratch-423/{}.smt2", name.replace("::", "_")), &c.query).unwrap();
     }
 }

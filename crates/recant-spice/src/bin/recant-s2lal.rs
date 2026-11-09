@@ -77,6 +77,7 @@ use std::process::ExitCode;
 use recant_spice::asap7::{self, Flavor};
 use recant_spice::clocks::{Shape, Timing};
 use recant_spice::harmonic::Bank;
+use recant_spice::lal2_deck_record::{self, Table};
 use recant_spice::lal2::Family;
 use recant_spice::s2lal::Cell;
 use recant_spice::s2lal_cache::Cache;
@@ -392,9 +393,22 @@ fn front_tsv(path: &str, cache: &str) -> Result<bool, String> {
     let name = std::path::Path::new(cache)
         .file_name()
         .map_or(cache.into(), |n| n.to_string_lossy());
-    std::fs::write(path, lal2_front_tsv::table(&runs, &name))
+    let labels = lal2_deck_record::front_labels(&runs);
+    let decks = deck_lines(cache, Table::Front, &labels)?;
+    std::fs::write(path, lal2_front_tsv::table(&runs, &name, &decks))
         .map_err(|e| format!("{path}: {e}"))?;
     Ok(true)
+}
+
+/// The deck record lines of `labels` of `table`, with each flavor's bench
+/// devices (read from `cache`, frozen).
+fn deck_lines(cache: &str, table: Table, labels: &[String]) -> Result<String, String> {
+    let mut c = Cache::open(Some(PathBuf::from(cache)))?;
+    c.freeze();
+    let tools = asap7::tools_dir();
+    let typical = recant_spice::vdd_flavor::Cond::TYPICAL;
+    let mut pair = |f| Ok(recant_spice::vdd_flavor::bench(&tools, &mut c, f, typical)?.setup.pair);
+    lal2_deck_record::lines(table, labels, &mut pair)
 }
 
 fn restart(path: &str, cache: &str, sel: Option<&String>) -> Result<bool, String> {
@@ -428,7 +442,8 @@ fn restart_tsv(path: &str, cache: &str) -> Result<bool, String> {
     let name = std::path::Path::new(cache)
         .file_name()
         .map_or(cache.into(), |n| n.to_string_lossy());
-    let text = lal2_restart_tsv::table(&lal2_restart_tsv::rows(&runs)?, &name);
+    let decks = deck_lines(cache, Table::Restart, &lal2_deck_record::restart_labels(&runs))?;
+    let text = lal2_restart_tsv::table(&lal2_restart_tsv::rows(&runs)?, &name, &decks);
     std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
     Ok(true)
 }
@@ -445,7 +460,9 @@ fn datapath_tsv(path: &str, cache: &str) -> Result<bool, String> {
     let name = std::path::Path::new(cache)
         .file_name()
         .map_or(cache.into(), |n| n.to_string_lossy());
-    let text = lal2_datapath_tsv::table(&runs, &rows, &name);
+    let labels = lal2_deck_record::datapath_labels(&runs, &rows);
+    let decks = deck_lines(cache, Table::Datapath, &labels)?;
+    let text = lal2_datapath_tsv::table(&runs, &rows, &name, &decks);
     std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
     Ok(true)
 }

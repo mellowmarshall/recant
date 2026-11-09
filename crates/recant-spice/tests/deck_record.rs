@@ -1,0 +1,150 @@
+//! The deck record of the measured ngspice tables (issue #438,
+//! `recant_spice::lal2_deck_record`): every recorded fingerprint is the
+//! current deck's, so a deck change makes its table a stale measurement
+//! (measure it again); every deck the writer reads is recorded; the
+//! structural columns (`stages`, `copy_stages`, `se_count`) repeat the
+//! code's counts; and the benches' devices are the committed extract's.
+//! No ngspice and no tools: the decks are only built and hashed.
+
+use recant_energy::measured::Table as Tsv;
+use recant_spice::asap7::Flavor;
+use recant_spice::devices::{self, Pair};
+use recant_spice::lal2_deck_record::{Table, cells, lines, parse, runs};
+use recant_spice::lal2_front_report::{E, Figures, decks};
+use recant_spice::lal2_front_tsv::rows_of;
+use recant_spice::{lal2_prefix, lal2_restart_tsv, lal2_rf, lal2_ring, pex};
+
+const PEX: &str = include_str!("data/invx1_lvt_pex.sp");
+
+fn pair(f: Flavor) -> Result<Pair, String> {
+    Ok(cells(f))
+}
+
+/// Each recorded fingerprint is the current deck's; `all`: every deck of
+/// the table is recorded (its writer needs every planned run).
+fn fresh(table: Table, text: &str, all: bool) {
+    let record = parse(text).expect("the record parses");
+    assert!(!record.is_empty(), "{table:?}: no deck record");
+    let now = runs(table);
+    let labels: Vec<String> = record.iter().map(|r| r.0.clone()).collect();
+    let current = lines(table, &labels, &mut pair).unwrap_or_else(|e| panic!("{table:?}: {e}"));
+    assert_eq!(
+        parse(&current).unwrap(),
+        record,
+        "{table:?}: a deck changed since its runs, so the table is a stale \
+         measurement: measure it again. The current decks:\n{current}"
+    );
+    if all {
+        let every: Vec<String> = now.iter().map(|r| r.label.clone()).collect();
+        assert_eq!(labels, every, "{table:?}: every deck is recorded");
+    }
+}
+
+#[test]
+fn front_decks_are_the_measured_ones() {
+    fresh(Table::Front, recant_energy::FRONT_TSV, false);
+}
+
+#[test]
+fn datapath_decks_are_the_measured_ones() {
+    fresh(Table::Datapath, recant_energy::DATAPATH_TSV, true);
+}
+
+#[test]
+fn restart_decks_are_the_measured_ones() {
+    fresh(Table::Restart, recant_energy::RESTART_TSV, true);
+}
+
+#[test]
+fn a_changed_deck_or_hash_is_seen() {
+    let r = &runs(Table::Datapath)[0];
+    let h = r.hash(&cells(r.flavor)).unwrap();
+    let mut other = cells(r.flavor);
+    other.nmos.nfin = 2;
+    assert_ne!(r.hash(&other).unwrap(), h, "the devices are in the deck");
+    let line = format!("# decks: {}={:016x}\n", r.label, h ^ 1);
+    let record = parse(&line).unwrap();
+    let labels = [record[0].0.clone()];
+    let current = lines(Table::Datapath, &labels, &mut pair).unwrap();
+    assert_ne!(parse(&current).unwrap(), record);
+}
+
+#[test]
+fn the_benches_devices_are_the_extracts() {
+    let cell = pex::extract(PEX, "INVx1_ASAP7_75t_L").expect("the INVx1 subcircuit");
+    let from = devices::from_extract(&cell).expect("its devices");
+    assert_eq!(from.with_nfin(1), cells(Flavor::Lvt));
+}
+
+/// The values of `column` of `t`'s rows where `key` is `value`.
+fn column(t: &Tsv, key: &str, value: &str, column: &str) -> Vec<f64> {
+    t.rows
+        .iter()
+        .filter(|r| t.cell(r, key) == Some(value))
+        .map(|r| t.cell(r, column).unwrap().parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn structural_columns_repeat_the_code() {
+    let dp = Tsv::parse(recant_energy::DATAPATH_TSV, "unit").unwrap();
+    let ring = lal2_ring::STAGES as f64;
+    for (unit, stages, copies) in [
+        ("prefix", lal2_prefix::NAMES.len() as f64, lal2_prefix::COPY_STAGES_PER_BIT as f64),
+        ("rf", ring, 0.0),
+    ] {
+        let (s, c) = (column(&dp, "unit", unit, "stages"), column(&dp, "unit", unit, "copy_stages"));
+        assert!(!s.is_empty(), "datapath: no {unit} row");
+        assert!(s.iter().all(|x| *x == stages), "datapath {unit}: stages {s:?}");
+        assert!(c.iter().all(|x| *x == copies), "datapath {unit}: copy_stages {c:?}");
+    }
+    let rs = Tsv::parse(recant_energy::RESTART_TSV, "clock_hz").unwrap();
+    let s = column(&rs, "flavor", "SRAM", "stages");
+    assert_eq!(s.len(), rs.rows.len());
+    assert!(s.iter().all(|x| *x == lal2_restart_tsv::STAGES as f64), "restart: {s:?}");
+    let front = Tsv::parse(recant_energy::FRONT_TSV, "unit").unwrap();
+    let mut seen = 0;
+    for d in decks() {
+        for (u, _, _, _, st, cs, _, n) in rows_of(d, &zero(d)) {
+            for (col, want) in [("stages", st), ("copy_stages", cs), ("se_count", n as usize)] {
+                let got = column(&front, "unit", &u, col);
+                seen += got.len();
+                assert!(got.iter().all(|x| *x == want as f64), "front {u}: {col} {got:?}, code {want}");
+            }
+        }
+    }
+    assert_eq!(seen, 3 * front.rows.len(), "every front row is one of the decks'");
+}
+
+/// Figures of `d`'s kind, all zero: [`rows_of`]'s counts do not read them.
+fn zero(d: recant_spice::lal2_front_report::Deck) -> Figures {
+    let z = E::default();
+    if d.logic() {
+        return Figures::Logic {
+            e: [z; 3],
+            sel: z,
+            fan: z,
+        };
+    }
+    if d.name().starts_with("1b") {
+        return Figures::Column {
+            sel: [z; 2],
+            unsel: [z; 2],
+            idle: z,
+            read: z,
+            short: z,
+            sense: [z; 2],
+        };
+    }
+    Figures::Ports {
+        hold: [z; 3],
+        ops: lal2_rf::Ops {
+            hold_bit: 0.0,
+            write: [0.0; 2],
+            read: [0.0; 2],
+            write_groups: [0.0; 5],
+            read_groups: [0.0; 5],
+            node: [[0.0; 2]; lal2_rf::BITS],
+        },
+    }
+}

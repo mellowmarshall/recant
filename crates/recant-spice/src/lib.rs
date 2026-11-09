@@ -125,6 +125,7 @@ pub mod lal2_clampgen;
 pub mod lal2_clampgen_report;
 pub mod lal2_compare;
 pub mod lal2_datapath_tsv;
+pub mod lal2_deck_record;
 pub mod lal2_decoder;
 pub mod lal2_enable;
 pub mod lal2_front_jobs;

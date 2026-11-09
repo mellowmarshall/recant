@@ -96,13 +96,21 @@ fn reading(s: &mut Script, f: &Func, prefix: &str, poison: bool) -> Result<Readi
     let w = walk(s, f, "", (0, env, first), &BTreeSet::new())?;
     pre.extend(w.pre);
     let (mut rets, mut ret_poison) = (Vec::new(), Vec::new());
+    // the result words are the returned words, then every stored word;
+    // a `range` on the return makes only the returned value poison, never
+    // a word in memory (#443's review)
+    let stored = f
+        .memory
+        .as_ref()
+        .map_or(0, |m| m.words.iter().filter(|w| w.stored).count());
+    let returned = f.rets.len() - stored;
     for (j, rw) in f.rets.iter().enumerate() {
         let (mut bits, mut poison) = (lit(*rw, 0), "true".to_string());
         for (g, v, _) in w.rets.iter().rev() {
             bits = ite(g, &v[j].bits, &bits);
             poison = ite(g, &v[j].poison, &poison);
         }
-        if let Some(r) = f.ret_range {
+        if let Some(r) = f.ret_range.filter(|_| j < returned) {
             poison = or(&[poison, not(&within(&bits, *rw, r))]);
         }
         rets.push(s.define("ret", Sort::Bv(*rw), &bits));

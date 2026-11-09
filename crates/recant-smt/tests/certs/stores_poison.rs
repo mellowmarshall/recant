@@ -16,6 +16,13 @@
 //!   in the reading, changed where the add wraps (the poison of one word
 //!   reaches no other); and #412's near miss, a second word stored after
 //!   the poison store (`stores.rs`).
+//! - **A range on the return** (#443's review): `range` makes only the
+//!   returned value poison, never a stored word. The reading returns
+//!   `i & 7` under `range(i32 0, 10)` and stores `v`; the lifted program
+//!   stores `v ^ (v >u 9)`, wrong for every `v` of 10 or more. It is
+//!   refuted; before the fix the range waived the stored word too, and
+//!   `lift` proved it. The same reading against a program that stores `v`
+//!   proves.
 
 use crate::stores::both_in;
 use crate::support::stores_ir::{at, store_fn};
@@ -63,6 +70,49 @@ fn lift(f: &Func, l: &Lifted, what: &str) -> Certificate {
 
 /// The arm's `x = v`.
 const V: &str = "  %x = xor i32 %v, 0\n";
+
+/// `t[i & 7] = x` (`val` defines `%x`), then `ret i32 (i & 7)`, with
+/// `ret` (a `range`, or none) before the return type.
+fn ranged_ir(ret: &str, val: &str) -> String {
+    let body = format!(
+        "{}{val}  store i32 %x, ptr %p, align 4\n  ret i32 %m\n",
+        at(7, "[4 x i8]")
+    );
+    store_fn(&body).replacen("define void", &format!("define {ret}i32"), 1)
+}
+
+/// Needs Z3 (scripts/smt/setup.sh): a `range` on the return waives no
+/// stored word (the module documentation), and the correct program still
+/// proves under it.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_return_range_waives_no_stored_word() {
+    let z3 = z3();
+    let ranged = "noundef range(i32 0, 10) ";
+    let f = llvm_ir::read(&ranged_ir(ranged, V), "f").unwrap_or_else(|e| panic!("{e}"));
+    let wrong = "  %c = icmp ugt i32 %v, 9\n  %z = zext i1 %c to i32\n  %x = xor i32 %v, %z\n";
+    let cases = [
+        ("the stored word wrong", wrong, false),
+        ("correct", V, true),
+    ];
+    for (what, val, proves) in cases {
+        let l = both_in(&ranged_ir("noundef ", val), "f").1;
+        let v = prove(&z3, &lift(&f, &l, what)).unwrap_or_else(|e| panic!("{what}: {e}"));
+        println!("return range, {what}: {:?} rlimit {}", v.outcome, v.rlimit);
+        match proves {
+            true => assert!(
+                matches!(v.outcome, Outcome::Proved),
+                "{what}: {:?}",
+                v.outcome
+            ),
+            false => assert!(
+                matches!(v.outcome, Outcome::Refuted(_)),
+                "{what}: {:?}",
+                v.outcome
+            ),
+        }
+    }
+}
 
 /// Needs Z3 (scripts/smt/setup.sh): the waived word proves, and each
 /// near miss is refuted (the module documentation).

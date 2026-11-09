@@ -11,6 +11,12 @@
 //! the kernels crate's `chacha20::rounds`, and `lift-sim` certifies the
 //! arrays fixture's (`arrays.rs`, with its data memory): the test checks
 //! that the two IR bodies are the same function.
+//!
+//! A block that the lifter emits in two arms has a copy in each, and each
+//! copy states its own count; the block's one certificate claims every
+//! entry, so it proves each copy's count only when the copies state one
+//! count (`stated` refuses the block otherwise, #455). A Tier 1 test
+//! checks that on the real copies.
 
 #[path = "../../../recant-lift/tests/support/passes.rs"]
 mod passes;
@@ -31,7 +37,8 @@ fn counted() -> Vec<(String, Func, Lifted)> {
             let Ok(l) = recant_lift::lift(text, &sym) else {
                 continue;
             };
-            if stated(&l).is_empty() {
+            let counts = stated(&l).unwrap_or_else(|e| panic!("{sym}: {e}"));
+            if counts.is_empty() {
                 continue;
             }
             let f = llvm_ir::read(text, &sym).expect("read");
@@ -74,14 +81,15 @@ fn same_rounds() {
 /// The loops a real run passes at their stated count, by function: the
 /// near miss of each is refuted. `ops_loops`' remainder loops are one
 /// LLVM block each, which the lifter emits in two arms: the near miss is
-/// of the block, and its run enters one copy. `gcd`'s copies of `bb11` after the third
-/// are not: a run reaches `bb11~k` with 2^31 (32 passes) only for `k <= 2`
-/// (from `k = 1`, `v` is a difference of two odd words shifted right at
-/// least once, so it is below 2^31, and `u`, the lesser word of the last
-/// pair, is too). Their count 32 is sound, not tight: a tighter one needs
-/// a fact over two copies' words, which the relation does not carry. (Z3
-/// leaves `bb11~3` at 31, every earlier loop exact, unknown at the
-/// attempt limit, so no test claims it.)
+/// of the block, and its run enters one copy. `gcd`'s copies of `bb11`
+/// from the fourth have counts from their start's bit length (#455,
+/// `recant_lift`'s `trips/bits.rs`): `32 - (k - 1) / 2` for `bb11~k`,
+/// `k >= 3`. `bb11~3`'s 31 is tight, a run passes it 31 times
+/// (crates/recant-lift/tests/trips_odd.rs), but its near miss (30, every
+/// earlier loop exact) is unknown at the attempt limit, so the run is its
+/// refutation and it is not here. From `bb11~4` on the counts are sound,
+/// not tight (the most found on runs: 30, 29 and 28 for `bb11~4` to
+/// `bb11~6`).
 const TIGHT: [(&str, &[&str]); 3] = [
     ("kernels::ops_loops", &["bb6.epil", "bb14.epil"]),
     ("kernels::chacha20::rounds", &["bb5"]),
@@ -137,7 +145,8 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
     let want: Vec<&str> = TIGHT.iter().map(|(n, _)| *n).collect();
     assert_eq!(names, want, "the counted functions");
     for ((name, f, l), (_, tight)) in all.iter().zip(TIGHT) {
-        let counts = stated(l);
+        let counts = stated(l).expect("one count per block");
+        each_copy_has_its_blocks_count(l, &counts);
         for k in 0..counts.len() {
             let (v, exact) = prove(&z3, f, l, &counts, k, name).expect("ran");
             let form = if exact {
@@ -145,8 +154,9 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
             } else {
                 "summaries"
             };
+            let at = copies(l, &counts[k].0);
             eprintln!(
-                "{name} {:?}: {:?} ({form}), rlimit {}",
+                "{name} {:?} (loops {at:?}): {:?} ({form}), rlimit {}",
                 counts[k], v.outcome, v.rlimit
             );
             assert_eq!(v.outcome, Outcome::Proved, "{name} {:?}", counts[k]);
@@ -182,4 +192,78 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
             assert_eq!(at, counts[k].1 as u64, "{name} {block} on {args:x?}");
         }
     }
+}
+
+/// The lifter's index of each copy of loop block `block` of `l` (the
+/// trips in its order) that states a count.
+fn copies(l: &Lifted, block: &str) -> Vec<usize> {
+    (l.trips.iter().enumerate())
+        .filter(|(_, t)| t.block == block && t.passes.is_ok())
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// Each copy's count is the count `counts` ([`stated`]) gives its block,
+/// so the block's certificate proves it.
+fn each_copy_has_its_blocks_count(l: &Lifted, counts: &[(String, usize)]) {
+    for (k, t) in l.trips.iter().enumerate() {
+        if let Ok(c) = &t.passes {
+            let n = usize::try_from(c.n).expect("a count");
+            assert!(counts.contains(&(t.block.clone(), n)), "loop {k}: {t:?}");
+        }
+    }
+}
+
+/// The blocks of `l` with more than one copy that states a count, each
+/// with its copies ([`copies`]).
+fn several(l: &Lifted) -> Vec<(String, Vec<usize>)> {
+    let mut out: Vec<(String, Vec<usize>)> = Vec::new();
+    for t in &l.trips {
+        let at = copies(l, &t.block);
+        if at.len() > 1 && !out.iter().any(|(b, _)| *b == t.block) {
+            out.push((t.block.clone(), at));
+        }
+    }
+    out
+}
+
+/// The copies of a counted block on the real lifted programs (#455):
+/// `ops_loops` emits each remainder loop on two arms (loops 0 and 2 are
+/// `bb6.epil`, 3 and 5 `bb14.epil`), each copy stating 7. `gcd`'s 33
+/// copies of `bb11` come from the lifter's unrolling of the outer loop, so
+/// each has its own label `bb11~k` (as in the checker's unrolling,
+/// `recant_smt::llvm_unroll::by`) and its own certificate. Each copy's
+/// count is its block's in [`stated`]. With loop 2 (the second copy of
+/// `bb6.epil`) stating 6, [`stated`] refuses the block by name: one
+/// certificate of the block cannot prove 7 for one copy and 6 for the
+/// other. Light: no Z3.
+#[test]
+fn each_copy_of_a_counted_block_states_the_count_its_certificate_proves() {
+    let lift = |text: &str, path: &str| {
+        let sym = llvm_ir::defines(text)
+            .into_iter()
+            .find(|s| demangled(s) == path)
+            .unwrap_or_else(|| panic!("{path} is defined"));
+        recant_lift::lift(text, &sym).expect("lifts")
+    };
+    let ops = lift(ir::ir(), "kernels::ops_loops");
+    let gcd = lift(suite::ir(), "suite::arith::gcd");
+    let s = |b: &str, at: &[usize]| (b.to_string(), at.to_vec());
+    let two = vec![s("bb6.epil", &[0, 2]), s("bb14.epil", &[3, 5])];
+    assert_eq!(several(&ops), two);
+    assert_eq!((several(&gcd), gcd.trips.len()), (vec![], 35));
+    for l in [&ops, &gcd] {
+        let counts = stated(l).expect("one count per block");
+        each_copy_has_its_blocks_count(l, &counts);
+    }
+    let seven = |b: &str| (b.to_string(), 7);
+    let want = vec![seven("bb6.epil"), seven("bb14.epil")];
+    assert_eq!(stated(&ops), Ok(want));
+    let mut six = ops.clone();
+    let Ok(c) = &mut six.trips[2].passes else {
+        panic!("loop 2 states a count")
+    };
+    c.n = 6;
+    let refused = "the copies of `%bb6.epil` state different counts (loop 0: 7, loop 2: 6), and its certificate claims each entry of the block";
+    assert_eq!(stated(&six), Err(refused.to_string()));
 }

@@ -37,7 +37,7 @@ use recant_smt::llvm_ir::{self, Func};
 /// whole-run reading (#443). `tail` may use `%p` (`i & 7`), `%r` (`(i >>
 /// 3) & 7`), `%z` (1 where the add wraps) and `%e` (bit 6 of `i` clear,
 /// which no index reads).
-fn poison_tail_ir(nuw: bool, tail: &str) -> String {
+pub(crate) fn poison_tail_ir(nuw: bool, tail: &str) -> String {
     let add = if nuw { "add nuw" } else { "add" };
     store_fn(&format!(
         "  %w = load i32, ptr %u, align 4\n  %a = {add} i32 %v, %w\n{}  store i32 %a, ptr %p, align 4\n  %h = lshr i32 %i, 3\n  %n = and i32 %h, 7\n  %j = zext nneg i32 %n to i64\n  %r = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %j\n  %c = icmp ult i32 %a, %v\n  %z = zext i1 %c to i32\n  %b6 = and i32 %i, 64\n  %e = icmp eq i32 %b6, 0\n{tail}  ret void\n",
@@ -47,7 +47,7 @@ fn poison_tail_ir(nuw: bool, tail: &str) -> String {
 
 /// A tail for [`poison_tail_ir`]: where `%e`, `t[i & 7] = x` (`x` the text
 /// of `arm`, defining `%x`), with a store at a run-time index in the arm.
-fn poison_arm(arm: &str) -> String {
+pub(crate) fn poison_arm(arm: &str) -> String {
     format!(
         "  br i1 %e, label %s, label %done\ns:\n{arm}  store i32 %x, ptr %p, align 4\n  br label %done\ndone:\n"
     )
@@ -69,7 +69,7 @@ fn lift(f: &Func, l: &Lifted, what: &str) -> Certificate {
 }
 
 /// The arm's `x = v`.
-const V: &str = "  %x = xor i32 %v, 0\n";
+pub(crate) const V: &str = "  %x = xor i32 %v, 0\n";
 
 /// `t[i & 7] = x` (`val` defines `%x`), then `ret i32 (i & 7)`, with
 /// `ret` (a `range`, or none) before the return type.

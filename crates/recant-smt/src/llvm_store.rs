@@ -45,14 +45,16 @@
 //! array at rlimit 125,348,239 for the kernel's `lift` as one check; with
 //! one check per goal (#423) the cost is in `crates/recant-smt/README.md`.
 //!
-//! Elsewhere (`lift-sim`'s memory at a cut, `crate::sim_lift_mem`, and a
-//! lemma that states its own poison, `crate::lift_rmw`) the memory carries
-//! none: a word stored from a poison value reads as that value's bits, and
-//! a load of it is poison only when its index is. LLVM would let such a
-//! word be any value, so that claim asks more than LLVM does (the word
-//! must equal the bits), never less: a program it proves is right on
-//! every run LLVM defines. It refutes some right programs that store
-//! poison, which the kernels never do. The structural check
+//! `lift-sim`'s memory at each cut (`crate::sim_lift_mem`) has the same
+//! poison array since #459: its begin is [`initial`] with no word poison,
+//! a loop's top has a free flag for each shadow word, and the claims at an
+//! arrival and at the end waive the words LLVM leaves poison. The lemma
+//! of a read-modify-write (`crate::lift_rmw`) states its own poison, and
+//! the bound of the unrolled loops (`crate::llvm_walk::encode`) claims no
+//! word: there the memory carries none, and a word stored from a poison
+//! value reads as that value's bits, so a load of it is poison only when
+//! its index is. LLVM would let such a word be any value, so a claim
+//! there asks more than LLVM does, never less. The structural check
 //! (`crate::lift_store`) tracks poison word by word.
 //!
 //! **The layout** (`crate::lift_mem` checks the lifter's): each written
@@ -81,7 +83,7 @@ pub(crate) struct Mem {
 }
 
 /// No word poison: the poison of the memory at the entry.
-const DEFINED: &str = "((as const (Array (_ BitVec 32) Bool)) false)";
+pub(crate) const DEFINED: &str = "((as const (Array (_ BitVec 32) Bool)) false)";
 
 /// Give each written array (`written`) its shadow, from data word `base`
 /// on, in array order; refuse one that a constant index (`fixed`) also

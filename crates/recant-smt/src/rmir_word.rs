@@ -120,6 +120,15 @@ pub(crate) struct Known {
     /// `(op, w, k)` (`op` by [`tag`]) to `h` when `w` was defined as
     /// `h op' k` and `op` is [`undoing`] `op'`: `w op k` is `h` itself.
     undo: HashMap<(char, String, String), String>,
+    /// `(array, a, x)` to `(before, y)` when an exchange at the address
+    /// term `a` defined `array` as `before` with `y` stored at `a`, and `x`
+    /// as the word `before` held there (#449): the exchange of `x` at `a`
+    /// in `array` gives `before` and `y` back (a store over a store at one
+    /// address, then a store of the word read there; the read of a store).
+    exch: HashMap<(String, String, String), (String, String)>,
+    /// `(op, h, k)` to `w` when [`Known::update_in`] defined `w` as `h op
+    /// k`: the same definition again is `w` (#449).
+    made: HashMap<(char, String, String), String>,
 }
 
 impl Known {
@@ -130,10 +139,67 @@ impl Known {
         if let Some(before) = self.undo.get(&(tag(op), h.to_string(), k.to_string())) {
             return before.clone();
         }
+        self.define(s, op, h, k)
+    }
+
+    /// [`Known::update`] on the PISA-T side of a backend simulation
+    /// certificate (#449): only an update that undoes (`undo`) folds (an
+    /// exclusive or with the data memory folds backward only), and the
+    /// same definition as an earlier word's is that word (code that
+    /// computes a word again, as a lifted program's uncompute half does,
+    /// gives the same term, so the paths that meet there join).
+    pub(crate) fn update_in(
+        &mut self,
+        s: &mut Script,
+        op: UpdateOp,
+        (h, k): (&str, &str),
+        undo: bool,
+    ) -> String {
+        let key = (tag(op), h.to_string(), k.to_string());
+        if let Some(before) = self.undo.get(&key).filter(|_| undo) {
+            return before.clone();
+        }
+        if let Some(w) = self.made.get(&key) {
+            return w.clone();
+        }
+        let w = self.define(s, op, h, k);
+        self.made.insert(key, w.clone());
+        w
+    }
+
+    /// A new word `h op k` defined in `s`, kept so that the update undoing
+    /// it folds back.
+    fn define(&mut self, s: &mut Script, op: UpdateOp, h: &str, k: &str) -> String {
         let w = s.define("w", Sort::Bv(32), &update(op, h, k));
         self.undo
             .insert((tag(undoing(op)), w.clone(), k.to_string()), h.to_string());
         w
+    }
+
+    /// The exchange of the word `x` with the word at the address term `a`
+    /// of the memory `array`: the memory and the word after it. The memory
+    /// and the word before, when it undoes the exchange that defined
+    /// `array` and `x` at the same address term; else a new memory and
+    /// word defined in `s`, kept so that the exchange undoing it folds
+    /// back.
+    /// Only an exchange that undoes (`undo`) folds: a forward run keeps
+    /// its terms as the R-MIR run builds them.
+    pub(crate) fn exchange(
+        &mut self,
+        s: &mut Script,
+        (array, a, x): (&str, &str, &str),
+        undo: bool,
+    ) -> (String, String) {
+        let key = (array.to_string(), a.to_string(), x.to_string());
+        if let Some((before, y)) = self.exch.get(&key).filter(|_| undo) {
+            return (before.clone(), y.clone());
+        }
+        let after = s.define("mem", Sort::Mem, &app("store", &[array, a, x]));
+        let word = s.define("w", Sort::Bv(32), &app("select", &[array, a]));
+        let undone = (array.to_string(), x.to_string());
+        self.exch
+            .insert((after.clone(), a.to_string(), word.clone()), undone);
+        (after, word)
     }
 }
 

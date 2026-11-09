@@ -33,9 +33,10 @@
 //!   later instance is undone by its lemma and R-STEP (every register it
 //!   names live), from the machine at its start in the check's term
 //!   trace, so the backward run reaches the instance's end with that
-//!   machine: the stop's machine is the end's with the moved homes, but
-//!   the temporaries and the registers that are neither homes nor
-//!   temporaries (not compared here, the condition register among them).
+//!   machine: the stop's machine is the end's with every register
+//!   r1..r29 that differs from it recorded (the moved homes, and since
+//!   #449 the pool registers that a statement swapped a frame word into),
+//!   with r30 and r31 equal to the end's and the temporaries 0.
 //!
 //! Where the code does not meet this, it has no backward stops (`None`),
 //! and the backward form runs its words where its guard is false.
@@ -79,14 +80,16 @@ impl Check<'_> {
         };
         // a word instance's end may differ from the step's end on the
         // homes (a later instance wrote one): r30, r31 and its temporaries
-        // as `same`, and the homes that differ, moved (#444)
+        // as `same`, and the homes that differ, moved (#444); so may a
+        // register that is neither (a pool register that holds a frame
+        // variable's word the code swapped out, #449), moved too
         let moved = |st: &State, temps: &[usize]| -> Option<Moved> {
             let kept = [30usize, 31].iter().all(|r| st.regs[*r] == ended.regs[*r])
                 && temps.iter().all(|t| st.regs[*t] == T::Const(0));
-            let regs = homes
-                .iter()
-                .filter(|r| st.regs[**r as usize] != ended.regs[**r as usize])
-                .map(|r| (Home::Reg(Reg::from_bits(*r)), st.regs[*r as usize].clone()));
+            let regs = (1..30u32)
+                .filter(|r| !temps.contains(&(*r as usize)))
+                .filter(|r| st.regs[*r as usize] != ended.regs[*r as usize])
+                .map(|r| (Home::Reg(Reg::from_bits(r)), st.regs[r as usize].clone()));
             let words = words_at
                 .iter()
                 .filter(|a| word(st, **a) != word(ended, **a))

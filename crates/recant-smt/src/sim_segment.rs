@@ -123,6 +123,7 @@ impl Query<'_> {
         }
         .map_err(BackendError::Rmir)?;
         self.inputs.append(&mut cut.inputs);
+        let returned = crate::sim_state::returned(&self.rel.homes, &cut.calls);
         let state = st.as_ref().map(|_| (ran.parks.clone(), ran.mem.clone()));
         let goes = match &st {
             None => self.goes(w, p, &ran.calls, &ran.exit, ran.words)?,
@@ -220,10 +221,13 @@ impl Query<'_> {
         claims.extend(halts);
         // a block start's frame: its stack words are in the memory
         let begin = matches!(blk.head, Link::Ends(_));
-        let assumed = match begin {
+        let mut assumed = vec![match begin {
             true => "true".to_string(),
             false => start.in_memory(self.img.mem),
-        };
+        }];
+        // each call that returns: the callee's exit relation (#449)
+        assumed.extend(returned);
+        let assumed = and(&assumed);
         self.claims.push(app("=>", &[&assumed, &and(&claims)]));
         self.runs.push(and(&[assumed, or(&runs)]));
         Ok(())

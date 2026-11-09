@@ -91,10 +91,12 @@ fn a_counter_out_of_its_slot_is_refused() {
 
 /// A budget on rec_down's `down` and `main`, at the worst case and one
 /// below it, in `data` and `control`: refused exactly below it. The
-/// figures of `down`'s statements are one activation's events times its
-/// 2^32 activations (the self call its own `control` only), so those on
-/// its longest path (blocks 0, 2 and 3: the guard, the else arm, the
-/// join) add up to its worst case.
+/// figures of `down`'s statements are their events in its worst run
+/// (#424): `2^32 − 1` activations through the self call and a last one
+/// on the heaviest path, here both the else arm (blocks 0, 2 and 3: the
+/// guard, the else arm, the join), so each of those counts 2^32 times
+/// (the self call its own `control` only) and they add up to its worst
+/// case.
 #[test]
 fn a_recursion_budget_is_refused_exactly_over_the_worst_case() {
     let c = fixture("rec_down");

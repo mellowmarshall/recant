@@ -60,8 +60,8 @@ fn the_recursion_bound_is_met_by_runs() {
 /// guard against a variable the self calls move (rec_moving), two self
 /// calls with different steps (rec_steps), the counter swapped before
 /// the guard (rec_swap_guard). And two self calls in one activation
-/// (rec_twice): from k = 3 a run makes 15 activations, not the 4 of a
-/// chain.
+/// (rec_twice): from k = j a run makes 2^(j + 1) − 1 activations (15
+/// from k = 3), not the j + 1 of a chain.
 #[test]
 fn each_recursion_near_miss_is_refuted_by_a_run() {
     for (name, start, why) in [
@@ -88,8 +88,11 @@ fn each_recursion_near_miss_is_refuted_by_a_run() {
     }
     let c = fixture("rec_twice");
     refused(&c, "rec_twice", Refused::Tree);
-    let (n, _, done) = run(&c, Dir::Forward, &[3, 0], 6);
-    assert!(done && n == 15, "rec_twice: {n}");
+    // 2^(j + 1) − 1 from k = j: from 2^32 − 1, past 2^64 (#424)
+    for j in [3u32, 5, 7] {
+        let (n, _, done) = run(&c, Dir::Forward, &[j, 0], j + 3);
+        assert!(done && n == (2 << j) - 1, "rec_twice from {j}: {n}");
+    }
 }
 
 /// `r` of `c` has no worst case: forward for `why`, and backward for a

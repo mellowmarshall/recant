@@ -1,0 +1,26 @@
+// The recursion rule's tighter form (#424; crates/recant-mir/src/cost.rs,
+// The recursion rule): a chain of at most 2^32 activations, all but the
+// last through the self call (k -= 1; call; k += 1: two updates), the
+// last through the base case (four updates), which runs once. So the
+// worst case is 2 * (2^32 - 1) + 4 updates, not 4 * 2^32. From k = j a
+// run makes j + 1 activations and 2 * j + 4 updates, either way: from
+// k = 3, 10. (The program is the #417 re-check's.)
+//
+// run: [3, 0] -> [3, 4] with fuel 6
+
+k a
+
+procedure r
+  if k == 0 then
+    a += 1;
+    a += 1;
+    a += 1;
+    a += 1
+  else
+    k -= 1;
+    call r;
+    k += 1
+  fi k == 0
+
+procedure main
+  call r

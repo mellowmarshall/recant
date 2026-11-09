@@ -1,0 +1,33 @@
+// The recursion rule's tighter form (#424) when the two directions
+// differ: the base case is an `if 1` (as in uncall_literal_if.rc).
+// Forward it takes the then arm, no update, so r is 2 * (2^32 - 1) + 2
+// updates (the self call's path is the heaviest). Backward the base
+// case's join asserts b == 0; with b != 0 it takes the else arm, six
+// updates, and then stops at the `if 1` (SAssert), so r is
+// 2 * (2^32 - 1) + 6 backward, and that is its worst case. The blame
+// follows the backward run.
+//
+// run: [3, 0, 0] -> [3, 0, 0] with fuel 6
+
+k a b
+
+procedure r
+  if k == 0 then
+    if 1 then
+      skip
+    else
+      a += 1;
+      a += 1;
+      a += 1;
+      a += 1;
+      a += 1;
+      a += 1
+    fi b == 0
+  else
+    k -= 1;
+    call r;
+    k += 1
+  fi k == 0
+
+procedure main
+  call r

@@ -37,6 +37,15 @@ pub(crate) fn self_calls(p: &Proc, me: usize) -> Vec<(usize, usize, Dir)> {
     out
 }
 
+/// The self calls of `p` (procedure `me` of its table) in each block.
+pub(crate) fn calls_by_block(p: &Proc, me: usize) -> Vec<[u64; 1]> {
+    let mut out = vec![[0]; p.blocks.len()];
+    for (b, _, _) in self_calls(p, me) {
+        out[b][0] += 1;
+    }
+    out
+}
+
 /// A pass's change of a variable in direction `dir`: a backward pass
 /// undoes a forward one.
 fn oriented(d: Delta, dir: Dir) -> Delta {

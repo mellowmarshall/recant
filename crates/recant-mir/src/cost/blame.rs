@@ -1,15 +1,23 @@
 //! The blame of the worst case (`crate::cost`): each statement's events,
 //! and where a run first goes over a budget. A procedure the recursion
-//! rule bounds is a chain of activations (`crate::cost::recur`), so each
-//! of its figures is the statement's events in one activation (a self
-//! call's own `control`, its callee left out) times the chain's
-//! activations: the figures on a path add up to the worst case along it,
-//! and a budget is refused exactly when the worst case is over it.
+//! rule bounds is a chain of `A` activations (`crate::cost::recur`), and
+//! its worst case for a class is `(A − 1) · T + H` (`crate::cost::
+//! worst_dir`): its worst run makes `A − 1` activations take the
+//! heaviest path through a self call (`T`) and the last take the heaviest
+//! path (`H`), in the direction whose worst case is larger. So each figure
+//! is the statement's events in that run: its passes on `T`'s path times
+//! `A − 1`, plus its passes on `H`'s (a self call's own `control`, its
+//! callee left out). A statement in a loop on a path passes as the loop's
+//! run counts it: `n − 1` times its heaviest round's path, once its last
+//! pass's. So the figures of the statements on the two paths add up to
+//! the worst case; a statement off both keeps one pass's events, as in a
+//! procedure with no self call, and is not in that sum. A budget is
+//! refused exactly when the worst case is over it.
 
 use super::plan::{Plan, Step};
 use super::{Costs, Events, ProcId, Worst, own_events, proc, recur, statement, writes};
 use crate::interp::Site;
-use crate::ir::{Dir, Module};
+use crate::ir::{Dir, Module, Proc};
 
 /// The callees' worst cases for `p`'s statements: `p` itself left out
 /// (none), as one activation counts its self calls.
@@ -20,87 +28,168 @@ fn callee(costs: &Costs, p: ProcId) -> impl Fn(usize) -> Option<Worst> + '_ {
     }
 }
 
-/// The activations of a run of `p` of `m` in direction `dir`: its
-/// recursion chain's, or 1.
-fn activations(m: &Module, p: ProcId, dir: Dir) -> u64 {
-    let Some(i) = p else { return 1 };
-    match recur::chain(proc(m, p), (i, Dir::Forward), &writes(m), dir) {
-        Ok(Some(c)) => c.activations,
-        _ => 1,
+/// The activations of a run of `p` of `m` in direction `dir` (its
+/// recursion chain's, or 1), the blocks that hold a self call, and the
+/// self calls.
+fn chain(m: &Module, p: ProcId, dir: Dir) -> (u64, Vec<bool>, Vec<Site>) {
+    let pr = proc(m, p);
+    let Some(i) = p else {
+        return (1, vec![false; pr.blocks.len()], Vec::new());
+    };
+    let marks = recur::calls_by_block(pr, i)
+        .iter()
+        .map(|n| n[0] > 0)
+        .collect();
+    let sites = recur::self_calls(pr, i)
+        .iter()
+        .map(|s| Site::Instr(s.0, s.1))
+        .collect();
+    match recur::chain(pr, (i, Dir::Forward), &writes(m), dir) {
+        Ok(Some(c)) => (c.activations, marks, sites),
+        _ => (1, marks, sites),
     }
 }
 
 /// Each statement's events in `p` of `m` under `costs` (its blame): every
 /// instruction, a call with its callee's worst case, and every block's
-/// end (at its tail), in block order; for a recursive `p`, times its
-/// chain's activations (module doc).
+/// end (at its tail), in block order; for a recursive `p`, times its count
+/// in the worst run of each class (module doc).
 pub fn statements(m: &Module, costs: &Costs, p: ProcId) -> Vec<(Site, Worst)> {
     let callee = callee(costs, p);
-    let n = [Dir::Forward, Dir::Backward]
-        .map(|d| activations(m, p, d))
-        .into_iter()
-        .max()
-        .unwrap_or(1);
+    let times = times(m, p, &callee);
     let mut out = Vec::new();
     for (b, blk) in proc(m, p).blocks.iter().enumerate() {
+        let n = times.get(b).copied().unwrap_or([1; 6]);
+        let by = |e: Events| Events(std::array::from_fn(|k| e.0[k].saturating_mul(n[k])));
         for (k, i) in blk.body.iter().enumerate() {
             let site = Site::Instr(b, k);
-            out.push((site, statement(i, site, &callee).map(|e| e.times(n))));
+            out.push((site, statement(i, site, &callee).map(by)));
         }
-        out.push((Site::Tail(b), Ok(Events::end().times(n))));
+        out.push((Site::Tail(b), Ok(by(Events::end()))));
     }
     out
+}
+
+/// For each block of a recursive `p` and each class, the passes of the
+/// block in the class's worst run (module doc; a block off it, 1). Empty
+/// when `p` makes no self call the rule bounds.
+fn times(m: &Module, p: ProcId, callee: &dyn Fn(usize) -> Option<Worst>) -> Vec<[u64; 6]> {
+    let pr = proc(m, p);
+    let Ok(own) = own_events(pr, callee) else {
+        return Vec::new();
+    };
+    let own: Vec<[u64; 6]> = own.iter().map(|e| e.0).collect();
+    let writes = writes(m);
+    let mut dirs = Vec::new();
+    for dir in [Dir::Forward, Dir::Backward] {
+        let (n, marks, _) = chain(m, p, dir);
+        let Ok(plan) = Plan::new(pr, dir, &writes) else {
+            return Vec::new();
+        };
+        if n <= 1 {
+            return Vec::new();
+        }
+        dirs.push((n, marks, plan));
+    }
+    let worst = |(n, marks, plan): &(u64, Vec<bool>, Plan), k: usize| {
+        let t = plan.worst_through(&own, marks)[k];
+        t.saturating_mul(n - 1).saturating_add(plan.worst(&own)[k])
+    };
+    let passes: Vec<Vec<u64>> = (0..6)
+        .map(|k| {
+            let mut on = vec![0u64; pr.blocks.len()];
+            // the direction of the larger worst case, forward on a tie
+            let Some((n, marks, plan)) = dirs.iter().rev().max_by_key(|d| worst(d, k)) else {
+                return on;
+            };
+            plan.passes(&own, k, Some(marks), n - 1, &mut on);
+            plan.passes(&own, k, None, 1, &mut on);
+            on
+        })
+        .collect();
+    (0..pr.blocks.len())
+        .map(|b| std::array::from_fn(|k| passes[k][b].max(1)))
+        .collect()
+}
+
+/// The events of class `k` of the steps of `path` in `pr`, in the order a
+/// run in direction `dir` meets them: each statement and each block's end
+/// (a backward run meets a block's statements in reverse and ends it at
+/// its head), and a loop's whole run at its jump.
+fn items(
+    pr: &Proc,
+    dir: Dir,
+    path: &[Step],
+    callee: &dyn Fn(usize) -> Option<Worst>,
+    k: usize,
+) -> Option<Vec<(Site, u64)>> {
+    let mut out = Vec::new();
+    for step in path {
+        let b = match *step {
+            Step::Block(b) => b,
+            Step::Loop { site, events } => {
+                out.push((site, events));
+                continue;
+            }
+        };
+        let blk = &pr.blocks[b];
+        let mut steps: Vec<(Site, u64)> = Vec::new();
+        for (j, i) in blk.body.iter().enumerate() {
+            let site = Site::Instr(b, j);
+            steps.push((site, statement(i, site, callee).ok()?.0[k]));
+        }
+        let end = match dir {
+            Dir::Forward => Site::Tail(b),
+            Dir::Backward => {
+                steps.reverse();
+                Site::Head(b)
+            }
+        };
+        steps.push((end, Events::end().0[k]));
+        out.extend(steps);
+    }
+    Some(out)
 }
 
 /// Where procedure `p` of `m` first goes over `limit` events of class
 /// `k`, on the run that takes the most of them (forward first, then
 /// backward): the statement (or block end) whose events take the running
-/// count past `limit`, and that count (for a recursive `p`, each
-/// statement's events times its chain's activations: module doc). `None`
-/// when no run goes over, or when `p` has no worst case.
+/// count past `limit`, and that count. For a recursive `p` the run is a
+/// chain (module doc): the `A − 1` outer activations' steps through
+/// their self calls, then the last activation's heaviest path, then the
+/// outer activations' steps back from their self calls, each outer step
+/// times `A − 1`. `None` when no run goes over, or when `p` has no worst
+/// case.
 pub fn over(m: &Module, costs: &Costs, p: ProcId, k: usize, limit: u64) -> Option<(Site, u64)> {
     let pr = proc(m, p);
     let callee = callee(costs, p);
     let own: Vec<[u64; 6]> = own_events(pr, &callee).ok()?.iter().map(|e| e.0).collect();
     let writes = writes(m);
     for dir in [Dir::Forward, Dir::Backward] {
-        let n = activations(m, p, dir);
-        let path = Plan::new(pr, dir, &writes).ok()?.heaviest(&own, k);
+        let (n, marks, calls) = chain(m, p, dir);
+        let plan = Plan::new(pr, dir, &writes).ok()?;
+        let last = items(pr, dir, &plan.heaviest(&own, k), &callee, k)?;
+        let run = match n > 1 {
+            false => last,
+            true => {
+                let outer = items(pr, dir, &plan.heaviest_through(&own, k, &marks), &callee, k)?;
+                // the steps to the self call, its own included
+                let at = outer.iter().position(|x| calls.contains(&x.0));
+                let at = at.map_or(outer.len(), |i| i + 1);
+                let times = |x: &(Site, u64)| (x.0, x.1.saturating_mul(n - 1));
+                let (to, back) = outer.split_at(at);
+                to.iter()
+                    .map(times)
+                    .chain(last)
+                    .chain(back.iter().map(times))
+                    .collect()
+            }
+        };
         let mut sum = 0u64;
-        for step in path {
-            let b = match step {
-                Step::Block(b) => b,
-                // a loop's whole run at once, at its jump
-                Step::Loop { site, events } => {
-                    sum = sum.saturating_add(events.saturating_mul(n));
-                    if sum > limit {
-                        return Some((site, sum));
-                    }
-                    continue;
-                }
-            };
-            let blk = &pr.blocks[b];
-            let mut steps: Vec<(Site, Worst)> = blk
-                .body
-                .iter()
-                .enumerate()
-                .map(|(j, i)| (Site::Instr(b, j), statement(i, Site::Instr(b, j), &callee)))
-                .collect();
-            // a backward run meets the statements in reverse order and
-            // ends the block at its head
-            let end = match dir {
-                Dir::Forward => Site::Tail(b),
-                Dir::Backward => {
-                    steps.reverse();
-                    Site::Head(b)
-                }
-            };
-            steps.push((end, Ok(Events::end())));
-            for (site, e) in steps {
-                sum = sum.saturating_add(e.ok()?.0[k].saturating_mul(n));
-                if sum > limit {
-                    return Some((site, sum));
-                }
+        for (site, e) in run {
+            sum = sum.saturating_add(e);
+            if sum > limit {
+                return Some((site, sum));
             }
         }
     }

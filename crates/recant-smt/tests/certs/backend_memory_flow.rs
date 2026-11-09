@@ -4,8 +4,11 @@
 //! lemma from a free flag on every register with the condition register's
 //! live, every flag unchanged at the path's end.
 
+use crate::backend_far_join::program;
 use crate::backend_memory::memory_programs;
 use crate::backend_memory_near::{outcome, refuted};
+use crate::backend_memory_sim_near::parsed;
+use recant_backend::compile_mem;
 use recant_backend::rules::flows::{FLOWS, Flow, To};
 use recant_mir::wf;
 use recant_smt::backend_flow::Placed;
@@ -58,15 +61,12 @@ fn a_memory_program_carries_its_branch_pairs_lemmas_with_park_flags() {
     assert!(pairs > 0, "the memory programs have branch pairs");
 }
 
-/// Each lemma with park flags of the memory programs proves. Without the
-/// premise that the condition register is live, each that names it is
-/// refuted (a branch word on a parked register stops with `TPark`).
-#[test]
-#[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn every_branch_pair_lemma_with_park_flags_proves_and_needs_a_live_condition() {
-    let lemmas = memory_flow_lemmas();
+/// Each lemma with park flags proves; without the premise that the
+/// condition register is live, each that names it is refuted (a branch
+/// word on a parked register stops with `TPark`). Returns how many name it.
+fn prove_parked(lemmas: &BTreeSet<Placed>) -> usize {
     let mut named = 0;
-    for pl in &lemmas {
+    for pl in lemmas {
         let cert = parked_flow_lemma(pl).expect("built");
         assert_eq!(outcome(&cert), Outcome::Proved, "{}", cert.name);
         println!("proved: {}", cert.name);
@@ -82,7 +82,42 @@ fn every_branch_pair_lemma_with_park_flags_proves_and_needs_a_live_condition() {
         println!("refuted without a live c: {}", near.name);
         named += 1;
     }
+    named
+}
+
+/// Each lemma with park flags of the memory programs proves, and needs a
+/// live condition register ([`prove_parked`]).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn every_branch_pair_lemma_with_park_flags_proves_and_needs_a_live_condition() {
+    let named = prove_parked(&memory_flow_lemmas());
     assert!(named > 0, "a pair on the condition register");
+}
+
+/// The far forms in a memory program, at the lemma level only: the
+/// 34,000-statement programs of `backend_far_join`, compiled with `msize`
+/// 1, have a `far-entry` and a `far-jump` (and a near `cond-entry` and
+/// `cond-jump`); each pair's lemma with park flags proves and needs a live
+/// condition register ([`prove_parked`]). The programs do not run through
+/// the simulation forms here: that takes over 5 GB before the solver.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_far_pair_s_lemma_with_park_flags_proves_and_needs_a_live_condition() {
+    let forms = ["far-entry", "far-jump", "cond-entry", "cond-jump"];
+    let fill = vec!["c += 1"; 34_000].join("; ");
+    let mut lemmas = BTreeSet::new();
+    for src in [program("b += 1", &fill), program(&fill, "b += 1")] {
+        let m = parsed(&src);
+        let c = wf::check(&m).expect("checked");
+        let p = compile_mem(&c, 1).expect("compiles");
+        assert!(p.uses_memory());
+        let r = backend_struct::check(&c, &p).unwrap_or_else(|e| panic!("{e}"));
+        let branch = |pl: &Placed| forms.contains(&pl.inst.flow.as_str());
+        lemmas.extend(r.flow_lemmas.into_iter().filter(branch));
+    }
+    let by: BTreeSet<&str> = lemmas.iter().map(|pl| pl.inst.flow.as_str()).collect();
+    assert_eq!(by, BTreeSet::from(forms));
+    assert_eq!(prove_parked(&lemmas), lemmas.len(), "{by:?}");
 }
 
 /// A `cond-jump` whose fall-through parks the condition register (`PARK

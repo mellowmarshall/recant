@@ -19,7 +19,7 @@ use recant_smt::cert::Outcome;
 use std::time::Instant;
 
 /// The program with `then` and `else` as its arms.
-fn program(then: &str, other: &str) -> String {
+pub fn program(then: &str, other: &str) -> String {
     format!("a b c\nprocedure main\n  if a == 0 then\n    {then}\n  else\n    {other}\n  fi b == 1")
 }
 

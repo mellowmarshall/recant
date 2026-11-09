@@ -2437,12 +2437,18 @@ says, forward and backward, as for a program of words alone
   exit code run by the encoding in every program, words alone included
   (`sim_call` replaces the callee at its entry by its summary). A flow
   lemma for them is new work for every program, not a park-flag change:
-  it is left.
+  it is left (#396).
 
 **Checked** (tests/certs/backend_memory_flow.rs, and the #334 and #358
 tests): all 13 memory programs prove both simulation forms; the 6 placed
 pairs of the memory programs (`cond-entry` and `cond-jump` on r1) prove
-their lemmas with park flags. Near misses, each refuted:
+their lemmas with park flags. The far forms in a memory program are
+checked at the lemma level only: the 34,000-statement programs of
+`backend_far_join.rs`, compiled with `msize` 1, have a `far-entry`, a
+`far-jump`, a `cond-entry` and a `cond-jump`, and each of their lemmas
+with park flags proves and is refuted without the live premise. No
+memory program with a far form runs through the simulation forms (those
+programs take over 5 GB before the solver). Near misses, each refuted:
 
 - each of those 6 lemmas without the premise that the condition
   register is live (a branch word on a parked register stops with
@@ -2467,7 +2473,7 @@ carrying the lemma that takes every flag live (the carried-lemma test);
 the hook not taking paths in a memory program, as on main (the count,
 15 forward).
 
-**Left:**
+**Left (on #396):**
 
 - **A backward simulation form.** It is not built. Only
   `array_reverse.rc`'s backward run is not certified (the whole-run

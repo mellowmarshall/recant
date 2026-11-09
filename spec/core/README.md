@@ -126,6 +126,6 @@ It needs [Bend 2](https://github.com/bendlang/bend) and bun, and Lean 4.34.0 for
 
 1. The cost semantics (law L5) and the linear charge rules (law L2) on this core, with the price of `burn` (#24's energy budgets).
 2. L1 up to the last horizon (`PROPOSED_LAWS.md`), a follow-up of #93.
-3. What is left of the memory, park and burn work: on #315, the optimizer with park flags, a cheaper bounds guard, an `uncall` of a procedure that burns and a park of a frame variable (both refused), a backward simulation backend form, and flow lemmas for call sequences and entry and exit code (both left by #386); on #368, the lifter's run-time-index stores, `alloca` arrays, narrow loads, and the structural lift check and `lift-sim` with the data memory.
+3. What is left of the memory, park and burn work: on #315, the optimizer with park flags, a cheaper bounds guard, an `uncall` of a procedure that burns and a park of a frame variable (both refused), a backward simulation backend form, and flow lemmas for call sequences and entry and exit code (both on #396); on #368, the lifter's run-time-index stores, `alloca` arrays, narrow loads, and the structural lift check and `lift-sim` with the data memory.
 4. A Rust implementation of the same semantics (the R-MIR interpreter, #10), tested against this definition.
 5. A stop carries only its reason, not the store (decided on #65: deferred to the R-MIR interpreter, #10, where a debugger needs it; no law needs it).

@@ -346,7 +346,11 @@ enum Flags {
     FreeAny,
 }
 
-/// The lemma of `pl` under template `f`, its start's flags `flags`.
+/// The lemma of `pl` under template `f`, its start's flags `flags`. The
+/// program's data memory (`Mach::data`, `None` here) is not in the claim:
+/// no template word accesses memory, and an access at a register's free
+/// word would be refused (`PisaError::Unsupported`), so the lemma would
+/// fail to build, not prove.
 fn flow_lemma_in(f: &Flow, pl: &Placed, flags: Flags) -> Result<Certificate, String> {
     if !f.links.is_empty() {
         return crate::backend_link::link_lemma(f, pl);

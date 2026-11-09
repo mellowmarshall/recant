@@ -417,6 +417,15 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
+        "tier2_crc32_table_rom_on_core_against_baseline_a",
+        &[
+            (Unit::Emu, 17_000),
+            (Unit::Parse, 2_300),
+            (Unit::Compile, 110),
+            (Unit::Core, 66_000),
+        ],
+    ),
+    (
         "tier2_crc32_workload_energy_against_baseline_a",
         &[
             (Unit::Emu, 310_000),

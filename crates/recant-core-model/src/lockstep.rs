@@ -54,8 +54,13 @@ pub fn there_and_back(
     machines: Vec<Machine>,
     limit: u64,
 ) -> Result<Lockstep, String> {
-    let mut core = Core::new(timing, unfetch, machines.clone());
-    let mut emus = machines;
+    there_and_back_on(Core::new(timing, unfetch, machines), limit)
+}
+
+/// [`there_and_back`] on `core` as built (its read-only region, if any,
+/// included), against the emulator from its threads' machines.
+pub fn there_and_back_on(mut core: Core, limit: u64) -> Result<Lockstep, String> {
+    let mut emus: Vec<Machine> = core.threads.iter().map(|t| t.m.clone()).collect();
     let mut out = Lockstep {
         legs: vec![
             [Leg {

@@ -33,6 +33,7 @@ use recant_smt::cert_lift::{self, Io};
 use recant_smt::solver::Z3;
 use recant_smt::{llvm_ir, llvm_unroll};
 use std::cmp::Ordering;
+use support::crc_table::STEP_AGAINST_TABLE;
 use support::{TABLE_LOOP_PER_BYTE, groups, table_loop, timing};
 
 /// The step limit of each leg.
@@ -516,7 +517,7 @@ const M_BARREL: (f64, f64) = (8.05667, 8.50802);
 /// it as it is), printed and checked against [`STOPPED`]; the share of the
 /// gap from M as run to the full barrel the row closes. Then the same
 /// rows against Baseline A's measured table-driven crc32 (#341,
-/// [`table_driven`]), checked against [`AGAINST_TABLE`].
+/// [`table_driven`]), checked against `STEP_AGAINST_TABLE`.
 fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
     let t = Tables::committed().expect("the committed tables");
     let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
@@ -652,8 +653,8 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
     let against: Vec<_> = against.into_iter().map(|(_, _, x)| x).collect();
     println!("pinned against the table: {against:?}");
     assert_eq!((tb.retired, tb.cycles), TABLE_RUN, "{tb:?}");
-    assert_eq!(against.len(), AGAINST_TABLE.len(), "{against:?}");
-    for (x, want) in against.iter().zip(AGAINST_TABLE) {
+    assert_eq!(against.len(), STEP_AGAINST_TABLE.len(), "{against:?}");
+    for (x, want) in against.iter().zip(STEP_AGAINST_TABLE) {
         assert!(
             near(x.0, want.0) && near(x.1, want.1) && near(x.2, want.2),
             "{against:?}"
@@ -738,46 +739,6 @@ const STOPPED: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
 /// Baseline A's table-driven crc32 run (#341): RV32 instructions retired
 /// and cycles, as its table states them.
 const TABLE_RUN: (f64, f64) = (643.0, 3387.0);
-
-/// crc32 as run (#338's step form) against Baseline A's table-driven
-/// crc32 (#341), the whole run, by pick and η as [`STOPPED`]: M as run
-/// (clocked, every context held), M as run with the idle contexts
-/// stopped, and M with a full barrel, low and high.
-#[allow(clippy::type_complexity)]
-const AGAINST_TABLE: [((f64, f64), (f64, f64), (f64, f64)); 6] = [
-    // stage2-10MHz, η 0.9457
-    (
-        (0.096712, 0.102775),
-        (0.237471, 0.256681),
-        (0.406593, 0.432081),
-    ),
-    // stage2-10MHz, η 0.9779
-    (
-        (0.215331, 0.228022),
-        (0.527077, 0.56858),
-        (0.905289, 0.958643),
-    ),
-    // stage2-10MHz, η 0.9858
-    (
-        (0.30802, 0.325276),
-        (0.752114, 0.810081),
-        (1.29497, 1.36751),
-    ),
-    // stage2-1MHz, η 0.9631
-    (
-        (0.166559, 0.175179),
-        (0.407862, 0.434605),
-        (0.700242, 0.736482),
-    ),
-    // stage2-1MHz, η 0.9777
-    (
-        (0.241601, 0.252603),
-        (0.590429, 0.624697),
-        (1.01573, 1.06198),
-    ),
-    // stage2-1MHz, η 0.9847
-    ((0.30817, 0.320522), (0.751768, 0.790462), (1.2956, 1.34753)),
-];
 
 /// The lifter's table kernel (#361), `arrays::crc32::update_block` (eight
 /// lookups in `crc32::TABLE`), lifted from recant-lift-kernels' arrays

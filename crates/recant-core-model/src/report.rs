@@ -9,6 +9,12 @@
 //! (the core). The **break-even code ratio** is Baseline A's energy per
 //! instruction over the core's: Recant wins a workload when its code is
 //! fewer than that many times Baseline A's instructions.
+//!
+//! A run with a read-only region (#392, [`crate::mem::Rom`]) has a **ROM
+//! break-even** too: the largest ROM word-read energy at which the core
+//! figure with its ROM reads added still has M ≥ 1. It is computed, never
+//! assumed: no simulation of a ROM read exists, and the set's `memory`
+//! class [I] is an upper bound.
 
 use recant_energy::calibrate::Pair;
 
@@ -70,6 +76,28 @@ impl Workload<'_> {
         e.retired as f64 * self.bits.contexts as f64 / e.cycles as f64
     }
 
+    /// ROM word reads (MXORs from the read-only region) per workload run.
+    pub fn rom_reads_per_run(&self) -> f64 {
+        self.events.rom_reads as f64 / self.runs
+    }
+
+    /// The largest ROM word-read energy (J) at which `row`'s core energy
+    /// per run with its ROM reads added still has M ≥ 1 against `b`:
+    /// Baseline A's energy per run less the core's, per ROM read, low (from
+    /// the core's high end) to high. Negative where the core alone loses;
+    /// `None` when the run reads no ROM.
+    pub fn rom_break_even(&self, b: &Baseline, row: &Row) -> Option<Pair> {
+        let n = self.rom_reads_per_run();
+        (n > 0.0).then(|| ((b.energy - row.run.1) / n, (b.energy - row.run.0) / n))
+    }
+
+    /// M per run of `row` against `b` with its ROM reads added at `read`
+    /// joules each (each end of the core with the same end of `read`).
+    pub fn m_with_rom(&self, b: &Baseline, row: &Row, read: Pair) -> Pair {
+        let n = self.rom_reads_per_run();
+        over(b.energy, (row.run.0 + n * read.0, row.run.1 + n * read.1))
+    }
+
     /// The figures at `p`, `eta`, `g` and `h`.
     pub fn row(&self, b: &Baseline, p: &Prices, eta: f64, g: Gating, h: Hold) -> Row {
         let e = self.events;
@@ -119,7 +147,7 @@ fn head(w: &Workload, b: &Baseline) -> String {
          - **Core run:** {} cycles, {} instructions retired for {} run(s); barrel use {:.2} of {} threads \
          (issue slots used); live contexts {:.2} on average; aggregate CPI {:.2}.\n\
          - **Bits:** core {} held every cycle ({} contexts × {} + {} stage-latch bits); data banks {} (the words \
-         the run reaches); IMEM {} (one copy; taken as an unclocked ROM, not held).\n\
+         the run reaches); IMEM {} (one copy; taken as an unclocked ROM, not held).\n{}\
          - **Baseline A** (the PicoRV32 netlist: decoder and control included, no memory): {:.3} nJ, {} cycles, \
          {} instructions per run at {} MHz (CPI {:.2}): {:.2} pJ per instruction.\n\n",
         w.name,
@@ -145,6 +173,7 @@ fn head(w: &Workload, b: &Baseline) -> String {
         w.bits.latches,
         w.bits.mem,
         w.bits.imem,
+        rom_line(w),
         b.energy * 1e9,
         b.cycles,
         b.retired,
@@ -221,7 +250,29 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
             r((l.pc_add.0 / core.0, l.pc_add.1 / core.1), 100.0, 1),
         );
     }
+    if w.rom_reads_per_run() > 0.0 {
+        s += "\nROM word reads (the read-only region, its place in the data memory [I]; its words not held, its \
+              leakage left out: no figure exists) at the [I] memory class (an upper bound), nJ per run:";
+        for &eta in p.etas() {
+            let l = Ledger::of(e, &w.bits, p, eta, Gating::Clocked, Hold::All);
+            s += &format!(" η {eta}: {};", r(per(l.rom_reads, w.runs), 1e9, 2));
+        }
+        s += "\n";
+    }
     s + "\n"
+}
+
+/// The head's line on the read-only region, if the run reads one.
+fn rom_line(w: &Workload) -> String {
+    let n = w.rom_reads_per_run();
+    match n > 0.0 {
+        true => format!(
+            "- **Read-only region** (#392; its place in the data memory [I]): {n:.0} ROM word reads per run, \
+             not in the EXCH/MXOR count; its words are not held bits; each read at the [I] memory class, apart; \
+             its leakage left out (no figure exists).\n"
+        ),
+        false => String::new(),
+    }
 }
 
 /// The released intervals the `idle stopped` row stops for at `p`, as the
@@ -282,6 +333,9 @@ pub fn assumptions(prices: &[Prices]) -> String {
          - IMEM is an unclocked ROM (its words are not held bits);\n\
          - each barrel thread has a private data bank (a modelling choice, not a #2 decision);\n\
          - a MEM access and an IMEM read cost the stage-2 `memory` class (K·E_CMOS, an upper bound);\n\
+         - a read-only data region, in a run that has one (#392): its place in the data memory; its words are \
+         not held bits (an unclocked ROM, as IMEM); each read costs the `memory` class (K·E_CMOS, an upper \
+         bound); its leakage is left out (no figure exists);\n\
          - `idle stopped`: only an idle context whose state is released (no thread loaded, or its result taken \
          by the host) stops; with its state kept its bits are rings that keep running, as in the clocked row; one \
          held bit's ring is one #301 domain (8 stages), its switches' gate energy per stop [I] (their resistance, \

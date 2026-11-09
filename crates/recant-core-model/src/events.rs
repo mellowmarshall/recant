@@ -21,9 +21,13 @@ pub struct Events {
     /// Instructions through EX, by [`Class`]: one datapath pass each,
     /// except Control.
     pub passes: [u64; 6],
-    /// MEM accesses (EXCH, MXOR).
+    /// MEM accesses (EXCH, MXOR) of the data banks: every access but the
+    /// ROM reads.
     pub mem_accesses: u64,
-    /// MEM ticks (ramps) of those accesses.
+    /// ROM word reads: the MXORs from the read-only region (#392,
+    /// [`crate::mem::Rom`]), apart from `mem_accesses`.
+    pub rom_reads: u64,
+    /// MEM ticks (ramps) of every access, the ROM reads' included.
     pub mem_ticks: u64,
     /// WB un-decodes from the carried instruction bits.
     pub unfetch_carried: u64,
@@ -104,7 +108,8 @@ pub struct Bits {
     pub context: u64,
     /// The contexts the core has (N).
     pub contexts: u64,
-    /// The data banks' live words (each thread's `touched` words), in bits.
+    /// The data banks' live words (each thread's `touched` words: the
+    /// read-only region's are never among them, wherever it lies), in bits.
     pub mem: u64,
     /// One copy of the program's IMEM words, in bits: not held (IMEM is
     /// taken as an unclocked ROM), priced apart if it were.

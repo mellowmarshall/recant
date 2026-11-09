@@ -3,6 +3,20 @@
 //! the cell is read by gate coupling into a latch that starts at zero, so
 //! no bitline shares charge with a parked cell, and the latch and the
 //! address decoder end at zero. Each thread has its own bank and port.
+//!
+//! **The read-only region** ([`Rom`], #392): a run may take a range of
+//! data addresses as a read-only store for constant tables, priced as IMEM
+//! is. Its place in the data memory is a model assumption [I]; PISA-T's
+//! semantics are unchanged (an MXOR from it reads the word the machine's
+//! memory holds there, through the same sequence). Its words are fixed for
+//! the run: an EXCH into it stops the run
+//! ([`crate::invariants::Invariant::ReadOnly`]). Its words are not held
+//! bits (an unclocked ROM, as IMEM); each MXOR from it is one ROM word read
+//! (`Events::rom_reads`), priced at the set's `memory` class [I], an upper
+//! bound, and kept apart as MEM is. Its leakage is left out: no figure for
+//! it exists.
+
+use std::ops::Range;
 
 use recant_emu::isa::Instr;
 
@@ -45,6 +59,30 @@ pub const MXOR: [Tick; 5] = [
     Tick::Unread,
     Tick::Undecode,
 ];
+
+/// The read-only region: the data addresses `start..end` of every thread's
+/// memory (its place [I]); empty when the run has none.
+pub type Rom = Range<usize>;
+
+/// What an access at `addr` does with the region `rom`: `Ok(true)` for a
+/// ROM word read, `Ok(false)` for a RAM access, or the write it refuses.
+pub fn in_rom(rom: &Rom, i: Instr, addr: usize) -> Result<bool, String> {
+    match (rom.contains(&addr), i) {
+        (true, Instr::Exch { .. }) => Err(format!(
+            "EXCH into the read-only region {}..{} at {addr}",
+            rom.start, rom.end
+        )),
+        (r, _) => Ok(r),
+    }
+}
+
+/// The data-bank words a thread holds when its accesses outside the
+/// region `rom` reach `top` (the highest such address + 1): `top` less the
+/// region's words below it, wherever the region lies, so the region's
+/// words are never held bits.
+pub fn held(rom: &Rom, top: usize) -> usize {
+    top - rom.end.min(top).saturating_sub(rom.start.min(top))
+}
 
 /// The longest access, in ticks: the MEM stage's length is made from it.
 pub const MAX_TICKS: u32 = EXCH.len() as u32;

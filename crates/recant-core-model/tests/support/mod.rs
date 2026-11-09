@@ -2,7 +2,14 @@
 
 #![allow(dead_code)] // each test binary uses part of it
 
+pub mod chacha;
+pub mod configs;
 pub mod crc_table;
+
+/// rustc's LLVM IR of the lifter's fixtures, read by `chacha` and
+/// `lifted.rs`: one copy of the module per test binary.
+#[path = "../../../recant-lift/tests/support/ir.rs"]
+pub mod ir;
 
 use std::path::PathBuf;
 

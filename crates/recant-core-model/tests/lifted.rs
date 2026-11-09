@@ -11,9 +11,6 @@
 
 mod support;
 
-#[path = "../../recant-lift/tests/support/ir.rs"]
-mod ir;
-
 use recant_backend::{At, Compiled, Target};
 use recant_core_model::energy::{Baseline, Gating, Hold, Ledger, Prices, Tables};
 use recant_core_model::events::{Bits, Events};
@@ -34,6 +31,7 @@ use recant_smt::solver::Z3;
 use recant_smt::{llvm_ir, llvm_unroll};
 use std::cmp::Ordering;
 use support::crc_table::STEP_AGAINST_TABLE;
+use support::ir;
 use support::{TABLE_LOOP_PER_BYTE, groups, table_loop, timing};
 
 /// The step limit of each leg.

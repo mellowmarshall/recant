@@ -203,8 +203,8 @@ pub fn table(runs: &[DeckRun], cache: &str) -> String {
 pub fn table_of(entries: &[(Point, bool, Vec<Row>)], cache: &str) -> String {
     let mut s = format!(
         "# 2LAL front-end decks of issue #419, written by `recant-s2lal --front-tsv OUT.tsv CACHE.tsv`\n\
-         # from the run cache {cache} (real ngspice runs; the cache keys carry the deck hash). Do not edit:\n\
-         # rerun the command. Columns and units: crates/recant-spice/src/lal2_front_tsv.rs. The row select in the arm is a design choice [I].\n{}\n",
+         # from the run cache {cache} (real ngspice runs; the cache keys carry the deck hash). This table is the measured record:\n\
+         # the source of its facts in the repo, not a generated file; a new run is a new measurement (rewrite it with the command, review the diff). Columns and units: crates/recant-spice/src/lal2_front_tsv.rs. The row select in the arm is a design choice [I].\n{}\n",
         COLUMNS.join("\t")
     );
     for (p, functional, rows) in entries {

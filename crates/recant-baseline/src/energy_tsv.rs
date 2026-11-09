@@ -125,7 +125,7 @@ pub fn table(reports: &[(String, String)], read_by: &str) -> Result<String, Stri
         "# Baseline A (issue #22): energy per workload, gated PicoRV32, ASAP7 TT, timed gate-level\n\
          # activity, written by `recant-baseline energy-tsv OUT.tsv{reader} LABEL=REPORT.md...` from the tool's own\n\
          # reports (the run directories and the report files are not kept; this table is the record).\n\
-         # Do not edit: rerun the command. Columns: crates/recant-baseline/src/energy_tsv.rs.\n\
+         # It is the source of its facts in the repo, not a generated file; a new run is a new measurement. Columns: crates/recant-baseline/src/energy_tsv.rs.\n\
          # {read_by} reads this file.\n\
          {names}flops\t{flops}\nclock_hz\t{}\n{}\n",
         1e12 / f64::from(PERIOD_PS),

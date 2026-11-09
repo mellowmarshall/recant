@@ -41,7 +41,7 @@ pub fn table(traces: &[String], rows: &[Row]) -> String {
     let mut s = format!(
         "# Resonator bank (issue #18 slice 3, PR #296): η per locked run with a ballast, written by\n\
          # `recant-bank SUITE.ll OUT.md OUT.tsv` (a circuit model with exact time steps; its [I] inputs\n\
-         # are in its report). Do not edit: rerun the command. Columns: crates/recant-spice/src/bank_eta_tsv.rs.\n\
+         # are in its report). This table is the measured record, the source of its facts in the repo (not a generated file); a new run is a new measurement. Columns: crates/recant-spice/src/bank_eta_tsv.rs.\n\
          # scripts/generate/all.sh reads this file.\n{}\n",
         COLUMNS.join("\t")
     );

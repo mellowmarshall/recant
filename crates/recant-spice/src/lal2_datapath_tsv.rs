@@ -79,8 +79,8 @@ fn line(r: &Row) -> String {
 pub fn table(prefix: &[PrefixRun], rf: &[RfRun], cache: &str) -> String {
     let mut s = format!(
         "# 2LAL datapath runs of issue #20 (PR #294), written by `recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv`\n\
-         # from the run cache {cache} (real ngspice runs; the cache keys carry the deck hash). Do not edit:\n\
-         # rerun the command. Columns: crates/recant-spice/src/lal2_datapath_tsv.rs. scripts/generate/all.sh reads this file.\n{}\n",
+         # from the run cache {cache} (real ngspice runs; the cache keys carry the deck hash). This table is the measured record:\n\
+         # the source of its facts in the repo, not a generated file; a new run is a new measurement (rewrite it with the command, review the diff). Columns: crates/recant-spice/src/lal2_datapath_tsv.rs. scripts/generate/all.sh reads this file.\n{}\n",
         COLUMNS.join("\t")
     );
     for r in prefix {

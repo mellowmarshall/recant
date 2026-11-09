@@ -1,6 +1,6 @@
-# 2LAL datapath runs of issue #20 (PR #294), written by `recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv`
-# from the run cache dp-cache.tsv (real ngspice runs; the cache keys carry the deck hash). This table is the measured record:
-# the source of its facts in the repo, not a generated file; a new run is a new measurement (rewrite it with the command, review the diff). Columns: crates/recant-spice/src/lal2_datapath_tsv.rs. scripts/generate/all.sh reads this file.
+# 2LAL datapath runs of issue #20 (PR #294): the measured record of real ngspice runs (the ASAP7 tools of scripts/spice/setup.sh), the source of its facts in the repo.
+# Recorded by `recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv` from the run cache dp-cache.tsv, which is not committed (the cache keys carry the deck hash): no committed input reproduces this file, so it is not a generated file (PLAYBOOK §4).
+# To measure again: `recant-s2lal --datapath OUT.md CACHE.tsv` from an empty CACHE.tsv, then the command above; review the diff. Columns: crates/recant-spice/src/lal2_datapath_tsv.rs. scripts/generate/all.sh reads this file.
 unit	clock_hz	flavor	vdd_v	wire	corner	temp_c	own_j	copies_j	clocks_delivered_j	stages	copy_stages
 prefix	10000000	SRAM	0.70	median	TT	25	1.548612986493688e-16	9.487852045186834e-17	1.0271656210996205e-14	9	14
 prefix	10000000	SRAM	0.70	median	SS	-40	1.5758629494937916e-16	1.0071189700106949e-16	9.769447485664797e-15	9	14

@@ -1,6 +1,6 @@
 # Resonator bank (issue #18 slice 3, PR #296): η per locked run with a ballast, written by
 # `recant-bank SUITE.ll OUT.md OUT.tsv` (a circuit model with exact time steps; its [I] inputs
-# are in its report). This table is the measured record, the source of its facts in the repo (not a generated file); a new run is a new measurement. Columns: crates/recant-spice/src/bank_eta_tsv.rs.
+# are in its report). Do not edit: rerun the command. Columns: crates/recant-spice/src/bank_eta_tsv.rs.
 # scripts/generate/all.sh reads this file.
 kind	trace	pick_hz	end	qmodel	eta_drive_lo	eta_drive_hi	ct_per_delivered
 main	suite::arith::gcd	10000000	low	equal Q	0.9813588324782068	0.9857706774138661	3.651563853075725

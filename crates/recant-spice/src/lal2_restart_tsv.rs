@@ -115,9 +115,9 @@ pub fn rows(runs: &[Run]) -> Result<Vec<Row>, String> {
 /// cache it was read from).
 pub fn table(rows: &[Row], cache: &str) -> String {
     let mut s = format!(
-        "# 2LAL domain stop and restart runs of issue #301 (PR #303), written by `recant-s2lal --restart-tsv OUT.tsv CACHE.tsv`\n\
+        "# 2LAL domain stop and restart runs of issue #301 (PR #303), recorded by `recant-s2lal --restart-tsv OUT.tsv CACHE.tsv`\n\
          # from the run cache {cache} (real ngspice runs; the cache keys carry the deck). This table is the measured record, the source of its facts in the repo (not a generated file).\n\
-         # The cache is not committed. To measure again: `recant-s2lal --restart REPORT.md CACHE.tsv` from an empty CACHE.tsv\n\
+         # The cache is not committed, so no committed input reproduces this file (PLAYBOOK §4). To measure again: `recant-s2lal --restart REPORT.md CACHE.tsv` from an empty CACHE.tsv\n\
          # (100 runs, the ASAP7 tools of scripts/spice/setup.sh), then `recant-s2lal --restart-tsv OUT.tsv CACHE.tsv`.\n\
          # Columns: crates/recant-spice/src/lal2_restart_tsv.rs (switches_j is an estimate [I]).\n{}\n",
         COLUMNS.join("\t")

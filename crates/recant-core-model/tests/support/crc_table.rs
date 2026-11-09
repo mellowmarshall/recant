@@ -9,7 +9,7 @@ use recant_backend::{Compiled, compile_mem};
 use recant_core_model::events::{Bits, Events};
 use recant_core_model::lockstep::there_and_back_on;
 use recant_core_model::mem::Rom;
-use recant_core_model::pipeline::{Core, UnFetch};
+
 use recant_core_model::uop::Class;
 use recant_emu::encoding::decode;
 use recant_emu::machine::{Dir as EmuDir, Machine, Res, Trap};
@@ -18,7 +18,7 @@ use recant_mir::ir::Module;
 use recant_mir::wf::Checked;
 use recant_workloads::crc32::{TABLE, checksum};
 
-use super::timing;
+use super::{bits, core, timing};
 
 /// The program (its layout and contract are in its header).
 pub const SRC: &str = include_str!("../programs/crc32_table.rc");
@@ -113,10 +113,16 @@ pub fn by_pc(m: Machine) -> ([u64; 6], Vec<u64>, Res) {
 /// takes each result as its thread halts. Every run's stop and machine
 /// equal to the emulator's, its `crc` the checksum; then the same runs
 /// there and back in lockstep with the emulator. The core's data
-/// addresses `rom` are its read-only region (#392; empty for none). The
+/// addresses `rom` are its read-only region (#392; empty for none); with
+/// dual issue if `dual` (#404). The
 /// core's events, the bits it held, the instructions retired per run, and
 /// each thread's data-bank words (`Thread::touched`).
-pub fn on_core(p: &Compiled, m: &Module, rom: Rom) -> (Events, Bits, Vec<u64>, Vec<usize>) {
+pub fn on_core(
+    p: &Compiled,
+    m: &Module,
+    rom: Rom,
+    dual: bool,
+) -> (Events, Bits, Vec<u64>, Vec<usize>) {
     let t = timing();
     let chains = baseline_inputs();
     assert!(chains.len() <= t.threads);
@@ -132,7 +138,7 @@ pub fn on_core(p: &Compiled, m: &Module, rom: Rom) -> (Events, Bits, Vec<u64>, V
             (by.iter().sum::<u64>() - 1, end)
         })
         .collect();
-    let mut core = Core::new(t, UnFetch::Carried, starts.clone()).with_rom(rom.clone());
+    let mut core = core(t, starts.clone(), dual).with_rom(rom.clone());
     // run to each halt in turn, so a finished run's context is released
     let mut order: Vec<usize> = (0..chains.len()).collect();
     order.sort_by_key(|&k| emus[k].0);
@@ -148,7 +154,7 @@ pub fn on_core(p: &Compiled, m: &Module, rom: Rom) -> (Events, Bits, Vec<u64>, V
         let crc = p.store(model.machine())[0];
         assert_eq!(crc, checksum(chains[k]), "input {k}");
     }
-    let lockstep = Core::new(t, UnFetch::Carried, starts.clone()).with_rom(rom);
+    let lockstep = super::core(t, starts.clone(), dual).with_rom(rom);
     let r = there_and_back_on(lockstep, LIMIT).expect("there and back");
     assert_eq!(r.events.passes, r.emu_classes);
     assert_eq!(r.events.mem_accesses + r.events.rom_reads, r.emu_mem);
@@ -160,7 +166,13 @@ pub fn on_core(p: &Compiled, m: &Module, rom: Rom) -> (Events, Bits, Vec<u64>, V
         );
     }
     let touched: Vec<usize> = core.threads.iter().map(|t| t.touched).collect();
-    let bits = Bits::of(&t, starts[0].regs.len(), &touched, starts[0].prog.len());
+    let nregs = starts[0].regs.len();
+    let bits = bits(
+        &t,
+        Bits::of(&t, nregs, &touched, starts[0].prog.len()),
+        nregs,
+        dual,
+    );
     (
         core.events.clone(),
         bits,

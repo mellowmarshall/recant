@@ -296,8 +296,8 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
     let m = module();
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);
-    let (ev_b, bits_b, per_b, words_b) = on_core(&p, &m, 0..0);
-    let (ev, bits, per, words) = on_core(&p, &m, TABLES);
+    let (ev_b, bits_b, per_b, words_b) = on_core(&p, &m, 0..0, false);
+    let (ev, bits, per, words) = on_core(&p, &m, TABLES, false);
     let bytes: u64 = baseline_inputs().iter().map(|i| i.len() as u64).sum();
     // the same run: only the tables' reads move from the banks to the ROM
     assert_eq!(per, per_b);

@@ -24,14 +24,14 @@ use recant_backend::Compiled;
 use recant_backend::exec::Outcome as Done;
 use recant_core_model::events::{Bits, Events};
 use recant_core_model::lockstep::there_and_back_on;
-use recant_core_model::pipeline::{Core, UnFetch};
+
 use recant_emu::machine::{Dir, Machine, Res, Trap};
 use recant_emu::step::run;
 use recant_lift::Lifted;
 use recant_mir::ir::Module;
 use recant_workloads::chacha20::{block_words, encrypt, initial_state};
 
-use super::timing;
+use super::{bits, core, timing};
 use recant_backend::regs::Home;
 
 use super::ir;
@@ -44,6 +44,10 @@ pub const LIMIT: u64 = 100_000;
 pub const INIT: usize = 16;
 pub const DATA: usize = 32;
 pub const MSIZE: u32 = 48;
+
+/// PISA-T retired per run of Baseline A's chacha20 on the core (#401),
+/// pinned: all, the lifted rounds', the finish's (`chacha.rs`, `dual.rs`).
+pub const RETIRED: (u64, u64, u64) = (35_475, 34_858, 617);
 
 /// The state's words, each block's.
 pub const STATE_WORDS: usize = 16;
@@ -301,8 +305,8 @@ pub fn move_bound(blocks: &[Block]) -> (u64, u64) {
 /// the rounds' end words); the host takes each block's result as its
 /// finish halts. Every stage's stop and machine equal the emulator's; then
 /// each stage runs there and back in lockstep with the emulator, back to
-/// its start.
-pub fn on_core(blocks: &[Block]) -> OnCore {
+/// its start. With dual issue if `dual` (#404).
+pub fn on_core(blocks: &[Block], dual: bool) -> OnCore {
     let t = timing();
     assert!(blocks.len() <= t.threads);
     let (_, rc) = rounds();
@@ -311,7 +315,7 @@ pub fn on_core(blocks: &[Block]) -> OnCore {
         .iter()
         .map(|b| rc.load(&rounds_start(b), Dir::Forward))
         .collect();
-    let mut core = Core::new(t, UnFetch::Carried, starts.clone());
+    let mut core = core(t, starts.clone(), dual);
     core.run(LIMIT, |_, _| {}).expect("no invariant fails");
     let mut retired = Vec::new();
     let mut seconds = Vec::new();
@@ -347,7 +351,7 @@ pub fn on_core(blocks: &[Block]) -> OnCore {
     let mut mem = [0u64; 2];
     let mut back = vec![[0u64; 2]; blocks.len()];
     for (stage, ms) in [starts, seconds].into_iter().enumerate() {
-        let r = there_and_back_on(Core::new(t, UnFetch::Carried, ms.clone()), LIMIT)
+        let r = there_and_back_on(super::core(t, ms.clone(), dual), LIMIT)
             .unwrap_or_else(|e| panic!("stage {stage}: {e}"));
         assert_eq!(r.events.passes, r.emu_classes);
         assert_eq!(r.events.mem_accesses, r.emu_mem);
@@ -367,7 +371,8 @@ pub fn on_core(blocks: &[Block]) -> OnCore {
             .map(|f| f.1.program.machine.prog.len())
             .max()
             .unwrap_or(0);
-    let bits = Bits::of(&t, rc.program.machine.regs.len(), &touched, prog);
+    let nregs = rc.program.machine.regs.len();
+    let bits = bits(&t, Bits::of(&t, nregs, &touched, prog), nregs, dual);
     OnCore {
         events: core.events.clone(),
         bits,

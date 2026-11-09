@@ -15,6 +15,7 @@ use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp;
 use recant_mir::ir::Dir;
 use recant_workloads::chacha20::{block_words, initial_state, rounds as golden_rounds};
+use support::chacha::RETIRED;
 use support::chacha::{
     Block, baseline_a, blocks, emitted, emu, finish, finish_end, finish_start, move_bound, rounds,
     rounds_end, rounds_layout, rounds_start,
@@ -148,7 +149,7 @@ fn a_dirty_rounds_variable_is_refused() {
 #[test]
 fn baseline_a_runs_on_the_core_in_lockstep() {
     let (key, counter, nonce, data) = baseline_a();
-    let r = support::chacha::on_core(&blocks(key, counter, nonce, data));
+    let r = support::chacha::on_core(&blocks(key, counter, nonce, data), false);
     assert_eq!(r.out, emitted(key, counter, nonce, data));
     assert_eq!(r.back, r.retired, "each stage back on the core");
     assert!(r.retired.iter().flatten().all(|n| *n > 0));
@@ -174,7 +175,7 @@ fn tier2_chacha20_on_core_against_baseline_a() {
     let _budget = recant_meter::budget!();
     let (key, counter, nonce, data) = baseline_a();
     let bl = blocks(key, counter, nonce, data);
-    let r = support::chacha::on_core(&bl);
+    let r = support::chacha::on_core(&bl, false);
     assert_eq!(r.out, emitted(key, counter, nonce, data));
     assert_eq!(r.back, r.retired);
     let ev = &r.events;
@@ -367,8 +368,6 @@ fn near(x: (f64, f64), want: (f64, f64)) -> bool {
     close(x.0, want.0) && close(x.1, want.1)
 }
 
-/// PISA-T retired per run: all, the lifted rounds', the finish's.
-const RETIRED: (u64, u64, u64) = (35_475, 34_858, 617);
 /// By block: the rounds, the finish.
 const BY_BLOCK: [[u64; 2]; 2] = [[17_429, 318], [17_429, 299]];
 /// Each thread's data-bank words.

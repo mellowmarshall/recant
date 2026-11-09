@@ -247,7 +247,7 @@ fn tier2_crc32_table_on_core_against_baseline_a() {
     let m = module();
     let c = wf::check(&m).expect("checked");
     let p = compiled(&c);
-    let (ev, bits, per_run, _) = on_core(&p, &m, 0..0);
+    let (ev, bits, per_run, _) = on_core(&p, &m, 0..0, false);
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
     let tb = Baseline::crc32_table().expect("Baseline A's crc32_table row");

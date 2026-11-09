@@ -1,7 +1,8 @@
 //! #2 §6's hardware pipeline invariants, as the model checks them at run
 //! time. Each check is named by an [`Invariant`]; a failed check stops the
-//! run with a [`Violation`]. Invariants 9 and 10 are not run-time checks
-//! of this model ([`NOT_CHECKED`] states why).
+//! run with a [`Violation`]. Invariant 10 is not a run-time check of this
+//! model ([`NOT_CHECKED`] states why); 9 is checked on every bundle a core
+//! with dual issue issues (#404, [`crate::bundle`]).
 
 use std::fmt;
 
@@ -40,6 +41,11 @@ pub enum Invariant {
     /// 8. Serializing DIR reversal: DIR flips only on a drained thread, and
     ///    every instruction in flight runs in its thread's DIR.
     DirDrain,
+    /// 9. Bidirectional 2-wide bundle disjointness, W_A ∩ (R_B ∪ W_B) = ∅ ∧
+    ///    W_B ∩ (R_A ∪ W_A) = ∅, over every architectural resource, and the
+    ///    bundle's structural limits [I], on each member's effects as ID
+    ///    made them, computed apart from the pairing ([`crate::bundle::check`]).
+    Bundle,
     /// The MEM stage's retractive sequence (#2 §6, MEM stage): address
     ///    decode, gate-coupled bitline read, uncompute old, write new,
     ///    address un-decode, each a tick inside the MEM cycles; the cell is
@@ -65,25 +71,19 @@ impl Invariant {
             Invariant::ComeFrom => 6,
             Invariant::AdditivePc => 7,
             Invariant::DirDrain => 8,
+            Invariant::Bundle => 9,
             Invariant::MemSequence | Invariant::ReadOnly => 0,
         }
     }
 }
 
 /// The invariants of #2 §6 this model does not check at run time, and why.
-pub const NOT_CHECKED: [(u32, &str); 2] = [
-    (
-        9,
-        "bidirectional 2-wide bundle disjointness: the model issues one instruction per cycle \
-         (one barrel slot), so there is no bundle to check",
-    ),
-    (
-        10,
-        "the honest ledger is an accounting rule, not a pipeline state: the energy ledger \
+pub const NOT_CHECKED: [(u32, &str); 1] = [(
+    10,
+    "the honest ledger is an accounting rule, not a pipeline state: the energy ledger \
          (crate::energy) reports against Baseline A's measured energy and lists what it leaves out \
          (tank, ballast, re-lock, control switches, feedthrough and sparks: no program parks)",
-    ),
-];
+)];
 
 /// A failed invariant check.
 #[derive(Clone, Debug, PartialEq, Eq)]

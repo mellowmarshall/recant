@@ -47,12 +47,37 @@ pub struct Events {
     /// state was released (no thread loaded, or the host took its result
     /// and has not loaded or restarted it: `Core::take`), in cycles.
     pub released_ended: Vec<u64>,
+    /// Bundles issued (dual issue, #404): slots that issued two
+    /// instructions. Issue slots used are `retired − bundles` (traps aside).
+    pub bundles: u64,
+    /// Second words fetched and not issued: the pair failed the rule or a
+    /// limit, the first trapped, or the second trapped in ID (decoded, it
+    /// stops the thread after the first). IMEM reads counted in `fetches`.
+    pub unpaired: u64,
     /// Each context's released run still open at the last cycle counted
     /// (0 if it was not released then), by context.
     pub released_open: Vec<u64>,
 }
 
 impl Events {
+    /// The share of retired instructions issued in a bundle (dual issue);
+    /// 0 when nothing retired.
+    pub fn pairing_rate(&self) -> f64 {
+        match self.retired {
+            0 => 0.0,
+            n => 2.0 * self.bundles as f64 / n as f64,
+        }
+    }
+
+    /// Instructions per issue slot used: 1 with single issue (or nothing
+    /// retired), up to 2.
+    pub fn per_slot(&self) -> f64 {
+        match self.bundles {
+            0 => 1.0,
+            b => self.retired as f64 / (self.retired - b) as f64,
+        }
+    }
+
     /// The datapath passes (every class but Control).
     pub fn data_passes(&self) -> u64 {
         Class::ALL
@@ -91,6 +116,45 @@ pub const IF_LATCH_BITS: u64 = 2 * 32;
 /// copies and two results. [I] (this model's latches)
 pub const STAGE_LATCH_BITS: u64 = 7 * 32;
 
+/// The second lane's register-file ports (dual issue): three read ports
+/// (the second member's operand copies) and two write ports (its two
+/// results). [I] (this model's register file)
+pub const SECOND_LANE_PORTS: u64 = 5;
+
+/// The bundle check's register comparisons: each member's two write
+/// targets against the other's three operands, both ways. [I]
+pub const BUNDLE_COMPARES: u64 = 2 * 2 * 3;
+
+/// The bundle check's per-member class flags: BR write, memory access,
+/// memory write, horizon, input, output. [I]
+pub const BUNDLE_FLAGS: u64 = 2 * 6;
+
+/// The bits the second lane of a dual-issue core of shape `t` holds every
+/// cycle, for programs of `nregs` registers, all [I] (no simulation of any
+/// of them exists; each is priced as held bits, 2LAL clocking every one
+/// every cycle):
+///
+/// - its stage latches, as wide as the first lane's: the second word and
+///   its PC in IF/ID, and each later stage's word, PC, three operand
+///   copies and two results;
+/// - the register file's extra ports ([`SECOND_LANE_PORTS`]), each its
+///   32-bit data latch and its word-line decode of the `nregs − 1` stored
+///   registers;
+/// - the bundle check in ID: [`BUNDLE_COMPARES`] register-index compares,
+///   each its index bits (⌈log2 nregs⌉) and its equal bit, and
+///   [`BUNDLE_FLAGS`] class flags.
+///
+/// The first lane's register ports and ID logic are not in the core figure
+/// (ID and the control logic are left out), so the second lane is priced
+/// more fully than the first: the comparison counts that against dual issue.
+pub fn second_lane_bits(t: &Timing, nregs: usize) -> u64 {
+    let stages = u64::from(t.depth() - 1);
+    let latches = IF_LATCH_BITS + stages * STAGE_LATCH_BITS;
+    let ports = SECOND_LANE_PORTS * (32 + nregs.saturating_sub(1) as u64);
+    let index = u64::from(usize::BITS - nregs.saturating_sub(1).leading_zeros());
+    latches + ports + BUNDLE_COMPARES * (index + 1) + BUNDLE_FLAGS
+}
+
 /// The architectural bits of one thread with `nregs` registers: r1..
 /// (32 bits each, r0 is not stored), their park flags (2 bits), PC, BR and
 /// DIR.
@@ -114,6 +178,9 @@ pub struct Bits {
     /// One copy of the program's IMEM words, in bits: not held (IMEM is
     /// taken as an unclocked ROM), priced apart if it were.
     pub imem: u64,
+    /// The second lane's bits, held every cycle: 0 for single issue
+    /// ([`second_lane_bits`], all [I]).
+    pub lane2: u64,
 }
 
 impl Bits {
@@ -128,12 +195,28 @@ impl Bits {
             contexts: t.threads as u64,
             mem: touched.iter().map(|w| *w as u64 * 32).sum(),
             imem: prog_words as u64 * 32,
+            lane2: 0,
         }
     }
 
+    /// The same bits on a dual-issue core of shape `t` running programs of
+    /// `nregs` registers: with the second lane's ([`second_lane_bits`], [I]).
+    pub fn with_second_lane(self, t: &Timing, nregs: usize) -> Bits {
+        Bits {
+            lane2: second_lane_bits(t, nregs),
+            ..self
+        }
+    }
+
+    /// The EX datapaths: 2 with a second lane.
+    pub fn lanes(&self) -> u64 {
+        1 + u64::from(self.lane2 > 0)
+    }
+
     /// The core's bits held every cycle when every context is held (2LAL
-    /// clocks every held bit each cycle): N contexts and the latches.
+    /// clocks every held bit each cycle): N contexts, the latches and the
+    /// second lane's, if any.
     pub fn core(&self) -> u64 {
-        self.latches + self.contexts * self.context
+        self.latches + self.lane2 + self.contexts * self.context
     }
 }

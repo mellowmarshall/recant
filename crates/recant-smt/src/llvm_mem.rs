@@ -178,7 +178,7 @@ pub fn narrow(f: &crate::llvm_ir::Func, mem: &str) -> Vec<(String, String)> {
 
 impl Memory {
     /// Each run-time load and store of `blocks` given its array's base and
-    /// length.
+    /// length; a written array's at its shadow ([`crate::llvm_store`]).
     pub(crate) fn place(&self, blocks: &mut [Blk]) {
         for i in blocks.iter_mut().flat_map(|b| &mut b.insts) {
             if let Kind::Load {
@@ -197,7 +197,8 @@ impl Memory {
             } = &mut i.kind
             {
                 let a = &self.arrays[*array];
-                (*base, *len) = (a.base + *off, a.bytes / (a.width / 8) - *off);
+                let first = a.shadow.unwrap_or(a.base);
+                (*base, *len) = (first + *off, a.bytes / (a.width / 8) - *off);
             }
         }
     }

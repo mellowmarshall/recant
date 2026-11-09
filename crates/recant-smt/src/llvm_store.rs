@@ -18,7 +18,10 @@
 //! **What they mean.** The function's own memory `M`, an SMT array of
 //! words ([`Mem`]). At the entry, `M` is the data memory with each word of
 //! each written array replaced by its parameter, zero-extended, at the
-//! array's layout address ([`initial`]). A run-time store is `M := store M
+//! address of its word in the array's shadow ([`initial`]): `M` is the
+//! function's own model, so any one-to-one placement reads the same, and
+//! the shadow's is the one the lifted program's runs use, so the solver
+//! meets the same terms on both sides. A run-time store is `M := store M
 //! (base + zext idx) (zext val)` ([`store`]); a run-time load of a written
 //! array reads the low `N` bits of `select M (base + zext idx)` ([`load`]);
 //! where edges join, `M` is the `ite` over the edges in ([`join`]); a
@@ -113,10 +116,16 @@ pub(crate) fn initial(m: &Memory, env: &HashMap<String, V>) -> Result<Mem, Strin
         let a = &m.arrays[w.array];
         let name = format!("{}@{}", a.name, w.index * (a.width / 8));
         let p = operand(env, &Arg::Local(name), a.width)?;
-        let addr = lit(32, u64::from(m.address(w)));
+        let addr = lit(32, u64::from(shadowed(m, w)));
         term = app("store", &[&term, &addr, &zext(32 - a.width, &p.bits)]);
     }
     Ok(value(&term, "false", 0))
+}
+
+/// The address of word `w` of a written array in the function's own
+/// memory: its word of the array's shadow.
+fn shadowed(m: &Memory, w: &crate::llvm_mem::Word) -> u32 {
+    m.arrays[w.array].shadow.unwrap_or(m.arrays[w.array].base) + w.index
 }
 
 /// The address `base + zext(x)` of an index `x` of width `from`.
@@ -178,7 +187,7 @@ pub(crate) fn results(f: &Func, xs: Vec<V>, m: &Mem) -> Vec<V> {
         match a.shadow {
             Some(_) => {
                 let at = value(&lit(32, 0), "false", 32);
-                out.push(load(m, mem.address(w), &at, 32, a.width));
+                out.push(load(m, shadowed(mem, w), &at, 32, a.width));
             }
             None => out.extend(fixed.next()),
         }

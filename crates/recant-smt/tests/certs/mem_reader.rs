@@ -105,14 +105,16 @@ fn near_misses_of_the_memory_rules_are_refused() {
         )),
         "an `i32` access at byte 8 of `%b` (8 bytes)",
     );
-    // a store at a run-time index (#361: a load at one is read, its bound
-    // claimed by the lift certificate)
-    refused(
+    // a store at a run-time index is read (#387, `llvm_store`), its bound
+    // claimed by the lift certificate, never assumed
+    let f = llvm_ir::read(
         &arrays(
             "start:\n  %i = zext i32 %y to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %a, i64 %i\n  store i32 %y, ptr %p, align 4\n  ret void\n",
         ),
-        "a store at a run-time index",
-    );
+        "f",
+    )
+    .expect("reads");
+    assert_eq!(f.memory.expect("arrays").arrays[0].shadow, Some(4));
     // a widening to `i64` that no `getelementptr` reads is outside the
     // subset
     refused(

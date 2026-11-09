@@ -11,6 +11,8 @@ pub mod suite;
 pub mod suite_vectors;
 #[path = "../../../recant-lift/tests/support/tables_ir.rs"]
 pub mod tables_ir;
+#[path = "../../../recant-lift/tests/support/stores_ir.rs"]
+pub mod stores_ir;
 
 use recant_lift::Lifted;
 use recant_mir::ir::Module;

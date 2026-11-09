@@ -81,6 +81,12 @@ macro_rules! lift_sim_claim {
 /// checked alone ([`crate::cert`]'s `each_check`).
 pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> {
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
+    if f.memory.as_ref().is_some_and(|m| m.written()) {
+        // no memory relation at a cut yet (#387)
+        return Err(refused(
+            "a store at a run-time index: no memory relation at a cut yet (#387)".into(),
+        ));
+    }
     // the loops the lifter states it unrolled, unrolled by the checker
     let unrolled = crate::llvm_unroll::by(f, &l.unrolled).map_err(refused)?;
     let f = &unrolled;

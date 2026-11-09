@@ -154,9 +154,10 @@
 //! the paths that go that way: `arm_heavy` is its true worst case, `2 ·
 //! (2^32 − 1)` (`b` is never touched, and with `b != 0` the chain has one
 //! activation). A variable written and undone in one block is touched
-//! (arm_written.rc: the inner activation sees the other word). A tree (a path of one activation with two
-//! self calls) stays refused ([`Refused::Tree`]): the rule's facts (a
-//! counter, a guard, the plan's paths) let every activation take that
+//! (arm_written.rc: the inner activation sees the other word). A tree (a
+//! path of one activation with two self calls) stays refused
+//! ([`Refused::Tree`]): the rule's facts (a counter, a guard, the plan's
+//! paths) let every activation take that
 //! path, and from `k = 2^32 − 1` the guard stops the nesting only at
 //! depth 2^32 − 1, so a bound from them is 2^(2^32) − 1 activations, each
 //! at least one `control`: past 2^64 − 1 (rec_twice.rc makes 2^(j + 1) −

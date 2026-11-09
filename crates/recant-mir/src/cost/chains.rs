@@ -15,7 +15,8 @@ use super::recur;
 use crate::ir::{Dir, Label, Link, Proc};
 
 /// The most frozen forks whose ways are taken apart (2^FROZEN plans); a
-/// frozen fork past them goes either way in each plan.
+/// frozen fork past them goes either way in each plan, which is sound (an
+/// uncut fork only adds paths). No program here has more than 6.
 const FROZEN: usize = 6;
 
 /// The store variables (slots) of `p` that no statement touches, with
@@ -25,6 +26,9 @@ const FROZEN: usize = 6;
 /// or passes another value in its slot), and each tail passes it in its
 /// own slot. Then by induction over the run's statements every block of
 /// every activation sees the word the outermost activation started with.
+/// The tail check (`j == len`) is defensive: the lowering passes each slot
+/// in its own place, so no source program reaches it (#430's review); it
+/// guards hand-written R-MIR, which `wf::check` lets pass a slot elsewhere.
 pub(crate) fn untouched(p: &Proc, writes: &[Vec<bool>]) -> Vec<bool> {
     let n = p.blocks.first().map_or(0, |b| b.head.values().len());
     let mut out = vec![true; n];
@@ -118,6 +122,11 @@ impl Chains {
                     .enumerate()
                     .map(|(i, (b, l))| (*b, l[(way >> i) & 1]))
                     .collect();
+                // A cut only removes edges, and each structured loop keeps
+                // the bound of its entry guard, so no source program's cut
+                // fails (#430's review). Should one fail (a loop that only
+                // an exit rule bounds, with that exit cut), that way takes
+                // the full plan: its paths are a superset, so still a bound.
                 Plan::cut(p, dir, writes, &keep).ok()
             })
             .collect();

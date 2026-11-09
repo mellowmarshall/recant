@@ -8,10 +8,11 @@
 //! the last path (`H`'s or `H_avoid`'s), in the direction whose worst
 //! case is larger. So each figure is the statement's events in that run:
 //! its passes on the outer path times `A − 1`, plus its passes on the
-//! last one's (a self call's own `control`, its callee left out). A statement in a loop on a path passes as the loop's
-//! run counts it: `n − 1` times its heaviest round's path, once its last
-//! pass's. So the figures of the statements on the two paths add up to
-//! the worst case; a statement off both keeps one pass's events, as in a
+//! last one's (a self call's own `control`, its callee left out). A
+//! statement in a loop on a path passes as the loop's run counts it:
+//! `n − 1` times its heaviest round's path, once its last pass's. So
+//! the figures of the statements on the two paths add up to the worst
+//! case; a statement off both keeps one pass's events, as in a
 //! procedure with no self call, and is not in that sum. A budget is
 //! refused exactly when the worst case is over it.
 

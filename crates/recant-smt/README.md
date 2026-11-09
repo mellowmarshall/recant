@@ -2785,3 +2785,104 @@ peak; here 167, 5:15 and 2.28 GB.
 **Left:** the backward form runs every word by the encoding (its own
 effects and lemmas would need a backward argument from a related machine,
 not R-STEP); a program of words alone has no backward form.
+
+
+## The backward form's own effects and lemmas, words alone, long calls (#427)
+
+Slice 12 of #315.
+
+- **The argument, from a related machine** (`sim_undo`). A backward
+  segment of `backend-sim backward` starts from a machine related to the
+  R-MIR state at a body end, not one a forward run reached. R-STEP does
+  not need such a run. At an end `E` (a span's, a branch pair path's, a
+  call code stretch's, a call transfer's, a link `EXCH`'s), the hook makes
+  the start `S` from `E` alone, as `backend-back-sim` does, under a guard
+  `G` on `E`: BR 0, the temporaries and the other frame words 0 and the
+  other flags live, no home register the code names parked (but a flag
+  instance's own), an undone park's or wake's flag, a zero `PARKZ`/`WAKEZ`
+  word, a guarded address below `msize` (a span); the condition register
+  as the path's case (a path); the link literal and the live flag (a
+  stretch, a transfer). Under `G`, `S` meets the lemma's premise and the
+  lemma takes `S` to `E`, every step running and none a horizon; so by
+  R-STEP (`fwd_then_bwd`), the backward run from `E` reaches `S`. The
+  direction is from `S` forward to `E`, so it holds of any `E`.
+- **Where `G` is false, the words run** (`Replaced::Words`, a new hook
+  outcome: the step runs by the encoding under that case alone). R-STEP
+  covers runs, not stops, so it does not say where the backward run from
+  `E` stops. `backend-back-sim` makes that case `NOWHERE` (a forward run
+  cannot reach it); a related machine can (a parked variable, an address
+  past `msize`). A path end whose cases do not cover every machine has
+  the rest run by the encoding too. Two one-word outcomes need no R-STEP:
+  a `burn`'s `THorizon` at its `BURN w` (law `horizon_bwd`) and a link
+  `EXCH`'s `TMem` (the encoding's own stop of that word).
+- **The forms.** `sim_backend::backend_backward` now needs the structural
+  check and carries the lemmas `backend-sim` carries; #418's form, every
+  word by the encoding, is `backend_backward_words` (the audit's
+  cross-check, and the form a near miss that the structural check refuses
+  is refuted by). Both take a program of words alone too (every flag
+  live, no memory). There, a procedure's `begin` block with no code makes
+  the inverse's end block start at the code's start (`called_loop.rc`'s
+  `count`): its segment is empty, and the hook cuts a fresh backward
+  path there. #418 refused words alone because of it.
+- **Counted** (`sim_backend::backward_fallbacks`, `Fallbacks::taken`,
+  `Fallbacks::guarded`; test
+  `every_end_of_the_backward_form_is_undone_as_its_effect_or_lemma`, over
+  every example, the 13 memory programs and `nested`). Before, every end
+  reached ran its words. Now none runs its words alone: words alone 259
+  ends taken from every machine and 20 under a guard; with memory 66 and
+  93 (every span of a memory program is guarded: its variables' flags are
+  free at a body end). Pinned.
+- **Cost.** The 13 memory backward forms (Z3 rlimit, one empty cache):
+  `array_reverse.rc msize 4` 225,906 → 11,590, `call_memory.rc msize 3`
+  166,358 → 65,433, `parked_bounds.rc msize 4` 101,328 → 68,916; the
+  small ones move by a few hundred (`array_reverse.rc msize 0` 2,153 →
+  5,505). The query bytes grow (about 1.2 times): a guarded span keeps its
+  words under `not G`. The 15 examples of words alone prove (largest
+  query 33 KB).
+- **Long calls through the backward form.** `long_calls`' program (words
+  alone, two procedures of 20,000 statements, 3 long calls) proves it:
+  10 MB of query, 244,280 rlimit, 1.5 s. The same program with park flags
+  (`long_calls_with_flags`: `p` parks and wakes `y`) proves the words form
+  (33 MB, 1,922,900 rlimit, 3.8 s, 0.6 GB peak). Its form with effects
+  makes 61 MB (each of its 40,000 spans is guarded, and its words stay
+  under `not G`), and Z3 runs out of its 1 GB on it, so
+  `backend_backward` refuses a query past `BACKWARD_MAX_BYTES` (40 MB) by
+  name. Measured on that program at 500, 2,000 and 5,000 statements a
+  procedure: the form with effects spends 69,522, 275,737 and 683,737
+  rlimit (1.5, 5.9 and 14.8 MB); the words form 50,651, 195,697 and
+  482,651 (0.8, 3.3 and 8.2 MB). So on a long straight line with free
+  flags, the words form is the cheaper one.
+
+**Checked** (tests/certs/backend_backward_sim.rs, backend_far_sim.rs,
+long_calls.rs): every memory program, `nested` and every example of
+words alone prove the form; the far entry and far jump prove both
+backward forms with `msize` 0 and 1; `long_calls` proves it. Near misses,
+each refuted:
+
+- `park b; a += b + c` with its last word, `XORI r2, 0` (b's operand
+  check backward), moved to the front: forward nothing changes, so
+  `backend-sim` and `backend-back-sim` prove it, and the structural check
+  passes it; backward from a body end with b parked, the run undoes `ADD
+  r1, r3` and stops at `ADD r1, r2` with a changed, where the inverse
+  stops with a as it was. Both backward forms refute it.
+- #418's two near misses (`array_reverse.rc` without its last backward
+  stub; double fault (b) in a loop without `BURN w`): the structural
+  check refuses them for the form with effects, and the words form
+  refutes them.
+
+Mutants, each alone (tests/certs/backend_backward_sim.rs): the words
+under `not G` made a `TPark` stop with `E` (the near miss, the double
+fault and the memory proofs); `NOWHERE` kept (the count, the build, every
+memory proof); no words for an uncovered path end (the memory and words
+alone proofs); no cut at the code's start for a fresh path (the words
+alone proofs); no byte budget (the long calls test); the cover check
+always false, no transfer taken, no span undone (the count test). One
+survives: the words case run under the path's whole guard, not `not G`
+and the guard. It runs a real run twice under `G` (the encoding and the
+effect give the same machine), so the claim is the same and only the
+bytes grow.
+
+**Left:** the backward form's `main` `HALT` and return `SWAPBR` (not
+run, #418); the backward stops by lemma (a backward stop lemma per
+instance would remove the words under `not G`, so a long memory program
+would cost less than its words form).

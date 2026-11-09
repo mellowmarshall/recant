@@ -3,7 +3,8 @@
 //! (ID, the register file's ports, the control logic) priced [I].
 
 use recant_core_model::energy::{Baseline, Prices};
-use recant_core_model::report::{RESTATED, RESTATED_HEAD, Workload, restated_cells};
+use recant_core_model::front::READ_SE;
+use recant_core_model::report::{RESTATED, RESTATED_HEAD, Workload, markdown, restated_cells};
 
 /// At one pick and η, by [`RESTATED`]'s columns, each low then high: M
 /// as run (clocked, all N), idle stopped and with a full barrel, restated;
@@ -39,6 +40,23 @@ fn f(x: (f64, f64)) -> String {
 /// sensitivities that reverse it, each restated win, and the range of the
 /// factor restated over current by configuration.
 pub fn check(w: &Workload, b: &Baseline, prices: &[Prices], want: &[Restated], wins: Wins) {
+    // the report's paragraph states the counts the ledger prices, each in
+    // its place, and the table's head stands right before its rows (#415)
+    let (text, fr) = (markdown(w, b, prices), w.bits.front);
+    for says in [
+        format!("ID ({} logic stages (SE) per cycle", fr.id),
+        format!(
+            "ports ({} SE per cycle, of them {} the barrel's thread select, and {} SE per operand read",
+            fr.ports, fr.rows, READ_SE
+        ),
+        format!(
+            "control logic ({} SE of re-decodes and {} held bits)",
+            fr.redecode, fr.bits
+        ),
+        format!(":\n\n{RESTATED_HEAD}| "),
+    ] {
+        assert!(text.contains(&says), "the restated paragraph: {says:?}");
+    }
     let tag = format!("{} against {:.3} nJ", w.name, b.energy * 1e9);
     println!("restated table: {tag}\n| pick {}", &RESTATED_HEAD[2..]);
     let mut got = Vec::new();

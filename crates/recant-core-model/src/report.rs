@@ -408,7 +408,6 @@ fn restated(w: &Workload, b: &Baseline, p: &Prices) -> String {
          their decoders only); idle stopped with the per-context share stopped with its contexts; and the 4 \
          further read stages per stored bit (9 with dual issue) as gate load on the ring nodes, the upper side \
          (the hold's one sense stage per stored bit, an overcount the other way, is not taken off):\n\n{}",
-        RESTATED_HEAD,
         f.id,
         f.ports,
         f.rows,
@@ -422,6 +421,7 @@ fn restated(w: &Workload, b: &Baseline, p: &Prices) -> String {
                 f.lane2_bits, w.bits.lane2_proxy
             ),
         },
+        RESTATED_HEAD,
     );
     for &eta in p.etas() {
         s += &format!("| {eta} | {}\n", restated_cells(w, b, p, eta));

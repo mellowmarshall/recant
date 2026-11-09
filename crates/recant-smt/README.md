@@ -2543,6 +2543,7 @@ Slice 10 of #315.
   - each stop's guard listed the negation of every earlier one;
   - backward, one path starts at each stop, and `pisa::MAX_PATHS`
     counted the starts not yet reached, so the run was refused.
+
   Now a body statement's stop is a stop in its own code alone (`[start,
   end)` of its span: the stop discipline puts every stop of a statement,
   its trap stubs included, there; a statement with no span keeps every

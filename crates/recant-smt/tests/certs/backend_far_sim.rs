@@ -26,7 +26,9 @@ use recant_mir::ir::Module;
 use recant_mir::wf::{self, Checked};
 use recant_smt::backend_cert::{backend as whole, backend_backward};
 use recant_smt::cert::Outcome;
-use recant_smt::sim_backend::{backend, backend_back, backend_words};
+use recant_smt::sim_backend::{
+    backend, backend_back, backend_backward as sim_backward, backend_words,
+};
 
 /// `if a == 0 then b += 1 else c += 1 (n times) fi b == 1`.
 fn long_arm(n: usize) -> Module {
@@ -48,32 +50,36 @@ fn far(c: &Checked, msize: u32, far: &str, near: &str) -> Compiled {
     p
 }
 
-/// The bytes of both simulation queries of `c` compiled with `msize` 1.
-fn sizes(c: &Checked) -> (usize, usize) {
+/// The bytes of the simulation queries of `c` compiled with `msize` 1:
+/// `backend-sim`, `backend-back-sim` and the backward form (#418).
+fn sizes(c: &Checked) -> (usize, usize, usize) {
     let p = compile_mem(c, 1).expect("compiles");
     let f = backend(c, &p, "arm").expect("built").query.len();
     let b = backend_back(c, &p, "arm").expect("built").query.len();
-    (f, b)
+    let r = sim_backward(c, &p, "arm").expect("built").query.len();
+    (f, b, r)
 }
 
-/// Both simulation queries of a memory program grow as its arm: twice the
+/// The simulation queries of a memory program grow as its arm: twice the
 /// statements, at most 2.5 times the bytes (main: 3.96 times forward, and
 /// no backward query past 256 stops). Light: about 0.05 s.
 #[test]
 fn a_long_arm_s_simulation_queries_grow_as_the_arm() {
     let (m1, m2) = (long_arm(150), long_arm(300));
-    let (f1, b1) = sizes(&wf::check(&m1).expect("checked"));
-    let (f2, b2) = sizes(&wf::check(&m2).expect("checked"));
+    let (f1, b1, r1) = sizes(&wf::check(&m1).expect("checked"));
+    let (f2, b2, r2) = sizes(&wf::check(&m2).expect("checked"));
     let grows = |a: usize, b: usize| b as f64 / a as f64;
     assert!(grows(f1, f2) < 2.5, "forward {f1} -> {f2}");
     assert!(grows(b1, b2) < 2.5, "backward {b1} -> {b2}");
+    assert!(grows(r1, r2) < 2.5, "the backward form {r1} -> {r2}");
     // past 256 stops the backward query is built
     assert!(b2 > 0);
 }
 
 /// A far entry and a far jump, with memory and park flags (`msize` 1) and
 /// of words alone (`msize` 0), prove both simulation forms; with `msize`
-/// 1, the whole-run `backend` forward and backward too. The then arm's
+/// 1, the backward form (#418) and the whole-run `backend` forward and
+/// backward too. The then arm's
 /// `ADDI r2, 1` made `ADDI r2, 2` (b is 2 at the join) is refuted by the
 /// simulation's words.
 #[test]
@@ -93,7 +99,12 @@ fn far_forms_run_through_the_simulation_forms() {
                 assert_eq!(outcome(&cert), Outcome::Proved, "{}", cert.name);
             }
             if msize == 1 {
-                for cert in [whole(c, &p, &what), backend_backward(c, &p, &what)] {
+                let all = [
+                    whole(c, &p, &what),
+                    backend_backward(c, &p, &what),
+                    sim_backward(c, &p, &what),
+                ];
+                for cert in all {
                     let cert = cert.expect("built");
                     assert_eq!(outcome(&cert), Outcome::Proved, "{}", cert.name);
                 }

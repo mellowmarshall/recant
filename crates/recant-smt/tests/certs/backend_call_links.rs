@@ -29,7 +29,7 @@ use recant_smt::cert::Certificate;
 use recant_smt::sim_backend::fallbacks;
 
 /// Every example compiled (words alone), and every memory program.
-fn programs() -> Vec<(String, Module, Compiled)> {
+pub fn programs() -> Vec<(String, Module, Compiled)> {
     let mut out = Vec::new();
     for ex in examples() {
         let c = wf::check(&ex.module).expect("checked");

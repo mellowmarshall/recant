@@ -13,6 +13,12 @@
 //! return `SWAPBR` jumps back to the site. Or the callee stops: on a false
 //! assertion when the R-MIR call stops with `SAssert`, on a full stack, or
 //! (when the R-MIR call runs out of fuel) anyhow.
+//!
+//! The site's and the entry's `SWAPBR`s, and the return's, run as the
+//! call's transfer lemma says ([`crate::sim_transfer`]). In the backward
+//! form ([`crate::sim_inverse`]) the hook runs backward: a path enters a
+//! callee at its return `SWAPBR` and goes on after its entry `SWAPBR`, by
+//! the callee's backward claim.
 
 use crate::backend_struct::Span;
 use crate::machine::Code;
@@ -42,6 +48,8 @@ pub(crate) struct Callee {
     pub(crate) back: u32,
     /// The index of its return `SWAPBR`.
     pub(crate) exit: u32,
+    /// The index after its entry `SWAPBR`, where its certificate starts.
+    pub(crate) begin: u32,
 }
 
 /// An R-MIR call of the block, in order: the code it calls, its words,
@@ -69,9 +77,14 @@ pub(crate) enum Note {
 
 /// The hook of one segment.
 pub(crate) struct Segment<'a> {
+    /// The direction of the run: backward in the backward form
+    /// ([`crate::sim_inverse`]), where a path's place is its PC, past the
+    /// index it undoes next, and a call is entered at its callee's exit.
+    pub(crate) dir: Dir,
     /// The indices where a path stops (outside calls).
     pub(crate) cuts: &'a BTreeSet<u32>,
-    /// Each code by the index after its entry `SWAPBR`.
+    /// Each code by the index where a call enters it: after its entry
+    /// `SWAPBR` (backward: its return `SWAPBR`).
     pub(crate) callees: &'a BTreeMap<u32, Callee>,
     /// The block's call sites (their `SWAPBR`), in order.
     pub(crate) sites: Vec<u32>,
@@ -103,6 +116,9 @@ pub(crate) struct Segment<'a> {
     /// The call code's stretches, run as their lemmas say
     /// ([`crate::sim_links`]; empty: every word runs).
     pub(crate) links: &'a crate::sim_links::Links,
+    /// The call code's transfers, run as their lemmas say
+    /// ([`crate::sim_transfer`]; empty: every word runs).
+    pub(crate) transfers: &'a crate::sim_transfer::Transfers,
     /// The updates its spans defined, so that the backward run of the
     /// segment ([`crate::sim_back`]) folds them back.
     pub(crate) known: Known,
@@ -114,6 +130,12 @@ pub(crate) struct Segment<'a> {
     /// The stretch starts reached, BR 0, whose stretch did not run as
     /// its lemma says: its words ran (#396).
     pub(crate) links_run: usize,
+    /// The transfer starts reached, BR 0, whose transfer did not run as
+    /// its lemma says: its words ran (#418).
+    pub(crate) transfers_run: usize,
+    /// The link `EXCH`s reached, BR 0, not run as their lemma says: their
+    /// words ran (#418).
+    pub(crate) exchs_run: usize,
 }
 
 /// What a [`Segment`] hook made of the calls it replaced.
@@ -150,9 +172,18 @@ pub(crate) struct Summary {
 
 impl Hook for Segment<'_> {
     fn at(&mut self, w: &mut Words, guard: &str, m: &Mach, fresh: bool) -> Result<At, PisaError> {
+        // backward, `m` is at the next index to undo: the path's own PC is
+        // past it
+        let pc = match self.dir {
+            Dir::Forward => m.pc,
+            Dir::Backward => m.pc.wrapping_add(if m.br == 0 { 1 } else { m.br }),
+        };
         if m.calls.is_empty() {
-            if !fresh && self.cuts.contains(&m.pc) {
+            if !fresh && self.cuts.contains(&pc) {
                 return Ok(At::Cut);
+            }
+            if let Some(r) = self.transfer(m) {
+                return Ok(At::Replace(r));
             }
             if let Some(j) = self.jumps.get(&m.pc) {
                 match jumped(m, j) {
@@ -195,10 +226,13 @@ impl Hook for Segment<'_> {
                 None => At::Step,
             });
         }
-        if fresh {
+        if fresh || (self.dir == Dir::Backward && m.br != 0) {
             return Ok(At::Step);
         }
-        match self.callees.get(&m.pc) {
+        if let Some(r) = self.transfer(m) {
+            return Ok(At::Replace(r));
+        }
+        match self.callees.get(&pc) {
             Some(c) => self.summary(w, guard, m, *c),
             None => Ok(At::Step),
         }
@@ -206,6 +240,29 @@ impl Hook for Segment<'_> {
 }
 
 impl Segment<'_> {
+    /// Forward, a call's transfer or `main`'s `HALT` at `m` as its lemma
+    /// says ([`crate::sim_transfer`]); its words run where it does not
+    /// (counted), and a link `EXCH` reached is counted.
+    fn transfer(&mut self, m: &Mach) -> Option<Vec<(Cond, Replaced)>> {
+        use crate::sim_transfer::Taken;
+        if self.dir == Dir::Backward {
+            return None;
+        }
+        match self.transfers.exch(m, false, self.mem) {
+            Taken::Ran(r) => return Some(r),
+            Taken::Words => self.exchs_run += 1,
+            Taken::No => {}
+        }
+        match self.transfers.ran(m) {
+            Taken::Ran(r) => Some(r),
+            Taken::Words => {
+                self.transfers_run += 1;
+                None
+            }
+            Taken::No => None,
+        }
+    }
+
     fn note(&mut self, n: Note) -> Replaced {
         let made = &mut self.made;
         made.notes.push(n);
@@ -234,10 +291,13 @@ impl Segment<'_> {
             .ok_or_else(|| refuse(format!("call site {j} has no R-MIR call")))?;
         let (sp, lk) = (stack().bits(), link().bits());
         let zero = lit(32, 0);
-        let mut pre = vec![
-            bool_term(call.target == callee.target),
-            bool_term(m.br == 0),
-        ];
+        // backward, the R-MIR call of the inverse runs the code of the
+        // other direction (`call p` undone is `uncall p`)
+        let target = match (self.dir, callee.target) {
+            (Dir::Backward, Target::Proc(i, d)) => Target::Proc(i, d.flip()),
+            (_, t) => t,
+        };
+        let mut pre = vec![bool_term(call.target == target), bool_term(m.br == 0)];
         let at_home = |h: &Home| match h {
             Home::Reg(r) => m.reg(r.bits()),
             Home::Word(a) => m.word(*a),
@@ -285,8 +345,13 @@ impl Segment<'_> {
             }
         }
         self.made.obligations.push(app("=>", &[guard, &and(&pre)]));
-        // the callee's exit relation
-        let mut out = Mach::new(callee.exit, vec![Val::C(0); 32]);
+        // the callee's exit relation (backward: its entry relation, at its
+        // begin, the R-MIR call of the inverse's end words in the homes)
+        let to = match self.dir {
+            Dir::Forward => callee.exit,
+            Dir::Backward => callee.begin,
+        };
+        let mut out = Mach::new(to, vec![Val::C(0); 32]);
         out.calls.clone_from(&m.calls);
         out.stack = post_stack;
         out.regs[sp as usize] = Val::C(k);

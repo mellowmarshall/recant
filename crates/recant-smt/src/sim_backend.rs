@@ -45,10 +45,11 @@ use crate::sim_call::{Callee, Cut, Made, Segment};
 use crate::sim_jumps::{Jumps, Landings};
 use crate::sim_links::Links;
 use crate::sim_relation::{Frame, Relation};
+use crate::sim_transfer::Transfers;
 use crate::smtlib::{Script, Sort, and, app, lit, not, or};
 use recant_backend::Compiled;
 use recant_backend::regs::{DATA_WORDS, link, stack};
-use recant_mir::ir::{Dir, Instr, Link};
+use recant_mir::ir::Link;
 use recant_mir::wf::Checked;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -70,7 +71,7 @@ macro_rules! backend_back_sim_claim {
 /// park flags ([`crate::sim_state`]).
 macro_rules! backend_sim_memory_claim {
     () => {
-        "As backend-sim, with the program's memory and park flags: each block start holds a free flag per variable in its home register (a variable in the frame live; every other flag live) and a free program memory of msize words, on both sides, and a cut reached holds the R-MIR run's flags and memory too. Where the R-MIR block stops with a core stop, the PISA-T run stops at the trap that stands for it (SMem a TMem on a trap stub's EXCH, SParked TPark, SNull TNull, SAssert a TCome on the condition register's CBNZ) with the state before the stopping statement: each variable's word and flag in its register, a variable in the frame its word (where the statement swaps it out, its frame word, or that word 0 and the word in a pool register), and the program's memory. Each segment's premise is that its R-MIR run can reach a cut or the code's end without a stop, unless it must stop. A call site gives the callee the call's flags and memory, and the callee's exit puts its end flags and memory; a callee may stop with any core stop. Each statement's code runs as its effect, its stops included (the structural check's stop discipline, the word rules' lemmas with park flags and the memory rules' lemmas), forward and backward (backward, where the terms at a span's end do not show that it meets the span's conditions, a merged path's word in the condition register or a temporary, the span is undone under the Bool that it does, and the path arrives nowhere, which the claim does not allow, where it does not). Each branch pair's path runs as its flow lemma with park flags says, where its condition register's flag is live (the lemma: from a free flag on every register, the condition register's live, the path ends as stated with every register, flag and data word unchanged); each straight-line stretch of the call code (a call's ADDI r31s, an exit's ADDI r31 and NEG r31, a saving entry's and exit's ADDI r30, main's stack start and end) runs as its lemma with park flags says, where its register's flag is live; every other word (the call code's SWAPBRs and link EXCHs) runs by the encoding. A statement's stop is a stop in its own code. No run reaches an access or a jump the encoding does not model."
+        "As backend-sim, with the program's memory and park flags: each block start holds a free flag per variable in its home register (a variable in the frame live; every other flag live) and a free program memory of msize words, on both sides, and a cut reached holds the R-MIR run's flags and memory too. Where the R-MIR block stops with a core stop, the PISA-T run stops at the trap that stands for it (SMem a TMem on a trap stub's EXCH, SParked TPark, SNull TNull, SAssert a TCome on the condition register's CBNZ) with the state before the stopping statement: each variable's word and flag in its register, a variable in the frame its word (where the statement swaps it out, its frame word, or that word 0 and the word in a pool register), and the program's memory. Each segment's premise is that its R-MIR run can reach a cut or the code's end without a stop, unless it must stop. A call site gives the callee the call's flags and memory, and the callee's exit puts its end flags and memory; a callee may stop with any core stop. Each statement's code runs as its effect, its stops included (the structural check's stop discipline, the word rules' lemmas with park flags and the memory rules' lemmas), forward and backward (backward, where the terms at a span's end do not show that it meets the span's conditions, a merged path's word in the condition register or a temporary, the span is undone under the Bool that it does, and the path arrives nowhere, which the claim does not allow, where it does not). Each branch pair's path runs as its flow lemma with park flags says, where its condition register's flag is live (the lemma: from a free flag on every register, the condition register's live, the path ends as stated with every register, flag and data word unchanged); each straight-line stretch of the call code (a call's ADDI r31s, an exit's ADDI r31 and NEG r31, a saving entry's and exit's ADDI r30, main's stack start and end) runs as its lemma with park flags says, where its register's flag is live; each call's SWAPBRs into its callee and back, each saving entry's and exit's link EXCH (or its TMem stop on a full stack) and main's HALT run as their lemmas with park flags say, where r31's (and for an EXCH r30's) flag is live. A statement's stop is a stop in its own code. No run reaches an access or a jump the encoding does not model."
     };
 }
 
@@ -79,6 +80,14 @@ macro_rules! backend_sim_memory_claim {
 macro_rules! backend_back_sim_memory_claim {
     () => {
         "As backend-back-sim, with the program's memory and park flags (as backend-sim states them for such a program): the PISA-T run backward from wherever b's forward segment ends reaches b's start again with exactly its machine, flags and memory included, or stops with THorizon (a backward step onto a burn statement's own BURN, here or in a callee that may burn)."
+    };
+}
+
+/// The claim of [`backend_backward`] (a program that uses the data memory
+/// or park flags).
+macro_rules! backend_sim_backward_claim {
+    () => {
+        "For every code of the program and every block b of the R-MIR of its inverse (the code's block b' that b mirrors): from the machine at b''s body end holding b's entry words in the variables' homes, their flags in the home registers, a free program memory of msize words (BR 0, r30, r31 and the stack as the code keeps them, every other register and data word 0, every other flag live), the PISA-T run backward reaches the body end of the block the R-MIR run of the inverse goes to, related to its words, flags and memory, or the code's start (main: past index 0, clean; a procedure: after its entry SWAPBR with r30 back, the stack 0 and (c - e) - X in r31 for the X it had at its return SWAPBR); where the inverse's run stops with a core stop, it stops at the trap that stands for it backward (SAssert a TCome on a BNZ on the condition register, SMem a TMem on a trap stub's EXCH, SParked TPark, SNull TNull, SHorizon THorizon) with the state before the inverse's stopping statement (as backend-sim states it), a body statement's stop in its own code; or it fills the stack. The inverse's begin block starts at the code's end: main's HALT, clean, or a procedure's return SWAPBR with any X in r31 and any stack base at least the frame in r30. A backward call enters the callee at its return SWAPBR: there it meets the callee's start relation for the R-MIR call of the inverse (uncall for call) and goes on after the callee's entry SWAPBR with that call's end words, flags and memory. Every word runs by the encoding. As backend-sim, this is partial correctness."
     };
 }
 
@@ -92,7 +101,8 @@ macro_rules! backend_back_sim_memory_claim {
 /// For a program that uses the data memory or park flags:
 #[doc = backend_sim_memory_claim!()]
 /// The certificate's lemmas are the rule and flow lemmas the check relies
-/// on.
+/// on, and the call code's transfer, link `EXCH` and `HALT` lemmas
+/// ([`crate::backend_transfer`]).
 pub fn backend(c: &Checked, p: &Compiled, name: &str) -> Result<Certificate, BackendError> {
     checked(c, p, name, Mode::Forward)
 }
@@ -123,6 +133,23 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
     for i in &r.memory {
         cert.lemmas.push(lemma(crate::backend_rules_mem::lemma(i))?);
     }
+    // the call code's transfers and `main`'s `HALT` (#418), on the
+    // program's own words
+    let prog = &p.program.machine.prog;
+    let flags = p.uses_memory().then_some(true);
+    for t in crate::backend_transfer::transfers(&r.flow_placed).map_err(BackendError::Mismatch)? {
+        cert.lemmas
+            .push(lemma(crate::backend_transfer::lemma(prog, &t, flags))?);
+    }
+    let halt = Relation::of(c.module(), p)?.codes[0].exit;
+    let halts = crate::backend_transfer::halt_lemma(prog, halt, p.uses_memory());
+    cert.lemmas.push(lemma(halts)?);
+    let t = crate::sim_transfer::transfers(&r.flow_placed, halt).map_err(BackendError::Mismatch)?;
+    let mem = (p.program.machine.mem.len(), p.layout.stack_start());
+    for x in &t.exchs {
+        let l = crate::backend_transfer::exch_lemma(prog, *x, mem, flags);
+        cert.lemmas.push(lemma(l)?);
+    }
     // with memory or flags, each branch pair's lemma with park flags,
     // which states its lemma too (#386); a call's link stretches have
     // their own lemma (`backend_link::link_lemma`, #396)
@@ -150,19 +177,16 @@ fn spanned(
         Ok(r) => r,
         Err(e) => return Err(BackendError::Mismatch(format!("structural check: {e}"))),
     };
+    let rel = Relation::of(c.module(), p)?;
+    let transfers = crate::sim_transfer::transfers(&r.flow_placed, rel.codes[0].exit)
+        .map_err(BackendError::Mismatch)?;
     let flows = (
         &crate::sim_jumps::jumps(&r.flow_placed),
         &crate::sim_jumps::landings(&r.flow_placed),
         &crate::sim_links::links(&r.flow_placed),
+        &transfers,
     );
-    let built = build(
-        p,
-        &Relation::of(c.module(), p)?,
-        name,
-        mode,
-        &r.spans,
-        flows,
-    )?;
+    let built = build(p, &rel, (name, mode), &r.spans, flows, &[])?;
     Ok((r, built))
 }
 
@@ -180,23 +204,35 @@ pub struct Fallbacks {
     /// stretch did not run as its lemma says, so that its words ran
     /// (#396).
     pub links: usize,
+    /// A call's transfer start, BR 0 (its site, or its callee's exit
+    /// inside the call), or `main`'s `HALT`, whose transfer did not run as
+    /// its lemma says (backward: its end, `p + 1` or `c + 1`), so that its
+    /// `SWAPBR`s (or `HALT`) ran by the encoding (#418).
+    pub transfers: usize,
+    /// A saving entry's or exit's link `EXCH` reached, BR 0 (backward:
+    /// undone), that did not run as its lemma says, so that it ran by the
+    /// encoding (#418).
+    pub exchs: usize,
 }
 
 impl Fallbacks {
-    pub(crate) fn add(self, (spans, paths, links): (usize, usize, usize)) -> Fallbacks {
+    pub(crate) fn add(self, n: [usize; 5]) -> Fallbacks {
         Fallbacks {
-            spans: self.spans + spans,
-            paths: self.paths + paths,
-            links: self.links + links,
+            spans: self.spans + n[0],
+            paths: self.paths + n[1],
+            links: self.links + n[2],
+            transfers: self.transfers + n[3],
+            exchs: self.exchs + n[4],
         }
     }
 }
 
 /// How many times a path of [`backend`] (with `back`, [`backend_back`])
-/// reached a span that did not run as its effect, or a branch pair's path
-/// that did not run as its lemma says, its words running by the encoding
-/// instead (sound). Over the memory programs both are 0 both ways (spans
-/// #375, paths #386).
+/// reached a span that did not run as its effect, or a branch pair's path,
+/// a call code's stretch, a call's transfer, `main`'s `HALT` or a link
+/// `EXCH` that did not run as its lemma says, its words running by the
+/// encoding instead (sound). Over the memory programs each is 0 both ways
+/// (spans #375, paths #386, stretches #396, transfers and `EXCH`s #418).
 pub fn fallbacks(c: &Checked, p: &Compiled, back: bool) -> Result<Fallbacks, BackendError> {
     let mode = match back {
         false => Mode::Forward,
@@ -214,8 +250,9 @@ pub fn backend_words(c: &Checked, p: &Compiled, name: &str) -> Result<Certificat
 /// The certificate of [`backend`] with the relation `rel`, every word run
 /// by the encoding.
 pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certificate, BackendError> {
-    let none = (&Jumps::new(), &Landings::new(), &Links::default());
-    build(p, rel, name, Mode::Forward, &BTreeMap::new(), none).map(|b| b.0)
+    let t = Transfers::default();
+    let none = (&Jumps::new(), &Landings::new(), &Links::default(), &t);
+    build(p, rel, (name, Mode::Forward), &BTreeMap::new(), none, &[]).map(|b| b.0)
 }
 
 /// The `backend-back` simulation certificate of `p`, compiled from `main`
@@ -243,8 +280,36 @@ pub fn backend_back_words(
     name: &str,
 ) -> Result<Certificate, BackendError> {
     let rel = Relation::of(c.module(), p)?;
-    let none = (&Jumps::new(), &Landings::new(), &Links::default());
-    build(p, &rel, name, Mode::Backward, &BTreeMap::new(), none).map(|b| b.0)
+    let t = Transfers::default();
+    let none = (&Jumps::new(), &Landings::new(), &Links::default(), &t);
+    let mode = (name, Mode::Backward);
+    build(p, &rel, mode, &BTreeMap::new(), none, &[]).map(|b| b.0)
+}
+
+/// The backward simulation form ([`crate::sim_inverse`]) of `p`, which
+/// uses the data memory or park flags (others are refused, as the
+/// whole-run `backend backward` refuses them), compiled from `main` of
+/// `c`: its name ends with ` backward`. Every word runs by the encoding,
+/// so it needs no structural check.
+#[doc = backend_sim_backward_claim!()]
+/// The premise, which must be `sat`, is that every segment's R-MIR run
+/// can reach a cut or the code's end, or must stop.
+pub fn backend_backward(
+    c: &Checked,
+    p: &Compiled,
+    name: &str,
+) -> Result<Certificate, BackendError> {
+    if !p.uses_memory() {
+        return Err(BackendError::Mismatch(format!(
+            "{name}: the backward simulation form is made for a program that uses the data memory or park flags"
+        )));
+    }
+    let rel = Relation::of(c.module(), p)?;
+    let inv = crate::sim_inverse::inverses(p, &rel)?;
+    let t = Transfers::default();
+    let none = (&Jumps::new(), &Landings::new(), &Links::default(), &t);
+    let mode = (format!("{name} backward"), Mode::Inverse);
+    build(p, &rel, (&mode.0, mode.1), &BTreeMap::new(), none, &inv).map(|b| b.0)
 }
 
 /// Which claim a query states of each segment.
@@ -254,18 +319,22 @@ pub(crate) enum Mode {
     Forward,
     /// [`backend_back`]: the backward run undoes the forward run.
     Backward,
+    /// [`backend_backward`]: the backward run against the inverse's
+    /// R-MIR ([`crate::sim_inverse`]).
+    Inverse,
 }
 
 /// The certificate of `p` with the relation `rel`, in `mode`.
 fn build(
     p: &Compiled,
     rel: &Relation,
-    name: &str,
-    mode: Mode,
+    (name, mode): (&str, Mode),
     spans: &BTreeMap<u32, Span>,
-    (jumps, landings, links): (&Jumps, &Landings, &Links),
+    (jumps, landings, links, transfers): (&Jumps, &Landings, &Links, &Transfers),
+    inverse: &[crate::sim_inverse::Inverse],
 ) -> Result<(Certificate, Fallbacks), BackendError> {
     let (kind, claim, what) = match (mode, p.uses_memory()) {
+        (Mode::Inverse, _) => ("backend", Claim::BackendSim, backend_sim_backward_claim!()),
         (Mode::Forward, false) => ("backend", Claim::BackendSim, backend_sim_claim!()),
         (Mode::Forward, true) => ("backend", Claim::BackendSim, backend_sim_memory_claim!()),
         (Mode::Backward, false) => (
@@ -302,15 +371,23 @@ fn build(
                     target: c.target,
                     back: c.back()?,
                     exit: c.exit,
+                    begin: c.begin_start()?,
                 };
-                Some((c.begin_start()?, callee))
+                // backward, a call enters its callee at the return `SWAPBR`
+                let at = match mode {
+                    Mode::Inverse => callee.exit,
+                    _ => callee.begin,
+                };
+                Some((at, callee))
             })
             .collect(),
         blocks: Blocks::default(),
+        inverse,
         spans,
         jumps,
         landings,
         links,
+        transfers,
         inputs: Vec::new(),
         facts: Vec::new(),
         runs: Vec::new(),
@@ -323,7 +400,7 @@ fn build(
     }
     // the stack holds what the README says: DATA_WORDS words from main's
     // stack start to the end of the memory
-    if mode == Mode::Forward {
+    if mode != Mode::Backward {
         let capacity = q.img.mem.checked_sub(q.start as usize) == Some(DATA_WORDS);
         q.claims.push(capacity.to_string());
     }
@@ -364,9 +441,12 @@ pub(crate) struct Query<'r> {
     /// The indices of the `BURN`s of `burn` statements' code
     /// ([`crate::backend_machine::burns`]).
     pub(crate) burn_at: BTreeSet<u32>,
-    /// Each code by the index after its entry `SWAPBR`.
+    /// Each code by the index where a call enters it: after its entry
+    /// `SWAPBR` (in [`Mode::Inverse`], its return `SWAPBR`).
     pub(crate) callees: BTreeMap<u32, Callee>,
     pub(crate) blocks: Blocks,
+    /// In [`Mode::Inverse`], each code's inverse ([`crate::sim_inverse`]).
+    pub(crate) inverse: &'r [crate::sim_inverse::Inverse],
     /// The statement spans run as their effect.
     pub(crate) spans: &'r BTreeMap<u32, Span>,
     /// The branch pairs' paths run as their lemmas say
@@ -378,6 +458,9 @@ pub(crate) struct Query<'r> {
     /// The call code's stretches, run as their lemmas say
     /// ([`crate::sim_links`]).
     pub(crate) links: &'r Links,
+    /// The call code's transfers, run as their lemmas say
+    /// ([`crate::sim_transfer`]).
+    pub(crate) transfers: &'r Transfers,
     pub(crate) inputs: Vec<String>,
     /// The stack bases' facts: at least the frame, in memory.
     pub(crate) facts: Vec<String>,
@@ -425,22 +508,33 @@ impl Query<'_> {
                 }
             }
         };
-        let blocks = &code.proc.blocks;
+        let blocks = match self.mode {
+            Mode::Inverse => &self.inverse[ci].proc.blocks,
+            _ => &code.proc.blocks,
+        };
         let begin = blocks
             .iter()
             .position(|b| matches!(b.head, Link::Ends(_)))
             .ok_or_else(|| BackendError::Mismatch(format!("{}: no begin block", code.proc.name)))?;
-        let mut body = None;
+        let mut body: Option<Frame> = None;
         let others = (0..blocks.len()).filter(|k| *k != begin);
         for k in [begin].into_iter().chain(others) {
-            let start = match k == begin {
-                true => entry.clone(),
-                false => body.clone().ok_or_else(|| {
-                    BackendError::Mismatch(format!(
+            let start = match (k == begin, &body) {
+                (true, _) => entry.clone(),
+                (false, Some(f)) => f.clone(),
+                // backward, every path from the code's end can stop first
+                // (an access with msize 0): no run reaches another block,
+                // so no other segment runs
+                (false, None) if self.mode == Mode::Inverse => {
+                    w.s.comment(&format!("c{ci}: no path from the end reaches a block"));
+                    break;
+                }
+                (false, None) => {
+                    return Err(BackendError::Mismatch(format!(
                         "{}: no path from the entry reaches a block start",
                         code.proc.name
-                    ))
-                })?,
+                    )));
+                }
             };
             self.segment(w, ci, k, (&start, &entry), &mut body)?;
         }
@@ -458,8 +552,9 @@ impl Query<'_> {
         (start, entry): (&Frame, &Frame),
         body: &mut Option<Frame>,
     ) -> Result<(), BackendError> {
-        let code = &self.rel.codes[ci];
-        let (p, blk) = (&code.proc, &code.proc.blocks[k]);
+        let on = (self.rel, self.inverse, self.spans);
+        let sides = crate::sim_inverse::sides(on, self.mode, ci, k);
+        let (p, blk) = (sides.proc, &sides.proc.blocks[k]);
         let tag = format!("c{ci}_b{k}");
         let words: Vec<String> = (0..blk.head.values().len())
             .map(|i| self.declare(w, format!("{tag}_x{i}"), Sort::Bv(32)))
@@ -486,40 +581,16 @@ impl Query<'_> {
         let state = st.as_ref().map(|_| (ran.parks.clone(), ran.mem.clone()));
         let goes = match &st {
             None => self.goes(w, p, &ran.calls, &ran.exit, ran.words)?,
-            Some(_) => {
-                // each body statement's code, where it has a span
-                let own: Vec<Option<(u32, u32)>> = code.stmts[k]
-                    .iter()
-                    .map(|a| a.and_then(|a| self.spans.get(&a).map(|sp| (a, sp.end))))
-                    .collect();
-                self.goes_machine(w, p, &ran, &own)?
-            }
+            // each body statement's code, where it has a span
+            Some(_) => self.goes_machine(w, p, &ran, &sides.own)?,
         };
         // the PISA-T side
-        let cuts: BTreeSet<u32> = code
-            .starts
-            .iter()
-            .enumerate()
-            .filter(|(j, _)| !matches!(p.blocks[*j].head, Link::Ends(_)))
-            .map(|(_, at)| *at)
-            .chain(code.entry.map(|_| code.exit))
-            .collect();
-        let n = blk
-            .body
-            .iter()
-            .filter(|i| matches!(i, Instr::Call { .. }))
-            .count();
-        let at = code.starts[k];
+        let (cuts, at) = (&sides.cuts, sides.start);
         let mut hook = Segment {
-            cuts: &cuts,
+            dir: sides.dir,
+            cuts,
             callees: &self.callees,
-            sites: code
-                .sites
-                .iter()
-                .copied()
-                .filter(|s| *s > at)
-                .take(n)
-                .collect(),
+            sites: sides.sites,
             calls: &cut.calls,
             homes: &self.rel.homes,
             frame: self.frame,
@@ -531,10 +602,13 @@ impl Query<'_> {
             spans: self.spans,
             jumps: self.jumps,
             links: self.links,
+            transfers: self.transfers,
             known: Known::default(),
             fell_back: 0,
             paths_run: 0,
             links_run: 0,
+            transfers_run: 0,
+            exchs_run: 0,
         };
         let mut m = self.rel.machine(at, &words, start);
         if let Some(e) = &st {
@@ -543,20 +617,26 @@ impl Query<'_> {
         let ends = pisa::run_hooked(
             w,
             self.img,
-            Dir::Forward,
+            sides.dir,
             vec![("true".to_string(), m)],
             &mut hook,
         )
         .map_err(BackendError::Pisa)?;
         let (made, known) = (hook.made, hook.known);
-        let fell = (hook.fell_back, hook.paths_run, hook.links_run);
+        let fell = [
+            hook.fell_back,
+            hook.paths_run,
+            hook.links_run,
+            hook.transfers_run,
+            hook.exchs_run,
+        ];
         let fell = self.fell_back.get().add(fell);
         self.fell_back.set(fell);
         if body.is_none() {
             *body = ends
                 .cuts
                 .iter()
-                .find(|c| cuts.contains(&c.m.pc) && c.m.pc != code.exit)
+                .find(|c| cuts.contains(&c.m.pc) && Some(c.m.pc) != sides.end)
                 .map(|c| Frame {
                     sp: c.m.reg(stack().bits()),
                     link: c.m.reg(link().bits()),
@@ -566,7 +646,7 @@ impl Query<'_> {
         // the claims
         let runs = self.premise(w, &tag, &goes, st.as_ref().map(|_| &ran.events));
         let claims = match self.mode {
-            Mode::Forward => {
+            Mode::Forward | Mode::Inverse => {
                 self.forward(w, ci, (&ends, made), (goes, &state), (entry, body.as_ref()))?
             }
             Mode::Backward => {

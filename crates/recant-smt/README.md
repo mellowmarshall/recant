@@ -1891,7 +1891,9 @@ a real pass.
    against the backward R-MIR run (the inverse) at the same cut points,
    with call summaries run backward. A backend change that alters only
    runs from machines no forward run reaches would be visible to that
-   certificate alone.
+   certificate alone. Since #418 that certificate exists for every
+   program that uses the data memory or park flags (`backend-sim
+   backward`, below); a program of words alone still has none.
 
 ## The backend and invert certificates with memory and park flags (#332)
 
@@ -2604,3 +2606,144 @@ backward run is not certified; the design is in the #386 section), and
 the call code's `SWAPBR`s and link `EXCH`s, which still run by the
 encoding (a lemma for them must state the transfer into the callee and
 the stack word, which the call summary now gives).
+
+
+## The backward simulation form, and the call code's transfers by lemma (#418)
+
+Slice 11 of #315.
+
+- **The backward simulation form** (`sim_backend::backend_backward`,
+  `sim_inverse`; claim `BackendSim`, name suffix ` backward`), for every
+  program that uses the data memory or park flags (a program of words
+  alone is refused, as the whole-run `backend backward` refuses it). The
+  PISA-T code of each code (`main`, `pI`, `pI_inv`) runs backward against
+  the R-MIR run of that code's inverse (`invert::proc`, the run the
+  interpreter takes backward), as #386 designed it:
+  - **Cuts at body ends.** Block `k`'s body end is its `_b{k}_t` label, or
+    with no tail code its body start plus each statement's recorded words
+    (`Compiled::steps`) and each call's code end (`backend_link::call_ends`):
+    the backend's own records, as the block starts are. The form takes no
+    structural check (every word runs by the encoding), so any cut is
+    sound: each path that reaches one stops there, and the relation is
+    checked on it. The inverse lays the blocks out in reverse, so its
+    block `i` is block `n - 1 - i`; a segment from block `k`'s body end
+    undoes its body, its head's code and a predecessor's tail's code: the
+    inverse's block body, its tail (the head's mirror) and the next
+    block's head (the tail's mirror).
+  - **The relation** at a body end is `backend-sim`'s at a body start
+    (words, flags and memory in the homes, BR 0, r30, r31 and the stack
+    as the first segment's run leaves them, every other register and data
+    word 0). The inverse's `begin` block starts at the code's end: `main`'s
+    `HALT`, clean, or a procedure's return `SWAPBR` with any link `X` in
+    r31 and a free stack base; it ends where the code starts: `main` past
+    index 0 (`TPc`, clean), a procedure after its entry `SWAPBR` with
+    `(c - e) - X` in r31. The form never runs the word at the end index:
+    it does not check `main`'s `HALT` or a procedure's return `SWAPBR`
+    (in `nested`, `main_halt: SWAPBR r31` still proves this form, and the
+    structural check refuses it for `backend-sim` and `backend-back-sim`).
+    So a backward run is certified by this form together with
+    `backend-sim`.
+  - **Calls by induction over depth.** A backward path enters a callee at
+    its return `SWAPBR`; the hook (`sim_call::Segment` with
+    `Dir::Backward`) checks the callee's backward start relation for the
+    inverse's R-MIR call (`uncall` for `call`, the block's sites in reverse
+    order) and goes on after the callee's entry `SWAPBR` with the call's
+    end words, flags and memory.
+  - **Stops** as the whole-run `backend backward` maps them (`SAssert` a
+    `TCome` on a `BNZ`, `SMem` a `TMem` on a trap stub, `SParked`,
+    `SNull`, `SHorizon`), with the state before the inverse's stopping
+    statement; a statement's stop is a stop in its own code (`[start,
+    end)` from the steps), so the query grows as the arm.
+  - Where every path of the first segment stops before a body end (an
+    access with `msize` 0 in the end block), no run reaches another block
+    and no other segment is built (a comment in the query says so).
+  - **Every word runs by the encoding**: the effects and the lemmas of the
+    other two forms rest on R-STEP from a machine a forward run reached,
+    and a backward run from a related machine is not one.
+- **The call code's transfers and `HALT` by lemma**
+  (`backend_transfer`, `sim_transfer`), in both simulation forms and every
+  program. Each placed call's lemma, on the program's own words at their
+  real indices: from any machine at the site `p` with BR 0 and `c - p` in
+  r31 (with park flags: r31 live), the run reaches `c + 1` with BR 0 and
+  every register, flag and data word unchanged; from the callee's exit
+  `e` with `p - e` in r31, it reaches `p + 1` the same way. Each saving
+  entry's and exit's link `EXCH r31, [r30]`: from any machine there with
+  BR 0, `LINK_WORDS` in r30 over a free base (at least the frame, in
+  memory) and a free stack word (r30 and r31 live), it reaches the next
+  index with r31 and the stack word exchanged where base + `LINK_WORDS` is
+  in the memory, and stops with `TMem` with the machine unchanged where it
+  is not. `main`'s `HALT`: from any machine there with BR 0 the run stops
+  there with `THalt` and the machine unchanged. Both certificates carry
+  them. The hooks take a transfer forward at its start and backward at its
+  end (R-STEP), and the `EXCH` at it (backward: past it), where BR is 0,
+  r31 holds the link (r30 `LINK_WORDS`, for an `EXCH`) and the flags are
+  the live literal; elsewhere the words run, counted.
+- **Counted** (`Fallbacks::transfers`, `Fallbacks::exchs`; test
+  `every_call_transfer_runs_as_its_lemma`, over every example and the 13
+  memory programs). Main: transfers 68 forward and 110 backward (40 and
+  82 of calls, and 28 `HALT`s each: `backend-back-sim` counts its forward
+  segments too, as for the stretches), link `EXCH`s 8 and 16. Here: **0,
+  0, 0 and 0**, pinned; the spans, paths and stretches stay at 0. So in
+  the programs checked, every word of `backend-sim` and `backend-back-sim`
+  runs as an effect or a lemma.
+
+**Checked** (tests/certs/backend_backward_sim.rs,
+backend_call_transfers.rs, backend_far_sim.rs, and every simulation test
+before):
+
+- All 13 memory programs prove the backward form, `array_reverse.rc`
+  (whose backward run no certificate covered) included; so does a memory
+  program whose procedure calls (`park b; call q; wake b`, its link saved
+  on the stack), with `backend-sim` and `backend-back-sim`. The far entry
+  and far jump of `backend_far_sim.rs` (`msize` 1) prove it, and its query
+  grows as the arm (150 against 300 statements, at most 2.5 times the
+  bytes). Every transfer, link `EXCH` and `HALT` lemma proves (with park
+  flags in a memory program).
+- Near misses, each refuted by the backward form, while `backend-sim` and
+  `backend-back-sim` of their words prove (the structural check refuses
+  the edited step too):
+  - `array_reverse.rc` without the backward trap stub of its last `t <=>
+    m[i]`. Without the first statement's stub the program is still right:
+    backward, the last one, undone first, checks the same `i`, and the
+    form proves it.
+  - double fault (b) in a loop (`from i == 0 do burn a; wake a; i += 1
+    loop skip until i == n`) without its `BURN w`: the real program proves
+    all three simulation claims.
+- Near misses of the transfers, each refuted by its lemma: each memory
+  program's transfer lemma and each of the nested program's link `EXCH`
+  lemmas without r31's (and r30's) live premise; and in real code, the
+  callee's entry `SWAPBR r29` for `SWAPBR r31`, `main`'s `HALT` made
+  `XORI r6, 0`, and a saving exit's `MXOR r31, [r30]` for its `EXCH`. The
+  hooks' checks have no reachable near miss (r30 and r31 are never homes),
+  so `sim_transfer`'s unit tests pin them.
+
+Mutants, each caught alone: the backward call's callee target not flipped,
+the backward stops mapped forward, `main`'s backward end looked for at
+index 1, the inverse's sites not reversed, and the callee entered at its
+begin backward (each the backward-form proofs); the statement pairing
+dropped (the growth test); a call's transfer, `HALT` or link `EXCH` not
+taken (the count test); the backward transfer not putting the site on the
+calls (the `backend-back-sim` proofs); the link check, the `EXCH`'s `TMem`
+outcome dropped (the unit tests); the `EXCH` not writing the stack word
+(the simulation proofs); the transfer lemma's and the `EXCH` lemma's live
+premises dropped (the lemma proofs).
+
+**Measured** (Z3 rlimit, two empty scratch caches, `--test-threads=1`,
+main `74c5ef0` and this branch, rows by query name): of main's 2,304
+rows none is gone and 3 changed, none of them a main query: `backend-back-sim`
+of `sum_loop.rc unused` and `linear_layer.rc lt` show 14 and 16 → 68, the
+most of any check of the certificate, now its new `HALT` lemma's (the main
+query's bytes are the same); `rule wake [Reg(1)] msize 0` 170 → 0, a cache
+hit (the nested program's certificate carried it first). Each memory
+`backend-sim` query spends what it spent on main and is 298 bytes longer
+(its claim text); each memory `backend-back-sim` query has the same bytes:
+the transfers by lemma give the terms the encoding gave. The 13 backward
+forms spend 501,463 in all (`array_reverse.rc msize 4` 225,906,
+`call_memory.rc msize 3` 166,358, `parked_bounds.rc msize 4` 101,328, the
+others at most 2,153); the 58 transfer, link `EXCH` and `HALT` lemmas 74
+to 816 each (8,095 in all). The suite: main 160 tests, 4:29 and 2.17 GB
+peak; here 167, 5:15 and 2.28 GB.
+
+**Left:** the backward form runs every word by the encoding (its own
+effects and lemmas would need a backward argument from a related machine,
+not R-STEP); a program of words alone has no backward form.

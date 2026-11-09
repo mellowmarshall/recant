@@ -65,8 +65,9 @@
 //! the hook puts the path at the path's start by the path's forward flow
 //! lemma and R-STEP; [`crate::sim_jumps`] states the argument.
 //!
-//! The backward run of every other word (the call sites, the entry and
-//! exit code) is the encoding's.
+//! **The call code's transfers and link `EXCH`s backward (#418)**, by
+//! their lemmas and R-STEP too ([`crate::sim_transfer`]). Every word runs
+//! by a lemma or an effect in the programs checked (`fallbacks`).
 
 use crate::backend_cert::BackendError;
 use crate::backend_struct::Span;
@@ -156,10 +157,20 @@ impl Query<'_> {
             paths_run: 0,
             links: self.links,
             links_run: 0,
+            transfers: self.transfers,
+            transfers_run: 0,
+            exchs_run: 0,
+            mem: self.img.mem,
         };
         let back = pisa::run_hooked(w, self.img, Dir::Backward, starts, &mut hook)
             .map_err(BackendError::Pisa)?;
-        let ran = (hook.fell_back, hook.paths_run, hook.links_run);
+        let ran = [
+            hook.fell_back,
+            hook.paths_run,
+            hook.links_run,
+            hook.transfers_run,
+            hook.exchs_run,
+        ];
         self.fell_back.set(self.fell_back.get().add(ran));
         arrived.extend(back.cuts.into_iter().filter(|c| c.m.pc == at));
         let mut claims = hook.obligations;
@@ -237,6 +248,38 @@ struct Back<'a> {
     /// The stretch ends reached, BR 0, whose stretch was not undone as its
     /// lemma says: its words ran (#396).
     links_run: usize,
+    /// The call code's transfers ([`crate::sim_transfer`]).
+    transfers: &'a crate::sim_transfer::Transfers,
+    /// The transfer ends reached, BR 0, whose transfer was not undone as
+    /// its lemma says: its words ran (#418).
+    transfers_run: usize,
+    /// The link `EXCH`s undone, BR 0, not as their lemma says: by the
+    /// encoding (#418).
+    exchs_run: usize,
+    /// The data memory's size.
+    mem: usize,
+}
+
+impl Back<'_> {
+    /// A call's transfer undone at `m` (its own PC `pc`) as its lemma and
+    /// R-STEP say ([`crate::sim_transfer`]); its words run where it is not
+    /// (counted).
+    fn transfer(&mut self, m: &Mach, pc: u32) -> Option<Vec<(Cond, Replaced)>> {
+        use crate::sim_transfer::Taken;
+        match self.transfers.exch(m, true, self.mem) {
+            Taken::Ran(r) => return Some(r),
+            Taken::Words => self.exchs_run += 1,
+            Taken::No => {}
+        }
+        match self.transfers.undone(m, pc) {
+            Taken::Ran(r) => Some(r),
+            Taken::Words => {
+                self.transfers_run += 1;
+                None
+            }
+            Taken::No => None,
+        }
+    }
 }
 
 /// The note of an undone call whose callee may burn: its backward run may
@@ -299,6 +342,9 @@ impl Hook for Back<'_> {
             if !fresh && self.cuts.contains(&pc) {
                 return Ok(At::Cut);
             }
+            if let Some(r) = self.transfer(m, pc) {
+                return Ok(At::Replace(r));
+            }
             if let Some(r) = undone(self.landings, pc, m) {
                 return Ok(At::Replace(r));
             }
@@ -326,6 +372,9 @@ impl Hook for Back<'_> {
                 Some(r) => At::Replace(r),
                 None => At::Step,
             });
+        }
+        if let Some(r) = self.transfer(m, pc) {
+            return Ok(At::Replace(r));
         }
         if fresh {
             return Ok(At::Step);

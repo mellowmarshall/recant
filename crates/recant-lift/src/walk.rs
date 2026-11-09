@@ -196,6 +196,8 @@ impl<'f> Walk<'f> {
             .ok_or_else(|| Error::Internal(format!("the store `{name}` of no array")))?;
         let at = crate::store::address(m.reached(a) + k, self.read(x, None)?.e);
         let h = self.var_for(name, Role::History);
+        // `h` then holds the overwritten word, no LLVM value
+        self.path.lost(&h);
         Ok(crate::store::exchanges(&h, at, self.read(v, None)?.e))
     }
 

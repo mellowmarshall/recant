@@ -44,6 +44,9 @@ impl St<'_> {
         if let Kind::NoPanic { c, on, callee } = &i.kind {
             return crate::llvm_panic::stated(self.l, &self.f.blocks[b].label, (c, *on), callee);
         }
+        if let Kind::Store { .. } = &i.kind {
+            return self.store(p, i, stmts, at); // `crate::lift_store`
+        }
         let Some(name) = &i.name else {
             return Ok(()); // llvm.assume: a precondition of the reading
         };

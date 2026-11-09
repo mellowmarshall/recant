@@ -147,7 +147,7 @@ fn shadowed(m: &Memory, w: &crate::llvm_mem::Word) -> u32 {
 }
 
 /// The address `base + zext(x)` of an index `x` of width `from`.
-fn address(base: u32, x: &V, from: u32) -> String {
+pub(crate) fn address(base: u32, x: &V, from: u32) -> String {
     app(
         "bvadd",
         &[&lit(32, u64::from(base)), &zext(32 - from, &x.bits)],

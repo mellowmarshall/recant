@@ -2,6 +2,8 @@
 
 #![allow(dead_code)] // each test binary uses part of it
 
+pub mod chacha;
+pub mod configs;
 pub mod crc_table;
 
 use std::path::PathBuf;

@@ -399,6 +399,16 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
+        "tier2_chacha20_on_core_against_baseline_a",
+        &[
+            (Unit::Emu, 140_000),
+            (Unit::Parse, 4_400),
+            (Unit::Compile, 15_000),
+            (Unit::Lift, 740),
+            (Unit::Core, 340_000),
+        ],
+    ),
+    (
         "tier2_crc32_table_block_on_core_against_baseline_a",
         &[
             (Unit::Emu, 6_100),

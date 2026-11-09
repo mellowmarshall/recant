@@ -7,8 +7,12 @@
 //! MXOR, the shadow not filled, a copy out of the array, a word after a
 //! poison store, a store past its array) are refuted, and so is a store
 //! before a loop that never lands, which only the memory claim at the
-//! loop's top sees: the segment from the top starts from one memory on
-//! both sides, and the copies after the loop read it.
+//! loop's entry sees: the segment from the top starts from one memory on
+//! both sides, and the copies after the loop read it. A loop that
+//! exchanges the stored word on each pass but the last (the review's near
+//! miss, which runs wrong on the interpreter) is refuted too, which only
+//! the memory claim at the loop's back edge sees: the pass that exits
+//! makes no exchange.
 
 use crate::stores::{KERNEL, at_run_time, both_in, edited};
 use crate::support::stores_ir::{branch_ir, looped_ir, poison_ir, put_ir, scoped_ir, update_ir};
@@ -62,7 +66,8 @@ fn lift_sim_reads_run_time_stores() {
 /// sees), a store under the consuming contract (nothing gives the memory
 /// back), and an exchange in a function that loads but never stores at a
 /// run-time index (no memory relation for it at a cut). The mirror of
-/// the kernel is cut into one piece per store, with every instruction.
+/// the kernel is cut into one piece per store, with every instruction; a
+/// mirror block of another length is not cut.
 #[test]
 fn near_misses_of_stores_in_lift_sim_are_refused() {
     let refused = |f: &Func, l: &Lifted, want: &str| {
@@ -119,6 +124,13 @@ fn near_misses_of_stores_in_lift_sim_are_refused() {
         (n(&c), n(&u)),
         (n(&h.undone), n(h.uncompute.as_ref().expect("u")))
     );
+    // a mirror block of another length is not cut: the pair stays whole
+    let mut short = h.clone();
+    let u = short.uncompute.as_mut().expect("u");
+    std::sync::Arc::make_mut(&mut u.blocks[0]).body.pop();
+    let (c, u, labels) = lift_split::pieces(&short).expect("an uncompute half");
+    assert_eq!((c.blocks.len(), u.blocks.len()), (1, 1));
+    assert_eq!(labels, short.labels);
 }
 
 /// `l` with each memory statement whose address is not a literal and
@@ -203,10 +215,77 @@ fn near_misses() -> Vec<(&'static str, Func, Lifted)> {
     };
     out.push((
         "a store before a loop that never lands",
-        f,
+        f.clone(),
         edited(&l, first),
     ));
+    out.push((
+        "an exchange on each pass but the last",
+        f,
+        swapped_each_pass(&l),
+    ));
     out
+}
+
+/// `text` (a lifted `main` of `looped_ir(false)`) with its loop changed:
+/// the compute loop exchanges the stored word `t1_store_6` with its word
+/// on each pass but the last, and the uncompute loop undoes it, so the
+/// program is still reversible. The address keeps `& 7`, so no run goes
+/// past `msize` (which would refute it for another reason).
+fn swap_each_pass(text: &str) -> String {
+    let swap = "    if t2_n == in0_i then\n      skip\n    else\n      t1_store_6 <=> m[8 + (t0_m & 7)]\n    fi t2_n == in0_i";
+    let compute = "    t2_n += 1\n  loop";
+    let uncompute = "  from t2_n == in0_i do\n";
+    assert_eq!(text.matches(compute).count(), 1, "{text}");
+    assert_eq!(text.matches(uncompute).count(), 1, "{text}");
+    text.replace(compute, &format!("    t2_n += 1;\n{swap}\n  loop"))
+        .replace(uncompute, &format!("{uncompute}{swap};\n"))
+}
+
+/// `l` (of `looped_ir(false)`) with both its `main`s (scalar and wrapped)
+/// changed by [`swap_each_pass`]: a lifter that wrote them so.
+fn swapped_each_pass(l: &Lifted) -> Lifted {
+    let retext = |p: &recant_syntax::ast::Program| {
+        let text = swap_each_pass(&recant_syntax::print::print(p));
+        let p = recant_syntax::parse::parse(&text).unwrap_or_else(|e| panic!("{e:?}"));
+        let m = recant_mir::lower::lower(&p).expect("lowers");
+        (p, m)
+    };
+    let mut l = l.clone();
+    (l.program, l.module) = retext(&l.program);
+    let w = l.memory.as_mut().expect("memory");
+    (w.program, w.module) = retext(&w.program);
+    l
+}
+
+/// The review's near miss runs wrong on the interpreter (no solver): the
+/// loop makes `i - 1` exchanges, which cancel in pairs, so for an even `i`
+/// word `t[i & 7]` keeps its old word, not `v`, unless the store after
+/// the loop writes that word too (`i` of 9). For an odd `i` it runs right.
+#[test]
+fn an_exchange_on_each_pass_but_the_last_runs_wrong() {
+    let (_, l) = both_in(&looped_ir(false), "f");
+    let wrong = swapped_each_pass(&l);
+    let w = wrong.memory.as_ref().expect("the data memory");
+    let c = recant_mir::wf::check(&w.module).expect("checked");
+    let vars = w.module.vars.len();
+    let v = 0xdead_beef;
+    for (i, right) in [(1, true), (2, false), (3, true), (9, true), (26, false)] {
+        let mem: Vec<u32> = (0..16u32).map(|k| (k * 0x111) & 0x7fff).collect();
+        let mut start = w.store(&wrong, &[i, v]);
+        start.extend_from_slice(&mem);
+        let end = recant_mir::interp::run(
+            &c,
+            recant_mir::ir::Dir::Forward,
+            recant_lift::wrap::FUEL,
+            64,
+            &start,
+        )
+        .expect("runs");
+        let mut want = mem.clone();
+        want[(i & 7) as usize] = v;
+        want[((i >> 3) & 7) as usize] = v;
+        assert_eq!(end[vars..] == want[..], right, "i {i}: {:x?}", &end[vars..]);
+    }
 }
 
 /// Needs Z3 (scripts/smt/setup.sh): `lift-sim` certifies the kernel, the

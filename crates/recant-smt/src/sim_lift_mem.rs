@@ -199,6 +199,7 @@ mod tests {
         let below = app("bvult", &[&at(2), &lit(32, 1 << 16)]);
         assert_eq!(c, and(&[eq("rm", "lm"), eq("lm", &own), below]));
         assert_eq!(d.related(None, Some(&m)).as_deref(), Some("false"));
+        assert_eq!(d.related(Some("rm"), None).as_deref(), Some("false"));
         let none = Data {
             shadow: Vec::new(),
             ..d

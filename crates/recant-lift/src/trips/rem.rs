@@ -29,6 +29,19 @@
 //! The rule takes no other shape: a counter that starts at another
 //! constant or steps by another, a mask other than 7, a bound that the
 //! loop changes, or a fact of another compare. No lifted loop has one yet.
+//!
+//! **The bounds at the boundary (#455).** The bound `K` of way 2 is
+//! stated (`Form::Remainder::below`), and a test checks it against runs
+//! of the real copies: every run into the copy has `x` below `K`, and
+//! some run has `x = K - 1` (crates/recant-lift/tests/trips_rem.rs). So a
+//! bound one too small (the `lshr` bound without its `+ 1`) fails on a
+//! run. The check `K <= 8` has no real loop at its boundary: LLVM's guard
+//! before a loop unrolled by 8 is `n <u 8` (`n <u 16` before `n >> 1`),
+//! so `K` is 8 on every lifted copy. A near miss of `ops_loops`' real IR,
+//! its guard `icmp ult %n, 9`, has `K = 9`, and a test checks that its
+//! copy states no count (`x = 8` gives `r = 0`, so the loop does not
+//! leave within 7 passes). The opt-in Z3 certificate (recant-smt's
+//! `lift_trips`) refutes such a count on any locked program too.
 
 use super::odd::{def, is_zero, with};
 use super::{Counter, Form};
@@ -62,13 +75,14 @@ pub(super) fn count(
     let Some(x) = x.filter(|_| no.is_empty()) else {
         return Err(no.join(", "));
     };
-    let Some(why) = nonzero(f, facts, r, x) else {
+    let Some((why, below)) = nonzero(f, facts, r, x) else {
         return Err(format!("`%{r}` is not known to be not 0"));
     };
     let form = Form::Remainder {
         phi: k.phi.to_string(),
         bound: r.to_string(),
         nonzero: why,
+        below,
     };
     Ok((u64::from(MASK), form))
 }
@@ -82,15 +96,22 @@ fn not_zero<'a>(f: &Function, facts: &'a [(String, bool)], v: &str) -> Option<&'
 }
 
 /// Why `r = and x, 7` is not 0 on a path with `facts` (module doc), if
-/// the facts give it.
-fn nonzero(f: &Function, facts: &[(String, bool)], r: &str, x: &str) -> Option<String> {
+/// the facts give it, and the bound of `x` the reason reads (way 2).
+fn nonzero(
+    f: &Function,
+    facts: &[(String, bool)],
+    r: &str,
+    x: &str,
+) -> Option<(String, Option<u64>)> {
     if let Some(c) = not_zero(f, facts, r) {
-        return Some(format!("`%{r}` (`%{c}` is false)"));
+        return Some((format!("`%{r}` (`%{c}` is false)"), None));
     }
     let c = not_zero(f, facts, x)?;
     let (k, why) = below(f, facts, x)?;
-    (k <= u64::from(MASK) + 1)
-        .then(|| format!("`%{r}` is `%{x}`, not 0 (`%{c}` is false) and below {k} ({why})"))
+    (k <= u64::from(MASK) + 1).then(|| {
+        let why = format!("`%{r}` is `%{x}`, not 0 (`%{c}` is false) and below {k} ({why})");
+        (why, Some(k))
+    })
 }
 
 /// A bound `K` with `v <u K` on a path with `facts`, and why: a fact

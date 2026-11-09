@@ -118,16 +118,37 @@ pub fn near_miss(
 }
 
 /// The counts `l` states (`recant_lift::trips`), as [`certificate`] reads
-/// them: each loop block once (a block emitted in two arms states one
-/// count for both), in the lifter's order.
-pub fn stated(l: &Lifted) -> Vec<(String, usize)> {
+/// them: each loop block once, in the lifter's order. A block the lifter
+/// emits in two arms (`ops_loops`' remainder loops) has a copy in each,
+/// and each copy states its own count (#455). A block's certificate
+/// claims each entry of the block, by whichever copy, so it proves the
+/// count of every copy that states that count. When two copies state
+/// different counts, this refuses the block by name: a certificate of
+/// one copy alone would tell the copies apart by the lifter's path facts
+/// (`recant_lift::relation::Header`), and so rest on what it checks.
+pub fn stated(l: &Lifted) -> Result<Vec<(String, usize)>, String> {
     let mut out: Vec<(String, usize)> = Vec::new();
     for t in &l.trips {
-        if let Ok(c) = &t.passes
-            && !out.iter().any(|(b, _)| *b == t.block)
-        {
-            out.push((t.block.clone(), usize::try_from(c.n).unwrap_or(usize::MAX)));
+        let Ok(c) = &t.passes else { continue };
+        if out.iter().any(|(b, _)| *b == t.block) {
+            continue;
         }
+        let copies: Vec<(usize, u64)> = (l.trips.iter().enumerate())
+            .filter(|(_, u)| u.block == t.block)
+            .filter_map(|(k, u)| Some((k, u.passes.as_ref().ok()?.n)))
+            .collect();
+        if copies.iter().any(|(_, n)| *n != c.n) {
+            let each: Vec<String> = copies
+                .iter()
+                .map(|(k, n)| format!("loop {k}: {n}"))
+                .collect();
+            return Err(format!(
+                "the copies of `%{}` state different counts ({}), and its certificate claims each entry of the block",
+                t.block,
+                each.join(", ")
+            ));
+        }
+        out.push((t.block.clone(), usize::try_from(c.n).unwrap_or(usize::MAX)));
     }
-    out
+    Ok(out)
 }

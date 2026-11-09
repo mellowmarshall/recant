@@ -22,7 +22,9 @@
 //! so: at most `w` passes when one word's bit 0 is tested and its start is
 //! not 0, and `w - 1` when the bit 0 of two words' `or` is tested, its
 //! start even and not 0. The path's facts (`crate::relation::Header`)
-//! give "not 0" and "even".
+//! give "not 0" and "even". One word's start below `2^m` gives at most
+//! `m` passes (#455, `trips/bits.rs`): `gcd`'s later copies of `bb11`
+//! start from a difference of words that the copies before them shifted.
 //!
 //! **The rule: a remainder loop** (#452, `trips/rem.rs`): the loop that
 //! LLVM's unroller leaves after a loop it unrolls by 8 (`ops_loops`). A
@@ -52,6 +54,7 @@
 use crate::llvm::{Bin, Function, Op, Operand, Pred, Term};
 use crate::relation::Header;
 
+mod bits;
 mod odd;
 mod rem;
 
@@ -99,6 +102,9 @@ pub enum Form {
         phi: String,
         /// Why its start is not 0, in words.
         nonzero: String,
+        /// Its start is below `2^bits` (`trips/bits.rs`): at most `bits`
+        /// passes.
+        bits: u32,
     },
     /// Two words shifted right by one until their `or` is odd (`odd`).
     OddOr {
@@ -117,6 +123,10 @@ pub enum Form {
         bound: String,
         /// Why the bound is not 0, in words.
         nonzero: String,
+        /// The bound `K` of the word `x` (`x <u K`) that the reason reads
+        /// when the path gives `x` not 0 and below 8 (`rem`'s way 2), or
+        /// `None` when it gives the bound not 0 itself (way 1).
+        below: Option<u64>,
     },
 }
 

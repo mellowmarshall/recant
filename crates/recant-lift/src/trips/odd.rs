@@ -7,7 +7,9 @@
 //!   0`: the loop goes on while it is true. Pass `p` (from 1) tests bit
 //!   `p - 1` of `x`'s start, so the loop leaves at the start's lowest set
 //!   bit: at most `w` passes, if the start is not 0. From 0 it never
-//!   leaves (the R-MIR loop runs 2^32 passes).
+//!   leaves (the R-MIR loop runs 2^32 passes). When the start is below
+//!   `2^m` (`bits`, #455), the lowest set bit is below `m`: at most `m`
+//!   passes.
 //! - **Two words** (`bb6`). Phis `x` and `y`, shifted alike, and the
 //!   condition is `icmp eq (and (or x', y'), 1), 0` on their next values:
 //!   pass `p` tests bit `p` of `s = x₀ | y₀`. The path's facts must give
@@ -69,15 +71,15 @@ pub(super) fn is_zero(op: Option<&Op>) -> Option<&str> {
 
 /// A word of a loop block: its phi, its next value (`lshr phi, 1`) and
 /// its start (the one value every entry edge gives).
-struct Word<'a> {
-    phi: &'a str,
+pub(super) struct Word<'a> {
+    pub(super) phi: &'a str,
     next: &'a str,
-    start: &'a Operand,
+    pub(super) start: &'a Operand,
     width: u32,
 }
 
 /// The phis of `blk` that the back edge shifts right by one.
-fn words(blk: &Block) -> Vec<Word<'_>> {
+pub(super) fn words(blk: &Block) -> Vec<Word<'_>> {
     let local = |n: &str| blk.insts.iter().find(|i| i.name == n).map(|i| &i.op);
     blk.phis
         .iter()
@@ -113,7 +115,7 @@ struct Pair<'a> {
 
 /// The exit of loop block `blk`: the value `x` of `icmp eq (and x, 1), 0`,
 /// the compare, when the loop goes on while it is true.
-fn exit(f: &Function, blk: &Block) -> Result<(String, String), String> {
+pub(super) fn exit(f: &Function, blk: &Block) -> Result<(String, String), String> {
     let Term::CondBr(Operand::Local(c), t, e) = &blk.term else {
         return Err(format!("`%{}` ends with no branch on a value", blk.label));
     };
@@ -180,7 +182,14 @@ pub(super) fn count(
             ));
         };
         let phi = w.phi.to_string();
-        return Ok(found(u64::from(w.width), Form::Odd { phi, nonzero: why }));
+        // the start is below 2^m: at most m passes (`bits`)
+        let m = super::bits::bits(f, w.start, w.width).m.clamp(1, w.width);
+        let form = Form::Odd {
+            phi,
+            nonzero: why,
+            bits: m,
+        };
+        return Ok(found(u64::from(m), form));
     }
     let Some(p) = pair(f, blk, &x) else {
         return Err(format!(
@@ -209,7 +218,7 @@ pub(super) fn count(
 }
 
 /// `b` jumps to itself: an in-place loop's block.
-fn looped(b: &Block) -> bool {
+pub(super) fn looped(b: &Block) -> bool {
     match &b.term {
         Term::Br(l) => *l == b.label,
         Term::CondBr(_, t, e) => *t == b.label || *e == b.label,

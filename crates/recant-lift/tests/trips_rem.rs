@@ -5,10 +5,13 @@
 //! that the count needs is taken away or changed (near misses of the
 //! premise); runs of the lifted program on the R-MIR interpreter that pass
 //! each copy exactly `n & 7` or `(n >> 1) & 7` times, 7 at most and 7 on
-//! some run; and the worst case under the contract (energy.lock's
-//! column), within which the runs stay. Z3 proves the counts
+//! some run; the bound each copy that skips the main loop reads, against
+//! the range of its word on the runs (#455); and the worst case under
+//! the contract (energy.lock's column), within which the runs stay. Z3 proves the counts
 //! (crates/recant-smt/tests/certs/lift_trips.rs).
 
+#[path = "support/edit.rs"]
+mod edit;
 #[path = "support/ir.rs"]
 #[allow(dead_code)] // ir.rs serves the kernels' tests too
 mod ir;
@@ -52,7 +55,7 @@ fn the_lifter_states_7_for_each_remainder_copy_and_why_its_bound_is_not_0() {
     let l = lifted();
     let blocks: Vec<&str> = l.trips.iter().map(|t| t.block.as_str()).collect();
     assert_eq!(blocks, BLOCKS);
-    let rem = |exit: &str, phi: &str, bound: &str, nonzero: String| {
+    let rem = |exit: &str, phi: &str, bound: &str, nonzero: String, below| {
         Ok(Count {
             n: 7,
             exit: exit.into(),
@@ -60,6 +63,7 @@ fn the_lifter_states_7_for_each_remainder_copy_and_why_its_bound_is_not_0() {
                 phi: phi.into(),
                 bound: bound.into(),
                 nonzero,
+                below,
             },
         })
     };
@@ -77,9 +81,11 @@ fn the_lifter_states_7_for_each_remainder_copy_and_why_its_bound_is_not_0() {
         ),
         (fourteen, "`%xtraiter` (`%lcmp.mod.not` is false)"),
     ];
-    for (k, ((exit, phi, bound), why)) in [0, 2, 3, 5].into_iter().zip(want) {
+    // the bound of `x` that way 2 reads: below 8 (loops 0 and 3)
+    let below = [Some(8), None, Some(8), None];
+    for ((k, ((exit, phi, bound), why)), b) in [0, 2, 3, 5].into_iter().zip(want).zip(below) {
         let stated = &l.trips[k].passes;
-        assert_eq!(stated, &rem(exit, phi, bound, why.into()), "loop {k}");
+        assert_eq!(stated, &rem(exit, phi, bound, why.into(), b), "loop {k}");
     }
     let main = |c: &str, next: &str, phi: &str, bound: &str| {
         format!(
@@ -189,6 +195,77 @@ fn runs_pass_each_remainder_copy_at_most_7_and_some_7() {
         }
     }
     assert_eq!([most[0], most[2], most[3], most[5]], [7; 4], "{most:?}");
+}
+
+/// A bound one past the form's boundary (#455's review, F1): `ops_loops`'
+/// real IR with its guard `%2` as `icmp ult %n, 9`, in place of 8. Then
+/// `n = 8` reaches loop 0 with `%xtraiter58 = and 8, 7 = 0`, so the copy
+/// does not leave within 7 passes, and the lifter states no count for
+/// it. The other copies keep 7: `%2` false still gives `n >= 9`, and
+/// their facts do not read `%2`'s constant.
+#[test]
+fn a_bound_past_8_states_no_count() {
+    let text = edit::edited(
+        ir::ir(),
+        "9ops_loops(",
+        "%2 = icmp ult i32 %n, 8",
+        "%2 = icmp ult i32 %n, 9",
+    );
+    let l = recant_lift::lift(&text, OPS).expect("the near miss lifts");
+    let blocks: Vec<&str> = l.trips.iter().map(|t| t.block.as_str()).collect();
+    assert_eq!(blocks, BLOCKS);
+    let six = "`%epil.iter59.cmp.not`: it compares `%epil.iter59.next` with `%xtraiter58`, no constant, and no remainder bound: `%xtraiter58` is not known to be not 0";
+    assert_eq!(l.trips[0].passes, Err(six.to_string()));
+    for k in [2, 3, 5] {
+        let n = l.trips[k].passes.as_ref().map(|c| c.n);
+        assert_eq!(n, Ok(7), "loop {k}");
+    }
+}
+
+/// The bound `K` that remainder copy `k` of `l` reads (`x <u K`, way 2 of
+/// the form), if any.
+fn below(l: &Lifted, k: usize) -> Option<u64> {
+    match &l.trips[k].passes {
+        Ok(Count {
+            form: Form::Remainder { below, .. },
+            ..
+        }) => *below,
+        other => panic!("loop {k}: {other:?}"),
+    }
+}
+
+/// The bound each copy that skips the main loop reads (way 2: `x` not 0
+/// and `x <u K`, with `x = n` for loop 0 and `x = n >> 1` for loop 3) is
+/// the range of `x` that the runs give (#455, F2): on every run into the
+/// copy, `x` is below `K` and the copy passes `x` times (`and x, 7` is
+/// `x`), and on some run `x` is `K - 1`. So a bound one too small (the
+/// `lshr` bound without its `+ 1` gives `K = 7` for loop 3) fails on the
+/// run `n = 14`, not on the facts' text. The copies after the main loops
+/// read no bound (way 1). The check `K <= 8` has no real loop at its
+/// boundary (`trips/rem.rs`): [`a_bound_past_8_states_no_count`] reads a
+/// near miss of the real IR there.
+#[test]
+fn the_bound_each_skipping_copy_reads_is_the_range_its_runs_give() {
+    let l = lifted();
+    assert_eq!([below(&l, 2), below(&l, 5)], [None, None]);
+    let mut most = [0; 2];
+    for a in [2, 1] {
+        for n in (0..=40).chain([1023]) {
+            let ran = passes::passes(&l, &[a, 0x9e37_79b9, n]).expect("the run ends");
+            for (j, (k, x)) in [(0, n), (3, n >> 1)].into_iter().enumerate() {
+                if ran[k].1 == 0 {
+                    continue;
+                }
+                let bound = below(&l, k).expect("way 2");
+                assert!(u64::from(x) < bound, "loop {k}: x {x}, n {n}");
+                assert_eq!(ran[k].1, u64::from(x), "loop {k} passes x, n {n}");
+                most[j] = most[j].max(u64::from(x));
+            }
+        }
+    }
+    assert_eq!(most, [7, 7], "the most x into each copy");
+    let range = most.map(|m| Some(m + 1));
+    assert_eq!([below(&l, 0), below(&l, 3)], range);
 }
 
 /// The events of a run of `c` from `start`, and its end.

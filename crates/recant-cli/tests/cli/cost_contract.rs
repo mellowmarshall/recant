@@ -32,7 +32,7 @@ const GCD: &str = "crates/recant-lift-suite/src/lib.rs@suite::arith::gcd";
 
 /// `gcd`'s `main` under the contract (crates/recant-lift/tests/
 /// trips_odd.rs runs within it).
-const GCD_UNDER: Events = Events([5095, 0, 1027, 0, 0, 4753]);
+const GCD_UNDER: Events = Events([4135, 0, 1027, 0, 0, 3793]);
 
 fn committed() -> String {
     std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock")

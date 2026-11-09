@@ -54,6 +54,13 @@ impl<'a> Pisa<'a> {
     fn new(c: &'a Costed, msize: u32) -> Option<Pisa<'a>> {
         let checked = wf::check(&c.module).expect("well formed");
         let p = compile_mem(&checked, msize).ok()?;
+        // the blocks' code covers the program, each word once, in order
+        let mut at = 0;
+        for b in &p.blocks {
+            assert_eq!(b.start, at, "{}: {b:?}", c.id);
+            at += b.len;
+        }
+        assert_eq!(at as usize, p.program.machine.prog.len(), "{}", c.id);
         let all = worst::targets(&p, &c.module, &weigh);
         let main = all
             .iter()

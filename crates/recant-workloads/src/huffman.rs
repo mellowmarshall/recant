@@ -102,14 +102,34 @@ fn merge(leaves: &[(u64, Vec<usize>)], packages: Vec<(u64, Vec<usize>)>) -> Vec<
     }
 }
 
+/// Step 1 of [`canonical_codes`] (RFC 1951 §3.2.2) on 16 code lengths:
+/// add one to the count of each length. A DEFLATE code length is at most
+/// 15, so its count is the one at its low 4 bits. The lifter's kernel with
+/// stores at a run-time index (#387): 16 read-modify-writes of `counts`.
+pub fn count_lengths(lengths: &[u8; 16], counts: &mut [u16; 16]) {
+    // an index loop, not an iterator (as `aes128::sub_bytes_table`)
+    #[allow(clippy::needless_range_loop)]
+    for i in 0..16 {
+        let l = usize::from(lengths[i] & 15);
+        counts[l] = counts[l].wrapping_add(1);
+    }
+}
+
 /// Canonical codes for code lengths (RFC 1951 §3.2.2): codes of each length
 /// are consecutive in symbol order, and all codes of length l precede, as
 /// numbers shifted to a common length, all codes of length l + 1. Unused
 /// symbols (length 0) get code 0. The code is a number of `lengths[s]` bits
 /// to be sent most significant bit first.
 pub fn canonical_codes(lengths: &[u8]) -> Vec<u16> {
+    // a DEFLATE code length is at most 15: `count_lengths` masks it to 4
+    // bits, the leftover lengths index with it
+    debug_assert!(lengths.iter().all(|&l| l <= 15), "a code length above 15");
     let mut bl_count = [0u16; 16];
-    for &l in lengths {
+    let (chunks, rest) = lengths.as_chunks::<16>();
+    for c in chunks {
+        count_lengths(c, &mut bl_count);
+    }
+    for &l in rest {
         bl_count[usize::from(l)] += 1;
     }
     bl_count[0] = 0;

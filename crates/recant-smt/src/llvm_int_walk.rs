@@ -169,7 +169,7 @@ pub(crate) fn walk(
                     let ok = app("=", vec![arg(env, c)?, T::Num(1)]);
                     guard = q.define(&app("and", vec![guard, ok]), S::B);
                 }
-                Kind::Load { .. } => {
+                Kind::Load { .. } | Kind::Store { .. } => {
                     return Err("a run-time load: the integer reading has no data memory".into());
                 }
                 _ => {
@@ -250,6 +250,7 @@ fn operands(k: &Kind) -> Vec<&Arg> {
         Kind::Intrinsic(_, args) => args.iter().map(|(a, _)| a).collect(),
         Kind::NoPanic { c, .. } => vec![c],
         Kind::Load { idx, .. } => vec![idx],
+        Kind::Store { idx, val, .. } => vec![idx, val],
     }
 }
 

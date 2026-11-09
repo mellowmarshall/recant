@@ -6,8 +6,7 @@
 //! and base), and (#368) by the structural check (a value and a bound
 //! lemma per load) and `lift-sim` (segments with the data memory).
 //! The near misses: an index bound one too large and an MXOR one word off
-//! are refuted, a changed table entry is refused by the layout rule, and a
-//! store at a run-time index is refused by both readers.
+//! are refuted, and a changed table entry is refused by the layout rule.
 
 use crate::support::tables_ir::{
     NARROW_TAKEN, NOT_DEFINITIVE, global_def, global_ir, lookup_ir, narrow_ir, stored_ir,
@@ -207,8 +206,8 @@ fn relit(e: &mut Expr, from: u32, to: u32) {
 /// refuses it) is refuted by the `oob` claim. An MXOR one word off
 /// (`m[9 + x]` for the table at word 8) is refuted. A table entry changed
 /// (the lifter's words, or the module's initializer) is refused by
-/// `lift-mem`'s layout rule. A store at a run-time index is refused by
-/// both readers.
+/// `lift-mem`'s layout rule. A store at a run-time index is read by both
+/// readers (#387).
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn near_misses_of_run_time_loads_are_refuted() {
@@ -269,9 +268,9 @@ fn near_misses_of_run_time_loads_are_refuted() {
         "  %x = load i32, ptr %p, align 4\n  ret i32 %x",
         "  store i32 %i, ptr %p, align 4\n  ret i32 0",
     );
-    let e = llvm_ir::read(&store, "f").expect_err("refused");
-    assert!(e.contains("a store at a run-time index"), "{e}");
-    assert!(recant_lift::lift(&store, "f").is_err());
+    // a store at a run-time index: both readers read it (#387, `stores`)
+    assert!(llvm_ir::read(&store, "f").is_ok());
+    assert!(recant_lift::lift(&store, "f").is_ok());
 }
 
 /// `l` with each run-time MXOR of its scalar `main` changed by `change`

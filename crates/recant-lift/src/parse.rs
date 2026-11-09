@@ -177,7 +177,13 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
         params.extend(words);
         m
     });
-    let rets = rets.ok_or_else(|| r.syntax(end, "the function never returns"))?;
+    let mut rets = rets.ok_or_else(|| r.syntax(end, "the function never returns"))?;
+    if let Some(m) = memory
+        .as_ref()
+        .filter(|m| m.arrays.iter().any(|a| a.shadow.is_some()))
+    {
+        rets = crate::store::widths(m, rets);
+    }
     if rets.is_empty() {
         return Err(r.unsupported(start + 1, "a function that returns nothing".into()));
     }

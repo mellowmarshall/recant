@@ -53,6 +53,7 @@ mod rewrite;
 mod rules;
 mod segments;
 mod sim;
+mod stores;
 mod structural;
 mod support;
 mod tables;

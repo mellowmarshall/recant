@@ -126,6 +126,26 @@ pub enum Kind {
         /// The index's width.
         from: u32,
     },
+    /// Not one LLVM instruction either: a store at a run-time index
+    /// (#387, [`crate::llvm_store`]), `val` (of the instruction's width)
+    /// into the word `base + zext(idx)` of the function's own memory, the
+    /// fields as [`Kind::Load`]'s. It defines no value.
+    Store {
+        /// The array, an index of the memory's arrays.
+        array: usize,
+        /// The element the pointer steps from.
+        off: u32,
+        /// The data word of element `off`.
+        base: u32,
+        /// The array's words from element `off` on.
+        len: u32,
+        /// The index.
+        idx: Arg,
+        /// The index's width.
+        from: u32,
+        /// The value stored.
+        val: Arg,
+    },
 }
 
 /// An instruction.
@@ -366,7 +386,10 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
             if let Some(m) = &memory {
                 m.place(&mut blocks);
             }
-            let rets = rets.ok_or("the function never returns")?;
+            let mut rets = rets.ok_or("the function never returns")?;
+            if let Some(m) = memory.as_ref().filter(|m| m.written()) {
+                rets = crate::llvm_store::widths(m, rets);
+            }
             if rets.is_empty() {
                 return Err("a function that returns nothing".to_string());
             }
@@ -408,7 +431,7 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
         };
         let (op, tail) = rest.split_once(' ').unwrap_or((rest, ""));
         if mem.line(name, op, tail).map_err(line_err)? {
-            insts.extend(mem.load.take());
+            insts.extend(mem.access.take());
             continue;
         }
         if writes.line(&shape, name, op, tail).map_err(line_err)? {

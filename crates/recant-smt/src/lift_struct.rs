@@ -247,6 +247,12 @@ fn mentions(body: &[Stmt], x: &str, reads: &dyn Fn(&Expr) -> bool) -> bool {
 /// (premises `true`, claim `true`), so it is proved exactly when each of
 /// its rule lemmas is.
 pub fn certificate(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, String> {
+    if f.memory.as_ref().is_some_and(|m| m.written()) {
+        // no store template, and no history lemma, yet (#387)
+        return Err(format!(
+            "{name}: a store at a run-time index: no store template yet (#387)"
+        ));
+    }
     let found = check(f, l).map_err(|e| format!("{name}: {e}"))?;
     Ok(Certificate {
         claim: Claim::LiftStruct,

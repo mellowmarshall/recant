@@ -1,0 +1,257 @@
+//! Stores at a run-time index (#387) on the trusted side
+//! (`recant_smt::llvm_store`): the checker's reading of the workload
+//! suite's code-length count (`huffman::count_lengths`) and of the
+//! hand-written store forms (the lifter's twins are in recant-lift
+//! `tests/stores.rs`), each certified by the whole-program `lift`
+//! certificate (stores read as SMT `store`, every index bound proven by
+//! its `oob` claim) and by `lift-mem` (the shadows in the layout). The
+//! structural check and `lift-sim` refuse a run-time store by name: they
+//! have no store template and no memory relation at a cut yet. The near
+//! misses: each store rule refused by name; a store past its array whose
+//! effect no result shows, refuted by `oob` alone; and lifted programs
+//! changed (a store one word off, an exchange made an MXOR, the shadow
+//! not filled, a copy out of the array in place of its shadow), refuted.
+
+use crate::support::stores_ir::{
+    at, branch_ir, global_store_ir, mixed_ir, poison_ir, put_ir, scoped_ir, store_fn, update_ir,
+};
+use crate::support::{arrays_ir, demangled, prove, z3};
+use recant_lift::Lifted;
+use recant_smt::cert::{Certificate, Outcome};
+use recant_smt::cert_lift::{self, Io};
+use recant_smt::llvm_ir::{self, Func, Kind};
+use recant_smt::{lift_mem, lift_struct, sim_lift};
+use recant_syntax::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
+
+const KERNEL: &str = "arrays::huffman::count_lengths";
+
+/// The checker's reading and the lifted program of `path` in `text`.
+fn both_in(text: &str, path: &str) -> (Func, Lifted) {
+    let sym = llvm_ir::defines(text)
+        .into_iter()
+        .find(|s| s == path || demangled(s) == path)
+        .unwrap_or_else(|| panic!("no symbol for {path}"));
+    let f = llvm_ir::read(text, &sym).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let l = recant_lift::lift(text, &sym).unwrap_or_else(|e| panic!("{path}: {e}"));
+    (f, l)
+}
+
+fn lift(f: &Func, l: &Lifted, what: &str) -> Certificate {
+    let c = l.checked().expect("checked");
+    cert_lift::lift(f, &c, &Io::of(l), what).unwrap_or_else(|e| panic!("{what}: {e}"))
+}
+
+fn stores(f: &Func) -> usize {
+    let insts = f.blocks.iter().flat_map(|b| &b.insts);
+    insts
+        .filter(|i| matches!(i.kind, Kind::Store { .. }))
+        .count()
+}
+
+/// The checker reads the kernel and the store forms: each written array's
+/// words are parameters and results, its shadow after the arrays; the
+/// structural check and `lift-sim` refuse a run-time store by name, and
+/// `lift-mem`'s layout rule refuses a shadow the lifter put elsewhere.
+#[test]
+fn the_checker_reads_run_time_stores() {
+    let (f, l) = both_in(arrays_ir(), KERNEL);
+    let m = f.memory.as_ref().expect("arrays");
+    assert_eq!(
+        (stores(&f), m.msize, m.arrays[1].shadow),
+        (16, 48, Some(32))
+    );
+    assert_eq!(f.rets, [16; 16]);
+    assert_eq!(f.params.len(), 32);
+    let e = lift_struct::certificate(&f, &l, KERNEL).expect_err("refused");
+    assert!(e.to_string().contains("no store template yet"), "{e}");
+    let e = sim_lift::lift(&f, &l, KERNEL).expect_err("refused");
+    assert!(e.to_string().contains("a store at a run-time index"), "{e}");
+    let mut moved = l.clone();
+    moved.memory.as_mut().expect("memory").memory.arrays[1].shadow = Some(33);
+    let e = lift_mem::wrapper(&f, &moved, KERNEL).expect_err("refused");
+    assert!(e.to_string().contains("is not the checker's"), "{e}");
+    for (ir, n) in [
+        (put_ir(7), 1),
+        (update_ir(), 3),
+        (branch_ir(), 1),
+        (scoped_ir(), 3),
+    ] {
+        let f = llvm_ir::read(&ir, "f").unwrap_or_else(|e| panic!("{e}"));
+        let m = f.memory.as_ref().expect("arrays");
+        assert_eq!((stores(&f), m.msize, m.arrays[0].shadow), (n, 24, Some(16)));
+        let names: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names[..3], ["i", "v", "t@0"]);
+        assert_eq!(f.rets.len(), 8);
+    }
+}
+
+/// Each store rule's near miss is refused by the checker by name: a step
+/// that is not the store's width, an array stored at a run-time index and
+/// read at a constant one, a store into a constant global, and a
+/// malformed `noalias` scope declaration.
+#[test]
+fn near_misses_of_the_store_rules_are_refused_by_the_checker() {
+    let refused = |ir: &str, want: &str| {
+        let e = llvm_ir::read(ir, "f").expect_err("refused");
+        assert!(e.contains(want), "{want:?} not in {e:?}");
+    };
+    refused(
+        &store_fn(&format!(
+            "{}  store i32 %v, ptr %p, align 4\n  ret void\n",
+            at(7, "i8")
+        )),
+        "in steps of 1 bytes",
+    );
+    refused(
+        &mixed_ir(),
+        "at a constant index and stored at a run-time index",
+    );
+    refused(&global_store_ir(), "a store into constant global @G");
+    refused(
+        &scoped_ir().replace("(metadata !3)", "(i32 %i)"),
+        "noalias.scope.decl form",
+    );
+}
+
+/// Needs Z3 (scripts/smt/setup.sh): the kernel and every store form are
+/// certified by `lift` and `lift-mem`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn store_kernels_are_certified() {
+    let z3 = z3();
+    let mut all = Vec::new();
+    for (n, ir) in [
+        ("put", put_ir(7)),
+        ("update", update_ir()),
+        ("branch", branch_ir()),
+        ("scoped", scoped_ir()),
+        ("poison", poison_ir(true, false)),
+    ] {
+        all.push((format!("stores::{n}"), both_in(&ir, "f")));
+    }
+    all.push((KERNEL.to_string(), both_in(arrays_ir(), KERNEL)));
+    for (name, (f, l)) in &all {
+        let mem = lift_mem::wrapper(f, l, name).expect("lift-mem");
+        for c in [lift(f, l, name), mem] {
+            let v = prove(&z3, &c).unwrap_or_else(|e| panic!("{name}: {e}"));
+            println!(
+                "{name} {:?} {}: {:?} rlimit {}",
+                c.claim, c.name, v.outcome, v.rlimit
+            );
+            assert!(
+                matches!(v.outcome, Outcome::Proved),
+                "{name} {:?}: {:?}",
+                c.claim,
+                v.outcome
+            );
+        }
+    }
+}
+
+/// `l` with each statement of its `main`s (scalar and wrapped) changed by
+/// `change`: a lifter that wrote them so.
+fn edited(l: &Lifted, change: impl Fn(&mut Vec<Stmt>)) -> Lifted {
+    let mut l = l.clone();
+    for proc in l.program.procs.iter_mut().filter(|p| p.name.text == "main") {
+        change(&mut proc.body);
+    }
+    l.module = recant_mir::lower::lower(&l.program).expect("lowers");
+    let w = l.memory.as_mut().expect("memory");
+    for proc in w.program.procs.iter_mut().filter(|p| p.name.text == "main") {
+        change(&mut proc.body);
+    }
+    w.module = recant_mir::lower::lower(&w.program).expect("lowers");
+    l
+}
+
+fn refuted(c: &Certificate, what: &str) {
+    let v = prove(&z3(), c).expect("ran");
+    assert!(
+        matches!(v.outcome, Outcome::Refuted(_)),
+        "{what}: {:?}",
+        v.outcome
+    );
+}
+
+/// Is `s` a memory statement `op` at a run-time address (not a literal)?
+fn at_run_time(s: &Stmt, op: MemOp) -> bool {
+    matches!(&s.kind, StmtKind::Mem { op: o, e, .. } if *o == op && !matches!(e.kind, ExprKind::Lit(_)))
+}
+
+/// Needs Z3 (scripts/smt/setup.sh): the near misses of the store
+/// certificates. A store past its array (`t[(i & 7) | 8] = 0`, which only
+/// changes words past `t`) is refuted by the `oob` claim alone. A word
+/// after a poison store (`t[i & 7] = v +nuw u[0]`, then `t[(i >> 3) & 7] =
+/// v`, against a program whose second word is `v ^ 1` where the add
+/// wraps) is refuted: only the stored word is poison. Programs
+/// changed: each store's exchange one word off, an exchange made an MXOR
+/// (the store never lands), the shadow not filled (the stores land on the
+/// shadow's old words), and the copy out read from the array in place of
+/// its shadow: `lift` refutes each.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn near_misses_of_run_time_stores_are_refuted() {
+    let (_, put) = both_in(&put_ir(7), "f");
+    let past = put_ir(7).replace(
+        "  ret void\n",
+        "  %m8 = or disjoint i32 %m, 8\n  %k8 = zext nneg i32 %m8 to i64\n  %p8 = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k8\n  store i32 0, ptr %p8, align 4\n  ret void\n",
+    );
+    let g = llvm_ir::read(&past, "f").expect("reads");
+    refuted(&lift(&g, &put, "past"), "a store past its array");
+    // LLVM poisons only the word a poison value is stored into: the
+    // program that gives the second word `v ^ 1` where the add wraps is
+    // refuted against the reading where that word is `v` on every run
+    let (_, flagged) = both_in(&poison_ir(false, true), "f");
+    let nuw = llvm_ir::read(&poison_ir(true, false), "f").expect("reads");
+    refuted(
+        &lift(&nuw, &flagged, "poison"),
+        "a word after a poison store",
+    );
+    let (f, l) = both_in(&update_ir(), "f");
+    let off = edited(&l, |body| {
+        for s in body.iter_mut().filter(|s| at_run_time(s, MemOp::Exch)) {
+            if let StmtKind::Mem { e, .. } = &mut s.kind {
+                let x = std::mem::replace(
+                    e,
+                    Expr {
+                        kind: ExprKind::Lit(1),
+                        span: e.span,
+                    },
+                );
+                *e = recant_lift::ops::bin(
+                    recant_syntax::ast::BinOp::Add,
+                    x,
+                    recant_lift::ops::lit(1),
+                );
+            }
+        }
+    });
+    refuted(&lift(&f, &off, "off"), "a store one word off");
+    let mxor = edited(&l, |body| {
+        for s in body.iter_mut().filter(|s| at_run_time(s, MemOp::Exch)) {
+            if let StmtKind::Mem { op, .. } = &mut s.kind {
+                *op = MemOp::Xor;
+            }
+        }
+    });
+    refuted(&lift(&f, &mxor, "mxor"), "an exchange made an MXOR");
+    let lit_exch = |s: &Stmt| matches!(&s.kind, StmtKind::Mem { op: MemOp::Exch, e, .. } if matches!(e.kind, ExprKind::Lit(_)));
+    let unfilled = edited(&l, |body| body.retain(|s| !lit_exch(s)));
+    refuted(&lift(&f, &unfilled, "unfilled"), "the shadow not filled");
+    let from_array = edited(&l, |body| {
+        for s in body.iter_mut() {
+            if let StmtKind::Mem {
+                op: MemOp::Xor, e, ..
+            } = &mut s.kind
+                && let ExprKind::Lit(a) = &mut e.kind
+                && *a >= 16
+            {
+                *a -= 16;
+            }
+        }
+    });
+    refuted(
+        &lift(&f, &from_array, "from the array"),
+        "a copy out of the array",
+    );
+}

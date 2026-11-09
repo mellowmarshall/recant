@@ -153,6 +153,12 @@ pub enum Op {
     /// the lifter bounds below the array's words from `k` on. Not one
     /// expression either: the statement `v ^= m[base + k + x]` (MXOR).
     Load(usize, u32, Operand),
+    /// A store at a run-time index (#387, `crate::store`): value `v` (the
+    /// last operand, of the instruction's `width`) into word `k + x` of
+    /// array `a`, as [`Op::Load`]'s word. It defines no value: the
+    /// statements `h ^= v; h <=> m[s + k + x]` on the array's shadow `s`,
+    /// `h` the history word.
+    Store(usize, u32, Operand, Operand),
 }
 
 impl Op {
@@ -163,6 +169,7 @@ impl Op {
             Op::Select(c, a, b) => vec![c, a, b],
             Op::Zext(a) | Op::Sext(a) | Op::Trunc(a) | Op::Freeze(a) | Op::Load(_, _, a) => vec![a],
             Op::Intrinsic(_, args) => args.iter().collect(),
+            Op::Store(_, _, x, v) => vec![x, v],
         }
     }
 }

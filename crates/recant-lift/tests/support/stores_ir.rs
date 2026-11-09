@@ -1,0 +1,94 @@
+//! Hand-written IR with stores at a run-time index (#387), in rustc's
+//! form, for both readers' near misses (recant-lift `tests/stores.rs`,
+//! recant-smt `tests/certs/stores.rs`).
+
+/// `@f(t: &mut [u32; 8], u: &[u32; 8], i, v)` with the body `body`: `t`
+/// written, `u` read.
+pub fn store_fn(body: &str) -> String {
+    format!(
+        "define void @f(ptr noalias noundef align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i, i32 noundef %v) {{\nstart:\n{body}}}\n"
+    )
+}
+
+/// A pointer `%p` at `i & mask` into `t` in steps of `step`.
+pub fn at(mask: u32, step: &str) -> String {
+    format!(
+        "  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw {step}, ptr %t, i64 %k\n"
+    )
+}
+
+/// `t[i & mask] = v`.
+pub fn put_ir(mask: u32) -> String {
+    store_fn(&format!(
+        "{}  store i32 %v, ptr %p, align 4\n  ret void\n",
+        at(mask, "[4 x i8]")
+    ))
+}
+
+/// `t[i & 7] ^= u[1]`, then `t[i & 7] += v` (a load after a store of the
+/// same word), then `t[(i >> 3) & 7] = t[i & 7]`.
+pub fn update_ir() -> String {
+    store_fn(&format!(
+        "{}  %q = getelementptr inbounds nuw i8, ptr %u, i64 4\n  %w = load i32, ptr %q, align 4\n  %x = load i32, ptr %p, align 4\n  %y = xor i32 %x, %w\n  store i32 %y, ptr %p, align 4\n  %z = load i32, ptr %p, align 4\n  %s = add i32 %z, %v\n  store i32 %s, ptr %p, align 4\n  %h = lshr i32 %i, 3\n  %n = and i32 %h, 7\n  %j = zext nneg i32 %n to i64\n  %r = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %j\n  %e = load i32, ptr %p, align 4\n  store i32 %e, ptr %r, align 4\n  ret void\n",
+        at(7, "[4 x i8]")
+    ))
+}
+
+/// `if v != 0 { t[i & 7] = v }`: a store outside the block that returns.
+pub fn branch_ir() -> String {
+    store_fn(&format!(
+        "  %c = icmp eq i32 %v, 0\n  br i1 %c, label %done, label %s\ns:\n{}  store i32 %v, ptr %p, align 4\n  br label %done\ndone:\n  ret void\n",
+        at(7, "[4 x i8]")
+    ))
+}
+
+/// `t[i & 7] = v`, and `t[1]` read at a constant index.
+pub fn mixed_ir() -> String {
+    store_fn(&format!(
+        "{}  store i32 %v, ptr %p, align 4\n  %q = getelementptr inbounds nuw i8, ptr %t, i64 4\n  %x = load i32, ptr %q, align 4\n  ret void\n",
+        at(7, "[4 x i8]")
+    ))
+}
+
+/// A store at a run-time index into a constant global.
+pub fn global_store_ir() -> String {
+    "@G = constant [8 x i32] [i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7], align 4\n\n"
+        .to_string()
+        + &store_fn(
+            "  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr @G, i64 %k\n  store i32 %v, ptr %p, align 4\n  store i32 %v, ptr %t, align 4\n  ret void\n",
+        )
+}
+
+/// The update of [`update_ir`] behind a declared `noalias` scope (rustc
+/// writes the declaration where it inlines a function with `noalias`
+/// parameters), its accesses with scope metadata.
+pub fn scoped_ir() -> String {
+    update_ir()
+        .replace(
+            "start:\n",
+            "start:\n  call void @llvm.experimental.noalias.scope.decl(metadata !3)\n",
+        )
+        .replace(
+            "store i32 %y, ptr %p, align 4",
+            "store i32 %y, ptr %p, align 4, !alias.scope !3",
+        )
+}
+
+/// `t[i & 7] = v + u[0]` (`add nuw` with `nuw`, so poison when it wraps),
+/// then `t[(i >> 3) & 7] = v`, or with `flag` the second store `v ^ 1`
+/// where the add wraps: LLVM poisons only the first word, so the second
+/// word is `v` on every run (the review's near miss of a poison flag for
+/// the whole memory).
+pub fn poison_ir(nuw: bool, flag: bool) -> String {
+    let add = if nuw { "add nuw" } else { "add" };
+    let second = match flag {
+        true => {
+            "  %c = icmp ult i32 %a, %v\n  %z = zext i1 %c to i32\n  %x = xor i32 %v, %z\n  store i32 %x, ptr %r, align 4\n"
+        }
+        false => "  store i32 %v, ptr %r, align 4\n",
+    };
+    store_fn(&format!(
+        "  %w = load i32, ptr %u, align 4\n  %a = {add} i32 %v, %w\n{}  store i32 %a, ptr %p, align 4\n  %h = lshr i32 %i, 3\n  %n = and i32 %h, 7\n  %j = zext nneg i32 %n to i64\n  %r = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %j\n{second}  ret void\n",
+        at(7, "[4 x i8]")
+    ))
+}

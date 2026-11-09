@@ -57,8 +57,10 @@
 //! (recant-smt `llvm_mem`, `lift_load`), and the backend keeps its bounds
 //! guard on the access (its rule omits the guard only on a literal
 //! address). A `zext` or `sext` to `i64` used any other way, a `sext`, a
-//! step that is not the load's width, a store at a run-time index and a
-//! run-time index into an array the function stores are refused by name.
+//! step that is not the load's width, and a run-time index into an array
+//! the function stores at a constant index are refused by name. A store
+//! at a run-time index is `crate::store`'s (#387): its array is written,
+//! and the rules above hold for the other arrays.
 //!
 //! **Constant global arrays** (`crate::table`) are arrays too, after the
 //! parameters in the order the function first names them, each with its
@@ -84,6 +86,9 @@ pub struct Array {
     /// The words of a constant global table (`crate::table`, the
     /// parameter `@<name>`), which the data memory must hold at the start.
     pub init: Option<Vec<u32>>,
+    /// The first data word of its shadow, when the function stores into
+    /// it at a run-time index (`crate::store`).
+    pub shadow: Option<u32>,
 }
 
 impl Array {
@@ -124,9 +129,18 @@ pub struct Memory {
 }
 
 impl Memory {
-    /// The data memory's size: every array's words.
+    /// The data memory's size: every array's words, and each shadow's
+    /// (`crate::store`).
     pub fn msize(&self) -> u32 {
-        self.arrays.iter().map(Array::len).sum()
+        let shadows = self.arrays.iter().filter(|a| a.shadow.is_some());
+        self.arrays.iter().map(Array::len).sum::<u32>() + shadows.map(Array::len).sum::<u32>()
+    }
+
+    /// The first data word that run-time accesses of array `a` reach: its
+    /// shadow when the function stores into it at a run-time index
+    /// (`crate::store`), else its base.
+    pub fn reached(&self, a: usize) -> u32 {
+        self.arrays[a].shadow.unwrap_or(self.arrays[a].base)
     }
 
     /// The data word of `w`.
@@ -189,6 +203,11 @@ pub(crate) struct Reading<'a> {
     dynamic: HashMap<String, Indexed>,
     /// The arrays read at a run-time index.
     read_at: Vec<(usize, usize)>,
+    /// The arrays stored into at a run-time index (`crate::store`), each
+    /// with its first such line.
+    pub(crate) written: Vec<(usize, usize)>,
+    /// The arrays a constant index reaches, each with its line.
+    fixed: Vec<(usize, usize)>,
     /// Each pointer into an array: the array and the byte offset.
     ptrs: HashMap<String, (usize, u32)>,
     /// Each load: array, offset, width, value, line.
@@ -378,16 +397,9 @@ impl<'a> Reading<'a> {
                     .and_then(|q| self.dynamic.get(q.trim_matches('"')).cloned())
                 {
                     let w = r.ty(line, Some(ty))?;
-                    let k = self.element(r, line, (at.array, at.off), w)?;
-                    let (array, bytes, ..) = &self.arrays[at.array];
-                    // the words from element `k` on: the index must stay
-                    // below their count, in steps of one word
-                    let left = bytes / (w / 8) - k;
+                    let (k, left) = self.indexed(r, line, &at, w)?;
                     if w != at.stride * 8 || at.max >= left {
-                        return Err(r.unsupported(
-                            line,
-                            format!("a run-time index into an array (`%{array}`, {bytes} bytes, an `i{w}` load in steps of {} bytes from byte {}) that the lifter bounds at {}: only steps of the load's width, below the {left} words from there", at.stride, at.off, at.max),
-                        ));
+                        return Err(self.unbounded(r, line, &at, w, left));
                     }
                     self.read_at.push((at.array, line));
                     insts.push(Inst {
@@ -407,6 +419,7 @@ impl<'a> Reading<'a> {
                 }
                 let w = r.ty(line, Some(ty))?;
                 self.element(r, line, at, w)?;
+                self.fixed.push((at.0, line));
                 self.loads.push((at.0, at.1, w, name, line));
                 Ok(true)
             }
@@ -417,15 +430,28 @@ impl<'a> Reading<'a> {
                 };
                 if let Some(at) = p
                     .strip_prefix("ptr %")
-                    .and_then(|q| self.dynamic.get(q.trim_matches('"')))
+                    .and_then(|q| self.dynamic.get(q.trim_matches('"')).cloned())
                 {
-                    return Err(r.unsupported(
+                    let (w, v) = r.typed(line, v)?;
+                    let (k, left) = self.indexed(r, line, &at, w)?;
+                    if self.arrays[at.array].3.is_some() {
+                        return Err(r.unsupported(
+                            line,
+                            format!("a store into constant global `{}`", self.arrays[at.array].0),
+                        ));
+                    }
+                    if w != at.stride * 8 || at.max >= left {
+                        return Err(self.unbounded(r, line, &at, w, left));
+                    }
+                    self.written.push((at.array, line));
+                    insts.push(Inst {
+                        name: format!("store@{line}"),
+                        width: w,
+                        arg_width: at.from,
+                        op: Op::Store(at.array, k, at.x, v),
                         line,
-                        format!(
-                            "a store at a run-time index into `%{}`",
-                            self.arrays[at.array].0
-                        ),
-                    ));
+                    });
+                    return Ok(true);
                 }
                 let Some(at) = self.ptr(r, line, p)? else {
                     return Ok(false);
@@ -438,6 +464,7 @@ impl<'a> Reading<'a> {
                     ));
                 }
                 self.element(r, line, at, w)?;
+                self.fixed.push((at.0, line));
                 stores.push((at.0, at.1, w, v, line));
                 Ok(true)
             }
@@ -475,6 +502,30 @@ impl<'a> Reading<'a> {
             }
             _ => Ok(false),
         }
+    }
+
+    /// The element `k` an access of width `w` at run-time pointer `at`
+    /// steps from, and the array's words from there: the index must stay
+    /// below their count, in steps of one word.
+    fn indexed(
+        &mut self,
+        r: &Reader,
+        line: usize,
+        at: &Indexed,
+        w: u32,
+    ) -> Result<(u32, u32), Error> {
+        let k = self.element(r, line, (at.array, at.off), w)?;
+        Ok((k, self.arrays[at.array].1 / (w / 8) - k))
+    }
+
+    /// The refusal of a run-time access of width `w` at `at` whose step is
+    /// not its width or whose bound is not below the `left` words.
+    fn unbounded(&self, r: &Reader, line: usize, at: &Indexed, w: u32, left: u32) -> Error {
+        let (array, bytes, ..) = &self.arrays[at.array];
+        r.unsupported(
+            line,
+            format!("a run-time index into an array (`%{array}`, {bytes} bytes, an `i{w}` access in steps of {} bytes from byte {}) that the lifter bounds at {}: only steps of the access's width, below the {left} words from there", at.stride, at.off, at.max),
+        )
     }
 
     /// The stores of a block that returns, as result words in word order
@@ -515,12 +566,15 @@ impl<'a> Reading<'a> {
                 width,
                 base,
                 init: init.as_ref().map(|b| crate::table::words(b, width)),
+                shadow: None,
             };
             base += a.len();
             arrays.push(a);
         }
-        let stored = self.stored.unwrap_or_default();
-        for (a, _) in &stored {
+        crate::store::shadows(r, &mut arrays, &self.written, &self.fixed, base)?;
+        let mut stored = self.stored.unwrap_or_default();
+        crate::store::words(&arrays, &mut stored);
+        for (a, _) in stored.iter().filter(|(a, _)| arrays[*a].shadow.is_none()) {
             let read_at = self.read_at.iter().find(|(b, _)| b == a);
             if let Some((_, line)) = read_at {
                 return Err(r.unsupported(

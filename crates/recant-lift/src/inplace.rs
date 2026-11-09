@@ -118,6 +118,10 @@ impl Walk<'_> {
         let mut frozen: Vec<String> = Vec::new();
         let mut next = HashMap::new();
         for (i, inst) in blk.insts.iter().enumerate() {
+            if let Op::Store(..) = inst.op {
+                // no certificate covers it yet (`crate::store`, #403)
+                return Err(crate::store::in_loop(&self.f.name, inst.line));
+            }
             self.rules
                 .insert(inst.name.clone(), crate::rules::name(&inst.op));
             if let Some(x) = self.guarded(b, i, &ctx, &frozen) {

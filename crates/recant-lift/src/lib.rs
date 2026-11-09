@@ -17,6 +17,7 @@ pub mod parse_ret;
 pub mod position;
 pub mod relation;
 pub mod rules;
+pub mod store;
 pub mod straight;
 pub mod table;
 pub mod unroll;

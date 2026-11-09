@@ -5,6 +5,8 @@
 
 #[path = "../../../recant-lift/tests/support/ir.rs"]
 pub mod ir;
+#[path = "../../../recant-lift/tests/support/stores_ir.rs"]
+pub mod stores_ir;
 #[path = "../../../recant-lift/tests/support/suite.rs"]
 pub mod suite;
 #[path = "../../../recant-lift/tests/support/suite_vectors.rs"]
@@ -202,8 +204,12 @@ pub fn solved(query: &str) -> Result<Answer, String> {
 /// The claims that keep the long limit [`solver::LONG_RLIMIT`] in place
 /// of the fail-fast [`solver::ATTEMPT_RLIMIT`] (#160): each one proves, but
 /// in neither form within the short limit, so that limit alone would make
-/// it undecided, a weaker claim. By certificate name and claim, with why.
-/// With the cache warm they cost nothing.
+/// it undecided, a weaker claim. One entry is there for headroom instead:
+/// `arrays::huffman::count_lengths`'s `lift` proves within the short limit
+/// (rlimit 87,200,751 from an empty cache), but at 87 % of it, so a small
+/// change of its query could pass the limit (#403 looks for a cheaper
+/// encoding). By certificate name and claim, with why. With the
+/// cache warm they cost nothing.
 pub const LONG: &[(&str, Claim, &str)] = &[
     (
         "lifted kernels::ops_signed",
@@ -219,6 +225,11 @@ pub const LONG: &[(&str, Claim, &str)] = &[
         "suite suite::checksum::crc32c_word",
         Claim::BackendSim,
         "eight unrolled CRC rounds by bits: about 41 s",
+    ),
+    (
+        "arrays::huffman::count_lengths",
+        Claim::Lift,
+        "headroom: 16 stores at a run-time index (#387) prove at rlimit 87.2M, 87% of the attempt limit",
     ),
 ];
 

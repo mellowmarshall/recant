@@ -171,7 +171,7 @@ fn hand_refused(ir: &str, want: &str) {
 }
 
 /// The near misses: an index bound one too large (`i & 8` may be 8, past
-/// the 8 words), an unmasked index, a store at a run-time index, a
+/// the 8 words), an unmasked index, a
 /// run-time index into an array the function stores (`t[7]` stored after
 /// `t[i & 7]` is read), a store into a constant global, a global that is
 /// not `constant`, and one whose linkage or `externally_initialized`
@@ -184,8 +184,6 @@ fn near_misses_of_the_index_rules_are_refused() {
         &lookup_ir(7).replace("%m = and i32 %i, 7", "%m = or i32 %i, 0"),
         "that the lifter bounds at 4294967295",
     );
-    let c = refused_fixture("arrays::refused_store_index");
-    assert!(c.contains("a store at a run-time index"), "{c}");
     hand_refused(&stored_ir(), "which the function stores");
     hand_refused(
         &global_ir("@G = constant [32 x i8] zeroinitializer, align 4\n"),
@@ -205,14 +203,6 @@ fn near_misses_of_the_index_rules_are_refused() {
         "  store i32 1, ptr @G, align 4\n  ret i32 %x",
     );
     hand_refused(&stores, "a store into constant global");
-}
-
-fn refused_fixture(name: &str) -> String {
-    match recant_lift::lift(ir(), name) {
-        Err(Error::Unsupported { construct, .. }) => construct,
-        Err(e) => panic!("{name}: not an unsupported construct: {e}"),
-        Ok(_) => panic!("{name} lifted"),
-    }
 }
 
 /// The kernel's program with the data memory on core.bend's `exec`

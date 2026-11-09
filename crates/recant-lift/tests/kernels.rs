@@ -688,6 +688,7 @@ fn features(f: &Function) -> BTreeSet<String> {
                 Op::Trunc(_) => format!("trunc.i{}", i.arg_width),
                 Op::Freeze(_) => "freeze".to_string(),
                 Op::Load(..) => "load".to_string(),
+                Op::Store(..) => "store".to_string(),
                 Op::Div(d, _, y) => {
                     format!("{d:?}.i{}{}", i.width, if local(y) { ".var" } else { "" })
                 }

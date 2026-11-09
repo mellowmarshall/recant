@@ -74,6 +74,17 @@
 //! program's run starts from a data memory whose narrow arrays hold their
 //! elements zero-extended.
 //!
+//! **Run-time stores (#387).** An array that the function stores into at
+//! a run-time index ([`crate::llvm_store`]) is written: each of its words
+//! is touched and stored, so `load_words` moves all of them out (each
+//! data word left 0) and `store_words` moves all the results back. The
+//! scalar program does its work on the array's shadow, after the arrays
+//! (the layout check here covers each shadow's base and `msize`), with
+//! `EXCH`: the `lift` certificate proves, from any data memory whose
+//! tables hold their words, that it gives back the memory it found, the
+//! shadow too. So the composition stands as above. No narrow premise
+//! covers a written array: no run-time load reads its data words.
+//!
 //! **Poison.** Where an LLVM result word is poison the scalar
 //! certificates waive it, so `r_j` is any word: `store_words` may then
 //! write a word of `2^w` or more into a narrow element's data word. The
@@ -98,8 +109,9 @@ const NARROW_CLAIM: &str = "; from any data memory whose words of a narrow array
 /// The claim, for the query's comment.
 const CLAIM: &str = "load_words moves each touched word M[a_k] into its input variable (each stored word's data word left 0, every other variable and data word unchanged), and store_words, from the end the scalar program's contract gives, moves each stored result r_j to its data word (its output variable left 0, every other variable and data word unchanged); neither stops";
 
-/// An array's layout: name, bytes, width, base, a table's words.
-type Layout<'a> = (&'a str, u32, u32, u32, Option<&'a [u32]>);
+/// An array's layout: name, bytes, width, base, a table's words, a
+/// written array's shadow (#387).
+type Layout<'a> = (&'a str, u32, u32, u32, Option<&'a [u32]>, Option<u32>);
 
 /// The layout and shape rules (the module documentation).
 fn rules(f: &Func, l: &Lifted) -> Result<(), String> {
@@ -117,13 +129,17 @@ fn rules(f: &Func, l: &Lifted) -> Result<(), String> {
                 a.width,
                 a.base,
                 a.init.as_deref(),
+                a.shadow,
             )
         })
         .collect();
     let ours: Vec<Layout> = m
         .arrays
         .iter()
-        .map(|a| (a.name.as_str(), a.bytes, a.width, a.base, a.init.as_deref()))
+        .map(|a| {
+            let init = a.init.as_deref();
+            (a.name.as_str(), a.bytes, a.width, a.base, init, a.shadow)
+        })
         .collect();
     let their_words: Vec<(usize, u32, bool)> = w
         .memory

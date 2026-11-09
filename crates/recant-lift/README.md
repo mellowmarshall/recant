@@ -85,8 +85,20 @@ R-MIR module, the store layout and the costs.
   the bound below the words left from the element `k` the pointer steps
   from; the load is `Op::Load`, emitted `v ^= m[base + k + x]` (MXOR).
   The certificates prove the bound again on the checker's reading.
+- **Stores at a run-time index (#387, `store`):** `store iN %v` through
+  such a pointer into an array parameter, with the same bound and step
+  rules. The array is written: each of its words is an input and a
+  result, the program works on its shadow (after the arrays in the data
+  memory, filled by `x <=> m[s + i]` and copied out by `out ^= m[s + i]`),
+  and each store is `h ^= v; h <=> m[a]`, `h` a fresh history word that
+  takes the overwritten word, so `inv(C)` gives it back. Such stores may
+  sit in any block (a branch's arm too), and loads of the array read what
+  the stores left. A written array reached at a constant index, and a
+  store in any loop (no certificate covers one yet, #403), are refused.
+  `llvm.experimental.noalias.scope.decl` is dropped: it scopes alias
+  metadata, which only adds undefined behaviour.
 - Anything else is `Error::Unsupported` naming the construct and its line:
-  a store at a run-time index, a run-time index the lifter cannot bound
+  a run-time index the lifter cannot bound
   below the words left (`a run-time index into an array`), a step that is
   not the load's width, a run-time index into an array the function
   stores, a store into a constant global, a global that is not `constant`
@@ -452,13 +464,14 @@ The owner did not decide these. The choices below can be reversed.
 7. **One output.** A function returns one word, so the four-word quarter
    round has four wrappers; multi-word results (an `sret` buffer) need
    memory.
-8. **Arrays: loads at a run-time index, stores at constant ones (#360,
-   #361, #368).** Loads at a run-time index the lifter can bound (a table
-   lookup, `t[i & 7]`, a byte table, a load from a constant offset) are
-   MXOR on the data memory, and the scalar certificates model the memory
-   for them; constant global tables are in the start memory. A store at a
-   run-time index, a store outside the block that returns, a load after a
-   store of the same word, a run-time load in an in-place loop, and
-   `alloca` arrays are refused (#387: the design for run-time stores is
-   two exchanges and a history word per store; `alloca`s that survive
-   SROA are written at run-time indexes, so they wait for those stores).
+8. **Arrays (#360, #361, #368, #387).** Loads at a run-time index the
+   lifter can bound (a table lookup, `t[i & 7]`, a byte table, a load from
+   a constant offset) are MXOR on the data memory, and the scalar
+   certificates model the memory for them; constant global tables are in
+   the start memory. Stores at a run-time index work on a shadow with a
+   history word each (`store`); only the whole-run `lift` and `lift-mem`
+   certificates take them, the structural check and `lift-sim` refuse
+   them by name. A store at a constant index outside the block that
+   returns, a load after such a store, a written array also reached at a
+   constant index, a store in any loop, a run-time load in an in-place
+   loop, and `alloca` arrays are refused.

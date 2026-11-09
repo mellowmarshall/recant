@@ -47,11 +47,14 @@ fn every_call_transfer_runs_as_its_lemma() {
     assert_eq!(n, [0, 0, 0, 0]);
 }
 
-/// Every program's call transfers and `main`'s `HALT`, with the program's
-/// words and memory flag.
+/// Every program's call transfers, link `EXCH`s and `main`'s `HALT`, with
+/// the program's words and memory flag ([`nested`] too: its `EXCH`s with
+/// park flags).
 fn lemmas(live: bool) -> Vec<(Transfer, Certificate)> {
     let mut out = Vec::new();
-    for (name, m, p) in programs() {
+    let (nm, np) = nested();
+    let all = programs().into_iter().chain([("nested".to_string(), nm, np)]);
+    for (name, m, p) in all {
         let c = wf::check(&m).expect("checked");
         let r = backend_struct::check(&c, &p).unwrap_or_else(|e| panic!("{name}: {e}"));
         let prog = &p.program.machine.prog;

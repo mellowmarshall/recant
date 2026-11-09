@@ -15,7 +15,7 @@ use recant_backend::{Target, compile_mem};
 use recant_cli::energy_budget::{check, parse as budgets};
 use recant_cli::energy_programs::Costed;
 use recant_core_model::uop::Class;
-use recant_mir::cost::{statements, worst_in};
+use recant_mir::cost::{over, statements, worst_in};
 use recant_mir::ir::Dir;
 use recant_mir::wf;
 
@@ -38,6 +38,9 @@ fn a_base_case_counts_once() {
     let r = c.costs.procs[0].clone().expect("bounded");
     assert_eq!(r.0[0], want, "{r:?}");
     assert!(r.0[0] < 4 * A, "below the old form");
+    // control: the self call's path has four (the guard's end, the call,
+    // the arm's end, the join's end), as many as any, so 4 · 2^32
+    assert_eq!(r.0[5], 4 * (A - 1) + 4, "{r:?}");
     for j in [0u32, 3, 9] {
         let dirs = [(Dir::Forward, [j, 0]), (Dir::Backward, [j, 4])];
         for (dir, start) in dirs {
@@ -113,6 +116,23 @@ fn base_case(n: usize) -> Costed {
     let p = recant_syntax::parse(&src.replace(&four, &more)).expect("parses");
     let m = recant_mir::lower::lower(&p).expect("lowers");
     Costed::new(format!("{id} ({n} updates)"), m, None)
+}
+
+/// Where a budget is first passed follows the chain's run: the outer
+/// activations' steps to the self call (`k -= 1`, 2^32 − 1 times), then
+/// the last activation's base case, then their steps back (`k += 1`). So
+/// `r` of base_heavy passes `data <= 2^32 − 1` at the base case's first
+/// update (line 15), and `data <= 2^33 + 1` at the last `k += 1` (line
+/// 22).
+#[test]
+fn a_budget_is_first_passed_in_the_chain_s_order() {
+    let c = fixture("base_heavy");
+    for (limit, line, sum) in [(A - 1, 15, A), (2 * A + 1, 22, 2 * A + 2)] {
+        let at = over(&c.module, &c.costs, Some(0), 0, limit).expect("over");
+        assert_eq!(c.place(Some(0), at.0), format!("line {line}"), "{limit}");
+        assert_eq!(at.1, sum, "{limit}");
+    }
+    assert_eq!(over(&c.module, &c.costs, Some(0), 0, 2 * A + 2), None);
 }
 
 /// The PISA-T worst case has the same form. At PISA-T the self call's

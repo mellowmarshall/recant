@@ -381,12 +381,18 @@ impl Design {
 
     /// Set every `L_m` (and its `R_m`) so the node's susceptance at each
     /// harmonic is zero with the loads `t` (fixed point; the cross terms
-    /// are small).
+    /// are small). A resonator at a harmonic the bank does not drive (an
+    /// even-harmonic trap, [`crate::bank_even::trap`]) is not trimmed: it
+    /// stays at its own series resonance, and it is in the node's
+    /// admittance the others are trimmed against.
     pub fn trim(&mut self, t: (Load, Load)) {
         self.trim = t;
         for _ in 0..50 {
             let mut change = 0.0f64;
             for n in 0..self.res.len() {
+                if !self.bank.harmonics().any(|k| k == self.res[n].k) {
+                    continue;
+                }
                 let w = self.w(self.res[n].k);
                 let rest = self.node_y(w, t) - self.branch_y(n, w);
                 // the branch must cancel the rest's susceptance: B = −Im(rest)

@@ -6,7 +6,7 @@
 //! ([`crate::bank_cosim_sched`]): each run stored as it ends, the analysis
 //! run on what the store holds.
 
-use crate::bank::Design;
+use crate::bank::{Cx, Design};
 use crate::bank_cosim::{self as bc, BlockCycle, Drive, Pattern, Split};
 use crate::bank_cosim_deck::{self as deck, Rail};
 use crate::bank_cosim_run::{BLOCK_WAVES, design};
@@ -92,6 +92,18 @@ pub struct Banked {
     pub drive: Drive,
     /// The controller in the loop, if any ([`crate::bank_loop`]).
     pub control: Option<Gains>,
+    /// The node's even start ([`crate::bank_cosim_deck::Rail::even`]).
+    pub even: Option<[Cx; 3]>,
+}
+
+/// An undriven resonator's share (a trap, [`crate::bank_even::trap`]) of
+/// a co-simulation run's peak per simulated cycle, bytes (measured: 24
+/// traps on eight rails added 104 MiB over 7 cycles, 0.62 MiB each).
+pub const TRAP_CYCLE: u64 = 3 << 18;
+
+/// [`sched::cosim_peak`] with `traps` undriven resonators on each rail.
+pub fn trapped_peak(rails: usize, cycles: usize, traps: usize) -> u64 {
+    sched::cosim_peak(rails, cycles) + (cycles * rails * traps) as u64 * TRAP_CYCLE
 }
 
 /// The co-simulation job of pattern `p` over `waves` waves with the rails
@@ -115,6 +127,7 @@ pub(crate) fn cosim_job<'a>(
                 Some(_) => bank_loop::lines(d, t, r.ph, &r.drive),
                 None => deck::sines(d, t, r.ph, &r.drive),
             },
+            even: r.even,
         })
         .collect();
     let body = deck::deck(&cr::deck(&chain, pair, t, Some(w)), d, t, &decked)?;
@@ -149,7 +162,7 @@ pub(crate) fn cosim_job<'a>(
         key: wire::key("cosim", &format!("{} {tag} {waves}", p.name()), &all),
         names: cr::unit_names(&chain),
         cols: cols.iter().chain(&est).cloned().collect(),
-        bytes: sched::cosim_peak(rails.len(), n),
+        bytes: trapped_peak(rails.len(), n, d.res.len() - d.bank.harmonics().count()),
         run: Box::new(move || {
             let built = chain.build(pair, Some(w));
             let mut v = cr::vectors(&chain, t, &built.taps);
@@ -259,4 +272,20 @@ pub fn block_of(blocks: &[Block], p: Pattern) -> &Block {
         .iter()
         .find(|x| x.pattern == p)
         .expect("every pattern")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_trapped_estimate_covers_the_measured_peak() {
+        // eight rails with three traps each, 7 cycles: measured 621 MiB
+        // (the same deck without traps: 517 MiB)
+        let mib = 1u64 << 20;
+        assert_eq!(TRAP_CYCLE, 3 * mib / 4);
+        let est = trapped_peak(8, 7, 3);
+        assert!(est >= 621 * mib && est / 2 <= 621 * mib, "{}", est / mib);
+        assert_eq!(trapped_peak(8, 7, 0), sched::cosim_peak(8, 7));
+    }
 }

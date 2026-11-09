@@ -187,12 +187,15 @@ impl Slow {
     /// The update after an interval with counters `acc`: the integral drive
     /// and gears of `st` moved, and the drive for the next `M` cycles.
     pub fn update(&self, d: &Design, st: &mut State, acc: &Acc) -> Drive {
-        self.update_by(st, acc, &self.deltas(d))
+        let (d0, dh) = self.deltas(d);
+        let dh = dh.into_iter().map(|x| Cx::new(x, 0.0)).collect();
+        self.update_by(st, acc, &(d0, dh))
     }
 
     /// [`Slow::update`] with the drive steps `(d0, dh)` given (the mean's,
-    /// then per harmonic; [`crate::bank_relock::Law::deltas`]).
-    pub fn update_by(&self, st: &mut State, acc: &Acc, (d0, dh): &(f64, Vec<f64>)) -> Drive {
+    /// then per harmonic, complex: a step turned from the counters' phase;
+    /// [`crate::bank_relock::Law::steps`]).
+    pub fn update_by(&self, st: &mut State, acc: &Acc, (d0, dh): &(f64, Vec<Cx>)) -> Drive {
         let d0 = *d0;
         let sg = |x: i64| x.signum();
         // gear: doubled while the sign repeats, halved when it turns
@@ -219,8 +222,8 @@ impl Slow {
             // counter −Im E
             let (ic, pc) = step(1 + 2 * n, sg(a[0]));
             let (is, ps) = step(2 + 2 * n, sg(a[1]));
-            st.i.j[n] = st.i.j[n] + Cx::new(ic, -is).scale(dh[n]);
-            out.j.push(st.i.j[n] + Cx::new(pc, -ps).scale(dh[n]));
+            st.i.j[n] = st.i.j[n] + Cx::new(ic, -is) * dh[n];
+            out.j.push(st.i.j[n] + Cx::new(pc, -ps) * dh[n]);
         }
         out
     }

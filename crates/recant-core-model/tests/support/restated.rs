@@ -53,6 +53,13 @@ pub fn check(w: &Workload, b: &Baseline, prices: &[Prices], want: &[Restated], w
             "control logic ({} SE of re-decodes and {} held bits)",
             fr.redecode, fr.bits
         ),
+        match fr.lane2 {
+            0 => format!("{} held bits).", fr.bits),
+            n => format!(
+                "{} held bits); the second lane's front end {n} SE and {} bits, in place of #404's {}-bit proxy.",
+                fr.bits, fr.lane2_bits, w.bits.lane2_proxy
+            ),
+        },
         format!(":\n\n{RESTATED_HEAD}| "),
     ] {
         assert!(text.contains(&says), "the restated paragraph: {says:?}");

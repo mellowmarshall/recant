@@ -30,17 +30,17 @@
 //! array, which the lift certificate claims (its `oob` covers the stores
 //! as the loads), never assumes.
 //!
-//! **Poison, word by word.** LLVM poisons only the word a poison value is
-//! stored into. So `M` has a second array `P` beside it, each word's
-//! poison as a word (1 poison, 0 not) at the same address ([`Mem`]). At
-//! the entry no word is poison; a store writes the stored value's poison
-//! into `P`; a load, and a result word, is poison when its index is or
-//! its word of `P` is not 0. A single flag for the whole memory would make
-//! every later word poison once one poison value is stored: the claim
-//! would then waive words LLVM defines, and a wrong program could prove.
-//! While no store on a path may store poison, `P` is not built at all
-//! (`None`), so a function that never stores poison has the query it
-//! would have without it.
+//! **Poison.** The memory carries none: a word stored from a poison
+//! value reads as that value's bits, and a load of it is poison only when
+//! its index is. LLVM would let such a word be any value, so the claim
+//! asks more than LLVM does (the word must equal the bits), never less: a
+//! program it proves is right on every run LLVM defines. It refutes some
+//! right programs that store poison, which the kernels never do. A single
+//! flag for the whole memory, set once any poison value is stored, would
+//! waive every later word, words LLVM defines among them, so a wrong
+//! program could prove. Poison word by word (a second array beside `M`)
+//! would waive exactly LLVM's words; it is left to #403, because it costs
+//! the kernel's `lift` more than the attempt limit (rlimit 125,348,239).
 //!
 //! **The layout** (`crate::lift_mem` checks the lifter's): each written
 //! array has a shadow of its words after all the arrays, in array order,
@@ -52,17 +52,15 @@
 use crate::llvm_bv::{V, operand, value};
 use crate::llvm_ir::{Arg, Func};
 use crate::llvm_mem::{Array, DATA, Memory};
-use crate::smtlib::{Script, Sort, app, eq, ite, lit, not, or, zext};
+use crate::smtlib::{Script, Sort, app, ite, lit, zext};
 use std::collections::HashMap;
 
-/// The function's own memory on one path (the module documentation).
+/// The function's own memory on one path: an SMT array of words (the
+/// module documentation).
 #[derive(Clone, Debug)]
 pub(crate) struct Mem {
-    /// Its words: an SMT array.
+    /// Its words.
     pub(crate) bits: String,
-    /// Each word's poison (1) or not (0) at the word's address, an SMT
-    /// array; `None` while no store on the path may have stored poison.
-    pub(crate) poison: Option<String>,
 }
 
 /// Give each written array (`written`) its shadow, from data word `base`
@@ -139,25 +137,7 @@ pub(crate) fn initial(m: &Memory, env: &HashMap<String, V>) -> Result<Mem, Strin
         let addr = lit(32, u64::from(shadowed(m, w)));
         term = app("store", &[&term, &addr, &zext(32 - a.width, &p.bits)]);
     }
-    Ok(Mem {
-        bits: term,
-        poison: None,
-    })
-}
-
-/// The poison array where no word is poison yet: [`DATA`] with 0 at each
-/// word of each written array (no other address of it is read).
-fn clean(m: &Memory) -> String {
-    let words = m
-        .words
-        .iter()
-        .filter(|w| m.arrays[w.array].shadow.is_some());
-    words.fold(DATA.to_string(), |p, w| {
-        app(
-            "store",
-            &[&p, &lit(32, u64::from(shadowed(m, w))), &lit(32, 0)],
-        )
-    })
+    Ok(Mem { bits: term })
 }
 
 /// The address of word `w` of a written array in the function's own
@@ -175,69 +155,34 @@ fn address(base: u32, x: &V, from: u32) -> String {
 }
 
 /// A run-time load of width `w` of a written array from `m`: the low `w`
-/// bits of the word, poison with the index or with the word's poison.
+/// bits of the word, poison with the index (the module documentation).
 pub(crate) fn load(m: &Mem, base: u32, x: &V, from: u32, w: u32) -> V {
-    let at = address(base, x, from);
-    let word = app("select", &[&m.bits, &at]);
+    let word = app("select", &[&m.bits, &address(base, x, from)]);
     let bits = match w {
         32 => word,
         w => format!("((_ extract {} 0) {word})", w - 1),
     };
-    let poison = match &m.poison {
-        None => x.poison.clone(),
-        Some(p) => {
-            let marked = not(&eq(&app("select", &[p, &at]), &lit(32, 0)));
-            or(&[x.poison.clone(), marked])
-        }
-    };
-    value(&bits, &poison, w)
+    value(&bits, &x.poison, w)
 }
 
-/// The memory after a run-time store of `v` at index `x`: the word, and
-/// its poison (`mem`: the function's arrays).
-pub(crate) fn store(
-    s: &mut Script,
-    mem: &Memory,
-    m: &Mem,
-    (base, x, from): (u32, &V, u32),
-    v: &V,
-) -> Mem {
+/// The memory after a run-time store of `v` at index `x`.
+pub(crate) fn store(s: &mut Script, m: &Mem, (base, x, from): (u32, &V, u32), v: &V) -> Mem {
     let at = address(base, x, from);
     let word = zext(32 - v.w, &v.bits);
     let bits = s.define("lm", Sort::Mem, &app("store", &[&m.bits, &at, &word]));
-    let poison = match (&m.poison, v.poison.as_str()) {
-        (None, "false") => None,
-        (p, vp) => {
-            let p = p.clone().unwrap_or_else(|| clean(mem));
-            let mark = ite(vp, &lit(32, 1), &lit(32, 0));
-            Some(s.define("lp", Sort::Mem, &app("store", &[&p, &at, &mark])))
-        }
-    };
-    Mem { bits, poison }
+    Mem { bits }
 }
 
 /// The memory where edges join: each edge's guard and its memory, the
 /// last taken where no guard holds (the block then does not run).
-pub(crate) fn join(s: &mut Script, mem: &Memory, ins: &[(String, Mem)]) -> Result<Mem, String> {
+pub(crate) fn join(s: &mut Script, ins: &[(String, Mem)]) -> Result<Mem, String> {
     let ((_, last), rest) = ins.split_last().ok_or("a block that no edge enters")?;
     let mut bits = last.bits.clone();
     for (g, m) in rest {
         bits = ite(g, &m.bits, &bits);
     }
-    let poison = match ins.iter().all(|(_, m)| m.poison.is_none()) {
-        true => None,
-        false => {
-            let of = |m: &Mem| m.poison.clone().unwrap_or_else(|| clean(mem));
-            let mut p = of(last);
-            for (g, m) in rest {
-                p = ite(g, &of(m), &p);
-            }
-            Some(s.define("lp", Sort::Mem, &p))
-        }
-    };
     Ok(Mem {
         bits: s.define("lm", Sort::Mem, &bits),
-        poison,
     })
 }
 

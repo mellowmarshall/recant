@@ -259,13 +259,13 @@ pub(crate) fn walk(
         };
         let mut mem = match written {
             Some(m) if b == start => Some(store::initial(m, &env)?),
-            Some(m) => {
+            Some(_) => {
                 let ins: Vec<(String, Mem)> = edges
                     .iter()
                     .filter(|((_, to), _)| *to == b)
                     .filter_map(|((from, _), g)| Some((g.clone(), mems.get(from)?.clone())))
                     .collect();
-                Some(store::join(s, m, &ins)?)
+                Some(store::join(s, &ins)?)
             }
             None => None,
         };
@@ -442,8 +442,7 @@ fn access(
         } => {
             let x = operand(env, idx, *from)?;
             let v = operand(env, val, i.width)?;
-            let arrays = f.memory.as_ref().ok_or("a store of no array".to_string())?;
-            *m = store::store(s, arrays, m, (*base, &x, *from), &v);
+            *m = store::store(s, m, (*base, &x, *from), &v);
             Ok(Some((None, v)))
         }
         Kind::Load {

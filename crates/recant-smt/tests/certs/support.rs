@@ -206,9 +206,9 @@ pub fn solved(query: &str) -> Result<Answer, String> {
 /// in neither form within the short limit, so that limit alone would make
 /// it undecided, a weaker claim. One entry is there for headroom instead:
 /// `arrays::huffman::count_lengths`'s `lift` proves within the short limit
-/// (rlimit 87,201,007, the same on two empty-cache runs), but at 87 % of
-/// it, so a small change of its query could pass the limit (#403 looks for
-/// a cheaper encoding). By certificate name and claim, with why. With the
+/// (rlimit 87,200,751 from an empty cache), but at 87 % of it, so a small
+/// change of its query could pass the limit (#403 looks for a cheaper
+/// encoding). By certificate name and claim, with why. With the
 /// cache warm they cost nothing.
 pub const LONG: &[(&str, Claim, &str)] = &[
     (
@@ -229,7 +229,7 @@ pub const LONG: &[(&str, Claim, &str)] = &[
     (
         "arrays::huffman::count_lengths",
         Claim::Lift,
-        "16 stores at a run-time index (#387): proves at rlimit 87.2M, 87% of the attempt limit",
+        "headroom: 16 stores at a run-time index (#387) prove at rlimit 87.2M, 87% of the attempt limit",
     ),
 ];
 

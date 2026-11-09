@@ -2443,7 +2443,7 @@ says, forward and backward, as for a program of words alone
   exit code run by the encoding in every program, words alone included
   (`sim_call` replaces the callee at its entry by its summary). A flow
   lemma for them is new work for every program, not a park-flag change:
-  it is left (#396).
+  #396 makes their straight-line stretches lemmas (below).
 
 **Checked** (tests/certs/backend_memory_flow.rs, and the #334 and #358
 tests): all 13 memory programs prove both simulation forms; the 6 placed
@@ -2453,8 +2453,9 @@ checked at the lemma level only: the 34,000-statement programs of
 `backend_far_join.rs`, compiled with `msize` 1, have a `far-entry`, a
 `far-jump`, a `cond-entry` and a `cond-jump`, and each of their lemmas
 with park flags proves and is refuted without the live premise. No
-memory program with a far form runs through the simulation forms (those
-programs take over 5 GB before the solver). Near misses, each refuted:
+memory program with a far form ran through the simulation forms (those
+programs took over 5 GB before the solver; #396 finds and fixes why,
+below). Near misses, each refuted:
 
 - each of those 6 lemmas without the premise that the condition
   register is live (a branch word on a parked register stops with
@@ -2500,3 +2501,97 @@ the hook not taking paths in a memory program, as on main (the count,
   reaches the exact related machine, so the backward run, a function,
   returns); only its stops are new.
 - **Flow lemmas for call code** (above), in every program.
+
+
+## Call code stretches, and a long arm's cost (#396)
+
+Slice 10 of #315.
+
+- **The call code's stretches as lemmas, in every program**
+  (`sim_links`). The call code's templates state no paths, but each has
+  straight-line stretches (`LinkAdd`, now with the register's role and a
+  negation, and `Mark::Line`): a call's `ADDI r31` before and after its
+  `SWAPBR` (near, as the long calls already had), a procedure's exit
+  `ADDI r31, exit - entry; NEG r31`, a saving entry's `ADDI r30, k` and a
+  saving exit's `ADDI r30, -k` and its exit stretch, and `main`'s stack
+  start `ADDI r30, k` and end `ADDI r30, -k`. Each placed instance's
+  lemma (`backend_link::link_lemma`, at its real indices, as a long
+  call's): from any machine at the stretch's start, BR 0, the run
+  reaches its end with BR 0, the register `±(x + offset)` and every other
+  register and data word unchanged; in a program with memory or park
+  flags, from a free flag on every register with the stretch's register's
+  live, every flag unchanged too (name suffix ` parked`). Both simulation
+  certificates carry them. The hook takes a stretch forward at its start
+  and backward at its end (R-STEP, as a branch pair's path) where BR is 0
+  and the register's flag is the live literal; elsewhere its words run.
+  The call code's `SWAPBR`s (the call's transfer, the entry, the return),
+  a saving entry's and exit's `EXCH` of the link with its stack word and
+  `main`'s `HALT` are no stretch: they still run by the encoding.
+- **Counted** (`Fallbacks::links`; test
+  `every_call_code_stretch_runs_as_its_lemma`, over every example and
+  the 13 memory programs): the stretch starts reached forward and ends
+  reached backward whose words ran by the encoding. Main: 76 forward and
+  155 backward (no stretch had a lemma the simulation used). Here: **0
+  and 0**, pinned. The spans and branch pairs stay at 0 and 0.
+- **A long arm's cost.** Measured on short arms (`if a == 0 then b += 1
+  else c += 1 (n times) fi b == 1`, `msize` 1), the memory simulation's
+  query grew as the square of the arm: n = 100, 200, 400 gave 1.8, 7.1
+  and 28.1 MB forward, and backward no query past 256 stops. Two causes,
+  both in the forward claim's text, and one bound:
+  - each R-MIR stop of a block was paired with every PISA-T stop of its
+    kind (n `SParked` events × n `TPark` stops, each with its state);
+  - each stop's guard listed the negation of every earlier one;
+  - backward, one path starts at each stop, and `pisa::MAX_PATHS`
+    counted the starts not yet reached, so the run was refused.
+  Now a body statement's stop is a stop in its own code alone (`[start,
+  end)` of its span: the stop discipline puts every stop of a statement,
+  its trap stubs included, there; a statement with no span keeps every
+  stop), the guard that no earlier event stopped the run is named at each
+  event, and a start that has not stepped is not counted as a path (the
+  paths are run in order and merge as the run reaches them). The pairing
+  only makes the claim stronger. n = 400 is now 0.42 MB forward and 0.60
+  MB backward; n = 1,600, 3,200 and 6,400 give 1.6, 3.3 and 6.6 MB
+  forward (2.4, 4.8 and 9.6 MB backward), 26 to 82 MB RSS; at 3,200 both
+  forms prove in about 0.5 s each with 85 MB peak, the solver included.
+  So the query is about 1 KB (forward) and 1.5 KB (backward) a
+  statement: the 34,000-statement programs would be about 35 and 51 MB
+  of query, under `MAX_QUERY_BYTES` (128 MB), and about 400 MB of RSS by
+  the slope. They are not run through the simulation (not measured, by
+  rule); the backward build's time grows faster than its size (0.09,
+  0.23 and 0.69 s at 1,600, 3,200 and 6,400: the run picks its next path
+  among every start).
+- **Far forms through the simulation.** `recant_backend::compile_far`
+  emits a label in the far form though its near pair fits, so a far entry
+  (`main_h2`) and a far jump (`main_n1`) of a 300-statement arm prove
+  `backend-sim` and `backend-back-sim`, with `msize` 1 and 0, and with
+  `msize` 1 the whole-run `backend` forward and backward
+  (`backend_far_sim.rs`, 3 s and 97 MB in all).
+
+**Checked** (tests/certs/backend_call_links.rs, backend_far_sim.rs, and
+every simulation test before): every placed stretch's lemma of the
+examples and memory programs proves (with park flags in a memory
+program); `long_calls`' programs now carry 12 flow and stretch lemmas
+(5 before), each proved. Near misses, each refuted: each memory
+program's stretch lemma without its register's live premise (a parked
+`r31` or `r30` stops the `ADDI` with `TPark`); a procedure's exit lemma
+without its negation, and `main`'s stack start subtracting its frame; a
+far entry with its then arm's `ADDI r2, 1` made `ADDI r2, 2` (by the
+simulation's words). The hook's flag check has no reachable near miss
+(r30 and r31 are never homes), so `sim_links`' unit test pins it, as
+`sim_jumps_guards` does for the branch pairs. Tier 1 pins the cost:
+`a_long_arm_s_simulation_queries_grow_as_the_arm` (150 against 300
+statements, both forms at most 2.5 times the bytes; light, 0.05 s).
+
+Mutants, each caught alone: no stretch taken (the count, 76 and 155);
+the flag check dropped (the unit test); the exit's negation dropped in
+the hook (every simulation test of a program with a procedure); the
+backward stretch adding its offset (`backend-back-sim`); the stretch
+lemma's live premise dropped (the lemma test); its negation claim
+dropped (the lemma test); the statement pairing dropped, the guards not
+named, and every start counted as a path (each the growth test).
+
+**Left:** a backward simulation form (only `array_reverse.rc`'s
+backward run is not certified; the design is in the #386 section), and
+the call code's `SWAPBR`s and link `EXCH`s, which still run by the
+encoding (a lemma for them must state the transfer into the callee and
+the stack word, which the call summary now gives).

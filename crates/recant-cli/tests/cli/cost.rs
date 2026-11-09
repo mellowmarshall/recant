@@ -147,7 +147,7 @@ impl Tally {
 /// Programs of this test's own: a backward run that passes blocks a
 /// literal cuts off forward (an uncall of an `if 1`), and the loop rules'
 /// bounds and near misses (`cost_loops`).
-pub(crate) const FIXTURES: [&str; 11] = [
+pub(crate) const FIXTURES: [&str; 12] = [
     "crates/recant-cli/tests/cost/uncall_literal_if.rc",
     "crates/recant-cli/tests/cost/step_order.rc",
     "crates/recant-cli/tests/cost/count_to.rc",
@@ -159,6 +159,7 @@ pub(crate) const FIXTURES: [&str; 11] = [
     "crates/recant-cli/tests/cost/uncall_bump.rc",
     "crates/recant-cli/tests/cost/step_exch.rc",
     "crates/recant-cli/tests/cost/count_call.rc",
+    "crates/recant-cli/tests/cost/rec_down.rc",
 ];
 
 #[test]

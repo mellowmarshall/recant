@@ -198,6 +198,13 @@ error; a closed stderr loses the message, never the exit code.
   seeded store: each activation within its procedure's worst case, the
   steps equal to the interpreter's meter, and a finished forward one-path
   run exactly at the worst case; the lifted programs that stay bounded.
+- `cost_loops.rs` and `cost_recur.rs`: each loop rule's and the recursion
+  rule's bound met by runs of the test's own programs (tests/cost), and a
+  near miss of each condition refuted by a run; `fib` bounded forward and
+  not backward, `rec_in_loop`'s `r` refused by its loop.
+- `cost_pisa.rs`: the PISA-T worst case (with operand reads) against the
+  core model's counts, each run against its own direction's worst case;
+  the operand reads per R-MIR fanout, which no price per fanout can fix.
 - `energy_lock.rs`: the ratchet on dot_product.rc edited (a raise refused
   without its line, passed with it; a raise in each class, and one beside
   a lower count; a lowering free; a new or unbounded procedure a raise;

@@ -14,7 +14,10 @@
 //! it), and for each call its callee target's worst case. So it is the longest path in both
 //! directions, a conditional on a literal goes one way, each loop runs at
 //! most its proven bound (the same loop rules, on the same blocks), and a
-//! loop with no proven bound or a cycle of calls is [`Unbounded`]. A
+//! loop with no proven bound or a cycle of calls is [`Unbounded`] (but a
+//! target's calls of itself, which the recursion rule bounds: #417, its
+//! chain of activations, each its code once). [`main_in`] gives `main`'s
+//! worst case in one direction alone. A
 //! pass of a block retires a subset of its code (a branch skips the
 //! landing it does not take), so the count is an upper bound, and equal
 //! to a run's where every block's code runs whole: a program with one
@@ -23,9 +26,9 @@
 use crate::{Compiled, Target};
 use recant_emu::encoding::decode;
 use recant_emu::isa::Instr;
-use recant_mir::cost::{Unbounded, worst_over, writes};
+use recant_mir::cost::{Unbounded, worst_dir, worst_self, writes};
 use recant_mir::interp::Site;
-use recant_mir::ir::{Instr as RInstr, Module};
+use recant_mir::ir::{Dir, Instr as RInstr, Module};
 use std::collections::HashMap;
 
 /// A target's worst case, or why it has none.
@@ -38,6 +41,37 @@ pub fn targets<const N: usize>(
     m: &Module,
     weigh: &dyn Fn(Instr) -> [u64; N],
 ) -> Vec<(Target, Worst<N>)> {
+    let (order, _, memo) = solved(c, m, weigh);
+    order.into_iter().map(|t| (t, memo[&t].clone())).collect()
+}
+
+/// The worst case of `main`'s runs in direction `dir` alone (its callees'
+/// either way): at most its worst case in [`targets`].
+pub fn main_in<const N: usize>(
+    c: &Compiled,
+    m: &Module,
+    weigh: &dyn Fn(Instr) -> [u64; N],
+    dir: Dir,
+) -> Worst<N> {
+    let (_, code, memo) = solved(c, m, weigh);
+    let own = own(m, Target::Main, &code, &memo)?;
+    worst_dir(&m.main, None, &writes(m), &own, dir)
+}
+
+/// Each target's code weighed by block, and every target solved.
+type Solved<const N: usize> = (
+    Vec<Target>,
+    HashMap<(Target, usize), [u64; N]>,
+    HashMap<Target, Worst<N>>,
+);
+
+/// The targets in compile order, each block's weighed code, and each
+/// target's worst case.
+fn solved<const N: usize>(
+    c: &Compiled,
+    m: &Module,
+    weigh: &dyn Fn(Instr) -> [u64; N],
+) -> Solved<N> {
     let mut code: HashMap<(Target, usize), [u64; N]> = HashMap::new();
     let mut order: Vec<Target> = Vec::new();
     for b in &c.blocks {
@@ -72,7 +106,7 @@ pub fn targets<const N: usize>(
     for &t in &order {
         solve(m, t, &code, &writes, &mut memo);
     }
-    order.into_iter().map(|t| (t, memo[&t].clone())).collect()
+    (order, code, memo)
 }
 
 /// The calls of target `t`'s code, with their sites and callee targets.
@@ -109,7 +143,8 @@ fn solve<const N: usize>(
         if !open.contains(&p) {
             open.push(p);
         }
-        let cs = calls(m, p);
+        // a self call (the same target) is the recursion rule's
+        let cs: Vec<_> = calls(m, p).into_iter().filter(|c| c.1 != p).collect();
         let cycle = cs
             .iter()
             .find(|(_, q, _)| open.contains(q) && !memo.contains_key(q));
@@ -144,17 +179,34 @@ fn worst_of<const N: usize>(
     let Some(proc) = p.code(m) else {
         return Ok([0; N]);
     };
-    let mut own: Vec<[u64; N]> = (0..proc.blocks.len())
+    let me = match p {
+        Target::Main => None,
+        Target::Proc(i, d) => Some((i, d)),
+    };
+    worst_self(&proc, me, writes, &own(m, p, code, memo)?)
+}
+
+/// Each block's pass of target `p`: its code, and each call's callee
+/// target's worst case (a self call's left out: the recursion rule counts
+/// each activation once).
+fn own<const N: usize>(
+    m: &Module,
+    p: Target,
+    code: &HashMap<(Target, usize), [u64; N]>,
+    memo: &HashMap<Target, Worst<N>>,
+) -> Result<Vec<[u64; N]>, Unbounded> {
+    let blocks = p.code(m).map_or(0, |c| c.blocks.len());
+    let mut own: Vec<[u64; N]> = (0..blocks)
         .map(|b| code.get(&(p, b)).copied().unwrap_or([0; N]))
         .collect();
     for (site, q, callee) in calls(m, p) {
         let Site::Instr(b, _) = site else { continue };
         let w = match memo.get(&q) {
-            Some(Ok(w)) => *w,
-            Some(Err(_)) => return Err(Unbounded::Callee { site, callee }),
-            None => [0; N],
+            Some(Ok(w)) if q != p => *w,
+            Some(Err(_)) if q != p => return Err(Unbounded::Callee { site, callee }),
+            _ => [0; N],
         };
         own[b] = std::array::from_fn(|k| own[b][k].saturating_add(w[k]));
     }
-    worst_over(&proc, writes, &own)
+    Ok(own)
 }

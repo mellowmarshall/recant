@@ -1,0 +1,25 @@
+// A near miss of the recursion rule (from the review of #417): the
+// counter is swapped with a before the guard, so the guard k == 0 tests
+// a's word and each self call gets a back in a's slot. The guard's word is
+// not a counter's, so the self call's step is not known: no bound. From
+// k = 1, a = 5 the guard sees 5 at each depth and never holds.
+//
+// run: [1, 5] -> stop SFuel with fuel 8
+
+k a
+
+procedure r
+  k <=> a;
+  if k == 0 then
+    skip
+  else
+    k <=> a;
+    k -= 1;
+    call r;
+    k += 1;
+    k <=> a
+  fi k == 0;
+  k <=> a
+
+procedure main
+  call r

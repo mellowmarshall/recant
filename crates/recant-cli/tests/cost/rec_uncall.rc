@@ -1,0 +1,19 @@
+// A near miss of the recursion rule: an uncall of the procedure itself
+// runs it the other way. From k = 5, a = 1, r takes k to 4 and uncalls r,
+// whose backward run takes k back to 5 and calls r: the same store again.
+//
+// run: [5, 1] -> stop SFuel with fuel 8
+
+k a
+
+procedure r
+  if k == 0 then
+    skip
+  else
+    k -= 1;
+    uncall r;
+    k -= 1
+  fi a == 0
+
+procedure main
+  call r

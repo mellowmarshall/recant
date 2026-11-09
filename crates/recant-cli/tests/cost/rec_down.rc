@@ -1,0 +1,22 @@
+// The recursion rule (crates/recant-mir/src/cost.rs, The recursion rule):
+// every call of down is past the guard k == 0 by its false arm, and each
+// self call sees k one less, an odd step, so a run of down nests at most
+// 2^32 activations, each at most two updates. From k = j a run makes
+// j + 1 activations, each two updates: from k = 3, 4 and 8 updates.
+//
+// run: [3, 0] -> [3, 2] with fuel 6
+
+k a
+
+procedure down
+  if k == 0 then
+    a += 1;
+    a += 1
+  else
+    k -= 1;
+    call down;
+    k += 1
+  fi k == 0
+
+procedure main
+  call down

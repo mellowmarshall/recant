@@ -16,6 +16,7 @@ use recant_spice::asap7;
 use recant_spice::bank_cosim as bc;
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_relock::{Hold, JOINT, Law, READING_ERROR, held, joint};
+use recant_spice::bank_settle::{SETTLE, Schedule};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_run::{self as sr, CASES, Case, Looped, Plant};
 use std::sync::Mutex;
@@ -54,20 +55,20 @@ fn law(e: f64) -> Law {
 }
 
 /// One run: case, loop, reading error, cycles, seed, hold schedule.
-type Run = (Case, Slow, f64, usize, usize, Option<Hold>);
+type Run = (Case, Slow, f64, usize, usize, Schedule);
 
 /// The runs at M = 32, the hardest first.
 fn runs() -> Vec<Run> {
     let mut g = Vec::new();
     for k in 0..SEEDS {
         for e in [READING_ERROR, -READING_ERROR] {
-            g.push((CASES[2], LOOP, e, CYCLES, k, None));
+            g.push((CASES[2], LOOP, e, CYCLES, k, Schedule::None));
         }
-        g.push((CASES[0], LOOP, READING_ERROR, CYCLES, k, None));
-        g.push((CASES[1], LOOP, READING_ERROR, CYCLES, k, None));
+        g.push((CASES[0], LOOP, READING_ERROR, CYCLES, k, Schedule::None));
+        g.push((CASES[1], LOOP, READING_ERROR, CYCLES, k, Schedule::None));
     }
     for k in 0..SEEDS {
-        g.push((CASES[1], LOOP, -READING_ERROR, CYCLES, k, None));
+        g.push((CASES[1], LOOP, -READING_ERROR, CYCLES, k, Schedule::None));
     }
     g
 }
@@ -89,6 +90,11 @@ fn line(h: Option<(usize, usize, Option<usize>)>) -> String {
             l.map_or("none".into(), |x| x.to_string())
         )
     })
+}
+
+/// The longest run of cycles out of `ok`.
+fn longest_out(ok: &[bool]) -> usize {
+    ok.split(|x| *x).map(<[bool]>::len).max().unwrap_or(0)
 }
 
 /// Run `runs` (through the store), print each and return the failures.
@@ -120,13 +126,8 @@ fn drive(runs: &[Run]) -> Vec<String> {
                         break;
                     };
                     let l = law(*e);
-                    let r = sr::run_held(
-                        p,
-                        c,
-                        (sl, &l, h.as_ref()),
-                        (*n, seed(c, sl, &l, *k)),
-                        STORE.as_ref(),
-                    );
+                    let r =
+                        sr::run_held(p, c, (sl, &l, h), (*n, seed(c, sl, &l, *k)), STORE.as_ref());
                     if let Ok(r) = &r {
                         let ok: Vec<bool> =
                             r.cycles.iter().map(|y| sr::locked(d, y, true)).collect();
@@ -172,14 +173,16 @@ fn drive(runs: &[Run]) -> Vec<String> {
             })
             .collect();
         eprintln!(
-            "{} | M {} | ff {:+.0}% | seed {k} | hold {h:?} | {} cycles | derived: {} | joint {JOINT}: {}, cycles in it over the last 1024: {} | last 1024: wave {:.3} %, {}",
+            "{} | M {} | ff {:+.0}% | seed {k} | hold {h:?} (first held update ends cycle {:?}) | {} cycles | derived: {} | joint {JOINT}: {}, cycles in it over the last 1024: {}, longest out {} | last 1024: wave {:.3} %, {}",
             c.name,
             sl.m,
             100.0 * e,
+            r.held,
             cy.len(),
             line(held(&ok, sl.m)),
             line(held(&jt, sl.m)),
             jt[cy.len() - 1024..].iter().filter(|x| **x).count(),
+            longest_out(&jt[cy.len() - 1024..]),
             100.0 * band,
             worst.join(", ")
         );
@@ -215,9 +218,9 @@ fn at_m_128_a_step_that_holds_the_trim_offset_relocks_slowly() {
     };
     let mut g = Vec::new();
     for k in 0..SEEDS {
-        g.push((CASES[0], s, READING_ERROR, CYCLES, k, None));
-        g.push((CASES[1], s, READING_ERROR, CYCLES, k, None));
-        g.push((CASES[2], s, READING_ERROR, CYCLES, k, None));
+        g.push((CASES[0], s, READING_ERROR, CYCLES, k, Schedule::None));
+        g.push((CASES[1], s, READING_ERROR, CYCLES, k, Schedule::None));
+        g.push((CASES[2], s, READING_ERROR, CYCLES, k, Schedule::None));
     }
     let fails = drive(&g);
     assert!(fails.is_empty(), "{}", fails.join("\n"));
@@ -237,7 +240,23 @@ fn acquire_then_hold_keeps_the_joint_budget() {
     let g: Vec<Run> = runs()
         .into_iter()
         .filter(|r| r.0.drift_ppm == 0.0 || r.2 > 0.0 || r.0.drift_ppm < -200.0)
-        .map(|(c, s, e, _, k, _)| (c, s, e, 3 * CYCLES / 2, k, Some(h)))
+        .map(|(c, s, e, _, k, _)| (c, s, e, 3 * CYCLES / 2, k, Schedule::Fixed(h)))
+        .collect();
+    let fails = drive(&g);
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn a_state_driven_hold_on_new_seeds() {
+    // #426, item 2: the fixed hold's two hardest cases (−286 ppm with the
+    // reading 25% low: out for 120 cycles; the trim offset: out at the
+    // last cycle), on seeds 3 to 5 (no run of them was seen before the
+    // hold was chosen), 6144 cycles
+    let g: Vec<Run> = runs()
+        .into_iter()
+        .filter(|r| r.0.drift_ppm == 0.0 || (r.0.drift_ppm < -200.0 && r.2 < 0.0))
+        .map(|(c, s, e, _, k, _)| (c, s, e, 3 * CYCLES / 2, k + SEEDS, Schedule::State(SETTLE)))
         .collect();
     let fails = drive(&g);
     assert!(fails.is_empty(), "{}", fails.join("\n"));

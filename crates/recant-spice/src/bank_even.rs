@@ -42,6 +42,12 @@
 //! read about the same). Cycle by cycle the 2nd harmonic spreads by up to
 //! 0.79 mV about its mean with traps and 0.86 mV without (φ5): that part
 //! is data-borne, and a Q 3500 trap cannot follow it.
+//!
+//! **The traps' first real test** (issue #426, [`crate::bank_trap_run`]):
+//! on a reduced deck of φ5's rail with the block's measured even current,
+//! the traps start empty, fill at their envelope (1/e at cycle 560) and
+//! leave 1.20 / 0.63 / 0.25 mV, within 1.3 % of the rail model; under
+//! −286 ppm of drift, 3.68 / 1.86 / 0.72 mV (one source order).
 
 use crate::bank::{Cx, Design, Load, Resonator};
 use crate::bank_cosim::{BlockCycle, Split};

@@ -45,11 +45,16 @@ pub enum Invariant {
     ///    address un-decode, each a tick inside the MEM cycles; the cell is
     ///    never connected to a charged bitline, and the port ends idle.
     MemSequence,
+    /// The read-only data region (#392; its place in the data memory a
+    ///    model assumption [I], [`crate::mem::Rom`]): its words are fixed for
+    ///    the run, so no EXCH writes into it.
+    ReadOnly,
 }
 
 impl Invariant {
     /// The invariant's number in #2 §6 (0 for the MEM stage's sequence,
-    /// which is §6's MEM paragraph, not one of the ten).
+    /// which is §6's MEM paragraph, not one of the ten, and for the
+    /// read-only region, a check of this model's, not of #2).
     pub fn number(self) -> u32 {
         match self {
             Invariant::Interleave => 1,
@@ -60,7 +65,7 @@ impl Invariant {
             Invariant::ComeFrom => 6,
             Invariant::AdditivePc => 7,
             Invariant::DirDrain => 8,
-            Invariant::MemSequence => 0,
+            Invariant::MemSequence | Invariant::ReadOnly => 0,
         }
     }
 }

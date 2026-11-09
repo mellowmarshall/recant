@@ -14,7 +14,7 @@ use crate::decode::{Resolved, decode, delta};
 use crate::events::Events;
 use crate::exec::execute;
 use crate::invariants::{Invariant, Violation};
-use crate::mem::{Port, access};
+use crate::mem::{Port, Rom, access, in_rom};
 use crate::timing::Timing;
 use crate::uop::{Class, Fetched, Stage, Uop};
 
@@ -39,7 +39,8 @@ pub struct Thread {
     pub stop: Option<Trap>,
     /// Instructions retired.
     pub retired: u64,
-    /// The data words its accesses reached: the highest address + 1.
+    /// The data words its accesses reached: the highest address + 1 of its
+    /// accesses outside the read-only region.
     pub touched: usize,
     limit: u64,
     issued: u64,
@@ -70,6 +71,9 @@ pub struct Core {
     pub cycle: u64,
     /// The events counted.
     pub events: Events,
+    /// The read-only data region (#392), empty unless set by
+    /// [`Core::with_rom`].
+    pub rom: Rom,
     fetch: Option<Fetched>,
     stages: Vec<Option<Uop>>,
     released: Vec<bool>,
@@ -109,10 +113,18 @@ impl Core {
             threads,
             cycle: 0,
             events: Events::default(),
+            rom: 0..0,
             fetch: None,
             stages: vec![None; (timing.depth() - 1) as usize],
             released,
         }
+    }
+
+    /// The core with the data addresses `rom` of every thread taken as the
+    /// read-only region (its place [I], [`crate::mem::Rom`]).
+    pub fn with_rom(mut self, rom: Rom) -> Core {
+        self.rom = rom;
+        self
     }
 
     fn violation(&self, invariant: Invariant, thread: usize, detail: String) -> Violation {
@@ -362,15 +374,24 @@ impl Core {
         let Some(u) = &mut self.stages[first] else {
             return Ok(());
         };
-        if u.addr.is_none() {
+        let Some(addr) = u.addr else {
             return Ok(());
-        }
+        };
         let t = u.thread;
+        let rom = match in_rom(&self.rom, u.ctrl, addr) {
+            Ok(r) => r,
+            Err(e) => return Err(self.violation(Invariant::ReadOnly, t, e)),
+        };
         let th = &mut self.threads[t];
-        th.touched = th.touched.max(u.addr.unwrap_or(0) + 1);
+        if !rom {
+            th.touched = th.touched.max(addr + 1);
+        }
         match access(&mut th.m.mem, &mut th.port, u) {
             Ok(ticks) if ticks <= self.timing.mem_ticks() => {
-                self.events.mem_accesses += 1;
+                match rom {
+                    true => self.events.rom_reads += 1,
+                    false => self.events.mem_accesses += 1,
+                }
                 self.events.mem_ticks += u64::from(ticks);
                 Ok(())
             }

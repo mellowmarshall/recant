@@ -16,7 +16,12 @@
 //! - the clock loss of each: (1 − η)·r·delivered, with r (C_T·V² per
 //!   delivered energy) and η from the #18 bank [SIM on I];
 //! - a MEM access: the set's `memory` class, K·E_CMOS [I] (an upper bound:
-//!   no simulation of an EXCH-RAM access exists), kept apart.
+//!   no simulation of an EXCH-RAM access exists), kept apart;
+//! - a ROM word read (an MXOR from the read-only region, #392,
+//!   [`crate::mem::Rom`]): the same `memory` class [I] as an IMEM read, an
+//!   upper bound (no simulation of a ROM read exists), kept apart. The
+//!   region's words are not held bits and its leakage is left out (no
+//!   figure exists); its place in the data memory is [I].
 //!
 //! **Not in the core figure** (counted, no simulation exists): IF (IMEM
 //! read; given apart at the [I] memory class), ID decode and its PC add
@@ -38,8 +43,8 @@
 //! **Against Baseline A**, the core figure is compared: Baseline A is the
 //! PicoRV32 netlist alone (its decoder and control included, no memory),
 //! while the core figure leaves out IF, ID and the control logic, which
-//! favours Recant. The data banks, the [I] MEM and IMEM classes, an IMEM
-//! held as bits and ID's PC add are stated apart, never compared.
+//! favours Recant. The data banks, the [I] MEM, ROM and IMEM classes, an
+//! IMEM held as bits and ID's PC add are stated apart, never compared.
 
 use recant_energy::calibrate::{Inputs, PICKS, Pair, pick, stage2};
 use recant_energy::measured::Table;
@@ -200,6 +205,12 @@ impl Prices {
         )
     }
 
+    /// One access at the set's `memory` class, K·E_CMOS [I] (an upper
+    /// bound): a MEM access, an IMEM read or a ROM word read.
+    pub fn memory_class(&self) -> Pair {
+        (self.memory_k.0 * self.cmos.0, self.memory_k.1 * self.cmos.1)
+    }
+
     /// One held bit for one cycle at `eta`, clock loss included.
     pub fn hold_at(&self, eta: f64) -> Pair {
         let l = 1.0 - eta;
@@ -240,6 +251,9 @@ pub struct Ledger {
     pub hold_mem: Pair,
     /// The MEM accesses at the [I] memory class (upper bound), apart.
     pub memory: Pair,
+    /// The ROM word reads (the read-only region, its place [I]) at the [I]
+    /// memory class (upper bound), apart: not in the core.
+    pub rom_reads: Pair,
     /// The IMEM reads (IF) at the [I] memory class, apart: not in the core.
     pub imem_reads: Pair,
     /// The IMEM words if they were held bits (IMEM is taken as an
@@ -291,17 +305,13 @@ impl Ledger {
             (_, Some((lo, hi))) => add(latches, (lo.energy, hi.energy)),
             _ => scale(h, (ev.cycles * bits.core()) as f64),
         };
-        let class = |n: u64| {
-            (
-                n as f64 * p.memory_k.0 * p.cmos.0,
-                n as f64 * p.memory_k.1 * p.cmos.1,
-            )
-        };
+        let class = |n: u64| scale(p.memory_class(), n as f64);
         Ledger {
             datapath: scale(p.pass_at(eta), passes as f64),
             hold_core,
             hold_mem: scale(h, cycles * bits.mem as f64),
             memory: class(ev.mem_accesses),
+            rom_reads: class(ev.rom_reads),
             imem_reads: class(ev.fetches),
             imem_hold: scale(h, cycles * bits.imem as f64),
             pc_add: scale(p.pass_at(eta), ev.decodes as f64),

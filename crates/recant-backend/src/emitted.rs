@@ -4,7 +4,7 @@
 
 use crate::far::Far;
 use crate::long::Long;
-use crate::{FlowStep, Step};
+use crate::{BlockCode, FlowStep, Step};
 
 /// The emitted code of one procedure, or of one of its blocks
 /// ([`crate::flow::ProcCode::block`]).
@@ -36,6 +36,8 @@ pub struct Emitted {
     pub flows: Vec<FlowStep>,
     /// The far labels and long calls it read ([`Ask`]).
     pub reads: Reads,
+    /// Each block's code, in order, its start from this code's start.
+    pub blocks: Vec<BlockCode>,
 }
 
 impl Emitted {
@@ -54,6 +56,10 @@ impl Emitted {
         self.flows.extend(e.flows);
         self.reads.far.extend(e.reads.far);
         self.reads.long.extend(e.reads.long);
+        self.blocks.extend(e.blocks.into_iter().map(|b| BlockCode {
+            start: at + b.start,
+            ..b
+        }));
     }
 }
 

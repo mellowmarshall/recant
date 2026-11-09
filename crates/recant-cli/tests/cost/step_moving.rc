@@ -1,0 +1,18 @@
+// A near miss of the entry guard (crates/recant-mir/src/cost.rs, The loop
+// rules): the assertion k == n reads n, which the loop also steps, so
+// each return compares k with another word and none comes back to the
+// first. No rule bounds the loop. A rule that did not check n would
+// bound the top at 2^32 / 2^31 = 2 passes; this run passes it 11 times,
+// until the budget stops it.
+//
+// run: [0, 0] -> stop SFuel with budget 10
+
+k n
+
+procedure main
+  from k == n do
+    k += 2147483648;
+    n += 1
+  loop
+    skip
+  until k == 5

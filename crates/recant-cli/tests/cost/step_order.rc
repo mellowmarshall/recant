@@ -1,0 +1,18 @@
+// The entry guard (crates/recant-mir/src/cost.rs, The loop rules): the
+// counter k steps by 2^28, so it is 0 again at the 16th return and the
+// entry assertion stops the run there. The rule bounds the top at
+// 2^32 / 2^28 = 16 passes, and this run takes all 16. The exit k == 3
+// never holds forward; backward it is the entry guard, with the same
+// bound.
+//
+// run: [0, 0] -> stop SAssert with budget 20
+
+k a
+
+procedure main
+  from k == 0 do
+    k += 268435456;
+    a += 1
+  loop
+    skip
+  until k == 3

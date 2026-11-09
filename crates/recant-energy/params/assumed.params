@@ -23,6 +23,12 @@
 # core pays for the same instruction, with nothing recovered. That is an
 # upper bound on Recant's cost for these steps; the report also gives the
 # tiers with the lower bound (each step one Recant-Core cycle, rev 1).
+#
+# No class prices `fanouts` (the worst case's reads, crates/recant-mir/src/cost.rs,
+# #394): a read is an operand of the data operation that reads it, and a data
+# operation's E_rev already holds its operands' copy stages (E_copies of the #20
+# slice, crates/recant-energy/src/calibrate.rs). A price per read would count
+# those copies twice.
 
 class forward  data rev 1  [I]  the definition of E_rev: one data operation (#142 comment 6620056161, Updated results 2)
 

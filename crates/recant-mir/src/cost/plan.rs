@@ -1,0 +1,382 @@
+//! A procedure's run in one direction as a plan of the worst case
+//! (`crate::cost`): its blocks with each loop taken as one node, nested
+//! loops inside, so that what is left is acyclic and the longest path is
+//! one pass over it. A loop is a strongly connected set of blocks with one
+//! top (the only block entered from outside it); its inside is the same
+//! plan over its blocks from the top, with the returns to the top cut. A
+//! loop no rule bounds ([`super::bound`]), or one with more than one top,
+//! makes the plan [`Unbounded`].
+
+use super::Unbounded;
+use super::bound::{Bound, Rules, Shape};
+use super::graph::Graph;
+use crate::interp::Site;
+use crate::ir::{Dir, Label, Proc};
+use std::collections::HashMap;
+
+/// A node of a level: a block, or a loop taken as one.
+pub(crate) enum Node {
+    /// One pass of a block.
+    Block(usize),
+    /// A whole run of a loop.
+    Loop(Box<Loop>),
+}
+
+/// A loop: its blocks, its inside, and its bounds.
+pub(crate) struct Loop {
+    /// Its blocks.
+    pub(crate) blocks: Vec<usize>,
+    /// Its inside, from its top, the returns cut.
+    inside: Level,
+    /// The nodes of the inside that return to the top.
+    backs: Vec<usize>,
+    /// The nodes of the inside that can leave the loop.
+    exits: Vec<usize>,
+    /// Every bound the rules prove.
+    bounds: Vec<Bound>,
+    /// The jump that returns to the top.
+    site: Site,
+}
+
+/// Acyclic nodes with their jumps, in an order where each comes after the
+/// nodes that jump to it.
+pub(crate) struct Level {
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) succ: Vec<Vec<usize>>,
+    pub(crate) order: Vec<usize>,
+    pub(crate) entry: usize,
+}
+
+/// A step of the heaviest run ([`Plan::heaviest`]): a block's pass, or a
+/// loop's whole run with its events of the class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// One pass of the block.
+    Block(usize),
+    /// A loop, at the jump that returns to its top, and its events.
+    Loop {
+        /// The jump.
+        site: Site,
+        /// Its events of the class.
+        events: u64,
+    },
+}
+
+/// The plan of a procedure in one direction.
+pub struct Plan {
+    top: Option<Level>,
+}
+
+impl Plan {
+    /// The plan of `p` run in direction `dir`, with `writes` the
+    /// procedures' write sets (`crate::cost::writes`): or the loop no rule
+    /// bounds.
+    pub fn new(p: &Proc, dir: Dir, writes: &[Vec<bool>]) -> Result<Plan, Unbounded> {
+        let g = Graph::new(p, dir);
+        let rules = Rules::new(p, dir, writes);
+        let Some(entry) = g.entry else {
+            return Ok(Plan { top: None });
+        };
+        let all = vec![true; p.blocks.len()];
+        let top = level(&g, &rules, &all, entry, None)?;
+        Ok(Plan { top: Some(top) })
+    }
+
+    /// The worst case for each class: the longest path, with `own` the
+    /// events of each block's pass (saturating).
+    pub fn worst<const N: usize>(&self, own: &[[u64; N]]) -> [u64; N] {
+        let Some(l) = &self.top else {
+            return [0; N];
+        };
+        let w = l.weights(own);
+        std::array::from_fn(|k| {
+            let into = l.longest(&w, k).0;
+            into.iter().flatten().copied().max().unwrap_or(0)
+        })
+    }
+
+    /// A loop's site, the first in block order (none: no loop).
+    pub fn site(&self) -> Option<Site> {
+        self.top.as_ref().and_then(|l| {
+            l.nodes.iter().find_map(|n| match n {
+                Node::Loop(lp) => Some(lp.site),
+                Node::Block(_) => None,
+            })
+        })
+    }
+
+    /// The steps of a run with the most events of class `k`, in run
+    /// order: blocks, and loops whole.
+    pub fn heaviest<const N: usize>(&self, own: &[[u64; N]], k: usize) -> Vec<Step> {
+        let Some(l) = &self.top else {
+            return Vec::new();
+        };
+        let w = l.weights(own);
+        let (into, from) = l.longest(&w, k);
+        let last = (0..into.len())
+            .filter(|v| into[*v].is_some())
+            .max_by_key(|v| into[*v]);
+        let mut path: Vec<usize> = std::iter::successors(last, |v| from[*v]).collect();
+        path.reverse();
+        path.into_iter()
+            .map(|v| match &l.nodes[v] {
+                Node::Block(b) => Step::Block(*b),
+                Node::Loop(lp) => Step::Loop {
+                    site: lp.site,
+                    events: w[v][k],
+                },
+            })
+            .collect()
+    }
+}
+
+impl Level {
+    /// Each node's events: a block's own, a loop's whole run.
+    fn weights<const N: usize>(&self, own: &[[u64; N]]) -> Vec<[u64; N]> {
+        self.nodes
+            .iter()
+            .map(|n| match n {
+                Node::Block(b) => own[*b],
+                Node::Loop(lp) => lp.weight(own),
+            })
+            .collect()
+    }
+
+    /// For class `k` and node weights `w`: the most events of a path from
+    /// the entry through each node (none: not reached), and the node it
+    /// comes from.
+    fn longest<const N: usize>(
+        &self,
+        w: &[[u64; N]],
+        k: usize,
+    ) -> (Vec<Option<u64>>, Vec<Option<usize>>) {
+        let n = self.nodes.len();
+        let mut into: Vec<Option<u64>> = vec![None; n];
+        let mut from: Vec<Option<usize>> = vec![None; n];
+        let mut reach: Vec<Option<u64>> = vec![None; n];
+        reach[self.entry] = Some(0);
+        for &v in &self.order {
+            let Some(at) = reach[v] else { continue };
+            let o = at.saturating_add(w[v][k]);
+            into[v] = Some(o);
+            for &s in &self.succ[v] {
+                if reach[s].is_none_or(|x| o > x) {
+                    reach[s] = Some(o);
+                    from[s] = Some(v);
+                }
+            }
+        }
+        (into, from)
+    }
+}
+
+impl Loop {
+    /// The events of a whole run of the loop, for each class the least
+    /// over its bounds: `n − 1` iterations, each the longest path from the
+    /// top round to a return, then the last pass, the longest path from
+    /// the top to a node that leaves (or, `full_last`, round again).
+    fn weight<const N: usize>(&self, own: &[[u64; N]]) -> [u64; N] {
+        let w = self.inside.weights(own);
+        std::array::from_fn(|k| {
+            let into = self.inside.longest(&w, k).0;
+            let most = |vs: &[usize]| vs.iter().filter_map(|v| into[*v]).max().unwrap_or(0);
+            let (round, out) = (most(&self.backs), most(&self.exits));
+            self.bounds
+                .iter()
+                .map(|b| {
+                    let last = if b.full_last { out.max(round) } else { out };
+                    (b.n - 1).saturating_mul(round).saturating_add(last)
+                })
+                .min()
+                .unwrap_or(u64::MAX)
+        })
+    }
+}
+
+/// The level of the blocks in `members` reached from `entry`, the jumps
+/// into `cut` dropped (the returns to a loop's top): each loop a node.
+fn level(
+    g: &Graph,
+    rules: &Rules,
+    members: &[bool],
+    entry: usize,
+    cut: Option<usize>,
+) -> Result<Level, Unbounded> {
+    let n = g.succ.len();
+    let jumps = |v: usize| {
+        g.succ[v]
+            .iter()
+            .filter(move |e| members[e.to] && Some(e.to) != cut)
+    };
+    let sccs = tarjan(n, entry, &|v| jumps(v).map(|e| e.to).collect());
+    let mut comp = vec![usize::MAX; n];
+    for (i, c) in sccs.iter().enumerate() {
+        for &v in c {
+            comp[v] = i;
+        }
+    }
+    let mut nodes = Vec::with_capacity(sccs.len());
+    for (i, c) in sccs.iter().enumerate() {
+        let cyclic = c.len() > 1 || jumps(c[0]).any(|e| e.to == c[0]);
+        if !cyclic {
+            nodes.push(Node::Block(c[0]));
+            continue;
+        }
+        // the tops: blocks entered from outside the loop
+        let mut entries: HashMap<usize, Vec<Label>> = HashMap::new();
+        for u in (0..n).filter(|u| comp[*u] != usize::MAX && comp[*u] != i) {
+            for e in jumps(u).filter(|e| comp[e.to] == i) {
+                entries.entry(e.to).or_default().push(e.label);
+            }
+        }
+        let back_site = |top: usize| {
+            let b = c
+                .iter()
+                .copied()
+                .filter(|u| jumps(*u).any(|e| e.to == top))
+                .min();
+            g.site(b.unwrap_or(c[0]))
+        };
+        let tops: Vec<usize> = c
+            .iter()
+            .copied()
+            .filter(|v| entries.contains_key(v) || *v == entry)
+            .collect();
+        let [top] = tops[..] else {
+            let top = tops.first().copied().unwrap_or(c[0]);
+            return Err(Unbounded::Loop {
+                site: back_site(top),
+            });
+        };
+        let mut inner = vec![false; n];
+        for &v in c {
+            inner[v] = true;
+        }
+        let inside = level(g, rules, &inner, top, Some(top))?;
+        let node_of = |u: usize| inside.nodes.iter().position(|nd| holds(nd, u));
+        let mut backs = Vec::new();
+        let mut returns = Vec::new();
+        let mut exits = Vec::new();
+        for &u in c {
+            for e in &g.succ[u] {
+                if e.to == top {
+                    returns.push(e.label);
+                    backs.extend(node_of(u));
+                } else if !inner[e.to] {
+                    exits.extend(node_of(u));
+                }
+            }
+        }
+        backs.dedup();
+        exits.dedup();
+        let entered = match top == entry {
+            true => Vec::new(),
+            false => entries.remove(&top).unwrap_or_default(),
+        };
+        let shape = Shape {
+            members: &inner,
+            top,
+            inside: &inside,
+            backs: &backs,
+            entries: &entered,
+            returns: &returns,
+        };
+        let bounds = rules.bounds(g, &shape);
+        let site = back_site(top);
+        if bounds.is_empty() {
+            return Err(Unbounded::Loop { site });
+        }
+        nodes.push(Node::Loop(Box::new(Loop {
+            blocks: c.clone(),
+            inside,
+            backs,
+            exits,
+            bounds,
+            site,
+        })));
+    }
+    let succ = sccs
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let mut s: Vec<usize> = c
+                .iter()
+                .flat_map(|v| jumps(*v))
+                .map(|e| comp[e.to])
+                .filter(|j| *j != i)
+                .collect();
+            s.sort_unstable();
+            s.dedup();
+            s
+        })
+        .collect();
+    // Tarjan finds each component after every one it jumps to
+    let order = (0..sccs.len()).rev().collect();
+    Ok(Level {
+        nodes,
+        succ,
+        order,
+        entry: comp[entry],
+    })
+}
+
+/// Does node `nd` hold block `u`?
+fn holds(nd: &Node, u: usize) -> bool {
+    match nd {
+        Node::Block(b) => *b == u,
+        Node::Loop(l) => l.blocks.contains(&u),
+    }
+}
+
+/// The strongly connected components of the `n` nodes reached from
+/// `entry` by `next`, each after every component it jumps to (Tarjan's
+/// order), with an explicit stack.
+fn tarjan(n: usize, entry: usize, next: &dyn Fn(usize) -> Vec<usize>) -> Vec<Vec<usize>> {
+    const NONE: usize = usize::MAX;
+    let (mut index, mut low, mut on) = (vec![NONE; n], vec![0; n], vec![false; n]);
+    let (mut stack, mut out, mut count) = (Vec::new(), Vec::new(), 0);
+    let mut calls: Vec<(usize, Vec<usize>, usize)> = Vec::new();
+    let mut open = |v: usize,
+                    index: &mut Vec<usize>,
+                    low: &mut Vec<usize>,
+                    on: &mut Vec<bool>,
+                    stack: &mut Vec<usize>| {
+        index[v] = count;
+        low[v] = count;
+        count += 1;
+        stack.push(v);
+        on[v] = true;
+        (v, next(v), 0)
+    };
+    calls.push(open(entry, &mut index, &mut low, &mut on, &mut stack));
+    while let Some((v, ws, i)) = calls.last_mut() {
+        let v = *v;
+        if let Some(&w) = ws.get(*i) {
+            *i += 1;
+            if index[w] == NONE {
+                let f = open(w, &mut index, &mut low, &mut on, &mut stack);
+                calls.push(f);
+            } else if on[w] {
+                low[v] = low[v].min(index[w]);
+            }
+            continue;
+        }
+        calls.pop();
+        if let Some((u, _, _)) = calls.last() {
+            low[*u] = low[*u].min(low[v]);
+        }
+        if low[v] == index[v] {
+            let mut c = Vec::new();
+            while let Some(w) = stack.pop() {
+                on[w] = false;
+                c.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            c.sort_unstable();
+            out.push(c);
+        }
+    }
+    out
+}

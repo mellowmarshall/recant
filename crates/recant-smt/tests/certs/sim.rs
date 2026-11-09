@@ -288,6 +288,7 @@ fn moved_stack(p: &recant_backend::Compiled, up: u16) -> recant_backend::Compile
         layout: p.layout,
         steps: p.steps.clone(),
         flows: p.flows.clone(),
+        blocks: p.blocks.clone(),
     }
 }
 
@@ -351,6 +352,7 @@ fn leaf_saves_link(
         layout: p.layout,
         steps: p.steps.clone(),
         flows: p.flows.clone(),
+        blocks: p.blocks.clone(),
     }
 }
 

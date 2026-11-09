@@ -42,7 +42,7 @@ use crate::regs::{Layout, link};
 use crate::rules::{Inst, flows::FlowInst};
 use crate::select::{Mode, Sel};
 use crate::spill::{V, assign};
-use crate::{At, Error, FlowStep, Step, Target};
+use crate::{At, BlockCode, Error, FlowStep, Step, Target};
 use out::Out;
 use recant_mir::ir::{Block, Instr, Label, Link, Proc, Value};
 use std::borrow::Cow;
@@ -262,6 +262,12 @@ impl<'a> ProcCode<'a> {
             steps: w.steps,
             flows: w.flows,
             reads: self.ask.take(),
+            blocks: vec![BlockCode {
+                target: self.target,
+                block: self.block,
+                start: 0,
+                len,
+            }],
         })
     }
 

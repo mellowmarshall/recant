@@ -1,0 +1,87 @@
+//! The loop rules of the worst case (#394; `recant_mir::cost`, The loop
+//! rules) on measured runs of this test's own programs
+//! (crates/recant-cli/tests/cost): each rule's bound met by a run, and a
+//! near miss of each, a loop that the rule without one of its conditions
+//! would bound, refuted by a run that passes the loop's top more often
+//! than that bound. `cost::worst_cases_cover_every_example_run` checks
+//! every run of these programs, both ways, against the worst cases.
+
+use crate::cost::{measure, root};
+use recant_cli::energy_programs::{Costed, native};
+use recant_mir::cost::{Events, Unbounded};
+use recant_mir::interp::State;
+use recant_mir::ir::Dir;
+
+/// The program `tests/cost/NAME.rc`.
+fn fixture(name: &str) -> Costed {
+    let id = format!("crates/recant-cli/tests/cost/{name}.rc");
+    native(&id, &root().join(&id))
+        .expect("readable")
+        .unwrap_or_else(|| panic!("{id} compiles"))
+}
+
+/// `main`'s events on a forward run of `c` from `start` (fuel 4).
+fn forward(c: &Costed, start: &[u32], budget: u32) -> Events {
+    let s = State::flat(c.module.vars.len(), start).expect("a store");
+    let m = measure(c, Dir::Forward, s, 4, budget);
+    m.activations.last().expect("main").1
+}
+
+/// Each rule's bound, met by a run: the entry guard's order (16 passes,
+/// the run stopped by the assertion), and both literal guards with the
+/// step before the exit (5 passes) and after it (6). The run's data
+/// operations are the worst case's; with both guards literal every class
+/// is (the run leaves the loop, as the bound's last pass does).
+#[test]
+fn each_loop_bound_is_met_by_a_run() {
+    for (name, start, budget, all) in [
+        ("step_order", &[0, 0][..], 20, false),
+        ("count_to", &[0, 0][..], 8, true),
+        ("count_late", &[0, 0][..], 8, true),
+    ] {
+        let c = fixture(name);
+        let w = c
+            .costs
+            .main
+            .clone()
+            .unwrap_or_else(|u| panic!("{name}: {u:?}"));
+        let e = forward(&c, start, budget);
+        assert!(e.within(w), "{name}: {e:?} over {w:?}");
+        assert_eq!(e.0[0], w.0[0], "{name}: data");
+        if all {
+            assert_eq!(e, w, "{name}");
+        }
+    }
+    // the passes: 2 updates a pass in step_order, 2 in count_to, 1 in
+    // count_late (and its 5 steps)
+    let data = |n| fixture(n).costs.main.map(|e| e.0[0]);
+    assert_eq!(
+        [data("step_order"), data("count_to"), data("count_late")],
+        [Ok(32), Ok(10), Ok(11)]
+    );
+}
+
+/// A near miss of each rule: no rule bounds the loop, and a run passes
+/// its top more often than the bound the rule would give without the
+/// condition that fails (two data operations a pass): the step the same
+/// on every path (step_split: either arm's step bounds 2 or 4 passes; 5),
+/// an odd step for the exit guard (step_even: 2 passes; 11), and an
+/// assertion over a variable the loop keeps (step_moving: 2; 11).
+#[test]
+fn each_near_miss_is_unbounded_and_a_run_passes_the_bound() {
+    for (name, start, budget, wrong, passes) in [
+        ("step_split", &[0, 0][..], 10, 4, 5),
+        ("step_even", &[0, 1, 0][..], 10, 2, 11),
+        ("step_moving", &[0, 0][..], 10, 2, 11),
+    ] {
+        let c = fixture(name);
+        assert!(
+            matches!(c.costs.main, Err(Unbounded::Loop { .. })),
+            "{name}: {:?}",
+            c.costs.main
+        );
+        let e = forward(&c, start, budget);
+        assert_eq!(e.0[0], 2 * passes, "{name}: {e:?}");
+        assert!(passes > wrong, "{name}");
+    }
+}

@@ -55,12 +55,21 @@ fn an_entry_point_over_its_budget_does_not_build() {
     );
     assert_eq!((r.code, r.err.as_str()), (Exit::Ok, ""), "{r:?}");
     assert!(r.out.contains("HALT"), "{r:?}");
-    // an entry point with a budget and no worst case
+    // a bounded loop over the budget: the loop takes the count over
     let looped = "spec/lang/examples/sum_loop.rc";
-    let (code, err, path) = build(root(), looped, &format!("{looped} main data<=100\n"));
+    let (code, err, _) = build(root(), looped, &format!("{looped} main data<=100\n"));
+    assert_eq!(code, Exit::Diagnostics);
+    assert!(
+        err.contains(&format!("{looped}:25: R-NRG-003 over-budget"))
+            && err.contains("data to 8589934592"),
+        "{err}"
+    );
+    // an entry point with a budget and no worst case
+    let rec = "spec/lang/examples/fibonacci.rc";
+    let (code, err, path) = build(root(), rec, &format!("{rec} main data<=100\n"));
     assert_eq!(code, Exit::Diagnostics);
     let want = format!(
-        "R-NRG-002 unbounded: `main` has a budget ({path}:1) and no worst case: line 25: a loop with no proven bound"
+        "R-NRG-002 unbounded: `main` has a budget ({path}:1) and no worst case: line 28: it calls `fib`, which has no worst case"
     );
     assert!(err.contains(&want), "{err}");
     // the repository's own file has no budget yet

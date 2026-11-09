@@ -1,0 +1,15 @@
+// Both guards literal, the step after the exit (crates/recant-mir/src/cost.rs,
+// The loop rules): the exit sees 0, 1, ..., 5, so the top passes 6 times,
+// one more than with the step before the exit (count_to.rc). The rule
+// bounds it at 6; this run takes all 6.
+//
+// run: [0, 0] -> [5, 15] with budget 8
+
+k a
+
+procedure main
+  from k == 0 do
+    a += k
+  loop
+    k += 1
+  until k == 5

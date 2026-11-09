@@ -304,7 +304,7 @@ pub fn summary(name: &str, points: &[Point], got: &[Got]) -> [[&'static str; 3];
         to(r(0, 6), r(1, 6)),
         to(r(0, 7), r(1, 7)),
     );
-    for j in 0..2 {
+    for (j, pricing) in PRICINGS.iter().enumerate().take(2) {
         let never: Vec<String> = points
             .iter()
             .zip(got)
@@ -318,10 +318,7 @@ pub fn summary(name: &str, points: &[Point], got: &[Got]) -> [[&'static str; 3];
             })
             .collect();
         if !points.is_empty() {
-            println!(
-                "never pays (ρ* above 1): {name}: {}: {never:?}",
-                PRICINGS[j]
-            );
+            println!("never pays (ρ* above 1): {name}: {pricing}: {never:?}");
         }
         let flips: Vec<String> = points
             .iter()
@@ -345,10 +342,7 @@ pub fn summary(name: &str, points: &[Point], got: &[Got]) -> [[&'static str; 3];
             .flatten()
             .collect();
         if !points.is_empty() && got.iter().any(|g| g.b.is_some()) {
-            println!(
-                "M single wins, dual does not: {name}: {}: {flips:?}",
-                PRICINGS[j]
-            );
+            println!("M single wins, dual does not: {name}: {pricing}: {flips:?}");
         }
     }
     v

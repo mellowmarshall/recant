@@ -485,7 +485,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Egraph, 410_000),
             (Unit::Parse, 13_000_000),
             (Unit::Compile, 9_700_000),
-            (Unit::Lift, 29_000),
+            (Unit::Lift, 37_000),
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),
             (Unit::Core, 2_400_000),

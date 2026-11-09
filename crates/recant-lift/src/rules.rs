@@ -44,8 +44,8 @@ pub enum Form {
     /// (MXOR) into the value's fresh ancilla, `base` the array's first
     /// data word.
     Load,
-    /// A store at a run-time index (#387, `crate::store`): two exchanges
-    /// and a history word, no expression.
+    /// A store at a run-time index (#387, `crate::store`): an exchange into
+    /// a history word, no expression.
     Store,
 }
 

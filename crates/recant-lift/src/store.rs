@@ -20,14 +20,17 @@
 //!   ([`crate::memory::Memory::reached`]). `inv(C)` ends by moving the
 //!   words back, so the inputs are unchanged and the shadow holds what it
 //!   held before, whatever that was.
-//! - **A store** is two exchanges and a history word ([`exchanges`]): `h
-//!   <=> m[a]` moves the old word into a fresh ancilla `h` (0 before), so
-//!   `m[a]` is 0; `t ^= v; t <=> m[a]` puts the stored value there and
-//!   leaves the fresh `t` at 0. `inv(C)` runs the same statements backward
-//!   at the same address (its index variable holds the same value there,
-//!   because `inv(C)` mirrors `C`): `t` takes the value back, `t ^= v`
-//!   clears it, and `h <=> m[a]` gives the old word back and clears `h`.
-//!   (#368's design wrote a third `t ^= v`: it would leave `t` at `v`.)
+//! - **A store** is one exchange into a history word ([`exchanges`]): `h
+//!   ^= v; h <=> m[a]`, `h` a fresh ancilla (0 before). The stored value
+//!   goes into `m[a]`, and `h` takes the word it overwrote: `h` is the
+//!   history word. `inv(C)` runs the same statements backward at the same
+//!   address (its index variable holds the same value there, because
+//!   `inv(C)` mirrors `C`): `h <=> m[a]` gives the old word back and
+//!   leaves `v` in `h`, and `h ^= v` clears `h`. (#368's design used two
+//!   exchanges, `h <=> m[a]` into a cleared history word and then `t ^= v;
+//!   t <=> m[a]` through a second ancilla `t`, with a third `t ^= v` that
+//!   would leave `t` at `v`. One exchange does the same work: the carrier
+//!   comes back holding the old word.)
 //! - **The results.** Before `inv(C)`, each word of a written array is
 //!   copied from the shadow into its result variable, `out ^= m[s + i]`
 //!   (MXOR, [`copy`]), in place of `out ^= r`.
@@ -158,12 +161,11 @@ pub(crate) fn copy(m: &Memory, j: usize, o: &str) -> Option<Stmt> {
     Some(mem(MemOp::Xor, o, lit(s + w.index)))
 }
 
-/// A store's statements: `h <=> m[a]; t ^= v; t <=> m[a]` (the module
-/// documentation), `h` and `t` fresh.
-pub(crate) fn exchanges(h: &str, t: &str, a: Expr, v: Expr) -> Vec<Stmt> {
+/// A store's statements: `h ^= v; h <=> m[a]` (the module
+/// documentation), `h` fresh.
+pub(crate) fn exchanges(h: &str, a: Expr, v: Expr) -> Vec<Stmt> {
     vec![
-        mem(MemOp::Exch, h, a.clone()),
-        crate::walk::update(UpdateOp::Xor, t, v),
-        mem(MemOp::Exch, t, a),
+        crate::walk::update(UpdateOp::Xor, h, v),
+        mem(MemOp::Exch, h, a),
     ]
 }

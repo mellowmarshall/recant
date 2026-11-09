@@ -61,8 +61,8 @@ pub fn lookup(t: &[u32; 8], i: u32) -> u32 {
     t[(i & 7) as usize]
 }
 
-/// Refused: a store at a run-time index.
+/// A store at a run-time index (#387): the shadow and a history word.
 #[inline(never)]
-pub fn refused_store_index(t: &mut [u32; 8], i: u32, v: u32) {
+pub fn store_index(t: &mut [u32; 8], i: u32, v: u32) {
     t[(i & 7) as usize] = v;
 }

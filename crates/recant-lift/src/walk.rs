@@ -182,7 +182,7 @@ impl<'f> Walk<'f> {
 
     /// The statements of a store at a run-time index of value `v` into
     /// word `k + x` of array `a`'s shadow (`crate::store`): a fresh history
-    /// word and a fresh carrier.
+    /// word.
     fn store(
         &mut self,
         (a, k): (usize, u32),
@@ -194,8 +194,7 @@ impl<'f> Walk<'f> {
         })?;
         let at = crate::store::address(m.reached(a) + k, self.read(x, None)?.e);
         let h = self.var_for(name, Role::History);
-        let t = self.var_for(&format!("{name}.t"), Role::Value);
-        Ok(crate::store::exchanges(&h, &t, at, self.read(v, None)?.e))
+        Ok(crate::store::exchanges(&h, at, self.read(v, None)?.e))
     }
 
     /// The expression that reads operand `o`, in loop context `ctx`.

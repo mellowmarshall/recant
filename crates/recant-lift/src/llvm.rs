@@ -156,8 +156,8 @@ pub enum Op {
     /// A store at a run-time index (#387, `crate::store`): value `v` (the
     /// last operand, of the instruction's `width`) into word `k + x` of
     /// array `a`, as [`Op::Load`]'s word. It defines no value: the
-    /// statements `h <=> m[s + k + x]; t ^= v; t <=> m[s + k + x]` on the
-    /// array's shadow `s`, `h` the history word.
+    /// statements `h ^= v; h <=> m[s + k + x]` on the array's shadow `s`,
+    /// `h` the history word.
     Store(usize, u32, Operand, Operand),
 }
 

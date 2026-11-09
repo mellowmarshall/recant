@@ -1,0 +1,124 @@
+//! Stores at a run-time index (#387, `recant_lift::store`) on
+//! hand-written IR in rustc's form: a store, read-modify-writes with a
+//! load after a store of the same word, a store outside the block that
+//! returns, and one behind a declared `noalias` scope, each run with its
+//! data memory on the R-MIR interpreter and the backend, forward and
+//! backward, against a model; and each store rule's near miss refused by
+//! name. The checker's twins are in recant-smt `tests/certs/stores.rs`.
+
+#[path = "support/stores_ir.rs"]
+mod stores_ir;
+
+use recant_backend::exec::Outcome;
+use recant_emu::machine::Dir as EmuDir;
+use recant_lift::wrap::FUEL;
+use recant_lift::{Error, Lifted};
+use recant_mir::interp::run;
+use recant_mir::ir::Dir;
+use stores_ir::{
+    at, branch_ir, global_store_ir, mixed_ir, put_ir, scoped_ir, store_fn, update_ir,
+};
+
+fn lifted(ir: &str) -> Lifted {
+    recant_lift::lift(ir, "f").unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The forward run of `l`'s wrapped program from `i`, `v` and the data
+/// memory `mem` (`t`, `u`, the shadow of `t`) must end with `t` replaced
+/// by `want` and every other data word as it was; the backward run from
+/// that end gives the start back. On the interpreter and the backend.
+fn check(l: &Lifted, (i, v): (u32, u32), mem: &[u32], want: &[u32; 8]) {
+    let w = l.memory.as_ref().expect("the data memory");
+    assert_eq!((w.msize(), w.memory.arrays[0].shadow), (24, Some(16)));
+    let mut start = w.store(l, &[i, v]);
+    start.extend_from_slice(mem);
+    let c = recant_mir::wf::check(&w.module).expect("checked");
+    let end = run(&c, Dir::Forward, FUEL, 64, &start).expect("runs");
+    let vars = w.module.vars.len();
+    let mut data = mem.to_vec();
+    data[..8].copy_from_slice(want);
+    assert_eq!(&end[vars..], &data[..], "i {i} v {v}");
+    assert_eq!(run(&c, Dir::Backward, FUEL, 64, &end), Ok(start.clone()));
+    let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    for (from, to, dir) in [(&start, &end, EmuDir::Forward), (&end, &start, EmuDir::Backward)] {
+        match b.run(b.load(from, dir), 1_000_000) {
+            Outcome::Done(m) => assert_eq!(&m, to, "{dir:?}"),
+            o => panic!("{dir:?}: {o:?}"),
+        }
+    }
+}
+
+/// The inputs: `(i, v)` pairs that hit every word, and a data memory
+/// (`t`, `u`, garbage in the shadow).
+fn inputs() -> (Vec<(u32, u32)>, Vec<u32>) {
+    let pairs = (0..16).map(|k| (k * 9 + (k >> 2), 0x0101_0101 * k)).collect();
+    let mem = (0..24).map(|k: u32| k.wrapping_mul(0x9e37_79b9) ^ 0x55).collect();
+    (pairs, mem)
+}
+
+/// Each store form runs as its model: `t[i & 7] = v`; the updates (a
+/// load after a store of the same word); the store on one arm of a
+/// branch; and the updates behind a declared `noalias` scope, which both
+/// readers drop.
+#[test]
+fn run_time_stores_run_as_their_models() {
+    let put = lifted(&put_ir(7));
+    let update = lifted(&update_ir());
+    let branch = lifted(&branch_ir());
+    let scoped = lifted(&scoped_ir());
+    let (pairs, mem) = inputs();
+    for (i, v) in pairs {
+        let t: [u32; 8] = mem[..8].try_into().expect("8");
+        let k = (i & 7) as usize;
+        let mut want = t;
+        want[k] = v;
+        check(&put, (i, v), &mem, &want);
+        if v != 0 {
+            check(&branch, (i, v), &mem, &want);
+        } else {
+            check(&branch, (i, v), &mem, &t);
+        }
+        let mut want = t;
+        want[k] = (want[k] ^ mem[9]).wrapping_add(v);
+        want[((i >> 3) & 7) as usize] = want[k];
+        check(&update, (i, v), &mem, &want);
+        check(&scoped, (i, v), &mem, &want);
+    }
+}
+
+fn refused(ir: &str, want: &str) {
+    match recant_lift::lift(ir, "f") {
+        Err(Error::Unsupported { construct, .. }) => {
+            assert!(construct.contains(want), "{want:?} not in {construct:?}")
+        }
+        Err(e) => panic!("{want:?}: not an unsupported construct: {e}"),
+        Ok(_) => panic!("{want:?}: lifted"),
+    }
+}
+
+/// Each store rule's near miss is refused by name: an index bound one
+/// past the array (`i & 8`), a step that is not the store's width, an
+/// array stored at a run-time index and read at a constant one, a store
+/// into a constant global, and a store in a loop with no trip-count bound.
+#[test]
+fn near_misses_of_the_store_rules_are_refused() {
+    refused(&put_ir(8), "that the lifter bounds at 8");
+    refused(
+        &store_fn(&format!("{}  store i32 %v, ptr %p, align 4\n  ret void\n", at(7, "i8"))),
+        "in steps of 1 bytes",
+    );
+    refused(&mixed_ir(), "at a constant index and stored at a run-time index");
+    refused(&global_store_ir(), "a store into constant global `@G`");
+    let looped = store_fn(&format!(
+        "  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %l ]\n{}  store i32 %n, ptr %p, align 4\n  %n1 = add i32 %n, 1\n  %c = icmp eq i32 %n1, %v\n  br i1 %c, label %done, label %l\ndone:\n  ret void\n",
+        at(7, "[4 x i8]").replace("%i, 7", "%n, 7")
+    ));
+    match recant_lift::lift(&looped, "f") {
+        Err(e) => {
+            let e = e.to_string();
+            assert!(e.contains("a store at a run-time index in a loop"), "{e}");
+            assert!(e.contains("no trip-count bound"), "{e}");
+        }
+        Ok(_) => panic!("a store in an unbounded loop lifted"),
+    }
+}

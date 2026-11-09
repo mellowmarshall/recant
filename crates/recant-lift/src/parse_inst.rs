@@ -7,6 +7,9 @@ use crate::error::Error;
 use crate::llvm::{Bin, Div, Inst, Intrinsic, Op, Phi, Pred};
 use crate::parse::{FLAGS, Open, Reader, group, last_two, parts};
 
+/// The declaration of a `noalias` scope, dropped ([`Reader::call`]).
+const NOALIAS_SCOPE: &str = "llvm.experimental.noalias.scope.decl";
+
 impl Reader {
     /// A value-defining instruction (or a dropped hint), added to `b`.
     pub(crate) fn inst(&self, line: usize, s: &str, b: &mut Open) -> Result<(), Error> {
@@ -147,6 +150,11 @@ impl Reader {
         let (_, ret) = last_two(&s[..at]);
         if callee == "llvm.assume" {
             // a hint: the code is right without it
+            return Ok(());
+        }
+        if callee == NOALIAS_SCOPE && name.is_empty() && args.trim().starts_with("metadata !") {
+            // the scope of `!alias.scope` and `!noalias` metadata, which the
+            // lifter never reads: they only add undefined behaviour (#387)
             return Ok(());
         }
         let refuse = || self.unsupported(line, format!("call to `@{callee}`"));

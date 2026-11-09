@@ -206,13 +206,13 @@ fn refusal(name: &str) -> String {
 /// What the lifter cannot bound or order is refused by name.
 #[test]
 fn unbounded_or_unordered_accesses_are_refused() {
-    let c = refusal("arrays::refused_store_index");
-    assert!(c.contains("a store at a run-time index"), "{c}");
+    // a store at a run-time index lifts (#387), with its shadow
+    let l = lifted("arrays::store_index");
+    assert_eq!(wrapped(&l).memory.arrays[0].shadow, Some(8));
+    // rustc writes this loop's stores at constant indexes outside the
+    // block that returns, and at a run-time index in its remainder loop
     let c = refusal("arrays::refused_loop_store");
-    assert!(
-        c.contains("store outside the block that returns") || c.contains("run-time index"),
-        "{c}"
-    );
+    assert!(c.contains("store outside the block that returns"), "{c}");
 }
 
 /// A function `@f` on the arrays `a` (8 bytes, written) and `b` (8
@@ -471,7 +471,7 @@ fn count_inputs() -> Vec<([u8; 16], [u16; 16])> {
 /// its `&[u8; 16]` and `&mut [u16; 16]`: 16 byte loads and 16
 /// read-modify-writes of `counts` at a run-time index (`and i8 %l, 15`),
 /// each an `i16` load and an `i16` store. `counts` is written, so it has a
-/// shadow at words 32..48 (msize 48), and each store is two exchanges and
+/// shadow at words 32..48 (msize 48), and each store is an exchange into
 /// a history word. On RFC 1951's fixed code lengths and a sweep, the
 /// lifted program equals the suite's function on the three machines,
 /// forward and backward, and gives the shadow back as it found it.
@@ -484,9 +484,9 @@ fn count_lengths_lifts_and_matches_the_golden_model() {
     assert_eq!(w.memory.words.iter().filter(|w| w.stored).count(), 16);
     assert_eq!(l.contract, Contract::Copy);
     let text = recant_syntax::print::print(&l.program);
-    // each direction: 16 shadow moves, 16 loads, 2 exchanges per store,
+    // each direction: 16 shadow moves, 16 loads, an exchange per store,
     // and 16 copies out (once)
-    assert_eq!(text.matches("<=> m[").count(), 2 * (16 + 2 * 16));
+    assert_eq!(text.matches("<=> m[").count(), 2 * (16 + 16));
     assert_eq!(text.matches("^= m[").count(), 2 * 16 + 16);
     println!("count_lengths: {:?} {:?}", l.contract, l.stats);
     for (i, (lengths, counts)) in count_inputs().iter().enumerate() {

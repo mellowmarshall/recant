@@ -23,6 +23,10 @@ use support::words;
 #[path = "../../recant-workloads/src/aes128.rs"]
 #[allow(dead_code, clippy::duplicate_mod)]
 mod aes128;
+// the suite's code-length count (#387)
+#[path = "../../recant-workloads/src/huffman.rs"]
+#[allow(dead_code, clippy::duplicate_mod)]
+mod huffman;
 
 fn ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
@@ -432,4 +436,86 @@ fn aes_sub_bytes_table_runs_on_core_bend() {
         })
         .collect();
     on_core_bend(&l, &ends, "recant-lift-aes-table");
+}
+
+/// The data memory of the store kernel (#387): `lengths` at words 0..16,
+/// `counts` at 16..32, and `shadow` in the shadow of `counts` (32..48).
+fn count_image(lengths: &[u8; 16], counts: &[u16; 16], shadow: u32) -> Vec<u32> {
+    let mut mem: Vec<u32> = lengths.iter().map(|b| u32::from(*b)).collect();
+    mem.extend(counts.iter().map(|c| u32::from(*c)));
+    mem.extend((0..16).map(|i| shadow.rotate_left(i)));
+    mem
+}
+
+/// The inputs of the store kernel: Appendix B's fixed literal/length
+/// code lengths (RFC 1951 §3.2.6, symbols 0..16: all 8), one length per
+/// symbol of 0..16, all 15, and a sweep, each with a count it adds to.
+fn count_inputs() -> Vec<([u8; 16], [u16; 16])> {
+    let mut v = vec![
+        ([8; 16], [0; 16]),
+        (core::array::from_fn(|i| i as u8), [0; 16]),
+        ([15; 16], core::array::from_fn(|i| 0xfff0 + i as u16)),
+    ];
+    let sweep = words(8 * 4, 387);
+    v.extend(sweep.chunks(8).map(|c| {
+        let b: Vec<u8> = c[..4].iter().flat_map(|x| x.to_le_bytes()).collect();
+        let n: Vec<u16> = c[4..].iter().flat_map(|x| [*x as u16, (x >> 16) as u16]).collect();
+        let n: Vec<u16> = n.iter().cycle().take(16).copied().collect();
+        (<[u8; 16]>::try_from(b).expect("16"), <[u16; 16]>::try_from(n).expect("16"))
+    }));
+    v
+}
+
+/// The store kernel (#387): the suite's DEFLATE code-length count
+/// (`huffman::count_lengths`, step 1 of the canonical codes), lifted from
+/// its `&[u8; 16]` and `&mut [u16; 16]`: 16 byte loads and 16
+/// read-modify-writes of `counts` at a run-time index (`and i8 %l, 15`),
+/// each an `i16` load and an `i16` store. `counts` is written, so it has a
+/// shadow at words 32..48 (msize 48), and each store is two exchanges and
+/// a history word. On RFC 1951's fixed code lengths and a sweep, the
+/// lifted program equals the suite's function on the three machines,
+/// forward and backward, and gives the shadow back as it found it.
+#[test]
+fn count_lengths_lifts_and_matches_the_golden_model() {
+    let l = lifted("arrays::huffman::count_lengths");
+    let w = wrapped(&l);
+    assert_eq!(w.memory.arrays[1].shadow, Some(32));
+    assert_eq!((w.msize(), w.memory.words.len()), (48, 32));
+    assert_eq!(w.memory.words.iter().filter(|w| w.stored).count(), 16);
+    assert_eq!(l.contract, Contract::Copy);
+    let text = recant_syntax::print::print(&l.program);
+    // each direction: 16 shadow moves, 16 loads, 2 exchanges per store,
+    // and 16 copies out (once)
+    assert_eq!(text.matches("<=> m[").count(), 2 * (16 + 2 * 16));
+    assert_eq!(text.matches("^= m[").count(), 2 * 16 + 16);
+    println!("count_lengths: {:?} {:?}", l.contract, l.stats);
+    for (i, (lengths, counts)) in count_inputs().iter().enumerate() {
+        let mut want = *counts;
+        huffman::count_lengths(lengths, &mut want);
+        let stored: Vec<u32> = want.iter().map(|c| u32::from(*c)).collect();
+        check(&l, &[], &count_image(lengths, counts, 0x9e37_79b9), &[], &stored);
+        if i == 1 {
+            assert_eq!(want, [1; 16]);
+        }
+    }
+}
+
+/// The store kernel on core.bend: the fixed code lengths and one swept
+/// input, as on the other machines.
+#[test]
+#[ignore = "needs Bend 2 (bun); run with --ignored"]
+fn count_lengths_runs_on_core_bend() {
+    let l = lifted("arrays::huffman::count_lengths");
+    let ends: Vec<(Vec<u32>, Vec<u32>)> = [0, 3]
+        .iter()
+        .map(|&i| {
+            let (lengths, counts) = count_inputs()[i];
+            let mut want = counts;
+            huffman::count_lengths(&lengths, &mut want);
+            let mem = count_image(&lengths, &counts, 0x9e37_79b9);
+            let stored: Vec<u32> = want.iter().map(|c| u32::from(*c)).collect();
+            (mem.clone(), check(&l, &[], &mem, &[], &stored))
+        })
+        .collect();
+    on_core_bend(&l, &ends, "recant-lift-count-lengths");
 }

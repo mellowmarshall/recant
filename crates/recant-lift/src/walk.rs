@@ -54,6 +54,9 @@ pub enum Role {
     /// The word an unrolled loop's stop block changes before it stops the
     /// run (`crate::unroll`): 0 on every run that ends.
     Stop,
+    /// The word a store at a run-time index overwrote (`crate::store`),
+    /// kept until the uncompute half gives it back.
+    History,
 }
 
 /// How a value is read outside the block that defines it.
@@ -177,6 +180,24 @@ impl<'f> Walk<'f> {
         v
     }
 
+    /// The statements of a store at a run-time index of value `v` into
+    /// word `k + x` of array `a`'s shadow (`crate::store`): a fresh history
+    /// word and a fresh carrier.
+    fn store(
+        &mut self,
+        (a, k): (usize, u32),
+        (x, v): (&Operand, &Operand),
+        name: &str,
+    ) -> Result<Vec<Stmt>, Error> {
+        let m = self.f.memory.as_ref().ok_or_else(|| {
+            Error::Internal(format!("the store `{name}` of no array"))
+        })?;
+        let at = crate::store::address(m.reached(a) + k, self.read(x, None)?.e);
+        let h = self.var_for(name, Role::History);
+        let t = self.var_for(&format!("{name}.t"), Role::Value);
+        Ok(crate::store::exchanges(&h, &t, at, self.read(v, None)?.e))
+    }
+
     /// The expression that reads operand `o`, in loop context `ctx`.
     pub(crate) fn read(
         &self,
@@ -288,6 +309,12 @@ impl<'f> Walk<'f> {
             for (i, inst) in blk.insts.iter().enumerate() {
                 self.rules
                     .insert(inst.name.clone(), crate::rules::name(&inst.op));
+                if let Op::Store(a, k, x, v) = &inst.op {
+                    let n = out.len();
+                    out.extend(self.store((*a, *k), (x, v), &inst.name)?);
+                    self.at.place_all(&mut out[n..], inst.line);
+                    continue;
+                }
                 if let Some((x, op, e)) = self.straight(cur, i)? {
                     out.push(self.at.place(update(op, &x, e), inst.line));
                     self.var_of.insert(inst.name.clone(), x.clone());
@@ -308,7 +335,7 @@ impl<'f> Walk<'f> {
                         })?;
                         out.push(crate::rules::load(
                             &v,
-                            m.arrays[*a].base + k,
+                            m.reached(*a) + k,
                             self.read(x, None)?.e,
                         ));
                     }

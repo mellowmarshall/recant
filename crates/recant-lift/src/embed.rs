@@ -292,16 +292,24 @@ fn build(
             (0..u.times).map(move |j| (unroll::copy_label(&u.block, j), (u.block.clone(), j)))
         })
         .collect();
-    let compute = w.region(0, None).map_err(|e| (e, w.retry.get()))?;
+    let mut compute = match &f.memory {
+        Some(m) => crate::store::fill(m, &inputs[inputs.len() - m.words.len()..]),
+        None => Vec::new(),
+    };
+    compute.extend(w.region(0, None).map_err(|e| (e, w.retry.get()))?);
     let ret = w
         .ret
         .take()
         .ok_or_else(|| (Error::Internal("no return".to_string()), None))?;
-    let consume = match most {
-        Contract::Consume => crate::consume::outputs(&w, &inputs, &ret),
-        Contract::Copy => None,
+    // a written array's results are copied from its shadow, not returned
+    // (`crate::store`): only the copy contract
+    let written = f.memory.as_ref().filter(|m| m.arrays.iter().any(|a| a.shadow.is_some()));
+    let consume = match (most, written) {
+        (Contract::Consume, None) => crate::consume::outputs(&w, &inputs, &ret),
+        _ => None,
     };
-    let outs: Vec<String> = match (&consume, ret.len()) {
+    let results = f.rets.len();
+    let outs: Vec<String> = match (&consume, results) {
         (Some(_), _) => Vec::new(),
         (None, 1) => vec![OUT.to_string()],
         (None, k) => (0..k).map(|j| format!("{OUT}{j}")).collect(),
@@ -309,8 +317,17 @@ fn build(
     let mut body = compute.clone();
     let mut uncompute = Vec::new();
     if consume.is_none() {
-        for (o, r) in outs.iter().zip(ret) {
-            body.push(w.at.place(update(UpdateOp::Xor, o, r), w.ret_line));
+        let n = written.map_or(ret.len(), |m| crate::store::returned(m, ret.len()));
+        let mut ret = ret.into_iter();
+        for (j, o) in outs.iter().enumerate() {
+            let copy = written.and_then(|m| j.checked_sub(n).and_then(|j| crate::store::copy(m, j, o)));
+            let s = match copy {
+                Some(s) => s,
+                None => update(UpdateOp::Xor, o, ret.next().ok_or_else(|| {
+                    (Error::Internal("fewer return operands than results".into()), None)
+                })?),
+            };
+            body.push(w.at.place(s, w.ret_line));
         }
         uncompute = invert(&compute).map_err(|e| (Error::Internal(e), None))?;
         body.extend(uncompute.iter().cloned());

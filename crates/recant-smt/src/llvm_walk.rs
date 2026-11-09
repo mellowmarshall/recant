@@ -20,7 +20,8 @@
 //! cut point breaks is refused.
 
 use crate::llvm_bv::{LlvmError, V, define, inst, operand, value, within};
-use crate::llvm_ir::{Func, Kind, Term};
+use crate::llvm_ir::{Func, Ins, Kind, Term};
+use crate::llvm_store::{self as store, Mem};
 use crate::smtlib::{Script, Sort, and, eq, ite, lit, not, or};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -234,6 +235,17 @@ pub(crate) fn walk(
     let mut beyond = Vec::new();
     let mut panics = Vec::new();
     let mut oob = Vec::new();
+    // the function's own memory at each block's end, with a run-time
+    // store (`crate::llvm_store`); none without one, so every other
+    // query's text is as before
+    let written = f.memory.as_ref().filter(|m| m.written());
+    if written.is_some() && (start != 0 || !cuts.is_empty()) {
+        return Err(LlvmError::Refused(format!(
+            "@{}: a store at a run-time index in a segment from a cut point (no memory relation at a cut yet, #387)",
+            f.name
+        )));
+    }
+    let mut mems: BTreeMap<usize, Mem> = BTreeMap::new();
     for &b in &order {
         let blk = &f.blocks[b];
         let into: Vec<String> = edges
@@ -244,6 +256,18 @@ pub(crate) fn walk(
         let g = match b == start {
             true => "true".to_string(),
             false => s.define("lg", Sort::Bool, &or(&into)),
+        };
+        let mut mem = match written {
+            Some(m) if b == start => Some(store::initial(m, &env)?),
+            Some(_) => {
+                let ins: Vec<(String, Mem)> = edges
+                    .iter()
+                    .filter(|((_, to), _)| *to == b)
+                    .filter_map(|((from, _), g)| Some((g.clone(), mems.get(from)?.clone())))
+                    .collect();
+                Some(store::join(s, &ins)?)
+            }
+            None => None,
         };
         if b != start {
             for p in &blk.phis {
@@ -310,7 +334,7 @@ pub(crate) fn walk(
                     not(&and(&[g.clone(), zero])),
                 ));
             }
-            if let Kind::Load { len, idx, from, .. } = &i.kind {
+            if let Kind::Load { len, idx, from, .. } | Kind::Store { len, idx, from, .. } = &i.kind {
                 let x = operand(&env, idx, *from)?;
                 let past = crate::smtlib::app(
                     "bvuge",
@@ -321,16 +345,29 @@ pub(crate) fn walk(
                 );
                 oob.push(and(&[g.clone(), or(&[x.poison.clone(), past])]));
             }
+            if let Some(m) = &mut mem
+                && let Some((name, v)) = access(s, f, &env, m, i)?
+            {
+                env.extend(name.map(|n| (n, v)));
+                continue;
+            }
             let v = inst(s, &env, i)?;
             if let Some(n) = &i.name {
                 env.insert(n.clone(), v);
             }
         }
+        if let Some(m) = &mem {
+            mems.insert(b, m.clone());
+        }
         let next = succs(f, b)?;
         match &blk.term {
             Term::Ret(xs) => {
                 let vs = xs.iter().zip(&f.rets).map(|(a, w)| operand(&env, a, *w));
-                rets.push((g.clone(), vs.collect::<Result<_, _>>()?, into));
+                let mut vs: Vec<V> = vs.collect::<Result<_, _>>()?;
+                if let Some(m) = &mem {
+                    vs = store::results(f, vs, m);
+                }
+                rets.push((g.clone(), vs, into));
             }
             Term::Beyond => beyond.push(g.clone()),
             Term::Br(_) => drop(edges.insert((b, next[0]), g.clone())),
@@ -376,6 +413,50 @@ pub(crate) fn walk(
         panics,
         oob,
     })
+}
+
+/// A run-time access `i` of the function's own memory `m` (with a
+/// run-time store, `crate::llvm_store`): a store changes `m` and defines
+/// nothing; a load of a written array reads `m`. `None` for any other
+/// instruction (a load of an array never written reads the data memory).
+fn access(
+    s: &mut Script,
+    f: &Func,
+    env: &HashMap<String, V>,
+    m: &mut Mem,
+    i: &Ins,
+) -> Result<Option<(Option<String>, V)>, LlvmError> {
+    let written = |a: &usize| {
+        f.memory
+            .as_ref()
+            .is_some_and(|mem| mem.arrays[*a].shadow.is_some())
+    };
+    match &i.kind {
+        Kind::Store {
+            base,
+            idx,
+            from,
+            val,
+            ..
+        } => {
+            let x = operand(env, idx, *from)?;
+            let v = operand(env, val, i.width)?;
+            *m = store::store(s, m, *base, &x, *from, &v);
+            Ok(Some((None, v)))
+        }
+        Kind::Load {
+            array,
+            base,
+            idx,
+            from,
+            ..
+        } if written(array) => {
+            let x = operand(env, idx, *from)?;
+            let v = store::load(m, *base, &x, *from, i.width);
+            Ok(Some((i.name.clone(), v)))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// The index of block `label` of `f`.

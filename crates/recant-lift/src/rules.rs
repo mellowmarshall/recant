@@ -44,6 +44,9 @@ pub enum Form {
     /// (MXOR) into the value's fresh ancilla, `base` the array's first
     /// data word.
     Load,
+    /// A store at a run-time index (#387, `crate::store`): two exchanges
+    /// and a history word, no expression.
+    Store,
 }
 
 /// One rule.
@@ -147,6 +150,11 @@ pub const RULES: &[Rule] = &[
         form: Form::Load,
         pre: &[],
     },
+    Rule {
+        name: "store",
+        form: Form::Store,
+        pre: &[],
+    },
 ];
 
 /// The rule named `name`.
@@ -200,6 +208,7 @@ pub fn name(op: &Op) -> &'static str {
         Op::Div(Div::Udiv, _, _) => "udiv",
         Op::Div(Div::Urem, _, _) => "urem",
         Op::Load(..) => "load",
+        Op::Store(..) => "store",
     }
 }
 

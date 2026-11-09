@@ -55,8 +55,9 @@
 //! that element (and not poison) wherever the load runs
 //! (`crate::llvm_walk`'s `oob`), and the structural check proves it by a
 //! lemma on the index's definition (`crate::lift_load`). Any other
-//! run-time index, a step that is not the load's width, a `sext` index and
-//! a store at a run-time index are refused.
+//! run-time index, a step that is not the load's width and a `sext` index
+//! are refused. A store at a run-time index is [`crate::llvm_store`]'s
+//! (#387).
 
 use crate::llvm_ir::{Arg, Blk, Ins, Kind, Param, arg, split_top, width};
 use crate::smtlib::{Script, Sort, app, eq, lit};
@@ -79,6 +80,9 @@ pub struct Array {
     pub base: u32,
     /// A constant global's words (its name is `@<global>`).
     pub init: Option<Vec<u32>>,
+    /// Its shadow's first data word, when the function stores into it at
+    /// a run-time index (#387, [`crate::llvm_store`]).
+    pub shadow: Option<u32>,
 }
 
 /// A word the function touches.
@@ -157,7 +161,9 @@ pub fn narrow(f: &crate::llvm_ir::Func, mem: &str) -> Vec<(String, String)> {
         .collect();
     let mut pre = Vec::new();
     for (k, a) in m.arrays.iter().enumerate() {
-        if a.width < 32 && a.init.is_none() && read.contains(&k) {
+        // a written array's loads read the function's own memory
+        // (`crate::llvm_store`), never its data words
+        if a.width < 32 && a.init.is_none() && a.shadow.is_none() && read.contains(&k) {
             let below = (0..a.bytes / (a.width / 8)).map(|i| {
                 let addr = lit(32, u64::from(a.base + i));
                 let word = app("select", &[mem, &addr]);
@@ -171,10 +177,18 @@ pub fn narrow(f: &crate::llvm_ir::Func, mem: &str) -> Vec<(String, String)> {
 }
 
 impl Memory {
-    /// Each run-time load of `blocks` given its array's base and length.
+    /// Each run-time load and store of `blocks` given its array's base and
+    /// length.
     pub(crate) fn place(&self, blocks: &mut [Blk]) {
         for i in blocks.iter_mut().flat_map(|b| &mut b.insts) {
             if let Kind::Load {
+                array,
+                off,
+                base,
+                len,
+                ..
+            }
+            | Kind::Store {
                 array,
                 off,
                 base,
@@ -186,6 +200,11 @@ impl Memory {
                 (*base, *len) = (a.base + *off, a.bytes / (a.width / 8) - *off);
             }
         }
+    }
+
+    /// Does the function store into an array at a run-time index (#387)?
+    pub fn written(&self) -> bool {
+        self.arrays.iter().any(|a| a.shadow.is_some())
     }
 }
 
@@ -206,8 +225,13 @@ pub(crate) struct Reader<'a> {
     at_index: HashMap<String, (usize, u32, u32, Arg, u32)>,
     /// The arrays a run-time index reads.
     indexed: Vec<usize>,
-    /// The run-time load the last line read, for the reader to add.
-    pub(crate) load: Option<Ins>,
+    /// The run-time load or store the last line read, for the reader to
+    /// add.
+    pub(crate) access: Option<Ins>,
+    /// The arrays a run-time index stores into (#387).
+    written: Vec<usize>,
+    /// The arrays a constant index reaches.
+    fixed: Vec<usize>,
     /// Name, bytes, width (once accessed) and a global's bytes of each
     /// array.
     arrays: Vec<ArrayRead>,
@@ -393,7 +417,7 @@ impl<'a> Reader<'a> {
                         ));
                     }
                     self.indexed.push(a);
-                    self.load = Some(Ins {
+                    self.access = Some(Ins {
                         name: Some(name.ok_or("a load of no value")?.to_string()),
                         width: w,
                         kind: Kind::Load {
@@ -415,6 +439,7 @@ impl<'a> Reader<'a> {
                 };
                 let w = self.access(at, ps[0].trim())?;
                 let n = name.ok_or("a load of no value")?;
+                self.fixed.push(at.0);
                 if self.stores.iter().any(|(s, ..)| *s == at) {
                     return Err("a load of a word after its store".to_string());
                 }
@@ -426,12 +451,12 @@ impl<'a> Reader<'a> {
             }
             "store" => {
                 let ps = split_top(tail);
-                if ps
+                let indexed = ps
                     .get(1)
                     .and_then(|p| p.trim().strip_prefix("ptr %"))
-                    .is_some_and(|p| self.at_index.contains_key(p.trim_matches('"')))
-                {
-                    return Err("a store at a run-time index".to_string());
+                    .and_then(|p| self.at_index.get(p.trim_matches('"')).cloned());
+                if let Some(at) = indexed {
+                    return self.store_at(ps[0], at);
                 }
                 let Some(at) = (match ps.get(1) {
                     Some(p) => self.pointer(p)?,
@@ -447,11 +472,48 @@ impl<'a> Reader<'a> {
                 }
                 let (ty, v) = ps[0].trim().split_once(' ').ok_or("store operand")?;
                 let w = self.access(at, ty)?;
+                self.fixed.push(at.0);
                 self.stores.push((at, w, arg(v.trim(), w)?));
                 Ok(true)
             }
             _ => Ok(false),
         }
+    }
+
+    /// A store `v` (`iN %v`) through pointer `at` at a run-time index
+    /// (#387, [`crate::llvm_store`]): one width per array and steps of it,
+    /// never into a constant global.
+    fn store_at(&mut self, v: &str, at: (usize, u32, u32, Arg, u32)) -> Result<bool, String> {
+        let (a, off, step, idx, from) = at;
+        if self.arrays[a].3.is_some() {
+            return Err(format!(
+                "a store into constant global {}",
+                self.arrays[a].0
+            ));
+        }
+        let (ty, v) = v.trim().split_once(' ').ok_or("store operand")?;
+        let w = self.access((a, off), ty)?;
+        if w != step * 8 {
+            return Err(format!("a run-time store of `{ty}` in steps of {step} bytes"));
+        }
+        self.indexed.push(a);
+        if !self.written.contains(&a) {
+            self.written.push(a);
+        }
+        self.access = Some(Ins {
+            name: None,
+            width: w,
+            kind: Kind::Store {
+                array: a,
+                off: off / step,
+                base: 0,
+                len: 0,
+                idx,
+                from,
+                val: arg(v.trim(), w)?,
+            },
+        });
+        Ok(true)
     }
 
     /// Does the current block store?
@@ -492,13 +554,18 @@ impl<'a> Reader<'a> {
                     width,
                     base,
                     init: init.as_ref().map(|b| crate::llvm_table::words(b, width)),
+                    shadow: None,
                 };
                 base += bytes / (a.width / 8);
                 a
             })
             .collect();
-        let stored = self.stored.unwrap_or_default();
-        if let Some((a, _)) = stored.iter().find(|(a, _)| self.indexed.contains(a)) {
+        let mut arrays = arrays;
+        let base = crate::llvm_store::shadows(&mut arrays, &self.written, &self.fixed, base)?;
+        let mut stored = self.stored.unwrap_or_default();
+        crate::llvm_store::words(&arrays, &mut stored);
+        let scalar = |a: &usize| self.indexed.contains(a) && arrays[*a].shadow.is_none();
+        if let Some((a, _)) = stored.iter().find(|(a, _)| scalar(a)) {
             return Err(format!(
                 "a run-time index into `{}`, which the function stores",
                 arrays[*a].name

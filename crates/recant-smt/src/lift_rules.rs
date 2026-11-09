@@ -102,6 +102,9 @@ fn shape(i: &Ins) -> Result<Shape, String> {
         Kind::Assume(_) => return Err("llvm.assume has no rule".into()),
         Kind::NoPanic { .. } => return Err("a guarded panic has no rule".into()),
         Kind::Load { idx, from, .. } => ("load".into(), vec![(idx.clone(), *from)], *from),
+        Kind::Store { .. } => {
+            return Err("a store at a run-time index has no rule (no store template yet, #387)".into());
+        }
     })
 }
 
@@ -140,6 +143,9 @@ pub fn matched_in(
             Kind::Load { base, .. } => Template::Load(*base),
             _ => return Err(format!("`{name}`: a load rule for no run-time load")),
         },
+        Form::Store => {
+            return Err(format!("`{name}`: no store template yet (#387)"));
+        }
     };
     Ok(Matched {
         rule: r,
@@ -431,6 +437,10 @@ pub(crate) fn rename_operands(k: &mut Kind) {
         }
         Kind::Cast { a, .. } | Kind::Freeze(a) | Kind::Assume(a) => f(a),
         Kind::NoPanic { c, .. } | Kind::Load { idx: c, .. } => f(c),
+        Kind::Store { idx, val, .. } => {
+            f(idx);
+            f(val);
+        }
         Kind::Intrinsic(_, args) => args.iter_mut().for_each(|(a, _)| f(a)),
     }
 }

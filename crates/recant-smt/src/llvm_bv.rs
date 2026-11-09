@@ -188,6 +188,7 @@ pub(crate) fn parts(env: &HashMap<String, V>, i: &Ins) -> Result<(String, String
         }
         Kind::Assume(_) => return Err("llvm.assume has no value".to_string()),
         Kind::NoPanic { .. } => return Err("a guarded panic has no value".to_string()),
+        Kind::Store { .. } => return Err("a run-time store has no value".to_string()),
         // the word of the data memory at `base + zext(idx)`; its poison is
         // the index's (a load from a poison address is undefined behaviour,
         // which the lift certificate's `oob` claim refutes)

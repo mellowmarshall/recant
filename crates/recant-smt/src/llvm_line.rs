@@ -197,6 +197,9 @@ fn cast(name: String, op: &str, tail: &str) -> Result<Line, String> {
     ins(Some(name), w, kind)
 }
 
+/// The declaration of a `noalias` scope, dropped ([`call`]).
+const NOALIAS_SCOPE: &str = "llvm.experimental.noalias.scope.decl";
+
 /// `[tail] call [attributes] ty @llvm.<f>.<ty>(args)`.
 fn call(name: Option<String>, rest: &str) -> Result<Line, String> {
     let at = rest.find('@').ok_or("a call without a callee")?;
@@ -216,6 +219,16 @@ fn call(name: Option<String>, rest: &str) -> Result<Line, String> {
     );
     if callee.starts_with("llvm.dbg.") {
         return Ok(Line::Skip);
+    }
+    // the scope of `!alias.scope` and `!noalias` metadata, which this
+    // reading never reads: those only add undefined behaviour (an access
+    // that aliases another scope's), so a reading without them claims its
+    // results on every run LLVM defines, and more (#387)
+    if callee == NOALIAS_SCOPE {
+        return match (name, rest[open..].trim()) {
+            (None, a) if a.starts_with("(metadata !") && a.ends_with(')') => Ok(Line::Skip),
+            _ => Err(format!("@{NOALIAS_SCOPE} form")),
+        };
     }
     let args = args.collect::<Result<Vec<_>, _>>()?;
     if callee == "llvm.assume" {

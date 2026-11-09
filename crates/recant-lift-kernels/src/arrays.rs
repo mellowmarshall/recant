@@ -7,7 +7,9 @@
 //! workloads' source file), lifted by its path `arrays::chacha20::rounds`;
 //! the table kernel (#361) is the suite's table-driven CRC-32 of a block,
 //! `arrays::crc32::update_block`; the byte-table kernel (#368) is the
-//! suite's AES SubBytes by S-box lookups, `arrays::aes128::sub_bytes_table`.
+//! suite's AES SubBytes by S-box lookups, `arrays::aes128::sub_bytes_table`;
+//! the kernel with stores at a run-time index (#387) is the suite's
+//! DEFLATE code-length count, `arrays::huffman::count_lengths`.
 
 // the workloads' sources name `alloc::vec::Vec`
 extern crate alloc;
@@ -18,6 +20,8 @@ pub mod aes128;
 pub mod chacha20;
 #[path = "../../recant-workloads/src/crc32.rs"]
 pub mod crc32;
+#[path = "../../recant-workloads/src/huffman.rs"]
+pub mod huffman;
 
 /// A result written through a `&mut` scalar (#263): a load, an add and a
 /// store back.

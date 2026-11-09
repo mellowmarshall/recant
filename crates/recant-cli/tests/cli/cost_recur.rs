@@ -56,7 +56,8 @@ fn the_recursion_bound_is_met_by_runs() {
 /// allow 2), a self call on the guard's true arm (rec_arm), a step that
 /// differs between paths (rec_split), another callee's write of the
 /// counter (rec_bump), an uncall of itself (rec_uncall), a guard against
-/// a variable the self calls move (rec_moving). And two self calls in one
+/// a variable the self calls move (rec_moving), two self calls with
+/// different steps (rec_steps). And two self calls in one
 /// activation (rec_twice): from k = 3 a run makes 15 activations, not the
 /// 4 of a chain.
 #[test]
@@ -68,6 +69,7 @@ fn each_recursion_near_miss_is_refuted_by_a_run() {
         ("rec_bump", [5, 0]),
         ("rec_uncall", [5, 1]),
         ("rec_moving", [5, 0]),
+        ("rec_steps", [1, 1]),
     ] {
         let c = fixture(name);
         refused(&c, name);

@@ -1,0 +1,23 @@
+// A near miss of the recursion rule: two self calls with different
+// steps. With a = 1 each self call sees k two less, an even step, so from
+// k = 1 the guard k == 0 never holds; the other call's step, 1, is odd.
+//
+// run: [1, 1] -> stop SFuel with fuel 8
+
+k a
+
+procedure r
+  if k == 0 then
+    skip
+  else
+    if a == 0 then
+      k -= 1;
+      call r
+    else
+      k -= 2;
+      call r
+    fi a == 0
+  fi k == 0
+
+procedure main
+  call r

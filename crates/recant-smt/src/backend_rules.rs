@@ -77,7 +77,7 @@ pub fn lemma(i: &Inst) -> Result<Certificate, String> {
 /// The lemma of instance `i` under rule `r`: its code and its meaning
 /// (the table's rule, or a wrong one: a near miss).
 pub fn lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
-    build(r, i, false)
+    build(r, i, Kind::Words)
 }
 
 /// The lemma of instance `i` with park flags ([`crate::backend_rules_park`]),
@@ -90,11 +90,46 @@ pub fn parked_lemma(i: &Inst) -> Result<Certificate, String> {
 /// [`parked_lemma`] under rule `r` (the table's, or a wrong one: a near
 /// miss).
 pub fn parked_lemma_with(r: &Rule, i: &Inst) -> Result<Certificate, String> {
-    build(r, i, true)
+    build(r, i, Kind::Parked)
 }
 
-/// The lemma of `i` under `r`, with free park flags when `parked`.
-fn build(r: &Rule, i: &Inst, parked: bool) -> Result<Certificate, String> {
+/// The backward stop lemma of instance `i` (#433,
+/// [`crate::backend_rules_park::back_claims`]): from its end, every
+/// register a free word with a free flag but the temporaries (0 and
+/// live), when a register its backward check line names is parked, the
+/// backward run stops with `TPark` there, the machine as at the end but
+/// the temporaries. `None` for code with no such line.
+pub fn parked_back_lemma(i: &Inst) -> Result<Option<Certificate>, String> {
+    let r = rule(&i.rule).ok_or_else(|| format!("{}: not a rule of the table", i.rule))?;
+    parked_back_lemma_with(r, i)
+}
+
+/// [`parked_back_lemma`] under rule `r` (the table's, or a wrong one: a
+/// near miss).
+pub fn parked_back_lemma_with(r: &Rule, i: &Inst) -> Result<Option<Certificate>, String> {
+    let temps: Vec<u32> = (0..r.roles.len())
+        .filter(|k| r.is_temp(*k))
+        .map(|k| i.regs[k].bits())
+        .collect();
+    let ls = crate::backend_rules_park::lines(&words_of(r, i)?)?;
+    match crate::backend_rules_park::back_line(&ls, &temps) {
+        Some(_) => build(r, i, Kind::Back).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Which lemma of a word instance: its words', with park flags, or its
+/// backward stop lemma.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Words,
+    Parked,
+    Back,
+}
+
+/// The lemma of `i` under `r` of kind `kind`.
+fn build(r: &Rule, i: &Inst, kind: Kind) -> Result<Certificate, String> {
+    let parked = kind != Kind::Words;
     if r.meaning.is_memory() {
         return Err(format!(
             "rule {}: a memory or flag rule (its lemma: crate::backend_rules_mem)",
@@ -109,9 +144,10 @@ fn build(r: &Rule, i: &Inst, parked: bool) -> Result<Certificate, String> {
         true => format!("rule {} {:?} k free", i.rule, i.regs),
         false => format!("rule {} {:?} k={}", i.rule, i.regs, i.k),
     };
-    let name = match parked {
-        true => format!("{name} parked"),
-        false => name,
+    let name = match kind {
+        Kind::Words => name,
+        Kind::Parked => format!("{name} parked"),
+        Kind::Back => format!("{name} parked back"),
     };
     let i = &Inst {
         k: if holes.is_some() || exch { 0 } else { i.k },
@@ -122,13 +158,20 @@ fn build(r: &Rule, i: &Inst, parked: bool) -> Result<Certificate, String> {
     let mut prog = vec![0; BASE as usize];
     prog.extend(words_of(r, i)?);
     let end = prog.len() as u32;
-    prog.extend(halt.machine.prog);
+    prog.extend(&halt.machine.prog);
+    // backward, a `HALT` before the code's start too
+    if kind == Kind::Back {
+        prog[BASE as usize - 1] = halt.machine.prog[0];
+    }
     let mut s = Script::new();
-    let what = match parked {
-        false => {
+    let what = match kind {
+        Kind::Words => {
             "from any machine with the temporaries 0, the code reaches its end with the rule's meaning in its target and every other register unchanged"
         }
-        true => {
+        Kind::Back => {
+            "backward from the code's end, from any machine with the temporaries 0 and live and every other flag free: when a register that its last line naming a register other than the temporaries names is parked, the run stops with TPark at that line, with the machine unchanged but the temporaries"
+        }
+        Kind::Parked => {
             "from any machine with the temporaries 0 and live and every other flag free: with no register the code names parked, the code reaches its end with the rule's meaning in its target and every other register and flag unchanged; else it stops with TPark at the first line of its straight-line prefix that names a parked register, with the machine unchanged but the temporaries"
         }
     };
@@ -167,7 +210,7 @@ fn build(r: &Rule, i: &Inst, parked: bool) -> Result<Certificate, String> {
         }
         None => Expr::Lit(i.k),
     };
-    let mut m = Mach::new(BASE, start.clone());
+    let mut m = Mach::new(if kind == Kind::Back { end } else { BASE }, start.clone());
     if parked {
         m.park = crate::backend_rules_park::flags(&mut s, &temps, &mut inputs);
     }
@@ -245,8 +288,11 @@ fn build(r: &Rule, i: &Inst, parked: bool) -> Result<Certificate, String> {
         free: &fields,
     };
     let m0 = parked.then(|| m.clone());
-    let stops = pisa::run(&mut w, img, Dir::Forward, vec![("true".into(), m)])
-        .map_err(|e| e.to_string())?;
+    let dir = match kind {
+        Kind::Back => Dir::Backward,
+        _ => Dir::Forward,
+    };
+    let stops = pisa::run(&mut w, img, dir, vec![("true".into(), m)]).map_err(|e| e.to_string())?;
     let done: Vec<_> = stops
         .iter()
         .filter(|t| t.why == Why::THalt && t.m.pc == end && t.m.br == 0)
@@ -267,7 +313,11 @@ fn build(r: &Rule, i: &Inst, parked: bool) -> Result<Certificate, String> {
         let got = fin.stack.get(&k).unwrap_or(&zero);
         claim.push(eq(got, above_want.get(&k).unwrap_or(&zero)));
     }
-    if parked {
+    if kind == Kind::Back {
+        let start = &m0.ok_or("no start")?;
+        let code = &prog[BASE as usize..end as usize];
+        claim = crate::backend_rules_park::back_claims(code, BASE, (start, &temps), &stops)?;
+    } else if parked {
         let start = &m0.ok_or("no start")?;
         claim = crate::backend_rules_park::claims(
             &prog[BASE as usize..end as usize],

@@ -158,6 +158,7 @@ impl Query<'_> {
             exchs_run: 0,
             taken: 0,
             guarded: 0,
+            stopped: 0,
         };
         let mut m = self.rel.machine(at, &words, start);
         if let Some(e) = &st {
@@ -180,6 +181,7 @@ impl Query<'_> {
             hook.exchs_run,
             hook.taken,
             hook.guarded,
+            hook.stopped,
         ];
         let fell = self.fell_back.get().with(&fell);
         self.fell_back.set(fell);

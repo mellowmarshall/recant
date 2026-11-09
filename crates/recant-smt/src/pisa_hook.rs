@@ -92,3 +92,7 @@ impl Ends {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "pisa_hook_words.rs"]
+mod words;

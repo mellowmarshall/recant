@@ -66,6 +66,7 @@ fn every_end_of_the_backward_form_is_undone_as_its_effect_or_lemma() {
             f.exchs,
             f.taken,
             f.guarded,
+            f.stopped,
         ];
         let into = match p.uses_memory() {
             false => &mut words,
@@ -77,10 +78,16 @@ fn every_end_of_the_backward_form_is_undone_as_its_effect_or_lemma() {
     let ran = |f: &Fallbacks| [f.spans, f.paths, f.links, f.transfers, f.exchs];
     assert_eq!(ran(&words), [0; 5]);
     assert_eq!(ran(&memory), [0; 5]);
-    // (taken from every machine, taken under a guard): before #427 all
-    // 279 and 159 ran their words
-    assert_eq!((words.taken, words.guarded), (259, 20));
-    assert_eq!((memory.taken, memory.guarded), (66, 93));
+    // (taken from every machine, taken under a guard with the words where
+    // it is false, taken under a guard with the stops by lemma where it is
+    // false): before #427 all 279 and 159 ran their words; before #433
+    // memory was (66, 93, 0). The 11 left: 9 branch pair path ends whose
+    // cases do not cover every machine, and 2 spans of `a += b + c` in a
+    // module that never parks (`ADD r1, r2; ADD r1, r3`: backward, a
+    // parked b stops after a changed, so the stop is not at the end's
+    // machine)
+    assert_eq!((words.taken, words.guarded, words.stopped), (259, 20, 0));
+    assert_eq!((memory.taken, memory.guarded, memory.stopped), (68, 11, 80));
 }
 
 /// Each is built, twice to the same text, in `QF_ABV`; `array_reverse.rc`
@@ -233,7 +240,8 @@ fn a_procedure_that_calls_proves_the_backward_form() {
 }
 
 /// The byte budget of the backward form with effects (the long calls
-/// with flags make 61 MB): a memory program past a small budget is
+/// with flags made 61 MB before #433, 37 MB with the backward stops by
+/// lemma): a memory program past a small budget is
 /// refused by name, and within the real one it is built. Light: no
 /// solver, about 0.01 s.
 #[test]
@@ -269,26 +277,28 @@ pub fn long_calls_with_flags(n: usize) -> (recant_mir::ir::Module, recant_backen
 
 /// Item 3 of #427: [`long_calls_with_flags`] with 20000 statements (3
 /// long calls) through the backward form. Its words form proves (about
-/// 33 MB of query, 1.9 M rlimit, 0.6 GB peak); the form with effects and
-/// lemmas makes about 61 MB, since each of its 40000 spans is undone
-/// under a guard (x's flag is free) and its words run where the guard is
-/// false, and Z3 runs out of its 1 GB there, so the form refuses it by
-/// name (`sim_backend::BACKWARD_MAX_BYTES`). Opt-in (the solver suite
-/// skips `opt_in_`): run alone it peaks at 0.4 GB, but at the end of the
-/// suite it raised the suite's peak from 2.2 to 2.75 GB on MSIGaming.
+/// 33 MB of query, 1.9 M rlimit, 0.6 GB peak). Before #433 the form with
+/// effects and lemmas made about 61 MB (each of its 40000 spans kept its
+/// words under `not G`, x's flag being free), Z3 ran out of its 1 GB, and
+/// the form refused it by name (`sim_backend::BACKWARD_MAX_BYTES`). With
+/// the backward stops by lemma, no span keeps its words: the form fits the
+/// budget and proves. Opt-in (the solver suite skips `opt_in_`): run alone
+/// it peaks at 0.4 GB, but at the end of the suite such a test raised the
+/// suite's peak from 2.2 to 2.75 GB on MSIGaming.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn opt_in_a_memory_program_with_long_calls_proves_the_backward_words_form() {
+fn opt_in_a_memory_program_with_long_calls_proves_the_backward_form() {
     let (m, p) = long_calls_with_flags(20000);
     let long = p.flows.iter().filter(|f| f.inst.flow.starts_with("call-"));
     assert_eq!(long.count(), 3);
     let c = wf::check(&m).expect("checked");
-    let e = backend_backward(&c, &p, "long calls with flags").err();
-    let e = e.map(|e| e.to_string()).unwrap_or_default();
-    assert!(
-        e.contains("long calls with flags backward") && e.contains("bytes"),
-        "{e}"
-    );
+    let f = backward_fallbacks(&c, &p).expect("built");
+    println!("long calls with flags: {f:?}");
+    assert_eq!((f.spans, f.guarded), (0, 0));
+    let cert = backend_backward(&c, &p, "long calls with flags").expect("within the budget");
+    println!("long calls with flags backward: {} bytes", cert.query.len());
+    let n = prove_all("backend-sim backward", &[cert], &|_, _| String::new());
+    assert_eq!(n, 1);
     let words = backend_backward_words(&c, &p, "long calls with flags").expect("built");
     let n = prove_all("backend-sim backward", &[words], &|_, _| String::new());
     assert_eq!(n, 1);

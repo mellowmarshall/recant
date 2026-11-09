@@ -118,6 +118,28 @@ pub struct Stops {
     pub inst: Option<MemInst>,
     /// Every home register the code names.
     pub named: Vec<u32>,
+    /// Backward (#433): where the backward run of the code stops from its
+    /// end, in run order ([`Back`]); `None` where the backward stop
+    /// discipline does not take the code, so that the backward form runs
+    /// its words where its guard is false.
+    pub back: Option<Vec<Back>>,
+}
+
+/// A place where the backward run of a statement's code stops from its
+/// end, the machine there as at the end but the temporaries
+/// (`backend_struct_back`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Back {
+    /// A word instance's backward operand check: `TPark` at this index
+    /// when one of these home registers is parked (and none of an
+    /// earlier one's), by the instance's backward stop lemma
+    /// ([`crate::backend_rules::parked_back_lemma`]).
+    Park(u32, Vec<u32>),
+    /// The memory or flag instance ([`Stops::inst`]): it stops as its
+    /// lemma states backward ([`crate::backend_rules_mem`]); for a guarded
+    /// access, the offsets of its last `SLTUX` and its backward trap
+    /// stub's `EXCH`.
+    Inst(Option<(u32, u32)>),
 }
 
 /// The registers r1..r29 and data words that differ from the code's
@@ -197,6 +219,8 @@ struct Check<'a> {
     /// Each instance of the step being run: its first index and the
     /// machine at its start ([`park`]).
     trace: Vec<(u32, Inst, State)>,
+    /// The machine at the end of the step just run ([`park`]).
+    ended: Option<State>,
     /// Does the program use the memory or park flags
     /// (`Compiled::uses_memory`, read once: it scans every step)?
     memory: bool,
@@ -232,6 +256,7 @@ pub fn check_steps(c: &Checked, p: &Compiled, steps: &[Step]) -> Result<Report, 
         calls: crate::backend_link::call_ends(p)?,
         touched: Vec::new(),
         trace: Vec::new(),
+        ended: None,
         memory: p.uses_memory(),
     };
     let targets = targets(m, p);
@@ -493,6 +518,7 @@ impl<'a> Check<'a> {
             pc = self.inst(i, pc, &mut st)?;
         }
         st.mem.retain(|_, v| *v != T::Const(0));
+        self.ended = traced.then(|| st.clone());
         Ok((pc, st))
     }
 
@@ -597,3 +623,6 @@ mod mem;
 
 #[path = "backend_struct_park.rs"]
 mod park;
+
+#[path = "backend_struct_back.rs"]
+mod back;

@@ -2970,9 +2970,14 @@ Slice 13 of #315.
   flags and data words (the discipline checked that the later instances
   change only temporaries). From there, the instance's backward stop
   lemma gives the stop. So the stop's machine is `E`, its PC at the stop.
-  It differs from the real machine only in temporaries, which the state
-  at a stop does not read but through a frame word that is 0 there, as
-  forward.
+  It differs from the real machine only in temporaries and in registers
+  that are neither homes nor temporaries (the walk does not compare
+  those, for example the condition register). The state at a stop reads
+  neither but through a frame word that is 0 there, as forward: at `E`,
+  `need` makes every such register 0 but the condition register in a
+  condition-code span, and the condition code computes that register
+  inside one rule instance, before the instance's backward check line
+  (#433's review).
 - **The case left.** `need`, no `c_k`, and not `G` is a case that no
   machine takes when the discipline and the guard agree. The hook does
   not drop it: it adds the claim `not (path guard and it)` to the

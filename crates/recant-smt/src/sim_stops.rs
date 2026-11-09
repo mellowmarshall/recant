@@ -28,9 +28,10 @@
 //!    `TPark` for a parked `d` and `TNull` for a nonzero `WAKEZ` word; a
 //!    burn's `THorizon` at its `BURN w`, from any machine.
 //!
-//! So the stop's machine is `E` but the temporaries, its PC at the stop:
-//! the state at a stop does not read a temporary but through a frame word
-//! that is 0 there, as forward ([`crate::sim_effect`]).
+//! So the stop's machine is `E` but the temporaries and the registers that
+//! are neither homes nor temporaries (the condition register among them),
+//! its PC at the stop: the state at a stop does not read those but through
+//! a frame word that is 0 there, as forward ([`crate::sim_effect`]).
 //!
 //! What is left, `need` and no `c_k` and not `G`, is a case that no
 //! machine takes when the discipline and the guard agree: the hook makes

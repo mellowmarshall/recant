@@ -26,7 +26,9 @@
 //!   0: the instances after it then change only temporaries, so the
 //!   backward run reaches its end with the end's homes (each later
 //!   instance undone by its lemma and R-STEP, every register it names
-//!   live), and the stop's machine is the end's but the temporaries.
+//!   live), and the stop's machine is the end's but the temporaries and
+//!   the registers that are neither homes nor temporaries (not compared
+//!   here, the condition register among them).
 //!
 //! Where the code does not meet this, it has no backward stops (`None`),
 //! and the backward form runs its words where its guard is false.

@@ -16,11 +16,20 @@
 //! count is the first pass `p` with `C + p·S == N`, found by running the
 //! counter, at most [`MAX_PASSES`] passes.
 //!
-//! **Only that form states a count**, because it is the only one a real
-//! loop has (`chacha20::rounds`), and so the only one a test and a mutant
-//! check. Every other form waits for a real loop, and the rule refuses it
-//! by name, with each part of the exit that is not the form: `the exit's
-//! form is not one a lifted loop has yet: …` (an order predicate or `ne`,
+//! **The rule: a word shifted right by one until it is odd** (#447,
+//! `trips/odd.rs`): Stein's binary GCD, the suite's `gcd`. A loop with no counter
+//! to a constant and a phi that the back edge shifts right by one is read
+//! so: at most `w` passes when one word's bit 0 is tested and its start is
+//! not 0, and `w - 1` when the bit 0 of two words' `or` is tested, its
+//! start even and not 0. The path's facts (`crate::relation::Header`)
+//! give "not 0" and "even".
+//!
+//! **Only these forms state a count**, because they are the forms real
+//! loops have (`chacha20::rounds`, `gcd`), and so the only ones a test and
+//! a mutant check. Every other form waits for a real loop, and the rule
+//! refuses it by name, with each part of the exit that is not the form:
+//! `the exit's form is not one a lifted loop has yet: …` (an order
+//! predicate or `ne`,
 //! a loop that leaves when the compare is false, a compare under an `and`
 //! or an `or`, the constant on the left), a compare with a value that is
 //! no constant, or a value that is no counter's next value. The lifted
@@ -28,13 +37,15 @@
 //!
 //! It reads the IR only, and it is a statement, not a proof: recant-smt's
 //! `lift_trips` certificate proves it on the LLVM function under the
-//! preconditions (an opt-in Z3 test), and a stated count one too small is
-//! refuted there. A loop the rule cannot read keeps a reason: no counter,
+//! preconditions (an opt-in Z3 test), and for each loop that a real run
+//! passes at its count, the count one too small is refuted there. A loop the rule cannot read keeps a reason: no counter,
 //! an exit test that reads none, or a compare with a value that is no
 //! constant (an input: the contract lets it be any word).
 
 use crate::llvm::{Bin, Function, Op, Operand, Pred, Term};
 use crate::relation::Header;
+
+mod odd;
 
 /// The most passes the rule runs a counter for.
 pub const MAX_PASSES: u64 = 1 << 16;
@@ -56,14 +67,40 @@ pub struct Trip {
 pub struct Count {
     /// At most this many passes each time the loop is entered.
     pub n: u64,
-    /// The counter phi.
-    pub phi: String,
-    /// Its start.
-    pub start: u32,
-    /// Its step.
-    pub step: u32,
     /// The compare that leaves at pass `n`.
     pub exit: String,
+    /// The form of the loop the count is read from.
+    pub form: Form,
+}
+
+/// The form of a counted loop (module doc).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// A counter to a constant (`chacha20::rounds`).
+    Counter {
+        /// The counter phi.
+        phi: String,
+        /// Its start.
+        start: u32,
+        /// Its step.
+        step: u32,
+    },
+    /// One word shifted right by one until it is odd (`odd`).
+    Odd {
+        /// The word's phi.
+        phi: String,
+        /// Why its start is not 0, in words.
+        nonzero: String,
+    },
+    /// Two words shifted right by one until their `or` is odd (`odd`).
+    OddOr {
+        /// The words' phis, in the order the `or` reads them.
+        phis: [String; 2],
+        /// Why the start of one is not 0, in words.
+        nonzero: String,
+        /// The fact that makes the `or` of the starts even.
+        even: String,
+    },
 }
 
 /// The statement of each in-place loop of `f` among `headers` (the marks
@@ -75,9 +112,25 @@ pub(crate) fn state(f: &Function, headers: &[Header]) -> Vec<Trip> {
         .map(|h| Trip {
             block: h.block.clone(),
             counter: h.counter,
-            passes: count(f, &h.block),
+            passes: count(f, headers, h),
         })
         .collect()
+}
+
+/// The statement of the in-place loops of `@name` of `ir`, unrolled as
+/// `l` states, over `headers` in place of `l`'s: a test reads the rule on
+/// a real loop with a path fact taken away (a near miss of its premise).
+pub fn restate(
+    ir: &str,
+    name: &str,
+    l: &crate::Lifted,
+    headers: &[Header],
+) -> Result<Vec<Trip>, crate::Error> {
+    let mut g = crate::parse::function(ir, name)?;
+    for u in &l.unrolled {
+        g = crate::unroll::unroll(&g, &crate::unroll::find(&g, &u.block)?, u.times)?;
+    }
+    Ok(state(&g, headers))
 }
 
 /// A counter of the loop: its phi, start, step, width and the value of
@@ -90,13 +143,26 @@ struct Counter<'a> {
     width: u32,
 }
 
-/// The count of loop block `label` of `f` (module doc).
-pub fn count(f: &Function, label: &str) -> Result<Count, String> {
+/// The count of the loop of header `h` of `f` (module doc), with
+/// `headers` every loop's: a counter to a constant, or else, when a word
+/// of the loop is shifted right by one, the word shifted until it is odd
+/// (`odd`, its reason then).
+pub fn count(f: &Function, headers: &[Header], h: &Header) -> Result<Count, String> {
+    let label = h.block.as_str();
     let blk = f
         .blocks
         .iter()
         .find(|b| b.label == label)
         .ok_or_else(|| format!("no block `%{label}`"))?;
+    match counter(blk) {
+        Err(_) if odd::shifts(blk) => odd::count(f, headers, blk, &h.facts),
+        by => by,
+    }
+}
+
+/// The count of loop block `blk` of `f` by a counter to a constant.
+fn counter(blk: &crate::llvm::Block) -> Result<Count, String> {
+    let label = blk.label.as_str();
     let Term::CondBr(Operand::Local(c), t, _) = &blk.term else {
         return Err(format!("`%{label}` ends with no branch on a value"));
     };
@@ -191,10 +257,12 @@ pub fn count(f: &Function, label: &str) -> Result<Count, String> {
             Ok((ctr, n)) if best.as_ref().is_none_or(|x| n < x.n) => {
                 best = Some(Count {
                     n,
-                    phi: ctr.phi.to_string(),
-                    start: ctr.start,
-                    step: ctr.step,
                     exit: name.to_string(),
+                    form: Form::Counter {
+                        phi: ctr.phi.to_string(),
+                        start: ctr.start,
+                        step: ctr.step,
+                    },
                 })
             }
             Ok(_) => {}

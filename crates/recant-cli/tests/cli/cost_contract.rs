@@ -1,8 +1,9 @@
-//! The counts under the lifter's entry contract (#440): energy.lock's
-//! second column holds `chacha20::rounds`' `main` alone (the one locked
-//! loop with a count the lifter states), the ratchet reads the general
-//! count only, and `recant cost` shows both. The count, its runs and its
-//! near misses: crates/recant-lift/tests/trips.rs; its certificate:
+//! The counts under the lifter's entry contract (#440, #447): energy.lock's
+//! second column holds the `main` of `chacha20::rounds` and of `gcd`
+//! (the locked programs whose loops have counts the lifter states), the
+//! ratchet reads the general count only, and `recant cost` shows both. The
+//! counts, their runs and their near misses: crates/recant-lift/tests/
+//! trips.rs and trips_odd.rs; their certificates:
 //! crates/recant-smt/tests/certs/lift_trips.rs (Z3).
 
 use crate::analyze_lifted::kernels_ir;
@@ -19,25 +20,34 @@ const ROUNDS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::r
 /// meets it with runs).
 const UNDER: Events = Events([2008, 0, 1328, 0, 32, 45]);
 
+const GCD: &str = "crates/recant-lift-suite/src/lib.rs@suite::arith::gcd";
+
+/// `gcd`'s `main` under the contract (crates/recant-lift/tests/
+/// trips_odd.rs runs within it).
+const GCD_UNDER: Events = Events([5095, 0, 1027, 0, 0, 4753]);
+
 fn committed() -> String {
     std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock")
 }
 
-/// The committed lock's second column: `rounds`' `main` only, below its
-/// general count in every class.
+/// The committed lock's second column: the `main` of `rounds` and of
+/// `gcd` only, each below its general count.
 #[test]
-fn the_second_column_holds_rounds_alone() {
+fn the_second_column_holds_rounds_and_gcd_alone() {
     let text = committed();
     let under = parse_under(&text).expect("it parses");
-    let key = (ROUNDS.to_string(), "main".to_string());
+    let key = |p: &str| (p.to_string(), "main".to_string());
     assert_eq!(
         under.into_iter().collect::<Vec<_>>(),
-        [(key.clone(), UNDER)]
+        [(key(ROUNDS), UNDER), (key(GCD), GCD_UNDER)]
     );
-    let Some(Entry::Bounded(general)) = parse(&text).expect("it parses").remove(&key) else {
-        panic!("rounds' main is bounded");
-    };
-    assert!(UNDER.within(general) && UNDER != general, "{general:?}");
+    let mut lock = parse(&text).expect("it parses");
+    for (p, u) in [(ROUNDS, UNDER), (GCD, GCD_UNDER)] {
+        let Some(Entry::Bounded(general)) = lock.remove(&key(p)) else {
+            panic!("{p}'s main is bounded");
+        };
+        assert!(u.within(general) && u != general, "{p}: {general:?}");
+    }
 }
 
 /// The ratchet reads the general count only: a second column that is

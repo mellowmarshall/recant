@@ -1,0 +1,214 @@
+//! `gcd`'s pass counts under the entry contract (#447,
+//! `recant_lift::trips`'s second form: a word shifted right by one until
+//! it is odd): the count and the facts the lifter states for each of its
+//! 35 in-place loops; the same loops refused when a path fact the count
+//! needs is taken away (near misses of the premise); and runs of the
+//! lifted program on the R-MIR interpreter that pass each loop's first
+//! copies exactly their counts, the run of 93 passes, and the worst case
+//! under the contract (energy.lock's column), which the runs meet. Z3
+//! proves the counts (crates/recant-smt/tests/certs/lift_trips.rs).
+
+#[path = "support/ir.rs"]
+#[allow(dead_code)] // ir.rs serves the kernels' tests too
+mod ir;
+#[path = "support/passes.rs"]
+mod passes;
+#[path = "support/suite.rs"]
+#[allow(dead_code)] // suite.rs serves the suite's own tests
+mod suite;
+
+use recant_lift::Lifted;
+use recant_lift::relation::Header;
+use recant_lift::trips::{Count, Form, restate};
+use recant_mir::cost::{Events, infer, under};
+use recant_mir::interp::{Ran, State, Stop, run_seen};
+use recant_mir::ir::Dir;
+
+const GCD: &str = "suite::arith::gcd";
+
+/// `gcd`'s `main` under the contract: energy.lock's column.
+const UNDER: Events = Events([5095, 0, 1027, 0, 0, 4753]);
+
+fn lifted() -> Lifted {
+    recant_lift::lift(suite::ir(), GCD).expect("gcd lifts")
+}
+
+/// `bb6`: `u` and `v` shifted until `u | v` is odd, from `%0` (not 0) and
+/// `%1`, whose `or` is even: 31 passes. `bb8`: `u` shifted until odd,
+/// from `%0` or `bb6`'s `u`: 32. Each copy `bb11~k`: `v` shifted until
+/// odd, from `bb8`'s `v` (`k = 0`) or the last copy's difference, not 0
+/// by the branch `%15~(k-1)`: 32.
+#[test]
+fn the_lifter_states_gcds_counts_and_why_each_word_is_not_0() {
+    let l = lifted();
+    let t = &l.trips;
+    assert_eq!(t.len(), 35, "bb6, bb8 and 33 copies of bb11");
+    let count = |n, exit: &str, form| {
+        Ok(Count {
+            n,
+            exit: exit.into(),
+            form,
+        })
+    };
+    let s = |x: &str| x.to_string();
+    let not0 = "`%0` (`%2` is false)";
+    let bb6 = Form::OddOr {
+        phis: [s("u.sroa.0.027"), s("v.sroa.0.026")],
+        nonzero: s(not0),
+        even: s("`%4` is true"),
+    };
+    assert_eq!(
+        (t[0].block.as_str(), &t[0].passes),
+        ("bb6", &count(31, "9", bb6))
+    );
+    let bb8 = Form::Odd {
+        phi: s("u.sroa.0.1"),
+        nonzero: format!(
+            "`%u.sroa.0.0.lcssa` (a phi of {not0} and `%6` (`%u.sroa.0.027` shifted in `%bb6`, from {not0}))"
+        ),
+    };
+    assert_eq!(
+        (t[1].block.as_str(), &t[1].passes),
+        ("bb8", &count(32, "10", bb8))
+    );
+    let not1 = "`%1` (`%3` is false)";
+    let first = Form::Odd {
+        phi: s("v.sroa.0.1~0"),
+        nonzero: format!(
+            "`%v.sroa.0.1.ph~0` (a phi of `%v.sroa.0.0.lcssa` (a phi of {not1} and `%7` (`%v.sroa.0.026` shifted in `%bb6`, from {not1})))"
+        ),
+    };
+    assert_eq!(t[2].passes, count(32, "12~0", first));
+    for (k, t) in t[3..].iter().enumerate().map(|(j, t)| (j + 1, t)) {
+        let form = Form::Odd {
+            phi: format!("v.sroa.0.1~{k}"),
+            nonzero: format!(
+                "`%v.sroa.0.1.ph~{k}` (a phi of `%14~{}` (`%15~{}` is false))",
+                k - 1,
+                k - 1
+            ),
+        };
+        assert_eq!(t.block, format!("bb11~{k}"));
+        assert_eq!(t.passes, count(32, &format!("12~{k}"), form), "bb11~{k}");
+    }
+}
+
+/// The reason the lifter gives for loop `block` of `gcd` when `change`
+/// changes the headers (the path facts).
+fn without(block: &str, change: impl FnOnce(&mut Vec<Header>)) -> String {
+    let l = lifted();
+    let mut headers = l.headers.clone();
+    change(&mut headers);
+    let t = restate(suite::ir(), GCD, &l, &headers).expect("restated");
+    let t = t.iter().find(|t| t.block == block).expect("the loop");
+    t.passes.clone().expect_err(&format!("{block}: a count"))
+}
+
+/// The facts of the header of loop `block`.
+fn facts<'a>(h: &'a mut [Header], block: &str) -> &'a mut Vec<(String, bool)> {
+    let h = h
+        .iter_mut()
+        .find(|h| h.block == block && h.iteration.is_none());
+    &mut h.expect("the header").facts
+}
+
+/// Each count needs its facts: the same real loops with one taken away,
+/// or turned to the other arm, state none.
+#[test]
+fn a_loop_whose_word_may_be_0_or_odd_at_the_start_states_no_count() {
+    let drop = |f: &mut Vec<(String, bool)>, c: &str| f.retain(|(x, _)| x != c);
+    let u = "the start `%u.sroa.0.0.lcssa` of `%u.sroa.0.1` is not known to be not 0";
+    // `%0` may be 0: one arm of the start's phi is not known
+    assert_eq!(without("bb8", |h| drop(facts(h, "bb8"), "2")), u);
+    // `%0` is 0 on the other arm of `%2`
+    let flip = |h: &mut Vec<Header>| facts(h, "bb8")[0].1 = true;
+    assert_eq!(without("bb8", flip), u);
+    // `bb6`'s `u` is not 0 only when `u | v` starts even
+    assert_eq!(without("bb8", |h| drop(facts(h, "bb6"), "4")), u);
+    let even = "no fact makes the `or` of the starts of `%_7` even";
+    assert_eq!(without("bb6", |h| drop(facts(h, "bb6"), "4")), even);
+    let both = |h: &mut Vec<Header>| {
+        drop(facts(h, "bb6"), "2");
+        drop(facts(h, "bb6"), "3");
+    };
+    let words = "no start of `%_7`'s words is known to be not 0";
+    assert_eq!(without("bb6", both), words);
+    // the copy's difference may be 0 without the branch `%15~0`
+    let v = "the start `%v.sroa.0.1.ph~1` of `%v.sroa.0.1~1` is not known to be not 0";
+    assert_eq!(without("bb11~1", |h| drop(facts(h, "bb11~1"), "15~0")), v);
+}
+
+/// Runs on real inputs pass each loop's first copies exactly their
+/// counts, and one run passes 93 in-place loop tops in all (the IR
+/// model's, #447).
+#[test]
+fn runs_pass_the_first_loops_their_counts_and_one_passes_93() {
+    let l = lifted();
+    let top = 1 << 31;
+    for (args, block, n) in [
+        ([top, top], "bb6", 31),
+        ([top, 1], "bb8", 32),
+        ([1, top], "bb11~0", 32),
+        ([1, top + 1], "bb11~1", 32),
+        ([top + 1, top + 3], "bb11~2", 32),
+    ] {
+        let ran = passes::passes(&l, &args).expect("the run ends");
+        let at = ran.iter().find(|(b, _)| b == block).expect("its loop");
+        assert_eq!(at.1, n, "{block} on {args:x?}");
+        let stated = l.trips.iter().find(|t| t.block == block);
+        assert_eq!(
+            stated.and_then(|t| t.passes.as_ref().ok()).map(|c| c.n),
+            Some(n)
+        );
+    }
+    let ran = passes::passes(&l, &[0xffff_fffe, top]).expect("the run ends");
+    assert_eq!(ran.iter().map(|(_, n)| n).sum::<u64>(), 93, "{ran:?}");
+}
+
+/// The events of a run of `c` from `start`, and its end.
+fn measure(c: &recant_mir::wf::Checked, dir: Dir, start: State) -> (Events, Result<State, Stop>) {
+    let mut total = Events::default();
+    let end = run_seen(c, dir, recant_lift::FUEL, u32::MAX, start, |s| {
+        total = total.plus(match s.ran {
+            Ran::Instr(i) => Events::of(i),
+            Ran::End(_) => Events::end(),
+        });
+    });
+    (total, end)
+}
+
+/// The worst case under the contract: each loop capped at its count. It
+/// is far below the general count, and runs on real inputs, forward and
+/// backward, stay within it.
+#[test]
+fn runs_under_the_contract_stay_within_its_worst_case() {
+    let l = lifted();
+    let costs = infer(&l.module);
+    let caps: Vec<(usize, u64)> = l
+        .trips
+        .iter()
+        .map(|t| (t.counter, t.passes.as_ref().expect("a count").n))
+        .collect();
+    let u = under(&l.module, &costs, &caps).expect("bounded");
+    assert_eq!(u, UNDER);
+    let general = costs.main.expect("bounded from every store");
+    assert!(u.within(general), "{general:?}");
+    let c = l.checked().expect("checked");
+    let n = l.module.vars.len();
+    let top = 1 << 31;
+    for args in [
+        [top, top],
+        [top, 1],
+        [1, top],
+        [0xffff_fffe, top],
+        [48, 180],
+        [u32::MAX, u32::MAX - 1],
+    ] {
+        let start = State::flat(n, &l.store(&args)).expect("a store");
+        let (fwd, end) = measure(&c, Dir::Forward, start);
+        assert!(fwd.within(u), "{args:x?}: {fwd:?}");
+        let (back, start) = measure(&c, Dir::Backward, end.expect("the run ends"));
+        assert_eq!(back, fwd, "{args:x?}: backward");
+        assert_eq!(start.expect("it ends").words(), l.store(&args));
+    }
+}

@@ -1,16 +1,23 @@
-//! The `lift-trips` certificate (#440, `recant_smt::lift_trips`): with
-//! Z3, every pass count the lifter states for an in-place loop of the
+//! The `lift-trips` certificate (#440, #447, `recant_smt::lift_trips`):
+//! with Z3, every pass count the lifter states for an in-place loop of the
 //! kernels crate and the suite (the lifted programs of energy.lock)
-//! proves, and the same count one too small is refuted. The count is
-//! proved on the kernels crate's `chacha20::rounds`, and `lift-sim`
-//! certifies the arrays fixture's (`arrays.rs`, with its data memory):
-//! the test checks that the two IR bodies are the same function.
+//! proves, one certificate per loop. A loop that a real run passes at its
+//! count has a near miss: the count one too small is refuted, and the
+//! counterexample's inputs, run on the lifted program on the R-MIR
+//! interpreter, pass the loop exactly its count. The count is proved on
+//! the kernels crate's `chacha20::rounds`, and `lift-sim` certifies the
+//! arrays fixture's (`arrays.rs`, with its data memory): the test checks
+//! that the two IR bodies are the same function.
+
+#[path = "../../../recant-lift/tests/support/passes.rs"]
+mod passes;
 
 use crate::support::{arrays_ir, demangled, ir, suite};
 use recant_lift::Lifted;
 use recant_smt::cert::{self, Outcome};
-use recant_smt::lift_trips::{certificate, stated};
+use recant_smt::lift_trips::{near_miss, prove, stated};
 use recant_smt::llvm_ir::{self, Func};
+use recant_smt::model::Val;
 
 /// Every lifted function of the kernels crate and the suite whose lifter
 /// states a pass count: its path, its reading and its lift.
@@ -61,33 +68,71 @@ fn same_rounds() {
     assert_eq!(k, a, "the two fixtures' rounds");
 }
 
-/// With Z3: each stated count proves (unsat at its rlimit), and each
-/// loop's count one less is refuted by a run that passes it once more.
+/// The loops a real run passes at their stated count, by function: the
+/// near miss of each is refuted. `gcd`'s copies of `bb11` after the third
+/// are not: a run reaches `bb11~k` with 2^31 (32 passes) only for `k <= 2`
+/// (from `k = 1`, `v` is a difference of two odd words shifted right at
+/// least once, so it is below 2^31, and `u`, the lesser word of the last
+/// pair, is too). Their count 32 is sound, not tight: a tighter one needs
+/// a fact over two copies' words, which the relation does not carry. (Z3
+/// leaves `bb11~3` at 31, every earlier loop exact, unknown at the
+/// attempt limit, so no test claims it.)
+const TIGHT: [(&str, &[&str]); 2] = [
+    ("kernels::chacha20::rounds", &["bb5"]),
+    (
+        "suite::arith::gcd",
+        &["bb6", "bb8", "bb11~0", "bb11~1", "bb11~2"],
+    ),
+];
+
+/// With Z3: each stated count proves (unsat at its rlimit). For each
+/// loop of [`TIGHT`], the count one less is refuted, and the
+/// counterexample's inputs pass the loop exactly its count on the lifted
+/// program.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn every_stated_count_proves_and_one_less_is_refuted() {
+fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
     same_rounds();
     let z3 = crate::support::z3();
     let all = counted();
     let names: Vec<&str> = all.iter().map(|(n, ..)| n.as_str()).collect();
-    assert_eq!(names, ["kernels::chacha20::rounds"], "the counted loops");
-    for (name, f, l) in &all {
+    let want: Vec<&str> = TIGHT.iter().map(|(n, _)| *n).collect();
+    assert_eq!(names, want, "the counted functions");
+    for ((name, f, l), (_, tight)) in all.iter().zip(TIGHT) {
         let counts = stated(l);
-        let c = certificate(f, l, &counts, name).expect("built");
-        let v = cert::prove(&z3, &c).expect("ran");
-        eprintln!("{name} {counts:?}: {:?}, rlimit {}", v.outcome, v.rlimit);
-        assert_eq!(v.outcome, Outcome::Proved, "{name} {counts:?}");
-        for i in 0..counts.len() {
-            let mut less = counts.clone();
-            less[i].1 -= 1;
-            let c = certificate(f, l, &less, name).expect("built");
-            let v = cert::prove(&z3, &c).expect("ran");
-            eprintln!("{name} {less:?}: refuted? rlimit {}", v.rlimit);
-            assert!(
-                matches!(v.outcome, Outcome::Refuted(_)),
-                "{name} {less:?}: {:?}",
-                v.outcome
+        for k in 0..counts.len() {
+            let (v, exact) = prove(&z3, f, l, &counts, k, name).expect("ran");
+            let form = if exact {
+                "earlier loops exact"
+            } else {
+                "summaries"
+            };
+            eprintln!(
+                "{name} {:?}: {:?} ({form}), rlimit {}",
+                counts[k], v.outcome, v.rlimit
             );
+            assert_eq!(v.outcome, Outcome::Proved, "{name} {:?}", counts[k]);
+        }
+        for block in tight {
+            let k = counts.iter().position(|(b, _)| b == block).expect("stated");
+            let c = near_miss(f, l, &counts, k, name).expect("built");
+            let v = cert::prove(&z3, &c).expect("ran");
+            eprintln!("{name} {block} one less: rlimit {}", v.rlimit);
+            let Outcome::Refuted(model) = &v.outcome else {
+                panic!("{name} {block}: {:?}", v.outcome);
+            };
+            // the inputs, in parameter order (the summaries' come after)
+            let args: Vec<u32> = model[..f.params.len()]
+                .iter()
+                .map(|(_, x)| match x {
+                    Val::Bv(w) => u32::try_from(*w).expect("a word"),
+                    Val::Bool(_) => panic!("a word"),
+                })
+                .collect();
+            let ran = passes::passes(l, &args).expect("the run ends");
+            let at = ran.iter().find(|(b, _)| b == block).expect("its loop");
+            eprintln!("{name} {block}: {args:x?} passes it {}", at.1);
+            assert_eq!(at.1, counts[k].1 as u64, "{name} {block} on {args:x?}");
         }
     }
 }

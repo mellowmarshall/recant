@@ -22,7 +22,7 @@ includes it).
 | `unroll` | Loops that are not in place, unrolled by a stated bound |
 | `bound` | The bound the lifter states on a loop it unrolls |
 | `relation` | The relation the lifter states at each loop's top |
-| `trips` | The pass count the lifter states for each in-place loop under the entry contract (#440) |
+| `trips` | The pass count the lifter states for each in-place loop under the entry contract (#440, #447) |
 | `embed` | The store, compute–copy–uncompute, the lowering to R-MIR, the costs |
 | `memory` | Arrays and scalars passed by reference: the words a function loads and stores, the bound of each index, the data-memory layout (#360) |
 | `wrap` | The program with the data memory: the touched words moved in, the scalar program, the stored words moved out (#360) |

@@ -501,7 +501,11 @@ fn the_placement_check_passes_real_instances_and_refuses_near_misses() {
         canon.extend(place::lemmas(&r.flow_placed, prog).unwrap_or_else(|e| panic!("{e}")));
         for pl in &r.flow_placed {
             let name = pl.inst.flow.as_str();
-            if !seen.insert(name.to_string()) {
+            // call code (#396: its stretches) stays at its real indices:
+            // below
+            let stretches =
+                recant_backend::rules::flows::flow(name).is_some_and(|f| !f.links.is_empty());
+            if stretches || !seen.insert(name.to_string()) {
                 continue;
             }
             let (c, pi) = place::canonical(pl).expect("canonical");

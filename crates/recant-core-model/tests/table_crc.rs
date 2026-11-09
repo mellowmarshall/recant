@@ -221,8 +221,9 @@ fn its_certificates_build() {
     assert_eq!(a.len(), CERTIFICATES);
 }
 
-/// The certificates [`certificates`] builds.
-const CERTIFICATES: usize = 16;
+/// The certificates [`certificates`] builds (since #396 with the stretch
+/// lemmas of `main`'s stack start and end).
+const CERTIFICATES: usize = 18;
 
 #[test]
 #[ignore = "needs Z3 (scripts/smt/setup.sh): the table crc32's 16 certificates proved"]

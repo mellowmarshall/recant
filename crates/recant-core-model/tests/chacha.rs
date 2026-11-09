@@ -121,6 +121,26 @@ fn each_block_equals_block_words_and_runs_back_to_its_start() {
     assert_eq!(out.len(), data.len().div_ceil(4));
 }
 
+/// A non-input variable the rounds leave nonzero is refused, not dropped
+/// by the host's move (a near miss of `rounds_end`'s check).
+#[test]
+#[should_panic(expected = "ends 0x1")]
+fn a_dirty_rounds_variable_is_refused() {
+    let (l, rc) = rounds();
+    let w = l.memory.as_ref().expect("memory");
+    let (key, counter, nonce, data) = baseline_a();
+    let mut end = emu(
+        rc,
+        &rounds_start(&blocks(key, counter, nonce, data)[0]),
+        EmuDir::Forward,
+    );
+    let x = (0..w.module.vars.len())
+        .find(|i| !w.inputs.contains(i))
+        .expect("a non-input variable");
+    end[x] = 1;
+    rounds_end(&end);
+}
+
 /// Baseline A's two blocks on the core, each a thread of its own, in
 /// lockstep with the emulator there and back (`support::chacha::on_core`):
 /// the words Baseline A emits, and both stages (the rounds and the finish)

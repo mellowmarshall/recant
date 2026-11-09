@@ -5,31 +5,33 @@
 //! events, counted from the R-MIR interpreter's own steps, are at most its
 //! procedure's worst case, the steps add up to the interpreter's meter,
 //! and a finished forward run of a program with one path takes exactly
-//! the worst case.
+//! the worst case. The loops among them are bounded by the loop rules
+//! (#394; `cost_loops` meets each rule's bound and refutes a near miss of
+//! each).
 
 use recant_cli::energy_programs::{Costed, LIFTED, examples, functions, ir, native};
-use recant_mir::cost::{Events, ProcId};
+use recant_mir::cost::{Events, ProcId, worst_in};
 use recant_mir::interp::{Ran, State, run_seen};
 use recant_mir::ir::{Dir, Expr, Link};
 use recant_mir::wf;
 use std::path::Path;
 
 /// The repository root.
-fn root() -> &'static Path {
+pub(crate) fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
 }
 
 /// What one run did: each activation's events (its callees' included),
 /// in the order they ended (`main` last), and the store it ended with.
-struct Measured {
-    activations: Vec<(ProcId, Events)>,
-    end: Option<State>,
+pub(crate) struct Measured {
+    pub(crate) activations: Vec<(ProcId, Events)>,
+    pub(crate) end: Option<State>,
 }
 
 /// Run `c` in direction `dir` from `start`, counting each step's events
 /// by the activation it runs in (`Seen::depth`), and check that they add
 /// up to the interpreter's own count (`recant_meter::Unit::Interp`).
-fn measure(c: &Costed, dir: Dir, start: State, fuel: u32, budget: u32) -> Measured {
+pub(crate) fn measure(c: &Costed, dir: Dir, start: State, fuel: u32, budget: u32) -> Measured {
     let checked = wf::check(&c.module).expect("well formed");
     let mut frames: Vec<(ProcId, Events)> = vec![(None, Events::default())];
     let mut done = Vec::new();
@@ -97,6 +99,14 @@ fn holds(c: &Costed, m: &Measured, dir: Dir) -> bool {
         }
     }
     let main = m.activations.last().expect("main").1;
+    // main runs in `dir`: within that direction's own worst case too
+    if let Ok(w) = worst_in(&c.module, &c.costs, None, dir) {
+        assert!(
+            main.within(w),
+            "{} {dir:?}: measured {main:?} over the {dir:?} worst case {w:?}",
+            c.id
+        );
+    }
     let exact = c.costs.main.as_ref().is_ok_and(|w| *w == main);
     if dir == Dir::Forward && m.end.is_some() && one_path(c) && c.costs.main.is_ok() {
         assert!(
@@ -135,8 +145,21 @@ impl Tally {
 }
 
 /// Programs of this test's own: a backward run that passes blocks a
-/// literal cuts off forward (an uncall of an `if 1`).
-const FIXTURES: [&str; 1] = ["crates/recant-cli/tests/cost/uncall_literal_if.rc"];
+/// literal cuts off forward (an uncall of an `if 1`), and the loop rules'
+/// bounds and near misses (`cost_loops`).
+pub(crate) const FIXTURES: [&str; 11] = [
+    "crates/recant-cli/tests/cost/uncall_literal_if.rc",
+    "crates/recant-cli/tests/cost/step_order.rc",
+    "crates/recant-cli/tests/cost/count_to.rc",
+    "crates/recant-cli/tests/cost/count_late.rc",
+    "crates/recant-cli/tests/cost/step_split.rc",
+    "crates/recant-cli/tests/cost/step_even.rc",
+    "crates/recant-cli/tests/cost/step_moving.rc",
+    "crates/recant-cli/tests/cost/call_bump.rc",
+    "crates/recant-cli/tests/cost/uncall_bump.rc",
+    "crates/recant-cli/tests/cost/step_exch.rc",
+    "crates/recant-cli/tests/cost/count_call.rc",
+];
 
 #[test]
 fn worst_cases_cover_every_example_run() {
@@ -149,7 +172,7 @@ fn worst_cases_cover_every_example_run() {
             continue;
         };
         bounded += usize::from(c.costs.main.is_ok());
-        if FIXTURES.contains(&id.as_str()) {
+        if id == FIXTURES[0] {
             // the else arm's six updates, which only the backward run takes
             assert_eq!(c.costs.main.as_ref().map(|e| e.0[0]), Ok(6), "{id}");
         }
@@ -164,13 +187,13 @@ fn worst_cases_cover_every_example_run() {
     }
     eprintln!("examples: {t:?}; {bounded} programs bounded");
     assert!(
-        t.runs >= 40 && t.backward >= 60 && t.exact >= 17 && bounded >= 15,
+        t.runs >= 46 && t.backward >= 75 && t.exact >= 51 && bounded >= 23,
         "{t:?} {bounded}"
     );
 }
 
 /// Seeded argument words: the edges, then a fixed xorshift.
-fn seeds(n: usize) -> Vec<Vec<u32>> {
+pub(crate) fn seeds(n: usize) -> Vec<Vec<u32>> {
     let mut x = 0x9e37_79b9u32;
     let mut word = || {
         x ^= x << 13;
@@ -232,10 +255,10 @@ fn tier2_worst_cases_cover_seeded_runs_of_every_lifted_program() {
         }
     }
     eprintln!("lifted: {programs} programs, {bounded} bounded; {t:?}");
-    // the lifter's unrolled loops and iteration marks are bounded: only the
-    // in-place loops (energy.lock) are not
+    // the lifter's unrolled loops and iteration marks are bounded, and so
+    // are its in-place loops, by their iteration counters (the loop rules)
     assert!(
-        programs >= 85 && bounded >= 79 && t.exact * 2 >= t.runs,
+        programs >= 85 && bounded >= 85 && t.exact * 2 >= t.runs,
         "{programs} {bounded} {t:?}"
     );
 }

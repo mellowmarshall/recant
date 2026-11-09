@@ -19,7 +19,7 @@ pub struct Value(pub u32);
 pub struct Label(pub u32);
 
 /// The direction of a call or a run: forward, or backward (the inverse).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Dir {
     /// `call`, a forward run.
     Forward,

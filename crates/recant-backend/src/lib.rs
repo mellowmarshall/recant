@@ -11,6 +11,7 @@ pub mod rules;
 pub mod select;
 pub mod size;
 pub mod spill;
+pub mod worst;
 
 use recant_emu::asm::{Program, assemble};
 use recant_mir::invert;
@@ -107,7 +108,7 @@ impl std::error::Error for Error {}
 /// A piece of code a compiled program contains: `main`, or a procedure of
 /// the table run forward (`call`) or backward (`uncall`, statically
 /// inverted code).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
     /// `main`, at program index 0.
     Main,
@@ -226,6 +227,26 @@ pub struct FlowStep {
     pub inst: rules::flows::FlowInst,
 }
 
+/// The code of one R-MIR block of a target: the program indices
+/// `start .. start + len`. Every instruction of a program is in one block's
+/// code ([`ProcCode::emit`](flow::ProcCode::emit) joins the blocks, and
+/// [`compile`] joins the targets), and a pass of the block, either way,
+/// runs each of them at most once, but a call site's `SWAPBR` twice (out
+/// to the callee, and again when the callee's return lands on it): its
+/// head, body and tail run in order, and its branches only skip (crate
+/// README, Control flow).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockCode {
+    /// The code it is in.
+    pub target: Target,
+    /// The R-MIR index of the block.
+    pub block: usize,
+    /// Its first instruction's program index.
+    pub start: u32,
+    /// Its instructions.
+    pub len: u32,
+}
+
 /// A compiled program: PISA-T v0.1 assembly text, and the program
 /// `recant_emu::asm` makes of it.
 #[derive(Clone, Debug)]
@@ -241,6 +262,8 @@ pub struct Compiled {
     pub steps: Vec<Step>,
     /// The flow template instances of its control flow, in emission order.
     pub flows: Vec<FlowStep>,
+    /// Each block's code, in program order ([`BlockCode`]).
+    pub blocks: Vec<BlockCode>,
 }
 
 impl Compiled {
@@ -397,5 +420,6 @@ fn finish(layout: Layout, (e, long): (emitted::Emitted, long::Long)) -> Result<C
         layout,
         steps: e.steps,
         flows: e.flows,
+        blocks: e.blocks,
     })
 }

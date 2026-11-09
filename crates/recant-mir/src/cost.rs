@@ -1,7 +1,8 @@
-//! The worst-case event counts of each procedure (#390, slice 1 of #24):
-//! inferred from the R-MIR program, with no annotation. This doc is the
-//! one statement of the event classes and of the inference; `energy.lock`
-//! (crates/recant-cli, `recant-energy-lock`) is their generated copy.
+//! The worst-case event counts of each procedure (#390, slice 1 of #24;
+//! the loop rules #394, slice 2): inferred from the R-MIR program, with no
+//! annotation. This doc is the one statement of the event classes and of
+//! the inference; `energy.lock` (crates/recant-cli, `recant-energy-lock`)
+//! is their generated copy.
 //!
 //! **The event classes** ([`CLASSES`]). Each is a count of steps the
 //! R-MIR interpreter already takes ([`crate::interp::run_seen`] shows each
@@ -16,6 +17,16 @@
 //!   (`Expr::each_value` over `Instr::Update`'s `e` and `Instr::Mem`'s
 //!   `addr`): the read drives the value's word to one more consumer and
 //!   consumes nothing (`Expr`). A condition's reads are not counted.
+//!   **It has no price yet** (#417). The recant-energy table prices the
+//!   steps `recant profile` counts, and a read is no step (a class priced
+//!   and not counted is refused: `recant_energy::priced`). The core model
+//!   prices operand reads at the PISA-T level, [I]: each operand read or
+//!   uncompute pulses its register row's 32 + 2 read stages
+//!   (`recant_core_model::front::READ_SE`). An R-MIR read is not one PISA-T
+//!   operand read (a deep expression's temporaries and a spill's exchanges
+//!   read more), so the price belongs to a PISA-T count of operand reads,
+//!   which the PISA-T worst case (`recant_backend::worst`) does not make
+//!   yet.
 //! - `parks`: each `park`, `parkz`, `wake` or `wakez` (`FlagOp::Park`,
 //!   `FlagOp::Wake`), the price table's `park` class.
 //! - `memory`: each `EXCH` or `MXOR` (`Instr::Mem`), the price table's
@@ -30,14 +41,14 @@
 //! statement, so it is no class here.
 //!
 //! **The worst case** of a procedure is, for each class on its own, the
-//! most events any run of it takes, its callees included: forward or
-//! backward (an instruction's inverse has the events of the instruction,
-//! and a block runs one end either way). The inference ([`infer`]) walks
-//! each procedure's blocks as a graph twice: forward, from the block that
-//! begins it, and backward, from the block that ends it over the reversed
-//! links (a backward run can pass blocks a literal cuts off forward, and
-//! stop only at the literal). For each class the worst case is the larger
-//! of the two:
+//! most events any run of it takes, from any store, its callees included:
+//! forward or backward (an instruction's inverse has the events of the
+//! instruction, and a block runs one end either way). The inference
+//! ([`infer`]) plans each procedure's blocks twice ([`Plan`]): forward,
+//! from the block that begins it, and backward, from the block that ends
+//! it over the reversed links (a backward run can pass blocks a literal
+//! cuts off forward, and stop only at the literal). For each class the
+//! worst case is the larger of the two:
 //! - A conditional jump whose condition is a literal goes one way only,
 //!   and a conditional entry whose assertion is a literal admits one way
 //!   only (control from the other stops with `SAssert`). So the lifter's
@@ -46,26 +57,64 @@
 //!   do k -= 1 loop skip until k == 0` (`crate::cost::graph`). The
 //!   worst case covers stopped runs too: a run that stops takes a prefix
 //!   of a path.
-//! - With no cycle left, the worst case of each class is the longest path
-//!   in that class (each block counted with its statements and its end).
-//!   A call adds one `control` and its callee's worst case.
-//! - A cycle is a loop with no proven bound: the procedure is
-//!   [`Unbounded`], and so is every procedure that calls it, and every
-//!   procedure in a cycle of calls (recursion). The reason names the
-//!   place. No guessed number is ever given.
+//! - Each loop (a strongly connected set of blocks with one top, nested
+//!   loops inside it) is one node: a whole run of it takes at most `n − 1`
+//!   iterations, each the longest path from its top round to a return,
+//!   and then a last pass (the longest path from the top to a block that
+//!   leaves the loop; for an entry guard, or round once more), where `n`
+//!   is the least bound the loop rules prove. The rest is acyclic, and the
+//!   worst case of each class is its longest path (each block counted
+//!   with its statements and its end). A call adds one `control` and its
+//!   callee's worst case.
+//! - A loop no rule bounds (or one with two tops) is a loop with no
+//!   proven bound: the procedure is [`Unbounded`], and so is every
+//!   procedure that calls it, and every procedure in a cycle of calls
+//!   (recursion). So is a procedure whose worst case passes 2^64 − 1
+//!   events (`Overflow`). The reason names the place. No guessed number
+//!   is ever given.
 //!
-//! The lifter's proven bounds are in the program already: it unrolls a
-//! loop it can bound (crates/recant-lift/src/unroll.rs), so the lifted
-//! program is acyclic apart from those marks. Its in-place loops
-//! (crates/recant-lift/src/inplace.rs) carry no bound and stay
-//! unbounded here, as do native loops and recursion.
+//! **The loop rules** (`crate::cost::bound`). A *counter* of a loop is a
+//! store variable `k` that each pass of each block of the loop changes
+//! only by adding literals (`k += c`, `k -= c`; no other write: no swap,
+//! memory access or burn of `k`, no call whose callee writes `k`, and no
+//! link or call that passes another value in `k`'s slot), the same sum
+//! `d` on every path from the top,
+//! so each iteration adds `d` (mod 2^32). A pass of the top then sees
+//! `k0`, `k0 + d`, `k0 + 2d`, … The rules, in the run's own direction:
+//! - **Entry guard.** The top's entry asserts `k == e` (`e` a literal or a
+//!   variable the loop never writes), every entry from outside comes by
+//!   its true label and every return by its false one. Each return needs
+//!   `k != k0`, and `k0 + i·d == k0` first at `i = 2^32 / gcd(d, 2^32)`:
+//!   at most that many passes of the top (`d == 0`: one). So `from k == 0
+//!   do k += 1; …` passes its top at most 2^32 times.
+//! - **Exit guard.** A block on every iteration (every path from the top
+//!   to a return passes it) jumps out of the loop when `k == e` is true
+//!   (`e` as above), and `d` is odd. An odd step meets every word within
+//!   2^32 iterations, so it meets `e`: at most 2^32 passes of the top,
+//!   from any `k0`. (An even step need not meet it: no bound.)
+//! - **Both literal.** An entry guard `k == L0` and an exit guard `k ==
+//!   L1` on the same counter with an odd `d`: at pass `i` the exit sees
+//!   `L0 + o + i·d` (`o` the counter's offset at the exit's jump), so the
+//!   loop leaves at the first `i` with `L0 + o + i·d == L1`: at most `i +
+//!   1` passes. `from k == 0 do k += 1; … until k == 5` passes its top 5
+//!   times.
+//!
+//! These are the only rules, and each holds for every start store, so a
+//! lifted function's loops are bounded over every store too: the
+//! lifter's in-place loops (crates/recant-lift/src/inplace.rs) by their
+//! iteration counter `k` (an entry guard forward, an exit guard backward),
+//! at 2^32 passes. The lifter's unrolled loops (crates/recant-lift/src/unroll.rs)
+//! are acyclic apart from the iteration marks.
 
+pub mod bound;
 pub mod graph;
+pub mod plan;
 
 use crate::interp::Site;
 use crate::invert::Oriented;
 use crate::ir::{Dir, FlagOp, Instr, Module, Proc};
-use graph::Graph;
+pub use bound::writes;
+pub use plan::{Plan, Step};
 
 /// The event classes (module doc), in the order of [`Events`].
 pub const CLASSES: [&str; 6] = [
@@ -171,6 +220,11 @@ pub enum Unbounded {
         /// Its callee.
         callee: usize,
     },
+    /// Bounded, but a count passes 2^64 − 1 events: the loop at `site`.
+    Overflow {
+        /// The loop's jump.
+        site: Site,
+    },
 }
 
 impl Unbounded {
@@ -178,6 +232,7 @@ impl Unbounded {
     pub fn site(&self) -> Site {
         match self {
             Unbounded::Loop { site }
+            | Unbounded::Overflow { site }
             | Unbounded::Recursion { site, .. }
             | Unbounded::Callee { site, .. } => *site,
         }
@@ -188,6 +243,7 @@ impl Unbounded {
         let name = |p: usize| m.procs.get(p).map_or("?", |p| p.name.as_str());
         match self {
             Unbounded::Loop { .. } => "a loop with no proven bound".to_string(),
+            Unbounded::Overflow { .. } => "its worst case passes 2^64 - 1 events".to_string(),
             Unbounded::Recursion { callee, .. } => {
                 format!("`{}` is in a cycle of calls (recursion)", name(*callee))
             }
@@ -232,21 +288,22 @@ pub fn proc(m: &Module, p: ProcId) -> &Proc {
 /// well formed (`crate::wf::check`); a call of a missing procedure is
 /// taken as a call of no events.
 pub fn infer(m: &Module) -> Costs {
+    let writes = writes(m);
     let mut memo: Vec<Option<Worst>> = vec![None; m.procs.len()];
     for i in 0..m.procs.len() {
-        solve(m, i, &mut memo);
+        solve(m, i, &writes, &mut memo);
     }
     let procs: Vec<Worst> = memo
         .into_iter()
         .map(|w| w.unwrap_or(Ok(Events::default())))
         .collect();
-    let main = worst_of(&m.main, &|q| procs.get(q).cloned());
+    let main = worst_of(&m.main, &writes, &|q| procs.get(q).cloned());
     Costs { main, procs }
 }
 
 /// Solve procedure `i` and the procedures it calls, without recursion in
 /// Rust: an explicit stack of procedures whose callees are not solved.
-fn solve(m: &Module, i: usize, memo: &mut [Option<Worst>]) {
+fn solve(m: &Module, i: usize, writes: &[Vec<bool>], memo: &mut [Option<Worst>]) {
     let mut stack = vec![i];
     let mut open = vec![false; memo.len()];
     while let Some(&p) = stack.last() {
@@ -271,7 +328,7 @@ fn solve(m: &Module, i: usize, memo: &mut [Option<Worst>]) {
         } else if let Some(q) = pending {
             stack.push(q);
         } else {
-            let w = worst_of(&m.procs[p], &|q| memo.get(q).cloned().flatten());
+            let w = worst_of(&m.procs[p], writes, &|q| memo.get(q).cloned().flatten());
             memo[p] = Some(w);
             open[p] = false;
             stack.pop();
@@ -293,11 +350,52 @@ fn calls(p: &Proc) -> impl Iterator<Item = (Site, usize)> + '_ {
 }
 
 /// The worst case of `p`, given its callees' (`callee`: `None` for a
-/// missing procedure).
-fn worst_of(p: &Proc, callee: &dyn Fn(usize) -> Option<Worst>) -> Worst {
-    let own = own_events(p, callee)?;
-    let fwd = Graph::new(p, Dir::Forward)?.worst(&own)?;
-    Ok(fwd.max(Graph::new(p, Dir::Backward)?.worst(&own)?))
+/// missing procedure) and the procedures' write sets.
+fn worst_of(p: &Proc, writes: &[Vec<bool>], callee: &dyn Fn(usize) -> Option<Worst>) -> Worst {
+    let own: Vec<[u64; 6]> = own_events(p, callee)?.iter().map(|e| e.0).collect();
+    worst_over(p, writes, &own).map(Events)
+}
+
+/// The worst case of `p` with `own` the events of each block's pass (its
+/// callees' included): the larger of its forward and backward plans', or
+/// [`Unbounded`].
+pub fn worst_over<const N: usize>(
+    p: &Proc,
+    writes: &[Vec<bool>],
+    own: &[[u64; N]],
+) -> Result<[u64; N], Unbounded> {
+    let fwd = directed(p, writes, own, Dir::Forward)?;
+    let bwd = directed(p, writes, own, Dir::Backward)?;
+    Ok(std::array::from_fn(|k| fwd[k].max(bwd[k])))
+}
+
+/// The worst case of `p` run in direction `dir` alone (a count of
+/// `u64::MAX` is a sum that saturated: [`Unbounded::Overflow`]).
+fn directed<const N: usize>(
+    p: &Proc,
+    writes: &[Vec<bool>],
+    own: &[[u64; N]],
+    dir: Dir,
+) -> Result<[u64; N], Unbounded> {
+    let plan = Plan::new(p, dir, writes)?;
+    let w = plan.worst(own);
+    match w.contains(&u64::MAX) {
+        true => Err(Unbounded::Overflow {
+            site: plan.site().unwrap_or(Site::Head(0)),
+        }),
+        false => Ok(w),
+    }
+}
+
+/// The worst case of the runs of `p` of `m` in direction `dir` alone, its
+/// callees' worst cases (either way) from `costs`: at most `costs.of(p)`.
+pub fn worst_in(m: &Module, costs: &Costs, p: ProcId, dir: Dir) -> Worst {
+    let callee = |q: usize| costs.procs.get(q).cloned();
+    let own: Vec<[u64; 6]> = own_events(proc(m, p), &callee)?
+        .iter()
+        .map(|e| e.0)
+        .collect();
+    directed(proc(m, p), &writes(m), &own, dir).map(Events)
 }
 
 /// Each block's events: its statements (a call with its callee's worst
@@ -356,11 +454,23 @@ pub fn statements(m: &Module, costs: &Costs, p: ProcId) -> Vec<(Site, Worst)> {
 pub fn over(m: &Module, costs: &Costs, p: ProcId, k: usize, limit: u64) -> Option<(Site, u64)> {
     let pr = proc(m, p);
     let callee = |q: usize| costs.procs.get(q).cloned();
-    let own = own_events(pr, &callee).ok()?;
+    let own: Vec<[u64; 6]> = own_events(pr, &callee).ok()?.iter().map(|e| e.0).collect();
+    let writes = writes(m);
     for dir in [Dir::Forward, Dir::Backward] {
-        let path = Graph::new(pr, dir).ok()?.heaviest(&own, k);
+        let path = Plan::new(pr, dir, &writes).ok()?.heaviest(&own, k);
         let mut sum = 0u64;
-        for b in path {
+        for step in path {
+            let b = match step {
+                Step::Block(b) => b,
+                // a loop's whole run at once, at its jump
+                Step::Loop { site, events } => {
+                    sum = sum.saturating_add(events);
+                    if sum > limit {
+                        return Some((site, sum));
+                    }
+                    continue;
+                }
+            };
             let blk = &pr.blocks[b];
             let mut steps: Vec<(Site, Worst)> = blk
                 .body

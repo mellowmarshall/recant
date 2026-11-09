@@ -35,5 +35,8 @@ recant-smt = { path = "../recant-smt" }
 recant-spice = { path = "../recant-spice" }
 recant-syntax = { path = "../recant-syntax" }
 
+[dev-dependencies]
+recant-core-model = { path = "../recant-core-model" }
+
 [lints]
 workspace = true

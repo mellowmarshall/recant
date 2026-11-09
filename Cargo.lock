@@ -35,6 +35,7 @@ version = "0.1.0"
 dependencies = [
  "recant-backend",
  "recant-baseline",
+ "recant-core-model",
  "recant-emu",
  "recant-energy",
  "recant-lift",

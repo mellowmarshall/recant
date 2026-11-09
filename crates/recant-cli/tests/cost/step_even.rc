@@ -1,0 +1,18 @@
+// A near miss of the exit guard (crates/recant-mir/src/cost.rs, The loop
+// rules): k steps by 2^31, an even step, so it holds 0 and 2^31 only and
+// never meets the exit's 1; the entry guard is on b, which no literal
+// steps. No rule bounds the loop. A rule that took the exit guard for an
+// even step would bound the top at 2^32 / 2^31 = 2 passes; this run
+// passes it 11 times, until the budget stops it.
+//
+// run: [0, 1, 0] -> stop SFuel with budget 10
+
+k a b
+
+procedure main
+  from b == 0 do
+    b += a;
+    k += 2147483648
+  loop
+    skip
+  until k == 1

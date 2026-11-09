@@ -10,7 +10,9 @@
 //! simulation gate, #23). The counts map to the set's classes: `data` to
 //! `forward` (the set prices `uncompute` the same), `erased_bits / 32`
 //! to `burn`, `parks` to `park`, `memory` and `control` to theirs;
-//! `fanouts` has no class and no price. recant-energy gives each figure
+//! `fanouts` has no class and no price yet (#417; crates/recant-mir/src/cost.rs
+//! states why).
+//! recant-energy gives each figure
 //! in units of E_CMOS; one E_CMOS is Baseline A's energy per RV32
 //! instruction, from its lowest to its highest workload
 //! (`data/baseline_a.tsv`, the set's own source). Each end of the aJ

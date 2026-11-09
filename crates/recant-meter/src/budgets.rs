@@ -27,6 +27,14 @@ use crate::Unit;
 pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     // Tier 1
     (
+        "pisa_worst_cases_cover_the_core_on_every_example_run",
+        &[
+            (Unit::Parse, 27_000),
+            (Unit::Compile, 3_100),
+            (Unit::Core, 2_400_000),
+        ],
+    ),
+    (
         "its_certificates_build",
         &[
             (Unit::Query, 53_000_000),
@@ -469,6 +477,14 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[(Unit::Route, 68_000_000)],
     ),
     (
+        "tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program",
+        &[
+            (Unit::Compile, 640_000),
+            (Unit::Lift, 5_200),
+            (Unit::Core, 20_000_000),
+        ],
+    ),
+    (
         "tier2_worst_cases_cover_seeded_runs_of_every_lifted_program",
         &[(Unit::Interp, 410_000), (Unit::Lift, 5_200)],
     ),
@@ -485,6 +501,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Parse, 4_900_000),
             (Unit::Compile, 23_000_000),
             (Unit::Lift, 160_000),
+            (Unit::Core, 3_000_000),
             (Unit::Sweep, 28_000_000),
         ],
     ),
@@ -500,7 +517,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Lift, 37_000),
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),
-            (Unit::Core, 4_400_000),
+            (Unit::Core, 30_000_000),
             (Unit::Route, 110_000_000),
         ],
     ),

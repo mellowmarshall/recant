@@ -120,7 +120,8 @@ fn a_lowering_is_free_and_a_new_or_unbounded_procedure_is_a_raise() {
     let looped = dot(|s| {
         s.replacen(
             "  x7 ^= x6;",
-            "  from x7 == 0 do\n    x7 += 1\n  loop\n    skip\n  until x7 == x0;\n  x7 ^= x6;",
+            // a step that is no literal: no loop rule bounds it
+            "  from x7 == 0 do\n    x7 += x1\n  loop\n    skip\n  until x7 == x0;\n  x7 ^= x6;",
             1,
         )
     });

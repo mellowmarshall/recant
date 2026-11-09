@@ -292,7 +292,7 @@ pub const CODES: &[CodeInfo] = &[
         Kind::Energy,
         2,
         "unbounded",
-        "a procedure has no worst case: a loop with no proven bound, a cycle of calls, or a call of such a procedure; a note, but an error for an entry point with a budget (config/energy.budgets), which cannot be shown within it",
+        "a procedure has no worst case: a loop with no proven bound, a cycle of calls, a worst case past 2^64 - 1 events, or a call of such a procedure; a note, but an error for an entry point with a budget (config/energy.budgets), which cannot be shown within it",
         "",
     ),
     row(

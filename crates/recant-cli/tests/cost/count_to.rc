@@ -1,0 +1,16 @@
+// Both guards literal (crates/recant-mir/src/cost.rs, The loop rules):
+// k starts at 0, the exit after the step sees 1, 2, ..., so the loop
+// leaves at the 5th pass of its top. The rule bounds it at 5; this run
+// takes all 5.
+//
+// run: [0, 0] -> [5, 15] with budget 8
+
+k a
+
+procedure main
+  from k == 0 do
+    k += 1;
+    a += k
+  loop
+    skip
+  until k == 5

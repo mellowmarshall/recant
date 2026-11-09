@@ -145,8 +145,12 @@ pub fn examples(root: &Path) -> Result<Vec<String>, String> {
 }
 
 /// The IR of the crate root `source` (from `root`) as the crate `name`.
+/// Each call has its own directory (the process and a count), so calls on
+/// several threads of one process do not remove each other's output.
 pub fn ir(root: &Path, source: &str, name: &str) -> Result<String, String> {
-    let dir = std::env::temp_dir().join(format!("recant-energy-{name}-{}", std::process::id()));
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("recant-energy-{name}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let out = dir.join(format!("{name}.ll"));
     // the toolchain's rustc: rustup reads rust-toolchain.toml in `root`

@@ -253,10 +253,12 @@ pub fn long_calls_with_flags(n: usize) -> (recant_mir::ir::Module, recant_backen
 /// lemmas makes about 61 MB, since each of its 40000 spans is undone
 /// under a guard (x's flag is free) and its words run where the guard is
 /// false, and Z3 runs out of its 1 GB there, so the form refuses it by
-/// name (`sim_backend::BACKWARD_MAX_BYTES`).
+/// name (`sim_backend::BACKWARD_MAX_BYTES`). Opt-in (the solver suite
+/// skips `opt_in_`): run alone it peaks at 0.4 GB, but at the end of the
+/// suite it raised the suite's peak from 2.2 to 2.75 GB on MSIGaming.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
-fn a_memory_program_with_long_calls_proves_the_backward_words_form() {
+fn opt_in_a_memory_program_with_long_calls_proves_the_backward_words_form() {
     let (m, p) = long_calls_with_flags(20000);
     let long = p.flows.iter().filter(|f| f.inst.flow.starts_with("call-"));
     assert_eq!(long.count(), 3);

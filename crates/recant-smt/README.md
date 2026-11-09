@@ -2875,7 +2875,7 @@ under `not G` made a `TPark` stop with `E` (the near miss, the double
 fault and the memory proofs); `NOWHERE` kept (the count, the build, every
 memory proof); no words for an uncovered path end (the memory and words
 alone proofs); no cut at the code's start for a fresh path (the words
-alone proofs); no byte budget (the long calls test); the cover check
+alone proofs); no byte budget (the opt-in long calls test, `opt_in_a_memory_program_with_long_calls_proves_the_backward_words_form`); the cover check
 always false, no transfer taken, no span undone (the count test). One
 survives: the words case run under the path's whole guard, not `not G`
 and the guard. It runs a real run twice under `G` (the encoding and the

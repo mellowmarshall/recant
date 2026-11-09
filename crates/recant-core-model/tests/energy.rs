@@ -39,12 +39,13 @@ fn the_ledger_parts_add_up_from_events_prices_and_bits() {
     // the [I] memory class and E_CMOS of the set, as literals
     assert_eq!(p.memory_k, (1.14, 1.29));
     assert!(eq2(p.cmos, (15.14e-12, 39.20e-12)), "{:?}", p.cmos);
-    // a held bit per cycle at η 0.9858: the RF row's hold 77.336 aJ plus
-    // (1 − η)·r·delivered, r 3.4628..3.6516 (the #18 bank), as numbers
-    assert!(eq2(
-        p.hold_at(0.9858),
-        (3.275157872960518e-16, 3.411509245091586e-16)
-    ));
+    // a held bit per cycle at η 0.985: the RF row's hold 77.336 aJ plus
+    // (1 − η)·r·delivered, r 3.4624..3.7259 (the #18 bank), as numbers
+    let h = p.hold_at(0.985);
+    assert!(
+        eq2(h, (3.4157348874943193e-16, 3.6168911931577546e-16)),
+        "{h:?}"
+    );
     let named = examples();
     let (_, ms) = groups(&named, timing().threads).swap_remove(0);
     let nregs = ms[0].regs.len();

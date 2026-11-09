@@ -513,6 +513,23 @@ fn tier2_crc32_table_rom_on_core_against_baseline_a() {
         got_input.push(row_input);
     }
     println!(
+        "\nThe break-even ROM read energy with the input's banks counted too (held as each configuration holds \
+         its contexts, as above), pJ per word read, whole run / #341's loop basis; none where the core and the \
+         banks alone lose. The region's place [I]; its leakage left out (zero assumed).\n\n\
+         | pick | η | as run | idle stopped | full barrel |\n|---|---|---|---|---|"
+    );
+    for (&(pr, eta), r) in m_rows.iter().zip(&got_input) {
+        let pj = |x: (f64, f64)| be((x.0 * 1e-12, x.1 * 1e-12));
+        let cell = |c: &[(f64, f64); 5]| format!("{} / {}", pj(c[3]), pj(c[4]));
+        println!(
+            "| {} | {eta} | {} | {} | {} |",
+            pr.name,
+            cell(&r[0]),
+            cell(&r[1]),
+            cell(&r[2])
+        );
+    }
+    println!(
         "\nThe break-even ROM read energy, pJ per word read: the largest at which the table form's core with its \
          {n} ROM reads per run still has M ≥ 1 (whole run / #341's loop basis); none where the core alone \
          loses. Beside it: the [I] `memory` class used now (K·E_CMOS, an upper bound); and the read energy at \

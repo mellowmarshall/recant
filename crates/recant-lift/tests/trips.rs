@@ -1,7 +1,8 @@
 //! The pass counts the lifter states under its entry contract
-//! (`recant_lift::trips`, #440) on the six in-place lifted loops of
+//! (`recant_lift::trips`, #440) on the in-place lifted loops of
 //! energy.lock: the count it states for `chacha20::rounds` and the IR
-//! reason for each loop it states none for; the worst case under the
+//! reason for each loop it states none for (`gcd`'s counts:
+//! `trips_odd.rs`); the worst case under the
 //! contract (`recant_mir::cost::under`), met exactly by runs of the lifted
 //! program on real states; and a run from a store outside the contract
 //! that passes it. recant-smt's `lift_trips` certificate proves the count
@@ -9,12 +10,9 @@
 
 #[path = "support/ir.rs"]
 mod ir;
-#[path = "support/suite.rs"]
-#[allow(dead_code)] // suite.rs serves the suite's own tests
-mod suite;
 
 use recant_lift::Lifted;
-use recant_lift::trips::Count;
+use recant_lift::trips::{Count, Form};
 use recant_lift_kernels::chacha20;
 use recant_mir::cost::{Events, infer, under};
 use recant_mir::interp::{Ran, State, Stop, run_seen};
@@ -50,10 +48,12 @@ fn the_lifter_states_ten_passes_for_chacha20_rounds() {
     let t = &l.trips[0];
     let count = Count {
         n: 10,
-        phi: "iter.sroa.0.0160".to_string(),
-        start: 0,
-        step: 1,
         exit: "exitcond.not".to_string(),
+        form: Form::Counter {
+            phi: "iter.sroa.0.0160".to_string(),
+            start: 0,
+            step: 1,
+        },
     };
     assert_eq!((t.block.as_str(), &t.passes), ("bb5", &Ok(count)));
     assert_eq!(t.counter, l.headers[0].counter, "the loop's own counter");
@@ -81,7 +81,8 @@ fn input(cmp: &str, next: &str, with: &str) -> String {
     format!("`%{cmp}`: it compares `%{next}` with `%{with}`, no constant")
 }
 
-/// Every other in-place loop of the lock: no count, and why, from the IR.
+/// Every other in-place loop of the lock but `gcd`'s: no count, and why,
+/// from the IR.
 /// Each reason names every part of the exit that is not the one form the
 /// rule reads (`recant_lift::trips`), so a rule that took one more form
 /// gives another reason here.
@@ -125,17 +126,6 @@ fn the_lifter_states_no_count_for_the_other_lifted_loops_and_says_why() {
         reasons(ir::ir(), "kernels::ops_join_loop"),
         [at("bb14", join)]
     );
-    // Stein's gcd: each loop shifts a word until it is odd, so its exit
-    // tests a bit, no counter (`%bb6` counts `shift`, but tests `u | v`,
-    // and goes on while the bit is 0)
-    let s = reasons(suite::ir(), "suite::arith::gcd");
-    assert_eq!(s.len(), 35, "bb6, bb8 and 33 copies of bb11: {s:?}");
-    let bb6 = "`%9`: the exit's form is not one a lifted loop has yet (it leaves when the compare is false), and it reads `%_6`, no counter's next value";
-    assert_eq!(s[0], at("bb6", bb6.to_string()));
-    for (b, e) in &s[1..] {
-        let want = format!("no phi of `%{b}` starts at a constant and steps by a constant");
-        assert_eq!(*e, want);
-    }
 }
 
 /// The events of a run of `m` from `start` (every activation's), and how

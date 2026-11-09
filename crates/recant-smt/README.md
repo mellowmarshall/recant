@@ -2856,7 +2856,7 @@ Slice 12 of #315.
 **Checked** (tests/certs/backend_backward_sim.rs, backend_far_sim.rs,
 long_calls.rs): every memory program, `nested` and every example of
 words alone prove the form; the far entry and far jump prove both
-backward forms with `msize` 0 and 1; `long_calls` proves it. Near misses,
+backward forms with `msize` 0 and 1; `long_calls` proves it (opt-in, `opt_in_the_long_calls_prove_the_backward_form`). Near misses,
 each refuted:
 
 - `park b; a += b + c` with its last word, `XORI r2, 0` (b's operand

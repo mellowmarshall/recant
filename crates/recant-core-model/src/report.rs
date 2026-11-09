@@ -19,8 +19,10 @@
 use recant_energy::calibrate::Pair;
 
 use crate::energy::{Baseline, Gating, Hold, Ledger, Prices};
-use crate::events::{Bits, Events, IF_LATCH_BITS, STAGE_LATCH_BITS};
-use crate::front::{ASSUMPTIONS as FRONT, READ_SE};
+use crate::events::{
+    BUNDLE_COMPARES, BUNDLE_FLAGS, Bits, Events, IF_LATCH_BITS, SECOND_LANE_PORTS, STAGE_LATCH_BITS,
+};
+use crate::front::{ASSUMPTIONS as FRONT, Isa, READ_SE, WORD};
 use crate::stop::Stopped;
 use crate::uop::Class;
 
@@ -333,7 +335,7 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
     let ta = b.cycles / b.hz;
     let mut s = format!(
         "**{}** ({}). Run time: {:.1} ms for the run(s) at {} MHz against Baseline A's {:.1} µs per run \
-         ({:.0}× slower per run).\n\n\
+         ({:.0}× slower per run).{merged}\n\n\
          | η | datapath | contexts held | core nJ per run | M per run | core pJ per PISA-T instruction | \
          break-even code ratio | core pJ per cycle |\n|---|---|---|---|---|---|---|---|\n",
         p.name,
@@ -342,6 +344,13 @@ fn pick(w: &Workload, b: &Baseline, p: &Prices) -> String {
         p.hz / 1e6,
         ta * 1e6,
         t / w.runs / ta,
+        merged = match w.bits.lane2 {
+            0 => String::new(),
+            n => format!(
+                " With dual issue these rows are #404's core figure as merged (the second lane's {n} held bits \
+                 [I]); #413's, the second lane priced the first lane's way, is `Workload::rows_lane2`."
+            ),
+        },
     );
     let cases = [
         (Gating::Clocked, Hold::All, "clocked", "all N"),
@@ -422,7 +431,7 @@ fn restated(w: &Workload, b: &Baseline, p: &Prices) -> String {
          structures [I]; an SE priced as the #20 prefix slice per stage, a held bit as the #20 rf row (PR #294). \
          With idle contexts stopped the front end stays clocked: its shared parts serve the whole barrel, and its \
          per-context share (the thread-select rows, the stop codes) is kept clocked too, against Recant. \
-         M per run, core figure → restated; then the sensitivities [I]: without the thread select (ports at \
+         M per run, core figure{merged} → restated; then the sensitivities [I]: without the thread select (ports at \
          their decoders only); idle stopped with the per-context share stopped with its contexts; and the 4 \
          further read stages per stored bit (9 with dual issue) as gate load on the ring nodes, the upper side \
          (the hold's one sense stage per stored bit, an overcount the other way, is not taken off):\n\n{}",
@@ -440,6 +449,10 @@ fn restated(w: &Workload, b: &Baseline, p: &Prices) -> String {
             ),
         },
         RESTATED_HEAD,
+        merged = match f.lane2 {
+            0 => "",
+            _ => " (#404's as merged)",
+        },
     );
     for &eta in p.etas() {
         s += &format!("| {eta} | {}\n", restated_cells(w, b, p, eta));
@@ -476,7 +489,7 @@ fn dual_line(w: &Workload) -> String {
              bundle), {:.3} instructions per issue slot; {} second words fetched and not issued. The core's bits \
              include the second lane's {} [I] (its latches, the register file's extra ports, the bundle check: \
              #404 as merged), and the clocked datapath both lanes' EX every cycle [I]. #413 prices that lane the \
-             first lane's way: its {} latch bits, and its front end's {} SE and {} bits in place of the {}-bit \
+             first lane's way [I]: its {} latch bits, and its front end's {} SE and {} bits in place of the {}-bit \
              proxy.\n",
             e.bundles,
             e.pairing_rate(),
@@ -577,21 +590,24 @@ pub fn dual_verdict(ratios: &[Pair]) -> &'static str {
 /// What a dual-issue run's figures assume beyond [`assumptions`]: each
 /// second-lane figure is [I].
 pub fn dual_assumptions() -> String {
-    String::from(
+    let isa = Isa::get();
+    let (reads, writes, uncomputes, ports) = (isa.reads, isa.writes, isa.uncomputes, isa.ports());
+    format!(
         "**[I] assumptions of dual issue (#404):**\n\
          - the second lane's held bits (`events::second_lane_bits`): its stage latches as wide as the first lane's; \
-         the register file's 3 extra read and 2 extra write ports, each a 32-bit data latch and a word-line decode \
-         of the stored registers; the bundle check, 12 register-index compares and 12 class flags; no simulation \
-         of any of them exists. In the core figure the first lane's ports and ID logic are not priced, so there \
-         the second lane is priced more fully than the first. The restated core (#410) prices both lanes' front \
-         ends with the same functions and takes off the proxy of the ports and the bundle check \
-         (`events::second_lane_proxy_bits`): its 5 × 32 data-latch bits are the second lane's stage latches' \
-         operand copies and results again, and it has neither the barrel's thread select nor the 2 WB uncomputes; \
-         #413 prices #404's own figure the same way (`Ledger::core_lane2`): the core figure with the second lane's \
-         latches, its front end by the first lane's functions (its ID without the resolve and the BR checks, 7 \
-         ports each a decoder and the thread select, the re-decodes, the bundle check as logic, a valid and a \
-         direction bit per latch) and its EX, the first lane's front end still left out, as in the core; #404's \
-         figure as merged is kept beside it;\n\
+         the register file's {SECOND_LANE_PORTS} extra ports ({reads} read and {writes} write), each a {WORD}-bit \
+         data latch and a word-line decode of the stored registers; the bundle check, {BUNDLE_COMPARES} \
+         register-index compares and {BUNDLE_FLAGS} class flags; no simulation of any of them exists. In the core \
+         figure the first lane's ports and ID logic are not priced, so there the second lane is priced more fully \
+         than the first. The restated core (#410) prices both lanes' front ends with the same functions and takes \
+         off the proxy of the ports and the bundle check (`events::second_lane_proxy_bits`): its \
+         {SECOND_LANE_PORTS} × {WORD} data-latch bits are the second lane's stage latches' operand copies and \
+         results again, and it has neither the barrel's thread select nor the {uncomputes} WB uncomputes; #413 \
+         prices #404's own figure the same way (`Ledger::core_lane2`): the core figure with the second lane's \
+         latches, its front end by the first lane's functions (its ID without the resolve and the BR checks, \
+         {ports} ports each a decoder and the thread select, the re-decodes, the bundle check as logic, a valid \
+         and a direction bit per latch) and its EX, the first lane's front end and both lanes' operand read \
+         pulses still left out, as in the core; #404's figure as merged is kept beside it;\n\
          - the second EX datapath, a copy of the first, clocked every cycle as 2LAL clocks every stage \
          (`clocked`), its pass at the first lane's [SIM on I] price;\n\
          - structural limits: one data-memory access per bundle (one bank port), BR writers, horizons, HALT and \

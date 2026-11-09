@@ -4,6 +4,8 @@
 //! for the second lane; and the verdicts by pricing (#404 as merged, #413)
 //! as run, at every configuration and with the second EX gated.
 
+use super::lane2::Pinned;
+
 type Pair = (f64, f64);
 
 /// By workload (crc32 step, crc32 table, ChaCha20), then point.
@@ -695,3 +697,92 @@ pub const KERNEL_VERDICTS: [[&str; 3]; 2] = [
     ["breaks even", "breaks even", "saves energy"],
     ["costs energy", "costs energy", "costs energy"],
 ];
+
+/// By workload, the lists (`lane2::Lists`).
+pub const BASELINE_LISTS: [Pinned; 3] = [
+    (
+        [
+            &[],
+            &[
+                "stage2-10MHz η 0.9457 idle stopped",
+                "stage2-10MHz η 0.9779 idle stopped",
+                "stage2-10MHz η 0.9858 idle stopped",
+                "stage2-1MHz η 0.9631 idle stopped",
+                "stage2-1MHz η 0.9777 idle stopped",
+                "stage2-1MHz η 0.9847 idle stopped",
+            ],
+            &[],
+        ],
+        [
+            &[
+                "stage2-10MHz η 0.9457 idle stopped",
+                "stage2-1MHz η 0.9631 as run",
+            ],
+            &[
+                "stage2-10MHz η 0.9457 idle stopped",
+                "stage2-10MHz η 0.9779 as run",
+                "stage2-1MHz η 0.9631 as run",
+            ],
+        ],
+        [
+            &["stage2-1MHz η 0.9631 as run"],
+            &[
+                "stage2-10MHz η 0.9457 idle stopped",
+                "stage2-1MHz η 0.9631 as run",
+            ],
+        ],
+    ),
+    (
+        [
+            &[],
+            &[
+                "stage2-10MHz η 0.9457 idle stopped",
+                "stage2-10MHz η 0.9779 idle stopped",
+                "stage2-10MHz η 0.9858 idle stopped",
+                "stage2-1MHz η 0.9631 idle stopped",
+                "stage2-1MHz η 0.9777 idle stopped",
+                "stage2-1MHz η 0.9847 idle stopped",
+            ],
+            &[],
+        ],
+        [
+            &[
+                "stage2-10MHz η 0.9858 idle stopped",
+                "stage2-1MHz η 0.9631 full barrel",
+                "stage2-1MHz η 0.9847 idle stopped",
+            ],
+            &[
+                "stage2-10MHz η 0.9858 idle stopped",
+                "stage2-1MHz η 0.9631 full barrel",
+                "stage2-1MHz η 0.9847 idle stopped",
+            ],
+        ],
+        [
+            &[
+                "stage2-10MHz η 0.9858 idle stopped",
+                "stage2-1MHz η 0.9847 idle stopped",
+            ],
+            &[
+                "stage2-10MHz η 0.9858 idle stopped",
+                "stage2-1MHz η 0.9631 full barrel",
+                "stage2-1MHz η 0.9847 idle stopped",
+            ],
+        ],
+    ),
+    (
+        [&[], &[], &[]],
+        [
+            &[],
+            &[
+                "stage2-10MHz η 0.9858 full barrel",
+                "stage2-1MHz η 0.9847 full barrel",
+            ],
+        ],
+        [&[], &[]],
+    ),
+];
+
+/// The kernels' lists.
+pub const KERNEL_LISTS: Pinned = EMPTY;
+
+const EMPTY: Pinned = ([&[]; 3], [&[]; 2], [&[]; 2]);

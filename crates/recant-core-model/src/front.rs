@@ -42,12 +42,15 @@
 //!   bit per stage latch, a direction bit per later latch and a stop code
 //!   per context.
 //! - **The second lane** (dual issue, #404): the same functions, its ID
-//!   without the resolve and the BR checks (a bundle holds no BR writer
-//!   or come-from), its own ports, re-decodes and control bits, and the
+//!   without the resolve (a bundle holds no branch or come-from) and
+//!   without the BR checks (neither member writes BR, so the second
+//!   member's BR = 0 test, PARK's and WAKE's among them, is the first
+//!   lane's result), its own ports, re-decodes and control bits, and the
 //!   bundle check as logic. Less #404's proxy ([`Lines::lane2_added`]),
 //!   it is the one second-lane line of the restated core and of #413's
-//!   core figure ([`crate::energy::Ledger::core_lane2`]), which leaves the
-//!   first lane's front end ([`Lines::lane1`]) out.
+//!   core figure ([`crate::energy::Ledger::core_lane2`]), which leaves out
+//!   [`Lines::lane1`]: the first lane's front end and the read pulses of
+//!   both lanes' operands (in `rf_ports`, the same count single and dual).
 
 use recant_emu::encoding::{decode_raw, encode};
 use recant_emu::isa::{Instr, OFF16_BITS, Off26, Reg};
@@ -129,7 +132,7 @@ pub const ASSUMPTIONS: [(&str, &str); 14] = [
     ),
     (
         "lane2",
-        "the second lane's ID is the first's without the resolve and BR checks; the bundle check is 12 index equalities and 12 class flags as logic",
+        "the second lane's ID is the first's without the resolve (a bundle holds no branch or come-from) and the BR checks (neither member writes BR, so the second member's BR = 0 test is the first lane's result); its operand reads' pulses are in the ports line with the first lane's; the bundle check is 12 index equalities and 12 class flags as logic",
     ),
 ];
 
@@ -375,7 +378,8 @@ impl IdParts {
         self.lane2() + self.br_checks + self.resolve
     }
 
-    /// The second lane's: no resolve, BR checks shared.
+    /// The second lane's: no resolve (no branch or come-from in a bundle);
+    /// the BR checks shared (neither member writes BR).
     pub fn lane2(&self) -> u64 {
         self.opcode + self.canonical + self.enables + self.immediates + self.traps
     }
@@ -573,8 +577,8 @@ impl Lines {
         (a.0 + b.0, a.1 + b.1)
     }
 
-    /// The first lane's front end: ID, the PC add, the ports and their
-    /// reads (both lanes' operands), the control.
+    /// The first lane's front end: ID, the PC add, the ports with the read
+    /// pulses of both lanes' operands, the control.
     pub fn lane1(&self) -> (f64, f64) {
         let parts = [self.id, self.pc_add, self.rf_ports, self.control];
         parts.iter().fold((0.0, 0.0), |a, x| (a.0 + x.0, a.1 + x.1))
@@ -582,7 +586,8 @@ impl Lines {
 
     /// What pricing the second lane the first lane's way (#413) adds to
     /// the core figure: its front end, less #404's proxy (0 for single
-    /// issue). The same line in the restated core and in #413's figure.
+    /// issue). The same line in the restated core and in #413's figure;
+    /// the second lane's operand reads pulse in `rf_ports`, not in it.
     pub fn lane2_added(&self) -> (f64, f64) {
         (
             self.lane2.0 - self.lane2_proxy.0,

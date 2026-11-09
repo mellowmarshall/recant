@@ -13,6 +13,7 @@ use recant_core_model::front::{
     Front, IdParts, Isa, Lines, READ_SE, WORD, port_decoder, thread_select,
 };
 use recant_core_model::lockstep::there_and_back_on;
+use recant_core_model::report::{dual_verdict, pays_at};
 use support::{examples, groups, timing};
 
 /// `a` is `b` within one part in 10^9.
@@ -394,4 +395,20 @@ fn the_second_lane_is_priced_the_first_lanes_way() {
             ));
         }
     }
+}
+
+/// ρ* = 2·(1 − e₁/e₂) at each end: 0 when dual issue costs no more per
+/// cycle, 1 when it costs twice as much (every instruction paired halves
+/// the cycles), above 1 beyond, below 0 when it costs less; and the
+/// verdict from the ratios, whichever way round each range is.
+#[test]
+fn the_break_even_and_the_verdict_follow_their_figures() {
+    assert_eq!(pays_at((1.0, 3.0), (1.0, 3.0)), (0.0, 0.0));
+    assert_eq!(pays_at((1.0, 3.0), (2.0, 6.0)), (1.0, 1.0));
+    assert_eq!(pays_at((1.0, 3.0), (4.0, 4.0)), (1.5, 0.5));
+    assert_eq!(pays_at((2.0, 2.0), (1.0, 1.0)), (-2.0, -2.0));
+    assert_eq!(dual_verdict(&[(1.2, 1.1), (1.01, 1.3)]), "costs energy");
+    assert_eq!(dual_verdict(&[(0.9, 0.8), (0.99, 0.7)]), "saves energy");
+    assert_eq!(dual_verdict(&[(1.2, 1.1), (0.995, 1.004)]), "breaks even");
+    assert_eq!(dual_verdict(&[(1.2, 1.1), (1.0, 1.1)]), "breaks even");
 }

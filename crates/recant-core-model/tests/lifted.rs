@@ -177,7 +177,9 @@ fn tier2_lifted_kernels_run_equal_there_and_back() {
     for (g, x) in got.iter().zip(&ratios) {
         assert!(near(g.cur[0], *x), "{g:?}");
     }
-    let v = lane2::summary(name, &points, &got);
+    let (v, lists) = lane2::summary(name, &points, &got);
+    println!("lists lane2: {lists:?}");
+    assert!(lists.is(&lane2_pins::KERNEL_LISTS), "{lists:?}");
     let flat: Vec<Vec<(f64, f64)>> = got.iter().map(Got::flat).collect();
     println!("pinned lane2: {flat:?}\nverdicts lane2: {v:?}");
     assert_eq!(flat.len(), lane2_pins::KERNELS.len());

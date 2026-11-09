@@ -280,11 +280,41 @@ pub fn verdicts(got: &[Got]) -> [[&'static str; 3]; 2] {
     })
 }
 
+/// A summary's lists, each of point labels (`pick η eta configuration`),
+/// printed with their figures and pinned: by [`PRICINGS`] (the restated
+/// core's too), where ρ* is above 1 at the high end; against Baseline A,
+/// by pricing (#404 as merged, #413), where single issue's M wins at the
+/// low end and dual issue's does not (`lost`), and of those, where dual
+/// issue's is below 1 at both ends (`below`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lists {
+    pub never: [Vec<String>; 3],
+    pub lost: [Vec<String>; 2],
+    pub below: [Vec<String>; 2],
+}
+
+/// [`Lists`] as pinned.
+pub type Pinned = (
+    [&'static [&'static str]; 3],
+    [&'static [&'static str]; 2],
+    [&'static [&'static str]; 2],
+);
+
+impl Lists {
+    /// The lists are `want`.
+    pub fn is(&self, want: &Pinned) -> bool {
+        let eq =
+            |a: &[String], b: &[&str]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x == y);
+        let (n, l, b) = want;
+        (0..3).all(|j| eq(&self.never[j], n[j]))
+            && (0..2).all(|j| eq(&self.lost[j], l[j]) && eq(&self.below[j], b[j]))
+    }
+}
+
 /// Print `name`'s verdicts, its ranges over every point by configuration
 /// (dual over single, ρ*, the restated ρ*, and the gated ones), #404 as
-/// merged → #413, and where single issue's M wins at the low end and dual
-/// issue's does not. Returns the verdicts.
-pub fn summary(name: &str, points: &[Point], got: &[Got]) -> [[&'static str; 3]; 2] {
+/// merged → #413, and its [`Lists`]. Returns the verdicts and the lists.
+pub fn summary(name: &str, points: &[Point], got: &[Got]) -> ([[&'static str; 3]; 2], Lists) {
     let v = verdicts(got);
     println!(
         "verdict: {name}: as run {} → {}; at every configuration {} → {}; second EX gated {} → {}",
@@ -304,46 +334,54 @@ pub fn summary(name: &str, points: &[Point], got: &[Got]) -> [[&'static str; 3];
         to(r(0, 6), r(1, 6)),
         to(r(0, 7), r(1, 7)),
     );
-    for (j, pricing) in PRICINGS.iter().enumerate().take(2) {
-        let never: Vec<String> = points
-            .iter()
-            .zip(got)
-            .flat_map(|(x, g)| {
-                let d = *g.dual(j);
-                CONFIGS.iter().enumerate().filter_map(move |(k, cfg)| {
-                    let rho = d[3 + k];
-                    (rho.0.max(rho.1) > 1.0)
-                        .then(|| format!("{} η {} {cfg}: {}", x.p.name, x.eta, f(rho, 1.0, 3)))
-                })
-            })
-            .collect();
-        if !points.is_empty() {
-            println!("never pays (ρ* above 1): {name}: {pricing}: {never:?}");
-        }
-        let flips: Vec<String> = points
-            .iter()
-            .zip(got)
-            .flat_map(|(x, g)| {
-                let a = g.b?;
-                let at = CONFIGS.iter().enumerate().filter_map(move |(k, cfg)| {
-                    let (s, d) = (a.single[k], a.dual[j][1 + k]);
-                    (s.0 > 1.0 && d.0 <= 1.0).then(|| {
-                        format!(
-                            "{} η {} {cfg}: {} → {}",
-                            x.p.name,
-                            x.eta,
-                            f(s, 1.0, 3),
-                            f(d, 1.0, 3)
-                        )
-                    })
-                });
-                Some(at.collect::<Vec<_>>())
-            })
-            .flatten()
-            .collect();
-        if !points.is_empty() && got.iter().any(|g| g.b.is_some()) {
-            println!("M single wins, dual does not: {name}: {pricing}: {flips:?}");
-        }
+    let mut lists = Lists::default();
+    if points.is_empty() {
+        return (v, lists);
     }
-    v
+    // each (point, configuration) with its label and figures
+    let cells = || {
+        points.iter().zip(got).flat_map(|(x, g)| {
+            CONFIGS
+                .iter()
+                .enumerate()
+                .map(move |(k, cfg)| (format!("{} η {} {cfg}", x.p.name, x.eta), g, k))
+        })
+    };
+    for (j, pricing) in PRICINGS.iter().enumerate() {
+        let mut shown = Vec::new();
+        for (at, g, k) in cells() {
+            let rho = if j < 2 {
+                g.dual(j)[3 + k]
+            } else {
+                g.restated[k]
+            };
+            if rho.0.max(rho.1) > 1.0 {
+                shown.push(format!("{at}: {}", f(rho, 1.0, 3)));
+                lists.never[j].push(at);
+            }
+        }
+        println!("ρ* above 1 at the high end: {name}: {pricing}: {shown:?}");
+    }
+    if got.iter().all(|g| g.b.is_none()) {
+        return (v, lists);
+    }
+    for (j, pricing) in PRICINGS.iter().enumerate().take(2) {
+        let (mut lost, mut below) = (Vec::new(), Vec::new());
+        for (at, g, k) in cells() {
+            let a = g.b.expect("against Baseline A");
+            let (s, d) = (a.single[k], a.dual[j][1 + k]);
+            let shown = format!("{at}: {} → {}", f(s, 1.0, 3), f(d, 1.0, 3));
+            if s.0 > 1.0 && d.0 <= 1.0 {
+                lost.push(shown.clone());
+                lists.lost[j].push(at.clone());
+            }
+            if s.0 > 1.0 && d.1 < 1.0 {
+                below.push(shown);
+                lists.below[j].push(at);
+            }
+        }
+        println!("M single wins, dual does not: {name}: {pricing}: {lost:?}");
+        println!("M single wins, dual below 1 at both ends: {name}: {pricing}: {below:?}");
+    }
+    (v, lists)
 }

@@ -2921,3 +2921,115 @@ light Tier 1 test pins the refusal (M5 is caught there).
 run, #418); the backward stops by lemma (a backward stop lemma per
 instance would remove the words under `not G`, so a long memory program
 would cost less than its words form).
+
+## The backward stops by lemma (#433)
+
+Slice 13 of #315.
+
+- **The gap.** In the backward form (`sim_undo`), where a span's guard
+  `G` is false, its words ran by the encoding: R-STEP covers runs, not
+  stops, so it does not say where the backward run from `E` stops. In a
+  memory program every span is guarded (its variables' flags are free at
+  a body end): 93 of the 159 ends kept their words under `not G`.
+- **A backward stop lemma per word instance**
+  (`backend_rules::parked_back_lemma`, name suffix ` parked back`). From
+  the code's end, every register a free word with a free flag but the
+  temporaries (0 and live), backward: when a register that the
+  instance's backward check line names is parked, the run stops with
+  `TPark` there, the machine as at the end but the temporaries. The
+  backward check line is the last line that names a register other than
+  r0 and the temporaries, with no branch or come-from at or past it
+  (`backend_rules_park::back_line`), so every backward path meets it
+  first. The lemma runs the code's words backward by the encoding (not
+  R-STEP). The memory and flag lemmas (`backend_rules_mem`) already state
+  their backward stops: an access's `TPark` at its last `SLTUX`, `TPark`
+  or `TMem` at its backward trap stub, `TPark` at the access; an
+  unguarded access's `TPark` at its word; an undone park's `TPark` for a
+  flag that is not the park's and `TNull` for a nonzero `PARKZ` word; an
+  undone wake's `TPark` for a parked `d` and `TNull` for a nonzero
+  `WAKEZ` word; a burn's `THorizon` at its `BURN w` from any machine.
+- **The backward stop discipline** (`backend_struct_back`, new
+  `Stops::back`). The structural check walks a step's instances from the
+  last, with the term machine at each one's end. A word instance's home
+  registers that no later instance named are fresh; they must all be on
+  its backward check line. The memory or flag instance stops as its
+  lemma states. The machine at each such place must be the step's end on
+  every home register, r30, r31 and home frame word, with the instance's
+  temporaries 0. Past the memory or flag instance, a fresh check is
+  refused, and so is a line that names a `wake`'s register (the undone
+  wake parked it, #427's review). Where the code does not meet this,
+  `Stops::back` is `None` and the words run where `G` is false.
+- **The argument** (`sim_stops`), from the end `E` with BR 0, the
+  temporaries and the other frame words 0 and the other flags live
+  (`need`). The stops are in backward run order; the `k`th holds under
+  its condition `c_k` and no earlier one's, each on `E`'s flags (no flag
+  changes before the memory or flag instance is undone). Under `not c_1
+  .. not c_{k-1}`, every register that a later instance names is live,
+  so each later instance is undone by its lemma and R-STEP (a run), and
+  the backward run reaches the `k`th instance's end with `E`'s homes,
+  flags and data words (the discipline checked that the later instances
+  change only temporaries). From there, the instance's backward stop
+  lemma gives the stop. So the stop's machine is `E`, its PC at the stop.
+  It differs from the real machine only in temporaries, which the state
+  at a stop does not read but through a frame word that is 0 there, as
+  forward.
+- **The case left.** `need`, no `c_k`, and not `G` is a case that no
+  machine takes when the discipline and the guard agree. The hook does
+  not drop it: it adds the claim `not (path guard and it)` to the
+  certificate (`Made::obligations`, note `sim_stops::UNREACHED`). Where
+  `need` is false, the words run.
+- **Counted** (`Fallbacks::stopped`, new; test
+  `every_end_of_the_backward_form_is_undone_as_its_effect_or_lemma`):
+  with memory, (taken from every machine, words under a guard, stopped by
+  lemma under a guard) is (66, 93, 0) before and (68, 11, 80) now. The 2
+  more taken are burns: their `BURN w` takes every machine with `need`.
+  The 11 left: 9 branch pair path ends whose cases do not cover every
+  machine, and 2 spans of `a += b + c` in a module that never parks
+  (`ADD r1, r2; ADD r1, r3`: backward, a parked b stops after a changed,
+  so the stop is not at `E`'s machine). Words alone: unchanged (259, 20,
+  0). Pinned.
+- **The long calls with park flags fit.** `long_calls_with_flags(20000)`
+  through the form with effects: 40,002 spans stopped by lemma, 0 with
+  words; 37.2 MB of query (61 MB before, refused by name past 40 MB),
+  2,242,948 rlimit, 4.8 s, 0.63 GB peak. Its words form: 33.2 MB,
+  1,922,900 rlimit. So the form with effects now fits its budget, but it
+  is still about 1.1 times the words form's bytes and 1.17 times its
+  rlimit: each span carries its stop machines and its claims at each
+  stop. Opt-in (`opt_in_a_memory_program_with_long_calls_proves_the_backward_form`).
+- **#427's mutant M6 pinned** (`pisa_hook_words`, Tier 1, 0.01 s): a
+  hook gives `[(g, Run), (not g, Words)]`, and the words' path guard
+  includes `not g`. M6 (the words under the path's guard alone) fails it.
+
+**Checked** (tests/certs/backend_backward_stops.rs,
+backend_backward_sim.rs): every back lemma builds (Tier 1) and proves;
+the 13 memory programs, `nested`, the 15 programs of words alone and
+the near misses of #418 and #427 give the same outcomes. Near misses,
+each refuted:
+
+- `not` with its last line made `EXCH w, [w]` (it names only the
+  temporary, but writes a data word): its back lemma is refuted, the
+  real `not`'s proves.
+- #427's `park b; a += b + c` with its backward operand check moved to
+  the front: the discipline refuses the span (backward, b's check comes
+  after a changed), so its words run where `G` is false, and both
+  backward forms refute it. Without the discipline's machine check
+  (mutant MA), the form with effects proves it.
+- #427's `wake` that checks its own register: refuted as before.
+
+Mutants, each alone: no machine check in the discipline (MA: the near
+miss above and the count); the back lemma at the next line (MB: the
+lemma and the memory proofs); a stop's PC at the stopping index (MC);
+no `not c_j` of the earlier stops (MD); no case left (ME: the light unit
+test `the_case_left_is_unreached_not_dropped`); the backward form
+without the stops (MG: the count); an undone wake that never stops (MJ:
+the memory proofs). Three survive, each the same claim: the backward
+trap stub at the forward stub's index (MI) and a burn's `THorizon` at its
+`BURN x` (MK) move a stop inside the same statement's code, and the
+claim reads only the statement and the stop's kind; no wake check in the
+discipline (ML): the guard's flags on `S` and the case left still refute
+the wake near miss.
+
+**Left:** the backward form's `main` `HALT` and return `SWAPBR` (not
+run, #418); the stops of a branch pair path end whose cases do not cover
+every machine, and of a span whose backward stop comes after a write
+(a stop machine with the moved words, as forward).

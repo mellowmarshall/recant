@@ -37,7 +37,7 @@ use recant_smt::sim_backend::{backend, backend_back, backend_words, fallbacks};
 use std::collections::BTreeSet;
 
 /// The canonical word instances of every memory program.
-fn parked_instances() -> BTreeSet<Inst> {
+pub fn parked_instances() -> BTreeSet<Inst> {
     let mut out = BTreeSet::new();
     for (name, m, p) in memory_programs() {
         let c = wf::check(&m).expect("checked");

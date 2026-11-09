@@ -31,6 +31,7 @@ fn place(homes: &[Home], (frame, flags): (u32, bool)) -> Place<'_> {
         frame,
         cond: 5,
         flags,
+        stops: false,
     }
 }
 

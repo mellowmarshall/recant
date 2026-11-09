@@ -10,6 +10,7 @@ mod algorithms;
 mod arrays;
 mod backend;
 mod backend_backward_sim;
+mod backend_backward_stops;
 mod backend_call_links;
 mod backend_call_transfers;
 mod backend_far_join;

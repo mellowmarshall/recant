@@ -63,7 +63,8 @@ use crate::pisa_hook::Replaced;
 use crate::pisa_word::{Cond, Words};
 use crate::sim_call::Segment;
 use crate::sim_effect::{NOWHERE, effect};
-use crate::smtlib::{not, or};
+use crate::sim_stops::UNREACHED;
+use crate::smtlib::{and, not, or};
 
 impl Segment<'_> {
     /// Backward, at `m` whose own PC is `pc` (past the index it undoes
@@ -73,6 +74,7 @@ impl Segment<'_> {
     pub(crate) fn undone(
         &mut self,
         w: &mut Words,
+        guard: &str,
         m: &Mach,
         pc: u32,
     ) -> Option<Vec<(Cond, Replaced)>> {
@@ -114,6 +116,7 @@ impl Segment<'_> {
             frame: self.frame,
             cond: self.cond,
             flags: self.msize.is_some(),
+            stops: true,
         };
         let Some(r) = effect(
             w,
@@ -130,6 +133,29 @@ impl Segment<'_> {
         if let [(Cond::K(true), Replaced::Note(NOWHERE))] = r.as_slice() {
             self.fell_back += 1;
             return None;
+        }
+        // the backward stops by lemma (#433): the case no machine takes is
+        // the certificate's claim, and the cases cover every machine
+        let nowhere = r.iter().any(|(_, x)| matches!(x, Replaced::Note(NOWHERE)));
+        if span.1.stops.back.is_some() && !nowhere {
+            let mut out = Vec::new();
+            for (c, x) in r {
+                match (c, x) {
+                    (Cond::S(t), Replaced::Note(UNREACHED)) => {
+                        let left = and(&[guard.to_string(), t]);
+                        self.made.obligations.push(not(&left));
+                    }
+                    (Cond::K(false), _) => {}
+                    (c, x) => out.push((konst(c), x)),
+                }
+            }
+            let every = out.iter().any(|(c, _)| *c == Cond::K(true));
+            match out.iter().any(|(_, x)| matches!(x, Replaced::Words)) {
+                true => self.guarded += 1,
+                false if every => self.taken += 1,
+                false => self.stopped += 1,
+            }
+            return Some(out);
         }
         // what a forward run cannot reach, a related machine can: there
         // the words run

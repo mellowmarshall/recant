@@ -68,7 +68,8 @@ impl Check<'_> {
         let mut out = Stops::default();
         let mut passed: BTreeSet<u32> = BTreeSet::new();
         let mut flagged: Option<u32> = None;
-        for (pc, i, st) in std::mem::take(&mut self.trace) {
+        let trace = std::mem::take(&mut self.trace);
+        for (pc, i, st) in trace.iter().cloned() {
             let r =
                 rule(&i.rule).ok_or_else(|| format!("rule `{}` is not in the table", i.rule))?;
             let ls = lines(&words(&i)?)?;
@@ -152,6 +153,7 @@ impl Check<'_> {
             ));
         }
         out.named = passed.into_iter().collect();
+        out.back = self.back(&trace, &homes)?;
         Ok(out)
     }
 }

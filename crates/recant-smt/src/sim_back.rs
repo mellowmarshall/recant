@@ -147,6 +147,7 @@ impl Query<'_> {
                 frame: self.frame,
                 cond: self.cond,
                 flags: self.msize.is_some(),
+                stops: false,
             },
             known,
             exits: &exits,

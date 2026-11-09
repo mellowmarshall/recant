@@ -72,6 +72,9 @@ pub(crate) struct Place<'a> {
     pub(crate) frame: u32,
     pub(crate) cond: u32,
     pub(crate) flags: bool,
+    /// Backward, the stops by lemma where the guard is false (the backward
+    /// form, [`crate::sim_stops`], #433); else that case is [`NOWHERE`].
+    pub(crate) stops: bool,
 }
 
 impl Place<'_> {
@@ -244,7 +247,11 @@ pub(crate) fn effect(
         }
     }
     let run = Replaced::Run(out);
-    if sp.stops == Stops::default() {
+    let bare = Stops {
+        back: None,
+        ..sp.stops.clone()
+    };
+    if bare == Stops::default() {
         return Some(match need.is_empty() {
             true => vec![(Cond::K(true), run)],
             false => guarded(and(&need), run),
@@ -273,7 +280,7 @@ pub(crate) fn effect(
             };
             forward(m, sp, &access, word, run, &at)
         }
-        Dir::Backward => backward(m, sp, &access, word, (need, run)),
+        Dir::Backward => backward(m, (sp, place.stops), &access, word, (need, run)),
     }
 }
 
@@ -367,11 +374,13 @@ fn forward(
 /// meet beyond its terms).
 fn backward(
     m: &Mach,
-    sp: &Span,
+    (sp, stops): (&Span, bool),
     access: &Option<(String, u32)>,
     word: impl Fn(&usize) -> String,
     (need, run): (Vec<String>, Replaced),
 ) -> Option<Vec<(Cond, Replaced)>> {
+    // the backward stops by lemma where the guard is false (#433)
+    let back = sp.stops.back.as_deref().filter(|_| stops);
     let inst = sp.stops.inst.as_ref();
     let own = match &sp.effect {
         Effect::Flag(FlagOp::Park { .. } | FlagOp::Wake { .. }, _) => inst.map(|i| i.d),
@@ -396,9 +405,10 @@ fn backward(
         .collect();
     // a check of a register parked in `S` as a literal: the forward run
     // from `S` stops there, so it never ends at `m`
-    if ps.iter().any(|p| p == "true") {
+    if ps.iter().any(|p| p == "true") && back.is_none() {
         return Some(vec![(Cond::K(true), Replaced::Note(NOWHERE))]);
     }
+    let needs = need.clone();
     let mut ok = need;
     if !ps.is_empty() {
         ok.push(not(&machine::any(&ps)));
@@ -425,6 +435,12 @@ fn backward(
                     if sp.end != i.at + 2 {
                         return None;
                     }
+                    if let Some(b) = back {
+                        let ok = and(&ok);
+                        let stops =
+                            crate::sim_stops::stopped(m, (sp, b), access, word, (needs, ok, None));
+                        return Some(stops);
+                    }
                     let mut here = m.clone();
                     here.pc = i.at + 2;
                     let ok = and(&ok);
@@ -436,6 +452,16 @@ fn backward(
             }
         }
         _ => {}
+    }
+    if let Some(b) = back {
+        let ok = and(&ok);
+        return Some(crate::sim_stops::stopped(
+            m,
+            (sp, b),
+            access,
+            word,
+            (needs, ok, Some(run)),
+        ));
     }
     Some(guarded(and(&ok), run))
 }

@@ -149,6 +149,9 @@ pub(crate) struct Segment<'a> {
     /// whose other case ran by the encoding (#427).
     pub(crate) taken: usize,
     pub(crate) guarded: usize,
+    /// Backward: the span ends taken under a guard whose other case stops
+    /// as its backward stop lemmas say, no word run (#433).
+    pub(crate) stopped: usize,
 }
 
 /// What a [`Segment`] hook made of the calls it replaced.
@@ -201,7 +204,7 @@ impl Hook for Segment<'_> {
                 if Some(pc) == self.end {
                     return Ok(At::Cut);
                 }
-                return Ok(self.undone(w, m, pc).map_or(At::Step, At::Replace));
+                return Ok(self.undone(w, guard, m, pc).map_or(At::Step, At::Replace));
             }
             if let Some(r) = self.transfer(m) {
                 return Ok(At::Replace(r));
@@ -225,6 +228,7 @@ impl Hook for Segment<'_> {
                 frame: self.frame,
                 cond: self.cond,
                 flags: self.msize.is_some(),
+                stops: false,
             };
             let run = match self.spans.get(&m.pc) {
                 Some(sp) => effect(w, &mut self.known, place, m, (m.pc, sp), Dir::Forward),
@@ -254,7 +258,7 @@ impl Hook for Segment<'_> {
             return Ok(At::Replace(r));
         }
         if self.dir == Dir::Backward
-            && let Some(r) = self.undone(w, m, pc)
+            && let Some(r) = self.undone(w, guard, m, pc)
         {
             return Ok(At::Replace(r));
         }

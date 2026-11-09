@@ -62,6 +62,19 @@ pub(crate) fn prefix(lines: &[Line]) -> usize {
     lines.iter().position(|l| l.branch).unwrap_or(lines.len())
 }
 
+/// The backward check line of a code (#433): the last line that names a
+/// register other than r0 and the temporaries `temps`, where no line at or
+/// past it is a branch or a come-from (so every backward path meets it
+/// first); `None` where there is no such line.
+pub(crate) fn back_line(lines: &[Line], temps: &[u32]) -> Option<usize> {
+    let names = |l: &Line| l.regs.iter().any(|r| *r != 0 && !temps.contains(r));
+    let j = lines.iter().rposition(names)?;
+    match lines[j..].iter().any(|l| l.branch) {
+        true => None,
+        false => Some(j),
+    }
+}
+
 /// The free flags of a parked lemma: one per register but r0 and the
 /// temporaries (live), declared in `s` and added to `inputs`.
 pub(crate) fn flags(s: &mut Script, temps: &[u32], inputs: &mut Vec<String>) -> Vec<String> {
@@ -126,6 +139,33 @@ pub(crate) fn claims(
         earlier.extend(here);
     }
     Ok(out)
+}
+
+/// The claim of a backward stop lemma (#433): backward from the code's end
+/// `m0` (the code `code` at `base`, its flags free), when a register that
+/// its backward check line ([`back_line`]) names is parked, the run stops
+/// with `TPark` there, the machine as at the end but the temporaries.
+pub(crate) fn back_claims(
+    code: &[u32],
+    base: u32,
+    (m0, temps): (&Mach, &[u32]),
+    stops: &[Stop],
+) -> Result<Vec<String>, String> {
+    let ls = lines(code)?;
+    let j = back_line(&ls, temps).ok_or("no backward check line")?;
+    let ps: Vec<String> = ls[j]
+        .regs
+        .iter()
+        .filter(|r| **r != 0 && !temps.contains(r))
+        .map(|r| machine::parked(&m0.park[*r as usize]))
+        .collect();
+    let at = base + j as u32;
+    let each: Vec<String> = stops
+        .iter()
+        .filter(|t| t.why == Why::TPark && t.m.next(recant_mir::ir::Dir::Backward) == at)
+        .map(|t| and(&[t.guard.clone(), unchanged(t, m0, temps)]))
+        .collect();
+    Ok(vec![app("=>", &[&machine::any(&ps), &or(&each)])])
 }
 
 /// A `Bool`: the machine of stop `t` is `m0` but the temporaries' words.

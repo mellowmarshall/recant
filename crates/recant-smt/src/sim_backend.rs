@@ -97,7 +97,7 @@ macro_rules! backend_sim_backward_words {
 /// How [`backend_backward`] runs.
 macro_rules! backend_sim_backward_lemmas {
     () => {
-        "Each statement's code is undone as its effect, and each branch pair's path, call code stretch, call transfer and link EXCH as its lemma says, by R-STEP from the start the hook makes of the end (the lemma takes that start to the end), under the guard that the start meets the lemma's premise; where the guard is false, and where a path end's cases do not cover the machine, the words run by the encoding. A program of words alone has no flags or memory: every flag is live."
+        "Each statement's code is undone as its effect, and each branch pair's path, call code stretch, call transfer and link EXCH as its lemma says, by R-STEP from the start the hook makes of the end (the lemma takes that start to the end), under the guard that the start meets the lemma's premise; where a span's guard is false, it stops as its backward stop lemmas say (each word instance's, proved on the encoding's backward steps, and the memory and flag lemmas' backward stops), on the structural check's backward stop discipline, the case they leave being a claim that no machine takes it; where the discipline does not take the span, and where a path end's cases do not cover the machine, the words run by the encoding. A program of words alone has no flags or memory: every flag is live."
     };
 }
 
@@ -137,6 +137,17 @@ fn checked(c: &Checked, p: &Compiled, name: &str, mode: Mode) -> Result<Certific
             for i in &r.parked {
                 cert.lemmas
                     .push(lemma(crate::backend_rules::parked_lemma(i))?);
+            }
+        }
+    }
+    // the backward form's stops by lemma (#433): each word instance's
+    // backward stop lemma (the memory and flag lemmas state their
+    // backward stops already)
+    if mode == Mode::Inverse && p.uses_memory() {
+        for i in &r.parked {
+            let back = crate::backend_rules::parked_back_lemma(i);
+            if let Some(l) = back.map_err(BackendError::Mismatch)? {
+                cert.lemmas.push(l);
             }
         }
     }
@@ -236,6 +247,10 @@ pub struct Fallbacks {
     /// the words running by the encoding where it is false
     /// ([`crate::sim_undo`]).
     pub guarded: usize,
+    /// The backward form only: the ends reached that were undone as their
+    /// effect says under a guard, and stopped as their backward stop
+    /// lemmas say where it is false, so that no word ran (#433).
+    pub stopped: usize,
 }
 
 impl Fallbacks {
@@ -250,6 +265,7 @@ impl Fallbacks {
             exchs: self.exchs + at(4),
             taken: self.taken + at(5),
             guarded: self.guarded + at(6),
+            stopped: self.stopped + at(7),
         }
     }
 }
@@ -351,8 +367,9 @@ pub fn backend_backward_within(
 }
 
 /// The most query bytes [`backend_backward`] makes (#427): the long calls
-/// with park flags (two procedures of 20000 statements) make about 61 MB,
-/// and Z3 runs out of its 1 GB on them (their words form, 33 MB, proves).
+/// with park flags (two procedures of 20000 statements) made about 61 MB
+/// before the backward stops by lemma, and Z3 ran out of its 1 GB on
+/// them; since #433 they make 37 MB and prove (their words form, 33 MB).
 pub const BACKWARD_MAX_BYTES: usize = 40_000_000;
 
 /// [`backend_backward`] with every word run by the encoding, no span and

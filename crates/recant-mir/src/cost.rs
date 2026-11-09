@@ -144,9 +144,13 @@
 //! `control`), `H` the most of any one activation ([`worst_dir`] has the
 //! argument). So a base case that runs once counts once: `base_heavy`
 //! (crates/recant-cli/tests/cost/base_heavy.rc) is `2 · (2^32 − 1) + 4`
-//! updates, not `4 · 2^32`. A tree (two self calls in one activation)
-//! has no bound below 2^64: from `k = 2^32 − 1` it nests 2^32 levels,
-//! 2^(2^32) − 1 activations. Its blame (`crate::cost::blame`) follows the
+//! updates, not `4 · 2^32`. A tree (a path of one activation with two
+//! self calls) stays refused ([`Refused::Tree`]): the rule's facts (a
+//! counter, a guard, the plan's paths) let every activation take that
+//! path, and from `k = 2^32 − 1` the guard stops the nesting only at
+//! depth 2^32 − 1, so a bound from them is 2^(2^32) − 1 activations, each
+//! at least one `control`: past 2^64 − 1 (rec_twice.rc makes 2^(j + 1) −
+//! 1 from `k = j`). Its blame (`crate::cost::blame`) follows the
 //! same run: each statement's figure is its events times its passes in
 //! it, so the figures on its paths add up to the worst case, and a budget
 //! is refused exactly when the worst case is over it.
@@ -158,7 +162,21 @@
 //! bound backward, so `fib` stays unbounded, refused backward for its
 //! guard. `rec_in_loop`'s `r` steps
 //! `d` by one past `d == 0` either way, but its loop's counter `k` is
-//! written by the self call in it, so no loop rule bounds the loop.
+//! written by the self call in it, so no loop rule bounds the loop, and
+//! the self call is on every pass of the loop (up to 2^32 in one
+//! activation: a tree to the plan). Its runs are small: an activation
+//! that returns leaves `k` as it came (its loop asserts `k == 0` on entry,
+//! ends at `k == n`, and `k -= n` gives 0), so with `d = 1` the inner
+//! calls all take the base case, and with `d ≥ 2` the first inner call
+//! enters its loop with `k = 1` and stops (`SAssert`). So a run has at
+//! most two levels; the heaviest is `d = 1, n = 0`: 2^32 passes, each 4
+//! updates and a leaf activation. But no fact of one variable carries
+//! this: the inner entry does not see `k ≥ 1` on every pass (with `n = 0`
+//! pass 2^32 calls `r` with `k = 0`, the counter wrapped), and only
+//! `d − 1 == 0` makes that call safe. The bound needs a fact of two
+//! variables across the self call (`d` as it came, and `k` on the first
+//! pass), proven by induction over the activations that return: a
+//! summary of `r`, not a counter and a guard (#424).
 
 pub mod blame;
 pub mod bound;

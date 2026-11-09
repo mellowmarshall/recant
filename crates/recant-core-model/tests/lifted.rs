@@ -32,6 +32,8 @@ use std::cmp::Ordering;
 use support::crc_table::STEP_AGAINST_TABLE;
 use support::ir;
 use support::kernels::{STEP_RETIRED, STEP_RUN, compiled, crc32_on_core, kernel_runs, optimized};
+use support::lane2::{self, Got, Point, Sums};
+use support::lane2_pins;
 use support::restated;
 use support::restated_pins_crc32 as pins;
 use support::{TABLE_LOOP_PER_BYTE, groups, table_loop, timing};
@@ -102,6 +104,7 @@ fn tier2_lifted_kernels_run_equal_there_and_back() {
         .flat_map(|p| p.etas().iter().map(move |e| (p, *e)))
         .collect();
     let mut energy = vec![[(0.0, 0.0); 2]; points.len()];
+    let mut sums = vec![[Sums::default(); 2]; points.len()];
     let (mut retired, mut bundles, mut cycles) = (0, 0, [0, 0]);
     for (names, ms) in groups(&named, timing().threads) {
         let nregs = ms.iter().map(|m| m.regs.len()).max().unwrap_or(0);
@@ -125,6 +128,8 @@ fn tier2_lifted_kernels_run_equal_there_and_back() {
             {
                 *sum = (sum.0 + x.0, sum.1 + x.1);
             }
+            sums[k][0].add(&r.events, &one, p, *eta);
+            sums[k][1].add(&d.events, &two, p, *eta);
         }
         retired += r.events.retired;
         bundles += d.events.bundles;
@@ -155,6 +160,32 @@ fn tier2_lifted_kernels_run_equal_there_and_back() {
     for (x, want) in ratios.iter().zip(KERNELS_RATIO) {
         assert!(near(*x, want), "{ratios:?}");
     }
+    // #413: the same run with the second lane priced the first lane's way,
+    // beside #404's as merged (whose as-run ratio is the one above)
+    let points: Vec<Point> = points
+        .iter()
+        .zip(&sums)
+        .map(|((p, eta), [one, two])| Point {
+            p,
+            eta: *eta,
+            one: *one,
+            two: *two,
+        })
+        .collect();
+    let name = "the lifted kernels as lifted";
+    let got = lane2::print(name, &points, None);
+    for (g, x) in got.iter().zip(&ratios) {
+        assert!(near(g.cur[0], *x), "{g:?}");
+    }
+    let v = lane2::summary(name, &points, &got);
+    let flat: Vec<Vec<(f64, f64)>> = got.iter().map(Got::flat).collect();
+    println!("pinned lane2: {flat:?}\nverdicts lane2: {v:?}");
+    assert_eq!(flat.len(), lane2_pins::KERNELS.len());
+    for (row, want) in flat.iter().zip(&lane2_pins::KERNELS) {
+        assert_eq!(row.len(), want.len());
+        assert!(row.iter().zip(want).all(|(a, b)| near(*a, *b)), "{flat:?}");
+    }
+    assert_eq!(v, lane2_pins::KERNEL_VERDICTS);
 }
 
 /// The kernels' run, pinned: instructions retired, bundles with dual issue,

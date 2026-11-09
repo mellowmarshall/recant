@@ -176,7 +176,11 @@ impl Workload<'_> {
         };
         let k = self.events.per_slot();
         let barrel = Ledger::full_barrel_lane2(&self.bits, p, eta, k);
-        [row(Hold::All), row(Hold::Stopped), self.barrel(b, barrel, k)]
+        [
+            row(Hold::All),
+            row(Hold::Stopped),
+            self.barrel(b, barrel, k),
+        ]
     }
 
     /// M per run at `p` and `eta`: as run (clocked, all N), idle stopped
@@ -470,13 +474,19 @@ fn dual_line(w: &Workload) -> String {
         true => format!(
             "- **Dual issue** (#404): {} bundles, pairing rate {:.3} (the share of instructions issued in a \
              bundle), {:.3} instructions per issue slot; {} second words fetched and not issued. The core's bits \
-             include the second lane's {} [I] (its latches, the register file's extra ports, the bundle check), and \
-             the clocked datapath both lanes' EX every cycle [I].\n",
+             include the second lane's {} [I] (its latches, the register file's extra ports, the bundle check: \
+             #404 as merged), and the clocked datapath both lanes' EX every cycle [I]. #413 prices that lane the \
+             first lane's way: its {} latch bits, and its front end's {} SE and {} bits in place of the {}-bit \
+             proxy.\n",
             e.bundles,
             e.pairing_rate(),
             e.per_slot(),
             e.unpaired,
             w.bits.lane2,
+            w.bits.lane2 - w.bits.lane2_proxy,
+            w.bits.front.lane2,
+            w.bits.front.lane2_bits,
+            w.bits.lane2_proxy,
         ),
         false => String::new(),
     }
@@ -542,15 +552,12 @@ pub fn markdown(w: &Workload, b: &Baseline, prices: &[Prices]) -> String {
 
 /// The pairing rate ρ* at which dual issue pays (#404) [I]: a lone
 /// thread's cycles fall to 1 − ρ/2 of single issue's at pairing rate ρ, so
-/// it pays above ρ* = 2·(1 − e₁/e₂), e the core energy per cycle of `one`
-/// (single issue, e₁) and `two` (dual, e₂), each end with the same end.
-/// Above 1 dual issue never pays, even with every instruction paired.
-pub fn pays_at(one: &Row, two: &Row) -> Pair {
-    let rho = |e1: f64, e2: f64| 2.0 * (1.0 - e1 / e2);
-    (
-        rho(one.per_cycle.0, two.per_cycle.0),
-        rho(one.per_cycle.1, two.per_cycle.1),
-    )
+/// it pays above ρ* = 2·(1 − e₁/e₂), e₁ and e₂ the core energy per cycle
+/// single and dual, each end with the same end. Above 1 dual issue never
+/// pays, even with every instruction paired.
+pub fn pays_at(e1: Pair, e2: Pair) -> Pair {
+    let rho = |a: f64, b: f64| 2.0 * (1.0 - a / b);
+    (rho(e1.0, e2.0), rho(e1.1, e2.1))
 }
 
 /// #404's verdict on a run from its core energy dual over single at every
@@ -579,7 +586,12 @@ pub fn dual_assumptions() -> String {
          the second lane is priced more fully than the first. The restated core (#410) prices both lanes' front \
          ends with the same functions and takes off the proxy of the ports and the bundle check \
          (`events::second_lane_proxy_bits`): its 5 × 32 data-latch bits are the second lane's stage latches' \
-         operand copies and results again, and it has neither the barrel's thread select nor the 2 WB uncomputes;\n\
+         operand copies and results again, and it has neither the barrel's thread select nor the 2 WB uncomputes; \
+         #413 prices #404's own figure the same way (`Ledger::core_lane2`): the core figure with the second lane's \
+         latches, its front end by the first lane's functions (its ID without the resolve and the BR checks, 7 \
+         ports each a decoder and the thread select, the re-decodes, the bundle check as logic, a valid and a \
+         direction bit per latch) and its EX, the first lane's front end still left out, as in the core; #404's \
+         figure as merged is kept beside it;\n\
          - the second EX datapath, a copy of the first, clocked every cycle as 2LAL clocks every stage \
          (`clocked`), its pass at the first lane's [SIM on I] price;\n\
          - structural limits: one data-memory access per bundle (one bank port), BR writers, horizons, HALT and \

@@ -44,7 +44,10 @@
 //! - **The second lane** (dual issue, #404): the same functions, its ID
 //!   without the resolve and the BR checks (a bundle holds no BR writer
 //!   or come-from), its own ports, re-decodes and control bits, and the
-//!   bundle check as logic.
+//!   bundle check as logic. Less #404's proxy ([`Lines::lane2_added`]),
+//!   it is the one second-lane line of the restated core and of #413's
+//!   core figure ([`crate::energy::Ledger::core_lane2`]), which leaves the
+//!   first lane's front end ([`Lines::lane1`]) out.
 
 use recant_emu::encoding::{decode_raw, encode};
 use recant_emu::isa::{Instr, OFF16_BITS, Off26, Reg};

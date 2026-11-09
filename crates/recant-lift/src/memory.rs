@@ -9,6 +9,16 @@
 //! change only by this function's own stores. Any other pointer parameter
 //! (no `noalias`, no `dereferenceable`) is refused by name.
 //!
+//! **Slices (#466).** A slice parameter (`&[T]`, `&mut [T]`) is rustc's
+//! pair `ptr %x.0, i64 %x.1`: a pointer with no `dereferenceable`, then
+//! its length in elements. The data memory has a fixed size (`msize`)
+//! and each array a fixed base, set when the function is lifted
+//! (`crate::wrap`), but the length is a run-time `i64` that the IR bounds
+//! only by its `range` (below `2^63` bytes). So no fixed set of data
+//! words can hold the slice, and the backend cannot place it. The pair is
+//! refused by name (`slice`), with both parameters. A fixed-size array
+//! (`&[T; N]`, `&mut [T; N]`) is read as above.
+//!
 //! **Which accesses.** `load iN` and `store iN` of a word at a constant
 //! byte offset into such an array: the parameter itself, or a chain of
 //! `getelementptr [inbounds] [nuw] i8, ptr %q, i64 K` from it (rustc's
@@ -157,6 +167,18 @@ impl Memory {
     }
 }
 
+/// The length parameter of a slice whose pointer parameter is `%name`:
+/// rustc's pair `ptr %x.0, i64 %x.1` (the module documentation), `next`
+/// the parameter after the pointer.
+fn slice(name: &str, next: Option<&str>) -> Option<String> {
+    let stem = name.strip_suffix(".0")?;
+    let next = next?;
+    let len = next.split_whitespace().last()?.strip_prefix('%')?;
+    let len = len.trim_matches('"');
+    (next.split_whitespace().next() == Some("i64") && len.strip_suffix(".1") == Some(stem))
+        .then(|| len.to_string())
+}
+
 /// A pointer at a run-time index (#361, #368): `getelementptr` of stride
 /// `stride` bytes from byte `off` of an array, at index `x`.
 #[derive(Clone, Debug)]
@@ -229,7 +251,14 @@ impl<'a> Reading<'a> {
     }
 
     /// Parameter `p` (its text) as an array: `None` when it is no pointer.
-    pub(crate) fn param(&mut self, r: &Reader, line: usize, p: &str) -> Result<bool, Error> {
+    /// `next` is the parameter after it (a slice's length).
+    pub(crate) fn param(
+        &mut self,
+        r: &Reader,
+        line: usize,
+        p: &str,
+        next: Option<&str>,
+    ) -> Result<bool, Error> {
         if p.split_whitespace().next() != Some("ptr") {
             return Ok(false);
         }
@@ -245,10 +274,15 @@ impl<'a> Reading<'a> {
         let (true, Some(bytes)) = (p.split_whitespace().any(|t| t == "noalias"), bytes) else {
             // refused before the body is read (`Reading::refusal`): its
             // accesses would read as no access at all
-            self.refused.get_or_insert(r.unsupported(
-                line,
-                format!("a pointer parameter `%{name}` that is not `noalias` and `dereferenceable` (an array no other pointer reaches)"),
-            ));
+            let construct = match slice(&name, next) {
+                Some(len) => format!(
+                    "a slice parameter `%{name}` of run-time length `%{len}` (`&[T]` or `&mut [T]`): the data memory has a fixed size, and the IR bounds the length only by its `range`, so the backend cannot place the slice (an array `&[T; N]` is read)"
+                ),
+                None => format!(
+                    "a pointer parameter `%{name}` that is not `noalias` and `dereferenceable` (an array no other pointer reaches)"
+                ),
+            };
+            self.refused.get_or_insert(r.unsupported(line, construct));
             return Ok(true);
         };
         self.ptrs.insert(name.clone(), (self.arrays.len(), 0));

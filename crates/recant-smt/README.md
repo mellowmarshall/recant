@@ -287,7 +287,13 @@ value zero-extended in a 32-bit word and ignores the flags.
   a table, a step that is not the load's width, a misaligned offset, a
   `sext` index, a global that is not `constant` or whose initializer is
   not definitive. Everything else (another run-time index, an access past
-  an array, another pointer parameter) is refused. The reading also gives
+  an array, another pointer parameter) is refused. A slice parameter
+  (`&[T]`, `&mut [T]`: rustc's `ptr %s.0` with no `dereferenceable`, then
+  its length `i64 %s.1`) is refused by name with both parameters since
+  #466: the data memory's size and each array's base are fixed when the
+  program is lifted, and the IR bounds the length only by its `range`,
+  so no layout places the slice. #466's scan finds no real function that
+  a slice form alone, or with one other form, would lift. The reading also gives
   the layout: the
   arrays in parameter order, one data word per word of the access width
   (not per Rust element: callers and functions sharing an array must

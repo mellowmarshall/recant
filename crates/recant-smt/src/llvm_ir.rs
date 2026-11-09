@@ -361,8 +361,9 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
     let body = function_text(ir, at);
     let mut mem = crate::llvm_mem::Reader::new(ir, body);
     let mut params = Vec::new();
-    for p in params_text.into_iter().skip(usize::from(slot)) {
-        if !mem.param(p)? {
+    let ps = &params_text[usize::from(slot)..];
+    for (k, p) in ps.iter().enumerate() {
+        if !mem.param(p, ps.get(k + 1).copied())? {
             params.push(param(p)?);
         }
     }

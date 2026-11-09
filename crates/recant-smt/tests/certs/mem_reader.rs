@@ -5,6 +5,7 @@
 //! message. The lifter's twin refusals are in
 //! `crates/recant-lift/tests/arrays.rs`.
 
+use crate::support::{arrays_ir, demangled};
 use recant_smt::llvm_ir::{self, Arg, Term};
 
 /// A function `@f` on the arrays `a` (8 bytes, written) and `b` (8
@@ -123,4 +124,66 @@ fn near_misses_of_the_memory_rules_are_refused() {
         ),
         "i64",
     );
+}
+
+/// The refusal of a slice whose pointer is `%<stem>.0` (#466).
+fn slice(stem: &str) -> String {
+    format!("slice parameter `%{stem}.0` with the run-time length `%{stem}.1`")
+}
+
+/// Slices (`&[T]`, `&mut [T]`: rustc's `ptr %x.0, i64 %x.1`) are refused
+/// by name: the real programs of the fourth fixture (`crc32`'s two
+/// checksums, and `huffman` and `chacha20` with a slice after the return
+/// slot), and hand-written pairs. Each near miss changes one part of the
+/// pair and keeps the refusal of a pointer that is no slice. The lifter's
+/// twin is `crates/recant-lift/tests/slices.rs`.
+#[test]
+fn slices_are_refused_by_name() {
+    let text = arrays_ir();
+    for (path, stem) in [
+        ("arrays::crc32::checksum", "data"),
+        ("arrays::crc32::checksum_table", "data"),
+        ("arrays::huffman::canonical_codes", "lengths"),
+        ("arrays::chacha20::encrypt", "data"),
+    ] {
+        let sym = llvm_ir::defines(text)
+            .into_iter()
+            .find(|s| demangled(s) == path)
+            .unwrap_or_else(|| panic!("no symbol for {path}"));
+        let e = llvm_ir::read(text, &sym).expect_err(path);
+        assert!(e.starts_with(&slice(stem)), "{path}: {e}");
+        assert!(e.contains("no layout places the slice"), "{e}");
+    }
+    let len = "i64 noundef range(i64 0, -9223372036854775808)";
+    let ptr = "ptr noalias noundef nonnull align 1";
+    let f = |params: &str, p: &str| {
+        format!(
+            "define i32 @f({params}) {{\nstart:\n  %b = load i8, ptr %{p}, align 1\n  %w = zext i8 %b to i32\n  ret i32 %w\n}}\n"
+        )
+    };
+    let read = format!("ptr noalias noundef nonnull readonly align 1 %x.0, {len} %x.1");
+    refused(&f(&read, "x.0"), &slice("x"));
+    refused(&f(&format!("{ptr} %x.0, {len} %x.1"), "x.0"), &slice("x"));
+    refused(
+        &f(&format!("i32 noundef %a, {ptr} %x.0, {len} %x.1"), "x.0"),
+        &slice("x"),
+    );
+    for (params, p) in [
+        // another value's length
+        (format!("{ptr} %x.0, {len} %y.1"), "x.0"),
+        // a length that is no `i64`
+        (format!("{ptr} %x.0, i32 noundef %x.1"), "x.0"),
+        // no `.0` on the pointer
+        (format!("{ptr} %x, {len} %x.1"), "x"),
+        // the pointer last
+        (format!("i32 noundef %a, {ptr} %x.0"), "x.0"),
+    ] {
+        let e = llvm_ir::read(&f(&params, p), "f").expect_err("refused");
+        assert!(
+            e.contains("is not `noalias` with `dereferenceable`"),
+            "{params}: {e}"
+        );
+    }
+    // the length before the pointer: its `i64` is refused first
+    refused(&f(&format!("{len} %x.1, {ptr} %x.0"), "x.0"), "i64");
 }

@@ -13,9 +13,10 @@
 //! - **The kernel proves by its parts.**
 //! - **The reading** (on small programs): a backward form proves by its
 //!   parts where its merged query proves; a near miss refuted as one query
-//!   is refuted by its parts, with the same inputs; a lemma that is not
-//!   proved leaves the claim undecided; premises that are `unsat` make it
-//!   vacuous.
+//!   is refuted by its parts, with the same inputs, by name; a lemma that
+//!   is not proved leaves the claim undecided; premises that are `unsat`
+//!   make it vacuous; a part or premises that are undecided leave it
+//!   undecided.
 
 use crate::backend_backward_sim::backward_certificates;
 use crate::backend_kernel::kernel;
@@ -25,8 +26,10 @@ use recant_backend::{Compiled, compile, compile_mem};
 use recant_mir::ir::Module;
 use recant_mir::wf;
 use recant_smt::cert::{Certificate, Outcome};
-use recant_smt::cert_split::{Parts, prove_by_parts};
+use recant_smt::cert_cache::Cache;
+use recant_smt::cert_split::{Parts, prove_by_parts, prove_by_parts_in};
 use recant_smt::sim_backend::{backend_backward, backend_backward_words};
+use recant_smt::solver;
 
 /// The kernel's backward form.
 fn kernel_backward() -> Certificate {
@@ -152,8 +155,9 @@ fn parts_are_the_claim(cert: &Certificate) -> usize {
 }
 
 /// The parts of each backward form are its claim (module doc), for the 13
-/// memory programs and the kernel (937 parts). Light: about 2 s (builds
-/// the 14 queries, the kernel's 1.7 MB, and reads them; no solver).
+/// memory programs and the kernel (937 parts, 740 of them distinct: the
+/// cache keeps one run of each). Light: 0.63 s (builds the 14 queries,
+/// the kernel's 1.7 MB, and reads them; no solver).
 #[test]
 fn the_parts_of_each_backward_form_are_its_claim() {
     let certs = backward_certificates();
@@ -162,7 +166,11 @@ fn the_parts_of_each_backward_form_are_its_claim() {
         let n = parts_are_the_claim(c);
         println!("{}: {n} parts", c.name);
     }
-    assert_eq!(parts_are_the_claim(&kernel_backward()), 937);
+    let kernel = kernel_backward();
+    assert_eq!(parts_are_the_claim(&kernel), 937);
+    let parts = Parts::of(&kernel).expect("splits");
+    let distinct: std::collections::BTreeSet<&String> = parts.claims().iter().collect();
+    assert_eq!(distinct.len(), 740);
 }
 
 /// The kernel's backward form proves by its parts (#456), with every lemma
@@ -210,8 +218,8 @@ fn without_stub(asm: &str, access: &str) -> String {
 }
 
 /// The verdict by parts of `cert`, and its merged query's: the same kind,
-/// and for a refutation the same inputs. The premises' check and every
-/// part's are decided.
+/// and for a refutation the same inputs, by name. The premises' check and
+/// every part's are decided.
 fn same_as_merged(cert: &Certificate) -> Outcome {
     let (split, checks) = prove_by_parts(&z3(), cert).expect("decided");
     let parts = Parts::of(cert).expect("splits").claims().len();
@@ -290,4 +298,50 @@ fn the_parts_rest_on_every_lemma_and_on_the_premises() {
     cert.query.insert_str(first, "(assert false)\n");
     let (v, _) = prove_by_parts(&z3(), &cert).expect("decided");
     assert_eq!(v.outcome, Outcome::Vacuous);
+}
+
+/// [`prove_by_parts_in`] of `cert` at `rlimit`, with a cache of its own
+/// that is removed after (a run at a low limit keeps nothing in the shared
+/// cache).
+fn by_parts_at(cert: &Certificate, rlimit: u64, what: &str) -> Outcome {
+    let dir = std::env::temp_dir().join(format!("recant-split-{what}-{}", std::process::id()));
+    let cache = Cache::at(&dir, &solver::pin());
+    let got = prove_by_parts_in(&z3(), &cache, cert, rlimit);
+    std::fs::remove_dir_all(&dir).expect("the cache removed");
+    let (v, checks) = got.expect("decided");
+    let parts = Parts::of(cert).expect("splits").claims().len();
+    assert_eq!(checks.len(), parts + 1, "{what}: every check decided");
+    v.outcome
+}
+
+/// A part that is undecided leaves the claim undecided (#456 review): the
+/// kernel's backward form at rlimit 1,000,000. Its lemmas need at most
+/// 66,993 and its premises 35,054, so they are decided, but 18 parts need
+/// more. About 5 s, no entry kept.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_undecided_part_leaves_the_claim_undecided() {
+    let o = by_parts_at(&kernel_backward(), 1_000_000, "part");
+    assert!(
+        matches!(&o, Outcome::Unknown(why) if why.starts_with("part ")),
+        "{o:?}"
+    );
+}
+
+/// Premises that are undecided leave the claim undecided (#456 review):
+/// the words form of `parked_bounds.rc` without its backward stub (no
+/// lemmas) at rlimit 500, where its premises need 968. Light: no entry
+/// kept.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn undecided_premises_leave_the_claim_undecided() {
+    let (m, near) = no_stub();
+    let c = wf::check(&m).expect("checked");
+    let cert = backend_backward_words(&c, &near, "near: no backward stub").expect("built");
+    assert!(cert.lemmas.is_empty());
+    let o = by_parts_at(&cert, 500, "premises");
+    assert!(
+        matches!(&o, Outcome::Unknown(why) if why.starts_with("premises: ")),
+        "{o:?}"
+    );
 }

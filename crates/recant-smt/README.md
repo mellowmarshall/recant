@@ -3334,9 +3334,9 @@ else undecided. Every part is decided.
 
 **Checked** (tests/certs/backend_split.rs):
 
-- `the_parts_of_each_backward_form_are_its_claim` (Tier 1, light: 0.6 s,
-  no solver). For the backward forms of the 13 memory programs (8 to 84
-  parts) and of the kernel (937 parts):
+- `the_parts_of_each_backward_form_are_its_claim` (Tier 1, light: 0.63
+  s, no solver). For the backward forms of the 13 memory programs (8 to
+  84 parts) and of the kernel (937 parts, 740 of them distinct):
   - the premises' check is the merged query's first check;
   - each part is the merged query's second script with that part negated,
     and carries every lemma;
@@ -3350,12 +3350,29 @@ else undecided. Every part is decided.
   - two near misses of real lowered code are refuted by their parts
     (words form): `parked_bounds.rc` without its backward stub, and
     double fault (b) without its `BURN w`. Each has the merged query's
-    counterexample inputs;
+    counterexample inputs, by name;
   - the premises' check and every part's are decided.
 - `the_parts_rest_on_every_lemma_and_on_the_premises` (needs Z3):
   - `array_reverse.rc`'s backward form with one more lemma that is
     refuted is undecided, and no part runs;
   - with premises made `unsat`, it is vacuous.
+- `an_undecided_part_leaves_the_claim_undecided` and
+  `undecided_premises_leave_the_claim_undecided` (needs Z3; #456's
+  review): the kernel at rlimit 1,000,000 (its lemmas and premises are
+  decided there, and 18 parts are not) is undecided by a part; the words
+  form of `parked_bounds.rc` without its backward stub at rlimit 500 (its
+  premises need 968) is undecided by its premises. Each runs with a cache
+  of its own, removed after it, so it keeps nothing in the shared cache.
+
+Mutants of the split, each caught by a test: a part dropped (the last
+part, and part 0), a part without its antecedents or its lemmas, the
+lemmas not decided, `unsat` or undecided premises read as `sat`, a
+refuted or undecided part read as proved, a part not run (the last, and
+part 0), and an `or` split as an `and`. The last part of each backward
+form is the literal `true` (the stack's capacity claim), so a mutant that
+drops it or does not run it changes no verdict. The counts catch it: the
+claim test's multisets for a part dropped, and the number of checks
+decided for a part not run.
 
 **Measured** (the kernel, empty cache, 20 threads):
 
@@ -3363,14 +3380,23 @@ else undecided. Every part is decided.
 |---|---|
 | result | proved |
 | parts | 937, and the premises' check |
-| rlimit in all | 81,322,782 (the premises and the parts) |
+| rlimit in all | 81,322,782 (the premises and the parts; the 740 distinct parts, since the cache keeps one run of each) |
 | largest part | 6,116,793 |
 | time | 6.4 s wall, 105 s of solver time |
-| peak memory | 1.13 GB (the test process and its Z3s), at most 51 MB per Z3 |
-| cache | 337 MB of entries |
+| peak memory | 0.91 GB (the test process 0.14 GB and its Z3s), at most 51 MB per Z3 |
+| cache | 337 MB of entries (768: the 740 distinct parts, the premises, 27 lemmas) |
+
+A proved check's verdict keeps no query text (`prove_by_parts_in`): each
+kept the whole ~466 KB part query, about 437 MB for the kernel's 938, and
+the test process peaked at 0.50 GB (1.13 GB with its Z3s).
 
 The merged query stays undecided (`opt_in_the_kernel_backward_form_is_undecided`).
 The kernel's words form, without the backward stub of its first guarded
 access, is not a near miss here. Its parts are not refuted: 858 are
 `unsat`, and 16 (the arrival's words) are undecided at 100M.
+
+**Left:** nothing of #456 or #315. The work outside #315 is on #462 (the
+optimizer with park flags, a cheaper bounds guard, an `uncall` of a
+procedure that burns, a park of a frame variable) and #459 (the backend
+guard left out on indexes proven below `msize`).
 

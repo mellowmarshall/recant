@@ -315,7 +315,8 @@ pub fn prove_by_parts(z3: &Z3, cert: &Certificate) -> Result<(Verdict, Vec<Verdi
 /// part is proved; else undecided. Every part is decided, also those after
 /// the first refuted one. The verdict's rlimit is the most one check
 /// spent; the second value is each check's verdict, the premises' first
-/// (none when a lemma is not proved). An error when `cert` does not split.
+/// (none when a lemma is not proved), whose query text is kept only where
+/// it is not proved. An error when `cert` does not split.
 pub fn prove_by_parts_in(
     z3: &Z3,
     cache: &Cache,
@@ -334,7 +335,14 @@ pub fn prove_by_parts_in(
             0 => parts.premises(),
             _ => parts.bare(i - 1),
         };
-        prove_first(z3, cache, &c, rlimit, First::Exact)
+        // a proved check keeps no query text: the kernel's 938 would hold
+        // about 437 MB (#456)
+        prove_first(z3, cache, &c, rlimit, First::Exact).map(|mut v| {
+            if v.outcome == Outcome::Proved {
+                v.query = String::new();
+            }
+            v
+        })
     });
     let mut vs = Vec::new();
     for v in got {

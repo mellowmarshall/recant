@@ -8,7 +8,7 @@
 
 use crate::cost::{measure, root};
 use recant_cli::energy_programs::{Costed, native};
-use recant_mir::cost::{Events, Unbounded};
+use recant_mir::cost::{Events, Unbounded, worst_in};
 use recant_mir::interp::State;
 use recant_mir::ir::Dir;
 
@@ -79,6 +79,10 @@ fn each_near_miss_is_refuted_by_a_run() {
         let e = forward(&c, start, 10);
         assert_eq!(e.0[0], per * passes, "{name}: {e:?}");
         assert!(passes > wrong, "{name}");
+        // the forward runs' own worst case: the backward one is no cover
+        if let Ok(w) = worst_in(&c.module, &c.costs, None, Dir::Forward) {
+            assert!(e.within(w) && w.0[0] >= per << 32, "{name}: {e:?} {w:?}");
+        }
         match &c.costs.main {
             Ok(w) => assert!(name == "step_split" && w.0[0] >= per << 32, "{name}: {w:?}"),
             Err(u) => assert!(matches!(u, Unbounded::Loop { .. }), "{name}: {u:?}"),

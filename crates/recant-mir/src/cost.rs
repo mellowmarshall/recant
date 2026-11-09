@@ -353,23 +353,44 @@ fn worst_of(p: &Proc, writes: &[Vec<bool>], callee: &dyn Fn(usize) -> Option<Wor
 
 /// The worst case of `p` with `own` the events of each block's pass (its
 /// callees' included): the larger of its forward and backward plans', or
-/// [`Unbounded`]. A count of `u64::MAX` is a sum that saturated.
+/// [`Unbounded`].
 pub fn worst_over<const N: usize>(
     p: &Proc,
     writes: &[Vec<bool>],
     own: &[[u64; N]],
 ) -> Result<[u64; N], Unbounded> {
-    let mut w = [0u64; N];
-    for dir in [Dir::Forward, Dir::Backward] {
-        let plan = Plan::new(p, dir, writes)?;
-        let d = plan.worst(own);
-        if d.contains(&u64::MAX) {
-            let site = plan.site().unwrap_or(Site::Head(0));
-            return Err(Unbounded::Overflow { site });
-        }
-        w = std::array::from_fn(|k| w[k].max(d[k]));
+    let fwd = directed(p, writes, own, Dir::Forward)?;
+    let bwd = directed(p, writes, own, Dir::Backward)?;
+    Ok(std::array::from_fn(|k| fwd[k].max(bwd[k])))
+}
+
+/// The worst case of `p` run in direction `dir` alone (a count of
+/// `u64::MAX` is a sum that saturated: [`Unbounded::Overflow`]).
+fn directed<const N: usize>(
+    p: &Proc,
+    writes: &[Vec<bool>],
+    own: &[[u64; N]],
+    dir: Dir,
+) -> Result<[u64; N], Unbounded> {
+    let plan = Plan::new(p, dir, writes)?;
+    let w = plan.worst(own);
+    match w.contains(&u64::MAX) {
+        true => Err(Unbounded::Overflow {
+            site: plan.site().unwrap_or(Site::Head(0)),
+        }),
+        false => Ok(w),
     }
-    Ok(w)
+}
+
+/// The worst case of the runs of `p` of `m` in direction `dir` alone, its
+/// callees' worst cases (either way) from `costs`: at most `costs.of(p)`.
+pub fn worst_in(m: &Module, costs: &Costs, p: ProcId, dir: Dir) -> Worst {
+    let callee = |q: usize| costs.procs.get(q).cloned();
+    let own: Vec<[u64; 6]> = own_events(proc(m, p), &callee)?
+        .iter()
+        .map(|e| e.0)
+        .collect();
+    directed(proc(m, p), &writes(m), &own, dir).map(Events)
 }
 
 /// Each block's events: its statements (a call with its callee's worst

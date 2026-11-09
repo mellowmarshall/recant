@@ -10,7 +10,7 @@
 //! each).
 
 use recant_cli::energy_programs::{Costed, LIFTED, examples, functions, ir, native};
-use recant_mir::cost::{Events, ProcId};
+use recant_mir::cost::{Events, ProcId, worst_in};
 use recant_mir::interp::{Ran, State, run_seen};
 use recant_mir::ir::{Dir, Expr, Link};
 use recant_mir::wf;
@@ -99,6 +99,14 @@ fn holds(c: &Costed, m: &Measured, dir: Dir) -> bool {
         }
     }
     let main = m.activations.last().expect("main").1;
+    // main runs in `dir`: within that direction's own worst case too
+    if let Ok(w) = worst_in(&c.module, &c.costs, None, dir) {
+        assert!(
+            main.within(w),
+            "{} {dir:?}: measured {main:?} over the {dir:?} worst case {w:?}",
+            c.id
+        );
+    }
     let exact = c.costs.main.as_ref().is_ok_and(|w| *w == main);
     if dir == Dir::Forward && m.end.is_some() && one_path(c) && c.costs.main.is_ok() {
         assert!(

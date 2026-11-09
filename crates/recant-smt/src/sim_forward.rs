@@ -12,7 +12,7 @@ use crate::pisa_merge::{Merged, merged};
 use crate::pisa_stack::Stack;
 use crate::pisa_word::{Val, Words};
 use crate::rmir_block::{Called, Exit, Snap, Via};
-use crate::sim_backend::Query;
+use crate::sim_backend::{Mode, Query};
 use crate::sim_call::{Made, Note};
 use crate::sim_relation::Frame;
 use crate::sim_state::CutState;
@@ -68,21 +68,33 @@ impl Query<'_> {
             .iter()
             .any(|b| b.body.iter().any(|i| matches!(i, Instr::Call { .. })));
         let full = or(&self.full(ends, &made.notes, calls));
+        // the inverse's blocks start at body ends, and it ends where the
+        // code starts (`crate::sim_inverse`)
+        let (starts, end, inverse) = match self.mode {
+            Mode::Inverse => (&self.inverse[ci].starts, code.begin_start(), true),
+            _ => (&code.starts, Some(code.exit), false),
+        };
         let mut claims = Vec::new();
         for (g, go) in goes {
             let holds = match go {
                 Goes::Reach(j, ws) => {
-                    let arrived = self.arrived(w, ends, code.starts[j]);
+                    let arrived = self.arrived(w, ends, starts[j]);
                     match (arrived, body) {
                         (Some(m), Some(f)) => with(&m, self.rel.related(self.img.mem, &m, &ws, f)),
                         _ => "false".to_string(),
                     }
                 }
                 Goes::End(ws) if code.entry.is_none() => {
+                    // backward, past index 0 (`TPc` before it), as the
+                    // whole-run `backend backward` ends
                     let halt: Vec<_> = ends
                         .stops
                         .iter()
-                        .filter(|t| t.why == Why::THalt && t.m.pc == code.exit && t.m.br == 0)
+                        .filter(|t| match inverse {
+                            false => t.why == Why::THalt && t.m.pc == code.exit,
+                            true => t.why == Why::TPc && t.m.pc == 0,
+                        })
+                        .filter(|t| t.m.br == 0)
                         .collect();
                     match halt.is_empty() {
                         true => "false".to_string(),
@@ -98,7 +110,8 @@ impl Query<'_> {
                     }
                 }
                 Goes::End(ws) => {
-                    match (self.arrived(w, ends, code.exit), &entry.stack, &entry.link) {
+                    let at = end.and_then(|e| self.arrived(w, ends, e));
+                    match (at, &entry.stack, &entry.link) {
                         (Some(m), Some(st), Val::T(l)) => {
                             let back = code.back().unwrap_or(0);
                             let exit = Frame {

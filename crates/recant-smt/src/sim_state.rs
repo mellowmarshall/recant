@@ -132,18 +132,23 @@ pub(crate) fn gives(homes: &[Home], out: &mut Mach, o: &Outcome, size: u32) {
 
 impl Query<'_> {
     /// The claim on a block's own stop with code `code` and the state
-    /// `snap` ([`bm::stops_as`], forward); `at`, a statement's own stop:
-    /// a stop in its code `[start, end)` only.
+    /// `snap` ([`bm::stops_as`], forward; in the backward form, backward);
+    /// `at`, a statement's own stop: a stop in its code `[start, end)`
+    /// only.
     pub(crate) fn stops_as(
         &self,
         stops: &[Stop],
         (code, snap): (&str, &Snap),
         at: Option<(u32, u32)>,
     ) -> Result<String, BackendError> {
-        let how = (self.stubs.as_slice(), self.cond, Dir::Forward);
+        let dir = match self.mode {
+            crate::sim_backend::Mode::Inverse => Dir::Backward,
+            _ => Dir::Forward,
+        };
+        let how = (self.stubs.as_slice(), self.cond, dir);
         let mine: Vec<&Stop> = stops
             .iter()
-            .filter(|t| at.is_none_or(|(a, b)| (a..b).contains(&t.m.next(Dir::Forward))))
+            .filter(|t| at.is_none_or(|(a, b)| (a..b).contains(&t.m.next(dir))))
             .collect();
         bm::stops_as(&self.rel.homes, how, &mine, (code, snap), None)
     }

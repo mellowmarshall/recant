@@ -84,6 +84,7 @@ pub mod sim_backend;
 mod sim_call;
 mod sim_effect;
 mod sim_forward;
+mod sim_inverse;
 pub mod sim_invert;
 pub(crate) mod sim_invert_calls;
 mod sim_jumps;

@@ -48,7 +48,7 @@ use crate::sim_relation::{Frame, Relation};
 use crate::smtlib::{Script, Sort, and, app, lit, not, or};
 use recant_backend::Compiled;
 use recant_backend::regs::{DATA_WORDS, link, stack};
-use recant_mir::ir::{Dir, Instr, Link};
+use recant_mir::ir::Link;
 use recant_mir::wf::Checked;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -79,6 +79,14 @@ macro_rules! backend_sim_memory_claim {
 macro_rules! backend_back_sim_memory_claim {
     () => {
         "As backend-back-sim, with the program's memory and park flags (as backend-sim states them for such a program): the PISA-T run backward from wherever b's forward segment ends reaches b's start again with exactly its machine, flags and memory included, or stops with THorizon (a backward step onto a burn statement's own BURN, here or in a callee that may burn)."
+    };
+}
+
+/// The claim of [`backend_backward`] (a program that uses the data memory
+/// or park flags).
+macro_rules! backend_sim_backward_claim {
+    () => {
+        "For every code of the program and every block b of the R-MIR of its inverse (the code's block b' that b mirrors): from the machine at b''s body end holding b's entry words in the variables' homes, their flags in the home registers, a free program memory of msize words (BR 0, r30, r31 and the stack as the code keeps them, every other register and data word 0, every other flag live), the PISA-T run backward reaches the body end of the block the R-MIR run of the inverse goes to, related to its words, flags and memory, or the code's start (main: past index 0, clean; a procedure: after its entry SWAPBR with r30 back, the stack 0 and (c - e) - X in r31 for the X it had at its return SWAPBR); where the inverse's run stops with a core stop, it stops at the trap that stands for it backward (SAssert a TCome on a BNZ on the condition register, SMem a TMem on a trap stub's EXCH, SParked TPark, SNull TNull, SHorizon THorizon) with the state before the inverse's stopping statement (as backend-sim states it), a body statement's stop in its own code; or it fills the stack. The inverse's begin block starts at the code's end: main's HALT, clean, or a procedure's return SWAPBR with any X in r31 and any stack base at least the frame in r30. A backward call enters the callee at its return SWAPBR: there it meets the callee's start relation for the R-MIR call of the inverse (uncall for call) and goes on after the callee's entry SWAPBR with that call's end words, flags and memory. Every word runs by the encoding. As backend-sim, this is partial correctness."
     };
 }
 
@@ -158,10 +166,10 @@ fn spanned(
     let built = build(
         p,
         &Relation::of(c.module(), p)?,
-        name,
-        mode,
+        (name, mode),
         &r.spans,
         flows,
+        &[],
     )?;
     Ok((r, built))
 }
@@ -215,7 +223,7 @@ pub fn backend_words(c: &Checked, p: &Compiled, name: &str) -> Result<Certificat
 /// by the encoding.
 pub fn backend_with(p: &Compiled, rel: &Relation, name: &str) -> Result<Certificate, BackendError> {
     let none = (&Jumps::new(), &Landings::new(), &Links::default());
-    build(p, rel, name, Mode::Forward, &BTreeMap::new(), none).map(|b| b.0)
+    build(p, rel, (name, Mode::Forward), &BTreeMap::new(), none, &[]).map(|b| b.0)
 }
 
 /// The `backend-back` simulation certificate of `p`, compiled from `main`
@@ -244,7 +252,35 @@ pub fn backend_back_words(
 ) -> Result<Certificate, BackendError> {
     let rel = Relation::of(c.module(), p)?;
     let none = (&Jumps::new(), &Landings::new(), &Links::default());
-    build(p, &rel, name, Mode::Backward, &BTreeMap::new(), none).map(|b| b.0)
+    let mode = (name, Mode::Backward);
+    build(p, &rel, mode, &BTreeMap::new(), none, &[]).map(|b| b.0)
+}
+
+/// The backward simulation form ([`crate::sim_inverse`]) of `p`, which
+/// uses the data memory or park flags (others are refused, as the
+/// whole-run `backend backward` refuses them), compiled from `main` of
+/// `c`: its name ends with ` backward`. Every word runs by the encoding;
+/// the structural check gives the body ends.
+#[doc = backend_sim_backward_claim!()]
+/// The premise, which must be `sat`, is that every segment's R-MIR run
+/// can reach a cut or the code's end, or must stop.
+pub fn backend_backward(
+    c: &Checked,
+    p: &Compiled,
+    name: &str,
+) -> Result<Certificate, BackendError> {
+    if !p.uses_memory() {
+        return Err(BackendError::Mismatch(format!(
+            "{name}: the backward simulation form is made for a program that uses the data memory or park flags"
+        )));
+    }
+    let r = crate::backend_struct::check(c, p)
+        .map_err(|e| BackendError::Mismatch(format!("structural check: {e}")))?;
+    let rel = Relation::of(c.module(), p)?;
+    let inv = crate::sim_inverse::inverses(p, &rel, &r.facts)?;
+    let none = (&Jumps::new(), &Landings::new(), &Links::default());
+    let mode = (format!("{name} backward"), Mode::Inverse);
+    build(p, &rel, (&mode.0, mode.1), &BTreeMap::new(), none, &inv).map(|b| b.0)
 }
 
 /// Which claim a query states of each segment.
@@ -254,18 +290,26 @@ pub(crate) enum Mode {
     Forward,
     /// [`backend_back`]: the backward run undoes the forward run.
     Backward,
+    /// [`backend_backward`]: the backward run against the inverse's
+    /// R-MIR ([`crate::sim_inverse`]).
+    Inverse,
 }
 
 /// The certificate of `p` with the relation `rel`, in `mode`.
 fn build(
     p: &Compiled,
     rel: &Relation,
-    name: &str,
-    mode: Mode,
+    (name, mode): (&str, Mode),
     spans: &BTreeMap<u32, Span>,
     (jumps, landings, links): (&Jumps, &Landings, &Links),
+    inverse: &[crate::sim_inverse::Inverse],
 ) -> Result<(Certificate, Fallbacks), BackendError> {
     let (kind, claim, what) = match (mode, p.uses_memory()) {
+        (Mode::Inverse, _) => (
+            "backend",
+            Claim::BackendSim,
+            backend_sim_backward_claim!(),
+        ),
         (Mode::Forward, false) => ("backend", Claim::BackendSim, backend_sim_claim!()),
         (Mode::Forward, true) => ("backend", Claim::BackendSim, backend_sim_memory_claim!()),
         (Mode::Backward, false) => (
@@ -302,11 +346,18 @@ fn build(
                     target: c.target,
                     back: c.back()?,
                     exit: c.exit,
+                    begin: c.begin_start()?,
                 };
-                Some((c.begin_start()?, callee))
+                // backward, a call enters its callee at the return `SWAPBR`
+                let at = match mode {
+                    Mode::Inverse => callee.exit,
+                    _ => callee.begin,
+                };
+                Some((at, callee))
             })
             .collect(),
         blocks: Blocks::default(),
+        inverse,
         spans,
         jumps,
         landings,
@@ -323,7 +374,7 @@ fn build(
     }
     // the stack holds what the README says: DATA_WORDS words from main's
     // stack start to the end of the memory
-    if mode == Mode::Forward {
+    if mode != Mode::Backward {
         let capacity = q.img.mem.checked_sub(q.start as usize) == Some(DATA_WORDS);
         q.claims.push(capacity.to_string());
     }
@@ -364,9 +415,12 @@ pub(crate) struct Query<'r> {
     /// The indices of the `BURN`s of `burn` statements' code
     /// ([`crate::backend_machine::burns`]).
     pub(crate) burn_at: BTreeSet<u32>,
-    /// Each code by the index after its entry `SWAPBR`.
+    /// Each code by the index where a call enters it: after its entry
+    /// `SWAPBR` (in [`Mode::Inverse`], its return `SWAPBR`).
     pub(crate) callees: BTreeMap<u32, Callee>,
     pub(crate) blocks: Blocks,
+    /// In [`Mode::Inverse`], each code's inverse ([`crate::sim_inverse`]).
+    pub(crate) inverse: &'r [crate::sim_inverse::Inverse],
     /// The statement spans run as their effect.
     pub(crate) spans: &'r BTreeMap<u32, Span>,
     /// The branch pairs' paths run as their lemmas say
@@ -425,7 +479,10 @@ impl Query<'_> {
                 }
             }
         };
-        let blocks = &code.proc.blocks;
+        let blocks = match self.mode {
+            Mode::Inverse => &self.inverse[ci].proc.blocks,
+            _ => &code.proc.blocks,
+        };
         let begin = blocks
             .iter()
             .position(|b| matches!(b.head, Link::Ends(_)))
@@ -458,8 +515,9 @@ impl Query<'_> {
         (start, entry): (&Frame, &Frame),
         body: &mut Option<Frame>,
     ) -> Result<(), BackendError> {
-        let code = &self.rel.codes[ci];
-        let (p, blk) = (&code.proc, &code.proc.blocks[k]);
+        let on = (self.rel, self.inverse, self.spans);
+        let sides = crate::sim_inverse::sides(on, self.mode, ci, k);
+        let (p, blk) = (sides.proc, &sides.proc.blocks[k]);
         let tag = format!("c{ci}_b{k}");
         let words: Vec<String> = (0..blk.head.values().len())
             .map(|i| self.declare(w, format!("{tag}_x{i}"), Sort::Bv(32)))
@@ -486,40 +544,16 @@ impl Query<'_> {
         let state = st.as_ref().map(|_| (ran.parks.clone(), ran.mem.clone()));
         let goes = match &st {
             None => self.goes(w, p, &ran.calls, &ran.exit, ran.words)?,
-            Some(_) => {
-                // each body statement's code, where it has a span
-                let own: Vec<Option<(u32, u32)>> = code.stmts[k]
-                    .iter()
-                    .map(|a| a.and_then(|a| self.spans.get(&a).map(|sp| (a, sp.end))))
-                    .collect();
-                self.goes_machine(w, p, &ran, &own)?
-            }
+            // each body statement's code, where it has a span
+            Some(_) => self.goes_machine(w, p, &ran, &sides.own)?,
         };
         // the PISA-T side
-        let cuts: BTreeSet<u32> = code
-            .starts
-            .iter()
-            .enumerate()
-            .filter(|(j, _)| !matches!(p.blocks[*j].head, Link::Ends(_)))
-            .map(|(_, at)| *at)
-            .chain(code.entry.map(|_| code.exit))
-            .collect();
-        let n = blk
-            .body
-            .iter()
-            .filter(|i| matches!(i, Instr::Call { .. }))
-            .count();
-        let at = code.starts[k];
+        let (cuts, at) = (&sides.cuts, sides.start);
         let mut hook = Segment {
-            cuts: &cuts,
+            dir: sides.dir,
+            cuts,
             callees: &self.callees,
-            sites: code
-                .sites
-                .iter()
-                .copied()
-                .filter(|s| *s > at)
-                .take(n)
-                .collect(),
+            sites: sides.sites,
             calls: &cut.calls,
             homes: &self.rel.homes,
             frame: self.frame,
@@ -543,7 +577,7 @@ impl Query<'_> {
         let ends = pisa::run_hooked(
             w,
             self.img,
-            Dir::Forward,
+            sides.dir,
             vec![("true".to_string(), m)],
             &mut hook,
         )
@@ -556,7 +590,7 @@ impl Query<'_> {
             *body = ends
                 .cuts
                 .iter()
-                .find(|c| cuts.contains(&c.m.pc) && c.m.pc != code.exit)
+                .find(|c| cuts.contains(&c.m.pc) && Some(c.m.pc) != sides.end)
                 .map(|c| Frame {
                     sp: c.m.reg(stack().bits()),
                     link: c.m.reg(link().bits()),
@@ -566,7 +600,7 @@ impl Query<'_> {
         // the claims
         let runs = self.premise(w, &tag, &goes, st.as_ref().map(|_| &ran.events));
         let claims = match self.mode {
-            Mode::Forward => {
+            Mode::Forward | Mode::Inverse => {
                 self.forward(w, ci, (&ends, made), (goes, &state), (entry, body.as_ref()))?
             }
             Mode::Backward => {

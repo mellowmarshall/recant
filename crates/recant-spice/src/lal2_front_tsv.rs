@@ -204,7 +204,7 @@ pub fn table_of(entries: &[(Point, bool, Vec<Row>)], cache: &str) -> String {
     let mut s = format!(
         "# 2LAL front-end decks of issue #419: the measured record of real ngspice runs (the ASAP7 tools of scripts/spice/setup.sh), the source of its facts in the repo.\n\
          # Recorded by `recant-s2lal --front-tsv OUT.tsv CACHE.tsv` from the run cache {cache}, which is not committed (the cache keys carry the deck hash): no committed input reproduces this file, so it is not a generated file (PLAYBOOK §4).\n\
-         # To measure again: `recant-s2lal --front OUT.md CACHE.tsv` from an empty CACHE.tsv, then the command above; review the diff. Columns and units: crates/recant-spice/src/lal2_front_tsv.rs. The row select in the arm is a design choice [I].\n{}\n",
+         # To measure again: from an empty CACHE.tsv, `recant-s2lal --front OUT.md CACHE.tsv DECK` for each deck that `lal2_front_report::decks()` names, then the command above; review the diff. Columns and units: crates/recant-spice/src/lal2_front_tsv.rs. The row select in the arm is a design choice [I].\n{}\n",
         COLUMNS.join("\t")
     );
     for (p, functional, rows) in entries {

@@ -296,6 +296,13 @@ fn build(
         Some(m) => crate::store::fill(m, &inputs[inputs.len() - m.words.len()..]),
         None => Vec::new(),
     };
+    // each filled input then holds its shadow's old word, no LLVM value
+    // (a loop's relation must not state it, #403)
+    for s in &compute {
+        if let recant_syntax::ast::StmtKind::Mem { x, .. } = &s.kind {
+            w.path.lost(&x.text);
+        }
+    }
     compute.extend(w.region(0, None).map_err(|e| (e, w.retry.get()))?);
     let ret = w
         .ret

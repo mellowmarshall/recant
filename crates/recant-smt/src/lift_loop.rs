@@ -307,6 +307,10 @@ impl St<'_> {
         j: &mut usize,
     ) -> Result<(), String> {
         let ins = &self.f.blocks[b].insts[i];
+        if let crate::llvm_ir::Kind::Store { .. } = ins.kind {
+            // no history region indexed by the counter yet (#403)
+            return Err("a store at a run-time index in an in-place loop".into());
+        }
         let Some(name) = &ins.name else {
             return Ok(()); // llvm.assume: a precondition of the reading
         };

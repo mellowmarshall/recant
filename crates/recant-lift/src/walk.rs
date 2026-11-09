@@ -196,6 +196,8 @@ impl<'f> Walk<'f> {
             .ok_or_else(|| Error::Internal(format!("the store `{name}` of no array")))?;
         let at = crate::store::address(m.reached(a) + k, self.read(x, None)?.e);
         let h = self.var_for(name, Role::History);
+        // `h` then holds the overwritten word, no LLVM value
+        self.path.lost(&h);
         Ok(crate::store::exchanges(&h, at, self.read(v, None)?.e))
     }
 
@@ -313,7 +315,7 @@ impl<'f> Walk<'f> {
                 if let Op::Store(a, k, x, v) = &inst.op {
                     if self.iterations.contains_key(&blk.label) {
                         // an unrolled loop's copy: no certificate covers
-                        // it yet (`crate::store`, #403)
+                        // it yet (`crate::store`, #51)
                         return Err(crate::store::in_loop(&self.f.name, inst.line));
                     }
                     let n = out.len();

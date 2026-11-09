@@ -112,7 +112,7 @@ fn refused(ir: &str, want: &str) {
 /// past the array (`i & 8`), a step that is not the store's width, an
 /// array stored at a run-time index and read at a constant one, a store
 /// into a constant global, and a store in a loop, with or without a
-/// trip-count bound (no certificate covers it yet, #403).
+/// trip-count bound (no certificate covers it yet, #51).
 #[test]
 fn near_misses_of_the_store_rules_are_refused() {
     refused(&put_ir(8), "that the lifter bounds at 8");

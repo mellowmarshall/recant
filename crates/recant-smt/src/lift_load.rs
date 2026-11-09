@@ -7,11 +7,13 @@
 //! **The memory.** The lifted program's data memory is the LLVM data
 //! memory [`crate::llvm_mem::DATA`]: the R-MIR run starts with the words
 //! the caller and the loader left (`crate::lift_mem` proves the wrapper
-//! puts them there), and no statement of the checked program writes it:
-//! every statement of the compute half is matched to a rule, no rule's
-//! statement is an `EXCH`, and the uncompute half is the compute half
-//! inverted (an MXOR's inverse is itself). So every MXOR reads the memory
-//! the LLVM load reads.
+//! puts them there), and no statement of the checked program writes it
+//! outside the shadows of written arrays: every statement of the compute
+//! half is matched to a rule, the only `EXCH`s are the fill and the stores
+//! of `crate::lift_store` (each inside a shadow, by its bound lemma), and
+//! the uncompute half is the compute half inverted. So every MXOR of an
+//! array that no store writes reads the memory the LLVM load reads; a
+//! load of a written array has `crate::lift_store`'s value lemma.
 //!
 //! **The value lemma.** From the index word `x0` (below `2^from`, the
 //! zero extension of the index bits unless poison), the R-MIR word
@@ -41,14 +43,35 @@ use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
 use std::collections::HashMap;
 
 /// The value and bound lemmas of run-time load `i` of `f`.
+/// A load of a written array reads the function's own memory: its value
+/// lemma is `crate::lift_store`'s.
 pub fn lemmas(f: &Func, i: &Ins) -> Result<Vec<Certificate>, String> {
-    Ok(vec![value(i)?, bound(f, i)?])
+    let written = match &i.kind {
+        Kind::Load { array, .. } => f
+            .memory
+            .as_ref()
+            .is_some_and(|m| m.arrays[*array].shadow.is_some()),
+        _ => false,
+    };
+    let value = match written {
+        true => crate::lift_store::load_lemma(f, i)?,
+        false => value(i)?,
+    };
+    Ok(vec![value, bound(f, i)?])
 }
 
-/// The load's base, length, index and index width.
+/// The access's base, length, index and index width (a run-time load's,
+/// or a run-time store's for its bound, `crate::lift_store`).
 fn parts(i: &Ins) -> Result<(u32, u32, &Arg, u32), String> {
     match &i.kind {
         Kind::Load {
+            base,
+            len,
+            idx,
+            from,
+            ..
+        }
+        | Kind::Store {
             base,
             len,
             idx,
@@ -108,9 +131,14 @@ fn value(i: &Ins) -> Result<Certificate, String> {
     })
 }
 
-/// The bound lemma (the module documentation).
-fn bound(f: &Func, i: &Ins) -> Result<Certificate, String> {
+/// The bound lemma (the module documentation), of a run-time load or
+/// store.
+pub(crate) fn bound(f: &Func, i: &Ins) -> Result<Certificate, String> {
     let (_, len, idx, from) = parts(i)?;
+    let access = match i.kind {
+        Kind::Store { .. } => "store",
+        _ => "load",
+    };
     let mut s = Script::new();
     s.declare(crate::llvm_mem::DATA, Sort::Mem);
     let def = match idx {
@@ -141,7 +169,7 @@ fn bound(f: &Func, i: &Ins) -> Result<Certificate, String> {
         _ => return Err("a load at a poison or undef index".into()),
     };
     s.comment(&format!(
-        "recant-smt lift-rule lemma: load bound below {len} on {what}\nclaim: the index of the run-time load, unless poison, is below its array's length"
+        "recant-smt lift-rule lemma: {access} bound below {len} on {what}\nclaim: the index of the run-time {access}, unless poison, is below its array's length"
     ));
     let premises = s.clone();
     let inside = app(
@@ -151,7 +179,7 @@ fn bound(f: &Func, i: &Ins) -> Result<Certificate, String> {
     s.assert_named("bound_fails", &not(&app("=>", &[&not(&v.poison), &inside])));
     Ok(Certificate {
         claim: Claim::LiftRule,
-        name: "lift-rule load bound".into(),
+        name: format!("lift-rule {access} bound"),
         query: two_checks(&premises, &s),
         inputs: vec![v.bits],
         lemmas: Vec::new(),

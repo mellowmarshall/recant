@@ -104,7 +104,7 @@ fn shape(i: &Ins) -> Result<Shape, String> {
         Kind::Load { idx, from, .. } => ("load".into(), vec![(idx.clone(), *from)], *from),
         Kind::Store { .. } => {
             return Err(
-                "a store at a run-time index has no rule (no store template yet, #387)".into(),
+                "a store at a run-time index has no rule of the table (its template is `crate::lift_store`'s)".into(),
             );
         }
     })
@@ -146,7 +146,9 @@ pub fn matched_in(
             _ => return Err(format!("`{name}`: a load rule for no run-time load")),
         },
         Form::Store => {
-            return Err(format!("`{name}`: no store template yet (#387)"));
+            return Err(format!(
+                "`{name}`: a store's template is `crate::lift_store`'s"
+            ));
         }
     };
     Ok(Matched {

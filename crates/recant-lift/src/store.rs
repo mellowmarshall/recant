@@ -40,12 +40,17 @@
 //! by the loop's counter. An unrolled loop would lift (a fresh history
 //! word per iteration), but the lifted program keeps the unrolled loop's
 //! R-MIR loop, which the whole-run `lift` certificate does not encode, and
-//! the structural check and `lift-sim` take no store yet: so no
-//! certificate covers it (#403).
+//! `lift-sim` takes no store yet: so only the structural check could
+//! cover it, which no test has shown yet (#51). A loop with no store in a
+//! function that stores elsewhere lifts: the fill and each store mark
+//! their variable as holding no LLVM value, so a loop's relation never
+//! states one there (`crate::relation`, #403).
 //!
 //! The certificates read the stores apart (recant-smt `llvm_store`): the
 //! whole-run `lift` certificate proves the program, its shadow and
-//! history words included; `lift-mem` checks the layout with the shadows.
+//! history words included; the structural check matches the fill, each
+//! store and the copies to their templates (recant-smt `lift_store`, #403);
+//! `lift-mem` checks the layout with the shadows.
 
 use crate::error::Error;
 use crate::memory::{Array, Memory};
@@ -60,7 +65,7 @@ pub(crate) fn in_loop(func: &str, line: usize) -> Error {
     Error::Unsupported {
         func: func.to_string(),
         line,
-        construct: "a store at a run-time index in a loop (no certificate covers it yet, #403)"
+        construct: "a store at a run-time index in a loop (no certificate covers it yet, #51)"
             .into(),
     }
 }

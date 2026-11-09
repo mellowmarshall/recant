@@ -43,13 +43,20 @@
 //! (core's inverse theorem, whatever `C` writes) gives back the inputs and
 //! every ancilla 0.
 //!
+//! **Stores at a run-time index** (#403, `crate::lift_store`): `C` starts
+//! with the fill of each written array's shadow, each store is the
+//! template `h ^= v; h <=> m[base + x]` into a fresh history word, and a
+//! written array's result words are copied from its shadow. The memory
+//! relation (`crate::lift_store`) gives each load of a written array its
+//! word; `inv(C)` gives the memory back by the same inverse theorem.
+//!
 //! **Trusted beyond these files.** The lowering to R-MIR: the module must
 //! equal `recant_mir::lower` of the program (the `lower` certificates
 //! prove the lowering against core.bend).
 
 use crate::cert::{Certificate, Claim};
 use crate::lift_cfg::{defined, inv, ipdoms};
-use crate::lift_struct_path::{Loc, Path, St, xor};
+use crate::lift_struct_path::{Loc, Path, St};
 use crate::llvm_ir::Func;
 use crate::llvm_unroll::label;
 use recant_lift::ops;
@@ -135,7 +142,8 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
         stopped: false,
     };
     let body = &bare(&main.body);
-    let mut at = 0;
+    // a written array's shadow filled first (`crate::lift_store`)
+    let mut at = crate::lift_store::fill(f, &vars, &mut p, body)?;
     let ret = st
         .region(&mut p, 0, None, body, &mut at)?
         .ok_or("no return")?;
@@ -148,17 +156,14 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
     match l.contract {
         Contract::Copy => {
             let want: Vec<usize> = (n..n + k).collect();
-            if l.outputs != want || ret.len() != k {
+            if l.outputs != want {
                 return Err(format!(
                     "the outputs {:?} are not variables {want:?}",
                     l.outputs
                 ));
             }
-            let copies: Vec<Stmt> = outs
-                .iter()
-                .zip(&ret)
-                .map(|(o, r)| xor(o, r.clone()))
-                .collect();
+            // a written array's result words from its shadow
+            let copies = crate::lift_store::copies(f, outs, &ret)?;
             if body.get(at..at + k) != Some(&copies[..]) {
                 return Err("the copies of the result words into the outputs are not there".into());
             }
@@ -171,6 +176,9 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
                     return Err(format!("the compute half reads or writes `{out}`"));
                 }
             }
+        }
+        Contract::Consume if f.memory.as_ref().is_some_and(|m| m.written()) => {
+            return Err("a written array under the consuming contract".into());
         }
         Contract::Consume => crate::lift_struct_consume::check(f, l, &vars, (&body[at..], &ret))?,
     }
@@ -247,12 +255,6 @@ fn mentions(body: &[Stmt], x: &str, reads: &dyn Fn(&Expr) -> bool) -> bool {
 /// (premises `true`, claim `true`), so it is proved exactly when each of
 /// its rule lemmas is.
 pub fn certificate(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, String> {
-    if f.memory.as_ref().is_some_and(|m| m.written()) {
-        // no store template, and no history lemma, yet (#387)
-        return Err(format!(
-            "{name}: a store at a run-time index: no store template yet (#387)"
-        ));
-    }
     let found = check(f, l).map_err(|e| format!("{name}: {e}"))?;
     Ok(Certificate {
         claim: Claim::LiftStruct,

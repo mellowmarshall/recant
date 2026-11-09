@@ -5,8 +5,9 @@
 //! `tests/stores.rs`), each certified by the whole-program `lift`
 //! certificate (stores read as SMT `store`, every index bound proven by
 //! its `oob` claim) and by `lift-mem` (the shadows in the layout). The
-//! structural check and `lift-sim` refuse a run-time store by name: they
-//! have no store template and no memory relation at a cut yet. The near
+//! structural check takes each store as its template (`stores_struct`);
+//! `lift-sim` refuses a run-time store by name: it has no memory relation
+//! at a cut yet. The near
 //! misses: each store rule refused by name; a store past its array whose
 //! effect no result shows, refuted by `oob` alone; and lifted programs
 //! changed (a store one word off, an exchange made an MXOR, the shadow
@@ -23,10 +24,10 @@ use recant_smt::llvm_ir::{self, Func, Kind};
 use recant_smt::{lift_mem, lift_struct, sim_lift};
 use recant_syntax::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
 
-const KERNEL: &str = "arrays::huffman::count_lengths";
+pub(crate) const KERNEL: &str = "arrays::huffman::count_lengths";
 
 /// The checker's reading and the lifted program of `path` in `text`.
-fn both_in(text: &str, path: &str) -> (Func, Lifted) {
+pub(crate) fn both_in(text: &str, path: &str) -> (Func, Lifted) {
     let sym = llvm_ir::defines(text)
         .into_iter()
         .find(|s| s == path || demangled(s) == path)
@@ -48,6 +49,19 @@ fn stores(f: &Func) -> usize {
         .count()
 }
 
+/// The structural check of `l`: its store, history and store bound
+/// lemmas, and the value lemmas of loads of a written array, by count.
+pub(crate) fn structural(f: &Func, l: &Lifted, what: &str) -> [usize; 4] {
+    let found = lift_struct::check(f, l).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let named = |n: &str| found.lemmas.iter().filter(|c| c.name == n).count();
+    [
+        named("lift-rule store"),
+        named("lift-rule store history"),
+        named("lift-rule store bound"),
+        named("lift-rule load of a written array"),
+    ]
+}
+
 /// The checker reads the kernel and the store forms: each written array's
 /// words are parameters and results, its shadow after the arrays; the
 /// structural check and `lift-sim` refuse a run-time store by name, and
@@ -62,8 +76,7 @@ fn the_checker_reads_run_time_stores() {
     );
     assert_eq!(f.rets, [16; 16]);
     assert_eq!(f.params.len(), 32);
-    let e = lift_struct::certificate(&f, &l, KERNEL).expect_err("refused");
-    assert!(e.to_string().contains("no store template yet"), "{e}");
+    assert_eq!(structural(&f, &l, KERNEL), [1, 1, 1, 1]);
     let e = sim_lift::lift(&f, &l, KERNEL).expect_err("refused");
     assert!(e.to_string().contains("a store at a run-time index"), "{e}");
     let mut moved = l.clone();
@@ -79,6 +92,9 @@ fn the_checker_reads_run_time_stores() {
         let f = llvm_ir::read(&ir, "f").unwrap_or_else(|e| panic!("{e}"));
         let m = f.memory.as_ref().expect("arrays");
         assert_eq!((stores(&f), m.msize, m.arrays[0].shadow), (n, 24, Some(16)));
+        let (_, l) = both_in(&ir, "f");
+        let loads = usize::from(n == 3);
+        assert_eq!(structural(&f, &l, "form"), [1, 1, 1, loads], "{ir}");
         let names: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names[..3], ["i", "v", "t@0"]);
         assert_eq!(f.rets.len(), 8);
@@ -150,7 +166,7 @@ fn store_kernels_are_certified() {
 
 /// `l` with each statement of its `main`s (scalar and wrapped) changed by
 /// `change`: a lifter that wrote them so.
-fn edited(l: &Lifted, change: impl Fn(&mut Vec<Stmt>)) -> Lifted {
+pub(crate) fn edited(l: &Lifted, change: impl Fn(&mut Vec<Stmt>)) -> Lifted {
     let mut l = l.clone();
     for proc in l.program.procs.iter_mut().filter(|p| p.name.text == "main") {
         change(&mut proc.body);
@@ -174,7 +190,7 @@ fn refuted(c: &Certificate, what: &str) {
 }
 
 /// Is `s` a memory statement `op` at a run-time address (not a literal)?
-fn at_run_time(s: &Stmt, op: MemOp) -> bool {
+pub(crate) fn at_run_time(s: &Stmt, op: MemOp) -> bool {
     matches!(&s.kind, StmtKind::Mem { op: o, e, .. } if *o == op && !matches!(e.kind, ExprKind::Lit(_)))
 }
 

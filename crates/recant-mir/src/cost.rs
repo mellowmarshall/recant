@@ -137,13 +137,19 @@
 //!
 //! Then the activation at depth `j` sees `k0 + j·d + o` at its guard, and
 //! an odd step meets `L` within 2^32 activations; the activation that
-//! meets it makes no self call. So a run is one chain of at most
-//! `2^32 / gcd(d, 2^32)` = 2^32 activations, and its worst case is that
-//! many times one activation's (its self call counted as one `control`).
-//! Its blame (`crate::cost::blame`) is the same: each statement's figure
-//! is its events in one activation times the activations, so a path's
-//! figures add up to the worst case along it, and a budget is refused
-//! exactly when the worst case is over it.
+//! meets it makes no self call. So a run is one chain of at most `A =
+//! 2^32 / gcd(d, 2^32)` = 2^32 activations, all but the last through a
+//! self call, and its worst case is `(A − 1) · T + H` (#424): `T` the
+//! most events of one activation that passes a self call (counted as one
+//! `control`), `H` the most of any one activation ([`worst_dir`] has the
+//! argument). So a base case that runs once counts once: `base_heavy`
+//! (crates/recant-cli/tests/cost/base_heavy.rc) is `2 · (2^32 − 1) + 4`
+//! updates, not `4 · 2^32`. A tree (two self calls in one activation)
+//! has no bound below 2^64: from `k = 2^32 − 1` it nests 2^32 levels,
+//! 2^(2^32) − 1 activations. Its blame (`crate::cost::blame`) follows the
+//! same run: each statement's figure is its events times its passes in
+//! it, so the figures on its paths add up to the worst case, and a budget
+//! is refused exactly when the worst case is over it.
 //! The rule holds for every start store, and in each direction alone:
 //! `fib` (spec/lang/examples/fibonacci.rc) is bounded forward (`n` one
 //! less at each self call, past `n == 0`), but its backward run's guard
@@ -526,8 +532,27 @@ pub fn worst_self<const N: usize>(
 
 /// [`worst_self`] for runs in direction `dir` alone (a count of
 /// `u64::MAX` is a sum that saturated: [`Unbounded::Overflow`]). With self
-/// calls, the recursion rule's chain of activations, each at most one
-/// activation's worst case and each making at most one self call.
+/// calls, the recursion rule's chain of at most `A` activations, each
+/// making at most one self call: `(A − 1) · T + H` for each class, `T`
+/// the most events of one activation's run that passes a self call (the
+/// plan's longest path through a block that holds one, the callee left
+/// out: [`Plan::worst_through`]) and `H` the most of any run of one
+/// activation (the longest path).
+///
+/// It bounds every run in direction `dir`. A run of `k` activations
+/// (`1 ≤ k ≤ A`, the chain's bound) is one chain, activation `j + 1`
+/// called by activation `j`'s self call, so it makes `k − 1` self calls,
+/// one in each activation but the last. Each activation but the last
+/// takes a path through its self call (to it, and back from it to its end
+/// or to where the run stops), at most `T` events of its own; the last
+/// makes no self call and takes any path or a prefix of one, at most `H`.
+/// So the run takes at most `(k − 1) · T + H ≤ (A − 1) · T + H` (as `T ≥
+/// 0`). A run that stops takes a prefix of this: the activations above
+/// the one that stops stay inside their self calls. A self call inside a
+/// loop is no exception: a run of the loop that holds it passes the
+/// loop's node, whose weight bounds its whole run. Every activation's
+/// path is one of `H`'s, so `T ≤ H` and the form is at most the old `A ·
+/// H` (#424: a base case that runs once is no longer counted `A` times).
 pub fn worst_dir<const N: usize>(
     p: &Proc,
     me: Option<(usize, Dir)>,
@@ -542,9 +567,7 @@ pub fn worst_dir<const N: usize>(
     let plan = Plan::new(p, dir, writes)?;
     let mut w = plan.worst(own);
     if let (Some(c), Some((i, _))) = (chain, me) {
-        let calls: Vec<[u64; 1]> = (0..p.blocks.len())
-            .map(|b| [recur::self_calls(p, i).iter().filter(|s| s.0 == b).count() as u64])
-            .collect();
+        let calls = recur::calls_by_block(p, i);
         // two self calls in one activation make a tree, not a chain
         if plan.worst(&calls)[0] > 1 {
             return Err(Unbounded::SelfCall {
@@ -554,7 +577,10 @@ pub fn worst_dir<const N: usize>(
                 other: false,
             });
         }
-        w = w.map(|x| x.saturating_mul(c.activations));
+        let marks: Vec<bool> = calls.iter().map(|n| n[0] > 0).collect();
+        let t = plan.worst_through(own, &marks);
+        let calling = c.activations.saturating_sub(1);
+        w = std::array::from_fn(|k| t[k].saturating_mul(calling).saturating_add(w[k]));
     }
     match w.contains(&u64::MAX) {
         true => Err(Unbounded::Overflow {

@@ -1,0 +1,143 @@
+//! The recursion rule's tighter form (#424; `recant_mir::cost::worst_dir`):
+//! `(A − 1) · T + H` for a chain of at most `A` activations, `T` the
+//! heaviest activation through a self call and `H` the heaviest of all,
+//! on the #417 re-check's programs (crates/recant-cli/tests/cost/
+//! base_heavy.rc, arm_heavy.rc). Runs meet the form exactly, a run
+//! refutes the near miss `A · T`, budgets at the worst case pass and one
+//! below are refused, the figures add up to the worst case, and the
+//! PISA-T worst case (`recant_backend::worst`) has the same form.
+
+use crate::cost::root;
+use crate::cost_loops::fixture;
+use crate::cost_recur::run;
+use recant_backend::worst;
+use recant_backend::{Target, compile_mem};
+use recant_cli::energy_budget::{check, parse as budgets};
+use recant_cli::energy_programs::Costed;
+use recant_core_model::uop::Class;
+use recant_mir::cost::{statements, worst_in};
+use recant_mir::ir::Dir;
+use recant_mir::wf;
+
+/// The chain's bound: 2^32 activations.
+const A: u64 = 1 << 32;
+
+/// base_heavy: `T` is two updates (k -= 1, k += 1), `H` the base case's
+/// four, so `r` is `2 · (2^32 − 1) + 4` updates each way (the old form
+/// took `4 · 2^32`). A run from k = j makes j + 1 activations and takes
+/// `2 · j + 4` updates, the form with `A = j + 1` exactly, either way;
+/// that is more than `(j + 1) · T`, so the near miss `A · T` is refuted.
+#[test]
+fn a_base_case_counts_once() {
+    let c = fixture("base_heavy");
+    let want = 2 * (A - 1) + 4;
+    for dir in [Dir::Forward, Dir::Backward] {
+        let r = worst_in(&c.module, &c.costs, Some(0), dir).expect("bounded");
+        assert_eq!(r.0[0], want, "{dir:?}: {r:?}");
+    }
+    let r = c.costs.procs[0].clone().expect("bounded");
+    assert_eq!(r.0[0], want, "{r:?}");
+    assert!(r.0[0] < 4 * A, "below the old form");
+    for j in [0u32, 3, 9] {
+        let dirs = [(Dir::Forward, [j, 0]), (Dir::Backward, [j, 4])];
+        for (dir, start) in dirs {
+            let (n, e, done) = run(&c, dir, &start, j + 3);
+            assert!(done && n == j as usize + 1, "{j} {dir:?}: {n}");
+            let j = u64::from(j);
+            assert_eq!(e.0[0], 2 * j + 4, "{j} {dir:?}: {e:?}");
+            assert!(e.0[0] > 2 * (j + 1), "{j} {dir:?}: A · T holds");
+        }
+    }
+}
+
+/// arm_heavy: `T` is two updates, `H` the arm of seven, so `r` is `2 ·
+/// (2^32 − 1) + 7` (the old form took `7 · 2^32`). Runs take less: `b`
+/// is never written, so a chain of two or more activations has b = 0 in
+/// each and ends at the base case (no update): from k = j, 2 · j; with
+/// b != 0, one activation of seven. The true worst case, `2 · (2^32 −
+/// 1)`, is 7 less; a path alone does not see that every activation takes
+/// the same arm.
+#[test]
+fn a_heavy_arm_counts_once() {
+    let c = fixture("arm_heavy");
+    let want = 2 * (A - 1) + 7;
+    for dir in [Dir::Forward, Dir::Backward] {
+        let r = worst_in(&c.module, &c.costs, Some(0), dir).expect("bounded");
+        assert_eq!(r.0[0], want, "{dir:?}: {r:?}");
+    }
+    for j in [1u32, 3, 9] {
+        let (n, e, done) = run(&c, Dir::Forward, &[j, 0, 0], j + 3);
+        assert!(done && n == j as usize + 1, "{j}: {n}");
+        assert_eq!(e.0[0], 2 * u64::from(j), "{j}: {e:?}");
+        let (n, e, done) = run(&c, Dir::Forward, &[j, 0, 1], j + 3);
+        assert!(done && n == 1 && e.0[0] == 7, "{j}: {n} {e:?}");
+    }
+}
+
+/// A budget on `r` and on `main` of both programs, at the worst case and
+/// one below it, in `data` and `control`: refused exactly below it. Every
+/// update of `r` is on the worst run's two paths, so the `data` figures
+/// of its statements add up to its worst case.
+#[test]
+fn a_budget_at_the_tighter_worst_case_holds() {
+    for name in ["base_heavy", "arm_heavy"] {
+        let c = fixture(name);
+        for (p, proc) in [(Some(0), "r"), (None, "main")] {
+            let w = c.costs.of(p).clone().expect("bounded");
+            for (k, class) in [(0, "data"), (5, "control")] {
+                for (limit, over) in [(w.0[k], false), (w.0[k] - 1, true)] {
+                    let text = format!("{id} {proc} {class}<={limit}\n", id = c.id);
+                    let b = budgets(&text, "b").expect("a budget");
+                    let notes = check(&c, &b).expect("checked");
+                    let got = notes.len();
+                    assert_eq!(got, usize::from(over), "{name} {proc} {class}<={limit}");
+                }
+            }
+        }
+        let figures = statements(&c.module, &c.costs, Some(0));
+        let data = figures
+            .iter()
+            .map(|(_, e)| e.clone().expect("bounded").0[0])
+            .sum::<u64>();
+        assert_eq!(Some(data), c.costs.procs[0].as_ref().ok().map(|e| e.0[0]));
+    }
+}
+
+/// base_heavy with a base case of `n` updates.
+fn base_case(n: usize) -> Costed {
+    let id = "crates/recant-cli/tests/cost/base_heavy.rc";
+    let src = std::fs::read_to_string(root().join(id)).expect("readable");
+    let four = "    a += 1;\n".repeat(3) + "    a += 1\n";
+    let more = "    a += 1;\n".repeat(n - 1) + "    a += 1\n";
+    assert!(src.contains(&four), "{id}");
+    let p = recant_syntax::parse(&src.replace(&four, &more)).expect("parses");
+    let m = recant_mir::lower::lower(&p).expect("lowers");
+    Costed::new(format!("{id} ({n} updates)"), m, None)
+}
+
+/// The PISA-T worst case has the same form. At PISA-T the self call's
+/// path has 12 adder instructions (the core's `Class::Add`), so base
+/// cases of 20 and 24 updates are the heaviest paths (28 and 32 adds:
+/// the procedure's own code adds 8); they run once, so the two worst
+/// cases differ by 4 adds once, not 4 · 2^32.
+#[test]
+fn the_pisa_worst_case_counts_a_base_case_once() {
+    let weigh = |i| [u64::from(Class::of(i) == Class::Add)];
+    let adds = |n: usize| {
+        let c = base_case(n);
+        let checked = wf::check(&c.module).expect("well formed");
+        let p = compile_mem(&checked, 0).expect("compiles");
+        let all = worst::targets(&p, &c.module, &weigh);
+        let r = all
+            .iter()
+            .find(|(t, _)| *t == Target::Proc(0, Dir::Forward));
+        let r = r.and_then(|r| r.1.clone().ok()).expect("bounded")[0];
+        // and the R-MIR worst case: 2 · (2^32 − 1) + n updates
+        let w = c.costs.procs[0].clone().expect("bounded");
+        assert_eq!(w.0[0], 2 * (A - 1) + n as u64, "{n}");
+        r
+    };
+    let (twenty, more) = (adds(20), adds(24));
+    assert_eq!(more - twenty, 4, "{twenty} {more}");
+    assert_eq!(twenty, 12 * (A - 1) + 28, "{twenty}");
+}

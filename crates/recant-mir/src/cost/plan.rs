@@ -108,25 +108,73 @@ impl Plan {
     /// The steps of a run with the most events of class `k`, in run
     /// order: blocks, and loops whole.
     pub fn heaviest<const N: usize>(&self, own: &[[u64; N]], k: usize) -> Vec<Step> {
+        self.path(own, k, None).1
+    }
+
+    /// The worst case for each class of the runs that pass a block of
+    /// `marks` (a loop passes each of its blocks): the longest such path
+    /// (0: no run passes one).
+    pub fn worst_through<const N: usize>(&self, own: &[[u64; N]], marks: &[bool]) -> [u64; N] {
+        std::array::from_fn(|k| self.path(own, k, Some(marks)).0)
+    }
+
+    /// [`Plan::heaviest`] of the runs that pass a block of `marks`.
+    pub fn heaviest_through<const N: usize>(
+        &self,
+        own: &[[u64; N]],
+        k: usize,
+        marks: &[bool],
+    ) -> Vec<Step> {
+        self.path(own, k, Some(marks)).1
+    }
+
+    /// The run with the most events of class `k`, of all runs or (with
+    /// `marks`) of those that pass a block of `marks`: its events and its
+    /// steps in run order (none: no such run).
+    fn path<const N: usize>(
+        &self,
+        own: &[[u64; N]],
+        k: usize,
+        marks: Option<&[bool]>,
+    ) -> (u64, Vec<Step>) {
         let Some(l) = &self.top else {
-            return Vec::new();
+            return (0, Vec::new());
         };
+        let marked: Vec<bool> = l
+            .nodes
+            .iter()
+            .map(|n| marks.is_some_and(|m| blocks(n).iter().any(|b| m[*b])))
+            .collect();
         let w = l.weights(own);
-        let (into, from) = l.longest(&w, k);
+        let (into, from) = l.layered(&w, k, &marked);
+        // a state ends a run that passes a marked node when its layer is
+        // 1 or its node is marked
         let last = (0..into.len())
-            .filter(|v| into[*v].is_some())
-            .max_by_key(|v| into[*v]);
-        let mut path: Vec<usize> = std::iter::successors(last, |v| from[*v]).collect();
+            .filter(|s| into[*s].is_some())
+            .filter(|s| marks.is_none() || s % 2 == 1 || marked[s / 2])
+            .max_by_key(|s| into[*s]);
+        let events = last.and_then(|s| into[s]).unwrap_or(0);
+        let mut path: Vec<usize> = std::iter::successors(last, |s| from[*s]).collect();
         path.reverse();
-        path.into_iter()
-            .map(|v| match &l.nodes[v] {
+        let steps = path
+            .into_iter()
+            .map(|s| match &l.nodes[s / 2] {
                 Node::Block(b) => Step::Block(*b),
                 Node::Loop(lp) => Step::Loop {
                     site: lp.site,
-                    events: w[v][k],
+                    events: w[s / 2][k],
                 },
             })
-            .collect()
+            .collect();
+        (events, steps)
+    }
+}
+
+/// The blocks of node `n`.
+fn blocks(n: &Node) -> &[usize] {
+    match n {
+        Node::Block(b) => std::slice::from_ref(b),
+        Node::Loop(l) => &l.blocks,
     }
 }
 
@@ -150,19 +198,41 @@ impl Level {
         w: &[[u64; N]],
         k: usize,
     ) -> (Vec<Option<u64>>, Vec<Option<usize>>) {
-        let n = self.nodes.len();
+        let (into, from) = self.layered(w, k, &vec![false; self.nodes.len()]);
+        let from = from.into_iter().map(|f| f.map(|s| s / 2));
+        (
+            into.into_iter().step_by(2).collect(),
+            from.step_by(2).collect(),
+        )
+    }
+
+    /// [`Level::longest`] over the states `2 v + s` of each node `v`: `s`
+    /// is 1 when the path passes a node of `marked` before `v`. So a path
+    /// through a marked node ends at a state of layer 1, or of a marked
+    /// node; with no node marked, layer 1 is never reached.
+    fn layered<const N: usize>(
+        &self,
+        w: &[[u64; N]],
+        k: usize,
+        marked: &[bool],
+    ) -> (Vec<Option<u64>>, Vec<Option<usize>>) {
+        let n = 2 * self.nodes.len();
         let mut into: Vec<Option<u64>> = vec![None; n];
         let mut from: Vec<Option<usize>> = vec![None; n];
         let mut reach: Vec<Option<u64>> = vec![None; n];
-        reach[self.entry] = Some(0);
+        reach[2 * self.entry] = Some(0);
         for &v in &self.order {
-            let Some(at) = reach[v] else { continue };
-            let o = at.saturating_add(w[v][k]);
-            into[v] = Some(o);
-            for &s in &self.succ[v] {
-                if reach[s].is_none_or(|x| o > x) {
-                    reach[s] = Some(o);
-                    from[s] = Some(v);
+            for s in [2 * v, 2 * v + 1] {
+                let Some(at) = reach[s] else { continue };
+                let o = at.saturating_add(w[v][k]);
+                into[s] = Some(o);
+                let layer = (s % 2) | usize::from(marked[v]);
+                for &u in &self.succ[v] {
+                    let t = 2 * u + layer;
+                    if reach[t].is_none_or(|x| o > x) {
+                        reach[t] = Some(o);
+                        from[t] = Some(s);
+                    }
                 }
             }
         }

@@ -16,7 +16,8 @@
 //! most its proven bound (the same loop rules, on the same blocks), and a
 //! loop with no proven bound or a cycle of calls is [`Unbounded`] (but a
 //! target's calls of itself, which the recursion rule bounds: #417, its
-//! chain of activations, each its code once). [`main_in`] gives `main`'s
+//! chain of `A` activations, each its code once, `A − 1` of them through
+//! a self call: `recant_mir::cost::worst_dir`, #424). [`main_in`] gives `main`'s
 //! worst case in one direction alone. A
 //! pass of a block retires a subset of its code (a branch skips the
 //! landing it does not take), so the count is an upper bound, and equal

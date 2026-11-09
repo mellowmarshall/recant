@@ -4,7 +4,7 @@
 //! on the #417 re-check's programs (crates/recant-cli/tests/cost/
 //! base_heavy.rc, arm_heavy.rc) and one whose directions differ
 //! (rec_back_heavy.rc), and the review's blame programs (loop_rec.rc,
-//! tail_after.rc). Runs meet the form exactly, a run
+//! loop_rec_round.rc, tail_after.rc). Runs meet the form exactly, a run
 //! refutes the near miss `A · T`, budgets at the worst case pass and one
 //! below are refused, the figures on the worst run add up to the worst
 //! case, and the
@@ -180,6 +180,26 @@ fn a_loop_s_statements_count_their_passes() {
         assert!(done && n == j as usize + 1, "{j}: {n}");
         assert_eq!(e.0[0], 13 * u64::from(j), "{j}: {e:?}");
     }
+}
+
+/// loop_rec_round: loop_rec with an update in the loop's return part,
+/// which runs on the four rounds and not on the last pass. So the do
+/// part's updates count 5 · 2^32, the loop part's 4 · 2^32, and the data
+/// figures add up to the worst case, 17 · 2^32. A run from k = j takes
+/// 17 · j updates.
+#[test]
+fn a_loop_s_last_pass_counts_once() {
+    let c = fixture("loop_rec_round");
+    let w = c.costs.procs[0].clone().expect("bounded");
+    assert_eq!(w.0[0], 17 * A, "{w:?}");
+    let (lines, sum) = data_by_line(&c);
+    for (line, n) in [("line 18", 5 * A), ("line 19", 5 * A), ("line 21", 4 * A)] {
+        let at = lines.iter().find(|x| x.0 == line).map(|x| x.1);
+        assert_eq!(at, Some(n), "{line}: {lines:?}");
+    }
+    assert_eq!(sum, w.0[0], "{lines:?}");
+    let (_, e, done) = run(&c, Dir::Forward, &[3, 0, 0], 8);
+    assert!(done && e.0[0] == 51, "{e:?}");
 }
 
 /// tail_after (#424 review): the self call's path (five updates) is the

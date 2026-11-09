@@ -487,15 +487,14 @@ impl<'a> Reader<'a> {
     fn store_at(&mut self, v: &str, at: (usize, u32, u32, Arg, u32)) -> Result<bool, String> {
         let (a, off, step, idx, from) = at;
         if self.arrays[a].3.is_some() {
-            return Err(format!(
-                "a store into constant global {}",
-                self.arrays[a].0
-            ));
+            return Err(format!("a store into constant global {}", self.arrays[a].0));
         }
         let (ty, v) = v.trim().split_once(' ').ok_or("store operand")?;
         let w = self.access((a, off), ty)?;
         if w != step * 8 {
-            return Err(format!("a run-time store of `{ty}` in steps of {step} bytes"));
+            return Err(format!(
+                "a run-time store of `{ty}` in steps of {step} bytes"
+            ));
         }
         self.indexed.push(a);
         if !self.written.contains(&a) {

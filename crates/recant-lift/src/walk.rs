@@ -189,9 +189,11 @@ impl<'f> Walk<'f> {
         (x, v): (&Operand, &Operand),
         name: &str,
     ) -> Result<Vec<Stmt>, Error> {
-        let m = self.f.memory.as_ref().ok_or_else(|| {
-            Error::Internal(format!("the store `{name}` of no array"))
-        })?;
+        let m = self
+            .f
+            .memory
+            .as_ref()
+            .ok_or_else(|| Error::Internal(format!("the store `{name}` of no array")))?;
         let at = crate::store::address(m.reached(a) + k, self.read(x, None)?.e);
         let h = self.var_for(name, Role::History);
         Ok(crate::store::exchanges(&h, at, self.read(v, None)?.e))

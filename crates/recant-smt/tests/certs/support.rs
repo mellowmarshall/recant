@@ -5,14 +5,14 @@
 
 #[path = "../../../recant-lift/tests/support/ir.rs"]
 pub mod ir;
+#[path = "../../../recant-lift/tests/support/stores_ir.rs"]
+pub mod stores_ir;
 #[path = "../../../recant-lift/tests/support/suite.rs"]
 pub mod suite;
 #[path = "../../../recant-lift/tests/support/suite_vectors.rs"]
 pub mod suite_vectors;
 #[path = "../../../recant-lift/tests/support/tables_ir.rs"]
 pub mod tables_ir;
-#[path = "../../../recant-lift/tests/support/stores_ir.rs"]
-pub mod stores_ir;
 
 use recant_lift::Lifted;
 use recant_mir::ir::Module;
@@ -221,7 +221,8 @@ pub const LONG: &[(&str, Claim, &str)] = &[
         "suite suite::checksum::crc32c_word",
         Claim::BackendSim,
         "eight unrolled CRC rounds by bits: about 41 s",
-    ),    (
+    ),
+    (
         "arrays::huffman::count_lengths",
         Claim::Lift,
         "16 stores at a run-time index (#387): proves at rlimit 87.2M, 87% of the attempt limit",

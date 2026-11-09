@@ -104,7 +104,10 @@ pub(crate) fn widths(m: &Memory, rets: Vec<u32>) -> Vec<u32> {
 /// How many of a return's `n` operands are returned words, not words
 /// stored at a constant index.
 fn returned(m: &Memory, n: usize) -> usize {
-    let fixed = m.words.iter().filter(|w| w.stored && m.arrays[w.array].shadow.is_none());
+    let fixed = m
+        .words
+        .iter()
+        .filter(|w| w.stored && m.arrays[w.array].shadow.is_none());
     n - fixed.count()
 }
 
@@ -112,7 +115,11 @@ fn returned(m: &Memory, n: usize) -> usize {
 /// its parameter (in `env`, named `<array>@<byte>`), zero-extended.
 pub(crate) fn initial(m: &Memory, env: &HashMap<String, V>) -> Result<Mem, String> {
     let mut term = DATA.to_string();
-    for w in m.words.iter().filter(|w| m.arrays[w.array].shadow.is_some()) {
+    for w in m
+        .words
+        .iter()
+        .filter(|w| m.arrays[w.array].shadow.is_some())
+    {
         let a = &m.arrays[w.array];
         let name = format!("{}@{}", a.name, w.index * (a.width / 8));
         let p = operand(env, &Arg::Local(name), a.width)?;
@@ -130,7 +137,10 @@ fn shadowed(m: &Memory, w: &crate::llvm_mem::Word) -> u32 {
 
 /// The address `base + zext(x)` of an index `x` of width `from`.
 fn address(base: u32, x: &V, from: u32) -> String {
-    app("bvadd", &[&lit(32, u64::from(base)), &zext(32 - from, &x.bits)])
+    app(
+        "bvadd",
+        &[&lit(32, u64::from(base)), &zext(32 - from, &x.bits)],
+    )
 }
 
 /// A run-time load of width `w` of a written array from `m`: the low `w`
@@ -151,7 +161,11 @@ pub(crate) fn store(s: &mut Script, m: &Mem, base: u32, x: &V, from: u32, v: &V)
     let bits = s.define("lm", Sort::Mem, &term);
     let poison = match (m.poison.as_str(), v.poison.as_str()) {
         ("false", p) | (p, "false") => p.to_string(),
-        _ => s.define("lmp", Sort::Bool, &or(&[m.poison.clone(), v.poison.clone()])),
+        _ => s.define(
+            "lmp",
+            Sort::Bool,
+            &or(&[m.poison.clone(), v.poison.clone()]),
+        ),
     };
     value(&bits, &poison, 0)
 }
@@ -180,7 +194,7 @@ pub(crate) fn results(f: &Func, xs: Vec<V>, m: &Mem) -> Vec<V> {
         return xs;
     };
     let n = returned(mem, xs.len());
-    let mut fixed = xs[n..].to_vec().into_iter();
+    let mut fixed = xs[n..].iter().cloned();
     let mut out = xs[..n].to_vec();
     for w in mem.words.iter().filter(|w| w.stored) {
         let a = &mem.arrays[w.array];

@@ -459,9 +459,15 @@ fn count_inputs() -> Vec<([u8; 16], [u16; 16])> {
     let sweep = words(8 * 4, 387);
     v.extend(sweep.chunks(8).map(|c| {
         let b: Vec<u8> = c[..4].iter().flat_map(|x| x.to_le_bytes()).collect();
-        let n: Vec<u16> = c[4..].iter().flat_map(|x| [*x as u16, (x >> 16) as u16]).collect();
+        let n: Vec<u16> = c[4..]
+            .iter()
+            .flat_map(|x| [*x as u16, (x >> 16) as u16])
+            .collect();
         let n: Vec<u16> = n.iter().cycle().take(16).copied().collect();
-        (<[u8; 16]>::try_from(b).expect("16"), <[u16; 16]>::try_from(n).expect("16"))
+        (
+            <[u8; 16]>::try_from(b).expect("16"),
+            <[u16; 16]>::try_from(n).expect("16"),
+        )
     }));
     v
 }
@@ -493,7 +499,13 @@ fn count_lengths_lifts_and_matches_the_golden_model() {
         let mut want = *counts;
         huffman::count_lengths(lengths, &mut want);
         let stored: Vec<u32> = want.iter().map(|c| u32::from(*c)).collect();
-        check(&l, &[], &count_image(lengths, counts, 0x9e37_79b9), &[], &stored);
+        check(
+            &l,
+            &[],
+            &count_image(lengths, counts, 0x9e37_79b9),
+            &[],
+            &stored,
+        );
         if i == 1 {
             assert_eq!(want, [1; 16]);
         }

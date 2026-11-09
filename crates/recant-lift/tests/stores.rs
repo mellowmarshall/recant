@@ -15,9 +15,7 @@ use recant_lift::wrap::FUEL;
 use recant_lift::{Error, Lifted};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
-use stores_ir::{
-    at, branch_ir, global_store_ir, mixed_ir, put_ir, scoped_ir, store_fn, update_ir,
-};
+use stores_ir::{at, branch_ir, global_store_ir, mixed_ir, put_ir, scoped_ir, store_fn, update_ir};
 
 fn lifted(ir: &str) -> Lifted {
     recant_lift::lift(ir, "f").unwrap_or_else(|e| panic!("{e}"))
@@ -40,7 +38,10 @@ fn check(l: &Lifted, (i, v): (u32, u32), mem: &[u32], want: &[u32; 8]) {
     assert_eq!(&end[vars..], &data[..], "i {i} v {v}");
     assert_eq!(run(&c, Dir::Backward, FUEL, 64, &end), Ok(start.clone()));
     let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
-    for (from, to, dir) in [(&start, &end, EmuDir::Forward), (&end, &start, EmuDir::Backward)] {
+    for (from, to, dir) in [
+        (&start, &end, EmuDir::Forward),
+        (&end, &start, EmuDir::Backward),
+    ] {
         match b.run(b.load(from, dir), 1_000_000) {
             Outcome::Done(m) => assert_eq!(&m, to, "{dir:?}"),
             o => panic!("{dir:?}: {o:?}"),
@@ -51,8 +52,12 @@ fn check(l: &Lifted, (i, v): (u32, u32), mem: &[u32], want: &[u32; 8]) {
 /// The inputs: `(i, v)` pairs that hit every word, and a data memory
 /// (`t`, `u`, garbage in the shadow).
 fn inputs() -> (Vec<(u32, u32)>, Vec<u32>) {
-    let pairs = (0..16).map(|k| (k * 9 + (k >> 2), 0x0101_0101 * k)).collect();
-    let mem = (0..24).map(|k: u32| k.wrapping_mul(0x9e37_79b9) ^ 0x55).collect();
+    let pairs = (0..16)
+        .map(|k| (k * 9 + (k >> 2), 0x0101_0101 * k))
+        .collect();
+    let mem = (0..24)
+        .map(|k: u32| k.wrapping_mul(0x9e37_79b9) ^ 0x55)
+        .collect();
     (pairs, mem)
 }
 
@@ -104,10 +109,16 @@ fn refused(ir: &str, want: &str) {
 fn near_misses_of_the_store_rules_are_refused() {
     refused(&put_ir(8), "that the lifter bounds at 8");
     refused(
-        &store_fn(&format!("{}  store i32 %v, ptr %p, align 4\n  ret void\n", at(7, "i8"))),
+        &store_fn(&format!(
+            "{}  store i32 %v, ptr %p, align 4\n  ret void\n",
+            at(7, "i8")
+        )),
         "in steps of 1 bytes",
     );
-    refused(&mixed_ir(), "at a constant index and stored at a run-time index");
+    refused(
+        &mixed_ir(),
+        "at a constant index and stored at a run-time index",
+    );
     refused(&global_store_ir(), "a store into constant global `@G`");
     let looped = store_fn(&format!(
         "  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %l ]\n{}  store i32 %n, ptr %p, align 4\n  %n1 = add i32 %n, 1\n  %c = icmp eq i32 %n1, %v\n  br i1 %c, label %done, label %l\ndone:\n  ret void\n",

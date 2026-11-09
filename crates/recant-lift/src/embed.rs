@@ -303,7 +303,10 @@ fn build(
         .ok_or_else(|| (Error::Internal("no return".to_string()), None))?;
     // a written array's results are copied from its shadow, not returned
     // (`crate::store`): only the copy contract
-    let written = f.memory.as_ref().filter(|m| m.arrays.iter().any(|a| a.shadow.is_some()));
+    let written = f
+        .memory
+        .as_ref()
+        .filter(|m| m.arrays.iter().any(|a| a.shadow.is_some()));
     let consume = match (most, written) {
         (Contract::Consume, None) => crate::consume::outputs(&w, &inputs, &ret),
         _ => None,
@@ -320,12 +323,20 @@ fn build(
         let n = written.map_or(ret.len(), |m| crate::store::returned(m, ret.len()));
         let mut ret = ret.into_iter();
         for (j, o) in outs.iter().enumerate() {
-            let copy = written.and_then(|m| j.checked_sub(n).and_then(|j| crate::store::copy(m, j, o)));
+            let copy =
+                written.and_then(|m| j.checked_sub(n).and_then(|j| crate::store::copy(m, j, o)));
             let s = match copy {
                 Some(s) => s,
-                None => update(UpdateOp::Xor, o, ret.next().ok_or_else(|| {
-                    (Error::Internal("fewer return operands than results".into()), None)
-                })?),
+                None => update(
+                    UpdateOp::Xor,
+                    o,
+                    ret.next().ok_or_else(|| {
+                        (
+                            Error::Internal("fewer return operands than results".into()),
+                            None,
+                        )
+                    })?,
+                ),
             };
             body.push(w.at.place(s, w.ret_line));
         }

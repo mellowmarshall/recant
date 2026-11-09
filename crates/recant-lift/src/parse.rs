@@ -178,7 +178,10 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
         m
     });
     let mut rets = rets.ok_or_else(|| r.syntax(end, "the function never returns"))?;
-    if let Some(m) = memory.as_ref().filter(|m| m.arrays.iter().any(|a| a.shadow.is_some())) {
+    if let Some(m) = memory
+        .as_ref()
+        .filter(|m| m.arrays.iter().any(|a| a.shadow.is_some()))
+    {
         rets = crate::store::widths(m, rets);
     }
     if rets.is_empty() {

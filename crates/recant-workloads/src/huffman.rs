@@ -122,11 +122,11 @@ pub fn count_lengths(lengths: &[u8; 16], counts: &mut [u16; 16]) {
 /// to be sent most significant bit first.
 pub fn canonical_codes(lengths: &[u8]) -> Vec<u16> {
     let mut bl_count = [0u16; 16];
-    let mut chunks = lengths.chunks_exact(16);
-    for c in &mut chunks {
-        count_lengths(c.try_into().expect("16 lengths"), &mut bl_count);
+    let (chunks, rest) = lengths.as_chunks::<16>();
+    for c in chunks {
+        count_lengths(c, &mut bl_count);
     }
-    for &l in chunks.remainder() {
+    for &l in rest {
         bl_count[usize::from(l)] += 1;
     }
     bl_count[0] = 0;

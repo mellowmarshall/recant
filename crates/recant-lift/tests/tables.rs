@@ -205,14 +205,6 @@ fn near_misses_of_the_index_rules_are_refused() {
     hand_refused(&stores, "a store into constant global");
 }
 
-fn refused_fixture(name: &str) -> String {
-    match recant_lift::lift(ir(), name) {
-        Err(Error::Unsupported { construct, .. }) => construct,
-        Err(e) => panic!("{name}: not an unsupported construct: {e}"),
-        Ok(_) => panic!("{name} lifted"),
-    }
-}
-
 /// The kernel's program with the data memory on core.bend's `exec`
 /// (Bend 2): the wrapped table CRC-32 block, the table in the data
 /// memory, lowered by recant-syntax to core terms, run forward from each

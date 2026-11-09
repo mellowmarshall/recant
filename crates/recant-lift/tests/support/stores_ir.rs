@@ -52,7 +52,8 @@ pub fn mixed_ir() -> String {
 
 /// A store at a run-time index into a constant global.
 pub fn global_store_ir() -> String {
-    "@G = constant [8 x i32] [i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7], align 4\n\n".to_string()
+    "@G = constant [8 x i32] [i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7], align 4\n\n"
+        .to_string()
         + &store_fn(
             "  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr @G, i64 %k\n  store i32 %v, ptr %p, align 4\n  store i32 %v, ptr %t, align 4\n  ret void\n",
         )
@@ -67,5 +68,8 @@ pub fn scoped_ir() -> String {
             "start:\n",
             "start:\n  call void @llvm.experimental.noalias.scope.decl(metadata !3)\n",
         )
-        .replace("store i32 %y, ptr %p, align 4", "store i32 %y, ptr %p, align 4, !alias.scope !3")
+        .replace(
+            "store i32 %y, ptr %p, align 4",
+            "store i32 %y, ptr %p, align 4, !alias.scope !3",
+        )
 }

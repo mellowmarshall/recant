@@ -103,7 +103,9 @@ fn shape(i: &Ins) -> Result<Shape, String> {
         Kind::NoPanic { .. } => return Err("a guarded panic has no rule".into()),
         Kind::Load { idx, from, .. } => ("load".into(), vec![(idx.clone(), *from)], *from),
         Kind::Store { .. } => {
-            return Err("a store at a run-time index has no rule (no store template yet, #387)".into());
+            return Err(
+                "a store at a run-time index has no rule (no store template yet, #387)".into(),
+            );
         }
     })
 }

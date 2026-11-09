@@ -43,7 +43,9 @@ fn lift(f: &Func, l: &Lifted, what: &str) -> Certificate {
 
 fn stores(f: &Func) -> usize {
     let insts = f.blocks.iter().flat_map(|b| &b.insts);
-    insts.filter(|i| matches!(i.kind, Kind::Store { .. })).count()
+    insts
+        .filter(|i| matches!(i.kind, Kind::Store { .. }))
+        .count()
 }
 
 /// The checker reads the kernel and the store forms: each written array's
@@ -54,7 +56,10 @@ fn stores(f: &Func) -> usize {
 fn the_checker_reads_run_time_stores() {
     let (f, l) = both_in(arrays_ir(), KERNEL);
     let m = f.memory.as_ref().expect("arrays");
-    assert_eq!((stores(&f), m.msize, m.arrays[1].shadow), (16, 48, Some(32)));
+    assert_eq!(
+        (stores(&f), m.msize, m.arrays[1].shadow),
+        (16, 48, Some(32))
+    );
     assert_eq!(f.rets, [16; 16]);
     assert_eq!(f.params.len(), 32);
     let e = lift_struct::certificate(&f, &l, KERNEL).expect_err("refused");
@@ -65,7 +70,12 @@ fn the_checker_reads_run_time_stores() {
     moved.memory.as_mut().expect("memory").memory.arrays[1].shadow = Some(33);
     let e = lift_mem::wrapper(&f, &moved, KERNEL).expect_err("refused");
     assert!(e.to_string().contains("is not the checker's"), "{e}");
-    for (ir, n) in [(put_ir(7), 1), (update_ir(), 3), (branch_ir(), 1), (scoped_ir(), 3)] {
+    for (ir, n) in [
+        (put_ir(7), 1),
+        (update_ir(), 3),
+        (branch_ir(), 1),
+        (scoped_ir(), 3),
+    ] {
         let f = llvm_ir::read(&ir, "f").unwrap_or_else(|e| panic!("{e}"));
         let m = f.memory.as_ref().expect("arrays");
         assert_eq!((stores(&f), m.msize, m.arrays[0].shadow), (n, 24, Some(16)));
@@ -86,10 +96,16 @@ fn near_misses_of_the_store_rules_are_refused_by_the_checker() {
         assert!(e.contains(want), "{want:?} not in {e:?}");
     };
     refused(
-        &store_fn(&format!("{}  store i32 %v, ptr %p, align 4\n  ret void\n", at(7, "i8"))),
+        &store_fn(&format!(
+            "{}  store i32 %v, ptr %p, align 4\n  ret void\n",
+            at(7, "i8")
+        )),
         "in steps of 1 bytes",
     );
-    refused(&mixed_ir(), "at a constant index and stored at a run-time index");
+    refused(
+        &mixed_ir(),
+        "at a constant index and stored at a run-time index",
+    );
     refused(&global_store_ir(), "a store into constant global @G");
     refused(
         &scoped_ir().replace("(metadata !3)", "(i32 %i)"),
@@ -104,7 +120,12 @@ fn near_misses_of_the_store_rules_are_refused_by_the_checker() {
 fn store_kernels_are_certified() {
     let z3 = z3();
     let mut all = Vec::new();
-    for (n, ir) in [("put", put_ir(7)), ("update", update_ir()), ("branch", branch_ir()), ("scoped", scoped_ir())] {
+    for (n, ir) in [
+        ("put", put_ir(7)),
+        ("update", update_ir()),
+        ("branch", branch_ir()),
+        ("scoped", scoped_ir()),
+    ] {
         all.push((format!("stores::{n}"), both_in(&ir, "f")));
     }
     all.push((KERNEL.to_string(), both_in(arrays_ir(), KERNEL)));
@@ -112,8 +133,16 @@ fn store_kernels_are_certified() {
         let mem = lift_mem::wrapper(f, l, name).expect("lift-mem");
         for c in [lift(f, l, name), mem] {
             let v = prove(&z3, &c).unwrap_or_else(|e| panic!("{name}: {e}"));
-            println!("{name} {:?} {}: {:?} rlimit {}", c.claim, c.name, v.outcome, v.rlimit);
-            assert!(matches!(v.outcome, Outcome::Proved), "{name} {:?}: {:?}", c.claim, v.outcome);
+            println!(
+                "{name} {:?} {}: {:?} rlimit {}",
+                c.claim, c.name, v.outcome, v.rlimit
+            );
+            assert!(
+                matches!(v.outcome, Outcome::Proved),
+                "{name} {:?}: {:?}",
+                c.claim,
+                v.outcome
+            );
         }
     }
 }
@@ -136,7 +165,11 @@ fn edited(l: &Lifted, change: impl Fn(&mut Vec<Stmt>)) -> Lifted {
 
 fn refuted(c: &Certificate, what: &str) {
     let v = prove(&z3(), c).expect("ran");
-    assert!(matches!(v.outcome, Outcome::Refuted(_)), "{what}: {:?}", v.outcome);
+    assert!(
+        matches!(v.outcome, Outcome::Refuted(_)),
+        "{what}: {:?}",
+        v.outcome
+    );
 }
 
 /// Is `s` a memory statement `op` at a run-time address (not a literal)?
@@ -165,8 +198,18 @@ fn near_misses_of_run_time_stores_are_refuted() {
     let off = edited(&l, |body| {
         for s in body.iter_mut().filter(|s| at_run_time(s, MemOp::Exch)) {
             if let StmtKind::Mem { e, .. } = &mut s.kind {
-                let x = std::mem::replace(e, Expr { kind: ExprKind::Lit(1), span: e.span });
-                *e = recant_lift::ops::bin(recant_syntax::ast::BinOp::Add, x, recant_lift::ops::lit(1));
+                let x = std::mem::replace(
+                    e,
+                    Expr {
+                        kind: ExprKind::Lit(1),
+                        span: e.span,
+                    },
+                );
+                *e = recant_lift::ops::bin(
+                    recant_syntax::ast::BinOp::Add,
+                    x,
+                    recant_lift::ops::lit(1),
+                );
             }
         }
     });
@@ -184,7 +227,9 @@ fn near_misses_of_run_time_stores_are_refuted() {
     refuted(&lift(&f, &unfilled, "unfilled"), "the shadow not filled");
     let from_array = edited(&l, |body| {
         for s in body.iter_mut() {
-            if let StmtKind::Mem { op: MemOp::Xor, e, .. } = &mut s.kind
+            if let StmtKind::Mem {
+                op: MemOp::Xor, e, ..
+            } = &mut s.kind
                 && let ExprKind::Lit(a) = &mut e.kind
                 && *a >= 16
             {
@@ -192,5 +237,8 @@ fn near_misses_of_run_time_stores_are_refuted() {
             }
         }
     });
-    refuted(&lift(&f, &from_array, "from the array"), "a copy out of the array");
+    refuted(
+        &lift(&f, &from_array, "from the array"),
+        "a copy out of the array",
+    );
 }

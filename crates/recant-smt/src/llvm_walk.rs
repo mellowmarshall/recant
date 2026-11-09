@@ -334,7 +334,8 @@ pub(crate) fn walk(
                     not(&and(&[g.clone(), zero])),
                 ));
             }
-            if let Kind::Load { len, idx, from, .. } | Kind::Store { len, idx, from, .. } = &i.kind {
+            if let Kind::Load { len, idx, from, .. } | Kind::Store { len, idx, from, .. } = &i.kind
+            {
                 let x = operand(&env, idx, *from)?;
                 let past = crate::smtlib::app(
                     "bvuge",

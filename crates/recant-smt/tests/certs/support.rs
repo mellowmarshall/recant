@@ -221,6 +221,10 @@ pub const LONG: &[(&str, Claim, &str)] = &[
         "suite suite::checksum::crc32c_word",
         Claim::BackendSim,
         "eight unrolled CRC rounds by bits: about 41 s",
+    ),    (
+        "arrays::huffman::count_lengths",
+        Claim::Lift,
+        "16 stores at a run-time index (#387): proves at rlimit 87.2M, 87% of the attempt limit",
     ),
 ];
 

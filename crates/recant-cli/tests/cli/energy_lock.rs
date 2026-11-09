@@ -5,7 +5,7 @@
 //! repository of its own.
 
 use crate::support::Temp;
-use recant_cli::energy_lock::{Entry, Lock, judge, parse, raises, render};
+use recant_cli::energy_lock::{Entry, Lock, judge, parse, parse_under, raises, render};
 use recant_cli::energy_programs::{Costed, native};
 use recant_mir::cost::CLASSES;
 use std::path::Path;
@@ -21,7 +21,8 @@ pub fn root() -> &'static Path {
 fn committed() -> Lock {
     let text = std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock");
     let lock = parse(&text).expect("it parses");
-    assert_eq!(render(&lock), text, "the lock is in its own format");
+    let under = parse_under(&text).expect("its second column parses");
+    assert_eq!(render(&lock, &under), text, "the lock is in its own format");
     lock
 }
 

@@ -246,6 +246,10 @@ pub(crate) struct Rules<'a> {
     dir: Dir,
     /// Each block's pass in this direction, by store variable.
     deltas: Vec<Vec<Delta>>,
+    /// The counts stated under a lifted program's entry contract
+    /// (`crate::cost::under`): `(k, n)`, the loop that tests the lifter's
+    /// counter `k` runs at most `n` passes.
+    caps: &'a [(usize, u64)],
 }
 
 /// One loop as the rules read it: its blocks, its top, its inside (a level
@@ -282,7 +286,17 @@ impl<'a> Rules<'a> {
                 }
             })
             .collect();
-        Rules { p, dir, deltas }
+        Rules {
+            p,
+            dir,
+            deltas,
+            caps: &[],
+        }
+    }
+
+    /// These rules with the counts `caps` stated under the entry contract.
+    pub(crate) fn capped(self, caps: &'a [(usize, u64)]) -> Rules<'a> {
+        Rules { caps, ..self }
     }
 
     /// What one pass of `node` of `level` does to variable `k`.
@@ -382,6 +396,19 @@ impl<'a> Rules<'a> {
             }
             _ => Vec::new(),
         };
+        // a stated count: the loop's guard or an exit tests its counter
+        let tests = |k: usize| {
+            let mut eqs = guard.iter().chain(exits.iter().flat_map(|(_, e)| e));
+            eqs.any(|(j, _)| *j == k)
+        };
+        for &(k, n) in self.caps {
+            if tests(k) {
+                out.push(Bound {
+                    n,
+                    full_last: false,
+                });
+            }
+        }
         for (k, e) in guard {
             if !self.keeps(s, e) {
                 continue;

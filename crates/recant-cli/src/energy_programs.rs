@@ -13,8 +13,8 @@
 //! program with the data memory (`recant_lift::wrap`) for a function that
 //! touches arrays, else the scalar program. Its id is `CRATE_ROOT@PATH`.
 
-use crate::energy_lock::{Entry, Lock};
-use recant_mir::cost::{Costs, ProcId, infer};
+use crate::energy_lock::{Entry, Lock, Under};
+use recant_mir::cost::{Costs, ProcId, Worst, infer, under};
 use recant_mir::interp::Site;
 use recant_mir::ir::Module;
 use recant_mir::lower::{SourceMap, lower_mapped};
@@ -42,6 +42,10 @@ pub struct Costed {
     pub costs: Costs,
     /// A native program's source and map.
     pub source: Option<(String, SourceMap)>,
+    /// `main`'s worst case under a lifted program's entry contract, when
+    /// the lifter states the pass count of one of its loops
+    /// (`recant_mir::cost::under`, #440).
+    pub contract: Option<Worst>,
 }
 
 impl Costed {
@@ -53,7 +57,24 @@ impl Costed {
             module,
             costs,
             source,
+            contract: None,
         }
+    }
+
+    /// The lifted program `l` (the module that runs: with the data memory
+    /// for a function that touches arrays), with `main`'s worst case
+    /// under the entry contract when the lifter states a pass count.
+    pub fn lifted(id: String, l: recant_lift::Lifted) -> Costed {
+        let caps: Vec<(usize, u64)> = l
+            .trips
+            .iter()
+            .filter_map(|t| t.passes.as_ref().ok().map(|c| (t.counter, c.n)))
+            .collect();
+        let mut c = Costed::new(id, l.memory.map_or(l.module, |w| w.module), None);
+        if !caps.is_empty() {
+            c.contract = Some(under(&c.module, &c.costs, &caps));
+        }
+        c
     }
 
     /// The source line of `site` of `p`, for a native program.
@@ -81,6 +102,18 @@ impl Costed {
             (None, Site::Instr(b, k)) => format!("R-MIR block {b} statement {k}"),
             (None, Site::Head(b) | Site::Tail(b)) => format!("R-MIR block {b}"),
         }
+    }
+
+    /// The worst case of `p` under the entry contract, for a report: `main`'s
+    /// counts, or the place and reason it is unbounded; `None` for any other
+    /// procedure, or when the lifter states no count.
+    pub fn under_contract(&self, p: ProcId) -> Option<Result<recant_mir::cost::Events, String>> {
+        let w = self.contract.as_ref().filter(|_| p.is_none())?;
+        Some(
+            w.as_ref()
+                .copied()
+                .map_err(|u| format!("{}: {}", self.place(p, u.site()), u.reason(&self.module))),
+        )
     }
 
     /// The procedures: `main`, then the table's.
@@ -231,8 +264,7 @@ pub fn lifted(root: &Path) -> Result<Vec<Costed>, String> {
             let Ok(l) = recant_lift::lift(&ir, &f) else {
                 continue;
             };
-            let module = l.memory.map_or(l.module, |w| w.module);
-            out.push(Costed::new(format!("{source}@{f}"), module, None));
+            out.push(Costed::lifted(format!("{source}@{f}"), l));
         }
     }
     Ok(out)
@@ -251,4 +283,16 @@ pub fn all(root: &Path) -> Result<Vec<Costed>, String> {
 /// The lock of `programs`.
 pub fn lock(programs: &[Costed]) -> Lock {
     programs.iter().flat_map(Costed::entries).collect()
+}
+
+/// The lock's second column of `programs`: `main`'s counts under the
+/// entry contract, for each lifted program that has them bounded.
+pub fn under_contract(programs: &[Costed]) -> Under {
+    programs
+        .iter()
+        .filter_map(|c| match &c.contract {
+            Some(Ok(e)) => Some(((c.id.clone(), c.module.main.name.clone()), *e)),
+            _ => None,
+        })
+        .collect()
 }

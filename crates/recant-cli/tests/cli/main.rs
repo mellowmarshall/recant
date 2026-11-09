@@ -10,6 +10,7 @@ mod analyze_lifted;
 mod bank;
 mod budgets;
 mod cost;
+mod cost_contract;
 mod cost_loops;
 mod cost_pisa;
 mod cost_recur;

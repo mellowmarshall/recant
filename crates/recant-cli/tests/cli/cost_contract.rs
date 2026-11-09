@@ -1,0 +1,128 @@
+//! The counts under the lifter's entry contract (#440): energy.lock's
+//! second column holds `chacha20::rounds`' `main` alone (the one locked
+//! loop with a count the lifter states), the ratchet reads the general
+//! count only, and `recant cost` shows both. The count, its runs and its
+//! near misses: crates/recant-lift/tests/trips.rs; its certificate:
+//! crates/recant-smt/tests/certs/lift_trips.rs (Z3).
+
+use crate::analyze_lifted::kernels_ir;
+use crate::energy_lock::root;
+use crate::support::{Temp, recant};
+use recant_cli::energy_lock::{Entry, judge, parse, parse_under, raises, render};
+use recant_cli::energy_programs::native;
+use recant_cli::exit::Exit;
+use recant_mir::cost::Events;
+
+const ROUNDS: &str = "crates/recant-lift-kernels/src/lib.rs@kernels::chacha20::rounds";
+
+/// `rounds`' `main` under the contract (crates/recant-lift/tests/trips.rs
+/// meets it with runs).
+const UNDER: Events = Events([2008, 0, 1328, 0, 32, 45]);
+
+fn committed() -> String {
+    std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock")
+}
+
+/// The committed lock's second column: `rounds`' `main` only, below its
+/// general count in every class.
+#[test]
+fn the_second_column_holds_rounds_alone() {
+    let text = committed();
+    let under = parse_under(&text).expect("it parses");
+    let key = (ROUNDS.to_string(), "main".to_string());
+    assert_eq!(
+        under.into_iter().collect::<Vec<_>>(),
+        [(key.clone(), UNDER)]
+    );
+    let Some(Entry::Bounded(general)) = parse(&text).expect("it parses").remove(&key) else {
+        panic!("rounds' main is bounded");
+    };
+    assert!(UNDER.within(general) && UNDER != general, "{general:?}");
+}
+
+/// The ratchet reads the general count only: a second column that is
+/// new, or goes up, or is dropped, is no raise; the same lines with a
+/// general count up are.
+#[test]
+fn the_ratchet_reads_the_general_count_only() {
+    let text = committed();
+    let (lock, under) = (
+        parse(&text).expect("lock"),
+        parse_under(&text).expect("under"),
+    );
+    let mut up = under.clone();
+    for e in up.values_mut() {
+        e.0[0] += 1_000_000;
+    }
+    for head in [render(&lock, &up), render(&lock, &Default::default())] {
+        let head = parse(&head).expect("it parses");
+        assert_eq!(raises(&lock, &head), [], "the second column moved");
+        assert_eq!(judge(&raises(&lock, &head), ""), Vec::<String>::new());
+    }
+    // the column's word in the general count's place is no count
+    let line = text
+        .lines()
+        .find(|l| !l.starts_with('#') && l.contains(" contract "))
+        .expect("a line");
+    let bad = line.replacen(" contract ", " ", 1);
+    assert!(parse(&text.replace(line, &bad)).is_err(), "twelve counts");
+    let short = line.rsplit_once(' ').expect("a count").0;
+    assert!(
+        parse(&text.replace(line, short)).is_err(),
+        "five in the column"
+    );
+}
+
+/// `recant cost` shows both counts of `rounds`' `main`, in the table and
+/// in the JSON form; a lifted program with no stated count shows none.
+#[test]
+fn recant_cost_shows_both_counts() {
+    let ir = Temp::with("kernels.ll", kernels_ir(0));
+    let file = ir.path().to_str().expect("UTF-8 path");
+    let r = recant(&["cost", file, "--lift", "kernels::chacha20::rounds"]);
+    assert_eq!(r.code, Exit::Ok, "{r:?}");
+    let general = "  main  data=841813590064 erased_bits=0 fanouts=549755813936 parks=0 memory=32 control=17179869189  aJ";
+    assert!(r.out.contains(general), "{}", r.out);
+    let under = "  main  under the entry contract: data=2008 erased_bits=0 fanouts=1328 parks=0 memory=32 control=45\n";
+    assert!(r.out.contains(under), "{}", r.out);
+    let r = recant(&[
+        "cost",
+        file,
+        "--lift",
+        "kernels::chacha20::rounds",
+        "--json",
+    ]);
+    let json = "\"contract\":{\"data\":2008,\"erased_bits\":0,\"fanouts\":1328,\"parks\":0,\"memory\":32,\"control\":45},\"contract_unbounded\":null}";
+    assert!(r.out.contains(json), "{}", r.out);
+    assert_eq!(
+        r.out.matches("\"contract\":null").count(),
+        2,
+        "load and store"
+    );
+    let r = recant(&["cost", file, "--lift", "kernels::ops_loop", "--json"]);
+    assert!(
+        r.out.contains("\"contract\":null") && !r.out.contains("under"),
+        "{}",
+        r.out
+    );
+}
+
+/// A worst case under the contract that is unbounded is reported with its
+/// place and reason, as a general one is: here `fibonacci.rc`'s own
+/// reason (recursion) stands in the contract's place, since no locked
+/// program with a stated count has one.
+#[test]
+fn an_unbounded_contract_figure_shows_its_reason() {
+    let file = "spec/lang/examples/fibonacci.rc";
+    let mut c = native(file, &root().join(file))
+        .expect("readable")
+        .expect("it checks");
+    assert_eq!(c.under_contract(None), None, "no stated count");
+    let Some(Entry::Unbounded(why)) = c.entries().remove(&(file.to_string(), "main".to_string()))
+    else {
+        panic!("fibonacci's main is unbounded");
+    };
+    c.contract = Some(c.costs.main.clone());
+    assert_eq!(c.under_contract(None), Some(Err(why)));
+    assert_eq!(c.under_contract(Some(0)), None, "main only");
+}

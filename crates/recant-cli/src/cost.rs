@@ -21,9 +21,17 @@
 //! locked or budgeted in aJ: a recalibration moves these figures and no
 //! count.
 //!
+//! **Under the entry contract** (#440): a lifted program whose `main` has
+//! a loop with a pass count the lifter states shows `main`'s worst case
+//! under the lifter's entry contract on a line of its own, beside the
+//! general one (`recant_mir::cost::under`), or `none` and the reason when
+//! that worst case is unbounded. Budgets read the general one.
+//!
 //! **The JSON form** (`--json`): `{"program", "label", "procedures":
 //! [{"name", "worst": {CLASS: N, ...} | null, "unbounded": REASON | null,
-//! "aj": {"lo", "hi"} | null}], "diagnostics": [NOTE, ...]}`.
+//! "aj": {"lo", "hi"} | null, "contract": {CLASS: N, ...} | null,
+//! "contract_unbounded": REASON | null}],
+//! "diagnostics": [NOTE, ...]}`.
 
 use crate::energy_budget::{self, Budget};
 use crate::energy_notes::{Note, blame, words};
@@ -76,8 +84,7 @@ fn costed(file: &str, lift: Option<&str>) -> Result<(Costed, Option<PathBuf>), E
     };
     let l = recant_lift::lift(&src, func)
         .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
-    let module = l.memory.map_or(l.module, |w| w.module);
-    Ok((Costed::new(format!("{id}@{func}"), module, None), root))
+    Ok((Costed::lifted(format!("{id}@{func}"), l), root))
 }
 
 /// The budgets: `--budgets FILE` (which must exist), else
@@ -148,7 +155,8 @@ pub fn command(
                 None,
             ),
         };
-        rows.push((name.to_string(), worst, why, aj));
+        let under = c.under_contract(p);
+        rows.push((name.to_string(), worst, why, aj, under));
     }
     let notes: Vec<Note> = blame(&c)
         .into_iter()
@@ -162,18 +170,40 @@ pub fn command(
     Ok([Exit::Ok, Exit::Diagnostics][usize::from(!refusals.is_empty())])
 }
 
-/// One procedure's row: its name, worst case or reason, and aJ range.
-type Row = (String, Option<Events>, Option<String>, Option<Range>);
+/// One procedure's row: its name, worst case or reason, aJ range, and
+/// worst case under the entry contract.
+type Row = (
+    String,
+    Option<Events>,
+    Option<String>,
+    Option<Range>,
+    Option<Result<Events, String>>,
+);
+
+/// The JSON object of `e`'s counts.
+fn counts(e: &Events) -> String {
+    let kv: Vec<String> = recant_mir::cost::CLASSES
+        .iter()
+        .zip(e.0)
+        .map(|(c, n)| format!("{}:{n}", string(c)))
+        .collect();
+    format!("{{{}}}", kv.join(","))
+}
 
 fn table(id: &str, set: &str, rows: &[Row], notes: &[Note]) -> String {
     let mut o = format!("{id}: worst case per procedure (event counts; aJ {set})\n");
-    for (name, worst, why, aj) in rows {
+    for (name, worst, why, aj, under) in rows {
         o += &match (worst, why, aj) {
             (Some(e), _, Some(r)) => {
                 format!("  {name}  {}  aJ {:.3e}..{:.3e}\n", words(e), r.lo, r.hi)
             }
             (_, Some(w), _) => format!("  {name}  unbounded: {w}\n"),
             _ => String::new(),
+        };
+        o += &match under {
+            Some(Ok(u)) => format!("  {name}  under the entry contract: {}\n", words(u)),
+            Some(Err(w)) => format!("  {name}  under the entry contract: none ({w})\n"),
+            None => String::new(),
         };
     }
     o += "statements:\n";
@@ -186,21 +216,19 @@ fn table(id: &str, set: &str, rows: &[Row], notes: &[Note]) -> String {
 fn json_form(id: &str, set: &str, rows: &[Row], notes: &[Note]) -> String {
     let procs: Vec<String> = rows
         .iter()
-        .map(|(name, worst, why, aj)| {
-            let worst = worst.map_or("null".to_string(), |e| {
-                let kv: Vec<String> = recant_mir::cost::CLASSES
-                    .iter()
-                    .zip(e.0)
-                    .map(|(c, n)| format!("{}:{n}", string(c)))
-                    .collect();
-                format!("{{{}}}", kv.join(","))
-            });
+        .map(|(name, worst, why, aj, under)| {
+            let worst = worst.as_ref().map_or("null".to_string(), counts);
+            let (under, unbounded) = match under {
+                Some(Ok(e)) => (counts(e), "null".to_string()),
+                Some(Err(w)) => ("null".to_string(), string(w)),
+                None => ("null".to_string(), "null".to_string()),
+            };
             let why = why.as_deref().map_or("null".to_string(), string);
             let aj = aj.map_or("null".to_string(), |r| {
                 format!("{{\"lo\":{:e},\"hi\":{:e}}}", r.lo, r.hi)
             });
             format!(
-                "{{\"name\":{},\"worst\":{worst},\"unbounded\":{why},\"aj\":{aj}}}",
+                "{{\"name\":{},\"worst\":{worst},\"unbounded\":{why},\"aj\":{aj},\"contract\":{under},\"contract_unbounded\":{unbounded}}}",
                 string(name)
             )
         })

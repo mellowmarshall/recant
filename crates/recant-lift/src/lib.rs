@@ -21,6 +21,7 @@ pub mod rules;
 pub mod store;
 pub mod straight;
 pub mod table;
+pub mod trips;
 pub mod unroll;
 pub mod walk;
 pub mod wrap;

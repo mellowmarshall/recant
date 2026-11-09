@@ -22,9 +22,9 @@
 //! certificate fail.
 //!
 //! **The copies** are `out ^= r` (an update), or `out ^= m[s + i]` (an
-//! MXOR) out of a written array's shadow (#423): the MXOR reads the
-//! memory and changes no word of it, so the uncompute half runs on the
-//! memory the compute half left either way.
+//! MXOR at a literal address) out of a written array's shadow (#423): the
+//! MXOR reads the memory and changes no word of it, so the uncompute half
+//! runs on the memory the compute half left either way.
 //!
 //! **Out is the copy's alone.** No other instruction, expression or
 //! condition of `main` reads or writes the word of `out`, so neither half
@@ -132,11 +132,12 @@ pub fn split(main: &Proc, outputs: &[usize]) -> Result<Halves, String> {
             let copy = match ins {
                 Instr::Update { src, e, .. } => Some((src, e)),
                 // a copy out of a written array's shadow (#423): `out ^=
-                // m[s + i]`, which reads the memory and changes no word of it
+                // m[s + i]` at a literal address, which reads the memory and
+                // changes no word of it
                 Instr::Mem {
                     op: MemOp::Xor,
                     src,
-                    addr,
+                    addr: addr @ Expr::Lit(_),
                     ..
                 } => Some((src, addr)),
                 _ => None,

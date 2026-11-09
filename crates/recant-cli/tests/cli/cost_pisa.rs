@@ -362,14 +362,14 @@ fn tier2_pisa_worst_cases_cover_the_core_on_every_lifted_program() {
 }
 
 /// The PISA-T worst case's chain form against core runs (#424 review):
-/// `main`'s worst case of each kind in a direction is `(A − 1) · T + (M
-/// + H)` (`M` main's own code), so with `M + H` below `A − 1 = 2^32 − 1`
-/// its quotient by `A − 1` is `T` and its rest `M + H`. A run from `k =
-/// j` makes at most `j + 1` activations, so it is within `j · T + (M +
-/// H)`, forward, backward and stopped (34 runs on 6 programs). base_heavy
-/// meets it exactly in adder and logic instructions and memory accesses
-/// at every `j`, both ways (122 adds from `k = 9`), which pins `T` and `M
-/// + H` of those kinds.
+/// `main`'s worst case of each kind in a direction is
+/// `(A − 1) · T + (M + H)` (`M` main's own code), so with `M + H` below
+/// `A − 1 = 2^32 − 1` its quotient by `A − 1` is `T` and its rest
+/// `M + H`. A run from `k = j` makes at most `j + 1` activations, so it
+/// is within `j · T + (M + H)`, forward, backward and stopped (34 runs on
+/// 6 programs). base_heavy meets it exactly in adder and logic
+/// instructions and memory accesses at every `j`, both ways (122 adds
+/// from `k = 9`), which pins `T` and `M + H` of those kinds.
 #[test]
 fn pisa_recursion_runs_are_within_the_chain_form() {
     let a1 = (1u64 << 32) - 1;

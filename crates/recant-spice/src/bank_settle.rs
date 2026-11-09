@@ -36,15 +36,19 @@
 //!
 //! **#453: a holding step per harmonic** ([`Schedule::Graded`],
 //! [`WEIGHTS`]: the 1st at twice #426's holding step, the 3rd and the 5th
-//! at 0.625 of it, the 7th at 0.75, the 9th at 0.5; picked on the
-//! envelope model). In ngspice on new seeds 6–8 (the same two cases, 6144
-//! cycles), all 6 runs are within the joint budget for all of the last
-//! 1024 cycles, the 9th at most 2.14 %, each from cycle 3545 at the
-//! latest to its end. #426's hold on the same seeds: 0 of 6 (718–
-//! 1008 of the last 1024 cycles, runs out of up to 136 cycles, the 9th up
-//! to 4.75 %). In the envelope model the weights make some exits longer
-//! (on a second plant, up to 590 cycles in a row), so the claim is the
-//! ngspice runs', on these two cases.
+//! at 0.625 of it, the 7th at 0.75, the 9th at 0.5; picked on all three
+//! of the envelope model's seed sets). In ngspice on new seeds 6–8 (the
+//! true holdout; the same two cases, 6144 cycles), all 6 runs are within
+//! the joint budget for all of the last 1024 cycles, the 9th at most
+//! 2.14 %, each from cycle 3545 at the latest to its end. #426's hold on
+//! the same seeds: 0 of 6 (718–1008 of the last 1024 cycles, runs out of
+//! up to 136 cycles, the 9th up to 4.75 %). 0 exits in 6 runs bounds the
+//! rate of runs that leave only below 39 % (95 %). The 7th comes near its
+//! limit: 1.37 % against 1.485 % (seed 7, −286 ppm; #426's hold: 0.90–
+//! 1.03 %). The envelope model has no stated error for the hold: it gives
+//! #426's hold 52 of 90 runs out, ngspice 6 of 6. In it the weights make
+//! some exits longer (on a second plant, up to 590 cycles in a row), so
+//! the claim is the ngspice runs', on these two cases.
 
 use crate::bank::Cx;
 use crate::bank_relock::Hold;
@@ -79,15 +83,19 @@ pub const SETTLE: Settle = Settle {
 /// #453's holding weights per harmonic (bank order, the 1st to the 9th),
 /// with [`SETTLE`] ([`Schedule::Graded`]) [model]: the 1st holds at twice
 /// #426's step, the 3rd and the 5th at 0.625 of it, the 7th at 0.75 and
-/// the 9th at 0.5. The best of 480 weight sets in the envelope model
-/// (`tests/bank_relock_sweep.rs`, 5 cases × 6 seeds × 3 seed sets, 6144
-/// cycles): 4 of 90 runs leave the joint budget in the last 1024 cycles
-/// (#426's hold: 52), but its worst run is within it for 379 of them
-/// (#426's: 751). On a second plant (the bank trimmed for a 10 ps stage
-/// time): 18 of 90 runs (#426's: 48), the worst within for 81. So the
-/// weights cut how many runs leave and make the longest exits longer.
-/// Weights sized to the envelope delay ([`graded`], `a` = ±0.5, ±1, 1.5)
-/// do worse than #426's hold: 11–30 of 30 runs leave it.
+/// the 9th at 0.5. Picked from 480 weight sets in the envelope model
+/// (`tests/bank_relock_sweep.rs`, 5 cases × 6 seeds, 6144 cycles) by the
+/// fewest runs out of the joint budget over all three seed sets together
+/// (90 runs): 4 of 90 (#426's hold: 52). Alone it ranks 4th, 10th and 1st
+/// of 481 on the sets `model453`, `model426` and `holdout3`, so all three
+/// chose it; the holdout is ngspice's seeds 6–8. Its worst run is within
+/// the budget for 379 of 1024 cycles (#426's: 751), and on `model426` its
+/// 7th is out for 285 cycles (#426's: 51). On a second plant (the bank
+/// trimmed for a 10 ps stage time): 18 of 90 runs out (#426's: 48), the
+/// worst within for 81. The 5th, the 7th and the 9th sit on the grid's
+/// lower edge (0.625, 0.75, 0.5): the optimum is not bracketed. Weights
+/// sized to the envelope delay ([`graded`], `a` = ±0.5, ±1, 1.5) do worse
+/// than #426's hold: 11–30 of 30 runs leave it.
 pub const WEIGHTS: [f64; 5] = [2.0, 0.625, 0.625, 0.75, 0.5];
 
 /// How the steps change over a run.

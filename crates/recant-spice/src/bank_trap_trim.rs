@@ -19,13 +19,15 @@
 //! **The actuator** is idealized [I]: `L_m` set exactly. In practice it
 //! is a capacitance `C_L` in series with the trap, which pulls its series
 //! resonance up by about `C_m / (2 (C_0 + C_L))`: 357.5 ppm (−286 ppm read
-//! 25 % high) needs `C_L` of about 140 pF at `C_m` 100 fF, and 0 ppm a
-//! closed switch across it. Such a capacitance also loads the odd
-//! harmonics a little differently from an `L_m` change (not modelled). Its
-//! own resistance (the switches) is a series resistance in the trap's
-//! motional branch ([`Trim::rs`]): it raises the trap's `R_m`, so the
-//! residual and the trap's loss, both by the rail model
-//! ([`crate::bank_even::rail_y`], [`crate::bank_even::trap_cost`]).
+//! 25 % high) needs `C_L` of about 140 pF at `C_m` 100 fF (24 traps: 3.4 nF
+//! switched), and 0 ppm a closed switch across it. It pulls up only, so a
+//! drift the other way is not covered. Such a capacitance also loads the
+//! odd harmonics a little differently from an `L_m` change (not
+//! modelled). Its own resistance (the switches) is a series resistance in
+//! the trap's motional branch ([`Trim::rs`]): it raises the trap's `R_m`,
+//! so the residual and the trap's loss, both by the rail model only
+//! ([`crate::bank_even::rail_y`], [`crate::bank_even::trap_cost`]; no deck
+//! run has it).
 //!
 //! **Results** (`tests/bank_trap_trim.rs`, #426's reduced deck of φ5, the
 //! traps empty at cycle 0, 3072 cycles, the steady state the last 512, 3
@@ -33,18 +35,23 @@
 //! is 1.248 / 0.657 / 0.258 mV with the reading 25 % high and 1.447 /
 //! 0.755 / 0.299 mV with it 25 % low (no drift: 1.202 / 0.629 / 0.248;
 //! untrimmed: 3.675 / 1.862 / 0.722), the rail model's within −0.9 to
-//! +3.1 %. The worst k = 2 cycle is 1.60–1.70 mV (untrimmed 4.09). On
-//! #269's bench every trimmed vector costs −0.03× to −0.12× the 3rd's 2°,
-//! below the bench's resolution as with no drift (untrimmed −286 ppm:
-//! +0.44× to +0.76×, over the 0.34× even budget), and G is no drift's.
-//! The rail model's means with the reading 50 % off (the trap ±143 ppm
-//! off) cost +0.02× at most [model vectors]. The actuator costs 1.03 fJ
-//! per cycle per Ω on the 8 rails and raises the residual by 4.3 % per Ω
-//! at k = 2 [model]. On φ2 (one source order under drift) the trim leaves
-//! 1.171 and 1.358 mV at k = 2 at −286 ppm (no drift 1.129, untrimmed
-//! 3.450); φ2's residual costs +0.14× with no drift and +0.15× to +0.19×
-//! trimmed (φ5's no-drift residual, of about the same size: −0.11×), so φ2
-//! sets the traps' G: ×0.89–0.92 with no drift, ×0.88–0.92 trimmed.
+//! +3.1 %. The worst k = 2 cycle is 1.60–1.70 mV (untrimmed 4.09); it sits
+//! at the window's start, where the fill's tail is still 0.07–0.09 mV off
+//! the mean, so it is high by up to 0.04 mV (conservative). On #269's
+//! bench every trimmed vector costs −0.03× to −0.12× the 3rd's 2°, as no
+//! drift's −0.09× to −0.12× (untrimmed −286 ppm: +0.44× to +0.76×, over
+//! the 0.34× even budget), and G is no drift's. On φ5 the rail model's
+//! means with the reading 50 % off (the trap ±143 ppm off) cost +0.02× at
+//! most [model vectors]; on φ2, +0.22× to +0.28×. The actuator costs
+//! 1.03 fJ per cycle per Ω on the 8 rails and raises the residual by
+//! 4.3 % per Ω at k = 2 [model]. On φ2 (one source order under drift) the
+//! trim leaves 1.171 and 1.358 mV at k = 2 at −286 ppm (no drift 1.129,
+//! untrimmed 3.450). φ2's residual costs +0.14× with no drift and +0.15×
+//! to +0.19× trimmed, where φ5's of about the same size costs −0.09× to
+//! −0.12×: the sign follows the residual's phase (k = 2 at −14° on φ2,
+//! 174° on φ5). With the costlier of these 2 measured rails on all 8, G
+//! is ×0.89–0.92 with no drift and ×0.88–0.92 trimmed; the 6 rails not
+//! measured could cost more, so this is not a bound.
 
 use crate::bank::Design;
 
@@ -83,7 +90,7 @@ mod tests {
     use crate::bank_cosim::{Split, timing};
     use crate::bank_cosim_deck::GYRATOR;
     use crate::bank_even::with_traps;
-    use crate::bank_trap_run::{Trapped, reduced, segment_deck};
+    use crate::bank_trap_run::{Trapped, loss_traps, reduced, segment_deck};
     use crate::deck::Tools;
 
     fn design() -> Design {
@@ -199,5 +206,17 @@ mod tests {
         // no trim: the plant is the drifted design
         let u = Trapped { trim: None, ..r };
         assert_eq!(u.plant(-286.0), drifted);
+        // a segment reads each trap's loss with the plant's R_m, the
+        // actuator's 2 Ω included (the design's R_m leaves it out)
+        let t = Trim { err: 0.25, rs: 2.0 };
+        let a = Trapped { trim: Some(t), ..r };
+        let got = loss_traps(&a, -286.0);
+        let want = retuned(&d, -286.0, t);
+        assert_eq!(got.len(), 3);
+        for (m, rm) in got {
+            assert_eq!(d.res[m].k % 2, 0, "{m}");
+            assert_eq!(rm, want.res[m].rm, "{m}");
+            assert!(rm > d.res[m].rm + 1.99, "{m}: {rm} {}", d.res[m].rm);
+        }
     }
 }

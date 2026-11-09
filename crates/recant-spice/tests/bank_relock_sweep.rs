@@ -13,8 +13,9 @@
 //! #453, item 2 (`sweep_graded`, `sweep_weights`): #426's hold with a
 //! holding step per harmonic, sized to its envelope delay or on a grid of
 //! 480 weight sets (about 140 s per seed set); the 9th's share of its
-//! margin at 0.2–0.3. `MODEL_SEEDS` names the seed set (#453 tuned on
-//! `model453` and checked on `model426` and `holdout3`), `PLANT_TAU` a
+//! margin at 0.2–0.3. `MODEL_SEEDS` names the seed set (#453 picked
+//! `WEIGHTS` on `model453`, `model426` and `holdout3` together; its
+//! holdout is ngspice's seeds 6–8), `PLANT_TAU` a
 //! second plant (the bank trimmed for that stage time, s), and `WEIGHTS`
 //! keeps only the named weight sets (`;` between them).
 use recant_spice::asap7;
@@ -327,7 +328,8 @@ fn sweep_graded() {
 #[ignore = "needs the ASAP7 SPICE tools (the bench store gives the design); a model sweep"]
 fn sweep_weights() {
     // #453, item 2: each harmonic's holding weight on a grid, #426's hold
-    // otherwise (tune with `MODEL_SEEDS=model453`, hold out the default)
+    // otherwise (#453 ran it on `MODEL_SEEDS` model453, model426 and
+    // holdout3 and picked by the total over the three)
     let base = Slow {
         m: 32,
         step: 0.05,

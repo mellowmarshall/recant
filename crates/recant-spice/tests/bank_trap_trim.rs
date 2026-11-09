@@ -325,6 +325,29 @@ fn check(ph: usize, jobs: &[Job]) {
                 .abs()
                 * 1e3
         };
+        // the fill's tail in the window: the k = 2 16-cycle mean's distance
+        // from the window's mean, and the worst k = 2 cycle of its second
+        // half (#453 review)
+        let off = |a: usize| {
+            (c[a..a + 16]
+                .iter()
+                .fold(Cx::default(), |s, y| s + y.v[2])
+                .scale(1.0 / 16.0)
+                - fin[0])
+                .abs()
+                * 1e3
+        };
+        let late = tail[STEADY / 2..]
+            .iter()
+            .map(|y| y.v[2].abs())
+            .fold(0.0, f64::max);
+        eprintln!(
+            "    {name} seed {seed}: k=2 mean phasor at {:.1}°; k=2 16-cycle mean from the window's mean at 2560 / 2944: {:.3} / {:.3} mV; worst k=2 cycle of cycles 2816–3071 {:.3} mV",
+            fin[0].arg().to_degrees(),
+            off(2560),
+            off(2944),
+            late * 1e3
+        );
         eprintln!(
             "{name} seed {seed}: steady mean {} mV, rail model at the source's gain {} mV (deck over it {:+.2?} %); k=2 per cycle {:.3}–{:.3} mV, worst k=2 cycle {} mV (cycle {}); k=2 16-cycle means at 557 / 1114 / 2560 / 3056: {:.3} / {:.3} / {:.3} / {:.3} mV; trap loss {:.3} fJ per cycle (rail model {:.3}, {:+.2} %)",
             mv(&fin),

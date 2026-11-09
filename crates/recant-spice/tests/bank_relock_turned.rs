@@ -97,8 +97,10 @@ fn longest_out(ok: &[bool]) -> usize {
     ok.split(|x| *x).map(<[bool]>::len).max().unwrap_or(0)
 }
 
-/// Run `runs` (through the store), print each and return the failures.
-fn drive(runs: &[Run]) -> Vec<String> {
+/// Run `runs` (through the store), print each and return the failures
+/// and, per run, its cycles within the joint budget over the last 1024 (0
+/// for a run that failed).
+fn drive(runs: &[Run]) -> (Vec<String>, Vec<usize>) {
     let cx = Ctx::new(&asap7::tools_dir(), BENCH.as_ref(), 0).unwrap();
     let d = &cx.design;
     let p = Plant {
@@ -145,17 +147,25 @@ fn drive(runs: &[Run]) -> Vec<String> {
     });
     let done = done.into_inner().expect("the results");
     let mut fails = Vec::new();
+    let mut within = Vec::new();
     for ((c, sl, e, n, k, h), r) in runs.iter().zip(done) {
         let r = match r.expect("every run") {
             Ok(r) => r,
             Err(x) => {
                 fails.push(format!("{}: {x}", c.name));
+                within.push(0);
                 continue;
             }
         };
         let cy = &r.cycles;
         let ok: Vec<bool> = cy.iter().map(|y| sr::locked(d, y, true)).collect();
         let jt: Vec<bool> = cy.iter().map(|y| joint(d, y, JOINT)).collect();
+        within.push(
+            jt[cy.len().saturating_sub(1024)..]
+                .iter()
+                .filter(|x| **x)
+                .count(),
+        );
         let tail = &cy[cy.len() - 1024..];
         let band = tail.iter().map(|y| y.band).fold(0.0, f64::max);
         let worst: Vec<String> = d
@@ -196,13 +206,13 @@ fn drive(runs: &[Run]) -> Vec<String> {
         runs.len()
     );
     fails.extend(wrong);
-    fails
+    (fails, within)
 }
 
 #[test]
 #[ignore = "needs the ASAP7 SPICE tools"]
 fn the_turned_law_relocks_drift_and_stays_locked() {
-    let fails = drive(&runs());
+    let (fails, _) = drive(&runs());
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
 
@@ -222,7 +232,7 @@ fn at_m_128_a_step_that_holds_the_trim_offset_relocks_slowly() {
         g.push((CASES[1], s, READING_ERROR, CYCLES, k, Schedule::None));
         g.push((CASES[2], s, READING_ERROR, CYCLES, k, Schedule::None));
     }
-    let fails = drive(&g);
+    let (fails, _) = drive(&g);
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
 
@@ -242,7 +252,7 @@ fn acquire_then_hold_keeps_the_joint_budget() {
         .filter(|r| r.0.drift_ppm == 0.0 || r.2 > 0.0 || r.0.drift_ppm < -200.0)
         .map(|(c, s, e, _, k, _)| (c, s, e, 3 * CYCLES / 2, k, Schedule::Fixed(h)))
         .collect();
-    let fails = drive(&g);
+    let (fails, _) = drive(&g);
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
 
@@ -258,7 +268,7 @@ fn a_state_driven_hold_on_new_seeds() {
         .filter(|r| r.0.drift_ppm == 0.0 || (r.0.drift_ppm < -200.0 && r.2 < 0.0))
         .map(|(c, s, e, _, k, _)| (c, s, e, 3 * CYCLES / 2, k + SEEDS, Schedule::State(SETTLE)))
         .collect();
-    let fails = drive(&g);
+    let (fails, _) = drive(&g);
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
 
@@ -285,6 +295,16 @@ fn a_holding_step_per_harmonic_on_new_seeds() {
         .iter()
         .map(|&(c, s, e, n, k, _)| (c, s, e, n, k, Schedule::State(SETTLE)))
         .collect();
-    let fails = drive(&[pick, old].concat());
+    let (mut fails, within) = drive(&[pick.clone(), old].concat());
+    // the claim: every weighted run within the joint budget for all of the
+    // last 1024 cycles (#426's hold on the same seeds: 718–1008)
+    for ((c, _, _, _, k, _), n) in pick.iter().zip(&within) {
+        if *n < 1024 {
+            fails.push(format!(
+                "{} seed {k}: {n} of the last 1024 cycles within the joint budget",
+                c.name
+            ));
+        }
+    }
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }

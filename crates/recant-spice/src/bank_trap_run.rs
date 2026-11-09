@@ -80,7 +80,12 @@ pub const SEGMENT_CYCLE: u64 = 40 << 20;
 pub const PWL: usize = 96;
 
 /// The version of what a segment extracts from its run (the harmonics,
-/// the traps' loss): part of a segment's store key.
+/// the traps' loss): part of a segment's store key. Version 1 segments
+/// took the loss from the undrifted design's `R_m`; it now comes from the
+/// plant's ([`loss_traps`], #453 review). Every stored segment has no
+/// actuator resistance, and there the two differ by the drift's share of
+/// `R_m` only (+0.029 % at −286 ppm untrimmed, within 0.008 % trimmed),
+/// so the version is kept and no stored run is lost.
 pub const EXTRACT: u32 = 1;
 
 /// The gain of the piecewise-linear source at harmonic `k`: linear
@@ -272,6 +277,12 @@ fn trap_index(d: &Design) -> Vec<(usize, f64)> {
         .collect()
 }
 
+/// The traps whose motional loss a segment at drift `ppm` reads: (index,
+/// the plant's `R_m`, the trim's actuator included).
+pub fn loss_traps(r: &Trapped, ppm: f64) -> Vec<(usize, f64)> {
+    trap_index(&r.plant(ppm))
+}
+
 /// A segment's cycles and end state.
 type Segment = (Vec<TrapCycle>, Vec<(String, f64)>);
 
@@ -310,7 +321,7 @@ fn segment(
     let text = segment_deck(r, ppm, seq, state);
     let path = dir.join(format!("{}.txt", key(&text, ppm, r.temp)));
     let names = states(d, r.ph);
-    let traps = trap_index(d);
+    let traps = loss_traps(r, ppm);
     if let Some(hit) = std::fs::read_to_string(&path)
         .ok()
         .and_then(|s| parse(&s, &names, traps.len()))

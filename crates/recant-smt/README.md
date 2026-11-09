@@ -2568,6 +2568,14 @@ Slice 10 of #315.
   `msize` 1 the whole-run `backend` forward and backward
   (`backend_far_sim.rs`, 3 s and 97 MB in all).
 
+**Measured** (Z3 rlimit, two empty scratch caches, `--test-threads=1`,
+main `e3fc077` and this branch, rows by query name): of 2,212 rows, 20
+changed, all of memory programs. The memory `backend-sim` queries total
+42,400 on main and 39,819 here (`array_reverse.rc msize 4` 2,624 →
+1,882; the most, `call_park.rc msize 0 back`, 3,210 → 3,263). No row of
+a program of words alone changed. The 52 stretch lemmas cost 80 to 152
+each (5,112 in all).
+
 **Checked** (tests/certs/backend_call_links.rs, backend_far_sim.rs, and
 every simulation test before): every placed stretch's lemma of the
 examples and memory programs proves (with park flags in a memory

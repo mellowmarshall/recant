@@ -1,7 +1,8 @@
 //! The deck record of the measured ngspice tables (issue #438,
 //! `recant_spice::lal2_deck_record`): every recorded fingerprint is the
 //! current deck's, so a deck change makes its table a stale measurement
-//! (measure it again); every deck the writer reads is recorded; the
+//! (measure it again); every deck the writer reads is recorded (for the
+//! front table, every deck that one of its rows comes from); the
 //! structural columns (`stages`, `copy_stages`, `se_count`) repeat the
 //! code's counts; the benches' devices are the committed extract's; and
 //! each writer's header is its table's, byte for byte.
@@ -10,8 +11,10 @@
 use recant_energy::measured::Table as Tsv;
 use recant_spice::asap7::Flavor;
 use recant_spice::devices::{self, Pair};
-use recant_spice::lal2_deck_record::{Table, cells, lines, parse, runs};
-use recant_spice::lal2_front_report::{E, Figures, decks};
+use recant_spice::lal2_deck_record::{Table, cells, front, lines, parse, runs};
+use recant_spice::lal2_front_report::{E, Figures, Point, decks};
+use recant_spice::lal2_wire::Quantile;
+use recant_spice::vdd_flavor::Cond;
 use recant_spice::{
     lal2_datapath_tsv, lal2_front_tsv, lal2_prefix, lal2_restart_tsv, lal2_rf, lal2_ring, pex,
 };
@@ -49,6 +52,62 @@ fn fresh(table: Table, text: &str, all: bool) {
 #[test]
 fn front_decks_are_the_measured_ones() {
     fresh(Table::Front, recant_energy::FRONT_TSV, false);
+}
+
+/// The front table's writer records the decks of the runs it reads, and
+/// each of its rows comes from one deck at one pick and wire (the deck
+/// whose rows carry the row's unit): every part of each such deck is
+/// recorded, and nothing else is.
+#[test]
+fn every_front_row_has_its_decks_recorded() {
+    let text = recant_energy::FRONT_TSV;
+    let rows = Tsv::parse(text, "unit").unwrap();
+    let recorded: Vec<String> = parse(text).unwrap().into_iter().map(|r| r.0).collect();
+    let all = runs(Table::Front);
+    let mut want: Vec<String> = Vec::new();
+    for row in rows.select(&[]).unwrap() {
+        let unit = row.cell("unit").unwrap();
+        let units = |d| lal2_front_tsv::rows_of(d, &zero(d));
+        let deck = decks()
+            .into_iter()
+            .find(|d| units(*d).iter().any(|r| r.0 == unit));
+        let deck = deck.unwrap_or_else(|| panic!("no deck has the unit {unit}"));
+        let pick = lal2_prefix::PICKS.iter().find(|p| {
+            p.flavor.lib() == row.cell("flavor").unwrap()
+                && format!("{:.2}", p.vdd) == row.cell("vdd_v").unwrap()
+                && p.hz == row.num("clock_hz").unwrap()
+        });
+        let wire = row.cell("wire").unwrap();
+        let q = [Quantile::Median, Quantile::P90]
+            .into_iter()
+            .find(|q| q.name() == wire);
+        let at = Point {
+            pick: *pick.expect("the row's pick"),
+            cond: Cond::TYPICAL,
+            q: q.expect("the row's wire"),
+        };
+        let stem = front(deck, &at, 0).replace("part0", "");
+        let parts: Vec<&String> = all
+            .iter()
+            .map(|r| &r.label)
+            .filter(|l| l.starts_with(&stem))
+            .collect();
+        assert!(!parts.is_empty(), "{stem}: no deck in the code");
+        for l in parts {
+            if !want.contains(l) {
+                want.push(l.clone());
+            }
+        }
+    }
+    for l in &want {
+        assert!(
+            recorded.contains(l),
+            "{l}: a row comes from this deck, but it is not recorded"
+        );
+    }
+    for l in &recorded {
+        assert!(want.contains(l), "{l}: recorded, but no row comes from it");
+    }
 }
 
 #[test]

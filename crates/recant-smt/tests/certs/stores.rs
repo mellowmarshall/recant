@@ -13,7 +13,8 @@
 //! not filled, a copy out of the array in place of its shadow), refuted.
 
 use crate::support::stores_ir::{
-    at, branch_ir, global_store_ir, mixed_ir, poison_ir, put_ir, scoped_ir, store_fn, update_ir,
+    RMW_FORMS, at, branch_ir, global_store_ir, mixed_ir, poison_ir, put_ir, rmw_ir, scoped_ir,
+    store_fn, update_ir,
 };
 use crate::support::{arrays_ir, demangled, prove, z3};
 use recant_lift::Lifted;
@@ -49,8 +50,9 @@ fn stores(f: &Func) -> usize {
 }
 
 /// The structural check of `l`: its store, history and store bound
-/// lemmas, and the value lemmas of loads of a written array, by count.
-pub(crate) fn structural(f: &Func, l: &Lifted, what: &str) -> [usize; 4] {
+/// lemmas, the value lemmas of loads of a written array, and its
+/// read-modify-write lemmas (#432), by count.
+pub(crate) fn structural(f: &Func, l: &Lifted, what: &str) -> [usize; 5] {
     let found = lift_struct::check(f, l).unwrap_or_else(|e| panic!("{what}: {e}"));
     let named = |n: &str| found.lemmas.iter().filter(|c| c.name == n).count();
     [
@@ -58,6 +60,7 @@ pub(crate) fn structural(f: &Func, l: &Lifted, what: &str) -> [usize; 4] {
         named("lift-rule store history"),
         named("lift-rule store bound"),
         named("lift-rule load of a written array"),
+        named("lift-rule read-modify-write"),
     ]
 }
 
@@ -75,7 +78,8 @@ fn the_checker_reads_run_time_stores() {
     );
     assert_eq!(f.rets, [16; 16]);
     assert_eq!(f.params.len(), 32);
-    assert_eq!(structural(&f, &l, KERNEL), [1, 1, 1, 1]);
+    // 16-bit words: each read-modify-write keeps its history word (#432)
+    assert_eq!(structural(&f, &l, KERNEL), [1, 1, 1, 1, 0]);
     // `lift` checks each goal alone (#423), after the premises: the run
     // ends, no bound passed, no panic, not `oob`, the memory, and each
     // variable (16 result words, every other one as it started)
@@ -95,11 +99,23 @@ fn the_checker_reads_run_time_stores() {
         let m = f.memory.as_ref().expect("arrays");
         assert_eq!((stores(&f), m.msize, m.arrays[0].shadow), (n, 24, Some(16)));
         let (_, l) = both_in(&ir, "f");
-        let loads = usize::from(n == 3);
-        assert_eq!(structural(&f, &l, "form"), [1, 1, 1, loads], "{ir}");
+        // the updates' `+= v` is a read-modify-write (#432)
+        let more = usize::from(n == 3);
+        assert_eq!(structural(&f, &l, "form"), [1, 1, 1, more, more], "{ir}");
         let names: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names[..3], ["i", "v", "t@0"]);
         assert_eq!(f.rets.len(), 8);
+    }
+    // each read-modify-write form (#432): of 32-bit words its lemma, else
+    // (narrow words, a second use of the load) a store with its history
+    for (w, k, twice) in RMW_FORMS {
+        let (f, l) = both_in(&rmw_ir(w, k, twice), "f");
+        let [store, _, bound, _, rmw] = structural(&f, &l, "rmw");
+        let one = w == 32 && !twice;
+        assert_eq!(
+            (store, bound, rmw),
+            (usize::from(!one), 1, usize::from(one))
+        );
     }
 }
 
@@ -131,6 +147,45 @@ fn near_misses_of_the_store_rules_are_refused_by_the_checker() {
     );
 }
 
+/// The read-modify-write forms (#432) that the certificate tests prove:
+/// `t[i & 7] += c` of 32-bit words (`c` a value or a constant), and two
+/// that keep a history word (16-bit words, and a second use of the load).
+pub(crate) fn rmw_forms() -> Vec<(String, (Func, Lifted))> {
+    [
+        (32, None, false),
+        (32, Some(-1), false),
+        (16, None, false),
+        (32, Some(1), true),
+    ]
+    .into_iter()
+    .map(|(w, k, twice)| {
+        let ir = rmw_ir(w, k, twice);
+        (format!("stores::rmw{w} {k:?} {twice}"), both_in(&ir, "f"))
+    })
+    .collect()
+}
+
+/// `l` (of `rmw_ir(32, None, false)`) with its read-modify-write's second
+/// exchange, and its mirror, one word on: still reversible, and wrong (the
+/// sum lands in the next word, and that word's old word in the carrier).
+pub(crate) fn moved(l: &Lifted) -> Lifted {
+    edited(l, |body| {
+        let at: Vec<usize> = (0..body.len())
+            .filter(|i| at_run_time(&body[*i], MemOp::Exch))
+            .collect();
+        assert_eq!(at.len(), 4, "{at:?}");
+        for i in [at[1], at[2]] {
+            if let StmtKind::Mem { e, .. } = &mut body[i].kind {
+                *e = recant_lift::ops::bin(
+                    recant_syntax::ast::BinOp::Add,
+                    e.clone(),
+                    recant_lift::ops::lit(1),
+                );
+            }
+        }
+    })
+}
+
 /// Needs Z3 (scripts/smt/setup.sh): the kernel and every store form are
 /// certified by `lift` and `lift-mem`. The kernel's `lift`, one check per
 /// goal (#423), stays below half the attempt limit (it proved at
@@ -150,6 +205,7 @@ fn store_kernels_are_certified() {
         all.push((format!("stores::{n}"), both_in(&ir, "f")));
     }
     all.push((KERNEL.to_string(), both_in(arrays_ir(), KERNEL)));
+    all.extend(rmw_forms());
     for (name, (f, l)) in &all {
         let mem = lift_mem::wrapper(f, l, name).expect("lift-mem");
         for c in [lift(f, l, name), mem] {
@@ -274,5 +330,10 @@ fn near_misses_of_run_time_stores_are_refuted() {
     refuted(
         &lift(&f, &from_array, "from the array"),
         "a copy out of the array",
+    );
+    let (f, l) = both_in(&rmw_ir(32, None, false), "f");
+    refuted(
+        &lift(&f, &moved(&l), "moved"),
+        "a read-modify-write's second exchange one word on",
     );
 }

@@ -307,8 +307,10 @@ impl St<'_> {
         j: &mut usize,
     ) -> Result<(), String> {
         let ins = &self.f.blocks[b].insts[i];
-        if let crate::llvm_ir::Kind::Store { .. } = ins.kind {
-            // no history region indexed by the counter yet (#403)
+        let rmw = crate::lift_rmw::triple(self.f, b, i).is_some();
+        if matches!(ins.kind, crate::llvm_ir::Kind::Store { .. }) || rmw {
+            // no history region indexed by the counter yet (#403), and a
+            // read-modify-write's load is its store's (#432)
             return Err("a store at a run-time index in an in-place loop".into());
         }
         let Some(name) = &ins.name else {

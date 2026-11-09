@@ -107,3 +107,40 @@ pub fn looped_ir(narrow: bool) -> String {
         at(7, step)
     )
 }
+
+/// `t[i & 7] += c` with `t: &mut [uW; 8]` (`W` of `w` bits) and `c` the
+/// constant `k` or, with `None`, the parameter `v: uW`: one
+/// read-modify-write (#432). With `twice`, the old word is stored at
+/// `t[(i >> 3) & 7]` too: a second use of the load, so the store keeps
+/// its history word.
+pub fn rmw_ir(w: u32, k: Option<i32>, twice: bool) -> String {
+    let b = w / 8;
+    let step = match b {
+        1 => "i8".to_string(),
+        b => format!("[{b} x i8]"),
+    };
+    let c = k.map_or("%v".to_string(), |k| k.to_string());
+    let second = match twice {
+        true => format!(
+            "  %h = lshr i32 %i, 3\n  %n = and i32 %h, 7\n  %j = zext nneg i32 %n to i64\n  %r = getelementptr inbounds nuw {step}, ptr %t, i64 %j\n  store i{w} %x, ptr %r, align {b}\n"
+        ),
+        false => String::new(),
+    };
+    format!(
+        "define void @f(ptr noalias noundef align {b} dereferenceable({}) %t, i32 noundef %i, i{w} noundef %v) {{\nstart:\n{}  %x = load i{w}, ptr %p, align {b}\n  %y = add i{w} %x, {c}\n  store i{w} %y, ptr %p, align {b}\n{second}  ret void\n}}\n",
+        8 * b,
+        at(7, &step)
+    )
+}
+
+/// `rmw_ir`'s forms: width, constant, and the load's second use.
+pub const RMW_FORMS: [(u32, Option<i32>, bool); 8] = [
+    (32, None, false),
+    (32, Some(-1), false),
+    (16, Some(1), false),
+    (16, None, false),
+    (8, None, false),
+    (8, Some(-3), false),
+    (16, Some(1), true),
+    (32, Some(1), true),
+];

@@ -31,6 +31,9 @@
 //!   t <=> m[a]` through a second ancilla `t`, with a third `t ^= v` that
 //!   would leave `t` at `v`. One exchange does the same work: the carrier
 //!   comes back holding the old word.)
+//! - **A read-modify-write** (a load, an add and a store of one pointer,
+//!   with no other use of the load or the add) keeps no history word:
+//!   `crate::rmw` lifts it as two exchanges of one carrier around the add.
 //! - **The results.** Before `inv(C)`, each word of a written array is
 //!   copied from the shadow into its result variable, `out ^= m[s + i]`
 //!   (MXOR, [`copy`]), in place of `out ^= r`.

@@ -49,6 +49,10 @@
 //! - At the return, each copy reads its shadow word: the reading's
 //!   result word unless LLVM's word is poison.
 //!
+//! A read-modify-write (a load, an add and a store of one pointer) is
+//! `crate::lift_rmw`'s form, with no history word; its lemma keeps this
+//! relation too.
+//!
 //! **Refused by name:** a store in an in-place loop (`crate::lift_loop`;
 //! the lifter refuses it too, #403), and a written array under the
 //! consuming contract.
@@ -81,7 +85,7 @@ fn mem(op: MemOp, x: &str, e: Expr) -> Stmt {
 
 /// The address `base + x` (`x` alone at base 0, as the lifter writes a
 /// load's).
-fn address(base: u32, x: Expr) -> Expr {
+pub(crate) fn address(base: u32, x: Expr) -> Expr {
     match base {
         0 => x,
         b => ops::bin(BinOp::Add, ops::lit(b), x),
@@ -187,6 +191,15 @@ fn parts(i: &Ins) -> Result<(u32, &Arg, u32, &Arg), String> {
 }
 
 impl St<'_> {
+    /// Is `h` an ancilla of no value, not scratch, and not written on
+    /// path `p` (so 0 there)?
+    pub(crate) fn no_value(&self, p: &Path, h: &str) -> bool {
+        self.ancillas.contains(h)
+            && !self.scratch.contains(h)
+            && !self.value_vars.contains(h)
+            && !p.written.contains(h)
+    }
+
     /// Run-time store `i` against `stmts` (from `at`): the template (the
     /// module documentation) and its lemmas.
     pub(crate) fn store(
@@ -203,11 +216,7 @@ impl St<'_> {
             return Err("a store's first statement is not an update".into());
         };
         let h = h.text.clone();
-        let fresh = self.ancillas.contains(&h)
-            && !self.scratch.contains(&h)
-            && !self.value_vars.contains(&h)
-            && !p.written.contains(&h);
-        if !fresh {
+        if !self.no_value(p, &h) {
             return Err(format!(
                 "a store's history word `{h}` is not a fresh ancilla"
             ));
@@ -243,7 +252,7 @@ pub fn lemmas(f: &Func, i: &Ins) -> Result<Vec<Certificate>, String> {
 
 /// The words of the array `i` reaches in `f`: its shadow's first word and
 /// its length, and its width.
-fn shadow(f: &Func, i: &Ins) -> Result<(u32, u32, u32), String> {
+pub(crate) fn shadow(f: &Func, i: &Ins) -> Result<(u32, u32, u32), String> {
     let (Kind::Store { array, .. } | Kind::Load { array, .. }) = &i.kind else {
         return Err("not a run-time access".into());
     };
@@ -259,7 +268,7 @@ fn shadow(f: &Func, i: &Ins) -> Result<(u32, u32, u32), String> {
 /// Operand `k` of width `w`, `a` its argument: the reading's value and
 /// the R-MIR word, with the premise that the word is below `2^w` and is
 /// the bits unless poison (a local); a constant's word and bits.
-fn operand(s: &mut Script, k: usize, a: &Arg, w: u32) -> Result<(V, String), String> {
+pub(crate) fn operand(s: &mut Script, k: usize, a: &Arg, w: u32) -> Result<(V, String), String> {
     match a {
         Arg::Local(_) => {
             let b = s.declare(&format!("b{k}"), Sort::Bv(w));
@@ -288,7 +297,7 @@ fn word_of(a: &Arg) -> String {
 /// The memory relation at word `a` (the module documentation) between
 /// R-MIR memory `lm` and the reading's memory `mm`, `q` LLVM's poison at
 /// `a`, and `inside` whether `a` is in the array's shadow.
-fn relation(lm: &str, mm: &str, a: &str, q: &str, (inside, w): (&str, u32)) -> String {
+pub(crate) fn relation(lm: &str, mm: &str, a: &str, q: &str, (inside, w): (&str, u32)) -> String {
     let r = app("select", &[lm, a]);
     let same = eq(&r, &app("select", &[mm, a]));
     and(&[
@@ -298,7 +307,7 @@ fn relation(lm: &str, mm: &str, a: &str, q: &str, (inside, w): (&str, u32)) -> S
 }
 
 /// Is word `a` in the shadow from `s` of `n` words?
-fn within(a: &str, (s, n): (u32, u32)) -> String {
+pub(crate) fn within(a: &str, (s, n): (u32, u32)) -> String {
     let lo = app("bvuge", &[a, &lit(32, u64::from(s))]);
     let hi = app("bvult", &[a, &lit(32, u64::from(s + n))]);
     and(&[lo, hi])
@@ -335,7 +344,7 @@ fn setup(i: &Ins, what: &str) -> Result<Setup, String> {
 
 /// The bound premise of an access of `len` words at index `x`: unless
 /// poison, below `len` (proven by the access's bound lemma).
-fn bounded(x: &V, from: u32, len: u32) -> String {
+pub(crate) fn bounded(x: &V, from: u32, len: u32) -> String {
     let inside = app(
         "bvult",
         &[&zext(32 - from, &x.bits), &lit(32, u64::from(len))],

@@ -43,6 +43,7 @@ it).
 | `lift_div` | The division chain (#158, #366): the checker's own composition of the step templates, and its step, floor and end lemmas on the Euclid reading; a division by a constant's one lemma |
 | `sim_lift`, `lift_split` | The `lift` certificate by simulation; a lifted `main` cut into its compute and uncompute halves |
 | `sim_lift_mem` | The data memory of `lift-sim`: one memory with run-time loads, the memory at each cut with run-time stores |
+| `lift_store`, `lift_rmw` | Run-time stores in the structural lift check: the fill, the store template with its store, history and bound lemmas, the copies (#403); the read-modify-write form with no history word and its lemma (#432) |
 | `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
 | `core_word` | The core terms' words in QF_BV, from core.bend |
@@ -252,7 +253,23 @@ value zero-extended in a 32-bit word and ignores the flags.
   store template `h ^= v; h <=> m[base + x]` with its store, history and
   bound lemmas, the copies out of the shadow, the memory relation word by
   word) and `lift-sim` (#423, `sim_lift_mem`: the memory at each cut,
-  below). A store in a loop is refused by name by both readers.
+  below). **The read-modify-write form** (#432, `lift_rmw`): a run-time
+  load of a written array of 32-bit words, an `add` of the loaded value
+  and an operand `c`, and a store of the sum through the same pointer,
+  three instructions in a row with no other use of the load or the add,
+  is lifted with no history word: `h <=> m[base + x]; h += c; h <=>
+  m[base + x]`, `h` a carrier that is 0 before and after. The structural
+  check matches it to the lifter's table (`recant_lift::rules::rmw`) and
+  proves its lemma, which runs those very statements against the
+  reading's load, add and store, poison word by word; `lift`, `lift-mem`
+  and `lift-sim` read the program as before (the mirror is cut after
+  each of the two exchanges). A narrow read-modify-write keeps its
+  history word: with the add turned to the word's top it runs right, but
+  `huffman::count_lengths`'s whole-run `lift` was undecided at rlimit
+  400,000,000 for each result word (each stored word equals LLVM's only
+  while every shadow word is below `2^16`, which the solver must carry
+  through the 16 aliasing stores). A store in a loop is refused by name
+  by both readers, a read-modify-write too.
   Refused: a run-time index into an array stored at a constant index, a
   written array reached at a constant index, a store into
   a table, a step that is not the load's width, a misaligned offset, a

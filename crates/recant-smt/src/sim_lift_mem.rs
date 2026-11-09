@@ -27,6 +27,18 @@
 //!   memory a run can bring to a top is one the segment from there starts
 //!   from: the induction over the cuts is the solver's, not an argument
 //!   here.
+//!
+//!   The second and third parts (`M` is `DATA` outside the shadows, each
+//!   narrow shadow word below `2^w`) cannot refute a program alone
+//!   (#432): they are of `M` alone, and no lifted statement reaches `M`.
+//!   A segment's `M` starts as `initial` (each shadow word a `noundef`
+//!   parameter of `w` bits, zero-extended) or as the top's memory (the
+//!   parts assumed); a store writes `zext(val)` of the array's own width
+//!   at `base + zext(idx)`; a join picks one edge's memory. So a run whose
+//!   `M` breaks a part at an arrival has, on the same path before it, a
+//!   store whose index is poison or not below its array's words: that run
+//!   breaks the segment's `oob` claim too. The parts are checked anyway;
+//!   `tests::the_claim_at_an_arrival_has_its_parts` pins them.
 //! - **At `C`'s end**, no memory claim: the copies (`out ^= m[s + i]`) are
 //!   the end's words, which the result claim checks, and each block of
 //!   the uncompute half gives back the memory it was entered with

@@ -31,7 +31,9 @@ pub(crate) fn renamed(s: &Stmt, to: &dyn Fn(&str) -> Option<Expr>) -> Result<Stm
 }
 
 impl St<'_> {
-    /// Instruction `k` of block `b` against `stmts` (from `at`).
+    /// Instruction `k` of block `b` against `stmts` (from `at`): the
+    /// instructions it takes (three for a read-modify-write,
+    /// `crate::lift_rmw`).
     pub(crate) fn inst(
         &mut self,
         p: &mut Path,
@@ -39,22 +41,29 @@ impl St<'_> {
         k: usize,
         stmts: &[Stmt],
         at: &mut usize,
-    ) -> Result<(), String> {
+    ) -> Result<usize, String> {
         let i = &self.f.blocks[b].insts[k];
         if let Kind::NoPanic { c, on, callee } = &i.kind {
-            return crate::llvm_panic::stated(self.l, &self.f.blocks[b].label, (c, *on), callee);
+            crate::llvm_panic::stated(self.l, &self.f.blocks[b].label, (c, *on), callee)?;
+            return Ok(1);
         }
-        if let Kind::Store { .. } = &i.kind {
+        let rmw = crate::lift_rmw::triple(self.f, b, k);
+        if matches!(i.kind, Kind::Store { .. }) || rmw.is_some() {
             if self.f.blocks[b].label.contains('~') {
                 // an unrolled iteration's copy (`<label>~<j>`,
                 // `crate::llvm_unroll`): no history word per iteration yet
                 // (#423); the lifter refuses it too
                 return Err("a store in an unrolled loop's iteration".into());
             }
-            return self.store(p, i, stmts, at); // `crate::lift_store`
+            if rmw.is_some() {
+                self.rmw(p, (b, k), stmts, at)?; // `crate::lift_rmw`
+                return Ok(3);
+            }
+            self.store(p, i, stmts, at)?; // `crate::lift_store`
+            return Ok(1);
         }
         let Some(name) = &i.name else {
-            return Ok(()); // llvm.assume: a precondition of the reading
+            return Ok(1); // llvm.assume: a precondition of the reading
         };
         let m: Matched = lift_rules::matched(i).map_err(|e| format!("`%{name}`: {e}"))?;
         let cited = self.l.rules.get(name).copied();
@@ -66,7 +75,7 @@ impl St<'_> {
         }
         if self.straight(p, (i, name, &m), stmts.get(*at))? {
             *at += 1;
-            return Ok(());
+            return Ok(1);
         }
         let t = self.fresh(p, name)?;
         let mut map = self.operands(p, &m)?;
@@ -163,6 +172,6 @@ impl St<'_> {
         p.written.insert(t.clone());
         p.held.insert(t.clone(), name.clone());
         p.env.insert(name.clone(), Loc::Var(t));
-        Ok(())
+        Ok(1)
     }
 }

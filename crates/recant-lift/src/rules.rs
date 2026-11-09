@@ -235,6 +235,24 @@ pub fn load(v: &str, base: u32, x: Expr) -> Stmt {
     })
 }
 
+/// The statements of a read-modify-write of a 32-bit word (`crate::rmw`,
+/// #432): `h <=> m[a]; h += c; h <=> m[a]`, `h` a fresh carrier (0
+/// before, 0 after). recant-smt's `lift_rmw` matches its instances and
+/// proves this template on its own operands.
+pub fn rmw(h: &str, a: Expr, c: &Expr) -> Vec<Stmt> {
+    let exch = || {
+        stmt(StmtKind::Mem {
+            op: recant_syntax::ast::MemOp::Exch,
+            x: recant_syntax::ast::Name {
+                text: h.to_string(),
+                span: recant_syntax::span::Span::default(),
+            },
+            e: a.clone(),
+        })
+    };
+    vec![exch(), update(UpdateOp::Add, h, c.clone()), exch()]
+}
+
 /// The load of a division (`crate::divide`): scratch `R` (0 before) gets
 /// the dividend, `R ^= a`. A step template of the table, as are
 /// [`div_carry`], [`div_take`] and [`div_end`] (recant-smt's `lift_div`

@@ -4,7 +4,9 @@
 //! returns, and one behind a declared `noalias` scope, each run with its
 //! data memory on the R-MIR interpreter and the backend, forward and
 //! backward, against a model; a store before and after a loop (#423) on
-//! the interpreter; and each store rule's near miss refused by name. The checker's twins are in recant-smt `tests/certs/stores.rs`.
+//! the interpreter; the read-modify-write forms (#432) of 8, 16 and 32
+//! bits on both machines, both ways; and each store rule's near miss refused
+//! by name. The checker's twins are in recant-smt `tests/certs/stores.rs`.
 
 #[path = "support/stores_ir.rs"]
 mod stores_ir;
@@ -16,8 +18,8 @@ use recant_lift::{Error, Lifted};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use stores_ir::{
-    at, branch_ir, global_store_ir, looped_ir, mixed_ir, poison_ir, put_ir, scoped_ir, store_fn,
-    update_ir,
+    RMW_FORMS, at, branch_ir, global_store_ir, looped_ir, mixed_ir, poison_ir, put_ir, rmw_ir,
+    scoped_ir, store_fn, update_ir,
 };
 
 fn lifted(ir: &str) -> Lifted {
@@ -125,6 +127,67 @@ fn run_time_stores_run_as_their_models() {
     }
 }
 
+/// Each read-modify-write form (`rmw_ir`: `t[i & 7] += c` of 8, 16 and 32
+/// bits, `c` a constant or `v`) of 32-bit words lifts as two exchanges of
+/// one carrier around the add, with no history word; of narrow words, or
+/// with a second use of the load, as a load and a store with its history
+/// word. Each runs as its model on the
+/// interpreter and the backend, forward and backward, with sums that
+/// wrap at `2^w`.
+#[test]
+fn read_modify_writes_run_as_their_models() {
+    for (w, k, twice) in RMW_FORMS {
+        let l = lifted(&rmw_ir(w, k, twice));
+        let text = recant_syntax::print::print(&l.program);
+        let what = format!("{w} {k:?} {twice}: {text}");
+        let carriers = l
+            .roles
+            .iter()
+            .filter(|r| **r == recant_lift::walk::Role::Carrier);
+        let one = w == 32 && !twice;
+        assert_eq!(carriers.count(), usize::from(one), "{what}");
+        // each direction: the fill, then two exchanges for the
+        // read-modify-write, else one per store
+        let stores = if one { 2 } else { 1 + usize::from(twice) };
+        assert_eq!(text.matches("<=> m[").count(), 2 * (8 + stores), "{what}");
+        // a load (MXOR) of the word, unless one read-modify-write
+        assert_eq!(text.contains("^= m[8 +"), !one, "{what}");
+        let wm = l.memory.as_ref().expect("the data memory");
+        assert_eq!((wm.msize(), wm.memory.arrays[0].shadow), (16, Some(8)));
+        let c = recant_mir::wf::check(&wm.module).expect("checked");
+        let b = recant_backend::compile_mem(&c, wm.msize()).expect("compiles");
+        let vars = wm.module.vars.len();
+        let mask = recant_lift::ops::mask(w);
+        for (i, v) in [(0, 1), (13, 0xffff_ffff), (58, 0x8000_0001), (63, 7)] {
+            let v = v & mask;
+            let t: Vec<u32> = (0..8u32).map(|j| (mask - j * 3) & mask).collect();
+            let mut mem = t.clone();
+            mem.extend((0..8u32).map(|j| j.wrapping_mul(0x9e37_79b9)));
+            let mut start = wm.store(&l, &[i, v]);
+            start.extend_from_slice(&mem);
+            let end = run(&c, Dir::Forward, FUEL, 64, &start).expect("runs");
+            let add = k.map_or(v, |k| k as u32) & mask;
+            let mut want = mem.clone();
+            let old = t[(i & 7) as usize];
+            want[(i & 7) as usize] = old.wrapping_add(add) & mask;
+            if twice {
+                want[((i >> 3) & 7) as usize] = old;
+            }
+            assert_eq!(&end[vars..], &want[..], "i {i} v {v}: {what}");
+            assert_eq!(run(&c, Dir::Backward, FUEL, 64, &end), Ok(start.clone()));
+            for (from, to, dir) in [
+                (&start, &end, EmuDir::Forward),
+                (&end, &start, EmuDir::Backward),
+            ] {
+                match b.run(b.load(from, dir), 1_000_000) {
+                    Outcome::Done(m) => assert_eq!(&m, to, "{dir:?}: {what}"),
+                    o => panic!("{dir:?}: {o:?}"),
+                }
+            }
+        }
+    }
+}
+
 fn refused(ir: &str, want: &str) {
     match recant_lift::lift(ir, "f") {
         Err(Error::Unsupported { construct, .. }) => {
@@ -172,4 +235,14 @@ fn near_misses_of_the_store_rules_are_refused() {
         at(7, "[4 x i8]").replace("%i, 7", "%n, 7")
     ));
     refused(&unrolled, "a store at a run-time index in a loop");
+    // a read-modify-write in a loop (#432), in place or unrolled
+    let rmw = store_fn(&format!(
+        "  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %l ]\n{}  %x = load i32, ptr %p, align 4\n  %y = add i32 %x, 1\n  store i32 %y, ptr %p, align 4\n  %n1 = add i32 %n, 1\n  %c = icmp eq i32 %n1, %v\n  br i1 %c, label %done, label %l\ndone:\n  ret void\n",
+        at(7, "[4 x i8]").replace("%i, 7", "%n, 7")
+    ));
+    refused(&rmw, "a store at a run-time index in a loop");
+    refused(
+        &rmw.replace("icmp eq i32 %n1, %v", "icmp eq i32 %n1, 4"),
+        "a store at a run-time index in a loop",
+    );
 }

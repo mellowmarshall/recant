@@ -14,8 +14,10 @@
 //! the memory claim at the loop's back edge sees: the pass that exits
 //! makes no exchange.
 
-use crate::stores::{KERNEL, at_run_time, both_in, edited};
-use crate::support::stores_ir::{branch_ir, looped_ir, poison_ir, put_ir, scoped_ir, update_ir};
+use crate::stores::{KERNEL, at_run_time, both_in, edited, moved, rmw_forms};
+use crate::support::stores_ir::{
+    branch_ir, looped_ir, poison_ir, put_ir, rmw_ir, scoped_ir, update_ir,
+};
 use crate::support::{arrays_ir, prove, z3};
 use recant_lift::Lifted;
 use recant_mir::ir::Instr;
@@ -39,6 +41,7 @@ fn certified() -> Vec<(String, (Func, Lifted))> {
     ] {
         all.push((format!("stores::{n}"), both_in(&ir, "f")));
     }
+    all.extend(rmw_forms());
     all
 }
 
@@ -222,6 +225,12 @@ fn near_misses() -> Vec<(&'static str, Func, Lifted)> {
         "an exchange on each pass but the last",
         f,
         swapped_each_pass(&l),
+    ));
+    let (f, l) = both_in(&rmw_ir(32, None, false), "f");
+    out.push((
+        "a read-modify-write's second exchange one word on",
+        f,
+        moved(&l),
     ));
     out
 }

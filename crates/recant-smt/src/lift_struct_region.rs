@@ -33,8 +33,9 @@ impl St<'_> {
                 cur = exit;
                 continue;
             }
-            for k in 0..self.f.blocks[cur].insts.len() {
-                self.inst(p, cur, k, stmts, at)?;
+            let mut k = 0;
+            while k < self.f.blocks[cur].insts.len() {
+                k += self.inst(p, cur, k, stmts, at)?;
             }
             let blk = &self.f.blocks[cur];
             let target = |l: &String| {

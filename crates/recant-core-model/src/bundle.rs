@@ -220,16 +220,21 @@ pub fn after_first(m: &Machine, a: &Uop, b: &Uop) -> Machine {
 }
 
 /// The run-time check of an issued bundle `a` then `b`: invariant 9 on
-/// their effects as ID made them, then the structural limits. What breaks,
+/// their effects as ID made them (evaluated apart from [`pairs`]), then
+/// the structural limits. What breaks,
 /// if anything.
 pub fn check(a: &Issued, b: &Issued) -> Result<(), String> {
     let (ra, wa) = a.effects();
     let (rb, wb) = b.effects();
-    if let Some(x) = disjoint((&ra, &wa), (&rb, &wb)) {
-        return Err(format!(
-            "{:?} and {:?} share {x:?}, written by one of them",
-            a.u.ctrl, b.u.ctrl
-        ));
+    // the rule evaluated here too, apart from the pairing's: each member's
+    // writes against everything the other touches
+    for (w, other) in [(&wa, [&rb, &wb]), (&wb, [&ra, &wa])] {
+        if let Some(x) = w.iter().find(|x| other.iter().any(|o| o.contains(x))) {
+            return Err(format!(
+                "{:?} and {:?} share {x:?}, written by one of them",
+                a.u.ctrl, b.u.ctrl
+            ));
+        }
     }
     if a.u.addr.is_some() && b.u.addr.is_some() {
         return Err(format!(

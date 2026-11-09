@@ -156,7 +156,14 @@ impl Data {
             array: term.clone(),
             size: self.mem.size.clone(),
         };
-        (r, Some(llvm_store::Mem { bits: term }), assumed)
+        (
+            r,
+            Some(llvm_store::Mem {
+                bits: term,
+                poison: None,
+            }),
+            assumed,
+        )
     }
 
     /// A `Bool` at an arrival at a loop's top: the R-MIR memory `r` is the
@@ -204,7 +211,10 @@ mod tests {
             pre: Vec::new(),
             shadow: vec![(2, 16), (3, 32)],
         };
-        let m = llvm_store::Mem { bits: "lm".into() };
+        let m = llvm_store::Mem {
+            bits: "lm".into(),
+            poison: None,
+        };
         let c = d.related(Some("rm"), Some(&m)).expect("a claim");
         let at = |a: u64| app("select", &["lm", &lit(32, a)]);
         let own = shadowed(&d.shadow, &[at(2), at(3)]);

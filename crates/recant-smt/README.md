@@ -244,8 +244,20 @@ value zero-extended in a 32-bit word and ignores the flags.
   read too (#387, `llvm_store`): the function's own memory, an SMT array
   threaded through the blocks, with stores as SMT `store`; the array's
   words are parameters and results; its index bound is the `oob` claim's.
-  The memory carries no poison: a word stored from a poison value reads
-  as its bits, so the claim asks more than LLVM, never less. Each
+  **Poison word by word (#443):** in the whole-run reading
+  (`llvm_walk::encode_poison`, the `lift` certificate's) the memory has
+  a second SMT array, the poison of each word (`Sort::Flags`, a `Bool`
+  per address): no word poison at the entry, a store sets its word's
+  poison to its value's (and so clears it), a load is poison with its
+  index or its word, and a result word is poison with its word, which
+  the claim then waives. So `lift` waives exactly the words LLVM leaves
+  poison, not every word after the first poison store (#412's review).
+  The kernel's `lift` goes from rlimit 39,493,017 to 39,647,773
+  (+0.4 %; #412 measured 125,348,239 as one check). `lift-sim`'s memory
+  at a cut and the read-modify-write lemma carry no poison array: there
+  a word stored from a poison value reads as its bits, so the claim asks
+  more than LLVM, never less (a poison array at each cut is left to
+  #51). Each
   certificate takes the stores: `lift` and `lift-mem` (#387; since #423
   `lift` checks each goal alone for a function with a run-time store, so
   the kernel `huffman::count_lengths` proves at rlimit 39,493,017 in place

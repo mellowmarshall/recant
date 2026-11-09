@@ -226,8 +226,25 @@ value zero-extended in a 32-bit word and ignores the flags.
   integer parameters one `noundef` parameter per touched word (array and
   element order; a load is no instruction, its value is that
   parameter), after the returned words one result word per stored word.
-  Everything else (a run-time index, an access past an array, another
-  pointer parameter) is refused. The reading also gives the layout: the
+  **Run-time loads (#361, #368):** a `load iN` through `getelementptr T,
+  ptr %q, i64 (zext iK %x)`, `%q` at a constant byte offset into an array
+  the function never stores (a read-only parameter, or a constant global
+  table with a definitive initializer), `T` a step of `N / 8` bytes
+  (`i8`, `[2 x i8]`, `[4 x i8]`), aligned and of the array's one width,
+  is the instruction `Kind::Load`: the word at data address `base +
+  zext(%x)` of the data memory `data` (its low `N` bits), `base` the
+  element the pointer steps from. Its bound is not assumed: the
+  certificates prove it (below). The premises of a reading with one:
+  each table's words at its base (`pre_table_*`), and each word of a
+  narrow parameter array read at a run-time index below `2^N`
+  (`pre_narrow_*`, the caller's precondition: the layout puts each
+  element zero-extended in its word). Refused: a store at a run-time
+  index, a run-time index into an array the function stores, a store into
+  a table, a step that is not the load's width, a misaligned offset, a
+  `sext` index, a global that is not `constant` or whose initializer is
+  not definitive. Everything else (another run-time index, an access past
+  an array, another pointer parameter) is refused. The reading also gives
+  the layout: the
   arrays in parameter order, one data word per word of the access width
   (not per Rust element: callers and functions sharing an array must
   agree on the width), no gap. `llvm_mem` is written apart from the
@@ -351,15 +368,29 @@ the solver's own model of each query).
 - **`lift-mem`** (`lift_mem::wrapper`, #360), for each lifted function
   that touches arrays. The lifter gives the scalar program on the
   touched words (`Lifted::module`, certified by `lift`, `lift-sim` and
-  the structural check against the scalar reading above, which encode
-  words alone and so prove it has no memory instruction) and the wrapped
+  the structural check against the scalar reading above; without a
+  run-time load they encode words alone and so prove it has no memory
+  instruction; with one (#361, #368) the scalar program reads the memory
+  by MXOR only and each of them shows it ends with the memory it found:
+  `lift` by its claim (the end memory is `data`, and no run reaches a
+  load at a poison or out-of-bounds index, `oob`), `lift-sim` by its
+  segments on R-MIR's machine state with `data` (no stop at all, so no
+  address reaches `msize`; `oob` claimed per segment; any `EXCH` refused
+  by name), the structural check by the rule `load` (`v ^= m[base + x]`,
+  no rule's statement an `EXCH`) and its two lemmas per load: the value
+  lemma (the MXOR word is the reading's load unless the index is poison;
+  a load at a poison index is a precondition of that reading) and the
+  bound lemma (the index, unless poison, is below the words left, proved
+  on the index's defining instruction); and the wrapped
   program `call load_words; <the scalar main>; call store_words`
   (`Lifted::memory`). Checked without the solver: the lifter's layout and
   words are the checker's, the wrapped `main` has that shape over the
   scalar `main`'s very statements, and both modules are the lowering of
   their syntax trees. The query, on R-MIR's encoding with the data memory
   (`encode_machine`, `msize` the layout's): from the integer inputs and
-  any memory `M` (touched words below `2^w`, `pre_word_<k>`),
+  any memory `M` (touched words below `2^w`, `pre_word_<k>`; and, for a
+  narrow array read at a run-time index, every word of it below `2^w`,
+  `pre_narrow_<array>`, the precondition `lift` and `lift-sim` assume),
   `load_words` ends with each word's input variable (the checker's) at
   `M[a_k]` and each stored word's data word 0, nothing else changed; from
   the end the scalar contract gives (results `r_j` free), `store_words`

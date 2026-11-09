@@ -302,13 +302,13 @@ impl<'f> Walk<'f> {
                     Op::Bin(op @ (Bin::Shl | Bin::Lshr | Bin::Ashr), a, n @ Operand::Local(_)) => {
                         out.extend(self.shift((*op, inst.width, &inst.name), (a, n), &v)?)
                     }
-                    Op::Load(a, x) => {
+                    Op::Load(a, k, x) => {
                         let m = self.f.memory.as_ref().ok_or_else(|| {
                             Error::Internal(format!("the load `%{}` of no array", inst.name))
                         })?;
                         out.push(crate::rules::load(
                             &v,
-                            m.arrays[*a].base,
+                            m.arrays[*a].base + k,
                             self.read(x, None)?.e,
                         ));
                     }

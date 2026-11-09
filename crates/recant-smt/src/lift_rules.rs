@@ -55,6 +55,9 @@ pub enum Template {
     /// the structural check outside loops): its steps, the result in
     /// placeholder `s1`.
     Shift(Vec<Stmt>),
+    /// A run-time load: `v ^= m[base + x0]` (MXOR), `base` the array's
+    /// first data word (`crate::lift_load`).
+    Load(u32),
 }
 
 /// An instruction matched to its rule.
@@ -98,12 +101,7 @@ fn shape(i: &Ins) -> Result<Shape, String> {
         }
         Kind::Assume(_) => return Err("llvm.assume has no rule".into()),
         Kind::NoPanic { .. } => return Err("a guarded panic has no rule".into()),
-        Kind::Load { .. } => {
-            return Err(
-                "a run-time load reads the data memory, which the structural check does not model"
-                    .into(),
-            );
-        }
+        Kind::Load { idx, from, .. } => ("load".into(), vec![(idx.clone(), *from)], *from),
     })
 }
 
@@ -138,11 +136,10 @@ pub fn matched_in(
             let (steps, result) = crate::lift_div::chain(d, i.width, &xs[0], &xs[1]);
             Template::Divide(steps, result)
         }
-        Form::Load => {
-            return Err(format!(
-                "`{name}`: a load reads the data memory, which the structural check does not model"
-            ));
-        }
+        Form::Load => match &i.kind {
+            Kind::Load { base, .. } => Template::Load(*base),
+            _ => return Err(format!("`{name}`: a load rule for no run-time load")),
+        },
     };
     Ok(Matched {
         rule: r,
@@ -206,6 +203,7 @@ pub fn lemmas(i: &Ins, m: &Matched) -> Result<Vec<Certificate>, String> {
     match m.template {
         Template::Expr(_) | Template::Shift(..) => Ok(vec![lemma(i, m)?]),
         Template::Divide(..) => crate::lift_div::lemmas(i, m),
+        Template::Load(_) => Err("a load's lemmas are lift_load's".into()),
     }
 }
 
@@ -361,9 +359,9 @@ fn instance(i: &Ins, m: &Matched, step: Option<Step>, even: bool) -> Result<Cert
         }
         (Template::Expr(e), None) => word(e, &words)?,
         (Template::Shift(steps), None) => crate::lift_shift::word(&mut s, steps, &words)?,
-        (Template::Divide(..), None) => {
+        (Template::Divide(..) | Template::Load(_), None) => {
             return Err(format!(
-                "{}: a division's lemmas are lift_div's",
+                "{}: a division's lemmas are lift_div's, a load's lift_load's",
                 m.rule.name
             ));
         }

@@ -40,16 +40,23 @@
 //! **Run-time indexes and tables (#361).** A constant global array
 //! ([`crate::llvm_table`]) is an array too, after the parameters in the
 //! order the function first names it, with its words ([`Array::init`]).
-//! A `load i32` through `getelementptr [inbounds] [nuw] [4 x i8], ptr
-//! %t, i64 %k` straight from an array, with `%k` a `zext [nneg] iK %x to
-//! i64`, is the instruction [`Kind::Load`]: the word at data address
-//! `base + zext(%x)` of the data memory [`DATA`], which the certificates
-//! that read it declare ([`declare`]), with each table's words at its
-//! base as premises. Such a load must be of an array of width 32 that
-//! the function never stores, and the index's bound is not assumed: the
-//! lift certificate claims `%x < len` (and not poison) wherever the load
-//! runs (`crate::llvm_walk`'s `oob`). Any other run-time index, a `sext`
-//! index and a store at a run-time index are refused.
+//! A `load iN` through `getelementptr [inbounds] [nuw] T, ptr %q, i64
+//! %k`, `%q` a pointer at a constant byte offset into an array (the array
+//! itself, or a constant `getelementptr` from it), `T` a step of `N / 8`
+//! bytes (`i8`, `[2 x i8]`, `[4 x i8]`, #368) and `%k` a `zext [nneg] iK
+//! %x to i64`, is the instruction [`Kind::Load`]: the word at data address
+//! `base + zext(%x)` of the data memory [`DATA`], `base` the data word of
+//! the element the pointer steps from, which the certificates that read
+//! it declare ([`declare`]), with each table's words at its base and each
+//! narrow array's words below `2^N` as premises. Such a load must be of
+//! the array's one width, aligned, from an array the function never
+//! stores, and the index's bound is not assumed: the
+//! lift and lift-sim certificates claim `%x` below the words left from
+//! that element (and not poison) wherever the load runs
+//! (`crate::llvm_walk`'s `oob`), and the structural check proves it by a
+//! lemma on the index's definition (`crate::lift_load`). Any other
+//! run-time index, a step that is not the load's width, a `sext` index and
+//! a store at a run-time index are refused.
 
 use crate::llvm_ir::{Arg, Blk, Ins, Kind, Param, arg, split_top, width};
 use crate::smtlib::{Script, Sort, app, eq, lit};
@@ -57,10 +64,6 @@ use crate::smtlib::{Script, Sort, app, eq, lit};
 /// The data memory a run-time index reads, an SMT array of words.
 pub const DATA: &str = "data";
 
-/// The refusal of the certificates that do not model the data memory
-/// yet (the structural check and `lift-sim`, #361) for a function with a
-/// run-time load: the whole-program `lift` certificate covers it.
-pub const UNMODELLED: &str = "a run-time load reads the data memory, which this certificate does not model (the lift certificate does)";
 use std::collections::HashMap;
 
 /// An array passed by reference.
@@ -110,12 +113,13 @@ impl Memory {
 }
 
 /// Declare the data memory [`DATA`] for `f`, when a load of `f` reads at a
-/// run-time index: the premises, each table's words at its base, named
+/// run-time index: the premises, each narrow array's words (#368,
+/// [`narrow`]) and each table's words at its base, named
 /// `pre_table_<array>`.
 pub fn declare(s: &mut Script, f: &crate::llvm_ir::Func) -> Option<Vec<(String, String)>> {
     let m = f.memory.as_ref().filter(|m| m.indexed)?;
     s.declare(DATA, Sort::Mem);
-    let mut pre = Vec::new();
+    let mut pre = narrow(f, DATA);
     for (k, a) in m.arrays.iter().enumerate() {
         let Some(ws) = &a.init else { continue };
         let at = ws.iter().enumerate().map(|(i, w)| {
@@ -130,16 +134,56 @@ pub fn declare(s: &mut Script, f: &crate::llvm_ir::Func) -> Option<Vec<(String, 
     Some(pre)
 }
 
+/// The caller's precondition on a narrow array read at a run-time index
+/// (#368): each word of an array of width `w` below 32, not a table, that
+/// a run-time load of `f` reads is below `2^w` in the data memory `mem`,
+/// named `pre_narrow_<array>`. The layout puts each element zero-extended
+/// in its data word, so the word a load reads is its element; the caller
+/// (the loader, for its arguments) must keep that layout. `lift-mem`
+/// states it beside `pre_word_*` (`crate::lift_mem`), and the `lift` and
+/// `lift-sim` certificates assume it ([`declare`]).
+pub fn narrow(f: &crate::llvm_ir::Func, mem: &str) -> Vec<(String, String)> {
+    let Some(m) = f.memory.as_ref().filter(|m| m.indexed) else {
+        return Vec::new();
+    };
+    let read: Vec<usize> = f
+        .blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .filter_map(|i| match i.kind {
+            Kind::Load { array, .. } => Some(array),
+            _ => None,
+        })
+        .collect();
+    let mut pre = Vec::new();
+    for (k, a) in m.arrays.iter().enumerate() {
+        if a.width < 32 && a.init.is_none() && read.contains(&k) {
+            let below = (0..a.bytes / (a.width / 8)).map(|i| {
+                let addr = lit(32, u64::from(a.base + i));
+                let word = app("select", &[mem, &addr]);
+                app("bvult", &[&word, &lit(32, 1 << a.width)])
+            });
+            let below: Vec<String> = below.collect();
+            pre.push((format!("pre_narrow_{k}"), crate::smtlib::and(&below)));
+        }
+    }
+    pre
+}
+
 impl Memory {
     /// Each run-time load of `blocks` given its array's base and length.
     pub(crate) fn place(&self, blocks: &mut [Blk]) {
         for i in blocks.iter_mut().flat_map(|b| &mut b.insts) {
             if let Kind::Load {
-                array, base, len, ..
+                array,
+                off,
+                base,
+                len,
+                ..
             } = &mut i.kind
             {
                 let a = &self.arrays[*array];
-                (*base, *len) = (a.base, a.bytes / 4);
+                (*base, *len) = (a.base + *off, a.bytes / (a.width / 8) - *off);
             }
         }
     }
@@ -157,8 +201,9 @@ pub(crate) struct Reader<'a> {
     body: &'a str,
     /// Each `zext` to `i64`: its operand and that operand's width.
     index: HashMap<String, (Arg, u32)>,
-    /// Each pointer at a run-time index: array, index, index width.
-    at_index: HashMap<String, (usize, Arg, u32)>,
+    /// Each pointer at a run-time index: array, the byte offset it steps
+    /// from, its step in bytes, index, index width.
+    at_index: HashMap<String, (usize, u32, u32, Arg, u32)>,
     /// The arrays a run-time index reads.
     indexed: Vec<usize>,
     /// The run-time load the last line read, for the reader to add.
@@ -292,16 +337,6 @@ impl<'a> Reader<'a> {
                 }) else {
                     return Ok(false);
                 };
-                let dynamic = ps
-                    .get(2)
-                    .and_then(|k| k.trim().strip_prefix("i64 %"))
-                    .and_then(|k| self.index.get(k.trim_matches('"')).cloned());
-                if let (Some((x, w)), true, 0, 3, Some(n)) =
-                    (dynamic, ps[0].ends_with("[4 x i8]"), at.1, ps.len(), name)
-                {
-                    self.at_index.insert(n.to_string(), (at.0, x, w));
-                    return Ok(true);
-                }
                 let ty = ps[0].split_whitespace().last().unwrap_or_default();
                 let stride = match ty {
                     "i8" => Some(1),
@@ -310,6 +345,17 @@ impl<'a> Reader<'a> {
                         .and_then(|(_, t)| t.strip_suffix(" x i8]"))
                         .and_then(|s| s.trim().parse::<u32>().ok()),
                 };
+                let dynamic = ps
+                    .get(2)
+                    .and_then(|k| k.trim().strip_prefix("i64 %"))
+                    .and_then(|k| self.index.get(k.trim_matches('"')).cloned());
+                // a step of one word of 8, 16 or 32 bits, from any byte
+                if let (Some((x, w)), Some(s @ (1 | 2 | 4)), 3, Some(n)) =
+                    (dynamic, stride, ps.len(), name)
+                {
+                    self.at_index.insert(n.to_string(), (at.0, at.1, s, x, w));
+                    return Ok(true);
+                }
                 let k = ps
                     .get(2)
                     .and_then(|k| k.trim().strip_prefix("i64 "))
@@ -338,17 +384,21 @@ impl<'a> Reader<'a> {
                     .get(1)
                     .and_then(|p| p.trim().strip_prefix("ptr %"))
                     .and_then(|p| self.at_index.get(p.trim_matches('"')).cloned());
-                if let Some((a, idx, from)) = indexed {
-                    if ps[0].trim() != "i32" {
-                        return Err(format!("a run-time load of `{}`, not `i32`", ps[0].trim()));
+                if let Some((a, at, step, idx, from)) = indexed {
+                    let w = self.access((a, at), ps[0].trim())?;
+                    if w != step * 8 {
+                        return Err(format!(
+                            "a run-time load of `{}` in steps of {step} bytes",
+                            ps[0].trim()
+                        ));
                     }
-                    self.access((a, 0), "i32")?;
                     self.indexed.push(a);
                     self.load = Some(Ins {
                         name: Some(name.ok_or("a load of no value")?.to_string()),
-                        width: 32,
+                        width: w,
                         kind: Kind::Load {
                             array: a,
+                            off: at / step,
                             base: 0,
                             len: 0,
                             idx,

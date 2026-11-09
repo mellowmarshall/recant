@@ -39,23 +39,26 @@
 //! caller, and every function that shares an array, must agree on its
 //! width.
 //!
-//! **Run-time indexes (#361).** A `load i32` through `getelementptr
-//! [inbounds] [nuw] [4 x i8], ptr %t, i64 %k` straight from an array that
-//! the function never stores (a read-only parameter, or a constant global
-//! table, `crate::table`), where `%k` is `zext [nneg] iK %x to i64`. The
-//! lifter bounds `%x` on its form alone: below `2^K`, and at most `C`
-//! when `%x` is `and %y, C` or at most `(2^K - 1) >> C` when `%x` is
-//! `lshr %y, C` (the defining line read before the index); the load is
-//! refused by name unless that bound is below the array's length. The load
-//! is then the instruction [`Op::Load`]: the lifter emits `v ^= m[base +
-//! x]` (MXOR, the memory unchanged) into a fresh ancilla, and the uncompute
+//! **Run-time indexes (#361, #368).** A `load iN` through `getelementptr
+//! [inbounds] [nuw] T, ptr %q, i64 %k`, `%q` a pointer at a constant byte
+//! offset into an array that the function never stores (a read-only
+//! parameter, or a constant global table, `crate::table`), `T` a step of
+//! `N / 8` bytes (`i8`, `[2 x i8]`, `[4 x i8]`), where `%k` is `zext
+//! [nneg] iK %x to i64`. The lifter bounds `%x` on its form alone: below
+//! `2^K`, and at most `C` when `%x` is `and %y, C` or at most
+//! `(2^K - 1) >> C` when `%x` is `lshr %y, C` (the defining line read
+//! before the index); the load is refused by name unless the access is of the
+//! array's one width, aligned, and that bound is below the array's words
+//! left from the element `k` the pointer steps from. The load is then the
+//! instruction [`Op::Load`]: the lifter emits `v ^= m[base + k + x]`
+//! (MXOR, the memory unchanged) into a fresh ancilla, and the uncompute
 //! half's copy of it clears `v` again. The bound is the lifter's claim;
-//! the lift certificate proves it again on the checker's own reading
-//! (recant-smt `llvm_mem`), and the backend keeps its bounds guard on the
-//! access (its rule omits the guard only on a literal address). A `zext`
-//! or `sext` to `i64` used any other way, a `sext`, a store at a run-time
-//! index and a run-time index into an array the function stores are
-//! refused by name.
+//! the certificates prove it again on the checker's own reading
+//! (recant-smt `llvm_mem`, `lift_load`), and the backend keeps its bounds
+//! guard on the access (its rule omits the guard only on a literal
+//! address). A `zext` or `sext` to `i64` used any other way, a `sext`, a
+//! step that is not the load's width, a store at a run-time index and a
+//! run-time index into an array the function stores are refused by name.
 //!
 //! **Constant global arrays** (`crate::table`) are arrays too, after the
 //! parameters in the order the function first names them, each with its
@@ -140,6 +143,24 @@ impl Memory {
     }
 }
 
+/// A pointer at a run-time index (#361, #368): `getelementptr` of stride
+/// `stride` bytes from byte `off` of an array, at index `x`.
+#[derive(Clone, Debug)]
+struct Indexed {
+    /// The array.
+    array: usize,
+    /// The byte offset of the pointer it steps from.
+    off: u32,
+    /// The bytes of one step.
+    stride: u32,
+    /// The index, before its `zext`.
+    x: Operand,
+    /// The index's width.
+    from: u32,
+    /// The lifter's bound of the index.
+    max: u32,
+}
+
 /// A store of the block being read: array, byte offset, width, word, line.
 pub(crate) type Store = (usize, u32, u32, Operand, usize);
 
@@ -164,9 +185,8 @@ pub(crate) struct Reading<'a> {
     maxes: HashMap<String, u32>,
     /// Each `zext` to `i64`: its operand and its bound.
     indexes: HashMap<String, (Operand, u32, u32)>,
-    /// Each pointer at a run-time index: the array, the index, its source
-    /// width and its bound.
-    dynamic: HashMap<String, (usize, Operand, u32, u32)>,
+    /// Each pointer at a run-time index.
+    dynamic: HashMap<String, Indexed>,
     /// The arrays read at a run-time index.
     read_at: Vec<(usize, usize)>,
     /// Each pointer into an array: the array and the byte offset.
@@ -310,13 +330,6 @@ impl<'a> Reading<'a> {
                 let Some((a, off)) = self.ptr(r, line, base)? else {
                     return Ok(false);
                 };
-                if let Some(ix) = k.strip_prefix("i64 %").map(|k| k.trim_matches('"'))
-                    && let Some((x, from, max)) = self.indexes.get(ix).cloned()
-                    && (*ty, off) == ("[4 x i8]", 0)
-                {
-                    self.dynamic.insert(name, (a, x, from, max));
-                    return Ok(true);
-                }
                 let stride = match *ty {
                     "i8" => Some(1),
                     t => t
@@ -324,6 +337,21 @@ impl<'a> Reading<'a> {
                         .and_then(|t| t.strip_suffix(" x i8]"))
                         .and_then(|n| n.trim().parse::<u32>().ok()),
                 };
+                if let Some(ix) = k.strip_prefix("i64 %").map(|k| k.trim_matches('"'))
+                    && let Some((x, from, max)) = self.indexes.get(ix).cloned()
+                    && let Some(stride @ (1 | 2 | 4)) = stride
+                {
+                    let at = Indexed {
+                        array: a,
+                        off,
+                        stride,
+                        x,
+                        from,
+                        max,
+                    };
+                    self.dynamic.insert(name, at);
+                    return Ok(true);
+                }
                 let k = k.strip_prefix("i64 ").and_then(|k| k.trim().parse::<u32>().ok());
                 let (Some(stride), Some(k)) = (stride, k) else {
                     return Err(r.unsupported(
@@ -345,25 +373,28 @@ impl<'a> Reading<'a> {
                 let [ty, p, ..] = ps.as_slice() else {
                     return Ok(false);
                 };
-                if let Some((a, x, from, max)) = p
+                if let Some(at) = p
                     .strip_prefix("ptr %")
                     .and_then(|q| self.dynamic.get(q.trim_matches('"')).cloned())
                 {
                     let w = r.ty(line, Some(ty))?;
-                    self.element(r, line, (a, 0), w)?;
-                    let (array, bytes, ..) = &self.arrays[a];
-                    if w != 32 || max >= bytes / 4 {
+                    let k = self.element(r, line, (at.array, at.off), w)?;
+                    let (array, bytes, ..) = &self.arrays[at.array];
+                    // the words from element `k` on: the index must stay
+                    // below their count, in steps of one word
+                    let left = bytes / (w / 8) - k;
+                    if w != at.stride * 8 || at.max >= left {
                         return Err(r.unsupported(
                             line,
-                            format!("a run-time index into an array (`%{array}`, {bytes} bytes, an `i{w}` load) that the lifter bounds at {max}: only `i32` words below the array's length"),
+                            format!("a run-time index into an array (`%{array}`, {bytes} bytes, an `i{w}` load in steps of {} bytes from byte {}) that the lifter bounds at {}: only steps of the load's width, below the {left} words from there", at.stride, at.off, at.max),
                         ));
                     }
-                    self.read_at.push((a, line));
+                    self.read_at.push((at.array, line));
                     insts.push(Inst {
                         name,
-                        width: 32,
-                        arg_width: from,
-                        op: Op::Load(a, x),
+                        width: w,
+                        arg_width: at.from,
+                        op: Op::Load(at.array, k, at.x),
                         line,
                     });
                     return Ok(true);
@@ -384,13 +415,16 @@ impl<'a> Reading<'a> {
                 let [v, p, ..] = ps.as_slice() else {
                     return Ok(false);
                 };
-                if let Some(&(a, ..)) = p
+                if let Some(at) = p
                     .strip_prefix("ptr %")
                     .and_then(|q| self.dynamic.get(q.trim_matches('"')))
                 {
                     return Err(r.unsupported(
                         line,
-                        format!("a store at a run-time index into `%{}`", self.arrays[a].0),
+                        format!(
+                            "a store at a run-time index into `%{}`",
+                            self.arrays[at.array].0
+                        ),
                     ));
                 }
                 let Some(at) = self.ptr(r, line, p)? else {

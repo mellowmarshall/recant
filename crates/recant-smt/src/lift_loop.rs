@@ -333,8 +333,14 @@ impl St<'_> {
                 lift_rules::update_lemma(ins, &m, step)
             }
             None => {
-                if !matches!(m.template, Template::Expr(_)) {
-                    return Err(format!("`%{name}`: a division in a loop"));
+                match m.template {
+                    Template::Expr(_) => {}
+                    // a run-time load in an in-place loop (#368): its
+                    // MXOR is no pure expression
+                    Template::Load(_) => {
+                        return Err(format!("`%{name}`: a run-time load in an in-place loop"));
+                    }
+                    _ => return Err(format!("`%{name}`: a division in a loop")),
                 }
                 p.env.insert(name.clone(), Loc::Pure(b, i));
                 lift_rules::lemma(ins, &m)

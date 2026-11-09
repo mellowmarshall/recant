@@ -89,8 +89,10 @@ pub fn mark() -> Result<Certificate, String> {
     let entry = p.blocks[*top].head.labels().first().copied();
     let start = [lit(32, 0), x.clone()];
     let e = |e: EncodeError| e.to_string();
-    let into = rmir_segment::segment(&mut s, &m, p, (begin, "true"), &start, &cuts).map_err(e)?;
-    let from = rmir_segment::segment(&mut s, &m, p, (*top, "true"), &start, &cuts).map_err(e)?;
+    let into =
+        rmir_segment::segment(&mut s, &m, p, (begin, "true"), (&start, None), &cuts).map_err(e)?;
+    let from =
+        rmir_segment::segment(&mut s, &m, p, (*top, "true"), (&start, None), &cuts).map_err(e)?;
     let same = |ws: &[String], k: u64| and(&[eq(&ws[0], &lit(32, k)), eq(&ws[1], &x)]);
     let mut claims = vec![not(&into.stops), not(&from.stops)];
     claims.push(or(&into
@@ -131,8 +133,15 @@ pub fn stop() -> Result<Certificate, String> {
         .iter()
         .position(|b| matches!(b.head, Link::Ends(_)))
         .ok_or("the stop has no begin")?;
-    let run = rmir_segment::segment(&mut s, &m, p, (begin, "true"), &words, &HashSet::new())
-        .map_err(|e| e.to_string())?;
+    let run = rmir_segment::segment(
+        &mut s,
+        &m,
+        p,
+        (begin, "true"),
+        (&words, None),
+        &HashSet::new(),
+    )
+    .map_err(|e| e.to_string())?;
     let premises = s.clone();
     s.assert_named("stop_differs", &not(&run.stops));
     Ok(certificate(&s, &premises, "lift-rule stop", words.to_vec()))

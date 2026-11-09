@@ -6,11 +6,14 @@
 //! workload suite's own ChaCha20 rounds (`chacha20::rounds`, from the
 //! workloads' source file), lifted by its path `arrays::chacha20::rounds`;
 //! the table kernel (#361) is the suite's table-driven CRC-32 of a block,
-//! `arrays::crc32::update_block`.
+//! `arrays::crc32::update_block`; the byte-table kernel (#368) is the
+//! suite's AES SubBytes by S-box lookups, `arrays::aes128::sub_bytes_table`.
 
 // the workloads' sources name `alloc::vec::Vec`
 extern crate alloc;
 
+#[path = "../../recant-workloads/src/aes128.rs"]
+pub mod aes128;
 #[path = "../../recant-workloads/src/chacha20.rs"]
 pub mod chacha20;
 #[path = "../../recant-workloads/src/crc32.rs"]

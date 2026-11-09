@@ -19,6 +19,11 @@ use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use support::words;
 
+// the suite's AES (#368); clippy counts this one `#[path]` module twice
+#[path = "../../recant-workloads/src/aes128.rs"]
+#[allow(dead_code, clippy::duplicate_mod)]
+mod aes128;
+
 fn ir() -> &'static str {
     static IR: recant_meter::Once<String> = recant_meter::Once::new();
     IR.get_or_init(|| {
@@ -298,11 +303,7 @@ fn near_misses_of_the_memory_rules_are_refused() {
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]
 fn chacha20_rounds_runs_on_core_bend() {
-    use recant_syntax::corebend::{Exec, exec_all};
-    use recant_syntax::runs::Outcome;
     let l = lifted("arrays::chacha20::rounds");
-    let w = wrapped(&l);
-    let t = recant_syntax::lower::lower(&w.program).expect("core terms");
     let key: [u8; 32] = core::array::from_fn(|i| i as u8);
     let nonce = [0, 0, 0, 9, 0, 0, 0, 0x4a, 0, 0, 0, 0];
     let swept = words(16, 361);
@@ -310,14 +311,32 @@ fn chacha20_rounds_runs_on_core_bend() {
         chacha20::initial_state(&key, 1, &nonce),
         <[u32; 16]>::try_from(&swept[..16]).expect("16"),
     ];
+    let ends: Vec<(Vec<u32>, Vec<u32>)> = inits
+        .iter()
+        .map(|init| {
+            let mut rounds = *init;
+            chacha20::rounds(&mut rounds);
+            (init.to_vec(), check(&l, &[], init, &[], &rounds))
+        })
+        .collect();
+    on_core_bend(&l, &ends, "recant-lift-arrays");
+}
+
+/// Each `(mem, end)` of `ends` (a start data memory and the end that
+/// [`check`] gave from it, no integer inputs) on core.bend's `exec`: the
+/// forward run and back gives the end then the start, the backward run
+/// from the end gives the start. `tag` names the run's files: each test
+/// needs its own, as tests run in parallel.
+fn on_core_bend(l: &Lifted, ends: &[(Vec<u32>, Vec<u32>)], tag: &str) {
+    use recant_syntax::corebend::{Exec, exec_all};
+    use recant_syntax::runs::Outcome;
+    let w = wrapped(l);
+    let t = recant_syntax::lower::lower(&w.program).expect("core terms");
     let mut execs = Vec::new();
     let mut want = Vec::new();
-    for init in &inits {
-        let mut rounds = *init;
-        chacha20::rounds(&mut rounds);
-        let end = check(&l, &[], init, &[], &rounds);
-        let mut start = w.store(&l, &[]);
-        start.extend_from_slice(init);
+    for (mem, end) in ends {
+        let mut start = w.store(l, &[]);
+        start.extend_from_slice(mem);
         let exec = |inverse, and_back, from: &[u32]| Exec {
             procs: t.procs.clone(),
             prog: t.prog.clone(),
@@ -329,11 +348,88 @@ fn chacha20_rounds_runs_on_core_bend() {
             vars: t.vars,
         };
         execs.push(exec(false, true, &start));
-        execs.push(exec(true, false, &end));
+        execs.push(exec(true, false, end));
         want.push(vec![Outcome::Ok(end.clone()), Outcome::Ok(start.clone())]);
         want.push(vec![Outcome::Ok(start)]);
     }
     let core = include_str!("../../../spec/core/core.bend");
-    let got = exec_all(core, &execs, "recant-lift-arrays").unwrap_or_else(|e| panic!("{e}"));
+    let got = exec_all(core, &execs, tag).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(got, want);
+}
+
+/// The suite's AES S-box table as data words, after the state's.
+fn sbox_image(state: &[u8; 16]) -> Vec<u32> {
+    let mut mem: Vec<u32> = state.iter().map(|b| u32::from(*b)).collect();
+    mem.extend(aes128::SBOX.iter().map(|b| u32::from(*b)));
+    mem
+}
+
+/// SubBytes of `state` by the suite's computed S-box (`aes128::sbox`),
+/// as data words.
+fn sub_bytes(state: &[u8; 16]) -> Vec<u32> {
+    state.iter().map(|b| u32::from(aes128::sbox(*b))).collect()
+}
+
+/// The byte-table kernel (#368): the suite's AES SubBytes by lookups in
+/// the constant global `aes128::SBOX`, lifted from its `&mut [u8; 16]`:
+/// 16 byte loads, 16 `i8` loads at a run-time index (`zext i8`, so below
+/// the table's 256 words) and 16 stores in the returning block. The state
+/// sits at words 0..16, the table at 16..272. On the FIPS-197 Appendix B
+/// round-1 state and a sweep, the lifted program equals the suite's
+/// computed S-box on the three machines, forward and backward.
+#[test]
+fn aes_sub_bytes_table_lifts_and_matches_the_golden_model() {
+    let l = lifted("arrays::aes128::sub_bytes_table");
+    let w = wrapped(&l);
+    let sbox: Vec<u32> = aes128::SBOX.iter().map(|b| u32::from(*b)).collect();
+    assert_eq!(w.memory.tables(), vec![(16, &sbox[..])]);
+    assert_eq!((w.msize(), w.memory.words.len()), (16 + 256, 16));
+    assert!(w.memory.words.iter().all(|w| w.stored));
+    let text = recant_syntax::print::print(&l.program);
+    assert_eq!(text.matches("^= m[").count(), 2 * 16);
+    println!("sub_bytes_table: {:?} {:?}", l.contract, l.stats);
+    for (i, state) in aes_states().iter().enumerate() {
+        let mut want = *state;
+        aes128::sub_bytes_table(&mut want);
+        assert_eq!(want.map(u32::from).to_vec(), sub_bytes(state));
+        check(&l, &[], &sbox_image(state), &[], &sub_bytes(state));
+        if i == 0 {
+            assert_eq!(want[..4], [0xd4, 0x27, 0x11, 0xae]);
+        }
+    }
+}
+
+/// The FIPS-197 Appendix B round-1 state, then a sweep that covers
+/// every byte value.
+fn aes_states() -> Vec<[u8; 16]> {
+    let mut states = vec![[
+        0x19, 0x3d, 0xe3, 0xbe, 0xa0, 0xf4, 0xe2, 0x2b, 0x9a, 0xc6, 0x8d, 0x2a, 0xe9, 0xf8, 0x48,
+        0x08,
+    ]];
+    states.extend((0..16).map(|k| core::array::from_fn(|i| (16 * k + i) as u8)));
+    let sweep = words(4 * 4, 368);
+    states.extend(sweep.chunks(4).map(|c| {
+        let b: Vec<u8> = c.iter().flat_map(|x| x.to_le_bytes()).collect();
+        <[u8; 16]>::try_from(b).expect("16")
+    }));
+    states
+}
+
+/// The byte-table kernel on core.bend: the FIPS-197 state and one swept
+/// state, as on the other machines. Run it with `cargo test -p
+/// recant-lift --test arrays -- --ignored core_bend`.
+#[test]
+#[ignore = "needs Bend 2 (bun); run with --ignored"]
+fn aes_sub_bytes_table_runs_on_core_bend() {
+    let l = lifted("arrays::aes128::sub_bytes_table");
+    let states = aes_states();
+    let ends: Vec<(Vec<u32>, Vec<u32>)> = [states[0], states[17]]
+        .iter()
+        .map(|s| {
+            let mem = sbox_image(s);
+            let end = check(&l, &[], &mem, &[], &sub_bytes(s));
+            (mem, end)
+        })
+        .collect();
+    on_core_bend(&l, &ends, "recant-lift-aes-table");
 }

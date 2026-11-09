@@ -107,16 +107,19 @@ pub enum Kind {
         /// The `noreturn` function.
         callee: String,
     },
-    /// Not one LLVM instruction: a `load i32` at a run-time index
+    /// Not one LLVM instruction: a load at a run-time index
     /// ([`crate::llvm_mem`]), the word at data address `base + zext(idx)`
-    /// of [`crate::llvm_mem::DATA`], `idx` of width `from`, `len` the
-    /// array's words.
+    /// of [`crate::llvm_mem::DATA`] (its low `width` bits), `idx` of width
+    /// `from`, `base` the data word of element `off` of the array and
+    /// `len` the array's words from there.
     Load {
         /// The array, an index of the memory's arrays.
         array: usize,
-        /// Its first data word.
+        /// The element the pointer steps from.
+        off: u32,
+        /// The data word of element `off`.
         base: u32,
-        /// Its words.
+        /// The array's words from element `off` on.
         len: u32,
         /// The index.
         idx: Arg,

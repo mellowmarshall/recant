@@ -2,9 +2,11 @@
 //! certificate (crate README, The R-MIR encoding): the blocks from a given
 //! block, entered with given words, up to a set of cut labels or the
 //! procedure's end, in control-flow order, with `crate::rmir`'s encoder. A
-//! segment is a run of words alone (`crate::rmir_state`).
+//! segment is a run of words alone (`crate::rmir_state`), or, given a data
+//! memory, a run with park flags (every value live at the start) and that
+//! memory (#368: the lifted program's run-time loads, MXOR).
 
-use crate::machine;
+use crate::machine::{self, Mem};
 use crate::rmir::{Arrival, Body, Enc, EncodeError};
 use crate::rmir_state::Side;
 use crate::rmir_word::Known;
@@ -20,8 +22,8 @@ pub struct Segment {
     pub arrivals: Vec<(Label, String, Vec<String>)>,
     /// The run that reaches the procedure's `end`: its `Bool` and words.
     pub end: Option<(String, Vec<String>)>,
-    /// The `Bool` that the segment stops (with `SAssert`: a segment is a
-    /// run of words alone).
+    /// The `Bool` that the segment stops (with `SAssert`; given a memory,
+    /// also with `SMem` or `SParked`).
     pub stops: String,
 }
 
@@ -31,13 +33,14 @@ pub struct Segment {
 /// `Bool` that the run enters by its first label (its entry assertion is
 /// checked as a join's is); a cut label is never followed, so the
 /// segment's blocks have no cycle (else it is refused). A join reached by
-/// one arm only checks its assertion against that arm.
+/// one arm only checks its assertion against that arm. With `mem`, the
+/// run has that data memory (else a memory instruction is unencoded).
 pub fn segment(
     s: &mut Script,
     m: &Module,
     p: &Proc,
     (start, first): (usize, &str),
-    words: &[String],
+    (words, mem): (&[String], Option<&Mem>),
     cuts: &HashSet<Label>,
 ) -> Result<Segment, EncodeError> {
     let mut e = Enc {
@@ -72,7 +75,10 @@ pub fn segment(
         guard,
         words: words.to_vec(),
         parks: vec![machine::live(); words.len()],
-        side: Side::words(),
+        side: match mem {
+            Some(m) => Side::machine(&[], &[], Some(m.clone())),
+            None => Side::words(),
+        },
     };
     match &p.blocks[start].head {
         Link::Ends(_) => {}

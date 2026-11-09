@@ -51,3 +51,22 @@ pub fn stored_ir() -> String {
         "  %q = getelementptr inbounds nuw i8, ptr %t, i64 28\n  store i32 %i, ptr %q, align 4\n  ret i32 %x",
     )
 }
+
+/// A load of `ty` at a run-time index (#368): a pointer `step` (a
+/// `getelementptr` type: `i8`, `[2 x i8]`, `[4 x i8]`) at `i & mask` from
+/// byte `off` of the 32-byte array `t`, xored with the first `ty` of the
+/// 32-byte array `u` after it (so an index past `t` stays inside msize).
+pub fn narrow_ir(ty: &str, step: &str, off: u32, mask: u32) -> String {
+    format!(
+        "define noundef {ty} @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i) {{\nstart:\n  %y = load {ty}, ptr %u, align 1\n  %m = and i32 %i, {mask}\n  %k = zext nneg i32 %m to i64\n  %b = getelementptr inbounds nuw i8, ptr %t, i64 {off}\n  %p = getelementptr inbounds nuw {step}, ptr %b, i64 %k\n  %x = load {ty}, ptr %p, align 1\n  %r = xor {ty} %x, %y\n  ret {ty} %r\n}}\n"
+    )
+}
+
+/// The narrow and offset loads both readers take: a byte from byte 1
+/// (index below 16 of the 31 bytes left), a 16-bit word from byte 2
+/// (below 8 of 15), a 32-bit word from byte 4 (below 4 of 7).
+pub const NARROW_TAKEN: [(&str, &str, u32, u32); 3] = [
+    ("i8", "i8", 1, 15),
+    ("i16", "[2 x i8]", 2, 7),
+    ("i32", "[4 x i8]", 4, 3),
+];

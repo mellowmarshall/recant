@@ -202,7 +202,14 @@ pub(crate) fn parts(env: &HashMap<String, V>, i: &Ins) -> Result<(String, String
                     &crate::smtlib::zext(32 - from, &x.bits),
                 ],
             );
-            (app("select", &[crate::llvm_mem::DATA, &addr]), x.poison)
+            let word = app("select", &[crate::llvm_mem::DATA, &addr]);
+            // a narrow array's word is its element zero-extended (the
+            // layout, `crate::llvm_mem`): its low bits are the element
+            let bits = match i.width {
+                32 => word,
+                w => format!("((_ extract {} 0) {word})", w - 1),
+            };
+            (bits, x.poison)
         }
     })
 }

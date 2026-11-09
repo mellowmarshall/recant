@@ -2,21 +2,26 @@
 //! side: the fixture's `lookup` (`t[i & 7]`) and the workload suite's
 //! table-driven CRC-32 of a block (`crc32::update_block`) are certified by
 //! the whole-program `lift` certificate with the data memory (the index
-//! bounds proven by its `oob` claim) and by `lift-mem` (the table's words
-//! and base); the structural check and `lift-sim` refuse them by name.
+//! bounds proven by its `oob` claim), by `lift-mem` (the table's words
+//! and base), and (#368) by the structural check (a value and a bound
+//! lemma per load) and `lift-sim` (segments with the data memory).
 //! The near misses: an index bound one too large and an MXOR one word off
 //! are refuted, a changed table entry is refused by the layout rule, and a
 //! store at a run-time index is refused by both readers.
 
-use crate::support::tables_ir::{NOT_DEFINITIVE, global_def, global_ir, lookup_ir, stored_ir};
+use crate::support::tables_ir::{
+    NARROW_TAKEN, NOT_DEFINITIVE, global_def, global_ir, lookup_ir, narrow_ir, stored_ir,
+};
 use crate::support::{arrays_ir, demangled, prove, z3};
 use recant_lift::Lifted;
-use recant_smt::cert::{Certificate, LiftError, Outcome};
+use recant_lift::ops;
+use recant_smt::cert::{Certificate, Claim, LiftError, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func};
-use recant_smt::llvm_mem::UNMODELLED;
+use recant_smt::llvm_mem;
+use recant_smt::smtlib::{Script, Sort};
 use recant_smt::{lift_mem, lift_struct, sim_lift};
-use recant_syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
+use recant_syntax::ast::{BinOp, Expr, ExprKind, MemOp, Stmt, StmtKind};
 
 /// The checker's reading and the lifted program of `path` in `text`
 /// (a Rust path of the fixture, or a symbol).
@@ -83,21 +88,27 @@ fn the_checker_refuses_stored_and_non_definitive_arrays() {
     }
 }
 
-const KERNELS: [&str; 2] = ["arrays::lookup", "arrays::crc32::update_block"];
+const KERNELS: [&str; 3] = [
+    "arrays::lookup",
+    "arrays::crc32::update_block",
+    "arrays::aes128::sub_bytes_table",
+];
 
-/// The structural check and `lift-sim` refuse a run-time load by name.
+/// The structural check and `lift-sim` model the data memory (#368): each
+/// kernel passes the structural check with a value and a bound lemma per
+/// run-time load (one per distinct query), and its `lift-sim` query reads the data memory.
 #[test]
-fn unmodelled_certificates_refuse_run_time_loads() {
+fn the_scalar_certificates_take_run_time_loads() {
     for path in KERNELS {
         let (f, l) = both_in(arrays_ir(), path);
         let m = f.memory.as_ref().expect("memory");
         assert!(m.indexed, "{path}");
-        let e = lift_struct::certificate(&f, &l, path).expect_err("refused");
-        assert!(e.contains(UNMODELLED), "{e}");
-        match sim_lift::lift(&f, &l, path) {
-            Err(LiftError::Refused(e)) => assert!(e.contains(UNMODELLED), "{e}"),
-            other => panic!("{path}: {other:?}"),
-        }
+        let found = lift_struct::check(&f, &l).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let named = |n: &str| found.lemmas.iter().filter(|c| c.name == n).count();
+        assert!(named("lift-rule load bound") >= 1, "{path}");
+        assert!(named("lift-rule load") >= 1, "{path}");
+        let c = sim_lift::lift(&f, &l, path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(c.query.contains("(declare-const data "), "{path}");
     }
     let (f, _) = both_in(arrays_ir(), "arrays::crc32::update_block");
     let m = f.memory.expect("memory");
@@ -112,19 +123,25 @@ fn table_kernels_are_certified() {
     let z3 = z3();
     for path in KERNELS {
         let (f, l) = both_in(arrays_ir(), path);
+        let structural = lift_struct::certificate(&f, &l, path).expect("structural");
         for c in [
             lift(&f, &l, path),
             lift_mem::wrapper(&f, &l, path).expect("lift-mem"),
-        ] {
+            sim_lift::lift(&f, &l, path).expect("lift-sim"),
+        ]
+        .into_iter()
+        .chain(structural.lemmas)
+        {
             let v = prove(&z3, &c).unwrap_or_else(|e| panic!("{path}: {e}"));
             println!(
-                "{path} {:?}: {:?} in {:.2} s, rlimit {}",
-                c.claim, v.outcome, v.secs, v.rlimit
+                "{path} {:?} {}: {:?} in {:.2} s, rlimit {}",
+                c.claim, c.name, v.outcome, v.secs, v.rlimit
             );
             assert!(
                 matches!(v.outcome, Outcome::Proved),
-                "{path} {:?}: {:?}",
+                "{path} {:?} {}: {:?}",
                 c.claim,
+                c.name,
                 v.outcome
             );
         }
@@ -255,4 +272,240 @@ fn near_misses_of_run_time_loads_are_refuted() {
     let e = llvm_ir::read(&store, "f").expect_err("refused");
     assert!(e.contains("a store at a run-time index"), "{e}");
     assert!(recant_lift::lift(&store, "f").is_err());
+}
+
+/// `l` with each run-time MXOR of its scalar `main` changed by `change`
+/// (its operator and variable): a lifter that wrote it so.
+fn remem(l: &Lifted, change: impl Fn(&mut MemOp, &mut String)) -> Lifted {
+    let mut l = l.clone();
+    for proc in l.program.procs.iter_mut().filter(|p| p.name.text == "main") {
+        for s in &mut proc.body {
+            if let StmtKind::Mem { op, x, .. } = &mut s.kind {
+                change(op, &mut x.text);
+            }
+        }
+    }
+    l.module = recant_mir::lower::lower(&l.program).expect("lowers");
+    l
+}
+
+/// The near misses of the structural check and `lift-sim` with the data
+/// memory (#368). The overflow into the next array (the checker's reading
+/// of `t[i & 8]`, a program reading `m[i & 8]`, inside msize): the
+/// structural check's bound lemma and `lift-sim`'s `oob` claim are refuted,
+/// while every other lemma proves. The MXOR one word off: the structural
+/// check refuses it (not the rule's instance), `lift-sim` is refuted. An
+/// EXCH for the MXOR, and an MXOR into the output variable: both refused.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn near_misses_of_the_scalar_certificates_are_refuted() {
+    let (_, m7) = both_in(&two_ir(7), "f");
+    let g8 = llvm_ir::read(&two_ir(8), "f").expect("the checker reads it");
+    let into = readdressed(&m7, true, |e| relit(e, 7, 8));
+    let found = lift_struct::check(&g8, &into).expect("the structure holds");
+    let z3 = z3();
+    for c in &found.lemmas {
+        let v = prove(&z3, c).expect("ran");
+        let bound = c.name == "lift-rule load bound";
+        let ok = match bound {
+            true => matches!(v.outcome, Outcome::Refuted(_)),
+            false => matches!(v.outcome, Outcome::Proved),
+        };
+        assert!(ok, "{}: {:?}", c.name, v.outcome);
+    }
+    assert!(
+        found
+            .lemmas
+            .iter()
+            .any(|c| c.name == "lift-rule load bound")
+    );
+    let sim = sim_lift::lift(&g8, &into, "into").expect("lift-sim");
+    refuted(&sim, "lift-sim into the next array");
+    let (f, l) = both_in(arrays_ir(), "arrays::crc32::update_block");
+    let off = readdressed(&l, false, |e| relit(e, 8, 9));
+    let e = lift_struct::check(&f, &off).expect_err("refused");
+    assert!(e.contains("not its rule load's instance"), "{e}");
+    refuted(
+        &sim_lift::lift(&f, &off, "off").expect("lift-sim"),
+        "lift-sim off by one",
+    );
+    let (g7, _) = both_in(&two_ir(7), "f");
+    let exch = remem(&m7, |op, _| *op = MemOp::Exch);
+    let e = lift_struct::check(&g7, &exch).expect_err("refused");
+    assert!(e.contains("not its rule load's instance"), "{e}");
+    match sim_lift::lift(&g7, &exch, "exch") {
+        Err(LiftError::Refused(e)) => assert!(e.contains("exchanges a word"), "{e}"),
+        other => panic!("exch: {other:?}"),
+    }
+    let out = m7.program.vars[m7.outputs[0]].text.clone();
+    // the address reads the output: 0 in the compute half, so it reads
+    // the right word, but `r` in the uncompute half, so its ancilla is not
+    // cleared (`m[x + r]`): refused at the split, refuted by `lift`
+    let plus_out = readdressed(&m7, false, |e| {
+        *e = ops::bin(BinOp::Add, e.clone(), ops::var(&out));
+    });
+    assert_ne!(plus_out.module, m7.module, "the address changed");
+    match sim_lift::lift(&g7, &plus_out, "x + out") {
+        Err(LiftError::Refused(e)) => assert!(e.contains("outside its copy"), "{e}"),
+        other => panic!("x + out: {other:?}"),
+    }
+    refuted(&lift(&g7, &plus_out, "x + out"), "lift x + out");
+    let into_out = remem(&m7, |_, x| *x = out.clone());
+    assert!(lift_struct::check(&g7, &into_out).is_err());
+    match sim_lift::lift(&g7, &into_out, "out") {
+        Err(LiftError::Refused(e)) => assert!(e.contains("outside its copy"), "{e}"),
+        other => panic!("out: {other:?}"),
+    }
+}
+
+/// The checker's own refusals of narrow and offset run-time loads (#368):
+/// a step that is not the load's width, and a misaligned offset. The
+/// forms it takes read their array's width and element offset, with the
+/// layout's premise on a narrow parameter array.
+#[test]
+fn the_checker_reads_narrow_and_offset_loads() {
+    let e = llvm_ir::read(&narrow_ir("i8", "[4 x i8]", 0, 7), "f").expect_err("refused");
+    assert!(e.contains("in steps of 4 bytes"), "{e}");
+    let e = llvm_ir::read(&narrow_ir("i16", "[2 x i8]", 1, 3), "f").expect_err("refused");
+    assert!(e.contains("at byte 1"), "{e}");
+    for ((ty, step, off, mask), (base, len)) in
+        NARROW_TAKEN.into_iter().zip([(1, 31), (1, 15), (1, 7)])
+    {
+        let (f, l) = both_in(&narrow_ir(ty, step, off, mask), "f");
+        let load = f.blocks[0].insts.iter().find_map(|i| match i.kind {
+            llvm_ir::Kind::Load { base, len, .. } => Some((base, len)),
+            _ => None,
+        });
+        assert_eq!(load, Some((base, len)), "{ty}");
+        let c = lift(&f, &l, ty);
+        assert_eq!(c.query.contains("pre_narrow_0"), ty != "i32", "{ty}");
+    }
+}
+
+/// Narrow and offset loads certified (#368): each of [`NARROW_TAKEN`] by
+/// `lift`, `lift-sim` and the structural check's lemmas. The near miss:
+/// the byte from byte 1 with its index bound one past the 31 bytes left
+/// (`i & 31`, the lifter refuses it; read past `t` into `u`, inside
+/// msize): `lift`, `lift-sim` and the structural bound lemma are refuted.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn narrow_and_offset_loads_are_certified() {
+    let z3 = z3();
+    for (ty, step, off, mask) in NARROW_TAKEN {
+        let (f, l) = both_in(&narrow_ir(ty, step, off, mask), "f");
+        let structural = lift_struct::certificate(&f, &l, ty).expect("structural");
+        let sim = sim_lift::lift(&f, &l, ty).expect("lift-sim");
+        for c in [lift(&f, &l, ty), sim].into_iter().chain(structural.lemmas) {
+            let v = prove(&z3, &c).expect("ran");
+            assert!(
+                matches!(v.outcome, Outcome::Proved),
+                "{ty} {}: {:?}",
+                c.name,
+                v.outcome
+            );
+        }
+    }
+    let (_, l15) = both_in(&narrow_ir("i8", "i8", 1, 15), "f");
+    let f31 = llvm_ir::read(&narrow_ir("i8", "i8", 1, 31), "f").expect("the checker reads it");
+    let past = readdressed(&l15, true, |e| relit(e, 15, 31));
+    assert_ne!(past.module, l15.module, "the mask changed");
+    refuted(&lift(&f31, &past, "past"), "lift past the bytes left");
+    refuted(
+        &sim_lift::lift(&f31, &past, "past").expect("lift-sim"),
+        "lift-sim past",
+    );
+    let found = lift_struct::check(&f31, &past).expect("the structure holds");
+    let bound = found
+        .lemmas
+        .iter()
+        .find(|c| c.name == "lift-rule load bound");
+    refuted(bound.expect("a bound lemma"), "the bound lemma past");
+}
+
+/// `t[(i +nuw j) & 7] ^ u[0]`: the index is poison when `i + j` wraps.
+fn poison_ir() -> String {
+    "define noundef i32 @f(ptr noalias noundef readonly align 4 dereferenceable(32) %t, ptr noalias noundef readonly align 4 dereferenceable(32) %u, i32 noundef %i, i32 noundef %j) {\nstart:\n  %y = load i32, ptr %u, align 4\n  %s = add nuw i32 %i, %j\n  %m = and i32 %s, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %r = xor i32 %x, %y\n  ret i32 %r\n}\n".into()
+}
+
+/// A load at a poison index (#368 review): the structural lemmas prove it
+/// (a load at a poison index is undefined behaviour, a precondition of
+/// that reading), while `lift` and `lift-sim` refute it by the poison half
+/// of their `oob` claim (the index wraps when `i + j` does).
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_poison_index_is_refuted_by_the_whole_run_certificates() {
+    let (f, l) = both_in(&poison_ir(), "f");
+    let z3 = z3();
+    let found = lift_struct::check(&f, &l).expect("the structure holds");
+    for c in &found.lemmas {
+        let v = prove(&z3, c).expect("ran");
+        assert!(
+            matches!(v.outcome, Outcome::Proved),
+            "{}: {:?}",
+            c.name,
+            v.outcome
+        );
+    }
+    refuted(&lift(&f, &l, "poison index"), "lift at a poison index");
+    let sim = sim_lift::lift(&f, &l, "poison index").expect("lift-sim");
+    refuted(&sim, "lift-sim at a poison index");
+}
+
+/// A check of the premises `pre` with the last byte word of `t` (data word
+/// 31) equal to `word`: when `allowed`, it is proved when the premises with
+/// that word are satisfiable; else, when no memory meeting them has it.
+fn word_check(pre: &[(String, String)], word: u32, allowed: bool) -> Certificate {
+    let mut s = Script::new();
+    s.declare(llvm_mem::DATA, Sort::Mem);
+    let w = s.declare("w", Sort::Bv(32));
+    s.assert(&format!("(= w (select {} (_ bv31 32)))", llvm_mem::DATA));
+    for (n, t) in pre {
+        s.assert_named(n, t);
+    }
+    let at = format!("(= w (_ bv{word} 32))");
+    if allowed {
+        s.assert(&at);
+    }
+    let premises = s.clone();
+    s.assert(if allowed { "false" } else { &at });
+    Certificate {
+        claim: Claim::LiftMem,
+        name: format!("narrow premise at {word}"),
+        query: format!(
+            "{}(check-sat)\n(reset)\n{}(check-sat)\n",
+            premises.text(),
+            s.text()
+        ),
+        inputs: vec![w],
+        lemmas: Vec::new(),
+        refine: None,
+    }
+}
+
+/// The narrow premise (#368 review) bounds each word of a narrow array
+/// read at a run-time index at exactly `2^w`: a byte array's word may be
+/// 255 (the premises with it are satisfiable), and may not be 256. The
+/// same premise is in `lift-mem`'s premises and claim text, beside
+/// `pre_word_*`.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn the_narrow_premise_is_the_layout_bound() {
+    let (f, l) = both_in(&narrow_ir("i8", "i8", 1, 15), "f");
+    let pre = llvm_mem::narrow(&f, llvm_mem::DATA);
+    assert_eq!(pre.len(), 1);
+    let z3 = z3();
+    // 255 allowed: the premises with it are sat (the check's `false` is unsat)
+    let v = prove(&z3, &word_check(&pre, 255, true)).expect("ran");
+    assert!(matches!(v.outcome, Outcome::Proved), "255: {:?}", v.outcome);
+    // 256 not allowed
+    let v = prove(&z3, &word_check(&pre, 256, false)).expect("ran");
+    assert!(matches!(v.outcome, Outcome::Proved), "256: {:?}", v.outcome);
+    let c = lift_mem::wrapper(&f, &l, "narrow").expect("lift-mem");
+    assert!(c.query.contains("pre_narrow_0") && c.query.contains("pre_narrow_, the caller's"));
+    let v = prove(&z3, &c).expect("ran");
+    assert!(
+        matches!(v.outcome, Outcome::Proved),
+        "lift-mem: {:?}",
+        v.outcome
+    );
 }

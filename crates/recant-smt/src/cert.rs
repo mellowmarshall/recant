@@ -317,27 +317,10 @@ fn prove_once(
             abstracted: false,
         });
     }
-    let (mut time, mut spent) = (0.0, 0);
-    // every lemma is decided, at once (#194), and its time and rlimit
-    // counted; then read in order, as one by one
-    let lemmas = crate::cert_par::each(&cert.lemmas, |l| prove_in(z3, cache, l, rlimit));
-    for v in lemmas.iter().flatten() {
-        time += v.secs;
-        spent = spent.max(v.rlimit);
-    }
-    for (l, v) in cert.lemmas.iter().zip(lemmas) {
-        let v = v?;
-        if v.outcome != Outcome::Proved {
-            // the claim rests on a lemma that is not proved: not proved
-            return Ok(Verdict {
-                outcome: Outcome::Unknown(format!("lemma {}: {:?}", l.name, v.outcome)),
-                secs: time,
-                rlimit: spent,
-                query: l.query.clone(),
-                abstracted: false,
-            });
-        }
-    }
+    let (mut time, mut spent) = match lemmas(z3, cache, cert, rlimit)? {
+        Ok(spent) => spent,
+        Err(not_proved) => return Ok(not_proved),
+    };
     let want = proved_answers(&cert.query);
     let answers = |q: &str| cache.answers(z3, q, rlimit);
     if first == First::Abstract
@@ -389,6 +372,39 @@ fn prove_once(
         query: cert.query.clone(),
         abstracted: false,
     })
+}
+
+/// Decide every lemma of `cert`, at once (#194), each with [`prove_in`]:
+/// the time and the most rlimit they spent, or, when one is not proved,
+/// the claim's verdict (undecided: it rests on that lemma). They are read
+/// in order, as one by one: the first that is not proved gives the
+/// verdict. An error of a lemma is the claim's error.
+pub(crate) fn lemmas(
+    z3: &Z3,
+    cache: &Cache,
+    cert: &Certificate,
+    rlimit: u64,
+) -> Result<Result<(f64, u64), Verdict>, String> {
+    let (mut time, mut spent) = (0.0, 0);
+    let got = crate::cert_par::each(&cert.lemmas, |l| prove_in(z3, cache, l, rlimit));
+    for v in got.iter().flatten() {
+        time += v.secs;
+        spent = spent.max(v.rlimit);
+    }
+    for (l, v) in cert.lemmas.iter().zip(got) {
+        let v = v?;
+        if v.outcome != Outcome::Proved {
+            // the claim rests on a lemma that is not proved: not proved
+            return Ok(Err(Verdict {
+                outcome: Outcome::Unknown(format!("lemma {}: {:?}", l.name, v.outcome)),
+                secs: time,
+                rlimit: spent,
+                query: l.query.clone(),
+                abstracted: false,
+            }));
+        }
+    }
+    Ok(Ok((time, spent)))
 }
 
 /// The verdict of `cert`'s abstract form ([`abstract_products`]), when it

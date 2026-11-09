@@ -103,11 +103,13 @@ fn the_kernel_simulation_certificates_prove() {
     assert_eq!(n, 2);
 }
 
-/// The backward form of the kernel is undecided at the attempt limit
-/// (#449, left): each claim of `main`'s segment proves alone (at most
-/// 6.9M rlimit), but its arrival at `main`'s start (112 words, the flags
-/// and the memory as one conjunction) is undecided at 300M, though its
-/// 236 parts alone spend 56.7M in all. About 95 s, 0.4 GB.
+/// The backward form of the kernel as one query is undecided at the
+/// attempt limit (#449): each claim of `main`'s segment proves alone (at
+/// most 6.9M rlimit), but its arrival at `main`'s start (112 words, the
+/// flags and the memory as one conjunction) is undecided at 300M, though
+/// its 236 parts alone spend 56.7M in all. Since #456 it proves by its
+/// claim's parts (`backend_split::the_kernel_backward_form_proves_by_its_parts`).
+/// About 95 s, 0.4 GB.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn opt_in_the_kernel_backward_form_is_undecided() {

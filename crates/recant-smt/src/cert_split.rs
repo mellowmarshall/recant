@@ -10,6 +10,22 @@
 //! solved without `(push)`). Each
 //! refuted part fetches its own counterexample (one more solver run each);
 //! an error there is the verdict's error, never a proof.
+//!
+//! **A claim by its parts (#456).** A certificate of two checks
+//! ([`crate::cert`]'s `two_checks`: the premises and `(check-sat)`,
+//! `(reset)`, the script with the negated claim and `(check-sat)`), its
+//! lemmas included, split by its claim's conjunction ([`Parts`]): the
+//! premises' check alone, then one query per part, each the same script
+//! with that part negated. A part is a conjunct of the claim, under the
+//! antecedents of the implications it is in: the claim's text is read, and
+//! `(and c1 .. cn)` gives the parts of each `ci`, `(=> a b)` the parts of
+//! `b`, each as `(=> a p)`; anything else is one part. The two laws are
+//! exact (`(=> a (and b c))` is `(and (=> a b) (=> a c))`), so the parts'
+//! conjunction is the claim, and the claim's second check is `unsat`
+//! exactly when each part's is. The lemmas are decided first, once; the
+//! parts are proved only when each lemma is ([`prove_by_parts_in`]). The
+//! `backend-sim backward` form of `count_lengths` is undecided as one
+//! query, and every part of it proves alone.
 
 use crate::cert::{CHECK_CLOSE, CHECK_OPEN, Certificate, First, Outcome, Verdict, prove_first};
 use crate::cert_cache::Cache;
@@ -107,4 +123,266 @@ pub fn prove_in(
             abstracted: vs.iter().any(|v| v.abstracted),
         }),
     }
+}
+
+/// A certificate of two checks split by its claim's conjunction (module
+/// doc): the premises' check, and one check per part of its claim, each on
+/// the same script. The parts are in the claim's order.
+pub struct Parts<'c> {
+    cert: &'c Certificate,
+    /// The premises and their `(check-sat)`.
+    premises: &'c str,
+    /// The script of the second check, before its claim.
+    head: &'c str,
+    claims: Vec<String>,
+}
+
+impl<'c> Parts<'c> {
+    /// The parts of `cert`, or `None` when its query is not of two checks
+    /// whose second ends with the negated claim (`(assert (not c))`, or
+    /// named) and `(check-sat)`, or its claim holds text this reading does
+    /// not take (a quoted symbol, a string, a comment).
+    pub fn of(cert: &'c Certificate) -> Option<Parts<'c>> {
+        let q = &cert.query;
+        let reset = q.find("(reset)\n")?;
+        let (premises, second) = (&q[..reset], &q[reset + "(reset)\n".len()..]);
+        let body = second.strip_suffix("(check-sat)\n")?;
+        let checks = premises.matches("(check-sat)").count();
+        if !premises.ends_with("(check-sat)\n") || checks != 1 || body.contains("(check-sat)") {
+            return None;
+        }
+        let at = body.rfind("\n(assert ")? + 1;
+        let (head, last) = body.split_at(at);
+        let negated = match items(last.strip_suffix('\n')?)?.as_slice() {
+            [assert] => match items(list(assert)?)?.as_slice() {
+                ["assert", t] => match items(list(t)?)?.as_slice() {
+                    ["!", n, ":named", _] => *n,
+                    _ => *t,
+                },
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let claim = match items(list(negated)?)?.as_slice() {
+            ["not", c] => c.to_string(),
+            _ => return None,
+        };
+        let mut claims = Vec::new();
+        conjuncts(&claim, &mut Vec::new(), &mut claims)?;
+        Some(Parts {
+            cert,
+            premises,
+            head,
+            claims,
+        })
+    }
+
+    /// The parts of the claim, each under its antecedents, in order.
+    pub fn claims(&self) -> &[String] {
+        &self.claims
+    }
+
+    /// The premises' check alone: proved when the premises are `sat`,
+    /// vacuous when they are `unsat` (one `(check-sat)`). It takes no
+    /// lemma: it claims nothing.
+    pub fn premises(&self) -> Certificate {
+        Certificate {
+            claim: self.cert.claim,
+            name: format!("{} premises", self.cert.name),
+            query: self.premises.to_string(),
+            inputs: self.cert.inputs.clone(),
+            lemmas: Vec::new(),
+            refine: None,
+        }
+    }
+
+    /// Part `i`'s check alone, with the certificate's lemmas: its premises
+    /// are none (the first check is `sat`), then the second check's script
+    /// with part `i` negated. Proved, it proves part `i` of the claim on
+    /// the script, given the lemmas.
+    pub fn part(&self, i: usize) -> Certificate {
+        Certificate {
+            lemmas: self.cert.lemmas.clone(),
+            ..self.bare(i)
+        }
+    }
+
+    /// [`Parts::part`] without the lemmas: only where they are decided
+    /// already ([`prove_by_parts_in`]).
+    fn bare(&self, i: usize) -> Certificate {
+        Certificate {
+            claim: self.cert.claim,
+            name: format!("{} part {i}", self.cert.name),
+            query: format!(
+                "(check-sat)\n(reset)\n{}(assert (not {}))\n(check-sat)\n",
+                self.head, self.claims[i]
+            ),
+            inputs: self.cert.inputs.clone(),
+            lemmas: Vec::new(),
+            refine: None,
+        }
+    }
+}
+
+/// The text inside the list `t`, or `None` when `t` is not a list.
+fn list(t: &str) -> Option<&str> {
+    t.strip_prefix('(')?.strip_suffix(')')
+}
+
+/// The top-level items of `s` (atoms and whole lists), or `None` when it
+/// is not balanced or holds `|`, `"` or `;` (text this reading does not
+/// take, so it splits nothing).
+fn items(s: &str) -> Option<Vec<&str>> {
+    if s.contains(['|', '"', ';']) {
+        return None;
+    }
+    let b = s.as_bytes();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < b.len() {
+        let start = i;
+        match b[i] {
+            c if c.is_ascii_whitespace() => {
+                i += 1;
+                continue;
+            }
+            b')' => return None,
+            b'(' => {
+                let mut depth = 0usize;
+                loop {
+                    match b.get(i)? {
+                        b'(' => depth += 1,
+                        b')' => depth -= 1,
+                        _ => {}
+                    }
+                    i += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            _ => {
+                while i < b.len() && !b[i].is_ascii_whitespace() && !matches!(b[i], b'(' | b')') {
+                    i += 1;
+                }
+            }
+        }
+        out.push(&s[start..i]);
+    }
+    Some(out)
+}
+
+/// The parts of `f` under the antecedents `ants` (outermost first), added
+/// to `out`: each conjunct of an `and`, the consequent of a two-argument
+/// `=>` under one more antecedent, else `f` itself.
+fn conjuncts<'a>(f: &'a str, ants: &mut Vec<&'a str>, out: &mut Vec<String>) -> Option<()> {
+    if let Some(inner) = list(f) {
+        match items(inner)?.as_slice() {
+            ["and", cs @ ..] => {
+                for c in cs {
+                    conjuncts(c, ants, out)?;
+                }
+                return Some(());
+            }
+            ["=>", a, b] => {
+                ants.push(a);
+                conjuncts(b, ants, out)?;
+                ants.pop();
+                return Some(());
+            }
+            _ => {}
+        }
+    }
+    let mut part = f.to_string();
+    for a in ants.iter().rev() {
+        part = format!("(=> {a} {part})");
+    }
+    out.push(part);
+    Some(())
+}
+
+/// Decide `cert` by its parts ([`Parts`]) with the standard cache and the
+/// attempt's limit [`solver::ATTEMPT_RLIMIT`]: [`prove_by_parts_in`].
+pub fn prove_by_parts(z3: &Z3, cert: &Certificate) -> Result<(Verdict, Vec<Verdict>), String> {
+    prove_by_parts_in(z3, &Cache::standard(), cert, solver::ATTEMPT_RLIMIT)
+}
+
+/// Decide `cert` by its parts: its lemmas first, all of them
+/// ([`crate::cert::prove_in`]): one not proved leaves it undecided. Then
+/// the premises' check and every part's, at once, each exact first, read
+/// as the merged query's answers are: vacuous when the premises are
+/// `unsat`; else refuted by the first part in order that is refuted, with
+/// its counterexample; else proved when the premises are `sat` and every
+/// part is proved; else undecided. Every part is decided, also those after
+/// the first refuted one. The verdict's rlimit is the most one check
+/// spent; the second value is each check's verdict, the premises' first
+/// (none when a lemma is not proved), whose query text is kept only where
+/// it is not proved. An error when `cert` does not split.
+pub fn prove_by_parts_in(
+    z3: &Z3,
+    cache: &Cache,
+    cert: &Certificate,
+    rlimit: u64,
+) -> Result<(Verdict, Vec<Verdict>), String> {
+    let parts = Parts::of(cert).ok_or_else(|| format!("{}: not a claim by parts", cert.name))?;
+    let (time, spent) = match crate::cert::lemmas(z3, cache, cert, rlimit)? {
+        Ok(spent) => spent,
+        Err(not_proved) => return Ok((not_proved, Vec::new())),
+    };
+    // the lemmas are decided: each part runs without them
+    let checks: Vec<usize> = (0..=parts.claims.len()).collect();
+    let got = crate::cert_par::each(&checks, |&i| {
+        let c = match i {
+            0 => parts.premises(),
+            _ => parts.bare(i - 1),
+        };
+        // a proved check keeps no query text: the kernel's 938 would hold
+        // about 437 MB (#456)
+        prove_first(z3, cache, &c, rlimit, First::Exact).map(|mut v| {
+            if v.outcome == Outcome::Proved {
+                v.query = String::new();
+            }
+            v
+        })
+    });
+    let mut vs = Vec::new();
+    for v in got {
+        vs.push(v?);
+    }
+    let secs = time + vs.iter().map(|v| v.secs).sum::<f64>();
+    let most = vs.iter().map(|v| v.rlimit).fold(spent, u64::max);
+    let verdict = |v: &Verdict, outcome: Outcome| Verdict {
+        outcome,
+        secs,
+        rlimit: most,
+        query: v.query.clone(),
+        abstracted: v.abstracted,
+    };
+    let out = match vs[0].outcome {
+        Outcome::Proved => {
+            let claims = &vs[1..];
+            if let Some(v) = claims
+                .iter()
+                .find(|v| matches!(v.outcome, Outcome::Refuted(_)))
+            {
+                verdict(v, v.outcome.clone())
+            } else if let Some((j, v)) = claims
+                .iter()
+                .enumerate()
+                .find(|(_, v)| v.outcome != Outcome::Proved)
+            {
+                verdict(v, Outcome::Unknown(format!("part {j}: {:?}", v.outcome)))
+            } else {
+                Verdict {
+                    outcome: Outcome::Proved,
+                    secs,
+                    rlimit: most,
+                    query: cert.query.clone(),
+                    abstracted: claims.iter().any(|v| v.abstracted),
+                }
+            }
+        }
+        Outcome::Vacuous => verdict(&vs[0], Outcome::Vacuous),
+        ref other => verdict(&vs[0], Outcome::Unknown(format!("premises: {other:?}"))),
+    };
+    Ok((out, vs))
 }

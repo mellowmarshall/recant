@@ -64,9 +64,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const CHECKER_VERSION: u32 = 3;
 
 /// The most bytes of entries the cache keeps ([`Cache::trim`]): room for
-/// a few cold runs of the solver suite, which keeps about 1.2 GB of
-/// entries (#218; at 1 GiB, every run after a cold one lost its oldest
-/// entries and ran about 1,300 queries again).
+/// a cold run of the solver suite, which keeps about 1.7 GB of entries
+/// (#456: 1.4 GB before the kernel's backward form by its parts, whose 768
+/// entries are 337 MB; #218 measured 1.2 GB), with the entries of other
+/// trees that share the directory (at 1 GiB, every run after a cold one
+/// lost its oldest entries and ran about 1,300 queries again, #218).
 pub const MAX_BYTES: u64 = 4 << 30;
 
 /// A directory of kept outputs, for one solver pin.

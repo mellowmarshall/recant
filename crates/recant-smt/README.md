@@ -31,7 +31,7 @@ it).
 | `cert` | The certificates: build, prove (each query once, with one short limit) |
 | `cert_cache`, `cert_cache_entry`, `cert_cache_audit`, `sha256` | The certificate cache: the whole output of every solver run (answers and models) kept under the tools directory, by the SHA-256 of the query, the pin, the limit and the checker version; the entry's text form; its audit run |
 | `cert_par` | Proving at once (#194): many certificates, or one certificate's lemmas, on helper threads bounded per process; one solver run per query at a time |
-| `cert_split` | A near miss one check each (#196): a query that checks each claim alone split into one query per claim, decided at once, exact form first, read in order |
+| `cert_split` | A near miss one check each (#196): a query that checks each claim alone split into one query per claim, decided at once, exact form first, read in order; and a certificate of two checks, lemmas included, by its claim's parts (#456) |
 | `backend_cert` | The backend certificates |
 | `backend_machine` | Their claims on the memory, the park flags and the stop codes, for a program that uses them (#332) |
 | `backend_rules`, `backend_struct`, `backend_terms`, `backend_flow`, `backend_rename`, `backend_consts`, `backend_place`, `pisa_operands` | The structural backend check (#170, #176): the lowering-rule and flow lemmas, the per-program check against the backend's recorded rule and flow instances, its normal-form terms; each instance renamed to its rule's canonical lemma (#214), with the spec's register fields, and a general rule's immediate free (#237); each placed pair moved to its canonical placement (#216), and a placed instance's words and path ends (`backend_place::words`, `reach`, #235) |
@@ -3290,4 +3290,113 @@ callee stops, its outcome's flags are not read, so the claim is the same.
 
 **Left (#456):** the kernel's backward form decided (the arrival at
 `main`'s start: one check per part, or a lemma per word of the end
-state).
+state). Done in #456 (below): it proves by its claim's parts.
+
+## The kernel's backward form by its claim's parts (#456)
+
+Slice 16 of #315. The backward form of `count_lengths` (#449) is
+undecided as one query at the attempt limit (100M). Its claim is the
+conjunction of the four segments' claims, each `(=> assumed (and c1 ..
+cn))`. Taken alone, each conjunct proves. The two large ones do not prove
+together: the arrival at `main`'s start (112 words, the flags and the
+memory as one conjunction, undecided at 300M) and `main`'s other 367
+claims (undecided at 100M without the arrival). One `(push)` check per
+claim in one query did not finish in 11 minutes: Z3's incremental mode
+is slow on this query (see One check each, above).
+
+**The split (`cert_split::Parts`).** A certificate of two checks (the
+premises and `(check-sat)`, `(reset)`, the script with the negated claim
+and `(check-sat)`) is read from its own query text:
+
+- the premises' check alone: the query up to its first `(check-sat)`.
+  It is proved when the premises are `sat` and vacuous when they are
+  `unsat`, as the merged query's first answer is;
+- one check per part of the claim, each with an empty first check (so
+  `sat`), `(reset)`, then the merged query's second script up to its
+  claim, and that part negated. The script is the same text, so the
+  declarations, the definitions and the asserted premises of the second
+  check (`stack_bases`) are the same;
+- the parts: `(and c1 .. cn)` gives the parts of each `ci`; `(=> a b)`
+  (two arguments) gives the parts of `b`, each as `(=> a p)`; anything
+  else is one part. Text that this reading does not take (a quoted
+  symbol, a string, a comment) splits nothing.
+
+**Why it is sound.** The two laws are exact: `(and (and a b) c)` is `(and
+a b c)`, and `(=> a (and b c))` is `(and (=> a b) (=> a c))`. So the
+parts' conjunction is the claim, and the negated claim is `unsat` on the
+script exactly when each negated part is. The lemmas are decided first,
+once, each with `cert::prove_in` (as `cert::prove` decides them,
+`cert::lemmas`). One that is not proved leaves the claim undecided, and
+no part runs. Each part alone (`Parts::part`) carries every lemma. The
+reading is the merged query's: vacuous when the premises are `unsat`,
+else refuted by the first refuted part, else proved when every part is,
+else undecided. Every part is decided.
+
+**Checked** (tests/certs/backend_split.rs):
+
+- `the_parts_of_each_backward_form_are_its_claim` (Tier 1, light: 0.63
+  s, no solver). For the backward forms of the 13 memory programs (8 to
+  84 parts) and of the kernel (937 parts, 740 of them distinct):
+  - the premises' check is the merged query's first check;
+  - each part is the merged query's second script with that part negated,
+    and carries every lemma;
+  - the parts' conjunction is the claim. The test reads each formula with
+    its own reader, as clauses: a conjunct under the set of its
+    antecedents, with `and` and `=>` of any arity read through. The
+    claim's clauses are the parts' clauses, as multisets.
+- `the_kernel_backward_form_proves_by_its_parts` (needs Z3): proved.
+- `the_parts_decide_as_the_merged_query` (needs Z3):
+  - the 13 memory programs' backward forms prove by their parts;
+  - two near misses of real lowered code are refuted by their parts
+    (words form): `parked_bounds.rc` without its backward stub, and
+    double fault (b) without its `BURN w`. Each has the merged query's
+    counterexample inputs, by name;
+  - the premises' check and every part's are decided.
+- `the_parts_rest_on_every_lemma_and_on_the_premises` (needs Z3):
+  - `array_reverse.rc`'s backward form with one more lemma that is
+    refuted is undecided, and no part runs;
+  - with premises made `unsat`, it is vacuous.
+- `an_undecided_part_leaves_the_claim_undecided` and
+  `undecided_premises_leave_the_claim_undecided` (needs Z3; #456's
+  review): the kernel at rlimit 1,000,000 (its lemmas and premises are
+  decided there, and 18 parts are not) is undecided by a part; the words
+  form of `parked_bounds.rc` without its backward stub at rlimit 500 (its
+  premises need 968) is undecided by its premises. Each runs with a cache
+  of its own, removed after it, so it keeps nothing in the shared cache.
+
+Mutants of the split, each caught by a test: a part dropped (the last
+part, and part 0), a part without its antecedents or its lemmas, the
+lemmas not decided, `unsat` or undecided premises read as `sat`, a
+refuted or undecided part read as proved, a part not run (the last, and
+part 0), and an `or` split as an `and`. The last part of each backward
+form is the literal `true` (the stack's capacity claim), so a mutant that
+drops it or does not run it changes no verdict. The counts catch it: the
+claim test's multisets for a part dropped, and the number of checks
+decided for a part not run.
+
+**Measured** (the kernel, empty cache, 20 threads):
+
+| | |
+|---|---|
+| result | proved |
+| parts | 937, and the premises' check |
+| rlimit in all | 81,322,782 (the premises and the parts; the 740 distinct parts, since the cache keeps one run of each) |
+| largest part | 6,116,793 |
+| time | 6.4 s wall, 105 s of solver time |
+| peak memory | 0.91 GB (the test process 0.14 GB and its Z3s), at most 51 MB per Z3 |
+| cache | 337 MB of entries (768: the 740 distinct parts, the premises, 27 lemmas) |
+
+A proved check's verdict keeps no query text (`prove_by_parts_in`): each
+kept the whole ~466 KB part query, about 437 MB for the kernel's 938, and
+the test process peaked at 0.50 GB (1.13 GB with its Z3s).
+
+The merged query stays undecided (`opt_in_the_kernel_backward_form_is_undecided`).
+The kernel's words form, without the backward stub of its first guarded
+access, is not a near miss here. Its parts are not refuted: 858 are
+`unsat`, and 16 (the arrival's words) are undecided at 100M.
+
+**Left:** nothing of #456 or #315. The work outside #315 is on #462 (the
+optimizer with park flags, a cheaper bounds guard, an `uncall` of a
+procedure that burns, a park of a frame variable) and #459 (the backend
+guard left out on indexes proven below `msize`).
+

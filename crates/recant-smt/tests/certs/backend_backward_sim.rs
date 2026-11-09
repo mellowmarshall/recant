@@ -316,3 +316,69 @@ fn a_backward_operand_check_moved_first_is_refuted_backward() {
     refuted(&lemmas.expect("the structural check passes it"));
     refuted(&words.expect("built"));
 }
+
+/// #427's review: a `wake` whose code checks its own register first
+/// (`XORI r2, 0` before `WAKE r2`, made with `restepped`; the structural
+/// check passes it, as it forbids naming the register only after the
+/// flag instance). Forward, from a machine that reaches the `wake`, b is
+/// parked and the check stops: in `park b; wake b; wake b` (the third
+/// statement edited) the forward forms prove it, since the second `wake`
+/// stops anyway. Backward from a body end with b live, the run undoes
+/// `WAKE r2` and stops at `XORI r2, 0` inside the third statement's code,
+/// where the inverse (`park b; park b; wake b`) stops at its second
+/// statement: both backward forms refute it. The guard once checked the
+/// flags on the end, not on the start the wake is undone to, and the form
+/// with effects proved it. `park b; wake b` (the second statement edited)
+/// is refuted by both backward forms and by `backend-sim`. The real code
+/// proves all four.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn a_wake_that_checks_its_own_register_is_refuted_backward() {
+    use crate::backend_memory_sim_near::{inst, restepped};
+    for (src, j, forward) in [
+        (
+            "a b\nprocedure main\n  park b;\n  wake b;\n  wake b",
+            2,
+            true,
+        ),
+        ("a b\nprocedure main\n  park b;\n  wake b", 1, false),
+    ] {
+        let m = parsed(src);
+        let c = wf::check(&m).expect("checked");
+        let p = recant_backend::compile(&c).expect("compiles");
+        let all = |p| {
+            [
+                backend(&c, p, src),
+                backend_back(&c, p, src),
+                backend_backward(&c, p, src),
+                backend_backward_words(&c, p, src),
+            ]
+        };
+        proved(&all(&p));
+        let step = p
+            .steps
+            .iter()
+            .find(|s| s.target.prefix() == "main" && s.at == recant_backend::At::Stmt(j))
+            .expect("the wake");
+        let check = recant_backend::rules::Inst {
+            k: 0,
+            ..inst("xori", &[2])
+        };
+        let mut insts = vec![check];
+        insts.extend(step.insts.iter().cloned());
+        let near = restepped(&p, j, insts);
+        assert!(
+            near.asm.contains("    XORI r2, 0\n    WAKE r2\n"),
+            "{}",
+            near.asm
+        );
+        let [f, b, lemmas, words] = all(&near);
+        let f = f.expect("the structural check passes it");
+        match forward {
+            true => proved(&[Ok(f), b]),
+            false => refuted(&f),
+        }
+        refuted(&lemmas.expect("built"));
+        refuted(&words.expect("built"));
+    }
+}

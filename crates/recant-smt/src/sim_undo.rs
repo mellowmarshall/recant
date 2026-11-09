@@ -123,6 +123,11 @@ impl Segment<'_> {
             self.fell_back += 1;
             return None;
         };
+        // no case is undone as the effect: the words run (counted)
+        if let [(Cond::K(true), Replaced::Note(NOWHERE))] = r.as_slice() {
+            self.fell_back += 1;
+            return None;
+        }
         // what a forward run cannot reach, a related machine can: there
         // the words run
         let r: Vec<_> = r

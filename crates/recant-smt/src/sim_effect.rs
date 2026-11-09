@@ -374,13 +374,28 @@ fn backward(
         Effect::Flag(FlagOp::Park { .. } | FlagOp::Wake { .. }, _) => inst.map(|i| i.d),
         _ => None,
     };
+    // the forward run from the start `S` stops at an operand check where
+    // one of its registers is parked in `S` (#427's review): so each
+    // check is on `S`'s flags, which are `m`'s but the instance's own
+    // (an undone park's live, an undone wake's parked). The instance's
+    // own register is checked by the instance's own terms below, and by
+    // an operand check that names it
+    let Replaced::Run(start) = &run else {
+        return None;
+    };
+    let checked = |r: u32| sp.stops.park.iter().any(|(_, rs, _)| rs.contains(&r));
     let ps: Vec<String> = sp
         .stops
         .named
         .iter()
-        .filter(|r| Some(**r) != own)
-        .map(|r| machine::parked(&m.park[*r as usize]))
+        .filter(|r| Some(**r) != own || checked(**r))
+        .map(|r| machine::parked(&start.park[*r as usize]))
         .collect();
+    // a check of a register parked in `S` as a literal: the forward run
+    // from `S` stops there, so it never ends at `m`
+    if ps.iter().any(|p| p == "true") {
+        return Some(vec![(Cond::K(true), Replaced::Note(NOWHERE))]);
+    }
     let mut ok = need;
     if !ps.is_empty() {
         ok.push(not(&machine::any(&ps)));

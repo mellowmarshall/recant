@@ -66,6 +66,7 @@ mod stores;
 mod stores_poison;
 mod stores_rmw;
 mod stores_sim;
+mod stores_sim_poison;
 mod stores_struct;
 mod structural;
 mod support;

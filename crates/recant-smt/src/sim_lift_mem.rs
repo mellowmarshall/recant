@@ -15,48 +15,74 @@
 //!
 //! - **At `C`'s begin**, the R-MIR memory is `DATA` and the reading's own
 //!   memory `M` is [`crate::llvm_store::initial`] (each shadow word its
-//!   parameter). The R-MIR run fills the shadows from its inputs.
+//!   parameter, no word poison: [`Data::begin`]). The R-MIR run fills the
+//!   shadows from its inputs.
+//! - **Poison word by word (#459).** `M` carries the poison of each word
+//!   (`llvm_store::Mem::poison`, as the whole-run `lift` reading's since
+//!   #443): a store sets its word's poison to its value's, a load is poison
+//!   with its index or its word, and a result word is poison with its
+//!   word, which the end's claim then waives. Before #459, `M` carried
+//!   none here: a word stored from a poison value read as that value's
+//!   bits, so the claim asked more than LLVM.
 //! - **At a loop's top**, both runs start from one memory ([`Data::top`]):
 //!   `DATA` with each word of each written array's shadow a free word,
-//!   below `2^w` for an array of width `w` below 32.
+//!   below `2^w` for an array of width `w` below 32, and no word of `M`
+//!   poison.
 //! - **At each arrival at a loop's top**, the segment claims
-//!   ([`Data::related`]) that the R-MIR memory is `M`, that `M` is `DATA`
-//!   outside the shadows (it is `DATA` with its own shadow words), and
-//!   that each shadow word of a narrow array is below `2^w`. That is
-//!   exactly the top's memory with the free words those of `M`, so every
-//!   memory a run can bring to a top is one the segment from there starts
-//!   from: the induction over the cuts is the solver's, not an argument
-//!   here.
+//!   ([`Data::related`]) that the R-MIR memory is `M` outside the shadows,
+//!   that each shadow word is `M`'s where `M`'s is not poison, that each
+//!   shadow word of a narrow array is below `2^w`, and that `M` is `DATA`
+//!   outside the shadows with no word poison there. Each arrival's state
+//!   is then a top's with the free words the R-MIR words, but for `M`'s
+//!   poison words: the top has each of them defined, equal to the R-MIR
+//!   word. The induction over the cuts is the solver's, not an argument
+//!   here, save for those words. A defined word refines a poison one:
+//!   every run LLVM allows from the top's state is one it allows from the
+//!   arrival's (from a poison word, LLVM allows the runs from any one
+//!   value of it, and more). So the segment from the top proves a
+//!   stronger obligation than the arrival's state asks, never a weaker
+//!   one: R-MIR's run from there is right for a run LLVM allows.
 //!
-//!   The second and third parts (`M` is `DATA` outside the shadows, each
-//!   narrow shadow word below `2^w`) cannot refute a program alone
-//!   (#432): they are of `M` alone, and no lifted statement reaches `M`.
-//!   A segment's `M` starts as `initial` (each shadow word a `noundef`
-//!   parameter of `w` bits, zero-extended) or as the top's memory (the
-//!   parts assumed); a store writes `zext(val)` of the array's own width
-//!   at `base + zext(idx)`; a join picks one edge's memory. So a run whose
-//!   `M` breaks a part at an arrival has, on the same path before it, a
-//!   store whose index is poison or not below its array's words: that run
-//!   breaks the segment's `oob` claim too. The parts are checked anyway;
+//!   The top's poison is not free (#459's review): with a free flag, the
+//!   segment must hold where a shadow word is poison though no store
+//!   wrote poison there, and a load of it then gives a poison index, which
+//!   the `oob` claim refutes. That refuted a right program that main
+//!   proved (`stores_sim_poison`'s `a loaded index after a loop`). So a
+//!   poison word waives the claim at the arrival it reaches and at `C`'s
+//!   end, not in a segment after a loop's top.
+//!
+//!   The parts of `M` alone (`M` is `DATA` outside the shadows, no poison
+//!   there) cannot refute a program alone (#432): no lifted statement
+//!   reaches `M`. A segment's `M` starts as `initial` or as the top's
+//!   memory (the parts assumed); a store writes `zext(val)` of the array's
+//!   own width at `base + zext(idx)`, and its poison at the same address; a
+//!   join picks one edge's memory. So a run whose `M` breaks a part at an
+//!   arrival has, on the same path before it, a store whose index is
+//!   poison or not below its array's words: that run breaks the segment's
+//!   `oob` claim too. The parts are checked anyway;
 //!   `tests::the_claim_at_an_arrival_has_its_parts` pins them.
 //! - **At `C`'s end**, no memory claim: the copies (`out ^= m[s + i]`) are
-//!   the end's words, which the result claim checks, and each block of
-//!   the uncompute half gives back the memory it was entered with
-//!   (`crate::sim_invert`'s machine mode, from a free memory).
+//!   the end's words, which the result claim checks where `M`'s word is
+//!   not poison, and each block of the uncompute half gives back the
+//!   memory it was entered with (`crate::sim_invert`'s machine mode, from
+//!   a free memory).
 
+use crate::llvm_bv::V;
 use crate::llvm_ir::Func;
-use crate::llvm_store;
+use crate::llvm_mem::DATA;
+use crate::llvm_store::{self, DEFINED};
 use crate::machine::Mem;
-use crate::smtlib::{Script, Sort, and, app, eq, lit};
+use crate::smtlib::{Script, Sort, and, app, eq, lit, or};
 use recant_lift::Lifted;
 use recant_mir::ir::{Instr, MemOp};
+use std::collections::HashMap;
 
 /// The claim's added part for a function with a run-time load and no
 /// run-time store.
 pub(crate) const LOADS_CLAIM: &str = " With a run-time load, every segment and block reads one data memory, any memory whose constant tables hold their words (the pre_table_ premises): an R-MIR segment does not stop at all (no SMem: every address below msize), the lifted program exchanges no word with it (so it holds the same memory at every cut), and no LLVM run reaches a run-time load whose index is poison or not below its array's length (not oob).";
 
 /// The claim's added part for a function with a run-time store.
-pub(crate) const STORES_CLAIM: &str = " With a run-time store, every segment and block runs on the data memory, any memory whose constant tables hold their words (the pre_table_ premises), and the LLVM run on its own memory M (the data memory with each written array's words in its shadow, a store's word its value's bits): an R-MIR segment does not stop at all (no SMem: every address below msize), and no LLVM run reaches a run-time load or store whose index is poison or not below its array's length (not oob). At C's begin the R-MIR memory is the data memory and M has each shadow word its parameter; at the top of every loop both are one memory, the data memory with each shadow word any word (below 2^w for an array of width w); where a run reaches a loop's top, the R-MIR memory is M, and M is the data memory with its own shadow words, each below 2^w for an array of width w.";
+pub(crate) const STORES_CLAIM: &str = " With a run-time store, every segment and block runs on the data memory, any memory whose constant tables hold their words (the pre_table_ premises), and the LLVM run on its own memory M (the data memory with each written array's words in its shadow, a store's word its value's bits) and M's poison of each word (a store's word poison with its value): an R-MIR segment does not stop at all (no SMem: every address below msize), and no LLVM run reaches a run-time load or store whose index is poison or not below its array's length (not oob). At C's begin the R-MIR memory is the data memory and M has each shadow word its parameter, no word poison; at the top of every loop both are one memory, the data memory with each shadow word any word (below 2^w for an array of width w), no word of M poison; where a run reaches a loop's top, the R-MIR memory is M outside the shadows, each shadow word M's unless M's is poison, each below 2^w for an array of width w, and M is the data memory with its own shadow words, no other word poison. At C's end, a result word M leaves poison is waived.";
 
 /// The data memory of a lifted function ([`data`]).
 #[derive(Clone, Debug)]
@@ -115,13 +141,21 @@ fn below(bits: &str, w: u32) -> Option<String> {
     (w < 32).then(|| app("bvult", &[bits, &lit(32, 1 << w)]))
 }
 
-/// `DATA` with each shadow word `words[i]`.
-fn shadowed(shadow: &[(u32, u32)], words: &[String]) -> String {
-    let mut term = crate::llvm_mem::DATA.to_string();
+/// The array `base` with each shadow word `words[i]`.
+fn shadowed(base: &str, shadow: &[(u32, u32)], words: &[String]) -> String {
+    let mut term = base.to_string();
     for ((a, _), w) in shadow.iter().zip(words) {
         term = app("store", &[&term, &lit(32, u64::from(*a)), w]);
     }
     term
+}
+
+/// The word of array `m` at each shadow address.
+fn own(m: &str, shadow: &[(u32, u32)]) -> Vec<String> {
+    shadow
+        .iter()
+        .map(|(a, _)| app("select", &[m, &lit(32, u64::from(*a))]))
+        .collect()
 }
 
 impl Data {
@@ -130,10 +164,24 @@ impl Data {
         !self.shadow.is_empty()
     }
 
+    /// The reading's memory at `C`'s begin: [`llvm_store::initial`] of
+    /// `f` with the parameters `env`, no word poison. `None` without a
+    /// run-time store (no memory of its own).
+    pub(crate) fn begin(
+        &self,
+        f: &Func,
+        env: &HashMap<String, V>,
+    ) -> Result<Option<llvm_store::Mem>, String> {
+        match f.memory.as_ref().filter(|_| self.written()) {
+            Some(m) => llvm_store::initial(m, env, true).map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// The memory at a loop's top, its words named `<tag>s<i>` (added to
-    /// `inputs`): the R-MIR memory, the reading's `M` (the same term), and
-    /// what is assumed of the free words. Without a run-time store, `DATA`
-    /// as at the begin.
+    /// `inputs`): the R-MIR memory, the reading's `M` (the same words, no
+    /// word poison: the module documentation), and what is assumed of the
+    /// free words. Without a run-time store, `DATA` as at the begin.
     pub(crate) fn top(
         &self,
         s: &mut Script,
@@ -151,7 +199,7 @@ impl Data {
             assumed.extend(below(&x, *w));
             words.push(x);
         }
-        let term = s.define("tm", Sort::Mem, &shadowed(&self.shadow, &words));
+        let term = s.define("tm", Sort::Mem, &shadowed(DATA, &self.shadow, &words));
         let r = Mem {
             array: term.clone(),
             size: self.mem.size.clone(),
@@ -160,34 +208,41 @@ impl Data {
             r,
             Some(llvm_store::Mem {
                 bits: term,
-                poison: None,
+                poison: Some(s.define("tp", Sort::Flags, DEFINED)),
             }),
             assumed,
         )
     }
 
-    /// A `Bool` at an arrival at a loop's top: the R-MIR memory `r` is the
-    /// reading's `m`, and `m` is a memory a top starts from (`DATA` with
-    /// its own shadow words, each below `2^w`). `None` without a run-time
-    /// store: the memory is `DATA` at every cut (no `EXCH`).
+    /// A `Bool` at an arrival at a loop's top: the R-MIR memory `r` is a
+    /// memory a top starts from, with the reading's `m` (the module
+    /// documentation): `r` is `m` outside the shadows, each shadow word
+    /// `m`'s where `m`'s is not poison and below `2^w`, and `m` is `DATA`
+    /// outside the shadows with no word poison there. `None` without a
+    /// run-time store: the memory is `DATA` at every cut (no `EXCH`).
     pub(crate) fn related(&self, r: Option<&str>, m: Option<&llvm_store::Mem>) -> Option<String> {
         if !self.written() {
             return None;
         }
-        let (Some(r), Some(m)) = (r, m) else {
+        let (Some(r), Some(m), Some(p)) = (r, m, m.and_then(|m| m.poison.as_deref())) else {
             return Some("false".to_string());
         };
-        let own: Vec<String> = self
-            .shadow
-            .iter()
-            .map(|(a, _)| app("select", &[&m.bits, &lit(32, u64::from(*a))]))
-            .collect();
-        let mut out = vec![eq(r, &m.bits), eq(&m.bits, &shadowed(&self.shadow, &own))];
+        let (rs, ms, ps) = (
+            own(r, &self.shadow),
+            own(&m.bits, &self.shadow),
+            own(p, &self.shadow),
+        );
+        let mut out = vec![eq(r, &shadowed(&m.bits, &self.shadow, &rs))];
+        for ((x, y), q) in rs.iter().zip(&ms).zip(&ps) {
+            out.push(or(&[q.clone(), eq(x, y)]));
+        }
         out.extend(
-            own.iter()
+            rs.iter()
                 .zip(&self.shadow)
                 .filter_map(|(x, (_, w))| below(x, *w)),
         );
+        out.push(eq(&m.bits, &shadowed(DATA, &self.shadow, &ms)));
+        out.push(eq(p, &shadowed(DEFINED, &self.shadow, &ps)));
         Some(and(&out))
     }
 }
@@ -196,16 +251,18 @@ impl Data {
 mod tests {
     use super::*;
 
-    /// The claim at an arrival has its three parts: the R-MIR memory is
-    /// `M`, `M` is `DATA` with its own shadow words, and each word of a
-    /// narrow array is below `2^w`. No program refutes the last two alone
-    /// (the `oob` claim and the reading's zero-extended stores imply
-    /// them), so this test pins them.
+    /// The claim at an arrival has its parts: the R-MIR memory is `M`
+    /// outside the shadows, each shadow word `M`'s unless `M`'s is poison,
+    /// each word of a narrow array below `2^w`, `M` is `DATA` with its own
+    /// shadow words, and no other word of `M` is poison. No program
+    /// refutes the last two alone (the `oob` claim and the reading's
+    /// stores imply them), so this test pins them. A memory with no
+    /// poison is refuted.
     #[test]
     fn the_claim_at_an_arrival_has_its_parts() {
         let d = Data {
             mem: Mem {
-                array: "data".into(),
+                array: DATA.into(),
                 size: lit(32, 4),
             },
             pre: Vec::new(),
@@ -213,15 +270,34 @@ mod tests {
         };
         let m = llvm_store::Mem {
             bits: "lm".into(),
-            poison: None,
+            poison: Some("lp".into()),
         };
         let c = d.related(Some("rm"), Some(&m)).expect("a claim");
-        let at = |a: u64| app("select", &["lm", &lit(32, a)]);
-        let own = shadowed(&d.shadow, &[at(2), at(3)]);
-        let below = app("bvult", &[&at(2), &lit(32, 1 << 16)]);
-        assert_eq!(c, and(&[eq("rm", "lm"), eq("lm", &own), below]));
+        let at = |x: &str, a: u64| app("select", &[x, &lit(32, a)]);
+        let store = |x: &str, w: [String; 2]| {
+            let one = app("store", &[x, &lit(32, 2), &w[0]]);
+            app("store", &[&one, &lit(32, 3), &w[1]])
+        };
+        let word = |a| or(&[at("lp", a), eq(&at("rm", a), &at("lm", a))]);
+        let parts = [
+            eq("rm", &store("lm", [at("rm", 2), at("rm", 3)])),
+            word(2),
+            word(3),
+            app("bvult", &[&at("rm", 2), &lit(32, 1 << 16)]),
+            eq("lm", &store(DATA, [at("lm", 2), at("lm", 3)])),
+            eq("lp", &store(DEFINED, [at("lp", 2), at("lp", 3)])),
+        ];
+        assert_eq!(c, and(&parts));
         assert_eq!(d.related(None, Some(&m)).as_deref(), Some("false"));
         assert_eq!(d.related(Some("rm"), None).as_deref(), Some("false"));
+        let flagless = llvm_store::Mem {
+            poison: None,
+            ..m.clone()
+        };
+        assert_eq!(
+            d.related(Some("rm"), Some(&flagless)).as_deref(),
+            Some("false")
+        );
         let none = Data {
             shadow: Vec::new(),
             ..d

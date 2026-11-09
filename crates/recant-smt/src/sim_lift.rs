@@ -45,6 +45,8 @@
 //! store (#423), the memory is part of the relation at each cut instead
 //! ([`crate::sim_lift_mem`]): one free memory at each loop's top, and at
 //! each arrival there the claim that the R-MIR memory is the reading's.
+//! The reading's memory has the poison of each word (#459): the claim at
+//! an arrival and at the end waives the words LLVM leaves poison.
 //!
 //! **Preconditions**, each a named assertion: the LLVM function's
 //! (`pre_*branch_*`, `pre_*assume_*`, `pre_*divide_*`, parameters in their
@@ -406,15 +408,16 @@ impl Query<'_> {
             }
         };
         // the memory both runs start from: at the begin, R-MIR's is the
-        // data memory and the reading's its own initial one; at a loop's
-        // top, with a run-time store, one free memory (`Data::top`)
+        // data memory and the reading's its own initial one, no word
+        // poison (`Data::begin`); at a loop's top, with a run-time store,
+        // one free memory, no word poison (`Data::top`)
         let (rmem, lmem) = match (&self.mem, top) {
             (Some(d), Some(_)) => {
                 let (r, m, below) = d.top(s, &tag, &mut self.inputs);
                 assumed.extend(below);
                 (Some(r), m)
             }
-            (Some(d), None) => (Some(d.mem.clone()), None),
+            (Some(d), None) => (Some(d.mem.clone()), d.begin(self.f, &env).map_err(refused)?),
             (None, _) => (None, None),
         };
         let seg = rmir_segment::segment(

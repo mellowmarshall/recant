@@ -327,17 +327,29 @@ fn a_line_after_a_park_that_names_its_register_is_refused_and_refuted() {
 #[test]
 fn every_span_of_a_memory_program_runs_as_its_effect() {
     let (mut forward, mut backward) = (0, 0);
+    let (mut paths_forward, mut paths_backward) = (0, 0);
     for (name, m, p) in memory_programs() {
         let c = wf::check(&m).expect("checked");
         let f = fallbacks(&c, &p, false).unwrap_or_else(|e| panic!("{name}: {e}"));
         let b = fallbacks(&c, &p, true).unwrap_or_else(|e| panic!("{name}: {e}"));
-        println!("{name}: forward {f}, backward {b}");
-        forward += f;
-        backward += b;
+        println!(
+            "{name}: spans forward {}, backward {}; paths forward {}, backward {}",
+            f.spans, b.spans, f.paths, b.paths
+        );
+        forward += f.spans;
+        backward += b.spans;
+        paths_forward += f.paths;
+        paths_backward += b.paths;
     }
+    println!("paths run by the encoding: forward {paths_forward}, backward {paths_backward}");
     assert_eq!(forward, 0);
     assert_eq!(backward, BACKWARD_FALLBACKS);
+    assert_eq!((paths_forward, paths_backward), PATHS_RUN);
 }
+
+/// The branch pairs' paths over every memory program whose words run by
+/// the encoding, forward (path starts) and backward (path ends) (#386).
+const PATHS_RUN: (usize, usize) = (0, 0);
 
 /// The span ends `backend-back-sim` reaches over every memory program
 /// whose span does not run as its effect.

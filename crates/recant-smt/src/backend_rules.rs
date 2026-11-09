@@ -308,11 +308,58 @@ pub fn flow_lemma(pl: &Placed) -> Result<Certificate, String> {
 /// table's, or a wrong one: a near miss); a call template's link lemma
 /// too ([`crate::backend_link::link_lemma`]).
 pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
+    flow_lemma_in(f, pl, Flags::Live)
+}
+
+/// The lemma of the placed flow instance `pl` with park flags (#386), in
+/// a program with memory or park flags: [`flow_lemma`]'s claim from a
+/// machine with a free flag on every register, the condition register's
+/// live, and every flag unchanged at the path's end or stop too. A
+/// template's words name no register but `c`, so no other flag can stop
+/// its run ([`crate::sim_jumps`] takes a path only where `c`'s flag is
+/// live). A call template's link lemma is [`flow_lemma`]'s.
+pub fn parked_flow_lemma(pl: &Placed) -> Result<Certificate, String> {
+    let f =
+        flow(&pl.inst.flow).ok_or_else(|| format!("{}: not a flow of the table", pl.inst.flow))?;
+    parked_flow_lemma_with(f, pl, true)
+}
+
+/// [`parked_flow_lemma`] with the paths and code of template `f` (the
+/// table's, or a wrong one: a near miss); with `live` false, the claim
+/// leaves out that the condition register is live (a near miss too).
+pub fn parked_flow_lemma_with(f: &Flow, pl: &Placed, live: bool) -> Result<Certificate, String> {
+    let flags = match live {
+        true => Flags::Free,
+        false => Flags::FreeAny,
+    };
+    flow_lemma_in(f, pl, flags)
+}
+
+/// The flags of a flow lemma's start machine.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flags {
+    /// Every flag live: [`flow_lemma`].
+    Live,
+    /// A free flag on every register, `c`'s live: [`parked_flow_lemma`].
+    Free,
+    /// A free flag on every register, `c`'s free too (a near miss).
+    FreeAny,
+}
+
+/// The lemma of `pl` under template `f`, its start's flags `flags`. The
+/// program's data memory (`Mach::data`, `None` here) is not in the claim:
+/// no template word accesses memory, and an access at a register's free
+/// word would be refused (`PisaError::Unsupported`), so the lemma would
+/// fail to build, not prove.
+fn flow_lemma_in(f: &Flow, pl: &Placed, flags: Flags) -> Result<Certificate, String> {
     if !f.links.is_empty() {
         return crate::backend_link::link_lemma(f, pl);
     }
     let i = &pl.inst;
-    let name = format!("flow {} {:?} at {:?}", i.flow, i.regs, pl.at);
+    let name = match flags {
+        Flags::Live => format!("flow {} {:?} at {:?}", i.flow, i.regs, pl.at),
+        _ => format!("flow {} {:?} at {:?} parked", i.flow, i.regs, pl.at),
+    };
     let words = crate::backend_place::words_in(f, pl, &|_| None)?;
     let reach = |p: &recant_backend::rules::flows::Path| crate::backend_place::reach(pl, p.to);
     let ends: Vec<u32> = f
@@ -344,13 +391,27 @@ pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
     }
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt backend flow lemma: {name}\nclaim: from any machine at a path's start with the condition register as the path says, the code reaches the path's end, or stops with TCome at the stated come-from with the stated BR, with every register and data word unchanged\nthe first check-sat must be sat, the second unsat"
+        "recant-smt backend flow lemma: {name}\nclaim: from any machine at a path's start with the condition register as the path says, the code reaches the path's end, or stops with TCome at the stated come-from with the stated BR, with every register and data word unchanged{}\nthe first check-sat must be sat, the second unsat",
+        match flags {
+            Flags::Live => "",
+            _ => "; with a free park flag on every register and the condition register's live, every flag unchanged too",
+        }
     ));
     let c = f
         .roles
         .iter()
         .position(|r| *r == "c")
         .map(|k| i.regs[k].bits() as usize);
+    // with park flags: the words name no register but `c`, so `c`'s flag
+    // is the only one a step checks
+    if flags != Flags::Live {
+        let code: Vec<u32> = words.iter().map(|(_, w)| *w).collect();
+        for l in crate::backend_rules_park::lines(&code)? {
+            if l.regs.iter().any(|r| *r != 0 && Some(*r as usize) != c) {
+                return Err(format!("{name}: a word names a register but c"));
+            }
+        }
+    }
     let mut inputs = Vec::new();
     let mut start: Vec<Val> = vec![Val::C(0)];
     for n in 1..32u32 {
@@ -364,6 +425,14 @@ pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
         inputs.push(x.clone());
         mem.insert(a, x);
     }
+    let park = match flags {
+        Flags::Live => crate::pisa_state::live(),
+        _ => crate::backend_rules_park::flags(&mut s, &[], &mut inputs),
+    };
+    let live = match (flags, c) {
+        (Flags::Free, Some(c)) => eq(&park[c], &crate::machine::live()),
+        _ => "true".to_string(),
+    };
     let zero = Val::C(0).term();
     let mut claim = Vec::new();
     let mut w = PWords::new(&mut s);
@@ -374,7 +443,12 @@ pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
             (When::Zero, Some(c)) => eq(&start[c].term(), &zero),
             (_, None) => return Err(format!("{name}: no condition register")),
         };
+        let guard = match live.as_str() {
+            "true" => guard,
+            _ => and(&[guard, live.clone()]),
+        };
         let mut m = Mach::new(pl.at[p.from.0] + p.from.1 as u32, start.clone());
+        m.park.clone_from(&park);
         for (a, x) in &mem {
             m.mem.insert(*a, Val::T(x.clone()));
         }
@@ -404,6 +478,9 @@ pub fn flow_lemma_with(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
         let fin = merged(&mut w, &done);
         let mut all = vec![fin.any.clone()];
         all.extend((1..32).map(|n| eq(&fin.regs[n], &start[n].term())));
+        if flags != Flags::Live {
+            all.extend((0..32).map(|n| eq(&fin.park[n], &park[n])));
+        }
         let addrs: BTreeSet<u32> = mem.keys().chain(fin.mem.keys()).copied().collect();
         for a in addrs {
             let got = fin.mem.get(&a).unwrap_or(&zero);

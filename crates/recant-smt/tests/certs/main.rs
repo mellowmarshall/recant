@@ -12,6 +12,7 @@ mod backend;
 mod backend_far_join;
 mod backend_memory;
 mod backend_memory_effect;
+mod backend_memory_flow;
 mod backend_memory_near;
 mod backend_memory_rules;
 mod backend_memory_sim;

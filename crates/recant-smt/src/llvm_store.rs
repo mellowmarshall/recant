@@ -39,7 +39,7 @@
 //! flag for the whole memory, set once any poison value is stored, would
 //! waive every later word, words LLVM defines among them, so a wrong
 //! program could prove. Poison word by word (a second array beside `M`)
-//! would waive exactly LLVM's words; it is left to #403, because it costs
+//! would waive exactly LLVM's words; it is left to #51, because it costs
 //! the kernel's `lift` more than the attempt limit (rlimit 125,348,239).
 //!
 //! **The layout** (`crate::lift_mem` checks the lifter's): each written

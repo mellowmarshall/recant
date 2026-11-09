@@ -5,8 +5,9 @@
 //! `tests/stores.rs`), each certified by the whole-program `lift`
 //! certificate (stores read as SMT `store`, every index bound proven by
 //! its `oob` claim) and by `lift-mem` (the shadows in the layout). The
-//! structural check and `lift-sim` refuse a run-time store by name: they
-//! have no store template and no memory relation at a cut yet. The near
+//! structural check takes each store as its template (`stores_struct`);
+//! `lift-sim` refuses a run-time store by name: it has no memory relation
+//! at a cut yet. The near
 //! misses: each store rule refused by name; a store past its array whose
 //! effect no result shows, refuted by `oob` alone; and lifted programs
 //! changed (a store one word off, an exchange made an MXOR, the shadow

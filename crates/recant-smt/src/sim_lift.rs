@@ -82,9 +82,9 @@ macro_rules! lift_sim_claim {
 pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> {
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
     if f.memory.as_ref().is_some_and(|m| m.written()) {
-        // no memory relation at a cut yet (#387)
+        // no memory relation at a cut yet (#51)
         return Err(refused(
-            "a store at a run-time index: no memory relation at a cut yet (#387)".into(),
+            "a store at a run-time index: no memory relation at a cut yet (#51)".into(),
         ));
     }
     // the loops the lifter states it unrolled, unrolled by the checker

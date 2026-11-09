@@ -43,6 +43,13 @@
 //! (core's inverse theorem, whatever `C` writes) gives back the inputs and
 //! every ancilla 0.
 //!
+//! **Stores at a run-time index** (#403, `crate::lift_store`): `C` starts
+//! with the fill of each written array's shadow, each store is the
+//! template `h ^= v; h <=> m[base + x]` into a fresh history word, and a
+//! written array's result words are copied from its shadow. The memory
+//! relation (`crate::lift_store`) gives each load of a written array its
+//! word; `inv(C)` gives the memory back by the same inverse theorem.
+//!
 //! **Trusted beyond these files.** The lowering to R-MIR: the module must
 //! equal `recant_mir::lower` of the program (the `lower` certificates
 //! prove the lowering against core.bend).

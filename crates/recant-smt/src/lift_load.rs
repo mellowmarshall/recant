@@ -7,11 +7,13 @@
 //! **The memory.** The lifted program's data memory is the LLVM data
 //! memory [`crate::llvm_mem::DATA`]: the R-MIR run starts with the words
 //! the caller and the loader left (`crate::lift_mem` proves the wrapper
-//! puts them there), and no statement of the checked program writes it:
-//! every statement of the compute half is matched to a rule, no rule's
-//! statement is an `EXCH`, and the uncompute half is the compute half
-//! inverted (an MXOR's inverse is itself). So every MXOR reads the memory
-//! the LLVM load reads.
+//! puts them there), and no statement of the checked program writes it
+//! outside the shadows of written arrays: every statement of the compute
+//! half is matched to a rule, the only `EXCH`s are the fill and the stores
+//! of `crate::lift_store` (each inside a shadow, by its bound lemma), and
+//! the uncompute half is the compute half inverted. So every MXOR of an
+//! array that no store writes reads the memory the LLVM load reads; a
+//! load of a written array has `crate::lift_store`'s value lemma.
 //!
 //! **The value lemma.** From the index word `x0` (below `2^from`, the
 //! zero extension of the index bits unless poison), the R-MIR word

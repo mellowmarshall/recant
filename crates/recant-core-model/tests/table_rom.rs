@@ -265,7 +265,7 @@ fn no_committed_read_figure() {
         recant_energy::DATAPATH_TSV,
         recant_energy::BASELINE_A_TSV,
         recant_energy::BASELINE_A_CRC32_TABLE_TSV,
-        recant_energy::BANK_ETA_TSV,
+        recant_core_model::energy::BANK_ETA_TSV,
         recant_energy::RESTART_TSV,
     ];
     let named = |x: &str| {

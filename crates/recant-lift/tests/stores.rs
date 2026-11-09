@@ -3,8 +3,8 @@
 //! load after a store of the same word, a store outside the block that
 //! returns, and one behind a declared `noalias` scope, each run with its
 //! data memory on the R-MIR interpreter and the backend, forward and
-//! backward, against a model; and each store rule's near miss refused by
-//! name. The checker's twins are in recant-smt `tests/certs/stores.rs`.
+//! backward, against a model; a store before and after a loop (#423) on
+//! the interpreter; and each store rule's near miss refused by name. The checker's twins are in recant-smt `tests/certs/stores.rs`.
 
 #[path = "support/stores_ir.rs"]
 mod stores_ir;
@@ -16,7 +16,8 @@ use recant_lift::{Error, Lifted};
 use recant_mir::interp::run;
 use recant_mir::ir::Dir;
 use stores_ir::{
-    at, branch_ir, global_store_ir, mixed_ir, poison_ir, put_ir, scoped_ir, store_fn, update_ir,
+    at, branch_ir, global_store_ir, looped_ir, mixed_ir, poison_ir, put_ir, scoped_ir, store_fn,
+    update_ir,
 };
 
 fn lifted(ir: &str) -> Lifted {
@@ -61,6 +62,32 @@ fn inputs() -> (Vec<(u32, u32)>, Vec<u32>) {
         .map(|k: u32| k.wrapping_mul(0x9e37_79b9) ^ 0x55)
         .collect();
     (pairs, mem)
+}
+
+/// A store before and after a loop (`looped_ir`, of `u32` and of `u16`
+/// words) runs as its model on the interpreter, forward and backward:
+/// `t[i & 7] = v`, `i` passes of a loop, `t[(i >> 3) & 7] = v`.
+#[test]
+fn stores_around_a_loop_run_as_their_model() {
+    for (narrow, v) in [(false, 0xdead_beef), (true, 0xbeef)] {
+        let l = lifted(&looped_ir(narrow));
+        assert_eq!(l.headers.len(), 1);
+        let w = l.memory.as_ref().expect("the data memory");
+        assert_eq!((w.msize(), w.memory.arrays[0].shadow), (16, Some(8)));
+        let c = recant_mir::wf::check(&w.module).expect("checked");
+        let vars = w.module.vars.len();
+        for i in [1, 7, 9, 26, 63] {
+            let mem: Vec<u32> = (0..16u32).map(|k| (k * 0x111) & 0x7fff).collect();
+            let mut start = w.store(&l, &[i, v]);
+            start.extend_from_slice(&mem);
+            let end = run(&c, Dir::Forward, FUEL, 64, &start).expect("runs");
+            let mut want = mem.clone();
+            want[(i & 7) as usize] = v;
+            want[((i >> 3) & 7) as usize] = v;
+            assert_eq!(&end[vars..], &want[..], "i {i}");
+            assert_eq!(run(&c, Dir::Backward, FUEL, 64, &end), Ok(start.clone()));
+        }
+    }
 }
 
 /// Each store form runs as its model: `t[i & 7] = v`; the updates (a

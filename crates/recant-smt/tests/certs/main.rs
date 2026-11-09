@@ -58,6 +58,7 @@ mod rules;
 mod segments;
 mod sim;
 mod stores;
+mod stores_sim;
 mod stores_struct;
 mod structural;
 mod support;

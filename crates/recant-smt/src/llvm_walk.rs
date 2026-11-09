@@ -75,7 +75,7 @@ pub fn encode(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, LlvmErr
             f.name, f.blocks[b].label
         )));
     }
-    let w = walk(s, f, "", (0, env), &BTreeSet::new())?;
+    let w = walk(s, f, "", (0, env, None), &BTreeSet::new())?;
     pre.extend(w.pre);
     let (mut rets, mut ret_poison) = (Vec::new(), Vec::new());
     for (j, rw) in f.rets.iter().enumerate() {
@@ -121,6 +121,9 @@ pub(crate) struct Arrival {
     /// The values there: every value the segment knows, and the cut
     /// block's phis for this edge.
     pub(crate) env: HashMap<String, V>,
+    /// The function's own memory there, with a run-time store
+    /// (`crate::llvm_store`; #423).
+    pub(crate) mem: Option<Mem>,
 }
 
 /// The encoded segment.
@@ -218,12 +221,14 @@ fn order(f: &Func, start: usize, cuts: &BTreeSet<usize>) -> Result<Vec<usize>, L
 
 /// Encode the segment of `f` from block `start` with the values `env`
 /// (the start block's phis among them) to the cut blocks `cuts` or a
-/// `ret`; its preconditions are named `pre_<tag>...`.
+/// `ret`; its preconditions are named `pre_<tag>...`. With a run-time
+/// store, the function's own memory at `start` is `first`, or, from the
+/// entry, [`store::initial`].
 pub(crate) fn walk(
     s: &mut Script,
     f: &Func,
     tag: &str,
-    (start, mut env): (usize, HashMap<String, V>),
+    (start, mut env, mut first): (usize, HashMap<String, V>, Option<Mem>),
     cuts: &BTreeSet<usize>,
 ) -> Result<Walked, LlvmError> {
     let order = order(f, start, cuts)?;
@@ -239,9 +244,9 @@ pub(crate) fn walk(
     // store (`crate::llvm_store`); none without one, so every other
     // query's text is as before
     let written = f.memory.as_ref().filter(|m| m.written());
-    if written.is_some() && (start != 0 || !cuts.is_empty()) {
+    if written.is_some() && start != 0 && first.is_none() {
         return Err(LlvmError::Refused(format!(
-            "@{}: a store at a run-time index in a segment from a cut point (no memory relation at a cut yet, #387)",
+            "@{}: a store at a run-time index in a segment from a cut point with no memory there",
             f.name
         )));
     }
@@ -258,7 +263,10 @@ pub(crate) fn walk(
             false => s.define("lg", Sort::Bool, &or(&into)),
         };
         let mut mem = match written {
-            Some(m) if b == start => Some(store::initial(m, &env)?),
+            Some(m) if b == start => match first.take() {
+                Some(at) => Some(at),
+                None => Some(store::initial(m, &env)?),
+            },
             Some(_) => {
                 let ins: Vec<(String, Mem)> = edges
                     .iter()
@@ -404,6 +412,7 @@ pub(crate) fn walk(
             back: from == to,
             guard: g.clone(),
             env: at,
+            mem: mems.get(from).cloned(),
         });
     }
     Ok(Walked {

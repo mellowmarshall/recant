@@ -4,7 +4,9 @@
 //! procedure's end, in control-flow order, with `crate::rmir`'s encoder. A
 //! segment is a run of words alone (`crate::rmir_state`), or, given a data
 //! memory, a run with park flags (every value live at the start) and that
-//! memory (#368: the lifted program's run-time loads, MXOR).
+//! memory (#368: the lifted program's run-time loads, MXOR; #423: its
+//! run-time stores, EXCH, so each arrival and the end give the memory
+//! there).
 
 use crate::machine::{self, Mem};
 use crate::rmir::{Arrival, Body, Enc, EncodeError};
@@ -18,10 +20,12 @@ use std::collections::HashSet;
 #[derive(Clone, Debug)]
 pub struct Segment {
     /// The runs that reach a cut label: the label, the `Bool` that the run
-    /// gets there, and the words it passes.
-    pub arrivals: Vec<(Label, String, Vec<String>)>,
-    /// The run that reaches the procedure's `end`: its `Bool` and words.
-    pub end: Option<(String, Vec<String>)>,
+    /// gets there, the words it passes, and the memory's array there
+    /// (none in a run of words alone).
+    pub arrivals: Vec<(Label, String, Vec<String>, Option<String>)>,
+    /// The run that reaches the procedure's `end`: its `Bool`, words and
+    /// memory's array.
+    pub end: Option<(String, Vec<String>, Option<String>)>,
     /// The `Bool` that the segment stops (with `SAssert`; given a memory,
     /// also with `SMem` or `SParked`).
     pub stops: String,
@@ -98,9 +102,9 @@ pub fn segment(
         arrivals: b
             .arrivals
             .into_iter()
-            .map(|(l, a)| (l, a.guard, a.words))
+            .map(|(l, a)| (l, a.guard, a.words, a.side.mem.map(|m| m.array)))
             .collect(),
-        end: end.map(|a| (a.guard, a.words)),
+        end: end.map(|a| (a.guard, a.words, a.side.mem.map(|m| m.array))),
         stops: machine::any(&conds),
     })
 }

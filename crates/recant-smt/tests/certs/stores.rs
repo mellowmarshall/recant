@@ -5,9 +5,8 @@
 //! `tests/stores.rs`), each certified by the whole-program `lift`
 //! certificate (stores read as SMT `store`, every index bound proven by
 //! its `oob` claim) and by `lift-mem` (the shadows in the layout). The
-//! structural check takes each store as its template (`stores_struct`);
-//! `lift-sim` refuses a run-time store by name: it has no memory relation
-//! at a cut yet. The near
+//! structural check takes each store as its template (`stores_struct`),
+//! and `lift-sim` relates the memories at each cut (`stores_sim`). The near
 //! misses: each store rule refused by name; a store past its array whose
 //! effect no result shows, refuted by `oob` alone; and lifted programs
 //! changed (a store one word off, an exchange made an MXOR, the shadow
@@ -21,7 +20,7 @@ use recant_lift::Lifted;
 use recant_smt::cert::{Certificate, Outcome};
 use recant_smt::cert_lift::{self, Io};
 use recant_smt::llvm_ir::{self, Func, Kind};
-use recant_smt::{lift_mem, lift_struct, sim_lift};
+use recant_smt::{lift_mem, lift_struct};
 use recant_syntax::ast::{Expr, ExprKind, MemOp, Stmt, StmtKind};
 
 pub(crate) const KERNEL: &str = "arrays::huffman::count_lengths";
@@ -64,8 +63,8 @@ pub(crate) fn structural(f: &Func, l: &Lifted, what: &str) -> [usize; 4] {
 
 /// The checker reads the kernel and the store forms: each written array's
 /// words are parameters and results, its shadow after the arrays; the
-/// structural check and `lift-sim` refuse a run-time store by name, and
-/// `lift-mem`'s layout rule refuses a shadow the lifter put elsewhere.
+/// structural check takes each store, and `lift-mem`'s layout rule
+/// refuses a shadow the lifter put elsewhere.
 #[test]
 fn the_checker_reads_run_time_stores() {
     let (f, l) = both_in(arrays_ir(), KERNEL);
@@ -77,8 +76,6 @@ fn the_checker_reads_run_time_stores() {
     assert_eq!(f.rets, [16; 16]);
     assert_eq!(f.params.len(), 32);
     assert_eq!(structural(&f, &l, KERNEL), [1, 1, 1, 1]);
-    let e = sim_lift::lift(&f, &l, KERNEL).expect_err("refused");
-    assert!(e.to_string().contains("a store at a run-time index"), "{e}");
     let mut moved = l.clone();
     moved.memory.as_mut().expect("memory").memory.arrays[1].shadow = Some(33);
     let e = lift_mem::wrapper(&f, &moved, KERNEL).expect_err("refused");

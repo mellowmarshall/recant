@@ -21,6 +21,11 @@
 //! label count) is refused. A wrong map could only make the mirror
 //! certificate fail.
 //!
+//! **The copies** are `out ^= r` (an update), or `out ^= m[s + i]` (an
+//! MXOR) out of a written array's shadow (#423): the MXOR reads the
+//! memory and changes no word of it, so the uncompute half runs on the
+//! memory the compute half left either way.
+//!
 //! **Out is the copy's alone.** No other instruction, expression or
 //! condition of `main` reads or writes the word of `out`, so neither half
 //! depends on it (checked here, on the R-MIR). A link passes one value per
@@ -30,7 +35,7 @@
 //! word from one variable to another (`out`'s into an ancilla) without an
 //! instruction.
 
-use recant_mir::ir::{Block, Expr, Instr, Label, Link, Proc, Value};
+use recant_mir::ir::{Block, Expr, Instr, Label, Link, MemOp, Proc, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -124,21 +129,37 @@ pub fn split(main: &Proc, outputs: &[usize]) -> Result<Halves, String> {
             })
             .collect();
         for (i, ins) in b.body.iter().enumerate() {
-            let touches = match ins {
-                Instr::Update { src, e, .. } if outs.contains(src) && !reads(e, &outs) => {
-                    let var = current(b, i).iter().position(|v| v == src);
-                    if copies.iter().any(|(_, _, x)| *x == var) {
-                        return Err("an output is changed twice".to_string());
-                    }
-                    copies.push((k, i, var));
-                    false
+            let copy = match ins {
+                Instr::Update { src, e, .. } => Some((src, e)),
+                // a copy out of a written array's shadow (#423): `out ^=
+                // m[s + i]`, which reads the memory and changes no word of it
+                Instr::Mem {
+                    op: MemOp::Xor,
+                    src,
+                    addr,
+                    ..
+                } => Some((src, addr)),
+                _ => None,
+            };
+            if let Some((src, e)) = copy
+                && outs.contains(src)
+                && !reads(e, &outs)
+            {
+                let var = current(b, i).iter().position(|v| v == src);
+                if copies.iter().any(|(_, _, x)| *x == var) {
+                    return Err("an output is changed twice".to_string());
                 }
+                copies.push((k, i, var));
+                continue;
+            }
+            let touches = match ins {
                 Instr::Update { src, e, .. } => outs.contains(src) || reads(e, &outs),
                 Instr::Swap { src, .. } => outs.contains(&src.0) || outs.contains(&src.1),
                 // a run-time load (#368): `dst = src ^ m[addr]`, or an
-                // exchange; it touches an output only through `src` or
-                // `addr` (the memory holds no output's word: no other
-                // instruction puts one there)
+                // exchange (a store's, #387, or the fill); it touches an
+                // output only through `src` or `addr` (the memory holds no
+                // output's word: only an exchange from an output, refused
+                // here, could put one there)
                 Instr::Mem { src, addr, .. } => outs.contains(src) || reads(addr, &outs),
                 Instr::Call { .. } | Instr::Flag { .. } => true,
             };

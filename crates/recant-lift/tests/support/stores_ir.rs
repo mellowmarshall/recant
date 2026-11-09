@@ -92,3 +92,18 @@ pub fn poison_ir(nuw: bool, flag: bool) -> String {
         at(7, "[4 x i8]")
     ))
 }
+
+/// `t[i & 7] = v`, a loop of `i` passes that touches no memory, then
+/// `t[(i >> 3) & 7] = v`: a store before and after a loop (#423). With
+/// `narrow`, `t` is `&mut [u16; 8]` and `v` an `i16`.
+pub fn looped_ir(narrow: bool) -> String {
+    let (w, align, step) = match narrow {
+        true => ("i16", 2, "[2 x i8]"),
+        false => ("i32", 4, "[4 x i8]"),
+    };
+    format!(
+        "define void @f(ptr noalias noundef align {align} dereferenceable({}) %t, i32 noundef %i, {w} noundef %v) {{\nstart:\n{}  store {w} %v, ptr %p, align {align}\n  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %l ]\n  %n1 = add i32 %n, 1\n  %c = icmp eq i32 %n1, %i\n  br i1 %c, label %done, label %l\ndone:\n  %h = lshr i32 %i, 3\n  %e = and i32 %h, 7\n  %j = zext nneg i32 %e to i64\n  %r = getelementptr inbounds nuw {step}, ptr %t, i64 %j\n  store {w} %v, ptr %r, align {align}\n  ret void\n}}\n",
+        8 * align,
+        at(7, step)
+    )
+}

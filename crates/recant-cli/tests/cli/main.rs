@@ -13,6 +13,7 @@ mod cost;
 mod cost_loops;
 mod cost_pisa;
 mod cost_recur;
+mod cost_recur_facts;
 mod cost_recur_more;
 mod cost_recur_tight;
 mod diagnostics;

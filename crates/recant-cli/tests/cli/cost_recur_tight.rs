@@ -42,8 +42,9 @@ fn a_base_case_counts_once() {
     assert_eq!(r.0[0], want, "{r:?}");
     assert!(r.0[0] < 4 * A, "below the old form");
     // control: the self call's path has four (the guard's end, the call,
-    // the arm's end, the join's end), as many as any, so 4 · 2^32
-    assert_eq!(r.0[5], 4 * (A - 1) + 4, "{r:?}");
+    // the arm's end, the join's end), the base case's three (#430: the
+    // last activation makes no self call), so 4 · (2^32 − 1) + 3
+    assert_eq!(r.0[5], 4 * (A - 1) + 3, "{r:?}");
     for j in [0u32, 3, 9] {
         let dirs = [(Dir::Forward, [j, 0]), (Dir::Backward, [j, 4])];
         for (dir, start) in dirs {
@@ -51,22 +52,25 @@ fn a_base_case_counts_once() {
             assert!(done && n == j as usize + 1, "{j} {dir:?}: {n}");
             let j = u64::from(j);
             assert_eq!(e.0[0], 2 * j + 4, "{j} {dir:?}: {e:?}");
+            // and 4 · j + 3 control, main's call and end apart
+            assert_eq!(e.0[5], 4 * j + 3 + 2, "{j} {dir:?}: {e:?}");
             assert!(e.0[0] > 2 * (j + 1), "{j} {dir:?}: A · T holds");
         }
     }
 }
 
-/// arm_heavy: `T` is two updates, `H` the arm of seven, so `r` is `2 ·
-/// (2^32 − 1) + 7` (the old form took `7 · 2^32`). Runs take less: `b`
-/// is never written, so a chain of two or more activations has b = 0 in
-/// each and ends at the base case (no update): from k = j, 2 · j; with
-/// b != 0, one activation of seven. The true worst case, `2 · (2^32 −
-/// 1)`, is 7 less; a path alone does not see that every activation takes
-/// the same arm.
+/// arm_heavy: `T` is two updates and the arm takes seven, but `b` is
+/// never touched, so its fork goes the same way in every activation
+/// (#430, `recant_mir::cost::chains`): with b = 0 the chain's last
+/// activation takes the base case (no update), and with b != 0 the chain
+/// has one activation, of seven. So `r` is its true worst case, `2 ·
+/// (2^32 − 1)` (#424 took `2 · (2^32 − 1) + 7`, the old form `7 ·
+/// 2^32`). Runs meet it: from k = j, b = 0, j + 1 activations and 2 · j
+/// updates, the form with `A = j + 1` exactly; with b != 0, seven.
 #[test]
 fn a_heavy_arm_counts_once() {
     let c = fixture("arm_heavy");
-    let want = 2 * (A - 1) + 7;
+    let want = 2 * (A - 1);
     for dir in [Dir::Forward, Dir::Backward] {
         let r = worst_in(&c.module, &c.costs, Some(0), dir).expect("bounded");
         assert_eq!(r.0[0], want, "{dir:?}: {r:?}");
@@ -81,12 +85,13 @@ fn a_heavy_arm_counts_once() {
 }
 
 /// A budget on `r` and on `main` of both programs, at the worst case and
-/// one below it, in `data` and `control`: refused exactly below it. Every
-/// update of `r` is on the worst run's two paths, so the `data` figures
-/// of its statements add up to its worst case.
+/// one below it, in `data` and `control`: refused exactly below it. The
+/// `data` figures of `r`'s statements add up to its worst case and the
+/// updates off the worst run (one pass each): none in base_heavy, the
+/// five of arm_heavy's heavy arm.
 #[test]
 fn a_budget_at_the_tighter_worst_case_holds() {
-    for name in ["base_heavy", "arm_heavy"] {
+    for (name, off) in [("base_heavy", 0), ("arm_heavy", 5)] {
         let c = fixture(name);
         for (p, proc) in [(Some(0), "r"), (None, "main")] {
             let w = c.costs.of(p).clone().expect("bounded");
@@ -105,7 +110,8 @@ fn a_budget_at_the_tighter_worst_case_holds() {
             .iter()
             .map(|(_, e)| e.clone().expect("bounded").0[0])
             .sum::<u64>();
-        assert_eq!(Some(data), c.costs.procs[0].as_ref().ok().map(|e| e.0[0]));
+        let w = c.costs.procs[0].as_ref().ok().map(|e| e.0[0] + off);
+        assert_eq!(Some(data), w, "{name}");
     }
 }
 
@@ -121,7 +127,8 @@ fn base_case(n: usize) -> Costed {
     Costed::new(format!("{id} ({n} updates)"), m, None)
 }
 
-/// rec_back_heavy: forward `2 · (2^32 − 1) + 2` updates, backward `2 ·
+/// rec_back_heavy: forward `2 · (2^32 − 1)` updates (#430: the last
+/// activation takes the base case's then arm, none), backward `2 ·
 /// (2^32 − 1) + 6` (its base case's else arm, which only a backward run
 /// takes). The statements' figures follow the backward run, so their
 /// updates add up to the worst case. A backward run from k = j, b = 1
@@ -131,7 +138,7 @@ fn base_case(n: usize) -> Costed {
 #[test]
 fn the_figures_follow_the_heavier_direction() {
     let c = fixture("rec_back_heavy");
-    for (dir, last) in [(Dir::Forward, 2), (Dir::Backward, 6)] {
+    for (dir, last) in [(Dir::Forward, 0), (Dir::Backward, 6)] {
         let r = worst_in(&c.module, &c.costs, Some(0), dir).expect("bounded");
         assert_eq!(r.0[0], 2 * (A - 1) + last, "{dir:?}: {r:?}");
     }
@@ -159,16 +166,20 @@ fn data_by_line(c: &Costed) -> (Vec<(String, u64)>, u64) {
 }
 
 /// loop_rec (#424 review): a loop of five passes before each self call.
-/// The worst case is 13 · 2^32 updates; the figure of each update in the
-/// loop is its passes in the worst run, 5 · 2^32 (the loop's run counts
+/// The worst case is `13 · (2^32 − 1) + 11` updates (#430; #424 took 13 ·
+/// 2^32): a run that stops in its deepest activation, after `k -= 1` and
+/// the loop (11), with each outer activation's path to its self call
+/// counted to the self call's block whole (13; a run that ends takes 13 ·
+/// (2^32 − 1), as the base case is skip). The figure of each update in
+/// the loop is its passes in that run, `5 · 2^32` (the loop's run counts
 /// them: four rounds and a last pass, in each of 2^32 activations), so
 /// the data figures add up to the worst case. A run from k = j makes j +
-/// 1 activations and 13 · j updates.
+/// 1 activations and 13 · j updates: the bound is 11 over, at most.
 #[test]
 fn a_loop_s_statements_count_their_passes() {
     let c = fixture("loop_rec");
     let w = c.costs.procs[0].clone().expect("bounded");
-    assert_eq!(w.0[0], 13 * A, "{w:?}");
+    assert_eq!(w.0[0], 13 * (A - 1) + 11, "{w:?}");
     let (lines, sum) = data_by_line(&c);
     for line in ["line 19", "line 20"] {
         let at = lines.iter().find(|x| x.0 == line).map(|x| x.1);
@@ -185,13 +196,14 @@ fn a_loop_s_statements_count_their_passes() {
 /// loop_rec_round: loop_rec with an update in the loop's return part,
 /// which runs on the four rounds and not on the last pass. So the do
 /// part's updates count 5 · 2^32, the loop part's 4 · 2^32, and the data
-/// figures add up to the worst case, 17 · 2^32. A run from k = j takes
-/// 17 · j updates.
+/// figures add up to the worst case, `17 · (2^32 − 1) + 15` (as in
+/// loop_rec, a run that stops in its deepest activation after the loop).
+/// A run from k = j takes 17 · j updates.
 #[test]
 fn a_loop_s_last_pass_counts_once() {
     let c = fixture("loop_rec_round");
     let w = c.costs.procs[0].clone().expect("bounded");
-    assert_eq!(w.0[0], 17 * A, "{w:?}");
+    assert_eq!(w.0[0], 17 * (A - 1) + 15, "{w:?}");
     let (lines, sum) = data_by_line(&c);
     for (line, n) in [("line 18", 5 * A), ("line 19", 5 * A), ("line 21", 4 * A)] {
         let at = lines.iter().find(|x| x.0 == line).map(|x| x.1);
@@ -203,19 +215,20 @@ fn a_loop_s_last_pass_counts_once() {
 }
 
 /// tail_after (#424 review): the self call's path (five updates) is the
-/// heaviest, so every activation of the worst run takes it: 5 · 2^32. The
-/// base case's update is off that run and keeps one pass, so all the data
-/// figures add up to 5 · 2^32 + 1, and those on the run (all but that
-/// one) to the worst case. A run from k = j takes 5 · j + 1 updates.
+/// heaviest, and the last activation makes no self call (#430): it takes
+/// the base case, one update. So the worst case is `5 · (2^32 − 1) + 1`
+/// (#424 took 5 · 2^32), the base case's update counts once, and all the
+/// data figures add up to the worst case. A run from k = j takes 5 · j +
+/// 1 updates, the form with `A = j + 1` exactly.
 #[test]
 fn only_the_worst_run_s_figures_add_up() {
     let c = fixture("tail_after");
     let w = c.costs.procs[0].clone().expect("bounded");
-    assert_eq!(w.0[0], 5 * A, "{w:?}");
+    assert_eq!(w.0[0], 5 * (A - 1) + 1, "{w:?}");
     let (lines, sum) = data_by_line(&c);
     let base = lines.iter().find(|x| x.0 == "line 15").map(|x| x.1);
     assert_eq!(base, Some(1), "{lines:?}");
-    assert_eq!(sum, w.0[0] + 1, "{lines:?}");
+    assert_eq!(sum, w.0[0], "{lines:?}");
     let (n, e, done) = run(&c, Dir::Forward, &[3, 0], 6);
     assert!(done && n == 4 && e.0[0] == 16, "{n} {e:?}");
 }

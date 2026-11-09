@@ -92,6 +92,12 @@ impl Graph {
         Graph { dir, succ, entry }
     }
 
+    /// Keep only block `b`'s jumps by `label`: a fork that goes one way
+    /// on every pass (`crate::cost::chains`).
+    pub(crate) fn keep(&mut self, b: usize, label: Label) {
+        self.succ[b].retain(|e| e.label == label);
+    }
+
     /// The site of block `b`'s jump in this direction: its tail forward,
     /// its head backward.
     pub fn site(&self, b: usize) -> Site {

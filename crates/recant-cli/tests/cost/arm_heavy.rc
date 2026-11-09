@@ -1,11 +1,12 @@
 // The recursion rule's tighter form (#424) where an arm, not the base
 // case, is heavy: an activation with b != 0 takes five updates and makes
-// no self call. The form takes 2^32 - 1 activations through the self call
-// (two updates each) and a last one of seven: 2 * (2^32 - 1) + 7. Runs
-// take less: b is never written, so every activation of a chain takes
-// the same arm of `if b == 0`. From k = j, b = 0 a run makes j + 1
-// activations and 2 * j updates; with b != 0, one activation of seven.
-// (The program is the #417 re-check's.)
+// no self call. b is never written, so every activation of a chain takes
+// the same arm of `if b == 0` (#430, a frozen fork): with b = 0, 2^32 - 1
+// activations through the self call (two updates each) and a last one at
+// the base case (none); with b != 0, one activation of seven. So r is
+// 2 * (2^32 - 1), its true worst case (#424 took 2 * (2^32 - 1) + 7).
+// From k = j, b = 0 a run makes j + 1 activations and 2 * j updates; with
+// b != 0, one activation of seven. (The program is the #417 re-check's.)
 //
 // run: [3, 0, 0] -> [3, 0, 0] with fuel 6
 // run: [3, 0, 1] -> [3, 5, 1] with fuel 6

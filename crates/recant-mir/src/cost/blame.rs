@@ -1,19 +1,22 @@
 //! The blame of the worst case (`crate::cost`): each statement's events,
 //! and where a run first goes over a budget. A procedure the recursion
 //! rule bounds is a chain of `A` activations (`crate::cost::recur`), and
-//! its worst case for a class is `(A − 1) · T + H` (`crate::cost::
-//! worst_dir`): its worst run makes `A − 1` activations take the
-//! heaviest path through a self call (`T`) and the last take the heaviest
-//! path (`H`), in the direction whose worst case is larger. So each figure
-//! is the statement's events in that run: its passes on `T`'s path times
-//! `A − 1`, plus its passes on `H`'s (a self call's own `control`, its
-//! callee left out). A statement in a loop on a path passes as the loop's
-//! run counts it: `n − 1` times its heaviest round's path, once its last
-//! pass's. So the figures of the statements on the two paths add up to
-//! the worst case; a statement off both keeps one pass's events, as in a
+//! its worst case for a class is `(A − 1) · T + H` or `(A − 1) · T_to +
+//! H_avoid` (`crate::cost::worst_dir`), for the way of its frozen forks
+//! that gives the most (`crate::cost::chains`): its worst run makes `A −
+//! 1` activations take the outer path (`T`'s or `T_to`'s) and the last
+//! the last path (`H`'s or `H_avoid`'s), in the direction whose worst
+//! case is larger. So each figure is the statement's events in that run:
+//! its passes on the outer path times `A − 1`, plus its passes on the
+//! last one's (a self call's own `control`, its callee left out). A
+//! statement in a loop on a path passes as the loop's run counts it:
+//! `n − 1` times its heaviest round's path, once its last pass's. So
+//! the figures of the statements on the two paths add up to the worst
+//! case; a statement off both keeps one pass's events, as in a
 //! procedure with no self call, and is not in that sum. A budget is
 //! refused exactly when the worst case is over it.
 
+use super::chains::Chains;
 use super::plan::{Plan, Step};
 use super::{Costs, Events, ProcId, Worst, own_events, proc, recur, statement, writes};
 use crate::interp::Site;
@@ -28,25 +31,25 @@ fn callee(costs: &Costs, p: ProcId) -> impl Fn(usize) -> Option<Worst> + '_ {
     }
 }
 
-/// The activations of a run of `p` of `m` in direction `dir` (its
-/// recursion chain's, or 1), the blocks that hold a self call, and the
-/// self calls.
-fn chain(m: &Module, p: ProcId, dir: Dir) -> (u64, Vec<bool>, Vec<Site>) {
+/// The recursion chain of `p` of `m` in direction `dir` with `plan` its
+/// plan (none: `p` makes no self call the rule bounds), and its self
+/// calls.
+fn chain(m: &Module, p: ProcId, dir: Dir, plan: Plan) -> (Option<Chains>, Vec<Site>) {
     let pr = proc(m, p);
     let Some(i) = p else {
-        return (1, vec![false; pr.blocks.len()], Vec::new());
+        return (None, Vec::new());
     };
-    let marks = recur::calls_by_block(pr, i)
-        .iter()
-        .map(|n| n[0] > 0)
-        .collect();
     let sites = recur::self_calls(pr, i)
         .iter()
         .map(|s| Site::Instr(s.0, s.1))
         .collect();
-    match recur::chain(pr, (i, Dir::Forward), &writes(m), dir) {
-        Ok(Some(c)) => (c.activations, marks, sites),
-        _ => (1, marks, sites),
+    let writes = writes(m);
+    match recur::chain(pr, (i, Dir::Forward), &writes, dir) {
+        Ok(Some(c)) if c.activations > 1 => {
+            let c = Chains::new(pr, i, &writes, dir, c.activations, plan);
+            (Some(c), sites)
+        }
+        _ => (None, sites),
     }
 }
 
@@ -82,28 +85,25 @@ fn times(m: &Module, p: ProcId, callee: &dyn Fn(usize) -> Option<Worst>) -> Vec<
     let writes = writes(m);
     let mut dirs = Vec::new();
     for dir in [Dir::Forward, Dir::Backward] {
-        let (n, marks, _) = chain(m, p, dir);
         let Ok(plan) = Plan::new(pr, dir, &writes) else {
             return Vec::new();
         };
-        if n <= 1 {
+        let (Some(c), _) = chain(m, p, dir, plan) else {
             return Vec::new();
-        }
-        dirs.push((n, marks, plan));
+        };
+        dirs.push(c);
     }
-    let worst = |(n, marks, plan): &(u64, Vec<bool>, Plan), k: usize| {
-        let t = plan.worst_through(&own, marks)[k];
-        t.saturating_mul(n - 1).saturating_add(plan.worst(&own)[k])
-    };
+    let runs: Vec<_> = dirs.iter().map(|c| (c, c.worst(&own))).collect();
     let passes: Vec<Vec<u64>> = (0..6)
         .map(|k| {
             let mut on = vec![0u64; pr.blocks.len()];
             // the direction of the larger worst case, forward on a tie
-            let Some((n, marks, plan)) = dirs.iter().rev().max_by_key(|d| worst(d, k)) else {
+            let Some((c, run)) = runs.iter().rev().max_by_key(|d| d.1[k].events) else {
                 return on;
             };
-            plan.passes(&own, k, Some(marks), n - 1, &mut on);
-            plan.passes(&own, k, None, 1, &mut on);
+            let (run, n) = (run[k], c.activations - 1);
+            run.outer.0.passes(&own, k, run.outer.1, n, &mut on);
+            run.last.0.passes(&own, k, run.last.1, 1, &mut on);
             on
         })
         .collect();
@@ -166,14 +166,20 @@ pub fn over(m: &Module, costs: &Costs, p: ProcId, k: usize, limit: u64) -> Optio
     let own: Vec<[u64; 6]> = own_events(pr, &callee).ok()?.iter().map(|e| e.0).collect();
     let writes = writes(m);
     for dir in [Dir::Forward, Dir::Backward] {
-        let (n, marks, calls) = chain(m, p, dir);
         let plan = Plan::new(pr, dir, &writes).ok()?;
-        let last = items(pr, dir, &plan.heaviest(&own, k), &callee, k)?;
-        let run = match n > 1 {
-            false => last,
-            true => {
-                let outer = items(pr, dir, &plan.heaviest_through(&own, k, &marks), &callee, k)?;
-                // the steps to the self call, its own included
+        let heaviest = plan.heaviest(&own, k);
+        let (chain, calls) = chain(m, p, dir, plan);
+        let run = match &chain {
+            None => items(pr, dir, &heaviest, &callee, k)?,
+            Some(c) => {
+                let (n, run) = (c.activations, c.worst(&own)[k]);
+                let path = run.last.0.steps(&own, k, run.last.1);
+                let last = items(pr, dir, &path, &callee, k)?;
+                let path = run.outer.0.steps(&own, k, run.outer.1);
+                let outer = items(pr, dir, &path, &callee, k)?;
+                // the steps to the self call, its own included (when the
+                // run stops in its deepest activation, the outer paths end
+                // in the self call's node, counted whole as its figure is)
                 let at = outer.iter().position(|x| calls.contains(&x.0));
                 let at = at.map_or(outer.len(), |i| i + 1);
                 let times = |x: &(Site, u64)| (x.0, x.1.saturating_mul(n - 1));

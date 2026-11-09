@@ -3,16 +3,18 @@
 //! current deck's, so a deck change makes its table a stale measurement
 //! (measure it again); every deck the writer reads is recorded; the
 //! structural columns (`stages`, `copy_stages`, `se_count`) repeat the
-//! code's counts; and the benches' devices are the committed extract's.
+//! code's counts; the benches' devices are the committed extract's; and
+//! each writer's header is its table's, byte for byte.
 //! No ngspice and no tools: the decks are only built and hashed.
 
 use recant_energy::measured::Table as Tsv;
 use recant_spice::asap7::Flavor;
 use recant_spice::devices::{self, Pair};
-use recant_spice::lal2_deck_record::{Table, cells, lines, parse, runs};
+use recant_spice::lal2_deck_record::{PREFIX, Table, cells, lines, parse, runs};
 use recant_spice::lal2_front_report::{E, Figures, decks};
-use recant_spice::lal2_front_tsv::rows_of;
-use recant_spice::{lal2_prefix, lal2_restart_tsv, lal2_rf, lal2_ring, pex};
+use recant_spice::{
+    lal2_datapath_tsv, lal2_front_tsv, lal2_prefix, lal2_restart_tsv, lal2_rf, lal2_ring, pex,
+};
 
 const PEX: &str = include_str!("data/invx1_lvt_pex.sp");
 
@@ -122,7 +124,7 @@ fn structural_columns_repeat_the_code() {
     let front = Tsv::parse(recant_energy::FRONT_TSV, "unit").unwrap();
     let mut seen = 0;
     for d in decks() {
-        for (u, _, _, _, st, cs, _, n) in rows_of(d, &zero(d)) {
+        for (u, _, _, _, st, cs, _, n) in lal2_front_tsv::rows_of(d, &zero(d)) {
             for (col, want) in [
                 ("stages", st),
                 ("copy_stages", cs),
@@ -144,7 +146,7 @@ fn structural_columns_repeat_the_code() {
     );
 }
 
-/// Figures of `d`'s kind, all zero: [`rows_of`]'s counts do not read them.
+/// Figures of `d`'s kind, all zero: `rows_of`'s counts do not read them.
 fn zero(d: recant_spice::lal2_front_report::Deck) -> Figures {
     let z = E::default();
     if d.logic() {
@@ -175,4 +177,26 @@ fn zero(d: recant_spice::lal2_front_report::Deck) -> Figures {
             node: [[0.0; 2]; lal2_rf::BITS],
         },
     }
+}
+
+/// The comment lines and the column row of `text`, and its record lines.
+fn head(text: &str) -> (String, String) {
+    let end = text.lines().take_while(|l| l.starts_with('#')).count() + 1;
+    let head: String = text.lines().take(end).map(|l| format!("{l}\n")).collect();
+    let record = head
+        .lines()
+        .filter(|l| l.starts_with(PREFIX))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    (head, record)
+}
+
+#[test]
+fn each_writer_writes_its_tables_header() {
+    let (h, d) = head(recant_energy::FRONT_TSV);
+    assert_eq!(lal2_front_tsv::table_of(&[], "419-cache.tsv", &d), h);
+    let (h, d) = head(recant_energy::DATAPATH_TSV);
+    assert_eq!(lal2_datapath_tsv::table(&[], &[], "dp-cache.tsv", &d), h);
+    let (h, d) = head(recant_energy::RESTART_TSV);
+    assert_eq!(lal2_restart_tsv::table(&[], "restart-cache.tsv", &d), h);
 }

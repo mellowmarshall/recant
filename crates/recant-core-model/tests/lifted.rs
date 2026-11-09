@@ -32,6 +32,8 @@ use std::cmp::Ordering;
 use support::crc_table::STEP_AGAINST_TABLE;
 use support::ir;
 use support::kernels::{STEP_RETIRED, STEP_RUN, compiled, crc32_on_core, kernel_runs, optimized};
+use support::restated;
+use support::restated_pins_crc32 as pins;
 use support::{TABLE_LOOP_PER_BYTE, groups, table_loop, timing};
 
 /// The step limit of each leg.
@@ -207,7 +209,11 @@ fn tier2_crc32_workload_energy_against_baseline_a() {
         let text = markdown(&w, &b, &prices);
         println!("{text}");
         assert!(text.contains("UNCALIBRATED"));
+        if copies == 2 {
+            restated::check(&w, &b, &prices, &pins::LIFTED_TWO, pins::LIFTED_TWO_WINS);
+        }
         if copies == 1 {
+            restated::check(&w, &b, &prices, &pins::LIFTED, pins::LIFTED_WINS);
             // the figures of the #36 comment, pinned (stage2-10MHz, top η)
             let row = w.row(&b, p, top, Gating::Clocked, Hold::All);
             assert!(near(row.run, (579.212e-9, 611.661e-9)), "{:?}", row.run);
@@ -296,7 +302,11 @@ fn proved(l: &Lifted, name: &str) -> Verdict {
 /// crc32 on the core for the byte step `(l, c)`: its table against
 /// Baseline A printed, and its events, and the clocked row (all contexts
 /// held) and the full barrel's row (CPI 1) at the top η of the first pick.
-fn crc32_report(what: &str, (l, c): (&Lifted, &Compiled)) -> (Events, Row, Row) {
+fn crc32_report(
+    what: &str,
+    (l, c): (&Lifted, &Compiled),
+    (want, wins): restated::Pinned,
+) -> (Events, Row, Row) {
     let t = Tables::committed().expect("the committed tables");
     let prices = Prices::all(&t).expect("prices at every pick");
     let b = Baseline::of(&t, "crc32").expect("Baseline A's crc32 row");
@@ -316,6 +326,7 @@ fn crc32_report(what: &str, (l, c): (&Lifted, &Compiled)) -> (Events, Row, Row) 
     let text = markdown(&w, &b, &prices);
     println!("{text}");
     assert!(text.contains("UNCALIBRATED"));
+    restated::check(&w, &b, &prices, want, wins);
     let p = &prices[0];
     let top = p.etas().iter().copied().fold(0.0, f64::max);
     let row = w.row(&b, p, top, Gating::Clocked, Hold::All);
@@ -385,7 +396,11 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
     assert!(rp.regions.iter().all(|r| !r.accepted));
     let kept = rp.updates.iter().filter(|u| u.accepted).count();
     println!("--opt from every entry: {kept} operands rewritten, no region kept");
-    let (evp, rowp, _) = crc32_report("crc32, --opt from every entry", (&lp, &cp));
+    let (evp, rowp, _) = crc32_report(
+        "crc32, --opt from every entry",
+        (&lp, &cp),
+        (&pins::OPT_ALL, pins::OPT_ALL_WINS),
+    );
     assert!(near(rowp.run, (571.278e-9, 603.282e-9)), "{:?}", rowp.run);
     assert_eq!(evp.retired, 59_852);
     // under the contract the whole byte update is one linear region (#336),
@@ -411,7 +426,11 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
     // the program measured here is proved by the `lift` certificate in
     // `the_optimized_crc32_step_is_proved_by_its_lift_certificate` (opt-in:
     // it needs Z3)
-    let (ev, row, barrel) = crc32_report("crc32, --opt under the lifter's contract", (&l, &c));
+    let (ev, row, barrel) = crc32_report(
+        "crc32, --opt under the lifter's contract",
+        (&l, &c),
+        (&pins::OPT, pins::OPT_WINS),
+    );
     // the figures of the #36 comment, pinned (#311's run: 61,308; #336's
     // by slots: 14,924, 142.8–150.8 nJ)
     assert_eq!(ev.retired, STEP_RETIRED);
@@ -477,6 +496,9 @@ fn idle_stopped_rows((l, c): (&Lifted, &Compiled)) {
         events: &ev,
         bits,
     };
+    let prices = Prices::all(&t).expect("prices at every pick");
+    restated::check(&w, &b, &prices, &pins::STEP, pins::STEP_WINS);
+    restated::check(&w, &tb, &prices, &pins::STEP_TABLE, pins::STEP_TABLE_WINS);
     println!(
         "crc32 as run, idle stopped (#363): {released} of {idle} idle context-cycles released, in {} intervals, \
          of {} context-cycles\n\n\
@@ -795,6 +817,7 @@ fn tier2_crc32_table_block_on_core_against_baseline_a() {
         hz: tb.hz,
     };
     let text = markdown(&w, &per_byte, &prices);
+    restated::check(&w, &per_byte, &prices, &pins::BLOCKS, pins::BLOCKS_WINS);
     println!("{text}");
     let mut got = Vec::new();
     for p in &prices {

@@ -7,6 +7,9 @@ pub mod configs;
 pub mod crc_table;
 pub mod dual;
 pub mod kernels;
+pub mod restated;
+pub mod restated_pins_crc32;
+pub mod restated_pins_dual;
 
 /// rustc's LLVM IR of the lifter's fixtures, read by `chacha` and
 /// `lifted.rs`: one copy of the module per test binary.

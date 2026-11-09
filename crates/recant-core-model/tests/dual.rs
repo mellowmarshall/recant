@@ -15,6 +15,8 @@ use support::chacha::RETIRED;
 use support::configs::{CONFIGS, f, m_plus, rows};
 use support::dual::{Both, chacha20, crc32_step, crc32_table, same_work};
 use support::kernels::{STEP_RETIRED, STEP_RUN};
+use support::restated;
+use support::restated_pins_dual as pins;
 
 /// `x` is `want` within one part in 10^4 at both ends, or equal (a delta
 /// of 0: the crc32 step holds no bank words).
@@ -188,7 +190,9 @@ fn tier2_dual_issue_energy_against_baseline_a() {
     assert!(near(x.run, STEP_RUN), "{:?}", x.run);
     let mut got = Vec::new();
     let mut runs = Vec::new();
-    for w in &all {
+    for (w, (one, two)) in all.iter().zip(pins::DUAL) {
+        restated::check(&w.work(false), &w.b, &prices, one.0, one.1);
+        restated::check(&w.work(true), &w.b, &prices, two.0, two.1);
         same_work(w);
         got.push(table(w, &prices));
         runs.push((

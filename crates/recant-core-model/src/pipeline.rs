@@ -357,7 +357,7 @@ impl Core {
     fn decode_stage(&mut self, f: Fetched, second: Option<Fetched>) -> Result<(), Violation> {
         let t = f.thread;
         self.interleave(f)?;
-        self.events.decodes += 1;
+        self.events.count_decode(f.word);
         let res = decode(&self.threads[t].m, f);
         let th = &mut self.threads[t];
         th.resolved = true;
@@ -514,7 +514,7 @@ impl Core {
         }
         th.in_flight -= 1;
         th.retired += 1;
-        self.events.retired += 1;
+        self.events.count_retire(&u);
         match second {
             Some(b) => retired(t, &bundle::after_first(&self.threads[t].m, &u, b)),
             None => retired(t, &self.threads[t].m),

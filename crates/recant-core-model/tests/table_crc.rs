@@ -27,6 +27,8 @@ use support::crc_table::{
     AGAINST_TABLE, BUDGET, FUEL, LIMIT, MSIZE, SRC, T2, baseline_inputs, by_pc, compiled, module,
     near, on_core, store,
 };
+use support::restated;
+use support::restated_pins_crc32 as pins;
 use support::{TABLE_LOOP_PER_BYTE, table_loop};
 
 /// Baseline A's inputs, the standard vectors, and every byte value once.
@@ -261,6 +263,7 @@ fn tier2_crc32_table_on_core_against_baseline_a() {
         bits,
     };
     let text = markdown(&w, &tb, &prices);
+    restated::check(&w, &tb, &prices, &pins::TABLE, pins::TABLE_WINS);
     println!("{text}");
     assert!(text.contains("UNCALIBRATED"));
     println!("{}", assumptions(&prices));

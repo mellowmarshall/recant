@@ -34,7 +34,9 @@
 //! **Energy** ([`energy`]): [`events`] counts what each stage does each
 //! cycle; the ledger prices the datapath passes and the held bits from the
 //! stage-2 composition (UNCALIBRATED, gate open), and keeps the [I] memory
-//! class apart. A run may take a range of data addresses as a read-only
+//! class apart. The restated core adds the front end (#410, [`front`]):
+//! ID, the register file's ports and the control logic, priced [I] from
+//! the #20 slice per stage. A run may take a range of data addresses as a read-only
 //! region for constant tables (#392, [`mem::Rom`]; its place [I]): its
 //! words are not held bits and each read is priced at the [I] memory
 //! class, apart, as IMEM's are. [`stop`] stops idle contexts with #301's
@@ -45,6 +47,7 @@ pub mod decode;
 pub mod energy;
 pub mod events;
 pub mod exec;
+pub mod front;
 pub mod invariants;
 pub mod lockstep;
 pub mod mem;

@@ -1,8 +1,11 @@
 //! The event counts of a run, the inputs of the energy ledger
 //! ([`crate::energy`]), and the bits the core holds every cycle.
 
+use recant_emu::encoding::decode as decode_word;
+
+use crate::front::Front;
 use crate::timing::Timing;
-use crate::uop::Class;
+use crate::uop::{Class, Uop};
 
 /// What a run did, counted cycle by cycle.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -57,9 +60,31 @@ pub struct Events {
     /// Each context's released run still open at the last cycle counted
     /// (0 if it was not released then), by context.
     pub released_open: Vec<u64>,
+    /// Operand reads in ID (#410): the registers each decoded word names,
+    /// read by gate coupling before its checks.
+    pub id_reads: u64,
+    /// Source uncomputes in WB (#2 §6 invariant 3): each retired
+    /// instruction's read-only operands.
+    pub wb_uncomputes: u64,
+    /// Register writes in WB: each retired instruction's write targets.
+    pub rf_writes: u64,
 }
 
 impl Events {
+    /// Count one decode of `word` (a trapped one included) and its operand
+    /// reads.
+    pub fn count_decode(&mut self, word: u32) {
+        self.decodes += 1;
+        self.id_reads += decode_word(word).operands().len() as u64;
+    }
+
+    /// Count one retired instruction `u`, its uncomputes and its writes.
+    pub fn count_retire(&mut self, u: &Uop) {
+        self.retired += 1;
+        self.wb_uncomputes += u.reads.len() as u64;
+        self.rf_writes += u.writes.len() as u64;
+    }
+
     /// The share of retired instructions issued in a bundle (dual issue);
     /// 0 when nothing retired.
     pub fn pairing_rate(&self) -> f64 {
@@ -129,10 +154,14 @@ pub const BUNDLE_COMPARES: u64 = 2 * 2 * 3;
 /// memory write, horizon, input, output. [I]
 pub const BUNDLE_FLAGS: u64 = 2 * 6;
 
+/// A register's park flag, in bits (0 live, 1 peak, 2 NullZero).
+pub const PARK_FLAG_BITS: u64 = 2;
+
 /// The bits the second lane of a dual-issue core of shape `t` holds every
 /// cycle, for programs of `nregs` registers, all [I] (no simulation of any
 /// of them exists; each is priced as held bits, 2LAL clocking every one
-/// every cycle):
+/// every cycle): its latches ([`second_lane_latch_bits`]) and the proxy
+/// for its ports and bundle check ([`second_lane_proxy_bits`]):
 ///
 /// - its stage latches, as wide as the first lane's: the second word and
 ///   its PC in IF/ID, and each later stage's word, PC, three operand
@@ -144,15 +173,30 @@ pub const BUNDLE_FLAGS: u64 = 2 * 6;
 ///   each its index bits (⌈log2 nregs⌉) and its equal bit, and
 ///   [`BUNDLE_FLAGS`] class flags.
 ///
-/// The first lane's register ports and ID logic are not in the core figure
-/// (ID and the control logic are left out), so the second lane is priced
-/// more fully than the first: the comparison counts that against dual issue.
+/// In the core figure the first lane's register ports and ID logic are
+/// not priced, so there the second lane is priced more fully than the
+/// first. The restated core (#410, [`crate::front`]) prices both lanes'
+/// front ends alike and takes this proxy off.
 pub fn second_lane_bits(t: &Timing, nregs: usize) -> u64 {
+    second_lane_latch_bits(t) + second_lane_proxy_bits(nregs)
+}
+
+/// The second lane's stage latches, as wide as the first lane's. [I]
+pub fn second_lane_latch_bits(t: &Timing) -> u64 {
     let stages = u64::from(t.depth() - 1);
-    let latches = IF_LATCH_BITS + stages * STAGE_LATCH_BITS;
+    IF_LATCH_BITS + stages * STAGE_LATCH_BITS
+}
+
+/// #404's proxy for the second lane's ports and bundle check, as held
+/// bits: [`SECOND_LANE_PORTS`] × (a 32-bit data latch + the `nregs − 1`
+/// word lines), and each bundle compare's index and equal bits and each
+/// class flag. [I] Its data latches are the second lane's stage latches'
+/// operand copies and results again, and it has neither the barrel's
+/// thread select nor the WB uncomputes: the restated core replaces it.
+pub fn second_lane_proxy_bits(nregs: usize) -> u64 {
     let ports = SECOND_LANE_PORTS * (32 + nregs.saturating_sub(1) as u64);
     let index = u64::from(usize::BITS - nregs.saturating_sub(1).leading_zeros());
-    latches + ports + BUNDLE_COMPARES * (index + 1) + BUNDLE_FLAGS
+    ports + BUNDLE_COMPARES * (index + 1) + BUNDLE_FLAGS
 }
 
 /// The architectural bits of one thread with `nregs` registers: r1..
@@ -160,7 +204,7 @@ pub fn second_lane_bits(t: &Timing, nregs: usize) -> u64 {
 /// DIR.
 pub fn thread_bits(nregs: usize) -> u64 {
     let regs = nregs.saturating_sub(1) as u64;
-    regs * 32 + regs * 2 + 32 + 32 + 1
+    regs * 32 + regs * PARK_FLAG_BITS + 32 + 32 + 1
 }
 
 /// The bits a run holds, by kind.
@@ -181,6 +225,11 @@ pub struct Bits {
     /// The second lane's bits, held every cycle: 0 for single issue
     /// ([`second_lane_bits`], all [I]).
     pub lane2: u64,
+    /// Of `lane2`, #404's proxy for its ports and bundle check
+    /// ([`second_lane_proxy_bits`]): the restated core takes it off.
+    pub lane2_proxy: u64,
+    /// The front end's counts (#410, [I]): ID, the ports, the control.
+    pub front: Front,
 }
 
 impl Bits {
@@ -196,6 +245,8 @@ impl Bits {
             mem: touched.iter().map(|w| *w as u64 * 32).sum(),
             imem: prog_words as u64 * 32,
             lane2: 0,
+            lane2_proxy: 0,
+            front: Front::of(t, nregs),
         }
     }
 
@@ -204,6 +255,8 @@ impl Bits {
     pub fn with_second_lane(self, t: &Timing, nregs: usize) -> Bits {
         Bits {
             lane2: second_lane_bits(t, nregs),
+            lane2_proxy: second_lane_proxy_bits(nregs),
+            front: self.front.with_second_lane(t),
             ..self
         }
     }

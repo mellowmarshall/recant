@@ -10,6 +10,12 @@
 //! caller left there, or what the function stored before. Any other
 //! pointer parameter is refused.
 //!
+//! **Slices (#466)** are refused by name. rustc passes `&[T]` and
+//! `&mut [T]` as two parameters, `ptr %s.0` (no `dereferenceable`) and
+//! `i64 %s.1` (the length). The data memory's size and each array's base
+//! are fixed when the program is lifted, and the IR bounds the length
+//! only by its `range`, so no layout of fixed data words holds the slice.
+//!
 //! **The accesses read.** A pointer into such an array is the parameter
 //! or `getelementptr [inbounds] [nuw] i8, ptr %q, i64 K` (or `[S x i8]`,
 //! stride `S`) from one, `K` a constant; any other index is refused. A
@@ -256,8 +262,9 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Parameter `p` as an array (`true`), or no pointer (`false`).
-    pub(crate) fn param(&mut self, p: &str) -> Result<bool, String> {
+    /// Parameter `p` as an array (`true`), or no pointer (`false`);
+    /// `after` is the parameter that follows it.
+    pub(crate) fn param(&mut self, p: &str, after: Option<&str>) -> Result<bool, String> {
         let toks: Vec<&str> = p.split_whitespace().collect();
         if toks.first() != Some(&"ptr") {
             return Ok(false);
@@ -279,9 +286,14 @@ impl<'a> Reader<'a> {
                 self.arrays.push((name, b, None, None));
                 Ok(true)
             }
-            _ => Err(format!(
-                "pointer parameter `%{name}` is not `noalias` with `dereferenceable`"
-            )),
+            _ => match length_of(&name, after) {
+                Some(len) => Err(format!(
+                    "slice parameter `%{name}` with the run-time length `%{len}`: the data memory and its layout are fixed, and the IR bounds the length only by its `range`, so no layout places the slice"
+                )),
+                None => Err(format!(
+                    "pointer parameter `%{name}` is not `noalias` with `dereferenceable`"
+                )),
+            },
         }
     }
 
@@ -605,5 +617,18 @@ impl<'a> Reader<'a> {
             },
             params,
         )))
+    }
+}
+
+/// The length of the slice whose pointer is `%ptr` (`%s.0`), when the
+/// parameter `after` it is that length (`i64 %s.1`).
+fn length_of(ptr: &str, after: Option<&str>) -> Option<String> {
+    let toks: Vec<&str> = after?.split_whitespace().collect();
+    let len = toks.last()?.strip_prefix('%')?.trim_matches('"');
+    let stem = ptr.strip_suffix(".0")?;
+    if toks.first() == Some(&"i64") && len.strip_suffix(".1") == Some(stem) {
+        Some(len.to_string())
+    } else {
+        None
     }
 }

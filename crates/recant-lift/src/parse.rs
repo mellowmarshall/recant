@@ -388,8 +388,9 @@ impl Reader {
         self.ret = self.shape(line, &def[..at], args.first().copied())?;
         let slot = matches!(self.ret, crate::parse_ret::Shape::Slot(..));
         let mut params = Vec::new();
-        for p in args.into_iter().skip(usize::from(slot)) {
-            if mem.param(self, line, p)? {
+        let args = &args[usize::from(slot)..];
+        for (k, p) in args.iter().copied().enumerate() {
+            if mem.param(self, line, p, args.get(k + 1).copied())? {
                 continue;
             }
             let (w, op) = self.typed(line, p)?;

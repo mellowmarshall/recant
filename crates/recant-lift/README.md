@@ -76,7 +76,10 @@ R-MIR module, the store layout and the costs.
   constants (aligned, `offset + w / 8 <= N`); each word is loaded at most
   once, stores are in the block that returns, and no load of a word
   follows its store. The touched words are then inputs and the stored
-  words results of a scalar function (below, The data memory).
+  words results of a scalar function (below, The data memory). A slice
+  (`&[T]`, `&mut [T]`: rustc's `ptr %x.0, i64 %x.1`) is refused by name
+  with both parameters (#466): the data memory has a fixed size, and
+  the IR bounds the length only by its `range`.
 - Run-time loads (#361, #368): a `load iN` through `getelementptr T, ptr
   %q, i64 (zext iK %x)`, `%q` at a constant byte offset into an array the
   function never stores (a read-only parameter, or a constant global

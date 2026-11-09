@@ -32,6 +32,7 @@ use recant_energy::{Params, Range, Reference, estimate, label};
 use recant_mir::cost::{Events, WORD_BITS};
 use recant_mir::lower::lower_mapped;
 use recant_syntax::render::string;
+use std::path::{Path, PathBuf};
 
 /// The aJ range of `e` under `p`, and the figure's label.
 pub fn priced(p: &Params, e: &Events) -> Result<(Range, String), String> {
@@ -60,27 +61,44 @@ pub fn priced(p: &Params, e: &Events) -> Result<(Range, String), String> {
     Ok((aj, label(p, &est)))
 }
 
-/// The program `file` (`lift`: a function of LLVM IR `file`).
-fn costed(file: &str, lift: Option<&str>) -> Result<Costed, Exit> {
+/// The program `file` (`lift`: a function of LLVM IR `file`), with its
+/// id from its repository root (`energy_budget::locate`), and that root.
+fn costed(file: &str, lift: Option<&str>) -> Result<(Costed, Option<PathBuf>), Exit> {
     let src = stages::read(file)?;
+    let (id, root) = energy_budget::locate(file);
     let Some(func) = lift else {
         let m = stages::module(file, &src, false)?;
         let p = recant_syntax::parse(&src).map_err(|_| Exit::Internal)?;
         let (_, map) = lower_mapped(&p).map_err(|_| Exit::Internal)?;
-        let id = file.strip_prefix("./").unwrap_or(file);
-        return Ok(Costed::new(id.to_string(), m, Some((src, map))));
+        return Ok((Costed::new(id, m, Some((src, map))), root));
     };
     let l = recant_lift::lift(&src, func)
         .map_err(|e| fail(Exit::Compile, format!("{file}: {func}: {e}")))?;
     let module = l.memory.map_or(l.module, |w| w.module);
-    Ok(Costed::new(format!("{file}@{func}"), module, None))
+    Ok((Costed::new(format!("{id}@{func}"), module, None), root))
 }
 
 /// The budgets: `--budgets FILE` (which must exist), else
-/// [`energy_budget::PATH`] in the working directory if it is there.
-pub fn budgets(path: Option<&str>) -> Result<Vec<Budget>, Exit> {
-    energy_budget::read(path.unwrap_or(energy_budget::PATH), path.is_some())
-        .map_err(|e| fail(Exit::Usage, e))
+/// [`energy_budget::PATH`] at the program's repository root, if there is
+/// one. A budget that names no program under the root is warned of.
+pub fn budgets(path: Option<&str>, root: Option<&Path>) -> Result<Vec<Budget>, Exit> {
+    let default = root.map(|r| r.join(energy_budget::PATH).to_string_lossy().into_owned());
+    let Some(file) = path.map(String::from).or(default) else {
+        return Ok(Vec::new());
+    };
+    let bs = energy_budget::read(&file, path.is_some()).map_err(|e| fail(Exit::Usage, e))?;
+    if let Some(r) = root {
+        for b in energy_budget::unmatched(&bs, r) {
+            warn!(
+                "recant: {}:{}: warning: no program `{}` under {}: this budget checks nothing",
+                b.file,
+                b.line,
+                b.program,
+                r.display()
+            );
+        }
+    }
+    Ok(bs)
 }
 
 /// The budget refusals of `c`, said on stderr; `Exit::Diagnostics` when
@@ -91,11 +109,9 @@ pub fn refused(c: &Costed, budgets: &[Budget]) -> Result<Vec<Note>, Exit> {
 
 /// `recant build`'s budget gate for the native program `file`.
 pub fn gate(file: &str, budgets_file: Option<&str>) -> Result<(), Exit> {
-    let bs = budgets(budgets_file)?;
-    if bs.is_empty() {
-        return Ok(());
-    }
-    let notes = refused(&costed(file, None)?, &bs)?;
+    let (c, root) = costed(file, None)?;
+    let bs = budgets(budgets_file, root.as_deref())?;
+    let notes = refused(&c, &bs)?;
     for n in &notes {
         warn!("{}", n.human());
     }
@@ -113,8 +129,8 @@ pub fn command(
     budgets_file: Option<&str>,
     params: &Params,
 ) -> Result<Exit, Exit> {
-    let c = costed(file, lift)?;
-    let refusals = refused(&c, &budgets(budgets_file)?)?;
+    let (c, root) = costed(file, lift)?;
+    let refusals = refused(&c, &budgets(budgets_file, root.as_deref())?)?;
     let mut rows = Vec::new();
     let mut set_label = String::new();
     for (p, name) in c.procs() {

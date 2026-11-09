@@ -10,8 +10,8 @@
 //!   ratchet (recant_cli::energy_lock): the raises from the lock of the
 //!   base (REF, default `$PLAYBOOK_BASE`, from where the branch left it)
 //!   to the lock in the working tree, judged against the PR body (FILE,
-//!   default `$SHIP_QUEUE_BODYFILE`). A base with no lock has nothing
-//!   locked. With raises and no body it fails: the body is where a raise
+//!   default `$SHIP_QUEUE_BODYFILE`). A base that is not a commit fails;
+//!   a commit with no lock has nothing locked. With raises and no body it fails: the body is where a raise
 //!   is declared. The playbook's `tools` steps run it (playbook.json).
 
 use recant_cli::energy_budget::{self, check};
@@ -72,10 +72,27 @@ fn ratchet(base: Option<&str>, body: Option<&str>) -> Result<bool, String> {
     let base = base.ok_or("no base: give --base REF (the playbook sets PLAYBOOK_BASE)")?;
     let (ok, start) = git(&["merge-base", "HEAD", &base])?;
     let start = if ok { start.trim().to_string() } else { base };
-    let (found, old) = git(&["show", &format!("{start}:{PATH}")])?;
-    if !found {
+    // a base that cannot be read fails: only a commit with no lock has
+    // nothing locked
+    let (commit, _) = git(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{start}^{{commit}}"),
+    ])?;
+    if !commit {
+        return Err(format!(
+            "the base {start} is not a commit here (git fetch?)"
+        ));
+    }
+    let (has, _) = git(&["cat-file", "-e", &format!("{start}:{PATH}")])?;
+    if !has {
         println!("recant-energy-lock: the base {start} has no {PATH}: nothing is locked yet");
         return Ok(true);
+    }
+    let (found, old) = git(&["show", &format!("{start}:{PATH}")])?;
+    if !found {
+        return Err(format!("git show {start}:{PATH} failed"));
     }
     let old = energy_lock::parse(&old)?;
     let new =

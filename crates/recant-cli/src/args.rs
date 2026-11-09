@@ -42,8 +42,9 @@ pub fn usage() -> String {
   --json     instead, the diagnostics as recant-syntax's JSON array on stdout ([] when clean)
   mir        print the program's R-MIR
   build      print the PISA-T assembly, or write it to OUT.s with -o
-  --budgets F build, cost: the entry-point budgets (default config/energy.budgets in the working
-             directory, if there; src/energy_budget.rs states the format); an entry point over
+  --budgets F build, cost: the entry-point budgets (default config/energy.budgets at the program's
+             repository root, the nearest directory above it that holds one; programs are named
+             by their path from that root; src/energy_budget.rs states the format); an entry point over
              its budget, or with a budget and no worst case, is refused (exit 1, R-NRG codes)
   --msize N  build: the data memory's size, words 0 .. N, below the frame and stack;
              required for a program that uses the data memory (recant-backend README,

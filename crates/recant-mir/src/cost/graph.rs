@@ -1,19 +1,25 @@
-//! A procedure's blocks as a graph for the worst case (`crate::cost`):
-//! each block's tail names the blocks it can jump to, a conditional jump
-//! on a literal only the one it takes, and a conditional entry on a
-//! literal admits only the one it asserts. A block whose jump goes
-//! nowhere it can enter ends a (stopped) run, so it counts as an end. With no cycle, the blocks have an
-//! order in which each comes after every block that jumps to it, and the
-//! longest path is one pass over it.
+//! A procedure's blocks as a graph for the worst case (`crate::cost`), in
+//! one direction of run. Forward, a run starts at the block that begins
+//! the procedure, and each block's tail names the blocks it can jump to;
+//! backward (an `uncall`, a backward run), it starts at the block that
+//! ends the procedure, and each block's head is its jump
+//! (`crate::invert::oriented`). A conditional jump on a literal goes only
+//! the way it takes, and a conditional entry on a literal admits only the
+//! way it asserts. A block whose jump goes nowhere it can enter ends a
+//! (stopped) run, so it counts as an end. With no cycle, the blocks have
+//! an order in which each comes after every block that jumps to it, and
+//! the longest path is one pass over it.
 
 use super::{Events, Unbounded};
 use crate::interp::Site;
-use crate::ir::{Expr, Label, Link, Proc};
+use crate::ir::{Dir, Expr, Label, Link, Proc};
 use std::collections::HashMap;
 
 /// The blocks reachable from the entry, in an order where each block
 /// comes after the blocks that jump to it.
 pub struct Graph {
+    /// The direction of run.
+    dir: Dir,
     /// Each block's successors.
     succ: Vec<Vec<usize>>,
     /// The reachable blocks, in order.
@@ -33,7 +39,7 @@ fn targets(l: &Link) -> Vec<Label> {
     }
 }
 
-/// The labels a head admits without stopping.
+/// The labels an entry admits without stopping.
 fn admitted(l: &Link) -> Vec<Label> {
     match l {
         Link::Fork(f) if matches!(f.cond, Expr::Lit(_)) => targets(l),
@@ -42,16 +48,23 @@ fn admitted(l: &Link) -> Vec<Label> {
 }
 
 impl Graph {
-    /// The graph of `p`; a cycle among the blocks reachable from its entry
-    /// is a loop with no proven bound, named by the jump that closes it.
-    pub fn new(p: &Proc) -> Result<Graph, Unbounded> {
-        // a head on a literal admits only the label it asserts: control
+    /// The graph of `p` run in direction `dir`; a cycle among the blocks
+    /// reachable from where that run starts is a loop with no proven
+    /// bound, named by the jump that closes it.
+    pub fn new(p: &Proc, dir: Dir) -> Result<Graph, Unbounded> {
+        // a block's entry and jump in this direction: forward its head and
+        // tail, backward its tail and head
+        let ends = |blk: &crate::ir::Block| match dir {
+            Dir::Forward => (blk.head.clone(), blk.tail.clone()),
+            Dir::Backward => (blk.tail.clone(), blk.head.clone()),
+        };
+        // an entry on a literal admits only the label it asserts: control
         // that comes by the other one stops there (`SAssert`), so the
         // inverted iteration marks of the lifter's uncompute half
         // (`from 1 do k -= 1 loop skip until k == 0`) never return
         let mut into: HashMap<Label, usize> = HashMap::new();
         for (b, blk) in p.blocks.iter().enumerate() {
-            for l in admitted(&blk.head) {
+            for l in admitted(&ends(blk).0) {
                 into.insert(l, b);
             }
         }
@@ -59,15 +72,16 @@ impl Graph {
             .blocks
             .iter()
             .map(|blk| {
-                let ts = targets(&blk.tail);
+                let ts = targets(&ends(blk).1);
                 ts.iter().filter_map(|t| into.get(t).copied()).collect()
             })
             .collect();
         let entry = p
             .blocks
             .iter()
-            .position(|blk| matches!(blk.head, Link::Ends(_)));
+            .position(|blk| matches!(ends(blk).0, Link::Ends(_)));
         let mut g = Graph {
+            dir,
             succ,
             order: Vec::new(),
         };
@@ -95,9 +109,11 @@ impl Graph {
                             stack.push((s, 0));
                         }
                         1 => {
-                            return Err(Unbounded::Loop {
-                                site: Site::Tail(b),
-                            });
+                            let site = match self.dir {
+                                Dir::Forward => Site::Tail(b),
+                                Dir::Backward => Site::Head(b),
+                            };
+                            return Err(Unbounded::Loop { site });
                         }
                         _ => {}
                     }

@@ -12,6 +12,7 @@ mod budgets;
 mod cost;
 mod diagnostics;
 mod energy;
+mod energy_budgets;
 mod energy_lock;
 mod examples;
 mod lifted_opt;

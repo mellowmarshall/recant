@@ -1,0 +1,26 @@
+// A fixture of tests/cli/cost.rs (#390), not an example: an uncall of
+// an `if` on a literal. Forward, `if 1` takes the then arm, one update.
+// Backward (main's `uncall p`), the run starts at the join, whose
+// assertion x1 == 0 is false, so it takes the else arm: six updates, and
+// then the entry `if 1` asserts that control came from the then arm, so
+// the run stops with SAssert. The worst case of a procedure counts both
+// directions: p's is the else arm's six updates.
+//
+// run: [0, 1] -> stop SAssert
+
+x0 x1
+
+procedure p
+  if 1 then
+    x0 += 1
+  else
+    x0 += 2;
+    x0 += 3;
+    x0 += 4;
+    x0 += 5;
+    x0 += 6;
+    x0 += 7
+  fi x1 == 0
+
+procedure main
+  uncall p

@@ -458,7 +458,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     ),
     (
         "tier2_worst_cases_cover_seeded_runs_of_every_lifted_program",
-        &[(Unit::Interp, 200_000), (Unit::Lift, 5_200)],
+        &[(Unit::Interp, 410_000), (Unit::Lift, 5_200)],
     ),
 ];
 

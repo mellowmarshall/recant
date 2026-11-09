@@ -90,7 +90,9 @@ the synopsis, the flags with their defaults and the exit codes
   R-NRG-001 note, and the budgets' refusals. `src/cost.rs` states the
   pricing and the `--json` schema, `src/energy_notes.rs` the notes.
   `recant build` refuses an entry point over its budget
-  (`config/energy.budgets`, or `--budgets FILE`; `src/energy_budget.rs`).
+  (`config/energy.budgets` at the program's repository root, or
+  `--budgets FILE`; a program is named by its path from that root, however
+  it is spelled; `src/energy_budget.rs`).
 - `recant-energy-lock energy.lock [--check]` writes (checks) the
   repository's `energy.lock` (`src/energy_lock.rs`, from the programs of
   `src/energy_programs.rs`); scripts/generate/all.sh runs it. `recant-energy-lock
@@ -192,13 +194,20 @@ error; a closed stderr loses the message, never the exit code.
   outcome, the table printed and its summary pinned.
 - `cost.rs`: the worst cases against measured runs: every example's run
   lines (Tier 1) and seeded runs of every lifted program the lock holds
-  (Tier 2): each activation within its procedure's worst case, the steps
-  equal to the interpreter's meter, and a finished one-path run exactly
-  at the worst case.
+  (Tier 2), each forward, backward from where it ends and backward from a
+  seeded store: each activation within its procedure's worst case, the
+  steps equal to the interpreter's meter, and a finished forward one-path
+  run exactly at the worst case; the lifted programs that stay bounded.
 - `energy_lock.rs`: the ratchet on dot_product.rc edited (a raise refused
-  without its line, passed with it; a lowering free; a new or unbounded
-  procedure a raise), a budget refusal from `recant build`, and
-  `recant cost --json`'s notes.
+  without its line, passed with it; a raise in each class, and one beside
+  a lower count; a lowering free; a new or unbounded procedure a raise;
+  fenced examples and several sections), and `recant-energy-lock ratchet`
+  on a git repository of its own (its base, its body, a base that is not
+  a commit).
+- `energy_budgets.rs`: budget refusals from `recant build` (each class of
+  a line, an unbounded entry point, a path spelled two ways, the budget
+  file at the program's root with a warning for a program it does not
+  have), and `recant cost --json`'s notes.
 - `usage.rs`: usage errors, the help text and the exit-code table.
 - `tiers.rs`: the workspace's test tiers (scripts/ship/tiers.md), read
   from every crate's sources and from `ci()`: every ignored test is a

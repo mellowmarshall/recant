@@ -33,8 +33,11 @@
 //! most events any run of it takes, its callees included: forward or
 //! backward (an instruction's inverse has the events of the instruction,
 //! and a block runs one end either way). The inference ([`infer`]) walks
-//! each procedure's blocks as a graph, from the block that begins it to
-//! the one that ends it:
+//! each procedure's blocks as a graph twice: forward, from the block that
+//! begins it, and backward, from the block that ends it over the reversed
+//! links (a backward run can pass blocks a literal cuts off forward, and
+//! stop only at the literal). For each class the worst case is the larger
+//! of the two:
 //! - A conditional jump whose condition is a literal goes one way only,
 //!   and a conditional entry whose assertion is a literal admits one way
 //!   only (control from the other stops with `SAssert`). So the lifter's
@@ -293,7 +296,8 @@ fn calls(p: &Proc) -> impl Iterator<Item = (Site, usize)> + '_ {
 /// missing procedure).
 fn worst_of(p: &Proc, callee: &dyn Fn(usize) -> Option<Worst>) -> Worst {
     let own = own_events(p, callee)?;
-    Graph::new(p)?.worst(&own)
+    let fwd = Graph::new(p, Dir::Forward)?.worst(&own)?;
+    Ok(fwd.max(Graph::new(p, Dir::Backward)?.worst(&own)?))
 }
 
 /// Each block's events: its statements (a call with its callee's worst
@@ -345,27 +349,40 @@ pub fn statements(m: &Module, costs: &Costs, p: ProcId) -> Vec<(Site, Worst)> {
 }
 
 /// Where procedure `p` of `m` first goes over `limit` events of class
-/// `k`, on the run that takes the most of them: the statement (or block
-/// end) whose events take the running count past `limit`, and that count.
-/// `None` when no run goes over, or when `p` has no worst case.
+/// `k`, on the run that takes the most of them (forward first, then
+/// backward): the statement (or block end) whose events take the running
+/// count past `limit`, and that count. `None` when no run goes over, or
+/// when `p` has no worst case.
 pub fn over(m: &Module, costs: &Costs, p: ProcId, k: usize, limit: u64) -> Option<(Site, u64)> {
     let pr = proc(m, p);
     let callee = |q: usize| costs.procs.get(q).cloned();
     let own = own_events(pr, &callee).ok()?;
-    let path = Graph::new(pr).ok()?.heaviest(&own, k);
-    let mut sum = 0u64;
-    for b in path {
-        let blk = &pr.blocks[b];
-        let steps = blk
-            .body
-            .iter()
-            .enumerate()
-            .map(|(j, i)| (Site::Instr(b, j), statement(i, Site::Instr(b, j), &callee)))
-            .chain(std::iter::once((Site::Tail(b), Ok(Events::end()))));
-        for (site, e) in steps {
-            sum = sum.saturating_add(e.ok()?.0[k]);
-            if sum > limit {
-                return Some((site, sum));
+    for dir in [Dir::Forward, Dir::Backward] {
+        let path = Graph::new(pr, dir).ok()?.heaviest(&own, k);
+        let mut sum = 0u64;
+        for b in path {
+            let blk = &pr.blocks[b];
+            let mut steps: Vec<(Site, Worst)> = blk
+                .body
+                .iter()
+                .enumerate()
+                .map(|(j, i)| (Site::Instr(b, j), statement(i, Site::Instr(b, j), &callee)))
+                .collect();
+            // a backward run meets the statements in reverse order and
+            // ends the block at its head
+            let end = match dir {
+                Dir::Forward => Site::Tail(b),
+                Dir::Backward => {
+                    steps.reverse();
+                    Site::Head(b)
+                }
+            };
+            steps.push((end, Ok(Events::end())));
+            for (site, e) in steps {
+                sum = sum.saturating_add(e.ok()?.0[k]);
+                if sum > limit {
+                    return Some((site, sum));
+                }
             }
         }
     }

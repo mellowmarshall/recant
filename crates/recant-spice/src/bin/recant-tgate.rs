@@ -106,7 +106,7 @@ r_on over the signal swing V_in 0..Vdd. Load = c_gates (one S2LAL buffer, 3 one-
 c_device (the TG's own output capacitance, .ac, largest at V_in 0, Vdd/2, Vdd) + c_net (the \
 node's extracted capacitance in the reference cell), on the TG side with the larger \
 c_device + c_net; no wiring between stages (#17). lvt_tt rows: gate-only load, as in #86. \
-Do not edit: rerun the sweep; scripts/generate/all.sh reads this file.";
+This table is the measured record of ngspice runs, which CI cannot run: the source of its facts in the repo (not a generated file, PLAYBOOK §4); a new sweep is a new measurement; scripts/generate/all.sh reads this file.";
 
 /// Run every flavor, corner and TG size, and the summary rows.
 fn run(t: &Path) -> Result<(Vec<Size>, Vec<Row>), String> {

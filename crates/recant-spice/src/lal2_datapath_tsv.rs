@@ -78,9 +78,9 @@ fn line(r: &Row) -> String {
 /// `cache` (the run cache it was read from).
 pub fn table(prefix: &[PrefixRun], rf: &[RfRun], cache: &str) -> String {
     let mut s = format!(
-        "# 2LAL datapath runs of issue #20 (PR #294), written by `recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv`\n\
-         # from the run cache {cache} (real ngspice runs; the cache keys carry the deck hash). Do not edit:\n\
-         # rerun the command. Columns: crates/recant-spice/src/lal2_datapath_tsv.rs. scripts/generate/all.sh reads this file.\n{}\n",
+        "# 2LAL datapath runs of issue #20 (PR #294): the measured record of real ngspice runs (the ASAP7 tools of scripts/spice/setup.sh), the source of its facts in the repo.\n\
+         # Recorded by `recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv` from the run cache {cache}, which is not committed (the cache keys carry the deck hash): no committed input reproduces this file, so it is not a generated file (PLAYBOOK §4).\n\
+         # To measure again: `recant-s2lal --datapath OUT.md CACHE.tsv` from an empty CACHE.tsv, then the command above; review the diff. Columns: crates/recant-spice/src/lal2_datapath_tsv.rs. scripts/generate/all.sh reads this file.\n{}\n",
         COLUMNS.join("\t")
     );
     for r in prefix {

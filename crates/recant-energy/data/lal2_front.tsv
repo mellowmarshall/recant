@@ -1,6 +1,6 @@
-# 2LAL front-end decks of issue #419, written by `recant-s2lal --front-tsv OUT.tsv CACHE.tsv`
-# from the run cache 419-cache.tsv (real ngspice runs; the cache keys carry the deck hash). Do not edit:
-# rerun the command. Columns and units: crates/recant-spice/src/lal2_front_tsv.rs. The row select in the arm is a design choice [I].
+# 2LAL front-end decks of issue #419: the measured record of real ngspice runs (the ASAP7 tools of scripts/spice/setup.sh), the source of its facts in the repo.
+# Recorded by `recant-s2lal --front-tsv OUT.tsv CACHE.tsv` from the run cache 419-cache.tsv, which is not committed (the cache keys carry the deck hash): no committed input reproduces this file, so it is not a generated file (PLAYBOOK §4).
+# To measure again: from an empty CACHE.tsv, `recant-s2lal --front OUT.md CACHE.tsv DECK` for each deck that `lal2_front_report::decks()` names, then the command above; review the diff. Columns and units: crates/recant-spice/src/lal2_front_tsv.rs. The row select in the arm is a design choice [I].
 unit	clock_hz	flavor	vdd_v	wire	corner	temp_c	own_j	copies_j	clocks_delivered_j	stages	copy_stages	per	se_count	functional	negative
 rf_hold_p1_ring	10000000	SRAM	0.70	median	TT	25	6.878967538331996e-17	0e0	5.096762977837862e-15	8	0	bit-cycle	0	yes	no
 rf_hold_p1_arms	10000000	SRAM	0.70	median	TT	25	5.530771965212705e-18	0e0	4.557475902808253e-16	1	0	bit-cycle	0	yes	no

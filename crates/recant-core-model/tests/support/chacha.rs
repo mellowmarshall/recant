@@ -45,6 +45,10 @@ pub const INIT: usize = 16;
 pub const DATA: usize = 32;
 pub const MSIZE: u32 = 48;
 
+/// PISA-T retired per run of Baseline A's chacha20 on the core (#401),
+/// pinned: all, the lifted rounds', the finish's (`chacha.rs`, `dual.rs`).
+pub const RETIRED: (u64, u64, u64) = (35_475, 34_858, 617);
+
 /// The state's words, each block's.
 pub const STATE_WORDS: usize = 16;
 

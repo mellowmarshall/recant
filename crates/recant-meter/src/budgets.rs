@@ -381,10 +381,10 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
     (
         "tier2_lifted_kernels_run_equal_there_and_back",
         &[
-            (Unit::Emu, 260_000),
+            (Unit::Emu, 520_000),
             (Unit::Compile, 30_000),
             (Unit::Lift, 610),
-            (Unit::Core, 400_000),
+            (Unit::Core, 710_000),
         ],
     ),
     (
@@ -409,24 +409,15 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         ],
     ),
     (
-        "tier2_dual_issue_lifted_kernels_run_equal_there_and_back",
-        &[
-            (Unit::Emu, 520_000),
-            (Unit::Compile, 30_000),
-            (Unit::Lift, 610),
-            (Unit::Core, 710_000),
-        ],
-    ),
-    (
         "tier2_dual_issue_energy_against_baseline_a",
         &[
-            (Unit::Emu, 320_000),
+            (Unit::Emu, 310_000),
             (Unit::Interp, 2_800_000),
             (Unit::Egraph, 130),
             (Unit::Parse, 12_000),
             (Unit::Compile, 50_000),
             (Unit::Lift, 1_600),
-            (Unit::Core, 780_000),
+            (Unit::Core, 770_000),
         ],
     ),
     (
@@ -509,7 +500,7 @@ pub const TIER_LIMITS: &[(u8, &[(Unit, u64)])] = &[
             (Unit::Lift, 37_000),
             (Unit::Deflate, 1_400_000),
             (Unit::Extern, 2_200_000),
-            (Unit::Core, 4_900_000),
+            (Unit::Core, 4_400_000),
             (Unit::Route, 110_000_000),
         ],
     ),

@@ -203,3 +203,22 @@ fn every_program_runs_equal_there_and_back_with_dual_issue() {
         "{bundles} of {retired}"
     );
 }
+
+/// A second word that pairs by the rule but traps in ID (XOR r2, r2:
+/// `TAlias`) stops the thread after the first, as the emulator's step does;
+/// it is decoded, and counted as fetched and not issued, never as a bundle.
+#[test]
+fn a_paired_second_member_that_traps_stops_the_thread_after_the_first() {
+    let (a, b, m) = program("ADDI r1, 1\nXOR r2, r2\nHALT");
+    assert!(pairs(a, b));
+    let mut core = Core::new(timing(), UnFetch::Carried, vec![m.clone()]).with_dual_issue();
+    core.run(LIMIT, |_, _| {}).expect("no invariant fails");
+    let want = recant_emu::step::run(LIMIT, recant_emu::machine::Res::Run(m));
+    assert_eq!(core.outcome(0), want);
+    assert_eq!(want.trap(), Some(recant_emu::machine::Trap::TAlias));
+    let e = &core.events;
+    assert_eq!(
+        (e.retired, e.bundles, e.unpaired, e.traps, e.decodes),
+        (1, 0, 1, 1, 2)
+    );
+}

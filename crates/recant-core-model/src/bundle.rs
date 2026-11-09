@@ -209,11 +209,19 @@ impl Issued<'_> {
 /// moved the PC past both and MEM may have written `b`'s cell before WB, so
 /// the state after `a` has the PC between them (BR is written by neither)
 /// and `b`'s cell as it was (an EXCH's old word is its result). `b`'s
-/// registers and flags are written in WB, after `a`'s.
+/// registers and flags are written in WB, after `a`'s. The cell must hold
+/// the word `b` wrote (its target's copy), so a wrong write stops here, at
+/// `a`, not one instruction later.
 pub fn after_first(m: &Machine, a: &Uop, b: &Uop) -> Machine {
     let mut m = m.clone();
     m.pc = if b.back { a.pc } else { b.pc };
     if let (Some(addr), true) = (b.addr, sequence(b.ctrl).contains(&Tick::Write)) {
+        let wrote = b.val(b.writes[0]);
+        assert_eq!(
+            m.mem[addr], wrote,
+            "{:?} wrote {:#x} at {addr}",
+            b.ctrl, m.mem[addr]
+        );
         m.mem[addr] = b.results[0];
     }
     m
@@ -292,13 +300,17 @@ impl Core {
             self.events.unpaired += 1;
             return Ok(None);
         }
+        // invariant 1 before decode, as for the first lane
+        self.interleave(f)?;
         self.events.decodes += 1;
         self.threads[t].issued += 1;
         let br = self.threads[t].m.br;
         let (u, r) = match decode(&self.threads[t].m, f) {
             Err(trap) => {
+                // fetched and not issued: it stops the thread after `a`
                 self.threads[t].stop = Some(trap);
                 self.events.traps += 1;
+                self.events.unpaired += 1;
                 return Ok(None);
             }
             Ok(ur) => ur,
@@ -307,7 +319,6 @@ impl Core {
         if let Err(e) = check(&a, &b) {
             return Err(self.violation(Invariant::Bundle, t, e));
         }
-        self.interleave(f)?;
         self.threads[t].in_flight += 1;
         self.events.bundles += 1;
         Ok(Some((u, r)))

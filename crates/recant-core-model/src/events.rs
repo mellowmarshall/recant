@@ -50,9 +50,9 @@ pub struct Events {
     /// Bundles issued (dual issue, #404): slots that issued two
     /// instructions. Issue slots used are `retired − bundles` (traps aside).
     pub bundles: u64,
-    /// Second words fetched with a first that did not issue with it (the
-    /// pair failed the rule or a limit, or the first trapped): IMEM reads
-    /// counted in `fetches`, never decoded.
+    /// Second words fetched and not issued: the pair failed the rule or a
+    /// limit, the first trapped, or the second trapped in ID (decoded, it
+    /// stops the thread after the first). IMEM reads counted in `fetches`.
     pub unpaired: u64,
     /// Each context's released run still open at the last cycle counted
     /// (0 if it was not released then), by context.
@@ -60,14 +60,22 @@ pub struct Events {
 }
 
 impl Events {
-    /// The share of retired instructions issued in a bundle (dual issue).
+    /// The share of retired instructions issued in a bundle (dual issue);
+    /// 0 when nothing retired.
     pub fn pairing_rate(&self) -> f64 {
-        2.0 * self.bundles as f64 / self.retired as f64
+        match self.retired {
+            0 => 0.0,
+            n => 2.0 * self.bundles as f64 / n as f64,
+        }
     }
 
-    /// Instructions per issue slot used: 1 with single issue, up to 2.
+    /// Instructions per issue slot used: 1 with single issue (or nothing
+    /// retired), up to 2.
     pub fn per_slot(&self) -> f64 {
-        self.retired as f64 / (self.retired - self.bundles) as f64
+        match self.bundles {
+            0 => 1.0,
+            b => self.retired as f64 / (self.retired - b) as f64,
+        }
     }
 
     /// The datapath passes (every class but Control).

@@ -14,7 +14,7 @@ mod support;
 use recant_backend::{At, Compiled, Target};
 use recant_core_model::energy::{Baseline, Gating, Hold, Ledger, Prices, Tables};
 use recant_core_model::events::{Bits, Events};
-use recant_core_model::lockstep::there_and_back;
+use recant_core_model::lockstep::{there_and_back, there_and_back_on};
 use recant_core_model::pipeline::{Core, UnFetch};
 use recant_core_model::report::{Row, Workload, assumptions, markdown};
 use recant_core_model::timing::Timing;
@@ -31,7 +31,7 @@ use recant_smt::{llvm_ir, llvm_unroll};
 use std::cmp::Ordering;
 use support::crc_table::STEP_AGAINST_TABLE;
 use support::ir;
-use support::kernels::{compiled, crc32_on_core, kernel_runs, optimized};
+use support::kernels::{STEP_RETIRED, STEP_RUN, compiled, crc32_on_core, kernel_runs, optimized};
 use support::{TABLE_LOOP_PER_BYTE, groups, table_loop, timing};
 
 /// The step limit of each leg.
@@ -83,24 +83,92 @@ fn split(l: &Lifted, c: &Compiled) -> Split {
     sp
 }
 
+/// The lifted kernels there and back in lockstep with the emulator, single
+/// issue and with dual issue (#404): the same instructions retired, the
+/// same passes, never more cycles; and their core energy as run (clocked,
+/// all held), dual over single at every pick and η, the second lane priced
+/// [I]. The kernels have no Baseline A row, so no M.
 #[test]
 #[ignore = "tier2"]
 fn tier2_lifted_kernels_run_equal_there_and_back() {
     let _budget = recant_meter::budget!();
     let named = kernel_runs();
-    let mut retired = 0;
+    let t = Tables::committed().expect("the committed tables");
+    let prices = Prices::all(&t).expect("prices at every pick");
+    let points: Vec<(&Prices, f64)> = prices
+        .iter()
+        .flat_map(|p| p.etas().iter().map(move |e| (p, *e)))
+        .collect();
+    let mut energy = vec![[(0.0, 0.0); 2]; points.len()];
+    let (mut retired, mut bundles, mut cycles) = (0, 0, [0, 0]);
     for (names, ms) in groups(&named, timing().threads) {
-        let r = there_and_back(timing(), UnFetch::Carried, ms, LIMIT)
+        let nregs = ms.iter().map(|m| m.regs.len()).max().unwrap_or(0);
+        let r = there_and_back(timing(), UnFetch::Carried, ms.clone(), LIMIT)
             .unwrap_or_else(|e| panic!("{names:?}: {e}"));
         assert_eq!(r.events.passes, r.emu_classes, "{names:?}");
         assert_eq!(r.events.mem_ticks, 5 * r.emu_mem, "{names:?}");
+        let d = there_and_back_on(support::core(timing(), ms, true), LIMIT)
+            .unwrap_or_else(|e| panic!("{names:?}, dual issue: {e}"));
+        assert_eq!(d.legs, r.legs, "{names:?}");
+        assert_eq!(d.events.passes, r.events.passes, "{names:?}");
+        assert_eq!(d.events.mem_ticks, 5 * d.emu_mem, "{names:?}");
+        assert!(d.events.cycles <= r.events.cycles, "{names:?}");
+        let one = Bits::of(&timing(), nregs, &[], 0);
+        let two = one.with_second_lane(&timing(), nregs);
+        for (k, (p, eta)) in points.iter().enumerate() {
+            let core = |ev, bits| Ledger::of(ev, bits, p, *eta, Gating::Clocked, Hold::All).core();
+            for (sum, x) in energy[k]
+                .iter_mut()
+                .zip([core(&r.events, &one), core(&d.events, &two)])
+            {
+                *sum = (sum.0 + x.0, sum.1 + x.1);
+            }
+        }
         retired += r.events.retired;
+        bundles += d.events.bundles;
+        cycles[0] += r.events.cycles;
+        cycles[1] += d.events.cycles;
     }
+    let ratios: Vec<(f64, f64)> = energy.iter().map(|[a, b]| (b.0 / a.0, b.1 / a.1)).collect();
     println!(
-        "lifted kernels: {} runs there and back, {retired} instructions compared",
-        named.len()
+        "lifted kernels: {} runs there and back, {retired} instructions compared; with dual issue {bundles} \
+         bundles (pairing rate {:.3}), {} cycles single issue, {} dual ({:.4}×)",
+        named.len(),
+        2.0 * bundles as f64 / retired as f64,
+        cycles[0],
+        cycles[1],
+        cycles[1] as f64 / cycles[0] as f64,
     );
+    println!(
+        "\nCore energy as run (clocked, all held), dual over single, the second lane priced [I]; UNCALIBRATED:\n"
+    );
+    println!("| pick | η | dual / single [I] |\n|---|---|---|");
+    for ((p, eta), x) in points.iter().zip(&ratios) {
+        let (lo, hi) = (x.0.min(x.1), x.0.max(x.1));
+        println!("| {} | {eta} | {lo:.4}–{hi:.4} |", p.name);
+    }
+    println!("pinned: {ratios:?}");
+    assert_eq!((retired, bundles, cycles), KERNELS_RUN);
+    assert_eq!(ratios.len(), KERNELS_RATIO.len());
+    for (x, want) in ratios.iter().zip(KERNELS_RATIO) {
+        assert!(near(*x, want), "{ratios:?}");
+    }
 }
+
+/// The kernels' run, pinned: instructions retired, bundles with dual issue,
+/// and cycles single and dual.
+const KERNELS_RUN: (u64, u64, [u64; 2]) = (205_148, 44_580, [314_132, 247_752]);
+
+/// The kernels' core energy as run, dual over single, by pick and η (low
+/// and high end), the second lane priced [I].
+const KERNELS_RATIO: [(f64, f64); 6] = [
+    (0.996906, 1.0036),
+    (0.996097, 1.00349),
+    (0.995468, 1.0034),
+    (0.996494, 1.00181),
+    (0.99589, 1.00082),
+    (0.995361, 0.999945),
+];
 
 /// `x` is `want` within one part in 10^4, at both ends.
 fn near(x: (f64, f64), want: (f64, f64)) -> bool {
@@ -346,9 +414,9 @@ fn tier2_crc32_optimized_on_core_against_baseline_a() {
     let (ev, row, barrel) = crc32_report("crc32, --opt under the lifter's contract", (&l, &c));
     // the figures of the #36 comment, pinned (#311's run: 61,308; #336's
     // by slots: 14,924, 142.8–150.8 nJ)
-    assert_eq!(ev.retired, RETIRED);
+    assert_eq!(ev.retired, STEP_RETIRED);
     assert_eq!(per_byte(&ev), CLASSES);
-    assert!(near(row.run, RUN), "{:?}", row.run);
+    assert!(near(row.run, STEP_RUN), "{:?}", row.run);
     assert!(near(row.m_run, M_RUN), "{:?}", row.m_run);
     assert!(near(barrel.m_run, M_BARREL), "{:?}", barrel.m_run);
     idle_stopped_rows((&l, &c));
@@ -376,13 +444,11 @@ fn the_optimized_crc32_step_is_proved_by_its_lift_certificate() {
     );
 }
 
-/// The optimized crc32 run's figures (#338), pinned: PISA-T instructions
-/// retired per run; passes per byte by class (`Class::ALL`: Add, Logic,
-/// Shift, Mul, Move, Control); core energy per run (J), M as run and M
-/// with a full barrel, at stage2-10MHz, η 0.9858, clocked, all held.
-const RETIRED: u64 = 3_120;
+/// The optimized crc32 run's figures (#338), pinned (with
+/// `support::kernels::STEP_RETIRED` and `STEP_RUN`): passes per byte by
+/// class (`Class::ALL`: Add, Logic, Shift, Mul, Move, Control); M as run and
+/// M with a full barrel, at stage2-10MHz, η 0.9858, clocked, all held.
 const CLASSES: [u64; 6] = [18, 14, 28, 0, 0, 0];
-const RUN: (f64, f64) = (30.2543e-9, 31.9492e-9);
 const M_RUN: (f64, f64) = (1.91635, 2.02371);
 const M_BARREL: (f64, f64) = (8.05667, 8.50802);
 
@@ -757,7 +823,7 @@ fn tier2_crc32_table_block_on_core_against_baseline_a() {
         "table kernel on the core: {} PISA-T for {bytes} bytes ({pisa:.2} per byte; step form {:.2}); \
          {} EXCH/MXOR; Baseline A's table-driven crc32 {:.2} RV32 per byte ({:.2}×)\npinned: {got:?}",
         ev.retired,
-        RETIRED as f64 / all as f64,
+        STEP_RETIRED as f64 / all as f64,
         ev.mem_ticks / 5,
         tb.retired / all as f64,
         pisa / (tb.retired / all as f64),

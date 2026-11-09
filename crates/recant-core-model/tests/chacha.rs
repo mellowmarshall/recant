@@ -15,6 +15,7 @@ use recant_emu::machine::Dir as EmuDir;
 use recant_mir::interp;
 use recant_mir::ir::Dir;
 use recant_workloads::chacha20::{block_words, initial_state, rounds as golden_rounds};
+use support::chacha::RETIRED;
 use support::chacha::{
     Block, baseline_a, blocks, emitted, emu, finish, finish_end, finish_start, move_bound, rounds,
     rounds_end, rounds_layout, rounds_start,
@@ -367,8 +368,6 @@ fn near(x: (f64, f64), want: (f64, f64)) -> bool {
     close(x.0, want.0) && close(x.1, want.1)
 }
 
-/// PISA-T retired per run: all, the lifted rounds', the finish's.
-const RETIRED: (u64, u64, u64) = (35_475, 34_858, 617);
 /// By block: the rounds, the finish.
 const BY_BLOCK: [[u64; 2]; 2] = [[17_429, 318], [17_429, 299]];
 /// Each thread's data-bank words.

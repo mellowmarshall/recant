@@ -100,6 +100,9 @@ pub(crate) struct Segment<'a> {
     /// their flow lemmas say ([`crate::sim_jumps`]; empty: every word
     /// runs).
     pub(crate) jumps: &'a Jumps,
+    /// The call code's stretches, run as their lemmas say
+    /// ([`crate::sim_links`]; empty: every word runs).
+    pub(crate) links: &'a crate::sim_links::Links,
     /// The updates its spans defined, so that the backward run of the
     /// segment ([`crate::sim_back`]) folds them back.
     pub(crate) known: Known,
@@ -108,6 +111,9 @@ pub(crate) struct Segment<'a> {
     /// The branch pairs' path starts reached, BR 0, whose path did not
     /// run as its lemma says: its words ran (#386).
     pub(crate) paths_run: usize,
+    /// The stretch starts reached, BR 0, whose stretch did not run as
+    /// its lemma says: its words ran (#396).
+    pub(crate) links_run: usize,
 }
 
 /// What a [`Segment`] hook made of the calls it replaced.
@@ -152,6 +158,13 @@ impl Hook for Segment<'_> {
                 match jumped(m, j) {
                     Some(r) => return Ok(At::Replace(r)),
                     None if m.br == 0 => self.paths_run += 1,
+                    None => {}
+                }
+            }
+            if let Some(st) = self.links.from.get(&m.pc) {
+                match crate::sim_links::ran(w, m, st) {
+                    Some(r) => return Ok(At::Replace(r)),
+                    None if m.br == 0 => self.links_run += 1,
                     None => {}
                 }
             }

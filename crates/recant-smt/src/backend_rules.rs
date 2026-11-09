@@ -353,7 +353,12 @@ enum Flags {
 /// fail to build, not prove.
 fn flow_lemma_in(f: &Flow, pl: &Placed, flags: Flags) -> Result<Certificate, String> {
     if !f.links.is_empty() {
-        return crate::backend_link::link_lemma(f, pl);
+        let parked = match flags {
+            Flags::Live => None,
+            Flags::Free => Some(true),
+            Flags::FreeAny => Some(false),
+        };
+        return crate::backend_link::link_lemma(f, pl, parked);
     }
     let i = &pl.inst;
     let name = match flags {

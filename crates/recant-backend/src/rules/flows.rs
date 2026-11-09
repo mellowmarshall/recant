@@ -70,11 +70,12 @@ pub struct Flow {
     pub pieces: &'static [&'static [&'static str]],
     /// What it does, proved of each instance (`recant_smt::backend_flows`);
     /// empty for the calls, the entry and exit code and `main`'s stack,
-    /// which the simulation certificate covers.
+    /// whose stretches are in `links`.
     pub paths: &'static [Path],
-    /// What a long call's code does to the link register, proved of each
-    /// instance (`recant_smt::backend_link`); empty for every other
-    /// template.
+    /// What the straight-line stretches of the call code do to the link
+    /// register or the stack pointer, proved of each instance
+    /// (`recant_smt::backend_link`): the calls, a procedure's entry and
+    /// exit and `main`'s stack (#396); empty for the branch pairs.
     pub links: &'static [LinkAdd],
 }
 
@@ -93,36 +94,52 @@ pub enum Mark {
     After(&'static str),
     /// Just past the piece's last line.
     End,
+    /// The piece's line with this index.
+    Line(usize),
 }
 
-/// One stretch of a long call's single piece: from `from`, BR 0, the run
-/// reaches `to` with BR 0, the link register r31 plus `add` (a sum of
-/// label roles, each its program index), and every other register and
-/// data word unchanged. So the stretch does what the near call's `ADDI`
-/// with the same operand does.
+/// One straight-line stretch of a call code's single piece: from `from`,
+/// BR 0, the run reaches `to` with BR 0, the register of role `reg` (`lk`
+/// r31 or `sp` r30) plus `add` (a sum of label roles, each its program
+/// index, and `{k}`), negated after with `neg`, and every other register
+/// and data word unchanged. So a long call's stretch does what the near
+/// call's `ADDI` with the same operand does.
 #[derive(Clone, Copy, Debug)]
 pub struct LinkAdd {
     /// Where it starts.
     pub from: Mark,
     /// Where it ends.
     pub to: Mark,
-    /// What it adds to r31.
+    /// The role of the register it changes.
+    pub reg: &'static str,
+    /// What it adds to that register.
     pub add: &'static str,
+    /// Whether it negates the sum (a procedure's exit: `NEG {lk}`).
+    pub neg: bool,
 }
+
+/// A stretch that adds `add` to the register of role `reg`.
+const fn adds(from: Mark, to: Mark, reg: &'static str, add: &'static str) -> LinkAdd {
+    LinkAdd {
+        from,
+        to,
+        reg,
+        add,
+        neg: false,
+    }
+}
+
+/// The exit's stretch: r31 becomes `-(r31 + exit - entry)`.
+const EXIT: LinkAdd = LinkAdd {
+    neg: true,
+    ..adds(Mark::Start, Mark::At("exit"), "lk", "{exit} - {entry}")
+};
 
 /// The link stretches of both long calls ([`FLOWS`]): to the `SWAPBR`
 /// the offset to the callee's entry, after it the offset to its exit.
 const LONG_LINKS: &[LinkAdd] = &[
-    LinkAdd {
-        from: Mark::Start,
-        to: Mark::At("site"),
-        add: "{entry} - {site}",
-    },
-    LinkAdd {
-        from: Mark::After("site"),
-        to: Mark::End,
-        add: "{exit} - {site}",
-    },
+    adds(Mark::Start, Mark::At("site"), "lk", "{entry} - {site}"),
+    adds(Mark::After("site"), Mark::End, "lk", "{exit} - {site}"),
 ];
 
 const fn path(from: (usize, usize), when: When, to: To) -> Path {
@@ -269,7 +286,7 @@ pub const FLOWS: &[Flow] = &[
             "ADDI {lk}, {exit} - {site}",
         ]],
         paths: &[],
-        links: &[],
+        links: LONG_LINKS,
     },
     Flow {
         name: "call-up",
@@ -319,7 +336,7 @@ pub const FLOWS: &[Flow] = &[
             "EXCH {lk}, [{sp}]",
         ]],
         paths: &[],
-        links: &[],
+        links: &[adds(Mark::After("entry"), Mark::Line(2), "sp", "{k}")],
     },
     Flow {
         name: "exit",
@@ -331,7 +348,7 @@ pub const FLOWS: &[Flow] = &[
             "{exit}: SWAPBR {lk}",
         ]],
         paths: &[],
-        links: &[],
+        links: &[EXIT],
     },
     Flow {
         name: "exit-save",
@@ -345,7 +362,13 @@ pub const FLOWS: &[Flow] = &[
             "{exit}: SWAPBR {lk}",
         ]],
         paths: &[],
-        links: &[],
+        links: &[
+            adds(Mark::Line(1), Mark::Line(2), "sp", "-{k}"),
+            LinkAdd {
+                from: Mark::Line(2),
+                ..EXIT
+            },
+        ],
     },
     Flow {
         name: "main-start",
@@ -353,7 +376,7 @@ pub const FLOWS: &[Flow] = &[
         labels: &[],
         pieces: &[&["ADDI {sp}, {k}"]],
         paths: &[],
-        links: &[],
+        links: &[adds(Mark::Start, Mark::End, "sp", "{k}")],
     },
     Flow {
         name: "main-end",
@@ -361,7 +384,7 @@ pub const FLOWS: &[Flow] = &[
         labels: &["exit"],
         pieces: &[&["ADDI {sp}, -{k}", "{exit}: HALT"]],
         paths: &[],
-        links: &[],
+        links: &[adds(Mark::Start, Mark::At("exit"), "sp", "-{k}")],
     },
     Flow {
         name: "main-halt",

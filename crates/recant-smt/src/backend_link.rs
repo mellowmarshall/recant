@@ -96,17 +96,40 @@ pub fn call_ends(p: &Compiled) -> Result<HashMap<u32, u32>, String> {
     Ok(out)
 }
 
-/// The lemma of `pl`'s link stretches under template `f` (the table's, or
-/// a wrong one: a near miss).
-pub fn link_lemma(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
+/// One placed stretch of call code ([`stretches`]): from index `from`,
+/// BR 0, the run reaches `to` with BR 0 and register `reg` plus `add`
+/// (mod 2^32), negated after with `neg`; every other register, flag and
+/// data word unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stretch {
+    /// Where it starts.
+    pub from: u32,
+    /// Where it ends.
+    pub to: u32,
+    /// The register it changes.
+    pub reg: u32,
+    /// What it adds.
+    pub add: u32,
+    /// Whether it negates the sum.
+    pub neg: bool,
+}
+
+/// The stretches of `pl` under template `f`, at their real indices (its
+/// labels outside it, the callee's entry and exit, at theirs).
+pub fn stretches(f: &Flow, pl: &Placed) -> Result<Vec<Stretch>, String> {
     let i = &pl.inst;
-    let name = format!("link {} {:?} at {:?}", i.flow, i.labels, pl.at);
     let [at] = pl.at[..] else {
-        return Err(format!("{name}: not one piece"));
+        return Err(format!("{}: not one piece", i.flow));
     };
-    let outside: HashMap<&str, u32> = pl.outside.iter().map(|(n, a)| (n.as_str(), *a)).collect();
-    let all = words_in(f, pl, &|n| outside.get(n).copied())?;
+    let lines = i
+        .piece_in(f, 0, &|_, _, n| n.to_string())
+        .ok_or_else(|| format!("{}: operands", i.flow))?;
     let mut labels: Labels = pl.outside.iter().cloned().collect();
+    for (j, (d, _)) in lines.iter().enumerate() {
+        if let Some(d) = d {
+            labels.insert(d.clone(), at + j as u32);
+        }
+    }
     let mut roles: Vec<(&str, &String)> = f.labels.iter().copied().zip(&i.labels).collect();
     roles.sort_by_key(|(r, _)| std::cmp::Reverse(r.len()));
     let mark = |m: Mark| -> Result<u32, String> {
@@ -114,13 +137,54 @@ pub fn link_lemma(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
             Mark::Start => at,
             Mark::At(r) => at + line_of(f, i, r)?.0,
             Mark::After(r) => at + line_of(f, i, r)?.0 + 1,
-            Mark::End => at + line_of(f, i, "site")?.1,
+            Mark::End => at + lines.len() as u32,
+            Mark::Line(j) => at + j as u32,
         })
     };
-    labels.insert(i.labels[2].clone(), mark(Mark::At("site"))?);
+    let mut out = Vec::new();
+    for l in f.links {
+        let mut add = l.add.replace("{k}", &i.k.to_string());
+        for (r, n) in &roles {
+            add = add.replace(&format!("{{{r}}}"), n);
+        }
+        let add = eval(&add, &labels).map_err(|e| format!("{}: {e}", i.flow))?;
+        let reg = f
+            .roles
+            .iter()
+            .position(|r| *r == l.reg)
+            .map(|k| i.regs[k].bits())
+            .ok_or_else(|| format!("{}: no role {}", i.flow, l.reg))?;
+        out.push(Stretch {
+            from: mark(l.from)?,
+            to: mark(l.to)?,
+            reg,
+            add: add as u32,
+            neg: l.neg,
+        });
+    }
+    Ok(out)
+}
+
+/// The lemma of `pl`'s stretches under template `f` (the table's, or a
+/// wrong one: a near miss). `flags`: `None` with every flag live; with a
+/// free flag on every register (a program with memory or park flags,
+/// #396), `Some(true)` with the stretch's register's live (every flag
+/// unchanged too), `Some(false)` with it free as well (a near miss).
+pub fn link_lemma(f: &Flow, pl: &Placed, flags: Option<bool>) -> Result<Certificate, String> {
+    let i = &pl.inst;
+    let name = match flags {
+        None => format!("link {} {:?} at {:?}", i.flow, i.labels, pl.at),
+        Some(_) => format!("link {} {:?} at {:?} parked", i.flow, i.labels, pl.at),
+    };
+    let outside: HashMap<&str, u32> = pl.outside.iter().map(|(n, a)| (n.as_str(), *a)).collect();
+    let all = words_in(f, pl, &|n| outside.get(n).copied())?;
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt backend link lemma: {name}\nclaim: from any machine at a stretch's start, BR 0, the code reaches the stretch's end with BR 0, r31 plus the offset and every other register and data word unchanged\nthe first check-sat must be sat, the second unsat"
+        "recant-smt backend link lemma: {name}\nclaim: from any machine at a stretch's start, BR 0, the code reaches the stretch's end with BR 0, its register plus the offset (negated, for an exit) and every other register and data word unchanged{}\nthe first check-sat must be sat, the second unsat",
+        match flags {
+            None => "",
+            Some(_) => "; with a free park flag on every register and the stretch's register's live, every flag unchanged too",
+        }
     ));
     let mut inputs = Vec::new();
     let mut start: Vec<Val> = vec![Val::C(0)];
@@ -135,22 +199,22 @@ pub fn link_lemma(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
         inputs.push(x.clone());
         mem.insert(a, x);
     }
+    let park = match flags {
+        None => crate::pisa_state::live(),
+        Some(_) => crate::backend_rules_park::flags(&mut s, &[], &mut inputs),
+    };
     let zero = Val::C(0).term();
     let mut claim = Vec::new();
     let mut w = PWords::new(&mut s);
-    for l in f.links {
-        let (from, to) = (mark(l.from)?, mark(l.to)?);
-        let mut add = l.add.to_string();
-        for (r, n) in &roles {
-            add = add.replace(&format!("{{{r}}}"), n);
-        }
-        let add = eval(&add, &labels).map_err(|e| format!("{name}: {e}"))?;
+    for st in stretches(f, pl)? {
+        let (from, to, r) = (st.from, st.to, st.reg as usize);
         // only the stretch's words: every other word is 0, a HALT
         let mut prog = vec![0; to as usize + 1];
         for (a, wd) in all.iter().filter(|(a, _)| (from..to).contains(a)) {
             prog[*a as usize] = *wd;
         }
         let mut m = Mach::new(from, start.clone());
+        m.park.clone_from(&park);
         for (a, x) in &mem {
             m.mem.insert(*a, Val::T(x.clone()));
         }
@@ -159,22 +223,40 @@ pub fn link_lemma(f: &Flow, pl: &Placed) -> Result<Certificate, String> {
             mem: mem.len(),
             free: &[],
         };
-        let stops = pisa::run(&mut w, img, Dir::Forward, vec![("true".into(), m)])
+        let live = match flags {
+            Some(true) => eq(&park[r], &crate::machine::live()),
+            _ => "true".to_string(),
+        };
+        let stops = pisa::run(&mut w, img, Dir::Forward, vec![(live.clone(), m)])
             .map_err(|e| e.to_string())?;
         let done: Vec<_> = stops
             .iter()
             .filter(|t| t.why == Why::THalt && t.m.pc == to && t.m.br == 0)
             .collect();
         let fin = merged(&mut w, &done);
-        let link = app("bvadd", &[&start[31].term(), &Val::C(add as u32).term()]);
-        let mut ok = vec![fin.any.clone(), eq(&fin.regs[31], &link)];
-        ok.extend((1..31).map(|n| eq(&fin.regs[n], &start[n].term())));
+        let sum = app("bvadd", &[&start[r].term(), &Val::C(st.add).term()]);
+        let want = match st.neg {
+            true => app("bvneg", &[&sum]),
+            false => sum,
+        };
+        let mut ok = vec![fin.any.clone(), eq(&fin.regs[r], &want)];
+        ok.extend(
+            (1..32)
+                .filter(|n| *n != r)
+                .map(|n| eq(&fin.regs[n], &start[n].term())),
+        );
+        if flags.is_some() {
+            ok.extend((0..32).map(|n| eq(&fin.park[n], &park[n])));
+        }
         let addrs: Vec<u32> = mem.keys().chain(fin.mem.keys()).copied().collect();
         for a in addrs {
             let got = fin.mem.get(&a).unwrap_or(&zero);
             ok.push(eq(got, mem.get(&a).unwrap_or(&zero)));
         }
-        claim.push(and(&ok));
+        claim.push(match live.as_str() {
+            "true" => and(&ok),
+            _ => app("=>", &[&live, &and(&ok)]),
+        });
     }
     let premises = s.clone();
     s.assert_named("link_fails", &not(&and(&claim)));

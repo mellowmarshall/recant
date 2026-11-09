@@ -154,11 +154,13 @@ impl Query<'_> {
             burns: &self.burns,
             fell_back: 0,
             paths_run: 0,
+            links: self.links,
+            links_run: 0,
         };
         let back = pisa::run_hooked(w, self.img, Dir::Backward, starts, &mut hook)
             .map_err(BackendError::Pisa)?;
-        self.fell_back
-            .set(self.fell_back.get().add(hook.fell_back, hook.paths_run));
+        let ran = (hook.fell_back, hook.paths_run, hook.links_run);
+        self.fell_back.set(self.fell_back.get().add(ran));
         arrived.extend(back.cuts.into_iter().filter(|c| c.m.pc == at));
         let mut claims = hook.obligations;
         let back_at = match arrived.is_empty() {
@@ -230,6 +232,11 @@ struct Back<'a> {
     /// The branch pairs' path ends reached whose path was not undone as
     /// its lemma says: its words ran (#386).
     paths_run: usize,
+    /// The call code's stretches ([`crate::sim_links`]).
+    links: &'a crate::sim_links::Links,
+    /// The stretch ends reached, BR 0, whose stretch was not undone as its
+    /// lemma says: its words ran (#396).
+    links_run: usize,
 }
 
 /// The note of an undone call whose callee may burn: its backward run may
@@ -297,6 +304,13 @@ impl Hook for Back<'_> {
             }
             if self.landings.contains_key(&(pc, m.br)) {
                 self.paths_run += 1;
+            }
+            if let Some(st) = self.links.to.get(&pc) {
+                match crate::sim_links::undone(w, m, st) {
+                    Some(r) => return Ok(At::Replace(r)),
+                    None if m.br == 0 => self.links_run += 1,
+                    None => {}
+                }
             }
             // a path in flight (BR not 0) undoes the word at PC − BR next,
             // not the span's last word: it is at no span's end

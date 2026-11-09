@@ -49,6 +49,20 @@
 //! #426's hold 52 of 90 runs out, ngspice 6 of 6. In it the weights make
 //! some exits longer (on a second plant, up to 590 cycles in a row), so
 //! the claim is the ngspice runs', on these two cases.
+//!
+//! **#465: the other cases fail once.** On new seeds 9–11 (−286 ppm read
+//! 25 % high, −143 ppm read high and low; 6144 cycles), 8 of 9 weighted
+//! runs are within the joint budget for all of the last 1024 cycles (the
+//! 7th at most 1.20 % against 1.485 %). −143 ppm read high on seed 9 is
+//! within it for none of them: after its first held update (cycle 1599) it
+//! never settles (0–132 cycles within per 512), the 9th at up to 8.86 % /
+//! 5.37° and the 7th at 2.84 % in the last 1024. On that seed #426's hold
+//! keeps 982 of the 1024 (36 out in a row, the 9th at 3.21 %) and no hold
+//! 145. Over #453's and #465's new seeds the weights hold 14 of 15 runs.
+//! In the envelope model [model] the weights are bracketed on the seed
+//! sets that chose them but leave the budget in 6 of 30 runs on a new seed
+//! set ([`WEIGHTS`]). A hold that keeps the joint budget at all times on
+//! every case is still open.
 
 use crate::bank::Cx;
 use crate::bank_relock::Hold;
@@ -92,10 +106,17 @@ pub const SETTLE: Settle = Settle {
 /// the budget for 379 of 1024 cycles (#426's: 751), and on `model426` its
 /// 7th is out for 285 cycles (#426's: 51). On a second plant (the bank
 /// trimmed for a 10 ps stage time): 18 of 90 runs out (#426's: 48), the
-/// worst within for 81. The 5th, the 7th and the 9th sit on the grid's
-/// lower edge (0.625, 0.75, 0.5): the optimum is not bracketed. Weights
-/// sized to the envelope delay ([`graded`], `a` = ±0.5, ±1, 1.5) do worse
-/// than #426's hold: 11–30 of 30 runs leave it.
+/// worst within for 81. #465 extended the grid one or two steps below
+/// the 5th, the 7th and the 9th (576 weight sets): on the same three sets
+/// it is still the first of 577, and each of its 10 neighbours one step
+/// away leaves the budget in more runs (7–25 of 90), so the optimum is
+/// bracketed there. It does not hold out: on a new model seed set
+/// (`holdout465`) 6 of 30 runs leave the budget, one for 555 cycles in a
+/// row (#426's hold: 20, 203), and 6 of the 10 neighbours do better; on
+/// the second plant over four seed sets, 23 of 120 (#426's: 64), up to 712
+/// cycles in a row (#426's: 214). Weights sized to the envelope delay
+/// ([`graded`], `a` = ±0.5, ±1, 1.5) do worse than #426's hold: 11–30 of
+/// 30 runs leave it.
 pub const WEIGHTS: [f64; 5] = [2.0, 0.625, 0.625, 0.75, 0.5];
 
 /// How the steps change over a run.

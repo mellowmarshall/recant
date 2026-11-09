@@ -12,8 +12,9 @@
 //! starts on a cycle boundary. The first segment starts at the plant's
 //! steady state on the target wave, so the wave starts on target and the
 //! drive, set for the nominal plant, does not hold it there. Each segment
-//! is stored as it ends (`<key>.txt` in the store, keyed by its deck):
-//! a stopped run resumes from there, and a longer run reuses a shorter one.
+//! is stored as it ends (`<key>.txt` in the store, keyed by its deck, its
+//! steps per cycle and its temperature: [`key`], #465): a stopped run
+//! resumes from there, and a longer run reuses a shorter one.
 //!
 //! **The cases** ([`CASES`]): #295's 0.06% trim offset (the rail's
 //! capacitance above the trim), and #18's drifts of half and one
@@ -42,6 +43,25 @@ pub const SEGMENT_CYCLE: u64 = 48 << 20;
 /// Largest steps per cycle (the trapezoid detunes the 9th harmonic's
 /// resonator by `(ωh)²/12`: 4 ppm here, against drifts of 143 ppm).
 pub const STEPS: usize = crate::bank_cosim::STEPS;
+
+/// The steps per cycle and the temperature (°C) of every segment stored
+/// before the store's key held them (#370 to #453; #465): at these two
+/// the key is the deck's alone, as it was, so those segments stay valid.
+pub const STORED: (usize, f64) = (8192, 25.0);
+
+/// The store key of a segment of case `name` with deck `text`, run at
+/// `steps` per cycle and `temp` °C: the deck holds neither, and both
+/// change the run (#426 review). At [`STORED`] it is the old key.
+pub fn key(name: &str, text: &str, steps: usize, temp: f64) -> String {
+    if (steps, temp) == STORED {
+        return wire::key("slow", name, text);
+    }
+    wire::key(
+        "slow",
+        name,
+        &format!("{text}* steps {steps} temp {temp}\n"),
+    )
+}
 
 /// One disturbance.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -189,6 +209,12 @@ pub fn strobe_time(t: &Timing, ph: usize, n: usize, j: usize) -> f64 {
 /// A segment's cycles and its end state (each state node's voltage).
 type Segment = (Vec<Cycle>, Vec<(String, f64)>);
 
+/// The file of the segment with deck `text` of case `c` in the store
+/// `dir`: [`key`] at [`STEPS`] and the plant's temperature.
+fn stored(p: &Plant, c: &Case, text: &str, dir: &Path) -> std::path::PathBuf {
+    dir.join(format!("{}.txt", key(c.name, text, STEPS, p.temp)))
+}
+
 /// One segment's cycles (absolute cycle `first` on) and end state: run, or
 /// read from the store `dir`.
 fn segment(
@@ -199,7 +225,7 @@ fn segment(
     dir: &Path,
 ) -> Result<Segment, String> {
     let text = segment_deck(p, c, j, state);
-    let path = dir.join(format!("{}.txt", wire::key("slow", c.name, &text)));
+    let path = stored(p, c, &text, dir);
     let names = states(p.design, p.ph);
     if let Some(hit) = std::fs::read_to_string(&path)
         .ok()
@@ -493,6 +519,53 @@ mod tests {
         assert_eq!(got[0].v.len(), ORDER + 1);
         assert_eq!(end[0], ("bk3".to_string(), 0.5));
         assert!(parse("c 1\n", &names).is_none());
+    }
+
+    #[test]
+    fn the_store_key_holds_the_steps_and_the_temperature() {
+        let at = |steps, temp| key("drift -286 ppm", "deck\n", steps, temp);
+        // two runs that differ only in the steps or only in the temperature,
+        // from the stored pair and from any other
+        assert_ne!(at(8192, 25.0), at(4096, 25.0));
+        assert_ne!(at(8192, 25.0), at(8192, 85.0));
+        assert_ne!(at(4096, 85.0), at(2048, 85.0));
+        assert_ne!(at(4096, 85.0), at(4096, 0.0));
+        // the deck and the case still count
+        assert_ne!(at(4096, 85.0), key("drift -286 ppm", "deck2\n", 4096, 85.0));
+        assert_ne!(at(4096, 85.0), key("drift -143 ppm", "deck\n", 4096, 85.0));
+        // the stored segments (8192 steps, 25 °C) keep the old key
+        assert_eq!(STORED, (8192, 25.0));
+        assert_eq!(
+            at(8192, 25.0),
+            wire::key("slow", "drift -286 ppm", "deck\n")
+        );
+        assert!(at(4096, 85.0).contains("-slow-drift_-286_ppm-"));
+        // a segment's file: its plant's temperature and STEPS
+        let (d, t) = (design(), timing(&px::PICKS[0]));
+        let tools = Tools {
+            ngspice: "ngspice".into(),
+            lib_dir: "".into(),
+            osdi: "".into(),
+            models: "".into(),
+        };
+        let p = Plant {
+            tools: &tools,
+            temp: 85.0,
+            design: &d,
+            timing: &t,
+            ph: 3,
+            tau: 1e-11,
+        };
+        let dir = Path::new("store");
+        let got = stored(&p, &CASES[2], "deck\n", dir);
+        let want = key(CASES[2].name, "deck\n", STEPS, 85.0);
+        assert_eq!(got, dir.join(format!("{want}.txt")));
+        let cold = Plant { temp: 25.0, ..p };
+        let old = wire::key("slow", CASES[2].name, "deck\n");
+        assert_eq!(
+            stored(&cold, &CASES[2], "deck\n", dir),
+            dir.join(format!("{old}.txt"))
+        );
     }
 
     #[test]

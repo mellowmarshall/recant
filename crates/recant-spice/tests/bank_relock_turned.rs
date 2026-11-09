@@ -196,6 +196,23 @@ fn drive(runs: &[Run]) -> (Vec<String>, Vec<usize>) {
             100.0 * band,
             worst.join(", ")
         );
+        // #465: per 512 cycles, the cycles within the joint budget and the
+        // 9th's largest amplitude error
+        let trace: Vec<String> = cy
+            .chunks(512)
+            .zip(jt.chunks(512))
+            .map(|(y, j)| {
+                let a9 = y
+                    .iter()
+                    .map(|y| bc::errors(d, &y.v)[4].1.abs())
+                    .fold(0.0, f64::max);
+                format!("{} ({:.1} %)", j.iter().filter(|x| **x).count(), 100.0 * a9)
+            })
+            .collect();
+        eprintln!(
+            "    per 512 cycles, within the joint budget (the 9th's largest amplitude error): {}",
+            trace.join(", ")
+        );
         if cy.len() != *n || cy.iter().any(|y| !y.band.is_finite()) {
             fails.push(format!("{}: {} cycles", c.name, cy.len()));
         }
@@ -305,6 +322,51 @@ fn a_holding_step_per_harmonic_on_new_seeds() {
                 c.name
             ));
         }
+    }
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn the_holding_weights_on_the_other_cases() {
+    // #465, item 3: #453's holding weights (WEIGHTS) on the cases its runs
+    // left out: −286 ppm with the reading 25 % high, −143 ppm with it high
+    // and low; on seeds 9 to 11 (new: no run of them was seen before), 6144
+    // cycles. Measured: 8 of 9 runs within the joint budget for all of the
+    // last 1024 cycles; −143 ppm read high on seed 9 within it for none of
+    // them. That run again with #426's hold and with no hold (the same run
+    // up to the hold), for the comparison
+    let pick: Vec<Run> = runs()
+        .into_iter()
+        .filter(|r| r.0.drift_ppm < -100.0 && !(r.0.drift_ppm < -200.0 && r.2 < 0.0))
+        .map(|(c, s, e, _, k, _)| {
+            let h = Schedule::Graded(SETTLE, WEIGHTS);
+            (c, s, e, 3 * CYCLES / 2, k + 3 * SEEDS, h)
+        })
+        .collect();
+    assert_eq!(pick.len(), 3 * SEEDS);
+    let (c, s, e, n, k, _) = pick[1];
+    assert_eq!((c.drift_ppm, e, k), (-143.0, READING_ERROR, 9));
+    let other = [
+        (c, s, e, n, k, Schedule::State(SETTLE)),
+        (c, s, e, n, k, Schedule::None),
+    ];
+    let (mut fails, within) = drive(&[pick.clone(), other.to_vec()].concat());
+    let out: Vec<String> = pick
+        .iter()
+        .zip(&within)
+        .filter(|x| *x.1 < 1024)
+        .map(|((c, _, e, _, k, _), n)| format!("{} ff {e:+} seed {k}: {n}", c.name))
+        .collect();
+    eprintln!(
+        "    the weights: {} of {} runs within the joint budget for all of the last 1024 cycles; out: {out:?}; the comparison, cycles within over the last 1024: #426's hold {}, no hold {}",
+        pick.len() - out.len(),
+        pick.len(),
+        within[pick.len()],
+        within[pick.len() + 1]
+    );
+    if out != ["drift -143 ppm ff +0.25 seed 9: 0"] {
+        fails.push(format!("the runs out of the joint budget: {out:?}"));
     }
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }

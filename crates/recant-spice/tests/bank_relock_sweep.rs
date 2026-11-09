@@ -18,12 +18,19 @@
 //! holdout is ngspice's seeds 6–8), `PLANT_TAU` a
 //! second plant (the bank trimmed for that stage time, s), and `WEIGHTS`
 //! keeps only the named weight sets (`;` between them).
+//!
+//! #465, item 3: `GRID=below` extends the grid one or two steps below the
+//! 5th, the 7th and the 9th (576 weight sets, about 160 s per seed set);
+//! `the_weights_bracketed_and_held_out` (27 s) asserts what it found:
+//! `WEIGHTS` is bracketed on the three seed sets that chose it, and leaves
+//! the joint budget in more runs, with longer exits, on a new seed set
+//! (`holdout465`) and on the second plant.
 use recant_spice::asap7;
 use recant_spice::bank::{C_REF, Design, Load, PICKS, QModel};
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_relock::{JOINT, Law, READING_ERROR, held, joint, joint_by};
 use recant_spice::bank_relock_model as model;
-use recant_spice::bank_settle::{Schedule, Settle, graded};
+use recant_spice::bank_settle::{SETTLE, Schedule, Settle, WEIGHTS, graded};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_run::{CASES, Case, locked};
 
@@ -48,8 +55,12 @@ fn cases() -> Vec<(Case, f64)> {
     ]
 }
 
-fn seed(tag: &str, k: usize) -> u64 {
-    let run = std::env::var("MODEL_SEEDS").unwrap_or_else(|_| "model426".into());
+/// The model seed set from `MODEL_SEEDS` (default `model426`).
+fn seed_set() -> String {
+    std::env::var("MODEL_SEEDS").unwrap_or_else(|_| "model426".into())
+}
+
+fn seed(run: &str, tag: &str, k: usize) -> u64 {
     format!("{run} {tag} {k}")
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
@@ -78,12 +89,39 @@ struct Sum {
 /// The 9th's shares tried (#453).
 const NINTH: [f64; 3] = [0.2, 0.25, 0.3];
 
-fn sweep(name: &str, laws: Vec<(String, Slow, Schedule)>, cycles: usize, seeds: usize) {
-    let cx = Ctx::new(&asap7::tools_dir(), BENCH.as_ref(), 0).unwrap();
+/// A law: label, loop, hold schedule.
+type Laws = Vec<(String, Slow, Schedule)>;
+
+fn sweep(name: &str, laws: Laws, cycles: usize, seeds: usize) {
     // `PLANT_TAU`: the bank trimmed for a rail of that stage time, s (the
     // unit tests' plant: 1e-11), in place of the stage's own
-    let other = std::env::var("PLANT_TAU").ok().map(|t| {
-        let tau: f64 = t.parse().expect("PLANT_TAU, s");
+    let plant = std::env::var("PLANT_TAU")
+        .ok()
+        .map(|t| t.parse().expect("PLANT_TAU, s"));
+    let sums = tally(&laws, cycles, seeds, &seed_set(), plant);
+    eprintln!("### {name}: {cycles} cycles, {seeds} seeds x 5 cases");
+    for ((n, _, _), x) in laws.iter().zip(sums) {
+        eprintln!(
+            "{n}: never {} first_max {} out_after {} ({} runs) | joint last1024 min {} runs_out {} longest {} | out by harmonic (bank order) {:?} | the 9th at {NINTH:?}: (runs out, min within) {:?}",
+            x.never,
+            x.first_max,
+            x.out_after,
+            x.runs_out_after,
+            x.joint_min,
+            x.joint_runs_out,
+            x.joint_longest,
+            x.by_harmonic,
+            x.ninth
+        );
+    }
+}
+
+/// The envelope model's runs of `laws` on the 5 cases × `seeds` seeds of
+/// the seed set `set`, on the stage's plant or (`plant`) the bank trimmed
+/// for that stage time, s.
+fn tally(laws: &Laws, cycles: usize, seeds: usize, set: &str, plant: Option<f64>) -> Vec<Sum> {
+    let cx = Ctx::new(&asap7::tools_dir(), BENCH.as_ref(), 0).unwrap();
+    let other = plant.map(|tau| {
         let data = Load { c: C_REF, tau };
         let none = Load { c: 0.0, tau };
         (Design::new(PICKS[0], (data, none), QModel::Equal), tau)
@@ -116,7 +154,13 @@ fn sweep(name: &str, laws: Vec<(String, Slow, Schedule)>, cycles: usize, seeds: 
                         break;
                     };
                     let (_, sl, sch) = &laws[*l];
-                    let cy = model::run(d, tau, c, (sl, &law(*e), sch), (cycles, seed(c.name, *k)));
+                    let cy = model::run(
+                        d,
+                        tau,
+                        c,
+                        (sl, &law(*e), sch),
+                        (cycles, seed(set, c.name, *k)),
+                    );
                     let ok: Vec<bool> = cy.iter().map(|y| locked(d, y, true)).collect();
                     let jt: Vec<bool> = cy.iter().map(|y| joint(d, y, JOINT)).collect();
                     let tail = &jt[cycles - 1024..];
@@ -169,21 +213,7 @@ fn sweep(name: &str, laws: Vec<(String, Slow, Schedule)>, cycles: usize, seeds: 
             }));
         }
     });
-    eprintln!("### {name}: {cycles} cycles, {seeds} seeds x 5 cases");
-    for ((n, _, _), x) in laws.iter().zip(out.into_inner().unwrap()) {
-        eprintln!(
-            "{n}: never {} first_max {} out_after {} ({} runs) | joint last1024 min {} runs_out {} longest {} | out by harmonic (bank order) {:?} | the 9th at {NINTH:?}: (runs out, min within) {:?}",
-            x.never,
-            x.first_max,
-            x.out_after,
-            x.runs_out_after,
-            x.joint_min,
-            x.joint_runs_out,
-            x.joint_longest,
-            x.by_harmonic,
-            x.ninth
-        );
-    }
+    out.into_inner().unwrap()
 }
 
 #[test]
@@ -343,14 +373,25 @@ fn sweep_weights() {
     )];
     let only = std::env::var("WEIGHTS").ok();
     // one grid: the 1st faster or not, the 3rd to the 9th as fast or
-    // slower (480 weight sets)
-    let grids: [[&[f64]; 5]; 1] = [[
-        &[1.0, 1.5, 2.0, 3.0],
-        &[0.375, 0.5, 0.625, 0.75, 1.0],
-        &[0.625, 0.75, 1.0],
-        &[0.75, 1.0],
-        &[0.5, 0.625, 0.75, 1.0],
-    ]];
+    // slower (480 weight sets); `GRID=below` (#465): the 5th, the 7th and
+    // the 9th one or two steps below #453's lower edge (576 weight sets)
+    let grids: [[&[f64]; 5]; 1] = if std::env::var("GRID").is_ok_and(|g| g == "below") {
+        [[
+            &[1.5, 2.0, 3.0],
+            &[0.5, 0.625, 0.75],
+            &[0.375, 0.5, 0.625, 0.75],
+            &[0.5, 0.625, 0.75, 1.0],
+            &[0.25, 0.375, 0.5, 0.625],
+        ]]
+    } else {
+        [[
+            &[1.0, 1.5, 2.0, 3.0],
+            &[0.375, 0.5, 0.625, 0.75, 1.0],
+            &[0.625, 0.75, 1.0],
+            &[0.75, 1.0],
+            &[0.5, 0.625, 0.75, 1.0],
+        ]]
+    };
     for g in grids {
         for &w1 in g[0] {
             for &w3 in g[1] {
@@ -377,4 +418,86 @@ fn sweep_weights() {
         }
     }
     sweep("M=32 weights", laws, 6144, 6);
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools (the bench store gives the design); a model sweep"]
+fn the_weights_bracketed_and_held_out() {
+    // #465, item 3 [model]: `WEIGHTS` against its 10 neighbours one step of
+    // `GRID=below` away (each weight alone up or down) and #426's hold, on
+    // the three seed sets that chose it, then on a held-out seed set
+    // (`holdout465`, never run before #465) and on the second plant (all
+    // four sets). The full grid (576 weight sets, `GRID=below`) gave the
+    // same pick on the three sets
+    let base = Slow {
+        m: 32,
+        step: 0.05,
+        p: 1.5,
+        ..SLOW
+    };
+    let mut laws: Laws = vec![
+        ("#426 hold".into(), base, Schedule::State(SETTLE)),
+        (
+            format!("w {WEIGHTS:?}"),
+            base,
+            Schedule::Graded(SETTLE, WEIGHTS),
+        ),
+    ];
+    let steps: [[f64; 2]; 5] = [
+        [1.5, 3.0],
+        [0.5, 0.75],
+        [0.5, 0.75],
+        [0.625, 1.0],
+        [0.375, 0.625],
+    ];
+    for (q, s) in steps.iter().enumerate() {
+        for &x in s {
+            let mut w = WEIGHTS;
+            w[q] = x;
+            laws.push((format!("w {w:?}"), base, Schedule::Graded(SETTLE, w)));
+        }
+    }
+    // per law over `sets`: runs out of the joint budget in the last 1024
+    // cycles, the fewest cycles within it, the longest run out
+    let total = |plant: Option<f64>, sets: &[&str]| -> Vec<(usize, usize, usize)> {
+        let all: Vec<Vec<Sum>> = sets
+            .iter()
+            .map(|s| tally(&laws, 6144, 6, s, plant))
+            .collect();
+        (0..laws.len())
+            .map(|l| {
+                all.iter().fold((0, usize::MAX, 0), |a, x| {
+                    let x = &x[l];
+                    (
+                        a.0 + x.joint_runs_out,
+                        a.1.min(x.joint_min),
+                        a.2.max(x.joint_longest),
+                    )
+                })
+            })
+            .collect()
+    };
+    let tuned = total(None, &["model453", "model426", "holdout3"]);
+    let held = total(None, &["holdout465"]);
+    let second = total(
+        Some(1e-11),
+        &["model453", "model426", "holdout3", "holdout465"],
+    );
+    eprintln!("| law | the 3 tuning sets (90 runs) | held out (30) | second plant (120) |");
+    eprintln!("|---|---|---|---|");
+    for (((n, _, _), t), (h, s)) in laws.iter().zip(&tuned).zip(held.iter().zip(&second)) {
+        let f = |x: &(usize, usize, usize)| {
+            format!("{} out, {} within, {} out in a row", x.0, x.1, x.2)
+        };
+        eprintln!("| {n} | {} | {} | {} |", f(t), f(h), f(s));
+    }
+    // the pick is bracketed: every neighbour leaves the budget in more runs
+    assert_eq!(tuned[1].0, 4, "{tuned:?}");
+    assert!(tuned[2..].iter().all(|x| x.0 > tuned[1].0), "{tuned:?}");
+    // held out and on the second plant the weights leave it in 6 of 30 and
+    // 23 of 120 runs (#426's hold: 20 and 64), with longer exits
+    assert_eq!((held[1].0, held[1].2), (6, 555), "{held:?}");
+    assert_eq!((second[1].0, second[1].2), (23, 712), "{second:?}");
+    assert_eq!((held[0].0, second[0].0), (20, 64));
+    assert!(held[0].2 < held[1].2 && second[0].2 < second[1].2);
 }

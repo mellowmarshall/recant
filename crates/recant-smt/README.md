@@ -3205,9 +3205,11 @@ Three changes make `backend-sim` and `backend-back-sim` prove it:
   same terms: `store(store(M, a, X), a, select(M, a))` is `M`, and
   `select(store(M, a, X), a)` is `X`, for every `M`, `a` and `X`, at the
   same address term. An exclusive or with the memory undone gives back
-  the word before (`(x ^ s) ^ s = x`). Both fold backward only: a forward
-  run keeps its terms as the R-MIR run builds them (with the fold
-  forward too, the kernel's `backend-sim` spent 73.9M in place of 97,427).
+  the word before (`(x ^ s) ^ s = x`). These two fold backward only: a forward
+  run keeps its terms as the R-MIR run builds them (with them forward
+  too, the kernel's `backend-sim` spent 73.9M in place of 97,427). The
+  same-definition join below applies in both directions; it is an exact
+  identity too.
   And an update with the same definition as an earlier word is that word
   (`Known::update_in`): the uncompute half computes each address again,
   and two names for one term made the paths that meet at a stop's start
@@ -3241,7 +3243,7 @@ is undecided at the attempt limit, and it is not refuted: each claim of
 run arrives at `main`'s start (112 words, the flags and the memory as one
 conjunction) is undecided at 300M, though its 236 parts alone spend
 56.7M in all. One `(push)` check per claim in one query was still
-running after 11 minutes. Left for #NEW (below).
+running after 11 minutes. Left for #456 (below).
 
 The suite, against main `3956e05` (two empty caches, one thread, rows by
 name): no row is gone, 2 rows are new (the kernel's two simulation
@@ -3274,6 +3276,6 @@ pool registers dropped (the pool register program). One is caught by a
 text pin only: the exit relation without the call's `ok`; where the
 callee stops, its outcome's flags are not read, so the claim is the same.
 
-**Left (#NEW):** the kernel's backward form decided (the arrival at
+**Left (#456):** the kernel's backward form decided (the arrival at
 `main`'s start: one check per part, or a lemma per word of the end
 state).

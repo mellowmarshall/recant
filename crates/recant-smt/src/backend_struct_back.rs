@@ -33,9 +33,10 @@
 //!   later instance is undone by its lemma and R-STEP (every register it
 //!   names live), from the machine at its start in the check's term
 //!   trace, so the backward run reaches the instance's end with that
-//!   machine: the stop's machine is the end's with the moved homes, but
-//!   the temporaries and the registers that are neither homes nor
-//!   temporaries (not compared here, the condition register among them).
+//!   machine: the stop's machine is the end's with every register
+//!   r1..r29 that differs from it recorded (the moved homes, and since
+//!   #449 the pool registers that a statement swapped a frame word into),
+//!   with r30 and r31 equal to the end's and the temporaries 0.
 //!
 //! Where the code does not meet this, it has no backward stops (`None`),
 //! and the backward form runs its words where its guard is false.

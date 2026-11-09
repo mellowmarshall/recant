@@ -86,7 +86,7 @@ fn each_core_stop_is_its_pisa_t_trap_both_ways() {
 /// backward run is `inv(prog)`), stops with the row's core stop. So each
 /// stop of park, parkz, wake, wakez, burn and the memory statements is
 /// the same on the three machines, both ways. Light: one Bend file of 12
-/// runs, about 10 s. Run it with `cargo test -p recant-backend --test
+/// runs, under 1 s. Run it with `cargo test -p recant-backend --test
 /// memory -- --ignored core_bend`.
 #[test]
 #[ignore = "needs Bend 2 (bun); run with --ignored"]

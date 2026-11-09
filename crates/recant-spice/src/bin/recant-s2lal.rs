@@ -1,4 +1,4 @@
-//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv` | `recant-s2lal --wires OUT.md VF_CACHE.tsv` | `recant-s2lal --pick-wires OUT.md VF_CACHE.tsv CACHE.tsv [SEL]` | `recant-s2lal --datapath OUT.md CACHE.tsv [report]` | `recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv` | `recant-s2lal --restart OUT.md CACHE.tsv [candidates|report]` | `recant-s2lal --restart-tsv OUT.tsv CACHE.tsv` | `recant-s2lal --cmos-caps OUT.tsv` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
+//! `recant-s2lal OUT.md [CACHE.tsv]` | `recant-s2lal --slice2 OUT.md [CACHE.tsv]` | `recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL]` | `recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv` | `recant-s2lal --wires OUT.md VF_CACHE.tsv` | `recant-s2lal --pick-wires OUT.md VF_CACHE.tsv CACHE.tsv [SEL]` | `recant-s2lal --datapath OUT.md CACHE.tsv [report]` | `recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv` | `recant-s2lal --front OUT.md CACHE.tsv [report|DECK LIMIT]` | `recant-s2lal --front-tsv OUT.tsv CACHE.tsv` | `recant-s2lal --restart OUT.md CACHE.tsv [candidates|report]` | `recant-s2lal --restart-tsv OUT.tsv CACHE.tsv` | `recant-s2lal --cmos-caps OUT.tsv` | `recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]`
 //!
 //! Runs the S2LAL slice-1 checks and the energy-vs-ramp sweep of issue #88
 //! (see `recant_spice::s2lal_sweep`), one ngspice run at a time, and writes
@@ -44,6 +44,15 @@
 //! summary (`recant_spice::lal2_datapath_tsv`, the input of the stage-2
 //! energy parameters of issue #23) from the cache alone, simulating
 //! nothing; it fails if a planned run is not in the cache.
+//! `--front` runs at most LIMIT new runs of the issue #419 deck DECK
+//! (`recant_spice::lal2_front_report::Deck::name`: `1a-p1`, `1b`,
+//! `dec5_31`, …; a batch, resumable from CACHE.tsv) and counts that deck's
+//! points; with `report` (or no DECK) it writes the report of every #419
+//! run in the cache, simulating nothing; it fails if a point in scope
+//! (`Deck::in_scope`) is missing (a point that is not functional is
+//! reported as such). `--front-tsv`
+//! writes their measured rows (`recant_spice::lal2_front_tsv`) from the
+//! cache alone.
 //! `--restart` runs the 2LAL domain stop and restart of issue #301
 //! (`recant_spice::lal2_restart_report`): the candidate sequences at TT
 //! 25 °C (`candidates`: only these), then the chosen one and the
@@ -78,13 +87,13 @@ use recant_spice::vdd_flavor_candidates::{self, Selection};
 use recant_spice::vdd_flavor_wire_report::FullProbe;
 use recant_spice::wire::Rc;
 use recant_spice::{
-    cmos_cap, lal2_clampgen_report, lal2_datapath_tsv, lal2_prefix_report, lal2_report,
-    lal2_restart_report, lal2_restart_tsv, lal2_rf_report, lal2_ring_report, lal2_sweep,
-    lal2_wire_report, lal2_wire_run, vdd_flavor_pick, vdd_flavor_report, vdd_flavor_wire_report,
-    wire_nets, wire_preset,
+    cmos_cap, lal2_clampgen_report, lal2_datapath_tsv, lal2_front_md, lal2_front_report,
+    lal2_front_tsv, lal2_prefix_report, lal2_report, lal2_restart_report, lal2_restart_tsv,
+    lal2_rf_report, lal2_ring_report, lal2_sweep, lal2_wire_report, lal2_wire_run, vdd_flavor_pick,
+    vdd_flavor_report, vdd_flavor_wire_report, wire_nets, wire_preset,
 };
 
-const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv | recant-s2lal --wires OUT.md VF_CACHE.tsv | recant-s2lal --pick-wires OUT.md VF_CACHE.tsv CACHE.tsv [SEL] | recant-s2lal --datapath OUT.md CACHE.tsv [report] | recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv | recant-s2lal --restart OUT.md CACHE.tsv [candidates|report] | recant-s2lal --restart-tsv OUT.tsv CACHE.tsv | recant-s2lal --cmos-caps OUT.tsv | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
+const USAGE: &str = "usage: recant-s2lal OUT.md [CACHE.tsv] | recant-s2lal --slice2 OUT.md [CACHE.tsv] | recant-s2lal --vdd-flavor OUT.md CACHE.tsv [SEL] | recant-s2lal --ring OUT.md VF_CACHE.tsv CACHE.tsv | recant-s2lal --wires OUT.md VF_CACHE.tsv | recant-s2lal --pick-wires OUT.md VF_CACHE.tsv CACHE.tsv [SEL] | recant-s2lal --datapath OUT.md CACHE.tsv [report] | recant-s2lal --datapath-tsv OUT.tsv CACHE.tsv | recant-s2lal --front OUT.md CACHE.tsv [report|DECK LIMIT] | recant-s2lal --front-tsv OUT.tsv CACHE.tsv | recant-s2lal --restart OUT.md CACHE.tsv [candidates|report] | recant-s2lal --restart-tsv OUT.tsv CACHE.tsv | recant-s2lal --cmos-caps OUT.tsv | recant-s2lal --point CELL FLAVOR VDD RAMP [buffer|own] [sine|N=<n>|meter|null|2lal]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -103,6 +112,10 @@ fn main() -> ExitCode {
             datapath(&args[1], &args[2], args.get(3))
         }
         Some("--datapath-tsv") if args.len() == 3 => datapath_tsv(&args[1], &args[2]),
+        Some("--front") if (3..=5).contains(&args.len()) => {
+            front(&args[1], &args[2], args.get(3), args.get(4))
+        }
+        Some("--front-tsv") if args.len() == 3 => front_tsv(&args[1], &args[2]),
         Some("--restart-tsv") if args.len() == 3 => restart_tsv(&args[1], &args[2]),
         Some("--restart") if (3..=4).contains(&args.len()) => {
             restart(&args[1], &args[2], args.get(3))
@@ -299,6 +312,89 @@ fn datapath(path: &str, cache: &str, sel: Option<&String>) -> Result<bool, Strin
     let missing =
         lal2_prefix_report::planned() - runs.len() + lal2_rf_report::planned() - rows.len();
     Ok(missing + lal2_prefix_report::failures(&runs) + lal2_rf_report::failures(&rows) == 0)
+}
+
+/// The #419 runs in the cache, after running at most `limit` new runs of
+/// the deck named `sel` (none, or `report`: the cache only).
+fn front_runs(
+    cache: &str,
+    sel: Option<&String>,
+    limit: Option<&String>,
+) -> Result<Vec<lal2_front_report::DeckRun>, String> {
+    let mut c = Cache::open(Some(PathBuf::from(cache)))?;
+    let log = |line: &str| eprintln!("{line}");
+    let decks = lal2_front_report::decks();
+    if let Some(name) = sel.filter(|s| *s != "report") {
+        let d = decks.iter().find(|d| d.name() == *name);
+        let d = d.ok_or(format!("--front: no deck {name}"))?;
+        let n = limit.map_or(Ok(usize::MAX), |l| {
+            l.parse().map_err(|_| format!("--front: limit {l}"))
+        })?;
+        let done = lal2_front_report::run(&asap7::tools_dir(), &mut c, *d, n, &log)?;
+        if limit.is_some() {
+            // a batch: its own deck's points only, no report
+            return Ok(done);
+        }
+    }
+    c.freeze();
+    let mut out = Vec::new();
+    for d in decks {
+        out.extend(lal2_front_report::run(
+            &asap7::tools_dir(),
+            &mut c,
+            d,
+            0,
+            &log,
+        )?);
+    }
+    Ok(out)
+}
+
+fn front(
+    path: &str,
+    cache: &str,
+    sel: Option<&String>,
+    limit: Option<&String>,
+) -> Result<bool, String> {
+    let runs = front_runs(cache, sel, limit)?;
+    if limit.is_some() {
+        let f = runs
+            .iter()
+            .filter(|d| d.runs.iter().any(|r| !r.1.o.functional()))
+            .count();
+        eprintln!(
+            "batch: {} points of the deck in the cache, {f} failing a check",
+            runs.len()
+        );
+        return Ok(f == 0);
+    }
+    std::fs::write(path, lal2_front_md::render(&runs)?).map_err(|e| format!("{path}: {e}"))?;
+    // the points in scope must all be in the cache; a point failing a
+    // check is a finding the report marks, not a failed command
+    let planned: usize = lal2_front_report::decks()
+        .iter()
+        .map(|d| d.planned().len())
+        .sum();
+    let have = runs.iter().filter(|d| d.deck.in_scope(&d.at)).count();
+    let failed = runs
+        .iter()
+        .filter(|d| d.runs.iter().any(|r| !r.1.o.functional()))
+        .count();
+    eprintln!(
+        "{have} of {planned} points in scope in the cache ({} in all), {failed} not functional",
+        runs.len()
+    );
+    Ok(have == planned)
+}
+
+fn front_tsv(path: &str, cache: &str) -> Result<bool, String> {
+    let runs = front_runs(cache, None, None)?;
+    let name = std::path::Path::new(cache)
+        .file_name()
+        .map_or(cache.into(), |n| n.to_string_lossy());
+    std::fs::write(path, lal2_front_tsv::table(&runs, &name))
+        .map_err(|e| format!("{path}: {e}"))?;
+    Ok(true)
 }
 
 fn restart(path: &str, cache: &str, sel: Option<&String>) -> Result<bool, String> {

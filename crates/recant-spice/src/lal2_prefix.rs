@@ -421,6 +421,7 @@ mod tests {
                 Op::Buf => 2 * 4,
                 Op::And => 9 + 10,
                 Op::Xor | Op::Mux => 2 * 22,
+                Op::Select(_) => unreachable!(),
             })
             .sum();
         assert_eq!(

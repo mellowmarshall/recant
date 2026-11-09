@@ -93,6 +93,12 @@ pub const BANK_ETA_TSV: &str = include_str!("../data/bank_eta.tsv");
 /// switches' part [I]).
 pub const RESTART_TSV: &str = include_str!("../data/lal2_restart.tsv");
 
+/// The #419 decks of the front end: the register file's ports, thread
+/// select and shared bit line, the index decoder and ID's comparators
+/// (the row select in the arm a design choice [I]). No stage-2 set reads
+/// it yet: wiring it into the core model is a follow-up.
+pub const FRONT_TSV: &str = include_str!("../data/lal2_front.tsv");
+
 /// A low–high range.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Range {

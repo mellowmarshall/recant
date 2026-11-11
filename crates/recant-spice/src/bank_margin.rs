@@ -107,6 +107,7 @@ pub const BOTH: [(usize, f64); 2] = [(7, 11.0), (9, 36.0)];
 pub const RAMPS: [f64; 2] = [10e-9, 100e-9];
 
 /// One resonator's error.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Error {
     /// None: the plain bank.
@@ -117,6 +118,8 @@ pub enum Error {
     Amp(usize, f64),
     /// The plain bank plus even harmonics.
     Even(Even),
+    /// The plain bank plus each phase's own even harmonics (`φ0..φ7`, issue #478).
+    Evens([Even; crate::clocks::TICKS]),
     /// Several harmonics' phases at once, degrees ([`BOTH`]).
     Phases(&'static [(usize, f64)]),
     /// Every harmonic of [`DERIVED`] at once (issue #383, item 4): its
@@ -154,6 +157,7 @@ impl Error {
     pub fn shape(self) -> Shape {
         match self {
             Error::Even(e) => Shape::Even(self.bank(), e),
+            Error::Evens(es) => Shape::Evens(self.bank(), es),
             _ => Shape::Harmonic(self.bank()),
         }
     }
@@ -165,7 +169,7 @@ impl Error {
             Error::None => b,
             Error::Phase(k, e) => b.with_phase(k, e),
             Error::Amp(k, e) => b.with_amplitude(k, e),
-            Error::Even(_) => b,
+            Error::Even(_) | Error::Evens(_) => b,
             Error::Phases(p) => p.iter().fold(b, |b, &(k, e)| b.with_phase(k, e)),
             Error::Joint {
                 phase,
@@ -380,6 +384,10 @@ mod tests {
         assert_eq!(all.len(), 1 + HARMONICS.len() * (10 + 7) + 11 + 1);
         assert!(
             matches!(Error::Even(EVEN).shape(), Shape::Even(b, e) if b.is_ideal() && e == EVEN)
+        );
+        let es = [EVEN; crate::clocks::TICKS];
+        assert!(
+            matches!(Error::Evens(es).shape(), Shape::Evens(b, got) if b.is_ideal() && got == es)
         );
         let both = Error::Phases(&BOTH).bank();
         assert_eq!((both.phase_deg[3], both.phase_deg[4]), (11.0, 36.0));

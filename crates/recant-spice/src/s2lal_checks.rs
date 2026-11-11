@@ -65,7 +65,7 @@ pub fn rails(tab: &Table, t: &Timing, cycles: usize) -> Result<(), String> {
             }
             // a phase error or an even harmonic moves the ramp midpoints
             if matches!(t.shape, Shape::Harmonic(b) if b.has_phase_error())
-                || matches!(t.shape, Shape::Even(..))
+                || matches!(t.shape, Shape::Even(..) | Shape::Evens(..))
             {
                 continue;
             }

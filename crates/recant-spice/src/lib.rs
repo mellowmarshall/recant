@@ -93,6 +93,8 @@ pub mod bank_slow_cost;
 pub mod bank_slow_run;
 pub mod bank_spice;
 pub mod bank_trace;
+pub mod bank_trap_cap;
+pub mod bank_trap_cap_run;
 pub mod bank_trap_rails;
 pub mod bank_trap_run;
 pub mod bank_trap_trim;

@@ -63,6 +63,7 @@ pub const SETTLE_SPAN: f64 = 150e-12;
 pub const SETTLE_STEP: f64 = 2e-12;
 
 /// The clock waveform.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shape {
     /// Linear ramps and flat tops (the paper's quasi-trapezoidal clock).
@@ -75,6 +76,9 @@ pub enum Shape {
     /// The bank's wave plus even harmonics a real load adds
     /// ([`crate::harmonic::Even`]; issue #370).
     Even(Bank, Even),
+    /// The bank's wave plus each phase's own even harmonics (`φ̂_0 .. φ̂_7`,
+    /// each in its own rail's reference; issue #478).
+    Evens(Bank, [Even; TICKS]),
 }
 
 impl Shape {
@@ -84,7 +88,9 @@ impl Shape {
         match self {
             Shape::Trapezoid => None,
             Shape::FlatTopSine => Some(SINE_SAMPLES_PER_TICK),
-            Shape::Harmonic(_) | Shape::Even(..) => Some(HARMONIC_SAMPLES_PER_TICK),
+            Shape::Harmonic(_) | Shape::Even(..) | Shape::Evens(..) => {
+                Some(HARMONIC_SAMPLES_PER_TICK)
+            }
         }
     }
 
@@ -98,6 +104,7 @@ impl Shape {
             Shape::Harmonic(b) if b.is_lanczos() => format!("N={} Lanczos", b.n),
             Shape::Harmonic(b) => format!("N={} err", b.n),
             Shape::Even(b, _) => format!("N={} even", b.n),
+            Shape::Evens(b, _) => format!("N={} evens", b.n),
         }
     }
 }
@@ -156,10 +163,14 @@ impl Timing {
         i as f64 * self.tick() + (self.ramp + 4.0 * self.tick()) / 2.0
     }
 
-    /// `φ̂_0` at time `t` (periodic), volts.
-    pub fn phase0(&self, t: f64) -> f64 {
+    fn phase_at(&self, p: usize, t: f64) -> f64 {
         let c = self.cycle();
-        let tau = t.rem_euclid(c);
+        let shifted = if p == 0 {
+            t
+        } else {
+            t - p as f64 * self.tick()
+        };
+        let tau = shifted.rem_euclid(c);
         match self.shape {
             Shape::Trapezoid => {
                 let half = 4.0 * self.tick();
@@ -186,12 +197,21 @@ impl Timing {
                 let theta = 2.0 * PI * (tau - self.peak(0)) / c;
                 (b.value(self.ramp / c, theta) + e.value(theta)) * self.vdd
             }
+            Shape::Evens(b, es) => {
+                let theta = 2.0 * PI * (tau - self.peak(0)) / c;
+                (b.value(self.ramp / c, theta) + es[p].value(theta)) * self.vdd
+            }
         }
+    }
+
+    /// `φ̂_0` at time `t` (periodic), volts.
+    pub fn phase0(&self, t: f64) -> f64 {
+        self.phase_at(0, t)
     }
 
     /// `φ̂_i` at time `t`, volts.
     pub fn hat_at(&self, i: usize, t: f64) -> f64 {
-        self.phase0(t - (i % TICKS) as f64 * self.tick())
+        self.phase_at(i % TICKS, t)
     }
 
     /// One data pulse (cycle 0) on the active-high rail of an input to a cell
@@ -418,5 +438,34 @@ mod tests {
             settle_source(&[0.0, 2e-12])
                 .starts_with("Vknots kn 0 PWL(0.000000e0 0.000000000e0 2.000000e-12 ")
         );
+    }
+
+    #[test]
+    fn per_phase_evens_give_each_rail_its_own_vector_in_its_own_reference() {
+        let b = Bank::ideal(9);
+        let es: [Even; TICKS] = std::array::from_fn(|p| Even {
+            amp: [0.001 * (p + 1) as f64, 0.0005, 0.0],
+            phase: [0.2 * p as f64, -0.3, 0.0],
+        });
+        let multi = Timing::new(0.7, 10e-9).with_shape(Shape::Evens(b, es));
+        assert_eq!(
+            multi.shape.samples_per_tick(),
+            Some(HARMONIC_SAMPLES_PER_TICK)
+        );
+        assert_eq!(multi.shape.label(), "N=9 evens");
+        for (p, &ep) in es.iter().enumerate() {
+            let single = Timing::new(0.7, 10e-9).with_shape(Shape::Even(b, ep));
+            for k in 0..32 {
+                let x = k as f64 * multi.cycle() / 32.0;
+                assert!(
+                    close(multi.hat_at(p, x), single.hat_at(p, x)),
+                    "ph {p} k {k}"
+                );
+            }
+        }
+        assert!(!close(
+            multi.hat_at(0, multi.peak(0)),
+            multi.hat_at(5, multi.peak(5))
+        ));
     }
 }

@@ -48,10 +48,29 @@
 //! to +0.54 %, k = 2, 4, 6 within −1.67 to +3.50 %, trap loss −0.55 to
 //! −0.41 %]). φ2 remains costlier, giving G ×0.85–0.91 (Each) and ×0.84–0.87
 //! (Shared) across ±50 % [I].
+//!
+//! **#478: per-phase even vectors on the bench and 8-phase block**
+//! (`tests/bank_trap_evens.rs`: all 72 stored trap-deck runs across `0 ppm` and
+//! `−286 ppm` read `±25 %`, steady means and worst `k = 2` cycles, envelope and
+//! per-seed `0..3`). Driving `#269`'s cell bench with each phase's own rail
+//! (`Error::Evens(rot_evens(&es, a))`, [`rot_evens`]) keeps every phase at
+//! `+0.20× .. +0.27×` of `2°` (`10` and `1 MHz`), and weighting clamped rises
+//! by each rail's delivered clock energy ([`delivered_share`]) gives `G`
+//! `×0.905–0.942` (`Each`) / `×0.893–0.913` (`Shared`) with no drift and
+//! `×0.895–0.945` / `×0.883–0.916` trimmed `±25 %` `[I]`. Driving `#370`'s
+//! actual 8-phase `px::chain` block directly on [`crate::clocks::Shape::Evens`]
+//! (24 SPICE runs, no `[I]`) passes [`crate::s2lal::Outcome::functional`] on
+//! every run and changes `kept / D` by `−0.008` to `+0.004` percentage points,
+//! lifting `#142`'s `G` to `×0.943–0.963` (`Each`) / `×0.934–0.940` (`Shared`)
+//! with no drift and `×0.942–0.963` / `×0.933–0.940` at `−286 ppm` trimmed
+//! `±25 %`.
 
 use crate::bank::Cx;
+use crate::bank_cosim_jobs::Block;
 use crate::bank_even::EVENS;
 use crate::bank_trap_run::TrapCycle;
+use crate::clocks::TICKS;
+use crate::harmonic::Even;
 
 /// #426's even budget [I], fraction of the 3rd's 2° cost on #269's bench:
 /// what the joint budget's 0.66× ([`crate::bank_relock::JOINT`]) leaves.
@@ -129,9 +148,52 @@ pub fn own_share(rises: &[f64]) -> f64 {
     rises.iter().map(|r| r.max(0.0)).sum::<f64>() / rises.len() as f64
 }
 
+/// Rotate the 8-rail even vectors `es` (`φ0..φ7`) so a cell activated on
+/// [`crate::s2lal::ACT`] sees phase `a`'s rail (`φ_a`) on its activation
+/// clock and `φ_{a−1}`, `φ_{a+1}` on its neighbouring clocks (issue #478).
+pub fn rot_evens(es: &[Even; TICKS], a: usize) -> [Even; TICKS] {
+    std::array::from_fn(|q| es[(q + a + TICKS - crate::s2lal::ACT) % TICKS])
+}
+
+/// Weighted per-phase bench rise `Σ_a (delivered[a] / D) rises[a]` across
+/// the 8 phases: `(net, clamped_nonneg)` where `clamped_nonneg` replaces
+/// negative per-phase rises with `0` (issue #478).
+pub fn delivered_share(rises: &[f64], delivered: &[f64]) -> (f64, f64) {
+    let total: f64 = delivered.iter().sum();
+    if total <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let net = rises.iter().zip(delivered).map(|(r, d)| r * d).sum::<f64>() / total;
+    let clamped = rises
+        .iter()
+        .zip(delivered)
+        .map(|(r, d)| r.max(0.0) * d)
+        .sum::<f64>()
+        / total;
+    (net, clamped)
+}
+
 /// Whether `rise` is within [`EVEN_BUDGET`] of the 3rd's 2° cost `two`.
 pub fn within(rise: f64, two: f64) -> bool {
     rise <= EVEN_BUDGET * two
+}
+
+/// Delivered and kept (`delivered − recovered`) energy per cycle summed over all 8 rails of `b`, J.
+pub fn block_energy(b: &Block) -> (f64, f64) {
+    b.rails.iter().fold((0.0, 0.0), |a, r| {
+        let n = r.len() as f64;
+        let del = r.iter().map(|x| x.delivered).sum::<f64>() / n;
+        let rec = r.iter().map(|x| x.recovered).sum::<f64>() / n;
+        (a.0 + del, a.1 + del - rec)
+    })
+}
+
+/// Mean delivered energy per cycle on each rail `0..8` of `b`, J.
+pub fn rail_delivered(b: &Block) -> [f64; TICKS] {
+    std::array::from_fn(|p| {
+        let r = &b.rails[p];
+        r.iter().map(|x| x.delivered).sum::<f64>() / r.len() as f64
+    })
 }
 
 #[cfg(test)]
@@ -197,5 +259,32 @@ mod tests {
         assert!(!within(0.341, 1.0));
         assert!(within(-0.5, 1.0));
         assert!(within(0.68, 2.0) && !within(0.69, 2.0));
+    }
+
+    #[test]
+    fn rotating_evens_places_each_stage_between_its_own_neighbour_rails() {
+        let es: [Even; TICKS] = std::array::from_fn(|p| Even {
+            amp: [p as f64 + 1.0, 0.0, 0.0],
+            phase: [0.0; 3],
+        });
+        assert_eq!(rot_evens(&es, crate::s2lal::ACT), es);
+        let r2 = rot_evens(&es, 2);
+        // cell on ACT = 1 sees φ1 on clock 0, φ2 on clock 1, φ3 on clock 2
+        assert_eq!(r2[0], es[1]);
+        assert_eq!(r2[1], es[2]);
+        assert_eq!(r2[2], es[3]);
+        let r0 = rot_evens(&es, 0);
+        assert_eq!((r0[0], r0[1], r0[2]), (es[7], es[0], es[1]));
+    }
+
+    #[test]
+    fn delivered_share_weights_each_phase_by_its_delivered_clock_energy() {
+        let r = [-0.10, 0.20, 0.30, -0.05, 0.0, 0.0, 0.0, 0.0];
+        let d = [1.0, 2.0, 3.0, 4.0, 0.0, 0.0, 0.0, 0.0];
+        let (net, cl) = delivered_share(&r, &d);
+        // net = (-0.1 + 0.4 + 0.9 - 0.2) / 10 = 0.10; clamped = (0.4 + 0.9) / 10 = 0.13
+        assert!((net - 0.10).abs() < 1e-15, "{net}");
+        assert!((cl - 0.13).abs() < 1e-15, "{cl}");
+        assert_eq!(delivered_share(&r, &[0.0; 8]), (0.0, 0.0));
     }
 }

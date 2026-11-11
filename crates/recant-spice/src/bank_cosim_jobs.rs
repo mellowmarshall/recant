@@ -264,6 +264,35 @@ impl Ctx {
             })
             .collect()
     }
+    /// Pattern `p` measured across custom `timings` (e.g. [`crate::clocks::Shape::Evens`]),
+    /// through the run store `dir`.
+    pub fn blocks_at(
+        &self,
+        dir: &Path,
+        p: Pattern,
+        timings: &[Timing],
+    ) -> Result<Vec<Block>, String> {
+        let (b, w) = (&self.bench, &self.wiring);
+        let jobs = timings
+            .iter()
+            .map(|t| block_job(b, t, w, (p, self.balanced)))
+            .collect();
+        timings
+            .iter()
+            .zip(through(dir, jobs)?)
+            .map(|(t, (outcome, tab))| {
+                let rails = (0..TICKS)
+                    .map(|ph| bc::block_cycles(&tab, t, ph, BLOCK_WAVES + 1))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Block {
+                    pattern: p,
+                    outcome,
+                    cycles: rails[bc::PHASE].clone(),
+                    rails,
+                })
+            })
+            .collect()
+    }
 }
 
 /// The block run of pattern `p` in `blocks`.

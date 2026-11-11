@@ -176,7 +176,9 @@ pub fn tmax(t: &Timing) -> f64 {
     match t.shape {
         Shape::Trapezoid => t.ramp / STEPS_PER_RAMP,
         Shape::FlatTopSine => (t.tick() / STEPS_PER_RAMP).min(SINE_TMAX),
-        Shape::Harmonic(_) | Shape::Even(..) => t.tick() / HARMONIC_STEPS_PER_TICK,
+        Shape::Harmonic(_) | Shape::Even(..) | Shape::Evens(..) => {
+            t.tick() / HARMONIC_STEPS_PER_TICK
+        }
     }
 }
 

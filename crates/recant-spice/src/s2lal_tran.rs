@@ -111,20 +111,33 @@ pub fn steered(
     steer: (&str, &str),
     vectors: &[String],
 ) -> Result<(Table, String), String> {
-    match steered_once(tools, r, r.tmax, body, steer, vectors) {
+    steered_threads(tools, r, NGSPICE_THREADS, body, steer, vectors)
+}
+
+/// [`steered`] with an explicit OpenMP thread count `threads` (e.g. `1` for
+/// small device-only decks where many runs execute concurrently).
+pub fn steered_threads(
+    tools: &Tools,
+    r: &Run,
+    threads: usize,
+    body: &str,
+    steer: (&str, &str),
+    vectors: &[String],
+) -> Result<(Table, String), String> {
+    match steered_once(tools, r, (threads, r.tmax), body, steer, vectors) {
         Err(e) if e.contains("Timestep too small") => {
-            steered_once(tools, r, 0.5 * r.tmax, body, steer, vectors)
+            steered_once(tools, r, (threads, 0.5 * r.tmax), body, steer, vectors)
                 .map_err(|e2| format!("{e2}\n(after a first failure: {e})"))
         }
         out => out,
     }
 }
 
-/// One run of [`steered`] with largest step `tmax`.
+/// One run of [`steered_threads`] with `(threads, tmax)`.
 fn steered_once(
     tools: &Tools,
     r: &Run,
-    tmax: f64,
+    (threads, tmax): (usize, f64),
     body: &str,
     steer: (&str, &str),
     vectors: &[String],
@@ -135,7 +148,7 @@ fn steered_once(
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    let deck = deck(tools, r, tmax, body, steer, &path, vectors);
+    let deck = deck_threads(tools, r, (threads, tmax), body, steer, &path, vectors);
     let out = ngspice::run(&tools.ngspice, &tools.lib_dir, &deck).map_err(|e| e.to_string());
     let text = std::fs::read_to_string(&path);
     let _ = std::fs::remove_file(&path);
@@ -153,10 +166,31 @@ fn steered_once(
 /// The deck of one run of [`steered`] with largest step `tmax`, writing
 /// `vectors` to `wave`: the run settings ([`NGSPICE_THREADS`], the vectors
 /// kept) in its `.control` lines before `tran`.
+#[cfg(test)]
 fn deck(
     tools: &Tools,
     r: &Run,
     tmax: f64,
+    body: &str,
+    steer: (&str, &str),
+    wave: &std::path::Path,
+    vectors: &[String],
+) -> String {
+    deck_threads(
+        tools,
+        r,
+        (NGSPICE_THREADS, tmax),
+        body,
+        steer,
+        wave,
+        vectors,
+    )
+}
+
+fn deck_threads(
+    tools: &Tools,
+    r: &Run,
+    (threads, tmax): (usize, f64),
     body: &str,
     steer: (&str, &str),
     wave: &std::path::Path,
@@ -168,7 +202,7 @@ fn deck(
         devices::control(
             tools,
             &format!(
-                "set num_threads={NGSPICE_THREADS}\nreset\nset wr_singlescale\nset wr_vecnames\n\
+                "set num_threads={threads}\nreset\nset wr_singlescale\nset wr_vecnames\n\
 option numdgt=12\n{}{}tran {tmax:e} {:e} 0 {tmax:e}\n{}wrdata {} {}\n",
                 save(r, vectors),
                 steer.0,

@@ -87,6 +87,9 @@ pub struct Lifted {
     /// The pass count of each in-place loop under the entry contract, or
     /// why the lifter states none (`crate::trips`, #440).
     pub trips: Vec<crate::trips::Trip>,
+    /// A whole-run pass cap across the in-place loops under the entry
+    /// contract, when one holds (`crate::trips::Whole`, #470).
+    pub whole: Option<crate::trips::Whole>,
     /// The rule each instruction outside loops is emitted by
     /// (`crate::rules`), by LLVM value: what the structural lift check
     /// matches (recant-smt `lift_struct`).
@@ -372,6 +375,7 @@ fn build(
         .collect();
     let headers: Vec<_> = w.tops.iter().map(|t| t.header(&store)).collect();
     let trips = crate::trips::state(f, &headers);
+    let whole = crate::trips::whole(f, &trips);
     let vars: Vec<Name> = store.iter().copied().map(name_of).collect();
     let program = Program {
         vars,
@@ -410,6 +414,7 @@ fn build(
         headers,
         unrolled,
         trips,
+        whole,
         rules: w.rules.clone(),
         values: w
             .var_of

@@ -58,6 +58,7 @@ use crate::relation::Header;
 mod bits;
 mod odd;
 mod rem;
+mod whole;
 
 /// The most passes the rule runs a counter for.
 pub const MAX_PASSES: u64 = 1 << 16;
@@ -150,6 +151,47 @@ pub struct Sum {
     pub at: String,
     /// The bound of the sum: `a + b < 2^s`.
     pub s: u32,
+}
+
+/// A whole-run pass cap across a set of in-place loops (`trips/whole.rs`,
+/// #470), under the entry contract: on one run of the function, the sum of
+/// passes across these loops is at most `n`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Whole {
+    /// At most this many passes in all across `blocks` on one run.
+    pub n: u64,
+    /// The LLVM loop blocks in the cap, in `trips`'s order.
+    pub blocks: Vec<String>,
+    /// Their lifter counters ([`Trip::counter`]), in the same order.
+    pub counters: Vec<usize>,
+    /// The bit-length step facts the cap rests on, in proof order.
+    pub steps: Vec<Step>,
+}
+
+/// A fact of two words and the passes so far (`trips/whole.rs`, #470):
+/// at the entry of block `at` (after its phis), `a` and `b` are not 0,
+/// and `passes + len(a) + len(b) <= c`, proved across `unroll`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// The first word (`!= 0`).
+    pub a: String,
+    /// The second word (`!= 0`).
+    pub b: String,
+    /// The block where the fact holds.
+    pub at: String,
+    /// The bit-width of `a` and `b`.
+    pub width: u32,
+    /// The bound `passes + len(a) + len(b) <= c`.
+    pub c: u32,
+    /// The loop unrolled in this step's lemma, and its unroll count.
+    pub unroll: (String, usize),
+    /// Whether this step assumes the step before it in [`Whole::steps`].
+    pub from_prev: bool,
+}
+
+/// The whole-run pass cap of `f` over `trips`, if one holds (#470).
+pub(crate) fn whole(f: &Function, trips: &[Trip]) -> Option<Whole> {
+    whole::state(f, trips)
 }
 
 /// The statement of each in-place loop of `f` among `headers` (the marks

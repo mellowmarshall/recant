@@ -208,6 +208,7 @@ pub mod blame;
 pub mod bound;
 mod chains;
 pub mod graph;
+mod joint;
 pub mod plan;
 pub mod recur;
 
@@ -216,6 +217,7 @@ use crate::invert::Oriented;
 use crate::ir::{Dir, FlagOp, Instr, Module, Proc};
 pub use blame::{over, statements};
 pub use bound::writes;
+pub use joint::Joint;
 pub use plan::{Plan, Step};
 
 /// The event classes (module doc), in the order of [`Events`].
@@ -669,10 +671,10 @@ pub fn worst_dir<const N: usize>(
 /// a backward run under the contract starts at a forward run's end and
 /// is that run reversed, with the same events (an instruction's inverse
 /// has the instruction's events).
-pub fn under(m: &Module, costs: &Costs, caps: &[(usize, u64)]) -> Worst {
+pub fn under(m: &Module, costs: &Costs, caps: &[(usize, u64)], joints: &[Joint]) -> Worst {
     let callee = |q: usize| costs.procs.get(q).cloned();
     let own: Vec<[u64; 6]> = own_events(&m.main, &callee)?.iter().map(|e| e.0).collect();
-    let plan = Plan::capped(&m.main, Dir::Forward, &writes(m), caps)?;
+    let plan = Plan::capped_joint(&m.main, Dir::Forward, &writes(m), caps, joints)?;
     let e = plan.worst(&own);
     match e.contains(&u64::MAX) {
         true => Err(Unbounded::Overflow {

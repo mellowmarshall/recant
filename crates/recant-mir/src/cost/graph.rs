@@ -107,3 +107,60 @@ impl Graph {
         }
     }
 }
+
+/// The strongly connected components of the `n` nodes reached from
+/// `entry` by `next`, each after every component it jumps to (Tarjan's
+/// order), with an explicit stack.
+pub(crate) fn tarjan(
+    n: usize,
+    entry: usize,
+    next: &dyn Fn(usize) -> Vec<usize>,
+) -> Vec<Vec<usize>> {
+    const NONE: usize = usize::MAX;
+    let (mut index, mut low, mut on) = (vec![NONE; n], vec![0; n], vec![false; n]);
+    let (mut stack, mut out, mut count) = (Vec::new(), Vec::new(), 0);
+    let mut calls: Vec<(usize, Vec<usize>, usize)> = Vec::new();
+    let mut open = |v: usize,
+                    index: &mut Vec<usize>,
+                    low: &mut Vec<usize>,
+                    on: &mut Vec<bool>,
+                    stack: &mut Vec<usize>| {
+        index[v] = count;
+        low[v] = count;
+        count += 1;
+        stack.push(v);
+        on[v] = true;
+        (v, next(v), 0)
+    };
+    calls.push(open(entry, &mut index, &mut low, &mut on, &mut stack));
+    while let Some((v, ws, i)) = calls.last_mut() {
+        let v = *v;
+        if let Some(&w) = ws.get(*i) {
+            *i += 1;
+            if index[w] == NONE {
+                let f = open(w, &mut index, &mut low, &mut on, &mut stack);
+                calls.push(f);
+            } else if on[w] {
+                low[v] = low[v].min(index[w]);
+            }
+            continue;
+        }
+        calls.pop();
+        if let Some((u, _, _)) = calls.last() {
+            low[*u] = low[*u].min(low[v]);
+        }
+        if low[v] == index[v] {
+            let mut c = Vec::new();
+            while let Some(w) = stack.pop() {
+                on[w] = false;
+                c.push(w);
+                if w == v {
+                    break;
+                }
+            }
+            c.sort_unstable();
+            out.push(c);
+        }
+    }
+    out
+}

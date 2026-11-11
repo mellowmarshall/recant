@@ -14,7 +14,7 @@
 //! touches arrays, else the scalar program. Its id is `CRATE_ROOT@PATH`.
 
 use crate::energy_lock::{Entry, Lock, Under};
-use recant_mir::cost::{Costs, ProcId, Worst, infer, under};
+use recant_mir::cost::{Costs, Joint, ProcId, Worst, infer, under};
 use recant_mir::interp::Site;
 use recant_mir::ir::Module;
 use recant_mir::lower::{SourceMap, lower_mapped};
@@ -70,9 +70,17 @@ impl Costed {
             .iter()
             .filter_map(|t| t.passes.as_ref().ok().map(|c| (t.counter, c.n)))
             .collect();
+        let joints: Vec<Joint> = l
+            .whole
+            .into_iter()
+            .map(|w| Joint {
+                counters: w.counters,
+                n: w.n,
+            })
+            .collect();
         let mut c = Costed::new(id, l.memory.map_or(l.module, |w| w.module), None);
-        if !caps.is_empty() {
-            c.contract = Some(under(&c.module, &c.costs, &caps));
+        if !caps.is_empty() || !joints.is_empty() {
+            c.contract = Some(under(&c.module, &c.costs, &caps, &joints));
         }
         c
     }

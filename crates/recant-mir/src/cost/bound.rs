@@ -30,6 +30,8 @@ pub(crate) struct Bound {
     pub(crate) n: u64,
     /// The last pass may go round.
     pub(crate) full_last: bool,
+    /// From a stated contract cap (every pass leaves cleanly, #470).
+    pub(crate) capped: bool,
 }
 
 /// The store variables each procedure of `m` may write, its callees'
@@ -406,6 +408,7 @@ impl<'a> Rules<'a> {
                 out.push(Bound {
                     n,
                     full_last: false,
+                    capped: true,
                 });
             }
         }
@@ -419,6 +422,7 @@ impl<'a> Rules<'a> {
             out.push(Bound {
                 n: order(d),
                 full_last: true,
+                capped: false,
             });
             // a literal start and a literal exit: the exit's own pass
             let Side::Lit(start) = e else { continue };
@@ -441,6 +445,7 @@ impl<'a> Rules<'a> {
                     out.push(Bound {
                         n: u64::from(first) + 1,
                         full_last: false,
+                        capped: false,
                     });
                 }
             }
@@ -457,11 +462,48 @@ impl<'a> Rules<'a> {
                     out.push(Bound {
                         n: order(d),
                         full_last: false,
+                        capped: false,
                     });
                 }
             }
         }
         out
+    }
+
+    /// The proven counter variables tested by loop `s`'s entry guard, and
+    /// those tested only by its exit guards (`crate::cost::joint`, #470).
+    pub(crate) fn counters(&self, g: &Graph, s: &Shape) -> (Vec<usize>, Vec<usize>) {
+        let exits = self.exits(g, s);
+        let guard = match ends(&self.p.blocks[s.top], self.dir).0 {
+            Link::Fork(f)
+                if !s.entries.is_empty()
+                    && s.entries.iter().all(|l| *l == f.labels[0])
+                    && s.returns.iter().all(|l| *l == f.labels[1]) =>
+            {
+                equalities(&f.cond, &f.values)
+            }
+            _ => Vec::new(),
+        };
+        let mut g_vars: Vec<usize> = guard
+            .into_iter()
+            .filter(|(k, e)| self.keeps(s, *e) && self.offsets(s, *k).is_some())
+            .map(|(k, _)| k)
+            .collect();
+        g_vars.sort_unstable();
+        g_vars.dedup();
+        let mut e_vars: Vec<usize> = exits
+            .into_iter()
+            .flat_map(|(_, eqs)| eqs)
+            .filter(|(k, e)| {
+                !g_vars.contains(k)
+                    && self.keeps(s, *e)
+                    && self.offsets(s, *k).is_some_and(|(_, d)| d % 2 == 1)
+            })
+            .map(|(k, _)| k)
+            .collect();
+        e_vars.sort_unstable();
+        e_vars.dedup();
+        (g_vars, e_vars)
     }
 }
 

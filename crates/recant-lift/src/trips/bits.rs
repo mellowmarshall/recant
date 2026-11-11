@@ -9,7 +9,9 @@
 //! that value (`%v.sroa.0.1.ph~k`, in the lifter's unrolling), and then:
 //! - **`sub (umax a, b), (umin a, b)`** (`%14~k`): `|a - b|`, at most the
 //!   greater of `a` and `b`, so below `2^s` when `a + b < 2^s` (a fact
-//!   of [`facts`]);
+//!   of [`facts`]), and 0 (`m = 0`: below `2^0`, so no run enters the
+//!   loop, #470) when `s <= 2` (`a + b < 4` with `a` and `b` odd gives
+//!   `a = b = 1`);
 //! - anything else: its width.
 //!
 //! [`facts`] gives `a + b < 2^s` (a sum with no wrap) where `b`'s loop
@@ -55,6 +57,7 @@ pub(super) fn bits(f: &Function, v: &Operand, w: u32) -> (u32, Vec<Sum>) {
     };
     let chain = pair(f, hi, lo).and_then(|(a, b)| facts(f, a, b, w, &mut Vec::new()));
     match chain.as_ref().and_then(|c| c.last()).map(|l| l.s) {
+        Some(s) if s <= 2 => (0, chain.unwrap_or_default()),
         Some(s) if s < w => (s, chain.unwrap_or_default()),
         _ => (w, Vec::new()),
     }
@@ -99,7 +102,7 @@ fn facts(f: &Function, a: &Operand, b: &Operand, w: u32, on: &mut Vec<String>) -
 /// The step of the module doc: `a` is `umin x, y` and `b` the word of a
 /// one-word loop whose start is `sub (umax x, y), a`: the `umin` and
 /// `(x, y)`.
-fn step<'a>(
+pub(super) fn step<'a>(
     f: &'a Function,
     a: &'a Operand,
     b: &str,
@@ -135,7 +138,7 @@ fn odd(f: &Function, v: &Operand, on: &mut Vec<String>) -> bool {
 
 /// The value `v` names, read through phis with one incoming value (of a
 /// block that is no in-place loop), if it is a value.
-fn one<'a>(f: &'a Function, v: &'a Operand) -> Option<&'a str> {
+pub(super) fn one<'a>(f: &'a Function, v: &'a Operand) -> Option<&'a str> {
     let mut x = v;
     for _ in 0..=f.blocks.len() {
         let Operand::Local(n) = x else { return None };
@@ -169,7 +172,7 @@ fn pair<'a>(f: &'a Function, hi: &str, lo: &str) -> Option<(&'a Operand, &'a Ope
 /// The loop block and the start of `x` when `x` is the word of a one-word
 /// loop (`odd`): a phi of an in-place loop block that leaves when `x` is
 /// odd, whose back edge gives `lshr x, 1`.
-fn word<'a>(f: &'a Function, x: &str) -> Option<(&'a Block, &'a Operand)> {
+pub(super) fn word<'a>(f: &'a Function, x: &str) -> Option<(&'a Block, &'a Operand)> {
     let blk = f
         .blocks
         .iter()

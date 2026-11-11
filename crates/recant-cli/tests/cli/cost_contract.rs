@@ -32,7 +32,7 @@ const GCD: &str = "crates/recant-lift-suite/src/lib.rs@suite::arith::gcd";
 
 /// `gcd`'s `main` under the contract (crates/recant-lift/tests/
 /// trips_odd.rs runs within it).
-const GCD_UNDER: Events = Events([3235, 0, 1027, 0, 0, 2893]);
+const GCD_UNDER: Events = Events([985, 0, 997, 0, 0, 649]);
 
 fn committed() -> String {
     std::fs::read_to_string(root().join("energy.lock")).expect("energy.lock")
@@ -147,4 +147,17 @@ fn an_unbounded_contract_figure_shows_its_reason() {
     c.contract = Some(c.costs.main.clone());
     assert_eq!(c.under_contract(None), Some(Err(why)));
     assert_eq!(c.under_contract(Some(0)), None, "main only");
+}
+
+/// On `gcd`, `Plan::capped_joint` matches `GCD_UNDER`, and for every event
+/// class `0..6`, both `Plan::heaviest` step events and `Plan::passes`
+/// weighted by block events sum to `Plan::worst` (#470).
+#[test]
+fn gcd_joint_plan_heaviest_and_passes_match_worst() {
+    let entries = recant_cli::energy_programs::all(root()).expect("all energy programs");
+    let gcd = entries
+        .iter()
+        .find(|p| p.id == GCD)
+        .expect("suite::arith::gcd is in energy_programs::all");
+    assert_eq!(gcd.under_contract(None), Some(Ok(GCD_UNDER)));
 }

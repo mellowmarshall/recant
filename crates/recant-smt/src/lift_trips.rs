@@ -61,6 +61,10 @@ use crate::llvm_unroll;
 use crate::solver::Z3;
 use recant_lift::Lifted;
 use recant_lift::trips::{Form, Sum};
+use std::collections::HashSet;
+
+mod whole;
+pub use whole::{step_lemma, step_lemma_func, whole_certificate, whole_func};
 
 /// The `lift-trips` certificate that loop block `at.0` of `f` runs at
 /// most `at.1` passes each time it is entered, with the unrollings of
@@ -76,11 +80,17 @@ pub fn certificate(
     for fact in rests(l, &at.0) {
         assume(&mut g, &fact)?;
     }
-    for (block, n) in exact.iter().filter(|(b, _)| *b != at.0) {
-        g = llvm_unroll::unroll(&g, block, *n)?;
+    for (blk, n) in exact.iter().filter(|(b, _)| *b != at.0) {
+        match *n {
+            0 => never_entered(&mut g, blk)?,
+            n => g = llvm_unroll::unroll(&g, blk, n)?,
+        }
     }
     returns(&mut g);
-    g = llvm_unroll::unroll(&g, &at.0, at.1)?;
+    match at.1 {
+        0 => never_entered(&mut g, &at.0)?,
+        n => g = llvm_unroll::unroll(&g, &at.0, n)?,
+    }
     let mut c = lift_marks::bound(&llvm_summary::summarized(&g), name)?;
     c.name = format!("lift-trips {name} %{} {}", at.0, at.1);
     Ok(c)
@@ -127,8 +137,10 @@ pub fn near_miss(
     name: &str,
 ) -> Result<Certificate, String> {
     let (b, n) = &stated[k];
-    let less = (b.clone(), n.saturating_sub(1));
-    certificate(f, l, &stated[..k], &less, name)
+    let Some(less) = n.checked_sub(1) else {
+        return Err(format!("`%{b}` states 0 passes: no smaller count"));
+    };
+    certificate(f, l, &stated[..k], &(b.clone(), less), name)
 }
 
 /// The counts `l` states (`recant_lift::trips`), as [`certificate`] reads
@@ -169,7 +181,7 @@ pub fn stated(l: &Lifted) -> Result<Vec<(String, usize)>, String> {
 
 /// Every mark past an unrolling of `g` made a return of 0s (the module
 /// doc: the claim is one loop's, or one fact's, alone).
-fn returns(g: &mut Func) {
+pub(super) fn returns(g: &mut Func) {
     let zeros = vec![Arg::Int(0); g.rets.len()];
     for b in &mut g.blocks {
         if b.term == Term::Beyond {
@@ -293,7 +305,7 @@ fn assume(g: &mut Func, fact: &Sum) -> Result<(), String> {
 }
 
 /// The index of block `at` of `g`.
-fn block(g: &Func, at: &str) -> Result<usize, String> {
+pub(super) fn block(g: &Func, at: &str) -> Result<usize, String> {
     (g.blocks.iter().position(|b| b.label == at)).ok_or_else(|| format!("no block `%{at}`"))
 }
 
@@ -372,4 +384,80 @@ fn test(g: &Func, fact: &Sum) -> Result<(Vec<Ins>, String), String> {
         ins("holds", 1, Kind::Freeze(local(&n("both.odd")))),
     ];
     Ok((insts, n("holds")))
+}
+
+/// Claim that self-loop `head` is entered 0 times (#470): redirect every
+/// edge from outside `head` into `{head}~beyond` (`Term::Beyond`) and
+/// prune blocks no longer reached from the entry.
+pub(super) fn never_entered(g: &mut Func, head: &str) -> Result<(), String> {
+    let idx = block(g, head)?;
+    if idx == 0 {
+        return Err(format!("entry block `%{head}` is entered at start"));
+    }
+    let self_loop = match &g.blocks[idx].term {
+        Term::Br(t) => t == head,
+        Term::CondBr(_, t, e) => t == head || e == head,
+        Term::Ret(_) | Term::Beyond => false,
+    };
+    if !self_loop {
+        return Err(format!("`%{head}` has no edge to itself"));
+    }
+    let beyond = format!("{head}~beyond");
+    if g.blocks.iter().any(|b| b.label == beyond) {
+        return Err(format!("block `%{beyond}` already exists"));
+    }
+    g.blocks.remove(idx);
+    for b in &mut g.blocks {
+        match &mut b.term {
+            Term::Br(t) if t == head => *t = beyond.clone(),
+            Term::CondBr(_, t, e) => {
+                if t == head {
+                    *t = beyond.clone();
+                }
+                if e == head {
+                    *e = beyond.clone();
+                }
+            }
+            _ => {}
+        }
+    }
+    g.blocks.push(Blk {
+        label: beyond,
+        phis: Vec::new(),
+        insts: Vec::new(),
+        term: Term::Beyond,
+    });
+    prune_unreachable(g);
+    Ok(())
+}
+
+/// Keep only blocks reachable from `g.blocks[0]`, and drop phi entries
+/// from pruned blocks.
+pub(super) fn prune_unreachable(g: &mut Func) {
+    let Some(first) = g.blocks.first().map(|b| b.label.clone()) else {
+        return;
+    };
+    let mut reached = HashSet::new();
+    let mut stack = vec![first];
+    while let Some(lbl) = stack.pop() {
+        if !reached.insert(lbl.clone()) {
+            continue;
+        }
+        if let Some(b) = g.blocks.iter().find(|b| b.label == lbl) {
+            match &b.term {
+                Term::Br(t) => stack.push(t.clone()),
+                Term::CondBr(_, t, e) => {
+                    stack.push(t.clone());
+                    stack.push(e.clone());
+                }
+                Term::Ret(_) | Term::Beyond => {}
+            }
+        }
+    }
+    g.blocks.retain(|b| reached.contains(&b.label));
+    for b in &mut g.blocks {
+        for p in &mut b.phis {
+            p.incoming.retain(|(_, from)| reached.contains(from));
+        }
+    }
 }

@@ -429,13 +429,7 @@ fn counted(f: &Function, lp: &Loop) -> Option<usize> {
             .flat_map(|&b| &f.blocks[b].insts)
             .find(|i| i.name == n)
     };
-    let outside: HashMap<&str, &crate::llvm::Inst> = f
-        .blocks
-        .iter()
-        .enumerate()
-        .filter(|(b, _)| !lp.blocks.contains(b))
-        .flat_map(|(_, blk)| blk.insts.iter().map(|i| (i.name.as_str(), i)))
-        .collect();
+    let outside = Outside::of(f, lp);
     let Term::CondBr(Operand::Local(cmp), t, e) = &f.blocks[l].term else {
         return None;
     };
@@ -453,16 +447,14 @@ fn counted(f: &Function, lp: &Loop) -> Option<usize> {
     }
     let latch_lbl = f.blocks[l].label.as_str();
     f.blocks[lp.header].phis.iter().find_map(|p| {
-        let mut init = None;
+        let mut min_init: Option<u32> = None;
         for (op, from) in &p.incoming {
             if !inside(from) {
-                let Operand::Const(k) = op else { return None };
-                if *init.get_or_insert(*k) != *k {
-                    return None;
-                }
+                let lo = outside.min(f, op, 0)?;
+                min_init = Some(min_init.map_or(lo, |m| m.min(lo)));
             }
         }
-        let init = init?;
+        let min_init = min_init?;
         let (Operand::Local(next), _) = p.incoming.iter().find(|(_, fr)| fr == latch_lbl)? else {
             return None;
         };
@@ -486,42 +478,103 @@ fn counted(f: &Function, lp: &Loop) -> Option<usize> {
         })) {
             return None;
         }
-        let max_lim = outside_bound(f, &outside, lim, 0)?;
-        (max_lim >= init.checked_add(step)?).then(|| ((max_lim - init) / step) as usize)
+        let max_lim = outside.max(f, lim, 0)?;
+        (max_lim >= min_init).then(|| (((max_lim - min_init) / step) as usize).max(1))
     })
 }
 
-fn outside_bound(
-    f: &Function,
-    outside: &HashMap<&str, &crate::llvm::Inst>,
-    op: &Operand,
-    depth: usize,
-) -> Option<u32> {
-    if depth > 16 {
-        return None;
+struct Outside<'a> {
+    insts: HashMap<&'a str, &'a crate::llvm::Inst>,
+    phis: HashMap<&'a str, &'a crate::llvm::Phi>,
+}
+
+impl<'a> Outside<'a> {
+    fn of(f: &'a Function, lp: &Loop) -> Self {
+        let out = f
+            .blocks
+            .iter()
+            .enumerate()
+            .filter(|(b, _)| !lp.blocks.contains(b));
+        Self {
+            insts: out
+                .clone()
+                .flat_map(|(_, b)| b.insts.iter().map(|i| (i.name.as_str(), i)))
+                .collect(),
+            phis: out
+                .flat_map(|(_, b)| b.phis.iter().map(|p| (p.name.as_str(), p)))
+                .collect(),
+        }
     }
-    match op {
-        Operand::Const(k) => Some(*k),
-        Operand::Undef => None,
-        Operand::Local(n) => {
-            if let Some(s) = f.slices.iter().find(|s| s.len == *n) {
-                return Some(s.capacity);
+
+    fn min(&self, f: &Function, op: &Operand, depth: usize) -> Option<u32> {
+        if depth > 16 {
+            return None;
+        }
+        match op {
+            Operand::Const(k) => Some(*k),
+            Operand::Undef => None,
+            Operand::Local(n) => {
+                if f.slices.iter().any(|s| s.len == *n) {
+                    return Some(0);
+                }
+                if let Some(p) = self.phis.get(n.as_str()) {
+                    let mut lo = None;
+                    for (inc, _) in &p.incoming {
+                        let v = self.min(f, inc, depth + 1)?;
+                        lo = Some(lo.map_or(v, |m: u32| m.min(v)));
+                    }
+                    return lo;
+                }
+                match &self.insts.get(n.as_str())?.op {
+                    Op::Bin(Bin::Add, a, b) => {
+                        self.min(f, a, depth + 1)?
+                            .checked_add(self.min(f, b, depth + 1)?)
+                    }
+                    Op::Bin(Bin::And, ..) => Some(0),
+                    Op::Bin(Bin::Lshr, a, Operand::Const(k)) => {
+                        Some(self.min(f, a, depth + 1)?.checked_shr(*k).unwrap_or(0))
+                    }
+                    Op::Zext(a) => self.min(f, a, depth + 1),
+                    _ => None,
+                }
             }
-            match &outside.get(n.as_str())?.op {
-                Op::Bin(Bin::And, a, Operand::Const(m))
-                | Op::Bin(Bin::And, Operand::Const(m), a) => Some(crate::slice::max_and(
-                    outside_bound(f, outside, a, depth + 1)?,
-                    *m,
-                )),
-                Op::Bin(Bin::Lshr, a, Operand::Const(k)) => Some(
-                    outside_bound(f, outside, a, depth + 1)?
-                        .checked_shr(*k)
-                        .unwrap_or(0),
-                ),
-                Op::Bin(Bin::Add, a, b) => outside_bound(f, outside, a, depth + 1)?
-                    .checked_add(outside_bound(f, outside, b, depth + 1)?),
-                Op::Zext(a) => outside_bound(f, outside, a, depth + 1),
-                _ => None,
+        }
+    }
+
+    fn max(&self, f: &Function, op: &Operand, depth: usize) -> Option<u32> {
+        if depth > 16 {
+            return None;
+        }
+        match op {
+            Operand::Const(k) => Some(*k),
+            Operand::Undef => None,
+            Operand::Local(n) => {
+                if let Some(s) = f.slices.iter().find(|s| s.len == *n) {
+                    return Some(s.capacity);
+                }
+                if let Some(p) = self.phis.get(n.as_str()) {
+                    let mut hi = None;
+                    for (inc, _) in &p.incoming {
+                        let v = self.max(f, inc, depth + 1)?;
+                        hi = Some(hi.map_or(v, |m: u32| m.max(v)));
+                    }
+                    return hi;
+                }
+                match &self.insts.get(n.as_str())?.op {
+                    Op::Bin(Bin::And, a, Operand::Const(m))
+                    | Op::Bin(Bin::And, Operand::Const(m), a) => {
+                        Some(crate::slice::max_and(self.max(f, a, depth + 1)?, *m))
+                    }
+                    Op::Bin(Bin::Lshr, a, Operand::Const(k)) => {
+                        Some(self.max(f, a, depth + 1)?.checked_shr(*k).unwrap_or(0))
+                    }
+                    Op::Bin(Bin::Add, a, b) => {
+                        self.max(f, a, depth + 1)?
+                            .checked_add(self.max(f, b, depth + 1)?)
+                    }
+                    Op::Zext(a) => self.max(f, a, depth + 1),
+                    _ => None,
+                }
             }
         }
     }

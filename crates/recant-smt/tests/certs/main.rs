@@ -65,6 +65,8 @@ mod segments;
 mod sim;
 mod slices;
 mod slices_near;
+mod slices_ptr;
+mod slices_ptr_near;
 mod stores;
 mod stores_poison;
 mod stores_rmw;

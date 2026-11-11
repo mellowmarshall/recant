@@ -1,0 +1,351 @@
+//! Pointer-iterator slice loops (#477): `getelementptr`, `phi ptr`,
+//! `icmp eq`/`ne ptr`, and `load` over placed read-only slices on all copies
+//! of `adler32::update` and `adler32::checksum` (`workloads` and `suite`),
+//! 1/2/4-byte pointer-iterator loops, named provenance/comparison/store
+//! refusals, and forward + backward execution on the R-MIR interpreter, the
+//! PISA-T backend emulator, and `spec/core/core.bend`.
+
+#[path = "support/ir.rs"]
+#[allow(dead_code)]
+mod ir;
+
+use recant_backend::exec::Outcome as EmuOutcome;
+use recant_emu::machine::Dir as EmuDir;
+use recant_lift::wrap::FUEL;
+use recant_lift::{Contract, Error, Lifted, Slice, lift_copy_with, lift_with};
+use recant_lift_suite::adler32;
+use recant_mir::interp::run;
+use recant_mir::ir::Dir;
+use std::path::Path;
+
+const SUITE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../recant-lift-suite/src/lib.rs"
+);
+const WORKLOADS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../recant-workloads/src/lib.rs"
+);
+
+fn suite_ir() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| ir::compile_crate(SUITE, "suite", 0))
+}
+
+fn workloads_adler_ir() -> &'static str {
+    static IR: recant_meter::Once<String> = recant_meter::Once::new();
+    IR.get_or_init(|| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("workloads-adler32-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("tmpdir");
+        let src = dir.join("lib.rs");
+        let adler_path = Path::new(WORKLOADS)
+            .parent()
+            .expect("src")
+            .join("adler32.rs")
+            .canonicalize()
+            .expect("adler32.rs");
+        std::fs::write(
+            &src,
+            format!("#![no_std]\n#[path = {:?}]\npub mod adler32;\n", adler_path),
+        )
+        .expect("write wrapper");
+        let text = ir::compile_crate(src.to_str().expect("utf8"), "workloads", 0);
+        std::fs::remove_dir_all(&dir).ok();
+        text
+    })
+}
+
+fn construct_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> String {
+    match lift_with(ir, name, slices) {
+        Err(Error::Unsupported { construct, .. }) => construct,
+        Err(e) => panic!("{name}: not an unsupported construct: {e}"),
+        Ok(_) => panic!("{name} unexpectedly lifted"),
+    }
+}
+
+/// Run `l` (with `Memory`) on scalar `inputs` and `mem`, asserting forward and
+/// backward execution on both the R-MIR interpreter and the PISA-T emulator,
+/// and verifying that every memory word (including `[len, capacity)` padding)
+/// is preserved.
+fn check_run(l: &Lifted, args: &[u32], mem: &[u32], want: u32) -> (Vec<u32>, Vec<u32>) {
+    let w = l.memory.as_ref().expect("wrapped data memory");
+    assert_eq!(mem.len() as u32, w.msize());
+    let mut start = w.store(l, args);
+    start.extend_from_slice(mem);
+    let mut end = start.clone();
+    for (word, x) in w.memory.words.iter().zip(&w.inputs) {
+        if l.contract == Contract::Copy {
+            end[*x] = mem[w.memory.address(word) as usize];
+        }
+    }
+    end[l.outputs[0]] = want;
+    let c = recant_mir::wf::check(&w.module).expect("checked");
+    assert_eq!(recant_mir::park::check(&c), Ok(()));
+    let _events = recant_mir::cost::infer(&w.module)
+        .main
+        .expect("finite bounded cost");
+    assert_eq!(run(&c, Dir::Forward, FUEL, 64, &start), Ok(end.clone()));
+    assert_eq!(run(&c, Dir::Backward, FUEL, 64, &end), Ok(start.clone()));
+    let b = recant_backend::compile_mem(&c, w.msize()).expect("compiles");
+    for (from, to, dir) in [
+        (&start, &end, EmuDir::Forward),
+        (&end, &start, EmuDir::Backward),
+    ] {
+        match b.run(b.load(from, dir), 2_000_000) {
+            EmuOutcome::Done(m) => assert_eq!(&m, to, "{dir:?}"),
+            o => panic!("{dir:?}: {o:?}"),
+        }
+    }
+    (start, end)
+}
+
+#[test]
+fn all_copies_of_adler32_update_and_checksum_lift_and_run() {
+    let rfc = b"Wikipedia";
+    assert_eq!(adler32::checksum(b""), 1);
+    assert_eq!(adler32::checksum(rfc), 0x11e6_0398);
+    assert_eq!(
+        adler32::update(adler32::update(1, &rfc[..4]), &rfc[4..]),
+        0x11e6_0398
+    );
+
+    for (ir_text, prefix) in [(workloads_adler_ir(), "workloads"), (suite_ir(), "suite")] {
+        for func in ["update", "checksum"] {
+            let path = format!("{prefix}::adler32::{func}");
+            let l = lift_with(ir_text, &path, &[("data.0", 9)])
+                .unwrap_or_else(|e| panic!("{path}: {e}"));
+            let lc = lift_copy_with(ir_text, &path, &[("data.0", 9)])
+                .unwrap_or_else(|e| panic!("{path} copy: {e}"));
+            assert_eq!(l.slices, lc.slices, "{path}");
+            assert_eq!(
+                l.slices,
+                vec![Slice {
+                    ptr: "data.0".into(),
+                    len: "data.1".into(),
+                    capacity: 9,
+                }],
+                "{path}"
+            );
+            let wm = &l.memory.as_ref().expect("mem").module;
+            recant_mir::wf::check(wm).expect("wf");
+            assert!(
+                recant_mir::cost::infer(wm).main.is_ok(),
+                "{path} finite cost"
+            );
+        }
+    }
+
+    // Differential runs across capacities 1, 2, 3, 8, 9 and all lengths 0..=cap
+    // with non-zero padding in `data[len..cap)`.
+    for &cap in &[1u32, 2, 3, 8, 9] {
+        let lu = lift_with(
+            workloads_adler_ir(),
+            "workloads::adler32::update",
+            &[("data.0", cap)],
+        )
+        .expect("update");
+        let lc = lift_copy_with(suite_ir(), "suite::adler32::checksum", &[("data.0", cap)])
+            .expect("checksum");
+        for len in 0..=cap as usize {
+            let mut mem = vec![0xa5u32; cap as usize];
+            for i in 0..len {
+                mem[i] = u32::from(rfc[i]);
+            }
+            check_run(&lc, &[len as u32], &mem, adler32::checksum(&rfc[..len]));
+            for seed in [1u32, 0xfff0_fff0, 0x11e6_0398] {
+                check_run(
+                    &lu,
+                    &[seed, len as u32],
+                    &mem,
+                    adler32::update(seed, &rfc[..len]),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn pointer_iterator_widths_predicates_and_provenance_refusals() {
+    let len8 = "i64 noundef range(i64 0, -9223372036854775808)";
+    let len16 = "i64 noundef range(i64 0, 4611686018427387904)";
+    let len32 = "i64 noundef range(i64 0, 2305843009213693952)";
+    let ro8 = "ptr noalias noundef nonnull readonly align 1";
+    let ro16 = "ptr noalias noundef nonnull readonly align 2";
+    let ro32 = "ptr noalias noundef nonnull readonly align 4";
+
+    // `icmp ne ptr` loop exit on `&[u8]`, plus 2-byte `&[u16]` and 4-byte `&[u32]`
+    // pointer-iterator loops.
+    let ne_u8 = format!(
+        "define i32 @f({ro8} %s.0, {len8} %s.1) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  %e = icmp eq i64 %s.1, 0\n  br i1 %e, label %exit, label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %np, %loop ]\n  %acc = phi i32 [ 0, %start ], [ %nacc, %loop ]\n  %b = load i8, ptr %p, align 1\n  %w = zext i8 %b to i32\n  %nacc = xor i32 %acc, %w\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 1\n  %more = icmp ne ptr %np, %end\n  br i1 %more, label %loop, label %exit\nexit:\n  %r = phi i32 [ 0, %start ], [ %nacc, %loop ]\n  ret i32 %r\n}}\n"
+    );
+    let l_ne = lift_with(&ne_u8, "f", &[("s.0", 4)]).expect("ne_u8");
+    check_run(&l_ne, &[0], &[0x11, 0x22, 0x44, 0x88], 0);
+    check_run(&l_ne, &[3], &[0x11, 0x22, 0x44, 0x88], 0x11 ^ 0x22 ^ 0x44);
+
+    let eq_u16 = format!(
+        "define i32 @f({ro16} %s.0, {len16} %s.1) {{\nstart:\n  %end = getelementptr inbounds nuw [2 x i8], ptr %s.0, i64 %s.1\n  %e = icmp eq i64 %s.1, 0\n  br i1 %e, label %exit, label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %np, %loop ]\n  %acc = phi i32 [ 0, %start ], [ %nacc, %loop ]\n  %x = load i16, ptr %p, align 2\n  %w = zext i16 %x to i32\n  %nacc = add i32 %acc, %w\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 2\n  %done = icmp eq ptr %np, %end\n  br i1 %done, label %exit, label %loop\nexit:\n  %r = phi i32 [ 0, %start ], [ %nacc, %loop ]\n  ret i32 %r\n}}\n"
+    );
+    let l16 = lift_with(&eq_u16, "f", &[("s.0", 3)]).expect("eq_u16");
+    check_run(&l16, &[2], &[0x1001, 0x2002, 0xffff], 0x3003);
+
+    let eq_u32 = format!(
+        "define i32 @f({ro32} %s.0, {len32} %s.1) {{\nstart:\n  %end = getelementptr inbounds nuw [4 x i8], ptr %s.0, i64 %s.1\n  %e = icmp eq i64 %s.1, 0\n  br i1 %e, label %exit, label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %np, %loop ]\n  %acc = phi i32 [ 0, %start ], [ %nacc, %loop ]\n  %x = load i32, ptr %p, align 4\n  %nacc = xor i32 %acc, %x\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 4\n  %done = icmp eq ptr %np, %end\n  br i1 %done, label %exit, label %loop\nexit:\n  %r = phi i32 [ 0, %start ], [ %nacc, %loop ]\n  ret i32 %r\n}}\n"
+    );
+    let l32 = lift_copy_with(&eq_u32, "f", &[("s.0", 3)]).expect("eq_u32");
+    check_run(
+        &l32,
+        &[2],
+        &[0xdead_0000, 0x0000_beef, 0x9999_9999],
+        0xdead_beef,
+    );
+
+    // Cross-base `icmp`, cross-base `phi` (diamond and loop back-edge), fixed
+    // array mixed with slice, non-local `null`/`poison`, relational/flagged
+    // `icmp`, misaligned steps, and stores into derived slice pointers.
+    let two_sig = format!("{ro8} %s0.0, {len8} %s0.1, {ro8} %s1.0, {len8} %s1.1");
+    let cross_cmp = format!(
+        "define i32 @f({two_sig}) {{\nstart:\n  %c = icmp eq ptr %s0.0, %s1.0\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
+    );
+    let msg = construct_with(&cross_cmp, "f", &[("s0.0", 4), ("s1.0", 4)]);
+    assert!(msg.contains("s0.0") && msg.contains("s1.0"), "{msg}");
+
+    let cross_phi = format!(
+        "define i32 @f({two_sig}) {{\nstart:\n  %c = icmp eq i64 %s0.1, 0\n  br i1 %c, label %a, label %b\na:\n  br label %m\nb:\n  br label %m\nm:\n  %p = phi ptr [ %s0.0, %a ], [ %s1.0, %b ]\n  %x = load i8, ptr %p, align 1\n  %r = zext i8 %x to i32\n  ret i32 %r\n}}\n"
+    );
+    let msg = construct_with(&cross_phi, "f", &[("s0.0", 4), ("s1.0", 4)]);
+    assert!(msg.contains("s0.0") && msg.contains("s1.0"), "{msg}");
+
+    let cross_backedge = format!(
+        "define i32 @f({two_sig}) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s1.0, i64 %s1.1\n  br label %loop\nloop:\n  %p = phi ptr [ %s0.0, %start ], [ %np, %loop ]\n  %b = load i8, ptr %p, align 1\n  %np = getelementptr inbounds nuw i8, ptr %s1.0, i64 1\n  %d = icmp eq ptr %np, %end\n  br i1 %d, label %exit, label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
+    );
+    let msg = construct_with(&cross_backedge, "f", &[("s0.0", 4), ("s1.0", 4)]);
+    assert!(msg.contains("s0.0") && msg.contains("s1.0"), "{msg}");
+
+    let arr_phi = format!(
+        "define i32 @f({ro8} %s.0, {len8} %s.1, ptr noalias noundef nonnull readonly align 1 dereferenceable(4) %arr) {{\nstart:\n  %c = icmp eq i64 %s.1, 0\n  br i1 %c, label %a, label %b\na:\n  br label %m\nb:\n  br label %m\nm:\n  %p = phi ptr [ %s.0, %a ], [ %arr, %b ]\n  %x = load i8, ptr %p, align 1\n  %r = zext i8 %x to i32\n  ret i32 %r\n}}\n"
+    );
+    assert!(construct_with(&arr_phi, "f", &[("s.0", 4)]).contains("not derived from slice `%s.0`"));
+
+    let arr_backedge = format!(
+        "define i32 @f({ro8} %s.0, {len8} %s.1, ptr noalias noundef nonnull readonly align 1 dereferenceable(4) %arr) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  br label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %ap, %loop ]\n  %b = load i8, ptr %p, align 1\n  %ap = getelementptr inbounds nuw i8, ptr %arr, i64 1\n  %d = icmp eq ptr %p, %end\n  br i1 %d, label %exit, label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
+    );
+    assert!(
+        construct_with(&arr_backedge, "f", &[("s.0", 4)]).contains("not derived from slice `%s.0`")
+    );
+
+    for (bad_line, sub) in [
+        (
+            "  %c = icmp ult ptr %s.0, %end\n  %r = zext i1 %c to i32",
+            "icmp ult",
+        ),
+        (
+            "  %c = icmp samesign eq ptr %s.0, %end\n  %r = zext i1 %c to i32",
+            "flagged",
+        ),
+        (
+            "  %c = icmp eq ptr %s.0, null\n  %r = zext i1 %c to i32",
+            "non-local",
+        ),
+        (
+            "  store i8 1, ptr %end, align 1\n  %r = add i32 0, 0",
+            "store into slice",
+        ),
+    ] {
+        let ir = format!(
+            "define i32 @f({ro8} %s.0, {len8} %s.1) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  %keep = icmp eq ptr %s.0, %end\n{bad_line}\n  ret i32 %r\n}}\n"
+        );
+        let msg = construct_with(&ir, "f", &[("s.0", 4)]);
+        assert!(msg.contains(sub), "{bad_line}: {msg}");
+    }
+
+    let misalign = format!(
+        "define i32 @f({ro16} %s.0, {len16} %s.1) {{\nstart:\n  %p = getelementptr inbounds nuw i8, ptr %s.0, i64 1\n  %c = icmp eq ptr %p, %s.0\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
+    );
+    assert!(construct_with(&misalign, "f", &[("s.0", 4)]).contains("misaligned"));
+}
+
+#[test]
+#[ignore = "needs Bend 2 (bun); run with --ignored"]
+fn adler32_slices_run_on_core_bend() {
+    use recant_syntax::corebend::{Exec, exec_all};
+    use recant_syntax::runs::Outcome;
+
+    let rfc = b"Wikipedia";
+    let core = include_str!("../../../spec/core/core.bend");
+
+    // 1. `adler32::checksum` at capacity 9 across empty, odd, even, and full RFC lengths.
+    let lc = lift_with(
+        workloads_adler_ir(),
+        "workloads::adler32::checksum",
+        &[("data.0", 9)],
+    )
+    .expect("checksum");
+    let wc = lc.memory.as_ref().expect("mem");
+    let tc = recant_syntax::lower::lower(&wc.program).expect("core terms");
+    let (mut execs, mut want) = (Vec::new(), Vec::new());
+    for len in [0usize, 1, 4, 9] {
+        let mut mem = vec![0x5au32; 9];
+        for i in 0..len {
+            mem[i] = u32::from(rfc[i]);
+        }
+        let (start, end) = check_run(&lc, &[len as u32], &mem, adler32::checksum(&rfc[..len]));
+        let mk = |inverse: bool, and_back: bool, s: &[u32]| Exec {
+            procs: tc.procs.clone(),
+            prog: tc.prog.clone(),
+            inverse,
+            and_back,
+            fuel: FUEL,
+            budget: 64,
+            start: s.to_vec(),
+            vars: tc.vars,
+        };
+        execs.push(mk(false, true, &start));
+        execs.push(mk(true, false, &end));
+        want.push(vec![Outcome::Ok(end), Outcome::Ok(start.clone())]);
+        want.push(vec![Outcome::Ok(start)]);
+    }
+    let got = exec_all(core, &execs, "recant-lift-adler32-checksum").expect("core.bend checksum");
+    assert_eq!(got, want);
+
+    // 2. `adler32::update` at capacity 9 with incremental state chaining.
+    let lu = lift_with(suite_ir(), "suite::adler32::update", &[("data.0", 9)]).expect("update");
+    let wu = lu.memory.as_ref().expect("mem");
+    let tu = recant_syntax::lower::lower(&wu.program).expect("core terms");
+    let (mut execs, mut want) = (Vec::new(), Vec::new());
+    let after_wiki = adler32::update(1, &rfc[..4]);
+    for (seed, chunk) in [
+        (1u32, &b""[..]),
+        (1, &rfc[..1]),
+        (1, &rfc[..4]),
+        (after_wiki, &rfc[4..]),
+        (1, &rfc[..]),
+    ] {
+        let mut mem = vec![0xc3u32; 9];
+        for (i, &b) in chunk.iter().enumerate() {
+            mem[i] = u32::from(b);
+        }
+        let (start, end) = check_run(
+            &lu,
+            &[seed, chunk.len() as u32],
+            &mem,
+            adler32::update(seed, chunk),
+        );
+        let mk = |inverse: bool, and_back: bool, s: &[u32]| Exec {
+            procs: tu.procs.clone(),
+            prog: tu.prog.clone(),
+            inverse,
+            and_back,
+            fuel: FUEL,
+            budget: 64,
+            start: s.to_vec(),
+            vars: tu.vars,
+        };
+        execs.push(mk(false, true, &start));
+        execs.push(mk(true, false, &end));
+        want.push(vec![Outcome::Ok(end), Outcome::Ok(start.clone())]);
+        want.push(vec![Outcome::Ok(start)]);
+    }
+    let got = exec_all(core, &execs, "recant-lift-adler32-update").expect("core.bend update");
+    assert_eq!(got, want);
+}

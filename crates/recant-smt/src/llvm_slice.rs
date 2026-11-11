@@ -220,7 +220,7 @@ pub(crate) fn check_read(f: &Func) -> Result<(), String> {
                         pred, w: 64, a, b, ..
                     },
                     1,
-                ) if pred == "eq" => {
+                ) if pred == "eq" || pred == "ne" => {
                     fits32(a, what)?;
                     fits32(b, what)?;
                 }
@@ -392,7 +392,7 @@ pub fn bounds(f: &Func) -> Result<HashMap<String, u32>, String> {
                         pred, w: 64, a, b, ..
                     },
                     1,
-                ) if pred == "eq" => {
+                ) if pred == "eq" || pred == "ne" => {
                     let _ = (of(&out, a, name)?, of(&out, b, name)?);
                 }
                 (

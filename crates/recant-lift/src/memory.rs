@@ -248,18 +248,42 @@ impl<'a> Reading<'a> {
         &self.slices
     }
 
+    pub(crate) fn slice_arrays(&self) -> Vec<(String, usize, u32)> {
+        self.slices
+            .iter()
+            .filter_map(|s| {
+                let a = self.arrays.iter().position(|ar| ar.0 == s.ptr)?;
+                Some((s.ptr.clone(), a, self.arrays[a].2.unwrap_or(8) / 8))
+            })
+            .collect()
+    }
+
+    pub(crate) fn has_zext_index(&self, name: &str) -> bool {
+        self.indexes.contains_key(name)
+    }
+
+    pub(crate) fn record_slice_load(
+        &mut self,
+        r: &Reader,
+        line: usize,
+        a: usize,
+        w: u32,
+    ) -> Result<(), Error> {
+        self.element(r, line, (a, 0), w)?;
+        self.read_at.push((a, line));
+        Ok(())
+    }
+
     fn is_slice(&self, a: usize) -> bool {
         self.slices.iter().any(|s| s.ptr == self.arrays[a].0)
     }
 
-    fn store_slice(&self, r: &Reader, line: usize, a: usize) -> Error {
-        r.unsupported(
-            line,
-            format!(
-                "a store into slice `%{}`: only read-only `&[T]` slices are placed with a capacity",
-                self.arrays[a].0
-            ),
-        )
+    pub(crate) fn store_slice(&self, r: &Reader, line: usize, a: usize) -> Error {
+        let msg = format!(
+            "a store into slice `%{}`: only read-only `&[T]` slices are placed with a capacity",
+            self.arrays[a].0
+        );
+        r.unsupported(line, msg)
     }
 
     /// Parameter `p` (its text) as an array: `None` when it is no pointer.
@@ -324,16 +348,9 @@ impl<'a> Reading<'a> {
             return Ok(None);
         };
         if let Some(g) = q.trim().strip_prefix('@') {
-            let g = g.trim_matches('"');
-            let name = format!("@{g}");
-            if let Some(a) = self.arrays.iter().position(|a| a.0 == name) {
-                return Ok(Some((a, 0)));
-            }
-            let bytes = crate::table::bytes(self.ir, g).map_err(|m| r.unsupported(line, m))?;
-            let n = u32::try_from(bytes.len())
-                .map_err(|_| r.unsupported(line, format!("a global `{name}` of 2^32 bytes")))?;
-            self.arrays.push((name, n, None, Some(bytes)));
-            return Ok(Some((self.arrays.len() - 1, 0)));
+            let a = crate::table::place(self.ir, g.trim_matches('"'), &mut self.arrays)
+                .map_err(|m| r.unsupported(line, m))?;
+            return Ok(Some((a, 0)));
         }
         let Some(q) = q.trim().strip_prefix('%') else {
             return Ok(None);
@@ -451,13 +468,8 @@ impl<'a> Reading<'a> {
                         return Err(self.unbounded(r, line, &at, w, left));
                     }
                     self.read_at.push((at.array, line));
-                    insts.push(Inst {
-                        name,
-                        width: w,
-                        arg_width: at.from,
-                        op: Op::Load(at.array, k, at.x),
-                        line,
-                    });
+                    let op = Op::Load(at.array, k, at.x);
+                    insts.push(Inst { name, width: w, arg_width: at.from, op, line });
                     return Ok(true);
                 }
                 let Some(at) = self.ptr(r, line, p)? else {
@@ -503,13 +515,8 @@ impl<'a> Reading<'a> {
                         return Err(self.unbounded(r, line, &at, w, left));
                     }
                     self.written.push((at.array, line));
-                    insts.push(Inst {
-                        name: format!("store@{line}"),
-                        width: w,
-                        arg_width: at.from,
-                        op: Op::Store(at.array, k, at.x, v),
-                        line,
-                    });
+                    let (name, op) = (format!("store@{line}"), Op::Store(at.array, k, at.x, v));
+                    insts.push(Inst { name, width: w, arg_width: at.from, op, line });
                     return Ok(true);
                 }
                 let Some(at) = self.ptr(r, line, p)? else {
@@ -549,16 +556,8 @@ impl<'a> Reading<'a> {
                 format!("a run-time index into an array (`%{name}`, widened to `i64`): the lifter bounds a `zext` that a `getelementptr` reads only"),
             )),
             "and" | "lshr" => {
-                let ps = parts(rest);
-                if let [a, c] = ps.as_slice()
-                    && let Ok((w, _)) = r.typed(line, a)
-                    && let Some(c) = c.trim().parse::<u32>().ok().filter(|c| *c < 1 << 31)
-                {
-                    let max = match op {
-                        "and" => c,
-                        _ => crate::ops::mask(w).checked_shr(c).unwrap_or(0),
-                    };
-                    self.maxes.insert(name, max);
+                if let Some(m) = crate::table::const_mask_bound(r, line, op, rest) {
+                    self.maxes.insert(name, m);
                 }
                 Ok(false)
             }
@@ -678,8 +677,8 @@ impl<'a> Reading<'a> {
         let params = touched.iter().map(|t| (t.3.clone(), t.2)).collect();
         let words = touched
             .into_iter()
-            .map(|(a, off, w, name, stored)| Word {
-                array: a,
+            .map(|(array, off, w, name, stored)| Word {
+                array,
                 index: off / (w / 8),
                 name,
                 stored,

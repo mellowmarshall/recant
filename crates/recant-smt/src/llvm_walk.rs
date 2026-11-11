@@ -76,6 +76,12 @@ fn reading(s: &mut Script, f: &Func, prefix: &str, poison: bool) -> Result<Readi
             return Err(format!("parameter %{} is not noundef", p.name).into());
         }
         let x = s.declare(&format!("{prefix}{i}"), Sort::Bv(p.width));
+        if let Some(sl) = f.slices.iter().find(|sl| sl.len == p.name) {
+            pre.push((
+                format!("pre_slice_{prefix}{i}"),
+                crate::smtlib::app("bvule", &[&x, &lit(p.width, u64::from(sl.capacity))]),
+            ));
+        }
         if let Some(r) = p.range {
             pre.push((format!("pre_range_{prefix}{i}"), within(&x, p.width, r)));
         }
@@ -368,16 +374,53 @@ pub(crate) fn walk(
                     not(&and(&[g.clone(), zero])),
                 ));
             }
-            if let Kind::Load { len, idx, from, .. } | Kind::Store { len, idx, from, .. } = &i.kind
+            if let Kind::Load {
+                array,
+                off,
+                len,
+                idx,
+                from,
+                ..
+            }
+            | Kind::Store {
+                array,
+                off,
+                len,
+                idx,
+                from,
+                ..
+            } = &i.kind
             {
                 let x = operand(&env, idx, *from)?;
-                let past = crate::smtlib::app(
-                    "bvuge",
-                    &[
-                        &crate::smtlib::zext(32 - from, &x.bits),
-                        &lit(32, u64::from(*len)),
-                    ],
-                );
+                let slice_len = f
+                    .memory
+                    .as_ref()
+                    .and_then(|m| f.slices.iter().find(|sl| sl.ptr == m.arrays[*array].name))
+                    .map(|sl| &sl.len);
+                let past = match slice_len {
+                    None => crate::smtlib::app(
+                        "bvuge",
+                        &[
+                            &crate::smtlib::zext(32 - from, &x.bits),
+                            &lit(32, u64::from(*len)),
+                        ],
+                    ),
+                    Some(slen_name) => {
+                        let slen = env.get(slen_name).ok_or_else(|| {
+                            LlvmError::Refused(format!("slice length %{slen_name} is not in scope"))
+                        })?;
+                        let x64 = if *from < 64 {
+                            crate::smtlib::zext(64 - from, &x.bits)
+                        } else {
+                            x.bits.clone()
+                        };
+                        let at64 = crate::smtlib::app("bvadd", &[&x64, &lit(64, u64::from(*off))]);
+                        or(&[
+                            crate::smtlib::app("bvuge", &[&x64, &lit(64, u64::from(*len))]),
+                            crate::smtlib::app("bvuge", &[&at64, &slen.bits]),
+                        ])
+                    }
+                };
                 oob.push(and(&[g.clone(), or(&[x.poison.clone(), past])]));
             }
             if let Some(m) = &mut mem

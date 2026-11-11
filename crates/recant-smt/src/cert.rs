@@ -18,7 +18,7 @@
 use crate::cert_cache::Cache;
 use crate::model::{Response, Val, responses};
 use crate::rmir::{self, EncodeError, Target};
-use crate::smtlib::{Script, Sort, abstract_products, and, app, eq, not};
+use crate::smtlib::{Script, Sort, abstract_products, abstract_tables, and, app, eq, not};
 use crate::solver::{self, Z3};
 use recant_mir::ir::Dir;
 use recant_mir::wf::Checked;
@@ -416,15 +416,22 @@ fn abstracted(
     want: &[&str],
     (secs, spent): (&mut f64, &mut u64),
 ) -> Result<Option<Verdict>, String> {
-    let Some(q) = abstract_products(&cert.query) else {
+    let mut proved_q = None;
+    for candidate in [abstract_tables(&cert.query), abstract_products(&cert.query)]
+        .into_iter()
+        .flatten()
+    {
+        let (got, t, r) = answers(&candidate)?;
+        *secs += t;
+        *spent = (*spent).max(r);
+        if got == want {
+            proved_q = Some(candidate);
+            break;
+        }
+    }
+    let Some(q) = proved_q else {
         return Ok(None);
     };
-    let (got, t, r) = answers(&q)?;
-    *secs += t;
-    *spent = (*spent).max(r);
-    if got != want {
-        return Ok(None);
-    }
     let (exact, t, r) = answers(premises(&cert.query))?;
     *secs += t;
     *spent = (*spent).max(r);

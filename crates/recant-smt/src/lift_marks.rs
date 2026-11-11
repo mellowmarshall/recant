@@ -154,7 +154,11 @@ pub fn bound(f: &Func, name: &str) -> Result<Certificate, String> {
     s.comment(&format!(
         "recant-smt lift-bound lemma: {name}\nclaim: on every input meeting the preconditions the unrolled LLVM function never goes past its last unrolled iteration"
     ));
+    let tables = crate::llvm_mem::declare(&mut s, f);
     let r = llvm_walk::encode(&mut s, f, "b").map_err(|e| format!("the bound: {e}"))?;
+    for (n, t) in tables.iter().flatten() {
+        s.assert_named(n, t);
+    }
     for (n, t) in &r.pre {
         s.assert_named(n, t);
     }

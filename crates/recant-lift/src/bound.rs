@@ -2,7 +2,7 @@
 //! the number of iterations it emits. The bound is the lifter's claim, not
 //! a fact it proves: a run that needs more iterations stops with `SAssert`
 //! (never a wrong word), and recant-smt's lift certificates prove that no
-//! run that meets the preconditions needs more. Five rules give one, the
+//! run that meets the preconditions needs more. Six rules give one, the
 //! first that applies:
 //!
 //! 1. **A constant trip count.** The loop's control is a function of
@@ -53,10 +53,18 @@
 //!    entry counted from the last ([`Steps::Euclid`], #243), which the
 //!    checker proves one step at a time, backward.
 //!
+//! 6. **A counter up to a slice length.** A header phi `p` whose entry
+//!    edges from outside the loop give a constant `init`, with one latch
+//!    whose back edge gives `next = add p, step` (`step >= 1`) and whose
+//!    branch leaves the loop when `next == lim`, `lim` a value from
+//!    outside the loop bounded by `M >= init + step` under [`Function::slices`]:
+//!    the guess is `(M - init) / step` iterations (`crc32::checksum`,
+//!    `crc32::checksum_table`, #471), and the bound lemma decides it.
+//!
 //! Anything else has no bound the lifter can state, and the loop is
 //! refused.
 
-use crate::llvm::{Bin, Div, Function, Op, Operand, Term};
+use crate::llvm::{Bin, Div, Function, Op, Operand, Pred, Term};
 use crate::ops::{self, Arg};
 use crate::unroll::Loop;
 use std::collections::HashMap;
@@ -111,6 +119,7 @@ pub(crate) fn bound(f: &Function, lp: &Loop) -> Option<(usize, Option<Steps>)> {
         .map(|n| (n, None))
         .or_else(|| newton(f, lp).map(|s| (levels(&s), Some(s))))
         .or_else(|| euclid(f, lp).map(|s| (levels(&s), Some(s))))
+        .or_else(|| counted(f, lp).map(|n| (n, None)))
 }
 
 /// The iterations the steps `s` give: one per level.
@@ -402,6 +411,120 @@ fn shifted<'a>(f: &'a Function, lp: &'a Loop) -> impl Iterator<Item = (usize, us
         ks.all(|x| x == Some(k))
             .then(|| (i, p.width.div_ceil(k) as usize + 1))
     })
+}
+
+/// Rule 6: a header phi stepped by a positive constant up to a slice-bounded limit.
+fn counted(f: &Function, lp: &Loop) -> Option<usize> {
+    if f.slices.is_empty() {
+        return None;
+    }
+    let &[l] = lp.latches.as_slice() else {
+        return None;
+    };
+    let idx_of = |lbl: &str| f.blocks.iter().position(|b| b.label == lbl);
+    let inside = |lbl: &str| idx_of(lbl).is_some_and(|b| lp.blocks.contains(&b));
+    let def_in = |n: &str| {
+        lp.blocks
+            .iter()
+            .flat_map(|&b| &f.blocks[b].insts)
+            .find(|i| i.name == n)
+    };
+    let outside: HashMap<&str, &crate::llvm::Inst> = f
+        .blocks
+        .iter()
+        .enumerate()
+        .filter(|(b, _)| !lp.blocks.contains(b))
+        .flat_map(|(_, blk)| blk.insts.iter().map(|i| (i.name.as_str(), i)))
+        .collect();
+    let Term::CondBr(Operand::Local(cmp), t, e) = &f.blocks[l].term else {
+        return None;
+    };
+    let head_lbl = f.blocks[lp.header].label.as_str();
+    let Op::Icmp(pred, ca, cb) = &def_in(cmp)?.op else {
+        return None;
+    };
+    let leaves_eq = match pred {
+        Pred::Eq => !inside(t) && e == head_lbl,
+        Pred::Ne => t == head_lbl && !inside(e),
+        _ => false,
+    };
+    if !leaves_eq {
+        return None;
+    }
+    let latch_lbl = f.blocks[l].label.as_str();
+    f.blocks[lp.header].phis.iter().find_map(|p| {
+        let mut init = None;
+        for (op, from) in &p.incoming {
+            if !inside(from) {
+                let Operand::Const(k) = op else { return None };
+                if *init.get_or_insert(*k) != *k {
+                    return None;
+                }
+            }
+        }
+        let init = init?;
+        let (Operand::Local(next), _) = p.incoming.iter().find(|(_, fr)| fr == latch_lbl)? else {
+            return None;
+        };
+        let step = match &def_in(next)?.op {
+            Op::Bin(Bin::Add, Operand::Local(x), Operand::Const(s))
+            | Op::Bin(Bin::Add, Operand::Const(s), Operand::Local(x))
+                if x == &p.name && *s >= 1 =>
+            {
+                *s
+            }
+            _ => return None,
+        };
+        let next_op = Operand::Local(next.clone());
+        let lim = match (ca, cb) {
+            (n, lim) | (lim, n) if *n == next_op => lim,
+            _ => return None,
+        };
+        if matches!(lim, Operand::Local(n) if lp.blocks.iter().any(|&b| {
+            f.blocks[b].phis.iter().any(|q| &q.name == n)
+                || f.blocks[b].insts.iter().any(|q| &q.name == n)
+        })) {
+            return None;
+        }
+        let max_lim = outside_bound(f, &outside, lim, 0)?;
+        (max_lim >= init.checked_add(step)?).then(|| ((max_lim - init) / step) as usize)
+    })
+}
+
+fn outside_bound(
+    f: &Function,
+    outside: &HashMap<&str, &crate::llvm::Inst>,
+    op: &Operand,
+    depth: usize,
+) -> Option<u32> {
+    if depth > 16 {
+        return None;
+    }
+    match op {
+        Operand::Const(k) => Some(*k),
+        Operand::Undef => None,
+        Operand::Local(n) => {
+            if let Some(s) = f.slices.iter().find(|s| s.len == *n) {
+                return Some(s.capacity);
+            }
+            match &outside.get(n.as_str())?.op {
+                Op::Bin(Bin::And, a, Operand::Const(m))
+                | Op::Bin(Bin::And, Operand::Const(m), a) => Some(crate::slice::max_and(
+                    outside_bound(f, outside, a, depth + 1)?,
+                    *m,
+                )),
+                Op::Bin(Bin::Lshr, a, Operand::Const(k)) => Some(
+                    outside_bound(f, outside, a, depth + 1)?
+                        .checked_shr(*k)
+                        .unwrap_or(0),
+                ),
+                Op::Bin(Bin::Add, a, b) => outside_bound(f, outside, a, depth + 1)?
+                    .checked_add(outside_bound(f, outside, b, depth + 1)?),
+                Op::Zext(a) => outside_bound(f, outside, a, depth + 1),
+                _ => None,
+            }
+        }
+    }
 }
 
 #[cfg(test)]

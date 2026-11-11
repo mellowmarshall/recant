@@ -177,6 +177,33 @@ pub fn abstract_products(query: &str) -> Option<String> {
     Some(q)
 }
 
+/// `query` with constant-table equality premises (`:named pre_table_<k>`)
+/// weakened to `true`, or `None` when it has none. Sound when the exact
+/// premises are also checked `sat`: every model of `pre_table_<k>` satisfies
+/// `true`, so `unsat` under the weakened premise proves `unsat` under
+/// `pre_table_<k>` without case-splitting on 256-entry table constants.
+pub fn abstract_tables(query: &str) -> Option<String> {
+    if !query.contains(" :named pre_table_") {
+        return None;
+    }
+    let mut changed = false;
+    let mut out = String::with_capacity(query.len());
+    for line in query.lines() {
+        if let Some((_, rest)) = line.split_once(" :named pre_table_")
+            && line.starts_with("(assert (! ")
+        {
+            changed = true;
+            out.push_str("(assert (! true :named pre_table_");
+            out.push_str(rest);
+            out.push('\n');
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    changed.then_some(out)
+}
+
 /// The `w`-bit literal of the low `w` bits of `v`.
 pub fn lit(w: u32, v: u64) -> String {
     let v = if w >= 64 { v } else { v & ((1u64 << w) - 1) };

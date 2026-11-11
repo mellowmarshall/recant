@@ -277,7 +277,7 @@ const SLICE_1: &[Algo] = &[
         native: Native::Two(arith::collatz_steps),
         holds: None,
         expect: Expect::NotInPlace(
-            "the next value of `%n.sroa.0.011` is not an in-place update of it, and it has no trip-count bound the lifter can state (a constant trip count, a word shifted to zero, a Newton step for the square root, or a Euclid step)",
+            "the next value of `%n.sroa.0.011` is not an in-place update of it, and it has no trip-count bound the lifter can state (a constant trip count, a word shifted to zero, a Newton step for the square root, a Euclid step, or a counter up to a slice length)",
         ),
     },
     Algo {

@@ -25,10 +25,41 @@ impl Reader {
             return self.call(line, name, rhs, b);
         }
         let (width, arg_width, op) = match op {
-            "add" | "sub" | "mul" | "xor" | "and" | "or" | "shl" | "lshr" | "ashr" => {
+            "add" | "and" => {
                 let [a, c] = parts(rest)[..] else {
                     return Err(self.syntax(line, "expected two operands"));
                 };
+                if op == "and" && c.starts_with('%') {
+                    let first = a.split_whitespace().find(|t| !FLAGS.contains(t));
+                    let w = self.ty_val(line, first)?;
+                    let (_, a_tok) = crate::parse::last_two(a);
+                    let y = self.operand(line, Some(c), w)?;
+                    let x = if w == 64 {
+                        self.operand_and64(line, a_tok)?
+                    } else {
+                        self.operand(line, a_tok, w)?
+                    };
+                    (w, w, Op::Bin(bin(op), x, y))
+                } else {
+                    let (w, x) = self.typed_val(line, a)?;
+                    let y = match (op, w, &x) {
+                        ("and", 64, crate::llvm::Operand::Local(_)) => {
+                            self.operand_and64(line, Some(c))?
+                        }
+                        _ => self.operand(line, Some(c), w)?,
+                    };
+                    (w, w, Op::Bin(bin(op), x, y))
+                }
+            }
+            "sub" | "mul" | "xor" | "or" | "shl" | "lshr" | "ashr" => {
+                let [a, c] = parts(rest)[..] else {
+                    return Err(self.syntax(line, "expected two operands"));
+                };
+                if self.allow_i64
+                    && a.split_whitespace().find(|t| !FLAGS.contains(t)) == Some("i64")
+                {
+                    return Err(self.unsupported(line, format!("64-bit `{op}`")));
+                }
                 let (w, x) = self.typed(line, a)?;
                 let y = self.operand(line, Some(c), w)?;
                 (w, w, Op::Bin(bin(op), x, y))
@@ -51,8 +82,15 @@ impl Reader {
                     a.clone().next().unwrap_or_default(),
                     a.skip(1).collect::<Vec<_>>().join(" "),
                 );
+                let p_name = p;
                 let p = pred(p).ok_or_else(|| self.syntax(line, "unknown icmp predicate"))?;
-                let (w, x) = self.typed(line, &t)?;
+                let (w, x) = self.typed_val(line, &t)?;
+                if w == 64 && p != Pred::Eq {
+                    return Err(self.unsupported(
+                        line,
+                        format!("64-bit `icmp {p_name}` (only `icmp eq` is taken)"),
+                    ));
+                }
                 let y = self.operand(line, Some(c), w)?;
                 (1, w, Op::Icmp(p, x, y))
             }
@@ -72,8 +110,14 @@ impl Reader {
                 let (from, to) = rest
                     .split_once(" to ")
                     .ok_or_else(|| self.syntax(line, "expected `to`"))?;
-                let (fw, x) = self.typed(line, from)?;
+                let (fw, x) = match op {
+                    "trunc" => self.typed_val(line, from)?,
+                    _ => self.typed(line, from)?,
+                };
                 let tw = self.ty(line, Some(to.trim()))?;
+                if op == "trunc" {
+                    crate::slice::check_trunc64(self, line, from, fw, tw)?;
+                }
                 let op = match op {
                     "zext" => Op::Zext(x),
                     "sext" => Op::Sext(x),
@@ -107,7 +151,7 @@ impl Reader {
         let open = rest
             .find('[')
             .ok_or_else(|| self.syntax(line, "expected `[`"))?;
-        let width = self.ty(line, rest[..open].split_whitespace().last())?;
+        let width = self.ty_val(line, rest[..open].split_whitespace().last())?;
         let mut incoming = Vec::new();
         for p in parts(&rest[open..]) {
             let inner = p.trim_start_matches('[').trim_end_matches(']');

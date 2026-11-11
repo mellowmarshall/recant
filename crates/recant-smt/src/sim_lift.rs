@@ -65,7 +65,7 @@ use crate::llvm_walk::walk;
 use crate::rmir_segment;
 use crate::sim_invert::{Mirror, mirrored};
 use crate::sim_lift_mem::{Data, LOADS_CLAIM, STORES_CLAIM};
-use crate::smtlib::{Script, Sort, and, app, eq, lit, not, or, zext};
+use crate::smtlib::{Script, Sort, and, app, eq, extract, lit, not, or, zext};
 use recant_lift::relation::{Header, Holds};
 use recant_lift::{Contract, Lifted};
 use recant_mir::ir::{BinOp, Expr, Label, Link, Proc};
@@ -97,6 +97,7 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
     let f = &unrolled;
     crate::cert_lift::io_rule(f, &crate::cert_lift::Io::of(l), l.module.vars.len())
         .map_err(refused)?;
+    let bounds = crate::llvm_slice::bounds(f).map_err(refused)?;
     // the claim excludes `SAssert` only: `SCheck` cannot happen on a
     // checked module (core law L3)
     l.checked()
@@ -131,6 +132,7 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
         cuts: HashSet::new(),
         heads: BTreeSet::new(),
         bounded: false,
+        bounds,
         inputs: Vec::new(),
         pre: mem.as_ref().map(|d| d.pre.clone()).unwrap_or_default(),
         mem,
@@ -197,6 +199,9 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
         q.claims.extend(m.claims);
         q.inputs.extend(m.inputs);
     }
+    if !f.slices.is_empty() {
+        q.pre.sort_by_key(|(n, _)| !n.contains("slice_"));
+    }
     for (n, t) in &q.pre {
         s.assert_named(n, t);
     }
@@ -247,6 +252,7 @@ struct Query<'q> {
     /// The bound of the unrolled loops is one claim on the whole LLVM
     /// function (`bound`), not a claim of each segment.
     bounded: bool,
+    bounds: HashMap<String, u32>,
     inputs: Vec<String>,
     pre: Vec<(String, String)>,
     /// The data memory of a function with a run-time load or store
@@ -294,6 +300,12 @@ impl Query<'_> {
             )));
         }
         let x = self.declare(s, format!("{tag}p{i}"), Sort::Bv(p.width));
+        if let Some(sl) = self.f.slices.iter().find(|sl| sl.len == p.name) {
+            self.pre.push((
+                format!("pre_{tag}slice_p{i}"),
+                app("bvule", &[&x, &lit(p.width, u64::from(sl.capacity))]),
+            ));
+        }
         if let Some(r) = p.range {
             self.pre
                 .push((format!("pre_{tag}range_p{i}"), within(&x, p.width, r)));
@@ -314,12 +326,15 @@ impl Query<'_> {
         if self.l.unrolled.is_empty() || !self.l.headers.iter().all(|h| h.iteration.is_some()) {
             return Ok(());
         }
-        let r = crate::llvm_walk::encode(s, self.f, "b")
+        let r = crate::llvm_walk::encode_poison(s, self.f, "b")
             .map_err(|e| LiftError::Refused(format!("the bound: {e}")))?;
         self.inputs.extend(r.params.iter().cloned());
         self.pre.extend(r.pre);
         self.claims.push(not(&r.beyond));
         self.claims.push(not(&r.panic));
+        if !self.f.slices.is_empty() && self.mem.is_some() {
+            self.claims.push(not(&r.oob));
+        }
         self.bounded = true;
         Ok(())
     }
@@ -339,7 +354,7 @@ impl Query<'_> {
                 let mut words = Vec::new();
                 for i in 0..self.f.params.len() {
                     let v = self.param(s, &tag, i)?;
-                    words.push(zext(32 - v.w, &v.bits));
+                    words.push(word32(&v));
                     env.insert(self.f.params[i].name.clone(), v);
                 }
                 words.resize(vars, lit(32, 0));
@@ -371,6 +386,12 @@ impl Query<'_> {
                                 .ok_or_else(|| refused(format!("no LLVM value %{n}")))?;
                             let bits = self.declare(s, format!("{tag}v{k}"), Sort::Bv(w));
                             let poison = self.declare(s, format!("{tag}q{k}"), Sort::Bool);
+                            if w == 64 {
+                                let m = self.bounds.get(n).copied().ok_or_else(|| {
+                                    refused(format!("64-bit value %{n} has no bound"))
+                                })?;
+                                assumed.push(app("bvule", &[&bits, &lit(64, u64::from(m))]));
+                            }
                             value(&bits, &poison, w)
                         }
                     };
@@ -381,10 +402,7 @@ impl Query<'_> {
                 let mut words = Vec::new();
                 for (i, x) in h.holds.iter().enumerate() {
                     words.push(match x {
-                        Holds::Value(n) => {
-                            let v = &env[n];
-                            zext(32 - v.w, &v.bits)
-                        }
+                        Holds::Value(n) => word32(&env[n]),
                         Holds::Zero => lit(32, 0),
                         // the counter holds the iterations done
                         Holds::Count => n.clone(),
@@ -436,15 +454,18 @@ impl Query<'_> {
         // claim on the whole function (then the R-MIR run may stop only
         // where the LLVM run goes past it), or by each segment
         let beyond = or(&llvm.beyond);
-        let mut claims = match self.bounded {
-            true => vec![or(&[beyond, not(&seg.stops)])],
-            false => vec![not(&seg.stops), not(&beyond)],
+        let slice_bounded = self.bounded && !self.f.slices.is_empty() && self.mem.is_some();
+        let seg_oob = or(&llvm.oob);
+        let mut claims = match (self.bounded, slice_bounded) {
+            (true, true) => vec![or(&[beyond, seg_oob.clone(), not(&seg.stops)])],
+            (true, false) => vec![or(&[beyond, not(&seg.stops)])],
+            (false, _) => vec![not(&seg.stops), not(&beyond)],
         };
         // no run takes a guarded panic (`pre_*panic_*` excludes them), nor
         // reaches a run-time load out of its array (never assumed)
         claims.push(not(&or(&llvm.panics)));
-        if self.mem.is_some() {
-            claims.push(not(&or(&llvm.oob)));
+        if self.mem.is_some() && !slice_bounded {
+            claims.push(not(&seg_oob));
         }
         for (label, g, ws, rm) in &seg.arrivals {
             let Some((at, block, h)) = self
@@ -480,7 +501,10 @@ impl Query<'_> {
                 let both = and(&[g.clone(), a.guard.clone()]);
                 claims.push(app(
                     "=>",
-                    &[&both, &related(h, ws, &a.env, count.as_deref())],
+                    &[
+                        &both,
+                        &related(h, ws, &a.env, count.as_deref(), &self.bounds),
+                    ],
                 ));
                 // the memory there is one the loop's segment starts from
                 if let Some(m) = self
@@ -525,8 +549,9 @@ impl Query<'_> {
             // goes past the unrolling): the encoding's guards of the paths
             // after a stop are then no run, so the other claims are of the
             // runs that do not stop
-            let c = match (self.bounded, i) {
-                (true, 1..) => app("=>", &[&not(&seg.stops), &c]),
+            let c = match (self.bounded, slice_bounded, i) {
+                (true, true, 1..) => app("=>", &[&and(&[not(&seg.stops), not(&seg_oob)]), &c]),
+                (true, false, 1..) => app("=>", &[&not(&seg.stops), &c]),
                 _ => c,
             };
             self.claims.push(app("=>", &[&assumed, &c]));
@@ -549,11 +574,32 @@ fn facts(h: &Header, env: &HashMap<String, V>) -> Vec<String> {
 
 /// A `Bool`: the R-MIR `words` are the store `h` states on the LLVM values
 /// `env`, the loop's counter `count` (none: no count is right there).
-fn related(h: &Header, words: &[String], env: &HashMap<String, V>, count: Option<&str>) -> String {
+fn word32(v: &V) -> String {
+    if v.w > 32 {
+        extract(31, 0, &v.bits)
+    } else {
+        zext(32 - v.w, &v.bits)
+    }
+}
+
+fn related(
+    h: &Header,
+    words: &[String],
+    env: &HashMap<String, V>,
+    count: Option<&str>,
+    bounds: &HashMap<String, u32>,
+) -> String {
     let mut out = facts(h, env);
     for (x, w) in h.holds.iter().zip(words) {
         out.push(match x {
             Holds::Value(n) => match env.get(n) {
+                Some(v) if v.w > 32 => match bounds.get(n) {
+                    Some(&m) => and(&[
+                        eq(&zext(32, w), &v.bits),
+                        app("bvule", &[&v.bits, &lit(v.w, u64::from(m))]),
+                    ]),
+                    None => "false".to_string(),
+                },
                 Some(v) => eq(w, &zext(32 - v.w, &v.bits)),
                 None => "false".to_string(),
             },

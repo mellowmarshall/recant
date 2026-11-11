@@ -28,6 +28,7 @@ pub(crate) struct St<'a> {
     pub(crate) met: Vec<usize>,
     /// Each unrolled iteration's copy of its loop's header: the header
     /// and the iteration.
+    pub(crate) bounds: HashMap<String, u32>,
     pub(crate) marks: HashMap<String, (String, usize)>,
 }
 

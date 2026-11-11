@@ -107,6 +107,13 @@ impl Walk<'_> {
             loc: HashMap::new(),
         };
         for p in &blk.phis {
+            if p.width == 64 {
+                return Err(self.not_in_place(
+                    b,
+                    p.line,
+                    format!("64-bit phi `%{}` is not updated in place", p.name),
+                ));
+            }
             let x = self.var_for(&p.name, Role::Carried);
             self.mutable.insert(x.clone());
             ctx.cur.insert(x.clone(), p.name.clone());
@@ -118,6 +125,16 @@ impl Walk<'_> {
         let mut frozen: Vec<String> = Vec::new();
         let mut next = HashMap::new();
         for (i, inst) in blk.insts.iter().enumerate() {
+            if inst.width == 64 || inst.arg_width == 64 {
+                return Err(self.not_in_place(
+                    b,
+                    inst.line,
+                    format!(
+                        "64-bit instruction `%{}` is not updated in place",
+                        inst.name
+                    ),
+                ));
+            }
             if let Op::Store(..) = inst.op {
                 // no certificate covers it yet (`crate::store`, #51)
                 return Err(crate::store::in_loop(&self.f.name, inst.line));

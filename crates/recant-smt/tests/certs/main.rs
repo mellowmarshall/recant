@@ -63,6 +63,8 @@ mod rewrite;
 mod rules;
 mod segments;
 mod sim;
+mod slices;
+mod slices_near;
 mod stores;
 mod stores_poison;
 mod stores_rmw;

@@ -1,7 +1,9 @@
 //! One instruction line of the LLVM IR subset (`crate::llvm_ir` reads the
 //! function around it).
 
-use crate::llvm_ir::{Arg, Ins, Kind, Phi, Range, Term, arg, parens, range, split_top, width};
+use crate::llvm_ir::{
+    Arg, Ins, Kind, Phi, Range, Term, arg, parens, range_with, split_top, width_with,
+};
 
 /// What a line holds.
 pub(crate) enum Line {
@@ -43,43 +45,43 @@ const INTRINSICS: [&str; 10] = [
 ];
 
 /// `ty v` as `v` at the width of `ty`.
-fn typed(s: &str) -> Result<(u32, Arg), String> {
+fn typed(s: &str, allow_64: bool) -> Result<(u32, Arg), String> {
     let (ty, v) = s.trim().split_once(' ').ok_or(format!("operand `{s}`"))?;
-    let w = width(ty)?;
+    let w = width_with(ty, allow_64)?;
     Ok((w, arg(v, w)?))
 }
 
 /// Read one line (comments and metadata already cut).
-pub(crate) fn line(text: &str) -> Result<Line, String> {
+pub(crate) fn line_with(text: &str, allow_64: bool) -> Result<Line, String> {
     let (name, rest) = match text.split_once(" = ") {
         Some((n, r)) if n.starts_with('%') => (Some(n[1..].trim_matches('"').to_string()), r),
         _ => (None, text),
     };
     let (op, tail) = rest.split_once(' ').unwrap_or((rest, ""));
     match (name, op) {
-        (None, "br") => branch(tail).map(Line::Term),
+        (None, "br") => branch(tail, allow_64).map(Line::Term),
         (None, "unreachable") if tail.is_empty() => Ok(Line::Unreachable),
-        (Some(n), "phi") => phi(n, tail).map(Line::Phi),
-        (Some(n), o) if BINS.contains(&o) => bin(n, o, tail),
-        (Some(n), "icmp") => icmp(n, tail),
+        (Some(n), "phi") => phi(n, tail, allow_64).map(Line::Phi),
+        (Some(n), o) if BINS.contains(&o) => bin(n, o, tail, allow_64),
+        (Some(n), "icmp") => icmp(n, tail, allow_64),
         (Some(n), "select") => {
             let ops = split_top(tail);
             let [c, a, b] = ops.as_slice() else {
                 return Err("select needs three operands".to_string());
             };
-            let (cw, c) = typed(c)?;
-            let ((w, a), (bw, b)) = (typed(a)?, typed(b)?);
+            let (cw, c) = typed(c, allow_64)?;
+            let ((w, a), (bw, b)) = (typed(a, allow_64)?, typed(b, allow_64)?);
             if cw != 1 || w != bw {
                 return Err("select operand widths".to_string());
             }
             ins(Some(n), w, Kind::Select(c, a, b))
         }
-        (Some(n), o) if CASTS.contains(&o) => cast(n, o, tail),
+        (Some(n), o) if CASTS.contains(&o) => cast(n, o, tail, allow_64),
         (Some(n), "freeze") => {
-            let (w, a) = typed(tail)?;
+            let (w, a) = typed(tail, allow_64)?;
             ins(Some(n), w, Kind::Freeze(a))
         }
-        (n, "call" | "tail") => call(n, rest),
+        (n, "call" | "tail") => call(n, rest, allow_64),
         (_, o) => Err(format!("`{o}` is outside the subset")),
     }
 }
@@ -102,7 +104,7 @@ fn flags<'s>(s: &'s str, allowed: &[&str]) -> (Vec<String>, &'s str) {
     (fl, s)
 }
 
-fn branch(tail: &str) -> Result<Term, String> {
+fn branch(tail: &str, allow_64: bool) -> Result<Term, String> {
     let label = |s: &str| {
         s.trim()
             .strip_prefix("label %")
@@ -111,7 +113,7 @@ fn branch(tail: &str) -> Result<Term, String> {
     };
     match split_top(tail).as_slice() {
         [l] => Ok(Term::Br(label(l)?)),
-        [c, t, f] => match typed(c)? {
+        [c, t, f] => match typed(c, allow_64)? {
             (1, c) => Ok(Term::CondBr(c, label(t)?, label(f)?)),
             _ => Err("branch condition is not i1".to_string()),
         },
@@ -119,9 +121,9 @@ fn branch(tail: &str) -> Result<Term, String> {
     }
 }
 
-fn phi(name: String, tail: &str) -> Result<Phi, String> {
+fn phi(name: String, tail: &str, allow_64: bool) -> Result<Phi, String> {
     let (ty, list) = tail.trim().split_once(' ').ok_or("phi")?;
-    let w = width(ty)?;
+    let w = width_with(ty, allow_64)?;
     let incoming = split_top(list)
         .into_iter()
         .map(|edge| {
@@ -145,10 +147,10 @@ fn phi(name: String, tail: &str) -> Result<Phi, String> {
     })
 }
 
-fn bin(name: String, op: &str, tail: &str) -> Result<Line, String> {
+fn bin(name: String, op: &str, tail: &str, allow_64: bool) -> Result<Line, String> {
     let (fl, rest) = flags(tail, &BIN_FLAGS);
     let (ty, ops) = rest.split_once(' ').ok_or("binary operands")?;
-    let w = width(ty)?;
+    let w = width_with(ty, allow_64)?;
     let [a, b] = split_top(ops)[..] else {
         return Err("binary operands".to_string());
     };
@@ -162,14 +164,14 @@ fn bin(name: String, op: &str, tail: &str) -> Result<Line, String> {
     ins(Some(name), w, kind)
 }
 
-fn icmp(name: String, tail: &str) -> Result<Line, String> {
+fn icmp(name: String, tail: &str, allow_64: bool) -> Result<Line, String> {
     let (fl, rest) = flags(tail, &["samesign"]);
     let (pred, rest) = rest.split_once(' ').ok_or("icmp")?;
     if !PREDS.contains(&pred) {
         return Err(format!("predicate `{pred}`"));
     }
     let (ty, ops) = rest.split_once(' ').ok_or("icmp operands")?;
-    let w = width(ty)?;
+    let w = width_with(ty, allow_64)?;
     let [a, b] = split_top(ops)[..] else {
         return Err("icmp operands".to_string());
     };
@@ -183,11 +185,11 @@ fn icmp(name: String, tail: &str) -> Result<Line, String> {
     ins(Some(name), 1, kind)
 }
 
-fn cast(name: String, op: &str, tail: &str) -> Result<Line, String> {
+fn cast(name: String, op: &str, tail: &str, allow_64: bool) -> Result<Line, String> {
     let (fl, rest) = flags(tail, &CAST_FLAGS);
     let (src, to) = rest.split_once(" to ").ok_or("cast form")?;
-    let (from, a) = typed(src)?;
-    let w = width(to.trim())?;
+    let (from, a) = typed(src, allow_64)?;
+    let w = width_with(to.trim(), allow_64)?;
     let kind = Kind::Cast {
         op: op.to_string(),
         flags: fl,
@@ -201,7 +203,7 @@ fn cast(name: String, op: &str, tail: &str) -> Result<Line, String> {
 const NOALIAS_SCOPE: &str = "llvm.experimental.noalias.scope.decl";
 
 /// `[tail] call [attributes] ty @llvm.<f>.<ty>(args)`.
-fn call(name: Option<String>, rest: &str) -> Result<Line, String> {
+fn call(name: Option<String>, rest: &str, allow_64: bool) -> Result<Line, String> {
     let at = rest.find('@').ok_or("a call without a callee")?;
     let open = rest[at..].find('(').ok_or("call arguments")? + at;
     let callee = &rest[at + 1..open];
@@ -213,8 +215,12 @@ fn call(name: Option<String>, rest: &str) -> Result<Line, String> {
         |a| -> Result<(u32, Arg, Option<Range>), String> {
             let toks: Vec<&str> = a.split_whitespace().collect();
             let (first, last) = (toks.first().copied(), toks.last().copied());
-            let w = width(first.unwrap_or_default())?;
-            Ok((w, arg(last.unwrap_or_default(), w)?, range(a)?))
+            let w = width_with(first.unwrap_or_default(), allow_64)?;
+            Ok((
+                w,
+                arg(last.unwrap_or_default(), w)?,
+                range_with(a, allow_64)?,
+            ))
         },
     );
     if callee.starts_with("llvm.dbg.") {
@@ -237,7 +243,7 @@ fn call(name: Option<String>, rest: &str) -> Result<Line, String> {
             _ => Err("llvm.assume form".to_string()),
         };
     }
-    let w = width(ret)?;
+    let w = width_with(ret, allow_64)?;
     // `llvm.<f>.<ret>`, or `llvm.scmp.<ret>.<ret>`: this reading takes
     // the three-way compare only on operands of the result's width
     let base = match callee == format!("llvm.scmp.{ret}.{ret}") {

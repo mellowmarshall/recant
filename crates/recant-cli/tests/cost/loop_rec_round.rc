@@ -1,9 +1,9 @@
-// loop_rec.rc with an update in the loop's return part (#424 review):
-// the do part runs on each of the five passes, the loop part only on the
-// four rounds, as the last pass leaves at `until i == 5`. So in the
-// worst run (2^32 activations, all through the self call) the do part's
-// updates count 5 * 2^32 times, the loop part's 4 * 2^32, and r is
-// (1 + 10 + 4 + 1 + 1) * 2^32 = 17 * 2^32 updates.
+// loop_rec.rc with an update in the loop's return part (#424 review,
+// #476): the do part runs on each of the five passes, the loop part only
+// on the four rounds, as the last pass leaves at `until i == 5`. Across
+// the 2^32 - 1 calling activations, the do part's updates count
+// 5 * (2^32 - 1) times, the loop part's 4 * (2^32 - 1), and r is
+// 17 * (2^32 - 1) updates.
 //
 // run: [3, 0, 0] -> [3, 27, 0] with fuel 8
 

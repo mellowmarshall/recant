@@ -1,12 +1,17 @@
-//! A value fact across a self call (#430, slice 5 of #24; `crate::cost`,
-//! module doc, The recursion rule): the plans of a recursive procedure's
-//! chain in one direction. A store variable that no statement of the
-//! procedure touches keeps its word through the whole run, in every
-//! activation of the chain and on every pass. So a *frozen* fork, one
-//! whose condition reads only such variables, goes the same way in every
-//! activation of a run. The worst case is the most, over the ways the
-//! frozen forks can go, of `(A − 1) · T + H` (`crate::cost::worst_dir`)
-//! with each fork cut to its way.
+//! Value facts and guard exhaustion across a self call (#430, #476;
+//! `crate::cost`, module doc, The recursion rule): the plans of a recursive
+//! procedure's chain in one direction.
+//!
+//! 1. **Frozen forks (#430):** a store variable that no statement of the
+//!    procedure touches keeps its word in every activation and on every
+//!    pass, so a fork reading only such variables goes the same way in
+//!    every activation of a run.
+//! 2. **Guard exhaustion (#476):** across `A = 2^32` activations an odd
+//!    step visits every 32-bit word at the recursion guard `gb`. In a run
+//!    of `A` activations (`A − 1` outer activations, all past `gb`'s false
+//!    label), the `A`-th activation must meet `gb`'s literal and take its
+//!    true label (`guard_plan`); any run whose deepest activation takes
+//!    `gb`'s false label has at most `A − 1` activations (`A − 2` outer).
 
 use super::bound::{Delta, span};
 use super::graph::ends;
@@ -15,20 +20,11 @@ use super::recur;
 use crate::ir::{Dir, Label, Link, Proc};
 
 /// The most frozen forks whose ways are taken apart (2^FROZEN plans); a
-/// frozen fork past them goes either way in each plan, which is sound (an
-/// uncut fork only adds paths). No program here has more than 6.
+/// frozen fork past them goes either way in each plan, which is sound.
 const FROZEN: usize = 6;
 
 /// The store variables (slots) of `p` that no statement touches, with
-/// `writes` the procedures' write sets: at each statement's start and end
-/// in each block the slot keeps its word at the block's start (so no
-/// write, not even one undone later in the block, no call that writes it
-/// or passes another value in its slot), and each tail passes it in its
-/// own slot. Then by induction over the run's statements every block of
-/// every activation sees the word the outermost activation started with.
-/// The tail check (`j == len`) is defensive: the lowering passes each slot
-/// in its own place, so no source program reaches it (#430's review); it
-/// guards hand-written R-MIR, which `wf::check` lets pass a slot elsewhere.
+/// `writes` the procedures' write sets.
 pub(crate) fn untouched(p: &Proc, writes: &[Vec<bool>]) -> Vec<bool> {
     let n = p.blocks.first().map_or(0, |b| b.head.values().len());
     let mut out = vec![true; n];
@@ -74,21 +70,21 @@ pub(crate) struct Chains {
     pub(crate) marks: Vec<bool>,
     /// The plan of all runs.
     full: Plan,
-    /// A plan for each way the frozen forks go (none: no frozen fork;
-    /// `None`: the cut leaves a loop with no proven bound, and the full
-    /// plan bounds the way's runs).
-    ways: Vec<Option<Plan>>,
+    /// `full` cut to the recursion guard's true label (activation `A`).
+    guard_full: Option<Plan>,
+    /// For each way the frozen forks go: `(way_plan, guard_way_plan)`.
+    ways: Vec<(Option<Plan>, Option<Plan>)>,
 }
 
-/// The worst run of a chain in one class: its events, and the plan and
-/// runs of its outer activations' path and of its last one's.
+/// The worst run of a chain in one class: its events, its outer-activation
+/// count, and the plan and runs of its outer and deepest activations.
 #[derive(Clone, Copy)]
 pub(crate) struct Run<'a> {
     /// The run's events.
     pub(crate) events: u64,
-    /// Each outer activation's path: [`Runs::Through`] the self calls
-    /// when the run ends, [`Runs::To`] them when it stops in its deepest
-    /// activation.
+    /// Outer activations in this run (`A − 1`, `A − 2`, or `0`).
+    pub(crate) calling: u64,
+    /// Each outer activation's path: [`Runs::Through`] or [`Runs::To`].
     pub(crate) outer: (&'a Plan, Runs<'a>),
     /// The last activation's path: [`Runs::Done`] or [`Runs::Avoiding`].
     pub(crate) last: (&'a Plan, Runs<'a>),
@@ -96,19 +92,23 @@ pub(crate) struct Run<'a> {
 
 impl Chains {
     /// The chain of `p` (procedure `me` of its table) in direction `dir`,
-    /// of at most `activations` activations, with `full` its plan.
+    /// bounded by `chain`, with `writes` the module's write sets (for frozen
+    /// forks) and `w_plan` the returning-call write sets (for loop bounds).
     pub(crate) fn new(
         p: &Proc,
         me: usize,
         writes: &[Vec<bool>],
+        w_plan: &[Vec<bool>],
         dir: Dir,
-        activations: u64,
+        chain: &recur::Chain,
         full: Plan,
     ) -> Chains {
+        let guards: Vec<_> = chain.guards.iter().map(|g| g.0).collect();
         let marks = recur::calls_by_block(p, me)
             .iter()
             .map(|n| n[0] > 0)
             .collect();
+        let guard_full = Plan::cut(p, dir, w_plan, &guards).ok();
         let forks = frozen(p, dir, &untouched(p, writes));
         let forks = &forks[..forks.len().min(FROZEN)];
         let count = match forks.is_empty() {
@@ -117,34 +117,29 @@ impl Chains {
         };
         let ways = (0..count)
             .map(|way| {
-                let keep: Vec<(usize, Label)> = forks
+                let mut keep: Vec<(usize, Label)> = forks
                     .iter()
                     .enumerate()
                     .map(|(i, (b, l))| (*b, l[(way >> i) & 1]))
                     .collect();
-                // A cut only removes edges, and each structured loop keeps
-                // the bound of its entry guard, so no source program's cut
-                // fails (#430's review). Should one fail (a loop that only
-                // an exit rule bounds, with that exit cut), that way takes
-                // the full plan: its paths are a superset, so still a bound.
-                Plan::cut(p, dir, writes, &keep).ok()
+                let way_plan = Plan::cut(p, dir, w_plan, &keep).ok();
+                keep.extend_from_slice(&guards);
+                let guard_way = Plan::cut(p, dir, w_plan, &keep).ok();
+                (way_plan, guard_way)
             })
             .collect();
         Chains {
-            activations,
+            activations: chain.activations,
             marks,
             full,
+            guard_full,
             ways,
         }
     }
 
     /// The worst run of each class (`own` the events of each block's pass,
-    /// its self calls' callee left out): [`crate::cost::worst_dir`] has the
-    /// argument. A run's frozen forks each go one way, so it is a run of
-    /// one way's plan and of the full plan, and each of its paths takes at
-    /// most the lesser figure of the two. The most over the ways (the
-    /// first on a tie; with no frozen fork, the full plan's).
-    pub(crate) fn worst<const N: usize>(&self, own: &[[u64; N]]) -> [Run<'_>; N] {
+    /// its self calls' callee left out).
+    pub(crate) fn worst<'s, const N: usize>(&'s self, own: &[[u64; N]]) -> [Run<'s>; N] {
         let m = &self.marks[..];
         let kinds = [
             Runs::Through(m),
@@ -152,39 +147,97 @@ impl Chains {
             Runs::To(m),
             Runs::Avoiding(m),
         ];
-        let figures = |p: &Plan| kinds.map(|r| p.figure(own, r));
-        let full = figures(&self.full);
+        let eval = |p: &Plan| kinds.map(|r| (p.has_run(r), p.figure(own, r)));
+        let full_f = eval(&self.full);
+        let g_full = self.guard_full.as_ref().unwrap_or(&self.full);
+        let g_full_f = eval(g_full);
         let ways: Vec<_> = match self.ways.is_empty() {
-            true => vec![(&self.full, full)],
+            true => vec![(&self.full, full_f, g_full, g_full_f)],
             false => self
                 .ways
                 .iter()
-                .map(|p| p.as_ref().unwrap_or(&self.full))
-                .map(|p| (p, figures(p)))
+                .map(|(wp, gp)| {
+                    let wp = wp.as_ref().unwrap_or(&self.full);
+                    let gp = gp.as_ref().unwrap_or(g_full);
+                    (wp, eval(wp), gp, eval(gp))
+                })
                 .collect(),
         };
-        let calling = self.activations.saturating_sub(1);
+        let call_full = self.activations.saturating_sub(1);
+        let call_short = self.activations.saturating_sub(2);
         std::array::from_fn(|k| {
-            let mut best: Option<Run> = None;
-            for (p, f) in &ways {
-                // each path's lesser figure, and its plan
-                let pick = |i: usize| match f[i][k] < full[i][k] {
-                    true => (f[i][k], (*p, kinds[i])),
-                    false => (full[i][k], (&self.full, kinds[i])),
-                };
+            let mut best: Option<Run<'s>> = None;
+            let mut consider = |cand: Run<'s>| {
+                if best.is_none_or(|b| cand.events > b.events) {
+                    best = Some(cand);
+                }
+            };
+            for (wp, wf, gp, gf) in &ways {
                 for (o, l) in [(0, 1), (2, 3)] {
-                    let ((t, outer), (h, last)) = (pick(o), pick(l));
-                    let events = t.saturating_mul(calling).saturating_add(h);
-                    if best.is_none_or(|b| events > b.events) {
-                        best = Some(Run {
-                            events,
-                            outer,
-                            last,
-                        });
+                    let any_last = pick_pair(l, k, &kinds, (*wp, wf), (&self.full, &full_f));
+                    let guard_last = match (
+                        pick_pair(l, k, &kinds, (*gp, gf), (g_full, &g_full_f)),
+                        any_last,
+                    ) {
+                        (Some(g), Some(a)) => Some(if g.0 <= a.0 { g } else { a }),
+                        (g, _) => g,
+                    };
+                    match pick_pair(o, k, &kinds, (*wp, wf), (&self.full, &full_f)) {
+                        None => {
+                            if let Some((h, last)) = any_last {
+                                consider(Run {
+                                    events: h,
+                                    calling: 0,
+                                    outer: (&self.full, kinds[o]),
+                                    last,
+                                });
+                            }
+                        }
+                        Some((t, outer)) => {
+                            if let Some((hg, last_g)) = guard_last {
+                                consider(Run {
+                                    events: t.saturating_mul(call_full).saturating_add(hg),
+                                    calling: call_full,
+                                    outer,
+                                    last: last_g,
+                                });
+                            }
+                            if self.activations >= 2
+                                && let Some((ha, last_a)) = any_last
+                            {
+                                consider(Run {
+                                    events: t.saturating_mul(call_short).saturating_add(ha),
+                                    calling: call_short,
+                                    outer,
+                                    last: last_a,
+                                });
+                            }
+                        }
                     }
                 }
             }
-            best.expect("a way")
+            best.unwrap_or(Run {
+                events: 0,
+                calling: 0,
+                outer: (&self.full, kinds[0]),
+                last: (&self.full, kinds[3]),
+            })
         })
+    }
+}
+
+fn pick_pair<'a, const N: usize>(
+    i: usize,
+    k: usize,
+    kinds: &[Runs<'a>; 4],
+    a: (&'a Plan, &[(bool, [u64; N]); 4]),
+    b: (&'a Plan, &[(bool, [u64; N]); 4]),
+) -> Option<(u64, (&'a Plan, Runs<'a>))> {
+    if !a.1[i].0 || !b.1[i].0 {
+        return None;
+    }
+    match a.1[i].1[k] < b.1[i].1[k] {
+        true => Some((a.1[i].1[k], (a.0, kinds[i]))),
+        false => Some((b.1[i].1[k], (b.0, kinds[i]))),
     }
 }

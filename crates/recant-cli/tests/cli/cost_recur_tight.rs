@@ -165,53 +165,60 @@ fn data_by_line(c: &Costed) -> (Vec<(String, u64)>, u64) {
     (lines, sum)
 }
 
-/// loop_rec (#424 review): a loop of five passes before each self call.
-/// The worst case is `13 · (2^32 − 1) + 11` updates (#430; #424 took 13 ·
-/// 2^32): a run that stops in its deepest activation, after `k -= 1` and
-/// the loop (11), with each outer activation's path to its self call
-/// counted to the self call's block whole (13; a run that ends takes 13 ·
-/// (2^32 − 1), as the base case is skip). The figure of each update in
-/// the loop is its passes in that run, `5 · 2^32` (the loop's run counts
-/// them: four rounds and a last pass, in each of 2^32 activations), so
-/// the data figures add up to the worst case. A run from k = j makes j +
-/// 1 activations and 13 · j updates: the bound is 11 over, at most.
+/// loop_rec (#424 review, #476): a loop of five passes before each self
+/// call. Guard exhaustion proves activation `2^32` must take `k == 0`
+/// (`skip`), while any stopped run at `k != 0` has at most `2^32 − 2`
+/// outer activations (`13 · (2^32 − 2) + 11 < 13 · (2^32 − 1)`), so the
+/// worst case is `13 · (2^32 − 1)` exact. Each update in the loop counts
+/// `5 · (2^32 − 1)` passes, adding up to the worst case, and runs from
+/// `k = j` take `13 · j` updates either way.
 #[test]
 fn a_loop_s_statements_count_their_passes() {
     let c = fixture("loop_rec");
     let w = c.costs.procs[0].clone().expect("bounded");
-    assert_eq!(w.0[0], 13 * (A - 1) + 11, "{w:?}");
+    assert_eq!(w.0[0], 13 * (A - 1), "{w:?}");
     let (lines, sum) = data_by_line(&c);
-    for line in ["line 19", "line 20"] {
+    for line in ["line 17", "line 18"] {
         let at = lines.iter().find(|x| x.0 == line).map(|x| x.1);
-        assert_eq!(at, Some(5 * A), "{line}: {lines:?}");
+        assert_eq!(at, Some(5 * (A - 1)), "{line}: {lines:?}");
     }
     assert_eq!(sum, w.0[0], "{lines:?}");
-    for j in [1u32, 3] {
-        let (n, e, done) = run(&c, Dir::Forward, &[j, 0, 0], j + 5);
-        assert!(done && n == j as usize + 1, "{j}: {n}");
-        assert_eq!(e.0[0], 13 * u64::from(j), "{j}: {e:?}");
+    for j in [1u32, 3, 9] {
+        for (dir, a0) in [(Dir::Forward, 0u32), (Dir::Backward, 5 * j)] {
+            let (n, e, done) = run(&c, dir, &[j, a0, 0], j + 5);
+            assert!(done && n == j as usize + 1, "{j} {dir:?}: {n}");
+            assert_eq!(e.0[0], 13 * u64::from(j), "{j} {dir:?}: {e:?}");
+        }
     }
 }
 
-/// loop_rec_round: loop_rec with an update in the loop's return part,
-/// which runs on the four rounds and not on the last pass. So the do
-/// part's updates count 5 · 2^32, the loop part's 4 · 2^32, and the data
-/// figures add up to the worst case, `17 · (2^32 − 1) + 15` (as in
-/// loop_rec, a run that stops in its deepest activation after the loop).
-/// A run from k = j takes 17 · j updates.
+/// loop_rec_round (#424 review, #476): loop_rec with an update in the
+/// loop's return part, which runs on the four rounds and not on the last
+/// pass. Across the `2^32 − 1` calling activations, the do part's updates
+/// count `5 · (2^32 − 1)`, the loop part's `4 · (2^32 − 1)`, and the data
+/// figures add up to the exact worst case, `17 · (2^32 − 1)`.
 #[test]
 fn a_loop_s_last_pass_counts_once() {
     let c = fixture("loop_rec_round");
     let w = c.costs.procs[0].clone().expect("bounded");
-    assert_eq!(w.0[0], 17 * (A - 1) + 15, "{w:?}");
+    assert_eq!(w.0[0], 17 * (A - 1), "{w:?}");
     let (lines, sum) = data_by_line(&c);
-    for (line, n) in [("line 18", 5 * A), ("line 19", 5 * A), ("line 21", 4 * A)] {
+    for (line, n) in [
+        ("line 18", 5 * (A - 1)),
+        ("line 19", 5 * (A - 1)),
+        ("line 21", 4 * (A - 1)),
+    ] {
         let at = lines.iter().find(|x| x.0 == line).map(|x| x.1);
         assert_eq!(at, Some(n), "{line}: {lines:?}");
     }
     assert_eq!(sum, w.0[0], "{lines:?}");
-    let (_, e, done) = run(&c, Dir::Forward, &[3, 0, 0], 8);
-    assert!(done && e.0[0] == 51, "{e:?}");
+    for j in [1u32, 3] {
+        for (dir, a0) in [(Dir::Forward, 0u32), (Dir::Backward, 9 * j)] {
+            let (n, e, done) = run(&c, dir, &[j, a0, 0], j + 5);
+            assert!(done && n == j as usize + 1, "{j} {dir:?}: {n}");
+            assert_eq!(e.0[0], 17 * u64::from(j), "{j} {dir:?}: {e:?}");
+        }
+    }
 }
 
 /// tail_after (#424 review): the self call's path (five updates) is the

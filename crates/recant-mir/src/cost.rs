@@ -145,18 +145,22 @@
 //!   ([`Refused::Step`]). Its offset at the guard's jump (`o`) is then
 //!   known too: every path to a self call passes the guard, so a word not
 //!   known there is not known at the self call;
-//! - and no run of one activation makes two self calls (the plan's most
-//!   self calls on a path is at most 1: [`Refused::Tree`]).
+//! - and either one activation makes at most one self call (`plan.worst`
+//!   at most 1), or a single self call inside a loop has an inductive
+//!   slot-preservation summary (`crate::cost::preserves`,
+//!   `crate::cost::summary`; else [`Refused::Tree`]).
 //!
-//! Then the activation at depth `j` sees `k0 + j·d + o` at its guard, and
-//! an odd step meets `L` within 2^32 activations; the activation that
-//! meets it makes no self call. So a run is one chain of at most `A =
-//! 2^32 / gcd(d, 2^32)` = 2^32 activations, all but the last through a
-//! self call, and its worst case is `(A − 1) · T + H` (#424): `T` the
-//! most events of one activation that passes a self call (counted as one
-//! `control`), `H` the most of an activation that makes none (#430; or,
-//! for a run that stops in its deepest activation, `(A − 1) · T_to +
-//! H_avoid`: [`worst_dir`] has the argument). So a base case that runs
+//! When one activation makes at most one self call, the activation at
+//! depth `j` sees `k0 + j·d + o` at its guard, and an odd step meets `L`
+//! within `A = 2^32 / gcd(d, 2^32)` = 2^32 activations. Across `A`
+//! activations, `A − 1` outer activations visit `2^32 − 1` distinct words
+//! past every valid odd-step literal guard's false label, forcing
+//! activation `A` onto each guard's true label (`(A − 1) · T + H_guard`
+//! and `(A − 1) · T_to + H_avoid,guard`), while a deepest activation that
+//! takes a guard's false label has depth at most `A − 1` (`(A − 2) · T +
+//! H` and `(A − 2) · T_to + H_avoid`, #424, #430, #476; [`worst_dir`] has
+//! the argument, and `crate::cost::loop_runs` splits loops holding a self
+//! call per activation). So a base case that runs
 //! once counts once: `base_heavy` (crates/recant-cli/tests/cost/
 //! base_heavy.rc) is `2 · (2^32 − 1) + 4` updates, not `4 · 2^32`. **A
 //! value fact across the self call** (#430, `crate::cost::chains`): a
@@ -186,31 +190,27 @@
 //! is `x1 == x2`, no counter, and from `(x1, x2) = (1, 3)` the pairs its
 //! nested uncalls see are never equal (not mod 8, so not mod 2^32): no
 //! bound backward, so `fib` stays unbounded, refused backward for its
-//! guard. `rec_in_loop`'s `r` steps
-//! `d` by one past `d == 0` either way, but its loop's counter `k` is
-//! written by the self call in it, so no loop rule bounds the loop, and
-//! the self call is on every pass of the loop (up to 2^32 in one
-//! activation: a tree to the plan). Its runs are small: an activation
-//! that returns leaves `k` as it came (its loop asserts `k == 0` on entry,
-//! ends at `k == n`, and `k -= n` gives 0), so with `d = 1` the inner
-//! calls all take the base case, and with `d ≥ 2` the first inner call
-//! enters its loop with `k = 1` and stops (`SAssert`). So a run has at
-//! most two levels; the heaviest is `d = 1, n = 0`: 2^32 passes, each 4
-//! updates and a leaf activation. But no fact of one variable carries
-//! this: the inner entry does not see `k ≥ 1` on every pass (with `n = 0`
-//! pass 2^32 calls `r` with `k = 0`, the counter wrapped), and only
-//! `d − 1 == 0` makes that call safe. The bound needs a fact of two
-//! variables across the self call (`d` as it came, and `k` on the first
-//! pass), proven by induction over the activations that return: a
-//! summary of `r`, not a counter and a guard (#424).
+//! guard. `rec_in_loop`'s `r` (#476, `crate::cost::preserves`,
+//! `crate::cost::summary`) steps `d` by one past `d == 0` either way,
+//! and an inductive summary across forward and backward runs proves that
+//! every returning activation restores `d` and `k` (`from k == 0 … until
+//! k == n; k -= n`). Forward, `d = 1` runs up to 2^32 leaf calls, while
+//! `d ≥ 2` calls `r` on pass 1 with `k = 1` and stops at `from k == 0`.
+//! Backward (`uncall r`), when `n == 0` and `k == 0`, pass 1 chains down
+//! `d_0, …, 2, 1, 0` (`d = 1` completes 2^32 leaf calls and restores
+//! `k = 0`), cannot exit `d = 2` on pass 1 (`k = 2^32 − 1 != 0`), and
+//! stops immediately on pass 2's inner entry (`2^32 − 1 != n`).
 
 pub mod blame;
 pub mod bound;
 mod chains;
 pub mod graph;
 mod joint;
+mod loop_runs;
 pub mod plan;
+mod preserves;
 pub mod recur;
+mod summary;
 
 use crate::interp::Site;
 use crate::invert::Oriented;
@@ -578,53 +578,39 @@ pub fn worst_self<const N: usize>(
 }
 
 /// [`worst_self`] for runs in direction `dir` alone (a count of
-/// `u64::MAX` is a sum that saturated: [`Unbounded::Overflow`]). With self
-/// calls, the recursion rule's chain of at most `A` activations, each
-/// making at most one self call, for each class the larger of `(A − 1)
-/// · T + H` and `(A − 1) · T_to + H_avoid`. Over the plan's nodes (a loop
-/// one node, its whole run), the callee of a self call left out:
-/// - `T`: the most events of a path through a node that holds a self
-///   call;
-/// - `T_to`: the most of a path that ends at the first such node (counted
-///   whole);
-/// - `H`: the most of a path that passes no block with a self call
-///   outside a loop and ends at a block with no jump (the activation's
-///   end);
-/// - `H_avoid`: the same, ended anywhere.
+/// `u64::MAX` is a sum that saturated: [`Unbounded::Overflow`]).
 ///
-/// Each is the least of the full plan's and the plan of the way the
-/// frozen forks go (`crate::cost::chains`), and the worst case is the
-/// most over the ways: a run's frozen forks go one way in all its
-/// activations.
+/// With self calls (`crate::cost::summary`):
+/// - When one activation makes at most one self call (`crate::cost::chains`),
+///   each class takes the largest over frozen-fork ways of the guard-exhausted
+///   `k = A` candidates (`(A − 1) · T + H_guard` and `(A − 1) · T_to +
+///   H_avoid,guard`, with every valid odd-step literal guard's false label
+///   cut) and the unconstrained `k ≤ A − 1` candidates (`(A − 2) · T + H`
+///   and `(A − 2) · T_to + H_avoid`). With the callee of a self call left
+///   out and loops holding a self call split per activation by
+///   `crate::cost::loop_runs` (`AvoidDone`, `AvoidStop`, `ThroughDone`,
+///   `ThroughStop`, `ToStop`):
+///   - `T`: the most events of a path through a self call (either ended
+///     or stopped at or after it);
+///   - `T_to`: the most of a path that ends at the first self call;
+///   - `H`, `H_guard`: the most of a path that visits no self call and
+///     reaches the activation's end (unconstrained, or with all valid
+///     odd-step literal guards forced to their true labels);
+///   - `H_avoid`, `H_avoid,guard`: the same, ended anywhere.
+/// - When `plan.worst` exceeds 1 because a single loop-held self call
+///   repeats across passes, `crate::cost::summary` bounds preserved loop
+///   chains (`FirstPassStops` and `SecondPassStops`, proved by
+///   `crate::cost::preserves`) or refuses with [`Refused::Tree`].
 ///
-/// It bounds every run in direction `dir`. A run of `k` activations
-/// (`1 ≤ k ≤ A`, the chain's bound) is one chain, activation `j + 1`
-/// called by activation `j`'s self call: each activation makes at most
-/// one self call, so once its self call returns it makes no other. The
-/// activation that meets the guard is at depth at most `A − 1` and makes
-/// no self call; so an activation whose path reaches a self call's block
-/// (past the guard's false label) is at depth at most `A − 2`. Three
-/// cases cover every run:
-/// 1. It ends: activations `1 … k − 1` each take a path through their self
-///    call (at most `T`) and the last returns with no self call (at most
-///    `H`): `(k − 1) · T + H`.
-/// 2. It stops after the deepest activation `k` returned, in activation
-///    `j < k`: the activations above `j` are inside their self calls (at
-///    most `T_to ≤ T` each), `j` on a path through its self call (at most
-///    `T`), `j + 1 … k − 1` took `T` and `k` took `H`: at most `(k − 1) ·
-///    T + H`.
-/// 3. It stops in its deepest activation `k`: the `k − 1` above are inside
-///    their self calls (at most `T_to` each). If `k`'s path is in a self
-///    call's block, `k ≤ A − 1` and its path is at most `T_to`, so the run
-///    is at most `(A − 1) · T_to ≤ (A − 1) · T`; else its path passes no
-///    such block outside a loop, at most `H_avoid`: `(A − 1) · T_to +
-///    H_avoid`.
-///
-/// A self call inside a loop is no exception: a run of the loop that holds
-/// it passes the loop's node, whose weight bounds its whole run. Each
-/// figure is at most the longest path's, so the form is at most the old
-/// `A · H` (#424: a base case that runs once is no longer counted `A`
-/// times; #430: the last activation makes no self call).
+/// In the single-chain case (`1 ≤ k ≤ A`, `A = 2^32`), activation `j + 1`
+/// is called by activation `j`'s sole self call. When `k = A`, the `A − 1`
+/// outer activations take `2^32 − 1` distinct words past every valid
+/// odd-step literal guard's false label, so activation `A` must take every
+/// such guard's true label (`H_guard` if it returns, `H_avoid,guard` if it
+/// stops); when activation `k` instead takes a guard's false label (or
+/// stops at its own self call, bounded by `(A − 1) · T_to`), `k ≤ A − 1`
+/// and at most `A − 2` outer activations lie above `H` or `H_avoid` (#424,
+/// #430, #476).
 pub fn worst_dir<const N: usize>(
     p: &Proc,
     me: Option<(usize, Dir)>,
@@ -632,28 +618,9 @@ pub fn worst_dir<const N: usize>(
     own: &[[u64; N]],
     dir: Dir,
 ) -> Result<[u64; N], Unbounded> {
-    let chain = match me {
-        Some(me) => recur::chain(p, me, writes, dir)?,
-        None => None,
-    };
-    let plan = Plan::new(p, dir, writes)?;
-    let mut w = plan.worst(own);
-    let site = chain.map(|c| c.site).or(plan.site());
-    if let (Some(c), Some((i, _))) = (chain, me) {
-        let calls = recur::calls_by_block(p, i);
-        // two self calls in one activation make a tree, not a chain
-        if plan.worst(&calls)[0] > 1 {
-            return Err(Unbounded::SelfCall {
-                site: c.site,
-                dir,
-                why: Refused::Tree,
-                other: false,
-            });
-        }
-        let chains = chains::Chains::new(p, i, writes, dir, c.activations, plan);
-        let runs = chains.worst(own);
-        w = std::array::from_fn(|k| runs[k].events);
-    }
+    let db = summary::DirBound::new(p, me, writes, dir)?;
+    let site = db.site();
+    let w = db.worst(own);
     match w.contains(&u64::MAX) {
         true => Err(Unbounded::Overflow {
             site: site.unwrap_or(Site::Head(0)),

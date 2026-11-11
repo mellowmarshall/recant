@@ -301,6 +301,11 @@ impl<'a> Rules<'a> {
         Rules { caps, ..self }
     }
 
+    /// What one pass of block `b` does to variable `k` in this direction.
+    pub(crate) fn block_delta(&self, b: usize, k: usize) -> Delta {
+        self.deltas[b].get(k).copied().unwrap_or(Delta::Any)
+    }
+
     /// What one pass of `node` of `level` does to variable `k`.
     fn delta(&self, level: &Level, node: usize, k: usize) -> Delta {
         let get = |b: usize| self.deltas[b].get(k).copied().unwrap_or(Delta::Any);
@@ -317,7 +322,7 @@ impl<'a> Rules<'a> {
     /// each node of the loop's inside, and its change over one iteration:
     /// `None` when it is written otherwise than by literals, or when two
     /// paths or two returns disagree.
-    fn offsets(&self, s: &Shape, k: usize) -> Option<(Vec<Option<u32>>, u32)> {
+    pub(crate) fn offsets(&self, s: &Shape, k: usize) -> Option<(Vec<Option<u32>>, u32)> {
         let l = s.inside;
         let mut at: Vec<Option<u32>> = vec![None; l.nodes.len()];
         at[l.entry] = Some(0);
@@ -349,7 +354,7 @@ impl<'a> Rules<'a> {
 
     /// Does the loop keep `side` (a literal, or a variable it never
     /// changes)?
-    fn keeps(&self, s: &Shape, side: Side) -> bool {
+    pub(crate) fn keeps(&self, s: &Shape, side: Side) -> bool {
         match side {
             Side::Lit(_) => true,
             Side::Var(e) => {
@@ -426,9 +431,6 @@ impl<'a> Rules<'a> {
             });
             // a literal start and a literal exit: the exit's own pass
             let Side::Lit(start) = e else { continue };
-            if d % 2 == 0 {
-                continue;
-            }
             for (v, eqs) in &exits {
                 for (k2, e2) in eqs {
                     let (Side::Lit(end), true) = (e2, *k2 == k) else {
@@ -438,15 +440,23 @@ impl<'a> Rules<'a> {
                         continue;
                     };
                     let o = at[*v].unwrap_or(0).wrapping_add(own);
-                    let first = end
-                        .wrapping_sub(start)
-                        .wrapping_sub(o)
-                        .wrapping_mul(inverse(d));
-                    out.push(Bound {
-                        n: u64::from(first) + 1,
-                        full_last: false,
-                        capped: false,
-                    });
+                    if d == 0 && start.wrapping_add(o) == *end {
+                        out.push(Bound {
+                            n: 1,
+                            full_last: false,
+                            capped: false,
+                        });
+                    } else if d % 2 == 1 {
+                        let first = end
+                            .wrapping_sub(start)
+                            .wrapping_sub(o)
+                            .wrapping_mul(inverse(d));
+                        out.push(Bound {
+                            n: u64::from(first) + 1,
+                            full_last: false,
+                            capped: false,
+                        });
+                    }
                 }
             }
         }
@@ -509,7 +519,7 @@ impl<'a> Rules<'a> {
 
 /// Does every path of `l` from its entry to a node of `backs` pass node
 /// `v`?
-fn dominates(l: &Level, v: usize, backs: &[usize]) -> bool {
+pub(crate) fn dominates(l: &Level, v: usize, backs: &[usize]) -> bool {
     if v == l.entry {
         return true;
     }

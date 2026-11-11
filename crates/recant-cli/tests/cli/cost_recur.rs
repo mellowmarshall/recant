@@ -3,13 +3,14 @@
 //! own program (crates/recant-cli/tests/cost/rec_down.rc), a near miss of
 //! each of its conditions refuted by a run and refused for that condition,
 //! and the two recursive examples: `fib` bounded forward and refused
-//! backward for its guard, `rec_in_loop`'s `r` refused by its loop
+//! backward for its guard, `rec_in_loop`'s `r` bounded both ways by its preservation summary
 //! (`cost_recur_more` has the review's programs and the budgets).
 
 use crate::cost::{measure, root};
 use crate::cost_loops::fixture;
+use recant_cli::energy_budget::{check, parse as budgets};
 use recant_cli::energy_programs::{Costed, native};
-use recant_mir::cost::{Events, Refused, Unbounded, worst_in};
+use recant_mir::cost::{Events, Refused, Unbounded, statements, worst_in};
 use recant_mir::interp::State;
 use recant_mir::ir::Dir;
 
@@ -124,11 +125,10 @@ pub(crate) fn refused(c: &Costed, name: &str, why: Refused) {
 /// an uncall's guard is `x1 == x2`, no counter against a literal; each
 /// nested uncall sees (x2 − x1, x1), and from (1, 3) that pair is never
 /// equal (not mod 8, so not mod 2^32): the run nests until its fuel
-/// ends. `rec_in_loop`'s `r` steps d by one at its self call, past the
-/// guard d == 0, either way, but its loop's counter k is written by that
-/// call, so no loop rule bounds the loop (and with the loop at 2^32
-/// passes, each with a self call, a run would be a tree of up to
-/// (2^32)^(2^32) activations, not a chain).
+/// ends. `rec_in_loop`'s `r` (#476) restores `d` and `k` on every
+/// returning activation, bounding both its 2-level forward run (`4 · 2^32
+/// + 1` updates) and its deep backward chain at `n = 0` (`9 · 2^32 − 4`
+///   updates).
 #[test]
 fn the_recursive_examples() {
     let id = "spec/lang/examples/fibonacci.rc";
@@ -177,8 +177,129 @@ fn the_recursive_examples() {
     let c = native(id, &root().join(id))
         .expect("readable")
         .expect("compiles");
-    for dir in [Dir::Forward, Dir::Backward] {
-        let w = worst_in(&c.module, &c.costs, Some(0), dir);
-        assert!(matches!(w, Err(Unbounded::Loop { .. })), "{dir:?}: {w:?}");
+    let a: u64 = 1 << 32;
+    let fwd = worst_in(&c.module, &c.costs, Some(0), Dir::Forward).expect("bounded forward");
+    let bwd = worst_in(&c.module, &c.costs, Some(0), Dir::Backward).expect("bounded backward");
+    assert_eq!(fwd, Events([4 * a + 1, 0, a + 1, 0, 0, 6 * a + 3]));
+    assert_eq!(bwd, Events([9 * a - 4, 0, 3 * a - 1, 0, 0, 10 * a]));
+    assert_eq!(c.costs.procs[0], Ok(bwd));
+    assert_eq!(c.costs.main, Ok(bwd.plus(Events([0, 0, 0, 0, 0, 2]))));
+    for (p, proc) in [(Some(0), "r"), (None, "main")] {
+        let w = c.costs.of(p).clone().expect("bounded");
+        for (k, class) in [(0, "data"), (2, "fanouts"), (5, "control")] {
+            for (limit, over) in [(w.0[k], false), (w.0[k] - 1, true)] {
+                let text = format!("{id} {proc} {class}<={limit}\n");
+                let notes = check(&c, &budgets(&text, "b").expect("budget")).expect("checked");
+                assert_eq!(notes.len(), usize::from(over), "{proc} {class}<={limit}");
+            }
+        }
+    }
+    let data_sum: u64 = statements(&c.module, &c.costs, Some(0))
+        .into_iter()
+        .map(|(_, e)| e.expect("bounded").0[0])
+        .sum();
+    assert_eq!(data_sum, bwd.0[0]);
+}
+
+fn costed_src(name: &str, src: &str) -> Costed {
+    let p = recant_syntax::parse(src).expect("parses");
+    let m = recant_mir::lower::lower(&p).expect("lowers");
+    Costed::new(name.to_string(), m, None)
+}
+
+/// `rec_in_loop` with a 4-pass step (`0x4000_0000`) attains its exact
+/// forward bound (`17` updates at `[1, 0, 0, 0]`) and executes its deep
+/// backward chain (`[j, 0, 0, 0]` for `j >= 2` takes `2 · j + 20` updates,
+/// `30 > 17` at `j = 5`, refuting a forward-only bound); and near misses
+/// of slot preservation (`base_bumps_k`) and inner-entry stopping
+/// (`call_before_step`) are refused and refuted by runs.
+#[test]
+fn rec_in_loop_runs_and_near_misses() {
+    let id = "spec/lang/examples/rec_in_loop.rc";
+    let src = std::fs::read_to_string(root().join(id)).expect("readable");
+    let step4 = src.replace("k += 1;", "k += 1073741824;");
+    let c4 = costed_src("rec_in_loop_step4", &step4);
+    let a: u64 = 1 << 32;
+    let fwd = worst_in(&c4.module, &c4.costs, Some(0), Dir::Forward).expect("fwd");
+    let bwd = worst_in(&c4.module, &c4.costs, Some(0), Dir::Backward).expect("bwd");
+    assert_eq!(fwd.0[0], 17);
+    assert_eq!(bwd.0[0], 5 * (a - 2) + 22);
+    let (n, e, done) = run(&c4, Dir::Forward, &[1, 0, 0, 0], 8);
+    assert!(done && n == 5 && e.0[0] == 17, "{n} {e:?}");
+    let (n2, e2, done2) = run(&c4, Dir::Forward, &[2, 0, 3, 0], 8);
+    assert!(!done2 && n2 == 2 && e2.0[0] <= 4, "{n2} {e2:?}");
+    for j in [2u32, 5, 9] {
+        let (nb, eb, done_b) = run(&c4, Dir::Backward, &[j, 0, 0, 0], 2 * j + 4);
+        assert!(!done_b && nb == j as usize + 5, "{j}: {nb} {eb:?}");
+        assert_eq!(eb.0[0], 2 * u64::from(j) + 20, "{j}: {eb:?}");
+    }
+    // At j = 5 backward takes 30 updates > 17 (the forward worst case).
+    assert!(run(&c4, Dir::Backward, &[5, 0, 0, 0], 14).1.0[0] > fwd.0[0]);
+
+    // Near miss 1: both arms shift k by +0x4000_0000 on return (outs[exit] = Rel(None, 0x4000_0000) != 0).
+    let bad_k = step4
+        .replace(
+            "  if d == 0 then
+    skip",
+            "  if d == 0 then
+    k += 1073741824",
+        )
+        .replace(
+            "k += 1073741824;
+      a += k;",
+            "k += 2147483648;
+      a += k;",
+        )
+        .replace(
+            "k -= n",
+            "k -= n;
+    k += 1073741824",
+        );
+    let ck = costed_src("rec_in_loop_bad_k", &bad_k);
+    assert!(matches!(ck.costs.procs[0], Err(Unbounded::Loop { .. })));
+    // Step 0x8000_0000 alone has order 2 (<= 10 updates), but +0x4000_0000 per return makes 4 passes (22 updates).
+    let (nk, ek, dk) = run(&ck, Dir::Forward, &[1, 0, 0, 0], 8);
+    assert!(dk && nk == 5 && ek.0[0] == 22, "{nk} {ek:?}");
+    let unpin_k = step4.replace(
+        "until k == n;
+    k -= n",
+        "until k == 2147483648",
+    );
+    let cu = costed_src("rec_in_loop_unpin_k", &unpin_k);
+    assert!(matches!(cu.costs.procs[0], Err(Unbounded::Loop { .. })));
+
+    // Near miss 2: call r runs BEFORE k += step (off_call == 0) with variable exit `until k == n`
+    // (pass 1 not blocked from leaving): at n = step every level exits on pass 1, completing j + 1
+    // activations and running the 11 post-loop updates in every outer activation (70 > 23 at j = 5).
+    let var_exit_src = "d k n a
+
+procedure r
+  if d == 0 then
+    skip
+  else
+    from k == 0 do
+      d -= 1;
+      call r;
+      d += 1;
+      k += 1073741824
+    loop
+      skip
+    until k == n;
+    k -= n;
+    a += 1; a += 1; a += 1; a += 1; a += 1;
+    a += 1; a += 1; a += 1; a += 1; a += 1
+  fi d == 0
+
+procedure main
+  call r
+";
+    let ct = costed_src("rec_in_loop_var_exit", var_exit_src);
+    refused(&ct, "rec_in_loop_var_exit", Refused::Tree);
+    for j in [3u32, 5] {
+        let (nt, et, dt) = run(&ct, Dir::Forward, &[j, 0, 1073741824, 0], 2 * j + 4);
+        assert!(
+            dt && nt == j as usize + 1 && et.0[0] == 14 * u64::from(j),
+            "{j}: {nt} {et:?}"
+        );
     }
 }

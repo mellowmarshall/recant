@@ -13,12 +13,14 @@ use crate::ir::{Block, Dir, Instr, Link, Proc};
 
 /// A self-recursive procedure's chain in one direction: at most
 /// `activations` nested activations, one of each depth.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Chain {
     /// The activations of a run, the outermost included.
     pub(crate) activations: u64,
     /// The first self call.
     pub(crate) site: Site,
+    /// Every `(guard_block, true_label)` and counter slot that bounds `p` (#476).
+    pub(crate) guards: Vec<((usize, crate::ir::Label), usize)>,
 }
 
 /// The self calls of `p`, procedure `me.0` of its table: the calls of
@@ -58,7 +60,14 @@ fn oriented(d: Delta, dir: Dir) -> Delta {
 /// What a pass of `blk` in direction `dir` does to variable `k` before
 /// its statement `at` (a call) passes its arguments: forward the
 /// statements before it, backward the tail and the statements after it.
-fn before(blk: &Block, n: usize, writes: &[Vec<bool>], at: usize, dir: Dir, k: usize) -> Delta {
+pub(crate) fn before(
+    blk: &Block,
+    n: usize,
+    writes: &[Vec<bool>],
+    at: usize,
+    dir: Dir,
+    k: usize,
+) -> Delta {
     let d = match dir {
         Dir::Forward => span(blk, n, writes, 0..at, false),
         Dir::Backward => span(blk, n, writes, at + 1..blk.body.len(), true),
@@ -159,6 +168,8 @@ pub(crate) fn chain(
     for s in &sites {
         calls[s.0] = true;
     }
+    let mut guards = Vec::new();
+    let mut activations = u64::MAX;
     for (gb, blk) in p.blocks.iter().enumerate() {
         let Link::Fork(f) = ends(blk, dir).1 else {
             continue;
@@ -194,12 +205,17 @@ pub(crate) fn chain(
             if let Some(Some(d)) = step
                 && d % 2 == 1
             {
-                return Ok(Some(Chain {
-                    activations: order(d),
-                    site,
-                }));
+                activations = activations.min(order(d));
+                guards.push(((gb, f.labels[0]), k));
             }
         }
+    }
+    if !guards.is_empty() {
+        return Ok(Some(Chain {
+            activations,
+            site,
+            guards,
+        }));
     }
     Err(refused(why))
 }

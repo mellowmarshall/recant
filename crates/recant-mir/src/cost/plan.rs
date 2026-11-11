@@ -11,6 +11,7 @@ use super::Unbounded;
 use super::bound::{Bound, Rules, Shape};
 use super::graph::{Graph, tarjan};
 use super::joint::{self, Joint};
+use super::loop_runs::Choice;
 use crate::interp::Site;
 use crate::ir::{Dir, Label, Proc};
 use std::collections::HashMap;
@@ -25,6 +26,8 @@ pub(crate) enum Node {
 
 /// A loop: its blocks, its inside, and its bounds.
 pub(crate) struct Loop {
+    /// Its top block (the sole block entered from outside the loop).
+    pub(crate) top: usize,
     /// Its blocks.
     pub(crate) blocks: Vec<usize>,
     /// Its inside, from its top, the returns cut.
@@ -88,8 +91,9 @@ pub(crate) enum Runs<'a> {
 
 /// The plan of a procedure in one direction.
 pub struct Plan {
-    top: Option<Level>,
+    pub(crate) top: Option<Level>,
     joints: Vec<Joint>,
+    blocks: usize,
 }
 
 impl Plan {
@@ -147,17 +151,20 @@ impl Plan {
             g.keep(b, l);
         }
         let rules = Rules::new(p, dir, writes).capped(caps);
+        let blocks = p.blocks.len();
         let Some(entry) = g.entry else {
             return Ok(Plan {
                 top: None,
                 joints: Vec::new(),
+                blocks,
             });
         };
-        let all = vec![true; p.blocks.len()];
+        let all = vec![true; blocks];
         let top = level(&g, &rules, &all, entry, None)?;
         Ok(Plan {
             top: Some(top),
             joints: joints.to_vec(),
+            blocks,
         })
     }
 
@@ -198,9 +205,15 @@ impl Plan {
         self.path(own, k, runs).1
     }
 
+    /// Whether at least one path in this plan satisfies `runs`.
+    pub(crate) fn has_run(&self, runs: Runs) -> bool {
+        let zero = vec![[0u64; 1]; self.blocks];
+        self.path_choices(&zero, 0, runs).is_some()
+    }
+
     /// Each block's passes on the run [`Plan::path`] takes, `times` such
     /// runs, added to `out` (one count a block): a block on it once, and
-    /// each block of a loop on it as [`Loop::passes`] counts them. So the
+    /// each block of a loop on it as its [`Choice`] counts them. So the
     /// blocks' events times their passes add up to the run's events.
     pub(crate) fn passes<const N: usize>(
         &self,
@@ -210,92 +223,70 @@ impl Plan {
         times: u64,
         out: &mut [u64],
     ) {
-        if let Some(l) = &self.top {
-            for (v, p) in self.path_choices(own, k, runs).1 {
-                match &l.nodes[v] {
-                    Node::Block(b) => out[*b] = out[*b].saturating_add(times),
-                    Node::Loop(lp) => lp.passes_for(own, k, p, times, out),
-                }
-            }
+        let m: &[bool] = match runs {
+            Runs::All => &[],
+            Runs::Through(m) | Runs::To(m) | Runs::Avoiding(m) | Runs::Done(m) => m,
+        };
+        if let (Some(l), Some((_, path))) = (&self.top, self.path_choices(own, k, runs)) {
+            l.credit_choices(own, k, m, &path, times, out);
         }
     }
 
     /// The run with the most events of class `k` of `runs`: its events
     /// and its steps in run order (none: no such run).
     fn path<const N: usize>(&self, own: &[[u64; N]], k: usize, runs: Runs) -> (u64, Vec<Step>) {
-        let Some(l) = &self.top else {
+        let (Some(l), Some((events, nodes))) = (&self.top, self.path_choices(own, k, runs)) else {
             return (0, Vec::new());
         };
-        let (events, nodes) = self.path_choices(own, k, runs);
+        let m: &[bool] = match runs {
+            Runs::All => &[],
+            Runs::Through(m) | Runs::To(m) | Runs::Avoiding(m) | Runs::Done(m) => m,
+        };
         let steps = nodes
             .into_iter()
-            .map(|(v, p)| match &l.nodes[v] {
+            .map(|(v, ch)| match &l.nodes[v] {
                 Node::Block(b) => Step::Block(*b),
                 Node::Loop(lp) => Step::Loop {
                     site: lp.site,
-                    events: lp.cost_for(own, k, p),
+                    events: lp.choice_cost(own, k, ch, m),
                 },
             })
             .collect();
         (events, steps)
     }
 
-    /// [`Plan::path`]'s events and `(node, chosen_passes)` on the top
-    /// level, in run order.
+    /// [`Plan::path`]'s events and `(node, choice)` on the top level, in
+    /// run order (`None`: no path satisfies `runs`).
     fn path_choices<const N: usize>(
         &self,
         own: &[[u64; N]],
         k: usize,
         runs: Runs,
-    ) -> (u64, Vec<(usize, u64)>) {
-        let Some(l) = &self.top else {
-            return (0, Vec::new());
-        };
-        let on = |m: &[bool], n: &Node| blocks(n).iter().any(|b| m[*b]);
-        let (marked, banned): (Vec<bool>, Vec<bool>) = l
-            .nodes
-            .iter()
-            .map(|n| match runs {
-                Runs::All => (false, false),
-                Runs::Through(m) | Runs::To(m) => (on(m, n), false),
-                Runs::Avoiding(m) | Runs::Done(m) => {
-                    (false, matches!(n, Node::Block(_)) && on(m, n))
-                }
-            })
-            .unzip();
-        if let Some(res) = joint::path(l, own, k, &marked, &banned, runs, &self.joints) {
-            return res;
+    ) -> Option<(u64, Vec<(usize, Choice)>)> {
+        let l = self.top.as_ref()?;
+        if !self.joints.is_empty() {
+            let on = |m: &[bool], n: &Node| blocks(n).iter().any(|b| m[*b]);
+            let (marked, banned): (Vec<bool>, Vec<bool>) = l
+                .nodes
+                .iter()
+                .map(|n| match runs {
+                    Runs::All => (false, false),
+                    Runs::Through(m) | Runs::To(m) => (on(m, n), false),
+                    Runs::Avoiding(m) | Runs::Done(m) => {
+                        (false, matches!(n, Node::Block(_)) && on(m, n))
+                    }
+                })
+                .unzip();
+            if let Some(res) = joint::path(l, own, k, &marked, &banned, runs, &self.joints) {
+                return res;
+            }
         }
-        let w = l.weights(own);
-        let (into, from) = l.layered(&w, k, &marked, &banned);
-        let ends = |s: usize| match runs {
-            Runs::All | Runs::Avoiding(_) => true,
-            Runs::Through(_) => s % 2 == 1 || marked[s / 2],
-            Runs::To(_) => s.is_multiple_of(2) && marked[s / 2],
-            Runs::Done(_) => l.succ[s / 2].is_empty(),
-        };
-        let last = (0..into.len())
-            .filter(|s| into[*s].is_some())
-            .filter(|s| ends(*s))
-            .max_by_key(|s| into[*s]);
-        let events = last.and_then(|s| into[s]).unwrap_or(0);
-        let mut path: Vec<(usize, u64)> = std::iter::successors(last, |s| from[*s])
-            .map(|s| {
-                let v = s / 2;
-                let p = match &l.nodes[v] {
-                    Node::Block(_) => 1,
-                    Node::Loop(lp) => lp.min_n(),
-                };
-                (v, p)
-            })
-            .collect();
-        path.reverse();
-        (events, path)
+        l.run_path(own, k, runs)
     }
 }
 
 /// The blocks of node `n`.
-fn blocks(n: &Node) -> &[usize] {
+pub(crate) fn blocks(n: &Node) -> &[usize] {
     match n {
         Node::Block(b) => std::slice::from_ref(b),
         Node::Loop(l) => &l.blocks,
@@ -495,6 +486,7 @@ fn level(
             return Err(Unbounded::Loop { site });
         }
         nodes.push(Node::Loop(Box::new(Loop {
+            top,
             blocks: c.clone(),
             inside,
             backs,

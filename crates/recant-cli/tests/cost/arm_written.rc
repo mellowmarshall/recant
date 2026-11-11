@@ -1,12 +1,11 @@
-// The near miss of the frozen-fork fact (#430; arm_heavy.rc with `b`
-// written): the self call's arm sets b = 1 for the call and back to 0
-// after it, in one block, so its net change is none, but the inner
+// The near miss of the frozen-fork fact (#430, #476; arm_heavy.rc with
+// `b` written): the self call's arm sets b = 1 for the call and back to
+// 0 after it, in one block, so its net change is none, but the inner
 // activation sees b = 1 and takes the heavy arm. A fork on b must not go
-// the same way in every activation: `r` is 4 * (2^32 - 1) + 7 updates
-// (the self call's path takes four, the heavy arm seven). From k = 2,
-// b = 0 a run makes two activations and takes 4 + 7 = 11 updates; the
-// fact would bound such a run by 7 (one way: 4, and the base case's
-// none; the other: one activation of seven).
+// the same way in every activation: `r` is 4 * (2^32 - 2) + 7 updates
+// (activation 2^32 meets k == 0, so the seven-update arm runs at depth
+// at most 2^32 - 2). From k = 2, b = 0 a run makes two activations and
+// takes 4 + 7 = 11 updates; the frozen-fork fact would bound it by 7.
 //
 // run: [2, 0, 0] -> [2, 5, 0] with fuel 6
 

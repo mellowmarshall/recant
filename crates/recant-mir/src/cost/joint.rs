@@ -15,6 +15,7 @@
 //! able to reach another): before it `used` is 0, and past the last loop
 //! of the group `used` is projected away.
 
+use super::loop_runs::{Choice, InsidePath};
 use super::plan::{Level, Loop, Node, Plan, Runs};
 use std::collections::{BTreeMap, HashSet};
 
@@ -156,7 +157,7 @@ pub(crate) fn path<const N: usize>(
     banned: &[bool],
     runs: Runs,
     joints: &[Joint],
-) -> Option<(u64, Vec<(usize, u64)>)> {
+) -> Option<Option<InsidePath>> {
     let (groups, zero_ban) = resolve(l, joints);
     let banned_all: Vec<bool> = (0..l.nodes.len())
         .map(|v| banned[v] || zero_ban[v])
@@ -335,14 +336,22 @@ pub(crate) fn path<const N: usize>(
         .filter(|&i| ends(l, runs, marked, records[i].node, records[i].layer))
         .max_by_key(|&i| records[i].events);
     let Some(last_idx) = last else {
-        return Some((0, Vec::new()));
+        return Some(None);
     };
     let events = records[last_idx].events;
-    let mut steps: Vec<(usize, u64)> = std::iter::successors(Some(last_idx), |&i| records[i].prev)
-        .map(|i| (records[i].node, records[i].passes))
-        .collect();
+    let mut steps: Vec<(usize, Choice)> =
+        std::iter::successors(Some(last_idx), |&i| records[i].prev)
+            .map(|i| {
+                let v = records[i].node;
+                let ch = match &l.nodes[v] {
+                    Node::Block(_) => Choice::Block,
+                    Node::Loop(_) => Choice::Whole(records[i].passes),
+                };
+                (v, ch)
+            })
+            .collect();
     steps.reverse();
-    Some((events, steps))
+    Some(Some((events, steps)))
 }
 
 impl Loop {

@@ -1,10 +1,8 @@
-// The blame of a recursive procedure with a loop (#424 review): each
-// activation that calls itself first runs a loop of five passes (two
-// updates each). The worst case of r is 13 * 2^32 updates: 2^32
-// activations through the self call (k -= 1, the loop's 10, i -= 5,
-// k += 1), the last one too (the base case is skip). The figure of each
-// statement in the loop is its passes in that run, 5 * 2^32. (The
-// program is the #424 review's.)
+// The blame of a recursive procedure with a loop (#424 review, #476):
+// each activation that calls itself first runs a loop of five passes
+// (two updates each), while activation 2^32 must meet k == 0 (skip).
+// The worst case of r is 13 * (2^32 - 1) updates, and each statement in
+// the loop counts 5 * (2^32 - 1) passes.
 //
 // run: [3, 0, 0] -> [3, 15, 0] with fuel 8
 

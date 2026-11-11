@@ -187,3 +187,103 @@ fn slices_are_refused_by_name() {
     // the length before the pointer: its `i64` is refused first
     refused(&f(&format!("{len} %x.1, {ptr} %x.0"), "x.0"), "i64");
 }
+
+/// Goal 1 (#471, from #466's review): unnamed slice bindings (`%0, i64 %1`
+/// as in `core::slice::sort::stable::quicksort::quicksort`) are caught as
+/// slices; `{*const u8, u64}` by value (`ptr noundef %s.0, i64 noundef %s.1`)
+/// and `Option<&[u8]>` (`captures(address_is_null) %x.0, i64 %x.1`) keep the
+/// non-slice pointer refusal; and `(&u8, usize)` (`noalias` +
+/// `dereferenceable(1) %t.0, i64 ... %t.1`) is read as a 1-byte fixed array
+/// first even when `slices` is active, refusing `%t.1` as a non-slice `i64`
+/// parameter.
+#[test]
+fn unnamed_slices_and_non_slice_pairs_keep_their_distinct_refusals() {
+    let text = arrays_ir();
+    let qsort = llvm_ir::defines(text)
+        .into_iter()
+        .find(|s| s.contains("9quicksort9quicksort"))
+        .expect("quicksort symbol in arrays IR");
+    let e = llvm_ir::read(text, &qsort).expect_err("quicksort refused");
+    assert!(
+        e.starts_with("slice parameter `%0` with the run-time length `%1`"),
+        "quicksort: {e}"
+    );
+
+    let len = "i64 noundef range(i64 0, -9223372036854775808)";
+    let f = |params: &str, p: &str| {
+        format!(
+            "define i32 @f({params}) {{
+start:
+  %b = load i8, ptr %{p}, align 1
+  %w = zext i8 %b to i32
+  ret i32 %w
+}}
+"
+        )
+    };
+    // unnamed immutable and mutable slices (`%0, %1`, and `%1, %2` after `%0`)
+    for (params, p, want_ptr, want_len) in [
+        (
+            format!("ptr noalias noundef nonnull readonly align 1 %0, {len} %1"),
+            "0",
+            "0",
+            "1",
+        ),
+        (
+            format!("ptr noalias noundef nonnull align 1 %0, {len} %1"),
+            "0",
+            "0",
+            "1",
+        ),
+        (
+            format!("i32 noundef %0, ptr noalias noundef nonnull align 1 %1, {len} %2"),
+            "1",
+            "1",
+            "2",
+        ),
+    ] {
+        let want = format!("slice parameter `%{want_ptr}` with the run-time length `%{want_len}`");
+        refused(&f(&params, p), &want);
+    }
+    // `{*const u8, u64}` by value and `Option<&[u8]>` are NOT slices
+    for (params, p) in [
+        ("ptr noundef %s.0, i64 noundef %s.1", "s.0"),
+        (
+            "ptr noalias nofree noundef readonly captures(address_is_null) %x.0, i64 %x.1",
+            "x.0",
+        ),
+        // non-consecutive unnamed indices `%0, %2`
+        (
+            &format!("ptr noalias noundef nonnull align 1 %0, {len} %2"),
+            "0",
+        ),
+        (
+            &format!("ptr noalias noundef readonly align 1 %x.0, {len} %x.1"),
+            "x.0",
+        ),
+    ] {
+        let e = llvm_ir::read(&f(params, p), "f").expect_err("refused");
+        assert!(
+            e.contains("is not `noalias` with `dereferenceable`") && !e.contains("slice"),
+            "{params}: {e}"
+        );
+    }
+    // `(&u8, usize)` beside an active slice `("s.0", 4)`: `%t.0` has
+    // `noalias` + `dereferenceable(1)` so it is a 1-byte fixed array first,
+    // and `%t.1` is refused as a non-slice `i64` parameter (kills a mutant
+    // that tests slice pairs before `noalias` + `dereferenceable`)
+    let tuple_beside_slice = format!(
+        "define i32 @f(ptr noalias noundef nonnull readonly align 1 %s.0, {len} %s.1, ptr noalias noundef nonnull readonly align 1 dereferenceable(1) %t.0, {len} %t.1) {{
+start:
+  %b = load i8, ptr %t.0, align 1
+  %w = zext i8 %b to i32
+  ret i32 %w
+}}
+"
+    );
+    let e = llvm_ir::read_with(&tuple_beside_slice, "f", &[("s.0", 4)]).expect_err("refused");
+    assert!(
+        e.contains("i64") && !e.contains("has no capacity"),
+        "tuple (&u8, usize): {e}"
+    );
+}

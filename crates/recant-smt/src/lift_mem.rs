@@ -228,7 +228,17 @@ pub fn wrapper(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftErro
     let mut start = Vec::new();
     for (i, p) in f.params.iter().take(scalars).enumerate() {
         let x = s.declare(&format!("p{i}"), Sort::Bv(p.width));
-        start.push(zext(32 - p.width, &x));
+        if let Some(sl) = f.slices.iter().find(|sl| sl.len == p.name) {
+            s.assert_named(
+                &format!("pre_slice_p{i}"),
+                &app("bvule", &[&x, &lit(p.width, u64::from(sl.capacity))]),
+            );
+        }
+        start.push(if p.width > 32 {
+            crate::smtlib::extract(31, 0, &x)
+        } else {
+            zext(32 - p.width, &x)
+        });
         inputs.push(x);
     }
     start.resize(vars, lit(32, 0));

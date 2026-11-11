@@ -253,3 +253,31 @@ pub(crate) fn results(f: &Func, xs: Vec<V>, m: &Mem) -> Vec<V> {
     }
     out
 }
+
+/// Build the [`crate::llvm_ir::Ins`] for a run-time store of `ty` `val` at
+/// `(array, off, step, idx, from)` once `w` is checked by [`crate::llvm_mem`].
+pub(crate) fn ins(
+    (array, off, step, idx, from): (usize, u32, u32, Arg, u32),
+    ty: &str,
+    w: u32,
+    val: &str,
+) -> Result<crate::llvm_ir::Ins, String> {
+    if w != step * 8 {
+        return Err(format!(
+            "a run-time store of `{ty}` in steps of {step} bytes"
+        ));
+    }
+    Ok(crate::llvm_ir::Ins {
+        name: None,
+        width: w,
+        kind: crate::llvm_ir::Kind::Store {
+            array,
+            off: off / step,
+            base: 0,
+            len: 0,
+            idx,
+            from,
+            val: crate::llvm_ir::arg(val.trim(), w)?,
+        },
+    })
+}

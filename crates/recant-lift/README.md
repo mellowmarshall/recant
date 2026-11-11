@@ -25,6 +25,7 @@ includes it).
 | `trips` | The pass count the lifter states for each in-place loop under the entry contract (#440, #447) |
 | `embed` | The store, compute–copy–uncompute, the lowering to R-MIR, the costs |
 | `memory` | Arrays and scalars passed by reference: the words a function loads and stores, the bound of each index, the data-memory layout (#360) |
+| `slice` | Read-only slice parameters (`&[T]`) at an external capacity: copy-in placement, the stated `len <= capacity` contract, and bounded `i64` values (#471) |
 | `wrap` | The program with the data memory: the touched words moved in, the scalar program, the stored words moved out (#360) |
 | `position` | Each statement's LLVM line (its span in the `.ll`) and the Rust line from debug info |
 | `error` | Why a function does not lift |
@@ -34,7 +35,9 @@ includes it).
 v0 manglings, a module path too), reads it,
 lifts it and lowers the result with `recant_mir::lower` (recant-syntax's
 check, then R-MIR's own `wf` check). It returns the core syntax tree, the
-R-MIR module, the store layout and the costs.
+R-MIR module, the store layout and the costs. `lift_with(ir, name, slices)`
+(and `lift_copy_with`) takes external `(ptr_param, capacity)` pairs for
+read-only `&[T]` parameters (`Slice`, #471).
 
 ## The subset
 
@@ -76,10 +79,21 @@ R-MIR module, the store layout and the costs.
   constants (aligned, `offset + w / 8 <= N`); each word is loaded at most
   once, stores are in the block that returns, and no load of a word
   follows its store. The touched words are then inputs and the stored
-  words results of a scalar function (below, The data memory). A slice
-  (`&[T]`, `&mut [T]`: rustc's `ptr %x.0, i64 %x.1`) is refused by name
-  with both parameters (#466): the data memory has a fixed size, and
-  the IR bounds the length only by its `range`.
+  words results of a scalar function (below, The data memory). Without an external
+  capacity, a slice (`&[T]`, `&mut [T]`: rustc's named `ptr %x.0, i64 %x.1`
+  or unnamed `ptr %0, i64 %1`) is refused by name with both parameters
+  (#466, #471), while non-slices (`{*const u8, u64}` by value, `Option<&[u8]>`,
+  `(&u8, usize)`) keep their non-slice refusal. With `lift_with` (#471,
+  `src/slice.rs`), each read-only `&[T]` (`readonly`, element size 1, 2 or 4
+  bytes from the length's `range(i64 0, HI)`) given `(ptr_name, capacity)`
+  (`capacity >= 1`, `capacity * elem_bytes <= u32::MAX`, `msize <= u32::MAX`) is placed
+  in its own copy-in region of `capacity` words in the data memory (the caller
+  copies each Rust `&[T]` into its region, so overlapping caller slices occupy
+  disjoint regions), `Lifted::slices` states `Slice { ptr, len, capacity }`
+  (`len <= capacity`), the length is an R-MIR input, and `i64` values proven
+  below `2^32` from `capacity` (`phi`, `add`, `and` with a constant, `icmp eq`,
+  `trunc i64 to i1` without `nuw`/`nsw`, slice `load`) are kept in 32-bit
+  words; `&mut [T]` and stores into slices are refused by name.
 - Run-time loads (#361, #368): a `load iN` through `getelementptr T, ptr
   %q, i64 (zext iK %x)`, `%q` at a constant byte offset into an array the
   function never stores (a read-only parameter, or a constant global
@@ -255,7 +269,7 @@ the lift starts again), is unrolled when the lifter can state a bound `n`
 on its iterations (`bound`): a constant trip count (its control runs on
 constants alone; the lifter runs it, at most 64 iterations), or a phi that
 every back edge shifts by a constant `k >= 1` (`shl` or `lshr`), so it is
-0 after `ceil(w / k)` iterations: `n = ceil(w / k) + 1`. `unroll` copies
+0 after `ceil(w / k)` iterations: `n = ceil(w / k) + 1`. For a slice loop (`bound::counted`, #471), a header phi starting at constant `c0` and stepping by `next = add %i, k` (`k >= 1`) until `icmp eq`/`ne` `%next, %target` leaves the loop, with `%target` outside the loop bounded by `M >= c0 + k` under `Function::slices`, has bound `n = (M - c0) / k`. `unroll` copies
 the loop's blocks `n` times into acyclic code (copy `j` of block `b` is
 `b~j`, its values `%v~j`), the back edges of copy `j` going to copy
 `j + 1` and those of the last copy to a stop block, and the walk lifts the
@@ -410,6 +424,13 @@ so a toolchain whose optimizer folds one away fails loudly.
   `&mut` scalar, two arrays with a returned word, `u8` elements, each on
   the interpreter, the backend and the emulator, forward and backward;
   and the accesses refused by name.
+- `tests/slices.rs` (#466, #471): slice name rules (unnamed `%0, %1`,
+  non-slices `{*const u8, u64}`, `Option<&[u8]>`, and `(&u8, usize)`),
+  capacity and `i64` refusals, two overlapping caller `&[u8]` slices in
+  copy-in regions, and all three copies of `crc32::checksum` and
+  `crc32::checksum_table` (`workloads`, `kernels`, `arrays`) lifted at
+  even and odd capacities against native code on the R-MIR interpreter,
+  the backend, the emulator and `core.bend`.
 - `tests/gaps.rs` (#156): the second fixture (`gaps.rs`): `llvm.abs`,
   `llvm.bitreverse` and the divisions against native code (an 8-bit
   run-time division on a grid of every divisor), each unrolled loop with

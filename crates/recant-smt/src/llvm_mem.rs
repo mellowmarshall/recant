@@ -250,16 +250,29 @@ pub(crate) struct Reader<'a> {
     stores: Vec<((usize, u32), u32, Arg)>,
     /// The words the returning blocks store.
     stored: Option<Vec<(usize, u32)>>,
+    /// External slice capacities `(ptr, capacity)`.
+    slice_opts: &'a [(&'a str, u32)],
+    /// Placed read-only slice parameters.
+    slices: Vec<crate::llvm_slice::Slice>,
 }
 
 impl<'a> Reader<'a> {
     /// The reader of the function `body` (its lines) of module `ir`.
-    pub(crate) fn new(ir: &'a str, body: &'a str) -> Self {
+    pub(crate) fn new(ir: &'a str, body: &'a str, slice_opts: &'a [(&'a str, u32)]) -> Self {
         Reader {
             ir,
             body,
+            slice_opts,
             ..Reader::default()
         }
+    }
+
+    pub(crate) fn slices(&self) -> &[crate::llvm_slice::Slice] {
+        &self.slices
+    }
+
+    fn is_slice(&self, a: usize) -> bool {
+        self.slices.iter().any(|s| s.ptr == self.arrays[a].0)
     }
 
     /// Parameter `p` as an array (`true`), or no pointer (`false`);
@@ -286,14 +299,13 @@ impl<'a> Reader<'a> {
                 self.arrays.push((name, b, None, None));
                 Ok(true)
             }
-            _ => match length_of(&name, after) {
-                Some(len) => Err(format!(
-                    "slice parameter `%{name}` with the run-time length `%{len}`: the data memory and its layout are fixed, and the IR bounds the length only by its `range`, so no layout places the slice"
-                )),
-                None => Err(format!(
-                    "pointer parameter `%{name}` is not `noalias` with `dereferenceable`"
-                )),
-            },
+            _ => {
+                let (sl, b, w) = crate::llvm_slice::read_param(&name, p, after, self.slice_opts)?;
+                self.ptrs.insert(name.clone(), (self.arrays.len(), 0));
+                self.arrays.push((name, b, Some(w), None));
+                self.slices.push(sl);
+                Ok(true)
+            }
         }
     }
 
@@ -368,24 +380,59 @@ impl<'a> Reader<'a> {
             }
             "getelementptr" => {
                 let ps = split_top(tail);
+                let ty = ps
+                    .first()
+                    .and_then(|s| s.split_whitespace().last())
+                    .unwrap_or_default();
+                let stride = match ty {
+                    "i8" => Some(1),
+                    _ => ps
+                        .first()
+                        .and_then(|s| s.rsplit_once('['))
+                        .and_then(|(_, t)| t.strip_suffix(" x i8]"))
+                        .and_then(|s| s.trim().parse::<u32>().ok()),
+                };
+                if let Some((a, off, step, idx, from)) = ps
+                    .get(1)
+                    .and_then(|p| p.trim().strip_prefix("ptr %"))
+                    .and_then(|q| self.at_index.get(q.trim_matches('"')).cloned())
+                {
+                    let c = ps
+                        .get(2)
+                        .and_then(|k| k.trim().strip_prefix("i64 "))
+                        .and_then(|k| k.trim().parse::<u32>().ok());
+                    let off = match (ps.len(), stride, c, name) {
+                        (3, Some(s), Some(c), Some(_)) => {
+                            s.checked_mul(c).and_then(|d| off.checked_add(d))
+                        }
+                        _ => None,
+                    }
+                    .ok_or_else(|| {
+                        format!(
+                            "a pointer into array `{}` at two run-time indexes or 2^32 bytes",
+                            ps[1]
+                        )
+                    })?;
+                    self.at_index.insert(
+                        name.unwrap_or_default().to_string(),
+                        (a, off, step, idx, from),
+                    );
+                    return Ok(true);
+                }
                 let Some(at) = (match ps.get(1) {
                     Some(p) => self.pointer(p)?,
                     None => None,
                 }) else {
                     return Ok(false);
                 };
-                let ty = ps[0].split_whitespace().last().unwrap_or_default();
-                let stride = match ty {
-                    "i8" => Some(1),
-                    _ => ps[0]
-                        .rsplit_once('[')
-                        .and_then(|(_, t)| t.strip_suffix(" x i8]"))
-                        .and_then(|s| s.trim().parse::<u32>().ok()),
-                };
-                let dynamic = ps
+                let ix = ps
                     .get(2)
                     .and_then(|k| k.trim().strip_prefix("i64 %"))
-                    .and_then(|k| self.index.get(k.trim_matches('"')).cloned());
+                    .map(|k| k.trim_matches('"'));
+                let dynamic = ix.and_then(|k| self.index.get(k).cloned()).or_else(|| {
+                    ix.filter(|_| self.is_slice(at.0))
+                        .map(|k| (Arg::Local(k.to_string()), 64))
+                });
                 // a step of one word of 8, 16 or 32 bits, from any byte
                 if let (Some((x, w)), Some(s @ (1 | 2 | 4)), 3, Some(n)) =
                     (dynamic, stride, ps.len(), name)
@@ -452,6 +499,11 @@ impl<'a> Reader<'a> {
                 };
                 let w = self.access(at, ps[0].trim())?;
                 let n = name.ok_or("a load of no value")?;
+                if self.is_slice(at.0) {
+                    self.indexed.push(at.0);
+                    self.access = Some(crate::llvm_slice::const_load(n, w, at.0, at.1));
+                    return Ok(true);
+                }
                 self.fixed.push(at.0);
                 if self.stores.iter().any(|(s, ..)| *s == at) {
                     return Err("a load of a word after its store".to_string());
@@ -477,6 +529,9 @@ impl<'a> Reader<'a> {
                 }) else {
                     return Ok(false);
                 };
+                if self.is_slice(at.0) {
+                    return Err(format!("a store into slice `%{}`", self.arrays[at.0].0));
+                }
                 if self.arrays[at.0].3.is_some() {
                     return Err(format!(
                         "a store into constant global {}",
@@ -497,34 +552,20 @@ impl<'a> Reader<'a> {
     /// (#387, [`crate::llvm_store`]): one width per array and steps of it,
     /// never into a constant global.
     fn store_at(&mut self, v: &str, at: (usize, u32, u32, Arg, u32)) -> Result<bool, String> {
-        let (a, off, step, idx, from) = at;
+        let a = at.0;
+        if self.is_slice(a) {
+            return Err(format!("a store into slice `%{}`", self.arrays[a].0));
+        }
         if self.arrays[a].3.is_some() {
             return Err(format!("a store into constant global {}", self.arrays[a].0));
         }
         let (ty, v) = v.trim().split_once(' ').ok_or("store operand")?;
-        let w = self.access((a, off), ty)?;
-        if w != step * 8 {
-            return Err(format!(
-                "a run-time store of `{ty}` in steps of {step} bytes"
-            ));
-        }
+        let w = self.access((a, at.1), ty)?;
+        self.access = Some(crate::llvm_store::ins(at, ty, w, v)?);
         self.indexed.push(a);
         if !self.written.contains(&a) {
             self.written.push(a);
         }
-        self.access = Some(Ins {
-            name: None,
-            width: w,
-            kind: Kind::Store {
-                array: a,
-                off: off / step,
-                base: 0,
-                len: 0,
-                idx,
-                from,
-                val: arg(v.trim(), w)?,
-            },
-        });
         Ok(true)
     }
 
@@ -554,25 +595,23 @@ impl<'a> Reader<'a> {
         if self.arrays.is_empty() {
             return Ok(None);
         }
-        let mut base = 0;
-        let arrays: Vec<Array> = self
-            .arrays
-            .iter()
-            .map(|(name, bytes, w, init)| {
-                let width = w.unwrap_or(32);
-                let a = Array {
-                    name: name.clone(),
-                    bytes: *bytes,
-                    width,
-                    base,
-                    init: init.as_ref().map(|b| crate::llvm_table::words(b, width)),
-                    shadow: None,
-                };
-                base += bytes / (a.width / 8);
-                a
-            })
-            .collect();
-        let mut arrays = arrays;
+        let mut base = 0u32;
+        let mut arrays = Vec::new();
+        for (name, bytes, w, init) in &self.arrays {
+            let width = w.unwrap_or(32);
+            let a = Array {
+                name: name.clone(),
+                bytes: *bytes,
+                width,
+                base,
+                init: init.as_ref().map(|b| crate::llvm_table::words(b, width)),
+                shadow: None,
+            };
+            base = base
+                .checked_add(bytes / (a.width / 8))
+                .ok_or("data memory reaches 2^32 words")?;
+            arrays.push(a);
+        }
         let base = crate::llvm_store::shadows(&mut arrays, &self.written, &self.fixed, base)?;
         let mut stored = self.stored.unwrap_or_default();
         crate::llvm_store::words(&arrays, &mut stored);
@@ -617,18 +656,5 @@ impl<'a> Reader<'a> {
             },
             params,
         )))
-    }
-}
-
-/// The length of the slice whose pointer is `%ptr` (`%s.0`), when the
-/// parameter `after` it is that length (`i64 %s.1`).
-fn length_of(ptr: &str, after: Option<&str>) -> Option<String> {
-    let toks: Vec<&str> = after?.split_whitespace().collect();
-    let len = toks.last()?.strip_prefix('%')?.trim_matches('"');
-    let stem = ptr.strip_suffix(".0")?;
-    if toks.first() == Some(&"i64") && len.strip_suffix(".1") == Some(stem) {
-        Some(len.to_string())
-    } else {
-        None
     }
 }

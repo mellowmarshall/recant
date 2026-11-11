@@ -45,6 +45,7 @@ it).
 | `sim_lift_mem` | The data memory of `lift-sim`: one memory with run-time loads, the memory at each cut with run-time stores |
 | `lift_store`, `lift_rmw` | Run-time stores in the structural lift check: the fill, the store template with its store, history and bound lemmas, the copies (#403); the read-modify-write form with no history word and its lemma (#432) |
 | `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
+| `llvm_slice` | Read-only slice parameters (`&[T]`) at an external capacity: the 64-bit length precondition first, the bounded `i64` check, and the slice load bound lemma (#471) |
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
 | `core_word` | The core terms' words in QF_BV, from core.bend |
 | `core_exec`, `core_seg` | core.bend's `exec` in QF_BV (fuel, budget and stops); a term cut at its `if`s and loops, one segment |
@@ -3435,3 +3436,55 @@ optimizer with park flags, a cheaper bounds guard, an `uncall` of a
 procedure that burns, a park of a frame variable) and #459 (the backend
 guard left out on indexes proven below `msize`).
 
+
+## Read-only slices at a stated capacity (#471)
+
+Slice of #51 (checklist item 1 of #471, with #466's slice-name rules).
+`llvm_ir::read_with(ir, name, slices)` reads a function with external
+`(&str, u32)` capacities for read-only `&[T]` parameters (`readonly`,
+element size 1, 2 or 4 bytes read from the length's `range(i64 0, HI)`),
+placing each slice in `capacity` words of [`DATA`](crate::llvm_mem::DATA)
+(`capacity >= 1`, `capacity * elem_bytes <= u32::MAX`, `msize <= u32::MAX`)
+and recording [`llvm_slice::Slice`](crate::llvm_slice::Slice) (`ptr`, `len`,
+`capacity`) on `Func::slices`. `&mut [T]` and any store into a slice are
+refused by name; unnamed slices (`ptr ... %0, i64 ... %1`) are named, while
+non-slices (`{*const u8, u64}` by value, `Option<&[u8]>`, `(NonNull<u8>, u64)`,
+`(&u8, usize)`) keep their non-slice refusal.
+
+**Soundness invariants:**
+
+- `llvm_slice::all_stated` checks in `cert_lift::lift`, `lift_mem::wrapper`,
+  `sim_lift::lift` and `lift_struct::{check, check_unrolled, certificate}`
+  that `Lifted::slices` states the exact `(ptr, len, capacity)` list of
+  `Func::slices`.
+- `pre_slice_<len>` (`(bvule p_i (_ bv<cap> 64))`) is asserted first on the
+  full 64-bit parameter `p_i` in `llvm_walk` (`lift`, `lift-mem`,
+  `slice_bound`) and `sim_lift` (`lift-sim`), before `pre_range_*` and any
+  memory or counter assumption, right where the R-MIR store takes
+  `((_ extract 31 0) p_i)` (`lift_marks::bound` asserts `tables` before
+  `r.pre`, conjunction-equivalent before any `64 -> 32` extraction).
+- `llvm_slice::bounds` checks that every `i64` value in the acyclic/unrolled
+  function (`phi`, `add` with `M_a + M_b < 2^32`, `and` with a constant or
+  two 32-bit constants, `icmp eq`, `trunc i64 to i1` without `nuw`/`nsw`,
+  slice `load`, plus `zext i{8,16,32} to i64` as a `getelementptr` index) has
+  a constant upper bound `< 2^32` under `len <= capacity`, so the low 32 bits
+  carried by R-MIR equal the 64-bit LLVM value (`lift_rules::lemmas_64`, and
+  `((_ zero_extend 32) var)` in `sim_lift` and `lift_marks`).
+- Every load from a slice is a run-time `Kind::Load` (constant-offset slice
+  loads have `idx = 0`), `sim_lift::Query::bound` walks with
+  `llvm_walk::encode_poison` so stored-memory poison on fixed arrays cannot
+  vacuously discharge segment claims under `not seg_oob`, and `oob` in
+  `lift` / `lift-sim` plus `lift-rule slice load bound` in `lift_load`
+  require `idx + off < len` alongside `idx < capacity`.
+
+**Checked** (`tests/certs/mem_reader.rs`, `tests/certs/slices.rs`,
+`tests/certs/slices_near.rs`): the name rules and `(&u8, usize)` near miss,
+the capacity and `i64` refusals (including constant-on-constant `and i64` and
+commuted `and i64 -2, %s.1`), `all_stated`, the `Bv(64)` precondition order,
+all 4 certificate families (`lift`, `lift-mem`, `lift-sim`, `lift-struct`) on
+loop-free slice functions and the 3 unrolled families (`lift-mem`, `lift-sim`,
+`lift-struct`) on `crc32::checksum` and `crc32::checksum_table`, and 7 Z3
+near-miss refutations (low-32-bit length `2^32`, dropped `pre_slice`, counted
+bound `times - 1`, unguarded load `s[0]` at `len = 0`, mutated slice copy-in
+offset, 64-bit `add` wraparound in `lemmas_64`, and stored-memory poison
+indexing a slice after an unrolled counted loop in `sim_lift`).

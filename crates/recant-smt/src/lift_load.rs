@@ -39,25 +39,31 @@ use crate::cert::{Certificate, Claim, two_checks};
 use crate::lift_rules::{self, below, rename_operands};
 use crate::llvm_bv::{self, V};
 use crate::llvm_ir::{Arg, Func, Ins, Kind};
-use crate::smtlib::{Script, Sort, and, app, eq, lit, not, zext};
+use crate::smtlib::{Script, Sort, and, app, eq, extract, lit, not, zext};
 use std::collections::HashMap;
 
 /// The value and bound lemmas of run-time load `i` of `f`.
 /// A load of a written array reads the function's own memory: its value
 /// lemma is `crate::lift_store`'s.
 pub fn lemmas(f: &Func, i: &Ins) -> Result<Vec<Certificate>, String> {
-    let written = match &i.kind {
-        Kind::Load { array, .. } => f
-            .memory
-            .as_ref()
-            .is_some_and(|m| m.arrays[*array].shadow.is_some()),
-        _ => false,
+    let (written, is_slice) = match &i.kind {
+        Kind::Load { array, .. } => {
+            let m = f.memory.as_ref();
+            let wr = m.is_some_and(|m| m.arrays[*array].shadow.is_some());
+            let sl = m.is_some_and(|m| f.slices.iter().any(|s| s.ptr == m.arrays[*array].name));
+            (wr, sl)
+        }
+        _ => (false, false),
     };
-    let value = match written {
+    let val = match written {
         true => crate::lift_store::load_lemma(f, i)?,
         false => value(i)?,
     };
-    Ok(vec![value, bound(f, i)?])
+    let bnd = match is_slice {
+        true => slice_bound(f)?,
+        false => bound(f, i)?,
+    };
+    Ok(vec![val, bnd])
 }
 
 /// The access's base, length, index and index width (a run-time load's,
@@ -95,7 +101,12 @@ fn value(i: &Ins) -> Result<Certificate, String> {
             let b = s.declare("b0", Sort::Bv(from));
             let p = s.declare("p0", Sort::Bool);
             let x = s.declare("x0", Sort::Bv(32));
-            let held = app("=>", &[&not(&p), &eq(&x, &zext(32 - from, &b))]);
+            let same = if from > 32 {
+                eq(&x, &extract(31, 0, &b))
+            } else {
+                eq(&x, &zext(32 - from, &b))
+            };
+            let held = app("=>", &[&not(&p), &same]);
             s.assert_named("operand_0", &and(&[held, below(&x, from)]));
             (
                 x,
@@ -202,4 +213,33 @@ fn defined(s: &mut Script, d: &Ins) -> Result<V, String> {
     rename_operands(&mut renamed.kind);
     renamed.name = Some("r".into());
     llvm_bv::inst(s, &env, &renamed)
+}
+
+/// Whole-CFG bound lemma for loads on a placed slice: proves on the
+/// summarized unrolled function that no reachable load index is poison, at or
+/// past the slice's run-time length, or at or past the placed capacity.
+fn slice_bound(f: &Func) -> Result<Certificate, String> {
+    let g = crate::llvm_summary::summarized(f);
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt lift-rule lemma: slice load bound of {}
+claim: on every input meeting the preconditions no run reaches a load whose index is poison, at or past the slice length, or at or past the placed capacity",
+        f.name
+    ));
+    let tables = crate::llvm_mem::declare(&mut s, &g);
+    let r = crate::llvm_walk::encode_poison(&mut s, &g, "b")
+        .map_err(|e| format!("slice load bound: {e}"))?;
+    for (n, t) in r.pre.iter().chain(tables.iter().flatten()) {
+        s.assert_named(n, t);
+    }
+    let premises = s.clone();
+    s.assert_named("slice_bound_fails", &r.oob);
+    Ok(Certificate {
+        claim: Claim::LiftRule,
+        name: "lift-rule slice load bound".into(),
+        query: two_checks(&premises, &s),
+        inputs: r.params,
+        lemmas: Vec::new(),
+        refine: None,
+    })
 }

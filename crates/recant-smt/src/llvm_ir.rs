@@ -213,6 +213,8 @@ pub struct Func {
     pub ret_range: Option<Range>,
     /// Its blocks, the entry first.
     pub blocks: Vec<Blk>,
+    /// Its read-only slice preconditions ([`crate::llvm_slice`]).
+    pub slices: Vec<crate::llvm_slice::Slice>,
     /// Its arrays and the words it touches ([`crate::llvm_mem`]): the
     /// words are its last parameters, the stored ones its last results.
     pub memory: Option<crate::llvm_mem::Memory>,
@@ -237,19 +239,25 @@ pub fn defines(ir: &str) -> Vec<String> {
         .collect()
 }
 
-/// `iN` as `N`, for the widths of the subset.
-pub(crate) fn width(t: &str) -> Result<u32, String> {
+/// `iN` as `N`, for the widths of the subset (`i64` only when `allow_64`).
+pub(crate) fn width_with(t: &str, allow_64: bool) -> Result<u32, String> {
     match t {
         "i1" => Ok(1),
         "i8" => Ok(8),
         "i16" => Ok(16),
         "i32" => Ok(32),
+        "i64" if allow_64 => Ok(64),
         _ => Err(format!("type `{t}` is outside the subset")),
     }
 }
 
+/// `iN` as `N`, for the 32-bit subset.
+pub(crate) fn width(t: &str) -> Result<u32, String> {
+    width_with(t, false)
+}
+
 fn mask(w: u32) -> u64 {
-    (1u64 << w) - 1
+    if w >= 64 { u64::MAX } else { (1u64 << w) - 1 }
 }
 
 /// A constant or a value at width `w`.
@@ -292,12 +300,16 @@ pub(crate) fn split_top(s: &str) -> Vec<&str> {
 
 /// The `range(iN lo, hi)` attribute in `s`, if any.
 pub(crate) fn range(s: &str) -> Result<Option<Range>, String> {
+    range_with(s, false)
+}
+
+pub(crate) fn range_with(s: &str, allow_64: bool) -> Result<Option<Range>, String> {
     let Some(at) = s.find("range(") else {
         return Ok(None);
     };
     let inner = s[at + 6..].split(')').next().unwrap_or_default();
     let (ty, bounds) = inner.trim().split_once(' ').ok_or("range")?;
-    let w = width(ty)?;
+    let w = width_with(ty, allow_64)?;
     let (lo, hi) = bounds.split_once(',').ok_or("range bounds")?;
     let cut = |b: &str| match arg(b, w)? {
         Arg::Int(v) => Ok(v),
@@ -345,6 +357,12 @@ fn function_text(ir: &str, at: usize) -> &str {
 
 /// Read function `@symbol` of `ir`.
 pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
+    read_with(ir, symbol_name, &[])
+}
+
+/// Read function `@symbol` of `ir` with external slice capacities `slices`.
+pub fn read_with(ir: &str, symbol_name: &str, slices: &[(&str, u32)]) -> Result<Func, String> {
+    let allow_64 = !slices.is_empty();
     let lines: Vec<&str> = ir.lines().collect();
     let at = lines
         .iter()
@@ -359,14 +377,15 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
     let shape = crate::llvm_ret::shape(&head[..sym_at], params_text.first().copied())?;
     let slot = matches!(shape, crate::llvm_ret::Shape::Slot(..));
     let body = function_text(ir, at);
-    let mut mem = crate::llvm_mem::Reader::new(ir, body);
+    let mut mem = crate::llvm_mem::Reader::new(ir, body, slices);
     let mut params = Vec::new();
     let ps = &params_text[usize::from(slot)..];
     for (k, p) in ps.iter().enumerate() {
         if !mem.param(p, ps.get(k + 1).copied())? {
-            params.push(param(p)?);
+            params.push(param(p, allow_64)?);
         }
     }
+    crate::llvm_slice::check_options(slices, mem.slices())?;
     let (mut writes, mut rets) = (crate::llvm_ret::Writes::default(), None::<Vec<u32>>);
     let mut blocks = Vec::new();
     let mut cur: Option<(String, Vec<Phi>, Vec<Ins>)> = None;
@@ -380,6 +399,7 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
             if cur.is_some() {
                 return Err(format!("line {n}: a block without a terminator"));
             }
+            let fn_slices = mem.slices().to_vec();
             let memory = std::mem::take(&mut mem).end()?.map(|(m, words)| {
                 params.extend(words);
                 m
@@ -394,14 +414,17 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
             if rets.is_empty() {
                 return Err("a function that returns nothing".to_string());
             }
-            return Ok(Func {
+            let func = Func {
                 name: symbol_name.to_string(),
                 params,
                 rets,
                 ret_range,
                 blocks: crate::llvm_panic::guard(blocks, &panics)?,
+                slices: fn_slices,
                 memory,
-            });
+            };
+            crate::llvm_slice::check_read(&func)?;
+            return Ok(func);
         }
         let text = clean(raw);
         if text.is_empty() || text.starts_with("#dbg_") {
@@ -463,7 +486,7 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
                     "line {n}: {w} in a block that branches, not the block that returns"
                 ));
             }
-            _ => crate::llvm_line::line(&text).map_err(line_err)?,
+            _ => crate::llvm_line::line_with(&text, allow_64).map_err(line_err)?,
         };
         if called.is_some() && !matches!(read, crate::llvm_line::Line::Unreachable) {
             return Err(format!(
@@ -520,7 +543,7 @@ fn clean(raw: &str) -> String {
     t.trim().to_string()
 }
 
-fn param(p: &str) -> Result<Param, String> {
+fn param(p: &str, allow_64: bool) -> Result<Param, String> {
     let toks: Vec<&str> = p.split_whitespace().collect();
     let name = toks
         .last()
@@ -528,8 +551,8 @@ fn param(p: &str) -> Result<Param, String> {
         .ok_or(format!("parameter `{p}` has no name"))?;
     Ok(Param {
         name: name.trim_matches('"').to_string(),
-        width: width(toks[0])?,
+        width: width_with(toks[0], allow_64)?,
         noundef: toks.contains(&"noundef"),
-        range: range(p)?,
+        range: range_with(p, allow_64)?,
     })
 }

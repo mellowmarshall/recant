@@ -64,6 +64,8 @@ pub struct Io<'a> {
     pub outputs: &'a [usize],
     /// The claim the program makes.
     pub contract: Contract,
+    /// The stated read-only slice capacities.
+    pub slices: &'a [recant_lift::Slice],
 }
 
 impl<'a> Io<'a> {
@@ -73,6 +75,7 @@ impl<'a> Io<'a> {
             inputs: &l.inputs,
             outputs: &l.outputs,
             contract: l.contract,
+            slices: &l.slices,
         }
     }
 }
@@ -101,7 +104,8 @@ const MEMORY_CLAIM: &str = "; both runs read one data memory, any memory whose c
 /// input). A claim over a map that breaks it could drop a result word or
 /// leave a variable out of the "every other variable" claim.
 pub(crate) fn io_rule(f: &Func, io: &Io, vars: usize) -> Result<(), String> {
-    let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
+    crate::llvm_slice::all_stated(f, io.slices)?;
+    let widths: Vec<u32> = f.params.iter().map(|p| p.width.min(32)).collect();
     if widths != io.inputs || f.rets.len() != io.outputs.len() {
         return Err(format!(
             "the LLVM signature has widths {widths:?} -> {:?}, the lifted program {:?} -> {} words",
@@ -132,6 +136,7 @@ pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, L
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
     let vars = c.module().vars.len();
     io_rule(f, io, vars).map_err(refused)?;
+    crate::llvm_slice::bounds(f).map_err(refused)?;
     let mut s = Script::new();
     // the memory's part of the claim only where it is made: the comment is
     // part of the query text, so every other query stays as it was
@@ -151,8 +156,14 @@ pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, L
     let mut start: Vec<String> = llvm
         .params
         .iter()
-        .zip(io.inputs)
-        .map(|(p, w)| zext(32 - w, p))
+        .zip(&f.params)
+        .map(|(p, param)| {
+            if param.width > 32 {
+                crate::smtlib::extract(31, 0, p)
+            } else {
+                zext(32 - param.width, p)
+            }
+        })
         .collect();
     start.resize(vars, lit(32, 0));
     let encoded = |e: EncodeError| match e {

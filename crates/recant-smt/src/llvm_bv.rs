@@ -196,13 +196,12 @@ pub(crate) fn parts(env: &HashMap<String, V>, i: &Ins) -> Result<(String, String
             base, idx, from, ..
         } => {
             let x = operand(env, idx, *from)?;
-            let addr = app(
-                "bvadd",
-                &[
-                    &lit(32, u64::from(*base)),
-                    &crate::smtlib::zext(32 - from, &x.bits),
-                ],
-            );
+            let idx32 = if *from > 32 {
+                extract(31, 0, &x.bits)
+            } else {
+                crate::smtlib::zext(32 - from, &x.bits)
+            };
+            let addr = app("bvadd", &[&lit(32, u64::from(*base)), &idx32]);
             let word = app("select", &[crate::llvm_mem::DATA, &addr]);
             // a narrow array's word is its element zero-extended (the
             // layout, `crate::llvm_mem`): its low bits are the element

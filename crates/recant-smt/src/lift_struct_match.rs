@@ -164,6 +164,9 @@ impl St<'_> {
         self.instances += 1;
         let lemmas = match m.template {
             Template::Load(_) => crate::lift_load::lemmas(self.f, i),
+            _ if i.width == 64 || m.args.iter().any(|(_, w)| *w == 64) => {
+                lift_rules::lemmas_64(i, &m, &self.bounds)
+            }
             _ => lift_rules::lemmas(i, &m),
         };
         for c in lemmas.map_err(|e| format!("`%{name}`: {e}"))? {

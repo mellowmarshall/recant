@@ -217,6 +217,93 @@ pub fn lemmas(i: &Ins, m: &Matched) -> Result<Vec<Certificate>, String> {
     }
 }
 
+/// [`lemmas`] when `i` or one of its operands is 64 bits, bounded below `2^32`
+/// by `bounds` (`crate::llvm_slice::bounds`).
+pub fn lemmas_64(
+    i: &Ins,
+    m: &Matched,
+    bounds: &HashMap<String, u32>,
+) -> Result<Vec<Certificate>, String> {
+    let Template::Expr(e) = &m.template else {
+        return Err(format!(
+            "64-bit rule `{}` is not an expression",
+            m.rule.name
+        ));
+    };
+    let mut s = Script::new();
+    s.comment(&format!(
+        "recant-smt lift-rule lemma (64-bit bounded): {}
+claim: under the 64-bit capacity bounds, the rule's R-MIR word equals the 64-bit LLVM reading's bits",
+        m.rule.name
+    ));
+    let mut renamed = i.clone();
+    let mut env: HashMap<String, V> = HashMap::new();
+    let mut words: HashMap<Value, String> = HashMap::new();
+    let mut inputs = Vec::new();
+    for (k, (a, w)) in m.args.iter().enumerate() {
+        if let LArg::Local(n) = a {
+            let b = s.declare(&format!("b{k}"), Sort::Bv(*w));
+            let p = s.declare(&format!("p{k}"), Sort::Bool);
+            let x = s.declare(&format!("x{k}"), Sort::Bv(32));
+            let term = if *w == 64 {
+                let mk = bounds
+                    .get(n)
+                    .copied()
+                    .ok_or_else(|| format!("64-bit operand `%{n}` has no bound"))?;
+                let bounded = and(&[
+                    eq(&zext(32, &x), &b),
+                    app("bvule", &[&b, &lit(64, u64::from(mk))]),
+                ]);
+                app("=>", &[&not(&p), &bounded])
+            } else {
+                let held = app("=>", &[&not(&p), &eq(&x, &zext(32 - w, &b))]);
+                and(&[held, below(&x, *w)])
+            };
+            s.assert_named(&format!("operand_{k}"), &term);
+            env.insert(format!("a{k}"), llvm_bv::value(&b, &p, *w));
+            words.insert(Value(k as u32), x.clone());
+            inputs.push(x);
+        }
+    }
+    rename_operands(&mut renamed.kind);
+    renamed.name = Some("r".into());
+    let v = llvm_bv::inst(&mut s, &env, &renamed)?;
+    let got = word(e, &words)?;
+    let premises = s.clone();
+    let claim = if i.width == 64 {
+        let out_name = i.name.as_deref().unwrap_or_default();
+        let mout = bounds
+            .get(out_name)
+            .copied()
+            .ok_or_else(|| format!("64-bit result `%{out_name}` has no bound"))?;
+        app(
+            "=>",
+            &[
+                &not(&v.poison),
+                &and(&[
+                    eq(&zext(32, &got), &v.bits),
+                    app("bvule", &[&v.bits, &lit(64, u64::from(mout))]),
+                ]),
+            ],
+        )
+    } else {
+        let exact = app(
+            "=>",
+            &[&not(&v.poison), &eq(&got, &zext(32 - i.width, &v.bits))],
+        );
+        and(&[exact, below(&got, i.width)])
+    };
+    s.assert_named("rule_differs", &not(&claim));
+    Ok(vec![Certificate {
+        claim: Claim::LiftRule,
+        name: format!("lift-rule {}", m.rule.name),
+        query: two_checks(&premises, &s),
+        inputs,
+        lemmas: Vec::new(),
+        refine: None,
+    }])
+}
+
 /// [`matched_in`] the lifter's table.
 pub fn matched(i: &Ins) -> Result<Matched, String> {
     matched_in(&rule, i)

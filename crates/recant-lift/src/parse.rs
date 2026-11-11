@@ -51,6 +51,11 @@ pub fn names(sym: &str, name: &str) -> bool {
 /// Read function `name` of the IR text `ir`: a symbol, or a Rust path
 /// (see [`symbol`]).
 pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
+    function_with(ir, name, &[])
+}
+
+/// [`function`], with external slice capacities `slices` (`crate::slice`).
+pub fn function_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Function, Error> {
     let lines: Vec<&str> = ir.lines().collect();
     let (start, sym) = lines
         .iter()
@@ -63,6 +68,7 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
         sym: sym.to_string(),
         noreturn: crate::panic::noreturn(ir),
         ret: crate::parse_ret::Shape::Word(32),
+        allow_i64: !slices.is_empty(),
     };
     // the return shape first (the body's result writes need it); a
     // refused signature is reported after the body's own refusals
@@ -71,11 +77,12 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
         .position(|l| l.starts_with('}'))
         .map_or(&lines[start..], |n| &lines[start..=start + n]);
     let body = body_lines.join("\n");
-    let mut mem = crate::memory::Reading::new(ir, &body);
+    let mut mem = crate::memory::Reading::new(ir, &body, slices);
     let params = r.signature(start + 1, lines[start], &mut mem);
     if let Some(e) = mem.refusal() {
         return Err(e);
     }
+    crate::slice::check_options(&r, start + 1, slices, mem.slices())?;
     let mut rets: Option<Vec<u32>> = None;
     let mut panics: Vec<(String, String)> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
@@ -173,6 +180,8 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
         return Err(r.syntax(end, "a block ends without a terminator"));
     }
     let mut params = params?;
+    let slices = mem.slices().to_vec();
+    crate::slice::check_params(&r, start + 1, &params, &slices)?;
     let memory = mem.finish(&r)?.map(|(m, words)| {
         params.extend(words);
         m
@@ -196,6 +205,7 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
         blocks,
         instructions,
         panics,
+        slices,
         memory,
     })
 }
@@ -316,6 +326,8 @@ pub(crate) struct Reader {
     pub(crate) noreturn: Vec<String>,
     /// How the function returns (`crate::parse_ret`).
     pub(crate) ret: crate::parse_ret::Shape,
+    /// Whether `i64` values proven `< 2^32` are read (`crate::slice`).
+    pub(crate) allow_i64: bool,
 }
 
 impl Reader {
@@ -335,7 +347,7 @@ impl Reader {
         }
     }
 
-    /// The width of an integer type of the subset.
+    /// The width of an integer type of the subset (`1 | 8 | 16 | 32`).
     pub(crate) fn ty(&self, line: usize, t: Option<&str>) -> Result<u32, Error> {
         let t = t.ok_or_else(|| self.syntax(line, "expected a type"))?;
         match t.strip_prefix('i').and_then(|w| w.parse::<u32>().ok()) {
@@ -344,7 +356,15 @@ impl Reader {
         }
     }
 
-    /// An operand of width `w`.
+    /// [`ty`], plus `i64` when slice capacities are present.
+    pub(crate) fn ty_val(&self, line: usize, t: Option<&str>) -> Result<u32, Error> {
+        if self.allow_i64 && t == Some("i64") {
+            return Ok(64);
+        }
+        self.ty(line, t)
+    }
+
+    /// An operand of width `w` (for `w == 64`, constants must be `< 2^32`).
     pub(crate) fn operand(&self, line: usize, t: Option<&str>, w: u32) -> Result<Operand, Error> {
         let t = t.ok_or_else(|| self.syntax(line, "expected an operand"))?;
         if let Some(n) = t.strip_prefix('%') {
@@ -355,6 +375,17 @@ impl Reader {
             "true" => Ok(Operand::Const(1)),
             "false" => Ok(Operand::Const(0)),
             "poison" | "undef" => Ok(Operand::Undef),
+            _ if w == 64 => match t
+                .parse::<i64>()
+                .map(|v| v as u64)
+                .or_else(|_| t.parse::<u64>())
+            {
+                Ok(v) if v <= u64::from(u32::MAX) => Ok(Operand::Const(v as u32)),
+                Ok(_) => {
+                    Err(self.unsupported(line, format!("64-bit constant `{t}` at or above 2^32")))
+                }
+                Err(_) => Err(self.unsupported(line, format!("operand `{t}`"))),
+            },
             _ => match t.parse::<i64>() {
                 // two's complement, cut to the width
                 Ok(v) => Ok(Operand::Const(v as u32 & mask)),
@@ -363,10 +394,35 @@ impl Reader {
         }
     }
 
+    /// Operand of `and i64` alongside a local operand: a 64-bit constant
+    /// may carry high bits because the local is proven `< 2^32`.
+    pub(crate) fn operand_and64(&self, line: usize, t: Option<&str>) -> Result<Operand, Error> {
+        let t = t.ok_or_else(|| self.syntax(line, "expected an operand"))?;
+        if t.starts_with('%') || matches!(t, "true" | "false" | "poison" | "undef") {
+            return self.operand(line, Some(t), 64);
+        }
+        match t
+            .parse::<i64>()
+            .map(|v| v as u64)
+            .or_else(|_| t.parse::<u64>())
+        {
+            Ok(v) => Ok(Operand::Const(v as u32)),
+            Err(_) => Err(self.unsupported(line, format!("operand `{t}`"))),
+        }
+    }
+
     /// A typed operand `ty [attrs] op`: its width and operand.
     pub(crate) fn typed(&self, line: usize, s: &str) -> Result<(u32, Operand), Error> {
         let first = s.split_whitespace().find(|t| !FLAGS.contains(t));
         let w = self.ty(line, first)?;
+        let (_, last) = last_two(s);
+        Ok((w, self.operand(line, last, w)?))
+    }
+
+    /// [`typed`], allowing `i64` when slice capacities are present.
+    pub(crate) fn typed_val(&self, line: usize, s: &str) -> Result<(u32, Operand), Error> {
+        let first = s.split_whitespace().find(|t| !FLAGS.contains(t));
+        let w = self.ty_val(line, first)?;
         let (_, last) = last_two(s);
         Ok((w, self.operand(line, last, w)?))
     }
@@ -393,7 +449,7 @@ impl Reader {
             if mem.param(self, line, p, args.get(k + 1).copied())? {
                 continue;
             }
-            let (w, op) = self.typed(line, p)?;
+            let (w, op) = self.typed_val(line, p)?;
             let Operand::Local(n) = op else {
                 return Err(self.syntax(line, "expected a named parameter"));
             };

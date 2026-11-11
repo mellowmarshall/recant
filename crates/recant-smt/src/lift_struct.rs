@@ -86,11 +86,13 @@ pub fn check(f: &Func, l: &Lifted) -> Result<Found, String> {
 
 /// [`check`] on `f` already unrolled as `l` states.
 pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
-    let widths: Vec<u32> = f.params.iter().map(|p| p.width).collect();
+    let widths: Vec<u32> = f.params.iter().map(|p| p.width.min(32)).collect();
     if widths != l.inputs || f.rets != l.out_widths || f.params.iter().any(|p| !p.noundef) {
         return Err("the signature is not the function's".into());
     }
     crate::llvm_panic::all_stated(f, l)?;
+    crate::llvm_slice::all_stated(f, &l.slices)?;
+    let bounds = crate::llvm_slice::bounds(f)?;
     let index: HashMap<&str, usize> = f
         .blocks
         .iter()
@@ -122,6 +124,7 @@ pub fn check_unrolled(f: &Func, l: &Lifted) -> Result<Found, String> {
         instances: 0,
         vars: vars.clone(),
         met: Vec::new(),
+        bounds,
         marks: l
             .unrolled
             .iter()

@@ -18,6 +18,7 @@ pub mod position;
 pub mod relation;
 pub mod rmw;
 pub mod rules;
+pub mod slice;
 pub mod store;
 pub mod straight;
 pub mod table;
@@ -28,6 +29,7 @@ pub mod wrap;
 
 pub use bound::Steps;
 pub use consume::Contract;
-pub use embed::{FUEL, Lifted, Stats, lift, lift_copy};
+pub use embed::{FUEL, Lifted, Stats, lift, lift_copy, lift_copy_with, lift_with};
 pub use error::Error;
+pub use slice::Slice;
 pub use unroll::Unrolled;

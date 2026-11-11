@@ -102,6 +102,10 @@ pub struct Lifted {
     /// has no panic path; on an input that would take one it computes as
     /// if the guard were false.
     pub panics: Vec<crate::panic::Panic>,
+    /// The read-only slice parameters given an external capacity
+    /// (`crate::slice`): each a precondition `len <= capacity` of the lift,
+    /// stated by name, never hidden.
+    pub slices: Vec<crate::slice::Slice>,
     /// The costs.
     pub stats: Stats,
     /// The program with the data memory, for a function that touches
@@ -161,24 +165,36 @@ impl Lifted {
 pub const MAX_UNROLLED: usize = 4_000;
 
 /// What the bound rules are, for a refusal (`crate::bound`).
-const RULES: &str = "a constant trip count, a word shifted to zero, a Newton step for the square root, or a Euclid step";
+const RULES: &str = "a constant trip count, a word shifted to zero, a Newton step for the square root, a Euclid step, or a counter up to a slice length";
 
 /// Lift function `@name` of the LLVM IR text `ir`. Loops of more than one
 /// block are unrolled; a loop of one block is lifted in place, or unrolled
 /// when it is not in place (`crate::unroll`).
 pub fn lift(ir: &str, name: &str) -> Result<Lifted, Error> {
-    lift_as(ir, name, Contract::Consume)
+    lift_as(ir, name, &[], Contract::Consume)
 }
 
 /// [`lift`] under the copy contract always (`crate::consume`).
 pub fn lift_copy(ir: &str, name: &str) -> Result<Lifted, Error> {
-    lift_as(ir, name, Contract::Copy)
+    lift_as(ir, name, &[], Contract::Copy)
+}
+
+/// [`lift`], placing each named read-only slice parameter at its given
+/// capacity (`crate::slice`).
+pub fn lift_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Lifted, Error> {
+    lift_as(ir, name, slices, Contract::Consume)
+}
+
+/// [`lift_copy`], placing each named read-only slice parameter at its
+/// given capacity (`crate::slice`).
+pub fn lift_copy_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Lifted, Error> {
+    lift_as(ir, name, slices, Contract::Copy)
 }
 
 /// [`lift`], consuming the inputs when `most` is [`Contract::Consume`] and
 /// the function qualifies (`crate::consume`).
-fn lift_as(ir: &str, name: &str, most: Contract) -> Result<Lifted, Error> {
-    let f = parse::function(ir, name)?;
+fn lift_as(ir: &str, name: &str, slices: &[(&str, u32)], most: Contract) -> Result<Lifted, Error> {
+    let f = parse::function_with(ir, name, slices)?;
     let pos = Positions::of(ir);
     let mut plan = Vec::new();
     // the loops of more than one block, the outermost first: unrolling a
@@ -310,6 +326,7 @@ fn build(
         }
     }
     compute.extend(w.region(0, None).map_err(|e| (e, w.retry.get()))?);
+    crate::slice::check_bounds(f).map_err(|e| (e, None))?;
     let ret = w
         .ret
         .take()
@@ -406,7 +423,7 @@ fn build(
     let mut l = Lifted {
         program,
         module,
-        inputs: f.params.iter().map(|(_, w)| *w).collect(),
+        inputs: f.params.iter().map(|(_, w)| (*w).min(32)).collect(),
         outputs,
         out_widths: f.rets.clone(),
         contract,
@@ -422,6 +439,7 @@ fn build(
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
         panics: f.panics.clone(),
+        slices: f.slices.clone(),
         stats,
         memory: None,
     };

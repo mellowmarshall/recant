@@ -79,11 +79,14 @@ fn looped_rmw_ir() -> String {
     "define void @f(ptr noalias noundef align 4 dereferenceable(32) %t, i32 noundef %i, i32 noundef %v) {\nstart:\n  %m = and i32 %i, 7\n  %k = zext nneg i32 %m to i64\n  %p = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %k\n  %x = load i32, ptr %p, align 4\n  %y = add i32 %x, %v\n  store i32 %y, ptr %p, align 4\n  br label %l\nl:\n  %n = phi i32 [ 0, %start ], [ %n1, %l ]\n  %n1 = add i32 %n, 1\n  %c = icmp eq i32 %n1, %i\n  br i1 %c, label %done, label %l\ndone:\n  %h = lshr i32 %i, 3\n  %e = and i32 %h, 7\n  %j = zext nneg i32 %e to i64\n  %r = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %j\n  %x2 = load i32, ptr %r, align 4\n  %y2 = add i32 %x2, 1\n  store i32 %y2, ptr %r, align 4\n  ret void\n}\n".to_string()
 }
 
-/// `t[i & 7] += v`, then `t[i & 7] += 1`: two forms on one word in a row.
-fn twice_ir() -> String {
-    rmw_ir(32, None, false).replace(
+/// `t[i & 7] += v`, then `t[i & 7] += 1`: two forms on one `w`-bit word in a row.
+fn twice_ir(w: u32) -> String {
+    let b = w / 8;
+    rmw_ir(w, None, false).replace(
         "  ret void\n",
-        "  %x2 = load i32, ptr %p, align 4\n  %y2 = add i32 %x2, 1\n  store i32 %y2, ptr %p, align 4\n  ret void\n",
+        &format!(
+            "  %x2 = load i{w}, ptr %p, align {b}\n  %y2 = add i{w} %x2, 1\n  store i{w} %y2, ptr %p, align {b}\n  ret void\n"
+        ),
     )
 }
 
@@ -91,7 +94,9 @@ fn twice_ir() -> String {
 fn shapes() -> Vec<(&'static str, (Func, Lifted), usize)> {
     vec![
         ("around a loop", both_in(&looped_rmw_ir(), "f"), 2),
-        ("two on one word", both_in(&twice_ir(), "f"), 2),
+        ("two on one word", both_in(&twice_ir(32), "f"), 2),
+        ("two on one 16-bit word", both_in(&twice_ir(16), "f"), 2),
+        ("two on one 8-bit word", both_in(&twice_ir(8), "f"), 2),
         (
             "add nsw",
             both_in(

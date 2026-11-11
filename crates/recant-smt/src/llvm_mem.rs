@@ -255,10 +255,6 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    pub(crate) fn has_zext_index(&self, name: &str) -> bool {
-        self.index.contains_key(name)
-    }
-
     pub(crate) fn record_slice_load(&mut self, a: usize, ty: &str) -> Result<u32, String> {
         let w = self.access((a, 0), ty)?;
         self.indexed.push(a);

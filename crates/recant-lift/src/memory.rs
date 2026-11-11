@@ -258,10 +258,6 @@ impl<'a> Reading<'a> {
             .collect()
     }
 
-    pub(crate) fn has_zext_index(&self, name: &str) -> bool {
-        self.indexes.contains_key(name)
-    }
-
     pub(crate) fn record_slice_load(
         &mut self,
         r: &Reader,

@@ -525,8 +525,15 @@ impl<'a> Outside<'a> {
                     }
                     return lo;
                 }
-                match &self.insts.get(n.as_str())?.op {
+                let inst = self.insts.get(n.as_str())?;
+                match &inst.op {
                     Op::Bin(Bin::Add, a, b) => {
+                        let hi =
+                            self.max(f, a, depth + 1)?
+                                .checked_add(self.max(f, b, depth + 1)?)?;
+                        if inst.width <= 32 && hi > crate::ops::mask(inst.width) {
+                            return None;
+                        }
                         self.min(f, a, depth + 1)?
                             .checked_add(self.min(f, b, depth + 1)?)
                     }

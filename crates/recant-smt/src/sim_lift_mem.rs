@@ -98,8 +98,8 @@ pub(crate) struct Data {
 
 /// The data memory of `f`, which has a run-time load or store, with
 /// `msize` words.
-pub(crate) fn data(s: &mut Script, f: &Func, l: &Lifted, msize: u32) -> Result<Data, String> {
-    let m = f.memory.as_ref().ok_or("no memory")?;
+/// Every shadow address of `m`, paired with its array width.
+pub(crate) fn shadow_words(m: &crate::llvm_mem::Memory) -> Vec<(u32, u32)> {
     let mut shadow = Vec::new();
     for a in &m.arrays {
         if let Some(base) = a.shadow {
@@ -107,6 +107,12 @@ pub(crate) fn data(s: &mut Script, f: &Func, l: &Lifted, msize: u32) -> Result<D
             shadow.extend((base..base + n).map(|w| (w, a.width)));
         }
     }
+    shadow
+}
+
+pub(crate) fn data(s: &mut Script, f: &Func, l: &Lifted, msize: u32) -> Result<Data, String> {
+    let m = f.memory.as_ref().ok_or("no memory")?;
+    let shadow = shadow_words(m);
     if shadow.is_empty() && exchanges(l) {
         return Err("the lifted program exchanges a word with the data memory (EXCH) and stores at no run-time index: a segment could leave another memory than the one the next starts from".into());
     }

@@ -263,6 +263,58 @@ fn pointer_iterator_widths_predicates_and_provenance_refusals() {
         "define i32 @f({ro16} %s.0, {len16} %s.1) {{\nstart:\n  %p = getelementptr inbounds nuw i8, ptr %s.0, i64 1\n  %c = icmp eq ptr %p, %s.0\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
     );
     assert!(construct_with(&misalign, "f", &[("s.0", 4)]).contains("misaligned"));
+
+    // Dominating `zext ... to i64` into a derived slice pointer is refused
+    // regardless of whether the dominating block appears textually before or
+    // after the loop body (#482).
+    let zext_before = format!(
+        "define i32 @f({ro8} %s.0, {len8} %s.1, i32 noundef %k) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  %zk = zext nneg i32 %k to i64\n  br label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %np, %loop ]\n  %b = load i8, ptr %p, align 1\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 %zk\n  %d = icmp eq ptr %np, %end\n  br i1 %d, label %exit, label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
+    );
+    assert!(
+        construct_with(&zext_before, "f", &[("s.0", 4)])
+            .contains("`zext` index `%zk` into derived slice pointer `%p`")
+    );
+
+    let zext_after_loop = format!(
+        "define i32 @f({ro8} %s.0, {len8} %s.1, i32 noundef %k) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  br label %dom\nloop:\n  %p = phi ptr [ %s.0, %dom ], [ %np, %loop ]\n  %b = load i8, ptr %p, align 1\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 %zk\n  %d = icmp eq ptr %np, %end\n  br i1 %d, label %exit, label %loop\ndom:\n  %zk = zext nneg i32 %k to i64\n  br label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
+    );
+    assert!(
+        construct_with(&zext_after_loop, "f", &[("s.0", 4)])
+            .contains("`zext` index `%zk` into derived slice pointer `%p`")
+    );
+}
+
+#[test]
+fn outside_min_refuses_wrapping_add_on_i32_and_narrow_widths() {
+    let sig = "ptr noalias noundef nonnull readonly align 1 %s.0, i64 noundef range(i64 0, -9223372036854775808) %s.1";
+    let mk_ir = |ty: &str, second: &str| {
+        let ret_stmt = if ty == "i32" {
+            "  ret i32 %nacc".to_string()
+        } else {
+            format!("  %rv = zext {ty} %nacc to i32\n  ret i32 %rv")
+        };
+        format!(
+            "define i32 @f({sig}, i1 noundef %cond, {ty} noundef %x) {{\nstart:\n  br i1 %cond, label %b1, label %b2\nb1:\n  br label %pre\nb2:\n  br label %pre\npre:\n  %p = phi {ty} [ 10, %b1 ], [ {second}, %b2 ]\n  %init = add {ty} %p, 5\n  br label %loop\nloop:\n  %i = phi {ty} [ %init, %pre ], [ %next, %latch ]\n  %acc = phi {ty} [ %x, %pre ], [ %nacc, %latch ]\n  %nacc = xor {ty} %acc, %i\n  br label %latch\nlatch:\n  %next = add {ty} %i, 1\n  %done = icmp eq {ty} %next, 20\n  br i1 %done, label %exit, label %loop\nexit:\n{ret_stmt}\n}}\n"
+        )
+    };
+
+    for ty in ["i32", "i8"] {
+        let ok = lift_with(&mk_ir(ty, "12"), "f", &[("s.0", 20)])
+            .unwrap_or_else(|e| panic!("{ty}: {e}"));
+        assert_eq!(ok.unrolled.len(), 1);
+        assert_eq!(
+            ok.unrolled[0].times, 5,
+            "{ty} non-wrapping [10, 12] + 5 -> [15, 17]"
+        );
+
+        match lift_with(&mk_ir(ty, "-1"), "f", &[("s.0", 20)]) {
+            Err(Error::Unstructured { msg, .. }) => {
+                assert!(msg.contains("no trip-count bound"), "{ty}: {msg}");
+            }
+            Err(e) => panic!("{ty}: expected Unstructured refusal, got {e}"),
+            Ok(l) => panic!("{ty}: unexpectedly lifted with unroll {:?}", l.unrolled),
+        }
+    }
 }
 
 #[test]

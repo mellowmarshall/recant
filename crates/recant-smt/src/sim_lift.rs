@@ -207,6 +207,11 @@ pub fn lift(f: &Func, l: &Lifted, name: &str) -> Result<Certificate, LiftError> 
     }
     let mut premises = s.clone();
     premises.assert_named("every_segment_can_run", &and(&q.runs));
+    if let Some(stepped) =
+        crate::lift_store_steps::sim(f, l, name, (&premises, &s, &q.claims, &q.inputs))
+    {
+        return Ok(stepped);
+    }
     Ok(Certificate {
         lemmas: Vec::new(),
         claim: Claim::LiftSim,
@@ -533,13 +538,17 @@ impl Query<'_> {
                     let rest = (0..ws.len()).filter(|i| !self.l.outputs.contains(i));
                     words.extend(rest.map(|i| eq(&ws[i], &lit(32, 0))));
                 }
-                let result = and(&words);
+                let split_words = self.mem.as_ref().is_some_and(Data::written);
                 let ways = match into.is_empty() {
                     true => vec![r.clone()],
                     false => into.clone(),
                 };
                 for e in ways {
-                    claims.push(app("=>", &[&and(&[g.clone(), r.clone(), e]), &result]));
+                    let at = and(&[g.clone(), r.clone(), e]);
+                    match split_words {
+                        true => claims.extend(words.iter().map(|w| app("=>", &[&at, w]))),
+                        false => claims.push(app("=>", &[&at, &and(&words)])),
+                    }
                 }
             }
         }

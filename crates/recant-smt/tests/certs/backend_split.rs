@@ -155,7 +155,7 @@ fn parts_are_the_claim(cert: &Certificate) -> usize {
 }
 
 /// The parts of each backward form are its claim (module doc), for the 13
-/// memory programs and the kernel (937 parts, 740 of them distinct: the
+/// memory programs and the kernel (841 parts, 707 of them distinct: the
 /// cache keeps one run of each). Light: 0.63 s (builds the 14 queries,
 /// the kernel's 1.7 MB, and reads them; no solver).
 #[test]
@@ -167,10 +167,10 @@ fn the_parts_of_each_backward_form_are_its_claim() {
         println!("{}: {n} parts", c.name);
     }
     let kernel = kernel_backward();
-    assert_eq!(parts_are_the_claim(&kernel), 937);
+    assert_eq!(parts_are_the_claim(&kernel), 841);
     let parts = Parts::of(&kernel).expect("splits");
     let distinct: std::collections::BTreeSet<&String> = parts.claims().iter().collect();
-    assert_eq!(distinct.len(), 740);
+    assert_eq!(distinct.len(), 707);
 }
 
 /// The kernel's backward form proves by its parts (#456), with every lemma
@@ -182,7 +182,7 @@ fn the_kernel_backward_form_proves_by_its_parts() {
     let cert = kernel_backward();
     let (v, parts) = prove_by_parts(&z3(), &cert).expect("decided");
     assert_eq!(v.outcome, Outcome::Proved, "{}", cert.name);
-    assert_eq!(parts.len(), 938, "the premises' check and every part's");
+    assert_eq!(parts.len(), 842, "the premises' check and every part's");
     let all: u64 = parts.iter().map(|p| p.rlimit).sum();
     let secs: f64 = parts.iter().map(|p| p.secs).sum();
     println!(
@@ -315,13 +315,13 @@ fn by_parts_at(cert: &Certificate, rlimit: u64, what: &str) -> Outcome {
 }
 
 /// A part that is undecided leaves the claim undecided (#456 review): the
-/// kernel's backward form at rlimit 1,000,000. Its lemmas need at most
-/// 66,993 and its premises 35,054, so they are decided, but 18 parts need
-/// more. About 5 s, no entry kept.
+/// kernel's backward form at rlimit 150,000. Its lemmas and premises need
+/// under 70,000, so they are decided, while its hardest parts need up to
+/// 309,265 (#482). About 3 s, no entry kept.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn an_undecided_part_leaves_the_claim_undecided() {
-    let o = by_parts_at(&kernel_backward(), 1_000_000, "part");
+    let o = by_parts_at(&kernel_backward(), 150_000, "part");
     assert!(
         matches!(&o, Outcome::Unknown(why) if why.starts_with("part ")),
         "{o:?}"

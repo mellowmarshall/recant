@@ -26,13 +26,15 @@
 //! array's length (`oob`): the bound of every run-time index, proven
 //! here on the checker's reading, never assumed.
 //!
-//! **One check per goal with a run-time store (#423).** The claim is a
-//! conjunction of goals (the run ends, the memory, each result word, each
-//! other variable); with a run-time store each goal is checked alone
-//! (`cert::each_check`), which proves the same conjunction. The solver
-//! then meets one goal's cone at a time: the kernel
-//! `huffman::count_lengths` proves at rlimit 39,493,017 in place of
-//! 87,200,751 for the one check. Every other query keeps its one check.
+//! **One check per goal with a run-time store (#423), and stepped store
+//! lemmas (#482).** The claim is a conjunction of goals (the run ends, the
+//! memory, each result word, each other variable); with a run-time store
+//! each goal is checked alone (`cert::each_check`), which proves the same
+//! conjunction. On loop-free narrow multi-store kernels without history
+//! words (`arrays::huffman::count_lengths`), [`crate::lift_store_steps`]
+//! proves the shadow invariant `< 2^w` and uncompute memory restoration
+//! one store at a time (`fill`, `store k`, `unstore k`, cold max rlimit
+//! 6,145,504) with `Refine::Steps` whole-run fallback for counterexamples.
 //!
 //! **The backward part is a stated redundancy.** R-MIR's inverse law
 //! (core's inverse theorem; the `invert` certificate proves it for every
@@ -227,6 +229,11 @@ pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, L
         }
         goal.push(b.ok);
         goal.extend(b.store.iter().zip(&start).map(|(a, x)| eq(a, x)));
+    }
+    if let Some(stepped) =
+        crate::lift_store_steps::cert(f, c, io, name, (&premises, &s, &goal, &llvm.params))
+    {
+        return Ok(stepped);
     }
     // with a run-time store, each goal is checked alone (#423): the
     // solver then meets one result word, or the memory, at a time; every

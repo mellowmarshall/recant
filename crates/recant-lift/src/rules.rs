@@ -235,11 +235,13 @@ pub fn load(v: &str, base: u32, x: Expr) -> Stmt {
     })
 }
 
-/// The statements of a read-modify-write of a 32-bit word (`crate::rmw`,
-/// #432): `h <=> m[a]; h += c; h <=> m[a]`, `h` a fresh carrier (0
+/// The statements of a read-modify-write of a `w`-bit word (`crate::rmw`,
+/// #432, #482): `h <=> m[a]; h += c; h <=> m[a]` at 32 bits, and below 32
+/// bits `h <=> m[a]; h rotl= 32 - w; h += c << (32 - w); h rotr= 32 - w;
+/// h <=> m[a]` (a literal `c` shifted in place), `h` a fresh carrier (0
 /// before, 0 after). recant-smt's `lift_rmw` matches its instances and
 /// proves this template on its own operands.
-pub fn rmw(h: &str, a: Expr, c: &Expr) -> Vec<Stmt> {
+pub fn rmw(w: u32, h: &str, a: Expr, c: &Expr) -> Vec<Stmt> {
     let exch = || {
         stmt(StmtKind::Mem {
             op: recant_syntax::ast::MemOp::Exch,
@@ -250,7 +252,21 @@ pub fn rmw(h: &str, a: Expr, c: &Expr) -> Vec<Stmt> {
             e: a.clone(),
         })
     };
-    vec![exch(), update(UpdateOp::Add, h, c.clone()), exch()]
+    if w >= 32 {
+        return vec![exch(), update(UpdateOp::Add, h, c.clone()), exch()];
+    }
+    let s = 32 - w;
+    let added = match &c.kind {
+        recant_syntax::ast::ExprKind::Lit(k) => ops::lit(k << s),
+        _ => shift_left(c.clone(), s),
+    };
+    vec![
+        exch(),
+        update(UpdateOp::Rotl, h, ops::lit(s)),
+        update(UpdateOp::Add, h, added),
+        update(UpdateOp::Rotr, h, ops::lit(s)),
+        exch(),
+    ]
 }
 
 /// The load of a division (`crate::divide`): scratch `R` (0 before) gets

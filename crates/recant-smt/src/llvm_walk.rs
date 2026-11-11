@@ -66,11 +66,15 @@ pub fn encode_poison(s: &mut Script, f: &Func, prefix: &str) -> Result<Reading, 
     reading(s, f, prefix, true)
 }
 
-/// [`encode`], its own memory with each word's poison when `poison`.
-fn reading(s: &mut Script, f: &Func, prefix: &str, poison: bool) -> Result<Reading, LlvmError> {
+/// Parameter bindings, preconditions, and declared SMT-LIB names from [`params`].
+pub(crate) type Params = (HashMap<String, V>, Vec<(String, String)>, Vec<String>);
+
+/// Declare `f`'s parameters as `<prefix>0`, `<prefix>1`, ... with their
+/// slice and range preconditions.
+pub(crate) fn params(s: &mut Script, f: &Func, prefix: &str) -> Result<Params, LlvmError> {
     let mut env: HashMap<String, V> = HashMap::new();
     let mut pre = Vec::new();
-    let mut params = Vec::new();
+    let mut names = Vec::new();
     for (i, p) in f.params.iter().enumerate() {
         if !p.noundef {
             return Err(format!("parameter %{} is not noundef", p.name).into());
@@ -86,8 +90,13 @@ fn reading(s: &mut Script, f: &Func, prefix: &str, poison: bool) -> Result<Readi
             pre.push((format!("pre_range_{prefix}{i}"), within(&x, p.width, r)));
         }
         env.insert(p.name.clone(), value(&x, "false", p.width));
-        params.push(x);
+        names.push(x);
     }
+    Ok((env, pre, names))
+}
+
+fn reading(s: &mut Script, f: &Func, prefix: &str, poison: bool) -> Result<Reading, LlvmError> {
+    let (env, mut pre, params) = params(s, f, prefix)?;
     let reached = reach(f, 0, &BTreeSet::new())?;
     if let Some(b) = (0..f.blocks.len()).find(|b| !reached.contains(b)) {
         return Err(LlvmError::Unreachable(format!(

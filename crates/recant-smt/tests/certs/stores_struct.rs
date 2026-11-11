@@ -188,10 +188,7 @@ fn near_misses_of_the_read_modify_write_are_refused() {
         "  store i32 %y, ptr %p, align 4\n",
         "  %h = lshr i32 %i, 3\n  %n = and i32 %h, 7\n  %j = zext nneg i32 %n to i64\n  %r = getelementptr inbounds nuw [4 x i8], ptr %t, i64 %j\n  store i32 %y, ptr %r, align 4\n",
     );
-    // 16-bit words keep the history word too (the module documentation of
-    // `recant_lift::rmw`)
-    let narrow = rmw_ir(16, Some(1), false);
-    for ir in [rmw_ir(32, Some(1), true), other, narrow] {
+    for ir in [rmw_ir(32, Some(1), true), other] {
         let (g, own) = both_in(&ir, "f");
         let found = lift_struct::check(&g, &own).unwrap_or_else(|e| panic!("{e}"));
         let rmw = found
@@ -199,9 +196,24 @@ fn near_misses_of_the_read_modify_write_are_refused() {
             .iter()
             .filter(|c| c.name == "lift-rule read-modify-write");
         assert_eq!(rmw.count(), 0, "{ir}");
-        if !ir.contains("i16") {
-            refused(&g, &l, "the lifter cites Some(\"rmw\"), the rule is load");
-        }
+        refused(&g, &l, "the lifter cites Some(\"rmw\"), the rule is load");
+    }
+    for w in [8, 16] {
+        let (g, own) = both_in(&rmw_ir(w, Some(1), false), "f");
+        let found = lift_struct::check(&g, &own).unwrap_or_else(|e| panic!("{e}"));
+        let rmw = found
+            .lemmas
+            .iter()
+            .filter(|c| c.name == "lift-rule read-modify-write");
+        assert_eq!(rmw.count(), 1, "w {w}");
+        let (_, twice) = both_in(&rmw_ir(w, Some(1), true), "f");
+        let (g2, _) = both_in(&rmw_ir(w, Some(1), true), "f");
+        refused(
+            &g2,
+            &own,
+            "the lifter cites Some(\"rmw\"), the rule is load",
+        );
+        assert!(lift_struct::check(&g2, &twice).is_ok());
     }
     let mut cites = l.clone();
     cites.rules.insert("x".into(), "load");
@@ -333,29 +345,66 @@ fn a_store_past_its_array_is_refuted_by_its_bound_lemma() {
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn a_wrong_read_modify_write_is_refuted_by_its_lemma() {
+    use recant_lift::ops;
+    use recant_lift::walk::update;
+    use recant_syntax::ast::StmtKind;
+    use recant_syntax::ast::UpdateOp::{Add, Sub};
     let z3 = z3();
-    let (f, _) = both_in(&rmw_ir(32, None, false), "f");
-    let at: Vec<usize> = (0..f.blocks[0].insts.len())
-        .filter(|k| lift_rmw::triple(&f, 0, *k).is_some())
-        .collect();
-    assert_eq!(at.len(), 1);
-    let sub: lift_rmw::Steps = |h, a, c| {
-        let mut v = recant_lift::rules::rmw(h, a, c);
-        v[1] = recant_lift::walk::update(recant_syntax::ast::UpdateOp::Sub, h, c.clone());
+    let sub: lift_rmw::Steps = |w, h, a, c| {
+        let mut v = recant_lift::rules::rmw(w, h, a, c);
+        let idx = if w >= 32 { 1 } else { 2 };
+        if let StmtKind::Update { op, .. } = &mut v[idx].kind {
+            *op = Sub;
+        }
+        v
+    };
+    let wrong_shift: lift_rmw::Steps = |w, h, a, c| recant_lift::rules::rmw(w + 1, h, a, c);
+    let no_rotr: lift_rmw::Steps = |w, h, a, c| {
+        let mut v = recant_lift::rules::rmw(w, h, a, c);
+        v.remove(3);
+        v
+    };
+    let unshifted: lift_rmw::Steps = |w, h, a, c| {
+        let mut v = recant_lift::rules::rmw(w, h, a, c);
+        v[2] = update(Add, h, c.clone());
+        v
+    };
+    let dirty_carrier: lift_rmw::Steps = |w, h, a, c| {
+        let mut v = recant_lift::rules::rmw(w, h, a, c);
+        v.push(update(Add, h, ops::lit(1)));
         v
     };
     let table: lift_rmw::Steps = recant_lift::rules::rmw;
-    for (steps, proved) in [(sub, false), (table, true)] {
-        let c = lift_rmw::lemma(&f, (0, at[0]), steps).unwrap_or_else(|e| panic!("{e}"));
-        let v = prove(&z3, &c).expect("ran");
-        println!(
-            "{} (proved {proved}): {:?} rlimit {}",
-            c.name, v.outcome, v.rlimit
-        );
-        let want = |o: &Outcome| match proved {
-            true => matches!(o, Outcome::Proved),
-            false => matches!(o, Outcome::Refuted(_)),
-        };
-        assert!(want(&v.outcome), "{:?}", v.outcome);
+    for w in [8u32, 16, 32] {
+        let (f, _) = both_in(&rmw_ir(w, None, false), "f");
+        let at: Vec<usize> = (0..f.blocks[0].insts.len())
+            .filter(|k| lift_rmw::triple(&f, 0, *k).is_some())
+            .collect();
+        assert_eq!(at.len(), 1);
+        let mut cases: Vec<(&str, lift_rmw::Steps, bool)> = vec![
+            ("table", table, true),
+            ("sub", sub, false),
+            ("dirty_carrier", dirty_carrier, false),
+        ];
+        if w < 32 {
+            cases.extend([
+                ("wrong_shift", wrong_shift, false),
+                ("no_rotr", no_rotr, false),
+                ("unshifted", unshifted, false),
+            ]);
+        }
+        for (tag, steps, proved) in cases {
+            let c = lift_rmw::lemma(&f, (0, at[0]), steps).unwrap_or_else(|e| panic!("{e}"));
+            let v = prove(&z3, &c).expect("ran");
+            println!(
+                "w={w} {tag} (proved {proved}): {:?} rlimit {}",
+                v.outcome, v.rlimit
+            );
+            let ok = match proved {
+                true => matches!(v.outcome, Outcome::Proved),
+                false => matches!(v.outcome, Outcome::Refuted(_)),
+            };
+            assert!(ok, "w={w} {tag}: {:?}", v.outcome);
+        }
     }
 }

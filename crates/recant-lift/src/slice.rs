@@ -415,7 +415,7 @@ fn check_inst_bound(
             bounds.insert(inst.name.clone(), *a & *b);
             Ok(())
         }
-        (Op::Icmp(Pred::Eq, a, b), 1, 64) => {
+        (Op::Icmp(Pred::Eq | Pred::Ne, a, b), 1, 64) => {
             let _ = (of(a)?, of(b)?);
             Ok(())
         }

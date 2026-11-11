@@ -118,3 +118,34 @@ pub fn words(bytes: &[u8], w: u32) -> Vec<u32> {
         .map(|c| c.iter().rev().fold(0, |acc, b| (acc << 8) | u32::from(*b)))
         .collect()
 }
+
+/// Place or look up constant global `@g` in `arrays`, returning its array index.
+pub(crate) type RawArray = (String, u32, Option<u32>, Option<Vec<u8>>);
+
+pub(crate) fn place(ir: &str, g: &str, arrays: &mut Vec<RawArray>) -> Result<usize, String> {
+    let name = format!("@{g}");
+    if let Some(a) = arrays.iter().position(|a| a.0 == name) {
+        return Ok(a);
+    }
+    let bs = bytes(ir, g)?;
+    let n = u32::try_from(bs.len()).map_err(|_| format!("a global `{name}` of 2^32 bytes"))?;
+    arrays.push((name, n, None, Some(bs)));
+    Ok(arrays.len() - 1)
+}
+
+/// Upper bound of an `and` or `lshr` instruction by a non-negative 31-bit constant.
+pub(crate) fn const_mask_bound(
+    r: &crate::parse::Reader,
+    line: usize,
+    op: &str,
+    rest: &str,
+) -> Option<u32> {
+    let ps = crate::parse::parts(rest);
+    let [a, c] = ps.as_slice() else { return None };
+    let (w, _) = r.typed(line, a).ok()?;
+    let c = c.trim().parse::<u32>().ok().filter(|c| *c < 1 << 31)?;
+    Some(match op {
+        "and" => c,
+        _ => crate::ops::mask(w).checked_shr(c).unwrap_or(0),
+    })
+}

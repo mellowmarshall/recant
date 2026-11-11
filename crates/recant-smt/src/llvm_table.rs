@@ -131,3 +131,48 @@ pub(crate) fn words(bytes: &[u8], w: u32) -> Vec<u32> {
         })
         .collect()
 }
+
+/// Place or look up constant global `@g` in `arrays`, returning its array index.
+pub(crate) type RawArray = (String, u32, Option<u32>, Option<Vec<u8>>);
+
+pub(crate) fn place(ir: &str, g: &str, arrays: &mut Vec<RawArray>) -> Result<usize, String> {
+    let key = format!("@{g}");
+    if let Some(k) = arrays.iter().position(|a| a.0 == key) {
+        return Ok(k);
+    }
+    let bytes = read(ir, g)?;
+    let len = u32::try_from(bytes.len()).map_err(|_| format!("global {key} too large"))?;
+    arrays.push((key, len, None, Some(bytes)));
+    Ok(arrays.len() - 1)
+}
+
+/// Narrow-element preconditions (`pre_narrow_<array>`) for [`crate::llvm_mem::narrow`].
+pub(crate) fn narrow_premises(f: &crate::llvm_ir::Func, mem: &str) -> Vec<(String, String)> {
+    use crate::llvm_ir::Kind;
+    use crate::smtlib::{and, app, lit};
+    let Some(m) = f.memory.as_ref().filter(|m| m.indexed) else {
+        return Vec::new();
+    };
+    let read: Vec<usize> = f
+        .blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .filter_map(|i| match i.kind {
+            Kind::Load { array, .. } => Some(array),
+            _ => None,
+        })
+        .collect();
+    let mut pre = Vec::new();
+    for (k, a) in m.arrays.iter().enumerate() {
+        if a.width < 32 && a.init.is_none() && a.shadow.is_none() && read.contains(&k) {
+            let below: Vec<String> = (0..a.bytes / (a.width / 8))
+                .map(|i| {
+                    let word = app("select", &[mem, &lit(32, u64::from(a.base + i))]);
+                    app("bvult", &[&word, &lit(32, 1 << a.width)])
+                })
+                .collect();
+            pre.push((format!("pre_narrow_{k}"), and(&below)));
+        }
+    }
+    pre
+}

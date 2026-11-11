@@ -386,6 +386,7 @@ pub fn read_with(ir: &str, symbol_name: &str, slices: &[(&str, u32)]) -> Result<
         }
     }
     crate::llvm_slice::check_options(slices, mem.slices())?;
+    let ptrs = crate::llvm_slice_ptr::State::analyze(at, body, &mem.slice_arrays())?;
     let (mut writes, mut rets) = (crate::llvm_ret::Writes::default(), None::<Vec<u32>>);
     let mut blocks = Vec::new();
     let mut cur: Option<(String, Vec<Phi>, Vec<Ins>)> = None;
@@ -454,6 +455,12 @@ pub fn read_with(ir: &str, symbol_name: &str, slices: &[(&str, u32)]) -> Result<
             _ => (None, text.as_str()),
         };
         let (op, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+        if ptrs
+            .line(&mut mem, name, op, tail, (phis, insts))
+            .map_err(line_err)?
+        {
+            continue;
+        }
         if mem.line(name, op, tail).map_err(line_err)? {
             insts.extend(mem.access.take());
             continue;

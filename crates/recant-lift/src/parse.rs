@@ -83,6 +83,7 @@ pub fn function_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Fun
         return Err(e);
     }
     crate::slice::check_options(&r, start + 1, slices, mem.slices())?;
+    let ptrs = crate::slice_ptr::State::analyze(&r, start + 1, body_lines, &mem.slice_arrays())?;
     let mut rets: Option<Vec<u32>> = None;
     let mut panics: Vec<(String, String)> = Vec::new();
     let mut blocks: Vec<Block> = Vec::new();
@@ -169,7 +170,8 @@ pub fn function_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Fun
                 term,
                 term_line: line,
             });
-        } else if !mem.line(&r, line, text, (&mut b.stores, &mut b.insts))?
+        } else if !ptrs.line(&r, &mut mem, line, text, b)?
+            && !mem.line(&r, line, text, (&mut b.stores, &mut b.insts))?
             && !r.write(line, text, b)?
         {
             r.inst(line, text, b)?;
@@ -257,7 +259,7 @@ impl Open {
 
 /// `s` without its trailing metadata attachments (`, !dbg !12`): the text
 /// before the first comma outside brackets that `!` follows.
-fn strip_metadata(s: &str) -> &str {
+pub(crate) fn strip_metadata(s: &str) -> &str {
     let mut depth = 0i32;
     for (i, ch) in s.char_indices() {
         match ch {

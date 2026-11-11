@@ -153,33 +153,7 @@ pub fn declare(s: &mut Script, f: &crate::llvm_ir::Func) -> Option<Vec<(String, 
 /// states it beside `pre_word_*` (`crate::lift_mem`), and the `lift` and
 /// `lift-sim` certificates assume it ([`declare`]).
 pub fn narrow(f: &crate::llvm_ir::Func, mem: &str) -> Vec<(String, String)> {
-    let Some(m) = f.memory.as_ref().filter(|m| m.indexed) else {
-        return Vec::new();
-    };
-    let read: Vec<usize> = f
-        .blocks
-        .iter()
-        .flat_map(|b| &b.insts)
-        .filter_map(|i| match i.kind {
-            Kind::Load { array, .. } => Some(array),
-            _ => None,
-        })
-        .collect();
-    let mut pre = Vec::new();
-    for (k, a) in m.arrays.iter().enumerate() {
-        // a written array's loads read the function's own memory
-        // (`crate::llvm_store`), never its data words
-        if a.width < 32 && a.init.is_none() && a.shadow.is_none() && read.contains(&k) {
-            let below = (0..a.bytes / (a.width / 8)).map(|i| {
-                let addr = lit(32, u64::from(a.base + i));
-                let word = app("select", &[mem, &addr]);
-                app("bvult", &[&word, &lit(32, 1 << a.width)])
-            });
-            let below: Vec<String> = below.collect();
-            pre.push((format!("pre_narrow_{k}"), crate::smtlib::and(&below)));
-        }
-    }
-    pre
+    crate::llvm_table::narrow_premises(f, mem)
 }
 
 impl Memory {
@@ -271,6 +245,26 @@ impl<'a> Reader<'a> {
         &self.slices
     }
 
+    pub(crate) fn slice_arrays(&self) -> Vec<(String, usize, u32)> {
+        self.slices
+            .iter()
+            .filter_map(|s| {
+                let a = self.arrays.iter().position(|ar| ar.0 == s.ptr)?;
+                Some((s.ptr.clone(), a, self.arrays[a].2.unwrap_or(8) / 8))
+            })
+            .collect()
+    }
+
+    pub(crate) fn has_zext_index(&self, name: &str) -> bool {
+        self.index.contains_key(name)
+    }
+
+    pub(crate) fn record_slice_load(&mut self, a: usize, ty: &str) -> Result<u32, String> {
+        let w = self.access((a, 0), ty)?;
+        self.indexed.push(a);
+        Ok(w)
+    }
+
     fn is_slice(&self, a: usize) -> bool {
         self.slices.iter().any(|s| s.ptr == self.arrays[a].0)
     }
@@ -324,15 +318,8 @@ impl<'a> Reader<'a> {
             return Ok(None);
         };
         if let Some(g) = n.strip_prefix('@') {
-            let g = g.trim_matches('"');
-            let key = format!("@{g}");
-            if let Some(k) = self.arrays.iter().position(|a| a.0 == key) {
-                return Ok(Some((k, 0)));
-            }
-            let bytes = crate::llvm_table::read(self.ir, g)?;
-            let len = u32::try_from(bytes.len()).map_err(|_| format!("global {key} too large"))?;
-            self.arrays.push((key, len, None, Some(bytes)));
-            return Ok(Some((self.arrays.len() - 1, 0)));
+            return crate::llvm_table::place(self.ir, g.trim_matches('"'), &mut self.arrays)
+                .map(|k| Some((k, 0)));
         }
         let Some(n) = n.strip_prefix('%') else {
             return Ok(None);
@@ -477,17 +464,18 @@ impl<'a> Reader<'a> {
                         ));
                     }
                     self.indexed.push(a);
+                    let kind = Kind::Load {
+                        array: a,
+                        off: at / step,
+                        base: 0,
+                        len: 0,
+                        idx,
+                        from,
+                    };
                     self.access = Some(Ins {
                         name: Some(name.ok_or("a load of no value")?.to_string()),
                         width: w,
-                        kind: Kind::Load {
-                            array: a,
-                            off: at / step,
-                            base: 0,
-                            len: 0,
-                            idx,
-                            from,
-                        },
+                        kind,
                     });
                     return Ok(true);
                 }

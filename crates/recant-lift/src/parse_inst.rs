@@ -85,10 +85,10 @@ impl Reader {
                 let p_name = p;
                 let p = pred(p).ok_or_else(|| self.syntax(line, "unknown icmp predicate"))?;
                 let (w, x) = self.typed_val(line, &t)?;
-                if w == 64 && p != Pred::Eq {
+                if w == 64 && !matches!(p, Pred::Eq | Pred::Ne) {
                     return Err(self.unsupported(
                         line,
-                        format!("64-bit `icmp {p_name}` (only `icmp eq` is taken)"),
+                        format!("64-bit `icmp {p_name}` (only `icmp eq` and `icmp ne` are taken)"),
                     ));
                 }
                 let y = self.operand(line, Some(c), w)?;

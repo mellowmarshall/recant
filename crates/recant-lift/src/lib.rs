@@ -19,6 +19,7 @@ pub mod relation;
 pub mod rmw;
 pub mod rules;
 pub mod slice;
+pub(crate) mod slice_ptr;
 pub mod store;
 pub mod straight;
 pub mod table;

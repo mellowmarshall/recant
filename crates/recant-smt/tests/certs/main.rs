@@ -49,6 +49,7 @@ mod lift_sim;
 mod lift_steps;
 mod lift_summary;
 mod lift_trips;
+mod lift_trips_whole;
 mod long_calls;
 mod lower;
 mod lower_memory;

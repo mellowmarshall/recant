@@ -19,13 +19,15 @@
 //! checks that on the real copies.
 
 #[path = "../../../recant-lift/tests/support/passes.rs"]
-mod passes;
+pub(super) mod passes;
 
 use crate::support::{arrays_ir, demangled, ir, suite};
 use recant_lift::Lifted;
 use recant_lift::trips::Sum;
 use recant_smt::cert::{self, Certificate, Outcome};
-use recant_smt::lift_trips::{lemma, lemma_func, near_miss, prove, rests, stated, sums};
+use recant_smt::lift_trips::{
+    certificate, lemma, lemma_func, near_miss, prove, rests, stated, sums,
+};
 use recant_smt::llvm_ir::{self, Arg, Func, Ins, Kind, Term};
 use recant_smt::model::Val;
 
@@ -39,7 +41,7 @@ fn counted() -> Vec<(String, Func, Lifted)> {
                 continue;
             };
             let counts = stated(&l).unwrap_or_else(|e| panic!("{sym}: {e}"));
-            if counts.is_empty() {
+            if counts.is_empty() && l.whole.is_none() {
                 continue;
             }
             let f = llvm_ir::read(text, &sym).expect("read");
@@ -147,6 +149,7 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
         let counts = stated(l).expect("one count per block");
         each_copy_has_its_blocks_count(l, &counts);
         facts_prove(&z3, f, l, name);
+        super::lift_trips_whole::whole_proves(&z3, f, l, name);
         for k in 0..counts.len() {
             let (v, exact) = prove(&z3, f, l, &counts, k, name).expect("ran");
             let form = if exact {
@@ -190,6 +193,15 @@ fn every_stated_count_proves_and_each_near_miss_is_a_real_run() {
             let at: u64 = ran.iter().filter(|(b, _)| b == block).map(|(_, n)| n).sum();
             eprintln!("{name} {block}: {args:x?} passes it {at}");
             assert_eq!(at, counts[k].1 as u64, "{name} {block} on {args:x?}");
+        }
+        if name == "suite::arith::gcd" {
+            let zero_k = counts.iter().position(|(b, _)| b == "bb11~32").expect("32");
+            assert_eq!(counts[zero_k].1, 0);
+            assert!(near_miss(f, l, &counts, zero_k, name).is_err());
+            let prev_zero = certificate(f, l, &[], &("bb11~31".into(), 0), name).expect("built");
+            let v = cert::prove(&z3, &prev_zero).expect("ran");
+            eprintln!("{name} bb11~31 at 0 passes: rlimit {}", v.rlimit);
+            assert!(matches!(v.outcome, Outcome::Refuted(_)), "{:?}", v.outcome);
         }
     }
 }

@@ -293,7 +293,7 @@ fn runs_under_the_contract_stay_within_its_worst_case() {
         .filter_map(|t| t.passes.as_ref().ok().map(|c| (t.counter, c.n)))
         .collect();
     assert_eq!(caps.len(), 4, "the remainder copies");
-    let u = under(&l.module, &costs, &caps).expect("bounded");
+    let u = under(&l.module, &costs, &caps, &[]).expect("bounded");
     assert_eq!(u, UNDER);
     let general = costs.main.expect("bounded from every store");
     assert!(u.within(general) && u != general, "{general:?}");

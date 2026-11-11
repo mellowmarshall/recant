@@ -23,14 +23,14 @@ mod suite;
 use recant_lift::Lifted;
 use recant_lift::relation::Header;
 use recant_lift::trips::{Count, Form, Sum, restate};
-use recant_mir::cost::{Events, infer, under};
-use recant_mir::interp::{Ran, State, Stop, run_seen};
+use recant_mir::cost::{Events, Joint, Plan, Step, infer, statement, under, writes};
+use recant_mir::interp::{Ran, Site, State, Stop, run_seen};
 use recant_mir::ir::Dir;
 
 const GCD: &str = "suite::arith::gcd";
 
 /// `gcd`'s `main` under the contract: energy.lock's column.
-const UNDER: Events = Events([3235, 0, 1027, 0, 0, 2893]);
+const UNDER: Events = Events([985, 0, 997, 0, 0, 649]);
 
 fn lifted() -> Lifted {
     recant_lift::lift(suite::ir(), GCD).expect("gcd lifts")
@@ -43,7 +43,10 @@ fn lifted() -> Lifted {
 /// difference is below the sum, so the copy passes at most `34 - k`
 /// times, and at most 32, its width.
 fn copy(k: u32) -> u64 {
-    u64::from(32.min(34 - k))
+    match k {
+        32.. => 0,
+        _ => u64::from(32.min(34 - k)),
+    }
 }
 
 /// The facts the count of `bb11~k` rests on (#463): where `bb11~j` has
@@ -377,8 +380,54 @@ fn runs_under_the_contract_stay_within_its_worst_case() {
         .iter()
         .map(|t| (t.counter, t.passes.as_ref().expect("a count").n))
         .collect();
-    let u = under(&l.module, &costs, &caps).expect("bounded");
+    let joints: Vec<Joint> = l
+        .whole
+        .iter()
+        .map(|w| Joint {
+            counters: w.counters.clone(),
+            n: w.n,
+        })
+        .collect();
+    let u = under(&l.module, &costs, &caps, &joints).expect("bounded");
     assert_eq!(u, UNDER);
+    let own: Vec<[u64; 6]> = l
+        .module
+        .main
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(b, blk)| {
+            let mut e = Events::end();
+            for (k, i) in blk.body.iter().enumerate() {
+                e = e.plus(
+                    statement(i, Site::Instr(b, k), &|q| costs.procs.get(q).cloned()).unwrap(),
+                );
+            }
+            e.0
+        })
+        .collect();
+    let plan = Plan::capped_joint(
+        &l.module.main,
+        Dir::Forward,
+        &writes(&l.module),
+        &caps,
+        &joints,
+    )
+    .expect("plan");
+    for k in 0..6 {
+        let s: u64 = plan
+            .heaviest(&own, k)
+            .into_iter()
+            .map(|st| match st {
+                Step::Block(b) => own[b][k],
+                Step::Loop { events, .. } => events,
+            })
+            .sum();
+        assert_eq!(s, UNDER.0[k], "gcd heaviest class {k}");
+        let bp = plan.block_passes(&own, k, l.module.main.blocks.len());
+        let p: u64 = bp.iter().enumerate().map(|(b, &t)| t * own[b][k]).sum();
+        assert_eq!(p, UNDER.0[k], "gcd block_passes class {k}");
+    }
     let general = costs.main.expect("bounded from every store");
     assert!(u.within(general), "{general:?}");
     let c = l.checked().expect("checked");
@@ -398,5 +447,90 @@ fn runs_under_the_contract_stay_within_its_worst_case() {
         let (back, start) = measure(&c, Dir::Backward, end.expect("the run ends"));
         assert_eq!(back, fwd, "{args:x?}: backward");
         assert_eq!(start.expect("it ends").words(), l.store(&args));
+    }
+}
+
+/// The lifter states `gcd`'s whole-run cap of 95 passes across all 35
+/// in-place loops (#470), with 34 inductive bit-length steps, and drops
+/// `whole` when any link of the Stein prefix (`bb6` -> `bb8` / `bb11~0`)
+/// is broken even though every single-loop count still holds.
+#[test]
+fn the_lifter_states_gcds_whole_run_count_and_checks_its_prefix() {
+    let l = lifted();
+    let w = l.whole.as_ref().expect("gcd states a whole-run cap");
+    assert_eq!(w.n, 95);
+    assert_eq!(w.blocks.len(), 35);
+    assert_eq!(w.counters.len(), 35);
+    assert_eq!(w.steps.len(), 34);
+    assert_eq!(
+        (
+            &w.steps[0].at[..],
+            w.steps[0].c,
+            &w.steps[0].unroll,
+            w.steps[0].from_prev
+        ),
+        ("bb8.preheader", 64, &("bb6".to_string(), 31), false)
+    );
+    assert_eq!(
+        (
+            &w.steps[1].at[..],
+            w.steps[1].c,
+            &w.steps[1].unroll,
+            w.steps[1].from_prev
+        ),
+        ("bb11.outer~0", 65, &("bb8".to_string(), 32), true)
+    );
+    assert_eq!(
+        (
+            &w.steps[2].at[..],
+            w.steps[2].c,
+            &w.steps[2].unroll,
+            w.steps[2].from_prev
+        ),
+        ("bb13~0", 66, &("bb11~0".to_string(), 32), true)
+    );
+    assert_eq!(
+        (
+            &w.steps[33].at[..],
+            w.steps[33].c,
+            &w.steps[33].unroll,
+            w.steps[33].from_prev
+        ),
+        ("bb13~31", 97, &("bb11~31".to_string(), 3), true)
+    );
+
+    let single: Vec<u64> = l
+        .trips
+        .iter()
+        .map(|t| t.passes.as_ref().expect("count").n)
+        .collect();
+    assert_eq!(single[34], 0, "bb11~32 states 0 passes");
+
+    for (old, new) in [
+        (
+            "[ %6, %bb8.preheader.loopexit ]",
+            "[ %0, %bb8.preheader.loopexit ]",
+        ),
+        (
+            "[ %7, %bb8.preheader.loopexit ]",
+            "[ %1, %bb8.preheader.loopexit ]",
+        ),
+        (
+            "[ %u.sroa.0.0.lcssa, %bb8.preheader ]",
+            "[ %0, %bb8.preheader ]",
+        ),
+    ] {
+        let text = edit::edited(suite::ir(), "5arith3gcd(", old, new);
+        let m = recant_lift::lift(&text, GCD).expect("lifts");
+        let got: Vec<u64> = m
+            .trips
+            .iter()
+            .map(|t| t.passes.as_ref().expect("count").n)
+            .collect();
+        assert_eq!(
+            got, single,
+            "single-loop counts unchanged on `{old}` -> `{new}`"
+        );
+        assert_eq!(m.whole, None, "whole-run cap dropped on `{old}` -> `{new}`");
     }
 }

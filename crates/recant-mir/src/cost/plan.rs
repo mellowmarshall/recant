@@ -9,7 +9,8 @@
 
 use super::Unbounded;
 use super::bound::{Bound, Rules, Shape};
-use super::graph::Graph;
+use super::graph::{Graph, tarjan};
+use super::joint::{self, Joint};
 use crate::interp::Site;
 use crate::ir::{Dir, Label, Proc};
 use std::collections::HashMap;
@@ -27,15 +28,19 @@ pub(crate) struct Loop {
     /// Its blocks.
     pub(crate) blocks: Vec<usize>,
     /// Its inside, from its top, the returns cut.
-    inside: Level,
+    pub(crate) inside: Level,
     /// The nodes of the inside that return to the top.
-    backs: Vec<usize>,
+    pub(crate) backs: Vec<usize>,
     /// The nodes of the inside that can leave the loop.
-    exits: Vec<usize>,
+    pub(crate) exits: Vec<usize>,
     /// Every bound the rules prove.
-    bounds: Vec<Bound>,
+    pub(crate) bounds: Vec<Bound>,
+    /// Counter variables tested by its entry guard (`crate::cost::joint`).
+    pub(crate) guard_vars: Vec<usize>,
+    /// Counter variables tested only by its exit guards.
+    pub(crate) exit_vars: Vec<usize>,
     /// The jump that returns to the top.
-    site: Site,
+    pub(crate) site: Site,
 }
 
 /// Acyclic nodes with their jumps, in an order where each comes after the
@@ -84,6 +89,7 @@ pub(crate) enum Runs<'a> {
 /// The plan of a procedure in one direction.
 pub struct Plan {
     top: Option<Level>,
+    joints: Vec<Joint>,
 }
 
 impl Plan {
@@ -103,7 +109,7 @@ impl Plan {
         writes: &[Vec<bool>],
         keep: &[(usize, Label)],
     ) -> Result<Plan, Unbounded> {
-        Plan::build(p, dir, writes, keep, &[])
+        Plan::build(p, dir, writes, keep, &[], &[])
     }
 
     /// [`Plan::new`] with the counts `caps` stated under a lifted
@@ -114,7 +120,18 @@ impl Plan {
         writes: &[Vec<bool>],
         caps: &[(usize, u64)],
     ) -> Result<Plan, Unbounded> {
-        Plan::build(p, dir, writes, &[], caps)
+        Plan::capped_joint(p, dir, writes, caps, &[])
+    }
+
+    /// [`Plan::capped`] with joint multi-loop caps `joints` (#470).
+    pub fn capped_joint(
+        p: &Proc,
+        dir: Dir,
+        writes: &[Vec<bool>],
+        caps: &[(usize, u64)],
+        joints: &[Joint],
+    ) -> Result<Plan, Unbounded> {
+        Plan::build(p, dir, writes, &[], caps, joints)
     }
 
     fn build(
@@ -123,6 +140,7 @@ impl Plan {
         writes: &[Vec<bool>],
         keep: &[(usize, Label)],
         caps: &[(usize, u64)],
+        joints: &[Joint],
     ) -> Result<Plan, Unbounded> {
         let mut g = Graph::new(p, dir);
         for &(b, l) in keep {
@@ -130,24 +148,23 @@ impl Plan {
         }
         let rules = Rules::new(p, dir, writes).capped(caps);
         let Some(entry) = g.entry else {
-            return Ok(Plan { top: None });
+            return Ok(Plan {
+                top: None,
+                joints: Vec::new(),
+            });
         };
         let all = vec![true; p.blocks.len()];
         let top = level(&g, &rules, &all, entry, None)?;
-        Ok(Plan { top: Some(top) })
+        Ok(Plan {
+            top: Some(top),
+            joints: joints.to_vec(),
+        })
     }
 
     /// The worst case for each class: the longest path, with `own` the
     /// events of each block's pass (saturating).
     pub fn worst<const N: usize>(&self, own: &[[u64; N]]) -> [u64; N] {
-        let Some(l) = &self.top else {
-            return [0; N];
-        };
-        let w = l.weights(own);
-        std::array::from_fn(|k| {
-            let into = l.longest(&w, k).0;
-            into.iter().flatten().copied().max().unwrap_or(0)
-        })
+        self.figure(own, Runs::All)
     }
 
     /// A loop's site, the first in block order (none: no loop).
@@ -194,7 +211,12 @@ impl Plan {
         out: &mut [u64],
     ) {
         if let Some(l) = &self.top {
-            l.credit(own, k, self.path_nodes(own, k, runs).1, times, out);
+            for (v, p) in self.path_choices(own, k, runs).1 {
+                match &l.nodes[v] {
+                    Node::Block(b) => out[*b] = out[*b].saturating_add(times),
+                    Node::Loop(lp) => lp.passes_for(own, k, p, times, out),
+                }
+            }
         }
     }
 
@@ -204,29 +226,28 @@ impl Plan {
         let Some(l) = &self.top else {
             return (0, Vec::new());
         };
-        let w = l.weights(own);
-        let (events, nodes) = self.path_nodes(own, k, runs);
+        let (events, nodes) = self.path_choices(own, k, runs);
         let steps = nodes
             .into_iter()
-            .map(|v| match &l.nodes[v] {
+            .map(|(v, p)| match &l.nodes[v] {
                 Node::Block(b) => Step::Block(*b),
                 Node::Loop(lp) => Step::Loop {
                     site: lp.site,
-                    events: w[v][k],
+                    events: lp.cost_for(own, k, p),
                 },
             })
             .collect();
         (events, steps)
     }
 
-    /// [`Plan::path`]'s events and its nodes of the top level, in run
-    /// order.
-    fn path_nodes<const N: usize>(
+    /// [`Plan::path`]'s events and `(node, chosen_passes)` on the top
+    /// level, in run order.
+    fn path_choices<const N: usize>(
         &self,
         own: &[[u64; N]],
         k: usize,
         runs: Runs,
-    ) -> (u64, Vec<usize>) {
+    ) -> (u64, Vec<(usize, u64)>) {
         let Some(l) = &self.top else {
             return (0, Vec::new());
         };
@@ -242,11 +263,11 @@ impl Plan {
                 }
             })
             .unzip();
+        if let Some(res) = joint::path(l, own, k, &marked, &banned, runs, &self.joints) {
+            return res;
+        }
         let w = l.weights(own);
         let (into, from) = l.layered(&w, k, &marked, &banned);
-        // a state ends a run that passes a marked node when its layer is
-        // 1 or its node is marked; one that ends at the first marked node
-        // is of layer 0 at a marked node
         let ends = |s: usize| match runs {
             Runs::All | Runs::Avoiding(_) => true,
             Runs::Through(_) => s % 2 == 1 || marked[s / 2],
@@ -258,8 +279,15 @@ impl Plan {
             .filter(|s| ends(*s))
             .max_by_key(|s| into[*s]);
         let events = last.and_then(|s| into[s]).unwrap_or(0);
-        let mut path: Vec<usize> = std::iter::successors(last, |s| from[*s])
-            .map(|s| s / 2)
+        let mut path: Vec<(usize, u64)> = std::iter::successors(last, |s| from[*s])
+            .map(|s| {
+                let v = s / 2;
+                let p = match &l.nodes[v] {
+                    Node::Block(_) => 1,
+                    Node::Loop(lp) => lp.min_n(),
+                };
+                (v, p)
+            })
             .collect();
         path.reverse();
         (events, path)
@@ -276,7 +304,7 @@ fn blocks(n: &Node) -> &[usize] {
 
 impl Level {
     /// Each node's events: a block's own, a loop's whole run.
-    fn weights<const N: usize>(&self, own: &[[u64; N]]) -> Vec<[u64; N]> {
+    pub(crate) fn weights<const N: usize>(&self, own: &[[u64; N]]) -> Vec<[u64; N]> {
         self.nodes
             .iter()
             .map(|n| match n {
@@ -289,7 +317,7 @@ impl Level {
     /// For class `k` and node weights `w`: the most events of a path from
     /// the entry through each node (none: not reached), and the node it
     /// comes from.
-    fn longest<const N: usize>(
+    pub(crate) fn longest<const N: usize>(
         &self,
         w: &[[u64; N]],
         k: usize,
@@ -320,7 +348,11 @@ impl Level {
         let mut from: Vec<Option<usize>> = vec![None; n];
         let mut reach: Vec<Option<u64>> = vec![None; n];
         reach[2 * self.entry] = Some(0);
-        for &v in self.order.iter().filter(|v| !banned[**v]) {
+        for &v in self
+            .order
+            .iter()
+            .filter(|&&v| !banned[v] && !matches!(&self.nodes[v], Node::Loop(lp) if lp.unreached()))
+        {
             for s in [2 * v, 2 * v + 1] {
                 let Some(at) = reach[s] else { continue };
                 let o = at.saturating_add(w[v][k]);
@@ -340,7 +372,7 @@ impl Level {
 
     /// Add `times` passes to each block of `nodes` (a path of this
     /// level), each loop's blocks by [`Loop::passes`].
-    fn credit<const N: usize>(
+    pub(crate) fn credit<const N: usize>(
         &self,
         own: &[[u64; N]],
         k: usize,
@@ -358,59 +390,13 @@ impl Level {
 }
 
 impl Loop {
-    /// Each block's passes in the run of class `k` that [`Loop::weight`]
-    /// counts, `times` such runs, added to `out`: for the bound of least
-    /// weight, `n − 1` times the heaviest round's path and once the last
-    /// pass's (the round's, when it may go round and is heavier).
     fn passes<const N: usize>(&self, own: &[[u64; N]], k: usize, times: u64, out: &mut [u64]) {
-        let w = self.inside.weights(own);
-        let (into, from) = self.inside.longest(&w, k);
-        let best = |vs: &[usize]| {
-            vs.iter()
-                .copied()
-                .filter(|v| into[*v].is_some())
-                .max_by_key(|v| into[*v])
-        };
-        let (round, exit) = (best(&self.backs), best(&self.exits));
-        let at = |v: Option<usize>| v.and_then(|v| into[v]).unwrap_or(0);
-        let chosen = self
-            .bounds
-            .iter()
-            .map(|b| {
-                let last = match b.full_last && at(round) > at(exit) {
-                    true => round,
-                    false => exit,
-                };
-                let w = (b.n - 1).saturating_mul(at(round)).saturating_add(at(last));
-                (w, b.n, last)
-            })
-            .min_by_key(|x| x.0);
-        let Some((_, n, last)) = chosen else { return };
-        let path = |end: Option<usize>| std::iter::successors(end, |v| from[*v]);
-        let rounds = (n - 1).saturating_mul(times);
-        self.inside.credit(own, k, path(round), rounds, out);
-        self.inside.credit(own, k, path(last), times, out);
+        self.passes_for(own, k, self.min_n(), times, out);
     }
 
-    /// The events of a whole run of the loop, for each class the least
-    /// over its bounds: `n − 1` iterations, each the longest path from the
-    /// top round to a return, then the last pass, the longest path from
-    /// the top to a node that leaves (or, `full_last`, round again).
     fn weight<const N: usize>(&self, own: &[[u64; N]]) -> [u64; N] {
-        let w = self.inside.weights(own);
-        std::array::from_fn(|k| {
-            let into = self.inside.longest(&w, k).0;
-            let most = |vs: &[usize]| vs.iter().filter_map(|v| into[*v]).max().unwrap_or(0);
-            let (round, out) = (most(&self.backs), most(&self.exits));
-            self.bounds
-                .iter()
-                .map(|b| {
-                    let last = if b.full_last { out.max(round) } else { out };
-                    (b.n - 1).saturating_mul(round).saturating_add(last)
-                })
-                .min()
-                .unwrap_or(u64::MAX)
-        })
+        let n = self.min_n();
+        std::array::from_fn(|k| self.cost_for(own, k, n))
     }
 }
 
@@ -503,6 +489,7 @@ fn level(
             returns: &returns,
         };
         let bounds = rules.bounds(g, &shape);
+        let (guard_vars, exit_vars) = rules.counters(g, &shape);
         let site = back_site(top);
         if bounds.is_empty() {
             return Err(Unbounded::Loop { site });
@@ -513,6 +500,8 @@ fn level(
             backs,
             exits,
             bounds,
+            guard_vars,
+            exit_vars,
             site,
         })));
     }
@@ -547,57 +536,4 @@ fn holds(nd: &Node, u: usize) -> bool {
         Node::Block(b) => *b == u,
         Node::Loop(l) => l.blocks.contains(&u),
     }
-}
-
-/// The strongly connected components of the `n` nodes reached from
-/// `entry` by `next`, each after every component it jumps to (Tarjan's
-/// order), with an explicit stack.
-fn tarjan(n: usize, entry: usize, next: &dyn Fn(usize) -> Vec<usize>) -> Vec<Vec<usize>> {
-    const NONE: usize = usize::MAX;
-    let (mut index, mut low, mut on) = (vec![NONE; n], vec![0; n], vec![false; n]);
-    let (mut stack, mut out, mut count) = (Vec::new(), Vec::new(), 0);
-    let mut calls: Vec<(usize, Vec<usize>, usize)> = Vec::new();
-    let mut open = |v: usize,
-                    index: &mut Vec<usize>,
-                    low: &mut Vec<usize>,
-                    on: &mut Vec<bool>,
-                    stack: &mut Vec<usize>| {
-        index[v] = count;
-        low[v] = count;
-        count += 1;
-        stack.push(v);
-        on[v] = true;
-        (v, next(v), 0)
-    };
-    calls.push(open(entry, &mut index, &mut low, &mut on, &mut stack));
-    while let Some((v, ws, i)) = calls.last_mut() {
-        let v = *v;
-        if let Some(&w) = ws.get(*i) {
-            *i += 1;
-            if index[w] == NONE {
-                let f = open(w, &mut index, &mut low, &mut on, &mut stack);
-                calls.push(f);
-            } else if on[w] {
-                low[v] = low[v].min(index[w]);
-            }
-            continue;
-        }
-        calls.pop();
-        if let Some((u, _, _)) = calls.last() {
-            low[*u] = low[*u].min(low[v]);
-        }
-        if low[v] == index[v] {
-            let mut c = Vec::new();
-            while let Some(w) = stack.pop() {
-                on[w] = false;
-                c.push(w);
-                if w == v {
-                    break;
-                }
-            }
-            c.sort_unstable();
-            out.push(c);
-        }
-    }
-    out
 }

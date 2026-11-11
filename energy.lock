@@ -39,7 +39,7 @@ crates/recant-lift-suite/src/lib.rs@suite::arith::divu10 main 31 0 31 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::arith::fix16_div main 1379 0 1871 0 0 549
 crates/recant-lift-suite/src/lib.rs@suite::arith::fix16_mul main 57 0 83 0 0 5
 crates/recant-lift-suite/src/lib.rs@suite::arith::fix16_sadd main 23 0 39 0 0 1
-crates/recant-lift-suite/src/lib.rs@suite::arith::gcd main 618475291153 0 1027 0 0 601295421752 contract 3235 0 1027 0 0 2893
+crates/recant-lift-suite/src/lib.rs@suite::arith::gcd main 618475291153 0 1027 0 0 601295421752 contract 985 0 997 0 0 649
 crates/recant-lift-suite/src/lib.rs@suite::arith::gcd_euclid main 12425 0 24109 0 0 373
 crates/recant-lift-suite/src/lib.rs@suite::arith::icbrt main 199 0 335 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::arith::ilog10 main 59 0 59 0 0 1

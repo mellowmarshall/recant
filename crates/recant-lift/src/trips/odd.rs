@@ -73,9 +73,9 @@ pub(super) fn is_zero(op: Option<&Op>) -> Option<&str> {
 /// its start (the one value every entry edge gives).
 pub(super) struct Word<'a> {
     pub(super) phi: &'a str,
-    next: &'a str,
+    pub(super) next: &'a str,
     pub(super) start: &'a Operand,
-    width: u32,
+    pub(super) width: u32,
 }
 
 /// The phis of `blk` that the back edge shifts right by one.
@@ -182,10 +182,14 @@ pub(super) fn count(
             ));
         };
         let phi = w.phi.to_string();
-        // the start is below 2^m: at most m passes (`bits`); a start
-        // that is not 0 passes at least once
+        // the start is below 2^m: at most m passes (`bits`); 0 when a
+        // sum fact makes the start 0 (`s <= 2`, #470: no run reaches the
+        // loop, whose path has the start not 0), else at least 1
         let (m, sums) = super::bits::bits(f, w.start, w.width);
-        let m = m.clamp(1, w.width);
+        let m = match sums.is_empty() {
+            true => m.clamp(1, w.width),
+            false => m.min(w.width),
+        };
         let form = Form::Odd {
             phi,
             nonzero: why,

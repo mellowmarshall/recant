@@ -192,7 +192,7 @@ fn worst_cases_cover_every_example_run() {
     }
     eprintln!("examples: {t:?}; {bounded} programs bounded");
     assert!(
-        t.runs >= 46 && t.backward >= 75 && t.exact >= 51 && bounded >= 23,
+        t.runs >= 46 && t.backward >= 75 && t.exact >= 51 && bounded >= 24,
         "{t:?} {bounded}"
     );
 }

@@ -119,8 +119,8 @@ spec/lang/examples/memory/call_park.rc p 1 0 0 0 0 1
 spec/lang/examples/memory/memory_xor.rc main 1 0 2 0 4 1
 spec/lang/examples/memory/park_wake.rc main 1 0 0 4 0 1
 spec/lang/examples/nested_loops.rc main 8589934596 0 2 0 0 17179869189
-spec/lang/examples/rec_in_loop.rc main unbounded line 32: it calls `r`, which has no worst case
-spec/lang/examples/rec_in_loop.rc r unbounded line 19: a loop with no proven bound
+spec/lang/examples/rec_in_loop.rc main 38654705660 0 12884901887 0 0 42949672962
+spec/lang/examples/rec_in_loop.rc r 38654705660 0 12884901887 0 0 42949672960
 spec/lang/examples/shift_rotate.rc main 4 0 3 0 0 1
 spec/lang/examples/spill_call.rc inc 1 0 2 0 0 1
 spec/lang/examples/spill_call.rc main 4 0 5 0 0 5

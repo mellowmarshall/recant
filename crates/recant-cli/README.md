@@ -201,7 +201,8 @@ error; a closed stderr loses the message, never the exit code.
 - `cost_loops.rs` and `cost_recur.rs`: each loop rule's and the recursion
   rule's bound met by runs of the test's own programs (tests/cost), and a
   near miss of each condition refuted by a run; `fib` bounded forward and
-  not backward, `rec_in_loop`'s `r` refused by its loop.
+  not backward, `rec_in_loop`'s `r` bounded both ways by its inductive
+  preservation summary (and its near misses refuted by runs).
 - `cost_pisa.rs`: the PISA-T worst case (with operand reads) against the
   core model's counts, each run against its own direction's worst case;
   the operand reads per R-MIR fanout, which no price per fanout can fix.

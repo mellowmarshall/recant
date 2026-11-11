@@ -1,13 +1,11 @@
-// A self call inside a loop (#430): the loop passes its top once (its
-// counter i is never touched, so its entry guard bounds it at one pass),
-// and in it the self call is one arm of `if b == 0`, five updates the
-// other. b is touched (the base case adds 1 and takes it back), so the
-// fork gets no fact. The last activation of a chain makes no self call
-// but may pass the loop by its other arm, so a loop that holds a self
-// call is no block to keep out of its path. The plan counts the loop
-// whole, its heavier arm (five) in each activation: r is 5 * 2^32
-// updates. From k = j, b = 0 a run makes j + 1 activations and 2 * j + 2
-// updates; from k = 1, b = 1, one activation of five.
+// A self call inside a loop (#430, #476): the loop passes its top once
+// (its counter i is never touched, so its entry guard bounds it at one
+// pass), and in it the self call is one arm of `if b == 0`, five updates
+// the other. b is touched (the base case adds 1 and takes it back), so
+// the fork gets no fact. Each outer activation passes the self call's
+// arm (two updates), while a non-calling activation at k != 0 (depth at
+// most 2^32 - 2) may pass the heavier arm (five): r is
+// 2 * (2^32 - 2) + 5 updates.
 //
 // run: [2, 0, 0, 0] -> [2, 0, 0, 0] with fuel 6
 // run: [1, 0, 1, 0] -> [1, 5, 1, 0] with fuel 6

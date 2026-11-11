@@ -61,12 +61,42 @@
 //! 145. Over #453's and #465's new seeds the weights hold 14 of 15 runs.
 //! In the envelope model [model] the weights are bracketed on the seed
 //! sets that chose them but leave the budget in 6 of 30 runs on a new seed
-//! set ([`WEIGHTS`]). A hold that keeps the joint budget at all times on
-//! every case is still open.
+//! set ([`WEIGHTS`]).
+//!
+//! **#474: per-harmonic hysteresis guard** ([`Schedule::Guarded`],
+//! [`GUARDED`]). Under [`Schedule::Graded`], one global `holding` flag
+//! serves all 11 channels at `off = 1.0`: when the mean or the 1st hits a
+//! 16-update sign run, every harmonic resets to the full `1.0` acquiring
+//! step (`0.125` of margin with proportional dither, blowing quiet 3rd–9th
+//! harmonics out for 350–712 cycles [model]), while at the `0.15` joint
+//! boundary comparator noise flips 1–3 of 16 signs so `off = 1.0` never
+//! fires on seed 9. [`Schedule::Guarded`] acquires globally until every
+//! channel is at most [`Settle::on`], then latches each harmonic's own
+//! weight independently with hysteresis: when a harmonic's cosine or sine
+//! reaches [`Settle::off`] (`0.5`: 12 of 16 signs one way), only that
+//! harmonic steps up to `#426`'s holding floor (`scale × max(w, 1)`),
+//! returning to `scale × w` once both quadratures fall back to
+//! [`Settle::on`] (`0.25`). Frozen on `model426` and `model453` alone (3 of
+//! 60 out, longest 42 cycles), on 90 main-plant runs not used to pick `GUARDED`
+//! (`holdout3`, `holdout465`, `holdout474`; 60 in `holdout465` + `holdout474`
+//! untouched by `WEIGHTS` too) it bounds exits to 113 cycles (11 of 90 out,
+//! worst 911/1024 vs #453's 41/1024, 555 cycles and #426's 57 of 90, 203
+//! cycles) and on 150 second-plant runs (`tau = 10 ps`) to 107 cycles (11
+//! of 150 out, worst 917/1024 vs #453's 25, 712 and #426's 80, 214) [model,
+//! no stated predictive error for the hold]. In ngspice on unseen seeds 12–14
+//! across all 5 cases (15 runs, 3 unseen seeds per case, 6144 cycles), 11 of
+//! 15 stay within the joint budget for all of the last 1024 cycles and 4 exit
+//! briefly before recovering inside by cycle 6143 (979/1024, 45 cycles on
+//! −143 ppm read high seed 12; 958/1024, 66 cycles on the trim offset seed 13;
+//! 943/1024, 45 cycles on −286 ppm read high seed 14; 810/1024, 196 cycles on
+//! the trim offset seed 14); on #465's diagnostic seed 9 (noted separately)
+//! it keeps 1024/1024 (last out cycle 1990, 9th at 1.06 %). Zero-exit lock at
+//! all times on every seed remains open.
 
 use crate::bank::Cx;
 use crate::bank_relock::Hold;
 use crate::bank_slow::Acc;
+use std::ops::Range;
 
 /// The state-driven hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -91,6 +121,19 @@ pub const SETTLE: Settle = Settle {
     window: 16,
     on: 0.25,
     off: 1.0,
+    scale: 0.25,
+};
+
+/// #474's hysteresis thresholds for [`Schedule::Guarded`] with [`WEIGHTS`],
+/// tuned only on `model426` and `model453` on the main plant [model, no
+/// stated predictive error for the hold]: `window = 16`, global entry and
+/// per-harmonic return at `on = 0.25`, per-harmonic step-up to `#426`'s
+/// holding floor (`scale × max(w, 1)`) at `off = 0.5` (12 of 16 updates
+/// one way), base holding `scale = 0.25`.
+pub const GUARDED: Settle = Settle {
+    window: 16,
+    on: 0.25,
+    off: 0.5,
     scale: 0.25,
 };
 
@@ -132,6 +175,10 @@ pub enum Schedule {
     /// (bank order; the mean's at the plain scale): #453's step per
     /// harmonic ([`graded`]).
     Graded(Settle, [f64; 5]),
+    /// Global entry at [`Settle::on`], then per-harmonic hysteresis
+    /// between `scale × w` and `#426`'s holding floor `scale × max(w, 1)`
+    /// across [`Settle::off`] and [`Settle::on`] (#474).
+    Guarded(Settle, [f64; 5]),
 }
 
 /// #453's holding weights: harmonic `q`'s holding step against the last
@@ -157,9 +204,12 @@ pub struct Stepper {
     /// its cosine's and its sine's).
     signs: Vec<Vec<i64>>,
     holding: bool,
+    /// Per harmonic in [`Schedule::Guarded`], whether its own weight holds
+    /// (`false`: stepped up to `scale × max(w, 1)` until back at `on`).
+    quiet: [bool; 5],
     /// The end cycle of the first held update.
     pub held: Option<usize>,
-    /// Updates held, and the holds ended.
+    /// Updates held, and the holds or quiet latches ended.
     pub counts: (usize, usize),
 }
 
@@ -170,18 +220,19 @@ impl Stepper {
             sched,
             signs: Vec::new(),
             holding: false,
+            quiet: [true; 5],
             held: None,
             counts: (0, 0),
         }
     }
 
-    /// The largest net sign of any channel over the last `w` updates
-    /// (`None` before `w` updates).
-    fn net(&self, w: usize) -> Option<f64> {
+    /// The largest net sign of channels `chs` over the last `w` updates
+    /// (`None` before `w` updates or if `chs` is empty).
+    fn net_in(&self, w: usize, chs: Range<usize>) -> Option<f64> {
         let n = self.signs.len().checked_sub(w)?;
         let last = &self.signs[n..];
-        let ch = last.first().map_or(0, Vec::len);
-        (0..ch)
+        let end = chs.end.min(last.first().map_or(0, Vec::len));
+        (chs.start..end)
             .map(|c| last.iter().map(|s| s[c]).sum::<i64>().unsigned_abs() as f64 / w as f64)
             .reduce(f64::max)
     }
@@ -189,37 +240,59 @@ impl Stepper {
     /// The steps `x` (the mean's, per harmonic) for the update that ends
     /// cycle `n` with the counters `acc`.
     pub fn at(&mut self, n: usize, acc: &Acc, x: &(f64, Vec<Cx>)) -> (f64, Vec<Cx>) {
-        let (s, w) = match self.sched {
+        let (s, w, guarded) = match self.sched {
             Schedule::None => return x.clone(),
             Schedule::Fixed(h) => return Hold::at(Some(&h), n, x),
-            Schedule::State(s) => (s, [1.0; 5]),
-            Schedule::Graded(s, w) => (s, w),
+            Schedule::State(s) => (s, [1.0; 5], false),
+            Schedule::Graded(s, w) => (s, w, false),
+            Schedule::Guarded(s, w) => (s, w, true),
         };
         self.signs.push(
             std::iter::once(acc.dc.signum())
                 .chain(acc.k.iter().flat_map(|a| [a[0].signum(), a[1].signum()]))
                 .collect(),
         );
-        match self.net(s.window) {
-            Some(v) if !self.holding && v <= s.on => {
+        if !self.holding {
+            if self
+                .net_in(s.window, 0..usize::MAX)
+                .is_some_and(|v| v <= s.on)
+            {
                 self.holding = true;
+                self.quiet = [true; 5];
                 self.held.get_or_insert(n);
             }
-            Some(v) if self.holding && v >= s.off => {
-                self.holding = false;
-                self.counts.1 += 1;
+        } else if guarded {
+            for q in 0..self.quiet.len() {
+                if let Some(v) = self.net_in(s.window, 1 + 2 * q..3 + 2 * q) {
+                    if self.quiet[q] && v >= s.off {
+                        self.quiet[q] = false;
+                        self.counts.1 += 1;
+                    } else if !self.quiet[q] && v <= s.on {
+                        self.quiet[q] = true;
+                    }
+                }
             }
-            _ => {}
+        } else if self
+            .net_in(s.window, 0..usize::MAX)
+            .is_some_and(|v| v >= s.off)
+        {
+            self.holding = false;
+            self.counts.1 += 1;
         }
         if !self.holding {
             return x.clone();
         }
         self.counts.0 += 1;
+        let weights = w
+            .into_iter()
+            .zip(self.quiet)
+            .map(|(wq, q)| if guarded && !q { wq.max(1.0) } else { wq })
+            .chain(std::iter::repeat(1.0));
         (
             x.0 * s.scale,
             x.1.iter()
-                .zip(w.into_iter().chain(std::iter::repeat(1.0)))
-                .map(|(v, w)| v.scale(s.scale * w))
+                .zip(weights)
+                .map(|(v, wq)| v.scale(s.scale * wq))
                 .collect(),
         )
     }
@@ -284,6 +357,80 @@ mod tests {
         // the mean at the plain scale, the harmonics at scale × weight
         assert_eq!(got, (0.5, vec![Cx::new(0.5, 0.0), Cx::new(0.0, 0.5)]));
         assert_eq!(st.held, Some(32 * 6 + 31));
+    }
+
+    #[test]
+    fn a_guarded_hold_steps_up_only_the_drifting_harmonic_with_hysteresis() {
+        // GUARDED directly (window 16, on 0.25, off 0.5, scale 0.25);
+        // q = 0 has weight 2.0 (> 1.0), q = 1 has weight 0.5 (floor 1.0)
+        assert_eq!(
+            (GUARDED.window, GUARDED.on, GUARDED.off, GUARDED.scale),
+            (16, 0.25, 0.5, 0.25)
+        );
+        let x = (2.0, vec![Cx::new(1.0, 0.0), Cx::new(0.0, 4.0)]);
+        let quiet = (0.5, vec![Cx::new(0.5, 0.0), Cx::new(0.0, 0.5)]);
+        let floor1 = (0.5, vec![Cx::new(0.5, 0.0), Cx::new(0.0, 1.0)]);
+        let mut st = Stepper::new(Schedule::Guarded(GUARDED, [2.0, 0.5, 1.0, 1.0, 1.0]));
+        let mut u = 0usize;
+        let step = |st: &mut Stepper, u: &mut usize, dc: i64, k0: [i64; 2], k1: [i64; 2]| {
+            let r = st.at(32 * *u + 31, &acc(dc, &[k0, k1]), &x);
+            *u += 1;
+            r
+        };
+        // 16 updates all +1 (net 1.0), then 5 pairs of [-1, +1] replace 5 +1s
+        // with -1s (11 +1, 5 -1 -> net 6/16 = 0.375 > on = 0.25: still acquiring)
+        for _ in 0..16 {
+            assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, 1]), x);
+        }
+        for _ in 0..5 {
+            assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [-1, -1]), x);
+            assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, 1]), x);
+        }
+        // harmonics reach 10 +1, 6 -1 (0.25 == on) while dc stays at 11 +1, 5 -1
+        // (0.375 > on): dc keeps acquisition active until dc settles too
+        assert_eq!(step(&mut st, &mut u, 1, [-1, -1], [-1, -1]), x);
+        assert_eq!(st.held, None);
+        let enter_cycle = 32 * u + 31;
+        assert_eq!(step(&mut st, &mut u, -1, [1, 1], [1, 1]), quiet);
+        assert_eq!(st.held, Some(enter_cycle));
+        // settle k0 and k1 (both cos and sin) to 8 pairs of (+1, -1) while dc
+        // runs +1 for 16 updates straight (dc net 1.0 must NOT unhold harmonics)
+        for _ in 0..8 {
+            assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, 1]), quiet);
+            assert_eq!(step(&mut st, &mut u, 1, [-1, -1], [-1, -1]), quiet);
+        }
+        assert_eq!(st.counts, (17, 0));
+        // upward hysteresis on q = 1 sine: 3 pairs raise q = 1 sine to 11 +1,
+        // 5 -1 (net 6/16 = 0.375 < off = 0.5: stays quiet)
+        for _ in 0..3 {
+            assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, 1]), quiet);
+            assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [-1, 1]), quiet);
+        }
+        // 4th pair: first call keeps 11 +1 (0.375), second reaches 12 +1, 4 -1
+        // (net 8/16 = 0.5 == off): ONLY q = 1 steps up to floor 1.0
+        assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, 1]), quiet);
+        assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [-1, 1]), floor1);
+        assert_eq!(st.counts, (25, 1));
+        // downward hysteresis: drop q = 1 sine to 11 +1 (0.375 > on) while
+        // raising q = 1 cos to 11 +1 (0.375 > on): stays on floor1
+        assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, -1]), floor1);
+        assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [1, -1]), floor1);
+        for _ in 0..2 {
+            assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, 1]), floor1);
+            assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [1, -1]), floor1);
+        }
+        // drop sine to 10 +1 (0.25 == on) while cos stays at 11 +1 (0.375 > on):
+        // max(0.375, 0.25) = 0.375 > on, so q = 1 stays on floor1
+        assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, -1]), floor1);
+        assert_eq!(step(&mut st, &mut u, -1, [-1, -1], [-1, -1]), floor1);
+        // now drop cos from 11 +1 to 10 +1 (0.25 == on) too -> returns to quiet
+        assert_eq!(step(&mut st, &mut u, 1, [1, 1], [-1, 1]), quiet);
+        // finally trip q = 0 (weight 2.0 > 1.0): max(2.0, 1.0) stays 2.0, counts.1 += 1
+        for _ in 0..8 {
+            assert_eq!(step(&mut st, &mut u, 1, [1, 1], [1, -1]), quiet);
+            assert_eq!(step(&mut st, &mut u, -1, [1, 1], [-1, 1]), quiet);
+        }
+        assert_eq!(st.counts.1, 2);
     }
 
     #[test]

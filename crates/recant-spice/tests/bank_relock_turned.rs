@@ -16,7 +16,7 @@ use recant_spice::asap7;
 use recant_spice::bank_cosim as bc;
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_relock::{Hold, JOINT, Law, READING_ERROR, held, joint};
-use recant_spice::bank_settle::{SETTLE, Schedule, WEIGHTS};
+use recant_spice::bank_settle::{GUARDED, SETTLE, Schedule, WEIGHTS};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_run::{self as sr, CASES, Case, Looped, Plant};
 use std::sync::Mutex;
@@ -369,4 +369,92 @@ fn the_holding_weights_on_the_other_cases() {
         fails.push(format!("the runs out of the joint budget: {out:?}"));
     }
     assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn the_guarded_hold_on_seed_9() {
+    // #474, item 1 (diagnostic replay on #465's failing seed 9, reported
+    // separately from unseen seeds 12–13): −143 ppm with the reading 25 %
+    // high on seed 9, 6144 cycles, under `GUARDED` + `WEIGHTS`, alongside
+    // the stored runs under #453's `Graded(SETTLE, WEIGHTS)` (0 of 1024)
+    // and #426's `State(SETTLE)` (982 of 1024, 36 out in a row).
+    let n = 3 * CYCLES / 2;
+    let g = [
+        (
+            CASES[1],
+            LOOP,
+            READING_ERROR,
+            n,
+            9,
+            Schedule::Guarded(GUARDED, WEIGHTS),
+        ),
+        (
+            CASES[1],
+            LOOP,
+            READING_ERROR,
+            n,
+            9,
+            Schedule::Graded(SETTLE, WEIGHTS),
+        ),
+        (CASES[1], LOOP, READING_ERROR, n, 9, Schedule::State(SETTLE)),
+    ];
+    let (mut fails, within) = drive(&g);
+    let (w_guarded, w_graded, w_state) = (within[0], within[1], within[2]);
+    eprintln!(
+        "    seed 9 (-143 ppm, ff +25%, diagnostic): guarded {w_guarded}/1024 within, #453 weights {w_graded}/1024, #426 hold {w_state}/1024"
+    );
+    if within != [1024, 0, 982] {
+        fails.push(format!("seed 9 within counts: {within:?}"));
+    }
+    assert!(fails.is_empty(), "{joined}", joined = fails.join("\n"));
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn a_guarded_hold_across_cases_on_new_seeds() {
+    // #474, item 1: `Schedule::Guarded(GUARDED, WEIGHTS)` (frozen on
+    // `model426` and `model453` before any run of seeds 12–14) across all
+    // 5 cases (−286 ppm read ±25 %, −143 ppm read ±25 %, and the 0.06 %
+    // trim offset) on unseen seeds 12, 13 and 14 (15 runs, 3 unseen seeds
+    // per case), 6144 cycles.
+    // Measured: 11 of 15 runs stay within the joint budget for all 1024 of
+    // the last 1024 cycles; 4 exit briefly and recover before cycle 6143
+    // (979/1024, longest out 45 cycles on −143 ppm read +25 % seed 12;
+    // 958/1024, longest out 66 cycles on the 0.06 % trim offset seed 13;
+    // 943/1024, longest out 45 cycles on −286 ppm read +25 % seed 14;
+    // 810/1024, longest out 196 cycles on the 0.06 % trim offset seed 14).
+    let pick: Vec<Run> = runs()
+        .into_iter()
+        .map(|(c, s, e, _, k, _)| {
+            let h = Schedule::Guarded(GUARDED, WEIGHTS);
+            (c, s, e, 3 * CYCLES / 2, k + 4 * SEEDS, h)
+        })
+        .collect();
+    assert_eq!(pick.len(), 15);
+    let (mut fails, within) = drive(&pick);
+    let out: Vec<String> = pick
+        .iter()
+        .zip(&within)
+        .filter(|x| *x.1 < 1024)
+        .map(|((c, _, e, _, k, _), n)| {
+            let cname = c.name;
+            format!("{cname} ff {e:+} seed {k}: {n}/1024")
+        })
+        .collect();
+    let kept = pick.len() - out.len();
+    let total = pick.len();
+    eprintln!(
+        "    guarded on unseen seeds 12–14: {kept} of {total} runs at 1024/1024 within the joint budget; out: {out:?}"
+    );
+    let want = [
+        "drift -143 ppm ff +0.25 seed 12: 979/1024",
+        "trim offset 0.06% ff +0.25 seed 13: 958/1024",
+        "drift -286 ppm ff +0.25 seed 14: 943/1024",
+        "trim offset 0.06% ff +0.25 seed 14: 810/1024",
+    ];
+    if out != want {
+        fails.push(format!("unseen seeds 12–14 out: {out:?}, want {want:?}"));
+    }
+    assert!(fails.is_empty(), "{joined}", joined = fails.join("\n"));
 }

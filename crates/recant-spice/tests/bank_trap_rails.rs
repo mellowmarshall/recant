@@ -433,3 +433,272 @@ fn every_rail_on_the_trap_deck() {
     fails.extend(bad);
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools"]
+fn reading_50_percent_off_on_the_costliest_rails() {
+    // #474, item 3: φ1 and φ2 (the two costliest rails in every case of
+    // #465) at −286 ppm with the reading ±50 % off (the trap ±143 ppm off),
+    // 3 source orders each = 12 trap-deck runs, plus #269's bench on both
+    // the steady mean and the worst k = 2 cycle alongside the rail model's
+    // mean [model], and #142's G from the costlier rail on all 8 rails.
+    const RAILS_50: [usize; 2] = [1, 2];
+    const CASES_50: [(&str, f64, f64); 2] = [
+        ("-286 ppm, reading +50%", DRIFT, 0.5),
+        ("-286 ppm, reading -50%", DRIFT, -0.5),
+    ];
+    let tools = asap7::tools_dir();
+    let plain = Ctx::new(&tools, COSIM.as_ref(), 0).unwrap();
+    let mut trapped = Ctx::new(&tools, COSIM.as_ref(), 0).unwrap();
+    trapped.design = be::with_traps(&plain.design, CM);
+    let blocks = plain.blocks(COSIM.as_ref()).unwrap();
+    let tau = plain.stage.tau;
+    let vdd = plain.design.pick.vdd;
+    let block = block_of(&blocks, Pattern::Random);
+    let rails_t = ph::rails(&trapped.design, &blocks, Pattern::Random, tau).unwrap();
+    let d = &trapped.design;
+    let plant =
+        |ppm: f64, t: Option<Trim>| t.map_or_else(|| d.shifted(ppm), |t| retuned(d, ppm, t));
+    let reduced: Vec<Split> = rails_t.iter().map(|r| tr::reduced(&r.split)).collect();
+    let sources: Vec<Vec<[Cx; 3]>> = rails_t
+        .iter()
+        .map(|r| {
+            block.rails[r.ph]
+                .iter()
+                .map(|c| EVENS.map(|k| c.i[k].scale(r.split.replicas as f64)))
+                .collect()
+        })
+        .collect();
+    let mi: Vec<Vec<Cx>> = rails_t
+        .iter()
+        .map(|r| mean_current(&block.rails[r.ph]))
+        .collect();
+    let mut jobs: Vec<(usize, usize, u64)> = Vec::new();
+    for (ri, &p) in RAILS_50.iter().enumerate() {
+        let _ = p;
+        for seed in 0..SEEDS {
+            for c in 0..CASES_50.len() {
+                jobs.push((ri, c, seed));
+            }
+        }
+    }
+    let next = Mutex::new(0usize);
+    let done: Mutex<Vec<Option<Got>>> = Mutex::new(jobs.iter().map(|_| None).collect());
+    let (bt, temp, timing) = (
+        trapped.bench.tools(),
+        trapped.bench.setup.temp,
+        &trapped.timing,
+    );
+    std::thread::scope(|s| {
+        for _ in 0..WORKERS {
+            let (jobs, next, done, sources, reduced) = (&jobs, &next, &done, &sources, &reduced);
+            s.spawn(recant_meter::carry(move || {
+                loop {
+                    let i = {
+                        let mut n = next.lock().expect("the queue");
+                        *n += 1;
+                        *n - 1
+                    };
+                    let Some(&(ri, c, seed)) = jobs.get(i) else {
+                        break;
+                    };
+                    let p = RAILS_50[ri];
+                    let (name, ppm, err) = CASES_50[c];
+                    let r = Trapped {
+                        tools: bt,
+                        temp,
+                        design: d,
+                        timing,
+                        ph: p,
+                        split: &reduced[p],
+                        source: &sources[p],
+                        trim: read(err),
+                    };
+                    let seq = tr::order(sources[p].len(), CYCLES, 0x426 + seed);
+                    let got = tr::run(&r, ppm, &seq, STORE.as_ref());
+                    let got_len = got.as_ref().map(Vec::len);
+                    eprintln!("    done: φ{p} {name} seed {seed}: {got_len:?}");
+                    done.lock().expect("the results")[i] = Some(got);
+                }
+            }));
+        }
+    });
+    let done: Vec<Vec<TrapCycle>> = done
+        .into_inner()
+        .unwrap()
+        .into_iter()
+        .map(|r| r.expect("every run").expect("a run"))
+        .collect();
+    let mut fails = Vec::new();
+    let pct = |a: &[Cx; 3], b: &[Cx; 3]| -> [f64; 3] {
+        [0, 1, 2].map(|q| 100.0 * (a[q].abs() / b[q].abs() - 1.0))
+    };
+    let mut st: Vec<Vec<Vec<Steady>>> = vec![vec![Vec::new(); CASES_50.len()]; RAILS_50.len()];
+    for (&(ri, c, seed), cy) in jobs.iter().zip(&done) {
+        let p = RAILS_50[ri];
+        let (name, ppm, err) = CASES_50[c];
+        let s = rl::steady(cy, STEADY);
+        let pl = plant(ppm, read(err));
+        let gm = gain(model(&pl, &rails_t[p].split, tau, &mi[p]));
+        let tail = &cy[cy.len() - STEADY..];
+        let loss = tail.iter().map(|y| y.loss.iter().sum::<f64>()).sum::<f64>() / STEADY as f64;
+        let lm = trap_loss(&pl, model(&pl, &rails_t[p].split, tau, &mi[p]));
+        let (m_mv, gm_mv, w_mv) = (mv(&s.mean), mv(&gm), mv(&s.worst));
+        let (a0, a1, a2) = (
+            s.mean[0].arg().to_degrees(),
+            s.mean[1].arg().to_degrees(),
+            s.mean[2].arg().to_degrees(),
+        );
+        let dp = pct(&s.mean, &gm);
+        let (low_mv, w0_mv, late_mv) = (s.low * 1e3, s.worst[0].abs() * 1e3, s.late * 1e3);
+        let at_cy = s.at;
+        let (loss_fj, lm_fj, loss_pct) = (loss * 1e15, lm * 1e15, 100.0 * (loss / lm - 1.0));
+        eprintln!(
+            "φ{p} {name} seed {seed}: steady mean {m_mv} mV at {a0:.1}° / {a1:.1}° / {a2:.1}°, rail model at the source's gain {gm_mv} mV (deck over it {dp:+.2?} %); k=2 per cycle {low_mv:.3}–{w0_mv:.3} mV, worst k=2 cycle {w_mv} mV (cycle {at_cy}), worst of cycles 2816–3071 {late_mv:.3} mV; trap loss {loss_fj:.3} fJ per cycle (rail model {lm_fj:.3}, {loss_pct:+.2} %)"
+        );
+        if cy.len() != CYCLES || dp.iter().any(|x| x.abs() > RESIDUAL) {
+            fails.push(format!(
+                "φ{p} {name} seed {seed}: the residual is not the model's within {RESIDUAL} %"
+            ));
+        }
+        if (loss / lm - 1.0).abs() > LOSS {
+            fails.push(format!(
+                "φ{p} {name} seed {seed}: the trap loss is not the model's"
+            ));
+        }
+        st[ri][c].push(s);
+    }
+    let mut vs: Vec<Vector> = Vec::new();
+    for (ri, &p) in RAILS_50.iter().enumerate() {
+        for (c, case) in CASES_50.iter().enumerate() {
+            let cname = case.0;
+            let err = case.2;
+            let of = |f: &dyn Fn(&Steady) -> [Cx; 3]| {
+                rl::largest(&st[ri][c].iter().map(f).collect::<Vec<_>>())
+            };
+            vs.push((p, format!("{cname}, mean"), Some(c), of(&|x| x.mean)));
+            vs.push((
+                p,
+                format!("{cname}, worst k=2 cycle"),
+                Some(c),
+                of(&|x| x.worst),
+            ));
+            let v = gain(model(
+                &plant(DRIFT, read(err)),
+                &rails_t[p].split,
+                tau,
+                &mi[p],
+            ));
+            vs.push((p, format!("{cname} [model mean]"), None, v));
+        }
+    }
+    let mut bj: Vec<(f64, Option<Error>)> = Vec::new();
+    for ramp in RAMPS {
+        bj.extend([
+            (ramp, None),
+            (ramp, Some(Error::None)),
+            (ramp, Some(Error::Phase(3, 2.0))),
+        ]);
+        bj.extend(
+            vs.iter()
+                .map(|x| (ramp, Some(Error::Even(be::even_of(x.3, vdd))))),
+        );
+    }
+    let pts: Vec<bm::Point> = bj
+        .chunks(WORKERS)
+        .flat_map(|c| bm::measure_jobs(&tools, MARGIN.as_ref(), c).unwrap())
+        .collect();
+    let rise =
+        |ramp: f64, v: &[Cx; 3]| bm::rise(&pts, ramp, Error::Even(be::even_of(*v, vdd))).unwrap();
+    let two = RAMPS.map(|ramp| bm::rise(&pts, ramp, Error::Phase(3, 2.0)).unwrap());
+    eprintln!(
+        "| rail | residual | k = 2 / 4 / 6 (mV) | k = 2 angle | 10 MHz ramp (× 2°) | 1 MHz ramp (× 2°) | within 0.34×? |"
+    );
+    eprintln!("|---|---|---|---|---|---|---|");
+    let mut over = Vec::new();
+    for (p, name, _, v) in &vs {
+        let r = RAMPS.map(|ramp| rise(ramp, v));
+        let ok = (0..2).all(|q| rl::within(r[q], two[q]));
+        let v_mv = mv(v);
+        let ang = v[0].arg().to_degrees();
+        let (r0_pt, r0_x, r1_pt, r1_x) = (100.0 * r[0], r[0] / two[0], 100.0 * r[1], r[1] / two[1]);
+        let ok_str = if ok { "yes" } else { "**no**" };
+        eprintln!(
+            "| φ{p} | {name} | {v_mv} | {ang:.1}° | {r0_pt:+.3} ({r0_x:+.2}×) | {r1_pt:+.3} ({r1_x:+.2}×) | {ok_str} |"
+        );
+        if !ok {
+            over.push(format!("φ{p} {name}: {r0_x:+.2}× / {r1_x:+.2}×"));
+        }
+    }
+    eprintln!("    over 0.34× at ±50%: {over:?}");
+    fails.extend(over);
+    let runs_p = ph::measure(&plain, COSIM.as_ref(), &blocks, &[Pattern::Random], 6).unwrap();
+    let runs_t = ph::measure(&trapped, COSIM.as_ref(), &blocks, &[Pattern::Random], 6).unwrap();
+    let (del, kept) = energy(&blocks);
+    let all = |ppm: f64, t: Option<Trim>| -> f64 {
+        let p = plant(ppm, t);
+        rails_t
+            .iter()
+            .map(|r| trap_loss(&p, model(&p, &r.split, tau, &mi[r.ph])))
+            .sum()
+    };
+    let ct_v2 = TICKS as f64 * (d.c0() + C_REF) * vdd * vdd;
+    let base_x = all(0.0, None);
+    let mut span = [[f64::INFINITY, 0.0]; 2];
+    for (di, dr) in [Drivers::Each, Drivers::Shared].into_iter().enumerate() {
+        let ep = ph::of_rails(&plain.design, &runs_p[0].cycles, dr).eta;
+        let et = ph::of_rails(d, &runs_t[0].cycles, dr).eta;
+        let base = cost::loss_per_op(kept, del, ep);
+        let g = |r: f64, ppm: f64, err: f64| -> [f64; 2] {
+            let x = all(ppm, read(err)) - base_x;
+            let l = cost::loss_per_op(kept + r.max(0.0) * del, del, et.map(|e| e - x / ct_v2));
+            let a = [base[0] / l[0], base[1] / l[1]];
+            [a[0].min(a[1]), a[0].max(a[1])]
+        };
+        for case in &CASES_50 {
+            let cname = case.0;
+            for kind in ["mean", "worst k=2 cycle"] {
+                let tag = format!("{cname}, {kind}");
+                let r: Vec<(usize, f64)> = RAILS_50
+                    .iter()
+                    .map(|&p| {
+                        let v = vs
+                            .iter()
+                            .find(|x| x.0 == p && x.1 == tag)
+                            .expect("a vector");
+                        (p, rise(RAMPS[0], &v.3))
+                    })
+                    .collect();
+                let &(worst_p, wr) = r.iter().max_by(|a, b| a.1.total_cmp(&b.1)).expect("a rail");
+                let gw = g(wr, case.1, case.2);
+                span[di] = [span[di][0].min(gw[0]), span[di][1].max(gw[1])];
+                let (wr_x, g0, g1) = (wr / two[0], gw[0], gw[1]);
+                if worst_p != 2 {
+                    fails.push(format!(
+                        "{dr:?}, {tag}: costlier rail is φ{worst_p}, not φ2"
+                    ));
+                }
+                eprintln!(
+                    "    {dr:?}, {tag}: costlier of φ1/φ2 is φ{worst_p} ({wr_x:+.2}×), G ×{g0:.2}–{g1:.2}"
+                );
+            }
+        }
+    }
+    let r2 = |x: [f64; 2]| x.map(|v| (v * 100.0).round() / 100.0);
+    for (di, want) in [[0.85, 0.91], [0.84, 0.87]].into_iter().enumerate() {
+        if r2(span[di]) != want {
+            fails.push(format!("G ±50% {di}: {:?}, not {want:?}", span[di]));
+        }
+    }
+    let (made, bad) = recant_spice::ngspice::audit();
+    eprintln!("    ngspice runs in this process: {made}");
+    fails.extend(bad);
+    assert!(
+        fails.is_empty(),
+        "{joined}",
+        joined = fails.join(
+            "
+"
+        )
+    );
+}

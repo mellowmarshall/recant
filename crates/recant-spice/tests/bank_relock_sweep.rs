@@ -30,7 +30,7 @@ use recant_spice::bank::{C_REF, Design, Load, PICKS, QModel};
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_relock::{JOINT, Law, READING_ERROR, held, joint, joint_by};
 use recant_spice::bank_relock_model as model;
-use recant_spice::bank_settle::{SETTLE, Schedule, Settle, WEIGHTS, graded};
+use recant_spice::bank_settle::{GUARDED, SETTLE, Schedule, Settle, WEIGHTS, graded};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_run::{CASES, Case, locked};
 
@@ -500,4 +500,109 @@ fn the_weights_bracketed_and_held_out() {
     assert_eq!((second[1].0, second[1].2), (23, 712), "{second:?}");
     assert_eq!((held[0].0, second[0].0), (20, 64));
     assert!(held[0].2 < held[1].2 && second[0].2 < second[1].2);
+}
+
+#[test]
+#[ignore = "needs the ASAP7 SPICE tools (the bench store gives the design); a model sweep"]
+fn a_guarded_hold_across_plants_and_held_out_sets() {
+    // #474, item 1 [model, no stated predictive error for the hold]:
+    // `GUARDED` with `WEIGHTS` was frozen on `model426` and `model453`
+    // (main plant, 60 runs) before any run of `holdout3`, `holdout465`,
+    // `holdout474`, or the second plant (`tau = 10 ps`).
+    let base = Slow {
+        m: 32,
+        step: 0.05,
+        p: 1.5,
+        ..SLOW
+    };
+    let mut laws: Laws = vec![
+        ("#426 hold".into(), base, Schedule::State(SETTLE)),
+        (
+            "#453 weights".into(),
+            base,
+            Schedule::Graded(SETTLE, WEIGHTS),
+        ),
+        (
+            "#474 guarded (off 0.5)".into(),
+            base,
+            Schedule::Guarded(GUARDED, WEIGHTS),
+        ),
+    ];
+    for off in [0.375, 0.625, 0.75, 0.875, 1.0] {
+        laws.push((
+            format!("guarded off {off}"),
+            base,
+            Schedule::Guarded(Settle { off, ..GUARDED }, WEIGHTS),
+        ));
+    }
+    for on in [0.125, 0.375] {
+        laws.push((
+            format!("guarded on {on}"),
+            base,
+            Schedule::Guarded(Settle { on, ..GUARDED }, WEIGHTS),
+        ));
+    }
+    let total = |plant: Option<f64>, sets: &[&str]| -> Vec<(usize, usize, usize)> {
+        let all: Vec<Vec<Sum>> = sets
+            .iter()
+            .map(|s| tally(&laws, 6144, 6, s, plant))
+            .collect();
+        (0..laws.len())
+            .map(|l| {
+                all.iter().fold((0, usize::MAX, 0), |a, x| {
+                    let x = &x[l];
+                    (
+                        a.0 + x.joint_runs_out,
+                        a.1.min(x.joint_min),
+                        a.2.max(x.joint_longest),
+                    )
+                })
+            })
+            .collect()
+    };
+    let tuned = total(None, &["model426", "model453"]);
+    let h3 = total(None, &["holdout3"]);
+    let h465 = total(None, &["holdout465"]);
+    let h474 = total(None, &["holdout474"]);
+    let held_all = total(None, &["holdout3", "holdout465", "holdout474"]);
+    let sec4 = total(
+        Some(1e-11),
+        &["model453", "model426", "holdout3", "holdout465"],
+    );
+    let sec5 = total(
+        Some(1e-11),
+        &[
+            "model453",
+            "model426",
+            "holdout3",
+            "holdout465",
+            "holdout474",
+        ],
+    );
+    let cell = |x: &(usize, usize, usize)| {
+        let (out, min_in, longest) = *x;
+        format!("{out} out, {min_in} in, {longest} row")
+    };
+    eprintln!(
+        "| law | tuned (60) | holdout3 (30) | holdout465 (30) | holdout474 (30) | held-out main (90) | 2nd plant 4 sets (120) | 2nd plant 5 sets (150) |"
+    );
+    eprintln!("|---|---|---|---|---|---|---|---|");
+    for i in 0..laws.len() {
+        let name = &laws[i].0;
+        let (c_t, c_3, c_465, c_474, c_ha, c_s4, c_s5) = (
+            cell(&tuned[i]),
+            cell(&h3[i]),
+            cell(&h465[i]),
+            cell(&h474[i]),
+            cell(&held_all[i]),
+            cell(&sec4[i]),
+            cell(&sec5[i]),
+        );
+        eprintln!("| {name} | {c_t} | {c_3} | {c_465} | {c_474} | {c_ha} | {c_s4} | {c_s5} |");
+    }
+    // GUARDED bounds exit duration below both #426's hold and #453's weights
+    // on the tuning sets, on the 90 untouched main-plant runs, and on the
+    // second plant
+    assert!(held_all[2].2 < held_all[0].2 && held_all[2].2 < held_all[1].2);
+    assert!(sec5[2].2 < sec5[0].2 && sec5[2].2 < sec5[1].2);
 }

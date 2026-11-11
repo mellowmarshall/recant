@@ -38,6 +38,16 @@
 //! ×0.87–0.89 shared with no drift (×0.88–0.92 / ×0.86–0.88 trimmed), is
 //! now the costliest of the 8 measured rails; each rail's own cost on its
 //! share gives ×0.93–0.95 / ×0.92–0.93 [I].
+//!
+//! **#474: ±50 % reading error on φ1 and φ2** (`reading_50_percent_off_on_the_costliest_rails`,
+//! 3 source orders each at −286 ppm = 12 trap-deck runs). Both the steady
+//! means and the worst k = 2 cycles stay within the 0.34× even budget [I]: on
+//! φ1, +0.15× / +0.14× (+50 %) and +0.22× / +0.27× (−50 %) at 10 / 1 MHz;
+//! on φ2, +0.23× / +0.21× (+50 %, 1.534 mV) and +0.23× / +0.29× (−50 %,
+//! 1.998 mV at 27.5°; model mean +0.22× / +0.28× [model; k = 2 within −0.16
+//! to +0.54 %, k = 2, 4, 6 within −1.67 to +3.50 %, trap loss −0.55 to
+//! −0.41 %]). φ2 remains costlier, giving G ×0.85–0.91 (Each) and ×0.84–0.87
+//! (Shared) across ±50 % [I].
 
 use crate::bank::Cx;
 use crate::bank_even::EVENS;

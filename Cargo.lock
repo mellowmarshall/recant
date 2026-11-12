@@ -109,6 +109,7 @@ dependencies = [
  "recant-meter",
  "recant-mir",
  "recant-syntax",
+ "recant-workloads",
 ]
 
 [[package]]

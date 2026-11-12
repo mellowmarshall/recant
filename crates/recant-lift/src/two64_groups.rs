@@ -1,0 +1,258 @@
+//! The groups of the two-word `i64` form (#496, `crate::two64`): each
+//! 64-bit instruction as 32-bit instructions on its words, `v.lo` (bits 0
+//! to 31) and `v.hi` (bits 32 to 63) of its value `v`, through values
+//! `v.t1`, `v.t2`, ... of the group (`a.lo` of a constant is its low 32
+//! bits). recant-smt states each group again (`llvm_two64_groups`) and
+//! proves it against its 64-bit reading. All 32-bit, no flags:
+//!
+//! ```text
+//! add:   v.lo = add a.lo, b.lo;  v.t1 = icmp ult v.lo, a.lo;  v.t2 = zext v.t1
+//!        v.t3 = add a.hi, b.hi;  v.hi = add v.t3, v.t2
+//! ashr k (1..=31):  v.t1 = lshr a.lo, k;  v.t2 = shl a.hi, 32 - k
+//!        v.lo = or v.t1, v.t2;  v.hi = ashr a.hi, k
+//! smax (smin: slt, ult):  v.t1 = icmp sgt a.hi, b.hi;  v.t2 = icmp eq a.hi, b.hi
+//!        v.t3 = icmp ugt a.lo, b.lo;  v.t4 = and v.t2, v.t3;  v.t5 = or v.t1, v.t4
+//!        v.lo = select v.t5, a.lo, b.lo;  v.hi = select v.t5, a.hi, b.hi
+//! sext i32 a:  v.lo = freeze a;  v.t1 = lshr a, 31;  v.hi = sub 0, v.t1
+//! mul:   the 16-bit halves of a.lo and b.lo and their four products
+//!        (t1..t8), the low word (t9..t15, lo), the high word of the
+//!        unsigned product of the low words (t16..t21), plus a.hi * b.lo
+//!        and a.lo * b.hi (t22..t24, hi): [`mul`]
+//! sdiv 2^k (1..=31):  v.t1 = ashr a.hi, 31;  v.t2 = lshr v.t1, 32 - k
+//!        the 64-bit sum a + v.t2 (t3..t6), shifted right by k (t7, t8, lo, hi)
+//! select c:  v.t1 = zext c;  v.t2 = sub 0, v.t1;  v.t3 = xor a.lo, b.lo
+//!        v.t4 = and v.t2, v.t3;  v.lo = xor v.t4, b.lo;  t5, t6, hi the same on the high words
+//! icmp sgt (an i1 `v`):  v.t1 = icmp sgt a.hi, b.hi;  v.t2 = icmp eq a.hi, b.hi
+//!        v.t3 = icmp ugt a.lo, b.lo;  v.t4 = and v.t2, v.t3;  v = or v.t1, v.t4
+//! trunc to iK:  v = trunc a.lo to iK (K < 32), v = freeze a.lo (K = 32)
+//! ```
+
+use crate::llvm::{Bin, Inst, Intrinsic, Op, Operand, Pred};
+
+/// A 64-bit operand.
+pub(crate) enum Wide {
+    /// A value of the form, `%name`.
+    Local(String),
+    /// A constant (two's complement).
+    Const(u64),
+}
+
+impl Wide {
+    fn lo(&self) -> Operand {
+        match self {
+            Wide::Local(n) => Operand::Local(format!("{n}.lo")),
+            Wide::Const(k) => Operand::Const(*k as u32),
+        }
+    }
+
+    fn hi(&self) -> Operand {
+        match self {
+            Wide::Local(n) => Operand::Local(format!("{n}.hi")),
+            Wide::Const(k) => Operand::Const((*k >> 32) as u32),
+        }
+    }
+}
+
+/// A group's values: `v.<s>`, and its instructions.
+struct G {
+    v: String,
+    out: Vec<Inst>,
+}
+
+impl G {
+    fn new(v: &str) -> G {
+        G {
+            v: v.to_string(),
+            out: Vec::new(),
+        }
+    }
+
+    fn n(&self, s: &str) -> String {
+        format!("{}.{s}", self.v)
+    }
+
+    fn l(&self, s: &str) -> Operand {
+        Operand::Local(self.n(s))
+    }
+
+    fn push(&mut self, s: &str, width: u32, arg_width: u32, op: Op) {
+        let name = match s {
+            "" => self.v.clone(),
+            s => self.n(s),
+        };
+        self.out.push(Inst {
+            name,
+            width,
+            arg_width,
+            op,
+            line: 0,
+        });
+    }
+
+    fn bin(&mut self, s: &str, b: Bin, x: Operand, y: Operand) {
+        self.push(s, 32, 32, Op::Bin(b, x, y));
+    }
+
+    fn cmp(&mut self, s: &str, p: Pred, x: Operand, y: Operand) {
+        self.push(s, 1, 32, Op::Icmp(p, x, y));
+    }
+
+    /// `lo, hi = (x, y)` shifted right by `k` (`1..=31`) into `lo`/`hi`
+    /// through `t`, `u` (`hi` arithmetic).
+    fn shr(&mut self, (t, u): (&str, &str), x: Operand, y: Operand, k: u32) {
+        self.bin(t, Bin::Lshr, x, Operand::Const(k));
+        self.bin(u, Bin::Shl, y.clone(), Operand::Const(32 - k));
+        let (t, u) = (self.l(t), self.l(u));
+        self.bin("lo", Bin::Or, t, u);
+        self.bin("hi", Bin::Ashr, y, Operand::Const(k));
+    }
+
+    fn done(self) -> Option<Vec<Inst>> {
+        Some(self.out)
+    }
+}
+
+const HALF: Operand = Operand::Const(0xffff);
+const SIXTEEN: Operand = Operand::Const(16);
+
+/// `add i64 a, b`.
+pub(crate) fn add(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.bin("lo", Bin::Add, a.lo(), b.lo());
+    g.cmp("t1", Pred::Ult, g.l("lo"), a.lo());
+    g.push("t2", 32, 1, Op::Zext(g.l("t1")));
+    g.bin("t3", Bin::Add, a.hi(), b.hi());
+    g.bin("hi", Bin::Add, g.l("t3"), g.l("t2"));
+    g.done()
+}
+
+/// `ashr i64 a, k` for `1 <= k <= 31`.
+pub(crate) fn ashr(v: &str, a: &Wide, k: u32) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.shr(("t1", "t2"), a.lo(), a.hi(), k);
+    g.done()
+}
+
+/// `smax` (`smin`) of `a` and `b`.
+pub(crate) fn minmax(v: &str, f: Intrinsic, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    let (high, low) = match f {
+        Intrinsic::Smax => (Pred::Sgt, Pred::Ugt),
+        _ => (Pred::Slt, Pred::Ult),
+    };
+    let mut g = G::new(v);
+    g.cmp("t1", high, a.hi(), b.hi());
+    g.cmp("t2", Pred::Eq, a.hi(), b.hi());
+    g.cmp("t3", low, a.lo(), b.lo());
+    g.push("t4", 1, 1, Op::Bin(Bin::And, g.l("t2"), g.l("t3")));
+    g.push("t5", 1, 1, Op::Bin(Bin::Or, g.l("t1"), g.l("t4")));
+    g.push("lo", 32, 32, Op::Select(g.l("t5"), a.lo(), b.lo()));
+    g.push("hi", 32, 32, Op::Select(g.l("t5"), a.hi(), b.hi()));
+    g.done()
+}
+
+/// `sext i32 a to i64`: the high word is `0 - (a >> 31)`, the term the
+/// reading and the lifted program both write (an `ashr` is a different
+/// circuit in each, and the sign word feeds the product's cross terms).
+pub(crate) fn sext(v: &str, a: Operand) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.push("lo", 32, 32, Op::Freeze(a.clone()));
+    g.bin("t1", Bin::Lshr, a, Operand::Const(31));
+    g.bin("hi", Bin::Sub, Operand::Const(0), g.l("t1"));
+    g.done()
+}
+
+/// `mul i64 a, b`: the low 64 bits of the product are the 64-bit product
+/// of the low words, `p = a.lo * b.lo` (from the four products of their
+/// 16-bit halves, each below `2^32`), plus `(a.hi * b.lo + a.lo * b.hi)
+/// << 32`.
+pub(crate) fn mul(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.bin("t1", Bin::And, a.lo(), HALF);
+    g.bin("t2", Bin::Lshr, a.lo(), SIXTEEN);
+    g.bin("t3", Bin::And, b.lo(), HALF);
+    g.bin("t4", Bin::Lshr, b.lo(), SIXTEEN);
+    for (t, x, y) in [
+        ("t5", "t1", "t3"),
+        ("t6", "t1", "t4"),
+        ("t7", "t2", "t3"),
+        ("t8", "t2", "t4"),
+    ] {
+        g.bin(t, Bin::Mul, g.l(x), g.l(y));
+    }
+    // the middle 16-bit column: p00 >> 16, plus the low halves of p01, p10
+    g.bin("t9", Bin::Lshr, g.l("t5"), SIXTEEN);
+    g.bin("t10", Bin::And, g.l("t6"), HALF);
+    g.bin("t11", Bin::And, g.l("t7"), HALF);
+    g.bin("t12", Bin::Add, g.l("t9"), g.l("t10"));
+    g.bin("t13", Bin::Add, g.l("t12"), g.l("t11"));
+    g.bin("t14", Bin::Shl, g.l("t13"), SIXTEEN);
+    g.bin("t15", Bin::And, g.l("t5"), HALF);
+    g.bin("lo", Bin::Or, g.l("t14"), g.l("t15"));
+    // the high word of p: p11, the high halves of p01, p10, the column's carry
+    g.bin("t16", Bin::Lshr, g.l("t6"), SIXTEEN);
+    g.bin("t17", Bin::Lshr, g.l("t7"), SIXTEEN);
+    g.bin("t18", Bin::Lshr, g.l("t13"), SIXTEEN);
+    g.bin("t19", Bin::Add, g.l("t8"), g.l("t16"));
+    g.bin("t20", Bin::Add, g.l("t19"), g.l("t17"));
+    g.bin("t21", Bin::Add, g.l("t20"), g.l("t18"));
+    g.bin("t22", Bin::Mul, a.hi(), b.lo());
+    g.bin("t23", Bin::Mul, a.lo(), b.hi());
+    g.bin("t24", Bin::Add, g.l("t21"), g.l("t22"));
+    g.bin("hi", Bin::Add, g.l("t24"), g.l("t23"));
+    g.done()
+}
+
+/// `sdiv i64 a, 2^k` for `1 <= k <= 31`: `(a + (a < 0 ? 2^k - 1 : 0))
+/// >> k`, arithmetic (rounding toward zero).
+pub(crate) fn sdiv(v: &str, a: &Wide, k: u32) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.bin("t1", Bin::Ashr, a.hi(), Operand::Const(31));
+    g.bin("t2", Bin::Lshr, g.l("t1"), Operand::Const(32 - k));
+    g.bin("t3", Bin::Add, a.lo(), g.l("t2"));
+    g.cmp("t4", Pred::Ult, g.l("t3"), a.lo());
+    g.push("t5", 32, 1, Op::Zext(g.l("t4")));
+    g.bin("t6", Bin::Add, a.hi(), g.l("t5"));
+    g.shr(("t7", "t8"), g.l("t3"), g.l("t6"), k);
+    g.done()
+}
+
+/// `select i1 c, i64 a, i64 b` of two constants (the reader refuses an arm
+/// that is a value: the mask is poison when an arm is) as a mask,
+/// `b ^ ((0 - zext c) & (a ^ b))` per word: no product (the rule table's `select` multiplies by the
+/// condition, which the certificates' abstract form leaves unread).
+pub(crate) fn select(v: &str, c: Operand, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.push("t1", 32, 1, Op::Zext(c));
+    g.bin("t2", Bin::Sub, Operand::Const(0), g.l("t1"));
+    for (x, y, w, (t, u)) in [
+        (a.lo(), b.lo(), "lo", ("t3", "t4")),
+        (a.hi(), b.hi(), "hi", ("t5", "t6")),
+    ] {
+        g.bin(t, Bin::Xor, x, y.clone());
+        g.bin(u, Bin::And, g.l("t2"), g.l(t));
+        g.bin(w, Bin::Xor, g.l(u), y);
+    }
+    g.done()
+}
+
+/// `icmp sgt i64 a, b`, an `i1` named `v`.
+pub(crate) fn sgt(v: &str, a: &Wide, b: &Wide) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    g.cmp("t1", Pred::Sgt, a.hi(), b.hi());
+    g.cmp("t2", Pred::Eq, a.hi(), b.hi());
+    g.cmp("t3", Pred::Ugt, a.lo(), b.lo());
+    g.push("t4", 1, 1, Op::Bin(Bin::And, g.l("t2"), g.l("t3")));
+    g.push("", 1, 1, Op::Bin(Bin::Or, g.l("t1"), g.l("t4")));
+    g.done()
+}
+
+/// `trunc i64 a to iK`: `None` above 32 bits.
+pub(crate) fn trunc(v: &str, k: u32, a: &Wide) -> Option<Vec<Inst>> {
+    let mut g = G::new(v);
+    match k {
+        32 => g.push("", 32, 32, Op::Freeze(a.lo())),
+        1..32 => g.push("", k, 32, Op::Trunc(a.lo())),
+        _ => return None,
+    }
+    g.done()
+}

@@ -1,0 +1,180 @@
+//! Two-word `i64` values (#496) in the checker's independent LLVM reading.
+//!
+//! Shares no code with `recant_lift::two64`. Without slice capacities, when
+//! the 32-bit reading and the low-word reading (`crate::llvm_low64`) both
+//! refuse a function, the function is read at 64 bits and each `i64` value
+//! `%v` becomes two 32-bit words, `%v.lo` (bits 0 to 31) and `%v.hi` (bits
+//! 32 to 63). The values of the form: an `i64 noundef` parameter (the two
+//! parameters `%v.lo`, `%v.hi`), and `sext i32 a to i64`, `add i64 a, b`,
+//! `mul i64 a, b`, `ashr i64 a, k` (a constant `k` from 1 to 31), `sdiv i64
+//! a, 2^k` (`k` from 1 to 31), `select i1 c, i64 a, i64 b` (both arms
+//! constants),
+//! `llvm.smax.i64` and `llvm.smin.i64`, each on such values or constants;
+//! `icmp sgt i64 a, b` and `trunc i64 a to iK` (`K <= 32`) read them. Each
+//! 64-bit instruction becomes its [`Group`] of 32-bit instructions
+//! (`crate::llvm_two64_groups` states each one).
+//!
+//! The groups carry no flags (a flag only adds poison). The result is a
+//! 32-bit function, which every certificate reads as it is; each group is
+//! a lemma proved against the 64-bit reading (`crate::lift_two64`): when
+//! the 64-bit instruction is not poison, its words are the group's words,
+//! not poison. Refused: any other 64-bit instruction, a 64-bit `phi` or
+//! return word, a 64-bit parameter other than `i64 noundef %v`, an array,
+//! a read of a value no instruction defines (a 64-bit value is read only
+//! through its words), and a name defined twice (a group's name taken).
+
+use crate::llvm_ir::{Arg, Blk, Func, Ins, Kind, Param, Term};
+use std::collections::BTreeSet;
+
+/// The start of each refusal of the two-word form.
+pub const REFUSED: &str = "read as two-word `i64` values: ";
+
+/// What the refusals say the form is.
+const FORM: &str = "a two-word `i64` value is an `i64 noundef` parameter, `sext i32`, `add`, `mul`, `ashr` by 1 to 31, `sdiv` by 2^1 to 2^31, `select` of two constants, `smax` or `smin`, read by those, by `icmp sgt` or by `trunc` to 32 bits or fewer";
+
+/// A 64-bit instruction of the 64-bit reading and the 32-bit instructions
+/// that stand for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Group {
+    /// The 64-bit instruction.
+    pub wide: Ins,
+    /// Its group, in order.
+    pub words: Vec<Ins>,
+}
+
+/// Read function `@symbol` of `ir` as two-word `i64` values: the 32-bit
+/// function, its groups in [`Func::groups`], or why the form does not hold.
+pub fn read(ir: &str, symbol: &str) -> Result<Func, String> {
+    expand(&crate::llvm_ir::read_at(ir, symbol, &[], true)?)
+}
+
+fn wide(i: &Ins) -> bool {
+    i.width > 32
+        || matches!(
+            i.kind,
+            Kind::Icmp { w: 33.., .. }
+                | Kind::Cast { from: 33.., .. }
+                | Kind::Load { from: 33.., .. }
+                | Kind::Store { from: 33.., .. }
+        )
+}
+
+/// The 32-bit function of `f` (read at 64 bits), each 64-bit instruction
+/// as its group.
+pub fn expand(f: &Func) -> Result<Func, String> {
+    let refuse = |what: String| format!("{REFUSED}{what} ({FORM})");
+    if f.memory.is_some() {
+        return Err(refuse(
+            "a two-word `i64` value in a function with arrays".into(),
+        ));
+    }
+    if f.rets.iter().any(|w| *w > 32) {
+        return Err(refuse("a 64-bit return word".into()));
+    }
+    let mut params = Vec::new();
+    for p in &f.params {
+        if p.width <= 32 {
+            params.push(p.clone());
+        } else if p.width == 64 && p.noundef && p.range.is_none() && !p.name.is_empty() {
+            for w in ["lo", "hi"] {
+                params.push(Param {
+                    name: format!("{}.{w}", p.name),
+                    width: 32,
+                    noundef: true,
+                    range: None,
+                });
+            }
+        } else {
+            return Err(refuse(format!(
+                "64-bit parameter `%{}` other than `i64 noundef %{}`",
+                p.name, p.name
+            )));
+        }
+    }
+    let (mut blocks, mut groups) = (Vec::new(), Vec::new());
+    for b in &f.blocks {
+        if let Some(p) = b.phis.iter().find(|p| p.width > 32) {
+            return Err(refuse(format!("64-bit phi `%{}`", p.name)));
+        }
+        let mut insts = Vec::new();
+        for i in &b.insts {
+            if !wide(i) {
+                insts.push(i.clone());
+                continue;
+            }
+            let words = crate::llvm_two64_groups::group(i).ok_or_else(|| {
+                refuse(format!(
+                    "64-bit instruction `%{}` outside the two-word form",
+                    i.name.as_deref().unwrap_or_default()
+                ))
+            })?;
+            insts.extend(words.iter().cloned());
+            groups.push(Group {
+                wide: i.clone(),
+                words,
+            });
+        }
+        blocks.push(Blk { insts, ..b.clone() });
+    }
+    let g = Func {
+        params,
+        blocks,
+        groups,
+        ..f.clone()
+    };
+    defined_once(&g).map_err(refuse)?;
+    Ok(g)
+}
+
+/// Every name of `f` defined once, and every value read defined.
+fn defined_once(f: &Func) -> Result<(), String> {
+    let mut defined = BTreeSet::new();
+    let names = f
+        .params
+        .iter()
+        .map(|p| p.name.as_str())
+        .chain(f.blocks.iter().flat_map(|b| {
+            b.phis
+                .iter()
+                .map(|p| p.name.as_str())
+                .chain(b.insts.iter().filter_map(|i| i.name.as_deref()))
+        }));
+    for n in names {
+        if !defined.insert(n) {
+            return Err(format!("the two-word name `%{n}` is taken"));
+        }
+    }
+    let read = |a: &Arg| match a {
+        Arg::Local(n) if !defined.contains(n.as_str()) => Err(format!(
+            "`%{n}` is read but not defined in the two-word reading (a 64-bit value is read only through its words)"
+        )),
+        _ => Ok(()),
+    };
+    for b in &f.blocks {
+        for p in &b.phis {
+            p.incoming.iter().try_for_each(|(a, _)| read(a))?;
+        }
+        for i in &b.insts {
+            operands(&i.kind).into_iter().try_for_each(read)?;
+        }
+        match &b.term {
+            Term::CondBr(c, ..) => read(c)?,
+            Term::Ret(vs) => vs.iter().try_for_each(read)?,
+            Term::Br(_) | Term::Beyond => {}
+        }
+    }
+    Ok(())
+}
+
+/// The operands an instruction reads.
+pub(crate) fn operands(k: &Kind) -> Vec<&Arg> {
+    match k {
+        Kind::Bin { a, b, .. } | Kind::Icmp { a, b, .. } => vec![a, b],
+        Kind::Select(c, a, b) => vec![c, a, b],
+        Kind::Cast { a, .. } | Kind::Freeze(a) | Kind::Assume(a) => vec![a],
+        Kind::Intrinsic(_, args) => args.iter().map(|(a, _)| a).collect(),
+        Kind::NoPanic { c, .. } => vec![c],
+        Kind::Load { idx, .. } => vec![idx],
+        Kind::Store { idx, val, .. } => vec![idx, val],
+    }
+}

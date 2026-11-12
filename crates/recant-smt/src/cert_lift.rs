@@ -135,6 +135,12 @@ pub(crate) fn io_rule(f: &Func, io: &Io, vars: usize) -> Result<(), String> {
 /// The lift certificate of lifted `main` of `c` with the store and
 /// contract `io` against the LLVM function `f`.
 pub fn lift(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, LiftError> {
+    let cert = lift_words(f, c, io, name)?;
+    // a two-word reading's group lemmas (`crate::lift_two64`)
+    crate::lift_two64::attach(f, cert).map_err(|m| LiftError::Refused(format!("{name}: {m}")))
+}
+
+fn lift_words(f: &Func, c: &Checked, io: &Io, name: &str) -> Result<Certificate, LiftError> {
     let refused = |m: String| LiftError::Refused(format!("{name}: {m}"));
     let vars = c.module().vars.len();
     io_rule(f, io, vars).map_err(refused)?;

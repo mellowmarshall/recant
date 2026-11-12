@@ -57,20 +57,34 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
 /// [`function`], with external slice capacities `slices` (`crate::slice`).
 /// When the reading refuses a function with no slice capacities, the
 /// low-word `i64` reading (`crate::low64`, #488) is tried: it is taken only
-/// when it reads the function and its check holds. Else the first refusal
-/// stands, with the check's reason after it when that reading read the
-/// function.
+/// when it reads the function and its check holds. Else the two-word `i64`
+/// reading (`crate::two64`, #496) is tried, on the same terms. Else the
+/// first refusal stands, with the low-word check's reason after it when
+/// that reading read the function (the two-word reading adds nothing).
 pub fn function_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Function, Error> {
-    match read(ir, name, slices, false) {
-        Err(e) if slices.is_empty() => match read(ir, name, slices, true) {
-            Ok(f) => match crate::low64::check(&f) {
-                Ok(()) => Ok(f),
-                Err(low) => Err(both(e, &low)),
-            },
-            Err(_) => Err(e),
+    let e = match read(ir, name, slices, Mode::Plain) {
+        Err(e) if slices.is_empty() => e,
+        read => return read,
+    };
+    let refusal = match read(ir, name, slices, Mode::Low) {
+        Ok(f) => match crate::low64::check(&f) {
+            Ok(()) => return Ok(f),
+            Err(low) => both(e, &low),
         },
-        read => read,
-    }
+        Err(_) => e,
+    };
+    crate::two64::read(ir, name).map_err(|_| refusal)
+}
+
+/// How a reading reads `i64`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Only values proven `< 2^32` with slice capacities (`crate::slice`).
+    Plain,
+    /// As low words (`crate::low64`).
+    Low,
+    /// As two words (`crate::two64`).
+    Two,
 }
 
 /// Refusal `e` with the low-word check's refusal `low` after it.
@@ -96,7 +110,12 @@ fn both(e: Error, low: &Error) -> Error {
     }
 }
 
-fn read(ir: &str, name: &str, slices: &[(&str, u32)], low64: bool) -> Result<Function, Error> {
+pub(crate) fn read(
+    ir: &str,
+    name: &str,
+    slices: &[(&str, u32)],
+    mode: Mode,
+) -> Result<Function, Error> {
     let lines: Vec<&str> = ir.lines().collect();
     let (start, sym) = lines
         .iter()
@@ -109,8 +128,9 @@ fn read(ir: &str, name: &str, slices: &[(&str, u32)], low64: bool) -> Result<Fun
         sym: sym.to_string(),
         noreturn: crate::panic::noreturn(ir),
         ret: crate::parse_ret::Shape::Word(32),
-        allow_i64: low64 || !slices.is_empty(),
-        low64,
+        allow_i64: mode == Mode::Low || !slices.is_empty(),
+        low64: mode == Mode::Low,
+        two64: mode == Mode::Two,
     };
     // the return shape first (the body's result writes need it); a
     // refused signature is reported after the body's own refusals
@@ -376,6 +396,8 @@ pub(crate) struct Reader {
     /// 64-bit constant is held as its low word, and `shl i64`, `zext ...
     /// to i64` and `trunc i64` to any width are read.
     pub(crate) low64: bool,
+    /// Whether `i64` values are read as two words (`crate::two64`).
+    pub(crate) two64: bool,
 }
 
 impl Reader {
@@ -495,6 +517,12 @@ impl Reader {
         let args = &args[usize::from(slot)..];
         for (k, p) in args.iter().copied().enumerate() {
             if mem.param(self, line, p, args.get(k + 1).copied())? {
+                continue;
+            }
+            if self.two64
+                && let Some(words) = self.two_param(line, p)?
+            {
+                params.extend(words);
                 continue;
             }
             let (w, op) = self.typed_val(line, p)?;

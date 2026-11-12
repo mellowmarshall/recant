@@ -215,7 +215,7 @@ pub fn refused_float(x: f32) -> f32 {
     x * 1.5 + 0.25
 }
 
-/// Refused: gemmlowp's doubling high multiply works on 64-bit words.
+/// Refused until #496: gemmlowp's doubling high multiply on 64-bit words.
 #[inline(never)]
 pub fn refused_wide(a: i32, b: i32) -> i32 {
     quant::saturating_rounding_doubling_high_mul(a, b)

@@ -1,0 +1,274 @@
+//! The real programs of the two-word `i64` form (#496) and its near misses:
+//! the workloads crate's `fir` and `iir` modules compiled alone as the
+//! crate `workloads` (their IR is the workloads crate's for
+//! `fir::round_sat_q15` and `iir::round_sat_q14`), and `round_sat_q15`'s
+//! IR with one line changed (a few lines for the `phi`, the return and the
+//! array, which one line cannot make); and the kernels fixture's
+//! `quant::saturating_rounding_doubling_high_mul` with one line changed
+//! ([`mul_near_misses`]). recant-lift's `tests/two64.rs` and
+//! `tests/two64_mul.rs` and recant-smt's `tests/certs/two64.rs` and
+//! `tests/certs/two64_mul.rs` read them.
+
+/// The two real programs: the path of each in the crate `workloads`.
+pub const PATHS: [&str; 2] = [
+    "workloads::fir::round_sat_q15",
+    "workloads::iir::round_sat_q14",
+];
+
+/// The root of the crate `workloads`: the workloads crate's own `fir.rs`
+/// and `iir.rs` by `#[path]` (one source), `manifest` a crate directory
+/// beside `recant-workloads`.
+pub fn root(manifest: &str) -> String {
+    let src = |m: &str| {
+        std::path::Path::new(manifest)
+            .join(format!("../recant-workloads/src/{m}.rs"))
+            .canonicalize()
+            .expect("the workloads source")
+    };
+    format!(
+        "extern crate alloc;\n#[path = {:?}]\npub mod fir;\n#[path = {:?}]\npub mod iir;\n",
+        src("fir"),
+        src("iir")
+    )
+}
+
+/// `text` with `old` changed to `new` in the one line that holds it in
+/// the function whose `define` line holds `at`.
+fn edited(text: &str, at: &str, old: &str, new: &str) -> String {
+    let (mut inside, mut hits, mut out) = (false, 0, String::new());
+    for line in text.lines() {
+        if line.starts_with("define ") {
+            inside = line.contains(at);
+        }
+        let hit = inside && line.contains(old);
+        hits += usize::from(hit);
+        out.push_str(&if hit {
+            line.replace(old, new)
+        } else {
+            line.to_string()
+        });
+        out.push('\n');
+        if line == "}" {
+            inside = false;
+        }
+    }
+    assert_eq!(hits, 1, "`{old}` in the function of `{at}`");
+    out
+}
+
+const AT: &str = "round_sat_q15";
+
+/// A near miss: what it is, its IR, the lifter's two-word refusal and the
+/// checker's (each a part of the refusal's text).
+pub struct NearMiss {
+    /// What changed.
+    pub what: &'static str,
+    /// The IR.
+    pub ir: String,
+    /// In the lifter's refusal (`recant_lift::two64::read`).
+    pub lifter: &'static str,
+    /// In the checker's refusal (`recant_smt::llvm_two64::read`).
+    pub checker: &'static str,
+}
+
+/// Every near miss of `round_sat_q15` in `ir` (the crate `workloads`).
+pub fn near_misses(ir: &str) -> Vec<NearMiss> {
+    let add = "%_4 = add i64 %acc, 16384";
+    let ashr = "%_3 = ashr i64 %_4, 15";
+    let trunc = "%_0 = trunc nsw i64 %_0.sroa.0.0.i to i16";
+    let one = |what, old, new, lifter, checker| NearMiss {
+        what,
+        ir: edited(ir, AT, old, new),
+        lifter,
+        checker,
+    };
+    let phi = "%s = ashr i64 %_4, 15\n  br label %pj\npj:\n  %_3 = phi i64 [ %s, %start ]";
+    let ret = edited(
+        &edited(ir, AT, "define noundef i16 @", "define noundef i64 @"),
+        AT,
+        "ret i16 %_0",
+        "ret i64 %_0.sroa.0.0.i",
+    );
+    let array = edited(
+        &edited(
+            ir,
+            AT,
+            "(i64 noundef %acc)",
+            "(i64 noundef %acc, ptr noalias noundef readonly align 4 captures(none) dereferenceable(8) %t)",
+        ),
+        AT,
+        trunc,
+        &format!("%k = load i32, ptr %t, align 4\n  {trunc}"),
+    );
+    vec![
+        one(
+            "sub",
+            add,
+            "%_4 = sub i64 %acc, 16384",
+            "type `i64`",
+            "64-bit instruction `%_4` outside the two-word form",
+        ),
+        one(
+            "a poison operand",
+            add,
+            "%_4 = add i64 %acc, poison",
+            "64-bit `add` `%_4` outside the two-word form",
+            "64-bit instruction `%_4` outside the two-word form",
+        ),
+        one(
+            "an unnamed add",
+            add,
+            "%\"\" = add i64 %acc, 16384",
+            "64-bit `add` `%` outside the two-word form",
+            "64-bit instruction `%` outside the two-word form",
+        ),
+        one(
+            "ashr by 32",
+            ashr,
+            "%_3 = ashr i64 %_4, 32",
+            "64-bit `ashr` `%_3` outside the two-word form",
+            "64-bit instruction `%_3` outside the two-word form",
+        ),
+        one(
+            "lshr",
+            ashr,
+            "%_3 = lshr i64 %_4, 15",
+            "type `i64`",
+            "64-bit instruction `%_3` outside the two-word form",
+        ),
+        one(
+            "umax",
+            "@llvm.smax.i64(",
+            "@llvm.umax.i64(",
+            "type `i64`",
+            "64-bit instruction `%0` outside the two-word form",
+        ),
+        one(
+            "a 64-bit value read by a 16-bit xor",
+            trunc,
+            "%_0 = xor i16 %_0.sroa.0.0.i, -1",
+            "`%_0.sroa.0.0.i` is read but not defined in the two-word reading",
+            "`%_0.sroa.0.0.i` is read but not defined in the two-word reading",
+        ),
+        one(
+            "a parameter without noundef",
+            "(i64 noundef %acc)",
+            "(i64 %acc)",
+            "64-bit parameter `i64 %acc` other than `i64 noundef %name`",
+            "64-bit parameter `%acc` other than `i64 noundef %acc`",
+        ),
+        one(
+            "a parameter with a range",
+            "(i64 noundef %acc)",
+            "(i64 noundef range(i64 0, 100) %acc)",
+            "64-bit parameter `i64 noundef range(i64 0, 100) %acc` other than",
+            "64-bit parameter `%acc` other than `i64 noundef %acc`",
+        ),
+        one(
+            "a group's name taken",
+            trunc,
+            "%_4.lo = trunc nsw i64 %_0.sroa.0.0.i to i16",
+            "the two-word name `%_4.lo` is taken",
+            "the two-word name `%_4.lo` is taken",
+        ),
+        NearMiss {
+            what: "a 64-bit phi",
+            ir: edited(ir, AT, ashr, phi),
+            lifter: "type `i64`",
+            checker: "64-bit phi `%_3`",
+        },
+        NearMiss {
+            what: "a 64-bit return word",
+            ir: ret,
+            lifter: "type `i64`",
+            checker: "type `i64`",
+        },
+        NearMiss {
+            what: "an array",
+            ir: array,
+            lifter: "a two-word `i64` value in a function with arrays",
+            checker: "a two-word `i64` value in a function with arrays",
+        },
+    ]
+}
+
+/// Every near miss of the kernels fixture's
+/// `quant::saturating_rounding_doubling_high_mul` in `ir` (the fixture's
+/// IR): the product, the compare, the `select`, the `sdiv` and the `sext`
+/// with one line changed.
+pub fn mul_near_misses(ir: &str) -> Vec<NearMiss> {
+    let at = "saturating_rounding_doubling_high_mul";
+    let one = |what, old, new, lifter, checker| NearMiss {
+        what,
+        ir: edited(ir, at, old, new),
+        lifter,
+        checker,
+    };
+    let sdiv = "%_8 = sdiv i64 %_9, 2147483648";
+    let sext = "%_0.i1 = sext i32 %a to i64";
+    vec![
+        one(
+            "sdiv by 3",
+            sdiv,
+            "%_8 = sdiv i64 %_9, 3",
+            "64-bit `sdiv` `%_8` outside the two-word form",
+            "64-bit instruction `%_8` outside the two-word form",
+        ),
+        one(
+            "sdiv by 2^32",
+            sdiv,
+            "%_8 = sdiv i64 %_9, 4294967296",
+            "64-bit `sdiv` `%_8` outside the two-word form",
+            "64-bit instruction `%_8` outside the two-word form",
+        ),
+        one(
+            "srem",
+            sdiv,
+            "%_8 = srem i64 %_9, 2147483648",
+            "instruction `srem`",
+            "`srem` is outside the subset",
+        ),
+        one(
+            "icmp sge",
+            "%_7 = icmp sgt i64 %ab, -1",
+            "%_7 = icmp sge i64 %ab, -1",
+            "64-bit `icmp` `%_7` outside the two-word form",
+            "64-bit instruction `%_7` outside the two-word form",
+        ),
+        one(
+            "zext",
+            sext,
+            "%_0.i1 = zext i32 %a to i64",
+            "type `i64`",
+            "64-bit instruction `%_0.i1` outside the two-word form",
+        ),
+        one(
+            "sext from i16",
+            sext,
+            "%_0.i1 = sext i16 %a to i64",
+            "64-bit `sext` `%_0.i1` outside the two-word form",
+            "64-bit instruction `%_0.i1` outside the two-word form",
+        ),
+        one(
+            "a poison arm",
+            "%. = select i1 %_7, i64 1073741824, i64 -1073741823",
+            "%. = select i1 %_7, i64 poison, i64 -1073741823",
+            "64-bit `select` `%.` outside the two-word form",
+            "64-bit instruction `%.` outside the two-word form",
+        ),
+        one(
+            "a select arm that is a value",
+            "%. = select i1 %_7, i64 1073741824, i64 -1073741823",
+            "%. = select i1 %_7, i64 %ab, i64 -1073741823",
+            "64-bit `select` `%.` outside the two-word form",
+            "64-bit instruction `%.` outside the two-word form",
+        ),
+        one(
+            "a poison factor",
+            "%ab = mul nsw i64 %_0.i, %_0.i1",
+            "%ab = mul nsw i64 %_0.i, poison",
+            "64-bit `mul` `%ab` outside the two-word form",
+            "64-bit instruction `%ab` outside the two-word form",
+        ),
+    ]
+}

@@ -68,6 +68,7 @@
 use crate::bank::Cx;
 use crate::bank_cosim_jobs::Block;
 use crate::bank_even::EVENS;
+use crate::bank_trap_cap_run::TrapCapCycle;
 use crate::bank_trap_run::TrapCycle;
 use crate::clocks::TICKS;
 use crate::harmonic::Even;
@@ -196,6 +197,25 @@ pub fn rail_delivered(b: &Block) -> [f64; TICKS] {
     })
 }
 
+/// Mean per-cycle motional loss (`J`) over the last `window` cycles of `c`.
+pub fn steady_trap_loss(c: &[TrapCycle], window: usize) -> f64 {
+    let tail = &c[c.len() - window..];
+    tail.iter().map(|y| y.loss.iter().sum::<f64>()).sum::<f64>() / tail.len() as f64
+}
+
+/// Mean per-cycle `(motional_loss_j, switch_loss_j)` over the last `window` cycles of `c`.
+pub fn steady_cap_loss(c: &[TrapCapCycle], window: usize) -> (f64, f64) {
+    let tail = &c[c.len() - window..];
+    let n = tail.len() as f64;
+    let mot = tail.iter().map(|y| y.loss.iter().sum::<f64>()).sum::<f64>() / n;
+    let sw = tail
+        .iter()
+        .map(|y| y.sw_loss.iter().sum::<f64>())
+        .sum::<f64>()
+        / n;
+    (mot, sw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -286,5 +306,19 @@ mod tests {
         assert!((net - 0.10).abs() < 1e-15, "{net}");
         assert!((cl - 0.13).abs() < 1e-15, "{cl}");
         assert_eq!(delivered_share(&r, &[0.0; 8]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn steady_loss_averages_tail_motional_and_switch_energy_separately() {
+        let mk = |m: f64, s: f64| TrapCapCycle {
+            v: vec![Cx::default(); ORDER + 1],
+            loss: vec![m, 2.0 * m, 3.0 * m],
+            sw_loss: vec![s, 2.0 * s, 3.0 * s],
+        };
+        let cs = [mk(99.0, 88.0), mk(1.0, 0.2), mk(2.0, 0.4)];
+        let (mot, sw) = steady_cap_loss(&cs, 2);
+        assert!((mot - 9.0).abs() < 1e-12 && (sw - 1.8).abs() < 1e-12);
+        let ts: Vec<TrapCycle> = cs.iter().map(TrapCapCycle::as_trap_cycle).collect();
+        assert!((steady_trap_loss(&ts, 2) - 9.0).abs() < 1e-12);
     }
 }

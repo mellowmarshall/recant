@@ -197,6 +197,28 @@ pub fn rail_delivered(b: &Block) -> [f64; TICKS] {
     })
 }
 
+/// The spread of the k = 2 amplitude over the steady window of the run
+/// `c` (its last `window` cycles), in blocks of `block` cycles: the
+/// smallest and largest block mean's `|V_2|` as a fraction of the window
+/// mean's, less 1. The traps ring as a damped beat (about 570 cycles at
+/// 10 MHz), so a 512-cycle window spans about one beat, and this is the
+/// beat's swing inside the window, not the fill's tail.
+pub fn block_spread(c: &[TrapCycle], window: usize, block: usize) -> (f64, f64) {
+    let tail = &c[c.len() - window..];
+    let m = |h: &[TrapCycle]| {
+        h.iter()
+            .fold(Cx::default(), |a, y| a + y.v[2])
+            .scale(1.0 / h.len() as f64)
+            .abs()
+    };
+    let all = m(tail);
+    tail.chunks(block)
+        .map(|b| m(b) / all - 1.0)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+            (lo.min(x), hi.max(x))
+        })
+}
+
 /// Mean per-cycle motional loss (`J`) over the last `window` cycles of `c`.
 pub fn steady_trap_loss(c: &[TrapCycle], window: usize) -> f64 {
     let tail = &c[c.len() - window..];
@@ -231,6 +253,19 @@ mod tests {
             v,
             loss: vec![0.0; 3],
         }
+    }
+
+    #[test]
+    fn the_block_spread_is_each_blocks_mean_against_the_windows() {
+        // window of 4 after 2 cycles, blocks of 2: 3 3 | 1 1 -> mean 2
+        let c: Vec<TrapCycle> = [9.0, 9.0, 3.0, 3.0, 1.0, 1.0].map(cyc).to_vec();
+        let (lo, hi) = block_spread(&c, 4, 2);
+        assert!(
+            (lo + 0.5).abs() < 1e-12 && (hi - 0.5).abs() < 1e-12,
+            "{lo} {hi}"
+        );
+        let flat: Vec<TrapCycle> = [9.0, 1.0, 1.0, 1.0, 1.0].map(cyc).to_vec();
+        assert_eq!(block_spread(&flat, 4, 2), (0.0, 0.0));
     }
 
     #[test]

@@ -263,6 +263,7 @@ fn switched_series_cap_actuator_and_twelve_percent_bias() {
                     };
                     let got = tcr::run(
                         &r,
+                        Cond::TYPICAL,
                         ppm,
                         &tr::order(sources[ph].len(), CYCLES, SEED_BASE + seed),
                         STORE.as_ref(),

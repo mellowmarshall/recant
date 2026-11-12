@@ -37,6 +37,7 @@ use crate::deck::Tools;
 use crate::devices::Device;
 use crate::energy;
 use crate::s2lal_tran::{Run, col, steered_threads};
+use crate::vdd_flavor::Cond;
 
 /// Format version of stored switched-`C_L` segments.
 pub const EXTRACT_CAP: u32 = 1;
@@ -316,6 +317,21 @@ pub fn key(text: &str, ppm: f64, temp: f64) -> String {
     wire::key("trapcap", &format!("{ppm}"), &full)
 }
 
+/// Model-card-aware store key of a switched-`C_L` segment across PDK corners.
+pub fn key_with_models(text: &str, models: &str, ppm: f64, temp: f64) -> String {
+    let full = format!("{text}* steps {STEPS} temp {temp} extract_cap {EXTRACT_CAP}\n{models}");
+    wire::key("trapcap-m", &format!("{ppm}"), &full)
+}
+
+/// The store key of a segment of deck `text`: [`key`] with no card (`TT
+/// 25 °C`, [`corner_card`]), else [`key_with_models`] with the corner's card.
+pub fn segment_key(text: &str, card: Option<&str>, ppm: f64, temp: f64) -> String {
+    match card {
+        Some(m) => key_with_models(text, m, ppm, temp),
+        None => key(text, ppm, temp),
+    }
+}
+
 /// Stored segment cycles and end-of-segment node states.
 pub type Segment = (Vec<TrapCapCycle>, Vec<(String, f64)>);
 
@@ -345,6 +361,7 @@ pub fn parse_segment(s: &str, names: &[String], traps: usize) -> Option<Segment>
 
 fn segment(
     r: &CapTrapped,
+    models: Option<&str>,
     ppm: f64,
     seq: &[usize],
     state: Option<&[(String, f64)]>,
@@ -352,7 +369,7 @@ fn segment(
 ) -> Result<Segment, String> {
     let code = r.code(ppm);
     let text = segment_deck(r, ppm, seq, state);
-    let path = dir.join(format!("{}.txt", key(&text, ppm, r.temp)));
+    let path = dir.join(format!("{}.txt", segment_key(&text, models, ppm, r.temp)));
     let names = states(r, code);
     let traps = even_traps(&r.plant(ppm));
     if let Some(hit) = std::fs::read_to_string(&path)
@@ -462,18 +479,38 @@ fn segment(
     Ok((cycles, end))
 }
 
-/// Run `seq` cycles of `r` at `ppm` (traps empty at cycle 0), cached in `dir`.
+/// The model card a segment key holds at `cond`: none at [`Cond::TYPICAL`]
+/// (the key of the runs stored before #491, whose card is the `TT` card),
+/// else the converted card at `models`, so a corner run never replays
+/// another corner's run at the same temperature and code.
+pub fn corner_card(models: &Path, cond: Cond) -> Result<Option<String>, String> {
+    if cond == Cond::TYPICAL {
+        return Ok(None);
+    }
+    std::fs::read_to_string(models)
+        .map(Some)
+        .map_err(|e| format!("{}: {e}", models.display()))
+}
+
+/// Run `seq` cycles of `r` at `ppm` (traps empty at cycle 0) on corner
+/// `cond`, cached in `dir`. `cond.temp` must be `r.temp`; off `TT 25 °C`
+/// every segment key holds the corner's model card ([`corner_card`]).
 pub fn run(
     r: &CapTrapped,
+    cond: Cond,
     ppm: f64,
     seq: &[usize],
     dir: &Path,
 ) -> Result<Vec<TrapCapCycle>, String> {
+    if cond.temp != r.temp {
+        return Err(format!("corner {cond:?} at {} °C", r.temp));
+    }
+    let card = corner_card(&r.tools.models, cond)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut state: Option<Vec<(String, f64)>> = None;
     let mut all = Vec::with_capacity(seq.len());
     for s in seq.chunks(SEGMENT) {
-        let (got, end) = segment(r, ppm, s, state.as_deref(), dir)?;
+        let (got, end) = segment(r, card.as_deref(), ppm, s, state.as_deref(), dir)?;
         all.extend(got);
         state = Some(end);
     }

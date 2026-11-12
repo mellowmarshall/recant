@@ -20,6 +20,7 @@ use recant_spice::bank_trap_run::{self as tr, Trapped};
 use recant_spice::bank_trap_trim::Trim;
 use recant_spice::clocks::{Shape, TICKS};
 use recant_spice::harmonic::Even;
+use recant_spice::vdd_flavor::Cond;
 use std::sync::Mutex;
 
 const COSIM: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
@@ -201,6 +202,7 @@ fn full_eight_rail_switched_cap_sweeps_and_direct_block_g() {
                     };
                     let got = tcr::run(
                         &r,
+                        Cond::TYPICAL,
                         ppm,
                         &tr::order(sources[ph].len(), CYCLES, SEED_BASE + seed),
                         STORE.as_ref(),

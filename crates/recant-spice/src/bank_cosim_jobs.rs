@@ -41,19 +41,33 @@ pub struct Block {
     pub rails: Vec<Vec<BlockCycle>>,
 }
 
-/// The block job of pattern `p` (`balanced`: the data-balanced cells,
-/// [`crate::lal2_chain::Chain::balanced`]).
+/// The store-key text of `deck` at `cond`: the deck itself at
+/// [`Cond::TYPICAL`] (so the runs stored before #491 still replay), else the
+/// deck with the temperature and the corner's model card appended.
+pub fn cond_deck(models: &Path, cond: Cond, deck: &str) -> Result<String, String> {
+    if cond == Cond::TYPICAL {
+        return Ok(deck.to_string());
+    }
+    let card = std::fs::read_to_string(models).map_err(|e| format!("{}: {e}", models.display()))?;
+    // the corner is in the card's text; the format is the stored runs' key
+    Ok(format!("{deck}\n* temp {}\n{card}", cond.temp))
+}
+
+/// The block job of pattern `p` at `cond` (`balanced`: the data-balanced
+/// cells, [`crate::lal2_chain::Chain::balanced`]).
 pub(crate) fn block_job<'a>(
     b: &'a Bench,
+    cond: Cond,
     t: &'a Timing,
     w: &'a Wiring,
     (p, balanced): (Pattern, bool),
-) -> Job<'a> {
+) -> Result<Job<'a>, String> {
     let mut chain = px::chain(&p.waves(BLOCK_WAVES));
     chain.balanced = balanced;
     let body = cr::deck(&chain, &b.setup.pair, t, Some(w));
-    Job {
-        key: wire::key("block", p.name(), &body),
+    let key_deck = cond_deck(&b.tools().models, cond, &body)?;
+    Ok(Job {
+        key: wire::key("block", p.name(), &key_deck),
         names: cr::unit_names(&chain),
         bytes: sched::block_peak(chain.waves()),
         cols: std::iter::once("time".to_string())
@@ -77,7 +91,7 @@ pub(crate) fn block_job<'a>(
             s2lal_checks::rails(&tab, t, n)?;
             Ok((cr::check(&tab, t, &chain, &built)?, tab))
         }),
-    }
+    })
 }
 
 /// A banked rail of a co-simulation: the phase, its split and its
@@ -157,7 +171,11 @@ pub(crate) fn cosim_job<'a>(
         .iter()
         .flat_map(|&ph| bank_loop::columns(d, ph))
         .collect();
-    let all = format!("{body}{}{}", steer.0, steer.1);
+    let all = cond_deck(
+        &b.tools().models,
+        cx.cond,
+        &format!("{body}{}{}", steer.0, steer.1),
+    )?;
     Ok(Job {
         key: wire::key("cosim", &format!("{} {tag} {waves}", p.name()), &all),
         names: cr::unit_names(&chain),
@@ -195,6 +213,8 @@ pub(crate) fn extend_new(v: &mut Vec<String>, more: Vec<String>) {
 
 /// What every run at one pick shares.
 pub struct Ctx {
+    /// Corner and temperature condition of `bench`.
+    pub cond: Cond,
     /// The cell bench.
     pub bench: Bench,
     /// The wires.
@@ -210,19 +230,25 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// Pick `i` (0: 10 MHz, 1: 1 MHz) with the tools at `tools`, the bench
-    /// cached in the run store `dir`.
+    /// Pick `i` (0: 10 MHz, 1: 1 MHz) at [`Cond::TYPICAL`] with the tools at
+    /// `tools`, the bench cached in the run store `dir`.
     pub fn new(tools: &Path, dir: &Path, i: usize) -> Result<Ctx, String> {
+        Self::new_at(tools, dir, i, Cond::TYPICAL)
+    }
+
+    /// Pick `i` at process/temperature condition `cond`.
+    pub fn new_at(tools: &Path, dir: &Path, i: usize, cond: Cond) -> Result<Ctx, String> {
         let pk = px::PICKS[i];
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut cache = Cache::open(Some(dir.join("bench.tsv")))?;
-        let bench = vf::bench(tools, &mut cache, pk.flavor, Cond::TYPICAL)?;
+        let bench = vf::bench(tools, &mut cache, pk.flavor, cond)?;
         let stage = Stage::of_data()?;
         let design = design(i, &stage);
         if (design.pick.f - pk.hz).abs() > 1e-6 * pk.hz || (design.pick.vdd - pk.vdd).abs() > 1e-9 {
             return Err("the bank's pick is not the chain's".into());
         }
         Ok(Ctx {
+            cond,
             bench,
             wiring: wiring(Quantile::Median)?,
             timing: bc::timing(&pk),
@@ -241,14 +267,14 @@ impl Ctx {
         }
     }
 
-    /// Every pattern on the target wave, through the run store `dir`.
-    pub fn blocks(&self, dir: &Path) -> Result<Vec<Block>, String> {
+    /// Selected `patterns` on the target wave, through the run store `dir`.
+    pub fn blocks_for(&self, dir: &Path, patterns: &[Pattern]) -> Result<Vec<Block>, String> {
         let (b, t, w) = (&self.bench, &self.timing, &self.wiring);
-        let jobs = Pattern::ALL
+        let jobs = patterns
             .iter()
-            .map(|&p| block_job(b, t, w, (p, self.balanced)))
-            .collect();
-        Pattern::ALL
+            .map(|&p| block_job(b, self.cond, t, w, (p, self.balanced)))
+            .collect::<Result<Vec<_>, _>>()?;
+        patterns
             .iter()
             .zip(through(dir, jobs)?)
             .map(|(&pattern, (outcome, tab))| {
@@ -264,6 +290,12 @@ impl Ctx {
             })
             .collect()
     }
+
+    /// Every pattern on the target wave, through the run store `dir`.
+    pub fn blocks(&self, dir: &Path) -> Result<Vec<Block>, String> {
+        self.blocks_for(dir, &Pattern::ALL)
+    }
+
     /// Pattern `p` measured across custom `timings` (e.g. [`crate::clocks::Shape::Evens`]),
     /// through the run store `dir`.
     pub fn blocks_at(
@@ -275,8 +307,8 @@ impl Ctx {
         let (b, w) = (&self.bench, &self.wiring);
         let jobs = timings
             .iter()
-            .map(|t| block_job(b, t, w, (p, self.balanced)))
-            .collect();
+            .map(|t| block_job(b, self.cond, t, w, (p, self.balanced)))
+            .collect::<Result<Vec<_>, _>>()?;
         timings
             .iter()
             .zip(through(dir, jobs)?)

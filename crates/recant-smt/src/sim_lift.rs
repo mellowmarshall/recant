@@ -61,6 +61,7 @@ use crate::cert::{Certificate, Claim, LiftError, each_check};
 use crate::lift_split::{split, whole};
 use crate::llvm_bv::{V, value, within};
 use crate::llvm_ir::Func;
+use crate::llvm_low64::Fact;
 use crate::llvm_walk::walk;
 use crate::rmir_segment;
 use crate::sim_invert::{Mirror, mirrored};
@@ -257,7 +258,7 @@ struct Query<'q> {
     /// The bound of the unrolled loops is one claim on the whole LLVM
     /// function (`bound`), not a claim of each segment.
     bounded: bool,
-    bounds: HashMap<String, u32>,
+    bounds: HashMap<String, Fact>,
     inputs: Vec<String>,
     pre: Vec<(String, String)>,
     /// The data memory of a function with a run-time load or store
@@ -392,9 +393,11 @@ impl Query<'_> {
                             let bits = self.declare(s, format!("{tag}v{k}"), Sort::Bv(w));
                             let poison = self.declare(s, format!("{tag}q{k}"), Sort::Bool);
                             if w == 64 {
-                                let m = self.bounds.get(n).copied().ok_or_else(|| {
-                                    refused(format!("64-bit value %{n} has no bound"))
-                                })?;
+                                // a low-word value is never at a loop top
+                                // (`crate::llvm_low64`: no loop)
+                                let Some(Fact::Below(m)) = self.bounds.get(n).copied() else {
+                                    return Err(refused(format!("64-bit value %{n} has no bound")));
+                                };
                                 assumed.push(app("bvule", &[&bits, &lit(64, u64::from(m))]));
                             }
                             value(&bits, &poison, w)
@@ -596,18 +599,18 @@ fn related(
     words: &[String],
     env: &HashMap<String, V>,
     count: Option<&str>,
-    bounds: &HashMap<String, u32>,
+    bounds: &HashMap<String, Fact>,
 ) -> String {
     let mut out = facts(h, env);
     for (x, w) in h.holds.iter().zip(words) {
         out.push(match x {
             Holds::Value(n) => match env.get(n) {
                 Some(v) if v.w > 32 => match bounds.get(n) {
-                    Some(&m) => and(&[
+                    Some(&Fact::Below(m)) => and(&[
                         eq(&zext(32, w), &v.bits),
                         app("bvule", &[&v.bits, &lit(v.w, u64::from(m))]),
                     ]),
-                    None => "false".to_string(),
+                    Some(Fact::Low) | None => "false".to_string(),
                 },
                 Some(v) => eq(w, &zext(32 - v.w, &v.bits)),
                 None => "false".to_string(),

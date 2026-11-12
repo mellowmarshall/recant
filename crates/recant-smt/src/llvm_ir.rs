@@ -361,8 +361,28 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
 }
 
 /// Read function `@symbol` of `ir` with external slice capacities `slices`.
+/// A function with no capacities that this reading refuses is read again
+/// with `i64` (#488): taken only when the low-word form holds on it
+/// (`crate::llvm_low64`, checked at the end of the reading). Else the first
+/// refusal stands, with the check's reason after it when that reading read
+/// the function.
 pub fn read_with(ir: &str, symbol_name: &str, slices: &[(&str, u32)]) -> Result<Func, String> {
-    let allow_64 = !slices.is_empty();
+    match read_at(ir, symbol_name, slices, !slices.is_empty()) {
+        Err(e) if slices.is_empty() => match read_at(ir, symbol_name, slices, true) {
+            Err(low) if low.starts_with(crate::llvm_low64::REFUSED) => Err(format!("{e}; {low}")),
+            Err(_) => Err(e),
+            read => read,
+        },
+        read => read,
+    }
+}
+
+fn read_at(
+    ir: &str,
+    symbol_name: &str,
+    slices: &[(&str, u32)],
+    allow_64: bool,
+) -> Result<Func, String> {
     let lines: Vec<&str> = ir.lines().collect();
     let at = lines
         .iter()

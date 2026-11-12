@@ -46,6 +46,7 @@ it).
 | `lift_store`, `lift_rmw` | Run-time stores in the structural lift check: the fill, the store template with its store, history and bound lemmas, the copies (#403); the read-modify-write form with no history word and its lemma (#432) |
 | `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
 | `llvm_slice` | Read-only slice parameters (`&[T]`) at an external capacity: the 64-bit length precondition first, the bounded `i64` check, and the slice load bound lemma (#471) |
+| `llvm_low64`, `lift_rules64` | Low-word `i64` values (#488): the form on this crate's own reading (`zext` to `i64`, `shl i64`, `trunc` from `i64`; no loop, no array), each 64-bit value's fact (below a bound, or its low word), and the lift-rule lemma of an instruction with a 64-bit value |
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
 | `core_word` | The core terms' words in QF_BV, from core.bend |
 | `core_exec`, `core_seg` | core.bend's `exec` in QF_BV (fuel, budget and stops); a term cut at its `if`s and loops, one segment |
@@ -3466,7 +3467,7 @@ non-slices (`{*const u8, u64}` by value, `Option<&[u8]>`, `(NonNull<u8>, u64)`,
   two 32-bit constants, `icmp eq`, `trunc i64 to i1` without `nuw`/`nsw`,
   slice `load`, plus `zext i{8,16,32} to i64` as a `getelementptr` index) has
   a constant upper bound `< 2^32` under `len <= capacity`, so the low 32 bits
-  carried by R-MIR equal the 64-bit LLVM value (`lift_rules::lemmas_64`, and
+  carried by R-MIR equal the 64-bit LLVM value (`lift_rules64::lemmas_64`, and
   `((_ zero_extend 32) var)` in `sim_lift` and `lift_marks`).
 - Every load from a slice is a run-time `Kind::Load` (constant-offset slice
   loads have `idx = 0`), `sim_lift::Query::bound` walks with
@@ -3549,3 +3550,48 @@ backend simulation certificates (`backend`, `backend_back`, and merged
 `backend_backward`) now prove directly in `< 0.8 s`, and `backend_split`'s
 max part rlimit on `huffman::count_lengths` drops from `309,265` to `15,278`
 (`16,616` on premises).
+
+## Low-word `i64` values (#488)
+
+Slice of #51. The scan of #488 (900 real functions: the workloads, the
+suite and the fixtures) finds one form that lifts real functions alone:
+`i64` values whose high words no instruction reads. The real program is
+`quant::rounding_divide_by_pot` (2 copies: the workloads crate and the
+kernels fixture): `%notmask = shl nsw i64 -1, (zext %exponent)`, then
+`trunc` to `i32`.
+
+- **The reading** (`llvm_ir::read_with`). A function with no slice
+  capacities that the 32-bit reading refuses is read again with `i64`. It
+  is taken only when `llvm_low64::facts` holds at the end of that reading:
+  each 64-bit value is defined by `zext iK to i64` (`K <= 32`) or `shl i64`,
+  and read only as an operand of a 64-bit `shl` or of `trunc` from `i64` to
+  `iK` (`K <= 32`); no 64-bit parameter, return word or phi; no loop and no
+  array in the function. Else the first refusal stands, and when the second
+  reading read the function, the form's reason follows it
+  (`llvm_low64::REFUSED`). No other real function's reading or refusal
+  changes (the scan, before and after: 898 of 900 rows byte-identical).
+- **The facts** (`llvm_slice::bounds`, now `llvm_low64::Fact` per value).
+  With slice capacities, each `i64` value is `Fact::Below(M)` as before
+  (#471). Without, each is `Fact::Low`: its R-MIR word is its low 32 bits.
+  `lift_rules64::lemmas_64` (moved from `lift_rules`) states an operand's
+  word by its fact and claims, under no poison, the result's word by its
+  fact, against the 64-bit reading (`llvm_bv`, poison included). It takes
+  the shift template too: the table's 64-bit `shl` steps are
+  `m ^= 1; m rotl= n; t ^= (a * m) * (n < 32)` (`recant_lift::rules::shift_steps`):
+  the low word of a 64-bit shift by 32 to 63 is 0, not poison.
+- **The whole-run certificates** read the 64-bit values as they are.
+  `lift` and `lift-sim` need no change: the function has no loop, so no
+  low-word value is at a loop top (`sim_lift` refuses a `Fact::Low` there).
+- **Certified** (`tests/certs/low64.rs`): the kernels copy proves `lift`,
+  `lift-sim` and its 13 `lift-struct` lemmas (the `zext`, `shl` and `trunc`
+  lemmas are 64-bit ones). Refuted: the lifted program with the shifted
+  constant `-1` changed (`lift`), and the `shl` lemma with the 32-bit steps
+  (`a << (n - 32)` at 32 to 63). Refused by the structural check: the lifted
+  program without the mask `(n < 32)`. Refused by the reading, by name:
+  rustc's IR with one line changed (`lshr i64`, `add i64`, a 64-bit value
+  read by a 32-bit `xor`, and `fix16_div`'s loop shift as its low-word
+  steps in the loop).
+- **Left** (#488): `i64` values whose high word is read (`round_sat_q14`,
+  `round_sat_q15`: an `i64` parameter, `ashr`, `smax`/`smin`;
+  `saturating_rounding_doubling_high_mul`: a 64-bit product and `sdiv` by
+  `2^31`; `wrap_angle`: 64-bit `sdiv`/`srem` by a constant).

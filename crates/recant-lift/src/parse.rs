@@ -55,7 +55,48 @@ pub fn function(ir: &str, name: &str) -> Result<Function, Error> {
 }
 
 /// [`function`], with external slice capacities `slices` (`crate::slice`).
+/// When the reading refuses a function with no slice capacities, the
+/// low-word `i64` reading (`crate::low64`, #488) is tried: it is taken only
+/// when it reads the function and its check holds. Else the first refusal
+/// stands, with the check's reason after it when that reading read the
+/// function.
 pub fn function_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Function, Error> {
+    match read(ir, name, slices, false) {
+        Err(e) if slices.is_empty() => match read(ir, name, slices, true) {
+            Ok(f) => match crate::low64::check(&f) {
+                Ok(()) => Ok(f),
+                Err(low) => Err(both(e, &low)),
+            },
+            Err(_) => Err(e),
+        },
+        read => read,
+    }
+}
+
+/// Refusal `e` with the low-word check's refusal `low` after it.
+fn both(e: Error, low: &Error) -> Error {
+    match (e, low) {
+        (
+            Error::Unsupported {
+                func,
+                line,
+                construct,
+            },
+            Error::Unsupported {
+                line: at,
+                construct: why,
+                ..
+            },
+        ) => Error::Unsupported {
+            func,
+            line,
+            construct: format!("{construct}; read as low-word `i64` values, line {at}: {why}"),
+        },
+        (e, _) => e,
+    }
+}
+
+fn read(ir: &str, name: &str, slices: &[(&str, u32)], low64: bool) -> Result<Function, Error> {
     let lines: Vec<&str> = ir.lines().collect();
     let (start, sym) = lines
         .iter()
@@ -68,7 +109,8 @@ pub fn function_with(ir: &str, name: &str, slices: &[(&str, u32)]) -> Result<Fun
         sym: sym.to_string(),
         noreturn: crate::panic::noreturn(ir),
         ret: crate::parse_ret::Shape::Word(32),
-        allow_i64: !slices.is_empty(),
+        allow_i64: low64 || !slices.is_empty(),
+        low64,
     };
     // the return shape first (the body's result writes need it); a
     // refused signature is reported after the body's own refusals
@@ -330,6 +372,10 @@ pub(crate) struct Reader {
     pub(crate) ret: crate::parse_ret::Shape,
     /// Whether `i64` values proven `< 2^32` are read (`crate::slice`).
     pub(crate) allow_i64: bool,
+    /// Whether `i64` values are read as low words (`crate::low64`): any
+    /// 64-bit constant is held as its low word, and `shl i64`, `zext ...
+    /// to i64` and `trunc i64` to any width are read.
+    pub(crate) low64: bool,
 }
 
 impl Reader {
@@ -382,7 +428,7 @@ impl Reader {
                 .map(|v| v as u64)
                 .or_else(|_| t.parse::<u64>())
             {
-                Ok(v) if v <= u64::from(u32::MAX) => Ok(Operand::Const(v as u32)),
+                Ok(v) if v <= u64::from(u32::MAX) || self.low64 => Ok(Operand::Const(v as u32)),
                 Ok(_) => {
                     Err(self.unsupported(line, format!("64-bit constant `{t}` at or above 2^32")))
                 }

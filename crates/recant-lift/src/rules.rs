@@ -383,14 +383,24 @@ fn shift_left(e: Expr, k: u32) -> Expr {
 /// below `2^w`. Both words keep their values to the end of the compute
 /// half, Bennett style. A shift template of the table, proved for each
 /// instance (recant-smt's `lift_shift`).
+///
+/// At `w = 64` (#488, `crate::low64`) the words hold the low 32 bits of
+/// `a` and `n`, and `shl`'s word is the low word of the 64-bit shift:
+/// `t ^= (a * m) * (n < 32)`. For `32 <= n < 64` the low word is 0, not
+/// poison, while `m` turns by `n mod 32`; a run with `n >= 2^32` or
+/// `n >= 64` is poison in LLVM.
 pub fn shift_steps(op: Bin, w: u32, a: &Arg, n: &Arg, m: &str, t: &str) -> Vec<Stmt> {
     let mut steps = vec![
         update(UpdateOp::Xor, m, ops::lit(1)),
         update(UpdateOp::Rotl, m, n.e.clone()),
     ];
     if op == Bin::Shl {
-        let word = ops::bin(BinOp::Mul, a.e.clone(), ops::var(m));
-        steps.push(update(UpdateOp::Xor, t, ops::fit(word, w)));
+        let mut word = ops::fit(ops::bin(BinOp::Mul, a.e.clone(), ops::var(m)), w);
+        if w == 64 {
+            let short = ops::bin(BinOp::Lt, n.e.clone(), ops::lit(32));
+            word = ops::bin(BinOp::Mul, word, short);
+        }
+        steps.push(update(UpdateOp::Xor, t, word));
         return steps;
     }
     let sign = (op == Bin::Ashr).then(|| ops::sign_word(&a.e, w));

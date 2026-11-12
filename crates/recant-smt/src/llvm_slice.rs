@@ -6,6 +6,7 @@
 //! `i64` bounds `< 2^32` are checked anew on [`crate::llvm_ir::Func`].
 
 use crate::llvm_ir::{Arg, Func, Ins, Kind};
+use crate::llvm_low64::Fact;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A read-only slice parameter given an external capacity (`len <= capacity`).
@@ -163,8 +164,12 @@ pub fn all_stated(f: &Func, stated: &[recant_lift::Slice]) -> Result<(), String>
     }
 }
 
-/// Validate `i64` parameters, constants, phis and instructions on `f` as read.
+/// Validate `i64` parameters, constants, phis and instructions on `f` as read:
+/// without slice capacities, the low-word form (`crate::llvm_low64`, #488).
 pub(crate) fn check_read(f: &Func) -> Result<(), String> {
+    if f.slices.is_empty() {
+        return crate::llvm_low64::facts(f).map(|_| ());
+    }
     for p in &f.params {
         if p.width == 64 && !f.slices.iter().any(|s| s.len == p.name) {
             return Err(format!(
@@ -281,10 +286,18 @@ pub(crate) fn max_and(ma: u32, mask: u32) -> u32 {
     best
 }
 
-/// Compute topological `u32` upper bounds `M_n` for every 64-bit value in
-/// `f` (after loop unrolling), refusing any 64-bit value in a remaining loop
-/// or whose bound reaches `2^32`.
-pub fn bounds(f: &Func) -> Result<HashMap<String, u32>, String> {
+/// The fact of every 64-bit value in `f` (after loop unrolling): with slice
+/// capacities a topological `u32` upper bound `M_n` ([`Fact::Below`]),
+/// refusing any 64-bit value in a remaining loop or whose bound reaches
+/// `2^32`; without, the low-word form ([`Fact::Low`], `crate::llvm_low64`).
+pub fn bounds(f: &Func) -> Result<HashMap<String, Fact>, String> {
+    if f.slices.is_empty() {
+        return crate::llvm_low64::facts(f);
+    }
+    below(f).map(|m| m.into_iter().map(|(n, b)| (n, Fact::Below(b))).collect())
+}
+
+fn below(f: &Func) -> Result<HashMap<String, u32>, String> {
     check_read(f)?;
     let mut out = HashMap::new();
     for p in &f.params {

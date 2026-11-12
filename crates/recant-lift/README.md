@@ -26,6 +26,7 @@ includes it).
 | `embed` | The store, compute–copy–uncompute, the lowering to R-MIR, the costs |
 | `memory` | Arrays and scalars passed by reference: the words a function loads and stores, the bound of each index, the data-memory layout (#360) |
 | `slice` | Read-only slice parameters (`&[T]`) at an external capacity: copy-in placement, the stated `len <= capacity` contract, and bounded `i64` values (#471) |
+| `low64` | Low-word `i64` values (#488): `zext` to `i64`, `shl i64` and `trunc` from `i64` in a function with no slice, no loop and no array, each value's word its low 32 bits |
 | `wrap` | The program with the data memory: the touched words moved in, the scalar program, the stored words moved out (#360) |
 | `position` | Each statement's LLVM line (its span in the `.ll`) and the Rust line from debug info |
 | `error` | Why a function does not lift |
@@ -41,6 +42,24 @@ read-only `&[T]` parameters (`Slice`, #471).
 
 ## The subset
 
+- **Low-word `i64` values (#488, `src/low64.rs`).** When the reading
+  refuses a function with no slice capacities, the parser reads it again
+  with `i64`, and takes that reading only when each 64-bit value is defined
+  by `zext iK to i64` (`K <= 32`) or `shl i64`, is read only by a 64-bit
+  `shl` or a `trunc` to `iK` (`K <= 32`), and the function has no 64-bit
+  parameter, return word or phi, no loop and no array. The low 32 bits of
+  each of these results depend only on the low 32 bits of its operands, so
+  the word holds the value's low word: a 64-bit constant is its low word,
+  `zext` and `trunc` are the existing rules, and `shl` is the table's
+  64-bit shift steps `t ^= (a * m) * (n < 32)` (`rules::shift_steps`: the
+  low word of a shift by 32 to 63 is 0, not poison). Else the first refusal
+  stands, with the form's reason after it when the second reading read the
+  function. The real program is `quant::rounding_divide_by_pot` (2 copies,
+  the workloads crate and the kernels fixture): it runs equal to the
+  workload's function on the R-MIR interpreter, the emulator and
+  core.bend, forward and backward, at every exponent of its precondition
+  (`tests/low64.rs`). No other of the 900 real functions changes its
+  reading or its refusal.
 - Types `i1`, `i8`, `i16`, `i32`. A value of width `w` is held in a 32-bit
   word, zero-extended; each operator that can carry past bit `w - 1` is
   masked (`ops` gives every rule). The inputs must be zero-extended too:

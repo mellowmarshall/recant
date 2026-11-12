@@ -179,7 +179,7 @@ impl St<'_> {
         let lemmas = match m.template {
             Template::Load(_) => crate::lift_load::lemmas(self.f, i),
             _ if i.width == 64 || m.args.iter().any(|(_, w)| *w == 64) => {
-                lift_rules::lemmas_64(i, &m, &self.bounds)
+                crate::lift_rules64::lemmas_64(i, &m, &self.bounds)
             }
             _ => lift_rules::lemmas(i, &m),
         };

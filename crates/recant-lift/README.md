@@ -101,7 +101,12 @@ read-only `&[T]` parameters (`Slice`, #471).
   i8]`). The lifter bounds `%x` on its form (below `2^K`, at most `C`
   for `and %y, C`, at most `(2^K - 1) >> C` for `lshr %y, C`) and needs
   the bound below the words left from the element `k` the pointer steps
-  from; the load is `Op::Load`, emitted `v ^= m[base + k + x]` (MXOR).
+  from; the load is `Op::Load`, emitted `v ^= m[a]` (MXOR) where with
+  `len` the remaining words from `k` on a fixed-size region,
+  `store::bounded_address` (#490) forms `base + k` (`len == 1`),
+  `(base + k) + (x & (len - 1))` (`len > 1` a power of two, leaving the
+  address visibly below `msize` for the backend), or `(base + k) + x`
+  (any other `len`, and every slice load).
   The certificates prove the bound again on the checker's reading.
 - **Stores at a run-time index (#387, `store`):** `store iN %v` through
   such a pointer into an array parameter, with the same bound and step

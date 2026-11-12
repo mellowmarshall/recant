@@ -381,3 +381,87 @@ fn the_structural_check_refuses_a_flag_instance_out_of_place() {
         .unwrap_or_default();
     assert!(e.contains("are not the statement's"), "{e}");
 }
+
+/// #490: computed addresses whose unsigned range reaches or exceeds `msize`
+/// when their bounds guard is omitted.
+/// 1. `32 + (a & 15)` has range `[32, 47]`: unguarded at `msize` 48, guarded
+///    at `msize` 47; putting `msize` 48's unguarded code under `msize` 47's
+///    layout is refused by `backend_struct` and refuted forward and backward.
+/// 2. `(1 + (a & 3)) & (1 + (b & 7))` has operands in `[1, 4]` and `[1, 8]`,
+///    whose four interval corners (`1&1=1`, `1&8=0`, `4&1=0`, `4&8=0`) are all
+///    below `msize` 2, while interior `a = 2, b = 2` gives `3 & 3 = 3 >= 2`:
+///    putting `msize` 5's unguarded code under `msize` 2's layout is refused
+///    by `backend_struct` and refuted forward and backward.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn an_unguarded_computed_address_at_msize_one_too_small_is_refused_and_refuted() {
+    use recant_smt::sim_backend::{backend_backward, backend_backward_words};
+    for (src, safe_msize, small_msize, what) in [
+        (
+            "a x\nprocedure main\n  x ^= m[32 + (a & 15)]",
+            48,
+            47,
+            "32 + (a & 15) at msize 47",
+        ),
+        (
+            "a b x\nprocedure main\n  x ^= m[(1 + (a & 3)) & (1 + (b & 7))]",
+            5,
+            2,
+            "non-monotonic bitwise and at msize 2",
+        ),
+        (
+            "a b x\nprocedure main\n  x ^= m[5 - ((1 + (a & 1)) & (1 + (b & 1)))]",
+            6,
+            5,
+            "and lower bound in sub at msize 5",
+        ),
+        (
+            "a b x\nprocedure main\n  x ^= m[(3000000005 - (((a & 1) + 1500000000) << 1)) + (3000000005 - (((b & 1) + 1500000000) << 1))]",
+            11,
+            10,
+            "sum constant wrap +2^32 at msize 10",
+        ),
+        (
+            "a b x\nprocedure main\n  x ^= m[((((a & 1) + 1500000000) << 1) - 2999999995) + ((((b & 1) + 1500000000) << 1) - 2999999995)]",
+            15,
+            14,
+            "sum constant wrap -2*2^32 at msize 14",
+        ),
+    ] {
+        let m = parsed(src);
+        let c = wf::check(&m).expect("checked");
+        let p_safe = compile_mem(&c, safe_msize).expect("safe msize compiles");
+        let p_small = compile_mem(&c, small_msize).expect("small msize compiles");
+        assert!(
+            p_safe.stubs().is_empty(),
+            "{what}: unguarded at {safe_msize}"
+        );
+        assert!(
+            !p_small.stubs().is_empty(),
+            "{what}: guarded at {small_msize}"
+        );
+        for (tag, p) in [("safe", &p_safe), ("small", &p_small)] {
+            for cert in [
+                backend(&c, p, what),
+                backend_back(&c, p, what),
+                backend_backward(&c, p, what),
+            ] {
+                assert_eq!(
+                    outcome(&cert.expect("built")),
+                    Outcome::Proved,
+                    "{what} ({tag})"
+                );
+            }
+        }
+        let stripped = Compiled {
+            layout: p_small.layout,
+            ..p_safe
+        };
+        let err = recant_smt::backend_struct::check(&c, &stripped)
+            .err()
+            .unwrap_or_default();
+        assert!(err.contains("not proven below msize"), "{what}: {err}");
+        refuted(&backend_words(&c, &stripped, what).expect("words built"));
+        refuted(&backend_backward_words(&c, &stripped, what).expect("backward words built"));
+    }
+}

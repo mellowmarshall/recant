@@ -44,7 +44,7 @@ pub enum Meaning {
     /// `msize` (crate README, The data memory). Its lemma (recant-smt
     /// `backend_consts`) is a local claim, true of one `EXCH` at any
     /// frame address; the structural check takes a program-memory exchange
-    /// only at a literal address below `msize`, which rests on its own
+    /// only at an address proven below `msize`, which rests on its own
     /// lemma over the program's memory (recant-smt `backend_rules_mem`).
     Exch,
     /// `d ^= [a]`: the program's `d ^= m[a]` with `a` proven below `msize`.

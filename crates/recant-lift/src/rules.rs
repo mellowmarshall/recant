@@ -218,13 +218,10 @@ pub fn of(inst: &Inst) -> Option<&'static Rule> {
     rule(name(&inst.op))
 }
 
-/// The statement of rule `load`: `v ^= m[base + x]` (MXOR), the address
-/// `x` alone at base 0.
-pub fn load(v: &str, base: u32, x: Expr) -> Stmt {
-    let e = match base {
-        0 => x,
-        b => ops::bin(BinOp::Add, ops::lit(b), x),
-    };
+/// The statement of rule `load`: `v ^= m[e]` (MXOR) at [`crate::store::bounded_address`]
+/// for `(base, len)` (`len == 0` when unmasked, as for a slice).
+pub fn load(v: &str, (base, len): (u32, u32), x: Expr) -> Stmt {
+    let e = crate::store::bounded_address(base, len, x);
     stmt(StmtKind::Mem {
         op: recant_syntax::ast::MemOp::Xor,
         x: recant_syntax::ast::Name {

@@ -16,7 +16,7 @@ use crate::rmir_word::Known;
 use crate::sim_lift_mem::{Data, shadow_words};
 use crate::smtlib::{Script, extract, lit, zext};
 use recant_lift::Contract;
-use recant_mir::ir::{Expr, Instr, Link, MemOp, Value};
+use recant_mir::ir::{Instr, Link, MemOp, Value};
 use recant_mir::wf::Checked;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -80,8 +80,15 @@ impl Plan {
         let halves = lift_split::split(main, io.outputs).ok()?;
         let copies_start = halves.undone.blocks[0].body.len();
         let copies_end = halves.compute.blocks[0].body.len();
-        let fwd = brackets(&b.body, 0, copies_start, stores.len(), false)?;
-        let bwd = brackets(&b.body, copies_end, b.body.len(), stores.len(), true)?;
+        let fill_len = shadow_words(mem).len();
+        let fwd = brackets(&b.body, 0, copies_start, (stores.len(), fill_len), false)?;
+        let bwd = brackets(
+            &b.body,
+            copies_end,
+            b.body.len(),
+            (stores.len(), fill_len),
+            true,
+        )?;
         Some(Plan {
             stores,
             tainted,
@@ -155,24 +162,27 @@ fn brackets(
     body: &[Instr],
     from: usize,
     to: usize,
-    k_len: usize,
+    (k_len, fill_len): (usize, usize),
     uncompute: bool,
 ) -> Option<Vec<Bracket>> {
-    let exchs: Vec<usize> = (from..to)
+    let all: Vec<usize> = (from..to)
         .filter(|&i| {
             matches!(
                 &body[i],
                 Instr::Mem {
                     op: MemOp::Exch,
-                    addr,
                     ..
-                } if !matches!(addr, Expr::Lit(_))
+                }
             )
         })
         .collect();
-    if exchs.len() != 2 * k_len {
+    if all.len() != fill_len + 2 * k_len {
         return None;
     }
+    let exchs = match uncompute {
+        false => &all[fill_len..],
+        true => &all[..2 * k_len],
+    };
     let mut out = Vec::with_capacity(k_len);
     for k in 0..k_len {
         let (lo, hi) = (exchs[2 * k], exchs[2 * k + 1]);

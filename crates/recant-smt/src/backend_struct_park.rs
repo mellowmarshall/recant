@@ -86,7 +86,7 @@ impl Check<'_> {
             }
             let reg = |k: usize| i.regs.get(k).map_or(0, |x| x.bits());
             let data = matches!(r.meaning, Meaning::Exch)
-                && matches!(st.regs[reg(1) as usize], T::Const(a) if a < msize);
+                && crate::backend_terms::term_max(&st.regs[reg(1) as usize]) < msize;
             if r.meaning.is_memory() || data {
                 let at = |n: &str| ls_named(r, n);
                 let guard = match r.meaning {

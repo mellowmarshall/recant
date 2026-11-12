@@ -1,6 +1,7 @@
-//! A certificate by its claim's parts (#456, `cert_split::Parts`): the
-//! backward form (`backend-sim backward`) of `count_lengths` is undecided
-//! as one query (#449), and every part of its claim proves alone.
+//! A certificate by its claim's parts (#456, `cert_split::Parts`): introduced
+//! when the backward form (`backend-sim backward`) of `count_lengths` was
+//! undecided as one query (#449); since #490 it proves both directly as one
+//! query (`backend_kernel`) and by every part of its claim here.
 //!
 //! - **The parts are the claim** (Tier 1, no solver): for the backward
 //!   form of each of the 13 memory programs and of the kernel, the
@@ -170,12 +171,12 @@ fn the_parts_of_each_backward_form_are_its_claim() {
     assert_eq!(parts_are_the_claim(&kernel), 841);
     let parts = Parts::of(&kernel).expect("splits");
     let distinct: std::collections::BTreeSet<&String> = parts.claims().iter().collect();
-    assert_eq!(distinct.len(), 707);
+    assert_eq!(distinct.len(), 706);
 }
 
-/// The kernel's backward form proves by its parts (#456), with every lemma
-/// proved. As one query it is undecided at the attempt limit
-/// (`opt_in_the_kernel_backward_form_is_undecided`).
+/// The kernel's backward form proves by its parts (#456; since #490 it
+/// also proves as one query in `backend_kernel::the_kernel_simulation_certificates_prove`),
+/// with every lemma proved.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn the_kernel_backward_form_proves_by_its_parts() {
@@ -314,14 +315,26 @@ fn by_parts_at(cert: &Certificate, rlimit: u64, what: &str) -> Outcome {
     v.outcome
 }
 
-/// A part that is undecided leaves the claim undecided (#456 review): the
-/// kernel's backward form at rlimit 150,000. Its lemmas and premises need
-/// under 70,000, so they are decided, while its hardest parts need up to
-/// 309,265 (#482). About 3 s, no entry kept.
+/// A part that is undecided leaves the claim undecided (#456 review,
+/// #490): the words form of `a ^= (b + c) * d` against the code of
+/// `a ^= b * d + c * d` (no lemmas) at rlimit 40, where its premises need
+/// 1 and its first part needs 89. Light: no entry kept.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn an_undecided_part_leaves_the_claim_undecided() {
-    let o = by_parts_at(&kernel_backward(), 150_000, "part");
+    let lowered = |s| {
+        let prog = recant_syntax::parse(s).expect("parses");
+        recant_mir::lower::lower(&prog).expect("lowers")
+    };
+    let m1 = lowered("a b c d\nprocedure main\n  a ^= (b + c) * d");
+    let m2 = lowered("a b c d\nprocedure main\n  a ^= b * d + c * d");
+    let c = wf::check(&m1).expect("checked");
+    let p = compile(&wf::check(&m2).expect("checked")).expect("compiles");
+    let cert = backend_backward_words(&c, &p, "distributed mac").expect("built");
+    assert!(cert.lemmas.is_empty());
+    let (v, _) = prove_by_parts(&z3(), &cert).expect("decided");
+    assert_eq!(v.outcome, Outcome::Proved);
+    let o = by_parts_at(&cert, 40, "part");
     assert!(
         matches!(&o, Outcome::Unknown(why) if why.starts_with("part ")),
         "{o:?}"

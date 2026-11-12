@@ -28,8 +28,8 @@
 //! flags of `machine::flag`, and `burn` making the word 0.
 //!
 //! The unguarded `mxor` and `exch` take an address below `msize` as their
-//! premise: the structural check takes them only at a literal address
-//! below `msize` ([`crate::backend_struct`]).
+//! premise: the structural check takes them only at an address term proven
+//! below `msize` ([`crate::backend_struct`], [`crate::backend_terms::term_max`]).
 
 use crate::backend_rules::{BASE, words_of};
 use crate::cert::{Certificate, Claim, two_checks};

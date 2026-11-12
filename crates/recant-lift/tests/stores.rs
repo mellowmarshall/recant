@@ -246,3 +246,45 @@ fn near_misses_of_the_store_rules_are_refused() {
         "a store at a run-time index in a loop",
     );
 }
+
+/// #490: `bounded_address` folds `len == 1` to `base`, masks power-of-two
+/// `len > 1` with `len - 1`, and leaves non-power-of-two lengths unmasked so
+/// the backend keeps their bounds guards.
+#[test]
+fn bounded_address_masks_only_powers_of_two_and_elides_backend_guards() {
+    use recant_lift::ops::{bin, lit, var};
+    use recant_lift::store::bounded_address;
+    use recant_syntax::ast::BinOp;
+
+    assert_eq!(bounded_address(32, 1, var("x")), lit(32));
+    assert_eq!(
+        bounded_address(0, 8, var("x")),
+        bin(BinOp::And, var("x"), lit(7))
+    );
+    assert_eq!(
+        bounded_address(32, 16, var("x")),
+        bin(BinOp::Add, lit(32), bin(BinOp::And, var("x"), lit(15)))
+    );
+    assert_eq!(
+        bounded_address(8, 9, var("x")),
+        bin(BinOp::Add, lit(8), var("x"))
+    );
+    assert_eq!(bounded_address(0, 0, lit(3)), lit(3));
+
+    let guarded = |ir: &str| -> usize {
+        let l = lifted(ir);
+        let w = l.memory.as_ref().expect("wrapped");
+        let c = recant_mir::wf::check(&w.module).expect("wf");
+        let b = recant_backend::compile_mem(&c, w.msize()).expect("compile");
+        b.steps
+            .iter()
+            .flat_map(|s| &s.insts)
+            .filter(|i| i.rule.ends_with("-guarded"))
+            .count()
+    };
+    assert_eq!(guarded(&put_ir(7)), 0, "8-word store shadow");
+    assert_eq!(guarded(&update_ir()), 0, "8-word load + store");
+    assert_eq!(guarded(&rmw_ir(16, Some(1), false)), 0, "8-word rmw");
+    let non_pow2 = update_ir().replace("dereferenceable(32)", "dereferenceable(36)");
+    assert!(guarded(&non_pow2) >= 4, "9-word region keeps guards");
+}

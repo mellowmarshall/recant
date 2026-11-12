@@ -120,7 +120,7 @@ impl Check<'_> {
             }
             let reg = |j: usize| i.regs.get(j).map_or(0, |x| x.bits());
             let data = matches!(r.meaning, Meaning::Exch)
-                && matches!(st.regs[reg(1) as usize], T::Const(a) if a < msize);
+                && crate::backend_terms::term_max(&st.regs[reg(1) as usize]) < msize;
             if r.meaning.is_memory() || data {
                 if !same(end, &temps) {
                     return Ok(None);

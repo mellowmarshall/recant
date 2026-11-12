@@ -57,7 +57,7 @@ pub fn lemmas(f: &Func, i: &Ins) -> Result<Vec<Certificate>, String> {
     };
     let val = match written {
         true => crate::lift_store::load_lemma(f, i)?,
-        false => value(i)?,
+        false => value(i, is_slice)?,
     };
     let bnd = match is_slice {
         true => slice_bound(f)?,
@@ -89,14 +89,14 @@ fn parts(i: &Ins) -> Result<(u32, u32, &Arg, u32), String> {
 }
 
 /// The value lemma (the module documentation).
-fn value(i: &Ins) -> Result<Certificate, String> {
-    let (base, _, idx, from) = parts(i)?;
+fn value(i: &Ins, is_slice: bool) -> Result<Certificate, String> {
+    let (base, len, idx, from) = parts(i)?;
     let mut s = Script::new();
     s.comment(&format!(
         "recant-smt lift-rule lemma: load at base {base}\nclaim: the R-MIR word of m[base + x0] in the data memory is the LLVM reading's load, unless its index is poison"
     ));
     s.declare(crate::llvm_mem::DATA, Sort::Mem);
-    let (x, env) = match idx {
+    let (x, iv, env) = match idx {
         Arg::Local(_) => {
             let b = s.declare("b0", Sort::Bv(from));
             let p = s.declare("p0", Sort::Bool);
@@ -108,19 +108,25 @@ fn value(i: &Ins) -> Result<Certificate, String> {
             };
             let held = app("=>", &[&not(&p), &same]);
             s.assert_named("operand_0", &and(&[held, below(&x, from)]));
-            (
-                x,
-                HashMap::from([("a0".to_string(), llvm_bv::value(&b, &p, from))]),
-            )
+            let iv = llvm_bv::value(&b, &p, from);
+            (x, iv.clone(), HashMap::from([("a0".to_string(), iv)]))
         }
-        Arg::Int(v) => (lit(32, *v), HashMap::new()),
+        Arg::Int(v) => (
+            lit(32, *v),
+            llvm_bv::value(&lit(from, *v), "false", from),
+            HashMap::new(),
+        ),
         Arg::Poison | Arg::Undef => return Err("a load at a poison or undef index".into()),
     };
+    if !is_slice {
+        s.assert_named("bound", &crate::lift_store::bounded(&iv, from, len));
+    }
     let mut renamed = i.clone();
     rename_operands(&mut renamed.kind);
     renamed.name = Some("r".into());
     let v = llvm_bv::inst(&mut s, &env, &renamed)?;
-    let addr = app("bvadd", &[&lit(32, u64::from(base)), &x]);
+    let eff_len = if is_slice { 0 } else { len };
+    let addr = crate::lift_store::smt_bounded_address(base, eff_len, &x);
     let got = app("select", &[crate::llvm_mem::DATA, &addr]);
     if i.width < 32 {
         // the layout: a narrow array's element zero-extended in its word

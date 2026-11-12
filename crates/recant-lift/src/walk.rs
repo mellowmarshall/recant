@@ -197,7 +197,8 @@ impl<'f> Walk<'f> {
             .memory
             .as_ref()
             .ok_or_else(|| Error::Internal(format!("the store `{name}` of no array")))?;
-        let at = crate::store::address(m.reached(a) + k, self.read(x, None)?.e);
+        let len = m.arrays[a].len() - k;
+        let at = crate::store::bounded_address(m.reached(a) + k, len, self.read(x, None)?.e);
         let h = self.var_for(name, Role::History);
         // `h` then holds the overwritten word, no LLVM value
         self.path.lost(&h);
@@ -360,9 +361,11 @@ impl<'f> Walk<'f> {
                         let m = self.f.memory.as_ref().ok_or_else(|| {
                             Error::Internal(format!("the load `%{}` of no array", inst.name))
                         })?;
+                        let is_slice = self.f.slices.iter().any(|s| s.ptr == m.arrays[*a].param);
+                        let len = if is_slice { 0 } else { m.arrays[*a].len() - k };
                         out.push(crate::rules::load(
                             &v,
-                            m.reached(*a) + k,
+                            (m.reached(*a) + k, len),
                             self.read(x, None)?.e,
                         ));
                     }

@@ -9,7 +9,7 @@
 //!   term: the word at the address) in `d` (`d ^ M` for an exclusive or).
 //!   Its address register must hold the statement's address, by
 //!   position; an exchange must write the variable's own word. An
-//!   unguarded access needs a literal address below `msize`; a guarded one
+//!   unguarded access needs an address term proven below `msize`; a guarded one
 //!   the guard's `k` equal to `msize`.
 //! - **A flag instance** must be on the variable's word; a park or wake on
 //!   its home register (a flag belongs to a register, and the relation
@@ -66,7 +66,7 @@ impl Check<'_> {
         };
         let touch = match r.meaning {
             Meaning::Mxor | Meaning::Exch => {
-                if !matches!(st.regs[n[1]], T::Const(a) if a < msize) {
+                if crate::backend_terms::term_max(&st.regs[n[1]]) >= msize {
                     return Err(format!("{}: an address not proven below msize", i.rule));
                 }
                 let op = match r.meaning {

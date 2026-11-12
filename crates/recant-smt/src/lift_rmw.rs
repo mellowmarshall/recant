@@ -32,7 +32,7 @@
 //! every word after it.
 
 use crate::cert::{Certificate, Claim, two_checks};
-use crate::lift_store::{address, bounded, operand, relation, shadow, within};
+use crate::lift_store::{bounded, operand, relation, shadow, smt_bounded_address, within};
 use crate::lift_struct_path::{Path, St};
 use crate::llvm_bv::{self, V};
 use crate::llvm_ir::{Arg, Func, Ins, Kind, Term};
@@ -160,7 +160,7 @@ impl St<'_> {
                 ));
             }
         }
-        let Kind::Store { base, idx, .. } = &r.store.kind else {
+        let Kind::Store { base, len, idx, .. } = &r.store.kind else {
             return Err("not a run-time store".into());
         };
         let (x, c) = (self.read(p, idx)?, self.read(p, r.c)?);
@@ -173,7 +173,8 @@ impl St<'_> {
                 "a read-modify-write's carrier `{h}` is not a fresh ancilla"
             ));
         }
-        let want = recant_lift::rules::rmw(r.store.width, &h, address(*base, x.clone()), &c);
+        let addr = recant_lift::store::bounded_address(*base, *len, x.clone());
+        let want = recant_lift::rules::rmw(r.store.width, &h, addr, &c);
         let got = stmts.get(*at..*at + want.len());
         if got != Some(&want[..]) || ops::reads(&x, &h) || ops::reads(&c, &h) {
             return Err(format!(
@@ -275,7 +276,7 @@ pub fn lemma(f: &Func, (b, k): (usize, usize), steps: Steps) -> Result<Certifica
         }
         c => (llvm_bv::operand(&HashMap::new(), c, w)?, constant(c)),
     };
-    let addr = app("bvadd", &[&lit(32, u64::from(*base)), &x0]);
+    let addr = smt_bounded_address(*base, *len, &x0);
     let inside = within(&a, (s0, n));
     // the relation at `a` is the one at the store's word where they meet
     // (`one_word`); elsewhere the claim at `a` reads no other word
@@ -300,7 +301,8 @@ pub fn lemma(f: &Func, (b, k): (usize, usize), steps: Steps) -> Result<Certifica
     let raddr = crate::llvm_store::address(*base, &iv, *from);
     let q2 = ite(&eq(&a, &raddr), &y.poison, "q");
     // R-MIR: the template's own statements on placeholders
-    let x = address(*base, ops::var(&crate::lift_rules::operand(0)));
+    let x =
+        recant_lift::store::bounded_address(*base, *len, ops::var(&crate::lift_rules::operand(0)));
     let (lm2, h2) = run(&mut s, &steps(w, "h", x, &ce), &words)?;
     let kept = and(&[
         eq(&h2, &lit(32, 0)),

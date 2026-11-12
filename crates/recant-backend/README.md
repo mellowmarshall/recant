@@ -281,7 +281,7 @@ them. `msize` plus the frame is at most `regs::MAX_BASE` (32767, the
 
 | Statement | Code (rule) |
 |---|---|
-| `x <=> m[e]`, `x ^= m[e]`, `e` a literal below `msize` | `EXCH x, [ra]`, `MXOR x, [ra]` (`exch`, `mxor`), `ra` the literal built in a zero temporary |
+| `x <=> m[e]`, `x ^= m[e]`, `e` proven below `msize` (`flow::mem::proven`) | `EXCH x, [ra]`, `MXOR x, [ra]` (`exch`, `mxor`), `ra` computed in a zero temporary and uncomputed after |
 | `x <=> m[e]`, `x ^= m[e]`, any other `e` | the guarded access (`exch-guarded`, `mxor-guarded`), `ra` the register of `e` when `e` is a variable, else a temporary computed before and uncomputed after |
 | `park x`, `parkz x`, `wake x`, `wakez x` | `PARK x`, `PARKZ x`, `WAKE x`, `WAKEZ x` |
 | `burn x` | `BURN x; BURN w`, `w` a zero temporary (Burn below) |
@@ -587,6 +587,7 @@ The owner did not decide these. The choices below can be reversed.
    procedure longer than about 32 K instructions is `Error::TooFar`.
 10. **The bounds guard's cost.** Each guarded access builds `msize` in a
     temporary and has two trap stubs (15 instructions with the access);
-    only a literal address below `msize` is proven. A register that holds
-    `msize` for the whole program, one shared stub per procedure, or a
-    range analysis would each cost less; none is proved yet.
+    an address whose unsigned range (`flow::mem::expr_range`) lies below
+    `msize` omits the guard (#490). A register that holds `msize` for the
+    whole program or one shared stub per procedure on remaining guarded
+    accesses is not used (#462).

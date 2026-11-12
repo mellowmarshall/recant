@@ -2117,7 +2117,7 @@ cover the memory and flag statements.
   flag statement's step: exactly one access or flag instance, on the
   variable's word (a park or wake on its home register), an access's
   address register holding the statement's address by position, an
-  unguarded access only at a literal address below `msize` and a guarded
+  unguarded access only at an address term proven below `msize` and a guarded
   one only against `msize`; no other step has a memory or flag instance.
 - **The memory rules' lemmas** (`backend_rules_mem`), one per canonical
   instance and `msize`, forward from the code's start and backward from
@@ -3423,10 +3423,11 @@ A proved check's verdict keeps no query text (`prove_by_parts_in`): each
 kept the whole ~466 KB part query, about 437 MB for the kernel's 938, and
 the test process peaked at 0.50 GB (1.13 GB with its Z3s).
 
-The merged query stays undecided (`opt_in_the_kernel_backward_form_is_undecided`).
-The kernel's words form, without the backward stub of its first guarded
-access, is not a near miss here. Its parts are not refuted: 858 are
-`unsat`, and 16 (the arrival's words) are undecided at 100M.
+In #456 the merged query stayed undecided; since #490 (bounds guards
+omitted on masked shadow addresses and `Mode::Inverse` memory operations
+kept unfolded in `sim_effect` to match `inv(P)`), the merged query proves
+directly in `backend_kernel::the_kernel_simulation_certificates_prove` as
+well as by its parts here.
 
 **Left:** nothing of #456 or #315. The work outside #315 is on #462 (the
 optimizer with park flags, a cheaper bounds guard, an `uncall` of a
@@ -3518,3 +3519,33 @@ Also retains `zext64` in `llvm_slice_ptr::State` (paired with
 `recant_lift::slice_ptr::State`) so `zext ... to i64` into a derived slice
 pointer is refused regardless of textual block order, and checks width
 wrapping in `recant_lift::bound::Outside::min` on `Add`.
+
+
+## Backend unsigned range bounds and power-of-two region masking (#490)
+
+Slice of #51 and #462 (follow-up of #459 and #488). `backend_terms::term_range`
+and `term_max` mirror `recant_backend::flow::mem::expr_range` on SMT-LIB
+bit-vector terms (`bvadd`, `bvsub`, `bvmul` with `64`-bit overflow check,
+`bvshl`, `bvlshr`, `bvand` via `bit_mask`, `bvor`, `bvxor`, and `0..=1`
+boolean encodings), so `backend_struct`, `backend_struct_mem`,
+`backend_struct_park` and `backend_struct_back` certify unguarded `exch` /
+`mxor` instances whenever `term_max(addr) < msize` while still requiring a
+guarded instance against `msize` otherwise.
+
+On fixed-size non-slice arrays, constant tables and store shadows (with
+`base` the region base plus static word offset `k` and `len` the remaining
+words from `k`), `recant_lift::store::bounded_address` and
+`lift_store::smt_bounded_address` emit `base` (`len == 1`) or
+`base + (off & (len - 1))` (`len > 1` a power of two; equivalent for every
+in-bounds `off < len`, and structurally `< base + len <= msize` after R-MIR
+flattens `x` into an ancilla variable). `lift_load`, `lift_store`, `lift_rmw`
+and `lift_store_plan` certify the masked load, store and read-modify-write
+forms, with `bounded` safe at bit-widths `from > 32`. In `sim_effect`,
+`Mode::Inverse` (`place.stops`) keeps backward `MemOp::Xor` and `MemOp::Exch`
+terms unfolded (`undo = dir == Dir::Backward && !place.stops`) to match
+`rmir_state`'s unfolded `inv(P)` encoding while `backend-back-sim`
+(`!place.stops`) keeps folding against forward R-MIR; all three kernel
+backend simulation certificates (`backend`, `backend_back`, and merged
+`backend_backward`) now prove directly in `< 0.8 s`, and `backend_split`'s
+max part rlimit on `huffman::count_lengths` drops from `309,265` to `15,278`
+(`16,616` on premises).

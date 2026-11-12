@@ -14,7 +14,7 @@ use recant_mir::ir::{BinOp, Expr, ShiftOp, UpdateOp, Value};
 use recant_mir::wf;
 use recant_smt::backend_rules::words as inst_words;
 use recant_smt::backend_struct::check_steps;
-use recant_smt::backend_terms::{T, bin, expr, op_code, shift, update};
+use recant_smt::backend_terms::{T, bin, expr, op_code, shift, term_range, update};
 
 /// The word of `t`, atom i read as `x[i]`, by R-MIR's own evaluation.
 fn value(t: &T, x: &[u32]) -> u32 {
@@ -116,6 +116,11 @@ fn normal_forms_have_r_mir_words() {
                 x[1] = x[0]; // equal words: `==` true, `<` false
             }
             let want = eval(&e, &|v| Some(x[v.0 as usize])).expect("evaluates");
+            let (lo, hi) = term_range(&t);
+            assert!(
+                (lo..=hi).contains(&want),
+                "{e:?} at {x:x?}: {want} not in {lo}..={hi} ({t:?})"
+            );
             assert_eq!(value(&t, &x), want, "{e:?} at {x:x?}: {t:?}");
             assert_eq!(
                 value(&u, &x),
@@ -278,4 +283,50 @@ fn an_exch_past_the_frame_is_refused() {
     }
     assert!(seen > 0, "a program with temporary slots");
     println!("refused: {seen} programs with their last slot past the frame");
+}
+
+/// Multi-wrap constant folding in `T::Sum` (`+2^32` and `-2 * 2^32`) and the
+/// `0` lower bound of `T::Bin(And)` under subtraction agree between
+/// `recant-backend` and `backend_struct::check` (#490 review).
+#[test]
+fn term_range_bounds_folded_sums_and_non_monotonic_and() {
+    for (expr_src, safe_msize, small_msize) in [
+        ("5 - ((1 + (a & 1)) & (1 + (b & 1)))", 6, 5),
+        (
+            "(3000000005 - (((a & 1) + 1500000000) << 1)) + (3000000005 - (((b & 1) + 1500000000) << 1))",
+            11,
+            10,
+        ),
+        (
+            "((((a & 1) + 1500000000) << 1) - 2999999995) + ((((b & 1) + 1500000000) << 1) - 2999999995)",
+            15,
+            14,
+        ),
+    ] {
+        let src = format!("a b x\nprocedure main\n  x ^= m[{expr_src}]");
+        let m = crate::backend_memory_sim_near::parsed(&src);
+        let c = wf::check(&m).expect("checked");
+        let p_safe = recant_backend::compile_mem(&c, safe_msize).expect("safe");
+        let p_small = recant_backend::compile_mem(&c, small_msize).expect("small");
+        assert!(
+            p_safe.stubs().is_empty(),
+            "{expr_src} unguarded at {safe_msize}"
+        );
+        assert!(
+            !p_small.stubs().is_empty(),
+            "{expr_src} guarded at {small_msize}"
+        );
+        recant_smt::backend_struct::check(&c, &p_safe).expect("safe passes backend_struct");
+        let stripped = Compiled {
+            layout: p_small.layout,
+            ..p_safe
+        };
+        let err = recant_smt::backend_struct::check(&c, &stripped)
+            .err()
+            .unwrap_or_default();
+        assert!(
+            err.contains("not proven below msize"),
+            "{expr_src} at {small_msize}: {err}"
+        );
+    }
 }

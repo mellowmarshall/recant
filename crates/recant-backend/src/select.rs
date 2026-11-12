@@ -28,7 +28,7 @@
 //! | `x rotl= k`, `x rotr= k` | `rotl`, `rotr` by k mod 32 (nothing for k mod 32 = 0) |
 //! | `x rotl= e`, `x rotr= e` | `rotlv`, `rotrv` (temporaries m and c) |
 //!
-//! | `x <=> m[e]`, `x ^= m[e]` | `exch`, `mxor` when `e` is a literal below `msize`; else `exch-guarded`, `mxor-guarded` (the bounds guard, temporaries t and m) |
+//! | `x <=> m[e]`, `x ^= m[e]` | `exch`, `mxor` when `e` is proven below `msize` (`flow::mem::proven`); else `exch-guarded`, `mxor-guarded` (the bounds guard, temporaries t and m) |
 //! | `park x`, `parkz x`, `wake x`, `wakez x` | `park`, `parkz`, `wake`, `wakez` |
 //! | `burn x` | `burn` (`BURN x; BURN w`, w a zero temporary) |
 //!

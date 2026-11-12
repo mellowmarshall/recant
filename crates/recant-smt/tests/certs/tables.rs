@@ -189,7 +189,7 @@ fn refuted(c: &Certificate, what: &str) {
 }
 
 /// Each literal `from` in `e` replaced by `to`.
-fn relit(e: &mut Expr, from: u32, to: u32) {
+pub(crate) fn relit(e: &mut Expr, from: u32, to: u32) {
     match &mut e.kind {
         ExprKind::Lit(v) if *v == from => *v = to,
         ExprKind::Bin(_, a, b) => {
@@ -300,7 +300,21 @@ fn remem(l: &Lifted, change: impl Fn(&mut MemOp, &mut String)) -> Lifted {
 fn near_misses_of_the_scalar_certificates_are_refuted() {
     let (_, m7) = both_in(&two_ir(7), "f");
     let g8 = llvm_ir::read(&two_ir(8), "f").expect("the checker reads it");
-    let into = readdressed(&m7, true, |e| relit(e, 7, 8));
+    let mut into = m7.clone();
+    let edit_updates = |p: &mut recant_syntax::ast::Program| {
+        for proc in p.procs.iter_mut().filter(|p| p.name.text == "main") {
+            for s in &mut proc.body {
+                if let StmtKind::Update { e, .. } = &mut s.kind {
+                    relit(e, 7, 8);
+                }
+            }
+        }
+    };
+    edit_updates(&mut into.program);
+    into.module = recant_mir::lower::lower(&into.program).expect("lowers");
+    let w = into.memory.as_mut().expect("memory");
+    edit_updates(&mut w.program);
+    w.module = recant_mir::lower::lower(&w.program).expect("lowers");
     let found = lift_struct::check(&g8, &into).expect("the structure holds");
     let z3 = z3();
     for c in &found.lemmas {
@@ -506,5 +520,46 @@ fn the_narrow_premise_is_the_layout_bound() {
         matches!(v.outcome, Outcome::Proved),
         "lift-mem: {:?}",
         v.outcome
+    );
+}
+
+/// #490: mutating the power-of-two region index mask on `load` (`len = 8`,
+/// `& 7` -> `& 3` too narrow, `& 15` too wide). Both are refused by
+/// `lift_struct`; `& 3` is refuted by `lift` and `lift-sim` (at `i = 4`,
+/// `t[0]` is read for `t[4]`); `& 15` forces the backend to re-emit bounds
+/// guards (`msize = 8`), whereas the real `& 7` compiles with zero stubs.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn mutated_power_of_two_load_masks_are_refused_and_refuted() {
+    let (f, l) = both_in(&lookup_ir(7), "f");
+    let w = l.memory.as_ref().expect("wrapped");
+    let real =
+        recant_backend::compile_mem(&recant_mir::wf::check(&w.module).expect("wf"), w.msize())
+            .expect("compiles");
+    assert!(real.stubs().is_empty(), "real & 7 needs no bounds guard");
+
+    let narrow = readdressed(&l, false, |e| relit(e, 7, 3));
+    assert!(
+        lift_struct::check(&f, &narrow).is_err(),
+        "& 3 refused by lift_struct"
+    );
+    refuted(&lift(&f, &narrow, "load mask & 3"), "lift on & 3");
+    refuted(
+        &sim_lift::lift(&f, &narrow, "load mask & 3").expect("lift-sim"),
+        "lift-sim on & 3",
+    );
+
+    let wide = readdressed(&l, false, |e| relit(e, 7, 15));
+    assert!(
+        lift_struct::check(&f, &wide).is_err(),
+        "& 15 refused by lift_struct"
+    );
+    let ww = wide.memory.as_ref().expect("wrapped");
+    let b_wide =
+        recant_backend::compile_mem(&recant_mir::wf::check(&ww.module).expect("wf"), ww.msize())
+            .expect("compiles");
+    assert!(
+        !b_wide.stubs().is_empty(),
+        "& 15 exceeds msize 8 and forces guards"
     );
 }

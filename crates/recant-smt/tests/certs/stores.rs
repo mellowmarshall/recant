@@ -344,3 +344,64 @@ fn near_misses_of_run_time_stores_are_refuted() {
         "a read-modify-write's second exchange one word on",
     );
 }
+
+/// #490: mutating the power-of-two region index mask on `store` and `rmw`
+/// (`len = 8`, `8 + (x & 7)` at `msize = 16` -> `& 3` too narrow, `& 15`
+/// too wide). `lift_struct` refuses every mutated mask; `lift` and
+/// `lift-sim` refute `& 3` on both `store` and `rmw`; `& 15` reaches 23
+/// (`>= msize 16`) and forces backend trap stubs, whereas the real `& 7`
+/// compiles with zero stubs.
+#[test]
+#[ignore = "needs Z3: scripts/smt/setup.sh"]
+fn mutated_power_of_two_store_and_rmw_masks_are_refused_and_refuted() {
+    use crate::tables::relit;
+    use recant_smt::{lift_struct, sim_lift};
+    for (tag, ir) in [("store", put_ir(7)), ("rmw", rmw_ir(32, None, false))] {
+        let (f, l) = both_in(&ir, "f");
+        let w = l.memory.as_ref().expect("wrapped");
+        let real =
+            recant_backend::compile_mem(&recant_mir::wf::check(&w.module).expect("wf"), w.msize())
+                .expect("compiles");
+        assert!(
+            real.stubs().is_empty(),
+            "{tag}: real & 7 needs no bounds guard"
+        );
+
+        let re_mask = |to: u32| {
+            edited(&l, |body| {
+                for s in body.iter_mut().filter(|s| at_run_time(s, MemOp::Exch)) {
+                    if let StmtKind::Mem { e, .. } = &mut s.kind {
+                        relit(e, 7, to);
+                    }
+                }
+            })
+        };
+
+        let narrow = re_mask(3);
+        assert!(
+            lift_struct::check(&f, &narrow).is_err(),
+            "{tag}: & 3 refused by lift_struct"
+        );
+        refuted(&lift(&f, &narrow, tag), &format!("{tag}: lift on & 3"));
+        refuted(
+            &sim_lift::lift(&f, &narrow, tag).expect("lift-sim"),
+            &format!("{tag}: lift-sim on & 3"),
+        );
+
+        let wide = re_mask(15);
+        assert!(
+            lift_struct::check(&f, &wide).is_err(),
+            "{tag}: & 15 refused by lift_struct"
+        );
+        let ww = wide.memory.as_ref().expect("wrapped");
+        let b_wide = recant_backend::compile_mem(
+            &recant_mir::wf::check(&ww.module).expect("wf"),
+            ww.msize(),
+        )
+        .expect("compiles");
+        assert!(
+            !b_wide.stubs().is_empty(),
+            "{tag}: 8 + (x & 15) exceeds msize 16 and forces guards"
+        );
+    }
+}

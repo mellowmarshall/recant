@@ -47,6 +47,7 @@ it).
 | `llvm_mem`, `lift_mem` | The checker's reading of arrays passed by reference; the `lift-mem` certificate of the moves through the data memory (#360) |
 | `llvm_slice` | Read-only slice parameters (`&[T]`) at an external capacity: the 64-bit length precondition first, the bounded `i64` check, and the slice load bound lemma (#471) |
 | `llvm_low64`, `lift_rules64` | Low-word `i64` values (#488): the form on this crate's own reading (`zext` to `i64`, `shl i64`, `trunc` from `i64`; no loop, no array), each 64-bit value's fact (below a bound, or its low word), and the lift-rule lemma of an instruction with a 64-bit value |
+| `llvm_two64`, `llvm_two64_groups`, `lift_two64`, `lift_two64_mul` | Two-word `i64` values (#496): the form on this crate's own reading (each `i64` value as its low and high words, each 64-bit instruction as a group of 32-bit instructions), the lemma of each group against the 64-bit reading, and the proof plan of the 64-bit product |
 | `core_terms`, `core_terms_read`, `core_terms_wf` | The core.bend terms `recant_syntax::lower` writes: their forms, the reader of their text, their `wf` check |
 | `core_word` | The core terms' words in QF_BV, from core.bend |
 | `core_exec`, `core_seg` | core.bend's `exec` in QF_BV (fuel, budget and stops); a term cut at its `if`s and loops, one segment |
@@ -3595,3 +3596,111 @@ kernels fixture): `%notmask = shl nsw i64 -1, (zext %exponent)`, then
   `round_sat_q15`: an `i64` parameter, `ashr`, `smax`/`smin`;
   `saturating_rounding_doubling_high_mul`: a 64-bit product and `sdiv` by
   `2^31`; `wrap_angle`: 64-bit `sdiv`/`srem` by a constant).
+
+## Two-word `i64` values (#496)
+
+Slice of #51, the next forms of #488's ranking: `i64` values whose high
+word is read. The real programs: `fir::round_sat_q15` and
+`iir::round_sat_q14` (an `i64` parameter, `add`, `ashr` by a constant,
+`smax`, `smin`, `trunc` to `i16`), and
+`quant::saturating_rounding_doubling_high_mul` (the 64-bit product of two
+`sext` words, `icmp sgt`, `select`, `add`, `sdiv` by `2^31`; the kernels
+fixture's copy and `kernels::refused_wide`, which inlines it).
+
+- **The reading** (`llvm_ir::read_with`, `llvm_two64`). When the 32-bit
+  reading and the low-word reading refuse a function with no slice
+  capacities, it is read at 64 bits again (`llvm_ir::read_at`) and
+  `llvm_two64::expand` makes it a 32-bit function: each `i64` value `%v`
+  is the words `%v.lo` and `%v.hi`, an `i64 noundef` parameter is the two
+  parameters `%v.lo`, `%v.hi`, and each 64-bit instruction is its group of
+  32-bit instructions (`llvm_two64_groups`, stated apart from the lifter's
+  `two64_groups`; the words of a constant are its low and high 32 bits; no
+  flags). The groups: `add` (the carry of the low words), `ashr` by 1 to
+  31, `smax`/`smin` and `icmp sgt` (the high words signed, then the low
+  words unsigned), `sext i32` (high word `0 - (a >> 31)`), `select` of two
+  constants (a mask per word, `b ^ ((0 - zext c) & (a ^ b))`; the mask is
+  poison when an arm is, where LLVM's `select` is not, so an arm that is
+  a value is refused), `sdiv` by `2^k` (`k` from
+  1 to 31: the bias `2^k - 1` of a negative dividend, then the `ashr`
+  steps), `mul` (below), and `trunc` to `iK` (`K <= 32`: of the low word).
+  Refused, by name (`llvm_two64::REFUSED`): any other 64-bit instruction, a
+  `poison` or `undef` operand, a 64-bit phi, a 64-bit parameter other than
+  `i64 noundef %v`, an array, a value read but not defined (a 64-bit value
+  read outside its words), and a name defined twice (a group's name
+  taken). A 64-bit return word is refused too, but the 64-bit reading
+  refuses it first (`type i64`), so that check is not reached from IR. The
+  64-bit reading reads `sdiv i64` (`llvm_line`; no reading evaluates it,
+  `llvm_ops::bin` refuses it). A refusal of this reading adds nothing to the
+  function's refusal.
+- **The group lemmas** (`lift_two64::lemmas`, one per distinct query, in
+  the list of `lift-struct` and `lift`). Each states the 64-bit
+  instruction's operands as 64-bit bits with a poison flag, and their words
+  as bits 0 to 31 and 32 to 63, not poison, when the operand is not
+  poison; it claims, when the 64-bit instruction is not poison (its 64-bit
+  reading, `llvm_bv`; `sdiv` by `bvsdiv`, `lift_two64_mul::sdiv`), that
+  the group's words are its words (`trunc`, `icmp`: its value), not poison.
+  The "not poison" is part of the claim on purpose: a group that made
+  poison from words that are not (a shift by 32) would widen the lift
+  certificates' poison waiver. A near miss pins it: the `ashr` group at
+  `k = 0` (`a.hi << 32`, poison; its bits are right) is refuted.
+  `mul nsw` is stated without `nsw` (a stronger claim: `nsw` only adds
+  poison, and its 128-bit product is outside the products the scripts
+  define). The lemmas compose by SSA order: each 64-bit value not poison has
+  its words in its two values, so the 32-bit function gives the 64-bit
+  function's result wherever that is not poison.
+- **The product's plan** (`lift_two64_mul`). The `mul` group's high word
+  against `bvmul` in one query is undecided at the attempt limit (rlimit
+  100,000,222, 16.9 s, `unknown`). So four general lemmas, each proved
+  exactly: **exact** (two words below `2^16` have an exact 32-bit product),
+  **halves** and **words** (a 64-bit product split at 16 and at 32 bits:
+  ring identities, with scalings as `bvmul` by a literal; with `bvshl` Z3
+  does not normalize them, `unknown` at the limit), and **low** (the low
+  word of a product of zero-extended words). Their instances are premises
+  of the `mul` group's lemma (8 instances), whose products are the
+  scripts' `mul32`/`mul64`; its abstract form (every product
+  uninterpreted) decides it: rlimit 32,311,209. Sound, as every abstract
+  form here: each instance holds of `bvmul` by its lemma.
+- **The whole-run certificates** read the 32-bit function as they read any
+  other. `lift` carries the group lemmas (proved only when each one is);
+  `lift-sim` proves the program against the two-word reading and carries
+  none (`cert_split::split` takes no lemma: the suite proves `lift-sim`
+  claim by claim). Two shapes keep their products comparable: the `sext`
+  group's high word is the term the lifted program writes too (an `ashr`
+  is a different circuit in each, and the sign word feeds the product's
+  cross terms; with `ashr` the product's `lift-sim` claim was undecided at
+  the limit, abstract and exact), and the 64-bit `select` is a mask (the
+  rule table's `select` multiplies by its condition, which the abstract
+  form leaves unread: with it `lift` and `lift-sim` were undecided).
+  The whole-run `lift` of the product's program proves in its abstract
+  form at rlimit 143,711,709 (47 s), above the attempt limit: it is in the
+  tests' `LONG` list. Its `lift-sim` proves too: its exact form at rlimit
+  930,158 (0.14 s cold), after its abstract form spends the attempt limit
+  (100,003,763, 17 s cold). In the solver suite a loop-free kernel's `lift` is
+  the structural check (the whole-run form is the audit run's). The
+  whole-run `invert` of the product's program is undecided (`sat,
+  unknown` at the attempt limit; its abstract form has no answer after
+  1,200 s at the long limit); its `invert-sim` proves (rlimit 3,354), and
+  the tests' `INVERT_BY_SIM` list makes the `invert` test prove it in
+  that form.
+- **Certified** (`tests/certs/two64.rs`, `tests/certs/two64_mul.rs`):
+  both `round_sat` functions prove `lift`, `lift-sim` and every
+  `lift-struct` lemma (5 group lemmas each); the product's two fixture
+  copies prove `lift-sim` and every `lift-struct` lemma (7 group lemmas,
+  the product's with the plan), and the `kernels::quant` copy the
+  whole-run `lift`. Refuted: the lifted program with the low word of
+  `2^(s-1)` changed (`lift`), and each group with one instruction changed
+  (12: `add` without the carry, `ashr` with `lshr` for the high word,
+  `smax` with a signed low compare, `smin` with `smax`'s compare, `trunc`
+  of the high word; `mul` without `a.lo * b.hi` and without the column's
+  carry, `sdiv` with a bias one bit short, `sext` with `add`, `select` with
+  the low words' mask in the high word, `icmp sgt` with an unsigned high
+  compare, `trunc` to 32 bits of the high word), and the `ashr` group at
+  `k = 0`, whose bits are right and whose low word is poison. Refused by the
+  structural check: the lifted program with a changed constant. Refused by
+  the reading, by name: rustc's IR with one line changed (22 near misses,
+  `tests/support/two64_ir.rs` in recant-lift, read by both test crates).
+- **Left** (#496): 64-bit `sdiv`/`srem` by a constant other than `2^k`
+  (`q16::wrap_angle`); `sub` and the other 64-bit instructions no real
+  program needs yet; a 64-bit `select` with an arm that is a value (no
+  real program has one); the product's whole-run `lift` within the
+  attempt limit and its whole-run `invert`; and #496's other items.

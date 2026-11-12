@@ -25,6 +25,8 @@ pub mod store;
 pub mod straight;
 pub mod table;
 pub mod trips;
+pub mod two64;
+pub(crate) mod two64_groups;
 pub mod unroll;
 pub mod walk;
 pub mod wrap;

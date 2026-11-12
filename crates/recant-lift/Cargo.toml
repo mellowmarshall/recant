@@ -17,6 +17,7 @@ recant-backend = { path = "../recant-backend" }
 recant-emu = { path = "../recant-emu" }
 recant-lift-kernels = { path = "../recant-lift-kernels" }
 recant-lift-suite = { path = "../recant-lift-suite" }
+recant-workloads = { path = "../recant-workloads" }
 
 [lints]
 workspace = true

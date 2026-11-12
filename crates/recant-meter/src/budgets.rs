@@ -318,7 +318,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_the_cost_by_procedure_is_the_whole_compiles_on_the_real_programs",
         &[
             (Unit::Interp, 2_300_000),
-            (Unit::Egraph, 46_000),
+            (Unit::Egraph, 55_000),
             (Unit::Parse, 15_000),
             (Unit::Compile, 2_900_000),
             (Unit::Lift, 1_100),
@@ -329,7 +329,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         &[
             (Unit::Emu, 150_000_000),
             (Unit::Interp, 4_800_000),
-            (Unit::Egraph, 91_000),
+            (Unit::Egraph, 110_000),
             (Unit::Parse, 44_000),
             (Unit::Compile, 830_000),
             (Unit::Lift, 3_100),
@@ -339,7 +339,7 @@ pub const BUDGETS: &[(&str, &[(Unit, u64)])] = &[
         "tier2_the_egraph_pass_on_every_real_program",
         &[
             (Unit::Interp, 4_600_000),
-            (Unit::Egraph, 190_000),
+            (Unit::Egraph, 220_000),
             (Unit::Parse, 15_000),
             (Unit::Compile, 980_000),
             (Unit::Lift, 1_100),

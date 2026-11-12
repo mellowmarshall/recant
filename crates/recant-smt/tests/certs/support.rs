@@ -15,6 +15,9 @@ pub mod suite;
 pub mod suite_vectors;
 #[path = "../../../recant-lift/tests/support/tables_ir.rs"]
 pub mod tables_ir;
+#[allow(dead_code)] // the lifter's refusals serve recant-lift
+#[path = "../../../recant-lift/tests/support/two64_ir.rs"]
+pub mod two64_ir;
 
 use recant_lift::Lifted;
 use recant_mir::ir::Module;
@@ -214,6 +217,11 @@ pub fn solved(query: &str) -> Result<Answer, String> {
 /// cache warm they cost nothing.
 pub const LONG: &[(&str, Claim, &str)] = &[
     (
+        "kernels::quant::saturating_rounding_doubling_high_mul",
+        Claim::Lift,
+        "the whole-run form of the two-word product (#496): its abstract form proves in about 47 s (rlimit 143,711,709); its exact form is undecided at 1,000,000,000",
+    ),
+    (
         "lifted kernels::ops_signed",
         Claim::LiftSim,
         "its abstract form proves in about 23 s, its exact form in 31 to 42 s",
@@ -227,6 +235,21 @@ pub const LONG: &[(&str, Claim, &str)] = &[
         "suite suite::checksum::crc32c_word",
         Claim::BackendSim,
         "eight unrolled CRC rounds by bits: about 41 s",
+    ),
+];
+
+/// The lifted functions whose whole-run `invert` is undecided and whose
+/// `invert-sim` proves: `proofs::invert_certificates_on_the_real_programs`
+/// proves `invert-sim` in its place (either form, proved, proves the
+/// claim). By certificate name, with why (measured cold, #496).
+pub const INVERT_BY_SIM: &[(&str, &str)] = &[
+    (
+        "lifted kernels::quant::saturating_rounding_doubling_high_mul",
+        "the two-word product (#496): its whole-run form is undecided (sat, unknown) at the attempt limit, and in its abstract form still after 20 min at the long limit; its simulation form proves in 0.05 s (rlimit 3,354)",
+    ),
+    (
+        "lifted kernels::refused_wide",
+        "the same function inlined (#496): as above",
     ),
 ];
 
@@ -392,8 +415,10 @@ pub const MEMORY_PROCEDURES: usize = 11;
 pub const MEMORY_RUN_LINES: usize = 15;
 /// Every function of the fixture that lifts (since #263 the whole quarter
 /// round `qr` and the workloads' `chacha20::quarter_round` itself, both
-/// returning four words through a return slot, are among them).
-pub const LIFTED_FUNCTIONS: usize = 25;
+/// returning four words through a return slot, are among them; since #496
+/// `quant::saturating_rounding_doubling_high_mul` and `refused_wide`, which
+/// inlines it, as two-word `i64` values).
+pub const LIFTED_FUNCTIONS: usize = 27;
 /// Of those, the ones with a loop: `qr_rounds_a`, `ops_loop`, `ops_loops`,
 /// `ops_join_loop`.
 pub const LIFTED_LOOPS: usize = 4;
@@ -402,8 +427,10 @@ pub const LIFTED_LOOPS: usize = 4;
 /// `crc32_byte`, `crc32::update_byte`, `ops_signed`, `ops_funnel`,
 /// `ops_narrow`, `ops_unsigned` (refused before #141), `ops_inplace`, and
 /// the loop kernel `ops_loops` (`qr_rounds_a` and `ops_join_loop` fit the
-/// registers since their straight-line updates are in place, #258).
-pub const SPILLED_LIFTED: usize = 8;
+/// registers since their straight-line updates are in place, #258); since
+/// #496 the two copies of `quant::saturating_rounding_doubling_high_mul`
+/// (51 ancillas).
+pub const SPILLED_LIFTED: usize = 10;
 
 /// Every function of the fixture that lifts, compiled by the backend
 /// (loops included), with deterministic start words, then two starts of
@@ -537,14 +564,14 @@ pub fn real_programs() -> Vec<Real> {
 }
 
 /// The linear regions the pass finds in the real programs.
-pub const LINEAR_REGIONS: usize = 376;
+pub const LINEAR_REGIONS: usize = 450;
 /// The candidate rewrites it makes of them (by slots, and PMH for the
 /// word-aligned ones).
-pub const CANDIDATES: usize = 541;
+pub const CANDIDATES: usize = 653;
 /// The rewrites it keeps (the module's cost drops).
-pub const KEPT: usize = 25;
+pub const KEPT: usize = 33;
 /// The real programs it changes.
-pub const CHANGED_PROGRAMS: usize = 15;
+pub const CHANGED_PROGRAMS: usize = 17;
 
 /// The rewrite rules of the e-graph (`recant_opt::rules`).
 pub const RULES: usize = 84;
@@ -552,24 +579,24 @@ pub const RULES: usize = 84;
 pub const CONDITIONS: usize = 13;
 /// The update operands of the real programs that the e-graph pass
 /// saturates (every update whose operand is not a value alone).
-pub const OPERANDS: usize = 783;
+pub const OPERANDS: usize = 971;
 /// The well-formed candidates it makes of them.
-pub const EGRAPH_CANDIDATES: usize = 83;
+pub const EGRAPH_CANDIDATES: usize = 99;
 /// The rewrites it keeps (the module's cost drops).
-pub const EGRAPH_KEPT: usize = 83;
+pub const EGRAPH_KEPT: usize = 99;
 /// The real programs it changes.
-pub const EGRAPH_CHANGED: usize = 12;
+pub const EGRAPH_CHANGED: usize = 14;
 /// How often saturation stops on the real programs' operands: saturated,
 /// at `MAX_ITERS`, at `MAX_NODES`, at `MAX_MATCHES`.
-pub const STOPS: [usize; 4] = [779, 4, 0, 0];
+pub const STOPS: [usize; 4] = [959, 12, 0, 0];
 /// The real programs both passes of `--opt` change.
-pub const PIPELINE_CHANGED: usize = 20;
+pub const PIPELINE_CHANGED: usize = 22;
 /// Summed over the real programs: R-MIR word operations before and after
 /// the e-graph pass, then PISA-T instructions before and after.
-pub const EGRAPH_COUNTS: [usize; 4] = [1216, 1213, 26_257, 25_626];
+pub const EGRAPH_COUNTS: [usize; 4] = [1482, 1475, 28_469, 27_762];
 /// Summed over the real programs after both passes: R-MIR word
 /// operations, PISA-T instructions.
-pub const PIPELINE_COUNTS: [usize; 2] = [1175, 25_575];
+pub const PIPELINE_COUNTS: [usize; 2] = [1437, 27_711];
 
 /// An accepted algorithm: its row, its LLVM function, lifted, compiled.
 pub struct Accepted {

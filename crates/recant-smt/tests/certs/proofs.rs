@@ -8,8 +8,8 @@
 //! (scripts/smt/setup.sh).
 
 use crate::support::{
-    EXAMPLE_LOOPS, EXAMPLE_PROCEDURES, LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled, examples, ir,
-    lifted, prove, solved, targets, z3,
+    EXAMPLE_LOOPS, EXAMPLE_PROCEDURES, INVERT_BY_SIM, LIFTED_FUNCTIONS, LIFTED_LOOPS, demangled,
+    examples, ir, lifted, prove, solved, targets, z3,
 };
 use recant_lift_kernels as k;
 use recant_mir::interp::run;
@@ -86,9 +86,17 @@ fn invert_certificates_on_the_real_programs() {
             }
         }
     }
+    let mut by_sim = 0;
     for (sym, l) in lifted() {
         let c = l.checked().expect("checked");
         let what = format!("lifted {}", demangled(&sym));
+        if INVERT_BY_SIM.iter().any(|(n, _)| *n == what) {
+            // its whole-run form is undecided; its simulation form proves
+            let sim = recant_smt::sim_invert::invert(&c, Target::Main, &what);
+            certs.push(sim.unwrap_or_else(|e| panic!("{what}: {e}")));
+            by_sim += 1;
+            continue;
+        }
         match cert::invert(&c, Target::Main, &what) {
             Ok(cert) => certs.push(cert),
             Err(e @ EncodeError::Loop { .. }) => refused.push(format!("{what}: {e}")),
@@ -98,6 +106,11 @@ fn invert_certificates_on_the_real_programs() {
     for r in &refused {
         println!("invert: not encoded: {r}");
     }
+    assert_eq!(
+        by_sim,
+        INVERT_BY_SIM.len(),
+        "every INVERT_BY_SIM function lifts"
+    );
     let n = prove_all("invert", &certs, &|_, _| String::new());
     assert_eq!(
         (n, refused.len()),

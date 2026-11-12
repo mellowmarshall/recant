@@ -17,6 +17,9 @@ impl Reader {
             Some((n, r)) if n.starts_with('%') => (n[1..].trim_matches('"').to_string(), r.trim()),
             _ => (String::new(), s),
         };
+        if self.two64 && self.two_inst(line, &name, rhs, b)? {
+            return Ok(());
+        }
         let (op, rest) = rhs.split_once(' ').unwrap_or((rhs, ""));
         if op == "phi" {
             return self.phi(line, name, rest, b);

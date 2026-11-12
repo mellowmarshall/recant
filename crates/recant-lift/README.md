@@ -27,6 +27,7 @@ includes it).
 | `memory` | Arrays and scalars passed by reference: the words a function loads and stores, the bound of each index, the data-memory layout (#360) |
 | `slice` | Read-only slice parameters (`&[T]`) at an external capacity: copy-in placement, the stated `len <= capacity` contract, and bounded `i64` values (#471) |
 | `low64` | Low-word `i64` values (#488): `zext` to `i64`, `shl i64` and `trunc` from `i64` in a function with no slice, no loop and no array, each value's word its low 32 bits |
+| `two64`, `two64_groups` | Two-word `i64` values (#496): each `i64` value as its low and high words, each 64-bit instruction of the form as a fixed group of 32-bit instructions |
 | `wrap` | The program with the data memory: the touched words moved in, the scalar program, the stored words moved out (#360) |
 | `position` | Each statement's LLVM line (its span in the `.ll`) and the Rust line from debug info |
 | `error` | Why a function does not lift |
@@ -60,6 +61,46 @@ read-only `&[T]` parameters (`Slice`, #471).
   core.bend, forward and backward, at every exponent of its precondition
   (`tests/low64.rs`). No other of the 900 real functions changes its
   reading or its refusal.
+- **Two-word `i64` values (#496, `src/two64.rs`, `src/two64_groups.rs`).**
+  When the reading and the low-word reading refuse a function with no
+  slice capacities, the parser reads it a third time, and takes that
+  reading only when `two64::check` holds. Each `i64` value `%v` is two
+  32-bit words, `%v.lo` (bits 0 to 31) and `%v.hi` (bits 32 to 63). The
+  form: an `i64 noundef` parameter (the two parameters `%v.lo`, `%v.hi`);
+  `sext i32` to `i64`, `add`, `mul`, `ashr` by a constant from 1 to 31,
+  `sdiv` by `2^k` (`k` from 1 to 31), `select` of two constants and
+  `llvm.smax`/`llvm.smin` at 64 bits, on such values or constants; `icmp sgt` and `trunc` to 32
+  bits or fewer read them. Each 64-bit instruction is a fixed group of
+  32-bit instructions on its line (its other values `%v.t1`, `%v.t2`, ...;
+  `two64_groups` states each group): `add` with the carry of the low words,
+  `ashr` with the high word's low bits shifted in, `smax`/`smin` and `icmp
+  sgt` by the high words (signed) and then the low words (unsigned),
+  `sext` with the high word `0 - (a >> 31)`, `select` as a mask (`b ^ ((0 -
+  zext c) & (a ^ b))`, no product; the mask is poison when an arm is, where
+  LLVM's `select` is not, so an arm that is a value is refused), `sdiv` by `2^k` with the bias `2^k - 1`
+  of a negative dividend, and `mul` from the four products of the low
+  words' 16-bit halves (each below `2^32`) plus `a.hi * b.lo + a.lo * b.hi`
+  for the high word. The function is then a 32-bit function, and the rule
+  table lifts it as it is. Refused by the form, by name: any other 64-bit
+  instruction (`sub`, `lshr`, an `icmp` other than `sgt`, a `zext` to
+  `i64`, a `select` with an arm that is a value, ...; most refused by the 32-bit reading itself, `type i64`), a
+  `poison` operand, a 64-bit parameter other than `i64 noundef %v`, an
+  array, a value read but not defined (a 64-bit value read outside its
+  words), and a group's name that the function defines already. A refusal
+  of this reading adds nothing to the function's refusal: 895 rows of the
+  900-function scan stay byte-identical (the 2 low-word rows among them),
+  and the 5 that change are the functions it lifts (main 136, after 141). The real programs (`tests/two64.rs`, `tests/two64_mul.rs`):
+  `fir::round_sat_q15` and `iir::round_sat_q14` (the workloads crate: 24
+  compute statements, 22 ancillas, 49 R-MIR instructions, 366 PISA-T
+  words), and `quant::saturating_rounding_doubling_high_mul` (3 copies: the
+  workloads crate, the kernels fixture's `kernels::quant`, and
+  `kernels::refused_wide`, which inlines it: 66 compute statements, 51
+  ancillas, 133 R-MIR instructions, 1,106 PISA-T words). Each runs equal to
+  the workload's function on the R-MIR interpreter and the emulator,
+  forward and backward (269 inputs each for `round_sat`, the saturation
+  edges, the rounding ties and the carries into the high word among them;
+  369 pairs for the product, every pair of 13 edge words among them), and
+  on core.bend at 4 starts each.
 - Types `i1`, `i8`, `i16`, `i32`. A value of width `w` is held in a 32-bit
   word, zero-extended; each operator that can carry past bit `w - 1` is
   masked (`ops` gives every rule). The inputs must be zero-extended too:
@@ -212,7 +253,10 @@ power of two, 255 among them, not 7). That is one statement, as for any
 operator. The rest take the steps: the product's high word built from
 16-bit products, which they would need, has lemmas Z3 does not decide at
 32 bits, and only the form whose product fits is swept at 16 (recant-smt
-`lift_div_sweep`, worst 14.8% of the attempt limit).
+`lift_div_sweep`, worst 14.8% of the attempt limit). The two-word `mul`
+group (#496) builds that high word from 16-bit products too; recant-smt
+proves it by a plan of four small lemmas and their instances, not in one
+query (`lift_two64_mul`: the one query is undecided at the attempt limit).
 
 Every other division is a restoring division in place on two scratch
 ancillas, the remainder `R` and the quotient `Q`. First `R ^= a`; then
@@ -396,8 +440,10 @@ round `n` times (a loop with a run-time trip count). The `ops_*` functions
 are real Rust written to reach every operator family and both loop-exit
 polarities (`ops_join_loop` has a loop after a branch's join, so some
 ancillas hold a word on one arm's path only at its top); the `refused_*` functions are real Rust outside the subset (a
-load, a call, a float, the `i64` doubling high multiply, a CRC loop, a
-loop that reads a state word after updating it).
+load, a call, a float, a CRC loop, a
+loop that reads a state word after updating it). `refused_wide`, the `i64`
+doubling high multiply, lifts since #496 (two-word `i64` values); its
+name stays, so its rows (the scan, `energy.lock`) are its own.
 
 A second fixture, `crates/recant-lift-kernels/src/gaps.rs` (issue #156),
 is compiled alone as the crate `gaps`, so the first fixture's functions
@@ -437,7 +483,12 @@ so a toolchain whose optimizer folds one away fails loudly.
   the lifted quarter round on recant-backend and the recant-emu emulator,
   forward and backward.
 - `tests/refused.rs`: each `refused_*` function gives the error that names
-  its construct.
+  its construct (`refused_wide` lifts since #496; its IR with the `sdiv` by
+  `2^31` changed to a division by 3 is refused).
+- `tests/two64.rs`, `tests/two64_mul.rs` (#496): the two-word real
+  programs on the three machines, both ways, and the near misses of the
+  form, each refused by name (rustc's IR with one line changed,
+  `tests/support/two64_ir.rs`, which recant-smt's twins read too).
 - `tests/arrays.rs` (#360): the hand-written near misses of each memory
   rule (the twins of recant-smt's `tests/certs/mem_reader.rs`); the
   kernel's program with the data memory on core.bend

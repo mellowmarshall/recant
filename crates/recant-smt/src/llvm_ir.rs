@@ -218,6 +218,10 @@ pub struct Func {
     /// Its arrays and the words it touches ([`crate::llvm_mem`]): the
     /// words are its last parameters, the stored ones its last results.
     pub memory: Option<crate::llvm_mem::Memory>,
+    /// The groups of a two-word reading ([`crate::llvm_two64`]): each
+    /// 64-bit instruction and the 32-bit instructions in `blocks` that
+    /// stand for it. Empty for every other reading.
+    pub groups: Vec<crate::llvm_two64::Group>,
 }
 
 /// The symbol a `define` line defines.
@@ -363,21 +367,29 @@ pub fn read(ir: &str, symbol_name: &str) -> Result<Func, String> {
 /// Read function `@symbol` of `ir` with external slice capacities `slices`.
 /// A function with no capacities that this reading refuses is read again
 /// with `i64` (#488): taken only when the low-word form holds on it
-/// (`crate::llvm_low64`, checked at the end of the reading). Else the first
-/// refusal stands, with the check's reason after it when that reading read
-/// the function.
+/// (`crate::llvm_low64`, checked at the end of the reading). Else it is
+/// read as two-word `i64` values (#496, `crate::llvm_two64`), on the same
+/// terms. Else the first refusal stands, with the low-word check's reason
+/// after it when that reading read the function (the two-word reading
+/// adds nothing).
 pub fn read_with(ir: &str, symbol_name: &str, slices: &[(&str, u32)]) -> Result<Func, String> {
-    match read_at(ir, symbol_name, slices, !slices.is_empty()) {
-        Err(e) if slices.is_empty() => match read_at(ir, symbol_name, slices, true) {
-            Err(low) if low.starts_with(crate::llvm_low64::REFUSED) => Err(format!("{e}; {low}")),
-            Err(_) => Err(e),
-            read => read,
-        },
+    let checked = |f: Func| crate::llvm_slice::check_read(&f).map(|()| f);
+    match read_at(ir, symbol_name, slices, !slices.is_empty()).and_then(checked) {
+        Err(e) if slices.is_empty() => {
+            let refusal = match read_at(ir, symbol_name, slices, true).and_then(checked) {
+                Err(low) if low.starts_with(crate::llvm_low64::REFUSED) => format!("{e}; {low}"),
+                Err(_) => e,
+                read => return read,
+            };
+            crate::llvm_two64::read(ir, symbol_name).map_err(|_| refusal)
+        }
         read => read,
     }
 }
 
-fn read_at(
+/// The reading of `@symbol`, `i64` read when `allow_64`, before the
+/// checks of its 64-bit values (`crate::llvm_slice::check_read`).
+pub(crate) fn read_at(
     ir: &str,
     symbol_name: &str,
     slices: &[(&str, u32)],
@@ -443,8 +455,8 @@ fn read_at(
                 blocks: crate::llvm_panic::guard(blocks, &panics)?,
                 slices: fn_slices,
                 memory,
+                groups: Vec::new(),
             };
-            crate::llvm_slice::check_read(&func)?;
             return Ok(func);
         }
         let text = clean(raw);

@@ -219,9 +219,11 @@ pub(crate) fn effect(
             let data = m.data.clone()?;
             let a = words.expr(addr).ok()?;
             let x = get(&homes[*k]).term();
-            // each undoes itself; backward, by name (#449): the word, or
-            // the memory and the word, before come back as the same terms
-            let undo = dir == Dir::Backward;
+            // in `backend-back-sim` (`!place.stops`), each undoes the forward
+            // run's term by name (#449); in the backward form (`place.stops`),
+            // the R-MIR side runs `inv(P)` without folding memory operations,
+            // so keeping the terms unfolded matches it (#490)
+            let undo = dir == Dir::Backward && !place.stops;
             let new = match op {
                 MemOp::Xor => {
                     let word = app("select", &[&data.array, &a]);

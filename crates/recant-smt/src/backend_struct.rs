@@ -595,7 +595,7 @@ impl<'a> Check<'a> {
                 let (frame, msize) = (self.p.layout.frame(), self.p.layout.msize());
                 let a = match st.regs[n[1]] {
                     T::Const(a) if a > msize && a <= msize + frame => a,
-                    T::Const(a) if a < msize => {
+                    ref other if crate::backend_terms::term_max(other) < msize => {
                         return self.mem_inst(r, i, &n, st, pc + want.len() as u32);
                     }
                     ref other => return Err(format!("exch: address {other:?}")),

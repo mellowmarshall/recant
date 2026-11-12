@@ -113,7 +113,9 @@ impl Walk<'_> {
             self.f.memory.as_ref().ok_or_else(|| {
                 Error::Internal(format!("the store `{}` of no array", r.names[2]))
             })?;
-        let a = crate::store::address(m.reached(r.array) + r.k, self.read(r.x, None)?.e);
+        let len = m.arrays[r.array].len() - r.k;
+        let a =
+            crate::store::bounded_address(m.reached(r.array) + r.k, len, self.read(r.x, None)?.e);
         let c = self.read(r.c, None)?.e;
         let h = self.var_for(r.names[2], Role::Carrier);
         // `h` is 0 again after them, but holds no LLVM value

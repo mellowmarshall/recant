@@ -249,3 +249,107 @@ pub fn to_expr(t: &T) -> Option<Expr> {
         T::Rot(..) => return None,
     })
 }
+
+/// Smallest `2^k - 1` mask at least `m` (`0` for `0`).
+fn bit_mask(m: u32) -> u32 {
+    match m {
+        0 => 0,
+        _ => u32::MAX >> m.leading_zeros(),
+    }
+}
+
+/// Conservative unsigned `(min, max)` interval of canonical term `t` (#490).
+pub fn term_range(t: &T) -> (u32, u32) {
+    match t {
+        T::Const(k) => (*k, *k),
+        T::Atom(_) | T::Rot(..) => (0, u32::MAX),
+        T::Not(_) => (0, 1),
+        T::Shift(_, _, 32..) => (0, 0),
+        T::Shift(false, a, k) => {
+            let (lo, hi) = term_range(a);
+            (lo >> k, hi >> k)
+        }
+        T::Shift(true, a, k) => {
+            let (lo, hi) = term_range(a);
+            let max = u64::from(hi) << k;
+            if max <= u64::from(u32::MAX) {
+                (lo << k, max as u32)
+            } else {
+                (0, u32::MAX)
+            }
+        }
+        T::Xor(k, ts) => (
+            0,
+            ts.iter()
+                .fold(bit_mask(*k), |acc, x| acc | bit_mask(term_max(x))),
+        ),
+        T::Sum(k, ts) => {
+            let (mut pmin, mut pmax) = (0i128, 0i128);
+            let (mut nmin, mut nmax) = (0i128, 0i128);
+            for (x, c) in ts {
+                let (lo, hi) = term_range(x);
+                if *c <= i32::MAX as u32 {
+                    let w = i128::from(*c);
+                    pmin = match pmin.checked_add(w * i128::from(lo)) {
+                        Some(v) => v,
+                        None => return (0, u32::MAX),
+                    };
+                    pmax = match pmax.checked_add(w * i128::from(hi)) {
+                        Some(v) => v,
+                        None => return (0, u32::MAX),
+                    };
+                } else {
+                    let w = i128::from(c.wrapping_neg());
+                    nmin = match nmin.checked_add(w * i128::from(lo)) {
+                        Some(v) => v,
+                        None => return (0, u32::MAX),
+                    };
+                    nmax = match nmax.checked_add(w * i128::from(hi)) {
+                        Some(v) => v,
+                        None => return (0, u32::MAX),
+                    };
+                }
+            }
+            if let (Some(base_lo), Some(pspan), Some(nspan)) = (
+                i128::from(*k)
+                    .checked_add(pmin)
+                    .and_then(|v| v.checked_sub(nmax)),
+                pmax.checked_sub(pmin),
+                nmax.checked_sub(nmin),
+            ) && let Some(span) = pspan.checked_add(nspan)
+            {
+                let lo = base_lo.rem_euclid(1i128 << 32);
+                if let Some(hi) = lo.checked_add(span)
+                    && hi <= i128::from(u32::MAX)
+                {
+                    return (lo as u32, hi as u32);
+                }
+            }
+            (0, u32::MAX)
+        }
+        T::Bin(4, a, b) => {
+            let ((_, ma), (_, mb)) = (term_range(a), term_range(b));
+            (0, (bit_mask(ma) & bit_mask(mb)).min(ma).min(mb))
+        }
+        T::Bin(5, a, b) => {
+            let ((_, ma), (_, mb)) = (term_range(a), term_range(b));
+            (0, bit_mask(ma) | bit_mask(mb))
+        }
+        T::Bin(6, _, _) => (0, 1),
+        T::Bin(7, a, b) => {
+            let ((la, ha), (lb, hb)) = (term_range(a), term_range(b));
+            let hi = u64::from(ha) * u64::from(hb);
+            if hi <= u64::from(u32::MAX) {
+                ((u64::from(la) * u64::from(lb)) as u32, hi as u32)
+            } else {
+                (0, u32::MAX)
+            }
+        }
+        T::Bin(..) => (0, u32::MAX),
+    }
+}
+
+/// Conservative unsigned upper bound of canonical term `t` (#490).
+pub fn term_max(t: &T) -> u32 {
+    term_range(t).1
+}

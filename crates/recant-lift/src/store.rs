@@ -162,6 +162,19 @@ pub(crate) fn address(base: u32, x: Expr) -> Expr {
     }
 }
 
+/// The address of an access into a `len`-word region at `base` (#490):
+/// `base` for a 1-word region, `base + (x & (len - 1))` when `len > 1` is a
+/// power of two (`x & (len - 1)` at base 0), else `address(base, x)`.
+pub fn bounded_address(base: u32, len: u32, x: Expr) -> Expr {
+    match len {
+        1 => crate::ops::lit(base),
+        n if n > 1 && n.is_power_of_two() => {
+            address(base, crate::ops::bin(BinOp::And, x, crate::ops::lit(n - 1)))
+        }
+        _ => address(base, x),
+    }
+}
+
 /// `C`'s first statements: each word of each written array from its
 /// input variable (`inputs`, in [`Memory::words`] order) into its shadow.
 pub(crate) fn fill(m: &Memory, inputs: &[String]) -> Vec<Stmt> {

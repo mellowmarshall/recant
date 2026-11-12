@@ -151,9 +151,23 @@ impl St<'_> {
                 *at += want.len();
             }
             Template::Load(base) => {
+                let eff_len = match &i.kind {
+                    crate::llvm_ir::Kind::Load { array, len, .. }
+                        if self.f.memory.as_ref().is_none_or(|mem| {
+                            !self
+                                .f
+                                .slices
+                                .iter()
+                                .any(|s| s.ptr == mem.arrays[*array].name)
+                        }) =>
+                    {
+                        *len
+                    }
+                    _ => 0,
+                };
                 let x = lift_rules::placeholders(&m.args).remove(0).e;
                 let x = lift_rules::subst(&x, &|v| map.get(v).cloned());
-                let want = recant_lift::rules::load(&t, *base, x.clone());
+                let want = recant_lift::rules::load(&t, (*base, eff_len), x.clone());
                 let ok =
                     !ops::reads(&x, &t) && *self.next(stmts, at, &format!("`%{name}`"))? == want;
                 if !ok {

@@ -44,10 +44,10 @@ fn the_guard_stops_exactly_at_msize_and_above_both_ways() {
     }
 }
 
-/// A literal address below `msize` is proven: no guard. A literal at
-/// `msize`, a variable or any computed address is guarded.
+/// An address whose `expr_range` max is below `msize` omits the guard (#490).
+/// An address whose max reaches `msize` or may wrap is guarded.
 #[test]
-fn only_a_literal_below_msize_leaves_the_guard_out() {
+fn only_an_address_proven_below_msize_leaves_the_guard_out() {
     let asm = |src: &str, msize| {
         let m = module(src, src);
         build(src, &m, msize).p.asm
@@ -75,8 +75,67 @@ fn only_a_literal_below_msize_leaves_the_guard_out() {
         .collect();
     assert_eq!(ops[1], "r2", "the address a's home: {var}");
     assert!(ops[0] != ops[2] && !["r1", "r2"].contains(&ops[0]), "{var}");
-    let sum = asm("x a\nprocedure main\n  x <=> m[a & 1]", 3);
-    assert!(sum.contains("SLTUX"), "{sum}");
+    // proven bounded expressions omit the guard; off-by-one or wrapping keep it
+    for (expr_src, msize, guarded) in [
+        ("a & 1", 2, false),
+        ("a & 1", 1, true),
+        ("32 + (a & 15)", 48, false),
+        ("32 + (a & 15)", 47, true),
+        ("a >> 29", 8, false),
+        ("a >> 29", 7, true),
+        ("(a & 3) << 2", 13, false),
+        ("(a & 3) << 2", 12, true),
+        ("(a & 3) << 31", 4, true),
+        ("10 - (a & 3)", 11, false),
+        ("10 - (a & 3)", 10, true),
+        ("(a & 3) - 1", 10, true),
+        ("((a & 1) * 2) & (b & 1)", 2, false),
+        ("((a & 1) * 2) & (b & 1)", 1, true),
+        ("(a & 2) | (b & 1)", 4, false),
+        ("(a & 2) | (b & 1)", 3, true),
+        ("(a & 2) ^ (b & 1)", 4, false),
+        ("(a & 2) ^ (b & 1)", 3, true),
+        ("!a", 2, false),
+        ("!a", 1, true),
+        ("a == b", 2, false),
+        ("a < b", 2, false),
+        ("(a & 3) * 3", 10, false),
+        ("(a & 3) * 3", 9, true),
+        ("(a & 65535) * 100000", 10, true),
+        ("(a & 3) + 4294967295", 10, true),
+        ("5 - ((1 + (a & 1)) & (1 + (b & 1)))", 6, false),
+        ("5 - ((1 + (a & 1)) & (1 + (b & 1)))", 5, true),
+        (
+            "(3000000005 - (((a & 1) + 1500000000) << 1)) + (3000000005 - (((b & 1) + 1500000000) << 1))",
+            11,
+            false,
+        ),
+        (
+            "(3000000005 - (((a & 1) + 1500000000) << 1)) + (3000000005 - (((b & 1) + 1500000000) << 1))",
+            10,
+            true,
+        ),
+        (
+            "((((a & 1) + 1500000000) << 1) - 2999999995) + ((((b & 1) + 1500000000) << 1) - 2999999995)",
+            15,
+            false,
+        ),
+        (
+            "((((a & 1) + 1500000000) << 1) - 2999999995) + ((((b & 1) + 1500000000) << 1) - 2999999995)",
+            14,
+            true,
+        ),
+    ] {
+        let src = format!("x a b\nprocedure main\n  x <=> m[{expr_src}]");
+        let m = module(&src, &src);
+        let b = build(&src, &m, msize);
+        assert_eq!(
+            !b.p.stubs().is_empty(),
+            guarded,
+            "{expr_src} at msize {msize}:\n{}",
+            b.p.asm
+        );
+    }
     // an unguarded exchange writes the word back, both ways
     let m = module("lit", "x\nprocedure main\n  x <=> m[1]");
     let b = build("lit", &m, 3);

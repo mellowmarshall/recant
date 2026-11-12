@@ -65,7 +65,7 @@ use crate::llvm_ir::{Arg, Func, Ins, Kind};
 use crate::llvm_store::Mem;
 use crate::smtlib::{Script, Sort, and, app, eq, ite, lit, not, zext};
 use recant_lift::ops;
-use recant_syntax::ast::{BinOp, Expr, MemOp, Name, Stmt, StmtKind};
+use recant_syntax::ast::{Expr, MemOp, Name, Stmt, StmtKind};
 use recant_syntax::span::Span;
 use std::collections::HashMap;
 
@@ -83,12 +83,19 @@ fn mem(op: MemOp, x: &str, e: Expr) -> Stmt {
     }
 }
 
-/// The address `base + x` (`x` alone at base 0, as the lifter writes a
-/// load's).
-pub(crate) fn address(base: u32, x: Expr) -> Expr {
+/// SMT-LIB encoding of [`recant_lift::store::bounded_address`] (#490).
+pub(crate) fn smt_bounded_address(base: u32, len: u32, x0: &str) -> String {
+    if len == 1 {
+        return lit(32, u64::from(base));
+    }
+    let idx = if len > 1 && len.is_power_of_two() {
+        app("bvand", &[x0, &lit(32, u64::from(len - 1))])
+    } else {
+        x0.to_string()
+    };
     match base {
-        0 => x,
-        b => ops::bin(BinOp::Add, ops::lit(b), x),
+        0 => idx,
+        b => app("bvadd", &[&lit(32, u64::from(b)), &idx]),
     }
 }
 
@@ -176,16 +183,19 @@ pub(crate) fn copies(f: &Func, outs: &[&str], ret: &[Expr]) -> Result<Vec<Stmt>,
     Ok(out)
 }
 
-/// The store's base, index, index width and value.
-fn parts(i: &Ins) -> Result<(u32, &Arg, u32, &Arg), String> {
+type StoreParts<'a> = ((u32, u32), &'a Arg, u32, &'a Arg);
+
+/// The store's `(base, len)`, index, index width and value.
+fn parts(i: &Ins) -> Result<StoreParts<'_>, String> {
     match &i.kind {
         Kind::Store {
             base,
+            len,
             idx,
             from,
             val,
             ..
-        } => Ok((*base, idx, *from, val)),
+        } => Ok(((*base, *len), idx, *from, val)),
         _ => Err("not a run-time store".into()),
     }
 }
@@ -209,7 +219,7 @@ impl St<'_> {
         stmts: &[Stmt],
         at: &mut usize,
     ) -> Result<(), String> {
-        let (base, idx, _, val) = parts(i)?;
+        let ((base, len), idx, _, val) = parts(i)?;
         let (x, v) = (self.read(p, idx)?, self.read(p, val)?);
         let got = stmts.get(*at..*at + 2).ok_or("no statements for a store")?;
         let StmtKind::Update { x: h, .. } = &got[0].kind else {
@@ -223,7 +233,11 @@ impl St<'_> {
         }
         let want = [
             xor(&h, v.clone()),
-            mem(MemOp::Exch, &h, address(base, x.clone())),
+            mem(
+                MemOp::Exch,
+                &h,
+                recant_lift::store::bounded_address(base, len, x.clone()),
+            ),
         ];
         if got != want || ops::reads(&x, &h) || ops::reads(&v, &h) {
             return Err(format!(
@@ -324,7 +338,7 @@ struct Setup {
 }
 
 fn setup(i: &Ins, what: &str) -> Result<Setup, String> {
-    let (base, idx, from, val) = parts(i)?;
+    let ((base, len), idx, from, val) = parts(i)?;
     let mut s = Script::new();
     s.comment(&what.replace("{base}", &base.to_string()));
     s.declare("lm", Sort::Mem);
@@ -332,7 +346,8 @@ fn setup(i: &Ins, what: &str) -> Result<Setup, String> {
     s.declare("q", Sort::Bool);
     let (iv, x0) = operand(&mut s, 0, idx, from)?;
     let (vv, v0) = operand(&mut s, 1, val, i.width)?;
-    let addr = app("bvadd", &[&lit(32, u64::from(base)), &x0]);
+    s.assert_named("bound", &bounded(&iv, from, len));
+    let addr = smt_bounded_address(base, len, &x0);
     Ok(Setup {
         s,
         idx: iv,
@@ -345,20 +360,21 @@ fn setup(i: &Ins, what: &str) -> Result<Setup, String> {
 /// The bound premise of an access of `len` words at index `x`: unless
 /// poison, below `len` (proven by the access's bound lemma).
 pub(crate) fn bounded(x: &V, from: u32, len: u32) -> String {
-    let inside = app(
-        "bvult",
-        &[&zext(32 - from, &x.bits), &lit(32, u64::from(len))],
-    );
+    let inside = if from > 32 {
+        app("bvult", &[&x.bits, &lit(from, u64::from(len))])
+    } else {
+        app(
+            "bvult",
+            &[&zext(32 - from, &x.bits), &lit(32, u64::from(len))],
+        )
+    };
     app("=>", &[&not(&x.poison), &inside])
 }
 
 /// The store lemma (the module documentation).
 pub fn store_lemma(f: &Func, i: &Ins) -> Result<Certificate, String> {
     let (s0, n, w) = shadow(f, i)?;
-    let Kind::Store {
-        len, from, base, ..
-    } = &i.kind
-    else {
+    let Kind::Store { from, base, .. } = &i.kind else {
         return Err("not a run-time store".into());
     };
     let mut t = setup(
@@ -369,7 +385,6 @@ pub fn store_lemma(f: &Func, i: &Ins) -> Result<Certificate, String> {
     let a = s.declare("a", Sort::Bv(32));
     let inside = within(&a, (s0, n));
     s.assert_named("relation", &relation("lm", "mm", &a, "q", (&inside, w)));
-    s.assert_named("bound", &bounded(&t.idx, *from, *len));
     let premises = s.clone();
     // R-MIR: `h ^= v` from 0, then the exchange at `base + x0`
     let h1 = app("bvxor", &[&lit(32, 0), &t.v0]);
@@ -467,7 +482,7 @@ pub fn load_lemma(f: &Func, i: &Ins) -> Result<Certificate, String> {
     s.declare("mm", Sort::Mem);
     s.declare("q", Sort::Bool);
     let (x, x0) = operand(&mut s, 0, idx, *from)?;
-    let addr = app("bvadd", &[&lit(32, u64::from(*base)), &x0]);
+    let addr = smt_bounded_address(*base, *len, &x0);
     let inside = within(&addr, (s0, n));
     s.assert_named("relation", &relation("lm", "mm", &addr, "q", (&inside, w)));
     s.assert_named("bound", &bounded(&x, *from, *len));

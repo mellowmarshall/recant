@@ -2,20 +2,86 @@
 //! `x <=> m[e]`, `x ^= m[e]`, `park`, `parkz`, `wake`, `wakez` and `burn`
 //! (crate README, The data memory, Park and burn).
 //!
-//! **When the guard is left out.** A memory access is guarded unless its
-//! address is a literal below `msize`: then every run reads the same word,
-//! which is in the program's memory, and the guard could never stop. Any
-//! other address is guarded, however it is computed.
+//! **When the guard is left out.** A memory access is guarded unless
+//! [`expr_range`] bounds every word its address `e` can evaluate to strictly
+//! below `msize`: then no run reaches `msize` or above, and the guard could
+//! never stop. Any other address is guarded.
 
 use super::ProcCode;
 use crate::regs::Home;
-use crate::spill::V;
+use crate::select::{Mode, Sel};
+use crate::spill::{V, assign};
 use crate::{At, Error};
-use recant_mir::ir::{Expr, FlagOp, MemOp, Value};
+use recant_mir::ir::{BinOp, Expr, FlagOp, MemOp, ShiftOp, Value};
+
+/// Smallest `2^k - 1` mask at least `m` (`0` for `0`).
+fn bit_mask(m: u32) -> u32 {
+    match m {
+        0 => 0,
+        _ => u32::MAX >> m.leading_zeros(),
+    }
+}
+
+/// Conservative unsigned `(min, max)` interval of `e` on every store.
+pub fn expr_range(e: &Expr) -> (u32, u32) {
+    match e {
+        Expr::Lit(k) => (*k, *k),
+        Expr::Val(_) => (0, u32::MAX),
+        Expr::Not(_) | Expr::Bin(BinOp::Eq | BinOp::Lt, ..) => (0, 1),
+        Expr::Shift(_, _, 32..) => (0, 0),
+        Expr::Shift(ShiftOp::Right, a, k) => {
+            let (lo, hi) = expr_range(a);
+            (lo >> k, hi >> k)
+        }
+        Expr::Shift(ShiftOp::Left, a, k) => {
+            let (lo, hi) = expr_range(a);
+            let max = u64::from(hi) << k;
+            if max <= u64::from(u32::MAX) {
+                (lo << k, max as u32)
+            } else {
+                (0, u32::MAX)
+            }
+        }
+        Expr::Bin(BinOp::And, a, b) => {
+            let ((_, ma), (_, mb)) = (expr_range(a), expr_range(b));
+            (0, (bit_mask(ma) & bit_mask(mb)).min(ma).min(mb))
+        }
+        Expr::Bin(BinOp::Or | BinOp::Xor, a, b) => {
+            let ((_, ma), (_, mb)) = (expr_range(a), expr_range(b));
+            (0, bit_mask(ma) | bit_mask(mb))
+        }
+        Expr::Bin(BinOp::Add, a, b) => {
+            let ((la, ha), (lb, hb)) = (expr_range(a), expr_range(b));
+            let hi = u64::from(ha) + u64::from(hb);
+            if hi <= u64::from(u32::MAX) {
+                (la + lb, hi as u32)
+            } else {
+                (0, u32::MAX)
+            }
+        }
+        Expr::Bin(BinOp::Sub, a, b) => {
+            let ((la, ha), (lb, hb)) = (expr_range(a), expr_range(b));
+            if la >= hb {
+                (la - hb, ha - lb)
+            } else {
+                (0, u32::MAX)
+            }
+        }
+        Expr::Bin(BinOp::Mul, a, b) => {
+            let ((la, ha), (lb, hb)) = (expr_range(a), expr_range(b));
+            let hi = u64::from(ha) * u64::from(hb);
+            if hi <= u64::from(u32::MAX) {
+                ((u64::from(la) * u64::from(lb)) as u32, hi as u32)
+            } else {
+                (0, u32::MAX)
+            }
+        }
+    }
+}
 
 /// Is the address `e` proven below `msize` (module doc)?
 pub fn proven(e: &Expr, msize: u32) -> bool {
-    matches!(e, Expr::Lit(k) if *k < msize)
+    expr_range(e).1 < msize
 }
 
 impl ProcCode<'_> {
@@ -34,10 +100,21 @@ impl ProcCode<'_> {
         let slots = self.slots.clone();
         let reg = move |v: Value| V::Var(slots.iter().position(|w| *w == v).unwrap_or(0));
         let layout = self.layout;
-        let code = self.select(&reg, |s| {
+        let build = |s: &mut Sel| {
             s.names(layout, Some(V::Var(d)), addr);
-            s.mem(op, V::Var(d), addr, guard)
-        })?;
+            s.mem(op, V::Var(d), addr, guard);
+        };
+        let mut keep = Sel::new(&reg, Mode::Keep);
+        build(&mut keep);
+        let kept = keep
+            .finish()
+            .ok()
+            .and_then(|c| assign(&c, layout).ok())
+            .filter(|a| a.slots == 0);
+        let code = match (kept, self.select(&reg, build)) {
+            (Some(k), Ok(u)) if k.ops.len() <= u.len() => k.ops,
+            (_, res) => res?,
+        };
         self.step(At::Stmt(j), &code)?;
         self.slots[d] = dst;
         Ok(())

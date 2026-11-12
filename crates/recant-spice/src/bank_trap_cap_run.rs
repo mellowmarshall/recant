@@ -6,7 +6,7 @@
 //! Segments run single-threaded (`set num_threads=1`) with trapezoidal
 //! integration at `option abstol=1e-12` (`< 1e-19 J/cycle` error across the
 //! 33,750 BSIM-CMG OSDI switch fins on `vdd`, falling back to `method=gear`
-//! only on `Timestep too small`).
+//! only on `Timestep too small` or a [`SEG_WALL`] trapezoidal chatter stall).
 //!
 //! Each of the rail's 3 even-harmonic BVD traps (`k = 2, 4, 6`) sits between
 //! `bk<ph>` and its own actuator node `tp<ph>_<i>` behind a `0 V` current
@@ -20,6 +20,7 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
+use std::time::Duration;
 
 use crate::bank::{Cx, Design, ORDER, Resonator};
 use crate::bank_cosim::{self as bc, Split, theta};
@@ -30,7 +31,7 @@ use crate::bank_trap_cap::{
     CapAct, CapBank, CapCode, CapTrim, SwitchUnit, act_y, drifted_plant, locked_cap, pick_code,
     switch_y,
 };
-use crate::bank_trap_run::{PWL, SEGMENT, SEGMENT_CYCLE, STEPS, TrapCycle, motional_loss};
+use crate::bank_trap_run::{PWL, SEGMENT, STEPS, TrapCycle, motional_loss};
 use crate::clocks::Timing;
 use crate::deck::Tools;
 use crate::devices::Device;
@@ -39,6 +40,20 @@ use crate::s2lal_tran::{Run, col, steered_threads};
 
 /// Format version of stored switched-`C_L` segments.
 pub const EXTRACT_CAP: u32 = 1;
+
+/// Estimated peak memory per cycle of a single-rail `num_threads=1` switched-`C_L`
+/// segment, bytes (`192 MiB` per 16-cycle segment vs `~70 MiB` measured `VmHWM`).
+pub const CAP_SEGMENT_CYCLE: u64 = 12 << 20;
+
+/// Wall-time limit of one trapezoidal segment before `method=gear` fallback
+/// ([`crate::ngspice::with_wall_limit`]): segments normally take 1.5–4 s,
+/// while rare `V_DS ≈ 0` trapezoidal LTE chatter stalls above `delmin`.
+pub const SEG_WALL: Duration = Duration::from_secs(30);
+
+/// Whether a trapezoidal segment failed or stalled and should retry on Gear.
+pub fn stalled(err: &str) -> bool {
+    err.contains("Timestep too small") || err.contains(crate::ngspice::TIMED_OUT)
+}
 
 /// Shared parameters of a switched-`C_L` trap-deck run.
 pub struct CapTrapped<'a> {
@@ -361,25 +376,29 @@ fn segment(
         tmax: t.cycle() / STEPS as f64,
         saved: Some(&[]),
     };
-    let tab = crate::ngspice::sized(seq.len() as u64 * SEGMENT_CYCLE, || {
-        steered_threads(
-            r.tools,
-            &run,
-            1,
-            &text,
-            ("option abstol=1e-12\n", ""),
-            &want,
-        )
+    let tab = crate::ngspice::sized(seq.len() as u64 * CAP_SEGMENT_CYCLE, || {
+        crate::ngspice::with_wall_limit(SEG_WALL, || {
+            steered_threads(
+                r.tools,
+                &run,
+                1,
+                &text,
+                ("option abstol=1e-12\n", ""),
+                &want,
+            )
+        })
         .or_else(|e| {
-            if e.contains("Timestep too small") {
-                steered_threads(
-                    r.tools,
-                    &run,
-                    1,
-                    &text,
-                    ("option method=gear abstol=1e-12\n", ""),
-                    &want,
-                )
+            if stalled(&e) {
+                crate::ngspice::with_wall_limit(SEG_WALL * 2, || {
+                    steered_threads(
+                        r.tools,
+                        &run,
+                        1,
+                        &text,
+                        ("option method=gear abstol=1e-12\n", ""),
+                        &want,
+                    )
+                })
             } else {
                 Err(e)
             }

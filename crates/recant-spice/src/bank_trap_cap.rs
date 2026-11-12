@@ -17,9 +17,10 @@
 //! `+0.38×` of `2°` at `10 MHz`, exceeding the `0.34×` even budget `[I]`)
 //! unless the traps' nominal `L_m` is pre-biased high (`f_s` set low by
 //! [`PREBIAS_PPM`], `500 ppm`, `L_m` raised by `1000 ppm`), which rescues
-//! `+286 ppm` back inside `0.34×` (`≤ +0.26×` across `±25 %` reading error and
-//! `+12 %` bias) at the cost of keeping `Code(26)` (`100.5 pF/trap`) active at
-//! `0 ppm`.
+//! `+286 ppm` inside `0.34×` `[I]` at `10 MHz` (`≤ +0.21×` single-rail, `≤ +0.33×`
+//! 8-rail `Error::Evens`, and `+0.35×`/`+0.343×` on `1 MHz` phase-2 `Evens` when
+//! `+12 %` bias clamps at `Code(255)`) at the cost of `Code(26)` (`100.5 pF/trap`)
+//! active at `0 ppm`.
 //!
 //! **Intentional `+12 %` reading bias.** At `2ω` the rest of the rail is
 //! capacitive (`B_0 > 0`), so `|Y_rail(u)|²` (`u = X_m / R_m`) has nonzero
@@ -47,13 +48,21 @@
 //! (`Code(40)`, `125.0 pF/trap`) out of `12.030 nF` installed across `24`
 //! traps, adds `1.65–2.14 fJ/cycle` switch loss across 8 rails (`0.97–2.03 fJ`
 //! pre-biased), and shifts the rail's odd-harmonic capacitance by `−1.728 ..
-//! −0.202 fF` (`< 0.004 %` of `C_T`). At `~10.9 fF/µm²` BEOL M2–M7 MOM density
-//! (`~33 fF/µm²` stacked FEOL MOS + BEOL MOM) `[I]`, 24 traps span `0.0013 mm²`
-//! switches, `0.306 / 0.275 mm²` engaged MOM, and `1.104 mm²` installed MOM
-//! (`0.365 mm²` stacked) `[I]`, holding `#142`'s `G` on the 8-phase
-//! `Shape::Evens` block at `×0.942–0.963` (`Each`) and `×0.933–0.939`
-//! (`Shared`) `[model: non-SPICE rails from rail_y_cap within −1.17 to
-//! +3.18 %]`.
+//! −0.202 fF` (`< 0.004 %` of `C_T`). Across all 8 rails in BSIM-CMG OSDI SPICE
+//! (`tests/bank_trap_cap_rails.rs`, `102` runs, zero `[model]` rails), `#142`'s
+//! `G` on the 8-phase `Shape::Evens` block holds at `×0.941–0.963` (`Each`) and
+//! `×0.932–0.939` (`Shared`) with pure-SPICE 8-rail `Δloss = −1.16 .. +4.74 fJ`
+//! (`sw_loss = 0.963–2.128 fJ`, 8-rail model within `−0.45 to +1.11 %` at `k = 2`,
+//! `−1.42 to +3.29 %` across `k = 2, 4, 6 ≥ 50 µV`, and `−0.59 to −0.36 %` on
+//! total loss). For capacitor area (`24` traps = `12.030 nF`, switches `0.00131 mm²`
+//! `[I]`), pure BEOL M2–M7 MOM (`10.90 fF/µm²` `[I]`) spans `1.104 mm²` installed
+//! (`0.275 mm²` engaged at `Code(40)`) `[I]`, while SPICE-measured `0 V` FEOL MOS +
+//! BEOL MOM ([`crate::bank_trap_feol`], `14.72 fF/µm²` `[I]`, `0` gate leakage)
+//! spans `0.817 mm²` installed (`0.204 mm²` engaged) `[I]`; `0.70 V`-biased FEOL
+//! MOS (`22.63` / `27.00 fF/µm²` stacked `[I]`, `nmos_sram` `toxg = 1.80 nm`,
+//! `qmfactor = 2.5`; `pmos_sram` `toxg = 1.95 nm`, `qmfactor = 0`) incurs `igcmod = 1`
+//! gate tunneling (floating `tp` collapses `C_act` `-40.5 %` to `74.42 pF` at `14.2 nA/trap`;
+//! DC-bleed-tied `tp = 0 V` leaks `226.1 nA/trap` = `379.9 fJ/cycle` across `24` traps).
 
 use std::f64::consts::PI;
 use std::path::Path;
@@ -86,7 +95,9 @@ pub const TOTAL_TRAPS: usize = EVENS.len() * TICKS;
 /// `asap7.rules` pitches (counting mutual capacitance once) `[I]`, `F / m²`.
 pub const BEOL_MOM_F_PER_M2: f64 = 10.9e-3;
 
-/// Stacked FEOL strong-inversion MOS + BEOL M2–M7 MOM density `[I]`, `F / m²`.
+/// `#478` upper-bound stacked capacitor density placeholder `[I]`, `F / m²`
+/// (superseded by SPICE-measured `0 V` vs `0.70 V` FEOL MOS + PEX `DECAPx10` +
+/// BEOL MOM topologies in [`crate::bank_trap_feol`]).
 pub const STACKED_CAP_F_PER_M2: f64 = 33.0e-3;
 
 /// Standard-cell area per NMOS fin (`54 nm × 270 nm / 3 fins` from

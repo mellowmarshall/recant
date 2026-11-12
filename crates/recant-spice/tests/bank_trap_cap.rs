@@ -321,7 +321,10 @@ fn switched_series_cap_actuator_and_twelve_percent_bias() {
                 "φ{ph} {label} seed {seed}: residual {dp:?} > {RESIDUAL_PCT}%"
             ));
         }
-        if ((mot_j + sw_j) / (mod_mot + mod_sw) - 1.0).abs() > LOSS_FRAC {
+        if ((mot_j + sw_j) / (mod_mot + mod_sw) - 1.0).abs() > LOSS_FRAC
+            || (mot_j / mod_mot - 1.0).abs() > LOSS_FRAC
+            || (sw_j / mod_sw - 1.0).abs() > LOSS_FRAC
+        {
             fails.push(format!(
                 "φ{ph} {label} seed {seed}: loss mismatch {mot_f}+{sw_f} vs {mm_f}+{ms_f}"
             ));

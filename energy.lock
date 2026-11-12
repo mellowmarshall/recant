@@ -33,6 +33,7 @@ crates/recant-lift-kernels/src/lib.rs@kernels::qr_b main 25 0 17 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_c main 21 0 15 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_d main 19 0 13 0 0 1
 crates/recant-lift-kernels/src/lib.rs@kernels::qr_rounds_a main 167503724589 0 103079215145 0 0 12884901903
+crates/recant-lift-kernels/src/lib.rs@kernels::quant::rounding_divide_by_pot main 39 0 47 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::arith::abs main 3 0 7 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::arith::avg_floor main 9 0 11 0 0 1
 crates/recant-lift-suite/src/lib.rs@suite::arith::divu10 main 31 0 31 0 0 1

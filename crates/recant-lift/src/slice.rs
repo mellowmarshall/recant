@@ -280,7 +280,13 @@ pub(crate) fn max_and(ma: u32, mask: u32) -> u32 {
 
 /// Verify on `f` (after loop unrolling) that every `i64` value and operand
 /// lies outside remaining self-loops and is proven `< 2^32` under `f.slices`.
+/// Without slices, every `i64` value is a low-word value instead
+/// (`crate::low64`, #488), and none has a bound.
 pub(crate) fn check_bounds(f: &Function) -> Result<HashMap<String, u32>, Error> {
+    if f.slices.is_empty() {
+        crate::low64::check(f)?;
+        return Ok(HashMap::new());
+    }
     let unsupported = |line: usize, construct: String| Error::Unsupported {
         func: f.name.clone(),
         line,

@@ -145,14 +145,20 @@ fn lift_certificates_on_every_loop_free_lifted_function() {
 }
 
 /// The preconditions are no loophole on the real functions: every one but
-/// the parameter ranges follows from the ranges, and the result is never
-/// poison under them (rustc marks results `noundef`), so no input that
-/// rustc's caller may pass is left out of a lift certificate, and the
-/// poison waiver of `out` never applies.
+/// the parameter ranges and the guarded panics follows from them, and the
+/// result is never poison under them (rustc marks results `noundef`), so no
+/// input that rustc's caller may pass and that returns is left out of a
+/// lift certificate, and the poison waiver of `out` never applies. A
+/// guarded panic (`pre_*panic_*`, the `assert!` of
+/// `quant::rounding_divide_by_pot`, #488) is a stated precondition: a run
+/// that breaks it panics in Rust and returns no result. That precondition
+/// also holds a branch on a poison guard (undefined behaviour), so the
+/// functions with one are counted: a new fixture with a guard fails here
+/// first and is looked at, not assumed.
 #[test]
 #[ignore = "needs Z3: scripts/smt/setup.sh"]
 fn lift_preconditions_exclude_no_valid_input() {
-    let mut checked = 0;
+    let (mut checked, mut guarded) = (0, Vec::new());
     for sym in llvm_ir::defines(ir::ir()) {
         // a function on arrays is arrays.rs's
         let Ok(l) = recant_lift::lift(ir::ir(), &sym)
@@ -170,8 +176,13 @@ fn lift_preconditions_exclude_no_valid_input() {
         let Ok(r) = llvm_walk::encode(&mut s, &f, "p") else {
             continue;
         };
-        let (ranges, rest): (Vec<_>, Vec<_>) =
-            r.pre.iter().partition(|(n, _)| n.starts_with("pre_range_"));
+        let (ranges, rest): (Vec<_>, Vec<_>) = r
+            .pre
+            .iter()
+            .partition(|(n, _)| n.starts_with("pre_range_") || n.contains("panic_"));
+        if ranges.iter().any(|(n, _)| n.contains("panic_")) {
+            guarded.push(demangled(&sym));
+        }
         for (n, t) in &ranges {
             s.assert_named(n, t);
         }
@@ -189,6 +200,11 @@ fn lift_preconditions_exclude_no_valid_input() {
         checked,
         LIFTED_FUNCTIONS - LIFTED_LOOPS,
         "loop-free lifted functions"
+    );
+    assert_eq!(
+        guarded,
+        ["kernels::quant::rounding_divide_by_pot"],
+        "the functions with a guarded panic"
     );
 }
 

@@ -8,6 +8,7 @@ pub mod embed;
 pub mod error;
 pub mod inplace;
 pub mod llvm;
+pub mod low64;
 pub mod memory;
 pub mod ops;
 pub mod panic;

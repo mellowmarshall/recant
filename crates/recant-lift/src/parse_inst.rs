@@ -55,12 +55,11 @@ impl Reader {
                 let [a, c] = parts(rest)[..] else {
                     return Err(self.syntax(line, "expected two operands"));
                 };
-                if self.allow_i64
-                    && a.split_whitespace().find(|t| !FLAGS.contains(t)) == Some("i64")
-                {
+                let wide = a.split_whitespace().find(|t| !FLAGS.contains(t)) == Some("i64");
+                if self.allow_i64 && wide && !(self.low64 && op == "shl") {
                     return Err(self.unsupported(line, format!("64-bit `{op}`")));
                 }
-                let (w, x) = self.typed(line, a)?;
+                let (w, x) = self.typed_val(line, a)?;
                 let y = self.operand(line, Some(c), w)?;
                 (w, w, Op::Bin(bin(op), x, y))
             }
@@ -114,8 +113,11 @@ impl Reader {
                     "trunc" => self.typed_val(line, from)?,
                     _ => self.typed(line, from)?,
                 };
-                let tw = self.ty(line, Some(to.trim()))?;
-                if op == "trunc" {
+                let tw = match op {
+                    "zext" if self.low64 => self.ty_val(line, Some(to.trim()))?,
+                    _ => self.ty(line, Some(to.trim()))?,
+                };
+                if op == "trunc" && !self.low64 {
                     crate::slice::check_trunc64(self, line, from, fw, tw)?;
                 }
                 let op = match op {

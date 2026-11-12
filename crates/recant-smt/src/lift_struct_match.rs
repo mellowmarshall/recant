@@ -32,7 +32,7 @@ pub(crate) fn renamed(s: &Stmt, to: &dyn Fn(&str) -> Option<Expr>) -> Result<Stm
 
 impl St<'_> {
     /// Instruction `k` of block `b` against `stmts` (from `at`): the
-    /// instructions it takes (three for a read-modify-write,
+    /// instructions it takes (three or five for a read-modify-write,
     /// `crate::lift_rmw`).
     pub(crate) fn inst(
         &mut self,

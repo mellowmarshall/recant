@@ -1,29 +1,28 @@
-//! The read-modify-write form of a store at a run-time index (#432, part
-//! of #51): three instructions in a row, outside loops,
+//! The read-modify-write form of a store at a run-time index (#432, #482,
+//! part of #51): three instructions in a row, outside loops,
 //!
 //! ```text
-//! %x = load i32, ptr %p
-//! %y = add i32 %x, %c        (or `add i32 %c, %x`)
-//! store i32 %y, ptr %p
+//! %x = load iW, ptr %p
+//! %y = add iW %x, %c         (or `add iW %c, %x`, W in {8, 16, 32})
+//! store iW %y, ptr %p
 //! ```
 //!
-//! with one pointer `%p` into a written array of 32-bit words
-//! (`crate::store`), `%c` not `%x`, and no other use of `%x` or `%y` in
-//! the function. The walk lifts it as `h <=> m[a]; h += c; h <=> m[a]`
-//! ([`crate::rules::rmw`]), `h` a fresh carrier: 0 before, and 0 again
-//! after, because the second exchange gives the memory the new word and
-//! takes the 0 that the first one left there. So the store keeps no
-//! history word, and the load and the add get no ancilla. `inv(C)` runs
-//! the same statements backward: the word comes back, minus `c`.
+//! with one pointer `%p` into a written array of `W`-bit words (`W` in
+//! `{8, 16, 32}`, `crate::store`), `%c` not `%x`, and no other use of `%x`
+//! or `%y` in the function. At 32 bits the walk lifts it as
+//! `h <=> m[a]; h += c; h <=> m[a]`; at narrow widths (`W < 32`, `s = 32 - W`)
+//! as `h <=> m[a]; h rotl= s; h += c << s; h rotr= s; h <=> m[a]`
+//! ([`crate::rules::rmw`]), `h` a fresh carrier that is 0 before and 0
+//! after. Turning the low `W` bits to the top of the 32-bit word wraps the
+//! addition at `2^W` without disturbing the high `32 - W` bits (`0` on clean
+//! shadow words `< 2^W`), so the store keeps no history word and the load
+//! and add get no ancilla. `inv(C)` runs the bracket backward, restoring the
+//! prior word and returning `h` to 0.
 //!
-//! **Only 32-bit words.** Below 32 bits the add must wrap at `2^w`, for
-//! example `h rotl= 32 - w; h += c << (32 - w); h rotr= 32 - w`. That
-//! form runs right, but the word it stores keeps the high bits of the
-//! word it read, so it equals LLVM's only while each shadow word is below
-//! `2^w`, and the whole-run `lift` certificate must carry that bound
-//! through every aliasing store: on the 16 stores of
-//! `huffman::count_lengths` each result word was undecided at rlimit
-//! 400,000,000 (#432). A narrow read-modify-write keeps its history word.
+//! On narrow multi-store kernels (`arrays::huffman::count_lengths`, 16 `i16`
+//! read-modify-writes), recant-smt's `lift_store_steps` discharges the shadow
+//! bound `< 2^W` inductively one store at a time (`fill`, `store`, `unstore`)
+//! with `Refine::Steps` whole-run fallback for counterexamples (#482).
 //!
 //! Any other store is `crate::store`'s, with its history word: a load or
 //! an add with another use (its value is still needed), another
@@ -39,6 +38,7 @@ use recant_syntax::ast::Stmt;
 /// index, the operand `c`, and the names of the load, the add and the
 /// store.
 pub(crate) struct Rmw<'f> {
+    w: u32,
     array: usize,
     k: u32,
     x: &'f Operand,
@@ -91,10 +91,11 @@ pub(crate) fn triple(f: &Function, b: usize, i: usize) -> Option<Rmw<'_>> {
     };
     let same = (*a2, *k2, x2) == (*array, *k, x) && *v == add.name;
     let w = ld.width;
-    let widths = w == 32 && add.width == w && st.width == w;
+    let widths = matches!(w, 8 | 16 | 32) && add.width == w && st.width == w;
     let written = f.memory.as_ref()?.arrays[*array].shadow.is_some();
     let once = uses(f, &ld.name) == 1 && uses(f, &add.name) == 1;
     (same && widths && written && once).then_some(Rmw {
+        w,
         array: *array,
         k: *k,
         x,
@@ -120,6 +121,6 @@ impl Walk<'_> {
         for n in &r.names[..2] {
             self.rules.insert(n.to_string(), "rmw");
         }
-        Ok(crate::rules::rmw(&h, a, &c))
+        Ok(crate::rules::rmw(r.w, &h, a, &c))
     }
 }

@@ -20,6 +20,7 @@ pub(crate) struct State {
     bases: HashSet<String>,
     slice_names: HashMap<usize, String>,
     prov: HashMap<String, (usize, u32)>,
+    zext64: HashSet<String>,
 }
 
 impl State {
@@ -140,6 +141,7 @@ impl State {
             bases,
             slice_names,
             prov,
+            zext64,
         })
     }
 
@@ -194,7 +196,7 @@ impl State {
                 })?;
                 let step = if let Some(loc) = k_val.trim().strip_prefix('%') {
                     let loc = loc.trim_matches('"');
-                    if mem.has_zext_index(loc) {
+                    if self.zext64.contains(loc) {
                         return Err(format!(
                             "`zext` index `%{loc}` into derived slice pointer `%{base_loc}`"
                         ));

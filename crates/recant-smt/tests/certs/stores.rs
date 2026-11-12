@@ -37,7 +37,7 @@ pub(crate) fn both_in(text: &str, path: &str) -> (Func, Lifted) {
     (f, l)
 }
 
-fn lift(f: &Func, l: &Lifted, what: &str) -> Certificate {
+pub(crate) fn lift(f: &Func, l: &Lifted, what: &str) -> Certificate {
     let c = l.checked().expect("checked");
     cert_lift::lift(f, &c, &Io::of(l), what).unwrap_or_else(|e| panic!("{what}: {e}"))
 }
@@ -78,8 +78,8 @@ fn the_checker_reads_run_time_stores() {
     );
     assert_eq!(f.rets, [16; 16]);
     assert_eq!(f.params.len(), 32);
-    // 16-bit words: each read-modify-write keeps its history word (#432)
-    assert_eq!(structural(&f, &l, KERNEL), [1, 1, 1, 1, 0]);
+    // 16-bit words: every store is a narrow read-modify-write (#482)
+    assert_eq!(structural(&f, &l, KERNEL), [0, 0, 1, 0, 1]);
     // `lift` checks each goal alone (#423), after the premises: the run
     // ends, no bound passed, no panic, not `oob`, the memory, and each
     // variable (16 result words, every other one as it started)
@@ -106,12 +106,12 @@ fn the_checker_reads_run_time_stores() {
         assert_eq!(names[..3], ["i", "v", "t@0"]);
         assert_eq!(f.rets.len(), 8);
     }
-    // each read-modify-write form (#432): of 32-bit words its lemma, else
-    // (narrow words, a second use of the load) a store with its history
+    // each read-modify-write form (#432, #482): of 8-, 16- or 32-bit words
+    // its lemma, else (a second use of the load) a store with its history
     for (w, k, twice) in RMW_FORMS {
         let (f, l) = both_in(&rmw_ir(w, k, twice), "f");
         let [store, _, bound, _, rmw] = structural(&f, &l, "rmw");
-        let one = w == 32 && !twice;
+        let one = !twice;
         assert_eq!(
             (store, bound, rmw),
             (usize::from(!one), 1, usize::from(one))
@@ -155,6 +155,10 @@ pub(crate) fn rmw_forms() -> Vec<(String, (Func, Lifted))> {
         (32, None, false),
         (32, Some(-1), false),
         (16, None, false),
+        (16, Some(-1), false),
+        (8, None, false),
+        (8, Some(1), false),
+        (16, Some(1), true),
         (32, Some(1), true),
     ]
     .into_iter()

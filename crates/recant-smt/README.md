@@ -266,23 +266,20 @@ value zero-extended in a 32-bit word and ignores the flags.
   store template `h ^= v; h <=> m[base + x]` with its store, history and
   bound lemmas, the copies out of the shadow, the memory relation word by
   word) and `lift-sim` (#423, `sim_lift_mem`: the memory at each cut,
-  below). **The read-modify-write form** (#432, `lift_rmw`): a run-time
-  load of a written array of 32-bit words, an `add` of the loaded value
-  and an operand `c`, and a store of the sum through the same pointer,
-  three instructions in a row with no other use of the load or the add,
-  is lifted with no history word: `h <=> m[base + x]; h += c; h <=>
-  m[base + x]`, `h` a carrier that is 0 before and after. The structural
-  check matches it to the lifter's table (`recant_lift::rules::rmw`) and
-  proves its lemma, which runs those very statements against the
-  reading's load, add and store, poison word by word; `lift`, `lift-mem`
-  and `lift-sim` read the program as before (the mirror is cut after
-  each of the two exchanges). A narrow read-modify-write keeps its
-  history word: with the add turned to the word's top it runs right, but
-  `huffman::count_lengths`'s whole-run `lift` was undecided at rlimit
-  400,000,000 for each result word (each stored word equals LLVM's only
-  while every shadow word is below `2^16`, which the solver must carry
-  through the 16 aliasing stores). A store in a loop is refused by name
-  by both readers, a read-modify-write too.
+  below). **The read-modify-write form** (#432, #482, `lift_rmw`): a run-time
+  load of a written array of 8-, 16- or 32-bit words, an `add` of the
+  loaded value and an operand `c`, and a store of the sum through the
+  same pointer, three instructions in a row with no other use of the load
+  or the add, is lifted with no history word: `h <=> m[base + x]; h += c;
+  h <=> m[base + x]` at 32 bits, and `h <=> m[base + x]; h rotl= 32 - w;
+  h += c << (32 - w); h rotr= 32 - w; h <=> m[base + x]` at 8 and 16 bits,
+  `h` a carrier that is 0 before and after. The structural check matches
+  it to the lifter's table (`recant_lift::rules::rmw`) and proves its
+  lemma (including `h = 0` restoration); for narrow multi-store kernels
+  (`huffman::count_lengths`), `lift_store_steps` proves per-store `fill`,
+  `store` and `unstore` lemmas with `Refine::Steps` whole-run fallback
+  (below). A store in a loop is refused by name by both readers, a
+  read-modify-write too.
   Refused: a run-time index into an array stored at a constant index, a
   written array reached at a constant index, a store into
   a table, a step that is not the load's width, a misaligned offset, a
@@ -3488,3 +3485,36 @@ near-miss refutations (low-32-bit length `2^32`, dropped `pre_slice`, counted
 bound `times - 1`, unguarded load `s[0]` at `len = 0`, mutated slice copy-in
 offset, 64-bit `add` wraparound in `lemmas_64`, and stored-memory poison
 indexing a slice after an unrolled counted loop in `sim_lift`).
+
+
+## Narrow read-modify-writes and stepped store lemmas (#482)
+
+Slice of #51 (follow-up of #432 and #477). Narrow (`8`- and `16`-bit)
+run-time `add` read-modify-writes now lift without a history word via the
+5-statement rotate/add/rotate bracket (`h <=> m[a]; h rotl= 32 - w;
+h += c << (32 - w); h rotr= 32 - w; h <=> m[a]`). On
+`arrays::huffman::count_lengths` (16 `i16` read-modify-writes), ancillary
+variables drop from 64 to 32 (0 `Role::History`, 16 `Role::Carrier`),
+wrapped variables from 112 to 80 (frame variables from 91 to 59, 21 in
+registers; `msize` unchanged at 48), `^= m[...]` memory loads from 48 to 16,
+R-MIR instructions move from 208 to 240 unwrapped (272 to 304 wrapped,
+trading 32 ancillas and 32 memory loads for +32 in-register rotate/shift
+statements across the 16 forward and 16 uncompute brackets), and
+`backend_split` backward parts drop from 937 (740 distinct, max rlimit
+6,116,793) to 841 (707 distinct, max rlimit 309,265).
+
+To avoid carrying `< 2^w` across `2 * K` chained aliasing `store` terms in
+one monolithic query, `lift_store_plan` and `lift_store_steps` decompose
+loop-free single-block `Contract::Copy` functions with `K >= 2` stores into
+sound inductive lemmas (`fill`, `store 0..K`, and `unstore 0..K` on a free
+`m_in` array for `cert_lift::lift`; `fill` and `store 0..K` plus per-word
+output claims for `sim_lift::lift`), each proved in Z3 before the stepped
+end query and paired with `Refine::Steps` fallback to the unstepped
+whole-run certificate when any lemma is not proved (so near-miss bugs in a
+middle store are still refuted with concrete counterexamples). On a cold
+cache, `arrays::huffman::count_lengths` proves at max rlimit 6,145,504
+(`cert_lift::lift`, removed from `LONG`) and 454,523 (`sim_lift::lift`).
+Also retains `zext64` in `llvm_slice_ptr::State` (paired with
+`recant_lift::slice_ptr::State`) so `zext ... to i64` into a derived slice
+pointer is refused regardless of textual block order, and checks width
+wrapping in `recant_lift::bound::Outside::min` on `Add`.

@@ -128,10 +128,10 @@ fn run_time_stores_run_as_their_models() {
 }
 
 /// Each read-modify-write form (`rmw_ir`: `t[i & 7] += c` of 8, 16 and 32
-/// bits, `c` a constant or `v`) of 32-bit words lifts as two exchanges of
-/// one carrier around the add, with no history word; of narrow words, or
-/// with a second use of the load, as a load and a store with its history
-/// word. Each runs as its model on the
+/// bits, `c` a constant or `v`) lifts with one carrier and no history word
+/// (3 statements at 32 bits, 5 rotate/add/rotate statements at 8 and 16 bits,
+/// #482); with a second use of the load, as a load and a store with its
+/// history word. Each runs as its model on the
 /// interpreter and the backend, forward and backward, with sums that
 /// wrap at `2^w`.
 #[test]
@@ -144,7 +144,7 @@ fn read_modify_writes_run_as_their_models() {
             .roles
             .iter()
             .filter(|r| **r == recant_lift::walk::Role::Carrier);
-        let one = w == 32 && !twice;
+        let one = !twice;
         assert_eq!(carriers.count(), usize::from(one), "{what}");
         // each direction: the fill, then two exchanges for the
         // read-modify-write, else one per store

@@ -226,11 +226,6 @@ pub const LONG: &[(&str, Claim, &str)] = &[
         Claim::BackendSim,
         "eight unrolled CRC rounds by bits: about 41 s",
     ),
-    (
-        "arrays::huffman::count_lengths",
-        Claim::Lift,
-        "headroom: 16 stores at a run-time index (#387) prove at rlimit 87.2M, 87% of the attempt limit",
-    ),
 ];
 
 /// The claims whose exact form is tried first ([`cert::First::Exact`],

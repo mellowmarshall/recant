@@ -283,6 +283,24 @@ fn pointer_iterator_slices_read_and_refuse_near_misses_by_name() {
         "define i32 @f({ro16} %s.0, {len16} %s.1) {{\nstart:\n  %p = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  %c = icmp eq ptr %p, %s.0\n  %r = zext i1 %c to i32\n  ret i32 %r\n}}\n"
     );
     refused(&bad_rt_step, &[("s.0", 4)], &["run-time step"]);
+
+    let zext_before = format!(
+        "define i32 @f({ro8} %s.0, {len8} %s.1, i32 noundef %k) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  %zk = zext nneg i32 %k to i64\n  br label %loop\nloop:\n  %p = phi ptr [ %s.0, %start ], [ %np, %loop ]\n  %b = load i8, ptr %p, align 1\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 %zk\n  %d = icmp eq ptr %np, %end\n  br i1 %d, label %exit, label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
+    );
+    refused(
+        &zext_before,
+        &[("s.0", 4)],
+        &["`zext` index `%zk` into derived slice pointer `%p`"],
+    );
+
+    let zext_after_loop = format!(
+        "define i32 @f({ro8} %s.0, {len8} %s.1, i32 noundef %k) {{\nstart:\n  %end = getelementptr inbounds nuw i8, ptr %s.0, i64 %s.1\n  br label %dom\nloop:\n  %p = phi ptr [ %s.0, %dom ], [ %np, %loop ]\n  %b = load i8, ptr %p, align 1\n  %np = getelementptr inbounds nuw i8, ptr %p, i64 %zk\n  %d = icmp eq ptr %np, %end\n  br i1 %d, label %exit, label %loop\ndom:\n  %zk = zext nneg i32 %k to i64\n  br label %loop\nexit:\n  %r = zext i8 %b to i32\n  ret i32 %r\n}}\n"
+    );
+    refused(
+        &zext_after_loop,
+        &[("s.0", 4)],
+        &["`zext` index `%zk` into derived slice pointer `%p`"],
+    );
 }
 
 #[test]

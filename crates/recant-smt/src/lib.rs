@@ -41,6 +41,8 @@ pub mod lift_shift;
 pub mod lift_split;
 pub mod lift_steps;
 pub mod lift_store;
+mod lift_store_plan;
+pub mod lift_store_steps;
 pub mod lift_struct;
 mod lift_struct_consume;
 mod lift_struct_match;

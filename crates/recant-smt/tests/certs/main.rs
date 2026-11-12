@@ -68,6 +68,7 @@ mod slices_near;
 mod slices_ptr;
 mod slices_ptr_near;
 mod stores;
+mod stores_narrow_near;
 mod stores_poison;
 mod stores_rmw;
 mod stores_sim;

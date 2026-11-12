@@ -7,8 +7,7 @@
 //! with its `backend-sim`, `backend-back-sim` and backward form.
 //!
 //! What the kernel needed (#449):
-//! - **A frame variable's flag across a call.** The kernel has 112
-//!   variables, so 91 live in the frame. A call's outcome was free, so a
+//! - **A frame variable's flag across a call.** The kernel had 112 variables in #449 (80 since #482, so 59 live in the frame). A call's outcome was free, so a
 //!   frame variable could come back parked, which no PISA-T machine holds:
 //!   `backend-sim` was refuted at `main`'s end. Every cut, a callee's exit
 //!   included, claims a frame variable live, from a start that has it
@@ -45,7 +44,7 @@ pub fn kernel() -> (Module, Compiled) {
     let (_, l) = both_in(arrays_ir(), KERNEL);
     let w = l.memory.as_ref().expect("a program with the data memory");
     let c = wf::check(&w.module).expect("checked");
-    assert_eq!((w.msize(), w.module.vars.len()), (48, 112));
+    assert_eq!((w.msize(), w.module.vars.len()), (48, 80));
     let p = compile_mem(&c, w.msize()).expect("compiles");
     (w.module.clone(), p)
 }
@@ -78,20 +77,20 @@ fn the_kernel_builds_its_backend_certificates() {
     }
     let bytes: Vec<usize> = a.iter().map(|c| c.query.len()).collect();
     println!("{KERNEL}: query bytes {bytes:?}");
-    // the 91 frame variables (21 have a register), after main's second call
-    let returned = (0..112)
+    // the 59 frame variables (21 have a register), after main's second call
+    let returned = (0..80)
         .filter(|i| {
             let live = format!("(=> c0_b0_c1_ok (= c0_b0_c1_p{i} (_ bv0 2)))");
             a[0].query.contains(&live)
         })
         .count();
-    assert_eq!(returned, 91);
+    assert_eq!(returned, 59);
     let (m, p) = kernel();
     let c = wf::check(&m).expect("checked");
     let f = backward_fallbacks(&c, &p).expect("built");
     let n = [f.spans, f.paths, f.links, f.transfers, f.exchs];
     assert_eq!(n, [0; 5]);
-    assert_eq!((f.taken, f.guarded, f.stopped), (50, 191, 27));
+    assert_eq!((f.taken, f.guarded, f.stopped), (50, 223, 27));
 }
 
 /// `backend-sim` and `backend-back-sim` prove the kernel.

@@ -111,12 +111,12 @@ fn near_misses_of_stores_in_lift_sim_are_refused() {
         &swapped,
         "exchanges a word with the data memory (EXCH) and stores at no run-time index",
     );
-    // the kernel's one block, and its mirror, in 16 pieces of one store
-    // each (the fill is in the first; the compute half ends with a store)
+    // the kernel's one block, and its mirror, in 32 pieces of one exchange
+    // each (two per narrow read-modify-write; the fill is in the first)
     let (_, k) = both_in(arrays_ir(), KERNEL);
     let h = lift_split::split(&k.module.main, &k.outputs).expect("halves");
     let (c, u, labels) = lift_split::pieces(&h).expect("an uncompute half");
-    assert_eq!((c.blocks.len(), u.blocks.len(), labels.len()), (16, 16, 15));
+    assert_eq!((c.blocks.len(), u.blocks.len(), labels.len()), (32, 32, 31));
     let exch = |b: &recant_mir::ir::Block| {
         let at = b.body.iter().filter(|i| matches!(i, Instr::Mem { op: recant_mir::ir::MemOp::Exch, addr, .. } if !matches!(addr, recant_mir::ir::Expr::Lit(_))));
         at.count()

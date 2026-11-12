@@ -1,19 +1,21 @@
-//! The read-modify-write form in the structural lift check (#432, part of
-//! #51; [`crate::lift_struct`]), read apart from the lifter's
+//! The read-modify-write form in the structural lift check (#432, #482,
+//! part of #51; [`crate::lift_struct`]), read apart from the lifter's
 //! (`recant_lift::rmw`). Trusted code, with the rest of the check.
 //!
 //! **Which instructions** ([`triple`]): a run-time load of a written
-//! array of 32-bit words (`crate::llvm_store`), an `add` of the loaded
-//! value and an
-//! operand `c` that is not it, and a run-time store of the sum through
-//! the same pointer (the same array, element, index and width), three
-//! instructions in a row of one block, with no other use of the load or
-//! the add in the function. Any other store is `crate::lift_store`'s.
+//! array of 8-, 16- or 32-bit words (`crate::llvm_store`), an `add` of
+//! the loaded value and an operand `c` that is not it, and a run-time
+//! store of the sum through the same pointer (the same array, element,
+//! index and width), three instructions in a row of one block, with no
+//! other use of the load or the add in the function. Any other store is
+//! `crate::lift_store`'s.
 //!
-//! **The template** (the lifter's table, `recant_lift::rules::rmw`): `h
-//! <=> m[base + x]; h += c; h <=> m[base + x]`, `x` and `c` the reads of
-//! the index and the operand, `base` the store's base, and `h` a fresh
-//! ancilla of no value (0 before). After it, `h` holds no value.
+//! **The template** (the lifter's table, `recant_lift::rules::rmw`):
+//! `h <=> m[base + x]; h += c; h <=> m[base + x]` at 32 bits, and
+//! `h <=> m[base + x]; h rotl= 32 - w; h += c << (32 - w); h rotr= 32 - w; h <=> m[base + x]`
+//! at narrow widths (`w < 32`), `x` and `c` the reads of the index and the
+//! operand, `base` the store's base, and `h` a fresh ancilla of no value
+//! (0 before, and proven 0 again after).
 //!
 //! **The lemma** ([`lemma`]): from the memory relation of
 //! `crate::lift_store` at a free word `a`, the template keeps the
@@ -123,7 +125,11 @@ pub fn triple(f: &Func, b: usize, k: usize) -> Option<Rmw<'_>> {
         val: Arg::Local(an.to_string()),
     };
     let w = load.width;
-    let shape = op == "add" && store.kind == at && w == 32 && add.width == w && store.width == w;
+    let shape = op == "add"
+        && store.kind == at
+        && matches!(w, 8 | 16 | 32)
+        && add.width == w
+        && store.width == w;
     let written = f.memory.as_ref()?.arrays.get(*array)?.shadow.is_some();
     let once = uses(f, ln) == 1 && uses(f, an) == 1;
     (shape && written && once).then_some(Rmw {
@@ -167,7 +173,7 @@ impl St<'_> {
                 "a read-modify-write's carrier `{h}` is not a fresh ancilla"
             ));
         }
-        let want = recant_lift::rules::rmw(&h, address(*base, x.clone()), &c);
+        let want = recant_lift::rules::rmw(r.store.width, &h, address(*base, x.clone()), &c);
         let got = stmts.get(*at..*at + want.len());
         if got != Some(&want[..]) || ops::reads(&x, &h) || ops::reads(&c, &h) {
             return Err(format!(
@@ -192,7 +198,11 @@ impl St<'_> {
 /// The R-MIR memory after `body` from memory `lm` and carrier 0: each
 /// statement an exchange or an update of `h`, each expression on the
 /// words `words` of the placeholders.
-fn run(s: &mut Script, body: &[Stmt], words: &HashMap<Value, String>) -> Result<String, String> {
+fn run(
+    s: &mut Script,
+    body: &[Stmt],
+    words: &HashMap<Value, String>,
+) -> Result<(String, String), String> {
     let (mut lm, mut h) = ("lm".to_string(), lit(32, 0));
     for st in body {
         match &st.kind {
@@ -214,7 +224,7 @@ fn run(s: &mut Script, body: &[Stmt], words: &HashMap<Value, String>) -> Result<
             _ => return Err("a read-modify-write step that is not one of its carrier".into()),
         }
     }
-    Ok(lm)
+    Ok((lm, h))
 }
 
 /// The constant operand `c` as the check reads it (`St::read`).
@@ -227,7 +237,7 @@ fn constant(c: &Arg) -> Expr {
 
 /// A read-modify-write's statements: carrier, address and operand (the
 /// check's is the lifter's table, `recant_lift::rules::rmw`).
-pub type Steps = fn(&str, Expr, &Expr) -> Vec<Stmt>;
+pub type Steps = fn(u32, &str, Expr, &Expr) -> Vec<Stmt>;
 
 /// The lemma of the read-modify-write at instruction `k` of block `b` of
 /// `f` (the module documentation), its R-MIR side the statements `steps`
@@ -248,7 +258,7 @@ pub fn lemma(f: &Func, (b, k): (usize, usize), steps: Steps) -> Result<Certifica
     };
     let mut s = Script::new();
     s.comment(&format!(
-        "recant-smt lift-rule lemma: read-modify-write at base {base}, width {w}\nclaim: from the memory relation at word a, `h <=> m[base + x0]; h += c; h <=> m[base + x0]` from h = 0 keeps it at a: the R-MIR word is the LLVM memory's unless that word is poison, below 2^w in the shadow, unchanged outside it"
+        "recant-smt lift-rule lemma: read-modify-write at base {base}, width {w}\nclaim: from the memory relation at word a and h = 0, rules::rmw({w}) keeps the relation at a (below 2^w in the shadow, unchanged outside it) and restores h = 0"
     ));
     s.declare("lm", Sort::Mem);
     s.declare("mm", Sort::Mem);
@@ -291,8 +301,9 @@ pub fn lemma(f: &Func, (b, k): (usize, usize), steps: Steps) -> Result<Certifica
     let q2 = ite(&eq(&a, &raddr), &y.poison, "q");
     // R-MIR: the template's own statements on placeholders
     let x = address(*base, ops::var(&crate::lift_rules::operand(0)));
-    let lm2 = run(&mut s, &steps("h", x, &ce), &words)?;
+    let (lm2, h2) = run(&mut s, &steps(w, "h", x, &ce), &words)?;
     let kept = and(&[
+        eq(&h2, &lit(32, 0)),
         relation(&lm2, &mm2.bits, &a, &q2, (&inside, w)),
         app(
             "=>",

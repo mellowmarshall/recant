@@ -83,6 +83,7 @@ pub mod bank_lock;
 pub mod bank_loop;
 pub mod bank_loop_run;
 pub mod bank_margin;
+pub mod bank_margins;
 pub mod bank_one_mhz;
 pub mod bank_phases;
 pub mod bank_relock;

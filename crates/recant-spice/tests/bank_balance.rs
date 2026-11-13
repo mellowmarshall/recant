@@ -117,7 +117,8 @@ fn breakdown(d: &Design, label: &str, e: &Eight) {
                 .filter(|y| {
                     bm::band(d, &y.v, true) > WAVE_MARGIN
                         || bc::errors(d, &y.v).iter().any(|x| {
-                            let (a, p) = bm::margin_of(x.0);
+                            let m = &recant_spice::bank_margins::of_design(d).set;
+                            let (a, p) = recant_spice::bank_margins::margin_in(m, x.0);
                             x.1.abs() > a || x.2.abs() > p
                         })
                 })

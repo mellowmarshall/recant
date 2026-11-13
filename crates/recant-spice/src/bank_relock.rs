@@ -6,7 +6,7 @@
 //!
 //! **A bounded larger step** ([`Law::scaled`]): each harmonic's step is
 //! [`crate::bank_slow::Slow::step`] of its own derived margin
-//! ([`crate::bank_margin::margin_of`]), not of #18's 2%. The bound is that
+//! ([`STEPS`]: #383's margins on #269's bench), not of #18's 2%. The bound is that
 //! margin: the 9th's step is 10 times #370's, the 7th's 4.95 times, the
 //! 5th's 2.1 times; the 1st's and the 3rd's do not change.
 //!
@@ -47,13 +47,18 @@
 //! 4096 cycles: the 1st's and the 3rd's envelopes (943 and 294 cycles
 //! [model]) need more than 32 updates at that step. The law holds every harmonic at
 //! 0.3–0.6 of its derived margin, not within #383's joint budget
-//! ([`JOINT`]): the sign-LMS dither is about `(1 + p)` steps. A hold
+//! (`0.15`, now [`share`]): the sign-LMS dither is about `(1 + p)` steps. A hold
 //! schedule ([`Hold`]) acquires with the law's step and then holds with a
 //! smaller one: from cycle 3072 [I] (chosen after these runs' first locks)
 //! at a quarter of it, the loop is within the joint budget for 833–1024 of
 //! the last 1024 cycles of 6144 (12 runs), fully in 8 of them; the others
 //! leave it for up to 120 cycles in a row (the 9th's, the 7th's and the
 //! 5th's amplitude).
+//!
+//! **#506: the counts above are on #383's `LVT` margins and share.** On
+//! the `10 MHz` pick's own device ([`crate::bank_margins::SRAM_070`]) every
+//! turned-law run leaves the margins again after its first lock, and no
+//! guarded run stays within the joint budget (`tests/bank_relock_turned.rs`).
 //!
 //! **#426: M = 32 is the pick.** At M = 128, no law of the turned law
 //! with a state-driven hold ([`crate::bank_settle`]; acquiring steps
@@ -66,7 +71,7 @@
 use crate::bank::{Cx, Design};
 use crate::bank_cosim::{self as bc, Drive};
 use crate::bank_lock::AMP_MARGIN;
-use crate::bank_margin::margin_of;
+use crate::bank_margins::{self as ms, Set};
 use crate::bank_relock_model as model;
 use crate::bank_slow::Slow;
 use crate::bank_slow_run::{Case, Cycle, needed, nominal};
@@ -113,7 +118,7 @@ impl Law {
             .bank
             .harmonics()
             .zip(h)
-            .map(|(k, x)| x * margin_of(k).0 / AMP_MARGIN)
+            .map(|(k, x)| x * ms::margin_in(&STEPS, k).0 / AMP_MARGIN)
             .collect();
         (dc, h)
     }
@@ -145,7 +150,7 @@ impl Law {
                 let g = model::response(m, s.m);
                 let size = if self.env {
                     let a = if self.scaled {
-                        margin_of(m.k).0
+                        ms::margin_in(&STEPS, m.k).0
                     } else {
                         AMP_MARGIN
                     };
@@ -204,11 +209,20 @@ impl Hold {
     }
 }
 
-/// #383's joint budget, fraction of every derived margin
-/// ([`crate::bank_margin::Error::Joint`]): 0.15 of each phase and
-/// amplitude margin at once cost at most 0.66× the 3rd's 2° on #269's
-/// bench, for every sign pattern.
-pub const JOINT: f64 = 0.15;
+/// The loop's step scale per harmonic ([`Law::scaled`]: each step a
+/// fraction of these amplitudes): #383's margins on #269's `LVT 0.70 V`
+/// bench ([`crate::bank_margin::DERIVED`]). Issue #506: a design constant
+/// of the loop, kept so that its stored runs replay; not the margins the
+/// loop is judged by ([`crate::bank_margins::of_design`]).
+pub const STEPS: Set = crate::bank_margin::DERIVED;
+
+/// The joint share of design `d`'s device (issue #506; #383's `0.15` on
+/// #269's bench): of every derived margin at once, at most the 3rd's `2°`
+/// cost on the pick's own bench for every sign pattern
+/// ([`crate::bank_margin::Error::Joint`]).
+pub fn share(d: &Design) -> f64 {
+    ms::of_design(d).joint
+}
 
 /// The lock criterion of #398 (item 2): cycle `y` within `share` of every
 /// derived margin (the 3rd to the 9th) at once, the 1st within #18's 2% /
@@ -219,20 +233,83 @@ pub fn joint(d: &Design, y: &Cycle, share: f64) -> bool {
 }
 
 /// [`joint`] with a share per derived margin (the 3rd, 5th, 7th and 9th,
-/// [`crate::bank_margin::DERIVED`]'s order; issue #453).
+/// the order of the pick's margins, [`crate::bank_margins::of_design`];
+/// issue #453).
 pub fn joint_by(d: &Design, y: &Cycle, shares: [f64; 4]) -> bool {
+    joint_on(d, y, &ms::of_design(d).set, shares)
+}
+
+/// [`joint_by`] on the margin set `set` (issue #506: #383's `LVT` set
+/// where a record of a choice made on it is kept). With every share 1, it
+/// is [`crate::bank_slow_run::locked`] on `set`.
+pub fn joint_on(d: &Design, y: &Cycle, set: &Set, shares: [f64; 4]) -> bool {
     use crate::bank_lock::{PHASE_MARGIN_DEG, WAVE_MARGIN};
     y.band <= WAVE_MARGIN
         && bc::errors(d, &y.v).iter().all(|x| {
             let (a, p) = if x.0 == 1 {
                 (AMP_MARGIN, PHASE_MARGIN_DEG)
             } else {
-                let (a, p) = margin_of(x.0);
+                let (a, p) = ms::margin_in(set, x.0);
                 let share = shares[(x.0 - 3) / 2];
                 (share * a, share * p)
             };
             x.1.abs() <= a && x.2.abs() <= p
         })
+}
+
+/// One run's judgment on device `dev` (issue #506; #426's sweeps and
+/// `tests/bank_relock_turned.rs`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tail {
+    /// The first lock of `dev`'s margins ([`held`]).
+    pub lock: Option<(usize, usize, Option<usize>)>,
+    /// The cycles within `dev`'s joint budget over the last 1024.
+    pub within: usize,
+    /// The longest run of cycles out of it over the last 1024.
+    pub longest: usize,
+    /// The cycles out of it over the last 1024 by the harmonic (bank
+    /// order, the 3rd to the 9th; the 1st's slot counts none) whose
+    /// amplitude or phase is out.
+    pub by_harmonic: [usize; 5],
+}
+
+/// The judgment of the cycles `cy` of a loop at `m` cycles per update on
+/// device `dev`: its margins and its joint share.
+pub fn tail(d: &Design, cy: &[Cycle], m: usize, dev: &ms::Device) -> Tail {
+    let ok: Vec<bool> = cy
+        .iter()
+        .map(|y| joint_on(d, y, &dev.set, [1.0; 4]))
+        .collect();
+    let end = &cy[cy.len().saturating_sub(1024)..];
+    let jt: Vec<bool> = end
+        .iter()
+        .map(|y| joint_on(d, y, &dev.set, [dev.joint; 4]))
+        .collect();
+    let mut by_harmonic = [0; 5];
+    for y in end {
+        for (q, e) in bc::errors(d, &y.v).iter().enumerate() {
+            let (a, p) = ms::margin_in(&dev.set, e.0);
+            by_harmonic[q] +=
+                usize::from(e.0 > 1 && (e.1.abs() > dev.joint * a || e.2.abs() > dev.joint * p));
+        }
+    }
+    Tail {
+        lock: held(&ok, m),
+        within: jt.iter().filter(|x| **x).count(),
+        longest: jt.split(|x| *x).map(<[bool]>::len).max().unwrap_or(0),
+        by_harmonic,
+    }
+}
+
+/// The first cycle from which every cycle of `c` is within the margin set
+/// `set` ([`crate::bank_slow_run::relock`] on `set`; `None`: the last is
+/// not). Issue #506: the older tests' records name #383's `LVT` set.
+pub fn relock_on(d: &Design, c: &[Cycle], set: &Set) -> Option<usize> {
+    match c.iter().rposition(|y| !joint_on(d, y, set, [1.0; 4])) {
+        None => Some(0),
+        Some(n) if n + 1 < c.len() => Some(n + 1),
+        Some(_) => None,
+    }
 }
 
 /// The first lock of a run whose cycles are in (`ok`): the first cycle
@@ -281,9 +358,9 @@ mod tests {
 
     #[test]
     fn a_share_per_margin_is_the_joint_budget_by_harmonic() {
-        // the target with the 9th's amplitude at 0.2 of its margin (4 %):
-        // out of the joint budget at 0.15, in it with the 9th at 0.25; the
-        // 7th's phase at 0.2 of its margin likewise needs the 7th's share
+        // the target with the 9th's amplitude at 1.2 shares of its margin:
+        // out of the joint budget at the share, in it with the 9th at 1.5
+        // shares; the 7th's phase likewise needs the 7th's share
         let d = design();
         let mut v = vec![Cx::default(); crate::bank::ORDER + 1];
         for k in d.bank.harmonics() {
@@ -294,22 +371,69 @@ mod tests {
             band: 0.0,
             strobed: Vec::new(),
         };
+        // the pick's own margins and share (issue #506)
+        let m = |k: usize| ms::margin_in(&ms::of_design(&d).set, k);
+        let j = share(&d);
+        let (lo, hi) = (j, 1.5 * j);
         let mut a = v.clone();
-        a[9] = a[9].scale(1.0 + 0.2 * margin_of(9).0);
+        a[9] = a[9].scale(1.0 + 1.2 * j * m(9).0);
         let on = y(v.clone());
-        assert!(joint(&d, &on, JOINT) && joint_by(&d, &on, [JOINT; 4]));
-        assert!(!joint(&d, &y(a.clone()), JOINT));
-        assert!(joint_by(&d, &y(a.clone()), [JOINT, JOINT, JOINT, 0.25]));
-        assert!(!joint_by(&d, &y(a), [JOINT, JOINT, 0.25, JOINT]));
+        assert!(joint(&d, &on, j) && joint_by(&d, &on, [j; 4]));
+        assert!(!joint(&d, &y(a.clone()), j));
+        assert!(joint_by(&d, &y(a.clone()), [lo, lo, lo, hi]));
+        assert!(!joint_by(&d, &y(a), [lo, lo, hi, lo]));
         let mut p = v.clone();
-        p[7] = p[7] * Cx::polar(1.0, (0.2 * margin_of(7).1).to_radians());
-        assert!(!joint_by(&d, &y(p.clone()), [JOINT, JOINT, JOINT, 0.25]));
-        assert!(joint_by(&d, &y(p.clone()), [JOINT, JOINT, 0.25, JOINT]));
+        p[7] = p[7] * Cx::polar(1.0, (1.2 * j * m(7).1).to_radians());
+        assert!(!joint_by(&d, &y(p.clone()), [lo, lo, lo, hi]));
+        assert!(joint_by(&d, &y(p.clone()), [lo, lo, hi, lo]));
         // the 3rd's share is the first
         let mut t = v;
-        t[3] = t[3].scale(1.0 + 0.2 * margin_of(3).0);
-        assert!(joint_by(&d, &y(t.clone()), [0.25, JOINT, JOINT, JOINT]));
-        assert!(!joint_by(&d, &y(t), [JOINT, 0.25, 0.25, 0.25]));
+        t[3] = t[3].scale(1.0 + 1.2 * j * m(3).0);
+        assert!(joint_by(&d, &y(t.clone()), [hi, lo, lo, lo]));
+        assert!(!joint_by(&d, &y(t), [lo, hi, hi, hi]));
+    }
+
+    #[test]
+    fn a_runs_tail_is_judged_on_the_device_given() {
+        use crate::bank::ORDER;
+        let d = design();
+        let on = Cycle {
+            v: (0..=ORDER)
+                .map(|k| {
+                    if k % 2 == 1 {
+                        d.target(k)
+                    } else {
+                        Cx::default()
+                    }
+                })
+                .collect(),
+            band: 0.0,
+            strobed: vec![],
+        };
+        let dev = ms::of_design(&d);
+        // the 9th's amplitude just out of the pick's joint budget, inside
+        // its margin
+        let mut out = on.clone();
+        out.v[9] = out.v[9].scale(1.0 + 1.01 * dev.joint * ms::margin_in(&dev.set, 9).0);
+        let mut cy = vec![on.clone(); 1100];
+        cy[1050..1060].fill(out.clone());
+        cy[1070..1073].fill(out);
+        // the 1st harmonic 0.5 % off: within #18's 2 %, so no exit, and the
+        // 1st's slot counts none
+        cy[1090].v[1] = cy[1090].v[1].scale(1.005);
+        let t = tail(&d, &cy, 32, dev);
+        assert_eq!(t.lock, Some((0, 0, None)));
+        assert_eq!((t.within, t.longest), (1011, 10));
+        assert_eq!(t.by_harmonic, [0, 0, 0, 0, 13]);
+        // the first 76 cycles out of the margins: the lock comes after
+        let mut far = on.clone();
+        far.v[3] = far.v[3].scale(1.0 + 1.01 * ms::margin_in(&dev.set, 3).0);
+        cy[..76].fill(far);
+        assert_eq!(tail(&d, &cy, 32, dev).lock, Some((76, 0, None)));
+        // #383's LVT judgment of the same cycles: wider margins (the 3rd's
+        // 2 %, the 9th's 20 % at 0.15), so no exit at all
+        let lvt = tail(&d, &cy, 32, &ms::LVT_070);
+        assert_eq!((lvt.lock, lvt.within), (Some((0, 0, None)), 1024));
     }
 
     #[test]
@@ -377,7 +501,7 @@ mod tests {
         for (x, m) in h.iter().zip(&read) {
             let v = *x * model::response(m, s.m);
             assert!(v.im.abs() < 1e-9 * v.abs(), "k={}: {v:?}", m.k);
-            let want = 0.05 * margin_of(m.k).0 * d.target(m.k).abs();
+            let want = 0.05 * ms::margin_in(&STEPS, m.k).0 * d.target(m.k).abs();
             assert!(
                 (v.re / want - 1.0).abs() < 1e-9,
                 "k={}: {} {want}",
@@ -424,27 +548,40 @@ mod tests {
             band: 0.0,
             strobed: vec![],
         };
-        assert!(joint(&d, &on, JOINT));
-        // the 9th's amplitude: its derived margin is 20%, the joint budget
-        // 3%; the 3rd's phase: 2° and 0.3°
+        let j = share(&d);
+        assert!(joint(&d, &on, j));
+        // the 9th's amplitude and the 3rd's phase: the share of the pick's
+        // own margins (issue #506), not #383's LVT ones
+        let m = |k: usize| ms::margin_in(&ms::of_design(&d).set, k);
         let at = |k: usize, r: Cx| {
             let mut y = on.clone();
             y.v[k] = y.v[k] * r;
             y
         };
-        assert!(joint(&d, &at(9, Cx::new(1.029, 0.0)), JOINT));
-        assert!(!joint(&d, &at(9, Cx::new(1.031, 0.0)), JOINT));
+        let a9 = j * m(9).0;
+        assert!(joint(&d, &at(9, Cx::new(1.0 + 0.99 * a9, 0.0)), j));
+        assert!(!joint(&d, &at(9, Cx::new(1.0 + 1.01 * a9, 0.0)), j));
         assert!(crate::bank_slow_run::locked(
             &d,
-            &at(9, Cx::new(1.031, 0.0)),
+            &at(9, Cx::new(1.0 + 1.01 * a9, 0.0)),
+            true
+        ));
+        // locked: the pick's whole margin
+        assert!(!crate::bank_slow_run::locked(
+            &d,
+            &at(9, Cx::new(1.0 + 1.01 * m(9).0, 0.0)),
             true
         ));
         let deg = |x: f64| Cx::polar(1.0, x.to_radians());
-        assert!(joint(&d, &at(3, deg(0.29)), JOINT));
-        assert!(!joint(&d, &at(3, deg(0.31)), JOINT));
+        let p3 = j * m(3).1;
+        assert!(joint(&d, &at(3, deg(0.99 * p3)), j));
+        assert!(!joint(&d, &at(3, deg(1.01 * p3)), j));
         // the 1st keeps #18's 2°
-        assert!(joint(&d, &at(1, deg(1.9)), JOINT));
-        assert!(!joint(&d, &at(1, deg(2.1)), JOINT));
+        assert!(joint(&d, &at(1, deg(1.9)), j));
+        assert!(!joint(&d, &at(1, deg(2.1)), j));
+        // the 10 MHz pick's device is SRAM 0.70 V, not #269's LVT bench
+        assert_eq!(ms::of_design(&d), &ms::SRAM_070);
+        assert_eq!(share(&d), 0.05);
     }
 
     #[test]

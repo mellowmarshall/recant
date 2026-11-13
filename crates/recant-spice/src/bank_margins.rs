@@ -1,0 +1,343 @@
+//! The harmonic margins of each device (issue #506): [`crate::bank_margin`]'s
+//! rule on the device the margins judge, not one constant.
+//!
+//! **Why.** [`crate::bank_margin::DERIVED`], #383's joint share (`0.15`)
+//! and the `0.34×` even budget were derived on #269's cell bench: `LVT
+//! 0.70 V` (`Bench::load`, LVT's threshold shifts). The bank's two picks
+//! run on `SRAM`: `0.70 V` at `10 MHz` and `0.60 V` at `1 MHz`, on
+//! [`crate::vdd_flavor::bench`]'s calibrated `SRAM` device (the block's
+//! card).
+//!
+//! **The rule** ([`side`], [`derive`], [`joint_share`]) is #383's, written
+//! as code: a harmonic's margin per kind and sign is the error at which the
+//! rise of `ΔE/D` reaches the 3rd's `+2°` rise on the same bench and ramp
+//! ([`crate::bank_margin::margin`]); a sign that never reaches it gives its
+//! largest measured error; the margin is the smaller of the two signs,
+//! rounded to `0.1` (`°` or `%`). The joint share is the largest equal
+//! share of every margin (of `0.05`, `0.1`, `0.15`, `0.2`) whose worst sign
+//! pattern costs at most the `2°` cost; the even budget is what that worst
+//! pattern leaves of it. On the stored `LVT` runs the rule gives `DERIVED`
+//! again (the 3rd's amplitude: `2.1 %`, #383 kept #18's `2 %`), and
+//! `0.15` / `0.655×` when a share must hold at both ramps (#383's way).
+//!
+//! **Results** (`tests/bank_margin_sram.rs`, `3,051` new cell runs).
+//! - On `SRAM` every harmonic error has a first-order term: the rise is
+//!   about odd in the error (the 3rd's `±2°` at `10 MHz`: `+0.0177` and
+//!   `−0.0420` points of `D`; on `LVT` both signs give `2.0°`). So the
+//!   `2°` cost is small (`0.00018` of `D` at `10 MHz`, `0.00056` at
+//!   `1 MHz`; `LVT`: `0.01275`, `0.05035`), and the margins are tighter
+//!   on one sign ([`SRAM_070`], [`SRAM_060`]). The bench resolves the
+//!   cost `234×` and `395×` over (a choice made after the runs: the
+//!   residual of the resolution probe from its line; the probe as written
+//!   reads the probe's own first-order term, `1.0×` and `3.3×`).
+//! - The joint share is `0.05` at `10 MHz` (even budget `0.392×`) and
+//!   `0.15` at `1 MHz` (even budget `0.098×`).
+//! - Judged on these, the claims made on #383's figures fail
+//!   (`tests/bank_relock_turned.rs`, `tests/bank_margin_rails.rs`): the
+//!   turned law locks and then leaves the margins again (`446–1563`
+//!   cycles out), the guarded hold keeps `0` of `15` runs within the joint
+//!   budget (`LVT`: `11`), and every measured rail set is over the even
+//!   budget (`12/12` at `10 MHz`, up to `+5.96×`; `4/4` at `1 MHz`, up to
+//!   `+1.38×`). In fractions of `D` the `SRAM` even costs (`≤ 0.00106`)
+//!   are below the `LVT` budget's (`0.0043`).
+//!
+//! **Where `LVT` stays:** prices on #269's bench (its `within`), the loop's
+//! step scale ([`crate::bank_relock::STEPS`]) and the record of the model
+//! sweeps that chose the hold law. A [`Design`] takes its pick's device
+//! ([`of_design`]).
+
+use crate::asap7::Flavor;
+use crate::bank::Design;
+
+/// One device's margins: per harmonic (the 3rd, 5th, 7th and 9th),
+/// `(k, phase in degrees, amplitude as a fraction)`.
+pub type Set = [(usize, f64, f64); 4];
+
+/// The margins and budgets of one device at one supply.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Device {
+    /// The flavor.
+    pub flavor: Flavor,
+    /// The supply, V.
+    pub vdd: f64,
+    /// The harmonic margins.
+    pub set: Set,
+    /// The joint share: of every margin at once, at most the `2°` cost
+    /// for every sign pattern.
+    pub joint: f64,
+    /// The worst pattern at [`Device::joint`], fraction of the `2°` cost.
+    pub worst: f64,
+    /// The even budget, fraction of the `2°` cost: `1 − worst`.
+    pub even: f64,
+}
+
+/// #383's device: #269's bench, `LVT 0.70 V`, the smaller of the two
+/// ramps (`DERIVED`, `JOINT = 0.15`, worst `0.66×`, budget `0.34×`).
+pub const LVT_070: Device = Device {
+    flavor: Flavor::Lvt,
+    vdd: 0.70,
+    set: crate::bank_margin::DERIVED,
+    joint: 0.15,
+    worst: 0.66,
+    even: 0.34,
+};
+
+/// The `10 MHz` pick's device: `SRAM 0.70 V` on the `10 MHz` ramp
+/// ([`crate::vdd_flavor::bench`], the block's card). The `2°` cost is
+/// `0.00018` of `D` (`LVT 0.70 V` at this ramp: `0.01275`).
+pub const SRAM_070: Device = Device {
+    flavor: Flavor::Sram,
+    vdd: 0.70,
+    set: [
+        (3, 2.0, 0.003),
+        (5, 2.5, 0.017),
+        (7, 2.1, 0.20),
+        (9, 5.7, 0.126),
+    ],
+    joint: 0.05,
+    worst: 0.608,
+    even: 0.392,
+};
+
+/// The `1 MHz` pick's device: `SRAM 0.60 V` on the `1 MHz` ramp. The `2°`
+/// cost is `0.00056` of `D` (`LVT 0.70 V` at this ramp: `0.05035`).
+pub const SRAM_060: Device = Device {
+    flavor: Flavor::Sram,
+    vdd: 0.60,
+    set: [
+        (3, 2.0, 0.011),
+        (5, 3.1, 0.044),
+        (7, 5.4, 0.123),
+        (9, 15.4, 0.20),
+    ],
+    joint: 0.15,
+    worst: 0.902,
+    even: 0.098,
+};
+
+/// Reading (c) of the `SRAM` picks (issue #506's review; not used by the
+/// code): #383's rule on the pick's device with the cost anchored to #269's
+/// `LVT` `2°` rise at the same ramp (`0.01275` of `D` at `10 MHz`, `0.05035`
+/// at `1 MHz`), so `worst` and `even` are fractions of that anchor. Most
+/// sides never reach the anchor: their margin is the largest measured error.
+pub const READING_C: [Device; 2] = [
+    Device {
+        set: [
+            (3, 11.1, 0.05),
+            (5, 21.2, 0.20),
+            (7, 45.0, 0.20),
+            (9, 45.0, 0.20),
+        ],
+        joint: 0.15,
+        worst: 0.332,
+        even: 0.668,
+        ..SRAM_070
+    },
+    Device {
+        set: [
+            (3, 13.9, 0.05),
+            (5, 25.3, 0.20),
+            (7, 45.0, 0.20),
+            (9, 45.0, 0.20),
+        ],
+        joint: 0.15,
+        worst: 0.146,
+        even: 0.854,
+        ..SRAM_060
+    },
+];
+
+/// The devices with derived margins.
+pub const DEVICES: [Device; 3] = [LVT_070, SRAM_070, SRAM_060];
+
+/// The device of `flavor` at `vdd` (within `1 mV`), if derived.
+pub fn of(flavor: Flavor, vdd: f64) -> Option<&'static Device> {
+    DEVICES
+        .iter()
+        .find(|d| d.flavor == flavor && (d.vdd - vdd).abs() < 1e-3)
+}
+
+/// The device of design `d`: its pick's flavor and supply
+/// ([`crate::lal2_prefix::PICKS`]).
+pub fn of_design(d: &Design) -> &'static Device {
+    let p = d.pick;
+    crate::lal2_prefix::PICKS
+        .iter()
+        .find(|k| (k.hz - p.f).abs() <= 1e-6 * k.hz && (k.vdd - p.vdd).abs() < 1e-9)
+        .and_then(|k| of(k.flavor, k.vdd))
+        .unwrap_or_else(|| panic!("no derived margins for the pick {}", p.name))
+}
+
+/// The amplitude (fraction) and phase (degrees) margins of harmonic `k`
+/// in `set`, else #18's `2 %` and `2°`.
+pub fn margin_in(set: &Set, k: usize) -> (f64, f64) {
+    use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG};
+    set.iter()
+        .find(|m| m.0 == k)
+        .map_or((AMP_MARGIN, PHASE_MARGIN_DEG), |m| (m.2, m.1))
+}
+
+/// One sign's margin: where the rise of the curve (`(|error|, rise)`,
+/// ascending) reaches `cost`, else its largest measured error.
+pub fn side(curve: &[(f64, f64)], cost: f64) -> f64 {
+    crate::bank_margin::margin(curve, cost).unwrap_or_else(|| curve.last().map_or(0.0, |c| c.0))
+}
+
+/// `x` rounded to the nearest `0.1`.
+pub fn round1(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
+/// Harmonic `k`'s margins from its four curves (phase `+`, `−`; amplitude
+/// `+`, `−`, in degrees and percent) at `cost`: `(k, phase °, amplitude
+/// fraction)`.
+pub fn derive(k: usize, curves: [&[(f64, f64)]; 4], cost: f64) -> (usize, f64, f64) {
+    let m = curves.map(|c| side(c, cost));
+    (k, round1(m[0].min(m[1])), round1(m[2].min(m[3])) / 100.0)
+}
+
+/// The smaller of two sets, harmonic by harmonic.
+pub fn smaller(a: &Set, b: &Set) -> Set {
+    std::array::from_fn(|i| (a[i].0, a[i].1.min(b[i].1), a[i].2.min(b[i].2)))
+}
+
+/// The joint share from `(equal share, worst pattern)` pairs (worst in
+/// units of the `2°` cost): the largest share whose worst is at most 1,
+/// with its worst.
+pub fn joint_share(cases: &[(f64, f64)]) -> Option<(f64, f64)> {
+    cases
+        .iter()
+        .filter(|c| c.1 <= 1.0)
+        .copied()
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// The largest residual of the rises `y` at scales `x` from their
+/// least-squares line through 0 (issue #506: the cell bench's resolution
+/// where the probe has a first-order response).
+pub fn fit_residual(x: &[f64], y: &[f64]) -> f64 {
+    let slope =
+        x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>() / x.iter().map(|a| a * a).sum::<f64>();
+    x.iter()
+        .zip(y)
+        .map(|(a, b)| (b - slope * a).abs())
+        .fold(0.0, f64::max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_margin_is_the_crossing_else_the_largest_error() {
+        let c = [(2.0, 0.001), (5.0, 0.004), (20.0, 0.03)];
+        assert!((side(&c, 0.0025) - 3.5).abs() < 1e-12);
+        assert_eq!(side(&c, 0.05), 20.0);
+        assert_eq!(side(&[], 0.05), 0.0);
+    }
+
+    #[test]
+    fn a_margin_is_the_smaller_sign_rounded_to_a_tenth() {
+        let up = [(2.0, 0.001), (5.0, 0.004)];
+        let down = [(2.0, 0.002), (5.0, 0.005)];
+        // phase: + crosses 0.003 at 4.0, − at 3.0 (+3 × 1/3 → 3.0)
+        let (k, p, a) = derive(5, [&up, &down, &up, &[(2.0, 0.0), (20.0, 0.0)]], 0.003);
+        assert_eq!(k, 5);
+        assert!((p - 3.0).abs() < 1e-12, "{p}");
+        assert!((a - 0.04).abs() < 1e-12, "{a}");
+        // rounding to the nearest tenth, not down
+        assert_eq!(round1(2.0 - 1e-12), 2.0);
+        assert_eq!(round1(4.26), 4.3);
+        assert_eq!(round1(4.24), 4.2);
+    }
+
+    #[test]
+    fn the_smaller_set_takes_each_margin_alone() {
+        let a: Set = [
+            (3, 2.0, 0.03),
+            (5, 4.0, 0.05),
+            (7, 9.0, 0.1),
+            (9, 30.0, 0.2),
+        ];
+        let b: Set = [
+            (3, 1.5, 0.04),
+            (5, 5.0, 0.04),
+            (7, 9.0, 0.1),
+            (9, 35.0, 0.1),
+        ];
+        let s = smaller(&a, &b);
+        assert_eq!(
+            s,
+            [
+                (3, 1.5, 0.03),
+                (5, 4.0, 0.04),
+                (7, 9.0, 0.1),
+                (9, 30.0, 0.1)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_joint_share_is_the_largest_that_holds() {
+        let cases = [(0.05, 0.2), (0.1, 0.5), (0.15, 1.0), (0.2, 1.01)];
+        assert_eq!(joint_share(&cases), Some((0.15, 1.0)));
+        assert_eq!(joint_share(&[(0.05, 1.2)]), None);
+        // not the first that holds
+        assert_eq!(joint_share(&[(0.2, 0.9), (0.1, 0.3)]), Some((0.2, 0.9)));
+    }
+
+    #[test]
+    fn the_resolution_is_the_residual_from_the_line() {
+        let x = [0.01, 0.02, 0.03, 0.04];
+        // on the line: no residual
+        assert!(fit_residual(&x, &x.map(|a| -3.0 * a)) < 1e-15);
+        // one point off by 1e-6
+        let mut y = x.map(|a| -3.0 * a);
+        y[2] += 1e-6;
+        let r = fit_residual(&x, &y);
+        assert!(r > 0.5e-6 && r < 1e-6, "{r}");
+    }
+
+    fn design(p: crate::bank::Pick) -> Design {
+        use crate::bank::{C_REF, Load, QModel};
+        let l = |c| Load { c, tau: 1e-11 };
+        Design::new(p, (l(C_REF), l(0.0)), QModel::Equal)
+    }
+
+    #[test]
+    fn each_pick_takes_its_own_device_not_lvt() {
+        use crate::bank::PICKS;
+        assert_eq!(of_design(&design(PICKS[0])), &SRAM_070);
+        assert_eq!(of_design(&design(PICKS[1])), &SRAM_060);
+        assert_eq!(of(Flavor::Sram, 0.70), Some(&SRAM_070));
+        assert_eq!(of(Flavor::Sram, 0.6005), Some(&SRAM_060));
+        assert!(of(Flavor::Sram, 0.65).is_none() && of(Flavor::Sram, 0.702).is_none());
+        // every device's even budget is what its worst pattern leaves
+        for d in DEVICES.iter().chain(&READING_C) {
+            assert!((d.even + d.worst - 1.0).abs() < 1e-12, "{d:?}");
+            assert!(d.worst <= 1.0 && d.joint > 0.0, "{d:?}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "no derived margins")]
+    fn a_pick_without_a_device_is_refused() {
+        let p = crate::bank::Pick {
+            name: "5 MHz, SRAM 0.65 V",
+            f: 5e6,
+            vdd: 0.65,
+        };
+        of_design(&design(p));
+    }
+
+    #[test]
+    fn lvt_is_383s_set_and_budget() {
+        let d = of(Flavor::Lvt, 0.70).unwrap();
+        assert_eq!(d.set, crate::bank_margin::DERIVED);
+        assert_eq!((d.joint, d.even), (0.15, 0.34));
+        assert!((d.even + d.worst - 1.0).abs() < 1e-12);
+        assert!(of(Flavor::Lvt, 0.60).is_none());
+        assert_eq!(margin_in(&d.set, 7), (0.099, 10.7));
+        assert_eq!(margin_in(&d.set, 1), (0.02, 2.0));
+    }
+}

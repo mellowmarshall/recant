@@ -28,11 +28,12 @@
 use recant_spice::asap7;
 use recant_spice::bank::{C_REF, Design, Load, PICKS, QModel};
 use recant_spice::bank_cosim_jobs::Ctx;
-use recant_spice::bank_relock::{JOINT, Law, READING_ERROR, held, joint, joint_by};
+use recant_spice::bank_margins as ms;
+use recant_spice::bank_relock::{Law, READING_ERROR, joint_on, tail};
 use recant_spice::bank_relock_model as model;
 use recant_spice::bank_settle::{GUARDED, SETTLE, Schedule, Settle, WEIGHTS, graded};
 use recant_spice::bank_slow::{SLOW, Slow};
-use recant_spice::bank_slow_run::{CASES, Case, locked};
+use recant_spice::bank_slow_run::{CASES, Case};
 
 const BENCH: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/bank-cosim");
 
@@ -161,21 +162,14 @@ fn tally(laws: &Laws, cycles: usize, seeds: usize, set: &str, plant: Option<f64>
                         (sl, &law(*e), sch),
                         (cycles, seed(set, c.name, *k)),
                     );
-                    let ok: Vec<bool> = cy.iter().map(|y| locked(d, y, true)).collect();
-                    let jt: Vec<bool> = cy.iter().map(|y| joint(d, y, JOINT)).collect();
-                    let tail = &jt[cycles - 1024..];
-                    let jin = tail.iter().filter(|x| **x).count();
-                    let mut longest = 0;
-                    let mut run = 0;
-                    for x in tail {
-                        run = if *x { 0 } else { run + 1 };
-                        longest = longest.max(run);
-                    }
-                    let h = held(&ok, sl.m);
+                    // #383's LVT judgment: the record of the choice
+                    // (issue #506; on the pick's margins: Left)
+                    let (lvt, j) = (&ms::LVT_070, ms::LVT_070.joint);
+                    let t = tail(d, &cy, sl.m, lvt);
                     let mut o = out.lock().unwrap();
                     let x = &mut o[*l];
                     x.runs += 1;
-                    match h {
+                    match t.lock {
                         None => x.never += 1,
                         Some((f, n, _)) => {
                             x.first_max = x.first_max.max(f);
@@ -185,15 +179,15 @@ fn tally(laws: &Laws, cycles: usize, seeds: usize, set: &str, plant: Option<f64>
                             }
                         }
                     }
-                    x.joint_min = x.joint_min.min(jin);
-                    if jin < 1024 {
+                    x.joint_min = x.joint_min.min(t.within);
+                    if t.within < 1024 {
                         x.joint_runs_out += 1;
                     }
-                    x.joint_longest = x.joint_longest.max(longest);
+                    x.joint_longest = x.joint_longest.max(t.longest);
                     for (q, s9) in NINTH.iter().enumerate() {
                         let n = cy[cycles - 1024..]
                             .iter()
-                            .filter(|y| joint_by(d, y, [JOINT, JOINT, JOINT, *s9]))
+                            .filter(|y| joint_on(d, y, &lvt.set, [j, j, j, *s9]))
                             .count();
                         if x.runs == 1 {
                             x.ninth[q].1 = usize::MAX;
@@ -201,19 +195,36 @@ fn tally(laws: &Laws, cycles: usize, seeds: usize, set: &str, plant: Option<f64>
                         x.ninth[q].0 += usize::from(n < 1024);
                         x.ninth[q].1 = x.ninth[q].1.min(n);
                     }
-                    for y in &cy[cycles - 1024..] {
-                        for (q, e) in recant_spice::bank_cosim::errors(d, &y.v).iter().enumerate() {
-                            let (a, p) = recant_spice::bank_margin::margin_of(e.0);
-                            if e.0 > 1 && (e.1.abs() > JOINT * a || e.2.abs() > JOINT * p) {
-                                x.by_harmonic[q] += 1;
-                            }
-                        }
-                    }
+                    x.by_harmonic
+                        .iter_mut()
+                        .zip(t.by_harmonic)
+                        .for_each(|(a, b)| *a += b);
                 }
             }));
         }
     });
     out.into_inner().unwrap()
+}
+
+/// Per law over the seed sets `sets`: runs out of the joint budget in the
+/// last 1024 cycles, the fewest cycles within it, the longest run out.
+fn total(laws: &Laws, plant: Option<f64>, sets: &[&str]) -> Vec<(usize, usize, usize)> {
+    let all: Vec<Vec<Sum>> = sets
+        .iter()
+        .map(|s| tally(laws, 6144, 6, s, plant))
+        .collect();
+    (0..laws.len())
+        .map(|l| {
+            all.iter().fold((0, usize::MAX, 0), |a, x| {
+                let x = &x[l];
+                (
+                    a.0 + x.joint_runs_out,
+                    a.1.min(x.joint_min),
+                    a.2.max(x.joint_longest),
+                )
+            })
+        })
+        .collect()
 }
 
 #[test]
@@ -457,26 +468,7 @@ fn the_weights_bracketed_and_held_out() {
             laws.push((format!("w {w:?}"), base, Schedule::Graded(SETTLE, w)));
         }
     }
-    // per law over `sets`: runs out of the joint budget in the last 1024
-    // cycles, the fewest cycles within it, the longest run out
-    let total = |plant: Option<f64>, sets: &[&str]| -> Vec<(usize, usize, usize)> {
-        let all: Vec<Vec<Sum>> = sets
-            .iter()
-            .map(|s| tally(&laws, 6144, 6, s, plant))
-            .collect();
-        (0..laws.len())
-            .map(|l| {
-                all.iter().fold((0, usize::MAX, 0), |a, x| {
-                    let x = &x[l];
-                    (
-                        a.0 + x.joint_runs_out,
-                        a.1.min(x.joint_min),
-                        a.2.max(x.joint_longest),
-                    )
-                })
-            })
-            .collect()
-    };
+    let total = |plant: Option<f64>, sets: &[&str]| total(&laws, plant, sets);
     let tuned = total(None, &["model453", "model426", "holdout3"]);
     let held = total(None, &["holdout465"]);
     let second = total(
@@ -542,24 +534,7 @@ fn a_guarded_hold_across_plants_and_held_out_sets() {
             Schedule::Guarded(Settle { on, ..GUARDED }, WEIGHTS),
         ));
     }
-    let total = |plant: Option<f64>, sets: &[&str]| -> Vec<(usize, usize, usize)> {
-        let all: Vec<Vec<Sum>> = sets
-            .iter()
-            .map(|s| tally(&laws, 6144, 6, s, plant))
-            .collect();
-        (0..laws.len())
-            .map(|l| {
-                all.iter().fold((0, usize::MAX, 0), |a, x| {
-                    let x = &x[l];
-                    (
-                        a.0 + x.joint_runs_out,
-                        a.1.min(x.joint_min),
-                        a.2.max(x.joint_longest),
-                    )
-                })
-            })
-            .collect()
-    };
+    let total = |plant: Option<f64>, sets: &[&str]| total(&laws, plant, sets);
     let tuned = total(None, &["model426", "model453"]);
     let h3 = total(None, &["holdout3"]);
     let h465 = total(None, &["holdout465"]);

@@ -11,7 +11,8 @@ use recant_spice::bank::Design;
 use recant_spice::bank_cosim as bc;
 use recant_spice::bank_cosim_jobs::Ctx;
 use recant_spice::bank_lock::WAVE_MARGIN;
-use recant_spice::bank_relock::PLAIN;
+use recant_spice::bank_margins::LVT_070;
+use recant_spice::bank_relock::{PLAIN, joint_on, relock_on};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_cost::{self as cost, COST};
 use recant_spice::bank_slow_run::{self as sr, CASES, Case, Cycle, Plant};
@@ -144,7 +145,10 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
         let cy = &r.cycles;
         let never = |x: Option<usize>| x.map_or("never".into(), |n| n.to_string());
         let out = cy.iter().filter(|y| !sr::locked(d, y, false)).count();
-        let out_d = cy.iter().filter(|y| !sr::locked(d, y, true)).count();
+        let out_d = cy
+            .iter()
+            .filter(|y| !joint_on(d, y, &LVT_070.set, [1.0; 4]))
+            .count();
         if *k == 0 {
             eprintln!(
                 "### {}, M {}, step {}, gears {}, p {}, offset {} mV{}, noise {} mV ({} cycles, {} updates per seed)",
@@ -169,9 +173,9 @@ fn the_slow_loop_relocks_against_trim_offset_and_drift() {
             }
         }
         eprintln!(
-            "    seed {k}: out of #18's margins on {out} cycles, locked from {}; out of the derived margins on {out_d}, locked from {}; last {TAIL} cycles: {}",
+            "    seed {k}: out of #18's margins on {out} cycles, locked from {}; out of the derived margins (#383's LVT) on {out_d}, locked from {}; last {TAIL} cycles: {}",
             never(sr::relock(d, cy, false)),
-            never(sr::relock(d, cy, true)),
+            never(relock_on(d, cy, &LVT_070.set)),
             worst(d, &cy[cy.len() - TAIL..])
         );
         if cy.len() != *n || cy.iter().any(|y| !y.band.is_finite()) {

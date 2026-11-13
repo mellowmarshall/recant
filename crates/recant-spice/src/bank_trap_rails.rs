@@ -65,6 +65,11 @@
 //! with no drift and `×0.942–0.963` / `×0.933–0.940` at `−286 ppm` trimmed
 //! `±25 %`.
 
+//!
+//! **#506: every "within the 0.34× even budget" above is on #269's `LVT
+//! 0.70 V` bench.** On the picks' own `SRAM` devices every measured set is
+//! over its budget ([`crate::bank_margins`], `tests/bank_margin_rails.rs`).
+
 use crate::bank::Cx;
 use crate::bank_cosim_jobs::Block;
 use crate::bank_even::EVENS;
@@ -73,9 +78,11 @@ use crate::bank_trap_run::TrapCycle;
 use crate::clocks::TICKS;
 use crate::harmonic::Even;
 
-/// #426's even budget [I], fraction of the 3rd's 2° cost on #269's bench:
-/// what the joint budget's 0.66× ([`crate::bank_relock::JOINT`]) leaves.
-pub const EVEN_BUDGET: f64 = 0.34;
+/// #426's even budget [I], fraction of the 3rd's 2° cost on #269's bench
+/// (`LVT 0.70 V`): what #383's joint budget's 0.66× leaves. It judges
+/// prices on that bench only; the picks' own devices have their own
+/// ([`crate::bank_margins::DEVICES`], [`within_on`]; issue #506).
+pub const EVEN_BUDGET: f64 = crate::bank_margins::LVT_070.even;
 
 /// A run's steady window.
 #[derive(Debug, Clone, PartialEq)]
@@ -174,9 +181,16 @@ pub fn delivered_share(rises: &[f64], delivered: &[f64]) -> (f64, f64) {
     (net, clamped)
 }
 
-/// Whether `rise` is within [`EVEN_BUDGET`] of the 3rd's 2° cost `two`.
+/// Whether `rise` is within [`EVEN_BUDGET`] of the 3rd's 2° cost `two`
+/// (both on #269's bench).
 pub fn within(rise: f64, two: f64) -> bool {
-    rise <= EVEN_BUDGET * two
+    within_on(&crate::bank_margins::LVT_070, rise, two)
+}
+
+/// Whether `rise` is within device `dev`'s even budget of its 3rd's 2°
+/// cost `two` (both on `dev`'s bench; issue #506).
+pub fn within_on(dev: &crate::bank_margins::Device, rise: f64, two: f64) -> bool {
+    rise <= dev.even * two
 }
 
 /// Delivered and kept (`delivered − recovered`) energy per cycle summed over all 8 rails of `b`, J.
@@ -314,6 +328,12 @@ mod tests {
         assert!(!within(0.341, 1.0));
         assert!(within(-0.5, 1.0));
         assert!(within(0.68, 2.0) && !within(0.69, 2.0));
+        // another device's budget (issue #506)
+        let d = crate::bank_margins::Device {
+            even: 0.1,
+            ..crate::bank_margins::LVT_070
+        };
+        assert!(within_on(&d, 0.1, 1.0) && !within_on(&d, 0.11, 1.0));
     }
 
     #[test]

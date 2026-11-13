@@ -41,7 +41,9 @@ use crate::s2lal_sweep::Bench;
 use std::path::Path;
 use std::sync::Mutex;
 
-/// The margins this rule gives (`tests/bank_margin.rs`, printed): per
+/// The margins this rule gives on #269's bench, `LVT 0.70 V`
+/// (`tests/bank_margin.rs`, printed; issue #506: the picks' own devices
+/// are [`crate::bank_margins::DEVICES`]): per
 /// harmonic, phase (degrees) and amplitude (fraction), the smaller of the
 /// two signs and of the two picks. The 3rd's are its own by the rule
 /// (±2.0°; +4.5–4.8% / −2.1–2.2%: #18's 2° and 2%); the 9th's amplitude
@@ -53,16 +55,6 @@ pub const DERIVED: [(usize, f64, f64); 4] = [
     (7, 10.7, 0.099),
     (9, 34.7, 0.20),
 ];
-
-/// The amplitude (fraction) and phase (degrees) margins of harmonic `k`:
-/// [`DERIVED`]'s, else #18's 2% and 2°.
-pub fn margin_of(k: usize) -> (f64, f64) {
-    use crate::bank_lock::{AMP_MARGIN, PHASE_MARGIN_DEG};
-    DERIVED
-        .iter()
-        .find(|m| m.0 == k)
-        .map_or((AMP_MARGIN, PHASE_MARGIN_DEG), |m| (m.2, m.1))
-}
 
 /// The harmonics measured: the 3rd (the reference), the 5th, the 7th and
 /// the 9th.
@@ -124,12 +116,14 @@ pub enum Error {
     Evens([Even; crate::clocks::TICKS]),
     /// Several harmonics' phases at once, degrees ([`BOTH`]).
     Phases(&'static [(usize, f64)]),
-    /// Every harmonic of [`DERIVED`] at once (issue #383, item 4): its
-    /// phase at `phase` times its phase margin and its amplitude at `amp`
-    /// times its amplitude margin (0: none), each sign turned for harmonic
-    /// `n` where bit `n` of `pflip` (phase) or `aflip` (amplitude) is set
-    /// (bit 0: the 3rd).
+    /// Every harmonic of the margin set `set` at once (issue #383, item
+    /// 4; the set: issue #506): its phase at `phase` times its phase
+    /// margin and its amplitude at `amp` times its amplitude margin (0:
+    /// none), each sign turned for harmonic `n` where bit `n` of `pflip`
+    /// (phase) or `aflip` (amplitude) is set (bit 0: the 3rd).
     Joint {
+        /// The margins ([`DERIVED`] on #269's bench).
+        set: crate::bank_margins::Set,
         /// The fraction of each phase margin.
         phase: f64,
         /// The fraction of each amplitude margin.
@@ -174,11 +168,12 @@ impl Error {
             Error::Even(_) | Error::Evens(_) => b,
             Error::Phases(p) => p.iter().fold(b, |b, &(k, e)| b.with_phase(k, e)),
             Error::Joint {
+                set,
                 phase,
                 amp,
                 pflip,
                 aflip,
-            } => DERIVED.iter().enumerate().fold(b, |b, (n, &(k, deg, a))| {
+            } => set.iter().enumerate().fold(b, |b, (n, &(k, deg, a))| {
                 let sg = |flip: u8, s: f64| if flip >> n & 1 == 1 { -s } else { s };
                 let b = if phase != 0.0 {
                     b.with_phase(k, sg(pflip, phase) * deg)
@@ -501,6 +496,7 @@ mod tests {
         // by hand from DERIVED: 2.0°, 4.2°, 10.7°, 34.7°; 2%, 4.2%, 9.9%,
         // 20%
         let ph = Error::Joint {
+            set: DERIVED,
             phase: 0.5,
             amp: 0.0,
             pflip: 0b1010,
@@ -514,6 +510,7 @@ mod tests {
         assert!(ph.amp_pct.iter().all(|x| *x == 0.0));
         // both kinds at once, each with its own signs
         let both = Error::Joint {
+            set: DERIVED,
             phase: 0.25,
             amp: 0.5,
             pflip: 0b0001,
@@ -527,5 +524,15 @@ mod tests {
             assert!((got - want).abs() < 1e-12, "{got} {want}");
         }
         assert_eq!((both.phase_deg[0], both.amp_pct[0]), (0.0, 0.0));
+        // another device's set: its own margins (issue #506)
+        let sram = Error::Joint {
+            set: crate::bank_margins::SRAM_070.set,
+            phase: 1.0,
+            amp: 1.0,
+            pflip: 0,
+            aflip: 0,
+        }
+        .bank();
+        assert_eq!((sram.phase_deg[3], sram.amp_pct[1]), (2.1, 0.3));
     }
 }

@@ -25,7 +25,8 @@ use recant_spice::bank_cosim::{self as bc, Pattern};
 use recant_spice::bank_cosim_jobs::{Block, Ctx, block_of};
 use recant_spice::bank_even::{self as be, EVENS};
 use recant_spice::bank_lock::SUSTAINER;
-use recant_spice::bank_margin::{self as bm, Error, RAMPS, margin_of};
+use recant_spice::bank_margin::{self as bm, Error, RAMPS};
+use recant_spice::bank_margins as ms;
 use recant_spice::bank_phases::{self as ph, Drivers, Eight};
 use recant_spice::bank_slow::{SLOW, Slow};
 use recant_spice::bank_slow_cost as cost;
@@ -78,7 +79,7 @@ fn odd(d: &recant_spice::bank::Design, e: &Eight) -> Vec<(usize, f64, f64)> {
         .harmonics()
         .enumerate()
         .map(|(q, k)| {
-            let (a, p) = margin_of(k);
+            let (a, p) = ms::margin_in(&ms::of_design(d).set, k);
             let w = e
                 .cycles
                 .iter()
